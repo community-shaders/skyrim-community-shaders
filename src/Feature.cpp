@@ -26,6 +26,7 @@
 #include "Features/PhysicalSky.h"
 #include "Features/PostProcessing.h"
 #include "Features/ProceduralAurora.h"
+#include "Features/ProceduralGrass.h"
 #include "Features/ProceduralSun.h"
 #include "Features/RainRefraction.h"
 #include "Features/ScreenSpaceGI.h"
@@ -288,7 +289,8 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::physicalSky,
 		&globals::features::skin,
 		&globals::features::postProcessing,
-		&globals::features::proceduralAurora
+		&globals::features::proceduralAurora,
+		&globals::features::proceduralGrass
 	};
 
 	return features;

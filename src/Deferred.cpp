@@ -292,8 +292,8 @@ void Deferred::StartDeferred()
 		MASKS2
 	};
 
-	const auto proceduralGrass = globals::features::proceduralGrass;
-	if (!proceduralGrass->loaded || !proceduralGrass->settings.Enabled) {
+	const auto& proceduralGrass = globals::features::proceduralGrass;
+	if (!proceduralGrass.loaded || !proceduralGrass.settings.Enabled) {
 		for (uint i = 2; i < 8; i++) {
 			renderTargets[i] = targets[i];                                             // We must use unused targets to be indexable
 			setRenderTargetMode[i] = RE::BSGraphics::SetRenderTargetMode::SRTM_CLEAR;  // Dirty from last frame, this calls ClearRenderTargetView once
@@ -314,9 +314,9 @@ void Deferred::StartDeferred()
 	PrepassPasses();
 
 	OverrideBlendStates();
-	
-	if (proceduralGrass->loaded && proceduralGrass->settings.Enabled) {
-		proceduralGrass->DeferredRendering();
+
+	if (proceduralGrass.loaded && proceduralGrass.settings.Enabled) {
+		proceduralGrass.DeferredRendering();
 	}
 }
 
@@ -418,6 +418,10 @@ void Deferred::DeferredPasses()
 			physSky.loaded ? physSky.sampSv.get() : nullptr,
 		};
 		context->CSSetSamplers(0, ARRAYSIZE(samplers), samplers);
+
+		// Terrain albedo is only complete now, so darken it under grass just before the composite reads it.
+		if (globals::features::proceduralGrass.loaded)
+			globals::features::proceduralGrass.DarkenTerrainUnderGrass();
 
 		context->CSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
 		context->CSSetShaderResources(SKYLIGHTING_COVERAGE_SLOT, ARRAYSIZE(skylightingCoverageSrvs), skylightingCoverageSrvs);
