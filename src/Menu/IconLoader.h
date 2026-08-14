@@ -52,6 +52,7 @@ namespace Util
 			UIIcon water;
 			UIIcon debug;
 			UIIcon materials;
+			UIIcon transparency;
 			UIIcon postProcessing;
 
 			void ReleaseAll();

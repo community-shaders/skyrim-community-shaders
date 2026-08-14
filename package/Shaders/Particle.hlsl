@@ -42,6 +42,11 @@ namespace Raindrop
 }
 #endif
 
+#if defined(OIT)
+#	define OIT_CAPTURE_IGNORE_ALPHA_THRESHOULD 1
+#	include "OIT/OITCapture.hlsli"
+#endif
+
 #if defined(VSHADER)
 struct VS_INPUT
 {
@@ -308,6 +313,11 @@ struct PS_OUTPUT
 {
 	float4 Color: SV_Target0;
 	float4 Normal: SV_Target1;
+#if defined(OIT) && OIT == 3
+	float4 OITFrontAccumalation: SV_Target3;
+	float4 OITAccumalation: SV_Target4;
+	float4 OITRevealage: SV_Target5;
+#endif
 };
 
 #ifdef PSHADER
@@ -486,6 +496,9 @@ void AddPointLighting(float3 positionWS, ParticleSurface surface, inout float3 l
 #	endif
 }
 
+#ifdef OIT
+[earlydepthstencil]
+#endif
 PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 {
 	PS_OUTPUT psout;
@@ -672,6 +685,16 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		psout.Color.rgb = ColorManagement::WorkingToUI(psout.Color.rgb);
 #	endif
 	psout.Color.rgb = PreExposure::EncodeScene(psout.Color.rgb);
+#if defined(OIT)
+#if OIT == 3
+	WBOITResult oit = OIT_CaptureWBOIT(int2(input.Position.xy), psout.Color, input.Position.z);
+	psout.OITFrontAccumalation = oit.accumFront;
+	psout.OITAccumalation = oit.accumAll;
+	psout.OITRevealage = oit.revealage;
+#else
+	psout.Color = OIT_Capture(int2(input.Position.xy), psout.Color, input.Position.z);
+#endif
+#endif
 	return psout;
 }
 #endif

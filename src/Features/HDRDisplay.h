@@ -249,6 +249,10 @@ public:
 
 	std::vector<std::pair<RE::RENDER_TARGETS::RENDER_TARGET, SavedRenderTarget>> savedLDRTargets;
 
+	/** @brief Force alpha blend to [One, InvSrcAlpha, Add] */
+	bool forceStandardAlphaBlending = false;
+	/** @brief Enables or disables custom blending */
+	void EnableCustomBlending(bool enable) { forceStandardAlphaBlending = !enable; }
 private:
 	/** @brief Restores hdrTexture after the blurred scene has been composed for presentation. */
 	void RestoreCleanScene();

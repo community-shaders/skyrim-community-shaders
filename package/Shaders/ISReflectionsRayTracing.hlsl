@@ -23,7 +23,7 @@ SamplerState AlphaSampler : register(s3);
 
 Texture2D<float4> NormalTex : register(t0);
 Texture2D<float4> ColorTex : register(t1);
-Texture2D<float4> DepthTex : register(t2);
+Texture2D<unorm float> DepthTex : register(t2);
 Texture2D<float4> AlphaTex : register(t3);
 TextureCube<float4> SkyReflectionTex : register(t4);
 
@@ -167,7 +167,7 @@ float4 GetReflectionColor(
 				positionWS.w = 1.0;
 
 				// Compute camera motion vector
-				float2 cameraMotionVector = MotionBlur::GetSSMotionVector(positionWS, positionWS);
+				float2 cameraMotionVector = MotionBlur::GetSSMotionVector2(positionWS);
 
 				// Reproject alpha from previous frame
 				float2 reprojectedRaySample = finalSampleUV + cameraMotionVector;
@@ -175,9 +175,13 @@ float4 GetReflectionColor(
 
 				// Check that the reprojected data is within the frame
 				if (!FrameBuffer::IsOutsideFrame(reprojectedRaySample.xy))
-					alpha = float4(AlphaTex.SampleLevel(AlphaSampler, ConvertRaySamplePrevious(reprojectedRaySample.xy), 0).xyz, 1.0);
+				{
+					alpha = AlphaTex.SampleLevel(AlphaSampler, ConvertRaySamplePrevious(reprojectedRaySample.xy), 0);
+					alpha.w = saturate(alpha.w * SSRParams.z * SharedData::orderIndependentTransparencySettings.SSRAlphaScale);
+				}
 
-				float3 reflectionColor = color + SSRParams.z * PreExposure::History(alpha.xyz) * alpha.w;
+				// rgb channel in alpha texture is pre-multiplied
+				float3 reflectionColor = color * (1 - alpha.w) + PreExposure::History(alpha.xyz) * alpha.w;
 				return float4(reflectionColor, fadeFactor);
 			}
 
@@ -193,7 +197,7 @@ PS_OUTPUT main(PS_INPUT input)
 	PS_OUTPUT psout;
 	psout.Color = 0;
 
-#	ifndef ENABLESSR
+#ifndef ENABLESSR
 	// Disable SSR raymarch
 	return psout;
 #	endif
@@ -208,7 +212,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float3 viewNormal = DefaultNormal;
 
-	float depth = DepthTex.SampleLevel(DepthSampler, screenPosition, 0).x;
+	float depth = DepthTex.SampleLevel(DepthSampler, screenPosition, 0);
 	[branch] if (depth > maxOriginDepth)
 	{
 		return psout;
