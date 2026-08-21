@@ -18,15 +18,15 @@
 WBOITResult OIT_CaptureWBOIT(in int2 screenAddress, in float4 color, in float depth)
 {
 	uint flags = Permutation::ExtraFeatureDescriptor >> OIT_FEATURE_FLAGS_SHIFT;
+	uint blend = flags & OIT_FLAGS_BLEND_MODS;
 #if OIT_WRITE_DEPTH
-	flags |= OIT_FLAGS_DEPTH_WRITE; // Force enable depth write (for lighting shader right now)
+	if (blend == 0) flags |= OIT_FLAGS_DEPTH_WRITE; // Force enable depth write (for lighting shader right now)
 #endif	
-WBOITResult empty;
+	WBOITResult empty;
 	empty.accumAll = 0.0.xxxx;
 	empty.revealage = 1.0.xxxx;
 	empty.accumFront = 0.0.xxxx;
 
-	uint blend = flags & OIT_FLAGS_BLEND_MODS;
 	if (((blend & OIT_FLAGS_MULTIPLICATIVE) && (SharedData::orderIndependentTransparencySettings.Flags == 0))
 		|| (flags & OIT_FLAGS_DISABLED))
 		return empty;
@@ -43,10 +43,10 @@ WBOITResult empty;
 float4 OIT_Capture(in int2 screenAddress, in float4 color, in float depth)
 {
 	uint flags = Permutation::ExtraFeatureDescriptor >> OIT_FEATURE_FLAGS_SHIFT;
-#if OIT_WRITE_DEPTH
-	flags |= OIT_FLAGS_DEPTH_WRITE; // Force enable depth write (for lighting shader right now)
-#endif
 	uint blend = flags & OIT_FLAGS_BLEND_MODS;
+#if OIT_WRITE_DEPTH
+	if (blend == 0) flags |= OIT_FLAGS_DEPTH_WRITE; // Force enable depth write (for lighting shader right now)
+#endif
 	// uniform branching to skip OIT for multiplicative blend when not supported (Settings.Flags is only this option at the moment)
 	// uniform branching to skip OIT when disabled for objects (too far)
 	[branch]
