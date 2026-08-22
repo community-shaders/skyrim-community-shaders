@@ -371,6 +371,7 @@ Texture2D<float4> SSRReflectionTex : register(t10);
 Texture2D<float4> RawSSRReflectionTex : register(t11);
 
 Texture2D<float4> AlphaOnlyTex : register(t66);
+Texture2D<float> AlphaDepthTex : register(t67);
 
 cbuffer PerTechnique : register(b0)
 {
@@ -992,10 +993,14 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection
 // Effects 11 water: depth over which the surface reaches full opacity at the shore
 static const float ShoreFadeDepth = 12.0;
 
+float GetScreenDepthWater(float depth)
+{
+	return (CameraDataWater.w / (-depth * CameraDataWater.z + CameraDataWater.x));
+}
+
 float GetScreenDepthWater(float2 screenPosition)
 {
-	float depth = DepthTex.Load(float3(screenPosition, 0));
-	return (CameraDataWater.w / (-depth * CameraDataWater.z + CameraDataWater.x));
+	return GetScreenDepthWater(DepthTex.Load(float3(screenPosition, 0)));
 }
 
 float3 GetLdotN(float3 normal)
@@ -1039,12 +1044,18 @@ struct DiffuseOutput
 	float3 refractionDiffuseColor;
 	float depth;
 	float refractionMul;
+	float3 alphaRefractionColor;
+	float3 alphaRefractionDiffuseColor;
+	float alphaDepth;
+	float alphaRefractionMul;
+	float alphaCoverage;
 	float3 refractedViewDirection;
 };
 
 DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 viewDirection, inout float4 distanceMul, float refractionsDepthFactor, float fresnel, float3 viewPosition, float depth)
 {
 #			if defined(REFRACTIONS)
+	float4 baseDistanceMul = distanceMul;
 	float4 refractionNormal = mul(transpose(TextureProj), float4((VarAmounts.w * refractionsDepthFactor * normal.xy) + input.MPosition.xy, input.MPosition.z, 1));
 
 	float2 refractionUvRaw = float2(refractionNormal.x, refractionNormal.w - refractionNormal.y) / refractionNormal.ww;
@@ -1112,7 +1123,8 @@ DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 viewDir
 	float2 refractionAlphaUV = FrameBuffer::GetPreviousDynamicResolutionAdjustedScreenPosition(clampedRefractionUvRaw - cameraMotionVector);
 	float3 refractionColor = PreExposure::Decode(RefractionTex.Sample(RefractionSampler, refractionUV).xyz);
 	float4 refractionAlphaColor = AlphaOnlyTex.Sample(RefractionSampler, refractionAlphaUV);
-	refractionColor = (1.0 - refractionAlphaColor.w) * refractionColor + PreExposure::Decode(PreExposure::History(refractionAlphaColor.xyz)) * refractionAlphaColor.w;
+	float alphaDepthHistory = AlphaDepthTex.Sample(RefractionSampler, refractionAlphaUV);
+	float3 decodedAlphaColor = PreExposure::Decode(PreExposure::History(refractionAlphaColor.xyz));
 
 #				if defined(UNDERWATER)
 	float refractionMul = 0;
@@ -1142,6 +1154,42 @@ DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 viewDir
 	output.refractionDiffuseColor = refractionDiffuseColor;
 	output.depth = depth;
 	output.refractionMul = refractionMul;
+	output.alphaRefractionColor = 0;
+	output.alphaRefractionDiffuseColor = 0;
+	output.alphaDepth = 0;
+	output.alphaRefractionMul = 0;
+	output.alphaCoverage = 0;
+
+	if (refractionAlphaColor.w > 0.0 && alphaDepthHistory > 0.0) {
+		float alphaRefractionDepth = GetScreenDepthWater(1.0 - alphaDepthHistory);
+		float alphaRefractionDepthMul = length(float3((((VPOSOffset.zw + refractionUvRaw) * 2 - 1)) * alphaRefractionDepth / ProjData.xy, alphaRefractionDepth));
+		float3 alphaRefractionDepthAdjustedViewDirection = -viewDirection * alphaRefractionDepthMul;
+		float alphaRefractionViewSurfaceAngle = dot(alphaRefractionDepthAdjustedViewDirection, ReflectPlane[0].xyz);
+		float alphaRefractionPlaneMul = 1 - ReflectPlane[0].w / alphaRefractionViewSurfaceAngle;
+		float4 alphaDistanceMul = baseDistanceMul;
+
+		if (alphaRefractionPlaneMul >= 0.0) {
+			alphaDistanceMul = saturate(alphaRefractionPlaneMul * float4(length(alphaRefractionDepthAdjustedViewDirection).xx, abs(alphaRefractionViewSurfaceAngle).xx) / FogParam.z);
+		}
+
+#				if defined(EXTENDED_HORIZON)
+		if (ExtendedHorizon::Enabled() && 1.0 - alphaDepthHistory >= ExtendedHorizon::EmptyDepthThreshold)
+			alphaDistanceMul = 1.0.xxxx;
+#				endif
+
+		output.alphaRefractionColor = decodedAlphaColor;
+		output.alphaRefractionDiffuseColor = lerp(ShallowColor.xyz, DeepColor.xyz, alphaDistanceMul.y);
+		output.alphaDepth = alphaRefractionDepth;
+#				if defined(UNDERWATER)
+		output.alphaRefractionMul = 0;
+#				else
+		output.alphaRefractionMul = 1 - pow(saturate((-alphaDistanceMul.x * FogParam.z + FogParam.z) / FogParam.w), FogNearColor.w);
+#				endif
+		output.alphaCoverage = refractionAlphaColor.w;
+	} else {
+		output.refractionColor = (1.0 - refractionAlphaColor.w) * refractionColor + decodedAlphaColor * refractionAlphaColor.w;
+	}
+
 	// The refracted position can coincide with the surface (no valid sample, or a contact point); normalize would return NaN
 	float3 refractedDelta = refractionWorldPosition.xyz - input.WPosition.xyz;
 	output.refractedViewDirection = all(isfinite(refractedDelta)) && dot(refractedDelta, refractedDelta) > 1e-6 ? normalize(refractedDelta) : viewDirection;
@@ -1152,6 +1200,11 @@ DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 viewDir
 	output.refractionDiffuseColor = output.refractionColor;
 	output.depth = 1;
 	output.refractionMul = 1;
+	output.alphaRefractionColor = 0;
+	output.alphaRefractionDiffuseColor = 0;
+	output.alphaDepth = 0;
+	output.alphaRefractionMul = 0;
+	output.alphaCoverage = 0;
 	output.refractedViewDirection = viewDirection;
 	return output;
 #			endif
@@ -1348,7 +1401,23 @@ PS_OUTPUT main(PS_INPUT input)
 	}
 #				endif
 
-	float3 diffuseColor = lerp(diffuseOutput.refractionColor, diffuseOutput.refractionDiffuseColor, diffuseOutput.refractionMul);
+	float3 opaqueDiffuseColor = lerp(diffuseOutput.refractionColor, diffuseOutput.refractionDiffuseColor, diffuseOutput.refractionMul);
+	float3 diffuseColor = opaqueDiffuseColor;
+	if (diffuseOutput.alphaCoverage > 0.0) {
+		float3 alphaDirColor;
+		float3 alphaAmbientColor;
+		ShadowSampling::ExtractLighting(diffuseOutput.alphaRefractionDiffuseColor, alphaDirColor, alphaAmbientColor);
+
+		alphaDirColor *= dirShadow;
+
+#				if defined(SKYLIGHTING)
+		alphaAmbientColor = ColorManagement::SceneColor::ScaleByLinear(alphaAmbientColor, skylightingDiffuse);
+#				endif
+
+		diffuseOutput.alphaRefractionDiffuseColor = alphaDirColor + alphaAmbientColor;
+		float3 alphaDiffuseColor = lerp(diffuseOutput.alphaRefractionColor, diffuseOutput.alphaRefractionDiffuseColor, diffuseOutput.alphaRefractionMul);
+		diffuseColor = (1.0 - diffuseOutput.alphaCoverage) * diffuseColor + alphaDiffuseColor * diffuseOutput.alphaCoverage;
+	}
 
 	depthControl = DepthControl * (distanceMul - 1) + 1;
 
@@ -1427,7 +1496,13 @@ PS_OUTPUT main(PS_INPUT input)
 
 #					if defined(VC)
 	float specularFraction = lerp(1, fresnel * surfaceMul, distanceBlendFactor);
-	float3 finalColorPreFog = lerp(diffuseColor, specularColor, specularFraction) + sunColor * sunMul;
+	float3 finalColorPreFog = lerp(opaqueDiffuseColor, specularColor, specularFraction) + sunColor * sunMul;
+	if (diffuseOutput.alphaCoverage > 0.0) {
+		float alphaSpecularFraction = lerp(1, fresnel * diffuseOutput.alphaRefractionMul, distanceBlendFactor);
+		float3 alphaDiffuseColor = lerp(diffuseOutput.alphaRefractionColor, diffuseOutput.alphaRefractionDiffuseColor, diffuseOutput.alphaRefractionMul);
+		float3 alphaFinalColorPreFog = lerp(alphaDiffuseColor, specularColor, alphaSpecularFraction) + sunColor * sunMul;
+		finalColorPreFog = (1.0 - diffuseOutput.alphaCoverage) * finalColorPreFog + alphaFinalColorPreFog * diffuseOutput.alphaCoverage;
+	}
 
 #						if defined(PHYSICAL_SKY)
 	if (SharedData::physSkyData.enabled) {
@@ -1501,6 +1576,10 @@ PS_OUTPUT main(PS_INPUT input)
 	} else {
 		finalColorPreFog = lerp(diffuseOutput.refractionDiffuseColor, specularColor, specularFraction) + sunColor * depthControl.w;
 	}
+	float3 alphaFinalColorPreFog = 0;
+	if (diffuseOutput.alphaCoverage > 0.0) {
+		alphaFinalColorPreFog = lerp(diffuseOutput.alphaRefractionDiffuseColor, specularColor, specularFraction) + sunColor * depthControl.w;
+	}
 
 #						if defined(PHYSICAL_SKY)
 	if (SharedData::physSkyData.enabled) {
@@ -1533,20 +1612,35 @@ PS_OUTPUT main(PS_INPUT input)
 				preFogColor = exponentialHeightFog.xyz;
 				preFogColor *= GetWaterFogFade();
 				finalColorPreFog = lerp(finalColorPreFog, preFogColor, exponentialHeightFog.w);
+				if (diffuseOutput.alphaCoverage > 0.0) {
+					alphaFinalColorPreFog = lerp(alphaFinalColorPreFog, preFogColor, exponentialHeightFog.w);
+				}
 			} else {
 				preFogColor *= GetWaterFogFade();
 				finalColorPreFog = lerp(finalColorPreFog, preFogColor, fogDistanceFactor);
+				if (diffuseOutput.alphaCoverage > 0.0) {
+					alphaFinalColorPreFog = lerp(alphaFinalColorPreFog, preFogColor, fogDistanceFactor);
+				}
 				float3 expFogColor = exponentialHeightFog.xyz * GetWaterFogFade();
 				finalColorPreFog = lerp(finalColorPreFog, expFogColor, exponentialHeightFog.w);
+				if (diffuseOutput.alphaCoverage > 0.0) {
+					alphaFinalColorPreFog = lerp(alphaFinalColorPreFog, expFogColor, exponentialHeightFog.w);
+				}
 			}
 		} else {
 			preFogColor *= GetWaterFogFade();
 			finalColorPreFog = lerp(finalColorPreFog, preFogColor, fogDistanceFactor);
+			if (diffuseOutput.alphaCoverage > 0.0) {
+				alphaFinalColorPreFog = lerp(alphaFinalColorPreFog, preFogColor, fogDistanceFactor);
+			}
 		}
 #						else
 		preFogColor *= GetWaterFogFade();
 
 		finalColorPreFog = lerp(finalColorPreFog, preFogColor, fogDistanceFactor);
+		if (diffuseOutput.alphaCoverage > 0.0) {
+			alphaFinalColorPreFog = lerp(alphaFinalColorPreFog, preFogColor, fogDistanceFactor);
+		}
 #						endif
 	}
 
@@ -1569,6 +1663,26 @@ PS_OUTPUT main(PS_INPUT input)
 	}
 
 	float3 finalColor = lerp(refractionColor, finalColorPreFog, waterOpacity);
+	if (diffuseOutput.alphaCoverage > 0.0) {
+		float3 alphaRefractionColor = diffuseOutput.alphaRefractionColor;
+		if (!SharedData::PostWaterComposite) {
+			float alphaFogFactor = min(FogParam.w, pow(saturate(-diffuseOutput.alphaDepth * FogParam.y - FogParam.x), FogParam.z));
+			float3 alphaFogColor = lerp(ColorManagement::SRGBToWorking(FogNearColor.xyz), ColorManagement::SRGBToWorking(FogFarColor.xyz), alphaFogFactor);
+#						if defined(EXP_HEIGHT_FOG)
+			if (SharedData::exponentialHeightFogSettings.enabled && ExponentialHeightFog::ShouldDisableVanillaFog()) {
+				alphaFogFactor = 0;
+			}
+#						endif
+#						if defined(IBL)
+			if (SharedData::iblSettings.EnableIBL) {
+				alphaFogColor = ImageBasedLighting::GetFogIBLColor(alphaFogColor, input.WPosition.xyz);
+			}
+#						endif
+			alphaRefractionColor = lerp(alphaRefractionColor, alphaFogColor, alphaFogFactor);
+		}
+		float3 alphaFinalColor = lerp(alphaRefractionColor, alphaFinalColorPreFog, diffuseOutput.alphaRefractionMul);
+		finalColor = (1.0 - diffuseOutput.alphaCoverage) * finalColor + alphaFinalColor * diffuseOutput.alphaCoverage;
+	}
 #						if defined(WETNESS_EFFECTS) && defined(DEBUG_WETNESS_EFFECTS)
 	// DEBUG MODE: Override water color with debug visualization
 	float3 debugColor = WetnessEffects::GetDebugWetnessColorStandard(waterData.rippleInfo, 2.0, 3.0);

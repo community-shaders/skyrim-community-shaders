@@ -18,10 +18,9 @@
 #define H_AIOT_RESOLVE
 #define OIT_RESOLVE_FUNC AOITResolve
 
-Texture2D<unorm float> TexWaterDepth : register(t0);
 #include "OIT/AOIT.hlsli"
 
-void AOITResolve(uint2 pixelAddr, out float4 ocolor, out float4 wcolor
+void AOITResolve(uint2 pixelAddr, float waterDepth, out float4 ocolor, out float4 wcolor
 #if OIT_WRITE_DEPTH
 	, out float odepth
 #endif
@@ -29,11 +28,8 @@ void AOITResolve(uint2 pixelAddr, out float4 ocolor, out float4 wcolor
 {
 	ocolor = float4(0, 0, 0, 1);
 	wcolor = float4(0, 0, 0, 1);
-
-	float waterDepth = TexWaterDepth[pixelAddr];
-	waterDepth = waterDepth > 0.f ? waterDepth : OIT_EMPTY_NODE_DEPTH;
 #if OIT_WRITE_DEPTH
-	odepth = waterDepth;
+	odepth = 1.0;
 #endif
 
 	// Load control surface
@@ -55,6 +51,9 @@ void AOITResolve(uint2 pixelAddr, out float4 ocolor, out float4 wcolor
 		[unroll]
 		for (uint i = 0; i < OIT_NODE_COUNT; i++)
 		{
+#if OIT_WRITE_DEPTH
+			odepth = min(odepth, nodeArray[i].depth);
+#endif
 			color += trans * nodeArray[i].color;
 			trans = nodeArray[i].trans;
 			[flatten]

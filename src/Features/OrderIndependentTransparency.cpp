@@ -551,6 +551,7 @@ void OrderIndependentTransparency::SetupResources()
 			CreateTextureSR(accumalationBuffer, "OIT Front Accumalation", mainDesc, DXGI_FORMAT_R16G16B16A16_FLOAT);
 			CreateTextureSR(accumalationWaterBuffer, "OIT Accumalation", mainDesc, DXGI_FORMAT_R16G16B16A16_FLOAT);
 			CreateTextureSR(revealageBuffer, "OIT Revealage", mainDesc, DXGI_FORMAT_R16G16B16A16_FLOAT);
+			CreateTextureSR(alphaDepth, "OIT Alpha Depth", mainDesc, DXGI_FORMAT_R16_FLOAT);
 		} catch (const DX::com_exception& e) {
 			logger::error("Failed to create weighted blended OIT render targets: {}", e.what());
 			disable();
@@ -592,15 +593,20 @@ void OrderIndependentTransparency::SetupResources()
 
 		D3D11_BLEND_DESC blendDesc{};
 		blendDesc.AlphaToCoverageEnable = false;
-		blendDesc.IndependentBlendEnable = false;
-		blendDesc.RenderTarget[0].BlendEnable = true;
-		blendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
-		blendDesc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-		blendDesc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
-		blendDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
-		blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
-		blendDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
-		blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+		blendDesc.IndependentBlendEnable = true;
+		for (auto slot : { 0, 1 }) {
+			auto& rt = blendDesc.RenderTarget[slot];
+			rt.BlendEnable = true;
+			rt.SrcBlend = D3D11_BLEND_ONE;
+			rt.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+			rt.BlendOp = D3D11_BLEND_OP_ADD;
+			rt.SrcBlendAlpha = D3D11_BLEND_ONE;
+			rt.DestBlendAlpha = D3D11_BLEND_ZERO;
+			rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+			rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+		}
+		blendDesc.RenderTarget[2].BlendEnable = false;
+		blendDesc.RenderTarget[2].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED;
 		try {
 			DX::ThrowIfFailed(device->CreateBlendState(&blendDesc, resolveBlendState.put()));
 		} catch (const DX::com_exception& e) {
@@ -699,6 +705,7 @@ void OrderIndependentTransparency::DisableForResourceFailure()
 	accumalationBuffer.reset();
 	accumalationWaterBuffer.reset();
 	revealageBuffer.reset();
+	alphaDepth.reset();
 	colorBuffer.reset();
 	depthBuffer.reset();
 	psVisualize = nullptr;
@@ -1155,10 +1162,14 @@ void OrderIndependentTransparency::EndAlphaGroup()
 	context->OMSetDepthStencilState(resolveDepthStencilState.get(), 1);
 
 	// Set up pixel shader resources
-	ID3D11RenderTargetView* _rtvs[2] = { main.RTV, alpha.RTV };
+	ID3D11RenderTargetView* _rtvs[3] = { main.RTV, alpha.RTV, alphaDepth->rtv.get() };
 	ID3D11DepthStencilView* _dsv = nullptr;
 	if (settings.WriteDepth) {
 		_dsv = mainDepth.views[0];
+	}
+	static constexpr float clearAlphaDepth[4] = { 0, 0, 0, 0 };
+	if (settings.WriteDepth) {
+		context->ClearRenderTargetView(alphaDepth->rtv.get(), clearAlphaDepth);
 	}
 	ScopedShaderResource rtvGuard(shader, _rtvs, _dsv);
 
@@ -1167,10 +1178,10 @@ void OrderIndependentTransparency::EndAlphaGroup()
 	if (settings.Method == Method::OIT_BLENDED)
 	{
 		ID3D11ShaderResourceView* srvs[4] = {
+			waterDepthSrv,
 			accumalationBuffer->srv.get(),
 			accumalationWaterBuffer->srv.get(),
-			revealageBuffer->srv.get(),
-			waterDepthSrv
+			revealageBuffer->srv.get()
 		};
 		ScopedShaderResource srvGuard(shader, srvs, 0);
 		context->Draw(3, 0);
@@ -1211,14 +1222,14 @@ void OrderIndependentTransparency::BeginWater()
 	auto* renderer = globals::game::renderer;
 	ID3D11DeviceContext* context = globals::d3d::context;
 	auto& alpha = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN_ONLY_ALPHA];
-	ID3D11ShaderResourceView* srv[] = { alpha.SRV };
+	ID3D11ShaderResourceView* srv[] = { alpha.SRV, settings.WriteDepth ? alphaDepth->srv.get() : nullptr };
 	context->PSSetShaderResources(66, ARRAYSIZE(srv), srv);
 }
 
 void OrderIndependentTransparency::EndWater()
 {
 	ID3D11DeviceContext* context = globals::d3d::context;
-	ID3D11ShaderResourceView* srv[] = { nullptr };
+	ID3D11ShaderResourceView* srv[] = { nullptr, nullptr };
 	context->PSSetShaderResources(66, ARRAYSIZE(srv), srv);
 }
 

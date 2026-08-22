@@ -2,8 +2,6 @@
 #define DXAOITRESOLVE_H
 #define OIT_RESOLVE 1
 
-Texture2D<unorm float> TexWaterDepth : register(t0);
-
 #include "OIT/DXAOIT.hlsli"
 #include "OIT/FragmentList.hlsli"
 
@@ -15,16 +13,14 @@ Texture2D<unorm float> TexWaterDepth : register(t0);
 #define OIT_RESOLVE_FUNC AOITResolve
 #endif
 
-void AOITDebug(uint2 screenAddress, out float4 color, out float4 wcolor
+void AOITDebug(uint2 screenAddress, float waterDepth, out float4 color, out float4 wcolor
 #if OIT_WRITE_DEPTH
 	, out float odepth
 #endif
 )
 {
-	float waterDepth = TexWaterDepth[screenAddress];
-	waterDepth = waterDepth > 0.f ? waterDepth : OIT_EMPTY_NODE_DEPTH;
 #if OIT_WRITE_DEPTH
-	odepth = waterDepth;
+	odepth = 1.0;
 #endif
 
 	const float3 colors[8] =
@@ -54,7 +50,7 @@ void AOITDebug(uint2 screenAddress, out float4 color, out float4 wcolor
 	wcolor = float4(0, 0, 0, 1);
 }
 
-void AOITResolve(uint2 screenAddress, out float4 ocolor, out float4 owcolor
+void AOITResolve(uint2 screenAddress, float waterDepth, out float4 ocolor, out float4 owcolor
 #if OIT_WRITE_DEPTH
 	, out float odepth
 #endif
@@ -65,10 +61,8 @@ void AOITResolve(uint2 screenAddress, out float4 ocolor, out float4 owcolor
 
 	// Get offset to the first node
 	uint firstNodeOffset = FL_GetFirstNodeOffset(screenAddress);
-	float waterDepth = TexWaterDepth[screenAddress];
-	waterDepth = waterDepth > 0.f ? waterDepth : OIT_EMPTY_NODE_DEPTH;
 #if OIT_WRITE_DEPTH
-	odepth = waterDepth;
+	odepth = 1.0;
 #endif
 
 	FragmentListNode node;
@@ -150,7 +144,7 @@ void AOITResolve(uint2 screenAddress, out float4 ocolor, out float4 owcolor
 	owcolor = float4(wcolor, wtrans);
 }
 
-void WeightBlendedOITResolve(uint2 screenAddress, out float4 ocolor, out float4 owcolor
+void WeightBlendedOITResolve(uint2 screenAddress, float waterDepth, out float4 ocolor, out float4 owcolor
 #if OIT_WRITE_DEPTH
 	, out float odepth
 #endif
@@ -158,10 +152,8 @@ void WeightBlendedOITResolve(uint2 screenAddress, out float4 ocolor, out float4 
 {
 	// Get offset to the first node
 	uint firstNodeOffset = FL_GetFirstNodeOffset(screenAddress);
-	float waterDepth = TexWaterDepth[screenAddress];
-	waterDepth = waterDepth > 0.f ? waterDepth : OIT_EMPTY_NODE_DEPTH;
 #if OIT_WRITE_DEPTH
-	odepth = waterDepth;
+	odepth = 1.0;
 #endif
 
 	// Weighted, Blended, OIT for reference

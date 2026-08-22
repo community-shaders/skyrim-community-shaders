@@ -140,6 +140,7 @@ struct OrderIndependentTransparency final : Feature
 	std::optional<Texture2D>					accumalationBuffer;      // RGBA16F, transparent layers in front of water, blend to main color buffer
 	std::optional<Texture2D>					accumalationWaterBuffer;  // RGBA16F, all transparent layers, blend to alpha only buffer for SSR next frame
 	std::optional<Texture2D>					revealageBuffer;         // RGBA16F, x/y = revealage, w = min write-depth
+	std::optional<Texture2D>					alphaDepth;              // R16F, previous-frame alpha depth for water refraction
 	// OIT_RVO
 	std::optional<Buffer>						colorBuffer; // RWStructuredBuffer<uint2[OIT_NODE_COUNTS]>
 	std::optional<Buffer>						depthBuffer; // RWStructuredBuffer<float4[OIT_NODE_COUNTS]>
@@ -152,7 +153,7 @@ struct OrderIndependentTransparency final : Feature
 	winrt::com_ptr<ID3D11DepthStencilState>		depthStencilState; // depth testing but not writing
 	winrt::com_ptr<ID3D11BlendState>			wboitBlendState; // weighted blended OIT accumulation
 	winrt::com_ptr<ID3D11BlendState>			resolveBlendState; // depth testing but not writing
-	winrt::com_ptr<ID3D11DepthStencilState>		resolveDepthStencilState;  // depth testing but not writing
+	winrt::com_ptr<ID3D11DepthStencilState>		resolveDepthStencilState;  // unconditional depth write during resolve
 
 	// Temporarily for setting render target in alpha pass, not reference counted
 	std::array<ID3D11RenderTargetView*, 6>		rtvs;

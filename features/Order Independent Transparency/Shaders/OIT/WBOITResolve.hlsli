@@ -3,14 +3,11 @@
 
 #define OIT_RESOLVE_FUNC WBOITResolve
 
-Texture2D<float4> TexWBOITFrontAccumalation : register(t0);
-Texture2D<float4> TexWBOITAccumalation : register(t1);
-Texture2D<float4> TexWBOITRevealage : register(t2);
-#if OIT_WRITE_DEPTH
-Texture2D<unorm float> TexWaterDepth : register(t3);
-#endif
+Texture2D<float4> TexWBOITFrontAccumalation : register(t1);
+Texture2D<float4> TexWBOITAccumalation : register(t2);
+Texture2D<float4> TexWBOITRevealage : register(t3);
 
-void WBOITResolve(uint2 pixelAddr, out float4 ocolor, out float4 wcolor
+void WBOITResolve(uint2 pixelAddr, float waterDepth, out float4 ocolor, out float4 wcolor
 #if OIT_WRITE_DEPTH
 	, out float odepth
 #endif
@@ -30,8 +27,7 @@ void WBOITResolve(uint2 pixelAddr, out float4 ocolor, out float4 wcolor
 	ocolor = float4(frontColor * frontAlpha, revealage.y);
 
 #if OIT_WRITE_DEPTH
-	float waterDepth = TexWaterDepth[pixelAddr];
-	odepth = min(waterDepth > 0.0 ? waterDepth : 1.0, saturate(revealageSample.w));
+	odepth = saturate(revealageSample.w);
 #endif
 }
 
