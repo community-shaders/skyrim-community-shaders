@@ -3,6 +3,8 @@
 #endif
 
 #include "Upscaling/UpscaleVS.hlsl"
+#include "OIT/OITCommon.hlsli"
+#include "Common/SharedData.hlsli"
 
 #if defined(OIT_BLENDED)
 #include "OIT/WBOITResolve.hlsli"
@@ -41,6 +43,9 @@ PS_OUT main(PS_INPUT input)
 	OIT_RESOLVE_FUNC(address, waterDepth, color, wcolor);
 #endif
 
+	const bool underwater = SharedData::orderIndependentTransparencySettings.Flags & OIT_SETTINGS_FLAG_UNDERWATER;
+	if (underwater)
+	color = wcolor;
 	color.w = 1.0 - color.w;
 	wcolor.w = 1.0 - wcolor.w;
 	if (wcolor.w > 0.f)
@@ -48,8 +53,8 @@ PS_OUT main(PS_INPUT input)
 	psout.Color = color;
 	psout.Alpha = wcolor;
 #if OIT_WRITE_DEPTH
-	psout.AlphaDepth = (wcolor.w > 0.0 && odepth > waterDepth && odepth < 1.0) ? 1.0 - odepth : 0.0;
-	psout.Depth = min(odepth, waterDepth);
+	psout.AlphaDepth = !underwater && wcolor.w > 0.0 && odepth > waterDepth && odepth < 1.0 ? 1.0 - odepth : 0.0;
+	psout.Depth = underwater ? waterDepth : min(odepth, waterDepth);
 #endif
 	return psout;
 }

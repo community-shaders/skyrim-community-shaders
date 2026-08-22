@@ -27,7 +27,7 @@ WBOITResult OIT_CaptureWBOIT(in int2 screenAddress, in float4 color, in float de
 	empty.revealage = 1.0.xxxx;
 	empty.accumFront = 0.0.xxxx;
 
-	if (((blend & OIT_FLAGS_MULTIPLICATIVE) && (SharedData::orderIndependentTransparencySettings.Flags == 0))
+	if (((blend & OIT_FLAGS_MULTIPLICATIVE) && !(SharedData::orderIndependentTransparencySettings.Flags & OIT_SETTINGS_FLAG_CAPTURE_MULTIPLICATIVE))
 		|| (flags & OIT_FLAGS_DISABLED))
 		return empty;
 
@@ -50,7 +50,7 @@ float4 OIT_Capture(in int2 screenAddress, in float4 color, in float depth)
 	// uniform branching to skip OIT for multiplicative blend when not supported (Settings.Flags is only this option at the moment)
 	// uniform branching to skip OIT when disabled for objects (too far)
 	[branch]
-	if (((blend & OIT_FLAGS_MULTIPLICATIVE) && (SharedData::orderIndependentTransparencySettings.Flags == 0))
+	if (((blend & OIT_FLAGS_MULTIPLICATIVE) && !(SharedData::orderIndependentTransparencySettings.Flags & OIT_SETTINGS_FLAG_CAPTURE_MULTIPLICATIVE))
 		|| (flags & OIT_FLAGS_DISABLED))
 		return color;
 

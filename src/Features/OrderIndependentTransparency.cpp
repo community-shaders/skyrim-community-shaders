@@ -6,8 +6,15 @@
 #include "Features/TerrainBlending.h"
 #include "Features/HDRDisplay.h"
 #include "Deferred.h"
+#include <RE/T/TESWaterSystem.h>
 
 #define I18N_KEY_PREFIX "feature.oit."
+
+namespace
+{
+	constexpr uint OITCaptureMultiplicativeFlag = 1U << 0;
+	constexpr uint OITUnderwaterFlag = 1U << 1;
+}
 
 NLOHMANN_JSON_SERIALIZE_ENUM(OrderIndependentTransparency::Method,
 	{ 
@@ -306,7 +313,7 @@ void OrderIndependentTransparency::DrawSettings()
 	if (ImGui::TreeNodeEx(T(TKEY("compatibility"), "Compatibility"), ImGuiTreeNodeFlags_DefaultOpen)) {
 		if (ImGui::Checkbox(T(TKEY("multiplicative_blend_support"), "Multiplicative Blend Support"), &settings.CaptureMultiplicativeLayer))
 		{
-			featureCB.Flags = settings.CaptureMultiplicativeLayer ? 1 : 0;
+			featureCB.Flags = (featureCB.Flags & OITUnderwaterFlag) | (settings.CaptureMultiplicativeLayer ? OITCaptureMultiplicativeFlag : 0);
 		}
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("multiplicative_blend_support_tooltip"),
@@ -408,7 +415,7 @@ void OrderIndependentTransparency::UpdateShaderConstantBuffer()
 {
 	featureCB.AlphaThreshold = settings.AlphaThreshold;
 	featureCB.DepthThreshold = settings.DepthThreshold;
-	featureCB.Flags = settings.CaptureMultiplicativeLayer ? 1 : 0;
+	featureCB.Flags = (featureCB.Flags & OITUnderwaterFlag) | (settings.CaptureMultiplicativeLayer ? OITCaptureMultiplicativeFlag : 0);
 	featureCB.WBOITAdditiveAlphaScale = settings.WBOITAdditiveAlphaScale;
 	featureCB.WBOITMinProjectedDistance = settings.WBOITMinProjectedDistance;
 	featureCB.WBOITWeightMin = settings.WBOITWeightMin;
@@ -962,6 +969,11 @@ void OrderIndependentTransparency::RestoreGeometry(RE::BSShader* , RE::BSRenderP
 void OrderIndependentTransparency::BeginAlphaGroup()
 {
 	EndWater();
+
+	const auto* waterSystem = RE::TESWaterSystem::GetSingleton();
+	featureCB.Flags = (settings.CaptureMultiplicativeLayer ? OITCaptureMultiplicativeFlag : 0) |
+	                  (waterSystem && waterSystem->playerUnderwater ? OITUnderwaterFlag : 0);
+	globals::state->UpdateSharedData(true, false);
 
 	cameraPos = Util::GetEyePosition();
 	auto cameraWorld = RE::PlayerCamera::GetSingleton()->cameraRoot->world;
