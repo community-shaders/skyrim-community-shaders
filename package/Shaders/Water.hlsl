@@ -1045,7 +1045,6 @@ struct DiffuseOutput
 	float depth;
 	float refractionMul;
 	float3 alphaRefractionColor;
-	float3 alphaRefractionDiffuseColor;
 	float alphaDepth;
 	float alphaRefractionMul;
 	float alphaCoverage;
@@ -1155,7 +1154,6 @@ DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 viewDir
 	output.depth = depth;
 	output.refractionMul = refractionMul;
 	output.alphaRefractionColor = 0;
-	output.alphaRefractionDiffuseColor = 0;
 	output.alphaDepth = 0;
 	output.alphaRefractionMul = 0;
 	output.alphaCoverage = 0;
@@ -1179,13 +1177,8 @@ DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 viewDir
 #				endif
 
 		output.alphaRefractionColor = decodedAlphaColor;
-		output.alphaRefractionDiffuseColor = lerp(ShallowColor.xyz, DeepColor.xyz, alphaDistanceMul.y);
 		output.alphaDepth = alphaRefractionDepth;
-#				if defined(UNDERWATER)
-		output.alphaRefractionMul = 0;
-#				else
 		output.alphaRefractionMul = 1 - pow(saturate((-alphaDistanceMul.x * FogParam.z + FogParam.z) / FogParam.w), FogNearColor.w);
-#				endif
 		output.alphaCoverage = refractionAlphaColor.w;
 	} else
 #				endif
@@ -1204,7 +1197,6 @@ DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 viewDir
 	output.depth = 1;
 	output.refractionMul = 1;
 	output.alphaRefractionColor = 0;
-	output.alphaRefractionDiffuseColor = 0;
 	output.alphaDepth = 0;
 	output.alphaRefractionMul = 0;
 	output.alphaCoverage = 0;
@@ -1404,23 +1396,7 @@ PS_OUTPUT main(PS_INPUT input)
 	}
 #				endif
 
-	float3 opaqueDiffuseColor = lerp(diffuseOutput.refractionColor, diffuseOutput.refractionDiffuseColor, diffuseOutput.refractionMul);
-	float3 diffuseColor = opaqueDiffuseColor;
-	if (diffuseOutput.alphaCoverage > 0.0) {
-		float3 alphaDirColor;
-		float3 alphaAmbientColor;
-		ShadowSampling::ExtractLighting(diffuseOutput.alphaRefractionDiffuseColor, alphaDirColor, alphaAmbientColor);
-
-		alphaDirColor *= dirShadow;
-
-#				if defined(SKYLIGHTING)
-		alphaAmbientColor = ColorManagement::SceneColor::ScaleByLinear(alphaAmbientColor, skylightingDiffuse);
-#				endif
-
-		diffuseOutput.alphaRefractionDiffuseColor = alphaDirColor + alphaAmbientColor;
-		float3 alphaDiffuseColor = lerp(diffuseOutput.alphaRefractionColor, diffuseOutput.alphaRefractionDiffuseColor, diffuseOutput.alphaRefractionMul);
-		diffuseColor = (1.0 - diffuseOutput.alphaCoverage) * diffuseColor + alphaDiffuseColor * diffuseOutput.alphaCoverage;
-	}
+	float3 diffuseColor = lerp(diffuseOutput.refractionColor, diffuseOutput.refractionDiffuseColor, diffuseOutput.refractionMul);
 
 	depthControl = DepthControl * (distanceMul - 1) + 1;
 
@@ -1499,13 +1475,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 #					if defined(VC)
 	float specularFraction = lerp(1, fresnel * surfaceMul, distanceBlendFactor);
-	float3 finalColorPreFog = lerp(opaqueDiffuseColor, specularColor, specularFraction) + sunColor * sunMul;
-	if (diffuseOutput.alphaCoverage > 0.0) {
-		float alphaSpecularFraction = lerp(1, fresnel * diffuseOutput.alphaRefractionMul, distanceBlendFactor);
-		float3 alphaDiffuseColor = lerp(diffuseOutput.alphaRefractionColor, diffuseOutput.alphaRefractionDiffuseColor, diffuseOutput.alphaRefractionMul);
-		float3 alphaFinalColorPreFog = lerp(alphaDiffuseColor, specularColor, alphaSpecularFraction) + sunColor * sunMul;
-		finalColorPreFog = (1.0 - diffuseOutput.alphaCoverage) * finalColorPreFog + alphaFinalColorPreFog * diffuseOutput.alphaCoverage;
-	}
+	float3 finalColorPreFog = lerp(diffuseColor, specularColor, specularFraction) + sunColor * sunMul;
 
 #						if defined(PHYSICAL_SKY)
 	if (SharedData::physSkyData.enabled) {
@@ -1579,10 +1549,6 @@ PS_OUTPUT main(PS_INPUT input)
 	} else {
 		finalColorPreFog = lerp(diffuseOutput.refractionDiffuseColor, specularColor, specularFraction) + sunColor * depthControl.w;
 	}
-	float3 alphaFinalColorPreFog = 0;
-	if (diffuseOutput.alphaCoverage > 0.0) {
-		alphaFinalColorPreFog = lerp(diffuseOutput.alphaRefractionDiffuseColor, specularColor, specularFraction) + sunColor * depthControl.w;
-	}
 
 #						if defined(PHYSICAL_SKY)
 	if (SharedData::physSkyData.enabled) {
@@ -1615,35 +1581,20 @@ PS_OUTPUT main(PS_INPUT input)
 				preFogColor = exponentialHeightFog.xyz;
 				preFogColor *= GetWaterFogFade();
 				finalColorPreFog = lerp(finalColorPreFog, preFogColor, exponentialHeightFog.w);
-				if (diffuseOutput.alphaCoverage > 0.0) {
-					alphaFinalColorPreFog = lerp(alphaFinalColorPreFog, preFogColor, exponentialHeightFog.w);
-				}
 			} else {
 				preFogColor *= GetWaterFogFade();
 				finalColorPreFog = lerp(finalColorPreFog, preFogColor, fogDistanceFactor);
-				if (diffuseOutput.alphaCoverage > 0.0) {
-					alphaFinalColorPreFog = lerp(alphaFinalColorPreFog, preFogColor, fogDistanceFactor);
-				}
 				float3 expFogColor = exponentialHeightFog.xyz * GetWaterFogFade();
 				finalColorPreFog = lerp(finalColorPreFog, expFogColor, exponentialHeightFog.w);
-				if (diffuseOutput.alphaCoverage > 0.0) {
-					alphaFinalColorPreFog = lerp(alphaFinalColorPreFog, expFogColor, exponentialHeightFog.w);
-				}
 			}
 		} else {
 			preFogColor *= GetWaterFogFade();
 			finalColorPreFog = lerp(finalColorPreFog, preFogColor, fogDistanceFactor);
-			if (diffuseOutput.alphaCoverage > 0.0) {
-				alphaFinalColorPreFog = lerp(alphaFinalColorPreFog, preFogColor, fogDistanceFactor);
-			}
 		}
 #						else
 		preFogColor *= GetWaterFogFade();
 
 		finalColorPreFog = lerp(finalColorPreFog, preFogColor, fogDistanceFactor);
-		if (diffuseOutput.alphaCoverage > 0.0) {
-			alphaFinalColorPreFog = lerp(alphaFinalColorPreFog, preFogColor, fogDistanceFactor);
-		}
 #						endif
 	}
 
@@ -1683,7 +1634,7 @@ PS_OUTPUT main(PS_INPUT input)
 #						endif
 			alphaRefractionColor = lerp(alphaRefractionColor, alphaFogColor, alphaFogFactor);
 		}
-		float3 alphaFinalColor = lerp(alphaRefractionColor, alphaFinalColorPreFog, diffuseOutput.alphaRefractionMul);
+		float3 alphaFinalColor = lerp(alphaRefractionColor, finalColorPreFog, diffuseOutput.alphaRefractionMul);
 		finalColor = (1.0 - diffuseOutput.alphaCoverage) * finalColor + alphaFinalColor * diffuseOutput.alphaCoverage;
 	}
 #						if defined(WETNESS_EFFECTS) && defined(DEBUG_WETNESS_EFFECTS)
