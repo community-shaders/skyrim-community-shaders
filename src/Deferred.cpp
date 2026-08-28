@@ -292,16 +292,9 @@ void Deferred::StartDeferred()
 		MASKS2
 	};
 
-	const auto& proceduralGrass = globals::features::proceduralGrass;
-	const bool proceduralGrassEnabled = proceduralGrass.loaded && proceduralGrass.settings.Enabled && !globals::state->isMapMenuOpen;
-	if (!proceduralGrassEnabled) {
-		for (uint i = 2; i < 8; i++) {
-			renderTargets[i] = targets[i];                                             // We must use unused targets to be indexable
-			setRenderTargetMode[i] = RE::BSGraphics::SetRenderTargetMode::SRTM_CLEAR;  // Dirty from last frame, this calls ClearRenderTargetView once
-		}
-	} else {
-		renderTargets[7] = targets[7];
-		setRenderTargetMode[7] = RE::BSGraphics::SetRenderTargetMode::SRTM_CLEAR;
+	for (uint i = 2; i < 8; i++) {
+		renderTargets[i] = targets[i];                                             // We must use unused targets to be indexable
+		setRenderTargetMode[i] = RE::BSGraphics::SetRenderTargetMode::SRTM_CLEAR;  // Dirty from last frame, this calls ClearRenderTargetView once
 	}
 
 	stateUpdateFlags.set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);  // Run OMSetRenderTargets again
@@ -318,10 +311,6 @@ void Deferred::StartDeferred()
 	PrepassPasses();
 
 	OverrideBlendStates();
-
-	if (proceduralGrassEnabled) {
-		proceduralGrass.DeferredRendering();
-	}
 }
 
 void Deferred::DeferredPasses()
@@ -360,6 +349,9 @@ void Deferred::DeferredPasses()
 	bool interior = Util::IsInterior();
 
 	auto& skylighting = globals::features::skylighting;
+	auto& proceduralGrass = globals::features::proceduralGrass;
+	if (proceduralGrass.loaded && proceduralGrass.settings.Enabled && !globals::state->isMapMenuOpen)
+		proceduralGrass.DeferredRendering();
 
 	auto& ssgi = globals::features::screenSpaceGI;
 	if (ssgi.loaded)
