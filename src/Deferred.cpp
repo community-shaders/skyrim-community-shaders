@@ -415,10 +415,6 @@ void Deferred::DeferredPasses()
 		};
 		context->CSSetSamplers(0, ARRAYSIZE(samplers), samplers);
 
-		// Terrain albedo is only complete now, so darken it under grass just before the composite reads it.
-		if (globals::features::proceduralGrass.loaded)
-			globals::features::proceduralGrass.DarkenTerrainUnderGrass();
-
 		context->CSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
 		context->CSSetShaderResources(SKYLIGHTING_COVERAGE_SLOT, ARRAYSIZE(skylightingCoverageSrvs), skylightingCoverageSrvs);
 		globals::features::viewAtmosphere.Bind(true);
@@ -455,8 +451,11 @@ void Deferred::DeferredPasses()
 		context->CSSetShader(nullptr, nullptr, 0);
 	}
 
-	if (proceduralGrass.loaded)
+	if (proceduralGrass.loaded) {
+		// Resolve indirect lighting and reflections before applying the grass canopy darkening.
+		proceduralGrass.DarkenTerrainUnderGrass();
 		proceduralGrass.ForwardRenderFar();
+	}
 
 	if (dynamicCubemaps.loaded)
 		dynamicCubemaps.PostDeferred();
