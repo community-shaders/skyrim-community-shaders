@@ -10,6 +10,9 @@ SamplerState SampColorSampler : register(s0);
 #	include "ExponentialHeightFog/ExponentialHeightFog.hlsli"
 #endif
 #include "Common/ViewMedium.hlsli"
+#if defined(ATMOSPHERIC_OPTICS) && defined(PHYSICAL_SKY)
+#	include "AtmosphericOptics/AtmosphericOptics.hlsli"
+#endif
 
 Texture2D<float> TexMediumDepth : register(t40);
 RWTexture2D<float4> MainRW : register(u0);
@@ -26,6 +29,15 @@ RWTexture2D<float4> MainRW : register(u0);
 	float4 position = mul(FrameBuffer::CameraViewProjInverse, float4(uv * float2(2, -2) + float2(-1, 1), depth, 1));
 	position.xyz /= position.w;
 	float4 color = MainRW[pixel];
-	color.rgb = PreExposure::Encode(ViewMedium::CompositeViewMedium(PreExposure::Decode(color.rgb), position.xyz, uv, SampColorSampler, fullCloudRay));
+	float3 composed = ViewMedium::CompositeViewMedium(PreExposure::Decode(color.rgb), position.xyz, uv, SampColorSampler, fullCloudRay);
+#if defined(ATMOSPHERIC_OPTICS) && defined(PHYSICAL_SKY)
+	// Halos go on the finished sky and fade out behind thick cloud
+	[branch] if (fullCloudRay && SharedData::physSkyData.enabled && AtmosphericOptics::Enabled())
+	{
+		const float cloudT = SharedData::physSkyData.enableVolumetricClouds ? PhysSky::TexVolTr.SampleLevel(SampColorSampler, FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(uv), 0) : 1.0;
+		composed = AtmosphericOptics::ApplyPhysicalSky(composed, normalize(position.xyz), cloudT);
+	}
+#endif
+	color.rgb = PreExposure::Encode(composed);
 	MainRW[pixel] = color;
 }

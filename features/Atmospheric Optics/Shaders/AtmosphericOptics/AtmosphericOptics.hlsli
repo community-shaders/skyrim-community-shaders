@@ -1,0 +1,435 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-GPL-3.0-with-Modding-Exception
+
+// Ice crystal halos: 22° halo, tangent arcs, sun dogs, circumzenithal arc, parhelic circle and light pillar
+#include "Common/ColorManagement.hlsli"
+
+// Same stages as the colour management it relies on
+#if defined(PSHADER) || defined(CSHADER) || defined(COMPUTESHADER)
+namespace AtmosphericOptics
+{
+	// Gains are relative to the sky behind them, so they hold at any exposure
+	static const float AureoleIntensity = 0.3;
+	static const float HaloIntensity = 1.0;
+	static const float HaloInnerDarkening = 0.15;
+	static const float TangentArcIntensity = 0.35;
+	static const float TangentWingIntensity = 1.5;
+	static const float SunDogIntensity = 16.0;
+	static const float SunDogWobbleMin = 0.3;  // degrees of plate tilt, sets how tall the sun dogs are
+	static const float SunDogWobbleMax = 1.2;
+	static const float SunDogGlowIntensity = 1.0;
+	static const float SunDogGlowMin = 1.5;  // degrees of white streak outside the colours
+	static const float SunDogGlowMax = 2.5;
+	static const float SunDogAsymmetry = 0.5;  // how unequal the left and right sun dogs can get
+	static const float Parhelia120Intensity = 0.25;
+	static const float SunDogDriftSpeed = 0.002;  // how fast each sun dog drifts in size and brightness
+	static const float CzaIntensity = 0.45;
+	static const float ParhelicIntensity = 0.2;
+	static const float ParhelicReach = 100.0;  // degrees from the sun where the arcs fade out
+	static const float PillarIntensity = 1.5;
+	static const float SparkleIntensity = 4.0;  // diamond dust glints near the light
+	static const float Patchiness = 0.4;
+	static const float PhysicalSkyGain = 1.6;  // the finished Physical Sky is hazier, so halos need a lift
+	static const float MasserHaloScale = 0.6;
+	static const float SecundaHaloScale = 0.35;
+	static const float MoonLightShare = 0.6;  // how much moonlight lifts the dark sky under a moon halo
+	static const float MoonBlurRadius = 0.75 * 0.0174532925;
+
+	// Smeared by the sun's disc and imperfect crystals, so only the inner edge stays red
+	static const float HaloSaturation = 2.3;
+	static const float SunDogSaturation = 1.8;
+	static const float CzaSaturation = 1.0;
+
+	static const float Deg = 0.0174532925;
+	static const float RealSunRadius = 0.2666 * 0.0174532925;
+	static const float SkySunRadius = 0.53 * 0.0174532925;  // Physical Sky's default disc, so both skies match
+	static const float3 IceIndex = float3(1.3072, 1.3104, 1.3164);  // red, green, blue
+
+	// Seven wavelengths from violet to red, with ice's index and their share of each RGB channel
+	static const uint SpectrumSamples = 7;
+	static const float SpectrumIndex[7] = { 1.3195, 1.3170, 1.3133, 1.3110, 1.3098, 1.3082, 1.3070 };
+	static const float3 SpectrumColor[7] = {
+		float3(0.35, 0.0, 1.0) / float3(3.65, 3.05, 2.6),
+		float3(0.0, 0.1, 1.0) / float3(3.65, 3.05, 2.6),
+		float3(0.0, 0.8, 0.6) / float3(3.65, 3.05, 2.6),
+		float3(0.3, 1.0, 0.0) / float3(3.65, 3.05, 2.6),
+		float3(1.0, 0.8, 0.0) / float3(3.65, 3.05, 2.6),
+		float3(1.0, 0.35, 0.0) / float3(3.65, 3.05, 2.6),
+		float3(1.0, 0.0, 0.0) / float3(3.65, 3.05, 2.6)
+	};
+	static const float3 Luma = float3(0.2126, 0.7152, 0.0722);
+
+	// Which crystals are in the air, each 0 to 1; the day's display comes from the CPU
+	struct Display
+	{
+		float ring;      // randomly oriented columns: 22° and 46° halos
+		float plates;    // horizontal plates: sun dogs, pillar, circumzenithal arc
+		float columns;   // horizontal columns: tangent arc wings
+		float parhelic;  // the white band through the sun dogs, only in rich displays
+		float washout;   // thin cirrostratus that blurs and greys everything
+		float wobble;    // plate tilt, 0 = small crisp sun dogs
+	};
+
+	float Sq(float x) { return x * x; }
+	float3 Sq(float3 x) { return x * x; }
+
+	float3 Saturate(float3 c, float s) { return lerp(dot(c, Luma).xxx, c, s); }
+
+	// Minimum deviation through an ice prism, per colour channel
+	float3 MinDeviation(float3 n, float prismAngle)
+	{
+		return 2.0 * asin(saturate(n * sin(0.5 * prismAngle))) - prismAngle;
+	}
+
+	// Sharp edge at the minimum deviation, then a bright core and a soft tail away from the light
+	float RingProfile(float x, float edge, float edgeWidth, float coreTail, float softTail, float softShare)
+	{
+		float d = x - edge;
+		float rise = saturate(d / edgeWidth + 0.5);
+		rise = rise * rise * (3.0 - 2.0 * rise);
+		float o = max(d, 0.0);
+		return rise * lerp(exp(-o / coreTail), exp(-o / softTail), softShare);
+	}
+
+	// Ring around the light from randomly oriented prisms, summed over the spectrum
+	float3 HaloSpectrum(float theta, float prismAngle, float edgeWidth, float coreTail, float softTail)
+	{
+		float3 result = 0.0;
+		[unroll] for (uint i = 0; i < SpectrumSamples; i++)
+		{
+			float edge = 2.0 * asin(saturate(SpectrumIndex[i] * sin(0.5 * prismAngle))) - prismAngle;
+			result += SpectrumColor[i] * RingProfile(theta, edge, edgeWidth, coreTail, softTail, 0.06);
+		}
+		return result;
+	}
+
+	// Sun dog offset along the parhelic circle for plates at this light elevation
+	float SunDogAzimuth(float n, float sinH, float cosH)
+	{
+		float nEff = sqrt(max(Sq(n) - sinH * sinH, 0.0)) / cosH;
+		return 2.0 * asin(saturate(0.5 * nEff)) - 60.0 * Deg;
+	}
+
+	// Only red and violet are solved exactly; the colours between are spaced linearly, which is close enough
+	float3 SunDogSpectrum(float azimuth, float sinH, float cosH, float edgeWidth, float coreTail)
+	{
+		float redAz = SunDogAzimuth(SpectrumIndex[6], sinH, cosH);
+		float violetAz = SunDogAzimuth(SpectrumIndex[0], sinH, cosH);
+		float3 result = 0.0;
+		[unroll] for (uint i = 0; i < SpectrumSamples; i++)
+		{
+			float t = (SpectrumIndex[i] - SpectrumIndex[6]) / (SpectrumIndex[0] - SpectrumIndex[6]);
+			float dogAz = lerp(redAz, violetAz, t);
+			result += SpectrumColor[i] * RingProfile(azimuth * cosH, dogAz * cosH, edgeWidth, coreTail, 3.0 * coreTail, 0.08);
+		}
+		return result;
+	}
+
+	// Circumzenithal arc band over the spectrum
+	float3 CzaSpectrum(float viewElev, float cosH, float width)
+	{
+		float3 arg = Sq(IceIndex) - cosH * cosH;
+		float3 arcElev = asin(sqrt(saturate(arg)));
+		return (arg <= 1.0 ? 1.0 : 0.0) * exp(-Sq((viewElev - arcElev) / width));
+	}
+
+	// Tangent arc wing: dist runs outward from the light along the arc's normal
+	float3 TangentSpectrum(float dist, float edgeWidth)
+	{
+		float3 result = 0.0;
+		[unroll] for (uint i = 0; i < SpectrumSamples; i++)
+		{
+			float edge = 2.0 * asin(saturate(SpectrumIndex[i] * 0.5)) - 60.0 * Deg;
+			result += SpectrumColor[i] * RingProfile(dist, edge, edgeWidth, 0.6 * Deg, 2.5 * Deg, 0.2);
+		}
+		return result;
+	}
+
+	float Hash(float3 p)
+	{
+		p = frac(p * 0.3183099 + 0.1);
+		p *= 17.0;
+		return frac(p.x * p.y * p.z * (p.x + p.y + p.z));
+	}
+
+	// Smooth noise along time only, two hashes instead of eight
+	float TimeNoise(float t, float seed)
+	{
+		float i = floor(t);
+		float f = frac(t);
+		float a = frac(sin(i * 127.1 + seed * 311.7) * 43758.5453);
+		float b = frac(sin((i + 1.0) * 127.1 + seed * 311.7) * 43758.5453);
+		return lerp(a, b, f * f * (3.0 - 2.0 * f));
+	}
+
+	float ValueNoise(float3 p)
+	{
+		float3 i = floor(p);
+		float3 f = frac(p);
+		f = f * f * (3.0 - 2.0 * f);
+		return lerp(lerp(lerp(Hash(i), Hash(i + float3(1, 0, 0)), f.x), lerp(Hash(i + float3(0, 1, 0)), Hash(i + float3(1, 1, 0)), f.x), f.y),
+			lerp(lerp(Hash(i + float3(0, 0, 1)), Hash(i + float3(1, 0, 1)), f.x), lerp(Hash(i + float3(0, 1, 1)), Hash(i + float3(1, 1, 1)), f.x), f.y), f.z);
+	}
+
+	// Cirrus is streaky, so the ice haze is stretched along the wind and drifts slowly
+	float Patches(float3 dir, float time)
+	{
+		float3 s = float3(dir.x * 2.2 + dir.y * 0.7, dir.y * 8.0 - dir.x * 2.5, dir.z * 8.0);
+		float3 p = s + float3(time * 0.006, time * 0.002, 0.0);
+		float n = ValueNoise(p * 1.6);
+		return lerp(1.0, smoothstep(0.25, 0.75, n), Patchiness);
+	}
+
+	// Diamond dust: tiny crystals catching the light as brief glints, thickest near the light
+	float Sparkles(float3 viewDir, float theta, float time)
+	{
+		float3 p = viewDir * 700.0;
+		float3 cell = floor(p);
+		float seed = Hash(cell);
+		[branch] if (seed < 0.993) return 0.0;
+		float3 offset = p - cell - (0.3 + 0.4 * frac(seed * float3(13.1, 7.7, 3.3)));
+		float glint = exp(-dot(offset, offset) * 30.0);
+		float twinkle = smoothstep(0.6, 1.0, Hash(cell + floor(time * 4.0 + seed * 10.0)));
+		return glint * twinkle * exp(-theta / (25.0 * Deg));
+	}
+
+	Display GetDisplay()
+	{
+		const float4 crystals = SharedData::atmosphericOpticsSettings.Crystals;
+		const float4 look = SharedData::atmosphericOpticsSettings.Look;
+		Display d;
+		d.ring = crystals.x;
+		d.plates = crystals.y;
+		d.columns = crystals.z;
+		d.parhelic = crystals.w;
+		d.washout = look.x;
+		d.wobble = look.y;
+		return d;
+	}
+
+	bool Enabled() { return SharedData::atmosphericOpticsSettings.Enabled != 0; }
+
+	// sunRadius is the light's angular radius in radians; the rings stay put, only their edges blur
+	float4 Render(float3 viewDir, float3 lightDir, float3 lightColor, float sunRadius, float time)
+	{
+		lightDir = normalize(lightDir);
+		float lightElev = asin(clamp(lightDir.z, -1.0, 1.0));
+		float viewElev = asin(clamp(viewDir.z, -1.0, 1.0));
+		float theta = acos(clamp(dot(viewDir, lightDir), -1.0, 1.0));
+		// Most of the sky is far from every halo, so leave before any of the heavier work
+		bool nearLight = theta < 40.0 * Deg;
+		bool onParhelic = abs(viewElev - lightElev) < 4.0 * Deg;
+		bool nearZenith = viewElev > 50.0 * Deg && lightElev < 32.5 * Deg;
+		[branch] if (lightElev < -6.0 * Deg || !(nearLight || onParhelic || nearZenith)) return float4(0.0, 0.0, 0.0, 1.0);
+
+		Display show = GetDisplay();
+		sunRadius = clamp(sunRadius, 0.05 * Deg, 5.0 * Deg);
+		float discBlur = sunRadius * (1.0 + 2.0 * show.washout);  // each point on the disc casts its own ring
+		float discScale = sunRadius / RealSunRadius;
+		float colorLoss = saturate(1.0 / (1.0 + 0.15 * (discScale - 1.0))) * (1.0 - 0.75 * show.washout);
+		float2 vh = viewDir.xy;
+		float2 lh = lightDir.xy;
+		float az = atan2(vh.x * lh.y - vh.y * lh.x, dot(vh, lh));
+		float absAz = abs(az);
+		float dy = viewElev - lightElev;
+		float cosH = cos(lightElev);
+		float sinH = sin(lightElev);
+		float daylight = smoothstep(-1.0 * Deg, 2.0 * Deg, lightElev);
+
+		// Soft glow round the light from the same ice haze
+		float3 color = 0.0;
+		[branch] if (theta < 40.0 * Deg)
+			color = AureoleIntensity * daylight * (0.7 * exp(-theta / (2.5 * Deg)) + 0.3 * exp(-theta / (10.0 * Deg)));
+		float darken = 0.0;
+
+		// Randomly oriented columns: the 22° halo
+		[branch] if (theta < 36.0 * Deg && daylight > 0.0)
+		{
+			float3 d22 = MinDeviation(IceIndex, 60.0 * Deg);
+			float ringEdge = sqrt(Sq(0.3 * Deg) + Sq(discBlur));
+			// The colour sits in the first couple of degrees; past that the tail is white, so one sample does
+			float3 ring = RingProfile(theta, d22.g, ringEdge, max(0.25 * Deg, discBlur), 3.5 * Deg, 0.06).xxx;
+			[branch] if (theta < d22.r + 2.5 * Deg)
+				ring = HaloSpectrum(theta, 60.0 * Deg, ringEdge, max(0.25 * Deg, discBlur), 3.5 * Deg);
+
+			// Plates near the sun dogs light the sides; only aligned columns light the top and bottom
+			float up = dy / max(theta, 1e-3);
+			float lowSun = 1.0 - smoothstep(15.0 * Deg, 45.0 * Deg, lightElev);
+			float sides = lerp(1.0, lerp(0.5, 1.0, 1.0 - up * up), show.plates * lowSun);
+			float tangent = TangentArcIntensity * show.columns * lowSun * (pow(saturate(up), 6.0) + 0.5 * pow(saturate(-up), 6.0));
+
+			color += max(Saturate(HaloIntensity * show.ring * sides * (1.0 + tangent) * ring, HaloSaturation * colorLoss), 0.0);
+			float inside = 1.0 - smoothstep(d22.r - ringEdge, d22.r, theta);
+			darken = HaloInnerDarkening * saturate(show.ring + 0.2) * inside * smoothstep(3.0 * Deg, 10.0 * Deg, theta) * daylight;
+		}
+
+		// Horizontal columns: upper and lower tangent arcs, wings that lift away from the ring at low sun
+		[branch] if (show.columns > 0.0 && lightElev < 45.0 * Deg && theta < 40.0 * Deg && abs(dy) > 5.0 * Deg && daylight > 0.0)
+		{
+			float x = az * cos(viewElev);
+			// Gull wing: a sharp dip onto the ring with steep arms at low sun, hugging the ring as it climbs
+			float bend = lerp(0.9, -0.6, smoothstep(5.0 * Deg, 35.0 * Deg, lightElev));
+			float dist = abs(dy) - bend * pow(abs(x), 1.4) * sign(dy);
+			float lowerArc = 0.5 * step(0.0, viewElev) * smoothstep(15.0 * Deg, 30.0 * Deg, lightElev);
+			float lower = dy < 0.0 ? lowerArc : 1.0;
+			float wing = exp(-Sq(x / (22.0 * Deg))) * (1.0 - smoothstep(32.0 * Deg, 40.0 * Deg, theta));
+			float3 arc = TangentSpectrum(dist, sqrt(Sq(0.35 * Deg) + Sq(discBlur)));
+			color += max(Saturate(TangentWingIntensity * show.columns * wing * lower * arc, HaloSaturation * colorLoss), 0.0);
+		}
+
+		// Horizontal plates: sun dogs sit at the light's elevation and drift out as it climbs
+		[branch] if (abs(dy) < 10.0 * Deg && lightElev < 61.0 * Deg && absAz < 60.0 * Deg && daylight > 0.0)
+		{
+			// Each side gets its own slowly drifting tilt, glow and brightness
+			float side = az >= 0.0 ? 1.0 : -1.0;
+			float vary = TimeNoise(time * SunDogDriftSpeed, side * 5.3 + 1.7);
+			float tilt = saturate(show.wobble + 0.3 * (vary - 0.5));
+			float wobble = lerp(SunDogWobbleMin, SunDogWobbleMax, tilt) * Deg;
+			float glowLength = lerp(SunDogGlowMin, SunDogGlowMax, vary) * Deg;
+			float sideGain = lerp(1.0 - SunDogAsymmetry, 1.0, vary);
+
+			float spread = sqrt(Sq(wobble + lightElev * 0.04) + Sq(sunRadius));
+			float fade = 1.0 - smoothstep(30.0 * Deg, 58.0 * Deg, lightElev);
+			// Wobblier plates spread the same light over a bigger, dimmer spot
+			float energy = (0.9 * Deg) / spread;
+			float gain = show.plates * sideGain * sqrt(saturate(energy)) * fade;
+
+			float dogEdge = sqrt(Sq(0.15 * Deg + 0.03 * wobble) + Sq(0.5 * discBlur));
+			// A warm edge on the ring line that runs into white within a degree
+			float coreTail = max(0.18 * Deg, 0.4 * discBlur) + 0.05 * wobble;
+			float3 dog = SunDogSpectrum(absAz, sinH, cosH, dogEdge, coreTail);
+			color += max(Saturate(SunDogIntensity * gain * exp(-Sq(dy / spread)) * dog, SunDogSaturation * colorLoss), 0.0);
+
+			// White streak running outward from the dog, level with the light
+			float dogAz = SunDogAzimuth(SpectrumIndex[3], sinH, cosH);
+			float past = (absAz - dogAz) * cosH;
+			float along = smoothstep(-0.5 * Deg, 1.0 * Deg, past) * exp(-max(past, 0.0) / glowLength);
+			color += SunDogGlowIntensity * gain * along * exp(-Sq(dy / max(0.5 * spread, 0.5 * Deg)));
+		}
+
+		// 120° parhelia: faint white spots on the parhelic circle from rays bouncing inside the plates
+		[branch] if (show.parhelic > 0.0 && abs(dy) < 4.0 * Deg && absAz > 100.0 * Deg && absAz < 140.0 * Deg && daylight > 0.0)
+		{
+			float spot = exp(-Sq((absAz - 120.0 * Deg) / (2.5 * Deg))) * exp(-Sq(dy / (1.2 * Deg)));
+			color += Parhelia120Intensity * show.parhelic * spot * (1.0 - smoothstep(20.0 * Deg, 45.0 * Deg, lightElev));
+		}
+
+		// Plates, top face in and side face out: circumzenithal arc, red toward the light
+		[branch] if (lightElev > 0.0 && lightElev < 32.5 * Deg && viewElev > 50.0 * Deg)
+		{
+			float3 band = CzaSpectrum(viewElev, cosH, sqrt(Sq(1.0 * Deg) + Sq(discBlur)));
+			float span = sqrt(saturate((cos(absAz) - 0.5) * 2.0));
+			float fade = smoothstep(0.0, 10.0 * Deg, lightElev) * (1.0 - smoothstep(24.0 * Deg, 32.0 * Deg, lightElev));
+			color += Saturate(CzaIntensity * show.plates * band * span * fade, CzaSaturation * colorLoss);
+		}
+
+		// Parhelic arcs: soft wispy white bands running out from the sun dogs
+		[branch] if (show.parhelic > 0.0 && abs(dy) < 4.0 * Deg && absAz < ParhelicReach * Deg && daylight > 0.0)
+		{
+			float width = lerp(0.5, 1.2, show.wobble) * Deg;
+			float band = exp(-Sq(dy / width));
+			// Faint between the light and the sun dogs, full strength outside them
+			float fromDog = lerp(0.25, 1.0, smoothstep(20.0 * Deg, 26.0 * Deg, absAz)) * smoothstep(3.0 * Deg, 8.0 * Deg, absAz);
+			float reach = lerp(1.0, 0.3, smoothstep(26.0 * Deg, 70.0 * Deg, absAz));
+			reach *= 1.0 - smoothstep(0.6 * ParhelicReach * Deg, ParhelicReach * Deg, absAz);
+			// The band comes and goes along its length as the cirrus thins
+			float wisp = smoothstep(0.25, 0.8, ValueNoise(float3(az * 9.0, dy * 25.0, time * 0.02)));
+			float lowSun = 1.0 - smoothstep(30.0 * Deg, 50.0 * Deg, lightElev);
+			color += ParhelicIntensity * show.parhelic * band * fromDog * reach * lowSun * lerp(0.3, 1.0, wisp);
+		}
+
+		// Light pillar: plates mirror a low light into a column above it and down to the horizon
+		[branch] if (lightElev < 22.0 * Deg && absAz < 10.0 * Deg)
+		{
+			float h = absAz * cos(viewElev);
+			float core = max(0.5 * Deg, 1.2 * sunRadius);
+			float width = 0.75 * exp(-Sq(h / core)) + 0.25 * exp(-Sq(h / (3.0 * core)));
+			float y = viewElev - max(lightElev, 0.0);
+			float upLength = lerp(4.0, 10.0, show.plates) * Deg;
+			float height = y >= 0.0 ? exp(-y / upLength) : exp(y / (2.5 * Deg)) * step(0.0, viewElev);
+			float fade = smoothstep(-5.0 * Deg, -1.0 * Deg, lightElev) * (1.0 - smoothstep(12.0 * Deg, 22.0 * Deg, lightElev));
+			color += PillarIntensity * show.plates * width * height * fade;
+		}
+
+		[branch] if (SparkleIntensity > 0.0 && theta < 40.0 * Deg && daylight > 0.0)
+			color += SparkleIntensity * show.plates * (1.0 - show.washout) * Sparkles(viewDir, theta, time);
+
+		[branch] if (all(color <= 0.0) && darken <= 0.0) return float4(0.0, 0.0, 0.0, 1.0);
+		float amount = smoothstep(-0.5 * Deg, 3.0 * Deg, viewElev) * Patches(viewDir, time);
+		amount *= (1.0 - 0.35 * show.washout) * SharedData::atmosphericOpticsSettings.Look.z;
+		// Only the hue of the light matters here; no usable colour falls back to white
+		float lightLuma = dot(max(lightColor, 0.0), Luma);
+		float3 tint = lightLuma > 1e-6 ? max(lightColor, 0.0) / lightLuma : 1.0;
+		return float4(color * tint * amount, 1.0 - darken * amount);
+	}
+
+	float4 Combine(float4 a, float4 b, float scale)
+	{
+		return float4(a.rgb + b.rgb * scale, a.a * lerp(1.0, b.a, scale));
+	}
+
+	float BodyRadius(float radius, float fallback)
+	{
+		return radius > 0.0 ? radius : fallback;
+	}
+
+	// Halo light scales with the sky's own brightness, so it holds at any exposure; blended in linear working space
+	float3 ApplyOptics(float3 sceneSky, float4 optics, float minLuma = 0.0)
+	{
+		float3 sky = ColorManagement::SceneToLinear(sceneSky);
+		float3 halo = Color::LinearSRGBToWorking(optics.rgb);
+		return ColorManagement::LinearToScene(max(sky * optics.a + halo * max(Color::RGBToLuminance(sky), minLuma), 0.0));
+	}
+
+	bool MoonHalosVisible(float3 sunDir) { return sunDir.z < -0.1 && SharedData::atmosphericOpticsSettings.Look.w > 0.0; }
+
+	// The night sky round a moon is near black, so moon halos borrow a little of the moonlight
+	float MoonFloor(float3 masserColor, float3 secundaColor)
+	{
+		return MoonLightShare * max(Color::RGBToLuminance(max(masserColor, 0.0)), Color::RGBToLuminance(max(secundaColor, 0.0)));
+	}
+
+	float4 RenderMoons(float3 viewDir, float3 masserDir, float3 masserColor, float masserRadius, float3 secundaDir, float3 secundaColor, float secundaRadius, float time)
+	{
+		// Skyrim's moons are drawn huge; blurring their rings by that much would wipe them out
+		float4 masser = Render(viewDir, normalize(masserDir), masserColor, min(masserRadius, MoonBlurRadius), time);
+		float4 secunda = Render(viewDir, normalize(secundaDir), secundaColor, min(secundaRadius, MoonBlurRadius), time);
+		return Combine(Combine(float4(0.0, 0.0, 0.0, 1.0), masser, MasserHaloScale), secunda, SecundaHaloScale);
+	}
+
+	// Halos for the vanilla sky dome
+	float3 ApplySky(float3 sceneSky, float3 viewDir)
+	{
+		const float time = SharedData::atmosphericOpticsSettings.Time;
+		const float3 sunDir = normalize(SharedData::SunDirection.xyz);
+		float3 color = ApplyOptics(sceneSky, Render(viewDir, sunDir, SharedData::SunColor.xyz, SkySunRadius, time));
+		[branch] if (MoonHalosVisible(sunDir))
+		{
+			float4 moons = RenderMoons(viewDir, SharedData::MasserDirection.xyz, SharedData::MasserColor.xyz, 8.0 * Deg,
+				SharedData::SecundaDirection.xyz, SharedData::SecundaColor.xyz, 4.0 * Deg, time);
+			color = ApplyOptics(color, moons, MoonFloor(SharedData::MasserColor.xyz, SharedData::SecundaColor.xyz));
+		}
+		return color;
+	}
+
+#if defined(PHYSICAL_SKY)
+	// Halos for Physical Sky's own sun and moons; cloudT is the cloud transmittance in front of the sky
+	float3 ApplyPhysicalSky(float3 sky, float3 viewDir, float cloudT)
+	{
+		// Thin ice cloud carries the halo, thick cloud hides it
+		const float clear = smoothstep(0.3, 0.8, cloudT);
+		const SharedData::PhysSkyData data = SharedData::physSkyData;
+		const float time = SharedData::atmosphericOpticsSettings.Time;
+		const float3 sunDir = normalize(data.sunDir);
+		float4 sun = Render(viewDir, sunDir, data.sunlightColor, BodyRadius(data.diskAngularRadius.x, SkySunRadius), time);
+		float3 color = ApplyOptics(sky, Combine(float4(0.0, 0.0, 0.0, 1.0), float4(sun.rgb * PhysicalSkyGain, sun.a), clear));
+		[branch] if (MoonHalosVisible(sunDir))
+		{
+			float4 moons = RenderMoons(viewDir, data.masserDir, data.masserColor, BodyRadius(data.diskAngularRadius.y, 8.0 * Deg),
+				data.secundaDir, data.secundaColor, BodyRadius(data.diskAngularRadius.z, 4.0 * Deg), time);
+			color = ApplyOptics(color, Combine(float4(0.0, 0.0, 0.0, 1.0), moons, clear), MoonFloor(data.masserColor, data.secundaColor));
+		}
+		return color;
+	}
+#endif
+}
+#endif

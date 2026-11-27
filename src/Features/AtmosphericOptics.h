@@ -1,0 +1,91 @@
+#pragma once
+
+#include "Buffer.h"
+
+#include <chrono>
+
+struct AtmosphericOptics : Feature
+{
+public:
+	virtual inline std::string GetName() override { return "Atmospheric Optics"; }
+	virtual std::string GetDisplayName() override { return T("feature.atmospheric_optics.name", "Atmospheric Optics"); }
+	virtual inline std::string GetShortName() override { return "AtmosphericOptics"; }
+	virtual inline std::string_view GetShaderDefineName() override { return "ATMOSPHERIC_OPTICS"; }
+	virtual std::string_view GetCategory() const override { return FeatureCategories::kSky; }
+	virtual std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
+	{
+		return { T("feature.atmospheric_optics.description", "Ice crystal halos around the sun and moons, driven by the weather."),
+			{ T("feature.atmospheric_optics.key_feature_1", "22° halo, sun dogs, light pillars and tangent arcs from real ice optics"),
+				T("feature.atmospheric_optics.key_feature_2", "Most common on clear days in cold regions, never in rain"),
+				T("feature.atmospheric_optics.key_feature_3", "A different display each day, with rare full displays"),
+				T("feature.atmospheric_optics.key_feature_4", "Halos around Masser and Secunda at night") } };
+	}
+
+	/** @brief The sky shader draws the halos for the vanilla sky; Physical Sky gets them in the view atmosphere composite. */
+	virtual bool HasShaderDefine(RE::BSShader::Type shaderType) override
+	{
+		return shaderType == RE::BSShader::Type::Sky;
+	}
+
+	struct Settings
+	{
+		bool Enabled = true;
+		bool FollowWeather = true;
+		bool MoonHalos = true;
+		float Brightness = 1.0f;
+		float HaloDayChance = 0.5f;  // share of days with a display in fitting weather
+		float RareDisplayChance = 0.1f;
+	} settings;
+
+	/** @brief One display: which crystals are in the air, each 0 to 1. Matches the Display struct in AtmosphericOptics.hlsli. */
+	struct Display
+	{
+		float ring = 0.0f;      // randomly oriented columns: the 22° halo
+		float plates = 0.0f;    // horizontal plates: sun dogs, pillar, circumzenithal arc
+		float columns = 0.0f;   // horizontal columns: tangent arcs
+		float parhelic = 0.0f;  // the white band through the sun dogs
+		float washout = 0.0f;   // thin cloud that blurs and greys everything
+		float wobble = 0.0f;    // plate tilt, 0 = small crisp sun dogs
+	};
+
+	struct alignas(16) CommonBufferData
+	{
+		float4 Crystals;  // x: ring, y: plates, z: columns, w: parhelic
+		float4 Look;      // x: washout, y: wobble, z: strength (weather, day and brightness), w: moon halos
+		float Time;
+		uint Enabled;
+		float2 Pad;
+	};
+	STATIC_ASSERT_ALIGNAS_16(CommonBufferData);
+	static_assert(sizeof(CommonBufferData) == 48, "AtmosphericOptics::CommonBufferData must match AtmosphericOpticsSettings in SharedData.hlsli");
+
+	/** @brief Packs the current display and strength for the shared feature constant buffer. */
+	CommonBufferData GetCommonBufferData();
+
+	virtual void DrawSettings() override;
+
+	virtual void LoadSettings(json& o_json) override;
+	virtual void SaveSettings(json& o_json) override;
+	virtual void RestoreDefaultSettings() override;
+
+private:
+	/** @brief How well a weather carries ice halos, 0 to 1: none in rain or thick cloud, strongest on cold clear days. */
+	static float GetWeatherStrength(const RE::TESWeather* a_weather, float a_coldness);
+
+	/** @brief Weather strength blended through the current weather transition. */
+	float GetSkyStrength();
+
+	/** @brief Whether today has a display and what it looks like, rolled from the in-game day. */
+	Display GetDay(bool& o_haloDay, bool& o_rare) const;
+
+	/** @brief In-game day number; it rolls over at midnight, when the sun is down. */
+	static uint32_t GetDayIndex();
+
+	/** @brief Below this the halos count as off and the shader skips them. */
+	static constexpr float kMinStrength = 1.0f / 255.0f;
+
+	float strength = 0.0f;  // last strength sent to the shader, eased so it never pops
+	std::chrono::steady_clock::time_point lastUpdate{};
+	const RE::TESObjectCELL* coldnessCell = nullptr;  // only compared, never read
+	float coldness = 0.0f;
+};

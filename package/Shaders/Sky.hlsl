@@ -14,6 +14,10 @@
 #	include "ProceduralAurora/ProceduralAurora.hlsli"
 #endif
 
+#if defined(ATMOSPHERIC_OPTICS)
+#	include "AtmosphericOptics/AtmosphericOptics.hlsli"
+#endif
+
 #if defined(PROCEDURAL_SUN)
 #	include "ProceduralSun/ProceduralSun.hlsli"
 
@@ -586,6 +590,16 @@ PS_OUTPUT main(PS_INPUT input)
 #					endif
 		psout.Color.xyz += auroraColor;
 	}
+#				endif
+
+#				if defined(ATMOSPHERIC_OPTICS)
+	bool opticsInSky = AtmosphericOptics::Enabled();
+#					if defined(PHYSICAL_SKY)
+	// Physical Sky gets its halos in the view atmosphere composite instead
+	opticsInSky = opticsInSky && !SharedData::physSkyData.enabled;
+#					endif
+	[branch] if (opticsInSky)
+		psout.Color.xyz = AtmosphericOptics::ApplySky(psout.Color.xyz, normalize(input.WorldPosition.xyz));
 #				endif
 
 #				if defined(EFFECTS11)
