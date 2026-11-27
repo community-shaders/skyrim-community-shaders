@@ -33,6 +33,7 @@ public:
 		bool FollowWeather = true;
 		bool MoonHalos = true;
 		float Brightness = 1.0f;
+		float MoonBrightness = 1.0f;
 		float HaloDayChance = 0.5f;  // share of days with a display in fitting weather
 		float RareDisplayChance = 0.1f;
 	} settings;
@@ -48,13 +49,23 @@ public:
 		float wobble = 0.0f;    // plate tilt, 0 = small crisp sun dogs
 	};
 
+	/** @brief What kind of display today has, in the order they are rolled. */
+	enum class DayType : uint8_t
+	{
+		None,
+		SunDogs,
+		Ring,
+		Hazy,
+		Full
+	};
+
 	struct alignas(16) CommonBufferData
 	{
 		float4 Crystals;  // x: ring, y: plates, z: columns, w: parhelic
-		float4 Look;      // x: washout, y: wobble, z: strength (weather, day and brightness), w: moon halos
+		float4 Look;      // x: washout, y: wobble, z: strength (weather and day), w: sun halo brightness
 		float Time;
 		uint Enabled;
-		float2 Pad;
+		float2 MoonLight;  // x: Masser, y: Secunda, phase, fade and moon halo brightness
 	};
 	STATIC_ASSERT_ALIGNAS_16(CommonBufferData);
 	static_assert(sizeof(CommonBufferData) == 48, "AtmosphericOptics::CommonBufferData must match AtmosphericOpticsSettings in SharedData.hlsli");
@@ -75,8 +86,8 @@ private:
 	/** @brief Weather strength blended through the current weather transition. */
 	float GetSkyStrength();
 
-	/** @brief Whether today has a display and what it looks like, rolled from the in-game day. */
-	Display GetDay(bool& o_haloDay, bool& o_rare) const;
+	/** @brief Today's display type and look, rolled from the in-game day. */
+	DayType GetDay(Display& o_display) const;
 
 	/** @brief In-game day number; it rolls over at midnight, when the sun is down. */
 	static uint32_t GetDayIndex();

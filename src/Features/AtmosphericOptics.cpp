@@ -3,7 +3,9 @@
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "State.h"
+#include "Utils/Moon.h"
 
+#include <array>
 #include <cmath>
 
 #define I18N_KEY_PREFIX "feature.atmospheric_optics."
@@ -14,6 +16,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	FollowWeather,
 	MoonHalos,
 	Brightness,
+	MoonBrightness,
 	HaloDayChance,
 	RareDisplayChance)
 
@@ -22,10 +25,11 @@ namespace
 	using Display = AtmosphericOptics::Display;
 
 	// The everyday displays, then the rare full one last
-	constexpr Display kPlates{ 0.3f, 1.0f, 0.0f, 0.35f, 0.0f, 0.9f };  // bright tall sun dogs and a pillar
-	constexpr Display kRing{ 1.0f, 0.85f, 0.0f, 0.0f, 0.0f, 0.75f };   // soft ring with sun dogs melting into it
-	constexpr Display kThin{ 0.5f, 0.5f, 0.0f, 0.0f, 1.0f, 0.6f };     // thin cloud, soft and grey
-	constexpr Display kColumns{ 0.8f, 0.8f, 1.0f, 1.0f, 0.0f, 0.2f };  // tangent arcs and the parhelic band
+	constexpr Display kSunDogs{ 0.15f, 1.0f, 0.0f, 0.25f, 0.0f, 0.6f };  // bright sun dogs and a pillar, barely a ring
+	constexpr Display kRing{ 1.0f, 0.85f, 0.0f, 0.0f, 0.0f, 0.75f };     // full ring with sun dogs on it
+	constexpr Display kHazy{ 0.9f, 0.35f, 0.0f, 0.0f, 0.85f, 0.9f };     // milky veil: wide pale ring, faint soft dogs
+	constexpr Display kThin{ 0.5f, 0.5f, 0.0f, 0.0f, 1.0f, 0.6f };       // thin cloud, soft and grey
+	constexpr Display kFull{ 0.8f, 0.8f, 1.0f, 1.0f, 0.0f, 0.2f };       // tangent arcs and the parhelic band
 
 	Display Lerp(const Display& a, const Display& b, float t)
 	{
@@ -47,6 +51,21 @@ namespace
 	}
 
 	// Share of the local weather chances that bring snow: halos are far more common in cold air
+	// Seen brightness of each phase next to full; the moon dims far faster than it shrinks
+	constexpr std::array<float, RE::Moon::Phases::Phase::kTotal> kPhaseLight{ 1.0f, 0.35f, 0.1f, 0.03f, 0.0f, 0.03f, 0.1f, 0.35f };
+
+	float GetMoonLight(const RE::Moon* a_moon)
+	{
+		if (!a_moon || !a_moon->root || a_moon->root->GetFlags().any(RE::NiAVObject::Flag::kHidden) || !a_moon->moonMesh)
+			return 0.0f;
+		const auto property = skyrim_cast<RE::BSSkyShaderProperty*>(a_moon->moonMesh->GetGeometryRuntimeData().shaderProperty.get());
+		if (!property)
+			return 0.0f;
+		const auto texture = property->GetBaseTexture();
+		const float phase = texture ? kPhaseLight[Util::Moon::GetPhaseFromTexture(texture->name.c_str())] : 1.0f;
+		return phase * std::clamp(property->kBlendColor.alpha, 0.0f, 1.0f);
+	}
+
 	float GetColdness(RE::TESObjectCELL* a_cell)
 	{
 		float snow = 0.0f;
@@ -114,12 +133,12 @@ float AtmosphericOptics::GetSkyStrength()
 
 uint32_t AtmosphericOptics::GetDayIndex()
 {
-	if (!globals::game::calendar)
-		return 0;
-	return static_cast<uint32_t>(std::max(std::floor(globals::game::calendar->GetDaysPassed()), 0.0f));
+	// The cached global is taken before the game creates its calendar, so ask for it directly
+	const auto calendar = RE::Calendar::GetSingleton();
+	return calendar ? static_cast<uint32_t>(std::max(std::floor(calendar->GetDaysPassed()), 0.0f)) : 0;
 }
 
-AtmosphericOptics::Display AtmosphericOptics::GetDay(bool& o_haloDay, bool& o_rare) const
+AtmosphericOptics::DayType AtmosphericOptics::GetDay(Display& o_display) const
 {
 	const uint32_t day = GetDayIndex();
 	auto roll = [day](uint32_t salt) {
@@ -132,11 +151,31 @@ AtmosphericOptics::Display AtmosphericOptics::GetDay(bool& o_haloDay, bool& o_ra
 		return static_cast<float>(x & 0xFFFFFF) / static_cast<float>(0x1000000);
 	};
 
-	o_haloDay = roll(1) < settings.HaloDayChance;
-	o_rare = roll(2) < settings.RareDisplayChance;
-	Display display = o_rare ? kColumns : Lerp(kRing, kPlates, roll(3));
+	// Sun dogs alone and ring days are the common ones, hazy days less so
+	const float pick = roll(3);
+	DayType type = pick < 0.4f ? DayType::SunDogs : (pick < 0.8f ? DayType::Ring : DayType::Hazy);
+	if (roll(2) < settings.RareDisplayChance)
+		type = DayType::Full;
+
+	// Each day drifts a little toward its neighbour so no two look the same
+	const float drift = 0.35f * roll(4);
+	switch (type) {
+	case DayType::SunDogs:
+		o_display = Lerp(kSunDogs, kRing, drift);
+		break;
+	case DayType::Hazy:
+		o_display = Lerp(kHazy, kThin, drift);
+		break;
+	case DayType::Full:
+		o_display = kFull;
+		break;
+	default:
+		o_display = Lerp(kRing, kSunDogs, drift);
+		break;
+	}
 	// Thin cloud greys the display out, whatever the crystals
-	return Lerp(display, kThin, GetCloudiness());
+	o_display = Lerp(o_display, kThin, GetCloudiness());
+	return roll(1) < settings.HaloDayChance ? type : DayType::None;
 }
 
 AtmosphericOptics::CommonBufferData AtmosphericOptics::GetCommonBufferData()
@@ -147,11 +186,10 @@ AtmosphericOptics::CommonBufferData AtmosphericOptics::GetCommonBufferData()
 		return {};
 	}
 
-	bool haloDay = false;
-	bool rare = false;
-	const Display display = GetDay(haloDay, rare);
+	Display display;
+	const bool haloDay = GetDay(display) != DayType::None;
 	const float weather = settings.FollowWeather ? GetSkyStrength() : 1.0f;
-	const float target = (haloDay || !settings.FollowWeather) ? weather * settings.Brightness : 0.0f;
+	const float target = (haloDay || !settings.FollowWeather) ? weather : 0.0f;
 
 	// Ease toward the target so halos fade in and out instead of popping
 	const auto now = std::chrono::steady_clock::now();
@@ -165,9 +203,12 @@ AtmosphericOptics::CommonBufferData AtmosphericOptics::GetCommonBufferData()
 
 	CommonBufferData data{};
 	data.Crystals = { display.ring, display.plates, display.columns, display.parhelic };
-	data.Look = { display.washout, display.wobble, strength, settings.MoonHalos ? 1.0f : 0.0f };
+	data.Look = { display.washout, display.wobble, strength, settings.Brightness };
 	data.Time = static_cast<float>(globals::state->timer);
 	data.Enabled = strength > 0.0f ? 1u : 0u;
+	const float moonBrightness = settings.MoonHalos ? settings.MoonBrightness : 0.0f;
+	if (const auto sky = RE::Sky::GetSingleton())
+		data.MoonLight = { GetMoonLight(sky->masser) * moonBrightness, GetMoonLight(sky->secunda) * moonBrightness };
 	return data;
 }
 
@@ -175,10 +216,24 @@ void AtmosphericOptics::DrawSettings()
 {
 	ImGui::Checkbox(T(TKEY("enabled"), "Enabled"), &settings.Enabled);
 	{
-		bool haloDay = false;
-		bool rare = false;
-		GetDay(haloDay, rare);
-		const char* today = !haloDay ? T(TKEY("today_none"), "No halos") : (rare ? T(TKEY("today_rare"), "Rare full display") : T(TKEY("today_halo"), "Halo day"));
+		Display display;
+		const char* today = T(TKEY("today_none"), "No halos");
+		switch (GetDay(display)) {
+		case DayType::SunDogs:
+			today = T(TKEY("today_sun_dogs"), "Sun dogs");
+			break;
+		case DayType::Ring:
+			today = T(TKEY("today_ring"), "Ring and sun dogs");
+			break;
+		case DayType::Hazy:
+			today = T(TKEY("today_hazy"), "Hazy halo");
+			break;
+		case DayType::Full:
+			today = T(TKEY("today_rare"), "Rare full display");
+			break;
+		default:
+			break;
+		}
 		ImGui::SameLine();
 		ImGui::TextDisabled("%s %s", T(TKEY("today"), "Today:"), today);
 		ImGui::TextDisabled("%s %.1f%%", T(TKEY("showing_now"), "Halos in the sky now:"), strength * 100.0f);
@@ -188,7 +243,13 @@ void AtmosphericOptics::DrawSettings()
 	}
 	ImGui::Spacing();
 
-	ImGui::SliderFloat(T(TKEY("brightness"), "Brightness"), &settings.Brightness, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SliderFloat(T(TKEY("sun_brightness"), "Sun Halo Brightness"), &settings.Brightness, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::BeginDisabled(!settings.MoonHalos);
+	ImGui::SliderFloat(T(TKEY("moon_brightness"), "Moon Halo Brightness"), &settings.MoonBrightness, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("moon_brightness_tooltip"), "Halos round Masser and Secunda, separate from the sun's."));
+	}
+	ImGui::EndDisabled();
 	ImGui::SliderFloat(T(TKEY("halo_day_chance"), "Halo Days"), &settings.HaloDayChance, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("halo_day_chance_tooltip"), "How many days show halos when the weather allows it."));
@@ -214,6 +275,7 @@ void AtmosphericOptics::LoadSettings(json& o_json)
 		value = std::isfinite(value) ? std::clamp(value, minValue, maxValue) : fallback;
 	};
 	sanitize(settings.Brightness, defaults.Brightness, 0.0f, 2.0f);
+	sanitize(settings.MoonBrightness, defaults.MoonBrightness, 0.0f, 2.0f);
 	sanitize(settings.HaloDayChance, defaults.HaloDayChance, 0.0f, 1.0f);
 	sanitize(settings.RareDisplayChance, defaults.RareDisplayChance, 0.0f, 1.0f);
 }

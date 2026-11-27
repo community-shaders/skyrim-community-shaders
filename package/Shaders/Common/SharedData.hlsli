@@ -643,10 +643,10 @@ namespace SharedData
 	struct AtmosphericOpticsSettings
 	{
 		float4 Crystals;  // x: ring, y: plates, z: columns, w: parhelic band, each 0..1
-		float4 Look;      // x: washout, y: plate wobble, z: strength (0 = off), w: moon halos
+		float4 Look;      // x: washout, y: plate wobble, z: strength (0 = off), w: sun halo brightness
 		float Time;
 		uint Enabled;
-		float2 Pad;
+		float2 MoonLight;  // x: Masser, y: Secunda, phase, fade and moon halo brightness
 	};
 
 	cbuffer FeatureData : register(b6)

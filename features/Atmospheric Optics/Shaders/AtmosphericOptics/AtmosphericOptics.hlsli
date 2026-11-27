@@ -13,12 +13,12 @@ namespace AtmosphericOptics
 	static const float HaloInnerDarkening = 0.15;
 	static const float TangentArcIntensity = 0.35;
 	static const float TangentWingIntensity = 1.5;
-	static const float SunDogIntensity = 16.0;
+	static const float SunDogIntensity = 32.0;
 	static const float SunDogWobbleMin = 0.3;  // degrees of plate tilt, sets how tall the sun dogs are
 	static const float SunDogWobbleMax = 1.2;
-	static const float SunDogGlowIntensity = 1.0;
-	static const float SunDogGlowMin = 1.5;  // degrees of white streak outside the colours
-	static const float SunDogGlowMax = 2.5;
+	static const float SunDogGlowIntensity = 2.2;
+	static const float SunDogGlowMin = 2.0;  // degrees of white streak outside the colours
+	static const float SunDogGlowMax = 3.0;
 	static const float SunDogAsymmetry = 0.5;  // how unequal the left and right sun dogs can get
 	static const float Parhelia120Intensity = 0.25;
 	static const float SunDogDriftSpeed = 0.002;  // how fast each sun dog drifts in size and brightness
@@ -32,10 +32,12 @@ namespace AtmosphericOptics
 	static const float MasserHaloScale = 0.6;
 	static const float SecundaHaloScale = 0.35;
 	static const float MoonLightShare = 0.6;  // how much moonlight lifts the dark sky under a moon halo
-	static const float MoonBlurRadius = 0.75 * 0.0174532925;
+	static const float MoonBlurRadius = 0.5 * 0.0174532925;  // a real moon is about half a degree, keep the rings that sharp
+	static const float MoonColorShare = 0.25;  // moonlight is too dim for the eye to see much colour
 
 	// Smeared by the sun's disc and imperfect crystals, so only the inner edge stays red
 	static const float HaloSaturation = 2.3;
+	static const float HaloTopSaturation = 0.45;  // share kept at the top and bottom of the ring
 	static const float SunDogSaturation = 1.8;
 	static const float CzaSaturation = 1.0;
 
@@ -209,7 +211,7 @@ namespace AtmosphericOptics
 	bool Enabled() { return SharedData::atmosphericOpticsSettings.Enabled != 0; }
 
 	// sunRadius is the light's angular radius in radians; the rings stay put, only their edges blur
-	float4 Render(float3 viewDir, float3 lightDir, float3 lightColor, float sunRadius, float time)
+	float4 Render(float3 viewDir, float3 lightDir, float3 lightColor, float sunRadius, float time, float colorShare = 1.0)
 	{
 		lightDir = normalize(lightDir);
 		float lightElev = asin(clamp(lightDir.z, -1.0, 1.0));
@@ -225,7 +227,7 @@ namespace AtmosphericOptics
 		sunRadius = clamp(sunRadius, 0.05 * Deg, 5.0 * Deg);
 		float discBlur = sunRadius * (1.0 + 2.0 * show.washout);  // each point on the disc casts its own ring
 		float discScale = sunRadius / RealSunRadius;
-		float colorLoss = saturate(1.0 / (1.0 + 0.15 * (discScale - 1.0))) * (1.0 - 0.75 * show.washout);
+		float colorLoss = saturate(1.0 / (1.0 + 0.15 * (discScale - 1.0))) * (1.0 - 0.75 * show.washout) * colorShare;
 		float2 vh = viewDir.xy;
 		float2 lh = lightDir.xy;
 		float az = atan2(vh.x * lh.y - vh.y * lh.x, dot(vh, lh));
@@ -257,7 +259,9 @@ namespace AtmosphericOptics
 			float sides = lerp(1.0, lerp(0.5, 1.0, 1.0 - up * up), show.plates * lowSun);
 			float tangent = TangentArcIntensity * show.columns * lowSun * (pow(saturate(up), 6.0) + 0.5 * pow(saturate(-up), 6.0));
 
-			color += max(Saturate(HaloIntensity * show.ring * sides * (1.0 + tangent) * ring, HaloSaturation * colorLoss), 0.0);
+			// Colour gathers near the dogs, the top and bottom fade to a red edge and white
+			float ringSat = HaloSaturation * lerp(1.0, HaloTopSaturation, smoothstep(0.3, 0.9, abs(up)));
+			color += max(Saturate(HaloIntensity * show.ring * sides * (1.0 + tangent) * ring, ringSat * colorLoss), 0.0);
 			float inside = 1.0 - smoothstep(d22.r - ringEdge, d22.r, theta);
 			darken = HaloInnerDarkening * saturate(show.ring + 0.2) * inside * smoothstep(3.0 * Deg, 10.0 * Deg, theta) * daylight;
 		}
@@ -344,10 +348,12 @@ namespace AtmosphericOptics
 			float core = max(0.5 * Deg, 1.2 * sunRadius);
 			float width = 0.75 * exp(-Sq(h / core)) + 0.25 * exp(-Sq(h / (3.0 * core)));
 			float y = viewElev - max(lightElev, 0.0);
-			float upLength = lerp(4.0, 10.0, show.plates) * Deg;
+			// Strongest and tallest with the light at the horizon, when its glare no longer drowns the column
+			float low = 1.0 - smoothstep(0.0, 8.0 * Deg, lightElev);
+			float upLength = lerp(4.0, 10.0, show.plates) * (1.0 + low) * Deg;
 			float height = y >= 0.0 ? exp(-y / upLength) : exp(y / (2.5 * Deg)) * step(0.0, viewElev);
 			float fade = smoothstep(-5.0 * Deg, -1.0 * Deg, lightElev) * (1.0 - smoothstep(12.0 * Deg, 22.0 * Deg, lightElev));
-			color += PillarIntensity * show.plates * width * height * fade;
+			color += PillarIntensity * (1.0 + 2.0 * low) * show.plates * width * height * fade;
 		}
 
 		[branch] if (SparkleIntensity > 0.0 && theta < 40.0 * Deg && daylight > 0.0)
@@ -359,6 +365,7 @@ namespace AtmosphericOptics
 		// Only the hue of the light matters here; no usable colour falls back to white
 		float lightLuma = dot(max(lightColor, 0.0), Luma);
 		float3 tint = lightLuma > 1e-6 ? max(lightColor, 0.0) / lightLuma : 1.0;
+		tint = lerp(1.0, tint, colorShare);  // dim light reads near white, so a moon's hue only warms the ring
 		return float4(color * tint * amount, 1.0 - darken * amount);
 	}
 
@@ -380,7 +387,7 @@ namespace AtmosphericOptics
 		return ColorManagement::LinearToScene(max(sky * optics.a + halo * max(Color::RGBToLuminance(sky), minLuma), 0.0));
 	}
 
-	bool MoonHalosVisible(float3 sunDir) { return sunDir.z < -0.1 && SharedData::atmosphericOpticsSettings.Look.w > 0.0; }
+	bool MoonHalosVisible(float3 sunDir) { return sunDir.z < -0.1 && any(SharedData::atmosphericOpticsSettings.MoonLight > 0.0); }
 
 	// The night sky round a moon is near black, so moon halos borrow a little of the moonlight
 	float MoonFloor(float3 masserColor, float3 secundaColor)
@@ -391,9 +398,10 @@ namespace AtmosphericOptics
 	float4 RenderMoons(float3 viewDir, float3 masserDir, float3 masserColor, float masserRadius, float3 secundaDir, float3 secundaColor, float secundaRadius, float time)
 	{
 		// Skyrim's moons are drawn huge; blurring their rings by that much would wipe them out
-		float4 masser = Render(viewDir, normalize(masserDir), masserColor, min(masserRadius, MoonBlurRadius), time);
-		float4 secunda = Render(viewDir, normalize(secundaDir), secundaColor, min(secundaRadius, MoonBlurRadius), time);
-		return Combine(Combine(float4(0.0, 0.0, 0.0, 1.0), masser, MasserHaloScale), secunda, SecundaHaloScale);
+		const float2 moonLight = SharedData::atmosphericOpticsSettings.MoonLight;
+		float4 masser = Render(viewDir, normalize(masserDir), masserColor, min(masserRadius, MoonBlurRadius), time, MoonColorShare);
+		float4 secunda = Render(viewDir, normalize(secundaDir), secundaColor, min(secundaRadius, MoonBlurRadius), time, MoonColorShare);
+		return Combine(Combine(float4(0.0, 0.0, 0.0, 1.0), masser, MasserHaloScale * moonLight.x), secunda, SecundaHaloScale * moonLight.y);
 	}
 
 	// Halos for the vanilla sky dome
@@ -401,7 +409,8 @@ namespace AtmosphericOptics
 	{
 		const float time = SharedData::atmosphericOpticsSettings.Time;
 		const float3 sunDir = normalize(SharedData::SunDirection.xyz);
-		float3 color = ApplyOptics(sceneSky, Render(viewDir, sunDir, SharedData::SunColor.xyz, SkySunRadius, time));
+		float4 sun = Render(viewDir, sunDir, SharedData::SunColor.xyz, SkySunRadius, time);
+		float3 color = ApplyOptics(sceneSky, Combine(float4(0.0, 0.0, 0.0, 1.0), sun, SharedData::atmosphericOpticsSettings.Look.w));
 		[branch] if (MoonHalosVisible(sunDir))
 		{
 			float4 moons = RenderMoons(viewDir, SharedData::MasserDirection.xyz, SharedData::MasserColor.xyz, 8.0 * Deg,
@@ -421,7 +430,7 @@ namespace AtmosphericOptics
 		const float time = SharedData::atmosphericOpticsSettings.Time;
 		const float3 sunDir = normalize(data.sunDir);
 		float4 sun = Render(viewDir, sunDir, data.sunlightColor, BodyRadius(data.diskAngularRadius.x, SkySunRadius), time);
-		float3 color = ApplyOptics(sky, Combine(float4(0.0, 0.0, 0.0, 1.0), float4(sun.rgb * PhysicalSkyGain, sun.a), clear));
+		float3 color = ApplyOptics(sky, Combine(float4(0.0, 0.0, 0.0, 1.0), float4(sun.rgb * PhysicalSkyGain, sun.a), clear * SharedData::atmosphericOpticsSettings.Look.w));
 		[branch] if (MoonHalosVisible(sunDir))
 		{
 			float4 moons = RenderMoons(viewDir, data.masserDir, data.masserColor, BodyRadius(data.diskAngularRadius.y, 8.0 * Deg),
