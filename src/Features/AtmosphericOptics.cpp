@@ -17,6 +17,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	MoonHalos,
 	Brightness,
 	MoonBrightness,
+	CoronaBrightness,
 	HaloDayChance,
 	RareDisplayChance)
 
@@ -50,7 +51,6 @@ namespace
 		}
 	}
 
-	// Share of the local weather chances that bring snow: halos are far more common in cold air
 	// Seen brightness of each phase next to full; the moon dims far faster than it shrinks
 	constexpr std::array<float, RE::Moon::Phases::Phase::kTotal> kPhaseLight{ 1.0f, 0.35f, 0.1f, 0.03f, 0.0f, 0.03f, 0.1f, 0.35f };
 
@@ -66,6 +66,7 @@ namespace
 		return phase * std::clamp(property->kBlendColor.alpha, 0.0f, 1.0f);
 	}
 
+	// Share of the local weather chances that bring snow: halos are far more common in cold air
 	float GetColdness(RE::TESObjectCELL* a_cell)
 	{
 		float snow = 0.0f;
@@ -131,11 +132,20 @@ float AtmosphericOptics::GetSkyStrength()
 	return std::lerp(GetWeatherStrength(sky->lastWeather, coldness), GetWeatherStrength(sky->currentWeather, coldness), t);
 }
 
-uint32_t AtmosphericOptics::GetDayIndex()
+float AtmosphericOptics::GetCoronaWeather(const RE::TESWeather* a_weather)
+{
+	if (!a_weather || a_weather->data.flags.any(RE::TESWeather::WeatherDataFlag::kRainy))
+		return 0.0f;
+	// Thin cloud lets the moon through and carries a corona; thick overcast hides it
+	const float glare = static_cast<float>(a_weather->data.sunGlare) / 255.0f;
+	return std::clamp((glare - 0.05f) / 0.3f, 0.0f, 1.0f);
+}
+
+uint32_t AtmosphericOptics::GetDayIndex(float a_offset)
 {
 	// The cached global is taken before the game creates its calendar, so ask for it directly
 	const auto calendar = RE::Calendar::GetSingleton();
-	return calendar ? static_cast<uint32_t>(std::max(std::floor(calendar->GetDaysPassed()), 0.0f)) : 0;
+	return calendar ? static_cast<uint32_t>(std::max(std::floor(calendar->GetDaysPassed() + a_offset), 0.0f)) : 0;
 }
 
 AtmosphericOptics::DayType AtmosphericOptics::GetDay(Display& o_display) const
@@ -205,10 +215,18 @@ AtmosphericOptics::CommonBufferData AtmosphericOptics::GetCommonBufferData()
 	data.Crystals = { display.ring, display.plates, display.columns, display.parhelic };
 	data.Look = { display.washout, display.wobble, strength, settings.Brightness };
 	data.Time = static_cast<float>(globals::state->timer);
-	data.Enabled = strength > 0.0f ? 1u : 0u;
-	const float moonBrightness = settings.MoonHalos ? settings.MoonBrightness : 0.0f;
-	if (const auto sky = RE::Sky::GetSingleton())
-		data.MoonLight = { GetMoonLight(sky->masser) * moonBrightness, GetMoonLight(sky->secunda) * moonBrightness };
+	if (const auto sky = RE::Sky::GetSingleton()) {
+		data.MoonLight = { GetMoonLight(sky->masser), GetMoonLight(sky->secunda) };
+		// Droplet size is rolled per night, so it holds across midnight; smaller droplets spread wider rings
+		const uint32_t night = GetDayIndex(0.5f);
+		const float droplet = std::lerp(8.0f, 22.0f, static_cast<float>((night * 2654435761u) >> 8 & 0xFFFF) / 65535.0f);
+		const float t = std::clamp(sky->currentWeatherPct, 0.0f, 1.0f);
+		const float coronaWeather = std::lerp(GetCoronaWeather(sky->lastWeather), GetCoronaWeather(sky->currentWeather), t);
+		data.Night = { droplet, coronaWeather * settings.CoronaBrightness, 0.0f, settings.MoonHalos ? settings.MoonBrightness : 0.0f };
+	}
+	// Coronas come from water cloud, so they still show on days without ice halos
+	const bool corona = data.Night.y > 0.0f && (data.MoonLight.x > 0.0f || data.MoonLight.y > 0.0f);
+	data.Enabled = strength > 0.0f || corona ? 1u : 0u;
 	return data;
 }
 
@@ -250,6 +268,10 @@ void AtmosphericOptics::DrawSettings()
 		ImGui::Text("%s", T(TKEY("moon_brightness_tooltip"), "Halos round Masser and Secunda, separate from the sun's."));
 	}
 	ImGui::EndDisabled();
+	ImGui::SliderFloat(T(TKEY("corona_brightness"), "Corona Brightness"), &settings.CoronaBrightness, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("corona_brightness_tooltip"), "Coloured rings hugging the moons through thin cloud. 0 turns them off."));
+	}
 	ImGui::SliderFloat(T(TKEY("halo_day_chance"), "Halo Days"), &settings.HaloDayChance, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("halo_day_chance_tooltip"), "How many days show halos when the weather allows it."));
@@ -276,6 +298,7 @@ void AtmosphericOptics::LoadSettings(json& o_json)
 	};
 	sanitize(settings.Brightness, defaults.Brightness, 0.0f, 2.0f);
 	sanitize(settings.MoonBrightness, defaults.MoonBrightness, 0.0f, 2.0f);
+	sanitize(settings.CoronaBrightness, defaults.CoronaBrightness, 0.0f, 2.0f);
 	sanitize(settings.HaloDayChance, defaults.HaloDayChance, 0.0f, 1.0f);
 	sanitize(settings.RareDisplayChance, defaults.RareDisplayChance, 0.0f, 1.0f);
 }

@@ -18,7 +18,7 @@ public:
 			{ T("feature.atmospheric_optics.key_feature_1", "22° halo, sun dogs, light pillars and tangent arcs from real ice optics"),
 				T("feature.atmospheric_optics.key_feature_2", "Most common on clear days in cold regions, never in rain"),
 				T("feature.atmospheric_optics.key_feature_3", "A different display each day, with rare full displays"),
-				T("feature.atmospheric_optics.key_feature_4", "Halos around Masser and Secunda at night") } };
+				T("feature.atmospheric_optics.key_feature_4", "Moon halos and coronas that follow the phases of Masser and Secunda") } };
 	}
 
 	/** @brief The sky shader draws the halos for the vanilla sky; Physical Sky gets them in the view atmosphere composite. */
@@ -34,6 +34,7 @@ public:
 		bool MoonHalos = true;
 		float Brightness = 1.0f;
 		float MoonBrightness = 1.0f;
+		float CoronaBrightness = 1.0f;
 		float HaloDayChance = 0.5f;  // share of days with a display in fitting weather
 		float RareDisplayChance = 0.1f;
 	} settings;
@@ -65,10 +66,11 @@ public:
 		float4 Look;      // x: washout, y: wobble, z: strength (weather and day), w: sun halo brightness
 		float Time;
 		uint Enabled;
-		float2 MoonLight;  // x: Masser, y: Secunda, phase, fade and moon halo brightness
+		float2 MoonLight;  // x: Masser, y: Secunda, phase and fade
+		float4 Night;      // x: droplet size in micrometres, y: corona strength, z: unused, w: moon halo brightness
 	};
 	STATIC_ASSERT_ALIGNAS_16(CommonBufferData);
-	static_assert(sizeof(CommonBufferData) == 48, "AtmosphericOptics::CommonBufferData must match AtmosphericOpticsSettings in SharedData.hlsli");
+	static_assert(sizeof(CommonBufferData) == 64, "AtmosphericOptics::CommonBufferData must match AtmosphericOpticsSettings in SharedData.hlsli");
 
 	/** @brief Packs the current display and strength for the shared feature constant buffer. */
 	CommonBufferData GetCommonBufferData();
@@ -89,8 +91,11 @@ private:
 	/** @brief Today's display type and look, rolled from the in-game day. */
 	DayType GetDay(Display& o_display) const;
 
-	/** @brief In-game day number; it rolls over at midnight, when the sun is down. */
-	static uint32_t GetDayIndex();
+	/** @brief In-game day number, rolling over at midnight; an offset of 0.5 rolls at noon, so a night keeps one number. */
+	static uint32_t GetDayIndex(float a_offset = 0.0f);
+
+	/** @brief Thin water cloud that can carry a corona round the moons, from the weather. */
+	static float GetCoronaWeather(const RE::TESWeather* a_weather);
 
 	/** @brief Below this the halos count as off and the shader skips them. */
 	static constexpr float kMinStrength = 1.0f / 255.0f;

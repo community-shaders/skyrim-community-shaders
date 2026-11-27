@@ -718,6 +718,15 @@ PS_OUTPUT main(PS_INPUT input)
 		}
 	}
 #			endif
+
+#			if defined(CLOUDS) && defined(ATMOSPHERIC_OPTICS)
+	bool opticsInClouds = AtmosphericOptics::Enabled();
+#				if defined(PHYSICAL_SKY)
+	opticsInClouds = opticsInClouds && !SharedData::physSkyData.enabled;
+#				endif
+	[branch] if (opticsInClouds)
+		psout.Color.xyz = AtmosphericOptics::ApplyClouds(psout.Color, normalize(input.WorldPosition.xyz));
+#			endif
 #		endif
 
 #		if defined(EFFECTS11_CELESTIAL_EXTINCTION)

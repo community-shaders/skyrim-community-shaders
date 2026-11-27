@@ -646,7 +646,8 @@ namespace SharedData
 		float4 Look;      // x: washout, y: plate wobble, z: strength (0 = off), w: sun halo brightness
 		float Time;
 		uint Enabled;
-		float2 MoonLight;  // x: Masser, y: Secunda, phase, fade and moon halo brightness
+		float2 MoonLight;  // x: Masser, y: Secunda, phase and fade
+		float4 Night;      // x: droplet size in micrometres, y: corona strength, z: unused, w: moon halo brightness
 	};
 
 	cbuffer FeatureData : register(b6)
