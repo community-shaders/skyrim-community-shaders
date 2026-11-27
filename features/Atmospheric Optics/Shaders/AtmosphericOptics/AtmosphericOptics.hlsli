@@ -7,6 +7,8 @@
 #if defined(PSHADER) || defined(CSHADER) || defined(COMPUTESHADER)
 namespace AtmosphericOptics
 {
+	static const float Deg = 0.0174532925;
+
 	// Gains are relative to the sky behind them, so they hold at any exposure
 	static const float AureoleIntensity = 0.3;
 	static const float HaloIntensity = 1.0;
@@ -31,9 +33,9 @@ namespace AtmosphericOptics
 	static const float PhysicalSkyGain = 1.6;  // the finished Physical Sky is hazier, so halos need a lift
 	static const float MasserHaloScale = 0.6;
 	static const float SecundaHaloScale = 0.35;
-	static const float MoonLightShare = 0.6;                 // how much moonlight lifts the dark sky under a moon halo
-	static const float MoonBlurRadius = 0.5 * 0.0174532925;  // a real moon is about half a degree, keep the rings that sharp
-	static const float MoonColorShare = 0.25;                // moonlight is too dim for the eye to see much colour
+	static const float MoonLightShare = 0.6;        // how much moonlight lifts the dark sky under a moon halo
+	static const float MoonBlurRadius = 0.5 * Deg;  // a real moon is about half a degree, keep the rings that sharp
+	static const float MoonColorShare = 0.25;       // moonlight is too dim for the eye to see much colour
 	static const float CoronaIntensity = 3.0;
 	static const float CoronaSaturation = 1.8;  // corona rings hug the bright moon, so their colour shows
 	static const float VanillaMoonGain = 4.0;   // vanilla moonlight is the dim ground light, not the bright disc
@@ -44,9 +46,10 @@ namespace AtmosphericOptics
 	static const float SunDogSaturation = 1.8;
 	static const float CzaSaturation = 1.0;
 
-	static const float Deg = 0.0174532925;
-	static const float RealSunRadius = 0.2666 * 0.0174532925;
-	static const float SkySunRadius = 0.53 * 0.0174532925;          // Physical Sky's default disc, so both skies match
+	static const float RealSunRadius = 0.2666 * Deg;
+	static const float SkySunRadius = 0.53 * Deg;    // Physical Sky's default disc, so both skies match
+	static const float SkyMasserRadius = 8.0 * Deg;  // vanilla moon discs, also the fallback for Physical Sky
+	static const float SkySecundaRadius = 4.0 * Deg;
 	static const float3 IceIndex = float3(1.3072, 1.3104, 1.3164);  // red, green, blue
 
 	// Seven wavelengths from violet to red, with ice's index and their share of each RGB channel
@@ -479,8 +482,8 @@ namespace AtmosphericOptics
 		[branch] if (MoonHalosVisible(sunDir))
 		{
 			const float fade = MoonTwilight(sunDir);
-			float4 moons = RenderMoons(viewDir, SharedData::MasserDirection.xyz, SharedData::MasserColor.xyz, 8.0 * Deg,
-				SharedData::SecundaDirection.xyz, SharedData::SecundaColor.xyz, 4.0 * Deg, time, fade);
+			float4 moons = RenderMoons(viewDir, SharedData::MasserDirection.xyz, SharedData::MasserColor.xyz, SkyMasserRadius,
+				SharedData::SecundaDirection.xyz, SharedData::SecundaColor.xyz, SkySecundaRadius, time, fade);
 			color = ApplyOptics(color, moons, VanillaMoonGain * MoonFloor(SharedData::MasserColor.xyz, SharedData::SecundaColor.xyz));
 		}
 		return color;
@@ -492,8 +495,8 @@ namespace AtmosphericOptics
 		const float3 sunDir = normalize(SharedData::SunDirection.xyz);
 		[branch] if (cloud.a <= 0.0 || !MoonHalosVisible(sunDir)) return cloud.rgb;
 		const float thin = smoothstep(0.0, 0.3, cloud.a) * (1.0 - 0.6 * cloud.a);
-		const float3 corona = RenderCoronas(viewDir, SharedData::MasserDirection.xyz, SharedData::MasserColor.xyz, 8.0 * Deg, SharedData::SecundaDirection.xyz,
-			SharedData::SecundaColor.xyz, 4.0 * Deg, thin, SharedData::atmosphericOpticsSettings.Night.x, MoonTwilight(sunDir));
+		const float3 corona = RenderCoronas(viewDir, SharedData::MasserDirection.xyz, SharedData::MasserColor.xyz, SkyMasserRadius, SharedData::SecundaDirection.xyz,
+			SharedData::SecundaColor.xyz, SkySecundaRadius, thin, SharedData::atmosphericOpticsSettings.Night.x, MoonTwilight(sunDir));
 		return ApplyOptics(cloud.rgb, float4(corona, 1.0), VanillaMoonGain * MoonFloor(SharedData::MasserColor.xyz, SharedData::SecundaColor.xyz));
 	}
 
@@ -520,8 +523,8 @@ namespace AtmosphericOptics
 		[branch] if (MoonHalosVisible(sunDir))
 		{
 			const float fade = MoonTwilight(sunDir);
-			const float masserRadius = BodyRadius(data.diskAngularRadius.y, 8.0 * Deg);
-			const float secundaRadius = BodyRadius(data.diskAngularRadius.z, 4.0 * Deg);
+			const float masserRadius = BodyRadius(data.diskAngularRadius.y, SkyMasserRadius);
+			const float secundaRadius = BodyRadius(data.diskAngularRadius.z, SkySecundaRadius);
 			const float3 masserColor = data.masserColor * Air(data.masserDir);
 			const float3 secundaColor = data.secundaColor * Air(data.secundaDir);
 			float4 moons = RenderMoons(viewDir, data.masserDir, masserColor, masserRadius, data.secundaDir, secundaColor, secundaRadius, time, fade);

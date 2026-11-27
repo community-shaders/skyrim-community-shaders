@@ -2,6 +2,7 @@
 
 #include "Globals.h"
 #include "I18n/I18n.h"
+#include "SkySync.h"
 #include "State.h"
 #include "Utils/Moon.h"
 
@@ -19,7 +20,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	MoonBrightness,
 	CoronaBrightness,
 	HaloDayChance,
-	RareDisplayChance)
+	RareDisplayChance,
+	ForcedDay)
 
 namespace
 {
@@ -87,6 +89,48 @@ namespace
 		return total > 0.0f ? snow / total : 0.0f;
 	}
 
+	float Roll(uint32_t a_seed, uint32_t a_salt)
+	{
+		uint32_t x = a_seed * 747796405u + a_salt * 2891336453u;
+		x ^= x >> 16;
+		x *= 0x7feb352du;
+		x ^= x >> 15;
+		x *= 0x846ca68bu;
+		x ^= x >> 16;
+		return static_cast<float>(x & 0xFFFFFF) / static_cast<float>(0x1000000);
+	}
+
+	// Once the sun is well down the moons take over, on a roll of their own
+	bool IsNight()
+	{
+		const auto sky = globals::game::sky;
+		return sky && globals::features::skySync.GetCelestialDirection(sky, SkySync::Caster::Sun).z < -0.07f;
+	}
+
+	// Thin cirrostratus runs ahead of rain and snow, so a halo shows while the weather turns
+	bool IsFront()
+	{
+		const auto sky = globals::game::sky;
+		using Flag = RE::TESWeather::WeatherDataFlag;
+		auto wet = [](const RE::TESWeather* w) { return w && w->data.flags.any(Flag::kRainy, Flag::kSnow); };
+		return sky && sky->currentWeatherPct < 1.0f && wet(sky->currentWeather) && !wet(sky->lastWeather);
+	}
+
+	// Halos come and go as cirrus drifts over: one to three spells of a few hours in each half day
+	float GetSpell(uint32_t a_seed, float a_hours, float a_start)
+	{
+		float spell = 0.0f;
+		for (uint32_t i = 0; i < 3; ++i) {
+			if (i > 0 && Roll(a_seed, 10 + i) > 0.9f - 0.3f * i)
+				continue;
+			const float center = a_start + 1.0f + 10.0f * Roll(a_seed, 20 + i);
+			const float half = 0.5f + 1.5f * Roll(a_seed, 30 + i);
+			const float t = std::clamp((std::abs(a_hours - center) - half) / 0.75f, 0.0f, 1.0f);
+			spell = std::max(spell, 1.0f - t * t * (3.0f - 2.0f * t));
+		}
+		return spell;
+	}
+
 	// Cloudy weather share of the sky, blended through the transition
 	float GetCloudiness()
 	{
@@ -148,24 +192,25 @@ uint32_t AtmosphericOptics::GetDayIndex(float a_offset)
 	return calendar ? static_cast<uint32_t>(std::max(std::floor(calendar->GetDaysPassed() + a_offset), 0.0f)) : 0;
 }
 
-AtmosphericOptics::DayType AtmosphericOptics::GetDay(Display& o_display) const
+AtmosphericOptics::DayType AtmosphericOptics::GetDay(Display& o_display, float& o_spell) const
 {
-	const uint32_t day = GetDayIndex();
-	auto roll = [day](uint32_t salt) {
-		uint32_t x = day * 747796405u + salt * 2891336453u;
-		x ^= x >> 16;
-		x *= 0x7feb352du;
-		x ^= x >> 15;
-		x *= 0x846ca68bu;
-		x ^= x >> 16;
-		return static_cast<float>(x & 0xFFFFFF) / static_cast<float>(0x1000000);
-	};
+	// Days turn at midnight and nights at noon, so neither changes while it is showing
+	const bool night = IsNight();
+	const uint32_t period = GetDayIndex(night ? 0.5f : 0.0f);
+	const uint32_t seed = period * 2u + (night ? 1u : 0u);
+	auto roll = [seed](uint32_t salt) { return Roll(seed, salt); };
 
 	// Sun dogs alone and ring days are the common ones, hazy days less so
 	const float pick = roll(3);
 	DayType type = pick < 0.4f ? DayType::SunDogs : (pick < 0.8f ? DayType::Ring : DayType::Hazy);
 	if (roll(2) < settings.RareDisplayChance)
 		type = DayType::Full;
+	const bool forced = settings.ForcedDay > 0;
+	const bool front = !forced && settings.FollowWeather && IsFront();
+	if (forced)
+		type = static_cast<DayType>(settings.ForcedDay);
+	else if (front)
+		type = pick < 0.5f ? DayType::Hazy : DayType::Ring;
 
 	// Each day drifts a little toward its neighbour so no two look the same
 	const float drift = 0.35f * roll(4);
@@ -185,7 +230,12 @@ AtmosphericOptics::DayType AtmosphericOptics::GetDay(Display& o_display) const
 	}
 	// Thin cloud greys the display out, whatever the crystals
 	o_display = Lerp(o_display, kThin, GetCloudiness());
-	return roll(1) < settings.HaloDayChance ? type : DayType::None;
+	// A chosen display or an incoming front shows throughout; otherwise only in passing spells
+	const auto calendar = RE::Calendar::GetSingleton();
+	const float hours = calendar ? calendar->GetDaysPassed() * 24.0f : 0.0f;
+	const float start = night ? period * 24.0f - 6.0f : period * 24.0f + 6.0f;
+	o_spell = forced || front || !settings.FollowWeather ? 1.0f : GetSpell(seed, hours, start);
+	return forced || front || roll(1) < settings.HaloDayChance ? type : DayType::None;
 }
 
 AtmosphericOptics::CommonBufferData AtmosphericOptics::GetCommonBufferData()
@@ -197,9 +247,10 @@ AtmosphericOptics::CommonBufferData AtmosphericOptics::GetCommonBufferData()
 	}
 
 	Display display;
-	const bool haloDay = GetDay(display) != DayType::None;
+	float spell = 1.0f;
+	const bool haloDay = GetDay(display, spell) != DayType::None;
 	const float weather = settings.FollowWeather ? GetSkyStrength() : 1.0f;
-	const float target = (haloDay || !settings.FollowWeather) ? weather : 0.0f;
+	const float target = (haloDay || !settings.FollowWeather) ? weather * spell : 0.0f;
 
 	// Ease toward the target so halos fade in and out instead of popping
 	const auto now = std::chrono::steady_clock::now();
@@ -207,13 +258,15 @@ AtmosphericOptics::CommonBufferData AtmosphericOptics::GetCommonBufferData()
 	const float delta = firstFrame ? 0.0f : std::clamp(std::chrono::duration<float>(now - lastUpdate).count(), 0.0f, 0.1f);
 	lastUpdate = now;
 	strength = firstFrame || !std::isfinite(strength) ? target : strength + std::clamp(target - strength, -0.2f * delta, 0.2f * delta);
+	// Ease the crystals too, so a new day or the turn to night blends instead of jumping
+	shown = firstFrame ? display : Lerp(shown, display, std::min(delta, 1.0f));
 	// Snap off only while fading out; a fade-in starts below the threshold
 	if (target < kMinStrength && strength < kMinStrength)
 		strength = 0.0f;
 
 	CommonBufferData data{};
-	data.Crystals = { display.ring, display.plates, display.columns, display.parhelic };
-	data.Look = { display.washout, display.wobble, strength, settings.Brightness };
+	data.Crystals = { shown.ring, shown.plates, shown.columns, shown.parhelic };
+	data.Look = { shown.washout, shown.wobble, strength, settings.Brightness };
 	data.Time = static_cast<float>(globals::state->timer);
 	if (const auto sky = RE::Sky::GetSingleton()) {
 		data.MoonLight = { GetMoonLight(sky->masser), GetMoonLight(sky->secunda) };
@@ -235,8 +288,9 @@ void AtmosphericOptics::DrawSettings()
 	ImGui::Checkbox(T(TKEY("enabled"), "Enabled"), &settings.Enabled);
 	{
 		Display display;
+		float spell = 1.0f;
 		const char* today = T(TKEY("today_none"), "No halos");
-		switch (GetDay(display)) {
+		switch (GetDay(display, spell)) {
 		case DayType::SunDogs:
 			today = T(TKEY("today_sun_dogs"), "Sun dogs");
 			break;
@@ -272,14 +326,22 @@ void AtmosphericOptics::DrawSettings()
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("corona_brightness_tooltip"), "Coloured rings hugging the moons through thin cloud. 0 turns them off."));
 	}
+	const char* days[] = { T(TKEY("daily_roll"), "Daily roll"), T(TKEY("today_sun_dogs"), "Sun dogs"), T(TKEY("today_ring"), "Ring and sun dogs"),
+		T(TKEY("today_hazy"), "Hazy halo"), T(TKEY("today_rare"), "Rare full display") };
+	ImGui::Combo(T(TKEY("forced_day"), "Display"), &settings.ForcedDay, days, IM_ARRAYSIZE(days));
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("forced_day_tooltip"), "Shows one display every day instead of rolling; the weather still sets how strong it is."));
+	}
+	ImGui::BeginDisabled(settings.ForcedDay > 0);
 	ImGui::SliderFloat(T(TKEY("halo_day_chance"), "Halo Days"), &settings.HaloDayChance, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("halo_day_chance_tooltip"), "How many days show halos when the weather allows it."));
+		ImGui::Text("%s", T(TKEY("halo_day_chance_tooltip"), "How many days and nights show halos when the weather allows it."));
 	}
 	ImGui::SliderFloat(T(TKEY("rare_display_chance"), "Rare Displays"), &settings.RareDisplayChance, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("rare_display_chance_tooltip"), "How many halo days get the full display with tangent arcs and the white band."));
 	}
+	ImGui::EndDisabled();
 	ImGui::Checkbox(T(TKEY("follow_weather"), "Follow Weather"), &settings.FollowWeather);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("follow_weather_tooltip"), "Off shows halos every day in any weather."));
@@ -301,6 +363,7 @@ void AtmosphericOptics::LoadSettings(json& o_json)
 	sanitize(settings.CoronaBrightness, defaults.CoronaBrightness, 0.0f, 2.0f);
 	sanitize(settings.HaloDayChance, defaults.HaloDayChance, 0.0f, 1.0f);
 	sanitize(settings.RareDisplayChance, defaults.RareDisplayChance, 0.0f, 1.0f);
+	settings.ForcedDay = std::clamp(settings.ForcedDay, 0, static_cast<int>(DayType::Full));
 }
 
 void AtmosphericOptics::SaveSettings(json& o_json)

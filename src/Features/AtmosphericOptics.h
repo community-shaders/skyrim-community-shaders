@@ -37,6 +37,7 @@ public:
 		float CoronaBrightness = 1.0f;
 		float HaloDayChance = 0.5f;  // share of days with a display in fitting weather
 		float RareDisplayChance = 0.1f;
+		int ForcedDay = 0;  // 0 rolls each day, otherwise a DayType shown every day
 	} settings;
 
 	/** @brief One display: which crystals are in the air, each 0 to 1. Matches the Display struct in AtmosphericOptics.hlsli. */
@@ -88,8 +89,8 @@ private:
 	/** @brief Weather strength blended through the current weather transition. */
 	float GetSkyStrength();
 
-	/** @brief Today's display type and look, rolled from the in-game day. */
-	DayType GetDay(Display& o_display) const;
+	/** @brief This day's or night's display and look; o_spell is how much of it the passing cirrus shows right now, 0 to 1. */
+	DayType GetDay(Display& o_display, float& o_spell) const;
 
 	/** @brief In-game day number, rolling over at midnight; an offset of 0.5 rolls at noon, so a night keeps one number. */
 	static uint32_t GetDayIndex(float a_offset = 0.0f);
@@ -101,6 +102,7 @@ private:
 	static constexpr float kMinStrength = 1.0f / 255.0f;
 
 	float strength = 0.0f;  // last strength sent to the shader, eased so it never pops
+	Display shown{};        // last display sent to the shader, eased the same way
 	std::chrono::steady_clock::time_point lastUpdate{};
 	const RE::TESObjectCELL* coldnessCell = nullptr;  // only compared, never read
 	float coldness = 0.0f;
