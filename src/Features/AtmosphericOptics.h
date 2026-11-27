@@ -32,12 +32,13 @@ public:
 		bool Enabled = true;
 		bool FollowWeather = true;
 		bool MoonHalos = true;
-		float Brightness = 1.0f;
+		float SunBrightness = 1.0f;
 		float MoonBrightness = 1.0f;
 		float CoronaBrightness = 1.0f;
+		float PillarBrightness = 1.0f;
 		float HaloDayChance = 0.5f;  // share of days with a display in fitting weather
 		float RareDisplayChance = 0.1f;
-		int ForcedDay = 0;  // 0 rolls each day, otherwise a DayType shown every day
+		int ForcedDisplay = 0;  // 0 rolls each day, otherwise a DayType shown every day
 	} settings;
 
 	/** @brief One display: which crystals are in the air, each 0 to 1. Matches the Display struct in AtmosphericOptics.hlsli. */
@@ -68,7 +69,7 @@ public:
 		float Time;
 		uint Enabled;
 		float2 MoonLight;  // x: Masser, y: Secunda, phase and fade
-		float4 Night;      // x: droplet size in micrometres, y: corona strength, z: unused, w: moon halo brightness
+		float4 Moons;      // x: droplet size in micrometres, y: corona strength, z: pillar brightness, w: moon halo brightness
 	};
 	STATIC_ASSERT_ALIGNAS_16(CommonBufferData);
 	static_assert(sizeof(CommonBufferData) == 64, "AtmosphericOptics::CommonBufferData must match AtmosphericOpticsSettings in SharedData.hlsli");
@@ -94,6 +95,9 @@ private:
 
 	/** @brief In-game day number, rolling over at midnight; an offset of 0.5 rolls at noon, so a night keeps one number. */
 	static uint32_t GetDayIndex(float a_offset = 0.0f);
+
+	/** @brief Fills the moon light, corona and moon halo values. */
+	void SetMoons(CommonBufferData& o_data) const;
 
 	/** @brief Thin water cloud that can carry a corona round the moons, from the weather. */
 	static float GetCoronaWeather(const RE::TESWeather* a_weather);

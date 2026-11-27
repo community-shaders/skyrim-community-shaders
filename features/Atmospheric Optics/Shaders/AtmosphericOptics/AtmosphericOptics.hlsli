@@ -357,19 +357,25 @@ namespace AtmosphericOptics
 		}
 
 		// Light pillar: plates mirror a low light into a column above it and down to the horizon
-		[branch] if (lightElev < 22.0 * Deg && absAz < 10.0 * Deg)
+		const float pillar = SharedData::atmosphericOpticsSettings.Moons.z;
+		[branch] if (pillar > 0.0 && lightElev < 22.0 * Deg && absAz < 10.0 * Deg)
 		{
 			float h = absAz * cos(viewElev);
-			float core = max(0.6 * Deg, 1.2 * sunRadius);
+			float y = viewElev - max(lightElev, 0.0);
+			// Most plates lie nearly flat, so the column is widest and brightest at its foot
+			float foot = exp(-abs(y) / (3.0 * Deg));
+			float core = max(0.6 * Deg, 1.2 * sunRadius) * (1.0 + 0.6 * foot);
 			// Tilted plates spread the column into a soft skirt rather than a hard beam
 			float width = 0.5 * exp(-Sq(h / core)) + 0.5 * exp(-Sq(h / (3.0 * core)));
-			float y = viewElev - max(lightElev, 0.0);
+			// Sparse drifting crystals break the column into faint vertical streaks
+			float streaks = lerp(0.7, 1.0, ValueNoise(float3(h / Deg * 2.5, y / Deg * 0.15, time * 0.03)));
 			// Strongest and tallest with the light at the horizon, when its glare no longer drowns the column
 			float low = 1.0 - smoothstep(0.0, 8.0 * Deg, lightElev);
-			float upLength = lerp(4.0, 10.0, show.plates) * (1.0 + low) * Deg;
-			float height = y >= 0.0 ? exp(-y / upLength) : exp(y / (2.5 * Deg)) * step(0.0, viewElev);
+			float upLength = lerp(3.0, 6.0, show.plates) * (1.0 + 0.5 * low) * Deg;
+			// Fade out before the 40° early-out so the column never ends on a hard edge
+			float height = y >= 0.0 ? exp(-y / upLength) * smoothstep(36.0 * Deg, 16.0 * Deg, y) : exp(y / (2.5 * Deg)) * step(0.0, viewElev);
 			float fade = smoothstep(-5.0 * Deg, -1.0 * Deg, lightElev) * (1.0 - smoothstep(12.0 * Deg, 22.0 * Deg, lightElev));
-			color += PillarIntensity * (1.0 + 2.0 * low) * show.plates * width * height * fade;
+			color += PillarIntensity * pillar * (1.0 + 2.0 * low) * (1.0 + 0.5 * foot) * show.plates * width * height * streaks * fade;
 		}
 
 		[branch] if (SparkleIntensity > 0.0 && theta < 40.0 * Deg && daylight > 0.0)
@@ -405,11 +411,37 @@ namespace AtmosphericOptics
 
 	// Moon halos fade in through dusk, from 2° to 6° below the horizon
 	float MoonTwilight(float3 sunDir) { return smoothstep(-0.035, -0.105, sunDir.z); }
+
 	bool MoonHalosVisible(float3 sunDir)
 	{
-		const float4 night = SharedData::atmosphericOpticsSettings.Night;
-		return MoonTwilight(sunDir) > 0.0 && any(SharedData::atmosphericOpticsSettings.MoonLight > 0.0) && (night.w > 0.0 || night.y > 0.0);
+		const float4 moons = SharedData::atmosphericOpticsSettings.Moons;
+		return MoonTwilight(sunDir) > 0.0 && any(SharedData::atmosphericOpticsSettings.MoonLight > 0.0) && (moons.w > 0.0 || moons.y > 0.0);
 	}
+
+	struct Moon
+	{
+		float3 dir;
+		float3 color;
+		float radius;
+	};
+
+	Moon MakeMoon(float3 dir, float3 color, float radius)
+	{
+		Moon moon;
+		moon.dir = normalize(dir);
+		moon.color = color;
+		moon.radius = radius;
+		return moon;
+	}
+
+	// The night sky round a moon is near black, so moon halos borrow a little of the moonlight
+	float MoonFloor(float3 masserColor, float3 secundaColor)
+	{
+		return MoonLightShare * max(Color::RGBToLuminance(max(masserColor, 0.0)), Color::RGBToLuminance(max(secundaColor, 0.0)));
+	}
+
+	// Each moon's light after its phase, the dusk fade and its own halo scale
+	float2 MoonScale(float fade) { return SharedData::atmosphericOpticsSettings.MoonLight * fade * float2(MasserHaloScale, SecundaHaloScale); }
 
 	// Droplet diffraction 2 J1(x) / x, kept as amplitude since the eye flattens the faint outer rings up to it
 	float3 Airy(float3 x)
@@ -422,53 +454,49 @@ namespace AtmosphericOptics
 	}
 
 	// Corona through thin water cloud; measured from the disc edge, since every point of a big disc casts its own rings
-	float3 Corona(float3 viewDir, float3 moonDir, float3 moonColor, float moonRadius, float droplet)
+	float3 Corona(float3 viewDir, Moon moon, float droplet)
 	{
-		float theta = acos(clamp(dot(viewDir, normalize(moonDir)), -1.0, 1.0));
-		float edge = max(theta - moonRadius, 0.0);
-		[branch] if (theta < 0.85 * moonRadius || edge > 12.0 * Deg) return 0.0;
+		float theta = acos(clamp(dot(viewDir, moon.dir), -1.0, 1.0));
+		float edge = max(theta - moon.radius, 0.0);
+		[branch] if (theta < 0.85 * moon.radius || edge > 12.0 * Deg) return 0.0;
 		float3 x = 3.14159265 * droplet * edge / float3(0.65, 0.55, 0.45);
 		// Mixed droplet sizes soften the outer rings; fading in over the disc rim hides its dark limb
-		float3 ring = 0.5 * (Airy(0.9 * x) + Airy(1.1 * x)) * exp(-x.g / 5.0) * smoothstep(12.0 * Deg, 8.0 * Deg, edge) * smoothstep(0.85 * moonRadius, moonRadius, theta);
-		float lightLuma = dot(max(moonColor, 0.0), Luma);
-		float3 tint = lerp(1.0, lightLuma > 1e-6 ? max(moonColor, 0.0) / lightLuma : 1.0, MoonColorShare);
+		float3 ring = 0.5 * (Airy(0.9 * x) + Airy(1.1 * x)) * exp(-x.g / 5.0);
+		ring *= smoothstep(12.0 * Deg, 8.0 * Deg, edge) * smoothstep(0.85 * moon.radius, moon.radius, theta);
+		float lightLuma = dot(max(moon.color, 0.0), Luma);
+		float3 tint = lerp(1.0, lightLuma > 1e-6 ? max(moon.color, 0.0) / lightLuma : 1.0, MoonColorShare);
 		return CoronaIntensity * max(Saturate(ring, CoronaSaturation), 0.0) * tint;
 	}
 
-	// The night sky round a moon is near black, so moon halos borrow a little of the moonlight
-	float MoonFloor(float3 masserColor, float3 secundaColor)
-	{
-		return MoonLightShare * max(Color::RGBToLuminance(max(masserColor, 0.0)), Color::RGBToLuminance(max(secundaColor, 0.0)));
-	}
-
-	float2 MoonScale(float fade) { return SharedData::atmosphericOpticsSettings.MoonLight * fade * float2(MasserHaloScale, SecundaHaloScale); }
-	float MoonHaloBrightness() { return SharedData::atmosphericOpticsSettings.Night.w; }
-
-	float4 RenderMoons(float3 viewDir, float3 masserDir, float3 masserColor, float masserRadius, float3 secundaDir, float3 secundaColor, float secundaRadius, float time, float fade)
+	float4 RenderMoons(float3 viewDir, Moon masser, Moon secunda, float time, float fade)
 	{
 		// Skyrim's moons are drawn huge; blurring their rings by that much would wipe them out
-		const float2 light = MoonScale(fade) * MoonHaloBrightness();
+		const float2 light = MoonScale(fade) * SharedData::atmosphericOpticsSettings.Moons.w;
 		float4 moons = float4(0.0, 0.0, 0.0, 1.0);
 		[branch] if (light.x > 0.0)
-			moons = Combine(moons, Render(viewDir, normalize(masserDir), masserColor, min(masserRadius, MoonBlurRadius), time, true), light.x);
+			moons = Combine(moons, Render(viewDir, masser.dir, masser.color, min(masser.radius, MoonBlurRadius), time, true), light.x);
 		[branch] if (light.y > 0.0)
-			moons = Combine(moons, Render(viewDir, normalize(secundaDir), secundaColor, min(secundaRadius, MoonBlurRadius), time, true), light.y);
+			moons = Combine(moons, Render(viewDir, secunda.dir, secunda.color, min(secunda.radius, MoonBlurRadius), time, true), light.y);
 		return moons;
 	}
 
 	// cloud is how much water cloud sits in front of the moons; the corona lights the cloud, not the gaps
-	float3 RenderCoronas(float3 viewDir, float3 masserDir, float3 masserColor, float masserRadius, float3 secundaDir, float3 secundaColor, float secundaRadius, float cloud, float droplet, float fade)
+	float3 RenderCoronas(float3 viewDir, Moon masser, Moon secunda, float cloud, float droplet, float fade)
 	{
-		const float amount = SharedData::atmosphericOpticsSettings.Night.y * cloud;
+		const float amount = SharedData::atmosphericOpticsSettings.Moons.y * cloud;
 		[branch] if (amount <= 0.0) return 0.0;
 		const float2 light = amount * MoonScale(fade);
 		float3 corona = 0.0;
 		[branch] if (light.x > 0.0)
-			corona += light.x * Corona(viewDir, masserDir, masserColor, masserRadius, droplet);
+			corona += light.x * Corona(viewDir, masser, droplet);
 		[branch] if (light.y > 0.0)
-			corona += light.y * Corona(viewDir, secundaDir, secundaColor, secundaRadius, droplet);
+			corona += light.y * Corona(viewDir, secunda, droplet);
 		return corona;
 	}
+
+	Moon VanillaMasser() { return MakeMoon(SharedData::MasserDirection.xyz, SharedData::MasserColor.xyz, SkyMasserRadius); }
+	Moon VanillaSecunda() { return MakeMoon(SharedData::SecundaDirection.xyz, SharedData::SecundaColor.xyz, SkySecundaRadius); }
+	float VanillaMoonFloor() { return VanillaMoonGain * MoonFloor(SharedData::MasserColor.xyz, SharedData::SecundaColor.xyz); }
 
 	// Halos for the vanilla sky dome
 	float3 ApplySky(float3 sceneSky, float3 viewDir)
@@ -478,14 +506,12 @@ namespace AtmosphericOptics
 		const float sunGain = SharedData::atmosphericOpticsSettings.Look.w;
 		float3 color = sceneSky;
 		[branch] if (sunGain > 0.0)
-			color = ApplyOptics(color, Combine(float4(0.0, 0.0, 0.0, 1.0), Render(viewDir, sunDir, SharedData::SunColor.xyz, SkySunRadius, time), sunGain));
-		[branch] if (MoonHalosVisible(sunDir))
 		{
-			const float fade = MoonTwilight(sunDir);
-			float4 moons = RenderMoons(viewDir, SharedData::MasserDirection.xyz, SharedData::MasserColor.xyz, SkyMasserRadius,
-				SharedData::SecundaDirection.xyz, SharedData::SecundaColor.xyz, SkySecundaRadius, time, fade);
-			color = ApplyOptics(color, moons, VanillaMoonGain * MoonFloor(SharedData::MasserColor.xyz, SharedData::SecundaColor.xyz));
+			float4 sun = Render(viewDir, sunDir, SharedData::SunColor.xyz, SkySunRadius, time);
+			color = ApplyOptics(color, Combine(float4(0.0, 0.0, 0.0, 1.0), sun, sunGain));
 		}
+		[branch] if (MoonHalosVisible(sunDir))
+			color = ApplyOptics(color, RenderMoons(viewDir, VanillaMasser(), VanillaSecunda(), time, MoonTwilight(sunDir)), VanillaMoonFloor());
 		return color;
 	}
 
@@ -495,9 +521,9 @@ namespace AtmosphericOptics
 		const float3 sunDir = normalize(SharedData::SunDirection.xyz);
 		[branch] if (cloud.a <= 0.0 || !MoonHalosVisible(sunDir)) return cloud.rgb;
 		const float thin = smoothstep(0.0, 0.3, cloud.a) * (1.0 - 0.6 * cloud.a);
-		const float3 corona = RenderCoronas(viewDir, SharedData::MasserDirection.xyz, SharedData::MasserColor.xyz, SkyMasserRadius, SharedData::SecundaDirection.xyz,
-			SharedData::SecundaColor.xyz, SkySecundaRadius, thin, SharedData::atmosphericOpticsSettings.Night.x, MoonTwilight(sunDir));
-		return ApplyOptics(cloud.rgb, float4(corona, 1.0), VanillaMoonGain * MoonFloor(SharedData::MasserColor.xyz, SharedData::SecundaColor.xyz));
+		const float droplet = SharedData::atmosphericOpticsSettings.Moons.x;
+		const float3 corona = RenderCoronas(viewDir, VanillaMasser(), VanillaSecunda(), thin, droplet, MoonTwilight(sunDir));
+		return ApplyOptics(cloud.rgb, float4(corona, 1.0), VanillaMoonFloor());
 	}
 
 	// Only where Physical Sky's shader code is already included, as in the view atmosphere composite
@@ -523,17 +549,14 @@ namespace AtmosphericOptics
 		[branch] if (MoonHalosVisible(sunDir))
 		{
 			const float fade = MoonTwilight(sunDir);
-			const float masserRadius = BodyRadius(data.diskAngularRadius.y, SkyMasserRadius);
-			const float secundaRadius = BodyRadius(data.diskAngularRadius.z, SkySecundaRadius);
-			const float3 masserColor = data.masserColor * Air(data.masserDir);
-			const float3 secundaColor = data.secundaColor * Air(data.secundaDir);
-			float4 moons = RenderMoons(viewDir, data.masserDir, masserColor, masserRadius, data.secundaDir, secundaColor, secundaRadius, time, fade);
-			moons = Combine(float4(0.0, 0.0, 0.0, 1.0), moons, clear);
+			const Moon masser = MakeMoon(data.masserDir, data.masserColor * Air(data.masserDir), BodyRadius(data.diskAngularRadius.y, SkyMasserRadius));
+			const Moon secunda = MakeMoon(data.secundaDir, data.secundaColor * Air(data.secundaDir), BodyRadius(data.diskAngularRadius.z, SkySecundaRadius));
+			float4 moons = Combine(float4(0.0, 0.0, 0.0, 1.0), RenderMoons(viewDir, masser, secunda, time, fade), clear);
 			// The cloud itself scatters the corona: tau e^-tau peaks at optical depth 1, gaps and thick cores stay dark
 			const float tau = -log(max(cloudT, 1e-4));
 			// Evaporating thin edges hold smaller droplets, so their rings spread wider into iridescent fringes
-			const float droplet = SharedData::atmosphericOpticsSettings.Night.x * lerp(0.6, 1.0, saturate(tau));
-			moons.rgb += RenderCoronas(viewDir, data.masserDir, masserColor, masserRadius, data.secundaDir, secundaColor, secundaRadius, 2.718 * tau * cloudT, droplet, fade);
+			const float droplet = SharedData::atmosphericOpticsSettings.Moons.x * lerp(0.6, 1.0, saturate(tau));
+			moons.rgb += RenderCoronas(viewDir, masser, secunda, 2.718 * tau * cloudT, droplet, fade);
 			color = ApplyOptics(color, moons, MoonFloor(data.masserColor, data.secundaColor));
 		}
 		return color;
