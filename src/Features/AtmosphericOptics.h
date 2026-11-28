@@ -31,7 +31,6 @@ public:
 	{
 		bool Enabled = true;
 		bool FollowWeather = true;
-		bool MoonHalos = true;
 		float SunBrightness = 1.0f;
 		float MoonBrightness = 1.0f;
 		float CoronaBrightness = 1.0f;

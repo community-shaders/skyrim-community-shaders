@@ -15,7 +15,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	AtmosphericOptics::Settings,
 	Enabled,
 	FollowWeather,
-	MoonHalos,
 	SunBrightness,
 	MoonBrightness,
 	CoronaBrightness,
@@ -297,63 +296,57 @@ void AtmosphericOptics::SetMoons(CommonBufferData& o_data) const
 	const float droplet = std::lerp(kDropletMin, kDropletMax, Roll(GetDayIndex(0.5f), 5));
 	const float t = std::clamp(sky->currentWeatherPct, 0.0f, 1.0f);
 	const float corona = std::lerp(GetCoronaWeather(sky->lastWeather), GetCoronaWeather(sky->currentWeather), t) * settings.CoronaBrightness;
-	o_data.Moons = { droplet, corona, settings.PillarBrightness, settings.MoonHalos ? settings.MoonBrightness : 0.0f };
+	o_data.Moons = { droplet, corona, settings.PillarBrightness, settings.MoonBrightness };
 }
 
 void AtmosphericOptics::DrawSettings()
 {
-	// The same names serve the "Today" line and the display picker
-	const char* displays[] = { T(TKEY("daily_roll"), "Daily roll"), T(TKEY("today_sun_dogs"), "Sun dogs"), T(TKEY("today_ring"), "Ring and sun dogs"),
+	const char* today[] = { T(TKEY("today_none"), "No halos"), T(TKEY("today_sun_dogs"), "Sun dogs"), T(TKEY("today_ring"), "Ring and sun dogs"),
 		T(TKEY("today_hazy"), "Hazy halo"), T(TKEY("today_rare"), "Rare full display") };
+	// Brightness sliders read "Off" at zero, since that turns the effect off
+	const char* off = T(TKEY("off"), "Off");
+	constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
 
 	ImGui::Checkbox(T(TKEY("enabled"), "Enabled"), &settings.Enabled);
 	{
 		Display display;
 		float spell = 1.0f;
-		const DayType today = GetDay(display, spell);
-		ImGui::SameLine();
-		ImGui::TextDisabled("%s %s", T(TKEY("today"), "Today:"), today == DayType::None ? T(TKEY("today_none"), "No halos") : displays[static_cast<int>(today)]);
-		ImGui::TextDisabled("%s %.1f%%", T(TKEY("showing_now"), "Halos in the sky now:"), strength * 100.0f);
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("%s", T(TKEY("showing_now_tooltip"), "Follows the weather: strongest on clear days in cold regions, faint in cloud, none in rain or heavy snow."));
-		}
+		const auto day = GetDay(display, spell);
+		ImGui::TextDisabled("%s %s", T(TKEY("today"), "Today:"), today[static_cast<int>(day)]);
+		ImGui::TextDisabled("%s %.0f%%", T(TKEY("showing_now"), "Halos in the sky now:"), day == DayType::None ? 0.0f : strength * 100.0f);
+		Util::HoverTip(T(TKEY("showing_now_tooltip"), "Follows the weather: strongest on clear days in cold regions, faint in cloud, none in rain or heavy snow."));
 	}
-	ImGui::Spacing();
 
-	ImGui::SliderFloat(T(TKEY("sun_brightness"), "Sun Halo Brightness"), &settings.SunBrightness, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-	ImGui::BeginDisabled(!settings.MoonHalos);
-	ImGui::SliderFloat(T(TKEY("moon_brightness"), "Moon Halo Brightness"), &settings.MoonBrightness, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("moon_brightness_tooltip"), "Halos round Masser and Secunda, separate from the sun's."));
-	}
-	ImGui::EndDisabled();
-	ImGui::SliderFloat(T(TKEY("corona_brightness"), "Corona Brightness"), &settings.CoronaBrightness, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("corona_brightness_tooltip"), "Coloured rings hugging the moons through thin cloud. 0 turns them off."));
-	}
-	ImGui::SliderFloat(T(TKEY("pillar_brightness"), "Light Pillar Brightness"), &settings.PillarBrightness, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("pillar_brightness_tooltip"), "Columns of light above the low sun and moons. 0 turns them off."));
-	}
-	ImGui::Combo(T(TKEY("forced_display"), "Display"), &settings.ForcedDisplay, displays, IM_ARRAYSIZE(displays));
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("forced_display_tooltip"), "Shows one display every day instead of rolling; the weather still sets how strong it is."));
-	}
+	ImGui::SeparatorText(T(TKEY("section_brightness"), "Brightness"));
+	ImGui::SliderFloat(T(TKEY("sun_brightness"), "Sun Halos"), &settings.SunBrightness, 0.0f, 2.0f, settings.SunBrightness > 0.0f ? "%.2f" : off, clamp);
+	Util::HoverTip(T(TKEY("sun_brightness_tooltip"), "Rings, sun dogs and arcs round the sun. 0 turns them off."));
+	ImGui::SliderFloat(T(TKEY("moon_brightness"), "Moon Halos"), &settings.MoonBrightness, 0.0f, 2.0f, settings.MoonBrightness > 0.0f ? "%.2f" : off, clamp);
+	Util::HoverTip(T(TKEY("moon_brightness_tooltip"), "Halos round Masser and Secunda. 0 turns them off."));
+	ImGui::SliderFloat(T(TKEY("corona_brightness"), "Coronas"), &settings.CoronaBrightness, 0.0f, 2.0f, settings.CoronaBrightness > 0.0f ? "%.2f" : off, clamp);
+	Util::HoverTip(T(TKEY("corona_brightness_tooltip"), "Coloured rings hugging the moons through thin cloud. 0 turns them off."));
+	ImGui::SliderFloat(T(TKEY("pillar_brightness"), "Light Pillars"), &settings.PillarBrightness, 0.0f, 2.0f, settings.PillarBrightness > 0.0f ? "%.2f" : off, clamp);
+	Util::HoverTip(T(TKEY("pillar_brightness_tooltip"), "Columns of light above the low sun and moons. 0 turns them off."));
+
+	ImGui::SeparatorText(T(TKEY("section_display"), "Display"));
+	ImGui::RadioButton(T(TKEY("display_natural"), "Natural"), &settings.ForcedDisplay, 0);
+	Util::HoverTip(T(TKEY("display_natural_tooltip"), "Halos come and go with the weather, like in real life."));
+	ImGui::SameLine();
+	ImGui::RadioButton(T(TKEY("display_sun_dogs"), "Always Sun Dogs"), &settings.ForcedDisplay, 1);
+	ImGui::SameLine();
+	ImGui::RadioButton(T(TKEY("display_ring"), "Always Ring"), &settings.ForcedDisplay, 2);
+	ImGui::RadioButton(T(TKEY("display_hazy"), "Always Hazy"), &settings.ForcedDisplay, 3);
+	ImGui::SameLine();
+	ImGui::RadioButton(T(TKEY("display_full"), "Always Full Show"), &settings.ForcedDisplay, 4);
 	ImGui::BeginDisabled(settings.ForcedDisplay > 0);
-	ImGui::SliderFloat(T(TKEY("halo_day_chance"), "Halo Days"), &settings.HaloDayChance, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("halo_day_chance_tooltip"), "How many days and nights show halos when the weather allows it."));
-	}
-	ImGui::SliderFloat(T(TKEY("rare_display_chance"), "Rare Displays"), &settings.RareDisplayChance, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("rare_display_chance_tooltip"), "How many halo days get the full display with tangent arcs and the white band."));
-	}
+	Util::PercentageSlider(T(TKEY("halo_day_chance"), "How Often Halos Appear"), &settings.HaloDayChance, 0.0f, 100.0f, "%.0f %%", clamp);
+	Util::HoverTip(T(TKEY("halo_day_chance_tooltip"), "How many days and nights show halos when the weather allows it."));
+	Util::PercentageSlider(T(TKEY("rare_display_chance"), "How Often It's the Full Show"), &settings.RareDisplayChance, 0.0f, 100.0f, "%.0f %%", clamp);
+	Util::HoverTip(T(TKEY("rare_display_chance_tooltip"), "How many halo days get the full display with tangent arcs and the white band."));
 	ImGui::EndDisabled();
+
+	ImGui::SeparatorText(T(TKEY("section_behaviour"), "Behaviour"));
 	ImGui::Checkbox(T(TKEY("follow_weather"), "Follow Weather"), &settings.FollowWeather);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("follow_weather_tooltip"), "Off shows halos every day in any weather."));
-	}
-	ImGui::Checkbox(T(TKEY("moon_halos"), "Moon Halos"), &settings.MoonHalos);
+	Util::HoverTip(T(TKEY("follow_weather_tooltip"), "Off shows halos every day in any weather."));
 }
 
 void AtmosphericOptics::LoadSettings(json& o_json)
