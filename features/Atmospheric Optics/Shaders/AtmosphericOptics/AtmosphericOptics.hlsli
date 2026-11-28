@@ -27,7 +27,7 @@ namespace AtmosphericOptics
 	static const float CzaIntensity = 0.45;
 	static const float ParhelicIntensity = 0.2;
 	static const float ParhelicReach = 100.0;  // degrees from the sun where the arcs fade out
-	static const float PillarIntensity = 1.5;
+	static const float PillarIntensity = 2.2;
 	static const float SparkleIntensity = 4.0;  // diamond dust glints near the light
 	static const float Patchiness = 0.4;
 	static const float PhysicalSkyGain = 1.6;  // the finished Physical Sky is hazier, so halos need a lift
@@ -36,7 +36,7 @@ namespace AtmosphericOptics
 	static const float MoonLightShare = 0.6;        // how much moonlight lifts the dark sky under a moon halo
 	static const float MoonBlurRadius = 0.5 * Deg;  // a real moon is about half a degree, keep the rings that sharp
 	static const float MoonColorShare = 0.25;       // moonlight is too dim for the eye to see much colour
-	static const float CoronaIntensity = 3.0;
+	static const float CoronaIntensity = 2.0;
 	static const float CoronaSaturation = 1.8;  // corona rings hug the bright moon, so their colour shows
 	static const float VanillaMoonGain = 4.0;   // vanilla moonlight is the dim ground light, not the bright disc
 

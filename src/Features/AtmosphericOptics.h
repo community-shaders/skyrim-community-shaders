@@ -36,8 +36,8 @@ public:
 		float MoonBrightness = 1.0f;
 		float CoronaBrightness = 1.0f;
 		float PillarBrightness = 1.0f;
-		float HaloDayChance = 0.5f;  // share of days with a display in fitting weather
-		float RareDisplayChance = 0.1f;
+		float HaloDayChance = 0.4f;  // share of days with a display in fitting weather
+		float RareDisplayChance = 0.07f;
 		int ForcedDisplay = 0;  // 0 rolls each day, otherwise a DayType shown every day
 	} settings;
 
