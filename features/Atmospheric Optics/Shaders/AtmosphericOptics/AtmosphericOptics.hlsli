@@ -28,6 +28,7 @@ namespace AtmosphericOptics
 	static const float ParhelicIntensity = 0.2;
 	static const float ParhelicReach = 100.0;  // degrees from the sun where the arcs fade out
 	static const float PillarIntensity = 2.2;
+	static const float MoonPillarGain = 2.5;  // moonlight is dim, so its pillar needs a lift to read like the sun's
 	static const float SparkleIntensity = 4.0;  // diamond dust glints near the light
 	static const float Patchiness = 0.4;
 	static const float PhysicalSkyGain = 1.6;  // the finished Physical Sky is hazier, so halos need a lift
@@ -217,7 +218,7 @@ namespace AtmosphericOptics
 	bool Enabled() { return SharedData::atmosphericOpticsSettings.Enabled != 0; }
 
 	// sunRadius is the light's angular radius in radians; the rings stay put, only their edges blur
-	float4 Render(float3 viewDir, float3 lightDir, float3 lightColor, float sunRadius, float time, bool moon = false)
+	float4 Render(float3 viewDir, float3 lightDir, float3 lightColor, float sunRadius, float time, bool moon = false, float discRadius = 0.0)
 	{
 		[branch] if (SharedData::atmosphericOpticsSettings.Look.z <= 0.0) return float4(0.0, 0.0, 0.0, 1.0);
 		lightDir = normalize(lightDir);
@@ -358,24 +359,43 @@ namespace AtmosphericOptics
 
 		// Light pillar: plates mirror a low light into a column above it and down to the horizon
 		const float pillar = SharedData::atmosphericOpticsSettings.Moons.z;
-		[branch] if (pillar > 0.0 && lightElev < 22.0 * Deg && absAz < 10.0 * Deg)
+		// A big moon's low edge decides when its pillar shows
+		float disc = max(sunRadius, discRadius);
+		float rimElev = lightElev - disc;
+		[branch] if (pillar * show.plates > 0.0 && rimElev < 22.0 * Deg && absAz < 10.0 * Deg + discRadius)
 		{
 			float h = absAz * cos(viewElev);
 			float y = viewElev - max(lightElev, 0.0);
-			// Most plates lie nearly flat, so the column is widest and brightest at its foot
-			float foot = exp(-abs(y) / (3.0 * Deg));
-			float core = max(0.6 * Deg, 1.2 * sunRadius) * (1.0 + 0.6 * foot);
-			// Tilted plates spread the column into a soft skirt rather than a hard beam
-			float width = 0.5 * exp(-Sq(h / core)) + 0.5 * exp(-Sq(h / (3.0 * core)));
-			// Sparse drifting crystals break the column into faint vertical streaks
-			float streaks = lerp(0.7, 1.0, ValueNoise(float3(h / Deg * 2.5, y / Deg * 0.15, time * 0.03)));
 			// Strongest and tallest with the light at the horizon, when its glare no longer drowns the column
-			float low = 1.0 - smoothstep(0.0, 8.0 * Deg, lightElev);
-			float upLength = lerp(3.0, 6.0, show.plates) * (1.0 + 0.5 * low) * Deg;
-			// Fade out before the 40° early-out so the column never ends on a hard edge
-			float height = y >= 0.0 ? exp(-y / upLength) * smoothstep(36.0 * Deg, 16.0 * Deg, y) : exp(y / (2.5 * Deg)) * step(0.0, viewElev);
-			float fade = smoothstep(-5.0 * Deg, -1.0 * Deg, lightElev) * (1.0 - smoothstep(12.0 * Deg, 22.0 * Deg, lightElev));
-			color += PillarIntensity * pillar * (1.0 + 2.0 * low) * (1.0 + 0.5 * foot) * show.plates * width * height * streaks * fade;
+			float low = 1.0 - smoothstep(0.0, 8.0 * Deg, rimElev);
+			float shape;
+			[branch] if (moon)
+			{
+				// A moon's pillar is its glow stretched upward: widest at the disc, tapering as it rises
+				float2 p = float2(h, viewElev - lightElev) / disc;
+				float r = length(p);
+				float up = max(p.y, 0.0);
+				float width = exp(-Sq(p.x / (0.55 * exp(-up / 4.0) + 0.15)));
+				float height = p.y >= 0.0 ? exp(-up / 2.2) : exp(p.y / 1.3) * step(0.0, viewElev);
+				float base = 0.6 * exp(-max(r - 1.0, 0.0) / 0.3) * exp(-Sq(p.x / 0.55));
+				shape = MoonPillarGain * (width * height + base) * smoothstep(0.95, 1.0, r);
+			}
+			else
+			{
+				// Most plates lie nearly flat, so the column is widest and brightest at its foot
+				float foot = exp(-abs(y) / (3.0 * Deg));
+				float core = max(0.6 * Deg, 1.2 * sunRadius) * (1.0 + 0.6 * foot);
+				// Tilted plates spread the column into a soft skirt rather than a hard beam
+				float width = 0.5 * exp(-Sq(h / core)) + 0.5 * exp(-Sq(h / (3.0 * core)));
+				float upLength = lerp(3.0, 6.0, show.plates) * (1.0 + 0.5 * low) * Deg;
+				// Fade out before the 40° early-out so the column never ends on a hard edge
+				float height = y >= 0.0 ? exp(-y / upLength) * smoothstep(36.0 * Deg, 16.0 * Deg, y) : exp(y / (2.5 * Deg)) * step(0.0, viewElev);
+				shape = width * height * (1.0 + 0.5 * foot);
+			}
+			// Sparse drifting crystals break the column into faint vertical streaks
+			float streaks = lerp(moon ? 0.88 : 0.7, 1.0, ValueNoise(float3(h / Deg * 2.5, y / Deg * 0.15, time * 0.03)));
+			float fade = smoothstep(-5.0 * Deg, -1.0 * Deg, lightElev) * (1.0 - smoothstep(12.0 * Deg, 22.0 * Deg, rimElev));
+			color += PillarIntensity * pillar * (1.0 + 2.0 * low) * show.plates * shape * streaks * fade;
 		}
 
 		[branch] if (SparkleIntensity > 0.0 && theta < 40.0 * Deg && daylight > 0.0)
@@ -474,9 +494,9 @@ namespace AtmosphericOptics
 		const float2 light = MoonScale(fade) * SharedData::atmosphericOpticsSettings.Moons.w;
 		float4 moons = float4(0.0, 0.0, 0.0, 1.0);
 		[branch] if (light.x > 0.0)
-			moons = Combine(moons, Render(viewDir, masser.dir, masser.color, min(masser.radius, MoonBlurRadius), time, true), light.x);
+			moons = Combine(moons, Render(viewDir, masser.dir, masser.color, min(masser.radius, MoonBlurRadius), time, true, masser.radius), light.x);
 		[branch] if (light.y > 0.0)
-			moons = Combine(moons, Render(viewDir, secunda.dir, secunda.color, min(secunda.radius, MoonBlurRadius), time, true), light.y);
+			moons = Combine(moons, Render(viewDir, secunda.dir, secunda.color, min(secunda.radius, MoonBlurRadius), time, true, secunda.radius), light.y);
 		return moons;
 	}
 
