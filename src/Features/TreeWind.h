@@ -21,7 +21,7 @@ public:
 	struct Settings
 	{
 		bool Enabled = true;
-		float Amplitude = 80.0f;
+		float Amplitude = 40.0f;
 		float BaseSpeed = 0.6f;
 		float WindSpeedGain = 1.4f;
 		float BendExponent = 1.5f;
@@ -32,9 +32,9 @@ public:
 		float MinDistance = 10000.0f;
 		float NearScale = 0.6f;
 		float NearRampEnd = 40000.0f;
-		float GustStrengthCalm = 1.0f;
+		float GustStrengthCalm = 0.5f;
 		float GustRarityCalm = 40.0f;
-		float GustStrengthStorm = 4.0f;
+		float GustStrengthStorm = 2.0f;
 		float GustRarityStorm = 4.0f;
 		float GustWindCalm = 0.15f;
 		float GustWindStorm = 0.6f;
