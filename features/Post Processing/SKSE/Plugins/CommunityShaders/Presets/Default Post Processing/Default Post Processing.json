@@ -3,6 +3,7 @@
     "csVersion": "2.0.0",
     "description": "Default preset using the Post Processing feature, Exponential Height fog and Procedural Sun. Relies on vanilla weathers.",
     "disableAtBoot": {
+        "CloudShadows": false,
         "ExponentialHeightFog": false,
         "ImageBasedLighting": false,
         "LinearLighting": false,
