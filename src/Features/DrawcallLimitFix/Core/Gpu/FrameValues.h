@@ -189,6 +189,20 @@ namespace DCLF
 		void WaitSampled() const;
 		/** @brief Any thread. Whether the newest sampling job kicked has finished reading engine memory. */
 		bool SampledKicked() const;
+		/** @brief Any thread. Whether the newest sampling job kicked has started. */
+		bool SampleStarted() const;
+		/**
+		 * @brief The kicking thread (the game thread), at the engine-read window's close, where it would otherwise wait for the newest
+		 * sampling job: runs that job here when no frame-critical runner has taken it. True when it ran it.
+		 */
+		bool RunSampleIfUnstarted();
+		/** @brief The newest kicked sampling job's hops on the steady clock (ns), 0 for one it has not reached. A diagnostic. */
+		struct SampleTimes
+		{
+			std::uint64_t seq = 0, kickNs = 0, startNs = 0, turnNs = 0, sampledNs = 0;
+		};
+		/** @brief Any thread. The newest kicked job's hops. Complete once SampledKicked. */
+		SampleTimes NewestSampleTimes() const;
 		/** @brief A pool's sample counts its refused engine-read lease here. */
 		void NoteRefused();
 

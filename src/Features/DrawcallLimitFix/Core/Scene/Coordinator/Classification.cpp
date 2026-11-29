@@ -306,13 +306,13 @@ namespace DCLF::Scene
 			a_tracked.sunEntryResolved = true;
 			++MirrorReads().reads[static_cast<std::size_t>(MirrorRead::SunEntry)];
 			const void* entry = MirrorSunEntry(&a_geometry);
-			// The mirror's, or on a live walk the live chain's.
-			if (!a_live) {
-				a_tracked.entryRoot = static_cast<const RE::NiAVObject*>(entry);
+			// The mirror's, or on a live walk the live chain's. A refused lease means the engine may be writing the chain: the mirror's
+			// answer then, which reads no engine memory.
+			a_tracked.entryRoot = static_cast<const RE::NiAVObject*>(entry);
+			if (!a_live)
 				return;
-			}
-			const EngineReadWindow::Lease lease;
-			a_tracked.entryRoot = LiveSunEntry(a_geometry);
+			if (const EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::Classification }; lease)
+				a_tracked.entryRoot = LiveSunEntry(a_geometry);
 		}
 	}
 
@@ -599,7 +599,13 @@ namespace DCLF::Scene
 					return static_cast<const RE::NiAVObject*>(root);
 				return a_tracked.entryRoot && !CategoryNodeOwn(a_tracked.entryRoot) ? a_tracked.entryRoot : nullptr;
 			}
-			const EngineReadWindow::Lease lease;
+			// A refused lease: the engine may be writing the chain, so the mirror's answer, as off a live walk.
+			const EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::Classification };
+			if (!lease) {
+				if (actorRoot)
+					return static_cast<const RE::NiAVObject*>(root);
+				return a_tracked.entryRoot && !CategoryNodeOwn(a_tracked.entryRoot) ? a_tracked.entryRoot : nullptr;
+			}
 			bool liveActor = false;
 			const RE::NiAVObject* live = LiveLightRoot(a_geometry, category, liveActor);
 			if (liveActor)

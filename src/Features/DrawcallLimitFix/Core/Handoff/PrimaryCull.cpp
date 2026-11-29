@@ -636,7 +636,7 @@ namespace DCLF
 				[this, batch = batch.release()](const auto&) {
 					DCLF_ZONE("CS.DCLF.CutPlans");
 					for (auto& planned : batch->entries) {
-						const EngineReadWindow::Lease lease;
+						const EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::CutPlans };
 						if (!lease || !EngineReleases::Alive(batch->candidates->publication))
 							continue;
 						planned.plan = PlanEntry(*batch->candidates, planned.root, planned);

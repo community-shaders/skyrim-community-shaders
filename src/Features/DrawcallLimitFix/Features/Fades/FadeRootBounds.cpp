@@ -75,7 +75,7 @@ namespace DCLF::Features::Fades
 			::RenderGraph::Frame::SharedExecutor().ParallelFor("CS.DCLF.FrameValues.FadeRootBounds", roots, kGrain, [&](std::size_t a_begin, std::size_t a_end) {
 				auto& marks = boundChunkMarks[a_begin / kGrain];
 				marks.clear();
-				EngineReadWindow::Lease lease;
+				EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::FadeBounds };
 				if (!lease) {
 					refused.store(true, std::memory_order_relaxed);
 					return;

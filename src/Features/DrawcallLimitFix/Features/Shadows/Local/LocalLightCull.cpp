@@ -350,7 +350,7 @@ namespace DCLF::Features::Shadows::Local::LocalLightCull
 				for (const auto& [entry, index] : exclusion.candidates->entries) {
 					if (!exclusion.excluded[index])
 						continue;
-					const EngineReadWindow::Lease lease;
+					const EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::LightFilter };
 					if (!lease)
 						return;
 					// The parent read once: a loader thread may detach the entry meanwhile.
@@ -364,7 +364,7 @@ namespace DCLF::Features::Shadows::Local::LocalLightCull
 				next->nodes = a_build.base->nodes;
 				for (auto& [node, category] : next->nodes)
 					if (category->dirty.load(std::memory_order_acquire) || (a_build.appearedNow && category->empty)) {
-						const EngineReadWindow::Lease lease;
+						const EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::LightFilter };
 						if (!lease)
 							return;
 						category = BuildCategory(*category->node, exclusion);

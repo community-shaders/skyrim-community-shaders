@@ -216,7 +216,7 @@ namespace DCLF::Scene
 		{
 			DCLF_ZONE("CS.DCLF.Ingest.FrameStartJob");
 			for (const std::size_t items = a_job.Items(); a_job.next < items; ++a_job.next) {
-				const EngineReadWindow::Lease lease;
+				const EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::FrameStart };
 				if (!lease)
 					break;
 				RunFrameStartItem(a_job, a_job.next);

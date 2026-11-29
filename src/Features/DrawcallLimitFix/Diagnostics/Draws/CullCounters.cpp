@@ -52,7 +52,7 @@ namespace DCLF::Diagnostics
 					const auto* geometry = tables && a_input.objectIndex < tables->objectGeometry.size() ? tables->objectGeometry[a_input.objectIndex] : nullptr;
 					if (!geometry)
 						return true;
-					const EngineReadWindow::Lease lease;
+					const EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::CullCounters };
 					if (!lease)
 						return false;
 					const auto bound = geometry->worldBound;

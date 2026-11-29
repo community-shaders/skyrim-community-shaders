@@ -126,7 +126,7 @@ namespace DCLF::Features::Fades
 			std::uint64_t seeded = 0;
 			const auto seed = [&](const SeedCopy& a_copy) {
 				if (!refusedHere) {
-					EngineReadWindow::Lease lease;
+					EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::FadeSeeds };
 					if (lease) {
 						FrameGlobals::Scope scope(a_copy.globals);
 						FadeRootStatic row = FadeState::StaticOf(*reinterpret_cast<const RE::NiAVObject*>(a_copy.bytes.data()));
