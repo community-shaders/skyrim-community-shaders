@@ -62,7 +62,7 @@ void PhysicalSky::Settings::SanitizeLightning()
 
 void SkyLightning::InstallHooks()
 {
-	stl::detour_thunk<PlayWeatherSound>(REL::RelocationID(25673, 26217));
+	stl::detour_thunk<PlayWeatherSound>(REL::RelocationID(25674, 26217));
 }
 
 void SkyLightning::SetupResources()
