@@ -36,6 +36,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	WindGustFrequency,
 	WindFlutterStrength,
 	WindFlutterSpeed,
+	WindStormRipple,
 	WindGustFront,
 	WindFrontSpeed)
 
@@ -235,6 +236,10 @@ void GrassOptimizations::DrawSettings()
 	ImGui::SliderFloat(T(TKEY("wind_flutter_speed"), "Flutter Speed"), &settings.WindFlutterSpeed, 2.0f, 15.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("wind_flutter_speed_tooltip"), "How fast the grass shakes, in shakes per second."));
+	}
+	ImGui::SliderFloat(T(TKEY("wind_storm_ripple"), "Storm Ripple"), &settings.WindStormRipple, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_storm_ripple_tooltip"), "How much of the rolling ripple is left in a full storm. 1 = unchanged. Lower = storms are mostly gusts and flutter."));
 	}
 	ImGui::Checkbox(T(TKEY("wind_gust_front"), "Gust Front"), &settings.WindGustFront);
 	if (auto _tt = Util::HoverTooltipWrapper()) {

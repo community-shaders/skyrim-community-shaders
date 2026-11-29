@@ -59,6 +59,10 @@ cbuffer CullParams : register(b0)
 
 	// Gust envelope at now - 8 s .. now + 8 s, 64 samples (kGustTableSize / kGustTableHalfWindow in GrassOptimizations.h).
 	float4 GustTable[16];
+
+	// Scale of the rolling ripple, 0-1 (lowered in storms).
+	float RippleScale;
+	float3 _pad1;
 };
 
 // CullBucketCB fields followed by the dispatch range.
@@ -340,7 +344,7 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 
 	// A gust leans the grass along the wind and flattens the ripple while it lasts; it eases back when the gust passes.
 	const float gustKeep = 1.0 - 0.5 * saturate(gustHere);
-	wind = wind * gustKeep + gustHere * 0.9;
+	wind = wind * (RippleScale * gustKeep) + gustHere * 0.9;
 
 	// Flutter: fast shaking along the wind during the gust only. Each instance has its own phase from its position.
 	const float flutterHere = saturate(gustHere) * Flutter;

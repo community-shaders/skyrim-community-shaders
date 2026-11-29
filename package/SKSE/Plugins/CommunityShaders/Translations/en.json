@@ -1468,6 +1468,8 @@
     "feature.grass_optimizations.wind_status": "Shared wind: angle {:.0f} deg   speed {:.2f}   storminess {:.2f}",
     "feature.grass_optimizations.wind_storm_boost": "Storm Sway Boost",
     "feature.grass_optimizations.wind_storm_boost_tooltip": "Extra grass sway in a full storm, on top of the weather's own grass wind. 1 = twice as strong at full storminess. 0 = off.",
+    "feature.grass_optimizations.wind_storm_ripple": "Storm Ripple",
+    "feature.grass_optimizations.wind_storm_ripple_tooltip": "How much of the rolling ripple is left in a full storm. 1 = unchanged. Lower = storms are mostly gusts and flutter.",
     "feature.hair_specular.description": "Provides better hair shading with realistic specular highlights and tangent-based light interaction for more lifelike hair appearance.",
     "feature.hair_specular.diffuse_multiplier": "Diffuse Multiplier",
     "feature.hair_specular.enable_self_shadow": "Enable Screen-Space Self Shadow",

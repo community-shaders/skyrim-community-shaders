@@ -48,7 +48,8 @@ namespace Wind
 			const float presence = std::clamp((std::lerp(0.5f, 0.9f, a_storminess) + 0.05f - Rand01(n, 1)) / 0.1f, 0.0f, 1.0f);
 			if (presence <= 0.0f)
 				return 0.0f;
-			const float duration = static_cast<float>(slotLength) * std::lerp(0.3f, 0.6f, Rand01(n, 2));
+			// Storm gusts last longer (up to about 3/4 of a slot, against 0.3-0.6 in calm weather), so a storm is mostly gusts.
+			const float duration = static_cast<float>(slotLength) * std::lerp(std::lerp(0.3f, 0.4f, a_storminess), std::lerp(0.6f, 0.75f, a_storminess), Rand01(n, 2));
 			const float start = (static_cast<float>(slotLength) - duration) * Rand01(n, 3);
 			const float x = (local - start) / duration;
 			if (x < 0.0f || x > 1.0f)

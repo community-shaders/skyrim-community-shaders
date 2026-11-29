@@ -62,6 +62,8 @@ public:
 		float WindFlutterStrength = 0.5f;
 		float WindFlutterSpeed = 3.0f;
 		// Gust front: the gust sweeps across the land along the wind at this speed (world units per second). Off = everywhere at once.
+		// Share of the rolling ripple left in a full storm (1 = unchanged); storms are then mostly gusts and flutter.
+		float WindStormRipple = 0.25f;
 		bool WindGustFront = true;
 		float WindFrontSpeed = 1200.0f;  // world units per second, at least kMinFrontSpeed
 	};
@@ -173,12 +175,17 @@ private:
 
 		// The gust envelope at now + (-kGustTableHalfWindow .. +kGustTableHalfWindow) seconds, kGustTableSize samples.
 		float gustTable[kGustTableSize];
+
+		// Scale of the rolling ripple, 0-1 (lowered in storms).
+		float rippleScale;
+		float pad1[3];
 	};
 	STATIC_ASSERT_ALIGNAS_16(CullParamsCB);
-	static_assert(sizeof(CullParamsCB) == 576 && offsetof(CullParamsCB, occlusionTightness) == 280 && offsetof(CullParamsCB, ndcDepthAtInfinity) == 284 &&
+	static_assert(sizeof(CullParamsCB) == 592 && offsetof(CullParamsCB, occlusionTightness) == 280 && offsetof(CullParamsCB, ndcDepthAtInfinity) == 284 &&
 				  offsetof(CullParamsCB, ndcDepthNumerator) == 288 && offsetof(CullParamsCB, gust) == 292 &&
 				  offsetof(CullParamsCB, flutter) == 296 && offsetof(CullParamsCB, flutterPhase) == 300 && offsetof(CullParamsCB, flutterPrevPhase) == 304 &&
-				  offsetof(CullParamsCB, frontDir) == 308 && offsetof(CullParamsCB, frontSecondsPerUnit) == 316 && offsetof(CullParamsCB, gustTable) == 320);
+				  offsetof(CullParamsCB, frontDir) == 308 && offsetof(CullParamsCB, frontSecondsPerUnit) == 316 && offsetof(CullParamsCB, gustTable) == 320 &&
+				  offsetof(CullParamsCB, rippleScale) == 576);
 
 	struct alignas(16) CullBucketCB
 	{
