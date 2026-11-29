@@ -1950,3 +1950,26 @@ pushes until the user is back.
      runs are unchanged; shortening the job's start is the follow-up. `CS_POSE_WATCH=1` (with the stall probe) counts pose changes per update on the game and drawn sides.
      Director merge check: native-vulkan, guest and d3d11 quick passed. Follow-up lead: start the sampling sooner, and measure
      the other lease users' refusals (primary cull, classification, fade seeds and bounds, light cull, frame requests).
+
+## 2026-11-29: read window elimination plan accepted; Stage B target is a decoupled simulation lane (re-readwindow + five mappers; user and director)
+
+293. **The read window is replaced by a copy group, and Stage B's end state is a simulation lane decoupled from the main
+     thread** ([read-window-elimination.md](read-window-elimination.md); maps in [../engine-threading/](../engine-threading/README.md)).
+     Stage A (director): adopt the copy group as the end state: A1 fixes the lease misuse in `ResolveSunEntry`/`LightEntryOf`
+     (rel-windowlease owns it); A2 adds a render-safe barrier in `Scheduling::EngineJobs` (list 3 and list 4's pre-shadow jobs
+     done); A3 makes every lease taker part of one copy group kicked at the barrier, so nothing is refused; A4 runs today's
+     side effects (mask clear, frame counter, stage events 5-9) at the group's completion off the main thread, moves DCLF's
+     `UpdateEnd` and the test steps after `WaitForFrameJobs`, and gives guest the same stage-5 hold in place of `WindowWriters`.
+     Decision 292's wait stays until A4; rel-windowlease's tuning is interim. Poses were not torn: the animation job writes
+     local bone transforms only (world transforms come in Cell animations and Non render-safe AI, after Close in native).
+     Stage B: the engine's render-safe rule (stage events and the render-unsafe mask) is already off the render side in native;
+     what ties the main thread to NPC work is the one-update contract (W3, the UI job wait, and W6, `WaitForFrameJobs`). The
+     crowd measurement (map-animation, 16 CPUs, /Od, 0 to 80 bandits) showed updates 170 to 107/s: +1.1 ms the serial tail in
+     W6 (Cell animations, Ragdoll post physics, Non render-safe AI, ~7 us per actor each) and +2.0 ms CS's own capture and game
+     half (overstated at /Od). Order: B2 shortens the joins (raise stage 5 right after the capture's reads, cut CS's per-actor
+     cost, the engine's animation LOD), B3 writers publish to CS, B4 front/back NPC pose copies for game-logic readers, B5 the
+     simulation lane (NPC movement, animation, Havok, the world pass, face morphs on their own tick; the player every main
+     iteration; one sync point per tick for the task pool, SKSE tasks, Papyrus, IO completions and the frame counter; display
+     interpolates NPC poses). **User decisions:** the lane's tick rate is configurable (default 60 Hz, matching Havok's
+     fMaxTime step); compatibility policy is decoupled always with a user opt-out to lockstep, plus a new "simulation step
+     published" SKSE message for plugins to adopt.
