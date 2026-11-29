@@ -2,6 +2,7 @@
 
 #include "Features/SubsurfaceScattering.h"
 #include "Globals.h"
+#include "Snapshot/CopyGroup.h"
 #include "Snapshot/EngineReads.h"
 #include "StallProbe.h"
 #include "State.h"
@@ -22,6 +23,7 @@
 #include <ORGModuleServices/Cpu/SphereCull.h>
 
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstring>
 #include <string>
@@ -52,13 +54,23 @@ namespace Snapshot::SideEffects
 
 		struct Stats
 		{
-			std::uint64_t updates = 0, skipped = 0, stagesSignalled = 0, engineStagesSkipped = 0, maskClears = 0;
-			std::uint32_t maskBefore = 0, maskAfter = 0;  // the last clear's
+			std::uint64_t updates = 0, skipped = 0, engineStagesSkipped = 0;
 			std::uint64_t decalsAccepted = 0, decalsStuck = 0, fadeEnables = 0;
 			std::uint64_t actors = 0, actorsInView = 0, actorsHidden = 0, actorsFadedIn = 0, actorsNoFadeNode = 0;
-			std::uint64_t animatedRoots = 0, animatedByDclf = 0, animatedInView = 0, fadesStepped = 0;
+			std::uint64_t animatedRoots = 0, animatedByDclf = 0, animatedInView = 0;
 		};
 		Stats stats;  // game thread
+		// The copy group's end, on whichever thread ends it. The game thread's reports take them.
+		struct GroupStats
+		{
+			std::atomic<std::uint64_t> stagesSignalled{ 0 }, maskClears{ 0 }, fadesStepped{ 0 };
+			std::atomic<std::uint32_t> maskBefore{ 0 }, maskAfter{ 0 };  // the last clear's
+		};
+		GroupStats groupStats;
+
+		// The main thread's render-unsafe bit (its TLS +0x688), read on the main thread at each capture, so the group's end clears it
+		// by value.
+		std::atomic<std::uint32_t> g_mainBit{ 0 };
 
 		std::uint32_t& FrameCounter()
 		{
@@ -141,7 +153,7 @@ namespace Snapshot::SideEffects
 			JumpOver("Main::Draw's scene list clears' Finish", draw + REL::Relocate(0x836, 0x846), { 0x48, 0x8B, 0x0D }, draw + REL::Relocate(0x842, 0x852));
 		}
 
-		/** @brief SetJobTaskEvent (SE 68165, AE 69514). Inside the render half, stages 5 to 9 are left to AfterRenderHalf. */
+		/** @brief SetJobTaskEvent (SE 68165, AE 69514). Inside the render half, stages 5 to 9 are left to AfterGroup. */
 		struct SetStageEvent
 		{
 			static void thunk(std::uint32_t a_stage)
@@ -157,7 +169,7 @@ namespace Snapshot::SideEffects
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		/** @brief Main::Draw's clear of the main thread's render-unsafe bit after the world draw (AE 39034 with 0). AfterRenderHalf clears it. */
+		/** @brief Main::Draw's clear of the main thread's render-unsafe bit after the world draw (AE 39034 with 0). AfterGroup clears it. */
 		struct SkipRenderUnsafeClear
 		{
 			static void thunk([[maybe_unused]] bool a_set) {}
@@ -364,8 +376,8 @@ namespace Snapshot::SideEffects
 		* @brief S7 (decision 13) for the roots DCLF has no verdict for. The animation jobs (UpdateAnimationJob, UpdateManagedNodesJob,
 		* UpdateAnimatedRefsJob) ask AE 19384 (SE 18972) whether an animated reference's root passed the last cull (kAccumulated).
 		* The roots are the attached cells' animated references (LOADED_CELL_DATA +0x40). Each root DCLF does not list is tested here
-		* against the snapshot's main camera; AfterRenderHalf writes the verdicts after the render half's culls, so CS's is the value
-		* the next update reads. DCLF writes its own roots' verdicts at Main::Update's entry.
+		* against the snapshot's main camera; AfterGroup writes the verdicts at the copy group's end, so CS's is the value the next
+		* update reads. DCLF writes its own roots' verdicts at Main::Update's entry.
 		*/
 		struct AnimatedVerdict
 		{
@@ -373,7 +385,7 @@ namespace Snapshot::SideEffects
 			bool visible;
 			std::uint32_t plan;  // the fade plan (FadeState::PlanOf), kFadeRootOther for a root S8 does not step
 		};
-		std::vector<AnimatedVerdict> animatedVerdicts;  // game thread, from AfterCapture to AfterRenderHalf
+		std::vector<AnimatedVerdict> animatedVerdicts;  // the game thread's from AfterCapture; the copy group's end takes them
 
 		// BSFadeNode fields, the same on SE and AE.
 		constexpr std::size_t kFadeAmount = 0x100;
@@ -521,11 +533,40 @@ namespace Snapshot::SideEffects
 				AtomicFlags(verdict.root.get(), verdict.visible ? kFlagAccumulated : 0u, verdict.visible ? 0u : kFlagAccumulated);
 				if (verdict.visible && verdict.plan != DCLF::kFadeRootOther && haveCamera) {
 					StepFade(reinterpret_cast<std::byte*>(verdict.root.get()), verdict.plan, camera);
-					++stats.fadesStepped;
+					groupStats.fadesStepped.fetch_add(1, std::memory_order_relaxed);
 				}
 			}
 			animatedVerdicts.clear();
 		}
+
+		/** @brief The calling thread's slot in Skyrim's TLS (the module's TLS directory index), or null before it has one. */
+		std::byte* EngineTls()
+		{
+			static const DWORD index = [] {
+				const auto base = REL::Module::get().base();
+				const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+				const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+				const auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS];
+				if (!dir.VirtualAddress)
+					RenderGraph::Fatal("snapshot side effects", "the game has no TLS directory, so the main thread's render-unsafe bit cannot be read");
+				const auto* tls = reinterpret_cast<const IMAGE_TLS_DIRECTORY64*>(base + dir.VirtualAddress);
+				return *reinterpret_cast<const DWORD*>(tls->AddressOfIndex);
+			}();
+			auto** slots = reinterpret_cast<std::byte**>(__readgsqword(0x58));
+			return slots ? slots[index] : nullptr;
+		}
+
+		/** @brief Main thread: its render-unsafe bit and stage set (TLS +0x688, +0x880; SE and AE). Fatal unless the set is 1 and the bit one bit. */
+		void ReadMainBit()
+		{
+			const auto* tls = EngineTls();
+			const auto bit = tls ? *reinterpret_cast<const std::uint32_t*>(tls + 0x688) : 0u;
+			const auto set = tls ? *reinterpret_cast<const std::uint32_t*>(tls + 0x880) : 0u;
+			if (set != 1 || std::popcount(bit) != 1)
+				RenderGraph::Fatal("snapshot side effects", fmt::format("the main thread's stage set is {} and its render-unsafe bit {:#x}; expected set 1 and one bit", set, bit));
+			g_mainBit.store(bit, std::memory_order_relaxed);
+		}
+
 	}
 
 	namespace
@@ -588,6 +629,7 @@ namespace Snapshot::SideEffects
 		if (!installed)
 			return;
 		++stats.updates;
+		ReadMainBit();
 		AcceptQueuedDecals();
 		CountFadeEnable(a_snapshot);
 		DecideActorPreCull(a_snapshot);
@@ -600,30 +642,36 @@ namespace Snapshot::SideEffects
 		return installed;
 	}
 
-	void AfterRenderHalf(std::uint32_t a_renders)
+	void AtSeal(std::uint32_t a_renders)
 	{
 		if (!installed)
 			return;
 		stats.skipped += a_renders == 0 ? 1 : 0;
-		// S7: after the render half's culls, before the next update's animation jobs.
-		WriteAnimatedVisibility();
-		// S4 (decision 14): the main thread's bit, through the engine's own helper (SE 38080, AE 39034).
-		using SetRenderUnsafe = void (*)(bool);
-		static REL::Relocation<SetRenderUnsafe> setRenderUnsafe{ REL::RelocationID(38080, 39034) };
-		stats.maskBefore = RenderUnsafeMask();
-		setRenderUnsafe(false);
-		stats.maskAfter = RenderUnsafeMask();
-		++stats.maskClears;
 		// The current camera (SE 527667 / AE 414580): the world camera, as RenderPostProcess left it in the engine's world frame. Game
-		// code reads it: ImageSpaceModifierInstanceDOF's constructor and Apply take a target's distance from it (AE 0x141482cd0).
+		// code reads it: ImageSpaceModifierInstanceDOF's constructor and Apply take a target's distance from it (AE 0x141482cd0). Nothing
+		// in the copy group reads it.
 		static REL::Relocation<RE::NiCamera**> currentCamera{ REL::RelocationID(527667, 414580) };
 		*currentCamera.get() = RE::Main::WorldRootCamera();
-		// S2: once per game update, where Renderer::End moved it.
+	}
+
+	void AfterGroup()
+	{
+		if (!installed)
+			return;
+		// S7 and S8: after the group's fade seeds read the fade nodes, before the next update's animation jobs.
+		WriteAnimatedVisibility();
+		// S4 (decision 14): the main thread's bit, by value, with the engine helper's atomic and-not (SE 38080, AE 39034 clear the caller's).
+		std::atomic_ref<std::uint32_t> mask(RenderUnsafeMask());
+		const auto bit = g_mainBit.load(std::memory_order_relaxed);
+		groupStats.maskBefore.store(mask.fetch_and(~bit, std::memory_order_acq_rel), std::memory_order_relaxed);
+		groupStats.maskAfter.store(mask.load(std::memory_order_relaxed), std::memory_order_relaxed);
+		groupStats.maskClears.fetch_add(1, std::memory_order_relaxed);
+		// S2: once per game update, where Renderer::End moved it. The palette updates of the group compared their stamps with it.
 		std::atomic_ref<std::uint32_t>(FrameCounter()).fetch_add(1, std::memory_order_relaxed);
-		// S1 (decision 9): the stages in the render half's order.
+		groupStats.stagesSignalled.fetch_add(1, std::memory_order_relaxed);
+		// S1 (decision 9): the stages in the render half's order, on the main thread's set. Last: the engine's later writers start here.
 		for (std::uint32_t stage = 5; stage <= 9; ++stage)
-			SetStageEvent::func(stage);
-		stats.stagesSignalled += 5;
+			CopyGroup::SignalMainStage(stage);
 	}
 
 	RenderHalfScope::RenderHalfScope() { t_renderHalf = true; }
@@ -634,17 +682,20 @@ namespace Snapshot::SideEffects
 		if (!installed)
 			return {};
 		const auto s = std::exchange(stats, {});
+		const auto take = [](auto& a_value) { return a_value.exchange(0, std::memory_order_relaxed); };
+		const auto signalled = take(groupStats.stagesSignalled), maskClears = take(groupStats.maskClears), fadesStepped = take(groupStats.fadesStepped);
+		const auto maskBefore = groupStats.maskBefore.load(std::memory_order_relaxed), maskAfter = groupStats.maskAfter.load(std::memory_order_relaxed);
 		const double perUpdate = s.updates ? 1.0 / static_cast<double>(s.updates) : 0.0;
 		return fmt::format(
-				   "[Snapshot] side effects over {} updates ({} skipped): stages 5-9 signalled {} times by CS, {} engine signals skipped; frame counter {}; "
-				   "render-unsafe bit cleared {} times (last mask {:#x} to {:#x}); decals accepted {} ({} stuck in the test states); fade enables {}; actor pre-cull "
-				   "{:.1f} actors an update, {:.1f} in view, {:.1f} not visible, {:.1f} faded in, {:.1f} without a fade node",
-				   s.updates, s.skipped, s.stagesSignalled / 5, s.engineStagesSkipped, FrameCounter(), s.maskClears, s.maskBefore, s.maskAfter, s.decalsAccepted,
+				   "[Snapshot] side effects over {} updates ({} skipped): stages 5-9 signalled {} times by CS at the copy group's end, {} engine signals skipped; "
+				   "frame counter {}; render-unsafe bit cleared {} times (last mask {:#x} to {:#x}); decals accepted {} ({} stuck in the test states); fade enables {}; "
+				   "actor pre-cull {:.1f} actors an update, {:.1f} in view, {:.1f} not visible, {:.1f} faded in, {:.1f} without a fade node",
+				   s.updates, s.skipped, signalled, s.engineStagesSkipped, FrameCounter(), maskClears, maskBefore, maskAfter, s.decalsAccepted,
 				   s.decalsStuck, s.fadeEnables, double(s.actors) * perUpdate, double(s.actorsInView) * perUpdate, double(s.actorsHidden) * perUpdate,
 				   double(s.actorsFadedIn) * perUpdate, double(s.actorsNoFadeNode) * perUpdate) +
 		       fmt::format("; animated roots {:.1f} an update ({:.1f} DCLF's, {:.1f} of the rest in view)",
 				   double(s.animatedRoots) * perUpdate, double(s.animatedByDclf) * perUpdate, double(s.animatedInView) * perUpdate) +
-		       fmt::format("; {:.1f} of their fades stepped (S8)", double(s.fadesStepped) * perUpdate) +
+		       fmt::format("; {:.1f} of their fades stepped (S8)", double(fadesStepped) * perUpdate) +
 		       "; " + StealthLights::TakeStatsLine() + "; " + FaceTint::TakeStatsLine();
 	}
 }

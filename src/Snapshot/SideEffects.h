@@ -12,13 +12,14 @@
 * Native only. Guest and D3D11 keep the engine's writes. In native the engine's own writes are turned off where that is
 * safe, so each value has one producer, and the cadence test mode's skipped updates get the same values as rendered ones.
 *
-* - S1: render stages 5 to 9 (SetJobTaskEvent) are signalled after the render half, not inside it.
-* - S2: gFrameCounter (State+0x4C) moves once per game update, after the render half, not in Renderer::End.
-* - S4: the main thread's render-unsafe bit is cleared after the render half, not after the world draw.
+* - S1: render stages 5 to 9 of the main thread's set are signalled at the update's copy group's end (Snapshot/CopyGroup.h), not
+*   inside the render half.
+* - S2: gFrameCounter (State+0x4C) moves once per game update, at the group's end, not in Renderer::End.
+* - S4: the main thread's render-unsafe bit is cleared at the group's end, not after the world draw.
 * - S5: the fade enable globals come back on 20 world updates after a teleport, counted here, not in Main::Draw.
 * - S6: the actor pre-cull (kNotVisible, Actor+0x27C) is decided by a CPU frustum test here; the engine's culler is skipped.
-* - S7: kAccumulated for the animated references' roots DCLF has no verdict for, from a CPU frustum test, written after the
-*   render half so the next update's animation jobs read it.
+* - S7: kAccumulated for the animated references' roots DCLF has no verdict for, from a CPU frustum test, written at the group's
+*   end so the next update's animation jobs read it, after the group's fade seeds.
 * - S8: the fade step the main camera's cull gave those roots in view (BSFadeNode::OnVisible's fade part), once per update.
 * - The main camera's list culls (DrawWorld_BuildSceneLists, the list accumulation jobs, FirstPersonCulling, the list clears)
 *   are not run: S7, S8 and DCLF produce what game code read of them.
@@ -40,8 +41,15 @@ namespace Snapshot::SideEffects
 	/** @brief Game thread, right after the snapshot is published and before the render half. Native only. */
 	void AfterCapture(const FrameSnapshot& a_snapshot);
 
-	/** @brief Game thread, after the render half ran a_renders times (0 for a skipped update). Native only. */
-	void AfterRenderHalf(std::uint32_t a_renders);
+	/** @brief Game thread, at the update's copy group's seal, after the render half ran a_renders times (0 for a skipped update). Native only. */
+	void AtSeal(std::uint32_t a_renders);
+
+	/**
+	* @brief The thread that ends the update's copy group: S7 and S8, the main thread's render-unsafe bit, the frame counter, then
+	* stage events 5-9 of the main thread's set, in that order. Native only. It runs once per update, after AtSeal's update's
+	* capture, and the main thread does not pass the update's frame-job wait before it.
+	*/
+	void AfterGroup();
 
 	/** @brief Marks the render half on the game thread, so the engine's own stage signals inside it are skipped. */
 	class RenderHalfScope

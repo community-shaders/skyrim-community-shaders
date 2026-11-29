@@ -6,7 +6,9 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Scheduling/EngineJobs.h"
+#include "RenderGraph/Engine/Native/Native.h"
 #include "Snapshot/Publication.h"
+#include "Snapshot/SideEffects.h"
 #include "StallProbe.h"
 
 #include <atomic>
@@ -28,6 +30,8 @@ namespace Snapshot::CopyGroup
 		bool started = false;
 		std::vector<std::pair<StartFn, Member>> onStart;
 		std::uint32_t renders = 0;
+		bool heldStage5 = false;  // guest: the engine raised stage 5 before the group's end, which raises it
+		bool released = false;    // guest: the group's end has run, so stage 5 passes
 		// Set last by the completion.
 		std::atomic<bool> done{ false };
 		std::uint64_t openNs = 0, startNs = 0, sealNs = 0;
@@ -55,7 +59,10 @@ namespace Snapshot::CopyGroup
 			std::shared_ptr<Group> awaiting;                // the group waiting for its render-safe barrier, until it starts
 			std::vector<StartFn> nextStarts;  // members asked for while no group collected
 			std::atomic<bool> active{ false };  // an update's group is open or running
+			bool sealedInUpdate = false;        // the update's group was sealed: no game half may open one before the update's end
+			bool pendingStage5 = false;         // guest: stage 5 held before the update's group was made
 			std::uint64_t nextId = 1;
+			std::uintptr_t stagesManager = 0;  // BSThreadStagesManager's global
 		};
 		State& Get()
 		{
@@ -72,6 +79,7 @@ namespace Snapshot::CopyGroup
 			std::atomic<std::uint64_t> doneAfterSeal{ 0 }, doneAtSeal{ 0 };
 			std::atomic<std::uint64_t> joins{ 0 }, joinWaits{ 0 }, joinWaitNs{ 0 }, joinWaitMaxNs{ 0 };
 			std::atomic<std::uint64_t> outside{ 0 };
+			std::atomic<std::uint64_t> stage5Held{ 0 }, stage5Released{ 0 };
 			std::atomic<const char*> outsideFirst{ nullptr };
 		};
 		Stats stats;
@@ -108,8 +116,31 @@ namespace Snapshot::CopyGroup
 			Release(a_group);
 		}
 
+		/** @brief The update's group ended: the engine's later writers may start. */
+		void ReleaseEngine(Group& a_group)
+		{
+			if (SideEffects::Installed()) {
+				SideEffects::AfterGroup();
+				return;
+			}
+			// Guest: the engine's own stage 5, held while the group ran.
+			bool held = false;
+			{
+				auto& s = Get();
+				std::scoped_lock lock(s.lock);
+				a_group.released = true;
+				held = a_group.heldStage5;
+			}
+			if (held) {
+				SignalMainStage(5);
+				stats.stage5Released.fetch_add(1, std::memory_order_relaxed);
+			}
+		}
+
 		void Complete(Group& a_group)
 		{
+			if (a_group.update)
+				ReleaseEngine(a_group);
 			const auto now = NowNs();
 			AddMax(stats.startToDoneNs, stats.startToDoneMaxNs, now - a_group.startNs);
 			if (a_group.sealNs && now >= a_group.sealNs) {
@@ -138,6 +169,11 @@ namespace Snapshot::CopyGroup
 			group->update = a_update;
 			group->openNs = NowNs();
 			if (a_update) {
+				if (a_s.sealedInUpdate)
+					::RenderGraph::Fatal("copy group", "a game half opened a copy group after the update's group was sealed");
+				group->heldStage5 = std::exchange(a_s.pendingStage5, false);
+				a_s.update = group;
+				a_s.active.store(true, std::memory_order_release);
 				const auto& building = Snapshot::Building();
 				group->snapshot = building ? building->id : 0;
 				// The update's list 1 has begun when Main::Update reaches Main::DrawFrame (it waited for its end), so its round is final here.
@@ -151,6 +187,64 @@ namespace Snapshot::CopyGroup
 			for (auto& start : std::exchange(a_s.nextStarts, {}))
 				group->onStart.emplace_back(std::move(start), Take(group));
 			return group;
+		}
+
+		/** @brief Under the lock: a new group starts at once (true: its starts are in a_starts) or waits for its barrier. */
+		bool StartOrAwaitLocked(State& a_s, const std::shared_ptr<Group>& a_group, Starts& a_starts)
+		{
+			if (!a_group->round) {
+				a_starts = StartLocked(*a_group, false);
+				return true;
+			}
+			if (a_s.awaiting)
+				::RenderGraph::Fatal("copy group", fmt::format("group {} waits for barrier round {} while group {} still waits for round {}", a_group->id, a_group->round,
+													   a_s.awaiting->id, a_s.awaiting->round));
+			a_s.awaiting = a_group;
+			return false;
+		}
+
+		/** @brief Guest: holds the engine's stage 5 on the main thread inside an update until the update's group ends. Under the lock. */
+		bool HoldStage5Locked(State& a_s)
+		{
+			if (!Snapshot::InGameUpdate())
+				return false;
+			if (a_s.update)
+				return a_s.update->released ? false : (a_s.update->heldStage5 = true);
+			// Before the update's game half made its group: the group takes the hold.
+			return a_s.sealedInUpdate ? false : (a_s.pendingStage5 = true);
+		}
+
+		/** @brief SetJobTaskEvent (SE 68165, AE 69514) in guest. */
+		struct GuestStageEvent
+		{
+			static void thunk(std::uint32_t a_stage)
+			{
+				if (a_stage == 5 && ::FrameAnchors::IsMainThread()) {
+					auto& s = Get();
+					std::scoped_lock lock(s.lock);
+					if (HoldStage5Locked(s)) {
+						stats.stage5Held.fetch_add(1, std::memory_order_relaxed);
+						return;
+					}
+				}
+				func(a_stage);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		/**
+		* @brief BSThreadStagesManager's global, from WaitForJobTask (SE 68167, AE 69516): mov rax,[rip+manager]; mov r8d,ecx;
+		* mov rcx,[rax+8]; mov rcx,[rcx+r8*8]; test rcx,rcx. Fatal unless those are its bytes.
+		*/
+		std::uintptr_t FindStagesManager()
+		{
+			const auto wait = REL::RelocationID(68167, 69516).address();
+			static constexpr std::uint8_t kHead[] = { 0x48, 0x8B, 0x05 };
+			static constexpr std::uint8_t kTail[] = { 0x44, 0x8B, 0xC1, 0x48, 0x8B, 0x48, 0x08, 0x4A, 0x8B, 0x0C, 0xC1, 0x48, 0x85, 0xC9 };
+			const auto* bytes = reinterpret_cast<const std::uint8_t*>(wait);
+			if (std::memcmp(bytes, kHead, sizeof(kHead)) != 0 || std::memcmp(bytes + 7, kTail, sizeof(kTail)) != 0)
+				::RenderGraph::Fatal("copy group", fmt::format("WaitForJobTask at {:#x} is not the engine's code; another plugin may have patched it", wait));
+			return wait + 7 + *reinterpret_cast<const std::int32_t*>(wait + 3);
 		}
 
 		/** @brief The barrier's callback, on the host thread that ran list 4's last entry before its shadow-culling wait. */
@@ -196,8 +290,36 @@ namespace Snapshot::CopyGroup
 
 	void Install()
 	{
+		auto& s = Get();
+		s.stagesManager = FindStagesManager();
 		Scheduling::EngineJobs::SetRenderSafeCallback(&OnRenderSafe);
-		logger::info("[Snapshot] copy group: CS's engine reads run in one group per update, from the render-safe barrier to the group's end");
+		// Native's side effects signal stages 5-9 at the group's end (SideEffects, which detours SetJobTaskEvent there). Guest's engine
+		// raises stage 5 itself inside Main::Draw; it is held until the group ends.
+		if (!RenderGraph::Engine::Native::Requested()) {
+			// mov edx,[rip+tlsIndex]; mov rax,gs:[0x58]: the bytes the detour replaces, on SE and AE.
+			const auto site = REL::RelocationID(68165, 69514).address();
+			static constexpr std::uint8_t kHead[] = { 0x8B, 0x15 };
+			static constexpr std::uint8_t kTls[] = { 0x65, 0x48, 0x8B, 0x04, 0x25, 0x58, 0x00, 0x00, 0x00 };
+			const auto* bytes = reinterpret_cast<const std::uint8_t*>(site);
+			if (std::memcmp(bytes, kHead, sizeof(kHead)) != 0 || std::memcmp(bytes + 6, kTls, sizeof(kTls)) != 0)
+				::RenderGraph::Fatal("copy group", fmt::format("SetJobTaskEvent at {:#x} is not the engine's code; another plugin may have patched it", site));
+			stl::detour_thunk<GuestStageEvent>(site);
+			if (!GuestStageEvent::func.address())
+				::RenderGraph::Fatal("copy group", "SetJobTaskEvent could not be detoured");
+		}
+		logger::info("[Snapshot] copy group: CS's engine reads run in one group per update, from the render-safe barrier to the group's end, which {}",
+			RenderGraph::Engine::Native::Requested() ? "signals stages 5-9 (native)" : "releases the engine's held stage 5 (guest)");
+	}
+
+	void SignalMainStage(std::uint32_t a_stage)
+	{
+		const auto manager = *reinterpret_cast<const std::uintptr_t*>(Get().stagesManager);
+		const auto* sets = manager ? *reinterpret_cast<const std::uintptr_t* const*>(manager + 8) : nullptr;
+		const auto set = sets ? sets[1] : 0;
+		const auto* events = set ? *reinterpret_cast<const HANDLE* const*>(set) : nullptr;
+		if (!events || !::SetEvent(events[a_stage]))
+			::RenderGraph::Fatal("copy group", fmt::format("stage event {} of the main thread's set could not be set ({})", a_stage, ::GetLastError()));
+		StallProbe::OnLookHop(StallProbe::LookHop::Stage, static_cast<float>(a_stage));
 	}
 
 	void Open()
@@ -213,19 +335,8 @@ namespace Snapshot::CopyGroup
 				sealed = std::exchange(s.collecting, nullptr);
 			if (!s.collecting) {
 				s.collecting = MakeLocked(s, update);
-				if (update) {
-					s.update = s.collecting;
-					s.active.store(true, std::memory_order_release);
-				}
-				if (!s.collecting->round) {
+				if (StartOrAwaitLocked(s, s.collecting, starts))
 					started = s.collecting;
-					starts = StartLocked(*started, false);
-				} else {
-					if (s.awaiting)
-						::RenderGraph::Fatal("copy group", fmt::format("group {} waits for barrier round {} while group {} still waits for round {}", s.collecting->id,
-															   s.collecting->round, s.awaiting->id, s.awaiting->round));
-					s.awaiting = s.collecting;
-				}
 			}
 		}
 		if (started)
@@ -278,14 +389,25 @@ namespace Snapshot::CopyGroup
 	{
 		auto& s = Get();
 		std::shared_ptr<Group> group;
+		Starts starts;
+		bool started = false;
 		{
 			std::scoped_lock lock(s.lock);
-			if (!s.collecting || !s.collecting->update)
-				return;
-			group = std::exchange(s.collecting, nullptr);
+			if (s.sealedInUpdate)
+				::RenderGraph::Fatal("copy group", "an update sealed its copy group twice");
+			if (s.collecting && s.collecting->update) {
+				group = std::exchange(s.collecting, nullptr);
+			} else {
+				// No game half opened one this update (DCLF made no ticket): an empty group, so the engine is still released after the barrier.
+				group = MakeLocked(s, true);
+				started = StartOrAwaitLocked(s, group, starts);
+			}
+			s.sealedInUpdate = true;
 			group->renders = a_renders;
 			group->sealNs = NowNs();
 		}
+		if (started)
+			Started(group, std::move(starts));
 		if (group->refs.load(std::memory_order_acquire) == 1)
 			stats.doneAtSeal.fetch_add(1, std::memory_order_relaxed);
 		Release(group);
@@ -297,8 +419,11 @@ namespace Snapshot::CopyGroup
 		std::shared_ptr<Group> group;
 		{
 			std::scoped_lock lock(s.lock);
-			if (!s.update || s.collecting == s.update)
+			s.sealedInUpdate = false;
+			if (!s.update)
 				return;
+			if (s.collecting == s.update)
+				::RenderGraph::Fatal("copy group", "the update ended with its copy group unsealed");
 			group = std::exchange(s.update, nullptr);
 		}
 		stats.joins.fetch_add(1, std::memory_order_relaxed);
@@ -324,18 +449,6 @@ namespace Snapshot::CopyGroup
 		}
 		stats.joinWaits.fetch_add(1, std::memory_order_relaxed);
 		AddMax(stats.joinWaitNs, stats.joinWaitMaxNs, NowNs() - start);
-	}
-
-	void WaitForUpdateGroup()
-	{
-		auto& s = Get();
-		std::shared_ptr<Group> group;
-		{
-			std::scoped_lock lock(s.lock);
-			group = s.update;
-		}
-		if (group)
-			group->done.wait(false, std::memory_order_acquire);
 	}
 
 	bool Active()
@@ -365,12 +478,13 @@ namespace Snapshot::CopyGroup
 		const auto afterSeal = take(stats.doneAfterSeal), atSeal = take(stats.doneAtSeal);
 		const auto joins = take(stats.joins), waits = take(stats.joinWaits), waitNs = take(stats.joinWaitNs), waitMax = take(stats.joinWaitMaxNs);
 		const char* first = stats.outsideFirst.exchange(nullptr, std::memory_order_relaxed);
+		const auto held = take(stats.stage5Held), released = take(stats.stage5Released);
 		return fmt::format(
 			"[Snapshot] copy group: {} groups ({} in updates), {} started at the render-safe barrier, {} at once; {} members ({} for the next group); open to start {:.0f} us "
 			"(max {:.0f}), start to end {:.0f} us (max {:.0f}); {} ended after their seal ({:.0f} us after it, max {:.0f}), {} done at it; update-end joins {}, {} waited "
-			"({:.0f} us a wait, max {:.0f}); engine reads outside a member on scene work {}{}",
+			"({:.0f} us a wait, max {:.0f}); guest's stage 5 held {}, released {}; engine reads outside a member on scene work {}{}",
 			groups, updates, barrier, atOnce, members, next, us(openToStart, started), static_cast<double>(openToStartMax) / 1000.0, us(startToDone, groups),
 			static_cast<double>(startToDoneMax) / 1000.0, afterSeal, us(sealToDone, afterSeal), static_cast<double>(sealToDoneMax) / 1000.0, atSeal, joins, waits,
-			us(waitNs, waits), static_cast<double>(waitMax) / 1000.0, outside, first ? fmt::format(" (first {})", first) : std::string{});
+			us(waitNs, waits), static_cast<double>(waitMax) / 1000.0, held, released, outside, first ? fmt::format(" (first {})", first) : std::string{});
 	}
 }

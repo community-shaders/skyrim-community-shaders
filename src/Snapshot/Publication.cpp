@@ -88,6 +88,8 @@ namespace Snapshot
 			std::shared_ptr<const FrameSnapshot> previous;  // the last published, adopted or not
 			std::shared_ptr<const FrameSnapshot> building;  // the newest game update's (Capture), never a frame-only one
 			std::shared_ptr<const FrameSnapshot> dropped;   // a routed update the cadence test mode dropped, not published
+			std::shared_ptr<const FrameSnapshot> updateEnd;  // the update's snapshot for its end at the frame-job wait (UpdateEndAtTick)
+			bool stepsAtTick = false;                         // a routed update's test steps run there too
 			std::uint64_t nextId = 1;
 			RE::FormID previousCell = 0;  // the player's cell at the previous update, by form id (an address can be reused)
 			RE::FormID previousWorld = 0;  // its worldspace, 0 for an interior
@@ -365,6 +367,26 @@ namespace Snapshot
 			logger::info("{}", Retire::TakeStatsLine());
 		}
 
+		/**
+		* @brief Main thread, after Main::Update's frame-job wait: the update's copy group is done (a frame-job update never waits here),
+		* then the update's game-side end and a routed update's test steps, inside the update as they ran before.
+		*/
+		void UpdateEndAtTick()
+		{
+			CopyGroup::JoinAtUpdateEnd();
+			auto& game = Game();
+			auto snapshot = std::exchange(game.updateEnd, nullptr);
+			if (!snapshot)
+				return;
+			const bool outer = std::exchange(t_inGameUpdate, true);
+			for (const auto fn : game.updateEnds)
+				fn(*snapshot);
+			if (std::exchange(game.stepsAtTick, false))
+				Testing::OnGamePresent();
+			t_inGameUpdate = outer;
+			Retire::LetGo(std::move(snapshot));
+		}
+
 		void Publish(std::shared_ptr<FrameSnapshot> a_fresh)
 		{
 			auto& stats = Counters();
@@ -461,14 +483,11 @@ namespace Snapshot
 					for (const auto fn : Game().unrendered)
 						fn(*Game().previous);
 				}
-				// The update's game side ends here: the job stages below start the engine's next update jobs, so no DCLF worker may be
-				// in engine memory past this point.
+				// The update's game side ends here. The copy group's end releases the engine's next writers (stages 5-9); the main thread
+				// does not wait for it. The update's game-side end runs after the frame-job wait (UpdateEndAtTick).
+				SideEffects::AtSeal(rendered);
 				CopyGroup::Seal(rendered);
-				CopyGroup::JoinAtUpdateEnd();
-				SideEffects::AfterRenderHalf(rendered);
-				// The update's game-side end, rendered or not.
-				for (const auto fn : Game().updateEnds)
-					fn(*Game().previous);
+				Game().updateEnd = Game().previous;
 				t_inGameUpdate = outer;
 				EndUpdate(false);
 			}
@@ -484,15 +503,13 @@ namespace Snapshot
 					const StallProbe::Scope probe(StallProbe::CsPart::GameFrame);
 					a_fresh->nativeFrame = Routed::GameFrame(a_main, *a_fresh);
 				}
-				// The update's game side ends here: the job stages below start the engine's next update jobs, so no DCLF worker may be in
-				// engine memory past this point.
+				// The update's game side ends here. The copy group's end releases the engine's next writers (stages 5-9); the main thread
+				// publishes and paces meanwhile. The update's game-side end and the test steps run after the frame-job wait (UpdateEndAtTick):
+				// they can run engine code (a coc), which must not run beside the group or the engine's lists.
+				SideEffects::AtSeal(a_renders);
 				CopyGroup::Seal(a_renders);
-				CopyGroup::JoinAtUpdateEnd();
-				SideEffects::AfterRenderHalf(a_renders);
-				for (const auto fn : Game().updateEnds)
-					fn(*a_fresh);
-				// The steps and milestones run at the update's publish (they ran at its Present before).
-				Testing::OnGamePresent();
+				Game().updateEnd = a_fresh;
+				Game().stepsAtTick = true;
 				const bool interfaceInline = static_cast<const Routed::FramePayload*>(a_fresh->nativeFrame.get())->interfaceInline;
 				// The cadence test mode's dropped update is never published: its events go to the next one's.
 				if (!a_renders) {
@@ -555,6 +572,9 @@ namespace Snapshot
 		if (REL::Module::IsVR())
 			return;
 		stl::write_thunk_call<MainUpdate_DrawFrame>(REL::RelocationID(35565, 36564).address() + REL::Relocate(0x5D2, 0xA97));
+		// First at the frame-job wait: the update's copy group, its game-side end and its test steps.
+		if (!RenderGraph::Engine::MainTick::Add("the snapshot update's end", [] { UpdateEndAtTick(); }))
+			RenderGraph::Fatal("snapshot lifetimes", "the frame-job wait is not hooked, so the update's copy group would never be joined");
 		// The engine lane drains once the update's frame jobs are joined, right after Main::DrawFrame: they run beside it (the cell
 		// animations, Havok), and an engine object's last release there would race them. The engine-read window is closed by then.
 		if (!RenderGraph::Engine::MainTick::Add("the snapshot retire queue's engine lane", [] { Retire::DrainEngine(); }))

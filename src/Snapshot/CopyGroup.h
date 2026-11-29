@@ -75,15 +75,19 @@ namespace Snapshot::CopyGroup
 
 	/**
 	* @brief Main thread, the update's game-side end, after its renders on this thread (a_renders, 0 for a dropped update): the group
-	* takes no more members. Its completion runs when its last member ends, or here when none is left.
+	* takes no more members. Its completion runs when its last member ends, or here when none is left. An update whose game half did
+	* not open a group gets an empty one, so its completion still releases the engine.
 	*/
 	void Seal(std::uint32_t a_renders);
 
 	/** @brief Main thread, after Main::Update's frame-job wait: waits for the update's group to complete (counted; a frame-job update never waits). */
 	void JoinAtUpdateEnd();
 
-	/** @brief Any thread but the main one: returns once the update's group (if any) is done. Guest's engine writers inside Main::Draw. */
-	void WaitForUpdateGroup();
+	/**
+	* @brief Any thread: sets event a_stage of the main thread's stage set (BSThreadStagesManager +8, set 1). The engine's SetJobTaskEvent
+	* sets the calling thread's set, which is set 0 on every thread but the main one.
+	*/
+	void SignalMainStage(std::uint32_t a_stage);
 
 	/** @brief Any thread. Whether an update's group is open or running: from its Open to its completion. */
 	bool Active();
