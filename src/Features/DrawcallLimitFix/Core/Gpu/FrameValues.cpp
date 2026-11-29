@@ -839,7 +839,8 @@ namespace DCLF
 		void SampleRootViews(const std::vector<std::shared_ptr<const Plan>>& a_plans, const SetSnapshot& a_claims, std::vector<RootViewSample>& a_out);
 		void WaitTurn(std::uint64_t a_chain);
 		void EndTurn(std::uint64_t a_chain);
-		void RunSample(Job& a_job);
+		// The job's copy group place ends once its engine reads are done, before its own bookkeeping.
+		void RunSample(Job& a_job, Snapshot::CopyGroup::Member& a_member);
 		void RunUpload(Job& a_job);
 		/** @brief A kicked sampling job, dispatched once its copy group has started and the chain reaches it. */
 		struct PendingSample
@@ -944,12 +945,17 @@ namespace DCLF
 		for (std::size_t i = 0; i < a_job.registered.size(); ++i)
 			a_job.registered[i].oldestContentEpoch = registered[i].sampleFloor;
 		const auto start = std::chrono::steady_clock::now();
-		try {
-			Sample(a_job);
-		} catch (const std::exception& e) {
-			if (failures++ == 0)
-				logger::error("[DCLF] frame values' sampling {} failed: {}; the next upload sends the rows as they are", a_job.seq, e.what());
+		{
+			const Snapshot::CopyGroup::MemberScope scope;
+			try {
+				Sample(a_job);
+			} catch (const std::exception& e) {
+				if (failures++ == 0)
+					logger::error("[DCLF] frame values' sampling {} failed: {}; the next upload sends the rows as they are", a_job.seq, e.what());
+			}
 		}
+		// The engine reads are done: the copy group may end and release the engine's later lists. What follows reads only DCLF's rows.
+		a_member.Release();
 		MarkSampled(a_job.seq);
 		// Staged even after a failure: what the job wrote is in the sampled rows, and the next job's build forgets it.
 		StageSampled(a_job.seq);
@@ -2984,11 +2990,9 @@ namespace DCLF
 				pending->job.chain = a_chain;
 				if (pending->snapshotId)
 					pending->dispatchNs = StallProbe::ClockNs();
+				// RunSample ends the member once the engine reads are done; the release here covers a job that never reached them.
 				if (!::RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "frame values sampling", [&s, pending](const auto&) {
-						{
-							const Snapshot::CopyGroup::MemberScope scope;
-							s.RunPendingSample(*pending);
-						}
+						s.RunPendingSample(*pending);
 						pending->member.Release();
 					}))
 					::RenderGraph::Fatal("Drawcall Limit Fix", "the frame values' sampling was refused by DCLF's executor");
@@ -3047,7 +3051,7 @@ namespace DCLF
 		const auto startNs = snapshotId ? StallProbe::ClockNs() : 0;
 		const auto cycles = snapshotId ? StallProbe::ThreadCycles() : 0;
 		t_partSnapshot = snapshotId;
-		RunSample(job);
+		RunSample(job, a_pending.member);
 		t_partSnapshot = 0;
 		if (snapshotId) {
 			StallProbe::OnLookHop(StallProbe::LookHop::SampleOut, 0.0f, 0.0f, snapshotId);
