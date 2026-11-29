@@ -1,8 +1,7 @@
 #include "Features/GrassOptimizations.h"
 #include "Profiler.h"
+#include "State.h"
 #include "Wind.h"
-
-#include <chrono>
 
 void GrassOptimizations::CullGrass(const RE::NiCamera* camera)
 {
@@ -46,11 +45,13 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera)
 
 		// Whole turns are dropped in double precision so the phase stays accurate; the shader uses only whole multiples of the phase.
 		constexpr double twoPi = 6.283185307179586;
-		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		// CS pause-aware clock, so the flutter stops while the game is paused.
+		const double seconds = static_cast<double>(globals::state->timer);
 		const double rate = static_cast<double>(std::clamp(settings.WindFlutterSpeed, 2.0f, 15.0f)) * twoPi;
 		const double phase = std::fmod(seconds * rate, twoPi * 4096.0);
 		params.flutterPhase = static_cast<float>(phase);
-		const double frameTime = static_cast<double>(RE::GetSecondsSinceLastFrame());
+		const bool paused = globals::game::ui && globals::game::ui->GameIsPaused();
+		const double frameTime = paused ? 0.0 : static_cast<double>(RE::GetSecondsSinceLastFrame());
 		params.flutterPrevPhase = static_cast<float>(phase - rate * (std::isfinite(frameTime) ? std::clamp(frameTime, 0.0, 0.05) : 0.0));
 	}
 

@@ -1,8 +1,7 @@
 #include "Wind.h"
 
 #include "Globals.h"
-
-#include <chrono>
+#include "State.h"
 
 namespace Wind
 {
@@ -117,7 +116,8 @@ namespace Wind
 			                      GetStorminess(sky->currentWeather) * weatherPct + GetStorminess(sky->lastWeather) * (1.0f - weatherPct) :
 			                      GetStorminess(sky->currentWeather);
 		}
-		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		// CS's pause-aware clock: gusts stop while the game is paused (menus, console, loading).
+		const double seconds = globals::state ? static_cast<double>(globals::state->timer) : 0.0;
 		lastSeconds = seconds;
 		next.gust = GustAt(seconds, next.storminess);
 		current = next;
