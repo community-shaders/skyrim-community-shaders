@@ -922,9 +922,12 @@ namespace DCLF
 	{
 		// The stall probe's parts: the snapshot of the sampling job this thread runs, 0 for none.
 		thread_local std::uint64_t t_partSnapshot = 0;
+		// The items loop's palettes, summed over its chunks while it runs with the parts on: the engine's palette update, then the copy.
+		std::atomic<bool> g_paletteParts{ false };
+		std::atomic<std::int64_t> g_paletteUpdateNs{ 0 }, g_paletteWriteNs{ 0 }, g_paletteRows{ 0 };
 	}
 
-	void FrameValues::Impl::RunSample(Job& a_job)
+	void FrameValues::Impl::RunSample(Job& a_job, Snapshot::CopyGroup::Member& a_member)
 	{
 		DCLF_ZONE("CS.DCLF.FrameValues.SampleJob");
 		const auto queued = std::chrono::steady_clock::now();
@@ -1761,6 +1764,12 @@ namespace DCLF
 		const auto loopBegin = partId ? StallProbe::ClockNs() : 0;
 		std::atomic<std::int64_t> chunkNs{ 0 }, chunkCycles{ 0 };
 		std::atomic<std::uint32_t> helperChunks{ 0 };
+		if (partId) {
+			g_paletteUpdateNs.store(0, std::memory_order_relaxed);
+			g_paletteWriteNs.store(0, std::memory_order_relaxed);
+			g_paletteRows.store(0, std::memory_order_relaxed);
+			g_paletteParts.store(true, std::memory_order_relaxed);
+		}
 		executor.ParallelFor("CS.DCLF.FrameValues.Items", a_changed.size(), 1, [&](std::size_t a_begin, std::size_t a_end) {
 			const auto begin = partId ? StallProbe::ClockNs() : 0;
 			const auto cycles = partId ? StallProbe::ThreadCycles() : 0;
@@ -1779,6 +1788,9 @@ namespace DCLF
 			const auto chunks = static_cast<std::uint32_t>(a_changed.size());
 			StallProbe::OnGroupPart(StallProbe::GroupPart::SampleItems, loopBegin, StallProbe::ClockNs(), partId, chunks, helperChunks.load());
 			StallProbe::OnGroupPart(StallProbe::GroupPart::SampleItemsWork, 0, chunkNs.load(), partId, chunks, 0, nullptr, chunkCycles.load());
+			g_paletteParts.store(false, std::memory_order_relaxed);
+			StallProbe::OnGroupPart(StallProbe::GroupPart::SamplePalettes, g_paletteUpdateNs.load(), g_paletteUpdateNs.load() + g_paletteWriteNs.load(), partId,
+				static_cast<std::uint32_t>(g_paletteRows.load()), static_cast<std::uint32_t>(g_paletteWriteNs.load() / 1000));
 		}
 		for (std::size_t c = 0; c < paletteRuns.size(); ++c)
 			if (paletteRuns[c].entry)
@@ -2035,14 +2047,23 @@ namespace DCLF
 		auto& geometry = *item.geometry;
 		const float* current = nullptr;
 		const float* previous = nullptr;
+		const bool parts = g_paletteParts.load(std::memory_order_relaxed);
+		const auto begin = parts ? StallProbe::ClockNs() : 0;
 		if (!DCLF::SkinPalettes::Sample(geometry, item.boneRows, current, previous)) {
 			++a_mine.defects;
 			return false;
 		}
+		const auto updated = parts ? StallProbe::ClockNs() : 0;
 		++a_mine.skins;
 		PoseWatch::OnPaletteSampled(geometry, current, item.boneRows);
 		PoseWatch::OnItem(&geometry, PoseWatch::ItemStep::Sampled);
-		return WritePalette(a_out, item.boneOffset, item.boneRows, a_continued, current, previous, a_mine.blocks, a_mine.paletteRuns);
+		const bool written = WritePalette(a_out, item.boneOffset, item.boneRows, a_continued, current, previous, a_mine.blocks, a_mine.paletteRuns);
+		if (parts) {
+			g_paletteUpdateNs.fetch_add(updated - begin, std::memory_order_relaxed);
+			g_paletteWriteNs.fetch_add(StallProbe::ClockNs() - updated, std::memory_order_relaxed);
+			g_paletteRows.fetch_add(item.boneRows, std::memory_order_relaxed);
+		}
+		return written;
 	}
 	void FrameValues::Impl::SampleRoots(const SampleOut& a_out, std::vector<std::vector<std::uint32_t>>& a_rootChanged)
 	{
