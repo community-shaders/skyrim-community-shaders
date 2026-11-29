@@ -5,11 +5,6 @@
 
 #include <bit>
 
-namespace
-{
-	constexpr float kGrassDirSign = 1.0f;
-}
-
 void GrassOptimizations::SetupResources()
 {
 	cullParamsCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<CullParamsCB>(), "GrassOptimizations::CullParamsCB");
@@ -70,8 +65,8 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 	std::memcpy(geometry.fogNearColor, fogNearColor, sizeof(geometry.fogNearColor));
 	// Grass sways up to this much more in a full storm than in calm weather. The direction stays the engine's.
 	// Done here, not in the grass vertex shader: that stage already uses register b5 for Grass Collision.
-	constexpr float kGrassStormBoost = 1.0f;
-	geometry.windVector[2] = std::min(*grassWindAmount, 60.0f) * *windGrassMultiplier * (1.0f + kGrassStormBoost * std::clamp(Wind::Get().storminess, 0.0f, 1.0f));
+	const float stormBoost = settings.WindStormBoost;
+	geometry.windVector[2] = std::min(*grassWindAmount, 60.0f) * *windGrassMultiplier * (1.0f + stormBoost * std::clamp(Wind::Get().storminess, 0.0f, 1.0f));
 	geometry.scaleMask[2] = 1.0f;
 
 	if (auto* sunLight = GetSunLight()) {
@@ -98,8 +93,8 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 
 		data.geometry = geometry;
 		// Lean with the shared wind (same direction as rain, snow and Tree Wind) instead of the engine's fixed vector.
-		data.geometry.windVector[0] = kGrassDirSign * Wind::Get().direction.x;
-		data.geometry.windVector[1] = kGrassDirSign * Wind::Get().direction.y;
+		data.geometry.windVector[0] = settings.WindFollowShared ? Wind::Get().direction.x : draw.windDirection[0];
+		data.geometry.windVector[1] = settings.WindFollowShared ? Wind::Get().direction.y : draw.windDirection[1];
 		data.geometry.scaleMask[0] = data.geometry.scaleMask[1] = draw.uniformScale ? 1.0f : 0.0f;
 		data.material = bucket->drawResources.key.material.constants;
 
