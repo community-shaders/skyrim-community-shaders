@@ -2007,3 +2007,17 @@ pushes until the user is back.
      Director merge check (3e6efa332, /O2): quick in four modes, native-vulkan first-person-switch 3 of 3 (load-in bursts clean)
      and pose-watch passed. Open: the MainTick order in updates without frame jobs (other plugins' callbacks may run while the group
      reads); next is A5 (a shorter copy) before Stage B.
+
+296. **rw-a5: a shorter copy group** ([rw-a5.md](rw-a5.md)). The stall probe records the copy group's parts (`stall-group.csv`). The
+     group's long pole was the frame values' sampling, dispatched late because texture transforms' frame start (a perRender pool,
+     0.8 ms reading ~5,400 entries on the main thread) ran inside the kick first. Now the perRender pools' frame starts run after the
+     dispatch, the sampling releases its group place as soon as its engine reads are done, and texture transforms' values use a flat
+     map (a third of the time). Producer-side palettes (A5) were measured and not built: palettes are a quarter of the sampling's item
+     work, the world bones they read are the previous update's in either place, and at 4 CPUs there is no idle CPU to move work to.
+     Census back to back (/O2, uncapped): barrier to group end 1.70 / 1.81 / 1.26 to 1.34 / 1.39 / 0.86 ms at 4 CPUs and 1.37 / 1.33 /
+     0.92 to 0.70 / 0.65 / 0.49 at 16; updates/s 153 / 145 / 207 to 160 / 148 / 227 at 4 CPUs (a repeat pair 154 / 145 / 195
+     to 163 / 154 / 229; CPU-bound there) and 231 / 229 / 308 to 283 / 279 / 353 at 16. Stage A's proofs hold: a barrier in every
+     round, job counts matched, no list 3 or pre-shadow list 4 job end inside a group, the player's palettes sampled in every update
+     but one a run, no engine reads outside a member. Quick in four modes (d3d11 after one boot crash in the driver),
+     stall-walk, pose-watch, first-person-switch three times, crowd-anim and SE quick passed; the non-unity build is clean.
+     Director merge check (307fff302, /O2): quick in four modes, native-vulkan first-person-switch and pose-watch passed.
