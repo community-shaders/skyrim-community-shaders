@@ -173,6 +173,9 @@ namespace StallProbe
 		JobEnd,       // a timed frame job ended, on its thread (its slot as the value)
 		PlayerMoved,  // the Non render-safe AI job updated the player's third-person 3D (AE 40522): the drawn body moves here
 		Stage,        // a render stage event 5-9 was set (its number as the value): 6 after the world view, 7 after the first-person view
+		Barrier,      // the render-safe barrier fired (Scheduling::EngineJobs; its round as the value), on the host thread that ran list 4's last entry before it
+		GroupIn,      // the update's copy group started: its members may read the engine from here (the snapshot as the id)
+		GroupOut,     // the copy group's last member ended and its completion ran (the snapshot as the id)
 		kCount
 	};
 

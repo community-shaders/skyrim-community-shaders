@@ -92,7 +92,7 @@ namespace StallProbe
 		constexpr std::size_t kHops = 1 << 19;
 		constexpr const char* kHopNames[static_cast<std::size_t>(LookHop::kCount)] = { "poll", "agent_in", "agent_out", "delta_in",
 			"delta_out", "player_in", "player_out", "camera_state", "capture", "camera_out", "sample_in", "sample_out", "draw_in", "draw_out",
-			"update_end", "job_end", "player_moved", "stage" };
+			"update_end", "job_end", "player_moved", "stage", "barrier", "group_in", "group_out" };
 		constexpr const char* kUpdatePlayerSite = "Main::UpdatePlayer (in Main::Update)";
 
 		struct State

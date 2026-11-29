@@ -627,7 +627,7 @@ namespace EngineZones
 							g_slot[k] = g_timedSlots;
 							const char* name = g_names.emplace_back(fmt::format("job {}: {}", l, named->second)).c_str();
 							StallProbe::NameSlot(g_timedSlots++, name, false);
-							Scheduling::EngineJobs::WatchFrameJob(reinterpret_cast<std::uintptr_t>(kThunks[k]), &g_calls[k], name);
+							Scheduling::EngineJobs::WatchFrameJob(reinterpret_cast<std::uintptr_t>(kThunks[k]), fn, &g_calls[k], name);
 							++thunks;
 						}
 						std::atomic_ref(fn).store(reinterpret_cast<std::uintptr_t>(kThunks[k]), std::memory_order_release);

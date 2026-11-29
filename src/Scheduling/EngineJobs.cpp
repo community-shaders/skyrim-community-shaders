@@ -1,7 +1,9 @@
 #include "Scheduling/EngineJobs.h"
 
 #include "RenderGraph/Async/Lanes.h"
+#include "RenderGraph/Engine/MainTick.h"
 #include "RenderGraph/Fatal.h"
+#include "StallProbe.h"
 #include "Testing/Testing.h"
 
 // Addresses and layouts: docs/development/plans/sched-p3.md (Ghidra, AE 1.6.1170 and SE 1.5.97). The task dispatch and the wait:
@@ -115,6 +117,7 @@ namespace Scheduling::EngineJobs
 		struct Watched
 		{
 			std::uintptr_t thunk = 0;
+			std::uintptr_t original = 0;  // the engine's job function the thunk times
 			const std::atomic<std::uint64_t>* calls = nullptr;
 			const char* name = nullptr;
 			std::atomic<std::uint64_t> seen{ 0 };
@@ -146,6 +149,18 @@ namespace Scheduling::EngineJobs
 		ListFn g_clear = nullptr;
 		InitThreadsFn g_initThreads = nullptr;
 		bool g_installed = false;
+
+		// The render-safe barrier. The serving lists are resolved once at kDataLoaded: list 1 counts the frame-job updates, list 4's
+		// entries before "Wait For Shadow Culling" make the barrier. Only the serving thread begins them.
+		std::atomic<const List*> g_frameList{ nullptr };
+		std::atomic<const List*> g_sceneList{ nullptr };
+		std::uint32_t g_barrierEntries = 0;            // list 4's entries before the shadow-culling wait
+		std::atomic<std::uint32_t> g_barrierRan{ 0 };  // of those, run in the open round
+		std::atomic<bool> g_barrierOpen{ false };      // list 4's round is open and its barrier has not fired
+		std::atomic<std::uint64_t> g_frameRounds{ 0 };
+		std::atomic<std::uint64_t> g_renderSafeRounds{ 0 };
+		std::atomic<RenderSafeFn> g_renderSafeFn{ nullptr };
+		std::uint64_t g_barrierChecks = 0;
 
 		// Per thread: the RunJobsInternal calls it is in, and the entries the innermost one ran.
 		thread_local std::uint32_t t_depth = 0;
@@ -278,6 +293,8 @@ namespace Scheduling::EngineJobs
 				else if (a_slot.expected && !signOffs)
 					why = "no worker signed off";
 			}
+			if (why.empty() && &a_list == g_sceneList.load(std::memory_order_relaxed) && g_barrierOpen.exchange(false, std::memory_order_acq_rel))
+				why = fmt::format("the render-safe barrier did not fire ({} of its {} entries ran)", g_barrierRan.load(), g_barrierEntries);
 			if (!why.empty())
 				Fail(fmt::format("list '{}' (round {}, version {}) at {}: {}", a_slot.name, a_slot.rounds, a_slot.version.load(), CloserName(a_closer), why));
 			a_slot.maxRoundRequeues = std::max(a_slot.maxRoundRequeues, a_slot.roundRequeues.load());
@@ -290,6 +307,12 @@ namespace Scheduling::EngineJobs
 			auto& slot = Insert(a_list);
 			Retire(slot);
 			Close(slot, *a_list, Closer::Begin);
+			if (a_list == g_frameList.load(std::memory_order_relaxed)) {
+				g_frameRounds.fetch_add(1, std::memory_order_acq_rel);
+			} else if (a_list == g_sceneList.load(std::memory_order_relaxed)) {
+				g_barrierRan.store(0, std::memory_order_relaxed);
+				g_barrierOpen.store(true, std::memory_order_release);
+			}
 			const auto entries = a_list->jobArray.size();
 			slot.expected = entries - ((entries && (a_list->flags & kEndMarker)) ? 1 : 0);
 			slot.maxEntries = std::max(slot.maxEntries, slot.expected);
@@ -662,9 +685,56 @@ namespace Scheduling::EngineJobs
 				"[EngineJobs] {} tasks on {} workers, {} re-enqueued at sync points, {} late; {} waits, {} blocked for {:.1f} ms; RunJobsInternal calls: Submit inline {}, tasks {}, "
 				"waiters {}",
 				tasks, g_workers.load(), requeues, late, waits, blocks, blockedNanoseconds / 1e6, g_siteCalls[kInline].load(), g_siteCalls[kTask].load(), g_siteCalls[kWaiter].load());
+			logger::info("[EngineJobs] render-safe barrier: {} of {} frame rounds, after {} entries of list 4; checked at {} update ends", g_renderSafeRounds.load(),
+				g_frameRounds.load(), g_barrierEntries, g_barrierChecks);
 			::Testing::SetReport("engine_jobs", { { "lists", std::move(lists) }, { "rounds", rounds }, { "jobs", ran - markers }, { "markers", markers }, { "sign_offs", signOffs },
 													{ "stale", stale }, { "frame_checks", g_frameChecks }, { "tasks", tasks }, { "workers", g_workers.load() }, { "requeues", requeues },
-													{ "late", late }, { "waits", waits }, { "blocks", blocks }, { "blocked_ms", blockedNanoseconds / 1e6 } });
+													{ "late", late }, { "waits", waits }, { "blocks", blocks }, { "blocked_ms", blockedNanoseconds / 1e6 },
+													{ "frame_rounds", g_frameRounds.load() }, { "render_safe_rounds", g_renderSafeRounds.load() } });
+		}
+
+		/** @brief "Wait For Shadow Culling" (AE 0x1406d2800, SE 0x140640130): mov edx,5; lea ecx,[rdx-4]; jmp WaitForJobTask. */
+		bool IsShadowCullingWait(std::uintptr_t a_fn)
+		{
+			for (std::uint32_t i = 0, n = g_watchedCount.load(std::memory_order_acquire); i < n; ++i)
+				if (g_watched[i].thunk == a_fn)
+					a_fn = g_watched[i].original;
+			static constexpr std::array<std::uint8_t, 9> kBody = { 0xBA, 0x05, 0x00, 0x00, 0x00, 0x8D, 0x4A, 0xFC, 0xE9 };
+			if (std::memcmp(reinterpret_cast<const void*>(a_fn), kBody.data(), kBody.size()) != 0)
+				return false;
+			const auto wait = REL::RelocationID(68167, 69516).address();
+			return a_fn + 13 + *reinterpret_cast<const std::int32_t*>(a_fn + 9) == wait;
+		}
+
+		/**
+		* @brief Finds the serving thread's seven lists (BSTArray of JobList*, AE 0x1431771b8, SE 0x142f26648) and list 4's shadow-culling
+		* wait. Fatal unless the array holds seven lists and list 4 has that wait exactly once, after at least one entry.
+		*/
+		void ResolveServingLists()
+		{
+			const auto at = REL::Module::get().base() + (REL::Module::IsAE() ? 0x31771B8 : 0x2F26648);
+			const auto* lists = *reinterpret_cast<const std::uintptr_t* const*>(at);
+			const auto count = *reinterpret_cast<const std::uint32_t*>(at + 0x10);
+			if (!lists || count != 7)
+				Fail(fmt::format("the serving thread's lists are not made at kDataLoaded ({} lists), so the render-safe barrier cannot be found", lists ? count : 0));
+			const auto* frame = *reinterpret_cast<const List* const*>(lists[0]);
+			const auto* scene = *reinterpret_cast<const List* const*>(lists[3]);
+			if (!frame || !scene)
+				Fail("a serving list has no body at kDataLoaded");
+			std::uint32_t wait = UINT32_MAX, waits = 0;
+			for (std::uint32_t i = 0; i < scene->jobArray.size(); ++i)
+				if (IsShadowCullingWait(reinterpret_cast<std::uintptr_t>(scene->jobArray[i].func))) {
+					wait = std::min(wait, i);
+					++waits;
+				}
+			if (waits != 1 || !wait)
+				Fail(fmt::format("list 4 ('{}') has {} shadow-culling waits (first at entry {}); the render-safe barrier needs exactly one, after the list's first entry",
+					NameOf(*scene), waits, wait));
+			g_barrierEntries = wait;
+			g_frameList.store(frame, std::memory_order_release);
+			g_sceneList.store(scene, std::memory_order_release);
+			logger::info("[EngineJobs] render-safe barrier: list 4 ('{}') after its {} entries before 'Wait For Shadow Culling'; frame rounds counted at list 1 ('{}')",
+				NameOf(*scene), wait, NameOf(*frame));
 		}
 
 		/** @brief Fatal unless a_site is a call or jump (a_opcode) to a_target. */
@@ -703,6 +773,14 @@ namespace Scheduling::EngineJobs
 				++slot->markers;
 			++slot->ran;
 			++t_ran;
+			// The render-safe barrier: the last of list 4's entries before its shadow-culling wait. Each runs once per round.
+			if (a_list == g_sceneList.load(std::memory_order_relaxed) && StateEntry(a_state) < g_barrierEntries &&
+				g_barrierRan.fetch_add(1, std::memory_order_acq_rel) + 1 == g_barrierEntries && g_barrierOpen.exchange(false, std::memory_order_acq_rel)) {
+				const auto barrier = g_renderSafeRounds.fetch_add(1, std::memory_order_acq_rel) + 1;
+				StallProbe::OnLookHop(StallProbe::LookHop::Barrier, static_cast<float>(barrier));
+				if (const auto fn = g_renderSafeFn.load(std::memory_order_acquire))
+					fn(barrier);
+			}
 			if (const auto watched = g_watchedCount.load(std::memory_order_acquire)) {
 				const auto fn = reinterpret_cast<std::uintptr_t>(entry.func);
 				for (std::uint32_t i = 0; i < watched; ++i)
@@ -863,6 +941,9 @@ namespace Scheduling::EngineJobs
 			onStart, ::RenderGraph::Frame::SharedExecutor().HostJobs());
 		if (threads != 1)
 			Fail(fmt::format("Main's init made {} JobThreads, not 1", threads));
+		ResolveServingLists();
+		if (!::RenderGraph::Engine::MainTick::Add("the render-safe barrier's check", [] { CheckBarriers(); }))
+			Fail("the frame-job wait is not hooked, so a missed render-safe barrier would go unseen");
 	}
 
 	unsigned HostThreads(unsigned a_workers) noexcept
@@ -874,13 +955,14 @@ namespace Scheduling::EngineJobs
 
 	bool InJob() noexcept { return t_depth != 0; }
 
-	void WatchFrameJob(std::uintptr_t a_thunk, const std::atomic<std::uint64_t>* a_calls, const char* a_name)
+	void WatchFrameJob(std::uintptr_t a_thunk, std::uintptr_t a_original, const std::atomic<std::uint64_t>* a_calls, const char* a_name)
 	{
 		const auto count = g_watchedCount.load(std::memory_order_relaxed);
 		if (!g_installed || count == g_watched.size())
 			return;
 		auto& watched = g_watched[count];
 		watched.thunk = a_thunk;
+		watched.original = a_original;
 		watched.calls = a_calls;
 		watched.name = a_name;
 		g_watchedCount.store(count + 1, std::memory_order_release);
@@ -905,5 +987,25 @@ namespace Scheduling::EngineJobs
 				Fail(fmt::format("the stall probe's {} ran {} times, the dispatch hook saw {}", watched.name, calls, seen));
 		}
 		++g_frameChecks;
+	}
+
+	void SetRenderSafeCallback(RenderSafeFn a_fn) noexcept { g_renderSafeFn.store(a_fn, std::memory_order_release); }
+
+	std::uint64_t FrameRounds() noexcept { return g_frameRounds.load(std::memory_order_acquire); }
+
+	std::uint64_t RenderSafeRounds() noexcept { return g_renderSafeRounds.load(std::memory_order_acquire); }
+
+	void CheckBarriers()
+	{
+		if (!g_installed)
+			return;
+		// Final only once the serving thread is idle: its lists are joined.
+		const auto* serving = RE::JobListManager::ServingThread::GetSingleton();
+		if (!serving || serving->states[1] != RE::JobListManager::kNone || serving->bProcessing)
+			return;
+		const auto frames = g_frameRounds.load(std::memory_order_acquire), barriers = g_renderSafeRounds.load(std::memory_order_acquire);
+		if (frames != barriers)
+			Fail(fmt::format("{} frame-job rounds began and {} render-safe barriers fired: an update's list 4 ran without its barrier", frames, barriers));
+		++g_barrierChecks;
 	}
 }
