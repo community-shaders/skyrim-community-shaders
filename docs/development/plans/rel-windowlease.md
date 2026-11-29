@@ -158,7 +158,7 @@ submission thread at 4 CPUs, 4.5-5.9% in every build, base included).
 
 ## 9. Proposed decision-log line
 
-293. **The engine-read window's other lease users converge; the closer runs an unstarted sampling job; D1 fixed**
+294. **The engine-read window's other lease users converge; the closer runs an unstarted sampling job; D1 fixed**
      ([rel-windowlease.md](rel-windowlease.md)). Counted per user: since decision 292 the sampling job's users (items, roots, keys,
      shading, fade bounds and seeds) are never refused; the primary cull's cut plans (up to 480 of 14k a run at 4 CPUs, none at 16)
      and the frame-start captures (9-21 of 1.4k) are refused only by the close and done in the next interval (the longest run without

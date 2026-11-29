@@ -1973,3 +1973,19 @@ pushes until the user is back.
      interpolates NPC poses). **User decisions:** the lane's tick rate is configurable (default 60 Hz, matching Havok's
      fMaxTime step); compatibility policy is decoupled always with a user opt-out to lockstep, plus a new "simulation step
      published" SKSE message for plugins to adopt.
+
+## 2026-11-29: the read window's other lease users converge; D1 fixed (rel-windowlease; director accepted)
+
+294. **The engine-read window's other lease users converge; the closer runs an unstarted sampling job; D1 fixed**
+     ([rel-windowlease.md](rel-windowlease.md)). Counted per user: since decision 292 the sampling job's users (items, roots, keys,
+     shading, fade bounds and seeds) are never refused; the primary cull's cut plans (up to 480 of 14k a run at 4 CPUs, none at 16)
+     and the frame-start captures (9-21 of 1.4k) are refused only by the close and done in the next interval (the longest run without
+     a grant 1-2 intervals), and their fallbacks draw correctly (a refused plan's entry stays in the engine's lists); the light filter
+     and Classification took none. The close's wait is the sampling job's own work (0.95 ms at 4 CPUs, 0.42 at 16), not a late start
+     (kick to start 0.24 ms, 0.02 at 16); in 19% of updates at 4 CPUs it had not started, behind the render side's frame-critical
+     jobs, and the closing thread now runs it (`FrameValues::RunSampleIfUnstarted`, its leases game-side under `WindowJob`). Updates
+     do not change outside the run-to-run spread (4 CPUs base 154-157 / 149-154 / 212-215, final 159-168 / 151-158 / 202-220);
+     decision 292's loss stays until the read-window elimination plan takes the close off the main thread. D1: Classification's live
+     sun and light entries no longer walk engine memory on a refused lease (the mirror's answer). The window's report line counts
+     leases per user and the sampling job's hops (`dclf.stats`).
+     Director merge check: native-vulkan, guest and d3d11 quick passed (unity build; the non-unity build was not checked).
