@@ -2597,9 +2597,15 @@ namespace DCLF
 	void FrameValues::Impl::FrameStartRegistered(const std::shared_ptr<const FrameGlobals>& a_globals)
 	{
 		const Api::FrameValuePoolFrameStart start{ a_globals };
+		const auto& building = Snapshot::Building();
+		const auto id = StallProbe::On() && building ? building->id : 0;
 		for (const auto& entry : Extensions::RegisteredPools())
-			if (entry.frameStart)
+			if (entry.frameStart) {
+				const auto begin = id ? StallProbe::ClockNs() : 0;
 				entry.frameStart(start);
+				if (id)
+					StallProbe::OnGroupPart(StallProbe::GroupPart::KickStep, begin, StallProbe::ClockNs(), id, 100, 0, entry.name.c_str());
+			}
 	}
 
 	void FrameValues::Impl::ApplyRootViewPlans(const std::vector<std::shared_ptr<const Plan>>& a_plans)
@@ -2853,10 +2859,14 @@ namespace DCLF
 		auto& s = *impl;
 		const auto& kickBuilding = Snapshot::Building();
 		const StallProbe::GroupPartScope kickPart(StallProbe::GroupPart::Kick, kickBuilding ? kickBuilding->id : 0);
+		const auto kickId = kickBuilding ? kickBuilding->id : 0;
+		std::optional<StallProbe::GroupPartScope> kickStep(std::in_place, StallProbe::GroupPart::KickStep, kickId);
 		TracyCZoneN(kStart, "CS.DCLF.FV.K.FrameStartRegistered", true);
 		// Runs whether or not the ticket has a sampling job.
 		Impl::FrameStartRegistered(a_globals);
 		TracyCZoneEnd(kStart);
+		kickStep.emplace(StallProbe::GroupPart::KickStep, kickId);
+		kickStep->Values(1);
 		TracyCZoneN(kPlans, "CS.DCLF.FV.K.Plans", true);
 		// Untaken items first since they are older, then this ticket's.
 		s.unsampledShading.insert(s.unsampledShading.end(), std::make_move_iterator(a_shading.begin()), std::make_move_iterator(a_shading.end()));
@@ -2908,9 +2918,13 @@ namespace DCLF
 			for (auto held = s.neededRows[part].load(std::memory_order_relaxed);
 				rowsAsked[part] > held && !s.neededRows[part].compare_exchange_weak(held, rowsAsked[part], std::memory_order_acq_rel);) {}
 		TracyCZoneEnd(kJob);
+		kickStep.emplace(StallProbe::GroupPart::KickStep, kickId);
+		kickStep->Values(2);
 		TracyCZoneN(kReg, "CS.DCLF.FV.K.KickRegistered", true);
 		s.KickRegistered(job, a_globals.get(), false);
 		TracyCZoneEnd(kReg);
+		kickStep.emplace(StallProbe::GroupPart::KickStep, kickId);
+		kickStep->Values(3);
 		TracyCZoneN(kRoot, "CS.DCLF.FV.K.PaletteKicksAndRootViews", true);
 		for (std::size_t c = 0; c < job.paletteInputs.size(); ++c)
 			if (const auto* entry = Extensions::PaletteRows(static_cast<Api::FrameValueItemClass>(c + 1)); entry && entry->contribution.kick)
@@ -2921,6 +2935,8 @@ namespace DCLF
 		TracyCZoneEnd(kRoot);
 		if (s.plan)
 			s.plans.emplace_back(seq, s.plan);
+		kickStep.emplace(StallProbe::GroupPart::KickStep, kickId);
+		kickStep->Values(4);
 		DCLF_ZONE("CS.DCLF.FV.K.DispatchSample");
 		// The stall probe's movement table: the rows this job reads belong to the snapshot being built.
 		const auto& building = Snapshot::Building();

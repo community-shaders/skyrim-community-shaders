@@ -213,6 +213,7 @@ namespace StallProbe
 		SampleMark,        // the sampled rows marked
 		SampleShading,     // the shading rows (value: items)
 		SampleRegistered,  // the registered game-side pools
+		KickStep,          // a step of the kick (value: 0 frame start of the registered pools, 1 plans and job, 2 registered kicks, 3 palette kicks, 4 dispatch; 100 one pool's frame start, named)
 		kCount
 	};
 
