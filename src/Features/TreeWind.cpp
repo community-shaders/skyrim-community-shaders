@@ -5,6 +5,7 @@
 #include "../I18n/I18n.h"
 #include "Globals.h"
 #include "State.h"
+#include "Wind.h"
 
 #define I18N_KEY_PREFIX "feature.tree_wind."
 
@@ -265,40 +266,15 @@ void TreeWind::SetupResources()
 	windOffCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<WindCB>(), "TreeWind::WindOff");
 }
 
-float TreeWind::GetStorminess(const RE::TESWeather* a_weather) const
-{
-	if (!a_weather)
-		return 0.0f;
-
-	// Vanilla weather wind barely differs between clear and storm, so the weather type counts too
-	using Flag = RE::TESWeather::WeatherDataFlag;
-	float typeStorminess = 0.0f;
-	if (a_weather->data.flags.any(Flag::kRainy))
-		typeStorminess = settings.GustRainy;
-	else if (a_weather->data.flags.any(Flag::kSnow))
-		typeStorminess = settings.GustSnow;
-	else if (a_weather->data.flags.any(Flag::kCloudy))
-		typeStorminess = settings.GustCloudy;
-
-	const float wind = static_cast<float>(a_weather->data.windSpeed) / 255.0f;
-	const float windStorminess = std::clamp((wind - settings.GustWindCalm) / std::max(settings.GustWindStorm - settings.GustWindCalm, 0.01f), 0.0f, 1.0f);
-	return std::clamp(std::max(typeStorminess, windStorminess), 0.0f, 1.0f);
-}
-
 void TreeWind::Reset()
 {
 	ZoneScoped;
-	float windSpeed = 0.0f;
-	float windAngle = 0.0f;
-	float storminess = 0.0f;
-	if (auto sky = globals::game::sky) {
-		windSpeed = sky->windSpeed;
-		windAngle = sky->windAngle;
-		const float weatherPct = std::clamp(sky->currentWeatherPct, 0.0f, 1.0f);
-		storminess = sky->lastWeather ?
-		                 GetStorminess(sky->currentWeather) * weatherPct + GetStorminess(sky->lastWeather) * (1.0f - weatherPct) :
-		                 GetStorminess(sky->currentWeather);
-	}
+	Wind::SetStormTuning({ settings.GustRainy, settings.GustSnow, settings.GustCloudy, settings.GustWindCalm, settings.GustWindStorm });
+	Wind::Update();
+	const auto& wind = Wind::Get();
+	const float windSpeed = wind.speed;
+	const float windAngle = wind.angle;
+	const float storminess = wind.storminess;
 
 	const float gustStrength = std::lerp(settings.GustStrengthCalm, settings.GustStrengthStorm, storminess);
 	const float gustRarity = std::lerp(settings.GustRarityCalm, settings.GustRarityStorm, storminess);

@@ -6,15 +6,8 @@ namespace Wind
 {
 	namespace
 	{
-		// Same values as the Tree Wind defaults. Tree Wind moves onto this service in a later change.
-		constexpr float kStormTypeRainy = 1.0f;
-		constexpr float kStormTypeSnow = 0.85f;
-		constexpr float kStormTypeCloudy = 0.35f;
-		constexpr float kWindCalm = 0.15f;
-		constexpr float kWindStorm = 0.6f;
-
+		StormTuning tuning{};
 		Ambient current{};
-		uint32_t lastFrame = UINT32_MAX;
 	}
 
 	float GetStorminess(const RE::TESWeather* a_weather)
@@ -26,23 +19,24 @@ namespace Wind
 		using Flag = RE::TESWeather::WeatherDataFlag;
 		float typeStorminess = 0.0f;
 		if (a_weather->data.flags.any(Flag::kRainy))
-			typeStorminess = kStormTypeRainy;
+			typeStorminess = tuning.rainy;
 		else if (a_weather->data.flags.any(Flag::kSnow))
-			typeStorminess = kStormTypeSnow;
+			typeStorminess = tuning.snow;
 		else if (a_weather->data.flags.any(Flag::kCloudy))
-			typeStorminess = kStormTypeCloudy;
+			typeStorminess = tuning.cloudy;
 
 		const float wind = static_cast<float>(a_weather->data.windSpeed) / 255.0f;
-		const float windStorminess = std::clamp((wind - kWindCalm) / (kWindStorm - kWindCalm), 0.0f, 1.0f);
+		const float windStorminess = std::clamp((wind - tuning.windCalm) / std::max(tuning.windStorm - tuning.windCalm, 0.01f), 0.0f, 1.0f);
 		return std::clamp(std::max(typeStorminess, windStorminess), 0.0f, 1.0f);
 	}
 
-	void Update(uint32_t a_frameCount)
+	void SetStormTuning(const StormTuning& a_tuning)
 	{
-		if (a_frameCount == lastFrame)
-			return;
-		lastFrame = a_frameCount;
+		tuning = a_tuning;
+	}
 
+	void Update()
+	{
 		Ambient next{};
 		if (auto sky = globals::game::sky) {
 			const float angle = std::isfinite(sky->windAngle) ? sky->windAngle : 0.0f;

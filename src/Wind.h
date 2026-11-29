@@ -19,8 +19,20 @@ namespace Wind
 		float storminess = 0.0f;         // 0 calm to 1 storm, blended across weather changes
 	};
 
-	/** @brief Reads the sky once for this frame. Called from State::UpdateSharedData; safe to call repeatedly in a frame. */
-	void Update(uint32_t a_frameCount);
+	/** @brief How the weather maps to storminess. The defaults match Tree Wind's; Tree Wind passes its own settings for now. */
+	struct StormTuning
+	{
+		float rainy = 1.0f;      // storminess of a rainy weather
+		float snow = 0.85f;      // ... a snowy weather
+		float cloudy = 0.35f;    // ... a cloudy weather
+		float windCalm = 0.15f;  // weather wind speed (0-1) at or below which wind adds no storminess
+		float windStorm = 0.6f;  // ... at or above which it counts as a full storm
+	};
+
+	void SetStormTuning(const StormTuning& a_tuning);
+
+	/** @brief Reads the sky and refreshes the state. Cheap; called by State::UpdateSharedData every frame and by any consumer that needs it first. */
+	void Update();
 
 	/** @brief The state of the current frame. Zero wind (direction +X) before the first update or without a sky. */
 	[[nodiscard]] const Ambient& Get();
