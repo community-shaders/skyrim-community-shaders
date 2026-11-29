@@ -55,6 +55,12 @@ public:
 		// Grass wind: lean along the shared Wind service direction, and sway harder with storminess (0 = off).
 		bool WindFollowShared = true;
 		float WindStormBoost = 1.0f;
+		// Gusts: 0 = off. Frequency 1 = about one gust slot every 14 s.
+		float WindGustStrength = 1.0f;
+		float WindGustFrequency = 1.0f;
+		// Flutter: fast shaking of the grass during gusts. Strength 0 = off; speed in shakes per second.
+		float WindFlutterStrength = 0.5f;
+		float WindFlutterSpeed = 3.0f;
 	};
 
 	Settings settings;
@@ -137,11 +143,19 @@ private:
 		float ndcDepthAtInfinity;
 
 		float ndcDepthNumerator;
+		// Slow wind gust, 0-2: grass is pushed along the wind and the ripple fades back while it lasts.
+		float gust;
+		// Fast shaking on top of the lean: amount 0-2 (follows the gust), and the shake phase now and last frame (radians).
+		float flutter;
+		float flutterPhase;
+
+		float flutterPrevPhase;
 		float pad0[3];
 	};
 	STATIC_ASSERT_ALIGNAS_16(CullParamsCB);
-	static_assert(sizeof(CullParamsCB) == 304 && offsetof(CullParamsCB, occlusionTightness) == 280 && offsetof(CullParamsCB, ndcDepthAtInfinity) == 284 &&
-				  offsetof(CullParamsCB, ndcDepthNumerator) == 288);
+	static_assert(sizeof(CullParamsCB) == 320 && offsetof(CullParamsCB, occlusionTightness) == 280 && offsetof(CullParamsCB, ndcDepthAtInfinity) == 284 &&
+				  offsetof(CullParamsCB, ndcDepthNumerator) == 288 && offsetof(CullParamsCB, gust) == 292 &&
+				  offsetof(CullParamsCB, flutter) == 296 && offsetof(CullParamsCB, flutterPhase) == 300 && offsetof(CullParamsCB, flutterPrevPhase) == 304);
 
 	struct alignas(16) CullBucketCB
 	{

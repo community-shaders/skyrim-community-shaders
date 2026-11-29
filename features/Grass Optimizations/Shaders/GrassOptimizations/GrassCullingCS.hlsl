@@ -48,6 +48,13 @@ cbuffer CullParams : register(b0)
 	float NDCDepthAtInfinity;
 
 	float NDCDepthNumerator;
+	// Slow wind gust, 0-2 (see GrassOptimizations CullParamsCB).
+	float Gust;
+	// Fast shaking: amount 0-2, shake phase now and last frame (radians).
+	float Flutter;
+	float FlutterPhase;
+
+	float FlutterPrevPhase;
 	float3 _pad0;
 };
 
@@ -320,6 +327,18 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 		flags |= GrassInstance::FlagSimpleShading;
 
 	wind = float2(GrassInstance::WindScalar(data1.xy, Bucket.TimeBase * Bucket.WavePeriod), GrassInstance::WindScalar(data1.xy, Bucket.PrevTimeBase * Bucket.WavePeriod));
+
+	// A gust leans the grass along the wind and flattens the ripple while it lasts; it eases back when the gust passes.
+	const float gustKeep = 1.0 - 0.5 * saturate(Gust);
+	wind = wind * gustKeep + Gust * 0.9;
+
+	// Flutter: fast shaking along the wind on top of the lean. Each instance has its own phase from its position.
+	[branch] if (Flutter > 0.0)
+	{
+		const float instancePhase = frac(sin(dot(data1.xy, float2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
+		const float2 phase = float2(FlutterPhase, FlutterPrevPhase) + instancePhase;
+		wind += Flutter * 0.35 * (0.6 * sin(phase) + 0.4 * sin(3.0 * phase + instancePhase));
+	}
 
 	return tier;
 }

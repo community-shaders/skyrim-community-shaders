@@ -17,6 +17,7 @@ namespace Wind
 		float angle = 0.0f;              // radians, Sky::windAngle
 		float speed = 0.0f;              // 0-1, Sky::windSpeed
 		float storminess = 0.0f;         // 0 calm to 1 storm, blended across weather changes
+		float gust = 0.0f;               // 0-1 slow gust envelope: rises over a second or two, holds, fades. Rarer and weaker in calm weather
 	};
 
 	/** @brief How the weather maps to storminess. The defaults match Tree Wind's; Tree Wind passes its own settings for now. */
@@ -30,6 +31,14 @@ namespace Wind
 	};
 
 	void SetStormTuning(const StormTuning& a_tuning);
+
+	/** @brief How often gusts come. 1 = about one gust slot every 14 s; 2 = twice as often. Clamped to 0.1-8. */
+	struct GustTuning
+	{
+		float frequency = 1.0f;
+	};
+
+	void SetGustTuning(const GustTuning& a_tuning);
 
 	/** @brief Reads the sky and refreshes the state. Cheap; called by State::UpdateSharedData every frame and by any consumer that needs it first. */
 	void Update();

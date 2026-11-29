@@ -1,5 +1,8 @@
 #include "Features/GrassOptimizations.h"
 #include "Profiler.h"
+#include "Wind.h"
+
+#include <chrono>
 
 void GrassOptimizations::CullGrass(const RE::NiCamera* camera)
 {
@@ -20,6 +23,23 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera)
 	const auto& mainCameraPos = frameBuffer.GetCameraPosAdjust();
 
 	CullParamsCB params{};
+	params.gust = std::clamp(Wind::Get().gust * settings.WindGustStrength, 0.0f, 2.0f);
+	{
+		// Flutter follows the gust: 0 as a gust starts, most at its peak, 0 as it ends. Gentler in calm weather.
+		const auto& wind = Wind::Get();
+		const float gustNow = std::clamp(wind.gust * settings.WindGustStrength, 0.0f, 1.0f);
+		const float storm = std::clamp(wind.storminess, 0.0f, 1.0f);
+		const float amount = gustNow * (0.3f + 0.7f * storm);
+		params.flutter = amount * std::clamp(settings.WindFlutterStrength, 0.0f, 2.0f);
+
+		// Whole turns are dropped in double precision so the phase stays accurate; the shader uses only whole multiples of the phase.
+		constexpr double twoPi = 6.283185307179586;
+		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		const double rate = static_cast<double>(std::clamp(settings.WindFlutterSpeed, 2.0f, 15.0f)) * twoPi;
+		const double phase = std::fmod(seconds * rate, twoPi * 4096.0);
+		params.flutterPhase = static_cast<float>(phase);
+		params.flutterPrevPhase = static_cast<float>(phase - rate * std::min(static_cast<double>(RE::GetSecondsSinceLastFrame()), 0.05));
+	}
 
 	for (int i = 0; i < 6; ++i) {
 		params.frustumPlanes[i][0] = frustum.cullingPlanes[i].normal.x;

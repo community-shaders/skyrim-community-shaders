@@ -2,12 +2,58 @@
 
 #include "Globals.h"
 
+#include <chrono>
+
 namespace Wind
 {
 	namespace
 	{
 		StormTuning tuning{};
+		GustTuning gustTuning{};
 		Ambient current{};
+
+		uint32_t Hash(uint32_t x)
+		{
+			x ^= x >> 16;
+			x *= 0x7feb352dU;
+			x ^= x >> 15;
+			x *= 0x846ca68bU;
+			x ^= x >> 16;
+			return x;
+		}
+
+		float Rand01(uint32_t n, uint32_t salt)
+		{
+			return static_cast<float>(Hash(n * 2654435761U + salt * 40503U) >> 8) * (1.0f / 16777216.0f);
+		}
+
+		float SmoothStep(float a, float b, float x)
+		{
+			const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f);
+			return t * t * (3.0f - 2.0f * t);
+		}
+
+		// A pure function of time, so repeated calls in one frame agree. Time is cut into slots; each slot holds at
+		// most one gust whose start, length and strength come from a hash of the slot number. Storminess makes
+		// gusts more likely and stronger.
+		float GustAt(double a_seconds, float a_storminess)
+		{
+			const double slotLength = 14.0 / std::clamp(gustTuning.frequency, 0.1f, 8.0f);
+			const double slot = std::floor(a_seconds / slotLength);
+			const auto n = static_cast<uint32_t>(static_cast<int64_t>(slot));
+			const float local = static_cast<float>(a_seconds - slot * slotLength);
+
+			if (Rand01(n, 1) > std::lerp(0.3f, 0.9f, a_storminess))
+				return 0.0f;
+			const float duration = static_cast<float>(slotLength) * std::lerp(0.3f, 0.6f, Rand01(n, 2));
+			const float start = (static_cast<float>(slotLength) - duration) * Rand01(n, 3);
+			const float x = (local - start) / duration;
+			if (x < 0.0f || x > 1.0f)
+				return 0.0f;
+
+			const float envelope = x < 0.2f ? SmoothStep(0.0f, 0.2f, x) : (x > 0.5f ? 1.0f - SmoothStep(0.5f, 1.0f, x) : 1.0f);
+			return envelope * std::lerp(0.5f, 1.0f, a_storminess) * std::lerp(0.7f, 1.0f, Rand01(n, 4));
+		}
 	}
 
 	float GetStorminess(const RE::TESWeather* a_weather)
@@ -35,6 +81,11 @@ namespace Wind
 		tuning = a_tuning;
 	}
 
+	void SetGustTuning(const GustTuning& a_tuning)
+	{
+		gustTuning = a_tuning;
+	}
+
 	void Update()
 	{
 		Ambient next{};
@@ -48,6 +99,8 @@ namespace Wind
 			                      GetStorminess(sky->currentWeather) * weatherPct + GetStorminess(sky->lastWeather) * (1.0f - weatherPct) :
 			                      GetStorminess(sky->currentWeather);
 		}
+		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		next.gust = GustAt(seconds, next.storminess);
 		current = next;
 	}
 

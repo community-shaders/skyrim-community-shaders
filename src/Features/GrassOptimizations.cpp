@@ -31,7 +31,11 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	FarLODPixelSize,
 	MeshLODBandPixels,
 	WindFollowShared,
-	WindStormBoost)
+	WindStormBoost,
+	WindGustStrength,
+	WindGustFrequency,
+	WindFlutterStrength,
+	WindFlutterSpeed)
 
 void GrassOptimizations::LoadSettings(json& o_json)
 {
@@ -193,6 +197,8 @@ void GrassOptimizations::DrawSettings()
 		ImGui::Text("%s", std::vformat(T(TKEY("wind_status"), "Shared wind: angle {:.0f} deg   speed {:.2f}   storminess {:.2f}"),
 							  std::make_format_args(angleDeg, wind.speed, wind.storminess))
 							  .c_str());
+		const float gustNow = wind.gust * settings.WindGustStrength;
+		ImGui::Text("%s", std::vformat(T(TKEY("wind_gust_status"), "Gust now: {:.2f}"), std::make_format_args(gustNow)).c_str());
 	}
 	ImGui::Checkbox(T(TKEY("wind_follow_shared"), "Follow Shared Wind Direction"), &settings.WindFollowShared);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -203,6 +209,23 @@ void GrassOptimizations::DrawSettings()
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("wind_storm_boost_tooltip"),
 							  "Extra grass sway in a full storm, on top of the weather's own grass wind. 1 = twice as strong at full storminess. 0 = off."));
+	}
+	ImGui::SliderFloat(T(TKEY("wind_gust_strength"), "Gust Strength"), &settings.WindGustStrength, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_gust_strength_tooltip"),
+							  "How hard a gust pushes the grass over along the wind, and how much the ripple fades while it lasts. Gusts are rarer and weaker in calm weather. 0 = no gusts."));
+	}
+	ImGui::SliderFloat(T(TKEY("wind_gust_frequency"), "Gust Frequency"), &settings.WindGustFrequency, 0.25f, 4.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_gust_frequency_tooltip"), "How often gusts come. 1 = a chance of a gust about every 14 seconds; 2 = twice as often."));
+	}
+	ImGui::SliderFloat(T(TKEY("wind_flutter_strength"), "Flutter Strength"), &settings.WindFlutterStrength, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_flutter_strength_tooltip"), "Fast shaking of the grass on top of the lean. Only during gusts: none as a gust starts, strongest at its peak, none as it ends. Stronger in storms. 0 = off."));
+	}
+	ImGui::SliderFloat(T(TKEY("wind_flutter_speed"), "Flutter Speed"), &settings.WindFlutterSpeed, 2.0f, 15.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_flutter_speed_tooltip"), "How fast the grass shakes, in shakes per second."));
 	}
 }
 
@@ -252,6 +275,8 @@ void GrassOptimizations::UpdateGrass(const RE::NiCamera* cam)
 
 	if (auto* grassManager = RE::BGSGrassManager::GetSingleton())
 		Hooks::NiNode_OnVisible::grassRoot.store(grassManager->grassNode.get(), std::memory_order_relaxed);
+
+	Wind::SetGustTuning({ settings.WindGustFrequency });
 
 	timeAccum += globals::game::smState->timerValues[1];
 	prevTimeBase = timeBase;
