@@ -157,7 +157,7 @@ When editing non-English files: translate values only, never keys; keep placehol
 
 Conventional commits, `type(scope): description`, title ≤ 50 chars, body wrapped at 72. Types: `feat`, `fix`, `refactor`, `docs`, `style`, `test`, `chore`.
 
-These drive semantic-release: `feat:` → minor bump, `fix:` → patch, `feat!:` / `BREAKING CHANGE:` → major; the other types release nothing on their own. Pick the type for its version impact: a refactor mislabeled `feat:` forces a minor bump.
+These drive semantic-release: `feat:` → minor bump, `fix:` → patch, `feat!:` / `BREAKING CHANGE:` → major; the other types release nothing on their own, except `chore:` and `refactor:`, which cut a patch on `hotfix/X.Y.x`. Pick the type for its version impact: a refactor mislabeled `feat:` forces a minor bump.
 
 **PRs target `dev`.** `main` is updated only by the release workflows.
 
