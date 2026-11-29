@@ -33,7 +33,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	WindFollowShared,
 	WindStormBoost,
 	WindGustStrength,
-	WindGustFrequency,
 	WindFlutterStrength,
 	WindFlutterSpeed,
 	WindStormRipple,
@@ -196,10 +195,6 @@ void GrassOptimizations::DrawSettings()
 	ImGui::SeparatorText(T(TKEY("wind"), "Wind"));
 	{
 		const auto& wind = Wind::Get();
-		const float angleDeg = wind.angle * 57.29578f;
-		ImGui::Text("%s", std::vformat(T(TKEY("wind_status"), "Shared wind: angle {:.0f} deg   speed {:.2f}   storminess {:.2f}"),
-							  std::make_format_args(angleDeg, wind.speed, wind.storminess))
-							  .c_str());
 		const float gustNow = wind.gust * settings.WindGustStrength;
 		ImGui::Text("%s", std::vformat(T(TKEY("wind_gust_status"), "Gust now: {:.2f}"), std::make_format_args(gustNow)).c_str());
 		// Front nearby: 0 with no gust in range, rising as a gust front approaches, 1 when a full gust is at the player, falling as it moves away.
@@ -224,10 +219,6 @@ void GrassOptimizations::DrawSettings()
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("wind_gust_strength_tooltip"),
 							  "How hard a gust pushes the grass over along the wind, and how much the ripple fades while it lasts. Gusts are rarer and weaker in calm weather. 0 = no gusts."));
-	}
-	ImGui::SliderFloat(T(TKEY("wind_gust_frequency"), "Gust Frequency"), &settings.WindGustFrequency, 0.25f, 4.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("wind_gust_frequency_tooltip"), "How often gusts come. 1 = a chance of a gust about every 14 seconds; 2 = twice as often."));
 	}
 	ImGui::SliderFloat(T(TKEY("wind_flutter_strength"), "Flutter Strength"), &settings.WindFlutterStrength, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -297,8 +288,6 @@ void GrassOptimizations::UpdateGrass(const RE::NiCamera* cam)
 
 	if (auto* grassManager = RE::BGSGrassManager::GetSingleton())
 		Hooks::NiNode_OnVisible::grassRoot.store(grassManager->grassNode.get(), std::memory_order_relaxed);
-
-	Wind::SetGustTuning({ settings.WindGustFrequency });
 
 	timeAccum += globals::game::smState->timerValues[1];
 	prevTimeBase = timeBase;

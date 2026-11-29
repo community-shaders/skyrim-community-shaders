@@ -47,6 +47,7 @@
 #include "Features/VolumetricShadows.h"
 #include "Features/WaterEffects.h"
 #include "Features/WetnessEffects.h"
+#include "Features/WindFeature.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
 #include "Utils/Format.h"
@@ -283,6 +284,7 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::unifiedWater,
 		&globals::features::horizonFix,
 		&globals::features::treeWind,
+		&globals::features::wind,
 		&globals::features::exponentialHeightFog,
 		&globals::features::hdrDisplay,
 		&globals::features::physicalSky,

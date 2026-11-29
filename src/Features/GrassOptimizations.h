@@ -57,13 +57,12 @@ public:
 		float WindStormBoost = 1.0f;
 		// Gusts: 0 = off. Frequency 1 = about one gust slot every 14 s.
 		float WindGustStrength = 1.0f;
-		float WindGustFrequency = 1.0f;
 		// Flutter: fast shaking of the grass during gusts. Strength 0 = off; speed in shakes per second.
 		float WindFlutterStrength = 0.5f;
 		float WindFlutterSpeed = 3.0f;
-		// Gust front: the gust sweeps across the land along the wind at this speed (world units per second). Off = everywhere at once.
 		// Share of the rolling ripple left in a full storm (1 = unchanged); storms are then mostly gusts and flutter.
-		float WindStormRipple = 0.25f;
+		float WindStormRipple = 0.30f;
+		// Gust front: the gust sweeps across the land along the wind at this speed (world units per second). Off = everywhere at once.
 		bool WindGustFront = true;
 		float WindFrontSpeed = 1200.0f;  // world units per second, at least kMinFrontSpeed
 	};
