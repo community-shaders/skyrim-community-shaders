@@ -27,6 +27,7 @@
 #include <fstream>
 #include <imgui.h>
 #include <nlohmann/json.hpp>
+#include <ranges>
 #include <span>
 #include <stb_image.h>
 #include <vector>
@@ -941,21 +942,36 @@ bool UnifiedPresetCatalog::RemoveBaseline(const std::string& id)
 
 void UnifiedPresetCatalog::RemoveReplaceableBaselines(const std::string& keepId)
 {
-	auto* state = globals::state;
-	bool bootTogglesChanged = false;
+	std::vector<const PackInfo*> removed;
 	// Copied because RemoveBaseline edits the list.
 	for (const auto& id : std::vector<std::string>(baselinePackIds)) {
 		const auto* pack = FindPack(id);
 		if (id == keepId || !pack || !pack->HasReplaceablePayload())
 			continue;
 		RemoveBaseline(id);
+		removed.push_back(pack);
+	}
 
+	// The highest-priority surviving pack that sets a toggle keeps owning it.
+	const auto survivingToggle = [this](const std::string& featureName) -> std::optional<bool> {
+		for (const auto& id : baselinePackIds | std::views::reverse) {
+			const auto* pack = FindPack(id);
+			if (!pack)
+				continue;
+			if (const auto it = pack->disableAtBoot.find(featureName); it != pack->disableAtBoot.end())
+				return it->second;
+		}
+		return std::nullopt;
+	};
+	auto* state = globals::state;
+	bool bootTogglesChanged = false;
+	for (const auto* pack : removed) {
 		for (const auto& [featureName, disabled] : pack->disableAtBoot) {
 			// A toggle changed since the pack set it is the user's to keep.
 			if (state->IsFeatureDisabled(featureName) != disabled)
 				continue;
 			const auto* feature = Feature::FindFeatureByShortName(featureName);
-			state->SetFeatureDisabled(featureName, feature && feature->IsDisabledByDefault());
+			state->SetFeatureDisabled(featureName, survivingToggle(featureName).value_or(feature && feature->IsDisabledByDefault()));
 			bootTogglesChanged = true;
 		}
 	}
