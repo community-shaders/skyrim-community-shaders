@@ -1989,3 +1989,21 @@ pushes until the user is back.
      sun and light entries no longer walk engine memory on a refused lease (the mirror's answer). The window's report line counts
      leases per user and the sampling job's hops (`dclf.stats`).
      Director merge check: native-vulkan, guest and d3d11 quick passed (unity build; the non-unity build was not checked).
+
+295. **Stage A of the read window elimination: a render-safe barrier, one copy group per update, and the group's end releases the
+     engine** ([rw-stagea.md](rw-stagea.md)). `Scheduling::EngineJobs` fires a barrier when list 4's entries before Wait For Shadow
+     Culling have run (list 3 is done by then); every list 4 round and every frame-job update must have one (fatal otherwise). The
+     engine-read window, its leases, refusals, owed items, `WindowWriters` and `Suspend` are replaced by `Snapshot::CopyGroup`: DCLF's
+     game half opens it, its members (the frame values' sampling, frame-start captures, cut plans, the light filter, the cull counters)
+     run whole from the barrier, and its end runs S7/S8, the main thread's render-unsafe bit, the frame counter and stages 5-9 on the
+     main thread's set; guest holds the engine's stage 5 until the group ends. The main thread no longer waits for the copy; the
+     update's game-side end and routed test steps run after the frame-job wait. Census (/O2, uncapped): no list 3 or pre-shadow list
+     4 job ends after the group starts (A2's base: 16% of updates at 4 CPUs), the player's palettes sampled every update, CS's hook
+     about 1 ms shorter at 4 CPUs, update rates unchanged against the base run back to back (4 CPUs 152 / 152 / 213 against
+     152 / 150 / 213; 16 CPUs 227 / 298 against 237 / 317 turn / walk): the engine's later lists still wait for the copy, so decision
+     292's loss needs a shorter copy (A5), not another wait. Quick in four modes, stall-walk, cadence-drop-cells, menu-scenes,
+     first-person-switch (3 of 4; one load-in burst without the first-person weapon for two frames) and SE quick passed; the
+     non-unity build is clean.
+     Director merge check (3e6efa332, /O2): quick in four modes, native-vulkan first-person-switch 3 of 3 (load-in bursts clean)
+     and pose-watch passed. Open: the MainTick order in updates without frame jobs (other plugins' callbacks may run while the group
+     reads); next is A5 (a shorter copy) before Stage B.
