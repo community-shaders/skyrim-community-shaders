@@ -159,7 +159,7 @@ jobs:
                       if row.get('nexus_mod_id'):
                           row['nexus_mod_id'] = str(row['nexus_mod_id']).strip().strip('\"')
                       if row.get('name') == 'core':
-                          row['changelog'] = body
+                          row['changelog'] = '\n\n'.join(part for part in (row.get('changelog'), body) if part)
                   with open('nexus-matrix-raw.json', 'w') as f:
                       json.dump(data, f)
                   "
@@ -499,10 +499,8 @@ jobs:
                   fi
                   echo "file=$FILE" >> $GITHUB_OUTPUT
                   LINK="https://github.com/${REPO}/releases/tag/${RELEASE_TAG}"
-                  # file_description is multi-line (per-feature compatibility
-                  # bullets), so write it with the heredoc-delimiter form. A plain
-                  # 'description=...' breaks $GITHUB_OUTPUT on the embedded newlines
-                  # ("Error: Invalid format '• HDR 1.0.2'").
+                  # Heredoc-delimiter form keeps $GITHUB_OUTPUT safe if the description
+                  # carries newlines. Nexus rejects descriptions over 255 characters.
                   {
                     echo 'description<<NEXUS_DESC_EOF'
                     if [ -n "$FILE_DESC" ]; then
