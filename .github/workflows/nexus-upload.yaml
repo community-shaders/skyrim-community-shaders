@@ -132,6 +132,8 @@ jobs:
                   # bare semver is what users see in the UI.
                   RELEASE_VER="${RELEASE_TAG#v}"
                   ARGS+=( --release-version "$RELEASE_VER" )
+                  # Tooling from the dispatched ref so pipeline fixes reach re-uploads of older tags; data stays on the tag.
+                  git show "${GITHUB_SHA}:tools/feature_version_audit.py" > tools/feature_version_audit.py
                   python tools/feature_version_audit.py "${ARGS[@]}"
 
                   # Fetch the specific release by tag — avoids pagination issues with
