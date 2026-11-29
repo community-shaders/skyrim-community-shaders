@@ -27,6 +27,7 @@
 #include <fstream>
 #include <imgui.h>
 #include <nlohmann/json.hpp>
+#include <ranges>
 #include <span>
 #include <stb_image.h>
 #include <vector>
@@ -732,6 +733,7 @@ bool UnifiedPresetCatalog::ApplyPack(const std::string& id, bool saveEffects11Cu
 
 	// A Baseline-only pack is its own layer, so it must not displace the active Effects 11 / CS pack.
 	if (appliedAny) {
+		RemoveReplaceableBaselines(id);
 		// The scene layer always follows the active pack, so a pack without scene files clears it.
 		activePackId = id;
 		globals::features::sceneManager.ReloadOverwrites();
@@ -936,6 +938,45 @@ bool UnifiedPresetCatalog::RemoveBaseline(const std::string& id)
 	globals::state->ReapplySettingsLayers();
 	logger::info("[Presets] Removed Baseline pack '{}'", id);
 	return true;
+}
+
+void UnifiedPresetCatalog::RemoveReplaceableBaselines(const std::string& keepId)
+{
+	std::vector<const PackInfo*> removed;
+	// Copied because RemoveBaseline edits the list.
+	for (const auto& id : std::vector<std::string>(baselinePackIds)) {
+		const auto* pack = FindPack(id);
+		if (id == keepId || !pack || !pack->HasReplaceablePayload())
+			continue;
+		RemoveBaseline(id);
+		removed.push_back(pack);
+	}
+
+	// The highest-priority surviving pack that sets a toggle keeps owning it.
+	const auto survivingToggle = [this](const std::string& featureName) -> std::optional<bool> {
+		for (const auto& id : baselinePackIds | std::views::reverse) {
+			const auto* pack = FindPack(id);
+			if (!pack)
+				continue;
+			if (const auto it = pack->disableAtBoot.find(featureName); it != pack->disableAtBoot.end())
+				return it->second;
+		}
+		return std::nullopt;
+	};
+	auto* state = globals::state;
+	bool bootTogglesChanged = false;
+	for (const auto* pack : removed) {
+		for (const auto& [featureName, disabled] : pack->disableAtBoot) {
+			// A toggle changed since the pack set it is the user's to keep.
+			if (state->IsFeatureDisabled(featureName) != disabled)
+				continue;
+			const auto* feature = Feature::FindFeatureByShortName(featureName);
+			state->SetFeatureDisabled(featureName, survivingToggle(featureName).value_or(feature && feature->IsDisabledByDefault()));
+			bootTogglesChanged = true;
+		}
+	}
+	if (bootTogglesChanged)
+		state->CheckCoreSettingsChanged();
 }
 
 bool UnifiedPresetCatalog::MoveBaseline(const std::string& id, bool raise)
