@@ -11,6 +11,7 @@ namespace Wind
 		StormTuning tuning{};
 		GustTuning gustTuning{};
 		Ambient current{};
+		double lastSeconds = 0.0;
 
 		uint32_t Hash(uint32_t x)
 		{
@@ -43,7 +44,7 @@ namespace Wind
 			const auto n = static_cast<uint32_t>(static_cast<int64_t>(slot));
 			const float local = static_cast<float>(a_seconds - slot * slotLength);
 
-			if (Rand01(n, 1) > std::lerp(0.3f, 0.9f, a_storminess))
+			if (Rand01(n, 1) > std::lerp(0.5f, 0.9f, a_storminess))
 				return 0.0f;
 			const float duration = static_cast<float>(slotLength) * std::lerp(0.3f, 0.6f, Rand01(n, 2));
 			const float start = (static_cast<float>(slotLength) - duration) * Rand01(n, 3);
@@ -86,6 +87,11 @@ namespace Wind
 		gustTuning = a_tuning;
 	}
 
+	float GetGustAtOffset(float a_offsetSeconds)
+	{
+		return GustAt(lastSeconds + static_cast<double>(a_offsetSeconds), current.storminess);
+	}
+
 	void Update()
 	{
 		Ambient next{};
@@ -95,11 +101,16 @@ namespace Wind
 			next.direction = { std::cos(angle), std::sin(angle) };
 			next.speed = std::isfinite(sky->windSpeed) ? std::clamp(sky->windSpeed, 0.0f, 1.0f) : 0.0f;
 			const float weatherPct = std::clamp(sky->currentWeatherPct, 0.0f, 1.0f);
+			const auto rainOf = [](const RE::TESWeather* a_weather) {
+				return a_weather && a_weather->data.flags.any(RE::TESWeather::WeatherDataFlag::kRainy) ? 1.0f : 0.0f;
+			};
+			next.rain = sky->lastWeather ? rainOf(sky->currentWeather) * weatherPct + rainOf(sky->lastWeather) * (1.0f - weatherPct) : rainOf(sky->currentWeather);
 			next.storminess = sky->lastWeather ?
 			                      GetStorminess(sky->currentWeather) * weatherPct + GetStorminess(sky->lastWeather) * (1.0f - weatherPct) :
 			                      GetStorminess(sky->currentWeather);
 		}
 		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		lastSeconds = seconds;
 		next.gust = GustAt(seconds, next.storminess);
 		current = next;
 	}

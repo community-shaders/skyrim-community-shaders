@@ -35,7 +35,9 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	WindGustStrength,
 	WindGustFrequency,
 	WindFlutterStrength,
-	WindFlutterSpeed)
+	WindFlutterSpeed,
+	WindGustFront,
+	WindFrontSpeed)
 
 void GrassOptimizations::LoadSettings(json& o_json)
 {
@@ -199,6 +201,13 @@ void GrassOptimizations::DrawSettings()
 							  .c_str());
 		const float gustNow = wind.gust * settings.WindGustStrength;
 		ImGui::Text("%s", std::vformat(T(TKEY("wind_gust_status"), "Gust now: {:.2f}"), std::make_format_args(gustNow)).c_str());
+		// Front nearby: 0 with no gust in range, rising as a gust front approaches, 1 when a full gust is at the player, falling as it moves away.
+		float frontNearby = 0.0f;
+		for (uint32_t i = 0; i < kGustTableSize; ++i) {
+			const float offset = -kGustTableHalfWindow + (2.0f * kGustTableHalfWindow) * static_cast<float>(i) / static_cast<float>(kGustTableSize - 1);
+			frontNearby = std::max(frontNearby, Wind::GetGustAtOffset(offset) * (1.0f - std::abs(offset) / kGustTableHalfWindow));
+		}
+		ImGui::Text("%s", std::vformat(T(TKEY("wind_front_status"), "Gust front nearby: {:.2f}"), std::make_format_args(frontNearby)).c_str());
 	}
 	ImGui::Checkbox(T(TKEY("wind_follow_shared"), "Follow Shared Wind Direction"), &settings.WindFollowShared);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -226,6 +235,14 @@ void GrassOptimizations::DrawSettings()
 	ImGui::SliderFloat(T(TKEY("wind_flutter_speed"), "Flutter Speed"), &settings.WindFlutterSpeed, 2.0f, 15.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("wind_flutter_speed_tooltip"), "How fast the grass shakes, in shakes per second."));
+	}
+	ImGui::Checkbox(T(TKEY("wind_gust_front"), "Gust Front"), &settings.WindGustFront);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_gust_front_tooltip"), "A gust sweeps across the land along the wind, reaching grass downwind later. Off = a gust reaches all grass at the same moment."));
+	}
+	ImGui::SliderFloat(T(TKEY("wind_front_speed"), "Front Speed"), &settings.WindFrontSpeed, 300.0f, 4000.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_front_speed_tooltip"), "How fast a gust front travels, in game units per second. Lower = a slower, more visible sweep; higher = nearly at once."));
 	}
 }
 

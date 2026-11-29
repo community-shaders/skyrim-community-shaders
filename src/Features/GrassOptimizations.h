@@ -61,6 +61,9 @@ public:
 		// Flutter: fast shaking of the grass during gusts. Strength 0 = off; speed in shakes per second.
 		float WindFlutterStrength = 0.5f;
 		float WindFlutterSpeed = 3.0f;
+		// Gust front: the gust sweeps across the land along the wind at this speed (world units per second). Off = everywhere at once.
+		bool WindGustFront = true;
+		float WindFrontSpeed = 1200.0f;
 	};
 
 	Settings settings;
@@ -96,6 +99,10 @@ public:
 private:
 	/** @brief Lazily compiles the culling shader. */
 	ID3D11ComputeShader* GetCullCS();
+
+	// Gust envelope samples for the gust front: this many, spanning +/- this many seconds around now. Matches GustTable in GrassCullingCS.
+	static constexpr uint32_t kGustTableSize = 64;
+	static constexpr float kGustTableHalfWindow = 8.0f;
 
 	struct alignas(16) CullParamsCB
 	{
@@ -143,19 +150,25 @@ private:
 		float ndcDepthAtInfinity;
 
 		float ndcDepthNumerator;
-		// Slow wind gust, 0-2: grass is pushed along the wind and the ripple fades back while it lasts.
+		// Gust strength setting, 0-2: scales the gust envelope the shader looks up per instance.
 		float gust;
-		// Fast shaking on top of the lean: amount 0-2 (follows the gust), and the shake phase now and last frame (radians).
+		// Flutter gain, 0-2 (strength and storminess): the shake is this times the gust at the instance. Phase now and last frame in radians.
 		float flutter;
 		float flutterPhase;
 
 		float flutterPrevPhase;
-		float pad0[3];
+		// Gust front: wind direction (unit) and seconds of delay per world unit along it. 0 = the gust reaches everything at once.
+		float frontDir[2];
+		float frontSecondsPerUnit;
+
+		// The gust envelope at now + (-kGustTableHalfWindow .. +kGustTableHalfWindow) seconds, kGustTableSize samples.
+		float gustTable[kGustTableSize];
 	};
 	STATIC_ASSERT_ALIGNAS_16(CullParamsCB);
-	static_assert(sizeof(CullParamsCB) == 320 && offsetof(CullParamsCB, occlusionTightness) == 280 && offsetof(CullParamsCB, ndcDepthAtInfinity) == 284 &&
+	static_assert(sizeof(CullParamsCB) == 576 && offsetof(CullParamsCB, occlusionTightness) == 280 && offsetof(CullParamsCB, ndcDepthAtInfinity) == 284 &&
 				  offsetof(CullParamsCB, ndcDepthNumerator) == 288 && offsetof(CullParamsCB, gust) == 292 &&
-				  offsetof(CullParamsCB, flutter) == 296 && offsetof(CullParamsCB, flutterPhase) == 300 && offsetof(CullParamsCB, flutterPrevPhase) == 304);
+				  offsetof(CullParamsCB, flutter) == 296 && offsetof(CullParamsCB, flutterPhase) == 300 && offsetof(CullParamsCB, flutterPrevPhase) == 304 &&
+				  offsetof(CullParamsCB, frontDir) == 308 && offsetof(CullParamsCB, frontSecondsPerUnit) == 316 && offsetof(CullParamsCB, gustTable) == 320);
 
 	struct alignas(16) CullBucketCB
 	{
