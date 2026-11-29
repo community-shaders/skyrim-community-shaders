@@ -62,7 +62,10 @@ cbuffer CullParams : register(b0)
 
 	// Scale of the rolling ripple, 0-1 (lowered in storms).
 	float RippleScale;
-	float3 _pad1;
+	// Storm waves: weight 0-1 and irregularity 0-1 (the storm wave time is per bucket).
+	float StormWave;
+	float StormVariation;
+	float _pad2;
 };
 
 // CullBucketCB fields followed by the dispatch range.
@@ -91,12 +94,30 @@ struct CullBucket
 	float3 CanopyHeights;
 	// Lowest alpha threshold among depth-writing draws.
 	float AlphaTestRef;
-	uint2 _entryPad0;
+	// Storm wave time now and last frame, wrapped on the CPU (kStormTimerWrap in GrassOptimizations.h).
+	float StormTimer;
+	float StormPrevTimer;
 	// Buckets are sorted by DispatchStart for lookup.
 	uint DispatchStart;
 	uint _entryPad1;
 };
 StructuredBuffer<CullBucket> Buckets : register(t4);
+
+// The vanilla wave with a random length and height: slow sines with unrelated frequencies warp the phase and vary the height along the
+// travel direction. Every sine here repeats every 200 pi of the timer, which the CPU wrap relies on (kStormTimerWrap).
+float StormWindScalar(float2 localXY, float timer, float variation)
+{
+	float u = (localXY.x + localXY.y) * -0.0078125 + timer;
+	// The warp stretches and squeezes the wave locally (wavelength about 0.6x to 2.4x). Its slope stays under 0.6, so the phase
+	// always rises and the wave never folds back on itself.
+	u += variation * 1.1 * (sin(0.23 * u + 1.3) + 0.5 * sin(0.61 * u + 4.1));
+	const float phase = 0.4 * u;
+	float sine, cosine;
+	sincos(phase, sine, cosine);
+	const float v = (sin(Math::PI * sine) + sin(Math::TAU * sine)) * 0.3 + 0.2 * cos(Math::PI * cosine);
+	const float amp = 1.0 + variation * (0.4 * sin(0.37 * u + 0.7) + 0.3 * sin(0.83 * u + 2.9));
+	return v * amp;
+}
 
 cbuffer DispatchParams : register(b1)
 {
@@ -334,6 +355,12 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 		flags |= GrassInstance::FlagSimpleShading;
 
 	wind = float2(GrassInstance::WindScalar(data1.xy, Bucket.TimeBase * Bucket.WavePeriod), GrassInstance::WindScalar(data1.xy, Bucket.PrevTimeBase * Bucket.WavePeriod));
+	[branch] if (StormWave > 0.001)
+	{
+		// In storms the waves are faster and irregular, blended in with storminess.
+		const float2 stormWind = float2(StormWindScalar(data1.xy, Bucket.StormTimer, StormVariation), StormWindScalar(data1.xy, Bucket.StormPrevTimer, StormVariation));
+		wind = lerp(wind, stormWind, StormWave);
+	}
 
 	// Gust at this instance: the gust table shifted by how far downwind of the camera it is, so a gust sweeps across the land.
 	const float delay = dot(dv.xy, FrontParams.xy) * FrontParams.z;

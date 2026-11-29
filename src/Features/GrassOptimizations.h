@@ -62,6 +62,9 @@ public:
 		float WindFlutterSpeed = 3.0f;
 		// Share of the rolling ripple left in a full storm (1 = unchanged); storms are then mostly gusts and flutter.
 		float WindStormRipple = 0.30f;
+		// Storm waves: extra speed (0 = vanilla speed) and how irregular their length and height are (0 = regular).
+		float WindStormWaveSpeed = 2.0f;
+		float WindStormWaveVariation = 1.0f;
 		// Gust front: the gust sweeps across the land along the wind at this speed (world units per second). Off = everywhere at once.
 		bool WindGustFront = true;
 		float WindFrontSpeed = 1200.0f;  // world units per second, at least kMinFrontSpeed
@@ -177,14 +180,18 @@ private:
 
 		// Scale of the rolling ripple, 0-1 (lowered in storms).
 		float rippleScale;
-		float pad1[3];
+		// Storm waves: weight 0-1 (storminess) and irregularity 0-1. The storm wave time is per bucket (CullBucketEntry).
+		float stormWave;
+		float stormVariation;
+		float pad2;
 	};
 	STATIC_ASSERT_ALIGNAS_16(CullParamsCB);
 	static_assert(sizeof(CullParamsCB) == 592 && offsetof(CullParamsCB, occlusionTightness) == 280 && offsetof(CullParamsCB, ndcDepthAtInfinity) == 284 &&
 				  offsetof(CullParamsCB, ndcDepthNumerator) == 288 && offsetof(CullParamsCB, gust) == 292 &&
 				  offsetof(CullParamsCB, flutter) == 296 && offsetof(CullParamsCB, flutterPhase) == 300 && offsetof(CullParamsCB, flutterPrevPhase) == 304 &&
 				  offsetof(CullParamsCB, frontDir) == 308 && offsetof(CullParamsCB, frontSecondsPerUnit) == 316 && offsetof(CullParamsCB, gustTable) == 320 &&
-				  offsetof(CullParamsCB, rippleScale) == 576);
+				  offsetof(CullParamsCB, rippleScale) == 576 &&
+				  offsetof(CullParamsCB, stormWave) == 580 && offsetof(CullParamsCB, stormVariation) == 584);
 
 	struct alignas(16) CullBucketCB
 	{
@@ -228,11 +235,15 @@ private:
 	struct alignas(16) CullBucketEntry
 	{
 		CullBucketCB cull;
-		uint32_t pad0[2]{};
+		// Storm wave time now and last frame: (timeBase + storm extra) x wavePeriod, wrapped at kStormTimerWrap.
+		float stormTimer = 0.0f;
+		float stormPrevTimer = 0.0f;
 		uint32_t dispatchStart = 0;
 		uint32_t pad1 = 0;
 	};
-	static_assert(sizeof(CullBucketEntry) == 112 && offsetof(CullBucketEntry, dispatchStart) == 104);
+	static_assert(sizeof(CullBucketEntry) == 112 && offsetof(CullBucketEntry, stormTimer) == 96 && offsetof(CullBucketEntry, dispatchStart) == 104);
+	// Every sine in StormWindScalar (GrassCullingCS.hlsl) repeats every 200 pi of its timer, so wrapping there is seamless.
+	static constexpr double kStormTimerWrap = 200.0 * std::numbers::pi;
 
 	/** @brief Sizes the cull dispatch over every CullBucketEntry, matching DispatchParams in GrassCullingCS. */
 	struct alignas(16) CullDispatchCB
@@ -457,6 +468,7 @@ private:
 
 	// Shared visible-run ranges indexed by each bucket's table window.
 	std::unique_ptr<Buffer> sliceTable;
+
 	uint32_t sliceTableCapacity = 0;
 	std::vector<std::pair<uint32_t, uint32_t>> sliceTableCPU;
 	// Ordered by cull slot.
@@ -469,6 +481,8 @@ private:
 	float fadeInTimeRcp = 0.0f;
 	float timeBase = 0.0f;
 	float prevTimeBase = 0.0f;
+	double stormTimeExtra = 0.0;
+	double stormTimeExtraPrev = 0.0;
 	float grassStartFadeDistance = 0.0f;
 	float vanillaMaxDistance = 0.0f;
 	float maxGrassDistance = 0.0f;

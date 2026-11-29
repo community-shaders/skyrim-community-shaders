@@ -36,6 +36,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	WindFlutterStrength,
 	WindFlutterSpeed,
 	WindStormRipple,
+	WindStormWaveSpeed,
+	WindStormWaveVariation,
 	WindGustFront,
 	WindFrontSpeed)
 
@@ -232,6 +234,14 @@ void GrassOptimizations::DrawSettings()
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("wind_storm_ripple_tooltip"), "How much of the rolling ripple is left in a full storm. 1 = unchanged. Lower = storms are mostly gusts and flutter."));
 	}
+	ImGui::SliderFloat(T(TKEY("wind_storm_wave_speed"), "Storm Wave Speed"), &settings.WindStormWaveSpeed, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_storm_wave_speed_tooltip"), "How much faster the grass waves move in a full storm. 0 = vanilla speed."));
+	}
+	ImGui::SliderFloat(T(TKEY("wind_storm_wave_variation"), "Storm Wave Variation"), &settings.WindStormWaveVariation, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_storm_wave_variation_tooltip"), "How irregular storm waves are: random length and height instead of a steady wave. 0 = steady."));
+	}
 	ImGui::Checkbox(T(TKEY("wind_gust_front"), "Gust Front"), &settings.WindGustFront);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("wind_gust_front_tooltip"), "A gust sweeps across the land along the wind, reaching grass downwind later. Off = a gust reaches all grass at the same moment."));
@@ -292,6 +302,15 @@ void GrassOptimizations::UpdateGrass(const RE::NiCamera* cam)
 	timeAccum += globals::game::smState->timerValues[1];
 	prevTimeBase = timeBase;
 	timeBase = globals::game::smState->timerValues[4] * 0.0016666667f * 6.2831802f;
+	{
+		// Storm waves run faster: extra wave time grows by the wave's own time step times speed gain times storminess.
+		// The cap only catches pauses and loads (a normal step is well under 1, even at low frame rates).
+		const double step = std::clamp(static_cast<double>(timeBase - prevTimeBase), 0.0, 2.0);
+		stormTimeExtraPrev = stormTimeExtra;
+		stormTimeExtra += step * std::clamp(settings.WindStormWaveSpeed, 0.0f, 2.0f) * std::clamp(Wind::Get().storminess, 0.0f, 1.0f);
+		if (!std::isfinite(stormTimeExtra))
+			stormTimeExtra = stormTimeExtraPrev = 0.0;
+	}
 
 	const auto iniFloat = [](const char* name, float fallback) {
 		auto* setting = RE::GetINISetting(name);
