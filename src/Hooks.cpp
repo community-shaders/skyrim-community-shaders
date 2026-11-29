@@ -34,6 +34,8 @@
 #include "Features/SkySync.h"
 #include "Features/Upscaling.h"
 #include "Features/VolumetricLighting.h"
+#include "Features/WindFeature.h"
+#include "Wind.h"
 
 #include <unordered_map>
 
@@ -465,7 +467,84 @@ namespace PostProcessingExtensions
 	{
 		static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
 		{
+			// Snow and rain follow the shared wind (Wind page): they surge along it with the gust (Precipitation Gust) and turn
+			// with the storm wind shifts. Precipitation is drawn from a wrapping cube whose scroll offset the engine integrates
+			// on the CPU from its own wind before this call, so the difference (our wind minus the engine's, plus the gust push)
+			// is integrated here and added on top, with its per-frame step on the frame velocity (the rain streak direction).
+			// Both are put back after the draw.
+			RE::BSParticleShaderCubeEmitter* cube = nullptr;
+			RE::NiPoint3 savedComposite{}, savedFrameVelocity{};
+			const float gustSetting = globals::features::wind.GetPrecipitationGust();
+			const bool shifts = globals::features::wind.ShiftsActive();
+			if ((gustSetting > 0.0f || shifts) && !REL::Module::IsVR() && Pass && Pass->shaderProperty) {
+				if (const auto* property = netimmerse_cast<RE::BSParticleShaderProperty*>(Pass->shaderProperty)) {
+					auto* candidate = property->particleEmitter;
+					// Only the engine's snow and rain emitter classes (both derive from BSParticleShaderCubeEmitter, whose layout the
+					// fields below are read from), each with its own type tag.
+					static const std::uintptr_t snowVtable = RE::VTABLE_BSParticleShaderSnowEmitter[0].address();
+					static const std::uintptr_t rainVtable = RE::VTABLE_BSParticleShaderRainEmitter[0].address();
+					const auto vtable = candidate ? *reinterpret_cast<const std::uintptr_t*>(candidate) : 0;
+					if (candidate && ((vtable == snowVtable && candidate->emitterType == RE::BSParticleShaderEmitter::EMITTER_TYPE::kSnow) ||
+										 (vtable == rainVtable && candidate->emitterType == RE::BSParticleShaderEmitter::EMITTER_TYPE::kRain))) {
+						cube = static_cast<RE::BSParticleShaderCubeEmitter*>(candidate);
+						constexpr double kPrecipGustSpeed = 1500.0;  // world units per second at a full gust and setting 1
+						// One step per frame and emitter type, in game time (0 while paused).
+						static std::uint32_t lastFrame[2] = { UINT32_MAX, UINT32_MAX };
+						static double step[2][2]{};   // this frame's added displacement per type, x and y
+						static double extra[2][2]{};  // integrated added displacement per type, x and y
+						const auto frame = globals::game::graphicsState->frameCount;
+						const int type = candidate->emitterType == RE::BSParticleShaderEmitter::EMITTER_TYPE::kRain ? 1 : 0;
+						const double cubeSize = std::max(static_cast<double>(cube->cubeSize), 1.0);
+						if (frame != lastFrame[type]) {
+							lastFrame[type] = frame;
+							// CS's pause-aware clock, so snow and rain stop in menus, the console and the map like the engine's own.
+							static double lastTime[2] = { -1.0, -1.0 };
+							const double now = globals::state ? static_cast<double>(globals::state->timer) : 0.0;
+							const double dt = lastTime[type] < 0.0 ? 0.0 : std::clamp(now - lastTime[type], 0.0, 0.1);
+							lastTime[type] = now;
+							const auto& wind = Wind::Get();
+							// Shift: the engine's own horizontal wind for this emitter, turned by the shift angle and scaled by the
+							// shift speed, minus the engine's wind. With no shift this is zero.
+							double vx = 0.0, vy = 0.0;
+							if (shifts) {
+								const double wx = cube->windVelocity.x, wy = cube->windVelocity.y;
+								const double c = std::cos(wind.rawAngleOffset), sn = std::sin(wind.rawAngleOffset);
+								const double scale = wind.rawSpeedScale;
+								vx = (wx * c - wy * sn) * scale - wx;
+								vy = (wx * sn + wy * c) * scale - wy;
+							}
+							const double push = gustSetting * std::clamp(wind.gust, 0.0f, 1.0f) * kPrecipGustSpeed;
+							vx += wind.rawDirection.x * push;
+							vy += wind.rawDirection.y * push;
+							if (!std::isfinite(vx) || !std::isfinite(vy))
+								vx = vy = 0.0;
+							step[type][0] = vx * dt;
+							step[type][1] = vy * dt;
+							extra[type][0] = std::fmod(extra[type][0] + step[type][0], cubeSize);
+							extra[type][1] = std::fmod(extra[type][1] + step[type][1], cubeSize);
+						}
+						// The shader wraps each axis with a signed fmod over the cube size, so the added offset must keep the
+						// sign of the engine's offset on that axis; shifting by whole cubes is invisible.
+						const auto wrapped = [cubeSize](double a_extra, float a_engine) {
+							double e = std::fmod(a_extra, cubeSize);
+							if (e < 0.0)
+								e += cubeSize;
+							return static_cast<float>(a_engine < 0.0f ? e - cubeSize : e);
+						};
+						savedComposite = cube->compositeOffsetVector;
+						savedFrameVelocity = cube->frameVelocityVector;
+						cube->compositeOffsetVector.x += wrapped(extra[type][0], savedComposite.x);
+						cube->compositeOffsetVector.y += wrapped(extra[type][1], savedComposite.y);
+						cube->frameVelocityVector.x += static_cast<float>(step[type][0]);
+						cube->frameVelocityVector.y += static_cast<float>(step[type][1]);
+					}
+				}
+			}
 			func(This, Pass, RenderFlags);
+			if (cube) {
+				cube->compositeOffsetVector = savedComposite;
+				cube->frameVelocityVector = savedFrameVelocity;
+			}
 			if (globals::features::rainRefraction.loaded)
 				globals::features::rainRefraction.ModifyParticle();
 		}

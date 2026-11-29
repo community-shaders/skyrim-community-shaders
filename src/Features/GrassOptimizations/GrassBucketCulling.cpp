@@ -39,8 +39,9 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera)
 
 		// Gust front: the shader looks each instance's gust up in this table, shifted by how far downwind it is.
 		const bool front = settings.WindGustFront;
-		params.frontDir[0] = wind.direction.x;
-		params.frontDir[1] = wind.direction.y;
+		// The front sweeps along the weather's wind, not the storm shifts, so a turn does not re-time the whole field.
+		params.frontDir[0] = wind.baseDirection.x;
+		params.frontDir[1] = wind.baseDirection.y;
 		params.frontSecondsPerUnit = front ? 1.0f / std::max(settings.WindFrontSpeed, kMinFrontSpeed) : 0.0f;
 		for (uint32_t i = 0; i < kGustTableSize; ++i) {
 			params.gustTable[i] = front ? Wind::GetGustAtOffset(GustTableOffset(i)) : wind.gust;
