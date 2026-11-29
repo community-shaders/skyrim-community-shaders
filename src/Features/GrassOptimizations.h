@@ -63,7 +63,7 @@ public:
 		float WindFlutterSpeed = 3.0f;
 		// Gust front: the gust sweeps across the land along the wind at this speed (world units per second). Off = everywhere at once.
 		bool WindGustFront = true;
-		float WindFrontSpeed = 1200.0f;
+		float WindFrontSpeed = 1200.0f;  // world units per second, at least kMinFrontSpeed
 	};
 
 	Settings settings;
@@ -103,6 +103,16 @@ private:
 	// Gust envelope samples for the gust front: this many, spanning +/- this many seconds around now. Matches GustTable in GrassCullingCS.
 	static constexpr uint32_t kGustTableSize = 64;
 	static constexpr float kGustTableHalfWindow = 8.0f;
+	// The shader hard-codes these two numbers in its table lookup (GrassCullingCS.hlsl); change both together.
+	static_assert(kGustTableSize == 64 && kGustTableHalfWindow == 8.0f, "GustTable in GrassCullingCS.hlsl must match");
+	// The table covers +/- kGustTableHalfWindow seconds, so grass further downwind than speed x that window would all read the table's end.
+	// 800 units per second covers 6400 units each way; the default grass range is about 8000.
+	static constexpr float kMinFrontSpeed = 800.0f;
+	/** @brief Time offset in seconds of gust table sample i, from -kGustTableHalfWindow to +kGustTableHalfWindow. */
+	static constexpr float GustTableOffset(uint32_t i)
+	{
+		return -kGustTableHalfWindow + (2.0f * kGustTableHalfWindow) * static_cast<float>(i) / static_cast<float>(kGustTableSize - 1);
+	}
 
 	struct alignas(16) CullParamsCB
 	{

@@ -41,6 +41,9 @@ namespace Wind
 
 	void SetGustTuning(const GustTuning& a_tuning);
 
+	/** @brief The strongest a gust gets at this storminess, 0-1 (0.5 in calm weather, 1.0 in a full storm), before the per-gust random 0.7-1.0. */
+	[[nodiscard]] float GetGustPeak(float a_storminess);
+
 	/** @brief The gust value (0-1) at now + a_offsetSeconds, for the current storminess. Lets a consumer shift a gust in time, e.g. to sweep it across the land as a front. */
 	[[nodiscard]] float GetGustAtOffset(float a_offsetSeconds);
 

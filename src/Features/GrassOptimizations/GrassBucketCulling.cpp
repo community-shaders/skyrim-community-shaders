@@ -30,17 +30,16 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera)
 		// Calm-weather gusts peak lower, so the gain is raised to match: a calm gust shakes the grass as much as a storm gust,
 		// and rainy weather shakes it a little more.
 		const float storm = std::clamp(wind.storminess, 0.0f, 1.0f);
-		const float peak = std::lerp(0.5f, 1.0f, storm);
+		const float peak = Wind::GetGustPeak(storm);
 		params.flutter = std::clamp(settings.WindFlutterStrength, 0.0f, 2.0f) * (1.0f + 0.25f * std::clamp(wind.rain, 0.0f, 1.0f)) / peak;
 
 		// Gust front: the shader looks each instance's gust up in this table, shifted by how far downwind it is.
 		const bool front = settings.WindGustFront;
 		params.frontDir[0] = wind.direction.x;
 		params.frontDir[1] = wind.direction.y;
-		params.frontSecondsPerUnit = front ? 1.0f / std::max(settings.WindFrontSpeed, 50.0f) : 0.0f;
+		params.frontSecondsPerUnit = front ? 1.0f / std::max(settings.WindFrontSpeed, kMinFrontSpeed) : 0.0f;
 		for (uint32_t i = 0; i < kGustTableSize; ++i) {
-			const float offset = -kGustTableHalfWindow + (2.0f * kGustTableHalfWindow) * static_cast<float>(i) / static_cast<float>(kGustTableSize - 1);
-			params.gustTable[i] = front ? Wind::GetGustAtOffset(offset) : wind.gust;
+			params.gustTable[i] = front ? Wind::GetGustAtOffset(GustTableOffset(i)) : wind.gust;
 		}
 
 		// Whole turns are dropped in double precision so the phase stays accurate; the shader uses only whole multiples of the phase.
@@ -49,7 +48,8 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera)
 		const double rate = static_cast<double>(std::clamp(settings.WindFlutterSpeed, 2.0f, 15.0f)) * twoPi;
 		const double phase = std::fmod(seconds * rate, twoPi * 4096.0);
 		params.flutterPhase = static_cast<float>(phase);
-		params.flutterPrevPhase = static_cast<float>(phase - rate * std::min(static_cast<double>(RE::GetSecondsSinceLastFrame()), 0.05));
+		const double frameTime = static_cast<double>(RE::GetSecondsSinceLastFrame());
+		params.flutterPrevPhase = static_cast<float>(phase - rate * (std::isfinite(frameTime) ? std::clamp(frameTime, 0.0, 0.05) : 0.0));
 	}
 
 	for (int i = 0; i < 6; ++i) {

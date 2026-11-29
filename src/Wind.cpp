@@ -44,7 +44,9 @@ namespace Wind
 			const auto n = static_cast<uint32_t>(static_cast<int64_t>(slot));
 			const float local = static_cast<float>(a_seconds - slot * slotLength);
 
-			if (Rand01(n, 1) > std::lerp(0.5f, 0.9f, a_storminess))
+			// Soft edge, so a gust fades in or out when storminess moves the chance, instead of popping. The mean chance is unchanged.
+			const float presence = std::clamp((std::lerp(0.5f, 0.9f, a_storminess) + 0.05f - Rand01(n, 1)) / 0.1f, 0.0f, 1.0f);
+			if (presence <= 0.0f)
 				return 0.0f;
 			const float duration = static_cast<float>(slotLength) * std::lerp(0.3f, 0.6f, Rand01(n, 2));
 			const float start = (static_cast<float>(slotLength) - duration) * Rand01(n, 3);
@@ -53,7 +55,7 @@ namespace Wind
 				return 0.0f;
 
 			const float envelope = x < 0.2f ? SmoothStep(0.0f, 0.2f, x) : (x > 0.5f ? 1.0f - SmoothStep(0.5f, 1.0f, x) : 1.0f);
-			return envelope * std::lerp(0.5f, 1.0f, a_storminess) * std::lerp(0.7f, 1.0f, Rand01(n, 4));
+			return envelope * presence * GetGustPeak(a_storminess) * std::lerp(0.7f, 1.0f, Rand01(n, 4));
 		}
 	}
 
@@ -85,6 +87,11 @@ namespace Wind
 	void SetGustTuning(const GustTuning& a_tuning)
 	{
 		gustTuning = a_tuning;
+	}
+
+	float GetGustPeak(float a_storminess)
+	{
+		return std::lerp(0.5f, 1.0f, std::clamp(a_storminess, 0.0f, 1.0f));
 	}
 
 	float GetGustAtOffset(float a_offsetSeconds)

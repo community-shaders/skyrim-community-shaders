@@ -351,6 +351,9 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 		wind += flutterHere * 0.35 * (0.6 * sin(phase) + 0.4 * sin(3.0 * phase + instancePhase));
 	}
 
+	// Vanilla grass wind is about +/-0.8. The default storm gust reaches about 1.5; this only catches every slider at its maximum together.
+	wind = clamp(wind, -2.0, 2.0);
+
 	return tier;
 }
 
