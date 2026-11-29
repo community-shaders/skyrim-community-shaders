@@ -37,7 +37,8 @@ namespace DCLF::Api
 	 * @brief A frame-value pool. The feature journals its rows, and each frame only the missing runs are sent.
 	 *
 	 * - frameStart: the game half, once per ticket, before it is known whether the ticket has a sampling job.
-	 *   Read frame-start engine state here and drain the frame's queued requests.
+	 *   Read frame-start engine state here and drain the frame's queued requests. A perRender pool's runs after the ticket's sampling
+	 *   job is dispatched, so that job may already run beside it.
 	 * - kick: the game half with the ticket's sampling job (a perRender pool: the render thread with each upload job).
 	 * - sample: on DCLF's pool, in the ticket's sampling job (perRender: in the render's upload job). Jobs run one at a time in kick
 	 *   order, so state only they touch needs no lock. A game-side sampling job is a copy group member (Snapshot/CopyGroup.h), so

@@ -818,8 +818,8 @@ namespace DCLF
 		void SampleRoots(const SampleOut& a_out, std::vector<std::vector<std::uint32_t>>& a_rootChanged);
 		void MarkSampled(const std::vector<Changed>& a_changed, const std::vector<std::vector<std::uint32_t>>& a_rootChanged, std::uint64_t& a_marked,
 			std::uint64_t& a_paletteMarked);
-		// Render thread.
-		static void FrameStartRegistered(const std::shared_ptr<const FrameGlobals>& a_globals);
+		// Game half: the frame starts of the game-side pools (a_perRender false) or of the perRender pools.
+		static void FrameStartRegistered(const std::shared_ptr<const FrameGlobals>& a_globals, bool a_perRender);
 		void ApplyRootViewPlans(const std::vector<std::shared_ptr<const Plan>>& a_plans);
 		void QueuePlans(std::vector<std::shared_ptr<const Plan>>& a_plans);
 		void LeaseBackings(Job& a_job);
@@ -2615,13 +2615,13 @@ namespace DCLF
 		return values;
 	}
 
-	void FrameValues::Impl::FrameStartRegistered(const std::shared_ptr<const FrameGlobals>& a_globals)
+	void FrameValues::Impl::FrameStartRegistered(const std::shared_ptr<const FrameGlobals>& a_globals, bool a_perRender)
 	{
 		const Api::FrameValuePoolFrameStart start{ a_globals };
 		const auto& building = Snapshot::Building();
 		const auto id = StallProbe::On() && building ? building->id : 0;
 		for (const auto& entry : Extensions::RegisteredPools())
-			if (entry.frameStart) {
+			if (entry.frameStart && entry.perRender == a_perRender) {
 				const auto begin = id ? StallProbe::ClockNs() : 0;
 				entry.frameStart(start);
 				if (id)
@@ -2883,9 +2883,20 @@ namespace DCLF
 		const auto kickId = kickBuilding ? kickBuilding->id : 0;
 		std::optional<StallProbe::GroupPartScope> kickStep(std::in_place, StallProbe::GroupPart::KickStep, kickId);
 		TracyCZoneN(kStart, "CS.DCLF.FV.K.FrameStartRegistered", true);
-		// Runs whether or not the ticket has a sampling job.
-		Impl::FrameStartRegistered(a_globals);
+		// Runs whether or not the ticket has a sampling job. The game-side pools' frame starts come first: their kicks take what they read.
+		Impl::FrameStartRegistered(a_globals, false);
 		TracyCZoneEnd(kStart);
+		// The perRender pools' frame starts feed only the renders' uploads, so they run after the sampling job is dispatched: the copy
+		// group's start does not wait for them (texture transforms read every installed entry, about 0.8 ms at 4 CPUs; rw-a5.md).
+		struct PerRenderFrameStarts
+		{
+			const std::shared_ptr<const FrameGlobals>& globals;
+			~PerRenderFrameStarts()
+			{
+				DCLF_ZONE("CS.DCLF.FV.K.FrameStartPerRender");
+				Impl::FrameStartRegistered(globals, true);
+			}
+		} perRenderFrameStarts{ a_globals };
 		kickStep.emplace(StallProbe::GroupPart::KickStep, kickId);
 		kickStep->Values(1);
 		TracyCZoneN(kPlans, "CS.DCLF.FV.K.Plans", true);
