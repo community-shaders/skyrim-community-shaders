@@ -51,7 +51,7 @@ only when paused or in a menu.
 | +0x2E7 | `WaitForJobTask(0, 0x18)` | joins a serving-thread stage |
 | +0x2F3.. | Projectile manager, ... | |
 | +0x50D (paused only) | `BSInputDeviceManager::PollInputDevices` (SE 67315 / AE 68617) | the inline poll; unpaused play polls in the frame jobs (2.2) |
-| +0x741 | 0x140772290 | ProcessLists update (actors) |
+| +0x741 | 0x140772290 (AE 41391) | ProcessLists: the interface effects update (`ProcessLists+0x128`). Not the actor update: actor AI runs in the frame jobs (lists 2-4) |
 | +0x7F6 | 0x140646c40 (AE 36567) | a 7-way round robin of housekeeping (garbage collector, FaceGen, ...), one per update |
 | +0x825 | **TES grid update** 0x14019b0b0 (SE 13148 / AE 13288) with the player's position | exterior grid preload and shift (2.6) |
 | +0x82F..+0x859 | `SetJobTaskEvent(1..4)`, BGSDecalManager (AE 15220, SE 15033) | lets serving-thread stages run |

@@ -14,8 +14,8 @@ Library ids, written SE / AE. Each claim in the maps is marked verified (Ghidra,
 | [physics-movement.md](physics-movement.md) | map-physics | Havok's world and its locks, character controllers, movement, ragdolls, node transforms from rigid bodies |
 | [render-effects.md](render-effects.md) | map-render | render-side state game code writes or reads (stage events, frame counters, fades, decals, particles, sky, grass) |
 
-A map that is not in the tree yet is still being written.
 
-Tools: `tools/re/sgids.py` maps addresses to Address Library ids and back for both runtimes. Ghidra over HTTP (GhidraMCP,
+Tools: [tools/re/README.md](../../../tools/re/README.md) (the id helper, Ghidra and run-data scripts). Raw dumps: `data/`
+(`serving-lists-se-ae.md`, the seven lists with SE/AE ids; `physics/`, map-physics' job tables and decompiles). Ghidra over HTTP (GhidraMCP,
 127.0.0.1:8089) has `read_memory`, `decompile_function`, `disassemble_function` and `get_xrefs_to`. Trap: the AE program sometimes
 reports a function about 0x20 bytes from its Address Library entry, because it decompiles the containing function. Trust the ids.
