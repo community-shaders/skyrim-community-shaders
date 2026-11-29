@@ -142,6 +142,7 @@ jobs:
                     2>/dev/null > release.json || echo '{}' > release.json
                   python -c "
                   import json, os, re
+                  NEXUS_CHANGELOG_MAX = 65535
                   with open('release.json') as f:
                       release = json.load(f)
                   if not isinstance(release, dict):
@@ -161,7 +162,11 @@ jobs:
                       if row.get('nexus_mod_id'):
                           row['nexus_mod_id'] = str(row['nexus_mod_id']).strip().strip('\"')
                       if row.get('name') == 'core':
-                          row['changelog'] = '\n\n'.join(part for part in (row.get('changelog'), body) if part)
+                          changelog = '\n\n'.join(part for part in (row.get('changelog'), body) if part)
+                          if len(changelog) > NEXUS_CHANGELOG_MAX:
+                              tail = '\n\n... Full release notes: ' + release.get('html_url', '')
+                              changelog = changelog[:NEXUS_CHANGELOG_MAX - len(tail)] + tail
+                          row['changelog'] = changelog
                   with open('nexus-matrix-raw.json', 'w') as f:
                       json.dump(data, f)
                   "
@@ -485,6 +490,52 @@ jobs:
                   if [ "$SHOULD_UPLOAD" = "false" ]; then
                     echo "Version $VERSION already exists on Nexus for mod $MOD_ID — skipping upload."
                   fi
+
+            # The action creates the version before posting its changelog, so a failed post leaves it missing on rerun.
+            - name: Publish missing changelog for existing version
+              if: steps.version-check.outputs.should_upload == 'false' && matrix.changelog
+              env:
+                  UNIQUE_MOD_ID: ${{ matrix.unique_mod_id }}
+                  VERSION: ${{ matrix.mod_version || needs.prepare-nexus-matrix.outputs.version }}
+                  CHANGELOG: ${{ matrix.changelog }}
+                  API_KEY: ${{ secrets.UNEX_APIKEY }}
+              run: |
+                  python3 << 'PYEOF'
+                  import json, os, urllib.request
+
+                  PAGE_SIZE = 100  # API maximum
+                  mod_id, version = os.environ['UNIQUE_MOD_ID'], os.environ['VERSION']
+
+                  def changelogs(query='', body=None):
+                      req = urllib.request.Request(
+                          f'https://api.nexusmods.com/v3/mods/{mod_id}/changelogs{query}',
+                          data=json.dumps(body).encode() if body else None,
+                          headers={
+                              'apikey': os.environ['API_KEY'],
+                              'User-Agent': 'community-shaders-ci/1.0',
+                              'Accept': 'application/json',
+                              'Content-Type': 'application/json',
+                          })
+                      with urllib.request.urlopen(req, timeout=15) as resp:
+                          return json.load(resp)
+
+                  def has_changelog():
+                      page = 1
+                      while True:
+                          result = changelogs(f'?page={page}&page_size={PAGE_SIZE}')
+                          if any(entry['version'] == version and entry['entries'] for entry in result['data']):
+                              return True
+                          if page * PAGE_SIZE >= result['meta']['total_count']:
+                              return False
+                          page += 1
+
+                  # The endpoint only appends, so post only when this version has no entries yet.
+                  if has_changelog():
+                      print(f'Changelog for {version} is already on Nexus.')
+                  else:
+                      changelogs(body={'version': version, 'changelog': os.environ['CHANGELOG']})
+                      print(f'Published missing changelog for {version}.')
+                  PYEOF
 
             - name: Find artifact and build description
               if: steps.version-check.outputs.should_upload == 'true'
