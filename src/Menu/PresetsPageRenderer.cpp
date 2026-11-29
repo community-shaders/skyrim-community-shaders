@@ -127,9 +127,55 @@ namespace
 		applyConfirmation.Request();
 	}
 
-	void DrawRoundedImage(ImDrawList* dl, ImTextureID texture, const ImVec2& p0, const ImVec2& p1, float rounding, ImU32 tint = ImGui::GetColorU32(IM_COL32_WHITE))
+	/** @brief How an image of another aspect ratio fills its box without stretching. */
+	enum class ImageFit
 	{
-		dl->AddImageRounded(texture, p0, p1, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint, rounding);
+		Contain,  ///< Whole image shown, centred; the leftover box area is left empty
+		Cover     ///< Box filled; the overflowing image edges are cropped
+	};
+
+	/** @brief Width over height of a 2D texture view, or 1 when it cannot be read. */
+	float TextureAspect(ID3D11ShaderResourceView* view)
+	{
+		winrt::com_ptr<ID3D11Resource> resource;
+		view->GetResource(resource.put());
+		const auto texture = resource.try_as<ID3D11Texture2D>();
+		if (!texture)
+			return 1.0f;
+		D3D11_TEXTURE2D_DESC desc;
+		texture->GetDesc(&desc);
+		return desc.Height ? static_cast<float>(desc.Width) / static_cast<float>(desc.Height) : 1.0f;
+	}
+
+	/** @brief Draws an image in a rounded box at its own aspect ratio, never stretched. */
+	void DrawRoundedImage(ImDrawList* dl, ImTextureID texture, const ImVec2& p0, const ImVec2& p1, float rounding, ImageFit fit = ImageFit::Contain, ImU32 tint = ImGui::GetColorU32(IM_COL32_WHITE))
+	{
+		const float imageAspect = TextureAspect(reinterpret_cast<ID3D11ShaderResourceView*>(texture));
+		const float boxW = p1.x - p0.x;
+		const float boxH = p1.y - p0.y;
+		const float boxAspect = boxW / boxH;
+		const bool imageWiderThanBox = imageAspect > boxAspect;
+		ImVec2 min = p0, max = p1, uv0(0.0f, 0.0f), uv1(1.0f, 1.0f);
+		if (fit == ImageFit::Contain) {
+			if (imageWiderThanBox) {
+				const float inset = (boxH - boxW / imageAspect) * 0.5f;
+				min.y += inset;
+				max.y -= inset;
+			} else {
+				const float inset = (boxW - boxH * imageAspect) * 0.5f;
+				min.x += inset;
+				max.x -= inset;
+			}
+		} else if (imageWiderThanBox) {
+			const float crop = (1.0f - boxAspect / imageAspect) * 0.5f;
+			uv0.x = crop;
+			uv1.x = 1.0f - crop;
+		} else {
+			const float crop = (1.0f - imageAspect / boxAspect) * 0.5f;
+			uv0.y = crop;
+			uv1.y = 1.0f - crop;
+		}
+		dl->AddImageRounded(texture, min, max, uv0, uv1, tint, rounding);
 	}
 
 	/// The UI chip lists the menu themes instead of the packs; the theme picked in that list.
@@ -161,7 +207,7 @@ namespace
 		// The logo is stored large; the mip nearest the drawn size keeps small list icons from aliasing
 		if (logo.texture)
 			DrawRoundedImage(ImGui::GetWindowDrawList(), reinterpret_cast<ImTextureID>(Util::IconLoader::ViewForSize(logo.texture, ImVec2(size, size))),
-				ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), 0.0f, ImGui::GetColorU32(ThemeAccent(info)));
+				ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), 0.0f, ImageFit::Contain, ImGui::GetColorU32(ThemeAccent(info)));
 	}
 
 	/** @brief Circular translucent arrow button centered on center; returns true when clicked. */
@@ -497,22 +543,22 @@ void PresetsPageRenderer::RenderList(float width)
 
 		// Draw contents inside the selectable bounds, then park the cursor past the row so the
 		// next selectable cannot overlap this highlight.
-		ImGui::SetCursorScreenPos(ImVec2(rowOrigin.x + rowInset, rowOrigin.y + rowPad));
-
 		catalog.EnsureArtwork(pack);
 		{
+			// Centred in the row: a tall text block (warnings) would otherwise leave the logo hugging the top.
+			ImGui::SetCursorScreenPos(ImVec2(rowOrigin.x + rowInset, rowOrigin.y + (rowHeight - logoSize) * 0.5f));
 			ImGui::Dummy(ImVec2(logoSize, logoSize));
 			ImDrawList* dl = ImGui::GetWindowDrawList();
 			const ImVec2 p0 = ImGui::GetItemRectMin();
 			const ImVec2 p1 = ImGui::GetItemRectMax();
 			const float rounding = ImGui::GetStyle().FrameRounding;
+			dl->AddRectFilled(p0, p1, ImGui::GetColorU32(ThemeManager::Constants::PRESET_LOGO_PLACEHOLDER_COLOR), rounding);
 			if (pack.logoSRV)
 				DrawRoundedImage(dl, reinterpret_cast<ImTextureID>(pack.logoSRV.get()), p0, p1, rounding);
-			else
-				dl->AddRectFilled(p0, p1, ImGui::GetColorU32(ThemeManager::Constants::PRESET_LOGO_PLACEHOLDER_COLOR), rounding);
 		}
 
 		ImGui::SameLine(0.0f, rowInset);
+		ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, rowOrigin.y + rowPad));
 		ImGui::BeginGroup();
 		{
 			MenuFonts::FontRoleGuard body(Menu::FontRole::Body);
@@ -599,7 +645,12 @@ void PresetsPageRenderer::RenderDetail()
 
 	const float badgesWidth = MeasureBackendBadgesWidth(pack->IsE11(), pack->IsCS(), pack->IsBaseline(), false);
 	const float posterH = ImGui::GetFrameHeight() * ThemeManager::Constants::PRESET_POSTER_HEIGHT_FRAMES;
-	const float posterW = posterH * ThemeManager::Constants::PRESET_POSTER_ASPECT;
+	// The poster box takes the cover's aspect (within limits) so the image fills it; no cover keeps the portrait default.
+	float posterAspect = ThemeManager::Constants::PRESET_POSTER_ASPECT;
+	if (pack->coverSRV)
+		posterAspect = std::clamp(TextureAspect(pack->coverSRV.get()),
+			ThemeManager::Constants::PRESET_POSTER_MIN_ASPECT, ThemeManager::Constants::PRESET_POSTER_MAX_ASPECT);
+	const float posterW = posterH * posterAspect;
 
 	// A narrow pane would leave the title no room beside the badges, so they drop beneath it instead.
 	const bool badgesBesideTitle = ImGui::GetContentRegionAvail().x - posterW - badgesWidth - style.ItemSpacing.x * 2.0f >=
@@ -623,12 +674,10 @@ void PresetsPageRenderer::RenderDetail()
 			const float rounding = style.FrameRounding;
 			// Deliberately the pack's own cover art only - never a screenshot, so this stays a
 			// stable "poster" instead of jumping to whatever the filmstrip/hero viewer is showing.
-			if (ID3D11ShaderResourceView* poster = pack->coverSRV.get()) {
+			dl->AddRectFilled(origin, p1,
+				ImGui::GetColorU32(ThemeManager::Constants::PRESET_POSTER_PLACEHOLDER_COLOR), rounding);
+			if (ID3D11ShaderResourceView* poster = pack->coverSRV.get())
 				DrawRoundedImage(dl, reinterpret_cast<ImTextureID>(poster), origin, p1, rounding);
-			} else {
-				dl->AddRectFilled(origin, p1,
-					ImGui::GetColorU32(ThemeManager::Constants::PRESET_POSTER_PLACEHOLDER_COLOR), rounding);
-			}
 		}
 
 		// Top-aligned rather than centred in the poster's full height: the actions below now live
@@ -735,7 +784,7 @@ void PresetsPageRenderer::RenderDetail()
 			const ImVec2 p1 = ImGui::GetItemRectMax();
 			ImDrawList* dl = ImGui::GetWindowDrawList();
 			if (pack->screenshotSRVs[i])
-				DrawRoundedImage(dl, reinterpret_cast<ImTextureID>(pack->screenshotSRVs[i].get()), p0, p1, style.FrameRounding);
+				DrawRoundedImage(dl, reinterpret_cast<ImTextureID>(pack->screenshotSRVs[i].get()), p0, p1, style.FrameRounding, ImageFit::Cover);
 			if (isOpen || ImGui::IsItemHovered()) {
 				const ImU32 border = ImGui::GetColorU32(isOpen ?
 															theme.StatusPalette.InfoColor :

@@ -732,6 +732,7 @@ bool UnifiedPresetCatalog::ApplyPack(const std::string& id, bool saveEffects11Cu
 
 	// A Baseline-only pack is its own layer, so it must not displace the active Effects 11 / CS pack.
 	if (appliedAny) {
+		RemoveReplaceableBaselines(id);
 		// The scene layer always follows the active pack, so a pack without scene files clears it.
 		activePackId = id;
 		globals::features::sceneManager.ReloadOverwrites();
@@ -936,6 +937,30 @@ bool UnifiedPresetCatalog::RemoveBaseline(const std::string& id)
 	globals::state->ReapplySettingsLayers();
 	logger::info("[Presets] Removed Baseline pack '{}'", id);
 	return true;
+}
+
+void UnifiedPresetCatalog::RemoveReplaceableBaselines(const std::string& keepId)
+{
+	auto* state = globals::state;
+	bool bootTogglesChanged = false;
+	// Copied because RemoveBaseline edits the list.
+	for (const auto& id : std::vector<std::string>(baselinePackIds)) {
+		const auto* pack = FindPack(id);
+		if (id == keepId || !pack || !pack->HasReplaceablePayload())
+			continue;
+		RemoveBaseline(id);
+
+		for (const auto& [featureName, disabled] : pack->disableAtBoot) {
+			// A toggle changed since the pack set it is the user's to keep.
+			if (state->IsFeatureDisabled(featureName) != disabled)
+				continue;
+			const auto* feature = Feature::FindFeatureByShortName(featureName);
+			state->SetFeatureDisabled(featureName, feature && feature->IsDisabledByDefault());
+			bootTogglesChanged = true;
+		}
+	}
+	if (bootTogglesChanged)
+		state->CheckCoreSettingsChanged();
 }
 
 bool UnifiedPresetCatalog::MoveBaseline(const std::string& id, bool raise)

@@ -1,5 +1,6 @@
 {
     "author": "Jiaye",
+    "cover": "cover.jpg",
     "csVersion": "2.0.0",
     "description": "Default preset using the Beta Physical Sky feature and experimental Volumetric Clouds. Relies on vanilla weathers.",
     "disableAtBoot": {
@@ -14,6 +15,7 @@
         "VolumetricLighting": false
     },
     "locationTransitionSeconds": 5.0,
+    "logo": "logo.png",
     "name": "Default Physical Sky",
     "periodTransitionHours": 2.0,
     "requiredFeatures": ["ExponentialHeightFog", "PhysicalSky", "Skylighting", "PostProcessing"],
