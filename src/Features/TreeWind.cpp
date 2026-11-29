@@ -160,7 +160,7 @@ void TreeWind::ApplyPreset(Preset a_preset)
 	switch (a_preset) {
 	case Preset::Gentle:
 		settings.Amplitude = 25.0f;
-		settings.BaseSpeed = 0.45f;
+		settings.BaseSpeed = 0.15f;
 		settings.Flutter = 0.15f;
 		settings.FlutterShare = 0.4f;
 		settings.GustStrengthCalm = 0.25f;
@@ -169,7 +169,7 @@ void TreeWind::ApplyPreset(Preset a_preset)
 		break;
 	case Preset::Windy:
 		settings.Amplitude = 55.0f;
-		settings.BaseSpeed = 0.8f;
+		settings.BaseSpeed = 0.27f;
 		settings.Flutter = 0.35f;
 		settings.FlutterShare = 0.8f;
 		settings.GustStrengthCalm = 1.0f;

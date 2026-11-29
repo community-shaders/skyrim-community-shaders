@@ -22,10 +22,10 @@ public:
 	{
 		bool Enabled = true;
 		float Amplitude = 40.0f;
-		float BaseSpeed = 0.6f;
-		float WindSpeedGain = 1.4f;
-		float BendExponent = 1.5f;
-		float TreeSpread = 2.5f;
+		float BaseSpeed = 0.2f;
+		float WindSpeedGain = 0.7f;
+		float BendExponent = 1.0f;
+		float TreeSpread = 6.0f;
 		float Flutter = 0.25f;
 		float FlutterShare = 0.6f;
 		float FlutterSpeed = 7.0f;
