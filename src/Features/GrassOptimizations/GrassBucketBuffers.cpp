@@ -5,6 +5,11 @@
 
 #include <bit>
 
+namespace
+{
+	constexpr float kGrassDirSign = 1.0f;
+}
+
 void GrassOptimizations::SetupResources()
 {
 	cullParamsCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<CullParamsCB>(), "GrassOptimizations::CullParamsCB");
@@ -92,8 +97,9 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 		const auto& draw = bucket->drawResources.key.draw;
 
 		data.geometry = geometry;
-		data.geometry.windVector[0] = draw.windDirection[0];
-		data.geometry.windVector[1] = draw.windDirection[1];
+		// Lean with the shared wind (same direction as rain, snow and Tree Wind) instead of the engine's fixed vector.
+		data.geometry.windVector[0] = kGrassDirSign * Wind::Get().direction.x;
+		data.geometry.windVector[1] = kGrassDirSign * Wind::Get().direction.y;
 		data.geometry.scaleMask[0] = data.geometry.scaleMask[1] = draw.uniformScale ? 1.0f : 0.0f;
 		data.material = bucket->drawResources.key.material.constants;
 
