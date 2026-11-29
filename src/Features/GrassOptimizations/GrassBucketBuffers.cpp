@@ -146,7 +146,10 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 		};
 
 		data.cull = cull;
-		cullEntries.push_back({ .cull = cull });
+		const auto stormTimer = [&](float a_base, double a_extra) {
+			return static_cast<float>(std::fmod((static_cast<double>(a_base) + a_extra) * static_cast<double>(draw.wavePeriod), kStormTimerWrap));
+		};
+		cullEntries.push_back({ .cull = cull, .stormTimer = stormTimer(timeBase, stormTimeExtra), .stormPrevTimer = stormTimer(prevTimeBase, stormTimeExtraPrev) });
 		++slot;
 	}
 

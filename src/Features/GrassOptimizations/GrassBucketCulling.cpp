@@ -34,6 +34,9 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera)
 
 		params.rippleScale = std::lerp(1.0f, std::clamp(settings.WindStormRipple, 0.0f, 1.0f), storm);
 
+		params.stormWave = storm;
+		params.stormVariation = std::clamp(settings.WindStormWaveVariation, 0.0f, 1.0f);
+
 		// Gust front: the shader looks each instance's gust up in this table, shifted by how far downwind it is.
 		const bool front = settings.WindGustFront;
 		params.frontDir[0] = wind.direction.x;
