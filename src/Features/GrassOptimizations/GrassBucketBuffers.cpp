@@ -1,6 +1,7 @@
 #include "Features/GrassLighting.h"
 #include "Features/GrassOptimizations.h"
 #include "Features/LinearLighting.h"
+#include "Wind.h"
 
 #include <bit>
 
@@ -62,7 +63,10 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 
 	GrassPerGeometry geometry{};
 	std::memcpy(geometry.fogNearColor, fogNearColor, sizeof(geometry.fogNearColor));
-	geometry.windVector[2] = std::min(*grassWindAmount, 60.0f) * *windGrassMultiplier;
+	// Grass sways up to this much more in a full storm than in calm weather. The direction stays the engine's.
+	// Done here, not in the grass vertex shader: that stage already uses register b5 for Grass Collision.
+	constexpr float kGrassStormBoost = 1.0f;
+	geometry.windVector[2] = std::min(*grassWindAmount, 60.0f) * *windGrassMultiplier * (1.0f + kGrassStormBoost * std::clamp(Wind::Get().storminess, 0.0f, 1.0f));
 	geometry.scaleMask[2] = 1.0f;
 
 	if (auto* sunLight = GetSunLight()) {
