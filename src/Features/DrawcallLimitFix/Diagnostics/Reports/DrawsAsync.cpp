@@ -11,8 +11,6 @@ namespace DCLF
 	std::string IndirectDraws::AsyncReport()
 	{
 		std::string text;
-		if (auto window = Reports::EngineReadWindowLine(); !window.empty())
-			text += window + "\n";
 		Extensions::ReportTextAt(Api::ReportPoint::AsyncWorkWriteBack, text);
 		text += VisibilityReport();
 		// View lines come before the forward epoch's.

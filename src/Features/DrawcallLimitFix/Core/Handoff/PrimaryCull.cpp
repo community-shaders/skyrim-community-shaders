@@ -12,7 +12,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReadWindow.h"
+#include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Engine/ShellState.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
@@ -630,21 +630,18 @@ namespace DCLF
 			return;
 		cutStats.plansKicked += batch->entries.size();
 		plansOutstanding += batch->entries.size();
-		// The subtree walks read engine memory, so take a lease per entry and the window's Close waits on one entry at most.
-		// The batch holds the installed publication's retirement node, which keeps the roots alive.
-		if (!::RenderGraph::Frame::SharedExecutor().Dispatch(SceneScheduler::Scope(), ::RenderGraph::Frame::Executor::Preparation, org::async::TaskDispatch::Cpu, "CS.DCLF.CutPlans",
-				[this, batch = batch.release()](const auto&) {
-					DCLF_ZONE("CS.DCLF.CutPlans");
-					for (auto& planned : batch->entries) {
-						const EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::CutPlans };
-						if (!lease || !EngineReleases::Alive(batch->candidates->publication))
-							continue;
-						planned.plan = PlanEntry(*batch->candidates, planned.root, planned);
-						planned.planned = true;
-					}
-					plansReady.Push(batch);
-				}))
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the cut's plans were refused by DCLF's executor");
+		// The subtree walks read engine memory: a copy group member. The batch holds the installed publication's retirement node, which
+		// keeps the roots alive.
+		Snapshot::CopyGroup::Submit("CS.DCLF.CutPlans", [this, batch = batch.release()] {
+			DCLF_ZONE("CS.DCLF.CutPlans");
+			for (auto& planned : batch->entries) {
+				if (!EngineReleases::Alive(batch->candidates->publication))
+					continue;
+				planned.plan = PlanEntry(*batch->candidates, planned.root, planned);
+				planned.planned = true;
+			}
+			plansReady.Push(batch);
+		});
 	}
 
 	void PrimaryCull::CompactCut()

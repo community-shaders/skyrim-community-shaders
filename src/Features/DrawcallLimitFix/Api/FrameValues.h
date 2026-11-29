@@ -40,8 +40,8 @@ namespace DCLF::Api
 	 *   Read frame-start engine state here and drain the frame's queued requests.
 	 * - kick: the game half with the ticket's sampling job (a perRender pool: the render thread with each upload job).
 	 * - sample: on DCLF's pool, in the ticket's sampling job (perRender: in the render's upload job). Jobs run one at a time in kick
-	 *   order, so state only they touch needs no lock. Read the engine only under an EngineReadWindow lease, and never in a perRender
-	 *   pool: the render side takes no lease.
+	 *   order, so state only they touch needs no lock. A game-side sampling job is a copy group member (Snapshot/CopyGroup.h), so
+	 *   it may read the engine; a perRender pool runs on the render side and never reads it.
 	 * - send: in each render's upload job, hands the rows to FrameValuePoolProducer::Send.
 	 * A throw from sample or send fails the frame's values. The frame then draws what its backings already held.
 	 */

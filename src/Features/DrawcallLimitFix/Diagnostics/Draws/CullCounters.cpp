@@ -10,7 +10,7 @@
 #include "Observers.h"
 #include "CullCounters.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Engine/Registrations.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReadWindow.h"
+#include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
@@ -21,8 +21,8 @@ namespace DCLF::Diagnostics
 	namespace
 	{
 		/**
-		 * @brief The CPU's side of a sample, run as a task on DCLF's executor. It reads geometry bounds under a lease each and releases
-		 * the tables through EngineReleases. The render thread reads the results once `done` is set.
+		 * @brief The CPU's side of a sample, a copy group member (the collecting group's, or the next update's). It reads geometry bounds
+		 * and releases the tables through EngineReleases. The render thread reads the results once `done` is set.
 		 */
 		struct CpuSide
 		{
@@ -33,7 +33,6 @@ namespace DCLF::Diagnostics
 			bool sunOn = false, terrain = false;
 			std::array<float, 4> terrainNear{};
 			std::uint32_t sunTested = 0, sunMissed = 0, terrainTested = 0, terrainNearCount = 0;
-			bool complete = true;  // false when the window closed first, and the sample is dropped
 			std::atomic<bool> done{ false };
 
 			void Run()
@@ -46,15 +45,12 @@ namespace DCLF::Diagnostics
 					// Terrain Blending's near test over terrain group 1 depth inputs, with the latch's eye and distance.
 					const bool nearTest = terrain && (a_input.view.mask & Draws::kDepthViewBits) && ObjectTerrainGroup(a_input.flags) == 1;
 					if (!sun && !nearTest)
-						return true;
+						return;
 					sunTested += sun ? 1 : 0;
 					terrainTested += nearTest ? 1 : 0;
 					const auto* geometry = tables && a_input.objectIndex < tables->objectGeometry.size() ? tables->objectGeometry[a_input.objectIndex] : nullptr;
 					if (!geometry)
-						return true;
-					const EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::CullCounters };
-					if (!lease)
-						return false;
+						return;
 					const auto bound = geometry->worldBound;
 					if (sun) {
 						const float center[3]{ bound.center.x, bound.center.y, bound.center.z };
@@ -65,16 +61,12 @@ namespace DCLF::Diagnostics
 					}
 					if (nearTest)
 						terrainNearCount += bound.center.GetDistance(eye) - bound.radius <= terrainNear[3] ? 1 : 0;
-					return true;
 				};
 				if (resident)
 					for (const auto& input : *resident)
-						if (!(complete = test(input)))
-							break;
-				if (complete)
-					for (const auto& input : inputs)
-						if (!(complete = test(input)))
-							break;
+						test(input);
+				for (const auto& input : inputs)
+					test(input);
 				// Engine references are released on the main thread.
 				EngineReleases::PushOwner(std::shared_ptr<void>(std::const_pointer_cast<SceneTables>(std::move(tables))));
 				resident.reset();
@@ -181,7 +173,7 @@ namespace DCLF::Diagnostics
 			}
 			if (!sample->cpu->done.load(std::memory_order_acquire))
 				return;
-			if (sample->cpu->complete) {
+			{
 				const auto& words = sample->words;
 				const auto& cpu = *sample->cpu;
 				a_stats.cullDrawn = words[0];
@@ -258,7 +250,7 @@ namespace DCLF::Diagnostics
 		                            Extensions::ObjectClassOn(Api::ObjectClass::Refraction);
 		const auto& terrainNearUpload = DrawsState::Get().terrainNearUpload;
 		sample.terrainCpu = Diagnostics::Observe().parity && terrainNearUpload[3] > 0.0f;
-		// The CPU side, off the render thread. The window stays open until Present, and a task that finds it closed drops the sample.
+		// The CPU side, off the render thread, in the collecting copy group or the next one.
 		auto cpu = std::make_shared<CpuSide>();
 		cpu->resident = a_payload.resident.elements;
 		cpu->inputs = a_payload.body->inputList;
@@ -268,8 +260,6 @@ namespace DCLF::Diagnostics
 		cpu->terrain = sample.terrainCpu;
 		cpu->terrainNear = terrainNearUpload;
 		sample.cpu = cpu;
-		if (!::RenderGraph::Frame::SharedExecutor().Dispatch(SceneScheduler::Scope(), ::RenderGraph::Frame::Executor::Preparation, org::async::TaskDispatch::Cpu, "DCLF cull counters",
-				[cpu = std::move(cpu)](const auto&) { cpu->Run(); }))
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the culling counters' CPU side was refused by DCLF's executor");
+		Snapshot::CopyGroup::Submit("DCLF cull counters", [cpu = std::move(cpu)] { cpu->Run(); });
 	}
 }

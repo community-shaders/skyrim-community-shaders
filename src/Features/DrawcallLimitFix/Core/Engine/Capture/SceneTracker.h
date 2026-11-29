@@ -140,7 +140,7 @@ namespace DCLF
 		static std::uint64_t UnheldEdits();
 
 		/**
-		 * @brief Checks the frame start's premise that nothing attaches or detaches in the world while EngineReadWindow is open.
+		 * @brief Checks the frame start's premise that nothing attaches or detaches in the world while the update's copy group is open or running.
 		 */
 		struct WindowEdits
 		{

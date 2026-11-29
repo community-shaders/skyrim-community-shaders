@@ -4,7 +4,7 @@
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReadWindow.h"
+#include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Materials.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
 #include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
@@ -477,7 +477,7 @@ namespace DCLF::MaterialPort
 
 	VanillaFrame SampleVanillaFrame()
 	{
-		EngineReadWindow::Touch("SampleVanillaFrame");
+		Snapshot::CopyGroup::Touch("SampleVanillaFrame");
 		VanillaFrame frame;
 		auto raw = [](std::uintptr_t a_offset) { return reinterpret_cast<const std::byte*>(REL::Offset(a_offset).address()); };
 		auto readByte = [&](std::uintptr_t a_offset) { return *reinterpret_cast<const std::uint8_t*>(raw(a_offset)); };

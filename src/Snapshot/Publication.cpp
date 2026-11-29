@@ -1,6 +1,6 @@
 #include "Snapshot/Publication.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReadWindow.h"
+#include "Snapshot/CopyGroup.h"
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FaceTint.h"
@@ -454,17 +454,18 @@ namespace Snapshot
 						StallProbe::OnLookHop(StallProbe::LookHop::DrawOut, 0.0f, 0.0f, fresh->id);
 					}
 				}
-				// The update's game side ends here: the job stages below start the engine's next update jobs, so no DCLF worker may be
-				// in engine memory past this point. Guest closed at its Present already. A routed update closes before its publish.
-				DCLF::EngineReadWindow::Close();
-				SideEffects::AfterRenderHalf(rendered);
-				// The cadence rendered nothing for this update: its game halves run all the same. They touch the render side's DCLF state,
-				// so the render thread stops first (no Main::DrawFrame parked it).
+				// The cadence rendered nothing for this update: its game halves run all the same, in the update's copy group. They touch the
+				// render side's DCLF state, so the render thread stops first (no Main::DrawFrame parked it).
 				if (!rendered) {
 					Routed::Park(Routed::ParkReason::UnrenderedUpdate);
 					for (const auto fn : Game().unrendered)
 						fn(*Game().previous);
 				}
+				// The update's game side ends here: the job stages below start the engine's next update jobs, so no DCLF worker may be
+				// in engine memory past this point.
+				CopyGroup::Seal(rendered);
+				CopyGroup::JoinAtUpdateEnd();
+				SideEffects::AfterRenderHalf(rendered);
 				// The update's game-side end, rendered or not.
 				for (const auto fn : Game().updateEnds)
 					fn(*Game().previous);
@@ -485,7 +486,8 @@ namespace Snapshot
 				}
 				// The update's game side ends here: the job stages below start the engine's next update jobs, so no DCLF worker may be in
 				// engine memory past this point.
-				DCLF::EngineReadWindow::Close();
+				CopyGroup::Seal(a_renders);
+				CopyGroup::JoinAtUpdateEnd();
 				SideEffects::AfterRenderHalf(a_renders);
 				for (const auto fn : Game().updateEnds)
 					fn(*a_fresh);
@@ -521,13 +523,13 @@ namespace Snapshot
 				if (updates % kSideEffectLineUpdates == 0) {
 					if (const auto line = SideEffects::TakeStatsLine(); !line.empty())
 						logger::info("{}", line);
+					if (const auto line = CopyGroup::TakeStatsLine(); !line.empty())
+						logger::info("{}", line);
 					if (const auto line = RenderGraph::Engine::Native::WaterEffects::TakeStatsLine(); !line.empty())
 						logger::info("{}", line);
 					if (const auto line = RenderGraph::Engine::Native::RenderThread::TakeStatsLine(); !line.empty())
 						logger::info("{}", line);
 				}
-				// Main::Update's game logic follows. A dropped update's game half opened the window again.
-				DCLF::EngineReadWindow::Close();
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};

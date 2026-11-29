@@ -29,7 +29,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Sites.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReadWindow.h"
+#include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ClassifyInputs.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/DrawFamilies.h"
@@ -441,8 +441,8 @@ namespace DCLF
 		auto& scene = Scene::Coordinator::Get();
 		auto& view = Scene::FrameView::Get();
 		auto& draws = IndirectDraws::Get();
-		// The engine only reads its scene graph from here to Present, so workers may read it.
-		EngineReadWindow::Open();
+		// The update's copy group collects the game half's engine reads from here. They run from the render-safe barrier to the group's end.
+		Snapshot::CopyGroup::Open();
 		scene.SetScenePassMode(true);
 		// A classify input change drops the cached verdicts, because the caches witness the objects, not the inputs.
 		static Extensions::ClassifyInputSet inputsSeen = Extensions::SampleClassifyInputs();
@@ -752,12 +752,6 @@ namespace DCLF
 	void FrameDriver::EndFrame()
 	{
 		LoadHold::OnFrameEnd();
-		// Guest: the engine's next update jobs follow Present, so no worker may be inside its memory from here until the next game half.
-		// Native closes at the end of the update's renders, on the game side (Snapshot's update hook).
-		if (!RenderGraph::Engine::Native::Active()) {
-			RenderThreadBudget::Part boundary(RenderThreadBudget::Bucket::EngineBoundary);
-			EngineReadWindow::CloseAtPresent();
-		}
 		const auto start = std::chrono::steady_clock::now();
 		TracyCZoneN(efCull, "CS.DCLF.EF.PrimaryCull", true);
 		PrimaryCull::Get().EndFrame();

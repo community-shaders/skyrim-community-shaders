@@ -2,9 +2,8 @@
 #include "Features/DrawcallLimitFix/Core/Engine/WindowWriters.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReadWindow.h"
+#include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 
 #include <atomic>
 #include <chrono>
@@ -28,12 +27,12 @@ namespace DCLF::WindowWriters
 		};
 		JobCounters cellAnimations, animatedObjects;
 
-		// After the frame's sampling, and a parity frame's Release, with the window suspended until EndWriter.
+		// After the update's copy group, and a parity frame's Release.
 		void BeginWriter(JobCounters& a_counters)
 		{
 			a_counters.runs.fetch_add(1, std::memory_order_relaxed);
 			const auto start = std::chrono::steady_clock::now();
-			FrameValues::Get().WaitSampled();
+			Snapshot::CopyGroup::WaitForUpdateGroup();
 			held.wait(true, std::memory_order_acquire);
 			if (const auto us = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count())) {
 				a_counters.waited.fetch_add(1, std::memory_order_relaxed);
@@ -44,12 +43,11 @@ namespace DCLF::WindowWriters
 				const auto tick = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 				if (us >= 100000)
 					if (auto seen = lastLog.load(std::memory_order_relaxed); tick != seen && lastLog.compare_exchange_strong(seen, tick, std::memory_order_relaxed))
-						logger::warn("[DCLF] an engine animation job waited {} ms for the frame values' sampling", us / 1000);
+						logger::warn("[DCLF] an engine animation job waited {} ms for the copy group", us / 1000);
 			}
-			EngineReadWindow::Suspend();
 		}
 
-		void EndWriter() { EngineReadWindow::Resume(); }
+		void EndWriter() {}
 
 		template <class F>
 		void AsWriter(JobCounters& a_counters, F&& a_update)

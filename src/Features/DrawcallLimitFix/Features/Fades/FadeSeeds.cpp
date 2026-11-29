@@ -6,7 +6,6 @@
 #include "Features/DrawcallLimitFix/Features/Fades/FadesInternal.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeRoots.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeState.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReadWindow.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameValuePools.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
@@ -61,12 +60,11 @@ namespace DCLF::Features::Fades
 		std::uint32_t seedRows = 0;
 		std::shared_ptr<const SeedInput> idleSeeds;
 
-		// Producer only, one at a time in frame order. owedSeeds are copies a refused lease left unread.
+		// Producer only, one at a time in frame order.
 		KeptWholeArray<FadeRootStatic> fadeSeeds;
-		std::vector<SeedCopy> owedSeeds;
 
 		// For the diagnostic capture.
-		std::atomic<std::size_t> unsentSeedCount{ 0 }, owedSeedCount{ 0 };
+		std::atomic<std::size_t> unsentSeedCount{ 0 };
 
 		// Game half, before this frame's culls update the nodes. FadeStateCS's first update is this frame's.
 		void FadeSeedsFrameStart(const Api::FrameValuePoolFrameStart& a_start)
@@ -118,40 +116,20 @@ namespace DCLF::Features::Fades
 				out.resize(rows, FadeRootStatic{});
 				fadeSeeds.MarkRange(first, rows - first);
 			}
-			// Owed copies go first so a later value for the same row wins. StaticOf needs an engine read lease.
-			// Once a lease is refused, the rest wait in order for the next producer.
-			auto carried = std::move(owedSeeds);
-			owedSeeds.clear();
-			bool refusedHere = false;
+			// StaticOf reads the engine: the sampling job is a copy group member.
 			std::uint64_t seeded = 0;
-			const auto seed = [&](const SeedCopy& a_copy) {
-				if (!refusedHere) {
-					EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::FadeSeeds };
-					if (lease) {
-						FrameGlobals::Scope scope(a_copy.globals);
-						FadeRootStatic row = FadeState::StaticOf(*reinterpret_cast<const RE::NiAVObject*>(a_copy.bytes.data()));
-						row.generation = a_copy.generation;
-						if (a_copy.row < out.size()) {
-							out[a_copy.row] = row;
-							fadeSeeds.Mark(a_copy.row);
-							++seeded;
-						}
-						return;
-					}
-					refusedHere = true;
-					FrameValues::Get().NoteRefused();
-				}
-				owedSeeds.push_back(a_copy);
-			};
-			for (const auto& copy : carried)
-				seed(copy);
 			if (input)
-				for (const auto& copy : input->values)
-					seed(copy);
+				for (const auto& copy : input->values) {
+					FrameGlobals::Scope scope(copy.globals);
+					FadeRootStatic row = FadeState::StaticOf(*reinterpret_cast<const RE::NiAVObject*>(copy.bytes.data()));
+					row.generation = copy.generation;
+					if (copy.row < out.size()) {
+						out[copy.row] = row;
+						fadeSeeds.Mark(copy.row);
+						++seeded;
+					}
+				}
 			a_producer.NoteSeeded(seeded);
-			owedSeedCount.store(owedSeeds.size(), std::memory_order_relaxed);
-			for (auto& copy : carried)
-				ReleaseLater(copy.node);
 		}
 
 		void FadeSeedsSend(Api::FrameValuePoolProducer& a_producer)
@@ -178,6 +156,6 @@ namespace DCLF::Features::Fades
 
 	SeedCounts PeekSeedCounts()
 	{
-		return { unsentSeedCount.load(std::memory_order_relaxed), owedSeedCount.load(std::memory_order_relaxed) };
+		return { unsentSeedCount.load(std::memory_order_relaxed) };
 	}
 }

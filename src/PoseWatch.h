@@ -48,8 +48,6 @@ namespace PoseWatch
 		Written,    // listed as a plan's written item
 		SlotTaken,  // its slot was listed already this job
 		NoPalette,  // listed without its palette (block taken or out of range)
-		Refused,    // its lease was refused while the window was open (a writer suspended it)
-		Closed,     // its lease was refused with the window closed
 		Sampled,    // sampled with its palette
 		kCount
 	};

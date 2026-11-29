@@ -19,7 +19,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
 #include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReadWindow.h"
+#include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
 #include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
@@ -211,25 +211,20 @@ namespace DCLF::Scene
 			}
 		}
 
-		/** @brief Runs items until a lease is refused. The rest wait for the next window. */
+		/** @brief Runs every item, in the update's copy group. */
 		void RunFrameStartJob(FrameStartJob& a_job)
 		{
 			DCLF_ZONE("CS.DCLF.Ingest.FrameStartJob");
-			for (const std::size_t items = a_job.Items(); a_job.next < items; ++a_job.next) {
-				const EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::FrameStart };
-				if (!lease)
-					break;
+			for (const std::size_t items = a_job.Items(); a_job.next < items; ++a_job.next)
 				RunFrameStartItem(a_job, a_job.next);
-			}
 			a_job.running.store(false, std::memory_order_release);
 		}
 
+		/** @brief A copy group member: it starts at the group's start and ends before the engine's later writers. */
 		void DispatchFrameStartJob(FrameStartJob& a_job)
 		{
 			a_job.running.store(true, std::memory_order_release);
-			if (!::RenderGraph::Frame::SharedExecutor().Dispatch(SceneScheduler::Scope(), ::RenderGraph::Frame::Executor::Preparation, org::async::TaskDispatch::Cpu, "frame-start captures",
-					[job = &a_job](const auto&) { RunFrameStartJob(*job); }))
-				::RenderGraph::Fatal("Drawcall Limit Fix", "the frame start's captures were refused by DCLF's executor");
+			Snapshot::CopyGroup::Submit("frame-start captures", [job = &a_job] { RunFrameStartJob(*job); });
 		}
 
 		template <class Mix>

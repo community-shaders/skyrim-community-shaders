@@ -5,7 +5,7 @@
 #include "RenderGraph/Engine/Native/WorldPass.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReadWindow.h"
+#include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
@@ -145,7 +145,7 @@ namespace DCLF::GeometryPort
 
 	PipelineFrame SamplePipelineFrame(const RE::BSLight* a_sun, bool a_eyeZero, const float* a_hdr)
 	{
-		EngineReadWindow::Touch("SamplePipelineFrame");
+		Snapshot::CopyGroup::Touch("SamplePipelineFrame");
 		PipelineFrame frame;
 		const RE::BSLight* sun = a_sun;
 		const auto* light = sun ? At<const std::byte* const>(sun, kBSLightNiLight) : nullptr;

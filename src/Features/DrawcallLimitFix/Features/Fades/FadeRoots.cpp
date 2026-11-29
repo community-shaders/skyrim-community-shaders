@@ -663,7 +663,7 @@ namespace DCLF::Scene
 			{ "unchanged", state.amountUnchanged }, { "changed", state.amountChanged }, { "rechecks", state.rechecks }, { "recheckChanged", state.recheckChanged } };
 		totals["reseeds"] = state.reseeds;
 		totals["writers"] = { { "gateSkipped", writers.gateSkipped }, { "onVisibleSkipped", writers.onVisibleSkipped }, { "roots", writers.roots }, { "sinceLastReport", true } };
-		totals["seeds"] = { { "unsent", seeds.unsent }, { "owed", seeds.owed } };
+		totals["seeds"] = { { "unsent", seeds.unsent } };
 		if (writeBack.present)
 			totals["writeBack"] = { { "applied", writeBack.applied }, { "stale", writeBack.stale }, { "busy", writeBack.busy }, { "notWritten", writeBack.notWritten },
 				{ "dropped", writeBack.dropped }, { "harvested", writeBack.harvested }, { "harvestedWithEvents", writeBack.harvestedWithEvents }, { "events", writeBack.events },

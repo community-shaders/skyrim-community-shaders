@@ -9,7 +9,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/PlacementRows/BillboardRow.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReadWindow.h"
+#include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/NodeCaptures.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
@@ -364,7 +364,7 @@ namespace DCLF::SceneCapture
 
 	NodeRecord CaptureNodeFields(const RE::NiAVObject& a_object, std::uint32_t a_fields)
 	{
-		EngineReadWindow::Touch("SceneCapture::CaptureNodeFields");
+		Snapshot::CopyGroup::Touch("SceneCapture::CaptureNodeFields");
 		using F = NodeRecord::Field;
 		auto& object = const_cast<RE::NiAVObject&>(a_object);
 		NodeRecord r;
@@ -396,7 +396,7 @@ namespace DCLF::SceneCapture
 
 	NodeRecord CaptureNode(const RE::NiAVObject& a_object)
 	{
-		EngineReadWindow::Touch("SceneCapture::CaptureNode");
+		Snapshot::CopyGroup::Touch("SceneCapture::CaptureNode");
 		auto& object = const_cast<RE::NiAVObject&>(a_object);
 		NodeRecord r;
 		r.key = &a_object;
@@ -529,7 +529,7 @@ namespace DCLF::SceneCapture
 
 	GeometryRecord CaptureGeometry(const RE::BSGeometry& a_geometry)
 	{
-		EngineReadWindow::Touch("SceneCapture::CaptureGeometry");
+		Snapshot::CopyGroup::Touch("SceneCapture::CaptureGeometry");
 		auto& geometry = const_cast<RE::BSGeometry&>(a_geometry);
 		const auto& data = a_geometry.GetGeometryRuntimeData();
 		GeometryRecord r;
@@ -629,7 +629,7 @@ namespace DCLF::SceneCapture
 
 	PropertyRecord CaptureProperty(const RE::BSShaderProperty& a_property)
 	{
-		EngineReadWindow::Touch("SceneCapture::CaptureProperty");
+		Snapshot::CopyGroup::Touch("SceneCapture::CaptureProperty");
 		auto& property = const_cast<RE::BSShaderProperty&>(a_property);
 		PropertyRecord r;
 		r.key = &a_property;
@@ -672,7 +672,7 @@ namespace DCLF::SceneCapture
 
 	AlphaRecord CaptureAlpha(const RE::NiAlphaProperty& a_alpha)
 	{
-		EngineReadWindow::Touch("SceneCapture::CaptureAlpha");
+		Snapshot::CopyGroup::Touch("SceneCapture::CaptureAlpha");
 		AlphaRecord r;
 		r.key = &a_alpha;
 		r.flags = a_alpha.alphaFlags;
@@ -718,7 +718,7 @@ namespace DCLF::SceneCapture
 
 	LiveLeaf::LiveLeaf(const RE::BSGeometry& a_geometry)
 	{
-		EngineReadWindow::Touch("SceneCapture::LiveLeaf");
+		Snapshot::CopyGroup::Touch("SceneCapture::LiveLeaf");
 		CaptureLeaf(a_geometry, records);
 		const auto& g = records.geometries.back();
 		const RE::NiAVObject* parent = a_geometry.parent;
@@ -765,7 +765,7 @@ namespace DCLF::SceneCapture
 
 	bool InWorld(const RE::NiAVObject* a_object)
 	{
-		EngineReadWindow::Touch("SceneCapture::InWorld");
+		Snapshot::CopyGroup::Touch("SceneCapture::InWorld");
 		const auto* root = static_cast<const RE::NiAVObject*>(CS_ENGINE_READ(Data, CapturePoint, RE::Main::WorldRootNode()));
 		const RE::NiAVObject* top = nullptr;
 		for (std::uint32_t depth = 0; root && a_object && depth <= kMaxDepth; ++depth, a_object = a_object->parent) {

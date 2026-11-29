@@ -9,7 +9,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
 #include "Features/DrawcallLimitFix/Core/Engine/ShellState.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReadWindow.h"
+#include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Engine/FrameAddressSet.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
 #include "RenderGraph/Async/EventQueue.h"
@@ -328,7 +328,7 @@ namespace DCLF::Features::Shadows::Local::LocalLightCull
 			std::shared_ptr<const Filter> base;       // the nodes a partial build shares; null for a whole one
 			std::uint64_t appeared = 0, dirtied = 0;
 			bool appearedNow = false;
-			std::shared_ptr<const Filter> built;      // null: a lease was refused (the window closed); built again
+			std::shared_ptr<const Filter> built;
 			std::uint64_t nodesRebuilt = 0;
 			std::int64_t ticks = 0;
 		};
@@ -350,9 +350,6 @@ namespace DCLF::Features::Shadows::Local::LocalLightCull
 				for (const auto& [entry, index] : exclusion.candidates->entries) {
 					if (!exclusion.excluded[index])
 						continue;
-					const EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::LightFilter };
-					if (!lease)
-						return;
 					// The parent read once: a loader thread may detach the entry meanwhile.
 					auto* parent = entry->parent;
 					if (!parent || !ExactNiNode(parent) || next->nodes.contains(parent))
@@ -364,9 +361,6 @@ namespace DCLF::Features::Shadows::Local::LocalLightCull
 				next->nodes = a_build.base->nodes;
 				for (auto& [node, category] : next->nodes)
 					if (category->dirty.load(std::memory_order_acquire) || (a_build.appearedNow && category->empty)) {
-						const EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::LightFilter };
-						if (!lease)
-							return;
 						category = BuildCategory(*category->node, exclusion);
 						++a_build.nodesRebuilt;
 					}
@@ -423,12 +417,11 @@ namespace DCLF::Features::Shadows::Local::LocalLightCull
 			build->dirtied = dirtyNow;
 			build->appearedNow = appearedNow;
 			filterInFlight = true;
-			if (!::RenderGraph::Frame::SharedExecutor().Dispatch(SceneScheduler::Scope(), ::RenderGraph::Frame::Executor::Preparation, org::async::TaskDispatch::Cpu, "CS.DCLF.LightCullFilter",
-					[build = build.release()](const auto&) {
-						BuildFilter(*build);
-						filterReady.store(build, std::memory_order_release);
-					}))
-				::RenderGraph::Fatal("Drawcall Limit Fix", "the point lights' category filter was refused by DCLF's executor");
+			// It walks the category nodes' children: a copy group member.
+			Snapshot::CopyGroup::Submit("CS.DCLF.LightCullFilter", [build = build.release()] {
+				BuildFilter(*build);
+				filterReady.store(build, std::memory_order_release);
+			});
 		}
 
 		/**

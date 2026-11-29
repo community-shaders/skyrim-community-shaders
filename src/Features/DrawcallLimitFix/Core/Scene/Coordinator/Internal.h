@@ -5,7 +5,8 @@
 
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReadWindow.h"
+#include "Snapshot/CopyGroup.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Engine/ReleaseGuard.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
@@ -343,12 +344,12 @@ namespace DCLF
 				return;
 			globalsScope.emplace(a_store.passGlobals);
 			marked = std::exchange(sceneWorkThread, true);
-			engineMarked = std::exchange(EngineReadWindow::sceneWork, true);
+			engineMarked = std::exchange(Snapshot::CopyGroup::sceneWork, true);
 		}
 		~ShardScope()
 		{
 			if (worker) {
-				EngineReadWindow::sceneWork = engineMarked;
+				Snapshot::CopyGroup::sceneWork = engineMarked;
 				sceneWorkThread = marked;
 			}
 			mirrorReadSink = sink;

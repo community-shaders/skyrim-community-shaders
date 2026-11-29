@@ -18,7 +18,7 @@
 #include "RenderGraph/Engine/Native/WaterEffects.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "Features/DrawcallLimitFix/Api/MaterialWrites.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReadWindow.h"
+#include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Engine/WindowWriters.h"
 #include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameTicket.h"
@@ -683,7 +683,8 @@ void DrawcallLimitFix::Hooks::Install()
 		stl::write_thunk_call<Main_Precipitation_RenderOcclusion>(PrecipitationMaskSite());
 		logger::info("[DCLF] precipitation mask hook installed on Main::Draw (without Skylighting)");
 	}
-	// Keeps the engine's writers inside the engine-read window out of DCLF's reads there.
+	// The copy group starts at the render-safe barrier. Guest's engine writers inside Main::Draw wait for it.
+	Snapshot::CopyGroup::Install();
 	DCLF::WindowWriters::Install();
 	// The game update is over at its capture, so a detach still waiting for a re-attach is a removal. Pushed on the game thread.
 	Snapshot::RegisterCapture([](Snapshot::Builder&) { DCLF::SceneTracker::Get().PushHeldDetaches(); });

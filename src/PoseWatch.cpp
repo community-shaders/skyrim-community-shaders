@@ -144,11 +144,10 @@ namespace PoseWatch
 				return fmt::format("palette sampled {}, changed {}; move keys pushed {}, drained {}, mapped {}", samples.exchange(0, std::memory_order_relaxed),
 						   changed.exchange(0, std::memory_order_relaxed), keys[0].exchange(0, std::memory_order_relaxed), keys[1].exchange(0, std::memory_order_relaxed),
 						   keys[2].exchange(0, std::memory_order_relaxed)) +
-				       fmt::format("; skinned items: due mover {}, written {}, slot taken {}, no palette {}, refused suspended {}, refused closed {}, sampled {}",
+				       fmt::format("; skinned items: due mover {}, written {}, slot taken {}, no palette {}, sampled {}",
 						   items[0].exchange(0, std::memory_order_relaxed), items[1].exchange(0, std::memory_order_relaxed),
 						   items[2].exchange(0, std::memory_order_relaxed), items[3].exchange(0, std::memory_order_relaxed),
-						   items[4].exchange(0, std::memory_order_relaxed), items[5].exchange(0, std::memory_order_relaxed),
-						   items[6].exchange(0, std::memory_order_relaxed));
+						   items[4].exchange(0, std::memory_order_relaxed));
 			}
 		};
 		std::array<PaletteWatch, 2> palettes;  // the player's, the NPC's

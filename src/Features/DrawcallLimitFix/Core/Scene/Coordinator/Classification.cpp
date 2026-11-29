@@ -69,7 +69,7 @@ namespace DCLF::Scene
 
 	RE::NiNode* Coordinator::FindCategoryNodeLive(RE::NiAVObject* a_object, Ineligible* a_parentReason) const
 	{
-		EngineReadWindow::Touch("Coordinator::FindCategoryNodeLive");
+		Snapshot::CopyGroup::Touch("Coordinator::FindCategoryNodeLive");
 		if (ViewRoot(a_object)) {
 			if (a_parentReason)
 				*a_parentReason = Ineligible::None;
@@ -300,43 +300,15 @@ namespace DCLF::Scene
 		return entry;
 	}
 
-	void Coordinator::ResolveSunEntry(Tracked& a_tracked, const RE::BSGeometry& a_geometry, bool a_live)
+	void Coordinator::ResolveSunEntry(Tracked& a_tracked, const RE::BSGeometry& a_geometry)
 	{
 		if (!a_tracked.sunEntryResolved) {
 			a_tracked.sunEntryResolved = true;
 			++MirrorReads().reads[static_cast<std::size_t>(MirrorRead::SunEntry)];
 			const void* entry = MirrorSunEntry(&a_geometry);
-			// The mirror's, or on a live walk the live chain's. A refused lease means the engine may be writing the chain: the mirror's
-			// answer then, which reads no engine memory.
+			// The mirror's: the scene lane reads no engine memory.
 			a_tracked.entryRoot = static_cast<const RE::NiAVObject*>(entry);
-			if (!a_live)
-				return;
-			if (const EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::Classification }; lease)
-				a_tracked.entryRoot = LiveSunEntry(a_geometry);
 		}
-	}
-
-	const RE::NiAVObject* Coordinator::LiveSunEntry(const RE::BSGeometry& a_geometry)
-	{
-		const RE::NiAVObject* live = nullptr;
-		auto* geometry = const_cast<RE::BSGeometry*>(&a_geometry);
-		if (auto* reference = geometry->GetUserData()) {
-			// An actor's entry is its cell's container, which the full-frustum cull never tests.
-			if (reference->GetFormType() != RE::FormType::ActorCharacter) {
-				const RE::NiAVObject* root = geometry;
-				for (auto* node = geometry->parent; node && node->GetUserData() == reference; node = node->parent)
-					root = node;
-				live = root;
-			}
-		} else {
-			static const REL::Relocation<const RE::NiRTTI*> multiBound{ RE::BSMultiBoundNode::Ni_RTTI };
-			for (auto* node = geometry->parent; node; node = node->parent)
-				if (node->GetRTTI() == multiBound.get()) {
-					live = node;
-					break;
-				}
-		}
-		return live;
 	}
 
 	std::int32_t Coordinator::NearestFadeNodeBsx(const SceneCapture::LeafView& a_leaf) const
@@ -544,7 +516,7 @@ namespace DCLF::Scene
 				entry.sunEntryResolved = true;
 				entry.entryRoot = static_cast<const RE::NiAVObject*>(a_prep.sunEntry);
 			} else {
-				ResolveSunEntry(entry, *a_geometry, a_live);
+				ResolveSunEntry(entry, *a_geometry);
 			}
 			if (entry.entryRoot && !OwnRoot(entry.entryRoot, a_live))
 				entry.entryRoot = nullptr;
@@ -560,7 +532,7 @@ namespace DCLF::Scene
 			}
 			const RE::NiAVObject* lightEntry = nullptr;
 			if (!prepared) {
-				lightEntry = LightEntryOf(entry, *a_geometry, a_live);
+				lightEntry = LightEntryOf(entry, *a_geometry);
 			} else {
 				if (entry.categoryNode)
 					++MirrorReads().reads[static_cast<std::size_t>(MirrorRead::LightEntry)];
@@ -583,7 +555,7 @@ namespace DCLF::Scene
 			ComponentsUnderMark(a_geometry, a_prep.mark);
 	}
 
-	const RE::NiAVObject* Coordinator::LightEntryOf(const Tracked& a_tracked, const RE::BSGeometry& a_geometry, bool a_live) const
+	const RE::NiAVObject* Coordinator::LightEntryOf(const Tracked& a_tracked, const RE::BSGeometry& a_geometry) const
 	{
 		// An actor's root is the light entry for everything under it, carried items too.
 		if (const auto* category = a_tracked.categoryNode) {
@@ -593,35 +565,11 @@ namespace DCLF::Scene
 				root = node;
 			const auto* record = root != &a_geometry ? mirror.Node(root) : nullptr;
 			const bool actorRoot = record && record->parent == category && Extensions::OwnerClassOf(*record).ownerClass != Api::EntryClass::None;
-			// The mirror's, or on a live walk the live chain's. Observers compare the two.
-			if (!a_live) {
-				if (actorRoot)
-					return static_cast<const RE::NiAVObject*>(root);
-				return a_tracked.entryRoot && !CategoryNodeOwn(a_tracked.entryRoot) ? a_tracked.entryRoot : nullptr;
-			}
-			// A refused lease: the engine may be writing the chain, so the mirror's answer, as off a live walk.
-			const EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::Classification };
-			if (!lease) {
-				if (actorRoot)
-					return static_cast<const RE::NiAVObject*>(root);
-				return a_tracked.entryRoot && !CategoryNodeOwn(a_tracked.entryRoot) ? a_tracked.entryRoot : nullptr;
-			}
-			bool liveActor = false;
-			const RE::NiAVObject* live = LiveLightRoot(a_geometry, category, liveActor);
-			if (liveActor)
-				return live;
+			// The mirror's: the scene lane reads no engine memory.
+			if (actorRoot)
+				return static_cast<const RE::NiAVObject*>(root);
 		}
 		return a_tracked.entryRoot && !CategoryNodeOwn(a_tracked.entryRoot) ? a_tracked.entryRoot : nullptr;
-	}
-
-	const RE::NiAVObject* Coordinator::LiveLightRoot(const RE::BSGeometry& a_geometry, const RE::NiNode* a_category, bool& a_actor)
-	{
-		const RE::NiAVObject* live = &a_geometry;
-		for (const auto* node = a_geometry.parent; node && node != a_category; node = node->parent)
-			live = node;
-		const auto* reference = live != &a_geometry && live->parent == a_category ? live->GetUserData() : nullptr;
-		a_actor = reference && Extensions::OwnerClassOfForm(static_cast<std::uint8_t>(reference->GetFormType())).ownerClass != Api::EntryClass::None;
-		return live;
 	}
 
 	void Coordinator::AddSubtree(RE::NiAVObject* a_root, SubtreeSource a_source)

@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "Features/DrawcallLimitFix/Api/EntryRanges.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReadWindow.h"
+#include "Snapshot/CopyGroup.h"
 
 namespace DCLF::LodSegments
 {
@@ -45,7 +45,7 @@ namespace DCLF::LodSegments
 	 */
 	inline void DrawnRanges(const void* a_shape, std::vector<Api::EntryRange>& a_out)
 	{
-		EngineReadWindow::Touch("LodSegments::DrawnRanges");
+		Snapshot::CopyGroup::Touch("LodSegments::DrawnRanges");
 		a_out.clear();
 		auto add = [&](std::uint32_t a_first, std::uint32_t a_triangles, const void* a_key) {
 			if (!a_triangles)

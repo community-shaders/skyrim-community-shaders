@@ -185,8 +185,8 @@ namespace DCLF::Diagnostics
 		const std::string materials = AuditMaterialBindings(tables);
 		return fmt::format(
 			"audit: {} objects ({} land); buffers {} checked, {} differ ({} land); rows {}, {} checked, {} differ ({} land){}{}; producer since the last take: "
-			"{} plans ({} resets, {} items), {} sampled, {} settled, {} refused, {} failures; {}",
+			"{} plans ({} resets, {} items), {} sampled, {} settled, {} failures; {}",
 			c.objects, c.land, c.bufferChecked, c.bufferMismatch, c.landBufferMismatch, rows ? "held" : "not done", c.rowChecked, c.rowMismatch, c.landRowMismatch,
-			c.firstMismatches.empty() ? "" : "; first: ", c.firstMismatches, p.plans, p.planResets, p.planItems, p.sampled, p.settled, p.refused, p.failures, materials);
+			c.firstMismatches.empty() ? "" : "; first: ", c.firstMismatches, p.plans, p.planResets, p.planItems, p.sampled, p.settled, p.failures, materials);
 	}
 }

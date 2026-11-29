@@ -576,10 +576,8 @@ namespace DCLF
 		 * @brief The cascade cull (FUN_140e305c0) walks only the objectArray entries the full-frustum cull (FUN_141511f30) passed.
 		 * A static's entry is its reference root, an actor's is its cell's container, a terrain block's is its nearest BSMultiBoundNode.
 		 */
-		void ResolveSunEntry(Tracked& a_tracked, const RE::BSGeometry& a_geometry, bool a_live = false);
+		void ResolveSunEntry(Tracked& a_tracked, const RE::BSGeometry& a_geometry);
 		const void* MirrorSunEntry(const void* a_geometry) const;
-		static const RE::NiAVObject* LiveSunEntry(const RE::BSGeometry& a_geometry);
-		static const RE::NiAVObject* LiveLightRoot(const RE::BSGeometry& a_geometry, const RE::NiNode* a_category, bool& a_actor);
 
 		/**
 		 * @brief The sun entries DCLF can take wholly out of the cascade culls. The snapshot is rebuilt only on a walk that changed nothing,
@@ -601,7 +599,7 @@ namespace DCLF
 				lightEntriesDirty.push_back(a_entry);
 		}
 		/** @brief Its actor's root, since actors have no sun entry. Otherwise its sun entry unless that is a category node. */
-		const RE::NiAVObject* LightEntryOf(const Tracked& a_tracked, const RE::BSGeometry& a_geometry, bool a_live) const;
+		const RE::NiAVObject* LightEntryOf(const Tracked& a_tracked, const RE::BSGeometry& a_geometry) const;
 		void UpdateLightCandidates(bool a_full);
 		/** @brief Null also for a node that became a category node, which would otherwise take every entry under it. */
 		const std::vector<RE::BSGeometry*>* LightDependentsOf(const RE::NiAVObject* a_root) const;

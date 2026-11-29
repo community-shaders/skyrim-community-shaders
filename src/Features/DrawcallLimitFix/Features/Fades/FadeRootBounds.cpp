@@ -4,7 +4,6 @@
 
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReadWindow.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameValuePools.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
@@ -66,20 +65,13 @@ namespace DCLF::Features::Fades
 				out.resize(roots, FadeRootBound{});
 				rootBounds.MarkRange(first, roots - first);
 			}
-			// One lease per chunk. A refused chunk keeps its rows from the last frame, as refused placement rows do.
 			constexpr std::size_t kGrain = 512;
 			const std::size_t chunks = (roots + kGrain - 1) / kGrain;
 			if (boundChunkMarks.size() < chunks)
 				boundChunkMarks.resize(chunks);
-			std::atomic<bool> refused{ false };
 			::RenderGraph::Frame::SharedExecutor().ParallelFor("CS.DCLF.FrameValues.FadeRootBounds", roots, kGrain, [&](std::size_t a_begin, std::size_t a_end) {
 				auto& marks = boundChunkMarks[a_begin / kGrain];
 				marks.clear();
-				EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::FadeBounds };
-				if (!lease) {
-					refused.store(true, std::memory_order_relaxed);
-					return;
-				}
 				for (std::size_t r = a_begin; r < a_end; ++r) {
 					FadeRootBound row{};
 					if (const auto* node = static_cast<const RE::NiAVObject*>(list.NodeOf(static_cast<std::uint32_t>(r)))) {
@@ -99,8 +91,6 @@ namespace DCLF::Features::Fades
 			for (std::size_t c = 0; c < chunks; ++c)
 				for (const std::uint32_t r : boundChunkMarks[c])
 					rootBounds.Mark(r);
-			if (refused.load(std::memory_order_relaxed))
-				FrameValues::Get().NoteRefused();
 		}
 
 		void BoundsSend(Api::FrameValuePoolProducer& a_producer)

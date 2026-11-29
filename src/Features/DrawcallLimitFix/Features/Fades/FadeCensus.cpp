@@ -17,7 +17,6 @@ namespace DCLF::Fades
 			lines.emplace_back("fade write-back none");
 		const auto seeds = Features::Fades::PeekSeedCounts();
 		lines.push_back(fmt::format("fade seeds unsent {}", seeds.unsent));
-		lines.push_back(fmt::format("fade seeds owed {}", seeds.owed));
 		lines.push_back(fmt::format("fade writer roots {}", Features::Fades::PeekFadeWriterCounts().roots));
 		return lines;
 	}

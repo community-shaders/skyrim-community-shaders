@@ -164,7 +164,7 @@ namespace DCLF::Features::Fades
 	/** @brief Seed copies waiting for a kick, and those a refused lease left behind. */
 	struct SeedCounts
 	{
-		std::size_t unsent = 0, owed = 0;
+		std::size_t unsent = 0;
 	};
 	/** @brief Any thread. */
 	SeedCounts PeekSeedCounts();

@@ -49,7 +49,7 @@
 #include "RenderGraph/Async/Retirement.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReadWindow.h"
+#include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Render/LoadHold.h"
 #include "Features/Upscaling.h"
 #include "RenderGraph/Engine/Native/Native.h"
@@ -128,7 +128,7 @@ namespace DCLF
 		}
 
 		// What an object's parent chain holds: its nearest BSOrderedNode and whether a given fade node is an ancestor.
-		// A property's fade node is a plain pointer that may be gone, so only a node on the live chain is read. Call under an engine-read lease.
+		// A property's fade node is a plain pointer that may be gone, so only a node on the live chain is read. Call inside a copy group member.
 		struct Ancestors
 		{
 			const RE::NiNode* ordered = nullptr;
@@ -275,7 +275,7 @@ namespace DCLF
 				a_points.pop_front();
 		}
 
-		/** @brief Whether a_node is on a_object's parent chain. Call under an engine-read lease. a_node is never dereferenced. */
+		/** @brief Whether a_node is on a_object's parent chain. Call inside a copy group member. a_node is never dereferenced. */
 		bool Under(const RE::NiAVObject& a_object, const void* a_node)
 		{
 			for (const RE::NiAVObject* at = &a_object; at; at = at->parent)
@@ -298,7 +298,7 @@ namespace DCLF
 
 		/**
 		 * @brief The move keys an object answers to: itself, every reference on its chain, or every node above it if there is none.
-		 * A superset of the scene pass's keys, so the producer samples whatever the light path would. Call under an engine-read lease.
+		 * A superset of the scene pass's keys, so the producer samples whatever the light path would. Call inside a copy group member.
 		 */
 		void KeysOf(const RE::NiAVObject& a_object, std::vector<const void*>& a_out)
 		{
@@ -461,35 +461,6 @@ namespace DCLF
 		ankerl::unordered_dense::map<const void*, Plan::Item> rootViewMovers;
 		std::vector<std::shared_ptr<const Plan>> unsampled;
 		std::vector<ShadingItem> unsampledShading;
-		/**
-		 * @brief Shading items whose lease was refused, handed back to the next Kick. A slot is named only once, so a dropped item would
-		 * leave its row zero for good and a blended decal would draw nothing.
-		 */
-		struct RefusedShading
-		{
-			std::vector<ShadingItem> items;
-			RefusedShading* next = nullptr;
-		};
-		std::atomic<RefusedShading*> refusedShading{ nullptr };
-		void PushRefusedShading(std::vector<ShadingItem> a_items)
-		{
-			auto* node = new RefusedShading{ std::move(a_items), refusedShading.load(std::memory_order_relaxed) };
-			while (!refusedShading.compare_exchange_weak(node->next, node, std::memory_order_release, std::memory_order_relaxed)) {
-			}
-		}
-		std::vector<ShadingItem> TakeRefusedShading()
-		{
-			std::vector<RefusedShading*> nodes;
-			for (auto* node = refusedShading.exchange(nullptr, std::memory_order_acquire); node; node = node->next)
-				nodes.push_back(node);
-			std::vector<ShadingItem> items;
-			for (auto it = nodes.rbegin(); it != nodes.rend(); ++it) {
-				items.insert(items.end(), std::make_move_iterator((*it)->items.begin()), std::make_move_iterator((*it)->items.end()));
-				delete *it;
-			}
-			return items;
-		}
-		~Impl() { (void)TakeRefusedShading(); }
 		std::vector<ShadingFieldValue> unsampledFieldValues;
 		// By sampling job: the plans it applies, held until it is done. Game half.
 		std::deque<std::pair<std::uint64_t, std::shared_ptr<const Plan>>> plans;
@@ -499,8 +470,23 @@ namespace DCLF
 		// The sampling jobs, one per ticket. Game half.
 		std::uint64_t sampleSeq = 0;
 		std::atomic<std::uint64_t> sampleKicked{ 0 };
-		// Sampling and upload jobs run one at a time in kick order on one chain, so the kept rows need no lock.
-		std::atomic<std::uint64_t> chainKicked{ 0 }, chainDone{ 0 };
+		// Sampling and upload jobs run one at a time on one chain, so the kept rows need no lock. A job takes its chain place when it is
+		// dispatched (ChainPumpLocked), in kick order, except that an upload of an older ticket passes a sampling job whose copy group
+		// has not started: a render's upload never waits for a newer update's render-safe barrier.
+		std::atomic<std::uint64_t> chainDone{ 0 };
+		struct ChainEntry
+		{
+			bool sampling = false;
+			bool ready = false;     // a sampling job: its copy group started
+			std::uint64_t seq = 0;  // a sampling job's seq, or an upload's ticket sample
+			std::function<void(std::uint64_t)> dispatch;  // dispatches the job with its chain place
+		};
+		std::mutex chainLock;
+		std::deque<ChainEntry> chainQueue;  // under chainLock, in kick order
+		std::uint64_t chainPlaced = 0;      // under chainLock: the last chain place given
+		void ChainPush(ChainEntry a_entry);
+		void ChainReady(std::uint64_t a_seq, std::function<void(std::uint64_t)> a_dispatch);
+		void ChainPumpLocked();
 		// The rows the built-in backings must hold, raised by each sampling kick. The kept arrays never shrink, so neither do these.
 		std::array<std::atomic<std::uint64_t>, kBuiltInPools> neededRows{};
 		// Chain: the floors the last upload leased at. Applying staged tickets outside an upload opens the drawn builds at them. Floors
@@ -622,8 +608,8 @@ namespace DCLF
 		};
 		ankerl::unordered_dense::map<const void*, Keyed> keyIndex;
 		ankerl::unordered_dense::map<std::uint32_t, std::vector<std::uint32_t>> slotRoots;
-		// Movers and roots due every frame: those a refused lease left unkeyed, and palette rows class items.
-		std::vector<std::uint32_t> unkeyedMovers, unkeyedRoots, everyFrameMovers;
+		// Movers due every frame: palette rows class items.
+		std::vector<std::uint32_t> everyFrameMovers;
 		std::vector<std::uint32_t> newMovers, newRoots;  // due once
 		std::atomic<std::uint64_t> plansApplied{ 0 }, planResets{ 0 }, planItems{ 0 };
 		void ApplyPlan(const Plan& a_plan);
@@ -641,7 +627,7 @@ namespace DCLF
 		void UnlistSlotRoot(const Plan::Item& a_item, std::uint32_t a_root);
 		std::vector<const void*> drainedKeys;
 		std::vector<const void*> lastKeys;  // the gate is this frame or the last
-		// Keys due at the next producer, because their sample changed a row and must settle, or their lease was refused.
+		// Keys due at the next producer, because their sample changed a row and must settle.
 		std::vector<const void*> owedKeys;
 		std::vector<RE::NiPointer<RE::NiAVObject>> owedNodes;
 		std::vector<std::uint8_t> moverDue, rootDue;
@@ -676,7 +662,7 @@ namespace DCLF
 
 		// Since the last report.
 		std::atomic<std::uint64_t> frames{ 0 }, sampled{ 0 }, rowsChanged{ 0 }, skins{ 0 }, paletteRowsChanged{ 0 }, shadingSampled{ 0 }, shadingChanged{ 0 },
-			wetnessChanged{ 0 }, defects{ 0 }, runs{ 0 }, bytes{ 0 }, refused{ 0 }, failures{ 0 }, settled{ 0 }, seeded{ 0 };
+			wetnessChanged{ 0 }, defects{ 0 }, runs{ 0 }, bytes{ 0 }, failures{ 0 }, settled{ 0 }, seeded{ 0 };
 		std::atomic<std::uint64_t> movers{ 0 }, moversDue{ 0 }, roots{ 0 }, rootsDue{ 0 }, moveKeys{ 0 }, moveNodes{ 0 };
 		std::atomic<std::uint64_t> sampleUs{ 0 }, uploadUs{ 0 }, maxTotalUs{ 0 };
 		std::atomic<std::uint64_t> reusedInFlight{ 0 };
@@ -706,7 +692,6 @@ namespace DCLF
 			// Shading rows cover the plan's slots or the newest slot an item names. A slot can bind before a plan covers it, and a dropped
 			// item is never named again, so its row would stay zero.
 			std::size_t shadingSlots = 0;
-			mutable std::vector<std::size_t> refusedShading;
 			std::shared_ptr<const FrameGlobals> globals;
 			// The trim floor is the oldest content a backing in circulation held at Kick. nullopt means the journal keeps nothing.
 			FrameLeases leases;
@@ -821,21 +806,18 @@ namespace DCLF
 		void MarkSampledRoots();
 		void ApplyRootViewSamples(const Job& a_job, const SampleOut& a_out, std::uint64_t& a_marked, std::uint64_t& a_paletteMarked);
 		static void SampleBounds(const std::vector<Listed>& a_items, std::vector<std::size_t>& a_bounds);
-		void SampleItems(const Job& a_job, const std::vector<Listed>& a_items, const SampleOut& a_out, std::vector<Changed>& a_changed,
-			std::atomic<std::uint64_t>& a_refused);
+		void SampleItems(const Job& a_job, const std::vector<Listed>& a_items, const SampleOut& a_out, std::vector<Changed>& a_changed);
 		static void BeginPaletteRuns(const Job& a_job, const std::vector<Listed>& a_items, PaletteRuns& a_runs);
 		static void SampleChunk(const Job& a_job, const std::vector<Listed>& a_items, const PaletteRuns& a_runs, std::size_t a_begin, std::size_t a_end,
-			const SampleOut& a_out, Changed& a_mine, std::atomic<std::uint64_t>& a_refused);
-		static void SampleListed(const Listed& a_listed, const PaletteRuns& a_runs, const SampleOut& a_out, Changed& a_mine, ItemScratch& a_scratch,
-			bool a_leased, std::atomic<std::uint64_t>& a_refused);
+			const SampleOut& a_out, Changed& a_mine);
+		static void SampleListed(const Listed& a_listed, const PaletteRuns& a_runs, const SampleOut& a_out, Changed& a_mine, ItemScratch& a_scratch);
 		static Deferred& Defer(const Listed& a_listed, std::uint32_t a_class, const Api::PaletteRowsItem& a_classItem, ItemScratch& a_scratch);
 		static void WriteDeferred(const Job& a_job, const PaletteRuns& a_runs, DeferredChunk& a_deferred);
 		static void FinishDeferred(const SampleOut& a_out, Changed& a_mine, DeferredChunk& a_deferred);
 		static bool SamplePalette(const Plan::Item& a_item, bool a_continued, const SampleOut& a_out, Changed& a_mine);
-		void SampleRoots(const SampleOut& a_out, std::vector<std::vector<std::uint32_t>>& a_rootChanged, std::vector<std::uint8_t>& a_rootRefused,
-			std::atomic<std::uint64_t>& a_refused);
-		void MarkSampled(const std::vector<Changed>& a_changed, const std::vector<std::vector<std::uint32_t>>& a_rootChanged,
-			const std::vector<std::uint8_t>& a_rootRefused, std::uint64_t& a_marked, std::uint64_t& a_paletteMarked);
+		void SampleRoots(const SampleOut& a_out, std::vector<std::vector<std::uint32_t>>& a_rootChanged);
+		void MarkSampled(const std::vector<Changed>& a_changed, const std::vector<std::vector<std::uint32_t>>& a_rootChanged, std::uint64_t& a_marked,
+			std::uint64_t& a_paletteMarked);
 		// Render thread.
 		static void FrameStartRegistered(const std::shared_ptr<const FrameGlobals>& a_globals);
 		void ApplyRootViewPlans(const std::vector<std::shared_ptr<const Plan>>& a_plans);
@@ -859,16 +841,13 @@ namespace DCLF
 		void EndTurn(std::uint64_t a_chain);
 		void RunSample(Job& a_job);
 		void RunUpload(Job& a_job);
-		/** @brief A kicked sampling job. The first to set claimed runs it: a frame-critical runner or the kicking thread. */
+		/** @brief A kicked sampling job, dispatched once its copy group has started and the chain reaches it. */
 		struct PendingSample
 		{
 			Job job;
 			std::uint64_t snapshotId = 0;
-			std::atomic<bool> claimed{ false };
+			Snapshot::CopyGroup::Member member;  // the job's place in its copy group, released once it read the engine
 		};
-		// The newest kicked job, on the kicking thread (the game thread) only, until it claims it or a newer kick replaces it.
-		std::shared_ptr<PendingSample> pendingSample;
-		void DispatchSample(std::shared_ptr<PendingSample> a_pending);
 		void RunPendingSample(PendingSample& a_pending);
 		void Sample(const Job& a_job);
 		void ApplyPlans(const Job& a_job);
@@ -975,8 +954,7 @@ namespace DCLF
 	{
 		DCLF_ZONE("CS.DCLF.FrameValues");
 		WaitTurn(a_job.chain);
-		// It reads only sampled rows and render-side state: a lease asked for here is counted as a defect.
-		const EngineReadWindow::RenderSideJob renderSide;
+		// It reads only sampled rows and render-side state, never the engine.
 		drawnFloors = a_job.oldestContentEpochs;
 		for (std::size_t i = 0; i < a_job.registered.size(); ++i)
 			registered[i].sampleFloor = a_job.registered[i].oldestContentEpoch;
@@ -1106,8 +1084,6 @@ namespace DCLF
 		liveMovers = liveRoots = 0;
 		keyIndex.clear();
 		slotRoots.clear();
-		unkeyedMovers.clear();
-		unkeyedRoots.clear();
 		everyFrameMovers.clear();
 		newMovers.clear();
 		newRoots.clear();
@@ -1124,11 +1100,6 @@ namespace DCLF
 		}
 		if (mover.item.firstPerson)
 			return;
-		EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::SampleKeys };
-		if (!lease) {
-			unkeyedMovers.push_back(a_mover);
-			return;
-		}
 		KeysOf(*mover.item.geometry, mover.keys);
 		for (const void* key : mover.keys)
 			keyIndex[key].movers.push_back(a_mover);
@@ -1153,11 +1124,6 @@ namespace DCLF
 	void FrameValues::Impl::KeyRoot(std::uint32_t a_root)
 	{
 		auto& root = keptRoots[a_root];
-		EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::SampleKeys };
-		if (!lease) {
-			unkeyedRoots.push_back(a_root);
-			return;
-		}
 		KeysOf(*root.root, root.keys);
 		for (const void* key : root.keys)
 			keyIndex[key].roots.push_back(a_root);
@@ -1368,23 +1334,17 @@ namespace DCLF
 				drainedKeys.push_back(a_key);
 		});
 		moveNodes += FrameValueMoves::nodes.Drain([&](RE::NiPointer<RE::NiAVObject>&& a_node) { owedNodes.push_back(std::move(a_node)); });
-		// One lease for all of them. If refused, they wait for the next producer.
-		if (!owedNodes.empty()) {
-			EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::SampleKeys };
-			if (lease) {
-				for (auto& owed : owedNodes) {
-					const RE::NiAVObject* node = owed.get();
-					drainedKeys.push_back(node);
-					for (const RE::NiAVObject* at = node; at; at = at->parent)
-						if (const void* owner = at->GetUserData()) {
-							drainedKeys.push_back(owner);
-							break;
-						}
-					ReleaseLater(owed);
+		for (auto& owed : owedNodes) {
+			const RE::NiAVObject* node = owed.get();
+			drainedKeys.push_back(node);
+			for (const RE::NiAVObject* at = node; at; at = at->parent)
+				if (const void* owner = at->GetUserData()) {
+					drainedKeys.push_back(owner);
+					break;
 				}
-				owedNodes.clear();
-			}
+			ReleaseLater(owed);
 		}
+		owedNodes.clear();
 		for (const void* key : drainedKeys) {
 			PoseWatch::OnMoveKey(key, PoseWatch::KeyStep::Drained);
 			if (const auto it = keyIndex.find(key); it != keyIndex.end() && !it->second.movers.empty())
@@ -1409,34 +1369,6 @@ namespace DCLF
 			MarkRoot(r);
 		newMovers.clear();
 		newRoots.clear();
-		std::erase_if(unkeyedMovers, [&](std::uint32_t a_mover) {
-			auto& mover = keptMovers[a_mover];
-			if (!mover.live || mover.keyed)
-				return true;
-			MarkMover(a_mover);
-			EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::SampleKeys };
-			if (!lease)
-				return false;
-			KeysOf(*mover.item.geometry, mover.keys);
-			for (const void* key : mover.keys)
-				keyIndex[key].movers.push_back(a_mover);
-			mover.keyed = true;
-			return true;
-		});
-		std::erase_if(unkeyedRoots, [&](std::uint32_t a_root) {
-			auto& root = keptRoots[a_root];
-			if (!root.live || root.keyed)
-				return true;
-			MarkRoot(a_root);
-			EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::SampleKeys };
-			if (!lease)
-				return false;
-			KeysOf(*root.root, root.keys);
-			for (const void* key : root.keys)
-				keyIndex[key].roots.push_back(a_root);
-			root.keyed = true;
-			return true;
-		});
 		// RaceMenu may be replacing a skin partition. Every item holding it stays due for a few seconds so the palette sample sees the new one.
 		if (SkinPartitionWatch::Any()) {
 			SkinPartitionWatch::Collect(watchedList);
@@ -1530,21 +1462,19 @@ namespace DCLF
 			chunk.Clear();
 		SampleBounds(items, sampleBounds);
 		changed.resize(sampleBounds.size() - 1);
-		std::atomic<std::uint64_t> refusedHere{ 0 };
 		TracyCZoneEnd(sRoots0);
 		TracyCZoneN(sItems, "CS.DCLF.FV.S.SampleItems", true);
-		SampleItems(a_job, items, sampleOut, changed, refusedHere);
+		SampleItems(a_job, items, sampleOut, changed);
 		TracyCZoneEnd(sItems);
 		TracyCZoneN(sRoots, "CS.DCLF.FV.S.SampleRoots", true);
 		TracyCZoneValue(sRoots, dueRoots.size());
 		// Roots write their dependents' sun entries and fade nodes after the items.
 		std::vector<std::vector<std::uint32_t>> rootChanged(dueRoots.size());
-		std::vector<std::uint8_t> rootRefused(dueRoots.size(), 0);
-		SampleRoots(sampleOut, rootChanged, rootRefused, refusedHere);
+		SampleRoots(sampleOut, rootChanged);
 		TracyCZoneEnd(sRoots);
 		TracyCZoneN(sMarked, "CS.DCLF.FV.S.MarkSampled", true);
 		std::uint64_t marked = 0, paletteMarked = 0;
-		MarkSampled(changed, rootChanged, rootRefused, marked, paletteMarked);
+		MarkSampled(changed, rootChanged, marked, paletteMarked);
 		sampled += static_cast<std::uint64_t>(items.size() + a_job.rootViewSamples.size());
 		rowsChanged += marked + rootViewMarked;
 		paletteRowsChanged += paletteMarked + rootViewPaletteMarked;
@@ -1552,8 +1482,6 @@ namespace DCLF
 		moversDue += dueMovers.size();
 		roots += liveRoots;
 		rootsDue += dueRoots.size();
-		if (const auto refusals = refusedHere.load())
-			refused += refusals;
 		for (const auto slot : listedSlots)
 			listed[slot] = 0;
 		for (const auto block : listedBlocks)
@@ -1797,8 +1725,7 @@ namespace DCLF
 		return true;
 	}
 
-	void FrameValues::Impl::SampleItems(const Job& a_job, const std::vector<Listed>& a_items, const SampleOut& a_out, std::vector<Changed>& a_changed,
-		std::atomic<std::uint64_t>& a_refused)
+	void FrameValues::Impl::SampleItems(const Job& a_job, const std::vector<Listed>& a_items, const SampleOut& a_out, std::vector<Changed>& a_changed)
 	{
 		auto& executor = ::RenderGraph::Frame::SharedExecutor();
 		// A class's beginRun belongs to the producer alone, so run it before the parallel loop.
@@ -1807,7 +1734,7 @@ namespace DCLF
 		executor.ParallelFor("CS.DCLF.FrameValues.Items", a_changed.size(), 1, [&](std::size_t a_begin, std::size_t a_end) {
 			for (std::size_t c = a_begin; c < a_end; ++c) {
 				DCLF_ZONE("CS.DCLF.FrameValues.Items");
-				SampleChunk(a_job, a_items, paletteRuns, sampleBounds[c], sampleBounds[c + 1], a_out, a_changed[c], a_refused);
+				SampleChunk(a_job, a_items, paletteRuns, sampleBounds[c], sampleBounds[c + 1], a_out, a_changed[c]);
 			}
 		});
 		for (std::size_t c = 0; c < paletteRuns.size(); ++c)
@@ -1858,7 +1785,7 @@ namespace DCLF
 
 	// Class items are deferred and written per class once, then finished in place so the chunk's lists keep the run's order.
 	void FrameValues::Impl::SampleChunk(const Job& a_job, const std::vector<Listed>& a_items, const PaletteRuns& a_runs, std::size_t a_begin, std::size_t a_end,
-		const SampleOut& a_out, Changed& a_mine, std::atomic<std::uint64_t>& a_refused)
+		const SampleOut& a_out, Changed& a_mine)
 	{
 		ItemScratch scratch;
 		for (std::size_t c = 0; c < a_runs.size(); ++c) {
@@ -1867,23 +1794,15 @@ namespace DCLF
 				[](const Api::PaletteRowsItem& a_item, std::size_t a_listed) { return a_item.listed < a_listed; });
 			scratch.cursors[c] = static_cast<std::size_t>(first - items.begin());
 		}
-		{
-			// One engine-read lease per chunk, taken lazily. If refused, every engine-reading item of the chunk is refused.
-			std::optional<EngineReadWindow::Lease> lease;
-			for (std::size_t i = a_begin; i < a_end; ++i) {
-				if (!lease && !a_items[i].item->firstPerson)
-					lease.emplace(EngineReadWindow::LeaseUser::SampleItems);
-				SampleListed(a_items[i], a_runs, a_out, a_mine, scratch, lease && *lease, a_refused);
-			}
-		}
+		for (std::size_t i = a_begin; i < a_end; ++i)
+			SampleListed(a_items[i], a_runs, a_out, a_mine, scratch);
 		if (!scratch.deferred)
 			return;
 		WriteDeferred(a_job, a_runs, *scratch.deferred);
 		FinishDeferred(a_out, a_mine, *scratch.deferred);
 	}
 
-	void FrameValues::Impl::SampleListed(const Listed& a_listed, const PaletteRuns& a_runs, const SampleOut& a_out, Changed& a_mine, ItemScratch& a_scratch,
-		bool a_leased, std::atomic<std::uint64_t>& a_refused)
+	void FrameValues::Impl::SampleListed(const Listed& a_listed, const PaletteRuns& a_runs, const SampleOut& a_out, Changed& a_mine, ItemScratch& a_scratch)
 	{
 		auto& out = a_out.out;
 		auto& row = a_scratch.row;
@@ -1895,16 +1814,6 @@ namespace DCLF
 		const Api::PaletteRowsItem* classItem = deferred ? &a_runs[paletteClass - 1].items[a_scratch.cursors[paletteClass - 1]++] : nullptr;
 		// A first-person class item reads no engine memory and never settles.
 		const bool firstPerson = item.firstPerson;
-		if (!firstPerson && !a_leased) {
-			if (item.boneRows)
-				PoseWatch::OnItem(item.geometry.get(), EngineReadWindow::IsOpen() ? PoseWatch::ItemStep::Refused : PoseWatch::ItemStep::Closed);
-			++a_refused;
-			if (settles)
-				a_mine.settling.push_back(&item);  // the next producer takes it
-			if (mover)
-				a_mine.owed.push_back(item.geometry.get());
-			return;
-		}
 		bool changes = false;
 		// A billboard row's PreviousWorld holds its base rotation, bound radius and face mode (BillboardRow.h), never a previous transform.
 		bool previousTransform = false;
@@ -2092,21 +2001,13 @@ namespace DCLF
 		PoseWatch::OnItem(&geometry, PoseWatch::ItemStep::Sampled);
 		return WritePalette(a_out, item.boneOffset, item.boneRows, a_continued, current, previous, a_mine.blocks, a_mine.paletteRuns);
 	}
-	void FrameValues::Impl::SampleRoots(const SampleOut& a_out, std::vector<std::vector<std::uint32_t>>& a_rootChanged, std::vector<std::uint8_t>& a_rootRefused,
-		std::atomic<std::uint64_t>& a_refused)
+	void FrameValues::Impl::SampleRoots(const SampleOut& a_out, std::vector<std::vector<std::uint32_t>>& a_rootChanged)
 	{
 		auto& out = a_out.out;
 		::RenderGraph::Frame::SharedExecutor().ParallelFor("CS.DCLF.FrameValues.Roots", dueRoots.size(), 16, [&](std::size_t a_begin, std::size_t a_end) {
 			DCLF_ZONE("CS.DCLF.FrameValues.Roots");
-			// One lease per chunk. If refused, each of its roots is.
-			EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::SampleRoots };
 			for (std::size_t r = a_begin; r < a_end; ++r) {
 				const auto& root = keptRoots[dueRoots[r]];
-				if (!lease) {
-					++a_refused;
-					a_rootRefused[r] = 1;
-					continue;
-				}
 				float entry[4];
 				StoreListedRoot(root.root.get(), entry);
 				for (const auto& dependent : root.dependents) {
@@ -2130,8 +2031,8 @@ namespace DCLF
 		});
 	}
 
-	void FrameValues::Impl::MarkSampled(const std::vector<Changed>& a_changed, const std::vector<std::vector<std::uint32_t>>& a_rootChanged,
-		const std::vector<std::uint8_t>& a_rootRefused, std::uint64_t& a_marked, std::uint64_t& a_paletteMarked)
+	void FrameValues::Impl::MarkSampled(const std::vector<Changed>& a_changed, const std::vector<std::vector<std::uint32_t>>& a_rootChanged, std::uint64_t& a_marked,
+		std::uint64_t& a_paletteMarked)
 	{
 		for (const auto& chunk : a_changed) {
 			for (const auto* item : chunk.settling)
@@ -2155,7 +2056,7 @@ namespace DCLF
 			for (const auto slot : a_rootChanged[r])
 				rows.Mark(slot);
 			a_marked += a_rootChanged[r].size();
-			if (a_rootRefused[r] || !a_rootChanged[r].empty())
+			if (!a_rootChanged[r].empty())
 				owedKeys.push_back(keptRoots[dueRoots[r]].root.get());
 		}
 	}
@@ -2198,21 +2099,12 @@ namespace DCLF
 			shadingListed[item->slot] = 0;
 		constexpr std::size_t kGrain = 128;
 		std::vector<std::vector<std::uint32_t>> changed((items.size() + kGrain - 1) / kGrain);
-		std::vector<std::vector<std::size_t>> refusedItems(changed.size());
-		std::atomic<std::uint64_t> refusedHere{ 0 };
 		::RenderGraph::Frame::SharedExecutor().ParallelFor("CS.DCLF.FrameValues.Shading", items.size(), kGrain, [&](std::size_t a_begin, std::size_t a_end) {
 			DCLF_ZONE("CS.DCLF.FrameValues.Shading");
 			FrameGlobals::Scope scope(a_job.globals);
 			auto& mine = changed[a_begin / kGrain];
-			// One lease per chunk. If refused, its items go back to the next frame's producer.
-			EngineReadWindow::Lease lease{ EngineReadWindow::LeaseUser::SampleShading };
 			for (std::size_t i = a_begin; i < a_end; ++i) {
 				const auto& item = *items[i];
-				if (!lease) {
-					++refusedHere;
-					refusedItems[a_begin / kGrain].push_back(static_cast<std::size_t>(items[i] - a_job.shadingItems.data()));
-					continue;
-				}
 				BindlessShading row = out[item.slot];
 				SampleShading(*item.property.get(), item.pass, item.member, row);
 				// The shading fields come only from the captures below, not from SampleShading.
@@ -2242,13 +2134,9 @@ namespace DCLF
 			++wetMarked;
 		}
 		pendingFieldValues.clear();
-		for (const auto& chunk : refusedItems)
-			a_job.refusedShading.insert(a_job.refusedShading.end(), chunk.begin(), chunk.end());
 		shadingSampled += items.size();
 		shadingChanged += marked;
 		wetnessChanged += wetMarked;
-		if (const auto refusals = refusedHere.load())
-			refused += refusals;
 	}
 
 	// Catch the leased backing up with the journal's runs since its content. No frame reads it before the one that leased it,
@@ -2925,9 +2813,7 @@ namespace DCLF
 		Impl::FrameStartRegistered(a_globals);
 		TracyCZoneEnd(kStart);
 		TracyCZoneN(kPlans, "CS.DCLF.FV.K.Plans", true);
-		// Refused items first since they are oldest, then untaken ones, then this ticket's.
-		if (auto refused = s.TakeRefusedShading(); !refused.empty())
-			s.unsampledShading.insert(s.unsampledShading.begin(), std::make_move_iterator(refused.begin()), std::make_move_iterator(refused.end()));
+		// Untaken items first since they are older, then this ticket's.
 		s.unsampledShading.insert(s.unsampledShading.end(), std::make_move_iterator(a_shading.begin()), std::make_move_iterator(a_shading.end()));
 		s.unsampledFieldValues.insert(s.unsampledFieldValues.end(), a_fieldValues.begin(), a_fieldValues.end());
 		s.QueuePlans(a_plans);
@@ -2990,28 +2876,71 @@ namespace DCLF
 		TracyCZoneEnd(kRoot);
 		if (s.plan)
 			s.plans.emplace_back(seq, s.plan);
-		job.chain = s.chainKicked.fetch_add(1, std::memory_order_acq_rel) + 1;
 		DCLF_ZONE("CS.DCLF.FV.K.DispatchSample");
 		// The stall probe's movement table: the rows this job reads belong to the snapshot being built.
 		const auto& building = Snapshot::Building();
 		const std::uint64_t snapshotId = StallProbe::On() && building ? building->id : 0;
-		// The job runs once, on whichever comes first: a frame-critical runner, or the kicking thread when it would otherwise wait for it
-		// (RunSampleIfUnstarted, at the window's close).
 		auto pending = std::make_shared<Impl::PendingSample>();
 		pending->job = std::move(job);
 		pending->snapshotId = snapshotId;
-		s.pendingSample = pending;
-		s.DispatchSample(std::move(pending));
+		// Its place in kick order first, then the copy group: once the group has started, the chain dispatches it in its turn.
+		s.ChainPush({ .sampling = true, .ready = false, .seq = seq, .dispatch = {} });
+		const bool joined = Snapshot::CopyGroup::Join([&s, seq, pending](Snapshot::CopyGroup::Member a_member) {
+			pending->member = std::move(a_member);
+			s.ChainReady(seq, [&s, pending](std::uint64_t a_chain) {
+				pending->job.chain = a_chain;
+				if (!::RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "frame values sampling", [&s, pending](const auto&) {
+						{
+							const Snapshot::CopyGroup::MemberScope scope;
+							s.RunPendingSample(*pending);
+						}
+						pending->member.Release();
+					}))
+					::RenderGraph::Fatal("Drawcall Limit Fix", "the frame values' sampling was refused by DCLF's executor");
+			});
+		});
+		if (!joined)
+			::RenderGraph::Fatal("Drawcall Limit Fix", "the frame values' sampling was kicked while no copy group collected (the game half opens one first)");
 		return seq;
 	}
 
-	void FrameValues::Impl::DispatchSample(std::shared_ptr<PendingSample> a_pending)
+	void FrameValues::Impl::ChainPush(ChainEntry a_entry)
 	{
-		if (!::RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "frame values sampling", [this, pending = std::move(a_pending)](const auto&) {
-				if (!pending->claimed.exchange(true, std::memory_order_acq_rel))
-					RunPendingSample(*pending);
-			}))
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the frame values' sampling was refused by DCLF's executor");
+		std::scoped_lock lock(chainLock);
+		chainQueue.push_back(std::move(a_entry));
+		ChainPumpLocked();
+	}
+
+	void FrameValues::Impl::ChainReady(std::uint64_t a_seq, std::function<void(std::uint64_t)> a_dispatch)
+	{
+		std::scoped_lock lock(chainLock);
+		const auto entry = std::ranges::find_if(chainQueue, [a_seq](const ChainEntry& a_entry) { return a_entry.sampling && a_entry.seq == a_seq; });
+		if (entry == chainQueue.end())
+			::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("the frame values' sampling job {} is not on the chain at its copy group's start", a_seq));
+		entry->ready = true;
+		entry->dispatch = std::move(a_dispatch);
+		ChainPumpLocked();
+	}
+
+	void FrameValues::Impl::ChainPumpLocked()
+	{
+		// In kick order. A sampling job waits for its group's start, and every sampling job after it waits behind it. An upload waits
+		// only for the sampling jobs of its ticket and older ones, so an upload of an older ticket passes a sampling job still waiting.
+		// Uploads keep their order among themselves.
+		std::optional<std::uint64_t> waiting;  // the oldest sampling job not ready
+		bool uploadHeld = false;
+		for (auto it = chainQueue.begin(); it != chainQueue.end();) {
+			const bool run = it->sampling ? (it->ready && !waiting) : (!uploadHeld && (!waiting || it->seq < *waiting));
+			if (!run) {
+				if (it->sampling && !waiting)
+					waiting = it->seq;
+				uploadHeld = uploadHeld || !it->sampling;
+				++it;
+				continue;
+			}
+			it->dispatch(++chainPlaced);
+			it = chainQueue.erase(it);
+		}
 	}
 
 	void FrameValues::Impl::RunPendingSample(PendingSample& a_pending)
@@ -3023,29 +2952,10 @@ namespace DCLF
 		RunSample(job);
 		if (snapshotId)
 			StallProbe::OnLookHop(StallProbe::LookHop::SampleOut, 0.0f, 0.0f, snapshotId);
-		if (!job.refusedShading.empty()) {
-			std::vector<ShadingItem> refusedItems;
-			refusedItems.reserve(job.refusedShading.size());
-			for (const auto i : job.refusedShading)
-				refusedItems.push_back(std::move(job.shadingItems[i]));
-			PushRefusedShading(std::move(refusedItems));
-		}
 		// Engine references go to the render thread, never dropped on a worker.
 		for (auto& item : job.shadingItems)
-			if (item.property)  // a refused item's went back with it
+			if (item.property)
 				EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(item.property)));
-	}
-
-	bool FrameValues::RunSampleIfUnstarted()
-	{
-		auto& s = *impl;
-		const auto pending = std::exchange(s.pendingSample, nullptr);
-		if (!pending || pending->claimed.exchange(true, std::memory_order_acq_rel))
-			return false;
-		// The game half's own job, on the thread that kicked it: its leases are not render-side ones.
-		const EngineReadWindow::WindowJob scope;
-		s.RunPendingSample(*pending);
-		return true;
 	}
 
 	bool FrameValues::Kick(std::shared_ptr<const FrameGlobals> a_globals, std::uint64_t a_ticketSample)
@@ -3080,8 +2990,7 @@ namespace DCLF
 		Impl::Job job;
 		job.upload = true;
 		job.seq = seq;
-		// Its place on the chain before the rows it leases for: every sampling job before it has raised them.
-		job.chain = s.chainKicked.fetch_add(1, std::memory_order_acq_rel) + 1;
+		// The rows it leases for were raised by every sampling job kicked before it. Its chain place comes at its dispatch (ChainPumpLocked).
 		job.fieldResources = s.frameFieldOwners = std::make_shared<Impl::ResourceOwners>();
 		job.shadingSlots = s.neededRows[Impl::kShading].load(std::memory_order_acquire);
 		job.globals = a_globals;
@@ -3113,13 +3022,17 @@ namespace DCLF
 		// Batches submitted from here wait for the frame's values. The upload job always signals.
 		host->SetFrameWaitValue(seq);
 		s.kicked = true;
-		if (!::RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "frame values", [&s, job = std::move(job)](const auto&) mutable {
-				s.RunUpload(job);
-				job.leases = {};
-				for (auto& part : job.registered)
-					part.lease = org::services::BackingLease{};
-			}))
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the frame values' producer was refused by DCLF's executor");
+		auto upload = std::make_shared<Impl::Job>(std::move(job));
+		s.ChainPush({ .sampling = false, .ready = true, .seq = a_ticketSample, .dispatch = [&s, upload](std::uint64_t a_chain) {
+						 upload->chain = a_chain;
+						 if (!::RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "frame values", [&s, upload](const auto&) {
+								 s.RunUpload(*upload);
+								 upload->leases = {};
+								 for (auto& part : upload->registered)
+									 part.lease = org::services::BackingLease{};
+							 }))
+							 ::RenderGraph::Fatal("Drawcall Limit Fix", "the frame values' producer was refused by DCLF's executor");
+					 } });
 		return true;
 	}
 
@@ -3273,14 +3186,6 @@ namespace DCLF
 		return s.done.load(std::memory_order_acquire) >= s.seq;
 	}
 
-	void FrameValues::WaitSampled() const
-	{
-		auto& s = *impl;
-		const auto kicked = s.sampleKicked.load(std::memory_order_acquire);
-		for (auto sampled = s.sampledSeq.load(std::memory_order_acquire); sampled < kicked; sampled = s.sampledSeq.load(std::memory_order_acquire))
-			s.sampledSeq.wait(sampled, std::memory_order_acquire);
-	}
-
 	bool FrameValues::SampledKicked() const
 	{
 		const auto& s = *impl;
@@ -3306,11 +3211,6 @@ namespace DCLF
 		t.turnNs = hops.turn.load(std::memory_order_relaxed);
 		t.sampledNs = hops.sampled.load(std::memory_order_relaxed);
 		return t;
-	}
-
-	void FrameValues::NoteRefused()
-	{
-		++impl->refused;
 	}
 
 	const org::async::KeptChunks<BindlessPlacement>* FrameValues::RowsIfDone(bool a_wait) const
@@ -3380,7 +3280,6 @@ namespace DCLF
 		c.sampleUs = s.sampleUs.exchange(0);
 		c.uploadUs = s.uploadUs.exchange(0);
 		c.maxTotalUs = s.maxTotalUs.exchange(0);
-		c.refused = s.refused.exchange(0);
 		c.defects = s.defects.exchange(0);
 		c.failures = s.failures.exchange(0);
 		c.plans = s.plansApplied.exchange(0);

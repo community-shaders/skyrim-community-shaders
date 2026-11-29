@@ -182,20 +182,10 @@ namespace DCLF
 		bool Available() const;
 		/** @brief Diagnostics, render thread. Whether the frame's producer is done, optionally waiting for it. */
 		bool ProducerDone(bool a_wait = false) const;
-		/**
-		 * @brief Any thread. Returns once the newest sampling job has finished reading engine memory.
-		 * Engine writers inside the window call this. Uploads may still run.
-		 */
-		void WaitSampled() const;
 		/** @brief Any thread. Whether the newest sampling job kicked has finished reading engine memory. */
 		bool SampledKicked() const;
 		/** @brief Any thread. Whether the newest sampling job kicked has started. */
 		bool SampleStarted() const;
-		/**
-		 * @brief The kicking thread (the game thread), at the engine-read window's close, where it would otherwise wait for the newest
-		 * sampling job: runs that job here when no frame-critical runner has taken it. True when it ran it.
-		 */
-		bool RunSampleIfUnstarted();
 		/** @brief The newest kicked sampling job's hops on the steady clock (ns), 0 for one it has not reached. A diagnostic. */
 		struct SampleTimes
 		{
@@ -203,8 +193,6 @@ namespace DCLF
 		};
 		/** @brief Any thread. The newest kicked job's hops. Complete once SampledKicked. */
 		SampleTimes NewestSampleTimes() const;
-		/** @brief A pool's sample counts its refused engine-read lease here. */
-		void NoteRefused();
 
 		/**
 		 * @brief Render thread. The rows the render's upload job left, or null while it runs: a copy-on-write view the job took, so a
@@ -220,7 +208,7 @@ namespace DCLF
 		struct Counters
 		{
 			std::uint64_t frames = 0, sampled = 0, settled = 0, seeded = 0, rowsChanged = 0, skins = 0, paletteRowsChanged = 0, shadingSampled = 0, shadingChanged = 0,
-						  wetnessChanged = 0, runs = 0, bytes = 0, sampleUs = 0, uploadUs = 0, maxTotalUs = 0, refused = 0, defects = 0,
+						  wetnessChanged = 0, runs = 0, bytes = 0, sampleUs = 0, uploadUs = 0, maxTotalUs = 0, defects = 0,
 						  failures = 0;
 			std::uint64_t movers = 0, moversDue = 0, roots = 0, rootsDue = 0, moveKeys = 0, moveNodes = 0;
 			// Producers that reused a copy a frame in flight still bound. Their uploads waited for it on the GPU.

@@ -6,7 +6,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
 #include "Snapshot/EngineReads.h"
 
-#include "Features/DrawcallLimitFix/Core/Engine/EngineReadWindow.h"
+#include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/PrimaryCull.h"
 #include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
 #include "RenderGraph/Fatal.h"
@@ -401,8 +401,8 @@ namespace DCLF
 					(!unheld && a_parent && std::ranges::binary_search(*set, static_cast<const void*>(a_parent))))
 					categoryEdits.fetch_add(1, std::memory_order_release);
 		}
-		// The frame start's leased captures assume nothing in the world is attached or detached inside the window. Count what breaks that.
-		if (a_inWorld && EngineReadWindow::IsOpen()) {
+		// The copy group's captures assume nothing in the world is attached or detached while it runs. Count what breaks that.
+		if (a_inWorld && Snapshot::CopyGroup::Active()) {
 			const auto thread = static_cast<std::uint32_t>(::GetCurrentThreadId());
 			(thread == renderThread.load(std::memory_order_relaxed) ? windowEditsRender : windowEditsOther).fetch_add(1, std::memory_order_relaxed);
 			std::uint32_t none = 0;

@@ -77,7 +77,7 @@ namespace DCLF
 		// An attach, a detach or a switch still wakes.
 		const bool renderToggle = a_source == SceneWake::Hidden || a_source == SceneWake::Leaf || a_source == SceneWake::PropertyUpdate ||
 		                          a_source == SceneWake::AlphaUpdate || a_source == SceneWake::PropertyEvent;
-		if (renderToggle && EngineReadWindow::IsOpen()) {
+		if (renderToggle && Snapshot::CopyGroup::Active()) {
 			scenePassDeferred[static_cast<std::size_t>(a_source)].count.fetch_add(1, std::memory_order_relaxed);
 			return;
 		}
@@ -163,8 +163,8 @@ namespace DCLF::Scene
 		const std::uint64_t eventsOnlyBefore = pumpStats.eventsOnly;
 		// On the lane no engine memory may be read without a lease.
 		sceneWorkThread = true;
-		const bool marked = EngineReadWindow::sceneWork;
-		EngineReadWindow::sceneWork = true;
+		const bool marked = Snapshot::CopyGroup::sceneWork;
+		Snapshot::CopyGroup::sceneWork = true;
 		// Inputs posted after this belong to the next pass, and their post wakes it.
 		TakeFrameInputs();
 		try {
@@ -183,7 +183,7 @@ namespace DCLF::Scene
 			holdLostMembers = false;
 			inSceneTask = false;
 		}
-		EngineReadWindow::sceneWork = marked;
+		Snapshot::CopyGroup::sceneWork = marked;
 		const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 		auto& ps = pumpStats;
 		ps.passMs.push_back(ms);
