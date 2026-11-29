@@ -1,0 +1,103 @@
+# map-animation: how the update rate and the frame-job tail scale with animating NPCs. Pinned scene, stall probe on, no frame limit.
+# Segments (stall probe marks): n0 (the scene's own actors), n40 (40 melee bandits placed at the player), n80 (40 more).
+# Combat AI off (tcai) and god mode, so the placed actors stand and animate. Compose with a mode.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+exclusive = true
+
+[cs]
+stall_probe = true
+
+[game]
+uncapped = true
+
+[saved_settings.Advanced]
+"Update Rate Cap" = 0
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 20
+do = "mark"
+arg = "n0"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 12
+do = "console"
+arg = "player.placeatme 1bcd8 40"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 6
+do = "mark"
+arg = "n40"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 12
+do = "console"
+arg = "player.placeatme 1bcd8 40"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 6
+do = "mark"
+arg = "n80"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 12
+do = "exit"
+
+[expect]
+reach = "world-ready"
