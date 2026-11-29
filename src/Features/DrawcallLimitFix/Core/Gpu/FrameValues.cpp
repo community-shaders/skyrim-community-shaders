@@ -846,6 +846,7 @@ namespace DCLF
 		{
 			Job job;
 			std::uint64_t snapshotId = 0;
+			std::int64_t dispatchNs = 0;  // the stall probe's parts: when the chain dispatched it
 			Snapshot::CopyGroup::Member member;  // the job's place in its copy group, released once it read the engine
 		};
 		void RunPendingSample(PendingSample& a_pending);
@@ -917,13 +918,22 @@ namespace DCLF
 		}
 	}
 
+	namespace
+	{
+		// The stall probe's parts: the snapshot of the sampling job this thread runs, 0 for none.
+		thread_local std::uint64_t t_partSnapshot = 0;
+	}
+
 	void FrameValues::Impl::RunSample(Job& a_job)
 	{
 		DCLF_ZONE("CS.DCLF.FrameValues.SampleJob");
 		const auto queued = std::chrono::steady_clock::now();
 		HopNow(a_job.seq).start.store(SteadyNs(), std::memory_order_relaxed);
 		startedSeq.store(a_job.seq, std::memory_order_release);
-		WaitTurn(a_job.chain);
+		{
+			const StallProbe::GroupPartScope part(StallProbe::GroupPart::SampleTurn, t_partSnapshot);
+			WaitTurn(a_job.chain);
+		}
 		HopNow(a_job.seq).turn.store(SteadyNs(), std::memory_order_relaxed);
 		NoteLongWait(queued, "the sampling job's wait for its chain turn", a_job.seq);
 		pendingFieldValues.insert(pendingFieldValues.end(), a_job.fieldValues.begin(), a_job.fieldValues.end());
@@ -1397,6 +1407,7 @@ namespace DCLF
 	{
 		DCLF_ZONE("CS.DCLF.FrameValues.Sample");
 		const auto& work = *a_job.plan;
+		std::optional<StallProbe::GroupPartScope> part(std::in_place, StallProbe::GroupPart::SampleBegin, t_partSnapshot);
 		TracyCZoneN(sBegin, "CS.DCLF.FV.S.BeginBuild", true);
 		BeginSampledBuild(rows);
 		BeginSampledBuild(palettes);
@@ -1419,6 +1430,7 @@ namespace DCLF
 			blockOwner.resize(paletteOut.size() / 2, nullptr);
 		TracyCZoneEnd(sBegin);
 		MarkDue(a_job);
+		part.emplace(StallProbe::GroupPart::SampleList, t_partSnapshot);
 		TracyCZoneN(sList, "CS.DCLF.FV.S.ListItems", true);
 		auto& items = sampleItems;
 		items.clear();
@@ -1452,6 +1464,11 @@ namespace DCLF
 			ListItem(item, true, false, slots, blocks, items);
 		TracyCZoneValue(sList, items.size());
 		TracyCZoneEnd(sList);
+		if (t_partSnapshot) {
+			const auto palettesListed = std::ranges::count_if(items, [](const Listed& a_listed) { return a_listed.palette; });
+			part->Values(static_cast<std::uint32_t>(items.size()), static_cast<std::uint32_t>(palettesListed));
+		}
+		part.emplace(StallProbe::GroupPart::SampleRootViews, t_partSnapshot);
 		TracyCZoneN(sRoots0, "CS.DCLF.FV.S.MarkRootsAndRootView", true);
 		MarkSampledRoots();
 		const SampleOut sampleOut{ out, paletteOut, rowPrevious, Snapshot::FrameCamera::Owned(), hiddenRoot };
@@ -1463,15 +1480,19 @@ namespace DCLF
 		SampleBounds(items, sampleBounds);
 		changed.resize(sampleBounds.size() - 1);
 		TracyCZoneEnd(sRoots0);
+		part.reset();
 		TracyCZoneN(sItems, "CS.DCLF.FV.S.SampleItems", true);
 		SampleItems(a_job, items, sampleOut, changed);
 		TracyCZoneEnd(sItems);
+		part.emplace(StallProbe::GroupPart::SampleRoots, t_partSnapshot);
+		part->Values(static_cast<std::uint32_t>(dueRoots.size()));
 		TracyCZoneN(sRoots, "CS.DCLF.FV.S.SampleRoots", true);
 		TracyCZoneValue(sRoots, dueRoots.size());
 		// Roots write their dependents' sun entries and fade nodes after the items.
 		std::vector<std::vector<std::uint32_t>> rootChanged(dueRoots.size());
 		SampleRoots(sampleOut, rootChanged);
 		TracyCZoneEnd(sRoots);
+		part.emplace(StallProbe::GroupPart::SampleMark, t_partSnapshot);
 		TracyCZoneN(sMarked, "CS.DCLF.FV.S.MarkSampled", true);
 		std::uint64_t marked = 0, paletteMarked = 0;
 		MarkSampled(changed, rootChanged, marked, paletteMarked);
@@ -1489,7 +1510,10 @@ namespace DCLF
 		listedSlots.clear();
 		listedBlocks.clear();
 		TracyCZoneEnd(sMarked);
+		part.emplace(StallProbe::GroupPart::SampleShading, t_partSnapshot);
+		part->Values(static_cast<std::uint32_t>(a_job.shadingItems.size()));
 		SampleShadingRows(a_job, a_job.shadingSlots);
+		part.emplace(StallProbe::GroupPart::SampleRegistered, t_partSnapshot);
 		DCLF_ZONE_NAMED(sRegistered, "CS.DCLF.FV.S.Registered", true);
 		ForEachRegistered(a_job, Pools::GameSide, [](const Extensions::FrameValuePoolEntry& a_entry, Api::FrameValuePoolProducer& a_producer) { a_entry.sample(a_producer); });
 	}
@@ -1731,12 +1755,31 @@ namespace DCLF
 		// A class's beginRun belongs to the producer alone, so run it before the parallel loop.
 		PaletteRuns paletteRuns;
 		BeginPaletteRuns(a_job, a_items, paletteRuns);
+		// The stall probe's parts: the loop's wall time against its chunks' summed time and CPU.
+		const auto partId = t_partSnapshot;
+		const auto loopThread = ::GetCurrentThreadId();
+		const auto loopBegin = partId ? StallProbe::ClockNs() : 0;
+		std::atomic<std::int64_t> chunkNs{ 0 }, chunkCycles{ 0 };
+		std::atomic<std::uint32_t> helperChunks{ 0 };
 		executor.ParallelFor("CS.DCLF.FrameValues.Items", a_changed.size(), 1, [&](std::size_t a_begin, std::size_t a_end) {
+			const auto begin = partId ? StallProbe::ClockNs() : 0;
+			const auto cycles = partId ? StallProbe::ThreadCycles() : 0;
 			for (std::size_t c = a_begin; c < a_end; ++c) {
 				DCLF_ZONE("CS.DCLF.FrameValues.Items");
 				SampleChunk(a_job, a_items, paletteRuns, sampleBounds[c], sampleBounds[c + 1], a_out, a_changed[c]);
 			}
+			if (partId) {
+				chunkNs.fetch_add(StallProbe::ClockNs() - begin, std::memory_order_relaxed);
+				chunkCycles.fetch_add(StallProbe::ThreadCycles() - cycles, std::memory_order_relaxed);
+				if (::GetCurrentThreadId() != loopThread)
+					helperChunks.fetch_add(1, std::memory_order_relaxed);
+			}
 		});
+		if (partId) {
+			const auto chunks = static_cast<std::uint32_t>(a_changed.size());
+			StallProbe::OnGroupPart(StallProbe::GroupPart::SampleItems, loopBegin, StallProbe::ClockNs(), partId, chunks, helperChunks.load());
+			StallProbe::OnGroupPart(StallProbe::GroupPart::SampleItemsWork, 0, chunkNs.load(), partId, chunks, 0, nullptr, chunkCycles.load());
+		}
 		for (std::size_t c = 0; c < paletteRuns.size(); ++c)
 			if (paletteRuns[c].entry)
 				paletteRuns[c].entry->contribution.endRun({ a_job.paletteInputs[c], paletteRuns[c].items });
@@ -2808,6 +2851,8 @@ namespace DCLF
 		std::vector<ShadingFieldValue> a_fieldValues, std::shared_ptr<const FrameGlobals> a_globals, std::shared_ptr<RootViews> a_rootViews)
 	{
 		auto& s = *impl;
+		const auto& kickBuilding = Snapshot::Building();
+		const StallProbe::GroupPartScope kickPart(StallProbe::GroupPart::Kick, kickBuilding ? kickBuilding->id : 0);
 		TracyCZoneN(kStart, "CS.DCLF.FV.K.FrameStartRegistered", true);
 		// Runs whether or not the ticket has a sampling job.
 		Impl::FrameStartRegistered(a_globals);
@@ -2889,6 +2934,8 @@ namespace DCLF
 			pending->member = std::move(a_member);
 			s.ChainReady(seq, [&s, pending](std::uint64_t a_chain) {
 				pending->job.chain = a_chain;
+				if (pending->snapshotId)
+					pending->dispatchNs = StallProbe::ClockNs();
 				if (!::RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "frame values sampling", [&s, pending](const auto&) {
 						{
 							const Snapshot::CopyGroup::MemberScope scope;
@@ -2949,9 +2996,16 @@ namespace DCLF
 		const auto snapshotId = a_pending.snapshotId;
 		if (snapshotId)
 			StallProbe::OnLookHop(StallProbe::LookHop::SampleIn, 0.0f, 0.0f, snapshotId);
+		const auto startNs = snapshotId ? StallProbe::ClockNs() : 0;
+		const auto cycles = snapshotId ? StallProbe::ThreadCycles() : 0;
+		t_partSnapshot = snapshotId;
 		RunSample(job);
-		if (snapshotId)
+		t_partSnapshot = 0;
+		if (snapshotId) {
 			StallProbe::OnLookHop(StallProbe::LookHop::SampleOut, 0.0f, 0.0f, snapshotId);
+			StallProbe::OnGroupPart(StallProbe::GroupPart::SampleJob, a_pending.dispatchNs, StallProbe::ClockNs(), snapshotId,
+				static_cast<std::uint32_t>((startNs - a_pending.dispatchNs) / 1000), 0, nullptr, StallProbe::ThreadCycles() - cycles);
+		}
 		// Engine references go to the render thread, never dropped on a worker.
 		for (auto& item : job.shadingItems)
 			if (item.property)

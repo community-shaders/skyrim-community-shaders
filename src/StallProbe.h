@@ -192,6 +192,64 @@ namespace StallProbe
 	*/
 	void OnLookHop(LookHop a_hop, float a_value, float a_value2 = 0.0f, std::uint64_t a_id = 0) noexcept;
 
+	/** @brief The copy group's parts (rw-a5.md): what the time from the render-safe barrier to the group's end is made of. */
+	enum class GroupPart : std::uint8_t
+	{
+		Open,              // the update's group opened (value: the barrier round it waits for, 0 for none; value2: the group's id)
+		Barrier,           // the render-safe barrier fired (value: its round); id 0
+		Start,             // the group started (value: 1 at the barrier, 0 at once; value2: its members then)
+		Seal,              // the update's game-side end sealed it
+		End,               // its completion: begin to end is the release of the engine (value2: its members)
+		Member,            // a Submit member's job, name set (value: dispatch to start, us)
+		Kick,              // FrameValues::KickSample on the main thread
+		SampleJob,         // the sampling job from its dispatch to its end (value: dispatch to start, us)
+		SampleTurn,        // the job's wait for its chain turn
+		SampleBegin,       // the sampled builds and MarkDue
+		SampleList,        // listing the items (value: items, value2: items with a palette)
+		SampleRootViews,   // roots marked and the root views applied
+		SampleItems,       // the items' parallel loop (value: chunks, value2: chunks run by other threads)
+		SampleItemsWork,   // that loop's chunks: end - begin is their summed time, the cycles their summed CPU (value: chunks)
+		SampleRoots,       // the roots' loop (value: due roots)
+		SampleMark,        // the sampled rows marked
+		SampleShading,     // the shading rows (value: items)
+		SampleRegistered,  // the registered game-side pools
+		kCount
+	};
+
+	/**
+	* @brief Records one copy-group part for stall-group.csv: steady-clock times (ClockNs), a snapshot id, two values, a name for
+	* members and the part's CPU cycles on its thread (ThreadCycles at both ends; -1 for none). Any thread. Only with the stall probe on.
+	*/
+	void OnGroupPart(GroupPart a_part, std::int64_t a_beginNs, std::int64_t a_endNs, std::uint64_t a_id, std::uint32_t a_value = 0, std::uint32_t a_value2 = 0,
+		const char* a_name = nullptr, std::int64_t a_cycles = -1) noexcept;
+
+	/** @brief steady_clock in nanoseconds. */
+	std::int64_t ClockNs() noexcept;
+
+	/** @brief The calling thread's CPU cycles (QueryThreadCycleTime). The report turns them into time. */
+	std::int64_t ThreadCycles() noexcept;
+
+	/** @brief Times one part on this thread when the stall probe is on and a_id is not 0. */
+	class GroupPartScope
+	{
+	public:
+		GroupPartScope(GroupPart a_part, std::uint64_t a_id) noexcept;
+		~GroupPartScope();
+		GroupPartScope(const GroupPartScope&) = delete;
+		GroupPartScope& operator=(const GroupPartScope&) = delete;
+		void Values(std::uint32_t a_value, std::uint32_t a_value2 = 0) noexcept
+		{
+			value = a_value;
+			value2 = a_value2;
+		}
+
+	private:
+		GroupPart part;
+		std::uint64_t id;
+		std::int64_t begin = 0, cycles = 0;
+		std::uint32_t value = 0, value2 = 0;
+	};
+
 	/** @brief QueryPerformanceCounter. */
 	std::int64_t Now() noexcept;
 

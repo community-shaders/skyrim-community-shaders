@@ -103,6 +103,9 @@ namespace Snapshot::CopyGroup
 		{
 			a_group.started = true;
 			a_group.startNs = NowNs();
+			if (a_group.snapshot)
+				StallProbe::OnGroupPart(StallProbe::GroupPart::Start, static_cast<std::int64_t>(a_group.startNs), static_cast<std::int64_t>(a_group.startNs),
+					a_group.snapshot, a_atBarrier ? 1u : 0u, static_cast<std::uint32_t>(a_group.members.load(std::memory_order_relaxed)));
 			AddMax(stats.openToStartNs, stats.openToStartMaxNs, a_group.startNs - a_group.openNs);
 			(a_atBarrier ? stats.barrierStarts : stats.atOnce).fetch_add(1, std::memory_order_relaxed);
 			return std::exchange(a_group.onStart, {});
@@ -139,9 +142,13 @@ namespace Snapshot::CopyGroup
 
 		void Complete(Group& a_group)
 		{
+			const auto completeNs = NowNs();
 			if (a_group.update)
 				ReleaseEngine(a_group);
 			const auto now = NowNs();
+			if (a_group.snapshot)
+				StallProbe::OnGroupPart(StallProbe::GroupPart::End, static_cast<std::int64_t>(completeNs), static_cast<std::int64_t>(now), a_group.snapshot, 0,
+					static_cast<std::uint32_t>(a_group.members.load(std::memory_order_relaxed)));
 			AddMax(stats.startToDoneNs, stats.startToDoneMaxNs, now - a_group.startNs);
 			if (a_group.sealNs && now >= a_group.sealNs) {
 				AddMax(stats.sealToDoneNs, stats.sealToDoneMaxNs, now - a_group.sealNs);
@@ -182,6 +189,9 @@ namespace Snapshot::CopyGroup
 				if (Scheduling::EngineJobs::RenderSafeRounds() < round)
 					group->round = round;
 				stats.updateGroups.fetch_add(1, std::memory_order_relaxed);
+				if (group->snapshot)
+					StallProbe::OnGroupPart(StallProbe::GroupPart::Open, static_cast<std::int64_t>(group->openNs), static_cast<std::int64_t>(group->openNs), group->snapshot,
+						static_cast<std::uint32_t>(group->round), static_cast<std::uint32_t>(group->id));
 			}
 			stats.groups.fetch_add(1, std::memory_order_relaxed);
 			for (auto& start : std::exchange(a_s.nextStarts, {}))
@@ -251,6 +261,10 @@ namespace Snapshot::CopyGroup
 		void OnRenderSafe(std::uint64_t a_round) noexcept
 		{
 			auto& s = Get();
+			if (StallProbe::On()) {
+				const auto now = StallProbe::ClockNs();
+				StallProbe::OnGroupPart(StallProbe::GroupPart::Barrier, now, now, 0, static_cast<std::uint32_t>(a_round));
+			}
 			std::shared_ptr<Group> group;
 			Starts starts;
 			{
@@ -280,6 +294,11 @@ namespace Snapshot::CopyGroup
 			group = std::move(a_other.group);
 		}
 		return *this;
+	}
+
+	std::uint64_t Member::Snapshot() const
+	{
+		return group ? group->snapshot : 0;
 	}
 
 	void Member::Release()
@@ -374,10 +393,17 @@ namespace Snapshot::CopyGroup
 	{
 		Join([a_name, job = std::move(a_job)](Member a_member) mutable {
 			auto held = std::make_shared<Member>(std::move(a_member));
-			if (!::RenderGraph::Frame::Detach(::RenderGraph::Frame::Executor::Preparation, a_name, [held, job = std::move(job)]() mutable {
+			const auto snapshot = StallProbe::On() ? held->Snapshot() : 0;
+			const auto dispatchNs = snapshot ? StallProbe::ClockNs() : 0;
+			if (!::RenderGraph::Frame::Detach(::RenderGraph::Frame::Executor::Preparation, a_name, [a_name, held, snapshot, dispatchNs, job = std::move(job)]() mutable {
 					{
 						const MemberScope scope;
+						const auto begin = snapshot ? StallProbe::ClockNs() : 0;
+						const auto cycles = snapshot ? StallProbe::ThreadCycles() : 0;
 						job();
+						if (snapshot)
+							StallProbe::OnGroupPart(StallProbe::GroupPart::Member, begin, StallProbe::ClockNs(), snapshot,
+								static_cast<std::uint32_t>((begin - dispatchNs) / 1000), 0, a_name, StallProbe::ThreadCycles() - cycles);
 					}
 					held->Release();
 				}))
@@ -406,6 +432,8 @@ namespace Snapshot::CopyGroup
 			group->renders = a_renders;
 			group->sealNs = NowNs();
 		}
+		if (group->snapshot)
+			StallProbe::OnGroupPart(StallProbe::GroupPart::Seal, static_cast<std::int64_t>(group->sealNs), static_cast<std::int64_t>(group->sealNs), group->snapshot, a_renders);
 		if (started)
 			Started(group, std::move(starts));
 		if (group->refs.load(std::memory_order_acquire) == 1)

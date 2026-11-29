@@ -45,6 +45,8 @@ namespace Snapshot::CopyGroup
 		/** @brief Ends the member. The last member to end runs the group's completion here. */
 		void Release();
 		explicit operator bool() const { return group != nullptr; }
+		/** @brief The snapshot its group was opened for (0 outside an update or after the release). For the stall probe's parts. */
+		std::uint64_t Snapshot() const;
 
 	private:
 		friend Member Take(const std::shared_ptr<Group>&);

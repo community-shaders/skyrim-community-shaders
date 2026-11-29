@@ -19,6 +19,8 @@
 #include <string_view>
 #include <vector>
 
+#include <intrin.h>
+
 namespace StallProbe
 {
 	namespace
@@ -90,6 +92,19 @@ namespace StallProbe
 		};
 		// About nine minutes at 60 updates a second with ten hops an update.
 		constexpr std::size_t kHops = 1 << 19;
+		// The copy group's parts: about twenty an update, so about three minutes at 300 updates a second.
+		constexpr std::size_t kGroupParts = 1 << 20;
+		struct GroupPartRecord
+		{
+			std::int64_t beginNs = 0, endNs = 0, cycles = -1;
+			std::uint64_t id = 0;
+			const char* name = nullptr;
+			std::uint32_t thread = 0, value = 0, value2 = 0;
+			GroupPart part = GroupPart::kCount;
+		};
+		constexpr const char* kGroupPartNames[static_cast<std::size_t>(GroupPart::kCount)] = { "open", "barrier", "start", "seal", "end", "member", "kick",
+			"sample_job", "sample_turn", "sample_begin", "sample_list", "sample_root_views", "sample_items", "sample_items_work", "sample_roots",
+			"sample_mark", "sample_shading", "sample_registered" };
 		constexpr const char* kHopNames[static_cast<std::size_t>(LookHop::kCount)] = { "poll", "agent_in", "agent_out", "delta_in",
 			"delta_out", "player_in", "player_out", "camera_state", "capture", "camera_out", "sample_in", "sample_out", "draw_in", "draw_out",
 			"update_end", "job_end", "player_moved", "stage", "barrier", "group_in", "group_out" };
@@ -124,6 +139,11 @@ namespace StallProbe
 			std::vector<std::tuple<std::int64_t, std::int32_t, std::int32_t>> looks;  // under lookMutex: the look steps' poll times and counts (x, y)
 			std::unique_ptr<Hop[]> hops = std::make_unique<Hop[]>(kHops);
 			std::atomic<std::size_t> hopCount{ 0 };
+			std::unique_ptr<GroupPartRecord[]> groupParts = std::make_unique<GroupPartRecord[]>(kGroupParts);
+			std::atomic<std::size_t> groupPartCount{ 0 };
+			// The cycle counter against the steady clock at the start, so the report can turn thread cycles into time.
+			std::int64_t startNs = 0;
+			std::uint64_t startTsc = 0;
 			// The player's root bone, found on the main thread; every one found is held to the end, so any thread may read it.
 			std::atomic<RE::NiAVObject*> bone{ nullptr };
 			const RE::NiAVObject* boneRoot = nullptr;              // main thread
@@ -256,6 +276,19 @@ namespace StallProbe
 				}
 			}
 			{
+				// QueryThreadCycleTime counts at the invariant TSC's rate on current CPUs.
+				const double nsPerCycle = static_cast<double>(SteadyNs() - s.startNs) / static_cast<double>(std::max<std::uint64_t>(1, __rdtsc() - s.startTsc));
+				std::ofstream out(directory / "stall-group.csv");
+				out << "begin_ns,end_ns,cpu_ns,thread,part,id,value,value2,name\n";
+				const auto parts = std::min(s.groupPartCount.load(std::memory_order_acquire), kGroupParts);
+				for (std::size_t i = 0; i < parts; ++i) {
+					const auto& r = s.groupParts[i];
+					out << r.beginNs << ',' << r.endNs << ',' << (r.cycles < 0 ? -1 : static_cast<std::int64_t>(static_cast<double>(r.cycles) * nsPerCycle)) << ','
+						<< r.thread << ',' << kGroupPartNames[static_cast<std::size_t>(r.part)] << ',' << r.id << ',' << r.value << ',' << r.value2 << ",\""
+						<< (r.name ? r.name : "") << "\"\n";
+				}
+			}
+			{
 				std::ofstream out(directory / "stall-looks.csv");
 				out << "poll_ns,counts,counts_y\n";
 				std::scoped_lock lock(s.lookMutex);
@@ -308,6 +341,8 @@ namespace StallProbe
 			if (!Switches::On("CS_STALL_PROBE"))
 				return false;
 			g_state = new State();
+			g_state->startNs = SteadyNs();
+			g_state->startTsc = __rdtsc();
 			Testing::RegisterExitReport(&Report);
 			logger::info("[StallProbe] on: game updates, their parts and Presents are timed (stall-updates.csv, stall-renders.csv at exit)");
 			return true;
@@ -561,6 +596,45 @@ namespace StallProbe
 			return;
 		std::scoped_lock lock(g_state->lookMutex);
 		g_state->looks.push_back({ SteadyNs(), a_counts, a_countsY });
+	}
+
+	void OnGroupPart(GroupPart a_part, std::int64_t a_beginNs, std::int64_t a_endNs, std::uint64_t a_id, std::uint32_t a_value, std::uint32_t a_value2,
+		const char* a_name, std::int64_t a_cycles) noexcept
+	{
+		if (!On())
+			return;
+		auto& s = *g_state;
+		const auto at = s.groupPartCount.fetch_add(1, std::memory_order_relaxed);
+		if (at >= kGroupParts)
+			return;
+		s.groupParts[at] = { a_beginNs, a_endNs, a_cycles, a_id, a_name, ::GetCurrentThreadId(), a_value, a_value2, a_part };
+	}
+
+	std::int64_t ClockNs() noexcept
+	{
+		return SteadyNs();
+	}
+
+	std::int64_t ThreadCycles() noexcept
+	{
+		ULONG64 cycles = 0;
+		::QueryThreadCycleTime(::GetCurrentThread(), &cycles);
+		return static_cast<std::int64_t>(cycles);
+	}
+
+	GroupPartScope::GroupPartScope(GroupPart a_part, std::uint64_t a_id) noexcept :
+		part(a_part), id(On() ? a_id : 0)
+	{
+		if (id) {
+			begin = SteadyNs();
+			cycles = ThreadCycles();
+		}
+	}
+
+	GroupPartScope::~GroupPartScope()
+	{
+		if (id)
+			OnGroupPart(part, begin, SteadyNs(), id, value, value2, nullptr, ThreadCycles() - cycles);
 	}
 
 	void OnLookHop(LookHop a_hop, float a_value, float a_value2, std::uint64_t a_id) noexcept
