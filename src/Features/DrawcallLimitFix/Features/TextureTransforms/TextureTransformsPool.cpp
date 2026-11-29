@@ -11,12 +11,13 @@
 #include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 
+#include <ankerl/unordered_dense.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstring>
 #include <functional>
-#include <unordered_map>
 
 namespace DCLF::Features::TextureTransforms
 {
@@ -46,7 +47,9 @@ namespace DCLF::Features::TextureTransforms
 				return material ^ (components * 31u) ^ (a_key.workingColour ? 0x9e3779b9u : 0u);
 			}
 		};
-		using Values = std::unordered_map<ValueKey, std::array<float, 4>, ValueKeyHash>;
+		// A flat map: the game half fills one with every installed entry each ticket (about 5,400), and a node map's allocations
+		// cost most of the read's time on the main thread (rw-a5.md).
+		using Values = ankerl::unordered_dense::map<ValueKey, std::array<float, 4>, ValueKeyHash>;
 
 		ValueKey KeyOf(const TextureTransformList::Entry& a_entry) { return { a_entry.material, a_entry.components, a_entry.workingColour }; }
 
@@ -72,7 +75,7 @@ namespace DCLF::Features::TextureTransforms
 			for (const auto& entry : list->entries) {
 				float read[4];
 				Read(entry, buffer, space, read);
-				(*values)[KeyOf(entry)] = { read[0], read[1], read[2], read[3] };
+				values->insert_or_assign(KeyOf(entry), std::array<float, 4>{ read[0], read[1], read[2], read[3] });
 			}
 			published.store(std::move(values), std::memory_order_release);
 		}
