@@ -176,7 +176,7 @@ vanilla's pairing of camera and poses.
 
 Synthesis of the five maps: [main-loop.md](../engine-threading/main-loop.md), [animation.md](../engine-threading/animation.md),
 [scenegraph-culling.md](../engine-threading/scenegraph-culling.md), [physics-movement.md](../engine-threading/physics-movement.md)
-(still being finished when this was written), [render-effects.md](../engine-threading/render-effects.md). Section numbers below
+, [render-effects.md](../engine-threading/render-effects.md). Section numbers below
 point into them.
 
 ### 3.1 What "non-render-safe" is
@@ -272,8 +272,9 @@ months. Risk: high.
 
 - **Main iteration**, at the main thread's rate: the input poll, `PlayerCharacter::Update` and the camera, the UI job's work for
   the player's menus, CS's capture and publish, `GameThread::Post` tasks. It reads NPC state only from the front copy.
-- **Lane step**, at its own rate on the host threads: lists 2-7 for NPCs (actor update, movement, animation, ragdolls, Cell
-  animations with the NPC world pass, Non render-safe AI's NPC part, face morphing), ending at the sync point.
+- **Lane step**, at a fixed rate on the host threads (see Havok below): lists 2-7 for NPCs (actor update, movement,
+  animation, ragdolls, Cell animations with the Havok step and the NPC world pass, Non render-safe AI's NPC part, face
+  morphing), ending at the sync point.
 - **Sync point**, once per lane step, on the main thread between two iterations: the back-to-front copy (B4), the `BSTaskPool`
   drain, SKSE tasks, Papyrus' pumps and IO completions, `gFrameCounter` +1 (N4), the stage reset for the lane's next step, and
   a new SKSE message, "simulation step published", so plugins can do their NPC work there.
@@ -286,11 +287,26 @@ months. Risk: high.
 
 Blockers and mitigations:
 
-- **Havok.** The player's character controller and the NPCs' share one world, stepped inside Cell animations (physics 2).
-  First version: keep the Havok step and NPC movement in the main iteration, at its rate, under the world lock the engine already
-  has (`bUseWorldLock:HAVOK`, default 1: the step takes `LockForWrite`, physics 2). NPC bodies keyframed from bones read the
-  front copy. Only animation, the NPC world pass, AI and face morphs go to the lane. Second version, if B1 shows Havok matters: a
-  lane-owned fixed-step world, with the player's controller queries under the read lock.
+- **Havok, and the lane's rate.** The world is stepped in Cell animations on a JobThread under the world write lock
+  (`bUseWorldLock:HAVOK`, default 1), already in fixed psi steps (`fMaxTime` 1/60, at most 3 a update, the rest carried)
+  (physics 2, 2.1). Behaviour graphs re-register their step listeners at every step, so NPC animation and the physics step are
+  in lockstep by design (physics summary). That decides the lane's shape, with physics 8.1 and animation F4 together:
+  - The lane is a **fixed-rate simulation tick** (60 Hz first, the psi step's rate): NPC movement, the ragdoll drive, NPC
+    animation (graph update and generate), the Havok step, the NPC world pass, ragdoll post physics and managed nodes. The
+    engine's anim interp (4-12 Hz for far NPCs, animation F4) already runs inside it.
+  - The main iteration keeps the **player's** controller and 3D update every iteration (input latency), split from the NPC
+    movement list. The player's controller integrates against the world between lane steps under the read side of the same
+    lock; the step holds the write side (physics 4.5).
+  - The display interpolates NPC transforms between the last two lane ticks. CS's render side already interpolates by render
+    delta (`VisualDelta`, rule 8) and keeps per-render previous transforms (rule 9); with B3's tagged copies it has both ticks.
+  - Blockers: `fMaxTime` set by users or SSE Display Tweaks (`1/fps` makes every update a psi step; the lane must own its own
+    rate); readers of physics-driven transforms between ticks (scripts, `GetPosition`, AI picking) see the last tick, which is
+    what B4's front copy gives them; cell attach's warm start steps on the attaching thread (AE 77921, physics 2.3) and must move
+    to the sync point; HDT-SMP reads bones at a fixed point before DrawFrame and solves on TBB between updates (physics 5.1, hook
+    offsets SE +0x56D / AE +0x9DC), so it binds to the lane's sync point or runs in lockstep mode; CBPC most likely runs in the
+    task-queue job (physics 5.2, inferred).
+  - Physics 8.2 (step off the critical path, apply at the next update) is the larger split; it adds an update of physics
+    latency and every node write would need staging. Not needed once the lane exists.
 - **AI reads the player.** "Wait Player Update 1" orders NPC AI after the player's movement (main-loop 3). The lane takes a
   player snapshot (position, actor values, combat target) at its sync point and AI reads that. NPC reactions are then up to one
   lane step late; at a 60 Hz lane and a 120-240 Hz main iteration, that is what the engine already does for far NPCs.
@@ -319,7 +335,7 @@ camera at the render rate. Do only if B5 is not taken.
 
 ```
 Stage A (A1-A4) -> B2 (B2's release at the group's end is A4)
-B1 (measure)    -> sizes B2's thread work; decides B5's first version (animation only, or with Havok)
+B1 (measure)    -> sizes B2's thread work and the lane's first rate
 B3 (publish)    -> B4 (back buffers reuse the same choke points) -> B5 (lane)
 B2's per-iteration split (render-effects 5.1) -> B5 (a main iteration without a step)
 ```
