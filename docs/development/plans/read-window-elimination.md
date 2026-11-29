@@ -13,6 +13,26 @@ the engine (Stage B). Stage B's goal, from the user: remove the engine's "non-re
 thread's update rate (and so input) no longer depends on the engine's other updates. For example, today many animating NPCs
 lower the main thread's update rate.
 
+## Summary
+
+- **The window is a race by design.** Leases are refused when a chunk starts after Close; decision 292 fixed that for the
+  sampling job by making Close wait (0.3-1.2 ms an update on the main thread), and eleven other takers still drop work. The window
+  also opens too early: the engine's list 3 (movement, animation) and the head of list 4 (UI, Process lists) are still running
+  at Open in 2-14% of updates at 4 CPUs (measured). Poses are safe (the animation job writes bone locals; world transforms come
+  later), but the animation job's equipment attaches run beside DCLF's structure walks. One taker ignores its lease (D1).
+- **Stage A** (about 3-4 weeks): read engine state only in a **copy group** that starts at a render-safe barrier CS's
+  scheduler can see (list 3 and list 4's pre-shadow jobs done) and whose end releases the engine's later writers (stage
+  events 5-9, the frame counter, the mask clear, S7). Nothing is refused, so leases, refusals, owed items, Close's wait,
+  `WindowWriters` and `Suspend` all go. The main thread stops waiting for CS's copy.
+- **Stage B**: in native the engine's render-safety rule is already off the render side; what ties the main thread to NPC work
+  is the one-step contract (the joins W3 and W6). The path to the user's goal: measure the crowd (B1), shrink the joins (B2),
+  writers publish their values (B3), versioned NPC poses for main-thread readers (B4), then a **simulation lane**: a fixed-rate
+  NPC tick (animation, movement, Havok, world pass) with a sync point for the task pool, SKSE tasks and Papyrus, and the
+  player's update in a main iteration at its own rate (B5). Mods that hook actor update, animation or physics are the main
+  blocker; a lockstep compatibility mode, a published sync-point message and per-NPC lockstep for interacting NPCs mitigate it.
+- **First step:** A1 (the D1 fix, hours) with A2 (the barrier, 2-3 days). A2 is a measurement as much as a fix: once the
+  barrier exists, the overlap script shows the window no longer opens beside the engine's writers.
+
 ## 1. The problem
 
 ### 1.1 What the window is
@@ -288,7 +308,7 @@ months. Risk: high.
 Blockers and mitigations:
 
 - **Havok, and the lane's rate.** The world is stepped in Cell animations on a JobThread under the world write lock
-  (`bUseWorldLock:HAVOK`, default 1), already in fixed psi steps (`fMaxTime` 1/60, at most 3 a update, the rest carried)
+  (`bUseWorldLock:HAVOK`, default 1), already in fixed psi steps (`fMaxTime` 1/60, at most 3 an update, the rest carried)
   (physics 2, 2.1). Behaviour graphs re-register their step listeners at every step, so NPC animation and the physics step are
   in lockstep by design (physics summary). That decides the lane's shape, with physics 8.1 and animation F4 together:
   - The lane is a **fixed-rate simulation tick** (60 Hz first, the psi step's rate): NPC movement, the ragdoll drive, NPC
@@ -356,6 +376,11 @@ B2's per-iteration split (render-effects 5.1) -> B5 (a main iteration without a 
 | Q3 | Guest too? | Yes for A2-A4 through the same stage-5 hold. Guest's sampling starts before actor animation ends in 97.6% of updates today (cs-engine-reads.md 4.2), a larger race than native's. |
 | Q4 | Keep the lease API as a debug assertion? | Keep `Touch` as an always-on check that a worker reads engine memory only inside the group; delete leases and refusals. |
 | Q5 | Does A3's copy of first-person rows on a worker change what first person draws? | It should not, if nothing writes the first-person skeleton between the barrier and the group's start. The engine updates the first-person 3D in "Non render-safe AI" after main event 7 [V, AE 0x1407394b0], which the group holds back. FrameDriver's note that Main::Draw moves the skeleton into its root's space applies to guest [I]. Check with `first-person-switch` and the frame audit. |
+| Q6 | Is B5 the end state, or B2 plus late look (main-loop 4.5)? | B5, because the user asked for the main iteration rate to be untied, not only look input. B2 is worth doing first either way, and B1 says how much B5 buys. |
+| Q7 | The lane's rate: fixed 60 Hz, or follow `fMaxTime`? | Fixed and CS-owned (a setting), because users and SSE Display Tweaks change `fMaxTime`. Default 60. |
+| Q8 | Which NPCs stay in lockstep with the main iteration? | Those in combat, in dialogue, in a scripted scene, or within an interaction radius of the player; the rest ride the lane. Start with "everything in lockstep" plus far NPCs on the lane, and widen. |
+| Q9 | Compatibility default when a hooking plugin (HDT-SMP, CBPC, IK mods) is loaded? | Lockstep mode on, with a log line naming the plugin; a plugin that handles the sync-point message opts out. |
+| Q10 | Does hit detection read keyframed bodies that follow the front or the back pose under B4? | Front (the last published tick), since hits are game logic on the main side. To confirm in B4's design with a probe on the keyframed body update. |
 
 ## 5. Effort and risk
 
@@ -372,3 +397,17 @@ B2's per-iteration split (render-effects 5.1) -> B5 (a main iteration without a 
 | B4 | 1-2 months | high | half-written NPC poses for main-thread readers once writers move |
 | B5 | 2-4 months | high | the main thread's wait for NPC animation, AI and face morphs (W3, W6) |
 | B6 | 1 week | low | nothing B5 does not; optional |
+
+## 6. Decisions needed from the director
+
+1. **Adopt the copy-group design (O3) as Stage A's end state**, superseding decision 292's wait (the wait stays until A4
+   lands). rel-windowlease's tuning of the current window is then an interim measure.
+2. **Who fixes D1** (the ignored lease in `Classification.cpp`): rel-windowlease, which owns the lease code now, or a one-commit
+   fix on this branch.
+3. **Moving the test steps and DCLF's `UpdateEnd` to after `WaitForFrameJobs`** (A4): it changes when `coc` and other console
+   steps run inside an update.
+4. **Guest in Stage A** (Q3): the same stage-5 hold replaces `WindowWriters` there.
+5. **Stage B's end state** (Q6): B5 as the target, staged behind B1-B4; and whether a crowd measurement (B1) is assigned now.
+   map-animation had a crowd run going at 14:12 (`map-animation-crowd-nv`); if that does not split W3 and W6 per list, B1 needs
+   its own lead.
+6. **The compatibility policy** for B5 (Q9): lockstep by default with known hooking plugins, and a new SKSE message.

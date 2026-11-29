@@ -26,7 +26,7 @@ side of each subsystem is in the maps beside this file ([README.md](README.md)).
 - **Counters**: the `[DCLF] engine-read window:` line (`Diagnostics/Reports/EngineLines.cpp`). In `rpa-fix-u4` (4 CPUs,
   uncapped, /O2) 93-100% of closes waited for the sampling, about 0.8-0.9 ms each on average (for example 630 waits,
   521 ms in all, max 10.5 ms), and 1-4 leases a second were still refused [V-meas, `CommunityShaders.log` of
-  `1129-132209-...-rpa-fix-u4`]. The refusal rates per taker are rel-windowlease's measurement; see its notes when they land.
+  `1129-132209-...-rpa-fix-u4`]. The refusal rates per taker are rel-windowlease's measurement (per-user lease counters, commit 2666b23f8 on `rel/windowlease`); see `plans/rel-windowlease.md` in its worktree when it lands.
 
 What the window promises: between Open and Close the engine only reads its scene graph, so workers may read it too. Section 4
 shows the promise does not hold at Open.
