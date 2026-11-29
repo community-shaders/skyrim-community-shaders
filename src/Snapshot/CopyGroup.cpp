@@ -52,6 +52,7 @@ namespace Snapshot::CopyGroup
 			std::mutex lock;
 			std::shared_ptr<Group> collecting;              // the group taking members, null after a Seal
 			std::shared_ptr<Group> update;                  // the update's group until the update's end joins it
+			std::shared_ptr<Group> awaiting;                // the group waiting for its render-safe barrier, until it starts
 			std::vector<StartFn> nextStarts;  // members asked for while no group collected
 			std::atomic<bool> active{ false };  // an update's group is open or running
 			std::uint64_t nextId = 1;
@@ -74,6 +75,9 @@ namespace Snapshot::CopyGroup
 			std::atomic<const char*> outsideFirst{ nullptr };
 		};
 		Stats stats;
+
+
+
 
 		using Starts = std::vector<std::pair<StartFn, Member>>;
 
@@ -157,9 +161,9 @@ namespace Snapshot::CopyGroup
 			Starts starts;
 			{
 				std::scoped_lock lock(s.lock);
-				if (!s.update || s.update->started || !s.update->round || s.update->round > a_round)
+				if (!s.awaiting || s.awaiting->round > a_round)
 					return;
-				group = s.update;
+				group = std::exchange(s.awaiting, nullptr);
 				starts = StartLocked(*group, true);
 			}
 			Started(group, std::move(starts));
@@ -216,6 +220,11 @@ namespace Snapshot::CopyGroup
 				if (!s.collecting->round) {
 					started = s.collecting;
 					starts = StartLocked(*started, false);
+				} else {
+					if (s.awaiting)
+						::RenderGraph::Fatal("copy group", fmt::format("group {} waits for barrier round {} while group {} still waits for round {}", s.collecting->id,
+															   s.collecting->round, s.awaiting->id, s.awaiting->round));
+					s.awaiting = s.collecting;
 				}
 			}
 		}
@@ -296,7 +305,23 @@ namespace Snapshot::CopyGroup
 		if (group->done.load(std::memory_order_acquire))
 			return;
 		const auto start = NowNs();
-		group->done.wait(false, std::memory_order_acquire);
+		// A group that does not end in 5 s is logged once with its state: a member never released, or a barrier that never came.
+		for (bool logged = false; !group->done.load(std::memory_order_acquire);) {
+			bool expected = false;
+			::WaitOnAddress(&group->done, &expected, sizeof(expected), logged ? INFINITE : 5000);
+			if (!logged && !group->done.load(std::memory_order_acquire)) {
+				logged = true;
+				bool started = false;
+				{
+					std::scoped_lock lock(s.lock);
+					started = group->started;
+				}
+				logger::error("[Snapshot] copy group {} (snapshot {}) has not ended after 5 s: started {}, waits for barrier round {} (frame rounds {}, barriers {}), "
+							  "{} references left, {} members",
+					group->id, group->snapshot, started, group->round, Scheduling::EngineJobs::FrameRounds(), Scheduling::EngineJobs::RenderSafeRounds(),
+					group->refs.load(), group->members.load());
+			}
+		}
 		stats.joinWaits.fetch_add(1, std::memory_order_relaxed);
 		AddMax(stats.joinWaitNs, stats.joinWaitMaxNs, NowNs() - start);
 	}
