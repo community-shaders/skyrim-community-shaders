@@ -29,7 +29,7 @@ struct WindFeature : Feature
 		// Snow and rain are pushed along the wind by the gust: 1 = about 1500 world units per second at a full gust. 0 = off.
 		float PrecipitationGust = 1.0f;
 		// Storm wind shifts (Wind::ShiftTuning): wander, gust turns and lulls in rain and windy snow.
-		bool Shifts = true;
+		bool Shifts = false;
 		float Turbulence = 1.0f;
 		float TurnChance = 1.0f;
 		float MaxAngle = 110.0f;
