@@ -244,6 +244,8 @@ namespace SIE
 	 */
 	constexpr int kHeavyPriorityThreshold = 500;
 
+	class ShaderCache;
+
 	class CompilationSet
 	{
 		friend class ShaderCache;
@@ -267,7 +269,7 @@ namespace SIE
 		 *  task, or -- only once the matrix is empty -- a queued aux closure) are both
 		 *  available, or the stop token is signalled. The matrix always wins admission
 		 *  over aux when both are ready, preserving LPT priority ordering. */
-		std::optional<std::variant<ShaderCompilationTask, std::function<void()>>> TryTakeNext(std::stop_token stoken);
+		std::optional<std::variant<ShaderCompilationTask, std::function<void()>>> TryTakeNext(ShaderCache& shaderCache, std::stop_token stoken);
 		/** @brief Enqueues a task for compilation. */
 		void Add(const ShaderCompilationTask& task);
 		/** @brief Marks a task as finished and records its timing metrics. */
