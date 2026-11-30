@@ -1,6 +1,6 @@
 # rw-b5: the simulation lane's correctness tour. AI on (the save's guards), god mode. First person with a walk, back to third
 # person with a walk, the journal opened and closed, a save and its load, a coc into Dragonsreach and back out to Whiterun
-# (cell changes and loading screens), a shot after each. Compose it with a mode: native-vulkan+lane-tour; add
+# (cell changes and loading screens), a shot after each (15 s after a load: uncapped passes outrun frame counts). Compose it with a mode: native-vulkan+lane-tour; add
 # `--set env.CS_SIM_LANE=lockstep` for the base.
 extends = ["base"]
 
@@ -89,8 +89,10 @@ do = "load"
 arg = "LaneTour"
 
 [[steps]]
-at = "world-ready"
-frames = 300
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 15
 do = "shot"
 arg = "loaded"
 
@@ -101,8 +103,10 @@ do = "console"
 arg = "coc WhiterunDragonsreach"
 
 [[steps]]
-at = "world-ready"
-frames = 300
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 15
 do = "shot"
 arg = "dragonsreach"
 
@@ -113,8 +117,10 @@ do = "console"
 arg = "coc Whiterun"
 
 [[steps]]
-at = "world-ready"
-frames = 300
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 15
 do = "shot"
 arg = "whiterun"
 
