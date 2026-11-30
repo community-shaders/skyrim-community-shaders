@@ -2021,3 +2021,19 @@ pushes until the user is back.
      but one a run, no engine reads outside a member. Quick in four modes (d3d11 after one boot crash in the driver),
      stall-walk, pose-watch, first-person-switch three times, crowd-anim and SE quick passed; the non-unity build is clean.
      Director merge check (307fff302, /O2): quick in four modes, native-vulkan first-person-switch and pose-watch passed.
+
+297. **rw-b2: CS's per-actor capture cost removed; per-iteration side effects; the hidden rate audited; a third host
+     thread at 4 CPUs** ([rw-b2.md](rw-b2.md)). At /O2 the capture's growth with actors was Grass Collision walking every nearby
+     actor's whole 3D each capture; it now keeps each actor's collision bodies, checks them each capture and walks again on a root
+     change, a failed check or every 16 captures (bit-identical to the walk over 380k actor captures). `SideEffects` splits
+     `EveryIteration` (S4's bit read, S17, S5, CS's engine writes) from `EveryCapture` (S6, S7); the post-render list's Sky,
+     Shared particles and Update grass jobs run on the main thread at the frame-job wait (about 45 us an update). The engine's
+     animation rate reduction was already fed by S6 and S9 (79-88 of 139 actors at the hidden rate with 80 bandits; 0.00-0.01 of
+     them in view an update); the pre-cull's frustum now widens by the view's turn for late look (the whole guard cost 4-6% at 4
+     CPUs). K is 3 at 4 CPUs (host jobs waited beside idle workers in ~60% of samples). Back to back (/O2): crowd at 80 actors
+     155 to 169 updates/s at 16 CPUs and 73 to 83 at 4 (40 actors 189 to 212, 91 to 101), CS's hook 2.53 to 1.77 ms at 16 CPUs;
+     uncapped census inside its spread at 16 CPUs, 174 / 160 / 236 to 178 / 172 / 240 at 4. Stage A's proofs hold. The crowd's
+     long pole is now the engine's serial tail in `WaitForFrameJobs`.
+     Director merge check (80a182922, /O2): quick in four modes, native-vulkan first-person-switch, pose-watch and crowd-anim
+     passed (crowd functional only: CPUs saturated by a parallel build). Open: one SE native ORG fatal ("Binding replacement
+     requires a structural alias edit", deferred+water), passed on rerun.
