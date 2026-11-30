@@ -21,7 +21,8 @@ namespace RenderGraph::Engine::MainTick
 			// Recursive, since a callback may run nested frames that reach the wait again.
 			std::recursive_mutex mutex;
 			std::vector<Callback> callbacks;
-			std::size_t firstCount = 0;  // the AddFirst callbacks at the front
+			std::size_t firstCount = 0;  // the AddFront and AddFirst callbacks at the front
+			bool front = false;          // an AddFront callback is the first
 			bool installed = false;
 			bool failed = false;
 		};
@@ -52,7 +53,7 @@ namespace RenderGraph::Engine::MainTick
 
 	namespace
 	{
-		bool Insert(std::string_view a_name, std::function<void()> a_callback, bool a_first)
+		bool Insert(std::string_view a_name, std::function<void()> a_callback, bool a_first, bool a_front = false)
 		{
 			auto& ticks = Get();
 			std::scoped_lock lock(ticks.mutex);
@@ -67,7 +68,14 @@ namespace RenderGraph::Engine::MainTick
 				logger::error("[Main tick] the frame-job wait is not hooked; {} does not run", a_name);
 				return false;
 			}
-			const auto at = a_first ? ticks.callbacks.begin() + static_cast<std::ptrdiff_t>(ticks.firstCount++) : ticks.callbacks.end();
+			if (a_front && ticks.front) {
+				logger::error("[Main tick] {} asked for the front, which {} holds", a_name, ticks.callbacks.front().name);
+				return false;
+			}
+			const auto at = a_front ? ticks.callbacks.begin() : a_first ? ticks.callbacks.begin() + static_cast<std::ptrdiff_t>(ticks.firstCount) : ticks.callbacks.end();
+			if (a_first || a_front)
+				++ticks.firstCount;
+			ticks.front = ticks.front || a_front;
 			ticks.callbacks.insert(at, { std::string(a_name), std::move(a_callback) });
 			return true;
 		}
@@ -81,5 +89,10 @@ namespace RenderGraph::Engine::MainTick
 	bool AddFirst(std::string_view a_name, std::function<void()> a_callback)
 	{
 		return Insert(a_name, std::move(a_callback), true);
+	}
+
+	bool AddFront(std::string_view a_name, std::function<void()> a_callback)
+	{
+		return Insert(a_name, std::move(a_callback), true, true);
 	}
 }
