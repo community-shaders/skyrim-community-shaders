@@ -117,13 +117,13 @@ namespace
 		return Util::ExtractShapeBound(havok->collidable.GetShape(), a_radius);
 	}
 
-	/** @brief Walks a_root's 3D for its collision bodies, in the walk's order. */
+	/** @brief Walks a_root's 3D for its collision bodies, in the walk's order. Util::TraverseCollision holds each node it visits. */
 	void Walk(BodyCache& a_cache, ActorBodies& a_actor, RE::NiAVObject* a_root)
 	{
 		Release(a_cache, a_actor.bodies);
 		a_actor.root = a_root;
 		a_actor.walked = a_cache.capture;
-		RE::BSVisit::TraverseScenegraphCollision(a_root, [&](RE::bhkNiCollisionObject* a_object) -> RE::BSVisit::BSVisitControl {
+		Util::TraverseCollision(a_root, [&](RE::bhkNiCollisionObject* a_object) -> RE::BSVisit::BSVisitControl {
 			RE::bhkRigidBody* body = nullptr;
 			float radius = 0.0f;
 			if (a_object->sceneObject && BodyOf(a_object, body, radius))
@@ -132,22 +132,32 @@ namespace
 		});
 	}
 
-	/** @brief Whether a kept body is still a_root's: the same collision object and body on its node, and the node under a_root. */
+	/**
+	* @brief Whether a kept body is still a_root's: the same collision object and body on its node, and the node under a_root.
+	* As Util::TraverseCollision does for the walk, each node climbed through is held while it is read.
+	*/
 	bool StillOf(const CachedBody& a_body, const RE::NiAVObject* a_root)
 	{
-		const auto* object = a_body.node->collisionObject.get();
-		if (object != a_body.object || static_cast<const RE::bhkNiCollisionObject*>(object)->body.get() != a_body.body)
+		if (!a_root || !a_body.node)
 			return false;
-		const RE::NiAVObject* above = a_body.node.get();
-		for (std::uint32_t depth = 0; above && depth < 256; ++depth, above = above->parent)
-			if (above == a_root)
+		const auto* object = a_body.node->collisionObject.get();
+		if (!object || object != a_body.object || static_cast<const RE::bhkNiCollisionObject*>(object)->body.get() != a_body.body)
+			return false;
+		RE::NiPointer<RE::NiAVObject> above = a_body.node;
+		for (std::uint32_t depth = 0; above && depth < 256; ++depth) {
+			if (above.get() == a_root)
 				return true;
+			above = RE::NiPointer<RE::NiAVObject>(above->parent);
+		}
 		return false;
 	}
 
 	/** @brief a_actor's bodies for this capture: walked again when its 3D changed, a kept body left it, or the walk is due. */
 	const std::vector<CachedBody>& BodiesOf(BodyCache& a_cache, RE::Actor& a_actor, RE::NiAVObject* a_root)
 	{
+		static const std::vector<CachedBody> none;
+		if (!a_root)
+			return none;
 		const auto handle = a_actor.GetHandle().native_handle();
 		auto [it, added] = a_cache.actors.try_emplace(handle);
 		auto& entry = it->second;

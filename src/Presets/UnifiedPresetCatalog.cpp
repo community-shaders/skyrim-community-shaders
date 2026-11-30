@@ -27,6 +27,7 @@
 #include <fstream>
 #include <imgui.h>
 #include <nlohmann/json.hpp>
+#include <ranges>
 #include <span>
 #include <stb_image.h>
 #include <vector>
@@ -54,6 +55,28 @@ namespace
 
 	constexpr const char* kPipelineKey = "pipeline";
 	constexpr const char* kPipelineRevisionKey = "pipelineRevision";
+	constexpr const char* kDefaultPacksSeenKey = "defaultPacksSeen";
+	/// Packs shipped with features, best first; each is a candidate only with its requiredFeatures installed.
+	constexpr std::array<std::string_view, 2> kDefaultPackIds = { "Default Physical Sky", "Default Post Processing" };
+
+	/** @brief Whether a pack id names one of the shipped default packs. */
+	bool IsDefaultPackId(const std::string& id)
+	{
+		return std::ranges::contains(kDefaultPackIds, std::string_view(id));
+	}
+
+	/** @brief A shipped default pack's manifest, or nullopt when the pack is absent or a required feature is not installed. */
+	std::optional<json> ReadAvailableDefaultPack(const std::string& packId)
+	{
+		auto manifest = UnifiedPresetCatalog::ReadPackManifest(Util::PathHelpers::GetUnifiedPackPath(packId));
+		if (manifest.empty())
+			return std::nullopt;
+		std::error_code ec;
+		const bool installed = std::ranges::all_of(PackManifest::Read(manifest, packId).requiredFeatures, [&](const std::string& shortName) {
+			return std::filesystem::exists(Util::PathHelpers::GetFeatureIniPath(shortName), ec);
+		});
+		return installed ? std::optional(std::move(manifest)) : std::nullopt;
+	}
 
 	/** @brief The Effects 11 preset id a pack switches to, read off the form of its id. */
 	std::string GetEffects11PresetId(const std::string& packId)
@@ -318,6 +341,7 @@ void UnifiedPresetCatalog::LoadActiveState()
 {
 	activePackId.clear();
 	baselinePackIds.clear();
+	defaultPacksSeen.clear();
 	activePipeline.reset();
 	pipelineRevision = 0;
 	sceneControlOverrides = json::object();
@@ -350,9 +374,15 @@ void UnifiedPresetCatalog::LoadActiveState()
 					baselinePackIds.push_back(id.get<std::string>());
 			}
 		}
+		if (const auto seen = state->find(kDefaultPacksSeenKey); seen != state->end() && seen->is_array()) {
+			for (const auto& id : *seen)
+				if (id.is_string() && IsDefaultPackId(id.get<std::string>()))
+					defaultPacksSeen.push_back(id.get<std::string>());
+		}
 	} catch (...) {
 		activePackId.clear();
 		baselinePackIds.clear();
+		defaultPacksSeen.clear();
 		activePipeline.reset();
 		pipelineRevision = 0;
 		sceneControlOverrides = json::object();
@@ -364,6 +394,8 @@ json UnifiedPresetCatalog::SerializeActiveState() const
 	json state;
 	state["activePackId"] = activePackId;
 	state[kBaselinePackIdsKey] = baselinePackIds;
+	if (!defaultPacksSeen.empty())
+		state[kDefaultPacksSeenKey] = defaultPacksSeen;
 	if (activePipeline) {
 		state[kPipelineKey] = magic_enum::enum_name(*activePipeline);
 		state[kPipelineRevisionKey] = pipelineRevision;
@@ -524,6 +556,8 @@ void UnifiedPresetCatalog::Discover()
 	PostProcessingPresets::MigrateLegacyPresets();
 	DiscoverUnifiedPacks();
 	DiscoverEffects11Presets();
+	// Not persisted here, so a pack hidden for one session (e.g. by MO2) keeps its place until the next save.
+	std::erase_if(baselinePackIds, [this](const std::string& id) { return !FindPack(id); });
 
 	// With nothing saved, the Legacy install still runs by default; show it as the active pack without persisting.
 	if (activePackId.empty() && !activePipeline && PresetManager::GetSingleton().IsLegacyActive() &&
@@ -699,6 +733,7 @@ bool UnifiedPresetCatalog::ApplyPack(const std::string& id, bool saveEffects11Cu
 
 	// A Baseline-only pack is its own layer, so it must not displace the active Effects 11 / CS pack.
 	if (appliedAny) {
+		RemoveReplaceableBaselines(id);
 		// The scene layer always follows the active pack, so a pack without scene files clears it.
 		activePackId = id;
 		globals::features::sceneManager.ReloadOverwrites();
@@ -727,6 +762,56 @@ void UnifiedPresetCatalog::DisableActivePack()
 	SetActivePackId("");
 	globals::features::sceneManager.ReloadOverwrites();
 	CSEditor::ReloadFormEdits();
+}
+
+std::optional<json> UnifiedPresetCatalog::ApplyDefaultPackIfNew()
+{
+	static bool checked = false;
+	if (std::exchange(checked, true))
+		return std::nullopt;
+
+	std::string bestId;
+	std::optional<json> bestManifest;
+	bool bestIsNew = false;
+	bool anyNew = false;
+	for (const auto candidate : kDefaultPackIds) {
+		const std::string packId(candidate);
+		auto manifest = ReadAvailableDefaultPack(packId);
+		if (!manifest)
+			continue;
+		const bool isNew = !std::ranges::contains(defaultPacksSeen, packId);
+		if (isNew)
+			defaultPacksSeen.push_back(packId);
+		anyNew |= isNew;
+		if (!bestManifest) {
+			bestId = packId;
+			bestManifest = std::move(manifest);
+			bestIsNew = isNew;
+		}
+	}
+	if (!anyNew)
+		return std::nullopt;
+
+	// Another default pack in use is replaced by a better one; anything the user picked is left alone.
+	const bool otherPresetInUse = (!activePackId.empty() && !IsDefaultPackId(activePackId)) ||
+	                              !std::ranges::all_of(baselinePackIds, IsDefaultPackId) ||
+	                              PresetManager::GetSingleton().HasLegacyInstall();
+	if (!bestIsNew || otherPresetInUse) {
+		SaveActiveState();
+		return std::nullopt;
+	}
+
+	// Set directly rather than through ApplyPack: no feature, pipeline or scene layer is loaded yet.
+	std::erase_if(baselinePackIds, IsDefaultPackId);
+	baselinePackIds.push_back(bestId);
+	activePackId = bestId;
+	activePipeline = PostProcessingMode::Mode::PostProcessing;
+	++pipelineRevision;
+	SaveActiveState();
+	logger::info("[Presets] Applied default pack '{}'", bestId);
+
+	const auto disableAtBoot = bestManifest->find(kDisableAtBootKey);
+	return disableAtBoot != bestManifest->end() && disableAtBoot->is_object() ? *disableAtBoot : json::object();
 }
 
 bool UnifiedPresetCatalog::IsBaselineEnabled(const std::string& id) const
@@ -853,6 +938,45 @@ bool UnifiedPresetCatalog::RemoveBaseline(const std::string& id)
 	globals::state->ReapplySettingsLayers();
 	logger::info("[Presets] Removed Baseline pack '{}'", id);
 	return true;
+}
+
+void UnifiedPresetCatalog::RemoveReplaceableBaselines(const std::string& keepId)
+{
+	std::vector<const PackInfo*> removed;
+	// Copied because RemoveBaseline edits the list.
+	for (const auto& id : std::vector<std::string>(baselinePackIds)) {
+		const auto* pack = FindPack(id);
+		if (id == keepId || !pack || !pack->HasReplaceablePayload())
+			continue;
+		RemoveBaseline(id);
+		removed.push_back(pack);
+	}
+
+	// The highest-priority surviving pack that sets a toggle keeps owning it.
+	const auto survivingToggle = [this](const std::string& featureName) -> std::optional<bool> {
+		for (const auto& id : baselinePackIds | std::views::reverse) {
+			const auto* pack = FindPack(id);
+			if (!pack)
+				continue;
+			if (const auto it = pack->disableAtBoot.find(featureName); it != pack->disableAtBoot.end())
+				return it->second;
+		}
+		return std::nullopt;
+	};
+	auto* state = globals::state;
+	bool bootTogglesChanged = false;
+	for (const auto* pack : removed) {
+		for (const auto& [featureName, disabled] : pack->disableAtBoot) {
+			// A toggle changed since the pack set it is the user's to keep.
+			if (state->IsFeatureDisabled(featureName) != disabled)
+				continue;
+			const auto* feature = Feature::FindFeatureByShortName(featureName);
+			state->SetFeatureDisabled(featureName, survivingToggle(featureName).value_or(feature && feature->IsDisabledByDefault()));
+			bootTogglesChanged = true;
+		}
+	}
+	if (bootTogglesChanged)
+		state->CheckCoreSettingsChanged();
 }
 
 bool UnifiedPresetCatalog::MoveBaseline(const std::string& id, bool raise)

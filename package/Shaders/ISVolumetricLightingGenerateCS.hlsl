@@ -72,6 +72,21 @@ RWTexture3D<float> DensityRW : register(u0);
 
 #	include "Common/ShadowSampling.hlsli"
 
+// The fog and sky occlusion. The graph path's push block does not list the Physical Sky and fog headers' resources, so only
+// D3D11 has it for now.
+#	if !defined(CS_ORG_BINDLESS)
+#		if defined(PHYSICAL_SKY)
+#			define VL_PHYSICAL_SKY_OCCLUSION
+#			include "PhysicalSky/Common.hlsli"
+#		endif
+
+#		if defined(EXP_HEIGHT_FOG)
+#			define VL_FOG_OCCLUSION
+#			define SampColorSampler ShadowmapSampler
+#			include "ExponentialHeightFog/ExponentialHeightFog.hlsli"
+#		endif
+#	endif
+
 #	if !defined(CS_ORG_BINDLESS)
 cbuffer PerTechnique : register(b0)
 {
@@ -147,6 +162,16 @@ float4x3 ShadowMapProjAt(uint a_cascade)
 
 #	if defined(TERRAIN_SHADOWS) || defined(CLOUD_SHADOWS)
 	shadowContribution *= sqrt(ShadowSampling::GetWorldShadow(positionWS.xyz, PosAdjust));
+#	endif
+
+#	if defined(VL_FOG_OCCLUSION)
+	if (SharedData::exponentialHeightFogSettings.enabled)
+		shadowContribution *= ExponentialHeightFog::GetSunlightFogAttenuation(positionWS.xyz, PosAdjust);
+#	endif
+
+#	if defined(VL_PHYSICAL_SKY_OCCLUSION)
+	if (SharedData::physSkyData.enabled)
+		shadowContribution *= PhysSky::GetDirlightTransmittance(positionWS.xyz + PosAdjust, ShadowmapSampler, true).x;
 #	endif
 
 	float vl = shadowContribution * densityContribution * phaseContribution;

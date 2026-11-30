@@ -195,8 +195,6 @@ public:
 	 */
 	ID3D11ShaderResourceView* GlintsNoiseSRV() const;
 
-	std::unordered_map<uint32_t, std::string> editorIDs;
-
 	struct PBRTextureSetData
 	{
 		float roughnessScale = 1.f;

@@ -17,8 +17,12 @@ namespace TreeShapes
 		// Crown vertices sit within this many model units (at LOD4 scale) of their trunk
 		constexpr float kCrownRadius = 100.0f;
 		constexpr float kCellSize = 128.0f;
-		// Bend data of a shape not drawn for this many frames is freed
-		constexpr uint kEvictFrames = 600;
+		// Neighbouring trunk-card quads pair up when their centres are closer than this, in model units
+		constexpr float kPairDistance = 8.0f;
+		// Bend data of a shape not drawn for this many game seconds is freed
+		constexpr float kEvictSeconds = 60.0f;
+		// A build whose buffer could not be created is retried after this many game seconds
+		constexpr float kRetrySeconds = 5.0f;
 
 		bool IsAllQuads(std::uint32_t a_vertexCount, std::uint32_t a_triangleCount)
 		{
@@ -52,6 +56,11 @@ namespace TreeShapes
 			return static_cast<int>(std::floor(a_value / kCellSize));
 		}
 
+		int PairCellOf(float a_value)
+		{
+			return static_cast<int>(std::floor(a_value / kPairDistance));
+		}
+
 		struct VertexView
 		{
 			const uint8_t* raw = nullptr;
@@ -64,6 +73,15 @@ namespace TreeShapes
 				return { f[0], f[1], f[2] };
 			}
 		};
+
+		// The build thread works on its own copy: the engine frees its CPU copies when the shape unloads
+		std::vector<RE::NiPoint3> CopyPositions(const VertexView& a_vertices)
+		{
+			std::vector<RE::NiPoint3> positions(a_vertices.count);
+			for (uint32_t i = 0; i < a_vertices.count; ++i)
+				positions[i] = a_vertices(i);
+			return positions;
+		}
 
 		// The engine draw's CPU copy of a shape, keyed by its vertex buffer
 		bool GetShapeData(RE::BSGeometry* a_geometry, ShapeData& a_out, const void*& a_vertexBuffer)
@@ -340,15 +358,31 @@ namespace TreeShapes
 					}
 				}
 				std::vector<QuadBounds> bounds;
-				for (const auto c : candidates)
-					bounds.push_back(GetQuadBounds(vertices, c));
+				bounds.reserve(candidates.size());
+				// Bucket the quad centres in kPairDistance cells: a partner closer than that lies in one of the 3x3 neighbouring cells
+				std::unordered_map<int64_t, std::vector<size_t>> pairGrid;
 				for (size_t a = 0; a < candidates.size(); ++a) {
-					for (size_t b = 0; b < candidates.size(); ++b) {
-						if (a != b && std::hypot(bounds[a].cx - bounds[b].cx, bounds[a].cy - bounds[b].cy) < 8.0f) {
-							cardStarts.push_back(candidates[a]);
-							break;
+					bounds.push_back(GetQuadBounds(vertices, candidates[a]));
+					pairGrid[CellKey(PairCellOf(bounds[a].cx), PairCellOf(bounds[a].cy))].push_back(a);
+				}
+				for (size_t a = 0; a < candidates.size(); ++a) {
+					const int px = PairCellOf(bounds[a].cx), py = PairCellOf(bounds[a].cy);
+					bool paired = false;
+					for (int dy = -1; dy <= 1 && !paired; ++dy) {
+						for (int dx = -1; dx <= 1 && !paired; ++dx) {
+							const auto it = pairGrid.find(CellKey(px + dx, py + dy));
+							if (it == pairGrid.end())
+								continue;
+							for (const size_t b : it->second) {
+								if (a != b && std::hypot(bounds[a].cx - bounds[b].cx, bounds[a].cy - bounds[b].cy) < kPairDistance) {
+									paired = true;
+									break;
+								}
+							}
 						}
 					}
+					if (paired)
+						cardStarts.push_back(candidates[a]);
 				}
 			}
 
@@ -557,7 +591,7 @@ namespace TreeShapes
 		return Built::Data;
 	}
 
-	ID3D11ShaderResourceView* BendWeights::Get(RE::BSGeometry* a_geometry, Kind a_kind, uint a_frame, bool a_treeModSupport)
+	ID3D11ShaderResourceView* BendWeights::Get(RE::BSGeometry* a_geometry, Kind a_kind, bool a_treeModSupport)
 	{
 		ShapeData shape;
 		const void* vertexBuffer = nullptr;
@@ -566,43 +600,102 @@ namespace TreeShapes
 
 		const VertexView vertices{ shape.positions, shape.stride, shape.vertexCount };
 		const auto firstVertex = vertices(0);
+		const float now = globals::state->timer;
+		const uint64_t blockKey = BlockKey(a_geometry->world.translate.x, a_geometry->world.translate.y);
 		if (auto it = entries.find(vertexBuffer); it != entries.end()) {
 			auto& entry = it->second;
-			// Tree-mod crowns rebuild when their block gains trunk cards
-			const bool stale = a_treeModSupport && entry.crown && [&] {
-				const auto blockIt = blocks.find(entry.blockKey);
-				return blockIt != blocks.end() && blockIt->second.generation != entry.generation;
-			}();
-			if (!stale && entry.vertexCount == vertices.count && entry.firstVertex[0] == firstVertex.x && entry.firstVertex[1] == firstVertex.y && entry.firstVertex[2] == firstVertex.z) {
-				entry.lastFrame = a_frame;
+			if (entry.vertexCount == vertices.count && entry.firstVertex[0] == firstVertex.x && entry.firstVertex[1] == firstVertex.y && entry.firstVertex[2] == firstVertex.z) {
+				entry.lastSeen = now;
+				// Crowns rebuild when their block gains trunk cards: tree-mod crowns always, others while they wait for the first
+				const auto generation = blockGenerations.find(entry.blockKey);
+				const bool stale = entry.crown && (a_treeModSupport || entry.waitsForCards) &&
+				                   (generation == blockGenerations.end() ? 0u : generation->second) != entry.generation;
+				// A build whose buffer could not be created is tried again a little later, stale or not
+				const bool failed = entry.retryAt > 0.0f;
+				const bool waitingToRetry = failed && now < entry.retryAt;
+				if ((stale || failed) && !waitingToRetry && !entry.pendingJob) {
+					entry.retryAt = 0.0f;
+					entry.pendingJob = Queue(blockKey, vertexBuffer, shape, CopyPositions(vertices), a_kind, a_treeModSupport);
+				}
+				// The old data stays bound until its rebuild lands
 				return entry.srv.get();
 			}
-			// Stale, or the vertex buffer address was reused by another shape
+			// The vertex buffer address was reused by another shape
 			entries.erase(it);
 		}
-
-		ZoneScopedN("TreeWind::BuildBendWeights");
-		const uint64_t blockKey = BlockKey(a_geometry->world.translate.x, a_geometry->world.translate.y);
-		auto& block = blocks[blockKey];
 
 		Entry entry;
 		entry.vertexCount = vertices.count;
 		entry.firstVertex[0] = firstVertex.x;
 		entry.firstVertex[1] = firstVertex.y;
 		entry.firstVertex[2] = firstVertex.z;
-		entry.lastFrame = a_frame;
+		entry.lastSeen = now;
 		entry.blockKey = blockKey;
 		entry.crown = a_kind == Kind::Crown;
+		entry.pendingJob = Queue(blockKey, vertexBuffer, shape, CopyPositions(vertices), a_kind, a_treeModSupport);
+		entries.insert_or_assign(vertexBuffer, std::move(entry));
+		return nullptr;
+	}
+
+	uint64_t BendWeights::Queue(uint64_t a_blockKey, const void* a_vertexBuffer, const ShapeData& a_shape, std::vector<RE::NiPoint3>&& a_positions, Kind a_kind, bool a_treeModSupport)
+	{
+		Job job;
+		job.id = nextJob++;
+		job.epoch = epoch;
+		job.vertexBuffer = a_vertexBuffer;
+		job.blockKey = a_blockKey;
+		job.kind = a_kind;
+		job.treeModSupport = a_treeModSupport;
+		job.treeName = a_shape.treeName;
+		job.worldScale = a_shape.worldScale;
+		job.triangleCount = a_shape.triangleCount;
+		job.positions = std::move(a_positions);
+		if (a_shape.indices)
+			job.indices.assign(a_shape.indices, a_shape.indices + static_cast<size_t>(a_shape.triangleCount) * 3);
+
+		if (!builder)
+			builder = std::make_unique<BS::thread_pool<>>(1);
+		const uint64_t id = job.id;
+		builder->detach_task([this, job = std::move(job)] {
+			auto result = Build(job);
+			std::scoped_lock lock(resultsMutex);
+			results.push_back(std::move(result));
+		});
+		return id;
+	}
+
+	BendWeights::Result BendWeights::Build(const Job& a_job)
+	{
+		ZoneScopedN("TreeWind::BuildBendWeights");
+		static_assert(sizeof(RE::NiPoint3) == 3 * sizeof(float));
+		ShapeData shape;
+		shape.positions = reinterpret_cast<const std::uint8_t*>(a_job.positions.data());
+		shape.stride = sizeof(RE::NiPoint3);
+		shape.vertexCount = static_cast<std::uint32_t>(a_job.positions.size());
+		shape.indices = a_job.indices.empty() ? nullptr : a_job.indices.data();
+		shape.triangleCount = a_job.triangleCount;
+		shape.worldScale = a_job.worldScale;
+		shape.treeName = a_job.treeName;
+		auto& block = blocks[a_job.blockKey];
+
+		Result result;
+		result.id = a_job.id;
+		result.epoch = a_job.epoch;
+		result.vertexBuffer = a_job.vertexBuffer;
+		result.blockKey = a_job.blockKey;
+		// A shape without bend data stays still; one waiting for its block's trunk cards is rebuilt once they arrive
+		const auto finish = [&](bool a_waitsForCards) {
+			result.generation = block.generation;
+			result.waitsForCards = a_waitsForCards;
+			return std::move(result);
+		};
 
 		std::vector<uint16_t> data;
-		switch (BuildBendData(block, vertexBuffer, shape, a_kind, a_treeModSupport, data)) {
+		switch (BuildBendData(block, a_job.vertexBuffer, shape, a_job.kind, a_job.treeModSupport, data)) {
 		case Built::Waiting:
-			return nullptr;
+			return finish(true);
 		case Built::Still:
-			// Remembers a shape with nothing to sway, so it is not scanned again
-			entry.generation = block.generation;
-			entries.insert_or_assign(vertexBuffer, std::move(entry));
-			return nullptr;
+			return finish(false);
 		case Built::Data:
 			break;
 		}
@@ -612,35 +705,90 @@ namespace TreeShapes
 		bufferDesc.Usage = D3D11_USAGE_IMMUTABLE;
 		bufferDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 		const D3D11_SUBRESOURCE_DATA initData{ data.data(), 0, 0 };
-		if (FAILED(globals::d3d::device->CreateBuffer(&bufferDesc, &initData, entry.buffer.put())))
-			return nullptr;
-		Util::SetResourceName(entry.buffer.get(), "TreeWind::BendWeights");
+		// The device is free-threaded, so the build thread creates the buffer too
+		winrt::com_ptr<ID3D11Buffer> buffer;
+		if (FAILED(globals::d3d::device->CreateBuffer(&bufferDesc, &initData, buffer.put()))) {
+			result.gpuFailed = true;
+			return finish(false);
+		}
+		Util::SetResourceName(buffer.get(), "TreeWind::BendWeights");
 
 		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
 		srvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
 		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
-		srvDesc.Buffer.NumElements = vertices.count;
-		if (FAILED(globals::d3d::device->CreateShaderResourceView(entry.buffer.get(), &srvDesc, entry.srv.put())))
-			return nullptr;
-		Util::SetResourceName(entry.srv.get(), "TreeWind::BendWeights SRV");
+		srvDesc.Buffer.NumElements = shape.vertexCount;
+		if (FAILED(globals::d3d::device->CreateShaderResourceView(buffer.get(), &srvDesc, result.srv.put()))) {
+			result.gpuFailed = true;
+			return finish(false);
+		}
+		Util::SetResourceName(result.srv.get(), "TreeWind::BendWeights SRV");
+		return finish(false);
+	}
 
-		entry.generation = block.generation;
-		return entries.insert_or_assign(vertexBuffer, std::move(entry)).first->second.srv.get();
+	void BendWeights::Commit()
+	{
+		std::vector<Result> done;
+		{
+			std::scoped_lock lock(resultsMutex);
+			done.swap(results);
+		}
+		for (auto& result : done) {
+			// Built before a Clear
+			if (result.epoch != epoch)
+				continue;
+			// Results arrive in build order, so the last one holds the block's current generation
+			blockGenerations[result.blockKey] = result.generation;
+			const auto it = entries.find(result.vertexBuffer);
+			if (it == entries.end() || it->second.pendingJob != result.id)
+				continue;
+			auto& entry = it->second;
+			if (result.gpuFailed) {
+				// Keeps any data already bound and retries later, unlike a shape left still on purpose
+				entry.pendingJob = 0;
+				entry.retryAt = globals::state->timer + kRetrySeconds;
+				continue;
+			}
+			entry.srv = std::move(result.srv);
+			entry.generation = result.generation;
+			entry.waitsForCards = result.waitsForCards;
+			entry.pendingJob = 0;
+		}
 	}
 
 	void BendWeights::Clear()
 	{
+		++epoch;
 		entries.clear();
-		blocks.clear();
+		blockGenerations.clear();
+		if (builder) {
+			// Queued builds belong to the old settings: drop them, then clear the blocks after the running one
+			builder->purge();
+			builder->detach_task([this] { blocks.clear(); });
+		}
 	}
 
-	void BendWeights::Evict(uint a_frame)
+	BendWeights::~BendWeights()
 	{
-		std::erase_if(entries, [a_frame](const auto& a_entry) { return a_frame - a_entry.second.lastFrame > kEvictFrames; });
+		// Queued builds would create buffers during shutdown: drop them and wait for the running one
+		if (builder) {
+			builder->purge();
+			builder.reset();
+		}
+	}
+
+	void BendWeights::Evict()
+	{
+		const float now = globals::state->timer;
+		std::erase_if(entries, [now](const auto& a_entry) { return now - a_entry.second.lastSeen > kEvictSeconds; });
 		// A block lives only while one of its shapes does, so its cards do not pile up
 		std::unordered_set<uint64_t> liveBlocks;
 		for (const auto& [vertexBuffer, entry] : entries)
 			liveBlocks.insert(entry.blockKey);
-		std::erase_if(blocks, [&liveBlocks](const auto& a_block) { return !liveBlocks.contains(a_block.first); });
+		std::erase_if(blockGenerations, [&liveBlocks](const auto& a_block) { return !liveBlocks.contains(a_block.first); });
+		// Builds queued from here on run after this, so they never lose a block they just made
+		if (builder)
+			builder->detach_task([this, liveBlocks = std::move(liveBlocks)] {
+				std::erase_if(blocks, [&liveBlocks](const auto& a_block) { return !liveBlocks.contains(a_block.first); });
+			});
 	}
 }

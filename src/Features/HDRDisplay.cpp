@@ -1580,7 +1580,12 @@ void HDRDisplay::UpgradeLDRRenderTargets()
 	auto renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
 	auto device = globals::d3d::device;
 
-	for (auto targetId : kLDRTargets) {
+	// TAA's history too. D3D11 only: on the graph, TAA's history is ImageSpace::TAAHistory0/1, not these targets.
+	std::vector<RE::RENDER_TARGETS::RENDER_TARGET> ldrTargets(std::begin(kLDRTargets), std::end(kLDRTargets));
+	ldrTargets.push_back(RE::RENDER_TARGETS::kTEMPORAL_AA_ACCUMULATION_1);
+	ldrTargets.push_back(RE::RENDER_TARGETS::kTEMPORAL_AA_ACCUMULATION_2);
+
+	for (auto targetId : ldrTargets) {
 		auto& rt = renderer->GetRuntimeData().renderTargets[targetId];
 		if (!rt.texture)
 			continue;

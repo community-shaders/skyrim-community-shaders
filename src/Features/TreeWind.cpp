@@ -160,22 +160,22 @@ void TreeWind::ApplyPreset(Preset a_preset)
 
 	switch (a_preset) {
 	case Preset::Gentle:
-		settings.Amplitude = 50.0f;
-		settings.BaseSpeed = 0.45f;
+		settings.Amplitude = 25.0f;
+		settings.BaseSpeed = 0.15f;
 		settings.Flutter = 0.15f;
 		settings.FlutterShare = 0.4f;
-		settings.GustStrengthCalm = 0.5f;
-		settings.GustStrengthStorm = 2.0f;
+		settings.GustStrengthCalm = 0.25f;
+		settings.GustStrengthStorm = 1.0f;
 		settings.GustRarityStorm = 10.0f;
 		break;
 	case Preset::Windy:
-		settings.Amplitude = 110.0f;
-		settings.BaseSpeed = 0.8f;
+		settings.Amplitude = 55.0f;
+		settings.BaseSpeed = 0.27f;
 		settings.Flutter = 0.35f;
 		settings.FlutterShare = 0.8f;
-		settings.GustStrengthCalm = 2.0f;
+		settings.GustStrengthCalm = 1.0f;
 		settings.GustRarityCalm = 20.0f;
-		settings.GustStrengthStorm = 5.0f;
+		settings.GustStrengthStorm = 2.5f;
 		break;
 	case Preset::Default:
 		break;
@@ -280,7 +280,7 @@ void TreeWind::BeginDraw(RE::BSRenderPass* a_pass)
 	if (!swayActive)
 		return;
 	const auto kind = TreeShapes::Classify(a_pass, settings.TreeModSupport);
-	drawBendWeights = kind == TreeShapes::Kind::None ? nullptr : bendWeights.Get(a_pass->geometry, kind, globals::state->frameCount, settings.TreeModSupport);
+	drawBendWeights = kind == TreeShapes::Kind::None ? nullptr : bendWeights.Get(a_pass->geometry, kind, settings.TreeModSupport);
 }
 
 void TreeWind::EndDraw()
@@ -365,11 +365,12 @@ void TreeWind::Reset()
 	data.Params.z = 0.0f;
 	windOffCB->Update(data);
 
+	bendWeights.Commit();
 	if (bendWeightsTreeModSupport != settings.TreeModSupport) {
 		bendWeights.Clear();
 		bendWeightsTreeModSupport = settings.TreeModSupport;
 	} else if (globals::state->frameCount % 300 == 0) {
-		bendWeights.Evict(globals::state->frameCount);
+		bendWeights.Evict();
 	}
 }
 

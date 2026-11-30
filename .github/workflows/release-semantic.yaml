@@ -127,10 +127,12 @@ jobs:
                   if [[ -n "${MAIN_MAX}" ]]; then
                     MAIN_LINE="$(sed -E 's/^v([0-9]+\.[0-9]+)\..*/\1/' <<<"${MAIN_MAX}")"
                     LINE_MAX="$(git tag -l "v${MAIN_LINE}.*" | grep -Ev -- '-(rc|pr|alpha|beta)' | sort -V | tail -1 || true)"
+                    # Range from the last stable tag (what semantic-release analyzes), so a
+                    # retry after main was already fast-forwarded still sees the bumps.
                     # Capture first: `git log | grep -q` takes SIGPIPE on match,
                     # which pipefail would surface as a false negative.
-                    SUBJECTS="$(git log "origin/main..${FF_TARGET}" --format='%s')"
-                    BODIES="$(git log "origin/main..${FF_TARGET}" --format='%b')"
+                    SUBJECTS="$(git log "${MAIN_MAX}..${FF_TARGET}" --format='%s')"
+                    BODIES="$(git log "${MAIN_MAX}..${FF_TARGET}" --format='%b')"
                     BUMPS_LINE=0
                     grep -qE '^feat(\([^)]+\))?:' <<<"${SUBJECTS}" && BUMPS_LINE=1
                     grep -qE '^[a-zA-Z]+(\([^)]+\))?!:' <<<"${SUBJECTS}" && BUMPS_LINE=1

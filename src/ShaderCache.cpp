@@ -18,6 +18,7 @@
 #include "Utils/DxcShaderStore.h"
 #include "Utils/FxcShaderStore.h"
 #include "Utils/Logging.h"
+#include "Utils/ShaderCompileFlags.h"
 #include "Utils/SharedShaderStore.h"
 
 #include <ORGModuleServices/ShaderStore.h>
@@ -162,11 +163,6 @@ namespace SIE
 				return ComputeShaderProfile;
 			}
 			return nullptr;
-		}
-
-		uint32_t GetTechnique(uint32_t descriptor)
-		{
-			return 0x3F & (descriptor >> 24);
 		}
 
 		static void GetLightingShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
@@ -1515,6 +1511,10 @@ namespace SIE
 			request.defines = defines.data();
 			request.profile = GetShaderProfile(shaderClass);
 			request.flags = Util::FxcCompileFlags(debugCompile);
+			// FXC's /O3 makes Lighting pixel shaders slower to build and to run (Util::ShaderCompileFlags).
+			if (Util::ShaderCompileFlags::SkipsOptimization(shaderClass == ShaderClass::Pixel && type == RE::BSShader::Type::Lighting, debugCompile,
+					(request.flags & D3DCOMPILE_PARTIAL_PRECISION) != 0, (request.flags & D3DCOMPILE_AVOID_FLOW_CONTROL) != 0))
+				request.flags = (request.flags & ~D3DCOMPILE_OPTIMIZATION_LEVEL3) | D3DCOMPILE_SKIP_OPTIMIZATION;
 			request.stripFlags = debugCompile ? 0 : (D3DCOMPILER_STRIP_DEBUG_INFO | D3DCOMPILER_STRIP_TEST_BLOBS | D3DCOMPILER_STRIP_PRIVATE_DATA);
 			request.debug = debugCompile;
 			auto built = Util::ResolveFxcShader(request);
@@ -3451,7 +3451,7 @@ namespace SIE
 
 		// Known heavy Lighting techniques and flags from straggler analysis
 		if (type == RE::BSShader::Type::Lighting) {
-			const auto technique = static_cast<ShaderCache::LightingShaderTechniques>(0x3F & (descriptor >> 24));
+			const auto technique = ShaderCache::GetLightingTechnique(descriptor);
 
 			// LANDSCAPE techniques (MTLand, MTLandLODBlend) are among the heaviest
 			// due to multi-texture blending codegen — regularly 60-130s compile times
