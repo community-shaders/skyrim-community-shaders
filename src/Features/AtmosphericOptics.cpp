@@ -288,7 +288,7 @@ AtmosphericOptics::CommonBufferData AtmosphericOptics::GetCommonBufferData()
 
 void AtmosphericOptics::SetMoons(CommonBufferData& o_data) const
 {
-	const auto sky = RE::Sky::GetSingleton();
+	const auto sky = globals::game::sky;
 	if (!sky)
 		return;
 	o_data.MoonLight = { GetMoonLight(sky->masser), GetMoonLight(sky->secunda) };
