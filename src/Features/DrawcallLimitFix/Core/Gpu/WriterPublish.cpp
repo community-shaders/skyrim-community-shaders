@@ -49,11 +49,9 @@ namespace DCLF::WriterPublish
 			static const Mode mode = [] {
 				Mode m;
 				m.observe = Switches::On("CS_WRITER_OBSERVE");
-				// Unset: the writers observe mode found no mismatch for in any run (rw-b3.md). "none" turns collect off.
-				auto names = Switches::List("CS_WRITER_COLLECT");
-				if (!Switches::IsSet("CS_WRITER_COLLECT"))
-					names = { "actor-update", "graph-animation", "reference-3d" };
-				for (const auto& name : names) {
+				// Off unless named. The proven writers (actor-update, graph-animation, reference-3d; rw-b3.md) cost more on the engine's
+				// job threads than they take off the copy group, so they wait for collected palettes.
+				for (const auto& name : Switches::List("CS_WRITER_COLLECT")) {
 					bool known = false;
 					for (std::size_t w = 0; w < kWriters; ++w)
 						if ((name == kNames[w] || name == "all") && IsValueWriter(static_cast<Writer>(w))) {

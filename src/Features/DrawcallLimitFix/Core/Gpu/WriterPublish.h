@@ -21,8 +21,8 @@ namespace RE
 * reference or node) names the movers whose rows it publishes.
 *
 * Two modes:
-* - Collect (CS_WRITER_COLLECT=<writers>; unset: actor-update, graph-animation and reference-3d, the writers observe mode found no
-*   mismatch for; none: off): those writers publish, and a due mover whose record a collected writer wrote since the last sampling
+* - Collect (CS_WRITER_COLLECT=<writers>, off by default; actor-update, graph-animation and reference-3d are the writers observe mode
+*   found no mismatch for): those writers publish, and a due mover whose record a collected writer wrote since the last sampling
 *   job takes the transform half of its row from the record. The other half (sun entry, fade node, forward sort) belongs to writers
 *   that do not publish, so it is still read. A mover without such a record is read as before. Palettes are always read as before.
 * - Observe (CS_WRITER_OBSERVE=1, off by default): every value writer publishes beside today's reads. The sampling job compares each
