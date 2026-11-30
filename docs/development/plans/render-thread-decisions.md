@@ -2181,11 +2181,11 @@ pushes until the user is back.
      4.9 s window cut by the stall probe's buffer).
      Director merge 5458d1d3f; check (/O2, stage dir2): quick in four modes, lane-combat, pose-watch, first-person-switch passed.
 
-310. > **frame-timing: the F10 window times real presents; ORG's host thread no longer waits on a busy copy**
-     > ([frame-timing.md](frame-timing.md)). The overlay timed its own Present hook and showed one sampled frame every half second.
-     > FrameTiming now stamps presents where they reach the swap chain, and shows thread CPU, the GPU wait and passes against frames.
-     > 2-5% of native renders stalled 12-15 ms because ORG's single async thread waited on the GPU for an ahead ticket's copy. It now
-     > puts the ticket off: native Vulkan walk p99 18.9 → 9.4 ms (intervals over twice the median 208 → 26 a minute), D3D12 still p99
-     > 21.2 → 9.8 ms (1240 → 0 a minute). Guest stays decoupled; its uneven presents (the lane pass's serial player update) are an open item.
+310. **frame-timing: the F10 window times real presents; ORG's host thread no longer waits on a busy copy**
+     ([frame-timing.md](frame-timing.md)). The overlay timed its own Present hook and showed one sampled frame every half second.
+     FrameTiming now stamps presents where they reach the swap chain, and shows thread CPU, the GPU wait and passes against frames.
+     2-5% of native renders stalled 12-15 ms because ORG's single async thread waited on the GPU for an ahead ticket's copy. It now
+     puts the ticket off: native Vulkan walk p99 18.9 → 9.4 ms (intervals over twice the median 208 → 26 a minute), D3D12 still p99
+     21.2 → 9.8 ms (1240 → 0 a minute). Guest stays decoupled; its uneven presents (the lane pass's serial player update) are an open item.
      Director merge 7154256b7 (ORG perf/copy-defer 566f4f5 pushed); check (/O2, dir2): quick in four modes, crowd-anim,
      lane-tour2, stall-walk native Vulkan and D3D12 passed. Follow-up lead guest-pacing (decoupled guest presents).
