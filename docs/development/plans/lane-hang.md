@@ -183,7 +183,7 @@ over the multiplexed lane (380 against 331).
    the same window length (or a bigger buffer).
 2. Lead frame-timing reported two items outside this branch: at ca292a258, guest with `CS_STALL_PROBE=1` is fatal at plugin load
    (the stall probe detours `SetJobTaskEvent` first, so the copy group's byte check fails); and in guest and d3d11 the decoupled
-   lane is slower and uneven (106 fps with 4/13 ms presents against 122 in lockstep), frame-timing later dropped its lockstep change: guest stays decoupled (the user's decision), and the uneven presents are its open item.
+   lane is slower and uneven (106 fps with 4/13 ms presents against 122 in lockstep). Frame-timing later dropped its lockstep change: guest stays decoupled (the user's decision), and the uneven presents are its open item.
 3. At a capped rate the tail is joined at the tick about six times a second, so a capped native game gets less overlap than an
    uncapped one. The idle callbacks could instead run at a pass-start join when the tail is done there; not done, since at a cap the
    tail is rarely done at the next pass start either.
