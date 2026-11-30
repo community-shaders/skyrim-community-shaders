@@ -1,0 +1,184 @@
+# Present pacing (frame-timing.md): sched-census's scene and segments, timed in seconds rather than game frames (a decoupled
+# lane's main passes run several times the render rate): standing still ("still", 10 s, from 15 s after the scene is set), a
+# steady look turn ("turn", 10 s), and 20 s of the stall-walk route ("walk-start" to "walk-end"). Every present is recorded by the
+# console PresentMon (run.presents), with the stall probe on; tools/cs-test/pacing.py <run> prints the intervals per segment
+# beside the performance overlay's own readings. Uncapped (no vsync, no limiter); compose it with a mode, native-vulkan+pacing,
+# and add cap30 or --set 'saved_settings.Advanced={"Update Rate Cap"=0}' for other update rates.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+exclusive = true
+presents = true
+
+[cs]
+stall_probe = true
+
+# The same plugins in every mode: the engine telemetry plugin patches the job event the copy group hooks (guest failed at plugin
+# load with it on, 2026-11-30), and native turns both off.
+[game]
+uncapped = true
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# Standing still in the pinned scene, from 20 s after the scene is set: the driver's shader compile burst after world-ready
+# (5-17 s, sched-p5.md, Q-7) is over by then. About 40 s at cap 60, 8-10 s uncapped (the turn's mark counts game updates).
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 15
+do = "mark"
+arg = "still"
+
+# A steady turn, 15 mouse counts a poll (latency-look's turn).
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "mark"
+arg = "turn"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "look"
+arg = "15"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "look"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "mark"
+arg = "settle"
+
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 22997"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -27309"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -1276"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 296"
+
+# Three times the speed, so the run crosses a cell (4096 units) in about four seconds. The carry weight change applies it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setav speedmult 300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.modav carryweight 1"
+
+# The cells around the new place load before the walk starts.
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 8
+do = "mark"
+arg = "walk-start"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "route"
+arg = "1:1300,-16900;-5997,-12870"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 20
+do = "mark"
+arg = "walk-end"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
