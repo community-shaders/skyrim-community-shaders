@@ -3,10 +3,38 @@
 // and SharedData from the shared constants, PerGeometry from the engine-constants capture through the pass's latch.
 #	define ORG_SHARED_CONSTANTS
 // FrameBuffer is the PerFrame the engine's draw had bound (captured with PerGeometry), not CS's shared snapshot.
+// Physical Sky's header reads its transmittance LUT from the heap (ORG_HEADER_RESOURCES); every form lists the entry, so the
+// push block is the same with or without PHYSICAL_SKY (ImageSpace binds it, or nothing).
 #	define ORG_SHARED_FRAMEBUFFER_AT PerGeometryAt
+#	define ORG_HEADER_RESOURCES
 #	include "Common/OrgEngineConstants.hlsli"
 #	include "Common/OrgResources.hlsli"
-#	define ISCOMPOSITE_ORG_RESOURCES(X) X(SHARED, ConstantBuffer, Shared, 0) X(SRV, Texture2D<float4>, VLSourceTex, 0) X(SRV, Texture2D<float4>, LFSourceTex, 1) X(SAMPLER, SamplerState, VLSourceSampler, 0) X(SAMPLER, SamplerState, LFSourceSampler, 1) X(LATCH, OrgEngineConstantsAt, PerGeometryAt, 2)
+#	define ISCOMPOSITE_ORG_RESOURCES(X)                             \
+		X(SHARED, ConstantBuffer, Shared, 0)                        \
+		X(SRV, Texture2D<float4>, VLSourceTex, 0)                   \
+		X(SRV, Texture2D<float4>, LFSourceTex, 1)                   \
+		X(SAMPLER, SamplerState, VLSourceSampler, 0)                \
+		X(SAMPLER, SamplerState, LFSourceSampler, 1)                \
+		X(EXTERN, Texture2D<float4>, TexTrLut, 61)                  \
+		X(LATCH, OrgEngineConstantsAt, PerGeometryAt, 2)            \
+		X(UNREAD, Texture2D<float4>, DepthTexture, 17)              \
+		X(UNREAD, Texture2D<float4>, TexSvLut, 62)                  \
+		X(UNREAD, Texture3D<float4>, TexApLut, 63)                  \
+		X(UNREAD, Texture2D<unorm float>, TexApShadow, 64)          \
+		X(UNREAD, Texture2D<float4>, TexSkyTail, 66)                \
+		X(UNREAD, Texture2D<float4>, TexDiskPhaseLut, 106)          \
+		X(UNREAD, Texture2D<float4>, TexLightningChannels, 113)     \
+		X(UNREAD, TextureCube<float4>, TexLightningReflection, 109) \
+		X(UNREAD, Texture2D<float>, TexVolTr, 110)                  \
+		X(UNREAD, Texture2D<float4>, TexVolLum, 111)                \
+		X(UNREAD, Texture3D<float>, TexShadowVolume, 112)           \
+		X(UNREAD, TextureCube<float>, TexVolCubeTr, 114)            \
+		X(UNREAD, TextureCube<float4>, TexVolCubeLum, 115)          \
+		X(UNREAD, TextureCube<float4>, TexVolCubeDepth, 67)         \
+		X(UNREAD, Texture2D<float4>, MeanProfile, 69)               \
+		X(UNREAD, TextureCube<float>, CloudShadowsTexture, 25)      \
+		X(UNREAD, Texture2D<float4>, EnvIBLTexture, 76)             \
+		X(UNREAD, Texture2D<float4>, SkyIBLTexture, 77)
 ORG_PUSH_BLOCK(ISCOMPOSITE_ORG_RESOURCES(ORG_HANDLE))
 ISCOMPOSITE_ORG_RESOURCES(ORG_RESOURCE)
 #endif
@@ -17,10 +45,7 @@ ISCOMPOSITE_ORG_RESOURCES(ORG_RESOURCE)
 #include "Common/PreExposure.hlsli"
 #include "Common/SharedData.hlsli"
 
-// The sky transmittance on the rays. The graph path's push block does not list the Physical Sky header's resources, so only
-// D3D11 has it for now.
-#if defined(PSHADER) && defined(VOLUMETRIC_LIGHTING) && defined(PHYSICAL_SKY) && !defined(CS_ORG_BINDLESS)
-#	define VL_COMPOSITE_SKY_TRANSMITTANCE
+#if defined(PSHADER) && defined(VOLUMETRIC_LIGHTING) && defined(PHYSICAL_SKY)
 #	include "PhysicalSky/Common.hlsli"
 #endif
 
@@ -68,7 +93,7 @@ PS_OUTPUT main(PS_INPUT input)
 		volumetricLightingColor *= SharedData::enbSettings.VolumetricRaysColorFilter;
 	}
 #		endif
-#		if defined(VL_COMPOSITE_SKY_TRANSMITTANCE)
+#		if defined(PHYSICAL_SKY)
 	if (SharedData::physSkyData.enabled)
 		volumetricLightingColor *= PhysSky::SampleDirLightTr(VLSourceSampler);
 #		endif

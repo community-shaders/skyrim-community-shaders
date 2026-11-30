@@ -169,6 +169,12 @@ namespace RenderGraph::Engine::ImageSpace
 
 		constexpr std::uint32_t kFeatureWords = 7;
 
+		/** @brief The VL and lens flare composites list Physical Sky's transmittance LUT after their samplers, in every form. */
+		bool ListsSkyTransmittance(const EffectInfo& a_effect)
+		{
+			return std::string_view(a_effect.source) == "ISCompositeLensFlareVolumetricLighting.hlsl";
+		}
+
 		// Read masks follow each source's code for the effect's defines.
 		constexpr auto kEffects = std::to_array<EffectInfo>({
 			{ Effects::ISHDRDownSample16, "ISHDRDownSample16", "ISHDR.hlsl", 3, 0b001, 3 },
@@ -1108,6 +1114,26 @@ namespace RenderGraph::Engine::ImageSpace
 			       read(fog && has("PHYSICAL_SKY"), ORGPhysicalSky::kTransmittanceLutId, false);
 		}
 
+		/**
+		* @brief The composite's transmittance LUT handle. Only a form that draws the rays with Physical Sky reads it, and reading the
+		* published LUT orders the pass after its writer. False with a_missing when the LUT is not on the graph.
+		*/
+		bool SkyTransmittanceBind(std::size_t a_effect, std::vector<AnchorPasses::Bind>& a_out, std::string& a_missing)
+		{
+			const auto defines = LiveDefinesOf(a_effect);
+			const auto has = [&](std::string_view a_name) { return std::ranges::any_of(defines, [&](const auto& a_define) { return a_define.first == a_name; }); };
+			if (!has("VOLUMETRIC_LIGHTING") || !has("PHYSICAL_SKY")) {
+				a_out.push_back(AnchorPasses::Bind::Unused());
+				return true;
+			}
+			if (!PublishedResources::IsDeclarable(ORGPhysicalSky::kTransmittanceLutId)) {
+				a_missing = std::string(ORGPhysicalSky::kTransmittanceLutId);
+				return false;
+			}
+			a_out.push_back(AnchorPasses::Bind::Published(ORGPhysicalSky::kTransmittanceLutId));
+			return true;
+		}
+
 		/** @brief False when the engine's table has not had the entry yet. */
 		bool DepthStateFor(std::uint32_t a_index, rhi::DepthStencilState& a_out, bool* a_writes = nullptr)
 		{
@@ -1135,9 +1161,9 @@ namespace RenderGraph::Engine::ImageSpace
 			// FXC-era sources use vector conditions in ?:.
 			desc.languageVersion = L"2018";
 			const auto latched = LatchedSlots(effectIndex, permutation);
-			// Shared (4), SRVs, samplers, feature handles, latch (2), sources' latch (2).
-			desc.constantWords = 4 + effect.slots - static_cast<std::uint32_t>(std::popcount(latched)) + effect.samplers + (effect.features ? kFeatureWords : 0) + 2 +
-			                     (latched ? 2 : 0);
+			// Shared (4), SRVs, samplers, the sky's transmittance, feature handles, latch (2), sources' latch (2).
+			desc.constantWords = 4 + effect.slots - static_cast<std::uint32_t>(std::popcount(latched)) + effect.samplers + (ListsSkyTransmittance(effect) ? 1 : 0) +
+			                     (effect.features ? kFeatureWords : 0) + 2 + (latched ? 2 : 0);
 			desc.defines = DefinesOf(effectIndex, permutation);
 			if (latchViewport && !effect.geometry && !effect.vertexStage) {
 				// The latch's handle and offset are the push words before the sources' latch, as MakePass binds them.
@@ -1342,6 +1368,13 @@ namespace RenderGraph::Engine::ImageSpace
 					bindings.push_back(spec.inputs[slot] ? AnchorPasses::Bind::Srv(spec.inputs[slot], MipOfName(spec.key.inputs[slot])) : AnchorPasses::Bind::Unused());
 			for (std::uint32_t slot = 0; slot < effect.samplers; ++slot)
 				bindings.push_back(SlotRead(spec, slot) ? AnchorPasses::Bind::Handle(samplers[slot]) : AnchorPasses::Bind::Unused());
+			if (ListsSkyTransmittance(effect)) {
+				std::string missing;
+				if (!SkyTransmittanceBind(spec.key.effect, bindings, missing)) {
+					logger::info("[ORG] ImageSpace: {}: {} is not published (its feature's ORG path is off or has not run yet); its pass is left out until it is", spec.name, missing);
+					return nullptr;
+				}
+			}
 			if (effect.features) {
 				std::string missing;
 				if (!FeatureBinds(spec.key.effect, bindings, missing)) {
