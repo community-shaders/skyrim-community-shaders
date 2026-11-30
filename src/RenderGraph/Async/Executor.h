@@ -4,8 +4,8 @@
 
 namespace RenderGraph::Frame
 {
-	// CS's executor is OMS's oneTBB scheduler: the frame arena (frame-critical jobs, the Coordinator and Scene strands), the
-	// normal arena (Preparation), the background arena (Background) and the blocking lane (Streaming). SharedExecutor
-	// (Lanes.h) makes CS's one instance.
+	// CS's executor is OMS's oneTBB scheduler: frame-critical jobs and the Coordinator and Scene strands at high priority,
+	// Preparation at normal, Background at low, the blocking lane (Streaming), and the host threads that run Skyrim's job lists.
+	// SharedExecutor (Lanes.h) makes CS's one instance.
 	using Executor = org::async::TbbScheduler;
 }

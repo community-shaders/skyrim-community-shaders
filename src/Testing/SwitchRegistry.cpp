@@ -173,7 +173,6 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_VK_PRIORITY" },
 			{ .name = "CS_VK_SPILL" },
 			{ .name = "CS_VRAM_DEBUG", .key = "cs.vram_debug", .type = Bool, .description = "1: the VRAM attribution's debug mode: creation call sites and ORG's allocation ledger" },
-			{ .name = "CS_WRITER_COLLECT", .key = "cs.writer_collect", .kind = Diagnostic, .description = "a comma list of value writers (graph-animation, reference-3d, world-pass, projectile, havok-node, player-3d, actor-update, all; unset or none: off; proven by observe mode: actor-update, graph-animation, reference-3d): those writers publish the placement rows of what they moved, and the frame values' sampling takes a due mover's transform from that publish when one of them wrote it since the last sampling job (WriterPublish.h, rw-b3.md)" },
 			{ .name = "CS_WRITER_OBSERVE", .key = "cs.writer_observe", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: every value writer publishes beside today's reads, and the sampling job compares each due mover's live row and bone world transforms with its newest publish; the log's [DCLF] writer publish lines count every mismatch by writer and name what mismatched (WriterPublish.h, rw-b3.md)" },
 			{ .name = "DXVK_CONFIG" },
 			{ .name = "DXVK_DEBUG", .key = "dxvk.debug", .description = "DXVK's debug options (hang: its hang markers; DRED on D3D12)" },

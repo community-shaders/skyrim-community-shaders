@@ -87,7 +87,7 @@ namespace DCLF::Api
 	 * - kick: the game half, with each ticket's sampling job. The input stays all zero without a kick.
 	 * - beginRun: lists this run's items of the class and sets each one's state.
 	 * - sampleChunk: runs concurrently with other chunks, and chunks hold distinct items. Writes every row of each block.
-	 *   May also supply the placement row's world and bound. No engine reads, because no lease is held.
+	 *   May also supply the placement row's world and bound. It reads no engine memory.
 	 */
 	struct PaletteRowsContribution
 	{

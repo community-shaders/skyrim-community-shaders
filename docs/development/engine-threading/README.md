@@ -5,6 +5,9 @@ other threads, and which of that state CS reads. Written 2026-11-29 for the read
 ([../plans/read-window-elimination.md](../plans/read-window-elimination.md)), which is the synthesis. Ids are Address
 Library ids, written SE / AE. Each claim in the maps is marked verified (Ghidra, code, measurement, earlier doc) or inferred.
 
+The maps' CS side is as of 2026-11-29: the engine-read window they describe was replaced by the copy group (decision 295,
+[../plans/rw-stagea.md](../plans/rw-stagea.md)). Each map carries that note; the engine's side is unchanged.
+
 | Map | Owner | What it covers |
 |---|---|---|
 | [cs-engine-reads.md](cs-engine-reads.md) | re-readwindow | Stage A: every CS read of live engine state off the game thread or after the game frame, the engine-read window and its leases, the measured overlap of the window with the engine's jobs, the update's write-order map |

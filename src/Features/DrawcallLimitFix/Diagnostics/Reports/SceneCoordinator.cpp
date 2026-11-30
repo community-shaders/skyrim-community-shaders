@@ -40,7 +40,7 @@ namespace DCLF::Reports
 			auto line = fmt::format(
 				"[DCLF] scene fan-out (T6b3e, {} pool workers): walk rounds {} ({} on the pool), entries {} ({} on the pool, {} chunks), "
 				"light-path entries written in full at the merge {}; join rounds {} ({} on the pool), joins {}",
-				::RenderGraph::Frame::PreparationWorkers(), f.rounds, f.parallelRounds, f.entries, f.parallelEntries, f.chunks, f.lightMissed, f.joinRounds,
+				::RenderGraph::Frame::SharedWorkers(), f.rounds, f.parallelRounds, f.entries, f.parallelEntries, f.chunks, f.lightMissed, f.joinRounds,
 				f.joinParallelRounds, f.joinEntries);
 			// AddSubtrees' prepares and merges, and their times in modes 1 and 2.
 			line += fmt::format("; subtree rounds {} ({} on the pool), roots {} ({} on the pool), geometries {}, prepare {:.2f} ms, merge {:.2f} ms", f.subtreeRounds,

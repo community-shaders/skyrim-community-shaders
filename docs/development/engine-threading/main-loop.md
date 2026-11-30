@@ -4,6 +4,13 @@ Mapper `map-mainloop`, 2026-11-29, for lead `re-readwindow`. Runtimes: SE 1.5.97
 written `SE id / AE id`. Addresses are AE unless marked SE. Each claim is marked **[V-ghidra]** (read in Ghidra this round),
 **[V-doc]** (verified by an earlier lead, cited), **[V-code]** (read in CS's code), **[V-meas]** (measured), or **[I]** (inferred).
 
+> **CS's side has changed since this map.** It describes CS at org_integration d1c48b7c6. Stage A replaced the engine-read
+> window, its leases, `WindowWriters` and the close's wait with one copy group per update that starts at the render-safe
+> barrier and whose end signals stages 5-9 (`Snapshot::CopyGroup`, [../plans/rw-stagea.md](../plans/rw-stagea.md), decision
+> 295). The post-render list's Sky, Shared particles and Update grass jobs run on the main thread at the frame-job wait
+> ([../plans/rw-b2.md](../plans/rw-b2.md)), and the simulation lane splits Main::Update into passes
+> ([../plans/rw-b5.md](../plans/rw-b5.md)). The engine's side is unchanged.
+
 Status: complete for this round (2026-11-29). Static reading only; no game runs were made. Open items in section 5.
 
 ## Summary

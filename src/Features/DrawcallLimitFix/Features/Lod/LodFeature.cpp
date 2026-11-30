@@ -35,7 +35,7 @@ namespace DCLF::Features::Lod
 			return tes ? tes->lodLandRoot : nullptr;
 		}
 
-		// Runs inside the engine-read window.
+		// Runs in a copy group member.
 		void CaptureDrawnRanges(const void* a_geometry, std::vector<Api::EntryRange>& a_out)
 		{
 			LodSegments::DrawnRanges(a_geometry, a_out);

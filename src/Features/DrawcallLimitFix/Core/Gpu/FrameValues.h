@@ -182,17 +182,6 @@ namespace DCLF
 		bool Available() const;
 		/** @brief Diagnostics, render thread. Whether the frame's producer is done, optionally waiting for it. */
 		bool ProducerDone(bool a_wait = false) const;
-		/** @brief Any thread. Whether the newest sampling job kicked has finished reading engine memory. */
-		bool SampledKicked() const;
-		/** @brief Any thread. Whether the newest sampling job kicked has started. */
-		bool SampleStarted() const;
-		/** @brief The newest kicked sampling job's hops on the steady clock (ns), 0 for one it has not reached. A diagnostic. */
-		struct SampleTimes
-		{
-			std::uint64_t seq = 0, kickNs = 0, startNs = 0, turnNs = 0, sampledNs = 0;
-		};
-		/** @brief Any thread. The newest kicked job's hops. Complete once SampledKicked. */
-		SampleTimes NewestSampleTimes() const;
 
 		/**
 		 * @brief Render thread. The rows the render's upload job left, or null while it runs: a copy-on-write view the job took, so a

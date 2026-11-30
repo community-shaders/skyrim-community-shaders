@@ -5,6 +5,13 @@ source at org_integration d1c48b7c6, and two measured runs. "id" is an Address L
 **[V]** verified (Ghidra, disassembly or measurement) or **[I]** inferred. The detailed findings with decompile excerpts are in
 appendix A (F1-F9); raw address lists and run labels in appendix B.
 
+> **CS's side has changed since this map.** It describes CS at org_integration d1c48b7c6. Stage A replaced the engine-read
+> window, its leases, `WindowWriters` and the close's wait with one copy group per update that starts at the render-safe
+> barrier and whose end signals stages 5-9 (`Snapshot::CopyGroup`, [../plans/rw-stagea.md](../plans/rw-stagea.md), decision
+> 295). The post-render list's Sky, Shared particles and Update grass jobs run on the main thread at the frame-job wait
+> ([../plans/rw-b2.md](../plans/rw-b2.md)), and the simulation lane splits Main::Update into passes
+> ([../plans/rw-b5.md](../plans/rw-b5.md)). The engine's side is unchanged.
+
 ## 1. Summary
 
 - **Animation is a chain of jobs in the serving thread's cycle, not one stage.** Per update, for every high-process actor: the behavior

@@ -259,9 +259,9 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 		return;
 	Block block{};
 	const auto& camera = a_builder.Built().cameras.Current(Snapshot::ViewId::Main);
-	// The adopted value: the menu may write the setting on another thread once rendering moves off the game thread.
 	auto& cache = Bodies();
 	auto& npcs = Npcs();
+	// The adopted value: the menu may write the setting on another thread once rendering moves off the game thread.
 	if (!self.settings.EnableGrassCollision.Adopted() || !camera.valid) {
 		Clear(cache);
 		npcs.actors.clear();
@@ -335,11 +335,13 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 	collisionsData.reserve(MAX_COLLISIONS);
 
 	uint collisionIndexExtent = 0;
+	// One actor's shapes at a time; kept across actors so its storage is reused.
+	eastl::vector<float4> collisionShapes;
 
 	for (const auto& actorCandidate : actorCandidates) {
 		float distance = std::sqrt(actorCandidate.sqDistance);
 
-		eastl::vector<float4> collisionShapes{};
+		collisionShapes.clear();
 
 		// The bodies in the walk's order, each centre relative to the camera.
 		for (const auto& body : actorCandidate.row->bodies) {

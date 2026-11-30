@@ -30,6 +30,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
@@ -281,7 +282,8 @@ namespace Snapshot::SideEffects
 		// Late look's turn of a drawn view is input that came after the capture: about the view's turn over the last update, a few
 		// times over (the snapshot's yaw is through the previous update's poll). The pre-cull widens by that, capped by the guard.
 		constexpr float kTurnScale = 3.0f;
-		constexpr float kTurnMargin = 0.5f / 57.29578f;  // half a degree
+		constexpr float kDegrees = 180.0f / std::numbers::pi_v<float>;
+		constexpr float kTurnMargin = 0.5f / kDegrees;  // half a degree
 
 		// Game thread: the widening this capture's pre-cull uses, and the last capture's view direction.
 		float g_captureGuard = 0.0f;
@@ -327,11 +329,7 @@ namespace Snapshot::SideEffects
 			world.scale = 1.0f;
 			auto frustum = view.frustum;
 			if (const float guard = a_guard ? g_captureGuard : 0.0f; guard > 0.0f && !frustum.bOrtho) {
-				const auto widen = [guard](float a_tangent, float a_sign) { return std::tan(std::clamp(std::atan(a_tangent) + a_sign * guard, -1.5f, 1.5f)); };
-				frustum.fLeft = widen(frustum.fLeft, -1.0f);
-				frustum.fRight = widen(frustum.fRight, 1.0f);
-				frustum.fBottom = widen(frustum.fBottom, -1.0f);
-				frustum.fTop = widen(frustum.fTop, 1.0f);
+				DCLF::ShadowCameras::WidenFrustum(frustum, guard);
 			}
 			DCLF::ShadowCameras::Planes planes;
 			DCLF::ShadowCameras::FrustumPlanes(frustum, world, planes);
@@ -410,8 +408,7 @@ namespace Snapshot::SideEffects
 			const bool guarded = g_captureGuard > 0.0f && MainPlanes(a_snapshot, tight, tightCount, false);
 			if (guarded)
 				CullSpheres(x, y, z, r, tight, tightCount, unguarded);
-			static REL::Relocation<const std::uint32_t*> frameCounter{ REL::RelocationID(525008, 411489) };
-			const std::uint32_t counter = *frameCounter;
+			const std::uint32_t counter = FrameCounter();
 			const std::size_t bitsOffset = REL::Relocate(0x274, 0x27C);
 			std::uint32_t lane = 0;
 			for (const auto& entry : entries) {
@@ -856,7 +853,7 @@ namespace Snapshot::SideEffects
 				   s.decalsStuck, s.fadeEnables, double(s.actors) * perUpdate, double(s.actorsInView) * perUpdate, double(s.actorsHidden) * perUpdate,
 				   double(s.actorsFadedIn) * perUpdate, double(s.actorsNoFadeNode) * perUpdate) +
 		       fmt::format("; hidden rate {:.1f} actors an update ({:.2f} of them in this capture's view), {:.2f} in view only by late look's guard (mean {:.2f} deg)",
-				   double(s.actorsSlow) * perUpdate, double(s.actorsSlowInView) * perUpdate, double(s.actorsGuardKept) * perUpdate, s.guardSum * perUpdate * 57.29578) +
+				   double(s.actorsSlow) * perUpdate, double(s.actorsSlowInView) * perUpdate, double(s.actorsGuardKept) * perUpdate, s.guardSum * perUpdate * kDegrees) +
 		       fmt::format("; animated roots {:.1f} an update ({:.1f} DCLF's, {:.1f} of the rest in view)",
 				   double(s.animatedRoots) * perUpdate, double(s.animatedByDclf) * perUpdate, double(s.animatedInView) * perUpdate) +
 		       fmt::format("; {:.1f} of their fades stepped (S8)", double(fadesStepped) * perUpdate) +

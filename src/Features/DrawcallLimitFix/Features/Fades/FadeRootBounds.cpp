@@ -22,7 +22,7 @@ namespace DCLF::Features::Fades
 {
 	namespace
 	{
-		/** @brief The frame's tables. The retirement hold keeps every node they name alive, so the producer may read them under a lease. */
+		/** @brief The frame's tables. The retirement hold keeps every node they name alive, so the producer may read them in a copy group member. */
 		struct BoundsInput
 		{
 			std::shared_ptr<const SceneTables> tables;

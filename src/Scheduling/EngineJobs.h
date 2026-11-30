@@ -45,7 +45,7 @@ namespace Scheduling::EngineJobs
 	* thread, at kDataLoaded. */
 	void LogEngineState();
 
-	/** @brief Whether the calling thread runs a Skyrim job list's entries now (scheduler workers run them too). Any thread. */
+	/** @brief Whether the calling thread runs a Skyrim job list's entries now: a host thread, or a list's Begin thread running it inline. Any thread. */
 	bool InJob() noexcept;
 
 	/**

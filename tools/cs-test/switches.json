@@ -1743,16 +1743,6 @@
 			"description": "1: the VRAM attribution's debug mode: creation call sites and ORG's allocation ledger"
 		},
 		{
-			"name": "CS_WRITER_COLLECT",
-			"key": "cs.writer_collect",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "cs",
-			"description": "a comma list of value writers (graph-animation, reference-3d, world-pass, projectile, havok-node, player-3d, actor-update, all; unset or none: off; proven by observe mode: actor-update, graph-animation, reference-3d): those writers publish the placement rows of what they moved, and the frame values' sampling takes a due mover's transform from that publish when one of them wrote it since the last sampling job (WriterPublish.h, rw-b3.md)"
-		},
-		{
 			"name": "CS_WRITER_OBSERVE",
 			"key": "cs.writer_observe",
 			"type": "bool",

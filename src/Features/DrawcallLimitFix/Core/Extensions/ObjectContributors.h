@@ -301,7 +301,7 @@ namespace DCLF::Extensions
 	/** @brief Any thread, after InstallFeatures. */
 	const LightingJoinRules& RegisteredLightingJoinRules();
 
-	/** @brief Every reference fact of a_reference, one bit each. Runs in the engine-read window. A null reference gives each fact's none value. */
+	/** @brief Every reference fact of a_reference, one bit each. Runs in a copy group member. A null reference gives each fact's none value. */
 	std::uint32_t ReferenceFactsOf(const RE::TESObjectREFR* a_reference);
 	/** @brief The facts of a node without a reference. */
 	inline std::uint32_t ReferenceFactsNone() { return RegisteredLightingJoinRules().factsNone; }
