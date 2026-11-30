@@ -1862,7 +1862,7 @@
     "feature.post_processing.camera.blur_strength": "",
     "feature.post_processing.camera.channel_offsets": "",
     "feature.post_processing.camera.channel_offsets_tooltip": "",
-    "feature.post_processing.camera.description": "Kameraeffekter med linsdistorsion, kromatisk aberration, perifer mjukhet och filmkorn.",
+    "feature.post_processing.camera.description": "Kameraeffekter, bland annat fisköga, kromatisk aberration och filmkorn.",
     "feature.post_processing.camera.grain_color": "",
     "feature.post_processing.camera.grain_color_tooltip": "",
     "feature.post_processing.camera.grain_intensity": "",
