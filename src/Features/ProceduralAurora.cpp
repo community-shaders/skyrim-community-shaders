@@ -510,10 +510,10 @@ ProceduralAurora::CommonBufferData ProceduralAurora::GetCommonBufferData()
 	const bool firstFrame = lastClockUpdate.time_since_epoch().count() == 0;
 	double delta = firstFrame ? 0.0 : std::chrono::duration<double>(now - lastClockUpdate).count();
 	lastClockUpdate = now;
-	// Curtains fade in or out at one per second when the setting changes, also while the game is paused
+	// Fades follow real time, also while the game is paused, so the menu and preview respond
+	const float fadeStep = static_cast<float>(std::clamp(delta, 0.0, 0.1));
 	const float targetCurtains = static_cast<float>(std::clamp(settings.CurtainCount, 1, kMaxCurtains));
-	const float curtainStep = static_cast<float>(std::clamp(delta, 0.0, 0.1));
-	curtainCount = firstFrame ? targetCurtains : curtainCount + std::clamp(targetCurtains - curtainCount, -curtainStep, curtainStep);
+	curtainCount = firstFrame ? targetCurtains : curtainCount + std::clamp(targetCurtains - curtainCount, -fadeStep, fadeStep);
 	const auto ui = RE::UI::GetSingleton();
 	if (ui && ui->GameIsPaused())
 		delta = 0.0;
@@ -537,7 +537,7 @@ ProceduralAurora::CommonBufferData ProceduralAurora::GetCommonBufferData()
 	const double gameDays = calendar ? static_cast<double>(calendar->GetDaysPassed()) : -1.0;
 	const bool timeJumped = lastGameDays >= 0.0 && gameDays >= 0.0 && std::abs(gameDays - lastGameDays) > kTimeJumpDays;
 	lastGameDays = gameDays;
-	const float visibilityStep = static_cast<float>(std::clamp(delta, 0.0, 0.1)) * 0.5f;
+	const float visibilityStep = fadeStep * 0.5f;
 	auroraVisibility = (firstFrame || timeJumped || !std::isfinite(auroraVisibility)) ?
 	                       vanilla :
 	                       auroraVisibility + std::clamp(vanilla - auroraVisibility, -visibilityStep, visibilityStep);
