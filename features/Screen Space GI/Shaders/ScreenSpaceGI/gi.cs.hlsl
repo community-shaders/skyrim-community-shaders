@@ -47,7 +47,8 @@
 	X(UAV, RWTexture2D<float4>, outY, 1)              \
 	X(UAV, RWTexture2D<float2>, outCoCg, 2)           \
 	X(UAV, RWTexture2D<float4>, outGISpecular, 3)     \
-	X(UAV, RWTexture2D<half3>, outPrevGeo, 4)
+	X(UAV, RWTexture2D<half3>, outPrevGeo, 4)        \
+	X(UAV, RWTexture2D<unorm float>, outAoResolved, 5)
 ORG_PUSH_BLOCK(GI_TRACE_RESOURCES(ORG_HANDLE))
 
 #include "Common/Color.hlsli"
@@ -59,9 +60,6 @@ ORG_PUSH_BLOCK(GI_TRACE_RESOURCES(ORG_HANDLE))
 #include "ScreenSpaceGI/common.hlsli"
 
 GI_TRACE_RESOURCES(ORG_RESOURCE)
-#ifdef SSGI_RESOLVED_AO_OUTPUT
-RWTexture2D<unorm float> outAoResolved : register(u5);
-#endif
 
 float GetDepthFade(float depth)
 {
@@ -337,9 +335,6 @@ void CalculateGI(
 
 	visibility *= rcpNumSlices;
 	visibility = lerp(saturate(visibility), 0, depthFade);
-#ifndef SSGI_RESOLVED_AO_OUTPUT
-	visibility = ResolveAO(visibility);
-#endif
 
 #ifdef GI
 	// Specular adds one more 1 / 32 for its own bit count.
@@ -457,7 +452,7 @@ void CalculateGI(
 	currGIAOSpecular = filterNaN(currGIAOSpecular);
 
 	outAo[pxCoord] = currAo;
-#if !defined(HALF_RES) && !defined(QUARTER_RES) && defined(SSGI_RESOLVED_AO_OUTPUT)
+#if !defined(HALF_RES) && !defined(QUARTER_RES)
 	outAoResolved[pxCoord] = ResolveAO(currAo);
 #endif
 	outY[pxCoord] = currY;

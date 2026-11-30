@@ -82,12 +82,6 @@ float ResolveAO(float x)
 	return 1 - pow(max(1 - x, 1e-6), SsgiFrame.AOPower);
 }
 
-// D3D11 keeps the AO history linear and resolves AO into its own output (gi.cs at full resolution, the upsample below it).
-// The graph path has no resolved AO output yet, so it resolves AO in gi.cs and keeps the resolved value in its history.
-#if !defined(CS_ORG_BINDLESS)
-#	define SSGI_RESOLVED_AO_OUTPUT
-#endif
-
 ORG_RESOURCE(SAMPLER, SamplerState, samplerPointClamp, 0)
 ORG_RESOURCE(SAMPLER, SamplerState, samplerLinearClamp, 1)
 
