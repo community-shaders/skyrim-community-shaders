@@ -1,6 +1,7 @@
 #include "StallProbe.h"
 
 #include "PoseWatch.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Switches.h"
 #include "Snapshot/Publication.h"
@@ -777,7 +778,10 @@ namespace StallProbe
 
 	namespace
 	{
-		/** @brief SetJobTaskEvent (SE 68165, AE 69514) outside native (native's side effects detour it and log the hop there). */
+		/**
+		* @brief SetJobTaskEvent (SE 68165, AE 69514) in plain D3D11. In graph mode the copy group (guest) or the side effects (native)
+		* detour it and log the hop there.
+		*/
 		struct StageEvent
 		{
 			static void thunk(std::uint32_t a_stage)
@@ -802,7 +806,7 @@ namespace StallProbe
 			stl::write_thunk_call<PlayerThirdPersonUpdate>(call);
 			logger::info("[StallProbe] the player's third-person 3D update (AE 40522 +0x94) is hooked");
 		}
-		if (!RenderGraph::Engine::Native::Requested())
+		if (!RenderGraph::Engine::GraphMode())
 			stl::detour_thunk<StageEvent>(REL::RelocationID(68165, 69514));
 		logger::info(
 			"[StallProbe] look hops: hooking PlayerCharacter::Update, the player-controls movement agent, the player's transform "
