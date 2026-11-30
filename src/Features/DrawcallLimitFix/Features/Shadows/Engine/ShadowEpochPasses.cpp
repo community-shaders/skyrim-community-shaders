@@ -6,6 +6,7 @@
 #include "Features/DrawcallLimitFix/Features/Shadows/Engine/Engine.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/CullInputs.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelinesRhi.h"
@@ -265,7 +266,7 @@ namespace DCLF::Draws
 
 	/**
 	 * @brief Draws each view's culled sequences into its slice and viewport.
-	 * The engine's RenderMask already cleared the targets before the shadow maps were drawn.
+	 * The engine cleared the shadow map slices before this pass. The engine's occlusion mask target is cleared here.
 	 */
 	class ShadowViewPass final : public org::TypedRenderGraphPass<ShadowViewPass, ShadowPrepared, ShadowPassBindings>
 	{
@@ -349,10 +350,14 @@ namespace DCLF::Draws
 				begin.height = view.height;
 				begin.minDepth = view.minDepth;
 				begin.maxDepth = view.maxDepth;
-				// The engine's casters are already in the slice, so load, add and store.
+				// The engine's casters are already in the slice, so load, add and store. The engine's mask target has no clear
+				// before this pass, so it starts cleared to the far plane.
 				auto& depth = depths[i];
 				depth.dsv = a_recording.View(a_bindings.depthViews[view.target][view.slice]);
-				depth.depthLoad = rhi::LoadOp::Load;
+				const bool clear = IsOcclusionTarget(view.target) && Extensions::ClearsOcclusionMap(view.target - kFirstOcclusionTarget);
+				depth.depthLoad = clear ? rhi::LoadOp::Clear : rhi::LoadOp::Load;
+				depth.clear.type = rhi::ClearValueType::DepthStencil;
+				depth.clear.depthStencil = { 1.0f, 0 };
 				depth.depthStore = rhi::StoreOp::Store;
 				depth.stencilLoad = rhi::LoadOp::Load;
 				depth.stencilStore = rhi::StoreOp::Store;

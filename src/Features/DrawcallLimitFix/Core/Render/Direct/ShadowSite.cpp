@@ -57,6 +57,7 @@ namespace DCLF::Direct::detail
 			std::uint32_t x = 0, y = 0, width = 0, height = 0;
 			float minDepth = 0.0f, maxDepth = 1.0f;
 			bool occlusion = false;
+			bool clear = false;  // the engine's occlusion mask target: nothing clears it before this pass
 		};
 
 		/** @brief A shadow run's own state, released with the run. */
@@ -160,7 +161,9 @@ namespace DCLF::Direct::detail
 		for (const auto& pass : state->passes) {
 			rhi::DepthAttachment depth{};
 			depth.dsv = pass.dsv;
-			depth.depthLoad = rhi::LoadOp::Load;
+			depth.depthLoad = pass.clear ? rhi::LoadOp::Clear : rhi::LoadOp::Load;
+			depth.clear.type = rhi::ClearValueType::DepthStencil;
+			depth.clear.depthStencil = { 1.0f, 0 };
 			depth.depthStore = rhi::StoreOp::Store;
 			depth.stencilLoad = rhi::LoadOp::Load;
 			depth.stencilStore = rhi::StoreOp::Store;
@@ -287,6 +290,7 @@ namespace DCLF::Direct
 			pass.minDepth = view.minDepth;
 			pass.maxDepth = view.maxDepth;
 			pass.occlusion = occlusion;
+			pass.clear = occlusion && Draws::IsOcclusionTarget(view.target) && Extensions::ClearsOcclusionMap(view.target - Draws::kFirstOcclusionTarget);
 			state->passes.push_back(pass);
 		}
 		DCLF_ZONE_NAMED(sCull, "CS.DCLF.Cpu.Shadow.OnCullFrame", true);
