@@ -240,6 +240,7 @@ All in `C:\Modding\CS-AB\runs`. Stages: `ft-base` (ca292a258), `ft-br` (first br
 - Final block: `C-<mode>-dir2`, `C-<mode>-ft-br2`, `C-gulock-ft-br2`.
 - Quick passes on `ft-br2`, all passed: `native-vulkan+quick`, `native-d3d12+quick`, `guest+quick`, `d3d11+quick` (label `Q`).
 - This area's config, `pacing`, passed in native Vulkan, native D3D12, guest and D3D11.
+- `-DSC_UNITY_BUILD=OFF` build of 1925d1616: clean (941 steps, no errors).
 
 ## 8. Decisions
 
