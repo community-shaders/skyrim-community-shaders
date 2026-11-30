@@ -80,7 +80,7 @@ An experiment build (not committed) slept 1 ms between the two reads for non-hel
 | old (check, then read) | 1 ms | `x-old-delay`, `x-old-delay2`, `x-old-delay3` | 3 of 3 never loaded (stuck in the loading screen) |
 | new (read, then check) | 1 ms | `x-new-delay` | passed (lane-combat, capped) |
 
-A procdump of `x-old-delay3` while it was stuck (scratchpad `lane-hang/old3.dmp`): the main thread in `EngineJobs::Wait` ->
+A procdump of `x-old-delay3` while it was stuck (deleted after reading, 190 MB): the main thread in `EngineJobs::Wait` ->
 `WaitOnAddress` on `progress`, waiting for the value 3, and `progress` was 3 with 1 waiter, on `TES::CellAnimations` during the
 load. The lane tail was not involved: it was a load, before any overlapped step.
 
