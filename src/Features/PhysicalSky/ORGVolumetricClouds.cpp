@@ -976,7 +976,11 @@ bool ORGVolumetricClouds::Impl::Make(const PhysicalSky& a_feature, const CloudCl
 		dispatch("voxel-view", CloudProgram::VoxelView, kVoxelView, apSecond.With(outputs), kVoxelRectOffset);
 		dispatch("voxel-view.single", CloudProgram::VoxelViewSingle, kVoxelViewSingle, apSecond.With(outputs), kVoxelRectOffset);
 		copyBack("voxel-view", kVoxelCopy);
-		dispatch("upper.tiles", CloudProgram::UpperTiles, kUpperTiles, second.With({ { Slot::RWUpperTiles, Bind::Uav(upperTiles) } }));
+		// The classification also writes the hidden tiles' pixels (the trace without the upper layers), as D3D11 binds the
+		// second set of targets for it too. Left unbound, the copy back would carry unwritten texels into the trace.
+		dispatch("upper.tiles", CloudProgram::UpperTiles, kUpperTiles,
+			second.With({ { Slot::RWUpperTiles, Bind::Uav(upperTiles) }, { Slot::RWTexTr, Bind::Uav(voxelTr) }, { Slot::RWTexLum, Bind::Uav(voxelLum) },
+				{ Slot::RWTexAux, Bind::Uav(voxelAux) }, { Slot::RWLightningMask, Bind::Uav(voxelLightning) }, { Slot::RWStormMotion, Bind::Uav(voxelMotion) } }));
 		CloudTable upperTiled = second;
 		upperTiled.Set(Slot::TexUpperTiles, Bind::Srv(upperTiles));
 		dispatch("upper.view-tiles", CloudProgram::UpperViewTiles, kUpperViewTiles, upperTiled.With(outputs));
