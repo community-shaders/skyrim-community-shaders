@@ -77,6 +77,48 @@
     "run": "1127-163410-dir-d3d11-window-resize-stress-taa-dir-rs-d3d11",
     "accepted": "2026-11-27"
   },
+  "guest+first-person-switch/first-1": {
+    "sha256": "9c6445164e6727060cbc798d81881ce357037f93cc64aeb80d63867762533c16",
+    "size": "1920x1080",
+    "run": "1130-061725-dir-guest-first-person-switch-ref-fpsg",
+    "accepted": "2026-11-30"
+  },
+  "guest+first-person-switch/first-2": {
+    "sha256": "5955b97fc61e07b3820c6b281a47db39ab4b48bf8ec7268ff4f65674643b5892",
+    "size": "1920x1080",
+    "run": "1130-061725-dir-guest-first-person-switch-ref-fpsg",
+    "accepted": "2026-11-30"
+  },
+  "guest+first-person-switch/first-3": {
+    "sha256": "ea799540d6fdbc2731c045380b7fc563af0ef1e674c00f553c8017fc41cc17e2",
+    "size": "1920x1080",
+    "run": "1130-061725-dir-guest-first-person-switch-ref-fpsg",
+    "accepted": "2026-11-30"
+  },
+  "guest+first-person-switch/first-shadow": {
+    "sha256": "e08f94176d5a523881dfbf946d57bb5db297933ceee2443ba9c5a2ddad49d12b",
+    "size": "1920x1080",
+    "run": "1130-061725-dir-guest-first-person-switch-ref-fpsg",
+    "accepted": "2026-11-30"
+  },
+  "guest+first-person-switch/interior-first": {
+    "sha256": "a8e08e8df0bf9bea6ab0b52903222ff3dd0f5c7c421266a4f7ac6c98888382a0",
+    "size": "1920x1080",
+    "run": "1130-061725-dir-guest-first-person-switch-ref-fpsg",
+    "accepted": "2026-11-30"
+  },
+  "guest+first-person-switch/interior-shadow": {
+    "sha256": "5199d5c6346d043e15348dcf395861a8b146ea77104f779b2d95b94b556619ad",
+    "size": "1920x1080",
+    "run": "1130-061725-dir-guest-first-person-switch-ref-fpsg",
+    "accepted": "2026-11-30"
+  },
+  "guest+first-person-switch/third-1": {
+    "sha256": "5e97274436c1687b861694994bae92af50e2821a82ce90659fe3fa0021304763",
+    "size": "1920x1080",
+    "run": "1130-061725-dir-guest-first-person-switch-ref-fpsg",
+    "accepted": "2026-11-30"
+  },
   "guest+map-local/localmap": {
     "sha256": "025e92c48cf41639e64f3fa81ffc82f40863b3a6eded52a53c800af1c82e4864",
     "size": "1920x1080",
@@ -168,10 +210,10 @@
     "accepted": "2026-11-26"
   },
   "guest+quick/start": {
-    "sha256": "5fdfad7d22fc1383314581e64d486670ff76bad9ab0e87b1ad9b6b097b665cf6",
+    "sha256": "8fa1aece5c6d6322c3ea2b5c8e6a393d71e75caf6962d8220eb7f5cb1d0db484",
     "size": "1920x1080",
-    "run": "1126-174928-dir-guest-quick-dir-s7sp-guest+quick",
-    "accepted": "2026-11-26"
+    "run": "1130-061502-dir-guest-quick-ref-guest",
+    "accepted": "2026-11-30"
   },
   "guest+window-resize-stress-taa/large0": {
     "sha256": "44b622d2045e756477b86fbdf015dae7844ce368ddbfa42084c2baabc152b6ce",
@@ -269,6 +311,12 @@
     "run": "1127-220114-post-bugs-native-d3d12-map-post-bugs-ref2-native-d3d12-map",
     "accepted": "2026-11-27"
   },
+  "native-d3d12+quick/start": {
+    "sha256": "f3763929e287ce69f9715ec162357624df870ff61a837c41ef2f41d9b4244e6a",
+    "size": "1920x1080",
+    "run": "1130-055807-dir-native-d3d12-quick-h-q-d3d12",
+    "accepted": "2026-11-30"
+  },
   "native-d3d12-quick/start": {
     "sha256": "48c2afe822ec47e8a6a5ed27b8d80694828f45401b9251a3dfbbcfe04fd67bc8",
     "size": "1920x1080",
@@ -324,46 +372,46 @@
     "accepted": "2026-11-26"
   },
   "native-vulkan+first-person-switch/first-1": {
-    "sha256": "7ff6a6b80d673a361809cde772efc2ebd3f888a861c928d0f3c96d8283106f20",
+    "sha256": "b43ef78a7d5244868f25a419f1e311beba70309de10a2eeed96b72599af5dfaf",
     "size": "1920x1080",
-    "run": "1127-185904-post-refs-native-vulkan-first-person-switch-post-refs-n1-fps",
-    "accepted": "2026-11-27"
+    "run": "1130-061542-dir-native-vulkan-first-person-switch-ref-fps",
+    "accepted": "2026-11-30"
   },
   "native-vulkan+first-person-switch/first-2": {
-    "sha256": "b00e568eda9e5d72aeacdc6e8b5fba9c267a10e1bb6b37c6b739ee96cf634e94",
+    "sha256": "2bda0fd1dd5d049918f8dfd0f81efd31f364a745e4c7385cb0b1f2193628a468",
     "size": "1920x1080",
-    "run": "1127-185904-post-refs-native-vulkan-first-person-switch-post-refs-n1-fps",
-    "accepted": "2026-11-27"
+    "run": "1130-061542-dir-native-vulkan-first-person-switch-ref-fps",
+    "accepted": "2026-11-30"
   },
   "native-vulkan+first-person-switch/first-3": {
-    "sha256": "bab76579fb73be2e179d311bc0eb7d8e481aa63c56bfae31046e79e5e1da035d",
+    "sha256": "bd33df0dea49840788ddca630c73bc727aeaf6071f80b68e070e244388d89bdd",
     "size": "1920x1080",
-    "run": "1127-185904-post-refs-native-vulkan-first-person-switch-post-refs-n1-fps",
-    "accepted": "2026-11-27"
+    "run": "1130-061542-dir-native-vulkan-first-person-switch-ref-fps",
+    "accepted": "2026-11-30"
   },
   "native-vulkan+first-person-switch/first-shadow": {
-    "sha256": "04c79719cb117bb5d6f20b21ff1cdf82f3a156515cd3d1406bcf4985f03d1b74",
+    "sha256": "b5f670c4847c27c625910c51b1afa1aa1303249382154aa18fe4eac04af07046",
     "size": "1920x1080",
-    "run": "1127-185904-post-refs-native-vulkan-first-person-switch-post-refs-n1-fps",
-    "accepted": "2026-11-27"
+    "run": "1130-061542-dir-native-vulkan-first-person-switch-ref-fps",
+    "accepted": "2026-11-30"
   },
   "native-vulkan+first-person-switch/interior-first": {
-    "sha256": "e8a27e55bce70ac71b43c01b0b072bd2d15fb0c3c247c5564588e49ff742e8ad",
+    "sha256": "b264cf86ce209e725edfcda63bc6a49470894961f24edec986c4243d63cdfc1e",
     "size": "1920x1080",
-    "run": "1127-185904-post-refs-native-vulkan-first-person-switch-post-refs-n1-fps",
-    "accepted": "2026-11-27"
+    "run": "1130-061542-dir-native-vulkan-first-person-switch-ref-fps",
+    "accepted": "2026-11-30"
   },
   "native-vulkan+first-person-switch/interior-shadow": {
-    "sha256": "3d52184df6f6558c00cfe6da079e812b67227285586f712c1a8f0801e2991349",
+    "sha256": "cd64da349f93eba6f7d6b83c393bff5e2b10c106d5dec5eafc8a9071a8d03fa3",
     "size": "1920x1080",
-    "run": "1127-185904-post-refs-native-vulkan-first-person-switch-post-refs-n1-fps",
-    "accepted": "2026-11-27"
+    "run": "1130-061542-dir-native-vulkan-first-person-switch-ref-fps",
+    "accepted": "2026-11-30"
   },
   "native-vulkan+first-person-switch/third-1": {
-    "sha256": "fa8265a6bcac69ac5313f206ec384658f3a2f30c4f922deba07097f366365ed1",
+    "sha256": "bd15494adb221b53b11a748eb7a89d54d57e085df0e12dd27fb303428f806bd4",
     "size": "1920x1080",
-    "run": "1127-185904-post-refs-native-vulkan-first-person-switch-post-refs-n1-fps",
-    "accepted": "2026-11-27"
+    "run": "1130-061542-dir-native-vulkan-first-person-switch-ref-fps",
+    "accepted": "2026-11-30"
   },
   "native-vulkan+first-person/first": {
     "sha256": "ca882ee30bd05bf28807492cb05b7242b6c19caf90e743bb9ed5e772f1b715c0",
@@ -660,10 +708,10 @@
     "accepted": "2026-11-27"
   },
   "native-vulkan+quick/start": {
-    "sha256": "ecbc5bd088d286f9f8b7ceeea9f15f28ecdb2038a4c3b6ac2d3b9a2b718141ce",
+    "sha256": "1271ee669dd27abf2b75a8cf349668311d03b8eb09f7fe6c095117d9fc7c3fd1",
     "size": "1920x1080",
-    "run": "1126-185658-dir-native-vulkan-quick-dir-s7dk-native-vulkan+quick",
-    "accepted": "2026-11-26"
+    "run": "1130-061351-dir-native-vulkan-quick-ref-nvk",
+    "accepted": "2026-11-30"
   },
   "native-vulkan+rain/rain": {
     "sha256": "cc7067d150fecd8028026352b6af7970b66c2f0866bab426a3c4b234f724b73b",
