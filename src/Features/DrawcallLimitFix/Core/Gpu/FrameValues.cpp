@@ -665,24 +665,7 @@ namespace DCLF
 		std::shared_ptr<org::TrackedUploadTicket> signal;
 		std::uint64_t presentWaitSeq = 0;
 		std::atomic<std::uint64_t> sampledSeq{ 0 };
-		void MarkSampled(std::uint64_t a_seq)
-		{
-			HopNow(a_seq).sampled.store(SteadyNs(), std::memory_order_relaxed);
-			sampledSeq.store(a_seq, std::memory_order_release);
-			sampledSeq.notify_all();
-		}
-		// The sampling jobs' hops (the engine-read window's report), a ring by sequence. A job's are complete once it is sampled.
-		struct SampleHops
-		{
-			std::atomic<std::uint64_t> kick{ 0 }, start{ 0 }, turn{ 0 }, sampled{ 0 };
-		};
-		std::array<SampleHops, 4> sampleHops{};
-		std::atomic<std::uint64_t> startedSeq{ 0 };
-		SampleHops& HopNow(std::uint64_t a_seq) { return sampleHops[a_seq % sampleHops.size()]; }
-		static std::uint64_t SteadyNs()
-		{
-			return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-		}
+		void MarkSampled(std::uint64_t a_seq) { sampledSeq.store(a_seq, std::memory_order_release); }
 
 		// Since the last report.
 		std::atomic<std::uint64_t> frames{ 0 }, sampled{ 0 }, rowsChanged{ 0 }, skins{ 0 }, paletteRowsChanged{ 0 }, shadingSampled{ 0 }, shadingChanged{ 0 },
@@ -956,13 +939,10 @@ namespace DCLF
 	{
 		DCLF_ZONE("CS.DCLF.FrameValues.SampleJob");
 		const auto queued = std::chrono::steady_clock::now();
-		HopNow(a_job.seq).start.store(SteadyNs(), std::memory_order_relaxed);
-		startedSeq.store(a_job.seq, std::memory_order_release);
 		{
 			const StallProbe::GroupPartScope part(StallProbe::GroupPart::SampleTurn, t_partSnapshot);
 			WaitTurn(a_job.chain);
 		}
-		HopNow(a_job.seq).turn.store(SteadyNs(), std::memory_order_relaxed);
 		NoteLongWait(queued, "the sampling job's wait for its chain turn", a_job.seq);
 		pendingFieldValues.insert(pendingFieldValues.end(), a_job.fieldValues.begin(), a_job.fieldValues.end());
 		// Game-side pools' builds open at the floors the last upload leased at.
@@ -2972,14 +2952,6 @@ namespace DCLF
 			s.plans.pop_front();
 		static const Plan kEmpty{};
 		const std::uint64_t seq = ++s.sampleSeq;
-		{
-			// Cleared before the kick is visible, so a reader of this sequence never sees an older job's hops.
-			auto& hops = s.HopNow(seq);
-			hops.start.store(0, std::memory_order_relaxed);
-			hops.turn.store(0, std::memory_order_relaxed);
-			hops.sampled.store(0, std::memory_order_relaxed);
-			hops.kick.store(Impl::SteadyNs(), std::memory_order_relaxed);
-		}
 		s.sampleKicked.store(seq, std::memory_order_release);
 		Impl::Job job;
 		job.seq = seq;
@@ -3341,33 +3313,6 @@ namespace DCLF
 			for (auto finished = s.done.load(std::memory_order_acquire); finished < s.seq; finished = s.done.load(std::memory_order_acquire))
 				s.done.wait(finished, std::memory_order_acquire);
 		return s.done.load(std::memory_order_acquire) >= s.seq;
-	}
-
-	bool FrameValues::SampledKicked() const
-	{
-		const auto& s = *impl;
-		return s.sampledSeq.load(std::memory_order_acquire) >= s.sampleKicked.load(std::memory_order_acquire);
-	}
-
-	bool FrameValues::SampleStarted() const
-	{
-		const auto& s = *impl;
-		return s.startedSeq.load(std::memory_order_acquire) >= s.sampleKicked.load(std::memory_order_acquire);
-	}
-
-	FrameValues::SampleTimes FrameValues::NewestSampleTimes() const
-	{
-		auto& s = *impl;
-		SampleTimes t;
-		t.seq = s.sampleKicked.load(std::memory_order_acquire);
-		if (!t.seq)
-			return t;
-		const auto& hops = s.HopNow(t.seq);
-		t.kickNs = hops.kick.load(std::memory_order_relaxed);
-		t.startNs = hops.start.load(std::memory_order_relaxed);
-		t.turnNs = hops.turn.load(std::memory_order_relaxed);
-		t.sampledNs = hops.sampled.load(std::memory_order_relaxed);
-		return t;
 	}
 
 	const org::async::KeptChunks<BindlessPlacement>* FrameValues::RowsIfDone(bool a_wait) const
