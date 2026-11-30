@@ -293,14 +293,64 @@ namespace Testing
 					surface.supportedState.underlying(), velocity[0], velocity[1], velocity[2], support);
 				const float* norm = reinterpret_cast<const float*>(&surface.surfaceNormal);
 				footingText += fmt::format(", surface normal {:.2f} {:.2f} {:.2f}, walkable z {:.3f}", norm[0], norm[1], norm[2], controller->zNormal);
+				// The controller's size: the shape's radius and height, its centre and scale, and the bound it was sized from.
+				const auto& bound = controller->collisionBound;
+				footingText += fmt::format(", radius {:.3f} height {:.3f} center {:.2f} scale {:.3f} actor height {:.2f}, bound center {:.1f} {:.1f} {:.1f} extents {:.1f} {:.1f} {:.1f}",
+					controller->radius, controller->height, controller->center, controller->scale, controller->actorHeight, bound.center.x, bound.center.y, bound.center.z,
+					bound.extents.x, bound.extents.y, bound.extents.z);
 				// The proxy's first contact. Havok's hkpRootCdPoint starts with its hkContactPoint: the position, then the separating normal
 				// with the distance in w.
 				if (auto* proxyController = skyrim_cast<RE::bhkCharProxyController*>(controller)) {
 					const auto* proxy = static_cast<const RE::hkpCharacterProxy*>(proxyController->proxy.referencedObject.get());
+					// The proxy's phantom position and velocity (Havok units).
+					if (proxy && proxy->shapePhantom) {
+						const auto* at = reinterpret_cast<const float*>(&proxy->shapePhantom->motionState.transform.translation);
+						const auto* v = reinterpret_cast<const float*>(&proxy->velocity);
+						footingText += fmt::format(", proxy at {:.3f} {:.3f} {:.3f} velocity {:.3f} {:.3f} {:.3f}", at[0], at[1], at[2], v[0], v[1], v[2]);
+						// The phantom's shape: its type, which of the controller's shapes it is, and its world box.
+						auto* phantom = const_cast<RE::hkpShapePhantom*>(proxy->shapePhantom);
+						const auto* shape = phantom->collidable.shape;
+						const auto* owner = shape ? shape->userData : nullptr;
+						const int which = owner == controller->shapes[0].get() ? 0 : owner == controller->shapes[1].get() ? 1 : -1;
+						RE::hkAabb box;
+						phantom->CalcAabb(box);
+						const auto* lo = reinterpret_cast<const float*>(&box.min);
+						const auto* hi = reinterpret_cast<const float*>(&box.max);
+						footingText += fmt::format(", shape type {} controller shape {}, box {:.3f} {:.3f} {:.3f} to {:.3f} {:.3f} {:.3f}", shape ? static_cast<int>(shape->type) : -1,
+							which, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);
+						// A list shape's children: each one's type, whether it is enabled, and its box in the shape's own space.
+						if (shape && shape->type == RE::hkpShapeType::kList) {
+							const auto* list = static_cast<const RE::hkpListShape*>(shape);
+							alignas(16) const float identity[16]{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0 };
+							for (std::int32_t i = 0; i < list->childInfo.size() && i < 8; ++i) {
+								const auto* child = list->childInfo[i].shape;
+								const bool enabled = (list->enabledChildren[i / 32] >> (i % 32)) & 1u;
+								RE::hkAabb childBox;
+								if (child)
+									child->GetAabbImpl(*reinterpret_cast<const RE::hkTransform*>(identity), 0.0f, childBox);
+								const auto* clo = reinterpret_cast<const float*>(&childBox.min);
+								const auto* chi = reinterpret_cast<const float*>(&childBox.max);
+								footingText += fmt::format(" <{}: type {} {} {:.3f} {:.3f} {:.3f} to {:.3f} {:.3f} {:.3f}>", i, child ? static_cast<int>(child->type) : -1,
+									enabled ? "on" : "off", clo[0], clo[1], clo[2], chi[0], chi[1], chi[2]);
+							}
+						}
+					}
 					if (proxy && proxy->manifold.size() > 0) {
 						const float* contact = reinterpret_cast<const float*>(proxy->manifold.data());
 						footingText += fmt::format(", {} contacts, first at {:.2f} {:.2f} {:.2f} normal {:.2f} {:.2f} {:.2f} distance {:.4f}", proxy->manifold.size(), contact[0],
 							contact[1], contact[2], contact[4], contact[5], contact[6], contact[7]);
+						// Every contact: the other body's reference and the shape key (the triangle of a mesh). An hkpRootCdPoint is 0x40 bytes:
+						// the contact point, collidable A at +0x20 with its key at +0x28, collidable B at +0x30 with its key at +0x38.
+						const auto* points = reinterpret_cast<const std::byte*>(proxy->manifold.data());
+						for (std::int32_t i = 0; i < proxy->manifold.size() && i < 6; ++i) {
+							const auto* point = points + i * 0x40;
+							const float* p = reinterpret_cast<const float*>(point);
+							const auto* collidable = *reinterpret_cast<RE::hkpCollidable* const*>(point + 0x30);
+							const auto key = *reinterpret_cast<const std::uint32_t*>(point + 0x38);
+							auto* owner = collidable ? RE::TESHavokUtilities::FindCollidableRef(*collidable) : nullptr;
+							footingText += fmt::format(" [{}: {:08X} key {:X} at {:.3f} {:.3f} {:.3f} n {:.2f} {:.2f} {:.2f} d {:.4f}]", i, owner ? owner->GetFormID() : 0, key, p[0], p[1],
+								p[2], p[4], p[5], p[6], p[7]);
+						}
 					}
 				}
 			}
