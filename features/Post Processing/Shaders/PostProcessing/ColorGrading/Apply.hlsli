@@ -81,9 +81,51 @@ float3 ApplyGameTintFade(float3 color)
 	return lerp(color, outputFade, fade.w);
 }
 
-float4 ApplyGradeOutput(float3 color)
+namespace NeutralGrading
 {
-	return float4(ApplyGameTintFade(pow(abs(color), inOutGamma.w)), 1);
+	static const uint Input = 1u << 0;
+	static const uint Output = 1u << 1;
+	static const uint CDL = 1u << 2;
+	static const uint Contrast = 1u << 3;
+	static const uint TintFade = 1u << 4;
+}
+
+/** The NeutralGrading stages whose settings change nothing this draw, which the grading skips. */
+uint NeutralGradingControls()
+{
+	uint neutral = 0;
+	// Input, Output and TintFade also run around the LUT, so the flags apply with or without skipLUT.
+	if (inOutGamma.z == 1.0 && all(cinematic.xyz == 1.0))
+		neutral |= NeutralGrading::Input;
+	if (inOutGamma.w == 1.0)
+		neutral |= NeutralGrading::Output;
+	if (all(asccdl[0].xyz == 1.0) && all(asccdl[1].xyz == 1.0) && all(asccdl[2].xyz == 0.0))
+		neutral |= NeutralGrading::CDL;
+	if (!logType && all(contrast.xyz == 1.0) && all(pivot.xyz != 0.0) && all(isfinite(pivot.xyz)))
+		neutral |= NeutralGrading::Contrast;
+	if (tint.w == 0.0 && fade.w == 0.0 && all(isfinite(tint.xyz)) && all(isfinite(fade.xyz)))
+		neutral |= NeutralGrading::TintFade;
+	return neutral;
+}
+
+/** The game's cinematic input, before the LUT or the direct grading. */
+float3 GradeInput(float3 color, uint neutral)
+{
+	[branch] if (!(neutral & NeutralGrading::Input))
+		color = ApplyGameCinematic(color);
+	else color = abs(color);
+	return color;
+}
+
+/** The output gamma and the game's tint and fade, after the LUT or the direct grading. */
+float4 GradeOutput(float3 color, uint neutral)
+{
+	color = abs(color);
+	[branch] if (!(neutral & NeutralGrading::Output))
+		color = pow(color, inOutGamma.w);
+	[branch] if (!(neutral & NeutralGrading::TintFade))
+		color = ApplyGameTintFade(color);
+	return float4(color, 1);
 }
 
 #endif

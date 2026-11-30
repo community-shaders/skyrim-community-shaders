@@ -436,7 +436,9 @@ float4 PSComposite(FullscreenTriangleVSOutput input) :
 #endif
 
 #ifdef COMPOSITE_APPLY_LUT
-	return ApplyGradeOutput(ApplyLUT(ApplyGameCinematic(result)));
+	// As PSColorGrading's LUT path, with its skips of neutral stages, so the image is the separate passes' image.
+	const uint neutral = NeutralGradingControls();
+	return GradeOutput(ApplyLUT(GradeInput(result, neutral)), neutral);
 #elif defined(COMPOSITE_CONVERT_OUTPUT)
 	return ConvertColor(float4(result, 1), InputGamut, OutputGamut, OutputGamma, OutputScale);
 #else
