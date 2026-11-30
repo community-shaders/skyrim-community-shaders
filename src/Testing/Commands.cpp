@@ -1315,7 +1315,8 @@ namespace Testing
 				});
 				return true;
 			});
-			// "talk": [<n>], the player activates the n-th nearest living, non-hostile person (ActorTypeNPC) in the player's cell, as pressing Activate
+			// "talk": [<n>], the player activates the n-th nearest living, non-hostile, unique person (ActorTypeNPC; generic ones often have no
+			// dialogue) in the player's cell, as pressing Activate
 			// on it does, so its dialogue opens (the Dialogue Menu) when it has any. The player is moved beside it first.
 			RegisterCommand("talk", [](const std::string& a_arg, std::string&) {
 				const auto index = static_cast<std::size_t>(std::strtoul(a_arg.c_str(), nullptr, 10));
@@ -1323,7 +1324,8 @@ namespace Testing
 					auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
 					const auto [actor, away] = NearestActor(index, [&](RE::Actor& a_actor) {
 						const auto* race = a_actor.GetRace();
-						return player && race && race->HasKeywordString("ActorTypeNPC") && !a_actor.IsDead() && !a_actor.IsHostileToActor(player) && a_actor.Get3D() &&
+						const auto* base = a_actor.GetActorBase();
+						return player && race && race->HasKeywordString("ActorTypeNPC") && base && base->IsUnique() && !a_actor.IsDead() && !a_actor.IsHostileToActor(player) && a_actor.Get3D() &&
 						       a_actor.GetParentCell() == player->GetParentCell();
 					});
 					if (!actor) {
