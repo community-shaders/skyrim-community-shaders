@@ -25,4 +25,21 @@ namespace RenderGraph::Engine::MainTick
 	* AddFirst callbacks write it (the player's 3D update, the sky and particle jobs). At most one front callback.
 	*/
 	bool AddFront(std::string_view a_name, std::function<void()> a_callback);
+
+	/**
+	* @brief Add, but a_callback is skipped at a tick where engine frame jobs still run beside the main thread (the simulation lane's
+	* overlapped tail): it runs at the next tick without them. For callbacks that change engine state or let engine objects go.
+	*/
+	bool AddIdle(std::string_view a_name, std::function<void()> a_callback);
+
+	/** @brief Replaces the frame-job wait when it returns true. Main thread. */
+	using WaitHook = bool (*)();
+	/** @brief Whether engine frame jobs still run beside the main thread. Main thread. */
+	using BusyTest = bool (*)();
+
+	/** @brief The simulation lane's hooks (Simulation/Lane.cpp). Main thread, at plugin load. */
+	void SetWaitHook(WaitHook a_hook, BusyTest a_busy);
+
+	/** @brief The engine's own frame-job wait, without the callbacks. Main thread. */
+	void WaitForFrameJobsOriginal();
 }

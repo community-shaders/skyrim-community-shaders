@@ -201,7 +201,7 @@ void VRAMBudget::PostPostLoad()
 {
 	// After Main::Update's frame-job wait: the frame's jobs are done, the AI job and its queued 3D attaches included, and the engine
 	// is back to one thread, so this is where the controller runs.
-	if (!RenderGraph::Engine::MainTick::Add("VRAM Budget", [] {
+	if (!RenderGraph::Engine::MainTick::AddIdle("VRAM Budget", [] {
 			if (globals::features::vramBudget.loaded)
 				globals::features::vramBudget.OnFrameJobsDone();
 		}))

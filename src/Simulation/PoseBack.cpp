@@ -778,7 +778,7 @@ namespace Simulation::PoseBack
 			stl::detour_thunk<LosLocation>(REL::RelocationID(36755, 37771));
 			stl::detour_thunk<LookingAt>(REL::RelocationID(36597, 37605));
 		}
-		if (!RenderGraph::Engine::MainTick::Add("pose back sync", Sync))
+		if (!RenderGraph::Engine::MainTick::AddIdle("pose back sync", Sync))
 			SKSE::stl::report_and_fail("pose back: the frame-job wait is not hooked");
 		::Testing::RegisterExitReport([] { logger::info("{}", StatsLines()); });
 		logger::info("[PoseBack] on ({}), probe {}: the pose write (SE 62933 / AE 63856) and the world pass (SE 36951 / AE 37976) keep a back copy per NPC; the sync point compares and copies it after the frame-job wait",

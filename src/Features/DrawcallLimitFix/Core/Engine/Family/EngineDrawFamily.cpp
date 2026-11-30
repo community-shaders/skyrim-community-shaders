@@ -190,7 +190,7 @@ namespace DCLF::Family
 	{
 		auto setup = std::make_shared<Setup>(Setup{ std::string(a_family), std::move(a_setup) });
 		Setups().push_back(setup);
-		const bool added = ::RenderGraph::Engine::MainTick::Add(std::format("the {} family's setup", a_family), [setup] {
+		const bool added = ::RenderGraph::Engine::MainTick::AddIdle(std::format("the {} family's setup", a_family), [setup] {
 			if (!setup->done)
 				setup->done = setup->run();
 		});

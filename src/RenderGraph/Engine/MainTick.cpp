@@ -2,6 +2,7 @@
 
 #include "StallProbe.h"
 
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -14,6 +15,7 @@ namespace RenderGraph::Engine::MainTick
 		{
 			std::string name;
 			std::function<void()> run;
+			bool idle = false;  // runs only when the engine's frame jobs are joined (AddIdle)
 		};
 
 		struct Ticks
@@ -27,6 +29,10 @@ namespace RenderGraph::Engine::MainTick
 			bool failed = false;
 		};
 
+		// The simulation lane's hooks: the wait's replacement and the test for jobs still running after it.
+		std::atomic<WaitHook> g_waitHook{ nullptr };
+		std::atomic<BusyTest> g_busy{ nullptr };
+
 		Ticks& Get()
 		{
 			static Ticks s_ticks;
@@ -38,11 +44,17 @@ namespace RenderGraph::Engine::MainTick
 		{
 			static void thunk()
 			{
-				func();
+				const auto hook = g_waitHook.load(std::memory_order_acquire);
+				if (!hook || !hook())
+					func();
 				const StallProbe::Scope probe(StallProbe::CsPart::MainTick);
 				auto& ticks = Get();
 				std::scoped_lock lock(ticks.mutex);
+				const auto busy = g_busy.load(std::memory_order_acquire);
 				for (const auto& callback : ticks.callbacks) {
+					// An idle callback waits for a tick with no engine job running beside it.
+					if (callback.idle && busy && busy())
+						continue;
 					const StallProbe::SlowScope slow(callback.name.c_str());
 					callback.run();
 				}
@@ -53,7 +65,7 @@ namespace RenderGraph::Engine::MainTick
 
 	namespace
 	{
-		bool Insert(std::string_view a_name, std::function<void()> a_callback, bool a_first, bool a_front = false)
+		bool Insert(std::string_view a_name, std::function<void()> a_callback, bool a_first, bool a_front = false, bool a_idle = false)
 		{
 			auto& ticks = Get();
 			std::scoped_lock lock(ticks.mutex);
@@ -76,7 +88,7 @@ namespace RenderGraph::Engine::MainTick
 			if (a_first || a_front)
 				++ticks.firstCount;
 			ticks.front = ticks.front || a_front;
-			ticks.callbacks.insert(at, { std::string(a_name), std::move(a_callback) });
+			ticks.callbacks.insert(at, { std::string(a_name), std::move(a_callback), a_idle });
 			return true;
 		}
 	}
@@ -94,5 +106,22 @@ namespace RenderGraph::Engine::MainTick
 	bool AddFront(std::string_view a_name, std::function<void()> a_callback)
 	{
 		return Insert(a_name, std::move(a_callback), true, true);
+	}
+
+	bool AddIdle(std::string_view a_name, std::function<void()> a_callback)
+	{
+		return Insert(a_name, std::move(a_callback), false, false, true);
+	}
+
+	void SetWaitHook(WaitHook a_hook, BusyTest a_busy)
+	{
+		g_waitHook.store(a_hook, std::memory_order_release);
+		g_busy.store(a_busy, std::memory_order_release);
+	}
+
+	void WaitForFrameJobsOriginal()
+	{
+		if (WaitForFrameJobs::func.address())
+			WaitForFrameJobs::func();
 	}
 }
