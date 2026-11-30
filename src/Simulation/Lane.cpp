@@ -51,6 +51,8 @@ namespace Simulation::Lane
 
 		float g_accGame = 0.0f, g_accReal = 0.0f;
 		std::uint64_t g_steps = 0;
+		// NpcGeneration: stepped at each sync point, or at each call when nothing is kept. Main thread.
+		std::uint64_t g_npcGeneration = 1;
 
 		struct Window
 		{
@@ -389,6 +391,7 @@ namespace Simulation::Lane
 			g_totalPasses.fetch_add(1, std::memory_order_relaxed);
 			if (g_pass.lane) {
 				++g_steps;
+				++g_npcGeneration;
 				++w.lanePasses;
 				w.laneGame += g_pass.laneGame;
 				w.laneReal += g_pass.laneReal;
@@ -485,6 +488,13 @@ namespace Simulation::Lane
 	bool MainOnlyPass() noexcept
 	{
 		return g_mainOnly;
+	}
+
+	std::uint64_t NpcGeneration() noexcept
+	{
+		if (!g_available || GetMode() != Mode::Decoupled)
+			return ++g_npcGeneration;
+		return g_npcGeneration;
 	}
 
 	void Install()
