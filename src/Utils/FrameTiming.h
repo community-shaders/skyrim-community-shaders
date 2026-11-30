@@ -40,6 +40,9 @@ namespace FrameTiming
 	/** @brief The waits added since the last call. Render thread. */
 	double TakeWaitMs();
 
+	/** @brief Every wait added so far, in ms. Render thread. */
+	double TotalWaitMs();
+
 	/** @brief Main thread, once a pass of the main loop. a_laneStep: the pass ran a simulation step. */
 	void OnMainPass(bool a_laneStep);
 

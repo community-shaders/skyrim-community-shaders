@@ -48,6 +48,10 @@ namespace Simulation::Lane
 			float laneGame = 0.0f, laneReal = 0.0f;
 			RE::Main* main = nullptr;
 			std::chrono::steady_clock::time_point begin{};
+			// The window's split of the pass: main-thread CPU and the present's wait at its start, the player's part before the frame
+			// jobs, and the frame-job wait's start.
+			double cpuAtBegin = 0.0, waitAtBegin = 0.0, playerMs = 0.0, moveAnimMs = 0.0;
+			std::chrono::steady_clock::time_point jobWaitBegin{};
 		};
 		Pass g_pass;
 		// The pass is decoupled: the frame jobs skip the player's parts (they ran on the main thread).
@@ -62,6 +66,11 @@ namespace Simulation::Lane
 		thread_local bool t_inline3D = false;
 
 		float g_accGame = 0.0f, g_accReal = 0.0f;
+		// The step rule's phase: real time against a fixed grid of lane periods. A pass steps the lane when its end is the nearest to the
+		// next grid point, and the grid moves on by one period, so the steps keep the configured rate however the passes fall.
+		float g_phase = 0.0f;
+		// CS_SIM_LANE_STEP=reset: the old rule (the time since the last step against the period), for comparison.
+		bool g_resetRule = false;
 		std::uint64_t g_steps = 0;
 		// NpcGeneration: stepped at each sync point, or at each call when nothing is kept. Main thread.
 		std::uint64_t g_npcGeneration = 1;
@@ -77,6 +86,9 @@ namespace Simulation::Lane
 			std::uint64_t passes = 0, lanePasses = 0, mainOnly = 0;
 			double laneGame = 0.0, laneReal = 0.0, mainReal = 0.0;
 			double lanePassMs = 0.0, mainPassMs = 0.0, longestMs = 0.0;  // the pass's main-thread time from its first unpaused call to the sync point
+			// Per lane / main-only pass: main-thread CPU, the present's wait (when the main thread presents), the frame-job wait.
+			double laneCpuMs = 0.0, mainCpuMs = 0.0, lanePresentMs = 0.0, mainPresentMs = 0.0, laneJobWaitMs = 0.0, mainJobWaitMs = 0.0;
+			double lanePlayerMs = 0.0, laneMoveAnimMs = 0.0;  // the player's update, and its movement and animation, before a lane pass's frame jobs
 			std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 		};
 		Window g_window;
@@ -118,11 +130,14 @@ namespace Simulation::Lane
 				return;
 			const auto& w = g_window;
 			const double lane = (std::max<double>)(static_cast<double>(w.lanePasses), 1.0);
+			const double mainOnly = (std::max<double>)(static_cast<double>(w.mainOnly), 1.0);
 			logger::info("[Lane] window: {} ({} Hz); {:.1f} passes/s, {:.1f} lane steps/s, {:.1f} main-only/s; lane step {:.2f} ms game, {:.2f} ms real; pass {:.2f} ms; "
-						 "lane pass {:.2f} ms, main-only pass {:.2f} ms, longest {:.2f} ms",
+						 "lane pass {:.2f} ms, main-only pass {:.2f} ms, longest {:.2f} ms; lane pass CPU {:.2f}, present wait {:.2f}, frame-job wait {:.2f}, player first {:.2f} + {:.2f} ms; "
+						 "main-only pass CPU {:.2f}, present wait {:.2f}, frame-job wait {:.2f} ms",
 				GetMode() == Mode::Decoupled ? "decoupled" : "lockstep", GetRate(), w.passes / seconds, w.lanePasses / seconds, w.mainOnly / seconds,
 				1000.0 * w.laneGame / lane, 1000.0 * w.laneReal / lane, 1000.0 * w.mainReal / (std::max<double>)(static_cast<double>(w.passes), 1.0),
-				w.lanePassMs / lane, w.mainPassMs / (std::max<double>)(static_cast<double>(w.mainOnly), 1.0), w.longestMs);
+				w.lanePassMs / lane, w.mainPassMs / mainOnly, w.longestMs, w.laneCpuMs / lane, w.lanePresentMs / lane, w.laneJobWaitMs / lane, w.lanePlayerMs / lane, w.laneMoveAnimMs / lane,
+				w.mainCpuMs / mainOnly, w.mainPresentMs / mainOnly, w.mainJobWaitMs / mainOnly);
 			g_window = {};
 			g_window.start = now;
 		}
@@ -1181,6 +1196,8 @@ namespace Simulation::Lane
 				g_window.start = std::chrono::steady_clock::now();
 			g_pass.main = RE::Main::GetSingleton();
 			g_pass.begin = std::chrono::steady_clock::now();
+			g_pass.cpuAtBegin = FrameTiming::ThreadCpuMs(FrameTiming::Thread::Main);
+			g_pass.waitAtBegin = FrameTiming::TotalWaitMs();
 			g_pass.mainGame = *g_delta;
 			g_pass.mainReal = *g_realDelta;
 			g_mainSeconds.store(g_pass.mainGame, std::memory_order_relaxed);
@@ -1195,6 +1212,7 @@ namespace Simulation::Lane
 				}
 				g_chainDecoupled.store(false, std::memory_order_release);
 				g_accGame = g_accReal = 0.0f;
+				g_phase = 0.0f;
 				g_pass.lane = true;
 				g_pass.laneGame = g_pass.mainGame;
 				g_pass.laneReal = g_pass.mainReal;
@@ -1203,7 +1221,17 @@ namespace Simulation::Lane
 			g_accGame += g_pass.mainGame;
 			g_accReal += g_pass.mainReal;
 			const float period = 1.0f / static_cast<float>(GetRate());
-			g_pass.lane = g_accReal + 0.5f * g_pass.mainReal >= period || g_accReal >= kForceStepSeconds;
+			if (g_resetRule) {
+				g_pass.lane = g_accReal + 0.5f * g_pass.mainReal >= period || g_accReal >= kForceStepSeconds;
+			} else {
+				// The pass's own delta is the best guess of its length: it steps when its end is nearer the grid point than the next pass's.
+				g_phase += g_pass.mainReal;
+				g_pass.lane = g_phase + 0.5f * g_pass.mainReal >= period || g_accReal >= kForceStepSeconds;
+				if (g_pass.lane) {
+					// After a long pass the grid does not catch up with a burst of steps: at most half a period stays owed.
+					g_phase = std::clamp(g_phase - period, -0.5f * period, 0.5f * period);
+				}
+			}
 			g_mainOnly = !g_pass.lane;
 			g_overlapPass = g_pass.lane && Tail::g_available;
 			g_chainDecoupled.store(true, std::memory_order_release);
@@ -1245,8 +1273,12 @@ namespace Simulation::Lane
 						poll(manager, *g_realDelta);
 				}
 				// The player's main iteration first, with the main iteration's delta, before any frame job reads it.
+				const auto playerBegin = std::chrono::steady_clock::now();
 				UpdatePlayerOriginal(g_pass.main);
+				const auto moveBegin = std::chrono::steady_clock::now();
 				PlayerMovementAndAnimation();
+				g_pass.playerMs = std::chrono::duration<double, std::milli>(moveBegin - playerBegin).count();
+				g_pass.moveAnimMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - moveBegin).count();
 				EnterLaneTime();
 				func();
 			}
@@ -1260,7 +1292,10 @@ namespace Simulation::Lane
 			static void thunk(RE::Main* a_main)
 			{
 				if (!g_pass.active || !g_pass.decoupled) {
+					const auto begin = std::chrono::steady_clock::now();
 					func(a_main);
+					if (g_pass.active)
+						g_pass.playerMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
 					return;
 				}
 				if (g_pass.lane)
@@ -1293,9 +1328,11 @@ namespace Simulation::Lane
 					g_watch.windows.fetch_add(1, std::memory_order_relaxed);
 					g_watch.window.store(true, std::memory_order_release);
 				}
+				g_pass.jobWaitBegin = std::chrono::steady_clock::now();
 				if (g_pass.active && g_pass.decoupled)
 					return;
 				func(a_main);
+				g_pass.jobWaitBegin = std::chrono::steady_clock::now();
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -1422,8 +1459,17 @@ namespace Simulation::Lane
 				*smoothing = userSmoothing;
 			}
 			auto& w = g_window;
-			const double passMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g_pass.begin).count();
+			const auto now = std::chrono::steady_clock::now();
+			const double passMs = std::chrono::duration<double, std::milli>(now - g_pass.begin).count();
 			(g_pass.lane ? w.lanePassMs : w.mainPassMs) += passMs;
+			(g_pass.lane ? w.laneCpuMs : w.mainCpuMs) += FrameTiming::ThreadCpuMs(FrameTiming::Thread::Main) - g_pass.cpuAtBegin;
+			// The present's wait is the main thread's only where it presents (guest, d3d11).
+			if (FrameTiming::SameThread(FrameTiming::Thread::Main, FrameTiming::Thread::Render))
+				(g_pass.lane ? w.lanePresentMs : w.mainPresentMs) += FrameTiming::TotalWaitMs() - g_pass.waitAtBegin;
+			if (g_pass.jobWaitBegin.time_since_epoch().count() != 0)
+				(g_pass.lane ? w.laneJobWaitMs : w.mainJobWaitMs) += std::chrono::duration<double, std::milli>(now - g_pass.jobWaitBegin).count();
+			w.lanePlayerMs += g_pass.playerMs;
+			w.laneMoveAnimMs += g_pass.moveAnimMs;
 			w.longestMs = (std::max)(w.longestMs, passMs);
 			++w.passes;
 			w.mainReal += g_pass.mainReal;
@@ -1678,6 +1724,7 @@ namespace Simulation::Lane
 		stl::write_thunk_call<PlayerInChain<2>>(player3D.at);
 		stl::write_thunk_call<PlayerInChain<3>>(playerEquips.at);
 		stl::write_thunk_call<Player3DWait>(player3DWait.at);
+		g_resetRule = Switches::EqualsNoCase("CS_SIM_LANE_STEP", "reset");
 		// First at the frame-job wait: the deferred time manager must run before the per-iteration sky and grass jobs read the delta.
 		if (!RenderGraph::Engine::MainTick::AddFirst("the simulation lane's sync point", AtFrameJobsJoined)) {
 			logger::error("[Lane] the frame-job wait is not hooked; the lane stays in lockstep");
@@ -1686,8 +1733,9 @@ namespace Simulation::Lane
 		g_available = true;
 		::Testing::RegisterExitReport([] { logger::info("{}", StatsLine()); });
 		Tail::g_available = Tail::Install(REL::RelocationID(35565, 36564).address());
-		logger::info("[Lane] installed: {} at {} Hz; Main::Update split into the main iteration and the lane step (hooks pass through in lockstep)",
-			GetMode() == Mode::Decoupled ? "decoupled" : "lockstep", GetRate());
+		logger::info("[Lane] installed: {} at {} Hz; Main::Update split into the main iteration and the lane step (hooks pass through in lockstep); "
+					 "steps on a {} rule",
+			GetMode() == Mode::Decoupled ? "decoupled" : "lockstep", GetRate(), g_resetRule ? "reset" : "fixed grid");
 	}
 
 	void OnDataLoaded()

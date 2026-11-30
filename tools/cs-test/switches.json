@@ -1583,6 +1583,19 @@
 			"description": "the simulation lane's rate in Hz (20-240), overriding the setting (rw-b5.md)"
 		},
 		{
+			"name": "CS_SIM_LANE_STEP",
+			"key": "cs.sim_lane_step",
+			"type": "enum",
+			"default": "grid",
+			"choices": [
+				"grid",
+				"reset"
+			],
+			"kind": "test",
+			"family": "cs",
+			"description": "grid (default): decoupled lane steps follow a fixed grid of lane periods, at the pass nearest each grid point; reset: the time since the last step against the period, then a reset (rw-b5; about 51 steps a second at 60 Hz and 150 passes) (guest-pacing.md)"
+		},
+		{
 			"name": "CS_SIM_LANE_WATCH",
 			"key": "cs.sim_lane_watch",
 			"type": "bool",
