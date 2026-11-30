@@ -218,6 +218,7 @@ AtmosphericOptics::DayType AtmosphericOptics::GetDay(Display& o_display, float& 
 		type = DayType::Full;
 	const bool forced = settings.ForcedDisplay > 0;
 	const bool front = !forced && settings.FollowWeather && IsFront();
+	const bool always = forced || front || !settings.FollowWeather;
 	if (forced)
 		type = static_cast<DayType>(settings.ForcedDisplay);
 	else if (front)
@@ -245,8 +246,8 @@ AtmosphericOptics::DayType AtmosphericOptics::GetDay(Display& o_display, float& 
 	const auto calendar = RE::Calendar::GetSingleton();
 	const float hours = calendar ? calendar->GetDaysPassed() * 24.0f : 0.0f;
 	const float start = night ? period * 24.0f - 6.0f : period * 24.0f + 6.0f;
-	o_spell = forced || front || !settings.FollowWeather ? 1.0f : GetSpell(seed, hours, start);
-	return forced || front || roll(1) < settings.HaloDayChance ? type : DayType::None;
+	o_spell = always ? 1.0f : GetSpell(seed, hours, start);
+	return always || roll(1) < settings.HaloDayChance ? type : DayType::None;
 }
 
 AtmosphericOptics::CommonBufferData AtmosphericOptics::GetCommonBufferData()
@@ -261,7 +262,7 @@ AtmosphericOptics::CommonBufferData AtmosphericOptics::GetCommonBufferData()
 	float spell = 1.0f;
 	const bool haloDay = GetDay(display, spell) != DayType::None;
 	const float weather = settings.FollowWeather ? GetSkyStrength() : 1.0f;
-	const float target = (haloDay || !settings.FollowWeather) ? weather * spell : 0.0f;
+	const float target = haloDay ? weather * spell : 0.0f;
 
 	// Ease the strength and the crystals so halos fade in and out, and a new day or the turn to night blends
 	const auto now = std::chrono::steady_clock::now();
@@ -312,8 +313,8 @@ void AtmosphericOptics::DrawSettings()
 		Display display;
 		float spell = 1.0f;
 		const auto day = GetDay(display, spell);
-		ImGui::TextDisabled("%s %s", T(TKEY("today"), "Today:"), today[static_cast<int>(day)]);
-		ImGui::TextDisabled("%s %.0f%%", T(TKEY("showing_now"), "Halos in the sky now:"), day == DayType::None ? 0.0f : strength * 100.0f);
+		ImGui::TextDisabled(T(TKEY("today"), "Today: %s"), today[static_cast<int>(day)]);
+		ImGui::TextDisabled(T(TKEY("showing_now"), "Halos in the sky now: %.0f%%"), day == DayType::None ? 0.0f : strength * 100.0f);
 		Util::HoverTip(T(TKEY("showing_now_tooltip"), "Follows the weather: strongest on clear days in cold regions, faint in cloud, none in rain or heavy snow."));
 	}
 
