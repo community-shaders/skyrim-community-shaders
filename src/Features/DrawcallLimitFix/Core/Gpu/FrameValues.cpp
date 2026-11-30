@@ -297,14 +297,6 @@ namespace DCLF
 			return transform;
 		}
 
-		/** @brief The non-transform fields of a row: the sun entry, the fade node and the forward sort key. A collected row's other half. */
-		void SampleRowOther(const RE::BSGeometry& a_geometry, const RE::NiAVObject* a_listedRoot, BindlessPlacement& a_row)
-		{
-			StoreListedRoot(a_listedRoot, a_row.sunEntry);
-			StoreFadeNode(a_geometry.GetGeometryRuntimeData().shaderProperty.get(), a_row.lodFadeNode);
-			StoreForwardSort(a_geometry, a_row.forwardSort);
-		}
-
 		/** @brief WriterPublish's sampler: what SampleListed reads of a mover, on the writer's thread. */
 		void SamplePublished(const WriterPublish::Target& a_target, WriterPublish::Sample& a_out)
 		{
@@ -1896,22 +1888,9 @@ namespace DCLF
 		bool changes = false;
 		// A billboard row's PreviousWorld holds its base rotation, bound radius and face mode (BillboardRow.h), never a previous transform.
 		bool previousTransform = false;
-		// A collected writer's record holds the transform half as its writer left it (WriterPublish.h). The other half is read here.
-		static thread_local WriterPublish::Sample published;
-		const bool collected = !firstPerson && !deferred && WriterPublish::Collected(*item.geometry, published);
 		if (firstPerson)
 			row = out[item.slot];
-		else if (collected) {
-			row = published.row;
-			SampleRowOther(*item.geometry, item.listedRoot.get(), row);
-			if (item.layerSlot != kNoObjectSlot) {
-				layer = row;
-				StoreFadeNode(LayerPropertyOf(*item.geometry), layer.lodFadeNode);
-			}
-			previousTransform = published.previousTransform;
-			if (a_out.hiddenRoot && Under(*item.geometry, a_out.hiddenRoot))
-				row.bound[3] = layer.bound[3] = kHiddenBoundRadius;
-		} else {
+		else {
 			previousTransform = SampleItem(item, row, layer);
 			if (a_out.hiddenRoot && Under(*item.geometry, a_out.hiddenRoot))
 				row.bound[3] = layer.bound[3] = kHiddenBoundRadius;
@@ -1919,10 +1898,10 @@ namespace DCLF
 		// Native: the drawn rows take the previous transform the last render drew for the object, not the engine's previous update, so a
 		// repeated snapshot draws without motion and a render after skipped updates moves from what was really drawn. LOD keeps its current
 		// transform. The sampled row keeps the engine's, so settling works as in guest.
-		const bool lodPrevious = collected ? published.drawnIsWorld : &DrawnPreviousWorld(*item.geometry) == &item.geometry->world;
+		const bool lodPrevious = &DrawnPreviousWorld(*item.geometry) == &item.geometry->world;
 		const bool drawnPrevious = previousTransform && continued && a_out.native && !lodPrevious && !(GeometryPort::kMainPassRenderFlags & 0x10);
 		const auto mode = drawnPrevious ? kDrawnPrevious : kSampledPrevious;
-		const bool moving = collected ? published.moving : std::memcmp(&item.geometry->world, &DrawnPreviousWorld(*item.geometry), sizeof(RE::NiTransform)) != 0;
+		const bool moving = std::memcmp(&item.geometry->world, &DrawnPreviousWorld(*item.geometry), sizeof(RE::NiTransform)) != 0;
 		if (settles && !firstPerson && moving)
 			a_mine.settling.push_back(&item);
 		// A particle snapshot's data is never read here. Its row waits for its class's write.
