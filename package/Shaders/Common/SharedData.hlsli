@@ -627,17 +627,20 @@ namespace SharedData
 		float4 BodyColor;    // xyz: main curtain color, w: storm level of the current night (0..1)
 		float4 CrownColor;   // xyz: top color in display space, w: height where the top color starts
 		float Brightness;
-		float Time;  // animation clock (speed and night strength already applied)
-		float RayDetail;
+		float Time;      // animation clock (speed and night strength already applied)
 		float Softness;  // 0 crisp .. 1 soft and see-through
-		float FoldStrength;
 		float RayStrength;
 		float Seed;
+		float CoronaAmount;  // corona brightness tonight, 0 hides it
 		uint Enabled;
+		float pad0;
 		float3 Atmosphere;        // x: vanilla aurora visibility (0..1), y: haze amount, z: nebula glow
 		float CurtainSize;        // curtain width and height relative to the default
 		float CurtainCount;       // curtains drawn, 1 .. 7; a fraction fades the last one in or out
 		float3 BodyDisplayColor;  // main curtain color in display space
+		float4 RibbonMotion[7];   // per curtain, once a frame: x sway, y breathe, z swell, w ripple angle
+		float4 CoronaMotion;      // xy: drift, z: breath, w: rock angle
+		float4 SkyMotion;         // x: surge, y: corona side angle, z: corona pulse
 	};
 
 	cbuffer FeatureData : register(b6)
