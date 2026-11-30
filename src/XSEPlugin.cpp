@@ -23,6 +23,7 @@
 #include "CrashDump.h"
 #include "HangWatchdog.h"
 #include "Scheduling/EngineJobs.h"
+#include "Simulation/PoseBack.h"
 #include "Scheduling/EngineThreads.h"
 #include "Testing/Testing.h"
 
@@ -322,6 +323,8 @@ bool Load()
 		Hooks::InstallEarlyHooks();
 		// Before Main's init makes the JobThreads, so every job list is counted from its first Begin.
 		Scheduling::EngineJobs::Install();
+		// B4's pose back copy (CS_POSE_BACK); nothing is hooked with it off.
+		Simulation::PoseBack::Install();
 		logger::info("Calling feature Load methods");
 		Feature::ForEachLoadedFeature("Load", [](Feature* feature) { feature->Load(); });
 	}

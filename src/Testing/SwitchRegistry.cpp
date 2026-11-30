@@ -142,6 +142,8 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_PASS_ROUNDS", .type = Int },
 			{ .name = "CS_PASS_SAMPLE", .type = Bool },
 			{ .name = "CS_PASS_SKIP" },
+			{ .name = "CS_POSE_BACK", .key = "cs.pose_back", .type = Enum, .defaultValue = "off", .choices = "off|capture|redirect", .kind = Diagnostic, .description = "off (default)|capture|redirect: B4's NPC pose back copy in lockstep. capture keeps a back copy per NPC at the pose write's and the world pass's ends and copies it over the live skeleton after the frame-job wait, counting every byte that differs; redirect also makes the pose write write the back copy only, which the world pass's start copies in (Simulation/PoseBack.h, rw-b4.md)" },
+			{ .name = "CS_POSE_BACK_PROBE", .key = "cs.pose_back_probe", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1, with cs.pose_back on: at the sync point, every NPC's keyframed Havok bodies against their bones' world transforms of this update and the last (rw-b4.md, Q10)" },
 			{ .name = "CS_POSE_WATCH", .key = "cs.pose_watch", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1, with the stall probe on: every second the log gives the game updates and how many changed the player's and a nearby NPC's animated pose (three bones' local transforms, and their world transforms relative to the actor's 3D root), at the capture and at Main::Update's return, with the longest time without a change (PoseWatch.h, rel-playeranim.md)" },
 			{ .name = "CS_PROFILER_LOG" },
 			{ .name = "CS_RENDERDOC_DLL" },

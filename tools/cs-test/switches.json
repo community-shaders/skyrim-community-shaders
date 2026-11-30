@@ -1429,6 +1429,30 @@
 			"description": ""
 		},
 		{
+			"name": "CS_POSE_BACK",
+			"key": "cs.pose_back",
+			"type": "enum",
+			"default": "off",
+			"choices": [
+				"off",
+				"capture",
+				"redirect"
+			],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "off (default)|capture|redirect: B4's NPC pose back copy in lockstep. capture keeps a back copy per NPC at the pose write's and the world pass's ends and copies it over the live skeleton after the frame-job wait, counting every byte that differs; redirect also makes the pose write write the back copy only, which the world pass's start copies in (Simulation/PoseBack.h, rw-b4.md)"
+		},
+		{
+			"name": "CS_POSE_BACK_PROBE",
+			"key": "cs.pose_back_probe",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "1, with cs.pose_back on: at the sync point, every NPC's keyframed Havok bodies against their bones' world transforms of this update and the last (rw-b4.md, Q10)"
+		},
+		{
 			"name": "CS_POSE_WATCH",
 			"key": "cs.pose_watch",
 			"type": "bool",
