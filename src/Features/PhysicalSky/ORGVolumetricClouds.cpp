@@ -533,6 +533,7 @@ struct ORGVolumetricClouds::Impl
 	std::vector<const void*> committedScreens;
 	std::optional<std::uint32_t> queryStamp;  // the stamp of the run that last dispatched the lightning query
 	std::uint64_t middleCommits = 0;          // the middle weather map's updates committed when the bounds were last asked for
+	std::uint64_t ndfCommits = 0;             // the same for the NDF maps and the noise LUTs the height bounds read
 
 	void Open(Pending& a_pending, std::uint32_t a_entry, std::uint32_t a_x, std::uint32_t a_y = 1, std::uint32_t a_z = 1)
 	{
@@ -1512,6 +1513,11 @@ void ORGVolumetricClouds::Stage(PhysicalSky& a_feature, const Frame& a_frame)
 	}
 	if (c.middleLayer.z > 0.f || a_frame.renderCirrus)
 		state.Open(frame, kUpperSunDepth, 32, 32);
+	// The height bounds read the NDF maps and the noise LUTs, which the graph also makes frames after their updates.
+	if (const auto& maps = ORGCloudMaps::Get(); maps.Committed("ndf") + maps.Committed("noise") != state.ndfCommits) {
+		state.ndfCommits = maps.Committed("ndf") + maps.Committed("noise");
+		f.cloudHeightBoundsDirty = true;
+	}
 	if (!f.volMainHistoryValid || f.cloudHeightBoundsDirty) {
 		state.Open(frame, kHeightBounds, 16, 16);
 		state.Open(frame, kHeightBoundsReduce, 1);
