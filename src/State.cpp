@@ -52,7 +52,7 @@
 #include "PostProcessingMode.h"
 #include "Presets/UnifiedPresetCatalog.h"
 #include "RenderGraph/Engine/Engine.h"
-#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Port.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
 #include "RenderGraph/Engine/Skeleton/Skeleton.h"
 #include "RenderGraph/Engine/Targets/EngineTargets.h"
@@ -204,7 +204,7 @@ void State::Draw()
 		ZoneText(type.data(), type.size());
 		ZoneValue(currentPixelDescriptor);
 	}
-	if (globals::features::sceneManager.loaded)
+	if (globals::features::sceneManager.loaded && !RenderGraph::Engine::GraphMode())
 		globals::features::sceneManager.Update();
 
 	auto shaderCache = globals::shaderCache;
@@ -422,9 +422,9 @@ void State::Reset()
 {
 	globals::profiler->EndFrame();
 
-	// Scene settings resolve at the frame's first engine draw (Draw). Native draws none through it, so they resolve here,
-	// before the features' Reset reads them.
-	if (globals::features::sceneManager.loaded && RenderGraph::Engine::Native::Active())
+	// In the graph modes scene settings resolve here, from the adopted snapshot's context (SceneSettingsManager::Capture),
+	// before the features' Reset reads them. D3D11 resolves at the frame's first engine draw (Draw).
+	if (globals::features::sceneManager.loaded && RenderGraph::Engine::GraphMode())
 		globals::features::sceneManager.Update();
 	Feature::ForEachLoadedFeature("Reset", [](Feature* feature) { feature->Reset(); });
 	// Native makes CS's per-update engine writes on the game side, after the capture (Snapshot/SideEffects).

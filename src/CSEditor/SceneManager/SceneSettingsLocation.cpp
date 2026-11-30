@@ -5,6 +5,7 @@
 #include "SceneSettingsContextRules.h"
 #include "SceneSettingsInternal.h"
 #include "SceneSettingsLocationTargets.h"
+#include "Utils/Game.h"
 
 #include <algorithm>
 #include <cmath>
@@ -93,8 +94,49 @@ const std::vector<SceneSettingsManager::LocationTarget>& SceneSettingsManager::G
 	return cachedLocationTargets;
 }
 
+void SceneSettingsManager::CaptureLocation(ContextBlock& a_block)
+{
+	auto* player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton());
+	auto* cell = player ? player->GetParentCell() : nullptr;
+	if (!player || !cell)
+		return;
+	a_block.hasPlayerCell = true;
+	a_block.interior = Util::IsInterior();
+	auto* location = player->GetCurrentLocation();
+	if (!location)
+		location = cell->GetLocation();
+	const auto* worldspace = player->GetWorldspace();
+	a_block.locationId = location ? location->GetFormID() : 0;
+	a_block.cellId = cell->GetFormID();
+	a_block.worldspaceId = worldspace ? worldspace->GetFormID() : 0;
+	a_block.regionId = GetActiveRegionId(cell);
+	a_block.locationTargets = BuildLocationTargetChain(location, cell, false);
+}
+
 const std::vector<SceneSettingsManager::LocationTarget>& SceneSettingsManager::GetCurrentLocationTargetKeys() const
 {
+	if (UsesCapturedContext()) {
+		// The graph modes take the chain the capture built on the game thread.
+		const auto* context = CapturedContext();
+		if (!context || !context->hasPlayerCell) {
+			cachedTargetLocationId = 0;
+			cachedTargetCellId = 0;
+			cachedTargetRegionId = 0;
+			locationTargetsCached = false;
+			cachedLocationTargets.clear();
+			return cachedLocationTargets;
+		}
+		if (locationTargetsCached && cachedTargetLocationId == context->locationId && cachedTargetCellId == context->cellId &&
+			cachedTargetRegionId == context->regionId)
+			return cachedLocationTargets;
+		cachedLocationTargets = context->locationTargets;
+		locationTargetsDescribed = false;
+		cachedTargetRegionId = context->regionId;
+		cachedTargetLocationId = context->locationId;
+		cachedTargetCellId = context->cellId;
+		locationTargetsCached = true;
+		return cachedLocationTargets;
+	}
 	auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
 	auto* cell = player ? player->GetParentCell() : nullptr;
 	if (!player || !cell) {

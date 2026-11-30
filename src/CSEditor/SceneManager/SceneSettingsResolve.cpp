@@ -80,24 +80,40 @@ void SceneSettingsManager::ResolveAndApply(bool force, bool allowLocationTransit
 	if (globals::state && globals::state->isMapMenuOpen)
 		return;
 
-	auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
-	auto* cell = player ? player->GetParentCell() : nullptr;
-	if (!player || !cell) {
-		RestoreAppliedSettings();
-		resolverDirty = true;
-		return;
+	// The graph modes read the game through the frame snapshot's copy (Capture), D3D11 live.
+	bool interior = false;
+	RE::FormID locationId = 0, cellId = 0, worldspaceId = 0, regionId = 0;
+	if (UsesCapturedContext()) {
+		const auto* context = CapturedContext();
+		if (!context || !context->hasPlayerCell) {
+			RestoreAppliedSettings();
+			resolverDirty = true;
+			return;
+		}
+		interior = context->interior;
+		locationId = context->locationId;
+		cellId = context->cellId;
+		worldspaceId = context->worldspaceId;
+		regionId = context->regionId;
+	} else {
+		auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+		auto* cell = player ? player->GetParentCell() : nullptr;
+		if (!player || !cell) {
+			RestoreAppliedSettings();
+			resolverDirty = true;
+			return;
+		}
+		interior = Util::IsInterior();
+		auto* location = player->GetCurrentLocation();
+		if (!location)
+			location = cell->GetLocation();
+		const auto* worldspace = player->GetWorldspace();
+		locationId = location ? location->GetFormID() : 0;
+		cellId = cell->GetFormID();
+		worldspaceId = worldspace ? worldspace->GetFormID() : 0;
+		regionId = GetActiveRegionId(cell);
 	}
-
-	const bool interior = Util::IsInterior();
 	const auto hour = GetCurrentGameHour();
-	auto* location = player->GetCurrentLocation();
-	if (!location)
-		location = cell->GetLocation();
-	const auto* worldspace = player->GetWorldspace();
-	const auto locationId = location ? location->GetFormID() : 0;
-	const auto cellId = cell->GetFormID();
-	const auto worldspaceId = worldspace ? worldspace->GetFormID() : 0;
-	const auto regionId = GetActiveRegionId(cell);
 	const bool cellChanged = cellId != lastResolvedCellId;
 	// Regions overlap within a cell, so region-scoped settings can go stale without the cell changing.
 	const bool locationContextChanged = locationId != lastResolvedLocationId || cellChanged ||
@@ -460,12 +476,25 @@ void SceneSettingsManager::RefreshBlendSnapshot(bool interior)
 SceneSettingsManager::WeatherBlend SceneSettingsManager::GetWeatherBlend() const
 {
 	WeatherBlend blend;
-	auto* sky = CS_ENGINE_READ(Sky, Other, globals::game::sky);
-	if (!sky)
-		return blend;
-	blend.currentWeatherId = sky->currentWeather ? sky->currentWeather->GetFormID() : 0;
-	blend.lerp = std::isfinite(sky->currentWeatherPct) ? std::clamp(sky->currentWeatherPct, 0.0f, 1.0f) : 0.0f;
-	blend.previousWeatherId = GetEffectivePreviousWeatherId(sky, blend.lerp);
+	RE::FormID lastWeatherId = 0;
+	float pct = 0.0f;
+	if (UsesCapturedContext()) {
+		const auto* context = CapturedContext();
+		if (!context || !context->skyReady)
+			return blend;
+		blend.currentWeatherId = context->currentWeatherId;
+		lastWeatherId = context->lastWeatherId;
+		pct = context->currentWeatherPct;
+	} else {
+		auto* sky = CS_ENGINE_READ(Sky, Other, globals::game::sky);
+		if (!sky)
+			return blend;
+		blend.currentWeatherId = sky->currentWeather ? sky->currentWeather->GetFormID() : 0;
+		lastWeatherId = sky->lastWeather ? sky->lastWeather->GetFormID() : 0;
+		pct = sky->currentWeatherPct;
+	}
+	blend.lerp = std::isfinite(pct) ? std::clamp(pct, 0.0f, 1.0f) : 0.0f;
+	blend.previousWeatherId = GetEffectivePreviousWeatherId(blend.currentWeatherId, lastWeatherId, blend.lerp);
 	return blend;
 }
 

@@ -1,5 +1,7 @@
 #include "SceneManager.h"
 
+#include "Snapshot/Publication.h"
+
 #include <imgui.h>
 
 #include "../EditorWindow.h"
@@ -551,6 +553,11 @@ void SceneManager::DataLoaded()
 {
 	SceneSettingsManager::OnDataLoaded();
 	MenuOpenCloseEventHandler::Register();
+}
+
+void SceneManager::PostPostLoad()
+{
+	Snapshot::RegisterCapture(&SceneSettingsManager::Capture);
 }
 
 void SceneManager::Update()

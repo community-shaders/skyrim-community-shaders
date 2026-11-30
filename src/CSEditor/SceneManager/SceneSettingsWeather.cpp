@@ -7,17 +7,15 @@
 
 using namespace SceneSettingsInternal;
 
-RE::FormID SceneSettingsManager::GetEffectivePreviousWeatherId(const RE::Sky* sky, float weatherLerp) const
+RE::FormID SceneSettingsManager::GetEffectivePreviousWeatherId(RE::FormID currentWeatherId, RE::FormID lastWeatherId, float weatherLerp) const
 {
-	if (!sky)
-		return 0;
 	if (weatherLerp >= 1.0f) {
-		if (sky->currentWeather)
-			cachedPreviousWeatherId = sky->currentWeather->GetFormID();
+		if (currentWeatherId)
+			cachedPreviousWeatherId = currentWeatherId;
 		return 0;
 	}
-	if (sky->lastWeather)
-		cachedPreviousWeatherId = sky->lastWeather->GetFormID();
+	if (lastWeatherId)
+		cachedPreviousWeatherId = lastWeatherId;
 	return cachedPreviousWeatherId;
 }
 
