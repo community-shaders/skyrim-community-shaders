@@ -10,6 +10,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
+#include "Simulation/Lane.h"
 
 #include <ankerl/unordered_dense.h>
 
@@ -59,6 +60,16 @@ namespace DCLF::Features::TextureTransforms
 		// The upload jobs run one at a time in frame order.
 		KeptWholeArray<TextureTransformRow> transforms;
 
+		/** @brief What the last frame start read with: kept values hold while all of it holds. Game half. */
+		struct LastRead
+		{
+			std::shared_ptr<const TextureTransformList> list;  // held, so a new list is never taken for a freed one
+			const void* space = nullptr;
+			std::size_t buffer = ~std::size_t{ 0 };
+			std::uint64_t step = 0;
+		};
+		LastRead lastRead;
+
 		/** @brief Game half, at each ticket's frame start: the values of every entry the installed list names. */
 		void FrameStart(const Api::FrameValuePoolFrameStart& a_start)
 		{
@@ -70,6 +81,17 @@ namespace DCLF::Features::TextureTransforms
 			// frame start finds them.
 			const std::size_t buffer = a_start.globals ? a_start.globals->material.vanilla.textureTransformBuffer & 1u : 0u;
 			const auto* space = Integrations::LinearLighting::LiveWorkingSpace();
+			TextureTransformStats::frameStarts.fetch_add(1, std::memory_order_relaxed);
+			// The controllers and the frame variables' writers run in the simulation lane's step, and the buffer flips once a step when it
+			// is decoupled: between two steps every entry reads the same, so the last values are kept (rw-b5c).
+			LastRead now{ list, space, buffer, Simulation::Lane::TextureStep() };
+			if (now.list == lastRead.list && now.space == lastRead.space && now.buffer == lastRead.buffer && now.step == lastRead.step &&
+				published.load(std::memory_order_acquire)) {
+				TextureTransformStats::frameStartsKept.fetch_add(1, std::memory_order_relaxed);
+				return;
+			}
+			lastRead = std::move(now);
+			TextureTransformStats::entriesRead.fetch_add(list->entries.size(), std::memory_order_relaxed);
 			auto values = std::make_shared<Values>();
 			values->reserve(list->entries.size());
 			for (const auto& entry : list->entries) {
