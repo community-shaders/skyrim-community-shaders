@@ -96,6 +96,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_GPU_TIMERS" },
 			{ .name = "CS_GRASS_COLLISION_STATS", .type = Bool },
 			{ .name = "CS_HANG_WATCHDOG", .key = "cs.hang_watchdog", .type = Int, .description = "seconds without progress before the hang watchdog writes its report (default 15)" },
+			{ .name = "CS_LAND_QUAD_BUILD", .key = "cs.land_quad_build", .kind = Test, .description = "0: the engine builds each land quadrant four times per land attach again (Land Quad Build Fix off; move-stalls.md)" },
 			{ .name = "CS_NATIVE_D3D11" },
 			{ .name = "CS_NATIVE_PLACED_BUFFERS", .key = "cs.native_placed_buffers", .kind = Test, .description = "0: native engine buffers are committed resources again, one device allocation each (move-stalls.md)" },
 			{ .name = "CS_NVPERF_BASELINE" },
