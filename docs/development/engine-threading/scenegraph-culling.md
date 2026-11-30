@@ -4,6 +4,13 @@ Mapper `map-scenegraph`, 2026-11-29, for the lead `re-readwindow`. Skyrim SE 1.5
 (read only; AE program `/skyrim/ae/SkyrimSE.exe.unpacked.exe`, SE `/skyrim/se/...`), the address libraries, CS code at
 org_integration d1c48b7c6, and the earlier engine notes this page builds on (they are cited, not repeated):
 
+> **CS's side has changed since this map.** It describes CS at org_integration d1c48b7c6. Stage A replaced the engine-read
+> window, its leases, `WindowWriters` and the close's wait with one copy group per update that starts at the render-safe
+> barrier and whose end signals stages 5-9 (`Snapshot::CopyGroup`, [../plans/rw-stagea.md](../plans/rw-stagea.md), decision
+> 295). The post-render list's Sky, Shared particles and Update grass jobs run on the main thread at the frame-job wait
+> ([../plans/rw-b2.md](../plans/rw-b2.md)), and the simulation lane splits Main::Update into passes
+> ([../plans/rw-b5.md](../plans/rw-b5.md)). The engine's side is unchanged.
+
 - `docs/development/skyrim-engine-notes.md`: "The primary's cull: the scene lists", "Engine side effects of the culls (T7a)",
   "T7b0" (who sets `kAccumulated`, the stage order inside one frame), "Where the engine imports the world: threads", "LOD swaps
   and their gates", "Scene state writers".

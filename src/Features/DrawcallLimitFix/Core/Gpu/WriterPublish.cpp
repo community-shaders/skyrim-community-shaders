@@ -1,5 +1,5 @@
-// Writers publish (B3): each value writer copies the rows of what it moved into a record per geometry; the sampling job can
-// collect them, and observe mode compares them with the live reads. See WriterPublish.h and docs/development/plans/rw-b3.md.
+// Writers publish (B3), a diagnostic: each value writer copies the rows of what it moved into a record per geometry, and the
+// sampling job compares them with the live reads. See WriterPublish.h and docs/development/plans/rw-b3.md.
 
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 
@@ -23,6 +23,9 @@
 
 namespace DCLF::WriterPublish
 {
+	// The counters, cumulative, as log lines (empty when not observing). Any thread.
+	std::string StatsLines();
+
 	namespace
 	{
 		constexpr std::array<const char*, kWriters> kNames{ "graph-place", "reference-3d", "graph-animation", "world-pass", "projectile", "havok-node",
@@ -31,41 +34,10 @@ namespace DCLF::WriterPublish
 		constexpr std::size_t kTransformBytes = offsetof(BindlessPlacement, sunEntry);
 		static_assert(kTransformBytes == 112);
 
-		constexpr bool IsValueWriter(Writer a_writer)
+		bool Observe()
 		{
-			return a_writer != Writer::GraphPlace;
-		}
-
-		struct Mode
-		{
-			bool observe = false;
-			std::array<bool, kWriters> collect{};
-			bool any = false;
-			bool anyCollect = false;
-		};
-
-		const Mode& GetMode()
-		{
-			static const Mode mode = [] {
-				Mode m;
-				m.observe = Switches::On("CS_WRITER_OBSERVE");
-				// Off unless named. The proven writers (actor-update, graph-animation, reference-3d; rw-b3.md) cost more on the engine's
-				// job threads than they take off the copy group, so they wait for collected palettes.
-				for (const auto& name : Switches::List("CS_WRITER_COLLECT")) {
-					bool known = false;
-					for (std::size_t w = 0; w < kWriters; ++w)
-						if ((name == kNames[w] || name == "all") && IsValueWriter(static_cast<Writer>(w))) {
-							m.collect[w] = true;
-							known = true;
-						}
-					if (!known && name != "none")
-						logger::warn("[DCLF] writer publish: CS_WRITER_COLLECT names {}, which is no value writer (graph-animation, reference-3d, world-pass, projectile, havok-node, player-3d, actor-update, all)", name);
-				}
-				m.anyCollect = std::ranges::any_of(m.collect, [](bool a_on) { return a_on; });
-				m.any = m.observe || m.anyCollect;
-				return m;
-			}();
-			return mode;
+			static const bool observe = Switches::On("CS_WRITER_OBSERVE");
+			return observe;
 		}
 
 		SampleFn g_sample = nullptr;
@@ -111,7 +83,7 @@ namespace DCLF::WriterPublish
 		struct Counts
 		{
 			std::atomic<std::uint64_t> publishes{ 0 }, changes{ 0 }, probes{ 0 }, probeMismatch{ 0 }, dueMatch{ 0 }, dueTransform{ 0 }, dueOther{ 0 },
-				dueBones{ 0 }, windowTransform{ 0 }, windowBones{ 0 }, idleChecked{ 0 }, idleTransform{ 0 }, idleOther{ 0 }, collected{ 0 }, collectedStale{ 0 };
+				dueBones{ 0 }, windowTransform{ 0 }, windowBones{ 0 }, idleChecked{ 0 }, idleTransform{ 0 }, idleOther{ 0 };
 		};
 		std::array<Counts, kWriters> counts;
 		std::atomic<std::uint64_t> dueChecked{ 0 }, dueUnpublished{ 0 }, dueRepeat{ 0 }, sampleJobs{ 0 };
@@ -124,11 +96,10 @@ namespace DCLF::WriterPublish
 			kClassIdle,
 			kClassProbe,
 			kClassUnpublished,
-			kClassStale,
 			kClasses
 		};
 		constexpr std::array<const char*, kClasses> kClassNames{ "due transform", "due other fields", "due bones", "not due (no key)", "between publishes",
-			"due, never published", "collected but stale" };
+			"due, never published" };
 		std::mutex namesLock;
 		std::array<ankerl::unordered_dense::map<std::string, std::uint64_t>, kClasses> names;
 		std::array<std::array<std::uint32_t, kWriters>, kClasses> examples{};
@@ -316,19 +287,12 @@ namespace DCLF::WriterPublish
 
 		void PublishKey(const void* a_key, Writer a_writer)
 		{
-			const bool bones = Observing();
-			ForTargets(a_key, [&](const Target& a_target) { PublishTarget(a_target, a_writer, bones); });
+			ForTargets(a_key, [&](const Target& a_target) { PublishTarget(a_target, a_writer, true); });
 		}
 
 		void ProbeKey(const void* a_key, Writer a_writer)
 		{
 			ForTargets(a_key, [&](const Target& a_target) { ProbeTarget(a_target, a_writer); });
-		}
-
-		bool Wanted(Writer a_writer)
-		{
-			const auto& mode = GetMode();
-			return mode.observe || mode.collect[static_cast<std::size_t>(a_writer)];
 		}
 
 		/** The player's third-person 3D update in Non render-safe AI (SE 39446 / AE 40522 +0x94: NiAVObject::Update on the root). */
@@ -337,7 +301,7 @@ namespace DCLF::WriterPublish
 			static void thunk(RE::NiAVObject* a_root, RE::NiUpdateData* a_data)
 			{
 				func(a_root, a_data);
-				if (auto* player = RE::PlayerCharacter::GetSingleton(); player && Wanted(Writer::PlayerThird))
+				if (auto* player = RE::PlayerCharacter::GetSingleton(); player)
 					PublishKey(player, Writer::PlayerThird);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -404,12 +368,10 @@ namespace DCLF::WriterPublish
 				if (!owner || owner->GetFormType() != RE::FormType::ActorCharacter || owner->IsPlayerRef() || owner->Get3D() != a_object)
 					return;
 				NoteCaller(reinterpret_cast<std::uintptr_t>(_ReturnAddress()), Hook);
-				// The caller's caller names the engine job that updates the NPC (observe mode only: a stack walk).
-				if (Observing()) {
-					void* frames[2]{};
-					if (::RtlCaptureStackBackTrace(1, 2, frames, nullptr) == 2)
-						NoteCaller(reinterpret_cast<std::uintptr_t>(frames[1]), 5, false);
-				}
+				// The caller's caller names the engine job that updates the NPC (a stack walk).
+				void* frames[2]{};
+				if (::RtlCaptureStackBackTrace(1, 2, frames, nullptr) == 2)
+					NoteCaller(reinterpret_cast<std::uintptr_t>(frames[1]), 5, false);
 				PublishKey(owner, Writer::ActorUpdate);
 			}
 			static inline std::uintptr_t func = 0;
@@ -434,48 +396,25 @@ namespace DCLF::WriterPublish
 		}
 	}
 
-	const char* NameOf(Writer a_writer)
-	{
-		return a_writer < Writer::kCount ? kNames[static_cast<std::size_t>(a_writer)] : "?";
-	}
-
 	bool Observing()
 	{
-		return GetMode().observe;
-	}
-
-	bool Collects(Writer a_writer)
-	{
-		return a_writer < Writer::kCount && GetMode().collect[static_cast<std::size_t>(a_writer)];
-	}
-
-	bool Publishing()
-	{
-		return GetMode().any;
+		return Observe();
 	}
 
 	void Install()
 	{
-		if (!Publishing() || REL::Module::IsVR())
+		if (!Observing() || REL::Module::IsVR())
 			return;
 		const auto call = REL::RelocationID(39446, 40522).address() + 0x94;
 		if (*reinterpret_cast<const std::uint8_t*>(call) != 0xE8)
 			SKSE::stl::report_and_fail("writer publish: the player's 3D update (SE 39446 / AE 40522) has no call at +0x94");
 		stl::write_thunk_call<PlayerThirdPersonUpdate>(call);
-		if (Wanted(Writer::ActorUpdate))
-		{
-			stl::detour_thunk<ObjectUpdate>(REL::RelocationID(68900, 70251));
-			AttachNodePasses();
-		}
+		stl::detour_thunk<ObjectUpdate>(REL::RelocationID(68900, 70251));
+		AttachNodePasses();
 		// The run's totals: the periodic lines miss the jobs after the last one.
 		::Testing::RegisterExitReport([] { logger::info("{}", StatsLines()); });
-		std::string collected;
-		for (std::size_t w = 0; w < kWriters; ++w)
-			if (GetMode().collect[w])
-				collected += fmt::format("{}{}", collected.empty() ? "" : ", ", kNames[w]);
 		const bool cbpc = ::GetModuleHandleW(L"cbp.dll") != nullptr, smp = ::GetModuleHandleW(L"hdtSMP64.dll") != nullptr;
-		logger::info("[DCLF] writer publish: on (observe {}, collect: {}); the player's 3D update is hooked; physics plugins loaded: CBPC {}, HDT-SMP {}",
-			Observing(), collected.empty() ? "none" : collected, cbpc, smp);
+		logger::info("[DCLF] writer publish: observing; the player's and NPCs' 3D updates are hooked; physics plugins loaded: CBPC {}, HDT-SMP {}", cbpc, smp);
 	}
 
 	void SetSampler(SampleFn a_sample)
@@ -485,7 +424,7 @@ namespace DCLF::WriterPublish
 
 	void Index(std::span<const void* const> a_keys, const Target& a_target)
 	{
-		if (!Publishing())
+		if (!Observing())
 			return;
 		std::unique_lock guard(indexLock);
 		for (const void* key : a_keys)
@@ -494,7 +433,7 @@ namespace DCLF::WriterPublish
 
 	void Unindex(std::span<const void* const> a_keys, const RE::BSGeometry* a_geometry)
 	{
-		if (!Publishing())
+		if (!Observing())
 			return;
 		{
 			std::unique_lock guard(indexLock);
@@ -512,7 +451,7 @@ namespace DCLF::WriterPublish
 
 	void Clear()
 	{
-		if (!Publishing())
+		if (!Observing())
 			return;
 		{
 			std::unique_lock guard(indexLock);
@@ -526,32 +465,25 @@ namespace DCLF::WriterPublish
 
 	void OnMoved(const void* a_key, std::uint32_t a_swfWriter, std::uint32_t a_keyKind)
 	{
-		if (!Publishing() || !a_key)
+		if (!Observing() || !a_key)
 			return;
 		switch (a_swfWriter) {
 		case SWF_MOVE_ANIMATION_GRAPH_PLACE:
-			if (Observing())
-				ProbeKey(a_key, Writer::GraphPlace);
+			ProbeKey(a_key, Writer::GraphPlace);
 			return;
 		case SWF_MOVE_GRAPH_ANIMATION:
 			// A non-actor reference's animation (banners, mill wheels, effects): it moves the world transforms of its 3D. The check first
 			// finds what changed since the last publish, this call included; the publish then holds what the call left.
-			if (Observing())
-				ProbeKey(a_key, Writer::GraphAnimation);
-			if (Wanted(Writer::GraphAnimation))
-				PublishKey(a_key, Writer::GraphAnimation);
+			ProbeKey(a_key, Writer::GraphAnimation);
+			PublishKey(a_key, Writer::GraphAnimation);
 			return;
 		case SWF_MOVE_REFERENCE_3D_POSITION:
-			if (Wanted(Writer::Reference3D))
-				PublishKey(a_key, Writer::Reference3D);
+			PublishKey(a_key, Writer::Reference3D);
 			return;
 		case SWF_MOVE_PROJECTILE_3D:
-			if (Wanted(Writer::Projectile))
-				PublishKey(a_key, Writer::Projectile);
+			PublishKey(a_key, Writer::Projectile);
 			return;
 		case SWF_MOVE_SELECTIVE_UPDATE:
-			if (!Wanted(Writer::WorldPass))
-				return;
 			PublishKey(a_key, Writer::WorldPass);
 			// The Dynamic node's pass: each child is a reference's 3D root (or an unowned node), and the pass just updated it.
 			if (a_keyKind == SWF_MOVED_KEY_NODE)
@@ -569,7 +501,7 @@ namespace DCLF::WriterPublish
 
 	void OnHavokNode(const RE::NiAVObject* a_node)
 	{
-		if (!a_node || !Wanted(Writer::HavokNode))
+		if (!a_node || !Observing())
 			return;
 		PublishKey(a_node, Writer::HavokNode);
 		if (const auto* owner = OwnerOf(a_node))
@@ -578,7 +510,7 @@ namespace DCLF::WriterPublish
 
 	void BeginSample()
 	{
-		if (!Publishing())
+		if (!Observing())
 			return;
 		lowSeq = highSeq;
 		highSeq = g_seq.load(std::memory_order_acquire);
@@ -587,23 +519,6 @@ namespace DCLF::WriterPublish
 		// Cumulative, so a run's last lines are its totals.
 		if (jobs % kLineJobs == 0)
 			logger::info("{}", StatsLines());
-	}
-
-	bool Collected(const RE::BSGeometry& a_geometry, Sample& a_out)
-	{
-		if (!GetMode().anyCollect)
-			return false;
-		auto& shard = ShardOf(&a_geometry);
-		std::scoped_lock guard(shard.lock);
-		const auto it = shard.records.find(&a_geometry);
-		if (it == shard.records.end())
-			return false;
-		const auto& record = it->second;
-		if (record.reread || record.seq <= lowSeq || record.seq > highSeq || !Collects(record.writer))
-			return false;
-		a_out = record.sample;
-		counts[static_cast<std::size_t>(record.writer)].collected.fetch_add(1, std::memory_order_relaxed);
-		return true;
 	}
 
 	void ObserveDue(const Target& a_target, bool a_mover)
@@ -643,9 +558,8 @@ namespace DCLF::WriterPublish
 			return;
 		}
 		record.countedSeq = record.seq;
-		// A record written since the last sampling job is what collect would take; an older one is never collected.
+		// A record written since the last sampling job could stand in for this job's read; an older one could not.
 		const bool inWindow = !record.reread && record.seq > lowSeq && record.seq <= highSeq;
-		const bool collectedNow = inWindow && Collects(record.writer);
 		if (inWindow && transform)
 			c.windowTransform.fetch_add(1, std::memory_order_relaxed);
 		if (inWindow && bone >= 0)
@@ -669,11 +583,6 @@ namespace DCLF::WriterPublish
 			const auto* skin = geometry->GetGeometryRuntimeData().skinInstance.get();
 			const auto* node = skin && skin->bones && static_cast<std::uint32_t>(bone) < skin->numMatrices ? skin->bones[bone] : nullptr;
 			Note(kClassBones, writer, fmt::format("bone {}", NodeName(node)), BoneDetail(*geometry, bone, bones, publishedBones) + " " + OwnerName(geometry));
-		}
-		// Collect takes only the transform half, so only a transform mismatch drew a stale row.
-		if (collectedNow && transform) {
-			c.collectedStale.fetch_add(1, std::memory_order_relaxed);
-			Note(kClassStale, writer, name, "");
 		}
 	}
 
@@ -709,7 +618,7 @@ namespace DCLF::WriterPublish
 
 	std::string StatsLines()
 	{
-		if (!Publishing())
+		if (!Observing())
 			return {};
 		const auto get = [](const std::atomic<std::uint64_t>& a_value) { return a_value.load(std::memory_order_relaxed); };
 		std::string out = fmt::format("[DCLF] writer publish: {} sampling jobs; due movers checked {}, never published {}, repeats {}", get(sampleJobs), get(dueChecked),
@@ -720,9 +629,9 @@ namespace DCLF::WriterPublish
 				continue;
 			out += fmt::format(
 				"; {}: published {} (changed {}), checked between publishes {} (changed {}), due match {}, due mismatch transform {} other {} bones {} (written since the last job: transform {} bones {}), "
-				"not due checked {} (transform {} other {}), collected {} (stale {})",
+				"not due checked {} (transform {} other {})",
 				kNames[w], get(c.publishes), get(c.changes), get(c.probes), get(c.probeMismatch), get(c.dueMatch), get(c.dueTransform), get(c.dueOther),
-				get(c.dueBones), get(c.windowTransform), get(c.windowBones), get(c.idleChecked), get(c.idleTransform), get(c.idleOther), get(c.collected), get(c.collectedStale));
+				get(c.dueBones), get(c.windowTransform), get(c.windowBones), get(c.idleChecked), get(c.idleTransform), get(c.idleOther));
 		}
 		std::vector<std::pair<std::uint64_t, std::uintptr_t>> sites;
 		for (std::size_t i = 0; i < kCallers; ++i)

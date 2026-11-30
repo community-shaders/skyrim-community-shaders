@@ -29,7 +29,6 @@ namespace Snapshot::CopyGroup
 		// Under the lock.
 		bool started = false;
 		std::vector<std::pair<StartFn, Member>> onStart;
-		std::uint32_t renders = 0;
 		bool heldStage5 = false;  // guest: the engine raised stage 5 before the group's end, which raises it
 		bool released = false;    // guest: the group's end has run, so stage 5 passes
 		// Set last by the completion.
@@ -83,9 +82,6 @@ namespace Snapshot::CopyGroup
 			std::atomic<const char*> outsideFirst{ nullptr };
 		};
 		Stats stats;
-
-
-
 
 		using Starts = std::vector<std::pair<StartFn, Member>>;
 
@@ -429,7 +425,6 @@ namespace Snapshot::CopyGroup
 				started = StartOrAwaitLocked(s, group, starts);
 			}
 			s.sealedInUpdate = true;
-			group->renders = a_renders;
 			group->sealNs = NowNs();
 		}
 		if (group->snapshot)

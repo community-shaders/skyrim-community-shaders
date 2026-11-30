@@ -25,10 +25,6 @@ namespace PoseWatch
 	/** @brief Samples both actors' poses at a_point. Main thread. */
 	void Sample(Point a_point) noexcept;
 
-	/**
-	* @brief DCLF's frame values sampled a skin's palette (a_rows float4 rows at a_current): counted when the skin is one of the watched
-	* actors' (the first skin seen under each), with whether the rows changed since its last sample. The sampling job's thread.
-	*/
 	/** @brief What happened to a move key (FrameValues' move events). */
 	enum class KeyStep : std::uint8_t
 	{
@@ -55,5 +51,9 @@ namespace PoseWatch
 	/** @brief Counts a_step for a skinned item under a watched actor's root. Any thread. */
 	void OnItem(const RE::NiAVObject* a_geometry, ItemStep a_step) noexcept;
 
+	/**
+	* @brief DCLF's frame values sampled a skin's palette (a_rows float4 rows at a_current): counted when the skin is one of the watched
+	* actors' (the first skin seen under each), with whether the rows changed since its last sample. The sampling job's thread.
+	*/
 	void OnPaletteSampled(const RE::BSGeometry& a_geometry, const float* a_current, std::uint32_t a_rows) noexcept;
 }

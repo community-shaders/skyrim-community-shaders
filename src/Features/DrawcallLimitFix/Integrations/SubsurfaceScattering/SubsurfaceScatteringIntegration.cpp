@@ -18,7 +18,7 @@ namespace DCLF::Integrations::SubsurfaceScattering
 		// Its bit in the node records' facts, set at install before any capture.
 		Api::ReferenceFactId beastFact;
 
-		// The node's actor's race keyword. True without an actor or race, or while the feature or keyword is missing. Runs in the engine-read window.
+		// The node's actor's race keyword. True without an actor or race, or while the feature or keyword is missing. Runs in a copy group member.
 		bool BeastOf(const RE::TESObjectREFR& a_reference)
 		{
 			const auto& sss = globals::features::subsurfaceScattering;

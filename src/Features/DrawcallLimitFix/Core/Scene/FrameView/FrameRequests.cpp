@@ -132,9 +132,9 @@ namespace DCLF::Scene
 		};
 
 		/**
-		 * @brief The frame start's engine reads that push nothing onto the tracker's stack, run on DCLF's pool inside the engine-read window.
+		 * @brief The frame start's engine reads that push nothing onto the tracker's stack, run on DCLF's pool as a copy group member.
 		 *
-		 * The mirror's own captures stay on the render thread. Other threads attach and detach inside the window, and a capture pushed
+		 * The mirror's own captures stay on the render thread. Other threads attach and detach while the group runs, and a capture pushed
 		 * behind such an edit's event would be applied over it. Each item takes its own lease, so Close never waits on more than one item.
 		 */
 		struct FrameStartJob
@@ -483,7 +483,7 @@ namespace DCLF::Scene
 
 		/**
 		 * @brief Pushes new parentless roots and detaches gone ones onto the tracker's stack, mirror-only. Each is read and pushed at once,
-		 * since other threads attach and detach inside the window. A gone unheld root is not walked, since nothing holds it.
+		 * since other threads attach and detach while the copy group runs. A gone unheld root is not walked, since nothing holds it.
 		 */
 		void PushCategoryRoots(const CategoryCapture& a_capture, const CategoryCapture* a_previous, std::uint64_t& a_records, std::uint64_t& a_captures)
 		{
@@ -709,7 +709,7 @@ namespace DCLF::Scene
 	void FrameView::CaptureMirrorRequests()
 	{
 		// Objects the mirror lacks, such as references moved into multibounds without a hook. Read and pushed at once on the render
-		// thread, since other threads attach and detach inside the window.
+		// thread, since other threads attach and detach while the copy group runs.
 		std::vector<RE::NiPointer<RE::NiAVObject>> requests;
 		channels.mirrorCaptureRequests.Drain([&requests](RE::NiPointer<RE::NiAVObject>&& a_request) { requests.push_back(std::move(a_request)); });
 		if (requests.empty())

@@ -40,7 +40,7 @@ namespace DCLF::SkinPalettes
 		return a_current && a_previous && skin->numMatrices * 3 == a_rows;
 	}
 
-	/** @brief Under the caller's lease. Runs the palette update, then reads the palettes. False when the size is not a_rows. */
+	/** @brief In the caller's copy group member. Runs the palette update, then reads the palettes. False when the size is not a_rows. */
 	inline bool Sample(const RE::BSGeometry& a_geometry, std::uint32_t a_rows, const float*& a_current, const float*& a_previous)
 	{
 		if (auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get())

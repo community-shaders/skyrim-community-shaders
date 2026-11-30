@@ -1,5 +1,5 @@
 // Mirrors each BGSDecalNode's decal array. Edits push a node update on the editing thread. The capture
-// re-records the array on the capturing thread, inside the engine-read window.
+// re-records the array on the capturing thread, in a copy group member.
 
 #include "Features/DrawcallLimitFix/Features/Decals/Decals.h"
 

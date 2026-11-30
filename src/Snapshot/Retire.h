@@ -22,7 +22,7 @@ namespace RE
 *   engine refcounted objects. Dropping the last reference to an engine object runs the engine's destructors (NiRefObject counts
 *   atomically, but DeleteThis runs on the thread that drops it, and the destructors touch scene graph, renderer and texture
 *   database state with no lock). The main thread drains it once a game update's frame jobs are joined (the frame-job wait right
-*   after Main::DrawFrame), where no engine job runs beside it and DCLF's engine-read window is closed.
+*   after Main::DrawFrame), where no engine job runs beside it and the update's copy group has ended.
 * - The render lane holds CS objects and D3D11 handles (UI streams, upload textures). Their release is safe on any thread (a
 *   tripwire handle's resource goes through ServiceRetired), so the render side drains it at its frame start. This keeps a
 *   loading screen's streams, rendered on the serving thread while the main thread loads, from piling up until the load ends.

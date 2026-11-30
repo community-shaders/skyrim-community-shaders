@@ -1,7 +1,12 @@
 # Eliminating the engine-read window
 
 Lead `re-readwindow`, 2026-11-29, branch `re/readwindow` (org_integration d1c48b7c6), worktree
-`org-port-worktrees/re-readwindow`. Research and planning; no code change. Skyrim SE 1.5.97 and AE 1.6.1170. Ids are Address
+`org-port-worktrees/re-readwindow`. Research and planning; no code change.
+
+Status (2026-11-30): A1 done (rel-windowlease.md, decision 294); A2-A4 done (rw-stagea.md, decision 295); A5 measured and not
+built, the group shortened instead (rw-a5.md, 296); B2 (rw-b2.md, 297), B3 observe mode (rw-b3.md, 298; its collect mode was
+removed in the cleanup round, cleanup-core.md), B4's design and lockstep slice (rw-b4.md, 300) and B5's multiplexed lane
+(rw-b5.md, 303) are in. The plan text below is as written; the notes named here record where the build departed from it. Skyrim SE 1.5.97 and AE 1.6.1170. Ids are Address
 Library ids, written SE / AE.
 
 Evidence lives in the engine threading maps ([../engine-threading/README.md](../engine-threading/README.md)). Stage A's

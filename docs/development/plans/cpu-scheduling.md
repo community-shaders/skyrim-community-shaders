@@ -1,8 +1,8 @@
 # One CPU scheduler for Skyrim's jobs, CS's tasks and CS's threads: roadmap
 
-Status (2026-11-29): plan, written by lead `sched-plan` (round notes: [sched-plan.md](sched-plan.md)). Nothing in it is
-built yet except the census (`tools/cs-test/threads.py`, config `sched-census`). Decisions here are numbered S-1 ...; the
-director numbers the decision-log entries. Every decision made by the agent is marked "to confirm".
+Status (2026-11-30): phases 0-6 are built (see "Progress" at the end; phase 7 is open). The plan below is the one written by
+lead `sched-plan` on 2026-11-29 (round notes: [sched-plan.md](sched-plan.md)); where the build departed from it, "As built"
+notes say so. Decisions here are numbered S-1 ...; the director numbers the decision-log entries.
 
 ## Goal
 
@@ -183,6 +183,11 @@ The full thread inventory with each thread's fate is below.
 
 ### Arenas
 
+As built (sched-p2.md, sched-p6.md): each job class has one FIFO queue and as many one-slot runner arenas as jobs it may run
+at once (frame-critical `max(2, W/4)`, Preparation `max(2, W/2)`, Background `W/4`, or W while no world frame renders), so a
+job wakes at most one worker; the Coordinator and Scene strands are one-slot arenas at high priority. The table below is the
+plan's three-arena design.
+
 All three share the same W workers (oneTBB's market moves workers between arenas by priority at task boundaries).
 
 | Arena | TBB priority | OS priority (observer) | Concurrency | What runs there |
@@ -208,6 +213,11 @@ Rules for tasks:
   copying the launcher (open question Q-4).
 
 ### How Skyrim's jobs and CS's tasks share workers
+
+As built (sched-p3b.md, sched-p6.md): Skyrim's lists do not run on the oneTBB workers. The engine keeps per-thread state in
+fixed-size tables (TES's per-thread queues hold 10), so the lists run on K scheduler-owned host threads (`CS host worker N`;
+K = clamp(W/2, 2, 6), 3 at two free CPUs), counted in the budget, and the oneTBB workers are the rest (at least two). The host
+threads take Preparation jobs while no list waits, keeping one free for the lists. The paragraph below is the plan's design.
 
 Skyrim's lists become tasks in the frame arena through the dispatch hook; CS's frame-critical tasks run in the same arena;
 CS's preparation and background work runs in the lower arenas and gets every worker the frame arena does not need. When

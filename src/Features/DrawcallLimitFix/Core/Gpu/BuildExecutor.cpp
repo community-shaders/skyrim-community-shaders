@@ -50,7 +50,7 @@ namespace DCLF
 			/** @brief Runners allowed at once: BuildWidth(), or every preparation worker during the startup pipeline step. */
 			static unsigned Width()
 			{
-				return buildFullWidth.load(std::memory_order_relaxed) ? (std::max)(1u, ::RenderGraph::Frame::PreparationWorkers()) : BuildWidth();
+				return buildFullWidth.load(std::memory_order_relaxed) ? (std::max)(1u, ::RenderGraph::Frame::SharedWorkers()) : BuildWidth();
 			}
 
 			// CS_DCLF_STATS: each kind's queue waits and run times in ms, and the deepest queue, under statsLock.
@@ -130,7 +130,7 @@ namespace DCLF
 
 	unsigned BuildWidth()
 	{
-		return (std::max)(1u, ::RenderGraph::Frame::PreparationWorkers() / 2);
+		return (std::max)(1u, ::RenderGraph::Frame::SharedWorkers() / 2);
 	}
 
 	void SetBuildFullWidth(bool a_full)

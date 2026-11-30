@@ -577,11 +577,11 @@ namespace Snapshot
 		if (REL::Module::IsVR())
 			return;
 		stl::write_thunk_call<MainUpdate_DrawFrame>(REL::RelocationID(35565, 36564).address() + REL::Relocate(0x5D2, 0xA97));
-		// First at the frame-job wait: the update's copy group, its game-side end and its test steps.
+		// At the frame-job wait, after the AddFirst callbacks: the update's copy group, its game-side end and its test steps.
 		if (!RenderGraph::Engine::MainTick::Add("the snapshot update's end", [] { UpdateEndAtTick(); }))
 			RenderGraph::Fatal("snapshot lifetimes", "the frame-job wait is not hooked, so the update's copy group would never be joined");
 		// The engine lane drains once the update's frame jobs are joined, right after Main::DrawFrame: they run beside it (the cell
-		// animations, Havok), and an engine object's last release there would race them. The engine-read window is closed by then.
+		// animations, Havok), and an engine object's last release there would race them. The update's copy group is joined by then.
 		if (!RenderGraph::Engine::MainTick::Add("the snapshot retire queue's engine lane", [] { Retire::DrainEngine(); }))
 			RenderGraph::Fatal("snapshot lifetimes", "the frame-job wait is not hooked, so engine references would never be let go");
 		SideEffects::InstallHooks();

@@ -110,7 +110,7 @@ namespace DCLF::Features::Actors
 			if (!c.entries)
 				return;
 			a_text += fmt::format(
-				"[DCLF] actor rate (T7f checklist item 6): {} entries, {:.1f} high actors a frame ({:.1f} without a skin property or 3D), {:.1f} in the "
+				"[DCLF] actor rate: {} entries, {:.1f} high actors a frame ({:.1f} without a skin property or 3D), {:.1f} in the "
 				"sun's cascade culls and {:.1f} in a local shadow view a frame, {:.1f} stamped by DCLF a frame\n",
 				c.entries, double(c.actors) / double(c.entries), double(c.noProperty) / double(c.entries),
 				double(c.inSun) / double(c.entries), double(c.inLocal) / double(c.entries), double(c.stamped) / double(c.entries));

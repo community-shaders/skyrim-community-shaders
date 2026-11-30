@@ -1707,7 +1707,7 @@ namespace DCLF::Scene
 			for (std::size_t i = begin; i < end; ++i)
 				EvaluateEntry(a_first + i, light, chunkCounters, results[i], timer);
 		};
-		const std::size_t helpers = std::min<std::size_t>(chunks - 1, ::RenderGraph::Frame::PreparationWorkers());
+		const std::size_t helpers = std::min<std::size_t>(chunks - 1, ::RenderGraph::Frame::SharedWorkers());
 		for (std::size_t h = 0; h < helpers; ++h)
 			if (!::RenderGraph::Frame::SharedExecutor().Dispatch(SceneScheduler::Scope(), ::RenderGraph::Frame::Executor::Preparation, org::async::TaskDispatch::Cpu, "CS.DCLF.Scene.EvaluateShards",
 					[shards](const org::async::TaskContext&) { shards->Work(); }))

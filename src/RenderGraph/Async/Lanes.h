@@ -19,23 +19,24 @@ namespace org::runtime
 namespace RenderGraph::Frame
 {
 	/**
-	 * @brief CS's one executor: OMS's oneTBB scheduler (cpu-scheduling.md, phase 2). Made on first use and never destroyed, because
-	 * joining threads in a DLL's static destruction is unreliable. Its workers are the process's CPUs less the hot threads (the main
-	 * thread, and the render thread or DXVK's command-stream thread in graph mode). Frame-critical jobs and the Coordinator and Scene
-	 * strands run in the frame arena, Preparation in the normal arena, Background in the background arena (a quarter of the workers,
-	 * all while no world frame renders), Streaming on two blocking threads at the lowest priority.
+	 * @brief CS's one executor: OMS's oneTBB scheduler (cpu-scheduling.md). Made on first use and never destroyed, because joining
+	 * threads in a DLL's static destruction is unreliable. The process's CPUs less the hot threads (the main thread, and the render
+	 * thread or DXVK's command-stream thread in graph mode) are split between the host threads that run Skyrim's job lists
+	 * (Scheduling::EngineJobs) and the oneTBB workers. Frame-critical jobs and the Coordinator and Scene strands run at high priority,
+	 * Preparation at normal, Background at low (a quarter of the workers, all while no world frame renders), Streaming on two
+	 * blocking threads at the lowest priority. Host threads also take Preparation jobs while no list waits.
 	 */
 	Executor& SharedExecutor();
 
 	/**
 	 * @brief ORG's task service (org::Runtime::Desc::tasks) over the shared executor, so ORG starts no threads of its own.
-	 * OMS's org::async::CreateSchedulerTaskService: frame-critical work goes to the frame arena, everything else to Preparation,
+	 * OMS's org::async::CreateSchedulerTaskService: frame-critical work goes to the frame-critical jobs, everything else to Preparation,
 	 * never to the blocking lane. A task that throws is fatal. Made on first use and never destroyed.
 	 */
 	std::shared_ptr<org::runtime::ITaskService> OrgTaskService();
 
-	/** @brief The shared executor's workers. */
-	unsigned PreparationWorkers();
+	/** @brief The shared executor's oneTBB workers (not the host threads). */
+	unsigned SharedWorkers();
 
 	/** @brief Any thread. Whether the calling thread is one of the shared executor's. */
 	bool OnExecutorThread();

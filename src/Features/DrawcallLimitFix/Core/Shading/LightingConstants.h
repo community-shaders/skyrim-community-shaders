@@ -227,7 +227,7 @@ namespace DCLF
 
 	/**
 	 * @brief An object's shading from its property now, as SetupGeometry writes it for a_pass. Wetness is left as is.
-	 * With a_member, fades are DCLF's and stay out of alpha. Any thread inside the engine-read window. Port properties use SamplePortShading.
+	 * With a_member, fades are DCLF's and stay out of alpha. Any thread in a copy group member. Port properties use SamplePortShading.
 	 */
 	void SampleShading(const RE::BSShaderProperty& a_property, std::uint32_t a_pass, bool a_member, BindlessShading& a_out);
 	// BindlessObject::recordFlags: bit 0 is a Lighting object flag's record bit, such as SubsurfaceScattering's beast race,

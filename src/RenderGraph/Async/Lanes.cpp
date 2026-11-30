@@ -98,7 +98,7 @@ namespace RenderGraph::Frame
 		}
 	}
 
-	unsigned PreparationWorkers()
+	unsigned SharedWorkers()
 	{
 		return SharedExecutor().Workers();
 	}
@@ -108,15 +108,17 @@ namespace RenderGraph::Frame
 		// Never destroyed, because joining threads in a DLL's static destruction, under the loader lock after ExitProcess ended them, is unreliable.
 		static auto* executor = [] {
 			Executor::Desc desc;
-			desc.hotThreads = HotThreads();
+			const unsigned hot = HotThreads();
+			desc.hotThreads = hot;
 			desc.namePrefix = "CS";
 			// Skyrim's job lists (Scheduling::EngineJobs) run on host threads, a fixed set out of the workers, which take Preparation
-			// jobs while no list waits (one stays free for the lists). Two workers stay at least: a frame values job waits for its turn
-			// behind another frame job, which can only start on a second worker (4 CPUs, 2026-11-29).
+			// jobs while no list waits (one stays free for the lists). Two workers stay at least: a frame values job may wait for its
+			// turn behind another frame job, which then needs a second worker.
 			const unsigned free = Executor::DefaultWorkers(desc.hotThreads);
+			const bool stats = Switches::On("CS_SCHED_STATS");
 			desc.hostThreads = Scheduling::EngineJobs::HostThreads(free);
 			desc.workers = free > desc.hostThreads + 2 ? free - desc.hostThreads : 2u;
-			desc.sampleOccupancy = Switches::On("CS_SCHED_STATS");
+			desc.sampleOccupancy = stats;
 			auto* made = new Executor(std::move(desc));
 			// No world frame renders before the first one does: the startup compiles may take every worker (Q-2). FrameDriver sets it
 			// from each render frame's snapshot from then on.
@@ -125,9 +127,9 @@ namespace RenderGraph::Frame
 			logger::info(
 				"[Scheduler] oneTBB: {} CPUs, {} workers ({} hot threads); at once: {} frame-critical, {} preparation, {} background ({} while no world "
 				"frame renders) jobs; {} host threads for Skyrim's job lists, which also take preparation jobs (all but one); {} blocking threads",
-				Executor::ProcessCpus(), made->Workers(), HotThreads(), made->FrameJobs(), made->Workers(Executor::Preparation.domain), made->BackgroundLimit(),
+				Executor::ProcessCpus(), made->Workers(), hot, made->FrameJobs(), made->Workers(Executor::Preparation.domain), made->BackgroundLimit(),
 				made->Workers(), made->HostJobs(), made->Workers(Executor::Streaming.domain));
-			if (Switches::On("CS_SCHED_STATS"))
+			if (stats)
 				Report(*made, made->CreateScope("scheduler statistics"));
 			return made;
 		}();
@@ -150,7 +152,7 @@ namespace RenderGraph::Frame
 		// Never destroyed, as the scheduler it runs on.
 		// A task that throws is fatal. ORG's tasks never go to the blocking lane: its jobs may wait on the graph's locks (a texture
 		// window's immediate submission waits for the sequencer), and an ORG task behind them, such as a command-list pool's reset that a
-		// submission waits for while it holds the sequencer, deadlocked the render thread (2026-11-21).
+		// submission waits for while it holds the sequencer, deadlocked the render thread.
 		static auto* service = new std::shared_ptr<org::runtime::ITaskService>(org::async::CreateSchedulerTaskService(SharedExecutor(),
 			{ [](std::string_view a_error) { RenderGraph::Fatal("ORG task", a_error); } }));
 		return *service;
