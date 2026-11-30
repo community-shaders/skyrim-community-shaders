@@ -148,11 +148,16 @@ namespace ORGPostChain
 				auto& grading = static_cast<ColorGrading&>(a_feature);
 				if (!lut)
 					return "its LUT could not be declared";
-				if (!grading.texCurveInput || !grading.texCurveInput->resource || !grading.texCurveInput->srv)
-					return "its curve preview ramp is missing";
-				// Loaded once at SetupResources and only read after.
-				ramp = FrameAnchors::ImportTexture("cs.d3d11.PostProcessing::ColorGrading::CurveRamp",
-					{ .texture = grading.texCurveInput->resource.get(), .srv = grading.texCurveInput->srv.get(), .immutable = true });
+				// The ramp is the same constant data in every instance. Turning grading off frees the feature's textures, and
+				// turning it on makes new ones mid-frame, where an import may not change. So the first ramp is kept for the session.
+				if (!ramp) {
+					if (!grading.texCurveInput || !grading.texCurveInput->resource || !grading.texCurveInput->srv)
+						return "its curve preview ramp is missing";
+					rampTexture.copy_from(grading.texCurveInput->resource.get());
+					rampView.copy_from(grading.texCurveInput->srv.get());
+					ramp = FrameAnchors::ImportTexture("cs.d3d11.PostProcessing::ColorGrading::CurveRamp",
+						{ .texture = rampTexture.get(), .srv = rampView.get(), .immutable = true });
+				}
 				if (!ramp)
 					return "its curve preview ramp cannot be imported";
 				a_observed.push_back(reinterpret_cast<std::uintptr_t>(ramp.Key()));
@@ -234,6 +239,8 @@ namespace ORGPostChain
 			RenderGraph::Frame::DeclaredTexture3D lut;
 			org::OwnedDescriptorBinding sampler;
 			FrameAnchors::Texture ramp;          // the curve preview's input, from Update
+			winrt::com_ptr<ID3D11Texture2D> rampTexture;  // the first instance's ramp, kept for the session
+			winrt::com_ptr<ID3D11ShaderResourceView> rampView;
 			std::shared_ptr<RunReadback> curve;  // kept across builds
 		};
 	}
