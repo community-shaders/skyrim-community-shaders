@@ -2037,3 +2037,19 @@ pushes until the user is back.
      Director merge check (80a182922, /O2): quick in four modes, native-vulkan first-person-switch, pose-watch and crowd-anim
      passed (crowd functional only: CPUs saturated by a parallel build). Open: one SE native ORG fatal ("Binding replacement
      requires a structural alias edit", deferred+water), passed on rerun.
+
+298. **rw-b3: writers publish, observed; collect built and left off** ([rw-b3.md](rw-b3.md)). `DCLF::WriterPublish` keeps a
+     record per moved geometry, written at each value writer's end through FrameValues' move keys; observe mode (`CS_WRITER_OBSERVE=1`)
+     compares every due mover's live row and bone worlds with its newest record and names every mismatch, and collect
+     (`CS_WRITER_COLLECT`) lets the sampling job take a due mover's transform from a collected writer's record of this update. The NPC
+     census found that NPC world transforms are written in Non render-safe AI (list 6: AE 37371 -> 37976 / SE 36951), not in the Cell
+     animations pass the plan named; that point is B4's NPC choke point. Over pose-watch, ragdolls, first-person-switch, stall-walk,
+     crowd-anim and the 4-CPU census, actor-update, graph-animation and reference-3d had 0 transform and 0 bone mismatches (11.3M
+     actor-update checks in crowd-anim) and collect with them drew no stale transform; world-pass and player-3d mismatch after teleports,
+     havok-node on every Havok-driven child, projectile on stuck arrows, so they stay on the old path. Collect stays off by default: the
+     publishes cost more on list 6 than they take off the copy group (on the merged base, back to back: crowd-anim 11-14% fewer
+     updates, the 4-CPU census 9-11%, WaitForFrameJobs 0.5-0.7 ms longer, the group no shorter; actor-update is the cost); as shipped
+     the branch matches the base, and it pays only once palettes are CS's own computation from the published bones. Stage A's proofs
+     hold; quick in four modes, the functional suite and SE quick passed; the non-unity build is clean.
+     Director merge check (635aeda40, /O2): quick in four modes, native-vulkan first-person-switch, pose-watch and crowd-anim
+     passed. With both switches off no hook is installed and every entry returns early (code read).
