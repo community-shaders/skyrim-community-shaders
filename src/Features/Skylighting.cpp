@@ -825,6 +825,8 @@ void Skylighting::RenderSkyOcclusionMap(RE::Precipitation* a_precip, bool a_dclf
 
 	PrecipitationShaderDirection = originalParticleShaderDirection;
 
+	// The slot is restored next, so a clear RenderMask left armed must not outlive the lent view.
+	dclf.DropArmedOcclusionClear(target->dsv.get(), !a_dclf);
 	*precipitation = precipitationCopy;
 
 	{
