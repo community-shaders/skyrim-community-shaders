@@ -291,6 +291,18 @@ namespace Testing
 					out[0], out[1], out[2], controller->flags.underlying(), controller->fallTime, controller->gravity);
 				footingText += fmt::format(", controller state {} support state {} surface velocity {:.2f} {:.2f} {:.2f}, {}", static_cast<int>(controller->context.currentState),
 					surface.supportedState.underlying(), velocity[0], velocity[1], velocity[2], support);
+				const float* norm = reinterpret_cast<const float*>(&surface.surfaceNormal);
+				footingText += fmt::format(", surface normal {:.2f} {:.2f} {:.2f}, walkable z {:.3f}", norm[0], norm[1], norm[2], controller->zNormal);
+				// The proxy's first contact. Havok's hkpRootCdPoint starts with its hkContactPoint: the position, then the separating normal
+				// with the distance in w.
+				if (auto* proxyController = skyrim_cast<RE::bhkCharProxyController*>(controller)) {
+					const auto* proxy = static_cast<const RE::hkpCharacterProxy*>(proxyController->proxy.referencedObject.get());
+					if (proxy && proxy->manifold.size() > 0) {
+						const float* contact = reinterpret_cast<const float*>(proxy->manifold.data());
+						footingText += fmt::format(", {} contacts, first at {:.2f} {:.2f} {:.2f} normal {:.2f} {:.2f} {:.2f} distance {:.4f}", proxy->manifold.size(), contact[0],
+							contact[1], contact[2], contact[4], contact[5], contact[6], contact[7]);
+					}
+				}
 			}
 			logger::info("[TEST] place at {}: player {:.0f} {:.0f} {:.0f}{}, {}; {}; {}", a_why, position.x, position.y, position.z, cameraText, cellText, landText, footingText);
 		}
