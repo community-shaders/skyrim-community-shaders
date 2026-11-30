@@ -5,6 +5,7 @@
 
 #include "RenderGraph/Switches.h"
 #include "Scheduling/EngineJobs.h"
+#include "Simulation/Lane.h"
 #include "Testing/Testing.h"
 
 #include <swf/swf.h>
@@ -344,7 +345,9 @@ namespace DCLF::WriterPublish
 			{
 				func(a_object, a_data);
 				auto* owner = a_object ? a_object->GetUserData() : nullptr;
-				if (!owner || owner->GetFormType() != RE::FormType::ActorCharacter || owner->IsPlayerRef() || owner->Get3D() != a_object)
+				const bool npcRoot = owner && owner->GetFormType() == RE::FormType::ActorCharacter && !owner->IsPlayerRef() && owner->Get3D() == a_object;
+				Simulation::Lane::NoteSceneWrite(npcRoot, reinterpret_cast<std::uintptr_t>(_ReturnAddress()));
+				if (!npcRoot)
 					return;
 				NoteCaller(reinterpret_cast<std::uintptr_t>(_ReturnAddress()));
 				PublishKey(owner, Writer::ActorUpdate);
@@ -365,7 +368,9 @@ namespace DCLF::WriterPublish
 				reinterpret_cast<Fn>(func)(a_object, a_data, a_arg);
 				auto* owner = a_object->GetUserData();
 				// Every node of an actor's skeleton names the actor, so only its 3D root counts.
-				if (!owner || owner->GetFormType() != RE::FormType::ActorCharacter || owner->IsPlayerRef() || owner->Get3D() != a_object)
+				const bool npcRoot = owner && owner->GetFormType() == RE::FormType::ActorCharacter && !owner->IsPlayerRef() && owner->Get3D() == a_object;
+				Simulation::Lane::NoteSceneWrite(npcRoot, reinterpret_cast<std::uintptr_t>(_ReturnAddress()));
+				if (!npcRoot)
 					return;
 				NoteCaller(reinterpret_cast<std::uintptr_t>(_ReturnAddress()), Hook);
 				// The caller's caller names the engine job that updates the NPC (a stack walk).

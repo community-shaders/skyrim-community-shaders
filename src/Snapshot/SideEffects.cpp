@@ -1,5 +1,7 @@
 #include "Snapshot/SideEffects.h"
 
+#include "Simulation/Lane.h"
+
 #include "Features/CameraLatencyFix/LateLook.h"
 #include "Features/SubsurfaceScattering.h"
 #include "Globals.h"
@@ -789,7 +791,8 @@ namespace Snapshot::SideEffects
 
 	void AtFrameJobsJoined()
 	{
-		if (!installed)
+		// With the simulation lane's tail still running, the jobs wait: the lane runs them at its join, in the post-render list's order.
+		if (!installed || Simulation::Lane::TailOutstanding())
 			return;
 		RunDeferred<kSkyJob>();
 		RunDeferred<kSharedParticlesJob>();

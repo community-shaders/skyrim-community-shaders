@@ -6,6 +6,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Scheduling/EngineJobs.h"
+#include "Simulation/Lane.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "Snapshot/Publication.h"
 #include "Snapshot/SideEffects.h"
@@ -139,8 +140,11 @@ namespace Snapshot::CopyGroup
 		void Complete(Group& a_group)
 		{
 			const auto completeNs = NowNs();
-			if (a_group.update)
+			if (a_group.update) {
 				ReleaseEngine(a_group);
+				// The update's engine reads are done: the simulation lane's tail may write again.
+				Simulation::Lane::CloseReadWindow();
+			}
 			const auto now = NowNs();
 			if (a_group.snapshot)
 				StallProbe::OnGroupPart(StallProbe::GroupPart::End, static_cast<std::int64_t>(completeNs), static_cast<std::int64_t>(now), a_group.snapshot, 0,

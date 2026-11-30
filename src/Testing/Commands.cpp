@@ -18,6 +18,7 @@
 #include "RenderGraph/Engine/Bink/Bink.h"
 #include "RenderGraph/Frame/Recipe.h"
 #include "ShaderCache.h"
+#include "Simulation/Lane.h"
 #include "Snapshot/Publication.h"
 #include "StallProbe.h"
 #include "State.h"
@@ -1723,6 +1724,8 @@ namespace Testing
 
 	bool RunCommand(const std::string& a_name, const std::string& a_arg, std::string& a_error)
 	{
+		// A command can run engine code (a coc, a placeatme, a kill): the simulation lane's tail must not run beside it.
+		Simulation::Lane::JoinTail();
 		RegisterGenericCommands();
 		auto& registry = Commands();
 		Command command;

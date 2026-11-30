@@ -587,7 +587,7 @@ namespace Snapshot
 			RenderGraph::Fatal("snapshot lifetimes", "the frame-job wait is not hooked, so the update's copy group would never be joined");
 		// The engine lane drains once the update's frame jobs are joined, right after Main::DrawFrame: they run beside it (the cell
 		// animations, Havok), and an engine object's last release there would race them. The update's copy group is joined by then.
-		if (!RenderGraph::Engine::MainTick::Add("the snapshot retire queue's engine lane", [] { Retire::DrainEngine(); }))
+		if (!RenderGraph::Engine::MainTick::AddIdle("the snapshot retire queue's engine lane", [] { Retire::DrainEngine(); }))
 			RenderGraph::Fatal("snapshot lifetimes", "the frame-job wait is not hooked, so engine references would never be let go");
 		SideEffects::InstallHooks();
 		// Before every other main-tick callback, where the post-render list's jobs ended before.
@@ -608,6 +608,8 @@ namespace Snapshot
 		std::shared_ptr<FrameSnapshot> Build()
 		{
 			ZoneScopedN("CS.Snapshot.Capture");
+			// The simulation lane's tail stops writing until the update's copy group completes (usually opened earlier, before the cull).
+			Simulation::Lane::OpenReadWindow();
 			const PublishClaim claim;
 			// Engine reads from here on are captures, not live reads.
 			const EngineReads::CaptureScope scope;
