@@ -672,7 +672,8 @@ namespace DCLF::WriterPublish
 			const auto* node = skin && skin->bones && static_cast<std::uint32_t>(bone) < skin->numMatrices ? skin->bones[bone] : nullptr;
 			Note(kClassBones, writer, fmt::format("bone {}", NodeName(node)), BoneDetail(*geometry, bone, bones, publishedBones) + " " + OwnerName(geometry));
 		}
-		if (collectedNow && (transform || other)) {
+		// Collect takes only the transform half, so only a transform mismatch drew a stale row.
+		if (collectedNow && transform) {
 			c.collectedStale.fetch_add(1, std::memory_order_relaxed);
 			Note(kClassStale, writer, name, "");
 		}
