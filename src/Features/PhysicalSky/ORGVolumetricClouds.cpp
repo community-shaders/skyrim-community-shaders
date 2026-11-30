@@ -6,6 +6,7 @@
 #include "Snapshot/FrameCamera.h"
 
 #include "Features/PhysicalSky/ORGCloudInputs.h"
+#include "Features/PhysicalSky/ORGCloudMaps.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/FrameClock.h"
 
@@ -531,6 +532,7 @@ struct ORGVolumetricClouds::Impl
 	// The screen targets' versions the last commit read, in Twins().screens' order. Its run's executed callback marks them written.
 	std::vector<const void*> committedScreens;
 	std::optional<std::uint32_t> queryStamp;  // the stamp of the run that last dispatched the lightning query
+	std::uint64_t middleCommits = 0;          // the middle weather map's updates committed when the bounds were last asked for
 
 	void Open(Pending& a_pending, std::uint32_t a_entry, std::uint32_t a_x, std::uint32_t a_y = 1, std::uint32_t a_z = 1)
 	{
@@ -1494,6 +1496,12 @@ void ORGVolumetricClouds::Stage(PhysicalSky& a_feature, const Frame& a_frame)
 	const bool ambient = !f.settings.cloudAmbientSHOnly && c.ambientStrength > 0.f && (c.msAlbedo > 0.f || c.stormCount > 0u);
 	if (ambient)
 		state.Open(frame, kAmbientLighting, 1, 5);
+	// The middle weather map is made on the graph, maybe frames after the manager's update. Its bounds are built again in the
+	// run after each committed update, so they never keep a map the update had not written yet.
+	if (const auto middleCommits = ORGCloudMaps::Get().Committed("middle"); middleCommits != state.middleCommits) {
+		state.middleCommits = middleCommits;
+		f.middleBoundsDirty = true;
+	}
 	if (c.middleLayer.z > 0.f && f.middleBoundsDirty) {
 		state.Open(frame, kMiddleBounds, PhysicalSky::kMiddleBoundsSize, PhysicalSky::kMiddleBoundsSize);
 		for (std::uint32_t mip = 1; mip < PhysicalSky::kMiddleBoundsLevels; ++mip) {

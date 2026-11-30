@@ -193,6 +193,8 @@ struct ORGCloudMaps::Impl
 	// The work waiting for a commit, by manager, oldest first. Work whose steps a registration does not hold yet waits for the
 	// one that does. Each commit runs at most one update per manager, so one update's steps never mix with another's in a run.
 	std::map<std::string, std::deque<Queued>> queues;
+	// Each manager's updates committed to a run so far.
+	std::map<std::string, std::uint64_t, std::less<>> committed;
 
 	bool Pending() const
 	{
@@ -249,6 +251,7 @@ struct ORGCloudMaps::Impl
 			for (const auto& pending : queue.front().steps)
 				Run(a_registration, pending, run);
 			queue.pop_front();
+			++committed[owner];
 		}
 	}
 };
@@ -707,6 +710,14 @@ void ORGCloudMaps::Submit(Work a_work)
 	if (a_work.owner.empty())
 		Fatal("a manager's work names no owner");
 	state.Push(a_work.owner, Impl::Queued{ .steps = std::move(work), .sequential = a_work.sequential });
+}
+
+std::uint64_t ORGCloudMaps::Committed(std::string_view a_owner) const
+{
+	if (!impl)
+		return 0;
+	const auto found = impl->committed.find(a_owner);
+	return found == impl->committed.end() ? 0 : found->second;
 }
 
 void ORGCloudMaps::EndFrame()

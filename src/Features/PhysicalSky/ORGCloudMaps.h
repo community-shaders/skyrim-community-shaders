@@ -10,6 +10,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct PhysicalSky;
@@ -147,6 +148,12 @@ public:
 
 	/** @brief At the feature's Prepass, after the managers updated. Observes a new step set when a step or a twin changed. */
 	void EndFrame();
+
+	/**
+	* @brief Render thread. How many of a manager's updates runs have committed. Submitted work may run frames later, so a
+	* reader of the maps reads them again when this changes.
+	*/
+	std::uint64_t Committed(std::string_view a_owner) const;
 
 	/** @brief The order bands of the managers' steps. */
 	static constexpr std::int32_t kNoiseOrder = 0;
