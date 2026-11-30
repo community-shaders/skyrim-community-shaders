@@ -10,6 +10,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
 #include "RenderGraph/ShaderBindings.h"
+#include "Simulation/Lane.h"
 
 #include <algorithm>
 #include <cstring>
@@ -125,6 +126,7 @@ namespace DCLF::Integrations::AdvancedSkin
 			std::array<ID3D11ShaderResourceView*, 3> views{};
 			SurfaceKey key;
 			std::uint64_t revision = 0;  // Skin::MaterialRevision at the last resolve
+			std::uint32_t resolvedAt = 0;  // the capture of the last resolve
 		};
 
 		// Render thread only, apart from the replies the import lane pushes.
@@ -154,6 +156,12 @@ namespace DCLF::Integrations::AdvancedSkin
 			// Rows no kick handed over yet, and the most rows named. The table never shrinks.
 			std::vector<std::pair<std::uint32_t, MaterialRow>> unsent;
 			std::uint32_t rows = 1;
+			// The slots are walked again only when NPCs may have changed (a lane step), a slot joined or waits for a view, the device
+			// or Skin's revision changed, or a texture moved. Between lane steps only the player changes, and its new surfaces join.
+			std::uint64_t npcGeneration = 0;
+			std::uint64_t walkedRevision = ~0ull;
+			std::uint32_t walkedAt = 0;  // the capture of the last walk
+			bool pending = true;
 		};
 
 		MaterialState& SkinMaterialState()
@@ -187,6 +195,7 @@ namespace DCLF::Integrations::AdvancedSkin
 				a_state.slots.resize(std::size_t(a_slot) + 1);
 			auto& slot = a_state.slots[a_slot];
 			slot.force = true;
+			a_state.pending = true;
 			if (slot.member)
 				return;
 			slot = { .member = true, .force = true, .at = static_cast<std::uint32_t>(a_state.members.size()) };
@@ -236,6 +245,7 @@ namespace DCLF::Integrations::AdvancedSkin
 				a_state.slots[slot].row = 0;
 				a_state.slots[slot].force = true;
 			}
+			a_state.pending = true;
 		}
 
 		void DrainMaterialReplies(MaterialState& a_state)
@@ -390,21 +400,35 @@ namespace DCLF::Integrations::AdvancedSkin
 			bool resolveAll = !GpuTextures::Get().RelocatedViews(state.relocationCursor, state.relocated);
 			for (auto* view : state.relocated)
 				resolveAll |= state.views.contains(view);
+			const auto npcGeneration = Simulation::Lane::NpcGeneration();
+			const bool npcsStepped = std::exchange(state.npcGeneration, npcGeneration) != npcGeneration;
+			// A walk at least this often still keeps Skin observing every slot's geometry while no lane step runs (paused menus).
+			const bool refreshDue = state.captures - state.walkedAt >= kSkinRefreshCaptures / 2;
+			if (!npcsStepped && !state.pending && !resolveAll && !refreshDue && state.walkedRevision == revision) {
+				EvictMaterialViews(state);
+				return;
+			}
+			state.walkedRevision = revision;
+			state.walkedAt = state.captures;
+			state.pending = false;
 			const auto geometry = a_capture.objectGeometry;
 			for (const auto o : state.members) {
 				auto& slot = state.slots[o];
 				auto* mesh = o < geometry.size() ? geometry[o] : nullptr;
 				// Skin's resolve is the capture's cost. A slot keeps its row while its key and Skin's revision hold.
 				const auto key = KeyOf(mesh, active);
-				const bool refresh = (state.captures + o) % kSkinRefreshCaptures == 0;
+				const bool refresh = state.captures - slot.resolvedAt >= kSkinRefreshCaptures;
 				if (slot.kept && slot.complete && !slot.force && !resolveAll && !refresh && slot.revision == revision && slot.key == key)
 					continue;
+				// A new slot's refreshes are spread over the captures by its index.
+				slot.resolvedAt = slot.kept ? state.captures : state.captures - o % kSkinRefreshCaptures;
 				slot.key = key;
 				slot.revision = revision;
 				slot.kept = true;
 				slot.views = {};
 				slot.complete = true;
 				const std::uint32_t row = active && mesh ? ResolveMaterialSlot(state, skin, mesh, slot) : 0u;
+				state.pending |= !slot.complete;
 				if (row == slot.row && !slot.force)
 					continue;
 				AcquireRow(state, row);
