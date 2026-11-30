@@ -33,7 +33,10 @@
 
 #include <rhi_helpers.h>
 
+#include <ankerl/unordered_dense.h>
+
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstring>
 #include <format>
@@ -668,20 +671,46 @@ namespace DCLF::Features::Water::Native
 		};
 
 		/**
-		 * @brief Whether the main camera's cull would reach a_object: it hangs under the world root, and neither it nor an ancestor is
+		 * @brief Whether the main camera's cull would reach an object: it hangs under the world root, and neither it nor an ancestor is
 		 * app-culled (NiAVObject::Cull skips such an object with everything under it). A shape detached by a cell change stays tracked
-		 * until Core lets it go, and is not reached.
+		 * until Core lets it go, and is not reached. Each node's answer is kept for one capture: the tracked shapes share their
+		 * ancestors (about 1,400 water tiles hang under a few nodes), so each ancestor is walked once a capture, not once per shape.
 		 */
-		bool Reached(const RE::NiAVObject* a_object, const RE::NiAVObject* a_worldRoot)
+		class ReachedMemo
 		{
-			for (std::uint32_t depth = 0; a_object && depth < 128; a_object = a_object->parent, ++depth) {
-				if (a_object->GetFlags().any(RE::NiAVObject::Flag::kHidden))
-					return false;
-				if (a_object == a_worldRoot)
-					return true;
+		public:
+			void Clear(const RE::NiAVObject* a_worldRoot)
+			{
+				answers.clear();
+				worldRoot = a_worldRoot;
 			}
-			return false;
-		}
+			bool operator()(const RE::NiAVObject* a_object)
+			{
+				chain.clear();
+				bool reached = false;
+				for (std::uint32_t depth = 0; a_object && depth < 128; a_object = a_object->parent, ++depth) {
+					if (const auto it = answers.find(a_object); it != answers.end()) {
+						reached = it->second;
+						break;
+					}
+					chain.push_back(a_object);
+					if (a_object->GetFlags().any(RE::NiAVObject::Flag::kHidden))
+						break;
+					if (a_object == worldRoot) {
+						reached = true;
+						break;
+					}
+				}
+				for (const auto* node : chain)
+					answers.emplace(node, reached);
+				return reached;
+			}
+
+		private:
+			ankerl::unordered_dense::map<const RE::NiAVObject*, bool> answers;
+			std::vector<const RE::NiAVObject*> chain;
+			const RE::NiAVObject* worldRoot = nullptr;
+		};
 
 		/** @brief Whether a bound lies wholly outside a plane of the set (NiCullingProcess's test). */
 		bool Outside(const RE::NiBound& a_bound, const ShadowCameras::Planes& a_planes)
@@ -701,17 +730,35 @@ namespace DCLF::Features::Water::Native
 		{
 			if (!::RenderGraph::Engine::Native::Active())
 				return nullptr;
-			// Game half: kept between updates.
+			// Game half: kept between updates. The census copies its shapes only when they changed.
 			static std::vector<const void*> tracked;
-			WaterScene::TrackedShapes(tracked);
+			static std::uint64_t trackedVersion = 0;
+			WaterScene::TrackedShapes(tracked, trackedVersion);
 			CS_ENGINE_READ_MARK(Scene, CapturePoint);
 			const auto* worldRoot = static_cast<const RE::NiAVObject*>(CS_ENGINE_READ(Data, CapturePoint, RE::Main::WorldRootNode()));
-			auto out = std::make_shared<SceneShapes>();
+			static ReachedMemo reached;
+			reached.Clear(worldRoot);
+			// A capture the renders let go is filled again: no allocation of about 1,400 shapes per update.
+			static std::array<std::shared_ptr<SceneShapes>, 4> spares;
+			std::shared_ptr<SceneShapes> out;
+			for (auto& spare : spares) {
+				if (spare && spare.use_count() == 1) {
+					out = spare;
+					break;
+				}
+				if (!spare) {
+					out = spare = std::make_shared<SceneShapes>();
+					break;
+				}
+			}
+			if (!out)
+				out = std::make_shared<SceneShapes>();
+			out->shapes.clear();
 			out->shapes.reserve(tracked.size());
 			for (const void* entry : tracked) {
 				const auto* geometry = static_cast<const RE::BSGeometry*>(entry);
 				const auto* property = geometry ? geometry->GetGeometryRuntimeData().shaderProperty.get() : nullptr;
-				if (!property || property->GetRTTI() != globals::rtti::BSWaterShaderPropertyRTTI.get() || !Reached(geometry, worldRoot))
+				if (!property || property->GetRTTI() != globals::rtti::BSWaterShaderPropertyRTTI.get() || !reached(geometry))
 					continue;
 				auto& shape = out->shapes.emplace_back();
 				shape.geometry = geometry;
