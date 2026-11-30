@@ -293,15 +293,15 @@ void CloudStormManager::Update(NdfTextureManager& textures, ID3D11ShaderResource
 		ORGCloudMaps::Work work;
 		// Each instance writes its own slice through the whole-array views.
 		for (uint32_t i = 0; i < count; ++i) {
-			ORGCloudMaps::Dispatch step{ .step = std::format("storm.{}", i),
+			ORGCloudMaps::Dispatch dispatch{ .step = std::format("storm.{}", i),
 				.order = ORGCloudMaps::kStormOrder + static_cast<std::int32_t>(i),
 				.program = ORGCloudMaps::Program::StormNdf,
 				.inputs = { Input::Srv(sources[i][0]), Input::Srv(sources[i][1]), Input::Srv(sources[i][2]), Input::Srv(sources[i][3]), Input::Srv(sources[i][4]),
 					Input::UavArray(height->resource.get()), Input::UavArray(modeling->resource.get()), Input::SamplerOf(ORGCloudMaps::Sampler::WrapLinear),
 					Input::Latch(), Input::Word(i) },
 				.groups = { kDimension / 8, kDimension / 8, 1 } };
-			step.Constants(active[i]);
-			work.dispatches.push_back(std::move(step));
+			dispatch.Constants(active[i]);
+			work.dispatches.push_back(std::move(dispatch));
 		}
 		work.owner = "storm";
 		ORGCloudMaps::Get().Submit(std::move(work));

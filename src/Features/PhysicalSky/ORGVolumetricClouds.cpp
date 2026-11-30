@@ -1525,7 +1525,7 @@ void ORGVolumetricClouds::Stage(PhysicalSky& a_feature, const Frame& a_frame)
 
 	const auto lowW = a_frame.lowW, lowH = a_frame.lowH;
 	const auto voxelRect = f.voxelCloudManager.ScreenRect(c.bottomZ, (a_frame.renderW + 3u) / 4u, (a_frame.renderH + 3u) / 4u);
-	const bool voxelVisible = voxelRect[2] > voxelRect[0] && voxelRect[3] > voxelRect[1] && !mapMenu;
+	const bool voxelVisible = !voxelRect.Empty() && !mapMenu;
 	f.lightning.QuerySource(nullptr);
 	if (!mapMenu) {
 		const PhysicalSky::CloudBoundaryCB boundary = {
@@ -1545,7 +1545,7 @@ void ORGVolumetricClouds::Stage(PhysicalSky& a_feature, const Frame& a_frame)
 		frame.boundary = true;
 
 		const auto stormRect = storms.ScreenRect(c.bottomZ, lowW, lowH, { c.lowCloudTraceBottomAltitude, c.lowCloudTraceTopAltitude }, c.cloudCurvatureRadius);
-		const bool stormVisible = stormRect[2] > stormRect[0] && stormRect[3] > stormRect[1];
+		const bool stormVisible = !stormRect.Empty();
 		Impl::Put(frame, kStormRectOffset, stormRect);
 		if (stormVisible)
 			state.Open(frame, kStormTiles, (lowW + 63u) / 64u, (lowH + 63u) / 64u);
@@ -1557,8 +1557,8 @@ void ORGVolumetricClouds::Stage(PhysicalSky& a_feature, const Frame& a_frame)
 			const bool single = volcanic && storms.Count() == 1;
 			const std::uint32_t groupWidth = volcanic ? 16u : 8u;
 			const std::uint32_t groupHeight = volcanic && !single ? 4u : 8u;
-			state.Open(frame, single ? kMainSingleVolcanic : (volcanic ? kMainVolcanic : kMainStorm), (stormRect[2] - stormRect[0] + groupWidth - 1u) / groupWidth,
-				(stormRect[3] - stormRect[1] + groupHeight - 1u) / groupHeight);
+			state.Open(frame, single ? kMainSingleVolcanic : (volcanic ? kMainVolcanic : kMainStorm), (stormRect.Width() + groupWidth - 1u) / groupWidth,
+				(stormRect.Height() + groupHeight - 1u) / groupHeight);
 		}
 		if (voxelVisible) {
 			Impl::Put(frame, kVoxelRectOffset, voxelRect);
