@@ -17,7 +17,10 @@ ISCOMPOSITE_ORG_RESOURCES(ORG_RESOURCE)
 #include "Common/PreExposure.hlsli"
 #include "Common/SharedData.hlsli"
 
-#if defined(PSHADER) && defined(VOLUMETRIC_LIGHTING) && defined(PHYSICAL_SKY)
+// The sky transmittance on the rays. The graph path's push block does not list the Physical Sky header's resources, so only
+// D3D11 has it for now.
+#if defined(PSHADER) && defined(VOLUMETRIC_LIGHTING) && defined(PHYSICAL_SKY) && !defined(CS_ORG_BINDLESS)
+#	define VL_COMPOSITE_SKY_TRANSMITTANCE
 #	include "PhysicalSky/Common.hlsli"
 #endif
 
@@ -65,7 +68,7 @@ PS_OUTPUT main(PS_INPUT input)
 		volumetricLightingColor *= SharedData::enbSettings.VolumetricRaysColorFilter;
 	}
 #		endif
-#		if defined(PHYSICAL_SKY)
+#		if defined(VL_COMPOSITE_SKY_TRANSMITTANCE)
 	if (SharedData::physSkyData.enabled)
 		volumetricLightingColor *= PhysSky::SampleDirLightTr(VLSourceSampler);
 #		endif
