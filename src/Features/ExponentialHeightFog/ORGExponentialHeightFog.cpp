@@ -1269,7 +1269,8 @@ bool ORGExponentialHeightFog::Prepass()
 
 bool ORGExponentialHeightFog::Readable() const
 {
-	return IsActive() && impl->state && impl->ranLastFrame && impl->IntegratedWritten();
+	// VolumesOn as well: the adopted revision can turn them off before the next Prepass clears ranLastFrame.
+	return IsActive() && impl->state && impl->ranLastFrame && VolumesOn() && impl->IntegratedWritten();
 }
 
 ID3D11ShaderResourceView* ORGExponentialHeightFog::NearSRV() const
