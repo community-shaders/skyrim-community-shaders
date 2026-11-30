@@ -430,7 +430,9 @@ std::array<bool, ChainGroup::kCount> ChainGroupsOn(const Frame::PostFields& a_po
 	on[ChainGroup::kHdr] |= post.hdr;
 	on[post.adapt ? ChainGroup::kHdrAdapt : ChainGroup::kHdrLum] |= post.hdr;
 	on[ChainGroup::kBloom + (std::min)(post.bloom, std::uint8_t{ 6 })] |= post.hdr;
-	on[post.fade ? ChainGroup::kTonemapFade : ChainGroup::kTonemap] |= post.hdr && !post.effects11;
+	// Effects11 owning the tonemap keeps the game's on too: a frame its chain lags draws the game's tonemap
+	// (Effects11::RenderTonemap). Gated, so frames where the chain runs skip it.
+	on[post.fade ? ChainGroup::kTonemapFade : ChainGroup::kTonemap] |= post.hdr;
 	on[ChainGroup::kTaa] |= post.taa;
 	// The engine's own dynamic-resolution upsample runs when its ratio is not 1 and unlocked. A ratio is no build input
 	// (decision 6a), so the upsample stays on. Gated, so frames without it skip it.
@@ -446,8 +448,8 @@ std::array<bool, ChainGroup::kCount> ChainGroupsOn(const Frame::PostFields& a_po
 	// The engine picks the tonemap form and the last luminance form late, so both stay on and the unused one skips.
 	on[ChainGroup::kHdrLum] |= post.hdr;
 	on[ChainGroup::kHdrAdapt] |= post.hdr;
-	on[ChainGroup::kTonemap] |= post.hdr && !post.effects11;
-	on[ChainGroup::kTonemapFade] |= post.hdr && !post.effects11;
+	on[ChainGroup::kTonemap] |= post.hdr;
+	on[ChainGroup::kTonemapFade] |= post.hdr;
 	return on;
 }
 
