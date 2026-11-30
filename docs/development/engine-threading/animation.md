@@ -613,6 +613,34 @@ The world transforms come later, in "Main render scene":
   unequips (`FUN_14070e250` -> `ActorEquipManager::EquipObject/UnequipObject`); a shader-state refresh for actors flagged at
   actor +0xE8 bit 20 [V]. The name "Anim SG" = the animation scene-graph pass: structural 3D edits, not transforms.
 
+### F6b. Corrections from rw-b3 and rw-b4 (SE / AE) [V unless marked]
+
+rw-b3.md and [rw-b4.md](../plans/rw-b4.md) measured and decompiled what F6 inferred:
+
+- **NPC bone worlds are written in Non render-safe AI (list 6), not in Cell animations.** The per-actor world pass SE 36951 /
+  AE 37976 runs the 3D root's `UpdateDownwardPass` (vfunc 0x160) with `{clock, 0x2001}` only while Non render-safe AI's counter
+  (SE 517635 / AE 404167; raised by SE 40365 / AE 41379) is non-zero or a save loads (`BGSSaveLoadGame` +0x340 bit 1); otherwise
+  it sets actor +0xE8 bit 0 (SE +0xE0). The animation job calls it from `Actor::UpdateTrackingAfterAnimation` (SE 36372 /
+  AE 37363), which only flags; SE 36380 / AE 37371, called only by SE 40367 / AE 41381 (Actor anim SG, from `ProcessActorAnimSG`
+  SE 40430 / AE 41446), runs it. Other callers: `Actor::ClearDeathState` (SE 36605 / AE 37613), `Actor::UpdateAnimation`
+  (SE 36370 / AE 37361).
+- **The pose write** is SE 62933 / AE 63856: per bone of the graph's array (+0x160, 16-byte `{object, index}` entries; count
+  graph +0x240), 12 floats (a rotation from the normalised quaternion, then the translation) at the node's +0x48, or a flattened
+  tree entry's node, or the entry itself. Never the scale. Callers: the generate SE 62644 / AE 63589 **only when the graph's
+  ragdoll is not in a Havok world**; otherwise the step listener's post step SE 62622 / AE 63563 on the Havok step's thread
+  (Cell animations); also SE 62625, 62631 / AE 63566, 63568, 63572.
+- **Keyframed bodies are set at the world pass.** `NiAVObject::UpdateWorldData` (SE 69178 / AE 70539) hands a node with a
+  `bhkBlendCollisionObject` (vtable SE 289685 / AE 239339) to its `UpdateWorldData` (SE 77037 / AE 78911): blend 1 runs body from
+  node (SE 76350 / AE 78178) with the velocity keyframe (SE 76268 / AE 78100) under update flag 0x2000; blend 0 runs node from
+  body (SE 76349 / AE 78177). Measured at the update's end (rw-b4 probe): bodies sit at this update's bone world (mean 0.01-0.07
+  units) with the bone's motion as velocity.
+- **Ragdoll post physics writes no bone**: SE 40362 / AE 41447 syncs the reference from the controller (SE 42527 / AE 43690),
+  reads bone worlds for body-part angles (SE 36481 / AE 37480) and writes the 3D root's local (`UpdateActor3DPosition`,
+  AE 37995).
+- **Head tracking runs in the animation job and reads other actors' bones**: `Actor::ProcessTracking` (SE 36984 / AE 38009, vfunc
+  0x910) calls `GetLookingAtLocation` (SE 36597 / AE 37605) on its target. Every such read measured read the target's last
+  update's pose (rw-b4.md section 6).
+
 ### F7. FaceGen morphs (AE) [V unless marked]
 
 - `BSFaceGenNiNode::UpdateDownwardPass` (0x140432230) calls `FUN_1404330c0(node, updateData)` (TLS memory context 0x54): unless the

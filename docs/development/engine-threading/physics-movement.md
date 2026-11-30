@@ -317,6 +317,16 @@ the collision objects during the step's post-step pass]
   0.15 cores at the cap, 0.9-1.2 cores uncapped: its work scales with the update rate, cpu-scheduling.md).
 - Open: confirm the hook site and thread with a stack sample (section 9).
 
+### 5.2b CBPC, disassembled (rw-b4) [V]
+
+rw-b4's plugin research (disassembly of `cbp.dll` with its PDB, capstone and `llvm-pdbutil`) corrects 5.2: CBPC detours the
+**entry of Main::Update itself** (DetourXS, `s_baseAddr + 0x645ea0`: an AE-only build) and runs `updateActors` there on the main
+thread, fanning out on ConcRT and joining before the original runs. The `ProcessTaskQueue` symbols are unused SKSE declarations.
+It writes absolute local rotate and translate of `NPC L/R Breast`, `NPC L/R Butt` and `HDT Belly` (female actors; pelvis and
+spine1 for collisions), then `UpdateWorldData` on that bone only, reading the parent's world. None of those bones is a pose-write
+target in the test skeleton (rw-b4 probe). Also: Ragdoll post physics (4.2) writes no bone from bodies; ragdolled bones follow
+their bodies inside the world pass (`bhkBlendCollisionObject` at blend 0), see animation.md F6b.
+
 ## 6. State table
 
 "Rate coupling" says what breaks if the game thread iterated at a different rate from this state's producer.
