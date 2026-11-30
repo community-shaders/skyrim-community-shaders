@@ -292,7 +292,7 @@ namespace Simulation::Lane
 
 			struct Stats
 			{
-				std::atomic<std::uint64_t> steps{ 0 }, joins{ 0 }, joinsAtLane{ 0 }, joinsDone{ 0 }, joinsSpecial{ 0 }, joinsOther{ 0 }, joinsWaited{ 0 };
+				std::atomic<std::uint64_t> steps{ 0 }, joins{ 0 }, joinsAtLane{ 0 }, joinsDone{ 0 }, joinsSpecial{ 0 }, joinsIdle{ 0 }, joinsOther{ 0 }, joinsWaited{ 0 };
 				std::atomic<std::uint64_t> joinWaitNs{ 0 }, joinWorkNs{ 0 }, list4WaitNs{ 0 }, headNs{ 0 };
 				std::atomic<std::uint64_t> resetsSkipped{ 0 }, passesBeside{ 0 }, windows{ 0 }, windowWaits{ 0 }, windowWaitNs{ 0 }, windowWaitMaxNs{ 0 };
 				std::atomic<std::uint64_t> writers{ 0 }, writerWaits{ 0 }, writerWaitNs{ 0 }, uiPumps{ 0 }, mountedJoins{ 0 };
@@ -842,6 +842,7 @@ namespace Simulation::Lane
 				LanePass,  // the next lane pass's start
 				Done,      // a pass's start found the tail done
 				Special,   // a pass that needs the engine to itself
+				Idle,      // a tick whose idle callbacks were skipped too long, or that found the tail done
 				Other      // a test command, a mounted player, a mode change, a pause
 			};
 
@@ -909,6 +910,7 @@ namespace Simulation::Lane
 				(a_reason == JoinReason::LanePass ? g_stats.joinsAtLane :
 					a_reason == JoinReason::Done  ? g_stats.joinsDone :
 					a_reason == JoinReason::Special ? g_stats.joinsSpecial :
+					a_reason == JoinReason::Idle    ? g_stats.joinsIdle :
 													  g_stats.joinsOther)
 					.fetch_add(1, std::memory_order_relaxed);
 				if (waited)
@@ -963,6 +965,20 @@ namespace Simulation::Lane
 			}
 
 			bool Busy() { return g_outstanding.load(std::memory_order_acquire); }
+
+			/**
+			* @brief MainTick's idle join: when every pass steps the lane (a capped rate at the lane's), every tick has a tail beside it and
+			* the idle callbacks would never run. Joins a done tail, or any tail when a_wait.
+			*/
+			bool IdleJoin(bool a_wait)
+			{
+				if (!g_outstanding.load(std::memory_order_acquire))
+					return true;
+				if (!a_wait && !Finished())
+					return false;
+				Join(JoinReason::Idle);
+				return !g_outstanding.load(std::memory_order_acquire);
+			}
 
 			/**
 			* @brief Main::Update itself (SE 35565 / AE 36564): a read window from its entry to its stage reset. Plugins that detour Main::Update's
@@ -1061,12 +1077,12 @@ namespace Simulation::Lane
 					skipped += fmt::format("{}{} {}", j ? ", " : "", kJobNames[j], g_skipped[j].load());
 				return fmt::format(
 					"[Lane] tail: {} overlapped steps ({} read patches); list 4 wait {:.3f} ms a step, head jobs {:.3f} ms; the tail ran {:.3f} ms a step after its release "
-					"(at most {:.3f}); {} joins ({} at the lane pass, {} done at a pass start, {} special, {} other; {} waited), join wait {:.3f} ms, join work {:.3f} ms; "
+					"(at most {:.3f}); {} joins ({} at the lane pass, {} done at a pass start, {} special, {} for idle callbacks, {} other; {} waited), join wait {:.3f} ms, join work {:.3f} ms; "
 					"{} stage resets kept; {} UI pumps on the main thread; read windows {} ({} waited, {:.4f} ms a window, at most {:.3f} ms); writers {} ({} waited, {:.3f} ms "
 					"in all); writers inside a window {}; mounted joins {}; jobs deferred or skipped: {}; scene writes on other threads while reading: {} NPC roots, {} nodes "
 					"(beside a tail, any time: {} NPC roots)",
 					s.steps.load(), g_cavesPatched, s.list4WaitNs.load() / 1e6 / steps, s.headNs.load() / 1e6 / steps, s.tailNs.load() / 1e6 / steps, s.tailMaxNs.load() / 1e6,
-					s.joins.load(), s.joinsAtLane.load(), s.joinsDone.load(), s.joinsSpecial.load(), s.joinsOther.load(), s.joinsWaited.load(), s.joinWaitNs.load() / 1e6 / joins,
+					s.joins.load(), s.joinsAtLane.load(), s.joinsDone.load(), s.joinsSpecial.load(), s.joinsIdle.load(), s.joinsOther.load(), s.joinsWaited.load(), s.joinWaitNs.load() / 1e6 / joins,
 					s.joinWorkNs.load() / 1e6 / joins, s.resetsSkipped.load(), s.uiPumps.load(), s.windows.load(), s.windowWaits.load(), s.windowWaitNs.load() / 1e6 / windows,
 					s.windowWaitMaxNs.load() / 1e6, s.writers.load(), s.writerWaits.load(), s.writerWaitNs.load() / 1e6, s.windowBreaches.load(), s.mountedJoins.load(), skipped, g_npcRootWrites.load(), g_nodeWrites.load(),
 					g_npcRootWritesBeside.load()) + WriteCallers();
@@ -1148,7 +1164,7 @@ namespace Simulation::Lane
 				detour(static_cast<MainUpdate*>(nullptr), REL::RelocationID(35565, 36564));
 				if (!ok)
 					RenderGraph::Fatal("simulation lane", "a job of the overlapped tail could not be detoured after its call sites were patched");
-				RenderGraph::Engine::MainTick::SetWaitHook(&WaitHook, &Busy);
+				RenderGraph::Engine::MainTick::SetWaitHook(&WaitHook, &Busy, &IdleJoin);
 				::Testing::RegisterExitReport([] { logger::info("{}", StatsLine()); });
 				logger::info("[Lane] tail: lists 5-7 of a decoupled lane step run beside the main passes that follow; {} frame-delta reads patched", g_cavesPatched);
 				return true;
