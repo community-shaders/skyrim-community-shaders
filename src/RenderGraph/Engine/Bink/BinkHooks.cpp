@@ -489,7 +489,7 @@ namespace RenderGraph::Engine::Bink
 		if (REL::Module::IsVR())
 			return;
 		if (HarnessRuns())
-			s_playTick.store(MainTick::Add("Bink::RequestPlay", &PlayRequested), std::memory_order_release);
+			s_playTick.store(MainTick::AddIdle("Bink::RequestPlay", &PlayRequested), std::memory_order_release);
 		const bool shots = !ShotFrames().empty();
 		if (!Engine::GraphMode() && !shots)
 			return;

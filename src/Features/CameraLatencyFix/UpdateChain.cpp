@@ -76,7 +76,7 @@ namespace CameraLatency::UpdateChain
 				// The simulation lane's main-only pass runs no Poll controls job: the input is polled here, whatever the setting, and the
 				// job's skip is left alone.
 				static REL::Relocation<float*> pollDelta{ REL::RelocationID(523661, 410200) };
-				if (Simulation::Lane::MainOnlyPass()) {
+				if (Simulation::Lane::MainPollsInput()) {
 					if (auto* manager = RE::BSInputDeviceManager::GetSingleton()) {
 						PollInputDevices(manager, *pollDelta);
 						state.earlyPolls.fetch_add(1, std::memory_order_relaxed);

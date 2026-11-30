@@ -75,7 +75,7 @@ namespace GameThread
 			RunTasks();
 			return;
 		}
-		if (!RenderGraph::Engine::MainTick::Add("the game-thread command queue", RunTasks))
+		if (!RenderGraph::Engine::MainTick::AddIdle("the game-thread command queue", RunTasks))
 			RenderGraph::Fatal("game-thread queue", "the frame-job wait is not hooked, so the UI's engine writes would never run");
 		::Testing::RegisterExitReport([] { ::Testing::SetReport("ui_engine_writes", g_missed.load(std::memory_order_relaxed)); });
 	}

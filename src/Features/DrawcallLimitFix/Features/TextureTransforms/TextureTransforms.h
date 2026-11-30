@@ -72,6 +72,8 @@ namespace DCLF::Features::TextureTransforms
 		inline std::atomic<std::uint64_t> built{ 0 }, builtEntries{ 0 }, builtVariables{ 0 }, rowsUnpacked{ 0 }, rowsNoTexcoord{ 0 }, rowsFreeSlot{ 0 }, rowsStale{ 0 };
 		inline std::atomic<std::uint64_t> published{ 0 }, publishedEntries{ 0 }, publishedNone{ 0 };
 		inline std::atomic<std::uint64_t> adopted{ 0 }, adoptedEntries{ 0 }, adoptedNone{ 0 };
+		// The game half's frame starts: entries read, and frame starts that kept the last values (no lane step since, rw-b5c).
+		inline std::atomic<std::uint64_t> frameStarts{ 0 }, frameStartsKept{ 0 }, entriesRead{ 0 };
 	}
 
 	Api::Feature Feature();

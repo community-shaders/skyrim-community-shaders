@@ -31,7 +31,10 @@ namespace DCLF::Features::TextureTransforms
 					   noTexcoord = take(stats::rowsNoTexcoord), freeSlot = take(stats::rowsFreeSlot), stale = take(stats::rowsStale);
 			const auto published = take(stats::published), publishedEntries = take(stats::publishedEntries), publishedNone = take(stats::publishedNone);
 			const auto adopted = take(stats::adopted), adoptedEntries = take(stats::adoptedEntries), adoptedNone = take(stats::adoptedNone);
+			const auto starts = take(stats::frameStarts), kept = take(stats::frameStartsKept), entriesRead = take(stats::entriesRead);
 			const auto per = [](std::uint64_t a_sum, std::uint64_t a_count) { return a_count ? static_cast<double>(a_sum) / static_cast<double>(a_count) : 0.0; };
+			logger::info("[DCLF] texture transforms' game half: {} frame starts, {} kept the last values (no lane step since), {:.0f} entries read a frame start", starts,
+				kept, per(entriesRead, starts));
 			logger::info("[DCLF] frame values' texture transforms: {} frames; a frame {:.0f} material rows sampled, {:.1f} changed (scrolled) and sent, {} unread "
 						 "(refused leases, a producer a frame behind); of them frame variables {:.0f} sampled, {:.1f} changed; lists built {} ({:.0f} entries, "
 						 "{:.0f} frame variables; a build left out {:.0f} unpacked, {:.0f} without TexcoordOffset or a frame variable, {:.0f} free slots, {:.0f} stale), "

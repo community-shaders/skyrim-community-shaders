@@ -1543,6 +1543,26 @@
 			"description": "lockstep|decoupled: overrides the simulation lane's mode setting (Simulation/Lane.h, rw-b5.md); unset keeps the setting (decoupled by default)"
 		},
 		{
+			"name": "CS_SIM_LANE_OVERLAP",
+			"key": "cs.sim_lane_overlap",
+			"type": "string",
+			"default": "",
+			"choices": ["0", "force"],
+			"kind": "test",
+			"family": "cs",
+			"description": "0: the decoupled simulation lane joins its whole lane step inside the lane pass (rw-b5's multiplexed lane); unset (native, 8 or more CPUs): lists 5-7 of the step run beside the main passes that follow and are joined at the next lane pass (rw-b5c.md); force: also with fewer CPUs"
+		},
+		{
+			"name": "CS_SIM_LANE_OVERLAP_DEBUG",
+			"key": "cs.sim_lane_overlap_debug",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "bits, the overlapped lane's diagnostic (rw-b5c.md): 1 joins the tail at the lane pass's own tick, 2 leaves the tail's frame-delta reads on the globals, 4 leaves Garbage, Ref movement and Havok reset in list 5"
+		},
+		{
 			"name": "CS_SIM_LANE_PROBE",
 			"key": "cs.sim_lane_probe",
 			"type": "bool",

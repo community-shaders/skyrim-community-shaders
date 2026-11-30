@@ -64,6 +64,43 @@ namespace Simulation::Lane
 	bool MainOnlyPass() noexcept;
 
 	/**
+	* @brief Main thread: no frame job polls input in this pass, so the main thread does (a main-only pass, or a lane pass whose step
+	* overlaps the passes after it: its Poll controls job is skipped).
+	*/
+	bool MainPollsInput() noexcept;
+
+	/**
+	* @brief The texture transforms' step: it steps when the engine's TexcoordOffset buffer flips to a lane step's values, once a lane
+	* step when decoupled (rw-b5c), at every call otherwise. A reader of every material's TexcoordOffset may keep its values while it
+	* holds. Main thread.
+	*/
+	std::uint64_t TextureStep() noexcept;
+
+	/**
+	* @brief The overlapped lane (rw-b5c): lists 5-7 of the last lane step still run beside the main thread. They are joined at the next
+	* lane pass, or earlier when a pass needs the engine to itself. Any thread.
+	*/
+	bool TailOutstanding() noexcept;
+
+	/** @brief Main thread: joins the last lane step's tail now, if it runs (engine code about to run: a test command). No-op elsewhere. */
+	void JoinTail();
+
+	/**
+	* @brief Main thread: CS's engine reads of this update begin; the tail's writers that the capture reads wait until the update's copy
+	* group completes (CloseReadWindow). No-op while no tail runs.
+	*/
+	void OpenReadWindow();
+
+	/** @brief Any thread: the update's copy group completed; the tail's writers go on. */
+	void CloseReadWindow();
+
+	/**
+	* @brief Any thread: a node's world pass ran (the writer publish observe mode's hooks). Counted when it runs on a thread other than the
+	* main one while a read window holds the tail's writers: the overlapped lane's race-1 watch (rw-b5c).
+	*/
+	void NoteSceneWrite(bool a_npcRoot, std::uintptr_t a_caller) noexcept;
+
+	/**
 	* @brief The NPC generation, for captures that keep what they read of NPCs (rw-b5b). Decoupled, it steps once a lane step, at the
 	* sync point: NPCs change only in the lane step, so a capture may reuse its NPC rows while the value holds. The player and the
 	* camera are not covered: they change every pass. In lockstep, or without the lane, it steps at every call, so nothing is kept.
