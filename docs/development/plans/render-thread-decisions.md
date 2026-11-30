@@ -2092,3 +2092,33 @@ pushes until the user is back.
      [sync18-triage.md](sync18-triage.md). Merged with a plain merge commit (user: org_integration will later be split into
      component branches, so no rewrite; follow-up fixes one component per commit). Port leads fog-vl, psky18, gi-va, pp-fx and
      misc18 follow; the Vulkan black far field with the default packs (undeclared fog volumes in DCLF) blocks the push.
+
+302. **Sync batch 18 ports and fixes** (notes: [gi-va.md](gi-va.md), [fog-vl.md](fog-vl.md), [pp-fx.md](pp-fx.md),
+     [psky18.md](psky18.md), [misc18.md](misc18.md), [vl-toggle.md](vl-toggle.md)). Every gate the merge left on the graph is gone:
+     SSGI resolved AO and sky mask (#3244/#3253/#3265), View Atmosphere reflection history (#3275), VL occluded by fog and clouds
+     (#3282), cloud low-quality toggles and shadow history (#3200/#3279), storm revision (#3214), moon measured on an async job
+     (#3250, D1), both Post Processing fusions (#3199, D4; `cs.pp_fusion`), Effects11 adaptation published (#3181), float TAA
+     history (#3257, +66 MB at 4K), graph program builds in the shader bar (#3289). Bugs found on the way: the black far field and
+     first-person weapon on Vulkan were the graph middle-cloud tile dispatch leaving trace pixels unwritten (not the fog); native
+     never applied scene settings (resolved only in State::Draw), now captured on the game thread into a snapshot block and
+     resolved in State::Reset in native and guest; the fog kept its volumes readable when the shared volume replaced them (DCLF
+     imported them undeclared); turning VL on mid-session ran a stale precipitation-mask depth clear (fatal), and turning Color
+     Grading back on re-imported its ramp outside adoption (fatal): both fixed, the skeleton's fatal kept. FXC skip-optimization
+     (#3196, Q2) stays: guest unchanged (DCLF draws the world with DXC), d3d11 on DXVK not slower. SSS face rect recorded as a
+     graph port gap (Q1). Reference shots regenerated for upstream's default presets (D5).
+     Director merge check (ee0687e02, /O2): quick in four modes and native first-person-switch match d3d11 by eye; lane-combat,
+     crowd-anim and pose-watch passed. Open for the cleanup pass: guest+effects11 sits in the main menu, native cannot load FX11
+     presets, the scene resolver's game hour, storms unchecked in game, no native sun glare, the guest ECS snapshot crash seen once.
+
+303. **rw-b5: the simulation lane, multiplexed, decoupled by default** ([rw-b5.md](rw-b5.md)). `Simulation::Lane`
+     splits Main::Update into passes: every unpaused pass runs the main iteration (input, the player's update, movement, animation and
+     3D on the main thread, camera, cull, UI pump, CS's capture and publish), and lane passes at a fixed rate (a setting, 60 Hz) also run
+     the frame jobs and Main::Update's NPC and world calls with the lane's own delta written into the engine's timer for their span; the
+     sync point (the frame-job wait of a lane pass) sends the SKSE message 'CSL1' "simulation step published". Lockstep (the menu's
+     opt-out) passes every hook through: B4's identity checks hold (0 mismatches) and the rates match 6ce57542e. Decoupled, crowd-anim:
+     main iterations 471 / 364 / 293 a second at 0 / 40 / 80 bandits against the base's 291 / 210 / 161 (16 CPUs), 306 / 189 / 109
+     against 180 / 117 / 80 (4 CPUs); NPC poses change 60 times a second, the player's every pass. CBPC and HDT-SMP run unchanged, no
+     fallback. What is left of the fall with the NPC count is CS's per-NPC capture on main-only passes and the lane pass itself; the
+     overlapped lane is the next stage.
+     Director merge (ee0687e02): combined checks with the sync-18 ports below; follow-up lead rw-b5b does the overlapped lane,
+     NPC row reuse between lane steps and display interpolation.
