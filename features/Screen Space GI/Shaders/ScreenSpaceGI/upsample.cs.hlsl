@@ -89,7 +89,11 @@ UPSAMPLE_RESOURCES(ORG_RESOURCE)
 #endif
 	}
 
+#ifdef SSGI_RESOLVED_AO_OUTPUT
 	outAo[dtid] = ResolveAO(ao);
+#else
+	outAo[dtid] = ao;
+#endif
 	outIlY[dtid] = y;
 	outIlCoCg[dtid] = coCg;
 #ifdef GI_SPECULAR
