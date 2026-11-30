@@ -333,19 +333,29 @@ namespace
 		return { std::string(bound->name.c_str()), std::string(moon->stateTextures[RE::Moon::Phases::Phase::kFull].c_str()) };
 	}
 
-	/** @brief Re-measures a moon when its bound texture changes; fullMean stays zero when it or the full-moon texture is unreadable. */
+	/**
+	* @brief Re-measures a moon when its bound texture changes; fullMean stays zero when it or the full-moon texture is unreadable.
+	* The textures measure on a job. Until both are ready the moon keeps what it had, or upstream's fallback (phase 1, the vanilla
+	* disc) before its first measurement.
+	*/
 	void UpdateMoonPhotometry(PhysicalSky::MoonPhotometry& photometry, const std::string& boundPath, const std::string& fullPath, bool linearLighting)
 	{
 		if (boundPath == photometry.texturePath)
 			return;
+		if (boundPath.empty()) {
+			photometry = {};
+			return;
+		}
+		const auto full = MoonTexture::GetMeanColor(fullPath, linearLighting);
+		const auto current = MoonTexture::GetMeanColor(boundPath, linearLighting);
+		if (!full.ready || !current.ready)
+			return;
 		photometry = { .texturePath = boundPath };
-		const auto full = !boundPath.empty() ? MoonTexture::GetMeanColor(fullPath, linearLighting) : std::nullopt;
-		const auto current = full ? MoonTexture::GetMeanColor(boundPath, linearLighting) : std::nullopt;
-		const float fullLuminance = full ? GetWorkingLuminance(*full) : 0.f;
-		if (current && fullLuminance > 0.f) {
-			photometry.phase = GetWorkingLuminance(*current) / fullLuminance;
-			photometry.fullMean = *full;
-			photometry.currentMean = *current;
+		const float fullLuminance = full.color ? GetWorkingLuminance(*full.color) : 0.f;
+		if (current.color && fullLuminance > 0.f) {
+			photometry.phase = GetWorkingLuminance(*current.color) / fullLuminance;
+			photometry.fullMean = *full.color;
+			photometry.currentMean = *current.color;
 		}
 	}
 
@@ -2046,8 +2056,7 @@ bool PhysicalSky::ShadersOK()
 								   texCloudHeightBounds && texCloudHeightBoundsTiles && texCloudWeatherBounds && cloudAmbientVolumeCB &&
 								   // The graph declares the ambient transport volumes, which it makes at setup (EnsureCloudAmbientTransportResources).
 								   (!graphClouds || texCloudAmbientSweep) &&
-								   // Only the D3D11 path keeps a shadow volume history.
-								   (graphClouds || texShadowVolumeHistory) &&
+								   texShadowVolumeHistory &&
 								   texUpperSunDepth && texStormTiles && texShadowVolumeRaw && texCloudShadowMean && texVolCloudAmbientSH && texCloudAmbientPartial &&
 								   texVolTr && texVolLum && texVolAux && texVolLowTr && texVolLowLum && texVolLowAux &&
 								   texVolFilteredTr && texVolFilteredLum && texVolFilteredAux &&

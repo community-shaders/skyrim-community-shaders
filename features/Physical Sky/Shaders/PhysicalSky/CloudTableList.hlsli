@@ -137,4 +137,5 @@
 	X(RWLightningChannels) \
 	X(RWLightningColor) \
 	X(RWLightningCubeColor) \
-	X(RWCloudShadowMean)
+	X(RWCloudShadowMean) \
+	X(TexShadowVolumeHistory)

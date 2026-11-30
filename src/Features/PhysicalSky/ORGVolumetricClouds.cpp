@@ -6,6 +6,7 @@
 #include "Snapshot/FrameCamera.h"
 
 #include "Features/PhysicalSky/ORGCloudInputs.h"
+#include "Features/PhysicalSky/ORGCloudMaps.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/FrameClock.h"
 
@@ -124,6 +125,8 @@ namespace
 	static_assert(sizeof(PhysicalSky::VolumetricCloudCB) == 1344 && sizeof(CloudStormData) == 1840 && sizeof(VoxelCloudData) == 96 &&
 					  sizeof(SkyLightning::Segment) == 32 && sizeof(float4) == 16,
 		"Volumetrics.cs.hlsl's latch strides");
+	// The storm and voxel rects are put as the shader's uint4 (left, top, right, bottom).
+	static_assert(sizeof(Util::ScreenRect) == 16 && offsetof(Util::ScreenRect, bottom) == 12, "CloudDispatch's rect layout");
 	static_assert(kStormRectOffset % 16 == 0 && kAmbientOffset % 16 == 0 && kShadowLightOffset % 16 == 0 && kBoundaryOffset % 16 == 0 &&
 					  kSingleStormOffset % 16 == 0 && kStormsOffset % 16 == 0 && kWeightsOffset % 16 == 0 && kVoxelsOffset % 16 == 0 &&
 					  kSegmentsOffset % 16 == 0,
@@ -165,7 +168,9 @@ namespace
 		AmbientDensityVoxel,
 		Filter,
 		FilterWide,
+		FilterWideFast,
 		Reproject,
+		ReprojectFast,
 		CubeReproject,
 		ShadowVolume,
 		ShadowWeather,
@@ -226,7 +231,9 @@ namespace
 			{ L"buildCloudAmbientDensity", { L"CLOUD_VOXELS" } },
 			{ L"filterCloud", {} },
 			{ L"filterCloud", { L"CLOUD_BLUR_RADIUS=2" } },
+			{ L"filterCloudWideFast", {} },
 			{ L"reproject", {} },
+			{ L"reproject", { L"CLOUD_FAST_RECONSTRUCTION" } },
 			{ L"reprojectCubemap", {} },
 			{ L"renderShadowVolume", {} },
 			{ L"renderShadowVolume", { L"NO_CLOUD_STORMS" } },
@@ -254,6 +261,7 @@ namespace
 		kShadowWeather,
 		kShadowVolcanic,
 		kShadowVolume,
+		kShadowHistoryCopy,
 		kShadowResample,
 		kShadowMeanVoxel,
 		kShadowMeanWeather,
@@ -299,8 +307,10 @@ namespace
 		kUpperView,
 		kUpperCopy,
 		kReproject,
+		kReprojectFast,
 		kFilter,
 		kFilterWide,
+		kFilterWideFast,
 		kFilterCopy,
 		kMapMenuClear,
 		kLightningComposite,
@@ -522,6 +532,8 @@ struct ORGVolumetricClouds::Impl
 	// The screen targets' versions the last commit read, in Twins().screens' order. Its run's executed callback marks them written.
 	std::vector<const void*> committedScreens;
 	std::optional<std::uint32_t> queryStamp;  // the stamp of the run that last dispatched the lightning query
+	std::uint64_t middleCommits = 0;          // the middle weather map's updates committed when the bounds were last asked for
+	std::uint64_t ndfCommits = 0;             // the same for the NDF maps and the noise LUTs the height bounds read
 
 	void Open(Pending& a_pending, std::uint32_t a_entry, std::uint32_t a_x, std::uint32_t a_y = 1, std::uint32_t a_z = 1)
 	{
@@ -648,6 +660,7 @@ bool ORGVolumetricClouds::Impl::Make(const PhysicalSky& a_feature, const CloudCl
 
 	// The cloud targets.
 	const auto shadowVolume = CLOUD_TEX(texShadowVolume), shadowRaw = CLOUD_TEX(texShadowVolumeRaw), shadowMean = CLOUD_TEX(texCloudShadowMean);
+	const auto shadowHistory = CLOUD_TEX(texShadowVolumeHistory);
 	const auto ambientSH = CLOUD_TEX(texVolCloudAmbientSH), ambientPartial = CLOUD_TEX(texCloudAmbientPartial);
 	const auto ambientLighting = CLOUD_TEX(texCloudAmbientLighting), ambientBoundary = CLOUD_TEX(texCloudAmbientBoundary);
 	const auto ambientDensity = CLOUD_TEX(texCloudAmbientDensity), ambientSweep = CLOUD_TEX(texCloudAmbientSweep);
@@ -730,6 +743,7 @@ bool ORGVolumetricClouds::Impl::Make(const PhysicalSky& a_feature, const CloudCl
 			gatedClear(std::format("neutral.lum{}", i++), target, PhysicalSky::kClearLuminance, kNeutral);
 		gatedClear("neutral.shadow-volume", shadowVolume, PhysicalSky::kClearShadowVolume, kNeutral);
 		gatedClear("neutral.shadow-raw", shadowRaw, PhysicalSky::kClearShadowVolume, kNeutral);
+		gatedClear("neutral.shadow-history", shadowHistory, PhysicalSky::kClearShadowVolume, kNeutral);
 	}
 
 	// What D3D11 binds for both passes (RenderVolumetricClouds' srvs, samplers, the managers' maps and the voxel bindings).
@@ -771,8 +785,12 @@ bool ORGVolumetricClouds::Impl::Make(const PhysicalSky& a_feature, const CloudCl
 			{ CloudProgram::ShadowVolume, kShadowVolume } } };
 		for (const auto& [variant, entry] : variants)
 			dispatch(std::format("shadow-volume.{}", entry), variant, entry, shadow.With({ { Slot::RWShadowVolume, Bind::Uav(shadowRaw) } }));
+		// The last frame's filtered volume becomes the history the resample blends toward, in place of D3D11's swap.
+		copy("shadow-volume.history", shadowVolume, shadowHistory, kShadowHistoryCopy, PhysicalSky::kShadowVolW, PhysicalSky::kShadowVolH,
+			PhysicalSky::kShadowVolD);
 		CloudTable resample = shadow;
 		resample.Set(Slot::TexShadowVolume, Bind::Srv(shadowRaw));
+		resample.Set(Slot::TexShadowVolumeHistory, Bind::Srv(shadowHistory));
 		dispatch("shadow-volume.resample", CloudProgram::ShadowResample, kShadowResample, resample.With({ { Slot::RWShadowVolume, Bind::Uav(shadowVolume) } }));
 		CloudTable mean = shadow;
 		mean.Set(Slot::TexShadowVolume, Bind::Srv(shadowVolume));
@@ -961,7 +979,11 @@ bool ORGVolumetricClouds::Impl::Make(const PhysicalSky& a_feature, const CloudCl
 		dispatch("voxel-view", CloudProgram::VoxelView, kVoxelView, apSecond.With(outputs), kVoxelRectOffset);
 		dispatch("voxel-view.single", CloudProgram::VoxelViewSingle, kVoxelViewSingle, apSecond.With(outputs), kVoxelRectOffset);
 		copyBack("voxel-view", kVoxelCopy);
-		dispatch("upper.tiles", CloudProgram::UpperTiles, kUpperTiles, second.With({ { Slot::RWUpperTiles, Bind::Uav(upperTiles) } }));
+		// The classification also writes the hidden tiles' pixels (the trace without the upper layers), as D3D11 binds the
+		// second set of targets for it too. Left unbound, the copy back would carry unwritten texels into the trace.
+		dispatch("upper.tiles", CloudProgram::UpperTiles, kUpperTiles,
+			second.With({ { Slot::RWUpperTiles, Bind::Uav(upperTiles) }, { Slot::RWTexTr, Bind::Uav(voxelTr) }, { Slot::RWTexLum, Bind::Uav(voxelLum) },
+				{ Slot::RWTexAux, Bind::Uav(voxelAux) }, { Slot::RWLightningMask, Bind::Uav(voxelLightning) }, { Slot::RWStormMotion, Bind::Uav(voxelMotion) } }));
 		CloudTable upperTiled = second;
 		upperTiled.Set(Slot::TexUpperTiles, Bind::Srv(upperTiles));
 		dispatch("upper.view-tiles", CloudProgram::UpperViewTiles, kUpperViewTiles, upperTiled.With(outputs));
@@ -981,9 +1003,10 @@ bool ORGVolumetricClouds::Impl::Make(const PhysicalSky& a_feature, const CloudCl
 		reproject.Set(Slot::TexVolLowLum, Bind::Srv(lowLum));
 		reproject.Set(Slot::TexVolLowAux, Bind::Srv(lowAux));
 		reproject.Set(Slot::TexVolLowStormMotion, Bind::Srv(stormMotion));
-		dispatch("reproject", CloudProgram::Reproject, kReproject,
-			reproject.With({ { Slot::RWTexTr, Bind::Uav(volTr) }, { Slot::RWTexLum, Bind::Uav(volLum) }, { Slot::RWTexAux, Bind::Uav(volAux) },
-				{ Slot::RWLightningMask, Bind::Uav(lightningMask) } }));
+		const auto outputs = reproject.With({ { Slot::RWTexTr, Bind::Uav(volTr) }, { Slot::RWTexLum, Bind::Uav(volLum) }, { Slot::RWTexAux, Bind::Uav(volAux) },
+			{ Slot::RWLightningMask, Bind::Uav(lightningMask) } });
+		dispatch("reproject", CloudProgram::Reproject, kReproject, outputs);
+		dispatch("reproject.fast", CloudProgram::ReprojectFast, kReprojectFast, outputs);
 	}
 	main.Set(Slot::TexLightningTrace, Bind::Srv(lightningTrace));
 	main.Set(Slot::TexLightningHistory, Bind::Srv(lightningHistory));
@@ -996,6 +1019,7 @@ bool ORGVolumetricClouds::Impl::Make(const PhysicalSky& a_feature, const CloudCl
 			{ Slot::RWTexFilteredLum, Bind::Uav(filteredLum) }, { Slot::RWTexFilteredAux, Bind::Uav(filteredAux) } };
 		dispatch("filter", CloudProgram::Filter, kFilter, filter.With(outputs));
 		dispatch("filter.wide", CloudProgram::FilterWide, kFilterWide, filter.With(outputs));
+		dispatch("filter.wide-fast", CloudProgram::FilterWideFast, kFilterWideFast, filter.With(outputs));
 		copyScreen("filter.copy-tr", volTr, filteredTr, kFilterCopy);
 		copyScreen("filter.copy-lum", volLum, filteredLum, kFilterCopy);
 		copyScreen("filter.copy-aux", volAux, filteredAux, kFilterCopy);
@@ -1456,6 +1480,7 @@ void ORGVolumetricClouds::Stage(PhysicalSky& a_feature, const Frame& a_frame)
 			constexpr std::uint32_t columnsPerGroup = W / D;
 			state.Open(frame, entry, W / columnsPerGroup, H);
 		}
+		state.Open(frame, kShadowHistoryCopy, 1);
 		state.Open(frame, kShadowResample, (W + 7u) / 8u, (H + 7u) / 8u, (D + 3u) / 4u);
 		const std::uint32_t mean = a_frame.voxelActive ? kShadowMeanVoxel : (c.stormCount == 0u ? kShadowMeanWeather : (volcanic ? kShadowMeanVolcanic : kShadowMean));
 		state.Open(frame, mean, 1, PhysicalSky::kShadowMeanHeights);
@@ -1469,9 +1494,15 @@ void ORGVolumetricClouds::Stage(PhysicalSky& a_feature, const Frame& a_frame)
 		}
 	state.Open(frame, kAmbientSH, 8);
 	state.Open(frame, kAmbientReduce, 1);
-	const bool ambient = c.ambientStrength > 0.f && (c.msAlbedo > 0.f || c.stormCount > 0u);
+	const bool ambient = !f.settings.cloudAmbientSHOnly && c.ambientStrength > 0.f && (c.msAlbedo > 0.f || c.stormCount > 0u);
 	if (ambient)
 		state.Open(frame, kAmbientLighting, 1, 5);
+	// The middle weather map is made on the graph, maybe frames after the manager's update. Its bounds are built again in the
+	// run after each committed update, so they never keep a map the update had not written yet.
+	if (const auto middleCommits = ORGCloudMaps::Get().Committed("middle"); middleCommits != state.middleCommits) {
+		state.middleCommits = middleCommits;
+		f.middleBoundsDirty = true;
+	}
 	if (c.middleLayer.z > 0.f && f.middleBoundsDirty) {
 		state.Open(frame, kMiddleBounds, PhysicalSky::kMiddleBoundsSize, PhysicalSky::kMiddleBoundsSize);
 		for (std::uint32_t mip = 1; mip < PhysicalSky::kMiddleBoundsLevels; ++mip) {
@@ -1482,6 +1513,11 @@ void ORGVolumetricClouds::Stage(PhysicalSky& a_feature, const Frame& a_frame)
 	}
 	if (c.middleLayer.z > 0.f || a_frame.renderCirrus)
 		state.Open(frame, kUpperSunDepth, 32, 32);
+	// The height bounds read the NDF maps and the noise LUTs, which the graph also makes frames after their updates.
+	if (const auto& maps = ORGCloudMaps::Get(); maps.Committed("ndf") + maps.Committed("noise") != state.ndfCommits) {
+		state.ndfCommits = maps.Committed("ndf") + maps.Committed("noise");
+		f.cloudHeightBoundsDirty = true;
+	}
 	if (!f.volMainHistoryValid || f.cloudHeightBoundsDirty) {
 		state.Open(frame, kHeightBounds, 16, 16);
 		state.Open(frame, kHeightBoundsReduce, 1);
@@ -1521,10 +1557,12 @@ void ORGVolumetricClouds::Stage(PhysicalSky& a_feature, const Frame& a_frame)
 		state.Open(frame, kAmbientView, nearViewGroups + (PhysicalSky::kCloudAmbientCascadeCount - 1) * farViewGroups);
 	} else {
 		f.cloudAmbientValid = false;
+		// The SH-only main ray still reads the phase from the ambient constants.
+		Impl::Put(frame, kAmbientOffset, PhysicalSky::CloudAmbientVolumeCB{ .phase = a_frame.ambientPhase });
 	}
 
 	const auto lowW = a_frame.lowW, lowH = a_frame.lowH;
-	const auto voxelRect = f.voxelCloudManager.ScreenRect(c.bottomZ, (a_frame.renderW + 3u) / 4u, (a_frame.renderH + 3u) / 4u);
+	const auto voxelRect = f.voxelCloudManager.ScreenRect(c.bottomZ, lowW, lowH);
 	const bool voxelVisible = !voxelRect.Empty() && !mapMenu;
 	f.lightning.QuerySource(nullptr);
 	if (!mapMenu) {
@@ -1539,7 +1577,8 @@ void ORGVolumetricClouds::Stage(PhysicalSky& a_feature, const Frame& a_frame)
 			.gridCellCount = PhysicalSky::kCloudBoundaryCells,
 			.cloudFrameIndex = f.volFrameIndex,
 			.localRect = c.localNdfRect,
-			.localAltitude = c.localNdfAltitude
+			.localAltitude = c.localNdfAltitude,
+			.traceScale = c.cloudTraceScale
 		};
 		Impl::Put(frame, kBoundaryOffset, boundary);
 		frame.boundary = true;
@@ -1573,12 +1612,13 @@ void ORGVolumetricClouds::Stage(PhysicalSky& a_feature, const Frame& a_frame)
 			state.Open(frame, classify ? kUpperViewTiles : kUpperView, (lowW + 7u) / 8u, (lowH + 7u) / 8u);
 			state.Open(frame, kUpperCopy, 1);
 		}
-		state.Open(frame, kReproject, (a_frame.renderW + 7u) >> 3, (a_frame.renderH + 7u) >> 3);
+		const bool fast = f.settings.cloudFastReconstruction;
+		state.Open(frame, fast ? kReprojectFast : kReproject, (a_frame.renderW + 7u) >> 3, (a_frame.renderH + 7u) >> 3);
 		const int blurRadius = std::clamp(f.settings.cloudBlurRadius, 0, 2);
 		if (blurRadius == 0)
 			state.Open(frame, kFilterCopy, 1);
 		else
-			state.Open(frame, blurRadius == 2 ? kFilterWide : kFilter, (a_frame.renderW + 7u) >> 3, (a_frame.renderH + 7u) >> 3);
+			state.Open(frame, blurRadius == 1 ? kFilter : (fast ? kFilterWideFast : kFilterWide), (a_frame.renderW + 7u) >> 3, (a_frame.renderH + 7u) >> 3);
 	} else {
 		state.Open(frame, kMapMenuClear, 1);
 	}

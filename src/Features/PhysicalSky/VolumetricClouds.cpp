@@ -690,9 +690,11 @@ void PhysicalSky::SetupVolumetricResources()
 			return texture;
 		};
 		if (auto* twin = ORGVolumetricClouds::MakeTexture3D(tex3d_desc, "PhysicalSky::VolumetricCloudShadowVolume", ORGVolumetricClouds::kShadowVolumeId)) {
+			// The graph keeps the published volume fixed and copies it into the history each frame.
 			texShadowVolume.reset(twin);
+			texShadowVolumeHistory.reset(ORGVolumetricClouds::MakeTexture3D(tex3d_desc, "PhysicalSky::VolumetricCloudShadowVolumeHistory"));
 		} else {
-			// The filtered volume and its history swap every frame, so their names alternate. The graph path keeps no history.
+			// The filtered volume and its history swap every frame, so their names alternate.
 			texShadowVolume = createShadowVolume("PhysicalSky::VolumetricCloudShadowVolume A");
 			texShadowVolumeHistory = createShadowVolume("PhysicalSky::VolumetricCloudShadowVolume B");
 		}

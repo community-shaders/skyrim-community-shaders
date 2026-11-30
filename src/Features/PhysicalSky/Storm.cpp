@@ -305,8 +305,7 @@ void CloudStormManager::Update(NdfTextureManager& textures, ID3D11ShaderResource
 		}
 		work.owner = "storm";
 		ORGCloudMaps::Get().Submit(std::move(work));
-		// The cloud renderer reads the instances from its latch on the graph.
-		++revision;
+		// The cloud renderer reads the instances from its latch on the graph. The revision moved above only on a discontinuity, as on D3D11.
 		return;
 	}
 	auto* context = globals::d3d::context;

@@ -764,8 +764,8 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float3 vertexColor = input.Color.xyz;
 #			if defined(PHYSICAL_SKY) && defined(TEX) && !defined(DITHER) && !defined(CLOUDS) && !defined(MOONMASK)
-	if (SharedData::physSkyData.enabled && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::IsMoon)) {
-		const float4 discRadiance = SharedData::physSkyData.moonDiscRadiance[(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::IsSecunda) ? 1 : 0];
+	if (SharedData::physSkyData.enabled && (SKY_EXTRA_DESCRIPTOR & Permutation::ExtraFlags::IsMoon)) {
+		const float4 discRadiance = SharedData::physSkyData.moonDiscRadiance[(SKY_EXTRA_DESCRIPTOR & Permutation::ExtraFlags::IsSecunda) ? 1 : 0];
 		// Glare mode scales the glare-tinted texture so its mean integrates to the light's illuminance; a negative mode keeps the vanilla disc
 		if (discRadiance.w == 0.0)
 			vertexColor = discRadiance.rgb;

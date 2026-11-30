@@ -1912,11 +1912,7 @@ float ShadowExtinction(float lowExtinction, NDFInfo ndf, float middleExtinction)
 	}
 }
 
-// The D3D11 path filters the shadow volume over time. The graph path binds no history, so it writes the current value.
-#if !defined(CS_ORG_BINDLESS)
-#	define CLOUD_SHADOW_VOLUME_HISTORY
-Texture3D<float> TexShadowVolumeHistory : register(t38);
-#endif
+ORG_HEADER_SRV(Texture3D<float>, TexShadowVolumeHistory, 38)
 // Spreads a shadow change over ~10 frames so a cloud crossing a voxel fades instead of popping.
 static const float SHADOW_HISTORY_WEIGHT = 0.1;
 
@@ -1935,11 +1931,7 @@ static const float SHADOW_HISTORY_WEIGHT = 0.1;
 	float3 offset = frac(0.5 + rayStep * increment) - 0.5;
 	offset = float3(axis == 0u ? 0.0 : offset.x, axis == 1u ? 0.0 : offset.y, axis == 2u ? 0.0 : offset.z);
 	const float current = TexShadowVolume.SampleLevel(TransmittanceSampler, (float3(pixel) + 0.5 - offset) / float3(dims), 0);
-#ifdef CLOUD_SHADOW_VOLUME_HISTORY
 	RWShadowVolume[pixel] = info.historyValid != 0u ? lerp(TexShadowVolumeHistory[pixel], current, SHADOW_HISTORY_WEIGHT) : current;
-#else
-	RWShadowVolume[pixel] = current;
-#endif
 }
 
 ORG_HEADER_UAV(RWTexture2D<float4>, RWCloudShadowMean, 0)

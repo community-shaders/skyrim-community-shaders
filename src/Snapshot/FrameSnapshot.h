@@ -193,6 +193,8 @@ namespace Snapshot
 		SkinWetness,  // Features/Skin.h, Skin::WetnessBlock
 		// Camera Latency Fix (rel-camfix)
 		LookCamera,  // Features/CameraLatencyFix/LateLook.h, CameraLatency::LateLook::LookCamera
+		// Scene settings (psky18)
+		SceneSettings,  // CSEditor/SceneManager/SceneSettingsManager.h, SceneSettingsManager::ContextBlock
 		Count
 	};
 

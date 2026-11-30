@@ -52,6 +52,7 @@
 #include "PostProcessingMode.h"
 #include "Presets/UnifiedPresetCatalog.h"
 #include "RenderGraph/Engine/Engine.h"
+#include "RenderGraph/Port.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
 #include "RenderGraph/Engine/Skeleton/Skeleton.h"
 #include "RenderGraph/Engine/Targets/EngineTargets.h"
@@ -203,7 +204,7 @@ void State::Draw()
 		ZoneText(type.data(), type.size());
 		ZoneValue(currentPixelDescriptor);
 	}
-	if (globals::features::sceneManager.loaded)
+	if (globals::features::sceneManager.loaded && !RenderGraph::Engine::GraphMode())
 		globals::features::sceneManager.Update();
 
 	auto shaderCache = globals::shaderCache;
@@ -421,6 +422,10 @@ void State::Reset()
 {
 	globals::profiler->EndFrame();
 
+	// In the graph modes scene settings resolve here, from the adopted snapshot's context (SceneSettingsManager::Capture),
+	// before the features' Reset reads them. D3D11 resolves at the frame's first engine draw (Draw).
+	if (globals::features::sceneManager.loaded && RenderGraph::Engine::GraphMode())
+		globals::features::sceneManager.Update();
 	Feature::ForEachLoadedFeature("Reset", [](Feature* feature) { feature->Reset(); });
 	// Native makes CS's per-update engine writes on the game side, after the capture (Snapshot/SideEffects).
 	const bool gameSideWrites = Snapshot::SideEffects::Installed();
