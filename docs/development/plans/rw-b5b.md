@@ -124,7 +124,7 @@ the main thread at the frame-job wait in native (`SideEffects::AtFrameJobsJoined
   named by move keys, which come from the writers' hooks.
 - Not removable here: an overlapped tail would still race the cull, DCLF's due movers (the tail's own keys, the settle keys of the
   lane ticket, the every-frame particle movers), the light walks and the face snapshots. Removing it needs B3's writers publishing into
-  CS-owned records (rw-b3.md: collect mode exists for three writers, off by default) and the tail's move keys held until the sync
+  CS-owned records (rw-b3.md; its collect mode was removed by cleanup-core, observe mode remains) and the tail's move keys held until the sync
   point. **Kept in a main pass.**
 
 ### 3.2 Race 2: the player's update beside Papyrus, the task pool and SKSE tasks
