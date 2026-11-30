@@ -368,7 +368,10 @@ public:
 	static const char* GetPeriodDisplayName(TimeOfDayPeriod period);
 	/** @brief Inverse of GetPeriodName; Count when the name matches no period. */
 	static TimeOfDayPeriod GetPeriodFromName(const std::string& name);
-	/** @brief Game hour in [0, 24), read from the calendar first since the sky lags while time is paused. */
+	/**
+	 * @brief Game hour in [0, 24), read from the calendar first since the sky lags while time is paused. The graph modes read the
+	 * adopted snapshot's context block (the frame's hour), D3D11 the main tick's published view.
+	 */
 	static float GetCurrentGameHour();
 
 	/// Writes the game hour every reader, including GetCurrentGameHour, resolves against.
@@ -541,6 +544,7 @@ public:
 		RE::FormID cellId = 0, locationId = 0, worldspaceId = 0, regionId = 0;
 		RE::FormID currentWeatherId = 0, lastWeatherId = 0;
 		float currentWeatherPct = 0.0f;
+		float gameHour = 12.0f;  // the calendar's hour, else the sky's, in [0, 24) (GetCurrentGameHour)
 		std::array<float, kPeriodCount> periodStarts{};
 		std::vector<LocationTarget> locationTargets;  // the resolver's key-only chain (GetCurrentLocationTargetKeys)
 

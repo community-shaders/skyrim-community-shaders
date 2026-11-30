@@ -312,8 +312,23 @@ namespace
 	constexpr std::array<float, SceneSettingsManager::kPeriodCount> kBlendOffsets = { 0.5f, 0.0f, -0.5f, 0.5f, 0.0f, -0.5f };
 }
 
+namespace
+{
+	/** @brief An hour in [0, 24): midnight is 0 and never 24, and a bad value is noon. */
+	float NormalizedHour(float a_hour)
+	{
+		if (!std::isfinite(a_hour))
+			return 12.0f;
+		a_hour = std::clamp(a_hour, 0.0f, 24.0f);
+		return a_hour >= 24.0f ? 0.0f : a_hour;
+	}
+}
+
 float SceneSettingsManager::GetCurrentGameHour()
 {
+	// The graph modes resolve the frame they render: the hour the game thread captured with the rest of the context.
+	if (const auto* context = CapturedContext())
+		return context->gameHour;
 	// Prefer calendar (ground truth), which the Weather Editor slider writes to.
 	// sky->currentGameHour may lag when timeScale is 0 (time paused). Both as the game thread published them.
 	const auto view = EditorWindow::PublishedGameView();
@@ -322,14 +337,7 @@ float SceneSettingsManager::GetCurrentGameHour()
 		hour = view.gameHour;
 	else if (view.hasSky)
 		hour = view.skyGameHour;
-	if (!std::isfinite(hour))
-		hour = 12.0f;
-
-	// Normalize into [0, 24) so midnight is 0 and never 24.
-	hour = std::clamp(hour, 0.0f, 24.0f);
-	if (hour >= 24.0f)
-		hour = 0.0f;
-	return hour;
+	return NormalizedHour(hour);
 }
 
 void SceneSettingsManager::SetGameHour(float hour)
@@ -394,6 +402,11 @@ void SceneSettingsManager::Capture(Snapshot::Builder& a_builder)
 	block.dataReady = CS_ENGINE_READ(Data, CapturePoint, RE::TESDataHandler::GetSingleton()) != nullptr;
 	const auto* sky = CS_ENGINE_READ(Sky, CapturePoint, globals::game::sky);
 	block.skyReady = sky != nullptr;
+	// As the main tick's view: the calendar first, since the sky's hour lags while time is paused.
+	if (const auto* calendar = CS_ENGINE_READ(Calendar, CapturePoint, RE::Calendar::GetSingleton()); calendar && calendar->gameHour)
+		block.gameHour = NormalizedHour(calendar->gameHour->value);
+	else if (sky)
+		block.gameHour = NormalizedHour(sky->currentGameHour);
 	if (sky) {
 		block.currentWeatherId = sky->currentWeather ? sky->currentWeather->GetFormID() : 0;
 		block.lastWeatherId = sky->lastWeather ? sky->lastWeather->GetFormID() : 0;
