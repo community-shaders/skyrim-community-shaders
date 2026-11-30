@@ -483,6 +483,17 @@ const Effects11::Block& Effects11::FrameBlock(std::source_location a_where)
 	return block ? *block : empty;
 }
 
+const Effects11::Block& Effects11::GameSideBlock(std::source_location a_where)
+{
+	if (!ThreadSide::GameSideOfRunningSplit())
+		return FrameBlock(a_where);
+	// The render thread owns the adopted snapshot. The game side reads the snapshot its own update built.
+	static const Block empty{};
+	const auto& building = Snapshot::Building();
+	const Block* block = building ? building->Block<Block>() : nullptr;
+	return block ? *block : empty;
+}
+
 void Effects11::Capture(Snapshot::Builder& a_builder)
 {
 	if (!globals::features::effects11.loaded)
@@ -778,7 +789,7 @@ float3 Effects11::GradeSkyColors(std::span<RE::NiColor, RE::TESWeather::ColorTyp
 		// A near-zero scale would blow up the divide below, so treat it as unset
 		static constexpr float minSunlightScale = 1e-3f;
 		float sunlightScale = 1.0f;
-		if (const auto& frame = FrameBlock(); frame.hasSky) {
+		if (const auto& frame = GameSideBlock(); frame.hasSky) {
 			const float rawSunlightScale = frame.imageSpace.baseData.hdr.sunlightScale;
 			sunlightScale = rawSunlightScale > minSunlightScale ? rawSunlightScale : 1.0f;
 		}
