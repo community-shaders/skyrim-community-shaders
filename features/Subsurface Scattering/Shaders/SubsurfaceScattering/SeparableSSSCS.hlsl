@@ -30,7 +30,7 @@ SEPARABLE_SSS_RESOURCES(ORG_RESOURCE)
 #endif
 
 [numthreads(8, 8, 1)] void main(uint3 DTid : SV_DispatchThreadID) {
-	DTid.xy += DispatchOrigin;
+	DTid.xy += PerFrameSSS.DispatchOrigin;
 	// Early exit if dispatch thread is outside screen bounds
 	if (any(DTid.xy >= uint2(SharedData::BufferDim.xy)))
 		return;
