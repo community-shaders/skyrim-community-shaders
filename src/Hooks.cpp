@@ -18,6 +18,7 @@
 #include "RenderGraph/GpuTimingSource.h"
 #include "ShaderTools/BSShaderHooks.h"
 #include "ShaderTools/LegacyGraphicsCompatibility.h"
+#include "Simulation/Lane.h"
 #include "StallProbe.h"
 #include "Testing/Testing.h"
 #include "Utils/ExternalEmittance.h"
@@ -664,6 +665,11 @@ struct IDXGISwapChain_Present
 			// Native mode's present is queued: the submission thread stamps it (FrameTiming). Elsewhere the call is the present, and
 			// its time blocked is the wait for the GPU or the display.
 			const bool stampsHere = !RenderGraph::Engine::Native::Active();
+			// The present blocks for the GPU or the display: the engine's jobs waiting for this update's draw run meanwhile.
+			if (stampsHere) {
+				Snapshot::SealBeforePresent();
+				Simulation::Lane::BeforePresent();
+			}
 			const auto presentCall = std::chrono::steady_clock::now();
 			const auto presented = a_present(sc, si, f);
 			if (stampsHere) {

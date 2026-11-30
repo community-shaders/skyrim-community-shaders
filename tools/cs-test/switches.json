@@ -1473,6 +1473,16 @@
 			"description": "0: Post Processing's graph chain runs Composite, Color Grading and the output copy as separate passes, for an A/B of the fused draws (#3199)"
 		},
 		{
+			"name": "CS_PRESENT_RELEASE",
+			"key": "cs.present_release",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "0: the engine's jobs that wait for an update's draw start after its present, as before; 1 (default): in guest and d3d11 the update's copy group is sealed (guest: its end releases stage 5) and stage event 9 is set right before the blocking present, so lists 4-7 run during the present's wait (guest-pacing.md)"
+		},
+		{
 			"name": "CS_PROFILER_LOG",
 			"key": "",
 			"type": "string",

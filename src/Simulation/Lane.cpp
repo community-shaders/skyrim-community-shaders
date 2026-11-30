@@ -5,6 +5,7 @@
 #include "Features/CameraLatencyFix/UpdateChain.h"
 #include "RenderGraph/Engine/MainTick.h"
 #include "RenderGraph/Fatal.h"
+#include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Switches.h"
 #include "Snapshot/SideEffects.h"
@@ -93,7 +94,7 @@ namespace Simulation::Lane
 		};
 		Window g_window;
 		std::atomic<std::uint64_t> g_totalPasses{ 0 }, g_totalLane{ 0 }, g_totalMainOnly{ 0 };
-		std::atomic<std::uint64_t> g_skips{ 0 }, g_chainSkips{ 0 }, g_messages{ 0 };
+		std::atomic<std::uint64_t> g_skips{ 0 }, g_chainSkips{ 0 }, g_messages{ 0 }, g_earlyStage9{ 0 };
 
 		// The engine's timer and time globals.
 		float* g_delta = nullptr;          // BSTimer.delta (SE 523660 / AE 410199)
@@ -1568,6 +1569,18 @@ namespace Simulation::Lane
 		return g_delta ? *g_delta : 0.0f;
 	}
 
+	void BeforePresent()
+	{
+		static const bool early = !Switches::Off("CS_PRESENT_RELEASE");
+		if (!early || !g_pass.active || !g_pass.lane || RenderGraph::Engine::Native::Active() || !::FrameAnchors::IsMainThread())
+			return;
+		// SetJobTaskEvent (SE 68165 / AE 69514) on the main thread sets its own set's event: 1:9, as Main::DrawFrame does after the present.
+		using SetJobTaskEvent = void (*)(std::uint32_t);
+		static const auto setEvent = Fn<SetJobTaskEvent>(68165, 69514);
+		setEvent(9);
+		g_earlyStage9.fetch_add(1, std::memory_order_relaxed);
+	}
+
 	bool MainOnlyPass() noexcept
 	{
 		return g_mainOnly;
@@ -1762,8 +1775,8 @@ namespace Simulation::Lane
 
 	std::string StatsLine()
 	{
-		return fmt::format("[Lane] totals: {} passes, {} lane steps, {} main-only; {} lane call sites skipped, {} player parts skipped in the frame jobs, {} step messages sent, {} texture transform flips undone",
-			g_totalPasses.load(), g_totalLane.load(), g_totalMainOnly.load(), g_skips.load(), g_chainSkips.load(), g_messages.load(), g_flipsUndone.load()) +
+		return fmt::format("[Lane] totals: {} passes, {} lane steps, {} main-only; {} lane call sites skipped, {} player parts skipped in the frame jobs, {} step messages sent, {} texture transform flips undone, {} presents released stage 9 early",
+			g_totalPasses.load(), g_totalLane.load(), g_totalMainOnly.load(), g_skips.load(), g_chainSkips.load(), g_messages.load(), g_flipsUndone.load(), g_earlyStage9.load()) +
 		       (g_probing ? fmt::format("; hits: {} on the player, {} on others, {} by the player, {} by projectiles", g_hitProbe.onPlayer.load(), g_hitProbe.onNpcs.load(),
 										g_hitProbe.byPlayer.load(), g_hitProbe.byProjectile.load()) :
 							"");
