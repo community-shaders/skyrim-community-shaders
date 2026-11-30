@@ -266,7 +266,45 @@ namespace Testing
 				cameraText = fmt::format(", camera {:.0f} {:.0f} {:.0f} rotation ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f})", at.x, at.y, at.z,
 					r[0][0], r[0][1], r[0][2], r[1][0], r[1][1], r[1][2], r[2][0], r[2][1], r[2][2]);
 			}
-			logger::info("[TEST] place at {}: player {:.0f} {:.0f} {:.0f}{}, {}; {}", a_why, position.x, position.y, position.z, cameraText, cellText, landText);
+			// The player's footing: the relevant water height (the water collision update writes it), swimming, and the controller below.
+			std::string footingText = "no 3D";
+			if (const auto* loaded = player->loadedData)
+				footingText = fmt::format("water height {:.0f}", loaded->relevantWaterHeight);
+			footingText += fmt::format(", swimming {}, in water {}", player->AsActorState()->IsSwimming(), player->IsInWater());
+			// What the character controller stands on: its state, the support Havok reports and the reference that owns the support body.
+			if (auto* controller = player->GetCharController()) {
+				const auto& surface = controller->surfaceInfo;
+				const float* velocity = reinterpret_cast<const float*>(&surface.surfaceVelocity);
+				std::string support = "no support body";
+				if (const auto* body = controller->supportBody.get()) {
+					auto* owner = body->GetCollidable() ? RE::TESHavokUtilities::FindCollidableRef(*body->GetCollidable()) : nullptr;
+					support = owner ? fmt::format("support {:08X} ({:08X})", owner->GetFormID(), owner->GetBaseObject() ? owner->GetBaseObject()->GetFormID() : 0) : "support body without a reference";
+					// The body's Havok position in game units, its motion type, and the owner's 3D height.
+					const auto* at = reinterpret_cast<const float*>(&body->motion.motionState.transform.translation);
+					const float scale = RE::bhkWorld::GetWorldScaleInverse();
+					support += fmt::format(" at {:.0f} {:.0f} {:.0f} motion {}", at[0] * scale, at[1] * scale, at[2] * scale, static_cast<int>(body->motion.type.underlying()));
+					if (const auto* node = owner ? owner->Get3D() : nullptr)
+						support += fmt::format(", 3D z {:.1f}", node->world.translate.z);
+				}
+				const float* out = reinterpret_cast<const float*>(&controller->outVelocity);
+				footingText += fmt::format(", step {:.4f} s, out velocity {:.2f} {:.2f} {:.2f}, flags {:08X}, fall time {:.2f}, gravity {:.2f}", controller->stepInfo.deltaTime,
+					out[0], out[1], out[2], controller->flags.underlying(), controller->fallTime, controller->gravity);
+				footingText += fmt::format(", controller state {} support state {} surface velocity {:.2f} {:.2f} {:.2f}, {}", static_cast<int>(controller->context.currentState),
+					surface.supportedState.underlying(), velocity[0], velocity[1], velocity[2], support);
+				const float* norm = reinterpret_cast<const float*>(&surface.surfaceNormal);
+				footingText += fmt::format(", surface normal {:.2f} {:.2f} {:.2f}, walkable z {:.3f}", norm[0], norm[1], norm[2], controller->zNormal);
+				// The proxy's first contact. Havok's hkpRootCdPoint starts with its hkContactPoint: the position, then the separating normal
+				// with the distance in w.
+				if (auto* proxyController = skyrim_cast<RE::bhkCharProxyController*>(controller)) {
+					const auto* proxy = static_cast<const RE::hkpCharacterProxy*>(proxyController->proxy.referencedObject.get());
+					if (proxy && proxy->manifold.size() > 0) {
+						const float* contact = reinterpret_cast<const float*>(proxy->manifold.data());
+						footingText += fmt::format(", {} contacts, first at {:.2f} {:.2f} {:.2f} normal {:.2f} {:.2f} {:.2f} distance {:.4f}", proxy->manifold.size(), contact[0],
+							contact[1], contact[2], contact[4], contact[5], contact[6], contact[7]);
+					}
+				}
+			}
+			logger::info("[TEST] place at {}: player {:.0f} {:.0f} {:.0f}{}, {}; {}; {}", a_why, position.x, position.y, position.z, cameraText, cellText, landText, footingText);
 		}
 
 		bool IsFemale(RE::Actor& a_actor)
