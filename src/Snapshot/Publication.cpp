@@ -580,6 +580,9 @@ namespace Snapshot
 		if (!RenderGraph::Engine::MainTick::Add("the snapshot retire queue's engine lane", [] { Retire::DrainEngine(); }))
 			RenderGraph::Fatal("snapshot lifetimes", "the frame-job wait is not hooked, so engine references would never be let go");
 		SideEffects::InstallHooks();
+		// Before every other main-tick callback, where the post-render list's jobs ended before.
+		if (SideEffects::Installed() && !RenderGraph::Engine::MainTick::AddFirst("the post-render list's main-thread jobs", [] { SideEffects::AtFrameJobsJoined(); }))
+			RenderGraph::Fatal("snapshot side effects", "the frame-job wait is not hooked, so the sky, shared particle and grass jobs would never run");
 		FaceTint::InstallHooks();
 		RegisterCapture(&PrecipitationOcclusion::Capture);
 		RenderGraph::Engine::Native::WaterEffects::InstallHooks();

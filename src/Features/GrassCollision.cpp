@@ -2,6 +2,9 @@
 #include "GrassCollision/ORGGrassCollision.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
+#include "Snapshot/Retire.h"
+
+#include <ankerl/unordered_dense.h>
 
 #include "Globals.h"
 #include "GrassShared/GrassFrame.h"
@@ -41,6 +44,150 @@ struct GrassCollisionActorCandidate
 	float sqDistance;
 };
 
+namespace
+{
+	// An actor's bodies are found again by a walk of its whole 3D at most this many captures apart. Between walks the capture
+	// checks each body it kept, so a body that left the actor's 3D is dropped at once and a new one shows within this many updates.
+	constexpr std::uint32_t kRewalkCaptures = 16;
+
+	/** @brief One collision body of an actor's 3D, as the last walk found it. */
+	struct CachedBody
+	{
+		RE::NiPointer<RE::NiAVObject> node;   // the body's scene object, held so the pointers below stay comparable
+		const RE::NiCollisionObject* object;  // node->collisionObject at the walk
+		RE::bhkRigidBody* body;               // object->body at the walk
+		float radius;                         // the shape's bound radius (Util::ExtractShapeBound)
+	};
+
+	struct ActorBodies
+	{
+		const RE::NiAVObject* root = nullptr;
+		std::uint32_t walked = 0;  // the capture that walked it
+		std::uint32_t seen = 0;    // the last capture that used it
+		std::vector<CachedBody> bodies;
+	};
+
+	/**
+	* @brief The actors' collision bodies, kept across captures. The walk of an actor's whole 3D was the capture's largest cost with
+	* many actors (about 15 us an actor), and an actor's bodies rarely change. Main thread (Snapshot::Build).
+	*/
+	struct BodyCache
+	{
+		ankerl::unordered_dense::map<std::uint32_t, ActorBodies> actors;
+		std::uint32_t capture = 0;
+		std::uint64_t loadEpoch = 0;
+		// Nodes let go: the last reference may run engine destructors, so they go to the retire queue's engine lane.
+		std::vector<RE::NiPointer<RE::NiAVObject>> released;
+	};
+
+	BodyCache& Bodies()
+	{
+		static BodyCache cache;
+		return cache;
+	}
+
+	void Release(BodyCache& a_cache, std::vector<CachedBody>& a_bodies)
+	{
+		for (auto& body : a_bodies)
+			a_cache.released.push_back(std::move(body.node));
+		a_bodies.clear();
+	}
+
+	void RetireReleased(BodyCache& a_cache)
+	{
+		if (a_cache.released.empty())
+			return;
+		struct Held
+		{
+			std::vector<RE::NiPointer<RE::NiAVObject>> nodes;
+		};
+		auto held = std::make_shared<Held>();
+		held->nodes.swap(a_cache.released);
+		Snapshot::Retire::Push(Snapshot::Retire::Lane::Engine, std::move(held), 0);
+	}
+
+	/** @brief The rigid body and radius Util::GetShapeBound reads for a_object, without the centre. False where it returns false. */
+	bool BodyOf(RE::bhkNiCollisionObject* a_object, RE::bhkRigidBody*& a_body, float& a_radius)
+	{
+		auto* rigid = a_object->body.get() ? a_object->body.get()->AsBhkRigidBody() : nullptr;
+		auto* havok = rigid ? skyrim_cast<RE::hkpRigidBody*>(rigid->referencedObject.get()) : nullptr;
+		if (!rigid || !havok || skyrim_cast<RE::hkpListShape*>(havok))
+			return false;
+		a_body = rigid;
+		return Util::ExtractShapeBound(havok->collidable.GetShape(), a_radius);
+	}
+
+	/** @brief Walks a_root's 3D for its collision bodies, in the walk's order. */
+	void Walk(BodyCache& a_cache, ActorBodies& a_actor, RE::NiAVObject* a_root)
+	{
+		Release(a_cache, a_actor.bodies);
+		a_actor.root = a_root;
+		a_actor.walked = a_cache.capture;
+		RE::BSVisit::TraverseScenegraphCollision(a_root, [&](RE::bhkNiCollisionObject* a_object) -> RE::BSVisit::BSVisitControl {
+			RE::bhkRigidBody* body = nullptr;
+			float radius = 0.0f;
+			if (a_object->sceneObject && BodyOf(a_object, body, radius))
+				a_actor.bodies.push_back({ RE::NiPointer<RE::NiAVObject>(a_object->sceneObject), a_object, body, radius });
+			return RE::BSVisit::BSVisitControl::kContinue;
+		});
+	}
+
+	/** @brief Whether a kept body is still a_root's: the same collision object and body on its node, and the node under a_root. */
+	bool StillOf(const CachedBody& a_body, const RE::NiAVObject* a_root)
+	{
+		const auto* object = a_body.node->collisionObject.get();
+		if (object != a_body.object || static_cast<const RE::bhkNiCollisionObject*>(object)->body.get() != a_body.body)
+			return false;
+		const RE::NiAVObject* above = a_body.node.get();
+		for (std::uint32_t depth = 0; above && depth < 256; ++depth, above = above->parent)
+			if (above == a_root)
+				return true;
+		return false;
+	}
+
+	/** @brief a_actor's bodies for this capture: walked again when its 3D changed, a kept body left it, or the walk is due. */
+	const std::vector<CachedBody>& BodiesOf(BodyCache& a_cache, RE::Actor& a_actor, RE::NiAVObject* a_root)
+	{
+		const auto handle = a_actor.GetHandle().native_handle();
+		auto [it, added] = a_cache.actors.try_emplace(handle);
+		auto& entry = it->second;
+		entry.seen = a_cache.capture;
+		if (added || entry.root != a_root || a_cache.capture - entry.walked >= kRewalkCaptures) {
+			Walk(a_cache, entry, a_root);
+			// A new actor's next walk is placed in the cycle by its handle, so the actors' walks spread over the captures.
+			if (added)
+				entry.walked -= handle % kRewalkCaptures;
+			return entry.bodies;
+		}
+		for (const auto& body : entry.bodies)
+			if (!StillOf(body, a_root)) {
+				Walk(a_cache, entry, a_root);
+				break;
+			}
+		return entry.bodies;
+	}
+
+	/** @brief Lets go of the actors this capture did not use. */
+	void Prune(BodyCache& a_cache)
+	{
+		for (auto it = a_cache.actors.begin(); it != a_cache.actors.end();) {
+			if (it->second.seen != a_cache.capture) {
+				Release(a_cache, it->second.bodies);
+				it = a_cache.actors.erase(it);
+			} else
+				++it;
+		}
+	}
+
+	void Clear(BodyCache& a_cache)
+	{
+		for (auto& [handle, entry] : a_cache.actors)
+			Release(a_cache, entry.bodies);
+		a_cache.actors.clear();
+		RetireReleased(a_cache);
+	}
+}
+
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	GrassCollision::Settings,
 	EnableGrassCollision,
@@ -64,10 +211,18 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 	Block block{};
 	const auto& camera = a_builder.Built().cameras.Current(Snapshot::ViewId::Main);
 	// The adopted value: the menu may write the setting on another thread once rendering moves off the game thread.
+	auto& cache = Bodies();
 	if (!self.settings.EnableGrassCollision.Adopted() || !camera.valid) {
+		Clear(cache);
 		a_builder.Set(block);
 		return;
 	}
+	// A load lets go of every actor's 3D.
+	if (const auto epoch = a_builder.Built().loadEpoch; epoch != cache.loadEpoch) {
+		Clear(cache);
+		cache.loadEpoch = epoch;
+	}
+	++cache.capture;
 
 	eastl::vector<GrassCollisionActorCandidate> actorCandidates{};
 	const RE::NiPoint3 cameraPosition = camera.position;
@@ -116,25 +271,25 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 
 			eastl::vector<float4> collisionShapes{};
 
-			RE::BSVisit::TraverseScenegraphCollision(root, [&](RE::bhkNiCollisionObject* a_object) -> RE::BSVisit::BSVisitControl {
-				RE::NiPoint3 centerPos;
-				float radius;
-				if (Util::GetShapeBound(a_object, centerPos, radius)) {
-					if (radius < distance * MIN_COLLISION_RADIUS_DISTANCE_SCALE)
-						return RE::BSVisit::BSVisitControl::kContinue;
+			// The bodies in the walk's order, each centre as Util::GetShapeBound reads it.
+			for (const auto& cached : BodiesOf(cache, *actor, root)) {
+				if (cached.radius < distance * MIN_COLLISION_RADIUS_DISTANCE_SCALE)
+					continue;
+				RE::hkVector4 massCenter;
+				cached.body->GetCenterOfMassWorld(massCenter);
+				float massTrans[4];
+				_mm_storeu_ps(massTrans, massCenter.quad);
+				RE::NiPoint3 centerPos = RE::NiPoint3(massTrans[0], massTrans[1], massTrans[2]) * RE::bhkWorld::GetWorldScaleInverse();
+				centerPos -= cameraPosition;
 
-					centerPos -= cameraPosition;
+				float4 data{};
+				data.x = centerPos.x;
+				data.y = centerPos.y;
+				data.z = centerPos.z;
+				data.w = cached.radius;
 
-					float4 data{};
-					data.x = centerPos.x;
-					data.y = centerPos.y;
-					data.z = centerPos.z;
-					data.w = radius;
-
-					collisionShapes.push_back(data);
-				}
-				return RE::BSVisit::BSVisitControl::kContinue;
-			});
+				collisionShapes.push_back(data);
+			}
 
 			std::sort(collisionShapes.begin(), collisionShapes.end(), [](const float4& a, const float4& b) {
 				return a.w > b.w;
@@ -178,6 +333,8 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 		}
 	}
 
+	Prune(cache);
+	RetireReleased(cache);
 	a_builder.Set(std::move(block));
 }
 

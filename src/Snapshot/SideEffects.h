@@ -25,6 +25,8 @@
 *   are not run: S7, S8 and DCLF produce what game code read of them.
 * - S12/S13: the stealth light level's light membership (Snapshot/StealthLights.h).
 * - S17: queued decal occlusion tests are answered "visible" here; the pending array is cleared before the render half.
+* - The post-render list's Sky, Shared particles and Update grass jobs run on the main thread after the frame-job wait, once per
+*   main iteration (AtFrameJobsJoined); on job threads they only count.
 * - The current camera (414580), which the depth-of-field modifier instances read, is the world camera after the render half.
 * - CS's own per-update engine writes, after the capture (guest makes them at each frame's end, State::Reset): the LOD blend ring
 *   (LODBlendRingFix), the sun's light mask bits (SunShadowMaskFix), the character light (Subsurface Scattering's settings),
@@ -38,8 +40,37 @@ namespace Snapshot::SideEffects
 	/** @brief Whether the hooks are installed: native mode. Any thread, after Hooks::Install. */
 	bool Installed();
 
-	/** @brief Game thread, right after the snapshot is published and before the render half. Native only. */
+	/** @brief What a main iteration's side effects need from it, so they can run without a snapshot. */
+	struct Iteration
+	{
+		bool world = false;      // the iteration shows the world (FrameKind::World): S5 counts only those
+		float gameDelta = 0.0f;  // the game time it stepped (0 while paused): CS's own engine writes
+	};
+
+	/**
+	* @brief Game thread, once per main iteration, whether or not it publishes a snapshot (render-effects.md 5.1): the main thread's
+	* render-unsafe bit read for the group's end (S4), the decal tests (S17), the fade enable count (S5) and CS's own engine writes.
+	* Native only.
+	*/
+	void EveryIteration(const Iteration& a_iteration);
+
+	/**
+	* @brief Game thread, once per capture, after EveryIteration: what needs the capture's main camera, the actor pre-cull (S6) and the
+	* animated roots' verdicts (S7, written at the group's end). Native only.
+	*/
+	void EveryCapture(const FrameSnapshot& a_snapshot);
+
+	/**
+	* @brief Game thread, right after the snapshot is built and before the render half: EveryIteration, then EveryCapture. Today every
+	* main iteration captures. Native only.
+	*/
 	void AfterCapture(const FrameSnapshot& a_snapshot);
+
+	/**
+	* @brief Main thread, at the update's frame-job wait, first of its callbacks: the post-render list's Sky, Shared particles and
+	* Update grass jobs that job threads reached in the update, run here instead (render-effects.md 5.4). Native only.
+	*/
+	void AtFrameJobsJoined();
 
 	/** @brief Game thread, at the update's copy group's seal, after the render half ran a_renders times (0 for a skipped update). Native only. */
 	void AtSeal(std::uint32_t a_renders);

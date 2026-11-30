@@ -15,4 +15,7 @@ namespace RenderGraph::Engine::MainTick
 	* A callback must not call Add. False, logged, when the hook could not be installed.
 	*/
 	bool Add(std::string_view a_name, std::function<void()> a_callback);
+
+	/** @brief Add, but a_callback runs before every callback added with Add. AddFirst callbacks run in the order added. */
+	bool AddFirst(std::string_view a_name, std::function<void()> a_callback);
 }

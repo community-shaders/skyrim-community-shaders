@@ -1,5 +1,6 @@
 #include "Snapshot/SideEffects.h"
 
+#include "Features/CameraLatencyFix/LateLook.h"
 #include "Features/SubsurfaceScattering.h"
 #include "Globals.h"
 #include "Snapshot/CopyGroup.h"
@@ -22,8 +23,11 @@
 
 #include <ORGModuleServices/Cpu/SphereCull.h>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <string>
@@ -42,6 +46,9 @@ namespace Snapshot::SideEffects
 		constexpr std::size_t kCurrentFade = 0x130;            // BSFadeNode::currentFade
 		// HighActorCuller::Operate's "fully faded in" threshold (AE 0x1417afdc4, SE 0x14156b7b4: 1e-5).
 		constexpr float kFadedIn = 9.99999975e-06f;
+		// The skin property the animation's visibility stamp is on (MiddleHighProcessData +0x178) and the stamp (+0x80), SE and AE.
+		constexpr std::size_t kMiddleHighSkinProperty = 0x178;
+		constexpr std::size_t kPropertyStamp = 0x80;
 		// The pre-cull's bits in the actor (AE +0x27C, SE +0x274): 1 occluder-tested, 2 visible, 4 faded in.
 		constexpr std::uint32_t kActorTested = 1u, kActorVisible = 2u, kActorFadedIn = 4u;
 		// BSTempEffectSimpleDecal states (BGSDecalManager's update, AE 15220): 3 waits for the test, 4 for its query, 5 places the decal.
@@ -57,6 +64,10 @@ namespace Snapshot::SideEffects
 			std::uint64_t updates = 0, skipped = 0, engineStagesSkipped = 0;
 			std::uint64_t decalsAccepted = 0, decalsStuck = 0, fadeEnables = 0;
 			std::uint64_t actors = 0, actorsInView = 0, actorsHidden = 0, actorsFadedIn = 0, actorsNoFadeNode = 0;
+			// The hidden rate's audit: actors whose animation in this update ran at the hidden rate, those of them in this capture's
+			// view, and actors in view only through late look's guard angle.
+			std::uint64_t actorsSlow = 0, actorsSlowInView = 0, actorsGuardKept = 0;
+			double guardSum = 0.0;  // radians
 			std::uint64_t animatedRoots = 0, animatedByDclf = 0, animatedInView = 0;
 		};
 		Stats stats;  // game thread
@@ -249,9 +260,9 @@ namespace Snapshot::SideEffects
 		* @brief S5. Main::Draw's tail (AE 107143, SE 100425) turns both fade enable flags back on after 20 world frames with the
 		* first clear. A teleport or load (AE 40438) clears it. Counted once per world update here; the engine's count is patched out.
 		*/
-		void CountFadeEnable(const FrameSnapshot& a_snapshot)
+		void CountFadeEnable(bool a_world)
 		{
-			if (a_snapshot.kind != FrameKind::World)
+			if (!a_world)
 				return;
 			static REL::Relocation<std::uint8_t*> fadeLodUpdates{ REL::RelocationID(513141, 390865) };
 			static REL::Relocation<std::uint8_t*> fadesOn{ REL::RelocationID(513142, 390866) };
@@ -264,11 +275,47 @@ namespace Snapshot::SideEffects
 			*fadesOn = 1;
 			*frames = 0;
 			++stats.fadeEnables;
-			logger::info("[Snapshot] fade enable flags back on at snapshot {} (counted on the game thread)", a_snapshot.id);
+			logger::info("[Snapshot] fade enable flags back on at update {} (counted on the game thread)", stats.updates);
 		}
 
-		/** @brief The six planes of the snapshot's main camera, packed for the SIMD sphere cull. False without a valid world view. */
-		bool MainPlanes(const FrameSnapshot& a_snapshot, float (&a_active)[6][4], std::uint32_t& a_count)
+		// Late look's turn of a drawn view is input that came after the capture: about the view's turn over the last update, a few
+		// times over (the snapshot's yaw is through the previous update's poll). The pre-cull widens by that, capped by the guard.
+		constexpr float kTurnScale = 3.0f;
+		constexpr float kTurnMargin = 0.5f / 57.29578f;  // half a degree
+
+		// Game thread: the widening this capture's pre-cull uses, and the last capture's view direction.
+		float g_captureGuard = 0.0f;
+		RE::NiPoint3 g_lastForward{};
+		bool g_haveForward = false;
+
+		/**
+		* @brief This capture's widening for late look: the view's turn since the last capture, scaled, at most late look's guard angle.
+		* The full guard when the last capture had no world view. 0 without late look.
+		*/
+		float LookGuard(const FrameSnapshot& a_snapshot)
+		{
+			const auto& view = a_snapshot.cameras.Current(ViewId::Main);
+			const float guard = CameraLatency::LateLook::GuardAngle();
+			if (a_snapshot.kind != FrameKind::World || !view.valid) {
+				g_haveForward = false;
+				return guard;
+			}
+			// The view direction is the rotation's first column.
+			const RE::NiPoint3 forward{ view.rotation.entry[0][0], view.rotation.entry[1][0], view.rotation.entry[2][0] };
+			const bool had = std::exchange(g_haveForward, true);
+			const auto last = std::exchange(g_lastForward, forward);
+			if (guard <= 0.0f || !had)
+				return guard;
+			const float dot = std::clamp(forward.x * last.x + forward.y * last.y + forward.z * last.z, -1.0f, 1.0f);
+			return std::min(guard, kTurnScale * std::acos(dot) + kTurnMargin);
+		}
+
+		/**
+		* @brief The six planes of the snapshot's main camera, packed for the SIMD sphere cull. False without a valid world view. Camera
+		* Latency Fix's late look turns the drawn view after the capture, so the frustum is wider by this capture's LookGuard, as the
+		* portal walk's is by the guard angle: an actor or animated root a turned view shows is not left at the hidden rate.
+		*/
+		bool MainPlanes(const FrameSnapshot& a_snapshot, float (&a_active)[6][4], std::uint32_t& a_count, bool a_guard = true)
 		{
 			const auto& view = a_snapshot.cameras.Current(ViewId::Main);
 			a_count = 0;
@@ -278,8 +325,16 @@ namespace Snapshot::SideEffects
 			world.rotate = view.rotation;
 			world.translate = view.position;
 			world.scale = 1.0f;
+			auto frustum = view.frustum;
+			if (const float guard = a_guard ? g_captureGuard : 0.0f; guard > 0.0f && !frustum.bOrtho) {
+				const auto widen = [guard](float a_tangent, float a_sign) { return std::tan(std::clamp(std::atan(a_tangent) + a_sign * guard, -1.5f, 1.5f)); };
+				frustum.fLeft = widen(frustum.fLeft, -1.0f);
+				frustum.fRight = widen(frustum.fRight, 1.0f);
+				frustum.fBottom = widen(frustum.fBottom, -1.0f);
+				frustum.fTop = widen(frustum.fTop, 1.0f);
+			}
 			DCLF::ShadowCameras::Planes planes;
-			DCLF::ShadowCameras::FrustumPlanes(view.frustum, world, planes);
+			DCLF::ShadowCameras::FrustumPlanes(frustum, world, planes);
 			for (std::uint32_t p = 0; p < 6; ++p)
 				if ((planes.mask >> p) & 1)
 					std::memcpy(a_active[a_count++], planes.plane[p].data(), sizeof(a_active[0]));
@@ -348,6 +403,15 @@ namespace Snapshot::SideEffects
 				r.push_back(fade->worldBound.radius);
 			}
 			CullSpheres(x, y, z, r, active, planeCount, pass);
+			// The same test without late look's guard, for the audit's count of actors only the guard keeps in view.
+			static std::vector<std::uint8_t> unguarded;
+			float tight[6][4]{};
+			std::uint32_t tightCount = 0;
+			const bool guarded = g_captureGuard > 0.0f && MainPlanes(a_snapshot, tight, tightCount, false);
+			if (guarded)
+				CullSpheres(x, y, z, r, tight, tightCount, unguarded);
+			static REL::Relocation<const std::uint32_t*> frameCounter{ REL::RelocationID(525008, 411489) };
+			const std::uint32_t counter = *frameCounter;
 			const std::size_t bitsOffset = REL::Relocate(0x274, 0x27C);
 			std::uint32_t lane = 0;
 			for (const auto& entry : entries) {
@@ -357,7 +421,21 @@ namespace Snapshot::SideEffects
 					AtomicFlags(entry.root, kFlagNotVisible, 0);
 					++stats.actorsNoFadeNode;
 				} else if (entry.fade) {
+					const bool guardOnly = guarded && pass[lane] != 0 && unguarded[lane] == 0;
 					const bool inView = pass[lane++] != 0;
+					// What this update's animation job read (Actor::ModifyAnimationUpdateData): the last capture's kNotVisible, and the
+					// skin property's stamp from Main::Update's entry (ActorRate.cpp) against the counter, which moves at the group's end.
+					if (AtomicFlags(entry.fade, 0, 0) & kFlagNotVisible) {
+						const auto* process = entry.actor->GetActorRuntimeData().currentProcess;
+						const auto* middleHigh = process ? process->middleHigh : nullptr;
+						auto* property = middleHigh ? *reinterpret_cast<std::byte* const*>(reinterpret_cast<const std::byte*>(middleHigh) + kMiddleHighSkinProperty) : nullptr;
+						const bool stamped = property && std::atomic_ref<std::uint32_t>(*reinterpret_cast<std::uint32_t*>(property + kPropertyStamp)).load(std::memory_order_relaxed) == counter;
+						if (!stamped) {
+							++stats.actorsSlow;
+							stats.actorsSlowInView += inView ? 1 : 0;
+						}
+					}
+					stats.actorsGuardKept += guardOnly ? 1 : 0;
 					AtomicFlags(entry.fade, kFlagPreprocessed | (inView ? 0u : kFlagNotVisible), inView ? kFlagNotVisible : 0u);
 					const float currentFade = *reinterpret_cast<const float*>(reinterpret_cast<const std::byte*>(entry.fade) + kCurrentFade);
 					bits = kActorVisible | (currentFade >= kFadedIn ? kActorFadedIn : 0u);
@@ -572,12 +650,68 @@ namespace Snapshot::SideEffects
 	namespace
 	{
 		/**
+		* @brief The post-render list's Sky (SE 38131, AE 39087), Shared particles (SE 38140, AE 39097) and Update grass (SE 38141, AE
+		* 39098) jobs (render-effects.md 5.4). A job thread that reaches one only counts it; the main thread runs it after the update's
+		* frame-job wait (AtFrameJobsJoined), before any other main-tick work. That is where the job ran last before: it was among the
+		* last list's entries, which the wait joins, and the wait's callbacks ran after it. So Sky::Update, the grass fades and the shared
+		* particles' upkeep run once per main iteration on the main thread, as Sky::Update's nine main-thread callers already do.
+		*/
+		enum PostRenderJob : std::uint32_t
+		{
+			kSkyJob,
+			kSharedParticlesJob,
+			kGrassJob,
+			kPostRenderJobs
+		};
+		constexpr const char* kPostRenderJobNames[kPostRenderJobs] = { "Sky", "Shared particles", "Update grass" };
+
+		struct PostRenderCounts
+		{
+			std::array<std::atomic<std::uint32_t>, kPostRenderJobs> pending{};  // reached on a job thread, not yet run
+			std::array<std::uint64_t, kPostRenderJobs> ran{};                  // main thread
+			std::uint32_t mostPending = 0;                                     // main thread: the most one tick found
+		};
+		PostRenderCounts postRender;
+
+		template <PostRenderJob Job>
+		struct DeferredJob
+		{
+			static void thunk([[maybe_unused]] void* a_data)
+			{
+				// The three thunks ignore their argument and read their singleton themselves (Main, none, TES).
+				postRender.pending[Job].fetch_add(1, std::memory_order_acq_rel);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		template <PostRenderJob Job>
+		void DeferJob(REL::RelocationID a_id)
+		{
+			stl::detour_thunk<DeferredJob<Job>>(a_id);
+			if (!DeferredJob<Job>::func.address())
+				RenderGraph::Fatal("snapshot side effects", fmt::format("the post-render list's {} job could not be detoured", kPostRenderJobNames[Job]));
+		}
+
+		template <PostRenderJob Job>
+		void RunDeferred()
+		{
+			const auto count = postRender.pending[Job].exchange(0, std::memory_order_acq_rel);
+			postRender.mostPending = std::max(postRender.mostPending, count);
+			for (std::uint32_t i = 0; i < count; ++i)
+				DeferredJob<Job>::func(nullptr);
+			postRender.ran[Job] += count;
+		}
+	}
+
+	namespace
+	{
+		/**
 		* @brief CS's engine writes, once per game update before the render half (guest: State::Reset at each frame's end). They
 		* read and write game state, so they belong to the game thread's publish, not the render side's frame end.
 		*/
-		void WriteCsEngineState(const FrameSnapshot& a_snapshot)
+		void WriteCsEngineState(float a_gameDelta)
 		{
-			State::WriteCsEngineState(a_snapshot.gameDelta);
+			State::WriteCsEngineState(a_gameDelta);
 			// The subsurface character light is native's only.
 			auto& sss = globals::features::subsurfaceScattering;
 			if (sss.loaded)
@@ -615,26 +749,54 @@ namespace Snapshot::SideEffects
 		// VL render's constants from the snapshot in its RenderPostProcess driver (ORGVolumetricLighting::RenderNative). Same offsets on SE and AE.
 		const auto draw = REL::RelocationID(35560, 36559).address();
 		JumpOver("Main::Draw's volumetric lighting render", draw + 0x2F1, { 0x80, 0x3D }, draw + 0x33A);
+		// The post-render list's sky, shared particle and grass jobs run on the main thread after the frame-job wait.
+		DeferJob<kSkyJob>(REL::RelocationID(38131, 39087));
+		DeferJob<kSharedParticlesJob>(REL::RelocationID(38140, 39097));
+		DeferJob<kGrassJob>(REL::RelocationID(38141, 39098));
 		StealthLights::InstallHooks();
 		RenderGraph::Engine::Native::WorldPass::InstallCapture();
 		installed = true;
 		logger::info(
 			"[Snapshot] side effects: render stages 5-9, the frame counter, the render-unsafe bit, the fade enable count, the actor pre-cull, "
 			"the decal tests and the animated roots' visibility and fades are produced on the game thread (native); the engine's writes and "
-			"the main camera's list culls are off");
+			"the main camera's list culls are off; the post-render list's sky, shared particle and grass jobs run on the main thread after the "
+			"frame-job wait");
 	}
 
-	void AfterCapture(const FrameSnapshot& a_snapshot)
+	void EveryIteration(const Iteration& a_iteration)
 	{
 		if (!installed)
 			return;
 		++stats.updates;
 		ReadMainBit();
 		AcceptQueuedDecals();
-		CountFadeEnable(a_snapshot);
+		CountFadeEnable(a_iteration.world);
+		WriteCsEngineState(a_iteration.gameDelta);
+	}
+
+	void EveryCapture(const FrameSnapshot& a_snapshot)
+	{
+		if (!installed)
+			return;
+		g_captureGuard = LookGuard(a_snapshot);
+		stats.guardSum += g_captureGuard;
 		DecideActorPreCull(a_snapshot);
 		DecideAnimatedVisibility(a_snapshot);
-		WriteCsEngineState(a_snapshot);
+	}
+
+	void AfterCapture(const FrameSnapshot& a_snapshot)
+	{
+		EveryIteration({ .world = a_snapshot.kind == FrameKind::World, .gameDelta = a_snapshot.gameDelta });
+		EveryCapture(a_snapshot);
+	}
+
+	void AtFrameJobsJoined()
+	{
+		if (!installed)
+			return;
+		RunDeferred<kSkyJob>();
+		RunDeferred<kSharedParticlesJob>();
+		RunDeferred<kGrassJob>();
 	}
 
 	bool Installed()
@@ -693,9 +855,14 @@ namespace Snapshot::SideEffects
 				   s.updates, s.skipped, signalled, s.engineStagesSkipped, FrameCounter(), maskClears, maskBefore, maskAfter, s.decalsAccepted,
 				   s.decalsStuck, s.fadeEnables, double(s.actors) * perUpdate, double(s.actorsInView) * perUpdate, double(s.actorsHidden) * perUpdate,
 				   double(s.actorsFadedIn) * perUpdate, double(s.actorsNoFadeNode) * perUpdate) +
+		       fmt::format("; hidden rate {:.1f} actors an update ({:.2f} of them in this capture's view), {:.2f} in view only by late look's guard (mean {:.2f} deg)",
+				   double(s.actorsSlow) * perUpdate, double(s.actorsSlowInView) * perUpdate, double(s.actorsGuardKept) * perUpdate, s.guardSum * perUpdate * 57.29578) +
 		       fmt::format("; animated roots {:.1f} an update ({:.1f} DCLF's, {:.1f} of the rest in view)",
 				   double(s.animatedRoots) * perUpdate, double(s.animatedByDclf) * perUpdate, double(s.animatedInView) * perUpdate) +
 		       fmt::format("; {:.1f} of their fades stepped (S8)", double(fadesStepped) * perUpdate) +
+		       fmt::format("; post-render jobs on the main thread: sky {}, shared particles {}, grass {} (at most {} for one job at one frame-job wait)",
+				   std::exchange(postRender.ran[kSkyJob], 0), std::exchange(postRender.ran[kSharedParticlesJob], 0), std::exchange(postRender.ran[kGrassJob], 0),
+				   std::exchange(postRender.mostPending, 0)) +
 		       "; " + StealthLights::TakeStatsLine() + "; " + FaceTint::TakeStatsLine();
 	}
 }
