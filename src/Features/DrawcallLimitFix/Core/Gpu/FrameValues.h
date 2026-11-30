@@ -211,6 +211,8 @@ namespace DCLF
 						  wetnessChanged = 0, runs = 0, bytes = 0, sampleUs = 0, uploadUs = 0, maxTotalUs = 0, defects = 0,
 						  failures = 0;
 			std::uint64_t movers = 0, moversDue = 0, roots = 0, rootsDue = 0, moveKeys = 0, moveNodes = 0;
+			// Movers and roots whose settling re-sample was skipped between two main-only passes of one lane step (only the player moves).
+			std::uint64_t npcSettlesSkipped = 0;
 			// Producers that reused a copy a frame in flight still bound. Their uploads waited for it on the GPU.
 			std::uint64_t reusedInFlight = 0;
 			std::uint64_t plans = 0, planResets = 0, planItems = 0;

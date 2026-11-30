@@ -44,6 +44,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValueMoves.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 #include "PoseWatch.h"
+#include "Simulation/Lane.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/PooledBackings.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SkinPartitionWatch.h"
@@ -654,6 +655,10 @@ namespace DCLF
 		// Keys due at the next producer, because their sample changed a row and must settle.
 		std::vector<const void*> owedKeys;
 		std::vector<RE::NiPointer<RE::NiAVObject>> owedNodes;
+		// The simulation lane's NPC generation of the last sampling job when it was a main-only pass's, else 0 (rw-b5b). Two main-only
+		// jobs of one generation have no lane step between them, so only the player can have changed.
+		std::uint64_t lastMainOnlyGeneration = 0;
+		bool OwnedByPlayer(const RE::NiAVObject* a_object) const;
 		std::vector<std::uint8_t> moverDue, rootDue;
 		std::vector<std::uint32_t> dueMovers, dueRoots;
 		// The third-person root the last sampling job hid (FrameGlobals::thirdPersonHidden), null for none. A change resamples its movers.
@@ -687,7 +692,7 @@ namespace DCLF
 		// Since the last report.
 		std::atomic<std::uint64_t> frames{ 0 }, sampled{ 0 }, rowsChanged{ 0 }, skins{ 0 }, paletteRowsChanged{ 0 }, shadingSampled{ 0 }, shadingChanged{ 0 },
 			wetnessChanged{ 0 }, defects{ 0 }, runs{ 0 }, bytes{ 0 }, failures{ 0 }, settled{ 0 }, seeded{ 0 };
-		std::atomic<std::uint64_t> movers{ 0 }, moversDue{ 0 }, roots{ 0 }, rootsDue{ 0 }, moveKeys{ 0 }, moveNodes{ 0 };
+		std::atomic<std::uint64_t> movers{ 0 }, moversDue{ 0 }, roots{ 0 }, rootsDue{ 0 }, moveKeys{ 0 }, moveNodes{ 0 }, npcSettlesSkipped{ 0 };
 		std::atomic<std::uint64_t> sampleUs{ 0 }, uploadUs{ 0 }, maxTotalUs{ 0 };
 		std::atomic<std::uint64_t> reusedInFlight{ 0 };
 
@@ -717,6 +722,9 @@ namespace DCLF
 			// item is never named again, so its row would stay zero.
 			std::size_t shadingSlots = 0;
 			std::shared_ptr<const FrameGlobals> globals;
+			// A main-only pass of the decoupled simulation lane, and the lane's NPC generation then (0 otherwise).
+			bool mainOnly = false;
+			std::uint64_t npcGeneration = 0;
 			// The trim floor is the oldest content a backing in circulation held at Kick. nullopt means the journal keeps nothing.
 			FrameLeases leases;
 			std::array<std::optional<std::uint64_t>, kBuiltInPools> oldestContentEpochs;
@@ -1354,6 +1362,15 @@ namespace DCLF
 			dueRoots.push_back(a_root);
 	}
 
+	bool FrameValues::Impl::OwnedByPlayer(const RE::NiAVObject* a_object) const
+	{
+		static const void* const player = RE::PlayerCharacter::GetSingleton();
+		for (std::uint32_t depth = 0; a_object && depth < 64; ++depth, a_object = a_object->parent)
+			if (const void* owner = a_object->GetUserData())
+				return owner == player;
+		return false;
+	}
+
 	void FrameValues::Impl::MarkDue(const Job& a_job)
 	{
 		DCLF_ZONE("CS.DCLF.FrameValues.Due");
@@ -1404,10 +1421,36 @@ namespace DCLF
 		const void* hidden = globals.thirdPersonHidden ? globals.thirdPersonRoot : nullptr;
 		if (hidden != std::exchange(hiddenRoot, hidden))
 			markKey(globals.thirdPersonOwner);
+		// The last job's keys and the owed ones come due again so previous transforms and palettes settle. Between two main-only passes
+		// of one lane step nothing but the player moved: the NPCs' engine state is what the last job read, so their re-samples would
+		// read the same bytes (they were 2 of every 5 jobs' NPC samples in crowd-anim). Only the player's come due then.
+		const bool npcsStill = a_job.mainOnly && a_job.npcGeneration == lastMainOnlyGeneration;
+		lastMainOnlyGeneration = a_job.mainOnly ? a_job.npcGeneration : 0;
+		const auto markSettling = [&](const void* a_key) {
+			if (!npcsStill) {
+				markKey(a_key);
+				return;
+			}
+			const auto it = keyIndex.find(a_key);
+			if (it == keyIndex.end())
+				return;
+			for (const auto m : it->second.movers) {
+				if (m < keptMovers.size() && keptMovers[m].live && OwnedByPlayer(keptMovers[m].item.geometry.get()))
+					MarkMover(m);
+				else
+					++npcSettlesSkipped;
+			}
+			for (const auto r : it->second.roots) {
+				if (r < keptRoots.size() && keptRoots[r].live && OwnedByPlayer(keptRoots[r].root.get()))
+					MarkRoot(r);
+				else
+					++npcSettlesSkipped;
+			}
+		};
 		for (const void* key : lastKeys)
-			markKey(key);
+			markSettling(key);
 		for (const void* key : owedKeys)
-			markKey(key);
+			markSettling(key);
 		owedKeys.clear();
 		std::swap(lastKeys, drainedKeys);
 		for (const auto m : newMovers)
@@ -3001,6 +3044,8 @@ namespace DCLF
 			if (value.slot != kNoObjectSlot)
 				job.shadingSlots = std::max<std::size_t>(job.shadingSlots, std::size_t(value.slot) + 1);
 		job.globals = a_globals;
+		job.mainOnly = Simulation::Lane::MainOnlyPass();
+		job.npcGeneration = job.mainOnly ? Simulation::Lane::NpcGeneration() : 0;
 		// The rows the arrays will hold, before the job takes its place on the chain: an upload kicked after it leases for them.
 		const std::array<std::uint64_t, kBuiltInPools> rowsAsked{ job.plan->slots, 2ull * job.plan->boneCapacity, job.shadingSlots };
 		for (std::size_t part = 0; part < kBuiltInPools; ++part)
@@ -3448,6 +3493,7 @@ namespace DCLF
 		c.rootsDue = s.rootsDue.exchange(0);
 		c.moveKeys = s.moveKeys.exchange(0);
 		c.moveNodes = s.moveNodes.exchange(0);
+		c.npcSettlesSkipped = s.npcSettlesSkipped.exchange(0);
 		c.reusedInFlight = s.reusedInFlight.exchange(0);
 		c.stillRows = s.stillRows.exchange(0);
 		c.stillBlocks = s.stillBlocks.exchange(0);
