@@ -14,7 +14,42 @@ struct VolumetricLightingGenerateConstants
 	float4 Rows[25];
 };
 
-#	define VL_GENERATE_RESOURCES(X)                                            		X(SHARED, ConstantBuffer, Shared, 0)                                    		X(SAMPLER, SamplerState, ShadowmapSampler, 0)                           		X(SAMPLER, SamplerState, ShadowmapVLSampler, 1)                         		X(SAMPLER, SamplerState, NoiseSampler, 3)                               		X(SRV, Texture2DArray<float>, ShadowmapTex, 0)                          		X(SRV, Texture2DArray<float>, ShadowmapVLTex, 1)                        		X(SRV, Texture3D<float>, NoiseTex, 3)                                   		X(UAV, RWTexture3D<float>, DensityRW, 0)                                		X(LATCH, VolumetricLightingGenerateConstants, PerTechnique, 0)          		X(EXTERN, Texture2D<float2>, ShadowHeightTexture, 60)                   		X(EXTERN, TextureCube<float>, CloudShadowsTexture, 25)                  		X(UNREAD, Texture2D<float4>, DepthTexture, 17)                          		X(UNREAD, Texture2D<float2>, SharedShadowMap, 18)                       		X(UNREAD, Texture2D<float4>, EnvIBLTexture, 76)                         		X(UNREAD, Texture2D<float4>, SkyIBLTexture, 77)                         		X(UNREAD_LATCH, DirectionalShadowLightData, DirectionalShadowLight, 98)
+#	define VL_GENERATE_RESOURCES(X)                                                        \
+		X(SHARED, ConstantBuffer, Shared, 0)                                               \
+		X(SAMPLER, SamplerState, ShadowmapSampler, 0)                                      \
+		X(SAMPLER, SamplerState, ShadowmapVLSampler, 1)                                    \
+		X(SAMPLER, SamplerState, NoiseSampler, 3)                                          \
+		X(SRV, Texture2DArray<float>, ShadowmapTex, 0)                                     \
+		X(SRV, Texture2DArray<float>, ShadowmapVLTex, 1)                                   \
+		X(SRV, Texture3D<float>, NoiseTex, 3)                                              \
+		X(UAV, RWTexture3D<float>, DensityRW, 0)                                           \
+		X(LATCH, VolumetricLightingGenerateConstants, PerTechnique, 0)                     \
+		X(EXTERN, Texture2D<float2>, ShadowHeightTexture, 60)                              \
+		X(EXTERN, TextureCube<float>, CloudShadowsTexture, 25)                             \
+		X(EXTERN, Texture3D<float>, TexShadowVolume, 112)                                  \
+		X(EXTERN, Texture2D<float4>, MeanProfile, 69)                                      \
+		X(UNREAD, Texture2D<float4>, DepthTexture, 17)                                     \
+		X(UNREAD, Texture2D<float2>, SharedShadowMap, 18)                                  \
+		X(UNREAD, Texture2D<float4>, EnvIBLTexture, 76)                                    \
+		X(UNREAD, Texture2D<float4>, SkyIBLTexture, 77)                                    \
+		X(UNREAD_LATCH, DirectionalShadowLightData, DirectionalShadowLight, 98)            \
+		X(UNREAD, Texture2D<float4>, TexTrLut, 61)                                         \
+		X(UNREAD, Texture2D<float4>, TexSvLut, 62)                                         \
+		X(UNREAD, Texture3D<float4>, TexApLut, 63)                                         \
+		X(UNREAD, Texture2D<unorm float>, TexApShadow, 64)                                 \
+		X(UNREAD, Texture2D<float4>, TexSkyTail, 66)                                       \
+		X(UNREAD, Texture2D<float4>, TexDiskPhaseLut, 106)                                 \
+		X(UNREAD, Texture2D<float4>, TexLightningChannels, 113)                            \
+		X(UNREAD, TextureCube<float4>, TexLightningReflection, 109)                        \
+		X(UNREAD, Texture2D<float>, TexVolTr, 110)                                         \
+		X(UNREAD, Texture2D<float4>, TexVolLum, 111)                                       \
+		X(UNREAD, TextureCube<float>, TexVolCubeTr, 114)                                   \
+		X(UNREAD, TextureCube<float4>, TexVolCubeLum, 115)                                 \
+		X(UNREAD, TextureCube<float4>, TexVolCubeDepth, 67)                                \
+		X(UNREAD, Texture3D<float4>, ExponentialHeightFogIntegratedLightScattering, 19)    \
+		X(UNREAD, Texture3D<float4>, ExponentialHeightFogIntegratedLightScatteringFar, 22) \
+		X(UNREAD, TextureCube<float3>, EnvReflectionsTexture, 30)                          \
+		X(UNREAD, TextureCube<float3>, EnvTexture, 31)
 ORG_PUSH_BLOCK(VL_GENERATE_RESOURCES(ORG_HANDLE))
 VL_GENERATE_RESOURCES(ORG_RESOURCE)
 
@@ -72,19 +107,14 @@ RWTexture3D<float> DensityRW : register(u0);
 
 #	include "Common/ShadowSampling.hlsli"
 
-// The fog and sky occlusion. The graph path's push block does not list the Physical Sky and fog headers' resources, so only
-// D3D11 has it for now.
-#	if !defined(CS_ORG_BINDLESS)
-#		if defined(PHYSICAL_SKY)
-#			define VL_PHYSICAL_SKY_OCCLUSION
-#			include "PhysicalSky/Common.hlsli"
-#		endif
+// The fog and sky occlusion. On ORG the list above names these headers' resources; only the cloud shadow volume and its mean are read.
+#	if defined(PHYSICAL_SKY)
+#		include "PhysicalSky/Common.hlsli"
+#	endif
 
-#		if defined(EXP_HEIGHT_FOG)
-#			define VL_FOG_OCCLUSION
-#			define SampColorSampler ShadowmapSampler
-#			include "ExponentialHeightFog/ExponentialHeightFog.hlsli"
-#		endif
+#	if defined(EXP_HEIGHT_FOG)
+#		define SampColorSampler ShadowmapSampler
+#		include "ExponentialHeightFog/ExponentialHeightFog.hlsli"
 #	endif
 
 #	if !defined(CS_ORG_BINDLESS)
@@ -164,12 +194,12 @@ float4x3 ShadowMapProjAt(uint a_cascade)
 	shadowContribution *= sqrt(ShadowSampling::GetWorldShadow(positionWS.xyz, PosAdjust));
 #	endif
 
-#	if defined(VL_FOG_OCCLUSION)
+#	if defined(EXP_HEIGHT_FOG)
 	if (SharedData::exponentialHeightFogSettings.enabled)
 		shadowContribution *= ExponentialHeightFog::GetSunlightFogAttenuation(positionWS.xyz, PosAdjust);
 #	endif
 
-#	if defined(VL_PHYSICAL_SKY_OCCLUSION)
+#	if defined(PHYSICAL_SKY)
 	if (SharedData::physSkyData.enabled)
 		shadowContribution *= PhysSky::GetDirlightTransmittance(positionWS.xyz + PosAdjust, ShadowmapSampler, true).x;
 #	endif
