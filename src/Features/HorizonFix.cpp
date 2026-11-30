@@ -117,7 +117,8 @@ void HorizonFix::PostPostLoad()
 	}
 	if (loaded) {
 		// Exponential Height Fog fogs the sky out to the far water's horizon (ISSAOComposite.hlsl,
-		// Sky.hlsl); the plugin reports how far that is, and 0 wherever it draws no far water.
+		// ViewAtmosphere/Composite.cs.hlsl, Sky.hlsl); the plugin reports how far that is, and 0
+		// wherever it draws no far water.
 		farWaterDistanceFn = reinterpret_cast<FarWaterDistanceFn>(GetProcAddress(companionModule, "HorizonFix_GetFarWaterDistance"));
 		if (!farWaterDistanceFn)
 			logger::info("[Horizon Fix] HorizonFix plugin does not export its far water distance, sky fog stays at the far plane");
