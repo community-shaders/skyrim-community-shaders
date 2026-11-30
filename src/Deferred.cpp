@@ -7,6 +7,7 @@
 #include "State.h"
 #include "Utils/D3D.h"
 #include "VanillaBinding.h"
+#include "WaterReflectionSchedule.h"
 
 #include "Features/CSEditor.h"
 #include "Features/DynamicCubemaps.h"
@@ -21,6 +22,31 @@
 #include "Features/Upscaling.h"
 
 #include "Hooks.h"
+
+namespace
+{
+	/** @brief The face schedule of the water reflection that owns @p camera, or nullptr for any other cubemap camera. */
+	WaterReflectionSchedule* GetWaterReflectionSchedule(const RE::NiAVObject* camera)
+	{
+		auto* ui = globals::game::ui;
+		if (!ui || ui->IsMenuOpen(RE::MapMenu::MENU_NAME))
+			return nullptr;
+
+		const auto* water = RE::TESWaterSystem::GetSingleton();
+		if (!water)
+			return nullptr;
+		static std::vector<WaterReflectionSchedule> schedules;
+		for (std::uint32_t i = 0; i < water->waterReflections.size(); ++i) {
+			const auto& reflection = water->waterReflections[i];
+			if (reflection && reflection->cubeMapCamera.get() == camera) {
+				if (i >= schedules.size())
+					schedules.resize(i + 1);
+				return &schedules[i];
+			}
+		}
+		return nullptr;
+	}
+}
 
 struct DepthStates
 {
@@ -822,16 +848,24 @@ void Deferred::Hooks::Main_RenderWorld_BlendedDecals::thunk(RE::BSShaderAccumula
 	// After this point, water starts rendering
 };
 
-void Deferred::Hooks::BSCubeMapCamera_RenderCubemap::thunk(RE::NiAVObject* camera, int a2, bool a3, bool a4, bool a5)
+void Deferred::Hooks::BSCubeMapCamera_RenderCubemap::thunk(RE::NiAVObject* camera, int faceMask, bool a3, bool clearScenes, bool a5)
 {
 	auto deferred = globals::deferred;
 	auto state = globals::state;
 
-	deferred->ReflectionsPrepasses();
-	state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections);
-	func(camera, a2, a3, a4, a5);
-	globals::features::viewAtmosphere.Unbind();
-	state->permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections);
+	const auto render = [&](WaterReflectionSchedule::Draw draw) {
+		deferred->ReflectionsPrepasses();
+		state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections);
+		func(camera, draw.faceMask, draw.arg3, draw.clearScenes, draw.arg5);
+		globals::features::viewAtmosphere.Unbind();
+		state->permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections);
+	};
+	const WaterReflectionSchedule::Draw draw{ faceMask, a3, clearScenes, a5 };
+	if (auto* schedule = GetWaterReflectionSchedule(camera)) {
+		schedule->Submit(draw, render);
+	} else {
+		render(draw);
+	}
 }
 
 void Deferred::Hooks::Main_RenderFirstPersonView::thunk(bool a1, bool a2)

@@ -152,7 +152,7 @@ public:
 
 		struct BSCubeMapCamera_RenderCubemap
 		{
-			static void thunk(RE::NiAVObject* camera, int a2, bool a3, bool a4, bool a5);
+			static void thunk(RE::NiAVObject* camera, int faceMask, bool a3, bool clearScenes, bool a5);
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
