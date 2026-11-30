@@ -5,7 +5,6 @@
 #include <cstring>
 
 #include "Deferred.h"
-#include "Features/AtmosphericOptics.h"
 #include "Features/CloudShadows.h"
 #include "Features/DynamicCubemaps.h"
 #include "Features/ExponentialHeightFog.h"
@@ -585,8 +584,6 @@ bool ViewAtmosphere::CompositeEnabled()
 			defines.emplace_back("IBL", "");
 		if (globals::features::dynamicCubemaps.loaded)
 			defines.emplace_back("DYNAMIC_CUBEMAPS", "");
-		if (globals::features::atmosphericOptics.loaded)
-			defines.emplace_back("ATMOSPHERIC_OPTICS", "");
 		if (auto* shader = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\ViewAtmosphere\\Composite.cs.hlsl", defines, "cs_5_0")))
 			mediumCompositeCS.attach(shader);
 	}

@@ -1,5 +1,6 @@
 #include "AtmosphericOptics.h"
 
+#include "Features/PhysicalSky.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "SkySync.h"
@@ -252,7 +253,8 @@ AtmosphericOptics::DayType AtmosphericOptics::GetDay(Display& o_display, float& 
 
 AtmosphericOptics::CommonBufferData AtmosphericOptics::GetCommonBufferData()
 {
-	if (!loaded || !settings.Enabled) {
+	// Physical Sky draws its own halos
+	if (!loaded || !settings.Enabled || globals::features::physicalSky.IsRendering()) {
 		strength = 0.0f;
 		lastUpdate = {};
 		return {};
@@ -309,6 +311,8 @@ void AtmosphericOptics::DrawSettings()
 	constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
 
 	ImGui::Checkbox(T(TKEY("enabled"), "Enabled"), &settings.Enabled);
+	if (globals::features::physicalSky.IsRendering())
+		ImGui::TextDisabled("%s", T(TKEY("physical_sky_note"), "Physical Sky draws its own halos, so these apply to the vanilla sky."));
 	{
 		Display display;
 		float spell = 1.0f;
