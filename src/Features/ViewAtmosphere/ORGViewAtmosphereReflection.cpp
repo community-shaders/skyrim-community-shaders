@@ -40,7 +40,9 @@
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/Buffers/Buffer.h>
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -57,15 +59,16 @@ namespace
 	// After Cloud Shadows' clients in the same step, whose last layer it reads.
 	constexpr std::int32_t kOrder = 100;
 
-	// The gate's entries: the sky SH, the medium, and the clear of the sky SH when the medium stops.
+	// The gate's entries: the sky SH, the medium, the clear of the sky SH when the medium stops, and the medium's history copies.
 	constexpr std::uint32_t kSkyEntry = 0;
 	constexpr std::uint32_t kMediumEntry = 1;
 	constexpr std::uint32_t kClearEntry = 2;
-	constexpr std::uint32_t kEntries = 3;
+	constexpr std::uint32_t kHistoryEntry = 3;
+	constexpr std::uint32_t kEntries = 4;
 
-	// Reflection.cs.hlsl's push block: the shared handles, the sampler, the multiscatter LUT, the headers' 16 EXTERN entries,
+	// Reflection.cs.hlsl's push block: the shared handles, the sampler, the multiscatter LUT, the headers' 18 EXTERN entries,
 	// then the outputs (one for the sky SH, two for the medium).
-	constexpr std::uint32_t kCommonWords = 4 + 1 + 1 + 16;
+	constexpr std::uint32_t kCommonWords = 4 + 1 + 1 + 18;
 	constexpr std::uint32_t kSkyWords = kCommonWords + 1;
 	constexpr std::uint32_t kMediumWords = kCommonWords + 2;
 
@@ -75,8 +78,9 @@ namespace
 
 	using Parameters = std::array<std::uint32_t, 64>;
 	constexpr std::uint32_t kParametersBytes = sizeof(Parameters);
-	// Where flags sits in the parameters: after three 12-word grids and the atlas.
+	// Where flags sits in the parameters: after three 12-word grids and the atlas. The history weight follows it.
 	constexpr std::size_t kFlagsWord = 3 * 12 + 4;
+	constexpr std::size_t kHistoryWord = kFlagsWord + 4;
 
 	/** @brief What the passes read besides their own resources: the client's key. Empty strings and false mean null. */
 	struct ReflectionInputs
@@ -184,6 +188,8 @@ struct ORGViewAtmosphereReflection::Impl
 
 	// Made at Setup and published for the session. One version each.
 	RenderGraph::Frame::DeclaredTexture3D luminance, transmittance;
+	// The medium's last output, which the next run blends with. Copied after each medium run, since the published pair keeps one id.
+	RenderGraph::Frame::DeclaredTexture3D luminanceHistory, transmittanceHistory;
 	RenderGraph::Frame::DeclaredTexture2D skySH;
 	std::unique_ptr<GraphResources::StructuredBuffer> parameters;
 
@@ -194,6 +200,9 @@ struct ORGViewAtmosphereReflection::Impl
 	bool transportWritten = false;  // the sky SH holds a run's output, so it is cleared when the medium stops
 	bool reportedRun = false;       // the first run is logged once
 	std::uint64_t ranFrame = UINT64_MAX;  // the render frame (FrameClock) whose first cubemap render ran the client
+	// The last medium run, for the history rule: the frame it ran in and its flags. UINT64_MAX: no medium since the last stop.
+	std::uint64_t mediumFrame = UINT64_MAX;
+	std::array<std::uint32_t, 4> mediumFlags{};
 
 	/** @brief The null descriptor, made once. */
 	void MakeNull()
@@ -217,6 +226,9 @@ struct ORGViewAtmosphereReflection::Impl
 		luminance = DeclareTexture3D(std::string(kLuminanceId), Dependencies{}, [](const Inputs&) { return MediumDesc(); }, persistent(Birth::Zero()));
 		transmittance = DeclareTexture3D(std::string(kTransmittanceId), Dependencies{}, [](const Inputs&) { return MediumDesc(); }, persistent(Birth::Value({ 1.0f, 1.0f, 1.0f, 1.0f })));
 		skySH = DeclareTexture2D(std::string(kSkySHId), Dependencies{}, [](const Inputs&) { return SkySHDesc(); }, persistent(Birth::Zero()));
+		luminanceHistory = DeclareTexture3D("ViewAtmosphere::ReflectionLuminanceHistory", Dependencies{}, [](const Inputs&) { return MediumDesc(); }, persistent(Birth::Zero()));
+		transmittanceHistory = DeclareTexture3D("ViewAtmosphere::ReflectionTransmittanceHistory", Dependencies{}, [](const Inputs&) { return MediumDesc(); },
+			persistent(Birth::Value({ 1.0f, 1.0f, 1.0f, 1.0f })));
 		D3D11_BUFFER_DESC bufferDesc{};
 		bufferDesc.Usage = D3D11_USAGE_DEFAULT;
 		bufferDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -225,7 +237,8 @@ struct ORGViewAtmosphereReflection::Impl
 		bufferDesc.ByteWidth = kParametersBytes;
 		parameters = std::make_unique<GraphResources::StructuredBuffer>(bufferDesc, 1, std::string(kParametersId),
 			GraphResources::Options{ .lifetime = GraphResources::Lifetime::Persistent });
-		if (!*parameters || !luminance || !*luminance || !transmittance || !*transmittance || !skySH || !*skySH)
+		if (!*parameters || !luminance || !*luminance || !transmittance || !*transmittance || !skySH || !*skySH || !luminanceHistory || !*luminanceHistory ||
+			!transmittanceHistory || !*transmittanceHistory)
 			Fatal("the reflection medium's resources could not be made");
 		if (!PublishedResources::Publish(*luminance) || !PublishedResources::Publish(*transmittance) || !PublishedResources::Publish(*parameters) ||
 			!PublishedResources::Publish(*skySH))
@@ -268,20 +281,32 @@ struct ORGViewAtmosphereReflection::Impl
 		auto* host = RenderGraphRuntime::Get().Host();
 		if (!host)
 			return;
-		ranFrame = RenderGraph::FrameClock::BeginFrame();
+		const auto frame = RenderGraph::FrameClock::BeginFrame();
+		ranFrame = frame;
 		const auto held = client.Held(Anchor::ReflectionsPrepass);
 		Parameters words{};
 		if (held && RunsNow(*held)) {
 			words = ViewAtmosphere::ReflectionParameters(FlagsOf(*held));
+			// As RenderReflection: the history holds only across consecutive medium runs with the same flags.
+			std::array<std::uint32_t, 4> flags{};
+			std::copy_n(words.begin() + kFlagsWord, flags.size(), flags.begin());
+			const bool historyValid = mediumFrame != UINT64_MAX && mediumFrame + 1u == frame && !globals::state->ShouldResetHistory() && flags == mediumFlags;
+			const float historyWeight = historyValid ? std::clamp(globals::features::viewAtmosphere.settings.historyWeight, 0.0f, 0.99f) : 0.0f;
+			words[kHistoryWord] = std::bit_cast<std::uint32_t>(historyWeight);
+			mediumFrame = frame;
+			mediumFlags = flags;
 			gate->OpenDispatch(kSkyEntry, 1, 1, 1);
 			gate->OpenDispatch(kMediumEntry, kMediumGroups[0], kMediumGroups[1], kMediumGroups[2]);
+			gate->OpenDispatch(kHistoryEntry, 1, 1, 1);
 			transportWritten = true;
 			if (!std::exchange(reportedRun, true))
 				logger::info("[ORG] Atmosphere and Fog: the first reflection medium runs at frame {} (flags.y {}, flags.z {}, clouds {})", RenderGraph::FrameClock::BeginFrame(),
 					words[kFlagsWord + 1], words[kFlagsWord + 2], held->clouds);
-		} else if (std::exchange(transportWritten, false)) {
+		} else {
+			mediumFrame = UINT64_MAX;
 			// D3D11's CloudDiffuseTransport() is null without the medium. Zero reads as no transport.
-			gate->OpenDispatch(kClearEntry, 1, 1, 1);
+			if (std::exchange(transportWritten, false))
+				gate->OpenDispatch(kClearEntry, 1, 1, 1);
 		}
 		// Every run copies the parameters, so the faces read no medium on runs without one.
 		latch->WriteValue(host->CurrentRun(), 0, words);
@@ -296,21 +321,25 @@ struct ORGViewAtmosphereReflection::Impl
 		const auto cloud = [&](std::string_view a_id) { return a_inputs.clouds ? Bind::Published(a_id) : null; };
 		// In Reflection.cs.hlsl's list order: its own resources, then the headers'. The transport (t70), the environment SH (t76) and
 		// the sky SH (t77) follow, then the rest of the headers' and the outputs.
-		const std::vector<Bind> common{ Bind::Shared(), Bind::Handle(sampler.Index()), Bind::Published(ORGPhysicalSky::kMultiscatterLutId), Bind::Published(kParametersId),
-			Bind::Published(ORGPhysicalSky::kTransmittanceLutId), Bind::Published(ORGPhysicalSky::kSkyViewLutId), Bind::Published(ORGPhysicalSky::kApLutId),
-			Bind::Published(ORGPhysicalSky::kDiskPhaseLutId), cloud(ORGVolumetricClouds::kShadowVolumeId), cloud(ORGVolumetricClouds::kCloudShadowMeanId),
-			cloud(ORGVolumetricClouds::kVolCubeTrId), cloud(ORGVolumetricClouds::kVolCubeLumId), cloud(ORGVolumetricClouds::kVolCubeDepthId) };
+		// The parameters are followed by the medium's history (t125, t126), which only the medium reads.
+		const auto common = [&](Bind a_luminanceHistory, Bind a_transmittanceHistory) {
+			return std::vector<Bind>{ Bind::Shared(), Bind::Handle(sampler.Index()), Bind::Published(ORGPhysicalSky::kMultiscatterLutId), Bind::Published(kParametersId),
+				std::move(a_luminanceHistory), std::move(a_transmittanceHistory), Bind::Published(ORGPhysicalSky::kTransmittanceLutId),
+				Bind::Published(ORGPhysicalSky::kSkyViewLutId), Bind::Published(ORGPhysicalSky::kApLutId), Bind::Published(ORGPhysicalSky::kDiskPhaseLutId),
+				cloud(ORGVolumetricClouds::kShadowVolumeId), cloud(ORGVolumetricClouds::kCloudShadowMeanId), cloud(ORGVolumetricClouds::kVolCubeTrId),
+				cloud(ORGVolumetricClouds::kVolCubeLumId), cloud(ORGVolumetricClouds::kVolCubeDepthId) };
+		};
 		const auto environment = a_inputs.ibl ? Bind::Published(ORGIBL::kEnvId) : null;
 		const std::vector<Bind> tail{ a_inputs.probes ? Bind::Published(ORGSkylighting::kProbeArrayId) : null,
 			a_inputs.terrain ? Bind::Published(ORGTerrainShadows::kShadowHeightId) : null,
 			a_inputs.cloudLayer.empty() ? null : Bind::Published(a_inputs.cloudLayer, static_cast<std::uint32_t>(org::SRVViewType::TextureCube)) };
 		// The sky SH pass reads neither the transport nor a sky SH, as RenderReflection binds them null.
-		auto skyBindings = common;
+		auto skyBindings = common(null, null);
 		skyBindings.insert(skyBindings.end(), { null, environment, null });
 		skyBindings.insert(skyBindings.end(), tail.begin(), tail.end());
 		skyBindings.push_back(Bind::Uav(*skySH));
 		// The medium reads the sky SH as IBL's sky SH, and its second row as the cloud diffuse transport.
-		auto mediumBindings = common;
+		auto mediumBindings = common(Bind::Srv(*luminanceHistory), Bind::Srv(*transmittanceHistory));
 		mediumBindings.insert(mediumBindings.end(), { Bind::Srv(*skySH), environment, Bind::Srv(*skySH) });
 		mediumBindings.insert(mediumBindings.end(), tail.begin(), tail.end());
 		mediumBindings.push_back(Bind::Uav(*luminance));
@@ -323,6 +352,18 @@ struct ORGViewAtmosphereReflection::Impl
 		builder.Add(AnchorPasses::ClearOf("sky-sh.clear", *skySH, {}, kClearEntry));
 		builder.Add(AnchorPasses::Dispatch{ .name = "sky-sh", .program = skyProgram.Get(), .bindings = std::move(skyBindings), .gate = kSkyEntry });
 		builder.Add(AnchorPasses::Dispatch{ .name = "medium", .program = mediumProgram.Get(), .bindings = std::move(mediumBindings), .gate = kMediumEntry });
+		// The next run's history. RenderReflection ping-pongs its pair instead; the readers here keep one id.
+		const auto keep = [&](std::string a_name, const GraphResources::Texture3D& a_from, const GraphResources::Texture3D& a_to) {
+			builder.Add(AnchorPasses::Copy{ .name = std::move(a_name),
+				.source = AnchorPasses::TextureOf(a_from),
+				.target = AnchorPasses::TextureOf(a_to),
+				.width = kMediumSize,
+				.height = kMediumSize,
+				.gate = kHistoryEntry,
+				.depth = kMediumSize });
+		};
+		keep("luminance-history", *luminance, *luminanceHistory);
+		keep("transmittance-history", *transmittance, *transmittanceHistory);
 		if (builder.Failed()) {
 			logger::error("[ORG] Atmosphere and Fog: the reflection medium's passes: {}", builder.Failure());
 			return false;
@@ -334,6 +375,8 @@ struct ORGViewAtmosphereReflection::Impl
 		a_client.registerResources = [state = a_self](org::RenderGraph& a_graph) {
 			state->luminance->Register(a_graph);
 			state->transmittance->Register(a_graph);
+			state->luminanceHistory->Register(a_graph);
+			state->transmittanceHistory->Register(a_graph);
 			state->skySH->Register(a_graph);
 			state->parameters->Register(a_graph);
 		};

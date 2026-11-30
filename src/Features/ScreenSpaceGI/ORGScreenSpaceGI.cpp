@@ -74,10 +74,10 @@ namespace
 
 	constexpr std::array<StepInfo, kSteps> kStepInfo{ {
 		{ "prefilter-depths", "ScreenSpaceGI/prefilterDepths.cs.hlsl", 1 + kMips },
-		{ "radiance-disocc", "ScreenSpaceGI/radianceDisocc.cs.hlsl", 10 + 6 },
+		{ "radiance-disocc", "ScreenSpaceGI/radianceDisocc.cs.hlsl", 11 + 6 },
 		{ "prefilter-radiance", "ScreenSpaceGI/prefilterRadiance.cs.hlsl", 1 + kMips },
 		{ "prefilter-normal", "ScreenSpaceGI/prefilterNormal.cs.hlsl", 1 + kMips },
-		{ "gi", "ScreenSpaceGI/gi.cs.hlsl", 10 + 5 },
+		{ "gi", "ScreenSpaceGI/gi.cs.hlsl", 10 + 6 },
 		{ "blur", "ScreenSpaceGI/blur.cs.hlsl", 5 + 3 },
 		{ "upsample", "ScreenSpaceGI/upsample.cs.hlsl", 5 + 4 },
 	} };
@@ -235,9 +235,10 @@ namespace
 		return !(a_step == kUpsample && a_config.resolutionMode == 0);
 	}
 
+	/** @brief Only gi.cs's GI path reads the prefiltered radiance. */
 	bool UsesStep(const Config& a_config, std::uint32_t a_step)
 	{
-		return !(a_step == kBlur && !a_config.blur) && !(a_step == kUpsample && a_config.FullRes());
+		return !(a_step == kBlur && !a_config.blur) && !(a_step == kUpsample && a_config.FullRes()) && !(a_step == kPrefilterRadiance && !a_config.gi);
 	}
 
 	using Defines = std::vector<std::pair<std::wstring, std::wstring>>;
@@ -364,7 +365,7 @@ namespace
 	struct OutputInfo
 	{
 		const char* name;         // the published, exported texture
-		const char* partnerName;  // its partner, not exported: the history below full resolution
+		const char* partnerName;  // its partner, not exported: the history below full resolution, and AO's history at it too
 		const char* scratchName;  // the scratch at full resolution, a declared transient
 		DXGI_FORMAT format;
 		std::string_view id;
@@ -381,10 +382,12 @@ namespace
 	/**
 	* @brief Declared at setup and kept. The textures the next frame reads are declared on the display size and the settings
 	* that make them exist; each is one texel while that is off (the existence rule), so no slot ever goes away.
-	* Each composite input has one published slot. At full resolution it is also the history. The chain reprojects into a
-	* scratch there, which the disocclusion pass writes and GI reads in the same run, so it is a declared transient: the frame
-	* placement may share its bytes. Below full resolution the partner is the history and the upsample writes the output.
-	* Each partner exists only below full resolution and each scratch only at it, so a mode change is a new version of each.
+	* Each composite input has one published slot. At full resolution it is also the history, except AO: its history is linear
+	* and its output is resolved, so the AO partner is the history at every resolution and GI writes the resolved output. The
+	* chain reprojects into a scratch at full resolution, which the disocclusion pass writes and GI reads in the same run, so it
+	* is a declared transient: the frame placement may share its bytes. Below full resolution the partner is the history and the
+	* upsample writes the output. The other partners exist only below full resolution and each scratch only at it, so a mode
+	* change is a new version of each.
 	*/
 	struct Fixed
 	{
@@ -431,6 +434,8 @@ namespace
 		const GraphResources::Texture2D *accum = nullptr, *prevGeo = nullptr, *ao = nullptr, *y = nullptr, *coCg = nullptr, *spec = nullptr;
 		// Written by the disocclusion pass and, below full resolution, by the upsample.
 		const GraphResources::Texture2D *aoScratch = nullptr, *yScratch = nullptr, *coCgScratch = nullptr, *specScratch = nullptr;
+		// The resolved AO GI writes at full resolution. Below it the upsample resolves AO into its output.
+		const GraphResources::Texture2D* aoResolved = nullptr;
 
 		std::vector<const Texture*> Transients() const
 		{
@@ -473,8 +478,9 @@ namespace
 			add(UavMips(s.workingDepth.get()));
 			break;
 		case kRadianceDisocc:
+			// The scene depth masks the sky out of the radiance.
 			add({ Srv(in.main), Srv(s.workingDepth.get()), Srv(in.normalRoughness), Srv(s.prevGeo), Srv(in.motionVectors),
-				Srv(s.accum), Srv(s.ao), Srv(s.y), Srv(s.coCg), Srv(s.spec),
+				Srv(s.accum), Srv(s.ao), Srv(s.y), Srv(s.coCg), Srv(s.spec), Srv(in.depth),
 				Uav(s.radianceTemp.get()), Uav(s.accumScratch.get()), Uav(s.aoScratch), Uav(s.yScratch),
 				Uav(s.coCgScratch), Uav(s.specScratch) });
 			break;
@@ -490,7 +496,7 @@ namespace
 			add({ Srv(s.workingDepth.get()), Srv(in.normalRoughness), Srv(s.radiance.get()), Srv(in.noise), Srv(s.accumScratch.get()),
 				Srv(s.yScratch), Srv(s.coCgScratch), Srv(s.specScratch), Srv(s.normal.get()), Srv(s.aoScratch),
 				Uav(s.ao), Uav(blur ? yBlurInput : s.y), Uav(blur ? coCgBlurInput : s.coCg), Uav(s.spec),
-				Uav(s.prevGeo) });
+				Uav(s.prevGeo), Uav(s.aoResolved) });
 			break;
 		case kBlur:
 			add({ Srv(s.workingDepth.get()), Srv(in.normalRoughness), Srv(s.accumScratch.get()), Srv(yBlurInput),
@@ -571,12 +577,15 @@ struct ORGScreenSpaceGI::Impl
 		const bool on = config.enabled;
 
 		if (on) {
-			// At full resolution the published outputs are the history; below it the upsample writes them.
+			// At full resolution the published outputs are the history; below it the upsample writes them. AO's history is
+			// always its partner, and at full resolution GI writes the resolved AO into the output.
 			const auto& history = config.FullRes() ? fixed->outputs : fixed->partners;
 			const auto& scratch = config.FullRes() ? fixed->scratch : fixed->outputs;
 			state->accum = fixed->accum.Get();
 			state->prevGeo = fixed->prevGeo.Get();
-			state->ao = history[kAo].Get();
+			state->ao = fixed->partners[kAo].Get();
+			if (config.FullRes())
+				state->aoResolved = fixed->outputs[kAo].Get();
 			state->y = history[kY].Get();
 			state->coCg = history[kCoCg].Get();
 			state->aoScratch = scratch[kAo].Get();
@@ -589,7 +598,8 @@ struct ORGScreenSpaceGI::Impl
 			const auto& size = a_shape.size;
 			state->workingDepth = MakeTransient(DXGI_FORMAT_R16_FLOAT, kMips, "SSGI::WorkingDepth", size);
 			state->normal = MakeTransient(DXGI_FORMAT_R8G8_UNORM, kMips, "SSGI::Normal", size);
-			state->radiance = MakeTransient(DXGI_FORMAT_R11G11B10_FLOAT, kMips, "SSGI::Radiance", size);
+			if (config.gi)
+				state->radiance = MakeTransient(DXGI_FORMAT_R11G11B10_FLOAT, kMips, "SSGI::Radiance", size);
 			state->radianceTemp = MakeTransient(DXGI_FORMAT_R11G11B10_FLOAT, 1, "SSGI::RadianceTemp", size);
 			state->accumScratch = MakeTransient(DXGI_FORMAT_R8_UNORM, 1, "SSGI::AccumFramesScratch", size);
 			if (config.blur) {
@@ -725,7 +735,7 @@ bool ORGScreenSpaceGI::Setup(const D3D11_TEXTURE2D_DESC& a_main)
 		// version is born zero on the lane. A new configuration or a reset (historyResets) is a new version at the same size,
 		// so the history never carries over a change, and no pass clears it.
 		const auto& feature = globals::features::screenSpaceGI;
-		// A partner exists only below full resolution, where it is the history.
+		// A partner exists only below full resolution, where it is the history. AO's partner always exists.
 		const auto declare = [&](const char* a_name, DXGI_FORMAT a_format, bool a_exported, bool a_specular, bool a_partner) {
 			auto dependencies = DependsOn(Vars::DisplaySize(), s.Enabled, s.EnableGI, s.EnableExperimentalSpecularGI, s.ResolutionMode,
 				s.EnableTemporalDenoiser, s.EnableBlur, feature.historyResets);
@@ -771,7 +781,7 @@ bool ORGScreenSpaceGI::Setup(const D3D11_TEXTURE2D_DESC& a_main)
 			const auto& info = kOutputInfo[i];
 			// The composite's inputs are exported to D3D11, so they are never aliased while D3D11 reads them.
 			fixed->outputs[i] = declare(info.name, info.format, true, i == kSpecular, false);
-			fixed->partners[i] = declare(info.partnerName, info.format, false, i == kSpecular, true);
+			fixed->partners[i] = declare(info.partnerName, info.format, false, i == kSpecular, i != kAo);
 			fixed->scratch[i] = declareScratch(info.scratchName, info.format, i == kSpecular);
 		}
 		bool made = fixed->pointSampler && fixed->linearSampler && fixed->latch && fixed->gate;

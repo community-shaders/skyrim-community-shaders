@@ -16,6 +16,7 @@
 	X(SRV, Texture2D<half4>, srcPrevIlY, 7)             \
 	X(SRV, Texture2D<half2>, srcPrevIlCoCg, 8)          \
 	X(SRV, Texture2D<half4>, srcPrevGISpecular, 9)      \
+	X(SRV, Texture2D<float>, srcNDCDepth, 10)           \
 	X(UAV, RWTexture2D<float3>, outRadianceDisocc, 0)   \
 	X(UAV, RWTexture2D<unorm float>, outAccumFrames, 1) \
 	X(UAV, RWTexture2D<float>, outRemappedAo, 2)        \
@@ -31,11 +32,6 @@ ORG_PUSH_BLOCK(RADIANCE_DISOCC_RESOURCES(ORG_HANDLE))
 #include "ScreenSpaceGI/common.hlsli"
 
 RADIANCE_DISOCC_RESOURCES(ORG_RESOURCE)
-// The graph path does not bind the scene depth here yet; it keeps sampling the scene radiance with sky pixels included.
-#if !defined(CS_ORG_BINDLESS)
-#	define SSGI_SKY_EXCLUDED_RADIANCE
-Texture2D<float> srcNDCDepth : register(t10);
-#endif
 
 #if defined(TEMPORAL_DENOISER) || defined(HALF_RATE)
 #	define REPROJECTION
@@ -88,9 +84,7 @@ void readHistory(
 /** @brief Scene radiance with sky pixels excluded, so the physical sky sun disc cannot leak into GI through mip filtering. */
 half3 LoadSurfaceRadiance(uint2 pixCoord, float2 texCoord)
 {
-#ifndef SSGI_SKY_EXCLUDED_RADIANCE
-	return FULLRES_LOAD(srcDiffuse, pixCoord, texCoord, samplerLinearClamp).rgb;
-#elif defined(HALF_RES) || defined(QUARTER_RES)
+#if defined(HALF_RES) || defined(QUARTER_RES)
 	// texCoord sits on a full-res texel corner, so the gather footprint matches the bilinear one.
 	const float4 surfaceMask = srcNDCDepth.GatherRed(samplerPointClamp, texCoord) < 1.0;
 	const float surfaceCount = dot(surfaceMask, 1.0.xxxx);
