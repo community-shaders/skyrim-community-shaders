@@ -1,6 +1,7 @@
 # The cadence shot comparison's steps (tools/cs-test/cadence.py): the game held as still as it goes, so shots of a normal run and
 # of a cadence run (snapshot.cadence) compare. God mode, AI off, time of day stopped, the HUD off and a fixed game step; a shot of
-# the save's exterior (outside Whiterun) from the free camera, then one in Dragonsreach after a coc, each once it settled. Steps count game frames
+# the save's exterior (outside Whiterun) from the free camera, then one in Dragonsreach after a coc (the free camera off for it
+# and on again after), each once it settled. Steps count game frames
 # (snapshots), so each shot is at the same game time with any cadence. The exterior's floor is high (wind moves the trees and
 # grass); Dragonsreach is the precise one. One coc only: a second one from a repeated render can crash (snap2-cadence.md).
 # Compose it: native-vulkan+cadence-still, guest+cadence-still.
@@ -46,7 +47,7 @@ do = "console"
 arg = "tfc"
 
 # A fixed game step (iFPSClamp's 60 updates a second) from here on: every update advances the same game time, whatever the
-# render rate. The free camera stays on through the coc, so the camera does not drift in Dragonsreach either.
+# render rate.
 [[steps]]
 at = "previous"
 frames = 0
@@ -59,6 +60,14 @@ frames = 600
 do = "shot"
 arg = "exterior"
 
+# The free camera off before the coc: it keeps its position through a coc, so it would look at Dragonsreach's coordinates
+# from the exterior's place and see an empty world. It goes on again in Dragonsreach, where it holds the view still.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tfc"
+
 [[steps]]
 at = "previous"
 frames = 1
@@ -67,7 +76,13 @@ arg = "coc WhiterunDragonsreach"
 
 [[steps]]
 at = "world-ready"
-frames = 600
+frames = 30
+do = "console"
+arg = "tfc"
+
+[[steps]]
+at = "previous"
+frames = 570
 do = "shot"
 arg = "interior"
 
