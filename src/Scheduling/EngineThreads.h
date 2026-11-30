@@ -2,10 +2,9 @@
 
 // Priorities CS sets on Skyrim's own threads (docs/development/plans/cpu-scheduling.md, phase 1).
 //
-// JobListManager's serving thread runs the frame's job lists in order each update. Every BSThread starts below normal, so it
-// competed with CS's below-normal preparation workers; it is raised to above normal. The main thread is not raised yet: it
-// spins on SwitchToThread in JobList::Finish while normal JobThreads run the list, and above normal that spin could starve
-// them (phase 3 raises it with the Finish hook).
+// JobListManager's serving thread runs the frame's job lists in order each update. Every BSThread starts below normal; the
+// serving thread is raised to above normal so the lists it orders do not wait behind CS's workers. The main thread is raised
+// by Scheduling::EngineJobs::Install, whose wait blocks instead of spinning.
 
 namespace Scheduling::EngineThreads
 {
