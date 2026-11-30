@@ -54,6 +54,9 @@ namespace DCLF::ShadowCameras
 	/** @brief NiCullingProcess::SetFrustum's planes, ported from FUN_140d32cc0. */
 	void FrustumPlanes(const RE::NiFrustum& a_frustum, const RE::NiTransform& a_world, Planes& a_out);
 
+	/** @brief Turns each side of a perspective frustum outwards by a_radians (each side's angle capped at about 86 degrees). */
+	void WidenFrustum(RE::NiFrustum& a_frustum, float a_radians);
+
 	/** @brief A camera's eye, then its far rectangle's corners, in the order FUN_14150aba0 (AE; SE FUN_14131e000) builds them. */
 	using Corners = std::array<std::array<float, 3>, 5>;
 	/** @brief The eye and far corners of a_camera's view frustum (Corners). */
