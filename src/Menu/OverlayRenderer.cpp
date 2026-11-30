@@ -24,6 +24,7 @@
 #include "Menu/SettingsTabRenderer.h"
 #include "Presets/UnifiedPresetCatalog.h"
 #include "RenderGraph/Async/Lanes.h"
+#include "RenderGraph/ProgramService.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "Util.h"
@@ -39,15 +40,18 @@ namespace
 {
 	std::unordered_map<ImGuiID, float> s_windowOverlapAlpha;
 
-	/** @brief Standalone (feature) shader compiles, sampled once per frame by TrackFeatureShaderBatch. */
+	/**
+	* @brief Feature shader builds, sampled once per frame by TrackFeatureShaderBatch: D3D11's standalone compiles and, in the graph
+	* modes, the graph's program builds. DCLF's pipeline precompile has its own bar.
+	*/
 	uint32_t s_featureShadersPending = 0;
 	/** @brief Largest pending count since the queue last drained; the cache only tracks what is left. */
 	uint32_t s_featureShaderBatchSize = 0;
 
-	/** @brief Samples the standalone compile queue; must run every frame so a drained queue resets the batch. */
+	/** @brief Samples the standalone compile queue and the graph's program builds; must run every frame so a drained queue resets the batch. */
 	void TrackFeatureShaderBatch()
 	{
-		s_featureShadersPending = globals::shaderCache->GetStandalonePending();
+		s_featureShadersPending = globals::shaderCache->GetStandalonePending() + RenderGraph::Programs::PendingBuilds();
 		s_featureShaderBatchSize = s_featureShadersPending ? (std::max)(s_featureShaderBatchSize, s_featureShadersPending) : 0;
 	}
 

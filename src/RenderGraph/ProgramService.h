@@ -65,11 +65,14 @@ namespace RenderGraph::Programs
 		 * @brief Render thread. Posts a_build as a slot the next Collect checks. Fatal when the pool refuses it. a_gates: no revision
 		 * starts while it builds. JoinSetup waits for every slot either way.
 		 */
-		inline std::shared_ptr<Slot> Queue(std::string a_label, std::function<std::shared_ptr<const void>()> a_build, bool a_gates)
-		{
-			return Service().Queue(std::move(a_label), std::move(a_build), a_gates);
-		}
+		std::shared_ptr<Slot> Queue(std::string a_label, std::function<std::shared_ptr<const void>()> a_build, bool a_gates);
 	}
+
+	/**
+	 * @brief Any thread. The builds queued through this header that have not finished yet, for the overlay's progress bar. A build
+	 * counts from its queue until its slot drops the build function, after it ran or when the pool refused it.
+	 */
+	std::uint32_t PendingBuilds();
 
 	/**
 	 * @brief A fixed program queued at setup. Copy it freely. Get is fatal before the build is done. Read it in passes and in
@@ -82,8 +85,8 @@ namespace RenderGraph::Programs
 	 * @brief Render thread, at setup. Queues a_desc's build on the programs pool, and resolves its common defines here. a_owner
 	 * names the feature in the logs. An empty handle without the graph.
 	 */
-	inline Fixed<RasterProgram> Queue(std::string_view a_owner, RasterProgram::Desc a_desc) { return Service().Queue(a_owner, std::move(a_desc)); }
-	inline Fixed<ComputeProgram> Queue(std::string_view a_owner, ComputeProgram::Desc a_desc) { return Service().Queue(a_owner, std::move(a_desc)); }
+	Fixed<RasterProgram> Queue(std::string_view a_owner, RasterProgram::Desc a_desc);
+	Fixed<ComputeProgram> Queue(std::string_view a_owner, ComputeProgram::Desc a_desc);
 
 	/**
 	 * @brief Render thread. Collects the finished builds. Fatal when a build failed. True when no gating build is in flight, such

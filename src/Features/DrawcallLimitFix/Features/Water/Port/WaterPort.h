@@ -351,7 +351,7 @@ namespace DCLF::Features::Water::Port
 	/** @brief The hooks that change what a water draw binds rather than its constants. */
 	struct BindingRewrites
 	{
-		bool physicalSkySampler = false;  // Physical Sky binds its own sampler at s13 after SetupGeometry
+		bool physicalSkySampler = false;  // Physical Sky binds its own sampler at s13 for the batch (SetupTechnique)
 		bool nullReflectionCube = false;  // the cubemap fix unbinds t3 when it holds kREFLECTIONS (interiors, not the map menu)
 	};
 	BindingRewrites EvaluateBindingRewrites(const FrameInputs& a_frame);

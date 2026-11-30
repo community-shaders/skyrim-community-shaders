@@ -567,6 +567,17 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     **Next:** register test switches (engine targets as placement candidates; forced new heaps at a version change), since
     cs-test refuses unregistered `--set env.X`, and repeat the run several times with each. Details:
     `plans/org-placement-relocation-log.md`, entry 35.
+-   **Subsurface Scattering has no face rect on the graph: its passes run over the whole render area.** Upstream #3276 (sync
+    batch 18) runs the SSS passes only over a padded screen rect around the faces drawn this frame. D3D11 builds the rect in
+    the `BSLightingShader_SetupSkin` hook: each facegen pass adds its geometry's world bound to `SubsurfaceScattering::skinBounds`,
+    and `GetDispatchRect` projects the spheres, padded by the blur reach, to the screen. Native and DCLF draw skin indirectly,
+    so `SetupSkin` never fires for those faces. DCLF's colour commit only marks the frame `skinBounds.fullScreen`, and the ORG
+    port (`ORGSubsurfaceScattering`) dispatches the whole area in every graph mode, guest included. The image is the same as
+    D3D11's; only the saving is missing (user decision Q1, 2026-11-29).
+    **Next:** DCLF publishes the world bounds of the facegen objects it drew this frame, from its node records, as a per-frame
+    output. The ORG commit projects them with the snapshot's frame camera (`Snapshot::FrameCamera`, not `frameBufferCached`),
+    with the same padding, and dispatches that rect with its origin in `PerFrameSSS.DispatchOrigin`. Worth doing only if SSS
+    shows up in native GPU timings.
 
 ## Accepted differences
 
