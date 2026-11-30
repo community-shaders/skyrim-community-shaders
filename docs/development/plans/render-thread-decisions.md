@@ -2152,3 +2152,31 @@ pushes until the user is back.
 
      Director check (60f28b29f, /O2, fresh stage dir2): quick in four modes, pose-watch, lane-tour2 passed. A long-lived stage
      (dir) made Vulkan's startup program batch wait 35-40 s on every boot; a fresh stage of the same build waits ~1 s.
+
+307. vis-defects: Effects11's graph FX chain reads kMAIN and writes the world chain's final target whenever CS's steps draw the post chain
+     (ImageSpace::ChainSceneTargets), as the chain's own tonemap step does, since the engine's tonemap call names targets those steps
+     neither fill nor read; this fixes the near-black Effects11 image in guest and native. Native's player sinking through Riverwood's
+     dock (unsupported on a slanted edge contact that D3D11 supports), the dusk water haze, guest's water ripple scale and SSR, and the
+     warmer storm haze are noted with evidence for later work.
+     Director merge f6c41f934; items 2-5 went to lead vis2.
+
+308. **rw-b5c: the overlapped lane** ([rw-b5c.md](rw-b5c.md)). In native with 8 or more CPUs, a decoupled lane pass waits
+     only for list 4 (the Havok step, kept for the world lock); lists 5-7 run beside the main passes and are joined at the next lane pass
+     or at a pass start that finds them done, which is the sync point. Engine-wide jobs leave the tail for the main thread (Garbage, Ref
+     movement and Havok reset at list 4's end; Post process, PostAIJobUpdate, Face morphing and Post reset at the join; Poll controls on
+     the main thread every pass); CS's capture is protected by a read window that the tail's writers (actor world pass jobs, Particles,
+     Animated cell object update) wait for; the stage reset is kept while a tail runs; 13 frame-time reads in the tail are patched to the
+     lane step's copies, among them a new one (the keyframed-body drive's Havok step time, AE 78100) that had made the Havok step 6x
+     slower. The TexcoordOffset buffer flips once a lane step and DCLF reads texture transforms once a step. crowd-anim 16 CPUs: 380-383
+     against 341-348 main iterations a second at 80 bandits; the fall from 0 to 80 is still about a third (the Havok step in the lane
+     pass, CS's per-NPC capture, physics plugins). Section 6 lists where CS's live reads still join the lanes, for the snapshot round.
+     Director merge ca292a258. The rest of "flat" needs a Havok world split (or a kinematic player between steps) and the user's snapshot-based replacement of CS's reading lock (noted for later).
+
+309. **lane-hang: the lane-combat hang and AddIdle starvation** ([lane-hang.md](lane-hang.md)). The hang in rw-b5c's
+     lane-combat run was a lost wake in `EngineJobs::Wait`, not the overlap: a non-helping waiter read the list's progress count after
+     its done check, so a worker ending the list in between went unseen; the wait now reads the count first (widened window: 3 of 3 hung
+     before, 0 after; under a CPU burner 0 hangs in 6 lane-combat runs). With a capped rate every main tick had a tail beside it and the
+     AddIdle callbacks starved; the tick now joins a done tail, or any tail after 100 ms of skipped idle callbacks. The overlap stays on
+     by default. The Havok step is not slower with the overlap (1.17-1.33 ms at 80 bandits on, off and at ca292a258; rw-b5c's 1.8 was a
+     4.9 s window cut by the stall probe's buffer).
+     Director merge 5458d1d3f; check (/O2, stage dir2): quick in four modes, lane-combat, pose-watch, first-person-switch passed.
