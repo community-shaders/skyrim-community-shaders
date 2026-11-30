@@ -1,6 +1,7 @@
 #include "Game.h"
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
 
 #include <atomic>
 #include <cmath>
@@ -332,7 +333,8 @@ namespace Util
 
 	ScreenRect ProjectBoxToScreenRect(const float3& a_center, const float3& a_halfExtent, float2 a_size)
 	{
-		const auto& frameBuffer = globals::game::frameBufferCached;
+		// The frame's camera: native's own, else the engine's cached block (Snapshot::FrameCamera).
+		const auto& frameBuffer = Snapshot::FrameCamera::Main();
 		const auto camera = frameBuffer.GetCameraPosAdjust();
 		const auto matrix = frameBuffer.GetCameraViewProjUnjittered().Transpose();
 
