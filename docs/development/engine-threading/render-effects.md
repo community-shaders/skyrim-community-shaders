@@ -5,6 +5,13 @@ particles, effect shaders and hit effects, decals and blood, grass, ImageSpace m
 `BSGraphics` state the game thread changes. Read-only study: Ghidra over HTTP (AE 1.6.1170 and SE 1.5.97 programs), CS source at
 `org_integration` d1c48b7c6, and the existing docs. No code changed.
 
+> **CS's side has changed since this map.** It describes CS at org_integration d1c48b7c6. Stage A replaced the engine-read
+> window, its leases, `WindowWriters` and the close's wait with one copy group per update that starts at the render-safe
+> barrier and whose end signals stages 5-9 (`Snapshot::CopyGroup`, [../plans/rw-stagea.md](../plans/rw-stagea.md), decision
+> 295). The post-render list's Sky, Shared particles and Update grass jobs run on the main thread at the frame-job wait
+> ([../plans/rw-b2.md](../plans/rw-b2.md)), and the simulation lane splits Main::Update into passes
+> ([../plans/rw-b5.md](../plans/rw-b5.md)). The engine's side is unchanged.
+
 Conventions:
 
 - Ids are address-library ids, written SE / AE. Addresses are AE unless marked SE.
