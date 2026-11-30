@@ -2046,8 +2046,7 @@ bool PhysicalSky::ShadersOK()
 								   texCloudHeightBounds && texCloudHeightBoundsTiles && texCloudWeatherBounds && cloudAmbientVolumeCB &&
 								   // The graph declares the ambient transport volumes, which it makes at setup (EnsureCloudAmbientTransportResources).
 								   (!graphClouds || texCloudAmbientSweep) &&
-								   // Only the D3D11 path keeps a shadow volume history.
-								   (graphClouds || texShadowVolumeHistory) &&
+								   texShadowVolumeHistory &&
 								   texUpperSunDepth && texStormTiles && texShadowVolumeRaw && texCloudShadowMean && texVolCloudAmbientSH && texCloudAmbientPartial &&
 								   texVolTr && texVolLum && texVolAux && texVolLowTr && texVolLowLum && texVolLowAux &&
 								   texVolFilteredTr && texVolFilteredLum && texVolFilteredAux &&
