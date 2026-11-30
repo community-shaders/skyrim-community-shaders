@@ -21,6 +21,7 @@ ORG_PUSH_BLOCK(DIFFUSE_EXTRACTION_RESOURCES(ORG_HANDLE))
 DIFFUSE_EXTRACTION_RESOURCES(ORG_RESOURCE)
 
 [numthreads(8, 8, 1)] void main(uint3 DTid : SV_DispatchThreadID) {
+	DTid.xy += PerFrameSSS.DispatchOrigin;
 	if (any(DTid.xy >= uint2(SharedData::BufferDim.xy)))
 		return;
 

@@ -165,7 +165,7 @@ void SubsurfaceScattering::CalculateKernel(DiffusionProfile& a_profile, Kernel& 
 {
 	uint nSamples = SSSS_N_SAMPLES;
 
-	const float RANGE = nSamples > 20 ? 3.0f : 2.0f;
+	const float RANGE = kKernelRange;
 	const float EXPONENT = 2.0f;
 
 	// Calculate the offsets:
@@ -237,7 +237,53 @@ SubsurfaceScattering::BlurCB SubsurfaceScattering::BuildBlurConstants(int a_mode
 
 	blurCBData.MeanFreePathBase = settings.MeanFreePathBase;
 	blurCBData.MeanFreePathHuman = settings.MeanFreePathHuman;
+	// The whole render area. The D3D11 dispatch sets its rectangle's corner after this; the graph dispatches the whole area.
+	blurCBData.DispatchOrigin[0] = 0;
+	blurCBData.DispatchOrigin[1] = 0;
 	return blurCBData;
+}
+
+void SubsurfaceScattering::SkinBounds::Add(RE::BSGeometry* a_geometry)
+{
+	if (fullScreen)
+		return;
+
+	const auto& bound = a_geometry->worldBound;
+	if (a_geometry->GetFlags().any(RE::NiAVObject::Flag::kFixedBound) || !(bound.radius > 0.0f) || !std::isfinite(bound.radius + bound.center.x + bound.center.y + bound.center.z)) {
+		fullScreen = true;
+		return;
+	}
+
+	spheres.push_back(bound);
+}
+
+float SubsurfaceScattering::GetDispatchPadding() const
+{
+	if (settings.SSMode != 0)
+		return 0.0f;
+
+	// SSSS_FOVY is horizontal: reach is exact in x and scales by height/width in y
+	const auto* graphicsState = CS_ENGINE_READ(GraphicsState, RecordTime, globals::game::graphicsState);
+	const float aspect = std::max(1.0f, (float)graphicsState->screenHeight / (float)graphicsState->screenWidth);
+	const float blur = std::max(settings.BaseProfile.BlurRadius, settings.HumanProfile.BlurRadius);
+	return 2.0f * kKernelRange * blur * aspect;
+}
+
+Util::ScreenRect SubsurfaceScattering::GetDispatchRect() const
+{
+	const auto* graphicsState = CS_ENGINE_READ(GraphicsState, RecordTime, globals::game::graphicsState);
+	const auto size = Util::ConvertToDynamic({ (float)graphicsState->screenWidth, (float)graphicsState->screenHeight }, true);
+	// Skin marked drawn without bounds (Drawcall Limit Fix's indirect draws) takes the whole render area too.
+	if (skinBounds.fullScreen || skinBounds.spheres.empty() || REL::Module::IsVR())
+		return { 0, 0, (uint)std::ceil(size.x), (uint)std::ceil(size.y) };
+
+	Util::ScreenRect rect;
+	const float pad = GetDispatchPadding();
+	for (const auto& sphere : skinBounds.spheres) {
+		const float radius = sphere.radius + pad;
+		rect.Include(Util::ProjectBoxToScreenRect({ sphere.center.x, sphere.center.y, sphere.center.z }, { radius, radius, radius }, size));
+	}
+	return rect;
 }
 
 void SubsurfaceScattering::DrawSSS()
@@ -251,15 +297,21 @@ void SubsurfaceScattering::DrawSSS()
 	// Outside graph mode only: in graph mode the port is active from setup, so the check above returned.
 	if (!validMaterials)
 		return;
+	validMaterials = false;
+
+	const auto rect = GetDispatchRect();
+	if (rect.Empty())
+		return;
 
 	ZoneScoped;
 	CS_GPU_ZONE(globals::state->tracyCtx, "Subsurface Scattering");
 
-	validMaterials = false;
+	const Util::DispatchCount dispatchCount{ (rect.Width() + 7) / 8, (rect.Height() + 7) / 8 };
 
-	auto dispatchCount = Util::GetScreenDispatchCount();
-
-	blurCB->Update(BuildBlurConstants(settings.SSMode.Get()));
+	auto blurConstants = BuildBlurConstants(settings.SSMode.Get());
+	blurConstants.DispatchOrigin[0] = rect.left;
+	blurConstants.DispatchOrigin[1] = rect.top;
+	blurCB->Update(blurConstants);
 
 	auto renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
 	auto context = globals::d3d::context;
@@ -436,6 +488,9 @@ void SubsurfaceScattering::ApplyCharacterLight(bool a_enabled, float a_strength)
 
 void SubsurfaceScattering::Reset()
 {
+	// Each frame collects the faces it draws (BSLightingShader_SetupSkin).
+	skinBounds.Clear();
+
 	// Native writes the character light on the game side (Snapshot/SideEffects).
 	if (!Snapshot::SideEffects::Installed())
 		ApplyCharacterLight(settings.EnableCharacterLighting.Get() != 0, settings.CharacterLightingStrength.Get());
@@ -551,6 +606,11 @@ void SubsurfaceScattering::BSLightingShader_SetupSkin(RE::BSRenderPass* a_pass)
 	auto state = globals::state;
 
 	if (deferred->deferredPass) {
+		// Same predicate as the shader's mask write
+		const auto technique = SIE::ShaderCache::GetLightingPassTechnique(a_pass->passEnum);
+		if (technique == SIE::ShaderCache::LightingShaderTechniques::Facegen || technique == SIE::ShaderCache::LightingShaderTechniques::FacegenRGBTint)
+			skinBounds.Add(a_pass->geometry);
+
 		if (a_pass->shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kFace, RE::BSShaderProperty::EShaderPropertyFlag::kFaceGenRGBTint)) {
 			bool isBeastRace = true;
 

@@ -53,7 +53,7 @@ UPSAMPLE_RESOURCES(ORG_RESOURCE)
 	float maxd = max4(d);
 	float diffd = maxd - mind;
 	float avg = dot(d, 0.25.xxxx);
-	bool d_edge = (diffd / avg) < 0.1;
+	bool d_edge = (diffd / avg) >= 0.1;
 
 	float ao;
 	float4 y;
@@ -89,7 +89,11 @@ UPSAMPLE_RESOURCES(ORG_RESOURCE)
 #endif
 	}
 
+#ifdef SSGI_RESOLVED_AO_OUTPUT
+	outAo[dtid] = ResolveAO(ao);
+#else
 	outAo[dtid] = ao;
+#endif
 	outIlY[dtid] = y;
 	outIlCoCg[dtid] = coCg;
 #ifdef GI_SPECULAR

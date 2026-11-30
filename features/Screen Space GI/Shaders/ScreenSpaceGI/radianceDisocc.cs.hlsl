@@ -31,6 +31,11 @@ ORG_PUSH_BLOCK(RADIANCE_DISOCC_RESOURCES(ORG_HANDLE))
 #include "ScreenSpaceGI/common.hlsli"
 
 RADIANCE_DISOCC_RESOURCES(ORG_RESOURCE)
+// The graph path does not bind the scene depth here yet; it keeps sampling the scene radiance with sky pixels included.
+#if !defined(CS_ORG_BINDLESS)
+#	define SSGI_SKY_EXCLUDED_RADIANCE
+Texture2D<float> srcNDCDepth : register(t10);
+#endif
 
 #if defined(TEMPORAL_DENOISER) || defined(HALF_RATE)
 #	define REPROJECTION
@@ -79,6 +84,34 @@ void readHistory(
 		wsum += bilinear_weight;
 	}
 };
+
+/** @brief Scene radiance with sky pixels excluded, so the physical sky sun disc cannot leak into GI through mip filtering. */
+half3 LoadSurfaceRadiance(uint2 pixCoord, float2 texCoord)
+{
+#ifndef SSGI_SKY_EXCLUDED_RADIANCE
+	return FULLRES_LOAD(srcDiffuse, pixCoord, texCoord, samplerLinearClamp).rgb;
+#elif defined(HALF_RES) || defined(QUARTER_RES)
+	// texCoord sits on a full-res texel corner, so the gather footprint matches the bilinear one.
+	const float4 surfaceMask = srcNDCDepth.GatherRed(samplerPointClamp, texCoord) < 1.0;
+	const float surfaceCount = dot(surfaceMask, 1.0.xxxx);
+	half3 radiance;
+	[branch] if (surfaceCount == 4)
+	{
+		radiance = srcDiffuse.SampleLevel(samplerLinearClamp, texCoord, 0).rgb;
+	}
+	else
+	{
+		const float4 weights = surfaceMask / max(surfaceCount, 1);
+		radiance = half3(
+			dot(srcDiffuse.GatherRed(samplerPointClamp, texCoord), weights),
+			dot(srcDiffuse.GatherGreen(samplerPointClamp, texCoord), weights),
+			dot(srcDiffuse.GatherBlue(samplerPointClamp, texCoord), weights));
+	}
+	return radiance;
+#else
+	return srcNDCDepth[pixCoord] < 1.0 ? srcDiffuse[pixCoord].rgb : 0;
+#endif
+}
 
 [numthreads(8, 8, 1)] void main(const uint2 pixCoord : SV_DispatchThreadID) {
 	const float2 frameScale = SsgiFrame.FrameDim * SsgiFrame.RcpTexDim;
@@ -157,7 +190,7 @@ void readHistory(
 	half3 radiance = 0;
 #ifdef GI
 	// Keep GI radiance and temporal history independent of scene pre-exposure.
-	radiance = ColorManagement::SceneToLinear(PreExposure::Decode(FULLRES_LOAD(srcDiffuse, pixCoord, uv * frameScale, samplerLinearClamp).rgb) * SsgiFrame.GIStrength);
+	radiance = ColorManagement::SceneToLinear(PreExposure::Decode(LoadSurfaceRadiance(pixCoord, uv * frameScale)) * SsgiFrame.GIStrength);
 	radiance = filterNaN(radiance);
 	radiance = filterInf(radiance);
 	outRadianceDisocc[pixCoord] = radiance;
@@ -171,11 +204,9 @@ void readHistory(
 	if (wsum < 1e-2)
 		prevAccum = prevAccum * 0.5;
 
-	// Reduce max accumulation proportionally to motion vector length.
-	// Fast camera/head movement means history is less trustworthy.
-	float2 motionVec = prev_screen_pos - screen_pos;
-	float motionLen = length(motionVec);
-	float motionMaxAccum = lerp(SsgiFrame.MaxAccumFrames, max(SsgiFrame.MaxAccumFrames * 0.25, 4), saturate(motionLen * 20));
+	// Lag ~ speed x history: cap it at ~16 px of motion at 2160 lines.
+	float2 motionVec = (prev_screen_pos - screen_pos) * float2(SsgiFrame.FrameDim.x * SsgiFrame.RcpFrameDim.y, 1);
+	float motionMaxAccum = min(max((16.0 / 2160.0) / max(length(motionVec), 1e-6), 2.0), SsgiFrame.MaxAccumFrames);
 
 	accum_frames = max(1, min(prevAccum + 1, motionMaxAccum));
 	outAccumFrames[pixCoord] = accum_frames / 255.0;

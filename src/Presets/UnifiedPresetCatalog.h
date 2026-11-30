@@ -87,6 +87,8 @@ public:
 		bool IsE11() const { return type ? *type == PresetType::E11 : hasEffects11; }
 		/** @brief Grouped as CS: the declared type, else whether scene files or form edits were found. */
 		bool IsCS() const { return type ? *type == PresetType::CS : hasCSPresets || hasFormEdits; }
+		/** @brief Ships Effects 11, CS Presets or form edits, so applying it replaces the previous such pack. */
+		bool HasReplaceablePayload() const { return hasEffects11 || hasCSPresets || hasFormEdits; }
 		/** @brief Grouped as Baseline: the declared type, else whether a Baseline folder was found. */
 		bool IsBaseline() const { return type ? *type == PresetType::Baseline : hasBaseline; }
 		/** @brief Grouped under the given type. */
@@ -153,12 +155,18 @@ public:
 	void ReleaseAllArtwork();
 
 	/** @brief Applies Effects11, swaps the Scene Manager overwrite layer to this pack's CS Presets files, and
-	 *  enables its Baseline overwrites. A Baseline-only pack leaves the active pack and scene layer untouched. */
+	 *  enables its Baseline overwrites. A CS or Effects 11 pack also drops the Baseline of the pack it replaces, while a
+	 *  Baseline-only pack stacks on top and leaves the active pack and scene layer untouched. */
 	bool ApplyPack(const std::string& id, bool saveEffects11Current = true);
 
 	/** @brief Turns the active pack off: an Effects 11 pack switches the pipeline to Vanilla,
 	 *  and the scene layer and form edits fall back to the user's own. */
 	void DisableActivePack();
+
+	/** @brief Makes the best shipped default pack active and enables its Baseline the first time it becomes available
+	 *  (every required feature installed) while no other preset is in use. Runs once per session, before features load.
+	 *  @return The applied pack's disableAtBoot object for the caller to merge, or nullopt when none was applied. */
+	std::optional<nlohmann::json> ApplyDefaultPackIfNew();
 
 	/** @brief Ids of packs whose Baseline overwrites are enabled, in layering order (a later pack wins conflicts). */
 	const std::vector<std::string>& GetBaselinePackIds() const { return baselinePackIds; }
@@ -225,6 +233,9 @@ private:
 
 	/** @brief Enables a pack's Baseline overwrites as the last layer and reapplies them to the loaded features. */
 	void EnableBaseline(const PackInfo& pack);
+	/** @brief Removes the Baseline of every enabled pack that also ships CS or Effects 11 content, except keepId,
+	 *  and reverts the boot toggles those packs set to each feature's default. Pure Baseline packs stay stacked. */
+	void RemoveReplaceableBaselines(const std::string& keepId);
 	/** @brief Adds a pack whose Baseline sets settings the user changed to the pending overlap prompt. */
 	void QueueBaselineOverlap(const std::string& packId, const std::vector<Feature*>& features);
 
@@ -243,6 +254,8 @@ private:
 	std::vector<PackInfo> packs;
 	std::string activePackId;
 	std::vector<std::string> baselinePackIds;
+	/// Shipped default packs already available at a past boot, so each is applied at most once.
+	std::vector<std::string> defaultPacksSeen;
 	std::optional<PostProcessingMode::Mode> activePipeline;
 	uint32_t pipelineRevision = 0;
 	/// Pack id → the user's Effects 11 handoff choices for it, over the pack's own sceneControl.

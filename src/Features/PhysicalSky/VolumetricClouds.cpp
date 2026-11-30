@@ -411,7 +411,7 @@ void PhysicalSky::SetupVolumetricResources()
 	// Volumetric cloud constants
 	{
 		volCloudCb = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<VolumetricCloudCB>());
-		cloudDispatchCb = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<std::array<uint32_t, 4>>(), "PhysicalSky::CloudDispatch");
+		cloudDispatchCb = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<Util::ScreenRect>(), "PhysicalSky::CloudDispatch");
 	}
 
 	// Static low-cloud cross-section shown in the Clouds page.
@@ -683,19 +683,23 @@ void PhysicalSky::SetupVolumetricResources()
 			.Texture3D = { .MipSlice = 0, .FirstWSlice = 0, .WSize = kShadowVolD }
 		};
 
+		const auto createShadowVolume = [&](const char* name) {
+			auto texture = eastl::make_unique<Texture3D>(tex3d_desc, name);
+			texture->CreateSRV(srv_desc);
+			texture->CreateUAV(uav_desc);
+			return texture;
+		};
 		if (auto* twin = ORGVolumetricClouds::MakeTexture3D(tex3d_desc, "PhysicalSky::VolumetricCloudShadowVolume", ORGVolumetricClouds::kShadowVolumeId)) {
 			texShadowVolume.reset(twin);
 		} else {
-			texShadowVolume = eastl::make_unique<Texture3D>(tex3d_desc, "PhysicalSky::VolumetricCloudShadowVolume");
-			texShadowVolume->CreateSRV(srv_desc);
-			texShadowVolume->CreateUAV(uav_desc);
+			// The filtered volume and its history swap every frame, so their names alternate. The graph path keeps no history.
+			texShadowVolume = createShadowVolume("PhysicalSky::VolumetricCloudShadowVolume A");
+			texShadowVolumeHistory = createShadowVolume("PhysicalSky::VolumetricCloudShadowVolume B");
 		}
 		if (auto* twin = ORGVolumetricClouds::MakeTexture3D(tex3d_desc, "PhysicalSky::CloudShadowIntegration")) {
 			texShadowVolumeRaw.reset(twin);
 		} else {
-			texShadowVolumeRaw = eastl::make_unique<Texture3D>(tex3d_desc, "PhysicalSky::CloudShadowIntegration");
-			texShadowVolumeRaw->CreateSRV(srv_desc);
-			texShadowVolumeRaw->CreateUAV(uav_desc);
+			texShadowVolumeRaw = createShadowVolume("PhysicalSky::CloudShadowIntegration");
 		}
 
 		// Metadata row plus endpoint-inclusive vertical mean transmittance profile.
@@ -703,6 +707,7 @@ void PhysicalSky::SetupVolumetricResources()
 			ORGVolumetricClouds::kCloudShadowMeanId);
 		if (!graph) {
 			context->ClearUnorderedAccessViewFloat(texShadowVolume->uav.get(), kClearShadowVolume);
+			context->ClearUnorderedAccessViewFloat(texShadowVolumeHistory->uav.get(), kClearShadowVolume);
 			context->ClearUnorderedAccessViewFloat(texShadowVolumeRaw->uav.get(), kClearShadowVolume);
 			context->ClearUnorderedAccessViewFloat(texCloudShadowMean->uav.get(), kClearLuminance);
 		}
@@ -1534,14 +1539,18 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 		}
 		ID3D11UnorderedAccessView* nullUav = nullptr;
 		context->CSSetUnorderedAccessViews(0, 1, &nullUav, nullptr);
+		texShadowVolume.swap(texShadowVolumeHistory);
 		auto* rawShadow = texShadowVolumeRaw->srv.get();
+		auto* shadowHistory = texShadowVolumeHistory->srv.get();
 		context->CSSetShaderResources(14, 1, &rawShadow);
+		context->CSSetShaderResources(38, 1, &shadowHistory);
 		auto* filteredShadow = texShadowVolume->uav.get();
 		context->CSSetUnorderedAccessViews(0, 1, &filteredShadow, nullptr);
 		context->CSSetShader(csVolShadowResample.get(), nullptr, 0);
 		context->Dispatch((kShadowVolW + 7u) / 8u, (kShadowVolH + 7u) / 8u, (kShadowVolD + 3u) / 4u);
 		context->CSSetUnorderedAccessViews(0, 1, &nullUav, nullptr);
 		context->CSSetShaderResources(14, 1, &nullPsShadowSrv);
+		context->CSSetShaderResources(38, 1, &nullPsShadowSrv);
 		globals::profiler->EndPass();
 
 		context->CSSetShaderResources(69, 1, &nullPsShadowSrv);
@@ -1751,7 +1760,7 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 		context->PSSetShaderResources(109, 1, nullOutputs);
 		texVolCubeTr.swap(texVolCubeHistoryTr);
 		const auto voxelRect = voxelCloudManager.ScreenRect(cloudData.bottomZ, lowW, lowH);
-		const bool voxelVisible = voxelRect[2] > voxelRect[0] && voxelRect[3] > voxelRect[1] && !state->isMapMenuOpen;
+		const bool voxelVisible = !voxelRect.Empty() && !state->isMapMenuOpen;
 		texVolCubeLum.swap(texVolCubeHistoryLum);
 		texVolCubeAux.swap(texVolCubeHistoryAux);
 		texLightningCubeMask.swap(texLightningCubeHistory);
@@ -1804,7 +1813,7 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 			context->CSSetUnorderedAccessViews(6, 1, &stormMotionOutput, nullptr);
 			auto stormRect = cloudStormManager.ScreenRect(cloudData.bottomZ, lowW, lowH,
 				{ cloudData.lowCloudTraceBottomAltitude, cloudData.lowCloudTraceTopAltitude }, cloudData.cloudCurvatureRadius);
-			const bool stormVisible = stormRect[2] > stormRect[0] && stormRect[3] > stormRect[1];
+			const bool stormVisible = !stormRect.Empty();
 			cloudDispatchCb->Update(stormRect);
 			auto* dispatchConstants = cloudDispatchCb->CB();
 			context->CSSetConstantBuffers(3, 1, &dispatchConstants);
@@ -1833,8 +1842,8 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 				context->CSSetShader(singleConstants ? csVolMainSingleVolcanic.get() : (volcanic ? csVolMainVolcanic.get() : csVolMainView.get()), nullptr, 0);
 				const uint32_t groupWidth = volcanic ? 16u : 8u;
 				const uint32_t groupHeight = volcanic && !singleConstants ? 4u : 8u;
-				context->Dispatch((stormRect[2] - stormRect[0] + groupWidth - 1u) / groupWidth,
-					(stormRect[3] - stormRect[1] + groupHeight - 1u) / groupHeight, 1);
+				context->Dispatch((stormRect.Width() + groupWidth - 1u) / groupWidth,
+					(stormRect.Height() + groupHeight - 1u) / groupHeight, 1);
 				if (singleConstants) {
 					auto* previous = previousConstants.get();
 					context->CSSetConstantBuffers(0, 1, &previous);

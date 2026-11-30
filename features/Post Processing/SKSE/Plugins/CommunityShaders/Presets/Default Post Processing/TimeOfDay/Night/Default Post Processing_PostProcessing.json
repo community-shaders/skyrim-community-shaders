@@ -1,0 +1,14 @@
+{
+    "Histogram Auto Exposure": {
+        "settings": {
+            "AdaptationRange": {
+                "x": -1.5,
+                "y": 0.5
+            }
+        }
+    },
+    "_feature": "PostProcessing",
+    "_metadata": {
+        "description": "Post Processing scene settings overwrite (Time of Day - Night)"
+    }
+}

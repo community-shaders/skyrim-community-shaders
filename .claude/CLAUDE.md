@@ -98,6 +98,8 @@ Versioning (enforced by `tools/feature_version_audit.py`):
 - ImGui: always pair `BeginTable()` / `EndTable()`; use RAII for style changes.
 - UI components extracted from `Menu` (`src/Menu/*Renderer`) access its private methods via callbacks rather than making them public; UI state lives in `Menu` and is passed to components as parameters.
 - Doxygen comments on public methods.
+- Comments describe the code as it is now: what it does and why (physics, invariants, references, "Mirrors X" sync notes). Record history (what changed, approaches tried, dates) in the commit message. When you change code, rewrite its comment so it describes the new behaviour.
+- Document a feature's behaviour in its code comments, and keep `docs/` for guides that stay true as the code evolves.
 - Minimize D3D state changes and restore state after modifying it. Respect the split between Skyrim's rendering thread and game logic thread.
 - Validate `.ini` files and user settings: malformed configs can crash Skyrim.
 - Features must disable cleanly on shader compilation failure.
@@ -156,7 +158,7 @@ When editing non-English files: translate values only, never keys; keep placehol
 
 Conventional commits, `type(scope): description`, title ≤ 50 chars, body wrapped at 72. Types: `feat`, `fix`, `refactor`, `docs`, `style`, `test`, `chore`.
 
-These drive semantic-release: `feat:` → minor bump, `fix:` → patch, `feat!:` / `BREAKING CHANGE:` → major; the other types release nothing on their own. Pick the type for its version impact: a refactor mislabeled `feat:` forces a minor bump.
+These drive semantic-release: `feat:` → minor bump, `fix:` → patch, `feat!:` / `BREAKING CHANGE:` → major; the other types release nothing on their own, except `chore:` and `refactor:`, which cut a patch on `hotfix/X.Y.x`. Pick the type for its version impact: a refactor mislabeled `feat:` forces a minor bump.
 
 **PRs target `dev`.** `main` is updated only by the release workflows.
 
