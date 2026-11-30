@@ -578,6 +578,16 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     output. The ORG commit projects them with the snapshot's frame camera (`Snapshot::FrameCamera`, not `frameBufferCached`),
     with the same padding, and dispatches that rect with its origin in `PerFrameSSS.DispatchOrigin`. Worth doing only if SSS
     shows up in native GPU timings.
+-   **Native draws no sun glare.** D3D11 and guest draw it (upstream #3256 fixed the third-person case there). The game side is
+    in place: `SunQuery.cpp` writes the sun's visibility from CS's query, so `Sun::Update` sets the glare node's scale and
+    hidden bit. The draw is missing, and it is more than a pass:
+    -   No CS family draws the glare. Sky's family leaves it out (`SkyDraws.cpp` `StagesOf`, sky descriptor 1): with the
+        vertex pull, DXC 1.9 emits invalid SPIR-V for its vertex stage (VUID-10684), so it needs a compiler workaround or a
+        non-pulled vertex path first.
+    -   The glare node is outside the sky batch, so its transform, scale and hidden bit need a place in the snapshot.
+    -   First person's glare draw over the view (`RenderFirstPersonView`, `Native/RenderDepth.h`) was dropped too.
+    **Next:** a native glare pass in the sky family after the sky, fed by the snapshot's glare node, once the vertex stage
+    compiles.
 
 ## Accepted differences
 
