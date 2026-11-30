@@ -32,6 +32,7 @@
 #include "Features/DrawcallLimitFix/Schedule/Schedule.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
 #include "DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
+#include "DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 #include "DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 #include "DrawcallLimitFix/Diagnostics/Hooks.h"
 #include "DrawcallLimitFix/Diagnostics/PlayerParity.h"
@@ -197,6 +198,7 @@ void DrawcallLimitFix::PostPostLoad()
 	logger::info("[DCLF] hook preflight: {} sites checked, no conflicts", DCLF::HookSites::Checked());
 	DCLF::SceneTracker::Get().Install();
 	DCLF::Scene::InstallSceneEvents();
+	DCLF::WriterPublish::Install();
 	// Where the set's members' passes are withheld from the views DCLF draws.
 	DCLF::PassCapture::Get().Install();
 	// After every load, the loading menu stays up until DCLF draws the load's objects.
