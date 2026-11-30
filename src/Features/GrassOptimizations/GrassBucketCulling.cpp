@@ -39,8 +39,11 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera)
 		params.frontDir[0] = wind.direction.x;
 		params.frontDir[1] = wind.direction.y;
 		params.frontSecondsPerUnit = front ? 1.0f / std::max(settings.WindFrontSpeed, kMinFrontSpeed) : 0.0f;
+		// The shader measures distance from the camera, so shift the table by the camera's own distance along the wind. That keeps the
+		// front fixed to the land: a moving camera does not carry the front with it.
+		const double cameraDelay = (static_cast<double>(wind.direction.x) * mainCameraPos.x + static_cast<double>(wind.direction.y) * mainCameraPos.y) * static_cast<double>(params.frontSecondsPerUnit);
 		for (uint32_t i = 0; i < kGustTableSize; ++i) {
-			params.gustTable[i] = front ? Wind::GetGustAtOffset(GustTableOffset(i)) : wind.gust;
+			params.gustTable[i] = front ? Wind::GetGustAtOffset(static_cast<float>(GustTableOffset(i) - cameraDelay)) : wind.gust;
 		}
 
 		// Whole turns are dropped in double precision so the phase stays accurate; the shader uses only whole multiples of the phase.
