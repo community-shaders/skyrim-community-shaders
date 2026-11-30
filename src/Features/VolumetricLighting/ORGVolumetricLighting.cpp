@@ -9,8 +9,11 @@
 #include "Feature.h"
 #include "Features/CloudShadows.h"
 #include "Features/CloudShadows/ORGCloudShadows.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 #include "Features/InteriorSun.h"
+#include "Features/PhysicalSky.h"
+#include "Features/PhysicalSky/ORGVolumetricClouds.h"
 #include "Features/TerrainShadows.h"
 #include "Features/TerrainShadows/ORGTerrainShadows.h"
 #include "Features/VolumetricLighting.h"
@@ -119,6 +122,7 @@ namespace
 		Handle density;
 		ShaderBindings::Latch constants;
 		Handle shadowHeights, cloudShadows;
+		Handle cloudShadowVolume, cloudShadowMean;
 	};
 	struct RaymarchBlock
 	{
@@ -138,7 +142,7 @@ namespace
 		Handle depthSampler, previousSampler, volumeSampler, noiseGradientSampler, motionVectorsSampler, previousDepthSampler;
 		ShaderBindings::Latch constants;
 	};
-	static_assert(sizeof(NoiseBlock) == 12 && sizeof(GenerateBlock) == 60 && sizeof(RaymarchBlock) == 12 && sizeof(BlurBlock) == 36 && sizeof(ApplyBlock) == 72);
+	static_assert(sizeof(NoiseBlock) == 12 && sizeof(GenerateBlock) == 68 && sizeof(RaymarchBlock) == 12 && sizeof(BlurBlock) == 36 && sizeof(ApplyBlock) == 72);
 
 	/** @brief An engine sampler by its shadow state address and filter modes. */
 	struct SamplerModes
@@ -293,16 +297,20 @@ namespace
 		bool vanilla = false;
 		// Taken at a graph build, because the engine fills its table after CS's Setup.
 		std::map<SamplerModes, org::OwnedDescriptorBinding> samplers;
+		// The null descriptor, which the generate reads for the clouds' shadow volume and mean while they are not on the graph.
+		DCLF::GpuTextures::Binding null;
 	};
 
 	/**
-	* @brief What a registration reads that is not a variable yet: the sky's noise gradient and the published ids of Terrain and
-	* Cloud Shadows. The VL render finds them. A change invalidates the client's key, and the next revision registers it again.
+	* @brief What a registration reads that is not a variable yet: the sky's noise gradient, the published ids of Terrain and
+	* Cloud Shadows, and whether Physical Sky's clouds wrote their shadow volume. The VL render finds them. A change invalidates
+	* the client's key, and the next revision registers it again.
 	*/
 	struct VLInputs
 	{
 		ID3D11ShaderResourceView* noiseGradient = nullptr;
 		std::string shadowHeights, cloudShadows;  // published ids, empty for none
+		bool clouds = false;                      // the clouds' shadow volume and its mean, by id
 		friend bool operator==(const VLInputs&, const VLInputs&) = default;
 	};
 
@@ -320,6 +328,7 @@ namespace
 		FrameAnchors::Texture targets[3];
 		FrameAnchors::Texture motionVectors, depth, previousDepth, shadowmap, shadowmapVL, noiseGradient;
 		std::string shadowHeights, cloudShadows;
+		bool clouds = false;
 		// The density volume, a transient of this registration: the generate writes it and the raymarch and the apply read it
 		// in the same run, so its builds alias it.
 		std::shared_ptr<GraphResources::Texture3D> volume;
@@ -638,7 +647,7 @@ struct ORGVolumetricLighting::Impl
 	void DeclareClient()
 	{
 		// The volume's extent is part of the key, so a new size registers the client again.
-		auto dependencies = RenderGraph::Frame::DependsOn(observed.Var());
+		auto dependencies = RenderGraph::Frame::DependsOn(observed.Var(), globals::features::physicalSky.settings.enableVolumetricClouds);
 		for (const auto& dependency : volume.Depends())
 			dependencies.push_back(dependency);
 		client = RenderGraph::Frame::DeclareClient<VLKey>(
@@ -648,7 +657,10 @@ struct ORGVolumetricLighting::Impl
 				const auto* seen = observed.Get(a_in);
 				if (!seen || !seen->noiseGradient)
 					return std::nullopt;
-				return VLKey{ *seen, volume.ExtentAt(a_in) };
+				VLKey key{ *seen, volume.ExtentAt(a_in) };
+				// The clouds' outputs only with the clouds on in the same revision.
+				key.inputs.clouds = key.inputs.clouds && a_in.Get(globals::features::physicalSky.settings.enableVolumetricClouds);
+				return key;
 			},
 			[this](const VLKey& a_key, FrameAnchors::ClientDesc& a_client) { return MakeClient(a_key, a_client); });
 	}
@@ -662,6 +674,10 @@ struct ORGVolumetricLighting::Impl
 		auto& cloudShadows = globals::features::cloudShadows;
 		seen.shadowHeights = FeatureInput(!fixed->vanilla && terrainShadows.loaded, ORGTerrainShadows::On(), ORGTerrainShadows::kShadowHeightId);
 		seen.cloudShadows = FeatureInput(!fixed->vanilla && cloudShadows.loaded, ORGCloudShadows::On(), ORGCloudShadows::kOcclusionId);
+		// As D3D11 binds them (VolumetricLighting::SetGenerateResources): the shadow volume Physical Sky's clouds wrote last frame,
+		// since they write it after the generate. Until a cloud run wrote them the generate reads the null texture, which is no cloud.
+		const auto& physicalSky = globals::features::physicalSky;
+		seen.clouds = !fixed->vanilla && physicalSky.loaded && physicalSky.VolumetricCloudsEnabled() && ORGVolumetricClouds::OutputsWritten();
 		observed.Observe(seen);
 	}
 
@@ -669,6 +685,13 @@ struct ORGVolumetricLighting::Impl
 	bool MakeClient(const VLKey& a_key, FrameAnchors::ClientDesc& a_client)
 	{
 		const auto& inputs = a_key.inputs;
+		if (!fixed->null) {
+			fixed->null = DCLF::GpuTextures::Get().NullBinding();
+			if (!fixed->null) {
+				logger::error("{}: the null descriptor could not be made", kLogPrefix);
+				return false;
+			}
+		}
 		auto made = std::make_shared<VLRegistration>();
 		made->volume = volume.Make(a_key.extent);
 		made->size = { a_key.extent[0], a_key.extent[1], a_key.extent[2] };
@@ -695,6 +718,7 @@ struct ORGVolumetricLighting::Impl
 		}
 		made->shadowHeights = inputs.shadowHeights;
 		made->cloudShadows = inputs.cloudShadows;
+		made->clouds = inputs.clouds;
 
 		// Passes bind this registration's volume. The registration holds it for as long as its passes live.
 		auto* twin = made->volume.get();
@@ -720,7 +744,9 @@ struct ORGVolumetricLighting::Impl
 		});
 		add("generate", FrameAnchors::PassKind::Compute, [this, shared, twin]() -> std::shared_ptr<org::RenderPass> {
 			// A published input not declarable yet leaves the generate out of this build. Its first publish builds every graph again.
-			for (const auto* input : { &shared->shadowHeights, &shared->cloudShadows })
+			const std::string cloudIds[] = { shared->clouds ? std::string(ORGVolumetricClouds::kShadowVolumeId) : std::string(),
+				shared->clouds ? std::string(ORGVolumetricClouds::kCloudShadowMeanId) : std::string() };
+			for (const auto* input : { &shared->shadowHeights, &shared->cloudShadows, &cloudIds[0], &cloudIds[1] })
 				if (!input->empty() && !PublishedResources::IsDeclarable(*input)) {
 					logger::info("{}: the generate waits for {} to be published; its frames have no volumetric lighting until the graph is built with it",
 						kLogPrefix, *input);
@@ -733,12 +759,14 @@ struct ORGVolumetricLighting::Impl
 				return nullptr;
 			}
 			const auto feature = [](const std::string& a_id) { return a_id.empty() ? AnchorPasses::Bind::Unused() : AnchorPasses::Bind::Published(a_id); };
+			const auto cloud = [&](const std::string& a_id) { return a_id.empty() ? AnchorPasses::Bind::Handle(fixed->null.index) : AnchorPasses::Bind::Published(a_id); };
 			return MakeStep(*shared, kGenerateEntry, "generate", [&](AnchorPasses::Builder& a_builder) {
 				a_builder.Add(AnchorPasses::Dispatch{ .name = "generate",
 					.program = fixed->generate.Get(),
 					.bindings = { AnchorPasses::Bind::Shared(), samplers[0], samplers[1], samplers[2], AnchorPasses::Bind::SrvArray(shared->shadowmap),
 						AnchorPasses::Bind::SrvArray(shared->shadowmapVL), AnchorPasses::Bind::Srv(fixed->noiseVolume->Graph()), AnchorPasses::Bind::Uav(*twin),
-						AnchorPasses::Bind::Latch(offsetof(LatchData, generate)), feature(shared->shadowHeights), feature(shared->cloudShadows) },
+						AnchorPasses::Bind::Latch(offsetof(LatchData, generate)), feature(shared->shadowHeights), feature(shared->cloudShadows),
+						cloud(cloudIds[0]), cloud(cloudIds[1]) },
 					.gate = kGenerateEntry });
 			});
 		});
@@ -819,8 +847,9 @@ struct ORGVolumetricLighting::Impl
 		a_client.executed = [this](const FrameAnchors::Point&) { Executed(); };
 		a_client.sharedConstants = true;
 		a_client.gates = { fixed->gate };
-		logger::info("{}: a client for the next revision (Terrain Shadows {}, Cloud Shadows {}, volume {}x{}x{})", kLogPrefix,
-			made->shadowHeights.empty() ? "off" : "by its published id", made->cloudShadows.empty() ? "off" : "by its published id", made->size.width,
+		logger::info("{}: a client for the next revision (Terrain Shadows {}, Cloud Shadows {}, cloud shadow volume {}, volume {}x{}x{})", kLogPrefix,
+			made->shadowHeights.empty() ? "off" : "by its published id", made->cloudShadows.empty() ? "off" : "by its published id",
+			made->clouds ? "by its published id" : "null", made->size.width,
 			made->size.height, made->size.depth);
 		return true;
 	}

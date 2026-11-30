@@ -872,20 +872,27 @@ ExponentialHeightFog::VolumetricFogCB ExponentialHeightFog::BuildConstants(const
 
 void ExponentialHeightFog::Prepass()
 {
-	// The view atmosphere's froxels replace these volumes while it is prepared.
-	if (globals::features::viewAtmosphere.IsPrepared()) {
-		if (vBufferA || vBufferAFar)
-			ReleaseVolumetricResources();
-		return;
-	}
 	// The render-graph path: its volumes and passes follow the adopted revision, and run in the Prepass anchor's epoch.
-	// In graph mode the fog never runs on D3D11: a false Prepass means no volumetric fog this frame.
+	// In graph mode the fog never runs on D3D11: a false Prepass means no volumetric fog this frame, and t19 and t22 read null,
+	// as ReleaseVolumetricResources leaves them on D3D11. Prepass also returns false while the view atmosphere's froxels replace
+	// the volumes (the adopted revision has them off), so it must run before that check.
 	auto& orgFog = ORGExponentialHeightFog::Get();
 	if (orgFog.IsActive()) {
 		if (vBufferA || vBufferAFar)
 			ReleaseVolumetricResources();
-		if (!IsSuppressed() && orgFog.Prepass())
+		if (!IsSuppressed() && orgFog.Prepass()) {
 			BindIntegratedLightScattering();
+		} else {
+			ID3D11ShaderResourceView* nullSRV = nullptr;
+			globals::d3d::context->PSSetShaderResources(19, 1, &nullSRV);
+			globals::d3d::context->PSSetShaderResources(22, 1, &nullSRV);
+		}
+		return;
+	}
+	// The view atmosphere's froxels replace these volumes while it is prepared.
+	if (globals::features::viewAtmosphere.IsPrepared()) {
+		if (vBufferA || vBufferAFar)
+			ReleaseVolumetricResources();
 		return;
 	}
 
