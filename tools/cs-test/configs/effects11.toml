@@ -4,13 +4,16 @@
 # display size: every display-size texture of the chain and the rays gets a new version), a shader cache clear (the rays' programs
 # are built again off the render thread, FX11 reloads its effects) and the rays off again. Each change switches in with a frame
 # revision.
-# It needs an Effects11 preset in the instance and "Post Processing Mode": "Effects11" in the saved settings for the run, and
-# a save outdoors by day for the sun rays. Guest's display size does not follow the window, so the resize changes nothing there.
+# It needs an Effects11 preset (game.data_files puts the plain fx-adapt preset in) and "Post Processing Mode": "Effects11" in the
+# saved settings for the run, and a save outdoors by day for the sun rays. Guest's display size does not follow the window, so the resize changes nothing there.
 # Compose it: native-vulkan+effects11, native-d3d12+effects11, guest+effects11.
 extends = ["base"]
 
 [run]
 timeout_s = 420
+
+[game]
+data_files = ["fx-adapt"]
 
 [features]
 Effects11 = true

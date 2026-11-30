@@ -148,6 +148,11 @@ before their shots (`update-cap30.toml` and `first-person-switch.toml` show the 
 timescale 0, and the weather locked (rain, cloud-shadows, sky-native and screen-blood keep their own weather, hours or fight). Two
 native runs then agree closely enough for reference shots. A new config with shots should pin its scene the same way.
 
+**Test-only files.** `game.data_files = ["<name>", ...]` copies each `tools/cs-test/data/<name>` folder into the slot's Data for
+the run (the next slot build deletes them): `fx-adapt` is a plain Effects11 preset with an adaptation (loose `enbseries.ini` and
+`enbseries/`, which Effects11's legacy preset reads from Data), `storm-tamriel` puts Physical Sky storm instances in Tamriel
+(`storm-tamriel.toml`).
+
 **Timing runs.** `game.uncapped = true` turns SSE Display Tweaks' frame limit off for the run (a slot-only override) and makes the
 run exclusive. Dev-Fast builds are /Od: say so when quoting their frame rates.
 

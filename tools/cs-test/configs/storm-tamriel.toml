@@ -1,0 +1,86 @@
+# Physical Sky storms in Tamriel. The shipped storm (Red Mountain) is on Solstheim, and `coc RavenRock` loads nothing in the
+# lab's modlist, so the run puts two test instances in Tamriel (game.data_files storm-tamriel): a volcanic plume, which is on in
+# any weather, and a supercell, which the default pack's stormy weathers (0010A23C, 0010A241) select. The scene is pinned
+# (Save91 outside Whiterun, god mode, AI off, 13:00, the free camera held), a shot of the plume under the save's weather, then
+# the stormy weather locked and a shot once the supercell has built up (the scene's location transition).
+# Compose it: native-vulkan+storm-tamriel, guest+storm-tamriel, native-d3d12+storm-tamriel, d3d11+storm-tamriel.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[game]
+save = "Save91_00000000_0_507269736F6E6572_Tamriel_000027_20261113033158_1_1"
+data_files = ["storm-tamriel"]
+
+[features]
+PhysicalSky = true
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tfc"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "plume"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "0010A23C"
+
+[[steps]]
+at = "previous"
+frames = 900
+do = "shot"
+arg = "supercell"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["plume", "supercell"]

@@ -1,0 +1,39 @@
+{
+    "enabled": true,
+    "worldspace": "Tamriel",
+    "center": [
+        -600.0,
+        -1180.0
+    ],
+    "radius": 1100.0,
+    "altitude": 466.493210859375,
+    "height": 1646.363205703125,
+    "strength": 1.0,
+    "topOffset": [
+        0.0,
+        0.0
+    ],
+    "rotation": 1.0,
+    "updraft": 7.0,
+    "density": 0.75,
+    "emission": [
+        0.5,
+        0.06,
+        0.008
+    ],
+    "emissionHeight": 0.12,
+    "asset": "",
+    "replacementReference": "",
+    "name": "Test Plume",
+    "backHalfSize": 2800.0,
+    "backRotation": 0.0,
+    "mirrorBack": false,
+    "coreHeight": 0.08,
+    "coreAsset": "",
+    "albedo": 0.82,
+    "replacementNodes": [],
+    "mode": "Volcanic",
+    "replacementTextures": [],
+    "replacementReferences": [],
+    "windInfluence": 1.0
+}

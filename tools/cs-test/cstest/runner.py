@@ -12,7 +12,7 @@ from pathlib import Path
 from . import collect, cpuload, flicker, lab as lab_mod, locks, mo2, presentmon, procs, sched as sched_mod, shotref
 from .config import diff, resolve
 from .outcome import Final, Watcher, frames_after, read_status, summary_line
-from .paths import CONFIG_DIR, LOG_FILE, STATUS_FILE
+from .paths import CONFIG_DIR, DATA_DIR, LOG_FILE, STATUS_FILE
 from .schema import ConfigError, load_schema
 from .stage import load_manifest
 
@@ -255,6 +255,22 @@ def write_saved_settings(slot, saved, log=print):
     log(f"Saved settings: {', '.join(saved)} written into slot {slot.number}'s {SETTINGS_USER.name} for this run")
 
 
+def copy_data_files(slot, name, log=print):
+    """game.data_files: tools/cs-test/data/<name> copied into the slot's Data for this run. The next run's slot build deletes them."""
+    source = DATA_DIR / name
+    if not source.is_dir() or Path(name).is_absolute() or ".." in Path(name).parts:
+        raise RunError(f"game.data_files: no folder {source}")
+    count = 0
+    for path in source.rglob("*"):
+        if path.is_file():
+            target = slot.data / path.relative_to(source)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.unlink(missing_ok=True)
+            shutil.copy2(path, target)
+            count += 1
+    log(f"Data files: {count} from {name} written into slot {slot.number}'s Data for this run")
+
+
 def ini_text(value):
     """A prefs_ini value as the game's INI writes it: bools as 1 and 0."""
     if isinstance(value, bool):
@@ -324,6 +340,8 @@ def prepare_slot(paths, lab, slot, stage, stage_mod, contract, harness, command,
         tweaks.unlink(missing_ok=True)
         tweaks.write_text(DISPLAY_TWEAKS_UNCAPPED, encoding="utf-8")
         log("Uncapped: SSE Display Tweaks' vsync and limiter off for this run")
+    for name in harness.get("data_files", []):
+        copy_data_files(slot, name, log)
     if harness["saved_settings"]:
         write_saved_settings(slot, harness["saved_settings"], log)
     lab_mod.prepare_cache(lab, slot, harness["shader_cache"] == "cold", log=log)
