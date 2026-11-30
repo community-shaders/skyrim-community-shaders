@@ -2,6 +2,7 @@
 #include "Snapshot/EngineReads.h"
 
 #include "Globals.h"
+#include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -621,7 +622,40 @@ void LandscapeSeamsFix::TESObjectLAND_SetupMaterial(RE::TESObjectLAND* a_land)
 		}
 	}
 
-	Rebuild(keys);
+	QueueRebuild(keys, std::move(staleResources));
+}
+
+void LandscapeSeamsFix::QueueRebuild(const std::vector<QuadKey>& a_keys, std::vector<std::shared_ptr<Resources>>&& a_release)
+{
+	// One lane pass at a time, at low priority. Each quad draws without seams until its pass binds them (rule 19).
+	static auto& lane = RenderGraph::Frame::MakeLane({ "landscape seams build", RenderGraph::Frame::Executor::Background, org::async::TaskDispatch::Cpu },
+		[] { GetInstance().DrainRebuilds(); });
+	{
+		const std::scoped_lock lock(queueMutex);
+		for (const auto& key : a_keys) {
+			if (std::find(queuedKeys.begin(), queuedKeys.end(), key) == queuedKeys.end())
+				queuedKeys.push_back(key);
+		}
+		for (auto& resources : a_release) {
+			if (resources)
+				queuedReleases.push_back(std::move(resources));
+		}
+	}
+	(void)lane.Notify();
+}
+
+void LandscapeSeamsFix::DrainRebuilds()
+{
+	std::vector<QuadKey> keys;
+	std::vector<std::shared_ptr<Resources>> releases;
+	{
+		const std::scoped_lock lock(queueMutex);
+		keys.swap(queuedKeys);
+		releases.swap(queuedReleases);
+	}
+	releases.clear();
+	if (!keys.empty())
+		Rebuild(keys);
 }
 
 void LandscapeSeamsFix::Reset()
@@ -668,6 +702,8 @@ void LandscapeSeamsFix::Reset()
 	for (auto* geometry : released) {
 		geometry->DecRefCount();
 	}
+	if (!releasedResources.empty())
+		QueueRebuild({}, std::move(releasedResources));
 }
 
 struct LandscapeSeamsFix::Hooks
