@@ -67,6 +67,7 @@ namespace Snapshot::SideEffects
 			// The hidden rate's audit: actors whose animation in this update ran at the hidden rate, those of them in this capture's
 			// view, and actors in view only through late look's guard angle.
 			std::uint64_t actorsSlow = 0, actorsSlowInView = 0, actorsGuardKept = 0;
+			double guardSum = 0.0;  // radians
 			std::uint64_t animatedRoots = 0, animatedByDclf = 0, animatedInView = 0;
 		};
 		Stats stats;  // game thread
@@ -277,10 +278,42 @@ namespace Snapshot::SideEffects
 			logger::info("[Snapshot] fade enable flags back on at update {} (counted on the game thread)", stats.updates);
 		}
 
+		// Late look's turn of a drawn view is input that came after the capture: about the view's turn over the last update, a few
+		// times over (the snapshot's yaw is through the previous update's poll). The pre-cull widens by that, capped by the guard.
+		constexpr float kTurnScale = 3.0f;
+		constexpr float kTurnMargin = 0.5f / 57.29578f;  // half a degree
+
+		// Game thread: the widening this capture's pre-cull uses, and the last capture's view direction.
+		float g_captureGuard = 0.0f;
+		RE::NiPoint3 g_lastForward{};
+		bool g_haveForward = false;
+
+		/**
+		* @brief This capture's widening for late look: the view's turn since the last capture, scaled, at most late look's guard angle.
+		* The full guard when the last capture had no world view. 0 without late look.
+		*/
+		float LookGuard(const FrameSnapshot& a_snapshot)
+		{
+			const auto& view = a_snapshot.cameras.Current(ViewId::Main);
+			const float guard = CameraLatency::LateLook::GuardAngle();
+			if (a_snapshot.kind != FrameKind::World || !view.valid) {
+				g_haveForward = false;
+				return guard;
+			}
+			// The view direction is the rotation's first column.
+			const RE::NiPoint3 forward{ view.rotation.entry[0][0], view.rotation.entry[1][0], view.rotation.entry[2][0] };
+			const bool had = std::exchange(g_haveForward, true);
+			const auto last = std::exchange(g_lastForward, forward);
+			if (guard <= 0.0f || !had)
+				return guard;
+			const float dot = std::clamp(forward.x * last.x + forward.y * last.y + forward.z * last.z, -1.0f, 1.0f);
+			return std::min(guard, kTurnScale * std::acos(dot) + kTurnMargin);
+		}
+
 		/**
 		* @brief The six planes of the snapshot's main camera, packed for the SIMD sphere cull. False without a valid world view. Camera
-		* Latency Fix's late look turns the drawn view up to its guard angle in yaw and pitch after the capture, so the frustum is that
-		* much wider, as the portal walk's: an actor or animated root the turned view shows is never left at the hidden rate.
+		* Latency Fix's late look turns the drawn view after the capture, so the frustum is wider by this capture's LookGuard, as the
+		* portal walk's is by the guard angle: an actor or animated root a turned view shows is not left at the hidden rate.
 		*/
 		bool MainPlanes(const FrameSnapshot& a_snapshot, float (&a_active)[6][4], std::uint32_t& a_count, bool a_guard = true)
 		{
@@ -293,7 +326,7 @@ namespace Snapshot::SideEffects
 			world.translate = view.position;
 			world.scale = 1.0f;
 			auto frustum = view.frustum;
-			if (const float guard = a_guard ? CameraLatency::LateLook::GuardAngle() : 0.0f; guard > 0.0f && !frustum.bOrtho) {
+			if (const float guard = a_guard ? g_captureGuard : 0.0f; guard > 0.0f && !frustum.bOrtho) {
 				const auto widen = [guard](float a_tangent, float a_sign) { return std::tan(std::clamp(std::atan(a_tangent) + a_sign * guard, -1.5f, 1.5f)); };
 				frustum.fLeft = widen(frustum.fLeft, -1.0f);
 				frustum.fRight = widen(frustum.fRight, 1.0f);
@@ -374,7 +407,7 @@ namespace Snapshot::SideEffects
 			static std::vector<std::uint8_t> unguarded;
 			float tight[6][4]{};
 			std::uint32_t tightCount = 0;
-			const bool guarded = CameraLatency::LateLook::GuardAngle() > 0.0f && MainPlanes(a_snapshot, tight, tightCount, false);
+			const bool guarded = g_captureGuard > 0.0f && MainPlanes(a_snapshot, tight, tightCount, false);
 			if (guarded)
 				CullSpheres(x, y, z, r, tight, tightCount, unguarded);
 			static REL::Relocation<const std::uint32_t*> frameCounter{ REL::RelocationID(525008, 411489) };
@@ -745,6 +778,8 @@ namespace Snapshot::SideEffects
 	{
 		if (!installed)
 			return;
+		g_captureGuard = LookGuard(a_snapshot);
+		stats.guardSum += g_captureGuard;
 		DecideActorPreCull(a_snapshot);
 		DecideAnimatedVisibility(a_snapshot);
 	}
@@ -820,8 +855,8 @@ namespace Snapshot::SideEffects
 				   s.updates, s.skipped, signalled, s.engineStagesSkipped, FrameCounter(), maskClears, maskBefore, maskAfter, s.decalsAccepted,
 				   s.decalsStuck, s.fadeEnables, double(s.actors) * perUpdate, double(s.actorsInView) * perUpdate, double(s.actorsHidden) * perUpdate,
 				   double(s.actorsFadedIn) * perUpdate, double(s.actorsNoFadeNode) * perUpdate) +
-		       fmt::format("; hidden rate {:.1f} actors an update ({:.2f} of them in this capture's view), {:.2f} in view only by late look's guard",
-				   double(s.actorsSlow) * perUpdate, double(s.actorsSlowInView) * perUpdate, double(s.actorsGuardKept) * perUpdate) +
+		       fmt::format("; hidden rate {:.1f} actors an update ({:.2f} of them in this capture's view), {:.2f} in view only by late look's guard (mean {:.2f} deg)",
+				   double(s.actorsSlow) * perUpdate, double(s.actorsSlowInView) * perUpdate, double(s.actorsGuardKept) * perUpdate, s.guardSum * perUpdate * 57.29578) +
 		       fmt::format("; animated roots {:.1f} an update ({:.1f} DCLF's, {:.1f} of the rest in view)",
 				   double(s.animatedRoots) * perUpdate, double(s.animatedByDclf) * perUpdate, double(s.animatedInView) * perUpdate) +
 		       fmt::format("; {:.1f} of their fades stepped (S8)", double(fadesStepped) * perUpdate) +
