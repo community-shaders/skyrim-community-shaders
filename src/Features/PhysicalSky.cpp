@@ -2042,7 +2042,7 @@ void PhysicalSky::Reset()
 	// check worldspace
 	bool worldspaceEnabled = false;
 	bool inInterior = false;
-	bool inMainLoadingMenu = globals::game::ui && (globals::game::ui->IsMenuOpen(RE::MainMenu::MENU_NAME) || globals::game::ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME));
+	bool menuArtOpen = globals::state->IsMainLoadingOrFlatMapOpen();
 
 	std::map<std::string, WorldspaceInfo>::const_iterator worldspaceIt = settings.worldspaceWhitelist.end();
 	float zBottom = settings.fallbackZBottom;
@@ -2064,7 +2064,7 @@ void PhysicalSky::Reset()
 		}
 	}
 	bool allowForcedInterior = inInterior && settings.forceEnableAllInteriorCells;
-	allGood &= (worldspaceEnabled || settings.enableAllExteriorCells || allowForcedInterior) && (!inInterior || allowForcedInterior) && !inMainLoadingMenu;
+	allGood &= (worldspaceEnabled || settings.enableAllExteriorCells || allowForcedInterior) && (!inInterior || allowForcedInterior) && !menuArtOpen;
 
 	if (!allGood) {
 		lightning.Update(*this, worldspaceID, false);
