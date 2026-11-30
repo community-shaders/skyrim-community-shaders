@@ -2053,3 +2053,14 @@ pushes until the user is back.
      hold; quick in four modes, the functional suite and SE quick passed; the non-unity build is clean.
      Director merge check (635aeda40, /O2): quick in four modes, native-vulkan first-person-switch, pose-watch and crowd-anim
      passed. With both switches off no hook is installed and every entry returns early (code read).
+
+299. **alias-fatal: one backing for a transient several epochs use** ([alias-fatal.md](alias-fatal.md)). The rare native fatal
+     "Binding replacement requires a structural alias edit" came from two stages' graphs (deferred+water and water) each placing
+     the same declared transients (`ImageSpace::SSRMaskDownsampled`, `ImageSpace::SAOBlurTemp`) by their own plans: when one stage
+     was rebuilt alone with different transients, its plan moved them under the other stage's executable. ORG now gives a
+     transient that several epochs' graphs place memory of its own while no frame placement plans it (~10.8 MB), a graph whose
+     placed transient moved under it plans again in a structural edit, and the refusal names the resource and its last
+     placements. It stays fatal. ORG test `several` fails before and passes after; quick in four modes, upscalers, vram-loads,
+     river and native-validation passed.
+     Director merge check (f8cc64a14, /O2): quick in four modes, native-vulkan first-person-switch, upscalers and vram-loads
+     passed; epoch 13 plans again once at frame 5 ("another graph moved ... which it placed"). ORG fix/alias-fatal pushed.
