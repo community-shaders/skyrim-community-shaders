@@ -1,0 +1,128 @@
+# rw-b5: the simulation lane's correctness tour. AI on (the save's guards), god mode. First person with a walk, back to third
+# person with a walk, the journal opened and closed, a save and its load, a coc into Dragonsreach and back out to Whiterun
+# (cell changes and loading screens), a shot after each. Compose it with a mode: native-vulkan+lane-tour; add
+# `--set env.CS_SIM_LANE=lockstep` for the base.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[env]
+CS_SIM_LANE_PROBE = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "move"
+arg = "240:1"
+
+[[steps]]
+at = "previous"
+frames = 260
+do = "shot"
+arg = "first-walk"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "move"
+arg = "240:-1"
+
+[[steps]]
+at = "previous"
+frames = 260
+do = "shot"
+arg = "third-walk"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "Journal Menu=show"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "journal"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "Journal Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "save"
+arg = "LaneTour"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "load"
+arg = "LaneTour"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "shot"
+arg = "loaded"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "shot"
+arg = "dragonsreach"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "shot"
+arg = "whiterun"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["first-walk", "third-walk", "journal", "loaded", "dragonsreach", "whiterun"]
