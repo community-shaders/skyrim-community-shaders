@@ -9,7 +9,7 @@ import signal
 import time
 from pathlib import Path
 
-from . import collect, cpuload, flicker, lab as lab_mod, locks, mo2, presentmon, procs, sched as sched_mod, shotref
+from . import collect, cpuload, flicker, lab as lab_mod, locks, mo2, presentmon, presents as presents_mod, procs, sched as sched_mod, shotref
 from .config import diff, resolve
 from .outcome import Final, Watcher, frames_after, read_status, summary_line
 from .paths import CONFIG_DIR, DATA_DIR, LOG_FILE, STATUS_FILE
@@ -88,6 +88,7 @@ def watch(slot, contract, harness, gate=None, background=True, log=print, clock=
     watcher = Watcher(contract, harness)
     watch.cpu = cpuload.CpuLoad()
     watch.census = None
+    watch.presents = None
     status_path = slot.skse / STATUS_FILE
     start = clock()
     seen = set()
@@ -106,6 +107,8 @@ watch.sampler = None
 watch.cpu = None
 # run.census's recorder for the run being watched (sched.py). It ends with the game.
 watch.census = None
+# run.presents' PresentMon for the run being watched (presents.py). It ends with the game.
+watch.presents = None
 
 
 def _start_presentmon(contract, harness, games, log):
@@ -129,6 +132,18 @@ def _start_census(contract, harness, games, log):
         return
     watch.census = sched_mod.Recorder(games[0], Path(contract["run_dir"]))
     log(f"  census: recording process {games[0]}")
+
+
+def _start_presents(contract, harness, games, log):
+    """run.presents: every present of the game from its first poll on."""
+    if not harness.get("presents") or watch.presents or not games:
+        return
+    try:
+        watch.presents = presents_mod.Recorder(games[0], Path(contract["run_dir"]))
+        log(f"  presents: recording process {games[0]}")
+    except OSError as error:
+        log(f"  presents: {error}")
+        harness["presents"] = False
 
 
 def _watch_loop(slot, contract, harness, log, clock, sleep, watcher, status_path, start, gate, background, seen):
@@ -155,6 +170,7 @@ def _watch_loop(slot, contract, harness, log, clock, sleep, watcher, status_path
             gate.check(games, watcher.game_seen)
         _start_presentmon(contract, harness, games, log)
         _start_census(contract, harness, games, log)
+        _start_presents(contract, harness, games, log)
         fresh = read_status(status_path, contract["run_id"])
         if fresh is not None:
             status = fresh
@@ -449,6 +465,9 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
             lab_mod.clear_owner(slot)
         if watch.census:
             watch.census.finish()
+        if watch.presents:
+            watch.presents.finish()
+            watch.presents = None
         if launched:
             lab_mod.merge_cache(lab, slot, clean=not killed and final is not None and final.outcome != "interrupted", log=log)
         if active:

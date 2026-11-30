@@ -18,6 +18,8 @@
  */
 
 #include "PerformanceOverlay.h"
+#include "Snapshot/Publication.h"
+#include "Utils/FrameTiming.h"
 #include "CSEditor/Browser/BrowserWidgets.h"
 #include "CSEditor/SceneManager/SceneSettingsManager.h"
 #include "Feature.h"
@@ -542,6 +544,8 @@ void PerformanceOverlay::DrawFPS()
 		ImGui::EndTable();
 	}
 
+	DrawFrameTiming();
+
 	// Show Pre-FG frametime graph if enabled
 	if (this->settings.ShowPreFGFrameTimeGraph) {
 		// Prepare overlay text
@@ -584,6 +588,56 @@ void PerformanceOverlay::DrawFPS()
 	if (this->settings.ShowPostFGFrameTimeGraph && this->state.isFrameGenerationActive)
 		this->DrawPostFGFrameTimeGraph();
 
+}
+
+void PerformanceOverlay::DrawFrameTiming()
+{
+	const auto& r = this->state.readout;
+	if (r.presentsPerS <= 0.0f && r.rendersPerS <= 0.0f)
+		return;
+	if (!ImGui::BeginTable("FrameTiming", 3, ImGuiTableFlags_SizingStretchProp))
+		return;
+	ImGui::TableSetupColumn("##label", ImGuiTableColumnFlags_WidthFixed, ImGui::GetTextLineHeight() * 7);  // i18n-ignore: column id
+	ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthFixed, ImGui::GetTextLineHeight() * 5);  // i18n-ignore: column id
+	ImGui::TableSetupColumn("##detail");                                                                  // i18n-ignore: column id
+
+	const auto row = [](const char* a_label, const char* a_tooltip, const std::string& a_value, const std::string& a_detail) {
+		ImGui::TableNextColumn();
+		ImGui::TextUnformatted(a_label);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextUnformatted(a_tooltip);
+		ImGui::TableNextColumn();
+		ImGui::TextUnformatted(a_value.c_str());
+		ImGui::TableNextColumn();
+		ImGui::TextDisabled("%s", a_detail.c_str());
+	};
+	auto* i18n = I18n::GetSingleton();
+	const auto ms = [](float a_ms) { return std::format("{:.2f} ms", a_ms); };  // i18n-ignore: unit
+	const auto busy = [&](float a_share) {
+		return i18n->Format(TKEY("busy"), { { "percent", std::format("{:.0f}", a_share * 100.0f) } }, "{percent}% busy");
+	};
+
+	row(T(TKEY("present_interval"), "Present interval"),
+		T(TKEY("present_interval_tooltip"), "Time between frames handed to the swap chain, averaged over the update interval, with the longest one. Measured where the frame is presented: in native mode the submission thread, else the Present call."),
+		ms(r.presentMs),
+		i18n->Format(TKEY("present_max"), { { "max", std::format("{:.1f}", r.maxPresentMs) } }, "max {max} ms"));
+	row(r.rendersOnMain ? T(TKEY("main_render_thread"), "Main thread (draws)") : T(TKEY("render_thread"), "Render thread"),
+		T(TKEY("render_thread_tooltip"), "CPU time of the thread that renders and presents, per rendered frame, and its share of the wall clock. Wait is the time it spent blocked on the GPU or the display a frame: a wait near the present interval means the GPU sets the pace."),
+		ms(r.renderCpuMs),
+		i18n->Format(TKEY("render_detail"), { { "busy", busy(r.renderBusy) }, { "wait", std::format("{:.2f}", r.waitMs) } }, "{busy}, wait {wait} ms"));
+	if (r.submitBusy > 0.0f)
+		row(T(TKEY("submit_thread"), "Submit thread"),
+			T(TKEY("submit_thread_tooltip"), "CPU time of the submission thread per rendered frame (native mode): it hands the recorded work and the present to the GPU."),
+			ms(r.submitCpuMs), busy(r.submitBusy));
+	if (!r.rendersOnMain && r.mainBusy > 0.0f)
+		row(T(TKEY("main_thread"), "Main thread"),
+			T(TKEY("main_thread_tooltip"), "CPU time of the game's main thread per pass of its loop. With the simulation lane decoupled the main thread runs more passes than frames are rendered; lane steps are the passes that advance the simulation."),
+			ms(r.mainCpuMs), busy(r.mainBusy));
+	row(T(TKEY("passes_frames"), "Passes / frames"),
+		T(TKEY("passes_frames_tooltip"), "Main-loop passes a second (lane steps in brackets) against frames rendered a second. Rendered frames above the passes repeat a game update; passes above the frames are updates no frame showed."),
+		std::format("{:.0f} / {:.0f}", r.mainPassesPerS, r.rendersPerS),  // i18n-ignore: numbers
+		i18n->Format(TKEY("lane_steps"), { { "steps", std::format("{:.0f}", r.laneStepsPerS) } }, "({steps} lane steps)"));
+	ImGui::EndTable();
 }
 
 void PerformanceOverlay::DrawVRAM()
@@ -2030,14 +2084,23 @@ void PerformanceOverlay::UpdateMetrics()
 	state.frameTimeHistory.Resize(settings.FrameHistorySize);
 	state.postFGFrameTimeHistory.Resize(settings.FrameHistorySize);
 
-	// Calculate counter deltas
+	// The present intervals: stamped where each frame was handed to the swap chain (FrameTiming), which in native mode is the
+	// submission thread, not this one. This thread's own loop can run unevenly while the presents stay even, and the reverse.
+	FrameTiming::RegisterThread(FrameTiming::Thread::Render);
 	REX::W32::QueryPerformanceCounter(&state.currentFrameCounter);
-	int64_t elapsedCounter = state.currentFrameCounter - state.lastFrameCounter;
+	const int64_t elapsedCounter = state.currentFrameCounter - state.lastFrameCounter;
 	state.lastFrameCounter = state.currentFrameCounter;
-
-	// Calculate frametime and fps
-	state.frameTimeMs = Util::CalcFrameTime(elapsedCounter, state.frequency);
-	state.fps = Util::CalcFPS(state.frameTimeMs);
+	std::array<float, 64> intervals{};
+	std::size_t intervalCount = FrameTiming::TakePresentIntervals(intervals);
+	if (intervalCount == 0 && !FrameTiming::Stamping()) {
+		// Nothing stamps presents yet: this thread's own interval.
+		intervals[0] = Util::CalcFrameTime(elapsedCounter, state.frequency);
+		intervalCount = 1;
+	}
+	if (intervalCount > 0) {
+		state.frameTimeMs = intervals[intervalCount - 1];
+		state.fps = Util::CalcFPS(state.frameTimeMs);
+	}
 
 	// Calculate smooth values for display using the user-defined update interval
 	// Initialize overlay timing frequency if needed
@@ -2052,51 +2115,40 @@ void PerformanceOverlay::UpdateMetrics()
 	                  static_cast<float>(state.overlayTimingFrequency.QuadPart);
 	state.lastUpdateTime = now;
 
-	const bool sampleGraph = state.graphSampleGate.ShouldSample();
-
-	if (sampleGraph) {
-		const float oldFrameTime = state.frameTimeHistory.GetData()[state.frameTimeHistory.GetHeadIdx()];
-		state.frameTimeHistory.Push(state.frameTimeMs);
-
-		// Maintain instantaneous min/max tracking
-		if (state.frameTimeMs > state.maxFrameTime) {
-			state.maxFrameTime = state.frameTimeMs;
-		} else if (state.frameTimeMs < state.minFrameTime) {
-			state.minFrameTime = state.frameTimeMs;
-		} else if (oldFrameTime == state.minFrameTime) {
-			state.minFrameTime = *std::ranges::min_element(state.frameTimeHistory.GetData());
-		} else if (oldFrameTime == state.maxFrameTime) {
-			state.maxFrameTime = *std::ranges::max_element(state.frameTimeHistory.GetData());
-		}
+	// Every present goes into the history: the graph and the 1% low see each interval once.
+	for (std::size_t i = 0; i < intervalCount; ++i) {
+		const float interval = intervals[i];
+		state.frameTimeHistory.Push(interval);
+		state.window.presentMs += interval;
+		++state.window.presents;
+		state.window.maxPresentMs = (std::max)(state.window.maxPresentMs, interval);
 	}
+	++state.window.renders;
+	state.window.waitMs += FrameTiming::TakeWaitMs();
 
-	float avgFrameTime = kDefaultFrameTimeMs,
-		  stdDev = 0.0f,
-		  graphMin = 0.0f,
-		  graphMax = Settings::kGraphSpreadMultiplier * kDefaultFrameTimeMs;
-	// Calculate mean and standard deviation for normalized graph range
-	if (!state.frameTimeHistory.GetData().empty()) {
-		// Calculate average frame time
-		avgFrameTime = std::accumulate(state.frameTimeHistory.GetData().begin(), state.frameTimeHistory.GetData().end(), 0.0f) / state.frameTimeHistory.GetData().size();
-
-		// Calculate standard deviation
-		float variance = 0.0f;
-		for (float ft : state.frameTimeHistory.GetData()) {
-			float diff = ft - avgFrameTime;
-			variance += diff * diff;
+	// The graph's range: from zero to a little over the longest recent interval, at least twice the average. A range centred on
+	// the mean with a 2 ms floor drew a 1 ms jitter at 140 fps as a swing across the whole graph.
+	{
+		double sum = 0.0;
+		std::size_t n = 0;
+		float longest = 0.0f;
+		for (float v : state.frameTimeHistory.GetData()) {
+			if (v <= 0.0f)
+				continue;
+			sum += v;
+			++n;
+			longest = (std::max)(longest, v);
 		}
-		variance /= state.frameTimeHistory.GetData().size();
-		stdDev = std::sqrt(variance);
-
-		// Calculate graph range
-		float spread = std::clamp(stdDev * Settings::kGraphSpreadMultiplier, Settings::kGraphMinSpread, Settings::kGraphMaxSpread);
-		graphMin = std::max(0.0f, avgFrameTime - spread);
-		graphMax = avgFrameTime + spread;
+		const float avg = n ? static_cast<float>(sum / static_cast<double>(n)) : kDefaultFrameTimeMs;
+		state.minFrameTime = 0.0f;
+		state.maxFrameTime = longest;
+		const float graphMax = std::clamp((std::max)(avg * 2.0f, longest * 1.1f), Settings::kGraphMinSpread, Settings::kGraphMaxRangeMs);
+		state.smoothedMinFrameTime = 0.0f;
+		// Grows at once to show a spike, shrinks slowly once it left the history.
+		state.smoothedMaxFrameTime = graphMax > state.smoothedMaxFrameTime ?
+		                                 graphMax :
+		                                 state.smoothedMaxFrameTime + Settings::kSmoothingFactor * (graphMax - state.smoothedMaxFrameTime);
 	}
-
-	// Exponential smoothing for stable graph scaling
-	state.smoothedMinFrameTime = state.smoothedMinFrameTime + Settings::kSmoothingFactor * (graphMin - state.smoothedMinFrameTime);
-	state.smoothedMaxFrameTime = state.smoothedMaxFrameTime + Settings::kSmoothingFactor * (graphMax - state.smoothedMaxFrameTime);
 
 	if (state.isFrameGenerationActive) {
 		// Prefer the frame-generation swapchain's own presented-frame counter: differencing it over
@@ -2213,27 +2265,75 @@ void PerformanceOverlay::UpdateMetrics()
 				state.postFGAvgFps, state.postFGLow1PctFps, p99(state.postFGFrameTimeHistory.GetData()),
 				state.isFrameGenerationActive ? "on" : "off",
 				up.GetFrameGenMethod() == Upscaling::FrameGenMethod::kDLSSG ? "DLSS-G" : "FSR-FG");
+			// The frame timing rows as shown, from the last update interval.
+			const auto& r = state.readout;
+			logger::info("[Pacing] shown: present {:.2f} ms (max {:.1f}), {:.1f} presents/s, {:.1f} renders/s | {} thread {:.2f} ms/frame ({:.0f}%), wait {:.2f} ms | submit {:.2f} ms/frame ({:.0f}%) | main {:.2f} ms/pass ({:.0f}%), {:.0f} passes/s, {:.0f} lane steps/s",
+				r.presentMs, r.maxPresentMs, r.presentsPerS, r.rendersPerS, r.rendersOnMain ? "main" : "render", r.renderCpuMs, r.renderBusy * 100.0f, r.waitMs,
+				r.submitCpuMs, r.submitBusy * 100.0f, r.mainCpuMs, r.mainBusy * 100.0f, r.mainPassesPerS, r.laneStepsPerS);
 		}
 	}
 
-	// Update smooth values with user-specified interval
+	// The readouts: means over the update interval, never one sampled frame (one frame of an uneven stream read as a different
+	// number every half second).
 	state.updateTimer += deltaTime;
 	if (state.updateTimer >= settings.UpdateInterval) {
-		state.smoothFps = state.fps;  // Sampling white noise won't give you smoothed noise. This is useless.
-		state.smoothFrameTimeMs = state.frameTimeMs;
+		auto& w = state.window;
+		auto& r = state.readout;
+		const double seconds = state.updateTimer;
+		const double wallMs = seconds * 1000.0;
+		const auto passes = FrameTiming::Passes();
+		const std::uint64_t snapshot = Snapshot::CurrentId();
+		const double renderCpu = FrameTiming::ThreadCpuMs(FrameTiming::Thread::Render);
+		const double mainCpu = FrameTiming::ThreadCpuMs(FrameTiming::Thread::Main);
+		const double submitCpu = FrameTiming::ThreadCpuMs(FrameTiming::Thread::Submit);
+		if (w.started && seconds > 0.0) {
+			r.presentMs = w.presents ? static_cast<float>(w.presentMs / w.presents) : 0.0f;
+			r.maxPresentMs = w.maxPresentMs;
+			r.presentsPerS = static_cast<float>(w.presents / seconds);
+			r.rendersPerS = static_cast<float>(w.renders / seconds);
+			const double frames = (std::max)(1u, w.renders);
+			r.renderCpuMs = static_cast<float>((renderCpu - w.renderCpuMs) / frames);
+			r.renderBusy = static_cast<float>((renderCpu - w.renderCpuMs) / wallMs);
+			r.waitMs = static_cast<float>(w.waitMs / frames);
+			r.submitCpuMs = submitCpu > 0.0 ? static_cast<float>((submitCpu - w.submitCpuMs) / frames) : 0.0f;
+			r.submitBusy = submitCpu > 0.0 ? static_cast<float>((submitCpu - w.submitCpuMs) / wallMs) : 0.0f;
+			// Main-loop passes from the lane's count; without the lane, one game update per snapshot.
+			const double mainPasses = passes.passes > w.passes ? static_cast<double>(passes.passes - w.passes) :
+			                                                     static_cast<double>(snapshot - w.snapshot);
+			r.mainPassesPerS = static_cast<float>(mainPasses / seconds);
+			r.laneStepsPerS = static_cast<float>(static_cast<double>(passes.laneSteps - w.laneSteps) / seconds);
+			r.mainCpuMs = mainCpu > 0.0 && mainPasses > 0.0 ? static_cast<float>((mainCpu - w.mainCpuMs) / mainPasses) : 0.0f;
+			r.mainBusy = mainCpu > 0.0 ? static_cast<float>((mainCpu - w.mainCpuMs) / wallMs) : 0.0f;
+			r.rendersOnMain = FrameTiming::SameThread(FrameTiming::Thread::Main, FrameTiming::Thread::Render);
+			if (r.presentMs > 0.0f) {
+				state.smoothFrameTimeMs = r.presentMs;
+				state.smoothFps = 1000.0f / r.presentMs;
+			}
+		}
+		w = {};
+		w.started = true;
+		w.renderCpuMs = renderCpu;
+		w.mainCpuMs = mainCpu;
+		w.submitCpuMs = submitCpu;
+		w.passes = passes.passes;
+		w.laneSteps = passes.laneSteps;
+		w.snapshot = snapshot;
 		state.postFGSmoothFps = state.postFGFps;
 		state.postFGSmoothFrameTimeMs = state.postFGFrameTimeMs;
 
-		// Average and 1% low, the way an overlay usually reports them: the 1% low is the mean of the
-		// worst one percent of intervals, converted to a frame rate, so a handful of long frames
-		// shows up as a number instead of disappearing into the average.
+		// Average and 1% low, the way an overlay usually reports them: the 1% low is the mean of the worst one percent of
+		// intervals, converted to a frame rate, so a handful of long frames shows up as a number instead of disappearing into
+		// the average.
 		const auto summarise = [](std::span<const float> a_hist, float& a_avgFps, float& a_lowFps) {
 			std::vector<float> v;
 			v.reserve(a_hist.size());
 			for (float s : a_hist)
 				if (s > 0.0f)
 					v.push_back(s);
-			if (v.empty()) { a_avgFps = a_lowFps = 0.0f; return; }
+			if (v.empty()) {
+				a_avgFps = a_lowFps = 0.0f;
+				return;
+			}
 			const double mean = std::accumulate(v.begin(), v.end(), 0.0) / double(v.size());
 			a_avgFps = mean > 0.001 ? static_cast<float>(1000.0 / mean) : 0.0f;
 			std::sort(v.begin(), v.end());

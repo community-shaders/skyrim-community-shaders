@@ -23,7 +23,8 @@ FIXED = {
     # run.exclusive: the run takes every lab slot, so no other game runs beside it (timing, frame generation, focus).
     # run.census: the CPU scheduling census beside the run (sched.py), exclusive; run.affinity: the game runs on its first N
     # CPUs (a low-core simulation; 0: all).
-    "run": {"timeout_s": int, "label": str, "stall_s": int, "exclusive": bool, "census": bool, "affinity": int},
+    # run.presents: every present from the console PresentMon beside the run (presents.py, pacing.py), exclusive.
+    "run": {"timeout_s": int, "label": str, "stall_s": int, "exclusive": bool, "census": bool, "affinity": int, "presents": bool},
     "build": {"stage": str, "shader_cache": str},
     # game.data_files: folders under tools/cs-test/data copied into the slot's Data for the run only (test-only assets).
     "game": {"save": str, "cell": str, "mods_off": list, "autoload_mod": str, "uncapped": bool, "data_files": list},
@@ -336,6 +337,7 @@ def flatten(merged, schema, name):
     uncapped = bool(game.get("uncapped", False))
     presentmon = bool(merged.get("fg", {}).get("presentmon", False))
     census = bool(run.get("census", False))
+    presents = bool(run.get("presents", False))
     harness = {
         "stage": build.get("stage", ""),
         "shader_cache": build.get("shader_cache", "warm"),
@@ -344,8 +346,9 @@ def flatten(merged, schema, name):
         "data_files": list(game.get("data_files", [])),
         "presentmon": presentmon,
         # A timing run (uncapped, PresentMon, the census) is exclusive too: other games would take GPU and CPU time from it.
-        "exclusive": bool(run.get("exclusive", False)) or uncapped or presentmon or census,
+        "exclusive": bool(run.get("exclusive", False)) or uncapped or presentmon or census or presents,
         "census": census,
+        "presents": presents,
         "affinity": run.get("affinity", 0),
         "autoload_off": autoload_mod if autoload_off else "",
         "saved_settings": copy.deepcopy(merged.get("saved_settings", {})),

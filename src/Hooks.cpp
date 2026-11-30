@@ -77,6 +77,7 @@
 #include "TextureStreaming/Census.h"
 #include "TextureStreaming/Streamer.h"
 #include "Snapshot/Publication.h"
+#include "Utils/FrameTiming.h"
 
 #include <intrin.h>
 #include <xmmintrin.h>
@@ -660,7 +661,15 @@ struct IDXGISwapChain_Present
 			}
 			// kFRAMEBUFFER is a CS slot: guest copies its current version into DXVK's back buffer (lane P), native's present copies it.
 			presenter.CopyFrame(sc);
+			// Native mode's present is queued: the submission thread stamps it (FrameTiming). Elsewhere the call is the present, and
+			// its time blocked is the wait for the GPU or the display.
+			const bool stampsHere = !RenderGraph::Engine::Native::Active();
+			const auto presentCall = std::chrono::steady_clock::now();
 			const auto presented = a_present(sc, si, f);
+			if (stampsHere) {
+				FrameTiming::OnPresented();
+				FrameTiming::AddWaitMs(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - presentCall).count());
+			}
 			GpuEventTimers::BeginEvent("mark after native present");
 			GpuEventTimers::EndEvent();
 			return presented;
@@ -711,7 +720,9 @@ struct IDXGISwapChain_Present
 		RenderGraph::Engine::Buffers::EndFrame();
 		{
 			ZoneScopedN("CS.Present.FramePace");
+			const auto paceStart = std::chrono::steady_clock::now();
 			RenderGraphRuntime::Get().WaitFramePace();
+			FrameTiming::AddWaitMs(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - paceStart).count());
 		}
 
 		// Collect the overlay's frame metrics here rather than from its draw path, so hiding the
@@ -990,6 +1001,8 @@ struct BSInputDeviceManager_PollInputDevices
 			// engage at all was a source of frame-time spikes rather than a safety net.
 			Streamline::GetSingleton()->SetPCLMarker(Streamline::PclMarker::SimulationStart);
 		}
+
+		FrameTiming::RegisterThread(FrameTiming::Thread::Main);
 
 		// The stall probe's latency chain: the devices were just read. A test's "look" mouse counts join the poll here.
 		StallProbe::OnInputPoll();
