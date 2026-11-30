@@ -12,6 +12,7 @@
 #include "RenderGraph/Switches.h"
 #include "State.h"
 #include "Utils/ActorUtils.h"
+#include "Simulation/Lane.h"
 #include "Utils/D3D.h"
 
 #define I18N_KEY_PREFIX "feature.grass_collision."
@@ -37,12 +38,6 @@ static D3D11_TEXTURE2D_DESC CollisionTextureDesc()
 		.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS
 	};
 }
-
-struct GrassCollisionActorCandidate
-{
-	RE::ActorHandle handle;
-	float sqDistance;
-};
 
 namespace
 {
@@ -213,6 +208,50 @@ void GrassCollision::DrawSettings()
 	Util::Checkbox(T(TKEY("enable"), "Enable Grass Collision"), settings.EnableGrassCollision);
 }
 
+namespace
+{
+	// An actor kept between lane steps (NPCs) or read now (the player): its position and its bodies' world centres and radii.
+	struct ActorRow
+	{
+		RE::NiPoint3 position;
+		std::vector<float4> bodies;  // world centre and radius, in the walk's order
+	};
+
+	/**
+	* @brief The NPCs' rows, read once a lane step (Simulation::Lane::NpcGeneration). NPCs move only in the lane step, so the captures
+	* between two steps reuse them and read no NPC memory; the player is read at every capture.
+	*/
+	struct NpcRows
+	{
+		std::uint64_t generation = 0;
+		std::uint64_t loadEpoch = ~0ull;
+		std::vector<ActorRow> actors;
+	};
+
+	NpcRows& Npcs()
+	{
+		static NpcRows rows;
+		return rows;
+	}
+
+	// NPCs this far past the collision range at a lane step are left out until the next one: the camera moves little in between.
+	constexpr float kNpcRangeMargin = 512.0f;
+
+	void ReadActor(BodyCache& a_cache, RE::Actor& a_actor, RE::NiAVObject* a_root, ActorRow& a_out)
+	{
+		a_out.position = a_actor.GetPosition();
+		a_out.bodies.clear();
+		for (const auto& cached : BodiesOf(a_cache, a_actor, a_root)) {
+			RE::hkVector4 massCenter;
+			cached.body->GetCenterOfMassWorld(massCenter);
+			float massTrans[4];
+			_mm_storeu_ps(massTrans, massCenter.quad);
+			const RE::NiPoint3 center = RE::NiPoint3(massTrans[0], massTrans[1], massTrans[2]) * RE::bhkWorld::GetWorldScaleInverse();
+			a_out.bodies.push_back({ center.x, center.y, center.z, cached.radius });
+		}
+	}
+}
+
 void GrassCollision::Capture(Snapshot::Builder& a_builder)
 {
 	auto& self = globals::features::grassCollision;
@@ -222,43 +261,70 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 	const auto& camera = a_builder.Built().cameras.Current(Snapshot::ViewId::Main);
 	// The adopted value: the menu may write the setting on another thread once rendering moves off the game thread.
 	auto& cache = Bodies();
+	auto& npcs = Npcs();
 	if (!self.settings.EnableGrassCollision.Adopted() || !camera.valid) {
 		Clear(cache);
+		npcs.actors.clear();
+		npcs.generation = 0;
 		a_builder.Set(block);
 		return;
 	}
+	const RE::NiPoint3 cameraPosition = camera.position;
 	// A load lets go of every actor's 3D.
-	if (const auto epoch = a_builder.Built().loadEpoch; epoch != cache.loadEpoch) {
+	const auto epoch = a_builder.Built().loadEpoch;
+	if (epoch != cache.loadEpoch) {
 		Clear(cache);
 		cache.loadEpoch = epoch;
 	}
-	++cache.capture;
-
-	eastl::vector<GrassCollisionActorCandidate> actorCandidates{};
-	const RE::NiPoint3 cameraPosition = camera.position;
-
-	auto addActorCandidate = [&](RE::ActorHandle a_handle) {
-		auto actor = a_handle.get();
-		if (actor && actor->Is3DLoaded()) {
-			float sqDistance = cameraPosition.GetSquaredDistance(actor->GetPosition());
-			if (sqDistance <= MAX_ACTOR_SQ_DISTANCE)
-				actorCandidates.push_back({ a_handle, sqDistance });
+	// The NPCs again only after a lane step (or a load). The body cache counts these reads.
+	const auto generation = Simulation::Lane::NpcGeneration();
+	const bool readNpcs = generation != npcs.generation || epoch != npcs.loadEpoch;
+	if (readNpcs) {
+		++cache.capture;
+		npcs.generation = generation;
+		npcs.loadEpoch = epoch;
+		npcs.actors.clear();
+		constexpr float range = MAX_ACTOR_DISTANCE + kNpcRangeMargin;
+		if (const auto processLists = CS_ENGINE_READ(Data, CapturePoint, RE::ProcessLists::GetSingleton()); processLists) {
+			for (auto& actorHandle : processLists->highActorHandles) {
+				auto actor = actorHandle.get();
+				if (!actor || !actor->Is3DLoaded())
+					continue;
+				auto* root = actor->Get3D(false);
+				if (!root || cameraPosition.GetSquaredDistance(actor->GetPosition()) > range * range)
+					continue;
+				ReadActor(cache, *actor, root, npcs.actors.emplace_back());
+			}
 		}
+	}
+
+	// The player at every capture.
+	ActorRow playerRow;
+	bool havePlayer = false;
+	if (auto player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton()); player && player->Is3DLoaded()) {
+		if (auto* root = player->Get3D(false)) {
+			ReadActor(cache, *player, root, playerRow);
+			havePlayer = true;
+		}
+	}
+
+	struct Candidate
+	{
+		const ActorRow* row;
+		float sqDistance;
 	};
+	eastl::vector<Candidate> actorCandidates{};
+	const auto addActorCandidate = [&](const ActorRow& a_row) {
+		const float sqDistance = cameraPosition.GetSquaredDistance(a_row.position);
+		if (sqDistance <= MAX_ACTOR_SQ_DISTANCE)
+			actorCandidates.push_back({ &a_row, sqDistance });
+	};
+	for (const auto& row : npcs.actors)
+		addActorCandidate(row);
+	if (havePlayer)
+		addActorCandidate(playerRow);
 
-	// Actor query code from po3 under MIT
-	// https://github.com/powerof3/PapyrusExtenderSSE/blob/7a73b47bc87331bec4e16f5f42f2dbc98b66c3a7/include/Papyrus/Functions/Faction.h#L24C7-L46
-	if (const auto processLists = CS_ENGINE_READ(Data, CapturePoint, RE::ProcessLists::GetSingleton()); processLists) {
-		for (auto& actorHandle : processLists->highActorHandles) {
-			addActorCandidate(actorHandle);
-		}
-	}
-
-	if (auto player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton())) {
-		addActorCandidate(player->GetHandle());
-	}
-
-	std::sort(actorCandidates.begin(), actorCandidates.end(), [](const GrassCollisionActorCandidate& a, const GrassCollisionActorCandidate& b) {
+	std::sort(actorCandidates.begin(), actorCandidates.end(), [](const Candidate& a, const Candidate& b) {
 		return a.sqDistance < b.sqDistance;
 	});
 
@@ -271,79 +337,61 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 	uint collisionIndexExtent = 0;
 
 	for (const auto& actorCandidate : actorCandidates) {
-		auto actor = actorCandidate.handle.get();
-		if (actor && actor->Is3DLoaded()) {
-			auto root = actor->Get3D(false);
-			if (!root)
+		float distance = std::sqrt(actorCandidate.sqDistance);
+
+		eastl::vector<float4> collisionShapes{};
+
+		// The bodies in the walk's order, each centre relative to the camera.
+		for (const auto& body : actorCandidate.row->bodies) {
+			if (body.w < distance * MIN_COLLISION_RADIUS_DISTANCE_SCALE)
 				continue;
+			collisionShapes.push_back({ body.x - cameraPosition.x, body.y - cameraPosition.y, body.z - cameraPosition.z, body.w });
+		}
 
-			float distance = std::sqrt(actorCandidate.sqDistance);
+		std::sort(collisionShapes.begin(), collisionShapes.end(), [](const float4& a, const float4& b) {
+			return a.w > b.w;
+		});
 
-			eastl::vector<float4> collisionShapes{};
+		BoundingBoxPacked boundingBox;
+		boundingBox.MinExtent = { FLT_MAX, FLT_MAX };
+		boundingBox.MaxExtent = { -FLT_MAX, -FLT_MAX };
 
-			// The bodies in the walk's order, each centre as Util::GetShapeBound reads it.
-			for (const auto& cached : BodiesOf(cache, *actor, root)) {
-				if (cached.radius < distance * MIN_COLLISION_RADIUS_DISTANCE_SCALE)
-					continue;
-				RE::hkVector4 massCenter;
-				cached.body->GetCenterOfMassWorld(massCenter);
-				float massTrans[4];
-				_mm_storeu_ps(massTrans, massCenter.quad);
-				RE::NiPoint3 centerPos = RE::NiPoint3(massTrans[0], massTrans[1], massTrans[2]) * RE::bhkWorld::GetWorldScaleInverse();
-				centerPos -= cameraPosition;
+		boundingBox.IndexStart = collisionIndexExtent;
+		boundingBox.IndexEnd = collisionIndexExtent;
 
-				float4 data{};
-				data.x = centerPos.x;
-				data.y = centerPos.y;
-				data.z = centerPos.z;
-				data.w = cached.radius;
+		uint boundingBoxCollisions = 0;
 
-				collisionShapes.push_back(data);
-			}
+		for (const auto& data : collisionShapes) {
+			collisionsData.push_back(data);
 
-			std::sort(collisionShapes.begin(), collisionShapes.end(), [](const float4& a, const float4& b) {
-				return a.w > b.w;
-			});
+			float2 pointMin(data.x - data.w, data.y - data.w);
+			float2 pointMax(data.x + data.w, data.y + data.w);
 
-			BoundingBoxPacked boundingBox;
-			boundingBox.MinExtent = { FLT_MAX, FLT_MAX };
-			boundingBox.MaxExtent = { -FLT_MAX, -FLT_MAX };
+			boundingBox.MinExtent.x = std::min(boundingBox.MinExtent.x, pointMin.x);
+			boundingBox.MinExtent.y = std::min(boundingBox.MinExtent.y, pointMin.y);
 
-			boundingBox.IndexStart = collisionIndexExtent;
-			boundingBox.IndexEnd = collisionIndexExtent;
+			boundingBox.MaxExtent.x = std::max(boundingBox.MaxExtent.x, pointMax.x);
+			boundingBox.MaxExtent.y = std::max(boundingBox.MaxExtent.y, pointMax.y);
 
-			uint boundingBoxCollisions = 0;
+			boundingBox.IndexEnd++;
 
-			for (const auto& data : collisionShapes) {
-				collisionsData.push_back(data);
+			boundingBoxCollisions++;
 
-				float2 pointMin(data.x - data.w, data.y - data.w);
-				float2 pointMax(data.x + data.w, data.y + data.w);
+			if (boundingBoxCollisions == MAX_COLLISIONS_PER_BOUNDING_BOX)
+				break;
+		}
 
-				boundingBox.MinExtent.x = std::min(boundingBox.MinExtent.x, pointMin.x);
-				boundingBox.MinExtent.y = std::min(boundingBox.MinExtent.y, pointMin.y);
-
-				boundingBox.MaxExtent.x = std::max(boundingBox.MaxExtent.x, pointMax.x);
-				boundingBox.MaxExtent.y = std::max(boundingBox.MaxExtent.y, pointMax.y);
-
-				boundingBox.IndexEnd++;
-
-				boundingBoxCollisions++;
-
-				if (boundingBoxCollisions == MAX_COLLISIONS_PER_BOUNDING_BOX)
-					break;
-			}
-
-			if (boundingBox.IndexStart != boundingBox.IndexEnd) {
-				boundingBoxData.push_back(boundingBox);
-				collisionIndexExtent = boundingBox.IndexEnd;
-				if (boundingBoxData.size() == MAX_BOUNDING_BOXES)
-					break;
-			}
+		if (boundingBox.IndexStart != boundingBox.IndexEnd) {
+			boundingBoxData.push_back(boundingBox);
+			collisionIndexExtent = boundingBox.IndexEnd;
+			if (boundingBoxData.size() == MAX_BOUNDING_BOXES)
+				break;
 		}
 	}
 
-	Prune(cache);
+	// Actors not read this time are let go only when the NPCs were read: the player alone does not see them.
+	if (readNpcs)
+		Prune(cache);
 	RetireReleased(cache);
 	a_builder.Set(std::move(block));
 }
