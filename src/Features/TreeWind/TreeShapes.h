@@ -1,7 +1,9 @@
 #pragma once
 
-#include <BS_thread_pool.hpp>
+#include "RenderGraph/Async/Lanes.h"
+
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
@@ -159,10 +161,10 @@ namespace TreeShapes
 			winrt::com_ptr<ID3D11ShaderResourceView> srv;  // nullptr while building, or for a shape left still
 			uint32_t vertexCount = 0;
 			float firstVertex[3]{};
-			float lastSeen = 0.0f;  // game seconds
+			float lastSeen = 0.0f;  // seconds (NowSeconds)
 			uint64_t blockKey = 0;
 			uint64_t pendingJob = 0;  // the build in flight, 0 for none
-			float retryAt = 0.0f;     // game seconds; after a failed buffer creation, 0 for none
+			float retryAt = 0.0f;     // seconds (NowSeconds); after a failed buffer creation, 0 for none
 			uint32_t generation = 0;
 			bool crown = false;
 			bool waitsForCards = false;  // a crown built before its block had trunk cards
@@ -184,7 +186,12 @@ namespace TreeShapes
 		std::mutex resultsMutex;
 		std::vector<Result> results;
 
+		/** @brief The build lane: one job at a time, in post order, so blocks has one user. */
+		using BuildLane = RenderGraph::Frame::JobLane<std::function<void()>>;
+		/** @brief Makes the lane on first use. */
+		BuildLane& Builder();
+
 		// Declared last, so it finishes its queue before the members it touches are destroyed
-		std::unique_ptr<BS::thread_pool<>> builder;
+		std::unique_ptr<BuildLane> builder;
 	};
 }

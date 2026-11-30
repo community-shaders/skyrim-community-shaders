@@ -2,6 +2,7 @@
 
 #include <DirectXPackedVector.h>
 #include <cfloat>
+#include <chrono>
 #include <numeric>
 
 #include "Globals.h"
@@ -54,6 +55,13 @@ namespace TreeShapes
 		int CellOf(float a_value)
 		{
 			return static_cast<int>(std::floor(a_value / kCellSize));
+		}
+
+		// Seconds on a steady clock for eviction and retries. ORG's State has no game timer; a steady clock keeps the spacing.
+		float NowSeconds()
+		{
+			static const auto start = std::chrono::steady_clock::now();
+			return std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
 		}
 
 		int PairCellOf(float a_value)
@@ -600,7 +608,7 @@ namespace TreeShapes
 
 		const VertexView vertices{ shape.positions, shape.stride, shape.vertexCount };
 		const auto firstVertex = vertices(0);
-		const float now = globals::state->timer;
+		const float now = NowSeconds();
 		const uint64_t blockKey = BlockKey(a_geometry->world.translate.x, a_geometry->world.translate.y);
 		if (auto it = entries.find(vertexBuffer); it != entries.end()) {
 			auto& entry = it->second;
@@ -653,10 +661,8 @@ namespace TreeShapes
 		if (a_shape.indices)
 			job.indices.assign(a_shape.indices, a_shape.indices + static_cast<size_t>(a_shape.triangleCount) * 3);
 
-		if (!builder)
-			builder = std::make_unique<BS::thread_pool<>>(1);
 		const uint64_t id = job.id;
-		builder->detach_task([this, job = std::move(job)] {
+		Builder().Post([this, job = std::move(job)] {
 			auto result = Build(job);
 			std::scoped_lock lock(resultsMutex);
 			results.push_back(std::move(result));
@@ -745,7 +751,7 @@ namespace TreeShapes
 			if (result.gpuFailed) {
 				// Keeps any data already bound and retries later, unlike a shape left still on purpose
 				entry.pendingJob = 0;
-				entry.retryAt = globals::state->timer + kRetrySeconds;
+				entry.retryAt = NowSeconds() + kRetrySeconds;
 				continue;
 			}
 			entry.srv = std::move(result.srv);
@@ -761,24 +767,33 @@ namespace TreeShapes
 		entries.clear();
 		blockGenerations.clear();
 		if (builder) {
-			// Queued builds belong to the old settings: drop them, then clear the blocks after the running one
-			builder->purge();
-			builder->detach_task([this] { blocks.clear(); });
+			// Queued builds belong to the old settings: drop them and wait for the running one; a new lane takes the next
+			builder->Stop();
+			builder.reset();
 		}
+		blocks.clear();
+	}
+
+	BendWeights::BuildLane& BendWeights::Builder()
+	{
+		if (!builder)
+			builder = std::make_unique<BuildLane>(RenderGraph::Frame::LaneDesc{ "tree wind bend data", RenderGraph::Frame::Executor::Streaming },
+				[](std::function<void()>& a_job) { a_job(); });
+		return *builder;
 	}
 
 	BendWeights::~BendWeights()
 	{
 		// Queued builds would create buffers during shutdown: drop them and wait for the running one
 		if (builder) {
-			builder->purge();
+			builder->Stop();
 			builder.reset();
 		}
 	}
 
 	void BendWeights::Evict()
 	{
-		const float now = globals::state->timer;
+		const float now = NowSeconds();
 		std::erase_if(entries, [now](const auto& a_entry) { return now - a_entry.second.lastSeen > kEvictSeconds; });
 		// A block lives only while one of its shapes does, so its cards do not pile up
 		std::unordered_set<uint64_t> liveBlocks;
@@ -787,7 +802,7 @@ namespace TreeShapes
 		std::erase_if(blockGenerations, [&liveBlocks](const auto& a_block) { return !liveBlocks.contains(a_block.first); });
 		// Builds queued from here on run after this, so they never lose a block they just made
 		if (builder)
-			builder->detach_task([this, liveBlocks = std::move(liveBlocks)] {
+			builder->Post([this, liveBlocks = std::move(liveBlocks)] {
 				std::erase_if(blocks, [&liveBlocks](const auto& a_block) { return !liveBlocks.contains(a_block.first); });
 			});
 	}
