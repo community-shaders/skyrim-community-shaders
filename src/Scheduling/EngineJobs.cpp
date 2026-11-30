@@ -586,8 +586,12 @@ namespace Scheduling::EngineJobs
 			const bool helps = ::RenderGraph::Frame::Executor::OnHostThread();
 			if (helps)
 				++slot->hostWaits;
-			while (LastSignalCount(*a_list) > 0) {
+			for (;;) {
+				// Read the progress count before the done check. A worker that ends the list after the check bumps the count past
+				// seen, so the wait below returns. Read after the check, the bump could land in between and the wait never end.
 				const auto seen = slot->progress.load();
+				if (LastSignalCount(*a_list) <= 0)
+					break;
 				if (helps) {
 					// From the claim cursor, in the signal group the markers before it open, as the engine's helping waiter starts.
 					State state;

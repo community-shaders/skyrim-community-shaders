@@ -29,6 +29,8 @@ namespace RenderGraph::Engine::MainTick
 	/**
 	* @brief Add, but a_callback is skipped at a tick where engine frame jobs still run beside the main thread (the simulation lane's
 	* overlapped tail): it runs at the next tick without them. For callbacks that change engine state or let engine objects go.
+	* When every tick has jobs beside it (every pass steps the lane), the tick ends them once they are done, or waits for them after
+	* the idle callbacks were skipped for kIdleStarvedMs.
 	*/
 	bool AddIdle(std::string_view a_name, std::function<void()> a_callback);
 
@@ -36,9 +38,17 @@ namespace RenderGraph::Engine::MainTick
 	using WaitHook = bool (*)();
 	/** @brief Whether engine frame jobs still run beside the main thread. Main thread. */
 	using BusyTest = bool (*)();
+	/**
+	* @brief Ends the engine frame jobs running beside the main thread, so the idle callbacks can run: at once when they are done, or
+	* by waiting for them when a_wait. True when none run after it. Main thread.
+	*/
+	using IdleJoin = bool (*)(bool a_wait);
+
+	/** @brief How long the idle callbacks may be skipped before the tick waits for the jobs beside it. */
+	inline constexpr int kIdleStarvedMs = 100;
 
 	/** @brief The simulation lane's hooks (Simulation/Lane.cpp). Main thread, at plugin load. */
-	void SetWaitHook(WaitHook a_hook, BusyTest a_busy);
+	void SetWaitHook(WaitHook a_hook, BusyTest a_busy, IdleJoin a_join);
 
 	/** @brief The engine's own frame-job wait, without the callbacks. Main thread. */
 	void WaitForFrameJobsOriginal();
