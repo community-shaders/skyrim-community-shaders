@@ -50,6 +50,7 @@ namespace
 				} },
 		Section{ Ids::kKeybindings, Group::General, false, [](PageState& state) { SettingsTabRenderer::RenderKeybindingsSection(state.keys); } },
 		Section{ Ids::kLanguage, Group::General, false, [](PageState&) { SettingsTabRenderer::RenderLanguageSection(); } },
+		Section{ Ids::kSimulation, Group::General, false, [](PageState&) { AdvancedSettingsRenderer::RenderSimulationSection(); } },
 		Section{ Ids::kTheme, Group::Appearance, true, [](PageState&) { SettingsTabRenderer::RenderThemesSection(); } },
 		Section{ Ids::kFonts, Group::Appearance, true, [](PageState&) { SettingsTabRenderer::RenderFontsSection(); } },
 		Section{ Ids::kColors, Group::Appearance, true, [](PageState&) { SettingsTabRenderer::RenderColorsSection(); } },
@@ -98,6 +99,8 @@ namespace
 			return T("menu.settings.tab_keybindings", "Keybindings");
 		if (id == Ids::kLanguage)
 			return T("menu.settings.section_language", "Language");
+		if (id == Ids::kSimulation)
+			return T("menu.settings.nav_simulation", "Simulation");
 		if (id == Ids::kTheme)
 			return T("menu.settings.nav_theme", "Theme");
 		if (id == Ids::kFonts)
@@ -132,6 +135,8 @@ namespace
 			return T("menu.settings.desc_keybindings", "Keys that open the menu and editors, toggle overlays, take screenshots and drive debugging.");
 		if (id == Ids::kLanguage)
 			return T("menu.settings.desc_language", "The language of the Community Shaders menu.");
+		if (id == Ids::kSimulation)
+			return T("menu.settings.desc_simulation", "How often the game steps non-player characters and the world, apart from your own character, camera and menus.");
 		if (id == Ids::kTheme)
 			return T("menu.settings.desc_theme", "Pick a theme preset, or save the current look as your own theme.");
 		if (id == Ids::kFonts)

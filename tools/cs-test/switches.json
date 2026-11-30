@@ -1533,6 +1533,36 @@
 			"description": "a regular expression on <path>:<target>:<descriptor>: the shaders that build with DXC; empty: every shader with FXC"
 		},
 		{
+			"name": "CS_SIM_LANE",
+			"key": "cs.sim_lane",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "lockstep|decoupled: overrides the simulation lane's mode setting (Simulation/Lane.h, rw-b5.md); unset keeps the setting (decoupled by default)"
+		},
+		{
+			"name": "CS_SIM_LANE_PROBE",
+			"key": "cs.sim_lane_probe",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "1: the simulation lane counts hit events (on the player, on others, by the player, by projectiles) for its exit report (rw-b5.md)"
+		},
+		{
+			"name": "CS_SIM_LANE_RATE",
+			"key": "cs.sim_lane_rate",
+			"type": "int",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "the simulation lane's rate in Hz (20-240), overriding the setting (rw-b5.md)"
+		},
+		{
 			"name": "CS_SL_VERBOSE",
 			"key": "",
 			"type": "string",

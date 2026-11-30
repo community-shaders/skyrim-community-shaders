@@ -39,6 +39,7 @@
 #include "State.h"
 #include "Utils/Game.h"
 #include "Utils/Logging.h"
+#include "Simulation/Lane.h"
 
 #include <OpenRenderGraph/GraphHost.h>
 #include <Render/LatchBlock.h>
@@ -460,7 +461,7 @@ namespace
 		// the frame's delta. Once per game update, where the engine stepped once per VL render.
 		if (renders) {
 			const auto& d = game.descriptor;
-			const float step = *globals::game::deltaTime * d[6];
+			const float step = Simulation::Lane::FrameSeconds() * d[6];
 			const float scale = Global<float>(513203, 390935);
 			const float angle = Global<float>(527660, 414577);
 			std::uniform_real_distribution<float> unit(0.0f, 1.0f);

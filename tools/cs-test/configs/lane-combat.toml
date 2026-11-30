@@ -1,0 +1,88 @@
+# rw-b5: the simulation lane's combat check. The save's guard fight with AI and combat on, god mode, then ten melee bandits
+# placed at the player with combat AI on, so NPCs attack the player. With CS_SIM_LANE_PROBE=1 the lane counts hit events (on the
+# player, on others, by projectiles); the exit report prints them in the `[Lane] totals` line. A shot during the fight and one
+# after `killall` (ragdolls). Compose it with a mode: native-vulkan+lane-combat; add `--env CS_SIM_LANE=lockstep` for the base.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[env]
+CS_SIM_LANE_PROBE = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 5
+do = "console"
+arg = "player.placeatme 1bcd8 10"
+
+# The player's projectiles: Firebolt from the right hand, three times (the player's cast runs on the main iteration, the
+# projectile's flight on the lane).
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "cast"
+arg = "1c789,right"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "cast"
+arg = "1c789,right"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "cast"
+arg = "1c789,right"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 5
+do = "shot"
+arg = "fight"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 5
+do = "console"
+arg = "killall"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "ragdolls"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["fight", "ragdolls"]

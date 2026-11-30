@@ -32,6 +32,7 @@
 
 #include "DrawcallLimitFix/Core/Settings/Switches.h"
 #include "DrawcallLimitFix/Integrations/LightLimitFix/LocalShadowViews.h"
+#include "Simulation/Lane.h"
 
 #define I18N_KEY_PREFIX "feature.light_limit_fix."
 
@@ -2275,8 +2276,8 @@ void LightLimitFix::CopyLocalShadowMaps()
 	float frameTime = 0.0f;
 	if (lightSet)
 		frameTime = std::clamp(Snapshot::GameStep(), 0.0f, LOCAL_SHADOW_MAX_FRAME_TIME);
-	else if (const auto* delta = CS_ENGINE_READ(Timer, RecordTime, globals::game::deltaTime))
-		frameTime = std::clamp(*delta, 0.0f, LOCAL_SHADOW_MAX_FRAME_TIME);
+	else if (globals::game::deltaTime)
+		frameTime = std::clamp(CS_ENGINE_READ(Timer, RecordTime, Simulation::Lane::FrameSeconds()), 0.0f, LOCAL_SHADOW_MAX_FRAME_TIME);
 	// Unwritten slots are zero; no light flagged LocalShadow points at them.
 	localShadowFrameData.assign(localShadowCacheSlots, LocalShadowData{});
 	for (auto& caster : localShadowCasters) {

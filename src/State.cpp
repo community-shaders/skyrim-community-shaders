@@ -3,6 +3,7 @@
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
+#include "Simulation/Lane.h"
 #include "Snapshot/SideEffects.h"
 
 #include <algorithm>
@@ -814,6 +815,8 @@ void State::SaveCoreToJson(json& settings)
 	advanced["Partial Precision"] = enablePartialPrecision.load(std::memory_order_relaxed);
 	advanced["Shader Store Max MB"] = shaderStoreMaxMB.load(std::memory_order_relaxed);
 	advanced["Update Rate Cap"] = updateRateCap.load(std::memory_order_relaxed);
+	advanced["Simulation Lane"] = { { "Mode", Simulation::Lane::GetMode() == Simulation::Lane::Mode::Lockstep ? "Lockstep" : "Decoupled" },
+		{ "Rate", Simulation::Lane::GetRate() } };
 	settings["Advanced"] = advanced;
 
 	json general;
@@ -973,6 +976,13 @@ void State::LoadFromJson(nlohmann::json& settings)
 			shaderStoreMaxMB.store(static_cast<uint32_t>(std::clamp<uint64_t>(advanced["Shader Store Max MB"].get<uint64_t>(), kShaderStoreMinMB, kShaderStoreMaxMB)), std::memory_order_relaxed);
 		if (advanced.contains("Update Rate Cap") && advanced["Update Rate Cap"].is_number_unsigned())
 			updateRateCap.store(static_cast<uint32_t>(std::min<uint64_t>(advanced["Update Rate Cap"].get<uint64_t>(), kUpdateRateCapMax)), std::memory_order_relaxed);
+		if (advanced.contains("Simulation Lane") && advanced["Simulation Lane"].is_object()) {
+			const auto& lane = advanced["Simulation Lane"];
+			if (lane.contains("Mode") && lane["Mode"].is_string())
+				Simulation::Lane::SetMode(lane["Mode"].get<std::string>() == "Lockstep" ? Simulation::Lane::Mode::Lockstep : Simulation::Lane::Mode::Decoupled);
+			if (lane.contains("Rate") && lane["Rate"].is_number_unsigned())
+				Simulation::Lane::SetRate(static_cast<std::uint32_t>(std::min<std::uint64_t>(lane["Rate"].get<std::uint64_t>(), Simulation::Lane::kRateMax)));
+		}
 	}
 
 	if (settings.contains("General") && settings["General"].is_object()) {

@@ -14,6 +14,7 @@ namespace SettingsSectionIds
 	inline constexpr std::string_view kShadersCache = "ShadersCache";
 	inline constexpr std::string_view kKeybindings = "Keybindings";
 	inline constexpr std::string_view kLanguage = "Language";
+	inline constexpr std::string_view kSimulation = "Simulation";
 	// Appearance
 	inline constexpr std::string_view kTheme = "Theme";
 	inline constexpr std::string_view kFonts = "Fonts";

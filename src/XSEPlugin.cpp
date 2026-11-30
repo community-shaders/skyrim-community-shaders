@@ -25,6 +25,7 @@
 #include "CrashDump.h"
 #include "HangWatchdog.h"
 #include "Scheduling/EngineJobs.h"
+#include "Simulation/Lane.h"
 #include "Simulation/PoseBack.h"
 #include "Scheduling/EngineThreads.h"
 #include "Testing/Testing.h"
@@ -182,6 +183,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 				HangWatchdog::Start();
 				Scheduling::EngineThreads::RaiseServingThread();
 				Scheduling::EngineJobs::LogEngineState();
+				Simulation::Lane::OnDataLoaded();
 				EngineFix::InstallOnDataLoadedFixes();
 				FrameAnnotations::OnDataLoaded();
 
@@ -333,6 +335,8 @@ bool Load()
 		Scheduling::EngineJobs::Install();
 		// B4's pose back copy (CS_POSE_BACK); nothing is hooked with it off.
 		Simulation::PoseBack::Install();
+		// B5's simulation lane: Main::Update's split (its hooks pass through in lockstep).
+		Simulation::Lane::Install();
 		logger::info("Calling feature Load methods");
 		Feature::ForEachLoadedFeature("Load", [](Feature* feature) { feature->Load(); });
 	}
