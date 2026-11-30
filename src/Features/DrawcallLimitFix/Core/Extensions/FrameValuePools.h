@@ -73,7 +73,7 @@ namespace DCLF::Api
 			return static_cast<const T*>(input ? input->get() : nullptr);
 		}
 		/**
-		 * @brief Whether this producer's kick is still the newest. Engine pointers held by its publication may be read under a lease only while it is.
+		 * @brief Whether this producer's kick is still the newest. Engine pointers held by its publication may be read in a copy group member only while it is.
 		 * The publication is released no earlier than the next frame's start.
 		 */
 		bool Newest() const { return kickedSeq && kickedSeq->load(std::memory_order_acquire) == seq; }

@@ -32,7 +32,7 @@ namespace DCLF
 
 		/**
 		 * @brief Writes a billboard leaf's row into a_out and returns true. Returns false and leaves a_out alone for any other geometry.
-		 * Call inside the engine-read window. Nothing a cull writes is read.
+		 * Call in a copy group member. Nothing a cull writes is read.
 		 */
 		bool SampleBillboardRow(const RE::BSGeometry& a_geometry, BindlessPlacement& a_out);
 	}

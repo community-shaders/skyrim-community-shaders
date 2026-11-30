@@ -96,8 +96,8 @@ namespace DCLF::EngineReleases
 	}
 
 	/**
-	 * @brief Whether no object a_publication names was released. Read under an engine-read lease or on the main thread: releases happen
-	 * only after the update's frame jobs, on the main thread, while the engine-read window is closed.
+	 * @brief Whether no object a_publication names was released. Read in a copy group member or on the main thread: releases happen
+	 * only after the update's frame jobs, on the main thread, after the update's copy group has ended.
 	 */
 	inline bool Alive(std::uint64_t a_publication) { return releasedThrough.load(std::memory_order_acquire) <= a_publication; }
 }

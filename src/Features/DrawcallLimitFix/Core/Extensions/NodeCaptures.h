@@ -31,7 +31,7 @@ namespace DCLF::Extensions
 	const NodeCaptureEntry* NodeCaptureOf(const void* a_rtti);
 
 	/**
-	 * @brief Reports a feature's own store to a_node's a_fields. Captured on the storing thread after the store, in the engine-read window,
+	 * @brief Reports a feature's own store to a_node's a_fields. Captured on the storing thread after the store,
 	 * in order with that thread's earlier pushes. Null is ignored.
 	 */
 	void PushNodeUpdate(const RE::NiAVObject* a_node, std::uint32_t a_fields);

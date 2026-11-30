@@ -141,7 +141,7 @@ namespace DCLF::Api
 	 * @brief An engine node class whose OnVisible visits its own ordered list instead of its children, such as a BGSDecalNode's decals.
 	 * The scene capture records that list with the node. One contribution per class.
 	 *
-	 * - capture: runs in the engine-read window or under the engine call that holds the node. Once per captured node, never per frame.
+	 * - capture: runs in a copy group member or under the engine call that holds the node. Once per captured node, never per frame.
 	 */
 	struct NodeCaptureContribution
 	{

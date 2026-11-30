@@ -76,7 +76,7 @@ namespace DCLF::Api
 	 * - moves: its objects change every frame without events, such as a particle system's bounds, so they are placed every frame.
 	 * - entry: the entry class its objects get when under a parent of entry.parentKind.
 	 *   perFrame entries are classified every frame. holdsParent keeps the parent node alive as the entry's source.
-	 * - ranges: fills the index ranges to draw. Called on the capturing thread in the engine-read window, once per record capture.
+	 * - ranges: fills the index ranges to draw. Called on the capturing thread in a copy group member, once per record capture.
 	 */
 	struct GeometryTypeContribution
 	{
@@ -366,7 +366,7 @@ namespace DCLF::Api
 	 * - textureFields: offsets of the NiSourceTexture fields in the material.
 	 * - vs, ps: at most 64 variables per stage.
 	 * - frameVariables: at most kMaxMaterialFrameVariables, in static storage.
-	 * - capture: copies what derive and shading need. Runs in the engine-read window or under the engine call that holds the property.
+	 * - capture: copies what derive and shading need. Runs in a copy group member or under the engine call that holds the property.
 	 * - derive, evaluate, shading: pure. evaluate returns false for a material the port does not cover.
 	 * - name: the census label for this port's objects.
 	 * - emissiveOf: the colour the emissive points at after SetExternalEmittance. Any thread. Null if it is never re-pointed.
@@ -403,7 +403,7 @@ namespace DCLF::Api
 
 	/**
 	 * @brief A per-reference engine fact a join rule reads, captured with the node's record.
-	 * sample runs per node capture in the engine-read window. `none` is the value for a node without a reference.
+	 * sample runs per node capture in a copy group member. `none` is the value for a node without a reference.
 	 */
 	struct ReferenceFact
 	{
