@@ -11,7 +11,10 @@
  * HorizonFix (an SKSE plugin) fills the horizon gap between the farthest visible water and the
  * sky with a skirt of distant water tiles. Those tiles need shader-side support: the HORIZON_FIX
  * define in Water.hlsl folds beyond-far-plane water back onto the far plane and shades it as
- * bottomless where nothing rendered behind it.
+ * bottomless where nothing rendered behind it. The medium composite after water
+ * (ViewAtmosphere/Composite.cs.hlsl, used by Physical Sky and Exponential Height Fog) gets the
+ * same define so that folded water is fogged as a surface rather than as sky, with Water.hlsl
+ * adding the medium from the far plane out to the water's true distance.
  *
  * This feature enables that define while the HorizonFix plugin is installed and publishes the
  * plugin's far water distance so Exponential Height Fog can fog the sky out to that horizon. It
