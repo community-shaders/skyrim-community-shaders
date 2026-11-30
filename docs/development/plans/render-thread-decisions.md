@@ -2122,3 +2122,33 @@ pushes until the user is back.
      overlapped lane is the next stage.
      Director merge (ee0687e02): combined checks with the sync-18 ports below; follow-up lead rw-b5b does the overlapped lane,
      NPC row reuse between lane steps and display interpolation.
+
+304. **cleanup-core: the scheduling and read-window work tidied** ([cleanup-core.md](cleanup-core.md)). The engine-read window's
+     last code (FrameValues' sampling hop ring and accessors) and its comments are gone; writer publish's collect mode
+     (`CS_WRITER_COLLECT`, off by default since decision 298) is removed and observe mode stays as the diagnostic; OMS's scheduler
+     drops its unused thread-start hook and keeps the occupancy-only counts only with `CS_SCHED_STATS`; the executor's comments,
+     cpu-scheduling.md and the read window plan describe what was built, and the engine threading maps note that their CS side
+     predates the copy group. No behaviour change otherwise; quick in four modes, stall-walk, pose-watch, crowd-anim and the uncapped
+     4-CPU census match d26d59d75.
+     Director merge 5a6626060; OMS cleanup/core 94b727a pushed.
+
+305. **cleanup-open**: Effects11 runs in native (FX11 gets a null class linkage), and both graph modes keep the game's tonemap group ([cleanup-open.md](cleanup-open.md))
+     described and gated under Effects11, since a lagging FX chain falls back to it; guest+effects11's "main menu" stall was a cold
+     shader cache plus that fatal, not the adaptation publish. DCLF clears the engine's precipitation mask in its own pass. ORG's
+     memory snapshot query is released under the tracking world's ownership. The scene resolver's game hour comes from the frame
+     snapshot. cs-test stops only a dead lab run's game, adds test-only Data files to a run, and checks storms with a Tamriel test
+     instance.
+     Director merge d9c28021f; ORG fix/memory-query-owner e855446 pushed. Follow-up lead vis-defects.
+
+306. **rw-b5b: CS reads NPCs once a lane step; the overlapped lane's races measured** ([rw-b5b.md](rw-b5b.md)).
+     `Simulation::Lane::NpcGeneration` steps at each sync point; Grass Collision, Advanced Skin's wetness and DCLF's skin material slots
+     keep their NPC rows between lane steps, and DCLF's frame values skip NPC settling re-samples between two main-only passes of one
+     step (the player is read every pass). The update's copy group is joined before every other main-tick callback (`MainTick::AddFront`),
+     since a main-only pass's group could still read the player's rows when the lane's sync point updated the player's 3D. The overlapped
+     lane is not built: the capture beside the tail's writers, the Havok step beside the player's controller and the tail's live reads of
+     the frame delta (seven sites, measured with `CS_SIM_LANE_WATCH`) keep the tail in a main pass until B3's published records exist.
+     No NPC display interpolation at the default 60 Hz. New test steps `talk` and `fasttravel` and the config `lane-tour2`.
+     Director merge 60f28b29f; the main rate still falls with NPCs (goal not met), lead rw-b5c builds the overlapped lane.
+
+     Director check (60f28b29f, /O2, fresh stage dir2): quick in four modes, pose-watch, lane-tour2 passed. A long-lived stage
+     (dir) made Vulkan's startup program batch wait 35-40 s on every boot; a fresh stage of the same build waits ~1 s.
