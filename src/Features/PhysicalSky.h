@@ -113,6 +113,9 @@ struct PhysicalSky final : public Feature
 		float sunTan = 0.f;             // the sun, Masser and Secunda billboards' half tangents as seen from the sky root, 0 for none
 		float masserTan = 0.f;
 		float secundaTan = 0.f;
+		// Masser and Secunda: the texture the moon mesh has bound and the full-moon texture, empty for none (MoonPhotometry)
+		std::array<std::string, 2> moonBoundTexture{};
+		std::array<std::string, 2> moonFullTexture{};
 		bool sunLight = false;             // the shadow scene node has a directional sun light
 		RE::NiPoint3 sunLightDirection{};  // its world direction (NiDirectionalLight::GetWorldDirection)
 		bool operator==(const Block&) const = default;

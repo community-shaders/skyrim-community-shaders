@@ -33,11 +33,11 @@
 // - VolumetricCloudConstants: the D3D11 b1 bytes (VolumetricCloudCB, 1344 bytes).
 // - CloudDispatch: the D3D11 b3 bytes (one uint4: StormScreenRect, or VoxelScreenRect in the voxel view).
 // - CloudAmbientVolumeConstants: the D3D11 b2 bytes (CloudAmbientVolumeCB, 32 bytes).
-// - StormInstanceConstants: the D3D11 b0 bytes of SINGLE_CLOUD_STORM (one CloudStormData, 1824 bytes).
+// - StormInstanceConstants: the D3D11 b0 bytes of SINGLE_CLOUD_STORM (one CloudStormData, 1840 bytes).
 // - VoxelLightingUpdate: the D3D11 b4 bytes of the voxel lighting update (one uint4).
 // - ApShadowLight: the AP shadow's light (PhysicalSky/ApShadow.hlsli).
 // - CloudStorms, LocalNdfWeights, VoxelClouds, LightningSegments: the D3D11 structured buffers' elements, packed at
-//   their D3D11 strides (1824, 16, 96 and 32 bytes).
+//   their D3D11 strides (1840, 16, 96 and 32 bytes).
 // Every program lists all of them, read or not.
 #define PHYSSKY_CLOUD_PUSH(X)                                                  \
 	X(SHARED, ConstantBuffer, Shared, 0)                                       \
@@ -353,8 +353,8 @@ ORG_HEADER_SRV(Texture2DArray<float4>, TexStormModeling, 56)
 #if defined(CS_ORG_BINDLESS)
 // The storms: the storm list latch, or the single storm's latch with SINGLE_CLOUD_STORM. CloudStormData's parcels and
 // calibration rows are read by a dynamic index through CloudStormParcelAt and CloudStormMsCalibration, which load one
-// element; indexing the struct a whole-struct read returns would copy all 1824 bytes into function memory.
-static const uint kCloudStormStride = 1824u;
+// element; indexing the struct a whole-struct read returns would copy all 1840 bytes into function memory.
+static const uint kCloudStormStride = 1840u;
 static const uint kCloudStormMsCalibrationOffset = 112u;
 static const uint kCloudStormParcelsOffset = 896u;
 static const uint kCloudStormParcelStride = 112u;
@@ -1912,7 +1912,11 @@ float ShadowExtinction(float lowExtinction, NDFInfo ndf, float middleExtinction)
 	}
 }
 
+// The D3D11 path filters the shadow volume over time. The graph path binds no history, so it writes the current value.
+#if !defined(CS_ORG_BINDLESS)
+#	define CLOUD_SHADOW_VOLUME_HISTORY
 Texture3D<float> TexShadowVolumeHistory : register(t38);
+#endif
 // Spreads a shadow change over ~10 frames so a cloud crossing a voxel fades instead of popping.
 static const float SHADOW_HISTORY_WEIGHT = 0.1;
 
@@ -1931,7 +1935,11 @@ static const float SHADOW_HISTORY_WEIGHT = 0.1;
 	float3 offset = frac(0.5 + rayStep * increment) - 0.5;
 	offset = float3(axis == 0u ? 0.0 : offset.x, axis == 1u ? 0.0 : offset.y, axis == 2u ? 0.0 : offset.z);
 	const float current = TexShadowVolume.SampleLevel(TransmittanceSampler, (float3(pixel) + 0.5 - offset) / float3(dims), 0);
+#ifdef CLOUD_SHADOW_VOLUME_HISTORY
 	RWShadowVolume[pixel] = info.historyValid != 0u ? lerp(TexShadowVolumeHistory[pixel], current, SHADOW_HISTORY_WEIGHT) : current;
+#else
+	RWShadowVolume[pixel] = current;
+#endif
 }
 
 ORG_HEADER_UAV(RWTexture2D<float4>, RWCloudShadowMean, 0)
