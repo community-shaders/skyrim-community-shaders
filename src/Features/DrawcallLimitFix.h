@@ -137,6 +137,14 @@ struct DrawcallLimitFix : Feature
 	 * so its callers only set up DCLF's view (OcclusionView).
 	 */
 	void RenderPrecipitationMask(RE::Precipitation* a_precip, RE::BSGeometry* a_precipObject, bool a_dclf);
+	/**
+	 * @brief Guest, after RenderMask into the occlusion slot (depth target 10). RenderMask arms a depth clear that the engine runs at
+	 * its next state flush, normally its first draw. With no draw, the clear stays armed, and a later flush (the first VL render of a
+	 * session flushes state for its noise step) would clear whatever view the slot holds then, at a point graph mode has no place
+	 * for. With a_engine (the engine drew the map) the clear runs on a_view now, as its first draw would have; otherwise it is
+	 * dropped, since DCLF's variant or its caller clears the map.
+	 */
+	void DropArmedOcclusionClear(ID3D11DepthStencilView* a_view, bool a_engine);
 	/** @brief After Skylighting's maps. Without Skylighting, sets up and clears the precipitation mask DCLF draws this frame. */
 	void RenderPrecipitationAtShadowMaps();
 

@@ -12,6 +12,7 @@
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/BufferRefs.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/RenderDepth.h"
 #include "RenderGraph/Engine/Native/RenderScene.h"
@@ -513,6 +514,28 @@ void DrawcallLimitFix::RenderPrecipitationMask(RE::Precipitation* a_precip, RE::
 	globals::profiler->BeginPass("Skylighting::PrecipMask");
 	a_precip->RenderMask(rain);
 	globals::profiler->EndPass();
+	if (a_dclf)
+		DropArmedOcclusionClear(nullptr, false);
+}
+
+void DrawcallLimitFix::DropArmedOcclusionClear(ID3D11DepthStencilView* a_view, bool a_engine)
+{
+	using Mode = RE::BSGraphics::SetRenderTargetMode;
+	if (!RenderGraph::Engine::GraphMode())
+		return;
+	auto& shadow = CS_ENGINE_READ(ShadowState, RecordTime, globals::game::shadowState)->GetRuntimeData();
+	const auto mode = shadow.setDepthStencilMode;
+	const bool armed = shadow.stateUpdateFlags.all(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET) &&
+	                   shadow.depthStencil == static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kPRECIPITATION_OCCLUSION_MAP) &&
+	                   (mode == Mode::SRTM_CLEAR || mode == Mode::SRTM_CLEAR_DEPTH || mode == Mode::SRTM_CLEAR_STENCIL);
+	if (!armed)
+		return;
+	if (a_engine && a_view)
+		globals::d3d::context->ClearDepthStencilView(a_view, D3D11_CLEAR_DEPTH, 1.0f, 0);
+	shadow.setDepthStencilMode = Mode::SRTM_NO_CLEAR;
+	static std::atomic_flag logged;
+	if (!logged.test_and_set())
+		logger::info("[DCLF] an occlusion map's clear RenderMask left armed with no draw after it is {} (logged once)", a_engine ? "run on the map now" : "dropped");
 }
 
 void DrawcallLimitFix::RenderPrecipitationAtShadowMaps()
