@@ -1316,7 +1316,7 @@ namespace Testing
 				return true;
 			});
 			// "talk": [<n>], the player activates the n-th nearest living, non-hostile person (ActorTypeNPC) in the player's cell, as pressing Activate
-			// on it does, so its dialogue opens (the Dialogue Menu) when it has any.
+			// on it does, so its dialogue opens (the Dialogue Menu) when it has any. The player is moved beside it first.
 			RegisterCommand("talk", [](const std::string& a_arg, std::string&) {
 				const auto index = static_cast<std::size_t>(std::strtoul(a_arg.c_str(), nullptr, 10));
 				AddTask([index] {
@@ -1330,8 +1330,18 @@ namespace Testing
 						logger::warn("[TEST] talk: no living, non-hostile actor at {} in the player's cell", index);
 						return;
 					}
-					actor->ActivateRef(player, 0, nullptr, 0, false);
-					logger::info("[TEST] talk: {} ({:08X}) activated, {:.0f} units away", actor->GetDisplayFullName(), actor->GetFormID(), away);
+					// Activation starts a dialogue only within talking range, so the player is moved beside the actor first. The move is
+					// queued (PlayerCharacter::ProcessQueuedMove at the next update's start); the activation follows at the next main tick.
+					if (away > 150.0f)
+						player->MoveTo(actor);
+					AddTask([handle = actor->GetHandle(), away] {
+						auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+						const auto actor = handle.get();
+						if (!actor || !player)
+							return;
+						actor->ActivateRef(player, 0, nullptr, 0, false);
+						logger::info("[TEST] talk: {} ({:08X}) activated, {:.0f} units away before the move", actor->GetDisplayFullName(), actor->GetFormID(), away);
+					});
 				});
 				return true;
 			});
