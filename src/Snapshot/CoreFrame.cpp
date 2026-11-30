@@ -92,9 +92,12 @@ namespace Snapshot
 			core.cameraFar = camera.x;
 			core.cameraNear = camera.y;
 		}
-		if (const auto* clamp = CS_ENGINE_READ(Ini, CapturePoint, RE::GetINISetting("fDRClampOffset:Display")))
+		// The settings live as long as the game; finding one by name scans every INI setting, so it is found once.
+		static const RE::Setting* clampSetting = RE::GetINISetting("fDRClampOffset:Display");
+		static const RE::Setting* gammaSetting = RE::GetINISetting("fGamma:Display");
+		if (const auto* clamp = CS_ENGINE_READ(Ini, CapturePoint, clampSetting))
 			core.drClampOffset = clamp->data.f;
-		if (const auto* gamma = CS_ENGINE_READ(Ini, CapturePoint, RE::GetINISetting("fGamma:Display")); gamma && gamma->data.f > 0.0f)
+		if (const auto* gamma = CS_ENGINE_READ(Ini, CapturePoint, gammaSetting); gamma && gamma->data.f > 0.0f)
 			core.inverseGamma = 1.0f / gamma->data.f;
 		core.fovDegrees = Util::GetWorldFOVDegrees();
 		core.noSky = Util::IsInterior();
