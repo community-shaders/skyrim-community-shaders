@@ -180,6 +180,13 @@ namespace RenderGraph::Engine::ImageSpace
 	bool ChainTonemapTargets(TonemapTargets& a_out);
 
 	/**
+	* @brief The world chain's tonemap targets while CS's steps draw it (SceneInMain): kMAIN, and the final target the chain's tonemap
+	* step writes, which its later steps (TAA, the LDR slots, the upsample) read. The engine's tonemap call names its own targets there
+	* (kMAIN_COPY into kIMAGESPACE_TEMP_COPY in guest), which CS's steps neither fill nor read. False elsewhere. Render owner.
+	*/
+	bool ChainSceneTargets(TonemapTargets& a_out);
+
+	/**
 	* @brief Whether CS's steps draw the world chain's ImageSpace effects now, inside its RenderEndOfFrameEffects.
 	* Then the scene the HDR tonemap reads is in kMAIN, whatever target the engine names. CS's refraction step copies back into kMAIN,
 	* where the engine's refraction wrote kMAIN_COPY. Render owner.

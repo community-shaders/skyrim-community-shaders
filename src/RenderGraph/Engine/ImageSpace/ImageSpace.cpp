@@ -2944,8 +2944,13 @@ namespace RenderGraph::Engine::ImageSpace
 
 	bool ChainTonemapTargets(TonemapTargets& a_out)
 	{
+		return Chain().inHdr && ChainSceneTargets(a_out);
+	}
+
+	bool ChainSceneTargets(TonemapTargets& a_out)
+	{
 		const auto& chain = Chain();
-		if (!IS().on || !chain.group.Registered() || !chain.inEndOfFrame || !chain.inHdr)
+		if (!IS().on || !chain.group.Registered() || !chain.inEndOfFrame)
 			return false;
 		a_out = {};
 		a_out.input = ImportOf(ImportOfName(RE::RENDER_TARGET::kMAIN));
