@@ -11,17 +11,21 @@ namespace AtmosphericOptics
 
 	// Gains are relative to the sky behind them, so they hold at any exposure
 	static const float AureoleIntensity = 0.3;
-	static const float HaloIntensity = 1.0;
+	static const float HaloIntensity = 1.25;
 	static const float HaloInnerDarkening = 0.15;
 	static const float TangentArcIntensity = 0.35;
 	static const float TangentWingIntensity = 1.5;
 	static const float SunDogIntensity = 32.0;
 	static const float SunDogWobbleMin = 0.3;  // degrees of plate tilt, sets how tall the sun dogs are
 	static const float SunDogWobbleMax = 1.2;
+	static const float SunDogTallShare = 0.25;  // faint stretch above and below each sun dog
+	static const float SunDogTallMin = 1.5;     // degrees
+	static const float SunDogTallMax = 3.0;
+	static const float MoonDogTallScale = 0.6;  // moon dogs stretch fainter than the sun's
 	static const float SunDogGlowIntensity = 2.2;
 	static const float SunDogGlowMin = 2.0;  // degrees of white streak outside the colours
 	static const float SunDogGlowMax = 3.0;
-	static const float SunDogAsymmetry = 0.5;  // how unequal the left and right sun dogs can get
+	static const float SunDogAsymmetry = 0.25;  // how unequal the left and right sun dogs can get
 	static const float Parhelia120Intensity = 0.25;
 	static const float SunDogDriftSpeed = 0.002;  // how fast each sun dog drifts in size and brightness
 	static const float CzaIntensity = 0.45;
@@ -32,13 +36,13 @@ namespace AtmosphericOptics
 	static const float SparkleIntensity = 4.0;  // diamond dust glints near the light
 	static const float Patchiness = 0.4;
 	static const float PhysicalSkyGain = 1.6;  // the finished Physical Sky is hazier, so halos need a lift
-	static const float MasserHaloScale = 0.6;
-	static const float SecundaHaloScale = 0.35;
+	static const float MasserHaloScale = 1.0;
+	static const float SecundaHaloScale = 0.7;
 	static const float MoonLightShare = 0.6;        // how much moonlight lifts the dark sky under a moon halo
 	static const float MoonBlurRadius = 0.5 * Deg;  // a real moon is about half a degree, keep the rings that sharp
-	static const float MoonColorShare = 0.25;       // moonlight is too dim for the eye to see much colour
+	static const float MoonColorShare = 0.12;       // moonlight is too dim for the eye to see much colour
 	static const float CoronaIntensity = 2.0;
-	static const float CoronaSaturation = 1.8;  // corona rings hug the bright moon, so their colour shows
+	static const float CoronaSaturation = 1.3;  // a soft glow with a faint warm edge, not a rainbow
 	static const float VanillaMoonGain = 4.0;   // vanilla moonlight is the dim ground light, not the bright disc
 
 	// Smeared by the sun's disc and imperfect crystals, so only the inner edge stays red
@@ -239,6 +243,8 @@ namespace AtmosphericOptics
 		if (moon) {
 			show.columns = 0.0;
 			show.parhelic = 0.0;
+			// Moon dogs only stand out on plate nights; a ring night keeps them faint
+			show.plates *= lerp(0.2, 1.0, smoothstep(0.3, 0.8, show.plates - 0.5 * show.ring));
 		}
 		sunRadius = clamp(sunRadius, 0.05 * Deg, 5.0 * Deg);
 		float discBlur = sunRadius * (1.0 + 2.0 * show.washout);  // each point on the disc casts its own ring
@@ -289,11 +295,14 @@ namespace AtmosphericOptics
 			// Gull wing: a sharp dip onto the ring with steep arms at low sun, hugging the ring as it climbs
 			float bend = lerp(0.9, -0.6, smoothstep(5.0 * Deg, 35.0 * Deg, lightElev));
 			float dist = abs(dy) - bend * pow(abs(x), 1.4) * sign(dy);
-			float lowerArc = 0.5 * step(0.0, viewElev) * smoothstep(15.0 * Deg, 30.0 * Deg, lightElev);
+			float lowerArc = 0.3 * step(0.0, viewElev) * smoothstep(15.0 * Deg, 30.0 * Deg, lightElev);
 			float lower = dy < 0.0 ? lowerArc : 1.0;
-			float wing = exp(-Sq(x / (22.0 * Deg))) * (1.0 - smoothstep(32.0 * Deg, 40.0 * Deg, theta));
+			// Wings reach far at low sun and shorten as it climbs; colour stays near the ring
+			float reach = lerp(22.0, 12.0, smoothstep(10.0 * Deg, 35.0 * Deg, lightElev)) * Deg;
+			float wing = exp(-Sq(x / reach)) * (1.0 - smoothstep(32.0 * Deg, 40.0 * Deg, theta));
+			float wingSat = HaloSaturation * lerp(1.0, 0.3, smoothstep(4.0 * Deg, 14.0 * Deg, abs(x)));
 			float3 arc = TangentSpectrum(dist, sqrt(Sq(0.35 * Deg) + Sq(discBlur)));
-			color += max(Saturate(TangentWingIntensity * show.columns * wing * lower * arc, HaloSaturation * colorLoss), 0.0);
+			color += max(Saturate(TangentWingIntensity * show.columns * wing * lower * arc, wingSat * colorLoss), 0.0);
 		}
 
 		// Horizontal plates: sun dogs sit at the light's elevation and drift out as it climbs
@@ -318,6 +327,12 @@ namespace AtmosphericOptics
 			float coreTail = max(0.18 * Deg, 0.4 * discBlur) + 0.05 * wobble;
 			float3 dog = SunDogSpectrum(absAz, sinH, cosH, dogEdge, coreTail);
 			color += max(Saturate(SunDogIntensity * gain * exp(-Sq(dy / spread)) * dog, SunDogSaturation * colorLoss), 0.0);
+
+			// Tilted plates stretch each dog a little up and down, on the same line as the dog
+			float tallLen = lerp(SunDogTallMin, SunDogTallMax, tilt) * Deg;
+			float tallShare = SunDogTallShare * lerp(0.5, 1.0, tilt) * (moon ? MoonDogTallScale : 1.0);
+			float tall = tallShare * exp(-Sq(dy / tallLen)) * (1.0 - smoothstep(6.0 * Deg, 9.0 * Deg, abs(dy)));
+			color += max(Saturate(SunDogIntensity * gain * tall * dog, 0.6 * SunDogSaturation * colorLoss), 0.0);
 
 			// White streak running outward from the dog, level with the light
 			float dogAz = SunDogAzimuth(SpectrumIndex[3], sinH, cosH);
@@ -478,14 +493,20 @@ namespace AtmosphericOptics
 	{
 		float theta = acos(clamp(dot(viewDir, moon.dir), -1.0, 1.0));
 		float edge = max(theta - moon.radius, 0.0);
-		[branch] if (theta < 0.85 * moon.radius || edge > 12.0 * Deg) return 0.0;
+		[branch] if (theta < 0.85 * moon.radius || edge > 11.0 * Deg) return 0.0;
 		float3 x = 3.14159265 * droplet * edge / float3(0.65, 0.55, 0.45);
-		// Mixed droplet sizes soften the outer rings; fading in over the disc rim hides its dark limb
-		float3 ring = 0.5 * (Airy(0.9 * x) + Airy(1.1 * x)) * exp(-x.g / 5.0);
-		ring *= smoothstep(12.0 * Deg, 8.0 * Deg, edge) * smoothstep(0.85 * moon.radius, moon.radius, theta);
+		// About one night in four the droplets are even enough for clear coloured rings; mixed sizes blur them into a glow
+		float even = step(0.75, frac(SharedData::atmosphericOpticsSettings.Moons.x * 12.9898));
+		float spread = lerp(0.1, 0.03, even);
+		float3 ring = 0.5 * (Airy((1.0 - spread) * x) + Airy((1.0 + spread) * x)) * exp(-x.g / lerp(3.5, 7.0, even));
+		ring *= smoothstep(lerp(7.0, 11.0, even) * Deg, lerp(4.5, 8.0, even) * Deg, edge) * smoothstep(0.85 * moon.radius, moon.radius, theta);
+		// The glow at the rim stays soft and bluish white; the warm colour sits in the rings
+		float inner = exp(-x.g / 1.2);
+		ring *= 1.0 - 0.3 * inner;
 		float lightLuma = dot(max(moon.color, 0.0), Luma);
 		float3 tint = lerp(1.0, lightLuma > 1e-6 ? max(moon.color, 0.0) / lightLuma : 1.0, MoonColorShare);
-		return CoronaIntensity * max(Saturate(ring, CoronaSaturation), 0.0) * tint;
+		tint = lerp(tint, float3(0.94, 0.98, 1.06), inner);
+		return CoronaIntensity * max(Saturate(ring, CoronaSaturation * lerp(1.0, 1.4, even)), 0.0) * tint;
 	}
 
 	float4 RenderMoons(float3 viewDir, Moon masser, Moon secunda, float time, float fade)
