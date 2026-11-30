@@ -9,6 +9,7 @@
 #include "RenderGraph/Switches.h"
 #include "Snapshot/SideEffects.h"
 #include "Testing/Testing.h"
+#include "Utils/FrameTiming.h"
 
 #include <algorithm>
 #include <array>
@@ -1411,6 +1412,7 @@ namespace Simulation::Lane
 			++w.passes;
 			w.mainReal += g_pass.mainReal;
 			g_totalPasses.fetch_add(1, std::memory_order_relaxed);
+			FrameTiming::OnMainPass(g_pass.lane);
 			if (g_pass.lane) {
 				++w.lanePasses;
 				// The step's controllers (list 4) wrote the other texture transform buffer: the next pass flips to it.

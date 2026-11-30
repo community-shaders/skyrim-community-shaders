@@ -18,6 +18,7 @@
 #include "StallProbe.h"
 
 #include "Globals.h"
+#include "Utils/FrameTiming.h"
 #include "Utils/VersionedRelocation.h"
 
 #include <array>
@@ -350,7 +351,9 @@ namespace RenderGraph::Engine::Native::RenderThread
 		// lock does not wait too. The present's own pacing then finds nothing left to wait for.
 		{
 			const StallProbe::RenderScope probe(StallProbe::RenderPart::Pace);
+			const auto paceStart = std::chrono::steady_clock::now();
 			Native::PacePresent();
+			FrameTiming::AddWaitMs(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - paceStart).count());
 		}
 		// Reflex's sleep paces renders (the frame limit, low-latency mode) and comes before the adoption, so the render takes the newest
 		// snapshot when it wakes.

@@ -178,6 +178,8 @@ struct PerformanceOverlay : OverlayFeature
 	* No parameters; uses settings from the singleton.
 	*/
 	void DrawFPS();
+	/** @brief The frame timing rows: present interval, each thread's CPU time, main passes against rendered frames. */
+	void DrawFrameTiming();
 	void DrawVRAM();
 	void DrawPostFGFrameTimeGraph();
 
@@ -225,7 +227,6 @@ struct PerformanceOverlay : OverlayFeature
 		// Frame time history buffers
 		CircularBuffer<float> frameTimeHistory;
 		CircularBuffer<float> postFGFrameTimeHistory;
-		Util::GraphSampleGate graphSampleGate;
 
 		// State flags
 		bool isFrameGenerationActive = false;
@@ -271,6 +272,44 @@ struct PerformanceOverlay : OverlayFeature
 		float maxFrameTime = 0.0f;
 		float smoothedMinFrameTime = 0.0f;
 		float smoothedMaxFrameTime = 50.0f;
+
+		/// The readouts' window (UpdateInterval): its presents, and each counter at its start.
+		struct Window
+		{
+			double presentMs = 0.0;
+			std::uint32_t presents = 0;
+			float maxPresentMs = 0.0f;
+			std::uint32_t renders = 0;  // render-thread frames (UpdateMetrics calls)
+			double waitMs = 0.0;        // the presenting thread blocked on the GPU or the display
+			double renderCpuMs = 0.0;
+			double mainCpuMs = 0.0;
+			double submitCpuMs = 0.0;
+			std::uint64_t passes = 0;
+			std::uint64_t laneSteps = 0;
+			std::uint64_t snapshot = 0;
+			bool started = false;
+		};
+		Window window;
+
+		/// What the frame timing rows show, from the last whole window. Zero where nothing was measured.
+		struct Readout
+		{
+			float presentMs = 0.0f;      // mean present-to-present interval
+			float maxPresentMs = 0.0f;   // longest interval in the window
+			float presentsPerS = 0.0f;
+			float rendersPerS = 0.0f;
+			float renderCpuMs = 0.0f;    // the render thread's CPU time a frame
+			float renderBusy = 0.0f;     // its share of the wall clock
+			float waitMs = 0.0f;         // the render thread's wait for the GPU or the display, a frame
+			float submitCpuMs = 0.0f;    // the submission thread's CPU time a frame (native)
+			float submitBusy = 0.0f;
+			float mainCpuMs = 0.0f;      // the main thread's CPU time a pass
+			float mainBusy = 0.0f;
+			float mainPassesPerS = 0.0f; // main-loop passes (game updates) a second
+			float laneStepsPerS = 0.0f;  // simulation lane steps a second
+			bool rendersOnMain = false;  // d3d11 and guest: the main thread renders and presents
+		};
+		Readout readout;
 	};
 	State state;
 
@@ -290,6 +329,7 @@ struct PerformanceOverlay : OverlayFeature
 		static constexpr float kGraphSpreadMultiplier = 2.0f;        // Standard deviation multiplier for graph range
 		static constexpr float kGraphMinSpread = 2.0f;               // ms - Minimum graph spread
 		static constexpr float kGraphMaxSpread = 20.0f;              // ms - Maximum graph spread
+		static constexpr float kGraphMaxRangeMs = 100.0f;            // ms - The frame time graph's highest top
 		static constexpr float kMaxUpdateInterval = 2.0f;            // seconds - Maximum update interval
 		static constexpr float kDefaultWindowPadding = 10.0f;        // pixels - Default window padding
 		static constexpr float kLabelPadding = 100.0f;               // pixels - Padding for labels

@@ -41,6 +41,7 @@
 #include "RenderGraph/GraphResources.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/Switches.h"
+#include "Utils/FrameTiming.h"
 
 #include <OpenRenderGraph/GraphHost.h>
 #include <OpenRenderGraph/Runtime.h>
@@ -2506,6 +2507,9 @@ namespace RenderGraph::Engine::Native
 					ZoneScopedN("CS.Native.SwapchainPresent");
 					presented = swapchain->Present(vsync, sync);
 				}
+				// The overlay's present interval and the submission thread's CPU time (FrameTiming).
+				FrameTiming::RegisterThread(FrameTiming::Thread::Submit);
+				FrameTiming::OnPresented();
 				if (presents == 1)
 					Stage("first present", fmt::format("{}x{}, result {}", width, height, static_cast<int>(presented)));
 				// BasicRHI only queues validation messages. They reach the log when drained.
