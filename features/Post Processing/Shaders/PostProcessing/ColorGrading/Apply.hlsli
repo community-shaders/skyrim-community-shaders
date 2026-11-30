@@ -7,14 +7,18 @@
 #include "Common/OrgResources.hlsli"
 
 // The same constants and LUT are used by the standalone and fused pixel shaders.
-// The fused one (Composite) is D3D11 only. The standalone one (colorgrading.hlsl) declares TexLUT and
-// GradingSampler in its own resource list, with its push block, before it includes this file.
+// The standalone one (colorgrading.hlsl) declares TexLUT and GradingSampler in its own resource list, with its push block,
+// before it includes this file. The fused one (Composite) declares them here. Under ORG its push block holds TexLUT and the
+// ColorGradingFrame latch after its own entries, and the grading samples with Composite's LinearSampler, the same linear clamp.
 #ifdef COMPOSITE_APPLY_LUT
 #	if defined(CS_ORG_BINDLESS)
-#		error "the fused grading is D3D11 only: ORG runs Composite and ColorGrading as separate passes"
-#	endif
+#		define OrgHandle_GradingSampler OrgHandle_LinearSampler
+ORG_RESOURCE(SRV, Texture3D<float4>, TexLUT, 15)
+ORG_RESOURCE(SAMPLER, SamplerState, GradingSampler, 2)
+#	else
 Texture3D<float4> TexLUT : register(t15);
 SamplerState GradingSampler : register(s2);
+#	endif
 #endif
 
 #define LUT_SIZE 64

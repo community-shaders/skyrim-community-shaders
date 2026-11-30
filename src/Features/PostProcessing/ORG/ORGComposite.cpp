@@ -3,6 +3,7 @@
 
 #include "Features/PostProcessing/ORGPostEffect.h"
 
+#include "Features/PostProcessing/ColorGrading.h"
 #include "Features/PostProcessing/Composite.h"
 #include "Features/PostProcessing/HistogramAutoExposure.h"
 #include "Features/PostProcessing/LocalExposure.h"
@@ -33,6 +34,39 @@ namespace ORGPostChain
 			ShaderBindings::Latch diffraction;
 		};
 
+		// The fused outputs' entries follow either list (composite.ps.hlsl): Color Grading's LUT and constants, whose sampler is
+		// LinearSampler, or the output conversion constants.
+		template <class Block>
+		struct GradedBlock
+		{
+			Block base;
+			ShaderBindings::Handle texLUT;
+			ShaderBindings::Latch colorGradingFrame;
+		};
+
+		template <class Block>
+		struct ConvertedBlock
+		{
+			Block base;
+			ShaderBindings::Latch conversion;
+		};
+
+		template <class Block>
+		std::uint32_t WordsOf(Fusion a_fusion)
+		{
+			switch (a_fusion) {
+			case Fusion::Graded:
+				return ShaderBindings::Words<GradedBlock<Block>>();
+			case Fusion::Converted:
+				return ShaderBindings::Words<ConvertedBlock<Block>>();
+			default:
+				return ShaderBindings::Words<Block>();
+			}
+		}
+
+		// As ColorGrading::SetupResources: the grading's output, which the graded Composite writes.
+		constexpr DXGI_FORMAT kGradedFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+
 		/**
 		* @brief Composite::Draw on the graph. A contributor whose published outputs are missing is left out. With none the image passes
 		* through, unless linear lighting stores the scene pre-exposed: then the draw still divides the pre-exposure out.
@@ -61,9 +95,13 @@ namespace ORGPostChain
 					data.FlareSize[1] = flareSize.y;
 				}
 				a_commit.Write(constants, data);
+				// The chain's output copy would convert as this, with no grading and the exposure resolved here.
+				if (conversion)
+					a_commit.Write(*conversion, composite.owner->OutputConversion(false, true));
 			}
 
 			LatchRegion<Composite::CompositeCB> constants;
+			std::optional<LatchRegion<PostProcessing::CopyCB>> conversion;  // Fusion::Converted
 			float2 size;
 			float2 flareSize;
 			bool hasBloom = false;
@@ -102,11 +140,12 @@ namespace ORGPostChain
 			return a_contributors.preExposed ? DXGI_FORMAT_R32G32B32A32_FLOAT : DXGI_FORMAT_R16G16B16A16_FLOAT;
 		}
 
-		/** @brief One permutation per set of contributors. Null when nothing is drawn. */
+		/** @brief One permutation per set of contributors and fused output. Null when nothing is drawn. */
 		std::shared_ptr<const RasterProgram> CompositeProgram(ProgramSource& a_programs, const Contributors& a_contributors)
 		{
 			if (!a_contributors.Drawn())
 				return nullptr;
+			const auto fusion = a_programs.GetFusion();
 			std::vector<std::pair<std::string, std::string>> defines;
 			for (const auto& [on, name] : { std::pair{ a_contributors.bloom, "HAS_BLOOM" }, std::pair{ a_contributors.flare, "HAS_LENS_FLARE" },
 					 std::pair{ a_contributors.glare, "HAS_GLARE" }, std::pair{ a_contributors.exposure, "HAS_EXPOSURE" },
@@ -114,8 +153,16 @@ namespace ORGPostChain
 				if (on)
 					defines.emplace_back(name, "");
 			}
-			const auto words = a_contributors.physical ? ShaderBindings::Words<CompositeLensBlock>() : ShaderBindings::Words<CompositeBlock>();
-			return a_programs.Raster("PostProcessing/Composite/composite.ps.hlsl", words, { CompositeFormat(a_contributors) }, std::move(defines), L"PSComposite");
+			auto format = CompositeFormat(a_contributors);
+			if (fusion == Fusion::Graded) {
+				defines.emplace_back("COMPOSITE_APPLY_LUT", "");
+				format = kGradedFormat;
+			} else if (fusion == Fusion::Converted) {
+				defines.emplace_back("COMPOSITE_CONVERT_OUTPUT", "");
+				format = a_programs.GetShape().mainFormat;
+			}
+			const auto words = a_contributors.physical ? WordsOf<CompositeLensBlock>(fusion) : WordsOf<CompositeBlock>(fusion);
+			return a_programs.Raster("PostProcessing/Composite/composite.ps.hlsl", words, { format }, std::move(defines), L"PSComposite");
 		}
 
 		class CompositeEffect final : public Effect
@@ -172,11 +219,18 @@ namespace ORGPostChain
 					}
 				}
 
-				const auto format = CompositeFormat(contributors);
 				auto program = CompositeProgram(a_builder, contributors);
 				if (!program)
 					return nullptr;
-				auto image = a_builder.CreateImage("PostProcessing::Composite::Output", format, D3D11_BIND_RENDER_TARGET);
+				// Fused, Composite writes the grading's output or kMAIN (Fusion).
+				const auto fusion = a_builder.GetFusion();
+				Image image;
+				if (fusion == Fusion::Graded)
+					image = a_builder.CreateImage("PostProcessing::Composite::Graded", kGradedFormat, D3D11_BIND_RENDER_TARGET);
+				else if (fusion == Fusion::Converted)
+					image = a_builder.Main();
+				else
+					image = a_builder.CreateImage("PostProcessing::Composite::Output", CompositeFormat(contributors), D3D11_BIND_RENDER_TARGET);
 				const auto constants = run->constants = a_builder.Latch<Composite::CompositeCB>();
 
 				// Left-out contributors' entries are never read, so they get placeholders.
@@ -193,6 +247,19 @@ namespace ORGPostChain
 					const auto bufferOrUnused = [](const Image& a_image) { return a_image ? Bind::Srv(a_image) : Bind::Unused(); };
 					bindings.insert(bindings.end(), { arrayOrUnused(lensGhosts), Bind::SrvArray(lensMapping), bufferOrUnused(waveKernel), bufferOrUnused(waveRegions),
 														bufferOrUnused(waveSources), bufferOrUnused(waveTiles), arrayOrUnused(waveTail), Bind::Latch(*lensDiffraction) });
+				}
+				if (fusion == Fusion::Graded) {
+					// Color Grading built first and published its LUT and this frame's constants.
+					const auto lut = a_builder.Find(Published::kColorGradingLUT);
+					const auto grading = a_builder.FindLatch<ColorGrading::ColorCB>(Published::kColorGradingConstants);
+					if (!lut || !grading) {
+						a_builder.Fail("the fused grading has no LUT or constants from Color Grading");
+						return nullptr;
+					}
+					bindings.insert(bindings.end(), { Bind::Srv(lut), Bind::Latch(*grading) });
+				} else if (fusion == Fusion::Converted) {
+					run->conversion = a_builder.Latch<PostProcessing::CopyCB>();
+					bindings.push_back(Bind::Latch(*run->conversion));
 				}
 				a_builder.Draw({ .name = "draw", .program = std::move(program), .bindings = std::move(bindings), .target = image });
 				a_builder.SetCurrent(image);
