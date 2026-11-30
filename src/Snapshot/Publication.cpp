@@ -577,7 +577,12 @@ namespace Snapshot
 		if (REL::Module::IsVR())
 			return;
 		stl::write_thunk_call<MainUpdate_DrawFrame>(REL::RelocationID(35565, 36564).address() + REL::Relocate(0x5D2, 0xA97));
-		// At the frame-job wait, after the AddFirst callbacks: the update's copy group, its game-side end and its test steps.
+		// The update's copy group is joined before any other main-tick callback. In an update with frame jobs it ended before the lists
+		// that wait for it; in one without (the simulation lane's main-only pass) it can still read the player's rows and particles,
+		// which the AddFirst callbacks write (the player's 3D update, the shared particle job).
+		if (!RenderGraph::Engine::MainTick::AddFront("the update's copy group join", [] { CopyGroup::JoinAtUpdateEnd(); }))
+			RenderGraph::Fatal("snapshot lifetimes", "the frame-job wait is not hooked, so the update's copy group would never be joined");
+		// At the frame-job wait, after the AddFirst callbacks: its game-side end and its test steps (the join there finds it joined).
 		if (!RenderGraph::Engine::MainTick::Add("the snapshot update's end", [] { UpdateEndAtTick(); }))
 			RenderGraph::Fatal("snapshot lifetimes", "the frame-job wait is not hooked, so the update's copy group would never be joined");
 		// The engine lane drains once the update's frame jobs are joined, right after Main::DrawFrame: they run beside it (the cell

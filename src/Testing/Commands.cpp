@@ -1315,6 +1315,85 @@ namespace Testing
 				});
 				return true;
 			});
+			// "talk": [<n>], the player activates the n-th nearest living, non-hostile, unique person (ActorTypeNPC; generic ones often have no
+			// dialogue) among the high actors, as pressing Activate
+			// on it does, so its dialogue opens (the Dialogue Menu) when it has any. The player is moved beside it first.
+			RegisterCommand("talk", [](const std::string& a_arg, std::string&) {
+				const auto index = static_cast<std::size_t>(std::strtoul(a_arg.c_str(), nullptr, 10));
+				AddTask([index] {
+					auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+					const auto [actor, away] = NearestActor(index, [&](RE::Actor& a_actor) {
+						const auto* race = a_actor.GetRace();
+						const auto* base = a_actor.GetActorBase();
+						return player && race && race->HasKeywordString("ActorTypeNPC") && base && base->IsUnique() && !a_actor.IsDead() && !a_actor.IsHostileToActor(player) && a_actor.Get3D();
+					});
+					if (!actor) {
+						logger::warn("[TEST] talk: no living, non-hostile, unique person at {} among the high actors", index);
+						return;
+					}
+					// Activation starts a dialogue only within talking range, so the player is moved beside the actor first. The move is
+					// queued (PlayerCharacter::ProcessQueuedMove at the next update's start); the activation follows at the next main tick.
+					if (away > 150.0f)
+						player->MoveTo(actor);
+					AddTask([handle = actor->GetHandle(), away] {
+						auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+						const auto actor = handle.get();
+						if (!actor || !player)
+							return;
+						actor->ActivateRef(player, 0, nullptr, 0, false);
+						logger::info("[TEST] talk: {} ({:08X}) activated, {:.0f} units away before the move", actor->GetDisplayFullName(), actor->GetFormID(), away);
+					});
+				});
+				return true;
+			});
+			// "fasttravel": [<name>], Game.FastTravel to the persistent map marker of the player's worldspace whose name contains <name>
+			// (case-insensitive), or the farthest one without a name: the map's own path, with its fade, travel time and loading screen.
+			RegisterCommand("fasttravel", [](const std::string& a_arg, std::string&) {
+				AddTask([name = a_arg] {
+					auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+					auto* world = player ? player->GetWorldspace() : nullptr;
+					auto* persistent = world ? world->persistentCell : nullptr;
+					auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+					if (!persistent || !vm) {
+						logger::warn("[TEST] fasttravel: the player is not in a worldspace with persistent references");
+						return;
+					}
+					const auto lower = [](std::string a_text) {
+						std::ranges::transform(a_text, a_text.begin(), [](char a_c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(a_c))); });
+						return a_text;
+					};
+					const auto wanted = lower(name);
+					RE::TESObjectREFR* target = nullptr;
+					std::string targetName;
+					float best = -1.0f;
+					persistent->ForEachReference([&](RE::TESObjectREFR* a_ref) {
+						const auto* marker = a_ref ? a_ref->extraList.GetByType<RE::ExtraMapMarker>() : nullptr;
+						const auto* data = marker ? marker->mapData : nullptr;
+						if (!data)
+							return RE::BSContainer::ForEachResult::kContinue;
+						const std::string label = data->locationName.fullName.c_str() ? data->locationName.fullName.c_str() : "";
+						const float distance = a_ref->GetPosition().GetDistance(player->GetPosition());
+						const bool match = wanted.empty() ? distance > best : lower(label).find(wanted) != std::string::npos;
+						if (match) {
+							target = a_ref;
+							targetName = label;
+							best = distance;
+							if (!wanted.empty())
+								return RE::BSContainer::ForEachResult::kStop;
+						}
+						return RE::BSContainer::ForEachResult::kContinue;
+					});
+					if (!target) {
+						logger::warn("[TEST] fasttravel: no map marker matching '{}'", name);
+						return;
+					}
+					RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> none;
+					RE::TESObjectREFR* destination = target;
+					const bool queued = vm->DispatchStaticCall("Game", "FastTravel", RE::MakeFunctionArguments(std::move(destination)), none);
+					logger::info("[TEST] fasttravel: to {} ({:08X}), {:.0f} units away: {}", targetName, target->GetFormID(), best, queued ? "queued" : "not found");
+				});
+				return true;
+			});
 			// "book": [<form id, hex>], a book opened in the book menu as reading it from the inventory does; without an id, the first
 			// book that teaches nothing, is no note and has a book model (a Clutter\Books file named for a book), so it opens with two pages.
 			RegisterCommand("book", [](const std::string& a_arg, std::string&) {

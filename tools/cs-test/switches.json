@@ -1563,6 +1563,16 @@
 			"description": "the simulation lane's rate in Hz (20-240), overriding the setting (rw-b5.md)"
 		},
 		{
+			"name": "CS_SIM_LANE_WATCH",
+			"key": "cs.sim_lane_watch",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "1: data breakpoints on the frame-delta globals count which threads read them while a lane pass waits for its frame jobs, for the exit report (rw-b5b.md)"
+		},
+		{
 			"name": "CS_SL_VERBOSE",
 			"key": "",
 			"type": "string",

@@ -197,6 +197,11 @@ private:
 		uint32_t capture = 0;  // the wetness capture that last saw the actor
 	};
 	uint32_t wetnessCaptures = 0;
+	// The NPCs' entries, read once a lane step (Simulation::Lane::NpcGeneration) and reused until the next; the fade time between.
+	std::uint64_t wetnessNpcGeneration = 0;
+	float wetnessNpcFadeSeconds = 0.0f;
+	uint32_t wetnessNpcCapture = 0;  // the capture of the last NPC read
+	std::vector<WetnessBlock::Entry> wetnessNpcEntries;
 	struct Editor
 	{
 		struct Surface

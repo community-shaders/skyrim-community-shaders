@@ -63,6 +63,14 @@ namespace Simulation::Lane
 	/** @brief Main thread: this pass is decoupled and runs no lane step (no frame jobs). */
 	bool MainOnlyPass() noexcept;
 
+	/**
+	* @brief The NPC generation, for captures that keep what they read of NPCs (rw-b5b). Decoupled, it steps once a lane step, at the
+	* sync point: NPCs change only in the lane step, so a capture may reuse its NPC rows while the value holds. The player and the
+	* camera are not covered: they change every pass. In lockstep, or without the lane, it steps at every call, so nothing is kept.
+	* Main thread.
+	*/
+	std::uint64_t NpcGeneration() noexcept;
+
 	/** @brief At plugin load, after Scheduling::EngineJobs::Install: the call-site hooks (they pass through in lockstep). */
 	void Install();
 

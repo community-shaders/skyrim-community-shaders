@@ -1,6 +1,7 @@
 #include "Features/Skin.h"
 #include "Globals.h"
 #include "Snapshot/EngineReads.h"
+#include "Simulation/Lane.h"
 #include "Snapshot/Publication.h"
 #include "State.h"
 #include "Utils/ThreadSide.h"
@@ -67,16 +68,23 @@ void Skin::CaptureWetness(Snapshot::Builder& a_builder)
 {
 	ThreadSide::ExpectGame("Advanced Skin's wetness fades");
 	const std::uint32_t capture = ++wetnessCaptures;
-	// The fade is game time: once per update, by the update's game delta (0 while paused).
-	const float fadeStep = a_builder.Built().gameDelta / std::max(settings.WetFadeTime, 0.001f);
+	// The fade is game time: once per update, by the update's game delta (0 while paused). NPCs are read once a lane step, so their
+	// fade is the time since their last read.
+	const float fadeTime = std::max(settings.WetFadeTime, 0.001f);
+	float fadeStep = a_builder.Built().gameDelta / fadeTime;
+	wetnessNpcFadeSeconds += a_builder.Built().gameDelta;
+	const auto npcGeneration = Simulation::Lane::NpcGeneration();
+	const bool readNpcs = std::exchange(wetnessNpcGeneration, npcGeneration) != npcGeneration;
 	// The two sliders are independent, so order them before building the ramp.
 	const float sweatStart = std::max(settings.StartSweat, settings.FullSweat);
 	const float sweatFull = std::min(settings.StartSweat, settings.FullSweat);
 	const float sweatRange = sweatStart - sweatFull;
 
-	// Drop actors not seen since the last capture; clearing everything would reset the wetness fade of actors still loaded.
-	if (actorWetnessMap.size() > 1024)
-		std::erase_if(actorWetnessMap, [capture](const auto& entry) { return capture - entry.second.capture > 1; });
+	// Drop actors not seen since the last NPC read; clearing everything would reset the wetness fade of actors still loaded.
+	if (readNpcs && actorWetnessMap.size() > 1024)
+		std::erase_if(actorWetnessMap, [last = wetnessNpcCapture](const auto& entry) { return entry.second.capture < last; });
+	if (readNpcs)
+		wetnessNpcCapture = capture;
 
 	WetnessBlock block;
 	const auto add = [&](RE::Actor* actor) {
@@ -153,11 +161,19 @@ void Skin::CaptureWetness(Snapshot::Builder& a_builder)
 	};
 	if (auto* player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton()))
 		add(player);
-	if (auto* lists = CS_ENGINE_READ(Data, CapturePoint, RE::ProcessLists::GetSingleton()))
-		lists->ForAllActors([&](RE::Actor* a_actor) {
-			add(a_actor);
-			return RE::BSContainer::ForEachResult::kContinue;
-		});
+	if (readNpcs) {
+		const std::size_t first = block.actors.size();
+		fadeStep = wetnessNpcFadeSeconds / fadeTime;
+		wetnessNpcFadeSeconds = 0.0f;
+		if (auto* lists = CS_ENGINE_READ(Data, CapturePoint, RE::ProcessLists::GetSingleton()))
+			lists->ForAllActors([&](RE::Actor* a_actor) {
+				add(a_actor);
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+		wetnessNpcEntries.assign(block.actors.begin() + static_cast<std::ptrdiff_t>(first), block.actors.end());
+	} else {
+		block.actors.insert(block.actors.end(), wetnessNpcEntries.begin(), wetnessNpcEntries.end());
+	}
 	std::ranges::sort(block.actors, std::less{}, &WetnessBlock::Entry::actor);
 	a_builder.Set(std::move(block));
 }

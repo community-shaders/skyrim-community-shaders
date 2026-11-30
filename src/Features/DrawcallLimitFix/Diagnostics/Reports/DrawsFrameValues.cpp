@@ -24,6 +24,8 @@ namespace DCLF::Reports
 			c.frames, c.sampled / n, c.settled / n, c.seeded / n, c.rowsChanged / n, c.skins / n, c.paletteRowsChanged / n, c.shadingSampled / n, c.shadingChanged / n,
 			c.wetnessChanged / n, c.runs / n, c.bytes / n / 1024.0, c.sampleUs / n, c.uploadUs / n, c.maxTotalUs, c.defects,
 			c.failures, c.reusedInFlight, PooledBackings::SceneCopies());
+		if (c.npcSettlesSkipped)
+			line += fmt::format("; {:.1f} NPC settling re-samples skipped a frame between lane steps", c.npcSettlesSkipped / n);
 		if (c.stillRows || c.stillBlocks || c.aheadUploads || c.heldBack)
 			line += fmt::format("; {} rows and {} palette blocks drawn still (repeats), {} uploads sent a later ticket's rows, {} held a later ticket's back",
 				c.stillRows, c.stillBlocks, c.aheadUploads, c.heldBack);

@@ -14,6 +14,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <mutex>
+#include <unordered_map>
+#include <vector>
+
+#include <TlHelp32.h>
 
 namespace Simulation::Lane
 {
@@ -51,6 +56,8 @@ namespace Simulation::Lane
 
 		float g_accGame = 0.0f, g_accReal = 0.0f;
 		std::uint64_t g_steps = 0;
+		// NpcGeneration: stepped at each sync point, or at each call when nothing is kept. Main thread.
+		std::uint64_t g_npcGeneration = 1;
 
 		struct Window
 		{
@@ -104,6 +111,111 @@ namespace Simulation::Lane
 				w.lanePassMs / lane, w.mainPassMs / (std::max<double>)(static_cast<double>(w.mainOnly), 1.0), w.longestMs);
 			g_window = {};
 			g_window.start = now;
+		}
+
+		/**
+		* @brief CS_SIM_LANE_WATCH=1: which threads read the engine's frame-delta globals while a lane pass waits for its frame jobs
+		* (rw-b5b, race 5 of the overlapped lane). Hardware data breakpoints (DR0-DR2, read or write, 4 bytes) on BSTimer.delta,
+		* realTimeDelta and QFrameAnimTime are set on every thread but the main one once the game runs; a vectored handler counts each
+		* hit by the instruction after the access, and only while the main thread waits at the frame-job wait of a lane pass. Those are
+		* the lane's readers that an overlapped lane step would race with the main iteration's own delta. Diagnostic only.
+		*/
+		struct DeltaWatch
+		{
+			bool on = false;
+			bool armed = false;
+			DWORD mainThread = 0;
+			std::atomic<bool> window{ false };
+			std::mutex mutex;
+			std::unordered_map<std::uintptr_t, std::array<std::uint64_t, 3>> hits;  // the instruction after the access, per global
+			std::atomic<std::uint64_t> outside{ 0 }, threads{ 0 }, windows{ 0 };
+		};
+		DeltaWatch g_watch;
+
+		LONG CALLBACK OnDebugTrap(EXCEPTION_POINTERS* a_info)
+		{
+			if (a_info->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP)
+				return EXCEPTION_CONTINUE_SEARCH;
+			auto* context = a_info->ContextRecord;
+			const auto which = context->Dr6 & 0x7;
+			if (!which)
+				return EXCEPTION_CONTINUE_SEARCH;
+			context->Dr6 = 0;
+			if (!g_watch.window.load(std::memory_order_acquire)) {
+				g_watch.outside.fetch_add(1, std::memory_order_relaxed);
+				return EXCEPTION_CONTINUE_EXECUTION;
+			}
+			const std::size_t index = (which & 1) ? 0 : (which & 2) ? 1 : 2;
+			std::scoped_lock lock(g_watch.mutex);
+			++g_watch.hits[static_cast<std::uintptr_t>(context->Rip)][index];
+			return EXCEPTION_CONTINUE_EXECUTION;
+		}
+
+		/** @brief Sets the data breakpoints on every thread of the process but the main one. Main thread, once. */
+		void ArmDeltaWatch()
+		{
+			g_watch.armed = true;
+			g_watch.mainThread = GetCurrentThreadId();
+			if (!AddVectoredExceptionHandler(1, &OnDebugTrap)) {
+				logger::warn("[Lane] watch: no vectored handler; the delta watch is off");
+				return;
+			}
+			const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+			if (snapshot == INVALID_HANDLE_VALUE)
+				return;
+			THREADENTRY32 entry{ .dwSize = sizeof(entry) };
+			const DWORD process = GetCurrentProcessId();
+			for (BOOL ok = Thread32First(snapshot, &entry); ok; ok = Thread32Next(snapshot, &entry)) {
+				if (entry.th32OwnerProcessID != process || entry.th32ThreadID == g_watch.mainThread)
+					continue;
+				const HANDLE thread = OpenThread(THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_SUSPEND_RESUME, FALSE, entry.th32ThreadID);
+				if (!thread)
+					continue;
+				if (SuspendThread(thread) != static_cast<DWORD>(-1)) {
+					CONTEXT context{};
+					context.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+					if (GetThreadContext(thread, &context)) {
+						context.Dr0 = reinterpret_cast<DWORD64>(g_delta);
+						context.Dr1 = reinterpret_cast<DWORD64>(g_realDelta);
+						context.Dr2 = reinterpret_cast<DWORD64>(g_frameAnimTime);
+						// L0, L1, L2 on; each read or write (RW 11) of 4 bytes (LEN 11).
+						context.Dr7 = (1ull << 0) | (1ull << 2) | (1ull << 4) | (0xFull << 16) | (0xFull << 20) | (0xFull << 24);
+						if (SetThreadContext(thread, &context))
+							g_watch.threads.fetch_add(1, std::memory_order_relaxed);
+					}
+					ResumeThread(thread);
+				}
+				CloseHandle(thread);
+			}
+			CloseHandle(snapshot);
+			logger::info("[Lane] watch: data breakpoints on the frame-delta globals on {} threads", g_watch.threads.load());
+		}
+
+		std::string DeltaWatchLines()
+		{
+			if (!g_watch.on)
+				return {};
+			std::vector<std::pair<std::uintptr_t, std::array<std::uint64_t, 3>>> sorted;
+			{
+				std::scoped_lock lock(g_watch.mutex);
+				sorted.assign(g_watch.hits.begin(), g_watch.hits.end());
+			}
+			const auto total = [](const auto& a_item) { return a_item.second[0] + a_item.second[1] + a_item.second[2]; };
+			std::ranges::sort(sorted, [&](const auto& a, const auto& b) { return total(a) > total(b); });
+			auto out = fmt::format("[Lane] watch: {} windows (lane passes' frame-job waits), {} threads armed, {} hits outside the windows; readers in the windows:",
+				g_watch.windows.load(), g_watch.threads.load(), g_watch.outside.load());
+			const auto base = REL::Module::get().base();
+			for (const auto& [rip, counts] : sorted) {
+				HMODULE module = nullptr;
+				char name[MAX_PATH] = "?";
+				if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCSTR>(rip), &module))
+					GetModuleFileNameA(module, name, MAX_PATH);
+				const std::string_view file(name);
+				const auto slash = file.find_last_of("\\/");
+				out += fmt::format("\n  {:#x} ({} +{:#x}; game {:#x}): delta {}, realTimeDelta {}, QFrameAnimTime {}", rip, file.substr(slash == std::string_view::npos ? 0 : slash + 1),
+					rip - reinterpret_cast<std::uintptr_t>(module), rip - base + 0x140000000, counts[0], counts[1], counts[2]);
+			}
+			return out;
 		}
 
 		// ---- the player's main iteration ----
@@ -271,6 +383,11 @@ namespace Simulation::Lane
 		{
 			static void thunk(RE::Main* a_main)
 			{
+				// The watch: the frame-job wait follows at once. Only a lane pass's wait has the lane's jobs beside it.
+				if (g_watch.armed && g_pass.active && g_pass.lane) {
+					g_watch.windows.fetch_add(1, std::memory_order_relaxed);
+					g_watch.window.store(true, std::memory_order_release);
+				}
 				if (g_pass.active && g_pass.decoupled)
 					return;
 				func(a_main);
@@ -366,8 +483,12 @@ namespace Simulation::Lane
 		/** @brief After the frame-job wait, first: the player's 3D, the time manager, and the sync point. Main thread. */
 		void AtFrameJobsJoined()
 		{
+			g_watch.window.store(false, std::memory_order_release);
 			if (!g_pass.active)
 				return;
+			// The watch arms once the game has run a while: every engine and host thread exists by then.
+			if (g_watch.on && !g_watch.armed && g_totalPasses.load(std::memory_order_relaxed) >= 2000)
+				ArmDeltaWatch();
 			if (g_pass.decoupled) {
 				if (g_pass.lane)
 					LeaveLaneTime();
@@ -389,6 +510,7 @@ namespace Simulation::Lane
 			g_totalPasses.fetch_add(1, std::memory_order_relaxed);
 			if (g_pass.lane) {
 				++g_steps;
+				++g_npcGeneration;
 				++w.lanePasses;
 				w.laneGame += g_pass.laneGame;
 				w.laneReal += g_pass.laneReal;
@@ -485,6 +607,13 @@ namespace Simulation::Lane
 	bool MainOnlyPass() noexcept
 	{
 		return g_mainOnly;
+	}
+
+	std::uint64_t NpcGeneration() noexcept
+	{
+		if (!g_available || GetMode() != Mode::Decoupled)
+			return ++g_npcGeneration;
+		return g_npcGeneration;
 	}
 
 	void Install()
@@ -601,6 +730,9 @@ namespace Simulation::Lane
 	{
 		if (!g_available)
 			return;
+		g_watch.on = Switches::On("CS_SIM_LANE_WATCH");
+		if (g_watch.on)
+			::Testing::RegisterExitReport([] { logger::info("{}", DeltaWatchLines()); });
 		if (Switches::On("CS_SIM_LANE_PROBE")) {
 			if (auto* events = RE::ScriptEventSourceHolder::GetSingleton()) {
 				events->AddEventSink<RE::TESHitEvent>(&g_hitProbe);

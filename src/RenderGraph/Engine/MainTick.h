@@ -18,4 +18,11 @@ namespace RenderGraph::Engine::MainTick
 
 	/** @brief Add, but a_callback runs before every callback added with Add. AddFirst callbacks run in the order added. */
 	bool AddFirst(std::string_view a_name, std::function<void()> a_callback);
+
+	/**
+	* @brief AddFirst, but a_callback runs before every other callback, AddFirst ones included. For the update's copy group join: in an
+	* update without frame jobs (the simulation lane's main-only pass) the group can still read engine memory at the wait, and the
+	* AddFirst callbacks write it (the player's 3D update, the sky and particle jobs). At most one front callback.
+	*/
+	bool AddFront(std::string_view a_name, std::function<void()> a_callback);
 }
