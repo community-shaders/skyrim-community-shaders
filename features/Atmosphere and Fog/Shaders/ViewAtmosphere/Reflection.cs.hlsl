@@ -13,7 +13,8 @@
 #include "Common/OrgResources.hlsli"
 
 // The medium reads the sky SH (t77) as IBL's sky SH and the cloud diffuse transport (t70). The sky SH pass reads neither.
-// ViewAtmosphereData is the reflection parameters. The medium's own atlases are this file's outputs, never read.
+// ViewAtmosphereData is the reflection parameters. ViewAtmosphereLuminance and ViewAtmosphereTransmittance are the medium's last
+// output, which the medium blends with (the history weight). The sky SH pass does not read them.
 #define VIEW_ATMOSPHERE_REFLECTION_RESOURCES(X) \
 	X(SHARED, ConstantBuffer, Shared, 0)        \
 	X(SAMPLER, SamplerState, LinearSampler, 0)  \
@@ -21,8 +22,8 @@
 // The included headers' resources. Their handles must exist before the headers, so this list expands first.
 #define VIEW_ATMOSPHERE_REFLECTION_HEADER_RESOURCES(X)             \
 	X(EXTERN, StructuredBuffer<uint>, ViewAtmosphereData, 127)     \
-	X(UNREAD, Texture3D<float4>, ViewAtmosphereLuminance, 125)     \
-	X(UNREAD, Texture3D<float4>, ViewAtmosphereTransmittance, 126) \
+	X(EXTERN, Texture3D<float4>, ViewAtmosphereLuminance, 125)     \
+	X(EXTERN, Texture3D<float4>, ViewAtmosphereTransmittance, 126) \
 	X(EXTERN, Texture2D<float4>, TexTrLut, 61)                     \
 	X(EXTERN, Texture2D<float4>, TexSvLut, 62)                     \
 	X(EXTERN, Texture3D<float4>, TexApLut, 63)                     \
