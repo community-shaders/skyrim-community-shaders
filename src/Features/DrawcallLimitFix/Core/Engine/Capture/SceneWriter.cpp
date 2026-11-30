@@ -7,7 +7,9 @@ namespace DCLF::SceneWriter
 {
 	namespace
 	{
-		const SWF_Api* api = nullptr;
+		std::atomic<const SWF_Api*> api{ nullptr };
+		// When the next connect may run, in steady-clock ticks.
+		std::atomic<std::int64_t> nextConnect{ 0 };
 
 		void LogSink(std::int32_t a_level, const char* a_message)
 		{
@@ -50,15 +52,24 @@ namespace DCLF::SceneWriter
 	void Elect()
 	{
 		SWF_Embed_SetLogSink(&LogSink);
-		api = SWF_Embed_OnPostLoad();
+		api.store(SWF_Embed_OnPostLoad(), std::memory_order_release);
 	}
 
 	const SWF_Api* Api()
 	{
-		// Another host's election may have run without CS's.
-		if (!api)
-			api = SWF_Connect(SWF_ABI_MINOR);
-		return api;
+		if (const auto* provider = api.load(std::memory_order_acquire))
+			return provider;
+		// Another host's election may have run without CS's. A connect walks the process's modules, and the scene writes call
+		// this per object on job threads, so without a provider it is tried at most once a second.
+		const std::int64_t now = std::chrono::steady_clock::now().time_since_epoch().count();
+		std::int64_t next = nextConnect.load(std::memory_order_relaxed);
+		const auto wait = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::seconds(1)).count();
+		if (now < next || !nextConnect.compare_exchange_strong(next, now + wait, std::memory_order_relaxed))
+			return nullptr;
+		const auto* provider = SWF_Connect(SWF_ABI_MINOR);
+		if (provider)
+			api.store(provider, std::memory_order_release);
+		return provider;
 	}
 
 	SWF_Caps Caps()
