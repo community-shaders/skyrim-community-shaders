@@ -394,6 +394,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         prepare_slot(paths, lab, slot, stage, stage_mod, contract, harness, command, log)
 
         gate = lab_mod.LaunchGate(lab, slot, command, log=log)
+        lab_mod.record_owner(slot, run_id, command)
         started = time.time()
         launched = True
         log(f"{run_id}: launching slot {slot.number}")
@@ -426,6 +427,8 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         # deletes them, so the slot is free only once every game it saw is gone.
         if pids and not procs.wait_gone(pids, 60):
             log(f"Slot {slot.number}: game {pids} still shutting down after 60 s")
+        elif launched and not procs.pids_of(slot.exe):
+            lab_mod.clear_owner(slot)
         if watch.census:
             watch.census.finish()
         if launched:

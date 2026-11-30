@@ -450,7 +450,9 @@ off TressFXSSE there (`game.mods_off`): it crashed the game at start-up. Add `*T
 
 1. Takes a lab slot (or, exclusive, every slot). A lock whose PID is gone is taken over. With none free it refuses, or waits with `--wait`.
 2. Puts itself in a job object that kills its children when it ends, so however cs-test ends, its game ends too. Stops a game a
-   killed run left running in the slot.
+   killed run left running in the slot, but only a lab run's: the slot's `slot.json` names the cs-test that launched its game
+   (`owner`), and the game is stopped only when that cs-test is gone and the record or the lab helper's marker names it. A slot
+   whose game has a live owner is skipped; a game no lab run started is left alone and the run does not start.
 3. Builds the slot: brings the lab's mod copies up to date, then the slot's game folder and Data to this run's mods and staged
    build (under the stage's lock). Writes the run-only files into the slot: `game.uncapped`'s SSE Display Tweaks override and
    `[saved_settings]`. Copies the shared shader cache into the slot when it changed. Writes the home.

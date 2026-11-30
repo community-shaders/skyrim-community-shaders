@@ -560,6 +560,10 @@ def take_slots(lab, count, exclusive, wait_s, command, log=print, poll_s=2, aliv
             for number in range(count):
                 lock = lab.lock(f"slot-{number}", command)
                 if lock.try_acquire(alive, log):
+                    # A stale lock but a live owner: another run's game still runs here. Leave the slot to it.
+                    if live_owner(lab.slot(number), alive):
+                        lock.release()
+                        continue
                     return Claim(lab, [number], [lock])
         if time.monotonic() >= deadline:
             raise locks.LockError(f"all {count} lab slots are busy (cs_test.py status shows them); pass --wait S to queue")
@@ -569,19 +573,53 @@ def take_slots(lab, count, exclusive, wait_s, command, log=print, poll_s=2, aliv
         time.sleep(poll_s)
 
 
-def kill_orphans(slot, log=print):
-    """A game still running from this slot belongs to a cs-test that was killed: its slot lock is stale, and this run holds it now."""
-    orphans = procs.pids_of(slot.exe)
-    if orphans:
-        log(f"Slot {slot.number}: stopping a game left by a killed run: {', '.join(map(str, orphans))}")
-        if not procs.stop(orphans, log=log):
-            raise LabError(f"slot {slot.number}'s old game {orphans} does not stop")
-        # A killed game reads as exited before Windows has released its process and files: wait until it is gone from the list.
-        deadline = time.monotonic() + 60
-        while procs.pids_of(slot.exe):
-            if time.monotonic() >= deadline:
-                raise LabError(f"slot {slot.number}'s old game {orphans} still listed 60 s after it stopped")
-            time.sleep(1)
+def record_owner(slot, run_id, command):
+    """Notes in the slot's state which cs-test launches its game. kill_orphans stops a leftover game only when that owner is gone."""
+    slot.set_state(owner={"pid": os.getpid(), "run": run_id, "command": command})
+
+
+def clear_owner(slot):
+    """The run's game is gone: the slot has no owner."""
+    if slot.state().get("owner"):
+        slot.set_state(owner=None)
+
+
+def live_owner(slot, alive=procs.alive):
+    """The live cs-test (not this one) that launched the slot's game, or None."""
+    owner = slot.state().get("owner") or {}
+    pid = owner.get("pid")
+    return owner if pid and pid != os.getpid() and alive(pid) else None
+
+
+def kill_orphans(slot, log=print, alive=procs.alive, pids_of=procs.pids_of, stop=procs.stop):
+    """Stops a game a killed cs-test left in this slot. Only a game a lab run started here: its owner (record_owner) is gone, and
+    the owner's record or the lab helper's marker names it. Any other game in the slot is left alone and the run does not start:
+    it may be another run's game."""
+    games = pids_of(slot.exe)
+    if not games:
+        return
+    owner = live_owner(slot, alive)
+    if owner:
+        raise LabError(f"slot {slot.number} has a game ({', '.join(map(str, games))}) of a live cs-test: PID {owner['pid']}, "
+                       f"{owner.get('command', '')}")
+    state = slot.state().get("owner") or {}
+    marker = helper_marker(slot) or {}
+    ours = [pid for pid in games if marker.get("pid") == pid]
+    if not ours and not state:
+        raise LabError(f"slot {slot.number} has a game ({', '.join(map(str, games))}) that no lab run is recorded to have started; "
+                       f"stop it by hand if it is a leftover")
+    orphans = games
+    log(f"Slot {slot.number}: stopping a game left by a killed run ({state.get('run') or 'run unknown'}, cs-test PID "
+        f"{state.get('pid') or '?'} gone): {', '.join(map(str, orphans))}")
+    if not stop(orphans, log=log):
+        raise LabError(f"slot {slot.number}'s old game {orphans} does not stop")
+    # A killed game reads as exited before Windows has released its process and files: wait until it is gone from the list.
+    deadline = time.monotonic() + 60
+    while pids_of(slot.exe):
+        if time.monotonic() >= deadline:
+            raise LabError(f"slot {slot.number}'s old game {orphans} still listed 60 s after it stopped")
+        time.sleep(1)
+    clear_owner(slot)
 
 
 def launch(slot, log=print, affinity=0):

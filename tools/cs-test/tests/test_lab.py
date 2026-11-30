@@ -127,6 +127,49 @@ def test_slots_are_taken_one_each(fake):
     c.release()
 
 
+def test_orphan_games_are_stopped_only_for_a_dead_lab_run(fake):
+    lab = lab_mod.Lab(fake)
+    slot = lab.slot(0)
+    slot.dir.mkdir(parents=True, exist_ok=True)
+    slot.home.mkdir(parents=True, exist_ok=True)
+    stopped = []
+    quiet = lambda *_: None
+
+    def run_kill(games, alive):
+        left = list(games)
+
+        def stop(pids, log=None):
+            stopped.extend(pids)
+            left.clear()
+            return True
+        lab_mod.kill_orphans(slot, log=quiet, alive=alive, pids_of=lambda _: list(left), stop=stop)
+
+    # A game no lab run is recorded to have started is never stopped.
+    with pytest.raises(lab_mod.LabError, match="no lab run"):
+        run_kill([77], alive=lambda pid: True)
+    # A live owner's game is never stopped, and its slot is not taken.
+    slot.set_state(owner={"pid": 4242, "run": "r", "command": "run quick"})
+    with pytest.raises(lab_mod.LabError, match="live cs-test"):
+        run_kill([77], alive=lambda pid: pid == 4242)
+    assert not stopped
+    # The owner is gone: its game is a killed run's and stops, and the record goes.
+    run_kill([77], alive=lambda pid: False)
+    assert stopped == [77] and not slot.state().get("owner")
+    # No owner record (an older cs-test), but the lab helper's marker names the game.
+    (slot.home / lab_mod.HELPER_MARKER).write_text(json.dumps({"pid": 78}))
+    run_kill([78], alive=lambda pid: False)
+    assert stopped == [77, 78]
+
+
+def test_a_slot_whose_game_has_a_live_owner_is_skipped(fake):
+    lab = lab_mod.Lab(fake)
+    lab.slot(0).dir.mkdir(parents=True, exist_ok=True)
+    lab.slot(0).set_state(owner={"pid": 4242, "run": "r", "command": "run quick"})
+    claim = lab_mod.take_slots(lab, 2, False, 0, "b", log=lambda *_: None, alive=lambda pid: pid == 4242)
+    assert claim.numbers == [1]
+    claim.release()
+
+
 def test_an_exclusive_run_takes_every_slot_and_others_wait(fake):
     lab = lab_mod.Lab(fake)
     claim = lab_mod.take_slots(lab, 3, True, 0, "perf", log=lambda *_: None)
