@@ -1539,7 +1539,8 @@ void ORGVolumetricClouds::Stage(PhysicalSky& a_feature, const Frame& a_frame)
 			.gridCellCount = PhysicalSky::kCloudBoundaryCells,
 			.cloudFrameIndex = f.volFrameIndex,
 			.localRect = c.localNdfRect,
-			.localAltitude = c.localNdfAltitude
+			.localAltitude = c.localNdfAltitude,
+			.traceScale = c.cloudTraceScale
 		};
 		Impl::Put(frame, kBoundaryOffset, boundary);
 		frame.boundary = true;
