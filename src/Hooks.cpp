@@ -788,12 +788,13 @@ namespace Hooks
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
-	// Disable scene TAA for the duration of the menu interface render, then restore it.
+	// Upload per-frame shared data, then disable scene TAA for the duration of the menu interface render.
 	struct MenuManagerDrawInterfaceStart
 	{
 		static void thunk(int64_t a1)
 		{
 			const bool temporal = Util::GetTemporal();
+			globals::state->UpdateSharedData(false, false);
 			Util::SetTemporal(false);
 			func(a1);
 			Util::SetTemporal(temporal);
