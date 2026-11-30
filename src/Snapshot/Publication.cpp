@@ -23,6 +23,7 @@
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/FrameClock.h"
 #include "RenderGraph/Switches.h"
+#include "Simulation/Lane.h"
 
 #include <algorithm>
 #include <atomic>
@@ -283,7 +284,7 @@ namespace Snapshot
 		{
 			a_snapshot.menus = CaptureMenus(true);
 			const auto& menus = a_snapshot.menus;
-			a_snapshot.gameDelta = menus.paused ? 0.0f : CS_ENGINE_READ(Timer, CapturePoint, RE::GetSecondsSinceLastFrame());
+			a_snapshot.gameDelta = menus.paused ? 0.0f : CS_ENGINE_READ(Timer, CapturePoint, Simulation::Lane::FrameSeconds());
 			a_snapshot.gameTime = (a_previous ? a_previous->gameTime : 0.0) + a_snapshot.gameDelta;
 			if (const auto* calendar = CS_ENGINE_READ(Calendar, CapturePoint, RE::Calendar::GetSingleton()))
 				a_snapshot.gameDaysPassed = calendar->GetDaysPassed();

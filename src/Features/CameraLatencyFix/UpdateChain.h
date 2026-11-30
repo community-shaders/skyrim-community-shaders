@@ -22,6 +22,9 @@ namespace CameraLatency::UpdateChain
 	/** @brief Hooks PlayerCharacter::Update and the poll job. With a_native, also the movement agent (the heading's gain). At load. */
 	void Install(bool a_native);
 
+	/** @brief Whether Install ran: PlayerCharacter::Update polls input on a main-only pass of the simulation lane. Any thread. */
+	bool Installed();
+
 	/** @brief What an update's camera holds. */
 	struct LookLatch
 	{

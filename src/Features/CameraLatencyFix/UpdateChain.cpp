@@ -2,6 +2,7 @@
 
 #include "Features/CameraLatencyFix.h"
 #include "Globals.h"
+#include "Simulation/Lane.h"
 
 #include <atomic>
 
@@ -28,6 +29,8 @@ namespace CameraLatency::UpdateChain
 			static State state;
 			return state;
 		}
+
+		std::atomic<bool> g_installed{ false };
 
 		using PollInputDevices_t = void(RE::BSInputDeviceManager*, float);
 
@@ -70,10 +73,20 @@ namespace CameraLatency::UpdateChain
 				state.throughPrevious = state.throughThis;
 				if (tap)
 					state.throughThis = InputTap::Consumed();
+				// The simulation lane's main-only pass runs no Poll controls job: the input is polled here, whatever the setting, and the
+				// job's skip is left alone.
+				static REL::Relocation<float*> pollDelta{ REL::RelocationID(523661, 410200) };
+				if (Simulation::Lane::MainOnlyPass()) {
+					if (auto* manager = RE::BSInputDeviceManager::GetSingleton()) {
+						PollInputDevices(manager, *pollDelta);
+						state.earlyPolls.fetch_add(1, std::memory_order_relaxed);
+						if (tap)
+							state.throughThis = InputTap::Consumed();
+					}
+				}
 				// One early poll an update, and only in an update whose frame jobs run (they would poll again otherwise).
-				if (globals::features::cameraLatencyFix.settings.EarlyPoll.Adopted() && FrameJobsRun() && !state.polledEarly.load(std::memory_order_acquire)) {
+				else if (globals::features::cameraLatencyFix.settings.EarlyPoll.Adopted() && FrameJobsRun() && !state.polledEarly.load(std::memory_order_acquire)) {
 					// The job's frame delta (SE 523661, AE 410200), as the job passes it.
-					static REL::Relocation<float*> pollDelta{ REL::RelocationID(523661, 410200) };
 					if (auto* manager = RE::BSInputDeviceManager::GetSingleton()) {
 						state.polledEarly.store(true, std::memory_order_release);
 						PollInputDevices(manager, *pollDelta);
@@ -113,7 +126,13 @@ namespace CameraLatency::UpdateChain
 		stl::write_vfunc<0xAD, PlayerUpdate>(RE::VTABLE_PlayerCharacter[0]);
 		if (a_native)
 			stl::write_vfunc<0x2, MovementAgent>(RE::VTABLE_MovementHandlerAgentPlayerControls[1]);
+		g_installed.store(true, std::memory_order_release);
 		logger::info("[CameraLatencyFix] early poll: hooked PlayerCharacter::Update and the Poll controls job{}", a_native ? "; the movement agent for late look" : "");
+	}
+
+	bool Installed()
+	{
+		return g_installed.load(std::memory_order_acquire);
 	}
 
 	LookLatch Take()
