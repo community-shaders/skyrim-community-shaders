@@ -1,0 +1,136 @@
+# Riverwood's dock (river-flicker's setpos steps): the player's place every 30 frames, with the footing the place step logs (the
+# controller's state and support, the body under the player). D3D11 and guest stand on the dock at z -153; native sank through it
+# (vis-defects item 4). Compose it, d3d11+river-footing, native-vulkan+river-footing.
+extends = ["base"]
+[run]
+timeout_s = 420
+
+# God mode and AI off (the save is a guard fight; NPCs wander), so the bursts compare between modes.
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 199
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 19.5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.setpos x 19300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -80"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x 12"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "place"
+arg = "p0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "place"
+arg = "p1"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "place"
+arg = "p2"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "place"
+arg = "p3"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "place"
+arg = "p4"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "place"
+arg = "p5"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "place"
+arg = "p6"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "place"
+arg = "p7"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
