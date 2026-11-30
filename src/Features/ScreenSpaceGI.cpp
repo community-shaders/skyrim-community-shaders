@@ -1,6 +1,7 @@
 #include "ScreenSpaceGI.h"
 
 #include <DirectXTex.h>
+#include <bit>
 
 #include "../I18n/I18n.h"
 #include "CSEditor/SceneManager/SceneWidgetInterceptor.h"
@@ -403,6 +404,22 @@ void ScreenSpaceGI::PostPostLoad()
 	MenuOpenCloseEventHandler::Register();
 }
 
+namespace
+{
+	/**
+	 * @brief Mip count for a texture of the given size, capped at a_maxMips.
+	 * D3D11 allows at most floor(log2(largest side)) + 1 levels, and minimizing the window shrinks the
+	 * engine's targets to 8x8. A zero-sized side yields 1, since a count of 0 would request a full chain.
+	 */
+	constexpr uint32_t MipChainLength(uint32_t a_width, uint32_t a_height, uint32_t a_maxMips)
+	{
+		return std::max(1u, std::min(a_maxMips, static_cast<uint32_t>(std::bit_width(std::max(a_width, a_height)))));
+	}
+	static_assert(MipChainLength(8, 8, 5) == 4);
+	static_assert(MipChainLength(1920, 1080, 5) == 5);
+	static_assert(MipChainLength(0, 0, 5) == 1);
+}
+
 void ScreenSpaceGI::SetupResources()
 {
 	auto renderer = globals::game::renderer;
@@ -444,7 +461,14 @@ void ScreenSpaceGI::SetupResources()
 		mainTex.texture->GetDesc(&texDesc);
 		srvDesc.Format = uavDesc.Format = texDesc.Format = DXGI_FORMAT_R11G11B10_FLOAT;
 		texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-		texDesc.MipLevels = srvDesc.Texture2D.MipLevels = 5;
+		// Mips the target cannot hold keep null UAVs, which the passes bind as no-ops.
+		const uint mipCount = MipChainLength(texDesc.Width, texDesc.Height, 5);
+		for (uint i = 0; i < 5; ++i) {
+			uavRadiance[i] = nullptr;
+			uavWorkingDepth[i] = nullptr;
+			uavNormal[i] = nullptr;
+		}
+		texDesc.MipLevels = srvDesc.Texture2D.MipLevels = mipCount;
 
 		{
 			texRadiance = eastl::make_unique<Texture2D>(texDesc, "SSGI::Radiance");
@@ -452,7 +476,7 @@ void ScreenSpaceGI::SetupResources()
 			// No default UAV needed: prefilterRadiance binds per-mip UAVs via uavRadiance[].
 
 			// Create individual UAVs for each mip level for prefiltering
-			for (uint i = 0; i < 5; ++i) {
+			for (uint i = 0; i < mipCount; ++i) {
 				D3D11_UNORDERED_ACCESS_VIEW_DESC mipUavDesc = {
 					.Format = DXGI_FORMAT_R11G11B10_FLOAT,
 					.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D,
@@ -495,10 +519,10 @@ void ScreenSpaceGI::SetupResources()
 		{
 			texWorkingDepth = eastl::make_unique<Texture2D>(texDesc, "SSGI::WorkingDepth");
 			texWorkingDepth->CreateSRV(srvDesc);
-			for (int i = 0; i < 5; ++i) {
+			for (uint i = 0; i < mipCount; ++i) {
 				uavDesc.Texture2D.MipSlice = i;
 				DX::ThrowIfFailed(device->CreateUnorderedAccessView(texWorkingDepth->resource.get(), &uavDesc, uavWorkingDepth[i].put()));
-				Util::SetResourceName(uavWorkingDepth[i].get(), "SSGI::WorkingDepth UAV mip%d", i);
+				Util::SetResourceName(uavWorkingDepth[i].get(), "SSGI::WorkingDepth UAV mip%u", i);
 			}
 		}
 
@@ -506,7 +530,7 @@ void ScreenSpaceGI::SetupResources()
 		{
 			texNormal = eastl::make_unique<Texture2D>(texDesc, "SSGI::Normal");
 			texNormal->CreateSRV(srvDesc);
-			for (uint i = 0; i < 5; ++i) {
+			for (uint i = 0; i < mipCount; ++i) {
 				uavDesc.Texture2D.MipSlice = i;
 				DX::ThrowIfFailed(device->CreateUnorderedAccessView(texNormal->resource.get(), &uavDesc, uavNormal[i].put()));
 				Util::SetResourceName(uavNormal[i].get(), "SSGI::Normal UAV mip%u", i);
