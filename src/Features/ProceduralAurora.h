@@ -138,7 +138,7 @@ private:
 	/** @brief In-game days between frames that count as a time jump. */
 	static constexpr double kTimeJumpDays = 1.0 / 24.0;
 
-	float auroraVisibility = 0.0f;                 // last value sent to the shader, shown in the menu
+	float auroraVisibility = 0.0f;                 // eased visibility, shown in the menu
 	double lastGameDays = -1.0;                    // day count last frame, to spot time jumps
 	std::atomic<float> vanillaVisibility{ 0.0f };  // vanilla fade read in OnSkyUpdate: the ribbons' material alpha, 0 to 1
 	bool ribbonsCulled = false;                    // whether OnSkyUpdate last culled the vanilla ribbons

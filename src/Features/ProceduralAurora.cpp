@@ -280,7 +280,7 @@ void ProceduralAurora::DrawTonight(const Night& night)
 		Util::Badge(T(TKEY("tonight_corona"), "Corona"), Util::Colors::GetInfo());
 	}
 	ImGui::SameLine();
-	const bool visible = auroraVisibility > 0.0f;
+	const bool visible = auroraVisibility >= kMinVisibility;
 	Util::Badge(visible ? T(TKEY("visible_now"), "Visible Now") : T(TKEY("not_visible_now"), "Not in the Sky Now"), visible ? Util::Colors::GetSuccess() : Util::Colors::GetDisabled());
 	Util::HoverTip(T(TKEY("visible_now_tooltip"), "Follows the vanilla aurora, which depends on the weather and time of day."));
 	ImGui::SameLine();
@@ -541,9 +541,8 @@ ProceduralAurora::CommonBufferData ProceduralAurora::GetCommonBufferData()
 	auroraVisibility = (firstFrame || timeJumped || !std::isfinite(auroraVisibility)) ?
 	                       vanilla :
 	                       auroraVisibility + std::clamp(vanilla - auroraVisibility, -visibilityStep, visibilityStep);
-	if (auroraVisibility < kMinVisibility)
-		auroraVisibility = 0.0f;
-	data.Atmosphere = { auroraVisibility, settings.Haze, settings.Nebula };
+	// The cut-off applies only to what the shader gets, so small steps at high frame rates still add up
+	data.Atmosphere = { auroraVisibility < kMinVisibility ? 0.0f : auroraVisibility, settings.Haze, settings.Nebula };
 	data.CurtainSize = std::clamp(settings.CurtainSize, 0.5f, 1.5f);
 	data.CurtainCount = curtainCount;
 	data.RayStrength = settings.RayStrength;
