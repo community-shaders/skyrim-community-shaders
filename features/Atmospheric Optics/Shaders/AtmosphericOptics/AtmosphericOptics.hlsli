@@ -32,7 +32,7 @@ namespace AtmosphericOptics
 	static const float ParhelicIntensity = 0.2;
 	static const float ParhelicReach = 100.0;  // degrees from the sun where the arcs fade out
 	static const float PillarIntensity = 2.2;
-	static const float MoonPillarGain = 2.5;  // moonlight is dim, so its pillar needs a lift to read like the sun's
+	static const float MoonPillarGain = 2.5;    // moonlight is dim, so its pillar needs a lift to read like the sun's
 	static const float SparkleIntensity = 4.0;  // diamond dust glints near the light
 	static const float Patchiness = 0.4;
 	static const float PhysicalSkyGain = 1.6;  // the finished Physical Sky is hazier, so halos need a lift
