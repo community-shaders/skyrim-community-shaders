@@ -15,6 +15,7 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -1355,6 +1356,84 @@ namespace RenderGraph::Engine::Tripwire
 			return S_OK;
 		}
 		TW_FORWARD_OR_FAIL(CreateComputeShader, a_out, a_bytecode, a_length, Detail::UnwrapAt(a_linkage, twSite), a_out);
+	}
+
+	namespace
+	{
+		/**
+		 * @brief A native device's class linkage. FX11 makes one for every effect and passes it to each shader it creates. The native
+		 * shaders ignore it, and no preset uses HLSL classes, so it makes no class instances.
+		 */
+		class NullClassLinkage final : public ID3D11ClassLinkage
+		{
+		public:
+			// It holds the device, as D3D11's linkage does.
+			explicit NullClassLinkage(ID3D11Device* a_device) { device.copy_from(a_device); }
+
+			HRESULT STDMETHODCALLTYPE QueryInterface(REFIID a_riid, void** a_out) override
+			{
+				if (!a_out)
+					return E_POINTER;
+				if (a_riid == __uuidof(IUnknown) || a_riid == __uuidof(ID3D11DeviceChild) || a_riid == __uuidof(ID3D11ClassLinkage)) {
+					*a_out = static_cast<ID3D11ClassLinkage*>(this);
+					AddRef();
+					return S_OK;
+				}
+				*a_out = nullptr;
+				return E_NOINTERFACE;
+			}
+			ULONG STDMETHODCALLTYPE AddRef() override { return ++references; }
+			ULONG STDMETHODCALLTYPE Release() override
+			{
+				const ULONG left = --references;
+				if (left == 0)
+					delete this;
+				return left;
+			}
+			void STDMETHODCALLTYPE GetDevice(ID3D11Device** a_out) override
+			{
+				if (!a_out)
+					return;
+				*a_out = device.get();
+				if (*a_out)
+					(*a_out)->AddRef();
+			}
+			// FX11 only names it (SetDebugObjectName). Nothing reads names back.
+			HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID, UINT* a_size, void*) override
+			{
+				if (a_size)
+					*a_size = 0;
+				return DXGI_ERROR_NOT_FOUND;
+			}
+			HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID, UINT, const void*) override { return S_OK; }
+			HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID, const IUnknown*) override { return S_OK; }
+			HRESULT STDMETHODCALLTYPE GetClassInstance(LPCSTR, UINT, ID3D11ClassInstance** a_out) override
+			{
+				if (a_out)
+					*a_out = nullptr;
+				return E_NOTIMPL;
+			}
+			HRESULT STDMETHODCALLTYPE CreateClassInstance(LPCSTR, UINT, UINT, UINT, UINT, ID3D11ClassInstance** a_out) override
+			{
+				if (a_out)
+					*a_out = nullptr;
+				return E_NOTIMPL;
+			}
+
+		private:
+			std::atomic<ULONG> references{ 1 };
+			winrt::com_ptr<ID3D11Device> device{ nullptr };
+		};
+	}
+
+	HRESULT STDMETHODCALLTYPE DeviceHandle::CreateClassLinkage(ID3D11ClassLinkage** a_out)
+	{
+		TW_DEVICE_SITE(CreateClassLinkage);
+		if (twNative && a_out) {
+			*a_out = new NullClassLinkage(static_cast<ID3D11Device*>(this));
+			return S_OK;
+		}
+		TW_FORWARD_OR_FAIL(CreateClassLinkage, a_out, a_out);
 	}
 
 	HRESULT STDMETHODCALLTYPE DeviceHandle::CreateBlendState(const D3D11_BLEND_DESC* a_desc, ID3D11BlendState** a_out)

@@ -461,6 +461,7 @@ namespace RenderGraph::Engine::Tripwire
 		HRESULT STDMETHODCALLTYPE CreateVertexShader(const void* a_bytecode, SIZE_T a_length, ID3D11ClassLinkage* a_linkage, ID3D11VertexShader** a_out) override;
 		HRESULT STDMETHODCALLTYPE CreatePixelShader(const void* a_bytecode, SIZE_T a_length, ID3D11ClassLinkage* a_linkage, ID3D11PixelShader** a_out) override;
 		HRESULT STDMETHODCALLTYPE CreateComputeShader(const void* a_bytecode, SIZE_T a_length, ID3D11ClassLinkage* a_linkage, ID3D11ComputeShader** a_out) override;
+		HRESULT STDMETHODCALLTYPE CreateClassLinkage(ID3D11ClassLinkage** a_out) override;
 		HRESULT STDMETHODCALLTYPE CreateBlendState(const D3D11_BLEND_DESC* a_desc, ID3D11BlendState** a_out) override;
 		HRESULT STDMETHODCALLTYPE CreateDepthStencilState(const D3D11_DEPTH_STENCIL_DESC* a_desc, ID3D11DepthStencilState** a_out) override;
 		HRESULT STDMETHODCALLTYPE CreateRasterizerState(const D3D11_RASTERIZER_DESC* a_desc, ID3D11RasterizerState** a_out) override;
