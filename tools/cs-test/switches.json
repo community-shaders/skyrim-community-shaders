@@ -976,6 +976,16 @@
 			"description": ""
 		},
 		{
+			"name": "CS_NATIVE_PLACED_BUFFERS",
+			"key": "cs.native_placed_buffers",
+			"type": "string",
+			"default": "",
+			"choices": ["0"],
+			"kind": "test",
+			"family": "cs",
+			"description": "0: native engine buffers are committed resources again, one device allocation each (move-stalls.md)"
+		},
+		{
 			"name": "CS_NVPERF_BASELINE",
 			"key": "",
 			"type": "string",
