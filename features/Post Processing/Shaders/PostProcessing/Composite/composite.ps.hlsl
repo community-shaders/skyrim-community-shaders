@@ -115,26 +115,33 @@ struct CompositeConstants
 		X(LATCH, LocalExposureConstants, LocalExposure, 2) \
 		X(LATCH, CompositeConstants, Composite, 3)
 #endif
-ORG_PUSH_BLOCK(COMPOSITE_RESOURCES(ORG_HANDLE))
+// The fused outputs' entries come after the list (ORG/ORGComposite.cpp): Color Grading's LUT and constants, or the output
+// conversion constants.
+#if defined(COMPOSITE_APPLY_LUT)
+#	define COMPOSITE_FUSED_HANDLES ORG_HANDLE(SRV, Texture3D<float4>, TexLUT, 15) ORG_HANDLE(LATCH, ColorConstants, ColorGradingFrame, 0)
+#elif defined(COMPOSITE_CONVERT_OUTPUT)
+#	define COMPOSITE_FUSED_HANDLES ORG_HANDLE(LATCH, ConversionConstants, Conversion, 0)
+#else
+#	define COMPOSITE_FUSED_HANDLES
+#endif
+ORG_PUSH_BLOCK(COMPOSITE_RESOURCES(ORG_HANDLE) COMPOSITE_FUSED_HANDLES)
 
 #include "Common/Color.hlsli"
 #include "Common/PreExposure.hlsli"
 
-// The fused outputs are D3D11 only: the ORG chain runs ColorGrading and the final copy as their own passes.
+// The fused outputs: Color Grading applied (Apply.hlsli declares its LUT and constants), or the output conversion.
 #ifdef COMPOSITE_APPLY_LUT
 #	include "PostProcessing/ColorGrading/Apply.hlsli"
 #elif defined(COMPOSITE_CONVERT_OUTPUT)
-#	if defined(CS_ORG_BINDLESS)
-#		error "COMPOSITE_CONVERT_OUTPUT has no ORG bindings"
-#	endif
 #	include "PostProcessing/ConvertColor.hlsli"
-cbuffer CopyConstants : register(b0)
-{
-	uint InputGamut;
-	uint OutputGamut;
-	float OutputGamma;
-	float OutputScale;
-};
+// PostProcessing::CopyCB. D3D11: cbuffer CopyConstants at b0. ORG: the Conversion latch entry, read through statics of the same names.
+#	define COMPOSITE_CONVERSION_FIELDS(M, A) M(uint, InputGamut) M(uint, OutputGamut) M(float, OutputGamma) M(float, OutputScale)
+ORG_GLOBAL_LATCH_BEGIN(ConversionConstants, CopyConstants, 0)
+COMPOSITE_CONVERSION_FIELDS(ORG_GLOBAL_MEMBER, ORG_GLOBAL_ARRAY)
+ORG_GLOBAL_LATCH_END(ConversionConstants, Conversion, 0)
+#	define ORG_GLOBAL_LATCH Conversion
+COMPOSITE_CONVERSION_FIELDS(ORG_GLOBAL_STATIC, ORG_GLOBAL_STATIC_ARRAY)
+#	undef ORG_GLOBAL_LATCH
 #endif
 
 COMPOSITE_RESOURCES(ORG_RESOURCE)
@@ -436,7 +443,9 @@ float4 PSComposite(FullscreenTriangleVSOutput input) :
 #endif
 
 #ifdef COMPOSITE_APPLY_LUT
-	return ApplyGradeOutput(ApplyLUT(ApplyGameCinematic(result)));
+	// As PSColorGrading's LUT path, with its skips of neutral stages, so the image is the separate passes' image.
+	const uint neutral = NeutralGradingControls();
+	return GradeOutput(ApplyLUT(GradeInput(result, neutral)), neutral);
 #elif defined(COMPOSITE_CONVERT_OUTPUT)
 	return ConvertColor(float4(result, 1), InputGamut, OutputGamut, OutputGamma, OutputScale);
 #else

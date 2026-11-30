@@ -114,7 +114,8 @@ namespace ORGPostChain
 		};
 
 		/**
-		* @brief ColorGrading::Draw on the graph: a gated LUT bake when the constants changed, then the grading draw. The LUT is
+		* @brief ColorGrading::Draw on the graph: a gated LUT bake when the constants changed, then the grading draw. With
+		* Fusion::Graded the chain builds it before Composite, which draws the grading from the LUT and constants published here. The LUT is
 		* declared on the effect's on/off, one texel while off. The curve preview draws ColorGrading's ramp with the same program
 		* and reads it back (RunReadback). The image export captures D3D11 textures, so the menu does not offer it in graph mode.
 		* The tonemapper is a define, so it is observed. Its programs are listed in Programs and built on the programs lane.
@@ -164,6 +165,10 @@ namespace ORGPostChain
 			void Programs(ProgramSource& a_programs, PostProcessFeature& a_feature, std::span<const std::uint64_t>) override
 			{
 				LoadPrograms(a_programs, static_cast<ColorGrading&>(a_feature));
+				if (a_programs.GetFusion() == Fusion::Graded) {
+					a_programs.Publishes(Published::kColorGradingLUT);
+					a_programs.Publishes(Published::kColorGradingConstants);
+				}
 			}
 
 			std::shared_ptr<Run> BuildRun(Builder& a_builder, PostProcessFeature& a_feature, std::span<const std::uint64_t>) override
@@ -187,7 +192,8 @@ namespace ORGPostChain
 				a_builder.Register(*lut);
 
 				auto [bake, grade] = LoadPrograms(a_builder, grading);
-				auto image = a_builder.CreateImage("PostProcessing::ColorGrading::Output", kFormat, D3D11_BIND_RENDER_TARGET);
+				// Fused, Composite draws the grading after this effect's bake, so this effect draws no image of its own.
+				const bool fused = a_builder.GetFusion() == Fusion::Graded;
 				const auto constants = a_builder.Latch<ColorGrading::ColorCB>();
 				const auto bakeGate = a_builder.Gate();
 				const auto linear = Bind::Handle(sampler.Index());
@@ -195,10 +201,17 @@ namespace ORGPostChain
 					.program = std::move(bake),
 					.bindings = { Bind::Unused(), Bind::Unused(), Bind::Uav(*lut), linear, Bind::Latch(constants) },
 					.gate = bakeGate });
-				a_builder.Draw({ .name = "draw",
-					.program = grade,
-					.bindings = { Bind::Srv(a_builder.Current()), Bind::Srv(*lut), Bind::Unused(), linear, Bind::Latch(constants) },
-					.target = image });
+				if (fused) {
+					a_builder.Publish(Published::kColorGradingLUT, ImageOf(*lut, kFormat));
+					a_builder.PublishLatch(Published::kColorGradingConstants, constants);
+				} else {
+					auto image = a_builder.CreateImage("PostProcessing::ColorGrading::Output", kFormat, D3D11_BIND_RENDER_TARGET);
+					a_builder.Draw({ .name = "draw",
+						.program = grade,
+						.bindings = { Bind::Srv(a_builder.Current()), Bind::Srv(*lut), Bind::Unused(), linear, Bind::Latch(constants) },
+						.target = image });
+					a_builder.SetCurrent(image);
+				}
 				// As ColorGrading::Draw's curve: the same program and constants over the ramp, into one row, then read back.
 				constexpr auto samples = static_cast<UINT>(ColorGrading::CurveSamples);
 				const auto curveImage = a_builder.CreateImage("PostProcessing::ColorGrading::Curve", kFormat, D3D11_BIND_RENDER_TARGET, samples, 1);
@@ -208,7 +221,6 @@ namespace ORGPostChain
 					.target = curveImage,
 					.viewport = RasterProgram::Viewport{ .width = samples, .height = 1 } });
 				curve->AddTexture(a_builder, "curve-readback", 0, curveImage.graph.Plain(), samples, 1);
-				a_builder.SetCurrent(image);
 				if (a_builder.Failed())
 					return nullptr;
 				return std::make_shared<ColorGradingRun>(lut, constants, bakeGate, curve, curveStamp);

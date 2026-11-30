@@ -1985,6 +1985,22 @@ struct ChainSlotGuard
 	bool active = false;
 };
 
+/** @brief The adapted pair's twins, or nulls when CS does not own the pair. Render owner. */
+std::array<const GraphResources::Resource*, 2> AdaptedPairOf()
+{
+	const auto& chain = Chain();
+	if (!IS().on || !chain.adapt[0] || !chain.adapt[1])
+		return {};
+	return { chain.adapt[0].texture, chain.adapt[1].texture };
+}
+
+/** @brief The engine target the pair's a_parity stands in for, with the levels of the build the frame holds for the HDR part. -1 for none. */
+std::int32_t AdaptedEngineTargetOf(std::uint32_t a_parity)
+{
+	const auto held = Chain().group.Held(1);
+	return held ? AdaptTargetOf(held->levels, a_parity) : -1;
+}
+
 /** @brief Empty when CS does not own the pair or a_view is another target. Render owner. */
 std::string_view AdaptedLuminanceIdOf(const ID3D11ShaderResourceView* a_view)
 {

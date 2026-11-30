@@ -1,0 +1,93 @@
+# Post Processing's fused draws (#3199) against the separate passes, in Dragonsreach held still (god mode, AI off, time
+# stopped, the HUD off, a fixed game step): a shot with Color Grading on (Composite grades), with Skip LUT (no fusion), then
+# with Color Grading off (Composite converts into kMAIN). Grading is turned off last: turning it on again re-imports its curve
+# ramp outside a revision start, which is fatal (an open item of pp-fx.md).
+# Run it on one stage with and without --set cs.pp_fusion=false, and compare each shot pair with shotdiff.py. A second run
+# without the switch gives the floor between runs.
+# Compose it: native-vulkan+pp-fusion, guest+pp-fusion.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tm"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "timestep"
+arg = "16.6666667"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 600
+do = "shot"
+arg = "graded"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "PostProcessing.ColorGradingandToneMapping.skipLUT=true"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "skip-lut"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "PostProcessing.ColorGradingandToneMapping.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "converted"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["graded", "skip-lut", "converted"]
+no_log = ["the chain could not be built", "is not among the programs its Programs lists", "did not build on the programs lane"]

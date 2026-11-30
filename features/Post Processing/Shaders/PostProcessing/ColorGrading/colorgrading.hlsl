@@ -726,14 +726,6 @@ float3 LogToLinearSpace(float3 val, uint logType)
 
 ////////////////////////////////////////////////////////////////////////
 
-namespace NeutralGrading
-{
-	static const uint Input = 1u << 0;
-	static const uint Output = 1u << 1;
-	static const uint CDL = 1u << 2;
-	static const uint Contrast = 1u << 3;
-	static const uint TintFade = 1u << 4;
-}
 
 float3 ColorGrading(float3 color, float3x3 whiteBalance, bool useWhiteBalance, bool oklchControlsActive, uint neutralControls)
 {
@@ -823,28 +815,14 @@ ColorGradingVSOutput VSColorGrading(uint vertexID : SV_VertexID)
 	output.WhiteBalance1 = whiteBalance[1];
 	output.WhiteBalance2 = whiteBalance[2];
 	output.OklchControlsActive = OklchControlsActive();
-	output.NeutralControls = 0;
-	// Input, Output and TintFade also run around the LUT, so the flags apply with or without skipLUT.
-	if (inOutGamma.z == 1.0 && all(cinematic.xyz == 1.0))
-		output.NeutralControls |= NeutralGrading::Input;
-	if (inOutGamma.w == 1.0)
-		output.NeutralControls |= NeutralGrading::Output;
-	if (all(asccdl[0].xyz == 1.0) && all(asccdl[1].xyz == 1.0) && all(asccdl[2].xyz == 0.0))
-		output.NeutralControls |= NeutralGrading::CDL;
-	if (!logType && all(contrast.xyz == 1.0) && all(pivot.xyz != 0.0) && all(isfinite(pivot.xyz)))
-		output.NeutralControls |= NeutralGrading::Contrast;
-	if (tint.w == 0.0 && fade.w == 0.0 && all(isfinite(tint.xyz)) && all(isfinite(fade.xyz)))
-		output.NeutralControls |= NeutralGrading::TintFade;
+	output.NeutralControls = NeutralGradingControls();
 	return output;
 }
 
 float4 PSColorGrading(ColorGradingVSOutput input) : SV_Target
 {
 	uint2 DTid = uint2(input.Position.xy);
-	float3 color = TexColor[DTid].xyz;
-	[branch] if (!(input.NeutralControls & NeutralGrading::Input))
-		color = ApplyGameCinematic(color);
-	else color = abs(color);
+	float3 color = GradeInput(TexColor[DTid].xyz, input.NeutralControls);
 
 	if (skipLUT)
 		color = ColorGrading(color, float3x3(input.WhiteBalance0.xyz, input.WhiteBalance1, input.WhiteBalance2), input.WhiteBalance0.w != 0.0,
@@ -852,12 +830,7 @@ float4 PSColorGrading(ColorGradingVSOutput input) : SV_Target
 	else
 		color = ApplyLUT(color);
 
-	color = abs(color);
-	[branch] if (!(input.NeutralControls & NeutralGrading::Output))
-		color = pow(color, inOutGamma.w);
-	[branch] if (!(input.NeutralControls & NeutralGrading::TintFade))
-		color = ApplyGameTintFade(color);
-	return float4(color, 1);
+	return GradeOutput(color, input.NeutralControls);
 }
 
 [numthreads(8, 8, 8)] void CSLUTGen(uint3 DTid : SV_DispatchThreadID) {

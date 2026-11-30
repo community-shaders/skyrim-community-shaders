@@ -2081,7 +2081,8 @@ namespace RenderGraph::Engine::Targets
 			display.height, g_framebufferFormat.load(std::memory_order_relaxed));
 		for (const auto& entry : kUnbackedColours)
 			if (state.colours[entry.target].mode == Mode::Unbacked)
-				logger::info("[ORG] engine target set: {} has no memory: {}", ColourName(entry.target), entry.users);
+				logger::info("[ORG] engine target set: {} has no memory (format {}): {}", ColourName(entry.target), static_cast<int>(table.colours[entry.target].format),
+					entry.users);
 		// Native mode's device and context are handles from the start. The guest ones come with the state setup hook.
 		if (GuestsInstalled())
 			InstallHandles();

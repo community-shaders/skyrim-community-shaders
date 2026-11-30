@@ -19,6 +19,7 @@
 #include "Globals.h"
 #include "RenderGraph/AnchorPasses.h"
 #include "RenderGraph/ComputeProgram.h"
+#include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
 #include "RenderGraph/Engine/Targets/EngineTargetSet.h"
 #include "RenderGraph/Engine/TonemapAnchor.h"
 #include "RenderGraph/Frame/Declare.h"
@@ -455,6 +456,8 @@ namespace
 		std::vector<std::pair<std::uint32_t, GraphResources::Texture2D*>> textures;
 		// The Transient rows the steps use, by kTextures row: this plan's own, aliased in its builds' pool.
 		std::vector<std::pair<std::uint32_t, std::shared_ptr<GraphResources::Texture2D>>> transients;
+		// ImageSpace's adapted pair when the plan publishes the adaptation into it. Declared, so alive for the session.
+		std::array<const GraphResources::Resource*, 2> adapted{};
 		std::uint32_t fxPasses = 0;
 	};
 
@@ -815,6 +818,9 @@ namespace
 		std::uint32_t outputWidth = 0;
 		std::uint32_t outputHeight = 0;
 		std::array<bool, kEffects> runs{};
+		// CS's adapted luminance pair (ImageSpace::AdaptedLuminanceTargets), by parity. Nulls when CS does not own it.
+		std::array<const GraphResources::Resource*, 2> adapted{};
+		rhi::Format adaptedFormat = rhi::Format::Unknown;
 	};
 
 	/** @brief One program of a plan: its key and its desc, with the defines resolved on the render thread. */
@@ -1501,6 +1507,33 @@ struct ORGFxRuntime::Impl
 					sdr = "Scratch";
 			}
 
+			// As EffectManager::PublishAdaptedLuminance: ENB's adaptation, or a neutral 1.0 when it does not run, into CS's adapted pair,
+			// which stands in for the engine's last luminance level. The HDR effect does not run while Effects11 owns the tonemap,
+			// so the engine's next adaptation and every reader of the pair (DCLF's character light) see ENB's value. Both parities
+			// get it, so the history reads it whichever one it names.
+			if (inputs.adapted[0] && inputs.adapted[1]) {
+				const bool adapted = run(Fx::Adaptation);
+				const auto define = adapted ? "BROADCAST_FIRST_TEXEL" : "NEUTRAL_LUMINANCE";
+				auto program = Raster(fmt::format("cs|publish-adaptation|{}|{}", define, static_cast<int>(inputs.adaptedFormat)), [&] {
+					auto desc = CopyDesc(inputs.adaptedFormat);
+					desc.defines = AP::Defines({ { define, "" } });
+					return desc;
+				});
+				const std::uint32_t region = Region(sizeof(DitherConstants));
+				frame->writes.push_back({ .kind = RegionWrite::Kind::Dither, .offset = region });
+				state = {};
+				for (std::uint32_t parity = 0; parity < 2; ++parity) {
+					const auto step = fmt::format("publish-adaptation.p{}", parity);
+					// A zero viewport is the whole target of the version each preparation binds.
+					AddStep(AP::Draw{ .name = step,
+								.program = program,
+								.bindings = { AP::Bind::Srv(adapted ? adaptation : Black()), AP::Bind::Latch(region) },
+								.target = AP::TextureOf(*inputs.adapted[parity]) },
+						step);
+				}
+				frame->adapted = inputs.adapted;
+			}
+
 			// 9. Dithered copy into the tonemap's output.
 			Copy("copy-to-output", Tex(sdr), inputs.output, inputs.outputFormat, inputs.outputWidth, inputs.outputHeight, 1.0f / 255.0f);
 
@@ -1531,6 +1564,7 @@ struct ORGFxRuntime::Impl
 		std::string key = fmt::format("{}x{} {} {}{} {}", a_display.width, a_display.height, a_inputs.input.Id(), a_inputs.inputCopies ? 'c' : 'd',
 			a_inputs.main ? 'm' : '-', a_inputs.mainCopies ? 'c' : 'd');
 		key += fmt::format(" {} {}", a_inputs.output.Id(), static_cast<std::uint32_t>(a_inputs.outputFormat));
+		key += a_inputs.adapted[0] ? fmt::format(" a{}", static_cast<std::uint32_t>(a_inputs.adaptedFormat)) : std::string(" -");
 		for (std::size_t i = 0; i < kEffects; ++i) {
 			if (!a_inputs.runs[i]) {
 				key += " -";
@@ -1583,6 +1617,9 @@ struct ORGFxRuntime::Impl
 			for (const auto& [row, texture] : a_frame->transients)
 				transients.push_back(texture.get());
 			RF::RegisterTransients(a_graph, transients);
+			for (const auto* twin : a_frame->adapted)
+				if (twin)
+					twin->Register(a_graph);
 		};
 		// Read at each Begin: while Post Processing or the game owns the tonemap, the passes record only their barriers.
 		desc.declared = [] {
@@ -1663,6 +1700,10 @@ struct ORGFxRuntime::Impl
 		// kMAIN is R16G16B16A16_FLOAT with one sample, so Original copies into it.
 		const auto mainDesc = Targets::Desc(Targets::Colour(mainIndex));
 		inputs.mainCopies = inputs.main && mainDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT && mainDesc.SampleDesc.Count == 1;
+		// Fixed for the session once ImageSpace is set up, which is before the first tonemap.
+		const auto pair = RenderGraph::Engine::ImageSpace::AdaptedLuminanceTargets();
+		inputs.adapted = pair.twins;
+		inputs.adaptedFormat = pair.format;
 		return inputs;
 	}
 
@@ -1799,9 +1840,12 @@ struct ORGFxRuntime::Impl
 						if (frame->runs[i])
 							effectsList += fmt::format("{}{}", effectsList.empty() ? "" : ", ", effects[i].Name());
 					const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-					logger::info("[ORG] Effects11: FX chain built for the next revision: {} passes ({} from .fx: {}), {} programs, {} latch bytes, {}x{}, in {:.0f} ms",
+					logger::info("[ORG] Effects11: FX chain built for the next revision: {} passes ({} from .fx: {}), {} programs, {} latch bytes, {}x{}, in {:.0f} ms{}",
 						frame->steps.size(), frame->fxPasses, effectsList, a_shape.programs->raster.size() + a_shape.programs->compute.size(),
-						frame->latchBytes, frame->width, frame->height, ms);
+						frame->latchBytes, frame->width, frame->height, ms,
+						!frame->adapted[0]                                      ? "" :
+						frame->runs[static_cast<std::size_t>(Fx::Adaptation)] ? "; its adaptation goes into ImageSpace's adapted pair" :
+						                                                          "; ImageSpace's adapted pair gets a neutral 1.0");
 					return frame;
 				}
 			}
@@ -1850,6 +1894,22 @@ struct ORGFxRuntime::Impl
 
 	/** @brief Prepare catches what it throws. */
 	void PrepareFrame(const RenderGraph::Engine::TonemapTargets& a_targets);
+
+	/**
+	* @brief As EffectManager::PublishAdaptedLuminance: the engine's luminance history names the target this frame's parity of the
+	* adapted pair stands in for, so its readers find the pair the plan writes. The fields the engine sets when it acquires a target.
+	*/
+	static void PointLuminanceHistory()
+	{
+		static REL::Relocation<RE::ImageSpaceTexture*> luminanceHistory{ RELOCATION_ID(513464, 391302) };
+		const auto target = RenderGraph::Engine::ImageSpace::AdaptedLuminanceTargets().engineTarget;
+		auto* history = CS_ENGINE_READ(ImageSpace, Other, luminanceHistory.get());
+		if (target < 0 || !history || static_cast<std::int32_t>(history->renderTarget) == target)
+			return;
+		history->texture.reset();
+		history->renderTarget = static_cast<RE::RENDER_TARGET>(target);
+		history->unk0C = UINT32_MAX;
+	}
 
 	/** @brief Keeps what Commit throws inside the epoch's callback. It is fatal. */
 	void SafeCommit(Frame& a_frame)
@@ -1995,6 +2055,8 @@ void ORGFxRuntime::Impl::PrepareFrame(const RenderGraph::Engine::TonemapTargets&
 	const auto held = client.Held(FrameAnchors::Anchor::Tonemap);
 	heldFrame = held.Shared();
 	activeNow = static_cast<bool>(heldFrame);
+	if (activeNow && heldFrame->adapted[0])
+		PointLuminanceHistory();
 	if (!activeNow) {
 		// The chain lags behind a revision, or this frame kind has no stage for it. A stage that never will is fatal.
 		const bool unregistered = held.Reason() == FrameAnchors::Reason::Unregistered;

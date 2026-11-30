@@ -2934,6 +2934,14 @@ namespace RenderGraph::Engine::ImageSpace
 		return kAdaptedIds;
 	}
 
+	AdaptedLuminancePair AdaptedLuminanceTargets()
+	{
+		const auto twins = AdaptedPairOf();
+		if (!twins[0] || !twins[1])
+			return {};
+		return { .twins = twins, .format = Chain().adapt[0].format, .engineTarget = AdaptedEngineTargetOf(Frame::PostChain::LuminanceParity()) };
+	}
+
 	bool ChainTonemapTargets(TonemapTargets& a_out)
 	{
 		const auto& chain = Chain();

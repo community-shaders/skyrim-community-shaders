@@ -707,7 +707,7 @@ void EffectManager::CreateCopyShaders()
 	// Optional: without it PublishAdaptedLuminance falls back to a neutral value
 	const D3D_SHADER_MACRO broadcastDefines[] = { { "BROADCAST_FIRST_TEXEL", "" }, { nullptr, nullptr } };
 	winrt::com_ptr<ID3DBlob> broadcastBlob;
-	if (SUCCEEDED(D3DCompile(pixelShaderSource.data(), pixelShaderSource.size(), "CopyPS.hlsl", broadcastDefines, nullptr,
+	if (SUCCEEDED(D3DCompile(pixelShaderSource.data(), pixelShaderSource.size(), "CopyPS.hlsl", broadcastDefines, &include,
 			"main", "ps_5_0", 0, 0, broadcastBlob.put(), nullptr)) &&
 		SUCCEEDED(globals::d3d::device->CreatePixelShader(broadcastBlob->GetBufferPointer(), broadcastBlob->GetBufferSize(), nullptr, broadcastPixelShader.put())))
 		Util::SetResourceName(broadcastPixelShader.get(), "EffectManager::BroadcastPS");

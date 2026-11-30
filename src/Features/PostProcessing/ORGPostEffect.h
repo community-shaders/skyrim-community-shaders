@@ -130,7 +130,24 @@ namespace ORGPostChain
 		inline constexpr std::string_view kPhysicalLensWaveSources = "PostProcessing::PhysicalLens::DiffractionSources";
 		inline constexpr std::string_view kPhysicalLensWaveTiles = "PostProcessing::PhysicalLens::DiffractionTiles";
 		inline constexpr std::string_view kPhysicalLensWaveTail = "PostProcessing::PhysicalLens::DiffractionRadiance";
+		// Color Grading's LUT (RGBA16F, ColorGrading::LUTDim cubed) and its ColorGrading::ColorCB region, which Composite reads when
+		// it applies the grading itself (Fusion::Graded).
+		inline constexpr std::string_view kColorGradingLUT = "PostProcessing::ColorGrading::LUT";
+		inline constexpr std::string_view kColorGradingConstants = "PostProcessing::ColorGrading::Constants";
 	}
+
+	/**
+	* @brief How the chain ends Composite's draw, as PostProcessing::PreProcess fuses it (#3199). Only with linear lighting, where
+	* Composite's own output is RGBA32F. Graded: Composite applies Color Grading's LUT and writes the grading's RGBA16F output, and
+	* Color Grading builds before it, baking the LUT only. Converted: with no grading and nothing after Composite, it applies the
+	* output conversion and writes kMAIN, which the output copy then skips.
+	*/
+	enum class Fusion : std::uint8_t
+	{
+		None,
+		Graded,
+		Converted
+	};
 
 	/** @brief Dispatches through it run only on frames Commit opens it, with the group counts given there. */
 	struct GateEntry
@@ -204,6 +221,9 @@ namespace ORGPostChain
 		/** @brief Whether linear lighting is on for this chain: the scene is stored pre-exposed. */
 		bool Linear() const { return linear; }
 
+		/** @brief Composite's fused output for this chain. */
+		Fusion GetFusion() const { return fusion; }
+
 		/** @brief Whether an earlier effect of this chain published an image or a latch region under a_name. */
 		virtual bool Published(std::string_view a_name) const = 0;
 
@@ -227,8 +247,8 @@ namespace ORGPostChain
 			std::vector<std::pair<std::string, std::string>> a_defines = {}, std::wstring a_entry = L"main");
 
 	protected:
-		ProgramSource(const Shape& a_shape, bool a_linear) :
-			shape(a_shape), linear(a_linear) {}
+		ProgramSource(const Shape& a_shape, bool a_linear, Fusion a_fusion) :
+			shape(a_shape), linear(a_linear), fusion(a_fusion) {}
 
 		/** @brief a_key names the program by its desc, so equal keys are one program. */
 		virtual std::shared_ptr<const RasterProgram> TakeRaster(std::string a_key, RasterProgram::Desc a_desc) = 0;
@@ -236,16 +256,20 @@ namespace ORGPostChain
 
 		Shape shape;
 		bool linear = false;
+		Fusion fusion = Fusion::None;
 	};
 
 	/** @brief Render thread, during one build, in the chain client's make function. */
 	class Builder final : public ProgramSource
 	{
 	public:
-		Builder(BuildState& a_state, const ChainPrograms& a_programs, const Shape& a_shape, bool a_linear, std::string_view a_effect);
+		Builder(BuildState& a_state, const ChainPrograms& a_programs, const Shape& a_shape, bool a_linear, Fusion a_fusion, std::string_view a_effect);
 
 		/** @brief The last image an earlier stage wrote. */
 		const Image& Current() const;
+
+		/** @brief kMAIN, which the output copy writes. Fusion::Converted's Composite writes it itself. */
+		const Image& Main() const;
 
 		/** @brief For an effect that writes the main image. */
 		void SetCurrent(const Image& a_image);
