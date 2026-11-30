@@ -25,7 +25,8 @@ FIXED = {
     # CPUs (a low-core simulation; 0: all).
     "run": {"timeout_s": int, "label": str, "stall_s": int, "exclusive": bool, "census": bool, "affinity": int},
     "build": {"stage": str, "shader_cache": str},
-    "game": {"save": str, "cell": str, "mods_off": list, "autoload_mod": str, "uncapped": bool},
+    # game.data_files: folders under tools/cs-test/data copied into the slot's Data for the run only (test-only assets).
+    "game": {"save": str, "cell": str, "mods_off": list, "autoload_mod": str, "uncapped": bool, "data_files": list},
     "timeouts": {"launch": int, "compile": int, "load": int, "step_wait": int},
     # expect.shot_refs: the shots compared with their kept references after a passed run (shotref.py); expect.flicker: the
     # bursts' limits (flicker.py); expect.sched: the census's limits (sched.py). All the harness's, not the game's.
@@ -340,6 +341,7 @@ def flatten(merged, schema, name):
         "shader_cache": build.get("shader_cache", "warm"),
         "mods_off": mods_off,
         "uncapped": uncapped,
+        "data_files": list(game.get("data_files", [])),
         "presentmon": presentmon,
         # A timing run (uncapped, PresentMon, the census) is exclusive too: other games would take GPU and CPU time from it.
         "exclusive": bool(run.get("exclusive", False)) or uncapped or presentmon or census,

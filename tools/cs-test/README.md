@@ -148,6 +148,11 @@ before their shots (`update-cap30.toml` and `first-person-switch.toml` show the 
 timescale 0, and the weather locked (rain, cloud-shadows, sky-native and screen-blood keep their own weather, hours or fight). Two
 native runs then agree closely enough for reference shots. A new config with shots should pin its scene the same way.
 
+**Test-only files.** `game.data_files = ["<name>", ...]` copies each `tools/cs-test/data/<name>` folder into the slot's Data for
+the run (the next slot build deletes them): `fx-adapt` is a plain Effects11 preset with an adaptation (loose `enbseries.ini` and
+`enbseries/`, which Effects11's legacy preset reads from Data), `storm-tamriel` puts Physical Sky storm instances in Tamriel
+(`storm-tamriel.toml`).
+
 **Timing runs.** `game.uncapped = true` turns SSE Display Tweaks' frame limit off for the run (a slot-only override) and makes the
 run exclusive. Dev-Fast builds are /Od: say so when quoting their frame rates.
 
@@ -450,7 +455,9 @@ off TressFXSSE there (`game.mods_off`): it crashed the game at start-up. Add `*T
 
 1. Takes a lab slot (or, exclusive, every slot). A lock whose PID is gone is taken over. With none free it refuses, or waits with `--wait`.
 2. Puts itself in a job object that kills its children when it ends, so however cs-test ends, its game ends too. Stops a game a
-   killed run left running in the slot.
+   killed run left running in the slot, but only a lab run's: the slot's `slot.json` names the cs-test that launched its game
+   (`owner`), and the game is stopped only when that cs-test is gone and the record or the lab helper's marker names it. A slot
+   whose game has a live owner is skipped; a game no lab run started is left alone and the run does not start.
 3. Builds the slot: brings the lab's mod copies up to date, then the slot's game folder and Data to this run's mods and staged
    build (under the stage's lock). Writes the run-only files into the slot: `game.uncapped`'s SSE Display Tweaks override and
    `[saved_settings]`. Copies the shared shader cache into the slot when it changed. Writes the home.

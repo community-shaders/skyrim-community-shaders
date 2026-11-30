@@ -166,6 +166,15 @@ namespace DCLF::Extensions
 	inline const ShadowViewSet& ShadowViewsSet() { return Detail::resolvedShadowViews; }
 	/** @brief Any thread, after InstallFeatures. */
 	inline const OcclusionMapEntry& OcclusionMapOf(std::uint32_t a_map) { return ShadowViewsSet().maps[a_map]; }
+	/**
+	 * @brief Whether DCLF's pass clears a_map before it draws it. The engine's mask target needs it: in graph mode RenderMask's
+	 * clear never runs (DrawcallLimitFix::DropArmedOcclusionClear). A map in a feature's own texture is cleared by its feature.
+	 * Any thread, after InstallFeatures.
+	 */
+	inline bool ClearsOcclusionMap(std::uint32_t a_map)
+	{
+		return a_map < kOcclusionMaps && OcclusionMapOf(a_map).registered && OcclusionMapOf(a_map).target == Api::OcclusionTarget::EngineMask;
+	}
 	/** @brief Any thread, after InstallFeatures. */
 	inline const ShadowSourceEntry& ShadowSourceOf(Api::ShadowSource a_source) { return ShadowViewsSet().sources[static_cast<std::size_t>(a_source)]; }
 	/** @brief Render thread. a_source's camera for a_request's view, or null for an unregistered source. */

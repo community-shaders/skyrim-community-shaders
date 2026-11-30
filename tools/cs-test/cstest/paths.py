@@ -8,6 +8,7 @@ from pathlib import Path
 TOOL_DIR = Path(__file__).resolve().parents[1]
 REPO_DIR = TOOL_DIR.parents[1]
 CONFIG_DIR = TOOL_DIR / "configs"
+DATA_DIR = TOOL_DIR / "data"
 SCHEMA_PATH = TOOL_DIR / "switches.json"  # the game's switch dump, copied by "cs_test.py schema"
 REFS_MANIFEST = TOOL_DIR / "refs.json"  # the reference shots' manifest (shotref.py); the PNGs are in <root>/refs
 HELPER_BUILD = TOOL_DIR / "lab" / "plugin" / "build" / "Release" / "!CSTestLab.dll"

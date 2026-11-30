@@ -1,0 +1,10 @@
+{
+    "enabled": true,
+    "mode": "Supercell",
+    "name": "Supercell",
+    "worldspace": "Tamriel",
+    "center": [
+        -70.0,
+        -740.0
+    ]
+}
