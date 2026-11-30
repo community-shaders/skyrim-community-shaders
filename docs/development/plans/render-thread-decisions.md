@@ -2064,3 +2064,31 @@ pushes until the user is back.
      river and native-validation passed.
      Director merge check (f8cc64a14, /O2): quick in four modes, native-vulkan first-person-switch, upscalers and vram-loads
      passed; epoch 13 plans again once at frame 5 ("another graph moved ... which it placed"). ORG fix/alias-fatal pushed.
+
+300. **rw-b4: versioned NPC poses designed; a lockstep back copy proven** ([rw-b4.md](rw-b4.md)). B4's back copy is
+     the bone locals the lane computes, written by the pose write redirected at its leaf (SE 62933 / AE 63856: the generate, and the
+     ragdoll post step for graphs with their ragdoll in the world); the per-actor world pass (SE 36951 / AE 37976) is moved to the
+     sync point and runs there on the front, because it also drives keyframed bodies, flattened trees and face animation. The front
+     is the live skeleton. `Simulation::PoseBack` (`CS_POSE_BACK=capture|redirect`, off by default, no hook) keeps the back in
+     lockstep and copies it at the frame-job wait: over pose-watch, ragdolls, first-person-switch, stall-walk and crowd-anim, 0 world
+     mismatches in 0.57 billion compares outside 15 equipment attaches after the pass, and 0 local mismatches outside new actors'
+     equipment nodes at 3D load; redirect mode passed all five, keeping those foreign writes as today. Q10: keyframed bodies are set
+     from the live bone worlds at the world pass (91-99% at this update's bone world), so hit detection reads the front; every
+     measured `CalculateLOSLocation` and `GetLookingAtLocation` on an NPC already reads the last update's pose. Per actor at 80
+     placed actors: pose-write capture 3.7 us, the locals' copy about 1-2 us, the engine's world pass about 26 us (B5's sync-point
+     cost, to fan out over the host threads). B5's blockers, largest first: Main::Update's projectile and effects work, the shared
+     Havok world's lock, CBPC and HDT-SMP on the main loop (lockstep by default with them), the world pass's cost, animation events
+     that create projectiles. With the switch off the branch matches 824b2913f back to back; quick in four modes, the functional
+     suite and SE quick passed; the non-unity build is clean.
+     Director merge: fast-forwarded into org_integration with no separate check (the lead ran the full set, switch off installs
+     no hook); covered by the sync-18 combined checks.
+
+301. Sync batch 18 (#3231-#3297) merged: upstream's behaviour on D3D11 and the shared shaders; where upstream added
+     resources the graph does not bind (SSGI resolved AO and sky mask, VL fog/sky occlusion, cloud shadow history, reflection history),
+     the graph keeps its previous behaviour behind `CS_ORG_BINDLESS` until the mirrors land. Tree Wind builds on an ORG job lane;
+     moon photometry reads captured texture paths.
+     User decisions for the batch (D1 moon decode async, Q1 SSS full screen + open defect, Q2 FXC skip-optimization taken with
+     a guest A/B, D4 both Post Processing fusions ported, D5 default presets accepted everywhere) are in
+     [sync18-triage.md](sync18-triage.md). Merged with a plain merge commit (user: org_integration will later be split into
+     component branches, so no rewrite; follow-up fixes one component per commit). Port leads fog-vl, psky18, gi-va, pp-fx and
+     misc18 follow; the Vulkan black far field with the default packs (undeclared fog volumes in DCLF) blocks the push.
