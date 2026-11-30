@@ -118,7 +118,7 @@
             "exposureTemperatureTint": [1.0, 65.0, 0.0, 0.0],
             "gain": [1.0, 1.0, 1.0, 1.0],
             "gameCinematicBlend": [0.0, 0.0, 0.0],
-            "gameFadeBlend": 1.0,
+            "gameFadeBlend": 0.0,
             "gameTintBlend": 0.0,
             "gamma": [0.0, 0.0, 0.0, 0.0],
             "highlightsGain": [1.0, 1.0, 1.0, 0.0],
