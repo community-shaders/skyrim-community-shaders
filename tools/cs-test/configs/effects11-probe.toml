@@ -1,0 +1,68 @@
+# Effects11 input probe: the fx-probe preset shows the FX chain's input colour on the left, the preset's image on the right and
+# the adaptation value in the top-left corner. God mode and AI off, health restored, so the hit effects settle. A shot with
+# adaptation on, one with it off.
+# Compose it, d3d11+effects11-probe, guest+effects11-probe, native-vulkan+effects11-probe.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[game]
+data_files = ["fx-probe"]
+
+[features]
+Effects11 = true
+
+[saved_settings.General]
+"Post Processing Mode" = "Effects11"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 10000"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableAdaptation=false"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "no-adaptation"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "no-adaptation"]
