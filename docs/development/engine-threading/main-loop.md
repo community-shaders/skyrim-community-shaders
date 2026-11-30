@@ -313,6 +313,29 @@ process" job's body). The second offset is identical. So:
   (BSTaskManagerThread, one, above normal, sched-plan 1.4) only reads files; its results reach the game here.
 - Paused or frozen updates run the same IO step inline on the main thread (AE Main::Update's paused branch, SE 35566).
 
+### 1.11 The simulation lane's split (rw-b5) [V-ghidra + V-code]
+
+CS's `Simulation::Lane` (`src/Simulation/Lane.cpp`, [rw-b5.md](../plans/rw-b5.md)) makes each Main::Update a pass: every unpaused
+pass runs the main iteration; lane passes (60 Hz by default) also start the frame jobs and run Main::Update's NPC and world calls.
+Its call-site table is rw-b5.md 1.4. Ids found for it:
+
+- BSTimer (SE 523657 / AE 410196): `delta` +0x18 (SE 523660 / AE 410199), `realTimeDelta` +0x1C (SE 523661 / AE 410200),
+  `smoothedRunTimeMS` +0x20 (SE 523662 / AE 410201). UpdateTimeManager (SE 35574 / AE 36577) writes them from the clock (not from the
+  previous delta), then `bhkWorld::SetFrameDelta(delta, complex, vatsMode == 4)` (SE 76017 / AE 77850) and `Main::QFrameAnimTime`
+  (SE 516940 / AE 403447); `gSceneComplexCounter` is SE 516932 / AE 403438.
+- The shader timers' callback pointer (SE 527658 / AE 414570) holds `Main::GetShaderTimerValue` (AE 36650): timers 0 and 2 are
+  absolute (calendar, run time), 1 and 3 the game and real deltas; Main::Update's inline loop (AE +0x49E..+0x4F0; SE 18976 at
+  +0x344) adds timer 1 to the wind timer every update.
+- W1 (`WaitForJobTask(0, 0x18)`, SE +0x2CC / AE +0x2E7) is gated only by the unpaused flag: an unpaused update without frame jobs
+  hangs there unless it is skipped. Every other wait tests the serving state.
+- The player's parts of the lists: Player animation (SE 38099 / AE 39055) tail-jumps at +0x1B to SE 40358 / AE 41371; the movement
+  queue (SE 40296 / AE 41306) queues UpdatePlayerMovementJob (SE 40429 / AE 41445) at SE +0x185 / AE +0x189 with the delta captured
+  at queue time; Non render-safe AI (SE 38133 / AE 39089) calls the player's 3D update (SE 39446 / AE 40522) at SE +0x183 / AE
+  +0x19B and the player's equip queue (SE 38789 / AE 39814) at SE +0x196 / AE +0x1AE; 40522 waits for stage 7 at +0xA1 and writes
+  the player's root local (SE 39664 / AE 40751). The world-pass counter is raised by SE 40365 / AE 41379.
+- Corrections: appendix A's AE +0x50D is the paused path's UpdateTimeManager, the paused poll is +0x567; the decal manager at
+  +0x84F is AE 15207.
+
 ## 2. One update: the timeline with every wait
 
 Unpaused world update, AE offsets into Main::Update (SE 35565 / AE 36564, AE 0x140645ea0). "Native" is CS's routed update
