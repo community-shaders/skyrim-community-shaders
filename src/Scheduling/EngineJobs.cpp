@@ -948,15 +948,13 @@ namespace Scheduling::EngineJobs
 
 	unsigned HostThreads(unsigned a_workers) noexcept
 	{
-		constexpr unsigned kNarrowWorkers = 4;
 		// Half the workers, at least two (the main thread does not help, and one thread made 4 CPUs lose a fifth of their updates)
-		// and at most the six the lists ask for. With two to four free CPUs, one more: at 4 CPUs the lists' jobs waited for a host
-		// thread beside idle workers in about 60% of samples, and a third host thread gave 7-12% more updates in the census and
-		// 5-10% with 80 animating actors (rw-b2.md).
+		// and at most the six the lists ask for. With two free CPUs (4 CPUs), three: the lists' jobs waited for a host thread beside
+		// idle workers in about 60% of samples, and a third host thread gave 7-12% more updates in the census and 5-10% with 80
+		// animating actors. At 6 CPUs it changed nothing outside the run-to-run spread, so it stays at two there (rw-b2.md).
 		if (!g_installed)
 			return 0u;
-		const unsigned half = std::clamp(a_workers / 2, 2u, kListThreads);
-		return a_workers >= 2 && a_workers <= kNarrowWorkers ? half + 1 : half;
+		return a_workers == 2 ? 3u : std::clamp(a_workers / 2, 2u, kListThreads);
 	}
 
 	bool InJob() noexcept { return t_depth != 0; }

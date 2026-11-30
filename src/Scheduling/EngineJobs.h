@@ -30,7 +30,7 @@ namespace Scheduling::EngineJobs
 
 	/**
 	* @brief The scheduler's host threads for a_workers workers (before the host threads come out of them): half, at least 2 and
-	* at most kListThreads, and one more for 2 to 4 workers; 0 when Install wrote nothing. Any thread, after Install.
+	* at most kListThreads, and 3 for 2 workers; 0 when Install wrote nothing. Any thread, after Install.
 	*/
 	unsigned HostThreads(unsigned a_workers) noexcept;
 
