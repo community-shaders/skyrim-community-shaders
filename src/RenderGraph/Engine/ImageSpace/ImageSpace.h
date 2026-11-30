@@ -20,6 +20,16 @@
 */
 struct ID3D11ShaderResourceView;
 
+namespace GraphResources
+{
+	class Resource;
+}
+
+namespace rhi
+{
+	enum class Format : std::uint32_t;
+}
+
 namespace RE
 {
 }
@@ -154,6 +164,17 @@ namespace RenderGraph::Engine::ImageSpace
 	std::string_view AdaptedLuminanceOf(const ID3D11ShaderResourceView* a_view);
 
 	std::span<const std::string_view> AdaptedLuminanceIds();
+
+	/** @brief CS's adapted luminance pair (AdaptedLuminanceIds), for a client that writes it in place of the HDR effect. */
+	struct AdaptedLuminancePair
+	{
+		std::array<const GraphResources::Resource*, 2> twins{};  // by parity, nulls when CS does not own the pair
+		rhi::Format format{};                                     // fixed for the session
+		std::int32_t engineTarget = -1;                           // the engine target this frame's parity stands in for, or -1
+	};
+
+	/** @brief Effects11's graph chain writes its adaptation into both parities, as EffectManager publishes it on D3D11. Render owner. */
+	AdaptedLuminancePair AdaptedLuminanceTargets();
 
 	/** @brief Native mode, world chain HDR effect only: kMAIN before the tonemap and the final target after. False elsewhere. Render owner. */
 	bool ChainTonemapTargets(TonemapTargets& a_out);
