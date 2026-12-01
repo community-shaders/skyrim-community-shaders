@@ -2215,3 +2215,15 @@ pushes until the user is back.
      Left: the whole-grid preload and cell detach on jumps, guest's per-pass shadow-culling wait, the walking grid shift.
      Director merges 182d9764b and c9732c7d8; check (/O2, dir2): quick in four modes, guest crowd-anim, stall-walk native Vulkan and
      guest, stall-run native Vulkan, native-tour, full non-unity build passed.
+
+314. **vis2: D3D11 water gets Unified Water's flowmap rewrite; feature-off runs no longer hang on the loading screen**
+     ([vis2.md](vis2.md)). Unified Water's frame capture was never registered, so D3D11 drew rivers with the engine's flowmap
+     scale (about 12x the UV tiling, the "small, fast-repeating pattern"); registering it makes D3D11 match the graph modes.
+     EngineJobs reserves the job lists' host threads by runtime, not install order: a feature turned off created the scheduler
+     before Install with 0 host threads, and the main thread waited in JobList::Finish forever. A scheduler without host
+     threads is now a load-time failure. Effects11's sky grade reads the game update's snapshot instead of a live read on the
+     render thread. Native's dock sinking is Improved Camera's collision bumper not running in native (recorded in
+     [known-mod-issues.md](../known-mod-issues.md), not fixed); native's milky dusk water (added after the water draw) and the
+     storm haze tint (Volumetric Lighting in-scatter through Exponential Height Fog) are narrowed for later.
+     Director merge a9786cf3f; check (/O2, dir2): quick in four modes, native-vulkan effects11, d3d11 storm-tamriel with
+     Exponential Height Fog off, guest crowd-anim, full non-unity build passed.
