@@ -3368,6 +3368,14 @@ namespace
 	}
 }
 
+void RenderGraphRuntime::ReleaseAtFrameEnd(std::shared_ptr<const void> a_owner)
+{
+	if (!a_owner || !impl)
+		return;
+	const std::lock_guard lock(impl->frameEndLock);
+	impl->frameEndReleases.push_back(std::move(a_owner));
+}
+
 void RenderGraphRuntime::ReleaseAfterD3D11(std::shared_ptr<const void> a_owner)
 {
 	if (!a_owner)

@@ -368,6 +368,10 @@ public:
 	/** @brief Render thread. Holds a_owner until the GPU finishes every D3D11 command issued so far, so exports outlive D3D11's last use. */
 	void ReleaseAfterD3D11(std::shared_ptr<const void> a_owner);
 
+	/** @brief Any thread. Holds a_owner until the frame ends, then until the GPU finishes the work made by then (ReleaseAfterD3D11).
+	* Freed at once when inactive. */
+	void ReleaseAtFrameEnd(std::shared_ptr<const void> a_owner);
+
 	/** @brief Totals, and with a_log logs, each segment's GPU time from ORG's pass timestamps over a_frames frames. Render thread.
 	*  Exclusive time runs from the previous pass's end, so overlapping passes are not counted twice. */
 	void ReportGpuTimings(std::uint32_t a_frames, bool a_log);
