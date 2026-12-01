@@ -37,6 +37,7 @@ bool ORGScreenshot::Crop(const Pixels& a_pixels, std::uint32_t a_x, std::uint32_
 #include "Globals.h"
 #include "RenderGraph/AnchorPasses.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Targets/EngineTargetSet.h"
 #include "RenderGraph/Engine/UiTargets.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/Observed.h"
@@ -100,6 +101,8 @@ namespace
 		// Render thread. A change rebuilds the client.
 		FrameAnchors::Texture source;
 		std::uint32_t width = 0, height = 0, texelBytes = 0, rowPitch = 0;
+		// The engine target the source is a slot of, or -1. Its versions change size at a resize.
+		std::int32_t engineTarget = -1;
 		std::vector<std::shared_ptr<org::Buffer>> buffers;
 		// Stored by the commit for the pass recorded at execution.
 		RenderGraph::RunSlots<Request> runs;
@@ -209,6 +212,16 @@ namespace
 			if (a_source.texture == field || (swapChainBuffer && a_source.texture == swapChainBuffer.get()))
 				return RenderGraph::Engine::UiTargets::Current().backBuffer;
 		}
+		// Graph modes: an engine target is a declared slot whose versions change at a resize, and its field can hold one version's
+		// object for a while (after an adoption). An import of that object would outlive the version once it is released, so the copy
+		// reads the slot. kFRAMEBUFFER's slot is UiTargets' back buffer.
+		if (a_source.engineTarget >= 0 && !a_source.cleanScene && RenderGraph::Engine::Targets::SetDeclared()) {
+			if (a_source.engineTarget == static_cast<std::int32_t>(RE::RENDER_TARGETS::kFRAMEBUFFER))
+				if (auto backBuffer = RenderGraph::Engine::UiTargets::Current().backBuffer)
+					return backBuffer;
+			if (auto slot = FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(a_source.engineTarget))))
+				return slot;
+		}
 		if (a_source.engineTarget >= 0) {
 			auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
 			// Use the engine's own import so the graph orders it with other anchors' uses.
@@ -283,6 +296,15 @@ namespace
 			if (!owner || !owner->armed || !CopyBuilt(*owner))
 				return;
 			auto request = std::exchange(owner->armed, nullptr);
+			// A slot's version in this run can be smaller than the size the capture was armed at (a resize adopted since), and the
+			// copy must stay inside it. The buffer holds the armed size, so a smaller copy fits.
+			if (owner->engineTarget >= 0) {
+				const auto shapes = RenderGraph::Frame::Vars::Adopted(RenderGraph::Frame::Vars::EngineTargetShapes());
+				if (const auto& shape = shapes.colours[static_cast<std::size_t>(owner->engineTarget)]; shape.width && shape.height) {
+					request->width = (std::min)(request->width, shape.width);
+					request->height = (std::min)(request->height, shape.height);
+				}
+			}
 			request->taken = true;
 			request->takenAt = owner->points;
 			const auto& render = Snapshot::Render();
@@ -375,6 +397,7 @@ bool ORGScreenshot::SetSource(const Source& a_source)
 	shared.own = clean ? state.clean->texture.Get() : nullptr;
 	shared.width = desc.Width;
 	shared.height = desc.Height;
+	shared.engineTarget = clean ? -1 : a_source.engineTarget;
 	shared.texelBytes = bytes;
 	shared.rowPitch = rowPitch;
 	shared.buffers.assign(state.ring, nullptr);

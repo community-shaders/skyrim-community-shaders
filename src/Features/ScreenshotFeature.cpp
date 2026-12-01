@@ -1045,6 +1045,14 @@ void ScreenshotFeature::ProcessScreenshot(PendingScreenshot& a_screenshot)
 
 	// A render-graph readback (ORGScreenshot): its crop into the image here, off the render thread.
 	if (!screenshot.readback.data.empty()) {
+		// A resize adopted between the request and its copy gives a smaller frame: the copy holds that frame, so the crop shrinks to it.
+		if (screenshot.cropX < screenshot.readback.width && screenshot.cropY < screenshot.readback.height &&
+			(screenshot.cropX + screenshot.width > screenshot.readback.width || screenshot.cropY + screenshot.height > screenshot.readback.height)) {
+			logger::info("Screenshot: the frame was resized before its copy; the {}x{} capture is saved at {}x{}", screenshot.width, screenshot.height,
+				(std::min)(screenshot.width, screenshot.readback.width - screenshot.cropX), (std::min)(screenshot.height, screenshot.readback.height - screenshot.cropY));
+			screenshot.width = (std::min)(screenshot.width, screenshot.readback.width - screenshot.cropX);
+			screenshot.height = (std::min)(screenshot.height, screenshot.readback.height - screenshot.cropY);
+		}
 		const bool copied = ORGScreenshot::Crop(screenshot.readback, screenshot.cropX, screenshot.cropY, screenshot.width, screenshot.height,
 			screenshot.format, screenshot.image);
 		const auto readbackWidth = screenshot.readback.width;
