@@ -873,7 +873,9 @@ PS_OUTPUT main(PS_INPUT input)
 	uint lightCount = 0;
 #		endif
 #		if !defined(LIGHTING)
-	[branch] if ((Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld) && !(Permutation::VertexShaderDescriptor & Permutation::EffectFlags::SkyObject) && lightingInfluence > 0.0)
+	// Palette-alpha particles are flames: emissive, so scene light would only darken them
+	[branch] if ((Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld) && !(Permutation::VertexShaderDescriptor & Permutation::EffectFlags::SkyObject) &&
+				 !(Permutation::PixelShaderDescriptor & Permutation::EffectFlags::GrayscaleToAlpha) && lightingInfluence > 0.0)
 #		endif
 	{
 #		if defined(LIGHTING)
