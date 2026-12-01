@@ -3561,7 +3561,7 @@ namespace SIE
 		managementThread = GetCurrentThread();
 		SetThreadPriority(managementThread, THREAD_PRIORITY_BELOW_NORMAL);
 		while (!stoken.stop_requested()) {
-			auto next = compilationSet.TryTakeNext(stoken);
+			auto next = compilationSet.TryTakeNext(*this, stoken);
 			if (!next.has_value()) {
 				if (stoken.stop_requested())
 					break;  // exit because thread told to end
@@ -3789,24 +3789,23 @@ namespace SIE
 		return priority;
 	}
 
-	std::optional<std::variant<ShaderCompilationTask, std::function<void()>>> CompilationSet::TryTakeNext(std::stop_token stoken)
+	std::optional<std::variant<ShaderCompilationTask, std::function<void()>>> CompilationSet::TryTakeNext(ShaderCache& shaderCache, std::stop_token stoken)
 	{
 		std::unique_lock lock(compilationMutex);
-		auto shaderCache = globals::shaderCache;
 		if (!conditionVariable.wait(
 				lock, stoken,
 				[this, &shaderCache]() { return (!availableTasks.empty() || !demandedTasks.empty() || !pendingAuxTasks.empty()) &&
 			                                    // Count matrix and auxiliary tasks; ReleaseDispatchSlot()
 			                                    // decrements under this mutex before notifying the waiter.
 			                                    static_cast<int32_t>(dispatchedTasksInFlight.load(std::memory_order_relaxed)) <
-			                                        (!shaderCache->backgroundCompilation ? shaderCache->compilationThreadCount : shaderCache->backgroundCompilationThreadCount); })) {
+			                                        (!shaderCache.backgroundCompilation ? shaderCache.compilationThreadCount : shaderCache.backgroundCompilationThreadCount); })) {
 			/*Woke up because of a stop request. */
 			return std::nullopt;
 		}
 		// Session clock is now managed by CompilationSet::Add(); this branch is kept
 		// as a safety net but will not trigger because totalTasks is incremented
 		// before the conditionVariable notification.
-		if (!shaderCache->IsCompiling()) {
+		if (!shaderCache.IsCompiling()) {
 			QueryPerformanceCounter(&lastReset);
 			lastCalculation = lastReset;
 		}
