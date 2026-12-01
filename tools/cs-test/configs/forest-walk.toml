@@ -1,0 +1,157 @@
+# New full trees fading in while walking through forest (lead confirm, dclf-open-defects "Newly loaded objects drawn opaque,
+# then vanishing, then fading in"), and Riverwood's water wheel turning (a stood-in animated root that never fades). A burst
+# at the water wheel, then a run south from Riverwood through the pines at three times the speed, so cells load ahead, with
+# three bursts on the way (scored by cstest/flicker.py: an object drawn opaque for one frame is a spike). Compose it with a
+# mode: d3d11+forest-walk (the reference), guest+forest-walk, native-vulkan+forest-walk.
+extends = ["base"]
+
+[run]
+timeout_s = 600
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.setpos x 19300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -80"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x 12"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 90"
+
+[[steps]]
+at = "previous"
+frames = 390
+do = "burst"
+arg = "wheel:60"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setav speedmult 300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.modav carryweight 1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "route"
+arg = "1:19400,-52000;19800,-57000;20500,-62000"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "burst"
+arg = "walk1:120"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "burst"
+arg = "walk2:120"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "burst"
+arg = "walk3:120"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 120
+do = "mark"
+arg = "walk-end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
+
+# Walking moves every tile; the bursts are read by eye and against d3d11, not scored.
+[expect.flicker]
+max_spike = 1000
+max_tiles = 10000

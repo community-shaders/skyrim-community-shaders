@@ -214,3 +214,20 @@ def test_a_killed_or_cold_run_keeps_nothing(fake):
     assert not slot.cache.exists()
     lab_mod.merge_cache(lab, slot, clean=True, log=lambda *_: None)
     assert lab_mod.cache_generation(lab) == 1
+
+
+def test_mods_on_go_on_top_for_the_run(fake):
+    lab = lab_mod.Lab(fake)
+    _write(fake.mods / "LOD Output" / "meshes" / "lod.bto", "lod")
+    all_mods, mods, plugins_off = runner.mods_for_run(lab, {"mods_off": [], "mods_on": ["LOD Output"]}, log=lambda *_: None)
+    assert mods[-1] == "LOD Output" and "LOD Output" in all_mods and plugins_off == []
+    with pytest.raises(lab_mod.LabError):
+        runner.mods_for_run(lab, {"mods_off": [], "mods_on": ["Missing Mod"]}, log=lambda *_: None)
+    _write(fake.mods / "Plugin Mod" / "Plugin.esp", "esp")
+    with pytest.raises(lab_mod.LabError):
+        runner.mods_for_run(lab, {"mods_off": [], "mods_on": ["Plugin Mod"]}, log=lambda *_: None)
+
+
+def _write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
