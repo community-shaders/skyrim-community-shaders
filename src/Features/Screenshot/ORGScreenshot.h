@@ -64,7 +64,7 @@ public:
 		Frame frame;
 	};
 
-	/** @brief Called on the render thread from Poll. */
+	/** @brief Called on the render thread from Poll. Empty data means the capture was lost: its copy never ran or its readback failed. */
 	using OnPixels = std::function<void(Pixels&&)>;
 
 	/** @brief At SetupResources. Outside graph mode it does nothing; in graph mode a failure is fatal. */
