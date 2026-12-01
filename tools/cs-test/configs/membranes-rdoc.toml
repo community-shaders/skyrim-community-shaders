@@ -3,6 +3,10 @@
 # guest+membranes, native-vulkan+membranes, native-d3d12+membranes, and compare the shots with d3d11's.
 extends = ["base"]
 
+# The world membranes are off by default (CS_DCLF_WORLD_MEMBRANES). live draws them in native too, with live reads.
+[env]
+CS_DCLF_WORLD_MEMBRANES = "live"
+
 [game]
 # Native runs turn Improved Camera off (native-vulkan), so every mode turns it off and draws the same player.
 mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]

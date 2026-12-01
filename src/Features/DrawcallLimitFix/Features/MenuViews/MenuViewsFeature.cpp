@@ -6,9 +6,11 @@
 #include "Features/DrawcallLimitFix/Features/MenuViews/MenuScenes.h"
 
 #include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
+#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 
 #include "RenderGraph/Switches.h"
 
+#include <atomic>
 #include <string>
 
 namespace DCLF::Features::MenuViews
@@ -66,8 +68,23 @@ namespace DCLF::Features::MenuViews
 					Menu3DRender::func.address() != 0, LocalMapRender::func.address() != 0);
 		}
 
-		void Install(Api::InstallContext&)
+		/** @brief CS_DCLF_WORLD_MEMBRANES as read at install: 0 off, 1 guest only, 2 guest and native (live reads). */
+		std::uint32_t g_worldMembranes = 0;
+
+		void Install(Api::InstallContext& a_context)
 		{
+			// Off by default. The port reads the scene graph and the effect data at the render point. Guest renders on the game thread, so
+			// that is safe there. Native renders on CS's render thread while the game thread runs, so "1" leaves native out until the
+			// port reads game-half captured data (membrane.md, "Native capture"); "live" draws in native too, with racy reads, to test.
+			const auto worldMembranes = a_context.RegisterSwitch({ .name = "CS_DCLF_WORLD_MEMBRANES", .kind = Api::SwitchKind::Feature, .reduced = Api::SwitchReduced::Never,
+				.description = "0 (default): graph modes draw no world membranes; 1: CS draws them (enchantment glows, hit shaders, Detect Life) in guest, "
+							   "after the deferred composite; live: in native too, reading the scene graph live on the render thread (a race, for tests only)",
+				.after = "CS_DCLF_EFFECT_RIGID_SKINS" });
+			a_context.RegisterSwitch({ .name = "CS_DCLF_WORLD_MEMBRANES_DUMP", .kind = Api::SwitchKind::Diagnostic,
+				.description = "N: the log gives every draw's latched constants and the frame rows of the first frame with N world membrane draws or more",
+				.after = "CS_DCLF_WORLD_MEMBRANES" });
+			const auto& value = SwitchValue(worldMembranes);
+			g_worldMembranes = value == "1" ? 1u : value == "live" ? 2u : 0u;
 			InstallSceneHooks();
 			Scenes::InstallHooks();
 		}
@@ -100,8 +117,15 @@ namespace DCLF::Features::MenuViews
 
 	bool WorldMembranesEnabled()
 	{
-		static const bool enabled = ::RenderGraph::Engine::GraphMode();
-		return enabled;
+		if (!::RenderGraph::Engine::GraphMode() || g_worldMembranes == 0)
+			return false;
+		if (g_worldMembranes == 1 && ::RenderGraph::Engine::Native::Active()) {
+			static std::atomic_flag logged;
+			if (!logged.test_and_set(std::memory_order_relaxed))
+				logger::info("[DCLF] world membranes: CS_DCLF_WORLD_MEMBRANES=1 draws them in guest only; native needs the game-half capture (CS_DCLF_WORLD_MEMBRANES=live reads live, for tests)");
+			return false;
+		}
+		return true;
 	}
 
 	void DrawWorldMembranes()

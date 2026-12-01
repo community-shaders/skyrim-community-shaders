@@ -35,7 +35,7 @@ namespace DCLF::Features::MenuViews
 	bool Menu3DEnabled();
 	/** @brief Whether the local map is the family's, which is graph mode. Read once. */
 	bool MapEnabled();
-	/** @brief Whether the world's membrane passes are the family's: which is graph mode. Read once. */
+	/** @brief Whether the world's membrane passes are the family's: graph mode with CS_DCLF_WORLD_MEMBRANES (1: guest only, live: native too). */
 	bool WorldMembranesEnabled();
 	/** @brief The world's membrane passes at the main pass's membrane group (MenuScenesNative.cpp, RenderWorldMembranes). Render thread. */
 	void DrawWorldMembranes();
