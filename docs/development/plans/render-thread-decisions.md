@@ -2198,3 +2198,20 @@ pushes until the user is back.
      60 steps a second at 60 Hz (was 51). Native and d3d11 unchanged. `CS_PRESENT_RELEASE=0` and `CS_SIM_LANE_STEP=reset` restore the
      old behaviour. Director merge d3b0cc0fb; check (/O2, dir2): quick in four modes, guest lane-combat and pacing, native pose-watch,
      full non-unity build passed.
+
+312. **cpu-perf: CPU pass over the game, render and submission threads** ([cpu-perf.md](cpu-perf.md)). Every mode is GPU-bound
+     at 1080p on the 9800X3D/5080; the native render thread is busy 1.5-2.4 ms a frame, the submission thread 2-3.8 ms, the game
+     thread 2-2.5 ms an update. Game-thread fixes (DCLF texture transforms by index, the water capture's census copy, memoized
+     ancestor walks and reuse, the core frame's INI lookups, cached engine globals) cut it 11-16% (guest crowd-anim 129 -> 135
+     fps, uncapped main-only passes +5-8%); PhysicalSky's cloud keys compare as CBOR and BasicRHI's registry lookups take no lock
+     (BasicRHI perf/registry-reads b8f06b2 pushed). Noted for later: fewer queue submissions per frame, the lane's read windows,
+     a claims-aware water capture.
+
+313. **move-stalls: movement stalls attributed and cut** ([move-stalls.md](move-stalls.md)). Native engine buffers of 1 MiB or
+     less made with contents are placed in ORG's blocks and freed after the GPU (`CS_NATIVE_PLACED_BUFFERS=0` restores committed
+     buffers). Landscape Seams Fix builds on a Background lane, the Land Quad Build Fix builds each land quadrant once
+     (`CS_LAND_QUAD_BUILD=0`), and DCLF's scene-writer lookup retries a missing provider once a second. Native stall-run against
+     5458d1d3f: jump 266 -> 128 ms, walk terrain wait 269 -> 94 ms, no update over 33 ms. Plain D3D11 walk p50 20.6 -> 6.2 ms.
+     Left: the whole-grid preload and cell detach on jumps, guest's per-pass shadow-culling wait, the walking grid shift.
+     Director merges 182d9764b and c9732c7d8; check (/O2, dir2): quick in four modes, guest crowd-anim, stall-walk native Vulkan and
+     guest, stall-run native Vulkan, native-tour, full non-unity build passed.
