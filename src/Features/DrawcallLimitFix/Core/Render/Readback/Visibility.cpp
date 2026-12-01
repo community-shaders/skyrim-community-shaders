@@ -947,8 +947,9 @@ namespace DCLF
 					// A stood-in root with controllers, such as a water wheel or windmill: the animation gate reads this bit.
 					if (const auto* root = static_cast<const RE::NiAVObject*>(write.node); !write.wide && root->GetControllers()) {
 						(write.set ? r.animatedSet : r.animatedCleared).fetch_add(1, std::memory_order_relaxed);
-						if (r.animatedFirst.empty() && root->name.c_str())
-							r.animatedFirst = root->name.c_str();
+						if (const char* name = root->name.c_str(); name && r.animatedNames.size() < 8 &&
+							std::find(r.animatedNames.begin(), r.animatedNames.end(), name) == r.animatedNames.end())
+							r.animatedNames.emplace_back(name);
 					}
 				} else if (write.set) {
 					SetChain(r, static_cast<RE::NiAVObject*>(write.node), write.root);
