@@ -277,3 +277,28 @@ def test_prefs_ini(configs, tmp_path):
         r("p", configs, ["prefs_ini.Display=3"])
     with pytest.raises(ConfigError, match="prefs_ini.Display.x takes a bool, number or string"):
         r("p", configs, ["prefs_ini.Display={x=[1]}"])
+
+
+def test_god_mode_steps():
+    from cstest.config import god_mode_steps
+    tgm = {"at": "world-ready", "frames": 0, "do": "console", "arg": "tgm"}
+    coc = {"at": "main-menu", "frames": 0, "do": "console", "arg": "coc Riverwood"}
+    shot = {"at": "world-ready", "frames": 400, "do": "shot", "arg": "a"}
+    after = {"at": "previous", "frames": 10, "do": "exit", "arg": ""}
+    # Before the first world-ready step, after anything earlier.
+    assert god_mode_steps([coc, shot, after], "world-ready") == [coc, tgm, shot, after]
+    # A config's own tgm is kept alone: a second one would turn god mode off.
+    own = [{"at": "world-ready", "frames": 0, "do": "console", "arg": " TGM "}, shot]
+    assert god_mode_steps(own, "world-ready") == own
+    # No steps: only when the run expects world-ready.
+    assert god_mode_steps([], "world-ready") == [tgm]
+    assert god_mode_steps([], "main-menu") == []
+    # Steps but none at world-ready: left alone, since the milestone may never come after them.
+    assert god_mode_steps([coc], "world-ready") == [coc]
+
+
+def test_god_mode_off_by_default(configs):
+    contract, _ = r("base", configs, ['steps=[{at="world-ready", do="shot", arg="a"}]'])
+    assert [s["do"] for s in contract["steps"]] == ["shot"]
+    contract, _ = r("base", configs, ['steps=[{at="world-ready", do="shot", arg="a"}]', "game.god_mode=true"])
+    assert [s["arg"] for s in contract["steps"]] == ["tgm", "a"]

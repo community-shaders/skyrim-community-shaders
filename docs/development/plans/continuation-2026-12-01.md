@@ -22,7 +22,9 @@ The work queue while the user is away, run by the director with lead agents as i
   `decompile_function?address=`). For renames, pass `program` in the URL query, not the body.
 - **Runs:**
   - Every game run uses `CS_TEST_BACKGROUND=1`.
-  - Runs that need focus (DLSS-G) wait until the user is back, unless the user has cleared them.
+  - Runs that need focus (DLSS-G) are allowed while the user is away (user, 2026-12-01). Never use a synthetic Alt key.
+  - The displays may sleep. Set `CS_TEST_KEEP_DISPLAY_ON=1` only on runs that a sleeping monitor would spoil, such as frame
+    generation or window size, and note which runs had it.
   - Improved Camera in native stays a known mod issue ([known-mod-issues.md](../known-mod-issues.md)), not to be fixed.
 
 ## Phase 0: in flight (started 2026-12-01)

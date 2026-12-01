@@ -96,7 +96,7 @@ def test_config_checks_burst_steps_and_limits():
     with pytest.raises(ConfigError, match="expect.flicker"):
         resolve("base", ["expect.flicker={spike=3}"])
     contract, harness = resolve("base", ['steps=[{at="world-ready", do="burst", arg="water:60:grid"}]', "expect.flicker={max_spike=8, max_tiles=0}"])
-    assert contract["steps"][0]["arg"] == "water:60:grid" and harness["flicker"] == {"max_spike": 8, "max_tiles": 0}
+    assert contract["steps"][-1]["arg"] == "water:60:grid" and harness["flicker"] == {"max_spike": 8, "max_tiles": 0}
 
 
 def test_a_burst_has_its_own_limits(tmp_path):

@@ -172,6 +172,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_TEST_CRASH" },
 			{ .name = "CS_TEST_HANG" },
 			{ .name = "CS_TEST_LIST_SWITCHES", .description = "1: the game writes CommunityShaders-Switches.json (every switch) at kPostPostLoad and exits" },
+			{ .name = "CS_TEST_UNFOCUSED", .type = Bool, .kind = Test, .description = "1: the game window counts as unfocused whatever has the foreground, as when the player tabbed out (the tabout config)" },
 			{ .name = "CS_TEX_CENSUS", .type = Bool },
 			{ .name = "CS_UPSCALE_UNFOCUSED", .type = Bool },
 			{ .name = "CS_VK_CLIENT_PRIORITY" },

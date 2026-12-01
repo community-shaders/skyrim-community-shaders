@@ -12,6 +12,7 @@ shader_cache = "warm"
 save = "autoload"
 autoload_mod = "Start On Save"   # the MO2 mod that loads a save at the main menu; turned off when save names one
 mods_off = ["Skyrim Engine Telemetry"]
+god_mode = true                  # console "tgm" at world-ready before the config's own steps: the save starts in combat, and the low-health effect spoils shots
 
 [expect]
 live_frames = 0              # the two-shot frozen-image check: off (2026-11-21, its D3D11 fallback shots read black in guest). N: shots N frames apart must differ
