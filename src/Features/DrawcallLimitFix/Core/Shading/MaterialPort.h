@@ -21,6 +21,7 @@ struct ID3D11ShaderResourceView;
 namespace RE
 {
 	class BSShaderMaterial;
+	class BSShaderProperty;
 }
 
 namespace DCLF
@@ -97,8 +98,29 @@ namespace DCLF
 		/** @brief The captures for the scene work, its only consumer. */
 		// No wake of its own. Requests and attaches wake the pass themselves, and writers' captures wait for the frame's pass.
 		inline RenderGraph::Frame::EventQueue<std::unique_ptr<HeldSnapshot>> captures;
-		/** @brief Any thread where a_material is alive and readable. Pushes its snapshot with a reference onto captures. */
+		/**
+		 * @brief Any thread where a_material is alive and readable, such as its writer's hook. Pushes its snapshot with a reference onto
+		 * captures. A material read off a property another thread may swap goes through TakeMaterial or PushCaptureOf instead.
+		 */
 		void PushCapture(const RE::BSShaderMaterial* a_material);
+
+		/** @brief A property's material, and whether a reference on it was taken for the caller. */
+		struct TakenMaterial
+		{
+			RE::BSShaderMaterial* material = nullptr;
+			bool referenced = false;
+		};
+		/**
+		 * @brief Any thread where a_property is alive. Reads its material and takes a reference under the material database's lock.
+		 * SetMaterial stores the new material before it releases the old one, and the release decrements and deletes under that lock,
+		 * so a material read there is alive until the reference is taken. Takes none when the material is not a_expected (if given) or
+		 * its count is zero (still being built). A referenced material goes to PushHeldCapture.
+		 */
+		TakenMaterial TakeMaterial(const RE::BSShaderProperty& a_property, const RE::BSShaderMaterial* a_expected = nullptr);
+		/** @brief Pushes the snapshot of a material referenced by TakeMaterial. The reference moves to the capture. */
+		void PushHeldCapture(RE::BSShaderMaterial* a_referenced);
+		/** @brief TakeMaterial, then PushHeldCapture. Returns whether it pushed. */
+		bool PushCaptureOf(const RE::BSShaderProperty& a_property, const RE::BSShaderMaterial* a_expected = nullptr);
 
 		/** @brief What separates two captures of one material. */
 		enum class SnapshotChange : std::uint8_t

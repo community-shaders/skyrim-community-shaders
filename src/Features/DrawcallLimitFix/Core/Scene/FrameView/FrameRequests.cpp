@@ -751,9 +751,8 @@ namespace DCLF::Scene
 		channels.materialRequests.Drain([&](MaterialRequest&& a_request) {
 			CS_ENGINE_READ_MARK(Scene, RecordTime);
 			// A property whose material changed since is stale, and the join asks again. The reference is dropped here on the main thread.
-			const bool current = a_request.property && a_request.property->material == a_request.material;
-			if (current)
-				MaterialPort::PushCapture(a_request.material);
+			// The material is compared and referenced under the database's lock, since another thread may swap and free it.
+			const bool current = a_request.property && MaterialPort::PushCaptureOf(*a_request.property, a_request.material);
 			channels.materialRequestsAnswered.Push(MaterialAnswer{ a_request.material, current });
 		});
 	}

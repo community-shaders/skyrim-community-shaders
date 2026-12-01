@@ -629,6 +629,11 @@ namespace DCLF::SceneCapture
 
 	PropertyRecord CaptureProperty(const RE::BSShaderProperty& a_property)
 	{
+		return CaptureProperty(a_property, a_property.material);
+	}
+
+	PropertyRecord CaptureProperty(const RE::BSShaderProperty& a_property, const RE::BSShaderMaterial* a_material)
+	{
 		Snapshot::CopyGroup::Touch("SceneCapture::CaptureProperty");
 		auto& property = const_cast<RE::BSShaderProperty&>(a_property);
 		PropertyRecord r;
@@ -637,7 +642,7 @@ namespace DCLF::SceneCapture
 		r.thread = ::GetCurrentThreadId();
 		r.rtti = property.GetRTTI();
 		r.flags = a_property.flags.underlying();
-		r.material = a_property.material;
+		r.material = a_material;
 		r.fadeNode = a_property.fadeNode;
 		r.controllers = property.GetControllers() != nullptr;
 		if (const auto* lighting = netimmerse_cast<const RE::BSLightingShaderProperty*>(&a_property)) {
@@ -648,7 +653,7 @@ namespace DCLF::SceneCapture
 			const auto& params = lighting->projectedUVParams;
 			const auto& colour = lighting->projectedUVColor;
 			r.projected = { params.red, params.green, params.blue, params.alpha, colour.red, colour.green, colour.blue, colour.alpha };
-			if (const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(a_property.material)) {
+			if (const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(a_material)) {
 				r.materialAlpha = material->materialAlpha;
 				const auto* texture = material->diffuseTexture ? material->diffuseTexture->rendererTexture : nullptr;
 				r.diffuseView = texture ? texture->resourceView : nullptr;
@@ -700,18 +705,25 @@ namespace DCLF::SceneCapture
 						break;
 					}
 		// A material shared by several leaves is pushed by each. The scene work keeps the newest.
-		auto pushMaterial = [&](const PropertyRecord& a_property) {
-			if (a_pins && (a_property.lighting || Extensions::PortOn(a_property.port)) && a_property.material)
-				MaterialPort::PushCapture(static_cast<const RE::BSShaderMaterial*>(a_property.material));
+		// Another thread may swap the property's material and free the old one meanwhile, such as the loading thread's texture swaps.
+		// So a pinning capture takes the material's reference first, under the material database's lock, and reads it only while held.
+		auto captureProperty = [&](const void* a_property) {
+			const auto& property = *static_cast<const RE::BSShaderProperty*>(a_property);
+			const bool pushed = a_pins && (netimmerse_cast<const RE::BSLightingShaderProperty*>(&property) ||
+											  Extensions::PortOn(Extensions::PortOfRtti(const_cast<RE::BSShaderProperty&>(property).GetRTTI())));
+			if (!pushed) {
+				a_out.properties.push_back(CaptureProperty(property));
+				return;
+			}
+			const auto taken = MaterialPort::TakeMaterial(property);
+			a_out.properties.push_back(CaptureProperty(property, taken.material));
+			if (taken.referenced)
+				MaterialPort::PushHeldCapture(taken.material);
 		};
-		if (g.property) {
-			a_out.properties.push_back(CaptureProperty(*static_cast<const RE::BSShaderProperty*>(g.property)));
-			pushMaterial(a_out.properties.back());
-		}
-		if (g.layerProperty) {
-			a_out.properties.push_back(CaptureProperty(*static_cast<const RE::BSShaderProperty*>(g.layerProperty)));
-			pushMaterial(a_out.properties.back());
-		}
+		if (g.property)
+			captureProperty(g.property);
+		if (g.layerProperty)
+			captureProperty(g.layerProperty);
 		if (g.alpha)
 			a_out.alphas.push_back(CaptureAlpha(*static_cast<const RE::NiAlphaProperty*>(g.alpha)));
 	}
