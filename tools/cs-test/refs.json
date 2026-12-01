@@ -1,81 +1,81 @@
 {
   "d3d11+window-resize-stress-taa/large0": {
-    "sha256": "9ac838c4c0b219d2f27b95079ca02a671dc5c52759e5e741e80a28a301435c44",
+    "sha256": "cb1ae48d40c3676394ffb894151feee3d31b5dda5cc9c4f8b227f4c5e9d9677e",
     "size": "1920x1080",
-    "run": "1127-163410-dir-d3d11-window-resize-stress-taa-dir-rs-d3d11",
-    "accepted": "2026-11-27"
+    "run": "1201-041618-coldstart-d3d11-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "d3d11+window-resize-stress-taa/large1": {
-    "sha256": "857542fd9fd96c9bb1ddcf6b45d75bfb10539eb391602a3cf58d0928885cb281",
+    "sha256": "a2a2adb5dc96d483f50100eb258482bd0e77feec6e67f2222732bb6f2aa3e8c7",
     "size": "1920x1080",
-    "run": "1127-163410-dir-d3d11-window-resize-stress-taa-dir-rs-d3d11",
-    "accepted": "2026-11-27"
+    "run": "1201-041618-coldstart-d3d11-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "d3d11+window-resize-stress-taa/large2": {
-    "sha256": "79a434d690cde7d4add77c0675f089c4bcb7d7d370e13db22b80ee51171175a8",
+    "sha256": "3577199ac50fc91b7925809d8a0b6556dd50dab584a8b1235780ab8319080af4",
     "size": "1920x1080",
-    "run": "1127-163410-dir-d3d11-window-resize-stress-taa-dir-rs-d3d11",
-    "accepted": "2026-11-27"
+    "run": "1201-041618-coldstart-d3d11-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "d3d11+window-resize-stress-taa/large3": {
-    "sha256": "8b27c7d0b75fbf2f1621987b521150bcd909dd7c136fbeb94613db1a27d619f7",
+    "sha256": "0dc8cd49b78d5ff035635d5d30b85a4b8e8b9206afad78fe7c94c5c2c5dd5740",
     "size": "1920x1080",
-    "run": "1127-163410-dir-d3d11-window-resize-stress-taa-dir-rs-d3d11",
-    "accepted": "2026-11-27"
+    "run": "1201-041618-coldstart-d3d11-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "d3d11+window-resize-stress-taa/large4": {
-    "sha256": "6fd2f887264792687792809a5acfbe23075c9aa46184e97d75fd389324c49f5d",
+    "sha256": "3abd12eba2022329266dfca69de913fdab08c444fd29737db3187cded6d98619",
     "size": "1920x1080",
-    "run": "1127-163410-dir-d3d11-window-resize-stress-taa-dir-rs-d3d11",
-    "accepted": "2026-11-27"
+    "run": "1201-041618-coldstart-d3d11-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "d3d11+window-resize-stress-taa/large5": {
-    "sha256": "1fa9cf01e2e9062f47165c9a5215e1d9def9166ed7e7d62589df5af6ff61e1f1",
+    "sha256": "54877527ebf6c0f7ddecb6cc907d6326a6ae421924232dd38e26173246402cc5",
     "size": "1920x1080",
-    "run": "1127-163410-dir-d3d11-window-resize-stress-taa-dir-rs-d3d11",
-    "accepted": "2026-11-27"
+    "run": "1201-041618-coldstart-d3d11-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "d3d11+window-resize-stress-taa/small0": {
-    "sha256": "37c1f454ee4d68048aa491da281b9ddd59937b8ac636927421e7ea764417f5c0",
+    "sha256": "5fc9741adf064a1365d8bf3d84ea5e85549fb824129a9313a9da4b2e8ae61665",
     "size": "1920x1080",
-    "run": "1127-163410-dir-d3d11-window-resize-stress-taa-dir-rs-d3d11",
-    "accepted": "2026-11-27"
+    "run": "1201-041618-coldstart-d3d11-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "d3d11+window-resize-stress-taa/small1": {
-    "sha256": "d368057552efc65d24beafceb6fb1a50f1de980596a8aa25f70f7e9c99094940",
+    "sha256": "e6a74472c8c63590b842205c432c7e8a148813d7c96a54639d126aa6159d300e",
     "size": "1920x1080",
-    "run": "1127-163410-dir-d3d11-window-resize-stress-taa-dir-rs-d3d11",
-    "accepted": "2026-11-27"
+    "run": "1201-041618-coldstart-d3d11-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "d3d11+window-resize-stress-taa/small2": {
-    "sha256": "9e3226075dce59de5c74f6aad1e0a2dfb28cd3900bf73740194103de4a7ad0d2",
+    "sha256": "8a5069b0377bc0d628d8f6e9fb36508008bb2c441513c317b4e519f3677ac564",
     "size": "1920x1080",
-    "run": "1127-163410-dir-d3d11-window-resize-stress-taa-dir-rs-d3d11",
-    "accepted": "2026-11-27"
+    "run": "1201-041618-coldstart-d3d11-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "d3d11+window-resize-stress-taa/small3": {
-    "sha256": "61b45c782a51a28604588cd95f9604e99054b643546d0ba9698afc03c6cef432",
+    "sha256": "ead1e5297fbfc53c01eae67e2c8ebbb6e1acd6e3dc9eebe32c3f6d84a154ca9e",
     "size": "1920x1080",
-    "run": "1127-163410-dir-d3d11-window-resize-stress-taa-dir-rs-d3d11",
-    "accepted": "2026-11-27"
+    "run": "1201-041618-coldstart-d3d11-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "d3d11+window-resize-stress-taa/small4": {
-    "sha256": "3d4d58ef926ed888d2b3d376db144aa135952f832a9b0c65075e628aa47b30f8",
+    "sha256": "5bfe8340ff80a7b7bcc3550cd5f17baaa1415ee3bb6b224cda00d6c670a92659",
     "size": "1920x1080",
-    "run": "1127-163410-dir-d3d11-window-resize-stress-taa-dir-rs-d3d11",
-    "accepted": "2026-11-27"
+    "run": "1201-041618-coldstart-d3d11-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "d3d11+window-resize-stress-taa/small5": {
-    "sha256": "11ef4204e88fd864710e0a044e1423e7d15613b7815c781610c291d59d82d716",
+    "sha256": "fc0b8272070181e4bf0c13d19fcfd2371e018d20b584f581d3bd1397a7661230",
     "size": "1920x1080",
-    "run": "1127-163410-dir-d3d11-window-resize-stress-taa-dir-rs-d3d11",
-    "accepted": "2026-11-27"
+    "run": "1201-041618-coldstart-d3d11-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "d3d11+window-resize-stress-taa/start": {
-    "sha256": "4fb312d511310ea3fb5cdffa7c460ca64f4b546b82729cec10ea0a938e19a223",
+    "sha256": "ac76914b5ae1c8df8bf074af311e568aa7cf1df636a6e5a5b89bac490a5c1112",
     "size": "1920x1080",
-    "run": "1127-163410-dir-d3d11-window-resize-stress-taa-dir-rs-d3d11",
-    "accepted": "2026-11-27"
+    "run": "1201-041618-coldstart-d3d11-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "guest+first-person-switch/first-1": {
     "sha256": "9c6445164e6727060cbc798d81881ce357037f93cc64aeb80d63867762533c16",
@@ -120,40 +120,40 @@
     "accepted": "2026-11-30"
   },
   "guest+map-local/localmap": {
-    "sha256": "025e92c48cf41639e64f3fa81ffc82f40863b3a6eded52a53c800af1c82e4864",
+    "sha256": "72f91539807892c897bc9c785882d87757b636441cd762e21e653500edf83fcb",
     "size": "1920x1080",
-    "run": "1127-030444-s7-localmap-guest-map-local-s7-localmap-fin-guest-local2",
-    "accepted": "2026-11-27"
+    "run": "1201-041658-coldstart-guest-map-local-acc",
+    "accepted": "2026-12-01"
   },
   "guest+map-local/localmap-b": {
-    "sha256": "299b9b1a080de4aaee54229535c375eae2bc1eb1be65514a103d1c36fa2b20e5",
+    "sha256": "72f91539807892c897bc9c785882d87757b636441cd762e21e653500edf83fcb",
     "size": "1920x1080",
-    "run": "1127-030444-s7-localmap-guest-map-local-s7-localmap-fin-guest-local2",
-    "accepted": "2026-11-27"
+    "run": "1201-041658-coldstart-guest-map-local-acc",
+    "accepted": "2026-12-01"
   },
   "guest+map-local/map": {
-    "sha256": "0beb16e5a5827ede51b563de40a384501a18fffafa3a5b584a19c9c51131419d",
+    "sha256": "9d7d11123a56f941dfa5c4a618c3499015ab8e36c4fc8b4a4fe3cf2824858896",
     "size": "1920x1080",
-    "run": "1127-030444-s7-localmap-guest-map-local-s7-localmap-fin-guest-local2",
-    "accepted": "2026-11-27"
+    "run": "1201-041658-coldstart-guest-map-local-acc",
+    "accepted": "2026-12-01"
   },
   "guest+map/map": {
-    "sha256": "30f1a16bb3569bf7697b8efd7d280655abd28d5b08b378b4dd671f3b4c410373",
+    "sha256": "49c765a77b7ab875c3f8be329291af45f12a9b3f5d6e7b34db0db93eb7bdd8b3",
     "size": "1920x1080",
-    "run": "1127-004543-s7-map-guest-map-s7-map-fin-guest-map",
-    "accepted": "2026-11-27"
+    "run": "1201-041545-coldstart-guest-map-acc",
+    "accepted": "2026-12-01"
   },
   "guest+map/map-b": {
-    "sha256": "463a5d47702618318f424dacf86bd03f2570830a5e19cb819f60dcc205ef944e",
+    "sha256": "790408ebf885c127af221c25c14e236c844533bd4f61004c0c3441cccbe386ee",
     "size": "1920x1080",
-    "run": "1127-004543-s7-map-guest-map-s7-map-fin-guest-map",
-    "accepted": "2026-11-27"
+    "run": "1201-041545-coldstart-guest-map-acc",
+    "accepted": "2026-12-01"
   },
   "guest+map/whiterun": {
-    "sha256": "ea4d09c45a2e9d86f2936fd0da49ca03be39a31c5c64dc9b6c48ac08f4d69f72",
+    "sha256": "472cf6347546b9e6c6500120d559ac21b5e4fe677c7eeaac703f19ad735beb7e",
     "size": "1920x1080",
-    "run": "1127-215645-post-bugs-guest-map-post-bugs-ref-guest-map",
-    "accepted": "2026-11-27"
+    "run": "1201-041545-coldstart-guest-map-acc",
+    "accepted": "2026-12-01"
   },
   "guest+menu-book/book-open": {
     "sha256": "2ddcf366ff6f26d66c57ceac457dfe9524357f4b35d5d9ea100fa5fe6dda04bf",
@@ -168,16 +168,16 @@
     "accepted": "2026-11-26"
   },
   "guest+menu-loading/loading-model": {
-    "sha256": "a912aafdd74562361936f63cc8be76c59567ba63654fd3e17a4c8d571fab0527",
+    "sha256": "5c5cd9d73020129303d7c23c2f894b3baa3fc38453fc71b80d5e84279457f38b",
     "size": "1920x1080",
-    "run": "1126-204513-s7-menus5-guest-menu-loading-s7-menus5-fin-guest-loading",
-    "accepted": "2026-11-26"
+    "run": "1201-041705-coldstart-guest-menu-loading-acc",
+    "accepted": "2026-12-01"
   },
   "guest+menu-loading/world": {
-    "sha256": "082a1a9baa02b488cd3ae861593195692374945964680ff7dce9ad45240c71dc",
+    "sha256": "19a9d179329ac8920fac728d1fc91508b4fa9b8bc4183705ba2808145ea8434b",
     "size": "1920x1080",
-    "run": "1126-204513-s7-menus5-guest-menu-loading-s7-menus5-fin-guest-loading",
-    "accepted": "2026-11-26"
+    "run": "1201-041705-coldstart-guest-menu-loading-acc",
+    "accepted": "2026-12-01"
   },
   "guest+menu-lockpick/lockpick": {
     "sha256": "f3545abf1c298dfec791f41146607838d4a829f226690f70d9556b9fb7b3a3ac",
@@ -186,28 +186,28 @@
     "accepted": "2026-11-26"
   },
   "guest+menu-scenes/inventory-item": {
-    "sha256": "6524a1b19b84d744256f9257a08df82cf5e959248acba6b09840dfaf0f0e37ed",
+    "sha256": "7ee0378d4456978b1bf6294376eca79cb8292bd3ad05d3a4827639b22a89e803",
     "size": "1920x1080",
-    "run": "1126-180107-dir-guest-menu-scenes-dir-s7sp-guest+menu-scenes",
-    "accepted": "2026-11-26"
+    "run": "1201-041813-coldstart-guest-menu-scenes-acc",
+    "accepted": "2026-12-01"
   },
   "guest+menu-scenes/journal": {
-    "sha256": "7825a6e4aa81e646b67754e0a455b08447e39f651cddad78c329dacb8391ef17",
+    "sha256": "d201e868129562bb6fcd00d01f9ad4609fde2c5c5de97f2932900772da7a67b5",
     "size": "1920x1080",
-    "run": "1126-180107-dir-guest-menu-scenes-dir-s7sp-guest+menu-scenes",
-    "accepted": "2026-11-26"
+    "run": "1201-041813-coldstart-guest-menu-scenes-acc",
+    "accepted": "2026-12-01"
   },
   "guest+menu-scenes/stats": {
-    "sha256": "78bd20e809d1f090a71f9b606457678a9514048c012293eec248a9e5deb7b20e",
+    "sha256": "7942c16d7ad4b3f8f3cb0e9cb125337cee97f4a4e893fa68c27f6556e9b31c66",
     "size": "1920x1080",
-    "run": "1126-180107-dir-guest-menu-scenes-dir-s7sp-guest+menu-scenes",
-    "accepted": "2026-11-26"
+    "run": "1201-041813-coldstart-guest-menu-scenes-acc",
+    "accepted": "2026-12-01"
   },
   "guest+menu-scenes/world": {
-    "sha256": "cf0f03a1df237789a91d5f41286ddaf5b1d4498d26955e483cf885c59948f01c",
+    "sha256": "7bda3a9ab45eba553e133f06c246c5d7097c37b86be9ce7f1f5130eb7dc9693d",
     "size": "1920x1080",
-    "run": "1126-180107-dir-guest-menu-scenes-dir-s7sp-guest+menu-scenes",
-    "accepted": "2026-11-26"
+    "run": "1201-041813-coldstart-guest-menu-scenes-acc",
+    "accepted": "2026-12-01"
   },
   "guest+quick/start": {
     "sha256": "8fa1aece5c6d6322c3ea2b5c8e6a393d71e75caf6962d8220eb7f5cb1d0db484",
@@ -216,100 +216,100 @@
     "accepted": "2026-11-30"
   },
   "guest+window-resize-stress-taa/large0": {
-    "sha256": "44b622d2045e756477b86fbdf015dae7844ce368ddbfa42084c2baabc152b6ce",
+    "sha256": "3d9bcc01871291beb8266f97189f72e3d314ce5587e3f30445a6c0910fd98b6e",
     "size": "1920x1080",
-    "run": "1128-021838-s7-water2-guest-window-resize-stress-taa-s7-water2-rs-guest",
-    "accepted": "2026-11-28"
+    "run": "1201-042423-coldstart-guest-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "guest+window-resize-stress-taa/large1": {
-    "sha256": "793d5d94d97a5cea8b89a3077309985564ae3e3cc4a6d51a368dfd112d353a54",
+    "sha256": "9e2e0d0c9ee33eb00f2f2d000244a30087b155f28325c5150548e0cebed37618",
     "size": "1920x1080",
-    "run": "1128-021838-s7-water2-guest-window-resize-stress-taa-s7-water2-rs-guest",
-    "accepted": "2026-11-28"
+    "run": "1201-042423-coldstart-guest-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "guest+window-resize-stress-taa/large2": {
-    "sha256": "606c015a2315f2cf227b99f7177304751e6d8dccb62d09e968efce30f8407b61",
+    "sha256": "95421d23ccb8c42b54a521fdd293457c50dc721e9699467e9d5fe9647fac2162",
     "size": "1920x1080",
-    "run": "1128-021838-s7-water2-guest-window-resize-stress-taa-s7-water2-rs-guest",
-    "accepted": "2026-11-28"
+    "run": "1201-042423-coldstart-guest-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "guest+window-resize-stress-taa/large3": {
-    "sha256": "2d357afcc83cdeaf111721e7f76fdd7ac3f32b944a11558601db620b34f13dec",
+    "sha256": "f06d8d6177ea642dca89e52449d3836308f7dd4f1b90ba82dd7af6b9b16ae8bd",
     "size": "1920x1080",
-    "run": "1128-021838-s7-water2-guest-window-resize-stress-taa-s7-water2-rs-guest",
-    "accepted": "2026-11-28"
+    "run": "1201-042423-coldstart-guest-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "guest+window-resize-stress-taa/large4": {
-    "sha256": "7593986a1f9f9ca2a33a1553f5bbeb084eba3c13b928cc2c17d05ed305c0ea8f",
+    "sha256": "98647fe56295723bd307b31699e184ae5510230cec16c2ca2b863261afee5204",
     "size": "1920x1080",
-    "run": "1128-021838-s7-water2-guest-window-resize-stress-taa-s7-water2-rs-guest",
-    "accepted": "2026-11-28"
+    "run": "1201-042423-coldstart-guest-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "guest+window-resize-stress-taa/large5": {
-    "sha256": "32ddd5d50cbb187e4b28e713eb9d490e4a67326de888685b73f08bb3ed379603",
+    "sha256": "a35c7571fe8f9126525e66d45026497e57b84d67db393622425445bfcf14b1af",
     "size": "1920x1080",
-    "run": "1128-021838-s7-water2-guest-window-resize-stress-taa-s7-water2-rs-guest",
-    "accepted": "2026-11-28"
+    "run": "1201-042423-coldstart-guest-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "guest+window-resize-stress-taa/small0": {
-    "sha256": "86b5303832f5470e78eeabca4d750965d9384182040b89976c6d4fcd026c92a3",
+    "sha256": "c0d8ac152515cff7795a946156132d376242b01d9972b1ecf7074d905f94ef37",
     "size": "1280x720",
-    "run": "1128-021838-s7-water2-guest-window-resize-stress-taa-s7-water2-rs-guest",
-    "accepted": "2026-11-28"
+    "run": "1201-042423-coldstart-guest-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "guest+window-resize-stress-taa/small1": {
-    "sha256": "227f8437a006a608212fee8c5a6084de524b950ae5483d438dc20a9d2a562ad5",
+    "sha256": "53aee85bd1039d57e4600fa31a4d23cedcc28891769a877ef74b05c306e146e6",
     "size": "1280x720",
-    "run": "1128-021838-s7-water2-guest-window-resize-stress-taa-s7-water2-rs-guest",
-    "accepted": "2026-11-28"
+    "run": "1201-042423-coldstart-guest-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "guest+window-resize-stress-taa/small2": {
-    "sha256": "b56b0629555deb76781d952d40ee6a26899ff9eb0f09e9b2331e716535daaeb9",
+    "sha256": "3b4c314639ea06adfa9bda0aeb66bb806c990faf6e6230d80ceadd83fded4f44",
     "size": "1280x720",
-    "run": "1128-021838-s7-water2-guest-window-resize-stress-taa-s7-water2-rs-guest",
-    "accepted": "2026-11-28"
+    "run": "1201-042423-coldstart-guest-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "guest+window-resize-stress-taa/small3": {
-    "sha256": "0eae892213fdd964ed029686c6d81a3f264856a7d1feee3629d1bd8bf7b875d7",
+    "sha256": "121b9c5bf51e4891cb8d9fb46ad56d218cd35bd0ea9fba50b2a5d826a199e41d",
     "size": "1280x720",
-    "run": "1128-021838-s7-water2-guest-window-resize-stress-taa-s7-water2-rs-guest",
-    "accepted": "2026-11-28"
+    "run": "1201-042423-coldstart-guest-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "guest+window-resize-stress-taa/small4": {
-    "sha256": "3aeefc835271b484a5a478bcc0f5952a1863a93b7bff1b77d960eafbc79e3c20",
+    "sha256": "dfa8fdca5c41a6b6b56091fb5b4e8deeb728f5e4d95f38f21d437cc91b78b646",
     "size": "1280x720",
-    "run": "1128-021838-s7-water2-guest-window-resize-stress-taa-s7-water2-rs-guest",
-    "accepted": "2026-11-28"
+    "run": "1201-042423-coldstart-guest-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "guest+window-resize-stress-taa/small5": {
-    "sha256": "915e1acee036f8b1188ae5dc59dd21deedc1155398eb7ed688d3baf85690fba7",
+    "sha256": "fb2924b861713c6dbba9ca067f82a095e6e514ff6659e07b43caa3840ff1cf95",
     "size": "1280x720",
-    "run": "1128-021838-s7-water2-guest-window-resize-stress-taa-s7-water2-rs-guest",
-    "accepted": "2026-11-28"
+    "run": "1201-042423-coldstart-guest-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "guest+window-resize-stress-taa/start": {
-    "sha256": "17dfec38b61d875507f2f9da455a143f01bb1a238534c60abf1a148aaf268f43",
+    "sha256": "726653a1ea3345301c4e9ded5bb3eab6e1374b0b4d39268128001e6613604e0e",
     "size": "1920x1080",
-    "run": "1128-021838-s7-water2-guest-window-resize-stress-taa-s7-water2-rs-guest",
-    "accepted": "2026-11-28"
+    "run": "1201-042423-coldstart-guest-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "native-d3d12+map/map": {
-    "sha256": "78a827575e1ce1d180b851ddb98a89c5d31f8c2a14510a77002deb5c10029016",
+    "sha256": "d726aef1914e28814de3383038654432eeec2290bdff9b6c9c36a864b2efa292",
     "size": "1920x1080",
-    "run": "1127-004805-s7-map-native-d3d12-map-s7-map-fin-d3d12-map",
-    "accepted": "2026-11-27"
+    "run": "1201-041941-coldstart-native-d3d12-map-acc",
+    "accepted": "2026-12-01"
   },
   "native-d3d12+map/map-b": {
-    "sha256": "11ad857547051d93c46c63a21e6f0060546db43e11efa943e0f48ec0604548e8",
+    "sha256": "9b288c625aa6ea01d0ba55bf013702bccd5861be4db92d903492e17cc788b3a3",
     "size": "1920x1080",
-    "run": "1127-004805-s7-map-native-d3d12-map-s7-map-fin-d3d12-map",
-    "accepted": "2026-11-27"
+    "run": "1201-041941-coldstart-native-d3d12-map-acc",
+    "accepted": "2026-12-01"
   },
   "native-d3d12+map/whiterun": {
-    "sha256": "f72d0c2209c00e256cb367188a7e5a25e92dbd878cd37c93f5cc45bcf7bcdc9b",
+    "sha256": "8294700eb1598d19e0e40b9fc4f03d709e1fa41fe1634a3208c7ec78ae27c71a",
     "size": "1920x1080",
-    "run": "1127-220114-post-bugs-native-d3d12-map-post-bugs-ref2-native-d3d12-map",
-    "accepted": "2026-11-27"
+    "run": "1201-041941-coldstart-native-d3d12-map-acc",
+    "accepted": "2026-12-01"
   },
   "native-d3d12+quick/start": {
     "sha256": "f3763929e287ce69f9715ec162357624df870ff61a837c41ef2f41d9b4244e6a",
@@ -318,10 +318,10 @@
     "accepted": "2026-11-30"
   },
   "native-d3d12-quick/start": {
-    "sha256": "48c2afe822ec47e8a6a5ed27b8d80694828f45401b9251a3dfbbcfe04fd67bc8",
+    "sha256": "315d9996665c9203598ddd9b56f547020317f2c4c2fd70f9429f4ad607ac16da",
     "size": "1920x1080",
-    "run": "1126-185705-dir-native-d3d12-quick-dir-s7dk-native-d3d12-quick",
-    "accepted": "2026-11-26"
+    "run": "1201-042034-coldstart-native-d3d12-quick-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+cadence-drop-cells/dragonsreach": {
     "sha256": "2eb9e96fe6f81adf6396dedd328e1e0281c820535a54d4d49460ee4de7a399de",
@@ -342,28 +342,28 @@
     "accepted": "2026-11-27"
   },
   "native-vulkan+cloud-shadows/clouds": {
-    "sha256": "c011793ce534ac6efa3b9e1f51a5ebb0b4d81a342214be8ec1f9bb7ec6b1a33b",
+    "sha256": "5c5d36d81e1a81e115d95618291cb4004afd644b201bab528ec4f3f8cb296aff",
     "size": "1920x1080",
-    "run": "1127-184827-post-refs-native-vulkan-cloud-shadows-post-refs-n2-cs",
-    "accepted": "2026-11-27"
+    "run": "1201-042115-coldstart-native-vulkan-cloud-shadows-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+cloud-shadows/clouds-opaque": {
-    "sha256": "0e583a8ee3065cc2cd5d53466feeb280f487621e33c3db2cf7c2e9748b359da2",
+    "sha256": "59ad17f64e5703d5a394aac5c7834733ebb643a3d54a4999b1e9c1b31d1c510c",
     "size": "1920x1080",
-    "run": "1127-184827-post-refs-native-vulkan-cloud-shadows-post-refs-n2-cs",
-    "accepted": "2026-11-27"
+    "run": "1201-042115-coldstart-native-vulkan-cloud-shadows-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+cloud-shadows/exterior": {
-    "sha256": "e868457375d75e8c81de3d4835c72200a60af6b10184db080b8258773a841050",
+    "sha256": "a1d835c1a5abc64275fd70de90f0076804c0d05d9b2ce68239f31622605787c7",
     "size": "1920x1080",
-    "run": "1127-184827-post-refs-native-vulkan-cloud-shadows-post-refs-n2-cs",
-    "accepted": "2026-11-27"
+    "run": "1201-042115-coldstart-native-vulkan-cloud-shadows-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+cloud-shadows/interior": {
-    "sha256": "36656feddde748776e5b561519db5e9a90af154ebc99cfba3b3a929945ca2263",
+    "sha256": "869096268b5fd2883ab43d91cb3193648adbfaab1bd9b97d76dd4008e28b9960",
     "size": "1920x1080",
-    "run": "1127-220234-post-bugs-native-vulkan-cloud-shadows-post-bugs-ref2-cloud-shadows",
-    "accepted": "2026-11-27"
+    "run": "1201-042115-coldstart-native-vulkan-cloud-shadows-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+facegen/racemenu": {
     "sha256": "03f3a6882f74601096fb5616094330e1f8c9c4422f97e4524d79eeba058fbd3c",
@@ -474,40 +474,40 @@
     "accepted": "2026-11-27"
   },
   "native-vulkan+map-local/localmap": {
-    "sha256": "6234b7e578d4e82b56a0c11bbb38590969c66db6bc8799be8c174974498fe620",
+    "sha256": "113f040564bdf91fefcd3dd65f8dfb2f71400e4f3d93706ec2326f7a48da1721",
     "size": "1920x1080",
-    "run": "1127-025515-s7-localmap-native-vulkan-map-local-s7-localmap-fin-nvk-local",
-    "accepted": "2026-11-27"
+    "run": "1201-042319-coldstart-native-vulkan-map-local-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+map-local/localmap-b": {
-    "sha256": "170ee5a38858703f8aec336862cde476b52590cd4e4a2634bc17b8077dad7354",
+    "sha256": "113f040564bdf91fefcd3dd65f8dfb2f71400e4f3d93706ec2326f7a48da1721",
     "size": "1920x1080",
-    "run": "1127-025515-s7-localmap-native-vulkan-map-local-s7-localmap-fin-nvk-local",
-    "accepted": "2026-11-27"
+    "run": "1201-042319-coldstart-native-vulkan-map-local-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+map-local/map": {
-    "sha256": "bad066db010a3a71b914310a97660c180b0088d623f53429152b31e4f13bc6c4",
+    "sha256": "0e6cfc71a4abe8a743dce0e052a144adbb009d8f646152022de21bf6868437f0",
     "size": "1920x1080",
-    "run": "1127-025515-s7-localmap-native-vulkan-map-local-s7-localmap-fin-nvk-local",
-    "accepted": "2026-11-27"
+    "run": "1201-042319-coldstart-native-vulkan-map-local-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+map/map": {
-    "sha256": "55e34f9de8adedca033be89df515d73ae0e89475168e2fc8341eeffd0af5c43b",
+    "sha256": "cf4efcf85e520436921c4fd8b3e283096019d707d9072975f115895d1f11a947",
     "size": "1920x1080",
-    "run": "1127-011151-s7-map-native-vulkan-map-s7-map-fin-nvk-map2",
-    "accepted": "2026-11-27"
+    "run": "1201-042218-coldstart-native-vulkan-map-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+map/map-b": {
-    "sha256": "cbc63afa281eb7cdd6f594a82d67bdf6227affed0e1811fb8913032b2702a4a0",
+    "sha256": "d4aaa65b4c9c2b36c895e9aeb44ef77ea0b041fb1563f9c92fc85c55acc78043",
     "size": "1920x1080",
-    "run": "1127-011151-s7-map-native-vulkan-map-s7-map-fin-nvk-map2",
-    "accepted": "2026-11-27"
+    "run": "1201-042218-coldstart-native-vulkan-map-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+map/whiterun": {
-    "sha256": "ef7e53e248c5951292767e734abaaaefcd493ca5637fd9390ec04dbf14ee7d94",
+    "sha256": "97aed88dc8998307a216b33336e60ce3154b49842e64c650e06d2c1724087589",
     "size": "1920x1080",
-    "run": "1127-180707-post-refs-native-vulkan-map-post-refs-n1-map",
-    "accepted": "2026-11-27"
+    "run": "1201-042218-coldstart-native-vulkan-map-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+menu-book/book-open": {
     "sha256": "a22cc66cad03d43b078573297e21328364de55cacd5040f07fadec911a39fe24",
@@ -522,28 +522,28 @@
     "accepted": "2026-11-26"
   },
   "native-vulkan+menu-items/inventory-enchanted-armour": {
-    "sha256": "c6aa23c40c58e4a0e9994158b7e2fa89bbaaffb9613690f65b5cf89e718dcfa6",
+    "sha256": "243161f1f7d9b2b753d59210bc1d3dd60380758d5f14f7e50aa2f27a43af316f",
     "size": "1920x1080",
-    "run": "1126-195159-s7-menus4-native-vulkan-menu-items-s7-menus4-m1-native-vulkan-menu-items",
-    "accepted": "2026-11-26"
+    "run": "1201-042554-coldstart-native-vulkan-menu-items-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+menu-items/inventory-enchanted-weapon": {
-    "sha256": "fa73c553eb61400aef42ebfdf55aee653c218787e1a637300766f4021fe1d43d",
+    "sha256": "5b978f8c1f0d3de1066aebdc63e2a3894361cea1c31f05200a91f702931e4078",
     "size": "1920x1080",
-    "run": "1126-195159-s7-menus4-native-vulkan-menu-items-s7-menus4-m1-native-vulkan-menu-items",
-    "accepted": "2026-11-26"
+    "run": "1201-042554-coldstart-native-vulkan-menu-items-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+menu-loading/loading-model": {
-    "sha256": "c9e116ed5b8f8a26c0cb516f6738a877815823f475e9f14a1d453d47bd0991b1",
+    "sha256": "bbac1b8ec7c0921ef40ba9c0b753037d4e9b63edbc7e1ce3333101ebe4229fe5",
     "size": "1920x1080",
-    "run": "1126-204435-s7-menus5-native-vulkan-menu-loading-s7-menus5-fin-nvk-loading",
-    "accepted": "2026-11-26"
+    "run": "1201-042521-coldstart-native-vulkan-menu-loading-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+menu-loading/world": {
-    "sha256": "4906bc05b1fa89953fc3c552265c75bfe3e5977584bc3243c3cc7066a30a044a",
+    "sha256": "c3f235bc9da027cf40b5dfa76b5a3924cc75f61d4aa82e9e80456ca3782f28cc",
     "size": "1920x1080",
-    "run": "1126-204435-s7-menus5-native-vulkan-menu-loading-s7-menus5-fin-nvk-loading",
-    "accepted": "2026-11-26"
+    "run": "1201-042521-coldstart-native-vulkan-menu-loading-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+menu-lockpick/lockpick": {
     "sha256": "1932daab90362765c77cbf4ed0f6e5fa4cc842fe79c4897fa7c52b600fe794a2",
@@ -552,28 +552,28 @@
     "accepted": "2026-11-26"
   },
   "native-vulkan+menu-scenes/inventory-item": {
-    "sha256": "57629d2473c8099440bc3b217291c3150a269f0b8362387228f8afe0351b0074",
+    "sha256": "dc180d33e5e6b3a7116055fe2555f3b69c6781e4b80b5140521f03821fd4a41c",
     "size": "1920x1080",
-    "run": "1126-185845-dir-native-vulkan-menu-scenes-dir-s7dk-native-vulkan+menu-scenes",
-    "accepted": "2026-11-26"
+    "run": "1201-042604-coldstart-native-vulkan-menu-scenes-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+menu-scenes/journal": {
-    "sha256": "1f9e0b7352fd149596f02b1c8cf07b2c1039bed131309f20ff2f335a221bef30",
+    "sha256": "720e3a0e8598626f756ef16330dde597a0def5fa581866a484152a6e2d36b597",
     "size": "1920x1080",
-    "run": "1126-185845-dir-native-vulkan-menu-scenes-dir-s7dk-native-vulkan+menu-scenes",
-    "accepted": "2026-11-26"
+    "run": "1201-042604-coldstart-native-vulkan-menu-scenes-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+menu-scenes/stats": {
-    "sha256": "c861f942fe8a5e8ec8e44171977efe961268f827cb544d8937739d30e15e4aee",
+    "sha256": "e3456c1e6ae034a1acaed1ef0773c304ff99eb4bdab7acccbcf8ca8de796c5e3",
     "size": "1920x1080",
-    "run": "1126-185845-dir-native-vulkan-menu-scenes-dir-s7dk-native-vulkan+menu-scenes",
-    "accepted": "2026-11-26"
+    "run": "1201-042604-coldstart-native-vulkan-menu-scenes-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+menu-scenes/world": {
-    "sha256": "f854e1602e0aafc7570c1d8b41ac256ad846deef69dc409d15c6cd04e6780b15",
+    "sha256": "755b84bc26449f7504625b24b576e0548b9d35e166dba06e1106e1c5e3362736",
     "size": "1920x1080",
-    "run": "1126-185845-dir-native-vulkan-menu-scenes-dir-s7dk-native-vulkan+menu-scenes",
-    "accepted": "2026-11-26"
+    "run": "1201-042604-coldstart-native-vulkan-menu-scenes-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+native-interior/dragonsreach": {
     "sha256": "7fc32e8670fad137027977bbe4b9ad9742a11b831824dd3bbdce9abecace32fa",
@@ -600,16 +600,16 @@
     "accepted": "2026-11-27"
   },
   "native-vulkan+native-river/river": {
-    "sha256": "dc407aeb1bb2ff52be8c1d0931a2dbf510e4a928de44f11e1162d0ec5d894086",
+    "sha256": "98b1b3243866b6a5518e5b033d6cc04b5c89206bcd9758b75c2585af2e269686",
     "size": "1920x1080",
-    "run": "1127-175223-post-refs-native-vulkan-native-river-post-refs-n1-river",
-    "accepted": "2026-11-27"
+    "run": "1201-042641-coldstart-native-vulkan-native-river-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+native-river/river-east": {
-    "sha256": "555406cd0a30c4c5d88308f93c4a16b1e4fdd7e472568612e8c586094fbb3980",
+    "sha256": "e366587e4b2fded322417a8830f845d65e751e54929886d50e25ea3f0b7ace69",
     "size": "1920x1080",
-    "run": "1127-214800-post-bugs-native-vulkan-native-river-post-bugs-ref-native-river",
-    "accepted": "2026-11-27"
+    "run": "1201-042641-coldstart-native-vulkan-native-river-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+native-tour/dragonsreach": {
     "sha256": "0d6bb7b70c58ae7ed5f69c843193bbca6a8962d2de524d6120e9c1c9bd9c10fe",
@@ -714,16 +714,16 @@
     "accepted": "2026-11-30"
   },
   "native-vulkan+rain/rain": {
-    "sha256": "cc7067d150fecd8028026352b6af7970b66c2f0866bab426a3c4b234f724b73b",
+    "sha256": "30c77662e2568849189b40f225aa1b316ca352f63a65ed72e1aa1cbf836ad20e",
     "size": "1920x1080",
-    "run": "1127-175639-post-refs-native-vulkan-rain-post-refs-n1-rain",
-    "accepted": "2026-11-27"
+    "run": "1201-042755-coldstart-native-vulkan-rain-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+rain/rain-later": {
-    "sha256": "1998befdf928b2048f4ef2ac741341b3bc1e910e49f8f4b14b285e23a66ae714",
+    "sha256": "99ee7701fd4e0323a90fad9bd53e2e42df09b7ab785a0474612b1374f2f9e0b7",
     "size": "1920x1080",
-    "run": "1127-175639-post-refs-native-vulkan-rain-post-refs-n1-rain",
-    "accepted": "2026-11-27"
+    "run": "1201-042755-coldstart-native-vulkan-rain-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+save-screenshot/loaded": {
     "sha256": "46f97c6370fc0accbc40bc1d306b5e69f3e65f10260a885978fc3eb05624d841",
@@ -738,16 +738,16 @@
     "accepted": "2026-11-27"
   },
   "native-vulkan+screen-blood/blood": {
-    "sha256": "52d7c904bb7a870759b0cf76cafe837d046b6780a24a4c2e948551d09d517f78",
+    "sha256": "1681ead1f7aafea84482a29cc1d56a309581adf91bcb0e12330062a896c71d17",
     "size": "1920x1080",
-    "run": "1127-180512-post-refs-native-vulkan-screen-blood-post-refs-n1-blood",
-    "accepted": "2026-11-27"
+    "run": "1201-042814-coldstart-native-vulkan-screen-blood-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+screen-blood/blood2": {
-    "sha256": "d821cf0acb23f960c7fe97a0c7e7be83832d88eac3c1a9a4cd05bba03697d523",
+    "sha256": "ce020495e47368e9391052bfd9cbb941fe97507778cab676f4f810f8831088ed",
     "size": "1920x1080",
-    "run": "1127-180512-post-refs-native-vulkan-screen-blood-post-refs-n1-blood",
-    "accepted": "2026-11-27"
+    "run": "1201-042814-coldstart-native-vulkan-screen-blood-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+shadows-blend/blend-off": {
     "sha256": "61d7c2617b8e161ba9343710445408c02f4042017d845bff7e50ccc97e0a2a89",
@@ -792,94 +792,94 @@
     "accepted": "2026-11-27"
   },
   "native-vulkan+sky-native/dragonsreach": {
-    "sha256": "69a54f1a483974c10f0cb654a58eb9a1e58a151aebaef1483bfac4a807844624",
+    "sha256": "f47684ba2d765839bfd7bd77e6b7de3e92100e6ca358be7a16cae5bbe2980ece",
     "size": "1920x1080",
-    "run": "1127-215240-post-bugs-native-vulkan-sky-native-post-bugs-ref-sky-native",
-    "accepted": "2026-11-27"
+    "run": "1201-042857-coldstart-native-vulkan-sky-native-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+sky-native/river-noon": {
-    "sha256": "a566499f74b02f53620127b1977ae94b5791fe7b63dd317b55c571b3877734d9",
+    "sha256": "d69b0a29fc86e0305906068886ef142c6e40e07b839ea07b0da8faf55bc0ba9a",
     "size": "1920x1080",
-    "run": "1127-180234-post-refs-native-vulkan-sky-native-post-refs-n1-sky",
-    "accepted": "2026-11-27"
+    "run": "1201-042857-coldstart-native-vulkan-sky-native-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+sky-native/sky-night": {
-    "sha256": "1540a2f92b876ada169f02ffc00869b1e105971dcd4450540e2b600c3780d2ba",
+    "sha256": "7bdf766c68acb7137a5171ef9355b6d71828b8cd82eacc1346249193c4dab793",
     "size": "1920x1080",
-    "run": "1127-180234-post-refs-native-vulkan-sky-native-post-refs-n1-sky",
-    "accepted": "2026-11-27"
+    "run": "1201-042857-coldstart-native-vulkan-sky-native-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+taa-water/river": {
-    "sha256": "4137d79530782e8ca748745e8a5f4d53729ffb5835a7cfe5c23fa4725250868f",
+    "sha256": "9bca8d0c69adaf8e4f8c24b17a71d2ad8bab097f26221c1f5a198a4318f44211",
     "size": "1920x1080",
-    "run": "1127-175430-post-refs-native-vulkan-taa-water-post-refs-n1-taaw",
-    "accepted": "2026-11-27"
+    "run": "1201-043826-coldstart-native-vulkan-taa-water-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+taa-water/river-east": {
-    "sha256": "bde001c3efe1cb09e800cca5bd4219e160dd11a0c5b6d809a759cf3a7907efc7",
+    "sha256": "dee0d3f6b2251bf296edadb320843a657ec10c8952037ac5e734282ccef88c6e",
     "size": "1920x1080",
-    "run": "1127-215014-post-bugs-native-vulkan-taa-water-post-bugs-ref-taa-water",
-    "accepted": "2026-11-27"
+    "run": "1201-043826-coldstart-native-vulkan-taa-water-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+ui-menus/console": {
-    "sha256": "acdbb7b7aa0b0e2502baf115d833a21712c6ac1ea3874a20b8d1a63869c49117",
+    "sha256": "4671d0cdb496faab653379d23a1178b4edb66bceb1471796892bae5f586ab7cd",
     "size": "1920x1080",
-    "run": "1127-185352-post-refs-native-vulkan-ui-menus-post-refs-n1-ui",
-    "accepted": "2026-11-27"
+    "run": "1201-043240-coldstart-native-vulkan-ui-menus-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+ui-menus/hud": {
-    "sha256": "4a2459457565960efff9d84be22f256e32f5cbc7031393772de1ba52b0d1b32c",
+    "sha256": "23f89faeae36c222d4edc5c14e02c70c278780f0b2069302b47653d74e9cb6b5",
     "size": "1920x1080",
-    "run": "1127-185352-post-refs-native-vulkan-ui-menus-post-refs-n1-ui",
-    "accepted": "2026-11-27"
+    "run": "1201-043240-coldstart-native-vulkan-ui-menus-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+ui-menus/inventory": {
-    "sha256": "1144514cb09e334ff4205042f2de6c90580f206e1d55e92d6f04e2056dedf622",
+    "sha256": "65af6995a2e991900802c5cbea09539000b05aa78922ec803cbdc6e274e2d58e",
     "size": "1920x1080",
-    "run": "1127-185352-post-refs-native-vulkan-ui-menus-post-refs-n1-ui",
-    "accepted": "2026-11-27"
+    "run": "1201-043240-coldstart-native-vulkan-ui-menus-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+ui-menus/map": {
-    "sha256": "bb454728ef43dbe16c1baaa6c252f91509216d3cc35bf80a8c8a7c6ce2798fb5",
+    "sha256": "7c4e9b651cd997c67114cd58e3a25aa1975923cdfbe369144fc17dabdcae4bdf",
     "size": "1920x1080",
-    "run": "1127-185352-post-refs-native-vulkan-ui-menus-post-refs-n1-ui",
-    "accepted": "2026-11-27"
+    "run": "1201-043240-coldstart-native-vulkan-ui-menus-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+update-cap240/settled": {
-    "sha256": "c364efa82f7bfeca95a0907f3524d5c3cc0cc403d3ed3343d9ac671d01d254bf",
+    "sha256": "b57a9a0f31f1200670fff5ec93984fefe0538477360fbcaefcf1a51deba4ec3e",
     "size": "1920x1080",
-    "run": "1127-172744-post-refs-native-vulkan-update-cap240-post-refs-n1-uc240",
-    "accepted": "2026-11-27"
+    "run": "1201-044746-coldstart-native-vulkan-update-cap240-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+update-cap240/start": {
-    "sha256": "4bffb52734abcc70d71068364fdaa1aa9dec377df376188b60b5ebb0ac0621a5",
+    "sha256": "4722408f78b9f2c7bc5489fc44edf3d5db45f2f9f596bb1087f97b3984fb622e",
     "size": "1920x1080",
-    "run": "1127-172744-post-refs-native-vulkan-update-cap240-post-refs-n1-uc240",
-    "accepted": "2026-11-27"
+    "run": "1201-044746-coldstart-native-vulkan-update-cap240-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+update-cap240/turn": {
-    "sha256": "981e4fb9407cde1512b1dd7858baaff9a19e03d38b36e40d94243087884235a8",
+    "sha256": "f5ca0c9f110a9a6742597e0b874cc022f9b59d39a18477d581914a2afa095f05",
     "size": "1920x1080",
-    "run": "1127-172744-post-refs-native-vulkan-update-cap240-post-refs-n1-uc240",
-    "accepted": "2026-11-27"
+    "run": "1201-044746-coldstart-native-vulkan-update-cap240-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+update-cap30/settled": {
-    "sha256": "97411bd87850e1c352a1c24ffe6dc28cee5ec7b8c96958cc823a3e923281b018",
+    "sha256": "978891a70894909a40418d8515a5d31b9971024b8b2af5e46e1b4cca679dfc50",
     "size": "1920x1080",
-    "run": "1127-172648-post-refs-native-vulkan-update-cap30-post-refs-n1-uc30",
-    "accepted": "2026-11-27"
+    "run": "1201-043543-coldstart-native-vulkan-update-cap30-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+update-cap30/start": {
-    "sha256": "9378d631b1162ed191ef882edebf1d4cb77b85e0f4c7fd7a6104283a91d3af66",
+    "sha256": "30fb865191205ec47480e0c1d9404f1d00347843b763c423dbd201581cc6a193",
     "size": "1920x1080",
-    "run": "1127-172648-post-refs-native-vulkan-update-cap30-post-refs-n1-uc30",
-    "accepted": "2026-11-27"
+    "run": "1201-043543-coldstart-native-vulkan-update-cap30-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+update-cap30/turn": {
-    "sha256": "717a87000fd3e43c3073e8b77520924455a620dbda1d9a54aa7e76eee8d7c01c",
+    "sha256": "df4fc1d07f0a7a4c856ea68d9469e63b08f02efb10b188b2950a7290227c9907",
     "size": "1920x1080",
-    "run": "1127-172648-post-refs-native-vulkan-update-cap30-post-refs-n1-uc30",
-    "accepted": "2026-11-27"
+    "run": "1201-043543-coldstart-native-vulkan-update-cap30-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+upscalers/dlss": {
     "sha256": "47e1418e1fba2f3eb5f81e9faaa8a19f618664337262371cd1f7221a612d4085",
@@ -906,81 +906,81 @@
     "accepted": "2026-11-27"
   },
   "native-vulkan+window-resize-stress-taa/large0": {
-    "sha256": "7764905cebd6a9af5696f2c17ad652a2977468497864e1fe7db98a5eb72a91c5",
+    "sha256": "22d8b73f700fc2365c7666005e0632a8046598819624bdda107bd9409c069b56",
     "size": "1920x1080",
-    "run": "1128-021541-s7-water2-native-vulkan-window-resize-stress-taa-s7-water2-rs-native-vulkan",
-    "accepted": "2026-11-28"
+    "run": "1201-044149-coldstart-native-vulkan-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+window-resize-stress-taa/large1": {
-    "sha256": "95bc54f7e662d211eb69fdbb9fab8776512544547c7bda84ebdaf6acbe04c0e3",
+    "sha256": "551b7f77ab9ab369f88070d991ae2c1309d13dc1241e29ba350b84d8ca6412a0",
     "size": "1920x1080",
-    "run": "1128-021541-s7-water2-native-vulkan-window-resize-stress-taa-s7-water2-rs-native-vulkan",
-    "accepted": "2026-11-28"
+    "run": "1201-044149-coldstart-native-vulkan-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+window-resize-stress-taa/large2": {
-    "sha256": "890d0b66cf3811e58753928aa28508372ae3583b4d788f417a6db65395b669d6",
+    "sha256": "3aa16756616d16e712225a7e92d69809539538e92e76838a71baf6a7c2ceb654",
     "size": "1920x1080",
-    "run": "1128-021541-s7-water2-native-vulkan-window-resize-stress-taa-s7-water2-rs-native-vulkan",
-    "accepted": "2026-11-28"
+    "run": "1201-044149-coldstart-native-vulkan-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+window-resize-stress-taa/large3": {
-    "sha256": "6d12983cd7717a89eb277087f765a0969653c7134de12ad84e963dff56ea847c",
+    "sha256": "2bae2a6073bddf9a6e5b8a9d4a3d90fa2305e6e1383efc0ef5f4f14015336375",
     "size": "1920x1080",
-    "run": "1128-021541-s7-water2-native-vulkan-window-resize-stress-taa-s7-water2-rs-native-vulkan",
-    "accepted": "2026-11-28"
+    "run": "1201-044149-coldstart-native-vulkan-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+window-resize-stress-taa/large4": {
-    "sha256": "1c0c643cc2310683264d5f84f607939d0e6e20b6dd3b27cb25cc1cf6cc0701e9",
+    "sha256": "b7ae43813101e1485abdd69b0c3c43bf4bd2650b9072ecbbdbd1fd8a32d5c7ef",
     "size": "1920x1080",
-    "run": "1128-021541-s7-water2-native-vulkan-window-resize-stress-taa-s7-water2-rs-native-vulkan",
-    "accepted": "2026-11-28"
+    "run": "1201-044149-coldstart-native-vulkan-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+window-resize-stress-taa/large5": {
-    "sha256": "8ef2a316518736c0d70fe21ee8ce8bb34cc8aebac24e6e99b8e768369b4bdc1e",
+    "sha256": "66e0063a925f924ada5954f23d2c062be86001ff923e57bed90f943ee2e0f6ad",
     "size": "1920x1080",
-    "run": "1128-021541-s7-water2-native-vulkan-window-resize-stress-taa-s7-water2-rs-native-vulkan",
-    "accepted": "2026-11-28"
+    "run": "1201-044149-coldstart-native-vulkan-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+window-resize-stress-taa/small0": {
-    "sha256": "a6bf1e354545cdeaff7c4049d196c5750e862c9c077a7d9a78139b16a431c6ac",
+    "sha256": "bc563d91b7af9fd4f9903e4f6afe19afb87acb85dc77ee9ea763a880aaea98c1",
     "size": "1280x720",
-    "run": "1128-021541-s7-water2-native-vulkan-window-resize-stress-taa-s7-water2-rs-native-vulkan",
-    "accepted": "2026-11-28"
+    "run": "1201-044149-coldstart-native-vulkan-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+window-resize-stress-taa/small1": {
-    "sha256": "a6fae20c7ad9999cc0c87fdb863a0cca868451d92b22ee23a37382a17af1b890",
+    "sha256": "70be92910ddeb70df3fa913bd20d36c227a88a44c78d03ed1aee7b206cb32ca2",
     "size": "1280x720",
-    "run": "1128-021541-s7-water2-native-vulkan-window-resize-stress-taa-s7-water2-rs-native-vulkan",
-    "accepted": "2026-11-28"
+    "run": "1201-044149-coldstart-native-vulkan-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+window-resize-stress-taa/small2": {
-    "sha256": "d63ea5373b7177830e0645a4f13379487fd45ff261d18cb31b6601dbc45195fc",
+    "sha256": "ea6da97273771f9b480485f330968a88a3abbf148a9e93d01a3e6fd6691ed050",
     "size": "1280x720",
-    "run": "1128-021541-s7-water2-native-vulkan-window-resize-stress-taa-s7-water2-rs-native-vulkan",
-    "accepted": "2026-11-28"
+    "run": "1201-044149-coldstart-native-vulkan-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+window-resize-stress-taa/small3": {
-    "sha256": "3d8344665089accc36d37d205a3f782b1a9a2a73b76c4d2121d5fc2e66d7cd95",
+    "sha256": "97802ba011474c1694afa2d91c25426f069bf73c2fe5a77bd9737bae844f66fb",
     "size": "1280x720",
-    "run": "1128-021541-s7-water2-native-vulkan-window-resize-stress-taa-s7-water2-rs-native-vulkan",
-    "accepted": "2026-11-28"
+    "run": "1201-044149-coldstart-native-vulkan-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+window-resize-stress-taa/small4": {
-    "sha256": "ad449c9355ee4018399a68fd3176dc444bd5c278d4a6710e3455f5b591257217",
+    "sha256": "f54b09f7790160e401917284210d9f6b2b5eb81db0d7b94f34ba0a898f8b74ea",
     "size": "1280x720",
-    "run": "1128-021541-s7-water2-native-vulkan-window-resize-stress-taa-s7-water2-rs-native-vulkan",
-    "accepted": "2026-11-28"
+    "run": "1201-044149-coldstart-native-vulkan-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+window-resize-stress-taa/small5": {
-    "sha256": "1cbd1763d6fd2f27c39a8daf470747c81752d76b6691c17ace4e15310fd68ea3",
+    "sha256": "a891cbe4143bdac6a4d27d2f753ef250670b90100e60e13237ef80286c369d0e",
     "size": "1280x720",
-    "run": "1128-021541-s7-water2-native-vulkan-window-resize-stress-taa-s7-water2-rs-native-vulkan",
-    "accepted": "2026-11-28"
+    "run": "1201-044149-coldstart-native-vulkan-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   },
   "native-vulkan+window-resize-stress-taa/start": {
-    "sha256": "9f6e4ca31df1ec93ded05c50c9da3304a9d9d6c98982050f935535d6e2efb3bc",
+    "sha256": "768c6453aa73c374ff3a4a5762d3a1c0a3db6dc337d99591a395270bee28231d",
     "size": "1920x1080",
-    "run": "1128-021541-s7-water2-native-vulkan-window-resize-stress-taa-s7-water2-rs-native-vulkan",
-    "accepted": "2026-11-28"
+    "run": "1201-044149-coldstart-native-vulkan-window-resize-stress-taa-acc",
+    "accepted": "2026-12-01"
   }
 }
