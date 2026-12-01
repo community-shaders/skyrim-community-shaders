@@ -47,11 +47,6 @@ The fixes below are in the code. No recorded run has yet shown the check that co
 
 ## Open crashes
 
--   **A display resolution change in play is fatal (graph modes).** Seen 2026-11-23 on a GTX 980 Ti, guest mode: the user changed
-    the Windows display resolution during a run. The engine made a new target set with one more SAO depth mip
-    (`Engine::kSAO_CAMERAZ_MIP_LEVEL_11`), and `EngineTargetSet.cpp` (`LaterSetTarget`) stops the game, because the first set never
-    made that target. **Next:** declare a target a later set adds (mip views of a declared mip chain at least), instead of a
-    fatal error.
 -   **A freed child detached during cell streaming.** It happens intermittently, 70-100 s into motion runs (`CS_DCLF_TEST_MOVE`,
     cells streaming). It is an access violation on an engine job thread with this stack: `DCLF::DetachChild2At<0>::thunk+0x65`,
     then the engine's detach (`SkyrimSE+0xd1d32e`), whose `call qword ptr [rax+1B8h]` goes through the child's vtable. The vtable
@@ -181,19 +176,6 @@ that a repeat is recognised. They are not chased unless one recurs with a DCLF o
 
 ## Frames with DCLF's objects missing under standing claims
 
--   **A resolution or upscaler change leaves one colour pass undrawn.** After a graph build or a main-resource change, the frame
-    waits at its start for a current snapshot (`IndirectDraws::AdoptCurrentSnapshot`). The main resources, though, are made at the
-    colour epoch's `Setup` (`Core/Render/Epochs/MainEpochs.cpp`), so a change is only seen mid-frame. That frame's colour epoch is
-    not submitted (logged `main resources made at frame N's colour pass ...`) while its claims stand, so nothing draws DCLF's
-    objects for one frame. A resolution change can cost two waits, because the views rebuild their imports at
-    `FrameStartBeforeCoverage`. **Fix direction:** detect the change at the frame's start, before adoption (from the render-target
-    state the colour capture reads, or the upscaler's render size), so that the frame builds and waits like any other build. The
-    alternative is to record the frame's colour epoch synchronously for the new resources.
--   **A target format change: no DCLF epoch until the rebuilt pipeline catalog is installed.** After `SetTargetFormats`,
-    `FrameIndirectState()` stays invalid until a publication carrying the new catalog is installed. Until then, `RunEpoch` returns
-    before `Setup` (`indirect state invalid`) while the claims stand and the snapshots look current, so DCLF's objects can be
-    missing for those frames. Waiting on the catalog at the frame's start could exceed the 5 s bound while the pipelines compile.
-    This needs its own design: for example, the old catalog keeps drawing into compatible formats until the new one is installed.
 -   **Objects reach the drawn scene late (open; admission latency).** In graph modes the engine draws none of DCLF's classes, so
     an object is invisible until DCLF admits it. `CS_DCLF_STATS` reports it per object: `[DCLF] admission latency` counts, for
     every lit object the engine registered into the main views that nobody drew, the scene steps until the claims DCLF draws from
@@ -467,13 +449,15 @@ refuses each, so they join instead of being registered by the engine every frame
     opcode contexts do not match the verified 1.5.97/1.6.1170 sequences" and installs no blur adapters, with or without DCLF.
     **Next:** compare the opcode contexts against the SE executable.
 
--   **The engine creating its render targets a second time is not survivable with DCLF on.** When a monitor turns off and leaves the
-    desktop, Windows shrinks the borderless window, and the engine calls `BSShaderRenderTargets::Create` again (not `InitD3D`). With
-    frame generation on, the game then crashed in the driver (`nvoglv64.dll+0E5A9FD`, null read) in `ShadowViewPass`'s `BeginPass`.
-    With it off, it fell to 4-13 fps as `State::Setup` ran again and DXVK's device memory grew from 5.9 to 11.3 GB. The likely cause
-    of the crash is `ImportDepthTexture` keeping a raw image of a shadow map the engine destroyed; that is unproven. The window
-    procedure now refuses the resize (`WM_WINDOWPOSCHANGING`), so this path is no longer reached that way, and `[Hooks] the engine is
-    creating its render targets again` in the log means something else reached it. **Next:** make the path safe if that line appears.
+-   **Plain D3D11: the engine creating its render targets a second time is not survivable with DCLF on.** When a monitor turns off
+    and leaves the desktop, Windows shrinks the borderless window, and the engine calls `BSShaderRenderTargets::Create` again (not
+    `InitD3D`). With frame generation on, the game then crashed in the driver (`nvoglv64.dll+0E5A9FD`, null read) in
+    `ShadowViewPass`'s `BeginPass`. With it off, it fell to 4-13 fps as `State::Setup` ran again and DXVK's device memory grew from
+    5.9 to 11.3 GB. The likely cause of the crash is `ImportDepthTexture` keeping a raw image of a shadow map the engine destroyed;
+    that is unproven. In plain D3D11 the window procedure refuses the resize (`WM_WINDOWPOSCHANGING`), so this path is no longer
+    reached that way, and `[Hooks] the engine is creating its render targets again` in the log means something else reached it.
+    Graph modes take the resize: a later set only records shapes and the set's declarations follow (`window-resize`, `window-grow`
+    and `window-drag` cover the shrink and the growth in guest and native). **Next:** make the D3D11 path safe if that line appears.
 -   **FSR-FG hung once at startup.** One of 7 runs presented nothing from the wrap on, with a forced focus change in the same second
     as the swapchain recreate. No stacks were taken. It may have been the deadlock fixed in DXVK's `D3D11Initializer` on 2026-11-02
     (the main thread waiting on its lock, held by a texture thread waiting on the GPU). **Next:** dump stacks if it recurs.
@@ -508,6 +492,11 @@ refuses each, so they join instead of being registered by the engine every frame
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
 
+-   **The dynamic-resolution upsample is wrong while a window is sized or moved with an SDK upscaler.** The upscaler is suspended
+    then, and the engine's `ISUpsampleDynamicResolution` step stands in. Since `resize` it reads its row (no flat frame), but the
+    `dragging` shots of `tabout-drag` and `drag-still` show the render-size image magnified about 2.25x (the 1.5 ratio twice; guest
+    and native) or, in a native frame during a size change, unscaled in the top-left two thirds. It lasts only while sizing or moving.
+    **Next:** dump the step's row and its source's size in one dragging frame per mode against D3D11's (`plans/resize.md`, "Left").
 -   **A cold loading screen can lose its frame schedule.** With a cold shader store and a load that outlasts the intro movie, the
     UI stage's build after the targets are registered again is staged together with the post build, which compiles about 75
     ImageSpace programs one by one through `GetNow` at the graph's build ("Setup did not queue it"). That took 40 s in batch 16,
