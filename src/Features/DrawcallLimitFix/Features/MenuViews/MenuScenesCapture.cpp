@@ -15,6 +15,7 @@
 #include "Globals.h"
 #include "RenderGraph/Engine/Pipeline/Descriptions.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "RenderGraph/Frame/SegmentId.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/PublishedResources.h"
 #include "ShaderCache.h"
@@ -43,6 +44,9 @@ namespace DCLF::Features::MenuViews::Scenes
 		// UI3DSceneManager::Render (AE 0x140972590) binds no colour target for it. TAA's UI form then reads the back buffer.
 		constexpr std::array<std::int32_t, 5> kMenuColourTargets{ kMainTarget, kMotionVectorTarget, kNormalTaaMaskTarget, kNormalTaaMaskSwapTarget,
 			kFramebufferTarget };
+		// The world pass's forward targets after the deferred composite (Deferred::EndDeferred restores them): kMAIN, the motion vectors and
+		// the normals target, which alternates between the two TAA mask targets (WorldPass::NormalsTarget).
+		constexpr std::array<std::int32_t, 4> kWorldTargets{ kMainTarget, kMotionVectorTarget, kNormalTaaMaskTarget, kNormalTaaMaskSwapTarget };
 
 		/** @brief The inherent refusals, each logged once per reason. */
 		Family::RefusalLog& Refusals()
@@ -667,6 +671,8 @@ namespace DCLF::Features::MenuViews::Scenes
 			return "menu-colour";
 		case View::MenuShadow:
 			return "menu-shadow";
+		case View::WorldMembrane:
+			return "world-membrane";
 		default:
 			return "?";
 		}
@@ -680,6 +686,8 @@ namespace DCLF::Features::MenuViews::Scenes
 			return {};
 		if (a_view == View::MenuColour)
 			return kMenuColourTargets;
+		if (a_view == View::WorldMembrane)
+			return kWorldTargets;
 		return kMenuTargets;
 	}
 
@@ -690,12 +698,19 @@ namespace DCLF::Features::MenuViews::Scenes
 
 	bool ViewEnabled(View a_view)
 	{
+		if (a_view == View::WorldMembrane)
+			return WorldMembranesEnabled();
 		return a_view == View::LocalMap || a_view == View::LocalMapFog ? MapEnabled() : Menu3DEnabled();
+	}
+
+	std::uint32_t SegmentOf(View a_view)
+	{
+		return static_cast<std::uint32_t>(a_view == View::WorldMembrane ? ::RenderGraph::Frame::SegmentId::Deferred : ::RenderGraph::Frame::SegmentId::Ui);
 	}
 
 	bool AnyEnabled()
 	{
-		return MapEnabled() || Menu3DEnabled();
+		return MapEnabled() || Menu3DEnabled() || WorldMembranesEnabled();
 	}
 
 	void PreflightHooks()

@@ -77,6 +77,11 @@ struct DrawcallLimitFix : Feature
 	 * the G-buffer or tests against opaque depth, so DCLF's objects must already be drawn: Terrain Blending's terrain, then blended decals.
 	 */
 	void AfterOpaquePass();
+	/**
+	 * @brief The main pass's membrane group (FUN_1414b3d50): after the opaque pass, the blended decals and the deferred composite, before
+	 * the water. In graph modes DCLF draws the world's membrane passes here. Render thread, inside Main::RenderWorld.
+	 */
+	void DrawMembranes();
 
 	/**
 	 * @brief Before the engine draws the shadow maps. The scene graph and main camera cull are final, but the main accumulator's passes are not,

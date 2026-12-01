@@ -98,6 +98,17 @@ namespace DCLF::Features::MenuViews
 		return enabled;
 	}
 
+	bool WorldMembranesEnabled()
+	{
+		static const bool enabled = ::RenderGraph::Engine::GraphMode();
+		return enabled;
+	}
+
+	void DrawWorldMembranes()
+	{
+		Scenes::Native::RenderWorldMembranes();
+	}
+
 	Api::Feature Feature()
 	{
 		return { .name = "menu views", .install = &Install, .preflight = &Preflight, .status = &Status };

@@ -196,7 +196,7 @@ namespace RenderGraph::Frame::Recipes::Table
 			.commitSite = "BeforeGpuWork, before DCLF's main opaque epoch or later GPU work; at the latest CS's depth copy in Deferred::DeferredPasses (Engine/Skeleton, RunCopy)",
 			.epochs = { Own(StageSegment(SegmentId::PreMain)) } },
 		{ .id = StageId::Opaque, .owner = Owner::Fragment, .name = "opaque", .commit = "the main pass's opaque batches", .epochs = { Covered(Segment::MainOpaque) } },
-		// Deferred+water: the deferred passes, composite, water mask, reflections, SSAO, kMAIN copy and water, after DCLF's main opaque.
+		// Deferred+water: the deferred passes, composite, membranes, water mask, reflections, SSAO, kMAIN copy and water, after DCLF's main opaque.
 		// Commits just before DCLF's water mask epoch, else just before DCLF's forward epoch. The water steps are gated and do nothing
 		// when no water is in view. It keeps every step to the water's end, for the frames DCLF submits no water epoch.
 		{ .id = StageId::Deferred,
@@ -211,7 +211,8 @@ namespace RenderGraph::Frame::Recipes::Table
 				// Physical Sky's aerial perspective right after the composite, which is built without it (ORGPhysicalSky).
 				{ .anchor = Anchor::DeferredComposite, .clients = { "cs.deferred", "cs.physical-sky.composite" }, .whole = true },
 				{ .anchor = Anchor::PostComposite, .clients = { "cs.e11-rays" }, .whole = true },
-				{ .anchor = Anchor::EngineDraws, .clients = { "cs.engine.skeleton.frame@engine-draws", "cs.water.mask" } },
+				// The main pass's membrane group comes right after the composite, before the water mask (MenuScenesNative.cpp, RenderWorldMembranes).
+				{ .anchor = Anchor::EngineDraws, .clients = { "cs.engine.skeleton.frame@engine-draws", "cs.water.mask", "cs.menu-scenes.world-membrane" } },
 				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.world.scopes" } },
 				{ .anchor = Anchor::EngineCopy, .clients = { "cs.engine.skeleton.main-copy" } },
 				{ .anchor = Anchor::EngineDraws, .clients = { "cs.water.surface" } },
