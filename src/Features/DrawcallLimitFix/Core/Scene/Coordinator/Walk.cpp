@@ -200,7 +200,10 @@ namespace DCLF::Scene
 		a_out.write = EvalResult::Write::Record;
 		a_out.entryTaken = entryTaken;
 		EvaluateRecordInputs(geometry, leaf, a_out);
-		EvaluateShadowInputs(leaf, a_out);
+		const bool rootAdmitted = RootAdmitted(entry, leaf.Type());
+		if (rootAdmitted && a_out.reason == Ineligible::None)
+			++c.rootAdmitted;
+		EvaluateShadowInputs(leaf, rootAdmitted, a_out);
 		a_out.skinLodWord = a_out.lodChain ? 0u : SkinPartitions::LodOf(leaf);
 	}
 
@@ -223,7 +226,8 @@ namespace DCLF::Scene
 		++c.ineligible[static_cast<std::size_t>(reason)];
 		a_out.reason = reason;
 		a_out.focusOnly = HiddenFocusCaster(entry, reason, leaf);
-		shadowOnly = reason != Ineligible::None && !Eligibility::DeferredToAccumulate(reason) && (Eligibility::ShadowOnlyCaster(reason, leaf) || a_out.focusOnly);
+		shadowOnly = reason != Ineligible::None && !Eligibility::DeferredToAccumulate(reason) && !RootAdmitted(entry, leaf.Type()) &&
+		             (Eligibility::ShadowOnlyCaster(reason, leaf) || a_out.focusOnly);
 		a_out.shadowOnly = shadowOnly;
 		if (reason != Ineligible::None && !Eligibility::DeferredToAccumulate(reason) && !shadowOnly) {
 			a_out.write = EvalResult::Write::Rejected;
@@ -252,7 +256,7 @@ namespace DCLF::Scene
 			reason = verdict.reason;
 			++c.classifyHits;
 		} else {
-			reason = Eligibility::Static(leaf, &descriptors);
+			reason = Eligibility::Static(leaf, &descriptors, nullptr, RootAdmitted(entry, leaf.Type()));
 			d.verdictSet = true;
 			d.verdict = verdict;
 			if (Eligibility::Cacheable(reason))
@@ -272,7 +276,8 @@ namespace DCLF::Scene
 		if (reason == Ineligible::Technique)
 			++c.techniqueRejects[descriptors.rejectedTechnique & 63];
 		a_out.focusOnly = HiddenFocusCaster(entry, reason, leaf);
-		shadowOnly = reason != Ineligible::None && !Eligibility::DeferredToAccumulate(reason) && (Eligibility::ShadowOnlyCaster(reason, leaf) || a_out.focusOnly);
+		shadowOnly = reason != Ineligible::None && !Eligibility::DeferredToAccumulate(reason) && !RootAdmitted(entry, leaf.Type()) &&
+		             (Eligibility::ShadowOnlyCaster(reason, leaf) || a_out.focusOnly);
 		a_out.shadowOnly = shadowOnly;
 		if (reason != Ineligible::None && !Eligibility::DeferredToAccumulate(reason) && !shadowOnly) {
 			a_out.write = EvalResult::Write::Rejected;
@@ -307,11 +312,12 @@ namespace DCLF::Scene
 				a_out.particleRows = Extensions::PaletteRowsOf(itemClass, leaf.geometry->particles.capacity);
 	}
 
-	void Coordinator::EvaluateShadowInputs(const SceneCapture::LeafView& leaf, EvalResult& a_out) const
+	void Coordinator::EvaluateShadowInputs(const SceneCapture::LeafView& leaf, bool a_rootAdmitted, EvalResult& a_out) const
 	{
 		using PropertyFlag = RE::BSShaderProperty::EShaderPropertyFlag;
 		const auto* shadowProperty = leaf.property;
-		const auto shadowReject = ShadowCasterReject(leaf);
+		// An object LOD shape without the LOD flags is LOD all the same: no shadow cull reaches its root.
+		const auto shadowReject = a_rootAdmitted ? ShadowReject::Lod : ShadowCasterReject(leaf);
 		a_out.shadowReject = static_cast<std::uint8_t>(shadowReject);
 		auto sampleDiffuse = [&]() {
 			if (a_out.shadowMaterial)
@@ -329,7 +335,7 @@ namespace DCLF::Scene
 		// LOD occludes neither occlusion map, since Precipitation::SetupMask culls the scene lists, which do not hold the LOD root.
 		constexpr std::uint64_t kLodFlags = static_cast<std::uint64_t>(PropertyFlag::kLODLandscape) | static_cast<std::uint64_t>(PropertyFlag::kLODObjects) |
 		                                    static_cast<std::uint64_t>(PropertyFlag::kHDLODObjects);
-		const bool lod = shadowProperty && (shadowProperty->flags & kLodFlags);
+		const bool lod = a_rootAdmitted || (shadowProperty && (shadowProperty->flags & kLodFlags));
 		const auto* occluderProperty = SceneCapture::LeafView::Lighting(leaf.property);
 		const bool occluderLeaf = occluderProperty && leaf.geometry;
 		const Api::OccluderLeaf occluder{ .flags = occluderLeaf ? occluderProperty->flags : 0u,
@@ -1572,6 +1578,7 @@ namespace DCLF::Scene
 		for (std::size_t i = 0; i < c.techniqueRejects.size(); ++i)
 			stats.techniqueRejects[i] += c.techniqueRejects[i];
 		stats.classifyHits += c.classifyHits;
+		stats.rootAdmitted += c.rootAdmitted;
 		stats.verdictsChecked += c.verdictsChecked;
 		stats.verdictsSkipped += c.verdictsSkipped;
 		leafStats.missing += c.leafMissing;

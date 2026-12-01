@@ -415,7 +415,8 @@ Each game runs from a lab slot, so several run at once (the idea comes from Ocul
 - `slots\<n>\game\`: the slot's game folder. The game folder's own files are copied (captures, dumps, logs and screenshots left
   out), with `steam_appid.txt`. `Data` is MO2's view of the game: the game's own Data, then each enabled mod by priority, then
   the staged build, then overwrite. Every CS mod in the mod list is left out but the staged one, and the run's `mods_off` are
-  left out too.
+  left out too. The run's `game.mods_on` (MO2 mods the profile leaves disabled, without plugins, such as a LOD output) go on top
+  of the enabled mods for that run only.
 - What a game or plugin may write is copied: configs anywhere (`.ini`, `.json`, `.toml`, `.yaml`, `.txt`, ...), every SKSE file but
   code, overwrite's files but its grass cache, and the staged build. Everything else is a hard link. A file is deleted before it is
   replaced, so nothing is ever written through a link into the installed game or a mod copy.

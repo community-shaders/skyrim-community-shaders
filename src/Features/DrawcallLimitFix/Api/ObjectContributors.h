@@ -72,6 +72,8 @@ namespace DCLF::Api
 	 *
 	 * - ported: its objects are DCLF's. False only when the contribution sets just the entry rule.
 	 * - propertyFlags: limits the objects to Lighting properties with any of these flags. 0 means every object of the type.
+	 * - rootClass: an ObjectClass, or 0xFF for none. An object without propertyFlags is the type's too when its category node is that
+	 *   class's category root, such as DynDOLOD's tree LOD shapes in object LOD blocks. Such objects never cast or occlude.
 	 * - itemClass: the FrameValues item class for its skinless objects that have a palette block.
 	 * - moves: its objects change every frame without events, such as a particle system's bounds, so they are placed every frame.
 	 * - entry: the entry class its objects get when under a parent of entry.parentKind.
@@ -91,6 +93,7 @@ namespace DCLF::Api
 		std::uint8_t geometryType = 0xFF;
 		bool ported = false;
 		std::uint64_t propertyFlags = 0;
+		std::uint8_t rootClass = 0xFF;
 		FrameValueItemClass itemClass{};
 		bool moves = false;
 		EntryRule entry;

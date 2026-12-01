@@ -8,28 +8,41 @@ and report lines named here are described in [dclf-validation.md](./dclf-validat
 
 The fixes below are in the code. No recorded run has yet shown the check that confirms each one.
 
--   **Newly loaded objects drawn opaque, then vanishing, then fading in.** `DCLFAlphaFade` fell back to the root row's `Initial` (the
-    mirror's fade at listing) until FadeStateCS's state reached t120. The seed (the node at the frame's start) was used only by
-    BuildDraws. The pairing of listings with seeds counted 144 generations listed at 1 but seeded at 0 (opaque, then gone, then fading
-    in), and 511 listed at 0 but seeded at 1 (a visible object missing for a frame). The fix: the seeds are a frame binding at t117
-    (`kFadeSeedsRegister`, answered with the pool's descriptor on the render thread: `FrameBindingSelect::index`), and the pixel stage
-    falls back to the seed as `SeedState` does. **Check:** walk into a forest with DCLF; new full trees should fade in like the
-    engine's, with no opaque first frame.
--   **Stood-in animated references that never fade freeze.** `SyncRootOwnership` (`Core/Handoff/PrimaryCull.cpp`) clears
-    kAccumulated (bit 26) on stood-in roots. The engine's animation gate (`FUN_1402cff60`, which `UpdateAnimationJob` and the
-    managed-node update call on `ref->Get3D()`) then stops updating roots that never fade: windmill sails, water wheels, flags,
-    Dwemer machinery. The fix: DCLF writes kAccumulated from its GPU visibility at `Main::Update`'s entry, and the gate skips the
-    roots whose fade DCLF writes. **Check:** `CS_DCLF_ACCUMULATED_PARITY=1`. `<- ANIM RATE` should show 0 differ, and never-fading
-    stood-in calls should be rejected only when written out of view. Run vp10 (tree-forest route) showed 0 differ, but no never-fading
-    stood-in root there (0 calls), nor at Riverwood (run rw1, 0 never-fading calls): no stood-in root that never fades was found
-    yet, so the never-fading half is unverified.
 -   **Stood-in BSTreeNode trees on the tree manager's tree list.** The tree list's loop (`FUN_140437e50`, list `+0x20`) visits
     a tree by its first child's multibound cull result, which no cull refreshes for a stood-in root. A stale "in" animates the
     tree every frame, and a stale "out" freezes it (`skyrim-engine-notes.md`, "Tree manager list (T7b5)"). The fix:
     `TreeAnimation` writes each stood-in tree's multibound result from DCLF's verdict around the loop's call, then restores the
     engine's value. **Check:** in the `tree animation list` line, "loops given DCLF's verdicts" > 0 where stood-in BSTreeNodes
     exist. **Blocked:** no `BSTreeNode` was found at Riverwood, Falkreath, Riften, Raven Rock or Morthal in the test load
-    order. `CS_DCLF_TREE_LIST_ALL` stays off until a load order with such trees shows the comparison clean.
+    order. `CS_DCLF_TREE_LIST_ALL` stays off until a load order with such trees shows the comparison clean. Checked again 2026-12-01 (lead
+    confirm): the test load order's loose meshes hold no `BSTreeNode` (its trees are Nature of the Wild Lands'), and Oculory's
+    LOD output adds none, so it stays blocked.
+
+## Fixed and confirmed in game
+
+Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Details in `plans/confirm.md`.
+
+-   **Newly loaded objects drawn opaque, then vanishing, then fading in (fade seeds, `kFadeSeedsRegister`).** Confirmed 2026-12-01
+    with `forest-walk` (Riverwood's water wheel, then judder-walk's run west through the pines at speed 300, three 120-frame
+    bursts). Guest and native-vulkan bursts in motion score like d3d11's (walk1/walk2: 777/1256 flickering tiles in guest,
+    867/1134 in native, 935/1288 in d3d11; the worst spikes are branches passing the camera), and no tree shows an opaque frame
+    before its fade (runs `1201-030421-confirm-guest-forest-walk-forest2-guest`, `1201-030138-confirm-native-vulkan-forest-walk-forest2-native`,
+    `1201-030107-confirm-d3d11-forest-walk-forest2-d3d11`).
+-   **Stood-in animated references that never fade froze (kAccumulated written from DCLF's visibility).** Confirmed 2026-12-01:
+    Riverwood's water wheel turns through the `forest-walk` wheel burst in guest and native-vulkan as in d3d11, and the new
+    report clause "stood-in roots with controllers N set, M cleared (names)" on the accumulated writes line shows DCLF writing
+    the bit on animated stood-in roots (`FarmhouseWindMillFan`, banners, doors, critters).
+-   **DynDOLOD-style LOD shapes without the LOD flags were drawn by nobody.** `Eligibility::Static` took a `BSSubIndexTriShape`
+    only with `kLODObjects | kHDLODObjects`, so tree LOD and passthru shapes in object LOD blocks were `NotTriShape`, and DCLF owns
+    the LOD root in guest and native. Shown 2026-12-01 with Oculory's object LOD for Tamriel (MO2 mod `Oculory LOD (CS lab)`,
+    lab runs only through `game.mods_on`; its blocks carry `objTreepassthru` and `objpassthru` shapes) in `lod-view`: d3d11 shows
+    the valley's tree LOD, guest and native-vulkan showed none, and guest logged 702,900 lit passes drawn by nobody every 300
+    frames. **Fix:** `Api::GeometryTypeContribution::rootClass`. Features/Lod names the LOD root, and a sub-index shape whose
+    category node is that root is taken without the flags; it draws with its own technique, never casts or occludes, and stays
+    out of the water reflection (which the engine draws with the LOD techniques only). After it guest and native-vulkan match
+    d3d11, the scene report counts about 5,500 such records, and the nobody count is left with two short windows at the teleport
+    (runs `1201-025038-confirm-guest-lod-view-lod-guest-after`, `...-native-vulkan-lod-view-lod-native-after`; before:
+    `1201-023458-...-lod-guest-before`, `1201-023700-...-lod-native-before`; reference `1201-023940-confirm-d3d11-lod-view-lod-d3d11`).
 
 ## Visible lighting defects
 
@@ -272,16 +285,8 @@ that a repeat is recognised. They are not chased unless one recurs with a DCLF o
     **Next:** count publication holes apart for flips that were deferred, and judge by the release check.
 -   **A hold's known effects.** During a hold, both terrain levels' LOD water registers, and a held block's segments are not
     updated. The map's hide-all is handled by flushing. These effects have not been measured visually.
--   **DynDOLOD LOD shapes without the LOD flags may be drawn by nobody (unconfirmed).** `Eligibility::Static`
-    (`Core/Scene/Model/Eligibility.cpp`) admits a `BSSubIndexTriShape` only when its shader property carries Features/Lod's
-    `kLODObjects | kHDLODObjects`. Ordinary object LOD (`.bto`) has them and DCLF draws it. DynDOLOD's 3D tree LOD and other
-    passthru LOD shapes inside its `.bto` files keep the full model's shader flags, so they come out `Ineligible::NotTriShape`; in
-    guest the flush latch then skips the engine's draw, and native has no engine draw. Found by reading the code
-    (`docs/development/plans/dclf-tree-wind-object-lod.md`); the test profile has no DynDOLOD output, so it is unconfirmed.
-    **Decision (2026-11-18):** admit every LOD shape under the LOD roots, flags or not, kept non-casting (`IsLodObject`), with a
-    matching rule for the water reflection. **Next:** confirm on a DynDOLOD install with `CS_DCLF_CENSUS=1` (look for
-    `NotTriShape` sub-index shapes under `lodLandRoot`), then admit them.
--   **Tree Wind does not sway object-LOD trees in DCLF.** Blocked by the entry above. Decided design: a buffer owned by Tree
+-   **Tree Wind does not sway object-LOD trees in DCLF.** No longer blocked: the shapes are DCLF's since 2026-12-01 (see Fixed
+    and confirmed in game). Decided design: a buffer owned by Tree
     Wind, read by device reference from record words 4-5, with the bend data built by background jobs under engine-read-window
     leases (plan: `dclf-tree-wind-object-lod.md`). **Improvement target:** that design copies vertices and computes bend data on
     the CPU. A better one would avoid the copies and the CPU work altogether (for example, derive the bend weights on the GPU from

@@ -196,6 +196,9 @@ namespace DCLF::Draws
 		// Main thread report counters for wide writes, chain walks and cell roots.
 		std::atomic<std::uint64_t> wideSet{ 0 }, wideCleared{ 0 }, wideUnchanged{ 0 }, wideNodesSet{ 0 }, wideNoChain{ 0 };
 		std::atomic<std::uint64_t> cellRootsSeen{ 0 }, cellRootsSet{ 0 };
+		// Main thread report counters for stood-in roots with controllers (water wheels, windmills), and the first names written.
+		std::atomic<std::uint64_t> animatedSet{ 0 }, animatedCleared{ 0 };
+		std::vector<std::string> animatedNames;
 		// Decode report counters since the last report.
 		std::atomic<std::uint64_t> batches{ 0 }, events{ 0 }, stale{ 0 }, busy{ 0 }, decodeNs{ 0 };
 		// Observer counters (<- ACCUMULATED).

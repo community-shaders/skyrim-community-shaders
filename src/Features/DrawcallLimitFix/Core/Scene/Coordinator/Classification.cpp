@@ -878,6 +878,13 @@ namespace DCLF::Scene
 		a_descriptors.decalWriteMode = 0;
 	}
 
+	bool Coordinator::RootAdmitted(const Tracked& a_tracked, std::uint8_t a_type) const
+	{
+		const auto rootClass = Extensions::GeometryTypeContributionOf(a_type).rootClass;
+		const auto* capture = categoryTaken.get();
+		return capture && a_tracked.categoryNode && rootClass < capture->classRoots.size() && a_tracked.categoryNode == capture->classRoots[rootClass];
+	}
+
 	bool Coordinator::HiddenFocusCaster(const Tracked& a_tracked, Ineligible a_reason, const SceneCapture::LeafView& a_leaf) const
 	{
 		if (a_reason != Ineligible::Hidden || !a_leaf || !Extensions::ParentAdmits(Api::EngineParent::Actor, Api::ParentLeaves::AllLeaves))

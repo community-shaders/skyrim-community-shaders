@@ -168,6 +168,8 @@ namespace DCLF
 			// Objects left native by Ineligible::Technique, by technique id. 63 is refraction.
 			std::array<std::uint32_t, 64> techniqueRejects{};
 			std::uint32_t classifyHits = 0;
+			// Records written of objects taken without their type's property flags under its class root, since the last report.
+			std::uint64_t rootAdmitted = 0;
 			// In ms. Measured only with CS_DCLF_PROFILE, so the loop makes no clock calls otherwise.
 			std::array<double, static_cast<std::size_t>(BuildPart::Count)> partMs{};
 			std::array<double, static_cast<std::size_t>(BuildPart::Count)> accumulatePartMs{};
@@ -789,6 +791,12 @@ namespace DCLF
 		std::int32_t NearestFadeNodeBsx(const SceneCapture::LeafView& a_leaf) const;
 		Ineligible ClassifyFrame(const Tracked& a_tracked) const;
 		/**
+		 * @brief Whether a_type's contribution takes this object without its property flags, as it hangs under the contribution's
+		 * class root (Api::GeometryTypeContribution::rootClass). Such an object never casts or occludes, as the engine's shadow and
+		 * occlusion culls never reach that root.
+		 */
+		bool RootAdmitted(const Tracked& a_tracked, std::uint8_t a_type) const;
+		/**
 		 * @brief Focus shadows register the target's subtree whole, hidden parts included. So a hidden actor part still casts there,
 		 * and no other engine view draws a hidden node.
 		 */
@@ -856,7 +864,7 @@ namespace DCLF
 		bool EvaluateStaticVerdict(const Tracked& a_tracked, const SceneCapture::LeafView& a_leaf,
 			EvalCounters& a_counters, EvalResult& a_out, PartTimer& a_timer) const;
 		void EvaluateRecordInputs(RE::BSGeometry* a_geometry, const SceneCapture::LeafView& a_leaf, EvalResult& a_out) const;
-		void EvaluateShadowInputs(const SceneCapture::LeafView& a_leaf, EvalResult& a_out) const;
+		void EvaluateShadowInputs(const SceneCapture::LeafView& a_leaf, bool a_rootAdmitted, EvalResult& a_out) const;
 		void EvaluateClassified(RE::BSGeometry* a_geometry, const Tracked& a_tracked, EvalCounters& a_counters, EvalResult& a_out) const;
 		std::pair<bool, std::uint32_t> PerFrameMerge(const Tracked& a_tracked, const EvalResult& a_result);
 		static std::pair<bool, std::uint32_t> PerFrameFrom(std::uint32_t a_traits, Ineligible a_reason, bool a_mayRecord);

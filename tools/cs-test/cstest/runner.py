@@ -323,8 +323,21 @@ def set_ini_values(text, values):
 
 
 def mods_for_run(lab, harness, log=print):
-    """The enabled mods, those without the run's mods_off, and the plugin files of the mods it turns off."""
+    """The enabled mods with the run's mods_on, those without its mods_off, and the plugin files of the mods it turns off.
+
+    A mods_on mod goes on top of the enabled ones. It must have no plugin, since plugins.txt is the profile's."""
     mods = lab.enabled_mods()
+    for mod in harness.get("mods_on", []):
+        folder = lab.paths.mods / mod
+        if mod in mods:
+            log(f"warning: mods_on names '{mod}', which the mod list already enables")
+        elif not folder.is_dir():
+            raise lab_mod.LabError(f"mods_on names '{mod}', but {folder} does not exist")
+        elif lab_mod.plugins_of(folder):
+            raise lab_mod.LabError(f"mods_on names '{mod}', which has plugins; enable it in the profile instead")
+        else:
+            mods.append(mod)
+            log(f"Mod on for this run: {mod}")
     off = []
     for mod in harness["mods_off"]:
         if mod in mods:

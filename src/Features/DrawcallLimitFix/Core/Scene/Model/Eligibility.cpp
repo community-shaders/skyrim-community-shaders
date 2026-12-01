@@ -97,7 +97,7 @@ namespace DCLF::Eligibility
 		}
 	}
 
-	Ineligible Static(const SceneCapture::LeafView& a_leaf, LightingDescriptors* a_descriptors, const AccumulatedPass* a_accumulated)
+	Ineligible Static(const SceneCapture::LeafView& a_leaf, LightingDescriptors* a_descriptors, const AccumulatedPass* a_accumulated, bool a_rootAdmitted)
 	{
 		if (!a_leaf)
 			return Ineligible::NotTriShape;
@@ -109,11 +109,12 @@ namespace DCLF::Eligibility
 		// A BSMultiIndexTriShape draws every pass as a tri-shape except its main-pass layer (hint 12), which draws from the second index list
 		// as DCLF's layer object. Shadow modes register only the main property's passes (FUN_1414b2a60), so it casts as a tri-shape.
 		const bool multiIndex = type == RE::BSGeometry::Type::kMultiIndexTriShape;
-		// A geometry type a contribution takes by its property flags, such as object LOD's BSSubIndexTriShape drawn by visible segment runs.
+		// A geometry type a contribution takes by its property flags, such as object LOD's BSSubIndexTriShape drawn by visible segment runs,
+		// or without them under the contribution's class root, such as DynDOLOD's tree LOD in the same blocks.
 		bool flaggedShape = false;
 		if (const auto& flagged = Extensions::GeometryTypeContributionOf(g.type); flagged.propertyFlags) {
 			const auto* flaggedProperty = SceneCapture::LeafView::Lighting(a_leaf.property);
-			if (flaggedProperty && (flaggedProperty->flags & flagged.propertyFlags)) {
+			if (flaggedProperty && ((flaggedProperty->flags & flagged.propertyFlags) || a_rootAdmitted)) {
 				if (!flagged.ported)
 					return Ineligible::Lod;
 				flaggedShape = true;

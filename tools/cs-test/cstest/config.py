@@ -30,7 +30,8 @@ FIXED = {
     "build": {"stage": str, "shader_cache": str},
     # game.data_files: folders under tools/cs-test/data copied into the slot's Data for the run only (test-only assets).
     # game.god_mode: a console "tgm" at world-ready before the config's own world-ready steps (see god_mode_steps).
-    "game": {"save": str, "cell": str, "mods_off": list, "autoload_mod": str, "uncapped": bool, "data_files": list, "god_mode": bool},
+    # game.mods_on: MO2 mods the profile leaves disabled, put on top of the enabled ones for the run only (plugin-free mods only).
+    "game": {"save": str, "cell": str, "mods_off": list, "mods_on": list, "autoload_mod": str, "uncapped": bool, "data_files": list, "god_mode": bool},
     "timeouts": {"launch": int, "compile": int, "load": int, "step_wait": int},
     # expect.shot_refs: the shots compared with their kept references after a passed run (shotref.py); expect.flicker: the
     # bursts' limits (flicker.py); expect.sched: the census's limits (sched.py). All the harness's, not the game's.
@@ -365,6 +366,7 @@ def flatten(merged, schema, name):
         "stage": build.get("stage", ""),
         "shader_cache": build.get("shader_cache", "warm"),
         "mods_off": mods_off,
+        "mods_on": list(game.get("mods_on", [])),
         "uncapped": uncapped,
         "data_files": list(game.get("data_files", [])),
         "presentmon": presentmon,
