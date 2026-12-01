@@ -2274,3 +2274,33 @@ pushes until the user is back.
      configs fgcost, fgcost-dlss. Director merge f90c863e9; check for 319-320 (/O2, dir3, f90c863e9): quick in four modes,
      guest menu-main-load, native-vulkan fgcost and fgcost-dlss (foreground, displays held), guest fg, full non-unity build
      passed; guest resize failed only on the Exponential Height Fog graph_frames expectation, which lead resize owns.
+321. **confirm: built DCLF fixes confirmed in game; object LOD without the LOD flags is admitted** ([confirm.md](confirm.md)).
+     Fade seeds and the stood-in never-fading animated roots hold on a forest walk and at Riverwood's wheel. Object LOD shapes
+     that carry no LOD flags (DynDOLOD-style tree LOD, made here with Oculory) are admitted under the LOD root as
+     non-casting LOD with no reflection (`rootClass`), and checked with Oculory's Tamriel LOD (`game.mods_on`). The
+     BSTreeNode tree list stays blocked until a load order has such trees. Director merge cae25b66d.
+322. **resize: window drags, growth and mid-drag shots no longer lose the device** ([resize.md](resize.md)). Vulkan makes
+     swapchain images at the surface's size, which differed from the asked size in 21 of 42 drag resizes, and the present
+     copy wrote past them; it is now bounded by the images' size (BasicRHI `Swapchain::Extent`, branch
+     fix/swapchain-extent). A screenshot armed before a smaller framebuffer version copied at the armed size; it is clamped
+     to the run's adopted size. A larger screen's luminance steps and SAO mips are declared up front (every luminance
+     target with UAV, since they swap roles). Native post steps size from the adopted targets; TAA suspends with the
+     upscaler; the dynamic-res upsample gets its constant row. resize counts the shared fog volume. Left: the upsample is
+     magnified while a window is sized or moved with an SDK upscaler. Director merge 95fe76274.
+323. **coldstart: texture tags serialized, references regenerated, cold boots pass** ([coldstart.md](coldstart.md)). DXVK's
+     private data has no lock, and the GetTexture hook tagged one texture from two threads; `TagGameTexture` takes one
+     mutex (a DXVK-side lock is the general fix, not done). switches.json is regenerated from a dump. 23 configs' stale
+     references (older than d26d59d75, 20-50 brighter now) were regenerated after looking at every shot. Cold boots pass
+     in guest, native Vulkan and native D3D12 (config cold-boot); a graph screenshot is lost only after 600 capture points
+     and 30 s. 511 and 557 no longer reproduce. Written up, not changed: the ORG setup batch (63-69 s Vulkan, 15 s D3D12)
+     and guest's stage-5 hold (~0.6 ms main thread per lane pass, for the snapshot work). Director merge 63d7b46d7.
+     Check for 321-323 (/O2, dir3, 6731ebbe3): quick in four modes, guest resize, native-vulkan window-drag (displays
+     held), window-grow in guest and native-vulkan, native-vulkan lod-view, forest-walk in native-vulkan and guest, full
+     non-unity build passed.
+324. **fginn: frame generation needs no epoch separator** ([fginn.md](fginn.md)). FG's inputs are passes inside the UI
+     stage's epoch in every graph mode; guest's interpolation runs behind the late-epoch separator and DXVK's
+     descriptor-binding presenter blit; native Vulkan presents after graph lists on descriptor buffers, where in-list
+     upscalers are clean; native D3D12 has no Vulkan work. Checked at the Sleeping Giant Inn in motion (guest and native
+     Vulkan, FSR-FG and DLSS-G, ~2,000 window grabs per run, no corruption). The FSR-FG startup hang did not reproduce in
+     31 boots, 9 with a focus change at the swap chain recreate. Comments and test tools only (wingrab.py, focusflip.py,
+     configs fginn, fginn-dlss, fgboot). Its runs found the guest load crash, queued as item F. Director merge 39b0ead87.
