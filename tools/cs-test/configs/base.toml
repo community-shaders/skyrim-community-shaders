@@ -21,3 +21,7 @@ debug = "hang"               # DXVK's hang markers (DRED on D3D12); on for every
 
 [vk]
 loader_layers_disable = "*nsight*,*fossilize*"   # a stale Nsight implicit layer crashes Vulkan runs; Steam's fossilize layer crashes vkCreateDevice when DXVK enables its debug extensions (DXVK_DEBUG=hang with crash markers, the ISA dump)
+
+# The lab mirrors MO2's overwrite, which holds the user's saved settings. The performance overlay covers shots, so runs turn it off.
+[saved_settings.Menu]
+ShowPerformanceOverlay = false
