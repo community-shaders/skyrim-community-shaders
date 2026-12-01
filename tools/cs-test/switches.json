@@ -966,6 +966,41 @@
 			"description": "seconds without progress before the hang watchdog writes its report (default 15)"
 		},
 		{
+			"name": "CS_HAVOK_PROBES",
+			"key": "cs.havok_probes",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "1: with CS_HAVOK_SPLIT=queue, S0's probes too (the world lock's users, keyframed drives, setters, callbacks); observe always has them (havok-design.md, havokq.md)"
+		},
+		{
+			"name": "CS_HAVOK_SPLIT",
+			"key": "cs.havok_split",
+			"type": "enum",
+			"default": "off",
+			"choices": [
+				"off",
+				"observe",
+				"queue",
+				"async"
+			],
+			"kind": "test",
+			"family": "cs",
+			"description": "off (default)|observe|queue|async: the Havok world split (Simulation/Physics.h, havok-design.md). observe: S0's probes only; queue: keyframed body drives and the lane step's time go through a per-step input set applied at the step's start; async: H2's, acts as queue for now"
+		},
+		{
+			"name": "CS_HAVOK_WATCH",
+			"key": "cs.havok_watch",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "1: with S0's probes, data breakpoints on the player's controller phantom, a player body, an NPC body and the Havok step time, re-armed every 5 s; hits counted by thread and world lock (not with CS_SIM_LANE_WATCH)"
+		},
+		{
 			"name": "CS_LAND_QUAD_BUILD",
 			"key": "cs.land_quad_build",
 			"type": "string",
