@@ -235,7 +235,7 @@ void SkySync::DisableOnConflict(std::string_view conflictName)
 void SkySync::OnSkyUpdateColors(RE::Sky* sky)
 {
 	if (!settings.Enabled || !active || !sky) {
-		flashWeight = 0.0f;
+		directionalFlashActive = false;
 		return;
 	}
 
@@ -244,8 +244,7 @@ void SkySync::OnSkyUpdateColors(RE::Sky* sky)
 	const float flash = GetDirectionalFlash(sky);
 	const RE::NiColor flashLight{ std::min(flash, dirLight.red), std::min(flash, dirLight.green), std::min(flash, dirLight.blue) };
 	dirLight = (dirLight - flashLight) * GetLightFactor(settings.DimSunlightUnderHorizon) + flashLight;
-	const float totalLight = dirLight.red + dirLight.green + dirLight.blue;
-	flashWeight = totalLight > 0.0f ? (flashLight.red + flashLight.green + flashLight.blue) / totalLight : 0.0f;
+	directionalFlashActive = flashLight.red > 0.0f || flashLight.green > 0.0f || flashLight.blue > 0.0f;
 
 	if (gVolumetricLighting)
 		gVolumetricLighting->intensity *= GetLightFactor(settings.DimVolumetricLighting);
@@ -914,13 +913,11 @@ void SkySync::ShadowFader::Update(const RE::Sky* sky, RE::NiPoint3 dirs[], float
 
 void SkySync::ShadowFader::SetLighting(const RE::Sky* sky, RE::NiPoint3 dir)
 {
-	// Steer towards the strike for as long as the flash outshines the caster
-	if (const float flashWeight = globals::features::skySync.flashWeight; flashWeight > 0.0f) {
-		dir = dir + (ZenithDirection - dir) * flashWeight;
-		if (dir.Unitize() <= FLT_EPSILON)
-			dir = ZenithDirection;
-	}
-	ClampDirection(dir);
+	// Lightning strikes from overhead: hold the light there for the whole visible flash, not just while it outshines the caster
+	if (globals::features::skySync.directionalFlashActive)
+		dir = ZenithDirection;
+	else
+		ClampDirection(dir);
 
 	RE::NiMatrix3& m = sky->sun->light->local.rotate;
 	m.entry[0][0] = -dir.x;
