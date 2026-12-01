@@ -5,6 +5,7 @@
 #include "I18n/I18n.h"
 #include "SkySync.h"
 #include "State.h"
+#include "Utils/Hash.h"
 #include "Utils/Moon.h"
 
 #include <array>
@@ -49,18 +50,6 @@ namespace
 	{
 		return { std::lerp(a.ring, b.ring, t), std::lerp(a.plates, b.plates, t), std::lerp(a.columns, b.columns, t),
 			std::lerp(a.parhelic, b.parhelic, t), std::lerp(a.washout, b.washout, t), std::lerp(a.wobble, b.wobble, t) };
-	}
-
-	// Repeatable random number from 0 to 1 for a day or night and a salt
-	float Roll(uint32_t a_seed, uint32_t a_salt)
-	{
-		uint32_t x = a_seed * 747796405u + a_salt * 2891336453u;
-		x ^= x >> 16;
-		x *= 0x7feb352du;
-		x ^= x >> 15;
-		x *= 0x846ca68bu;
-		x ^= x >> 16;
-		return static_cast<float>(x & 0xFFFFFF) / static_cast<float>(0x1000000);
 	}
 
 	float GetGlare(const RE::TESWeather* a_weather, float a_range)
@@ -135,10 +124,10 @@ namespace
 	{
 		float spell = 0.0f;
 		for (uint32_t i = 0; i < 3; ++i) {
-			if (i > 0 && Roll(a_seed, 10 + i) > 0.9f - 0.3f * i)
+			if (i > 0 && Util::Random01(a_seed, 10 + i) > 0.9f - 0.3f * i)
 				continue;
-			const float center = a_start + 1.0f + 10.0f * Roll(a_seed, 20 + i);
-			const float half = 0.5f + 1.5f * Roll(a_seed, 30 + i);
+			const float center = a_start + 1.0f + 10.0f * Util::Random01(a_seed, 20 + i);
+			const float half = 0.5f + 1.5f * Util::Random01(a_seed, 30 + i);
 			const float t = std::clamp((std::abs(a_hours - center) - half) / kSpellFadeHours, 0.0f, 1.0f);
 			spell = std::max(spell, 1.0f - t * t * (3.0f - 2.0f * t));
 		}
@@ -210,7 +199,7 @@ AtmosphericOptics::DayType AtmosphericOptics::GetDay(Display& o_display, float& 
 	const bool night = IsNight();
 	const uint32_t period = GetDayIndex(night ? 0.5f : 0.0f);
 	const uint32_t seed = period * 2u + (night ? 1u : 0u);
-	auto roll = [seed](uint32_t salt) { return Roll(seed, salt); };
+	auto roll = [seed](uint32_t salt) { return Util::Random01(seed, salt); };
 
 	// Sun dogs alone and ring days are the common ones, hazy days less so
 	const float pick = roll(3);
@@ -296,7 +285,7 @@ void AtmosphericOptics::SetMoons(CommonBufferData& o_data) const
 		return;
 	o_data.MoonLight = { GetMoonLight(sky->masser), GetMoonLight(sky->secunda) };
 	// Droplet size is rolled per night, so it holds across midnight
-	const float droplet = std::lerp(kDropletMin, kDropletMax, Roll(GetDayIndex(0.5f), 5));
+	const float droplet = std::lerp(kDropletMin, kDropletMax, Util::Random01(GetDayIndex(0.5f), 5));
 	const float t = std::clamp(sky->currentWeatherPct, 0.0f, 1.0f);
 	const float corona = std::lerp(GetCoronaWeather(sky->lastWeather), GetCoronaWeather(sky->currentWeather), t) * settings.CoronaBrightness;
 	o_data.Moons = { droplet, corona, settings.PillarBrightness, settings.MoonBrightness };
