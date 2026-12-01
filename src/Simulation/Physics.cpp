@@ -317,7 +317,8 @@ namespace Simulation::Physics
 		bool Record(RE::bhkRigidBody* a_body, const float* a_position, const float* a_rotation)
 		{
 			if (!WorldOf(a_body)) {
-				g_stats.direct.fetch_add(1, std::memory_order_relaxed);
+				if (Counting())
+					g_stats.direct.fetch_add(1, std::memory_order_relaxed);
 				return false;
 			}
 			Entry entry{ .body = a_body, .stepTime = StepTimeNow() };
@@ -330,13 +331,15 @@ namespace Simulation::Physics
 				std::copy_n(entry.position, 4, kept.position);
 				std::copy_n(entry.rotation, 4, kept.rotation);
 				kept.stepTime = entry.stepTime;
-				g_stats.replaced.fetch_add(1, std::memory_order_relaxed);
+				if (Counting())
+					g_stats.replaced.fetch_add(1, std::memory_order_relaxed);
 				return true;
 			}
 			a_body->IncRefCount();
 			g_setIndex.emplace(a_body, static_cast<std::uint32_t>(g_set.size()));
 			g_set.push_back(entry);
-			g_stats.queued.fetch_add(1, std::memory_order_relaxed);
+			if (Counting())
+				g_stats.queued.fetch_add(1, std::memory_order_relaxed);
 			return true;
 		}
 
@@ -347,9 +350,11 @@ namespace Simulation::Physics
 		{
 			if (!g_time.valid.exchange(false, std::memory_order_acq_rel))
 				return;
-			g_stats.timeKept.fetch_add(1, std::memory_order_relaxed);
+			if (Counting())
+				g_stats.timeKept.fetch_add(1, std::memory_order_relaxed);
 			if (*g_frameDelta != g_time.frameDelta || *g_stepSize != g_time.stepSize) {
-				g_stats.timeRestored.fetch_add(1, std::memory_order_relaxed);
+				if (Counting())
+					g_stats.timeRestored.fetch_add(1, std::memory_order_relaxed);
 				*g_frameDelta = g_time.frameDelta;
 				*g_stepSize = g_time.stepSize;
 			}
