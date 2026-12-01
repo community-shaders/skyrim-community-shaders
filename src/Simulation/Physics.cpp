@@ -59,6 +59,8 @@ namespace Simulation::Physics
 		// The Havok step's time globals: bhkWorld::SetFrameDelta's frame delta (the time the next step advances) and step size.
 		float* g_frameDelta = nullptr;  // SE 512261 / AE 389089
 		float* g_stepSize = nullptr;    // SE 512263 / AE 389091
+		float* g_carry = nullptr;       // the time over the cap, carried: SE 525047 / AE 411517
+		const std::uint32_t* g_maxSteps = nullptr;  // uMaxNumPhysicsStepsPerUpdate:HAVOK's value: SE 512291 / AE 389139
 
 		thread_local std::uint32_t t_stepDepth = 0;
 		thread_local bool t_inStep = false;            // this thread runs the step (its outermost call)
@@ -214,6 +216,8 @@ namespace Simulation::Physics
 			std::atomic<std::uint64_t> queued{ 0 }, replaced{ 0 }, direct{ 0 }, applied{ 0 }, dropped{ 0 }, setMax{ 0 }, applyNs{ 0 };
 			std::atomic<std::uint64_t> timeKept{ 0 }, timeRestored{ 0 }, driveTimeDiffers{ 0 }, settersBeside{ 0 };
 			std::atomic<std::uint64_t> drainEntries{ 0 };
+			// Lane steps' game time against what the steps advanced (decoupled), in microseconds, and the lane steps whose cap was raised.
+			std::atomic<std::uint64_t> laneUs{ 0 }, advanceUs{ 0 }, capRaised{ 0 };
 		};
 		Stats g_stats;
 
@@ -222,7 +226,7 @@ namespace Simulation::Physics
 			auto& s = g_stats;
 			for (auto* a : { &s.steps, &s.stepNs, &s.stepMaxNs, &s.warm, &s.warmNs, &s.psi, &s.cellJobs, &s.cellNs, &s.ragdollJobs, &s.ragdollNs, &s.tailBesideSteps, &s.passes, &s.mainOnly,
 					 &s.firstAfterStep, &s.firstWithLock, &s.gapNs, &s.waits, &s.waitNs, &s.waitMaxNs, &s.queued, &s.replaced, &s.direct, &s.applied, &s.dropped, &s.setMax, &s.applyNs,
-					 &s.timeKept, &s.timeRestored, &s.driveTimeDiffers, &s.settersBeside, &s.drainEntries })
+					 &s.timeKept, &s.timeRestored, &s.driveTimeDiffers, &s.settersBeside, &s.drainEntries, &s.laneUs, &s.advanceUs, &s.capRaised })
 				a->store(0, std::memory_order_relaxed);
 			for (auto& h : s.waitHist)
 				h.store(0, std::memory_order_relaxed);
@@ -374,14 +378,18 @@ namespace Simulation::Physics
 					ApplySet();
 				}
 				const bool tail = Lane::TailOutstanding();
+				const float advance = *g_frameDelta;
 				const auto start = NowNs();
 				const auto result = func(a_world, a_flags, a_c, a_d);
 				const auto ns = NowNs() - start;
 				g_stepThread.store(0, std::memory_order_release);
 				t_inStep = false;
 				--t_stepDepth;
-				if (!warm)
+				if (!warm) {
 					g_lastStepNs.store(ns, std::memory_order_relaxed);
+					if (Counting() && Lane::GetMode() == Lane::Mode::Decoupled)
+						g_stats.advanceUs.fetch_add(static_cast<std::uint64_t>(advance * 1e6f), std::memory_order_relaxed);
+				}
 				if (Counting()) {
 					auto& s = g_stats;
 					if (warm) {
@@ -818,9 +826,11 @@ namespace Simulation::Physics
 				per(s.waitNs.load(), s.waits.load()), s.waitMaxNs.load() / 1e6, per(s.waitNs.load(), mainOnly), s.waitHist[0].load(), s.waitHist[1].load(), s.waitHist[2].load(),
 				s.waitHist[3].load(), s.waitHist[4].load(), s.waitHist[5].load());
 			logger::info("[Physics] segment '{}' input set ({}): {} drives queued, {} replaced, {} direct (no world), {} applied ({:.3f} ms a step), {} dropped, at most {} a step; "
-						 "{} applied with another step time than the call would have read; step time kept {} times, put back {}; body setters beside a step {}; collision damage entries drained {}",
+						 "{} applied with another step time than the call would have read; step time kept {} times, put back {}; body setters beside a step {}; collision damage entries drained {}; "
+						 "decoupled lane steps {:.3f} s, the steps advanced {:.3f} s, cap raised {} times",
 				g_segment, g_queue ? "on" : "off", s.queued.load(), s.replaced.load(), s.direct.load(), s.applied.load(), per(s.applyNs.load(), steps), s.dropped.load(), s.setMax.load(),
-				s.driveTimeDiffers.load(), s.timeKept.load(), s.timeRestored.load(), s.settersBeside.load(), s.drainEntries.load());
+				s.driveTimeDiffers.load(), s.timeKept.load(), s.timeRestored.load(), s.settersBeside.load(), s.drainEntries.load(), s.laneUs.load() / 1e6,
+				s.advanceUs.load() / 1e6, s.capRaised.load());
 			if (g_probes) {
 				// By kind and thread class.
 				std::array<std::array<std::uint64_t, kClasses>, kKinds> counts{};
@@ -984,6 +994,22 @@ namespace Simulation::Physics
 	{
 		if (!g_installed || !g_frameDelta)
 			return;
+		if (Counting())
+			g_stats.laneUs.fetch_add(static_cast<std::uint64_t>(g_frameDelta[1] * 1e6f), std::memory_order_relaxed);
+		if (g_queue && *g_carry > 1e-6f && *g_maxSteps) {
+			// The cap (uMaxNumPhysicsStepsPerUpdate psi steps) dropped part of the lane step: its psi step follows the main passes' rate
+			// (SSE Display Tweaks sets fMaxTime from the frame time), and the main-only passes' own SetFrameDelta calls spend the carry. The
+			// lane step takes its whole time in the same number of psi steps, as the engine would at the lane's rate, up to 1/30 s each.
+			const float want = *g_frameDelta + *g_carry;
+			const float size = want / static_cast<float>(*g_maxSteps);
+			if (size <= 1.0f / 30.0f) {
+				*g_stepSize = (std::max)(*g_stepSize, size);
+				*g_frameDelta = want;
+				*g_carry = 0.0f;
+				if (Counting())
+					g_stats.capRaised.fetch_add(1, std::memory_order_relaxed);
+			}
+		}
 		g_laneFrameDelta.store(*g_frameDelta, std::memory_order_relaxed);
 		if (!g_queue)
 			return;
@@ -1024,6 +1050,8 @@ namespace Simulation::Physics
 		g_probes = split == Split::Observe || Switches::On("CS_HAVOK_PROBES");
 		g_frameDelta = reinterpret_cast<float*>(REL::RelocationID(512261, 389089).address());
 		g_stepSize = reinterpret_cast<float*>(REL::RelocationID(512263, 389091).address());
+		g_carry = reinterpret_cast<float*>(REL::RelocationID(525047, 411517).address());
+		g_maxSteps = reinterpret_cast<const std::uint32_t*>(REL::RelocationID(512291, 389139).address());
 
 		bool ok = true;
 		const auto detour = [&]<class T>(T*, REL::RelocationID a_id) {
