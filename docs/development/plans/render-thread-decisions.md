@@ -2304,3 +2304,32 @@ pushes until the user is back.
      Vulkan, FSR-FG and DLSS-G, ~2,000 window grabs per run, no corruption). The FSR-FG startup hang did not reproduce in
      31 boots, 9 with a focus change at the swap chain recreate. Comments and test tools only (wingrab.py, focusflip.py,
      configs fginn, fginn-dlss, fgboot). Its runs found the guest load crash, queued as item F. Director merge 39b0ead87.
+325. **rd: DCLF sees four more engine writers; world membranes and actor refraction are open gaps** ([rd.md](rd.md)).
+     SceneWriterFramework ABI minor 6 (branch rd/writers) hooks Papyrus `EnableImpl` (it resets LOD type 9 inline), the
+     alpha test-ref controller, `NiAVObject::SetRefraction` (material +0x84) and the Effect `SetMaterialAlpha`, plus the
+     effect data store (hook 63, no subscriber yet). The survey's other writers were already covered: NiVisController's
+     store is an SWF hidden-flag site, controlled nodes update every frame, LLF reads light colour and fade each capture,
+     and SWF 30 handles Lighting float type 12. The stats line splits NotTriShape by geometry type; vanilla scenes have only
+     type 4, so types 5/6/9-13 wait for a mod scene. Found and filed, both from before this branch: world membranes are
+     drawn by nobody in graph modes, and actor refraction is wrong there (lead membrane). Configs writers, script-fade.
+     Director merge c5e85fbdb.
+326. **ra: every engine vertex and index buffer creator is served by ORG** ([ra.md](ra.md)). The five creators that were
+     missing (skinned, land and runtime-built buffers) are detoured with one template that takes each function's own
+     signature; `Utility::CreateTriShape` calls its FromMemory creator and needs no detour. Guest serves ~15,800 engine
+     buffers with 0 fallbacks (native the same), DXVK's allocation falls 152 -> 104 MB, and SE 1.5.97 serves with 0
+     fallbacks. The buffer census (`CS_ORG_BUFFER_CENSUS`) finds last references dropped only on the main and movie threads
+     (a CS host worker on SE); any thread is safe because ORG buffers retire through the tripwire queue the render thread
+     drains. Left: native Vulkan holds ~64 MB more device-local memory; the dynamic creators had no calls.
+     Director merge 9dc2b8c38. Check for 325-326 (/O2, dir3, 9dc2b8c38): quick in four modes, writers in guest and
+     native-vulkan, native-vulkan script-fade, vram-loads in three graph modes (guest with the census), guest lane-combat,
+     native-vulkan forest-walk (one route stuck at a rock, rerun passed), full non-unity build passed.
+327. **rc: the survey's live reads were already game-side; the drawn world FOV is fixed** ([rc.md](rc.md)). Ambient
+     specular, the shader timers, the UV-scroll index, the character light, fog w and invFrameBufferRange are captured by
+     DCLF's frame ticket, the water port, the sky ticket, Grass and the ImageSpace block; the detector now sees the raw
+     address reads, and native's render half reads none live. ShadowBuild's UV-scroll index stays live until phase 3 moves
+     it with the shadow material texcoords. The "DoF INI values" are the underwater fog the water update writes (renamed
+     `underwaterFog`, already captured after the update). `Util::GetWorldFOVDegrees` read two unrelated globals (on SE a
+     tan term, so Streamline got ~1 degree); it, the core block and Effects11 now read SceneGraph+0x13C (worldFOV +
+     fovOffset). UnifiedWater's map-menu sink no longer writes the scene from the UI job. Director merge f060599af. Check
+     (/O2, dir3, 4a7cc0588): quick in four modes, upscalers in native-vulkan and guest, native-river, ui-menus in
+     native-vulkan and native-d3d12, guest fg, full non-unity build passed.
