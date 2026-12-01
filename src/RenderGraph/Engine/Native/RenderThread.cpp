@@ -12,6 +12,7 @@
 #include "RenderGraph/Engine/Targets/EngineTargets.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/Switches.h"
 #include "Snapshot/FaceTint.h"
 #include "Snapshot/FrameSnapshot.h"
 #include "Snapshot/Publication.h"
@@ -27,6 +28,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -95,6 +97,69 @@ namespace RenderGraph::Engine::Native::RenderThread
 				RenderHalf();
 			}
 		}
+
+		/**
+		* @brief Renderer::End's body (SE 75461 / AE 77246) without its waits, while Reflex paces renders: the frame timer's start, the
+		* Present through the swap chain (CS's Present hook), the frame flag Begin set, the frame timer's end. Left out: bLockFramerate's
+		* busy-wait and the Present call site, which SSE Display Tweaks replaces with its own busy-waiting limiter. Both would wait after
+		* the record, on top of Reflex's sleep before the frame, which holds their limit instead (ExternalLimits). The timer calls and the
+		* flag are read from End's own code, checked byte by byte; false (End runs as it is) without Reflex, with CS_PACING_EXTERNAL_LIMIT=0,
+		* or when End's code is not the engine's. Render thread.
+		*/
+		bool EndWithoutWaits(RE::BSGraphics::Renderer* a_renderer)
+		{
+			struct Body
+			{
+				void (*timerStart)(std::int32_t) = nullptr;
+				void (*timerEnd)(std::int32_t) = nullptr;
+				std::uint8_t* frameFlag = nullptr;
+			};
+			static const Body s_body = [] {
+				Body body;
+				if (Switches::Value("CS_PACING_EXTERNAL_LIMIT") == "0")
+					return body;
+				const auto end = REL::RelocationID(75461, 77246).address();
+				const auto rel32 = [](std::uintptr_t a_at) {
+					std::int32_t value = 0;
+					std::memcpy(&value, reinterpret_cast<const void*>(a_at), sizeof(value));
+					return value;
+				};
+				const auto* bytes = reinterpret_cast<const std::uint8_t*>(end);
+				// mov ecx, 1; call timer start
+				const std::uintptr_t start = 0x9, flag = REL::Relocate(0x5B, 0xC6), tail = REL::Relocate(0x66, 0xD1);
+				const bool ok = bytes[0x4] == 0xB9 && bytes[start] == 0xE8 && bytes[flag] == 0xC6 && bytes[flag + 1] == 0x05 && bytes[flag + 6] == 0x00 &&
+				                bytes[flag - 5] == 0xB9 && bytes[tail] == 0xE9;
+				if (!ok) {
+					logger::warn("[ORG native] Renderer::End's code is not the engine's; it runs with its waits");
+					return body;
+				}
+				body.timerStart = reinterpret_cast<void (*)(std::int32_t)>(end + start + 5 + rel32(end + start + 1));
+				body.timerEnd = reinterpret_cast<void (*)(std::int32_t)>(end + tail + 5 + rel32(end + tail + 1));
+				body.frameFlag = reinterpret_cast<std::uint8_t*>(end + flag + 7 + rel32(end + flag + 2));
+				return body;
+			}();
+			if (!s_body.timerStart || !Streamline::GetSingleton()->IsReflexSupported() || !globals::d3d::swapChain)
+				return false;
+			s_body.timerStart(1);
+			globals::d3d::swapChain->Present(a_renderer->GetRuntimeData().presentInterval, 0);
+			*s_body.frameFlag = 0;
+			s_body.timerEnd(1);
+			return true;
+		}
+
+		// Main::SetActive's flag (Main +0x13), published by its writer for the render thread.
+		std::atomic<bool> g_deactivated{ false };
+
+		/** @brief Main::SetActive (SE 35598, AE 36606), on the window's thread: publishes whether the game is deactivated. */
+		struct SetActive
+		{
+			static void thunk(RE::Main* a_main, bool a_active)
+			{
+				func(a_main, a_active);
+				g_deactivated.store(!a_main->GetRuntimeData().gameActive, std::memory_order_release);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
 
 		/** @brief Main::DrawFrame (SE 35556, AE 36555): a producer that renders on the game thread parks the render thread first. */
 		struct DrawFrame
@@ -361,6 +426,19 @@ namespace RenderGraph::Engine::Native::RenderThread
 			const StallProbe::RenderScope probe(StallProbe::RenderPart::Reflex);
 			Streamline::GetSingleton()->ReflexSleepRender();
 		}
+		// A deactivated game (Main::SetActive(false), which bAlwaysActive prevents) draws nothing: the engine's message loop skips
+		// Main::Update and sleeps 50 ms a pass. The render thread renders the last snapshot at that pace instead of at full rate.
+		if (t_renderThread) {
+			static const bool s_pace = !Switches::Off("CS_NATIVE_INACTIVE_PACE");
+			static bool s_inactive = false;
+			const bool inactive = s_pace && g_deactivated.load(std::memory_order_acquire);
+			if (inactive != std::exchange(s_inactive, inactive))
+				logger::info("[ORG native] render thread: the game is {}", inactive ? "deactivated; rendering every 50 ms, as the engine's loop passes" : "active again");
+			if (inactive) {
+				const StallProbe::RenderScope probe(StallProbe::RenderPart::Reflex);
+				::Sleep(50);
+			}
+		}
 		const auto start = std::chrono::steady_clock::now();
 		using End = void (*)(RE::BSGraphics::Renderer*);
 		static REL::Relocation<End> end{ REL::RelocationID(75461, 77246) };
@@ -422,10 +500,11 @@ namespace RenderGraph::Engine::Native::RenderThread
 		} else {
 			Scaleform::ReplaySnapshotUi(*snapshot);
 			part.emplace(StallProbe::RenderPart::End);
-			// Renderer::End without the lock. Its body touches only render-owned memory: its frame timer, bLockFramerate's sleep (which
-			// plugins such as SSE Display Tweaks patch, so it stays the engine's), the present through CS's Present hook and the frame
-			// flag Begin set. The frame counter's increment is removed (SideEffects).
-			end(renderer);
+			// Renderer::End without the lock. Its body touches only render-owned memory: its frame timer, bLockFramerate's wait, the
+			// present through CS's Present hook and the frame flag Begin set. The frame counter's increment is removed (SideEffects).
+			// While Reflex paces, EndWithoutWaits runs the body without the waits after the record.
+			if (!EndWithoutWaits(renderer))
+				end(renderer);
 		}
 		part.reset();
 		const auto ended = std::chrono::steady_clock::now();
@@ -490,6 +569,7 @@ namespace RenderGraph::Engine::Native::RenderThread
 		if (REL::Module::IsVR() || !Native::Requested())
 			return;
 		stl::detour_thunk<DrawFrame>(REL::RelocationID(35556, 36555));
+		stl::detour_thunk<SetActive>(REL::RelocationID(35598, 36606));
 		const auto windowApply = REL::RelocationID(75454, 77239).address();
 		stl::write_thunk_call<WindowShow, 6>(windowApply + REL::Relocate(0x132, 0x121));
 		stl::write_thunk_call<WindowPosition, 6>(windowApply + REL::Relocate(0x164, 0x14B));

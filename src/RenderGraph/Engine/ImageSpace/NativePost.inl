@@ -194,6 +194,7 @@ namespace NativePost
 	constexpr float kFilmicPower = -2.2f;    // 0x141abb4c4
 	constexpr float kAdaptRate = 0.01f;      // 0x141ad2818
 	constexpr float kAdaptFrames = 30.0f;    // 0x141ad28e0
+	constexpr float kAdaptMaxStep = 1.0f / 6.0f;  // the engine's longest update (BSTimer's clamp after a load)
 	constexpr float kBlurCentre = 7.0f;      // 0x1417a6970
 	constexpr float kDofEpsilon = 1.1920929e-07f;  // 0x1417afdc0, FLT_EPSILON
 	constexpr float kDofNoRange = -1.0e8f;   // 0x141abf108
@@ -767,7 +768,11 @@ namespace NativePost
 		SetId(a_tonemap, 3, a_f.D(0xfc), a_f.D(0x100), a_f.D(0x104), a_f.D(0xf8));
 		if (!a_adapt)
 			return;
-		const float dt = (a_f.menu ? a_f.menuTimer : a_f.frameTime) * kAdaptFrames;
+		// The engine adapts once a frame by that frame's time (shader timer 1), or by fConstHDRAdaptTimerForMenu while a menu pauses
+		// the game. Native's render thread renders a snapshot more than once: each render adapts by its own wall time, so the eye
+		// adapts in the same seconds however often the snapshot renders.
+		const float frameTime = Native::RenderThread::Running() ? (std::min)(Snapshot::Render().delta, kAdaptMaxStep) : a_f.frameTime;
+		const float dt = (a_f.menu ? a_f.menuTimer : frameTime) * kAdaptFrames;
 		const float speed = a_f.adaptSpeed * a_f.D(0xc8);
 		const float strong = std::pow((std::max)(1.0f - (kAdaptRate / (a_f.adaptStrength * a_f.D(0xe8))) * speed, 0.0f), dt);
 		const float plain = std::pow((std::max)(1.0f - speed * kAdaptRate, 0.0f), dt);

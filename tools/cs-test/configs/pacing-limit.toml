@@ -1,0 +1,110 @@
+# Double frame pacing (re.md): SSE Display Tweaks' FramerateLimit at 100 fps, CS's own frame rate unlocked, no vsync. Display Tweaks
+# waits for its limit inside Renderer::End, after the frame is recorded and before the Present; CS_PACING_EXTERNAL_LIMIT=0 leaves
+# it there, the default hands the limit to Reflex, which sleeps before the frame. A still stretch and a steady turn, with the stall
+# probe (native: stall-renders.csv's r.reflex and r.end per render), every present (presents.csv, tools/cs-test/pacing.py) and the
+# driver's Reflex report (the [Reflex] report lines). Compose it with a mode: native-vulkan+pacing-limit, guest+pacing-limit.
+extends = ["base"]
+
+[run]
+timing = true
+timeout_s = 300
+exclusive = true
+presents = true
+
+[cs]
+stall_probe = true
+
+[env]
+CS_REFLEX_REPORT = "1"
+
+[game]
+uncapped = true
+data_files = ["dt-limit100"]
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 15
+do = "mark"
+arg = "still"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "mark"
+arg = "turn"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "look"
+arg = "15"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "look"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "mark"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "shot"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["end"]

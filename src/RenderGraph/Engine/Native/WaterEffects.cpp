@@ -85,7 +85,7 @@ namespace RenderGraph::Engine::Native::WaterEffects
 
 		struct Stats
 		{
-			std::atomic<std::uint64_t> updates = 0, early = 0, faces = 0, steps = 0, ripples = 0, copies = 0, drawnFaces = 0, rendered = 0;
+			std::atomic<std::uint64_t> updates = 0, early = 0, faces = 0, steps = 0, ripples = 0, copies = 0, masks = 0, drawnFaces = 0, rendered = 0;
 		};
 
 		Stats& Counts()
@@ -340,6 +340,46 @@ namespace RenderGraph::Engine::Native::WaterEffects
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		/**
+		* @brief The mask render's call in TESWaterSystem::RenderUnderwaterMask (SE 100555 at 31417 +0x5CB, AE 107290 at 32225 +0x56E), in
+		* place of the render: the effect (ImageSpace +0x208) makes its quad from the waterline rows RenderUnderwaterMask just wrote, as the
+		* render does (BSGraphics::Utility::CreateTriShape, two triangles over four corners), and keeps it at +0x10; the quad is recorded
+		* for the render side and the mask is marked drawn (the depth of field's Render clears it after its composite). The render's
+		* target, depth and blend changes are the render side's. Returns the render's result: a_pass, or a_drawn once drawn.
+		*/
+		struct UnderwaterMaskRender
+		{
+			static std::uint32_t thunk(void** a_effect, std::uint32_t a_pass, std::uint32_t a_drawn)
+			{
+				if (!building)
+					RenderGraph::Fatal("native water effects", "the underwater mask render ran outside the capture's water update");
+				if (!a_effect || !*reinterpret_cast<const bool*>(a_effect + 1))
+					return a_pass;
+				// The rows: four corners at a 0x10 stride (SE 0x143233590, AE 415082).
+				const auto* rows = REL::Module::IsAE() ? reinterpret_cast<const float*>(REL::ID(415082).address()) :
+				                                         reinterpret_cast<const float*>(REL::Offset(0x3233590).address());
+				std::array<float, 12> corners{};
+				for (std::uint32_t i = 0; i < 4; ++i)
+					std::memcpy(&corners[i * 3], rows + i * 4, sizeof(float) * 3);
+				static constexpr std::array<std::uint16_t, 6> kIndices{ 0, 1, 2, 2, 1, 3 };
+				auto* quad = createTriShape(2, kIndices.data(), 4, corners.data(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+					nullptr, nullptr);
+				if (!quad)
+					RenderGraph::Fatal("native water effects", "the underwater mask's quad could not be made");
+				// The effect keeps its quad at +0x10, as the render does.
+				auto& held = *reinterpret_cast<RE::NiPointer<RE::NiAVObject>*>(a_effect + 2);
+				held.reset(quad);
+				quad->name = "Underwater Screen Splitter";
+				building->mask = UnderwaterMask{ held };
+				Global<bool>(513680, 391616) = true;
+				Counts().masks.fetch_add(1, std::memory_order_relaxed);
+				return a_drawn;
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+			static inline RE::NiAVObject* (*createTriShape)(std::uint32_t, const std::uint16_t*, std::uint32_t, const float*, void*, void*, void*, void*, void*, void*,
+				void*, void*, void*, void*, void*) = nullptr;
+		};
+
 		// Main::RenderWaterEffects' flow-map ring (S16): BGSAutoWater's pending ring (+0x1008) and free pool (+0x1818).
 
 		/** @brief The ring's pop, as RenderWaterEffects inlines it: slots at +0, read index +0x800, tail +0x804, write index +0x808. */
@@ -458,6 +498,18 @@ namespace RenderGraph::Engine::Native::WaterEffects
 		const auto displacement = update + REL::Relocate(0xA2D, 0xE04);
 		Access::RequireCall("TESWaterSystem::Update's RenderDisplacement call", displacement, REL::RelocationID(31385, 32176).address(), "native water effects");
 		stl::write_thunk_call<RenderDisplacement>(displacement);
+		{
+			// The mask render's own CreateTriShape call (SE +0x22B, AE +0x22C) names the function the quad is made with.
+			const auto render = REL::RelocationID(100555, 107290).address();
+			const auto create = render + REL::Relocate(0x22B, 0x22C);
+			RequireBytes("the underwater mask render's CreateTriShape call", create, { 0xE8 });
+			std::int32_t relative = 0;
+			std::memcpy(&relative, reinterpret_cast<const void*>(create + 1), sizeof(relative));
+			UnderwaterMaskRender::createTriShape = reinterpret_cast<decltype(UnderwaterMaskRender::createTriShape)>(create + 5 + relative);
+			const auto mask = REL::RelocationID(31417, 32225).address() + REL::Relocate(0x5CB, 0x56E);
+			Access::RequireCall("TESWaterSystem::RenderUnderwaterMask's mask render", mask, render, "native water effects");
+			stl::write_thunk_call<UnderwaterMaskRender>(mask);
+		}
 		PatchReflectionUpdate();
 		installed = true;
 		logger::info(
@@ -572,6 +624,8 @@ namespace RenderGraph::Engine::Native::WaterEffects
 			if (!work.displacement.steps.empty())
 				merged->displacement = std::move(work.displacement);
 			std::move(work.copies.begin(), work.copies.end(), std::back_inserter(merged->copies));
+			if (work.mask)
+				merged->mask = std::move(work.mask);
 		}
 		merged->displacement.clear = clear;
 		if (merged->clearCube)
@@ -593,8 +647,9 @@ namespace RenderGraph::Engine::Native::WaterEffects
 		auto& c = Counts();
 		return fmt::format(
 			"[ORG native] water effects: {} water updates on the game thread ({} early-outs), {} faces recorded, {} displacement steps ({} ripples), "
-			"{} flow copies; {} render points, {} faces drawn",
-			c.updates.exchange(0), c.early.exchange(0), c.faces.exchange(0), c.steps.exchange(0), c.ripples.exchange(0), c.copies.exchange(0), c.rendered.exchange(0),
+			"{} flow copies, {} underwater masks; {} render points, {} faces drawn",
+			c.updates.exchange(0), c.early.exchange(0), c.faces.exchange(0), c.steps.exchange(0), c.ripples.exchange(0), c.copies.exchange(0), c.masks.exchange(0),
+			c.rendered.exchange(0),
 			c.drawnFaces.exchange(0));
 	}
 }

@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace RE
@@ -26,8 +27,9 @@ namespace RE
 * - Main::RenderWaterEffects (SE 35561, AE 36560) is not called by Main::Draw in native. The capture runs its game half: the early-out
 *   resets (S20), TESWaterSystem::Update (game logic) and the flow-map ring (S16). Inside the update, TESWaterReflections::Update runs
 *   with its face render recorded instead of drawn, TESWaterSystem::RenderDisplacement is ported (its CPU part and the displacement
-*   effect's), and the water visibility test is a frustum test against the snapshot camera (no engine cull).
-* - What the game half asks to draw (the reflection faces, the displacement steps, the flow copies) is queued with the snapshot id, like
+*   effect's), the underwater mask's quad is made and recorded instead of drawn, and the water visibility test is a frustum test against
+*   the snapshot camera (no engine cull).
+* - What the game half asks to draw (the reflection faces, the displacement steps, the flow copies, the underwater mask) is queued with the snapshot id, like
 *   the UI uploads (decision 62): the render side applies every queued item up to the snapshot it adopted, once, at CS's point. A
 *   repeated snapshot draws none of it again; a replaced one's work is drawn with the next.
 *
@@ -76,6 +78,16 @@ namespace RenderGraph::Engine::Native::WaterEffects
 		std::array<std::uint32_t, 8> region{};  // the copy's CS b0 block: source x, y, width, height, destination x, y, 0, 0
 	};
 
+	/**
+	* @brief The underwater mask TESWaterSystem::RenderUnderwaterMask (SE 31417, AE 32225) asked for while the camera's near plane crosses
+	* the water: the quad the mask render (SE 100555, AE 107290) builds from the waterline rows, made on the game thread as the engine
+	* makes it. The render side draws ISUnderwaterMask with it into kUNDERWATER_MASK.
+	*/
+	struct UnderwaterMask
+	{
+		RE::NiPointer<RE::NiAVObject> quad;
+	};
+
 	/** @brief What one game update's water game half asks the render side to draw. */
 	struct Work
 	{
@@ -83,6 +95,7 @@ namespace RenderGraph::Engine::Native::WaterEffects
 		std::vector<Face> faces;
 		Displacement displacement;
 		std::vector<FlowCopy> copies;
+		std::optional<UnderwaterMask> mask;
 		bool clearCube = false;  // the water reflection cube is cleared first (Water Reflection Cubemap Fix: the scene changed)
 	};
 
