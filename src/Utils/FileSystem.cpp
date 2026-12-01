@@ -503,14 +503,17 @@ namespace Util
 		template <class Json>
 		std::optional<Json> ReadJsonFile(const std::filesystem::path& path, std::string_view context, std::uintmax_t maxBytes, std::string* error)
 		{
-			std::ifstream file(path);
+			std::ifstream file(path, std::ios::binary | (maxBytes ? std::ios::ate : std::ios::in));
 			if (!file.is_open())
 				return std::nullopt;
 			if (maxBytes) {
-				std::error_code ec;
-				const auto size = std::filesystem::file_size(path, ec);
-				if (ec || size > maxBytes) {
-					ReportReadFailure(path, context, ec ? ec.message() : std::format("{} bytes exceeds the {} byte limit", size, maxBytes), error);
+				const std::streamoff size = file.tellg();
+				if (size < 0 || !file.seekg(0, std::ios::beg)) {
+					ReportReadFailure(path, context, "failed to seek the open file", error);
+					return std::nullopt;
+				}
+				if (static_cast<std::uintmax_t>(size) > maxBytes) {
+					ReportReadFailure(path, context, std::format("{} bytes exceeds the {} byte limit", size, maxBytes), error);
 					return std::nullopt;
 				}
 			}
