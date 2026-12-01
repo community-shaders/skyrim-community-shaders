@@ -283,7 +283,7 @@ the collision objects during the step's post-step pass]
   (sched-p3.md, sched-p3b.md). Any new physics thread must too.
 - World lock: `bhkWorld+0xC598` (`BSReadWriteLock`, `{writer thread id, count}`, high bit = write-held), used only when
   `bUseWorldLock:HAVOK`. The step holds it **for write for the whole step**. Readers: character controller casts, picks,
-  camera casts, raycasts (`bhkWorld::HavokWorld_EnterReadLock` AE 77925 0x140e8a370 / SE 76092 0x140dab010; write AE 77927 /
+  camera casts, raycasts (`bhkWorld::HavokWorld_EnterReadLock` AE 77926 0x140e8a370 / SE 76092 0x140dab010; write AE 77928 /
   SE 76094). Measured: write-held 2-3% of the time, about 1,000 short holds a second in normal play (post-collapse.md,
   `lockwatch.py`). [M]
 - `bhkWorld+0xC5A0` is a second lock guarding the step-listener array. `+0xC5D8` / `+0xC5DC` are batch counters (AE 77905 /
