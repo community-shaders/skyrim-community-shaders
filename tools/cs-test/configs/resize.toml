@@ -96,6 +96,8 @@ reach = "world-ready"
 shots = ["fog", "grid", "fsr", "taa"]
 no_log = ["frame tap error", "declared view mismatch:", "binds a version the frame does not read"]
 
-# The client ran on the render graph (the game's graph frame counts at exit; skipped in plain D3D11 mode).
+# The fog volume the grid steps resize ran on the render graph (the game's graph frame counts at exit; skipped in plain D3D11
+# mode). With Atmosphere and Fog on (the default presets) its shared volume is the fog, and Exponential Height Fog's own
+# client is removed once the world loads, so the shared volume's client is the one counted.
 [expect.graph_frames]
-min = { "cs.exp-height-fog" = 60 }
+min = { "cs.view-atmosphere" = 60 }
