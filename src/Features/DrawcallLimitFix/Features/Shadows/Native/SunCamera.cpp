@@ -13,6 +13,7 @@
 // ulp-level difference only.
 
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/SunCamera.h"
+#include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
 
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
@@ -112,7 +113,7 @@ namespace DCLF::Features::Shadows::Native::SunCameraImpl
 		// skeleton draws selects on the render owner, where a repeated snapshot must make the same cameras.
 		if (!DCLF::Scene::FrameView::InGameHalf() && Snapshot::Render().repeat)
 			return 0.0f;
-		return RE::BSShaderManager::State::GetSingleton().timerValues[RE::BSShaderManager::kRealDelta];
+		return CS_ENGINE_READ(ShaderManagerState, CapturePoint, RE::BSShaderManager::State::GetSingleton()).timerValues[RE::BSShaderManager::kRealDelta];
 	}
 
 	template <class T>
