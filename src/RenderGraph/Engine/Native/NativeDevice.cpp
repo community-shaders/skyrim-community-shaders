@@ -43,6 +43,7 @@
 #include "RenderGraph/Switches.h"
 #include "Utils/FrameTiming.h"
 
+#include <OpenRenderGraph/DeviceMemory.h>
 #include <OpenRenderGraph/GraphHost.h>
 #include <OpenRenderGraph/Runtime.h>
 #include <Render/Runtime/IUploadService.h>
@@ -1496,12 +1497,49 @@ namespace RenderGraph::Engine::Native
 				desc.debugName = a_record.name.c_str();
 				// Round up to whole words so a raw view reaches the last index of an odd-sized index list.
 				desc.buffer.sizeBytes = (a_size + 3) & ~uint64_t(3);
+				if (MakePlacedBuffer(a_record, desc)) {
+					a_record.size = a_size;
+					a_record.hostVisible = a_heap != rhi::HeapType::DeviceLocal;
+					return true;
+				}
 				if (Rhi().CreateCommittedResource(desc, a_record.resource) != rhi::Result::Ok || !a_record.resource || !DescribeBuffer(a_record, a_record.resource.Get())) {
 					LogOnce(loggedCreate, a_record.name, "BasicRHI could not create the buffer");
 					return false;
 				}
 				a_record.size = a_size;
 				a_record.hostVisible = a_heap != rhi::HeapType::DeviceLocal;
+				return true;
+			}
+
+			/**
+			 * @brief A small engine buffer made with contents, placed in ORG's allocator's blocks. The engine makes many small vertex and index buffers while cells and
+			 * LOD blocks attach (tree LOD groups, grass), on the main thread and its job threads; a committed buffer was one device memory
+			 * allocation each. The record's handle keeps the allocation alive and does not destroy the resource itself. ORG frees an
+			 * allocation's range at once, so the handle's last reference parks it until the GPU finishes the work made up to the frame's
+			 * end, as BasicRHI's deferred deletion does for a committed buffer. Otherwise a buffer made meanwhile could take the range while
+			 * frames in flight still read it. False when the allocator cannot place it; the caller then makes a committed buffer.
+			 */
+			bool MakePlacedBuffer(NativeResource& a_record, const rhi::ResourceDesc& a_desc)
+			{
+				constexpr uint64_t kPlacedBufferMaxBytes = 1ull << 20;
+				static const bool placedOff = Switches::Off("CS_NATIVE_PLACED_BUFFERS");
+				// Only engine buffers made with contents. A placed range is not zeroed as a new device allocation is, and a buffer made
+				// empty can be drawn before the engine fills it (flicker at interior loads in native-tour).
+				if (placedOff || !a_record.initialData || a_desc.heapType == rhi::HeapType::Readback || a_desc.buffer.sizeBytes > kPlacedBufferMaxBytes)
+					return false;
+				rhi::ma::AllocationDesc allocation{};
+				allocation.heapType = a_desc.heapType;
+				allocation.owner = "Native engine buffers";
+				std::shared_ptr<org::memory::AllocatedResource> placed;
+				if (org::memory::CreateAllocatedResource(a_desc, allocation, placed) != rhi::Result::Ok || !placed)
+					return false;
+				rhi::Resource resource = placed->Resource();
+				auto* allocated = placed.get();
+				std::shared_ptr<void> keep(allocated, [placed = std::move(placed)](void*) mutable { RenderGraphRuntime::Get().ReleaseAtFrameEnd(std::move(placed)); });
+				rhi::ResourcePtr handle(Rhi(), resource, nullptr, std::move(keep));
+				if (!DescribeBuffer(a_record, handle.Get()))
+					return false;
+				a_record.resource = std::move(handle);
 				return true;
 			}
 

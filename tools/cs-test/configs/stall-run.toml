@@ -1,0 +1,153 @@
+# Fast run through cell loads (move-stalls.md): stall-walk's route at about twice its speed (speedmult 700, a cell in about two
+# seconds, faster than a horse's gallop), so the player outruns the cell preloader and the grid attaches cells that were not
+# preloaded, on the main thread. The stall probe is on. Then the same three loads as stall-walk. Compose it with a mode:
+# native-vulkan+stall-run, guest+stall-run, d3d11+stall-run; read it with tools/cs-test/stall.py <run folder>.
+extends = ["base"]
+
+[env]
+CS_STALL_PROBE = "1"
+
+[run]
+timeout_s = 600
+
+# The suite's pinned scene (native-tour): god mode, AI and combat off (the save is a guard fight), 13:00 with time stopped, the
+# weather locked, the Health Low tutorial closed, the save's place, then facing west.
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 22997"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -27309"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -1276"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 296"
+
+# Seven times the speed, so the run crosses a cell (4096 units) in about two seconds. The carry weight change applies it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setav speedmult 700"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.modav carryweight 1"
+
+# The cells around the new place load before the walk starts.
+[[steps]]
+at = "previous"
+frames = 600
+do = "mark"
+arg = "walk-start"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "route"
+arg = "1:1300,-16900;-5997,-12870"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 180
+do = "mark"
+arg = "walk-end"
+
+# A load with a loading screen to Whiterun, an interior load and a load back out.
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
