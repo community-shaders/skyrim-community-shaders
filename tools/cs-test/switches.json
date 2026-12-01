@@ -1126,6 +1126,16 @@
 			"description": ""
 		},
 		{
+			"name": "CS_ORG_BUFFER_CENSUS",
+			"key": "org.buffer_census",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "1: graph modes log which threads run the engine's buffer creators and releases, and which releases drop the last reference of a shape whose buffers ORG owns, every 600 frames (ra.md)"
+		},
+		{
 			"name": "CS_ORG_D3D12_SDK",
 			"key": "",
 			"type": "string",
