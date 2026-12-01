@@ -2227,3 +2227,20 @@ pushes until the user is back.
      storm haze tint (Volumetric Lighting in-scatter through Exponential Height Fog) are narrowed for later.
      Director merge a9786cf3f; check (/O2, dir2): quick in four modes, native-vulkan effects11, d3d11 storm-tamriel with
      Exponential Height Fog off, guest crowd-anim, full non-unity build passed.
+315. **fp-race: the first-person subtree is game-thread state** ([fp-race.md](fp-race.md)). The user's Release crash (native,
+     Improved Camera's body, heap corruption in WalkSubtree) was FrameGlobals' first-person subtree synced from both the game
+     half (Capture) and the native render thread (RenderDepth's NoteFirstPersonCulled). The culls' note is now
+     `FirstPerson::CullPoint`: RenderDepth's hook calls it in D3D11 and guest, native's game half calls it after
+     TakeFirstPersonCamera. SyncSubtree refuses other threads with a logged error. No lock: the render half reads the subtree
+     only through the ticket's capture. Improved Camera's first-person flicker in native (its +0x2EC shrink runs on the render
+     thread, the late poses are confirmed on the game thread) is a separate defect, recorded. New config fp-body-ic.
+     Director merge 567c66ddb.
+316. **vis3: native's dusk water takes Linear Lighting's colour conversion** ([vis3.md](vis3.md)). The water port's game half
+     read Linear Lighting's switch through the render-side customPixelShader, which native never sets, so native's water
+     colours stayed sRGB (about 14x too bright at dusk). It now takes IsLinearLightingActive() alone, as WaterNative does.
+     Correction to 314: the storm haze is not Volumetric Lighting (off in exteriors in the default packs) but Exponential
+     Height Fog's volumetric fog, which adds a bluish haze at the storm density in D3D11 and almost none in guest; narrowed.
+     cs-test's base config turns the performance overlay off (the lab mirrors the user's MO2 overwrite settings).
+     Director merge a04f2b0e5; check for 315-316 (/O2, dir3, d75f51c55): quick in four modes, fp-body-ic in native-vulkan and
+     guest, native-vulkan first-person-switch, river-sunset in native-vulkan, guest and d3d11 (shots checked), full non-unity
+     build passed.
