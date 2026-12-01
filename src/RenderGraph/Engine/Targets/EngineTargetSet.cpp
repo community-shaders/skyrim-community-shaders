@@ -1393,6 +1393,13 @@ namespace RenderGraph::Engine::Targets
 
 		// --- The create detours ---
 
+		/** @brief Whether two properties differ in their extent at most. */
+		bool SameButExtent(const RenderTargetProperties& a_left, const RenderTargetProperties& a_right)
+		{
+			return a_left.format == a_right.format && a_left.copyable == a_right.copyable && a_left.supportUnorderedAccess == a_right.supportUnorderedAccess &&
+			       a_left.allowMipGeneration == a_right.allowMipGeneration && a_left.mipLevel == a_right.mipLevel && a_left.textureTarget == a_right.textureTarget;
+		}
+
 		/** @brief Why a later set's target the first set never made cannot be declared now. */
 		std::string LaterSetTarget(const std::string& a_name)
 		{
@@ -1433,12 +1440,22 @@ namespace RenderGraph::Engine::Targets
 				}
 				if (record.mode == Mode::Unknown)
 					RenderGraph::Fatal("engine targets", LaterSetTarget(ColourName(a_target)));
-				record.props = *a_properties;
 				record.made = true;
 				if (record.mode == Mode::EngineOwned) {
+					record.props = *a_properties;
 					func(a_renderer, a_target, a_name, a_properties);
 					return;
 				}
+				// A declared target keeps the first set's format and flags; only its extent follows the screen, as at a native resize.
+				// The luminance chain's targets change roles with its length (a 1x1 adaptation target becomes a 2x2 step).
+				if (!SameButExtent(record.props, *a_properties))
+					logger::info("[ORG] engine target set: the engine made {} at {}x{} with format {} (UAV {}, copyable {}) at a later set; it keeps the "
+								 "first set's format {} (UAV {}, copyable {})",
+						ColourName(a_target), a_properties->width, a_properties->height, a_properties->format.underlying(),
+						a_properties->supportUnorderedAccess, a_properties->copyable, record.props.format.underlying(), record.props.supportUnorderedAccess,
+						record.props.copyable);
+				record.props.width = a_properties->width;
+				record.props.height = a_properties->height;
 				auto& data = ColourData(a_target);
 				const auto name = ColourName(a_target);
 				if (record.mode != Mode::MipView) {
@@ -1661,6 +1678,58 @@ namespace RenderGraph::Engine::Targets
 			return twin;
 		}
 
+		/**
+		* @brief Records for the screen-sized chains' targets the first set did not make: the luminance chain's later steps and
+		* kSAO_CAMERAZ's later mip views. A larger screen adds them (a display resolution change, a window grown past its start, a
+		* monitor waking up), and an engine set or a native resize then finds them declared. A luminance step takes the last made
+		* step's properties at 1x1 until a set sizes it; a mip view takes mip 0's properties at its level. The luminance targets swap
+		* roles as the chain's length changes (the last step's 2x2 pair is made with UAV, the 1x1 pair without), so every one of them
+		* takes UAV when any made one has it, and its flags never change between sets. First set only.
+		*/
+		void AddChainTargets()
+		{
+			auto& state = Set();
+			std::string added;
+			bool luminanceUav = false;
+			for (std::uint32_t i = kLuminanceFirst; i <= kLuminanceLast; ++i)
+				luminanceUav |= state.colours[i].made && state.colours[i].props.supportUnorderedAccess;
+			const RenderTargetProperties* step = nullptr;
+			for (std::uint32_t i = kLuminanceFirst; i <= kLuminanceLast; ++i) {
+				auto& record = state.colours[i];
+				if (record.made) {
+					step = &record.props;
+					continue;
+				}
+				if (record.known || !step)
+					continue;
+				record.props = *step;
+				record.props.width = 1;
+				record.props.height = 1;
+				record.known = true;
+				added += fmt::format("{}{}", added.empty() ? "" : ", ", ColourName(i));
+			}
+			for (std::uint32_t i = kLuminanceFirst; i <= kLuminanceLast; ++i)
+				if (state.colours[i].known)
+					state.colours[i].props.supportUnorderedAccess |= luminanceUav;
+			const auto& camera = state.colours[kSaoCameraZ];
+			const auto& mip0 = state.colours[kSaoMipFirst];
+			if (camera.made && camera.props.allowMipGeneration && mip0.made && mip0.props.mipLevel == 0) {
+				for (std::uint32_t level = 1; level < kSaoMipCount; ++level) {
+					auto& record = state.colours[kSaoMipFirst + level];
+					if (record.known)
+						continue;
+					record.props = mip0.props;
+					record.props.mipLevel = static_cast<std::int32_t>(level);
+					record.props.width = (std::max)(mip0.props.width >> level, 1u);
+					record.props.height = (std::max)(mip0.props.height >> level, 1u);
+					record.known = true;
+					added += fmt::format("{}{}", added.empty() ? "" : ", ", ColourName(kSaoMipFirst + level));
+				}
+			}
+			if (!added.empty())
+				logger::info("[ORG] engine target set: declared for a larger screen, which adds them: {}", added);
+		}
+
 		/** @brief Which colour targets are declared, unbacked, the engine's own, or views of another. */
 		void SortColours()
 		{
@@ -1829,11 +1898,14 @@ namespace RenderGraph::Engine::Targets
 			auto& record = state.colours[i];
 			if (!size.width)
 				continue;
-			// As at an engine set: a target the first set did not make has no declaration. The chain and the mips grow with the screen.
+			// The chain and the mips grow with the screen: AddChainTargets declared their later steps, which the engine makes from here.
+			// Other targets the first set did not make are planned ones, sized by their plan.
 			if (!record.made) {
-				if ((i >= kLuminanceFirst && i <= kLuminanceLast) || (i >= kSaoMipFirst && i < kSaoMipFirst + sizes.saoLevels))
+				if ((i < kLuminanceFirst || i > kLuminanceLast) && (i < kSaoMipFirst || i >= kSaoMipFirst + sizes.saoLevels))
+					continue;
+				if (record.mode == Mode::Unknown)
 					RenderGraph::Fatal("engine targets", LaterSetTarget(ColourName(i)) + fmt::format(" (a {}x{} screen)", a_width, a_height));
-				continue;
+				record.made = true;
 			}
 			record.props.width = size.width;
 			record.props.height = size.height;
@@ -1927,6 +1999,7 @@ namespace RenderGraph::Engine::Targets
 			record.known = true;
 			logger::info("[ORG] engine target set: {} is not made by the engine; declared from {}'s plan", ColourName(i), plan->owner);
 		}
+		AddChainTargets();
 		SortColours();
 		// Native resizes size the set with SizesFor, never running the engine's set again.
 		if (Native::Active()) {

@@ -2202,7 +2202,9 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 	if (!Upscaling::IsUpscalerSuspended() && (upscaleMethod == UpscaleMethod::kFSR || upscaleMethod == UpscaleMethod::kXeSS || upscaleMethod == UpscaleMethod::kDLSS))
 		upscaling.PerformUpscaling();
 
-	Util::SetTemporal(upscaleMethod == UpscaleMethod::kTAA);
+	// As the post chain's description (PostChain::Read): a suspended upscaler suspends TAA too, so the end-of-frame effects and the
+	// description agree.
+	Util::SetTemporal(upscaleMethod == UpscaleMethod::kTAA && !Upscaling::IsUpscalerSuspended());
 
 	bool hdrLoaded = globals::features::hdrDisplay.loaded;
 	if (hdrLoaded)

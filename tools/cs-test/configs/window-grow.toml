@@ -1,0 +1,62 @@
+# A window grown past the size the engine's first set was made at, as a display resolution change or a monitor waking up does.
+# 2560x1440 adds a luminance step (Engine::kHDR_DOWNSAMPLE8) and a twelfth SAO depth mip (Engine::kSAO_CAMERAZ_MIP_LEVEL_11)
+# that a 1920x1080 first set never made; the set declares them up front. A shot, the window at 2560x1440, a shot, 1280x720 (a
+# monitor sleep shrinking the window), a shot, 1920x1080, a shot.
+# Compose it: guest+window-grow, native-vulkan+window-grow, native-d3d12+window-grow. A sleeping monitor can move the window,
+# so run it with CS_TEST_KEEP_DISPLAY_ON=1.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "2560x1440"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "grown"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "small"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "back"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "grown", "small", "back"]
+no_log = ["frame tap error", "fatal: frame revision:", "the engine is creating its render targets again", "which its first set did not make"]
