@@ -390,6 +390,13 @@ namespace DCLF::Reports
 			for (std::size_t i = 1; i < stats.ineligible.size(); ++i)
 				if (stats.ineligible[i])
 					ineligibleText += fmt::format(" {}={}", kIneligibleNames[i], stats.ineligible[i]);
+			// The geometry types left to the engine, by type byte: 5 BSMeshLODTriShape, 6 BSLODMultiIndexTriShape, 9-13 the others.
+			std::string byType;
+			for (std::size_t t = 0; t < stats.notTriShapeByType.size(); ++t)
+				if (stats.notTriShapeByType[t])
+					byType += fmt::format("{}{}:{}", byType.empty() ? "" : " ", t, stats.notTriShapeByType[t]);
+			if (!byType.empty())
+				ineligibleText += fmt::format(" (not a tri-shape by type: {})", byType);
 			if (const auto& u = stats.unstableCauses; u[0] || u[1] || u[2])
 				ineligibleText += fmt::format(" (unstable: {} mappable, {} refused, {} no source)", u[0], u[1], u[2]);
 			// The per-part breakdown is measured only under CS_DCLF_PROFILE=1.

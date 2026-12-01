@@ -1,0 +1,181 @@
+# Scene writers DCLF follows through SceneWriterFramework's call hooks (rd.md): a shader effect on the player (effect data and the
+# membrane pass), invisibility (refraction power), then both removed. A pinned scene in third person. Compose it: d3d11+writers,
+# guest+writers, native-vulkan+writers, and compare the shots with d3d11's.
+extends = ["base"]
+
+[game]
+# Native runs turn Improved Camera off (native-vulkan), so every mode turns it off and draws the same player.
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[run]
+timeout_s = 420
+
+# A pinned scene, so the shots compare with references: god mode, AI off (the save is a guard fight), time
+# stopped at 13:00, the weather locked (SkyrimClear).
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+# The save's guard may have opened the Health Low tutorial before god mode, which pauses the game and keeps the steps below
+# from moving the player: health back up, the tutorial closed.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# The player put back where the save has it (Save95's player location), facing one way: the fight moves and turns the
+# player before AI goes off.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+
+# The player in third person, looked at from the front.
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 20"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "shot"
+arg = "third"
+
+# An effect shader on the player (GhostFXShaderNew): the Lighting geometries get its effect data (AE 17356) and a membrane pass.
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.pms d2057"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "shot"
+arg = "membrane"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.sms d2057"
+
+# Refraction as invisibility sets it (the refraction step, Actor::SetRefraction): NiAVObject::SetRefraction sets kTempRefraction and
+# stores the power in each Lighting material. A second power with the flag already set is a store with no flag change. The shot
+# waits 10 s: a first refraction draw waits for its pipeline.
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "refraction"
+arg = "0.3"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "refraction"
+arg = "0.8"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "shot"
+arg = "refraction"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "refraction"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "shot"
+arg = "after"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
+shots = ["third", "membrane", "refraction", "after"]

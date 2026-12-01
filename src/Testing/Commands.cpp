@@ -1131,6 +1131,15 @@ namespace Testing
 				});
 				return true;
 			});
+			// "refraction": <power>, the player's refraction on with that power through Actor::SetRefraction (vfunc 0xC3), as
+			// invisibility sets it; 0 turns it off.
+			RegisterCommand("refraction", [](const std::string& a_arg, std::string&) {
+				AddTask([power = std::strtof(a_arg.c_str(), nullptr)] {
+					if (auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton()))
+						player->SetRefraction(power > 0.0f, power);
+				});
+				return true;
+			});
 			// "draw": 1|0, the player's weapons or magic hands drawn or sheathed.
 			RegisterCommand("draw", [](const std::string& a_arg, std::string&) {
 				AddTask([draw = a_arg != "0"] {

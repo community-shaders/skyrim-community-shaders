@@ -92,6 +92,31 @@ namespace DCLF::Features::Effects
 			EffectControllerUpdate(a_event, SceneWriter::IsPre(a_event) && ControllerType(SceneWriter::Arg<RE::NiTimeController*>(a_event, 0)) != 0);
 		}
 
+		// BSEffectShaderProperty::SetMaterialAlpha (slot 0x31, AE 106898) stores baseColor.alpha (+0x54) inline. Decal fades and
+		// BSShaderUtil::SetMaterialAlpha (an effect shader's addons, any subtree fade) call it. scratch[0] is the material, [1] the alpha.
+		void OnEffectSetMaterialAlpha(const SWF_EventHeader* a_event, std::uintptr_t* a_scratch, void*)
+		{
+			auto* property = SceneWriter::Arg<RE::BSShaderProperty*>(a_event, 0);
+			auto* material = property ? property->material : nullptr;
+			std::uint32_t alpha = 0;
+			if (material)
+				std::memcpy(&alpha, reinterpret_cast<const std::byte*>(material) + kEffectBaseAlpha, sizeof(alpha));
+			if (SceneWriter::IsPre(a_event)) {
+				a_scratch[0] = reinterpret_cast<std::uintptr_t>(material);
+				a_scratch[1] = alpha;
+				return;
+			}
+			if (!material || !Extensions::ObjectClassOn(Api::ObjectClass::Effect))
+				return;
+			if (reinterpret_cast<std::uintptr_t>(material) == a_scratch[0] && alpha == a_scratch[1])
+				return;
+			static std::atomic_flag logged;
+			if (!logged.test_and_set(std::memory_order_relaxed))
+				logger::info("[DCLF] effect writes: first effect material alpha write");
+			Api::NoteMaterialWritten(material);
+			Api::NotePropertyShading(property);
+		}
+
 		// BSEffectShaderMaterial::CopyMembers (0x1414e9cf0) rewrites the material in place.
 		void OnEffectCopyMembers(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
@@ -104,9 +129,10 @@ namespace DCLF::Features::Effects
 		// Installed whatever the toggle. SceneWriterFramework's effect calls were required at PostPostLoad.
 		const bool subscribed = SceneWriter::SubscribeCall(SWF_HOOK_EFFECT_FLOAT_CONTROLLER_UPDATE, &OnEffectFloatController) &&
 		                        SceneWriter::SubscribeCall(SWF_HOOK_EFFECT_COLOR_CONTROLLER_UPDATE, &OnEffectColorController) &&
-		                        SceneWriter::SubscribeCall(SWF_HOOK_EFFECT_MATERIAL_COPY_MEMBERS, &OnEffectCopyMembers, SWF_PHASE_POST);
+		                        SceneWriter::SubscribeCall(SWF_HOOK_EFFECT_MATERIAL_COPY_MEMBERS, &OnEffectCopyMembers, SWF_PHASE_POST) &&
+		                        SceneWriter::SubscribeCall(SWF_HOOK_EFFECT_SET_MATERIAL_ALPHA, &OnEffectSetMaterialAlpha);
 		if (!subscribed)
 			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the effect write hooks after reporting them installed");
-		logger::info("[DCLF] effect write hooks subscribed: the effect controllers and material");
+		logger::info("[DCLF] effect write hooks subscribed: the effect controllers, material and material alpha");
 	}
 }
