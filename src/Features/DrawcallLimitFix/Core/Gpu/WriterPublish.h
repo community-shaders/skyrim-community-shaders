@@ -1,10 +1,16 @@
 #pragma once
 
 #include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
+#include "Simulation/Publication.h"
 
+#include <ankerl/unordered_dense.h>
+
+#include <array>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace RE
 {
@@ -86,6 +92,13 @@ namespace DCLF::WriterPublish
 	using SampleFn = void (*)(const Target&, Sample&);
 	void SetSampler(SampleFn a_sample);
 
+	/**
+	* @brief FrameValues' transform half sampler, set once at its construction: a_row's world, previousWorld and bound, as SampleRow
+	* writes them, and the flags. Returns previousTransform. Reads the engine.
+	*/
+	using TransformFn = bool (*)(const RE::BSGeometry&, BindlessPlacement& a_row, bool& a_moving, bool& a_drawnIsWorld);
+	void SetTransformSampler(TransformFn a_sample);
+
 	/** @brief The frame values chain: a keyed mover's keys and target. */
 	void Index(std::span<const void* const> a_keys, const Target& a_target);
 	/** @brief The frame values chain, before the mover lets its references go. Its record goes too. */
@@ -104,4 +117,99 @@ namespace DCLF::WriterPublish
 	void ObserveDue(const Target& a_target, bool a_mover);
 	/** @brief The sampling job, after the due movers: a slice of the records whose movers were not due. */
 	void ObserveIdle();
+
+	// ---- The actor family of the simulation publication (CS_SIM_SNAPSHOT; snapsim-design.md 2.2, snapact.md) ----
+	//
+	// Each NPC publishes at the end of its per-actor world pass job (Non render-safe AI's body, SE 40367 / AE 41381, which also runs a
+	// ridden mount's), the player at the end of its 3D update (SE 39446 / AE 40522, which also runs its mount's), and an actor whose
+	// root another caller updated (NiAVObject::Update on its 3D root) or whose geometry FrameValues starts drawing is republished at
+	// the sync point, on the main thread. A record holds, for each geometry FrameValues draws of the actor, the placement row's transform
+	// half (world, previous world, bound) and the skin palette CS computes from the bone world transforms (as the engine's
+	// UpdateSkinInstance does, AE 0x140e4ff90). Geometries are keys only: readers never follow them.
+
+	/** @brief What published an actor record. */
+	enum class ActorSource : std::uint8_t
+	{
+		ActorJob,   // the per-actor world pass job (a job thread; the main thread for the player's mount)
+		Player3D,   // the player's 3D update
+		Republish,  // the sync point's republish of an actor another writer updated or that has no record yet
+		kCount
+	};
+
+	/** @brief One geometry of an actor record. */
+	struct ActorGeometry
+	{
+		const RE::BSGeometry* geometry = nullptr;  // a key
+		float transform[28]{};                     // BindlessPlacement's world, previousWorld and bound
+		bool previousTransform = false;            // false for a billboard leaf
+		bool moving = false;                       // world differs from the previous world the draw uses
+		bool drawnIsWorld = false;                 // the draw's previous world is the current one (LOD)
+		std::uint32_t paletteAt = 0;               // the first palette row in ActorRecord::palette
+		std::uint32_t paletteRows = 0;             // 3 a bone; 0 without a skin
+		std::uint32_t bonesAt = 0;                 // observe: the first bone in ActorRecord::bones
+		std::uint32_t bones = 0;                   // observe: the bones captured
+	};
+
+	/** @brief An actor's published values. Immutable once published. */
+	struct ActorRecord
+	{
+		const void* actor = nullptr;  // the actor reference, a key
+		std::uint32_t formID = 0;     // the actor's form id
+		std::uint64_t seq = 0;        // publish order, across all actors
+		ActorSource source = ActorSource::ActorJob;
+		std::vector<ActorGeometry> geometries;  // by geometry address
+		std::vector<std::array<float, 4>> palette;
+		std::vector<RE::NiTransform> bones;  // observe only
+
+		const ActorGeometry* Find(const RE::BSGeometry* a_geometry) const;
+	};
+
+	/** @brief The actor family's table in a Simulation::Publication::Step. */
+	struct ActorTable
+	{
+		static constexpr auto kFamily = Simulation::Publication::Family::Actors;
+		using Actors = ankerl::unordered_dense::map<const void*, std::shared_ptr<const ActorRecord>>;
+		using Geometries = ankerl::unordered_dense::map<const RE::BSGeometry*, const void*>;
+		std::shared_ptr<const Actors> actors;          // by actor, as of the last seal
+		std::shared_ptr<const Actors> main;            // by actor: the main thread's records since the last seal (the player)
+		std::shared_ptr<const Geometries> geometries;  // geometry -> its actor
+
+		/** @brief a_actor's newest record, or null. */
+		const ActorRecord* Record(const void* a_actor) const;
+		/** @brief a_geometry's published values and its record, or null. */
+		const ActorGeometry* Find(const RE::BSGeometry* a_geometry, const ActorRecord** a_record = nullptr) const;
+		/** @brief Calls a_visit(actor, newest record) for every actor, once each. */
+		template <class F>
+		void ForEach(F&& a_visit) const
+		{
+			if (actors)
+				for (const auto& [actor, record] : *actors)
+					if (!main || !main->contains(actor))
+						a_visit(actor, *record);
+			if (main)
+				for (const auto& [actor, record] : *main)
+					a_visit(actor, *Record(actor));
+		}
+	};
+
+	/** @brief At plugin load, after Simulation::Publication::Install: the actor family's hooks when it publishes. */
+	void InstallActors();
+
+	/** @brief The step's actor table when the actor family reads (CS_SIM_SNAPSHOT=read), else null. */
+	const ActorTable* ReadActors(const Simulation::Publication::Step* a_step);
+
+	/**
+	* @brief The sampling job, observe mode: a listed actor geometry's live row (transform half and flags) and bones against its newest
+	* record. Nothing when it has none. a_sealed (the step the job took) counts how often the newest record is not sealed yet.
+	*/
+	void ObserveActorRow(const RE::BSGeometry& a_geometry, const BindlessPlacement& a_row, bool a_previousTransform, bool a_moving, bool a_drawnIsWorld,
+		const ActorTable* a_sealed);
+	/**
+	* @brief The sampling job, observe mode: the engine's palette halves of a_geometry against CS's: the record's current, and as previous
+	* a_lastCurrent (the block's last written current, when the block continues) or the record's current.
+	*/
+	void ObserveActorPalette(const RE::BSGeometry& a_geometry, std::uint32_t a_rows, const float* a_engineCurrent, const float* a_enginePrevious,
+		const float* a_lastCurrent);
+	/** @brief The sampling job, read mode: a listed geometry's row came from a record; its palette did, or was read live (a size change). */
+	void NoteActorRead(bool a_skinned, bool a_paletteFromRecord);
 }

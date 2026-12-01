@@ -95,6 +95,16 @@ namespace Simulation::Lane
 	void CloseReadWindow();
 
 	/**
+	* @brief At install: a_callback runs on a tail writer's thread when its outermost writer span ends (the actor world pass job,
+	* Particles, Animated cell object update), after the span released the read window, in every mode. For readers of what the writer
+	* wrote (the simulation publication), which need not hold the window.
+	*/
+	void SetAfterWriter(void (*a_callback)());
+
+	/** @brief Whether this thread is inside a tail writer's span (SetAfterWriter runs at its end). */
+	bool InWriter() noexcept;
+
+	/**
 	* @brief Any thread: a node's world pass ran (the writer publish observe mode's hooks). Counted when it runs on a thread other than the
 	* main one while a read window holds the tail's writers: the overlapped lane's race-1 watch (rw-b5c).
 	*/

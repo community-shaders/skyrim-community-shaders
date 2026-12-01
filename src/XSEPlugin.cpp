@@ -27,6 +27,8 @@
 #include "Scheduling/EngineJobs.h"
 #include "Simulation/Lane.h"
 #include "Simulation/PoseBack.h"
+#include "Simulation/Publication.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 #include "Scheduling/EngineThreads.h"
 #include "Testing/Testing.h"
 
@@ -337,6 +339,9 @@ bool Load()
 		Simulation::PoseBack::Install();
 		// B5's simulation lane: Main::Update's split (its hooks pass through in lockstep).
 		Simulation::Lane::Install();
+		// The simulation publication (CS_SIM_SNAPSHOT); nothing is hooked with it off.
+		Simulation::Publication::Install();
+		DCLF::WriterPublish::InstallActors();
 		logger::info("Calling feature Load methods");
 		Feature::ForEachLoadedFeature("Load", [](Feature* feature) { feature->Load(); });
 	}

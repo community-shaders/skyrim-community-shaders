@@ -1736,6 +1736,31 @@
 			"description": "1: data breakpoints on the frame-delta globals (and the Havok world's frame delta) count which threads read them while a lane step's jobs run beside or before the main thread's wait, for the exit report (rw-b5b.md, rw-b5c.md)"
 		},
 		{
+			"name": "CS_SIM_SNAPSHOT",
+			"key": "cs.sim_snapshot",
+			"type": "enum",
+			"default": "off",
+			"choices": [
+				"off",
+				"observe",
+				"read",
+				"free"
+			],
+			"kind": "test",
+			"family": "cs",
+			"description": "off (default)|observe|read|free: the simulation publication (Simulation/Publication.h, snapsim-design.md). observe: engine writers publish what CS draws into per-lane-step records and CS's readers compare each live read with the newest record ([SimPub] lines); read: the readers read the sealed step's records, the locks stay; free: not built yet (fatal)"
+		},
+		{
+			"name": "CS_SIM_SNAPSHOT_FAMILIES",
+			"key": "cs.sim_snapshot_families",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "a comma-separated list of actors, objects and scene: the writer families cs.sim_snapshot covers; unset: all (snapsim-design.md section 4)"
+		},
+		{
 			"name": "CS_SL_VERBOSE",
 			"key": "",
 			"type": "string",

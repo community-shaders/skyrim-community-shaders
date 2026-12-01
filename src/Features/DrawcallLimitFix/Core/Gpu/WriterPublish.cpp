@@ -3,9 +3,11 @@
 
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 
+#include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/Switches.h"
 #include "Scheduling/EngineJobs.h"
 #include "Simulation/Lane.h"
+#include "Simulation/Publication.h"
 #include "Testing/Testing.h"
 
 #include <swf/swf.h>
@@ -16,6 +18,7 @@
 #include <array>
 #include <intrin.h>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -39,6 +42,17 @@ namespace DCLF::WriterPublish
 		{
 			static const bool observe = Switches::On("CS_WRITER_OBSERVE");
 			return observe;
+		}
+
+		bool PublishesActors()
+		{
+			return Simulation::Publication::Publishes(Simulation::Publication::Family::Actors);
+		}
+
+		// The move key index serves both the observe mode and the actor family's publishes.
+		bool Indexing()
+		{
+			return Observe() || PublishesActors();
 		}
 
 		SampleFn g_sample = nullptr;
@@ -296,6 +310,436 @@ namespace DCLF::WriterPublish
 			ForTargets(a_key, [&](const Target& a_target) { ProbeTarget(a_target, a_writer); });
 		}
 
+		// ---- the actor family of the simulation publication ----
+		namespace Actors
+		{
+			using Publication = Simulation::Publication::Family;
+			constexpr std::size_t kSources = static_cast<std::size_t>(ActorSource::kCount);
+			constexpr std::array<const char*, kSources> kSourceNames{ "actor-job", "player-3d", "republish" };
+
+			TransformFn g_transform = nullptr;
+			std::atomic<std::uint64_t> g_seq{ 0 };
+			constexpr std::uint32_t kRowsPerBone = 3;  // float4 palette rows a bone
+
+			// Records published since the last take: the lane's (sealed at the sync point) and the main thread's (taken at every take).
+			// Geometries FrameValues stopped drawing, with the publish order at their removal.
+			struct Pending
+			{
+				std::mutex lock;
+				std::vector<std::shared_ptr<const ActorRecord>> lane, main;
+				std::vector<std::pair<const RE::BSGeometry*, std::uint64_t>> removed;
+				bool cleared = false;
+			};
+			Pending g_pending;
+
+			// The table the last take made. Main thread.
+			std::shared_ptr<const ActorTable> g_table;
+
+			// Actors to republish at the sync point, by form id: true when another writer updated the root.
+			std::mutex dirtyLock;
+			ankerl::unordered_dense::map<RE::FormID, bool> dirty;
+
+			// Observe mode: each geometry's newest record, as published (sealed or not).
+			struct Latest
+			{
+				std::shared_ptr<const ActorRecord> record;
+				std::uint32_t index = 0;
+			};
+			struct LatestShard
+			{
+				std::mutex lock;
+				ankerl::unordered_dense::map<const RE::BSGeometry*, Latest> geometries;
+			};
+			std::array<LatestShard, kShards> latest;
+			LatestShard& LatestOf(const RE::BSGeometry* a_geometry) { return latest[(reinterpret_cast<std::uintptr_t>(a_geometry) >> 6) % kShards]; }
+
+			struct SourceCounts
+			{
+				std::atomic<std::uint64_t> records{ 0 }, geometries{ 0 }, paletteRows{ 0 }, nullBones{ 0 }, ns{ 0 };
+				// Observe: rows and palettes compared, and the mismatches.
+				std::atomic<std::uint64_t> rows{ 0 }, transform{ 0 }, flags{ 0 }, bones{ 0 }, palettes{ 0 }, current{ 0 }, previous{ 0 }, previousNew{ 0 },
+					dirtyPending{ 0 }, lag{ 0 };
+			};
+			std::array<SourceCounts, kSources> sourceCounts;
+			std::atomic<std::uint64_t> g_dirtyMarks{ 0 }, g_dirtyForeign{ 0 }, g_republished{ 0 }, g_takes{ 0 }, g_merged{ 0 }, g_indexRebuilds{ 0 }, g_unpublished{ 0 };
+			// Read mode: listed actor geometries whose row and palette came from records, and those read live.
+			std::atomic<std::uint64_t> g_readRows{ 0 }, g_readPalettes{ 0 }, g_livePalettes{ 0 };
+			std::array<std::array<std::atomic<std::uint32_t>, 8>, kSources> g_shown{};
+
+			void Show(ActorSource a_source, std::size_t a_kind, const char* a_what, const std::string& a_detail)
+			{
+				auto& shown = g_shown[static_cast<std::size_t>(a_source)][a_kind];
+				if (shown.fetch_add(1, std::memory_order_relaxed) < kExamplesPerWriter)
+					logger::info("[SimPub] actors: {} after {}: {}", a_what, kSourceNames[static_cast<std::size_t>(a_source)], a_detail);
+			}
+
+			// Inside one of the actor family's own writers on this thread: their root updates publish at the writer's end.
+			thread_local std::uint32_t t_inWriter = 0;
+
+			// Observe mode: actor geometries without a record, counted by name (the first 64 names) and logged once each.
+			std::mutex unpublishedLock;
+			ankerl::unordered_dense::map<std::string, std::uint64_t> unpublishedNames;
+
+			void MarkDirty(RE::FormID a_form, bool a_foreign)
+			{
+				if (a_foreign && t_inWriter)
+					return;
+				g_dirtyMarks.fetch_add(1, std::memory_order_relaxed);
+				if (a_foreign)
+					g_dirtyForeign.fetch_add(1, std::memory_order_relaxed);
+				std::scoped_lock guard(dirtyLock);
+				auto [it, added] = dirty.try_emplace(a_form, a_foreign);
+				it->second = it->second || a_foreign;
+			}
+
+			bool IsDirty(RE::FormID a_form)
+			{
+				std::scoped_lock guard(dirtyLock);
+				return dirty.contains(a_form);
+			}
+
+			void Removed(const RE::BSGeometry* a_geometry)
+			{
+				{
+					std::scoped_lock guard(g_pending.lock);
+					g_pending.removed.emplace_back(a_geometry, g_seq.load(std::memory_order_acquire));
+				}
+				auto& shard = LatestOf(a_geometry);
+				std::scoped_lock guard(shard.lock);
+				shard.geometries.erase(a_geometry);
+			}
+
+			void Cleared()
+			{
+				{
+					std::scoped_lock guard(g_pending.lock);
+					g_pending.lane.clear();
+					g_pending.main.clear();
+					g_pending.removed.clear();
+					g_pending.cleared = true;
+				}
+				for (auto& shard : latest) {
+					std::scoped_lock guard(shard.lock);
+					shard.geometries.clear();
+				}
+			}
+
+#pragma float_control(precise, on, push)
+#pragma fp_contract(off)
+			/**
+			* @brief One bone's palette rows: a_world * a_skinToBone summed as the engine's NiTransform multiply (AE 0x1402ff370) does, then
+			* stored as UpdateSkinInstance (AE 0x140e4ff90) stores them: rotation times scale, translation in w. Precise, so the bits match.
+			*/
+			void BoneRows(const RE::NiTransform& a_world, const RE::NiTransform& a_skinToBone, std::array<float, 4>* a_out)
+			{
+				const auto& a = a_world.rotate.entry;
+				const auto& b = a_skinToBone.rotate.entry;
+				const float scale = a_skinToBone.scale * a_world.scale;
+				const float tb[3]{ a_skinToBone.translate.x, a_skinToBone.translate.y, a_skinToBone.translate.z };
+				const float ta[3]{ a_world.translate.x, a_world.translate.y, a_world.translate.z };
+				for (int r = 0; r < 3; ++r) {
+					float m[3];
+					for (int c = 0; c < 3; ++c)
+						m[c] = (a[r][0] * b[0][c] + a[r][1] * b[1][c]) + a[r][2] * b[2][c];
+					const float t = ((a[r][0] * tb[0] + a[r][1] * tb[1]) + a[r][2] * tb[2]) * a_world.scale + ta[r];
+					a_out[r] = { m[0] * scale, m[1] * scale, m[2] * scale, t };
+				}
+			}
+#pragma float_control(pop)
+
+			/** @brief a_geometry's palette from its bones' world transforms now, into a_record. False without a skin. */
+			bool Palette(const RE::BSGeometry& a_geometry, ActorRecord& a_record, ActorGeometry& a_out, SourceCounts& a_counts, bool a_bones)
+			{
+				const auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
+				const auto* data = skin ? skin->skinData.get() : nullptr;
+				if (!data || !skin->boneWorldTransforms || !data->GetBoneCount())
+					return false;
+				const std::uint32_t bones = data->GetBoneCount();
+				a_out.paletteAt = static_cast<std::uint32_t>(a_record.palette.size());
+				a_out.paletteRows = bones * kRowsPerBone;
+				a_record.palette.resize(a_record.palette.size() + a_out.paletteRows, std::array<float, 4>{});
+				auto* rows = a_record.palette.data() + a_out.paletteAt;
+				for (std::uint32_t i = 0; i < bones; ++i) {
+					if (const auto* world = skin->boneWorldTransforms[i])
+						BoneRows(*world, data->GetBoneDataSkinToBone(i), rows + std::size_t(i) * kRowsPerBone);
+					else
+						a_counts.nullBones.fetch_add(1, std::memory_order_relaxed);
+				}
+				if (a_bones) {
+					a_out.bonesAt = static_cast<std::uint32_t>(a_record.bones.size());
+					a_out.bones = bones;
+					for (std::uint32_t i = 0; i < bones; ++i)
+						a_record.bones.push_back(skin->boneWorldTransforms[i] ? *skin->boneWorldTransforms[i] : RE::NiTransform{});
+				}
+				return true;
+			}
+
+			/**
+			* @brief a_actor's record: every geometry FrameValues draws of it (the move key index under the actor), sampled now. On the
+			* thread that just wrote it, after the write.
+			*/
+			void Publish(const RE::TESObjectREFR* a_actor, ActorSource a_source)
+			{
+				if (!a_actor || !g_transform)
+					return;
+				const auto start = std::chrono::steady_clock::now();
+				auto& c = sourceCounts[static_cast<std::size_t>(a_source)];
+				const bool observe = Simulation::Publication::Observes(Publication::Actors);
+				auto record = std::make_shared<ActorRecord>();
+				record->actor = a_actor;
+				record->formID = a_actor->GetFormID();
+				record->source = a_source;
+				{
+					// Held while sampling: the movers keep their geometries alive until they leave the index.
+					std::shared_lock guard(indexLock);
+					const auto it = index.find(a_actor);
+					if (it == index.end() || it->second.empty())
+						return;
+					record->geometries.reserve(it->second.size());
+					for (const auto& target : it->second) {
+						if (!target.geometry)
+							continue;
+						auto& geometry = record->geometries.emplace_back();
+						geometry.geometry = target.geometry;
+						BindlessPlacement row;
+						geometry.previousTransform = g_transform(*target.geometry, row, geometry.moving, geometry.drawnIsWorld);
+						std::memcpy(geometry.transform, &row, sizeof(geometry.transform));
+						Palette(*target.geometry, *record, geometry, c, observe);
+					}
+				}
+				std::ranges::sort(record->geometries, std::less{}, &ActorGeometry::geometry);
+				const auto duplicate = std::ranges::unique(record->geometries, std::equal_to{}, &ActorGeometry::geometry);
+				record->geometries.erase(duplicate.begin(), duplicate.end());
+				record->seq = g_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
+				c.records.fetch_add(1, std::memory_order_relaxed);
+				c.geometries.fetch_add(record->geometries.size(), std::memory_order_relaxed);
+				c.paletteRows.fetch_add(record->palette.size(), std::memory_order_relaxed);
+				std::shared_ptr<const ActorRecord> published = std::move(record);
+				if (observe)
+					for (std::uint32_t i = 0; i < published->geometries.size(); ++i) {
+						const auto* geometry = published->geometries[i].geometry;
+						auto& shard = LatestOf(geometry);
+						std::scoped_lock guard(shard.lock);
+						auto& entry = shard.geometries[geometry];
+						if (!entry.record || entry.record->seq < published->seq)
+							entry = { published, i };
+					}
+				{
+					std::scoped_lock guard(g_pending.lock);
+					(FrameAnchors::IsMainThread() ? g_pending.main : g_pending.lane).push_back(std::move(published));
+				}
+				c.ns.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()),
+					std::memory_order_relaxed);
+			}
+
+			bool SameGeometries(const ActorRecord& a_a, const ActorRecord& a_b)
+			{
+				return std::ranges::equal(a_a.geometries, a_b.geometries, std::equal_to{}, &ActorGeometry::geometry, &ActorGeometry::geometry);
+			}
+
+			/**
+			* @brief The family's take (Simulation::Publication::Hooks): merges the pending records into a new table. A take between seals
+			* copies only the small main-thread map; a seal folds everything into the sealed map and applies the removals. Main thread.
+			*/
+			std::shared_ptr<const void> Take(bool a_seal, std::uint64_t)
+			{
+				g_takes.fetch_add(1, std::memory_order_relaxed);
+				std::vector<std::shared_ptr<const ActorRecord>> merge;
+				std::vector<std::pair<const RE::BSGeometry*, std::uint64_t>> removed;
+				bool cleared = false;
+				{
+					std::scoped_lock guard(g_pending.lock);
+					if (a_seal) {
+						merge.swap(g_pending.lane);
+						removed.swap(g_pending.removed);
+					}
+					merge.insert(merge.end(), std::make_move_iterator(g_pending.main.begin()), std::make_move_iterator(g_pending.main.end()));
+					g_pending.main.clear();
+					cleared = std::exchange(g_pending.cleared, false);
+				}
+				if (!g_table || cleared) {
+					auto empty = std::make_shared<ActorTable>();
+					empty->actors = std::make_shared<const ActorTable::Actors>();
+					empty->main = std::make_shared<const ActorTable::Actors>();
+					empty->geometries = std::make_shared<const ActorTable::Geometries>();
+					g_table = std::move(empty);
+				}
+				if (merge.empty() && removed.empty() && !(a_seal && !g_table->main->empty()))
+					return g_table;
+				const auto old = g_table;
+				// A seal folds the main map into the sealed one.
+				std::shared_ptr<ActorTable::Actors> sealed, main;
+				if (a_seal) {
+					sealed = std::make_shared<ActorTable::Actors>(*old->actors);
+					for (const auto& [actor, record] : *old->main)
+						if (auto& slot = (*sealed)[actor]; !slot || slot->seq < record->seq)
+							slot = record;
+					main = std::make_shared<ActorTable::Actors>();
+				} else
+					main = std::make_shared<ActorTable::Actors>(*old->main);
+				auto& target = a_seal ? *sealed : *main;
+				const auto newest = [&](const void* a_actor) -> const ActorRecord* {
+					const ActorRecord* best = nullptr;
+					const std::array<const ActorTable::Actors*, 2> maps{ sealed ? sealed.get() : old->actors.get(), main.get() };
+					for (const auto* map : maps)
+						if (const auto it = map->find(a_actor); it != map->end() && (!best || best->seq < it->second->seq))
+							best = it->second.get();
+					return best;
+				};
+				std::shared_ptr<ActorTable::Geometries> geometries;
+				const auto editGeometries = [&]() -> ActorTable::Geometries& {
+					if (!geometries) {
+						geometries = std::make_shared<ActorTable::Geometries>(*old->geometries);
+						g_indexRebuilds.fetch_add(1, std::memory_order_relaxed);
+					}
+					return *geometries;
+				};
+				for (auto& record : merge) {
+					const auto* before = newest(record->actor);
+					if (before && before->seq > record->seq)
+						continue;
+					g_merged.fetch_add(1, std::memory_order_relaxed);
+					if (!before || !SameGeometries(*before, *record)) {
+						auto& geometryIndex = editGeometries();
+						if (before)
+							for (const auto& geometry : before->geometries)
+								if (const auto it = geometryIndex.find(geometry.geometry); it != geometryIndex.end() && it->second == record->actor)
+									geometryIndex.erase(it);
+						for (const auto& geometry : record->geometries)
+							geometryIndex[geometry.geometry] = record->actor;
+					}
+					target[record->actor] = std::move(record);
+				}
+				// At a seal: a geometry FrameValues no longer draws leaves the index, unless a record published after its removal names it
+				// again, and an actor goes once none of its geometries is drawn.
+				for (const auto& [geometry, seq] : removed) {
+					const auto& current = geometries ? *geometries : *old->geometries;
+					const auto it = current.find(geometry);
+					if (it == current.end())
+						continue;
+					const void* owner = it->second;
+					const auto actor = sealed->find(owner);
+					if (actor != sealed->end() && actor->second->seq > seq)
+						continue;
+					auto& geometryIndex = editGeometries();
+					geometryIndex.erase(geometry);
+					if (actor != sealed->end() && std::ranges::none_of(actor->second->geometries, [&](const ActorGeometry& a_geometry) {
+							const auto at = geometryIndex.find(a_geometry.geometry);
+							return at != geometryIndex.end() && at->second == owner;
+						}))
+						sealed->erase(actor);
+				}
+				auto table = std::make_shared<ActorTable>();
+				table->actors = sealed ? std::shared_ptr<const ActorTable::Actors>(std::move(sealed)) : old->actors;
+				table->main = std::move(main);
+				table->geometries = geometries ? std::shared_ptr<const ActorTable::Geometries>(std::move(geometries)) : old->geometries;
+				g_table = std::move(table);
+				return g_table;
+			}
+
+			/** @brief At the sync point, before the seal: the actors other writers updated, and new ones, publish on the main thread. */
+			void BeforeSeal()
+			{
+				ankerl::unordered_dense::map<RE::FormID, bool> marked;
+				{
+					std::scoped_lock guard(dirtyLock);
+					marked.swap(dirty);
+				}
+				for (const auto& [form, foreign] : marked) {
+					auto* actor = RE::TESForm::LookupByID<RE::Actor>(form);
+					if (!actor || !actor->Is3DLoaded())
+						continue;
+					Publish(actor, ActorSource::Republish);
+					g_republished.fetch_add(1, std::memory_order_relaxed);
+				}
+			}
+
+			std::string Stats()
+			{
+				const auto get = [](const std::atomic<std::uint64_t>& a_value) { return a_value.load(std::memory_order_relaxed); };
+				const bool observe = Simulation::Publication::Observes(Publication::Actors);
+				std::string out = fmt::format("{} takes, {} records merged, {} index rebuilds; dirty marks {} (other writers {}), republished {}", get(g_takes),
+					get(g_merged), get(g_indexRebuilds), get(g_dirtyMarks), get(g_dirtyForeign), get(g_republished));
+				for (std::size_t s = 0; s < kSources; ++s) {
+					const auto& c = sourceCounts[s];
+					const auto records = get(c.records);
+					out += fmt::format("; {}: {} records, {} geometries, {} palette rows, {} null bones, publish {:.2f} us a record", kSourceNames[s], records,
+						get(c.geometries), get(c.paletteRows), get(c.nullBones), records ? get(c.ns) / 1000.0 / records : 0.0);
+					if (observe)
+						out += fmt::format(" (observe: rows {} mismatch transform {} flags {} bones {}; palettes {} mismatch current {} previous {} new-block previous {}; "
+										   "republish pending {}; newer than the sealed step {})",
+							get(c.rows), get(c.transform), get(c.flags), get(c.bones), get(c.palettes), get(c.current), get(c.previous), get(c.previousNew),
+							get(c.dirtyPending), get(c.lag));
+				}
+				if (observe) {
+					out += fmt::format("; observe: listed geometries with no record {}", get(g_unpublished));
+					std::vector<std::pair<std::uint64_t, std::string>> top;
+					{
+						std::scoped_lock guard(unpublishedLock);
+						for (const auto& [name, count] : unpublishedNames)
+							top.emplace_back(count, name);
+					}
+					std::ranges::sort(top, std::greater{});
+					for (std::size_t i = 0; i < (std::min)(top.size(), std::size_t(6)); ++i)
+						out += fmt::format("{} {} x{}", i ? "," : " (most:", top[i].second, top[i].first);
+					if (!top.empty())
+						out += ")";
+				}
+				if (Simulation::Publication::Reads(Publication::Actors))
+					out += fmt::format("; read: rows from records {}, palettes from records {} read live (a size change) {}", get(g_readRows), get(g_readPalettes),
+						get(g_livePalettes));
+				return out;
+			}
+
+			// Actors whose body ran inside the tail writer's span on this thread: they publish at the span's end (Lane::SetAfterWriter),
+			// so the main thread's read window does not wait for the publish.
+			thread_local std::vector<RE::NiPointer<RE::TESObjectREFR>> t_afterWriter;
+
+			void PublishAfterWriter()
+			{
+				for (auto& actor : t_afterWriter)
+					Publish(actor.get(), ActorSource::ActorJob);
+				t_afterWriter.clear();
+			}
+
+			/** @brief The per-actor world pass job's body (SE 40367 / AE 41381): one actor, or a ridden mount when a_forced. */
+			struct ActorBody
+			{
+				static void thunk(std::uint32_t* a_handle, bool a_forced)
+				{
+					RE::NiPointer<RE::TESObjectREFR> reference;
+					if (a_handle)
+						RE::LookupReferenceByHandle(*a_handle, reference);
+					auto* actor = reference ? reference->As<RE::Actor>() : nullptr;
+					// The body skips a mount with a rider unless its rider's body runs it (a_forced).
+					const bool runs = actor && (a_forced || !(actor->IsAMount() && actor->extraList.HasType(RE::ExtraDataType::kInteraction)));
+					++t_inWriter;
+					func(a_handle, a_forced);
+					--t_inWriter;
+					if (!runs)
+						return;
+					if (Simulation::Lane::InWriter())
+						t_afterWriter.push_back(std::move(reference));
+					else
+						Publish(actor, ActorSource::ActorJob);
+				}
+				static inline REL::Relocation<decltype(thunk)> func;
+			};
+
+			/** @brief The player's 3D update (SE 39446 / AE 40522): third person, first person and the mount's body. */
+			struct PlayerUpdate3D
+			{
+				static void thunk(RE::PlayerCharacter* a_player)
+				{
+					++t_inWriter;
+					func(a_player);
+					--t_inWriter;
+					Publish(a_player, ActorSource::Player3D);
+				}
+				static inline REL::Relocation<decltype(thunk)> func;
+			};
+		}
+
 		/** The player's third-person 3D update in Non render-safe AI (SE 39446 / AE 40522 +0x94: NiAVObject::Update on the root). */
 		struct PlayerThirdPersonUpdate
 		{
@@ -345,7 +789,13 @@ namespace DCLF::WriterPublish
 			{
 				func(a_object, a_data);
 				auto* owner = a_object ? a_object->GetUserData() : nullptr;
-				const bool npcRoot = owner && owner->GetFormType() == RE::FormType::ActorCharacter && !owner->IsPlayerRef() && owner->Get3D() == a_object;
+				const bool actorRoot = owner && owner->GetFormType() == RE::FormType::ActorCharacter && owner->Get3D() == a_object;
+				// The actor family: a root update outside the actor's own publishing writers republishes it at the sync point.
+				if (actorRoot && PublishesActors())
+					Actors::MarkDirty(owner->GetFormID(), true);
+				if (!Observe())
+					return;
+				const bool npcRoot = actorRoot && !owner->IsPlayerRef();
 				Simulation::Lane::NoteSceneWrite(npcRoot, reinterpret_cast<std::uintptr_t>(_ReturnAddress()));
 				if (!npcRoot)
 					return;
@@ -429,17 +879,25 @@ namespace DCLF::WriterPublish
 
 	void Index(std::span<const void* const> a_keys, const Target& a_target)
 	{
-		if (!Observing())
+		if (!Indexing())
 			return;
-		std::unique_lock guard(indexLock);
-		for (const void* key : a_keys)
-			index[key].push_back(a_target);
+		{
+			std::unique_lock guard(indexLock);
+			for (const void* key : a_keys)
+				index[key].push_back(a_target);
+		}
+		// An actor's geometry FrameValues starts drawing: the actor publishes it at the next sync point.
+		if (PublishesActors() && a_target.geometry)
+			if (const auto* owner = OwnerOf(a_target.geometry); owner && owner->GetFormType() == RE::FormType::ActorCharacter)
+				Actors::MarkDirty(owner->GetFormID(), false);
 	}
 
 	void Unindex(std::span<const void* const> a_keys, const RE::BSGeometry* a_geometry)
 	{
-		if (!Observing())
+		if (!Indexing())
 			return;
+		if (PublishesActors())
+			Actors::Removed(a_geometry);
 		{
 			std::unique_lock guard(indexLock);
 			for (const void* key : a_keys)
@@ -456,8 +914,10 @@ namespace DCLF::WriterPublish
 
 	void Clear()
 	{
-		if (!Observing())
+		if (!Indexing())
 			return;
+		if (PublishesActors())
+			Actors::Cleared();
 		{
 			std::unique_lock guard(indexLock);
 			index.clear();
@@ -619,6 +1079,205 @@ namespace DCLF::WriterPublish
 					transform ? fmt::format(" (moved {:.3f})", Distance(live.row.world, record.sample.row.world)) : std::string{});
 			}
 		}
+	}
+
+	void SetTransformSampler(TransformFn a_sample)
+	{
+		Actors::g_transform = a_sample;
+	}
+
+	const ActorGeometry* ActorRecord::Find(const RE::BSGeometry* a_geometry) const
+	{
+		const auto it = std::ranges::lower_bound(geometries, a_geometry, std::less{}, &ActorGeometry::geometry);
+		return it != geometries.end() && it->geometry == a_geometry ? &*it : nullptr;
+	}
+
+	const ActorRecord* ActorTable::Record(const void* a_actor) const
+	{
+		const ActorRecord* best = nullptr;
+		for (const auto* map : { actors.get(), main.get() })
+			if (map)
+				if (const auto it = map->find(a_actor); it != map->end() && (!best || best->seq < it->second->seq))
+					best = it->second.get();
+		return best;
+	}
+
+	const ActorGeometry* ActorTable::Find(const RE::BSGeometry* a_geometry, const ActorRecord** a_record) const
+	{
+		if (!geometries)
+			return nullptr;
+		const auto owner = geometries->find(a_geometry);
+		if (owner == geometries->end())
+			return nullptr;
+		const auto* record = Record(owner->second);
+		if (!record)
+			return nullptr;
+		if (a_record)
+			*a_record = record;
+		return record->Find(a_geometry);
+	}
+
+	void InstallActors()
+	{
+		using Simulation::Publication::Family;
+		if (!Simulation::Publication::Publishes(Family::Actors) || REL::Module::IsVR())
+			return;
+		Simulation::Publication::RegisterFamily(Family::Actors, { .take = &Actors::Take, .beforeSeal = &Actors::BeforeSeal, .stats = &Actors::Stats });
+		stl::detour_thunk<Actors::ActorBody>(REL::RelocationID(40367, 41381));
+		Simulation::Lane::SetAfterWriter(&Actors::PublishAfterWriter);
+		stl::detour_thunk<Actors::PlayerUpdate3D>(REL::RelocationID(39446, 40522));
+		// Observe mode's Install hooks NiAVObject::Update itself, and its thunk marks the actors too.
+		if (!Observing())
+			stl::detour_thunk<ObjectUpdate>(REL::RelocationID(68900, 70251));
+		if (!Actors::ActorBody::func.address() || !Actors::PlayerUpdate3D::func.address())
+			SKSE::stl::report_and_fail("simulation snapshot: the actor family's writers could not be detoured");
+		logger::info("[SimPub] actors: publishing at the per-actor world pass job (SE 40367 / AE 41381), the player's 3D update (SE 39446 / AE 40522) "
+					 "and the sync point's republish");
+	}
+
+	const ActorTable* ReadActors(const Simulation::Publication::Step* a_step)
+	{
+		return a_step && Simulation::Publication::Reads(Simulation::Publication::Family::Actors) ? a_step->Table<ActorTable>() : nullptr;
+	}
+
+	void ObserveActorRow(const RE::BSGeometry& a_geometry, const BindlessPlacement& a_row, bool a_previousTransform, bool a_moving, bool a_drawnIsWorld,
+		const ActorTable* a_sealed)
+	{
+		Actors::Latest entry;
+		{
+			auto& shard = Actors::LatestOf(&a_geometry);
+			std::scoped_lock guard(shard.lock);
+			const auto it = shard.geometries.find(&a_geometry);
+			if (it != shard.geometries.end())
+				entry = it->second;
+		}
+		if (!entry.record) {
+			// An actor's geometry with no record yet: its actor publishes at its next job or the sync point's republish.
+			if (const auto* owner = OwnerOf(&a_geometry); owner && owner->GetFormType() == RE::FormType::ActorCharacter) {
+				Actors::g_unpublished.fetch_add(1, std::memory_order_relaxed);
+				auto name = fmt::format("{} / {}", OwnerName(&a_geometry), NodeName(&a_geometry));
+				std::scoped_lock guard(Actors::unpublishedLock);
+				if (const auto it = Actors::unpublishedNames.find(name); it != Actors::unpublishedNames.end())
+					++it->second;
+				else if (Actors::unpublishedNames.size() < 64 && Actors::unpublishedNames.emplace(name, 1).second)
+					logger::info("[SimPub] actors: no record for {} ({:08X}; {} listed before)", name, OwnerOf(&a_geometry)->GetFormID(),
+						Actors::g_unpublished.load(std::memory_order_relaxed));
+			}
+			return;
+		}
+		const auto& record = *entry.record;
+		const auto& published = record.geometries[entry.index];
+		auto& c = Actors::sourceCounts[static_cast<std::size_t>(record.source)];
+		c.rows.fetch_add(1, std::memory_order_relaxed);
+		if (a_sealed) {
+			const ActorRecord* sealed = nullptr;
+			a_sealed->Find(&a_geometry, &sealed);
+			if (!sealed || sealed->seq != record.seq)
+				c.lag.fetch_add(1, std::memory_order_relaxed);
+		}
+		const bool transform = std::memcmp(&a_row, published.transform, sizeof(published.transform)) != 0;
+		const bool flags = a_previousTransform != published.previousTransform || a_moving != published.moving || a_drawnIsWorld != published.drawnIsWorld;
+		int bone = -1;
+		float boneMoved = 0.0f;
+		if (published.bones) {
+			const auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
+			const auto* data = skin ? skin->skinData.get() : nullptr;
+			if (!skin || !skin->boneWorldTransforms || !data || data->GetBoneCount() != published.bones)
+				bone = 0;
+			else
+				for (std::uint32_t i = 0; i < published.bones; ++i) {
+					const RE::NiTransform live = skin->boneWorldTransforms[i] ? *skin->boneWorldTransforms[i] : RE::NiTransform{};
+					const auto& kept = record.bones[published.bonesAt + i];
+					if (std::memcmp(&live, &kept, sizeof(RE::NiTransform)) != 0) {
+						bone = static_cast<int>(i);
+						const auto d = live.translate - kept.translate;
+						boneMoved = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+						break;
+					}
+				}
+		}
+		if (!transform && !flags && bone < 0)
+			return;
+		if (Actors::IsDirty(record.formID)) {
+			c.dirtyPending.fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
+		const auto name = fmt::format("{} / {}", OwnerName(&a_geometry), NodeName(&a_geometry));
+		if (transform) {
+			c.transform.fetch_add(1, std::memory_order_relaxed);
+			float world[12];
+			std::memcpy(world, published.transform, sizeof(world));
+			Actors::Show(record.source, 0, "transform mismatch", fmt::format("{} (moved {:.3f})", name, Distance(a_row.world, world)));
+		}
+		if (flags) {
+			c.flags.fetch_add(1, std::memory_order_relaxed);
+			Actors::Show(record.source, 1, "flags mismatch", fmt::format("{} (live {}{}{}, published {}{}{})", name, a_previousTransform, a_moving, a_drawnIsWorld,
+																		  published.previousTransform, published.moving, published.drawnIsWorld));
+		}
+		if (bone >= 0) {
+			c.bones.fetch_add(1, std::memory_order_relaxed);
+			Actors::Show(record.source, 2, "bone mismatch", fmt::format("{} bone {} (moved {:.3f})", name, bone, boneMoved));
+		}
+	}
+
+	void ObserveActorPalette(const RE::BSGeometry& a_geometry, std::uint32_t a_rows, const float* a_engineCurrent, const float* a_enginePrevious,
+		const float* a_lastCurrent)
+	{
+		Actors::Latest entry;
+		{
+			auto& shard = Actors::LatestOf(&a_geometry);
+			std::scoped_lock guard(shard.lock);
+			const auto it = shard.geometries.find(&a_geometry);
+			if (it == shard.geometries.end())
+				return;
+			entry = it->second;
+		}
+		const auto& record = *entry.record;
+		const auto& published = record.geometries[entry.index];
+		auto& c = Actors::sourceCounts[static_cast<std::size_t>(record.source)];
+		c.palettes.fetch_add(1, std::memory_order_relaxed);
+		const auto name = [&] { return fmt::format("{} / {}", OwnerName(&a_geometry), NodeName(&a_geometry)); };
+		if (published.paletteRows != a_rows) {
+			c.current.fetch_add(1, std::memory_order_relaxed);
+			Actors::Show(record.source, 3, "palette size mismatch", fmt::format("{} ({} rows, published {})", name(), a_rows, published.paletteRows));
+			return;
+		}
+		const float* current = record.palette[published.paletteAt].data();
+		const std::size_t bytes = std::size_t(a_rows) * 4 * sizeof(float);
+		const auto firstRow = [&](const float* a_a, const float* a_b) {
+			for (std::uint32_t r = 0; r < a_rows; ++r)
+				if (std::memcmp(a_a + r * 4, a_b + r * 4, 4 * sizeof(float)) != 0)
+					return static_cast<int>(r);
+			return -1;
+		};
+		const bool currentDiffers = std::memcmp(a_engineCurrent, current, bytes) != 0;
+		const float* previous = a_lastCurrent ? a_lastCurrent : current;
+		const bool previousDiffers = std::memcmp(a_enginePrevious, previous, bytes) != 0;
+		if (!currentDiffers && !previousDiffers)
+			return;
+		if (Actors::IsDirty(record.formID)) {
+			c.dirtyPending.fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
+		if (currentDiffers) {
+			c.current.fetch_add(1, std::memory_order_relaxed);
+			const int row = firstRow(a_engineCurrent, current);
+			Actors::Show(record.source, 4, "palette current mismatch",
+				fmt::format("{} row {} (engine {} {} {} {}, CS {} {} {} {})", name(), row, a_engineCurrent[row * 4], a_engineCurrent[row * 4 + 1],
+					a_engineCurrent[row * 4 + 2], a_engineCurrent[row * 4 + 3], current[row * 4], current[row * 4 + 1], current[row * 4 + 2], current[row * 4 + 3]));
+		}
+		if (previousDiffers) {
+			(a_lastCurrent ? c.previous : c.previousNew).fetch_add(1, std::memory_order_relaxed);
+			Actors::Show(record.source, a_lastCurrent ? 5 : 6, a_lastCurrent ? "palette previous mismatch" : "palette previous mismatch (new block)",
+				fmt::format("{} row {}", name(), firstRow(a_enginePrevious, previous)));
+		}
+	}
+
+	void NoteActorRead(bool a_skinned, bool a_paletteFromRecord)
+	{
+		Actors::g_readRows.fetch_add(1, std::memory_order_relaxed);
+		if (a_skinned)
+			(a_paletteFromRecord ? Actors::g_readPalettes : Actors::g_livePalettes).fetch_add(1, std::memory_order_relaxed);
 	}
 
 	std::string StatsLines()
