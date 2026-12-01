@@ -497,8 +497,16 @@ namespace NativePost
 			ReadGameA(f);
 		if (!f.read)
 			return;
-		for (std::uint32_t t = 0; t < f.sizes.size(); ++t)
-			f.sizes[t] = { g.targets->renderTargetData[t].width, g.targets->renderTargetData[t].height };
+		// The sizes of the targets the adopted revision binds. A native resize writes the render target manager's sizes at once, and
+		// the frames before its revision is adopted still run the builds made for the old ones (a larger screen adds a luminance
+		// level). A target the set does not declare keeps the manager's size.
+		const auto shapes = Frame::Vars::Adopted(Frame::Vars::EngineTargetShapes());
+		for (std::uint32_t t = 0; t < f.sizes.size(); ++t) {
+			const auto& data = g.targets->renderTargetData[t];
+			f.sizes[t] = { data.width, data.height };
+			if (t < shapes.colours.size() && shapes.colours[t].width)
+				f.sizes[t] = { shapes.colours[t].width, shapes.colours[t].height };
+		}
 		r.state = EngineState();
 		// Native mode's resets come from the snapshot's count (RunHdr), not the engine's flag.
 		if (block) {
