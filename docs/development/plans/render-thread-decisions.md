@@ -2244,3 +2244,17 @@ pushes until the user is back.
      Director merge a04f2b0e5; check for 315-316 (/O2, dir3, d75f51c55): quick in four modes, fp-body-ic in native-vulkan and
      guest, native-vulkan first-person-switch, river-sunset in native-vulkan, guest and d3d11 (shots checked), full non-unity
      build passed.
+317. **haze: the graph modes' storm haze scatters the volumetric fog** ([haze.md](haze.md)). With the default packs, Atmosphere
+     and Fog's shared volume replaces Exponential Height Fog's own volumes, and its scattering picks the volumetric fog only
+     while `volumetricFogEnabled` is set. The graph's guard cleared that field whenever the fog's own near volume was unwritten,
+     which is always so while the shared volume runs, so guest and native scattered the analytic height fog. The guard now
+     skips the shared-volume case. Storm haze blue gap 4.2 -> 0.5 (guest), 1.0 (native-vulkan); the switch moves guest as it
+     moves D3D11. D3D11 was the reference; this corrects 316's storm note. Director merge 3a736a5bb.
+318. **tabout: the SDK upscaler keeps running while the window is unfocused** ([tabout.md](tabout.md)). Losing focus turned the
+     upscaler and TAA off while the frame still rendered at the upscaler's size, and native's engine upsample drew a flat tan
+     frame (the user's tabbed-out screen). `Upscaling::IsUpscalerSuspended` (minimized, or a size/move) now gates them; frame
+     generation, the PCL markers and HDR keep the focus gate. New switch `CS_TEST_UNFOCUSED`, configs tabout and tabout-drag.
+     Native Vulkan's window-drag device loss, found here, is lead resize's. Also: cs-test runs start in god mode
+     (`game.god_mode`, user request) and turn the performance overlay off. Director merge 9681dcb43; check for 317-318 (/O2,
+     dir3, 9681dcb43): quick in four modes, storm-tamriel in guest, native-vulkan and d3d11, tabout in native-vulkan and guest,
+     native-vulkan upscalers, full non-unity build passed.
