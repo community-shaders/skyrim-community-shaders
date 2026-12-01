@@ -756,6 +756,26 @@
 			"description": "1: DCLF's tree LOD colour draws write solid magenta, so screen captures find its pixels"
 		},
 		{
+			"name": "CS_DCLF_WORLD_MEMBRANES",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "feature",
+			"family": "dclf",
+			"description": "0 (default): graph modes draw no world membranes; 1: CS draws them (enchantment glows, hit shaders, Detect Life) in guest, after the deferred composite; live: in native too, reading the scene graph live on the render thread (a race, for tests only)"
+		},
+		{
+			"name": "CS_DCLF_WORLD_MEMBRANES_DUMP",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "N: the log gives every draw's latched constants and the frame rows of the first frame with N world membrane draws or more"
+		},
+		{
 			"name": "CS_DISABLE_FEATURES",
 			"key": "cs.disable_features",
 			"type": "string",
@@ -1581,6 +1601,16 @@
 			"kind": "diagnostic",
 			"family": "cs",
 			"description": "0: Reflex's sleep is skipped while its mode and markers stay on, to measure what the sleep costs (fgcost.md)"
+		},
+		{
+			"name": "CS_RENDERDOC_CAPTURE_DIR",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "a folder for RenderDoc's captures instead of the game's CommunityShaders/Captures, which lab slots clean after a run"
 		},
 		{
 			"name": "CS_RENDERDOC_DLL",

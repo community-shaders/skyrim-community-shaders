@@ -43,6 +43,9 @@ namespace DCLF::Features::MenuViews::Scenes
 		MenuDepth,    // a menu model's depth pass (UI3DSceneManager::Render's StartAccumulating, with keepDepth)
 		MenuColour,   // its colour pass (UI3DSceneManager::Render's SubmitAccumulator)
 		MenuShadow,   // the loading screen model's shadow maps (UI3DSceneManager::Render's call that renders its shadow lights)
+		// The world's membrane passes (the main pass's membrane group, FUN_1414b3d50): enchantment glows, hit shaders, Detect Life. CS
+		// computes them in both graph modes (Native::RenderWorldMembranes), because DCLF's objects never reach the engine's accumulator.
+		WorldMembrane,
 		Count
 	};
 
@@ -314,6 +317,8 @@ namespace DCLF::Features::MenuViews::Scenes
 	bool ViewEnabled(View a_view);
 	/** @brief Whether any view is the family's. */
 	bool AnyEnabled();
+	/** @brief The stage whose step holds a_view's client: the world stage for the world's membranes, the UI stage for the rest. */
+	std::uint32_t SegmentOf(View a_view);
 
 	void InstallHooks();
 	void PreflightHooks();
@@ -508,6 +513,14 @@ namespace DCLF::Features::MenuViews::Scenes
 
 		/** @brief Whether CS draws a light scheme's menu scene natively (native mode, a scheme whose draws CS computes). */
 		bool Owns(std::int32_t a_scheme);
+
+		/**
+		 * @brief The main pass's membrane group (FUN_1414b3d50, after the opaque pass and the deferred composite, before the water) in both
+		 * graph modes: the membrane passes of the shader effects' targets (every ShaderReferenceEffect's attach root), computed as the menu
+		 * scenes' membranes are, into kMAIN with its depth. Render thread, at Deferred::WorldOpaqueEnd's end. A membrane CS cannot compute
+		 * is left out and logged once by reason.
+		 */
+		void RenderWorldMembranes();
 
 		/**
 		 * @brief UI3DSceneManager::Render (AE 52727) in native mode for a scheme CS owns: its update half (lights, the root's update, the

@@ -1,0 +1,212 @@
+# Actor refraction (invisibility) on and off twice (membrane.md): each state is shot and the player's 3D is dumped
+# (dclf:player-dump: flags, materials, set phases). The writers config's pinned scene. Compose it: d3d11+refraction-toggle,
+# guest+refraction-toggle, native-vulkan+refraction-toggle, and compare the shots with d3d11's.
+extends = ["base"]
+
+[game]
+# Native runs turn Improved Camera off (native-vulkan), so every mode turns it off and draws the same player.
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[run]
+timeout_s = 420
+
+# A pinned scene, so the shots compare with references: god mode, AI off (the save is a guard fight), time
+# stopped at 13:00, the weather locked (SkyrimClear).
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+# The save's guard may have opened the Health Low tutorial before god mode, which pauses the game and keeps the steps below
+# from moving the player: health back up, the tutorial closed.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# The player put back where the save has it (Save95's player location), facing one way: the fight moves and turns the
+# player before AI goes off.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+
+# The player in third person, looked at from the front.
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 20"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "shot"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:player-dump"
+arg = "before"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "refraction"
+arg = "0.8"
+
+[[steps]]
+at = "previous"
+frames = 360
+do = "shot"
+arg = "on1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:player-dump"
+arg = "on1"
+
+# A second shot of the first "on", later: on-demand pipelines the first toggle asks for have built by then.
+[[steps]]
+at = "previous"
+frames = 600
+do = "shot"
+arg = "on1late"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "refraction"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 360
+do = "shot"
+arg = "off1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:player-dump"
+arg = "off1"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "refraction"
+arg = "0.8"
+
+[[steps]]
+at = "previous"
+frames = 360
+do = "shot"
+arg = "on2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:player-dump"
+arg = "on2"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "refraction"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 360
+do = "shot"
+arg = "off2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:player-dump"
+arg = "off2"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
+shots = ["on1late", "third", "on1", "off1", "on2", "off2"]

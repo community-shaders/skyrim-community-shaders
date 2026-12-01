@@ -157,6 +157,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_REFLEX_RENDER_SIM", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: with native's render thread, Reflex's SimulationStart comes from the game thread's updates again instead of each render frame (fgcost.md)" },
 			{ .name = "CS_REFLEX_REPORT", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: every five seconds, the driver's Reflex frame report (GPU busy time and frame period, simulation and submit to GPU end) in the log's [Reflex] lines (fgcost.md)" },
 			{ .name = "CS_REFLEX_SLEEP", .type = Bool, .defaultValue = "1", .kind = Diagnostic, .description = "0: Reflex's sleep is skipped while its mode and markers stay on, to measure what the sleep costs (fgcost.md)" },
+			{ .name = "CS_RENDERDOC_CAPTURE_DIR", .kind = Test, .description = "a folder for RenderDoc's captures instead of the game's CommunityShaders/Captures, which lab slots clean after a run" },
 			{ .name = "CS_RENDERDOC_DLL" },
 			{ .name = "CS_RENDERDOC_REF_ALL" },
 			{ .name = "CS_RHI_CENSUS" },

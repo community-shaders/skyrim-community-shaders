@@ -32,21 +32,26 @@
 #include "Globals.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Native/WorldPass.h"
 #include "RenderGraph/Engine/Pipeline/Descriptions.h"
 #include "RenderGraph/Engine/Skeleton/Skeleton.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/PublishedResources.h"
+#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include "ShaderCache.h"
 #include "Snapshot/CoreFrame.h"
+#include "Snapshot/EngineReads.h"
 #include "State.h"
 #include "TruePBR/BSLightingShaderMaterialPBRLandscape.h"
 #include "Utils/Logging.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cstring>
 #include <iterator>
+#include <mutex>
 #include <vector>
 
 namespace DCLF::Features::MenuViews::Scenes::Native
@@ -1307,7 +1312,12 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			if (a_cached != ~0u)
 				return a_cached;
 			float rows[kFrameRows][4]{};
-			FrameRows(a_in, rows);
+			// The world's draws read the frame's own block: its jitter and previous camera are the world pass's.
+			if (a_run.view == View::WorldMembrane) {
+				static_assert(sizeof(globals::FrameBuffer) == kFrameBytes, "the per-frame block is 45 rows");
+				std::memcpy(rows, &Snapshot::FrameCamera::Main().data, kFrameBytes);
+			} else
+				FrameRows(a_in, rows);
 			a_cached = a_run.Append(std::as_bytes(std::span<const float[4]>(rows, kFrameRows)));
 			return a_cached;
 		}
@@ -1477,6 +1487,11 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			c.effectRadius = a_geometry.worldBound.radius;
 			c.baseTextureIsWorking = permutation.baseTextureIsWorking;
 			c.renderToUI = permutation.renderToUI;
+			// A world membrane is drawn inside Main::RenderWorld: InWorld stays set, and Linear Lighting's RenderToUI is the menus' only.
+			if (a_run.view == View::WorldMembrane) {
+				c.descriptors[2] |= globals::state->permutationData.ExtraShaderDescriptor & static_cast<std::uint32_t>(State::ExtraShaderDescriptors::InWorld);
+				c.renderToUI = 0;
+			}
 			const bool particles = IsParticles(a_geometry, a_result.pass);
 			std::vector<std::byte> quads;
 			if (particles) {
@@ -1516,7 +1531,15 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				draw.latchOffset = a_run.Append(std::as_bytes(std::span<const EffectSceneConstants, 1>(&c, 1)));
 			if (draw.latchOffset == ~0u || draw.frameOffset == ~0u)
 				return "more constants than the batch's latch holds";
-			draw.viewport = MenuViewport(a_targets[0], a_state);
+			// A world draw takes the world pass's viewport: the render size and the depth window it draws in. Native's RenderWorld writes no
+			// shadow state, so its viewport comes from CS's frame there.
+			namespace WorldPass = ::RenderGraph::Engine::Native::WorldPass;
+			if (a_run.view != View::WorldMembrane)
+				draw.viewport = MenuViewport(a_targets[0], a_state);
+			else if (WorldPass::InRenderWorld())
+				draw.viewport = Family::FrameViewport(kMainTarget, static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN), a_state.depthBias, WorldPass::InShiftWindow());
+			else
+				draw.viewport = Family::LatchViewport(a_state.depthBias);
 			return PushDraw(a_geometry, vs->vertexDesc, a_run, std::move(draw), c, a_detail);
 		}
 
@@ -1533,6 +1556,10 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			DrawState state;
 			if (!MembraneStateOf(a_geometry, a_closestPoint, state))
 				return "a membrane blend pair its setup leaves as it finds it";
+			// The world's membranes draw after the deferred composite, where nothing reads the stencil they would write.
+			if (a_run.view == View::WorldMembrane) {
+				state.stencil = 0;
+			}
 			return AddEffect(a_in, a_geometry, result, state, a_targets, a_run, a_frame, a_detail);
 		}
 
@@ -2142,6 +2169,212 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				logger::warn("[DCLF] menu scenes: scheme {} drew nothing in 300 renders ({} passes; last left out: {})", scheme, passes.size(), leftOut.empty() ? "none" : leftOut);
 		}
 		return 0;
+	}
+}
+
+namespace DCLF::Features::MenuViews::Scenes::Native
+{
+	namespace
+	{
+		/** @brief The world membranes' refusals, each reason logged once, and the first render with draws. */
+		struct WorldMembraneState
+		{
+			std::mutex lock;
+			std::vector<std::string> refused;
+			std::vector<std::string> skipped;
+			std::uint64_t leftOut = 0;
+			// Since the last summary: frames with membranes, the membranes found, drawn, left out and refused.
+			std::uint64_t frames = 0, found = 0, drawn = 0, leftOutSince = 0, refusedSince = 0;
+			bool drawnLogged = false;
+		};
+
+		WorldMembraneState& GetWorldMembranes()
+		{
+			static WorldMembraneState state;
+			return state;
+		}
+
+		/**
+		 * @brief The inputs the world's membranes are computed from: the per-frame block's eye (posAdjust) and previous eye, which the
+		 * world's rows are relative to, the world scene node's fog, and the frame camera.
+		 */
+		Inputs SampleWorldInputs()
+		{
+			Inputs in;
+			const auto& frame = Snapshot::FrameCamera::Main();
+			const auto& eye = frame.GetCameraPosAdjust();
+			const auto& previous = frame.GetCameraPreviousPosAdjust();
+			in.eye = { eye.x, eye.y, eye.z };
+			in.previousEye = { previous.x, previous.y, previous.z };
+			in.havePrevious = true;
+			in.sceneNode = RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0];
+			in.technique = SampleTechniqueInputs();
+			SampleFog(in.sceneNode, in.technique);
+			in.camera = Snapshot::FrameCamera::View();
+			return in;
+		}
+
+		/**
+		 * @brief Appends the visible geometries under a_object whose Lighting property adds a membrane pass, once each: hidden subtrees and
+		 * bounds outside the frustum are left out, and a switch node gives its active child.
+		 */
+		void MembraneGeometry(RE::NiAVObject* a_object, const ShadowCameras::Planes& a_planes, std::vector<RE::BSGeometry*>& a_out)
+		{
+			if (!a_object || a_object->GetFlags().any(RE::NiAVObject::Flag::kHidden) || Outside(a_object->worldBound, a_planes))
+				return;
+			if (auto* geometry = a_object->AsGeometry()) {
+				if (MembranePassOf(*geometry) && std::ranges::find(a_out, geometry) == a_out.end())
+					a_out.push_back(geometry);
+				return;
+			}
+			auto* node = a_object->AsNode();
+			if (!node)
+				return;
+			if (auto* switchNode = netimmerse_cast<RE::NiSwitchNode*>(node)) {
+				const auto index = switchNode->index;
+				if (index >= 0 && static_cast<std::size_t>(index) < node->GetChildren().size())
+					MembraneGeometry(node->GetChildren()[static_cast<std::uint16_t>(index)].get(), a_planes, a_out);
+				return;
+			}
+			for (auto& child : node->GetChildren())
+				MembraneGeometry(child.get(), a_planes, a_out);
+		}
+
+		/** @brief Logs a membrane left out of the world for a reason not logged before. */
+		void RefuseWorldMembrane(const RE::BSGeometry& a_geometry, const char* a_why, const std::string& a_detail)
+		{
+			auto& state = GetWorldMembranes();
+			const char* name = a_geometry.name.c_str() ? a_geometry.name.c_str() : "?";
+			std::scoped_lock lock(state.lock);
+			++(LeftOut(a_why) ? state.leftOutSince : state.refusedSince);
+			if (LeftOut(a_why)) {
+				if (state.leftOut++ == 0)
+					logger::info("[DCLF] world membranes: {} is left out of this frame: {} ({})", name, a_why, a_detail);
+				return;
+			}
+			if (std::ranges::find(state.refused, std::string(a_why)) != state.refused.end() || state.refused.size() >= 32)
+				return;
+			state.refused.emplace_back(a_why);
+			logger::warn("[DCLF] world membranes: {} is not drawn: {} ({}); further membranes refused for this reason are not logged", name, a_why, a_detail);
+		}
+	}
+
+	void RenderWorldMembranes()
+	{
+		// Each reason a frame draws no membranes is logged once, with the frame's effect count.
+		const auto skipped = [](const char* a_why, std::size_t a_effects) {
+			auto& state = GetWorldMembranes();
+			std::scoped_lock lock(state.lock);
+			if (std::ranges::find(state.skipped, std::string(a_why)) == state.skipped.end()) {
+				state.skipped.emplace_back(a_why);
+				logger::info("[DCLF] world membranes: a frame draws none: {} ({} shader effects)", a_why, a_effects);
+			}
+		};
+		if (!ViewEnabled(View::WorldMembrane) || !SceneDraws::Available())
+			return;
+		// The shader effects' roots, taken under the temp effects' lock: the effect data's attach walk (AE 17330) gave their Lighting
+		// geometries the shared effect data, which adds their membrane pass.
+		std::vector<RE::NiPointer<RE::NiAVObject>> roots;
+		auto* lists = CS_ENGINE_READ(Data, RecordTime, RE::ProcessLists::GetSingleton());
+		if (!lists)
+			return;
+		auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton());
+		// The first-person skeleton is drawn by its own view, with its own camera.
+		const auto* firstPerson = player ? player->Get3D(true) : nullptr;
+		// The attach root (vfunc 0x3C) is the 3D the effect data went to: the target's, or a weapon's. lastRootNode is the effect's own
+		// particle shader geometry.
+		lists->ForEachShaderEffect([&](RE::ShaderReferenceEffect* a_effect) {
+			auto* root = a_effect->effectShaderData ? a_effect->GetAttachRoot() : nullptr;
+			if (root && root != firstPerson && std::ranges::find(roots, root, &RE::NiPointer<RE::NiAVObject>::get) == roots.end())
+				roots.emplace_back(root);
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+		if (roots.empty())
+			return;
+		{
+			static std::atomic_flag logged;
+			if (!logged.test_and_set(std::memory_order_relaxed))
+				logger::info("[DCLF] world membranes: the first frame with shader effects ({})", roots.size());
+		}
+		if (!SceneDraws::CanTake(View::WorldMembrane))
+			return skipped("its client cannot take a batch now", roots.size());
+		const auto in = SampleWorldInputs();
+		ShadowCameras::Planes planes;
+		RE::NiTransform camera;
+		camera.rotate = in.camera.rotation;
+		camera.translate = in.camera.position;
+		ShadowCameras::FrustumPlanes(in.camera.frustum, camera, planes);
+		std::vector<RE::BSGeometry*> geometries;
+		CS_ENGINE_READ_MARK(Scene, RecordTime);
+		for (const auto& root : roots)
+			MembraneGeometry(root.get(), planes, geometries);
+		if (geometries.empty())
+			return skipped("no geometry with a membrane pass in view", roots.size());
+
+		// The world pass's forward targets: kMAIN, the motion vectors and this frame's normals target.
+		const std::array<std::int32_t, kMaxColours> targets{ kMainTarget, kMotionVectorTarget, ::RenderGraph::Engine::Native::WorldPass::NormalsTarget() };
+		// The main accumulator does not sort by closest point (its +0x51 is 0 for the world).
+		constexpr bool kClosestPoint = false;
+		auto run = std::make_shared<Run>();
+		run->view = View::WorldMembrane;
+		std::uint32_t frame = ~0u;
+		for (auto* geometry : geometries) {
+			std::string detail;
+			const char* why = AddMembrane(in, *geometry, kClosestPoint, targets, *run, frame, detail);
+			if (why)
+				RefuseWorldMembrane(*geometry, detail.starts_with("no shader") ? kBuilding : why, detail);
+		}
+		const auto draws = run->draws.size();
+		// CS_DCLF_WORLD_MEMBRANES_DUMP=N logs every draw's latched constants and the frame rows of the first frame with N draws or more.
+		{
+			static const std::uint64_t dumpAt = std::strtoull(RegisteredSwitchValue("CS_DCLF_WORLD_MEMBRANES_DUMP").c_str(), nullptr, 10);
+			static std::atomic_flag dumped;
+			if (dumpAt && draws >= dumpAt && !dumped.test_and_set()) {
+				const auto rows = [&](const char* a_what, const float (*a_rows)[4], std::size_t a_count) {
+					for (std::size_t i = 0; i < a_count; ++i)
+						logger::info("[DIAG] membrane   {} c{}: {} {} {} {}", a_what, i, a_rows[i][0], a_rows[i][1], a_rows[i][2], a_rows[i][3]);
+				};
+				for (std::size_t d = 0; d < run->draws.size(); ++d) {
+					const auto& draw = run->draws[d];
+					if (draw.latchOffset == ~0u || draw.latchOffset + sizeof(EffectSceneConstants) > run->latch.size())
+						continue;
+					EffectSceneConstants c;
+					std::memcpy(&c, run->latch.data() + draw.latchOffset, sizeof(c));
+					logger::info("[DIAG] membrane draw {}: descriptors {:#x} {:#x} {:#x} {:#x} renderToUI {} alphaTestRef {} textures {} {} {} {} {} samplers {} {} {} {} {}", d,
+						c.descriptors[0], c.descriptors[1], c.descriptors[2], c.descriptors[3], c.renderToUI, c.alphaTestRef, c.textures[0], c.textures[1], c.textures[2],
+						c.textures[3], c.textures[4], c.samplers[0], c.samplers[1], c.samplers[2], c.samplers[3], c.samplers[4]);
+					rows("vsTechnique", c.vsTechnique, kEffectVSTechniqueRows);
+					rows("vsMaterial", c.vsMaterial, kEffectVSMaterialRows);
+					rows("vsGeometry", c.vsGeometry, kEffectVSGeometryRows);
+					rows("psTechnique", c.psTechnique, kEffectPSTechniqueRows);
+					rows("psMaterial", c.psMaterial, kEffectPSMaterialRows);
+					rows("psGeometry", c.psGeometry, kEffectPSGeometryRows);
+					if (d == 0 && draw.frameOffset != ~0u && draw.frameOffset + kFrameBytes <= run->latch.size()) {
+						float frameRows[kFrameRows][4];
+						std::memcpy(frameRows, run->latch.data() + draw.frameOffset, kFrameBytes);
+						rows("frame", frameRows, kFrameRows);
+					}
+				}
+			}
+		}
+		bool taken = false;
+		if (draws)
+			taken = SceneDraws::Hand(std::move(run));
+		else
+			SceneDraws::Keep(std::move(run->owners));
+		auto& state = GetWorldMembranes();
+		{
+			std::scoped_lock lock(state.lock);
+			state.found += geometries.size();
+			state.drawn += taken ? draws : 0;
+			if (++state.frames == 300) {
+				logger::info("[DCLF] world membranes: {} frames with membranes: {} found, {} draws, {} left out for a frame, {} refused", state.frames, state.found,
+					state.drawn, state.leftOutSince, state.refusedSince);
+				state.frames = state.found = state.drawn = state.leftOutSince = state.refusedSince = 0;
+			}
+		}
+		if (draws && !std::exchange(state.drawnLogged, true))
+			logger::info("[DCLF] world membranes: the first render with membranes: {} of {} geometries drawn{}", draws, geometries.size(), taken ? "" : " (its client cannot take them; nothing drawn)");
 	}
 }
 

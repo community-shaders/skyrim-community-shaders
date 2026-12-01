@@ -27,6 +27,7 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
 #include "Features/DrawcallLimitFix/Features/FeatureList.h"
+#include "Features/DrawcallLimitFix/Features/MenuViews/MenuViews.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
 #include "Features/DrawcallLimitFix/Features/Water/Port/WaterPort.h"
 #include "Features/DrawcallLimitFix/Integrations/IntegrationList.h"
@@ -781,6 +782,12 @@ void DrawcallLimitFix::AfterOpaquePass()
 	DCLF::RenderThreadBudget::Hook budget(DCLF::RenderThreadBudget::Site::AfterOpaque);
 	if (installed)
 		DCLF::FrameDriver::Get().AfterOpaquePass();
+}
+
+void DrawcallLimitFix::DrawMembranes()
+{
+	if (installed)
+		DCLF::Features::MenuViews::DrawWorldMembranes();
 }
 
 #define I18N_KEY_PREFIX "feature.drawcall_limit_fix."

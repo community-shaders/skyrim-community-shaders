@@ -1,6 +1,6 @@
 // The menu scenes family's render graph side. One client per batch at the EngineDraws anchor draws the latched draws in engine order.
-// The clients are steps of the UI stage in every frame kind. The draw list is a frame input stored per run, so the stage's kept
-// recording never changes with the draws.
+// The menu clients are steps of the UI stage in every frame kind; the world membranes' client is a step of the deferred+water stage.
+// The draw list is a frame input stored per run, so the stage's kept recording never changes with the draws.
 // The clients are declared at setup and registered by the next frame revision (frame revision plan, 6.19).
 
 // volk must precede every Vulkan header in this translation unit.
@@ -123,6 +123,8 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				return "MenuDepth";
 			case View::MenuShadow:
 				return "MenuShadow";
+			case View::WorldMembrane:
+				return "WorldMembrane";
 			default:
 				return "MenuColour";
 			}
@@ -315,8 +317,11 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 		 * @brief Every published id a batch's draws can read. Material textures are imports, so only engine targets are listed.
 		 * Exporting an id not listed here is refused and logged once. Add the id here.
 		 */
-		void ListInputs(Family::PublishedInputs& a_inputs)
+		void ListInputs(View a_view, Family::PublishedInputs& a_inputs)
 		{
+			// The world's membranes sample material and effect textures only, which are imports.
+			if (a_view == View::WorldMembrane)
+				return;
 			a_inputs.AddEngine(RE::RENDER_TARGET::kSHADOW_MASK);
 			// An Effect draw's soft depth (t3): the depth copy, or kMAIN's.
 			a_inputs.AddEngine(RE::RENDER_TARGET_DEPTHSTENCIL::kPOST_ZPREPASS_COPY);
@@ -362,7 +367,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				logger::warn("[DCLF] menu scenes: depth target {} cannot be imported; the {} batch stays the engine's", client->depthTarget, client->id);
 				return nullptr;
 			}
-			ListInputs(client->inputs);
+			ListInputs(a_view, client->inputs);
 			return client;
 		}
 
@@ -407,7 +412,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 					logger::info("[DCLF] menu scenes: the first {} run into the back buffer (rt0) drawn by the graph, such as an item menu's model", client->id);
 			};
 			a_desc.active = [client = a_client] { return client->pending; };
-			// UI stage passes only. A batch while no open stage holds the client is a mismatch.
+			// Its stage's passes only (SegmentOf). A batch while no open stage holds the client is a mismatch.
 			a_desc.segmentOnly = FrameAnchors::NamedByStage(a_desc.id);
 			logger::info("[DCLF] menu scenes: the {} client is made", a_client->id);
 			return true;
@@ -473,7 +478,7 @@ namespace DCLF::Features::MenuViews::Scenes::SceneDraws
 				logger::warn("[DCLF] menu scenes: a target changed since the {} client registered; that batch stays the engine's", client->id);
 			return false;
 		}
-		return state.clients.Held(*client, static_cast<std::uint32_t>(::RenderGraph::Frame::SegmentId::Ui));
+		return state.clients.Held(*client, SegmentOf(a_view));
 	}
 
 	Family::InputResult ReadPublished(View a_view, std::string_view a_id, std::uint32_t& a_index)

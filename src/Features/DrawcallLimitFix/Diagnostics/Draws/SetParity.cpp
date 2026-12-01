@@ -112,7 +112,7 @@ namespace DCLF::Diagnostics
 		}
 
 		/**
-		 * @brief The actor census: for each actor near the player, what happened to each of its shapes in this read-back frame.
+		 * @brief The actor census: for the player and each actor near it, what happened to each of its shapes in this read-back frame.
 		 * Logs every 300 scene steps, and at once when an actor that had shapes drawn has none drawn while it still has tracked shapes.
 		 */
 		void CensusActors(std::uint32_t a_frame, const std::vector<const RE::BSGeometry*>& a_geometry, const std::vector<std::uint8_t>& a_fates,
@@ -140,7 +140,8 @@ namespace DCLF::Diagnostics
 				if (a_geometry[o])
 					index.emplace(a_geometry[o], static_cast<std::uint32_t>(o));
 			const auto playerPos = player->GetPosition();
-			std::vector<RE::Actor*> actors;
+			// The player first: its third-person 3D is drawn like any actor's.
+			std::vector<RE::Actor*> actors{ player };
 			for (auto& handle : lists->highActorHandles)
 				if (auto actor = handle.get(); actor && actor.get() != player)
 					actors.push_back(actor.get());

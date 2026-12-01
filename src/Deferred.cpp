@@ -984,6 +984,10 @@ void Deferred::WorldOpaqueEnd(const std::function<void()>* a_decals)
 		context->CopyResource(RenderGraph::Engine::Tripwire::Unwrap(depthCopy.texture), RenderGraph::Engine::Tripwire::Unwrap(depth.texture));
 	}
 
+	// The main pass's membrane group (FUN_1414b3d50) follows the blended decals. In graph modes DCLF draws the world's membranes here.
+	if (globals::shaderCache->IsEnabled() && globals::state->inWorld && globals::features::drawcallLimitFix.loaded && RenderGraph::Engine::GraphMode())
+		globals::features::drawcallLimitFix.DrawMembranes();
+
 	// After this point, water starts rendering
 }
 
