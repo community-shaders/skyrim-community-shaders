@@ -78,7 +78,7 @@ def scan_log(path, limit_lines=5_000_000):
                 counts[level][message_kind(message)] += 1
                 if level in ("E", "C") and not first_error:
                     first_error = line.strip()
-                if not fault and "fault" in message.lower():
+                if not fault and re.search(r"\bfault\b", message, re.IGNORECASE):
                     address = re.search(r"0x[0-9a-fA-F]{6,}", message)
                     if address:
                         fault = address.group(0)
