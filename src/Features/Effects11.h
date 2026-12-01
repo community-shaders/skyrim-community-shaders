@@ -319,6 +319,11 @@ public:
 
 	/** @brief The adopted snapshot's block, or a default one (no sky) before the first. */
 	static const Block& FrameBlock(std::source_location a_where = std::source_location::current());
+	/**
+	 * @brief The block for game-side code: the game update's own snapshot (Snapshot::Building) on the game side of a running split,
+	 * else the adopted one (FrameBlock). The sky colour grade runs in the sky's update on the game thread.
+	 */
+	static const Block& GameSideBlock(std::source_location a_where = std::source_location::current());
 	virtual void SetupResources() override;
 	virtual void PostSetupResources() override;
 	virtual void Reset() override;

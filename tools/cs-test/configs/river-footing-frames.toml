@@ -1,0 +1,199 @@
+# Riverwood's dock (river-flicker's setpos steps), settled, then dropped 3 units with `setpos z -150`: the footing is logged on every
+# frame for 12 frames, then every 30. The place step logs the controller's shape (its list shape's children), the proxy's position
+# and every contact. vis2 item 1: the player's convex shape is Improved Camera's widened bumper in D3D11 and guest, and the
+# engine's narrow one in native (and in D3D11 with Improved Camera off), which slides off this dock's edge to the river bed.
+# Compose it: d3d11+river-footing-frames, native-vulkan+river-footing-frames.
+extends = ["base"]
+[run]
+timeout_s = 420
+
+# God mode and AI off (the save is a guard fight; NPCs wander), so the bursts compare between modes.
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 199
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 19.5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.setpos x 19300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -80"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x 12"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+# Settle on the dock, then the drop vis-defects traced: 3 units above where D3D11 stands.
+[[steps]]
+at = "previous"
+frames = 120
+do = "place"
+arg = "settled"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -150"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "place"
+arg = "f0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "place"
+arg = "f1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "place"
+arg = "f2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "place"
+arg = "f3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "place"
+arg = "f4"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "place"
+arg = "f5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "place"
+arg = "f6"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "place"
+arg = "f7"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "place"
+arg = "f8"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "place"
+arg = "f9"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "place"
+arg = "f10"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "place"
+arg = "f11"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "place"
+arg = "p0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "place"
+arg = "p1"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "place"
+arg = "p2"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "place"
+arg = "p3"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"

@@ -150,6 +150,15 @@ namespace Scheduling::EngineJobs
 		InitThreadsFn g_initThreads = nullptr;
 		bool g_installed = false;
 
+		/** @brief Whether this runtime's job sites are known (AE 1.6.1170 and SE 1.5.97, not VR): Install takes the job lists over there. */
+		bool Supported()
+		{
+			if (REL::Module::IsVR())
+				return false;
+			const auto version = REL::Module::get().version();
+			return version == REL::Version(1, 6, 1170, 0) || version == REL::Version(1, 5, 97, 0);
+		}
+
 		// The render-safe barrier. The serving lists are resolved once at kDataLoaded: list 1 counts the frame-job updates, list 4's
 		// entries before "Wait For Shadow Culling" make the barrier. Only the serving thread begins them.
 		std::atomic<const List*> g_frameList{ nullptr };
@@ -840,12 +849,10 @@ namespace Scheduling::EngineJobs
 
 	void Install()
 	{
-		if (REL::Module::IsVR())
-			return;
-		const auto version = REL::Module::get().version();
-		if (version != REL::Version(1, 6, 1170, 0) && version != REL::Version(1, 5, 97, 0)) {
-			logger::info("[EngineJobs] the job sites are checked for AE 1.6.1170 and SE 1.5.97 only; this runtime is {}, so Skyrim's JobThreads run its job lists",
-				version.string());
+		if (!Supported()) {
+			if (!REL::Module::IsVR())
+				logger::info("[EngineJobs] the job sites are checked for AE 1.6.1170 and SE 1.5.97 only; this runtime is {}, so Skyrim's JobThreads run its job lists",
+					REL::Module::get().version().string());
 			return;
 		}
 		const bool se = !REL::Module::IsAE();
@@ -945,6 +952,9 @@ namespace Scheduling::EngineJobs
 			onStart, ::RenderGraph::Frame::SharedExecutor().HostJobs());
 		if (threads != 1)
 			Fail(fmt::format("Main's init made {} JobThreads, not 1", threads));
+		// Without host threads no list runs, and the first load waits for its lists forever.
+		if (::RenderGraph::Frame::SharedExecutor().HostJobs() == 0)
+			Fail("the scheduler has no host threads for Skyrim's job lists");
 		ResolveServingLists();
 		if (!::RenderGraph::Engine::MainTick::Add("the render-safe barrier's check", [] { CheckBarriers(); }))
 			Fail("the frame-job wait is not hooked, so a missed render-safe barrier would go unseen");
@@ -956,7 +966,9 @@ namespace Scheduling::EngineJobs
 		// and at most the six the lists ask for. With two free CPUs (4 CPUs), three: the lists' jobs waited for a host thread beside
 		// idle workers in about 60% of samples, and a third host thread gave 7-12% more updates in the census and 5-10% with 80
 		// animating actors. At 6 CPUs it changed nothing outside the run-to-run spread, so it stays at two there (rw-b2.md).
-		if (!g_installed)
+		// By the runtime, not by whether Install ran yet: the scheduler can be made before it (a feature's load starting the shader
+		// compiles), and a scheduler made without host threads runs no list, so the first load's waits never return.
+		if (!Supported())
 			return 0u;
 		return a_workers == 2 ? 3u : std::clamp(a_workers / 2, 2u, kListThreads);
 	}
