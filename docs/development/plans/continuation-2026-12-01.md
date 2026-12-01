@@ -48,8 +48,8 @@ priority order.
 | **C: confirm built fixes, and DynDOLOD** | Fade seeds (11) on a forest walk. Stood-in animated roots that never fade (18). DynDOLOD LOD shapes drawn by nobody: admit BSSubIndexTriShape without the LOD flags (275). The tree list (26) only if a load order has BSTreeNode trees. | Confirmation runs with shots; 275 built and checked against DynDOLOD-style LOD made with Oculory (below). |
 | **D: frame generation** | FG not separated from graph epochs (480) and the FSR-FG startup hang (477): an inn run in motion, and a dump on a repeat. | Inn FG runs clean. |
 
-The RX 6600 device loss with Physical Lens (521) waits until the user swaps that GPU in (user, 2026-12-01).
 | **E: cold first launch, and small items** | Cold loading screen loses its frame schedule (511). Cold shader store boot over 120 s (557): slow is fine, broken is not. The cs-test `test_schema` failure (`CS_SIM_LANE_OVERLAP`, `CS_LAND_QUA...` missing from the schema dump). Check whether guest's "Wait For Shadow Culling" (~5 ms per lane pass) survived guest-pacing. The references of the single-name configs older than `d26d59d75` (e.g. `native-d3d12-quick` from 11-26, which now fails lightness 159 against 124): regenerate them. A crash in `Vram::Debug::TagGameTexture` (src/Vram/Debug.cpp:204): DXVK's `SetPrivateData` from several threads at once (a `LandscapeSeamsFix::Rebuild` TBB lane through the `GetTexture` hook); run `1201-013519-matcap-guest-resize-r4`. Serialize the tagging. | A cold-cache boot in each graph mode with no fatal or stall; test_schema passes. |
+| **F: guest load crash (added 12-01, seen 3 times that day)** | Loading a save from the main menu in guest, FG off: the main thread writes to a bad address in `dxvk_d3d11.dll+0x20C71B..0x20C723` while TruePBR logs the landscape PBR sets. About 4 ms later the thread that just took render ownership faults in `LandscapeSeamsFix::Reset` (LandscapeSeamsFix.cpp:673, the `loadedQuads` iterator) from `State::WriteCsEngineState`. Runs `1201-041448-fginn-guest-fginn-dlss-g-dlss2`, `...-g-nofg2` (crash logs only) and `1201-040008-resize-guest-tabout-drag-r8`. Also note there: an AI crash at `SkyrimSE+0x2F77A9` (id 20122) on an EngineJobs host thread in the Sleeping Giant Inn, guest with FG on (2 of 6 runs). | Cause found from a repeat with a dump, fixed or narrowed. |
 
 **LOD for the DynDOLOD checks: Oculory** (user, 2026-12-01).
 - Oculory is the user's own LOD generator, in `C:\Users\matth\source\repos\Oculory` (read its `AGENTS.md` and `docs/` first).
@@ -64,6 +64,8 @@ hang (87), first-load hang (168) and the NVIDIA shadow-view fault (121).
 - The director adds what it learns to the entry in the open-defects doc.
 - One becomes work only once it can be reproduced, or once enough has been collected to point at a cause.
 - They block nothing in this queue.
+
+The RX 6600 device loss with Physical Lens (521) waits until the user swaps that GPU in (user, 2026-12-01).
 
 The full precompile overhaul, room resolve on the GPU (36), Tree Wind on LOD (284) and native sun glare (581) are redesign-sized.
 They stay in the open-defects doc for later.
