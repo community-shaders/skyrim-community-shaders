@@ -970,7 +970,7 @@
 			"key": "cs.land_quad_build",
 			"type": "string",
 			"default": "",
-			"choices": ["0"],
+			"choices": [],
 			"kind": "test",
 			"family": "cs",
 			"description": "0: the engine builds each land quadrant four times per land attach again (Land Quad Build Fix off; move-stalls.md)"
@@ -990,7 +990,7 @@
 			"key": "cs.native_placed_buffers",
 			"type": "string",
 			"default": "",
-			"choices": ["0"],
+			"choices": [],
 			"kind": "test",
 			"family": "cs",
 			"description": "0: native engine buffers are committed resources again, one device allocation each (move-stalls.md)"
@@ -1617,7 +1617,7 @@
 			"key": "cs.sim_lane_overlap",
 			"type": "string",
 			"default": "",
-			"choices": ["0", "force"],
+			"choices": [],
 			"kind": "test",
 			"family": "cs",
 			"description": "0: the decoupled simulation lane joins its whole lane step inside the lane pass (rw-b5's multiplexed lane); unset (native, 8 or more CPUs): lists 5-7 of the step run beside the main passes that follow and are joined at the next lane pass (rw-b5c.md); force: also with fewer CPUs"
@@ -1673,7 +1673,7 @@
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "cs",
-			"description": "1: data breakpoints on the frame-delta globals count which threads read them while a lane pass waits for its frame jobs, for the exit report (rw-b5b.md)"
+			"description": "1: data breakpoints on the frame-delta globals (and the Havok world's frame delta) count which threads read them while a lane step's jobs run beside or before the main thread's wait, for the exit report (rw-b5b.md, rw-b5c.md)"
 		},
 		{
 			"name": "CS_SL_VERBOSE",
