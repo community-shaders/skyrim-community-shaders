@@ -67,7 +67,7 @@ Thread census (guest+vram-loads; native the same within a few percent):
 
 guest-quick, d3d11+quick, native-quick, native-d3d12-quick (reference match 0 wrong tiles); guest/native-vulkan/native-d3d12
 +vram-loads with the census; guest+vram-loads before/after; native-vulkan+vram-loads before; guest and native-vulkan
-+lane-combat with the census. All passed; shots checked by eye (quick shots match each mode's earlier runs; d3d11's start shot is
++lane-combat with the census. SE 1.5.97 (`game.save=SETest`, TressFXSSE off, shot references off, `*TerrainHelper.esp` added to the SE profile and removed after): guest-quick and guest+vram-loads with the census, both passed. Every SE detour installed (no detour failures); vram-loads served 7,557 buffers (67 MB) with 0 fallbacks, all eight creators but the two dynamic ones called. On SE a CS host worker dropped 3 last references of ORG-owned shapes, which the retire queue covers like any other thread. All passed; shots checked by eye (quick shots match each mode's earlier runs; d3d11's start shot is
 as dark as other leads' at that frame; Riverwood's weather varies by run). No crash or hang. The pre-existing `[ORG] engine draws`
 errors (5-7 per guest run) appear in other leads' guest runs too.
 
