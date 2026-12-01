@@ -285,6 +285,7 @@ def test_set_ini_values():
 
 
 def test_saved_settings_over_overwrite_copy(fake, game):
+    # base.toml turns the performance overlay off in every run.
     target = fake.overwrite / runner.SETTINGS_USER
     target.parent.mkdir(parents=True, exist_ok=True)
     original = b'\xef\xbb\xbf{\r\n "Screen Space GI": {"Enabled": false, "Settings": {"Quality": 1, "Blur": 2}},\r\n "Other": 5\r\n}'
@@ -293,8 +294,8 @@ def test_saved_settings_over_overwrite_copy(fake, game):
     sets = ['saved_settings.Screen Space GI={Enabled=true, Settings={Quality=3}}']
     result = runner.run(fake, "guest+quick", sets, stage="p35", log=messages.append)
     assert result["outcome"] == "passed", result["reason"]
-    assert game.seen_settings == {"Screen Space GI": {"Enabled": True, "Settings": {"Quality": 3, "Blur": 2}}, "Other": 5}
-    assert any(m.startswith("Saved settings: Screen Space GI written into slot 0") for m in messages)
+    assert game.seen_settings == {"Screen Space GI": {"Enabled": True, "Settings": {"Quality": 3, "Blur": 2}}, "Other": 5, "Menu": {"ShowPerformanceOverlay": False}}
+    assert any(m.startswith("Saved settings: ") and "Screen Space GI" in m and "written into slot 0" in m for m in messages)
     # MO2's file is never touched.
     assert target.read_bytes() == original
 
@@ -305,17 +306,17 @@ def test_saved_settings_from_the_staged_mod(fake, game):
     staged.write_text('{"Screen Space GI": {"Enabled": false, "Settings": {"Blur": 2}}}', encoding="utf-8")
     result = runner.run(fake, "guest+quick", ['saved_settings.Screen Space GI={Enabled=true, Settings={Quality=3}}'], stage="p35", log=lambda *_: None)
     assert result["outcome"] == "passed", result["reason"]
-    assert game.seen_settings == {"Screen Space GI": {"Enabled": True, "Settings": {"Blur": 2, "Quality": 3}}}
+    assert game.seen_settings == {"Screen Space GI": {"Enabled": True, "Settings": {"Blur": 2, "Quality": 3}}, "Menu": {"ShowPerformanceOverlay": False}}
     assert staged.read_text(encoding="utf-8") == '{"Screen Space GI": {"Enabled": false, "Settings": {"Blur": 2}}}'
     # The next run's slot build puts the staged copy back.
     runner.run(fake, "guest+quick", [], stage="p35", log=lambda *_: None)
-    assert game.seen_settings == {"Screen Space GI": {"Enabled": False, "Settings": {"Blur": 2}}}
+    assert game.seen_settings == {"Screen Space GI": {"Enabled": False, "Settings": {"Blur": 2}}, "Menu": {"ShowPerformanceOverlay": False}}
 
 
 def test_saved_settings_from_nothing(fake, game):
     result = runner.run(fake, "guest+quick", ['saved_settings.Disable at Boot={"Light Limit Fix"=true}'], stage="p35", log=lambda *_: None)
     assert result["outcome"] == "passed", result["reason"]
-    assert game.seen_settings == {"Disable at Boot": {"Light Limit Fix": True}}
+    assert game.seen_settings == {"Disable at Boot": {"Light Limit Fix": True}, "Menu": {"ShowPerformanceOverlay": False}}
 
 
 def test_saved_settings_unreadable_file_is_left_alone(fake, game):
