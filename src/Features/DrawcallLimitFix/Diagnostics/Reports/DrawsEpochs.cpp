@@ -47,9 +47,12 @@ namespace DCLF
 		// The writes, on the normal path.
 		std::string text = fmt::format(
 			"[DCLF] accumulated writes (T7b2): {} write lists made at Main::Update's entry ({} full), {} set, {} cleared, {} already so, "
-			"{} clears held by a camera cut ({} cuts, {} roots set by them), {} of a released publication (oldest list {} frames); {:.1f} us on the main thread\n",
+			"{} clears held by a camera cut ({} cuts, {} roots set by them), {} of a released publication (oldest list {} frames); {:.1f} us on the main thread; "
+			"stood-in roots with controllers {} set, {} cleared{}{}\n",
 			take(r.writeBatches), take(r.fullWrites), take(r.writesSet), take(r.writesCleared), take(r.writesUnchanged), take(r.writesHeldByCut),
-			take(r.cuts), take(r.cutWrites), take(r.writesExpired), r.writeAgeMax.exchange(0, std::memory_order_relaxed), double(take(r.writeNs)) / 1000.0);
+			take(r.cuts), take(r.cutWrites), take(r.writesExpired), r.writeAgeMax.exchange(0, std::memory_order_relaxed), double(take(r.writeNs)) / 1000.0,
+			take(r.animatedSet), take(r.animatedCleared), r.animatedFirst.empty() ? "" : " (first: ", r.animatedFirst.empty() ? std::string() : r.animatedFirst + ")");
+		r.animatedFirst.clear();
 		{
 			text += fmt::format(
 				"[DCLF] accumulated, every listed root (T7f checklist item 1): wide writes {} set, {} cleared, {} already so; {} nodes between "

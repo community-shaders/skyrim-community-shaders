@@ -942,10 +942,17 @@ namespace DCLF
 					continue;
 				}
 				Store(r, write.node, write.set, write.wide);
-				if (write.kind != Readback::kWriteGeometry)
+				if (write.kind != Readback::kWriteGeometry) {
 					r.rootVerdicts.insert_or_assign(write.node, write.set);
-				else if (write.set)
+					// A stood-in root with controllers, such as a water wheel or windmill: the animation gate reads this bit.
+					if (const auto* root = static_cast<const RE::NiAVObject*>(write.node); !write.wide && root->GetControllers()) {
+						(write.set ? r.animatedSet : r.animatedCleared).fetch_add(1, std::memory_order_relaxed);
+						if (r.animatedFirst.empty() && root->name.c_str())
+							r.animatedFirst = root->name.c_str();
+					}
+				} else if (write.set) {
 					SetChain(r, static_cast<RE::NiAVObject*>(write.node), write.root);
+				}
 			}
 			r.writeBatches.fetch_add(1, std::memory_order_relaxed);
 			auto* following = list->next;
