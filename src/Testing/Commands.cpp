@@ -37,6 +37,7 @@
 #include <cmath>
 #include <set>
 #include <sstream>
+#include <thread>
 
 namespace Testing
 {
@@ -735,6 +736,16 @@ namespace Testing
 			return true;
 		}
 
+		// "window inactive:<ms>": while set, the game's GetActiveWindow import returns no window, as it does for a game that lost the
+		// foreground, so the engine's message loop skips Main::Update.
+		std::atomic<bool> g_testInactive{ false };
+		HWND(WINAPI* g_getActiveWindow)() = nullptr;
+
+		HWND WINAPI TestGetActiveWindow()
+		{
+			return g_testInactive.load(std::memory_order_acquire) ? nullptr : g_getActiveWindow();
+		}
+
 		bool Window(const std::string& a_arg, std::string& a_error)
 		{
 			DXGI_SWAP_CHAIN_DESC desc{};
@@ -766,6 +777,38 @@ namespace Testing
 				done = ::PostMessageW(window, WM_ENTERSIZEMOVE, 0, 0);
 			} else if (a_arg == "minimize" || a_arg == "restore") {
 				done = ::PostMessageW(window, WM_SYSCOMMAND, a_arg == "minimize" ? SC_MINIMIZE : SC_RESTORE, 0);
+			} else if (a_arg.starts_with("inactive:")) {
+				// A tab-out as the engine sees it, in a run that keeps bAlwaysActive on: bAlwaysActive off, WM_ACTIVATE inactive and no
+				// active window for the game, so Main::SetActive(false) pauses the timer and the message loop skips Main::Update; after
+				// the time, all three back.
+				unsigned ms = 0;
+				if (std::sscanf(a_arg.c_str(), "inactive:%u", &ms) != 1 || !ms) {
+					a_error = fmt::format("'{}' is not inactive:<ms>", a_arg);
+					return false;
+				}
+				auto* always = RE::GetINISetting("bAlwaysActive:General");
+				if (!always) {
+					a_error = "bAlwaysActive:General is not a setting";
+					return false;
+				}
+				if (!g_getActiveWindow) {
+					const auto previous = SKSE::PatchIAT(&TestGetActiveWindow, "user32.dll", "GetActiveWindow");
+					if (!previous) {
+						a_error = "the game's GetActiveWindow import could not be patched";
+						return false;
+					}
+					g_getActiveWindow = reinterpret_cast<HWND(WINAPI*)()>(previous);
+				}
+				always->data.b = false;
+				g_testInactive.store(true, std::memory_order_release);
+				done = ::PostMessageW(window, WM_ACTIVATE, WA_INACTIVE, 0);
+				std::thread([window, always, ms] {
+					::Sleep(ms);
+					always->data.b = true;
+					g_testInactive.store(false, std::memory_order_release);
+					const bool back = ::PostMessageW(window, WM_ACTIVATE, WA_ACTIVE, 0);
+					logger::info("[TEST] window active again after {} ms: {}", ms, back ? "sent" : "failed");
+				}).detach();
 			} else if (a_arg == "background") {
 				done = ::SetForegroundWindow(::GetShellWindow());
 			} else if (a_arg == "foreground") {
@@ -776,7 +819,7 @@ namespace Testing
 				::AdjustWindowRectEx(&rect, static_cast<DWORD>(::GetWindowLongPtrW(window, GWL_STYLE)), FALSE, static_cast<DWORD>(::GetWindowLongPtrW(window, GWL_EXSTYLE)));
 				done = ::SetWindowPos(window, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
 			} else {
-				a_error = fmt::format("'{}' is not minimize, restore, background, foreground, <W>x<H> or drag:<W>x<H>:<frames>", a_arg);
+				a_error = fmt::format("'{}' is not minimize, restore, background, foreground, inactive:<ms>, <W>x<H> or drag:<W>x<H>:<frames>", a_arg);
 				return false;
 			}
 			logger::info("[TEST] window {}: {}", a_arg, done ? "sent" : "failed");

@@ -986,6 +986,16 @@
 			"description": ""
 		},
 		{
+			"name": "CS_NATIVE_INACTIVE_PACE",
+			"key": "",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "0: native's render thread keeps rendering at full rate while the game is deactivated (Main::SetActive(false)) instead of once every 50 ms, as the engine's loop passes (re.md)"
+		},
+		{
 			"name": "CS_NATIVE_PLACED_BUFFERS",
 			"key": "cs.native_placed_buffers",
 			"type": "string",
@@ -1427,6 +1437,16 @@
 			"kind": "other",
 			"family": "org",
 			"description": "org: ORG's allocator counts beside DXVK's memory, for the VRAM heaps and texture streaming's budget"
+		},
+		{
+			"name": "CS_PACING_EXTERNAL_LIMIT",
+			"key": "",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "0: the engine's bLockFramerate wait and SSE Display Tweaks' FramerateLimit stay out of CS's Reflex limiter and pace on their own after the record, as before (re.md)"
 		},
 		{
 			"name": "CS_PASS_ROUNDS",

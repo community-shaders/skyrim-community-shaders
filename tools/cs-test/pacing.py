@@ -56,7 +56,8 @@ def read_presents(path):
             date, clock = stamp.split(" ")
             hms, frac = clock.split(".")
             h, m, sec = hms.split(":")
-            when = dt.datetime.fromisoformat(f"{date} {int(h):02d}:{m}:{sec}") + dt.timedelta(microseconds=int(frac[:6].ljust(6, "0")))
+            year, month, day = (int(x) for x in date.split("-"))  # PresentMon writes 2026-12-1: no zero padding
+            when = dt.datetime(year, month, day, int(h), int(m), int(sec)) + dt.timedelta(microseconds=int(frac[:6].ljust(6, "0")))
 
             def num(key):
                 try:

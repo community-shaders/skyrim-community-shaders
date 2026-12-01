@@ -1,0 +1,198 @@
+# The native underwater mask (re.md, FOLLOWUPS L210): TESWaterSystem::Update draws the underwater mask (ImageSpace +0x208, target
+# kUNDERWATER_MASK) when the camera's near plane crosses the water, and the depth of field's masked composite reads it. Riverwood's
+# river at noon, no-clip and first person so the camera holds a set height: a sweep of heights from above the water to below it, a
+# shot at each, so one or more shots straddle the surface. Compare each shot with d3d11's. Compose it: d3d11+underwater,
+# native-vulkan+underwater, native-d3d12+underwater, guest+underwater.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 19900"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 8"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "console"
+arg = "player.setpos z -300"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "uw300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -330"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "uw330"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -340"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "uw340"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -350"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "uw350"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -355"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "uw355"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -360"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "uw360"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -365"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "uw365"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -370"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "uw370"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -380"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "uw380"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["uw300", "uw330", "uw340", "uw350", "uw355", "uw360", "uw365", "uw370", "uw380"]
