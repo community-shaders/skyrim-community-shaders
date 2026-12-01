@@ -691,6 +691,17 @@ namespace DCLF::WriterPublish
 				return out;
 			}
 
+			// Actors whose body ran inside the tail writer's span on this thread: they publish at the span's end (Lane::SetAfterWriter),
+			// so the main thread's read window does not wait for the publish.
+			thread_local std::vector<RE::NiPointer<RE::TESObjectREFR>> t_afterWriter;
+
+			void PublishAfterWriter()
+			{
+				for (auto& actor : t_afterWriter)
+					Publish(actor.get(), ActorSource::ActorJob);
+				t_afterWriter.clear();
+			}
+
 			/** @brief The per-actor world pass job's body (SE 40367 / AE 41381): one actor, or a ridden mount when a_forced. */
 			struct ActorBody
 			{
@@ -705,7 +716,11 @@ namespace DCLF::WriterPublish
 					++t_inWriter;
 					func(a_handle, a_forced);
 					--t_inWriter;
-					if (runs)
+					if (!runs)
+						return;
+					if (Simulation::Lane::InWriter())
+						t_afterWriter.push_back(std::move(reference));
+					else
 						Publish(actor, ActorSource::ActorJob);
 				}
 				static inline REL::Relocation<decltype(thunk)> func;
@@ -1109,6 +1124,7 @@ namespace DCLF::WriterPublish
 			return;
 		Simulation::Publication::RegisterFamily(Family::Actors, { .take = &Actors::Take, .beforeSeal = &Actors::BeforeSeal, .stats = &Actors::Stats });
 		stl::detour_thunk<Actors::ActorBody>(REL::RelocationID(40367, 41381));
+		Simulation::Lane::SetAfterWriter(&Actors::PublishAfterWriter);
 		stl::detour_thunk<Actors::PlayerUpdate3D>(REL::RelocationID(39446, 40522));
 		// Observe mode's Install hooks NiAVObject::Update itself, and its thunk marks the actors too.
 		if (!Observing())
