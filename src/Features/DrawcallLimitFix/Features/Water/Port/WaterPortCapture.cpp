@@ -105,7 +105,9 @@ namespace DCLF::Features::Water::Port
 		/** @brief The FrameInputs fields CS's own features set: Linear Lighting, Unified Water, Physical Sky and the map menu. */
 		void ReadHooks(FrameInputs& f)
 		{
-			f.linearLighting = globals::features::linearLighting.IsLinearLightingActive() && globals::state && globals::state->customPixelShader;
+			// DCLF draws the water with CS's shader, so Linear Lighting's upload hooks always apply (as WaterNative's batches take it).
+			// Their own test, a CS pixel shader bound, is render state that the game half cannot read.
+			f.linearLighting = globals::features::linearLighting.IsLinearLightingActive();
 			const auto uw = globals::features::unifiedWater.GetFlowRewrite();
 			f.unifiedWater = { uw.active, uw.width, uw.height, uw.offsetX, uw.offsetY };
 			f.physicalSkySampler = globals::features::physicalSky.IsRendering();
