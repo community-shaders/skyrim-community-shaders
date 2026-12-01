@@ -286,6 +286,8 @@ both ways (no overlap, no hole). **Check:** a turn-only run's first `grass draws
 
 ## Failing or flaky parity checks
 
+-   **Tracked-set parity reports missed detaches (`dclf-parity`).** On native Vulkan it reports a missed detach of an arrow without
+    any branch changes, and `rd`'s script-fade runs tripped it on a face overlay and a marker (2026-12-01, `plans/rd.md`). Not chased.
 -   **Extras parity after `coc` teleports (`extras parity ... <- DIFFER`).** On the 1.6.1170 heavy save's teleport route (nine `coc`
     stops, `CS_DCLF_PERSISTENT_PARITY` + `CS_DCLF_SET_PARITY`), one or two report windows right after an exterior load find hundreds to
     thousands of objects whose completed extras row is 0 at component 11 where the engine's routines give a value (terrain and mountain
@@ -503,6 +505,14 @@ refuses each, so they join instead of being registered by the engine every frame
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
 
+-   **World membranes are drawn by nobody in graph modes.** Enchantment glows, hit shaders, Detect Life and ghost effects on objects
+    DCLF draws are missing: DCLF holds back all of a member's passes, and graph modes drop the engine's lit draws. The `writers`
+    config's membrane shot is blue in d3d11 and empty in guest and native Vulkan. SWF 63 (the effect data store) is hooked with no
+    DCLF subscriber yet. **Next:** port the membrane pass, reusing the menu path's membrane code (`plans/rd.md`).
+-   **Actor refraction (invisibility) is wrong in graph modes.** d3d11 shows the refraction. In guest the player stays opaque; in
+    native the armour and hair vanish and the skin draws untextured pink, and it stays that way after refraction is turned off.
+    Seen before `rd`'s SetRefraction handler too (`writers` config, `plans/rd.md`). Where the records lose the flag change is not
+    traced.
 -   **The dynamic-resolution upsample is wrong while a window is sized or moved with an SDK upscaler.** The upscaler is suspended
     then, and the engine's `ISUpsampleDynamicResolution` step stands in. Since `resize` it reads its row (no flat frame), but the
     `dragging` shots of `tabout-drag` and `drag-still` show the render-size image magnified about 2.25x (the 1.5 ratio twice; guest
