@@ -461,13 +461,14 @@ Texture2D<float4> TexSkyTail : register(t66);
 
 		SharedData::PhysSkyData data = SharedData::physSkyData;
 
-		// TODO: use proper light Dir
-		float3 dirLightDir = SharedData::DirLightDirection.xyz;
+		// The body lighting the scene, as in SampleDirLightTr: the shadow direction swings between bodies and holds above the horizon
+		const float3 bodyDir = data.dirLightBodyDir;
+		float3 dirLightDir = dot(bodyDir, bodyDir) > 1e-6 ? bodyDir : SharedData::DirLightDirection.xyz;
 		float3 dirLightColor = SharedData::DirLightColor;
 
 		// TODO: planet shadowing
 
-		float3 trAtmos = SampleAtmosphereLightTr(TexTrLut, sampTr, cloudPosWS + float3(0, 0, data.zCameraPlanet), dirLightDir, data.diskAngularRadius[data.dirLightDiskIndex]);
+		float3 trAtmos = SampleAtmosphereLightTr(TexTrLut, sampTr, cloudPosWS + float3(0, 0, data.zCameraPlanet), dirLightDir, data.diskAngularRadius.w);
 		trAtmos = lerp(1, trAtmos, data.trMix);
 		dirLightColor *= trAtmos;
 
