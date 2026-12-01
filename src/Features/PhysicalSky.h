@@ -168,6 +168,7 @@ struct PhysicalSky final : public Feature
 			{ "SolitudeWorld", { -14500.f } },
 			{ "WhiterunDragonsreachWorld", { -14500.f } },
 			{ "DLC01FalmerValley", { 3000.f } },
+			{ "DLC1HunterHQWorld", { -14500.f } },
 			{ "DLC2SolstheimWorld", { 256.f } }
 		};
 		float fallbackZBottom = 0.f;
