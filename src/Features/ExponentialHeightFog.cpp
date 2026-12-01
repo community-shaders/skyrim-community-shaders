@@ -16,6 +16,7 @@
 #include "Features/Skylighting.h"
 #include "Features/TerrainShadows.h"
 #include "Features/ViewAtmosphere.h"
+#include "Features/ViewAtmosphere/ORGViewAtmosphere.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
@@ -154,8 +155,10 @@ ExponentialHeightFog::GpuSettings ExponentialHeightFog::GetCommonBufferData() co
 	if (IsSuppressed())
 		data.enabled = 0;
 	// On the graph the shaders read the volumes only once a run wrote the bound versions, as the D3D11 readers get them.
+	// While Atmosphere and Fog's shared volume replaces the volumes, the switch stays: that volume scatters the fog
+	// volumetrically only with it on, as on D3D11.
 	const auto& orgFog = ORGExponentialHeightFog::Get();
-	if (orgFog.IsActive() && !orgFog.NearSRV())
+	if (orgFog.IsActive() && !orgFog.NearSRV() && !ORGViewAtmosphere::Get().SharedVolumeActive())
 		data.volumetricFogEnabled = 0;
 	return data;
 }
