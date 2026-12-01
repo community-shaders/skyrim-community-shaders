@@ -26,3 +26,23 @@ around it in tests.
 - **Workaround for tests:** turn Improved Camera off in every mode when comparing player height or footing across modes.
 
 Found by lead vis2 on 2026-11-30 (notes: [plans/vis2.md](plans/vis2.md)).
+
+## Improved Camera SE: first-person body parts flicker in native
+
+- **Modes:** native Vulkan and native D3D12. D3D11 and guest are fine.
+- **What the player sees:** in first person, looking down at the body, the parts Improved Camera hides (the head and hair,
+  the bow and quiver) show for one game update now and then.
+- **Cause:**
+  - Improved Camera hides those parts by setting their local scale to 0.001 from its hook on the call of `RenderShadowMaps`
+    in `Main::Draw` (AE 36559 +0x2EC).
+  - Native's render half calls that point, so the plugin's detour and its shrink run on the native render thread.
+  - DCLF checks for the shrink (its late poses) on the game thread at the end of the game half. When the check misses the
+    shrink, that update's ticket has no late-pose plan and its renders draw the parts at full size.
+  - The plugin also writes the player's node scales from the render thread while the game thread animates them.
+- **Evidence:** cs-test config `fp-body-ic`. Native's bursts show the parts popping in (251 flickering tiles in one run);
+  guest's show none.
+- **Possible fixes, if it is taken up:** run the plugin's +0x2EC detour on the game side in native; have the late poses read
+  the plugin's intent rather than the live scale; or the view-mask API that `Api/LatePoses.h` stands in for.
+- **Status:** not to be fixed for now (user, 2026-12-01).
+
+Found by lead fp-race on 2026-11-30 (notes: [plans/fp-race.md](plans/fp-race.md)).
