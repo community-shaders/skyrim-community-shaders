@@ -1802,7 +1802,10 @@ struct BSGrassShader_SetupTechnique
 		auto* renderer = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer);
 
 		uint32_t shaderDescriptor = static_cast<uint32_t>(SIE::ShaderCache::GrassShaderTechniques::TruePbr);
-		if (graphicsState->useEarlyZ) {
+		// The early-Z flag vanilla grass SetupTechnique reads (SE 0x14302c8e5 / AE 0x14328cc79). AE's State has 4 more bytes
+		// before it, so CommonLib's useEarlyZ (+0x55) is the letterbox flag there.
+		const bool useEarlyZ = *(reinterpret_cast<const std::uint8_t*>(graphicsState) + REL::Relocate(0x55, 0x59)) != 0;
+		if (useEarlyZ) {
 			shaderDescriptor |= static_cast<uint32_t>(SIE::ShaderCache::GrassShaderFlags::AlphaTest);
 		}
 

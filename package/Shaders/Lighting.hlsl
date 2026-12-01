@@ -584,8 +584,14 @@ VS_OUTPUT main(VS_INPUT input)
 #	endif
 
 #	if !defined(MODELSPACENORMALS)
+#		if defined(LANDSCAPE)
+	// Land vertices store the tangent's x as (x + 1) / 2 (TESObjectLAND::CreateQuadGeometry). Vanilla's shader read it raw.
+	float tangentX = input.Position.w * 2 - 1;
+#		else
+	float tangentX = input.Position.w;
+#		endif
 	float3x3 tbn = float3x3(
-		float3(input.Position.w, input.Normal.w * 2 - 1, input.Bitangent.w * 2 - 1),
+		float3(tangentX, input.Normal.w * 2 - 1, input.Bitangent.w * 2 - 1),
 		input.Bitangent.xyz * 2.0.xxx + -1.0.xxx,
 		input.Normal.xyz * 2.0.xxx + -1.0.xxx);
 	float3x3 tbnTr = transpose(tbn);
