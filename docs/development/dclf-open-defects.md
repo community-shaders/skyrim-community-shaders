@@ -505,14 +505,20 @@ refuses each, so they join instead of being registered by the engine every frame
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
 
--   **World membranes are drawn by nobody in graph modes.** Enchantment glows, hit shaders, Detect Life and ghost effects on objects
-    DCLF draws are missing: DCLF holds back all of a member's passes, and graph modes drop the engine's lit draws. The `writers`
-    config's membrane shot is blue in d3d11 and empty in guest and native Vulkan. SWF 63 (the effect data store) is hooked with no
-    DCLF subscriber yet. **Next:** port the membrane pass, reusing the menu path's membrane code (`plans/rd.md`).
--   **Actor refraction (invisibility) is wrong in graph modes.** d3d11 shows the refraction. In guest the player stays opaque; in
-    native the armour and hair vanish and the skin draws untextured pink, and it stays that way after refraction is turned off.
-    Seen before `rd`'s SetRefraction handler too (`writers` config, `plans/rd.md`). Where the records lose the flag change is not
-    traced.
+-   **World membranes are drawn too dark to see in graph modes.** Enchantment glows, hit shaders, Detect Life and ghost effects on
+    objects DCLF draws. Since `membrane` CS computes the main pass's membrane group itself in both graph modes
+    (`Native::RenderWorldMembranes`, client `cs.menu-scenes.world-membrane`, after the deferred composite), with the menu path's
+    membrane code. The draws land on the right pixels (about 9 a frame with an effect on the player), but the colour they add is
+    far too small: the `membranes` config's fire and Detect Life shots show nothing where D3D11 shows a strong glow. Constants, fog,
+    textures, blend and depth are checked against the engine (`plans/membrane.md`). Heads and hair (dynamic tri-shapes), lit,
+    projected and block-out membranes and first person get none. **Next:** a RenderDoc capture of the `WorldMembrane` draw
+    (`membranes-rdoc`) against D3D11's membrane draw.
+-   **Actor refraction (invisibility) is wrong in graph modes.** d3d11 shows the refraction. In graph modes the parts whose materials
+    `NiAVObject::SetRefraction` replaced with unique copies (armour, weapons) vanish and never come back after refraction is turned
+    off; the skin parts (materials already unique) are never drawn as refraction. The engine's flags, powers and DCLF's set all
+    return to their earlier values (`dclf:player-dump`), and the CPU pipeline does the same, so the events arrive and the stale state
+    is DCLF's handling of the material swap and of the skinned parts' refraction class (`plans/membrane.md`, `refraction-toggle`).
+    **Next:** dump one armour part's object slot, keys and material record before and after, and the skin part's verdict while on.
 -   **The dynamic-resolution upsample is wrong while a window is sized or moved with an SDK upscaler.** The upscaler is suspended
     then, and the engine's `ISUpsampleDynamicResolution` step stands in. Since `resize` it reads its row (no flat frame), but the
     `dragging` shots of `tabout-drag` and `drag-still` show the render-size image magnified about 2.25x (the 1.5 ratio twice; guest
