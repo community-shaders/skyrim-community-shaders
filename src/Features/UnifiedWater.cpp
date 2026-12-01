@@ -483,6 +483,9 @@ void UnifiedWater::PostPostLoad()
 
 	stl::write_vfunc<0x6, BSWaterShader_SetupGeometry>(RE::VTABLE_BSWaterShader[0]);
 
+	// The frame's exterior state (FrameExteriorActive): the engine's SetupGeometry hook above and the render side read it.
+	Snapshot::RegisterCapture(&UnifiedWater::Capture);
+
 	gWaterLOD = reinterpret_cast<RE::NiNode**>(REL::RelocationID(516171, 402322).address());
 	gFlowMapSize = reinterpret_cast<int32_t*>(REL::RelocationID(527644, 414596).address());
 	gFlowMapSourceTex = reinterpret_cast<RE::NiPointer<RE::NiSourceTexture>*>(REL::RelocationID(527694, 414616).address());
