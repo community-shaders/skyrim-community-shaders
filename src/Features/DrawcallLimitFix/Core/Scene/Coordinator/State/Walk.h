@@ -36,6 +36,7 @@ namespace DCLF::Scene
 			std::array<std::uint32_t, static_cast<std::size_t>(Ineligible::Count)> ineligible{};
 			std::array<std::uint32_t, 64> techniqueRejects{};
 			std::uint32_t classifyHits = 0;
+			std::uint32_t rootAdmitted = 0;  // records of objects Coordinator::RootAdmitted takes without their flags
 			std::uint64_t verdictsChecked = 0, verdictsSkipped = 0;
 			std::uint64_t leafMissing = 0;  // leafStats.missing
 			std::array<double, static_cast<std::size_t>(BuildPart::Count)> partMs{};  // the chunk's PartTimer (CS_DCLF_PROFILE)

@@ -53,12 +53,13 @@ namespace DCLF::Features::Lod
 			a_context.RegisterObjectClass({ .objectClass = Api::ObjectClass::LodObjects, .categoryRoot = &LodLandRoot });
 			a_context.RegisterObjectClass({ .objectClass = Api::ObjectClass::LodTerrain, .categoryRoot = &LodLandRoot });
 			a_context.RegisterViewRoot({ .root = kOwnedRoot, .owned = &LodRootsOwned });
-			// Object LOD sub-index shapes are drawn as tri-shapes over their visible segment ranges.
-			// DCLF draws no other sub-index shape.
+			// Object LOD sub-index shapes are drawn as tri-shapes over their visible segment ranges. A block's shapes without the LOD
+			// flags, such as DynDOLOD's tree LOD and passthru shapes, are object LOD too: they draw with their own technique, never cast,
+			// and stay out of the water reflection, which the engine draws with the LOD techniques only. DCLF draws no other sub-index shape.
 			for (const auto technique : { Technique::LODObjects, Technique::LODObjectHD })
 				a_context.RegisterTechnique({ .technique = static_cast<std::uint32_t>(technique), .propertyFlags = kObjectLodFlags, .geometryType = kSubIndexTriShape });
 			a_context.RegisterGeometryType({ .geometryType = kSubIndexTriShape, .ported = true, .propertyFlags = kObjectLodFlags,
-				.ranges = &CaptureDrawnRanges });
+				.rootClass = static_cast<std::uint8_t>(Api::ObjectClass::LodObjects), .ranges = &CaptureDrawnRanges });
 			for (const auto technique : { Technique::LODLand, Technique::LODLandNoise })
 				a_context.RegisterTechnique({ .technique = static_cast<std::uint32_t>(technique), .propertyFlags = kTerrainLodFlags, .geometryType = kTriShape });
 			// The gates register first, so their component runs before the segments' and every later feature's.

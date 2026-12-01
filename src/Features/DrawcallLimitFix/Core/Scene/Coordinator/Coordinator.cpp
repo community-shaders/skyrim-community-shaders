@@ -35,7 +35,8 @@ namespace DCLF::Scene
 		auto it = tracked.find(a_geometry);
 		if (it == tracked.end())
 			return Ineligible::NotTriShape;
-		const Ineligible reason = Eligibility::Static(SceneCapture::LiveLeaf(*a_geometry).view, nullptr);
+		const SceneCapture::LiveLeaf leaf(*a_geometry);
+		const Ineligible reason = Eligibility::Static(leaf.view, nullptr, nullptr, RootAdmitted(it->second, leaf.view.Type()));
 		return reason != Ineligible::None ? reason : ClassifyFrame(it->second);
 	}
 

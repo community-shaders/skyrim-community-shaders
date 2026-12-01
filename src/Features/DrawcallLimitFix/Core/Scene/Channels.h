@@ -78,6 +78,8 @@ namespace DCLF::Scene
 		mutable std::vector<RE::NiPointer<RE::NiRefObject>> pins;
 		// By view, a CategoryRoot view's root or null. It is both a category node and a root.
 		std::array<const RE::NiNode*, Extensions::kEngineViews> viewRoots{};
+		// By object class, the category root its categoryRoot listed, or null.
+		std::array<const RE::NiNode*, static_cast<std::size_t>(Api::ObjectClass::Count)> classRoots{};
 		// Unheld roots such as the particle manager's masters, held by key alone. The capture pins each only until the coordinator applied it.
 		ankerl::unordered_dense::set<const RE::NiAVObject*> unheld;
 	};

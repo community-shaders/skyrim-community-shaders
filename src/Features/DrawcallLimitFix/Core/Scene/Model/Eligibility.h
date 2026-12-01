@@ -80,8 +80,12 @@ namespace DCLF::Eligibility
 	}
 
 	bool Cacheable(Ineligible a_reason);
-	/** @brief Static eligibility of a geometry, without the per-frame checks. */
-	Ineligible Static(const SceneCapture::LeafView& a_leaf, LightingDescriptors* a_descriptors, const AccumulatedPass* a_accumulated = nullptr);
+	/**
+	 * @brief Static eligibility of a geometry, without the per-frame checks. a_rootAdmitted: its geometry type's contribution takes it
+	 * without the property flags, as it hangs under the contribution's class root (Coordinator::RootAdmitted).
+	 */
+	Ineligible Static(const SceneCapture::LeafView& a_leaf, LightingDescriptors* a_descriptors, const AccumulatedPass* a_accumulated = nullptr,
+		bool a_rootAdmitted = false);
 	/** @brief Static eligibility of a geometry's main-pass layer, drawn as decal group 3. */
 	Ineligible Layer(const SceneCapture::LeafView& a_leaf, LightingDescriptors* a_descriptors, const AccumulatedPass* a_accumulated);
 

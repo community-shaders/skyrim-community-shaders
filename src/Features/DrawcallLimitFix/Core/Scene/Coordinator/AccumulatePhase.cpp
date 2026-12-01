@@ -930,7 +930,7 @@ namespace DCLF::Scene
 		r.classified = a_classify || !r.derivedWitness;
 		Ineligible reason = Ineligible::None;
 		if (r.classified)
-			reason = layer ? Eligibility::Layer(r.leaf, &r.descriptors, accumulated) : Eligibility::Static(r.leaf, &r.descriptors, accumulated);
+			reason = layer ? Eligibility::Layer(r.leaf, &r.descriptors, accumulated) : Eligibility::Static(r.leaf, &r.descriptors, accumulated, RootAdmitted(entry, r.leaf.Type()));
 		if (r.classified && reason == Ineligible::None && !layer)
 			ViewDecalForward(entry, r.descriptors);
 		// Every time, since an object just hidden must lose its bindings now or DCLF keeps drawing what the engine stopped.

@@ -426,8 +426,10 @@ namespace DCLF::Scene
 					const auto& roots = Extensions::RegisteredCategoryRoots();
 					for (std::uint32_t c = 0; c < kObjectClasses; ++c)
 						if ((rootListing & (1u << c)) && roots[c])
-							if (auto* root = roots[c]())
+							if (auto* root = roots[c]()) {
 								current.insert(root);
+								a_capture.classRoots[c] = root;
+							}
 					ForEachGatheredRoot(rootListing, [&current](RE::NiNode* a_root) { current.insert(a_root); });
 				}
 				Engine::ForEachLoadedCell(*tes, addCell);
@@ -455,6 +457,7 @@ namespace DCLF::Scene
 		void DeriveUnheldCapture(const CategoryCapture& a_previous, CategoryCapture& a_out)
 		{
 			a_out.viewRoots = a_previous.viewRoots;
+			a_out.classRoots = a_previous.classRoots;
 			GatherUnheldRoots(a_out);
 			for (auto* node : a_previous.nodes)
 				if (!a_previous.unheld.contains(node))
