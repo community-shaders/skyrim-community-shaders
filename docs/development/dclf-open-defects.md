@@ -465,13 +465,19 @@ refuses each, so they join instead of being registered by the engine every frame
     and `window-drag` cover the shrink and the growth in guest and native). **Next:** make the D3D11 path safe if that line appears.
 -   **FSR-FG hung once at startup.** One of 7 runs presented nothing from the wrap on, with a forced focus change in the same second
     as the swapchain recreate. No stacks were taken. It may have been the deadlock fixed in DXVK's `D3D11Initializer` on 2026-11-02
-    (the main thread waiting on its lock, held by a texture thread waiting on the GPU). **Next:** dump stacks if it recurs.
--   **Frame generation is not separated from graph epochs.** `Streamline::EvaluateFSRFrameGen` and the DLSS-G path do not call
-    `Upscaling::SeparateFromGraphEpochs()` (`render-graph.md`, "Hazard: external Vulkan work directly after a graph epoch"). The inn
-    (`coc RiverwoodSleepingGiantInn`, DCLF on) showed no corruption in screen grabs with either method, on 2026-11-01. That is a few
-    sampled frames, so the hazard is not ruled out. **Next:** watch the inn in motion before calling it clear. The hazard's cause is also unproven. The workaround stays
-    until one of these resolves it: Streamline without `VK_EXT_descriptor_heap`, the graph's last command buffer resetting the
-    descriptor-heap state, a capture with a tool that supports descriptor heaps, or a standalone reproduction for NVIDIA.
+    (the main thread waiting on its lock, held by a texture thread waiting on the GPU). Not reproduced on 2026-12-01 in 31 `fgboot`
+    runs (guest and native Vulkan), 9 of them with the foreground taken within a second of the recreate
+    ([fginn.md](plans/fginn.md)). **Next:** if it recurs, run `fgboot` in the foreground with `tools/cs-test/focusflip.py` beside
+    it; the harness dumps the stacks of a stalled run.
+-   **Frame generation after graph epochs: covered by the frame's order** (fginn, 2026-12-01). Its inputs are passes inside the UI
+    stage's epoch in every graph mode. Guest's interpolation runs at present, after the separator the frame anchors run behind every
+    late epoch and DXVK's presenter blit, which binds image descriptors. Native Vulkan's present follows graph lists on descriptor
+    buffers, where its in-list upscalers are clean ([render-graph.md](render-graph.md), "Where it applies today"). The inn in
+    motion (`fginn`, `fginn-dlss`) in guest and native Vulkan, 3 runs each with about 2,000 window grabs of the presented frames,
+    showed no corruption. The workaround (`SeparateFromGraphEpochs`) stays for the upscaler outside the post stage. The hazard's
+    cause is still unproven. It is resolved by one of these: Streamline without `VK_EXT_descriptor_heap`, the graph's last
+    command buffer resetting the descriptor-heap state, a capture with a tool that supports descriptor heaps, or a standalone
+    reproduction for NVIDIA.
 -   **AMD: FidelityFX writes `rw_luma_history` with an Rgba8 storage format over an R16G16B16A16 view.** Seen 2026-11-06 under
     the validation layer (Radeon integrated GPU, FSR): `Undefined-Value-StorageImage-FormatMismatch-ImageView`. It is inside the
     pinned `amd_fidelityfx_vk.dll`, so not ours to change. **Next:** check a newer FidelityFX runtime.

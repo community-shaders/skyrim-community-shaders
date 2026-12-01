@@ -1778,8 +1778,9 @@ void Upscaling::SeparateFromGraphEpochs()
 	// which binds the graph's descriptor heaps: on NVIDIA's driver the evaluate then computes from the wrong descriptors whenever the two
 	// run back to back on the GPU, and writes black or garbage output (docs/development/render-graph.md, "Hazard: external Vulkan work
 	// directly after a graph epoch"; found at the Sleeping Giant Inn, where Drawcall Limit Fix's first-person colour epoch is the last epoch
-	// before the upscaler). Frame generation's evaluates do not call this yet. DXVK work that binds image descriptors in between avoids it: a UAV
-	// clear of a small typed texture, which DXVK runs as a compute shader. A plain flush, an empty submission or a buffer fill does not.
+	// before the upscaler). DXVK work that binds image descriptors in between avoids it: a UAV clear of a small typed texture, which DXVK
+	// runs as a compute shader. A plain flush, an empty submission or a buffer fill does not. The frame anchors also run it after each
+	// late epoch, so frame generation's present work never follows one either.
 	// Native mode has no DXVK command stream to separate: its evaluates are graph work in the epoch's own list.
 	if (!RenderGraphRuntime::Get().IsActive() || RenderGraph::Engine::Native::Active())
 		return;

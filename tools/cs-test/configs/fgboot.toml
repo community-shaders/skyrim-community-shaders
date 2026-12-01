@@ -1,0 +1,38 @@
+# The FSR-FG startup hang (fginn.md, dclf-open-defects.md "FSR-FG hung once at startup"): FSR frame generation saved on, so the
+# swap chain is wrapped at the first present, then a shot once the save is in and exit. Run it in the foreground (no
+# CS_TEST_BACKGROUND): the harness focuses the window as soon as it appears, near the swap chain's creation, which is the
+# focus change the one hang had. A hang is a status file that stops: the harness dumps every thread before it kills the game.
+# Compose it with a mode: guest+fgboot, native-vulkan+fgboot.
+extends = ["base"]
+
+[run]
+exclusive = true             # the window takes the foreground
+timeout_s = 300
+stall_s = 60
+
+[env]
+CS_VK_DRIVER_TRACE = "1"
+
+[features]
+ExponentialHeightFog = false
+
+# FSR-FG (frameGenMethod 0) with DLSS upscaling (upscaleMethod 3), from the first frame.
+[saved_settings.Upscaling]
+frameGeneration = true
+frameGenMethod = 0
+upscaleMethod = 3
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "shot"
+arg = "fg"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["fg"]
