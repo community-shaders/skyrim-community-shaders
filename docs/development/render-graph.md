@@ -221,12 +221,21 @@ upscaler output").
 
 **Where it applies today.**
 
--   **The upscaler evaluate:** covered. `Upscaling::Upscale` calls `SeparateFromGraphEpochs()` before `EvaluateDLSS`/`EvaluateFSR`/XeSS.
--   **Frame generation:** *not covered*. That is `Streamline::EvaluateFSRFrameGen` (`Upscaling/Streamline.cpp`) and the DLSS-G path.
-    Frame generation was off in every run of the investigation. A later check of the inn with it on showed no corruption in a few
-    screen grabs, which does not rule the hazard out.
-    In graph mode the hudless copy is an epoch at the `FrameGeneration` anchor, a late anchor, so on that path the
-    separator does run between it and frame generation's calls.
+-   **The upscaler evaluate:** covered. In graph modes it is the post stage's pass, recorded inside that stage's epoch, so no
+    command buffer of its own follows an epoch. Outside the stage (`ORGUpscaling` inactive), `Upscaling::Upscale` calls
+    `SeparateFromGraphEpochs()` before `EvaluateDLSS`/`EvaluateFSR`/XeSS.
+-   **Frame generation:** covered by the frame's order, with no call of its own (fginn.md, 2026-12-01).
+    -   Its inputs (FSR-FG's prepare, DLSS-G's tags) are a pass in the UI stage's epoch at the `FrameGeneration` anchor in both
+        graph modes. Their interop-ring paths run only when `ORGUpscaling` is inactive, which in a graph mode is never: its setup
+        failing is fatal there.
+    -   The interpolation runs at present, inside Streamline's or FidelityFX's present. In guest that follows DXVK's presenter
+        blit, a draw that binds sampled-image descriptors, and the separator that the frame anchors run after every late anchor's
+        epoch (`FrameGeneration`, `Present`, `Interface`, `Overlay`, `HDROutput`, `Capture`).
+    -   Native Vulkan has no DXVK to separate with: the present follows the graph's last list directly, as native's upscalers do
+        inside the list. The graph binds descriptor buffers there, not heaps (the hazard's setting), and native's in-list
+        upscalers show no sign of it. Native D3D12 has no Vulkan work.
+    -   Checked in motion at the inn (`fginn`, `fginn-dlss`, guest and native Vulkan, several runs each, window grabs of the
+        presented frames and render-side bursts): no black, garbage or alternating frames.
 -   **Epochs that can end up last before the upscaler or Present.**
     -   DCLF's first-person colour epoch (`RenderFirstPersonView`) is the one that triggered this. It is the only epoch with no DXVK
         work after it before the upscaler.
