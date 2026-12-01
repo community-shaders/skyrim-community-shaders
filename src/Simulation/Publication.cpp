@@ -65,7 +65,7 @@ namespace Simulation::Publication
 		std::uint64_t g_sealed = 0, g_version = 0;
 		std::shared_ptr<const Step> g_current;
 		std::atomic<std::shared_ptr<const Step>> g_newest;
-		std::atomic<std::uint64_t> g_seals{ 0 }, g_takes{ 0 }, g_made{ 0 }, g_sealNs{ 0 };
+		std::atomic<std::uint64_t> g_seals{ 0 }, g_takes{ 0 }, g_made{ 0 }, g_sealNs{ 0 }, g_takeNs{ 0 };
 		std::chrono::steady_clock::time_point g_lastLine{};
 
 		/** @brief The families' tables for a new step; a_current's pointers when none changed. */
@@ -151,8 +151,11 @@ namespace Simulation::Publication
 	{
 		if (GetMode() == Mode::Off)
 			return nullptr;
+		const auto start = std::chrono::steady_clock::now();
 		g_takes.fetch_add(1, std::memory_order_relaxed);
 		Store(Make(false));
+		g_takeNs.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()),
+			std::memory_order_relaxed);
 		return g_current;
 	}
 
@@ -189,8 +192,10 @@ namespace Simulation::Publication
 	std::string StatsLine()
 	{
 		const auto seals = g_seals.load(std::memory_order_relaxed);
-		std::string out = fmt::format("[SimPub] {} steps sealed (seal {:.1f} us mean), {} takes, {} steps made", seals,
-			seals ? g_sealNs.load(std::memory_order_relaxed) / 1000.0 / seals : 0.0, g_takes.load(std::memory_order_relaxed), g_made.load(std::memory_order_relaxed));
+		const auto takes = g_takes.load(std::memory_order_relaxed);
+		std::string out = fmt::format("[SimPub] {} steps sealed (seal {:.1f} us mean), {} takes ({:.1f} us mean), {} steps made", seals,
+			seals ? g_sealNs.load(std::memory_order_relaxed) / 1000.0 / seals : 0.0, takes, takes ? g_takeNs.load(std::memory_order_relaxed) / 1000.0 / takes : 0.0,
+			g_made.load(std::memory_order_relaxed));
 		for (std::size_t f = 0; f < kFamilies; ++f)
 			if (g_hooks[f].stats && Publishes(static_cast<Family>(f)))
 				out += fmt::format("; {}: {}", kFamilyNames[f], g_hooks[f].stats());
