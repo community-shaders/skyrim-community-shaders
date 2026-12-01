@@ -251,6 +251,53 @@ namespace DCLF::Scene
 			PushAlphaUpdate(alpha, SceneCapture::AlphaRecord::kThreshold);
 		}
 
+		// BSNiAlphaPropertyTestRefController::Update (slot 0x27) stores its target's threshold (+0x32) inline, on the thread of the update
+		// pass that reaches the geometry. An alpha property with a controller is not per frame, so the change must be an event.
+		void OnAlphaTestRefController(const SWF_EventHeader* a_event, std::uintptr_t* a_scratch, void*)
+		{
+			auto* controller = Arg<RE::NiTimeController*>(a_event, 0);
+			auto* alpha = controller ? netimmerse_cast<RE::NiAlphaProperty*>(controller->target) : nullptr;
+			if (!alpha)
+				return;
+			if (IsPre(a_event)) {
+				a_scratch[0] = alpha->alphaThreshold;
+				return;
+			}
+			if (alpha->alphaThreshold == a_scratch[0])
+				return;
+			static std::atomic_flag logged;
+			if (!logged.test_and_set(std::memory_order_relaxed))
+				logger::info("[DCLF] scene events: first alpha test-ref controller write ({} to {})", a_scratch[0], alpha->alphaThreshold);
+			PushProperty(alpha);
+			PushAlphaUpdate(alpha, SceneCapture::AlphaRecord::kThreshold);
+		}
+
+		// NiAVObject::SetRefraction (AE 106513, recursive, one call per geometry): kTempRefraction goes through SetFlags, which has its
+		// own event, then the power is stored into the Lighting material (+0x84) inline. The shading row holds that power.
+		void OnSetRefraction(const SWF_EventHeader* a_event, std::uintptr_t* a_scratch, void*)
+		{
+			auto* geometry = GeometryArg(a_event, 0);
+			auto* shader = geometry ? geometry->GetGeometryRuntimeData().shaderProperty.get() : nullptr;
+			auto* property = shader ? netimmerse_cast<RE::BSLightingShaderProperty*>(shader) : nullptr;
+			if (IsPre(a_event)) {
+				const auto* material = property ? static_cast<const RE::BSLightingShaderMaterialBase*>(property->material) : nullptr;
+				a_scratch[0] = reinterpret_cast<std::uintptr_t>(property);
+				a_scratch[1] = reinterpret_cast<std::uintptr_t>(material);
+				a_scratch[2] = Bits(material ? material->refractionPower : 0.0f);
+				return;
+			}
+			if (!property || reinterpret_cast<std::uintptr_t>(property) != a_scratch[0])
+				return;
+			const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(property->material);
+			if (!material || (reinterpret_cast<std::uintptr_t>(material) == a_scratch[1] && Bits(material->refractionPower) == a_scratch[2]))
+				return;
+			static std::atomic_flag logged;
+			if (!logged.test_and_set(std::memory_order_relaxed))
+				logger::info("[DCLF] scene events: first refraction power write ('{}', power {})", geometry->name.c_str(), material->refractionPower);
+			MaterialWrites::NoteWritten(material);
+			MaterialWrites::NoteShading(property);
+		}
+
 		// FUN_1414ab580 sets weapon blood: the hidden bit, kWeaponBlood, and alpha blend bits cleared inline (& 0xFE01).
 		void OnWeaponBloodGeometry(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
@@ -294,6 +341,11 @@ namespace DCLF::Scene
 		void OnEnableCommand(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
 			PushReferenceFadeType(Arg<RE::TESObjectREFR*>(a_event, 2));
+		}
+		// Papyrus Enable (AE 56492) resets a LOD type of 9 inline on the VM thread, as Disable set it.
+		void OnReferenceEnable(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
+		{
+			PushReferenceFadeType(Arg<RE::TESObjectREFR*>(a_event, 0));
 		}
 
 		// FUN_140e8bd40, NiAVObject::SetCollisionObject (+0x40). A loader's clutter gets its body after the capture.
@@ -493,6 +545,7 @@ namespace DCLF::Scene
 			{ SWF_HOOK_HAVOK_INIT, &OnHavokInit, kPost },
 			{ SWF_HOOK_REFERENCE_DISABLE, &OnReferenceDisable, kPost },
 			{ SWF_HOOK_ENABLE_COMMAND, &OnEnableCommand, kPost },
+			{ SWF_HOOK_REFERENCE_ENABLE, &OnReferenceEnable, kPost },
 			{ SWF_HOOK_PREPEND_CONTROLLER, &OnPrependController, kPost },
 			{ SWF_HOOK_REMOVE_CONTROLLER, &OnRemoveController, kPost },
 			{ SWF_HOOK_HAVOK_NODE_TRANSFORM, &OnHavokNodeTransform, kPost },
@@ -510,6 +563,8 @@ namespace DCLF::Scene
 			{ SWF_HOOK_GEOMETRY_ATTACH_ALPHA, &OnGeometryAttachAlpha, kPost },
 			{ SWF_HOOK_ALPHAS_SET_THRESHOLD, &OnAlphasSetThreshold, kBoth },
 			{ SWF_HOOK_FLORA_HARVEST_ALPHAS, &OnAlphasSetThreshold, kBoth },
+			{ SWF_HOOK_ALPHA_TEST_REF_CONTROLLER_UPDATE, &OnAlphaTestRefController, kBoth },
+			{ SWF_HOOK_SET_REFRACTION, &OnSetRefraction, kBoth },
 			{ SWF_HOOK_WEAPON_BLOOD_GEOMETRY, &OnWeaponBloodGeometry, kPost },
 			{ SWF_HOOK_LAND_SETUP_PROPERTIES, &OnLandSetupProperties, kPost },
 			{ SWF_HOOK_LAND_BLEND_PARAMS, &OnLandBlendParams, kPost },
