@@ -142,6 +142,14 @@ namespace Snapshot
 	bool InGameUpdate();
 
 	/**
+	* @brief Main thread, in guest, right before the swap chain's present inside an unrouted update's last render: the engine's draw
+	* is done, so the update's copy group is sealed here instead of after Main::DrawFrame returns. Its end releases the engine's held
+	* stage 5, and lists 4-7 run during the present's wait rather than after it, where the main thread would wait for them. A member
+	* that joins after this joins the next group. No-op elsewhere.
+	*/
+	void SealBeforePresent();
+
+	/**
 	* @brief The window proc (game thread, RenderThread::NoteWindowResize): the window's new client size. Native publishes it with the
 	* next snapshot (Events::windowSize); the engine's own resize never runs.
 	*/

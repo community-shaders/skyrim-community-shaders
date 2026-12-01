@@ -238,6 +238,8 @@ namespace Snapshot::CopyGroup
 					}
 				}
 				func(a_stage);
+				if (a_stage >= 5 && a_stage <= 9)
+					StallProbe::OnLookHop(StallProbe::LookHop::Stage, static_cast<float>(a_stage));
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};

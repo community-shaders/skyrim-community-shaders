@@ -166,6 +166,9 @@ namespace Snapshot
 		// so finding it set is fatal: a producer never waits.
 		std::atomic_flag g_publishing;
 		thread_local bool t_inGameUpdate = false;
+		// Guest: the renders this update's copy group is sealed with at the next present (the last render's), 0 for none. Main thread.
+		std::uint32_t g_sealAtPresent = 0;
+		bool g_sealedAtPresent = false;
 		std::atomic<std::uint64_t> g_loadEpoch{ 0 };
 		std::atomic<bool> g_loadStartedPending{ false };
 		std::atomic<bool> g_loadEndedPending{ false };
@@ -477,7 +480,9 @@ namespace Snapshot
 					const SideEffects::RenderHalfScope scope;
 					for (; rendered < renders && g_loadEpoch.load(std::memory_order_acquire) == epoch; ++rendered) {
 						StallProbe::OnLookHop(StallProbe::LookHop::DrawIn, 0.0f, 0.0f, fresh->id);
+						g_sealAtPresent = rendered + 1 == renders ? renders : 0;
 						func(a_main);
+						g_sealAtPresent = 0;
 						StallProbe::OnLookHop(StallProbe::LookHop::DrawOut, 0.0f, 0.0f, fresh->id);
 					}
 				}
@@ -490,8 +495,10 @@ namespace Snapshot
 				}
 				// The update's game side ends here. The copy group's end releases the engine's next writers (stages 5-9); the main thread
 				// does not wait for it. The update's game-side end runs after the frame-job wait (UpdateEndAtTick).
-				SideEffects::AtSeal(rendered);
-				CopyGroup::Seal(rendered);
+				if (!std::exchange(g_sealedAtPresent, false)) {
+					SideEffects::AtSeal(rendered);
+					CopyGroup::Seal(rendered);
+				}
 				Game().updateEnd = Game().previous;
 				t_inGameUpdate = outer;
 				EndUpdate(false);
@@ -786,6 +793,17 @@ namespace Snapshot
 	{
 		const auto& side = RenderSide();
 		return side.current && !side.current->menus.paused ? side.render.delta : 0.0f;
+	}
+
+	void SealBeforePresent()
+	{
+		static const bool on = !Switches::Off("CS_PRESENT_RELEASE");
+		if (!on || !g_sealAtPresent || g_sealedAtPresent || !t_inGameUpdate || !::FrameAnchors::IsMainThread())
+			return;
+		g_sealedAtPresent = true;
+		const auto renders = std::exchange(g_sealAtPresent, 0u);
+		SideEffects::AtSeal(renders);
+		CopyGroup::Seal(renders);
 	}
 
 	bool InGameUpdate()

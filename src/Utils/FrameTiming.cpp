@@ -20,6 +20,7 @@ namespace FrameTiming
 			std::int64_t lastPresent = 0;
 			double qpcToMs = 0.0;
 			double waitMs = 0.0;
+			double totalWaitMs = 0.0;
 
 			std::array<std::atomic<HANDLE>, kThreads> handles{};
 			std::array<std::atomic<DWORD>, kThreads> ids{};
@@ -93,6 +94,12 @@ namespace FrameTiming
 	void AddWaitMs(double a_ms)
 	{
 		Get().waitMs += a_ms;
+		Get().totalWaitMs += a_ms;
+	}
+
+	double TotalWaitMs()
+	{
+		return Get().totalWaitMs;
 	}
 
 	double TakeWaitMs()

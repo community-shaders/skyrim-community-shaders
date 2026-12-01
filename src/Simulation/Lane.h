@@ -108,6 +108,14 @@ namespace Simulation::Lane
 	*/
 	std::uint64_t NpcGeneration() noexcept;
 
+	/**
+	* @brief Main thread, in guest and d3d11, right before the swap chain's present, which blocks for the GPU or the display: releases
+	* the frame jobs that wait for the present (stage event 9: list 7 and list 6's end), so they run during that wait instead of after
+	* it, where the main thread would wait for them at the frame-job wait. Only in a pass whose frame jobs run. CS_PRESENT_RELEASE=0 leaves
+	* stage 9 to the engine, after the present.
+	*/
+	void BeforePresent();
+
 	/** @brief At plugin load, after Scheduling::EngineJobs::Install: the call-site hooks (they pass through in lockstep). */
 	void Install();
 
