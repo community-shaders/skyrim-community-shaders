@@ -157,6 +157,57 @@ namespace DCLF
 					});
 				return true;
 			}
+			// "dclf:script-fade=disable:<n>" disables the n nearest static references with a fade node through Papyrus Disable's
+			// implementation with a fade (SE 56037 / AE 56491); "dclf:script-fade=enable" enables them through Papyrus Enable's
+			// (SE 56038 / AE 56492), which resets the 3D's LOD type of 9 inline, and logs each root's type after it. On the main thread.
+			if (command.rfind("dclf:script-fade=", 0) == 0) {
+				const std::string what = command.substr(17);
+				const bool disable = what.rfind("disable:", 0) == 0;
+				if (!disable && what != "enable") {
+					logger::warn("[DCLF] test command {}: expected disable:<n> or enable", command);
+					return true;
+				}
+				const auto wanted = disable ? static_cast<std::uint32_t>(std::strtoul(what.c_str() + 8, nullptr, 10)) : 0u;
+				if (auto* tasks = SKSE::GetTaskInterface())
+					tasks->AddTask([disable, wanted] {
+						using Impl = bool (*)(RE::TESObjectREFR*, bool, bool, void*, std::uint32_t);
+						static REL::Relocation<Impl> disableImpl{ REL::RelocationID(56037, 56491) };
+						static REL::Relocation<Impl> enableImpl{ REL::RelocationID(56038, 56492) };
+						static std::vector<RE::ObjectRefHandle> faded;
+						const auto typeOf = [](RE::TESObjectREFR* a_reference) {
+							auto* root = a_reference ? a_reference->Get3D() : nullptr;
+							auto* fade = root ? root->AsFadeNode() : nullptr;
+							return fade ? static_cast<int>(*reinterpret_cast<const std::uint8_t*>(reinterpret_cast<const std::byte*>(fade) + 0x153) & 0xF) : -1;
+						};
+						if (!disable) {
+							for (const auto& handle : faded)
+								if (const auto reference = handle.get()) {
+									enableImpl(reference.get(), true, false, nullptr, 0);
+									logger::info("[DCLF] test command: script enable of {:08X}, LOD type now {}", reference->GetFormID(), typeOf(reference.get()));
+								}
+							faded.clear();
+							return;
+						}
+						auto* tes = CS_ENGINE_READ(TES, RecordTime, RE::TES::GetSingleton());
+						auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton());
+						if (!tes || !player)
+							return;
+						std::vector<std::pair<float, RE::TESObjectREFR*>> candidates;
+						tes->ForEachReferenceInRange(player, 1500.0f, [&](RE::TESObjectREFR* a_reference) {
+							if (a_reference && a_reference != player && !a_reference->IsDisabled() && !a_reference->As<RE::Actor>() && typeOf(a_reference) >= 0)
+								candidates.emplace_back(a_reference->GetPosition().GetSquaredDistance(player->GetPosition()), a_reference);
+							return RE::BSContainer::ForEachResult::kContinue;
+						});
+						std::ranges::sort(candidates, {}, &std::pair<float, RE::TESObjectREFR*>::first);
+						for (std::size_t i = 0; i < candidates.size() && faded.size() < wanted; ++i) {
+							auto* reference = candidates[i].second;
+							disableImpl(reference, true, false, nullptr, 0);
+							faded.push_back(reference->GetHandle());
+							logger::info("[DCLF] test command: script disable with a fade of {:08X}, LOD type now {}", reference->GetFormID(), typeOf(reference));
+						}
+					});
+				return true;
+			}
 			// "dclf:shadow-min-texels=<texels>" sets the sun cascades' size cull, 0 for off.
 			if (command.rfind("dclf:shadow-min-texels=", 0) == 0) {
 				DCLF::Draws::shadowMinTexels.store(std::strtof(command.c_str() + 23, nullptr), std::memory_order_relaxed);

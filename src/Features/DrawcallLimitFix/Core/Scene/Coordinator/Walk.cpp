@@ -118,6 +118,7 @@ namespace DCLF::Scene
 		stats.ineligible.fill(0);
 		stats.unstableCauses.fill(0);
 		stats.techniqueRejects.fill(0);
+		stats.notTriShapeByType.fill(0);
 		stats.shadowMaskPipelines = 0;
 		stats.materialsEvaluated = 0;
 		stats.classifyHits = 0;
@@ -225,6 +226,8 @@ namespace DCLF::Scene
 		}
 		++c.ineligible[static_cast<std::size_t>(reason)];
 		a_out.reason = reason;
+		if (reason == Ineligible::NotTriShape)
+			++c.notTriShapeByType[leaf.geometry->type & 15];
 		a_out.focusOnly = HiddenFocusCaster(entry, reason, leaf);
 		shadowOnly = reason != Ineligible::None && !Eligibility::DeferredToAccumulate(reason) && !RootAdmitted(entry, leaf.Type()) &&
 		             (Eligibility::ShadowOnlyCaster(reason, leaf) || a_out.focusOnly);
@@ -275,6 +278,8 @@ namespace DCLF::Scene
 		a_out.reason = reason;
 		if (reason == Ineligible::Technique)
 			++c.techniqueRejects[descriptors.rejectedTechnique & 63];
+		if (reason == Ineligible::NotTriShape)
+			++c.notTriShapeByType[leaf.geometry->type & 15];
 		a_out.focusOnly = HiddenFocusCaster(entry, reason, leaf);
 		shadowOnly = reason != Ineligible::None && !Eligibility::DeferredToAccumulate(reason) && !RootAdmitted(entry, leaf.Type()) &&
 		             (Eligibility::ShadowOnlyCaster(reason, leaf) || a_out.focusOnly);
@@ -1577,6 +1582,8 @@ namespace DCLF::Scene
 			stats.ineligible[i] += c.ineligible[i];
 		for (std::size_t i = 0; i < c.techniqueRejects.size(); ++i)
 			stats.techniqueRejects[i] += c.techniqueRejects[i];
+		for (std::size_t i = 0; i < c.notTriShapeByType.size(); ++i)
+			stats.notTriShapeByType[i] += c.notTriShapeByType[i];
 		stats.classifyHits += c.classifyHits;
 		stats.rootAdmitted += c.rootAdmitted;
 		stats.verdictsChecked += c.verdictsChecked;
