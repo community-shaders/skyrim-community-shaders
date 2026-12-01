@@ -2331,8 +2331,9 @@ bool Streamline::EvaluateFSRFrameGen(ID3D11Resource* a_depth, ID3D11Resource* a_
 	float a_jitterX, float a_jitterY, bool a_depthCopy)
 {
 	// Isolate FSR frame-generation preparation from viewport 0 upscaling tags and constants.
-	// Not separated from render-graph epochs (Upscaling::SeparateFromGraphEpochs): if a graph epoch is the last GPU work before this
-	// evaluate, its output can be corrupt (docs/development/render-graph.md, "Hazard: external Vulkan work directly after a graph epoch").
+	// Graph modes record the prepare inside the UI stage's epoch, as the upscalers' evaluates are in the post stage's, so no command
+	// buffer of its own follows an epoch. The interpolation runs at present, behind DXVK's presenter blit in guest (render-graph.md,
+	// "Hazard: external Vulkan work directly after a graph epoch"). The interop ring below runs only without the graph.
 	if (!initialized || !featureFSRFG)
 		return false;
 	if (!a_depth || !a_motionVectors || !a_hudlessColor)
@@ -2655,9 +2656,9 @@ ID3D11Resource* a_depth, ID3D11Resource* a_motionVectors,
 	ID3D11Resource* a_hudlessColor, uint32_t a_renderWidth, uint32_t a_renderHeight,
 	uint32_t a_displayWidth, uint32_t a_displayHeight, float a_jitterX, float a_jitterY, bool a_depthCopy)
 {
-	// DLSS-G interpolates from these tags at present, through Streamline's present hook. It is not separated from render-graph epochs:
-	// if a graph epoch is the last GPU work before it, its output can be corrupt (docs/development/render-graph.md, "Hazard: external
-	// Vulkan work directly after a graph epoch").
+	// DLSS-G interpolates from these tags at present, through Streamline's present hook. In guest that work follows DXVK's presenter
+	// blit, which binds image descriptors, and the separator the frame anchors run after each late epoch (render-graph.md, "Hazard:
+	// external Vulkan work directly after a graph epoch"). Graph modes record the inputs inside the UI stage's epoch.
 	if (!initialized || !featureDLSSG) {
 		cs_NoteDlssgTagSkip("DLSS-G unavailable");
 		return;
