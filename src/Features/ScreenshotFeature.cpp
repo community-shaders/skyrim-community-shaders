@@ -1210,6 +1210,15 @@ bool ScreenshotFeature::CaptureInto(const std::shared_ptr<ScreenshotBurst::Burst
 		screenshot.cropY = copyY;
 		auto shared = std::make_shared<PendingScreenshot>(std::move(screenshot));
 		auto onPixels = [this, shared](ORGScreenshot::Pixels&& a_pixels) {
+			// A lost capture: a burst gives its frame up by itself; a scripted capture is done, with no file.
+			if (a_pixels.data.empty()) {
+				if (!shared->burst && !shared->notify) {
+					logger::error("[TEST] shot {} was lost on the render graph; it has no file", shared->outputPath.filename().string());
+					if (scriptedInFlight.load(std::memory_order_acquire) != 0)
+						scriptedInFlight.fetch_sub(1, std::memory_order_acq_rel);
+				}
+				return;
+			}
 			if (shared->burst) {
 				shared->burstFrame.frame = a_pixels.frame;
 				++shared->burst->handed;

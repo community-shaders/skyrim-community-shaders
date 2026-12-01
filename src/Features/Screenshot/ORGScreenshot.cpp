@@ -537,6 +537,7 @@ void ORGScreenshot::Poll()
 			buffer->GetAPIResource().Map(&mapped);
 		if (!mapped) {
 			logger::error("[ORG] Screenshot: capture {}'s readback could not be mapped; it is lost", request->id);
+			request->onPixels({});
 			continue;
 		}
 		Pixels pixels{};
@@ -561,6 +562,7 @@ void ORGScreenshot::Poll()
 			std::chrono::duration_cast<std::chrono::seconds>(now - a_request->armedTime).count());
 		if (shared.armed == a_request)
 			shared.armed.reset();
+		a_request->onPixels({});
 		return true;
 	});
 }

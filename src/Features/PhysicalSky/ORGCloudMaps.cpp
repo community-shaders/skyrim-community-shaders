@@ -182,6 +182,8 @@ struct ORGCloudMaps::Impl
 
 	// The client is declared on the sky's and the clouds' toggles and on the step set.
 	RenderGraph::Frame::Observed<StepSetKey> stepSet{ "PhysicalSky.CloudMaps.Steps" };
+	// The set last observed. A set equal to it is not observed again.
+	StepSetKey observedSet;
 	RenderGraph::Frame::DeclaredClient client;
 
 	/** @brief One update's work waiting for a commit. */
@@ -756,8 +758,13 @@ void ORGCloudMaps::EndFrame()
 	}
 	for (const auto& [_, twin] : s_inputTwins)
 		add(twin);
-	logger::info("[ORG] Physical Sky cloud maps: a step set of {} steps for the next revision", next->steps.size());
+	// Gather flags a twin each frame until a registration holds it. A set that holds the same steps and twins as the one already
+	// observed is no change: observing it again would restage the pending revision every frame, and it would never be adopted.
+	if (const auto& last = state.observedSet; last && last->steps == next->steps && last->twinSet == next->twinSet)
+		return;
+	logger::info("[ORG] Physical Sky cloud maps: a step set of {} steps and {} twins for the next revision", next->steps.size(), next->twins.size());
 	// The next revision registers it (the client's key).
+	state.observedSet = next;
 	state.stepSet.Observe(StepSetKey(std::move(next)));
 }
 
