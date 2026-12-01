@@ -26,6 +26,7 @@
 #include "HangWatchdog.h"
 #include "Scheduling/EngineJobs.h"
 #include "Simulation/Lane.h"
+#include "Simulation/Physics.h"
 #include "Simulation/PoseBack.h"
 #include "Scheduling/EngineThreads.h"
 #include "Testing/Testing.h"
@@ -184,6 +185,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 				Scheduling::EngineThreads::RaiseServingThread();
 				Scheduling::EngineJobs::LogEngineState();
 				Simulation::Lane::OnDataLoaded();
+				Simulation::Physics::OnDataLoaded();
 				EngineFix::InstallOnDataLoadedFixes();
 				FrameAnnotations::OnDataLoaded();
 
@@ -335,6 +337,8 @@ bool Load()
 		Scheduling::EngineJobs::Install();
 		// B4's pose back copy (CS_POSE_BACK); nothing is hooked with it off.
 		Simulation::PoseBack::Install();
+		// Phase 4's Havok split (CS_HAVOK_SPLIT; nothing is hooked with it off). Before the lane: the lane reads its switch.
+		Simulation::Physics::Install();
 		// B5's simulation lane: Main::Update's split (its hooks pass through in lockstep).
 		Simulation::Lane::Install();
 		logger::info("Calling feature Load methods");
