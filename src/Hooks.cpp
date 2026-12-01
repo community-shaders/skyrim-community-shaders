@@ -1,5 +1,6 @@
 #include "Hooks.h"
 #include "Features/CameraLatencyFix/LateLook.h"
+#include "Features/Upscaling/ExternalLimits.h"
 #include "Snapshot/EngineReads.h"
 
 #include "CSEditor/EditorWindow.h"
@@ -988,7 +989,12 @@ struct BSInputDeviceManager_PollInputDevices
 		{
 			auto& upscaling = globals::features::upscaling;
 			const bool wantReflex = upscaling.GetEffectiveReflex();
-			const double renderedFpsLimit = upscaling.GetRenderedFrameRateLimit();
+			// One limiter: the cap the engine's lock or SSE Display Tweaks would apply after the record is Reflex's too, in
+			// rendered frames. DLSS-G's limit is on the presented cadence (GetRenderedFrameRateLimit), so it is multiplied there.
+			double externalFpsLimit = ExternalLimits::RenderedFrameRateLimit();
+			if (externalFpsLimit > 0.0 && upscaling.IsFrameGenerationActive() && upscaling.GetFrameGenMethod() == Upscaling::FrameGenMethod::kDLSSG)
+				externalFpsLimit *= static_cast<double>(std::max(1u, Streamline::GetSingleton()->GetFrameGenerationMultiplier()));
+			const double renderedFpsLimit = ExternalLimits::Tighter(upscaling.GetRenderedFrameRateLimit(), externalFpsLimit);
 			// Hand the cap to Reflex even when Reflex's low-latency mode is off. The frame limiter is
 			// independent of the mode -- sl_reflex.h: "This setting is independent of
 			// ReflexOptions::mode; it can even be used with mode == ReflexMode::eOff" -- and the driver
