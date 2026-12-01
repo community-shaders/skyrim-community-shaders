@@ -2333,3 +2333,33 @@ pushes until the user is back.
      fovOffset). UnifiedWater's map-menu sink no longer writes the scene from the UI job. Director merge f060599af. Check
      (/O2, dir3, 4a7cc0588): quick in four modes, upscalers in native-vulkan and guest, native-river, ui-menus in
      native-vulkan and native-d3d12, guest fg, full non-unity build passed.
+328. **lcrash: DXVK's COM private data takes a lock** ([lcrash.md](lcrash.md)). The guest load crash (main thread in
+     `dxvk_d3d11+0x20C717..723`, then `LandscapeSeamsFix::Reset` on the next render owner) is DXVK's `ComPrivateData`: an
+     unlocked entry vector that the Landscape Seams Fix rebuild lane and the main thread grew at once while tagging the
+     same landscape texture through the GetTexture hook. The Reset fault is the corrupt heap (both 40-byte nodes share a
+     bucket), and heap fail-fast skipped every dump. Reproduced with coldstart's lock removed (4 of 81 guest boots, one
+     dump); a stress program fails the old DXVK 5 of 5 and passes the locked one 5 of 5. dxvk branch
+     fix/private-data-lock locks `setData`, `setInterface` and `getData`; coldstart's `TagGameTexture` lock stays. A
+     first-chance fault in DXVK or ntdll now writes a dump. The lab mod CS AB nfg carries the locked DLLs (old ones in
+     D:\Dev\dxvk-backup-2026-11-25). Director merge e6293c9bf.
+329. **rb: small shading items** ([rb.md](rb.md)). Legacy shadow filter 3 is PCF and maps to 4 in
+     `GetUtilityShaderDefines` too. The `iNumFocusShadow` write is removed: the engine reads only copies made before WinMain,
+     so focus shadows have always been on (making it work is the user's call). TruePBR grass reads early-Z at SE/AE
+     +0x55/+0x59. PBR land keeps casting shadows (established since its first version). The land tangent's x, stored as
+     (t.x+1)*0.5 and read raw by vanilla's MTLand shader, is decoded in the LANDSCAPE vertex shader (up to 11 degrees on
+     steep slopes; a visible correction from vanilla's look). LLF's attach gate keeps stale receiver lists, which no world
+     shading reads with LLF loaded. Director merge 5118031e6. Check for 328-329 (/O2, dir3, ca49f3aeb, locked DXVK): quick in
+     four modes, 10 guest quick boots, guest menu-main-load and resize, native-vulkan first-person-switch and
+     storm-tamriel, river-sunset in d3d11 and guest, full non-unity build passed.
+330. **snapsim: CS's reading lock is to be replaced by writer-published simulation snapshots**
+     ([snapsim-design.md](snapsim-design.md)). Each writer family publishes into a CS-owned publication per lane step,
+     sealed whole and taken latest-wins through `FrameSnapshot::sim`: actors at the per-actor world pass job with
+     CS-computed palettes, Player3D on main, objects at Cell animations' end and the lane's Animated cell object and
+     Particles jobs, structure as a delta at the join and cell events, lights at the engine's light queue.
+     `CS_SIM_SNAPSHOT=off|observe|read|free` (off by default; free drops the stage hold, read window, update-end join and
+     guest's stage-5 hold), and it becomes the default only with the user, once crowd-anim, lane-combat, movement and quick in four modes
+     pass with those waits at 0. Leads A (actors, the core), B (objects), C (scene, then the removal). Changes 295 and
+     308; completes 293's B3; actor publishing returns under 298's own condition (CS palettes). Director: the publish
+     points, pairing and removal order as written; U1 built as option (a), a narrow window only while CBPC or HDT-SMP is
+     loaded, separable, the user's final call; U2 is the user's only if visible. Baseline (native-vulkan crowd-anim):
+     11,976 read windows, 89% waiting, writers waited 34.3 s. Director merge a26dc3f5c.
