@@ -2243,6 +2243,8 @@ namespace RenderGraph::Engine::Native
 				swapBufferCount = a_count;
 				swapWidth = a_width;
 				swapHeight = a_height;
+				// Vulkan makes the images at the surface's size, which can differ from the size asked for.
+				swapchain->Extent(swapWidth, swapHeight);
 				// The resize remade the images, so a mode change reported before it is served.
 				resizeRequested = false;
 				logger::info("[ORG native] swap chain resized to {}x{} on the submission thread", swapWidth, swapHeight);
@@ -2476,7 +2478,11 @@ namespace RenderGraph::Engine::Native
 			{
 				const auto source = a_backBuffer.GetAPIResource().GetHandle();
 				// A mode change can remake the swap chain alone, and a resize lands before kFRAMEBUFFER's version, so copy the smaller size.
-				const uint32_t copyWidth = (std::min)(a_width, swapWidth), copyHeight = (std::min)(a_height, swapHeight);
+				// Vulkan makes the images at the surface's size, which a window still being dragged has changed since the request, so the
+				// images' own size bounds the copy.
+				uint32_t imageWidth = swapWidth, imageHeight = swapHeight;
+				swapchain->Extent(imageWidth, imageHeight);
+				const uint32_t copyWidth = (std::min)(a_width, imageWidth), copyHeight = (std::min)(a_height, imageHeight);
 				const std::array accesses{ ::RenderGraph::ExternalWork::CopySource(a_backBuffer) };
 				const rhi::TimelinePoint signal{ presentTimeline->GetHandle(), presentValue + 1 };
 				const bool submitted = ::RenderGraph::ExternalWork::Submit(
