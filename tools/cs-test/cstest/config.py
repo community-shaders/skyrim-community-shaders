@@ -29,7 +29,8 @@ FIXED = {
             "timing": bool},
     "build": {"stage": str, "shader_cache": str},
     # game.data_files: folders under tools/cs-test/data copied into the slot's Data for the run only (test-only assets).
-    "game": {"save": str, "cell": str, "mods_off": list, "autoload_mod": str, "uncapped": bool, "data_files": list},
+    # game.god_mode: a console "tgm" at world-ready before the config's own world-ready steps (see god_mode_steps).
+    "game": {"save": str, "cell": str, "mods_off": list, "autoload_mod": str, "uncapped": bool, "data_files": list, "god_mode": bool},
     "timeouts": {"launch": int, "compile": int, "load": int, "step_wait": int},
     # expect.shot_refs: the shots compared with their kept references after a passed run (shotref.py); expect.flicker: the
     # bursts' limits (flicker.py); expect.sched: the census's limits (sched.py). All the harness's, not the game's.
@@ -199,6 +200,23 @@ def check_graph_frames(graph):
             raise ConfigError(f"expect.graph_frames.min.{client} takes a whole number of at least 1, not {frames!r}")
 
 
+def god_mode_steps(steps, reach):
+    """Puts a console "tgm" at world-ready, frame 0, before the first step anchored at world-ready, so the player cannot be hurt
+    (the save starts in combat, and the low-health effect spoils shots). A step anchors to the first occurrence of its milestone at
+    or after the previous step ran, so the config's own world-ready steps keep the same load. Configs that send tgm themselves
+    keep theirs, since a second one turns god mode off. With no step at world-ready the run gets one only if it has no steps and
+    expects world-ready; otherwise a step waiting for a milestone that never comes would fail the run."""
+    if any(step["do"] == "console" and step["arg"].strip().lower() == "tgm" for step in steps):
+        return steps
+    tgm = {"at": "world-ready", "frames": 0, "do": "console", "arg": "tgm"}
+    for i, step in enumerate(steps):
+        if step["at"] == "world-ready":
+            return steps[:i] + [tgm] + steps[i:]
+    if not steps and reach == "world-ready":
+        return [tgm]
+    return steps
+
+
 def check_steps(steps):
     if not isinstance(steps, list):
         raise ConfigError("steps must be a list of tables")
@@ -315,6 +333,9 @@ def flatten(merged, schema, name):
     graph_frames = {"min": dict(graph.get("min", {}))} if graph.get("min") else {}
     run = merged.get("run", {})
     build = merged.get("build", {})
+    steps = check_steps(merged.get("steps", []))
+    if game.get("god_mode", False):
+        steps = god_mode_steps(steps, expect.get("reach", ""))
     contract = {
         "version": 1,
         "name": name,
@@ -326,7 +347,7 @@ def flatten(merged, schema, name):
         "dclf_ini": dclf_ini,
         "game": {"save": game.get("save", "autoload"), "cell": game.get("cell", "")},
         "timeouts": timeouts,
-        "steps": check_steps(merged.get("steps", [])),
+        "steps": steps,
         "expect": {"reach": expect.get("reach", ""), "shots": list(expect.get("shots", [])), "no_log": list(expect.get("no_log", [])),
                    "live_frames": expect.get("live_frames", 0), "graph_frames": graph_frames},
     }
