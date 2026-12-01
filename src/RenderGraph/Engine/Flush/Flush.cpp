@@ -4,6 +4,9 @@
 #include "Globals.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/MainTick.h"
+#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Native/RenderThread.h"
+#include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/Engine/Tripwire/GuestDevice.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
@@ -14,6 +17,7 @@
 #include <array>
 #include <atomic>
 #include <intrin.h>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string>
@@ -125,6 +129,118 @@ namespace RenderGraph::Engine::Flush
 			return s_counters;
 		}
 
+		// ---- The scene views: Renderer::SubmitAccumulator ---------------------------------------------------------------------
+
+		/**
+		* @brief One engine scene view in progress on this thread: every scene the engine renders is a Renderer::SubmitAccumulator call
+		* (render-to-texture.md). Its draws that reach the engine's context are dropped, so they fell through every port.
+		*/
+		struct ViewScope
+		{
+			void* caller = nullptr;
+			std::uint64_t dropped = 0;
+			ViewScope* outer = nullptr;
+		};
+
+		thread_local ViewScope* t_view = nullptr;
+
+		enum class ViewThread : std::uint8_t
+		{
+			Render,  // native's render thread
+			Main,
+			Other,
+		};
+
+		const char* NameOf(ViewThread a_thread)
+		{
+			switch (a_thread) {
+			case ViewThread::Render:
+				return "the render thread";
+			case ViewThread::Main:
+				return "the main thread";
+			default:
+				return "another thread";
+			}
+		}
+
+		struct ViewCounts
+		{
+			std::uint64_t calls = 0;
+			std::uint64_t fellThrough = 0;  // calls with at least one dropped draw
+			std::uint64_t dropped = 0;
+			std::uint64_t windowCalls = 0, windowFellThrough = 0, windowDropped = 0;
+		};
+
+		struct Views
+		{
+			std::mutex lock;
+			std::map<std::pair<void*, ViewThread>, ViewCounts> byCaller;
+		};
+
+		Views& GetViews()
+		{
+			static Views s_views;
+			return s_views;
+		}
+
+		/** @brief Counts a finished view, and logs its caller the first time it is seen and the first time it fell through. */
+		void CloseView(const ViewScope& a_view)
+		{
+			const ViewThread thread = Native::RenderThread::OnRenderThread() ? ViewThread::Render :
+			                          ::FrameAnchors::IsMainThread()           ? ViewThread::Main :
+			                                                                     ViewThread::Other;
+			bool first = false, firstFall = false;
+			{
+				auto& views = GetViews();
+				std::lock_guard guard(views.lock);
+				auto [it, inserted] = views.byCaller.try_emplace({ a_view.caller, thread });
+				auto& counts = it->second;
+				first = inserted;
+				firstFall = a_view.dropped && counts.fellThrough == 0;
+				++counts.calls;
+				++counts.windowCalls;
+				if (a_view.dropped) {
+					++counts.fellThrough;
+					++counts.windowFellThrough;
+					counts.dropped += a_view.dropped;
+					counts.windowDropped += a_view.dropped;
+				}
+			}
+			if (first)
+				logger::info("[ORG] scene views: the engine renders a scene from {} on {}", Tripwire::DescribeCaller(a_view.caller), NameOf(thread));
+			if (firstFall) {
+				logger::error("[ORG] scene views: the scene from {} on {} fell through to the engine: {} of its draws were dropped", Tripwire::DescribeCaller(a_view.caller),
+					NameOf(thread), a_view.dropped);
+				if (Switches::On("CS_ORG_ENGINE_DRAW_TAP"))
+					::RenderGraph::Frame::Driver::NoteTapError(::RenderGraph::Frame::Driver::TapError::EngineDraw, ::RenderGraph::Frame::SegmentId::Count,
+						fmt::format("the engine's scene from {} fell through: {} draws dropped", Tripwire::DescribeCaller(a_view.caller), a_view.dropped));
+			}
+		}
+
+		/** @brief Logs the views of the last window, the ones that fell through first. Main thread, with the draw counts. */
+		void ReportViews(std::uint64_t a_frames)
+		{
+			std::string fell, claimed;
+			std::uint64_t calls = 0, fellCalls = 0;
+			{
+				auto& views = GetViews();
+				std::lock_guard guard(views.lock);
+				for (auto& [key, counts] : views.byCaller) {
+					if (!counts.windowCalls)
+						continue;
+					calls += counts.windowCalls;
+					fellCalls += counts.windowFellThrough;
+					auto& out = counts.windowFellThrough ? fell : claimed;
+					out += fmt::format("{}{} on {}: {} calls", out.empty() ? "" : "; ", Tripwire::DescribeCaller(key.first), NameOf(key.second), counts.windowCalls);
+					if (counts.windowFellThrough)
+						out += fmt::format(", {} fell through ({} draws)", counts.windowFellThrough, counts.windowDropped);
+					counts.windowCalls = counts.windowFellThrough = counts.windowDropped = 0;
+				}
+			}
+			logger::info("[ORG] scene views: {} frames: {} engine scene renders, {} fell through{}{}{}{}", a_frames, calls, fellCalls,
+				fell.empty() ? "" : "; fell through: ", fell, claimed.empty() ? "" : "; no draw dropped: ", claimed);
+		}
+
 		// ---- A dropped draw's description -------------------------------------------------------------------------------------
 
 		struct DrawKey
@@ -216,6 +332,7 @@ namespace RenderGraph::Engine::Flush
 			counters.frames = 0;
 			logger::info("[ORG] engine draws: {} frames: {} engine draws and dispatches dropped in the draw functions, {} outside them", frames,
 				counters.dropped.exchange(0), counters.outside.exchange(0));
+			ReportViews(frames);
 		}
 
 		// ---- The census ---------------------------------------------------------------------------------------------------
@@ -244,6 +361,8 @@ namespace RenderGraph::Engine::Flush
 		void NoteDropped(std::uint16_t a_slot, void* a_caller)
 		{
 			GetCounters().dropped.fetch_add(1, std::memory_order_relaxed);
+			if (t_view)
+				++t_view->dropped;
 			void* const site = t_dispatchScope > 0 ? DispatchFunction() : a_caller;
 			const auto tapError = [&] {
 				if (!EngineDrawTap())
@@ -295,6 +414,8 @@ namespace RenderGraph::Engine::Flush
 		void NoteOutside(std::uint16_t a_slot, void* a_caller)
 		{
 			GetCounters().outside.fetch_add(1, std::memory_order_relaxed);
+			if (t_view)
+				++t_view->dropped;
 #if defined(CS_RELEASE_PROFILE)
 			(void)a_slot;
 			(void)a_caller;
@@ -333,6 +454,23 @@ namespace RenderGraph::Engine::Flush
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		/**
+		* @brief Renderer::SubmitAccumulator (SE 99789, AE 106436), the scene views' choke point: a fall-through detector for every engine
+		* scene view, including ones no test reaches. Wraps the engine's code only.
+		*/
+		struct SubmitAccumulator
+		{
+			static void thunk(void* a_camera, void* a_accumulator, std::uint32_t a_flags)
+			{
+				ViewScope view{ _ReturnAddress(), 0, t_view };
+				t_view = &view;
+				func(a_camera, a_accumulator, a_flags);
+				t_view = view.outer;
+				CloseView(view);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 		SlotClass ClassOf(std::string_view a_name)
 		{
 			if (a_name == "Draw" || a_name == "DrawIndexed" || a_name == "DrawInstanced" || a_name == "DrawIndexedInstanced" || a_name == "DrawAuto" ||
@@ -363,6 +501,9 @@ namespace RenderGraph::Engine::Flush
 		stl::detour_thunk<DispatchCSShader>(REL::RelocationID(75532, 77329));
 		if (!DispatchCSShader::func.address())
 			logger::error("[ORG] engine draws: the DispatchCSShader detour did not attach; a dropped dispatch names its caller instead");
+		stl::detour_thunk<SubmitAccumulator>(REL::RelocationID(99789, 106436));
+		if (!SubmitAccumulator::func.address())
+			logger::error("[ORG] scene views: the SubmitAccumulator detour did not attach; engine scene views are not counted");
 		Tripwire::SetContextObserver(&Observe);
 		MainTick::Add("Engine draw census", [] { Tick(); });
 		config.installed = true;
