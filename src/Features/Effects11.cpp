@@ -554,8 +554,8 @@ void Effects11::Capture(Snapshot::Builder& a_builder)
 			block.moonDirection = toFloat3(skySync.GetCelestialDirection(sky, caster));
 		}
 	}
-	if (const auto* camera = CS_ENGINE_READ(Camera, CapturePoint, RE::PlayerCamera::GetSingleton()))
-		block.worldFOV = camera->GetRuntimeData2().worldFOV;
+	// The FOV the world is drawn with, fovOffset included.
+	block.worldFOV = Util::GetWorldFOVDegrees();
 	if (const auto* imageSpace = CS_ENGINE_READ(ImageSpace, CapturePoint, globals::game::imageSpaceManager))
 		block.imageSpace = imageSpace->GetRuntimeData().data;
 	static const auto* multipleReferences = CS_ENGINE_READ(Ini, CapturePoint, RE::GetINISetting("bUseMultipleLuminanceReferences:Display"));

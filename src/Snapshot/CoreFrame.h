@@ -29,7 +29,7 @@ namespace Snapshot
 		/** @brief fDRClampOffset:Display and the inverse of fGamma:Display, for the frame camera's per-frame block. */
 		float drClampOffset = 0.0f;
 		float inverseGamma = 1.0f;
-		/** @brief The world FOV in degrees (horizontal). */
+		/** @brief The world FOV in degrees (horizontal) as drawn: PlayerCamera::worldFOV plus fovOffset (Util::GetWorldFOVDegrees). */
 		float fovDegrees = 0.0f;
 		/** @brief Util::IsInterior: an interior cell, or a worldspace without sky or with fixed dimensions. */
 		bool noSky = true;
