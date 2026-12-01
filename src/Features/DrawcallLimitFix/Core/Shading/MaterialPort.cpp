@@ -8,7 +8,10 @@
 #include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cstring>
 
@@ -46,27 +49,91 @@ namespace DCLF::MaterialPort
 		return true;
 	}
 
+	namespace
+	{
+		std::atomic<std::uint32_t> foreignVtables{ 0 };
+
+		/** @brief Whether a_vtable lies in a loaded module's image. A freed material's first word usually does not. */
+		bool VtableInImage(const void* a_vtable)
+		{
+			// The executable's vtables are in its .rdata, checked without a system call.
+			static const auto [exeStart, exeEnd] = [] {
+				const auto rdata = REL::Module::get().segment(REL::Segment::rdata);
+				return std::pair{ rdata.address(), rdata.address() + rdata.size() };
+			}();
+			const auto at = reinterpret_cast<std::uintptr_t>(a_vtable);
+			if (at >= exeStart && at < exeEnd)
+				return true;
+			MEMORY_BASIC_INFORMATION info{};
+			return ::VirtualQuery(a_vtable, &info, sizeof(info)) == sizeof(info) && info.State == MEM_COMMIT && info.Type == MEM_IMAGE;
+		}
+
+		/** @brief Takes one count at +0x8 unless it is zero, as for a material still being built. */
+		bool TakeCount(RE::BSShaderMaterial* a_material)
+		{
+			auto* count = reinterpret_cast<volatile LONG*>(reinterpret_cast<std::byte*>(a_material) + 0x8);
+			for (LONG now = *count;;) {
+				if (now <= 0)
+					return false;
+				const LONG seen = InterlockedCompareExchange(count, now + 1, now);
+				if (seen == now)
+					return true;
+				now = seen;
+			}
+		}
+	}
+
+	void PushHeldCapture(RE::BSShaderMaterial* a_referenced)
+	{
+		if (!a_referenced)
+			return;
+		// A vtable outside every module means the material was freed before its reference was taken. The count taken on the freed
+		// memory is left there, and the capture is skipped, so the scene work keeps whatever it held.
+		const void* vtable = *reinterpret_cast<const void* const*>(a_referenced);
+		if (!VtableInImage(vtable)) {
+			if (foreignVtables.fetch_add(1, std::memory_order_relaxed) < 8)
+				logger::error("[DCLF] material capture: material {:p} has vtable {:p} outside any module (freed before its reference was taken), count {} on thread {}; skipped",
+					static_cast<const void*>(a_referenced), vtable, *reinterpret_cast<const LONG*>(reinterpret_cast<const std::byte*>(a_referenced) + 0x8),
+					::GetCurrentThreadId());
+			return;
+		}
+		auto held = std::make_unique<HeldSnapshot>();
+		held->reference = a_referenced;
+		held->sequence = SceneCapture::NextSequence();
+		Capture(*a_referenced, held->snapshot);  // uncovered, so the scene work keeps it native by its reason
+		for (std::uint32_t i = 0; i < held->snapshot.textureCount; ++i)
+			held->views[i].copy_from(held->snapshot.textures[i].view);
+		captures.Push(std::move(held));
+	}
+
 	void PushCapture(const RE::BSShaderMaterial* a_material)
 	{
 		if (!a_material)
 			return;
-		// Take a count at +0x8 only on an owned material. One still being built has count 0 and is captured later by its attach or a request.
-		auto* count = reinterpret_cast<volatile LONG*>(reinterpret_cast<std::byte*>(const_cast<RE::BSShaderMaterial*>(a_material)) + 0x8);
-		for (LONG now = *count;;) {
-			if (now <= 0)
-				return;
-			const LONG seen = InterlockedCompareExchange(count, now + 1, now);
-			if (seen == now)
-				break;
-			now = seen;
-		}
-		auto held = std::make_unique<HeldSnapshot>();
-		held->reference = const_cast<RE::BSShaderMaterial*>(a_material);
-		held->sequence = SceneCapture::NextSequence();
-		Capture(*a_material, held->snapshot);  // uncovered, so the scene work keeps it native by its reason
-		for (std::uint32_t i = 0; i < held->snapshot.textureCount; ++i)
-			held->views[i].copy_from(held->snapshot.textures[i].view);
-		captures.Push(std::move(held));
+		// Take a count only on an owned material. One still being built has count 0 and is captured later by its attach or a request.
+		auto* material = const_cast<RE::BSShaderMaterial*>(a_material);
+		if (TakeCount(material))
+			PushHeldCapture(material);
+	}
+
+	TakenMaterial TakeMaterial(const RE::BSShaderProperty& a_property, const RE::BSShaderMaterial* a_expected)
+	{
+		static auto* lock = reinterpret_cast<RE::BSSpinLock*>(REL::Offset(Engine::Address::kMaterialDatabaseLock).address());
+		TakenMaterial taken;
+		RE::BSSpinLockGuard guard(*lock);
+		taken.material = a_property.material;
+		if (taken.material && (!a_expected || taken.material == a_expected))
+			taken.referenced = TakeCount(taken.material);
+		return taken;
+	}
+
+	bool PushCaptureOf(const RE::BSShaderProperty& a_property, const RE::BSShaderMaterial* a_expected)
+	{
+		const auto taken = TakeMaterial(a_property, a_expected);
+		if (!taken.referenced)
+			return false;
+		PushHeldCapture(taken.material);
+		return true;
 	}
 
 	SnapshotChange SnapshotChangeOf(const MaterialSnapshot& a_held, const MaterialSnapshot& a_new)

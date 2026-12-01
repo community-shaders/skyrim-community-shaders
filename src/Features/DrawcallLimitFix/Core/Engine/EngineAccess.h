@@ -205,6 +205,7 @@ namespace DCLF::Engine
 		inline constexpr Offset kSwitchSetRevision{ { 70598 }, { 69234 } };  // FUN_140d29990(revisions, index, revID): a switch child's revision marked current
 		inline constexpr Offset kMaterialRelease{ { 107720 }, { 100935 } };  // FUN_1414f7a40(manager, material): a material reference dropped (AE ID 107720)
 		inline constexpr Offset kMaterialManager{ { 403555 }, { 517047 } };  // the material database (AE ID 403555)
+		inline constexpr Offset kMaterialDatabaseLock{ { 415284 }, { 528338 } };  // BSSpinLock, 0x1435ef070: held by the database's take and release
 		inline constexpr Offset kFloatControllerTargets{ { 415317 }, { 528371 } };  // std::uint32_t per type: the float controller's material float index
 		inline constexpr Offset kColorControllerTargets{ { 415344 }, { 528398 } };  // std::uint32_t per type: the colour controller's material byte offset
 

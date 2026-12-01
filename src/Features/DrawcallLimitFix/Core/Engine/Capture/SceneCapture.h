@@ -360,6 +360,8 @@ namespace DCLF::SceneCapture
 	NodeRecord CaptureNodeFields(const RE::NiAVObject& a_object, std::uint32_t a_fields);
 	GeometryRecord CaptureGeometry(const RE::BSGeometry& a_geometry);
 	PropertyRecord CaptureProperty(const RE::BSShaderProperty& a_property);
+	/** @brief The property's record with a_material as its material, which the caller keeps alive (MaterialPort::TakeMaterial). */
+	PropertyRecord CaptureProperty(const RE::BSShaderProperty& a_property, const RE::BSShaderMaterial* a_material);
 	AlphaRecord CaptureAlpha(const RE::NiAlphaProperty& a_alpha);
 	/** @brief The geometry's records into a_out. With a_pins its properties are held there. */
 	void CaptureLeaf(const RE::BSGeometry& a_geometry, Records& a_out, std::vector<RE::NiPointer<RE::NiRefObject>>* a_pins = nullptr);

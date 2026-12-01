@@ -157,7 +157,7 @@ namespace DCLF::MaterialWrites
 					auto* material = reinterpret_cast<RE::BSLightingShaderMaterialBase*>(a_scratch[1]);
 					// A swap during the update belongs to the property, so capture its current material, which the property keeps alive.
 					if (property->material != material && property->material)
-						MaterialPort::PushCapture(property->material);
+						MaterialPort::PushCaptureOf(*property);
 					const bool moved = property->material != material ||
 					                   std::memcmp(&a_scratch[2], material->texCoordOffset, sizeof(material->texCoordOffset)) != 0 ||
 					                   std::memcmp(&a_scratch[4], material->texCoordScale, sizeof(material->texCoordScale)) != 0;
