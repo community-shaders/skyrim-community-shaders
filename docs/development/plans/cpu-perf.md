@@ -120,7 +120,9 @@ Survey (cp-base): `s0-*` perf-taa sampled at 3 ms (CPUs partly busy), `d1-nv`, `
 `c0-guest-n80`, `c0-d3d11-n0/n80` crowd-anim at 2 ms, `w0-native-vulkan` judder-walk at 3 ms. Timing: `T1-*` (five configs,
 base and fix back to back), `T2-*` (native-vulkan perf-taa again). Checks on cp-fix2: quick in native-vulkan, native-d3d12, guest
 and d3d11 passed; perf-taa (4 modes) and crowd-anim (native-vulkan, guest) passed; judder-walk and crowd-anim native-vulkan
-re-run as checks (section 6).
+re-run as checks and passed. Non-unity check: every changed .cpp (and the native passes that include EngineAccess.h, BasicRHI's
+rhi_vulkan.cpp and rhi_dx12.cpp) compiled cleanly in a -DSC_UNITY_BUILD=OFF build (objects only, stopped before the link by the
+new lab rule).
 
 Tools (scratchpad `cpu-perf/`): `sampler-multi.py` (now records thread names and CPU deltas, and picks the game by its slot's
 folder), `srun.sh` (a run plus the sampler from a log mark; symbols from the stage's PDB through `_NT_SYMBOL_PATH`), `cls.py`
