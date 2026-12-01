@@ -3,7 +3,7 @@
 import argparse
 import sys
 
-from . import commands, locks
+from . import commands, holds, locks
 from .paths import default_paths
 from .schema import ConfigError
 
@@ -16,6 +16,8 @@ def _common(parser):
     parser.add_argument("--dry-run", action="store_true", help="resolve and print the config and its difference from base; touch nothing")
     parser.add_argument("--wait", type=int, default=0, metavar="S", help="wait up to S seconds for a free lab slot (default: refuse)")
     parser.add_argument("--slots", type=int, metavar="N", help="how many lab slots runs share (default: CS_TEST_SLOTS, else <root>/lab/settings.json, else 3)")
+    parser.add_argument("--hold-owner", metavar="NAME", help="a timing run's hold owner (default: CS_TEST_HOLD_OWNER, else the stage name)")
+    parser.add_argument("--no-hold", action="store_true", help="a timing run takes no timing hold")
 
 
 def build_parser():
@@ -67,6 +69,27 @@ def build_parser():
     r.add_argument("--against", help="a PNG, a run (its shot of the same name) or a refs.json key such as native-vulkan+quick/start")
     refs.add_parser("list", help="the references in refs.json")
 
+    p = sub.add_parser("hold", help="the lab's timing hold: lab builds wait while a timing run holds it")
+    hold = p.add_subparsers(dest="hold_command", required=True)
+    h = hold.add_parser("take", help="take the hold (refused while another owner holds it)")
+    h.add_argument("--owner", required=True)
+    h.add_argument("--minutes", type=int, required=True, help=f"how long, at most {holds.MAX_MINUTES}")
+    h.add_argument("--reason", default="")
+    h.add_argument("--pid", type=int, help="a process the hold lives with: the hold ends when it ends (default: none)")
+    h = hold.add_parser("release", help="release the owner's hold")
+    h.add_argument("--owner", required=True)
+    hold.add_parser("status", help="the current hold and who waits for it")
+    h = hold.add_parser("wait", help="block until no other owner holds the lab")
+    h.add_argument("--owner", default="", help="the waiter's name, shown in the queue (its own hold does not block it)")
+    h.add_argument("--why", default="wait", help="shown in the queue: build, run, ...")
+
+    p = sub.add_parser("roster", help="the director's list of leads (<root>/lab/active-leads.txt)")
+    roster = p.add_subparsers(dest="roster_command")
+    r = roster.add_parser("set", help="add or change a lead")
+    r.add_argument("name")
+    r.add_argument("state", choices=holds.ROSTER_STATES)
+    r.add_argument("note", nargs="?", default="")
+
     p = sub.add_parser("check-schema", help="compare switches.json with the game's switch dump")
     p.add_argument("dump", nargs="?", help="the dump (default: the newest run folder's CommunityShaders-Switches.json)")
     return parser
@@ -94,10 +117,12 @@ def main(argv=None):
         if args.command == "run":
             from .runner import run
 
-            result = run(paths, args.config, args.sets, args.label, args.stage, args.dry_run, wait_lock=args.wait, slots=args.slots)
+            result = run(paths, args.config, args.sets, args.label, args.stage, args.dry_run, wait_lock=args.wait, slots=args.slots,
+                         hold_owner=args.hold_owner, use_hold=not args.no_hold)
             return 0 if result.get("outcome") in ("passed", "dry-run") else 1
         if args.command == "sweep":
-            rows = commands.sweep(paths, args.config, args.base, args.vary, args.mode, args.sets, args.label, args.stage, args.dry_run, args.wait, args.slots)
+            rows = commands.sweep(paths, args.config, args.base, args.vary, args.mode, args.sets, args.label, args.stage, args.dry_run, args.wait, args.slots,
+                                  hold_owner=args.hold_owner, use_hold=not args.no_hold)
             return 0 if all(r.get("outcome") in ("passed", "dry-run") for _, r in rows) else 1
         if args.command == "compare":
             commands.compare(paths, args.a, args.b, shots=not args.no_shots, memory=not args.no_memory)
@@ -111,9 +136,13 @@ def main(argv=None):
             return 0 if commands.write_schema(paths, args.dump, args.out) else 1
         if args.command == "ref":
             return commands.ref(paths, args)
+        if args.command == "hold":
+            return commands.hold(paths, args)
+        if args.command == "roster":
+            return commands.roster(paths, args)
         if args.command == "check-schema":
             return 0 if commands.check_schema(paths, args.dump) == 0 else 1
-    except (ConfigError, locks.LockError) as error:
+    except (ConfigError, locks.LockError, holds.HoldError) as error:
         print(f"error: {error}")
         return 2
     except Exception as error:  # noqa: BLE001 - one readable line for the expected failures below

@@ -6,7 +6,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from . import collect, lab as lab_mod, locks, mo2, procs, shotref
+from . import collect, holds, lab as lab_mod, locks, mo2, procs, shotref
 from .config import diff
 from . import schema as schema_mod
 from .paths import LOG_FILE, REPO_DIR, SCHEMA_PATH, SWITCHES_FILE
@@ -39,7 +39,8 @@ def sweep_plan(schema, base, vary, mode):
     return plan
 
 
-def sweep(paths, spec, base, vary, mode="on-one", sets=(), label=None, stage=None, dry_run=False, wait_lock=0, slots=None, log=print):
+def sweep(paths, spec, base, vary, mode="on-one", sets=(), label=None, stage=None, dry_run=False, wait_lock=0, slots=None, log=print,
+          hold_owner=None, use_hold=True):
     schema = load_schema()
     plan = sweep_plan(schema, base, vary, mode)
     log(f"Sweep of {spec}: {len(plan)} runs ({mode})")
@@ -47,7 +48,8 @@ def sweep(paths, spec, base, vary, mode="on-one", sets=(), label=None, stage=Non
     for suffix, sweep_sets in plan:
         run_label = f"{label}-{suffix}" if label else suffix
         # Each run takes a lab slot of its own, and waits for one.
-        result = run(paths, spec, list(sets) + sweep_sets, label=run_label, stage=stage, dry_run=dry_run, wait_lock=wait_lock, slots=slots, log=log)
+        result = run(paths, spec, list(sets) + sweep_sets, label=run_label, stage=stage, dry_run=dry_run, wait_lock=wait_lock, slots=slots, log=log,
+                     hold_owner=hold_owner, use_hold=use_hold)
         rows.append((suffix, result))
         if result.get("outcome") == "not-run":
             log("Stopping the sweep: a run could not start")
@@ -252,6 +254,43 @@ def restore(paths, log=print):
     restored = mo2.restore_original(paths)
     log(f"Restored {restored} in the mod list" if restored else "Nothing to restore")
     return True
+
+
+# hold and roster
+
+def hold(paths, args, log=print):
+    """cs_test.py hold take|release|status|wait. Returns the exit code."""
+    if args.hold_command == "take":
+        if args.minutes > holds.MAX_MINUTES:
+            log(f"A hold lasts at most {holds.MAX_MINUTES} minutes: taking {holds.MAX_MINUTES}")
+        taken = holds.take(paths, args.owner, args.minutes, args.reason, pid=args.pid)
+        log(f"Hold taken: {holds.describe(taken)}")
+        return 0
+    if args.hold_command == "release":
+        if holds.release(paths, args.owner):
+            log(f"Hold released by {args.owner}")
+            return 0
+        log(f"{args.owner} holds nothing")
+        return 1
+    if args.hold_command == "status":
+        for line in holds.status_lines(paths):
+            log(line)
+        return 0
+    holds.wait(paths, args.owner, args.why, log=log)
+    return 0
+
+
+def roster(paths, args, log=print):
+    """cs_test.py roster [set <name> active|finished "<note>"]. Returns the exit code."""
+    if args.roster_command == "set":
+        holds.roster_set(paths, args.name, args.state, args.note)
+    rows = holds.roster(paths)
+    if not rows:
+        log(f"No leads in {holds.roster_path(paths)}")
+    width = max((len(r[0]) for r in rows), default=0)
+    for name, state, note in rows:
+        log(f"{name.ljust(width)}  {state.ljust(8)}  {note}".rstrip())
+    return 0
 
 
 # schema and check-schema
