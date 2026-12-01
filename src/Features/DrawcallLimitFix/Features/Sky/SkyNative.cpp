@@ -340,6 +340,7 @@ namespace DCLF::Features::Sky::Native
 			static SkyGlobals Take()
 			{
 				SkyGlobals out;
+				CS_ENGINE_READ_MARK(ShaderManagerState, CapturePoint);
 				out.vParams = Global<float>(Address::kVParams);
 				std::memcpy(out.cloudOffsets.data(), reinterpret_cast<const void*>(REL::Offset(Address::kCloudOffsets).address()), sizeof(out.cloudOffsets));
 				std::memcpy(out.skyColours.data(), reinterpret_cast<const void*>(REL::Offset(Address::kSkyColours).address()), sizeof(out.skyColours));

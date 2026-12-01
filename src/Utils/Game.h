@@ -45,7 +45,10 @@ namespace Util
 	void SetTemporal(bool enabled);
 	// Disable vanilla TAA (bUseTAA:Display). CS drives TAA itself.
 	void DisableVanillaTAA();
-	/** @brief The world FOV in degrees. In a snapshot capture from the game, elsewhere from the core block. */
+	/**
+	* @brief The world FOV in degrees as drawn: the camera's worldFOV plus its fovOffset. In a snapshot capture from the game, elsewhere
+	* from the core block.
+	*/
 	float GetWorldFOVDegrees();
 	/** @brief The vertical FOV from the world FOV and the display's aspect. */
 	float GetVerticalFOVRad();

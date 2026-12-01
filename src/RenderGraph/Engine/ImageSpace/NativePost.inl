@@ -98,7 +98,9 @@ namespace NativePost
 		// The slot effects.
 		bool* refractionDrawn = nullptr;           // 415291 and 415292: refraction geometry was drawn; IsActive reads +1, Render clears both
 		const std::int32_t* underwater = nullptr;  // 391008: 1 or 2 under water, which picks the depth of field's underwater forms
-		std::array<const float*, 7> dofIni{};      // 415121 to 415127, the depth of field's INI settings
+		// 415121 to 415127: the underwater fog the Fogged composites take. TESWaterSystem::Update writes them each update from the
+		// current water type: its colour times a colour multiplier the update keeps, the multiplier's w, then the fog far, near and amount.
+		std::array<const float*, 7> underwaterFog{};
 		std::array<const float*, 7> dofCustom{};   // 415136 to 415142, the depth of field's custom range (mode bit 0x80)
 		const bool* dofCompute = nullptr;          // 391684: the depth of field blurs with its compute shaders
 		bool* underwaterMaskWritten = nullptr;     // 391616: the underwater mask was drawn; the depth of field's Render clears it
@@ -168,7 +170,7 @@ namespace NativePost
 		g.refractionDrawn = At<bool>(528345, 415291);
 		g.underwater = At<std::int32_t>(513267, 391008);
 		for (std::uint64_t i = 0; i < 7; ++i) {
-			g.dofIni[i] = At<float>(528176 + i, 415121 + i);
+			g.underwaterFog[i] = At<float>(528176 + i, 415121 + i);
 			g.dofCustom[i] = At<float>(528191 + i, 415136 + i);
 		}
 		g.dofCompute = At<bool>(513727, 391684);
@@ -422,7 +424,7 @@ namespace NativePost
 		if (underwater)
 			std::memcpy(a_in.underwaterDof.data(), reinterpret_cast<const void*>(underwater + 0x40), sizeof(a_in.underwaterDof));
 		for (std::size_t i = 0; i < 7; ++i) {
-			a_in.dofIni[i] = *g.dofIni[i];
+			a_in.underwaterFog[i] = *g.underwaterFog[i];
 			a_in.dofCustom[i] = *g.dofCustom[i];
 		}
 		a_in.dofDynamic = EffectAt(3) && Field<bool>(EffectAt(3), 0x88);
@@ -1134,7 +1136,7 @@ namespace NativePost
 		if (override)
 			entry2 = (underwaterBits & 3u) == 2 ? E::ISDistantBlurMaskedFogged : E::ISDepthOfFieldMaskedFogged;
 		const std::array<E::ImageSpaceEffectEnum, 3> composites{ entry2, E::ISDepthOfFieldFogged, E::ISDepthOfFieldMaskedFogged };
-		const auto& ini = a_f.dofIni;
+		const auto& fog = a_f.underwaterFog;
 		if (flags[0]) {
 			// The downsample's rows (the end of UpdateParams, skipped in the underwater override): the source's texel size and the
 			// four taps of its Setup (0x142033bb0).
@@ -1170,13 +1172,13 @@ namespace NativePost
 			SetId(step.rows, 3, a_f.dofNear, a_f.dofFar, scale, offset);
 			if (override) {
 				const auto& u = a_f.underwaterDof;
-				SetId(step.rows, 4, ini[0], ini[1], ini[2], ini[3]);
-				SetId(step.rows, 5, ini[4], ini[5], ini[6], 0.0f);
+				SetId(step.rows, 4, fog[0], fog[1], fog[2], fog[3]);
+				SetId(step.rows, 5, fog[4], fog[5], fog[6], 0.0f);
 				SetId(step.rows, 6, u[2], u[1], a_f.cameraNear, a_f.cameraFar);
 				SetId(step.rows, 7, u[0], (underwaterBits & 3u) > 1 ? 0.0f : 1.0f, (underwaterBits & 1u) ? 0.0f : 1.0f, (underwaterBits & 4u) ? 1.0f : 0.0f);
 			} else if (flags[3]) {
-				SetId(step.rows, 4, ini[0], ini[1], ini[2], ini[3]);
-				SetId(step.rows, 5, ini[4], ini[5], ini[6], 0.0f);
+				SetId(step.rows, 4, fog[0], fog[1], fog[2], fog[3]);
+				SetId(step.rows, 5, fog[4], fog[5], fog[6], 0.0f);
 			}
 			SetLegacySelector(step, a_f.dofDynamic);
 			steps.push_back(std::move(step));
