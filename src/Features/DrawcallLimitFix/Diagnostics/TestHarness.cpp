@@ -15,6 +15,7 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/MaterialWrites.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Capture/Capture.h"
 #include "Features/DrawcallLimitFix/Diagnostics/PlayerParity.h"
@@ -205,6 +206,40 @@ namespace DCLF
 							faded.push_back(reference->GetHandle());
 							logger::info("[DCLF] test command: script disable with a fade of {:08X}, LOD type now {}", reference->GetFormID(), typeOf(reference));
 						}
+					});
+				return true;
+			}
+			// "dclf:player-dump=<label>" logs every geometry of the player's third-person 3D: its property's flags, its material's kind and
+			// diffuse, and its phases in the frame's DCLF set (member or waiting). On the main thread.
+			if (command.rfind("dclf:player-dump=", 0) == 0) {
+				if (auto* tasks = SKSE::GetTaskInterface())
+					tasks->AddTask([label = command.substr(17)] {
+						auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton());
+						auto* root = player ? player->Get3D(false) : nullptr;
+						if (!root)
+							return;
+						const auto set = PassCapture::Get().CurrentSet();
+						std::uint32_t count = 0;
+						RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_geometry) {
+							const auto* property = a_geometry->GetGeometryRuntimeData().shaderProperty.get();
+							const auto* lighting = property ? netimmerse_cast<const RE::BSLightingShaderProperty*>(property) : nullptr;
+							const auto* material = lighting ? static_cast<const RE::BSLightingShaderMaterialBase*>(lighting->material) : nullptr;
+							const auto* diffuse = material ? material->diffuseTexture.get() : nullptr;
+							bool hidden = false;
+							for (const RE::NiAVObject* o = a_geometry; o; o = o->parent)
+								hidden = hidden || o->GetFlags().any(RE::NiAVObject::Flag::kHidden);
+							const auto pending = set ? set->pending.find(a_geometry) : decltype(set->pending.end()){};
+							logger::info("[DCLF] player dump {}: '{}' type {} {}{} flags {:016X} material {} feature {} refraction {:.2f} diffuse {} (renderer {}) phases {:02X} pending {:02X}{}",
+								label, a_geometry->name.c_str() ? a_geometry->name.c_str() : "", static_cast<int>(a_geometry->GetType().get()),
+								property ? property->GetRTTI()->GetName() : "no property", lighting && lighting->effectData ? " with effect data" : "",
+								property ? property->flags.underlying() : 0ull, fmt::ptr(material), material ? static_cast<int>(material->GetFeature()) : -1,
+								material ? material->refractionPower : 0.0f, fmt::ptr(diffuse),
+								diffuse && static_cast<const RE::NiSourceTexture*>(diffuse)->rendererTexture ? "yes" : "no",
+								set ? set->PhasesOf(a_geometry) : 0, set && pending != set->pending.end() ? pending->second : 0, hidden ? ", hidden" : "");
+							++count;
+							return RE::BSVisit::BSVisitControl::kContinue;
+						});
+						logger::info("[DCLF] player dump {}: {} geometries", label, count);
 					});
 				return true;
 			}
