@@ -109,6 +109,12 @@ Lead "confirm", phase 1 lead C of [continuation-2026-12-01.md](continuation-2026
 See the table above for run names. Stage `confirm` (worktree, Opt), deleted at the end. A first stage `confirm-base` from
 `CS AB nfg` (a 2026-11-26 build) was dropped: it compiled shaders cold past every timeout and lacked the newer test steps.
 
+**Quick passes** on the final build (`9223d716d`): guest-quick, native-quick and d3d11+quick pass.
+- native-d3d12-quick fails only its stale lightness reference (159.9 against 124.2), the reference lead E regenerates.
+- Its shot looks normal.
+- `lod-view` passes in all four modes, with the LOD mod on.
+- The changed `.cpp` files compile on their own (cl with the Opt flags, objects only).
+
 ## Left
 
 - **Guest has "drawn by nobody" windows without any LOD mod, before and after this branch's fix.** In `forest-walk`:
