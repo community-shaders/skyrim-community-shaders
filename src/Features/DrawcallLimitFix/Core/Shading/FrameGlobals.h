@@ -116,8 +116,8 @@ namespace DCLF
 		/** @brief Render half of the frame start. The ticket's capture, which Current() hands the render owner from now on. */
 		static void Adopt(std::shared_ptr<const FrameGlobals> a_globals);
 		/**
-		 * @brief Render thread, at RenderDepth's first-person draw. Records every node's hidden bit under a_root as the engine's culls saw them.
-		 * The next frame's capture uses these instead of the frame start's bits.
+		 * @brief Game thread, at the first-person cull's point (FirstPerson::CullPoint). Records every node's hidden bit under a_root as the
+		 * culls saw them. The next frame's capture uses these instead of the frame start's bits. Ignored on any other thread.
 		 */
 		static void NoteFirstPersonCulled(const RE::NiAVObject* a_root);
 		/**

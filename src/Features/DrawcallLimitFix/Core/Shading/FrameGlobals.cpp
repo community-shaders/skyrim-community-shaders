@@ -110,10 +110,11 @@ namespace DCLF
 		/**
 		 * @brief The first-person subtree's bits, kept up to date by its events and applied at the frame's start and the first-person culls.
 		 * The live tree is walked only when membership changed. A detached key leaves at once, so a freed and reused address is a new node.
+		 * Game thread only: both points run there in every mode (native's game half takes the culls' point), so nothing locks it.
 		 */
 		struct Subtree
 		{
-			const RE::NiAVObject* root = nullptr;  // compared, and dereferenced only on the render thread inside the frame
+			const RE::NiAVObject* root = nullptr;  // compared, and dereferenced only on the game thread inside the frame
 			std::vector<SubtreeNode> nodes;        // an entry's index is stable until the next walk
 			ankerl::unordered_dense::map<const RE::NiAVObject*, std::uint32_t> index;
 			std::vector<const RE::NiAVObject*> geometry;  // sorted
@@ -126,7 +127,7 @@ namespace DCLF
 
 		bool CulledBit(const SubtreeNode& a_node) { return subtree.culled && a_node.saved ? a_node.culled : a_node.hidden; }
 
-		/** @brief Every node and geometry under a_root as it is now. Render thread, inside the frame. */
+		/** @brief Every node and geometry under a_root as it is now. Game thread, inside the frame. */
 		void LiveSubtree(const RE::NiAVObject* a_root, std::vector<SubtreeNode>& a_out)
 		{
 			a_out.clear();
@@ -182,11 +183,17 @@ namespace DCLF
 		}
 
 		/**
-		 * @brief Render thread, at an engine moment. Brings the subtree under a_root up to now, walking again if membership changed.
-		 * A new root, or none, starts over.
+		 * @brief Game thread, at an engine moment. Brings the subtree under a_root up to now, walking again if membership changed.
+		 * A new root, or none, starts over. Returns false, and touches nothing, on any other thread.
 		 */
-		void SyncSubtree(const RE::NiAVObject* a_root)
+		bool SyncSubtree(const RE::NiAVObject* a_root)
 		{
+			if (!::FrameAnchors::IsMainThread()) {
+				static std::atomic<std::uint32_t> logged{ 0 };
+				if (logged.fetch_add(1, std::memory_order_relaxed) < 4)
+					logger::error("[DCLF] first-person subtree: synced off the game thread (thread {}); skipped", ::GetCurrentThreadId());
+				return false;
+			}
 			auto& events = SceneTracker::SubtreeEvents();
 			if (a_root != subtree.root) {
 				// Drop the old root's events, then watch the new root before walking it. A store after the watch raises an event, one before is in the walk.
@@ -197,10 +204,10 @@ namespace DCLF
 				subtree.root = a_root;
 				if (a_root)
 					WalkSubtree();
-				return;
+				return true;
 			}
 			if (!a_root)
-				return;
+				return true;
 			events.Drain([](SceneTracker::SubtreeEvent&& a_event) {
 				using Kind = SceneTracker::SubtreeEvent::Kind;
 				if (a_event.kind == Kind::Attached) {
@@ -230,6 +237,7 @@ namespace DCLF
 			});
 			if (subtree.edited)
 				WalkSubtree();
+			return true;
 		}
 
 		/** @brief The subtree at an engine moment, for the root view's diagnostics. */
@@ -272,9 +280,10 @@ namespace DCLF
 
 	void FrameGlobals::NoteFirstPersonCulled(const RE::NiAVObject* a_root)
 	{
-		// At RenderDepth's first-person draw. Apply events since the frame's start. The bits now are the culls'.
+		// At the first-person cull's point. Apply events since the frame's start. The bits now are the culls'.
 		// From here a bit is saved only for nodes an event changes before the next culls.
-		SyncSubtree(a_root);
+		if (!SyncSubtree(a_root))
+			return;
 		if (!subtree.saved.empty() || subtree.culled != (a_root != nullptr))
 			++subtree.changes;
 		for (const std::uint32_t i : subtree.saved)
@@ -358,11 +367,10 @@ namespace DCLF
 				subtreeRoot = root.root;
 			}
 			SortCullHidden(g->cullHidden);
-			// Every node under the first-person root, with the bit the engine's first-person culls saw last frame, or as it is now.
+			// Every node under the first-person root, with the bit at last frame's first-person cull point (CullPoint), or as it is now.
 			// The frame start's bits are not the culls': the arms are hidden at the frame's start while the engine draws them.
 			// So the first-person members' chains read their bits from here.
-			SyncSubtree(subtreeRoot);
-			if (subtreeRoot) {
+			if (SyncSubtree(subtreeRoot) && subtreeRoot) {
 				const auto listed = static_cast<std::ptrdiff_t>(g->cullHidden.size());
 				g->cullHidden.reserve(g->cullHidden.size() + subtree.nodes.size());
 				for (const auto& node : subtree.nodes)
