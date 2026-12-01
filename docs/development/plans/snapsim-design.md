@@ -41,7 +41,7 @@ the lanes still meet), [read-window-elimination.md](read-window-elimination.md),
 | **L3** the update-end join | the main thread, at the frame-job wait's first callback, before Player3D writes the player's 3D | main-only passes whose group still runs | `CopyGroup::JoinAtUpdateEnd`, `MainTick::AddFront` (decision 306) | 4% of the uncapped game thread in crowd-anim (cpu-perf section 2) |
 | **L4** guest's stage-5 hold | the engine's own stage 5 in guest, so Cell animations onwards | every guest update | `CopyGroup.cpp` `GuestStageEvent` | about 0.6 ms of main thread a lane pass (coldstart, decision 323) |
 
-The baseline run of section 5 (`ss-base`) adds this tree's numbers.
+This tree's baseline (`ss-base`, section 5.1): 34.3 s of writer waits, 89% of windows waited, update-end joins waited in 30-59% of passes.
 
 ## 1. The live reads under the copy group or a read window
 
@@ -237,7 +237,21 @@ sample each unless a pair is too close (memory `cs-perf-run-count`).
 
 ### 5.1 Baseline (this tree, `off`)
 
-See the runs table: `ss-base` filled in when the run completes.
+`ss-base`: native-vulkan+crowd-anim, 16 CPUs, decoupled and overlapped, this branch's /O2 build (org_integration 5118031e6).
+**Not a clean timing run:** other leads' builds used up to 11 of 16 CPUs for 74 s of the world, so the rates are low against
+rw-b5c's quiet runs. The lock counts are the useful part.
+
+| Segment | passes/s (main-only/s) | main-only pass | lane pass (frame-job wait) | copy group start to end | update-end joins waited (mean wait) |
+|---|---|---|---|---|---|
+| n0 | 438 (378) | 1.55 ms | 4.47 ms (2.42) | 0.55-0.64 ms | 29-33% (0.24-0.27 ms) |
+| n40 | 290-302 (230-242) | 2.02-2.16 ms | 5.71-5.78 ms (2.95-2.98) | 0.76-0.94 ms | 44-53% (0.30-0.36 ms) |
+| n80 | 195-207 (135-147) | 2.88-2.93 ms | 7.20-7.57 ms (3.39-3.63) | 1.17-1.37 ms | 56-59% (0.47-0.56 ms) |
+
+Whole run (`[Lane] tail` at exit): 4,102 overlapped steps; **11,976 read windows, 10,627 waited (89%), 0.18 ms a window on
+average, at most 2.3 ms**; **381,739 writer scopes, 44,334 waited, 34.3 s of host-thread time**; 0 writers inside a window,
+0 NPC root passes on other threads while reading. The tail ran 2.9 ms a step after its release; list 4 wait 2.86 ms a step
+(includes L1). L2 and L3 together cost the main thread about 0.25 ms of an average main-only pass at n0 and about 0.5 ms at n80 (window 0.18 ms averaged over the run, plus the joins),
+before the tail's stretch. This matches cpu-perf's 38.8 s and 0.145 ms on its quieter run.
 
 ## 6. The implementation leads
 
@@ -349,6 +363,10 @@ In this order, each step a commit, each checked by quick in four modes and crowd
 
 | Config | Build | Label | Result |
 |---|---|---|---|
+| native-vulkan+quick (warm-up, `run.timeout_s=1200`, `cs.hang_watchdog=0`) | 5118031e6 /O2, stage `snapsim` | `ss-warm` | passed |
+| native-vulkan+crowd-anim | the same | `ss-base` | passed; section 5.1. CPUs saturated by other builds 74 s of the world (rates low, counts valid) |
+
+The stage was deleted after the runs.
 
 ## Proposed decision-log line
 
