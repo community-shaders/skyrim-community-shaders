@@ -1,0 +1,43 @@
+# A window frame drag with FSR: the upscaler is suspended while the window is sized or moved (Upscaling::IsUpscalerSuspended), so
+# the frames of the drag take the engine's dynamic-resolution upsample instead. Shots in the middle of a drag and after it.
+# Compose it: native-vulkan+tabout-drag, guest+tabout-drag.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[saved_settings.Upscaling]
+upscaleMethod = 2
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "window"
+arg = "drag:1600x900:120"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "dragging"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "dragged"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["dragging", "dragged"]

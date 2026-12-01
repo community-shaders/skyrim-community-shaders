@@ -344,8 +344,8 @@ namespace RenderGraph::Frame::PostChain
 		// The adopted revision's method, so the evaluate switches in with its build and textures.
 		const auto method = upscaling.FrameUpscaleMethod();
 		if (upscaling.loaded)
-			fields.taa = !Upscaling::IsWindowUnusable() && method == Upscaling::UpscaleMethod::kTAA;
-		fields.upscaler = upscaling.loaded && !Upscaling::IsWindowUnusable() &&
+			fields.taa = !Upscaling::IsUpscalerSuspended() && method == Upscaling::UpscaleMethod::kTAA;
+		fields.upscaler = upscaling.loaded && !Upscaling::IsUpscalerSuspended() &&
 		                  (method == Upscaling::UpscaleMethod::kDLSS || method == Upscaling::UpscaleMethod::kFSR || method == Upscaling::UpscaleMethod::kXeSS);
 		return fields;
 	}

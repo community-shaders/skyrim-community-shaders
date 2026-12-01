@@ -1721,30 +1721,46 @@ void Upscaling::NotifyDisplayState(bool a_on)
 
 namespace
 {
+	/** @brief The window state now: minimized, or being sized or moved. */
+	bool ReadUpscalerSuspended()
+	{
+		return Upscaling::IsWindowMinimized() || Upscaling::s_windowModifying.load(std::memory_order_relaxed);
+	}
+
 	/** @brief The window state now: minimized, unfocused (unless CS_UPSCALE_UNFOCUSED=1), or being sized or moved. */
 	bool ReadWindowUnusable()
 	{
-		if (const auto foregroundWindow = GetForegroundWindow()) {
+		// CS_TEST_UNFOCUSED=1: a test run that is the tabbed-out window, whatever has the foreground.
+		static const bool s_forceUnfocused = Switches::On("CS_TEST_UNFOCUSED");
+		if (s_forceUnfocused)
+			Upscaling::s_windowUnfocused.store(true, std::memory_order_relaxed);
+		else if (const auto foregroundWindow = GetForegroundWindow()) {
 			DWORD foregroundProcess = 0;
 			GetWindowThreadProcessId(foregroundWindow, &foregroundProcess);
 			if (foregroundProcess != 0)
 				Upscaling::s_windowUnfocused.store(foregroundProcess != GetCurrentProcessId(), std::memory_order_relaxed);
 		}
 
-		// CS_UPSCALE_UNFOCUSED=1: unattended test runs on another monitor keep upscaling (and HDR, frame generation) while another
+		// CS_UPSCALE_UNFOCUSED=1: unattended test runs on another monitor keep frame generation and HDR's composite while another
 		// process has the foreground; minimized and size/move still suspend.
 		static const bool s_ignoreFocus = Switches::On("CS_UPSCALE_UNFOCUSED");
 
-		return Upscaling::IsWindowMinimized() ||
-		       (!s_ignoreFocus && Upscaling::s_windowUnfocused.load(std::memory_order_relaxed)) ||
-		       Upscaling::s_windowModifying.load(std::memory_order_relaxed);
+		return ReadUpscalerSuspended() || (!s_ignoreFocus && Upscaling::s_windowUnfocused.load(std::memory_order_relaxed));
 	}
 }
 
 void Upscaling::LatchWindowState()
 {
 	s_windowUnusableLatched.store(ReadWindowUnusable(), std::memory_order_relaxed);
+	s_upscalerSuspendedLatched.store(ReadUpscalerSuspended(), std::memory_order_relaxed);
 	s_windowLatched.store(true, std::memory_order_release);
+}
+
+bool Upscaling::IsUpscalerSuspended()
+{
+	if (s_windowLatched.load(std::memory_order_acquire))
+		return s_upscalerSuspendedLatched.load(std::memory_order_relaxed);
+	return ReadUpscalerSuspended();
 }
 
 bool Upscaling::IsWindowUnusable()
@@ -2160,7 +2176,8 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 	auto& upscaling = globals::features::upscaling;
 	auto upscaleMethod = upscaling.FrameUpscaleMethod();
 
-	// Keep markers, evaluation, tagging, and present on the same usable-window frame.
+	// Keep markers, tagging and present on the same usable-window frame. The upscaler runs while the window is unfocused: the frame
+	// renders at its size, so without it the window would show a frame no pass finished.
 	const bool windowUsable = !Upscaling::IsWindowUnusable();
 
 	auto* streamline = Streamline::GetSingleton();
@@ -2180,7 +2197,7 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 		}
 	}
 
-	if (windowUsable && (upscaleMethod == UpscaleMethod::kFSR || upscaleMethod == UpscaleMethod::kXeSS || upscaleMethod == UpscaleMethod::kDLSS))
+	if (!Upscaling::IsUpscalerSuspended() && (upscaleMethod == UpscaleMethod::kFSR || upscaleMethod == UpscaleMethod::kXeSS || upscaleMethod == UpscaleMethod::kDLSS))
 		upscaling.PerformUpscaling();
 
 	Util::SetTemporal(upscaleMethod == UpscaleMethod::kTAA);
