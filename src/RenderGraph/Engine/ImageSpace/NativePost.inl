@@ -999,6 +999,9 @@ namespace NativePost
 			steps.push_back(Step(WorldScope::Screenshot, E::ISCopy, 0, ChainGroup::kScreenshot));
 		if (!route.direct && a_f.upsample && a_f.DynamicResolution()) {
 			auto up = Step(WorldScope::Upsample, E::ISUpsampleDynamicResolution, 0, ChainGroup::kUpsample);
+			// The effect's constant table can be empty (its parameters are set explicitly, not by id). The shader reads one row at c0.
+			if (up.rows.count == 0)
+				up.rows = ExplicitRows(1);
 			const auto [w, h] = a_f.Size(route.image);
 			const auto scaled = [](float a_size, float a_ratio) { return static_cast<float>(static_cast<std::int32_t>(static_cast<std::int64_t>(a_size * a_ratio)) - 1); };
 			SetId(up.rows, 0, a_f.ratioX, a_f.ratioY, scaled(w, a_f.ratioX) / w, scaled(h, a_f.ratioY) / h);
