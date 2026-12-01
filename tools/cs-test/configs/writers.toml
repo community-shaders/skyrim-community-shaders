@@ -136,19 +136,19 @@ frames = 1
 do = "console"
 arg = "player.sms d2057"
 
-# Refraction as invisibility sets it (dclf:refraction, Actor::SetRefraction): NiAVObject::SetRefraction sets kTempRefraction and
+# Refraction as invisibility sets it (the refraction step, Actor::SetRefraction): NiAVObject::SetRefraction sets kTempRefraction and
 # stores the power in each Lighting material. A second power with the flag already set is a store with no flag change.
 
 [[steps]]
 at = "previous"
 frames = 60
-do = "dclf:refraction"
+do = "refraction"
 arg = "0.3"
 
 [[steps]]
 at = "previous"
 frames = 30
-do = "dclf:refraction"
+do = "refraction"
 arg = "0.8"
 
 [[steps]]
@@ -160,7 +160,7 @@ arg = "refraction"
 [[steps]]
 at = "previous"
 frames = 1
-do = "dclf:refraction"
+do = "refraction"
 arg = "0"
 
 [[steps]]

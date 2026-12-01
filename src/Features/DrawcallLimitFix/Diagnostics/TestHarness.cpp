@@ -157,17 +157,6 @@ namespace DCLF
 					});
 				return true;
 			}
-			// "dclf:refraction=<power>" turns the player's refraction on with that power through Actor::SetRefraction (vfunc 0xC3), as
-			// invisibility does; 0 turns it off. NiAVObject::SetRefraction then stores the power into each Lighting material.
-			if (command.rfind("dclf:refraction=", 0) == 0) {
-				const float power = std::strtof(command.c_str() + 16, nullptr);
-				if (auto* tasks = SKSE::GetTaskInterface())
-					tasks->AddTask([power] {
-						if (auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton()))
-							player->SetRefraction(power > 0.0f, power);
-					});
-				return true;
-			}
 			// "dclf:script-fade=disable:<n>" disables the n nearest static references with a fade node through Papyrus Disable's
 			// implementation with a fade (SE 56037 / AE 56491); "dclf:script-fade=enable" enables them through Papyrus Enable's
 			// (SE 56038 / AE 56492), which resets the 3D's LOD type of 9 inline, and logs each root's type after it. On the main thread.
