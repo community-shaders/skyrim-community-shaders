@@ -24,6 +24,7 @@
 #include "RenderGraph/FrameClock.h"
 #include "RenderGraph/Switches.h"
 #include "Simulation/Lane.h"
+#include "Simulation/Publication.h"
 
 #include <algorithm>
 #include <atomic>
@@ -625,6 +626,8 @@ namespace Snapshot
 			const FrameSnapshot* previous = game.previous.get();
 			auto fresh = std::make_shared<FrameSnapshot>();
 			fresh->id = game.nextId++;
+			// The newest sealed simulation step, with the main thread's records (the player's 3D update of the last pass).
+			fresh->sim = Simulation::Publication::Take();
 			{
 				const StallProbe::SlowScope slow("capture: core fields");
 				FillCore(*fresh, previous, game);

@@ -1,6 +1,7 @@
 // The simulation lane (B5). See Lane.h and docs/development/plans/rw-b5.md.
 
 #include "Simulation/Lane.h"
+#include "Simulation/Publication.h"
 
 #include "Features/CameraLatencyFix/UpdateChain.h"
 #include "RenderGraph/Engine/MainTick.h"
@@ -841,6 +842,8 @@ namespace Simulation::Lane
 		{
 			++g_steps;
 			++g_npcGeneration;
+			// The step's writers are done: the simulation publication seals their records.
+			Simulation::Publication::Seal();
 			if (auto* messaging = SKSE::GetMessagingInterface()) {
 				SimulationStepPublished message;
 				message.decoupled = a_decoupled ? 1 : 0;
