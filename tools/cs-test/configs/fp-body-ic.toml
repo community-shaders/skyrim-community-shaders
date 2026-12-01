@@ -1,0 +1,124 @@
+# Improved Camera SE's first-person body, looked at from above (fp-race.md): the plugin on, first person, the camera pitched down
+# at the feet, held still and then turning slowly, with bursts for one-frame flicker of the body. Its body changes the first-person
+# subtree's membership often, which raced the game and render threads in native (a heap corruption crash). Improved Camera does
+# not draw in native (org-extension-api-notes.md), but its node edits still run there. Compose it after a mode, which turns the
+# plugin off, so this config comes last: native-vulkan+fp-body-ic, guest+fp-body-ic.
+extends = ["base"]
+
+[game]
+mods_off = ["Skyrim Engine Telemetry"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.setangle x 75"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "down"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "down-still:120"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "look"
+arg = "6"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "burst"
+arg = "down-turn:120"
+
+[[steps]]
+at = "previous"
+frames = 1200
+do = "look"
+arg = "-6"
+
+[[steps]]
+at = "previous"
+frames = 1200
+do = "burst"
+arg = "down-turn2:120"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "look"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 1200
+do = "shot"
+arg = "down2"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["down", "down2"]
+no_log = ["first-person subtree: synced off the game thread"]

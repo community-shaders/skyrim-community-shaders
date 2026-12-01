@@ -35,8 +35,13 @@ namespace DCLF::Features::FirstPerson
 
 	void TakeDepthRange(bool a_controlDriven);
 	/**
-	 * @brief RenderDepth's first-person draw point (its first-person block, after the first-person cull): the hidden bits as the culls left
-	 * them and the depth range. Native's RenderDepth driver calls it in the engine's place. Render thread.
+	 * @brief The first-person cull's point: the hidden bits under the first-person root as the culls left them, for the next frame's
+	 * capture. Game thread: RenderDepth's first-person block in D3D11 and guest, native's game half where that block would run.
+	 */
+	void CullPoint();
+	/**
+	 * @brief RenderDepth's first-person draw point (its first-person block, after the first-person cull): the depth range. Native's
+	 * RenderDepth driver calls it in the engine's place, on the render thread.
 	 */
 	void DepthDrawPoint(bool a_controlDriven);
 	void ExecuteDepth(const Api::ViewPointContext& a_context);

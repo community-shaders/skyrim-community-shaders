@@ -8,6 +8,7 @@
 
 #include "EngineZones.h"
 #include "Features/DrawcallLimitFix.h"
+#include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPerson.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 #include "Features/LightLimitFix.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpaceBlock.h"
@@ -281,6 +282,9 @@ namespace RenderGraph::Engine::Native::Scene
 			if (p.firstPerson) {
 				ShiftFirstPerson(a_player, false);
 				p.firstPersonCamera = TakeFirstPersonCamera();
+				// RenderDepth's first-person cull: its hidden bits are taken here, on the game thread, where the game half stands in for it.
+				if (firstPersonRoot->AsNode())
+					DCLF::Features::FirstPerson::CullPoint();
 			}
 			CopySkyColours();
 			// The first-person camera's port, when 411491 is set (SE 525010; the constant SE 259744, AE 207173).
