@@ -2414,20 +2414,73 @@ namespace RenderGraph::Engine::Native
 						return S_OK;
 				}
 				queuedPresents.store(queued + 1, std::memory_order_relaxed);
-				RenderGraphRuntime::Get().QueueOnSubmitThread([this, source = std::move(source), a_syncInterval, queued, waits = RenderGraphRuntime::Get().TakePresentWaits()] {
+				RenderGraphRuntime::Get().QueueOnSubmitThread([this, source = std::move(source), a_syncInterval, queued, waits = RenderGraphRuntime::Get().TakePresentWaits(),
+																  asked = std::chrono::steady_clock::now(),
+																  markerFrame = Streamline::PresentMarkersOnSubmit() ? Streamline::GetSingleton()->MarkerFrameId() : 0u] {
 					ZoneScopedN("CS.Native.QueuedPresent");
+					const auto start = std::chrono::steady_clock::now();
+					presentLagStats.Add(start - asked);
 					for (const auto& wait : waits)
 						wait();
 					{
 						std::lock_guard guard(presentLock);
 						const uint64_t before = presentValue;
+						// Reflex and DLSS-G read the present's frame from PresentStart: set here, where the frame presents.
+						if (markerFrame)
+							Streamline::GetSingleton()->SetPCLMarkerForFrame(Streamline::PclMarker::PresentStart, markerFrame);
 						(void)PresentLocked(a_syncInterval, source);
+						if (markerFrame)
+							Streamline::GetSingleton()->SetPCLMarkerForFrame(Streamline::PclMarker::PresentEnd, markerFrame);
+						presentTaskStats.Add(std::chrono::steady_clock::now() - start);
+						LogPresentStats();
 						pacedCopies[queued % kPacedPresents].store(presentValue != before ? presentValue : 0, std::memory_order_release);
 					}
 					donePresents.fetch_add(1, std::memory_order_release);
 					donePresents.notify_all();
 				});
 				return S_OK;
+			}
+
+			/** @brief Wall time of one kind of present step: count, total and worst, read and reset by LogPresentStats. */
+			struct PresentStepStats
+			{
+				uint64_t count = 0;
+				double totalMs = 0.0, maxMs = 0.0;
+				void Add(std::chrono::steady_clock::duration a_duration)
+				{
+					const double ms = std::chrono::duration<double, std::milli>(a_duration).count();
+					++count;
+					totalMs += ms;
+					maxMs = (std::max)(maxMs, ms);
+				}
+				std::string Take()
+				{
+					const auto text = fmt::format("{:.2f} ms (at most {:.2f})", count ? totalMs / static_cast<double>(count) : 0.0, maxMs);
+					*this = {};
+					return text;
+				}
+			};
+			// Submission thread, under presentLock. The swap chain's Present call (frame generation's present runs inside it), the whole
+			// queued present, and how long it waited in the submission thread's queue behind earlier work.
+			PresentStepStats presentCallStats, presentTaskStats, presentLagStats;
+
+			/**
+			 * @brief Every ten seconds, the queued presents' wall times: what the submission thread spends per present, which no CPU
+			 * time readout shows when the present blocks (fgcost.md). Submission thread, under presentLock.
+			 */
+			void LogPresentStats()
+			{
+				static auto s_last = std::chrono::steady_clock::now();
+				const auto now = std::chrono::steady_clock::now();
+				if (now - s_last < std::chrono::seconds(10))
+					return;
+				const double seconds = std::chrono::duration<double>(now - s_last).count();
+				s_last = now;
+				const auto count = presentTaskStats.count;
+				const auto lag = presentLagStats.Take();
+				const auto task = presentTaskStats.Take();
+				logger::info("[ORG native] queued presents: {:.1f}/s; swap chain Present {}, the whole present {}, queued to run {}",
+					static_cast<double>(count) / seconds, presentCallStats.Take(), task, lag);
 			}
 
 			/** @brief The present under presentLock: copies a_source, a version of kFRAMEBUFFER's slot, into the swap chain image. */
@@ -2543,7 +2596,9 @@ namespace RenderGraph::Engine::Native
 				rhi::Result presented;
 				{
 					ZoneScopedN("CS.Native.SwapchainPresent");
+					const auto start = std::chrono::steady_clock::now();
 					presented = swapchain->Present(vsync, sync);
+					presentCallStats.Add(std::chrono::steady_clock::now() - start);
 				}
 				// The overlay's present interval and the submission thread's CPU time (FrameTiming).
 				FrameTiming::RegisterThread(FrameTiming::Thread::Submit);

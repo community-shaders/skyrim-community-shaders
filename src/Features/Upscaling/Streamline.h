@@ -123,12 +123,23 @@ public:
 	};
 
 	void SetPCLMarker(PclMarker a_marker);
+	/** @brief The render frame id the markers use now. Native's present queues it with the present (PresentMarkersOnSubmit). */
+	uint32_t MarkerFrameId() const;
+	/** @brief a_marker for the render frame a_frameId, from any thread (native's submission thread). */
+	void SetPCLMarkerForFrame(PclMarker a_marker, uint32_t a_frameId);
+	/**
+	 * @brief Whether native's submission thread sets PresentStart and PresentEnd around the swap chain's Present, the call that
+	 * presents. The render thread only queues that present.
+	 */
+	static bool PresentMarkersOnSubmit();
 
 	/**
 	 * @brief Native's render thread, before a routed render's adoption: Reflex's sleep, which applies the frame limit and low-latency
 	 * pacing to renders. The game thread's input poll does not sleep while the render thread runs.
 	 */
 	void ReflexSleepRender();
+	/** @brief Whether native's render thread marks each render frame's simulation for Reflex (ReflexSleepRender). */
+	static bool RenderThreadSimulationMarkers();
 
 	/** @brief Updates DLSS-G mode and generated-frame count. */
 	bool SetDLSSGMode(bool a_enable, uint32_t a_displayWidth, uint32_t a_displayHeight,

@@ -2130,7 +2130,26 @@ void Upscaling::Main_UpdateJitter::thunk(RE::BSGraphics::State* a_state)
 {
 	auto& upscaling = globals::features::upscaling;
 	upscaling.BeginRenderFrame();
-	Streamline::GetSingleton()->BeginRenderFrame();
+	auto* streamline = Streamline::GetSingleton();
+	streamline->BeginRenderFrame();
+	// SimulationEnd once per snapshot (a repeated render has no new simulation), or every render frame when the render thread marks
+	// the simulation (Streamline::RenderThreadSimulationMarkers). RenderSubmitStart once per render frame, at the render's start:
+	// Reflex counts the GPU work submitted after it as the frame's (fgcost.md).
+	if (!Upscaling::IsWindowUnusable() && upscaling.GetEffectiveReflex()) {
+		static std::uint64_t s_lastSimEndSnapshot = 0;
+		static std::uint64_t s_lastSubmitFrame = UINT64_MAX;
+		const auto& snapshot = Snapshot::Current();
+		const std::uint64_t renderFrame = Snapshot::Render().frame;
+		if (s_lastSubmitFrame != renderFrame) {
+			s_lastSubmitFrame = renderFrame;
+			if (Streamline::RenderThreadSimulationMarkers() || (snapshot && s_lastSimEndSnapshot != snapshot->id)) {
+				if (snapshot)
+					s_lastSimEndSnapshot = snapshot->id;
+				streamline->SetPCLMarker(Streamline::PclMarker::SimulationEnd);
+			}
+			streamline->SetPCLMarker(Streamline::PclMarker::RenderSubmitStart);
+		}
+	}
 	upscaling.ConfigureTAA();
 	std::array<float, 2> jitter{};
 	if (RenderGraph::Frame::PostChain::OwnsJitter())
@@ -2179,23 +2198,6 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 	// Keep markers, tagging and present on the same usable-window frame. The upscaler runs while the window is unfocused: the frame
 	// renders at its size, so without it the window would show a frame no pass finished.
 	const bool windowUsable = !Upscaling::IsWindowUnusable();
-
-	auto* streamline = Streamline::GetSingleton();
-	// SimulationEnd once per snapshot (a repeated render has no new simulation), RenderSubmitStart once per render frame.
-	if (windowUsable && upscaling.GetEffectiveReflex()) {
-		static std::uint64_t s_lastSimEndSnapshot = 0;
-		static std::uint64_t s_lastSubmitFrame = UINT64_MAX;
-		const auto& snapshot = Snapshot::Current();
-		const std::uint64_t renderFrame = Snapshot::Render().frame;
-		if (s_lastSubmitFrame != renderFrame) {
-			s_lastSubmitFrame = renderFrame;
-			if (snapshot && s_lastSimEndSnapshot != snapshot->id) {
-				s_lastSimEndSnapshot = snapshot->id;
-				streamline->SetPCLMarker(Streamline::PclMarker::SimulationEnd);
-			}
-			streamline->SetPCLMarker(Streamline::PclMarker::RenderSubmitStart);
-		}
-	}
 
 	if (!Upscaling::IsUpscalerSuspended() && (upscaleMethod == UpscaleMethod::kFSR || upscaleMethod == UpscaleMethod::kXeSS || upscaleMethod == UpscaleMethod::kDLSS))
 		upscaling.PerformUpscaling();
