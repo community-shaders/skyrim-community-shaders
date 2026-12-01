@@ -108,10 +108,19 @@ public:
 	static void NotifyDisplayState(bool a_on);            // GUID_CONSOLE_DISPLAY_STATE
 
 	/**
-	* @brief Returns whether presenting must be suspended. Once frames begin, this is the answer LatchWindowState took at the
-	* current frame's Begin, so every reader in one frame agrees. Before that it reads the window now.
+	* @brief Returns whether presenting must be suspended: frame generation, the PCL markers and HDR's composite. True while the
+	* window is minimized, unfocused (unless CS_UPSCALE_UNFOCUSED=1), or being sized or moved. Once frames begin, this is the
+	* answer LatchWindowState took at the current frame's Begin, so every reader in one frame agrees. Before that it reads the
+	* window now.
 	*/
 	static bool IsWindowUnusable();
+
+	/**
+	* @brief Returns whether the upscaler and TAA skip this frame: the window is minimized or being sized or moved. Focus does not
+	* count. An unfocused window is still on screen, and the frame renders at the upscaler's size, so it needs the upscaler.
+	* Latched as IsWindowUnusable is.
+	*/
+	static bool IsUpscalerSuspended();
 
 	/**
 	* @brief Reads the window state for the frame that begins now (Renderer::Begin). The frame's description and its upscaler
@@ -124,6 +133,7 @@ public:
 	static inline std::atomic<int> s_upscaleTestRequest{ -1 };   // RequestUpscaleTest's, -1: none
 	static inline std::atomic<bool> s_windowModifying{ false };
 	static inline std::atomic<bool> s_windowUnusableLatched{ false };
+	static inline std::atomic<bool> s_upscalerSuspendedLatched{ false };
 	static inline std::atomic<bool> s_windowLatched{ false };  // LatchWindowState has run
 	static inline std::atomic<bool> s_displayOff{ false };
 
