@@ -42,10 +42,18 @@ priority order.
 | Lead | Items | Done means |
 |---|---|---|
 | **A: display and resize** | Display resolution change is fatal: `LaterSetTarget` and native `Resize` when a bigger screen adds SAO mips or luminance targets (50). The engine re-creates its render targets after a monitor sleep, which graph modes still reach (470). A resolution or upscaler change leaves one colour pass undrawn (184). A target format change draws no DCLF epoch until its catalog installs (192, minimum: no blank frames). wdrag, if it is the same path. | No fatal on resolution, upscaler or HDR changes, monitor sleep or window drag in guest and native; resize configs pass. |
-| **B: crash and hang soak (guest, the default mode)** | Material capture crash at load (516). Then a motion and load soak with hangwatch and procdump for the rare ones: actor teardown use-after-free (76), freed child detach (55), null list in render setup (96), ORG synchronous admission stop (101), shadow epoch hang (87), first-load hang (168), NVIDIA shadow-view fault (121). | 516 fixed; each rare item fixed on a repeat or shown gone across the soak (runs counted). |
+| **B: material capture crash (guest, the default mode)** | Material capture crash at load (516): the render thread jumps to `0x1ffff` under `MaterialPort.cpp:68` / `SceneCapture.cpp:707`. | 516 fixed, or narrowed with evidence. |
 | **C: confirm built fixes, and DynDOLOD** | Fade seeds (11) on a forest walk. Stood-in animated roots that never fade (18). DynDOLOD LOD shapes drawn by nobody: admit BSSubIndexTriShape without the LOD flags (275). The tree list (26) only if a load order has BSTreeNode trees. | Confirmation runs with shots; 275 built and checked on a DynDOLOD install (or noted if the lab has none). |
 | **D: frame generation and AMD** | FG not separated from graph epochs (480) and the FSR-FG startup hang (477): an inn run in motion, and a dump on a repeat. Physical Lens ghosts and starburst lose the device on the RX 6600 (521). | Inn FG runs clean. 521 fixed, or the feature turned off in native on AMD, if the RX 6600 is installed; otherwise noted. |
 | **E: cold first launch, and small items** | Cold loading screen loses its frame schedule (511). Cold shader store boot over 120 s (557): slow is fine, broken is not. The cs-test `test_schema` failure (`CS_SIM_LANE_OVERLAP`, `CS_LAND_QUA...` missing from the schema dump). Check whether guest's "Wait For Shadow Culling" (~5 ms per lane pass) survived guest-pacing. | A cold-cache boot in each graph mode with no fatal or stall; test_schema passes. |
+
+**The rare old crashes and hangs are background collection, not a lead** (user, 2026-12-01). They are actor teardown
+use-after-free (76), freed child detach (55), null list in render setup (96), ORG synchronous admission stop (101), shadow epoch
+hang (87), first-load hang (168) and the NVIDIA shadow-view fault (121).
+- When any lead's run crashes or hangs, the lead keeps the dump and log and matches it against these entries.
+- The director adds what it learns to the entry in the open-defects doc.
+- One becomes work only once it can be reproduced, or once enough has been collected to point at a cause.
+- They block nothing in this queue.
 
 The full precompile overhaul, room resolve on the GPU (36), Tree Wind on LOD (284) and native sun glare (581) are redesign-sized.
 They stay in the open-defects doc for later.
