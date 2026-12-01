@@ -2189,3 +2189,12 @@ pushes until the user is back.
      21.2 → 9.8 ms (1240 → 0 a minute). Guest stays decoupled; its uneven presents (the lane pass's serial player update) are an open item.
      Director merge 7154256b7 (ORG perf/copy-defer 566f4f5 pushed); check (/O2, dir2): quick in four modes, crowd-anim,
      lane-tour2, stall-walk native Vulkan and D3D12 passed. Follow-up lead guest-pacing (decoupled guest presents).
+
+311. **guest-pacing: guest's frame jobs after the draw run during the present; the lane steps on a fixed grid**
+     ([guest-pacing.md](guest-pacing.md)). Guest's uneven decoupled presents came from the copy group holding stage 5 until after the
+     present, so a lane pass waited 2 ms for lists 4-7 (not from the lane pass's player update, 0.36 ms). Guest now seals the update's
+     copy group and sets stage 9 right before the blocking present: still, intervals over 1.5x the median 190 -> 14 a minute, p99
+     10.98 -> 8.64 ms, 152.7 presents a second (lockstep 7, 8.69, 152.1). The lane steps at the pass nearest each point of a fixed grid,
+     60 steps a second at 60 Hz (was 51). Native and d3d11 unchanged. `CS_PRESENT_RELEASE=0` and `CS_SIM_LANE_STEP=reset` restore the
+     old behaviour. Director merge d3b0cc0fb; check (/O2, dir2): quick in four modes, guest lane-combat and pacing, native pose-watch,
+     full non-unity build passed.
