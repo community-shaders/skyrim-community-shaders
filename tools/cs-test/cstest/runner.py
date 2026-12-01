@@ -452,8 +452,8 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         run_dir = paths.runs / run_id
         (run_dir / "shots").mkdir(parents=True, exist_ok=True)
         contract["run_id"], contract["run_dir"] = run_id, str(run_dir)
-        # Upscaling stops while another process has the foreground (Upscaling::IsWindowUnusable). A background run never
-        # takes the foreground, so without this switch DLSS, FSR and XeSS never run and their Upscale client never registers.
+        # Frame generation and HDR's composite stop while another process has the foreground (Upscaling::IsWindowUnusable). A
+        # background run never takes the foreground, so this switch keeps them. Configs that test the unfocused window set it to 0.
         if background:
             contract["env"].setdefault("CS_UPSCALE_UNFOCUSED", "1")
         manifest = load_manifest(paths, stage)

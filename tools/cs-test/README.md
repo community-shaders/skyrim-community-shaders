@@ -66,6 +66,7 @@ The shipped configs:
 | `ragdolls` | Havok-heavy (sched-p3.md): the save's guard fight with AI and combat on for ten seconds, then `killall`, a shot 300 frames later; the engine job counts check every list; compose it, `d3d11+ragdolls`, `native-vulkan+ragdolls` |
 | `guest-quick`, `native-quick`, `native-d3d12-quick` | the old quick scenarios |
 | `boot` | exits at shaders-ready (`--set build.shader_cache=cold` for a cold compile) |
+| `tabout` | the tabbed-out window: `CS_TEST_UNFOCUSED=1` and `CS_UPSCALE_UNFOCUSED=0`, so the game sees another process in the foreground, with FSR (`saved_settings`), three shots over 20 s; compose it, `native-vulkan+tabout`, `guest+tabout`, `d3d11+tabout` |
 | `resize` | Exponential Height Fog turned on, its grid settings changed (`setting` steps) and upscale method switches: graph textures that take a new size mid-session; compose it, `native-vulkan+resize` |
 | `llf-local-shadows` | Light Limit Fix's local light shadows on (`saved_settings`) in Dragonsreach, then the cache's resolution, slot count and toggle changed mid-session, a shot after each. In graph modes the cache follows DCLF's shadow views; compose it, `guest+llf-local-shadows`, `native-vulkan+llf-local-shadows`, `d3d11+llf-local-shadows` |
 | `llf-slots-live` | Light Limit Fix's local shadow slot count changed live in Dragonsreach (8, 32, then 4 and 24 two frames apart, then 16), a shot when each revision is adopted (`await = "adopted"`) and one later: a new slice count switches in with graphs built for it (ORG array-size versions); compose it, `native-vulkan+llf-slots-live`, `native-d3d12+llf-slots-live`, `guest+llf-slots-live` |
@@ -510,7 +511,8 @@ the same ones: `hold.json` (the hold and the queue, written with a temporary fil
    `[saved_settings]`. Copies the shared shader cache into the slot when it changed. Writes the home.
 4. Waits for the launch lock, then starts `skse64_loader.exe` in the slot with `CS_TEST_LAB_HOME` and `SteamAppId`. Steam must be
    running. It keeps the system awake (see Power). It sets `CS_UPSCALE_UNFOCUSED=1` unless the config sets it, except for a focused exclusive
-   run: Upscaling stops while another process has the foreground, so an unfocused run would never run DLSS, FSR or XeSS.
+   run: frame generation and HDR's composite stop while another process has the foreground. `tabout` sets it to 0 to test the
+   unfocused window.
 5. Watches the slot's `CommunityShaders-Test.status.json` and the slot's game, found by its image path, until an outcome: the
    game's own, or `never-launched`, `crashed`, `never-loaded`, `hang` (a stalled status file) or `timeout`. The launch lock goes
    at the helper's kPostLoad. The game reports `no-progress` for a native run with a `mark` step whose render thread never ran

@@ -1736,6 +1736,16 @@
 			"description": "1: the game writes CommunityShaders-Switches.json (every switch) at kPostPostLoad and exits"
 		},
 		{
+			"name": "CS_TEST_UNFOCUSED",
+			"key": "",
+			"type": "bool",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "1: the game window counts as unfocused whatever has the foreground, as when the player tabbed out (the tabout config)"
+		},
+		{
 			"name": "CS_TEX_CENSUS",
 			"key": "",
 			"type": "bool",

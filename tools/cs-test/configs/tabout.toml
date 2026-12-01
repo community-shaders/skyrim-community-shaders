@@ -1,0 +1,49 @@
+# The tabbed-out window: CS_TEST_UNFOCUSED=1 makes the game see another process in the foreground, as a player who tabbed out does
+# (Upscaling::IsWindowUnusable; a background run alone may still get the foreground), and CS_UPSCALE_UNFOCUSED=0 keeps that state
+# from being ignored. FSR is the method. Shots over 20 s; grab what the window shows beside it (PrintWindow) to see the presented
+# image. Compose it with a mode: native-vulkan+tabout, guest+tabout, d3d11+tabout. Add
+# --set 'saved_settings.Upscaling={upscaleMethod=3}' for DLSS.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[env]
+CS_UPSCALE_UNFOCUSED = "0"
+CS_TEST_UNFOCUSED = "1"
+
+[saved_settings.Upscaling]
+upscaleMethod = 2
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "a"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "shot"
+arg = "b"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "shot"
+arg = "c"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["a", "b", "c"]
