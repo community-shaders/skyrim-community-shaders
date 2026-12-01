@@ -170,11 +170,26 @@ namespace DCLF::WriterPublish
 		static constexpr auto kFamily = Simulation::Publication::Family::Actors;
 		using Actors = ankerl::unordered_dense::map<const void*, std::shared_ptr<const ActorRecord>>;
 		using Geometries = ankerl::unordered_dense::map<const RE::BSGeometry*, const void*>;
-		std::shared_ptr<const Actors> actors;          // by actor
+		std::shared_ptr<const Actors> actors;          // by actor, as of the last seal
+		std::shared_ptr<const Actors> main;            // by actor: the main thread's records since the last seal (the player)
 		std::shared_ptr<const Geometries> geometries;  // geometry -> its actor
 
+		/** @brief a_actor's newest record, or null. */
+		const ActorRecord* Record(const void* a_actor) const;
 		/** @brief a_geometry's published values and its record, or null. */
 		const ActorGeometry* Find(const RE::BSGeometry* a_geometry, const ActorRecord** a_record = nullptr) const;
+		/** @brief Calls a_visit(actor, newest record) for every actor, once each. */
+		template <class F>
+		void ForEach(F&& a_visit) const
+		{
+			if (actors)
+				for (const auto& [actor, record] : *actors)
+					if (!main || !main->contains(actor))
+						a_visit(actor, *record);
+			if (main)
+				for (const auto& [actor, record] : *main)
+					a_visit(actor, *Record(actor));
+		}
 	};
 
 	/** @brief At plugin load, after Simulation::Publication::Install: the actor family's hooks when it publishes. */

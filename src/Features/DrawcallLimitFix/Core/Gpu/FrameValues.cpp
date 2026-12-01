@@ -1431,6 +1431,11 @@ namespace DCLF
 			ReleaseLater(owed);
 		}
 		owedNodes.clear();
+		// Read mode: an actor with a record is due when its sealed record changes (below), not when its writers push keys: those name
+		// writes of a step not sealed yet.
+		const auto* readActors = WriterPublish::ReadActors(a_job.sim.get());
+		if (readActors)
+			std::erase_if(drainedKeys, [&](const void* a_key) { return readActors->Record(a_key) != nullptr; });
 		for (const void* key : drainedKeys) {
 			PoseWatch::OnMoveKey(key, PoseWatch::KeyStep::Drained);
 			if (const auto it = keyIndex.find(key); it != keyIndex.end() && !it->second.movers.empty())
@@ -1443,12 +1448,13 @@ namespace DCLF
 			actorsVersionSeen = a_job.sim->version;
 			if (actorSeqSeen.size() > 4 * actors->actors->size() + 64)
 				actorSeqSeen.clear();
-			for (const auto& [actor, record] : *actors->actors)
-				if (auto& seen = actorSeqSeen[actor]; seen != record->seq) {
-					seen = record->seq;
-					markKey(actor);
-					drainedKeys.push_back(actor);
+			actors->ForEach([&](const void* a_actor, const WriterPublish::ActorRecord& a_record) {
+				if (auto& seen = actorSeqSeen[a_actor]; seen != a_record.seq) {
+					seen = a_record.seq;
+					markKey(a_actor);
+					drainedKeys.push_back(a_actor);
 				}
+			});
 		}
 		// The ticket shows or hides the player's third-person body: every row under it changes, moved or not.
 		static const FrameGlobals kNoGlobals;

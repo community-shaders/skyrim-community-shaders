@@ -376,9 +376,9 @@ namespace DCLF::WriterPublish
 			// Inside one of the actor family's own writers on this thread: their root updates publish at the writer's end.
 			thread_local std::uint32_t t_inWriter = 0;
 
-			// Observe mode: actor geometries without a record, logged once by name.
+			// Observe mode: actor geometries without a record, counted by name (the first 64 names) and logged once each.
 			std::mutex unpublishedLock;
-			ankerl::unordered_dense::set<std::string> unpublishedNames;
+			ankerl::unordered_dense::map<std::string, std::uint64_t> unpublishedNames;
 
 			void MarkDirty(RE::FormID a_form, bool a_foreign)
 			{
@@ -537,7 +537,10 @@ namespace DCLF::WriterPublish
 				return std::ranges::equal(a_a.geometries, a_b.geometries, std::equal_to{}, &ActorGeometry::geometry, &ActorGeometry::geometry);
 			}
 
-			/** @brief The family's take (Simulation::Publication::Hooks): merges the pending records into a new table. Main thread. */
+			/**
+			* @brief The family's take (Simulation::Publication::Hooks): merges the pending records into a new table. A take between seals
+			* copies only the small main-thread map; a seal folds everything into the sealed map and applies the removals. Main thread.
+			*/
 			std::shared_ptr<const void> Take(bool a_seal, std::uint64_t)
 			{
 				g_takes.fetch_add(1, std::memory_order_relaxed);
@@ -546,70 +549,90 @@ namespace DCLF::WriterPublish
 				bool cleared = false;
 				{
 					std::scoped_lock guard(g_pending.lock);
-					if (a_seal)
+					if (a_seal) {
 						merge.swap(g_pending.lane);
+						removed.swap(g_pending.removed);
+					}
 					merge.insert(merge.end(), std::make_move_iterator(g_pending.main.begin()), std::make_move_iterator(g_pending.main.end()));
 					g_pending.main.clear();
-					removed.swap(g_pending.removed);
 					cleared = std::exchange(g_pending.cleared, false);
 				}
-				if (!g_table) {
+				if (!g_table || cleared) {
 					auto empty = std::make_shared<ActorTable>();
 					empty->actors = std::make_shared<const ActorTable::Actors>();
+					empty->main = std::make_shared<const ActorTable::Actors>();
 					empty->geometries = std::make_shared<const ActorTable::Geometries>();
 					g_table = std::move(empty);
 				}
-				if (merge.empty() && removed.empty() && !cleared)
+				if (merge.empty() && removed.empty() && !(a_seal && !g_table->main->empty()))
 					return g_table;
-				auto actors = cleared ? std::make_shared<ActorTable::Actors>() : std::make_shared<ActorTable::Actors>(*g_table->actors);
+				const auto old = g_table;
+				// A seal folds the main map into the sealed one.
+				std::shared_ptr<ActorTable::Actors> sealed, main;
+				if (a_seal) {
+					sealed = std::make_shared<ActorTable::Actors>(*old->actors);
+					for (const auto& [actor, record] : *old->main)
+						if (auto& slot = (*sealed)[actor]; !slot || slot->seq < record->seq)
+							slot = record;
+					main = std::make_shared<ActorTable::Actors>();
+				} else
+					main = std::make_shared<ActorTable::Actors>(*old->main);
+				auto& target = a_seal ? *sealed : *main;
+				const auto newest = [&](const void* a_actor) -> const ActorRecord* {
+					const ActorRecord* best = nullptr;
+					const std::array<const ActorTable::Actors*, 2> maps{ sealed ? sealed.get() : old->actors.get(), main.get() };
+					for (const auto* map : maps)
+						if (const auto it = map->find(a_actor); it != map->end() && (!best || best->seq < it->second->seq))
+							best = it->second.get();
+					return best;
+				};
 				std::shared_ptr<ActorTable::Geometries> geometries;
 				const auto editGeometries = [&]() -> ActorTable::Geometries& {
 					if (!geometries) {
-						geometries = cleared ? std::make_shared<ActorTable::Geometries>() : std::make_shared<ActorTable::Geometries>(*g_table->geometries);
+						geometries = std::make_shared<ActorTable::Geometries>(*old->geometries);
 						g_indexRebuilds.fetch_add(1, std::memory_order_relaxed);
 					}
 					return *geometries;
 				};
-				if (cleared)
-					editGeometries();
 				for (auto& record : merge) {
-					auto& slot = (*actors)[record->actor];
-					if (slot && slot->seq > record->seq)
+					const auto* before = newest(record->actor);
+					if (before && before->seq > record->seq)
 						continue;
 					g_merged.fetch_add(1, std::memory_order_relaxed);
-					if (!slot || !SameGeometries(*slot, *record)) {
+					if (!before || !SameGeometries(*before, *record)) {
 						auto& geometryIndex = editGeometries();
-						if (slot)
-							for (const auto& geometry : slot->geometries)
+						if (before)
+							for (const auto& geometry : before->geometries)
 								if (const auto it = geometryIndex.find(geometry.geometry); it != geometryIndex.end() && it->second == record->actor)
 									geometryIndex.erase(it);
 						for (const auto& geometry : record->geometries)
 							geometryIndex[geometry.geometry] = record->actor;
 					}
-					slot = std::move(record);
+					target[record->actor] = std::move(record);
 				}
-				// A geometry FrameValues no longer draws leaves the index, unless a record published after its removal names it again.
+				// At a seal: a geometry FrameValues no longer draws leaves the index, unless a record published after its removal names it
+				// again, and an actor goes once none of its geometries is drawn.
 				for (const auto& [geometry, seq] : removed) {
-					const auto& current = geometries ? *geometries : *g_table->geometries;
+					const auto& current = geometries ? *geometries : *old->geometries;
 					const auto it = current.find(geometry);
 					if (it == current.end())
 						continue;
 					const void* owner = it->second;
-					const auto actor = actors->find(owner);
-					if (actor != actors->end() && actor->second->seq > seq)
+					const auto actor = sealed->find(owner);
+					if (actor != sealed->end() && actor->second->seq > seq)
 						continue;
 					auto& geometryIndex = editGeometries();
 					geometryIndex.erase(geometry);
-					// The actor goes once none of its geometries is drawn.
-					if (actor != actors->end() && std::ranges::none_of(actor->second->geometries, [&](const ActorGeometry& a_geometry) {
+					if (actor != sealed->end() && std::ranges::none_of(actor->second->geometries, [&](const ActorGeometry& a_geometry) {
 							const auto at = geometryIndex.find(a_geometry.geometry);
 							return at != geometryIndex.end() && at->second == owner;
 						}))
-						actors->erase(actor);
+						sealed->erase(actor);
 				}
 				auto table = std::make_shared<ActorTable>();
-				table->actors = std::move(actors);
-				table->geometries = geometries ? std::shared_ptr<const ActorTable::Geometries>(std::move(geometries)) : g_table->geometries;
+				table->actors = sealed ? std::shared_ptr<const ActorTable::Actors>(std::move(sealed)) : old->actors;
+				table->main = std::move(main);
+				table->geometries = geometries ? std::shared_ptr<const ActorTable::Geometries>(std::move(geometries)) : old->geometries;
 				g_table = std::move(table);
 				return g_table;
 			}
@@ -648,8 +671,20 @@ namespace DCLF::WriterPublish
 							get(c.rows), get(c.transform), get(c.flags), get(c.bones), get(c.palettes), get(c.current), get(c.previous), get(c.previousNew),
 							get(c.dirtyPending), get(c.lag));
 				}
-				if (observe)
+				if (observe) {
 					out += fmt::format("; observe: listed geometries with no record {}", get(g_unpublished));
+					std::vector<std::pair<std::uint64_t, std::string>> top;
+					{
+						std::scoped_lock guard(unpublishedLock);
+						for (const auto& [name, count] : unpublishedNames)
+							top.emplace_back(count, name);
+					}
+					std::ranges::sort(top, std::greater{});
+					for (std::size_t i = 0; i < (std::min)(top.size(), std::size_t(6)); ++i)
+						out += fmt::format("{} {} x{}", i ? "," : " (most:", top[i].second, top[i].first);
+					if (!top.empty())
+						out += ")";
+				}
 				if (Simulation::Publication::Reads(Publication::Actors))
 					out += fmt::format("; read: rows from records {}, palettes from records {} read live (a size change) {}", get(g_readRows), get(g_readPalettes),
 						get(g_livePalettes));
@@ -1042,19 +1077,29 @@ namespace DCLF::WriterPublish
 		return it != geometries.end() && it->geometry == a_geometry ? &*it : nullptr;
 	}
 
+	const ActorRecord* ActorTable::Record(const void* a_actor) const
+	{
+		const ActorRecord* best = nullptr;
+		for (const auto* map : { actors.get(), main.get() })
+			if (map)
+				if (const auto it = map->find(a_actor); it != map->end() && (!best || best->seq < it->second->seq))
+					best = it->second.get();
+		return best;
+	}
+
 	const ActorGeometry* ActorTable::Find(const RE::BSGeometry* a_geometry, const ActorRecord** a_record) const
 	{
-		if (!geometries || !actors)
+		if (!geometries)
 			return nullptr;
 		const auto owner = geometries->find(a_geometry);
 		if (owner == geometries->end())
 			return nullptr;
-		const auto actor = actors->find(owner->second);
-		if (actor == actors->end())
+		const auto* record = Record(owner->second);
+		if (!record)
 			return nullptr;
 		if (a_record)
-			*a_record = actor->second.get();
-		return actor->second->Find(a_geometry);
+			*a_record = record;
+		return record->Find(a_geometry);
 	}
 
 	void InstallActors()
@@ -1096,7 +1141,9 @@ namespace DCLF::WriterPublish
 				Actors::g_unpublished.fetch_add(1, std::memory_order_relaxed);
 				auto name = fmt::format("{} / {}", OwnerName(&a_geometry), NodeName(&a_geometry));
 				std::scoped_lock guard(Actors::unpublishedLock);
-				if (Actors::unpublishedNames.size() < 64 && Actors::unpublishedNames.insert(name).second)
+				if (const auto it = Actors::unpublishedNames.find(name); it != Actors::unpublishedNames.end())
+					++it->second;
+				else if (Actors::unpublishedNames.size() < 64 && Actors::unpublishedNames.emplace(name, 1).second)
 					logger::info("[SimPub] actors: no record for {} ({:08X}; {} listed before)", name, OwnerOf(&a_geometry)->GetFormID(),
 						Actors::g_unpublished.load(std::memory_order_relaxed));
 			}
