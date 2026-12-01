@@ -14,11 +14,13 @@ python tools/cs-test/cs_test.py <command> ...
 
 ```
 stage <worktree|aio folder> --name p35 [--preset Dev-Fast] [--base-aio DIR] [--pad N] [--pdb] [--wait S]
-run <config>[+<config>...] [--stage p35] [--set key=value]... [--label x] [--dry-run] [--wait S] [--slots N]
+run <config>[+<config>...] [--stage p35] [--set key=value]... [--label x] [--dry-run] [--wait S] [--slots N] [--hold-owner NAME] [--no-hold]
 sweep <config> --base "features.*=false" --vary features.Skylighting,features.ScreenSpaceGI [--mode on-one|off-one] [run options]
 compare <run A> <run B> [--no-shots] [--no-memory]
 ref accept <run> [--shot NAME]... | ref check <run|png> [--against <png|run|key>] | ref list
 status
+hold take --owner NAME --minutes N [--reason TEXT] [--pid PID] | hold release --owner NAME | hold status | hold wait [--owner NAME]
+roster | roster set <name> active|finished ["<note>"]
 restore [--journal-only]
 schema [<CommunityShaders-Switches.json>] [--out FILE]
 check-schema [<CommunityShaders-Switches.json>]
@@ -37,6 +39,7 @@ check-schema [<CommunityShaders-Switches.json>]
 - **compare** shows two runs' outcomes, config differences, milestone times and error kinds. It diffs their common shots (`shotdiff.py`) and memory (`compare.py`, when both runs have `CS-AB-memory.csv`). Both also run alone: `python tools/cs-test/shotdiff.py a.png b.png [diff.png]`, `python tools/cs-test/compare.py <run>...`.
 - **ref** keeps and checks reference shots (see Reference shots).
 - **status** shows the lab's locks, the runs in its slots with their game PIDs and logs, and the shared shader cache's generation. It changes nothing.
+- **hold** and **roster**: see Sharing the lab.
 - **restore** puts back the CS mod the old MO2 harness left swapped in `modlist.txt` (its `state.json`). Lab runs change nothing outside the lab.
 - **schema** copies the game's switch dump (by default the newest run folder's) to `switches.json`, the schema, and lists what changed. It refuses a dump made with DCLF off.
 - **check-schema** compares `switches.json` with the game's switch dump. It changes nothing.
@@ -450,6 +453,48 @@ as usual. The SE profile has no Start On Save, so name a save in the private doc
 main menu in the steps. The SE game folder ships its own `d3dcompiler_47.dll`, so its first run compiles every shader again. Turn
 off TressFXSSE there (`game.mods_off`): it crashed the game at start-up. Add `*TerrainHelper.esp` to the SE profile's
 `plugins.txt` for the run, and take it out after.
+
+## Sharing the lab: holds instead of messages
+
+Several leads share one machine. Timing runs need quiet CPUs, and builds are what make them noisy. Leads never message each
+other about CPU use: the hold below does it. The director keeps the roster.
+
+**Builds.** Always build through `tools\lab-build.cmd`, run from the main checkout for any worktree:
+
+```
+cmd //c "C:\...\cs-org-dxvk\tools\lab-build.cmd C:\...\org-port-worktrees\<name>"            # build\Opt, 6 jobs
+cmd //c "C:\...\cs-org-dxvk\tools\lab-build.cmd --configure C:\...\<name> build\Opt -j 4"       # first time: configure too
+```
+
+It sets up the Visual Studio tools, waits while a timing hold is up (`hold wait`, in the queue under the worktree's name), then
+runs `cmake --build <dir> -j N -- -k 0` at below-normal priority and exits with cmake's code. `--configure` first runs
+`cmake --preset=Dev-Fast -B <dir> -DSC_DEVFAST_OPTS=OFF -DAFTERMATH=OFF -DTRACY_SUPPORT=OFF`. A build that is already going
+when a hold is taken keeps going, at below-normal priority.
+
+**Timing runs.** A config with `run.timing = true` (perf, pacing, crowd-anim, judder-walk, cadence, stall and census configs;
+`run.census` and `run.presents` imply it) takes the hold for its own length under its stage name (`--hold-owner NAME` or
+`CS_TEST_HOLD_OWNER` names another owner) and releases it when its game ends. It records its PID, so a killed run's hold ends
+with it. When another owner holds the lab it waits up to `--wait S`, else it is `not-run`. When the owner already holds the
+lab, the run uses that hold and leaves it. `--no-hold` skips the hold. Other runs ignore holds.
+
+**A block of timing runs.** Take the hold yourself for the whole block, then run with `--hold-owner` set to the same name:
+
+```
+python tools/cs-test/cs_test.py hold take --owner fog-vl --minutes 40 --reason "perf-taa A/B x4"
+python tools/cs-test/cs_test.py run perf-taa --stage fog-vl --hold-owner fog-vl
+python tools/cs-test/cs_test.py hold release --owner fog-vl
+```
+
+A hold lasts at most 60 minutes; take it again to renew it. It counts as released when it expires, or when the process its
+`--pid` names has ended. Another owner's `hold take` is refused and says who holds the lab and until when.
+
+**Status.** `hold status` prints the hold and who waits for it; `hold wait` blocks until no other owner holds the lab, saying
+who does once a minute. `roster` prints the leads; the director sets them with `roster set <name> active|finished "<note>"`.
+A lead listed as finished cannot take a hold.
+
+**Files.** Both live beside the slot locks, in `<root>\lab` (`C:\Modding\CS-AB\lab`, or `CS_TEST_ROOT`), so every worktree sees
+the same ones: `hold.json` (the hold and the queue, written with a temporary file and a rename under `hold.lock`) and
+`active-leads.txt` (one lead per line: name, state, note).
 
 ## What a run does
 
