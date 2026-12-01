@@ -112,6 +112,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_ORG", .key = "org.enabled", .type = Bool, .defaultValue = "1", .description = "0: the render graph is off; features: only its interop device features, without the graph" },
 			{ .name = "CS_ORG_ALIAS_LOG", .type = Bool, .defaultValue = "0" },
 			{ .name = "CS_ORG_BINK_SHOT", .key = "org.bink_shot" },
+			{ .name = "CS_ORG_BUFFER_CENSUS", .key = "org.buffer_census", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: graph modes log which threads run the engine's buffer creators and releases, and which releases drop the last reference of a shape whose buffers ORG owns, every 600 frames (ra.md)" },
 			{ .name = "CS_ORG_D3D12_SDK" },
 			{ .name = "CS_ORG_D3D12_SDK_PATH" },
 			{ .name = "CS_ORG_DEFRAG", .key = "org.defrag", .type = Bool, .defaultValue = "0", .description = "native: compact ORG's device-local memory at loading screens (GraphHost::DefragmentAtIdle)" },

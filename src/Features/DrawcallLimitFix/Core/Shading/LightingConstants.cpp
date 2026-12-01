@@ -141,6 +141,8 @@ namespace DCLF
 
 	void CaptureExtrasInputs(std::array<float, 2>& a_landBlend, std::array<float, 4>& a_projectedGlobals)
 	{
+		// Shader timer 0 and the grid centres, read from engine globals.
+		CS_ENGINE_READ_MARK(ShaderManagerState, CapturePoint);
 		auto at = [](std::uintptr_t a_offset) { return *reinterpret_cast<const float*>(REL::Offset(a_offset).address()); };
 		// SetupGeometry for techniques 8 and 19 blends two BSShaderManager::State positions by its clock. Each runtime's own arithmetic, to match bits:
 		// AE multiplies by 0.2 (0x141ad2840) over the fade seconds, SE (FUN_1412f4e20) divides by fade seconds times 5.

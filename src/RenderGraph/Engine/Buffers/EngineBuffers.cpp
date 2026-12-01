@@ -146,22 +146,56 @@ namespace RenderGraph::Engine::Buffers
 
 	namespace
 	{
-		// Non-zero while this thread runs a geometry creator, whose CreateBuffer calls are the engine's VB/IB.
-		thread_local std::uint32_t creatingGeometry = 0;
+		// The creator this thread runs, whose CreateBuffer calls are the engine's VB/IB. kCount outside every creator.
+		thread_local detail::Creator creating = detail::Creator::kCount;
 
-		/** @brief A geometry creator (75473, 75476, 75481). All take five arguments. */
-		template <int Creator>
-		struct CreateGeometry
+		struct CreatorScope
 		{
-			static void* thunk(void* a_renderer, void* a_source, std::uint64_t a_desc, std::uint64_t a_count, std::uint64_t a_indexCount)
+			explicit CreatorScope(detail::Creator a_creator) :
+				previous(creating)
 			{
-				++creatingGeometry;
-				void* const shape = func(a_renderer, a_source, a_desc, a_count, a_indexCount);
-				--creatingGeometry;
-				return shape;
+				creating = a_creator;
+				detail::CensusCreate(a_creator);
+			}
+			~CreatorScope() { creating = previous; }
+			CreatorScope(const CreatorScope&) = delete;
+			CreatorScope& operator=(const CreatorScope&) = delete;
+
+			detail::Creator previous;
+		};
+
+		/** @brief A creator's detour. Signature is the engine function's; integer arguments pass through whole. */
+		template <detail::Creator Id, class Signature>
+		struct CreateGeometry;
+
+		template <detail::Creator Id, class Result, class... Args>
+		struct CreateGeometry<Id, Result(Args...)>
+		{
+			static Result thunk(Args... a_args)
+			{
+				const CreatorScope scope(Id);
+				return func(a_args...);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
+
+		using Arg = std::uint64_t;
+
+		/** @brief The ORG buffer's name: the creator's kind of geometry, and VB or IB. */
+		const char* BufferName(detail::Creator a_creator, bool a_vertex)
+		{
+			static constexpr const char* kNames[detail::kCreators][2] = {
+				{ "Engine::TriShape IB", "Engine::TriShape VB" },
+				{ "Engine::Built IB", "Engine::Built VB" },
+				{ "Engine::Land IB", "Engine::Land VB" },
+				{ "Engine::Partition IB", "Engine::Partition VB" },
+				{ "Engine::Dynamic IB", "Engine::Dynamic VB" },
+				{ "Engine::Built dynamic IB", "Engine::Built dynamic VB" },
+				{ "Engine::Skin IB", "Engine::Skin VB" },
+				{ "Engine::Shared IB", "Engine::Shared VB" },
+			};
+			return kNames[static_cast<std::size_t>(a_creator)][a_vertex ? 1 : 0];
+		}
 
 		/** @brief DEFAULT, one bind flag, no CPU access, contents given. */
 		bool IsStaticGeometry(const D3D11_BUFFER_DESC& a_desc, const D3D11_SUBRESOURCE_DATA* a_data)
@@ -170,9 +204,9 @@ namespace RenderGraph::Engine::Buffers
 			       !a_desc.MiscFlags && (a_desc.BindFlags == D3D11_BIND_VERTEX_BUFFER || a_desc.BindFlags == D3D11_BIND_INDEX_BUFFER);
 		}
 
-		winrt::com_ptr<ID3D11Buffer> MakeStatic(const D3D11_BUFFER_DESC& a_desc, const void* a_contents)
+		winrt::com_ptr<ID3D11Buffer> MakeStatic(detail::Creator a_creator, const D3D11_BUFFER_DESC& a_desc, const void* a_contents)
 		{
-			const char* name = a_desc.BindFlags == D3D11_BIND_VERTEX_BUFFER ? "Engine::TriShape VB" : "Engine::TriShape IB";
+			const char* name = BufferName(a_creator, a_desc.BindFlags == D3D11_BIND_VERTEX_BUFFER);
 			auto backing = detail::MakeStaticBacking(a_desc, a_contents, name);
 			if (!backing)
 				return nullptr;
@@ -184,6 +218,7 @@ namespace RenderGraph::Engine::Buffers
 				auto& counters = detail::GetCounters();
 				counters.created.fetch_add(1, std::memory_order_relaxed);
 				counters.createdBytes.fetch_add(a_desc.ByteWidth, std::memory_order_relaxed);
+				counters.servedBy[static_cast<std::size_t>(a_creator)].fetch_add(1, std::memory_order_relaxed);
 			}
 			return view;
 		}
@@ -194,11 +229,14 @@ namespace RenderGraph::Engine::Buffers
 			static HRESULT STDMETHODCALLTYPE thunk(ID3D11Device* a_this, const D3D11_BUFFER_DESC* a_desc, const D3D11_SUBRESOURCE_DATA* a_data,
 				ID3D11Buffer** a_buffer)
 			{
-				if (creatingGeometry && a_buffer && a_desc && IsStaticGeometry(*a_desc, a_data)) {
-					if (auto made = MakeStatic(*a_desc, a_data->pSysMem)) {
+				const auto creator = creating;
+				if (creator != detail::Creator::kCount && a_buffer && a_desc && IsStaticGeometry(*a_desc, a_data)) {
+					if (auto made = MakeStatic(creator, *a_desc, a_data->pSysMem)) {
+						detail::CensusBuffer(creator, true);
 						*a_buffer = made.detach();
 						return S_OK;
 					}
+					detail::CensusBuffer(creator, false);
 					detail::GetCounters().fallbacks.fetch_add(1, std::memory_order_relaxed);
 				}
 				return func(a_this, a_desc, a_data, a_buffer);
@@ -212,10 +250,20 @@ namespace RenderGraph::Engine::Buffers
 		if (!Engine::GraphMode())
 			return;
 		logger::info("[ORG] engine buffers: hooking the geometry creators and the dynamic ring");
-		stl::detour_thunk<CreateGeometry<0>>(REL::RelocationID(75473, 77259));
-		stl::detour_thunk<CreateGeometry<1>>(REL::RelocationID(75476, 77262));
-		stl::detour_thunk<CreateGeometry<2>>(REL::RelocationID(75481, 77268));
+		using enum detail::Creator;
+		// Every engine function that calls the device's CreateBuffer for a vertex or index buffer. Utility::CreateTriShape and
+		// CreateDynamicTriShape (SE 75659/75660, AE 77465/77466) build their arrays and call the two FromMemory creators, so
+		// those cover them. The argument counts are the engine's: 77293's facade thunk passes six.
+		stl::detour_thunk<CreateGeometry<TriShape, void*(Arg, Arg, Arg, Arg, Arg)>>(REL::RelocationID(75473, 77259));
+		stl::detour_thunk<CreateGeometry<TriShapeFromMemory, void*(Arg, Arg, Arg, Arg, Arg, Arg)>>(REL::RelocationID(75474, 77260));
+		stl::detour_thunk<CreateGeometry<LandTriShape, void*(Arg, Arg, Arg, Arg, Arg)>>(REL::RelocationID(75475, 77261));
+		stl::detour_thunk<CreateGeometry<SharedVertices, void*(Arg, Arg, Arg, Arg, Arg)>>(REL::RelocationID(75476, 77262));
+		stl::detour_thunk<CreateGeometry<DynamicData, void*(Arg, Arg, Arg, Arg, Arg)>>(REL::RelocationID(75481, 77268));
+		stl::detour_thunk<CreateGeometry<DynamicFromMemory, void*(Arg, Arg, Arg, Arg, Arg, Arg, Arg)>>(REL::RelocationID(75482, 77269));
+		stl::detour_thunk<CreateGeometry<SharedVertexBuffer, void*(Arg, Arg, Arg, Arg, Arg, Arg)>>(REL::RelocationID(75502, 77293));
+		stl::detour_thunk<CreateGeometry<IndexBuffer, void*(Arg, Arg, Arg)>>(REL::RelocationID(75503, 77294));
 		detail::InstallRingHooks();
+		detail::InstallCensusHooks();
 	}
 
 	void InstallDeviceHooks(ID3D11Device* a_device)
@@ -227,8 +275,10 @@ namespace RenderGraph::Engine::Buffers
 
 	void EndFrame()
 	{
-		if (Engine::GraphMode())
-			detail::ReleaseEndedFrames();
+		if (!Engine::GraphMode())
+			return;
+		detail::ReleaseEndedFrames();
+		detail::CensusFrame();
 	}
 
 	bool Owns(ID3D11Buffer* a_buffer)

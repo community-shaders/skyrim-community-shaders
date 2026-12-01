@@ -571,8 +571,8 @@ private:
 	float timeScaleSlider = kVanillaTimeScale;
 	float gameHourSlider = 12.0f;  // the hour shown while the slider is dragged, ahead of the published one
 	bool gameHourDragging = false;
-	bool timeRestoredForMenu = false;  // game thread
-	bool wasPausedBeforeMenu = false;  // game thread
+	bool timeRestoredForMenu = false;  // the menu event sink's (the UI pump's thread, one event at a time)
+	bool wasPausedBeforeMenu = false;  // the menu event sink's
 	// Each refresh recomputes the whole terrain shadow map, so scrubbing is throttled well below frame rate.
 	static constexpr double kGameHourScrubRefreshIntervalSeconds = 0.1;
 	double lastGameHourScrubRefreshTime = 0.0;

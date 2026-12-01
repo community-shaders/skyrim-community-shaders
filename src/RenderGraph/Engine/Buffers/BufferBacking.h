@@ -5,6 +5,7 @@
 #include <d3d11.h>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -42,9 +43,28 @@ namespace RenderGraph::Engine::Buffers::detail
 	*/
 	winrt::com_ptr<ID3D11Buffer> EngineView(const D3D11_BUFFER_DESC& a_desc, const Backing& a_backing, const char* a_name);
 
+	/** @brief The engine functions that make vertex and index buffers. Each is detoured, and its CreateBuffer calls are served on ORG. */
+	enum class Creator : std::uint8_t
+	{
+		TriShape,            // SE 75473 / AE 77259: a NIF's VB and IB, from the stream
+		TriShapeFromMemory,  // SE 75474 / AE 77260: VB and IB from memory (Utility::CreateTriShape: sun, moons, converted legacy shapes)
+		LandTriShape,        // SE 75475 / AE 77261: a land quadrant's VB over the shared land IB
+		SharedVertices,      // SE 75476 / AE 77262: a skin partition's IB over its set's VB
+		DynamicData,         // SE 75481 / AE 77268: a dynamic TriShape's static VB and IB, from the stream
+		DynamicFromMemory,   // SE 75482 / AE 77269: the same from memory (Utility::CreateDynamicTriShape)
+		SharedVertexBuffer,  // SE 75502 / AE 77293: a skin partition set's VB, and the weight-blended actor parts
+		IndexBuffer,         // SE 75503 / AE 77294: the shared land IB, and effect particle geometry's IB
+		kCount
+	};
+	inline constexpr std::size_t kCreators = static_cast<std::size_t>(Creator::kCount);
+
+	/** @brief The engine's name for each creator, for logs. */
+	const char* CreatorName(Creator a_creator);
+
 	struct Counters
 	{
 		std::atomic<std::uint64_t> created{ 0 }, createdBytes{ 0 }, fallbacks{ 0 };
+		std::atomic<std::uint64_t> servedBy[kCreators]{};  // ORG buffers made per creator
 		std::atomic<std::uint32_t> ringChunks{ 0 };
 		std::atomic<bool> ringActive{ false };
 	};
@@ -60,4 +80,17 @@ namespace RenderGraph::Engine::Buffers::detail
 	bool IsRingChunk(const org::Buffer* a_buffer);
 
 	void ReleaseEndedFrames();
+
+	/**
+	* @brief The thread census (CS_ORG_BUFFER_CENSUS=1): which threads run the creators and the engine's releases, and which
+	* releases drop the last reference of a shape whose buffers ORG owns. Off: every call returns at once.
+	*/
+	bool CensusOn();
+	void InstallCensusHooks();
+	/** @brief A creator's call, on its thread. */
+	void CensusCreate(Creator a_creator);
+	/** @brief A buffer a creator asked for: served on ORG or not. On the creator's thread. */
+	void CensusBuffer(Creator a_creator, bool a_served);
+	/** @brief Presenting thread. Logs the census every 600 frames when it changed. */
+	void CensusFrame();
 }

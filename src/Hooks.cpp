@@ -724,7 +724,7 @@ struct IDXGISwapChain_Present
 			RenderGraphRuntime::Get().SealPresented();
 		// CS_ORG_ENGINE_CONSTANTS=1: every anchor of the frame has run, so the frame's captured constants can retire.
 		RenderGraph::Engine::Constants::EndFrame();
-		// CS_ORG_ENGINE_BUFFERS=1: the dynamic ring's full chunks of the ended frame go back, outside every stage's window.
+		// Graph modes: the dynamic ring's full chunks of the ended frame go back, outside every stage's window, and the buffer census logs.
 		RenderGraph::Engine::Buffers::EndFrame();
 		{
 			ZoneScopedN("CS.Present.FramePace");
@@ -933,10 +933,6 @@ struct BSShaderRenderTargets_Create
 	 *
 	 * Invokes the original function, then reinitializes global state and performs necessary setup for rendering targets.
 	 */
-	static inline Util::GameSetting iNumFocusShadow{ "Number of Focus Shadows (INI)",
-		"Controls the number of focus shadows.",
-		static_cast<uintptr_t>(0), 4, 0, 4 };
-
 	static void thunk()
 	{
 		// DeclareSet checking native resize sizes: the engine's set alone, recording sizes only.
@@ -947,7 +943,6 @@ struct BSShaderRenderTargets_Create
 		const bool laterSet = RenderGraph::Engine::Targets::OwnsSets();
 		if (++calls > 1 && !laterSet)
 			logger::warn("[Hooks] the engine is creating its render targets again (call {}); CS's resources are not made for that", calls);
-		Util::SetGameSettingValue<std::int32_t>("iNumFocusShadow:Display", iNumFocusShadow, 0);
 		if (globals::features::hdrDisplay.loaded)
 			globals::features::hdrDisplay.PreCreateRenderTargets();
 		{

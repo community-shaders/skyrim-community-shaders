@@ -33,6 +33,9 @@ namespace CrashDump
 		// First-chance faults logged per session; a game or driver that probes memory in a loop would flood the log otherwise.
 		constexpr std::uint32_t kFirstChanceLogLimit = 16;
 
+		// The session's one crash dump: set by the first fault that asks the helper for it.
+		std::atomic<bool> crashDumpWritten{ false };
+
 		// The unhandled exception filter that was installed before ours; ours calls it after the dump.
 		LPTOP_LEVEL_EXCEPTION_FILTER previousFilter = nullptr;
 
@@ -40,6 +43,19 @@ namespace CrashDump
 		{
 			return a_code == EXCEPTION_ACCESS_VIOLATION || a_code == EXCEPTION_ILLEGAL_INSTRUCTION || a_code == EXCEPTION_STACK_OVERFLOW ||
 			       a_code == EXCEPTION_INT_DIVIDE_BY_ZERO || a_code == 0xC0000409 /* fast-fail / stack cookie */;
+		}
+
+		/**
+		 * @brief Whether a fault at this address is dumped at first chance: one in DXVK's DLLs or in ntdll. Neither has a __try that
+		 * expects it, and a fault in ntdll is almost always a corrupt heap, which ends the process by fail-fast with no unhandled filter.
+		 */
+		bool DumpsAtFirstChance(const void* a_address)
+		{
+			HMODULE module = nullptr;
+			if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCSTR>(a_address), &module) ||
+				!module)
+				return false;
+			return module == GetModuleHandleA("dxvk_d3d11.dll") || module == GetModuleHandleA("dxvk_dxgi.dll") || module == GetModuleHandleA("ntdll.dll");
 		}
 
 		/** @brief The faulting code as module+offset, and an access violation's kind and address, for the log. */
@@ -72,10 +88,12 @@ namespace CrashDump
 				GetCurrentThreadId());
 		}
 
+		void WriteCrashDump(EXCEPTION_POINTERS* a_exception);
+
 		/**
 		 * @brief First chance: a vectored handler runs before the frame handlers of the code that raised the exception, so a handler
-		 * further down may still catch it (a driver's probe, a __try). It only logs: the session's one crash dump is kept for the fault
-		 * that ends the process (OnUnhandled).
+		 * further down may still catch it (a driver's probe, a __try). It logs, and dumps only a fault in DXVK or ntdll: the session's one
+		 * crash dump is otherwise kept for the fault that ends the process (OnUnhandled).
 		 */
 		LONG CALLBACK OnFirstChance(EXCEPTION_POINTERS* a_exception)
 		{
@@ -94,6 +112,12 @@ namespace CrashDump
 			logger::warn("[CRASH] first-chance exception {}; a handler may still catch it{}", Describe(*a_exception->ExceptionRecord),
 				index + 1 == kFirstChanceLogLimit ? " (later first-chance faults are not logged)" : "");
 			spdlog::default_logger()->flush();
+			// The process can end by fail-fast after such a fault, which skips the unhandled filter, so the dump is written now.
+			if (helper.shared && DumpsAtFirstChance(a_exception->ExceptionRecord->ExceptionAddress) && !crashDumpWritten.exchange(true)) {
+				logger::critical("[CRASH] a fault in DXVK or ntdll. Writing CommunityShaders.dmp");
+				spdlog::default_logger()->flush();
+				WriteCrashDump(a_exception);
+			}
 			return EXCEPTION_CONTINUE_SEARCH;
 		}
 
@@ -123,8 +147,7 @@ namespace CrashDump
 		 */
 		LONG WINAPI OnUnhandled(EXCEPTION_POINTERS* a_exception)
 		{
-			static std::atomic<bool> written{ false };
-			if (a_exception && a_exception->ExceptionRecord && !written.exchange(true)) {
+			if (a_exception && a_exception->ExceptionRecord && !crashDumpWritten.exchange(true)) {
 				const auto& record = *a_exception->ExceptionRecord;
 				if (record.ExceptionCode == EXCEPTION_STACK_OVERFLOW) {
 					// Little stack is left: the dump first, the log line after it.

@@ -146,6 +146,8 @@ namespace DCLF::GeometryPort
 	PipelineFrame SamplePipelineFrame(const RE::BSLight* a_sun, bool a_eyeZero, const float* a_hdr)
 	{
 		Snapshot::CopyGroup::Touch("SamplePipelineFrame");
+		// The sun, the DALC and ambient specular, read from engine globals.
+		CS_ENGINE_READ_MARK(ShaderManagerState, CapturePoint);
 		PipelineFrame frame;
 		const RE::BSLight* sun = a_sun;
 		const auto* light = sun ? At<const std::byte* const>(sun, kBSLightNiLight) : nullptr;

@@ -93,6 +93,8 @@ independently.
 1. **Design lead (snapsim-design).**
    - Inputs: B3's `WriterPublish` choke points, B4's back copies, R-C's live-read list, and the snapshot contract
      (`snap0-contract.md`).
+   - From R-C ([rc.md](rc.md)): ShadowBuild's UV-scroll index is still read live on DCLF's scene pass and has to move
+     together with the shadow materials' texcoords; the loading-screen model's live reads stay (decision 147).
    - Output: a plan doc with the writers, what each publishes and when, how DCLF's and features' reads move to the
      published copies, the switch, and the measure (read-window waits, main and lane rates at 0/40/80 NPCs).
    - The director checks it against the decisions so far and logs it; only a call that is clearly the user's waits for them.

@@ -1,6 +1,7 @@
 #include "ShaderCache.h"
 #include "Globals.h"
 #include "ShaderFileWatcher.h"
+#include "ShaderTools/LegacyGraphicsCompatibility.h"
 #include "Snapshot/EngineReads.h"
 #include "Util.h"
 
@@ -601,6 +602,11 @@ namespace SIE
 		static void GetUtilityShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
 		{
 			using enum ShaderCache::UtilityShaderFlags;
+
+			// Before 1.7.99 the engine writes a 3-bit shadow-filter field, and its constant 3 is the PCF filter (selector 4 here).
+			// The shader hooks already rewrite it; this covers any caller that passes the engine's descriptor as it is.
+			if (LegacyGraphicsCompatibility::IsLegacyVersion())
+				descriptor = LegacyGraphicsCompatibility::NormalizeLegacyUtilityDescriptor(descriptor);
 
 			size_t lastIndex = 0;
 			const auto shadowMaskFlags = static_cast<uint32_t>(RenderShadowmask) |

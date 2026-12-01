@@ -16,7 +16,8 @@ namespace org
 /**
 * @brief The engine's vertex and index buffers as ORG buffers, in graph mode (Engine::GraphMode).
 *
-* Static geometry buffers are ORG buffers in GPUUpload memory, and the engine's fields get DXVK buffers made from them.
+* Static geometry buffers, from the engine's eight VB/IB creators, are ORG buffers in device-local memory, and the engine's
+* fields get D3D11 buffers made from them.
 * The dynamic ring is an ORG upload ring of persistently mapped chunks. A full chunk is retired through ReleaseAfterD3D11
 * instead of the engine's event query, so nothing spins. Each chunk is a version of one late-bound buffer, and every pass
 * that reads the ring declares it. Buffers made before the graph runs stay D3D11. A failure once it runs is fatal.
