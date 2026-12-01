@@ -607,7 +607,8 @@ struct IDXGISwapChain_Present
 		auto* streamline = Streamline::GetSingleton();
 		streamline->SetPCLMarker(Streamline::PclMarker::RenderSubmitEnd);
 		streamline->SetPCLMarker(Streamline::PclMarker::TriggerFlash);
-		streamline->SetPCLMarker(Streamline::PclMarker::PresentStart);
+		if (!Streamline::PresentMarkersOnSubmit())
+			streamline->SetPCLMarker(Streamline::PclMarker::PresentStart);
 
 		FrameAnchors::Run(FrameAnchors::Anchor::Present);
 
@@ -703,7 +704,8 @@ struct IDXGISwapChain_Present
 
 		// A chain that returned without presenting (occluded, a failed frame generation present).
 		queueFrameEnd();
-		streamline->SetPCLMarker(Streamline::PclMarker::PresentEnd);
+		if (!Streamline::PresentMarkersOnSubmit())
+			streamline->SetPCLMarker(Streamline::PclMarker::PresentEnd);
 
 		const bool presentSucceeded = SUCCEEDED(retval);
 		// A removed device (DXVK's or native D3D11's Present): the test run ends with device-lost.

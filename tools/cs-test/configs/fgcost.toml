@@ -1,0 +1,119 @@
+# Frame generation's cost to the rendered frame rate (fgcost.md). The user's settings: 1920x1080 borderless, DLSS upscaling,
+# uncapped (vsync off, tearing). Phases between marks, one sample each: FG off with Reflex off, FG off with Reflex on, then frame
+# generation (FSR-FG here; fgcost-dlss swaps it for DLSS-G, which generates only with the window in the foreground). Read the
+# [Perf] lines, the render thread's "Reflex sleep" wait and the driver presents (CS_VK_DRIVER_TRACE) per phase. Compose it with
+# a mode: native-vulkan+fgcost, guest+fgcost.
+extends = ["base"]
+
+[run]
+timing = true
+exclusive = true
+timeout_s = 400
+
+[env]
+CS_VK_DRIVER_TRACE = "1"
+
+[game]
+uncapped = true
+
+[prefs_ini.Display]
+"iSize W" = 1920
+"iSize H" = 1080
+"bFull Screen" = false
+bBorderless = true
+
+# The graph modes' hudless breaks with the fog's volumetric fog on (native-frame-generation-plan.md, 3.6).
+[features]
+ExponentialHeightFog = false
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "upscale"
+arg = "dlss"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "mark"
+arg = "off"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "Upscaling.reflexEnabled=true"
+
+[[steps]]
+at = "previous"
+frames = 1200
+do = "mark"
+arg = "reflex"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "Upscaling.reflexEnabled=false"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "fg"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+frames = 1200
+do = "mark"
+arg = "fg"
+
+[[steps]]
+at = "previous"
+frames = 1200
+do = "mark"
+arg = "fg2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "fg"
+arg = "off"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "mark"
+arg = "after"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"

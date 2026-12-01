@@ -71,6 +71,7 @@ namespace
 		PFun_slDLSSSetOptions* slDLSSSetOptions = nullptr;
 		PFun_slReflexSetOptions* slReflexSetOptions = nullptr;
 		PFun_slReflexSleep* slReflexSleep = nullptr;
+		PFun_slReflexGetState* slReflexGetState = nullptr;
 		PFun_slPCLSetMarker* slPCLSetMarker = nullptr;
 		PFun_slDLSSGSetOptions* slDLSSGSetOptions = nullptr;
 		PFun_slDLSSGGetState* slDLSSGGetState = nullptr;
@@ -611,6 +612,7 @@ void Streamline::SetNativeDevice(void* a_vkInstance, void* a_vkGetInstanceProcAd
 	if (featureReflex) {
 		g_sl.slGetFeatureFunction(sl::kFeatureReflex, "slReflexSetOptions", reinterpret_cast<void*&>(g_sl.slReflexSetOptions));
 		g_sl.slGetFeatureFunction(sl::kFeatureReflex, "slReflexSleep", reinterpret_cast<void*&>(g_sl.slReflexSleep));
+		g_sl.slGetFeatureFunction(sl::kFeatureReflex, "slReflexGetState", reinterpret_cast<void*&>(g_sl.slReflexGetState));
 		featureReflex = g_sl.slReflexSetOptions != nullptr && g_sl.slReflexSleep != nullptr;
 	}
 	g_sl.slGetFeatureFunction(sl::kFeaturePCL, "slPCLSetMarker", reinterpret_cast<void*&>(g_sl.slPCLSetMarker));
@@ -707,6 +709,7 @@ void Streamline::SetVulkanDevice()
 	if (featureReflex) {
 		g_sl.slGetFeatureFunction(sl::kFeatureReflex, "slReflexSetOptions", reinterpret_cast<void*&>(g_sl.slReflexSetOptions));
 		g_sl.slGetFeatureFunction(sl::kFeatureReflex, "slReflexSleep", reinterpret_cast<void*&>(g_sl.slReflexSleep));
+		g_sl.slGetFeatureFunction(sl::kFeatureReflex, "slReflexGetState", reinterpret_cast<void*&>(g_sl.slReflexGetState));
 		featureReflex = g_sl.slReflexSetOptions != nullptr && g_sl.slReflexSleep != nullptr;
 	}
 	g_sl.slGetFeatureFunction(sl::kFeaturePCL, "slPCLSetMarker", reinterpret_cast<void*&>(g_sl.slPCLSetMarker));
@@ -927,7 +930,22 @@ void Streamline::CaptureDLSSGPresentState()
 		!g_dlssgCurrentlyLoaded.load(std::memory_order_acquire) || !g_sl.dlssgModeOn)
 		return;
 	sl::DLSSGState state{};
-	if (g_sl.slDLSSGGetState(g_sl.viewport, state, nullptr) == sl::Result::eOk) {
+	const auto queryStart = std::chrono::steady_clock::now();
+	const sl::Result queried = g_sl.slDLSSGGetState(g_sl.viewport, state, nullptr);
+	{
+		// The query's wall time, logged with the sampled state below: Streamline synchronises it with the present thread.
+		static double s_queryMs = 0.0, s_queryMaxMs = 0.0;
+		static uint32_t s_queries = 0;
+		const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - queryStart).count();
+		s_queryMs += ms;
+		s_queryMaxMs = (std::max)(s_queryMaxMs, ms);
+		if (++s_queries == 600u) {
+			logger::info("[Streamline] DLSS-G state query: {:.3f} ms a frame (at most {:.2f}) over {} frames", s_queryMs / s_queries, s_queryMaxMs, s_queries);
+			s_queryMs = s_queryMaxMs = 0.0;
+			s_queries = 0;
+		}
+	}
+	if (queried == sl::Result::eOk) {
 		// state.status says why DLSS-G is not generating. Report each distinct value once:
 		// without it a non-functional DLSS-G is silent and simply halves the frame rate.
 		static uint32_t s_dlssgLastPresented = UINT32_MAX;
@@ -969,6 +987,59 @@ void Streamline::CaptureDLSSGPresentState()
 			std::max(state.numFramesActuallyPresented, 1u), std::memory_order_release);
 		g_sl.dlssgCloneTagsPrimed.store(true, std::memory_order_release);
 	}
+}
+
+// CS_REFLEX_REPORT=1: every five seconds, the driver's Reflex frame report for the frames since the last line. It says what Reflex
+// measured: the GPU's busy time per frame, the frame period on the GPU, and how long each frame took from simulation start and
+// from render submit end to the GPU's end. Any thread that sleeps calls it.
+static void LogReflexReport()
+{
+	static const bool s_report = Switches::On("CS_REFLEX_REPORT");
+	if (!s_report || !g_sl.slReflexGetState)
+		return;
+	static auto s_last = std::chrono::steady_clock::now();
+	static uint64_t s_lastFrame = 0;
+	const auto now = std::chrono::steady_clock::now();
+	if (now - s_last < std::chrono::seconds(5))
+		return;
+	s_last = now;
+	static sl::ReflexState state{};
+	if (g_sl.slReflexGetState(state) != sl::Result::eOk || !state.latencyReportAvailable) {
+		logger::info("[Reflex] report: not available");
+		return;
+	}
+	uint32_t frames = 0;
+	double gpuActive = 0, gpuFrame = 0, simToSubmitEnd = 0, submitEndToGpuEnd = 0, simToGpuEnd = 0, submitToPresent = 0, gpuStartLag = 0;
+	uint64_t newest = s_lastFrame;
+	for (const auto& r : state.frameReport) {
+		if (r.frameID <= s_lastFrame || !r.gpuRenderEndTime || !r.simStartTime || r.gpuFrameTimeUs > 1000000)
+			continue;
+		++frames;
+		newest = (std::max)(newest, r.frameID);
+		gpuActive += r.gpuActiveRenderTimeUs;
+		gpuFrame += r.gpuFrameTimeUs;
+		simToSubmitEnd += static_cast<double>(r.renderSubmitEndTime) - static_cast<double>(r.simStartTime);
+		submitEndToGpuEnd += static_cast<double>(r.gpuRenderEndTime) - static_cast<double>(r.renderSubmitEndTime);
+		simToGpuEnd += static_cast<double>(r.gpuRenderEndTime) - static_cast<double>(r.simStartTime);
+		submitToPresent += static_cast<double>(r.presentStartTime) - static_cast<double>(r.renderSubmitEndTime);
+		gpuStartLag += static_cast<double>(r.gpuRenderStartTime) - static_cast<double>(r.renderSubmitStartTime);
+	}
+	s_lastFrame = newest;
+	if (!frames) {
+		logger::info("[Reflex] report: no complete frames");
+		return;
+	}
+	const auto ms = [&](double a_us) { return a_us / frames / 1000.0; };
+	logger::info("[Reflex] report over {} frames: GPU active {:.2f} ms, GPU frame {:.2f} ms; sim start to submit end {:.2f} ms, submit end to "
+				 "present start {:.2f} ms, submit start to GPU start {:.2f} ms, submit end to GPU end {:.2f} ms, sim start to GPU end {:.2f} ms",
+		frames, ms(gpuActive), ms(gpuFrame), ms(simToSubmitEnd), ms(submitToPresent), ms(gpuStartLag), ms(submitEndToGpuEnd), ms(simToGpuEnd));
+}
+
+// CS_REFLEX_SLEEP=0 skips Reflex's sleep while its mode and markers stay on (fgcost.md): it shows what the sleep costs.
+static bool ReflexSleepOn()
+{
+	static const bool s_on = Switches::Value("CS_REFLEX_SLEEP") != "0";
+	return s_on;
 }
 
 void Streamline::UpdateReflex(bool a_enable, bool a_boost, uint32_t a_frameLimitUs)
@@ -1016,7 +1087,8 @@ void Streamline::UpdateReflex(bool a_enable, bool a_boost, uint32_t a_frameLimit
 		const uint32_t simFrame = SimFrameId();
 		if (s_lastSleepFrame != simFrame) {
 			s_lastSleepFrame = simFrame;
-			if (sl::FrameToken* token = TokenForFrame(simFrame)) {
+			LogReflexReport();
+			if (sl::FrameToken* token = ReflexSleepOn() ? TokenForFrame(simFrame) : nullptr) {
 				ZoneScopedN("CS.Streamline.ReflexSleep");
 				const auto start = std::chrono::steady_clock::now();
 				g_sl.slReflexSleep(*token);
@@ -1027,9 +1099,23 @@ void Streamline::UpdateReflex(bool a_enable, bool a_boost, uint32_t a_frameLimit
 	}
 }
 
+// With native's render thread, each render frame is one Reflex frame from the render thread's view: SimulationStart right after
+// Reflex's sleep, SimulationEnd at the render's start (Main_UpdateJitter), then the render and present markers. The game thread
+// runs on its own (decoupled at its lane rate, or repeated snapshots), so its updates mark nothing: a game update's start says
+// nothing about when a render frame starts (fgcost.md). CS_REFLEX_RENDER_SIM=0 marks the game thread's updates instead.
+bool Streamline::RenderThreadSimulationMarkers()
+{
+	static const bool s_on = Switches::Value("CS_REFLEX_RENDER_SIM") != "0";
+	return s_on && RenderGraph::Engine::Native::RenderThread::Running();
+}
+
 void Streamline::ReflexSleepRender()
 {
-	if (!initialized || !featureReflex || !g_sl.reflexSleeps.load(std::memory_order_acquire))
+	if (!initialized)
+		return;
+	const bool sleeps = featureReflex && g_sl.reflexSleeps.load(std::memory_order_acquire);
+	const bool markers = g_sl.slPCLSetMarker && g_sl.latencyMarkersNeeded.load(std::memory_order_acquire) && RenderThreadSimulationMarkers();
+	if (!sleeps && !markers)
 		return;
 	// The render frame about to start: the next id, or the newest update's simulation id when that is ahead (the frame that renders
 	// it takes it, BeginRenderFrame).
@@ -1038,11 +1124,18 @@ void Streamline::ReflexSleepRender()
 	if (!token)
 		return;
 	g_sl.sleptRenderFrameId.store(id, std::memory_order_release);
-	ZoneScopedN("CS.Streamline.ReflexSleep");
-	const auto start = std::chrono::steady_clock::now();
-	g_sl.slReflexSleep(*token);
-	RenderGraph::Engine::Native::RenderThread::CountWait(RenderGraph::Engine::Native::RenderThread::Wait::ReflexSleep,
-		std::chrono::steady_clock::now() - start);
+	if (sleeps) {
+		LogReflexReport();
+		if (ReflexSleepOn()) {
+			ZoneScopedN("CS.Streamline.ReflexSleep");
+			const auto start = std::chrono::steady_clock::now();
+			g_sl.slReflexSleep(*token);
+			RenderGraph::Engine::Native::RenderThread::CountWait(RenderGraph::Engine::Native::RenderThread::Wait::ReflexSleep,
+				std::chrono::steady_clock::now() - start);
+		}
+	}
+	if (markers)
+		g_sl.slPCLSetMarker(sl::PCLMarker::eSimulationStart, *token);
 }
 
 void Streamline::SetPCLMarker(PclMarker a_marker)
@@ -1055,6 +1148,9 @@ void Streamline::SetPCLMarker(PclMarker a_marker)
 	// Emit SimulationStart once per game update (the snapshot it will publish), not once per input poll.
 	uint32_t simFrame = 0;
 	if (a_marker == PclMarker::SimulationStart) {
+		// The render thread marks it (ReflexSleepRender).
+		if (RenderThreadSimulationMarkers())
+			return;
 		static std::uint64_t s_lastUpdate = UINT64_MAX;
 		const std::uint64_t update = Snapshot::LastGameId() + 1;
 		if (s_lastUpdate == update)
@@ -1073,6 +1169,26 @@ void Streamline::SetPCLMarker(PclMarker a_marker)
 	                            TokenForFrame(simFrame ? simFrame : SimFrameId());
 	if (token)
 		g_sl.slPCLSetMarker(static_cast<sl::PCLMarker>(a_marker), *token);
+}
+
+uint32_t Streamline::MarkerFrameId() const
+{
+	return g_sl.renderFrameId.load(std::memory_order_acquire);
+}
+
+void Streamline::SetPCLMarkerForFrame(PclMarker a_marker, uint32_t a_frameId)
+{
+	if (!initialized || !g_sl.slPCLSetMarker || !g_sl.latencyMarkersNeeded.load(std::memory_order_acquire))
+		return;
+	if (sl::FrameToken* token = TokenForFrame(a_frameId))
+		g_sl.slPCLSetMarker(static_cast<sl::PCLMarker>(a_marker), *token);
+}
+
+// CS_REFLEX_PRESENT_ON_SUBMIT=0 sets native's present markers on the render thread again, around the queueing (fgcost.md).
+bool Streamline::PresentMarkersOnSubmit()
+{
+	static const bool s_on = Switches::Value("CS_REFLEX_PRESENT_ON_SUBMIT") != "0";
+	return s_on && RenderGraph::Engine::Native::RenderThread::Running() && RenderGraphRuntime::Get().QueuesPresent();
 }
 
 // Returns false until the engine camera matrices are finite and invertible.
