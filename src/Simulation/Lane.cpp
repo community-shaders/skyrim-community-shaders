@@ -307,6 +307,8 @@ namespace Simulation::Lane
 			std::atomic<std::uint32_t> g_gate{ 0 };
 			thread_local std::uint32_t t_writerDepth = 0;
 			thread_local bool t_counted = false;
+			// Runs on the writer's thread once its outermost writer span ends, after the read window may open (AfterWriter).
+			void (*g_afterWriter)() = nullptr;
 
 			struct Stats
 			{
@@ -415,13 +417,18 @@ namespace Simulation::Lane
 				}
 				~WriterScope()
 				{
-					if (--t_writerDepth != 0 || !t_counted)
+					if (--t_writerDepth != 0)
 						return;
-					t_counted = false;
-					g_lastWriterEndNs.store(NowNs(), std::memory_order_relaxed);
-					const auto s = g_gate.fetch_sub(1, std::memory_order_acq_rel) - 1;
-					if ((s & kOpen) && (s & ~kOpen) == 0)
-						g_gate.notify_all();
+					if (t_counted) {
+						t_counted = false;
+						g_lastWriterEndNs.store(NowNs(), std::memory_order_relaxed);
+						const auto s = g_gate.fetch_sub(1, std::memory_order_acq_rel) - 1;
+						if ((s & kOpen) && (s & ~kOpen) == 0)
+							g_gate.notify_all();
+					}
+					// Outside the span: a reader of what the writer wrote does not hold the read window.
+					if (g_afterWriter)
+						g_afterWriter();
 				}
 				WriterScope(const WriterScope&) = delete;
 				WriterScope& operator=(const WriterScope&) = delete;
@@ -1612,6 +1619,16 @@ namespace Simulation::Lane
 	void CloseReadWindow()
 	{
 		Tail::CloseWindow();
+	}
+
+	void SetAfterWriter(void (*a_callback)())
+	{
+		Tail::g_afterWriter = a_callback;
+	}
+
+	bool InWriter() noexcept
+	{
+		return Tail::t_writerDepth != 0;
 	}
 
 	void NoteSceneWrite(bool a_npcRoot, std::uintptr_t a_caller) noexcept
