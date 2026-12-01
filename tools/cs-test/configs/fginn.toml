@@ -1,0 +1,183 @@
+# Frame generation at the Sleeping Giant Inn in motion (fginn.md): the evening crowd with AI on, DLSS upscaling (the user's
+# setting), FSR-FG switched on, a steady turn with a burst in third person and one in first person, a pitch step and a turn back, ~40 s with
+# frame generation on. The bursts see the rendered frames only; the generated ones need a grab of what the window shows
+# (fginn.md has the grabber). FSR-FG generates unfocused too. Compose it with a mode: guest+fginn, native-vulkan+fginn. The
+# DLSS-G twin is fginn-dlss. The flicker limits are loose: the turn and the NPCs are real motion; read the bursts' worst frames.
+extends = ["base"]
+
+[game]
+# Improved Camera's head pops in for an update in first person (fp-body-ic); native turns it off, so guest does too here.
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[run]
+timeout_s = 420
+exclusive = true             # frame generation runs are exclusive in the lab
+
+[env]
+CS_VK_DRIVER_TRACE = "1"
+
+# The graph modes' hudless breaks with the fog's volumetric fog on (native-frame-generation-plan.md, 3.6).
+[features]
+ExponentialHeightFog = false
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 20"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc RiverwoodSleepingGiantInn"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "upscale"
+arg = "dlss"
+
+[[steps]]
+at = "previous"
+frames = 100
+do = "shot"
+arg = "inn"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "fg"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "fg"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "look"
+arg = "12"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "burst"
+arg = "turn-a:120"
+
+# The step after a burst waits up to 180 s for its PNGs (dragonsreach-bursts).
+[[steps]]
+at = "previous"
+frames = 1
+wait_s = 180
+do = "mark"
+arg = "turn-a-written"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "elapsed"
+wait_s = 10
+do = "mark"
+arg = "turning"
+
+# First person: DCLF's first-person colour epoch, the one the inn's upscaler hazard followed, is late in the frame.
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mark"
+arg = "first-person"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "turn-b:120"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait_s = 180
+do = "look"
+arg = "step:0,-120"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "elapsed"
+wait_s = 10
+do = "mark"
+arg = "pitched"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "look"
+arg = "-12"
+
+[[steps]]
+at = "previous"
+frames = 1
+wait = "elapsed"
+wait_s = 10
+do = "mark"
+arg = "back"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "look"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "still"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "fg"
+arg = "off"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["inn", "fg", "still"]
+
+[expect.flicker]
+# Loose: the turn past a wall a step away and the crowd are real motion. Read the kept frames.
+max_spike = 120
+max_tiles = 1300
