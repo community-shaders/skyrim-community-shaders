@@ -1,0 +1,39 @@
+# Papyrus Disable with a fade, then Enable before the fade-out ends (dclf:script-fade): Enable resets the 3D's LOD type of 9 inline,
+# which SWF_HOOK_REFERENCE_ENABLE reports (rd.md). The mirror parity probe (dclf.parity) must find no missed or differing node field,
+# and the log names each root's type after the enable. Compose it: guest+script-fade, native-vulkan+script-fade.
+extends = ["base"]
+
+[dclf]
+parity = true
+stats = true
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "dclf:script-fade"
+arg = "disable:4"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "dclf:script-fade"
+arg = "enable"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "shot"
+arg = "enabled"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["enabled"]
+no_log = ["frame tap error", "<- MISSED", "<- DIFFER", "<- SET CLASS"]
