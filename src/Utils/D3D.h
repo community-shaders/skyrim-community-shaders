@@ -91,22 +91,21 @@ namespace Util
 	uint64_t ResourceBytes(ID3D11Resource* a_resource);
 
 	/**
-	 * @brief Enables D3D11 multithread protection and holds the immediate context's lock for the scope.
-	 * Scopes are reference counted, and the protection state from before the first scope is restored when the last one ends.
+	 * @brief Holds the engine's renderer lock, which guards the immediate context, for its scope.
+	 * Never take it in a hook an engine job thread can reach (Present, movie draw): the render thread holds it
+	 * while waiting on those jobs, so blocking there deadlocks.
 	 */
-	class MultithreadScope
+	class RendererLock
 	{
 	public:
-		explicit MultithreadScope(ID3D11DeviceContext* context);
-		~MultithreadScope();
-		MultithreadScope(const MultithreadScope&) = delete;
-		MultithreadScope& operator=(const MultithreadScope&) = delete;
-
-		/** @brief True when the lock is held; false when ID3D11Multithread is unavailable. */
-		explicit operator bool() const { return multithread != nullptr; }
+		explicit RendererLock(RE::BSGraphics::Renderer& renderer) :
+			renderer(renderer) { renderer.Lock(); }
+		~RendererLock() { renderer.Unlock(); }
+		RendererLock(const RendererLock&) = delete;
+		RendererLock& operator=(const RendererLock&) = delete;
 
 	private:
-		winrt::com_ptr<REX::W32::ID3D11Multithread> multithread;
+		RE::BSGraphics::Renderer& renderer;
 	};
 
 	/**

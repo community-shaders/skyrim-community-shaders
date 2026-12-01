@@ -4,6 +4,7 @@
 #include "Utils/TexturePreview.h"
 
 #include "PhysicalSky/Aerosol.h"
+#include "PhysicalSky/AtmosphereLutCache.h"
 #include "PhysicalSky/CloudNoiseGenerator.h"
 #include "PhysicalSky/Lightning.h"
 #include "PhysicalSky/LocalNdf.h"
@@ -342,6 +343,7 @@ struct PhysicalSky final : public Feature
 	/** @brief Rebuilds normalized finite-disc scattering responses when angular radii or particle optics change. */
 	void UpdateDiskPhaseLut();
 	eastl::unique_ptr<Texture2D> texMsLut = nullptr;  // multiscattering
+	PhysicalSkyLut::AtmosphereLutCache atmosphereLutCache;
 	eastl::unique_ptr<Texture2D> texSvLut = nullptr;  // sky view
 	eastl::unique_ptr<Texture2D> texSkyTail = nullptr;
 	eastl::unique_ptr<Texture3D> texApLut = nullptr;

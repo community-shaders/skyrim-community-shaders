@@ -1822,6 +1822,7 @@ void PhysicalSky::SetupResources()
 		texMsLut = eastl::make_unique<Texture2D>(tex2dDesc);
 		texMsLut->CreateSRV(srvDesc);
 		texMsLut->CreateUAV(uavDesc);
+		atmosphereLutCache.Invalidate();
 
 		tex2dDesc.Width = kSvLutW;
 		tex2dDesc.Height = kSvLutH;
@@ -1917,6 +1918,7 @@ void PhysicalSky::UpdateShaders()
 		shaders.Cancel();
 		baseShadersQueued = volumetricShadersQueued = false;
 		diskPhaseValid = false;
+		atmosphereLutCache.Invalidate();
 	}
 	shaders.Publish();
 	if (!baseShadersQueued) {
@@ -2042,7 +2044,7 @@ void PhysicalSky::Reset()
 	// check worldspace
 	bool worldspaceEnabled = false;
 	bool inInterior = false;
-	bool inMainLoadingMenu = globals::game::ui && (globals::game::ui->IsMenuOpen(RE::MainMenu::MENU_NAME) || globals::game::ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME));
+	bool menuArtOpen = globals::state->IsMainLoadingOrFlatMapOpen();
 
 	std::map<std::string, WorldspaceInfo>::const_iterator worldspaceIt = settings.worldspaceWhitelist.end();
 	float zBottom = settings.fallbackZBottom;
@@ -2064,7 +2066,7 @@ void PhysicalSky::Reset()
 		}
 	}
 	bool allowForcedInterior = inInterior && settings.forceEnableAllInteriorCells;
-	allGood &= (worldspaceEnabled || settings.enableAllExteriorCells || allowForcedInterior) && (!inInterior || allowForcedInterior) && !inMainLoadingMenu;
+	allGood &= (worldspaceEnabled || settings.enableAllExteriorCells || allowForcedInterior) && (!inInterior || allowForcedInterior) && !menuArtOpen;
 
 	if (!allGood) {
 		lightning.Update(*this, worldspaceID, false);
@@ -2468,28 +2470,34 @@ void PhysicalSky::GenerateLuts()
 		/* ---- DISPATCH ---- */
 		context->CSSetSamplers(0, (int)samplers.size(), samplers.data());
 
-		// -> transmittance
-		uav = texTrLut->uav.get();
-		context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
-		context->CSSetShader(csTrLutGen.get(), nullptr, 0);
-		globals::profiler->BeginPass("PhysicalSky::TransmittanceLut");
-		context->Dispatch((kTrLutW + 7) >> 3, (kTrLutH + 7) >> 3, 1);
-		globals::profiler->EndPass();
+		if (atmosphereLutCache.Update(PhysicalSkyLut::MakeAtmosphereLutKey(cbData))) {
+			// Cached LUTs never self-heal, so bind the constants instead of relying on an earlier pass.
+			ID3D11Buffer* sharedBuffers[2]{ state->sharedDataCB->CB(), state->featureDataCB->CB() };
+			context->CSSetConstantBuffers(5, 2, sharedBuffers);
 
-		// -> multiscatter
-		uav = texMsLut->uav.get();
-		srvs.at(0) = texTrLut->srv.get();
-		context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
-		context->CSSetShaderResources(0, (int)srvs.size(), srvs.data());
-		context->CSSetShader(csMsLutGen.get(), nullptr, 0);
-		globals::profiler->BeginPass("PhysicalSky::MultiscatterLut");
-		// Each group integrates sixteen directions for four LUT texels.
-		context->Dispatch((kMsLutW + 1) >> 1, (kMsLutH + 1) >> 1, 1);
-		globals::profiler->EndPass();
+			// -> transmittance
+			uav = texTrLut->uav.get();
+			context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+			context->CSSetShader(csTrLutGen.get(), nullptr, 0);
+			globals::profiler->BeginPass("PhysicalSky::TransmittanceLut");
+			context->Dispatch((kTrLutW + 7) >> 3, (kTrLutH + 7) >> 3, 1);
+			globals::profiler->EndPass();
+
+			// -> multiscatter
+			uav = texMsLut->uav.get();
+			srvs.at(0) = texTrLut->srv.get();
+			context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+			context->CSSetShaderResources(0, (int)srvs.size(), srvs.data());
+			context->CSSetShader(csMsLutGen.get(), nullptr, 0);
+			globals::profiler->BeginPass("PhysicalSky::MultiscatterLut");
+			// Each group integrates sixteen directions for four LUT texels.
+			context->Dispatch((kMsLutW + 1) >> 1, (kMsLutH + 1) >> 1, 1);
+			globals::profiler->EndPass();
+		}
 
 		// -> sky-view
 		uav = texSvLut->uav.get();
-		srvs.at(1) = texMsLut->srv.get();
+		srvs = { texTrLut->srv.get(), texMsLut->srv.get() };
 		context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
 		context->CSSetShaderResources(0, (int)srvs.size(), srvs.data());
 		context->CSSetShader(csSvLutGen.get(), nullptr, 0);
