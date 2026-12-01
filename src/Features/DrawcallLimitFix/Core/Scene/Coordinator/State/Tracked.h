@@ -55,6 +55,8 @@ namespace DCLF::Scene
 				const RE::BSGraphics::TriShape* triShape = nullptr;
 				const RE::BSShaderProperty* property = nullptr;
 				const RE::BSShaderMaterial* material = nullptr;
+				// The property's flags: a flag change (SetRefraction's kTempRefraction, and back) changes the pass with the same material.
+				std::uint64_t flags = 0;
 				std::uint8_t fadeState = 0;
 				bool interior = false;
 				bool alphaBelowOne = false;

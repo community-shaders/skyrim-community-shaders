@@ -49,6 +49,7 @@ namespace DCLF::Scene
 			SceneCapture::LeafView leaf;
 			RE::BSShaderProperty* property = nullptr;        // the entry's held property
 			const RE::BSShaderMaterial* material = nullptr;  // the witness, the material slot's key
+			std::uint64_t flags = 0;                         // the property record's flags, a witness
 			std::uint8_t fadeState = 0;
 			bool alphaBelowOne = false;
 			std::uint32_t alphaState = 0;  // LeafView::AlphaState (0 for a layer: its draws apply no alpha property)

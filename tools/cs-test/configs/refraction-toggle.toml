@@ -140,6 +140,13 @@ frames = 1
 do = "dclf:player-dump"
 arg = "on1"
 
+# A second shot of the first "on", later: on-demand pipelines the first toggle asks for have built by then.
+[[steps]]
+at = "previous"
+frames = 600
+do = "shot"
+arg = "on1late"
+
 [[steps]]
 at = "previous"
 frames = 60
@@ -202,4 +209,4 @@ arg = ""
 
 [expect]
 reach = "world-ready"
-shots = ["third", "on1", "off1", "on2", "off2"]
+shots = ["on1late", "third", "on1", "off1", "on2", "off2"]
