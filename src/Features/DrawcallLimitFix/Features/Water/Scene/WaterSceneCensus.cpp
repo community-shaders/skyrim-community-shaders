@@ -53,6 +53,7 @@ namespace DCLF::Features::Water::WaterScene
 			std::unordered_map<const void*, Entry> entries;
 			std::uint64_t dropped = 0;
 			std::uint32_t logged = 0;
+			std::uint64_t version = 1;  // bumped when a shape joins or leaves entries
 		};
 
 		CensusState& Census()
@@ -108,6 +109,7 @@ namespace DCLF::Features::Water::WaterScene
 				const char* reference = nullptr;
 				Entry entry{ classification, PlacementOf(mirror, geometry, classification, roots, reference) };
 				const bool inserted = census.entries.insert_or_assign(geometry, entry).second;
+				census.version += inserted ? 1u : 0u;
 				if (inserted && census.logged < kMaxLogged) {
 					++census.logged;
 					LogShape(mirror, geometry, entry, reference);
@@ -119,6 +121,7 @@ namespace DCLF::Features::Water::WaterScene
 				const auto state = a_context.TrackedStateOf(it->first);
 				if (!state.tracked) {
 					it = census.entries.erase(it);
+					++census.version;
 					continue;
 				}
 				it->second.reason = state.reason;
@@ -130,7 +133,7 @@ namespace DCLF::Features::Water::WaterScene
 		{
 			auto& census = Census();
 			std::lock_guard lock(census.mutex);
-			census.entries.erase(a_entry);
+			census.version += census.entries.erase(a_entry);
 		}
 
 		void Lines(std::uint32_t a_frame)
@@ -174,11 +177,14 @@ namespace DCLF::Features::Water::WaterScene
 		}
 	}
 
-	void TrackedShapes(std::vector<const void*>& a_out)
+	void TrackedShapes(std::vector<const void*>& a_out, std::uint64_t& a_version)
 	{
-		a_out.clear();
 		auto& census = Census();
 		std::lock_guard lock(census.mutex);
+		if (a_version == census.version)
+			return;
+		a_version = census.version;
+		a_out.clear();
 		for (const auto& [geometry, entry] : census.entries)
 			a_out.push_back(geometry);
 	}

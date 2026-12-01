@@ -650,8 +650,8 @@ struct PhysicalSky final : public Feature
 	CloudWindState volHistoryWind;
 	float4x4 volHistoryViewProj = {};
 	float3 volHistoryCamera = {};
-	std::string volCloudSettingsKey;
-	std::string volCloudHistoryKey;
+	std::vector<std::uint8_t> volCloudSettingsKey;  // CBOR
+	std::vector<std::uint8_t> volCloudHistoryKey;   // CBOR
 
 	// Static low-cloud cross-section shown on the Clouds page.
 	static constexpr uint32_t kCloudCrossSectionW = 512;

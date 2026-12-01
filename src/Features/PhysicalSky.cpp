@@ -2523,7 +2523,8 @@ void PhysicalSky::Prepass()
 
 			auto historyCloudMap = nlohmann::json(settings.cloudMap);
 			historyCloudMap.erase("localCloud");
-			const auto cloudSettingsKey = nlohmann::json{
+			// The keys are compared as CBOR: no text formatting of every float each frame, and a value's bits decide.
+			const auto cloudSettingsKey = nlohmann::json::to_cbor(nlohmann::json{
 				{ "map", historyCloudMap },
 				{ "skipShapeNoise", settings.cloudNoise.skipShapeNoise },
 				{ "useVoxelNoise", settings.cloudNoise.useVoxelNoise },
@@ -2537,7 +2538,7 @@ void PhysicalSky::Prepass()
 				{ "froxel", globals::features::viewAtmosphere.IsPrepared() },
 				{ "planet", settings.planetRadius },
 				{ "bottom", cbData.zBottom }
-			}.dump();
+			});
 			cloudWeatherChanged = cloudSettingsKey != volCloudSettingsKey;
 			if (cloudWeatherChanged) {
 				// A continuous weather blend changes values every frame. Keep the
@@ -2564,7 +2565,7 @@ void PhysicalSky::Prepass()
 					noise.frequency, noise.octaves, noise.lacunarity, noise.repetitions });
 			}
 			const Block* worldFrame = Snapshot::CurrentBlock<Block>();
-			const auto historyKey = nlohmann::json{
+			const auto historyKey = nlohmann::json::to_cbor(nlohmann::json{
 				{ "ndfSource", { settings.cloudMap.type, settings.cloudMap.texture } },
 				{ "noiseTopology", noiseTopology },
 				{ "textures", ndfTexManager.revision },
@@ -2581,7 +2582,7 @@ void PhysicalSky::Prepass()
 				{ "planet", settings.planetRadius },
 				{ "bottom", cbData.zBottom },
 				{ "worldspace", worldFrame ? worldFrame->worldspace : std::string{} }
-			}.dump();
+			});
 			if (historyKey != volCloudHistoryKey) {
 				volMainHistoryValid = false;
 				cloudAmbientValid = false;

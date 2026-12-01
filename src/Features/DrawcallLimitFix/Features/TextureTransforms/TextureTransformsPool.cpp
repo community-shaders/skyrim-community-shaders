@@ -48,14 +48,27 @@ namespace DCLF::Features::TextureTransforms
 				return material ^ (components * 31u) ^ (a_key.workingColour ? 0x9e3779b9u : 0u);
 			}
 		};
-		// A flat map: the game half fills one with every installed entry each ticket (about 5,400), and a node map's allocations
-		// cost most of the read's time on the main thread (rw-a5.md).
-		using Values = ankerl::unordered_dense::map<ValueKey, std::array<float, 4>, ValueKeyHash>;
+		/**
+		 * @brief The game half's read of one list: values[i] is entry i's. A render whose list is this one indexes it directly; a render
+		 * of another list looks its entries up by key (byKey, built once, by the upload jobs).
+		 */
+		struct Values
+		{
+			std::shared_ptr<const TextureTransformList> list;
+			std::vector<std::array<float, 4>> values;
+			std::uint64_t read = 0;  // the frame start that filled it: a reused Values is a new read
+		};
+		// The key lookup over one Values, for a render whose list differs from the game half's newest. A flat map: a node map's
+		// allocations cost most of the time (rw-a5.md).
+		using ValueIndex = ankerl::unordered_dense::map<ValueKey, std::uint32_t, ValueKeyHash>;
 
 		ValueKey KeyOf(const TextureTransformList::Entry& a_entry) { return { a_entry.material, a_entry.components, a_entry.workingColour }; }
 
 		// The game half's last reads. The upload jobs read the newest.
 		std::atomic<std::shared_ptr<const Values>> published;
+		// Game half: the reads it filled before, reused once nothing else holds them (no allocation per lane step).
+		std::array<std::shared_ptr<Values>, 3> spares;
+		std::uint64_t reads = 0;
 
 		// The upload jobs run one at a time in frame order.
 		KeptWholeArray<TextureTransformRow> transforms;
@@ -92,14 +105,26 @@ namespace DCLF::Features::TextureTransforms
 			}
 			lastRead = std::move(now);
 			TextureTransformStats::entriesRead.fetch_add(list->entries.size(), std::memory_order_relaxed);
-			auto values = std::make_shared<Values>();
-			values->reserve(list->entries.size());
-			for (const auto& entry : list->entries) {
-				float read[4];
-				Read(entry, buffer, space, read);
-				values->insert_or_assign(KeyOf(entry), std::array<float, 4>{ read[0], read[1], read[2], read[3] });
+			std::shared_ptr<Values> values;
+			for (auto& spare : spares) {
+				if (!spare)
+					spare = std::make_shared<Values>();
+				if (spare.use_count() == 1) {
+					values = spare;
+					break;
+				}
 			}
-			published.store(std::move(values), std::memory_order_release);
+			if (!values)
+				values = std::make_shared<Values>();
+			values->list = list;
+			values->read = ++reads;
+			values->values.resize(list->entries.size());
+			for (std::size_t i = 0; i < list->entries.size(); ++i) {
+				float read[4];
+				Read(list->entries[i], buffer, space, read);
+				values->values[i] = { read[0], read[1], read[2], read[3] };
+			}
+			published.store(std::shared_ptr<const Values>(std::move(values)), std::memory_order_release);
 		}
 
 		/** @brief Render thread, with each upload: the list the render's payload installed. */
@@ -148,6 +173,17 @@ namespace DCLF::Features::TextureTransforms
 				}
 			}
 			const auto values = published.load(std::memory_order_acquire);
+			// The same list as the game half's read: entry i is values[i]. Another list: by key, through an index built once per read.
+			const bool sameList = values && values->list.get() == list;
+			static std::uint64_t indexed = 0;
+			static ValueIndex index;
+			if (values && !sameList && indexed != values->read) {
+				index.clear();
+				index.reserve(values->values.size());
+				for (std::size_t i = 0; i < values->values.size(); ++i)
+					index.try_emplace(KeyOf(values->list->entries[i]), static_cast<std::uint32_t>(i));
+				indexed = values->read;
+			}
 			std::uint64_t changed = 0, unread = 0, variablesChanged = 0;
 			for (std::size_t i = 0; i < count; ++i) {
 				const auto& entry = list->entries[i];
@@ -155,9 +191,14 @@ namespace DCLF::Features::TextureTransforms
 				TextureTransformRow next = row;
 				next.rowOffset = entry.rowOffset;
 				next.mask = entry.mask;
-				const auto found = values ? values->find(KeyOf(entry)) : Values::const_iterator{};
-				if (values && found != values->end()) {
-					std::memcpy(next.values, found->second.data(), sizeof(next.values));
+				const std::array<float, 4>* found = nullptr;
+				if (sameList)
+					found = &values->values[i];
+				else if (values)
+					if (const auto it = index.find(KeyOf(entry)); it != index.end())
+						found = &values->values[it->second];
+				if (found) {
+					std::memcpy(next.values, found->data(), sizeof(next.values));
 				} else {
 					// Not read yet (a list newer than the game half's last frame start): the row keeps the installed values.
 					++unread;
