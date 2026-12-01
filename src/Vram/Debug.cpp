@@ -197,6 +197,10 @@ namespace Vram::Debug
 
 	void TagGameTexture(ID3D11Resource* a_resource, std::string_view a_path)
 	{
+		// DXVK's private data store is a plain vector with no lock, and loader threads and TBB lanes
+		// can tag the same texture at once. One lock serializes every tag write.
+		static std::mutex mutex;
+		std::lock_guard lock(mutex);
 		SetOwner(a_resource, TextureOwner(a_path), true);
 		UINT size = 0;
 		if (a_resource->GetPrivateData(WKPDID_D3DDebugObjectName, &size, nullptr) != S_OK || size == 0)

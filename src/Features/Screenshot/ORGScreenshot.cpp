@@ -58,6 +58,7 @@ bool ORGScreenshot::Crop(const Pixels& a_pixels, std::uint32_t a_x, std::uint32_
 #include <Resources/ExternalTextureResource.h>
 
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -68,8 +69,11 @@ namespace
 	constexpr const char* kClientId = "cs.screenshot";
 	// The clean scene's copy, at the UI stage's FrameGeneration step (RecipeTable.h).
 	constexpr const char* kCleanClientId = "cs.screenshot.clean";
-	// How many capture points a capture may wait for its copy and readback before it is reported lost.
+	// How long a capture may wait for its copy and readback before it is reported lost: both this many capture points and this
+	// much time. At a few hundred frames a second the points alone pass in two seconds, shorter than a revision that brings
+	// the copy's registration can take while programs still compile on a cold shader store.
 	constexpr std::uint64_t kPatience = 600;
+	constexpr std::chrono::seconds kPatienceTime{ 30 };
 	// Readback buffers for single captures. A burst asks for more (SetRing), since a readback takes about eight capture points.
 	constexpr std::size_t kBuffers = 2;
 	constexpr std::size_t kNoBuffer = ~std::size_t(0);
@@ -79,6 +83,7 @@ namespace
 	{
 		std::uint64_t id = 0;
 		std::uint64_t armedAt = 0;  // the capture point's number
+		std::chrono::steady_clock::time_point armedTime;
 		ORGScreenshot::OnPixels onPixels;
 		std::size_t buffer = kNoBuffer;
 		std::uint32_t width = 0, height = 0, rowPitch = 0;
@@ -483,6 +488,7 @@ bool ORGScreenshot::Capture(const Source& a_source, OnPixels a_onPixels, bool a_
 	auto request = std::make_shared<Request>();
 	request->id = ++state.nextId;
 	request->armedAt = state.points;
+	request->armedTime = std::chrono::steady_clock::now();
 	request->onPixels = std::move(a_onPixels);
 	request->buffer = buffer;
 	request->width = shared.width;
@@ -547,10 +553,12 @@ void ORGScreenshot::Poll()
 			state.points - request->armedAt);
 		request->onPixels(std::move(pixels));
 	}
+	const auto now = std::chrono::steady_clock::now();
 	std::erase_if(state.outstanding, [&](const std::shared_ptr<Request>& a_request) {
-		if (state.points - a_request->armedAt < kPatience)
+		if (state.points - a_request->armedAt < kPatience || now - a_request->armedTime < kPatienceTime)
 			return false;
-		logger::error("[ORG] Screenshot: capture {} was not read back after {} capture points; it is lost", a_request->id, kPatience);
+		logger::error("[ORG] Screenshot: capture {} was not read back after {} capture points and {} s; it is lost", a_request->id, state.points - a_request->armedAt,
+			std::chrono::duration_cast<std::chrono::seconds>(now - a_request->armedTime).count());
 		if (shared.armed == a_request)
 			shared.armed.reset();
 		return true;
