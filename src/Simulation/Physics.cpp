@@ -84,13 +84,43 @@ namespace Simulation::Physics
 		};
 		constexpr const char* kClassNames[kClasses] = { "step", "main front", "main tick", "lane job", "tail", "other" };
 
+		// The threads seen in the "other" class, by id and name, for the report.
+		std::mutex g_otherLock;
+		std::unordered_map<DWORD, std::string> g_others;
+		thread_local bool t_otherNoted = false;
+		// CS's host and task workers run engine jobs outside EngineJobs' own job scope (oneTBB steals them): they count as lane jobs.
+		thread_local bool t_csWorker = false;
+
+		void NoteOther() noexcept
+		{
+			t_otherNoted = true;
+			std::string name = "?";
+			PWSTR description = nullptr;
+			if (SUCCEEDED(::GetThreadDescription(::GetCurrentThread(), &description)) && description) {
+				const int size = ::WideCharToMultiByte(CP_UTF8, 0, description, -1, nullptr, 0, nullptr, nullptr);
+				if (size > 1) {
+					name.assign(static_cast<std::size_t>(size - 1), ' ');
+					::WideCharToMultiByte(CP_UTF8, 0, description, -1, name.data(), size, nullptr, nullptr);
+				}
+				::LocalFree(description);
+			}
+			if (name.starts_with("CS host worker") || name.starts_with("CS task worker")) {
+				t_csWorker = true;
+				return;
+			}
+			std::scoped_lock lock(g_otherLock);
+			g_others.emplace(::GetCurrentThreadId(), std::move(name));
+		}
+
 		Class ThreadClass() noexcept
 		{
 			if (t_inStep)
 				return kStep;
 			if (::GetCurrentThreadId() == g_mainThread)
 				return g_mainTick ? kMainTick : kMainFront;
-			if (Scheduling::EngineJobs::InJob())
+			if (!t_otherNoted)
+				NoteOther();
+			if (t_csWorker || Scheduling::EngineJobs::InJob())
 				return Lane::TailOutstanding() ? kTail : kJob;
 			return kOther;
 		}
@@ -115,10 +145,12 @@ namespace Simulation::Physics
 			kWaterPlayer,
 			kWaterNpc,
 			kDamageDrain,
+			kFirstLock,
 			kKinds
 		};
 		constexpr const char* kKindNames[kKinds] = { "lock read", "lock write", "keyframed drive", "SetLinearVelocity", "SetAngularVelocity", "SetPositionAndRotation",
-			"FOCollisionListener contact", "telekinesis contact", "water (player)", "water (NPC)", "collision damage drain" };
+			"FOCollisionListener contact", "telekinesis contact", "water (player)", "water (NPC)", "collision damage drain",
+			"first main-thread lock after a lane release" };
 
 		/** @brief A caller, a kind, a flag and a thread class. */
 		constexpr std::uint64_t Key(std::uintptr_t a_caller, std::uint32_t a_kind, bool a_flag, Class a_class)
@@ -209,19 +241,18 @@ namespace Simulation::Physics
 
 		bool Counting() noexcept { return g_counting.load(std::memory_order_relaxed); }
 
-		// ---- the front of main-only passes (main thread) ----
+		// ---- the main thread's first world lock after a lane release (S2's predicted waits) ----
+		//
+		// A split step would release the lane pass at the step's start, so the main thread's work after the release would run beside
+		// the step. Its first world lock comes a gap after today's release; it would wait for what is left of the step proper.
 
 		std::atomic<std::uint64_t> g_lastStepNs{ 0 };   // the last lane step's step proper
 		std::uint64_t g_releaseNs = 0;                   // the main thread's return from a lane pass's frame-job wait
-		std::uint64_t g_laneStep = 0, g_consumedStep = 0;
 		bool g_firstPending = false;
 
-		void FirstMainLock(std::uint64_t a_at)
+		void FirstMainLock(std::uint64_t a_at, std::uintptr_t a_caller, Class a_class)
 		{
 			g_firstPending = false;
-			if (!Lane::MainOnlyPass() || g_laneStep == g_consumedStep || !g_releaseNs)
-				return;
-			g_consumedStep = g_laneStep;
 			if (!Counting())
 				return;
 			auto& s = g_stats;
@@ -238,6 +269,7 @@ namespace Simulation::Physics
 				s.waitNs.fetch_add(wait, std::memory_order_relaxed);
 				AddMax(s.waitMaxNs, wait);
 			}
+			g_sites.Add(Key(a_caller, kFirstLock, Lane::MainOnlyPass(), a_class), wait);
 		}
 
 		// ---- the input set (S1) ----
@@ -519,7 +551,7 @@ namespace Simulation::Physics
 				if (Counting())
 					g_sites.Add(Key(caller, Write ? kWrite : kRead, Beside(), ThreadClass()), ns);
 				if (g_firstPending && ::GetCurrentThreadId() == g_mainThread)
-					FirstMainLock(start);
+					FirstMainLock(start, caller, ThreadClass());
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -775,12 +807,12 @@ namespace Simulation::Physics
 			const auto per = [](std::uint64_t a_ns, std::uint64_t a_n) { return a_n ? a_ns / 1e6 / a_n : 0.0; };
 			const auto steps = s.steps.load();
 			logger::info("[Physics] segment '{}' ({}; {:.1f} s counted): {} steps ({:.1f}/s), step {:.3f} ms (max {:.3f}), {:.2f} psi steps a step, {} steps with a tail beside; "
-						 "Cell animations {:.3f} ms ({} jobs), Ragdoll post physics {:.3f} ms ({} jobs); warm starts {} ({:.3f} ms)",
+						 "Cell animations {:.3f} ms ({} jobs), Ragdoll post physics {:.3f} ms ({} jobs); warm starts {} ({:.3f} ms); now: psi step {:.5f} s, step advance {:.5f} s",
 				g_segment, a_why, seconds, steps, seconds > 0 ? steps / seconds : 0.0, per(s.stepNs.load(), steps), s.stepMaxNs.load() / 1e6,
 				steps ? static_cast<double>(s.psi.load()) / steps : 0.0, s.tailBesideSteps.load(), per(s.cellNs.load(), s.cellJobs.load()), s.cellJobs.load(),
-				per(s.ragdollNs.load(), s.ragdollJobs.load()), s.ragdollJobs.load(), s.warm.load(), per(s.warmNs.load(), s.warm.load()));
+				per(s.ragdollNs.load(), s.ragdollJobs.load()), s.ragdollJobs.load(), s.warm.load(), per(s.warmNs.load(), s.warm.load()), *g_stepSize, *g_frameDelta);
 			const auto mainOnly = s.mainOnly.load();
-			logger::info("[Physics] segment '{}' fronts: {} passes, {} main-only, {} first after a lane step, {} of those with a main-thread world lock (gap {:.3f} ms); "
+			logger::info("[Physics] segment '{}' fronts: {} passes, {} main-only; {} lane releases, {} followed by a main-thread world lock (gap {:.3f} ms); "
 						 "a split step would wait {} times, {:.3f} ms mean, {:.3f} ms max, {:.4f} ms a main-only pass; waits 0/<0.1/<0.5/<1/<2/>=2 ms: {}/{}/{}/{}/{}/{}",
 				g_segment, s.passes.load(), mainOnly, s.firstAfterStep.load(), s.firstWithLock.load(), per(s.gapNs.load(), s.firstWithLock.load()), s.waits.load(),
 				per(s.waitNs.load(), s.waits.load()), s.waitMaxNs.load() / 1e6, per(s.waitNs.load(), mainOnly), s.waitHist[0].load(), s.waitHist[1].load(), s.waitHist[2].load(),
@@ -818,14 +850,21 @@ namespace Simulation::Physics
 				std::size_t shown = 0;
 				for (const auto& row : rows) {
 					const auto kind = (row.key >> 4) & 0xF;
-					if (kind > kPositionRotation)
+					if (kind > kPositionRotation && kind != kFirstLock)
 						continue;
 					top += fmt::format("\n  {} {} {}{}: {} (wait {:.3f} ms)", Where(static_cast<std::uintptr_t>(row.key >> 12)), kKindNames[kind], kClassNames[row.key & 7],
-						(row.key & 8) ? " beside" : "", row.count, row.ns / 1e6);
+						(row.key & 8) ? (kind == kFirstLock ? " main-only pass" : " beside") : "", row.count, row.ns / 1e6);
 					if (++shown == 60)
 						break;
 				}
 				logger::info("[Physics] segment '{}' sites ({} lost):{}", g_segment, g_sites.lost.load(), top);
+				std::string others;
+				{
+					std::scoped_lock lock(g_otherLock);
+					for (const auto& [id, name] : g_others)
+						others += fmt::format("{}{} '{}'", others.empty() ? "" : ", ", id, name);
+				}
+				logger::info("[Physics] segment '{}' threads in the other class: {}", g_segment, others.empty() ? "none" : others);
 			}
 			if (g_watch.on) {
 				std::string hits;
@@ -850,18 +889,14 @@ namespace Simulation::Physics
 			if (!Counting())
 				return;
 			g_stats.passes.fetch_add(1, std::memory_order_relaxed);
-			if (Lane::MainOnlyPass()) {
+			if (Lane::MainOnlyPass())
 				g_stats.mainOnly.fetch_add(1, std::memory_order_relaxed);
-				if (g_laneStep != g_consumedStep)
-					g_stats.firstAfterStep.fetch_add(1, std::memory_order_relaxed);
-			}
 		}
 
 		/** @brief After the frame-job wait, after the lane's and CS's callbacks (main thread): the next pass's front begins. */
 		void AtTickEnd()
 		{
 			g_mainTick = false;
-			g_firstPending = true;
 			MaybeArmWatch();
 			if (g_segmentTimed && Counting()) {
 				g_segmentSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_segmentStart).count();
@@ -876,7 +911,9 @@ namespace Simulation::Physics
 			if (Lane::MainOnlyPass())
 				return;
 			g_releaseNs = NowNs();
-			++g_laneStep;
+			g_firstPending = true;
+			if (Counting())
+				g_stats.firstAfterStep.fetch_add(1, std::memory_order_relaxed);
 		}
 
 		/** @brief "physics.bodies=<label>": every non-fixed body of the references within 4000 units, sorted, with a hash. */
