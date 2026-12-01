@@ -1,0 +1,14 @@
+# A first launch on an empty shader store (coldstart.md): the slot's shader cache is emptied, so the ORG setup programs, CS's
+# shaders and every graph program compile in this run. Then the quick pass: the autoloaded save, one shot, exit. Slow is
+# expected; a fatal, a watchdog stall or a missing shot is not. Compose it with a mode: guest+cold-boot,
+# native-vulkan+cold-boot, native-d3d12+cold-boot. The shared warm cache is left alone.
+extends = ["quick"]
+
+[build]
+shader_cache = "cold"
+
+[run]
+timeout_s = 1500             # CS's cold compile takes 6-8 min on a quiet lab, longer with other games running
+
+[timeouts]
+compile = 1200
