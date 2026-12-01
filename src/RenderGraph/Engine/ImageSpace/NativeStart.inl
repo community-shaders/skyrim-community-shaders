@@ -1,4 +1,4 @@
-// Native's water work as start steps: the displacement simulation and the flow copies the game side planned (Native/WaterEffects.h),
+// Native's water work as start steps: the displacement simulation, the flow copies and the underwater mask the game side planned (Native/WaterEffects.h),
 // staged with CS's rows and no engine call. Included by ImageSpace.cpp after NativeWorld.inl.
 
 namespace NativeStart
@@ -109,6 +109,23 @@ namespace NativeStart
 		LeaveScope();
 	}
 
+	/** @brief The underwater mask (ISUnderwaterMask) over the quad the game half made, into kUNDERWATER_MASK, as the mask render draws it. */
+	void StageUnderwaterMask(const Native::WaterEffects::UnderwaterMask& a_mask)
+	{
+		auto& start = Start();
+		EnterScope(ScopeKind::Water);
+		start.scope = WorldScope::UnderwaterMask;
+		const auto effect = NativePost::EffectIndex(Effects::ISUnderwaterMask);
+		Arm(effect, NativePost::RowsOf(effect), false);
+		if (const char* why = NativeSteps::BuildShape(a_mask.quad.get(), NativeSteps::Get().sprite))
+			Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Start, fmt::format("the native underwater mask has no quad: {}", why));
+		else
+			TakeStartStep(effect, false, {});
+		Disarm();
+		start.scope = WorldScope::None;
+		LeaveScope();
+	}
+
 	void Stage(const Native::WaterEffects::Work& a_work)
 	{
 		ZoneScopedN("CS.PostNative.Water");
@@ -128,5 +145,7 @@ namespace NativeStart
 			StageDisplacement(a_work.displacement);
 		if (!a_work.copies.empty())
 			StageFlowCopies(a_work.copies);
+		if (a_work.mask && a_work.mask->quad)
+			StageUnderwaterMask(*a_work.mask);
 	}
 }
