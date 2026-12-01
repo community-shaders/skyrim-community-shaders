@@ -148,6 +148,11 @@ The shipped configs:
 | `latch-census-short`, `vram-all`, `native-tour`, `native-d3d12-tour`, `native-validation` | ORG tours |
 | `rx6600-*`, `sky-river-org1` | the perf and sky scenarios |
 
+**God mode.** `game.god_mode` (on in `base.toml`) puts a console `tgm` at world-ready, frame 0, before a config's first
+world-ready step, so no run's player is hurt. A config that sends `tgm` itself keeps its own, since a second one turns god
+mode off. A config with steps but none at world-ready gets none: a step waiting for a milestone that never comes would fail
+the run.
+
 **Pinned scenes.** The autoloaded save is a guard fight, so shots used to depend on timing. The suite configs pin the scene
 before their shots (`update-cap30.toml` and `first-person-switch.toml` show the steps): god mode (`tgm`), AI and combat off (`tai`,
 `tcai`), the player back at the save's position and heading, health restored and the Health Low tutorial closed, 13:00 with
