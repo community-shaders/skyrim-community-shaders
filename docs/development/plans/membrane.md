@@ -3,8 +3,78 @@
 Lead membrane, 2026-12-01, branch `fix/membranes` from `org_integration` 4cd0dc6b6. Items from
 [dclf-open-defects.md](../dclf-open-defects.md), "Graph-mode port gaps": world membranes drawn by nobody, and actor refraction.
 
-Result in one line: the world's membrane passes are now computed and drawn by CS in both graph modes at the engine's place, but
-the colour they put into kMAIN is far too dark to see, so the shots still do not match D3D11. Refraction is narrowed, not fixed.
+Result in one line (after round 2, lead membrane2): actor refraction toggles on and off like D3D11 in guest and native; the world
+membranes draw, but behind `CS_DCLF_WORLD_MEMBRANES` (off by default), and the "too dark" glow was never the membrane: Detect Life's
+and the fire hit shader's glow is the effect's particle shader geometry, whose engine draw graph modes drop.
+
+## Round 2 (lead membrane2, 2026-12-01)
+
+Branch `fix/membranes`, org_integration ca49f3aeb merged in (7838f89b1).
+
+### Refraction: fixed
+
+**Cause.** `Coordinator::MemberBindingStands` (`AccumulatePhase.cpp`) keeps a resident's binding when its property, material, fade
+state, alpha, slots and fading hint are unchanged. It never compared the property flags, and neither did `EvaluateJoin`'s derivation
+witness. SetRefraction's flag change (`kTempRefraction`, `kNonProjectiveShadows`) re-queued every part (`Reclassify`), but:
+- a skin part (material already unique, only the flags change) was Kept on its opaque binding, so it never became refraction;
+- an armour part (SetRefraction copied its material) rebound to refraction through the material change, and on refraction off the
+  material stays the copy, so it was Kept on the refraction binding for good.
+
+**Fix** (fe487adbe): `Tracked::Derived` records the property record's flags (`JoinResult::flags`), and both witnesses compare them.
+
+**Evidence** (`refraction-toggle`, now with an `on1late` shot 600 frames after the first "on"):
+- native-vulkan (mm2-nvk-refr, mm2-nvk-refr2) and guest (mm2-guest-refr): on1late, on2 show the player invisible, off1 and off2
+  show it whole again, as D3D11 at 0.8 (rd's d3d11 `writers` shot: a faint warp only).
+- One transient left: at the first "on" the head, body and hands draw opaque and pink for several seconds while Lighting pipelines
+  precompile does not hold build on demand (log "on-demand pipeline build: Lighting ... (facegen)"); the second toggle has no gap.
+  New open defect.
+
+### Membranes: what the glow is
+
+A D3D11 RenderDoc capture with Detect Life on (`membranes-rdoc`, mm2-d3d11-rdoc3; it needed `CS_RENDERDOC_CAPTURE_DIR`, because lab
+slots delete the game folder's captures after a run, which is why round 1's captures "wrote no file"), then pixel history on three
+of the player's glowing pixels of kMAIN (1920x1080, R11G11B10):
+- After the composite, every write to those pixels is one draw (event 61356): 1050 indices (175 quads), blend SrcAlpha/One, 40-73
+  fragments a pixel, each adding blue up to 2.0. It is drawn after the water, in the blended pass (targets kMAIN, the TAA mask and
+  kMAIN_ONLY_ALPHA). No membrane draw writes those pixels.
+- The guest log names that draw as dropped: "engine DrawIndexed in DrawParticleShaderTriShape (75490/77277) ... technique Particle
+  (type 10, vertex 0x0, pixel 0x3) ... was dropped by the engine's context". It is the `ShaderReferenceEffect`'s own particle
+  shader geometry (`lastRootNode`, "ParticleShader Geometry"). The Precipitation family latches only ENVCUBE techniques (4, 5).
+- The membranes' own constants are faint by design: the guest dump (`CS_DCLF_WORLD_MEMBRANES_DUMP=6`, mm2-guest-dump4) of the fire's
+  nine membrane draws gives PropertyColor (0.017, 0.017, 0.017, alpha 0.016), rim (0.57, 0.25, 0.02, alpha 0.06), edge exponent 0.8,
+  `baseFillScale` 1.0065. The enchanted weapon's: fill 0.098-0.56 grey, alpha 0.51-0.86, a black rim.
+- Shots (`membranes`, d3d11 mm2-d3d11-mem, guest mm2-guest-dump4, native-vulkan mm2-nvk-mem2 with `live`): the weapon shots match
+  (the sword's glow is faint in all three); fire and Detect Life show D3D11's flames and blue particles and nothing in graph modes.
+
+So round 1's "draws land but are too dark" was right about the membranes and wrong about the cause: the membrane is drawn, and the
+missing glow is a different object. **Next** (a separate port): latch the Particle technique (type 10) in guest the way Precipitation
+latches ENVCUBE (`PrecipitationCapture.cpp`), with Particle.hlsl's non-ENVCUBE constants; then a native draw from the particle
+geometry captured on the game half. Expected gain: every actor shader effect's glow (spells on targets, hit shaders, Detect Life).
+
+### The gate
+
+`CS_DCLF_WORLD_MEMBRANES` (DCLF feature switch, registered by MenuViews; `dclf-validation.md`, `switches.json`), read at install:
+- unset or 0 (default): graph modes draw no world membranes;
+- 1: guest draws them (its render point is on the game thread, so the live reads are safe); native logs once and draws none;
+- live: native draws them too, reading the scene graph and effect data on the render thread. A race, for tests only.
+
+`CS_DCLF_WORLD_MEMBRANES_DUMP=N` (diagnostic) logs every latched constant row and the frame rows of the first frame with N or more
+membrane draws. The `membranes` and `membranes-rdoc` configs set `live`.
+
+### Native capture (plan, not built)
+
+Native's render thread may read only what the game half captured. What `RenderWorldMembranes` reads live today, and how to capture it
+as a DCLF ticket part (`RegisterTicketPart`, like `TicketPart::WaterScene`), on the game thread after the temp effects update:
+- the roots: `ProcessLists::ForEachShaderEffect`, each effect with effect data, its attach root (vfunc 0x3C), first person left out;
+- per root, the membrane geometries (`MembraneGeometry`'s walk: hidden, frustum against the ticket's camera, switch nodes), each with
+  an owning `NiPointer`, `world`, `previousWorld`, the property flags, the material's normal and diffuse textures, the fade node's
+  world bound, and for a skinned shape the palette rows after `SkinPalettes::Update` (240 rows a draw at most);
+- the effect data copy (0x88 bytes: colours, alphas, UV offsets and scales, edge exponent, blend pair, the base and palette texture
+  pointers held);
+- the world scene node's fog rows.
+The render half then runs `ComputeMembrane`/`AddMembrane` from the copy, with the frame's own b12 rows. Size: about 30 geometries
+with effects on screen in busy fights, about 4 KB each with palettes; `ComputeMembrane` and `AddGeometry` take the geometry
+directly today, so they need a view type over the copy. Worth doing together with the particle port, which needs the same capture.
 
 ## Part 1: world membranes
 
@@ -128,6 +198,16 @@ taken, `DeriveForward`). `dclf:player-dump` gives the engine side; the DCLF side
 - RE survey: `D:\Dev\engine-re` branch `re/membrane` (worktree `D:\Dev\engine-re-membrane`): effects-controllers (the membrane group's
   place, the attach root, the port's state), actor-appearance (SetRefraction's material copy, its condition and that it stays).
 
+Round 2:
+- fe487adbe `fix(dclf)`: the property flags in the derivation and both witnesses (`Tracked.h`, `Joins.h`, `AccumulatePhase.cpp`);
+  `refraction-toggle` gains `on1late`.
+- 26343d59e `fix(dclf)`: `CS_DCLF_WORLD_MEMBRANES` and `CS_DCLF_WORLD_MEMBRANES_DUMP` (`MenuViewsFeature.cpp`, `MenuViews.h`,
+  `MenuScenesNative.cpp`), `dclf-validation.md`, the configs set `live`.
+- 5336ab57b `test(cs-test)`: `CS_RENDERDOC_CAPTURE_DIR` (`RenderDoc.cpp`, `SwitchRegistry.cpp`), `switches.json`.
+- Standalone compiles (the build's flags, objects only): `AccumulatePhase.cpp`, `MenuViewsFeature.cpp`, `MenuScenesNative.cpp`,
+  `RenderDoc.cpp`, `SwitchRegistry.cpp`.
+- RE: `re/membrane` 3fcc5e5 (effects-controllers: the glow is the particle shader geometry).
+
 ## Runs
 
 Stage `membrane` (Opt, this branch), `CS_TEST_BACKGROUND=1`, displays allowed to sleep. m-runs are `membranes`, r-runs refraction.
@@ -146,6 +226,18 @@ Stage `membrane` (Opt, this branch), `CS_TEST_BACKGROUND=1`, displays allowed to
 | fin: d3d11+quick, guest-quick, native-quick, native-d3d12-quick | all passed (native-d3d12-quick against its reference; the others have none, shots looked at) |
 | fin: guest, native-vulkan, native-d3d12 +membranes | passed, no fatal; 9 membrane draws a frame in each, nothing visible |
 
+Round 2, stage `membrane2` (Opt), `CS_TEST_BACKGROUND=1`:
+
+| Run | Result |
+|---|---|
+| mm2-d3d11-rdoc3 (d3d11+membranes-rdoc, `CS_RENDERDOC_CAPTURE_DIR`) | passed; 7 GB capture; pixel history above (capture deleted after) |
+| mm2-guest-dump2/3/4 (guest+membranes, the dump) | passed; latched constants above |
+| mm2-d3d11-mem, mm2-guest-dump4, mm2-nvk-mem2 (`live`) | passed; weapon alike, fire and Detect Life particles only in D3D11 |
+| mm2-nvk-refr, mm2-nvk-refr2, mm2-guest-refr (refraction-toggle) | passed; off returns the armour; on1late/on2 invisible; on1 pink skin transient |
+| mm2-fin: d3d11+quick, guest-quick, native-quick, native-d3d12-quick | all passed (native-d3d12-quick against its reference; shots looked at) |
+
+The d3d11 refraction-toggle cannot run (its `dclf:player-dump` steps need DCLF); rd's `d3d11+writers` shots are the reference.
+
 ## Decisions
 
 - The world's membranes go through the menu scenes family (its ORG Effect program, latch and client), not through DCLF's records:
@@ -153,9 +245,11 @@ Stage `membrane` (Opt, this branch), `CS_TEST_BACKGROUND=1`, displays allowed to
   membrane path. A later port into the forward epoch can reuse `ComputeMembrane`.
 - Refusals are logged, not fatal: the world has membranes the port cannot draw yet, and the engine would draw nothing for them
   either.
-- The port stays on: its draws are cheap (about 9 a frame with an effect on the player) and draw nothing wrong.
+- Round 2: the port is off by default (`CS_DCLF_WORLD_MEMBRANES`). Guest-only with `1`, because native's render point races the
+  game thread; the native capture is a plan above, best done with the particle port that needs the same capture.
+- Round 2: membrane draws stay as they are. They match D3D11's (faint), and the missing glow is the particle shader geometry.
 
-Proposed decision-log line: membrane (R-D2): CS draws the world's membrane group in both graph modes through the menu scenes
-family (`cs.menu-scenes.world-membrane`, deferred+water stage after the composite); the draws land but their colour is far too dark
-(cause open, RenderDoc next); actor refraction narrowed to DCLF's handling of SetRefraction's material copies and of skinned parts'
-refraction class, the engine side and the events are right.
+Proposed decision-log line: membrane2 (R-D2): actor refraction fixed (a resident's kept binding now witnesses its property
+flags); world membranes behind `CS_DCLF_WORLD_MEMBRANES`, off by default (1 guest only, live native for tests; native game-half
+capture planned); the missing actor-effect glow is the effect's particle shader geometry (BSParticleShader technique Particle,
+dropped in graph modes), a separate port.

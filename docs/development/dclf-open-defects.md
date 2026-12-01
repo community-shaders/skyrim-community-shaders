@@ -505,20 +505,19 @@ refuses each, so they join instead of being registered by the engine every frame
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
 
--   **World membranes are drawn too dark to see in graph modes.** Enchantment glows, hit shaders, Detect Life and ghost effects on
-    objects DCLF draws. Since `membrane` CS computes the main pass's membrane group itself in both graph modes
-    (`Native::RenderWorldMembranes`, client `cs.menu-scenes.world-membrane`, after the deferred composite), with the menu path's
-    membrane code. The draws land on the right pixels (about 9 a frame with an effect on the player), but the colour they add is
-    far too small: the `membranes` config's fire and Detect Life shots show nothing where D3D11 shows a strong glow. Constants, fog,
-    textures, blend and depth are checked against the engine (`plans/membrane.md`). Heads and hair (dynamic tri-shapes), lit,
-    projected and block-out membranes and first person get none. **Next:** a RenderDoc capture of the `WorldMembrane` draw
-    (`membranes-rdoc`) against D3D11's membrane draw.
--   **Actor refraction (invisibility) is wrong in graph modes.** d3d11 shows the refraction. In graph modes the parts whose materials
-    `NiAVObject::SetRefraction` replaced with unique copies (armour, weapons) vanish and never come back after refraction is turned
-    off; the skin parts (materials already unique) are never drawn as refraction. The engine's flags, powers and DCLF's set all
-    return to their earlier values (`dclf:player-dump`), and the CPU pipeline does the same, so the events arrive and the stale state
-    is DCLF's handling of the material swap and of the skinned parts' refraction class (`plans/membrane.md`, `refraction-toggle`).
-    **Next:** dump one armour part's object slot, keys and material record before and after, and the skin part's verdict while on.
+-   **Actor shader effects lose their particle glow in graph modes.** Detect Life, fire, frost and shock hit shaders and similar
+    `ShaderReferenceEffect`s draw most of their glow with the effect's own particle shader geometry (BSParticleShader technique
+    Particle, type 10), which the engine draws from `DrawParticleShaderTriShape` (AE 77277) through the grouped alphas. In graph
+    modes that draw is dropped ("engine draws: engine DrawIndexed in DrawParticleShaderTriShape ... was dropped"); the Precipitation
+    family latches only the ENVCUBE techniques. The `membranes` config's fire and Detect Life shots show nothing in guest and native
+    where D3D11 shows strong flames and blue glow. The membrane pass itself is drawn by CS behind `CS_DCLF_WORLD_MEMBRANES` (off by
+    default; guest only, `live` for native tests) and is faint in D3D11 too (`plans/membrane.md`). **Next:** latch the Particle
+    technique in guest as Precipitation latches ENVCUBE, then a native draw from the captured particle geometry; and the membrane
+    port's game-half capture for native (`plans/membrane.md`, "Native capture").
+-   **A refraction toggle's first "on" can draw skin opaque and untextured for several seconds.** The first SetRefraction on the
+    player asks for Lighting pipelines that precompile does not hold; until they build (6 s on a loaded lab) the head, body and
+    hands draw opaque and pink. 600 frames later, and on every later toggle, they draw as refraction like D3D11
+    (`refraction-toggle`, shot `on1` against `on1late`). **Next:** find why the waiting binding draws, or precompile those keys.
 -   **The dynamic-resolution upsample is wrong while a window is sized or moved with an SDK upscaler.** The upscaler is suspended
     then, and the engine's `ISUpsampleDynamicResolution` step stands in. Since `resize` it reads its row (no flat frame), but the
     `dragging` shots of `tabout-drag` and `drag-still` show the render-size image magnified about 2.25x (the 1.5 ratio twice; guest
