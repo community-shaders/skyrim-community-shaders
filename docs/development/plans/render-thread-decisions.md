@@ -2258,3 +2258,19 @@ pushes until the user is back.
      (`game.god_mode`, user request) and turn the performance overlay off. Director merge 9681dcb43; check for 317-318 (/O2,
      dir3, 9681dcb43): quick in four modes, storm-tamriel in guest, native-vulkan and d3d11, tabout in native-vulkan and guest,
      native-vulkan upscalers, full non-unity build passed.
+319. **matcap: DCLF takes material references under the engine's material database lock** ([matcap.md](matcap.md)). The
+     11-19 load crash (guest, executing 0x1ffff under MaterialPort::Capture) fits a freed material: CaptureLeaf read
+     `property->material` and only then took a count, while texture-set swaps on the loading thread and the task-pool drain
+     store a new material and release the old one, which deletes it under the database's spin lock (AE 0x1435ef070, id
+     415284 / SE 528338). `MaterialPort::TakeMaterial` reads and counts under that lock, in CaptureLeaf, ServeMaterialRequests
+     and the transform writer's swap check. A captured material whose vtable lies outside every module is logged and skipped.
+     Not reproduced (7 clean guest loads); the closed window is the evidence. Director merge 8b06770dc.
+320. **fgcost: native's Reflex present markers come from the submission thread** ([fgcost.md](fgcost.md)). Native set
+     PresentStart/End around the render thread's queueing of the present, so Reflex's sleep, which DLSS-G requires, overslept
+     6.5-8.7 ms a frame and the GPU idled a third of the time: DLSS-G halved the rendered rate (the user's 150 -> 88). The
+     queued present carries its render frame id and the submission thread marks the real Present; a native render frame is
+     one Reflex frame; RenderSubmitStart sits at the render's start in every mode. Native Vulkan DLSS-G 2x 83 -> 107 fps (FG
+     off 126), matching guest's cost; native D3D12 136 -> 116. Switches CS_REFLEX_REPORT/SLEEP/RENDER_SIM/PRESENT_ON_SUBMIT;
+     configs fgcost, fgcost-dlss. Director merge f90c863e9; check for 319-320 (/O2, dir3, f90c863e9): quick in four modes,
+     guest menu-main-load, native-vulkan fgcost and fgcost-dlss (foreground, displays held), guest fg, full non-unity build
+     passed; guest resize failed only on the Exponential Height Fog graph_frames expectation, which lead resize owns.
