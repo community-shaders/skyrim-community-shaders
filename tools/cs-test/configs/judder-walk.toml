@@ -8,6 +8,7 @@ extends = ["base"]
 CS_STALL_PROBE = "1"
 
 [run]
+timing = true                # a timing run: it takes the lab's timing hold, so lab builds wait
 timeout_s = 600
 
 # The suite's pinned scene (native-tour): god mode, AI and combat off (the save is a guard fight), 13:00 with time stopped, the

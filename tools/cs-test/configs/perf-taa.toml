@@ -4,6 +4,7 @@
 extends = ["base"]
 
 [run]
+timing = true                # a timing run: it takes the lab's timing hold, so lab builds wait
 exclusive = true             # every lab slot: a frame-rate sample, so no other game runs beside it
 timeout_s = 300
 

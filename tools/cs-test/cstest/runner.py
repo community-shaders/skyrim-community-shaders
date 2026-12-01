@@ -3,13 +3,14 @@
 import copy
 import datetime
 import json
+import math
 import os
 import shutil
 import signal
 import time
 from pathlib import Path
 
-from . import collect, cpuload, flicker, lab as lab_mod, locks, mo2, presentmon, presents as presents_mod, procs, sched as sched_mod, shotref
+from . import collect, cpuload, flicker, holds, lab as lab_mod, locks, mo2, presentmon, presents as presents_mod, procs, sched as sched_mod, shotref
 from .config import diff, resolve
 from .outcome import Final, Watcher, frames_after, read_status, summary_line
 from .paths import CONFIG_DIR, DATA_DIR, LOG_FILE, STATUS_FILE
@@ -366,8 +367,30 @@ def prepare_slot(paths, lab, slot, stage, stage_mod, contract, harness, command,
     return save
 
 
-def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0, slots=None, log=print, config_dir=CONFIG_DIR):
-    """One run. Returns its result dict (or the resolved config on a dry run)."""
+def take_timing_hold(paths, harness, owner, wait_s, log=print):
+    """A timing run's hold on the lab, for the run's length. Returns the owner to release at the end, or None.
+
+    A hold the owner already has is the caller's: the run uses it and leaves it. Another owner's hold is waited for, up to
+    wait_s. Raises HoldError when it is still held then.
+    """
+    held = holds.current(paths)["hold"]
+    if held and held.get("owner") == owner:
+        log(f"Timing hold: {owner} already holds the lab")
+        return None
+    if not holds.wait(paths, owner, "timing run", max_s=wait_s, log=log):
+        raise holds.HoldError(f"the lab is held by {holds.describe(holds.current(paths)['hold'] or {})} (--wait S waits for it)")
+    minutes = math.ceil(harness["timeout_s"] / 60) + math.ceil(wait_s / 60) + 5
+    hold = holds.take(paths, owner, minutes, f"timing run {harness.get('label') or ''}".strip(), pid=os.getpid())
+    log(f"Timing hold: taken by {holds.describe(hold)}")
+    return owner
+
+
+def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0, slots=None, log=print, config_dir=CONFIG_DIR,
+        hold_owner=None, use_hold=True):
+    """One run. Returns its result dict (or the resolved config on a dry run).
+
+    A timing run (harness "timing") takes the lab's timing hold under hold_owner (default: the stage name), unless use_hold is off.
+    """
     schema = load_schema()
     try:
         contract, harness, differences = resolve_with_diff(spec, sets, label, stage, schema, config_dir)
@@ -393,7 +416,19 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
     lab = lab_mod.Lab(paths)
     exclusive = harness["exclusive"]
     command = f"run {spec} {label or ''}".strip()
-    claim = lab_mod.take_slots(lab, lab_mod.slot_count(paths, slots), exclusive, wait_lock, command, log=log)
+    hold_taken = None
+    if harness["timing"] and use_hold:
+        try:
+            hold_taken = take_timing_hold(paths, harness, hold_owner or os.environ.get("CS_TEST_HOLD_OWNER") or stage, wait_lock, log)
+        except (holds.HoldError, locks.LockError) as error:
+            log(f"not-run: {error}")
+            return {"outcome": "not-run", "reason": str(error)}
+    try:
+        claim = lab_mod.take_slots(lab, lab_mod.slot_count(paths, slots), exclusive, wait_lock, command, log=log)
+    except BaseException:
+        if hold_taken:
+            holds.release(paths, hold_taken)
+        raise
     slot = claim.slot
     # However cs-test ends, the game it started ends with it.
     procs.kill_children_with_this_process()
@@ -473,6 +508,9 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         if active:
             active.unlink(missing_ok=True)
         claim.release()
+        if hold_taken:
+            holds.release(paths, hold_taken)
+            log(f"Timing hold: released by {hold_taken}")
 
     if run_dir is None or started is None:
         return {"outcome": final.outcome, "reason": final.reason}

@@ -24,7 +24,9 @@ FIXED = {
     # run.census: the CPU scheduling census beside the run (sched.py), exclusive; run.affinity: the game runs on its first N
     # CPUs (a low-core simulation; 0: all).
     # run.presents: every present from the console PresentMon beside the run (presents.py, pacing.py), exclusive.
-    "run": {"timeout_s": int, "label": str, "stall_s": int, "exclusive": bool, "census": bool, "affinity": int, "presents": bool},
+    # run.timing: a timing run. It takes the lab's timing hold for its length, so lab builds wait (holds.py).
+    "run": {"timeout_s": int, "label": str, "stall_s": int, "exclusive": bool, "census": bool, "affinity": int, "presents": bool,
+            "timing": bool},
     "build": {"stage": str, "shader_cache": str},
     # game.data_files: folders under tools/cs-test/data copied into the slot's Data for the run only (test-only assets).
     "game": {"save": str, "cell": str, "mods_off": list, "autoload_mod": str, "uncapped": bool, "data_files": list},
@@ -349,6 +351,8 @@ def flatten(merged, schema, name):
         "exclusive": bool(run.get("exclusive", False)) or uncapped or presentmon or census or presents,
         "census": census,
         "presents": presents,
+        # The census and the presents list measure timing, so they are timing runs too.
+        "timing": bool(run.get("timing", False)) or census or presents,
         "affinity": run.get("affinity", 0),
         "autoload_off": autoload_mod if autoload_off else "",
         "saved_settings": copy.deepcopy(merged.get("saved_settings", {})),

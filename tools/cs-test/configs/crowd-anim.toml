@@ -4,6 +4,7 @@
 extends = ["base"]
 
 [run]
+timing = true                # a timing run: it takes the lab's timing hold, so lab builds wait
 timeout_s = 420
 exclusive = true
 
