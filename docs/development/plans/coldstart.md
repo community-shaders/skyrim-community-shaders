@@ -142,7 +142,17 @@ Run `1201-031450-coldstart-guest-stall-walk-sw-g` (`guest+stall-walk`, `CS_STALL
 - `34b4ef4ce` test(cs-test): regenerate switches.json from a dump
 - `9b0aa8286` fix(screenshot): wait 30 s before a graph capture is lost
 - `0d2cf1711` test(cs-test): cold-boot config for a first launch
-- the regenerated references (refs.json) and these notes
+- `5bb5d3f3d` test(cs-test): references after the default-preset change
+- these notes
+
+## Final passes (build `0d2cf1711`, label `fin`)
+
+- `d3d11+quick`, `guest+quick`, `native-vulkan+quick`, `native-d3d12+quick`: passed; the three graph modes match their new
+  references. The d3d11 start shot is dark (mean 20.6). Every lead's `d3d11+quick` today reads 10-26 (dir3, matcap, fgcost,
+  confirm, resize), so it comes from the base, not this branch; `d3d11+quick` has no reference to catch it.
+- `guest+resize` twice (the crash's config): no crash. Both failed `cs.exp-height-fog ran on the graph in 26/31 frames, at
+  least 60 expected`, as the base does (`1201-024303-dir3-guest-resize-rs-guest`, matcap's r3 and q); the resize lead's branch
+  passes it.
 
 Changed .cpp files compiled on their own (`Vram/Debug.cpp.obj`, `Screenshot/ORGScreenshot.cpp.obj`). Nothing to push in
 submodules.
