@@ -277,8 +277,7 @@ namespace Simulation::Lane
 			void* g_stages = nullptr;                    // BSThreadStagesManager, from the reset call
 			bool g_resetSkipped = false;                 // main thread: this pass did not reset the stage events
 			float g_laneGame = 0.0f, g_laneReal = 0.0f;  // the overlapped step's time, for the join's work and its message
-			std::atomic<bool> g_window{ false };         // the read window is open (main thread opens it)
-			bool g_entryWindow = false;                  // main thread: the window was opened at Main::Update's entry
+			std::uint32_t g_entryWindow = 0;             // main thread: the window open after Main::Update's entry (its id), closed at the stage reset
 			std::atomic<bool> g_reading{ false };        // the window is open and its writers in flight have ended: nothing may write
 			// The watch on scene writes (with the writer publish observe mode's node pass hooks): node passes on other threads while reading.
 			std::atomic<std::uint64_t> g_npcRootWrites{ 0 }, g_nodeWrites{ 0 }, g_npcRootWritesBeside{ 0 };
@@ -306,9 +305,15 @@ namespace Simulation::Lane
 			std::atomic<bool> g_aiPending{ false }, g_postAiPending{ false };
 			float g_aiDelta = 0.0f;
 
-			// The read window and the writers: bit 31 is the open window, the rest the writers in flight.
+			// The read window and the writers in one word: bit 31 is the open window, bits 16-30 the open window's number, bits 0-15 the
+			// writers in flight. A window's id is its open bit and number. A close names the window it ends, so a copy group that ends on a
+			// worker after the main thread opened the next window does not close that one.
 			constexpr std::uint32_t kOpen = 0x80000000u;
+			constexpr std::uint32_t kNumberMask = 0x7FFF0000u, kNumberOne = 0x00010000u, kCountMask = 0x0000FFFFu;
+			constexpr std::uint32_t kIdMask = kOpen | kNumberMask;
 			std::atomic<std::uint32_t> g_gate{ 0 };
+			std::uint32_t g_nextNumber = 0;                   // main thread: the last window's number
+			std::atomic<std::uint32_t> g_captureWindow{ 0 };  // the window the update's capture opened, which its copy group's end closes
 			thread_local std::uint32_t t_writerDepth = 0;
 			thread_local bool t_counted = false;
 			// Runs on the writer's thread once its outermost writer span ends, after the read window may open (AfterWriter).
@@ -446,7 +451,7 @@ namespace Simulation::Lane
 						t_counted = false;
 						g_lastWriterEndNs.store(NowNs(), std::memory_order_relaxed);
 						const auto s = g_gate.fetch_sub(1, std::memory_order_acq_rel) - 1;
-						if ((s & kOpen) && (s & ~kOpen) == 0)
+						if ((s & kOpen) && (s & kCountMask) == 0)
 							g_gate.notify_all();
 					}
 					// Outside the span: a reader of what the writer wrote does not hold the read window.
@@ -490,53 +495,69 @@ namespace Simulation::Lane
 			}
 			std::atomic<std::uint64_t> g_freeSkipped{ 0 }, g_pluginWindows{ 0 };
 
-			/** @brief Main thread: the read window opens; it waits for the writers in flight. Nothing waits while no tail runs. */
-			void OpenWindow(WindowSite a_site)
+			/**
+			* @brief Main thread: the read window opens; it waits for the writers in flight. Nothing waits while no tail runs. Returns the id
+			* of the window open on return (this one, or one already open), or 0.
+			*/
+			std::uint32_t OpenWindow(WindowSite a_site)
 			{
-				if (!g_outstanding.load(std::memory_order_acquire) || g_window.load(std::memory_order_relaxed) || !OnMainThread())
-					return;
+				if (!g_outstanding.load(std::memory_order_acquire) || !OnMainThread())
+					return 0;
+				auto s = g_gate.load(std::memory_order_acquire);
+				if (s & kOpen)
+					return s & kIdMask;
 				if (const auto& free = Free(); free.free) {
 					const bool plugin = (a_site == WindowSite::Entry && free.cbpc) || (a_site == WindowSite::TempEffects && free.smp);
 					(plugin ? g_pluginWindows : g_freeSkipped).fetch_add(1, std::memory_order_relaxed);
 					if (!plugin)
-						return;
+						return 0;
 				}
-				g_window.store(true, std::memory_order_relaxed);
+				g_nextNumber = (g_nextNumber + kNumberOne) & kNumberMask;
+				if (!g_nextNumber)
+					g_nextNumber = kNumberOne;
+				const std::uint32_t id = kOpen | g_nextNumber;
+				// Only the main thread opens, so the window is still closed here; writers may come and go.
+				while (!g_gate.compare_exchange_weak(s, (s & kCountMask) | id, std::memory_order_acq_rel, std::memory_order_acquire)) {}
+				s = (s & kCountMask) | id;
 				g_stats.windows.fetch_add(1, std::memory_order_relaxed);
-				auto s = g_gate.fetch_or(kOpen, std::memory_order_acq_rel) | kOpen;
-				if (!(s & ~kOpen)) {
+				if (!(s & kCountMask)) {
 					g_reading.store(true, std::memory_order_release);
-					return;
+					return id;
 				}
 				const auto start = NowNs();
 				g_stats.windowWaits.fetch_add(1, std::memory_order_relaxed);
-				bool warned = false;
-				while (s & ~kOpen) {
-					// A writer holds nothing the main thread needs at its start, so this ends; the warning names a hang if it does not.
-					if (!warned && NowNs() - start > 200'000'000ull) {
-						logger::warn("[Lane] tail: the read window has waited 200 ms for {} tail writers", s & ~kOpen);
-						warned = true;
-					}
+				// The last writer's end notifies while the window is open; a close of this window (CloseWindow) notifies too.
+				while ((s & kIdMask) == id && (s & kCountMask)) {
 					g_gate.wait(s, std::memory_order_acquire);
 					s = g_gate.load(std::memory_order_acquire);
 				}
 				const auto waited = NowNs() - start;
 				g_stats.windowWaitNs.fetch_add(waited, std::memory_order_relaxed);
 				AddMax(g_stats.windowWaitMaxNs, waited);
+				if ((s & kIdMask) != id)
+					return 0;
 				g_reading.store(true, std::memory_order_release);
+				return id;
 			}
 
-			/** @brief Any thread: the read window closes; the waiting writers go on. Counts a breach if a writer is inside. */
-			void CloseWindow()
+			/**
+			* @brief Any thread: the read window closes (a_id: only that window, 0: any); the waiting writers go on. Counts a breach if a
+			* writer is inside.
+			*/
+			void CloseWindow(std::uint32_t a_id = 0)
 			{
-				if (!g_window.exchange(false, std::memory_order_acq_rel))
-					return;
+				auto s = g_gate.load(std::memory_order_acquire);
+				do {
+					if (!(s & kOpen) || (a_id && (s & kIdMask) != a_id))
+						return;
+				} while (!g_gate.compare_exchange_weak(s, s & kCountMask, std::memory_order_acq_rel, std::memory_order_acquire));
 				g_reading.store(false, std::memory_order_release);
-				const auto s = g_gate.fetch_and(~kOpen, std::memory_order_acq_rel);
-				if (s & ~kOpen)
+				if (s & kCountMask)
 					g_stats.windowBreaches.fetch_add(1, std::memory_order_relaxed);
 				g_gate.notify_all();
 			}
+
+			bool WindowOpen() { return (g_gate.load(std::memory_order_acquire) & kOpen) != 0; }
 
 			// ---- the frame-delta reads inside the tail ----
 			//
@@ -1310,8 +1331,7 @@ namespace Simulation::Lane
 					// Async: list 4 ended since the last tick; list 5 starts now rather than at the next tick or join.
 					if (g_stepAsync.load(std::memory_order_acquire))
 						RunHead(false);
-					OpenWindow(WindowSite::Entry);
-					g_entryWindow = g_window.load(std::memory_order_relaxed);
+					g_entryWindow = OpenWindow(WindowSite::Entry);
 					func(a_main);
 				}
 				static inline REL::Relocation<decltype(thunk)> func;
@@ -1323,8 +1343,8 @@ namespace Simulation::Lane
 				static void thunk(void* a_stages)
 				{
 					// The entry's window ends at the body's first call: the plugins' entry work is done.
-					if (std::exchange(g_entryWindow, false))
-						CloseWindow();
+					if (const auto id = std::exchange(g_entryWindow, 0u))
+						CloseWindow(id);
 					g_stages = a_stages;
 					g_resetSkipped = false;
 					if (g_outstanding.load(std::memory_order_acquire)) {
@@ -2019,7 +2039,7 @@ namespace Simulation::Lane
 			return;
 		// The step writes only Havok state: the Cell animations job's writer span lets the read window open while it runs.
 		const auto s = Tail::g_gate.fetch_sub(1, std::memory_order_acq_rel) - 1;
-		if ((s & Tail::kOpen) && (s & ~Tail::kOpen) == 0)
+		if ((s & Tail::kOpen) && (s & Tail::kCountMask) == 0)
 			Tail::g_gate.notify_all();
 		Tail::g_stats.stepPauses.fetch_add(1, std::memory_order_relaxed);
 	}
@@ -2033,17 +2053,20 @@ namespace Simulation::Lane
 
 	void OpenReadWindow()
 	{
-		// Free: the capture ends HDT-SMP's window instead.
+		// Free: the capture ends HDT-SMP's window instead, and the copy group's end closes nothing.
 		if (Tail::Free().free) {
+			Tail::g_captureWindow.store(0, std::memory_order_release);
 			Tail::CloseWindow();
 			return;
 		}
-		Tail::OpenWindow(Tail::WindowSite::Capture);
+		Tail::g_captureWindow.store(Tail::OpenWindow(Tail::WindowSite::Capture), std::memory_order_release);
 	}
 
 	void CloseReadWindow()
 	{
-		Tail::CloseWindow();
+		// Only the window the capture read under: the main thread may have opened the next update's since.
+		if (const auto id = Tail::g_captureWindow.exchange(0, std::memory_order_acq_rel))
+			Tail::CloseWindow(id);
 	}
 
 	void SetAfterWriter(void (*a_callback)())
