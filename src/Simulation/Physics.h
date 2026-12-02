@@ -31,7 +31,16 @@ namespace Simulation::Physics
 	/** @brief The input set is on (queue, and async until H2). Any thread. */
 	bool QueueOn() noexcept;
 
-	/** @brief At plugin load, before Simulation::Lane::Install: the hooks of the chosen stage. */
+	/** @brief A step runs on another thread than the calling one. False when nothing is installed. Any thread. */
+	bool StepRunning() noexcept;
+
+	/** @brief Inside a counted segment: the 10 s after a test mark, or from the start until the first mark. Any thread. */
+	bool InSegment() noexcept;
+
+	/**
+	* @brief At plugin load, before Simulation::Lane::Install: the hooks of the chosen stage. With CS_HAVOK_SPLIT off, the step's
+	* timings and segment tables only when Simulation::PhysicsCost wants them (PhysicsCost.h).
+	*/
 	void Install();
 
 	/** @brief At kDataLoaded: the listener hooks and the test command. */

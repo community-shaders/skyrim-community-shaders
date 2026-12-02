@@ -1,0 +1,64 @@
+# havokcost (havok-design.md S3): the Havok step's and the ragdoll loop's cost in a fight and after `killall`. The save's guard
+# fight with AI and combat on, god mode, twenty melee bandits placed at the player; a mark ("fight") ten seconds in, then
+# `killall` and a mark ("ragdoll") right after, so the [Physics] and [PhysicsCost] tables cover ten seconds of each. Set
+# cs.havok_timing=true (or any Havok cost switch) for the tables. Compose it, native-vulkan+ragdoll-cost.
+extends = ["base"]
+
+[run]
+timing = true                # a timing run: it takes the lab's timing hold, so lab builds wait
+timeout_s = 300
+exclusive = true
+
+[game]
+uncapped = true
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.placeatme 1bcd8 20"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 5
+do = "mark"
+arg = "fight"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 11
+do = "console"
+arg = "killall"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mark"
+arg = "ragdoll"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 11
+do = "shot"
+arg = "ragdoll-cost"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["ragdoll-cost"]

@@ -63,6 +63,7 @@ The shipped configs:
 | `guest`, `native-vulkan`, `native-d3d12` | the three modes; guest and native run every port |
 | `d3d11` | plain D3D11 mode, the render graph off (`CS_ORG=0`); compose it, `d3d11+quick` |
 | `quick` | god mode, a shot 60 frames after world-ready, then exit; compose it, `native-vulkan+quick` |
+| `ragdoll-cost` | havokcost (havok-design.md S3): the guard fight with twenty bandits placed, a mark (`fight`) ten seconds in, `killall` and a mark (`ragdoll`); the `[Physics]` and `[PhysicsCost]` segment tables time the step, its psi steps and the ragdoll loop; set `cs.havok_timing=true` or a Havok cost switch; timing run; compose it, `native-vulkan+ragdoll-cost` |
 | `ragdolls` | Havok-heavy (sched-p3.md): the save's guard fight with AI and combat on for ten seconds, then `killall`, a shot 300 frames later; the engine job counts check every list; compose it, `d3d11+ragdolls`, `native-vulkan+ragdolls` |
 | `physics-parity` | havokq (havok-design.md S1): lockstep, a fixed 16.667 ms time step, AI off, `killall` and three Firebolts; `physics.bodies` logs every non-fixed body within 4000 units with a hash before and 150, 300 and 600 frames after; compare `cs.havok_split=off` with `queue`; compose it, `native-vulkan+physics-parity` |
 | `guest-quick`, `native-quick`, `native-d3d12-quick` | the old quick scenarios |
