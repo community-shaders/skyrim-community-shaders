@@ -128,12 +128,13 @@ mod's workaround goes in its own file in `src/Compat/` and reads `IsLoaded` ther
 
 These mod checks are spread across CS today. The batch leads move the ones their mods touch:
 
-- `src/Simulation/Lane.cpp` (`Free()`): the free publication's read windows for CBPC (`cbp.dll`) and HDT-SMP (`hdtSMP64.dll`).
-- `src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp`: the same two DLLs, logged at install.
-- `src/Simulation/Physics.cpp` (data loaded): the Havok async block list, `cs.havok_async_block` / `CS_HAVOK_ASYNC_BLOCK`,
-  default `Precision.dll;activeragdoll.dll;SmoothCam.dll;TrueDirectionalMovement.dll`. While one is loaded, async acts as
-  queue.
-- `src/Simulation/PhysicsCost.cpp`: Improved Camera (`ImprovedCameraSE.dll`) for the lease wait.
+- Moved by the actors batch (detection through the registry; the workarounds stay where they are):
+  - `src/Simulation/Lane.cpp` (`Free()`): the free publication's read windows for CBPC and HDT-SMP.
+  - `src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp`: the same two, logged at install.
+  - `src/Simulation/Physics.cpp` (data loaded): the Havok async block list is `Compat::HavokAsyncBlock()` (Precision, PLANCK,
+    SmoothCam). `cs.havok_async_block` / `CS_HAVOK_ASYNC_BLOCK` still replaces it with DLL names. While one is loaded, async
+    acts as queue.
+  - `src/Simulation/PhysicsCost.cpp`: Improved Camera for the lease wait.
 - `src/Features/DrawcallLimitFix/Integrations/ImprovedCamera/`: DCLF's Improved Camera integration (late poses, hidden
   parts), and its native-mode issues in [known-mod-issues.md](known-mod-issues.md).
 - `src/Features/SkySync.cpp`: EVLaS (`EVLaS.dll`).
@@ -149,4 +150,44 @@ its own companion DLL.
 
 ## Findings
 
-None yet. Each batch lead adds a section per mod: modes tested, category, cause, approach, and the decision-log line.
+Each batch lead adds a section per mod: modes tested, category, cause, approach, and the decision-log line.
+
+### Actors, animation and the scene graph (lead compat-actors, 2026-12-02)
+
+Runs are `C:\Modding\CS-AB\runs\1202-06*-cact-*` (stage `cact`, branch `test/compat-actors`), with the whole batch on unless the
+label names one mod:
+
+- `ca-d3d11`, `ca-guest`, `ca-nvk`, `ca-nd12`: the four modes, all passed.
+- `ca-obs`, `ca-obs-nomods`: `cs.sim_snapshot=observe`, with and without the batch.
+- `ca-par`, `ca-par-nomods`, `ca-par-sds`, `ca-par-ied`: DCLF's mirror parity and compatibility monitor (`dclf.parity`,
+  `dclf.player_parity`, `org.mismatch_fatal=false`; a CritterMarker missed-detach mismatch fails these without the batch too).
+- `ca-sds`, `ca-sds-fix*`: Simple Dual Sheath alone.
+- `ca-read` (`cs.sim_snapshot=read`), `ca-async`, `ca-async-nb`, `ca-async2` (`cs.havok_split=async`).
+
+Shots were compared with d3d11's. Bursts through the draw, the walk, the fight and the interior face showed no one-frame
+geometry; their flickering tiles are the fight's motion, as without the batch. The compatibility monitor and the observe records
+were the checks for writes CS does not see.
+
+| Mod | Category | What it hooks | Evidence | Approach |
+|---|---|---|---|---|
+| Immersive Equipment Displays | works everywhere (as tested) | Release3D, biped removal, weapon node creation, Load3D clones, armor update, lighting call sites, the behaviour graph update call sites (its own weapon graphs), D3D11 creation and Renderer::End's timer call (its ImGui window); a per-update task that updates actors on its own worker threads (node transforms, visibility) while the main thread waits | shots match d3d11 in every mode; alone it trips no monitor check; observe: 2 of 1.7M actor rows (a guard's `Shield:0` and `Symbol`, 1.4 and 2.1 units) moved after the actor job's publish, the only rows that differ from the run without the batch | its direct hidden stores are Simple Dual Sheath's gap, but none showed with its default configuration. Its window (Backspace) was not checked: its input hook does not see the harness's `key` event. It draws with ImGui on the engine's D3D11 device, as dMenu does (render batch). For `read`/`free`, its node-override writes need `NotifyWritten(SWF_FIELD_TRANSFORM)` (external-mod-requirements.md) |
+| Simple Dual Sheath | broken in guest and native; fixable on CS's side (partly done) | the biped weapon attach (scabbard get, attach, detach, staff and shield nodes), `RemoveWeaponScabbard`, `SetEquipSlot`, shield hiding on sit, the left hand's graph variables; re-parents weapons from its own task on draw and sheathe | two swords sheathed: the left-hand sword on the right hip is in d3d11 and missing in guest and native (`ca-sds*` walk shots). The monitor flags a hidden change with no hook only with this mod (`ca-par-sds`); mirror parity names `'Weapon (00012EB7)': hidden` | the mod shows the weapon with a direct store. `src/Compat/SimpleDualSheath.cpp` reports it through SWF's `Write` (mirror misses 6 to 0), but the sword is still not drawn: a DCLF gap for geometry attached hidden and shown by a plugin write, which the mod's own `Write` would hit too (known-mod-issues.md). Mod side: `Write(SWF_WRITE_HIDDEN)` |
+| Animated Armoury (DAR version) | works everywhere (as tested) | no DLL: a plugin, meshes and DAR animations that OAR loads | loads; its weapons were not equipped, and its behaviour animations need Nemesis or Pandora | none |
+| Open Animation Replacer | works everywhere | clip generator, synchronized clip and behaviour graph vfuncs (on the engine's animation jobs), clip loading, the Havok heap size, Main::Update's nullsub call, input, D3D11 creation and Renderer::End's timer call (its ImGui editor) | no scene graph writes; shots and bursts match; observe shows no extra rows | none. Its editor window was not opened |
+| Animation Motion Revolution | works everywhere | clip generator activate and deactivate, motion and rotation data processing, `bhkCharacterStateOnGround::SimulateStatePhysics` (the character controller, in the movement jobs) | as above; no scene graph or render hooks | none |
+| Animation Queue Fix | works everywhere | one call in the animation file database's load (the queue update under its lock) | no scene, render or Havok use | none |
+| True Directional Movement | works everywhere | input, camera states and PlayerCamera, Character and PlayerCharacter Update, UpdateAnimation and ProcessTracking, rotation and head-track call sites, projectile vfuncs and init; Main::Update's nullsub call | shots and walk and fight bursts match. Its directional sets need Nemesis; target lock and bows were not exercised. `ca-async-nb` ran 4,729 Havok steps in the tail with the probes on: no TDM caller took the world lock beside a step (the only main-thread lock beside one was HDT-SMP's, 3 times) | none. **Removed from the Havok async block list:** its one world cast (projectile init, with target lock) takes the world's read lock, so it waits for a step; its controller writes (`acrobatics`, from Main::Update) and reads (`wantState`, `forwardVec`, `speedPct`) are fields the movement jobs use, not the step; its `hkpWorld::gravity` read is a constant |
+| Expressive Facegen Morphs | works everywhere | no DLL: a plugin and tri morphs for the face morphs | the morphs run in the engine's face morph job, which DCLF's face snapshots copy from; face shots match | none |
+| High Poly Head | works everywhere | no DLL: an ESM and head meshes | face and interior face shots match d3d11 | none |
+| NPC AI Process Position Fix | works everywhere | no engine hooks: wait, sleep, fast travel and map menu event sinks that move NPCs with the engine's MoveTo functions | the fast travel to Riverwood and the shots after it match; its log shows the sinks registered and no move (the travel was under its 2-hour trigger) | none |
+| Actor Limit Fix | works everywhere | closed source: raises the face morph (128) and mover (256) limits and the distance-ordered actor array (512) | face shots with bandits and in Dragonsreach match; DCLF copies morphs per head, with no fixed limit | none |
+
+**Switches.** With `cs.sim_snapshot=read` the batch passes with the same shots and bursts (`ca-read`). With
+`cs.havok_split=async` it passes; TDM's presence made async act as queue (`ca-async`), and now it runs (`ca-async2`).
+`cs.sim_snapshot=observe` with the batch differs from without it only in the two IED rows above, which matter only for `read`
+and `free`.
+
+**Proposed decision-log line:** "Phase 5 actors batch: True Directional Movement leaves the Havok async block list (its one world
+cast is read-locked; no TDM world lock beside 4,729 tail steps). CBPC, HDT-SMP, Improved Camera and the block list are detected
+through src/Compat. Simple Dual Sheath's direct hidden stores are reported through SWF's Write from src/Compat; its sheathed
+left sword is still missing in guest and native (a DCLF gap for geometry attached hidden), open."

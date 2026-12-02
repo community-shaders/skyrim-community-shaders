@@ -183,3 +183,30 @@ plugins or Papyrus scripts ask for. Only RaceMenu sees all of them.
 | Change in OBody | Where | DCLF workaround it removes |
 | --- | --- | --- |
 | `NotifyWritten(geometry, SWF_FIELD_SKIN)` for each skinned geometry of the actor after `ApplyBodyMorphs` | `OBody::ApplyMorphs` | `CreateDeepCopy` watch, for OBody's morphs |
+
+## Simple Dual Sheath
+
+Based on the public source (`github.com/SlavicPotato/SimpleDualSheath`, 1.5.9).
+
+When a dual-wielded actor sheathes or draws, `Controller::ProcessWeaponDrawnChange` moves the left-hand weapon between the
+`SHIELD` node and its sheath node (`AttachToNode`) and then shows it with `SetVisible(true)`, a direct store to the hidden bit.
+Its scabbard hook (`GetScabbardNode_Hook`) shows the left scabbard the same way. No engine store runs, so SWF sends no hidden
+event and DCLF's mirror keeps the weapon hidden. In guest and native the left-hand sword is missing from its sheath.
+
+**Needed:** show and hide through SWF: `swf->Write(SWF_WRITE_HIDDEN, node, 0)` in place of `SetVisible(true)` (and `1` for a
+hide), on the thread that makes the store, with `SetVisible` kept as the fallback when `SWF_Connect` returns null.
+
+**CS's workaround until then** (`src/Compat/SimpleDualSheath.cpp`): every child attached while hidden is compared with its live
+bit at the next idle main tick, and one shown since is reported with `Write`. It corrects the mirror's bit, but the sword is
+still not drawn (mod-compatibility.md, Simple Dual Sheath), so the mod's own `Write` would hit the same gap.
+
+## Immersive Equipment Displays
+
+Based on the public source (`github.com/SlavicPotato/ied-dev`, 1.7.4).
+
+IED shows and hides its displays and skeleton nodes with direct stores (`ObjectEntryBase::State::SetVisible`,
+`INodeOverride::ApplyNodeVisibility`, `IObjectManager`'s `SetVisible` and `SetHidden`), so these flips send no hidden event either.
+None showed with the default configuration in the compat-actors runs. **Needed:** the same `Write(SWF_WRITE_HIDDEN, ...)` as
+Simple Dual Sheath. Its node-override transforms are written from its worker threads inside its own main-thread task, after the
+engine's actor update; reporting them with `NotifyWritten(node, SWF_FIELD_TRANSFORM)` would keep the simulation publication's
+actor records exact (`cs.sim_snapshot` read and free).
