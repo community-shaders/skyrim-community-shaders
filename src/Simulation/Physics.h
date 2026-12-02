@@ -31,13 +31,26 @@ namespace Simulation::Physics
 	/** @brief The input set is on (queue, and async until H2). Any thread. */
 	bool QueueOn() noexcept;
 
-	/** @brief At plugin load, before Simulation::Lane::Install: the hooks of the chosen stage. */
+	/** @brief A step runs on another thread than the calling one. False when nothing is installed. Any thread. */
+	bool StepRunning() noexcept;
+
+	/** @brief Inside a counted segment: the 10 s after a test mark, or from the start until the first mark. Any thread. */
+	bool InSegment() noexcept;
+
+	/**
+	* @brief At plugin load, before Simulation::Lane::Install: the hooks of the chosen stage. With CS_HAVOK_SPLIT off, the step's
+	* timings and segment tables only when Simulation::PhysicsCost wants them (PhysicsCost.h).
+	*/
 	void Install();
 
 	/** @brief At kDataLoaded: the listener hooks and the test command. */
 	void OnDataLoaded();
 
-	/** @brief Main thread, right after a decoupled lane step's bhkWorld::SetFrameDelta call: the step's time inputs for the set. */
+	/**
+	 * @brief Main thread, right after a decoupled lane step's bhkWorld::SetFrameDelta call. Keeps the lane step's whole time in
+	 * the Havok step against the psi-step cap (on unless CS_HAVOK_KEEP_STEP_TIME=0, whatever CS_HAVOK_SPLIT is), then records
+	 * the step's time inputs for the input set.
+	 */
 	void OnLaneStepTime() noexcept;
 
 	/** @brief Main thread, a test mark: logs the segment's tables and starts a new segment named a_label. */

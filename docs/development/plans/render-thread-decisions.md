@@ -2411,3 +2411,54 @@ pushes until the user is back.
      wetness, SkinMaterials and PoseBack still read live; Shield/Symbol items; U1's plugin window (removal step 2).
      Director merge dd5cf1db6. Check (/O2, dir3, dd5cf1db6): quick in four modes, read mode in native-vulkan quick, pose-watch
      and first-person-switch and guest lane-combat, native-vulkan refraction-toggle, full non-unity build passed.
+336. **havokq: Havok observe probes and the per-step input set (H1)** ([havokq.md](havokq.md)). `CS_HAVOK_SPLIT=observe`
+     measures the step and its parts, psi steps, the world lock's users by thread and caller, keyframed drives, setters,
+     callbacks and the damage drain; `queue` applies keyframed drives (SE 76268 / AE 78100) and the lane step's time on the
+     stepping thread at the step's start. S0: simType 2 single-threaded, 3 psi steps a step; only `FOCollisionListener` runs
+     game code on the step; the 1.5x step slowdown is CPU sharing; the damage array drains on the Cell animations thread; the
+     main tick's first world lock (`bhkCharProxyController::Unk_09`) and unlocked player body reads would make an async step
+     wait 0.13 / 0.32 / 0.51 ms a main-only pass (H2 moves them). `queue` passes ragdolls, lane-combat, river-footing(-frames),
+     stall-walk, pose-watch, crowd-anim and quick in four modes, rates within noise. Exact lockstep parity cannot be shown (off
+     against off already differs from a save load); off against queue within the off/off spread is the criterion.
+     Director merge fdb473f26 (Lane.cpp include conflict resolved). Check (/O2, dir3, fdb473f26): quick in four modes, queue
+     ragdolls, river-footing and lane-combat, physics-parity off, read + queue quick, full non-unity build passed.
+337. **particles: actor effects' particle glow and native membranes from the game half** ([particles.md](particles.md)).
+     Guest latches `DrawParticleShaderTriShape`'s Particle techniques into the precipitation family; native draws
+     `TicketPart::EffectParticles` after the blended draw, with the world pass's viewport (`LatchViewport` read a stale
+     shadow viewport outside a world pass scope). Native draws world membranes from `TicketPart::WorldMembranes` through the menu
+     path's code via a facts view; render-half game-mutated reads 0. `CS_DCLF_WORLD_MEMBRANES` is on by default and `live` is
+     gone. Left: a new particle technique's first frame is dropped while its program builds; head and hair, lit, projected and
+     first-person membranes. Director merge 3b07bda97. Check (/O2, dir3, 3b07bda97): quick in four modes, membranes in four
+     modes, menu-scenes in guest and native-vulkan, native-vulkan ui-menus2, guest refraction-toggle, full non-unity build
+     passed; native-d3d12 menu-scenes failed twice on one untextured frame after the journal closes (open defect; no older run).
+338. **A decoupled lane step keeps its whole Havok time by default** (user, 2026-12-01; havokq.md). SSE Display Tweaks sizes
+     Havok's psi step from the main passes' frame time, so a decoupled lane step overflowed the cap into the carry, which
+     main-only passes spent: physics ran 20-25% slow. `Physics::KeepLaneStepTime` gives the lane step its whole time in the
+     same psi steps (each at most 1/30 s) whatever `CS_HAVOK_SPLIT` is; `CS_HAVOK_KEEP_STEP_TIME=0` restores the engine's cap.
+     Native Vulkan crowd-anim: 10.0 s of lane time advanced the world 10.0 s (7.5 s with the switch at 0). Also: cs-test's
+     runner tests expect `FirstTimeSetupCompleted` and switches.json is in the writer's format. The non-unity build now runs
+     only for batches that add `.cpp` files or move code, otherwise every fourth batch (user). Commit ab95911cd. Check (/O2,
+     dir3, 84454ca65): quick in four modes, native-vulkan ragdolls, river-footing, lane-combat, stall-walk, crowd-anim
+     observe with the switch on and off, guest river-footing, full non-unity build passed.
+339. **snapobj: the publication's object family (phase 3 lead B)** ([snapobj.md](snapobj.md)). Non-actor movers publish their
+     rows' transform half at each writer's end (graph animation, the cells' world passes, reference moves, projectiles, feature
+     move reports, and Animated cell object update's end, detoured directly); the four Lighting/effect material controllers
+     publish emissive multiplier and material/base alpha after each update (99.5% equal and dropped). Read takes objects from
+     the sealed step and properties latest-wins until lead C seals the structure (sealed property records lit first-person hands
+     for a frame). Observe: 0 mismatches for graph animation, Havok job, reference moves and properties; the rest are named
+     (a writer ahead of graph animation, render-side previous/flags, reattached 3D, particle ordered nodes). Havok children
+     propagate inside Animated cell object update (unblocks H2); properties are collected at the controllers' update. Cost
+     within noise. Left for B2: the writer ahead of graph animation, ShadowBuild's UV index with its texcoords,
+     TextureTransformsPool, emissive colours, temp effects, material captures. Director merge a9dc20da2. Check (/O2, dir3,
+     10cb24c5e): quick in four modes; read in native-vulkan quick, native-river and first-person-switch, guest forest-walk;
+     native-vulkan menu-scenes; passed (no non-unity build: no new .cpp files).
+340. **shake: the decoupled lane holds a standing player's height between lane steps** ([shake.md](shake.md); user report). The
+     vertical camera shake in uncapped runs (crowd-anim, so it looked tied to NPCs) was the lane: on main-only passes the
+     player's 3D update (SE 39446 / AE 40522 +0x21) moves the location by the animation's motion, slightly down when standing,
+     and nothing resets it until the next lane step: a 60 Hz sawtooth of 0.3-0.6 units the camera follows, in every mode above
+     60 passes, d3d11 included; lockstep and walking are smooth. A call hook there puts the location's height back on the
+     controller's ground plane under the new x/y on decoupled passes with the player grounded (gaps over 4 units left alone);
+     `CS_SIM_LANE_GROUND`, on by default. Camera saw 0.2-0.4 -> ~0 in native Vulkan, guest and d3d11 at n0/n40/n80.
+     lane-combat's camera jitter while hit and shoved is the engine's (d3d11 shows it; decision 8). Tools: shake.py,
+     shake-crowd. Director merge 63438adf9. Check (/O2, dir3, 63438adf9): quick in four modes, native-vulkan shake-crowd,
+     lane-combat, river-footing, guest judder-walk passed.

@@ -53,6 +53,9 @@ geometry captured on the game half. Expected gain: every actor shader effect's g
 
 ### The gate
 
+Since lead particles2 (`particles.md`): on by default, native draws from the game half's copy (`TicketPart::WorldMembranes`),
+`0` turns it off, and `live` is gone. Round 2's gate was:
+
 `CS_DCLF_WORLD_MEMBRANES` (DCLF feature switch, registered by MenuViews; `dclf-validation.md`, `switches.json`), read at install:
 - unset or 0 (default): graph modes draw no world membranes;
 - 1: guest draws them (its render point is on the game thread, so the live reads are safe); native logs once and draws none;
@@ -61,7 +64,7 @@ geometry captured on the game half. Expected gain: every actor shader effect's g
 `CS_DCLF_WORLD_MEMBRANES_DUMP=N` (diagnostic) logs every latched constant row and the frame rows of the first frame with N or more
 membrane draws. The `membranes` and `membranes-rdoc` configs set `live`.
 
-### Native capture (plan, not built)
+### Native capture (built by lead particles2, `particles.md`)
 
 Native's render thread may read only what the game half captured. What `RenderWorldMembranes` reads live today, and how to capture it
 as a DCLF ticket part (`RegisterTicketPart`, like `TicketPart::WaterScene`), on the game thread after the temp effects update:

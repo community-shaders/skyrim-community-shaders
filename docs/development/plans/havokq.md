@@ -210,8 +210,8 @@ despite the hold (another session's builds).
   - The collision damage drain moves into the tail with the step: journal it, or keep it at the join.
   - Probe the paths S0 did not exercise: the player's swim (`PlayerCharacter::ProcessInWater`), telekinesis, traps.
   - Hard sets during loads from loader threads (2.3): count which bodies are in the world.
-  - The cap-raise fix (2fdcd8de9) is `queue` behaviour today. It is a lane bug (physics runs 20-25% slow in decoupled native with
-    Display Tweaks) and could apply with the switch off; that changes the default behaviour, so it is main's or the user's call.
+  - The cap-raise fix (2fdcd8de9) now runs whatever `CS_HAVOK_SPLIT` is (user, 2026-12-01): `Physics::KeepLaneStepTime`, off
+    only with `CS_HAVOK_KEEP_STEP_TIME=0`. It was a lane bug: physics ran 20-25% slow in decoupled native with Display Tweaks.
 - **For H3 (cost):** at n80 the step and Ragdoll post physics are about equal (0.75 / 0.9 ms quiet), and list 3's movement jobs
   wait about 2 ms a lane step (summed) on each other's world write locks (2.2). Fanning out the ragdoll loop will meet the same lock.
 - **Parity tooling:** exact lockstep parity needs a deterministic scene; until then compare against the off/off spread (3.2).

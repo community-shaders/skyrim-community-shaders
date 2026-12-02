@@ -22,6 +22,15 @@ The fixes below are in the code. No recorded run has yet shown the check that co
 
 Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Details in `plans/confirm.md`.
 
+-   **Actor shader effects' particle glow, and native's world membranes (graph modes).** Confirmed 2026-12-01 (lead particles2,
+    `plans/particles.md`). Detect Life's and a fire hit's glow is the effect's particle shader geometry, which graph modes dropped
+    at `DrawParticleShaderTriShape`. Guest now latches those draws into the precipitation client; native draws them from the frame
+    ticket (`TicketPart::EffectParticles`) after the blended draw. Native's world membranes are drawn from the game half's copy
+    (`TicketPart::WorldMembranes`), and `CS_DCLF_WORLD_MEMBRANES` is on by default. The `membranes` shots' flames and blue glow
+    match D3D11 in guest, native-vulkan and native-d3d12 (q5-guest, q4-nvk, q5-d3d12 against mm2-d3d11-mem); the detector's
+    render-half game-mutated reads stay 0 (q4-nvk). Left: the first draw of a new particle technique can go to the engine (and be
+    dropped) while its program builds, for a frame.
+
 -   **Newly loaded objects drawn opaque, then vanishing, then fading in (fade seeds, `kFadeSeedsRegister`).** Confirmed 2026-12-01
     with `forest-walk` (Riverwood's water wheel, then judder-walk's run west through the pines at speed 300, three 120-frame
     bursts). Guest and native-vulkan bursts in motion score like d3d11's (walk1/walk2: 777/1256 flickering tiles in guest,
@@ -505,15 +514,10 @@ refuses each, so they join instead of being registered by the engine every frame
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
 
--   **Actor shader effects lose their particle glow in graph modes.** Detect Life, fire, frost and shock hit shaders and similar
-    `ShaderReferenceEffect`s draw most of their glow with the effect's own particle shader geometry (BSParticleShader technique
-    Particle, type 10), which the engine draws from `DrawParticleShaderTriShape` (AE 77277) through the grouped alphas. In graph
-    modes that draw is dropped ("engine draws: engine DrawIndexed in DrawParticleShaderTriShape ... was dropped"); the Precipitation
-    family latches only the ENVCUBE techniques. The `membranes` config's fire and Detect Life shots show nothing in guest and native
-    where D3D11 shows strong flames and blue glow. The membrane pass itself is drawn by CS behind `CS_DCLF_WORLD_MEMBRANES` (off by
-    default; guest only, `live` for native tests) and is faint in D3D11 too (`plans/membrane.md`). **Next:** latch the Particle
-    technique in guest as Precipitation latches ENVCUBE, then a native draw from the captured particle geometry; and the membrane
-    port's game-half capture for native (`plans/membrane.md`, "Native capture").
+-   **Native D3D12: the first frame after closing the journal draws the world untextured.** In `native-d3d12+menu-scenes`, burst
+    `exit-journal` frame 1 shows the player, rocks, plants and the cart in flat pale grey; frame 2 is normal. It failed twice (runs
+    `1201-203422-dir3-native-d3d12-menu-scenes-ms-d3d12`, `...-ms-d3d12b`, build 3b07bda97); native Vulkan's run of the same config
+    passed. There is no earlier native D3D12 run of this config, so whether today's merges caused it is open.
 -   **A refraction toggle's first "on" can draw skin opaque and untextured for several seconds.** The first SetRefraction on the
     player asks for Lighting pipelines that precompile does not hold; until they build (6 s on a loaded lab) the head, body and
     hands draw opaque and pink. 600 frames later, and on every later toggle, they draw as refraction like D3D11

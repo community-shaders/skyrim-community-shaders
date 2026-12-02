@@ -6,6 +6,7 @@
 #include "RenderGraph/Switches.h"
 #include "Scheduling/EngineJobs.h"
 #include "Simulation/Lane.h"
+#include "Simulation/PhysicsCost.h"
 #include "Testing/Testing.h"
 
 #include <algorithm>
@@ -67,6 +68,10 @@ namespace Simulation::Physics
 		thread_local std::uint32_t t_lockDepth = 0;    // world lock uses held by this thread (probes only)
 		thread_local std::uintptr_t t_helperCaller = 0;  // the caller of the world's lock helper this thread is in
 		thread_local std::uint32_t t_driveDepth = 0;   // inside a keyframed drive (SE 76268 / AE 78100)
+		// The world lock's outermost read and write holds on this thread (probes only): when and by whom they were taken.
+		thread_local std::uint32_t t_holdDepth[2]{};
+		thread_local std::uint64_t t_holdStart[2]{};
+		thread_local std::uintptr_t t_holdCaller[2]{};
 
 		std::atomic<std::uintptr_t> g_worldLock{ 0 };  // the stepped world's lock (bhkWorld + 0xC598)
 		std::atomic<DWORD> g_stepThread{ 0 };          // the thread running a step, or 0
@@ -148,11 +153,13 @@ namespace Simulation::Physics
 			kWaterNpc,
 			kDamageDrain,
 			kFirstLock,
+			kReadHold,
+			kWriteHold,
 			kKinds
 		};
 		constexpr const char* kKindNames[kKinds] = { "lock read", "lock write", "keyframed drive", "SetLinearVelocity", "SetAngularVelocity", "SetPositionAndRotation",
 			"FOCollisionListener contact", "telekinesis contact", "water (player)", "water (NPC)", "collision damage drain",
-			"first main-thread lock after a lane release" };
+			"first main-thread lock after a lane release", "lock read held", "lock write held" };
 
 		/** @brief A caller, a kind, a flag and a thread class. */
 		constexpr std::uint64_t Key(std::uintptr_t a_caller, std::uint32_t a_kind, bool a_flag, Class a_class)
@@ -561,6 +568,10 @@ namespace Simulation::Physics
 				func(a_lock);
 				const auto ns = NowNs() - start;
 				++t_lockDepth;
+				if (t_holdDepth[Write]++ == 0) {
+					t_holdStart[Write] = start + ns;
+					t_holdCaller[Write] = caller;
+				}
 				if (Counting())
 					g_sites.Add(Key(caller, Write ? kWrite : kRead, Beside(), ThreadClass()), ns);
 				if (g_firstPending && ::GetCurrentThreadId() == g_mainThread)
@@ -575,8 +586,11 @@ namespace Simulation::Physics
 		{
 			static void thunk(void* a_lock)
 			{
-				if (t_lockDepth && reinterpret_cast<std::uintptr_t>(a_lock) == g_worldLock.load(std::memory_order_relaxed))
+				if (t_lockDepth && reinterpret_cast<std::uintptr_t>(a_lock) == g_worldLock.load(std::memory_order_relaxed)) {
 					--t_lockDepth;
+					if (t_holdDepth[Write] && --t_holdDepth[Write] == 0 && Counting())
+						g_sites.Add(Key(t_holdCaller[Write], Write ? kWriteHold : kReadHold, Beside(), ThreadClass()), NowNs() - t_holdStart[Write]);
+				}
 				func(a_lock);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -857,7 +871,9 @@ namespace Simulation::Physics
 					for (std::uint32_t c = 0; c < kClasses; ++c)
 						if (counts[k][c])
 							line += fmt::format("{}{} {} ({} beside a step{})", line.empty() ? "" : ", ", kClassNames[c], counts[k][c], beside[k][c],
-								k <= kWrite ? fmt::format(", wait {:.3f} ms", ns[k][c] / 1e6) : std::string{});
+								k <= kWrite    ? fmt::format(", wait {:.3f} ms", ns[k][c] / 1e6) :
+								k >= kReadHold ? fmt::format(", held {:.3f} ms", ns[k][c] / 1e6) :
+												 std::string{});
 					if (!line.empty())
 						logger::info("[Physics] segment '{}' {}: {}", g_segment, kKindNames[k], line);
 				}
@@ -865,9 +881,9 @@ namespace Simulation::Physics
 				std::size_t shown = 0;
 				for (const auto& row : rows) {
 					const auto kind = (row.key >> 4) & 0xF;
-					if (kind > kPositionRotation && kind != kFirstLock)
+					if (kind > kPositionRotation && kind != kFirstLock && kind != kWriteHold)
 						continue;
-					top += fmt::format("\n  {} {} {}{}: {} (wait {:.3f} ms)", Where(static_cast<std::uintptr_t>(row.key >> 12)), kKindNames[kind], kClassNames[row.key & 7],
+					top += fmt::format("\n  {} {} {}{}: {} ({:.3f} ms)", Where(static_cast<std::uintptr_t>(row.key >> 12)), kKindNames[kind], kClassNames[row.key & 7],
 						(row.key & 8) ? (kind == kFirstLock ? " main-only pass" : " beside") : "", row.count, row.ns / 1e6);
 					if (++shown == 60)
 						break;
@@ -894,6 +910,7 @@ namespace Simulation::Physics
 				logger::info("[Physics] segment '{}' watch ({} arms, {} threads; addresses {:#x} {:#x} {:#x} {:#x}):{}", g_segment, g_watch.arms.load(), g_watch.threads.load(),
 					g_watch.addresses[0], g_watch.addresses[1], g_watch.addresses[2], g_watch.addresses[3], hits);
 			}
+			PhysicsCost::Report(g_segment);
 			g_segmentDumped = true;
 		}
 
@@ -989,32 +1006,68 @@ namespace Simulation::Physics
 		return split;
 	}
 
+	bool StepRunning() noexcept
+	{
+		return g_installed && Beside();
+	}
+
+	bool InSegment() noexcept
+	{
+		return g_counting.load(std::memory_order_relaxed);
+	}
+
 	bool QueueOn() noexcept
 	{
 		const auto split = GetSplit();
 		return split == Split::Queue || split == Split::Async;
 	}
 
+	namespace
+	{
+		/**
+		 * @brief Gives a decoupled lane step its whole time in the Havok step, whatever CS_HAVOK_SPLIT is.
+		 *
+		 * Why it exists: Havok splits each step into at most uMaxNumPhysicsStepsPerUpdate psi steps, each no longer than the step
+		 * size. SSE Display Tweaks sets that size (fMaxTime) from the main passes' frame time. A decoupled lane step covers several
+		 * main passes, so its time is longer than the cap allows: Havok drops the rest into the carry, and the main-only passes'
+		 * own SetFrameDelta calls spend it. Physics then ran 20-25% slow (10 s of lane time advanced the world 7.5-8 s; havokq.md).
+		 * The lane step takes its whole time in the same number of psi steps, as the engine would at the lane's rate, with each
+		 * psi step at most 1/30 s. On by default; CS_HAVOK_KEEP_STEP_TIME=0 restores the engine's cap.
+		 */
+		void KeepLaneStepTime() noexcept
+		{
+			static const bool s_on = Switches::Value("CS_HAVOK_KEEP_STEP_TIME") != "0";
+			static const bool s_supported = [] {
+				const auto version = REL::Module::get().version();
+				return !REL::Module::IsVR() && (version == REL::Version(1, 6, 1170, 0) || version == REL::Version(1, 5, 97, 0));
+			}();
+			if (!s_on || !s_supported)
+				return;
+			static auto* const frameDelta = reinterpret_cast<float*>(REL::RelocationID(512261, 389089).address());
+			static auto* const stepSize = reinterpret_cast<float*>(REL::RelocationID(512263, 389091).address());
+			static auto* const carry = reinterpret_cast<float*>(REL::RelocationID(525047, 411517).address());
+			static const auto* const maxSteps = reinterpret_cast<const std::uint32_t*>(REL::RelocationID(512291, 389139).address());
+			if (*carry <= 1e-6f || *maxSteps == 0)
+				return;
+			const float want = *frameDelta + *carry;
+			const float size = want / static_cast<float>(*maxSteps);
+			if (size > 1.0f / 30.0f)
+				return;
+			*stepSize = (std::max)(*stepSize, size);
+			*frameDelta = want;
+			*carry = 0.0f;
+			if (g_installed && Counting())
+				g_stats.capRaised.fetch_add(1, std::memory_order_relaxed);
+		}
+	}
+
 	void OnLaneStepTime() noexcept
 	{
+		if (g_installed && g_frameDelta && Counting())
+			g_stats.laneUs.fetch_add(static_cast<std::uint64_t>(g_frameDelta[1] * 1e6f), std::memory_order_relaxed);
+		KeepLaneStepTime();
 		if (!g_installed || !g_frameDelta)
 			return;
-		if (Counting())
-			g_stats.laneUs.fetch_add(static_cast<std::uint64_t>(g_frameDelta[1] * 1e6f), std::memory_order_relaxed);
-		if (g_queue && *g_carry > 1e-6f && *g_maxSteps) {
-			// The cap (uMaxNumPhysicsStepsPerUpdate psi steps) dropped part of the lane step: its psi step follows the main passes' rate
-			// (SSE Display Tweaks sets fMaxTime from the frame time), and the main-only passes' own SetFrameDelta calls spend the carry. The
-			// lane step takes its whole time in the same number of psi steps, as the engine would at the lane's rate, up to 1/30 s each.
-			const float want = *g_frameDelta + *g_carry;
-			const float size = want / static_cast<float>(*g_maxSteps);
-			if (size <= 1.0f / 30.0f) {
-				*g_stepSize = (std::max)(*g_stepSize, size);
-				*g_frameDelta = want;
-				*g_carry = 0.0f;
-				if (Counting())
-					g_stats.capRaised.fetch_add(1, std::memory_order_relaxed);
-			}
-		}
 		g_laneFrameDelta.store(*g_frameDelta, std::memory_order_relaxed);
 		if (!g_queue)
 			return;
@@ -1030,6 +1083,7 @@ namespace Simulation::Physics
 		if (!g_segmentDumped || Counting())
 			Dump("at a mark");
 		ResetStats();
+		PhysicsCost::Reset();
 		g_segment = a_label;
 		g_segmentStart = std::chrono::steady_clock::now();
 		g_segmentSeconds = 0.0;
@@ -1041,13 +1095,15 @@ namespace Simulation::Physics
 	void Install()
 	{
 		const auto split = GetSplit();
-		if (split == Split::Off || REL::Module::IsVR())
+		if ((split == Split::Off && !PhysicsCost::TimingWanted()) || REL::Module::IsVR())
 			return;
 		const auto version = REL::Module::get().version();
 		if (version != REL::Version(1, 6, 1170, 0) && version != REL::Version(1, 5, 97, 0)) {
-			logger::info("[Physics] runtime {} is not AE 1.6.1170 or SE 1.5.97: CS_HAVOK_SPLIT is ignored", version.string());
+			logger::info("[Physics] runtime {} is not AE 1.6.1170 or SE 1.5.97: CS_HAVOK_SPLIT and the Havok cost switches are ignored", version.string());
 			return;
 		}
+		// The step's cost pieces (S3): before the lane, so the lease's tick wait runs before the lane's Player3D.
+		PhysicsCost::Install();
 		if (split == Split::Async)
 			logger::warn("[Physics] CS_HAVOK_SPLIT=async is lead H2's stage; it acts as queue");
 		g_mainThread = ::GetCurrentThreadId();
@@ -1106,7 +1162,9 @@ namespace Simulation::Physics
 				Dump("at exit");
 		});
 		g_installed = true;
-		logger::info("[Physics] CS_HAVOK_SPLIT={}: {}{}", split == Split::Observe ? "observe" : split == Split::Queue ? "queue" : "async",
+		logger::info("[Physics] CS_HAVOK_SPLIT={}: {}{}", split == Split::Off ? "off (timings only)" : split == Split::Observe ? "observe" :
+																								   split == Split::Queue       ? "queue" :
+																																 "async",
 			g_queue ? "keyframed drives and the lane step's time go through the input set" : "probes only", g_probes && g_queue ? ", with S0's probes" : "");
 	}
 
@@ -1123,6 +1181,7 @@ namespace Simulation::Physics
 		};
 		logger::info("[Physics] iSimType:HAVOK {}, iNumThreads:HAVOK {}, bUseWorldLock:HAVOK {}", setting("iSimType:HAVOK"), setting("iNumThreads:HAVOK"),
 			RE::GetINISetting("bUseWorldLock:HAVOK") ? (RE::GetINISetting("bUseWorldLock:HAVOK")->GetBool() ? "1" : "0") : "?");
+		PhysicsCost::OnDataLoaded();
 		if (!g_probes)
 			return;
 		{

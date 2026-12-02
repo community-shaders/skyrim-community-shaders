@@ -11,6 +11,7 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuResources.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
+#include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Core/Shading/ConstantEvaluator.h"
 #include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
@@ -50,7 +51,9 @@
 #include <atomic>
 #include <bit>
 #include <cstring>
+#include <deque>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -173,13 +176,18 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		 * @brief The alpha test reference with the exe's bias: the threshold times 1/255 plus a bias just under it (the constants at
 		 * AE 0x141ad2810 and 0x141abfc44); a threshold of 4 adds 1/255 more.
 		 */
-		float BiasedAlphaRefOf(const RE::NiAlphaProperty& a_alpha)
+		float BiasedAlphaRefOf(std::uint8_t a_threshold)
 		{
 			constexpr float kStep = std::bit_cast<float>(0x3B808081u), kBias = std::bit_cast<float>(0x3B80802Cu);
-			float ref = static_cast<float>(a_alpha.alphaThreshold) * kStep + kBias;
-			if (a_alpha.alphaThreshold == 4)
+			float ref = static_cast<float>(a_threshold) * kStep + kBias;
+			if (a_threshold == 4)
 				ref += kStep;
 			return ref;
+		}
+
+		float BiasedAlphaRefOf(const RE::NiAlphaProperty& a_alpha)
+		{
+			return BiasedAlphaRefOf(a_alpha.alphaThreshold);
 		}
 
 		/** @brief Whether a_geometry is a particle system drawn as camera-facing quads (not strips). */
@@ -792,18 +800,92 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		}
 
 		/**
+		 * @brief What a membrane pass reads of its geometry: the geometry for its buffers, and the values the game changes, either read
+		 * now (FactsOf) or copied by the game half (native, WorldMembraneCopy).
+		 */
+		struct MembraneFacts
+		{
+			const RE::BSGeometry* geometry = nullptr;  // its renderer data, skin partition buffers and name
+			const RE::BSEffectShaderData* data = nullptr;
+			const RE::NiTransform* world = nullptr;
+			const RE::NiTransform* previousWorld = nullptr;
+			float radius = 0.0f;      // the world bound's
+			std::uint64_t flags = 0;  // the Lighting property's
+			bool lighting = false;    // a Lighting property
+			bool material = false;    // with a material
+			const RE::NiBound* fadeBound = nullptr;  // the fade node's world bound, null without one
+			const RE::NiTexture* normalTexture = nullptr;  // the material's
+			const RE::NiTexture* diffuseTexture = nullptr;
+			bool alpha = false;  // an alpha property
+			std::uint16_t alphaFlags = 0;
+			std::uint8_t alphaThreshold = 0;
+			std::uint32_t partitions = ~0u;  // DrawnPartitions' mask; ~0u reads the geometry's
+			const std::byte* bones = nullptr;  // the palettes in BoneRows' layout; null samples the geometry's
+			bool AlphaTesting() const { return alpha && (alphaFlags & (1u << 9)); }
+			bool AlphaBlending() const { return alpha && (alphaFlags & 1u); }
+			RE::NiAlphaProperty::AlphaFunction Source() const { return static_cast<RE::NiAlphaProperty::AlphaFunction>((alphaFlags >> 1) & 0xF); }
+			RE::NiAlphaProperty::AlphaFunction Destination() const { return static_cast<RE::NiAlphaProperty::AlphaFunction>((alphaFlags >> 5) & 0xF); }
+		};
+
+		/** @brief a_geometry's membrane facts, read now. */
+		MembraneFacts FactsOf(const RE::BSGeometry& a_geometry)
+		{
+			MembraneFacts f;
+			f.geometry = &a_geometry;
+			f.world = &a_geometry.world;
+			f.previousWorld = &a_geometry.previousWorld;
+			f.radius = a_geometry.worldBound.radius;
+			const auto& runtime = a_geometry.GetGeometryRuntimeData();
+			if (const auto* property = netimmerse_cast<const RE::BSLightingShaderProperty*>(runtime.shaderProperty.get())) {
+				f.lighting = true;
+				f.flags = property->flags.underlying();
+				f.data = property->effectData.get();
+				f.material = property->material != nullptr;
+				f.fadeBound = property->fadeNode ? &property->fadeNode->worldBound : nullptr;
+				if (const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(property->material)) {
+					f.normalTexture = material->normalTexture.get();
+					f.diffuseTexture = material->diffuseTexture.get();
+				}
+			}
+			if (const auto* alpha = runtime.alphaProperty.get()) {
+				f.alpha = true;
+				f.alphaFlags = alpha->alphaFlags;
+				f.alphaThreshold = alpha->alphaThreshold;
+			}
+			return f;
+		}
+
+		/** @brief PermutationOf for an effect pass, from a_facts. */
+		Permutation PermutationOf(const MembraneFacts& a_facts)
+		{
+			using Extra = State::ExtraShaderDescriptors;
+			using Function = RE::NiAlphaProperty::AlphaFunction;
+			Permutation out;
+			out.extra = globals::state->permutationData.ExtraShaderDescriptor &
+			            ~(static_cast<std::uint32_t>(Extra::InWorld) | static_cast<std::uint32_t>(Extra::SourceAlphaBlend) | static_cast<std::uint32_t>(Extra::ProjectedTextureIsSRGB));
+			auto& linear = globals::features::linearLighting;
+			if (!linear.loaded || !linear.IsLinearLightingActive())
+				return out;
+			out.renderToUI = 1;
+			constexpr auto kPremultAlpha = static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kPremultAlpha);
+			if (!(a_facts.flags & kPremultAlpha) && a_facts.AlphaBlending() && a_facts.Source() == Function::kSrcAlpha &&
+				(a_facts.Destination() == Function::kInvSrcAlpha || a_facts.Destination() == Function::kOne))
+				out.extra |= static_cast<std::uint32_t>(Extra::SourceAlphaBlend);
+			return out;
+		}
+
+		/**
 		 * @brief The membrane pass descriptor BSLightingShaderProperty::GetRenderPasses (AE 0x1414adfb0) adds for a Lighting property with
 		 * effect data (an enchantment glow), or 0 when it adds none.
 		 */
-		std::uint32_t MembranePassOf(const RE::BSGeometry& a_geometry)
+		std::uint32_t MembranePassOf(const MembraneFacts& a_facts)
 		{
 			namespace EF = Effects::EffectFlag;
-			const auto* property = netimmerse_cast<const RE::BSLightingShaderProperty*>(a_geometry.GetGeometryRuntimeData().shaderProperty.get());
 			// Property flag bit 17 (refraction) adds none.
-			const std::uint64_t flags = property ? property->flags.underlying() : 0;
-			if (!property || !property->effectData || (flags & (1ull << 17)))
+			const std::uint64_t flags = a_facts.flags;
+			if (!a_facts.lighting || !a_facts.data || (flags & (1ull << 17)))
 				return 0;
-			const auto& data = *property->effectData;
+			const auto& data = *a_facts.data;
 			std::uint32_t d = EF::Membrane | EF::Texture | EF::TexCoord;
 			if (flags & (1ull << 37))  // vertex colours
 				d |= EF::Vc;
@@ -819,8 +901,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				d |= EF::IgnoreTexAlpha;
 			if (data.baseTextureProjectedUVs)
 				d |= EF::ProjectedUv;
-			const auto* alpha = a_geometry.GetGeometryRuntimeData().alphaProperty.get();
-			if (!data.ignoreBaseGeomTexAlpha && alpha && alpha->GetAlphaTesting())
+			if (!data.ignoreBaseGeomTexAlpha && a_facts.AlphaTesting())
 				d |= EF::AlphaTest;
 			if (data.lighting)
 				d |= EF::Lighting;
@@ -829,18 +910,22 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			return d;
 		}
 
+		std::uint32_t MembranePassOf(const RE::BSGeometry& a_geometry)
+		{
+			return MembranePassOf(FactsOf(a_geometry));
+		}
+
 		/** @brief The membrane pass of a_geometry as BSEffectShader's Setup functions would bind it (the material is the Lighting property's). */
-		bool ComputeMembrane(const Inputs& a_in, const RE::BSGeometry& a_geometry, EffectResult& a_out, std::string& a_why)
+		bool ComputeMembrane(const Inputs& a_in, const MembraneFacts& a_facts, EffectResult& a_out, std::string& a_why)
 		{
 			namespace EF = Effects::EffectFlag;
 			a_out = {};
-			const auto* property = netimmerse_cast<const RE::BSLightingShaderProperty*>(a_geometry.GetGeometryRuntimeData().shaderProperty.get());
-			const std::uint32_t d = MembranePassOf(a_geometry);
-			if (!d || !property->material || !property->fadeNode) {
+			const std::uint32_t d = MembranePassOf(a_facts);
+			if (!d || !a_facts.material || !a_facts.fadeBound) {
 				a_why = "not a membrane pass of a Lighting property with a material and a fade node";
 				return false;
 			}
-			const auto& data = *property->effectData;
+			const auto& data = *a_facts.data;
 			// Lit and projected membranes read lights and a projection CS does not compute; a block-out texture adds a Utility pass.
 			if ((d & (EF::Lighting | EF::ProjectedUv)) || data.blockOutTexture) {
 				a_why = std::format("a membrane variant the native menu scene does not draw (pass {:#x}, block-out {})", d, static_cast<bool>(data.blockOutTexture));
@@ -874,12 +959,11 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				record.filterModes[a_slot] = a_filter;
 				record.textureWritten |= 1u << a_slot;
 			};
-			const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(property->material);
 			bind(0, data.baseTexture.get(), 3, 3);
 			if (!(d & EF::Normals))
-				bind(1, material->normalTexture.get(), 3, 3);
+				bind(1, a_facts.normalTexture, 3, 3);
 			if (d & EF::AlphaTest)
-				bind(2, material->diffuseTexture.get(), 3, 3);
+				bind(2, a_facts.diffuseTexture, 3, 3);
 			if (d & (EF::GrayscaleToColor | EF::GrayscaleToAlpha))
 				bind(4, data.paletteTexture.get(), 0, 1);
 
@@ -888,12 +972,12 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			vs2.Reset();
 			ps2.Reset();
 			if (!(d & EF::Skinned)) {
-				WorldRows(a_geometry.world, a_in.eye, Variable(vs2, vsLayout, Effects::kEffectVSWorld));
-				WorldRows(a_geometry.previousWorld, a_in.havePrevious ? a_in.previousEye : a_in.eye, Variable(vs2, vsLayout, Effects::kEffectVSPreviousWorld));
+				WorldRows(*a_facts.world, a_in.eye, Variable(vs2, vsLayout, Effects::kEffectVSWorld));
+				WorldRows(*a_facts.previousWorld, a_in.havePrevious ? a_in.previousEye : a_in.eye, Variable(vs2, vsLayout, Effects::kEffectVSPreviousWorld));
 			}
 			{
 				// EyePosition: the accumulator's eye in the geometry's model space (the inverse world).
-				const auto& t = a_geometry.world;
+				const auto& t = *a_facts.world;
 				const auto& r = t.rotate.entry;
 				const auto offset = a_in.eye - t.translate;
 				const float inverseScale = 1.0f / t.scale;
@@ -906,7 +990,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				texcoord[2] = data.uScale;
 				texcoord[3] = data.vScale;
 				// PosAdjust: the camera offset's z, then the fade node's bound bottom and height.
-				const auto& bound = property->fadeNode->worldBound;
+				const auto& bound = *a_facts.fadeBound;
 				float* posAdjust = Variable(vs2, vsLayout, Effects::kEffectVSPosAdjust);
 				posAdjust[0] = bound.center.z - bound.radius;
 				posAdjust[1] = bound.radius + bound.radius;
@@ -940,7 +1024,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				rim[2] = data.rimColor.blue;
 				rim[3] = data.rimColor.alpha;
 				if (d & EF::AlphaTest)
-					Variable(ps2, psLayout, Effects::kEffectPSAlphaTestRef)[0] = BiasedAlphaRefOf(*a_geometry.GetGeometryRuntimeData().alphaProperty);
+					Variable(ps2, psLayout, Effects::kEffectPSAlphaTestRef)[0] = BiasedAlphaRefOf(a_facts.alphaThreshold);
 			}
 			Pack(vs2, vsLayout, vsTable, Effects::kEffectVSGroups[2], Effects::kEffectVSFirstVariable[2], c.vsGeometry, kEffectVSGeometryRows);
 			Pack(ps2, psLayout, psTable, Effects::kEffectPSGroups[2], Effects::kEffectPSFirstVariable[2], c.psGeometry, kEffectPSGeometryRows);
@@ -952,14 +1036,13 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		 * blend, depth test without write, depth bias mode 10 (11 with a_closestPoint), back faces culled, write mode 11. False for a blend
 		 * pair the membrane setup leaves as it finds it.
 		 */
-		bool MembraneStateOf(const RE::BSGeometry& a_geometry, bool a_closestPoint, DrawState& a_out)
+		bool MembraneStateOf(const MembraneFacts& a_facts, bool a_closestPoint, DrawState& a_out)
 		{
 			using Function = RE::NiAlphaProperty::AlphaFunction;
-			const auto* property = a_geometry.GetGeometryRuntimeData().shaderProperty.get();
-			if (!property || !property->effectData)
+			if (!a_facts.data)
 				return false;
 			// The membrane setup's blend from the effect data's pair; another pair keeps the previous draw's blend.
-			const auto source = property->effectData->srcBlend, destination = property->effectData->destBlend;
+			const auto source = a_facts.data->srcBlend, destination = a_facts.data->destBlend;
 			a_out = {};
 			if (source == Function::kSrcAlpha && destination == Function::kInvSrcAlpha)
 				a_out.blend = 1;
@@ -1215,6 +1298,12 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			return skin && skin->skinPartition ? SkinPartitions::Mask(*skin, 3) : 0u;
 		}
 
+		/** @brief DrawnPartitions, the game half's copy when a_facts holds one. */
+		std::uint32_t DrawnPartitions(const RE::BSGeometry& a_geometry, const MembraneFacts* a_facts)
+		{
+			return a_facts && a_facts->partitions != ~0u ? a_facts->partitions : DrawnPartitions(a_geometry);
+		}
+
 		/**
 		 * @brief The draw's geometry by device address, and its index count. A skinned shape without renderer data draws partition
 		 * a_partition (DrawnPartitions); ~0u takes its first drawn one. A skin whose palette update makes no matrices (a first-person hand
@@ -1222,17 +1311,20 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		 */
 		const char* AddGeometry(const RE::BSGeometry& a_geometry, std::uint64_t a_vertexDesc, Run& a_run, Draw& a_draw, RenderGraph::BufferRef& a_vertexRef,
 			RenderGraph::BufferRef& a_indexRef, std::uint32_t* a_layout, std::uint32_t& a_stride, std::uint32_t& a_firstIndex, std::string& a_detail,
-			std::uint32_t a_partition = ~0u)
+			std::uint32_t a_partition = ~0u, const MembraneFacts* a_facts = nullptr)
 		{
 			if (a_geometry.GetType().get() != RE::BSGeometry::Type::kTriShape)
 				return "not a BSTriShape";
 			const auto* shape = reinterpret_cast<const Family::TriShape*>(a_geometry.GetGeometryRuntimeData().rendererData);
 			auto triangles = static_cast<std::uint32_t>(static_cast<const RE::BSTriShape&>(a_geometry).GetTrishapeRuntimeData().triangleCount);
-			if (const auto mask = DrawnPartitions(a_geometry)) {
+			if (const auto mask = DrawnPartitions(a_geometry, a_facts)) {
 				auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
-				SkinPalettes::Update(skin, a_geometry.world);
-				if (!skin->numMatrices || !skin->boneMatrices)
-					return kNoBuffers;
+				// The game half's copy took the palettes; a live draw updates them now.
+				if (!a_facts || !a_facts->bones) {
+					SkinPalettes::Update(skin, a_geometry.world);
+					if (!skin->numMatrices || !skin->boneMatrices)
+						return kNoBuffers;
+				}
 				const auto index = a_partition == ~0u ? static_cast<std::uint32_t>(std::countr_zero(mask)) : a_partition;
 				const auto& partition = skin->skinPartition->partitions[index];
 				shape = reinterpret_cast<const Family::TriShape*>(partition.buffData);
@@ -1260,9 +1352,10 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		 * Every partition's buffers are taken before any draw is pushed, so a shape is drawn whole or left out.
 		 */
 		template <class Constants>
-		const char* PushDraw(const RE::BSGeometry& a_geometry, std::uint64_t a_vertexDesc, Run& a_run, Draw&& a_draw, const Constants& a_constants, std::string& a_detail)
+		const char* PushDraw(const RE::BSGeometry& a_geometry, std::uint64_t a_vertexDesc, Run& a_run, Draw&& a_draw, const Constants& a_constants, std::string& a_detail,
+			const MembraneFacts* a_facts = nullptr)
 		{
-			auto further = DrawnPartitions(a_geometry);
+			auto further = DrawnPartitions(a_geometry, a_facts);
 			further &= further - 1;  // the first drawn partition is a_draw's
 			std::vector<Draw> draws;
 			while (further) {
@@ -1270,7 +1363,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				further &= further - 1;
 				Draw draw = a_draw;
 				Constants c = a_constants;
-				if (const char* why = AddGeometry(a_geometry, a_vertexDesc, a_run, draw, c.vertexRef, c.indexRef, c.vertexLayout, c.vertexStride, c.firstIndex, a_detail, index))
+				if (const char* why = AddGeometry(a_geometry, a_vertexDesc, a_run, draw, c.vertexRef, c.indexRef, c.vertexLayout, c.vertexStride, c.firstIndex, a_detail, index, a_facts))
 					return why;
 				draw.latchOffset = a_run.Append(std::as_bytes(std::span<const Constants, 1>(&c, 1)));
 				if (draw.latchOffset == ~0u)
@@ -1323,10 +1416,12 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		}
 
 		/** @brief A skinned draw's palettes, appended to the run's latch. */
-		const char* AddBones(const RE::BSGeometry& a_geometry, Run& a_run, Draw& a_draw, std::string& a_detail)
+		const char* AddBones(const RE::BSGeometry& a_geometry, Run& a_run, Draw& a_draw, std::string& a_detail, const MembraneFacts* a_facts = nullptr)
 		{
 			std::array<std::byte, kBonesBytes> bones;
-			if (!BoneRows(a_geometry, bones)) {
+			if (a_facts && a_facts->bones)
+				std::memcpy(bones.data(), a_facts->bones, kBonesBytes);
+			else if (!BoneRows(a_geometry, bones)) {
 				const auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
 				a_detail = skin ? std::format("{} matrices ({} rows fit), palettes {} and {}", skin->numMatrices, kPaletteRows, skin->boneMatrices != nullptr,
 									  skin->prevBoneMatrices != nullptr) :
@@ -1465,7 +1560,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 
 		/** @brief An Effect draw (an Effect property's pass or a Lighting property's membrane) from its computed constants and states. */
 		const char* AddEffect(const Inputs& a_in, const RE::BSGeometry& a_geometry, const EffectResult& a_result, const DrawState& a_state,
-			const std::array<std::int32_t, kMaxColours>& a_targets, Run& a_run, std::uint32_t& a_frame, std::string& a_detail)
+			const std::array<std::int32_t, kMaxColours>& a_targets, Run& a_run, std::uint32_t& a_frame, std::string& a_detail, const MembraneFacts* a_facts = nullptr)
 		{
 			Draw draw{};
 			draw.shader = Shader::Effect;
@@ -1481,10 +1576,10 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			c.alphaTestRef = a_state.alphaRef;
 			c.descriptors[0] = a_result.vertex;
 			c.descriptors[1] = a_result.rawPixel & ~a_result.pixel;
-			const auto permutation = PermutationOf(a_geometry, true);
+			const auto permutation = a_facts ? PermutationOf(*a_facts) : PermutationOf(a_geometry, true);
 			c.descriptors[2] = permutation.extra;
 			c.descriptors[3] = globals::state->permutationData.ExtraFeatureDescriptor;
-			c.effectRadius = a_geometry.worldBound.radius;
+			c.effectRadius = a_facts ? a_facts->radius : a_geometry.worldBound.radius;
 			c.baseTextureIsWorking = permutation.baseTextureIsWorking;
 			c.renderToUI = permutation.renderToUI;
 			// A world membrane is drawn inside Main::RenderWorld: InWorld stays set, and Linear Lighting's RenderToUI is the menus' only.
@@ -1500,7 +1595,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				// No particles: the engine draws nothing.
 				if (!draw.indexCount)
 					return nullptr;
-			} else if (const char* why = AddGeometry(a_geometry, vs->vertexDesc, a_run, draw, c.vertexRef, c.indexRef, c.vertexLayout, c.vertexStride, c.firstIndex, a_detail))
+			} else if (const char* why = AddGeometry(a_geometry, vs->vertexDesc, a_run, draw, c.vertexRef, c.indexRef, c.vertexLayout, c.vertexStride, c.firstIndex, a_detail, ~0u,
+						   a_facts))
 				return why;
 			auto null = GpuTextures::Get().NullOf(Kind::Texture2D);
 			if (null.index == GpuTextures::kInvalid)
@@ -1520,7 +1616,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			if (!draw.program)
 				return building ? kBuilding : "its ORG program cannot be built";
 			if (a_result.vertex & Effects::EffectFlag::Skinned)
-				if (const char* why = AddBones(a_geometry, a_run, draw, a_detail))
+				if (const char* why = AddBones(a_geometry, a_run, draw, a_detail, a_facts))
 					return why;
 			draw.frameOffset = FrameOffset(a_in, a_run, a_frame);
 			if (particles) {
@@ -1540,27 +1636,28 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				draw.viewport = Family::FrameViewport(kMainTarget, static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN), a_state.depthBias, WorldPass::InShiftWindow());
 			else
 				draw.viewport = Family::LatchViewport(a_state.depthBias);
-			return PushDraw(a_geometry, vs->vertexDesc, a_run, std::move(draw), c, a_detail);
+			return PushDraw(a_geometry, vs->vertexDesc, a_run, std::move(draw), c, a_detail, a_facts);
 		}
 
 		/**
 		 * @brief A Lighting property's membrane pass, in the membrane group (accumulation hint 3). The engine gave every observed menu
-		 * membrane hint 3, its fade node's fade (0 for a menu model) notwithstanding.
+		 * membrane hint 3, its fade node's fade (0 for a menu model) notwithstanding. a_copied: the facts are the game half's copy, which
+		 * the draw reads instead of the geometry's values.
 		 */
-		const char* AddMembrane(const Inputs& a_in, const RE::BSGeometry& a_geometry, bool a_closestPoint, const std::array<std::int32_t, kMaxColours>& a_targets,
+		const char* AddMembrane(const Inputs& a_in, const MembraneFacts& a_facts, bool a_copied, bool a_closestPoint, const std::array<std::int32_t, kMaxColours>& a_targets,
 			Run& a_run, std::uint32_t& a_frame, std::string& a_detail)
 		{
 			EffectResult result;
-			if (!ComputeMembrane(a_in, a_geometry, result, a_detail))
+			if (!ComputeMembrane(a_in, a_facts, result, a_detail))
 				return "its membrane constants could not be computed";
 			DrawState state;
-			if (!MembraneStateOf(a_geometry, a_closestPoint, state))
+			if (!MembraneStateOf(a_facts, a_closestPoint, state))
 				return "a membrane blend pair its setup leaves as it finds it";
 			// The world's membranes draw after the deferred composite, where nothing reads the stencil they would write.
 			if (a_run.view == View::WorldMembrane) {
 				state.stencil = 0;
 			}
-			return AddEffect(a_in, a_geometry, result, state, a_targets, a_run, a_frame, a_detail);
+			return AddEffect(a_in, *a_facts.geometry, result, state, a_targets, a_run, a_frame, a_detail, a_copied ? &a_facts : nullptr);
 		}
 
 		/** @brief Whether a bound is outside the camera's frustum: a sphere is outside a plane when n.c - d < -r (ShadowCameras::Planes). */
@@ -2116,7 +2213,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			std::string detail;
 			const char* why = nullptr;
 			if (membrane)
-				why = AddMembrane(in, *geometry, closestPoint, targets, *run, frame, detail);
+				why = AddMembrane(in, FactsOf(*geometry), false, closestPoint, targets, *run, frame, detail);
 			else if (netimmerse_cast<const RE::BSLightingShaderProperty*>(property))
 				why = BlendedList(*geometry) && property->alpha < 1.0f ? "a blended Lighting draw that fades (accumulation hint 9 or 10)" :
 				                                                         AddLighting(in, *geometry, targets, *run, frame, detail);
@@ -2196,7 +2293,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 
 		/**
 		 * @brief The inputs the world's membranes are computed from: the per-frame block's eye (posAdjust) and previous eye, which the
-		 * world's rows are relative to, the world scene node's fog, and the frame camera.
+		 * world's rows are relative to, the world scene node's fog, and the frame camera. Native takes the fog from the frame's technique
+		 * inputs (FrameGlobals, the game half's); guest reads the scene node on the game thread.
 		 */
 		Inputs SampleWorldInputs()
 		{
@@ -2207,11 +2305,172 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			in.eye = { eye.x, eye.y, eye.z };
 			in.previousEye = { previous.x, previous.y, previous.z };
 			in.havePrevious = true;
-			in.sceneNode = RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0];
-			in.technique = SampleTechniqueInputs();
-			SampleFog(in.sceneNode, in.technique);
+			if (::RenderGraph::Engine::Native::Active())
+				in.technique = FrameGlobals::Current().technique;
+			else {
+				in.sceneNode = RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0];
+				in.technique = SampleTechniqueInputs();
+				SampleFog(in.sceneNode, in.technique);
+			}
 			in.camera = Snapshot::FrameCamera::View();
 			return in;
+		}
+
+		/**
+		 * @brief A world membrane as native's game half copies it (TicketPart::WorldMembranes): the geometry, held for its buffers, and the
+		 * values MembraneFacts reads that the game changes. The render half reads only this copy.
+		 */
+		struct WorldMembraneCopy
+		{
+			RE::NiPointer<RE::BSGeometry> geometry;
+			RE::BSTSmartPointer<RE::BSEffectShaderData> heldData;  // holds the effect data's textures
+			alignas(RE::BSEffectShaderData) std::array<std::byte, sizeof(RE::BSEffectShaderData)> data{};  // its values this update
+			RE::NiPointer<RE::NiSourceTexture> normalTexture, diffuseTexture;
+			RE::NiTransform world, previousWorld;
+			RE::NiBound worldBound, fadeBound;
+			std::uint64_t flags = 0;
+			bool material = false, fade = false, alpha = false;
+			std::uint16_t alphaFlags = 0;
+			std::uint8_t alphaThreshold = 0;
+			std::uint32_t partitions = 0;
+			std::vector<std::byte> bones;  // BoneRows' layout; empty for a shape without skin
+		};
+
+		/** @brief A game update's world membranes (TicketPart::WorldMembranes). */
+		struct WorldMembraneCapture
+		{
+			std::vector<WorldMembraneCopy> membranes;
+			std::size_t effects = 0;  // the shader effects with a root
+		};
+
+		/** @brief The facts a copied membrane gives: pointers into a_copy. */
+		MembraneFacts FactsOf(const WorldMembraneCopy& a_copy)
+		{
+			MembraneFacts f;
+			f.geometry = a_copy.geometry.get();
+			f.data = reinterpret_cast<const RE::BSEffectShaderData*>(a_copy.data.data());
+			f.world = &a_copy.world;
+			f.previousWorld = &a_copy.previousWorld;
+			f.radius = a_copy.worldBound.radius;
+			f.flags = a_copy.flags;
+			f.lighting = true;
+			f.material = a_copy.material;
+			f.fadeBound = a_copy.fade ? &a_copy.fadeBound : nullptr;
+			f.normalTexture = a_copy.normalTexture.get();
+			f.diffuseTexture = a_copy.diffuseTexture.get();
+			f.alpha = a_copy.alpha;
+			f.alphaFlags = a_copy.alphaFlags;
+			f.alphaThreshold = a_copy.alphaThreshold;
+			f.partitions = a_copy.partitions;
+			f.bones = a_copy.bones.empty() ? nullptr : a_copy.bones.data();
+			return f;
+		}
+
+		/** @brief Copies a_geometry's membrane facts into a_out on the game half. False when it makes no membrane pass. */
+		bool CopyMembrane(RE::BSGeometry& a_geometry, WorldMembraneCopy& a_out)
+		{
+			const auto live = FactsOf(a_geometry);
+			if (!MembranePassOf(live))
+				return false;
+			const auto& runtime = a_geometry.GetGeometryRuntimeData();
+			const auto* property = netimmerse_cast<const RE::BSLightingShaderProperty*>(runtime.shaderProperty.get());
+			a_out.geometry.reset(&a_geometry);
+			a_out.heldData = property->effectData;
+			std::memcpy(a_out.data.data(), live.data, sizeof(RE::BSEffectShaderData));
+			if (const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(property->material)) {
+				a_out.normalTexture = material->normalTexture;
+				a_out.diffuseTexture = material->diffuseTexture;
+			}
+			a_out.world = a_geometry.world;
+			a_out.previousWorld = a_geometry.previousWorld;
+			a_out.worldBound = a_geometry.worldBound;
+			a_out.flags = live.flags;
+			a_out.material = live.material;
+			a_out.fade = live.fadeBound != nullptr;
+			if (live.fadeBound)
+				a_out.fadeBound = *live.fadeBound;
+			a_out.alpha = live.alpha;
+			a_out.alphaFlags = live.alphaFlags;
+			a_out.alphaThreshold = live.alphaThreshold;
+			a_out.partitions = DrawnPartitions(a_geometry);
+			// A skinned membrane's palettes, updated now (SkinPalettes::Update is idempotent per frame on any thread).
+			if (runtime.skinInstance) {
+				a_out.bones.resize(kBonesBytes);
+				if (!BoneRows(a_geometry, std::span<std::byte, kBonesBytes>(a_out.bones.data(), kBonesBytes)))
+					a_out.bones.clear();
+			}
+			return true;
+		}
+
+		/** @brief Appends the shown geometries under a_object whose Lighting property makes a membrane pass, copied. */
+		void CopyMembranes(RE::NiAVObject* a_object, std::vector<const RE::BSGeometry*>& a_seen, std::vector<WorldMembraneCopy>& a_out)
+		{
+			if (!a_object || a_object->GetFlags().any(RE::NiAVObject::Flag::kHidden))
+				return;
+			if (auto* geometry = a_object->AsGeometry()) {
+				if (std::ranges::find(a_seen, geometry) != a_seen.end())
+					return;
+				a_seen.push_back(geometry);
+				WorldMembraneCopy copy;
+				if (CopyMembrane(*geometry, copy))
+					a_out.push_back(std::move(copy));
+				return;
+			}
+			auto* node = a_object->AsNode();
+			if (!node)
+				return;
+			if (auto* switchNode = netimmerse_cast<RE::NiSwitchNode*>(node)) {
+				const auto index = switchNode->index;
+				if (index >= 0 && static_cast<std::size_t>(index) < node->GetChildren().size())
+					CopyMembranes(node->GetChildren()[static_cast<std::uint16_t>(index)].get(), a_seen, a_out);
+				return;
+			}
+			for (auto& child : node->GetChildren())
+				CopyMembranes(child.get(), a_seen, a_out);
+		}
+
+		/** @brief The shader effects' attach roots (vfunc 0x3C), the first-person skeleton left out: its view has its own camera. */
+		void EffectRoots(RE::ProcessLists& a_lists, const RE::NiAVObject* a_firstPerson, std::vector<RE::NiPointer<RE::NiAVObject>>& a_out)
+		{
+			// The attach root is the 3D the effect data went to: the target's, or a weapon's. lastRootNode is the effect's own particle
+			// shader geometry.
+			a_lists.ForEachShaderEffect([&](RE::ShaderReferenceEffect* a_effect) {
+				auto* root = a_effect->effectShaderData ? a_effect->GetAttachRoot() : nullptr;
+				if (root && root != a_firstPerson && std::ranges::find(a_out, root, &RE::NiPointer<RE::NiAVObject>::get) == a_out.end())
+					a_out.emplace_back(root);
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+		}
+
+		/**
+		 * @brief Native's game half (TicketPart::WorldMembranes): every shader effect's shown membrane geometry, copied. Frustum culling is
+		 * the render half's, with the frame camera. The captures the render half let go are released here, on the game thread, so the last
+		 * reference to a geometry or texture is never dropped on the render thread.
+		 */
+		std::shared_ptr<const void> CaptureWorldMembranes()
+		{
+			if (!::RenderGraph::Engine::Native::Active() || !ViewEnabled(View::WorldMembrane))
+				return nullptr;
+			static std::deque<std::shared_ptr<WorldMembraneCapture>> retained;
+			while (!retained.empty() && retained.front().use_count() == 1)
+				retained.pop_front();
+			auto* lists = CS_ENGINE_READ(Data, CapturePoint, RE::ProcessLists::GetSingleton());
+			if (!lists)
+				return nullptr;
+			auto* player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton());
+			const auto* firstPerson = player ? player->Get3D(true) : nullptr;
+			std::vector<RE::NiPointer<RE::NiAVObject>> roots;
+			EffectRoots(*lists, firstPerson, roots);
+			if (roots.empty())
+				return nullptr;
+			CS_ENGINE_READ_MARK(Scene, CapturePoint);
+			auto out = std::make_shared<WorldMembraneCapture>();
+			out->effects = roots.size();
+			std::vector<const RE::BSGeometry*> seen;
+			for (const auto& root : roots)
+				CopyMembranes(root.get(), seen, out->membranes);
+			retained.push_back(out);
+			return out;
 		}
 
 		/**
@@ -2259,6 +2518,11 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		}
 	}
 
+	void RegisterWorldMembranesCapture()
+	{
+		RegisterTicketPart(TicketPart::WorldMembranes, &CaptureWorldMembranes);
+	}
+
 	void RenderWorldMembranes()
 	{
 		// Each reason a frame draws no membranes is logged once, with the frame's effect count.
@@ -2272,44 +2536,50 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		};
 		if (!ViewEnabled(View::WorldMembrane) || !SceneDraws::Available())
 			return;
-		// The shader effects' roots, taken under the temp effects' lock: the effect data's attach walk (AE 17330) gave their Lighting
-		// geometries the shared effect data, which adds their membrane pass.
+		// Native reads the game half's copy (TicketPart::WorldMembranes). Guest renders on the game thread and walks the effects' roots
+		// now: the effect data's attach walk (AE 17330) gave their Lighting geometries the shared effect data, which adds their membrane pass.
+		const bool native = ::RenderGraph::Engine::Native::Active();
+		const auto* captured = native ? static_cast<const WorldMembraneCapture*>(TicketPartOf(TicketPart::WorldMembranes)) : nullptr;
 		std::vector<RE::NiPointer<RE::NiAVObject>> roots;
-		auto* lists = CS_ENGINE_READ(Data, RecordTime, RE::ProcessLists::GetSingleton());
-		if (!lists)
-			return;
-		auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton());
-		// The first-person skeleton is drawn by its own view, with its own camera.
-		const auto* firstPerson = player ? player->Get3D(true) : nullptr;
-		// The attach root (vfunc 0x3C) is the 3D the effect data went to: the target's, or a weapon's. lastRootNode is the effect's own
-		// particle shader geometry.
-		lists->ForEachShaderEffect([&](RE::ShaderReferenceEffect* a_effect) {
-			auto* root = a_effect->effectShaderData ? a_effect->GetAttachRoot() : nullptr;
-			if (root && root != firstPerson && std::ranges::find(roots, root, &RE::NiPointer<RE::NiAVObject>::get) == roots.end())
-				roots.emplace_back(root);
-			return RE::BSContainer::ForEachResult::kContinue;
-		});
-		if (roots.empty())
+		if (!native) {
+			auto* lists = CS_ENGINE_READ(Data, RecordTime, RE::ProcessLists::GetSingleton());
+			if (!lists)
+				return;
+			auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton());
+			EffectRoots(*lists, player ? player->Get3D(true) : nullptr, roots);
+		}
+		const std::size_t effects = native ? (captured ? captured->effects : 0) : roots.size();
+		if (!effects)
 			return;
 		{
 			static std::atomic_flag logged;
 			if (!logged.test_and_set(std::memory_order_relaxed))
-				logger::info("[DCLF] world membranes: the first frame with shader effects ({})", roots.size());
+				logger::info("[DCLF] world membranes: the first frame with shader effects ({}{})", effects, native ? ", from the frame ticket" : "");
 		}
 		if (!SceneDraws::CanTake(View::WorldMembrane))
-			return skipped("its client cannot take a batch now", roots.size());
+			return skipped("its client cannot take a batch now", effects);
 		const auto in = SampleWorldInputs();
 		ShadowCameras::Planes planes;
 		RE::NiTransform camera;
 		camera.rotate = in.camera.rotation;
 		camera.translate = in.camera.position;
 		ShadowCameras::FrustumPlanes(in.camera.frustum, camera, planes);
-		std::vector<RE::BSGeometry*> geometries;
-		CS_ENGINE_READ_MARK(Scene, RecordTime);
-		for (const auto& root : roots)
-			MembraneGeometry(root.get(), planes, geometries);
+		// Each membrane's facts: the copy's in native, the geometry's in guest.
+		std::vector<std::pair<MembraneFacts, bool>> geometries;
+		if (native) {
+			for (const auto& copy : captured->membranes)
+				if (!Outside(copy.worldBound, planes))
+					geometries.emplace_back(FactsOf(copy), true);
+		} else {
+			std::vector<RE::BSGeometry*> live;
+			CS_ENGINE_READ_MARK(Scene, RecordTime);
+			for (const auto& root : roots)
+				MembraneGeometry(root.get(), planes, live);
+			for (auto* geometry : live)
+				geometries.emplace_back(FactsOf(*geometry), false);
+		}
 		if (geometries.empty())
-			return skipped("no geometry with a membrane pass in view", roots.size());
+			return skipped("no geometry with a membrane pass in view", effects);
 
 		// The world pass's forward targets: kMAIN, the motion vectors and this frame's normals target.
 		const std::array<std::int32_t, kMaxColours> targets{ kMainTarget, kMotionVectorTarget, ::RenderGraph::Engine::Native::WorldPass::NormalsTarget() };
@@ -2318,11 +2588,11 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		auto run = std::make_shared<Run>();
 		run->view = View::WorldMembrane;
 		std::uint32_t frame = ~0u;
-		for (auto* geometry : geometries) {
+		for (const auto& [facts, copied] : geometries) {
 			std::string detail;
-			const char* why = AddMembrane(in, *geometry, kClosestPoint, targets, *run, frame, detail);
+			const char* why = AddMembrane(in, facts, copied, kClosestPoint, targets, *run, frame, detail);
 			if (why)
-				RefuseWorldMembrane(*geometry, detail.starts_with("no shader") ? kBuilding : why, detail);
+				RefuseWorldMembrane(*facts.geometry, detail.starts_with("no shader") ? kBuilding : why, detail);
 		}
 		const auto draws = run->draws.size();
 		// CS_DCLF_WORLD_MEMBRANES_DUMP=N logs every draw's latched constants and the frame rows of the first frame with N draws or more.

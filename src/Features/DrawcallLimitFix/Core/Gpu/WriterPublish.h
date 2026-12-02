@@ -17,6 +17,7 @@ namespace RE
 {
 	class Actor;
 	class BSGeometry;
+	class BSShaderProperty;
 	class NiAVObject;
 }
 
@@ -80,6 +81,7 @@ namespace DCLF::WriterPublish
 		const RE::NiAVObject* listedRoot = nullptr;
 		bool layer = false;  // the mover has a layer row
 		bool rows = true;    // the actor family samples its row and palette; false for a surface only (a skin slot FrameValues does not list)
+		bool actor = false;  // set by Index: an actor reference owns the geometry (the actor family publishes it)
 	};
 
 	/** @brief A mover's row as SampleItem makes it, and what the items' loop reads beside it. */
@@ -113,7 +115,9 @@ namespace DCLF::WriterPublish
 
 	/** @brief Any thread: SceneWriterFramework's moved event (SWF_MOVE_* writer, SWF_MOVED_KEY_* kind). */
 	void OnMoved(const void* a_key, std::uint32_t a_swfWriter, std::uint32_t a_keyKind);
-	/** @brief Any thread: Havok wrote a_node's transform from its rigid body. */
+	/** @brief Any thread, after the write: a DCLF feature's writer moved what a_key names (the object family). */
+	void OnReservedMove(const void* a_key);
+	/** @brief Any thread: Havok wrote a_node's transform from its rigid body (observe mode and the object family). */
 	void OnHavokNode(const RE::NiAVObject* a_node);
 
 	/** @brief The sampling job, after its plans are applied and before its items: the records written since the last job. */
@@ -296,4 +300,122 @@ namespace DCLF::WriterPublish
 		const float* a_lastCurrent);
 	/** @brief The sampling job, read mode: a listed geometry's row came from a record; its palette did, or was read live (a size change). */
 	void NoteActorRead(bool a_skinned, bool a_paletteFromRecord);
+
+	// ---- The object family of the simulation publication (CS_SIM_SNAPSHOT; snapsim-design.md 2.3, snapobj.md) ----
+	//
+	// A geometry FrameValues draws that no actor owns publishes its placement row's transform half (world, previous world, bound) and
+	// flags when a writer moved it, on the writer's thread after the write:
+	// - graph animation (SE 19726 / AE 20120) and the cells' world pass (the Dynamic node pass and the animated references), at their
+	//   SceneWriterFramework moved events, job threads in Cell animations;
+	// - reference moves (Update3DPosition, SE 19115 / AE 19517), the caller's thread; projectiles (SE 42946 / AE 44126), the main thread;
+	// - DCLF features' own writers (tree wind's walk, particle systems' ordered nodes), at their move reports;
+	// - Animated cell object update (SE 38143 / AE 39100), at the job's end: every node Havok wrote during the job and the reference
+	//   above it, so the propagation to their children is included. A Havok node write outside the job publishes at once.
+	// Records are keyed by geometry; geometries are keys only, never followed by readers.
+
+	/** @brief What published an object record. */
+	enum class ObjectSource : std::uint8_t
+	{
+		GraphAnimation,  // SWF_MOVE_GRAPH_ANIMATION
+		WorldPass,       // SWF_MOVE_SELECTIVE_UPDATE
+		Reference3D,     // SWF_MOVE_REFERENCE_3D_POSITION
+		Projectile,      // SWF_MOVE_PROJECTILE_3D
+		HavokJob,        // Animated cell object update's end
+		HavokOther,      // a Havok node write outside that job
+		FeatureMove,     // a DCLF feature's writer: tree wind's walk, a particle system's ordered node (Extensions::PushReservedMove)
+		GraphPlace,      // SWF_MOVE_ANIMATION_GRAPH_PLACE: the animation graph placed a reference (SE 36373 / AE 37364, list 3)
+		DynamicPass,     // SWF_MOVE_SELECTIVE_UPDATE with a node key: the Dynamic node's pass, published for each of its children
+		kCount
+	};
+
+	/** @brief One geometry's published values. */
+	struct ObjectRecord
+	{
+		float transform[28]{};           // BindlessPlacement's world, previousWorld and bound
+		std::uint64_t seq = 0;           // publish order, across all objects
+		bool previousTransform = false;  // false for a billboard leaf
+		bool moving = false;             // world differs from the previous world the draw uses
+		bool drawnIsWorld = false;       // the draw's previous world is the current one (LOD)
+		ObjectSource source = ObjectSource::WorldPass;
+	};
+
+	/** @brief The material controllers that publish a property's controlled shading inputs. */
+	enum class Controller : std::uint8_t
+	{
+		LightingFloat,   // BSLightingShaderPropertyFloatController::Update (SE 101371 / AE 108364)
+		LightingColour,  // BSLightingShaderPropertyColorController::Update (SE 101405 / AE 108398)
+		EffectFloat,     // BSEffectShaderPropertyFloatController::Update (SE 101422 / AE 108415)
+		EffectColour,    // BSEffectShaderPropertyColorController::Update (SE 101439 / AE 108432)
+		kCount
+	};
+
+	/** @brief A shader property's controlled shading inputs, published after a material controller updated it. */
+	struct PropertyRecord
+	{
+		ControlledShading values;
+		std::uint64_t seq = 0;  // publish order, across all objects and properties
+		Controller controller = Controller::LightingFloat;
+	};
+
+	/** @brief The object family's table in a Simulation::Publication::Step. */
+	struct ObjectTable
+	{
+		static constexpr auto kFamily = Simulation::Publication::Family::Objects;
+		using Records = ankerl::unordered_dense::map<const RE::BSGeometry*, ObjectRecord>;
+		using Removed = ankerl::unordered_dense::map<const RE::BSGeometry*, std::uint64_t>;
+		std::shared_ptr<const Records> sealed;   // as of the last seal
+		std::shared_ptr<const Records> main;     // the main thread's records since the last seal (projectiles)
+		std::shared_ptr<const Removed> removed;  // geometries FrameValues stopped drawing since the last seal, with the order at removal
+		std::uint64_t version = 0;               // one more for every table made
+		std::uint64_t after = 0;                 // the version this table was made from
+		std::shared_ptr<const std::vector<const RE::BSGeometry*>> changed;  // geometries whose record is new since `after`
+		// Controlled properties: as of the last seal, and the main thread's since.
+		using Properties = ankerl::unordered_dense::map<const RE::BSShaderProperty*, PropertyRecord>;
+		std::shared_ptr<const Properties> propertiesSealed, propertiesMain;
+
+		/** @brief a_property's newest record, or null. */
+		const PropertyRecord* FindProperty(const RE::BSShaderProperty* a_property) const;
+
+		/** @brief a_geometry's newest record, or null. */
+		const ObjectRecord* Find(const RE::BSGeometry* a_geometry) const;
+		/** @brief Calls a_visit(geometry) for every geometry with a record. */
+		template <class F>
+		void ForEach(F&& a_visit) const
+		{
+			for (const auto* map : { sealed.get(), main.get() })
+				if (map)
+					for (const auto& [geometry, record] : *map)
+						a_visit(geometry);
+		}
+	};
+
+	/** @brief At plugin load, after Simulation::Publication::Install: the object family's hooks when it publishes. */
+	void InstallObjects();
+
+	/** @brief The step's object table when the object family reads (CS_SIM_SNAPSHOT=read), else null. */
+	const ObjectTable* ReadObjects(const Simulation::Publication::Step* a_step);
+
+	/**
+	* @brief The sampling job, observe mode: a listed geometry that no actor owns, its live row (transform half and flags) against its
+	* newest object record. a_mover: a writer's key made it due (a due mover without a record is counted by name). a_sealed is the
+	* step the job took.
+	*/
+	void ObserveObjectRow(const RE::BSGeometry& a_geometry, const BindlessPlacement& a_row, bool a_previousTransform, bool a_moving, bool a_drawnIsWorld,
+		bool a_mover, const ObjectTable* a_sealed);
+	/** @brief The sampling job, read mode: a listed geometry's row came from an object record. */
+	void NoteObjectRead();
+	/**
+	* @brief The shading sample, observe mode: a_property's live controlled inputs against its newest record, when it has one. a_sealed is the
+	* step the job took.
+	*/
+	void ObserveProperty(const RE::BSShaderProperty& a_property, const ObjectTable* a_sealed);
+	/**
+	* @brief Read mode: a_property's newest published controlled inputs, sealed or not (latest wins, as ParticleSnapshots). False when it has
+	* none. Any thread.
+	*/
+	bool NewestProperty(const RE::BSShaderProperty* a_property, ControlledShading& a_out);
+	/** @brief The shading sample, read mode: a slot's controlled inputs came from a property record. */
+	void NotePropertyRead();
+	/** @brief The sampling job, read mode: movers made due by changed records; a_all when the job missed a table and marked every record. */
+	void NoteObjectMarks(std::uint64_t a_changed, bool a_all);
 }

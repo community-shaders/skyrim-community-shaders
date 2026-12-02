@@ -346,6 +346,7 @@ bool Load()
 		// The simulation publication (CS_SIM_SNAPSHOT); nothing is hooked with it off.
 		Simulation::Publication::Install();
 		DCLF::WriterPublish::InstallActors();
+		DCLF::WriterPublish::InstallObjects();
 		logger::info("Calling feature Load methods");
 		Feature::ForEachLoadedFeature("Load", [](Feature* feature) { feature->Load(); });
 	}

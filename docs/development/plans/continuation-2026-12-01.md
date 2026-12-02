@@ -10,8 +10,11 @@ The work queue while the user is away, run by the director with lead agents as i
 - **The workflow is unchanged:**
   - The shared brief and `LAB-RULES.md` are in the director's scratchpad (`scratchpad/main`).
   - Leads build only through `tools/lab-build.cmd` and message only the director.
-  - The director runs one full non-unity build per merge batch, then pushes `org_integration`, and logs every merge in
-    [render-thread-decisions.md](render-thread-decisions.md) (next entry 317).
+  - The director validates each merge batch, pushes `org_integration`, and logs every merge in
+    [render-thread-decisions.md](render-thread-decisions.md).
+  - The full non-unity build runs only for a batch that adds `.cpp` files or moves code between files, and otherwise every
+    fourth batch (user, 2026-12-01). It found nothing in the first ten batches; leads already compile each changed `.cpp`
+    on its own.
 - **No Release build or deploy** at the end of the pre-release phase. Keep merging and pushing.
 - **The engine RE survey stays out of the CS repository.**
   - Its working copy is the local git repo `D:\Dev\engine-re`: paths as in CS, 143 files, first commit `60d5d25`.

@@ -23,6 +23,7 @@
 #include <cstring>
 #include <mutex>
 #include <shared_mutex>
+#include <thread>
 #include <vector>
 
 namespace DCLF::WriterPublish
@@ -49,10 +50,15 @@ namespace DCLF::WriterPublish
 			return Simulation::Publication::Publishes(Simulation::Publication::Family::Actors);
 		}
 
-		// The move key index serves both the observe mode and the actor family's publishes.
+		bool PublishesObjects()
+		{
+			return Simulation::Publication::Publishes(Simulation::Publication::Family::Objects);
+		}
+
+		// The move key index serves the observe mode and the actor and object families' publishes.
 		bool Indexing()
 		{
-			return Observe() || PublishesActors();
+			return Observe() || PublishesActors() || PublishesObjects();
 		}
 
 		SampleFn g_sample = nullptr;
@@ -862,6 +868,688 @@ namespace DCLF::WriterPublish
 			};
 		}
 
+		// ---- the object family of the simulation publication ----
+		namespace Objects
+		{
+			using Publication = Simulation::Publication::Family;
+			constexpr std::size_t kSources = static_cast<std::size_t>(ObjectSource::kCount);
+			constexpr std::array<const char*, kSources> kSourceNames{ "graph-animation", "world-pass", "reference-3d", "projectile", "havok-job", "havok-other", "feature-move", "graph-place", "dynamic-pass" };
+
+			bool Publishes()
+			{
+				return Simulation::Publication::Publishes(Publication::Objects);
+			}
+
+			std::atomic<std::uint64_t> g_seq{ 0 };
+
+			// Records published since the last take: the lane's (sealed at the sync point) and the main thread's (taken at every take).
+			// Geometries FrameValues stopped drawing, with the publish order at their removal.
+			struct Pending
+			{
+				std::mutex lock;
+				std::vector<std::pair<const RE::BSGeometry*, ObjectRecord>> lane, main;
+				std::vector<std::pair<const RE::BSGeometry*, std::uint64_t>> removed;
+				bool cleared = false;
+			};
+			Pending g_pending;
+
+			// The table the last take made, and the version counter. Main thread.
+			std::shared_ptr<const ObjectTable> g_table;
+			std::uint64_t g_version = 0;
+
+			// Observe mode: each geometry's newest record, as published (sealed or not).
+			struct LatestShard
+			{
+				std::mutex lock;
+				ankerl::unordered_dense::map<const RE::BSGeometry*, ObjectRecord> geometries;
+				ankerl::unordered_dense::map<const RE::BSGeometry*, std::array<ObjectRecord, kSources>> bySource;  // diagnostic: newest per source
+			};
+			std::array<LatestShard, kShards> latest;
+			LatestShard& LatestOf(const RE::BSGeometry* a_geometry) { return latest[(reinterpret_cast<std::uintptr_t>(a_geometry) >> 6) % kShards]; }
+
+			struct SourceCounts
+			{
+				std::atomic<std::uint64_t> publishes{ 0 }, records{ 0 }, ns{ 0 };
+				// Observe: rows compared and the mismatches.
+				std::atomic<std::uint64_t> rows{ 0 }, transform{ 0 }, flags{ 0 }, lag{ 0 }, detached{ 0 };
+				std::array<std::atomic<std::uint64_t>, 3> part{};  // transform mismatches by part: world, previous world, bound
+			};
+			std::array<SourceCounts, kSources> sourceCounts;
+			std::atomic<std::uint64_t> g_takes{ 0 }, g_merged{ 0 }, g_mergedSame{ 0 }, g_copies{ 0 }, g_copiedRecords{ 0 }, g_removedApplied{ 0 }, g_unpublished{ 0 };
+			// Animated cell object update: jobs, Havok node writes inside them and outside, and the keys published at the jobs' ends.
+			std::atomic<std::uint64_t> g_havokJobs{ 0 }, g_havokInJob{ 0 }, g_havokOutside{ 0 }, g_havokKeys{ 0 };
+			std::atomic<std::uint64_t> g_readRows{ 0 }, g_markedChanged{ 0 }, g_markedAll{ 0 };
+			std::array<std::array<std::atomic<std::uint32_t>, 2>, kSources> g_shown{};
+
+			// Observe: due movers without a record, by name.
+			std::mutex unpublishedLock;
+			ankerl::unordered_dense::map<std::string, std::uint64_t> unpublishedNames;
+
+			void Show(ObjectSource a_source, std::size_t a_kind, const char* a_what, const std::string& a_detail)
+			{
+				auto& shown = g_shown[static_cast<std::size_t>(a_source)][a_kind];
+				if (shown.fetch_add(1, std::memory_order_relaxed) < 16)
+					logger::info("[SimPub] objects: {} after {}: {}", a_what, kSourceNames[static_cast<std::size_t>(a_source)], a_detail);
+			}
+
+			thread_local std::vector<std::pair<const RE::BSGeometry*, ObjectRecord>> t_batch;
+
+			// Observe mode: a mismatched live row, kept until a later publish names the same values (the write was published after the
+			// read) or a later observe of the geometry. Counts which source published it late.
+			struct Mismatched
+			{
+				float live[28];
+				ObjectSource source;
+				std::chrono::steady_clock::time_point at;
+				std::uint64_t sealedAt;
+			};
+			std::array<std::atomic<std::uint64_t>, 4> g_lateDelay{};   // under 0.5 ms, 5 ms, 20 ms, more
+			std::array<std::atomic<std::uint64_t>, 3> g_lateThread{};  // main, a job list's thread, other
+			std::array<std::atomic<std::uint64_t>, 3> g_lateSeals{};   // seals between the read and the publish: 0, 1, more
+			std::mutex mismatchedLock;
+			ankerl::unordered_dense::map<const RE::BSGeometry*, Mismatched> mismatched;
+			std::atomic<std::uint32_t> g_mismatchedCount{ 0 };
+			std::array<std::atomic<std::uint64_t>, kSources> g_latePublish{}, g_lateOther{};  // by the late publisher's source: equal to the read, different
+			std::atomic<std::uint64_t> g_neverPublished{ 0 };                  // observed again first, still different
+
+			void NoteMismatch(const RE::BSGeometry* a_geometry, const float* a_live, ObjectSource a_source)
+			{
+				std::scoped_lock guard(mismatchedLock);
+				auto& entry = mismatched[a_geometry];
+				std::memcpy(entry.live, a_live, sizeof(entry.live));
+				entry.source = a_source;
+				entry.at = std::chrono::steady_clock::now();
+				entry.sealedAt = Simulation::Publication::SealedSteps();
+				g_mismatchedCount.store(static_cast<std::uint32_t>(mismatched.size()), std::memory_order_release);
+			}
+
+			void CheckLate(const RE::BSGeometry* a_geometry, const ObjectRecord& a_record)
+			{
+				if (!g_mismatchedCount.load(std::memory_order_acquire))
+					return;
+				std::scoped_lock guard(mismatchedLock);
+				const auto it = mismatched.find(a_geometry);
+				if (it == mismatched.end())
+					return;
+				// The first publish after the mismatched read: by whom, how soon, and whether it holds the values the read saw.
+				if (std::memcmp(it->second.live, a_record.transform, sizeof(a_record.transform)) == 0)
+					g_latePublish[static_cast<std::size_t>(a_record.source)].fetch_add(1, std::memory_order_relaxed);
+				else
+					g_lateOther[static_cast<std::size_t>(a_record.source)].fetch_add(1, std::memory_order_relaxed);
+				const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - it->second.at).count();
+				g_lateDelay[ms < 0.5 ? 0 : ms < 5 ? 1 : ms < 20 ? 2 : 3].fetch_add(1, std::memory_order_relaxed);
+				g_lateThread[FrameAnchors::IsMainThread() ? 0 : Scheduling::EngineJobs::InJob() ? 1 : 2].fetch_add(1, std::memory_order_relaxed);
+				const auto seals = Simulation::Publication::SealedSteps() - it->second.sealedAt;
+				g_lateSeals[seals == 0 ? 0 : seals == 1 ? 1 : 2].fetch_add(1, std::memory_order_relaxed);
+				mismatched.erase(it);
+				g_mismatchedCount.store(static_cast<std::uint32_t>(mismatched.size()), std::memory_order_release);
+			}
+
+			/** @brief A geometry observed again: a kept mismatch no publish named is counted as never published. */
+			void CheckObservedAgain(const RE::BSGeometry* a_geometry, const float* a_live)
+			{
+				if (!g_mismatchedCount.load(std::memory_order_acquire))
+					return;
+				std::scoped_lock guard(mismatchedLock);
+				const auto it = mismatched.find(a_geometry);
+				if (it == mismatched.end())
+					return;
+				g_neverPublished.fetch_add(1, std::memory_order_relaxed);
+				(void)a_live;
+				mismatched.erase(it);
+				g_mismatchedCount.store(static_cast<std::uint32_t>(mismatched.size()), std::memory_order_release);
+			}
+
+			/** @brief The movers a_key names that no actor owns, sampled now. On the thread that just wrote them, after the write. */
+			void PublishKey(const void* a_key, ObjectSource a_source)
+			{
+				if (!a_key || !Actors::g_transform)
+					return;
+				const auto start = std::chrono::steady_clock::now();
+				auto& c = sourceCounts[static_cast<std::size_t>(a_source)];
+				c.publishes.fetch_add(1, std::memory_order_relaxed);
+				auto& batch = t_batch;
+				batch.clear();
+				// The order is taken before the rows are read: a write that ends before this read is in these records, and a writer still
+				// writing publishes after it with a later order. Taken after the read, a slow read of a row another writer was changing could
+				// come out newest.
+				const auto seq = g_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
+				{
+					// Held while sampling: the movers keep their geometries alive until they leave the index.
+					std::shared_lock guard(indexLock);
+					const auto it = index.find(a_key);
+					if (it == index.end())
+						return;
+					for (const auto& target : it->second) {
+						if (!target.geometry || target.actor)
+							continue;
+						auto& [geometry, record] = batch.emplace_back();
+						geometry = target.geometry;
+						record.source = a_source;
+						BindlessPlacement row;
+						record.previousTransform = Actors::g_transform(*target.geometry, row, record.moving, record.drawnIsWorld);
+						std::memcpy(record.transform, &row, sizeof(record.transform));
+					}
+				}
+				if (batch.empty())
+					return;
+				for (auto& entry : batch)
+					entry.second.seq = seq;
+				if (Simulation::Publication::Observes(Publication::Objects))
+					for (const auto& [geometry, record] : batch) {
+						CheckLate(geometry, record);
+						auto& shard = LatestOf(geometry);
+						std::scoped_lock guard(shard.lock);
+						auto& entry = shard.geometries[geometry];
+						if (entry.seq < record.seq)
+							entry = record;
+						auto& per = shard.bySource[geometry][static_cast<std::size_t>(record.source)];
+						if (per.seq < record.seq)
+							per = record;
+					}
+				{
+					std::scoped_lock guard(g_pending.lock);
+					auto& to = FrameAnchors::IsMainThread() ? g_pending.main : g_pending.lane;
+					to.insert(to.end(), batch.begin(), batch.end());
+				}
+				c.records.fetch_add(batch.size(), std::memory_order_relaxed);
+				c.ns.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()),
+					std::memory_order_relaxed);
+			}
+
+			/** @brief A SceneWriterFramework moved event: the writer's movers publish. */
+			void OnMoved(const void* a_key, std::uint32_t a_swfWriter, std::uint32_t a_keyKind)
+			{
+				switch (a_swfWriter) {
+				case SWF_MOVE_ANIMATION_GRAPH_PLACE:
+					PublishKey(a_key, ObjectSource::GraphPlace);
+					return;
+				case SWF_MOVE_GRAPH_ANIMATION:
+					PublishKey(a_key, ObjectSource::GraphAnimation);
+					return;
+				case SWF_MOVE_REFERENCE_3D_POSITION:
+					PublishKey(a_key, ObjectSource::Reference3D);
+					return;
+				case SWF_MOVE_PROJECTILE_3D:
+					PublishKey(a_key, ObjectSource::Projectile);
+					return;
+				case SWF_MOVE_SELECTIVE_UPDATE:
+					PublishKey(a_key, ObjectSource::WorldPass);
+					// The Dynamic node's pass: each child is a reference's 3D root (or an unowned node), and the pass just updated it.
+					if (a_keyKind == SWF_MOVED_KEY_NODE)
+						if (auto* node = const_cast<RE::NiAVObject*>(static_cast<const RE::NiAVObject*>(a_key))->AsNode())
+							for (const auto& child : node->GetChildren())
+								if (const auto* object = child.get()) {
+									const void* owner = object->GetUserData();
+									PublishKey(owner ? owner : object, ObjectSource::DynamicPass);
+								}
+					return;
+				default:
+					return;
+				}
+			}
+
+			// Animated cell object update: the nodes Havok wrote while it ran, published at its end.
+			std::atomic<std::uint32_t> g_inHavokJob{ 0 };
+			std::mutex havokLock;
+			std::vector<const void*> havokKeys;
+
+			void OnHavokNode(const RE::NiAVObject* a_node)
+			{
+				const auto* owner = OwnerOf(a_node);
+				if (g_inHavokJob.load(std::memory_order_acquire)) {
+					g_havokInJob.fetch_add(1, std::memory_order_relaxed);
+					std::scoped_lock guard(havokLock);
+					havokKeys.push_back(a_node);
+					if (owner)
+						havokKeys.push_back(owner);
+					return;
+				}
+				g_havokOutside.fetch_add(1, std::memory_order_relaxed);
+				PublishKey(a_node, ObjectSource::HavokOther);
+				if (owner)
+					PublishKey(owner, ObjectSource::HavokOther);
+			}
+
+			/** @brief Animated cell object update (SE 38143 / AE 39100): Havok-driven nodes and their children, list 6. */
+			struct AnimatedCellObjects
+			{
+				static void thunk(void* a_data)
+				{
+					g_inHavokJob.fetch_add(1, std::memory_order_acq_rel);
+					func(a_data);
+					g_inHavokJob.fetch_sub(1, std::memory_order_acq_rel);
+					g_havokJobs.fetch_add(1, std::memory_order_relaxed);
+					std::vector<const void*> keys;
+					{
+						std::scoped_lock guard(havokLock);
+						keys.swap(havokKeys);
+					}
+					std::ranges::sort(keys);
+					keys.erase(std::ranges::unique(keys).begin(), keys.end());
+					g_havokKeys.fetch_add(keys.size(), std::memory_order_relaxed);
+					for (const void* key : keys)
+						PublishKey(key, ObjectSource::HavokJob);
+				}
+				static inline REL::Relocation<decltype(thunk)> func;
+			};
+
+			// Observe mode: a census of the material controllers' updates (open question 2: a controlled-property list built at attach
+			// or collected at the update). Calls, and the distinct targets (properties) updated, per lane step.
+			constexpr std::size_t kControllers = 5;
+			constexpr std::array<const char*, kControllers> kControllerNames{ "lighting float", "lighting colour", "effect float", "effect colour", "alpha test ref" };
+			std::array<std::atomic<std::uint64_t>, kControllers> g_controllerCalls{};
+			struct TargetShard
+			{
+				std::mutex lock;
+				ankerl::unordered_dense::set<const void*> step, run;
+			};
+			std::array<TargetShard, 16> g_targets;
+			std::atomic<std::uint64_t> g_controllerTargetsPerStep{ 0 }, g_controllerSteps{ 0 }, g_controllerStepMax{ 0 };
+
+			// Controlled properties published since the last take, by the publishing thread's shard.
+			struct PropertyPending
+			{
+				std::mutex lock;
+				std::vector<std::pair<const RE::BSShaderProperty*, PropertyRecord>> lane, main;
+			};
+			std::array<PropertyPending, 8> g_propertyPending;
+			std::atomic<bool> g_propertiesCleared{ false };
+			std::shared_ptr<const ObjectTable::Properties> g_propertiesSealed, g_propertiesMain;
+			std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(Controller::kCount)> g_propertyPublishes{}, g_propertyNs{};
+			std::atomic<std::uint64_t> g_propertiesMerged{ 0 }, g_propertiesSame{ 0 }, g_propertiesRead{ 0 };
+			constexpr std::array<const char*, static_cast<std::size_t>(Controller::kCount)> kControllerKindNames{ "lighting float", "lighting colour",
+				"effect float", "effect colour" };
+
+			// Observe mode: each property's newest record, and the comparisons by controller.
+			struct PropertyShard
+			{
+				std::mutex lock;
+				ankerl::unordered_dense::map<const RE::BSShaderProperty*, PropertyRecord> properties;
+			};
+			std::array<PropertyShard, kShards> g_latestProperties;
+			PropertyShard& LatestPropertyOf(const RE::BSShaderProperty* a_property)
+			{
+				return g_latestProperties[(reinterpret_cast<std::uintptr_t>(a_property) >> 6) % kShards];
+			}
+			std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(Controller::kCount)> g_propertyRows{}, g_propertyMismatches{}, g_propertyLag{}, g_propertySwapped{};
+			std::array<std::atomic<std::uint32_t>, static_cast<std::size_t>(Controller::kCount)> g_propertyShown{};
+
+			// The values each property published last: read mode's source (latest wins). Most controller updates leave the shading
+			// inputs as they were (a UV scroll, a colour at rest), and those publish nothing.
+			struct LastShard
+			{
+				std::mutex lock;
+				ankerl::unordered_dense::map<const RE::BSShaderProperty*, ControlledShading> values;
+			};
+			std::array<LastShard, kShards> g_lastProperties;
+			std::atomic<std::uint64_t> g_propertiesUnchanged{ 0 };
+
+			/** @brief A material controller's target published: on the controller's thread, after its update wrote. */
+			void PublishProperty(const RE::BSShaderProperty* a_property, Controller a_controller)
+			{
+				const auto start = std::chrono::steady_clock::now();
+				PropertyRecord record;
+				record.seq = g_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
+				record.controller = a_controller;
+				record.values = ReadControlledShading(*a_property, a_controller == Controller::EffectFloat || a_controller == Controller::EffectColour);
+				{
+					auto& shard = g_lastProperties[(reinterpret_cast<std::uintptr_t>(a_property) >> 6) % kShards];
+					std::scoped_lock guard(shard.lock);
+					auto [it, added] = shard.values.try_emplace(a_property, record.values);
+					if (!added) {
+						if (it->second == record.values) {
+							g_propertiesUnchanged.fetch_add(1, std::memory_order_relaxed);
+							return;
+						}
+						it->second = record.values;
+					}
+				}
+				if (Simulation::Publication::Observes(Publication::Objects)) {
+					auto& shard = LatestPropertyOf(a_property);
+					std::scoped_lock guard(shard.lock);
+					if (auto& entry = shard.properties[a_property]; entry.seq < record.seq)
+						entry = record;
+				}
+				auto& pending = g_propertyPending[std::hash<std::thread::id>{}(std::this_thread::get_id()) % g_propertyPending.size()];
+				{
+					std::scoped_lock guard(pending.lock);
+					(FrameAnchors::IsMainThread() ? pending.main : pending.lane).emplace_back(a_property, record);
+				}
+				const auto k = static_cast<std::size_t>(a_controller);
+				g_propertyPublishes[k].fetch_add(1, std::memory_order_relaxed);
+				g_propertyNs[k].fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()),
+					std::memory_order_relaxed);
+			}
+
+			struct PropertyTake
+			{
+				std::shared_ptr<const ObjectTable::Properties> sealed, main;
+				bool changed = false;
+			};
+
+			/**
+			* @brief The properties' part of the family's take. A seal folds the lane's records and the main map into the sealed map; a take
+			* between seals merges only the main thread's. Readers take the newest values (NewestProperty); the step's maps serve observe.
+			*/
+			PropertyTake TakeProperties(bool a_seal)
+			{
+				std::vector<std::pair<const RE::BSShaderProperty*, PropertyRecord>> merge;
+				for (auto& pending : g_propertyPending) {
+					std::scoped_lock guard(pending.lock);
+					if (a_seal) {
+						merge.insert(merge.end(), pending.lane.begin(), pending.lane.end());
+						pending.lane.clear();
+					}
+					merge.insert(merge.end(), pending.main.begin(), pending.main.end());
+					pending.main.clear();
+				}
+				bool changed = false;
+				if (g_propertiesCleared.exchange(false, std::memory_order_acq_rel) || !g_propertiesSealed) {
+					g_propertiesSealed = std::make_shared<const ObjectTable::Properties>();
+					g_propertiesMain = std::make_shared<const ObjectTable::Properties>();
+					changed = true;
+				}
+				const bool fold = a_seal && !g_propertiesMain->empty();
+				if (merge.empty() && !fold)
+					return { g_propertiesSealed, g_propertiesMain, changed };
+				std::shared_ptr<ObjectTable::Properties> target;
+				if (a_seal) {
+					target = std::make_shared<ObjectTable::Properties>(*g_propertiesSealed);
+					for (const auto& [property, record] : *g_propertiesMain)
+						if (auto& slot = (*target)[property]; slot.seq < record.seq)
+							slot = record;
+				} else
+					target = std::make_shared<ObjectTable::Properties>(*g_propertiesMain);
+				for (const auto& [property, record] : merge) {
+					auto& slot = (*target)[property];
+					if (slot.seq > record.seq)
+						continue;
+					const bool same = slot.seq && slot.values == record.values;
+					slot = record;
+					g_propertiesMerged.fetch_add(1, std::memory_order_relaxed);
+					if (same)
+						g_propertiesSame.fetch_add(1, std::memory_order_relaxed);
+				}
+				if (a_seal) {
+					g_propertiesSealed = std::move(target);
+					g_propertiesMain = std::make_shared<const ObjectTable::Properties>();
+				} else
+					g_propertiesMain = std::move(target);
+				return { g_propertiesSealed, g_propertiesMain, true };
+			}
+
+			/**
+			* @brief NiTimeController::Update(float* time) of a material controller: its target (+0x38) is the property it writes. Publishes
+			* the property after the update; observe mode also counts the calls and targets (open question 2).
+			*/
+			template <std::size_t N>
+			struct ControllerUpdate
+			{
+				static void thunk(void* a_controller, float* a_time)
+				{
+					func(a_controller, a_time);
+					const void* target = *reinterpret_cast<void* const*>(static_cast<std::byte*>(a_controller) + 0x38);
+					// The alpha test controller's target is an NiAlphaProperty: counted, not published.
+					if constexpr (N < static_cast<std::size_t>(Controller::kCount))
+						if (target)
+							PublishProperty(static_cast<const RE::BSShaderProperty*>(target), static_cast<Controller>(N));
+					if (!Simulation::Publication::Observes(Publication::Objects))
+						return;
+					g_controllerCalls[N].fetch_add(1, std::memory_order_relaxed);
+					auto& shard = g_targets[(reinterpret_cast<std::uintptr_t>(target) >> 6) % g_targets.size()];
+					std::scoped_lock guard(shard.lock);
+					shard.step.insert(target);
+					shard.run.insert(target);
+				}
+				static inline REL::Relocation<decltype(thunk)> func;
+			};
+
+			/** @brief At the sync point, observe mode: the step's distinct controller targets. Main thread. */
+			void BeforeSeal()
+			{
+				std::uint64_t targets = 0;
+				for (auto& shard : g_targets) {
+					std::scoped_lock guard(shard.lock);
+					targets += shard.step.size();
+					shard.step.clear();
+				}
+				g_controllerTargetsPerStep.fetch_add(targets, std::memory_order_relaxed);
+				g_controllerSteps.fetch_add(1, std::memory_order_relaxed);
+				if (targets > g_controllerStepMax.load(std::memory_order_relaxed))
+					g_controllerStepMax.store(targets, std::memory_order_relaxed);
+			}
+
+			std::string ControllerStats()
+			{
+				const auto steps = g_controllerSteps.load(std::memory_order_relaxed);
+				std::uint64_t run = 0;
+				for (auto& shard : g_targets) {
+					std::scoped_lock guard(shard.lock);
+					run += shard.run.size();
+				}
+				std::string out = fmt::format("; controllers: {} distinct targets in the run, {:.1f} a step (max {})", run,
+					steps ? double(g_controllerTargetsPerStep.load(std::memory_order_relaxed)) / steps : 0.0, g_controllerStepMax.load(std::memory_order_relaxed));
+				for (std::size_t i = 0; i < kControllers; ++i)
+					out += fmt::format(", {} {} calls ({:.1f} a step)", kControllerNames[i], g_controllerCalls[i].load(std::memory_order_relaxed),
+						steps ? double(g_controllerCalls[i].load(std::memory_order_relaxed)) / steps : 0.0);
+				return out;
+			}
+
+			std::string PropertyStats()
+			{
+				const auto get = [](const std::atomic<std::uint64_t>& a_value) { return a_value.load(std::memory_order_relaxed); };
+				std::string out = fmt::format("; properties: {} unchanged, {} merged ({} equal to the one replaced), {} slots read from records; {} sealed",
+					get(g_propertiesUnchanged), get(g_propertiesMerged), get(g_propertiesSame), get(g_propertiesRead), g_propertiesSealed ? g_propertiesSealed->size() : 0);
+				const bool observe = Simulation::Publication::Observes(Publication::Objects);
+				for (std::size_t k = 0; k < g_propertyPublishes.size(); ++k) {
+					const auto publishes = get(g_propertyPublishes[k]);
+					if (!publishes)
+						continue;
+					out += fmt::format("; {}: {} publishes, {:.2f} us each", kControllerKindNames[k], publishes, get(g_propertyNs[k]) / 1000.0 / publishes);
+					if (observe)
+						out += fmt::format(" (observe: rows {} mismatch {}, material swapped {}; newer than the sealed step {})", get(g_propertyRows[k]),
+							get(g_propertyMismatches[k]), get(g_propertySwapped[k]), get(g_propertyLag[k]));
+				}
+				return out;
+			}
+
+			void InstallControllers()
+			{
+				stl::detour_thunk<ControllerUpdate<0>>(REL::RelocationID(101371, 108364));
+				stl::detour_thunk<ControllerUpdate<1>>(REL::RelocationID(101405, 108398));
+				stl::detour_thunk<ControllerUpdate<2>>(REL::RelocationID(101422, 108415));
+				stl::detour_thunk<ControllerUpdate<3>>(REL::RelocationID(101439, 108432));
+				stl::detour_thunk<ControllerUpdate<4>>(REL::RelocationID(101454, 108448));
+			}
+
+			void Removed(const RE::BSGeometry* a_geometry)
+			{
+				{
+					std::scoped_lock guard(g_pending.lock);
+					g_pending.removed.emplace_back(a_geometry, g_seq.load(std::memory_order_acquire));
+				}
+				auto& shard = LatestOf(a_geometry);
+				std::scoped_lock guard(shard.lock);
+				shard.geometries.erase(a_geometry);
+				shard.bySource.erase(a_geometry);
+			}
+
+			void Cleared()
+			{
+				{
+					std::scoped_lock guard(g_pending.lock);
+					g_pending.lane.clear();
+					g_pending.main.clear();
+					g_pending.removed.clear();
+					g_pending.cleared = true;
+				}
+				for (auto& shard : latest) {
+					std::scoped_lock guard(shard.lock);
+					shard.geometries.clear();
+					shard.bySource.clear();
+				}
+				for (auto& pending : g_propertyPending) {
+					std::scoped_lock guard(pending.lock);
+					pending.lane.clear();
+					pending.main.clear();
+				}
+				for (auto& shard : g_latestProperties) {
+					std::scoped_lock guard(shard.lock);
+					shard.properties.clear();
+				}
+				for (auto& shard : g_lastProperties) {
+					std::scoped_lock guard(shard.lock);
+					shard.values.clear();
+				}
+				g_propertiesCleared.store(true, std::memory_order_release);
+			}
+
+			/**
+			* @brief The family's take (Simulation::Publication::Hooks). A take between seals copies only the main-thread map and the
+			* removals; a seal folds the lane's records, the main map and the removals into the sealed map. Main thread.
+			*/
+			std::shared_ptr<const void> Take(bool a_seal, std::uint64_t)
+			{
+				g_takes.fetch_add(1, std::memory_order_relaxed);
+				std::vector<std::pair<const RE::BSGeometry*, ObjectRecord>> merge;
+				std::vector<std::pair<const RE::BSGeometry*, std::uint64_t>> removed;
+				bool cleared = false;
+				{
+					std::scoped_lock guard(g_pending.lock);
+					if (a_seal)
+						merge.swap(g_pending.lane);
+					removed.swap(g_pending.removed);
+					merge.insert(merge.end(), g_pending.main.begin(), g_pending.main.end());
+					g_pending.main.clear();
+					cleared = std::exchange(g_pending.cleared, false);
+				}
+				if (!g_table || cleared) {
+					auto empty = std::make_shared<ObjectTable>();
+					empty->sealed = std::make_shared<const ObjectTable::Records>();
+					empty->main = std::make_shared<const ObjectTable::Records>();
+					empty->removed = std::make_shared<const ObjectTable::Removed>();
+					empty->changed = std::make_shared<const std::vector<const RE::BSGeometry*>>();
+					empty->propertiesSealed = std::make_shared<const ObjectTable::Properties>();
+					empty->propertiesMain = std::make_shared<const ObjectTable::Properties>();
+					empty->after = g_table ? g_table->version : 0;
+					empty->version = ++g_version;
+					g_table = std::move(empty);
+				}
+				const auto old = g_table;
+				const auto properties = TakeProperties(a_seal);
+				const bool fold = a_seal && (!old->main->empty() || !old->removed->empty());
+				if (merge.empty() && removed.empty() && !fold && !properties.changed)
+					return g_table;
+				auto changed = std::make_shared<std::vector<const RE::BSGeometry*>>();
+				std::shared_ptr<ObjectTable::Records> sealed, main;
+				std::shared_ptr<ObjectTable::Removed> gone;
+				if (a_seal) {
+					// Lane records go straight into the sealed map; the main map and the removals since the last seal fold in.
+					sealed = std::make_shared<ObjectTable::Records>(*old->sealed);
+					g_copies.fetch_add(1, std::memory_order_relaxed);
+					g_copiedRecords.fetch_add(sealed->size(), std::memory_order_relaxed);
+					for (const auto& [geometry, record] : *old->main)
+						if (auto& slot = (*sealed)[geometry]; slot.seq < record.seq)
+							slot = record;
+					main = std::make_shared<ObjectTable::Records>();
+					gone = std::make_shared<ObjectTable::Removed>(*old->removed);
+				} else {
+					main = std::make_shared<ObjectTable::Records>(*old->main);
+					gone = std::make_shared<ObjectTable::Removed>(*old->removed);
+				}
+				for (const auto& [geometry, seq] : removed)
+					if (auto& at = (*gone)[geometry]; at < seq)
+						at = seq;
+				auto& target = a_seal ? *sealed : *main;
+				for (auto& [geometry, record] : merge) {
+					auto& slot = target[geometry];
+					if (slot.seq > record.seq)
+						continue;
+					// A record equal to the one it replaces (a banner republished at rest) changes no row: its mover does not come due.
+					const bool same = slot.seq && std::memcmp(slot.transform, record.transform, sizeof(record.transform)) == 0 &&
+					                  slot.previousTransform == record.previousTransform && slot.moving == record.moving && slot.drawnIsWorld == record.drawnIsWorld;
+					slot = record;
+					g_merged.fetch_add(1, std::memory_order_relaxed);
+					if (same)
+						g_mergedSame.fetch_add(1, std::memory_order_relaxed);
+					else
+						changed->push_back(geometry);
+				}
+				if (a_seal) {
+					// A geometry FrameValues no longer draws leaves the map, unless a record published after its removal names it again.
+					for (const auto& [geometry, seq] : *gone)
+						if (const auto it = sealed->find(geometry); it != sealed->end() && it->second.seq <= seq) {
+							sealed->erase(it);
+							g_removedApplied.fetch_add(1, std::memory_order_relaxed);
+						}
+					gone->clear();
+				}
+				std::ranges::sort(*changed);
+				changed->erase(std::ranges::unique(*changed).begin(), changed->end());
+				auto table = std::make_shared<ObjectTable>();
+				table->sealed = sealed ? std::shared_ptr<const ObjectTable::Records>(std::move(sealed)) : old->sealed;
+				table->main = std::move(main);
+				table->removed = std::move(gone);
+				table->changed = std::move(changed);
+				table->propertiesSealed = properties.sealed;
+				table->propertiesMain = properties.main;
+				table->after = old->version;
+				table->version = ++g_version;
+				g_table = std::move(table);
+				return g_table;
+			}
+
+			std::string Stats()
+			{
+				const auto get = [](const std::atomic<std::uint64_t>& a_value) { return a_value.load(std::memory_order_relaxed); };
+				const bool observe = Simulation::Publication::Observes(Publication::Objects);
+				const auto takes = get(g_takes), copies = get(g_copies);
+				std::string out = fmt::format("{} takes, {} records merged ({} equal to the one replaced), {} sealed copies ({:.0f} records each), {} removals applied; "
+											  "Animated cell object update: {} jobs, {} Havok node writes inside, {} outside, {} keys published at the end",
+					takes, get(g_merged), get(g_mergedSame), copies, copies ? double(get(g_copiedRecords)) / copies : 0.0, get(g_removedApplied), get(g_havokJobs), get(g_havokInJob),
+					get(g_havokOutside), get(g_havokKeys));
+				if (g_table)
+					out += fmt::format("; {} sealed records, {} main", g_table->sealed->size(), g_table->main->size());
+				for (std::size_t s = 0; s < kSources; ++s) {
+					const auto& c = sourceCounts[s];
+					const auto publishes = get(c.publishes);
+					if (!publishes)
+						continue;
+					out += fmt::format("; {}: {} publishes, {} records, {:.2f} us a publish", kSourceNames[s], publishes, get(c.records), get(c.ns) / 1000.0 / publishes);
+					if (observe)
+						out += fmt::format(" (observe: rows {} mismatch transform {} (world {} previous {} bound {}) flags {}; detached or reattached 3D {}; newer than the sealed step {})",
+							get(c.rows), get(c.transform), get(c.part[0]), get(c.part[1]), get(c.part[2]), get(c.flags), get(c.detached), get(c.lag));
+				}
+				if (observe) {
+					out += "; observe: mismatches published later by";
+					for (std::size_t i = 0; i < kSources; ++i)
+						out += fmt::format(" {} {} (different {}),", kSourceNames[i], get(g_latePublish[i]), get(g_lateOther[i]));
+					out += fmt::format(" observed again first {}; late delay <0.5/<5/<20/more ms {}/{}/{}/{}, thread main/job/other {}/{}/{}, seals between 0/1/more {}/{}/{}",
+						get(g_neverPublished), get(g_lateDelay[0]), get(g_lateDelay[1]), get(g_lateDelay[2]), get(g_lateDelay[3]), get(g_lateThread[0]), get(g_lateThread[1]),
+						get(g_lateThread[2]), get(g_lateSeals[0]), get(g_lateSeals[1]), get(g_lateSeals[2]));
+					out += fmt::format("; observe: due movers with no record {}", get(g_unpublished));
+					std::vector<std::pair<std::uint64_t, std::string>> top;
+					{
+						std::scoped_lock guard(unpublishedLock);
+						for (const auto& [name, count] : unpublishedNames)
+							top.emplace_back(count, name);
+					}
+					std::ranges::sort(top, std::greater{});
+					for (std::size_t i = 0; i < (std::min)(top.size(), std::size_t(8)); ++i)
+						out += fmt::format("{} {} x{}", i ? "," : " (most:", top[i].second, top[i].first);
+					if (!top.empty())
+						out += ")";
+				}
+				if (Simulation::Publication::Reads(Publication::Objects))
+					out += fmt::format("; read: rows from records {}, due on a changed record {}, full marks {}", get(g_readRows), get(g_markedChanged), get(g_markedAll));
+				out += PropertyStats();
+				if (observe)
+					out += ControllerStats();
+				return out;
+			}
+		}
+
 		/** The player's third-person 3D update in Non render-safe AI (SE 39446 / AE 40522 +0x94: NiAVObject::Update on the root). */
 		struct PlayerThirdPersonUpdate
 		{
@@ -1007,17 +1695,20 @@ namespace DCLF::WriterPublish
 	{
 		if (!Indexing())
 			return 0;
+		const auto* owner = a_target.geometry ? OwnerOf(a_target.geometry) : nullptr;
+		const bool actor = owner && owner->GetFormType() == RE::FormType::ActorCharacter;
 		std::uint64_t generation;
 		{
+			auto target = a_target;
+			target.actor = actor;
 			std::unique_lock guard(indexLock);
 			for (const void* key : a_keys)
-				index[key].push_back(a_target);
+				index[key].push_back(target);
 			generation = indexGeneration;
 		}
 		// An actor's geometry FrameValues starts drawing: the actor publishes it at the next sync point.
-		if (PublishesActors() && a_target.geometry)
-			if (const auto* owner = OwnerOf(a_target.geometry); owner && owner->GetFormType() == RE::FormType::ActorCharacter)
-				Actors::MarkDirty(owner->GetFormID(), false);
+		if (PublishesActors() && actor)
+			Actors::MarkDirty(owner->GetFormID(), false);
 		return generation;
 	}
 
@@ -1027,6 +1718,8 @@ namespace DCLF::WriterPublish
 			return;
 		if (PublishesActors())
 			Actors::Removed(a_geometry);
+		if (PublishesObjects())
+			Objects::Removed(a_geometry);
 		{
 			std::unique_lock guard(indexLock);
 			for (const void* key : a_keys)
@@ -1055,6 +1748,8 @@ namespace DCLF::WriterPublish
 			return;
 		if (PublishesActors())
 			Actors::Cleared();
+		if (PublishesObjects())
+			Objects::Cleared();
 		{
 			std::unique_lock guard(indexLock);
 			index.clear();
@@ -1068,7 +1763,11 @@ namespace DCLF::WriterPublish
 
 	void OnMoved(const void* a_key, std::uint32_t a_swfWriter, std::uint32_t a_keyKind)
 	{
-		if (!Observing() || !a_key)
+		if (!a_key)
+			return;
+		if (PublishesObjects())
+			Objects::OnMoved(a_key, a_swfWriter, a_keyKind);
+		if (!Observing())
 			return;
 		switch (a_swfWriter) {
 		case SWF_MOVE_ANIMATION_GRAPH_PLACE:
@@ -1102,9 +1801,19 @@ namespace DCLF::WriterPublish
 		}
 	}
 
+	void OnReservedMove(const void* a_key)
+	{
+		if (a_key && PublishesObjects())
+			Objects::PublishKey(a_key, ObjectSource::FeatureMove);
+	}
+
 	void OnHavokNode(const RE::NiAVObject* a_node)
 	{
-		if (!a_node || !Observing())
+		if (!a_node)
+			return;
+		if (PublishesObjects())
+			Objects::OnHavokNode(a_node);
+		if (!Observing())
 			return;
 		PublishKey(a_node, Writer::HavokNode);
 		if (const auto* owner = OwnerOf(a_node))
@@ -1524,6 +2233,211 @@ namespace DCLF::WriterPublish
 		Actors::g_readRows.fetch_add(1, std::memory_order_relaxed);
 		if (a_skinned)
 			(a_paletteFromRecord ? Actors::g_readPalettes : Actors::g_livePalettes).fetch_add(1, std::memory_order_relaxed);
+	}
+
+	const ObjectRecord* ObjectTable::Find(const RE::BSGeometry* a_geometry) const
+	{
+		const ObjectRecord* best = nullptr;
+		for (const auto* map : { sealed.get(), main.get() })
+			if (map)
+				if (const auto it = map->find(a_geometry); it != map->end() && (!best || best->seq < it->second.seq))
+					best = &it->second;
+		// A geometry FrameValues stopped drawing since the last seal: its older records may name another object at a reused address.
+		if (best && removed && !removed->empty())
+			if (const auto it = removed->find(a_geometry); it != removed->end() && best->seq <= it->second)
+				return nullptr;
+		return best;
+	}
+
+	void InstallObjects()
+	{
+		using Simulation::Publication::Family;
+		if (!Simulation::Publication::Publishes(Family::Objects) || REL::Module::IsVR())
+			return;
+		const bool observe = Simulation::Publication::Observes(Family::Objects);
+		Simulation::Publication::RegisterFamily(Family::Objects, { .take = &Objects::Take, .beforeSeal = observe ? &Objects::BeforeSeal : nullptr, .stats = &Objects::Stats });
+		// The material controllers publish their properties (and observe mode counts their calls).
+		Objects::InstallControllers();
+		// Installed after the lane's own detour of the job, so this runs outside its writer span: the publish does not hold the read window.
+		stl::detour_thunk<Objects::AnimatedCellObjects>(REL::RelocationID(38143, 39100));
+		if (!Objects::AnimatedCellObjects::func.address())
+			SKSE::stl::report_and_fail("simulation snapshot: Animated cell object update could not be detoured");
+		logger::info("[SimPub] objects: publishing at graph animation, the cells' world pass, reference moves and projectiles (SWF moved events) and at "
+					 "Animated cell object update's end (SE 38143 / AE 39100)");
+	}
+
+	const ObjectTable* ReadObjects(const Simulation::Publication::Step* a_step)
+	{
+		return a_step && Simulation::Publication::Reads(Simulation::Publication::Family::Objects) ? a_step->Table<ObjectTable>() : nullptr;
+	}
+
+	void ObserveObjectRow(const RE::BSGeometry& a_geometry, const BindlessPlacement& a_row, bool a_previousTransform, bool a_moving, bool a_drawnIsWorld,
+		bool a_mover, const ObjectTable* a_sealed)
+	{
+		ObjectRecord record;
+		std::array<ObjectRecord, Objects::kSources> perSource{};
+		bool found = false;
+		{
+			auto& shard = Objects::LatestOf(&a_geometry);
+			std::scoped_lock guard(shard.lock);
+			if (const auto it = shard.geometries.find(&a_geometry); it != shard.geometries.end()) {
+				record = it->second;
+				found = true;
+			}
+			if (const auto it = shard.bySource.find(&a_geometry); it != shard.bySource.end())
+				perSource = it->second;
+		}
+		if (!found) {
+			// A due mover no publishing writer named: a writer the family does not see, or an actor's (the actor family's).
+			if (!a_mover)
+				return;
+			const auto* owner = OwnerOf(&a_geometry);
+			if (owner && owner->GetFormType() == RE::FormType::ActorCharacter)
+				return;
+			Objects::g_unpublished.fetch_add(1, std::memory_order_relaxed);
+			auto name = fmt::format("{} / {}", OwnerName(&a_geometry), NodeName(&a_geometry));
+			std::scoped_lock guard(Objects::unpublishedLock);
+			if (const auto it = Objects::unpublishedNames.find(name); it != Objects::unpublishedNames.end())
+				++it->second;
+			else if (Objects::unpublishedNames.size() < 256 && Objects::unpublishedNames.emplace(name, 1).second)
+				logger::info("[SimPub] objects: no record for due mover {}", name);
+			return;
+		}
+		Objects::CheckObservedAgain(&a_geometry, reinterpret_cast<const float*>(&a_row));
+		auto& c = Objects::sourceCounts[static_cast<std::size_t>(record.source)];
+		c.rows.fetch_add(1, std::memory_order_relaxed);
+		if (a_sealed) {
+			const auto* sealed = a_sealed->Find(&a_geometry);
+			if (!sealed || sealed->seq != record.seq)
+				c.lag.fetch_add(1, std::memory_order_relaxed);
+		}
+		const bool transform = std::memcmp(&a_row, record.transform, sizeof(record.transform)) != 0;
+		const bool flags = a_previousTransform != record.previousTransform || a_moving != record.moving || a_drawnIsWorld != record.drawnIsWorld;
+		if (!transform && !flags)
+			return;
+		// A geometry whose 3D left the scene graph (a cell detached, a reference unloaded) while FrameValues still keeps it: the detach
+		// writes it, which is family C's structure change. Counted apart.
+		const RE::NiAVObject* top = &a_geometry;
+		while (top->parent)
+			top = top->parent;
+		if (std::strcmp(NodeName(top), "WorldRoot Node") != 0) {
+			c.detached.fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
+		// A projectile's 3D after it hit: attached to what it hit (an actor's bone, often), no longer the projectile's. The attach is a
+		// structure change (family C) and the actor family's writers move it from then on. Counted apart.
+		if (record.source == ObjectSource::Projectile)
+			if (const auto* owner = OwnerOf(&a_geometry); !owner || !owner->As<RE::Projectile>()) {
+				c.detached.fetch_add(1, std::memory_order_relaxed);
+				return;
+			}
+		const auto name = fmt::format("{} / {}", OwnerName(&a_geometry), NodeName(&a_geometry));
+		if (transform) {
+			c.transform.fetch_add(1, std::memory_order_relaxed);
+			Objects::NoteMismatch(&a_geometry, reinterpret_cast<const float*>(&a_row), record.source);
+			float world[12];
+			std::memcpy(world, record.transform, sizeof(world));
+			// Which part differs: world, previous world (the engine's copy at its own time) or bound.
+			const auto* live = reinterpret_cast<const float*>(&a_row);
+			const char* part = std::memcmp(live, record.transform, 12 * sizeof(float)) != 0 ? "world" :
+			                   std::memcmp(live + 12, record.transform + 12, 12 * sizeof(float)) != 0 ? "previous world" :
+			                                                                                           "bound";
+			c.part[part[0] == 'w' ? 0 : part[0] == 'p' ? 1 : 2].fetch_add(1, std::memory_order_relaxed);
+			std::string chain;
+			for (const RE::NiAVObject* at = a_geometry.parent; at && chain.size() < 160; at = at->parent)
+				chain += fmt::format("{}{}", chain.empty() ? "" : " < ", NodeName(at));
+			const float* lb = live + 24;
+			const float* pb = record.transform + 24;
+			std::string others;
+			for (std::size_t i = 0; i < perSource.size(); ++i)
+				if (perSource[i].seq && i != static_cast<std::size_t>(record.source))
+					others += fmt::format(" {} {} older{}", Objects::kSourceNames[i], record.seq - perSource[i].seq,
+						std::memcmp(perSource[i].transform, live, sizeof(perSource[i].transform)) == 0 ? " equals live" : "");
+			Objects::Show(record.source, 0, "transform mismatch",
+				fmt::format("{} ({}, moved {:.3f}; bound live {:.2f} {:.2f} {:.2f} r {:.2f}, published {:.2f} {:.2f} {:.2f} r {:.2f}; {} publishes since; {} under {})", name, part,
+					Distance(a_row.world, world), lb[0], lb[1], lb[2], lb[3], pb[0], pb[1], pb[2], pb[3], Objects::g_seq.load(std::memory_order_relaxed) - record.seq,
+					static_cast<const void*>(&a_geometry), chain) + "; others:" + others);
+		}
+		if (flags) {
+			c.flags.fetch_add(1, std::memory_order_relaxed);
+			Objects::Show(record.source, 1, "flags mismatch",
+				fmt::format("{} (live {}{}{}, published {}{}{})", name, a_previousTransform, a_moving, a_drawnIsWorld, record.previousTransform, record.moving,
+					record.drawnIsWorld));
+		}
+	}
+
+	const PropertyRecord* ObjectTable::FindProperty(const RE::BSShaderProperty* a_property) const
+	{
+		const PropertyRecord* best = nullptr;
+		for (const auto* map : { propertiesSealed.get(), propertiesMain.get() })
+			if (map)
+				if (const auto it = map->find(a_property); it != map->end() && (!best || best->seq < it->second.seq))
+					best = &it->second;
+		return best;
+	}
+
+	void ObserveProperty(const RE::BSShaderProperty& a_property, const ObjectTable* a_sealed)
+	{
+		PropertyRecord record;
+		{
+			auto& shard = Objects::LatestPropertyOf(&a_property);
+			std::scoped_lock guard(shard.lock);
+			const auto it = shard.properties.find(&a_property);
+			if (it == shard.properties.end())
+				return;
+			record = it->second;
+		}
+		const auto k = static_cast<std::size_t>(record.controller);
+		Objects::g_propertyRows[k].fetch_add(1, std::memory_order_relaxed);
+		if (a_sealed) {
+			const auto* sealed = a_sealed->FindProperty(&a_property);
+			if (!sealed || sealed->seq != record.seq)
+				Objects::g_propertyLag[k].fetch_add(1, std::memory_order_relaxed);
+		}
+		const auto live = ReadControlledShading(a_property, record.values.effect);
+		if (live == record.values)
+			return;
+		// A material swapped since the record: readers do not use the record (ControlledShadingFor), so it is counted apart.
+		if (live.material != record.values.material) {
+			Objects::g_propertySwapped[k].fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
+		Objects::g_propertyMismatches[k].fetch_add(1, std::memory_order_relaxed);
+		if (Objects::g_propertyShown[k].fetch_add(1, std::memory_order_relaxed) < 8)
+			logger::info("[SimPub] objects: property mismatch after {}: {:p} (material {:p} / {:p}, emissive {} {:.3f} {:.3f} {:.3f} x {:.3f} / {} {:.3f} {:.3f} {:.3f} x {:.3f}, "
+						 "alpha {:.3f} / {:.3f}; {} publishes since)",
+				Objects::kControllerKindNames[k], static_cast<const void*>(&a_property), live.material, record.values.material, live.hasEmissive, live.emissive[0],
+				live.emissive[1], live.emissive[2], live.emissiveMult, record.values.hasEmissive, record.values.emissive[0], record.values.emissive[1],
+				record.values.emissive[2], record.values.emissiveMult, live.materialAlpha, record.values.materialAlpha,
+				Objects::g_seq.load(std::memory_order_relaxed) - record.seq);
+	}
+
+	bool NewestProperty(const RE::BSShaderProperty* a_property, ControlledShading& a_out)
+	{
+		auto& shard = Objects::g_lastProperties[(reinterpret_cast<std::uintptr_t>(a_property) >> 6) % kShards];
+		std::scoped_lock guard(shard.lock);
+		const auto it = shard.values.find(a_property);
+		if (it == shard.values.end())
+			return false;
+		a_out = it->second;
+		return true;
+	}
+
+	void NotePropertyRead()
+	{
+		Objects::g_propertiesRead.fetch_add(1, std::memory_order_relaxed);
+	}
+
+	void NoteObjectRead()
+	{
+		Objects::g_readRows.fetch_add(1, std::memory_order_relaxed);
+	}
+
+	void NoteObjectMarks(std::uint64_t a_changed, bool a_all)
+	{
+		Objects::g_markedChanged.fetch_add(a_changed, std::memory_order_relaxed);
+		if (a_all)
+			Objects::g_markedAll.fetch_add(1, std::memory_order_relaxed);
 	}
 
 	std::string StatsLines()

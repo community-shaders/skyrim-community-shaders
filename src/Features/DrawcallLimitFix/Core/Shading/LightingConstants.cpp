@@ -407,6 +407,52 @@ namespace DCLF
 		}
 	}
 
+	namespace
+	{
+		thread_local const ControlledShading* t_controlled = nullptr;
+	}
+
+	ControlledShading ReadControlledShading(const RE::BSShaderProperty& a_property, bool a_effect)
+	{
+		ControlledShading out;
+		out.material = a_property.material;
+		out.effect = a_effect;
+		const RE::NiColor* colour = nullptr;
+		if (a_effect) {
+			const auto& effect = static_cast<const RE::BSEffectShaderProperty&>(a_property);
+			colour = effect.emittanceColor;
+			if (const auto* material = static_cast<const RE::BSEffectShaderMaterial*>(effect.material))
+				out.materialAlpha = material->baseColor.alpha;
+		} else {
+			const auto& lighting = static_cast<const RE::BSLightingShaderProperty&>(a_property);
+			colour = lighting.emissiveColor;
+			out.emissiveMult = lighting.emissiveMult;
+			if (const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(lighting.material))
+				out.materialAlpha = material->materialAlpha;
+		}
+		if (colour) {
+			out.hasEmissive = true;
+			out.emissive[0] = colour->red;
+			out.emissive[1] = colour->green;
+			out.emissive[2] = colour->blue;
+		}
+		return out;
+	}
+
+	ControlledShadingScope::ControlledShadingScope(const ControlledShading* a_values) :
+		previous(std::exchange(t_controlled, a_values))
+	{}
+
+	ControlledShadingScope::~ControlledShadingScope()
+	{
+		t_controlled = previous;
+	}
+
+	const ControlledShading* ControlledShadingFor(const RE::BSShaderProperty& a_property)
+	{
+		return t_controlled && t_controlled->material == a_property.material ? t_controlled : nullptr;
+	}
+
 	void SampleShading(const RE::BSShaderProperty& a_base, std::uint32_t a_pass, bool a_member, BindlessShading& a_out)
 	{
 		// A material port's property gets the port's shading row.
@@ -429,16 +475,18 @@ namespace DCLF
 		// GetRenderPasses leaves materialAlpha times the fade node's currentFade, for whichever camera called it last.
 		// A member uses the material's alone, because the draw multiplies its root's fade in.
 		const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(a_property.material);
-		shading.materialData[2] = a_member && material ? material->materialAlpha : a_property.alpha;
+		// Read mode: the controllers' inputs come from the published record (ControlledShadingScope).
+		const auto* controlled = ControlledShadingFor(a_property);
+		shading.materialData[2] = a_member && material ? (controlled ? controlled->materialAlpha : material->materialAlpha) : a_property.alpha;
 		shading.materialData[3] = refraction && material ? material->refractionPower : 0.0f;
-		a_out.written = (envmap ? 1u : 0u) | (specular ? 2u : 0u) | 4u | (a_property.emissiveColor ? 0x70u : 0u) | 0x80u;
-		float mult = a_property.emissiveMult;
+		const bool hasEmissive = a_property.emissiveColor != nullptr;
+		a_out.written = (envmap ? 1u : 0u) | (specular ? 2u : 0u) | 4u | (hasEmissive ? 0x70u : 0u) | 0x80u;
+		float mult = controlled ? controlled->emissiveMult : a_property.emissiveMult;
 		const auto* emissive = a_property.emissiveColor;
-		shading.emitColor[0] = emissive ? emissive->red : 0.0f;
-		shading.emitColor[1] = emissive ? emissive->green : 0.0f;
-		shading.emitColor[2] = emissive ? emissive->blue : 0.0f;
+		for (std::size_t c = 0; c < 3; ++c)
+			shading.emitColor[c] = hasEmissive ? (&emissive->red)[c] : 0.0f;
 		// Linear Lighting's LightingGeometryUpload: the colour in the working space, times its emissive multiplier too.
-		if (const auto* space = Integrations::LinearLighting::LiveWorkingSpace(); space && emissive) {
+		if (const auto* space = Integrations::LinearLighting::LiveWorkingSpace(); space && hasEmissive) {
 			Integrations::LinearLighting::ToWorking(*space, shading.emitColor);
 			mult *= globals::features::linearLighting.settings.emitColorMult;
 		}
