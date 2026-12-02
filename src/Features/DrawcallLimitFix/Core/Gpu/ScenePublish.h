@@ -128,8 +128,8 @@ namespace DCLF::ScenePublish
 	};
 
 	/**
-	* @brief What a kept geometry's other half needs from the structure above it: kept per entry across seals and read again only after a
-	* structural edit at or above its reference (NoteStructure) or a change of its fade node. Only the seal's thread for the entry writes it.
+	* @brief What a kept geometry's other half needs from the structure above it: its walk, made again at every seal (kept walks went
+	* stale, snapscene2.md), and the fade node and main-thread ownership the take's index uses. Only the seal's thread for the entry writes it.
 	*/
 	struct EntryStructure
 	{
