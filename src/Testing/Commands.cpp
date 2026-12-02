@@ -407,6 +407,22 @@ namespace Testing
 				return true;
 			}
 
+			/**
+			 * @brief "attack": <left|right>[,<hold seconds>]. As "cast" with what the hand already holds: the weapons drawn, then the
+			 * hand's attack button pressed, held and released. A bow draws while held and fires at the release.
+			 */
+			static bool StartAttack(const std::string& a_arg, std::string& a_error)
+			{
+				char hand[16]{};
+				float hold = 0.2f;
+				if (std::sscanf(a_arg.c_str(), "%15[a-z],%f", hand, &hold) < 1 || (std::strcmp(hand, "left") && std::strcmp(hand, "right"))) {
+					a_error = fmt::format("'{}' is not <left|right>[,<hold seconds>]", a_arg);
+					return false;
+				}
+				state = { 0, std::strcmp(hand, "left") == 0, hold, std::chrono::steady_clock::now(), Phase::Equip };
+				return true;
+			}
+
 			static void OnFrame()
 			{
 				if (state.phase == Phase::Idle)
@@ -416,6 +432,12 @@ namespace Testing
 				case Phase::Equip:
 					AddTask([formId = state.formId, left = state.left] {
 						auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+						if (formId == 0) {
+							// "attack": the hands keep what they hold.
+							if (player)
+								player->DrawWeaponMagicHands(true);
+							return;
+						}
 						auto* spell = RE::TESForm::LookupByID<RE::SpellItem>(formId);
 						// Skyrim.esm's LeftHand and RightHand equip slots.
 						const auto* slot = RE::TESForm::LookupByID<RE::BGSEquipSlot>(left ? 0x13F43 : 0x13F42);
@@ -442,7 +464,10 @@ namespace Testing
 							return;
 						}
 						Send(state.left, 0.0f, held);
-						logger::info("[TEST] cast: {:08X} released after {:.2f} s", state.formId, held);
+						if (state.formId)
+							logger::info("[TEST] cast: {:08X} released after {:.2f} s", state.formId, held);
+						else
+							logger::info("[TEST] attack: {} hand released after {:.2f} s", state.left ? "left" : "right", held);
 						state.phase = Phase::Idle;
 						return;
 					}
@@ -1143,6 +1168,7 @@ namespace Testing
 				return RunFeatureCommand(std::string_view(target).substr(0, dot), std::string_view(target).substr(dot + 1), arg, a_error);
 			});
 			RegisterCommand("cast", Cast::Start);
+			RegisterCommand("attack", Cast::StartAttack);
 			RegisterCommand("move", [](const std::string& a_arg, std::string& a_error) { return ParseMotion(a_arg, moving, a_error); });
 			RegisterCommand("turn", [](const std::string& a_arg, std::string& a_error) { return ParseMotion(a_arg, turning, a_error); });
 			RegisterCommand("look", StartLook);

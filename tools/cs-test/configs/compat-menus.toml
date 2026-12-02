@@ -1,0 +1,181 @@
+# Mod compatibility, batch 3 (menus, scripts and threading): Skyrim Souls RE, Papyrus Tweaks, powerofthree's Tweaks,
+# Scrambled Bugs, JContainers, MCM Helper (needs SkyUI), SkyUI, KID, SPID, SkyPatcher and MergeMapper, on for the run
+# (game.mods_on; docs/development/mod-compatibility.md). Bandits fighting while the inventory, magic, map, journal and console
+# menus open and close (SkyUI's menus, left unpaused by Skyrim Souls RE), a coc into Dragonsreach and the wait menu. Also run
+# it with the lane, the publication and the Havok split switches on (continuation plan, Phase 5). Compose it with a mode:
+# d3d11+compat-menus, guest+compat-menus, native-vulkan+compat-menus, native-d3d12+compat-menus. With
+# --set build.cs_off=true it is the load check without CS (no steps run then).
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[game]
+mods_on = [
+    "SkyUI",
+    "Compat - MCM Helper",
+    "Compat - JContainers",
+    "Compat - Skyrim Souls RE",
+    "Compat - Papyrus Tweaks",
+    "Compat - powerofthree's Tweaks",
+    "Compat - Scrambled Bugs",
+    "Compat - Keyword Item Distributor",
+    "Compat - Spell Perk Item Distributor",
+    "Compat - SkyPatcher",
+    "Compat - MergeMapper",
+]
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "console"
+arg = "player.placeatme 1bcd8 5"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "InventoryMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "inventory"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "InventoryMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "MagicMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "magic"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "MagicMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "MapMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "map"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "MapMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Journal Menu=show"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "journal"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "Journal Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Console=show"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "console"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "Console=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "after-menus"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 400
+do = "shot"
+arg = "interior"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "Sleep/Wait Menu=show"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "wait-menu"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "Sleep/Wait Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "inventory", "magic", "map", "journal", "console", "after-menus", "interior", "wait-menu"]
