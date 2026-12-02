@@ -96,6 +96,12 @@ public:
 	static void RenderOverlayGraph();
 
 	/**
+	 * @brief In GPU mode, when no pass has a GPU time: says why in place of an empty graph.
+	 * @return True if it drew the message, so the caller draws no graph.
+	 */
+	static bool DrawNoGpuTimes();
+
+	/**
 	 * @brief Gets the profiler groups (timer name prefixes before "::") reporting right now, in pass order.
 	 */
 	static std::vector<std::string> GetActiveGroups();
