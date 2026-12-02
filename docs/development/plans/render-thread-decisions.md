@@ -2462,3 +2462,16 @@ pushes until the user is back.
      lane-combat's camera jitter while hit and shoved is the engine's (d3d11 shows it; decision 8). Tools: shake.py,
      shake-crowd. Director merge 63438adf9. Check (/O2, dir3, 63438adf9): quick in four modes, native-vulkan shake-crowd,
      lane-combat, river-footing, guest judder-walk passed.
+341. **havokcost: the Havok step's cost (H3)** ([havokcost.md](havokcost.md)). The engine's multithreaded Havok
+     (`iSimType` 4) crashes as shipped: its pool setup (AE 79368 +0xF9 / SE 77496 +0xE4) clears the job-queue cinfo's no-SPU
+     byte and the first step indexes a 26-entry queue table with 42. `CS_HAVOK_THREADS=N` sets the byte at that call site,
+     sets the simulation type through its setter and runs the step's helpers as host jobs (`CS_HAVOK_POOL=engine` for Havok's
+     own pool); a step never waits for a helper that has not started. After `killall` the step goes 1.95 -> 0.97 ms on 4
+     threads; a standing crowd is unchanged; one thread in multithreaded mode costs ~10% more. The ragdoll animation loop is
+     at most ~0.04 ms and fanning it out gains nothing (`CS_HAVOK_RAGDOLL_FANOUT` stays off). List 3's world-lock waits are
+     writer starvation in `BSReadWriteLock` (0.46 ms summed a lane step at n80, quiet); writer priority deadlocks on nested
+     reads, so it is characterised, not changed. `CS_HAVOK_LEASE` waits at the tick and at Improved Camera's PostDisplay under
+     `async`. All off by default; multithreaded Havok as a default is the user's U-H4 (it patches engine data).
+     Director merge cc3a2fc3d (switch registry and switches.json conflicts with 338 resolved by keeping both). Check (/O2,
+     dir3, 46c4e7d18): quick in four modes, native-vulkan ragdolls and lane-combat with 4 threads, river-footing in
+     native-vulkan and d3d11 with async, native-vulkan shake-crowd, full non-unity build passed.

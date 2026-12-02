@@ -9,6 +9,7 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValueMoves.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Scene/Events.h"
@@ -38,8 +39,10 @@ namespace DCLF::Scene
 			}
 			const float before = FloatOf(a_scratch[0]);
 			const auto door = static_cast<std::uint8_t>(a_scratch[1]);
-			if (CurrentFade(fade) != before || fade->GetRuntimeData().unk154 != door)
+			if (CurrentFade(fade) != before || fade->GetRuntimeData().unk154 != door) {
 				PushNodeUpdate(fade, SceneCapture::NodeRecord::kFadeCurrent | SceneCapture::NodeRecord::kFadeDoor);
+				ScenePublish::NoteFade(fade);
+			}
 		}
 
 
@@ -50,8 +53,10 @@ namespace DCLF::Scene
 			const std::uint8_t level = fade->GetRuntimeData().unk152 & 0xF;
 			if (IsPre(a_event))
 				a_scratch[0] = level;
-			else if (level != a_scratch[0])
+			else if (level != a_scratch[0]) {
 				PushNodeUpdate(fade, SceneCapture::NodeRecord::kFadeLevel);
+				ScenePublish::NoteFade(fade);
+			}
 		}
 
 		// Sky::SetColor (0x14040d970) writes a weather-blend colour in place, and external emittance may point at it.
@@ -380,6 +385,7 @@ namespace DCLF::Scene
 		void OnFadeSetLodType(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
 			PushNodeUpdate(Arg<RE::BSFadeNode*>(a_event, 0), SceneCapture::NodeRecord::kFadeType);
+			ScenePublish::NoteFade(Arg<RE::BSFadeNode*>(a_event, 0));
 		}
 
 		// BSLightingShaderProperty::GetRenderPasses (slot 0x2A).
@@ -591,6 +597,7 @@ namespace DCLF::Scene
 	{
 		const auto& event = *reinterpret_cast<const SWF_FadeResetEvent*>(a_event);
 		PushNodeUpdate(static_cast<RE::NiAVObject*>(event.node), SceneCapture::NodeRecord::kFadeCurrent);
+		ScenePublish::NoteFade(event.node);
 	}
 
 	/** @brief An engine store changed an NiSwitchNode's index. */
