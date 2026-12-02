@@ -101,6 +101,13 @@ namespace Simulation::Lane
 	void StepProperEnds() noexcept;
 
 	/**
+	* @brief A tail thread of an async step (CS_HAVOK_SPLIT=async): a_call(a_arg) runs at the join on the main thread instead, right
+	* after the player's Ragdoll post physics, with the lane step's time and as a job thread would run it. One slot; a later call
+	* replaces an earlier one that has not run. False on any other thread or step: the caller runs the work itself.
+	*/
+	bool DeferAfterRagdolls(void (*a_call)(void*), void* a_arg) noexcept;
+
+	/**
 	* @brief Main thread: CS's engine reads of this update begin; the tail's writers that the capture reads wait until the update's copy
 	* group completes (CloseReadWindow). No-op while no tail runs.
 	*/

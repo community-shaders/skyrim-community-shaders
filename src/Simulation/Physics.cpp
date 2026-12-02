@@ -2,9 +2,9 @@
 // havokasync.md.
 
 #include "Simulation/Physics.h"
-#include "Compat/Compat.h"
 
 #include "Compat/Compat.h"
+#include "Compat/Precision.h"
 
 #include "RenderGraph/Engine/MainTick.h"
 #include "RenderGraph/Switches.h"
@@ -387,13 +387,13 @@ namespace Simulation::Physics
 		// ---- S2: the tail's step and the main thread (async) ----
 		//
 		// One word holds who uses the world: the main thread's player phase (kWorldFront), its main tick (kWorldTick, Player3D and the
-		// equip queue) or a short read (kWorldQuiet), a join that waits for the tail (kWorldJoining), and the tail's step proper with its
-		// input set (kWorldStep). The Cell animations job holds the step until a player phase has ended after the lane pass released it
-		// (by default), or the main thread idles 0.5 ms after its tick or sleeps in the update-rate cap (kWorldIdle), or a join waits: the step
-		// then runs beside the middle of a main pass (cull, capture, game frame), where the main thread does not use the world. The step
-		// proper itself waits while a player phase, tick or read runs, unless a join waits; a player phase or tick that finds it
-		// running waits for its end.
-		constexpr std::uint32_t kWorldFront = 1, kWorldQuiet = 2, kWorldStep = 4, kWorldJoining = 8, kWorldTick = 16, kWorldIdle = 32;
+		// equip queue) or a short read (kWorldQuiet), a plugin's main-thread world work (kWorldPlugin), a join that waits for the tail
+		// (kWorldJoining), and the tail's step proper with its input set (kWorldStep). The Cell animations job holds the step until a player
+		// phase has ended after the lane pass released it (by default), or the main thread idles 0.5 ms after its tick or sleeps in the
+		// update-rate cap (kWorldIdle), or a join waits: the step then runs beside the middle of a main pass (cull, capture, game frame),
+		// where the main thread does not use the world. The step proper itself waits while a player phase, tick, read or plugin's work
+		// runs, unless a join waits; a player phase, tick or plugin's work that finds it running waits for its end.
+		constexpr std::uint32_t kWorldFront = 1, kWorldQuiet = 2, kWorldStep = 4, kWorldJoining = 8, kWorldTick = 16, kWorldIdle = 32, kWorldPlugin = 64;
 		std::atomic<std::uint32_t> g_world{ 0 };
 		std::atomic<std::uint64_t> g_frontEnds{ 0 };
 		// The main tick's end, counted and timed: a main thread that starts no player phase soon after it (a capped rate waits there,
@@ -444,7 +444,7 @@ namespace Simulation::Physics
 		{
 			std::uint64_t start = 0;
 			for (auto s = g_world.load(std::memory_order_acquire);;) {
-				if ((s & (kWorldFront | kWorldTick | kWorldQuiet)) && !(s & kWorldJoining)) {
+				if ((s & (kWorldFront | kWorldTick | kWorldQuiet | kWorldPlugin)) && !(s & kWorldJoining)) {
 					if (!start)
 						start = NowNs();
 					::WaitOnAddress(&g_world, &s, sizeof(s), 1);
@@ -1329,6 +1329,20 @@ namespace Simulation::Physics
 			g_world.fetch_and(~kWorldIdle, std::memory_order_acq_rel);
 	}
 
+	bool PluginBegin(std::uint64_t& a_waitedNs) noexcept
+	{
+		if (!g_asyncOn.load(std::memory_order_relaxed))
+			return false;
+		AcquireMain(kWorldPlugin, a_waitedNs);
+		return true;
+	}
+
+	void PluginEnd() noexcept
+	{
+		if (g_world.fetch_and(~kWorldPlugin, std::memory_order_acq_rel) & kWorldPlugin)
+			WakeWorld();
+	}
+
 	void QuietEnd() noexcept
 	{
 		if (!g_asyncOn.load(std::memory_order_relaxed))
@@ -1521,6 +1535,9 @@ namespace Simulation::Physics
 					at = end + 1;
 				}
 			}
+			// Precision runs beside the step only through its compat hooks (Compat/Precision.h); without them async acts as queue.
+			if (Compat::IsLoaded(Compat::Mod::Precision) && !Compat::Precision::InstallAsync())
+				loaded += std::string(loaded.empty() ? "" : ", ") + "Precision (its compat hooks are not in)";
 			g_asyncOn.store(loaded.empty(), std::memory_order_release);
 			if (loaded.empty())
 				logger::info("[Physics] async on: no unchecked Havok plugin is loaded");
