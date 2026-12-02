@@ -1,0 +1,199 @@
+# Mod compatibility, batch 2 (actors, animation and the scene graph): Immersive Equipment Displays, Simple Dual Sheath,
+# Animated Armoury, Open Animation Replacer, Animation Motion Revolution, Animation Queue Fix, True Directional Movement
+# (with TrueHUD), Expressive Facegen Morphs, High Poly Head (its EFM morphs), NPC AI Process Position Fix and Actor Limit
+# Fix, on for the run (game.mods_on; docs/development/mod-compatibility.md). An iron sword sheathed and drawn (Simple Dual
+# Sheath, IED), a walk forward and back in third person (TDM's directional movement), bandits placed at the player, a face
+# shot of the nearest actor (High Poly Head), swings, a coc into Dragonsreach and a face there. Compose it with a mode:
+# d3d11+compat-actors, guest+compat-actors, native-vulkan+compat-actors, native-d3d12+compat-actors. With
+# --set build.cs_off=true it is the load check without CS (no steps run then).
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[game]
+mods_on = [
+    "Compat - TrueHUD",
+    "Compat - Open Animation Replacer",
+    "Compat - Animated Armoury",
+    "Compat - Animation Motion Revolution",
+    "Compat - Animation Queue Fix",
+    "Compat - True Directional Movement",
+    "Compat - Immersive Equipment Displays",
+    "Compat - Simple Dual Sheath",
+    "Compat - Expressive Facegen Morphs",
+    "Compat - High Poly Head",
+    "Compat - NPC AI Process Position Fix",
+    "Compat - Actor Limit Fix",
+]
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.additem 12eb7 1"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.equipitem 12eb7"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "shot"
+arg = "sheathed"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "draw"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "shot"
+arg = "drawn"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "draw"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "move"
+arg = "240:1"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "walk"
+
+[[steps]]
+at = "previous"
+frames = 140
+do = "move"
+arg = "120:-1"
+
+[[steps]]
+at = "previous"
+frames = 130
+do = "shot"
+arg = "walk-back"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "console"
+arg = "player.placeatme 1bcd8 5"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "face-npc"
+arg = "1,120"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "face"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "draw"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "attack"
+arg = "right,0.2"
+
+[[steps]]
+at = "previous"
+frames = 6
+do = "shot"
+arg = "swing"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "attack"
+arg = "right,0.2"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "shot"
+arg = "fight"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 400
+do = "shot"
+arg = "interior"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "face-npc"
+arg = "1,120"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "interior-face"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "sheathed", "drawn", "walk", "walk-back", "face", "swing", "fight", "interior", "interior-face"]

@@ -63,6 +63,9 @@ The shipped configs:
 | `guest`, `native-vulkan`, `native-d3d12` | the three modes; guest and native run every port |
 | `d3d11` | plain D3D11 mode, the render graph off (`CS_ORG=0`); compose it, `d3d11+quick` |
 | `quick` | god mode, a shot 60 frames after world-ready, then exit; compose it, `native-vulkan+quick` |
+| `compat-render` | mod compatibility batch 1 (rendering and HUD; `docs/development/mod-compatibility.md`): its mods on (`game.mods_on`), bandits placed, an iron sword swung, a bow drawn, aimed and shot (`attack` steps), a coc into Dragonsreach; compose it with a mode, `guest+compat-render`; `--set build.cs_off=true` for the load check without CS |
+| `compat-actors` | mod compatibility batch 2 (actors, animation, the scene graph): its mods on, a sword sheathed and drawn, a walk forward and back, bandits, faces (`face-npc`), swings, a coc into Dragonsreach; compose it with a mode |
+| `compat-menus` | mod compatibility batch 3 (menus, scripts, threading): its mods on, bandits fighting while the inventory, magic, map, journal and console menus open and close, a coc into Dragonsreach and the wait menu; compose it with a mode, and with the lane, publication and Havok split switches |
 | `ragdoll-cost` | havokcost (havok-design.md S3): the guard fight with twenty bandits placed, a mark (`fight`) ten seconds in, `killall` and a mark (`ragdoll`); the `[Physics]` and `[PhysicsCost]` segment tables time the step, its psi steps and the ragdoll loop; set `cs.havok_timing=true` or a Havok cost switch; timing run; compose it, `native-vulkan+ragdoll-cost` |
 | `ragdolls` | Havok-heavy (sched-p3.md): the save's guard fight with AI and combat on for ten seconds, then `killall`, a shot 300 frames later; the engine job counts check every list; compose it, `d3d11+ragdolls`, `native-vulkan+ragdolls` |
 | `physics-parity` | havokq (havok-design.md S1): lockstep, a fixed 16.667 ms time step, AI off, `killall` and three Firebolts; `physics.bodies` logs every non-fixed body within 4000 units with a hash before and 150, 300 and 600 frames after; compare `cs.havok_split=off` with `queue`; compose it, `native-vulkan+physics-parity` |
@@ -430,14 +433,27 @@ Each game runs from a lab slot, so several run at once (the idea comes from Ocul
 - `slots\<n>\game\`: the slot's game folder. The game folder's own files are copied (captures, dumps, logs and screenshots left
   out), with `steam_appid.txt`. `Data` is MO2's view of the game: the game's own Data, then each enabled mod by priority, then
   the staged build, then overwrite. Every CS mod in the mod list is left out but the staged one, and the run's `mods_off` are
-  left out too. The run's `game.mods_on` (MO2 mods the profile leaves disabled, without plugins, such as a LOD output) go on top
-  of the enabled mods for that run only.
+  left out too. The run's `game.mods_on` (MO2 mods the profile leaves disabled, such as a LOD output or the `Compat - ` mods) go
+  on top of the enabled mods for that run only, in the order given. `build.cs_off = true` leaves the staged build out (below).
 - What a game or plugin may write is copied: configs anywhere (`.ini`, `.json`, `.toml`, `.yaml`, `.txt`, ...), every SKSE file but
   code, overwrite's files but its grass cache, and the staged build. Everything else is a hard link. A file is deleted before it is
   replaced, so nothing is ever written through a link into the installed game or a mod copy.
 - `slots\<n>\home\`: the slot's Documents and local AppData. Each run writes the INIs (with `bAlwaysActive=1`), the one save it
   loads (the newest for `autoload`, as Start On Save picks), the profile's `plugins.txt` without the plugins of its `mods_off`,
   and the test file. The SKSE folder starts empty, so the logs in it are the run's own.
+- **Plugins of `mods_on`.** A `mods_on` mod's plugins (`.esp`, `.esm`, `.esl` at its root) are enabled in the slot's
+  `plugins.txt` after the profile's own, for that run only; the profile's files are never changed. They are ordered from their
+  TES4 headers: master-flagged ones (ESM or light flag, or an `.esm`/`.esl` file) first, each after its masters, otherwise in
+  `mods_on` order. A master that neither the profile's enabled plugins, the game's own Data nor another `mods_on` plugin loads
+  fails the run before it starts (a master in a `mods_off` mod counts as missing). The log says `Plugins on for this run: ...`.
+- **Mod logs.** A run with `mods_on` or `build.cs_off` copies every other `.log` in the slot's SKSE folder (subfolders too) into
+  `<run>\skse\`, with SKSE's own `skse64.log` from the user's Documents (the helper loads after it opens, so a run that starts at
+  the same moment may have written it; check its time).
+- **`build.cs_off = true`**: the load check for other mods without Community Shaders. The slot gets no staged build (no CS, no
+  DXVK: the game's own D3D11), so there is no status file and no steps or shots. The run passes once the game has run
+  `build.cs_off_s` seconds (default 60) after the lab helper's data-loaded (Start On Save loads the save meanwhile), then the
+  harness stops it. It ends `crashed` when the game exits first and `never-loaded` without data-loaded. `--stage` still names a
+  stage (for the run's name and lock); its files are not used: `run compat-menus --stage nfg --set build.cs_off=true`.
 - `ShaderCache\`: the shared shader cache. Every slot has its own copy in `Data\ShaderCache`, because the shader store allows one
   writer per folder and each game rewrites its pipeline cache whole. A run starts from the shared one, and a run that ends cleanly
   puts its copy back, unless another run did so after it started (the log says "not kept"). The first run seeds it from MO2's

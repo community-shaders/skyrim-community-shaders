@@ -1,0 +1,166 @@
+# Mod compatibility, batch 1 (rendering and HUD): SmoothCam, Precision, TrueHUD, Detection Meter, Compass Navigation
+# Overhaul + Infinity UI, moreHUD (needs SkyUI), dMenu + imGui Icons, Better Third Person Selection, FLICK, Simple Wearable
+# Lanterns and the DynDOLOD DLL, on for the run (game.mods_on; docs/development/mod-compatibility.md). Bandits placed at the
+# player for the HUDs, an iron sword drawn and swung (Precision's trails), a bow drawn, aimed and shot (SmoothCam's arrow
+# line), a coc into Dragonsreach. Compose it with a mode: d3d11+compat-render, guest+compat-render,
+# native-vulkan+compat-render, native-d3d12+compat-render. With --set build.cs_off=true it is the load check without CS
+# (no steps run then).
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[game]
+mods_on = [
+    "SkyUI",
+    "Compat - SmoothCam",
+    "Compat - TrueHUD",
+    "Compat - Precision",
+    "Compat - Detection Meter",
+    "Compat - Infinity UI",
+    "Compat - Compass Navigation Overhaul",
+    "Compat - moreHUD",
+    "Compat - imGui Icons",
+    "Compat - dMenu",
+    "Compat - Better Third Person Selection",
+    "Compat - FLICK",
+    "Compat - Simple Wearable Lanterns",
+    "Compat - DynDOLOD DLL",
+]
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "console"
+arg = "player.placeatme 1bcd8 5"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.additem 12eb7 1"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.equipitem 12eb7"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "draw"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "attack"
+arg = "right,0.2"
+
+[[steps]]
+at = "previous"
+frames = 6
+do = "shot"
+arg = "swing"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "attack"
+arg = "right,0.2"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "shot"
+arg = "fight"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.additem 13985 1"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.additem 1397d 20"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.equipitem 13985"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.equipitem 1397d"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "attack"
+arg = "right,2.5"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "shot"
+arg = "bow-aim"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "shot"
+arg = "arrow"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 400
+do = "shot"
+arg = "interior"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "swing", "fight", "bow-aim", "arrow", "interior"]
