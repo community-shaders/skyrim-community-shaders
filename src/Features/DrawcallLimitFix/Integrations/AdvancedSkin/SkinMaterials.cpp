@@ -8,9 +8,11 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadingFields.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
 #include "RenderGraph/ShaderBindings.h"
 #include "Simulation/Lane.h"
+#include "Simulation/Publication.h"
 
 #include <algorithm>
 #include <cstring>
@@ -115,6 +117,82 @@ namespace DCLF::Integrations::AdvancedSkin
 			return key;
 		}
 
+		/** @brief KeyOf from a surface record (read mode): the same fields, no engine read. */
+		SurfaceKey KeyOf(RE::BSGeometry* a_geometry, const Skin::SurfaceInputs& a_inputs, bool a_active)
+		{
+			SurfaceKey key{ .geometry = a_geometry, .active = a_active };
+			if (!a_active || !a_geometry)
+				return key;
+			key.parent = a_inputs.parent;
+			key.property = a_inputs.property;
+			key.alpha = a_inputs.alpha;
+			key.blending = a_inputs.blending;
+			if (!a_inputs.property)
+				return key;
+			key.flags = a_inputs.flags;
+			key.material = a_inputs.material;
+			if (a_inputs.compatible) {
+				key.textureSet = a_inputs.textureSet;
+				key.diffuse = a_inputs.diffuse;
+				key.normal = a_inputs.normal;
+			}
+			return key;
+		}
+
+		/**
+		* @brief The actor family's surface sampler (snapact2.md): a geometry's surface record, made where its actor's record is made.
+		* The previous record is kept while its keys and owner hold, so the texture keys are built only when something changed.
+		*/
+		std::shared_ptr<const void> SampleSurface(RE::BSGeometry& a_geometry, const std::shared_ptr<const void>& a_previous)
+		{
+			Skin::SurfaceInputs keys;
+			Skin::ReadSurfaceKeys(&a_geometry, keys);
+			if (a_previous && static_cast<const Skin::SurfaceInputs*>(a_previous.get())->SameKeys(keys))
+				return a_previous;
+			if (!keys.compatible)
+				return std::make_shared<const Skin::SurfaceInputs>(std::move(keys));
+			return std::make_shared<const Skin::SurfaceInputs>(Skin::ReadSurface(&a_geometry));
+		}
+
+		/** @brief Observe mode: a member slot's live surface against its actor's newest record. */
+		void ObserveSurface(RE::BSGeometry* a_geometry, const WriterPublish::ActorTable* a_table)
+		{
+			using WriterPublish::ActorReader;
+			using WriterPublish::ReaderCheck;
+			const WriterPublish::ActorRecord* sealed = nullptr;
+			if (!a_table || !a_table->Find(a_geometry, &sealed) || !sealed) {
+				const char* name = a_geometry->name.c_str();
+				const auto* owner = SkinSurfaces::Owner(a_geometry);
+				const char* ownerName = owner ? owner->GetName() : nullptr;
+				const void* key = nullptr;
+				for (const RE::NiAVObject* at = a_geometry; at && !key; at = at->parent)
+					key = at->GetUserData();
+				WriterPublish::NoteReaderMiss(ActorReader::SkinSurfaces, fmt::format("{} / {}", ownerName ? ownerName : "-", name ? name : ""),
+					[&] { return WriterPublish::DescribeIndexed(key, a_geometry); });
+				return;
+			}
+			const auto newest = WriterPublish::NewestActorRecord(sealed->actor);
+			const auto* published = newest ? newest->Find(a_geometry) : nullptr;
+			const auto* surface = published ? static_cast<const Skin::SurfaceInputs*>(published->surface.get()) : nullptr;
+			if (!surface) {
+				WriterPublish::NoteReader(ActorReader::SkinSurfaces, published ? ReaderCheck::NoField : ReaderCheck::NoRecord);
+				return;
+			}
+			const auto live = Skin::ReadSurface(a_geometry);
+			if (live == *surface) {
+				WriterPublish::NoteReader(ActorReader::SkinSurfaces, ReaderCheck::Match);
+				return;
+			}
+			const char* name = a_geometry->name.c_str();
+			WriterPublish::NoteReaderMismatch(ActorReader::SkinSurfaces, newest->formID,
+				fmt::format("{}: keys {} (property {} material {} texture set {} diffuse {} normal {} parent {} alpha {} blending {}), owner {:08X} / {:08X}, compatible {} / {}, flags {:X} / {:X}, parts {}{}{} / {}{}{}, keys '{}' '{}' / '{}' '{}', target '{}' / '{}'",
+					name ? name : "", live.SameKeys(*surface), live.property == surface->property, live.material == surface->material,
+					live.textureSet == surface->textureSet, live.diffuse == surface->diffuse, live.normal == surface->normal, live.parent == surface->parent,
+					live.alpha == surface->alpha, live.blending == surface->blending, live.owner.native_handle(), surface->owner.native_handle(), live.compatible, surface->compatible, live.flags,
+					surface->flags, live.overlay, live.head, live.thickness, surface->overlay, surface->head, surface->thickness, live.diffuseKey, live.normalKey,
+					surface->diffuseKey, surface->normalKey, live.target, surface->target));
+		}
+
 		struct MaterialSlotState
 		{
 			bool member = false;
@@ -126,6 +204,11 @@ namespace DCLF::Integrations::AdvancedSkin
 			std::array<ID3D11ShaderResourceView*, 3> views{};
 			SurfaceKey key;
 			std::uint64_t revision = 0;  // Skin::MaterialRevision at the last resolve
+			// The actor family (snapact2.md): the slot's geometry keyed under its actor, so the actor's records hold every actor-owned
+			// surface (head parts and settled items are not FrameValues movers). Held while keyed.
+			RE::NiPointer<RE::BSGeometry> keyed;
+			const void* keyedActor = nullptr;
+			std::uint64_t keyedGeneration = 0;  // WriterPublish::IndexGeneration at the key: a Clear since dropped it
 			std::uint32_t resolvedAt = 0;  // the capture of the last resolve
 		};
 
@@ -203,11 +286,37 @@ namespace DCLF::Integrations::AdvancedSkin
 		}
 
 		// Core zeroes the field of a slot that leaves the class.
+		/** @brief Keys a_geometry under its actor in the actor family's index, in place of the slot's last geometry. */
+		void KeySlot(MaterialSlotState& a_slot, RE::BSGeometry* a_geometry)
+		{
+			const auto generation = WriterPublish::IndexGeneration();
+			if (a_slot.keyed.get() == a_geometry && a_slot.keyedGeneration == generation)
+				return;
+			if (a_slot.keyedActor && a_slot.keyedGeneration == generation)
+				WriterPublish::Unindex({ &a_slot.keyedActor, 1 }, a_slot.keyed.get());
+			a_slot.keyedGeneration = 0;
+			a_slot.keyed.reset();
+			a_slot.keyedActor = nullptr;
+			if (!a_geometry || !WriterPublish::PublishesActorRecords())
+				return;
+			a_slot.keyed = RE::NiPointer(a_geometry);
+			// The nearest reference above the geometry names its owner.
+			for (const RE::NiAVObject* at = a_geometry; at; at = at->parent)
+				if (const auto* owner = at->GetUserData()) {
+					if (owner->GetFormType() == RE::FormType::ActorCharacter)
+						a_slot.keyedActor = owner;
+					break;
+				}
+			if (a_slot.keyedActor)
+				a_slot.keyedGeneration = WriterPublish::Index({ &a_slot.keyedActor, 1 }, { a_geometry, nullptr, false });
+		}
+
 		void LeaveSlot(MaterialState& a_state, std::uint32_t a_slot)
 		{
 			if (a_slot >= a_state.slots.size() || !a_state.slots[a_slot].member)
 				return;
 			auto& slot = a_state.slots[a_slot];
+			KeySlot(slot, nullptr);
 			ReleaseRow(a_state, slot.row);
 			const std::uint32_t moved = a_state.members.back();
 			a_state.members[slot.at] = moved;
@@ -335,13 +444,15 @@ namespace DCLF::Integrations::AdvancedSkin
 		}
 
 		// a_slot's row now. Views still being imported are left out, so their flags and the detail switch are off until they arrive.
-		std::uint32_t ResolveMaterialSlot(MaterialState& a_state, Skin& a_skin, RE::BSGeometry* a_geometry, MaterialSlotState& a_slot)
+		// a_recorded: the geometry's surface record (read mode), which replaces every engine read.
+		std::uint32_t ResolveMaterialSlot(MaterialState& a_state, Skin& a_skin, RE::BSGeometry* a_geometry, MaterialSlotState& a_slot,
+			const Skin::SurfaceInputs* a_recorded)
 		{
-			auto* property = a_geometry ? a_geometry->GetGeometryRuntimeData().shaderProperty.get() : nullptr;
+			auto* property = !a_recorded && a_geometry ? a_geometry->GetGeometryRuntimeData().shaderProperty.get() : nullptr;
 			// The cheap test first: most actor-owned slots are armour, which Skin leaves at the disabled profile.
-			if (!SkinMaterials::IsCompatible(property))
+			if (a_recorded ? !a_recorded->compatible : !SkinMaterials::IsCompatible(property))
 				return 0;
-			auto material = a_skin.ResolveGeometryMaterial(a_geometry, property);
+			auto material = a_recorded ? a_skin.ResolveGeometryMaterial(a_geometry, *a_recorded) : a_skin.ResolveGeometryMaterial(a_geometry, property);
 			MaterialRow row = RowOfMaterial(material);
 			std::vector<std::shared_ptr<const void>> owners;
 			for (std::size_t i = 0; i < material.views.size(); ++i) {
@@ -412,11 +523,28 @@ namespace DCLF::Integrations::AdvancedSkin
 			state.walkedAt = state.captures;
 			state.pending = false;
 			const auto geometry = a_capture.objectGeometry;
+			// The simulation publication (snapact2.md): read mode keys and resolves an actor's slot from its surface record, observe
+			// compares the live surface with the newest record.
+			const auto step = Simulation::Publication::Newest();
+			const auto* records = WriterPublish::ReadActors(step.get());
+			const auto* observed = !records && step && Simulation::Publication::Observes(Simulation::Publication::Family::Actors) ?
+			                           step->Table<WriterPublish::ActorTable>() :
+			                           nullptr;
+			std::uint64_t fromRecord = 0, noRecord = 0;
 			for (const auto o : state.members) {
 				auto& slot = state.slots[o];
 				auto* mesh = o < geometry.size() ? geometry[o] : nullptr;
+				KeySlot(slot, mesh);
+				const Skin::SurfaceInputs* recorded = nullptr;
+				if (records && mesh && active) {
+					const auto* published = records->Find(mesh);
+					recorded = published ? static_cast<const Skin::SurfaceInputs*>(published->surface.get()) : nullptr;
+					++(recorded ? fromRecord : noRecord);
+				}
+				if (observed && mesh && active)
+					ObserveSurface(mesh, observed);
 				// Skin's resolve is the capture's cost. A slot keeps its row while its key and Skin's revision hold.
-				const auto key = KeyOf(mesh, active);
+				const auto key = recorded ? KeyOf(mesh, *recorded, active) : KeyOf(mesh, active);
 				const bool refresh = state.captures - slot.resolvedAt >= kSkinRefreshCaptures;
 				if (slot.kept && slot.complete && !slot.force && !resolveAll && !refresh && slot.revision == revision && slot.key == key)
 					continue;
@@ -427,7 +555,7 @@ namespace DCLF::Integrations::AdvancedSkin
 				slot.kept = true;
 				slot.views = {};
 				slot.complete = true;
-				const std::uint32_t row = active && mesh ? ResolveMaterialSlot(state, skin, mesh, slot) : 0u;
+				const std::uint32_t row = active && mesh ? ResolveMaterialSlot(state, skin, mesh, slot, recorded) : 0u;
 				state.pending |= !slot.complete;
 				if (row == slot.row && !slot.force)
 					continue;
@@ -439,6 +567,8 @@ namespace DCLF::Integrations::AdvancedSkin
 				std::memcpy(value, &row, sizeof(row));
 				a_capture.Put(o, value, row ? state.table[row].owners : nullptr);
 			}
+			WriterPublish::NoteReader(WriterPublish::ActorReader::SkinSurfaces, WriterPublish::ReaderCheck::FromRecord, fromRecord);
+			WriterPublish::NoteReader(WriterPublish::ActorReader::SkinSurfaces, WriterPublish::ReaderCheck::NoRecord, noRecord);
 			EvictMaterialViews(state);
 		}
 
@@ -509,6 +639,8 @@ namespace DCLF::Integrations::AdvancedSkin
 			.membership = &MaterialMembership, .capture = &CaptureMaterials });
 		// SkinPerGeometry (b7), bound per draw. DCLF's draws take it from the shading row and the material table instead.
 		a_context.DeclarePerDrawBuffer({ .name = "SkinPerGeometry", .stage = Api::ShaderStage::Pixel, .constantRegister = kSkinPerGeometryRegister });
+		if (Simulation::Publication::Publishes(Simulation::Publication::Family::Actors))
+			WriterPublish::SetSurfaceSampler(&SampleSurface);
 	}
 
 	bool SlotMaterialOf(std::uint32_t a_slot, SlotMaterial& a_out)
