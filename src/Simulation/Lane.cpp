@@ -354,6 +354,8 @@ namespace Simulation::Lane
 				// Async: steps, head jobs at a tick or a join and their delay after list 4's end, the step proper's writer span taken back.
 				std::atomic<std::uint64_t> asyncSteps{ 0 }, headsAtTick{ 0 }, headsAtJoin{ 0 }, headDelayNs{ 0 }, headDelayMaxNs{ 0 }, joinList4Waits{ 0 }, joinList4Ns{ 0 };
 				std::atomic<std::uint64_t> stepPauses{ 0 }, stepResumeWaits{ 0 }, stepResumeNs{ 0 }, playerRagdolls{ 0 }, flipsAtJoin{ 0 };
+				// The housekeeping round robin's FaceGen case put off to the join beside a tail.
+				std::atomic<std::uint64_t> faceGenDeferred{ 0 }, faceGenAtJoin{ 0 };
 			};
 			Stats g_stats;
 			std::atomic<std::uint64_t> g_releaseNs{ 0 }, g_lastWriterEndNs{ 0 };
@@ -1144,6 +1146,8 @@ namespace Simulation::Lane
 				g_headDone.notify_all();
 			}
 
+			void RunOwedFaceGen();
+
 			/** @brief Main thread: waits for lists 5-7, then runs the deferred jobs in the lists' order with the step's time, then the sync point. */
 			void Join(JoinReason a_reason)
 			{
@@ -1226,6 +1230,8 @@ namespace Simulation::Lane
 					*g_realDelta = mainReal;
 					*g_frameAnimTime = mainAnim;
 				}
+				// The housekeeping round robin's FaceGen case, after face morphing, on the main thread as in vanilla.
+				RunOwedFaceGen();
 				// Sky, Shared particles, Update grass: on the main thread, as at every frame-job wait.
 				Snapshot::SideEffects::AtFrameJobsJoined();
 				{
@@ -1389,20 +1395,56 @@ namespace Simulation::Lane
 				static inline REL::Relocation<decltype(thunk)> func;
 			};
 
+			// Main::UpdateHousekeeping runs one of seven cases per update, by this counter (AE 0x143187558, SE 0x142f26f58). Case 2 steps
+			// the FaceGen manager (AE 0x14042b420 on BSFaceGenManager), the FaceGen DB's release queue, the background manager and the
+			// model DB's two buckets.
+			std::int32_t* g_housekeepingCase = nullptr;
+			constexpr std::int32_t kFaceGenCase = 2;
+			bool g_faceGenOwed = false;  // main thread
+
 			/**
-			* @brief Main::Update's housekeeping round robin (SE 35565 +0x44E / AE 36564 +0x7F6, SE 35568 / AE 36567): its FaceGen manager
-			* step and the rest of its rounds run on the main thread beside nothing in vanilla, so the read window opens here: the tail's
-			* writers wait from here to the update's copy group's end.
+			* @brief Main::Update's housekeeping round robin (SE 35565 +0x44E / AE 36564 +0x7F6, SE 35568 / AE 36567): its rounds run on the
+			* main thread beside nothing in vanilla, so the read window opens here: the tail's writers wait from here to the update's copy
+			* group's end. The FaceGen case races the tail's BSFaceGenNiNode updates (SE 26417 / AE 26998) once no window opens, so beside a
+			* tail it runs at the join instead, after face morphing, and this update runs no case. The round robin keeps its order.
 			*/
 			struct Housekeeping
 			{
 				static void thunk(RE::Main* a_main)
 				{
 					OpenWindow(WindowSite::Housekeeping);
+					if (g_housekeepingCase && *g_housekeepingCase == kFaceGenCase && g_outstanding.load(std::memory_order_acquire) && OnMainThread()) {
+						g_faceGenOwed = true;
+						*g_housekeepingCase = kFaceGenCase + 1;
+						g_stats.faceGenDeferred.fetch_add(1, std::memory_order_relaxed);
+						return;
+					}
 					func(a_main);
 				}
 				static inline REL::Relocation<decltype(thunk)> func;
 			};
+
+			/** @brief Main thread, at the join: the FaceGen case a pass beside the tail put off, with the round robin's counter kept. */
+			void RunOwedFaceGen()
+			{
+				if (!std::exchange(g_faceGenOwed, false) || !g_housekeepingCase)
+					return;
+				const auto next = *g_housekeepingCase;
+				*g_housekeepingCase = kFaceGenCase;
+				Housekeeping::func(RE::Main::GetSingleton());
+				*g_housekeepingCase = next;
+				g_stats.faceGenAtJoin.fetch_add(1, std::memory_order_relaxed);
+			}
+
+			/** @brief The round robin's case counter, from its switch (`mov eax, [rip+d]; cmp eax, 6`), or null. */
+			std::int32_t* FindHousekeepingCase(std::uintptr_t a_roundRobin)
+			{
+				const auto* b = reinterpret_cast<const std::uint8_t*>(a_roundRobin);
+				for (std::uint32_t i = 0; i + 9 <= 0x100; ++i)
+					if (b[i] == 0x8B && b[i + 1] == 0x05 && b[i + 6] == 0x83 && b[i + 7] == 0xF8 && b[i + 8] == 0x06)
+						return reinterpret_cast<std::int32_t*>(a_roundRobin + i + 6 + *reinterpret_cast<const std::int32_t*>(a_roundRobin + i + 2));
+				return nullptr;
+			}
 
 			std::string WriteCallers()
 			{
@@ -1444,7 +1486,7 @@ namespace Simulation::Lane
 									  s.joinList4Waits.load(), s.joinList4Ns.load() / 1e6, s.stepPauses.load(), s.stepResumeWaits.load(), s.stepResumeNs.load() / 1e6,
 									  s.playerRagdolls.load(), s.flipsAtJoin.load()) :
 								  std::string{}) +
-				       WriteCallers() +
+				       fmt::format("; FaceGen housekeeping put off {}, run at the join {}", s.faceGenDeferred.load(), s.faceGenAtJoin.load()) + WriteCallers() +
 				       (Free().free ? fmt::format("; free: {} windows not opened, {} physics plugin windows", g_freeSkipped.load(), g_pluginWindows.load()) : std::string{});
 			}
 
@@ -1518,6 +1560,9 @@ namespace Simulation::Lane
 				stl::write_thunk_call<UiPumpGate>(uiGate);
 				stl::write_thunk_call<NrsProcessLists>(nrsLists);
 				stl::write_thunk_call<NrsPostAi>(nrsPostAi);
+				g_housekeepingCase = FindHousekeepingCase(housekeeping + 5 + *reinterpret_cast<const std::int32_t*>(housekeeping + 1));
+				if (!g_housekeepingCase)
+					logger::warn("[Lane] tail: the housekeeping round robin's case counter was not found; its FaceGen case runs beside the tail");
 				stl::write_thunk_call<Housekeeping>(housekeeping);
 				bool ok = true;
 				const auto detour = [&]<class T>(T*, REL::RelocationID a_id) {

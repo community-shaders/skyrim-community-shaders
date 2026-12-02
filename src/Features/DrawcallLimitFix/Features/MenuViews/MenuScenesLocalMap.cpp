@@ -32,9 +32,9 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		constexpr std::size_t kRendererFogRoot = 0x30358;  // NiPointer<NiAVObject>: the fog of war's root
 		// The fog of war batch runs while this byte is set (AE 0x141fd6f48, SE 0x141db3ec8).
 		constexpr Engine::Offset kFogOfWar{ { 359696 }, { 501260 } };
-		// A culling process's portal graph entry, the entry's graph, and the graph's list the render culls (FUN_140e28f70).
-		constexpr std::size_t kProcessPortalEntry = 0x30190;
-		constexpr std::size_t kEntryGraph = 0x10;
+		// The main ShadowSceneNode's portal graph, which the main camera walk binds to the first list process's entry, and the graph's
+		// list the render culls (FUN_140e28f70).
+		constexpr std::size_t kSceneNodeGraph = 0x228;
 		constexpr std::size_t kGraphList = 0x58;
 		// A cell's node children the render culls, in its order (the table at AE 0x14178d0b0). Child 2 is the land.
 		constexpr std::array<std::uint32_t, 4> kCellChildren{ 2, 3, 6, 7 };
@@ -88,15 +88,15 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			if (auto* sky = worldSpace ? worldSpace->GetSkyCell() : nullptr; sky && sky->cellState == RE::TESObjectCELL::CellState::kAttached)
 				AddCell(sky, land, scene.roots);
 		}
-		// The main camera's portal graph list (the first list process's entry).
-		if (auto** processes = Global<std::byte**>(Engine::Address::kListProcesses); processes && processes[0])
-			if (auto* entry = At<std::byte*>(processes[0], kProcessPortalEntry))
-				if (auto* graph = At<std::byte*>(entry, kEntryGraph)) {
-					const auto& list = At<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>>(graph, kGraphList);
-					for (const auto& object : list)
-						if (object)
-							scene.roots.push_back({ object.get(), false });
-				}
+		// The main camera's portal graph list. Native skips the walk that binds the graph to the first list process's entry, so it is
+		// read from the scene node.
+		if (auto* sceneNode = Global<std::byte*>(Engine::Address::kShadowSceneNode))
+			if (auto* graph = At<std::byte*>(sceneNode, kSceneNodeGraph)) {
+				const auto& list = At<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>>(graph, kGraphList);
+				for (const auto& object : list)
+					if (object)
+						scene.roots.push_back({ object.get(), false });
+			}
 		// ShadowSceneNode[0]'s children 9 and 8 (object and tree LOD).
 		auto* sceneNode = RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0];
 		for (const auto index : kSceneChildren)
