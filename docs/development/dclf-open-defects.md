@@ -22,6 +22,12 @@ The fixes below are in the code. No recorded run has yet shown the check that co
 
 Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Details in `plans/confirm.md`.
 
+-   **Native's grey world after a freezing menu.** Fixed 2026-12-02 (lead menuflash2, `plans/menuflash2.md`). The frame that
+    captures a freezing menu's background draws the world, but its snapshot had no depth shift block, so its main pass posted the
+    unshifted depth range [0, 1] to DCLF's colour shape while the Z-prepass kept [0, 0.999998]. Until a revision adopted the
+    colour shape again (2-20 frames), the colour epoch's EQUAL test failed everywhere and kMAIN's clear colour showed where
+    DCLF's opaque objects are. A freezing menu's snapshots now take the block. `native-vulkan` and `native-d3d12`
+    `menu-scenes` and `menu-console-journal` pass (runs `*-mf2-ms`, `*-fix2`); DCLF warns when the two ranges differ.
 -   **Actor shader effects' particle glow, and native's world membranes (graph modes).** Confirmed 2026-12-01 (lead particles2,
     `plans/particles.md`). Detect Life's and a fire hit's glow is the effect's particle shader geometry, which graph modes dropped
     at `DrawParticleShaderTriShape`. Guest now latches those draws into the precipitation client; native draws them from the frame
@@ -177,6 +183,10 @@ that a repeat is recognised. They are not chased unless one recurs with a DCLF o
     `MagicCaster::UpdateImpl`, a job thread. It came in the first runs with `SWF_HOOK_HAVOK_INIT`, whose handler only reads both
     nodes' bodies; four other runs with the hook did not crash. Log: `crash-2026-10-23-02-36-05.log` (session scratch folder).
     **Next:** on a repeat, a run without the hook's subscription.
+-   **An access violation in a navmesh path build, `SkyrimSE+0x119A670` (AE 90350 +0x20)**, on a pathing thread. Four times:
+    `1125-165824` p2-shadow, `1127-070619` s7-thread, `1128-175736` rel-stall (Havok split off) and `1202-025106` q-a2 (crowd-anim,
+    `CS_HAVOK_SPLIT=async`; 8 later async runs were clean). No CS or DCLF frame on the stack. Collected, not chased; on a repeat
+    with the split off and a dump, read what the path build dereferences.
 -   **Havok null write in `FUN_140b660c0` at uGridsToLoad 21** (the Whiterun stress save under `CS_DCLF_TEST_MOVE`). Radius 21 is
     unstable on its own, so runs there are judged by the report lines written before the crash.
 
@@ -195,6 +205,11 @@ that a repeat is recognised. They are not chased unless one recurs with a DCLF o
     resyncs. So the flood says only that passes kept running through a load that never ended. Not reproduced since: about 105
     launches up to 2026-11-06 (70 of them that night) loaded normally. The test build notes now ask testers for a Task Manager dump
     of a hung game.
+-   **Native D3D12: a GPU stall as the journal opened.** Once, on 2026-12-02 (run `1202-001724-menuflash-native-d3d12-mfcj-mfcj5`,
+    a probe build of `plans/menuflash.md` after a console open and close): the render thread waited in
+    `NativeState::PaceQueuedPresent` (`tl_timelineHostWait`) for 15.7 s right after `Journal Menu=show`, and the main thread waited
+    in `RenderThread::GameFrame`. The D3D12 timeline report lists the direct queue's waits one value behind. Dump and stacks:
+    `CommunityShaders-Hang-20261202-001823.dmp` and `.txt` in that run folder. Later runs of the same config passed. Not chased.
 
 ## Frames with DCLF's objects missing under standing claims
 
@@ -514,10 +529,6 @@ refuses each, so they join instead of being registered by the engine every frame
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
 
--   **Native D3D12: the first frame after closing the journal draws the world untextured.** In `native-d3d12+menu-scenes`, burst
-    `exit-journal` frame 1 shows the player, rocks, plants and the cart in flat pale grey; frame 2 is normal. It failed twice (runs
-    `1201-203422-dir3-native-d3d12-menu-scenes-ms-d3d12`, `...-ms-d3d12b`, build 3b07bda97); native Vulkan's run of the same config
-    passed. There is no earlier native D3D12 run of this config, so whether today's merges caused it is open.
 -   **A refraction toggle's first "on" can draw skin opaque and untextured for several seconds.** The first SetRefraction on the
     player asks for Lighting pipelines that precompile does not hold; until they build (6 s on a loaded lab) the head, body and
     hands draw opaque and pink. 600 frames later, and on every later toggle, they draw as refraction like D3D11

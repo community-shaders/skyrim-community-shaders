@@ -126,6 +126,44 @@ holds the world's write lock for its whole length (rw-b5c race 3). At 80 NPCs th
    combat, movement, the river footing configs and the four modes' quick pass are clean with it on. The default changes only
    with the user.
 
+## Phase 5: mod compatibility (user, 2026-12-02)
+
+Starts when the leads running on 2026-12-02 (menuflash, havokasync, snapevent) finish; B2 still follows snapevent. The mods and
+their dependencies are archives in `C:\Users\matth\Downloads\mods` (AE builds where the archive names one; PLANCK is VR only
+and left out). Testing is on AE in `C:\Modding\MO2`; SE only for mods that ship an SE build.
+
+1. **Setup (first lead, compat-setup).**
+   - Extracts each archive into its own MO2 mod folder, left disabled, so the Default profile's run list does not change.
+   - Extends cs-test's `game.mods_on` to take mods with plugins: the plugins go into the lab slot's plugins.txt for that run
+     only. Adds a config per batch.
+   - Checks each mod loads (SKSE log, the mod's own log) with CS off before any CS verdict.
+2. **Batches (up to 3 leads at once), each run in d3d11, guest and native (Vulkan, with D3D12 spot checks):**
+   - Rendering and HUD: SmoothCam, Precision, TrueHUD, Detection Meter, Compass Navigation Overhaul + Infinity UI, moreHUD,
+     dMenu + imGui Icons, Better Third Person Selection, FLICK, Simple Wearable Lanterns, DynDOLOD DLL.
+   - Actors, animation and the scene graph: Immersive Equipment Displays, Simple Dual Sheath, Animated Armoury, Open Animation
+     Replacer, Animation Motion Revolution, Animation Queue Fix, True Directional Movement, Expressive Facegen Morphs,
+     High Poly Head, NPC AI Process Position Fix, Actor Limit Fix.
+   - Menus, scripts and threading: Skyrim Souls RE, Papyrus Tweaks, powerofthree's Tweaks, Scrambled Bugs, JContainers,
+     MCM Helper, SkyUI, KID, SPID, SkyPatcher, MergeMapper. Also run with the lane, the publication and the Havok split
+     switches on.
+3. **Categories.** Each mod is placed in one of:
+   - works everywhere with no change (must work in native);
+   - works in guest, broken in native;
+   - broken in guest and native.
+
+   Each broken mod also gets one of:
+   - fixable on CS's side with reasonable work (for example a small lock while the mod is loaded), plus what the mod would
+     need to add (such as SceneWriterFramework integration) so the workaround can go;
+   - fixable that way in guest only, because native's async work would degrade too much (mods doing their own D3D11 work,
+     such as SmoothCam's arrow line and Precision's trails);
+   - not fixable in either mode without degrading CS's render path substantially or an API integration with the mod.
+4. **Fixes.** Leads fix the incompatibilities whose fixes are clear and keep CS's architecture, guest-only fixes included where
+   they fit. All mod compatibility code lives in one place, `src/Compat/` (one file per mod, detected by its DLL), so it is
+   easy to find. Everything else is categorised with its likely best approach. Leads may pull open-source mods' code and use
+   Ghidra (the MCP or headless) on the DLLs.
+5. **Output:** `docs/development/mod-compatibility.md` (mods, categories, findings, approaches) and decision log entries for
+   the fixes.
+
 ## Not on this queue
 
 Read [handoff-2026-11-30.md](handoff-2026-11-30.md) section 6 for the rest:

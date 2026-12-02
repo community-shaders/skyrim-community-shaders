@@ -2486,3 +2486,59 @@ pushes until the user is back.
      become SceneWriterFramework hook families (lead C2). Director merge ff59cd3f2. Check (/O2, dir3, ff59cd3f2): quick in four
      modes, read quick in three graph modes, read lod-view and lane-combat, observe cadence-drop-cells, full non-unity build
      passed.
+343. **snapact2 + snapmerge: the remaining actor readers read the publication** ([snapact2.md](snapact2.md)). Actor records also
+     carry vitals (position, stamina, death, water), Grass Collision's bodies and Advanced Skin's surface inputs, sampled on the
+     writer's thread; in read mode Grass Collision, Skin's wetness and owner check, and DCLF's skin material slots read records
+     only (the player's position stays live). Written items (Shield/Symbol) and every actor-owned skin slot are keyed under
+     their actor (unrecorded only at load-in, 31-43 a run, was 3,288-4,979); a root update by another writer republishes the
+     actor at once (republish-pending 0, was 112-412); `Unindex` removes only its own source's target (a crash in observe
+     before the fix). PoseBack stays a measuring slice. snapmerge resolved the WriterPublish/FrameValues conflicts with lead B:
+     `Target` keeps both `rows` and `actor`, sampling reads actor record -> object record -> scene half. Observe 0 actor
+     mismatches outside named cases; each family alone and all together pass; cost within noise (publish 10-14 us a record).
+     Director merge 0f102e992. Check (/O2, dir3, 0f102e992): quick in four modes; read quick in native-vulkan and guest, rain
+     and forest-walk in native-vulkan; observe lane-combat; passed.
+344. **snapscene2: the scene family's follow-up (phase 3, lead C2)** ([snapscene2.md](snapscene2.md)). The fading NPCs' lane
+     sort-key differences were DCLF's own fade write-back (`WriteFadeStores` at Main::Update's entry), not an engine writer; it
+     now calls `ScenePublish::NoteFade` (cadence-drop-cells 492 -> 1). Kept parent walks were tried and dropped (stale after
+     equipment edits under the fade node); the seal still walks every entry until the event-driven family (lead snapevent)
+     replaces it. Light Limit Fix reads lane-written lights from records in read mode. `CS_SIM_SNAPSHOT=free` is plumbed but
+     not run: it waits for the event-driven work. All behind `CS_SIM_SNAPSHOT`, off by default. Director merge 6b079cc97.
+     Check (/O2, dir3, 1b3758ada): quick in four modes, read quick in native-d3d12, read lane-tour2, observe stall-walk and
+     read cadence-drop-cells passed. One native-d3d12 quick stayed on the loading screen for 120 s with frames advancing (no
+     hang); the next run passed. Collected as a rare stuck load, not decided.
+345. **menuflash: native's grey world after menus, diagnosed; eye from the frame camera** ([menuflash.md](menuflash.md)). The
+     grey world after a freezing menu is not D3D12-only and not new: native Vulkan shows it for up to 20 frames in every
+     menu-scenes run back to 11-28, D3D12 for 2. It needs a paused, non-freezing menu (console, inventory) before a freezing
+     one (journal), and it is added between DCLF's main opaque pass and post. No feature alone removes it; all features off
+     but DCLF and Graphics API does. Burst checks gain `max_unsettled` (menu-scenes fails above 10% on exit-inventory and
+     exit-journal), so native menu-scenes fails until the cause is fixed (lead menuflash2). Native's render owner takes its eye
+     from the frame camera in `Util::GetEyePosition`, never the engine's per-thread renderer state (stale by ~360 units, which
+     reset Skylighting's probes on every render-thread change). A rare D3D12 stall in `PaceQueuedPresent` after the journal is
+     filed under open hangs. Director merge f24b83701. Check (/O2, dir3, f24b83701): quick in four modes, guest menu-scenes,
+     native-vulkan lane-tour2 passed; native-vulkan and native-d3d12 menu-scenes fail on the grey (46% of the frame off), as
+     expected.
+346. **havokasync: the asynchronous Havok step (phase 4, H2), behind `CS_HAVOK_SPLIT=async`** ([havokasync.md](havokasync.md)).
+     In a decoupled overlapped native lane step, list 4 from Cell animations on runs in the lane's tail; the lane pass waits only
+     for list 4's earlier rows. VM render-safe, IO, the collision damage drain and the player's Ragdoll post physics run at the
+     join; the TexcoordOffset flip becomes CS's, owed at the join; 10 more step-time read sites go through the lane's caves (AE
+     and SE matched). The player phase and the main tick never run beside the step proper (each waits about 0.05 ms for the
+     other); main-thread world locks beside a step fell from 1,100-2,300 a segment to 0, front and tick waits at most 0.0007 ms
+     a pass. Stopgap: Cell animations and each actor's Ragdoll post physics are `WriterScope` writers. Rates at n0/n40/n80 are
+     within noise of off (699/538/458 vs 686/526/465): the lane pass drops about 1 ms at n80 but main-only passes grow
+     0.05-0.1 ms as the tail's gated writers meet more read windows. The gain needs the publication's `free` mode. Async acts as
+     queue on fewer than 8 CPUs and while Precision, PLANCK, SmoothCam or TDM is loaded (`cs.havok_async_block`, U-H3). Hooks
+     stay in Lane.cpp's tail (main's OK). Off by default. A navmesh path build crash (also seen with the split off) is filed
+     under crashes probably unrelated to DCLF. Director merge 2bf60f330 (Lane.cpp conflicts with the free plumbing resolved by
+     keeping both). Check (/O2, dir3, c683ad501): quick in four modes; async: native-vulkan lane-combat, river-footing,
+     ragdolls, havok-paths, crowd-anim and guest quick; off: native-vulkan lane-tour2; passed. The full non-unity build caught
+     a hidden-name warning in WriterPublish.cpp from 343 (fixed a644dc8d0), its first catch since the rule.
+347. **menuflash2: native's grey world after a freezing menu, fixed** ([menuflash2.md](menuflash2.md)). DCLF's colour epoch drew
+     nothing: a freezing menu's background capture frame took no depth shift block (only `World` snapshots did), so it posted
+     [0, 1] to the colour shape while the Z-prepass kept 0.999998, and the EQUAL test failed until a revision was adopted (2
+     frames on D3D12, up to 20 on Vulkan). `MenuOverWorld` snapshots now take the block; DCLF warns when the colour and Z ranges
+     differ (never fired after the fix). Two of 345's findings were wrong: "all features off, no grey" was all black
+     (Screenshot off), and the journal alone triggers it. `menu-console-journal` has no `max_unsettled` on exit-console. Also
+     the test status file: the status thread, exit path and crash handler wrote one temporary file at once (a passed guest run
+     read as a crash); each write is now whole under one lock (3b8b2dd95). Director merge 85e06ba47. Check (/O2, dir3,
+     85e06ba47 and 3b8b2dd95): quick in four modes twice; menu-scenes in native-vulkan, native-d3d12 and guest; native-vulkan
+     menu-console-journal; full non-unity build; passed.

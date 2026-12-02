@@ -237,6 +237,17 @@ namespace Testing
 
 	void WriteStatus()
 	{
+		// The status thread, the exit path and the crash handler all write here. Each build and write is whole under one lock, so two
+		// writers never share the temporary file and an older document never replaces a newer one.
+		static std::mutex writeMutex;
+		std::unique_lock write(writeMutex, std::defer_lock);
+		if (crashing.load(std::memory_order_relaxed)) {
+			// The crashing thread may be the writer: try for a moment, then write without the lock.
+			for (int attempt = 0; attempt < 20 && !write.try_lock(); ++attempt)
+				Sleep(5);
+		} else {
+			write.lock();
+		}
 		auto& run = Run();
 		json document;
 		if (crashing.load(std::memory_order_relaxed)) {

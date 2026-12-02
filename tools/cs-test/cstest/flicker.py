@@ -13,6 +13,11 @@ measures are taken per tile, in 8-bit luma:
 A tile has an event at each one-frame spike over SPIKE, and at each two-frame hold over it that is not made of one-frame spikes.
 The burst's numbers are the worst tile spike, the tiles with two or more events (repeated flicker), the median tile spike (the noise floor), the frame-mean
 spike (whole-frame pumping), and the frame times before and during the burst (what capturing cost).
+
+- unsettled: from frame 1 on, the share of tiles whose mean luma is more than SETTLE off the burst's last frame. A burst taken
+  as a menu closes, of a still scene, should look like its last frame from its first world frame on. A wrong state that holds
+  for many frames (the world drawn untextured for 20 frames) is no flicker, since it does not come back at once; this finds it.
+  Frame 0 is the menu's own last frame, so it is left out.
 `expect.flicker` fails a run whose burst is over its limits (see check).
 """
 
@@ -25,7 +30,9 @@ TILE_X, TILE_Y = 5, 5  # cells per tile: 48x27 tiles, 40x40 pixels at 1920x1080
 HOLDS = (1, 2)  # frames a flicker may hold before it comes back
 SPIKE = 6.0  # a tile spike over this (8-bit luma) is a flicker event
 WORST = 8  # tiles listed in the result
-EXPECT_FIELDS = {"max_spike": (int, float), "max_tiles": int, "min_frames": int}
+SETTLE = 20.0  # a tile this far (8-bit luma) from the burst's last frame is unsettled
+UNSETTLED_FRAME = 0.05  # a frame with more than this share of unsettled tiles counts as an unsettled frame
+EXPECT_FIELDS = {"max_spike": (int, float), "max_tiles": int, "min_frames": int, "max_unsettled": (int, float)}
 
 
 def bursts_in(run_dir):
@@ -170,6 +177,12 @@ def analyse(burst_dir):
     means = [sum(g) / len(g) for g in grids]
     global_spike = max([_spike1(means[f - 1], means[f], means[f + 1]) for f in range(1, n - 1)] or [0.0])
     order = sorted(range(tiles), key=lambda t: -peak[t])[:WORST]
+    # Unsettled: each frame against the last one, from frame 1 on.
+    last = _tile_means(grids[-1], index, counts)
+    shares = [0.0] + [sum(1 for a, b in zip(_tile_means(grids[f], index, counts), last) if abs(a - b) > SETTLE) / tiles for f in range(1, n)]
+    unsettled_frame = max(range(1, n), key=lambda f: shares[f])
+    order_unsettled = {"max": round(shares[unsettled_frame], 3), "frame": frame_label(unsettled_frame),
+                       "frames": sum(1 for v in shares[1:] if v > UNSETTLED_FRAME)}
     result.update({
         "tiles": [tiles_x, tiles_y],
         "change": {"mean": round(sum(change_mean) / tiles, 2), "p99_tile": round(sorted(change_mean)[int(0.99 * (tiles - 1))], 2),
@@ -180,6 +193,7 @@ def analyse(burst_dir):
         "events": sum(len(e) for e in events),
         "flicker_tiles": len(flagged),
         "global_spike": round(global_spike, 2),
+        "unsettled": order_unsettled,
         "worst": [{**where(t), "spike": round(peak[t], 2), "frame": frames[peak_frame[t]]["index"], "events": len(events[t]), "frames": [frames[f]["index"] for f in events[t]][:12],
                    "change": round(change_mean[t], 2)} for t in order],
         "map": _map(peak, events, tiles_x, tiles_y),
@@ -200,12 +214,15 @@ def _map(peak, events, tiles_x, tiles_y):
 
 
 def prune_pngs(burst_dir, found, keep_worst=3):
-    """Deletes a burst's PNGs but the first frame's and those around its worst tiles' spikes (the frame before, the spike and the
-    two after). Returns the kept indices."""
+    """Deletes a burst's PNGs but the first frame's, those around its worst tiles' spikes (the frame before, the spike and the
+    two after), and, for an unsettled burst, its most unsettled frame and the last frame. Returns the kept indices."""
     burst_dir = Path(burst_dir)
     keep = {0}
     for w in found.get("worst", [])[:keep_worst]:
         keep.update(range(w["frame"] - 1, w["frame"] + 3))
+    unsettled = found.get("unsettled")
+    if unsettled and unsettled["frames"]:
+        keep.update({unsettled["frame"]["index"], found["frames"] - 1})
     for png in burst_dir.glob("f*.png"):
         if png.stem[1:].isdigit() and int(png.stem[1:]) not in keep:
             png.unlink(missing_ok=True)
@@ -272,6 +289,10 @@ def check_run(contract, harness, run_dir):
             at = found["max_spike_at"]
             result["failures"].append(f"burst {name}: flicker spike {found['max_spike']} over {limits['max_spike']} at x {at['x'][0]}-{at['x'][1]}, "
                                       f"y {at['y'][0]}-{at['y'][1]}, frame {at['frame']['index']}")
+        if "max_unsettled" in limits and "unsettled" in found and found["unsettled"]["max"] > limits["max_unsettled"]:
+            u = found["unsettled"]
+            result["failures"].append(f"burst {name}: {u['max']:.0%} of the frame is off the burst's settled last frame at frame {u['frame']['index']} "
+                                      f"({u['frames']} frames over {UNSETTLED_FRAME:.0%}), at most {limits['max_unsettled']:.0%}")
         if "max_tiles" in limits and found.get("flicker_tiles", 0) > limits["max_tiles"]:
             result["failures"].append(f"burst {name}: {found['flicker_tiles']} tiles flicker two or more times, at most {limits['max_tiles']}")
     return result
@@ -301,6 +322,9 @@ def lines(name, found):
     at = found["max_spike_at"]
     out.append(f"  spike max {found['max_spike']} at x {at['x']}, y {at['y']}, frame {at['frame']}; noise {found['noise']}, "
                f"events {found['events']}, flickering tiles {found['flicker_tiles']}, frame-mean spike {found['global_spike']}")
+    if "unsettled" in found:
+        u = found["unsettled"]
+        out.append(f"  unsettled: {u['max']:.1%} of the tiles off the last frame at frame {u['frame']['index']}, {u['frames']} frames over {UNSETTLED_FRAME:.0%}")
     out.append(f"  change mean {found['change']['mean']}, p99 tile {found['change']['p99_tile']}, max tile {found['change']['max_tile']}, "
                f"max pair {found['change']['max_pair']}")
     for w in found["worst"]:

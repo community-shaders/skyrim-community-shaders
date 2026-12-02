@@ -141,10 +141,15 @@ namespace RenderGraph::Engine::Native::WorldPass
 	{
 		using Access::Global;
 
-		/** @brief The depth shift's test (SE 100407 / AE 107125) and the maximum it sets, on the game thread. */
+		/**
+		* @brief The depth shift's test (SE 100407 / AE 107125) and the maximum it sets, on the game thread. A freezing menu's snapshots take
+		* it too, since the frame that captures the menu's background draws the world. Without it that frame's main pass would post an
+		* unshifted depth range to DCLF's shapes, and the world frames after the menu would draw on the old shape until a revision adopts.
+		*/
 		void CaptureBlock(Snapshot::Builder& a_builder)
 		{
-			if (!Native::Active() || a_builder.Built().kind != Snapshot::FrameKind::World)
+			const auto kind = a_builder.Built().kind;
+			if (!Native::Active() || (kind != Snapshot::FrameKind::World && kind != Snapshot::FrameKind::MenuOverWorld))
 				return;
 			Block block;
 			// The local map open, or no flag 528095 / 415040; a world scene graph; ToggleDepthShift on.

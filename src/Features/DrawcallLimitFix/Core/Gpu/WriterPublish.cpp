@@ -778,13 +778,13 @@ namespace DCLF::WriterPublish
 							get(c.dirtyPending), get(c.lag));
 				}
 				for (std::size_t r = 0; r < kReaders; ++r) {
-					std::string counts;
+					std::string checks;
 					for (std::size_t k = 0; k < kChecks; ++k)
 						if (const auto n = get(readerCounts[r][k]))
-							counts += fmt::format("{}{} {}", counts.empty() ? "" : ", ", kCheckNames[k], n);
-					if (counts.empty())
+							checks += fmt::format("{}{} {}", checks.empty() ? "" : ", ", kCheckNames[k], n);
+					if (checks.empty())
 						continue;
-					out += fmt::format("; reader {}: {}", kReaderNames[r], counts);
+					out += fmt::format("; reader {}: {}", kReaderNames[r], checks);
 					std::vector<std::pair<std::uint64_t, std::string>> top;
 					std::vector<std::pair<std::uint64_t, std::uint32_t>> mismatched;
 					{
