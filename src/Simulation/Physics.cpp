@@ -210,6 +210,9 @@ namespace Simulation::Physics
 		};
 		Table g_sites;
 		Table g_watchHits;
+		// Probes: the stacks of the main thread's world locks taken beside a step (few), by their frames.
+		std::mutex g_besideLock;
+		std::unordered_map<std::uint64_t, std::pair<std::array<void*, 8>, std::uint64_t>> g_besideStacks;
 
 		// ---- the segment ----
 
@@ -475,14 +478,14 @@ namespace Simulation::Physics
 					return result;
 				}
 				const bool warm = (a_flags & 1) != 0;
+				const bool tailStep = g_asyncSwitch && !warm && ::GetCurrentThreadId() != g_mainThread && Lane::TailOutstanding();
+				if (tailStep)
+					AcquireStep();
 				t_inStep = true;
 				g_worldLock.store(a_world + 0xC598, std::memory_order_relaxed);
 				g_stepThread.store(::GetCurrentThreadId(), std::memory_order_release);
 				// Under async the step reads its time through the lane's caves, so the globals stay the main passes' (their player phase
 				// reads them while the step runs).
-				const bool tailStep = g_asyncSwitch && !warm && ::GetCurrentThreadId() != g_mainThread && Lane::TailOutstanding();
-				if (tailStep)
-					AcquireStep();
 				if (g_queue) {
 					if (!warm && !tailStep)
 						RestoreStepTime();
@@ -687,6 +690,13 @@ namespace Simulation::Physics
 					if (beside && ::GetCurrentThreadId() == g_mainThread) {
 						g_stats.mainLocksBeside.fetch_add(1, std::memory_order_relaxed);
 						g_stats.mainLockBesideNs.fetch_add(ns, std::memory_order_relaxed);
+						std::array<void*, 8> frames{};
+						std::uint32_t hash = 0;
+						::RtlCaptureStackBackTrace(1, static_cast<DWORD>(frames.size()), frames.data(), reinterpret_cast<PDWORD>(&hash));
+						std::scoped_lock guard(g_besideLock);
+						auto& entry = g_besideStacks[hash];
+						entry.first = frames;
+						++entry.second;
 					}
 				}
 				if (g_firstPending && ::GetCurrentThreadId() == g_mainThread)
@@ -1027,6 +1037,16 @@ namespace Simulation::Physics
 					const auto cls = row.key & 7;
 					if ((row.key & 8) && (kind == kRead || kind == kWrite) && (cls == kMainFront || cls == kMainTick))
 						mainBeside += fmt::format("\n  {} {} {}: {} ({:.3f} ms)", Where(static_cast<std::uintptr_t>(row.key >> 12)), kKindNames[kind], kClassNames[cls], row.count, row.ns / 1e6);
+				}
+				{
+					std::scoped_lock guard(g_besideLock);
+					for (const auto& [hash, entry] : g_besideStacks) {
+						mainBeside += fmt::format("\n  stack x{}:", entry.second);
+						for (auto* frame : entry.first)
+							if (frame)
+								mainBeside += " " + Where(reinterpret_cast<std::uintptr_t>(frame));
+					}
+					g_besideStacks.clear();
 				}
 				if (!mainBeside.empty())
 					logger::info("[Physics] segment '{}' main-thread world locks beside a step:{}", g_segment, mainBeside);
