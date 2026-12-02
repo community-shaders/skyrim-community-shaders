@@ -30,6 +30,7 @@
 #include "Simulation/PoseBack.h"
 #include "Simulation/Publication.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "Scheduling/EngineThreads.h"
 #include "Testing/Testing.h"
 
@@ -347,6 +348,7 @@ bool Load()
 		Simulation::Publication::Install();
 		DCLF::WriterPublish::InstallActors();
 		DCLF::WriterPublish::InstallObjects();
+		DCLF::ScenePublish::InstallScene();
 		logger::info("Calling feature Load methods");
 		Feature::ForEachLoadedFeature("Load", [](Feature* feature) { feature->Load(); });
 	}
