@@ -41,13 +41,16 @@ namespace Simulation::Physics
 	bool AsyncOn() noexcept;
 
 	/**
-	* @brief Main thread, async: the player phase of a decoupled pass begins. Waits while the tail's step runs (a front wait); while
-	* the phase runs no tail step starts.
+	* @brief Main thread, async: Main::Update's entry, up to the end of its player phase. Waits while the tail's step runs (a front
+	* wait); while it holds, no tail step starts.
 	*/
 	void FrontBegin() noexcept;
 
-	/** @brief Main thread, async: the player phase ended. A tail step waiting for it may start. */
-	void FrontEnd() noexcept;
+	/**
+	* @brief Main thread, async: the hold from FrontBegin ends, if it holds. a_phase: a decoupled pass's player phase ended (a tail
+	* step waiting for one may start); false at Main::Update's end for a pass that ran none.
+	*/
+	void FrontEnd(bool a_phase = true) noexcept;
 
 	/** @brief Main thread, async: a join of the lane's tail waits for it. A tail step may start at once. */
 	void JoinBegin() noexcept;
