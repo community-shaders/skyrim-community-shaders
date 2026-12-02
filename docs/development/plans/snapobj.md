@@ -173,7 +173,7 @@ unity unit's flags); XSEPlugin.cpp is built outside unity files.
 | first-person-switch x2, quick read, latest-wins properties | `so3-rd3-*` | passed |
 | crowd-anim off / read | `so3-cost-*`, `so3-cost2-*` | passed; cost table |
 | quick off, four modes | `so3-off-*` | passed against the references |
-| SE quick: native-vulkan read and off, guest read, d3d11 off | `so-se-*` | passed (shot references off); SE 20120 and 39100 publish: 53,194 object rows and 235 property samples from records in the read run |
+| SE quick: native-vulkan read and off, guest read, d3d11 off | `so-se-*` | passed (shot references off); SE 19726 and 38143 publish: 53,194 object rows and 235 property samples from records in the read run |
 
 Crashes or hangs: none.
 
