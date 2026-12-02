@@ -2452,3 +2452,13 @@ pushes until the user is back.
      TextureTransformsPool, emissive colours, temp effects, material captures. Director merge a9dc20da2. Check (/O2, dir3,
      10cb24c5e): quick in four modes; read in native-vulkan quick, native-river and first-person-switch, guest forest-walk;
      native-vulkan menu-scenes; passed (no non-unity build: no new .cpp files).
+340. **shake: the decoupled lane holds a standing player's height between lane steps** ([shake.md](shake.md); user report). The
+     vertical camera shake in uncapped runs (crowd-anim, so it looked tied to NPCs) was the lane: on main-only passes the
+     player's 3D update (SE 39446 / AE 40522 +0x21) moves the location by the animation's motion, slightly down when standing,
+     and nothing resets it until the next lane step: a 60 Hz sawtooth of 0.3-0.6 units the camera follows, in every mode above
+     60 passes, d3d11 included; lockstep and walking are smooth. A call hook there puts the location's height back on the
+     controller's ground plane under the new x/y on decoupled passes with the player grounded (gaps over 4 units left alone);
+     `CS_SIM_LANE_GROUND`, on by default. Camera saw 0.2-0.4 -> ~0 in native Vulkan, guest and d3d11 at n0/n40/n80.
+     lane-combat's camera jitter while hit and shoved is the engine's (d3d11 shows it; decision 8). Tools: shake.py,
+     shake-crowd. Director merge 63438adf9. Check (/O2, dir3, 63438adf9): quick in four modes, native-vulkan shake-crowd,
+     lane-combat, river-footing, guest judder-walk passed.
