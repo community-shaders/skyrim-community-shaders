@@ -2665,3 +2665,15 @@ pushes until the user is back.
      morphing. The saving is below noise (the walk costs microseconds); the value is the race removed. Director merge 22eeb9e62
      (switches.json re-rendered in schema order). Check (/O2, dir3, a6b99963d): quick in four modes, native and guest
      Dragonsreach interiors, native local map, native-d3d12 lane-tour2 and menu-scenes, lod-view, crowd-anim; passed.
+359. **texpop: land seam rows hold across texture window swaps; terrain heights take each layer's own mip** ([texpop.md](texpop.md);
+     user report of ground popping and per-run blend differences). Shader feedback works in guest, native Vulkan and native D3D12
+     (13-19k reports in 10 s, about 460 upgrades; d3d11 has no DCLF and no streaming). The ground flicker after loads was DCLF's
+     seam capture (`LandscapeSeams.cpp`) dropping a quad's seam row whenever a borrowed land texture's window was superseded
+     (414 invalid rows over about 80 quads in one native load); it now holds the old binding until the new one arrives, as
+     material bindings do (guest ground flicker 4 of 5 base runs, 0 of 5 fixed; it needs CPU contention to show). Extended
+     Materials' terrain height blend and parallax used layer 0's mip for every layer, reading other layers' windows at the wrong
+     detail while windows differ; each layer now uses its own (also nudges d3d11 toward the right mip where layer sizes differ).
+     Settled land is the same run to run. Left: a one-frame player arm pose after loads under CPU load, in all graph modes; a
+     brand-new quad at a cell edge can draw 1-2 frames without seams. Director merge 3953ef62d. Check (/O2, dir3, 3953ef62d):
+     quick in four modes; texpop in guest, native-vulkan and native-d3d12 (d3d11 has no tex-stats command, expected); native and
+     guest river, lod-view, lane-tour2; passed.
