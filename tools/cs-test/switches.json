@@ -1857,6 +1857,16 @@
 			"description": "1: data breakpoints on the frame-delta globals (and the Havok world's frame delta) count which threads read them while a lane step's jobs run beside or before the main thread's wait, for the exit report (rw-b5b.md, rw-b5c.md)"
 		},
 		{
+			"name": "CS_SIM_PLUGIN_WINDOW",
+			"key": "cs.sim_plugin_window",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "with cs.sim_snapshot=free: 0 opens no read window for CBPC (Main::Update's entry) or HDT-SMP (the temp effects call to the capture) while they are loaded (U1, snapsim-design.md section 9)"
+		},
+		{
 			"name": "CS_SIM_SNAPSHOT",
 			"key": "cs.sim_snapshot",
 			"type": "enum",
@@ -1869,7 +1879,7 @@
 			],
 			"kind": "test",
 			"family": "cs",
-			"description": "off (default)|observe|read|free: the simulation publication (Simulation/Publication.h, snapsim-design.md). observe: engine writers publish what CS draws into per-lane-step records and CS's readers compare each live read with the newest record ([SimPub] lines); read: the readers read the sealed step's records, the locks stay; free: not built yet (fatal)"
+			"description": "off (default)|observe|read|free: the simulation publication (Simulation/Publication.h, snapsim-design.md). observe: engine writers publish what CS draws into per-lane-step records and CS's readers compare each live read with the newest record ([SimPub] lines); read: the readers read the sealed step's records, the locks stay; free: read without the locks (stage hold, read window, update-end join, guest stage-5 hold), every family required"
 		},
 		{
 			"name": "CS_SIM_SNAPSHOT_FAMILIES",

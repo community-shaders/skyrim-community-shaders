@@ -82,7 +82,10 @@ namespace Snapshot::CopyGroup
 	*/
 	void Seal(std::uint32_t a_renders);
 
-	/** @brief Main thread, after Main::Update's frame-job wait: waits for the update's group to complete (counted; a frame-job update never waits). */
+	/**
+	* @brief Main thread, after Main::Update's frame-job wait: waits for the update's group to complete (counted; a frame-job update never waits).
+	* With CS_SIM_SNAPSHOT=free it does not wait: the group's members read the simulation publication.
+	*/
 	void JoinAtUpdateEnd();
 
 	/**
@@ -115,10 +118,18 @@ namespace Snapshot::CopyGroup
 
 	void NoteOutsideMember(const char* a_site);
 
-	/** @brief An access to engine memory: counted as a defect when a scene work thread runs no member. */
+	/** @brief Set at install when the simulation publication is on: Touch counts engine reads inside members by site. */
+	inline bool g_memberCensus = false;
+	/** @brief Counts an engine read inside a member at a_site (a string literal, compared by address). */
+	void NoteMemberRead(const char* a_site);
+
+	/** @brief An access to engine memory: counted as a defect when a scene work thread runs no member, and by site inside a member. */
 	inline void Touch(const char* a_site)
 	{
-		if (sceneWork && !InMember())
+		if (InMember()) {
+			if (g_memberCensus)
+				NoteMemberRead(a_site);
+		} else if (sceneWork)
 			NoteOutsideMember(a_site);
 	}
 

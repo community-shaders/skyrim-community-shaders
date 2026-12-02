@@ -8,6 +8,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
@@ -85,6 +86,8 @@ namespace DCLF::Features::Fades
 			}
 			// Keeps the mirror current. This is a plain update, not a fade event.
 			SceneTracker::Get().PushUpdate(SceneCapture::Update{ fields, SceneCapture::CaptureNodeFields(*static_cast<const RE::NiAVObject*>(store.node), fields) });
+			// The simulation publication's scene family takes the node's geometries' fade and sort again at the next take.
+			ScenePublish::NoteFade(store.node);
 			++applied;
 		}
 		writeBack.applied.fetch_add(applied, std::memory_order_relaxed);

@@ -107,7 +107,8 @@ struct LinearLighting : Feature
 	void SRGBToWorking(float* color) const;
 	/** @brief The working space conversion for a given space, whatever the feature's state. Any thread. */
 	static void SRGBToWorking(float* color, bool acescg);
-	RE::NiColor LightColorToWorking(const RE::NiLight* light, bool effect = false) const;
+	/** @brief The light's colour in the working space; a_diffuse stands for the light's diffuse when given (a published value). */
+	RE::NiColor LightColorToWorking(const RE::NiLight* light, bool effect = false, const RE::NiColor* a_diffuse = nullptr) const;
 	bool IsSunlightOverridden(const RE::NiLight* light) const;
 	/** @brief Whether any light currently carries a working-space sunlight override. */
 	bool HasSunlightOverride() const { return workingSunlight != nullptr; }

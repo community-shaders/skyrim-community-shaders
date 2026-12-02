@@ -127,8 +127,29 @@ namespace DCLF::ScenePublish
 		const OtherHalf* Find(const void* a_geometry, const void* a_listedRoot) const;
 	};
 
-	/** @brief Reads a kept geometry's other half from the engine. FrameValues' (its row helpers). */
-	using Sampler = void (*)(const Entry& a_entry, OtherHalf& a_out);
+	/**
+	* @brief What a kept geometry's other half needs from the structure above it: its walk, made again at every seal (kept walks went
+	* stale, snapscene2.md), and the fade node and main-thread ownership the take's index uses. Only the seal's thread for the entry writes it.
+	*/
+	struct EntryStructure
+	{
+		static constexpr std::uint32_t kUnknown = 0xFFFFFFFFu;
+		const void* fadeNode = nullptr;           // the property's fade node the walk was made for
+		const void* ordered = nullptr;            // the nearest BSOrderedNode above the geometry
+		const void* anchor = nullptr;             // the nearest node above with a reference (its structural edits make the walk stale)
+		std::uint32_t orderedIndex = kUnknown;    // the geometry's ordinal under `ordered` (kNotFound when absent)
+		std::uint32_t fadeIndex = kUnknown;       // its ordinal under the fade node, filled when first needed
+		static constexpr std::uint32_t kNotFound = 0xFFFFFFFEu;
+		bool fadeOnChain = false;                 // the fade node is above the geometry
+		bool mainOwned = false;                   // its reference is the player or a projectile (written on the main thread)
+		bool valid = false;
+	};
+
+	/**
+	* @brief Reads a kept geometry's other half from the engine. FrameValues' (its row helpers). a_structure is the entry's walk: read again
+	* when not valid or made for another fade node, else used as it is.
+	*/
+	using Sampler = void (*)(const Entry& a_entry, OtherHalf& a_out, EntryStructure& a_structure);
 	/** @brief Set once, before the first seal. */
 	void SetSampler(Sampler a_sampler);
 
@@ -171,10 +192,25 @@ namespace DCLF::ScenePublish
 	void ObserveLight(const RE::BSLight& a_light);
 
 	/**
+	* @brief Read mode, main thread: a_light's values from the newest step's record, for Light Limit Fix's capture. False for a light the main
+	* thread writes (the player's, a projectile's), which is read live, and for a light the step has no record of (added after the seal).
+	*/
+	bool ReadLight(const RE::BSLight& a_light, LightRecord& a_out);
+
+	/**
 	* @brief Any thread, after the write: a fade node's current fade, door state or LOD level changed (DCLF's fade events). The next take
 	* reads the kept geometries under it again, so a fade the main thread steps between seals is not a step late.
 	*/
 	void NoteFade(const void* a_fadeNode);
+
+	/**
+	* @brief Any thread, at a structural edit (DCLF's attach and detach events): a_child was attached under or detached from a_parent. The
+	* next seal walks again the entries whose reference is a_child or one of a_parent's references.
+	*/
+	void NoteStructure(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent);
+
+	/** @brief Any thread: an in-world attach or detach while an update's copy group ran (the members' live structure reads could see it). */
+	void NoteGroupEdit(bool a_mainThread) noexcept;
 
 	/** @brief The [SimPub] scene part. */
 	std::string Stats();
