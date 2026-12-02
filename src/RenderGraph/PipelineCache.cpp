@@ -40,6 +40,16 @@ namespace RenderGraph::PipelineCache
 			return "?";
 		}
 
+		// The driver's creation time so far, for the log.
+		std::string DriverTime(const rhi::PipelineCacheStats& a_stats)
+		{
+			const auto ms = [](std::uint64_t a_ns) { return static_cast<double>(a_ns) / 1e6; };
+			const auto each = [&](std::uint64_t a_ns, std::uint64_t a_count) { return a_count ? ms(a_ns) / static_cast<double>(a_count) : 0.0; };
+			return fmt::format("driver time {:.0f} ms served ({:.2f} ms each), {:.0f} ms built ({:.2f} ms each), slowest {:.1f} ms", ms(a_stats.hitNanoseconds),
+				each(a_stats.hitNanoseconds, a_stats.hits), ms(a_stats.missNanoseconds), each(a_stats.missNanoseconds, a_stats.misses),
+				ms(a_stats.slowestNanoseconds));
+		}
+
 		std::uint64_t Changes(const rhi::PipelineCacheStats& a_stats)
 		{
 			return a_stats.misses + a_stats.binaryChanges;
@@ -79,7 +89,10 @@ namespace RenderGraph::PipelineCache
 				return;
 		}
 		if (changes == savedChanges) {
-			saveAsked.store(false);  // nothing new to save
+			// Nothing new to save. A save asked for after a precompile still reports what the cache served.
+			if (saveAsked.exchange(false))
+				logger::info("[ORG] pipeline cache: nothing new to save; {} pipelines served from it and {} built so far; {}", stats.hits, stats.misses,
+					DriverTime(stats));
 			return;
 		}
 		if ((!asked && now - lastAdded < kQuiet) || saving.exchange(true))
@@ -91,8 +104,8 @@ namespace RenderGraph::PipelineCache
 			const auto result = (*device)->SavePipelineCache();
 			rhi::PipelineCacheStats after{};
 			(void)(*device)->GetPipelineCacheStats(after);
-			logger::info("[ORG] pipeline cache saved ({}): {} KB, {} pipelines served from it and {} built so far", result == rhi::Result::Ok ? "ok" : "failed",
-				after.savedBytes >> 10, hits, misses);
+			logger::info("[ORG] pipeline cache saved ({}): {} KB, {} pipelines served from it and {} built so far; {}", result == rhi::Result::Ok ? "ok" : "failed",
+				after.savedBytes >> 10, hits, misses, DriverTime(after));
 			if (after.binaryLoad != rhi::PipelineCacheLoadResult::Off && after.binaryLoad != rhi::PipelineCacheLoadResult::Unsupported)
 				logger::info("[ORG] pipeline binaries: {} KB, {} entries ({} added this session, {} left out as unused), {} pipelines made from them and {} built",
 					after.binarySavedBytes >> 10, after.binaryEntries, after.binaryStored, after.binaryPruned, after.binaryHits, after.binaryMisses);
