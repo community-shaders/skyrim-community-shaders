@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 // Other SKSE mods that Community Shaders works around. Each mod CS knows is detected once by its DLL, after every SKSE plugin has
@@ -61,4 +62,11 @@ namespace Compat
 
 	/** @brief The DLL Detect looks for. */
 	std::wstring_view Dll(Mod a_mod);
+
+	/**
+	 * @brief The mods that use the Havok world from their own hooks or threads and were not checked against a Havok step beside the
+	 * main passes (U-H3, havok-design.md). While one is loaded, CS_HAVOK_SPLIT=async acts as queue; CS_HAVOK_ASYNC_BLOCK replaces
+	 * the list.
+	 */
+	std::span<const Mod> HavokAsyncBlock();
 }

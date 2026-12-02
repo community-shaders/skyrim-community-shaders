@@ -1003,7 +1003,7 @@
 			"choices": [],
 			"kind": "test",
 			"family": "cs",
-			"description": "';'-separated DLL names; while one is loaded CS_HAVOK_SPLIT=async acts as queue (havok-design.md U-H3; default Precision.dll;activeragdoll.dll;SmoothCam.dll;TrueDirectionalMovement.dll, none for none; havokasync.md)"
+			"description": "';'-separated DLL names; while one is loaded CS_HAVOK_SPLIT=async acts as queue (havok-design.md U-H3; default Precision, PLANCK and SmoothCam from src/Compat, none for none; havokasync.md)"
 		},
 		{
 			"name": "CS_HAVOK_ASYNC_GATE",

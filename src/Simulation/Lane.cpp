@@ -1,6 +1,7 @@
 // The simulation lane (B5). See Lane.h and docs/development/plans/rw-b5.md.
 
 #include "Simulation/Lane.h"
+#include "Compat/Compat.h"
 #include "Simulation/Physics.h"
 #include "Simulation/Publication.h"
 
@@ -477,8 +478,8 @@ namespace Simulation::Lane
 					FreeWindows out;
 					out.free = Simulation::Publication::GetMode() == Simulation::Publication::Mode::Free;
 					if (out.free && !Switches::Off("CS_SIM_PLUGIN_WINDOW")) {
-						out.cbpc = ::GetModuleHandleW(L"cbp.dll") != nullptr;
-						out.smp = ::GetModuleHandleW(L"hdtSMP64.dll") != nullptr;
+						out.cbpc = Compat::IsLoaded(Compat::Mod::Cbpc);
+						out.smp = Compat::IsLoaded(Compat::Mod::HdtSmp);
 					}
 					if (out.free)
 						logger::info("[Lane] free: no read window{}{}", out.cbpc ? "; CBPC's window at Main::Update's entry" : "",
