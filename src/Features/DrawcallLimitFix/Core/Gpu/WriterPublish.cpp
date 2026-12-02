@@ -1297,7 +1297,7 @@ namespace DCLF::WriterPublish
 			// then), or the material was freed and its address may hold another one.
 			constexpr std::uint64_t kTexcoordStaleFlips = 4;
 			std::atomic<std::uint64_t> g_texcoordPublishes{ 0 }, g_texcoordUnchanged{ 0 }, g_texcoordReads{ 0 }, g_texcoordOlder{ 0 }, g_texcoordTooNew{ 0 },
-				g_texcoordStale{ 0 }, g_texcoordObserved{ 0 }, g_texcoordMismatches{ 0 }, g_texcoordObserveNoRecord{ 0 };
+				g_texcoordStale{ 0 }, g_texcoordObserved{ 0 }, g_texcoordMismatches{ 0 }, g_texcoordObserveNoRecord{ 0 }, g_texcoordNs{ 0 };
 			std::atomic<std::uint32_t> g_texcoordShown{ 0 };
 
 			/** @brief A float controller's texcoord write published: on the controller's thread, after the write. */
@@ -1306,6 +1306,16 @@ namespace DCLF::WriterPublish
 				const auto* material = a_property->material;
 				if (!material)
 					return;
+				const auto start = std::chrono::steady_clock::now();
+				struct Timed
+				{
+					std::chrono::steady_clock::time_point start;
+					~Timed()
+					{
+						g_texcoordNs.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()),
+							std::memory_order_relaxed);
+					}
+				} timed{ start };
 				TexcoordRecord record;
 				record.flips = Simulation::Lane::TextureFlips();
 				for (std::size_t b = 0; b < 2; ++b) {
@@ -1365,8 +1375,9 @@ namespace DCLF::WriterPublish
 					std::scoped_lock guard(shard.lock);
 					materials += shard.materials.size();
 				}
-				std::string out = fmt::format("; texcoords: {} publishes, {} unchanged, {} materials; read {} (older record {}, behind both {}, stale {})",
-					get(g_texcoordPublishes), get(g_texcoordUnchanged), materials, get(g_texcoordReads), get(g_texcoordOlder), get(g_texcoordTooNew),
+				const auto calls = get(g_texcoordPublishes) + get(g_texcoordUnchanged);
+				std::string out = fmt::format("; texcoords: {} publishes, {} unchanged, {:.2f} us a call, {} materials; read {} (older record {}, behind both {}, stale {})",
+					get(g_texcoordPublishes), get(g_texcoordUnchanged), calls ? get(g_texcoordNs) / 1000.0 / calls : 0.0, materials, get(g_texcoordReads), get(g_texcoordOlder), get(g_texcoordTooNew),
 					get(g_texcoordStale));
 				if (Simulation::Publication::Observes(Publication::Objects))
 					out += fmt::format(" (observe: rows {} mismatch {}, no record {})", get(g_texcoordObserved), get(g_texcoordMismatches),
