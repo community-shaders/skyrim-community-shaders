@@ -707,9 +707,10 @@ namespace WetnessEffects
 			state.glossinessSpecular *= shoreFactor;
 		}
 
-		// Rain-flow beads stay off the surface visible splashes already cover. Ripples need no term here: they only
-		// show inside puddles, where the standing-water factor in beadCoverage already removes the beads.
-		bool splashesVisible = shouldCalculateRaindrops && calculateSplashes && SharedData::wetnessEffectsSettings.SplashesStrength > 0.0;
+		// Rain-flow beads stay off the surface splashes cover. The occlusion cutoff is left out so beads fade out
+		// with the bead blend instead of snapping at it. Ripples need no term: they only show inside puddles, where
+		// the standing-water factor in beadCoverage already removes the beads.
+		bool splashesVisible = calculateSplashes && SharedData::wetnessEffectsSettings.SplashesStrength > 0.0;
 		float impactSurfaceCoverage = splashesVisible ? impactCoverage : 0.0;
 
 		flatnessAmount *= smoothstep(SharedData::wetnessEffectsSettings.PuddleMinWetness, 1.0, state.glossinessSpecular);
