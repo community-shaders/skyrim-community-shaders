@@ -2612,3 +2612,14 @@ pushes until the user is back.
      Emissive colours and temp effects have main-thread writers and stay captures. No SWF change. Off by default. Director merge
      49f67b1b6. Check (/O2, dir3, 49f67b1b6): quick in four modes; read quick in native-vulkan and native-d3d12, read
      native-river (water scroll looked at), guest-river, observe lod-view, read lane-combat; full non-unity build; passed.
+354. **snapevent3: `free` with the physics plugins' windows, written items from records** ([snapevent3.md](snapevent3.md)).
+     crowd-anim's `free` hang with CBPC and HDT-SMP was a lost wakeup: the copy group's end, on a worker, closed the main thread's
+     next read window while it waited for writers, so the last writer did not notify. The gate word now holds the open bit, a
+     window number and the writer count, and a close names its window (free with windows: crowd-anim 5 of 6, the sixth a new
+     native device loss filed under open crashes). Written and settling items join the scene family's kept set: crowd-anim `free`
+     reads 3.9k other halves live instead of 150k. Read's 3-8% gap to off (near the 6% noise between two off runs) is the actor
+     publish lengthening the tail by about 0.9 ms (more read windows); `free` has no windows, so it is left. SE: read and free
+     reach the world (the graph-mode "failures" were AE references, fixed in afcca6368). The full structure delta is designed
+     and handed to lead snapevent4. Off by default. Director merge 536d14140. Check (/O2, dir3, 536d14140): quick in four modes;
+     read quick in guest, read lane-tour2 and stall-walk; free quick and lane-combat; free + async crowd-anim (windows on);
+     passed.
