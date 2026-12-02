@@ -206,6 +206,24 @@ namespace PBR
 		return lerp(1.0f - saturate(opacity), 1.0f, saturate(shadow));
 	}
 
+	/**
+	 * @brief Scales the occlusion baked into a vertex color by the Vertex AO Strength setting.
+	 *
+	 * The brightest channel is the authored occlusion and the color divided by it is the tint.
+	 * Strength 0 keeps only the tint, strength 1 keeps the authored color. Pure black has no
+	 * tint, so it reads as fully occluded white: black stays black at strength 1 and fades to
+	 * white as the strength goes to 0, matching how every other color behaves as it nears black.
+	 * @param vertexColor Linear vertex color.
+	 * @param strength Vertex AO strength in [0, 1].
+	 * @return Linear vertex color with its occlusion scaled by the strength.
+	 */
+	float3 ApplyVertexAOStrength(float3 vertexColor, float strength)
+	{
+		float vertexAO = max(max(vertexColor.r, vertexColor.g), vertexColor.b);
+		float3 tint = vertexAO > 0.0f ? vertexColor / max(vertexAO, EPSILON_DIVISION) : 1.0f;
+		return tint * lerp(1.0f, vertexAO, strength);
+	}
+
 	/// @brief Directional albedo of the OpenPBR fuzz layer (Zeltner et al. 2022 sheen)
 	/// @param NdotV Dot product of normal and view direction
 	/// @param roughness Fuzz roughness [0.01,1]: low is fibre-like, high is dusty
