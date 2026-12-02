@@ -1728,6 +1728,16 @@
 			"description": "lockstep|decoupled: overrides the simulation lane's mode setting (Simulation/Lane.h, rw-b5.md); unset keeps the setting (decoupled by default)"
 		},
 		{
+			"name": "CS_SIM_LANE_GROUND",
+			"key": "cs.sim_lane_ground",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "0: the decoupled lane leaves the player's height to the engine between lane steps (it sinks by the animation's motion and jumps back at each step: a vertical camera shake); 1 (default): on decoupled passes the player's location stays on the character controller's ground plane (shake.md)"
+		},
+		{
 			"name": "CS_SIM_LANE_OVERLAP",
 			"key": "cs.sim_lane_overlap",
 			"type": "string",
