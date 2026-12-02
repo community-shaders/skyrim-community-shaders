@@ -218,6 +218,39 @@ only). GrassCollision, Skin's Renderer and Wetness are built outside unity files
 builds, observe and read), `f-ob-*` (observe, final build), `f-ob-ls-*` (lockstep), `f-rd-*` / `f-rd2-forest` (read), `f-off-*`,
 `f-cost-*` / `f-cost2-*` (cost). Crashes: the one above. No hangs.
 
+## Merge (lead `snapmerge`, 2026-12-02)
+
+org_integration was merged into the branch twice: 26652adf2 (lead B's object family a9dc20da2, havokcost, the camera-shake fix) and
+f2b49cf9d (lead C's scene family ff59cd3f2). The first conflicted in three places, the second merged cleanly.
+
+- `WriterPublish::Target` keeps both fields: `rows` (this branch: false for a surface-only skin slot) and `actor` (B: set by
+  `Index` when an actor owns the geometry, so the object family skips it). Skin slots, written items and actor movers are all
+  actor-owned, so the object family never publishes them.
+- `Index` keeps this branch's signature (returns the index generation for the skin slots' keys) and B's owner check, computed once.
+- `FrameValues` sampling: a surface-only actor record is dropped first (read live), then B's object record is looked up, then C's
+  other half applies to whichever transform half is used.
+- `Unindex` keeps the one-target removal (40eac0986) and calls both families' `Removed`.
+
+The changed `.cpp` files (WriterPublish, FrameValues) compile on their own with their unity file's flags.
+
+Re-checks on f2b49cf9d (native-vulkan, /O2, stage `snapmerge`, labels `m2-*`; all passed, all families unless noted):
+
+- **Observe** over crowd-anim, pose-watch, ragdolls, first-person-switch, lane-combat, native-river and forest-walk. Actor rows and
+  palettes: 0 mismatches except lead A's ragdoll bow (`Bow_Ironmesh:0` bone 0, once). Republish-pending rows 0 everywhere. Reader
+  mismatches are the named cases: wetness positions a step ahead (000812FD and crowd-anim walkers, under 0.01 to 0.3 units),
+  lane-combat's weapon body (91), skin surfaces after the cocs in native-river and forest-walk (5,699 and 1,022: live owner gone,
+  the stall-walk case) and arrows. Objects: graph-animation 0 everywhere; world-pass mismatches all republished later by graph
+  animation (different 0); dynamic-pass in lane-combat (254) are arrows and an explosion's torus (main-thread projectiles; 2 in an
+  objects-only ragdolls run too). Properties 0. Scene lane passes 0 in pose-watch, ragdolls, first-person-switch and lane-combat;
+  crowd-anim 275, native-river 243 and forest-walk 104 are sort keys and fade bits (lead C's fading-animal case).
+- **Each family alone** (ragdolls observe with `cs.sim_snapshot_families` = actors, objects, scene) matches its share of the
+  all-family run. Quick read with each family alone passed against the reference.
+- **Read**: quick in native-vulkan, guest and native-d3d12 passed against references (0 wrong tiles); first-person-switch,
+  lane-combat, rain and forest-walk passed. First-person-switch and rain shots against `off` of the same build: mean difference
+  2.1-10.7, the same spread as observe against `off` (2.8-8.7: idle animation phase).
+- **Off**: quick in d3d11, guest, native-vulkan and native-d3d12 passed. d3d11 has no reference; its shot is dark (mean 20.7 of 255), as
+  are the director's d3d11 quick runs on org_integration (`dir3`: 22.5 and 25.7), so not from this branch.
+
 ## Proposed decision-log line
 
 (next). **snapact2: the other actor readers on the simulation publication** ([snapact2.md](snapact2.md)). Actor records now carry
