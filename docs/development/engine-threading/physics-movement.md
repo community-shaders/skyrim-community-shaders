@@ -291,6 +291,30 @@ the collision objects during the step's post-step pass]
   flushed at the count's end or at the next step. Main::Update wraps the save/load update and the paused-path task queues in
   them. [V]
 
+### 4.6 Measured with `CS_HAVOK_SPLIT=observe` (havokq, 2026-12-01) [M]
+
+Native Vulkan, decoupled lane, crowd-anim (n0 / n40 / n80), lane-combat and ragdolls. Tables and run ids:
+[havokq.md](../plans/havokq.md) section 2.
+
+- **simType 2**, single-threaded: 3 psi steps (`hkpWorld::stepDeltaTime` SE 60562 / AE 61410) a lane step.
+- **Physics time is lost in decoupled native.** SSE Display Tweaks sets `fMaxTime` from the main passes' frame time (1/240 s
+  at 240 updates a second), so a 16.7 ms lane step hits the 3-psi-step cap (12.5 ms), and the main-only passes' own
+  `SetFrameDelta` calls spend the carry. The steps advanced 7.5-8.0 s of every 10 s of lane time. `CS_HAVOK_SPLIT=queue` raises
+  the lane step's psi step instead (10.0 of 10.0 s).
+- **The step's parts** (quiet CPUs): the step proper 0.50 / 0.64-0.71 / 0.73-0.75 ms; Cell animations 0.95 / 1.12 / 1.18-1.28 ms;
+  Ragdoll post physics 0.57 / 0.75 / 0.85-0.93 ms. With other processes saturating the CPUs all three are about 1.7x longer;
+  no step ran with a tail beside it, so the slowdown seen in rw-b5c is CPU sharing.
+- **Callbacks:** `FOCollisionListener::ContactPointCallback` runs on the step's thread; `Actor::ProcessInWater` runs on the
+  movement jobs (lane jobs), not the step; the collision damage drain (SE 25298 / AE 25818) runs on the Cell animations job's
+  thread right after the step, once a lane step.
+- **The world lock:** list 3's NPC rigid-body controllers wait on each other's write locks
+  (`bhkCharRigidBodyController::RotateImpl`, `Unk_0B`): about 2 ms of summed wait a lane step at n80. The main thread's first
+  world lock after a lane release is the player's `bhkCharProxyController::Unk_09` read in the main tick, 3 us after the release.
+- **Unlocked accesses** (data breakpoints): the main tick reads the player's body and the proxy phantom once a pass without the
+  world lock; the tail reads NPC bodies before 78100 locks. They are safe today because no step runs beside them.
+- **78100 calls:** about 2,700 a lane step at n80, almost all from the world pass (`bhkCollisionObject` slot 0x2C) and about
+  180 of them on bodies in the world.
+
 ## 5. Third-party physics
 
 ### 5.1 Faster HDT-SMP (source in `external_refs/hdtSMP64`, installed in C:\Modding\MO2) [V from source]
@@ -432,8 +456,8 @@ The goal: the main thread's update rate (and input) independent of the engine's 
 
 ## 9. Open questions
 
-1. Which `simType` does the running exterior world have (hkpWorld +0x178)? The census sees the Havok worker alive at 0.04
-   cores, which suggests the multithreaded path; the `iSimType` default 1 maps to 2 (continuous). Read it live.
+1. Answered (havokq, 4.6): `iSimType` 1, so simType 2 (continuous); the step runs 3 single-threaded `stepDeltaTime` psi
+   steps. The multithreaded path is not used.
 2. Does any engine reader use Havok's interpolated transform at `currentTime`, or only the psi transform? This decides whether
    physics objects already look smooth above 60 updates/s and how much 8.1's interpolation must add.
 3. Who writes clutter local transforms from the bodies during the step (post-step pass, `bhkRigidBody` sync)? Needed for 8.2.
