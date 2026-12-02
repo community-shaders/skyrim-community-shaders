@@ -3,6 +3,8 @@
 
 #include "Simulation/Physics.h"
 
+#include "Compat/Compat.h"
+
 #include "RenderGraph/Engine/MainTick.h"
 #include "RenderGraph/Switches.h"
 #include "Scheduling/EngineJobs.h"
@@ -1498,13 +1500,16 @@ namespace Simulation::Physics
 		PhysicsCost::OnDataLoaded();
 		if (g_asyncSwitch) {
 			// U-H3: plugins that use the Havok world from their own threads or hooks and were not checked against a step beside the
-			// main passes. While one is loaded, async acts as queue. CS_HAVOK_ASYNC_BLOCK replaces the list (';'-separated DLL names,
-			// "none" for none).
-			std::string list(Switches::Value("CS_HAVOK_ASYNC_BLOCK"));
-			if (list.empty())
-				list = "Precision.dll;activeragdoll.dll;SmoothCam.dll;TrueDirectionalMovement.dll";
+			// main passes. While one is loaded, async acts as queue. The default list comes from the Compat registry;
+			// CS_HAVOK_ASYNC_BLOCK replaces it (';'-separated DLL names, "none" for none).
+			const std::string list(Switches::Value("CS_HAVOK_ASYNC_BLOCK"));
 			std::string loaded;
-			if (list != "none") {
+			if (list.empty()) {
+				for (const auto mod : Compat::HavokAsyncBlock()) {
+					if (Compat::IsLoaded(mod))
+						loaded += (loaded.empty() ? "" : ", ") + std::string(Compat::Name(mod));
+				}
+			} else if (list != "none") {
 				for (std::size_t at = 0; at < list.size();) {
 					const auto end = (std::min)(list.find(';', at), list.size());
 					const auto name = list.substr(at, end - at);

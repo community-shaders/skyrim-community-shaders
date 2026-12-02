@@ -2,6 +2,8 @@
 
 #include "Simulation/PhysicsCost.h"
 
+#include "Compat/Compat.h"
+
 #include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/Engine/MainTick.h"
 #include "RenderGraph/Switches.h"
@@ -446,7 +448,7 @@ namespace Simulation::PhysicsCost
 			logger::info("[PhysicsCost] the Havok world steps multithreaded on {} threads ({} pool)", config.threads, config.enginePool ? "Havok's" : "CS's host-job");
 		}
 		if (config.lease && Physics::GetSplit() == Physics::Split::Async) {
-			g_improvedCamera = ::GetModuleHandleW(L"ImprovedCameraSE.dll");
+			g_improvedCamera = Compat::IsLoaded(Compat::Mod::ImprovedCamera) ? ::GetModuleHandleW(Compat::Dll(Compat::Mod::ImprovedCamera).data()) : nullptr;
 			if (!g_improvedCamera) {
 				logger::info("[PhysicsCost] lease: Improved Camera is not loaded; nothing waits");
 				return;

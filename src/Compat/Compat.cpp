@@ -89,4 +89,13 @@ namespace Compat
 		const auto i = static_cast<std::size_t>(a_mod);
 		return i < kKnown.size() ? kKnown[i].dll : std::wstring_view();
 	}
+
+	std::span<const Mod> HavokAsyncBlock()
+	{
+		// Precision and PLANCK move bodies and drive ragdolls from their own jobs; SmoothCam casts against the world from the main
+		// thread. True Directional Movement is not listed: its one cast takes the world's read lock, and its character controller
+		// writes are fields the step does not read (mod-compatibility.md).
+		static constexpr std::array kBlock{ Mod::Precision, Mod::ActiveRagdoll, Mod::SmoothCam };
+		return kBlock;
+	}
 }

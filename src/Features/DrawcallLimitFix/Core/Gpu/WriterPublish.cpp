@@ -3,6 +3,8 @@
 
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 
+#include "Compat/Compat.h"
+
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "RenderGraph/Fatal.h"
@@ -1712,7 +1714,7 @@ namespace DCLF::WriterPublish
 		AttachNodePasses();
 		// The run's totals: the periodic lines miss the jobs after the last one.
 		::Testing::RegisterExitReport([] { logger::info("{}", StatsLines()); });
-		const bool cbpc = ::GetModuleHandleW(L"cbp.dll") != nullptr, smp = ::GetModuleHandleW(L"hdtSMP64.dll") != nullptr;
+		const bool cbpc = Compat::IsLoaded(Compat::Mod::Cbpc), smp = Compat::IsLoaded(Compat::Mod::HdtSmp);
 		logger::info("[DCLF] writer publish: observing; the player's and NPCs' 3D updates are hooked; physics plugins loaded: CBPC {}, HDT-SMP {}", cbpc, smp);
 	}
 
