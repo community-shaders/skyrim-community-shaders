@@ -2486,3 +2486,14 @@ pushes until the user is back.
      become SceneWriterFramework hook families (lead C2). Director merge ff59cd3f2. Check (/O2, dir3, ff59cd3f2): quick in four
      modes, read quick in three graph modes, read lod-view and lane-combat, observe cadence-drop-cells, full non-unity build
      passed.
+343. **snapact2 + snapmerge: the remaining actor readers read the publication** ([snapact2.md](snapact2.md)). Actor records also
+     carry vitals (position, stamina, death, water), Grass Collision's bodies and Advanced Skin's surface inputs, sampled on the
+     writer's thread; in read mode Grass Collision, Skin's wetness and owner check, and DCLF's skin material slots read records
+     only (the player's position stays live). Written items (Shield/Symbol) and every actor-owned skin slot are keyed under
+     their actor (unrecorded only at load-in, 31-43 a run, was 3,288-4,979); a root update by another writer republishes the
+     actor at once (republish-pending 0, was 112-412); `Unindex` removes only its own source's target (a crash in observe
+     before the fix). PoseBack stays a measuring slice. snapmerge resolved the WriterPublish/FrameValues conflicts with lead B:
+     `Target` keeps both `rows` and `actor`, sampling reads actor record -> object record -> scene half. Observe 0 actor
+     mismatches outside named cases; each family alone and all together pass; cost within noise (publish 10-14 us a record).
+     Director merge 0f102e992. Check (/O2, dir3, 0f102e992): quick in four modes; read quick in native-vulkan and guest, rain
+     and forest-walk in native-vulkan; observe lane-combat; passed.
