@@ -514,6 +514,10 @@ refuses each, so they join instead of being registered by the engine every frame
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
 
+-   **Native D3D12: the first frame after closing the journal draws the world untextured.** In `native-d3d12+menu-scenes`, burst
+    `exit-journal` frame 1 shows the player, rocks, plants and the cart in flat pale grey; frame 2 is normal. It failed twice (runs
+    `1201-203422-dir3-native-d3d12-menu-scenes-ms-d3d12`, `...-ms-d3d12b`, build 3b07bda97); native Vulkan's run of the same config
+    passed. There is no earlier native D3D12 run of this config, so whether today's merges caused it is open.
 -   **A refraction toggle's first "on" can draw skin opaque and untextured for several seconds.** The first SetRefraction on the
     player asks for Lighting pipelines that precompile does not hold; until they build (6 s on a loaded lab) the head, body and
     hands draw opaque and pink. 600 frames later, and on every later toggle, they draw as refraction like D3D11
