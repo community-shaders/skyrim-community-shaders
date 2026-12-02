@@ -114,8 +114,8 @@ namespace DCLF::Features::Landscape
 			if (a_previous.geometry != a_geometry || !a_previous.source || ViewsOf(*a_previous.source) != a_previous.views)
 				return false;
 			for (std::size_t t = 0; t < a_previous.bindings.size(); ++t) {
-				// An unresolved binding is tried again every frame.
-				if (t != kDataSlot && a_previous.bindings[t].index == GpuTextures::kInvalid)
+				// An unresolved or held binding is tried again every frame.
+				if (t != kDataSlot && (a_previous.bindings[t].index == GpuTextures::kInvalid || a_previous.bindings[t].pending))
 					return false;
 				if (a_previous.views[t] && !moved.empty() && std::binary_search(moved.begin(), moved.end(), a_previous.views[t]))
 					return false;
@@ -167,8 +167,12 @@ namespace DCLF::Features::Landscape
 			});
 		}
 
-		/** @brief a_view's binding, or an invalid one while it is asked for. Null views read zero. */
-		GpuTextures::Binding BindView(ID3D11ShaderResourceView* a_view)
+		/**
+		 * @brief a_view's binding. While it is asked for, a_held (the quad's last binding of this view) is kept and marked pending, as a
+		 * material holds its old window: a superseded window still reads the same texture at its old detail. With nothing to hold,
+		 * the binding is invalid. Null views read zero.
+		 */
+		GpuTextures::Binding BindView(ID3D11ShaderResourceView* a_view, const GpuTextures::Binding* a_held)
 		{
 			auto& textures = GpuTextures::Get();
 			if (!a_view)
@@ -185,7 +189,14 @@ namespace DCLF::Features::Landscape
 				textures.Request(a_view, GpuTextures::Tag(GpuTextures::Source::FrameSlot, LandscapeSeamsFix::FirstPSTexture), state.replies, state.cookie);
 				entry.asked = true;
 			}
-			return bound ? entry.binding : GpuTextures::Binding{};
+			if (bound)
+				return entry.binding;
+			if (a_held && a_held->index != GpuTextures::kInvalid && a_held->owner) {
+				auto held = *a_held;
+				held.pending = true;
+				return held;
+			}
+			return {};
 		}
 
 		const RE::BSGeometry* GeometryOf(const Api::ShadingFieldCapture& a_capture, std::uint32_t a_slot)
@@ -219,7 +230,7 @@ namespace DCLF::Features::Landscape
 					continue;
 				const auto& binding = previous.bindings[t];
 				// Null descriptors have device owners, not imports that Superseded can inspect.
-				invalid |= binding.index == GpuTextures::kInvalid;
+				invalid |= binding.index == GpuTextures::kInvalid || binding.pending;
 				superseded |= previous.views[t] && GpuTextures::Superseded(binding.owner.get());
 			}
 			const bool sourceChanged = previous.source != source, viewsChanged = previous.views != views;
@@ -249,7 +260,9 @@ namespace DCLF::Features::Landscape
 				auto& binding = previous.bindings[t];
 				// The land's textures stream. The binding follows the window there is now; a new window supersedes it, which the
 				// relocation log names, and the quad is captured again then.
-				binding = BindView(views[t]);
+				// The same view keeps its last binding while a new one is asked for.
+				const GpuTextures::Binding held = previous.views[t] == views[t] ? binding : GpuTextures::Binding{};
+				binding = BindView(views[t], &held);
 				if (binding.index == GpuTextures::kInvalid)
 					++invalidSlots[t];
 				valid &= binding.index != GpuTextures::kInvalid;

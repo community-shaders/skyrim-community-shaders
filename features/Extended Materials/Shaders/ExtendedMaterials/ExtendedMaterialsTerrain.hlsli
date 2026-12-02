@@ -3,16 +3,39 @@
 #ifndef EXTENDED_MATERIALS_TERRAIN_HLSLI
 #define EXTENDED_MATERIALS_TERRAIN_HLSLI
 
-// Shared mip for all six landscape layers from color-map UV derivatives.
-// maxTexDim is for POM step sizing (one GetDimensions).
+#	if !defined(TRUE_PBR)
+// The mip of a legacy layer's height: its own height map when it has one, else its colour's alpha.
+float GetTerrainLayerMipLevel(float2 coords, bool hasHeightMap, Texture2D<float4> heightMap, Texture2D<float4> color)
+{
+	[branch] if (hasHeightMap) return GetMipLevel(coords, heightMap);
+	return GetMipLevel(coords, color);
+}
+#	endif
+
+// Each layer's mip from the size of the texture its height is read from. The layers' textures differ in size, and with
+// texture streaming each holds its own mip window, so one layer's mip read another layer's window at the wrong detail.
+// maxTexDim is the base colour's largest side.
 void InitializeTerrainMipLevels(float2 coords, out float mipLevels[6], out float maxTexDim)
 {
 	float2 textureDims;
 	TexColorSampler.GetDimensions(textureDims.x, textureDims.y);
 	maxTexDim = max(textureDims.x, textureDims.y);
-	float mip = GetMipLevelFromDims(coords, textureDims);
-	[unroll] for (uint i = 0; i < 6; i++)
-		mipLevels[i] = mip;
+#	if defined(TRUE_PBR)
+	mipLevels[0] = GetMipLevel(coords, TexLandDisplacement0Sampler);
+	mipLevels[1] = GetMipLevel(coords, TexLandDisplacement1Sampler);
+	mipLevels[2] = GetMipLevel(coords, TexLandDisplacement2Sampler);
+	mipLevels[3] = GetMipLevel(coords, TexLandDisplacement3Sampler);
+	mipLevels[4] = GetMipLevel(coords, TexLandDisplacement4Sampler);
+	mipLevels[5] = GetMipLevel(coords, TexLandDisplacement5Sampler);
+#	else
+	const uint flags = Permutation::ExtraFeatureDescriptor;
+	mipLevels[0] = (flags & Permutation::ExtraFeatureFlags::THLand0HasDisplacement) != 0 ? GetMipLevel(coords, TexLandTHDisp0Sampler) : GetMipLevelFromDims(coords, textureDims);
+	mipLevels[1] = GetTerrainLayerMipLevel(coords, (flags & Permutation::ExtraFeatureFlags::THLand1HasDisplacement) != 0, TexLandTHDisp1Sampler, TexLandColor2Sampler);
+	mipLevels[2] = GetTerrainLayerMipLevel(coords, (flags & Permutation::ExtraFeatureFlags::THLand2HasDisplacement) != 0, TexLandTHDisp2Sampler, TexLandColor3Sampler);
+	mipLevels[3] = GetTerrainLayerMipLevel(coords, (flags & Permutation::ExtraFeatureFlags::THLand3HasDisplacement) != 0, TexLandTHDisp3Sampler, TexLandColor4Sampler);
+	mipLevels[4] = GetTerrainLayerMipLevel(coords, (flags & Permutation::ExtraFeatureFlags::THLand4HasDisplacement) != 0, TexLandTHDisp4Sampler, TexLandColor5Sampler);
+	mipLevels[5] = GetTerrainLayerMipLevel(coords, (flags & Permutation::ExtraFeatureFlags::THLand5HasDisplacement) != 0, TexLandTHDisp5Sampler, TexLandColor6Sampler);
+#	endif
 }
 
 inline float4 TerrainParallaxTexSample(Texture2D tex, float2 uv, float mipLevel, StochasticOffsets sharedOffset, uint layerIndex)
