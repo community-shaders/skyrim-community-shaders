@@ -408,8 +408,8 @@
 		{
 			"name": "CS_DCLF_EFFECT_PARTICLES_OBSERVE",
 			"key": "",
-			"type": "string",
-			"default": "",
+			"type": "bool",
+			"default": "0",
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "dclf",
@@ -996,6 +996,42 @@
 			"description": "seconds without progress before the hang watchdog writes its report (default 15)"
 		},
 		{
+			"name": "CS_HAVOK_ASYNC_BLOCK",
+			"key": "cs.havok_async_block",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "';'-separated DLL names; while one is loaded CS_HAVOK_SPLIT=async acts as queue (havok-design.md U-H3; default Precision.dll;activeragdoll.dll;SmoothCam.dll;TrueDirectionalMovement.dll, none for none; havokasync.md)"
+		},
+		{
+			"name": "CS_HAVOK_ASYNC_GATE",
+			"key": "cs.havok_async_gate",
+			"type": "enum",
+			"default": "front",
+			"choices": [
+				"front",
+				"now"
+			],
+			"kind": "test",
+			"family": "cs",
+			"description": "front (default)|now: with CS_HAVOK_SPLIT=async, the tail's Havok step starts after the next player phase ends, or as soon as none runs (havokasync.md)"
+		},
+		{
+			"name": "CS_HAVOK_ASYNC_TICK",
+			"key": "cs.havok_async_tick",
+			"type": "enum",
+			"default": "wait",
+			"choices": [
+				"wait",
+				"cache"
+			],
+			"kind": "test",
+			"family": "cs",
+			"description": "wait (default)|cache: with CS_HAVOK_SPLIT=async, the main tick waits while the tail's step runs, or reads the player proxy's position from the player phase's end and goes on (havokasync.md)"
+		},
+		{
 			"name": "CS_HAVOK_KEEP_STEP_TIME",
 			"key": "cs.havok_keep_step_time",
 			"type": "bool",
@@ -1064,7 +1100,7 @@
 			],
 			"kind": "test",
 			"family": "cs",
-			"description": "off (default)|observe|queue|async: the Havok world split (Simulation/Physics.h, havok-design.md). observe: S0's probes only; queue: keyframed body drives and the lane step's time go through a per-step input set applied at the step's start; async: H2's, acts as queue for now"
+			"description": "off (default)|observe|queue|async: the Havok world split (Simulation/Physics.h, havok-design.md). observe: S0's probes only; queue: keyframed body drives and the lane step's time go through a per-step input set applied at the step's start; async: queue, and a decoupled overlapped lane step runs its Havok step, Ragdoll post physics and list 4's later rows in the tail (havokasync.md)"
 		},
 		{
 			"name": "CS_HAVOK_THREADS",
