@@ -177,6 +177,10 @@ that a repeat is recognised. They are not chased unless one recurs with a DCLF o
     `MagicCaster::UpdateImpl`, a job thread. It came in the first runs with `SWF_HOOK_HAVOK_INIT`, whose handler only reads both
     nodes' bodies; four other runs with the hook did not crash. Log: `crash-2026-10-23-02-36-05.log` (session scratch folder).
     **Next:** on a repeat, a run without the hook's subscription.
+-   **An access violation in a navmesh path build, `SkyrimSE+0x119A670` (AE 90350 +0x20)**, on a pathing thread. Four times:
+    `1125-165824` p2-shadow, `1127-070619` s7-thread, `1128-175736` rel-stall (Havok split off) and `1202-025106` q-a2 (crowd-anim,
+    `CS_HAVOK_SPLIT=async`; 8 later async runs were clean). No CS or DCLF frame on the stack. Collected, not chased; on a repeat
+    with the split off and a dump, read what the path build dereferences.
 -   **Havok null write in `FUN_140b660c0` at uGridsToLoad 21** (the Whiterun stress save under `CS_DCLF_TEST_MOVE`). Radius 21 is
     unstable on its own, so runs there are judged by the report lines written before the crash.
 
