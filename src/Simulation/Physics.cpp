@@ -871,8 +871,9 @@ namespace Simulation::Physics
 					for (std::uint32_t c = 0; c < kClasses; ++c)
 						if (counts[k][c])
 							line += fmt::format("{}{} {} ({} beside a step{})", line.empty() ? "" : ", ", kClassNames[c], counts[k][c], beside[k][c],
-								k <= kWrite ? fmt::format(", wait {:.3f} ms", ns[k][c] / 1e6) :
-								k >= kReadHold ? fmt::format(", held {:.3f} ms", ns[k][c] / 1e6) : std::string{});
+								k <= kWrite    ? fmt::format(", wait {:.3f} ms", ns[k][c] / 1e6) :
+								k >= kReadHold ? fmt::format(", held {:.3f} ms", ns[k][c] / 1e6) :
+												 std::string{});
 					if (!line.empty())
 						logger::info("[Physics] segment '{}' {}: {}", g_segment, kKindNames[k], line);
 				}
@@ -1135,7 +1136,9 @@ namespace Simulation::Physics
 				Dump("at exit");
 		});
 		g_installed = true;
-		logger::info("[Physics] CS_HAVOK_SPLIT={}: {}{}", split == Split::Off ? "off (timings only)" : split == Split::Observe ? "observe" : split == Split::Queue ? "queue" : "async",
+		logger::info("[Physics] CS_HAVOK_SPLIT={}: {}{}", split == Split::Off ? "off (timings only)" : split == Split::Observe ? "observe" :
+																								   split == Split::Queue       ? "queue" :
+																																 "async",
 			g_queue ? "keyframed drives and the lane step's time go through the input set" : "probes only", g_probes && g_queue ? ", with S0's probes" : "");
 	}
 

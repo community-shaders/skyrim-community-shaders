@@ -155,7 +155,7 @@ namespace Simulation::PhysicsCost
 
 		// ---- the multithreaded step ----
 
-		using ProcessAllJobs = std::uint32_t (*)(void* a_queue);  // hkJobQueue::processAllJobs: SE 63282 / AE 64231
+		using ProcessAllJobs = std::uint32_t (*)(void* a_queue);                              // hkJobQueue::processAllJobs: SE 63282 / AE 64231
 		using InitMtStep = std::uint32_t (*)(void* a_world, void* a_queue, float a_seconds);  // SE 60570 / AE 61418
 		using FinishMtStep = std::uint32_t (*)(void* a_world, void* a_queue, void* a_pool);   // SE 60571 / AE 61419
 		ProcessAllJobs g_processAllJobs = nullptr;
@@ -302,7 +302,7 @@ namespace Simulation::PhysicsCost
 					Dispatch("Ragdoll animation helper", helpers, [generation](unsigned) {
 						if (!HasHavokThreadState() || !Enter(g_ragdollGate, generation)) {
 							if (Count())
-					g_stats.ragdollLate.fetch_add(1, std::memory_order_relaxed);
+								g_stats.ragdollLate.fetch_add(1, std::memory_order_relaxed);
 							return;
 						}
 						RunRagdolls(true);
@@ -311,7 +311,7 @@ namespace Simulation::PhysicsCost
 					RunRagdolls(false);
 					Close(g_ragdollGate);
 					if (Count())
-					g_stats.ragdollFanned.fetch_add(1, std::memory_order_relaxed);
+						g_stats.ragdollFanned.fetch_add(1, std::memory_order_relaxed);
 				}
 				if (!Count())
 					return;
@@ -470,8 +470,9 @@ namespace Simulation::PhysicsCost
 		const auto& s = g_stats;
 		const auto per = [](std::uint64_t a_ns, std::uint64_t a_n) { return a_n ? a_ns / 1e6 / a_n : 0.0; };
 		if (Get().threads)
-			logger::info("[PhysicsCost] segment '{}' multithreaded step ({} threads, {} pool): {} psi steps, {:.3f} ms each (max {:.3f}); helpers sent {}, joined {}, late {}, without "
-						 "Havok thread state {}, {:.3f} ms each in the queue; closing waited {:.4f} ms a psi step",
+			logger::info(
+				"[PhysicsCost] segment '{}' multithreaded step ({} threads, {} pool): {} psi steps, {:.3f} ms each (max {:.3f}); helpers sent {}, joined {}, late {}, without "
+				"Havok thread state {}, {:.3f} ms each in the queue; closing waited {:.4f} ms a psi step",
 				a_segment, Get().threads, Get().enginePool ? "engine" : "cs", s.mtSteps.load(), per(s.mtNs.load(), s.mtSteps.load()), s.mtMaxNs.load() / 1e6, s.helpersSent.load(),
 				s.helpersJoined.load(), s.helpersLate.load(), s.helpersNoState.load(), per(s.helperNs.load(), s.helpersJoined.load()), per(s.closeWaitNs.load(), s.mtSteps.load()));
 		logger::info("[PhysicsCost] segment '{}' ragdoll animation loop: {} loops, {:.1f} actors a loop, {:.4f} ms a loop (max {:.3f}); fanned out {}, actors run by helpers {}, late helpers {}",
