@@ -22,6 +22,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <new>
 
 namespace DCLF::Direct
@@ -612,6 +613,25 @@ namespace DCLF::Direct
 	void OnFrameValuesSampled(std::uint64_t a_seq, std::span<const BindlessPlacement> a_rows)
 	{
 		rowStash = { a_seq, a_rows.data(), a_rows.size() };
+	}
+
+	namespace
+	{
+		std::mutex liveSpheresLock;
+		std::uint64_t liveSpheresSet = 0, liveSpheresSeq = 0;  // the newest set's serial and its frame values seq
+	}
+
+	void NoteLiveSpheres(const ViewBatchSet& a_set, std::uint64_t a_seq)
+	{
+		const std::scoped_lock lock(liveSpheresLock);
+		liveSpheresSet = a_set.serial;
+		liveSpheresSeq = a_seq;
+	}
+
+	std::uint64_t LiveSpheresSeq(const ViewBatchSet& a_set)
+	{
+		const std::scoped_lock lock(liveSpheresLock);
+		return liveSpheresSet == a_set.serial ? liveSpheresSeq : 0u;
 	}
 
 	std::span<const BindlessPlacement> SampledRows(std::uint64_t a_seq)

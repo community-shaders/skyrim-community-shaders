@@ -1712,6 +1712,34 @@ namespace DCLF::Direct
 		}
 
 		/**
+		 * @brief The cull frame a GPU-driven frame's marks cull with. The newest cull frame serves as is when it belongs to a_set.
+		 * After the set changes (a menu closes, a load ends, the scene attaches objects) the newest one is often still the old
+		 * set's: its root words may describe another scene's roots, and its frame values never wrote this set's live spheres, where
+		 * a mover starts with an unknown (negative) radius that the cull drops as hidden. The marks then take a frame of their own:
+		 * the newest frame values that wrote this set's live spheres, and no root words, so each lane's LOD partitions are drawn as
+		 * they are. Null when no frame values wrote the set yet. A frame without marks reads stencil 0, and the focus targets lose
+		 * their focus shading for it.
+		 */
+		std::shared_ptr<const CullFrame> MarkCullFrame(std::shared_ptr<const CullFrame> a_frame, const std::shared_ptr<const ViewBatchSet>& a_set)
+		{
+			if (!a_set || (a_frame && a_frame->set == a_set))
+				return a_frame;
+			const std::uint64_t seq = LiveSpheresSeq(*a_set);
+			if (!seq)
+				return nullptr;
+			auto plain = std::make_shared<CullFrame>();
+			if (a_frame) {
+				plain->sceneFrame = a_frame->sceneFrame;
+				plain->stamp = a_frame->stamp;
+				plain->previousStamp = a_frame->previousStamp;
+			}
+			plain->frameValuesSeq = seq;
+			plain->set = a_set;
+			plain->reportsVisibility = false;
+			return plain;
+		}
+
+		/**
 		 * @brief Adds a focus mark view per focus target to a depth run: the main list with the main camera, frustum culled, only the
 		 * target's members, stamping nothing. Target i's view sets stencil i + 1. Returns the views added.
 		 */
@@ -1752,11 +1780,11 @@ namespace DCLF::Direct
 			auto& run = NewRun(*slot, Site::Depth, a_inputs);
 			Draws::RevisionShapes shapes;
 			AttachHostedViews(*slot, run, shapes);
-			// The marks take the newest cull frame of the slot's view batch set, often the last frame's: this frame's is published
-			// on the pool, sometimes after this commit, and the late pass must not wait for it. They skip the frustum test, which reads
-			// the cull frame's sphere parity, so a frame-old cull frame only feeds their LOD partitions.
-			const auto frame = LatestCullFrame();
-			const bool markFrame = frame && frame->set == slot->set && a_inputs.resources->pool;
+			// The marks take the newest cull frame, often the last frame's: this frame's is published on the pool, sometimes after
+			// this commit, and the late pass must not wait for it. They skip the frustum test, so an older cull frame only feeds
+			// their hidden rows and LOD partitions (MarkCullFrame).
+			const auto frame = MarkCullFrame(LatestCullFrame(), slot->set);
+			const bool markFrame = frame && a_inputs.resources->pool;
 			const std::uint32_t marks = markFrame ? AddFocusMarkViews(*slot, run, *a_inputs.latch, markRoots, markTargets) : 0u;
 			OnCullFrame(*slot, [slot, run = &run](const std::shared_ptr<const CullFrame>& a_frame) {
 				run->cullFrame = a_frame;

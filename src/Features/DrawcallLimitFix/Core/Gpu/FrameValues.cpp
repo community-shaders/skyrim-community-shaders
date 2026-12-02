@@ -1931,6 +1931,7 @@ namespace DCLF
 			live.cz[ref.lane] = bound[2];
 			live.r[ref.lane] = bound[3];
 		}
+		Direct::NoteLiveSpheres(*set, a_job.seq);
 	}
 
 	void FrameValues::RequestSnapshotSpheres()

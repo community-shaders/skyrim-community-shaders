@@ -152,6 +152,10 @@ namespace DCLF::Direct
 	void OnFrameValuesSampled(std::uint64_t a_seq, std::span<const BindlessPlacement> a_rows);
 	/** @brief The rows OnFrameValuesSampled was given for a_seq, empty for none. */
 	std::span<const BindlessPlacement> SampledRows(std::uint64_t a_seq);
+	/** @brief Producer thread: a_set's live spheres were written for frame values a_seq. */
+	void NoteLiveSpheres(const ViewBatchSet& a_set, std::uint64_t a_seq);
+	/** @brief Any thread: the frame values seq whose live spheres a_set last received, 0 if none yet. */
+	std::uint64_t LiveSpheresSeq(const ViewBatchSet& a_set);
 
 	/** @brief Publishes the frame's CullFrame and runs continuations waiting for it. Producer thread. */
 	void PublishCullFrame(std::shared_ptr<CullFrame> a_frame);
