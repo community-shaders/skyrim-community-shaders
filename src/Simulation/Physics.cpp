@@ -56,7 +56,7 @@ namespace Simulation::Physics
 		bool g_installed = false;
 		bool g_probes = false;  // S0's probes: observe, or queue with CS_HAVOK_PROBES=1
 		bool g_queue = false;
-		bool g_asyncSwitch = false;             // CS_HAVOK_SPLIT=async and its hooks are in
+		bool g_asyncSwitch = false;            // CS_HAVOK_SPLIT=async and its hooks are in
 		std::atomic<bool> g_asyncOn{ false };  // and no unchecked Havok plugin is loaded (kDataLoaded)
 		DWORD g_mainThread = 0;
 
@@ -984,9 +984,10 @@ namespace Simulation::Physics
 				s.driveTimeDiffers.load(), s.timeKept.load(), s.timeRestored.load(), s.settersBeside.load(), s.drainEntries.load(), s.laneUs.load() / 1e6,
 				s.advanceUs.load() / 1e6, s.capRaised.load());
 			if (g_asyncSwitch) {
-				logger::info("[Physics] segment '{}' async ({}): {} steps in the tail; their start waited {} times ({:.3f} ms mean, {:.3f} ms max, {} cut short at 200 ms, "
-							 "{} opened by a join, {} by an idle main thread); player phases {} ({} waited, {:.4f} ms a pass, {:.3f} ms mean, {:.3f} ms max); main ticks {} ({} waited, {:.4f} ms a pass, "
-							 "{:.3f} ms mean, {:.3f} ms max); the step proper waited for a player phase or tick {} times ({:.3f} ms mean, {:.3f} ms max); Havok reads skipped beside a step {}; main-thread world locks beside a step {} ({:.3f} ms, probes only)",
+				logger::info(
+					"[Physics] segment '{}' async ({}): {} steps in the tail; their start waited {} times ({:.3f} ms mean, {:.3f} ms max, {} cut short at 200 ms, "
+					"{} opened by a join, {} by an idle main thread); player phases {} ({} waited, {:.4f} ms a pass, {:.3f} ms mean, {:.3f} ms max); main ticks {} ({} waited, {:.4f} ms a pass, "
+					"{:.3f} ms mean, {:.3f} ms max); the step proper waited for a player phase or tick {} times ({:.3f} ms mean, {:.3f} ms max); Havok reads skipped beside a step {}; main-thread world locks beside a step {} ({:.3f} ms, probes only)",
 					g_segment, g_asyncOn.load() ? "on" : "off: an unchecked Havok plugin is loaded", s.tailSteps.load(), s.gateWaits.load(), per(s.gateNs.load(), s.gateWaits.load()),
 					s.gateMaxNs.load() / 1e6, s.gateTimeouts.load(), s.gateAtJoin.load(), s.gateIdle.load(), s.fronts.load(), s.frontWaits.load(), per(s.frontWaitNs.load(), s.fronts.load()),
 					per(s.frontWaitNs.load(), s.frontWaits.load()), s.frontWaitMaxNs.load() / 1e6, s.ticks.load(), s.tickWaits.load(), per(s.tickWaitNs.load(), s.ticks.load()),

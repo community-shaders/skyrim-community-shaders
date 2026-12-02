@@ -325,9 +325,9 @@ namespace Simulation::Lane
 			std::atomic<std::uint64_t> g_list4DoneNs{ 0 };
 			// Cell animations' writer span: 1 holds a count, 2 let it go for the step proper.
 			std::atomic<int> g_cellScope{ 0 };
-			std::uint32_t g_playerHandle = 0;                     // the player's handle, for its Ragdoll post physics
+			std::uint32_t g_playerHandle = 0;                   // the player's handle, for its Ragdoll post physics
 			std::atomic<bool> g_playerRagdollPending{ false };  // the player's Ragdoll post physics waits for the join
-			bool g_flipPatched = false;                           // Main::Update's TexcoordOffset flip is CS's (BeginPass, the join)
+			bool g_flipPatched = false;                         // Main::Update's TexcoordOffset flip is CS's (BeginPass, the join)
 
 			struct Stats
 			{
@@ -631,7 +631,10 @@ namespace Simulation::Lane
 				};
 				std::vector<Found> found;
 				const auto globalOf = [&](Copy a_copy) -> const void* {
-					return a_copy == kDeltaCopy ? a_delta : a_copy == kAnimCopy ? a_anim : a_copy == kHavokCopy ? a_havok : a_copy == kStepCopy ? a_step : a_stepSize;
+					return a_copy == kDeltaCopy ? a_delta : a_copy == kAnimCopy ? a_anim :
+					                                    a_copy == kHavokCopy    ? a_havok :
+					                                    a_copy == kStepCopy     ? a_step :
+					                                                              a_stepSize;
 				};
 				for (const auto& site : kReadSites) {
 					const auto start = REL::RelocationID(site.se, site.ae).address();
@@ -1354,24 +1357,24 @@ namespace Simulation::Lane
 				for (std::uint32_t j = 0; j < kJobs; ++j)
 					skipped += fmt::format("{}{} {}", j ? ", " : "", kJobNames[j], g_skipped[j].load());
 				return fmt::format(
-					"[Lane] tail: {} overlapped steps ({} read patches); list 4 wait {:.3f} ms a step, head jobs {:.3f} ms; the tail ran {:.3f} ms a step after its release "
-					"(at most {:.3f}); {} joins ({} at the lane pass, {} done at a pass start, {} special, {} for idle callbacks, {} other; {} waited), join wait {:.3f} ms, join work {:.3f} ms; "
-					"{} stage resets kept; {} UI pumps on the main thread; read windows {} ({} waited, {:.4f} ms a window, at most {:.3f} ms); writers {} ({} waited, {:.3f} ms "
-					"in all); writers inside a window {}; mounted joins {}; jobs deferred or skipped: {}; scene writes on other threads while reading: {} NPC roots, {} nodes "
-					"(beside a tail, any time: {} NPC roots)",
-					s.steps.load(), g_cavesPatched, s.list4WaitNs.load() / 1e6 / steps, s.headNs.load() / 1e6 / steps, s.tailNs.load() / 1e6 / steps, s.tailMaxNs.load() / 1e6,
-					s.joins.load(), s.joinsAtLane.load(), s.joinsDone.load(), s.joinsSpecial.load(), s.joinsIdle.load(), s.joinsOther.load(), s.joinsWaited.load(), s.joinWaitNs.load() / 1e6 / joins,
-					s.joinWorkNs.load() / 1e6 / joins, s.resetsSkipped.load(), s.uiPumps.load(), s.windows.load(), s.windowWaits.load(), s.windowWaitNs.load() / 1e6 / windows,
-					s.windowWaitMaxNs.load() / 1e6, s.writers.load(), s.writerWaits.load(), s.writerWaitNs.load() / 1e6, s.windowBreaches.load(), s.mountedJoins.load(), skipped, g_npcRootWrites.load(), g_nodeWrites.load(),
-					g_npcRootWritesBeside.load()) +
+						   "[Lane] tail: {} overlapped steps ({} read patches); list 4 wait {:.3f} ms a step, head jobs {:.3f} ms; the tail ran {:.3f} ms a step after its release "
+						   "(at most {:.3f}); {} joins ({} at the lane pass, {} done at a pass start, {} special, {} for idle callbacks, {} other; {} waited), join wait {:.3f} ms, join work {:.3f} ms; "
+						   "{} stage resets kept; {} UI pumps on the main thread; read windows {} ({} waited, {:.4f} ms a window, at most {:.3f} ms); writers {} ({} waited, {:.3f} ms "
+						   "in all); writers inside a window {}; mounted joins {}; jobs deferred or skipped: {}; scene writes on other threads while reading: {} NPC roots, {} nodes "
+						   "(beside a tail, any time: {} NPC roots)",
+						   s.steps.load(), g_cavesPatched, s.list4WaitNs.load() / 1e6 / steps, s.headNs.load() / 1e6 / steps, s.tailNs.load() / 1e6 / steps, s.tailMaxNs.load() / 1e6,
+						   s.joins.load(), s.joinsAtLane.load(), s.joinsDone.load(), s.joinsSpecial.load(), s.joinsIdle.load(), s.joinsOther.load(), s.joinsWaited.load(), s.joinWaitNs.load() / 1e6 / joins,
+						   s.joinWorkNs.load() / 1e6 / joins, s.resetsSkipped.load(), s.uiPumps.load(), s.windows.load(), s.windowWaits.load(), s.windowWaitNs.load() / 1e6 / windows,
+						   s.windowWaitMaxNs.load() / 1e6, s.writers.load(), s.writerWaits.load(), s.writerWaitNs.load() / 1e6, s.windowBreaches.load(), s.mountedJoins.load(), skipped, g_npcRootWrites.load(), g_nodeWrites.load(),
+						   g_npcRootWritesBeside.load()) +
 				       (g_async ? fmt::format("; async: {} steps, head jobs at a tick or pass start {} and at a join {} ({:.3f} ms after list 4's end on average, at most {:.3f}), joins that waited for "
-												  "list 4 {} ({:.3f} ms), step proper outside the writer span {} times ({} waited {:.3f} ms to take it back), player ragdoll post physics at the join {}, "
-												  "texture flips owed at the join {}",
+											  "list 4 {} ({:.3f} ms), step proper outside the writer span {} times ({} waited {:.3f} ms to take it back), player ragdoll post physics at the join {}, "
+											  "texture flips owed at the join {}",
 									  s.asyncSteps.load(), s.headsAtTick.load(), s.headsAtJoin.load(),
 									  s.headDelayNs.load() / 1e6 / (std::max<std::uint64_t>)(s.headsAtTick.load() + s.headsAtJoin.load(), 1), s.headDelayMaxNs.load() / 1e6,
 									  s.joinList4Waits.load(), s.joinList4Ns.load() / 1e6, s.stepPauses.load(), s.stepResumeWaits.load(), s.stepResumeNs.load() / 1e6,
 									  s.playerRagdolls.load(), s.flipsAtJoin.load()) :
-							   std::string{}) +
+								  std::string{}) +
 				       WriteCallers();
 			}
 
