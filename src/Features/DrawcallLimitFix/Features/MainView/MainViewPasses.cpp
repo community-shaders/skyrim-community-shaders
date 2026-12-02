@@ -309,8 +309,9 @@ namespace DCLF::Draws
 			const auto sequences = a_pass.sequences;
 			auto* stats = a_pass.stats;
 			const std::uint32_t statsSlot = a_pass.statsSlot;
-			auto subRange = [&](const char* a_name) { return a_nvCommands && GpuCounters::PushCommandBufferRange(a_nvCommands, a_name); };
-			auto endSubRange = [&](bool a_pushed) { if (a_nvCommands) GpuCounters::PopCommandBufferRange(a_nvCommands, a_pushed); };
+			// The recording's own sub-range timestamps need no Vulkan command buffer, so D3D12 records them too.
+			auto subRange = [&](const char* a_name) { return GpuCounters::PushCommandBufferRange(a_nvCommands, a_name); };
+			auto endSubRange = [&](bool a_pushed) { GpuCounters::PopCommandBufferRange(a_nvCommands, a_pushed); };
 			auto plainDraws = [&](auto&& a_buckets) {
 				commands.BindLayout(frame.indirect.zLayout);
 				commands.PushConstants(rhi::ShaderStage::AllGraphics, 0, kFramePushBinding, 0, kFramePushWords, a_prepared.framePushWords.data());

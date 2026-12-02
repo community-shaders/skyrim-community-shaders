@@ -32,9 +32,9 @@ DeviceRef DeviceRefFromVA(DeviceRef a_base, uint2 a_baseVA, uint2 a_va)
 	return all(a_va == 0) ? DeviceRef(0, 0) : DeviceRef(a_base.x, a_base.y + (a_va.x - a_baseVA.x));
 }
 
-// A ref may differ between the lanes of a wave (each draw's rows, when one wave holds pixels of several draws), so its buffer is
-// indexed as non-uniform. D3D12 on AMD compiles that index into a loop around every load, which made DCLF's colour pass four times
-// slower than the same SPIR-V; AMD's waves do not mix draws, so DCLF builds for D3D12 on AMD define DEVICE_REF_ASSUME_UNIFORM.
+// A ref may differ between the lanes of a wave, so its buffer is indexed as non-uniform by default. D3D12 drivers compile that
+// index into a loop around every load. A ref's buffer is uniform within a draw in DCLF's builds, which is what D3D12 and Vulkan
+// ask for, so DCLF's D3D12 builds define DEVICE_REF_ASSUME_UNIFORM (ShaderPrograms.cpp, MakeStageRequest).
 ByteAddressBuffer DeviceRefBuffer(DeviceRef a_ref)
 {
 #	if defined(DEVICE_REF_ASSUME_UNIFORM)
