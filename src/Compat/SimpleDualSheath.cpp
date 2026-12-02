@@ -6,6 +6,7 @@
 
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 namespace Compat::SimpleDualSheath
 {
@@ -13,13 +14,16 @@ namespace Compat::SimpleDualSheath
 	{
 		constexpr std::uint32_t kHidden = static_cast<std::uint32_t>(RE::NiAVObject::Flag::kHidden);
 
-		// The children attached hidden in this update, held until the next idle tick compares them with the live bit. SWF's hidden
-		// events are not used: their key is the store's base register, which need not be a scene object. Attach events come from any
-		// writer thread.
+		// The children attached hidden, held until an idle tick finds their live bit changed or kTicksHeld ticks pass. The mod's show can
+		// come a few updates after the attach: the engine attaches the weapon to the mod's node through the mod's hook, and the mod's task
+		// shows it later. SWF's hidden events are not used: their key is the store's base register, which need not be a scene object.
+		// Attach events come from any writer thread.
+		constexpr std::uint32_t kTicksHeld = 300;
 		struct Reported
 		{
 			RE::NiPointer<RE::NiAVObject> object;
 			bool hidden = false;
+			std::uint32_t ticks = 0;
 		};
 		std::mutex g_lock;
 		std::unordered_map<const RE::NiAVObject*, Reported> g_reported;
@@ -32,6 +36,7 @@ namespace Compat::SimpleDualSheath
 			if (!entry.object)
 				entry.object.reset(a_object);
 			entry.hidden = a_hidden;
+			entry.ticks = 0;
 		}
 
 		// The mod attaches a weapon to its other node while it is still hidden, and shows it right after.
@@ -43,25 +48,33 @@ namespace Compat::SimpleDualSheath
 				Note(child, true);
 		}
 
-		// Main thread, with no frame job beside it, so the mod's task from this update has run. A child shown since its attach was
+		// Main thread, with no frame job beside it, so the mod's tasks from this update have run. A child shown since its attach was
 		// shown with no engine store.
 		void ReportFlips()
 		{
-			std::unordered_map<const RE::NiAVObject*, Reported> reported;
+			std::vector<Reported> flipped;
 			{
 				const std::scoped_lock lock(g_lock);
-				reported.swap(g_reported);
+				for (auto it = g_reported.begin(); it != g_reported.end();) {
+					auto& entry = it->second;
+					const bool hidden = (entry.object->GetFlags().underlying() & kHidden) != 0;
+					if (hidden != entry.hidden) {
+						flipped.push_back({ std::move(entry.object), hidden });
+						it = g_reported.erase(it);
+					} else if (++entry.ticks >= kTicksHeld) {
+						it = g_reported.erase(it);
+					} else {
+						++it;
+					}
+				}
 			}
 			const auto* api = DCLF::SceneWriter::Api();
-			for (const auto& [key, entry] : reported) {
-				const bool hidden = (entry.object->GetFlags().underlying() & kHidden) != 0;
-				if (hidden == entry.hidden)
-					continue;
-				// Stores the bit it already holds and fires the scene write event DCLF's mirror takes.
-				api->Write(SWF_WRITE_HIDDEN, entry.object.get(), hidden ? 1 : 0);
+			for (const auto& entry : flipped) {
+				// The mod already stored the bit, so Write would see no change and fire nothing. NotifyWritten reports the store.
+				api->NotifyWritten(entry.object.get(), SWF_FIELD_HIDDEN);
 				if (++g_shows <= 5)
 					logger::info("[Compat] Simple Dual Sheath: '{}' was {} with no engine store; reported to SceneWriterFramework", entry.object->name.c_str(),
-						hidden ? "hidden" : "shown");
+						entry.hidden ? "hidden" : "shown");
 			}
 		}
 	}

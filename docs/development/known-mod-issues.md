@@ -27,23 +27,6 @@ around it in tests.
 
 Found by lead vis2 on 2026-11-30 (notes: [plans/vis2.md](plans/vis2.md)).
 
-## Simple Dual Sheath: sheathed left-hand weapon missing in guest and native
-
-- **Modes:** guest and native Vulkan (native D3D12 not checked; it shares the DCLF path). D3D11 is fine.
-- **What the player sees:** dual-wielding two swords, the left-hand sword is missing from its sheath on the right hip once
-  sheathed. Drawn, both swords show.
-- **Cause:** the mod shows the moved weapon with a direct store to its hidden bit, which SceneWriterFramework does not see
-  (external-mod-requirements.md, Simple Dual Sheath). The DCLF mirror parity run names the node: `'Weapon (00012EB7)': hidden`,
-  six misses. `src/Compat/SimpleDualSheath.cpp` now reports the show (the misses go to 0), but the sword is still not drawn: the
-  geometry attached under a hidden node and shown by a plugin `Write` is not taken into DCLF's drawn set. Forcing every actor
-  hidden verdict to be retaken each walk did not draw it either.
-- **Next step:** follow the weapon's geometry through DCLF's attach walk (`TrackSource::AttachEvent`) and the hidden drain
-  (`DrainHiddenEvents`, `hiddenDependents`) after the `SWF_EVENT_SCENE_WRITE` hidden update.
-- **Evidence:** runs `1202-062425-*-ca-sds` (d3d11, guest), `1202-062055-*-ca-par-sds` (native, parity),
-  `*-ca-sds-fix5` (native, parity with the workaround); the walk shots.
-
-Found by lead compat-actors on 2026-12-02.
-
 ## Improved Camera SE: first-person body parts flicker in native
 
 - **Modes:** native Vulkan and native D3D12. D3D11 and guest are fine.

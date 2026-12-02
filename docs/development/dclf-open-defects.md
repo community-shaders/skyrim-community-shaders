@@ -61,12 +61,6 @@ Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Detail
 
 ## Visible lighting defects
 
--   **Blood hit decals on actors render black in guest and native** (found 2026-12-02 by compat-render, no mod involved). The
-    player's wound decals after a bandit fight are hard-edged black blobs; d3d11 shows red wounds. Compare the interior shots of
-    `1202-064343-crender-d3d11-compat-render-d-sc` (d3d11) and `1202-065135-crender-guest-compat-render-g-sc-noic` (guest, with
-    Improved Camera off). Native logs `[DCLF] blood splatter: a native draw is left out ... streamed texture without its full
-    window yet`, possibly related. Repro: `compat-render` (SmoothCam's close camera makes it easy to see) or any run where an
-    actor takes hits near the camera.
 -   **Statics have no room for a few frames after a load (`light data parity MISMATCH`, `DCLF room -1`).** The first report after
     each load into Dragonsreach or Bleak Falls Barrow has 400-3,000 draws with DCLF room -1 against the engine's room; the next
     report is clean. The keys are right (persistent parity's ancestor key check: 0 stale). The cause is the map's latency: DCLF
