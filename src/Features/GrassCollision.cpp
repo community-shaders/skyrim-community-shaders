@@ -134,13 +134,20 @@ namespace
 	* @brief Whether a kept body is still a_root's: the same collision object and body on its node, and the node under a_root.
 	* As Util::TraverseCollision does for the walk, each node climbed through is held while it is read.
 	*/
-	bool StillOf(const CachedBody& a_body, const RE::NiAVObject* a_root)
+	bool StillOf(const CachedBody& a_body, const RE::NiAVObject* a_root, bool a_hold)
 	{
 		if (!a_root || !a_body.node)
 			return false;
 		const auto* object = a_body.node->collisionObject.get();
 		if (!object || object != a_body.object || static_cast<const RE::bhkNiCollisionObject*>(object)->body.get() != a_body.body)
 			return false;
+		// The publisher runs on the actor's own writer thread, which no other writer of its 3D runs beside: no node needs holding.
+		if (!a_hold) {
+			for (const RE::NiAVObject* above = a_body.node.get(); above; above = above->parent)
+				if (above == a_root)
+					return true;
+			return false;
+		}
 		RE::NiPointer<RE::NiAVObject> above = a_body.node;
 		for (std::uint32_t depth = 0; above && depth < 256; ++depth) {
 			if (above.get() == a_root)
@@ -154,7 +161,7 @@ namespace
 	* @brief The bodies of the actor keyed a_handle for this capture: walked again when its 3D changed, a kept body left it, or the walk
 	* is due. a_step marks the entry for the publisher's prune.
 	*/
-	const std::vector<CachedBody>& BodiesOf(BodyCache& a_cache, std::uint32_t a_handle, RE::NiAVObject* a_root, std::uint32_t a_step = 0)
+	const std::vector<CachedBody>& BodiesOf(BodyCache& a_cache, std::uint32_t a_handle, RE::NiAVObject* a_root, std::uint32_t a_step = 0, bool a_hold = true)
 	{
 		static const std::vector<CachedBody> none;
 		if (!a_root)
@@ -172,7 +179,7 @@ namespace
 			return entry.bodies;
 		}
 		for (const auto& body : entry.bodies)
-			if (!StillOf(body, a_root)) {
+			if (!StillOf(body, a_root, a_hold)) {
 				Walk(a_cache, entry, a_root);
 				break;
 			}
@@ -254,7 +261,7 @@ namespace
 		auto& shard = published.shards[(key * 2654435761u >> 16) % PublishedBodies::kShards];
 		std::scoped_lock guard(shard.lock);
 		++shard.cache.capture;
-		Centres(BodiesOf(shard.cache, key, root, published.step.load(std::memory_order_relaxed)), a_out);
+		Centres(BodiesOf(shard.cache, key, root, published.step.load(std::memory_order_relaxed), false), a_out);
 		return true;
 	}
 
