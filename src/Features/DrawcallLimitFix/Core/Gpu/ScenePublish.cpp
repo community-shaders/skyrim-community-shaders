@@ -56,7 +56,7 @@ namespace DCLF::ScenePublish
 		struct Counters
 		{
 			std::atomic<std::uint64_t> keptSets{ 0 }, entries{ 0 }, duplicates{ 0 }, keptNs{ 0 }, keptMaxNs{ 0 };
-			std::atomic<std::uint64_t> seals{ 0 }, sealNs{ 0 }, sealMaxNs{ 0 }, tablesMade{ 0 }, changed{ 0 };
+			std::atomic<std::uint64_t> seals{ 0 }, sealNs{ 0 }, sealSampleNs{ 0 }, sealMaxNs{ 0 }, tablesMade{ 0 }, changed{ 0 };
 			std::atomic<std::uint64_t> mainEntries{ 0 }, takes{ 0 }, takeNs{ 0 }, mainTables{ 0 }, mainChanged{ 0 };
 			std::atomic<std::uint64_t> fadeNotes{ 0 }, fadeNotesOff{ 0 }, fadeRead{ 0 };  // fade events (off the main thread), entries read for them
 			std::atomic<std::uint64_t> readRecord{ 0 }, readLive{ 0 };
@@ -224,40 +224,63 @@ namespace DCLF::ScenePublish
 			}
 			const std::size_t count = kept->entries.size();
 			auto values = std::make_shared<std::vector<OtherHalf>>(count);
-			std::vector<std::uint8_t> player(count, 0);
-			std::vector<const void*> fadeNode(count, nullptr);
-			RenderGraph::Frame::SharedExecutor().ParallelFor("CS.SimPub.Scene", count, 256, [&](std::size_t a_begin, std::size_t a_end) {
+			const auto* previous = current.get();
+			const bool sameSet = previous && previous->kept == kept && previous->values;
+			// The main thread's entries and the fade index follow the kept set: made once per set.
+			std::vector<std::uint8_t> player(sameSet ? 0 : count, 0);
+			std::vector<const void*> fadeNode(sameSet ? 0 : count, nullptr);
+			RenderGraph::Frame::SharedExecutor().ParallelFor("CS.SimPub.Scene", count, 128, [&](std::size_t a_begin, std::size_t a_end) {
 				for (std::size_t i = a_begin; i < a_end; ++i) {
 					const auto& entry = kept->entries[i];
 					if (!entry.geometry)
 						continue;
 					g_sampler(entry, (*values)[i]);
+					if (sameSet)
+						continue;
 					player[i] = MainOwned(entry.geometry.get()) ? 1 : 0;
 					if (const auto* property = entry.geometry->GetGeometryRuntimeData().shaderProperty.get())
 						fadeNode[i] = property->fadeNode;
 				}
 			});
-			const auto* previous = current.get();
+			const auto sampled = std::chrono::steady_clock::now();
 			auto changed = std::make_shared<std::vector<const void*>>();
-			auto mainEntries = std::make_shared<std::vector<std::uint32_t>>();
-			auto fadeEntries = std::make_shared<SceneTable::FadeEntries>();
-			const bool sameSet = previous && previous->kept == kept;
-			for (std::size_t i = 0; i < count; ++i) {
-				const auto& entry = kept->entries[i];
-				if (player[i])
-					mainEntries->push_back(static_cast<std::uint32_t>(i));
-				if (fadeNode[i])
-					(*fadeEntries)[fadeNode[i]].push_back(static_cast<std::uint32_t>(i));
-				const OtherHalf* old = previous ? previous->Find(entry.geometry.get(), entry.listedRoot.get()) : nullptr;
-				if (old && std::memcmp(old, &(*values)[i], sizeof(OtherHalf)) == 0)
-					continue;
-				AddKeys(entry, *changed);
+			std::shared_ptr<const std::vector<std::uint32_t>> mainEntries;
+			std::shared_ptr<const SceneTable::FadeEntries> fadeEntries;
+			if (sameSet) {
+				mainEntries = previous->mainEntries;
+				fadeEntries = previous->fadeEntries;
+				for (std::size_t i = 0; i < count; ++i) {
+					const OtherHalf* old = &(*previous->values)[i];
+					if (previous->mainValues)
+						if (const auto main = previous->mainValues->find(static_cast<std::uint32_t>(i)); main != previous->mainValues->end())
+							old = &main->second;
+					if (std::memcmp(old, &(*values)[i], sizeof(OtherHalf)) != 0)
+						AddKeys(kept->entries[i], *changed);
+				}
+			} else {
+				auto mains = std::make_shared<std::vector<std::uint32_t>>();
+				auto fadeIndex = std::make_shared<SceneTable::FadeEntries>();
+				for (std::size_t i = 0; i < count; ++i) {
+					const auto& entry = kept->entries[i];
+					if (player[i])
+						mains->push_back(static_cast<std::uint32_t>(i));
+					if (fadeNode[i])
+						(*fadeIndex)[fadeNode[i]].push_back(static_cast<std::uint32_t>(i));
+					const OtherHalf* old = previous ? previous->Find(entry.geometry.get(), entry.listedRoot.get()) : nullptr;
+					if (old && std::memcmp(old, &(*values)[i], sizeof(OtherHalf)) == 0)
+						continue;
+					AddKeys(entry, *changed);
+				}
+				mainEntries = std::move(mains);
+				fadeEntries = std::move(fadeIndex);
 			}
 			std::sort(changed->begin(), changed->end());
 			changed->erase(std::unique(changed->begin(), changed->end()), changed->end());
 			const auto ns = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
 			g_stats.seals.fetch_add(1, std::memory_order_relaxed);
 			g_stats.sealNs.fetch_add(ns, std::memory_order_relaxed);
+			g_stats.sealSampleNs.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(sampled - start).count()),
+				std::memory_order_relaxed);
 			AddMax(g_stats.sealMaxNs, ns);
 			g_stats.mainEntries.store(mainEntries->size(), std::memory_order_relaxed);
 			if (sameSet && changed->empty() && !previous->mainValues && SameLights(previous->lights.get(), lights.get()))
@@ -533,9 +556,9 @@ namespace DCLF::ScenePublish
 		const auto load = [](const std::atomic<std::uint64_t>& a_value) { return a_value.load(std::memory_order_relaxed); };
 		const auto seals = load(g_stats.seals);
 		const auto keptSets = load(g_stats.keptSets);
-		std::string out = fmt::format("{} kept sets handed over ({:.1f} us mean, {:.1f} us max to make; {} geometries in the last, {} kept twice), {} seals read ({:.1f} us mean, {:.1f} us max), {} tables "
+		std::string out = fmt::format("{} kept sets handed over ({:.1f} us mean, {:.1f} us max to make; {} geometries in the last, {} kept twice), {} seals read ({:.1f} us mean, {:.1f} us of it reading, {:.1f} us max), {} tables "
 									  "made, {} keys changed",
-			keptSets, keptSets ? load(g_stats.keptNs) / 1000.0 / keptSets : 0.0, load(g_stats.keptMaxNs) / 1000.0, load(g_stats.entries), load(g_stats.duplicates), seals, seals ? load(g_stats.sealNs) / 1000.0 / seals : 0.0,
+			keptSets, keptSets ? load(g_stats.keptNs) / 1000.0 / keptSets : 0.0, load(g_stats.keptMaxNs) / 1000.0, load(g_stats.entries), load(g_stats.duplicates), seals, seals ? load(g_stats.sealNs) / 1000.0 / seals : 0.0, seals ? load(g_stats.sealSampleNs) / 1000.0 / seals : 0.0,
 			load(g_stats.sealMaxNs) / 1000.0, load(g_stats.tablesMade), load(g_stats.changed));
 		const auto takes = load(g_stats.takes);
 		out += fmt::format("; {} fade events ({} off the main thread), {} entries read again for them", load(g_stats.fadeNotes), load(g_stats.fadeNotesOff),
