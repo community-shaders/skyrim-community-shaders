@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string_view>
 
@@ -44,8 +45,23 @@ namespace Compat
 		Cbpc,
 		HdtSmp,
 		ActiveRagdoll,
+		Evlas,
+		WindsweptTreeLod,
+		DisplayTweaks,
+		SplashesOfStorms,
+		MoonAndStars,
+		FlatMapMarkers,
 		Count
 	};
+
+	/**
+	 * @brief Mods that use the Havok world from their own hooks or jobs outside the main thread's player phase and are not checked
+	 * against a Havok step beside the main passes (havok-design.md U-H3). While one is loaded, CS_HAVOK_SPLIT=async acts as queue.
+	 * Precision adds bodies and contact listeners and patches the main loop's pre-step branch; PLANCK drives ragdolls from the
+	 * physics jobs; True Directional Movement casts for its targets. SmoothCam is not listed: its casts run only in the camera
+	 * states' Update, inside the player phase, which never runs beside the step (mod-compatibility.md).
+	 */
+	inline constexpr std::array kUncheckedHavokUsers{ Mod::Precision, Mod::ActiveRagdoll, Mod::TrueDirectionalMovement };
 
 	/**
 	 * @brief Main thread, at SKSE's kPostLoad (every SKSE plugin loaded): records which known mods are loaded and logs them.

@@ -1,4 +1,5 @@
 #include "WetnessEffects.h"
+#include "Compat/Compat.h"
 #include "CSEditor/SceneManager/SceneWidgetInterceptor.h"
 #include "Features/DrawcallLimitFix.h"
 #include "I18n/I18n.h"
@@ -415,7 +416,7 @@ namespace Ripples
 void WetnessEffects::PostPostLoad()
 {
 	Snapshot::RegisterCapture(&WetnessEffects::Capture);
-	splashesOfStormsLoaded = static_cast<bool>(GetModuleHandle(L"po3_SplashesOfStorms.dll"));
+	splashesOfStormsLoaded = Compat::IsLoaded(Compat::Mod::SplashesOfStorms);
 	if (splashesOfStormsLoaded) {
 		logger::info("[{}] Splashes of Storms detected, compatibility enabled", GetName());
 		return;

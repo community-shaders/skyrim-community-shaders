@@ -51,6 +51,12 @@ namespace Compat
 			{ "CBPC", L"cbp.dll" },
 			{ "HDT-SMP", L"hdtSMP64.dll" },
 			{ "Active Ragdoll", L"activeragdoll.dll" },
+			{ "EVLaS", L"EVLaS.dll" },
+			{ "Windswept Tree LOD", L"K747_LodWind.dll" },
+			{ "SSE Display Tweaks", L"SSEDisplayTweaks.dll" },
+			{ "Splashes of Storms", L"po3_SplashesOfStorms.dll" },
+			{ "Moon and Stars", L"po3_MoonMod.dll" },
+			{ "Flat Map Markers", L"FlatMapMarkersSSE.dll" },
 		} };
 
 		std::array<std::atomic<bool>, static_cast<std::size_t>(Mod::Count)> g_loaded{};

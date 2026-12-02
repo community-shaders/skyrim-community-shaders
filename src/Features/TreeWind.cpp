@@ -1,4 +1,5 @@
 #include "TreeWind.h"
+#include "Compat/Compat.h"
 
 #include <imgui.h>
 
@@ -236,7 +237,7 @@ struct TreeWind::Hooks
 
 void TreeWind::PostPostLoad()
 {
-	if (GetModuleHandleW(L"K747_LodWind.dll")) {
+	if (Compat::IsLoaded(Compat::Mod::WindsweptTreeLod)) {
 		loaded = false;
 		failedLoadedMessage = T(TKEY("old_plugin_installed"),
 			"The Windswept Tree LOD plugin (K747_LodWind.dll) is installed. This feature replaces it: remove Windswept Tree LOD to use it.");
