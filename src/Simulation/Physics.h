@@ -79,6 +79,10 @@ namespace Simulation::Physics
 	/** @brief Main thread: ends a QuietBegin that returned true. */
 	void QuietEnd() noexcept;
 
+	/** @brief Main thread, async: it sleeps (the update-rate cap's wait) until IdleEnd; a tail step held for a player phase may start. */
+	void IdleBegin() noexcept;
+	void IdleEnd() noexcept;
+
 	/** @brief A step runs on another thread than the calling one. False when nothing is installed. Any thread. */
 	bool StepRunning() noexcept;
 

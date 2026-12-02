@@ -384,11 +384,11 @@ namespace Simulation::Physics
 		// One word holds who uses the world: the main thread's player phase (kWorldFront), its main tick (kWorldTick, Player3D and the
 		// equip queue) or a short read (kWorldQuiet), a join that waits for the tail (kWorldJoining), and the tail's step proper with its
 		// input set (kWorldStep). The Cell animations job holds the step until a player phase has ended after the lane pass released it
-		// (by default), or the main thread idles 0.5 ms after its tick (a capped rate, or a lane pass next), or a join waits: the step
+		// (by default), or the main thread idles 0.5 ms after its tick or sleeps in the update-rate cap (kWorldIdle), or a join waits: the step
 		// then runs beside the middle of a main pass (cull, capture, game frame), where the main thread does not use the world. The step
 		// proper itself waits while a player phase, tick or read runs, unless a join waits; a player phase or tick that finds it
 		// running waits for its end.
-		constexpr std::uint32_t kWorldFront = 1, kWorldQuiet = 2, kWorldStep = 4, kWorldJoining = 8, kWorldTick = 16;
+		constexpr std::uint32_t kWorldFront = 1, kWorldQuiet = 2, kWorldStep = 4, kWorldJoining = 8, kWorldTick = 16, kWorldIdle = 32;
 		std::atomic<std::uint32_t> g_world{ 0 };
 		std::atomic<std::uint64_t> g_frontEnds{ 0 };
 		// The main tick's end, counted and timed: a main thread that starts no player phase soon after it (a capped rate waits there,
@@ -1256,8 +1256,9 @@ namespace Simulation::Physics
 		const auto start = NowNs();
 		bool waited = false, cut = false, joined = false, idled = false;
 		for (auto s = g_world.load(std::memory_order_acquire);;) {
-			// Idle: a tick ended after the release and no player phase began for a while since.
-			const bool idle = g_tickEnds.load(std::memory_order_acquire) != ticks && NowNs() - g_tickEndNs.load(std::memory_order_relaxed) > kIdleAfterTickNs;
+			// Idle: the main thread sleeps in the update-rate cap, or a tick ended after the release and no player phase began for a while.
+			const bool idle = (s & kWorldIdle) ||
+			                  (g_tickEnds.load(std::memory_order_acquire) != ticks && NowNs() - g_tickEndNs.load(std::memory_order_relaxed) > kIdleAfterTickNs);
 			const bool due = (s & kWorldJoining) || g_gateNow || g_frontEnds.load(std::memory_order_acquire) != ends || idle || cut;
 			if (due && (!(s & kWorldFront) || (s & kWorldJoining))) {
 				joined = (s & kWorldJoining) != 0;
@@ -1309,6 +1310,20 @@ namespace Simulation::Physics
 			if (g_world.compare_exchange_weak(s, s | kWorldQuiet, std::memory_order_acq_rel, std::memory_order_acquire))
 				return true;
 		}
+	}
+
+	void IdleBegin() noexcept
+	{
+		if (!g_asyncOn.load(std::memory_order_relaxed))
+			return;
+		g_world.fetch_or(kWorldIdle, std::memory_order_acq_rel);
+		WakeWorld();
+	}
+
+	void IdleEnd() noexcept
+	{
+		if (g_asyncOn.load(std::memory_order_relaxed))
+			g_world.fetch_and(~kWorldIdle, std::memory_order_acq_rel);
 	}
 
 	void QuietEnd() noexcept
