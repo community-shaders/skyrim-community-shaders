@@ -546,7 +546,7 @@
     "cs_editor.scene_copy_authored_only": "作成済みのみ",
     "cs_editor.scene_copy_authored_only_tooltip": "まだ設定がない天候とロケーションを非表示にします。",
     "cs_editor.scene_copy_clear_ticks_tooltip": "表示か非表示かにかかわらず、すべてのシーンのチェックを外します。",
-    "cs_editor.scene_copy_contexts_in_scenes": "{} 個のシーン内 {} 件のコンテキスト",
+    "cs_editor.scene_copy_contexts_in_scenes": "{} 件のコンテキスト（{} 個のシーン内）",
     "cs_editor.scene_copy_copy_count": "{} をコピー",
     "cs_editor.scene_copy_copy_tooltip": "まだ設定されていない項目をコピーします。Enter またはダブルクリックでも同じことができます。",
     "cs_editor.scene_copy_count_tooltip": "このコンテキストが保持している設定です。",
