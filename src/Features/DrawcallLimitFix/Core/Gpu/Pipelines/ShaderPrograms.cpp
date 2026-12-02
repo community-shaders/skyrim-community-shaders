@@ -505,9 +505,12 @@ namespace DCLF
 				if (utility)
 					request.defines.push_back({ DxilStages::kShadowFrameDefine, L"1" });
 			}
-			// D3D12 on AMD indexes device refs as uniform. The driver wraps every non-uniform load in a loop (colour pass 17 ms against 9),
-			// and its waves never mix draws anyway. Refs that differ within one draw stay non-uniform.
-			if (!::RenderGraph::ShaderTarget::IsSpirv() && RenderGraphRuntime::VendorId() == 0x1002)
+			// D3D12 indexes device refs as uniform. D3D12 and Vulkan ask for uniform within a draw, and a ref's buffer slot is:
+			// pushed refs and backing slots are constants, and per-sequence refs come from the draw's one sequence (Lighting draws
+			// have one instance; a grass draw is one bucket and tier, so one mesh). Per-instance texture indices keep
+			// NonUniformResourceIndex themselves, and material textures are already indexed per draw. Drivers wrap every non-uniform
+			// load in a loop: AMD's colour pass 17 ms against 9, NVIDIA's 8.4 against 6.8.
+			if (!::RenderGraph::ShaderTarget::IsSpirv())
 				request.defines.push_back({ L"DEVICE_REF_ASSUME_UNIFORM", L"1" });
 			// Device-generated vertex stages pull their attributes from the draw's push data. No pipeline has input assembly, which an
 			// execution set would otherwise have to share.
