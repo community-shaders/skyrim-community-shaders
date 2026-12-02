@@ -279,6 +279,8 @@ namespace DCLF::Scene
 		 * start), so a request posted after it is answered at the next update. Guest: EarlyPrepass (PrepareAccumulatePhase).
 		 */
 		void ServeMaterialRequests();
+		/** @brief Captures and answers the scene's material requests now (ServeMaterialRequests, or free's sync point). */
+		void DrainMaterialRequests();
 		/** @brief Render thread, or any thread between commits. */
 		std::uint8_t SetPhasesOf(std::int32_t a_object) const
 		{

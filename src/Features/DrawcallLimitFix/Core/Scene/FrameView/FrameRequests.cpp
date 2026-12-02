@@ -19,6 +19,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
 #include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
+#include "Simulation/Publication.h"
 #include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
@@ -221,11 +222,14 @@ namespace DCLF::Scene
 			a_job.running.store(false, std::memory_order_release);
 		}
 
-		/** @brief A copy group member: it starts at the group's start and ends before the engine's later writers. */
+		/**
+		* @brief A copy group member: it starts at the group's start and ends before the engine's later writers. With CS_SIM_SNAPSHOT=free it
+		* runs at the lane's sync point instead, where no lane writer runs.
+		*/
 		void DispatchFrameStartJob(FrameStartJob& a_job)
 		{
 			a_job.running.store(true, std::memory_order_release);
-			Snapshot::CopyGroup::Submit("frame-start captures", [job = &a_job] { RunFrameStartJob(*job); });
+			Snapshot::CopyGroup::SubmitStructure("frame-start captures", [job = &a_job] { RunFrameStartJob(*job); });
 		}
 
 		template <class Mix>
@@ -520,6 +524,12 @@ namespace DCLF::Scene
 		}
 	}
 
+	namespace
+	{
+		// Free: a capture of the mirror's requests waits for the lane's sync point.
+		std::atomic<bool> g_mirrorRequestsQueued{ false };
+	}
+
 	void FrameView::ServeFrameRequests()
 	{
 		DCLF_ZONE("CS.DCLF.FrameRequests");
@@ -567,7 +577,14 @@ namespace DCLF::Scene
 				else
 					DispatchFrameStartJob(*frameStartJob);
 			}
-			{
+			// Free: the captures walk subtrees the lane's writers may edit, so they wait for the lane's sync point.
+			if (Simulation::Publication::Free()) {
+				if (!channels.mirrorCaptureRequests.Empty() && !g_mirrorRequestsQueued.exchange(true, std::memory_order_acq_rel))
+					Snapshot::CopyGroup::SubmitStructure("mirror requests", [this] {
+						g_mirrorRequestsQueued.store(false, std::memory_order_release);
+						CaptureMirrorRequests();
+					});
+			} else {
 				const StallProbe::SlowScope slow("dclf: mirror requests", nullptr, 1000);
 				CaptureMirrorRequests();
 			}
@@ -713,7 +730,7 @@ namespace DCLF::Scene
 	void FrameView::CaptureMirrorRequests()
 	{
 		// Objects the mirror lacks, such as references moved into multibounds without a hook. Read and pushed at once on the render
-		// thread, since other threads attach and detach while the copy group runs.
+		// thread (free: at the lane's sync point), since other threads attach and detach while the copy group runs.
 		std::vector<RE::NiPointer<RE::NiAVObject>> requests;
 		channels.mirrorCaptureRequests.Drain([&requests](RE::NiPointer<RE::NiAVObject>&& a_request) { requests.push_back(std::move(a_request)); });
 		if (requests.empty())
@@ -750,14 +767,36 @@ namespace DCLF::Scene
 		Diagnostics::Notify<Diagnostics::ScenePoint::AccumulatePrepared>();
 	}
 
+	namespace
+	{
+		// Free: a drain of the material requests waits for the lane's sync point.
+		std::atomic<bool> g_materialDrainQueued{ false };
+	}
+
 	void FrameView::ServeMaterialRequests()
+	{
+		// Free: the captures copy materials the lane's controllers write, so they are taken at the sync point, where no lane writer runs.
+		if (Simulation::Publication::Free()) {
+			if (!g_materialDrainQueued.exchange(true, std::memory_order_acq_rel))
+				Snapshot::CopyGroup::SubmitStructure("material requests", [this] {
+					g_materialDrainQueued.store(false, std::memory_order_release);
+					DrainMaterialRequests();
+				});
+			return;
+		}
+		DrainMaterialRequests();
+	}
+
+	void FrameView::DrainMaterialRequests()
 	{
 		channels.materialRequests.Drain([&](MaterialRequest&& a_request) {
 			CS_ENGINE_READ_MARK(Scene, RecordTime);
-			// A property whose material changed since is stale, and the join asks again. The reference is dropped here on the main thread.
+			// A property whose material changed since is stale, and the join asks again. The reference goes to the engine lane: a paused
+			// game's drain runs as a copy group member, off the main thread.
 			// The material is compared and referenced under the database's lock, since another thread may swap and free it.
 			const bool current = a_request.property && MaterialPort::PushCaptureOf(*a_request.property, a_request.material);
 			channels.materialRequestsAnswered.Push(MaterialAnswer{ a_request.material, current });
+			EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(a_request.property)));
 		});
 	}
 
