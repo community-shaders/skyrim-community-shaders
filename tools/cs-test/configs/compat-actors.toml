@@ -1,11 +1,14 @@
 # Mod compatibility, batch 2 (actors, animation and the scene graph): Immersive Equipment Displays, Simple Dual Sheath,
 # Animated Armoury, Open Animation Replacer, Animation Motion Revolution, Animation Queue Fix, True Directional Movement
 # (with TrueHUD), Expressive Facegen Morphs, High Poly Head (its EFM morphs), NPC AI Process Position Fix and Actor Limit
-# Fix, on for the run (game.mods_on; docs/development/mod-compatibility.md). An iron sword sheathed and drawn (Simple Dual
-# Sheath, IED), a walk forward and back in third person (TDM's directional movement), bandits placed at the player, a face
-# shot of the nearest actor (High Poly Head), swings, a coc into Dragonsreach and a face there. Compose it with a mode:
-# d3d11+compat-actors, guest+compat-actors, native-vulkan+compat-actors, native-d3d12+compat-actors. With
-# --set build.cs_off=true it is the load check without CS (no steps run then).
+# Fix, on for the run (game.mods_on; docs/development/mod-compatibility.md). Two iron swords, one in each hand, sheathed and
+# drawn (Simple Dual Sheath's left scabbard), with a dagger, a shield and a bow carried (IED displays them); a walk forward
+# and back in third person (TDM's directional movement); bandits placed at the player and a face shot of the nearest actor
+# (High Poly Head); swings; a fast travel to Riverwood (NPC AI Process Position Fix acts after one); a coc into Dragonsreach
+# and a face there. Bursts through the draw, after it, in the walk, in the fight and at the
+# interior face catch one-frame geometry. Compose it with a mode: d3d11+compat-actors, guest+compat-actors,
+# native-vulkan+compat-actors, native-d3d12+compat-actors. With --set build.cs_off=true it is the load check without CS (no
+# steps run then).
 extends = ["base"]
 
 [run]
@@ -33,6 +36,20 @@ frames = 30
 do = "menu"
 arg = "Tutorial Menu=hide"
 
+# The save's guard fight stops (tcai, then killall) so nothing stands in front of the player for the equipment shots; combat AI is
+# back on before the bandits.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "killall"
+
 [[steps]]
 at = "previous"
 frames = 60
@@ -43,13 +60,43 @@ arg = "start"
 at = "previous"
 frames = 10
 do = "console"
-arg = "player.additem 12eb7 1"
+arg = "player.additem 12eb7 2"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "player.additem 1397e 1"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "player.additem 12eb6 1"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "player.additem 13985 1"
 
 [[steps]]
 at = "previous"
 frames = 10
 do = "console"
-arg = "player.equipitem 12eb7"
+arg = "player.equipitem 12eb7 0 right"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.equipitem 12eb7 0 left"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "draw"
+arg = "0"
 
 [[steps]]
 at = "previous"
@@ -68,10 +115,20 @@ arg = "1"
 [[steps]]
 at = "previous"
 frames = 0
-wait = "elapsed"
-wait_s = 2
+do = "burst"
+arg = "drawing:60"
+
+[[steps]]
+at = "previous"
+frames = 120
 do = "shot"
 arg = "drawn"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "drawn:30"
 
 [[steps]]
 at = "previous"
@@ -95,6 +152,12 @@ arg = "walk"
 
 [[steps]]
 at = "previous"
+frames = 0
+do = "burst"
+arg = "walk:30"
+
+[[steps]]
+at = "previous"
 frames = 140
 do = "move"
 arg = "120:-1"
@@ -110,6 +173,12 @@ at = "previous"
 frames = 0
 wait = "elapsed"
 wait_s = 3
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
 do = "console"
 arg = "player.placeatme 1bcd8 5"
 
@@ -165,6 +234,24 @@ arg = "fight"
 
 [[steps]]
 at = "previous"
+frames = 0
+do = "burst"
+arg = "fight:30"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "fasttravel"
+arg = "Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 400
+do = "shot"
+arg = "travel"
+
+[[steps]]
+at = "previous"
 frames = 10
 do = "console"
 arg = "coc WhiterunDragonsreach"
@@ -191,9 +278,15 @@ arg = "interior-face"
 
 [[steps]]
 at = "previous"
+frames = 0
+do = "burst"
+arg = "interior-face:30"
+
+[[steps]]
+at = "previous"
 frames = 10
 do = "exit"
 
 [expect]
 reach = "world-ready"
-shots = ["start", "sheathed", "drawn", "walk", "walk-back", "face", "swing", "fight", "interior", "interior-face"]
+shots = ["start", "sheathed", "drawn", "walk", "walk-back", "face", "swing", "fight", "travel", "interior", "interior-face"]
