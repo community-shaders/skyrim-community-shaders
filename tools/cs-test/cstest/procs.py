@@ -26,6 +26,9 @@ if IS_WINDOWS:
     _user32.EnumWindows.argtypes = (_WNDENUMPROC, wintypes.LPARAM)
     _user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
     _user32.IsWindowVisible.argtypes = (wintypes.HWND,)
+    _user32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+    _user32.GetClassNameW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+    _user32.EnumChildWindows.argtypes = (wintypes.HWND, _WNDENUMPROC, wintypes.LPARAM)
     _user32.GetWindow.restype = wintypes.HWND
     _user32.GetWindow.argtypes = (wintypes.HWND, wintypes.UINT)
     _user32.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
@@ -171,6 +174,42 @@ def windows_of(pid):
         _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
         if owner.value == pid and _user32.IsWindowVisible(hwnd) and not _user32.GetWindow(hwnd, GW_OWNER):
             found.append(hwnd)
+        return True
+
+    _user32.EnumWindows(_WNDENUMPROC(callback), 0)
+    return found
+
+
+def dialogs_of(pid):
+    """A process's visible message boxes (window class #32770): [(title, text)], the text from its child windows."""
+    if not IS_WINDOWS:
+        return []
+    found = []
+
+    def text_of(hwnd):
+        buffer = ctypes.create_unicode_buffer(2048)
+        _user32.GetWindowTextW(hwnd, buffer, len(buffer))
+        return buffer.value
+
+    def callback(hwnd, _):
+        owner = wintypes.DWORD()
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value != pid or not _user32.IsWindowVisible(hwnd):
+            return True
+        kind = ctypes.create_unicode_buffer(64)
+        _user32.GetClassNameW(hwnd, kind, len(kind))
+        if kind.value != "#32770":
+            return True
+        parts = []
+
+        def child(hwnd_child, _):
+            value = text_of(hwnd_child).strip()
+            if value and value not in ("OK", "&OK", "Cancel", "Yes", "&Yes", "No", "&No"):
+                parts.append(value)
+            return True
+
+        _user32.EnumChildWindows(hwnd, _WNDENUMPROC(child), 0)
+        found.append((text_of(hwnd), " ".join(" ".join(parts).split())))
         return True
 
     _user32.EnumWindows(_WNDENUMPROC(callback), 0)

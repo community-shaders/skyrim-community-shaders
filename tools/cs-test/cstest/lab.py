@@ -238,7 +238,10 @@ class Lab:
         game_data = Path(self.paths.game) / "Data"
         layers = [(game_data, "game")]
         layers += [(self.mod_source(m), "mod") for m in mods]
-        layers += [(self.paths.mods / stage_mod, "stage"), (self.mod_source(OVERWRITE), "overwrite")]
+        # No stage_mod: a run without Community Shaders (build.cs_off).
+        if stage_mod:
+            layers.append((self.paths.mods / stage_mod, "stage"))
+        layers.append((self.mod_source(OVERWRITE), "overwrite"))
         entries = {}
         for root, kind in layers:
             linkable = same_volume(root, self.root)
@@ -331,7 +334,73 @@ def plugins_of(folder):
     folder = Path(folder)
     if not folder.exists():
         return []
-    return [p.name for p in folder.iterdir() if p.is_file() and p.suffix.lower() in (".esp", ".esm", ".esl")]
+    return sorted(p.name for p in folder.iterdir() if p.is_file() and p.suffix.lower() in (".esp", ".esm", ".esl"))
+
+
+ESM_FLAG = 0x1
+LIGHT_FLAG = 0x200
+
+
+def plugin_header(path):
+    """A plugin's masters, and whether it loads among the masters (ESM or light flag, or an .esm or .esl file).
+
+    Reads the TES4 record's MAST subrecords. A file that is not a TES4 plugin has no masters."""
+    path = Path(path)
+    with open(path, "rb") as file:
+        data = file.read(65536)
+    is_master = path.suffix.lower() in (".esm", ".esl")
+    if len(data) < 24 or data[:4] != b"TES4":
+        return [], is_master
+    size = int.from_bytes(data[4:8], "little")
+    flags = int.from_bytes(data[8:12], "little")
+    masters = []
+    at, end = 24, min(24 + size, len(data))
+    while at + 6 <= end:
+        kind = data[at:at + 4]
+        length = int.from_bytes(data[at + 4:at + 6], "little")
+        if kind == b"MAST":
+            masters.append(data[at + 6:at + 6 + length].split(b"\0", 1)[0].decode("latin-1"))
+        at += 6 + length
+    return masters, is_master or bool(flags & (ESM_FLAG | LIGHT_FLAG))
+
+
+def order_plugins(plugins, available):
+    """The run-only plugins in load order: the master-flagged ones first, each after its masters, otherwise as given.
+
+    plugins: (name, path) pairs. available: lower-case names the run already loads (the profile's enabled plugins and the
+    game's own). Raises LabError for a master that nothing in the run loads."""
+    info = {name.lower(): (name, *plugin_header(path)) for name, path in plugins}
+    loaded = set(available)
+    order = []
+    for want_master in (True, False):
+        pending = [key for key, (_, _, is_master) in info.items() if is_master == want_master]
+        while pending:
+            ready = [key for key in pending if all(m.lower() in loaded for m in info[key][1])]
+            if not ready:
+                key = pending[0]
+                missing = [m for m in info[key][1] if m.lower() not in loaded and m.lower() not in info]
+                if missing:
+                    raise LabError(f"mods_on plugin {info[key][0]} needs {', '.join(missing)}, which this run does not load")
+                raise LabError(f"mods_on plugins {', '.join(info[k][0] for k in pending)}: their masters are in a cycle "
+                               "or a master-flagged plugin needs a plain one")
+            for key in ready:
+                order.append(info[key][0])
+                loaded.add(key)
+                pending.remove(key)
+    return order
+
+
+def enabled_plugins(paths, plugins_off=()):
+    """Lower-case names of the profile's enabled plugins and the game's own Data plugins, without plugins_off.
+
+    The game's own (Skyrim.esm, the DLC, Creation Club) load without a plugins.txt line."""
+    off = {p.lower() for p in plugins_off}
+    lines = (paths.profile_dir / "plugins.txt").read_text(encoding="utf-8-sig").splitlines()
+    names = {line[1:].strip().lower() for line in lines if line.startswith("*")}
+    data = Path(paths.game) / "Data"
+    if data.exists():
+        names |= {p.name.lower() for p in data.iterdir() if p.is_file() and p.suffix.lower() in (".esm", ".esl")}
+    return names - off
 
 
 def profile_flag(paths, name):
@@ -378,9 +447,11 @@ def empty_folder(folder, wait_s=30):
             time.sleep(1)
 
 
-def write_home(paths, slot, contract, prefs, plugins_off, set_ini_values, log=print):
+def write_home(paths, slot, contract, prefs, plugins_off, set_ini_values, log=print, plugins_on=()):
     """The slot's Documents and local AppData for one run: INIs (kept running unfocused), the one save it loads, plugins.txt and
-    the test file. The SKSE folder starts empty, so the run's logs are its own."""
+    the test file. The SKSE folder starts empty, so the run's logs are its own.
+
+    plugins.txt is the profile's without plugins_off, then plugins_on (already in load order) enabled after the profile's own."""
     for folder in (slot.skse, slot.saves):
         empty_folder(folder)
     source = ini_folder(paths)
@@ -414,6 +485,9 @@ def write_home(paths, slot, contract, prefs, plugins_off, set_ini_values, log=pr
     off = {p.lower() for p in plugins_off}
     lines = (paths.profile_dir / "plugins.txt").read_text(encoding="utf-8-sig").splitlines()
     kept = [line for line in lines if line.lstrip("*").strip().lower() not in off]
+    if plugins_on:
+        added = {p.lower() for p in plugins_on}
+        kept = [line for line in kept if line.lstrip("*").strip().lower() not in added] + [f"*{p}" for p in plugins_on]
     # Bytes, not text: text mode would turn each \r\n into \r\r\n, and the game would find no plugin by those names.
     (slot.local / "plugins.txt").write_bytes(("\r\n".join(kept) + "\r\n").encode("utf-8"))
     order = paths.profile_dir / "loadorder.txt"

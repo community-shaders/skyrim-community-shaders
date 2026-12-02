@@ -219,13 +219,66 @@ def test_a_killed_or_cold_run_keeps_nothing(fake):
 def test_mods_on_go_on_top_for_the_run(fake):
     lab = lab_mod.Lab(fake)
     _write(fake.mods / "LOD Output" / "meshes" / "lod.bto", "lod")
-    all_mods, mods, plugins_off = runner.mods_for_run(lab, {"mods_off": [], "mods_on": ["LOD Output"]}, log=lambda *_: None)
-    assert mods[-1] == "LOD Output" and "LOD Output" in all_mods and plugins_off == []
+    all_mods, mods, plugins_off, plugins_on = runner.mods_for_run(lab, {"mods_off": [], "mods_on": ["LOD Output"]}, log=lambda *_: None)
+    assert mods[-1] == "LOD Output" and "LOD Output" in all_mods and plugins_off == [] and plugins_on == []
     with pytest.raises(lab_mod.LabError):
         runner.mods_for_run(lab, {"mods_off": [], "mods_on": ["Missing Mod"]}, log=lambda *_: None)
-    _write(fake.mods / "Plugin Mod" / "Plugin.esp", "esp")
-    with pytest.raises(lab_mod.LabError):
-        runner.mods_for_run(lab, {"mods_off": [], "mods_on": ["Plugin Mod"]}, log=lambda *_: None)
+
+
+def plugin(path, masters=(), flags=0):
+    """A TES4 plugin header with its MAST subrecords (each followed by its DATA)."""
+    body = b"HEDR" + (12).to_bytes(2, "little") + bytes(12)
+    for master in masters:
+        name = master.encode() + b"\0"
+        body += b"MAST" + len(name).to_bytes(2, "little") + name + b"DATA" + (8).to_bytes(2, "little") + bytes(8)
+    data = b"TES4" + len(body).to_bytes(4, "little") + flags.to_bytes(4, "little") + bytes(12) + body
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def test_plugin_header_reads_masters_and_flags(tmp_path):
+    assert lab_mod.plugin_header(plugin(tmp_path / "A.esp", ["Skyrim.esm", "Update.esm"])) == (["Skyrim.esm", "Update.esm"], False)
+    assert lab_mod.plugin_header(plugin(tmp_path / "B.esp", flags=lab_mod.LIGHT_FLAG)) == ([], True)
+    assert lab_mod.plugin_header(plugin(tmp_path / "C.esl")) == ([], True)
+    (tmp_path / "D.esp").write_text("not a plugin")
+    assert lab_mod.plugin_header(tmp_path / "D.esp") == ([], False)
+
+
+def test_mods_on_plugins_follow_the_profile_in_master_order(fake):
+    lab = lab_mod.Lab(fake)
+    # Given in the wrong order: the .esp needs the other mod's .esp and a master-flagged .esp, which needs SkyUI's .esp.
+    plugin(fake.mods / "Mod B" / "B.esp", ["Skyrim.esm", "A.esp", "Flagged.esp"])
+    plugin(fake.mods / "Mod B" / "Flagged.esp", ["Skyrim.esm", "SomeMod.esp"], flags=lab_mod.ESM_FLAG)
+    plugin(fake.mods / "Mod A" / "A.esp", ["Skyrim.esm"])
+    plugin(fake.mods / "Mod A" / "Light.esl", ["Skyrim.esm"])
+    _, mods, _, plugins_on = runner.mods_for_run(lab, {"mods_off": [], "mods_on": ["Mod B", "Mod A"]}, log=lambda *_: None)
+    assert mods[-2:] == ["Mod B", "Mod A"]
+    assert plugins_on == ["Flagged.esp", "Light.esl", "A.esp", "B.esp"]
+    slot = lab.slot(0)
+    lab_mod.write_home(fake, slot, {"game": {"save": "autoload"}}, {}, [], runner.set_ini_values, log=lambda *_: None,
+                       plugins_on=plugins_on)
+    lines = (slot.local / "plugins.txt").read_text().splitlines()
+    assert lines[-5:] == ["*TerrainHelper.esp", "*Flagged.esp", "*Light.esl", "*A.esp", "*B.esp"]
+    # The profile's own plugins.txt is only read.
+    assert "Flagged" not in (fake.profile_dir / "plugins.txt").read_text()
+
+
+def test_mods_on_plugin_needs_its_masters(fake):
+    lab = lab_mod.Lab(fake)
+    plugin(fake.mods / "Needs SkyUI" / "N.esp", ["Skyrim.esm", "SkyUI_SE.esp"])
+    with pytest.raises(lab_mod.LabError, match="SkyUI_SE.esp"):
+        runner.mods_for_run(lab, {"mods_off": [], "mods_on": ["Needs SkyUI"]}, log=lambda *_: None)
+    # A master in a mod the run turns off is missing too.
+    plugin(fake.mods / "Needs Some" / "S.esp", ["SomeMod.esp"])
+    runner.mods_for_run(lab, {"mods_off": [], "mods_on": ["Needs Some"]}, log=lambda *_: None)
+    with pytest.raises(lab_mod.LabError, match="SomeMod.esp"):
+        runner.mods_for_run(lab, {"mods_off": ["Some Mod"], "mods_on": ["Needs Some"]}, log=lambda *_: None)
+
+
+def test_no_stage_layer_for_a_cs_off_run(fake):
+    entries = lab_mod.Lab(fake).data_entries(lab_mod.Lab(fake).enabled_mods(), None)
+    assert "skse/plugins/communityshaders.dll" not in entries and "skse/plugins/!cstestlab.dll" in entries
 
 
 def _write(path, text):

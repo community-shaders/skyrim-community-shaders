@@ -94,6 +94,8 @@ def watch(slot, contract, harness, gate=None, background=True, log=print, clock=
     start = clock()
     seen = set()
     try:
+        if harness.get("cs_off"):
+            return _watch_cs_off(slot, contract, harness, log, clock, sleep, start, gate, seen), None, sorted(seen)
         final, status = _watch_loop(slot, contract, harness, log, clock, sleep, watcher, status_path, start, gate, background, seen)
         return final, status, sorted(seen)
     finally:
@@ -145,6 +147,59 @@ def _start_presents(contract, harness, games, log):
     except OSError as error:
         log(f"  presents: {error}")
         harness["presents"] = False
+
+
+# build.cs_off: how often the watch looks for a message box while the game loads.
+DIALOG_CHECK_S = 5
+
+
+def _watch_cs_off(slot, contract, harness, log, clock, sleep, start, gate, seen, marker=None):
+    """build.cs_off: no status file. Passed once the game has run build.cs_off_s seconds after the lab helper's data-loaded."""
+    marker = marker or lab_mod.helper_marker
+    timeouts = contract.get("timeouts", {})
+    launch = timeouts.get("launch", 60)
+    load = launch + timeouts.get("load", 120)
+    loaded_at = None
+    game_seen = False
+    raised = set()
+    checked_at = 0.0
+    while True:
+        sleep(POLL_S)
+        t = clock() - start
+        games = procs.pids_of(slot.exe)
+        seen.update(games)
+        for pid in set(games) - raised:
+            raised.add(pid)
+            procs.raise_priority(pid)
+        if watch.cpu:
+            watch.cpu.sample(games[0] if games else None, loaded_at is not None)
+        game_seen = game_seen or bool(games)
+        if gate:
+            gate.check(games, game_seen)
+        phase = (marker(slot) or {}).get("phase")
+        if loaded_at is None and phase == "data-loaded":
+            loaded_at = t
+            log(f"  {t:6.1f} s  data-loaded (lab helper)")
+        if not game_seen:
+            if t > launch:
+                return Final("never-launched", f"no game process within {launch} s", "harness")
+            continue
+        if not games:
+            where = "after data-loaded" if loaded_at is not None else f"before data-loaded (helper phase {phase})"
+            return Final("crashed", f"the game ended {where}, CS off", "harness")
+        if loaded_at is not None and t - loaded_at >= harness.get("cs_off_s", 60):
+            return Final("passed", f"CS off: the game ran {harness.get('cs_off_s', 60)} s after data-loaded", "harness")
+        # A plugin that cannot load (a wrong game version, a missing dependency) often stops the game with a message box.
+        if loaded_at is None and t - checked_at >= DIALOG_CHECK_S:
+            checked_at = t
+            dialogs = procs.dialogs_of(games[0])
+            if dialogs:
+                title, text = dialogs[0]
+                return Final("never-loaded", f"CS off: the game shows a message box before data-loaded: {title}: {text}", "harness")
+        if loaded_at is None and t > load:
+            return Final("never-loaded", f"no data-loaded within {load} s, CS off (helper phase {phase})", "harness")
+        if t > harness.get("timeout_s", 600):
+            return Final("timeout", f"run.timeout_s {harness.get('timeout_s')} s ran out, CS off", "harness")
 
 
 def _watch_loop(slot, contract, harness, log, clock, sleep, watcher, status_path, start, gate, background, seen):
@@ -323,20 +378,22 @@ def set_ini_values(text, values):
 
 
 def mods_for_run(lab, harness, log=print):
-    """The enabled mods with the run's mods_on, those without its mods_off, and the plugin files of the mods it turns off.
+    """The enabled mods with the run's mods_on, those without its mods_off, the plugin files of the mods it turns off, and
+    the plugins of its mods_on in load order.
 
-    A mods_on mod goes on top of the enabled ones. It must have no plugin, since plugins.txt is the profile's."""
+    A mods_on mod goes on top of the enabled ones. Its plugins go into the slot's plugins.txt after the profile's own, the
+    master-flagged ones first and each after its masters; a master that nothing in the run loads is an error."""
     mods = lab.enabled_mods()
+    on = []
     for mod in harness.get("mods_on", []):
         folder = lab.paths.mods / mod
         if mod in mods:
             log(f"warning: mods_on names '{mod}', which the mod list already enables")
         elif not folder.is_dir():
             raise lab_mod.LabError(f"mods_on names '{mod}', but {folder} does not exist")
-        elif lab_mod.plugins_of(folder):
-            raise lab_mod.LabError(f"mods_on names '{mod}', which has plugins; enable it in the profile instead")
         else:
             mods.append(mod)
+            on.append(mod)
             log(f"Mod on for this run: {mod}")
     off = []
     for mod in harness["mods_off"]:
@@ -345,12 +402,16 @@ def mods_for_run(lab, harness, log=print):
         else:
             log(f"warning: no enabled mod '{mod}' in the mod list")
     plugins_off = [p for mod in off for p in lab_mod.plugins_of(lab.paths.mods / mod)]
-    return mods, [m for m in mods if m not in off], plugins_off
+    added = [(p, lab.paths.mods / mod / p) for mod in on if mod not in off for p in lab_mod.plugins_of(lab.paths.mods / mod)]
+    plugins_on = lab_mod.order_plugins(added, lab_mod.enabled_plugins(lab.paths, plugins_off)) if added else []
+    if plugins_on:
+        log(f"Plugins on for this run: {', '.join(plugins_on)}")
+    return mods, [m for m in mods if m not in off], plugins_off, plugins_on
 
 
 def prepare_slot(paths, lab, slot, stage, stage_mod, contract, harness, command, log=print):
     """The slot's game folder, its run-only files, its shader cache and its home. Returns the save it loads."""
-    all_mods, mods, plugins_off = mods_for_run(lab, harness, log)
+    all_mods, mods, plugins_off, plugins_on = mods_for_run(lab, harness, log)
     base = lab.lock("base", command)
     base.acquire(900, log=log, poll_s=0.5)
     try:
@@ -375,7 +436,8 @@ def prepare_slot(paths, lab, slot, stage, stage_mod, contract, harness, command,
     if harness["saved_settings"]:
         write_saved_settings(slot, harness["saved_settings"], log)
     lab_mod.prepare_cache(lab, slot, harness["shader_cache"] == "cold", log=log)
-    save = lab_mod.write_home(paths, slot, contract, harness["prefs_ini"], plugins_off, set_ini_values, log=log)
+    save = lab_mod.write_home(paths, slot, contract, harness["prefs_ini"], plugins_off, set_ini_values, log=log,
+                               plugins_on=plugins_on)
     log(f"Slot {slot.number}: home ready, save {save}" + (f"; plugins off: {', '.join(plugins_off)}" if plugins_off else ""))
     return save
 
@@ -473,7 +535,9 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         (run_dir / "resolved.json").write_text(json.dumps({**contract, "harness": harness, "stage": manifest, "lab": lab_info}, indent=2), encoding="utf-8")
         active = lab_mod.write_active(paths, run_id, harness["label"], slot, claim.numbers)
         log(f"{run_id}: lab slot {slot.number}{' (exclusive: every slot)' if exclusive else ''}")
-        prepare_slot(paths, lab, slot, stage, stage_mod, contract, harness, command, log)
+        if harness.get("cs_off"):
+            log("CS off: the slot gets no staged build; the run ends build.cs_off_s after data-loaded")
+        prepare_slot(paths, lab, slot, stage, None if harness.get("cs_off") else stage_mod, contract, harness, command, log)
 
         gate = lab_mod.LaunchGate(lab, slot, command, log=log)
         lab_mod.record_owner(slot, run_id, command)
@@ -529,20 +593,24 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         return {"outcome": final.outcome, "reason": final.reason}
 
     collected = collect.collect(slot.skse, run_dir, started, game_dir=slot.game, log=log)
+    if harness.get("mods_on") or harness.get("cs_off"):
+        collected["mod_logs"] = collect.collect_mod_logs(slot.skse, run_dir, started, paths.game_documents / "SKSE" / "skse64.log", log=log)
+        log(f"Mod logs kept in {run_dir / 'skse'}: {len(collected['mod_logs'])}")
     status_copy = slot.skse / STATUS_FILE
     if status_copy.exists() and collect.new_since(status_copy, started):
         shutil.copy2(status_copy, run_dir / "status.json")
-    refs = shotref.check_run(paths, harness["shot_refs"], contract["name"], run_dir) if final.outcome == "passed" else {"checked": False}
+    refs = shotref.check_run(paths, harness["shot_refs"], contract["name"], run_dir) if final.outcome == "passed" and not harness.get("cs_off") else {"checked": False}
     for shot in refs.get("unreferenced", []):
         log(f"shot {shot}: no reference for {contract['name']}/{shot} (cs_test.py ref accept {run_dir.name})")
-    bursts = flicker.check_run(contract, harness, run_dir) if final.outcome == "passed" else {"bursts": {}, "failures": []}
+    bursts = flicker.check_run(contract, harness, run_dir) if final.outcome == "passed" and not harness.get("cs_off") else {"bursts": {}, "failures": []}
     for name, found in bursts["bursts"].items():
         for text_line in flicker.lines(name, found):
             log(text_line)
     cpu = watch.cpu.result() if watch.cpu else None
     sched = census_result(run_dir, harness, cpu, log) if watch.census else None
     watch.census = None
-    final = check_expectations(contract, run_dir, status, final, refs, bursts, sched, harness.get("affinity") or os.cpu_count() or 0)
+    if not harness.get("cs_off"):
+        final = check_expectations(contract, run_dir, status, final, refs, bursts, sched, harness.get("affinity") or os.cpu_count() or 0)
     scan = collect.scan_log(run_dir / LOG_FILE)
     fault = ((status or {}).get("fault") or {}).get("address") or scan["fault_address"]
     shots = collect.shots_in(run_dir)

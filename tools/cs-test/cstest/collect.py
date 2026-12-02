@@ -185,6 +185,31 @@ SKSE_FILES = [
 BOUNDED_LOGS = [re.compile(r"^CommunityShaders\.log$"), re.compile(r"^SkyrimSE_[a-z0-9]+\.log$")]
 
 
+def collect_mod_logs(skse, run_dir, start_ts, skse_log=None, log=print):
+    """Every other plugin's log from the slot's SKSE folder (and its subfolders) into run_dir/skse, for runs that turn mods
+    on (game.mods_on) or CS off. skse_log: SKSE's own skse64.log, which stays in the user's Documents (the lab helper loads
+    after it is opened), so another run started at the same time may have written it. Returns the names kept."""
+    skse, out = Path(skse), Path(run_dir) / "skse"
+    kept = []
+    sources = [p for p in skse.rglob("*.log")] if skse.exists() else []
+    if skse_log and Path(skse_log).exists():
+        sources.append(Path(skse_log))
+    for path in sorted(sources):
+        if not path.is_file() or not new_since(path, start_ts):
+            continue
+        name = path.name if path == skse_log or path.parent == skse else str(path.relative_to(skse)).replace("\\", "/")
+        if path.parent == skse and any(p.match(path.name) for p in BOUNDED_LOGS):
+            continue
+        target = out / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            bounded_copy(path, target)
+            kept.append(name)
+        except OSError as error:
+            log(f"Could not copy {name}: {error}")
+    return kept
+
+
 def game_dir_from_log(log):
     try:
         with open(log, encoding="utf-8", errors="replace") as f:

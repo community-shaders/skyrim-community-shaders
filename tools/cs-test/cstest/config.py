@@ -27,10 +27,14 @@ FIXED = {
     # run.timing: a timing run. It takes the lab's timing hold for its length, so lab builds wait (holds.py).
     "run": {"timeout_s": int, "label": str, "stall_s": int, "exclusive": bool, "census": bool, "affinity": int, "presents": bool,
             "timing": bool},
-    "build": {"stage": str, "shader_cache": str},
+    # build.cs_off: the slot gets no staged build (no Community Shaders, no DXVK: the game's own D3D11). Steps, shots and the
+    # status file are CS's, so the run only waits build.cs_off_s seconds after the lab helper's data-loaded, then ends the game
+    # and keeps every SKSE log: a load check for other mods.
+    "build": {"stage": str, "shader_cache": str, "cs_off": bool, "cs_off_s": int},
     # game.data_files: folders under tools/cs-test/data copied into the slot's Data for the run only (test-only assets).
     # game.god_mode: a console "tgm" at world-ready before the config's own world-ready steps (see god_mode_steps).
-    # game.mods_on: MO2 mods the profile leaves disabled, put on top of the enabled ones for the run only (plugin-free mods only).
+    # game.mods_on: MO2 mods the profile leaves disabled, put on top of the enabled ones for the run only. Their plugins go into
+    # the slot's plugins.txt after the profile's own, for the run only.
     "game": {"save": str, "cell": str, "mods_off": list, "mods_on": list, "autoload_mod": str, "uncapped": bool, "data_files": list, "god_mode": bool},
     "timeouts": {"launch": int, "compile": int, "load": int, "step_wait": int},
     # expect.shot_refs: the shots compared with their kept references after a passed run (shotref.py); expect.flicker: the
@@ -365,6 +369,8 @@ def flatten(merged, schema, name):
     harness = {
         "stage": build.get("stage", ""),
         "shader_cache": build.get("shader_cache", "warm"),
+        "cs_off": bool(build.get("cs_off", False)),
+        "cs_off_s": build.get("cs_off_s", 60),
         "mods_off": mods_off,
         "mods_on": list(game.get("mods_on", [])),
         "uncapped": uncapped,

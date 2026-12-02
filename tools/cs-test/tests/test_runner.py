@@ -379,3 +379,42 @@ def test_scheduler_sized_for_the_run_cpus(fake, game):
     game.log_extra = "[15:22:17.000] [1] [I] [Scheduler] oneTBB: 4 CPUs, 2 workers (2 hot threads); at once: ...\n"
     result = runner.run(fake, "guest+quick", ["run.affinity=4"], stage="p35", log=lambda *_: None)
     assert result["outcome"] == "passed", result["reason"]
+
+
+def test_cs_off_run_has_no_staged_build_and_keeps_mod_logs(fake, game, monkeypatch):
+    plain = game.launch
+
+    def launch(slot, log=print, affinity=0):
+        plain(slot, log, affinity)
+        (slot.skse / "TrueHUD.log").write_text("TrueHUD loaded")
+        (slot.skse / "Sub").mkdir(exist_ok=True)
+        (slot.skse / "Sub" / "Deep.log").write_text("deep")
+
+    monkeypatch.setattr(lab_mod, "launch", launch)
+    game.exit_after_outcome = False
+    (fake.mods / "Some HUD").mkdir()
+    (fake.mods / "Some HUD" / "HUD.esl").write_text("not a real plugin")
+    result = runner.run(fake, "quick", ["build.cs_off=true", "build.cs_off_s=0", 'game.mods_on=["Some HUD"]'], stage="p35",
+                        log=lambda *_: None)
+    assert result["outcome"] == "passed", result["reason"]
+    assert "SKSE/Plugins/CommunityShaders.dll" not in game.seen_data and "SKSE/Plugins/!CSTestLab.dll" in game.seen_data
+    assert game.seen_plugins.splitlines()[-1] == "*HUD.esl"
+    run_dir = fake.runs / result["run_id"]
+    assert (run_dir / "skse" / "TrueHUD.log").read_text() == "TrueHUD loaded" and (run_dir / "skse" / "Sub" / "Deep.log").exists()
+    assert not (run_dir / "skse" / "CommunityShaders.log").exists()
+    assert game.stopped == [111]
+
+
+def test_cs_off_run_crash_before_data_loaded(fake, game, monkeypatch):
+    game.die = True
+    monkeypatch.setattr(lab_mod, "helper_marker", lambda slot: None)
+    result = runner.run(fake, "quick", ["build.cs_off=true"], stage="p35", log=lambda *_: None)
+    assert result["outcome"] == "crashed" and "before data-loaded" in result["reason"]
+
+
+def test_cs_off_run_names_a_message_box(fake, game, monkeypatch):
+    monkeypatch.setattr(lab_mod, "helper_marker", lambda slot: {"phase": "loaded"})
+    monkeypatch.setattr(runner, "DIALOG_CHECK_S", 0)
+    monkeypatch.setattr(procs, "dialogs_of", lambda pid: [("SmoothCam.dll", "Unsupported address library format: 2")])
+    result = runner.run(fake, "quick", ["build.cs_off=true"], stage="p35", log=lambda *_: None)
+    assert result["outcome"] == "never-loaded" and "SmoothCam.dll: Unsupported address library format" in result["reason"]
