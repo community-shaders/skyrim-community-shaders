@@ -1620,7 +1620,28 @@ namespace DCLF::WriterPublish
 			}
 		}
 
-		/** NiAVObject::Update (SE 68900 / AE 70251): an NPC's 3D root updated by any caller publishes as actor-update. */
+		/**
+		* NiAVObject::Update (SE 68900 / AE 70251) through SWF_HOOK_OBJECT_UPDATE's POST, on the writer's thread after its write: an actor's 3D
+		* root updated by any caller outside the actor's own publishing writers publishes the actor (the main thread's records reach the next
+		* frame's take, and the sync point publishes it again, which also sees geometries FrameValues lists later). Any other node publishes
+		* the bounds above it: the task pool's 3D tasks and a flickering light's update move the root's bound and the lights under it.
+		*/
+		void OnObjectUpdate(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
+		{
+			if (Actors::t_inWriter)
+				return;
+			auto* object = SceneWriter::Arg<RE::NiAVObject*>(a_event, 0);
+			auto* owner = object ? object->GetUserData() : nullptr;
+			if (owner && owner->GetFormType() == RE::FormType::ActorCharacter && owner->Get3D() == object && PublishesActors()) {
+				Actors::MarkDirty(owner->GetFormID(), true);
+				Actors::Publish(owner, ActorSource::Foreign);
+			} else if (owner)
+				ScenePublish::PublishBounds(owner);
+			else if (object)
+				ScenePublish::PublishBounds(object);
+		}
+
+		/** NiAVObject::Update (SE 68900 / AE 70251) in CS_WRITER_OBSERVE: the census of who updates NPC roots, by return address. */
 		struct ObjectUpdate
 		{
 			static void thunk(RE::NiAVObject* a_object, RE::NiUpdateData* a_data)
@@ -1628,17 +1649,6 @@ namespace DCLF::WriterPublish
 				func(a_object, a_data);
 				auto* owner = a_object ? a_object->GetUserData() : nullptr;
 				const bool actorRoot = owner && owner->GetFormType() == RE::FormType::ActorCharacter && owner->Get3D() == a_object;
-				// The actor family: a root update outside the actor's own publishing writers publishes the actor here, on the writer's
-				// thread after its write (the main thread's records reach the next frame's take), and again at the sync point, which
-				// also sees geometries FrameValues lists later.
-				if (actorRoot && PublishesActors() && !Actors::t_inWriter) {
-					Actors::MarkDirty(owner->GetFormID(), true);
-					Actors::Publish(owner, ActorSource::Foreign);
-				} else if (owner && !Actors::t_inWriter)
-					// A node under a reference updated on its own (the task pool's 3D tasks): its upward pass moved the root's bound.
-					ScenePublish::PublishBounds(owner);
-				if (!Observe())
-					return;
 				const bool npcRoot = actorRoot && !owner->IsPlayerRef();
 				Simulation::Lane::NoteSceneWrite(npcRoot, reinterpret_cast<std::uintptr_t>(_ReturnAddress()));
 				if (!npcRoot)
@@ -2003,9 +2013,7 @@ namespace DCLF::WriterPublish
 		stl::detour_thunk<Actors::ActorBody>(REL::RelocationID(40367, 41381));
 		Simulation::Lane::SetAfterWriter(&Actors::PublishAfterWriter);
 		stl::detour_thunk<Actors::PlayerUpdate3D>(REL::RelocationID(39446, 40522));
-		// Observe mode's Install hooks NiAVObject::Update itself, and its thunk marks the actors too.
-		if (!Observing())
-			stl::detour_thunk<ObjectUpdate>(REL::RelocationID(68900, 70251));
+		// Root updates by other callers publish through SWF_HOOK_OBJECT_UPDATE (SubscribeObjectWriters).
 		if (!Actors::ActorBody::func.address() || !Actors::PlayerUpdate3D::func.address())
 			SKSE::stl::report_and_fail("simulation snapshot: the actor family's writers could not be detoured");
 		logger::info("[SimPub] actors: publishing at the per-actor world pass job (SE 40367 / AE 41381), the player's 3D update (SE 39446 / AE 40522) "
@@ -2292,8 +2300,16 @@ namespace DCLF::WriterPublish
 
 	void SubscribeObjectWriters()
 	{
-		if (Simulation::Publication::Publishes(Simulation::Publication::Family::Objects) && !REL::Module::IsVR())
+		using Simulation::Publication::Family;
+		if (REL::Module::IsVR())
+			return;
+		if (Simulation::Publication::Publishes(Family::Objects))
 			Objects::SubscribeWriters();
+		if (Simulation::Publication::Publishes(Family::Actors) || Simulation::Publication::Publishes(Family::Scene)) {
+			const auto* api = SceneWriter::Api();
+			if (!api || api->abiMinor < 8 || !SceneWriter::SubscribeCall(SWF_HOOK_OBJECT_UPDATE, &OnObjectUpdate, SWF_PHASE_POST))
+				::RenderGraph::Fatal("simulation snapshot", "the actor and scene families need SceneWriterFramework's object update (SWF_HOOK_OBJECT_UPDATE, ABI minor 8)");
+		}
 	}
 
 	const ObjectTable* ReadObjects(const Simulation::Publication::Step* a_step)

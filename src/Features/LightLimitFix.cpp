@@ -626,6 +626,10 @@ RE::NiPointLight* LightLimitFix::CreatePointLight::thunk(RE::TESObjectLIGH* ligh
 
 	if (ligh && root && niLight)
 		SetExtLightData(niLight, ligh);
+	// GenDynamic writes the light's fade and attenuation after it queued the light, and the extension data above: the scene family's
+	// record of it is read again here, on the creating thread.
+	if (niLight)
+		DCLF::ScenePublish::NoteLightWritten(niLight);
 
 	return niLight;
 }
@@ -780,7 +784,8 @@ void LightLimitFix::ReadLights(RE::ShadowSceneNode* a_node, std::vector<Captured
 			const PublishedLightValues values{ { record.diffuse[0], record.diffuse[1], record.diffuse[2] }, record.radius, record.fade };
 			light.data = ProcessLight(bsLight, niLight, &values);
 			light.position = { record.position[0], record.position[1], record.position[2] };
-			light.lodDimmer = record.lodDimmer;
+			// The LOD dimmer is the main thread's (BSLight::CullAndFade, once a drawn frame), read here on it.
+			light.lodDimmer = bsLight->lodDimmer;
 			// An inverse-square light's radius is the one ProcessLight computes and stores in the NiLight; the record holds the engine's.
 			light.lightRadius = light.data.lightFlags.any(LightFlags::InverseSquare) && bsLight->pointLight ? light.data.radius : record.radius;
 		} else {
