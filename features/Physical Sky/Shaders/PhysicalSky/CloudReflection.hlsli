@@ -10,6 +10,17 @@ groupshared float4 ReflectionMotion[CloudReflectionSegments];
 groupshared float2 ReflectionLightning[CloudReflectionSegments];
 groupshared uint ReflectionUpperVisible;
 
+/** @brief The low layer of one trace texel, handed to the upper-layer dispatch at full precision. */
+struct CloudReflectionLayer
+{
+	float4 color;
+	float4 metadata;
+	float4 motion;
+	float2 lightning;
+	float transmission;
+};
+RWStructuredBuffer<CloudReflectionLayer> RWCloudReflectionLower : register(u4);
+
 // Both layers use the same ordered reduction and shared-memory storage.
 // Direct and forward transport retain their own transmission coefficients.
 void ReduceCloudReflection(VolumetricCloudResult value, uint lane)
@@ -75,39 +86,81 @@ void TrimUpperCloudReflection(inout VolumetricCloudResult value, uint lane)
 	GroupMemoryBarrierWithGroupSync();
 }
 
-// One group integrates one reflection ray, including the middle layer.
+struct CloudReflectionRay
+{
+	float3 direction;
+	float3 eye;
+	float2 jitter;
+	float footprint;
+	float2 stratum;
+	uint layerIndex;
+};
+
+CloudReflectionRay MakeCloudReflectionRay(uint3 pixel, uint3 dimensions, uint lane)
+{
+	const VolumetricCloudData info = VolumetricCloudBuffer[0];
+	const uint2 fullPixel = pixel.xy * 4u + CloudPhaseOffset();
+	CloudReflectionRay ray;
+	ray.direction = CloudCubeDirection(fullPixel, pixel.z, dimensions.x * 4u);
+	ray.eye = FrameBuffer::CameraPosAdjust.xyz - float3(0, 0, info.bottomZ);
+	const uint2 seed = fullPixel + uint2(pixel.z * dimensions.x * 4u, 0);
+	ray.jitter = float2(CloudTemporalMarchHash(seed, info.cloudFrameIndex), CloudSpatialMarchHash(seed));
+	const float cosine = max(max(abs(ray.direction.x), abs(ray.direction.y)), abs(ray.direction.z));
+	ray.footprint = 2.0 * cosine / (dimensions.x * 4u);
+	ray.stratum = float2(lane, lane + 1u) / float(CloudReflectionSegments);
+	ray.layerIndex = pixel.x + dimensions.x * (pixel.y + dimensions.y * pixel.z);
+	return ray;
+}
+
+// One group integrates one reflection ray through the low layer.
+// renderCubemapUpper adds the middle layer and writes the textures.
 [numthreads(64, 1, 1)] void renderCubemap(uint3 pixel : SV_GroupID, uint lane : SV_GroupIndex) {
 	uint3 dimensions;
 	RWTexCubeTr.GetDimensions(dimensions.x, dimensions.y, dimensions.z);
 	if (any(pixel >= dimensions))
 		return;
-	const VolumetricCloudData info = VolumetricCloudBuffer[0];
-	const uint2 fullPixel = pixel.xy * 4u + CloudPhaseOffset();
-	const float3 direction = CloudCubeDirection(fullPixel, pixel.z, dimensions.x * 4u);
-	const float3 eye = FrameBuffer::CameraPosAdjust.xyz - float3(0, 0, info.bottomZ);
-	const uint2 seed = fullPixel + uint2(pixel.z * dimensions.x * 4u, 0);
-	const float2 jitter = float2(CloudTemporalMarchHash(seed, info.cloudFrameIndex), CloudSpatialMarchHash(seed));
-	const float cosine = max(max(abs(direction.x), abs(direction.y)), abs(direction.z));
-	const float footprint = 2.0 * cosine / (dimensions.x * 4u);
-	const float2 stratum = float2(lane, lane + 1u) / float(CloudReflectionSegments);
-	const VolumetricCloudResult value = RenderVolumetricCloudRay(direction, eye, 0.0, jitter, 0.0, 0.0, footprint, stratum);
+	const CloudReflectionRay ray = MakeCloudReflectionRay(pixel, dimensions, lane);
+	const VolumetricCloudResult value = RenderVolumetricCloudRay(ray.direction, ray.eye, 0.0, ray.jitter, 0.0, 0.0, ray.footprint, ray.stratum);
 	ReduceCloudReflection(value, lane);
+	if (lane != 0u)
+		return;
+
+	// Keep the cloud source independent of foreground air. Reflection composition
+	// applies either the shared reflection medium or the legacy AP at this depth.
+	const VolumetricCloudResult lower = ResolveCloudReflection();
+	CloudReflectionLayer layer;
+	layer.transmission = lower.transmittance.x;
+	const float opacity = 1.0 - layer.transmission;
+	layer.color = float4(lower.lum, opacity);
+	layer.metadata = float4(EncodeCloudDepth(lower.cloud_depth), 0.0, lower.motionMetadata * opacity);
+	layer.motion = lower.stormMotion;
+	layer.lightning = lower.lightning;
+	RWCloudReflectionLower[ray.layerIndex] = layer;
+}
+
+	[numthreads(64, 1, 1)] void renderCubemapUpper(uint3 pixel : SV_GroupID, uint lane : SV_GroupIndex)
+{
+	uint3 dimensions;
+	RWTexCubeTr.GetDimensions(dimensions.x, dimensions.y, dimensions.z);
+	if (any(pixel >= dimensions))
+		return;
+	const VolumetricCloudData info = VolumetricCloudBuffer[0];
+	const CloudReflectionRay ray = MakeCloudReflectionRay(pixel, dimensions, lane);
 	bool hasUpper = info.middleLayer.z > 0.0 || info.cirrusEnabled != 0u;
-	VolumetricCloudResult lower = (VolumetricCloudResult)0;
+	CloudReflectionLayer layer = (CloudReflectionLayer)0;
 	if (lane == 0u) {
-		lower = ResolveCloudReflection();
+		layer = RWCloudReflectionLower[ray.layerIndex];
 		if (hasUpper) {
-			const float first = UpperCloudFirstDistance(eye, direction, 0.0);
-			ReflectionUpperVisible = first < 1e30 && (lower.transmittance.x > 0.0 || !UpperCloudOccluded(first, EncodeCloudDepth(lower.cloud_depth)));
+			const float first = UpperCloudFirstDistance(ray.eye, ray.direction, 0.0);
+			ReflectionUpperVisible = first < 1e30 && (layer.transmission > 0.0 || !UpperCloudOccluded(first, layer.metadata.x));
 		}
 	}
 	VolumetricCloudResult upper = (VolumetricCloudResult)0;
 	if (hasUpper) {
-		// Lane zero must finish reading the low layer before reusing its storage.
 		GroupMemoryBarrierWithGroupSync();
 		hasUpper = ReflectionUpperVisible != 0u;
 		if (hasUpper) {
-			VolumetricCloudResult segment = RenderUpperCloudRay(direction, eye, 0.0, jitter.y, footprint, stratum);
+			VolumetricCloudResult segment = RenderUpperCloudRay(ray.direction, ray.eye, 0.0, ray.jitter.y, ray.footprint, ray.stratum);
 			TrimUpperCloudReflection(segment, lane);
 			ReduceCloudReflection(segment, lane);
 			if (lane == 0u)
@@ -117,21 +170,13 @@ void TrimUpperCloudReflection(inout VolumetricCloudResult value, uint lane)
 	if (lane != 0u)
 		return;
 
-	// Keep the cloud source independent of foreground air. Reflection composition
-	// applies either the shared reflection medium or the legacy AP at this depth.
-	float combinedTransmission = lower.transmittance.x;
-	const float opacity = 1.0 - combinedTransmission;
-	float4 color = float4(lower.lum, opacity);
-	float4 metadata = float4(EncodeCloudDepth(lower.cloud_depth), 0.0, lower.motionMetadata * opacity);
-	float4 motion = lower.stormMotion;
-	float2 lightning = lower.lightning;
 	if (hasUpper)
-		CompositeUpperCloud(upper, combinedTransmission, color, metadata, motion, lightning);
-	RWTexCubeTr[pixel] = combinedTransmission;
-	RWTexCubeLum[pixel] = color;
-	RWLightningCubeMask[pixel] = min(lightning, 65504.0);
-	RWCubeStormMotion[pixel] = motion;
-	RWTexCubeAux[pixel] = metadata;
+		CompositeUpperCloud(upper, layer.transmission, layer.color, layer.metadata, layer.motion, layer.lightning);
+	RWTexCubeTr[pixel] = layer.transmission;
+	RWTexCubeLum[pixel] = layer.color;
+	RWLightningCubeMask[pixel] = min(layer.lightning, 65504.0);
+	RWCubeStormMotion[pixel] = layer.motion;
+	RWTexCubeAux[pixel] = layer.metadata;
 }
 #endif
 #endif
