@@ -406,6 +406,16 @@
 			"description": "off|frustum|occlusion (default): GPU culling, the live toggle's seed"
 		},
 		{
+			"name": "CS_DCLF_EFFECT_PARTICLES_OBSERVE",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "1: in guest, compares the effect particles' constants native computes with the engine's, and logs each draw's engine state once"
+		},
+		{
 			"name": "CS_DCLF_EFFECT_RIGID_SKINS",
 			"key": "",
 			"type": "bool",
@@ -776,16 +786,6 @@
 			"description": "N: the log gives every draw's latched constants and the frame rows of the first frame with N world membrane draws or more"
 		},
 		{
-			"name": "CS_DCLF_EFFECT_PARTICLES_OBSERVE",
-			"key": "",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "dclf",
-			"description": "1: in guest, compares the effect particles' constants native computes with the engine's, and logs each draw's engine state once"
-		},
-		{
 			"name": "CS_DISABLE_FEATURES",
 			"key": "cs.disable_features",
 			"type": "string",
@@ -994,6 +994,16 @@
 			"kind": "other",
 			"family": "cs",
 			"description": "seconds without progress before the hang watchdog writes its report (default 15)"
+		},
+		{
+			"name": "CS_HAVOK_KEEP_STEP_TIME",
+			"key": "cs.havok_keep_step_time",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "0: a decoupled lane step loses the time over Havok's psi-step cap again (physics ran 20-25% slow with SSE Display Tweaks); on by default, whatever CS_HAVOK_SPLIT is (havokq.md)"
 		},
 		{
 			"name": "CS_HAVOK_PROBES",

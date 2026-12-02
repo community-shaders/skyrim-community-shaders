@@ -37,7 +37,11 @@ namespace Simulation::Physics
 	/** @brief At kDataLoaded: the listener hooks and the test command. */
 	void OnDataLoaded();
 
-	/** @brief Main thread, right after a decoupled lane step's bhkWorld::SetFrameDelta call: the step's time inputs for the set. */
+	/**
+	 * @brief Main thread, right after a decoupled lane step's bhkWorld::SetFrameDelta call. Keeps the lane step's whole time in
+	 * the Havok step against the psi-step cap (on unless CS_HAVOK_KEEP_STEP_TIME=0, whatever CS_HAVOK_SPLIT is), then records
+	 * the step's time inputs for the input set.
+	 */
 	void OnLaneStepTime() noexcept;
 
 	/** @brief Main thread, a test mark: logs the segment's tables and starts a new segment named a_label. */

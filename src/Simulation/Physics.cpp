@@ -995,26 +995,52 @@ namespace Simulation::Physics
 		return split == Split::Queue || split == Split::Async;
 	}
 
+	namespace
+	{
+		/**
+		 * @brief Gives a decoupled lane step its whole time in the Havok step, whatever CS_HAVOK_SPLIT is.
+		 *
+		 * Why it exists: Havok splits each step into at most uMaxNumPhysicsStepsPerUpdate psi steps, each no longer than the step
+		 * size. SSE Display Tweaks sets that size (fMaxTime) from the main passes' frame time. A decoupled lane step covers several
+		 * main passes, so its time is longer than the cap allows: Havok drops the rest into the carry, and the main-only passes'
+		 * own SetFrameDelta calls spend it. Physics then ran 20-25% slow (10 s of lane time advanced the world 7.5-8 s; havokq.md).
+		 * The lane step takes its whole time in the same number of psi steps, as the engine would at the lane's rate, with each
+		 * psi step at most 1/30 s. On by default; CS_HAVOK_KEEP_STEP_TIME=0 restores the engine's cap.
+		 */
+		void KeepLaneStepTime() noexcept
+		{
+			static const bool s_on = Switches::Value("CS_HAVOK_KEEP_STEP_TIME") != "0";
+			static const bool s_supported = [] {
+				const auto version = REL::Module::get().version();
+				return !REL::Module::IsVR() && (version == REL::Version(1, 6, 1170, 0) || version == REL::Version(1, 5, 97, 0));
+			}();
+			if (!s_on || !s_supported)
+				return;
+			static auto* const frameDelta = reinterpret_cast<float*>(REL::RelocationID(512261, 389089).address());
+			static auto* const stepSize = reinterpret_cast<float*>(REL::RelocationID(512263, 389091).address());
+			static auto* const carry = reinterpret_cast<float*>(REL::RelocationID(525047, 411517).address());
+			static const auto* const maxSteps = reinterpret_cast<const std::uint32_t*>(REL::RelocationID(512291, 389139).address());
+			if (*carry <= 1e-6f || *maxSteps == 0)
+				return;
+			const float want = *frameDelta + *carry;
+			const float size = want / static_cast<float>(*maxSteps);
+			if (size > 1.0f / 30.0f)
+				return;
+			*stepSize = (std::max)(*stepSize, size);
+			*frameDelta = want;
+			*carry = 0.0f;
+			if (g_installed && Counting())
+				g_stats.capRaised.fetch_add(1, std::memory_order_relaxed);
+		}
+	}
+
 	void OnLaneStepTime() noexcept
 	{
+		if (g_installed && g_frameDelta && Counting())
+			g_stats.laneUs.fetch_add(static_cast<std::uint64_t>(g_frameDelta[1] * 1e6f), std::memory_order_relaxed);
+		KeepLaneStepTime();
 		if (!g_installed || !g_frameDelta)
 			return;
-		if (Counting())
-			g_stats.laneUs.fetch_add(static_cast<std::uint64_t>(g_frameDelta[1] * 1e6f), std::memory_order_relaxed);
-		if (g_queue && *g_carry > 1e-6f && *g_maxSteps) {
-			// The cap (uMaxNumPhysicsStepsPerUpdate psi steps) dropped part of the lane step: its psi step follows the main passes' rate
-			// (SSE Display Tweaks sets fMaxTime from the frame time), and the main-only passes' own SetFrameDelta calls spend the carry. The
-			// lane step takes its whole time in the same number of psi steps, as the engine would at the lane's rate, up to 1/30 s each.
-			const float want = *g_frameDelta + *g_carry;
-			const float size = want / static_cast<float>(*g_maxSteps);
-			if (size <= 1.0f / 30.0f) {
-				*g_stepSize = (std::max)(*g_stepSize, size);
-				*g_frameDelta = want;
-				*g_carry = 0.0f;
-				if (Counting())
-					g_stats.capRaised.fetch_add(1, std::memory_order_relaxed);
-			}
-		}
 		g_laneFrameDelta.store(*g_frameDelta, std::memory_order_relaxed);
 		if (!g_queue)
 			return;
