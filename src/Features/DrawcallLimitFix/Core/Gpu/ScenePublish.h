@@ -38,9 +38,14 @@ namespace DCLF::SceneCapture
 * - **The kept set.** FrameValues' sampling job hands its kept geometries (movers and the roots' dependents, with their listed roots)
 *   to Keep whenever its plans change the set. Before it does, it seeds the records of the geometries new to the set (SeedKept): the
 *   sampling job reads the engine inside its copy group member, off the main thread.
-* - **The seal and the takes read no engine memory.** At the lane's seal (main thread) the entries whose records changed are composed
-*   again from the records into the step's table. At a take between seals the player's and projectiles' entries (written on the main
-*   thread between seals) and the entries under a fade node whose fade changed are composed again, into an overlay.
+* - **The composer, off the main thread.** A changed record wakes a lane on the workers that composes the entries reading it again from
+*   the records, outside the state lock, and applies them under it (a burst of writes makes a pass every 0.1 ms at most; a wake is
+*   posted for the gap's end). A newer kept set is installed there too. Each composition is stamped when it starts, so an older one never
+*   overwrites a newer one.
+* - **The seal and the takes read no engine memory.** At the lane's seal (main thread) the seal waits for a composer pass between its
+*   drain and its apply, composes what changed since the composer's last drain, and copies the values into the step's table. At a take
+*   between seals the player's and projectiles' entries (written on the main thread between seals) and the entries under a fade node
+*   whose fade changed are composed again, into an overlay against the table.
 * - **Read** (CS_SIM_SNAPSHOT=read with scene): FrameValues' sampling takes a kept geometry's other half from the job's step. A geometry
 *   with no record is read live and counted. A new table makes the rows whose record changed due.
 * - **Observe**: the sampling job reads live as before and compares with the job's step, counting by field and naming examples.
@@ -88,6 +93,7 @@ namespace DCLF::ScenePublish
 		std::uint32_t duplicates = 0;  // a geometry kept twice under the same listed root: its first entry stands
 		std::uint64_t buildNs = 0;     // the sampling job's time to make it and seed its new geometries
 		std::uint32_t seeded = 0;      // entries new to this set, whose records the sampling job seeded
+		bool seedAtSeal = false;       // free: the seal seeds it (no copy group holds the engine's writers while the sampling job runs)
 		Kept() = default;
 		Kept(const Kept&) = delete;
 		Kept& operator=(const Kept&) = delete;

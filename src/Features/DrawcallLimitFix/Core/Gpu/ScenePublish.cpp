@@ -49,6 +49,17 @@ namespace DCLF::ScenePublish
 		// Observe's diagnostics: what is publishing bounds on this thread (2 a writer's publish, 3 the particles job's end, 0 a root update).
 		thread_local std::uint8_t t_boundSource = 2;
 
+		/** @brief A record changed: the composer composes the entries that read it, off the main thread. Defined with the composer. */
+		void Wake();
+
+		/** @brief Which dirty keys a drain takes. */
+		enum class Drain : std::uint8_t
+		{
+			Fade,     // a take's: the fade-dirty keys
+			Changed,  // the composer's: every other record change
+			All       // the seal's: both
+		};
+
 		/** @brief A watched node: its world bound and, for a BSFadeNode, its fade values. */
 		struct NodeValues
 		{
@@ -117,7 +128,7 @@ namespace DCLF::ScenePublish
 				it->second.seq = a_seq;
 				if (!a_write(it->second.values))
 					return true;
-				(a_fade ? shard.fadeDirty : shard.dirty).push_back(a_key);
+				Mark(shard, a_key, a_fade);
 				return true;
 			}
 
@@ -135,7 +146,7 @@ namespace DCLF::ScenePublish
 					return false;
 				it->second.seq = NextSeq();
 				if (a_write(it->second.values))
-					(a_fade ? shard.fadeDirty : shard.dirty).push_back(a_key);
+					Mark(shard, a_key, a_fade);
 				return true;
 			}
 
@@ -158,14 +169,19 @@ namespace DCLF::ScenePublish
 				return true;
 			}
 
-			/** @brief Takes the dirty keys (a_all) or only the fade-dirty ones. */
-			void TakeDirty(std::vector<const void*>& a_out, bool a_all)
+			/** @brief Takes the dirty keys a_drain names. Only the shards marked since the last drain are locked. */
+			void TakeDirty(std::vector<const void*>& a_out, Drain a_drain)
 			{
-				for (auto& shard : shards) {
+				const std::uint32_t mask = (a_drain != Drain::Changed ? fadeMask.exchange(0, std::memory_order_acq_rel) : 0u) |
+				                           (a_drain != Drain::Fade ? dirtyMask.exchange(0, std::memory_order_acq_rel) : 0u);
+				for (std::uint32_t bits = mask; bits; bits &= bits - 1) {
+					auto& shard = shards[std::countr_zero(bits)];
 					const std::scoped_lock lock(shard.lock);
-					a_out.insert(a_out.end(), shard.fadeDirty.begin(), shard.fadeDirty.end());
-					shard.fadeDirty.clear();
-					if (a_all) {
+					if (a_drain != Drain::Changed) {
+						a_out.insert(a_out.end(), shard.fadeDirty.begin(), shard.fadeDirty.end());
+						shard.fadeDirty.clear();
+					}
+					if (a_drain != Drain::Fade) {
 						a_out.insert(a_out.end(), shard.dirty.begin(), shard.dirty.end());
 						shard.dirty.clear();
 					}
@@ -207,7 +223,22 @@ namespace DCLF::ScenePublish
 				std::vector<const void*> dirty, fadeDirty;
 			};
 			Shard& ShardOf(const void* a_key) { return shards[(reinterpret_cast<std::uintptr_t>(a_key) >> 5) % shards.size()]; }
+			/** @brief a_key goes on its shard's dirty list (the shard's lock held) and the shard is marked; a changed key wakes the composer. */
+			void Mark(Shard& a_shard, const void* a_key, bool a_fade)
+			{
+				(a_fade ? a_shard.fadeDirty : a_shard.dirty).push_back(a_key);
+				const auto bit = 1u << static_cast<std::uint32_t>(&a_shard - shards.data());
+				if (a_fade) {
+					fadeMask.fetch_or(bit, std::memory_order_acq_rel);
+					return;
+				}
+				dirtyMask.fetch_or(bit, std::memory_order_acq_rel);
+				Wake();
+			}
 			std::array<Shard, 32> shards;
+			// Shards with fade-dirty or changed keys since the last drain. A bit is set after the key is listed, and a drain clears it before
+			// it locks the shard, so a key listed after the drain's lock keeps its bit.
+			std::atomic<std::uint32_t> fadeMask{ 0 }, dirtyMask{ 0 };
 		};
 
 		Records<NodeValues>& Nodes()
@@ -300,6 +331,8 @@ namespace DCLF::ScenePublish
 		{
 			std::atomic<std::uint64_t> keptSets{ 0 }, entries{ 0 }, duplicates{ 0 }, keptNs{ 0 }, keptMaxNs{ 0 }, seeded{ 0 };
 			std::atomic<std::uint64_t> seals{ 0 }, sealNs{ 0 }, sealMaxNs{ 0 }, sealComposed{ 0 }, installs{ 0 }, installNs{ 0 }, installMaxNs{ 0 }, installComposed{ 0 }, sealLightsNs{ 0 }, sealDirtyNs{ 0 };
+			std::atomic<std::uint64_t> sealComposeNs{ 0 }, sealCopyNs{ 0 }, sealWaitNs{ 0 }, sealWaitMaxNs{ 0 }, sealInstalls{ 0 }, sealSeeds{ 0 }, sealSeedNs{ 0 }, takeWaitNs{ 0 }, takeWaitMaxNs{ 0 };
+			std::atomic<std::uint64_t> composerPasses{ 0 }, composerNs{ 0 }, composerMaxNs{ 0 }, composerComposed{ 0 }, composerInstalls{ 0 }, composerInstallNs{ 0 };
 			std::atomic<std::uint64_t> tablesMade{ 0 }, changed{ 0 }, missing{ 0 }, pruned{ 0 };
 			std::atomic<std::uint64_t> mainEntries{ 0 }, takes{ 0 }, takeNs{ 0 }, takeComposed{ 0 }, mainTables{ 0 }, mainChanged{ 0 };
 			std::atomic<std::uint64_t> fadeNotes{ 0 }, fadeNotesOff{ 0 }, updates{ 0 }, boundPublishes{ 0 }, boundsRead{ 0 };
@@ -555,26 +588,29 @@ namespace DCLF::ScenePublish
 		/** @brief Links a_walked and applies the ordinals under a_sortNodes (computed outside the lock). Returns the sort nodes' count. */
 		void LinkWalked(std::vector<Walked>& a_walked, const std::vector<std::pair<const void*, Ordinals>>& a_ordinals, std::uint64_t a_kept, bool a_replace)
 		{
-			const std::unique_lock lock(g_structureLock);
-			for (auto& walked : a_walked) {
-				// A carried geometry whose structure a prune took meanwhile has no walk here: the next set seeds it.
-				if (!walked.structure.geometry && !g_structures.contains(walked.geometry))
-					continue;
-				auto [it, added] = g_structures.try_emplace(walked.geometry);
-				if (!added) {
-					it->second.kept = (std::max)(it->second.kept, a_kept);
-					if (!a_replace)
+			{
+				const std::unique_lock lock(g_structureLock);
+				for (auto& walked : a_walked) {
+					// A carried geometry whose structure a prune took meanwhile has no walk here: the next set seeds it.
+					if (!walked.structure.geometry && !g_structures.contains(walked.geometry))
 						continue;
-					UnlinkStructure(walked.geometry, it->second);
-					walked.structure.kept = it->second.kept;
-				} else
-					walked.structure.kept = a_kept;
-				it->second = std::move(walked.structure);
-				LinkStructure(walked.geometry, it->second);
-				g_structureDirty.push_back(walked.geometry);
+					auto [it, added] = g_structures.try_emplace(walked.geometry);
+					if (!added) {
+						it->second.kept = (std::max)(it->second.kept, a_kept);
+						if (!a_replace)
+							continue;
+						UnlinkStructure(walked.geometry, it->second);
+						walked.structure.kept = it->second.kept;
+					} else
+						walked.structure.kept = a_kept;
+					it->second = std::move(walked.structure);
+					LinkStructure(walked.geometry, it->second);
+					g_structureDirty.push_back(walked.geometry);
+				}
+				for (const auto& [node, ordinals] : a_ordinals)
+					ApplyOrdinals(node, ordinals);
 			}
-			for (const auto& [node, ordinals] : a_ordinals)
-				ApplyOrdinals(node, ordinals);
+			Wake();
 		}
 
 		// ---- Composing an entry's other half from the records (main thread, no engine reads) ----
@@ -708,19 +744,24 @@ namespace DCLF::ScenePublish
 			return true;
 		}
 
-		// ---- The main thread's state: the kept set it composes, its values and the index from record keys to entries ----
+		// ---- The composed state: the kept set, its values and the index from record keys to entries ----
 
 		struct State
 		{
 			std::shared_ptr<const Kept> kept;
 			std::vector<OtherHalf> values;  // by entry, as composed last
 			std::vector<std::uint8_t> valid;
+			std::vector<std::uint64_t> stamps;  // by entry: the stamp of the composition applied last
 			// Kept across sets, updated by what a set adds and drops: each entry's record keys, and a record's key -> the entries that read it.
 			ankerl::unordered_dense::map<EntryKey, EntryKeys, EntryKeyHash> keys;
 			ankerl::unordered_dense::map<const void*, std::vector<EntryKey>> index;
 			std::vector<std::uint32_t> mainEntries;
 			std::shared_ptr<const SceneTable::MainValues> overlay;  // entries composed at takes that differ from the sealed values
+			ankerl::unordered_dense::set<const void*> changed;  // move keys of entries whose value changed since the last seal (the composer's and the seal's)
+			std::vector<const void*> requeue;  // keys the composer drained for a set that was replaced before it applied them
 		};
+		// The composer, the seal and the takes share the state under this lock. The composer composes outside it and applies under it.
+		std::mutex g_stateLock;
 		State& MainState()
 		{
 			static auto* state = new State();
@@ -783,10 +824,10 @@ namespace DCLF::ScenePublish
 			bool valid = false;
 		};
 
-		/** @brief Entry a_entry composed from the records. g_structureLock held shared. */
-		void ComposeEntry(const State& a_state, std::uint32_t a_entry, Composed& a_out)
+		/** @brief Entry a_entry of a_kept composed from the records. Any thread; g_structureLock held shared. */
+		void ComposeEntry(const Kept& a_kept, std::uint32_t a_entry, Composed& a_out)
 		{
-			const auto& entry = a_state.kept->entries[a_entry];
+			const auto& entry = a_kept.entries[a_entry];
 			if (!entry.geometry) {
 				a_out = {};
 				return;
@@ -795,7 +836,22 @@ namespace DCLF::ScenePublish
 			a_out.valid = Compose(entry, it != g_structures.end() ? &it->second : nullptr, a_out.value, a_out.keys);
 		}
 
-		/** @brief a_composed into the state. True when the entry's value or validity changed. */
+		/** @brief a_entries of a_kept composed into a_out, in parallel when many. Any thread, no state lock. */
+		void ComposeAll(const Kept& a_kept, const std::vector<std::uint32_t>& a_entries, std::vector<Composed>& a_out)
+		{
+			a_out.resize(a_entries.size());
+			const std::shared_lock lock(g_structureLock);
+			const auto run = [&](std::size_t a_begin, std::size_t a_end) {
+				for (std::size_t i = a_begin; i < a_end; ++i)
+					ComposeEntry(a_kept, a_entries[i], a_out[i]);
+			};
+			if (a_entries.size() > 64)
+				RenderGraph::Frame::SharedExecutor().ParallelFor("CS.SimPub.Scene", a_entries.size(), 32, run);
+			else
+				run(0, a_entries.size());
+		}
+
+		/** @brief a_composed into the state. True when the entry's value or validity changed. g_stateLock held. */
 		bool Apply(State& a_state, std::uint32_t a_entry, const Composed& a_composed)
 		{
 			const auto& entry = a_state.kept->entries[a_entry];
@@ -809,14 +865,40 @@ namespace DCLF::ScenePublish
 			return changed;
 		}
 
+		using KeySet = ankerl::unordered_dense::set<const void*>;
+
 		void AddKeys(const Entry& a_entry, std::vector<const void*>& a_changed)
 		{
 			a_changed.push_back(a_entry.geometry.get());
 			if (a_entry.listedRoot)
 				a_changed.push_back(a_entry.listedRoot.get());
 		}
+		void AddKeys(const Entry& a_entry, KeySet& a_changed)
+		{
+			a_changed.insert(a_entry.geometry.get());
+			if (a_entry.listedRoot)
+				a_changed.insert(a_entry.listedRoot.get());
+		}
 
-		/** @brief The entries of a_state's set that read the keys. */
+		/**
+		* @brief Compositions stamped a_stamp into the state. A composition started later read records at least as new, so an entry applied
+		* with a newer stamp keeps it. The move keys of the entries whose value changed go to a_changed. g_stateLock held.
+		*/
+		template <class Keys>
+		void ApplyAll(State& a_state, const std::vector<std::uint32_t>& a_entries, const std::vector<Composed>& a_composed, std::uint64_t a_stamp,
+			Keys& a_changed)
+		{
+			for (std::size_t i = 0; i < a_entries.size(); ++i) {
+				const auto entry = a_entries[i];
+				if (a_state.stamps[entry] > a_stamp)
+					continue;
+				a_state.stamps[entry] = a_stamp;
+				if (Apply(a_state, entry, a_composed[i]))
+					AddKeys(a_state.kept->entries[entry], a_changed);
+			}
+		}
+
+		/** @brief The entries of a_state's set that read the keys, sorted and once each. g_stateLock held. */
 		void EntriesOf(const State& a_state, const std::vector<const void*>& a_keys, std::vector<std::uint32_t>& a_out)
 		{
 			for (const void* key : a_keys)
@@ -824,51 +906,120 @@ namespace DCLF::ScenePublish
 					for (const auto& entry : it->second)
 						if (const auto at = a_state.kept->at.find(entry); at != a_state.kept->at.end())
 							a_out.push_back(at->second);
+			std::ranges::sort(a_out);
+			a_out.erase(std::ranges::unique(a_out).begin(), a_out.end());
+		}
+
+		// Stamps: one per composition, taken before it reads any record.
+		std::atomic<std::uint64_t> g_stamp{ 0 };
+
+		/** @brief The records nothing in a_index reads and no set newer than a_version watches go. Any thread, no state lock. */
+		std::size_t Prune(std::uint64_t a_version, const ankerl::unordered_dense::set<const void*>& a_live)
+		{
+			std::size_t dropped = Nodes().Prune(a_version, a_live) + Properties().Prune(a_version, a_live) + Alphas().Prune(a_version, a_live) +
+			                      Geometries().Prune(a_version, a_live);
+			{
+				const std::unique_lock lock(g_structureLock);
+				for (auto it = g_structures.begin(); it != g_structures.end();)
+					if (it->second.kept < a_version && !a_live.contains(it->first)) {
+						UnlinkStructure(it->first, it->second);
+						EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(it->second.geometry)));
+						it = g_structures.erase(it);
+						++dropped;
+					} else
+						++it;
+			}
+			const std::unique_lock lock(g_boundLock);
+			for (auto it = g_boundNodes.begin(); it != g_boundNodes.end();)
+				if (it->second.kept < a_version && !a_live.contains(it->first)) {
+					for (const void* key : it->second.keys)
+						Unlink(g_boundKeys, key, it->first);
+					EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(it->second.node)));
+					it = g_boundNodes.erase(it);
+					++dropped;
+				} else
+					++it;
+			return dropped;
 		}
 
 		/**
-		* @brief A new kept set. Entries the last set held keep their values unless a_dirty names one of their records; the rest are composed
-		* (in parallel). The index follows what the set adds and drops, and the records nothing watches any more go every few sets. Main
-		* thread. The keys whose value differs from the last table go to a_changed.
+		* @brief Installs a new kept set. Entries the last set held keep their values unless a_dirty names one of their records; the rest are
+		* composed. On the composer (a_locked false) the composition runs outside the state lock and is dropped, its keys requeued, when
+		* another set was installed meanwhile; at the seal (a_locked true, the lock held) it runs in place. The records nothing reads any more
+		* go every few sets. False when the set was not installed.
 		*/
-		void Install(State& a_state, std::shared_ptr<const Kept> a_kept, const SceneTable* a_previous, const std::vector<const void*>& a_dirty,
-			std::vector<const void*>& a_changed)
+		bool Install(std::shared_ptr<const Kept> a_kept, std::vector<const void*>& a_dirty, bool a_locked)
 		{
 			const auto start = NowNs();
+			auto& state = MainState();
+			std::unique_lock lock(g_stateLock, std::defer_lock);
+			if (!a_locked)
+				lock.lock();
 			const std::size_t count = a_kept->entries.size();
-			// The last set's entries whose records changed since the last seal.
+			// The last set's entries whose records changed: composed again, not carried.
 			ankerl::unordered_dense::set<EntryKey, EntryKeyHash> dirty;
-			if (a_state.kept) {
+			const auto previous = state.kept;
+			a_dirty.insert(a_dirty.end(), state.requeue.begin(), state.requeue.end());
+			state.requeue.clear();
+			if (previous) {
 				std::vector<std::uint32_t> touched;
-				EntriesOf(a_state, a_dirty, touched);
+				EntriesOf(state, a_dirty, touched);
 				for (const auto i : touched) {
-					const auto& entry = a_state.kept->entries[i];
+					const auto& entry = previous->entries[i];
 					dirty.insert(EntryKey{ entry.geometry.get(), entry.listedRoot.get() });
 				}
 			}
-			State next;
-			next.kept = std::move(a_kept);
-			next.keys = std::move(a_state.keys);
-			next.index = std::move(a_state.index);
-			next.values.resize(count);
-			next.valid.assign(count, 0);
 			std::vector<std::uint32_t> compose;
 			for (std::size_t i = 0; i < count; ++i) {
-				const auto& entry = next.kept->entries[i];
+				const auto& entry = a_kept->entries[i];
 				if (!entry.geometry)
 					continue;
 				const EntryKey key{ entry.geometry.get(), entry.listedRoot.get() };
-				if (a_state.kept && !dirty.contains(key))
-					if (const auto old = a_state.kept->at.find(key); old != a_state.kept->at.end()) {
-						next.values[i] = a_state.values[old->second];
-						next.valid[i] = a_state.valid[old->second];
-						continue;
-					}
-				compose.push_back(static_cast<std::uint32_t>(i));
+				if (!previous || dirty.contains(key) || !previous->at.contains(key))
+					compose.push_back(static_cast<std::uint32_t>(i));
+			}
+			const auto stamp = g_stamp.fetch_add(1, std::memory_order_acq_rel) + 1;
+			if (!a_locked)
+				lock.unlock();
+			std::vector<Composed> composed;
+			ComposeAll(*a_kept, compose, composed);
+			std::vector<std::uint32_t> mainEntries;
+			{
+				const std::shared_lock structures(g_structureLock);
+				for (std::size_t i = 0; i < count; ++i)
+					if (const auto& entry = a_kept->entries[i]; entry.geometry)
+						if (const auto it = g_structures.find(entry.geometry.get()); it != g_structures.end() && it->second.mainOwned)
+							mainEntries.push_back(static_cast<std::uint32_t>(i));
+			}
+			if (!a_locked)
+				lock.lock();
+			if (state.kept != previous) {
+				// Another set went in meanwhile (the seal's): this one is older than what the slot holds, so it is dropped.
+				state.requeue.insert(state.requeue.end(), a_dirty.begin(), a_dirty.end());
+				return false;
+			}
+			State next;
+			next.kept = std::move(a_kept);
+			next.keys = std::move(state.keys);
+			next.index = std::move(state.index);
+			next.changed = std::move(state.changed);
+			next.values.resize(count);
+			next.valid.assign(count, 0);
+			next.stamps.assign(count, 0);
+			// Carried entries: their values as composed last (takes and the composer included).
+			for (std::size_t i = 0; i < count; ++i) {
+				const auto& entry = next.kept->entries[i];
+				if (!entry.geometry || !previous)
+					continue;
+				if (const auto old = previous->at.find(EntryKey{ entry.geometry.get(), entry.listedRoot.get() }); old != previous->at.end()) {
+					next.values[i] = state.values[old->second];
+					next.valid[i] = state.valid[old->second];
+					next.stamps[i] = state.stamps[old->second];
+				}
 			}
 			// The last set's entries this one drops leave the index.
-			if (a_state.kept)
-				for (const auto& entry : a_state.kept->entries) {
+			if (previous)
+				for (const auto& entry : previous->entries) {
 					const EntryKey key{ entry.geometry.get(), entry.listedRoot.get() };
 					if (next.kept->at.contains(key))
 						continue;
@@ -877,98 +1028,168 @@ namespace DCLF::ScenePublish
 						next.keys.erase(it);
 					}
 				}
-			std::vector<Composed> composed(compose.size());
-			{
-				const std::shared_lock lock(g_structureLock);
-				const auto run = [&](std::size_t a_begin, std::size_t a_end) {
-					for (std::size_t c = a_begin; c < a_end; ++c)
-						ComposeEntry(next, compose[c], composed[c]);
-				};
-				if (compose.size() > 64)
-					RenderGraph::Frame::SharedExecutor().ParallelFor("CS.SimPub.Scene", compose.size(), 32, run);
-				else
-					run(0, compose.size());
-				for (std::size_t i = 0; i < count; ++i)
-					if (const auto& entry = next.kept->entries[i]; entry.geometry)
-						if (const auto it = g_structures.find(entry.geometry.get()); it != g_structures.end() && it->second.mainOwned)
-							next.mainEntries.push_back(static_cast<std::uint32_t>(i));
-			}
+			// New and dirty entries: a set's values are as new as its own stamp, so an entry a take composed later keeps the take's.
 			for (std::size_t c = 0; c < compose.size(); ++c) {
 				const auto i = compose[c];
+				if (next.stamps[i] > stamp)
+					continue;
+				next.stamps[i] = stamp;
 				Apply(next, i, composed[c]);
-				const auto& entry = next.kept->entries[i];
-				const OtherHalf* old = a_previous ? a_previous->Find(entry.geometry.get(), entry.listedRoot.get()) : nullptr;
-				if (!next.valid[i] || !old || std::memcmp(old, &next.values[i], sizeof(OtherHalf)) != 0)
-					AddKeys(entry, a_changed);
+				AddKeys(next.kept->entries[i], next.changed);
 			}
+			next.mainEntries = std::move(mainEntries);
 			g_stats.installComposed.fetch_add(compose.size(), std::memory_order_relaxed);
-			// The records no entry of this set reads and no newer set watches go, every few sets: a set mostly carries the last one's.
-			const auto version = next.kept->version;
-			static std::uint64_t installs = 0;
-			std::size_t dropped = 0;
-			if (++installs % 8 == 0) {
-				dropped += Nodes().Prune(version, next.index) + Properties().Prune(version, next.index) + Alphas().Prune(version, next.index) +
-				           Geometries().Prune(version, next.index);
-				{
-					const std::unique_lock lock(g_structureLock);
-					for (auto it = g_structures.begin(); it != g_structures.end();)
-						if (it->second.kept < version && !next.index.contains(it->first)) {
-							UnlinkStructure(it->first, it->second);
-							EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(it->second.geometry)));
-							it = g_structures.erase(it);
-							++dropped;
-						} else
-							++it;
-				}
-				const std::unique_lock lock(g_boundLock);
-				for (auto it = g_boundNodes.begin(); it != g_boundNodes.end();)
-					if (it->second.kept < version && !next.index.contains(it->first)) {
-						for (const void* key : it->second.keys)
-							Unlink(g_boundKeys, key, it->first);
-						EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(it->second.node)));
-						it = g_boundNodes.erase(it);
-						++dropped;
-					} else
-						++it;
-			}
-			g_stats.pruned.fetch_add(dropped, std::memory_order_relaxed);
 			g_stats.mainEntries.store(next.mainEntries.size(), std::memory_order_relaxed);
-			a_state = std::move(next);
+			const auto version = next.kept->version;
+			state = std::move(next);
+			// The records no entry of this set reads and no newer set watches go, every few sets (a set mostly carries the last one's).
+			static std::uint64_t installs = 0;
+			ankerl::unordered_dense::set<const void*> live;
+			if (++installs % 8 == 0) {
+				live.reserve(state.index.size());
+				for (const auto& [key, entries] : state.index)
+					live.insert(key);
+			}
+			if (!a_locked)
+				lock.unlock();
+			if (!live.empty())
+				g_stats.pruned.fetch_add(Prune(version, live), std::memory_order_relaxed);
 			const auto ns = NowNs() - start;
 			g_stats.installs.fetch_add(1, std::memory_order_relaxed);
-			g_stats.installNs.fetch_add(ns, std::memory_order_relaxed);
-			AddMax(g_stats.installMaxNs, ns);
+			(a_locked ? g_stats.installNs : g_stats.composerInstallNs).fetch_add(ns, std::memory_order_relaxed);
+			if (a_locked) {
+				g_stats.sealInstalls.fetch_add(1, std::memory_order_relaxed);
+				AddMax(g_stats.installMaxNs, ns);
+			}
+			return true;
 		}
 
-		/** @brief The entries the keys name, composed again (in parallel when many). Returns how many; their move keys go to a_changed when their value changed. */
-		std::size_t ComposeKeys(State& a_state, const std::vector<const void*>& a_keys, const std::vector<std::uint32_t>* a_also, std::vector<std::uint32_t>& a_composed,
-			std::vector<const void*>& a_changed)
+		// ---- The composer: composes the entries whose records changed, off the main thread ----
+
+		// Set while the seal drains and composes: a composer pass that starts then leaves the drain to it.
+		std::atomic<bool> g_sealing{ false };
+		// Composer passes between their drain and their apply. The seal waits for them: the keys they drained are in no list.
+		std::atomic<std::uint32_t> g_inFlight{ 0 };
+		// A pass is queued; changed keys wait in the lists; a pass left its drain to the seal.
+		std::atomic<bool> g_woken{ false }, g_dirtyPending{ false }, g_leftToSeal{ false };
+		// The last pass's start. Writes within kPassGapNs of it wait for a later write, the next take or the seal, so a burst of writes
+		// makes a few passes, not one per write.
+		std::atomic<std::uint64_t> g_lastPassNs{ 0 };
+		constexpr std::uint64_t kPassGapNs = 100'000;
+
+		void ComposerPass();
+
+		org::async::SerializedTaskPump& ComposerLane()
 		{
-			a_composed.clear();
-			EntriesOf(a_state, a_keys, a_composed);
-			if (a_also)
-				a_composed.insert(a_composed.end(), a_also->begin(), a_also->end());
-			std::ranges::sort(a_composed);
-			a_composed.erase(std::ranges::unique(a_composed).begin(), a_composed.end());
-			// Main thread only; the parallel workers write their own slots of it.
-			static std::vector<Composed> composedOut;
-			auto& t_out = composedOut;
-			t_out.resize(a_composed.size());
-			{
-				const std::shared_lock lock(g_structureLock);
-				const auto compose = [&](std::size_t a_begin, std::size_t a_end) {
-					for (std::size_t i = a_begin; i < a_end; ++i)
-						ComposeEntry(a_state, a_composed[i], t_out[i]);
-				};
-				if (a_composed.size() > 64)
-					RenderGraph::Frame::SharedExecutor().ParallelFor("CS.SimPub.Scene", a_composed.size(), 32, compose);
-				else
-					compose(0, a_composed.size());
+			// Never destroyed: writers may still wake it while the process tears down.
+			static auto& lane = RenderGraph::Frame::MakeLane({ "CS.SimPub.Scene composer", RenderGraph::Frame::Executor::Preparation, org::async::TaskDispatch::Cpu },
+				[] { ComposerPass(); });
+			return lane;
+		}
+
+		/** @brief A take, the seal or the delayed wake: a pass for the keys that wait, whatever the gap. */
+		void WakeWaiting()
+		{
+			if (g_dirtyPending.load(std::memory_order_acquire) && !g_woken.exchange(true, std::memory_order_acq_rel))
+				(void)ComposerLane().Notify();
+		}
+
+		// A wake is posted for the gap's end: the last writes of a burst are composed then, not at the seal.
+		std::atomic<bool> g_delayedWake{ false };
+
+		void Wake()
+		{
+			if (!g_dirtyPending.load(std::memory_order_relaxed))
+				g_dirtyPending.store(true, std::memory_order_release);
+			if (g_woken.load(std::memory_order_relaxed))
+				return;
+			const auto since = NowNs() - g_lastPassNs.load(std::memory_order_relaxed);
+			if (since < kPassGapNs) {
+				if (!g_delayedWake.exchange(true, std::memory_order_acq_rel))
+					RenderGraph::Frame::DetachAfter(std::chrono::nanoseconds(kPassGapNs - since), RenderGraph::Frame::Executor::Preparation, "CS.SimPub.Scene wake", [] {
+						g_delayedWake.store(false, std::memory_order_release);
+						WakeWaiting();
+					});
+				return;
 			}
-			for (std::size_t i = 0; i < a_composed.size(); ++i)
-				if (Apply(a_state, a_composed[i], t_out[i]))
-					AddKeys(a_state.kept->entries[a_composed[i]], a_changed);
-			return a_composed.size();
+			if (!g_woken.exchange(true, std::memory_order_acq_rel))
+				(void)ComposerLane().Notify();
+		}
+
+		/** @brief Every record's dirty key a_drain names, sorted and once each (the structure's with the changed ones). */
+		std::vector<const void*> TakeDirty(Drain a_drain)
+		{
+			std::vector<const void*> keys;
+			Nodes().TakeDirty(keys, a_drain);
+			if (a_drain != Drain::Fade) {
+				Properties().TakeDirty(keys, a_drain);
+				Alphas().TakeDirty(keys, a_drain);
+				Geometries().TakeDirty(keys, a_drain);
+				const std::unique_lock lock(g_structureLock);
+				keys.insert(keys.end(), g_structureDirty.begin(), g_structureDirty.end());
+				g_structureDirty.clear();
+			}
+			std::ranges::sort(keys);
+			keys.erase(std::ranges::unique(keys).begin(), keys.end());
+			return keys;
+		}
+
+		/**
+		* @brief One composer pass, on a worker: a newer kept set is installed, then the entries whose records changed since the last drain are
+		* composed outside the state lock and applied under it. The fade-dirty keys stay for the takes and the seal.
+		*/
+		void ComposerPass()
+		{
+			g_woken.store(false, std::memory_order_release);
+			g_lastPassNs.store(NowNs(), std::memory_order_relaxed);
+			g_dirtyPending.store(false, std::memory_order_release);
+			g_inFlight.fetch_add(1, std::memory_order_seq_cst);
+			if (g_sealing.load(std::memory_order_seq_cst)) {
+				g_leftToSeal.store(true, std::memory_order_release);
+				g_dirtyPending.store(true, std::memory_order_release);
+				g_inFlight.fetch_sub(1, std::memory_order_seq_cst);
+				return;
+			}
+			const auto start = NowNs();
+			auto& state = MainState();
+			auto keys = TakeDirty(Drain::Changed);
+			std::shared_ptr<const Kept> kept = KeptSlot().load(std::memory_order_acquire);
+			std::shared_ptr<const Kept> current;
+			{
+				const std::scoped_lock lock(g_stateLock);
+				current = state.kept;
+			}
+			std::size_t composedCount = 0;
+			if (kept && kept != current && !kept->seedAtSeal) {
+				Install(std::move(kept), keys, false);
+				g_stats.composerInstalls.fetch_add(1, std::memory_order_relaxed);
+			} else if (current && !keys.empty()) {
+				std::vector<std::uint32_t> entries;
+				std::shared_ptr<const Kept> set;
+				std::uint64_t stamp = 0;
+				{
+					const std::scoped_lock lock(g_stateLock);
+					keys.insert(keys.end(), state.requeue.begin(), state.requeue.end());
+					state.requeue.clear();
+					EntriesOf(state, keys, entries);
+					set = state.kept;
+					stamp = g_stamp.fetch_add(1, std::memory_order_acq_rel) + 1;
+				}
+				std::vector<Composed> composed;
+				ComposeAll(*set, entries, composed);
+				const std::scoped_lock lock(g_stateLock);
+				if (state.kept != set)
+					state.requeue.insert(state.requeue.end(), keys.begin(), keys.end());
+				else
+					ApplyAll(state, entries, composed, stamp, state.changed);
+				composedCount = entries.size();
+			}
+			g_inFlight.fetch_sub(1, std::memory_order_seq_cst);
+			const auto ns = NowNs() - start;
+			g_stats.composerPasses.fetch_add(1, std::memory_order_relaxed);
+			g_stats.composerNs.fetch_add(ns, std::memory_order_relaxed);
+			g_stats.composerComposed.fetch_add(composedCount, std::memory_order_relaxed);
+			AddMax(g_stats.composerMaxNs, ns);
 		}
 
 		/** @brief The shadow scene node's active and shadow lights, now. Main thread, at the seal. */
@@ -1040,24 +1261,6 @@ namespace DCLF::ScenePublish
 			return false;
 		}
 
-		/** @brief Every record's dirty key since the last seal (a_seal), or only the fade nodes' (a take). */
-		std::vector<const void*> TakeDirty(bool a_seal)
-		{
-			std::vector<const void*> keys;
-			Nodes().TakeDirty(keys, a_seal);
-			if (a_seal) {
-				Properties().TakeDirty(keys, true);
-				Alphas().TakeDirty(keys, true);
-				Geometries().TakeDirty(keys, true);
-				const std::unique_lock lock(g_structureLock);
-				keys.insert(keys.end(), g_structureDirty.begin(), g_structureDirty.end());
-				g_structureDirty.clear();
-			}
-			std::ranges::sort(keys);
-			keys.erase(std::ranges::unique(keys).begin(), keys.end());
-			return keys;
-		}
-
 		std::atomic<std::uint64_t> g_boundChecks{ 0 }, g_boundStale{ 0 };
 		std::array<std::atomic<std::uint64_t>, 4> g_boundStaleBySource{};
 		std::uint32_t g_boundExamples = 0;
@@ -1093,7 +1296,108 @@ namespace DCLF::ScenePublish
 			}
 		}
 
-		/** @brief At a seal: the entries whose records changed composed again (a new kept set: every entry). Main thread, no engine reads. */
+		/**
+		* @brief Seeds the records of a_kept's entries that a_previous did not hold (their properties, alpha, fade nodes, listed roots, structure
+		* and the keys their writers publish bounds under), read from the engine now. a_parallel spreads the walks over the workers. Returns
+		* the entries seeded.
+		*/
+		std::uint32_t Seed(const Kept& a_kept, const Kept* a_previous, bool a_parallel)
+		{
+			const auto version = a_kept.version;
+			std::uint32_t seeded = 0;
+			// The geometries new to the set, each once.
+			std::vector<const RE::BSGeometry*> fresh;
+			for (const auto& entry : a_kept.entries) {
+				if (!entry.geometry)
+					continue;
+				if (a_previous && a_previous->at.contains(EntryKey{ entry.geometry.get(), entry.listedRoot.get() }))
+					continue;
+				++seeded;
+				WatchNode(entry.listedRoot.get(), version);
+				fresh.push_back(entry.geometry.get());
+			}
+			std::ranges::sort(fresh);
+			fresh.erase(std::ranges::unique(fresh).begin(), fresh.end());
+			const auto forEach = [&](std::size_t a_count, auto&& a_run) {
+				if (a_parallel && a_count > 32)
+					RenderGraph::Frame::SharedExecutor().ParallelFor("CS.SimPub.Seed", a_count, 16, [&](std::size_t a_begin, std::size_t a_end) {
+						for (std::size_t i = a_begin; i < a_end; ++i)
+							a_run(i);
+					});
+				else
+					for (std::size_t i = 0; i < a_count; ++i)
+						a_run(i);
+			};
+			forEach(fresh.size(), [&](std::size_t i) {
+				const auto* geometry = fresh[i];
+				const auto& data = geometry->GetGeometryRuntimeData();
+				const auto* property = data.shaderProperty.get();
+				const auto* alpha = data.alphaProperty.get();
+				const auto* layer = LayerPropertyOf(*geometry);
+				auto& geometries = Geometries();
+				geometries.Watch(geometry, version);
+				const auto seq = NextSeq();
+				geometries.Write(geometry, seq, [&](GeometryValues& a_values) {
+					a_values = { property, alpha, layer };
+					return true;
+				});
+				WatchProperty(property, version);
+				WatchProperty(layer, version);
+				WatchAlpha(alpha, version);
+			});
+			// The structure: walks and ordinal passes here, then linked under the lock.
+			std::vector<Walked> walked;
+			{
+				const std::shared_lock lock(g_structureLock);
+				for (const auto* geometry : fresh)
+					if (!g_structures.contains(geometry))
+						walked.push_back({ geometry, {} });
+			}
+			forEach(walked.size(), [&](std::size_t i) {
+				auto& [geometry, structure] = walked[i];
+				structure.geometry.reset(const_cast<RE::BSGeometry*>(static_cast<const RE::BSGeometry*>(geometry)));
+				WalkChain(*structure.geometry, structure);
+				if (structure.ordered)
+					WatchNode(static_cast<const RE::NiAVObject*>(structure.ordered), version);
+			});
+			std::vector<const void*> sortNodes;
+			for (const auto& [geometry, structure] : walked) {
+				if (structure.ordered)
+					sortNodes.push_back(structure.ordered);
+				for (const auto& [node, index] : structure.fadeNodes)
+					sortNodes.push_back(node);
+			}
+			std::ranges::sort(sortNodes);
+			sortNodes.erase(std::ranges::unique(sortNodes).begin(), sortNodes.end());
+			std::vector<std::pair<const void*, Ordinals>> ordinals(sortNodes.size());
+			forEach(sortNodes.size(), [&](std::size_t i) {
+				ordinals[i].first = sortNodes[i];
+				OrdinalsUnder(*static_cast<const RE::NiNode*>(sortNodes[i]), nullptr, ordinals[i].second);
+			});
+			// Geometries carried from another set keep their structure; their records are stamped with this set.
+			for (const auto* geometry : fresh)
+				if (std::ranges::find(walked, static_cast<const void*>(geometry), &Walked::geometry) == walked.end())
+					walked.push_back({ geometry, {} });
+			LinkWalked(walked, ordinals, version, false);
+			return seeded;
+		}
+
+		/** @brief Free: the seal seeds a set the sampling job left unseeded. Main thread at the sync point, the workers helping. */
+		void SeedAtSeal(const std::shared_ptr<const Kept>& a_kept)
+		{
+			const auto start = NowNs();
+			auto& seeded = SeededSet();
+			g_stats.seeded.fetch_add(Seed(*a_kept, seeded.get(), true), std::memory_order_relaxed);
+			seeded = a_kept;
+			g_stats.sealSeeds.fetch_add(1, std::memory_order_relaxed);
+			g_stats.sealSeedNs.fetch_add(NowNs() - start, std::memory_order_relaxed);
+		}
+
+		/**
+		* @brief At a seal: the composer's work is finished here. The seal waits for a composer pass between its drain and its apply, then
+		* composes what changed since the composer's last drain (a new kept set the composer has not installed: every new entry) and copies
+		* the values into the step's table. Main thread, no engine reads.
+		*/
 		std::shared_ptr<const void> Seal()
 		{
 			auto& current = Current();
@@ -1103,40 +1407,67 @@ namespace DCLF::ScenePublish
 			if (Simulation::Publication::Observes(Family::Scene))
 				ObserveBounds();
 			const auto lit = NowNs();
+			g_sealing.store(true, std::memory_order_seq_cst);
+			while (g_inFlight.load(std::memory_order_seq_cst))
+				_mm_pause();
+			const auto waited = NowNs();
 			auto kept = KeptSlot().load(std::memory_order_acquire);
-			auto dirty = TakeDirty(true);
+			g_dirtyPending.store(false, std::memory_order_release);
+			auto dirty = TakeDirty(Drain::All);
 			const auto drained = NowNs();
 			g_stats.sealLightsNs.fetch_add(lit - start, std::memory_order_relaxed);
-			g_stats.sealDirtyNs.fetch_add(drained - lit, std::memory_order_relaxed);
-			auto changed = std::make_shared<std::vector<const void*>>();
+			g_stats.sealWaitNs.fetch_add(waited - lit, std::memory_order_relaxed);
+			AddMax(g_stats.sealWaitMaxNs, waited - lit);
+			g_stats.sealDirtyNs.fetch_add(drained - waited, std::memory_order_relaxed);
 			const auto* previous = current.get();
-			if (kept && kept != state.kept)
-				Install(state, std::move(kept), previous, dirty, *changed);
-			else if (state.kept) {
-				thread_local std::vector<std::uint32_t> composed;
-				g_stats.sealComposed.fetch_add(ComposeKeys(state, dirty, nullptr, composed, *changed), std::memory_order_relaxed);
+			std::unique_lock lock(g_stateLock);
+			if (kept && kept != state.kept) {
+				if (kept->seedAtSeal)
+					SeedAtSeal(kept);
+				Install(std::move(kept), dirty, true);
+			} else if (state.kept) {
+				dirty.insert(dirty.end(), state.requeue.begin(), state.requeue.end());
+				state.requeue.clear();
+				std::vector<std::uint32_t> entries;
+				EntriesOf(state, dirty, entries);
+				const auto stamp = g_stamp.fetch_add(1, std::memory_order_acq_rel) + 1;
+				std::vector<Composed> composed;
+				ComposeAll(*state.kept, entries, composed);
+				ApplyAll(state, entries, composed, stamp, state.changed);
+				g_stats.sealComposed.fetch_add(entries.size(), std::memory_order_relaxed);
 			}
-			std::ranges::sort(*changed);
-			changed->erase(std::ranges::unique(*changed).begin(), changed->end());
+			const auto composedNs = NowNs();
+			auto changed = std::make_shared<std::vector<const void*>>(std::move(state.changed).extract());
+			state.changed.clear();
+			std::shared_ptr<std::vector<OtherHalf>> values;
+			const bool sameSet = previous && previous->kept == state.kept;
+			const bool same = sameSet && changed->empty() && !previous->mainValues && SameLights(previous->lights.get(), lights.get());
+			if (!same && state.kept) {
+				// Entries with no record are left out: their rows read live.
+				values = std::make_shared<std::vector<OtherHalf>>(state.values);
+				for (std::size_t i = 0; i < state.valid.size(); ++i)
+					if (!state.valid[i])
+						(*values)[i].half[3] = std::numeric_limits<float>::quiet_NaN();
+			}
+			const auto keptNow = state.kept;
+			if (!same)
+				state.overlay = nullptr;
+			lock.unlock();
+			g_stats.sealComposeNs.fetch_add(composedNs - drained, std::memory_order_relaxed);
+			g_stats.sealCopyNs.fetch_add(NowNs() - composedNs, std::memory_order_relaxed);
+			g_sealing.store(false, std::memory_order_seq_cst);
+			g_leftToSeal.store(false, std::memory_order_relaxed);
+			WakeWaiting();
 			const auto ns = NowNs() - start;
 			g_stats.seals.fetch_add(1, std::memory_order_relaxed);
 			g_stats.sealNs.fetch_add(ns, std::memory_order_relaxed);
 			AddMax(g_stats.sealMaxNs, ns);
-			const bool sameSet = previous && previous->kept == state.kept;
-			if (sameSet && changed->empty() && !previous->mainValues && SameLights(previous->lights.get(), lights.get()))
+			if (same)
 				return current;
 			auto table = std::make_shared<SceneTable>();
 			table->lights = std::move(lights);
-			table->kept = state.kept;
-			if (state.kept) {
-				// Entries with no record are left out: their rows read live.
-				auto values = std::make_shared<std::vector<OtherHalf>>(state.values);
-				for (std::size_t i = 0; i < state.valid.size(); ++i)
-					if (!state.valid[i])
-						(*values)[i].half[3] = std::numeric_limits<float>::quiet_NaN();
-				table->values = std::move(values);
-			}
-			state.overlay = nullptr;
+			table->kept = keptNow;
+			table->values = std::move(values);
 			g_stats.changed.fetch_add(changed->size(), std::memory_order_relaxed);
 			table->changed = std::move(changed);
 			table->version = ++g_version;
@@ -1154,27 +1485,52 @@ namespace DCLF::ScenePublish
 		{
 			auto& current = Current();
 			auto& state = MainState();
-			const auto dirty = TakeDirty(false);
+			WakeWaiting();
+			const auto dirty = TakeDirty(Drain::Fade);
+			const auto start = NowNs();
+			const std::scoped_lock lock(g_stateLock);
+			const auto locked = NowNs();
+			g_stats.takeWaitNs.fetch_add(locked - start, std::memory_order_relaxed);
+			AddMax(g_stats.takeWaitMaxNs, locked - start);
 			if (!current || !current->values || current->kept != state.kept || !state.kept)
 				return current;
-			const auto start = NowNs();
-			std::vector<const void*> changed;
-			thread_local std::vector<std::uint32_t> composed;
-			g_stats.takeComposed.fetch_add(ComposeKeys(state, dirty, &state.mainEntries, composed, changed), std::memory_order_relaxed);
+			std::vector<std::uint32_t> entries;
+			EntriesOf(state, dirty, entries);
+			entries.insert(entries.end(), state.mainEntries.begin(), state.mainEntries.end());
+			std::ranges::sort(entries);
+			entries.erase(std::ranges::unique(entries).begin(), entries.end());
+			const auto stamp = g_stamp.fetch_add(1, std::memory_order_acq_rel) + 1;
+			std::vector<Composed> composed;
+			ComposeAll(*state.kept, entries, composed);
+			std::vector<const void*> applied;
+			ApplyAll(state, entries, composed, stamp, applied);
+			g_stats.takeComposed.fetch_add(entries.size(), std::memory_order_relaxed);
 			g_stats.takes.fetch_add(1, std::memory_order_relaxed);
-			if (changed.empty()) {
-				g_stats.takeNs.fetch_add(NowNs() - start, std::memory_order_relaxed);
-				return current;
-			}
-			auto overlay = state.overlay ? std::make_shared<SceneTable::MainValues>(*state.overlay) : std::make_shared<SceneTable::MainValues>();
-			for (const auto i : composed) {
+			// Compared with the current table, not the state: the composer may have applied a value since the seal, which only this
+			// table's overlay carries to the readers before the next seal.
+			std::vector<const void*> changed;
+			std::shared_ptr<SceneTable::MainValues> overlay;
+			for (const auto i : entries) {
 				OtherHalf value = state.values[i];
 				if (!state.valid[i])
 					value.half[3] = std::numeric_limits<float>::quiet_NaN();
+				const OtherHalf* shown = &(*current->values)[i];
+				if (current->mainValues)
+					if (const auto it = current->mainValues->find(i); it != current->mainValues->end())
+						shown = &it->second;
+				if (std::memcmp(shown, &value, sizeof(value)) == 0)
+					continue;
+				AddKeys(state.kept->entries[i], changed);
+				if (!overlay)
+					overlay = state.overlay ? std::make_shared<SceneTable::MainValues>(*state.overlay) : std::make_shared<SceneTable::MainValues>();
 				if (std::memcmp(&(*current->values)[i], &value, sizeof(value)) != 0)
 					overlay->insert_or_assign(i, value);
 				else
 					overlay->erase(i);
+			}
+			if (changed.empty()) {
+				g_stats.takeNs.fetch_add(NowNs() - start, std::memory_order_relaxed);
+				return current;
 			}
 			std::ranges::sort(changed);
 			changed.erase(std::ranges::unique(changed).begin(), changed.end());
@@ -1311,69 +1667,12 @@ namespace DCLF::ScenePublish
 	{
 		if (!Publishing())
 			return;
-		auto& seeded = SeededSet();
-		const auto* previous = seeded.get();
-		const auto version = a_kept.version;
-		// The geometries new to the set, each once.
-		std::vector<const RE::BSGeometry*> fresh;
-		for (const auto& entry : a_kept.entries) {
-			if (!entry.geometry)
-				continue;
-			if (previous && previous->at.contains(EntryKey{ entry.geometry.get(), entry.listedRoot.get() }))
-				continue;
-			++a_kept.seeded;
-			WatchNode(entry.listedRoot.get(), version);
-			fresh.push_back(entry.geometry.get());
+		// Free: no copy group holds the engine's writers while this job runs, so the seal seeds the set (at the sync point, lane jobs done).
+		if (Simulation::Publication::Free()) {
+			a_kept.seedAtSeal = true;
+			return;
 		}
-		std::ranges::sort(fresh);
-		fresh.erase(std::ranges::unique(fresh).begin(), fresh.end());
-		for (const auto* geometry : fresh) {
-			const auto& data = geometry->GetGeometryRuntimeData();
-			const auto* property = data.shaderProperty.get();
-			const auto* alpha = data.alphaProperty.get();
-			const auto* layer = LayerPropertyOf(*geometry);
-			auto& geometries = Geometries();
-			geometries.Watch(geometry, version);
-			const auto seq = NextSeq();
-			geometries.Write(geometry, seq, [&](GeometryValues& a_values) {
-				a_values = { property, alpha, layer };
-				return true;
-			});
-			WatchProperty(property, version);
-			WatchProperty(layer, version);
-			WatchAlpha(alpha, version);
-		}
-		// The structure: walks and ordinal passes here, then linked under the lock.
-		std::vector<Walked> walked;
-		{
-			const std::shared_lock lock(g_structureLock);
-			for (const auto* geometry : fresh)
-				if (!g_structures.contains(geometry))
-					walked.push_back({ geometry, {} });
-		}
-		std::vector<const void*> sortNodes;
-		for (auto& [geometry, structure] : walked) {
-			structure.geometry.reset(const_cast<RE::BSGeometry*>(static_cast<const RE::BSGeometry*>(geometry)));
-			WalkChain(*structure.geometry, structure);
-			if (structure.ordered) {
-				sortNodes.push_back(structure.ordered);
-				WatchNode(static_cast<const RE::NiAVObject*>(structure.ordered), version);
-			}
-			for (const auto& [node, index] : structure.fadeNodes)
-				sortNodes.push_back(node);
-		}
-		std::ranges::sort(sortNodes);
-		sortNodes.erase(std::ranges::unique(sortNodes).begin(), sortNodes.end());
-		std::vector<std::pair<const void*, Ordinals>> ordinals(sortNodes.size());
-		for (std::size_t i = 0; i < sortNodes.size(); ++i) {
-			ordinals[i].first = sortNodes[i];
-			OrdinalsUnder(*static_cast<const RE::NiNode*>(sortNodes[i]), nullptr, ordinals[i].second);
-		}
-		// Geometries carried from another set keep their structure; their records are stamped with this set.
-		for (const auto* geometry : fresh)
-			if (std::ranges::find(walked, static_cast<const void*>(geometry), &Walked::geometry) == walked.end())
-				walked.push_back({ geometry, {} });
-		LinkWalked(walked, ordinals, version, false);
+		a_kept.seeded = Seed(a_kept, SeededSet().get(), false);
 	}
 
 	void Keep(std::shared_ptr<const Kept> a_kept)
@@ -1386,8 +1685,10 @@ namespace DCLF::ScenePublish
 		g_stats.seeded.fetch_add(a_kept->seeded, std::memory_order_relaxed);
 		g_stats.keptNs.fetch_add(a_kept->buildNs, std::memory_order_relaxed);
 		AddMax(g_stats.keptMaxNs, a_kept->buildNs);
-		SeededSet() = a_kept;
+		if (!a_kept->seedAtSeal)
+			SeededSet() = a_kept;
 		KeptSlot().store(std::move(a_kept), std::memory_order_release);
+		Wake();
 	}
 
 	const SceneTable* Read(const Simulation::Publication::Step* a_step)
@@ -1878,14 +2179,24 @@ namespace DCLF::ScenePublish
 		const auto load = [](const std::atomic<std::uint64_t>& a_value) { return a_value.load(std::memory_order_relaxed); };
 		const auto mean = [](std::uint64_t a_ns, std::uint64_t a_count) { return a_count ? a_ns / 1000.0 / a_count : 0.0; };
 		const auto seals = load(g_stats.seals), keptSets = load(g_stats.keptSets), installs = load(g_stats.installs), takes = load(g_stats.takes);
+		const auto sealInstalls = load(g_stats.sealInstalls), composerInstalls = load(g_stats.composerInstalls), passes = load(g_stats.composerPasses);
 		std::string out = fmt::format("{} kept sets handed over ({:.1f} us mean, {:.1f} us max to make and seed; {} geometries in the last, {} kept twice, {} entries seeded), "
-									  "{} seals ({:.1f} us mean, {:.1f} us max on the main thread: {:.1f} us the lights, {:.1f} us the dirty keys; {} entries composed again), {} kept sets installed ({:.1f} us mean, "
-									  "{:.1f} us max; {} entries composed there), {} tables made, {} keys changed, {} compositions missing a record, {} records pruned",
+									  "{} seals ({:.1f} us mean, {:.1f} us max on the main thread: {:.1f} us the lights, {:.1f} us waiting for the composer ({:.1f} us max), {:.1f} us the dirty keys, {:.1f} us composing, {:.1f} us the table; "
+									  "{} entries composed there), {} kept sets installed ({} at the seal, {:.1f} us mean, {:.1f} us max; {} by the composer, {:.1f} us mean; {} entries composed), "
+									  "{} seeded at the seal ({:.1f} us mean); composer: {} passes ({:.1f} us mean, {:.1f} us max), {} entries composed; {} tables made, {} keys changed, "
+									  "{} compositions missing a record, {} records pruned",
 			keptSets, mean(load(g_stats.keptNs), keptSets), load(g_stats.keptMaxNs) / 1000.0, load(g_stats.entries), load(g_stats.duplicates), load(g_stats.seeded), seals,
-			mean(load(g_stats.sealNs), seals), load(g_stats.sealMaxNs) / 1000.0, mean(load(g_stats.sealLightsNs), seals), mean(load(g_stats.sealDirtyNs), seals), load(g_stats.sealComposed), installs, mean(load(g_stats.installNs), installs),
-			load(g_stats.installMaxNs) / 1000.0, load(g_stats.installComposed), load(g_stats.tablesMade), load(g_stats.changed), load(g_stats.missing), load(g_stats.pruned));
-		out += fmt::format("; takes: {} ({:.1f} us mean; {} entries composed again, the player's and projectiles' {}), {} tables made, {} keys changed", takes,
-			mean(load(g_stats.takeNs), takes), load(g_stats.takeComposed), load(g_stats.mainEntries), load(g_stats.mainTables), load(g_stats.mainChanged));
+			mean(load(g_stats.sealNs), seals), load(g_stats.sealMaxNs) / 1000.0, mean(load(g_stats.sealLightsNs), seals), mean(load(g_stats.sealWaitNs), seals),
+			load(g_stats.sealWaitMaxNs) / 1000.0, mean(load(g_stats.sealDirtyNs), seals), mean(load(g_stats.sealComposeNs), seals), mean(load(g_stats.sealCopyNs), seals),
+			load(g_stats.sealComposed), installs, sealInstalls,
+			mean(load(g_stats.installNs), sealInstalls), load(g_stats.installMaxNs) / 1000.0, composerInstalls, mean(load(g_stats.composerInstallNs), composerInstalls),
+			load(g_stats.installComposed), load(g_stats.sealSeeds), mean(load(g_stats.sealSeedNs), load(g_stats.sealSeeds)), passes, mean(load(g_stats.composerNs), passes),
+			load(g_stats.composerMaxNs) / 1000.0, load(g_stats.composerComposed), load(g_stats.tablesMade), load(g_stats.changed), load(g_stats.missing),
+			load(g_stats.pruned));
+		out += fmt::format("; takes: {} ({:.1f} us mean, {:.2f} us waiting for the composer's apply ({:.1f} us max); {} entries composed again, the player's and projectiles' {}), "
+						   "{} tables made, {} keys changed",
+			takes, mean(load(g_stats.takeNs), takes), mean(load(g_stats.takeWaitNs), takes), load(g_stats.takeWaitMaxNs) / 1000.0, load(g_stats.takeComposed),
+			load(g_stats.mainEntries), load(g_stats.mainTables), load(g_stats.mainChanged));
 		out += fmt::format("; events: {} scene updates, {} fade notes ({} off the main thread), {} bound publishes ({} bounds read), {} child edits ({} walks, {} "
 						   "ordinal passes, {:.1f} us mean, {:.1f} us max), {} watched late; records: {} nodes, {} properties, {} alphas, {} geometries",
 			load(g_stats.updates), load(g_stats.fadeNotes), load(g_stats.fadeNotesOff), load(g_stats.boundPublishes), load(g_stats.boundsRead), load(g_stats.edits),
