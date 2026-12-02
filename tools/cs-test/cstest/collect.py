@@ -185,11 +185,21 @@ SKSE_FILES = [
 BOUNDED_LOGS = [re.compile(r"^CommunityShaders\.log$"), re.compile(r"^SkyrimSE_[a-z0-9]+\.log$")]
 
 
-def collect_mod_logs(skse, run_dir, start_ts, skse_log=None, log=print):
+def collect_mod_logs(skse, run_dir, start_ts, skse_log=None, plugin_dir=None, log=print):
     """Every other plugin's log from the slot's SKSE folder (and its subfolders) into run_dir/skse, for runs that turn mods
     on (game.mods_on) or CS off. skse_log: SKSE's own skse64.log, which stays in the user's Documents (the lab helper loads
-    after it is opened), so another run started at the same time may have written it. Returns the names kept."""
-    skse, out = Path(skse), Path(run_dir) / "skse"
+    after it is opened), so another run started at the same time may have written it. plugin_dir: the slot's
+    Data/SKSE/Plugins, where some plugins write their log beside their DLL; those go into run_dir/skse/Data. Returns the
+    names kept."""
+    kept = collect_logs_from(skse, Path(run_dir) / "skse", start_ts, skse_log, log)
+    if plugin_dir and Path(plugin_dir).exists():
+        kept += [f"Data/{name}" for name in collect_logs_from(Path(plugin_dir), Path(run_dir) / "skse" / "Data", start_ts, None, log)]
+    return kept
+
+
+def collect_logs_from(skse, out, start_ts, skse_log, log):
+    """The new .log files under skse (and skse_log) into out, without CS's own bounded logs."""
+    skse, out = Path(skse), Path(out)
     kept = []
     sources = [p for p in skse.rglob("*.log")] if skse.exists() else []
     if skse_log and Path(skse_log).exists():

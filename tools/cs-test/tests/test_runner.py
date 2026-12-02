@@ -389,6 +389,7 @@ def test_cs_off_run_has_no_staged_build_and_keeps_mod_logs(fake, game, monkeypat
         (slot.skse / "TrueHUD.log").write_text("TrueHUD loaded")
         (slot.skse / "Sub").mkdir(exist_ok=True)
         (slot.skse / "Sub" / "Deep.log").write_text("deep")
+        (slot.data / "SKSE" / "Plugins" / "ActorLimitFix.log").write_text("beside the dll")
 
     monkeypatch.setattr(lab_mod, "launch", launch)
     game.exit_after_outcome = False
@@ -402,6 +403,7 @@ def test_cs_off_run_has_no_staged_build_and_keeps_mod_logs(fake, game, monkeypat
     run_dir = fake.runs / result["run_id"]
     assert (run_dir / "skse" / "TrueHUD.log").read_text() == "TrueHUD loaded" and (run_dir / "skse" / "Sub" / "Deep.log").exists()
     assert not (run_dir / "skse" / "CommunityShaders.log").exists()
+    assert (run_dir / "skse" / "Data" / "ActorLimitFix.log").read_text() == "beside the dll"
     assert game.stopped == [111]
 
 

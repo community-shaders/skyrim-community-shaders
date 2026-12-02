@@ -594,7 +594,8 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
 
     collected = collect.collect(slot.skse, run_dir, started, game_dir=slot.game, log=log)
     if harness.get("mods_on") or harness.get("cs_off"):
-        collected["mod_logs"] = collect.collect_mod_logs(slot.skse, run_dir, started, paths.game_documents / "SKSE" / "skse64.log", log=log)
+        collected["mod_logs"] = collect.collect_mod_logs(slot.skse, run_dir, started, paths.game_documents / "SKSE" / "skse64.log",
+                                                            slot.data / "SKSE" / "Plugins", log=log)
         log(f"Mod logs kept in {run_dir / 'skse'}: {len(collected['mod_logs'])}")
     status_copy = slot.skse / STATUS_FILE
     if status_copy.exists() and collect.new_since(status_copy, started):
