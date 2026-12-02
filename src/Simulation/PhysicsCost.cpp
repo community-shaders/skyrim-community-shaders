@@ -170,11 +170,13 @@ namespace Simulation::PhysicsCost
 		void HelpStep(std::uint64_t a_generation, unsigned a_slot)
 		{
 			if (!HasHavokThreadState()) {
-				g_stats.helpersNoState.fetch_add(1, std::memory_order_relaxed);
+				if (Count())
+					g_stats.helpersNoState.fetch_add(1, std::memory_order_relaxed);
 				return;
 			}
 			if (!Enter(g_stepGate, a_generation)) {
-				g_stats.helpersLate.fetch_add(1, std::memory_order_relaxed);
+				if (Count())
+					g_stats.helpersLate.fetch_add(1, std::memory_order_relaxed);
 				return;
 			}
 			const auto start = NowNs();
@@ -185,8 +187,10 @@ namespace Simulation::PhysicsCost
 			g_processAllJobs(g_stepQueue);
 			_mm_setcsr(savedCsr);
 			::TlsSetValue(g_numberSlot, savedNumber);
-			g_stats.helpersJoined.fetch_add(1, std::memory_order_relaxed);
-			g_stats.helperNs.fetch_add(NowNs() - start, std::memory_order_relaxed);
+			if (Count()) {
+				g_stats.helpersJoined.fetch_add(1, std::memory_order_relaxed);
+				g_stats.helperNs.fetch_add(NowNs() - start, std::memory_order_relaxed);
+			}
 			Leave(g_stepGate);
 		}
 
@@ -201,6 +205,12 @@ namespace Simulation::PhysicsCost
 			{
 				const auto start = NowNs();
 				std::uint32_t result = 0;
+				static std::atomic<bool> logged{ false };
+				if (!logged.exchange(true)) {
+					const auto q = reinterpret_cast<std::uintptr_t>(a_queue);
+					const auto at = [q](std::uintptr_t a_offset) { return *reinterpret_cast<const std::int32_t*>(q + a_offset); };
+					logger::info("[PhysicsCost] the job queue at the first multithreaded step: {} job types, queues {} to {} (of 26)", at(0x40), at(0x44), at(0x50));
+				}
 				if (Get().enginePool || t_inMtStep) {
 					result = func(a_world, a_queue, a_pool, a_seconds);
 				} else {
@@ -211,11 +221,14 @@ namespace Simulation::PhysicsCost
 						g_stepQueue = a_queue;
 						const auto generation = Open(g_stepGate);
 						if (helpers) {
-							g_stats.helpersSent.fetch_add(helpers, std::memory_order_relaxed);
+							if (Count())
+								g_stats.helpersSent.fetch_add(helpers, std::memory_order_relaxed);
 							Dispatch("Havok step helper", helpers, [generation](unsigned a_slot) { HelpStep(generation, a_slot); });
 						}
 						g_processAllJobs(a_queue);
-						g_stats.closeWaitNs.fetch_add(Close(g_stepGate), std::memory_order_relaxed);
+						const auto closeNs = Close(g_stepGate);
+						if (Count())
+							g_stats.closeWaitNs.fetch_add(closeNs, std::memory_order_relaxed);
 						result = g_finishMtStep(a_world, a_queue, a_pool);
 					}
 					t_inMtStep = false;
@@ -227,6 +240,35 @@ namespace Simulation::PhysicsCost
 				g_stats.mtNs.fetch_add(ns, std::memory_order_relaxed);
 				AddMax(g_stats.mtMaxNs, ns);
 				return result;
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		/**
+		* @brief The simulation type setter (SE 75996 / AE 77829), from Engine::Initialize with iSimType:HAVOK: every bhkWorldCinfo takes
+		* its result, the shared exterior world among them, made before kDataLoaded. 4 gives simType 3, the multithreaded step.
+		*/
+		struct SetSimType
+		{
+			static void thunk(std::int32_t)
+			{
+				func(4);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		/**
+		* @brief hkJobQueue's constructor (SE 63273 / AE 64220) at its call in the Havok pool's lazy setup (SE 77496 +0xE4 / AE 79368
+		* +0xF9). The engine clears the cinfo's no-SPU flag (+4), so the queue lays out SPU queues for its 20 job types and indexes 42
+		* queues in a table of 26: the first multithreaded step reads past it and crashes in getNextJob (AE 64259 +0x107). With the
+		* flag set, as hkJobQueueCinfo's own constructor does, it uses queues 0 to 22.
+		*/
+		struct QueueCtor
+		{
+			static void* thunk(void* a_queue, std::uint8_t* a_cinfo)
+			{
+				a_cinfo[4] = 1;
+				return func(a_queue, a_cinfo);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -259,7 +301,8 @@ namespace Simulation::PhysicsCost
 					const auto generation = Open(g_ragdollGate);
 					Dispatch("Ragdoll animation helper", helpers, [generation](unsigned) {
 						if (!HasHavokThreadState() || !Enter(g_ragdollGate, generation)) {
-							g_stats.ragdollLate.fetch_add(1, std::memory_order_relaxed);
+							if (Count())
+					g_stats.ragdollLate.fetch_add(1, std::memory_order_relaxed);
 							return;
 						}
 						RunRagdolls(true);
@@ -267,6 +310,7 @@ namespace Simulation::PhysicsCost
 					});
 					RunRagdolls(false);
 					Close(g_ragdollGate);
+					if (Count())
 					g_stats.ragdollFanned.fetch_add(1, std::memory_order_relaxed);
 				}
 				if (!Count())
@@ -290,7 +334,7 @@ namespace Simulation::PhysicsCost
 				*reinterpret_cast<std::uintptr_t*>(lists.data() + 0x30) = g_ragdollHandles + index * 4;
 				*reinterpret_cast<std::uint32_t*>(lists.data() + 0x40) = 1;
 				RagdollLoop::func(reinterpret_cast<std::uintptr_t>(lists.data()));
-				if (a_helper)
+				if (a_helper && Count())
 					g_stats.ragdollHelped.fetch_add(1, std::memory_order_relaxed);
 			}
 		}
@@ -347,9 +391,6 @@ namespace Simulation::PhysicsCost
 		if (REL::Module::IsVR())
 			return;
 		const auto& config = Get();
-		g_routerSlot = *reinterpret_cast<const DWORD*>(REL::RelocationID(520865, 407383).address());
-		g_monitorSlot = *reinterpret_cast<const DWORD*>(REL::RelocationID(520876, 407394).address());
-		g_numberSlot = *reinterpret_cast<const DWORD*>(REL::RelocationID(523027, 409563).address());
 		if (TimingWanted()) {
 			stl::detour_thunk<RagdollLoop>(REL::RelocationID(40360, 41373));
 			if (!RagdollLoop::func.address())
@@ -360,8 +401,18 @@ namespace Simulation::PhysicsCost
 			g_initMtStep = reinterpret_cast<InitMtStep>(REL::RelocationID(60570, 61418).address());
 			g_finishMtStep = reinterpret_cast<FinishMtStep>(REL::RelocationID(60571, 61419).address());
 			stl::detour_thunk<StepMultithreaded>(REL::RelocationID(60569, 61417));
-			if (!StepMultithreaded::func.address())
+			if (!StepMultithreaded::func.address()) {
 				logger::error("[PhysicsCost] stepMultithreaded's hook could not be installed; CS_HAVOK_THREADS needs it");
+			} else {
+				stl::detour_thunk<SetSimType>(REL::RelocationID(75996, 77829));
+				const auto queueCall = REL::RelocationID(77496, 79368).address() + REL::Relocate(0xE4, 0xF9);
+				if (*reinterpret_cast<const std::uint8_t*>(queueCall) == 0xE8)
+					stl::write_thunk_call<QueueCtor>(queueCall);
+				else
+					logger::error("[PhysicsCost] the job queue's construction call is not where expected; the multithreaded step will crash");
+				// In case Engine::Initialize set it before plugins load.
+				*reinterpret_cast<std::int32_t*>(REL::RelocationID(512241, 389099).address()) = 3;
+			}
 		}
 		if (config.lease && Physics::GetSplit() == Physics::Split::Async) {
 			// Before the lane's sync point (Physics installs first), so before the lane's Player3D and its UpdateThirdPerson.
@@ -377,10 +428,17 @@ namespace Simulation::PhysicsCost
 		if (!g_installed)
 			return;
 		const auto& config = Get();
+		// Havok allocates its TLS slots at its init, after plugins load.
+		g_routerSlot = *reinterpret_cast<const DWORD*>(REL::RelocationID(520865, 407383).address());
+		g_monitorSlot = *reinterpret_cast<const DWORD*>(REL::RelocationID(520876, 407394).address());
+		g_numberSlot = *reinterpret_cast<const DWORD*>(REL::RelocationID(523027, 409563).address());
+		logger::info("[PhysicsCost] Havok TLS slots: memory router {}, timer stream {}, thread number {}", g_routerSlot, g_monitorSlot, g_numberSlot);
 		if (config.threads && (config.enginePool || StepMultithreaded::func.address())) {
-			// Worlds made from now on step multithreaded (what iSimType:HAVOK 4 gives, SE 75996 / AE 77829). The pool is made at the first
-			// such step with iNumThreads:HAVOK threads (SE 523015 / AE 409554 + 0x10): none for the cs pool, whose helpers are host jobs.
-			*reinterpret_cast<std::int32_t*>(REL::RelocationID(512241, 389099).address()) = 3;
+			// The pool is made at the first multithreaded step with iNumThreads:HAVOK threads (SE 523015 / AE 409554 + 0x10): none for the
+			// cs pool, whose helpers are host jobs.
+			const auto simType = *reinterpret_cast<const std::int32_t*>(REL::RelocationID(512241, 389099).address());
+			if (simType != 3)
+				logger::warn("[PhysicsCost] the simulation type is {}, not 3: worlds step single-threaded", simType);
 			if (const auto holder = *reinterpret_cast<const std::uintptr_t*>(REL::RelocationID(523015, 409554).address()))
 				*reinterpret_cast<std::int32_t*>(holder + 0x10) = config.enginePool ? static_cast<std::int32_t>(config.threads) - 1 : 0;
 			else
