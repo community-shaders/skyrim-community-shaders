@@ -2690,3 +2690,18 @@ pushes until the user is back.
      covered quick in four modes and observe, lane-combat, lane-tour2, stall-walk, lod-view, menu-scenes, loads, interiors,
      crowd-anim and SE quick in four modes. Director merge 9c7af3b58. Merge check (targeted, per the user's rule that merge
      checks test only what changed): build, native-vulkan and guest quick, full non-unity build; passed.
+361. **Focus shadows: visible in every mode, with a working switch** (leads focusshadow, focusshadow2, focusshadow3, focusshadow4;
+     [focusshadow.md](focusshadow.md) to [focusshadow4.md](focusshadow4.md); user, 2026-12-02: fix the switch, and make them
+     visible first). Volumetric Shadows' "Focus Shadows" (default on, live) writes the engine's focus target limit (AE 414621 /
+     SE 527699), so with it off every reader sees zero targets. Focus shadows had never shown with CS's shaders: Utility.hlsl
+     read the focus stencil from red (always 0) instead of green; d3d11 shows them now. In the graph modes the shadow masks get
+     every focus input (fades, focus projections, kSHADOWMAPS at t6, kMAIN's stencil plane at t5 through ORG's existing stencil
+     view, `.x` under SPIR-V), and DCLF draws the stencil marks: per focus target (from the Focus source's `focusTargets`, no
+     engine read) a main-list view with `focusRoot`, no frustum test and no stamps, recorded with mark pipelines (pulled depth,
+     LessEqual, no depth write, stencil Replace, bias 8) and `SetStencilRef(index + 1)`; CPU frames before first person, GPU
+     frames through the gpuLate pass `core.z.focus-marks` (not a GPU view kind: 1000-2000 mostly empty indirect draws). After a
+     view batch set change the marks build their own cull frame from the set's newest live-sphere seq, which fixed a one-frame
+     flicker after menus and loads; nothing waits. Cost in crowd-anim: 3.7 mark views, 26 us of culls and 51 us of recording a
+     frame, 0.01 ms GPU. Director merge 100467dc5. Merge check (targeted: the branch was tested on f38bb0ccf, before the new
+     defaults, snapevent4 and lockremove): quick in four modes, focus-shadow on/off in guest and native-vulkan (on/off differs
+     on the player above on/on-again), menu-scenes in native-vulkan and guest; passed.
