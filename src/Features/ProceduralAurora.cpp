@@ -30,7 +30,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	CurtainSize,
 	FringeColor,
 	BodyColor,
-	CrownColor)
+	CrownColor,
+	DisabledWorldspaces)
 
 namespace
 {
@@ -258,7 +259,57 @@ void ProceduralAurora::DrawSettings()
 			ImGui::SliderFloat(T(TKEY("great_storm_chance"), "Great Storm Chance"), &settings.GreatStormChance, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 			ImGui::SliderFloat(T(TKEY("color_variety"), "Random Preset Chance"), &settings.ColorVariety, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		}
+
+		if (ImGui::TreeNodeEx(T(TKEY("disabled_worldspaces"), "Disabled Worldspaces"), ImGuiTreeNodeFlags_None)) {
+			Util::TextUnformattedDisabled(T(TKEY("disabled_worldspaces_hint"), "No aurora here, so realms like Sovngarde keep their own sky."));
+
+			auto& worldspaces = settings.DisabledWorldspaces;
+			std::optional<size_t> removed;
+			if (ImGui::BeginTable("##DisabledWorldspaces", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
+				ImGui::TableSetupColumn(T(TKEY("worldspace_editor_id"), "Worldspace Editor ID"), ImGuiTableColumnFlags_WidthStretch);
+				ImGui::TableSetupColumn("##Remove", ImGuiTableColumnFlags_WidthFixed);
+				ImGui::TableHeadersRow();
+				for (size_t i = 0; i < worldspaces.size(); ++i) {
+					// By index, since a hand-edited list may hold duplicates
+					ImGui::PushID(static_cast<int>(i));
+					ImGui::TableNextRow();
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(worldspaces[i].c_str());
+					ImGui::TableNextColumn();
+					if (ImGui::SmallButton("X"))
+						removed = i;
+					Util::AddTooltip(T(TKEY("remove_worldspace_tooltip"), "Remove from the list"));
+					ImGui::PopID();
+				}
+				ImGui::EndTable();
+			}
+			if (removed) {
+				worldspaces.erase(worldspaces.begin() + *removed);
+				realmListChanged = true;
+			}
+
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto worldspace = player ? player->GetWorldspace() : nullptr;
+			const std::string editorID = worldspace && worldspace->GetFormEditorID() ? worldspace->GetFormEditorID() : "";
+			{
+				auto addGuard = Util::DisableGuard(editorID.empty() || IsWorldspaceDisabled(worldspace));
+				const auto addLabel = I18n::GetSingleton()->Format(TKEY("add_current_worldspace"), { { "name", editorID.empty() ? std::string("-") : editorID } }, "Add Current Worldspace ({name})");
+				if (Util::Button(addLabel.c_str())) {
+					worldspaces.push_back(editorID);
+					realmListChanged = true;
+				}
+			}
+
+			ImGui::TreePop();
+		}
 	}
+}
+
+bool ProceduralAurora::IsWorldspaceDisabled(const RE::TESWorldSpace* worldspace) const
+{
+	const char* editorID = worldspace ? worldspace->GetFormEditorID() : nullptr;
+	// Editor IDs are case-insensitive in the engine
+	return editorID && std::ranges::any_of(settings.DisabledWorldspaces, [editorID](const std::string& listed) { return !_stricmp(listed.c_str(), editorID); });
 }
 
 ProceduralAurora::CommonBufferData ProceduralAurora::GetCommonBufferData()
@@ -344,14 +395,13 @@ uint32_t ProceduralAurora::GetNightIndex()
 void ProceduralAurora::OnSkyUpdate(RE::Sky* a_sky)
 {
 	ZoneScoped;
-	// Realms whose sky model sits in the aurora slot keep it
-	static constexpr std::array kOtherRealms = { "Sovngarde", "DLC01SoulCairn", "DLC01Boneyard", "DLC2ApocryphaWorld" };
 	const auto player = RE::PlayerCharacter::GetSingleton();
 	const auto worldspace = player ? player->GetWorldspace() : nullptr;
-	const char* editorID = worldspace ? worldspace->GetFormEditorID() : nullptr;
-	const bool otherRealm = editorID && std::ranges::any_of(kOtherRealms, [editorID](const char* realm) { return !_stricmp(realm, editorID); });
-	inOtherRealm.store(otherRealm, std::memory_order_relaxed);
-	const bool hideRibbons = IsActive() && !otherRealm;
+	if (worldspace != lastWorldspace || realmListChanged.exchange(false)) {
+		lastWorldspace = worldspace;
+		inOtherRealm.store(IsWorldspaceDisabled(worldspace), std::memory_order_relaxed);
+	}
+	const bool hideRibbons = IsActive() && !inOtherRealm.load(std::memory_order_relaxed);
 	if (!hideRibbons && !ribbonsCulled)
 		return;
 
@@ -441,6 +491,7 @@ void ProceduralAurora::LoadSettings(json& o_json)
 	for (const auto& [color, fallback] : colors)
 		for (size_t i = 0; i < color->size(); ++i)
 			sanitize((*color)[i], (*fallback)[i], 0.0f, 1.0f);
+	realmListChanged = true;
 }
 
 void ProceduralAurora::SaveSettings(json& o_json)
@@ -451,6 +502,7 @@ void ProceduralAurora::SaveSettings(json& o_json)
 void ProceduralAurora::RestoreDefaultSettings()
 {
 	settings = {};
+	realmListChanged = true;
 }
 
 #undef I18N_KEY_PREFIX
