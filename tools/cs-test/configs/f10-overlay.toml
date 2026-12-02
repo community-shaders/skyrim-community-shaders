@@ -1,0 +1,27 @@
+# The performance overlay (F10) on, with its render pass graph: a shot of it after 600 frames, and the profiler's values in
+# the log ([Profiler] lines, CS_PROFILER_LOG). Compose it with a mode: native-vulkan+f10-overlay, guest+f10-overlay.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[env]
+CS_PROFILER_LOG = "300"
+
+[saved_settings.Menu]
+ShowPerformanceOverlay = true
+
+[[steps]]
+at = "world-ready"
+frames = 600
+do = "shot"
+arg = "overlay"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["overlay"]
