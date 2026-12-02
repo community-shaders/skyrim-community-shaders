@@ -1196,6 +1196,8 @@ namespace Simulation::Lane
 					g_preStep.wait(0, std::memory_order_acquire);
 					g_stats.list4WaitNs.fetch_add(NowNs() - start, std::memory_order_relaxed);
 					g_stats.steps.fetch_add(1, std::memory_order_relaxed);
+					// At a capped rate list 4 may already have ended in the update-rate cap's wait.
+					RunHead(false);
 					return true;
 				}
 				if (g_overlapPass && g_step.load(std::memory_order_acquire)) {
@@ -1262,6 +1264,9 @@ namespace Simulation::Lane
 			{
 				static void thunk(RE::Main* a_main)
 				{
+					// Async: list 4 ended since the last tick; list 5 starts now rather than at the next tick or join.
+					if (g_stepAsync.load(std::memory_order_acquire))
+						RunHead(false);
 					OpenWindow();
 					g_entryWindow = g_window.load(std::memory_order_relaxed);
 					// Async: the main thread's player phase holds the tail's Havok step off from here: before the player update, the update
@@ -1364,7 +1369,7 @@ namespace Simulation::Lane
 					s.joinWorkNs.load() / 1e6 / joins, s.resetsSkipped.load(), s.uiPumps.load(), s.windows.load(), s.windowWaits.load(), s.windowWaitNs.load() / 1e6 / windows,
 					s.windowWaitMaxNs.load() / 1e6, s.writers.load(), s.writerWaits.load(), s.writerWaitNs.load() / 1e6, s.windowBreaches.load(), s.mountedJoins.load(), skipped, g_npcRootWrites.load(), g_nodeWrites.load(),
 					g_npcRootWritesBeside.load()) +
-				       (g_async ? fmt::format("; async: {} steps, head jobs at a tick {} and at a join {} ({:.3f} ms after list 4's end on average, at most {:.3f}), joins that waited for "
+				       (g_async ? fmt::format("; async: {} steps, head jobs at a tick or pass start {} and at a join {} ({:.3f} ms after list 4's end on average, at most {:.3f}), joins that waited for "
 												  "list 4 {} ({:.3f} ms), step proper outside the writer span {} times ({} waited {:.3f} ms to take it back), player ragdoll post physics at the join {}, "
 												  "texture flips owed at the join {}",
 									  s.asyncSteps.load(), s.headsAtTick.load(), s.headsAtJoin.load(),
