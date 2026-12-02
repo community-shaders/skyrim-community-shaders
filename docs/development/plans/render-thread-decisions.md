@@ -2475,3 +2475,14 @@ pushes until the user is back.
      Director merge cc3a2fc3d (switch registry and switches.json conflicts with 338 resolved by keeping both). Check (/O2,
      dir3, 46c4e7d18): quick in four modes, native-vulkan ragdolls and lane-combat with 4 threads, river-footing in
      native-vulkan and d3d11 with async, native-vulkan shake-crowd, full non-unity build passed.
+342. **snapscene: the publication's scene family, observe and read (phase 3 lead C)** ([snapscene.md](snapscene.md)). The
+     rows' other half (sun entry, fade node, forward sort) is the scene family's: FrameValues hands it the kept set, the seal
+     reads every kept geometry's entries, and each take rereads the player's, projectiles' and fade- or LOD-changed geometries;
+     records are keyed by (geometry, listed root). Lights are observe only. Observe over 11 configs: lane passes 0 apart from
+     fading animals whose sort key or LOD type changes without a hooked fade event (one step late in read; a visible change,
+     reported, not decided); read passes in three graph modes; SE quick passes. Superseded in part on 2026-12-02 (user): the
+     seal-time walk (235 us of main thread a lane step) goes; the scene family is to be fed by DCLF's event-driven scene from
+     SceneEvents/SWF, and new writer hooks (the fade-in writer, Animated cell object update's end, the material controllers)
+     become SceneWriterFramework hook families (lead C2). Director merge ff59cd3f2. Check (/O2, dir3, ff59cd3f2): quick in four
+     modes, read quick in three graph modes, read lod-view and lane-combat, observe cadence-drop-cells, full non-unity build
+     passed.
