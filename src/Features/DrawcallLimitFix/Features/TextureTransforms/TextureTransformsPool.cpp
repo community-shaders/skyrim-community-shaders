@@ -7,10 +7,12 @@
 #include "Features/DrawcallLimitFix/Features/TextureTransforms/TextureTransformsPool.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "Simulation/Lane.h"
+#include "Simulation/Publication.h"
 
 #include <ankerl/unordered_dense.h>
 
@@ -119,9 +121,22 @@ namespace DCLF::Features::TextureTransforms
 			values->list = list;
 			values->read = ++reads;
 			values->values.resize(list->entries.size());
+			// Under the simulation publication's object family, TexcoordOffset comes from the float controllers' texcoord records at the
+			// flip count captured with the buffer; observe compares the live read with them.
+			const std::uint64_t flips = a_start.globals ? a_start.globals->material.vanilla.textureFlips : 0u;
+			const bool records = WriterPublish::ReadsTexcoords();
+			const bool observe = !records && Simulation::Publication::Observes(Simulation::Publication::Family::Objects);
 			for (std::size_t i = 0; i < list->entries.size(); ++i) {
+				const auto& entry = list->entries[i];
+				std::array<float, 4> recorded;
+				if (records && !entry.components && WriterPublish::TexcoordsAt(entry.material, static_cast<std::uint32_t>(buffer), flips, recorded)) {
+					values->values[i] = recorded;
+					continue;
+				}
 				float read[4];
-				Read(list->entries[i], buffer, space, read);
+				Read(entry, buffer, space, read);
+				if (observe && !entry.components)
+					WriterPublish::ObserveTexcoords(entry.material, static_cast<std::uint32_t>(buffer), flips, read);
 				values->values[i] = { read[0], read[1], read[2], read[3] };
 			}
 			published.store(std::shared_ptr<const Values>(std::move(values)), std::memory_order_release);

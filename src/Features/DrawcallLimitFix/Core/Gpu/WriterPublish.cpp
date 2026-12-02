@@ -6,6 +6,7 @@
 #include "Compat/Compat.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
+#include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "RenderGraph/Fatal.h"
 
@@ -311,6 +312,13 @@ namespace DCLF::WriterPublish
 			if (const auto it = index.find(a_key); it != index.end())
 				for (const auto& target : it->second)
 					a_visit(target);
+		}
+
+		/** @brief Whether a mover is indexed under a_key. */
+		bool Indexed(const void* a_key)
+		{
+			std::shared_lock guard(indexLock);
+			return a_key && index.contains(a_key);
 		}
 
 		void PublishKey(const void* a_key, Writer a_writer)
@@ -881,7 +889,8 @@ namespace DCLF::WriterPublish
 		{
 			using Publication = Simulation::Publication::Family;
 			constexpr std::size_t kSources = static_cast<std::size_t>(ObjectSource::kCount);
-			constexpr std::array<const char*, kSources> kSourceNames{ "graph-animation", "world-pass", "reference-3d", "projectile", "havok-job", "havok-other", "feature-move", "graph-place", "dynamic-pass" };
+			constexpr std::array<const char*, kSources> kSourceNames{ "graph-animation", "world-pass", "reference-3d", "projectile", "havok-job", "havok-other", "feature-move", "graph-place", "dynamic-pass",
+				"cell-node" };
 
 			bool Publishes()
 			{
@@ -1145,6 +1154,28 @@ namespace DCLF::WriterPublish
 					PublishKey(key, ObjectSource::HavokJob);
 			}
 
+			/**
+			* @brief One animated reference root's world update (SWF_HOOK_UPDATE_CELL_NODE), a job Animated cell object update queues: it
+			* writes the root's subtree (the windmill's wheel, snow drifts, skinned fish and banners' bounds) after the cells' world pass.
+			* Publishes the root and its reference. The job lets go of its reference at its end, so PRE holds one for POST.
+			*/
+			void OnUpdateCellNode(const SWF_EventHeader* a_event, std::uintptr_t* a_scratch, void*)
+			{
+				auto* node = SceneWriter::Arg<RE::NiAVObject*>(a_event, 0);
+				if (SceneWriter::IsPre(a_event)) {
+					a_scratch[0] = node && (Indexed(node) || Indexed(node->GetUserData())) ? reinterpret_cast<std::uintptr_t>(new RE::NiPointer<RE::NiAVObject>(node)) : 0;
+					return;
+				}
+				auto* held = reinterpret_cast<RE::NiPointer<RE::NiAVObject>*>(a_scratch[0]);
+				if (!held)
+					return;
+				PublishKey(held->get(), ObjectSource::CellNode);
+				if (const void* owner = (*held)->GetUserData())
+					PublishKey(owner, ObjectSource::CellNode);
+				EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(*held)));
+				delete held;
+			}
+
 			// Observe mode: a census of the material controllers' updates (open question 2: a controlled-property list built at attach
 			// or collected at the update). Calls, and the distinct targets (properties) updated, per lane step.
 			constexpr std::size_t kControllers = 5;
@@ -1236,6 +1267,124 @@ namespace DCLF::WriterPublish
 					std::memory_order_relaxed);
 			}
 
+			// ---- Texcoord records: a material's two TexcoordOffset buffers after a controller wrote one. ----
+			//
+			// The Lighting float controller's types above 0x13 and the effect float controller's types from 6 write one texcoord
+			// component into buffer (index ^ flip mode), the one readers do not read until the next flip. Each publish keeps both buffers and
+			// the flip count it ran under. A reader that captured the index with a flip count takes the newest record stamped at or
+			// before that count: that record's buffer at the index holds the value the index named then, even while the next step's
+			// controllers write. Two records a material are kept, so a reader one flip behind the controllers still finds its record.
+			struct TexcoordRecord
+			{
+				std::uint64_t flips = 0;  // Lane::TextureFlips() at the publish; 0 for none
+				float values[2][4]{};     // per buffer: offset x, y, scale x, y
+			};
+			struct TexcoordHistory
+			{
+				TexcoordRecord newest, older;
+			};
+			struct TexcoordShard
+			{
+				std::mutex lock;
+				ankerl::unordered_dense::map<const RE::BSShaderMaterial*, TexcoordHistory> materials;
+			};
+			std::array<TexcoordShard, kShards> g_texcoords;
+			TexcoordShard& TexcoordShardOf(const void* a_material)
+			{
+				return g_texcoords[(reinterpret_cast<std::uintptr_t>(a_material) >> 6) % kShards];
+			}
+			// A record more flips older than this is not used: its controller stopped (the material reads the same in both buffers
+			// then), or the material was freed and its address may hold another one.
+			constexpr std::uint64_t kTexcoordStaleFlips = 4;
+			std::atomic<std::uint64_t> g_texcoordPublishes{ 0 }, g_texcoordUnchanged{ 0 }, g_texcoordReads{ 0 }, g_texcoordOlder{ 0 }, g_texcoordTooNew{ 0 },
+				g_texcoordStale{ 0 }, g_texcoordObserved{ 0 }, g_texcoordMismatches{ 0 }, g_texcoordObserveNoRecord{ 0 }, g_texcoordNs{ 0 };
+			std::atomic<std::uint32_t> g_texcoordShown{ 0 };
+
+			/** @brief A float controller's texcoord write published: on the controller's thread, after the write. */
+			void PublishTexcoords(const RE::BSShaderProperty* a_property)
+			{
+				const auto* material = a_property->material;
+				if (!material)
+					return;
+				const auto start = std::chrono::steady_clock::now();
+				struct Timed
+				{
+					std::chrono::steady_clock::time_point start;
+					~Timed()
+					{
+						g_texcoordNs.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()),
+							std::memory_order_relaxed);
+					}
+				} timed{ start };
+				TexcoordRecord record;
+				record.flips = Simulation::Lane::TextureFlips();
+				for (std::size_t b = 0; b < 2; ++b) {
+					record.values[b][0] = material->texCoordOffset[b].x;
+					record.values[b][1] = material->texCoordOffset[b].y;
+					record.values[b][2] = material->texCoordScale[b].x;
+					record.values[b][3] = material->texCoordScale[b].y;
+				}
+				auto& shard = TexcoordShardOf(material);
+				std::scoped_lock guard(shard.lock);
+				auto& history = shard.materials[material];
+				if (history.newest.flips == record.flips) {
+					// Another component's controller in the same step: the newest record grows.
+					history.newest = record;
+				} else if (history.newest.flips && std::memcmp(history.newest.values, record.values, sizeof(record.values)) == 0 &&
+						   std::memcmp(record.values[0], record.values[1], sizeof(record.values[0])) == 0) {
+					// A controller at rest: both buffers hold its value. The record goes stale, and readers read the material, which no
+					// controller changes.
+					g_texcoordUnchanged.fetch_add(1, std::memory_order_relaxed);
+					return;
+				} else {
+					history.older = history.newest;
+					history.newest = record;
+				}
+				g_texcoordPublishes.fetch_add(1, std::memory_order_relaxed);
+			}
+
+			/** @brief The record a reader at a_flips takes, or null. Under the shard's lock. */
+			const TexcoordRecord* TexcoordRecordAt(const TexcoordHistory& a_history, std::uint64_t a_flips, bool a_count)
+			{
+				const TexcoordRecord* record = nullptr;
+				if (a_history.newest.flips && a_history.newest.flips <= a_flips)
+					record = &a_history.newest;
+				else if (a_history.older.flips && a_history.older.flips <= a_flips) {
+					record = &a_history.older;
+					if (a_count)
+						g_texcoordOlder.fetch_add(1, std::memory_order_relaxed);
+				} else if (a_history.older.flips || a_history.newest.flips) {
+					// The reader is more than one record behind the controllers: the oldest kept is the nearest.
+					record = a_history.older.flips ? &a_history.older : &a_history.newest;
+					if (a_count)
+						g_texcoordTooNew.fetch_add(1, std::memory_order_relaxed);
+				}
+				if (record && a_flips > record->flips && a_flips - record->flips > kTexcoordStaleFlips) {
+					if (a_count)
+						g_texcoordStale.fetch_add(1, std::memory_order_relaxed);
+					return nullptr;
+				}
+				return record;
+			}
+
+			std::string TexcoordStats()
+			{
+				const auto get = [](const std::atomic<std::uint64_t>& a_value) { return a_value.load(std::memory_order_relaxed); };
+				std::size_t materials = 0;
+				for (auto& shard : g_texcoords) {
+					std::scoped_lock guard(shard.lock);
+					materials += shard.materials.size();
+				}
+				const auto calls = get(g_texcoordPublishes) + get(g_texcoordUnchanged);
+				std::string out = fmt::format("; texcoords: {} publishes, {} unchanged, {:.2f} us a call, {} materials; read {} (older record {}, behind both {}, stale {})",
+					get(g_texcoordPublishes), get(g_texcoordUnchanged), calls ? get(g_texcoordNs) / 1000.0 / calls : 0.0, materials, get(g_texcoordReads), get(g_texcoordOlder), get(g_texcoordTooNew),
+					get(g_texcoordStale));
+				if (Simulation::Publication::Observes(Publication::Objects))
+					out += fmt::format(" (observe: rows {} mismatch {}, no record {})", get(g_texcoordObserved), get(g_texcoordMismatches),
+						get(g_texcoordObserveNoRecord));
+				return out;
+			}
+
 			struct PropertyTake
 			{
 				std::shared_ptr<const ObjectTable::Properties> sealed, main;
@@ -1308,6 +1457,13 @@ namespace DCLF::WriterPublish
 				if constexpr (N < static_cast<std::size_t>(Controller::kCount))
 					if (target)
 						PublishProperty(static_cast<const RE::BSShaderProperty*>(target), static_cast<Controller>(N));
+				// The float controllers' texture transform types write one TexcoordOffset buffer (types above 0x13, effect types from 6).
+				if constexpr (N == static_cast<std::size_t>(Controller::LightingFloat) || N == static_cast<std::size_t>(Controller::EffectFloat))
+					if (target) {
+						const auto type = *reinterpret_cast<const std::uint32_t*>(controller + 0x50);
+						if (N == static_cast<std::size_t>(Controller::LightingFloat) ? type > 0x13 : type >= 6)
+							PublishTexcoords(static_cast<const RE::BSShaderProperty*>(target));
+					}
 				if (!Simulation::Publication::Observes(Publication::Objects))
 					return;
 				g_controllerCalls[N].fetch_add(1, std::memory_order_relaxed);
@@ -1384,6 +1540,7 @@ namespace DCLF::WriterPublish
 					// SWF's detour of the job is installed after the lane's, so its POST runs outside the lane's writer span: the publish
 					// does not hold the read window.
 					{ SWF_HOOK_ANIMATED_CELL_OBJECTS, &OnAnimatedCellObjects, SWF_PHASE_PRE | SWF_PHASE_POST },
+					{ SWF_HOOK_UPDATE_CELL_NODE, &OnUpdateCellNode, SWF_PHASE_PRE | SWF_PHASE_POST },
 				};
 				const auto* api = SceneWriter::Api();
 				if (!api || api->abiMinor < 7)
@@ -1431,6 +1588,10 @@ namespace DCLF::WriterPublish
 				for (auto& shard : g_lastProperties) {
 					std::scoped_lock guard(shard.lock);
 					shard.values.clear();
+				}
+				for (auto& shard : g_texcoords) {
+					std::scoped_lock guard(shard.lock);
+					shard.materials.clear();
 				}
 				g_propertiesCleared.store(true, std::memory_order_release);
 			}
@@ -1574,6 +1735,7 @@ namespace DCLF::WriterPublish
 				if (Simulation::Publication::Reads(Publication::Objects))
 					out += fmt::format("; read: rows from records {}, due on a changed record {}, full marks {}", get(g_readRows), get(g_markedChanged), get(g_markedAll));
 				out += PropertyStats();
+				out += TexcoordStats();
 				if (observe)
 					out += ControllerStats();
 				return out;
@@ -2469,6 +2631,68 @@ namespace DCLF::WriterPublish
 			return false;
 		a_out = it->second;
 		return true;
+	}
+
+	bool ReadsTexcoords()
+	{
+		return Simulation::Publication::Reads(Simulation::Publication::Family::Objects);
+	}
+
+	bool TexcoordsAt(const RE::BSShaderMaterial* a_material, std::uint32_t a_buffer, std::uint64_t a_flips, std::array<float, 4>& a_out)
+	{
+		if (!a_flips)
+			return false;  // a frame capture with no flip count (not sampled)
+		auto& shard = Objects::TexcoordShardOf(a_material);
+		std::scoped_lock guard(shard.lock);
+		const auto it = shard.materials.find(a_material);
+		if (it == shard.materials.end())
+			return false;
+		const auto* record = Objects::TexcoordRecordAt(it->second, a_flips, true);
+		if (!record)
+			return false;
+		std::memcpy(a_out.data(), record->values[a_buffer & 1], sizeof(float) * 4);
+		Objects::g_texcoordReads.fetch_add(1, std::memory_order_relaxed);
+		return true;
+	}
+
+	int TexcoordBuffersDiffer(const RE::BSShaderMaterial* a_material)
+	{
+		auto& shard = Objects::TexcoordShardOf(a_material);
+		std::scoped_lock guard(shard.lock);
+		const auto it = shard.materials.find(a_material);
+		if (it == shard.materials.end() || !it->second.newest.flips)
+			return -1;
+		const auto& values = it->second.newest.values;
+		return std::memcmp(values[0], values[1], sizeof(values[0])) != 0 ? 1 : 0;
+	}
+
+	void ObserveTexcoords(const RE::BSShaderMaterial* a_material, std::uint32_t a_buffer, std::uint64_t a_flips, const float (&a_live)[4])
+	{
+		Objects::TexcoordRecord record;
+		bool found = false;
+		{
+			auto& shard = Objects::TexcoordShardOf(a_material);
+			std::scoped_lock guard(shard.lock);
+			if (const auto it = shard.materials.find(a_material); it != shard.materials.end())
+				if (const auto* at = Objects::TexcoordRecordAt(it->second, a_flips, false)) {
+					record = *at;
+					found = true;
+				}
+		}
+		if (!found) {
+			Objects::g_texcoordObserveNoRecord.fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
+		Objects::g_texcoordObserved.fetch_add(1, std::memory_order_relaxed);
+		const float* published = record.values[a_buffer & 1];
+		if (std::memcmp(published, a_live, sizeof(a_live)) == 0)
+			return;
+		Objects::g_texcoordMismatches.fetch_add(1, std::memory_order_relaxed);
+		if (Objects::g_texcoordShown.fetch_add(1, std::memory_order_relaxed) < 8)
+			logger::info("[SimPub] objects: texcoord mismatch: material {:p} buffer {} at flip {} (record of flip {}): live {:.4f} {:.4f} {:.4f} {:.4f}, "
+						 "published {:.4f} {:.4f} {:.4f} {:.4f}",
+				static_cast<const void*>(a_material), a_buffer & 1, a_flips, record.flips, a_live[0], a_live[1], a_live[2], a_live[3], published[0], published[1],
+				published[2], published[3]);
 	}
 
 	void NotePropertyRead()

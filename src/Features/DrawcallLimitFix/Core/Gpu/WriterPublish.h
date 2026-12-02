@@ -17,6 +17,7 @@ namespace RE
 {
 	class Actor;
 	class BSGeometry;
+	class BSShaderMaterial;
 	class BSShaderProperty;
 	class NiAVObject;
 }
@@ -311,6 +312,8 @@ namespace DCLF::WriterPublish
 	// - DCLF features' own writers (tree wind's walk, particle systems' ordered nodes), at their move reports;
 	// - Animated cell object update (SE 38143 / AE 39100, SWF_HOOK_ANIMATED_CELL_OBJECTS), at the job's end: every node Havok wrote during the job and the reference
 	//   above it, so the propagation to their children is included. A Havok node write outside the job publishes at once.
+	// - the animated reference roots' world updates that job queues (SE 36019 / AE 36995, SWF_HOOK_UPDATE_CELL_NODE), at each one's end:
+	//   they write the subtree after the cells' world pass, and graph animation used to republish their values a step later.
 	// Records are keyed by geometry; geometries are keys only, never followed by readers.
 
 	/** @brief What published an object record. */
@@ -325,6 +328,7 @@ namespace DCLF::WriterPublish
 		FeatureMove,     // a DCLF feature's writer: tree wind's walk, a particle system's ordered node (Extensions::PushReservedMove)
 		GraphPlace,      // SWF_MOVE_ANIMATION_GRAPH_PLACE: the animation graph placed a reference (SE 36373 / AE 37364, list 3)
 		DynamicPass,     // SWF_MOVE_SELECTIVE_UPDATE with a node key: the Dynamic node's pass, published for each of its children
+		CellNode,        // SWF_HOOK_UPDATE_CELL_NODE: an animated reference root's world update, a job Animated cell object update queues
 		kCount
 	};
 
@@ -416,6 +420,19 @@ namespace DCLF::WriterPublish
 	* none. Any thread.
 	*/
 	bool NewestProperty(const RE::BSShaderProperty* a_property, ControlledShading& a_out);
+	/** @brief The texcoord readers (TextureTransforms' frame start, the shadow build) read texcoord records. Any thread. */
+	bool ReadsTexcoords();
+	/**
+	* @brief Read mode: a_material's texcoord offset (xy) and scale (zw) in TexcoordOffset buffer a_buffer, as a reader that captured
+	* a_buffer with a_flips (Simulation::Lane::TextureFlips) sees it: from the newest record a float controller published at or before
+	* that flip. False when no controller wrote the material in the last few flips: read it live (its buffers hold the same values). Any
+	* thread.
+	*/
+	bool TexcoordsAt(const RE::BSShaderMaterial* a_material, std::uint32_t a_buffer, std::uint64_t a_flips, std::array<float, 4>& a_out);
+	/** @brief Whether a_material's newest texcoord record holds different values in its two buffers: 1 or 0, -1 without a record. Any thread. */
+	int TexcoordBuffersDiffer(const RE::BSShaderMaterial* a_material);
+	/** @brief Observe mode, where the live read is safe (the copy group): a_live (buffer a_buffer at a_flips) against the records. */
+	void ObserveTexcoords(const RE::BSShaderMaterial* a_material, std::uint32_t a_buffer, std::uint64_t a_flips, const float (&a_live)[4]);
 	/** @brief The shading sample, read mode: a slot's controlled inputs came from a property record. */
 	void NotePropertyRead();
 	/** @brief The sampling job, read mode: movers made due by changed records; a_all when the job missed a table and marked every record. */

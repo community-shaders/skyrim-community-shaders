@@ -83,6 +83,8 @@ namespace Simulation::Lane
 		// follows no step flips it back, so the passes between two steps read the newest step's values, not two steps in turn. Main thread.
 		bool g_flipOwed = true;
 		std::uint64_t g_textureStep = 1;
+		// Every flip of that buffer, in every mode: the controllers stamp their texcoord records with it (TextureFlips).
+		std::atomic<std::uint64_t> g_textureFlips{ 1 };
 		std::atomic<std::uint64_t> g_flipsUndone{ 0 };
 
 		struct Window
@@ -1548,6 +1550,8 @@ namespace Simulation::Lane
 				// The engine's own flip, every unpaused pass, where CS took it over.
 				if (Tail::g_flipPatched)
 					RE::BSShaderManager::State::GetSingleton().textureTransformCurrentBuffer ^= 1u;
+				// Main::Update or CS flipped the buffer this pass.
+				g_textureFlips.fetch_add(1, std::memory_order_release);
 				// The mode changed while a tail ran: the lockstep pass runs every hook through, beside nothing.
 				Tail::Join(Tail::JoinReason::Other);
 				if (Tail::g_resetSkipped && Tail::g_stages) {
@@ -1585,10 +1589,12 @@ namespace Simulation::Lane
 				if (std::exchange(g_flipOwed, false)) {
 					RE::BSShaderManager::State::GetSingleton().textureTransformCurrentBuffer ^= 1u;
 					++g_textureStep;
+					g_textureFlips.fetch_add(1, std::memory_order_release);
 				}
 			} else if (g_flipOwed) {
 				g_flipOwed = false;
 				++g_textureStep;
+				g_textureFlips.fetch_add(1, std::memory_order_release);
 			} else {
 				RE::BSShaderManager::State::GetSingleton().textureTransformCurrentBuffer ^= 1u;
 				g_flipsUndone.fetch_add(1, std::memory_order_relaxed);
@@ -2074,6 +2080,11 @@ namespace Simulation::Lane
 		if (!g_available || GetMode() != Mode::Decoupled)
 			return ++g_textureStep;
 		return g_textureStep;
+	}
+
+	std::uint64_t TextureFlips() noexcept
+	{
+		return g_textureFlips.load(std::memory_order_acquire);
 	}
 
 	std::uint64_t NpcGeneration() noexcept

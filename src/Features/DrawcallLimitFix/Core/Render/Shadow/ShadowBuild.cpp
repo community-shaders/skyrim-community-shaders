@@ -5,6 +5,7 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MaterialWrites.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/EngineReads.h"
 
@@ -56,9 +57,14 @@ namespace DCLF::Draws
 				a_record, LodPartitionsOf(a_tables, a_object) };
 		}
 
-		/** @brief The texture-transform buffer the frame reads. The engine flips it each frame in Main::Update. */
-		std::uint32_t ShadowTransformBuffer()
+		/**
+		 * @brief The texture-transform buffer the frame reads. The engine flips it each frame in Main::Update. Under texcoord records it
+		 * is the frame capture's.
+		 */
+		std::uint32_t ShadowTransformBuffer(const ShadowInputs& a_in)
 		{
+			if (a_in.texcoordRecords)
+				return a_in.textureBuffer;
 			const auto* shaderState = CS_ENGINE_READ(ShaderManagerState, RecordTime, globals::game::smState);
 			return shaderState ? (shaderState->textureTransformCurrentBuffer & 1) : 0u;
 		}
@@ -67,8 +73,11 @@ namespace DCLF::Draws
 		 * @brief The material's texcoord offset in xy and scale in zw. Read it now, not during the walk, because the float
 		 * controllers move it between Main::Draw and BeforeShadowMaps. They write the buffer the frame does not read.
 		 */
-		std::array<float, 4> ShadowTexcoord(const RE::BSShaderMaterial& a_material, std::uint32_t a_buffer)
+		std::array<float, 4> ShadowTexcoord(const RE::BSShaderMaterial& a_material, std::uint32_t a_buffer, const ShadowInputs& a_in)
 		{
+			// A material a float controller wrote in the last few flips reads its record; any other holds one value in both buffers.
+			if (std::array<float, 4> recorded; a_in.texcoordRecords && WriterPublish::TexcoordsAt(&a_material, a_buffer, a_in.textureFlips, recorded))
+				return recorded;
 			return { a_material.texCoordOffset[a_buffer].x, a_material.texCoordOffset[a_buffer].y, a_material.texCoordScale[a_buffer].x,
 				a_material.texCoordScale[a_buffer].y };
 		}
@@ -78,7 +87,7 @@ namespace DCLF::Draws
 		 * after its last move, so the value from both buffers reaches the row.
 		 */
 		template <class MarkRow>
-		void WatchTransformMoves(ShadowKept& k, std::uint64_t a_build, MarkRow&& a_markRow)
+		void WatchTransformMoves(ShadowKept& k, std::uint64_t a_build, bool a_records, MarkRow&& a_markRow)
 		{
 			std::vector<const RE::BSShaderMaterial*> moved;
 			const bool lost = Extensions::DrainTransformMoves(moved);
@@ -101,9 +110,16 @@ namespace DCLF::Draws
 			for (std::size_t w = 0; w < k.transformWatch.size();) {
 				const std::uint32_t slot = k.transformWatch[w];
 				const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(k.slotMaterial[slot]);
-				const bool keep = material && k.transformWatchBuild[slot] &&
-				                  (a_build - k.transformWatchBuild[slot] <= 2 || material->texCoordOffset[0] != material->texCoordOffset[1] ||
-									  material->texCoordScale[0] != material->texCoordScale[1]);
+				// Under texcoord records the newest record says whether the buffers differ; a material without one is not moving.
+				const auto buffersDiffer = [&] {
+					if (a_records) {
+						const int differ = WriterPublish::TexcoordBuffersDiffer(material);
+						if (differ >= 0)
+							return differ == 1;
+					}
+					return material->texCoordOffset[0] != material->texCoordOffset[1] || material->texCoordScale[0] != material->texCoordScale[1];
+				};
+				const bool keep = material && k.transformWatchBuild[slot] && (a_build - k.transformWatchBuild[slot] <= 2 || buffersDiffer());
 				if (!keep) {
 					k.transformWatchBuild[slot] = 0;
 					k.transformWatch[w] = k.transformWatch.back();
@@ -164,7 +180,7 @@ namespace DCLF::Draws
 				if (!ready)
 					return false;
 				ShadowMaterialRow row;
-				row.texcoord = ShadowTexcoord(*material, transformBuffer);
+				row.texcoord = ShadowTexcoord(*material, transformBuffer, in);
 				row.diffuse = textureIt->second;
 				WriteRow(a_slot, row);
 				const auto owner = lookups.shadowTextureOwners.find(k.slotDiffuse[a_slot]);
@@ -468,7 +484,7 @@ namespace DCLF::Draws
 					if (k.slotMaterial[slot])
 						b.MarkRow(slot);
 			}
-			WatchTransformMoves(k, b.build, [&](std::uint32_t a_slot) { b.MarkRow(a_slot); });
+			WatchTransformMoves(k, b.build, b.in.texcoordRecords, [&](std::uint32_t a_slot) { b.MarkRow(a_slot); });
 			// A slot whose texture is not resolved stays dirty for the next build.
 			for (std::size_t d = 0; d < k.rowDirty.size();) {
 				const std::uint32_t slot = k.rowDirty[d];
@@ -594,7 +610,7 @@ namespace DCLF::Draws
 			k.slotOwner.emplace_back();
 		}
 		b.WriteRow(0, a_plain);
-		b.transformBuffer = ShadowTransformBuffer();
+		b.transformBuffer = ShadowTransformBuffer(b.in);
 
 		if (k.heldModes.size() < objects)
 			k.heldModes.resize(objects, 0);
@@ -907,7 +923,7 @@ namespace DCLF::Draws
 					continue;
 				}
 				ShadowMaterialRow row;
-				row.texcoord = ShadowTexcoord(*material, ShadowTransformBuffer());
+				row.texcoord = ShadowTexcoord(*material, ShadowTransformBuffer(a_in), a_in);
 				row.diffuse = textureIt->second;
 				if (const auto owner = a_lookups.shadowTextureOwners.find(srv); owner != a_lookups.shadowTextureOwners.end())
 					a_out.bindingOwners.push_back(owner->second);
