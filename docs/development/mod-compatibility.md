@@ -82,7 +82,7 @@ Load check: with CS off, the 2026-12-02 runs (`C:\Modding\CS-AB\runs\1202-0528*-
 | High Poly Head | 1.4 | High Poly Head v1.4 (SE) | Compat - High Poly Head | High Poly Head.esm | plugin loads | actors |
 | NPC AI Process Position Fix | 1.1.3 | NPC AI Process Position Fix - NG 69326 1.1.3 | Compat - NPC AI Process Position Fix | - | loads | actors |
 | Actor Limit Fix | 9 (AE) | Actor Limit Fix - Anniversary Edition-32349-9 | Compat - Actor Limit Fix | - | loads | actors |
-| Skyrim Souls RE | 3.2.0 | Skyrim Souls RE - Unpaused Menus 27859 3.2.0 | Compat - Skyrim Souls RE | - | **crashes on this setup** (below) | menus |
+| Skyrim Souls RE | 3.2.0 | Skyrim Souls RE - Unpaused Menus 27859 3.2.0 | Compat - Skyrim Souls RE | - | **doesn't load on this setup: its Main::Update hook is one byte off on 1.6.1170** (below) | menus (left out) |
 | Papyrus Tweaks | 4.2.1 | Papyrus Tweaks 4.2.1 77779 | Compat - Papyrus Tweaks | - | loads | menus |
 | powerofthree's Tweaks | 1.18.0 (1.6.1170 build) | powerofthree's Tweaks 51073 1.18.0 | Compat - powerofthree's Tweaks | - | loads | menus |
 | Scrambled Bugs | 21 (AE) | Scrambled Bugs - Anniversary Edition-43532-21 | Compat - Scrambled Bugs | - | loads | menus |
@@ -112,11 +112,15 @@ PLANCK (VR only) is left out.
 **JContainers.** SKSE disables JContainers64.dll ("incompatible with current version of the game") and shows a message box
 that stops the game. The menus batch runs without it until a 1.6.1170 build is installed.
 
-**Skyrim Souls RE.** With CS off and only Skyrim Souls RE on, the game crashes about 11 s after start. This happens on every
-run (`*-bis-souls`, `*-nojc*`). The game calls into unmapped memory (0x7FF5D98D6F7D) from SkyrimSE.exe+0646995 (AE 36564
-+0xAF5, under 36774 and Main::Update). HDT-SMP's `MainHooks::Update` is on the stack. The other menus mods load without it
-(`*-bis-rest`, `*-bis-b`). The menus lead should find which profile mod it clashes with (HDT-SMP, Engine Fixes, SSE Display
-Tweaks and Improved Camera are the likely ones) before any CS verdict.
+**Skyrim Souls RE.** 3.2.0 crashes about 11 s after start with CS off, as the only added mod, on every run. The game calls
+into unmapped memory from SkyrimSE.exe+0646995 (AE 36564+0xAF5, in Main::Update). The mod's own hook table
+(`SkyrimSoulsRE.log`, "Call/branch hooks", `MenuProcessing.cpp:59`) writes its call at 36564+0xAF1 (0x140646991). The
+`CALL UI::AdvanceMenus` there starts at +0xAF0, so the patch lands one byte inside it and the game jumps to a garbage target
+at a fixed offset from the exe base. Nine more call hooks in that table log garbage "original" targets, so the build's offsets do
+not match 1.6.1170. It is not a clash: the crash is the same with HDT-SMP off (`1202-071459-*-souls-nohdt`), with SSE Display
+Tweaks off (`1202-071557-*-souls-nodt`), and with Skyrim Engine Telemetry on or off. Turning Engine Fixes off only adds the
+mod's own warning box (`1202-071617-*-souls-noef`). It needs a Skyrim Souls build that supports 1.6.1170; until then the
+menus batch runs without it.
 
 ## CS's side: src/Compat
 
@@ -306,3 +310,53 @@ shot (`r3-d3d11`, `r3-guest`). With SmoothCam the camera is too close to see the
 nv-sc-async ran async with it). Native stops at device creation with FLICK loaded, naming it (its ImGui crashes there
 whether its init succeeds or not). D3D11 overlays (SmoothCam, Detection Meter, dMenu) draw nothing in native until the
 overlay API."
+
+### Menus, scripts and threading (lead compat-menus, 2026-12-02)
+
+Runs are `C:\Modding\CS-AB\runs\1202-07*-cmenus-*` and `1202-08*-cmenus-*` (stage `cmenus`, branch `test/compat-menus`), with
+the whole batch on unless the label says otherwise:
+
+- `cm-d3d11`, `cm-guest`, `cm-native-vulkan`, `cm-nd12`: the four modes, all passed. `cm-guest-nomods`: guest without the batch.
+- `cm-read` (`cs.sim_snapshot=read`) and `cm-async` (`cs.havok_split=async`; 839 overlapped steps, none of these mods is on the
+  async block list), both native-vulkan. The decoupled lane is native's default, so every native run has it.
+- `cm-speedup`: Papyrus Tweaks' `bSpeedUpNativeCalls` on, with small KID, SPID and SkyPatcher configs so the distributors work.
+  Both are MO2 folders that only hold configs: `Compat - Papyrus Tweaks speedup` and `Compat - distributor configs` (a keyword on
+  every weapon, Flames for every NPC, a spell for the bandit faction). KID added the keyword to 3,959 weapons, SPID gave Flames to
+  53 actors, and SkyPatcher read its file.
+- `cm-ms-guest`, `cm-ms-nvk`: `menu-scenes` with the batch on.
+- `cm-par`, `cm-par2`, `cm-par-skyui`, `cm-par-nomods`: DCLF's set parity and compatibility monitor (`dclf.parity`,
+  `dclf.player_parity`, `org.mismatch_fatal=false`), native-vulkan.
+
+The shots were compared with d3d11's and with guest without the batch. SkyUI's inventory and magic menus, the map, the journal,
+the console and the wait menu look the same in every mode. The World Map tutorial box that stays up from the map shot onward
+shows in guest without the batch too, and in every CS mode: d3d11's map was still loading when its shot was taken. CS's errors
+are the same with and without the batch. The compatibility monitor names the same offender (a projected-UV material change on
+no reference) with and without the batch. The claims parity counts jump at camera cuts (the map closing, the coc), with and
+without the batch, and fall in different windows from run to run (`cm-par` 5,051 after the journal, `cm-par2` 0 there).
+
+Patch sites: the AE IDs of the open sources (po3's Tweaks, Papyrus Tweaks, Scrambled Bugs) were matched against `src/`. The
+only shared sites are po3's editor ID cache: `TESWeather::Load`+0x403 (AE 20396) and the `SetFormEditorID` vfuncs. Both CS's
+`Util::EditorIDCache` and po3 write a call or vfunc that calls the previous one, so both caches fill. The other shared IDs are
+functions Scrambled Bugs calls (the Havok world's locks, `AddMessage`), not hooks.
+
+| Mod | Category | What it hooks | Evidence | Approach |
+|---|---|---|---|---|
+| Skyrim Souls RE 3.2.0 | doesn't load on this setup | its call hook on Main::Update's `UI::AdvanceMenus` call lands one byte off on 1.6.1170 (Setup, above) | `1202-071459-*-souls-nohdt`, `1202-071557-*-souls-nodt`, `1202-071617-*-souls-noef` | needs a build for 1.6.1170. Not judged: unpaused menus, the native path's paused/freezing menus and `menu-scenes` with it are still to test |
+| JContainers 4.3.2 | doesn't load on this setup | - | SKSE disables it (Setup) | needs 4.2.x for 1.6.1170 |
+| Papyrus Tweaks | works everywhere | the VM only: type-mismatch and validation logs, debug info on load, the delayed type cast and IsHostileToActor fixes, script page allocation, ToggleScripts, stack dumps and overflow, the ops-per-frame budget; with `bSpeedUpNativeCalls`, the VM's callable-from-tasklet check and a lock around native calls | all mode runs; `cm-speedup`, `cm-async`, `cm-read` | none. The speed-up runs native calls inside the VM's own processing instead of queueing them to the frame sync; that is still inside the engine's update (the VM jobs CS's lane runs at the join), so CS sees no new thread |
+| powerofthree's Tweaks | works everywhere | engine fixes (log: distant ref load, map markers, projectiles, combat dialogue, light attach, toggle collision, the effect shader z-buffer flag, skinned decal delete, editor ID cache and more); tweaks off by default | all mode runs; parity runs: no monitor offender of its own | none. Its skinned decal fix detaches the decal node through `NiNode::DetachChild` from the temp effect update, a vfunc DCLF's mirror sees. Its editor ID hooks chain with CS's (above) |
+| Scrambled Bugs | works everywhere | gameplay fixes and patches (hit effect race, projectile fade, terrain impact effects, perk entry points, training menu, paused-game hit effects); a 5-byte NOP in `TESObjectCELL::DetachHavok` | all mode runs, `cm-async` | none. Its DetachHavok NOP is inside the call CS's engine zones wrap (`GridCellArray::Detach`), not at the call site |
+| MCM Helper | works everywhere | no engine hooks: Papyrus functions and SkyUI MCM registration | loads, registers SkyUI's config in every mode | none |
+| SkyUI | works everywhere | no DLL: its menus' SWFs and scripts | its inventory, magic, map and journal in all modes and `menu-scenes`. With SkyUI the harness's Right selects a category, not an item, so `menu-scenes`' item model is not shown in any mode | none |
+| Keyword Item Distributor | works everywhere | data load distribution, one `TESObjectBOOK` init hook | `cm-speedup`: 3,959 weapons keyworded | none |
+| Spell Perk Item Distributor | works everywhere | data load and per-actor load distribution, outfit handling | `cm-speedup`: Flames on 53 actors, cast in the interior shots | none |
+| SkyPatcher | works everywhere | data load form patching | `cm-speedup`: its NPC file read and applied | none |
+| MergeMapper | works everywhere | none while idle (no zMerge merges installed) | loads in every mode | none |
+
+**Not checked:** Skyrim Souls (does not load), JContainers, Papyrus Tweaks' other experimental options, po3's tweaks (off by
+default), MCM menus opened by hand.
+
+**Proposed decision-log line:** "Phase 5 menus batch: Papyrus Tweaks (also with bSpeedUpNativeCalls), po3's Tweaks, Scrambled
+Bugs, MCM Helper, SkyUI, KID, SPID, SkyPatcher and MergeMapper work in d3d11, guest, native Vulkan and D3D12, and with
+sim_snapshot=read and havok_split=async; no CS change. Skyrim Souls RE 3.2.0 does not load on 1.6.1170 (its Main::Update hook
+is one byte off), so unpaused menus are untested."
