@@ -115,6 +115,8 @@ namespace DCLF::Direct::detail
 		ViewType type = ViewType::Main;
 		CullView view;
 		bool depthPass = false;
+		// A focus mark view's stencil reference, its target's index + 1. 0 for every other view.
+		std::uint32_t focusMark = 0;
 		// Main colour takes its object words from the depth site's batches. mainView culls them when the depth site did not run.
 		bool colourWords = false;
 		CullView mainView;
@@ -272,6 +274,8 @@ namespace DCLF::Direct::detail
 	 * later frame while frame start waits on this frame's GPU work, so it returns false and draws nothing.
 	 */
 	bool HandOffRun(SiteRun& a_run, bool a_rowsDone);
+	/** @brief Render thread. Hands a_run to its epoch's late pass, without HandOffRun's checks. Its views' culls must already be dispatched. */
+	void HandOffRunNow(SiteRun& a_run);
 
 
 	/** @brief Any thread. Dispatches a_view's culls on DCLF's pool, never on the caller. */

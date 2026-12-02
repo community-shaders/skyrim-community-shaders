@@ -170,6 +170,8 @@ namespace DCLF::Direct
 		std::array<std::uint32_t, static_cast<std::size_t>(Site::kCount)> siteRuns{}, siteEmpty{};  // callbacks, and those that drew nothing
 		std::uint32_t slotWaits = 0, rowWaits = 0;
 		std::uint32_t forwardSkipped = 0;  // GPU-driven frames whose forward draws had no cull frame
+		// Depth commits with focus targets, their mark views, and GPU-driven frames whose marks had no cull frame yet.
+		std::uint32_t focusMarkFrames = 0, focusMarkViews = 0, focusMarksSkipped = 0;
 		double slotWaitMs = 0.0;
 		// CPU time of the render thread and DXVK's CS thread from FrameStart to FrameStart, and wall time.
 		double renderBusyUs = 0.0, csBusyUs = 0.0, wallUs = 0.0;

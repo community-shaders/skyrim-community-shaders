@@ -50,6 +50,18 @@ namespace DCLF::Features::Shadows::Local
 		a_camera.focusTarget = board.TargetOf(a_camera.descriptor, frame);
 	}
 
+	void FocusTargets(Api::ShadowFocusTargets& a_targets)
+	{
+		const auto* boards = Native::AdoptedBoards();
+		const bool adopted = boards && boards->focus;
+		const auto& board = adopted ? *boards->focus : FocusBoard();
+		if (!adopted && board.sceneFrame != a_targets.sceneFrame)
+			return;
+		a_targets.count = (std::min)(board.targetCount, Api::ShadowFocusTargets::kMax);
+		for (std::uint32_t i = 0; i < a_targets.count; ++i)
+			a_targets.targets[i] = board.targets[i];
+	}
+
 	FocusViews& FocusViews::Get()
 	{
 		static FocusViews instance;

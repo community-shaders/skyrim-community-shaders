@@ -73,7 +73,7 @@ namespace DCLF::Features::Shadows::Local
 		{
 			a_context.RegisterShadowSource({ .source = Api::ShadowSource::Spot, .camera = &LightCamera, .lightKept = &LightKept });
 			a_context.RegisterShadowSource({ .source = Api::ShadowSource::Point, .camera = &LightCamera, .lightKept = &LightKept, .frameStart = &PointFrameStart });
-			a_context.RegisterShadowSource({ .source = Api::ShadowSource::Focus, .camera = &FocusCamera });
+			a_context.RegisterShadowSource({ .source = Api::ShadowSource::Focus, .camera = &FocusCamera, .focusTargets = &FocusTargets });
 			a_context.RegisterShadowExclusion({ .name = "entry exclusions", .build = &BuildExclusion, .publish = &PublishExclusion,
 				.frameStart = &ExclusionFrameStart, .listExclusion = &ListExclusion });
 			a_context.RegisterStandInObserver({ .structure = &LocalLightCull::NoteStructure });

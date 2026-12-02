@@ -20,6 +20,7 @@
 #include "RenderGraph/Frame/FrameDescription.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/FrameStaging.h"
+#include "RenderGraph/PublishedResources.h"
 #include "RenderGraph/RasterProgram.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/RunGate.h"
@@ -31,6 +32,7 @@
 #include <Render/RenderGraph/RenderGraph.h>
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/ExternalTextureResource.h>
+#include <Resources/GloballyIndexedResource.h>
 
 #include <array>
 #include <atomic>
@@ -55,6 +57,13 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 		};
 		static_assert(sizeof(ShadowMaskBlock) == 24, "Utility.hlsl's ORG push block is 24 bytes");
 
+		/** @brief The main depth's published id, whose stencil the focus masks read. */
+		const std::string& MainDepthId()
+		{
+			static const std::string id = Family::EngineTargetId(RE::RENDER_TARGET_DEPTHSTENCIL::kMAIN);
+			return id;
+		}
+
 		struct Client : Family::ClientState<Run>
 		{
 			Shape shape;
@@ -63,6 +72,8 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 			std::shared_ptr<::RenderGraph::RunGate> gate;
 			// Fixed at setup, so a new Publish needs no new client.
 			Family::PublishedInputs inputs;
+			// Whether a build declared the main depth's stencil view, which the focus masks read at t5. Set by a build, read by the render thread.
+			std::atomic<bool> stencilDeclared{ false };
 			::RenderGraph::RunSlots<Run> runs;
 		};
 
@@ -103,6 +114,12 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 				bindings.target = a_builder.RenderTarget(target).View();
 				// Every registered input is declared, read this frame or not, so a new Publish needs no new client.
 				bindings.inputs = client->inputs.Declare(a_builder);
+				// The main depth's stencil plane too: the focus masks read it at t5, and on D3D12 it is a subresource of its own.
+				if (const auto id = MainDepthId(); PublishedResources::IsDeclarable(id)) {
+					const org::SrvView stencil{ .variant = static_cast<std::uint32_t>(org::SRVViewType::Texture2DStencil) };
+					(void)a_builder.ShaderResource(org::ResourceIdentifier(id), stencil);
+					client->stencilDeclared.store(true, std::memory_order_release);
+				}
 				return bindings;
 			}
 
@@ -319,6 +336,26 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 	{
 		const auto& client = GetState().clients.At(static_cast<std::size_t>(a_view));
 		return client ? client->inputs.Resolve(a_id, a_index) : Family::InputResult::NotListed;
+	}
+
+	bool ReadMainStencil(View a_view, std::uint32_t& a_index, std::string& a_why)
+	{
+		const auto& client = GetState().clients.At(static_cast<std::size_t>(a_view));
+		if (!client || !client->stencilDeclared.load(std::memory_order_acquire)) {
+			a_why = "no build declared the main depth's stencil";
+			return false;
+		}
+		// The same declared check as a read of the depth itself, then the stencil view's index.
+		std::uint32_t depth = 0;
+		if (const auto result = client->inputs.Resolve(MainDepthId(), depth); result != Family::InputResult::Graph) {
+			a_why = std::format("the main depth: {}", Family::ReasonOf(result));
+			return false;
+		}
+		if (!PublishedResources::StencilResourceIndex(MainDepthId(), a_index)) {
+			a_why = "the main depth has no stencil view";
+			return false;
+		}
+		return true;
 	}
 
 	std::shared_ptr<const void> Program(const Family::ProgramKey& a_key, const RE::BSShader& a_shader, bool* a_building)

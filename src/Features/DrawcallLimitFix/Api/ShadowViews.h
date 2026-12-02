@@ -19,6 +19,7 @@ namespace DCLF::Api
 	class OcclusionCamera;
 	class ShadowLightKept;
 	class ShadowSourceCamera;
+	class ShadowFocusTargets;
 	// Defined in Core/Render/Shadow/ShadowExclusionBuild.h.
 	class ShadowExclusionBuild;
 
@@ -79,6 +80,8 @@ namespace DCLF::Api
 	 * - camera: render thread, per view. Leaves the camera null when the source has none this frame.
 	 * - lightKept: Spot and Point only. Called once per kept light at the end of light selection.
 	 * - fullFrustumWindowEnd: Sun only. Returns whether this frame's full-frustum cull applied the source's exclusion.
+	 * - focusTargets: Focus only, optional. Render thread. Lists this frame's focus targets in the engine's order, so target i is
+	 *   the one the shadow mask reads as stencil i + 1. Reads no engine state.
 	 */
 	struct ShadowSourceContribution
 	{
@@ -88,6 +91,7 @@ namespace DCLF::Api
 		bool (*fullFrustumWindowEnd)() = nullptr;
 		void (*frameStart)(std::uint32_t a_frame) = nullptr;
 		void (*frameEnd)() = nullptr;
+		void (*focusTargets)(ShadowFocusTargets& a_targets) = nullptr;
 	};
 
 	/**

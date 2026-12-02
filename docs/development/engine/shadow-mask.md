@@ -110,14 +110,15 @@ t5, the main depth's stencil view (DXGI 47, X24_TYPELESS_G8_UINT), and takes the
   failed on it from the first sun mask on, and the refusal was logged once (`a world draw's texture t5 could not be imported, t5:
   format 47 ...`), then never again: the view stayed on the engine with no further line. The menu's DPB lights are no
   FOCUS_SHADOW technique, but the stencil view was often still bound there, so a menu batch was refused the same way now and then.
-- **What the engine's draw reads.** Utility.hlsl reads the stencil from the view's red component (`.x`). DXVK's stencil view puts
-  the stencil in green and zero in red (`d3d11_view_srv.cpp`: "Shaders expect the stencil value in the G component", swizzle
-  ZERO, R, ZERO, ZERO). So on this DXVK build the engine's draw reads 0 and never takes the focus shadows' branch.
-- **The ORG build** keeps the stencil value 0 without a view (`!defined(UTILITY_ORG)` around the load), the same as the engine's
-  draw, and t5 and t6 are latched as null views. No stencil import is needed.
-- **If Utility.hlsl is changed to read `.y`** (focus shadows on), the ORG build needs the stencil too, and BasicRHI cannot give it
-  a view: org-extension-api-notes.md, "A stencil view of a depth-stencil image". Until then the only way would be a D3D11 copy
-  of the stencil into an R8_UINT texture the graph imports.
+- **What the engine's draw reads.** The stencil from the view's green component (`.y`), where X24_TYPELESS_G8_UINT puts it in D3D11,
+  DXVK and D3D12.
+- **The ORG build** reads t5 as well: `ShadowMaskNative` binds kMAIN's stencil plane view (ORG's `SRVViewType::Texture2DStencil`,
+  BasicRHI's `planeSlice = 1`), which `ShadowMaskDraws` declares and resolves by kMAIN's published id (t2 may hold Terrain
+  Blending's depth). Vulkan returns that view's stencil in red, so the SPIR-V build reads `.x`. For a light with focus shadows it
+  also writes FocusShadowFadeParam (SetupTechnique's distance fade), FocusShadowMapProj (each focus descriptor projected as a
+  cascade) and binds kSHADOWMAPS at t6 with a comparison sampler at s6, as FUN_1414fbab0 and FUN_1414fbd30 do.
+- **The marks.** In guest and native no pass draws the focus targets' stencil marks yet (plans/focusshadow2.md), so the stencil
+  reads 0 there and the focus branch is not taken.
 
 ### The shadow map at t3 and t4
 

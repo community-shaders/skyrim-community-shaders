@@ -9,6 +9,7 @@
 #include "RE/N/NiFrustum.h"
 #include "RE/N/NiTransform.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -100,6 +101,16 @@ namespace DCLF::Api
 		const ShadowCameras::Camera* camera = nullptr;
 		const RE::NiAVObject* focusTarget = nullptr;
 	};
+
+	/** @brief A frame's focus targets for a source's focusTargets. Target i is marked with stencil i + 1. */
+	class ShadowFocusTargets
+	{
+	public:
+		static constexpr std::uint32_t kMax = 4;  // the shadow mask's FocusShadowMapProj slots
+		std::uint32_t sceneFrame = 0;
+		std::uint32_t count = 0;
+		std::array<const RE::NiAVObject*, kMax> targets{};
+	};
 }
 
 namespace DCLF::Extensions
@@ -133,6 +144,7 @@ namespace DCLF::Extensions
 		bool (*fullFrustumWindowEnd)() = nullptr;  // Sun only
 		void (*frameStart)(std::uint32_t) = nullptr;
 		void (*frameEnd)() = nullptr;
+		void (*focusTargets)(Api::ShadowFocusTargets&) = nullptr;  // Focus only
 	};
 	struct ShadowViewSet
 	{
@@ -183,6 +195,14 @@ namespace DCLF::Extensions
 		if (const auto& source = ShadowSourceOf(a_source); source.camera)
 			source.camera(a_request);
 		return a_request.camera;
+	}
+	/** @brief Render thread. This frame's focus targets, none when the Focus source lists none. */
+	inline void FocusTargets(Api::ShadowFocusTargets& a_targets)
+	{
+		a_targets.count = 0;
+		if (const auto& source = ShadowSourceOf(Api::ShadowSource::Focus); source.focusTargets)
+			source.focusTargets(a_targets);
+		a_targets.count = (std::min)(a_targets.count, Api::ShadowFocusTargets::kMax);
 	}
 	/** @brief Snapshot builder. Runs the exclusion contribution's build, if any. */
 	inline void BuildShadowExclusion(Api::ShadowExclusionBuild& a_build)

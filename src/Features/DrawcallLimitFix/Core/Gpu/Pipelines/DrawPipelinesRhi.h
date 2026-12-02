@@ -32,6 +32,8 @@ namespace DCLF
 		// Z-prepass groups by set index, each group's pulled depth pipeline, and the plain draw layout and signature.
 		std::vector<std::uint32_t> zGroups;
 		std::vector<rhi::PipelineHandle> zPipelines;
+		// By Z-prepass group, the focus mark variant of its depth pipeline: LessEqual, no depth write, stencil replaced by the reference.
+		std::vector<rhi::PipelineHandle> zMarkPipelines;
 		// By set index, a forward key's plain colour pipeline. Null when the pulled stages would not build.
 		std::vector<rhi::PipelineHandle> plainColour;
 		// By set index, the colour pipeline for the CPU pipeline's pushed colour draws.

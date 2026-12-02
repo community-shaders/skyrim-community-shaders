@@ -67,7 +67,7 @@ namespace DCLF::Extensions
 		for (std::size_t s = 0; s < a_sources.size(); ++s) {
 			if (a_sources[s].source < Api::ShadowSource::Count)
 				set.sources[s] = { true, a_sources[s].camera, a_sources[s].lightKept, a_sources[s].fullFrustumWindowEnd, a_sources[s].frameStart,
-					a_sources[s].frameEnd };
+					a_sources[s].frameEnd, a_sources[s].focusTargets };
 		}
 		if (!a_exclusion.name.empty()) {
 			set.exclusion = a_exclusion.build;

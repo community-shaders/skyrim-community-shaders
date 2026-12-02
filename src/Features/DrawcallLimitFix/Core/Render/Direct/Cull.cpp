@@ -22,6 +22,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <new>
 
 namespace DCLF::Direct
@@ -614,6 +615,25 @@ namespace DCLF::Direct
 		rowStash = { a_seq, a_rows.data(), a_rows.size() };
 	}
 
+	namespace
+	{
+		std::mutex liveSpheresLock;
+		std::uint64_t liveSpheresSet = 0, liveSpheresSeq = 0;  // the newest set's serial and its frame values seq
+	}
+
+	void NoteLiveSpheres(const ViewBatchSet& a_set, std::uint64_t a_seq)
+	{
+		const std::scoped_lock lock(liveSpheresLock);
+		liveSpheresSet = a_set.serial;
+		liveSpheresSeq = a_seq;
+	}
+
+	std::uint64_t LiveSpheresSeq(const ViewBatchSet& a_set)
+	{
+		const std::scoped_lock lock(liveSpheresLock);
+		return liveSpheresSet == a_set.serial ? liveSpheresSeq : 0u;
+	}
+
 	std::span<const BindlessPlacement> SampledRows(std::uint64_t a_seq)
 	{
 		if (rowStash.seq != a_seq || !rowStash.rows)
@@ -750,7 +770,7 @@ namespace DCLF::Direct
 		pass.assign(count, 1u);
 		const Spheres spheres = SpheresOf(a_batch, a_parity);
 		const bool parabolicDecided = PassOf(a_batch, spheres, count, a_view, pass.data());
-		const bool mainCamera = MainCamera(a_view.type);
+		const bool mainCamera = MainCamera(a_view.type) && !a_view.focusMark;
 		const bool mainFamily = mainCamera || a_view.type == ViewType::Reflection || a_view.type == ViewType::FirstPerson;
 		thread_local std::vector<std::uint8_t> portalRejected;
 		const bool portalBatch = mainCamera && a_frame.portalTestBatch;
@@ -765,11 +785,11 @@ namespace DCLF::Direct
 			// A focus view only draws its target's members.
 			if (a_view.focusRoot != 0 && lane.root != a_view.focusRoot - 1)
 				return;
-			// A focus-only caster, such as a hidden actor part, is drawn by focus views alone.
-			if (a_view.focusRoot == 0 && (lane.flags & kLaneFocusOnly))
+			// A focus-only caster, such as a hidden actor part, is drawn by focus shadow views alone. The focus marks draw what the main depth has.
+			if ((a_view.focusRoot == 0 || a_view.focusMark) && (lane.flags & kLaneFocusOnly))
 				return;
-			// A row its ticket hides (kHiddenBoundRadius): no view draws it.
-			if (lane.bound[3] < 0.0f)
+			// A row its ticket hides (kHiddenBoundRadius): no view draws it. A focus mark on a frame with unknown spheres draws it.
+			if (lane.bound[3] < 0.0f && !(a_view.focusMark && a_frame.spheresUnknown))
 				return;
 			const bool keep = mainCamera ? MainCameraKept(a_view, a_frame, lane, pass[i] != 0, portalBatch ? &portalRejected[i] : nullptr) :
 			                               ViewKept(a_view, a_frame, lane, pass[i] != 0, parabolicDecided);

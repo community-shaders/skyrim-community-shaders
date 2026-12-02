@@ -101,6 +101,7 @@ namespace DCLF::Draws
 		ListBuilder lists(a_in, rows, sink, scratch);
 		{
 			DCLF_ZONE("CS.DCLF.ViewBatches.Lists");
+			lists.FindActorRoots(a_in);
 			ForEachInput(a_in, [&](const DrawInput& a_input) { lists.Add(a_input); });
 		}
 		set->sequenceCount = static_cast<std::uint32_t>(a_sequences.size());

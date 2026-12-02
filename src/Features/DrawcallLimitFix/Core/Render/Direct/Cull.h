@@ -97,6 +97,8 @@ namespace DCLF::Direct
 		std::uint32_t previousStamp = kNoPreviousStamp;
 		std::uint64_t frameValuesSeq = 0;
 		std::shared_ptr<const ViewBatchSet> set;
+		// The focus marks' frame for a set no frame values wrote yet: its movers' live radius is the unknown -1, not a hidden row.
+		bool spheresUnknown = false;
 		// By object slot, the sampled sun entry sphere (row 7) and fade node (row 8).
 		std::span<const std::array<float, 4>> sunEntry, fadeNode;
 		// By root slot: the verdicts, the states the readers take, and each root's portal program.
@@ -152,6 +154,10 @@ namespace DCLF::Direct
 	void OnFrameValuesSampled(std::uint64_t a_seq, std::span<const BindlessPlacement> a_rows);
 	/** @brief The rows OnFrameValuesSampled was given for a_seq, empty for none. */
 	std::span<const BindlessPlacement> SampledRows(std::uint64_t a_seq);
+	/** @brief Producer thread: a_set's live spheres were written for frame values a_seq. */
+	void NoteLiveSpheres(const ViewBatchSet& a_set, std::uint64_t a_seq);
+	/** @brief Any thread: the frame values seq whose live spheres a_set last received, 0 if none yet. */
+	std::uint64_t LiveSpheresSeq(const ViewBatchSet& a_set);
 
 	/** @brief Publishes the frame's CullFrame and runs continuations waiting for it. Producer thread. */
 	void PublishCullFrame(std::shared_ptr<CullFrame> a_frame);

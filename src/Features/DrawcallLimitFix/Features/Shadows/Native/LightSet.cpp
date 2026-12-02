@@ -27,6 +27,8 @@ namespace DCLF::Features::Shadows::Native
 			inline constexpr DCLF::Engine::Offset kSunBiasScale{ { 391869 }, { 513809 } };     // float: AlphaTestRef.y's factor for a cascaded light
 			inline constexpr DCLF::Engine::Offset kSecondBiasScale{ { 391716 }, { 513749 } };  // float: AlphaTestRef.z's factor
 			inline constexpr DCLF::Engine::Offset kBiasScale{ { 415265 }, { 528317 } };        // float: both biases' last factor
+			inline constexpr DCLF::Engine::Offset kFocusFadeFar{ { 391768 }, { 513779 } };     // float: the focus shadows' fade end distance
+			inline constexpr DCLF::Engine::Offset kFocusFadeStart{ { 391765 }, { 513777 } };   // float: where the fade starts, as a fraction of far^2
 		}
 
 		// BSShadowLight fields past CommonLib's.
@@ -88,6 +90,18 @@ namespace DCLF::Features::Shadows::Native
 			out.fade = lightData.fade;
 		}
 		out.descriptors = ReadDescriptors(a_light);
+		if (out.drawFocusShadows) {
+			// FUN_1414fbd30 projects one focus descriptor per focus target.
+			const auto count = (std::min)(DCLF::Engine::Global<std::uint32_t>(DCLF::Engine::Address::kFocusTargetCount), 4u);
+			const auto& focus = data.focusShadowmapDescriptors;
+			out.focus.resize(count);
+			for (std::uint32_t i = 0; i < count; ++i) {
+				auto& values = out.focus[i];
+				values.target = static_cast<std::int32_t>(focus[i].renderTarget);
+				values.slice = focus[i].shadowmapIndex;
+				std::memcpy(values.lightTransform.data(), &focus[i].lightTransform, sizeof(values.lightTransform));
+			}
+		}
 		return out;
 	}
 
@@ -139,6 +153,19 @@ namespace DCLF::Features::Shadows::Native
 		out.biasScale = DCLF::Engine::Global<float>(Address::kBiasScale);
 		out.sunBiasScale = DCLF::Engine::Global<float>(Address::kSunBiasScale);
 		out.secondBiasScale = DCLF::Engine::Global<float>(Address::kSecondBiasScale);
+		// SetupTechnique's FocusShadowFadeParam: each target's squared distance (the first float of its 16-byte entry) fades it out
+		// between start * far^2 and far^2.
+		out.focusCount = (std::min)(DCLF::Engine::Global<std::uint32_t>(DCLF::Engine::Address::kFocusTargetCount), 4u);
+		if (out.focusCount) {
+			const float fadeEnd = DCLF::Engine::Global<float>(Address::kFocusFadeFar);
+			const float start = DCLF::Engine::Global<float>(Address::kFocusFadeStart);
+			const float farSquared = fadeEnd * fadeEnd;
+			const auto* targets = DCLF::Engine::Global<const std::byte*>(DCLF::Engine::Address::kFocusTargets);
+			for (std::uint32_t i = 0; i < out.focusCount && targets; ++i) {
+				const float distance = Field<float>(targets, std::size_t(i) * 16);
+				out.focusFade[i] = start * farSquared <= distance ? (farSquared - distance) / (farSquared - start * farSquared) : 1.0f;
+			}
+		}
 		return out;
 	}
 

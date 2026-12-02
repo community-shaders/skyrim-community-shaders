@@ -37,8 +37,8 @@ namespace RenderGraph::Engine::Native
 		// StartAccumulating(world camera, depth accumulator, 0x21), ClearItemsList and RenderFirstPersonView_End are not called: nothing
 		// registers into the depth accumulator in native, so its pre-resolve draws nothing. Then DCLF's point after the world's depth draws.
 		globals::features::drawcallLimitFix.DepthPassDrawn();
-		// The focus targets' stencil marks (one StartAccumulating per focus target, stencil reference index + 1) are not drawn: only the
-		// masks' focus branch reads them, and neither the engine's draw under DXVK nor CS's mask program takes it.
+		// The focus targets' stencil marks (one StartAccumulating per focus target, stencil reference index + 1) come from DCLF's depth
+		// epoch, committed at the point above: its focus mark views redraw each target's members with stencil index + 1.
 		// The first-person block: its cull, camera and node shift and draw are not made (DCLF draws first person). Its draw point remains.
 		if (a_firstPerson) {
 			auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton());

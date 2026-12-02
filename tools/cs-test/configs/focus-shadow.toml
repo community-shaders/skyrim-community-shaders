@@ -1,0 +1,153 @@
+# Volumetric Shadows' Focus Shadows switch, live: the player in third person in sunlight, a shot with focus shadows on, off,
+# then on again. Off, the player's and the guard's shadows come from the sun's cascades only, so they are softer and blockier.
+# Compose it: d3d11+focus-shadow, guest+focus-shadow, native-vulkan+focus-shadow, native-d3d12+focus-shadow.
+extends = ["base"]
+
+[game]
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[run]
+timeout_s = 300
+
+# A pinned scene, so the shots compare with references: god mode, AI off (the save is a guard fight), time
+# stopped at 13:00, the weather locked (SkyrimClear).
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+# The save's guard may have opened the Health Low tutorial before god mode, which pauses the game and keeps the steps below
+# from moving the player: health back up, the tutorial closed.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# The player put back where the save has it (Save95's player location), facing one way: the fight moves and turns the
+# player before AI goes off.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+# The actors' animation stopped, so only the shadows differ between the shots.
+[[steps]]
+at = "previous"
+frames = 240
+do = "console"
+arg = "sgtm 0.0001"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "focus-on"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "VolumetricShadows.FocusShadows=false"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "focus-off"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "VolumetricShadows.FocusShadows=true"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "focus-on-again"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "focus-on-late"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["focus-on", "focus-off", "focus-on-again", "focus-on-late"]

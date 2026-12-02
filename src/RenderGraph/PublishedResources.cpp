@@ -513,6 +513,26 @@ namespace PublishedResources
 		return true;
 	}
 
+	bool StencilResourceIndex(std::string_view a_id, std::uint32_t& a_index, std::source_location a_where)
+	{
+		const auto source = IndexSourceOf(a_id);
+		if (!source.published || !RenderGraphRuntime::Get().IsActive())
+			return false;
+		if (RenderGraph::UndeclaredAccess::On())
+			RenderGraph::UndeclaredAccess::NotePublished(a_id, a_where);
+		const auto* indexed = dynamic_cast<const org::GloballyIndexedResource*>(source.current.get());
+		if (!indexed)
+			return false;
+		try {
+			if (indexed->GetNumSRVSlices(org::SRVViewType::Texture2DStencil) == 0 || indexed->GetNumSRVMipLevels(org::SRVViewType::Texture2DStencil) == 0)
+				return false;
+			a_index = indexed->GetSRVInfo(org::SRVViewType::Texture2DStencil, 0, 0).slot.index;
+		} catch (const std::exception&) {
+			return false;
+		}
+		return true;
+	}
+
 	std::string DescribeIndex(std::string_view a_id)
 	{
 		const auto source = IndexSourceOf(a_id);

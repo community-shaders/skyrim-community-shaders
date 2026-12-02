@@ -179,7 +179,7 @@ namespace DCLF::Direct
 	{
 		std::uint64_t serial = 0;
 		std::uint32_t lanes = kDefaultBatchLanes;
-		bool forwardOnly = false;  // only the forward family's lanes are filled
+		bool forwardOnly = false;  // only the forward family's lanes and the focus marks' candidates (actors' main lanes) are filled
 		std::array<std::vector<ViewBatch>, kViewTypes> lists;
 		std::array<ViewBuckets, kViewTypes> buckets;
 		// One resolved 136 B DrawSequence per drawn (object, partition, view class), append-only. The per-frame object word bits
@@ -284,6 +284,8 @@ namespace DCLF::Direct
 		bool stampOnly = false;
 		// A main-camera view that stamps nothing: the water surface's, since the mask's culls the same lanes and stamps them.
 		bool noStamp = false;
+		// A focus mark view: the main list, culled by the frustum alone, with no portal test, fade verdicts or stamps.
+		bool focusMark = false;
 		// Latch-block spans the caller holds for the cull's duration.
 		const Draws::GpuCascade* cascades = nullptr;
 		std::uint32_t cascadeCount = 0;

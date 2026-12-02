@@ -71,6 +71,10 @@ namespace PublishedResources
 	*  False when a_id is not published or has no such view. During a build it reads that graph's snapshot, so any thread. */
 	bool ShaderResourceIndex(std::string_view a_id, std::uint32_t& a_index, std::source_location a_where = std::source_location::current());
 
+	/** @brief The bindless index of a_id's stencil SRV (its texture's plane 1, SRVViewType::Texture2DStencil), as ShaderResourceIndex.
+	*  False when a_id is not published or its texture has no stencil view. A reader declares the stencil view itself. */
+	bool StencilResourceIndex(std::string_view a_id, std::uint32_t& a_index, std::source_location a_where = std::source_location::current());
+
 	/**
 	* @brief Whether a_id's resolver is a versioned slot (a texture's or a buffer's), whose descriptor follows its versions. A build's Declare reads the
 	* snapshot that graph registers, so any thread then; otherwise the render thread.
