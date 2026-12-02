@@ -1269,12 +1269,7 @@ namespace Simulation::Lane
 						RunHead(false);
 					OpenWindow();
 					g_entryWindow = g_window.load(std::memory_order_relaxed);
-					// Async: the main thread's player phase holds the tail's Havok step off from here: before the player update, the update
-					// flushes the world's queued removes under its write lock (AE 36564 +0xAB), and plugins' entry hooks run.
-					Physics::FrontBegin();
 					func(a_main);
-					// A pass that ran no player phase (paused, lockstep) lets it go here.
-					Physics::FrontEnd(false);
 				}
 				static inline REL::Relocation<decltype(thunk)> func;
 			};
@@ -1585,6 +1580,7 @@ namespace Simulation::Lane
 				}
 				// The player's main iteration first, with the main iteration's delta, before any frame job reads it.
 				const auto playerBegin = std::chrono::steady_clock::now();
+				Physics::FrontBegin();
 				UpdatePlayerOriginal(g_pass.main);
 				const auto moveBegin = std::chrono::steady_clock::now();
 				PlayerMovementAndAnimation();
@@ -1619,7 +1615,8 @@ namespace Simulation::Lane
 					if (auto* manager = RE::BSInputDeviceManager::GetSingleton())
 						poll(manager, *g_realDelta);
 				}
-				// Async: the player phase (held since Main::Update's entry) does not run beside the tail's Havok step, which waits for it.
+				// Async: the player phase does not run beside the tail's Havok step, and the step waits for it.
+				Physics::FrontBegin();
 				func(a_main);
 				PlayerMovementAndAnimation();
 				Physics::FrontEnd();

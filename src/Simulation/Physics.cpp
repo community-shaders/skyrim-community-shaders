@@ -1223,14 +1223,11 @@ namespace Simulation::Physics
 		}
 	}
 
-	void FrontEnd(bool a_phase) noexcept
+	void FrontEnd() noexcept
 	{
 		if (!g_asyncOn.load(std::memory_order_relaxed))
 			return;
-		if (!(g_world.load(std::memory_order_relaxed) & kWorldFront))
-			return;
-		if (a_phase)
-			g_frontEnds.fetch_add(1, std::memory_order_acq_rel);
+		g_frontEnds.fetch_add(1, std::memory_order_acq_rel);
 		g_world.fetch_and(~kWorldFront, std::memory_order_acq_rel);
 		WakeWorld();
 	}
@@ -1260,7 +1257,7 @@ namespace Simulation::Physics
 			const bool idle = (s & kWorldIdle) ||
 			                  (g_tickEnds.load(std::memory_order_acquire) != ticks && NowNs() - g_tickEndNs.load(std::memory_order_relaxed) > kIdleAfterTickNs);
 			const bool due = (s & kWorldJoining) || g_gateNow || g_frontEnds.load(std::memory_order_acquire) != ends || idle || cut;
-			if (due && (!(s & kWorldFront) || (s & kWorldJoining))) {
+			if (due && !(s & kWorldFront)) {
 				joined = (s & kWorldJoining) != 0;
 				idled = idle && !joined && g_frontEnds.load(std::memory_order_relaxed) == ends;
 				break;
