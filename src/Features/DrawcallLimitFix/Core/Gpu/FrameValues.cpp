@@ -570,6 +570,19 @@ namespace DCLF
 		std::vector<std::uint8_t> shadingListed;
 		// Written slots whose previous transform still differs from the current. Resampled until equal.
 		std::vector<Plan::Item> settling;
+		// The actor family (snapact2.md): written items under an actor that are not movers (a guard's shield and its symbol, which follow
+		// the body and stay listed while it moves) are keyed under the actor while listed, so its records hold them. The item holds its
+		// geometry while keyed. Geometries under no actor are kept with a null actor so the owner walk runs once.
+		struct WrittenItem
+		{
+			Plan::Item item;
+			const void* actor = nullptr;
+			std::uint64_t listedAt = 0;  // the sampling job that last listed it
+		};
+		ankerl::unordered_dense::map<const void*, WrittenItem> writtenItems;
+		std::uint64_t writtenJobs = 0;
+		static constexpr std::uint64_t kWrittenKeepJobs = 120;  // an item not listed for this many jobs leaves
+		void ClearWrittenItems();
 		std::vector<std::uint32_t> listedSlots, listedBlocks;
 		std::vector<const void*> rowOwner, blockOwner;
 		// How the drawn rows take a staged row's previous transform. Natively a written row's previous is what the last render drew.
@@ -783,6 +796,7 @@ namespace DCLF
 			bool continued = false;  // the slot's row was last sampled for the same geometry
 			bool paletteContinued = false;  // the palette block too
 		};
+		void KeyWrittenItems(const std::vector<Listed>& a_items);
 		static constexpr std::size_t kSampleGrain = 64;
 		// A particle system item also counts its rows, so one with 100 particles costs about 20 plain items.
 		static constexpr std::size_t kSampleChunkCost = 64;
@@ -1139,9 +1153,58 @@ namespace DCLF
 			UpsertRoot(root);
 	}
 
+	void FrameValues::Impl::KeyWrittenItems(const std::vector<Listed>& a_items)
+	{
+		if (!WriterPublish::PublishesActorRecords())
+			return;
+		++writtenJobs;
+		for (const auto& entry : a_items) {
+			const auto& item = *entry.item;
+			if (entry.mover || !item.geometry || item.firstPerson || item.itemClass != Api::FrameValueItemClass::None || moverAt.contains(item.geometry.get()))
+				continue;
+			auto [it, added] = writtenItems.try_emplace(item.geometry.get());
+			auto& kept = it->second;
+			kept.listedAt = writtenJobs;
+			if (!added)
+				continue;
+			kept.item = item;
+			// The nearest reference above the geometry names its owner.
+			for (const RE::NiAVObject* at = item.geometry.get(); at; at = at->parent)
+				if (const auto* owner = at->GetUserData()) {
+					if (owner->GetFormType() == RE::FormType::ActorCharacter)
+						kept.actor = owner;
+					break;
+				}
+			if (kept.actor)
+				WriterPublish::Index({ &kept.actor, 1 }, { item.geometry.get(), item.listedRoot.get(), item.layerSlot != kNoObjectSlot });
+		}
+		if (writtenJobs % 16)
+			return;
+		for (auto it = writtenItems.begin(); it != writtenItems.end();) {
+			auto& kept = it->second;
+			if (writtenJobs - kept.listedAt <= kWrittenKeepJobs && !moverAt.contains(it->first)) {
+				++it;
+				continue;
+			}
+			// A geometry that became a mover keeps its mover's index entry, which its mover removes.
+			if (kept.actor && !moverAt.contains(it->first))
+				WriterPublish::Unindex({ &kept.actor, 1 }, kept.item.geometry.get());
+			ReleaseItem(kept.item);
+			it = writtenItems.erase(it);
+		}
+	}
+
+	void FrameValues::Impl::ClearWrittenItems()
+	{
+		for (auto& [geometry, kept] : writtenItems)
+			ReleaseItem(kept.item);
+		writtenItems.clear();
+	}
+
 	void FrameValues::Impl::ClearKept()
 	{
 		WriterPublish::Clear();
+		ClearWrittenItems();
 		for (auto& mover : keptMovers)
 			ReleaseItem(mover.item);
 		for (auto& root : keptRoots) {
@@ -1584,6 +1647,7 @@ namespace DCLF
 		} handOver{ carried };
 		for (const auto& item : carried)
 			ListItem(item, true, false, slots, blocks, items);
+		KeyWrittenItems(items);
 		TracyCZoneValue(sList, items.size());
 		TracyCZoneEnd(sList);
 		if (t_partSnapshot) {

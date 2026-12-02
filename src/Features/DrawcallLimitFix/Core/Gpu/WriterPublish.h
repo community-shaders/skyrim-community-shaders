@@ -6,6 +6,7 @@
 #include <ankerl/unordered_dense.h>
 
 #include <array>
+#include <functional>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -14,6 +15,7 @@
 
 namespace RE
 {
+	class Actor;
 	class BSGeometry;
 	class NiAVObject;
 }
@@ -99,12 +101,14 @@ namespace DCLF::WriterPublish
 	using TransformFn = bool (*)(const RE::BSGeometry&, BindlessPlacement& a_row, bool& a_moving, bool& a_drawnIsWorld);
 	void SetTransformSampler(TransformFn a_sample);
 
-	/** @brief The frame values chain: a keyed mover's keys and target. */
-	void Index(std::span<const void* const> a_keys, const Target& a_target);
+	/** @brief The frame values chain: a keyed mover's keys and target. Returns the index generation the keys are in (0 when not indexing). */
+	std::uint64_t Index(std::span<const void* const> a_keys, const Target& a_target);
 	/** @brief The frame values chain, before the mover lets its references go. Its record goes too. */
 	void Unindex(std::span<const void* const> a_keys, const RE::BSGeometry* a_geometry);
 	/** @brief The frame values chain, when it drops every kept mover. */
 	void Clear();
+	/** @brief Steps at every Clear: keys indexed under an older generation are gone. Any thread. */
+	std::uint64_t IndexGeneration();
 
 	/** @brief Any thread: SceneWriterFramework's moved event (SWF_MOVE_* writer, SWF_MOVED_KEY_* kind). */
 	void OnMoved(const void* a_key, std::uint32_t a_swfWriter, std::uint32_t a_keyKind);
@@ -133,7 +137,20 @@ namespace DCLF::WriterPublish
 		ActorJob,   // the per-actor world pass job (a job thread; the main thread for the player's mount)
 		Player3D,   // the player's 3D update
 		Republish,  // the sync point's republish of an actor another writer updated or that has no record yet
+		Foreign,    // another writer's update of the actor's 3D root, published on its thread right after it
 		kCount
+	};
+
+	/** @brief An actor's values that CS's features read beside its rows: Advanced Skin's wetness and Grass Collision's distances. */
+	struct ActorVitals
+	{
+		RE::NiPoint3 position{};
+		float stamina = 0.0f;
+		float staminaPermanent = 0.0f;
+		float staminaTemporary = 0.0f;
+		float waterHeight = 0.0f;  // the reference's own water height, read only in water
+		bool dead = false;
+		bool inWater = false;
 	};
 
 	/** @brief One geometry of an actor record. */
@@ -148,6 +165,7 @@ namespace DCLF::WriterPublish
 		std::uint32_t paletteRows = 0;             // 3 a bone; 0 without a skin
 		std::uint32_t bonesAt = 0;                 // observe: the first bone in ActorRecord::bones
 		std::uint32_t bones = 0;                   // observe: the bones captured
+		std::shared_ptr<const void> surface;       // the surface sampler's value (Advanced Skin's material inputs), or null
 	};
 
 	/** @brief An actor's published values. Immutable once published. */
@@ -160,6 +178,11 @@ namespace DCLF::WriterPublish
 		std::vector<ActorGeometry> geometries;  // by geometry address
 		std::vector<std::array<float, 4>> palette;
 		std::vector<RE::NiTransform> bones;  // observe only
+		ActorVitals vitals;
+		// Grass Collision: the actor's collision bodies' world centres and radii, in its walk's order. hasBodies is false when the
+		// body sampler is off.
+		std::vector<std::array<float, 4>> bodies;
+		bool hasBodies = false;
 
 		const ActorGeometry* Find(const RE::BSGeometry* a_geometry) const;
 	};
@@ -194,6 +217,61 @@ namespace DCLF::WriterPublish
 
 	/** @brief At plugin load, after Simulation::Publication::Install: the actor family's hooks when it publishes. */
 	void InstallActors();
+
+	/** @brief The actor family publishes records (CS_SIM_SNAPSHOT observe, read or free, with actors). Any thread. */
+	bool PublishesActorRecords();
+
+	/**
+	* @brief Grass Collision's sampler: an actor's collision bodies (world centre, radius) into a_out. False when it publishes none.
+	* Runs where the record is made: the actor's writer thread, after the write.
+	*/
+	using BodiesFn = bool (*)(RE::Actor& a_actor, std::vector<std::array<float, 4>>& a_out);
+	void SetBodiesSampler(BodiesFn a_sample);
+
+	/**
+	* @brief Advanced Skin's sampler: a geometry's surface record, or a_previous (the actor's last record's) when nothing it reads
+	* changed. Runs where the record is made, with the geometry kept alive by its mover.
+	*/
+	using SurfaceFn = std::shared_ptr<const void> (*)(RE::BSGeometry& a_geometry, const std::shared_ptr<const void>& a_previous);
+	void SetSurfaceSampler(SurfaceFn a_sample);
+
+	/** @brief Observe mode: a_actor's newest record (sealed or not), or null. Any thread. */
+	std::shared_ptr<const ActorRecord> NewestActorRecord(const void* a_actor);
+
+	/** @brief The actor readers outside FrameValues, for their observe and read counters. */
+	enum class ActorReader : std::uint8_t
+	{
+		GrassBodies,   // Grass Collision's bodies and position
+		Wetness,       // Advanced Skin's wetness inputs
+		SkinSurfaces,  // DCLF's skin material slots (Advanced Skin's resolve inputs)
+		SkinOwners,    // Advanced Skin's owner revalidation
+		kCount
+	};
+
+	/** @brief What a reader's check or read found. */
+	enum class ReaderCheck : std::uint8_t
+	{
+		Match,         // observe: the live read equals the newest record
+		Mismatch,      // observe: it differs (logged by NoteReaderMismatch)
+		Pending,       // observe: it differs, and the actor waits for the sync point's republish
+		NoRecord,      // the actor or geometry has no record: read live
+		NoField,       // the record has no value for this reader (its sampler was off): read live
+		FromRecord,    // read mode: the value came from the record
+		kCount
+	};
+
+	/** @brief A reader's count. Any thread. */
+	void NoteReader(ActorReader a_reader, ReaderCheck a_check, std::uint64_t a_count = 1);
+	/** @brief A reader's mismatch, logged for the first few of each reader. a_formID names its actor; a pending republish is counted apart. */
+	void NoteReaderMismatch(ActorReader a_reader, std::uint32_t a_formID, const std::string& a_detail);
+	/** @brief Observe mode: a reader's read with no record, tallied by a_name (the first 64 names) for the stats line. Any thread. */
+	void NoteReaderMiss(ActorReader a_reader, const std::string& a_name, const std::function<std::string()>& a_detail = {});
+	/** @brief Observe mode, for logs: what the index and the newest record hold for a_geometry under a_actor. Any thread. */
+	std::string DescribeIndexed(const void* a_actor, const RE::BSGeometry* a_geometry);
+	/** @brief A record's source, for logs. */
+	const char* SourceName(ActorSource a_source);
+	/** @brief Whether a_formID's actor waits for the sync point's republish (another writer updated its root). Any thread. */
+	bool ActorRepublishPending(std::uint32_t a_formID);
 
 	/** @brief The step's actor table when the actor family reads (CS_SIM_SNAPSHOT=read), else null. */
 	const ActorTable* ReadActors(const Simulation::Publication::Step* a_step);

@@ -60,6 +60,7 @@ namespace DCLF::WriterPublish
 		// The index: move key -> the movers it names. The chain writes it, the writers read it.
 		std::shared_mutex indexLock;
 		ankerl::unordered_dense::map<const void*, std::vector<Target>> index;
+		std::uint64_t indexGeneration = 1;  // steps at every Clear, under indexLock
 
 		struct Record
 		{
@@ -315,9 +316,11 @@ namespace DCLF::WriterPublish
 		{
 			using Publication = Simulation::Publication::Family;
 			constexpr std::size_t kSources = static_cast<std::size_t>(ActorSource::kCount);
-			constexpr std::array<const char*, kSources> kSourceNames{ "actor-job", "player-3d", "republish" };
+			constexpr std::array<const char*, kSources> kSourceNames{ "actor-job", "player-3d", "republish", "foreign" };
 
 			TransformFn g_transform = nullptr;
+			std::atomic<BodiesFn> g_bodies{ nullptr };
+			std::atomic<SurfaceFn> g_surface{ nullptr };
 			std::atomic<std::uint64_t> g_seq{ 0 };
 			constexpr std::uint32_t kRowsPerBone = 3;  // float4 palette rows a bone
 
@@ -352,6 +355,35 @@ namespace DCLF::WriterPublish
 			};
 			std::array<LatestShard, kShards> latest;
 			LatestShard& LatestOf(const RE::BSGeometry* a_geometry) { return latest[(reinterpret_cast<std::uintptr_t>(a_geometry) >> 6) % kShards]; }
+
+			// Each actor's newest record, as published (sealed or not): the surface sampler's previous values and observe's reference.
+			// An actor leaves when a seal drops it from the table.
+			struct ActorShard
+			{
+				std::mutex lock;
+				ankerl::unordered_dense::map<const void*, std::shared_ptr<const ActorRecord>> actors;
+			};
+			std::array<ActorShard, kShards> newestActors;
+			ActorShard& NewestOf(const void* a_actor) { return newestActors[(reinterpret_cast<std::uintptr_t>(a_actor) >> 8) % kShards]; }
+
+			std::shared_ptr<const ActorRecord> Newest(const void* a_actor)
+			{
+				auto& shard = NewestOf(a_actor);
+				std::scoped_lock guard(shard.lock);
+				const auto it = shard.actors.find(a_actor);
+				return it != shard.actors.end() ? it->second : nullptr;
+			}
+
+			// The readers outside FrameValues: their checks and reads, and a few mismatches each.
+			constexpr std::size_t kReaders = static_cast<std::size_t>(ActorReader::kCount);
+			constexpr std::size_t kChecks = static_cast<std::size_t>(ReaderCheck::kCount);
+			constexpr std::array<const char*, kReaders> kReaderNames{ "grass-bodies", "wetness", "skin-surfaces", "skin-owners" };
+			constexpr std::array<const char*, kChecks> kCheckNames{ "match", "mismatch", "republish pending", "no record", "no field", "from records" };
+			std::array<std::array<std::atomic<std::uint64_t>, kChecks>, kReaders> readerCounts{};
+			std::array<std::atomic<std::uint32_t>, kReaders> readerShown{};
+			std::mutex readerMissLock;
+			std::array<ankerl::unordered_dense::map<std::string, std::uint64_t>, kReaders> readerMisses;
+			std::array<ankerl::unordered_dense::map<std::uint32_t, std::uint64_t>, kReaders> readerMismatchActors;
 
 			struct SourceCounts
 			{
@@ -422,6 +454,27 @@ namespace DCLF::WriterPublish
 					std::scoped_lock guard(shard.lock);
 					shard.geometries.clear();
 				}
+				for (auto& shard : newestActors) {
+					std::scoped_lock guard(shard.lock);
+					shard.actors.clear();
+				}
+			}
+
+			/** @brief The values Advanced Skin's wetness reads. On the writer's thread, after the write. */
+			void Vitals(const RE::TESObjectREFR& a_reference, ActorVitals& a_out)
+			{
+				a_out.position = a_reference.GetPosition();
+				auto* actor = const_cast<RE::TESObjectREFR&>(a_reference).As<RE::Actor>();
+				if (!actor)
+					return;
+				auto* values = actor->AsActorValueOwner();
+				a_out.stamina = values->GetActorValue(RE::ActorValue::kStamina);
+				a_out.staminaPermanent = values->GetPermanentActorValue(RE::ActorValue::kStamina);
+				a_out.staminaTemporary = actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kStamina);
+				a_out.dead = actor->IsDead();
+				a_out.inWater = actor->IsInWater();
+				if (a_out.inWater)
+					a_out.waterHeight = actor->GetWaterHeight();
 			}
 
 #pragma float_control(precise, on, push)
@@ -489,6 +542,11 @@ namespace DCLF::WriterPublish
 				record->actor = a_actor;
 				record->formID = a_actor->GetFormID();
 				record->source = a_source;
+				// The actor's last record: a surface nothing changed in is shared with it.
+				auto previous = Newest(a_actor);
+				if (previous && previous->formID != record->formID)
+					previous.reset();
+				const auto surface = g_surface.load(std::memory_order_acquire);
 				{
 					// Held while sampling: the movers keep their geometries alive until they leave the index.
 					std::shared_lock guard(indexLock);
@@ -505,8 +563,17 @@ namespace DCLF::WriterPublish
 						geometry.previousTransform = g_transform(*target.geometry, row, geometry.moving, geometry.drawnIsWorld);
 						std::memcpy(geometry.transform, &row, sizeof(geometry.transform));
 						Palette(*target.geometry, *record, geometry, c, observe);
+						if (surface) {
+							static const std::shared_ptr<const void> none;
+							const auto* before = previous ? previous->Find(target.geometry) : nullptr;
+							geometry.surface = surface(*const_cast<RE::BSGeometry*>(target.geometry), before ? before->surface : none);
+						}
 					}
 				}
+				Vitals(*a_actor, record->vitals);
+				if (const auto bodies = g_bodies.load(std::memory_order_acquire); bodies)
+					if (auto* actor = const_cast<RE::TESObjectREFR*>(a_actor)->As<RE::Actor>())
+						record->hasBodies = bodies(*actor, record->bodies);
 				std::ranges::sort(record->geometries, std::less{}, &ActorGeometry::geometry);
 				const auto duplicate = std::ranges::unique(record->geometries, std::equal_to{}, &ActorGeometry::geometry);
 				record->geometries.erase(duplicate.begin(), duplicate.end());
@@ -515,6 +582,13 @@ namespace DCLF::WriterPublish
 				c.geometries.fetch_add(record->geometries.size(), std::memory_order_relaxed);
 				c.paletteRows.fetch_add(record->palette.size(), std::memory_order_relaxed);
 				std::shared_ptr<const ActorRecord> published = std::move(record);
+				{
+					auto& shard = NewestOf(a_actor);
+					std::scoped_lock guard(shard.lock);
+					auto& slot = shard.actors[a_actor];
+					if (!slot || slot->seq < published->seq)
+						slot = published;
+				}
 				if (observe)
 					for (std::uint32_t i = 0; i < published->geometries.size(); ++i) {
 						const auto* geometry = published->geometries[i].geometry;
@@ -626,8 +700,13 @@ namespace DCLF::WriterPublish
 					if (actor != sealed->end() && std::ranges::none_of(actor->second->geometries, [&](const ActorGeometry& a_geometry) {
 							const auto at = geometryIndex.find(a_geometry.geometry);
 							return at != geometryIndex.end() && at->second == owner;
-						}))
+						})) {
 						sealed->erase(actor);
+						auto& shard = NewestOf(owner);
+						std::scoped_lock guard(shard.lock);
+						if (const auto kept = shard.actors.find(owner); kept != shard.actors.end() && kept->second->seq <= seq)
+							shard.actors.erase(kept);
+					}
 				}
 				auto table = std::make_shared<ActorTable>();
 				table->actors = sealed ? std::shared_ptr<const ActorTable::Actors>(std::move(sealed)) : old->actors;
@@ -670,6 +749,34 @@ namespace DCLF::WriterPublish
 										   "republish pending {}; newer than the sealed step {})",
 							get(c.rows), get(c.transform), get(c.flags), get(c.bones), get(c.palettes), get(c.current), get(c.previous), get(c.previousNew),
 							get(c.dirtyPending), get(c.lag));
+				}
+				for (std::size_t r = 0; r < kReaders; ++r) {
+					std::string counts;
+					for (std::size_t k = 0; k < kChecks; ++k)
+						if (const auto n = get(readerCounts[r][k]))
+							counts += fmt::format("{}{} {}", counts.empty() ? "" : ", ", kCheckNames[k], n);
+					if (counts.empty())
+						continue;
+					out += fmt::format("; reader {}: {}", kReaderNames[r], counts);
+					std::vector<std::pair<std::uint64_t, std::string>> top;
+					std::vector<std::pair<std::uint64_t, std::uint32_t>> mismatched;
+					{
+						std::scoped_lock guard(readerMissLock);
+						for (const auto& [name, count] : readerMisses[r])
+							top.emplace_back(count, name);
+						for (const auto& [form, count] : readerMismatchActors[r])
+							mismatched.emplace_back(count, form);
+					}
+					std::ranges::sort(mismatched, std::greater{});
+					for (std::size_t i = 0; i < (std::min)(mismatched.size(), std::size_t(6)); ++i)
+						out += fmt::format("{} {:08X} x{}", i ? "," : " (mismatches by actor:", mismatched[i].second, mismatched[i].first);
+					if (!mismatched.empty())
+						out += ")";
+					std::ranges::sort(top, std::greater{});
+					for (std::size_t i = 0; i < (std::min)(top.size(), std::size_t(6)); ++i)
+						out += fmt::format("{} {} x{}", i ? "," : " (no record, most:", top[i].second, top[i].first);
+					if (!top.empty())
+						out += ")";
 				}
 				if (observe) {
 					out += fmt::format("; observe: listed geometries with no record {}", get(g_unpublished));
@@ -790,9 +897,13 @@ namespace DCLF::WriterPublish
 				func(a_object, a_data);
 				auto* owner = a_object ? a_object->GetUserData() : nullptr;
 				const bool actorRoot = owner && owner->GetFormType() == RE::FormType::ActorCharacter && owner->Get3D() == a_object;
-				// The actor family: a root update outside the actor's own publishing writers republishes it at the sync point.
-				if (actorRoot && PublishesActors())
+				// The actor family: a root update outside the actor's own publishing writers publishes the actor here, on the writer's
+				// thread after its write (the main thread's records reach the next frame's take), and again at the sync point, which
+				// also sees geometries FrameValues lists later.
+				if (actorRoot && PublishesActors() && !Actors::t_inWriter) {
 					Actors::MarkDirty(owner->GetFormID(), true);
+					Actors::Publish(owner, ActorSource::Foreign);
+				}
 				if (!Observe())
 					return;
 				const bool npcRoot = actorRoot && !owner->IsPlayerRef();
@@ -877,19 +988,22 @@ namespace DCLF::WriterPublish
 		g_sample = a_sample;
 	}
 
-	void Index(std::span<const void* const> a_keys, const Target& a_target)
+	std::uint64_t Index(std::span<const void* const> a_keys, const Target& a_target)
 	{
 		if (!Indexing())
-			return;
+			return 0;
+		std::uint64_t generation;
 		{
 			std::unique_lock guard(indexLock);
 			for (const void* key : a_keys)
 				index[key].push_back(a_target);
+			generation = indexGeneration;
 		}
 		// An actor's geometry FrameValues starts drawing: the actor publishes it at the next sync point.
 		if (PublishesActors() && a_target.geometry)
 			if (const auto* owner = OwnerOf(a_target.geometry); owner && owner->GetFormType() == RE::FormType::ActorCharacter)
 				Actors::MarkDirty(owner->GetFormID(), false);
+		return generation;
 	}
 
 	void Unindex(std::span<const void* const> a_keys, const RE::BSGeometry* a_geometry)
@@ -902,7 +1016,9 @@ namespace DCLF::WriterPublish
 			std::unique_lock guard(indexLock);
 			for (const void* key : a_keys)
 				if (const auto it = index.find(key); it != index.end()) {
-					std::erase_if(it->second, [&](const Target& a_target) { return a_target.geometry == a_geometry; });
+					// One target: a geometry the index holds for several sources (a mover, a written item, a skin slot) keeps the others.
+					if (const auto at = std::ranges::find(it->second, a_geometry, &Target::geometry); at != it->second.end())
+						it->second.erase(at);
 					if (it->second.empty())
 						index.erase(it);
 				}
@@ -910,6 +1026,12 @@ namespace DCLF::WriterPublish
 		auto& shard = ShardOf(a_geometry);
 		std::scoped_lock guard(shard.lock);
 		shard.records.erase(a_geometry);
+	}
+
+	std::uint64_t IndexGeneration()
+	{
+		std::shared_lock guard(indexLock);
+		return indexGeneration;
 	}
 
 	void Clear()
@@ -921,6 +1043,7 @@ namespace DCLF::WriterPublish
 		{
 			std::unique_lock guard(indexLock);
 			index.clear();
+			++indexGeneration;
 		}
 		for (auto& shard : shards) {
 			std::scoped_lock guard(shard.lock);
@@ -1159,9 +1282,22 @@ namespace DCLF::WriterPublish
 				std::scoped_lock guard(Actors::unpublishedLock);
 				if (const auto it = Actors::unpublishedNames.find(name); it != Actors::unpublishedNames.end())
 					++it->second;
-				else if (Actors::unpublishedNames.size() < 64 && Actors::unpublishedNames.emplace(name, 1).second)
-					logger::info("[SimPub] actors: no record for {} ({:08X}; {} listed before)", name, OwnerOf(&a_geometry)->GetFormID(),
-						Actors::g_unpublished.load(std::memory_order_relaxed));
+				else if (Actors::unpublishedNames.size() < 64 && Actors::unpublishedNames.emplace(name, 1).second) {
+					std::size_t targets = 0;
+					bool indexed = false;
+					{
+						std::shared_lock indexGuard(indexLock);
+						if (const auto at = index.find(owner); at != index.end()) {
+							targets = at->second.size();
+							indexed = std::ranges::find(at->second, &a_geometry, &Target::geometry) != at->second.end();
+						}
+					}
+					const auto newest = Actors::Newest(owner);
+					logger::info("[SimPub] actors: no record for {} ({:08X}; {} listed before; actor indexed {} targets, this geometry {}; newest record {} from {} with {} geometries; "
+								 "republish pending {})",
+						name, owner->GetFormID(), Actors::g_unpublished.load(std::memory_order_relaxed), targets, indexed, newest ? newest->seq : 0,
+						newest ? SourceName(newest->source) : "-", newest ? newest->geometries.size() : 0, Actors::IsDirty(owner->GetFormID()));
+				}
 			}
 			return;
 		}
@@ -1271,6 +1407,97 @@ namespace DCLF::WriterPublish
 			Actors::Show(record.source, a_lastCurrent ? 5 : 6, a_lastCurrent ? "palette previous mismatch" : "palette previous mismatch (new block)",
 				fmt::format("{} row {}", name(), firstRow(a_enginePrevious, previous)));
 		}
+	}
+
+	bool PublishesActorRecords()
+	{
+		return PublishesActors();
+	}
+
+	void SetBodiesSampler(BodiesFn a_sample)
+	{
+		Actors::g_bodies.store(a_sample, std::memory_order_release);
+	}
+
+	void SetSurfaceSampler(SurfaceFn a_sample)
+	{
+		Actors::g_surface.store(a_sample, std::memory_order_release);
+	}
+
+	std::shared_ptr<const ActorRecord> NewestActorRecord(const void* a_actor)
+	{
+		return a_actor ? Actors::Newest(a_actor) : nullptr;
+	}
+
+	void NoteReader(ActorReader a_reader, ReaderCheck a_check, std::uint64_t a_count)
+	{
+		if (a_count)
+			Actors::readerCounts[static_cast<std::size_t>(a_reader)][static_cast<std::size_t>(a_check)].fetch_add(a_count, std::memory_order_relaxed);
+	}
+
+	void NoteReaderMismatch(ActorReader a_reader, std::uint32_t a_formID, const std::string& a_detail)
+	{
+		if (Actors::IsDirty(a_formID)) {
+			NoteReader(a_reader, ReaderCheck::Pending);
+			return;
+		}
+		NoteReader(a_reader, ReaderCheck::Mismatch);
+		{
+			auto& actors = Actors::readerMismatchActors[static_cast<std::size_t>(a_reader)];
+			std::scoped_lock guard(Actors::readerMissLock);
+			if (const auto it = actors.find(a_formID); it != actors.end())
+				++it->second;
+			else if (actors.size() < 256)
+				actors.emplace(a_formID, 1);
+		}
+		if (Actors::readerShown[static_cast<std::size_t>(a_reader)].fetch_add(1, std::memory_order_relaxed) < 8)
+			logger::info("[SimPub] actors: {} mismatch: {:08X} {}", Actors::kReaderNames[static_cast<std::size_t>(a_reader)], a_formID, a_detail);
+	}
+
+	void NoteReaderMiss(ActorReader a_reader, const std::string& a_name, const std::function<std::string()>& a_detail)
+	{
+		NoteReader(a_reader, ReaderCheck::NoRecord);
+		auto& misses = Actors::readerMisses[static_cast<std::size_t>(a_reader)];
+		std::uint64_t count = 0;
+		{
+			std::scoped_lock guard(Actors::readerMissLock);
+			if (const auto it = misses.find(a_name); it != misses.end())
+				count = ++it->second;
+			else if (misses.size() < 256)
+				count = misses.emplace(a_name, 1).first->second;
+		}
+		// Logged once the miss repeats, past an actor's first publish.
+		if (count == 200 || count == 600)
+			logger::info("[SimPub] actors: {} has no record for {} ({} reads){}", Actors::kReaderNames[static_cast<std::size_t>(a_reader)], a_name, count,
+				a_detail ? "; " + a_detail() : std::string());
+	}
+
+	std::string DescribeIndexed(const void* a_actor, const RE::BSGeometry* a_geometry)
+	{
+		std::size_t targets = 0;
+		bool indexed = false;
+		{
+			std::shared_lock guard(indexLock);
+			if (const auto at = index.find(a_actor); at != index.end()) {
+				targets = at->second.size();
+				indexed = std::ranges::find(at->second, a_geometry, &Target::geometry) != at->second.end();
+			}
+		}
+		const auto newest = Actors::Newest(a_actor);
+		const auto* owner = static_cast<const RE::TESObjectREFR*>(a_actor);
+		return fmt::format("actor {:08X} indexed {} targets, this geometry {}; newest record {} from {} with {} geometries, this geometry {}; republish pending {}",
+			owner ? owner->GetFormID() : 0, targets, indexed, newest ? newest->seq : 0, newest ? SourceName(newest->source) : "-",
+			newest ? newest->geometries.size() : 0, newest && newest->Find(a_geometry), owner && Actors::IsDirty(owner->GetFormID()));
+	}
+
+	const char* SourceName(ActorSource a_source)
+	{
+		return Actors::kSourceNames[static_cast<std::size_t>(a_source)];
+	}
+
+	bool ActorRepublishPending(std::uint32_t a_formID)
+	{
+		return Actors::IsDirty(a_formID);
 	}
 
 	void NoteActorRead(bool a_skinned, bool a_paletteFromRecord)
