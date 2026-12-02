@@ -215,6 +215,7 @@ namespace DCLF::Scene
 		void RunFrameStartJob(FrameStartJob& a_job)
 		{
 			DCLF_ZONE("CS.DCLF.Ingest.FrameStartJob");
+			Snapshot::CopyGroup::Touch("FrameRequests::FrameStartJob");
 			for (const std::size_t items = a_job.Items(); a_job.next < items; ++a_job.next)
 				RunFrameStartItem(a_job, a_job.next);
 			a_job.running.store(false, std::memory_order_release);

@@ -339,6 +339,7 @@ namespace DCLF::ScenePublish
 			std::atomic<std::uint64_t> fadeNotes{ 0 }, fadeNotesOff{ 0 }, updates{ 0 }, boundPublishes{ 0 }, boundsRead{ 0 };
 			std::atomic<std::uint64_t> edits{ 0 }, editWalks{ 0 }, editOrdinals{ 0 }, editNs{ 0 }, editMaxNs{ 0 }, watchedLate{ 0 };
 			std::atomic<std::uint64_t> readRecord{ 0 }, readLive{ 0 };
+			std::array<std::atomic<std::uint64_t>, 3> readLiveBy{};  // by ReadKind
 			// Observe, by site and pass kind (lane pass, main-only pass).
 			std::array<std::array<std::atomic<std::uint64_t>, 2>, 2> checked{}, noRecord{}, mismatched{};
 		} g_stats;
@@ -1918,9 +1919,11 @@ namespace DCLF::ScenePublish
 		return a_step && Simulation::Publication::Observes(Family::Scene) ? a_step->Table<SceneTable>() : nullptr;
 	}
 
-	void NoteRead(bool a_record) noexcept
+	void NoteRead(bool a_record, ReadKind a_kind) noexcept
 	{
 		(a_record ? g_stats.readRecord : g_stats.readLive).fetch_add(1, std::memory_order_relaxed);
+		if (!a_record)
+			g_stats.readLiveBy[static_cast<std::size_t>(a_kind)].fetch_add(1, std::memory_order_relaxed);
 	}
 
 	void NoteFade(const void* a_fadeNode)
@@ -2562,8 +2565,8 @@ namespace DCLF::ScenePublish
 			load(g_stats.editWalks), load(g_stats.editOrdinals), mean(load(g_stats.editNs), load(g_stats.edits)), load(g_stats.editMaxNs) / 1000.0,
 			load(g_stats.watchedLate), Nodes().Size(), Properties().Size(), Alphas().Size(), Geometries().Size());
 		if (Simulation::Publication::Reads(Family::Scene))
-			out += fmt::format(", read {} other halves from records and {} live (no record); lights: {} from records, {} the main thread's read live, {} with no record read live",
-				load(g_stats.readRecord), load(g_stats.readLive), load(g_lights.readRecord), load(g_lights.readMain), load(g_lights.readNoRecord));
+			out += fmt::format(", read {} other halves from records and {} live (no record: movers {}, written or settling {}, roots' dependents {}); lights: {} from records, {} the main thread's read live, {} with no record read live",
+				load(g_stats.readRecord), load(g_stats.readLive), load(g_stats.readLiveBy[0]), load(g_stats.readLiveBy[1]), load(g_stats.readLiveBy[2]), load(g_lights.readRecord), load(g_lights.readMain), load(g_lights.readNoRecord));
 		if (Simulation::Publication::Observes(Family::Scene))
 			out += fmt::format("; observe bounds at the seal: {} checked, {} stale (last written by a watch {}, a publish {}, the particles job {}, a root update {})",
 				g_boundChecks.load(std::memory_order_relaxed), g_boundStale.load(std::memory_order_relaxed), g_boundStaleBySource[1].load(std::memory_order_relaxed),

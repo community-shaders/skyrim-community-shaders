@@ -634,6 +634,7 @@ namespace DCLF
 		// keeps the roots alive.
 		Snapshot::CopyGroup::Submit("CS.DCLF.CutPlans", [this, batch = batch.release()] {
 			DCLF_ZONE("CS.DCLF.CutPlans");
+			Snapshot::CopyGroup::Touch("PrimaryCull::CutPlans");
 			for (auto& planned : batch->entries) {
 				if (!EngineReleases::Alive(batch->candidates->publication))
 					continue;
