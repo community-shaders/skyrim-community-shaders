@@ -97,6 +97,8 @@ namespace DCLF::Direct
 		std::uint32_t previousStamp = kNoPreviousStamp;
 		std::uint64_t frameValuesSeq = 0;
 		std::shared_ptr<const ViewBatchSet> set;
+		// The focus marks' frame for a set no frame values wrote yet: its movers' live radius is the unknown -1, not a hidden row.
+		bool spheresUnknown = false;
 		// By object slot, the sampled sun entry sphere (row 7) and fade node (row 8).
 		std::span<const std::array<float, 4>> sunEntry, fadeNode;
 		// By root slot: the verdicts, the states the readers take, and each root's portal program.

@@ -788,8 +788,8 @@ namespace DCLF::Direct
 			// A focus-only caster, such as a hidden actor part, is drawn by focus shadow views alone. The focus marks draw what the main depth has.
 			if ((a_view.focusRoot == 0 || a_view.focusMark) && (lane.flags & kLaneFocusOnly))
 				return;
-			// A row its ticket hides (kHiddenBoundRadius): no view draws it.
-			if (lane.bound[3] < 0.0f)
+			// A row its ticket hides (kHiddenBoundRadius): no view draws it. A focus mark on a frame with unknown spheres draws it.
+			if (lane.bound[3] < 0.0f && !(a_view.focusMark && a_frame.spheresUnknown))
 				return;
 			const bool keep = mainCamera ? MainCameraKept(a_view, a_frame, lane, pass[i] != 0, portalBatch ? &portalRejected[i] : nullptr) :
 			                               ViewKept(a_view, a_frame, lane, pass[i] != 0, parabolicDecided);

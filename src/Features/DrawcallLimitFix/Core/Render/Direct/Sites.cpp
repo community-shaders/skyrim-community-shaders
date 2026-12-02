@@ -1717,17 +1717,18 @@ namespace DCLF::Direct
 		 * set's: its root words may describe another scene's roots, and its frame values never wrote this set's live spheres, where
 		 * a mover starts with an unknown (negative) radius that the cull drops as hidden. The marks then take a frame of their own:
 		 * the newest frame values that wrote this set's live spheres, and no root words, so each lane's LOD partitions are drawn as
-		 * they are. Null when no frame values wrote the set yet. A frame without marks reads stencil 0, and the focus targets lose
-		 * their focus shading for it.
+		 * they are. When no frame values wrote the set yet (often in guest, whose frame values for the set's first frame finish
+		 * after the depth commit), the frame says its spheres are unknown and the marks keep the target's rows a ticket may hide
+		 * for that frame: a hidden row's marks only send its pixels to the target's own focus map. A frame without marks reads
+		 * stencil 0, and the focus targets lose their focus shading for it.
 		 */
 		std::shared_ptr<const CullFrame> MarkCullFrame(std::shared_ptr<const CullFrame> a_frame, const std::shared_ptr<const ViewBatchSet>& a_set)
 		{
 			if (!a_set || (a_frame && a_frame->set == a_set))
 				return a_frame;
 			const std::uint64_t seq = LiveSpheresSeq(*a_set);
-			if (!seq)
-				return nullptr;
 			auto plain = std::make_shared<CullFrame>();
+			plain->spheresUnknown = seq == 0;
 			if (a_frame) {
 				plain->sceneFrame = a_frame->sceneFrame;
 				plain->stamp = a_frame->stamp;
