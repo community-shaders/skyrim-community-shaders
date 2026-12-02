@@ -2363,3 +2363,51 @@ pushes until the user is back.
      points, pairing and removal order as written; U1 built as option (a), a narrow window only while CBPC or HDT-SMP is
      loaded, separable, the user's final call; U2 is the user's only if visible. Baseline (native-vulkan crowd-anim):
      11,976 read windows, 89% waiting, writers waited 34.3 s. Director merge a26dc3f5c.
+331. **re: one frame limiter, the engine fall-through detector, deactivation and the native underwater mask** ([re.md](re.md)).
+     The engine's `bLockFramerate` cap and SSE Display Tweaks' FramerateLimit join Reflex's limit, and `bLockFramerate` is
+     turned off once Reflex can pace (`CS_PACING_EXTERNAL_LIMIT=0` restores the old way). In native, `EndWithoutWaits` runs
+     Renderer::End's body without its lock spin and the Present site Display Tweaks patches. Native Vulkan with Display Tweaks
+     at 100: End's wait 6.7 -> 0.2 ms, input to present 21 -> 12 ms; without it 28 -> 16 ms; D3D12 19.5 -> 12 ms (p99 present
+     10.3 -> 11.9 ms); guest 8.7 -> 6.8 ms (Display Tweaks still spins there). A `Renderer::SubmitAccumulator` detector counts
+     fall-through views (native 0; guest 3 around loads; `CS_ORG_ENGINE_DRAW_TAP=1` makes them tap errors). A deactivated native
+     game renders every 50 ms (`CS_NATIVE_INACTIVE_PACE`; 104 -> 18 presents/s). HDR eye adaptation steps by wall time (was
+     1.65x fast). Native draws the underwater mask from a game-half quad (it was missing, and its target change was fatal).
+     Left: Display Tweaks' per-menu limits and OSD in native; native underwater shots brighter than d3d11. Director merge
+     ee8ec4bf6.
+332. **havok: the Havok world split design** ([havok-design.md](havok-design.md)). The step and its same-step consumers
+     (managed nodes, Ragdoll post physics) leave the lane pass's wait and head the overlapped tail; VM render-safe and IO move to
+     the join. Writes the next step consumes (keyframed targets via SE 76268 / AE 78100, body setters, adds and removes beside
+     a step, step time) go into a per-step input set applied on the stepping thread; CS reads results through phase 3's
+     publication; the player's front stays synchronous on the world lock; contact events reaching the main iteration are
+     journaled to the join. `CS_HAVOK_SPLIT=off|observe|queue|async`, off by default, changed only by the user. Leads H1
+     (observe, input set), H2 (async; after phase 3 B's read, before C's removal), H3 (multithreaded Havok, ragdoll loop,
+     plugin leases). User calls U-H1 (contact events up to one lane period later), U-H2 (Improved Camera lease), U-H3 (async
+     off with unchecked Havok plugins), U-H4 (multithreaded Havok as default). Director merge 47f8e40c1.
+333. **senative: SE native parity** ([senative.md](senative.md)). The old SE hang was 288 and the alias fatal 299; the later
+     "SE native skipped" was stale. What failed was a lost first shot: Physical Sky's cloud maps saw a new step-set pointer
+     with equal content every frame and restaged the pending revision, so it took up to 383 frames to adopt (AE too: 318);
+     `ORGCloudMaps::EndFrame` skips an equal step set (AE's longest revision 318 -> 22 frames). A lost or unmappable graph
+     capture now calls back with no pixels, releasing the scripted-shot count. SE runs opened CS's first-start dialog; base.toml
+     sets `FirstTimeSetupCompleted`. Director merge 6b33fea0e.
+334. **membrane2: actor refraction fixed; world membranes behind a switch; the missing glow is particle geometry**
+     ([membrane.md](membrane.md)). A kept binding compared property and material but not property flags, so skin kept its
+     opaque binding and armour kept its refraction binding after off; `Tracked::Derived` records the flags and both witnesses
+     compare them. The first "on" still draws skin pink for a few seconds while Lighting pipelines build (open defect). World
+     membranes are behind `CS_DCLF_WORLD_MEMBRANES`, off by default (1 = guest, live = native for tests), until native draws
+     them from a capture. Fire and Detect Life glow is the effect's BSParticleShader technique Particle geometry, dropped in
+     graph modes (lead particles). `CS_RENDERDOC_CAPTURE_DIR` keeps captures outside the lab slot. Director merge b97f9e915.
+     Check for 331, 333, 334 (/O2, dir3, b97f9e915, locked DXVK): quick in four modes, pacing-limit (displays held), deactivate
+     and underwater in three graph modes and d3d11, native-vulkan tabout and fgcost-dlss, guest vram-loads; SE 1.5.97 guest
+     and d3d11 quick, native-vulkan quick x5, native-d3d12 quick x5, native-vulkan stall-walk; all passed. The non-unity build
+     ran in val10. The PC hard-reset at 12:48 during a lead's run (bugcheck 0, no dump; the same signature ten times this
+     month, with and without runs).
+335. **snapact: the simulation publication core and the actor family** ([snapact.md](snapact.md)). `Simulation/Publication`
+     seals a per-step publication at the lane's sync point and the snapshot takes it into `FrameSnapshot::sim`
+     (`CS_SIM_SNAPSHOT=off|observe|read|free`, off by default, free fatal for now; `CS_SIM_SNAPSHOT_FAMILIES`). Actors publish
+     after the world pass body (SE 40367 / AE 41381, which also runs ridden mounts), the player after its 3D update, and actors
+     moved by other writers at the sync point; CS computes palettes bit-equal to UpdateSkinInstance, and the reader supplies the
+     previous palette. Observe: ~4.3M rows and 3.5M palettes, 0 mismatches outside three explained cases. Read within noise
+     (16 CPUs n80 350 -> 378 updates/s; 4 CPUs and lockstep within spread), so neither keeps the old path. Left: GrassCollision,
+     wetness, SkinMaterials and PoseBack still read live; Shield/Symbol items; U1's plugin window (removal step 2).
+     Director merge dd5cf1db6. Check (/O2, dir3, dd5cf1db6): quick in four modes, read mode in native-vulkan quick, pose-watch
+     and first-person-switch and guest lane-combat, native-vulkan refraction-toggle, full non-unity build passed.
