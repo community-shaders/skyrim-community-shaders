@@ -1019,19 +1019,6 @@
 			"description": "front (default)|now: with CS_HAVOK_SPLIT=async, the tail's Havok step starts after the next player phase ends, or as soon as none runs (havokasync.md)"
 		},
 		{
-			"name": "CS_HAVOK_ASYNC_TICK",
-			"key": "cs.havok_async_tick",
-			"type": "enum",
-			"default": "wait",
-			"choices": [
-				"wait",
-				"cache"
-			],
-			"kind": "test",
-			"family": "cs",
-			"description": "wait (default)|cache: with CS_HAVOK_SPLIT=async, the main tick waits while the tail's step runs, or reads the player proxy's position from the player phase's end and goes on (havokasync.md)"
-		},
-		{
 			"name": "CS_HAVOK_KEEP_STEP_TIME",
 			"key": "cs.havok_keep_step_time",
 			"type": "bool",
