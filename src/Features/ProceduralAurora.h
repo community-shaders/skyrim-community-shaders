@@ -128,6 +128,7 @@ private:
 	double lastGameDays = -1.0;                    // day count last frame, to spot time jumps
 	std::atomic<float> vanillaVisibility{ 0.0f };  // vanilla fade read in OnSkyUpdate: the ribbons' material alpha, 0 to 1
 	bool ribbonsCulled = false;                    // whether OnSkyUpdate last culled the vanilla ribbons
+	std::atomic<bool> inOtherRealm{ false };       // Sovngarde and similar realms keep their own sky
 	float curtainCount = 0.0f;                     // curtains sent to the shader, eased toward the setting so they fade
 
 	// Animation clock, advanced on the CPU so speed changes never make the pattern jump

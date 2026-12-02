@@ -263,7 +263,7 @@ void ProceduralAurora::DrawSettings()
 
 ProceduralAurora::CommonBufferData ProceduralAurora::GetCommonBufferData()
 {
-	if (!IsActive()) {
+	if (!IsActive() || inOtherRealm.load(std::memory_order_relaxed)) {
 		auroraVisibility = 0.0f;
 		lastClockUpdate = {};
 		lastGameDays = -1.0;
@@ -344,7 +344,14 @@ uint32_t ProceduralAurora::GetNightIndex()
 void ProceduralAurora::OnSkyUpdate(RE::Sky* a_sky)
 {
 	ZoneScoped;
-	const bool hideRibbons = IsActive();
+	// Realms whose sky model sits in the aurora slot keep it
+	static constexpr std::array kOtherRealms = { "Sovngarde", "DLC01SoulCairn", "DLC01Boneyard", "DLC2ApocryphaWorld" };
+	const auto player = RE::PlayerCharacter::GetSingleton();
+	const auto worldspace = player ? player->GetWorldspace() : nullptr;
+	const char* editorID = worldspace ? worldspace->GetFormEditorID() : nullptr;
+	const bool otherRealm = editorID && std::ranges::any_of(kOtherRealms, [editorID](const char* realm) { return !_stricmp(realm, editorID); });
+	inOtherRealm.store(otherRealm, std::memory_order_relaxed);
+	const bool hideRibbons = IsActive() && !otherRealm;
 	if (!hideRibbons && !ribbonsCulled)
 		return;
 
