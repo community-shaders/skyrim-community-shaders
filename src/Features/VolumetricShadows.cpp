@@ -12,6 +12,29 @@
 
 #define I18N_KEY_PREFIX "feature.volumetric_shadows."
 
+namespace
+{
+	/**
+	 * @brief The engine's focus target limit (AE 0x14332a47c, SE 0x1431d0f9c). A CRT initializer copies iNumFocusShadow:Display here
+	 * before WinMain, so the INI Setting itself is never read again. The focus target loop (AE 36589, SE 35583, from
+	 * Main::SetupSunAndSky on the game thread) clears the targets each frame and adds at most this many. With none, every focus
+	 * shadow reader sees a zero target count: the engine's shadow selection, shadow map draws and shadow mask in D3D11 and guest,
+	 * and Drawcall Limit Fix's and the native ports' focus views, maps and mask bits, which read the same count.
+	 */
+	std::uint32_t& FocusTargetLimit()
+	{
+		static REL::Relocation<std::uint32_t*> limit{ REL::RelocationID(527699, 414621) };
+		return *limit.get();
+	}
+
+	/** @brief The focus targets the loop added this frame (AE 0x14332a498, SE 0x1431d0fb8). */
+	std::uint32_t FocusTargetCount()
+	{
+		static REL::Relocation<std::uint32_t*> count{ REL::RelocationID(527703, 414625) };
+		return std::atomic_ref<std::uint32_t>(*count.get()).load(std::memory_order_relaxed);
+	}
+}
+
 void VolumetricShadows::SetupResources()
 {
 	auto device = globals::d3d::device;
@@ -363,6 +386,8 @@ void VolumetricShadows::DrawDebugSection()
 	if (!section)
 		return;
 
+	ImGui::Text(T(TKEY("focus_targets"), "Focus shadow targets: %u"), FocusTargetCount());
+
 	static float debugRescale = .3f;
 	ImGui::SliderFloat(T(TKEY("view_resize"), "View Resize"), &debugRescale, 0.f, 1.f);
 
@@ -385,22 +410,6 @@ void VolumetricShadows::DrawDebugSection()
 	DisplayRT(T(TKEY("buffer_cascade_0"), "VSM Cascade 0"), shadowCopyTexture, shadowCopyMip1SRV, 1);
 	DisplayRT(T(TKEY("buffer_cascade_1"), "VSM Cascade 1"), shadowCopyTexture, shadowCopyMip0SRV, 0);
 	DisplayRT(T(TKEY("buffer_render_graph"), "VSM (render graph)"), ORGVolumetricShadows::Get().SharedShadowMapTexture(), ORGVolumetricShadows::Get().SharedShadowMapSRV(), 0);
-}
-
-namespace
-{
-	/**
-	 * @brief The engine's focus target limit (AE 0x14332a47c, SE 0x1431d0f9c). A CRT initializer copies iNumFocusShadow:Display here
-	 * before WinMain, so the INI Setting itself is never read again. The focus target loop (AE 36589, SE 35583, from
-	 * Main::SetupSunAndSky on the game thread) clears the targets each frame and adds at most this many. With none, every focus
-	 * shadow reader sees a zero target count: the engine's shadow selection, shadow map draws and shadow mask in D3D11 and guest,
-	 * and Drawcall Limit Fix's and the native ports' focus views, maps and mask bits, which read the same count.
-	 */
-	std::uint32_t& FocusTargetLimit()
-	{
-		static REL::Relocation<std::uint32_t*> limit{ REL::RelocationID(527699, 414621) };
-		return *limit.get();
-	}
 }
 
 void VolumetricShadows::DrawSettings()
