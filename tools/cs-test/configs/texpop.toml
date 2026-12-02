@@ -1,0 +1,70 @@
+# The ground after a load (texpop.md): on the autoloaded save, a 150-frame burst from world-ready and three more while
+# texture windows upgrade, then texture streaming's stats, a settled shot and the stats again. The bursts catch one-frame
+# changes on the ground; the stats show feedback reports and upgrades. AI and combat are off so the arrival is what moves.
+# Compose it, guest+texpop, native-vulkan+texpop, native-d3d12+texpop (d3d11 has no DCLF, so no tex-stats command).
+# The land seam flicker it was made for showed in 4 of 6 guest runs before the fix, near 1320,440 in the first burst.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "load:150"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "burst"
+arg = "up1:150"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "burst"
+arg = "up2:150"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "burst"
+arg = "up3:150"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "shot"
+arg = "settled"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:tex-stats"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["settled"]
