@@ -15,6 +15,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeState.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeWriters.h"
@@ -610,6 +611,8 @@ namespace Snapshot::SideEffects
 				AtomicFlags(verdict.root.get(), verdict.visible ? kFlagAccumulated : 0u, verdict.visible ? 0u : kFlagAccumulated);
 				if (verdict.visible && verdict.plan != DCLF::kFadeRootOther && haveCamera) {
 					StepFade(reinterpret_cast<std::byte*>(verdict.root.get()), verdict.plan, camera);
+					// The tree LOD fix-up stores the LOD type directly; the scene family reads the root's geometries again at the next take.
+					DCLF::ScenePublish::NoteFade(verdict.root.get());
 					groupStats.fadesStepped.fetch_add(1, std::memory_order_relaxed);
 				}
 			}

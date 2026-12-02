@@ -5,6 +5,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Globals.h"
+#include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/Async/Lanes.h"
 #include "Simulation/Publication.h"
 
@@ -57,6 +58,7 @@ namespace DCLF::ScenePublish
 			std::atomic<std::uint64_t> keptSets{ 0 }, entries{ 0 }, duplicates{ 0 }, keptNs{ 0 }, keptMaxNs{ 0 };
 			std::atomic<std::uint64_t> seals{ 0 }, sealNs{ 0 }, sealMaxNs{ 0 }, tablesMade{ 0 }, changed{ 0 };
 			std::atomic<std::uint64_t> mainEntries{ 0 }, takes{ 0 }, takeNs{ 0 }, mainTables{ 0 }, mainChanged{ 0 };
+			std::atomic<std::uint64_t> fadeNotes{ 0 }, fadeNotesOff{ 0 }, fadeRead{ 0 };  // fade events (off the main thread), entries read for them
 			std::atomic<std::uint64_t> readRecord{ 0 }, readLive{ 0 };
 			// Observe, by site and pass kind (lane pass, main-only pass).
 			std::array<std::array<std::atomic<std::uint64_t>, 2>, 2> checked{}, noRecord{}, mismatched{};
@@ -89,6 +91,10 @@ namespace DCLF::ScenePublish
 			std::array<std::atomic<std::uint64_t>, kLightFields> fields{};
 			std::atomic<std::uint64_t> sealed{ 0 };  // lights in the last sealed table
 		} g_lights;
+
+		// Fade nodes whose fade changed since the last seal. Any thread pushes; the main thread takes them.
+		std::mutex g_fadeLock;
+		std::vector<const void*> g_fades;
 
 		std::mutex g_examplesLock;
 		std::uint32_t g_examples = 0;
@@ -172,13 +178,18 @@ namespace DCLF::ScenePublish
 			return true;
 		}
 
-		/** @brief Whether a_object's nearest reference is the player: its 3D is written on the main thread when the lane is decoupled. */
-		bool PlayerOwned(const RE::NiAVObject* a_object)
+		/**
+		* @brief Whether a_object's nearest reference is written on the main thread between seals when the lane is decoupled: the player
+		* (Player3D at the main tick) or a projectile (Projectile::Update3D in Main::Update).
+		*/
+		bool MainOwned(const RE::NiAVObject* a_object)
 		{
 			static const void* const player = RE::PlayerCharacter::GetSingleton();
 			for (std::uint32_t depth = 0; a_object && depth < 64; ++depth, a_object = a_object->parent)
-				if (const void* owner = a_object->GetUserData())
-					return owner == player;
+				if (const auto* owner = a_object->GetUserData()) {
+					const auto type = owner->GetFormType();
+					return owner == player || (type >= RE::FormType::ProjectileMissile && type <= RE::FormType::ProjectileBarrier);
+				}
 			return false;
 		}
 
@@ -194,6 +205,11 @@ namespace DCLF::ScenePublish
 		{
 			auto& current = Current();
 			const auto start = std::chrono::steady_clock::now();
+			{
+				// The seal reads every entry: fades noted before it are in its values.
+				const std::scoped_lock lock(g_fadeLock);
+				g_fades.clear();
+			}
 			auto lights = SealLights();
 			auto kept = KeptSlot().load(std::memory_order_acquire);
 			if (!kept) {
@@ -209,23 +225,29 @@ namespace DCLF::ScenePublish
 			const std::size_t count = kept->entries.size();
 			auto values = std::make_shared<std::vector<OtherHalf>>(count);
 			std::vector<std::uint8_t> player(count, 0);
+			std::vector<const void*> fadeNode(count, nullptr);
 			RenderGraph::Frame::SharedExecutor().ParallelFor("CS.SimPub.Scene", count, 256, [&](std::size_t a_begin, std::size_t a_end) {
 				for (std::size_t i = a_begin; i < a_end; ++i) {
 					const auto& entry = kept->entries[i];
 					if (!entry.geometry)
 						continue;
 					g_sampler(entry, (*values)[i]);
-					player[i] = PlayerOwned(entry.geometry.get()) ? 1 : 0;
+					player[i] = MainOwned(entry.geometry.get()) ? 1 : 0;
+					if (const auto* property = entry.geometry->GetGeometryRuntimeData().shaderProperty.get())
+						fadeNode[i] = property->fadeNode;
 				}
 			});
 			const auto* previous = current.get();
 			auto changed = std::make_shared<std::vector<const void*>>();
 			auto mainEntries = std::make_shared<std::vector<std::uint32_t>>();
+			auto fadeEntries = std::make_shared<SceneTable::FadeEntries>();
 			const bool sameSet = previous && previous->kept == kept;
 			for (std::size_t i = 0; i < count; ++i) {
 				const auto& entry = kept->entries[i];
 				if (player[i])
 					mainEntries->push_back(static_cast<std::uint32_t>(i));
+				if (fadeNode[i])
+					(*fadeEntries)[fadeNode[i]].push_back(static_cast<std::uint32_t>(i));
 				const OtherHalf* old = previous ? previous->Find(entry.geometry.get(), entry.listedRoot.get()) : nullptr;
 				if (old && std::memcmp(old, &(*values)[i], sizeof(OtherHalf)) == 0)
 					continue;
@@ -245,6 +267,7 @@ namespace DCLF::ScenePublish
 			table->kept = std::move(kept);
 			table->values = std::move(values);
 			table->mainEntries = std::move(mainEntries);
+			table->fadeEntries = std::move(fadeEntries);
 			g_stats.changed.fetch_add(changed->size(), std::memory_order_relaxed);
 			table->changed = std::move(changed);
 			table->version = ++g_version;
@@ -261,24 +284,49 @@ namespace DCLF::ScenePublish
 		std::shared_ptr<const void> TakeMain()
 		{
 			auto& current = Current();
-			if (!current || !current->mainEntries || current->mainEntries->empty())
+			std::vector<const void*> fades;
+			{
+				const std::scoped_lock lock(g_fadeLock);
+				fades.swap(g_fades);
+			}
+			if (!current || !current->kept || !current->values)
 				return current;
 			const auto start = std::chrono::steady_clock::now();
+			// The main thread's entries and those under a fade node that changed, each once.
+			std::vector<std::uint32_t> entries;
+			if (current->mainEntries)
+				entries = *current->mainEntries;
+			if (current->fadeEntries && !fades.empty()) {
+				std::sort(fades.begin(), fades.end());
+				fades.erase(std::unique(fades.begin(), fades.end()), fades.end());
+				const auto before = entries.size();
+				for (const void* node : fades)
+					if (const auto it = current->fadeEntries->find(node); it != current->fadeEntries->end())
+						entries.insert(entries.end(), it->second.begin(), it->second.end());
+				g_stats.fadeRead.fetch_add(entries.size() - before, std::memory_order_relaxed);
+				std::sort(entries.begin(), entries.end());
+				entries.erase(std::unique(entries.begin(), entries.end()), entries.end());
+			}
+			if (entries.empty())
+				return current;
 			const auto& kept = *current->kept;
-			auto overlay = std::make_shared<SceneTable::MainValues>();
-			overlay->reserve(current->mainEntries->size());
+			// The overlay holds every entry read again since the seal.
+			auto overlay = current->mainValues ? std::make_shared<SceneTable::MainValues>(*current->mainValues) : std::make_shared<SceneTable::MainValues>();
 			std::vector<const void*> changed;
-			for (const auto i : *current->mainEntries) {
+			for (const auto i : entries) {
 				const auto& entry = kept.entries[i];
 				if (!entry.geometry)
 					continue;
 				OtherHalf value;
 				g_sampler(entry, value);
 				const OtherHalf* old = current->Find(entry.geometry.get(), entry.listedRoot.get());
-				if (!old || std::memcmp(old, &value, sizeof(value)) != 0)
-					AddKeys(entry, changed);
+				if (old && std::memcmp(old, &value, sizeof(value)) == 0)
+					continue;
+				AddKeys(entry, changed);
 				if (std::memcmp(&(*current->values)[i], &value, sizeof(value)) != 0)
-					overlay->emplace(entry.geometry.get(), value);
+					overlay->insert_or_assign(i, value);
+				else
+					overlay->erase(i);
 			}
 			g_stats.takes.fetch_add(1, std::memory_order_relaxed);
 			g_stats.takeNs.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()),
@@ -322,11 +370,11 @@ namespace DCLF::ScenePublish
 	{
 		if (!kept || !values)
 			return nullptr;
-		const auto it = kept->at.find(a_geometry);
-		if (it == kept->at.end() || kept->entries[it->second].listedRoot.get() != a_listedRoot)
+		const auto it = kept->at.find(EntryKey{ a_geometry, a_listedRoot });
+		if (it == kept->at.end())
 			return nullptr;
 		if (mainValues)
-			if (const auto main = mainValues->find(a_geometry); main != mainValues->end())
+			if (const auto main = mainValues->find(it->second); main != mainValues->end())
 				return &main->second;
 		return &(*values)[it->second];
 	}
@@ -420,6 +468,17 @@ namespace DCLF::ScenePublish
 			record->half[5], record->half[6], record->half[7], record->half[8], record->half[9], record->half[10], std::bit_cast<std::uint32_t>(record->half[11]));
 	}
 
+	void NoteFade(const void* a_fadeNode)
+	{
+		if (!a_fadeNode || !Publishing())
+			return;
+		g_stats.fadeNotes.fetch_add(1, std::memory_order_relaxed);
+		if (!FrameAnchors::IsMainThread())
+			g_stats.fadeNotesOff.fetch_add(1, std::memory_order_relaxed);
+		const std::scoped_lock lock(g_fadeLock);
+		g_fades.push_back(a_fadeNode);
+	}
+
 	void ObserveLight(const RE::BSLight& a_light)
 	{
 		const auto* niLight = a_light.light.get();
@@ -479,7 +538,9 @@ namespace DCLF::ScenePublish
 			keptSets, keptSets ? load(g_stats.keptNs) / 1000.0 / keptSets : 0.0, load(g_stats.keptMaxNs) / 1000.0, load(g_stats.entries), load(g_stats.duplicates), seals, seals ? load(g_stats.sealNs) / 1000.0 / seals : 0.0,
 			load(g_stats.sealMaxNs) / 1000.0, load(g_stats.tablesMade), load(g_stats.changed));
 		const auto takes = load(g_stats.takes);
-		out += fmt::format("; the player's {} kept geometries read at {} takes ({:.1f} us mean), {} tables made there, {} keys changed", load(g_stats.mainEntries), takes,
+		out += fmt::format("; {} fade events ({} off the main thread), {} entries read again for them", load(g_stats.fadeNotes), load(g_stats.fadeNotesOff),
+			load(g_stats.fadeRead));
+		out += fmt::format("; the player's and projectiles' {} kept geometries read at {} takes ({:.1f} us mean), {} tables made there, {} keys changed", load(g_stats.mainEntries), takes,
 			takes ? load(g_stats.takeNs) / 1000.0 / takes : 0.0, load(g_stats.mainTables), load(g_stats.mainChanged));
 		if (Simulation::Publication::Reads(Family::Scene))
 			out += fmt::format(", read {} other halves from records and {} live (no record)", load(g_stats.readRecord), load(g_stats.readLive));

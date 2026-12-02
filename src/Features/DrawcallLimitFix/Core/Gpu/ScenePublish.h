@@ -31,8 +31,10 @@ namespace RE
 *   through the retire lane when the last step holding it lets go.
 * - **The publish points.** The lane's seal (main thread, every writer of the step done and the main thread itself sealing): every
 *   kept geometry's other half is read once, in parallel, into the step's table, so a step's other halves pair with the actor and
-*   object families' sealed transform halves. The player's geometries, which the main thread writes between seals when the lane is
-*   decoupled, are read again at every take, as the actor family takes the player's record.
+*   object families' sealed transform halves. The player's and projectiles' geometries, which the main thread writes between seals
+*   when the lane is decoupled, are read again at every take, as the actor and object families take their main-thread records. So
+*   are the geometries under a fade node whose fade or LOD level changed since the seal (DCLF's fade events: S8's steps, script
+*   fades and fade resets).
 * - **Read** (CS_SIM_SNAPSHOT=read with scene): FrameValues' sampling takes a kept geometry's other half from the job's step and its
 *   roots' sun entries and fade nodes too. A geometry with no record (new since the seal, or another listed root) is read live and
 *   counted. A new table makes the rows whose record changed due.
@@ -62,13 +64,25 @@ namespace DCLF::ScenePublish
 		bool layer = false;
 	};
 
+	/** @brief A kept geometry's key: the geometry and its listed root. A geometry can be kept twice, as a mover and as a root's dependent. */
+	using EntryKey = std::pair<const void*, const void*>;
+	struct EntryKeyHash
+	{
+		using is_avalanching = void;
+		std::uint64_t operator()(const EntryKey& a_key) const noexcept
+		{
+			return ankerl::unordered_dense::hash<std::uint64_t>{}(reinterpret_cast<std::uintptr_t>(a_key.first) ^
+																	(reinterpret_cast<std::uintptr_t>(a_key.second) * 0x9E3779B97F4A7C15ull));
+		}
+	};
+
 	/** @brief FrameValues' kept geometries at one plan. Immutable once handed over. */
 	struct Kept
 	{
 		std::vector<Entry> entries;
-		ankerl::unordered_dense::map<const void*, std::uint32_t> at;  // geometry -> its entry
+		ankerl::unordered_dense::map<EntryKey, std::uint32_t, EntryKeyHash> at;  // (geometry, listed root) -> its entry
 		std::uint64_t version = 0;
-		std::uint32_t duplicates = 0;  // a geometry kept twice (a mover and a root's dependent): its first entry stands
+		std::uint32_t duplicates = 0;  // a geometry kept twice under the same listed root: its first entry stands
 		std::uint64_t buildNs = 0;     // the sampling job's time to make it
 		Kept() = default;
 		Kept(const Kept&) = delete;
@@ -96,9 +110,12 @@ namespace DCLF::ScenePublish
 		std::shared_ptr<const std::vector<OtherHalf>> values;  // by entry of kept, as of the seal
 		// The move keys of the records that changed since `after` (geometries and listed roots).
 		std::shared_ptr<const std::vector<const void*>> changed;
-		// Kept geometries the player owns, by entry: read again at every take between seals (the main thread writes them).
+		// Kept geometries the main thread writes between seals (the player's and projectiles'), by entry: read again at every take.
 		std::shared_ptr<const std::vector<std::uint32_t>> mainEntries;
-		using MainValues = ankerl::unordered_dense::map<const void*, OtherHalf>;
+		using MainValues = ankerl::unordered_dense::map<std::uint32_t, OtherHalf>;  // by entry
+		// The entries under each fade node, as of the seal: a fade node's fade or LOD change between seals reads them again at the take.
+		using FadeEntries = ankerl::unordered_dense::map<const void*, std::vector<std::uint32_t>>;
+		std::shared_ptr<const FadeEntries> fadeEntries;
 		std::shared_ptr<const MainValues> mainValues;  // those that differ from the seal's, as of the last take
 		// The shadow scene node's active and shadow lights as of the seal, by BSLight (a key).
 		using Lights = ankerl::unordered_dense::map<const void*, LightRecord>;
@@ -152,6 +169,12 @@ namespace DCLF::ScenePublish
 	* step's light record, counting by field and by the light's owner (the player, another actor, another reference, none).
 	*/
 	void ObserveLight(const RE::BSLight& a_light);
+
+	/**
+	* @brief Any thread, after the write: a fade node's current fade, door state or LOD level changed (DCLF's fade events). The next take
+	* reads the kept geometries under it again, so a fade the main thread steps between seals is not a step late.
+	*/
+	void NoteFade(const void* a_fadeNode);
 
 	/** @brief The [SimPub] scene part. */
 	std::string Stats();
