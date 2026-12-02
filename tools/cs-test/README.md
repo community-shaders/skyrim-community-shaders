@@ -447,8 +447,9 @@ Each game runs from a lab slot, so several run at once (the idea comes from Ocul
   `mods_on` order. A master that neither the profile's enabled plugins, the game's own Data nor another `mods_on` plugin loads
   fails the run before it starts (a master in a `mods_off` mod counts as missing). The log says `Plugins on for this run: ...`.
 - **Mod logs.** A run with `mods_on` or `build.cs_off` copies every other `.log` in the slot's SKSE folder (subfolders too) into
-  `<run>\skse\`, with the new logs in the slot's `Data\SKSE\Plugins` (some plugins log beside their DLL; in `<run>\skse\Data\`) and SKSE's own `skse64.log` from the user's Documents (the helper loads after it opens, so a run that starts at
-  the same moment may have written it; check its time).
+  `<run>\skse\`, the new logs in the slot's `Data\SKSE\Plugins` (some plugins log beside their DLL) into `<run>\skse\Data\`,
+  and SKSE's own `skse64.log` from the user's Documents. The helper loads after SKSE opens that file, so two runs that start
+  together share it: run load checks one at a time.
 - **`build.cs_off = true`**: the load check for other mods without Community Shaders. The slot gets no staged build (no CS, no
   DXVK: the game's own D3D11), so there is no status file and no steps or shots. The run passes once the game has run
   `build.cs_off_s` seconds (default 60) after the lab helper's data-loaded (Start On Save loads the save meanwhile), then the
