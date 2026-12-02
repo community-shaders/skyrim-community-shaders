@@ -117,6 +117,11 @@ namespace Simulation::Publication
 		return (mode == Mode::Read || mode == Mode::Free) && Publishes(a_family);
 	}
 
+	bool Free() noexcept
+	{
+		return GetMode() == Mode::Free;
+	}
+
 	const char* Name(Family a_family) noexcept
 	{
 		const auto f = static_cast<std::size_t>(a_family);
@@ -174,8 +179,9 @@ namespace Simulation::Publication
 		const auto& settings = Get();
 		if (settings.mode == Mode::Off)
 			return;
-		if (settings.mode == Mode::Free)
-			RenderGraph::Fatal("simulation snapshot", "CS_SIM_SNAPSHOT=free is not built yet: the families still read under the copy group and the read window");
+		// Free drops the locks, so a family on the old path would read without one.
+		if (settings.mode == Mode::Free && !std::ranges::all_of(settings.families, [](bool a_on) { return a_on; }))
+			RenderGraph::Fatal("simulation snapshot", "CS_SIM_SNAPSHOT=free needs every family in CS_SIM_SNAPSHOT_FAMILIES (actors, objects and scene)");
 		if (!Simulation::Lane::Available()) {
 			g_usable.store(false, std::memory_order_relaxed);
 			logger::warn("[SimPub] the simulation lane is not installed on this runtime, so no step is sealed; CS_SIM_SNAPSHOT is off");
@@ -186,7 +192,7 @@ namespace Simulation::Publication
 			if (settings.families[f])
 				families += fmt::format("{}{}", families.empty() ? "" : ",", kFamilyNames[f]);
 		::Testing::RegisterExitReport([] { logger::info("{}", StatsLine()); });
-		logger::info("[SimPub] simulation snapshot: {} for {}", settings.mode == Mode::Observe ? "observe" : "read", families);
+		logger::info("[SimPub] simulation snapshot: {} for {}", settings.mode == Mode::Observe ? "observe" : settings.mode == Mode::Read ? "read" : "free", families);
 	}
 
 	std::string StatsLine()

@@ -16,7 +16,8 @@
 *
 * CS_SIM_SNAPSHOT selects the mode: off (default: nothing installed, readers read the engine), observe (writers publish, readers read
 * the engine and compare each read with the newest record, counting mismatches), read (readers read the publication; the locks stay),
-* free (no locks; not built yet). CS_SIM_SNAPSHOT_FAMILIES=actors,objects,scene limits observe and read to some families.
+* free (readers read the publication and the locks are off: the stages are released at the capture's end, no read window but the physics
+* plugins', no update-end join, no guest stage-5 hold; the structure readers of snapscene2.md still read live). CS_SIM_SNAPSHOT_FAMILIES=actors,objects,scene limits observe and read to some families.
 *
 * A family's interface (for the leads of families B and C):
 * - Define the family's table type with `static constexpr Family kFamily`. Tables are immutable once in a step; a reader holds the step.
@@ -54,6 +55,8 @@ namespace Simulation::Publication
 	bool Observes(Family a_family) noexcept;
 	/** @brief The family's readers read the records (read or free). Any thread. */
 	bool Reads(Family a_family) noexcept;
+	/** @brief CS_SIM_SNAPSHOT=free: the copy group's stage hold, the read window, the update-end join and guest's stage-5 hold are off. Any thread. */
+	bool Free() noexcept;
 
 	const char* Name(Family a_family) noexcept;
 

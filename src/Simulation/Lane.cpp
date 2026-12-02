@@ -435,11 +435,50 @@ namespace Simulation::Lane
 				WriterScope& operator=(const WriterScope&) = delete;
 			};
 
+			/** @brief Where the main thread opens a read window. */
+			enum class WindowSite
+			{
+				Entry,         // Main::Update's entry to its stage reset: CBPC's bone writes
+				Housekeeping,  // the housekeeping round robin (AE +0x7F6) to the copy group's end
+				TempEffects,   // the temp effects call (AE +0x8E6), before the cull: HDT-SMP's bone writes at +0x9DC come next
+				Capture        // the snapshot's capture to the copy group's end
+			};
+
+			// CS_SIM_SNAPSHOT=free: no read window, except the physics plugins' (U1, snapsim-design.md section 9) while one is loaded and
+			// CS_SIM_PLUGIN_WINDOW is not 0. The entry window covers CBPC; the temp effects call to the capture covers HDT-SMP's +0x9DC.
+			struct FreeWindows
+			{
+				bool free = false, cbpc = false, smp = false;
+			};
+			const FreeWindows& Free()
+			{
+				static const FreeWindows windows = [] {
+					FreeWindows out;
+					out.free = Simulation::Publication::GetMode() == Simulation::Publication::Mode::Free;
+					if (out.free && !Switches::Off("CS_SIM_PLUGIN_WINDOW")) {
+						out.cbpc = ::GetModuleHandleW(L"cbp.dll") != nullptr;
+						out.smp = ::GetModuleHandleW(L"hdtSMP64.dll") != nullptr;
+					}
+					if (out.free)
+						logger::info("[Lane] free: no read window{}{}", out.cbpc ? "; CBPC's window at Main::Update's entry" : "",
+							out.smp ? "; HDT-SMP's window from the temp effects call to the capture" : "");
+					return out;
+				}();
+				return windows;
+			}
+			std::atomic<std::uint64_t> g_freeSkipped{ 0 }, g_pluginWindows{ 0 };
+
 			/** @brief Main thread: the read window opens; it waits for the writers in flight. Nothing waits while no tail runs. */
-			void OpenWindow()
+			void OpenWindow(WindowSite a_site)
 			{
 				if (!g_outstanding.load(std::memory_order_acquire) || g_window.load(std::memory_order_relaxed) || !OnMainThread())
 					return;
+				if (const auto& free = Free(); free.free) {
+					const bool plugin = (a_site == WindowSite::Entry && free.cbpc) || (a_site == WindowSite::TempEffects && free.smp);
+					(plugin ? g_pluginWindows : g_freeSkipped).fetch_add(1, std::memory_order_relaxed);
+					if (!plugin)
+						return;
+				}
 				g_window.store(true, std::memory_order_relaxed);
 				g_stats.windows.fetch_add(1, std::memory_order_relaxed);
 				auto s = g_gate.fetch_or(kOpen, std::memory_order_acq_rel) | kOpen;
@@ -1022,7 +1061,7 @@ namespace Simulation::Lane
 			{
 				static void thunk(RE::Main* a_main)
 				{
-					OpenWindow();
+					OpenWindow(WindowSite::Entry);
 					g_entryWindow = g_window.load(std::memory_order_relaxed);
 					func(a_main);
 				}
@@ -1081,7 +1120,7 @@ namespace Simulation::Lane
 			{
 				static void thunk(RE::Main* a_main)
 				{
-					OpenWindow();
+					OpenWindow(WindowSite::Housekeeping);
 					func(a_main);
 				}
 				static inline REL::Relocation<decltype(thunk)> func;
@@ -1118,7 +1157,8 @@ namespace Simulation::Lane
 					s.joins.load(), s.joinsAtLane.load(), s.joinsDone.load(), s.joinsSpecial.load(), s.joinsIdle.load(), s.joinsOther.load(), s.joinsWaited.load(), s.joinWaitNs.load() / 1e6 / joins,
 					s.joinWorkNs.load() / 1e6 / joins, s.resetsSkipped.load(), s.uiPumps.load(), s.windows.load(), s.windowWaits.load(), s.windowWaitNs.load() / 1e6 / windows,
 					s.windowWaitMaxNs.load() / 1e6, s.writers.load(), s.writerWaits.load(), s.writerWaitNs.load() / 1e6, s.windowBreaches.load(), s.mountedJoins.load(), skipped, g_npcRootWrites.load(), g_nodeWrites.load(),
-					g_npcRootWritesBeside.load()) + WriteCallers();
+					g_npcRootWritesBeside.load()) + WriteCallers() +
+				       (Free().free ? fmt::format("; free: {} windows not opened, {} physics plugin windows", g_freeSkipped.load(), g_pluginWindows.load()) : std::string{});
 			}
 
 			/** @brief Plugin load, after the lane's sites were checked: the job and call-site hooks and the read patches. False leaves the lane multiplexed. */
@@ -1377,7 +1417,7 @@ namespace Simulation::Lane
 			{
 				// The temp effects' call (SE +0x53C / AE +0x8E6) comes before the cull: the read window opens for the rest of the update.
 				if constexpr (N == 1)
-					Tail::OpenWindow();
+					Tail::OpenWindow(Tail::WindowSite::TempEffects);
 				if (g_mainOnly) {
 					g_skips.fetch_add(1, std::memory_order_relaxed);
 					return;
@@ -1674,7 +1714,12 @@ namespace Simulation::Lane
 
 	void OpenReadWindow()
 	{
-		Tail::OpenWindow();
+		// Free: the capture ends HDT-SMP's window instead.
+		if (Tail::Free().free) {
+			Tail::CloseWindow();
+			return;
+		}
+		Tail::OpenWindow(Tail::WindowSite::Capture);
 	}
 
 	void CloseReadWindow()
