@@ -2506,3 +2506,14 @@ pushes until the user is back.
      Check (/O2, dir3, 1b3758ada): quick in four modes, read quick in native-d3d12, read lane-tour2, observe stall-walk and
      read cadence-drop-cells passed. One native-d3d12 quick stayed on the loading screen for 120 s with frames advancing (no
      hang); the next run passed. Collected as a rare stuck load, not decided.
+345. **menuflash: native's grey world after menus, diagnosed; eye from the frame camera** ([menuflash.md](menuflash.md)). The
+     grey world after a freezing menu is not D3D12-only and not new: native Vulkan shows it for up to 20 frames in every
+     menu-scenes run back to 11-28, D3D12 for 2. It needs a paused, non-freezing menu (console, inventory) before a freezing
+     one (journal), and it is added between DCLF's main opaque pass and post. No feature alone removes it; all features off
+     but DCLF and Graphics API does. Burst checks gain `max_unsettled` (menu-scenes fails above 10% on exit-inventory and
+     exit-journal), so native menu-scenes fails until the cause is fixed (lead menuflash2). Native's render owner takes its eye
+     from the frame camera in `Util::GetEyePosition`, never the engine's per-thread renderer state (stale by ~360 units, which
+     reset Skylighting's probes on every render-thread change). A rare D3D12 stall in `PaceQueuedPresent` after the journal is
+     filed under open hangs. Director merge f24b83701. Check (/O2, dir3, f24b83701): quick in four modes, guest menu-scenes,
+     native-vulkan lane-tour2 passed; native-vulkan and native-d3d12 menu-scenes fail on the grey (46% of the frame off), as
+     expected.
