@@ -206,8 +206,8 @@ def ref(paths, args, log=print):
             if not reference.exists():
                 continue
             found = shotref.compare(shotref.signature(reference), shotref.signature(path))
-        elif f"{name}/{shot}" in manifest:
-            reference = f"{name}/{shot}"
+        elif shotref.ref_key(paths, name, shot) in manifest:
+            reference = shotref.ref_key(paths, name, shot)
             found = shotref.check_shot(paths, manifest[reference], path)
         else:
             log(f"{shot}: no reference for {name}/{shot}")

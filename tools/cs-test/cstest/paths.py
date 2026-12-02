@@ -98,8 +98,11 @@ class Paths:
         return self.documents / "My Games" / "Skyrim Special Edition"
 
 
+DEFAULT_MO2 = Path(r"C:\Modding\MO2")  # the AE instance; others (SE) key their reference shots apart (shotref.ref_key)
+
+
 def default_paths():
-    mo2 = Path(os.environ.get("CS_TEST_MO2", r"C:\Modding\MO2"))
+    mo2 = Path(os.environ.get("CS_TEST_MO2", str(DEFAULT_MO2)))
     game = os.environ.get("CS_TEST_GAME")
     documents = os.environ.get("CS_TEST_DOCUMENTS")
     return Paths(

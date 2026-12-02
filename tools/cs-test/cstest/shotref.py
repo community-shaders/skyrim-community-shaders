@@ -153,6 +153,17 @@ def save_manifest(paths, manifest):
     paths.refs_manifest.write_text(json.dumps(dict(sorted(manifest.items())), indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
+def ref_key(paths, name, shot):
+    """The manifest key of a config's shot. The AE instance's folder is named "MO2" and its keys are "<config>/<shot>"; another
+    instance, such as SE 1.5.97's "MO2 1.5.97 Dev", prefixes its folder name ("MO2 1.5.97 Dev:<config>/<shot>"), so its shots
+    never meet the AE references."""
+    from .paths import DEFAULT_MO2
+
+    name_of = Path(paths.mo2).name
+    prefix = "" if name_of == DEFAULT_MO2.name else f"{name_of}:"
+    return f"{prefix}{name}/{shot}"
+
+
 def reference_path(paths, entry):
     return paths.refs / f"{entry['sha256']}.png"
 
@@ -184,7 +195,7 @@ def accept(paths, run_dir, shots=None, log=print):
         if not target.exists():
             shutil.copy2(source, target)
         sig = signature(source)
-        key = f"{name}/{shot}"
+        key = ref_key(paths, name, shot)
         manifest[key] = {"sha256": digest, "size": f"{sig.width}x{sig.height}", "run": run_dir.name,
                          "accepted": datetime.date.today().isoformat()}
         keys.append(key)
@@ -213,7 +224,7 @@ def check_run(paths, wanted, name, run_dir):
     result = {"checked": True, "shots": {}, "unreferenced": [], "failures": []}
     for shot in wanted:
         path = Path(run_dir) / "shots" / f"{shot}.png"
-        entry = manifest.get(f"{name}/{shot}")
+        entry = manifest.get(ref_key(paths, name, shot))
         if not path.exists():
             continue  # expect.shots reports a missing shot
         if not entry:

@@ -493,7 +493,9 @@ reads it empty. Every plugin has its own CommonLib build, so the gate is what ma
 as usual. The SE profile has no Start On Save, so name a save in the private documents (`--set game.save=SETest`), or coc from the
 main menu in the steps. The SE game folder ships its own `d3dcompiler_47.dll`, so its first run compiles every shader again. Turn
 off TressFXSSE there (`game.mods_off`): it crashed the game at start-up. Add `*TerrainHelper.esp` to the SE profile's
-`plugins.txt` for the run, and take it out after.
+`plugins.txt` for the run, and take it out after. SE's reference shots are kept apart from AE's: with `CS_TEST_MO2` naming another instance,
+refs.json keys start with its folder name (`MO2 1.5.97 Dev:native-vulkan+quick/start`); accept them with `ref accept` under
+the same variables. SE guest needs the current DXVK DLLs (copy them from the `CS AB nfg` stage's `bin`).
 
 ## Sharing the lab: holds instead of messages
 

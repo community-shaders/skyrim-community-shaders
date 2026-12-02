@@ -125,3 +125,13 @@ def test_config_shot_refs(tmp_path):
     assert harness["shot_refs"] == ["start"] and "shot_refs" not in contract["expect"]
     with pytest.raises(ConfigError, match="list of strings"):
         resolve("s", ["expect.shot_refs=true"], config_dir=tmp_path)
+
+
+def test_ref_key_keeps_other_instances_apart():
+    from types import SimpleNamespace
+    from pathlib import Path
+
+    ae = SimpleNamespace(mo2=Path(r"C:\Modding\MO2"))
+    se = SimpleNamespace(mo2=Path(r"D:\MO2 installations\MO2 1.5.97 Dev"))
+    assert shotref.ref_key(ae, "native-vulkan+quick", "start") == "native-vulkan+quick/start"
+    assert shotref.ref_key(se, "native-vulkan+quick", "start") == "MO2 1.5.97 Dev:native-vulkan+quick/start"
