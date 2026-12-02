@@ -1,4 +1,6 @@
 #include "Features/Skin.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
+#include "Simulation/Publication.h"
 
 #include "CSEditor/EditorWindow.h"
 #include "Globals.h"
@@ -98,7 +100,7 @@ void Skin::Capture(Snapshot::Builder& a_builder)
 	skin.CaptureWetness(a_builder);
 	// Native: the owners are checked and the old entries pruned on the game side, once per update. Guest does both at Prepass.
 	if (RenderGraph::Engine::Native::Active()) {
-		skin.RevalidateOwners();
+		skin.RevalidateOwners(&a_builder.Built());
 		skin.PruneGeometries();
 	}
 }
@@ -117,16 +119,113 @@ void Skin::PruneGeometries()
 	});
 }
 
-void Skin::RevalidateOwners()
+void Skin::RevalidateOwners(const Snapshot::FrameSnapshot* a_snapshot)
 {
+	using DCLF::WriterPublish::ActorReader;
+	using DCLF::WriterPublish::ReaderCheck;
 	std::lock_guard lock(mutex);
-	for (auto& [geometry, entry] : geometries)
+	// The simulation publication (snapact2.md): read mode takes a recorded geometry's owner and compatibility from its surface record;
+	// observe compares the live verdict with the newest record's.
+	const auto* records = a_snapshot ? DCLF::WriterPublish::ReadActors(a_snapshot->sim.get()) : nullptr;
+	const bool observe = !records && Simulation::Publication::Observes(Simulation::Publication::Family::Actors);
+	const auto* table = observe && a_snapshot && a_snapshot->sim ? a_snapshot->sim->Table<DCLF::WriterPublish::ActorTable>() : nullptr;
+	std::uint64_t fromRecord = 0, noRecord = 0;
+	for (auto& [geometry, entry] : geometries) {
+		if (records) {
+			const auto* published = records->Find(geometry);
+			if (const auto* surface = published ? static_cast<const SurfaceInputs*>(published->surface.get()) : nullptr) {
+				entry.stale = (entry.actor && surface->owner != entry.actor) || !surface->compatible;
+				++fromRecord;
+				continue;
+			}
+			++noRecord;
+		}
 		entry.stale = IsStale(geometry, entry);
+		if (!table)
+			continue;
+		const DCLF::WriterPublish::ActorRecord* owner = nullptr;
+		if (!table->Find(geometry, &owner) || !owner) {
+			DCLF::WriterPublish::NoteReader(ActorReader::SkinOwners, ReaderCheck::NoRecord);
+			continue;
+		}
+		const auto newest = DCLF::WriterPublish::NewestActorRecord(owner->actor);
+		const auto* published = newest ? newest->Find(geometry) : nullptr;
+		const auto* surface = published ? static_cast<const SurfaceInputs*>(published->surface.get()) : nullptr;
+		if (!surface) {
+			DCLF::WriterPublish::NoteReader(ActorReader::SkinOwners, published ? ReaderCheck::NoField : ReaderCheck::NoRecord);
+			continue;
+		}
+		const bool recorded = (entry.actor && surface->owner != entry.actor) || !surface->compatible;
+		if (recorded == entry.stale)
+			DCLF::WriterPublish::NoteReader(ActorReader::SkinOwners, ReaderCheck::Match);
+		else
+			DCLF::WriterPublish::NoteReaderMismatch(ActorReader::SkinOwners, newest->formID,
+				fmt::format("{}: live stale {}, recorded {} (owner {:08X} / {:08X}, compatible {})", geometry->name.c_str() ? geometry->name.c_str() : "",
+					entry.stale, recorded, entry.actor.native_handle(), surface->owner.native_handle(), surface->compatible));
+	}
+	DCLF::WriterPublish::NoteReader(ActorReader::SkinOwners, ReaderCheck::FromRecord, fromRecord);
+	DCLF::WriterPublish::NoteReader(ActorReader::SkinOwners, ReaderCheck::NoRecord, noRecord);
 }
 
 bool Skin::IsStale(RE::BSGeometry* a_geometry, const GeometryEntry& a_entry)
 {
-	return (a_entry.actor && !SkinSurfaces::Belongs(a_geometry, a_entry.actor.get().get())) || !SkinMaterials::IsCompatible(a_entry.property.get());
+	// An entry observed from a surface record holds no property: its record's compatibility stands until the next observe.
+	const bool compatible = a_entry.property ? SkinMaterials::IsCompatible(a_entry.property.get()) : a_entry.compatible;
+	return (a_entry.actor && !SkinSurfaces::Belongs(a_geometry, a_entry.actor.get().get())) || !compatible;
+}
+
+bool Skin::SurfaceInputs::SameKeys(const SurfaceInputs& a_other) const
+{
+	return property == a_other.property && material == a_other.material && textureSet == a_other.textureSet && diffuse == a_other.diffuse &&
+	       normal == a_other.normal && parent == a_other.parent && alpha == a_other.alpha && flags == a_other.flags && blending == a_other.blending &&
+	       compatible == a_other.compatible && owner == a_other.owner;
+}
+
+void Skin::ReadSurfaceKeys(RE::BSGeometry* a_geometry, SurfaceInputs& a_out)
+{
+	a_out = {};
+	if (!a_geometry)
+		return;
+	const auto& data = a_geometry->GetGeometryRuntimeData();
+	auto* property = data.shaderProperty.get();
+	a_out.parent = a_geometry->parent;
+	a_out.property = property;
+	if (const auto* alpha = data.alphaProperty.get()) {
+		a_out.alpha = alpha;
+		a_out.blending = alpha->GetAlphaBlending();
+	}
+	if (!property)
+		return;
+	a_out.flags = property->flags.underlying();
+	a_out.material = property->material;
+	a_out.compatible = SkinMaterials::IsCompatible(property);
+	if (!a_out.compatible)
+		return;
+	const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(property->material);
+	a_out.textureSet = material->textureSet.get();
+	a_out.diffuse = material->diffuseTexture.get();
+	a_out.normal = material->normalTexture.get();
+	if (auto* owner = SkinSurfaces::Owner(a_geometry))
+		a_out.owner = owner->GetHandle();
+}
+
+Skin::SurfaceInputs Skin::ReadSurface(RE::BSGeometry* a_geometry)
+{
+	SurfaceInputs inputs;
+	ReadSurfaceKeys(a_geometry, inputs);
+	if (!inputs.compatible)
+		return inputs;
+	auto* property = a_geometry->GetGeometryRuntimeData().shaderProperty.get();
+	inputs.overlay = SkinSurfaces::IsRaceMenuOverlay(a_geometry, property);
+	inputs.head = SkinSurfaces::IsHead(a_geometry);
+	inputs.thickness = SkinSurfaces::HasThickness(property);
+	auto keys = SkinSurfaces::TextureKeys(property);
+	inputs.diffuseKey = std::move(keys.diffuse);
+	inputs.normalKey = std::move(keys.normal);
+	// The owner again, not through its handle: a handle lookup holds a reference, which may not be let go on a job thread.
+	if (auto* owner = SkinSurfaces::Owner(a_geometry))
+		inputs.target = SkinCharacters::TargetOf(owner).key;
+	return inputs;
 }
 
 std::shared_ptr<Skin::TextureEntry> Skin::RequestTexture(const std::string& a_path)
@@ -213,6 +312,35 @@ SkinMaterials::Material Skin::Compose(const std::string& a_key, const SkinCharac
 	return material;
 }
 
+Skin::GeometryEntry& Skin::Observe(RE::BSGeometry* a_geometry, const SurfaceInputs& a_inputs)
+{
+	auto& entry = geometries[a_geometry];
+	entry.frame = globals::state->frameCount;
+	// The same test as the live Observe, on the record's keys. The record holds no property, so the entry holds none either.
+	if (!entry.geometry || entry.propertyKey != a_inputs.property || entry.materialPointer != a_inputs.material || entry.textureSet != a_inputs.textureSet ||
+		entry.diffuse != a_inputs.diffuse || entry.normal != a_inputs.normal || entry.actor != a_inputs.owner || entry.parent != a_inputs.parent) {
+		entry.geometry = RE::NiPointer(a_geometry);
+		entry.property = nullptr;
+		entry.propertyKey = a_inputs.property;
+		entry.compatible = a_inputs.compatible;
+		entry.materialPointer = static_cast<const RE::BSShaderMaterial*>(a_inputs.material);
+		entry.textureSet = static_cast<const RE::BSTextureSet*>(a_inputs.textureSet);
+		entry.diffuse = static_cast<const RE::NiSourceTexture*>(a_inputs.diffuse);
+		entry.normal = static_cast<const RE::NiSourceTexture*>(a_inputs.normal);
+		entry.parent = static_cast<RE::NiAVObject*>(const_cast<void*>(a_inputs.parent));
+		entry.actor = a_inputs.owner;
+		entry.target = a_inputs.target;
+		entry.diffuseKey = a_inputs.diffuseKey;
+		entry.normalKey = a_inputs.normalKey;
+		entry.activeKey.clear();
+		entry.head = a_inputs.head;
+		entry.thickness = a_inputs.thickness;
+		entry.ready = false;
+		entry.stale = false;
+	}
+	return entry;
+}
+
 Skin::GeometryEntry& Skin::Observe(RE::BSGeometry* a_geometry, RE::BSShaderProperty* a_property)
 {
 	auto& entry = geometries[a_geometry];
@@ -220,11 +348,13 @@ Skin::GeometryEntry& Skin::Observe(RE::BSGeometry* a_geometry, RE::BSShaderPrope
 	auto* material = static_cast<RE::BSLightingShaderMaterialBase*>(a_property->material);
 	auto* actor = SkinSurfaces::Owner(a_geometry);
 	const auto actorHandle = actor ? actor->GetHandle() : RE::ActorHandle{};
-	if (!entry.geometry || entry.property.get() != a_property || entry.materialPointer != material ||
+	if (!entry.geometry || entry.propertyKey != a_property || entry.materialPointer != material ||
 		entry.textureSet != material->textureSet.get() || entry.diffuse != material->diffuseTexture.get() ||
 		entry.normal != material->normalTexture.get() || entry.actor != actorHandle || entry.parent != a_geometry->parent) {
 		entry.geometry = RE::NiPointer(a_geometry);
 		entry.property = RE::NiPointer(a_property);
+		entry.propertyKey = a_property;
+		entry.compatible = true;
 		entry.materialPointer = material;
 		entry.textureSet = material->textureSet.get();
 		entry.diffuse = material->diffuseTexture.get();
@@ -373,7 +503,22 @@ Skin::GeometryMaterial Skin::ResolveGeometryMaterial(RE::BSGeometry* a_geometry,
 	result.profile.skinParams.w = 0;
 	if (!a_geometry || SkinSurfaces::IsRaceMenuOverlay(a_geometry, a_property) || !SkinMaterials::IsCompatible(a_property))
 		return result;
-	auto& entry = Observe(a_geometry, a_property);
+	return MaterialOf(Observe(a_geometry, a_property), std::move(result));
+}
+
+Skin::GeometryMaterial Skin::ResolveGeometryMaterial(RE::BSGeometry* a_geometry, const SurfaceInputs& a_inputs)
+{
+	std::lock_guard lock(mutex);
+	GeometryMaterial result;
+	result.profile = MakeData(Resolve({}, settings.DefaultProfile), false);
+	result.profile.skinParams.w = 0;
+	if (!a_geometry || a_inputs.overlay || !a_inputs.compatible)
+		return result;
+	return MaterialOf(Observe(a_geometry, a_inputs), std::move(result));
+}
+
+Skin::GeometryMaterial Skin::MaterialOf(GeometryEntry& entry, GeometryMaterial result)
+{
 	result.profile = MakeData(Resolve({}, settings.DefaultProfile), entry.head);
 	result.profile.skinDetailParams.w = 0;
 	if (!entry.ready || entry.revision != revision || entry.characterRevision != characterRevision)
