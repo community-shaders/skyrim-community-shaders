@@ -24,6 +24,7 @@
 #include "RenderGraph/FrameClock.h"
 #include "RenderGraph/Switches.h"
 #include "Simulation/Lane.h"
+#include "Simulation/Physics.h"
 #include "Simulation/Publication.h"
 
 #include <algorithm>
@@ -886,7 +887,11 @@ namespace Snapshot
 			// Relative due time in 100 ns units.
 			LARGE_INTEGER due{};
 			due.QuadPart = -(std::max<LONGLONG>)(1, std::chrono::duration_cast<std::chrono::nanoseconds>(next - now).count() / 100);
-			if (!::SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) || ::WaitForSingleObject(timer, INFINITE) != WAIT_OBJECT_0)
+			// The lane tail's Havok step may start while the main thread sleeps here (CS_HAVOK_SPLIT=async).
+			Simulation::Physics::IdleBegin();
+			const bool waited = ::SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) && ::WaitForSingleObject(timer, INFINITE) == WAIT_OBJECT_0;
+			Simulation::Physics::IdleEnd();
+			if (!waited)
 				RenderGraph::Fatal("snapshot publication", fmt::format("the update-rate cap's wait failed (error {})", ::GetLastError()));
 			RenderGraph::Engine::Native::RenderThread::CountWait(RenderGraph::Engine::Native::RenderThread::Wait::UpdateCap, clock::now() - now);
 		}

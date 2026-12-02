@@ -86,6 +86,14 @@ namespace Simulation::Lane
 	void JoinTail();
 
 	/**
+	* @brief The Havok step proper of a tail step (CS_HAVOK_SPLIT=async) begins or ends, on its thread. The Cell animations job's
+	* writer span lets the read window open while the step runs, since the step writes only Havok state, which CS's capture does not
+	* read live (havokasync.md); it takes the span back at the step's end.
+	*/
+	void StepProperBegins() noexcept;
+	void StepProperEnds() noexcept;
+
+	/**
 	* @brief Main thread: CS's engine reads of this update begin; the tail's writers that the capture reads wait until the update's copy
 	* group completes (CloseReadWindow). No-op while no tail runs.
 	*/

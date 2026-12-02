@@ -12,9 +12,10 @@
 #include "GrassShared/GrassFrame.h"
 #include "I18n/I18n.h"
 #include "RenderGraph/Switches.h"
+#include "Simulation/Lane.h"
+#include "Simulation/Physics.h"
 #include "State.h"
 #include "Utils/ActorUtils.h"
-#include "Simulation/Lane.h"
 #include "Utils/D3D.h"
 
 #define I18N_KEY_PREFIX "feature.grass_collision."
@@ -476,13 +477,25 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 					ObserveRow(row);
 		}
 
-		// The player at every capture.
+		// The player at every capture. With CS_HAVOK_SPLIT=async the lane's Havok step may run beside this pass and move the player's
+		// keyframed bodies: then the bodies of the last capture that read them are kept, under the player's position now.
 		if (auto player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton()); player && player->Is3DLoaded()) {
 			if (auto* root = player->Get3D(false)) {
-				ReadActor(cache, *player, root, playerRow);
-				havePlayer = true;
-				if (observe)
-					ObserveRow(playerRow);
+				static ActorRow s_lastPlayer;
+				static bool s_lastValid = false;
+				if (Simulation::Physics::QuietBegin()) {
+					ReadActor(cache, *player, root, playerRow);
+					Simulation::Physics::QuietEnd();
+					s_lastPlayer = playerRow;
+					s_lastValid = true;
+					havePlayer = true;
+					if (observe)
+						ObserveRow(playerRow);
+				} else if (s_lastValid) {
+					playerRow = s_lastPlayer;
+					playerRow.position = player->GetPosition();
+					havePlayer = true;
+				}
 			}
 		}
 	}

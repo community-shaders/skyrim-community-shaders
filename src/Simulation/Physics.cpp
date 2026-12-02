@@ -1,4 +1,5 @@
-// The Havok world split, stages S0 (observe) and S1 (queue). See Physics.h and docs/development/plans/havok-design.md.
+// The Havok world split, stages S0 (observe), S1 (queue) and S2 (async). See Physics.h, docs/development/plans/havok-design.md and
+// havokasync.md.
 
 #include "Simulation/Physics.h"
 
@@ -55,6 +56,8 @@ namespace Simulation::Physics
 		bool g_installed = false;
 		bool g_probes = false;  // S0's probes: observe, or queue with CS_HAVOK_PROBES=1
 		bool g_queue = false;
+		bool g_asyncSwitch = false;            // CS_HAVOK_SPLIT=async and its hooks are in
+		std::atomic<bool> g_asyncOn{ false };  // and no unchecked Havok plugin is loaded (kDataLoaded)
 		DWORD g_mainThread = 0;
 
 		// The Havok step's time globals: bhkWorld::SetFrameDelta's frame delta (the time the next step advances) and step size.
@@ -207,6 +210,9 @@ namespace Simulation::Physics
 		};
 		Table g_sites;
 		Table g_watchHits;
+		// Probes: the stacks of the main thread's world locks taken beside a step (few), by their frames.
+		std::mutex g_besideLock;
+		std::unordered_map<std::uint64_t, std::pair<std::array<void*, 8>, std::uint64_t>> g_besideStacks;
 
 		// ---- the segment ----
 
@@ -225,6 +231,10 @@ namespace Simulation::Physics
 			std::atomic<std::uint64_t> drainEntries{ 0 };
 			// Lane steps' game time against what the steps advanced (decoupled), in microseconds, and the lane steps whose cap was raised.
 			std::atomic<std::uint64_t> laneUs{ 0 }, advanceUs{ 0 }, capRaised{ 0 };
+			// S2: steps in the tail, their start's wait for a player phase to end, and the main thread's waits for them.
+			std::atomic<std::uint64_t> tailSteps{ 0 }, gateWaits{ 0 }, gateNs{ 0 }, gateMaxNs{ 0 }, gateTimeouts{ 0 }, gateAtJoin{ 0 }, gateIdle{ 0 };
+			std::atomic<std::uint64_t> fronts{ 0 }, frontWaits{ 0 }, frontWaitNs{ 0 }, frontWaitMaxNs{ 0 };
+			std::atomic<std::uint64_t> ticks{ 0 }, tickWaits{ 0 }, stepStartWaits{ 0 }, stepStartNs{ 0 }, stepStartMaxNs{ 0 }, tickWaitNs{ 0 }, tickWaitMaxNs{ 0 }, quietMisses{ 0 }, mainLocksBeside{ 0 }, mainLockBesideNs{ 0 };
 		};
 		Stats g_stats;
 
@@ -233,7 +243,9 @@ namespace Simulation::Physics
 			auto& s = g_stats;
 			for (auto* a : { &s.steps, &s.stepNs, &s.stepMaxNs, &s.warm, &s.warmNs, &s.psi, &s.cellJobs, &s.cellNs, &s.ragdollJobs, &s.ragdollNs, &s.tailBesideSteps, &s.passes, &s.mainOnly,
 					 &s.firstAfterStep, &s.firstWithLock, &s.gapNs, &s.waits, &s.waitNs, &s.waitMaxNs, &s.queued, &s.replaced, &s.direct, &s.applied, &s.dropped, &s.setMax, &s.applyNs,
-					 &s.timeKept, &s.timeRestored, &s.driveTimeDiffers, &s.settersBeside, &s.drainEntries, &s.laneUs, &s.advanceUs, &s.capRaised })
+					 &s.timeKept, &s.timeRestored, &s.driveTimeDiffers, &s.settersBeside, &s.drainEntries, &s.laneUs, &s.advanceUs, &s.capRaised, &s.tailSteps,
+					 &s.gateWaits, &s.gateNs, &s.gateMaxNs, &s.gateTimeouts, &s.gateAtJoin, &s.gateIdle, &s.fronts, &s.frontWaits, &s.frontWaitNs, &s.frontWaitMaxNs, &s.ticks, &s.tickWaits, &s.stepStartWaits, &s.stepStartNs, &s.stepStartMaxNs,
+					 &s.tickWaitNs, &s.tickWaitMaxNs, &s.quietMisses, &s.mainLocksBeside, &s.mainLockBesideNs })
 				a->store(0, std::memory_order_relaxed);
 			for (auto& h : s.waitHist)
 				h.store(0, std::memory_order_relaxed);
@@ -367,6 +379,91 @@ namespace Simulation::Physics
 			}
 		}
 
+		// ---- S2: the tail's step and the main thread (async) ----
+		//
+		// One word holds who uses the world: the main thread's player phase (kWorldFront), its main tick (kWorldTick, Player3D and the
+		// equip queue) or a short read (kWorldQuiet), a join that waits for the tail (kWorldJoining), and the tail's step proper with its
+		// input set (kWorldStep). The Cell animations job holds the step until a player phase has ended after the lane pass released it
+		// (by default), or the main thread idles 0.5 ms after its tick or sleeps in the update-rate cap (kWorldIdle), or a join waits: the step
+		// then runs beside the middle of a main pass (cull, capture, game frame), where the main thread does not use the world. The step
+		// proper itself waits while a player phase, tick or read runs, unless a join waits; a player phase or tick that finds it
+		// running waits for its end.
+		constexpr std::uint32_t kWorldFront = 1, kWorldQuiet = 2, kWorldStep = 4, kWorldJoining = 8, kWorldTick = 16, kWorldIdle = 32;
+		std::atomic<std::uint32_t> g_world{ 0 };
+		std::atomic<std::uint64_t> g_frontEnds{ 0 };
+		// The main tick's end, counted and timed: a main thread that starts no player phase soon after it (a capped rate waits there,
+		// or the next pass is a lane pass, which joins first) lets the step start.
+		std::atomic<std::uint64_t> g_tickEnds{ 0 }, g_tickEndNs{ 0 };
+		constexpr std::uint64_t kIdleAfterTickNs = 500'000;
+		bool g_gateNow = false;  // CS_HAVOK_ASYNC_GATE=now: the step starts as soon as no player phase runs
+
+		void WakeWorld() noexcept
+		{
+			::WakeByAddressAll(&g_world);
+		}
+
+		/** @brief Waits while a_mask is set in the word; true if it waited. a_ns gets the time. */
+		bool WaitWhile(std::uint32_t a_mask, std::uint64_t& a_ns) noexcept
+		{
+			auto s = g_world.load(std::memory_order_acquire);
+			if (!(s & a_mask))
+				return false;
+			const auto start = NowNs();
+			while (s & a_mask) {
+				::WaitOnAddress(&g_world, &s, sizeof(s), 5);
+				s = g_world.load(std::memory_order_acquire);
+			}
+			a_ns = NowNs() - start;
+			return true;
+		}
+
+		/** @brief Main thread: sets a_bit once the step proper is not running; true if it waited (a_ns). */
+		bool AcquireMain(std::uint32_t a_bit, std::uint64_t& a_ns) noexcept
+		{
+			bool waited = false;
+			for (auto s = g_world.load(std::memory_order_acquire);;) {
+				if (s & kWorldStep) {
+					std::uint64_t ns = 0;
+					waited = WaitWhile(kWorldStep, ns) || waited;
+					a_ns += ns;
+					s = g_world.load(std::memory_order_acquire);
+					continue;
+				}
+				if (g_world.compare_exchange_weak(s, s | a_bit, std::memory_order_acq_rel, std::memory_order_acquire))
+					return waited;
+			}
+		}
+
+		/** @brief The tail's stepping thread: the step proper starts once no player phase, tick or read runs, or a join waits. */
+		void AcquireStep() noexcept
+		{
+			std::uint64_t start = 0;
+			for (auto s = g_world.load(std::memory_order_acquire);;) {
+				if ((s & (kWorldFront | kWorldTick | kWorldQuiet)) && !(s & kWorldJoining)) {
+					if (!start)
+						start = NowNs();
+					::WaitOnAddress(&g_world, &s, sizeof(s), 1);
+					s = g_world.load(std::memory_order_acquire);
+					continue;
+				}
+				if (g_world.compare_exchange_weak(s, s | kWorldStep, std::memory_order_acq_rel, std::memory_order_acquire))
+					break;
+			}
+			if (start && Counting()) {
+				const auto ns = NowNs() - start;
+				g_stats.stepStartWaits.fetch_add(1, std::memory_order_relaxed);
+				g_stats.stepStartNs.fetch_add(ns, std::memory_order_relaxed);
+				AddMax(g_stats.stepStartMaxNs, ns);
+			}
+		}
+
+		/** @brief The step's hold ends: the main thread's player phase and tick may go on. */
+		void EndStepHold() noexcept
+		{
+			if (g_world.fetch_and(~kWorldStep, std::memory_order_acq_rel) & kWorldStep)
+				WakeWorld();
+		}
+
 		// ---- hooks ----
 
 		/** @brief The step, bhkWorld vtable slot 0x32 (SE 76018 / AE 77851): (world, flags), flags 1 for a warm start. */
@@ -381,22 +478,37 @@ namespace Simulation::Physics
 					return result;
 				}
 				const bool warm = (a_flags & 1) != 0;
+				const bool tailStep = g_asyncSwitch && !warm && ::GetCurrentThreadId() != g_mainThread && Lane::TailOutstanding();
+				if (tailStep)
+					AcquireStep();
 				t_inStep = true;
 				g_worldLock.store(a_world + 0xC598, std::memory_order_relaxed);
 				g_stepThread.store(::GetCurrentThreadId(), std::memory_order_release);
+				// Under async the step reads its time through the lane's caves, so the globals stay the main passes' (their player phase
+				// reads them while the step runs).
 				if (g_queue) {
-					if (!warm)
+					if (!warm && !tailStep)
 						RestoreStepTime();
+					else if (tailStep)
+						g_time.valid.store(false, std::memory_order_relaxed);
 					ApplySet();
 				}
+				if (tailStep)
+					Lane::StepProperBegins();
 				const bool tail = Lane::TailOutstanding();
-				const float advance = *g_frameDelta;
+				const float advance = tailStep ? g_laneFrameDelta.load(std::memory_order_relaxed) : *g_frameDelta;
 				const auto start = NowNs();
 				const auto result = func(a_world, a_flags, a_c, a_d);
 				const auto ns = NowNs() - start;
 				g_stepThread.store(0, std::memory_order_release);
 				t_inStep = false;
 				--t_stepDepth;
+				if (tailStep) {
+					EndStepHold();
+					Lane::StepProperEnds();
+					if (Counting())
+						g_stats.tailSteps.fetch_add(1, std::memory_order_relaxed);
+				}
 				if (!warm) {
 					g_lastStepNs.store(ns, std::memory_order_relaxed);
 					if (Counting() && Lane::GetMode() == Lane::Mode::Decoupled)
@@ -476,7 +588,7 @@ namespace Simulation::Physics
 			if (entries.empty())
 				return;
 			const auto start = NowNs();
-			const float now = *g_frameDelta;
+			const float now = StepTimeNow();
 			std::uint64_t applied = 0, dropped = 0, differs = 0;
 			for (auto& entry : entries) {
 				if (!WorldOf(entry.body)) {
@@ -572,8 +684,21 @@ namespace Simulation::Physics
 					t_holdStart[Write] = start + ns;
 					t_holdCaller[Write] = caller;
 				}
-				if (Counting())
-					g_sites.Add(Key(caller, Write ? kWrite : kRead, Beside(), ThreadClass()), ns);
+				const bool beside = Beside();
+				if (Counting()) {
+					g_sites.Add(Key(caller, Write ? kWrite : kRead, beside, ThreadClass()), ns);
+					if (beside && ::GetCurrentThreadId() == g_mainThread) {
+						g_stats.mainLocksBeside.fetch_add(1, std::memory_order_relaxed);
+						g_stats.mainLockBesideNs.fetch_add(ns, std::memory_order_relaxed);
+						std::array<void*, 8> frames{};
+						std::uint32_t hash = 0;
+						::RtlCaptureStackBackTrace(1, static_cast<DWORD>(frames.size()), frames.data(), reinterpret_cast<PDWORD>(&hash));
+						std::scoped_lock guard(g_besideLock);
+						auto& entry = g_besideStacks[hash];
+						entry.first = frames;
+						++entry.second;
+					}
+				}
 				if (g_firstPending && ::GetCurrentThreadId() == g_mainThread)
 					FirstMainLock(start, caller, ThreadClass());
 			}
@@ -638,10 +763,18 @@ namespace Simulation::Physics
 		};
 
 		/** @brief FOCollisionListener's collision damage drain (SE 25298 / AE 25818), from the end of the TES cell update (SE 13151 / AE 13291). */
+		std::atomic<std::uintptr_t> g_drainPending{ 0 };  // async: the listener whose drain waits for the join
+
 		struct DamageDrain
 		{
 			static void thunk(std::uintptr_t a_listener)
 			{
+				// Async: the drain applies collision damage, the player's included, which the main iteration reads; it runs at the join
+				// (U-H1). The array keeps filling until then; the next step comes after the join.
+				if (g_asyncSwitch && a_listener && ::GetCurrentThreadId() != g_mainThread && Lane::TailOutstanding()) {
+					g_drainPending.store(a_listener, std::memory_order_release);
+					return;
+				}
 				if (Counting() && a_listener) {
 					g_sites.Add(Key(0, kDamageDrain, Beside(), ThreadClass()), 0);
 					g_stats.drainEntries.fetch_add(*reinterpret_cast<const std::uint32_t*>(a_listener + 0x20), std::memory_order_relaxed);
@@ -850,6 +983,16 @@ namespace Simulation::Physics
 				g_segment, g_queue ? "on" : "off", s.queued.load(), s.replaced.load(), s.direct.load(), s.applied.load(), per(s.applyNs.load(), steps), s.dropped.load(), s.setMax.load(),
 				s.driveTimeDiffers.load(), s.timeKept.load(), s.timeRestored.load(), s.settersBeside.load(), s.drainEntries.load(), s.laneUs.load() / 1e6,
 				s.advanceUs.load() / 1e6, s.capRaised.load());
+			if (g_asyncSwitch) {
+				logger::info(
+					"[Physics] segment '{}' async ({}): {} steps in the tail; their start waited {} times ({:.3f} ms mean, {:.3f} ms max, {} cut short at 200 ms, "
+					"{} opened by a join, {} by an idle main thread); player phases {} ({} waited, {:.4f} ms a pass, {:.3f} ms mean, {:.3f} ms max); main ticks {} ({} waited, {:.4f} ms a pass, "
+					"{:.3f} ms mean, {:.3f} ms max); the step proper waited for a player phase or tick {} times ({:.3f} ms mean, {:.3f} ms max); Havok reads skipped beside a step {}; main-thread world locks beside a step {} ({:.3f} ms, probes only)",
+					g_segment, g_asyncOn.load() ? "on" : "off: an unchecked Havok plugin is loaded", s.tailSteps.load(), s.gateWaits.load(), per(s.gateNs.load(), s.gateWaits.load()),
+					s.gateMaxNs.load() / 1e6, s.gateTimeouts.load(), s.gateAtJoin.load(), s.gateIdle.load(), s.fronts.load(), s.frontWaits.load(), per(s.frontWaitNs.load(), s.fronts.load()),
+					per(s.frontWaitNs.load(), s.frontWaits.load()), s.frontWaitMaxNs.load() / 1e6, s.ticks.load(), s.tickWaits.load(), per(s.tickWaitNs.load(), s.ticks.load()),
+					per(s.tickWaitNs.load(), s.tickWaits.load()), s.tickWaitMaxNs.load() / 1e6, s.stepStartWaits.load(), per(s.stepStartNs.load(), s.stepStartWaits.load()), s.stepStartMaxNs.load() / 1e6, s.quietMisses.load(), s.mainLocksBeside.load(), s.mainLockBesideNs.load() / 1e6);
+			}
 			if (g_probes) {
 				// By kind and thread class.
 				std::array<std::array<std::uint64_t, kClasses>, kKinds> counts{};
@@ -889,6 +1032,25 @@ namespace Simulation::Physics
 						break;
 				}
 				logger::info("[Physics] segment '{}' sites ({} lost):{}", g_segment, g_sites.lost.load(), top);
+				std::string mainBeside;
+				for (const auto& row : rows) {
+					const auto kind = (row.key >> 4) & 0xF;
+					const auto cls = row.key & 7;
+					if ((row.key & 8) && (kind == kRead || kind == kWrite) && (cls == kMainFront || cls == kMainTick))
+						mainBeside += fmt::format("\n  {} {} {}: {} ({:.3f} ms)", Where(static_cast<std::uintptr_t>(row.key >> 12)), kKindNames[kind], kClassNames[cls], row.count, row.ns / 1e6);
+				}
+				{
+					std::scoped_lock guard(g_besideLock);
+					for (const auto& [hash, entry] : g_besideStacks) {
+						mainBeside += fmt::format("\n  stack x{}:", entry.second);
+						for (auto* frame : entry.first)
+							if (frame)
+								mainBeside += " " + Where(reinterpret_cast<std::uintptr_t>(frame));
+					}
+					g_besideStacks.clear();
+				}
+				if (!mainBeside.empty())
+					logger::info("[Physics] segment '{}' main-thread world locks beside a step:{}", g_segment, mainBeside);
 				std::string others;
 				{
 					std::scoped_lock lock(g_otherLock);
@@ -918,6 +1080,19 @@ namespace Simulation::Physics
 		void AtTickFront()
 		{
 			g_mainTick = true;
+			// Async: the tick's Player3D reads the player's controller and bodies, and its equip queue adds bodies: not beside the step.
+			if (g_asyncOn.load(std::memory_order_relaxed)) {
+				std::uint64_t ns = 0;
+				const bool waited = AcquireMain(kWorldTick, ns);
+				if (Counting()) {
+					g_stats.ticks.fetch_add(1, std::memory_order_relaxed);
+					if (waited) {
+						g_stats.tickWaits.fetch_add(1, std::memory_order_relaxed);
+						g_stats.tickWaitNs.fetch_add(ns, std::memory_order_relaxed);
+						AddMax(g_stats.tickWaitMaxNs, ns);
+					}
+				}
+			}
 			if (!Counting())
 				return;
 			g_stats.passes.fetch_add(1, std::memory_order_relaxed);
@@ -929,6 +1104,12 @@ namespace Simulation::Physics
 		void AtTickEnd()
 		{
 			g_mainTick = false;
+			if (g_asyncOn.load(std::memory_order_relaxed)) {
+				if (g_world.fetch_and(~kWorldTick, std::memory_order_acq_rel) & kWorldTick)
+					WakeWorld();
+				g_tickEndNs.store(NowNs(), std::memory_order_relaxed);
+				g_tickEnds.fetch_add(1, std::memory_order_release);
+			}
 			MaybeArmWatch();
 			if (g_segmentTimed && Counting()) {
 				g_segmentSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_segmentStart).count();
@@ -1022,6 +1203,135 @@ namespace Simulation::Physics
 		return split == Split::Queue || split == Split::Async;
 	}
 
+	bool AsyncOn() noexcept
+	{
+		return g_asyncOn.load(std::memory_order_relaxed);
+	}
+
+	void FrontBegin() noexcept
+	{
+		if (!g_asyncOn.load(std::memory_order_relaxed))
+			return;
+		std::uint64_t waitedNs = 0;
+		const bool waited = AcquireMain(kWorldFront, waitedNs);
+		if (!Counting())
+			return;
+		g_stats.fronts.fetch_add(1, std::memory_order_relaxed);
+		if (waited) {
+			g_stats.frontWaits.fetch_add(1, std::memory_order_relaxed);
+			g_stats.frontWaitNs.fetch_add(waitedNs, std::memory_order_relaxed);
+			AddMax(g_stats.frontWaitMaxNs, waitedNs);
+		}
+	}
+
+	void FrontEnd() noexcept
+	{
+		if (!g_asyncOn.load(std::memory_order_relaxed))
+			return;
+		g_frontEnds.fetch_add(1, std::memory_order_acq_rel);
+		g_world.fetch_and(~kWorldFront, std::memory_order_acq_rel);
+		WakeWorld();
+	}
+
+	void JoinBegin() noexcept
+	{
+		if (!g_asyncSwitch)
+			return;
+		g_world.fetch_or(kWorldJoining, std::memory_order_acq_rel);
+		WakeWorld();
+	}
+
+	void JoinEnd() noexcept
+	{
+		if (g_asyncSwitch)
+			g_world.fetch_and(~kWorldJoining, std::memory_order_acq_rel);
+	}
+
+	void StepWindowOpen() noexcept
+	{
+		const auto ends = g_frontEnds.load(std::memory_order_acquire);
+		const auto ticks = g_tickEnds.load(std::memory_order_acquire);
+		const auto start = NowNs();
+		bool waited = false, cut = false, joined = false, idled = false;
+		for (auto s = g_world.load(std::memory_order_acquire);;) {
+			// Idle: the main thread sleeps in the update-rate cap, or a tick ended after the release and no player phase began for a while.
+			const bool idle = (s & kWorldIdle) ||
+			                  (g_tickEnds.load(std::memory_order_acquire) != ticks && NowNs() - g_tickEndNs.load(std::memory_order_relaxed) > kIdleAfterTickNs);
+			const bool due = (s & kWorldJoining) || g_gateNow || g_frontEnds.load(std::memory_order_acquire) != ends || idle || cut;
+			if (due && !(s & kWorldFront)) {
+				joined = (s & kWorldJoining) != 0;
+				idled = idle && !joined && g_frontEnds.load(std::memory_order_relaxed) == ends;
+				break;
+			}
+			waited = true;
+			// A main thread that runs no player phase (a long load, a hang elsewhere) does not hold the step for ever.
+			if (!cut && NowNs() - start > 200'000'000ull)
+				cut = true;
+			::WaitOnAddress(&g_world, &s, sizeof(s), 1);
+			s = g_world.load(std::memory_order_acquire);
+		}
+		if (!Counting() || !waited)
+			return;
+		const auto ns = NowNs() - start;
+		g_stats.gateWaits.fetch_add(1, std::memory_order_relaxed);
+		g_stats.gateNs.fetch_add(ns, std::memory_order_relaxed);
+		AddMax(g_stats.gateMaxNs, ns);
+		if (cut)
+			g_stats.gateTimeouts.fetch_add(1, std::memory_order_relaxed);
+		if (joined)
+			g_stats.gateAtJoin.fetch_add(1, std::memory_order_relaxed);
+		if (idled)
+			g_stats.gateIdle.fetch_add(1, std::memory_order_relaxed);
+	}
+
+	void StepWindowClose() noexcept
+	{
+		EndStepHold();
+	}
+
+	void AtJoin()
+	{
+		if (const auto listener = g_drainPending.exchange(0, std::memory_order_acq_rel))
+			DamageDrain::thunk(listener);
+	}
+
+	bool QuietBegin() noexcept
+	{
+		if (!g_asyncOn.load(std::memory_order_relaxed))
+			return true;
+		for (auto s = g_world.load(std::memory_order_acquire);;) {
+			if (s & kWorldStep) {
+				if (Counting())
+					g_stats.quietMisses.fetch_add(1, std::memory_order_relaxed);
+				return false;
+			}
+			if (g_world.compare_exchange_weak(s, s | kWorldQuiet, std::memory_order_acq_rel, std::memory_order_acquire))
+				return true;
+		}
+	}
+
+	void IdleBegin() noexcept
+	{
+		if (!g_asyncOn.load(std::memory_order_relaxed))
+			return;
+		g_world.fetch_or(kWorldIdle, std::memory_order_acq_rel);
+		WakeWorld();
+	}
+
+	void IdleEnd() noexcept
+	{
+		if (g_asyncOn.load(std::memory_order_relaxed))
+			g_world.fetch_and(~kWorldIdle, std::memory_order_acq_rel);
+	}
+
+	void QuietEnd() noexcept
+	{
+		if (!g_asyncOn.load(std::memory_order_relaxed))
+			return;
+		g_world.fetch_and(~kWorldQuiet, std::memory_order_acq_rel);
+		WakeWorld();
+	}
+
 	namespace
 	{
 		/**
@@ -1104,9 +1414,9 @@ namespace Simulation::Physics
 		}
 		// The step's cost pieces (S3): before the lane, so the lease's tick wait runs before the lane's Player3D.
 		PhysicsCost::Install();
-		if (split == Split::Async)
-			logger::warn("[Physics] CS_HAVOK_SPLIT=async is lead H2's stage; it acts as queue");
 		g_mainThread = ::GetCurrentThreadId();
+		g_asyncSwitch = split == Split::Async;
+		g_gateNow = Switches::EqualsNoCase("CS_HAVOK_ASYNC_GATE", "now");
 		g_queue = QueueOn();
 		g_probes = split == Split::Observe || Switches::On("CS_HAVOK_PROBES");
 		g_frameDelta = reinterpret_cast<float*>(REL::RelocationID(512261, 389089).address());
@@ -1145,6 +1455,7 @@ namespace Simulation::Physics
 			// The detours that did go in pass through; the input set must not run on a partial set of hooks.
 			logger::error("[Physics] a Havok hook could not be installed; CS_HAVOK_SPLIT runs as observe without the input set");
 			g_queue = false;
+			g_asyncSwitch = false;
 		}
 		// Before the lane's sync point (Physics installs first): the lane pass's release and the pass's kind are still this pass's.
 		RenderGraph::Engine::MainTick::AddFirst("the Havok split's tick front", [] {
@@ -1166,6 +1477,9 @@ namespace Simulation::Physics
 																								   split == Split::Queue       ? "queue" :
 																																 "async",
 			g_queue ? "keyframed drives and the lane step's time go through the input set" : "probes only", g_probes && g_queue ? ", with S0's probes" : "");
+		if (g_asyncSwitch)
+			logger::info("[Physics] async: a decoupled overlapped lane step runs its Havok step in the tail, started after the next player phase ({})",
+				g_gateNow ? "CS_HAVOK_ASYNC_GATE=now: as soon as no player phase runs" : "default");
 	}
 
 	void OnDataLoaded()
@@ -1182,6 +1496,29 @@ namespace Simulation::Physics
 		logger::info("[Physics] iSimType:HAVOK {}, iNumThreads:HAVOK {}, bUseWorldLock:HAVOK {}", setting("iSimType:HAVOK"), setting("iNumThreads:HAVOK"),
 			RE::GetINISetting("bUseWorldLock:HAVOK") ? (RE::GetINISetting("bUseWorldLock:HAVOK")->GetBool() ? "1" : "0") : "?");
 		PhysicsCost::OnDataLoaded();
+		if (g_asyncSwitch) {
+			// U-H3: plugins that use the Havok world from their own threads or hooks and were not checked against a step beside the
+			// main passes. While one is loaded, async acts as queue. CS_HAVOK_ASYNC_BLOCK replaces the list (';'-separated DLL names,
+			// "none" for none).
+			std::string list(Switches::Value("CS_HAVOK_ASYNC_BLOCK"));
+			if (list.empty())
+				list = "Precision.dll;activeragdoll.dll;SmoothCam.dll;TrueDirectionalMovement.dll";
+			std::string loaded;
+			if (list != "none") {
+				for (std::size_t at = 0; at < list.size();) {
+					const auto end = (std::min)(list.find(';', at), list.size());
+					const auto name = list.substr(at, end - at);
+					if (!name.empty() && ::GetModuleHandleA(name.c_str()))
+						loaded += (loaded.empty() ? "" : ", ") + name;
+					at = end + 1;
+				}
+			}
+			g_asyncOn.store(loaded.empty(), std::memory_order_release);
+			if (loaded.empty())
+				logger::info("[Physics] async on: no unchecked Havok plugin is loaded");
+			else
+				logger::warn("[Physics] async acts as queue: {} use the Havok world and are not checked against a step in the tail (U-H3)", loaded);
+		}
 		if (!g_probes)
 			return;
 		{

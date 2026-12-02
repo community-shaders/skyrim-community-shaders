@@ -4,6 +4,7 @@
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Switches.h"
+#include "Simulation/Physics.h"
 #include "Snapshot/Publication.h"
 #include "Testing/Testing.h"
 
@@ -686,12 +687,15 @@ namespace StallProbe
 				hop.root = third->world.translate;
 			if (const auto* bone = s.bone.load(std::memory_order_acquire))
 				hop.bone = bone->world.translate;
-			if (const auto* controller = player->GetCharController()) {
+			// Not beside the lane tail's Havok step (CS_HAVOK_SPLIT=async): the read would wait for it. The column keeps its last value.
+			if (const auto* controller = player->GetCharController(); controller && Simulation::Physics::QuietBegin()) {
 				RE::hkVector4 position;
 				controller->GetPosition(position, false);
+				Simulation::Physics::QuietEnd();
 				const float scale = RE::bhkWorld::GetWorldScaleInverse();
 				hop.controller = { position.quad.m128_f32[0] * scale, position.quad.m128_f32[1] * scale, position.quad.m128_f32[2] * scale };
-			}
+			} else if (at > 0)
+				hop.controller = s.hops[at - 1].controller;
 		}
 		s.hops[at] = hop;
 	}
