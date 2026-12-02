@@ -2557,3 +2557,13 @@ pushes until the user is back.
      arrows, butterflies' LOD bits, the structure delta (item 3) and `free` (item 4). Off by default. Director merge bf38e073f.
      Check (/O2, dir3, bf38e073f): quick in four modes off; read quick in native-vulkan, guest and native-d3d12, read
      lane-combat, menu-scenes, crowd-anim (native-vulkan) and stall-walk (guest); observe lane-tour2; passed.
+349. **Phase 5 setup: the mod compatibility harness (lead compat-setup)** ([mod-compatibility.md](../mod-compatibility.md)).
+     34 mods are disabled `Compat - ` MO2 folders in `C:\Modding\MO2`, turned on per run with `game.mods_on`; their plugins go
+     only into the lab slot's plugins.txt, ordered by masters. `build.cs_off` runs a slot with no stage (vanilla D3D11) to check a
+     mod loads before any CS verdict. Configs `compat-render`, `compat-actors`, `compat-menus` compose with a mode; the test
+     step `attack` swings or shoots the held weapon. `src/Compat/` holds a DLL registry detected at kPostLoad; each mod's
+     workaround goes in its own file there. Load checks: all load except JContainers 4.3.2 (needs a 1.6.1170 build) and
+     Skyrim Souls RE 3.2.0 (crashes 11 s in with CS off, HDT-SMP on the stack; the clash is the menus lead's first item).
+     Nemesis/Pandora output is not installed (Precision, TDM, Animated Armoury lack animations). Director merge 6a2e34559.
+     Check (/O2, dir3, 6a2e34559): quick in four modes, guest compat-render, full non-unity build passed; native-vulkan
+     compat-render crashed in FLICK (FUCK.dll, a null read in its HUD draw), a compat finding handed to compat-render.
