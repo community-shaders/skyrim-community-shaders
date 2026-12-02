@@ -2567,3 +2567,38 @@ pushes until the user is back.
      Nemesis/Pandora output is not installed (Precision, TDM, Animated Armoury lack animations). Director merge 6a2e34559.
      Check (/O2, dir3, 6a2e34559): quick in four modes, guest compat-render, full non-unity build passed; native-vulkan
      compat-render crashed in FLICK (FUCK.dll, a null read in its HUD draw), a compat finding handed to compat-render.
+350. **Phase 5 mod compatibility: three batches categorised** ([mod-compatibility.md](../mod-compatibility.md)). Categories (user,
+     2026-12-02): A works everywhere, B works in guest and not native, C broken in both; sub-categories 1 CS-side fix, 2 guest-only
+     fix, 3 needs an API integration or a substantial change. Every mod's checks now go through `src/Compat` (registry and one file
+     per mod's workaround). Actors (compat-actors): IED, OAR, AMR, Animation Queue Fix, EFM, HPH, NPC AI fix, Actor Limit Fix,
+     Animated Armoury and TDM are A; Simple Dual Sheath was C1 (fixed in 352). Rendering (compat-render): TrueHUD, CNO + Infinity
+     UI, moreHUD, BTPS, Precision (trails unchecked without Nemesis), Lanterns and DynDOLOD DLL (idle) are A; SmoothCam, Detection
+     Meter and dMenu are B3 (their own D3D11/ImGui draws fail cleanly in native; approach: the overlay API); FLICK is C3: its ImGui
+     crashes native whether its init succeeds or not, so native stops at device creation with a message naming it
+     (`src/Compat/Flick.cpp`, user call pending). Menus (compat-menus): Papyrus Tweaks, po3's Tweaks, Scrambled Bugs, MCM Helper,
+     SkyUI, KID, SPID, SkyPatcher, MergeMapper are A, also with read and async; no patch-site clashes. Not loadable on 1.6.1170:
+     Skyrim Souls RE 3.2.0 (its Main::Update hook lands one byte off) and JContainers 4.3.2; Nemesis/Pandora output is not
+     installed. The async Havok block list is Precision and PLANCK (SmoothCam: casts only in the player phase, `nv-sc-async`;
+     TDM: its one cast is read-locked, 4,729 tail steps clean). Director merges 973a9c1e6, efa0dd40b (block list conflicts
+     resolved to Precision + PLANCK), ad13f671c. Checks: val26/val27 (quick in four modes, the batches in guest and native,
+     async with the actors batch and lane-combat, non-unity builds) passed; native with FLICK stops with the message.
+351. **snapevent2: the seal off the main thread, lights from events, the missed writers** ([snapevent2.md](snapevent2.md)). A
+     composer lane on the workers composes changed entries as records change; the seal composes only the rest (crowd-anim read
+     248 -> 27 us, quick ~200 -> 55 us, lane-tour2 128 -> 18.5 us; about 0.9 ms of one worker per lane step, accepted: the
+     user's direction is off the main thread). Lights come from new SWF light-queue, queue-processing and cell light-colour hooks;
+     the seal reads no engine memory (LLF's LOD dimmer stays live, written each drawn frame). Stuck arrows (`SetFadeNode`) and
+     butterflies (Papyrus Disable/EnableImpl) are published (lane-combat 48 -> 0). The `NiAVObject::Update` publish moved to SWF
+     (ABI minor 8, `snap/seal-hooks` 6b9859f, pushed); CS's detour stays only for `CS_WRITER_OBSERVE`'s caller census. `free`
+     seeds kept sets at the seal. crowd-anim n0/n40/n80, one sample each: off 701/549/462, free (plugin windows off) 705/583/503,
+     free + async Havok 734/590/537, with 0 read windows and 0 writer waits. Open (lead snapevent3): free with the CBPC/HDT-SMP
+     windows hangs (a leaked writer count), the structure delta, read 7-12% slower than off in one pair, SE. Off by default.
+     Director merge 5a16a0ce9.
+352. **dclfvis: skinned decals and plugin hidden reports** ([dclfvis.md](dclfvis.md)). Actor blood was black in guest and native:
+     a `BSSkinnedDecalTriShape` shares its target's skin instance and partitions, the engine draws it once from its own buffers
+     (vfunc 0x1B0 skips the partition loop), and DCLF's capture recorded the target's partitions, drawing the whole body with the
+     decal's multiply blend. It is now captured as one partition of its own buffers. DCLF takes `NotifyWritten(SWF_FIELD_HIDDEN)`
+     as a hidden event, since `Write` fires nothing for a bit already stored; Simple Dual Sheath's compat watches each hidden
+     attach until its late show and reports it that way, so its sheathed left sword draws in all modes. New config
+     `actor-blood`. Director merge 367c7409d. Check (/O2, dir3, 367c7409d): quick in four modes; actor-blood in d3d11, guest and
+     native-vulkan (red wounds, looked at); read quick in native-vulkan and guest, read lane-combat; observe lane-tour2; guest
+     compat-actors; passed.
