@@ -503,22 +503,25 @@ namespace Util
 		template <class Json>
 		std::optional<Json> ReadJsonFile(const std::filesystem::path& path, std::string_view context, std::uintmax_t maxBytes, std::string* error)
 		{
-			std::ifstream file(path, std::ios::binary | (maxBytes ? std::ios::ate : std::ios::in));
+			std::ifstream file(path, std::ios::binary);
 			if (!file.is_open())
 				return std::nullopt;
-			if (maxBytes) {
-				const std::streamoff size = file.tellg();
-				if (size < 0 || !file.seekg(0, std::ios::beg)) {
-					ReportReadFailure(path, context, "failed to seek the open file", error);
-					return std::nullopt;
-				}
-				if (static_cast<std::uintmax_t>(size) > maxBytes) {
-					ReportReadFailure(path, context, std::format("{} bytes exceeds the {} byte limit", size, maxBytes), error);
-					return std::nullopt;
-				}
-			}
 			try {
-				return Json::parse(file);
+				if (!maxBytes)
+					return Json::parse(file);
+				// One byte past the limit proves it was exceeded, and the parse sees only the bytes measured.
+				std::string text(maxBytes + 1, '\0');
+				file.read(text.data(), static_cast<std::streamsize>(text.size()));
+				text.resize(static_cast<size_t>(file.gcount()));
+				if (file.bad() || (file.fail() && !file.eof())) {
+					ReportReadFailure(path, context, "failed to read the open file", error);
+					return std::nullopt;
+				}
+				if (text.size() > maxBytes) {
+					ReportReadFailure(path, context, std::format("exceeds the {} byte limit", maxBytes), error);
+					return std::nullopt;
+				}
+				return Json::parse(text);
 			} catch (const std::exception& e) {
 				ReportReadFailure(path, context, e.what(), error);
 				return std::nullopt;
