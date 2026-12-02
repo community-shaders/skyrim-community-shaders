@@ -419,6 +419,7 @@ namespace DCLF::Features::Shadows::Local::LocalLightCull
 			filterInFlight = true;
 			// It walks the category nodes' children: a copy group member.
 			Snapshot::CopyGroup::Submit("CS.DCLF.LightCullFilter", [build = build.release()] {
+				Snapshot::CopyGroup::Touch("LocalLightCull::BuildFilter");
 				BuildFilter(*build);
 				filterReady.store(build, std::memory_order_release);
 			});

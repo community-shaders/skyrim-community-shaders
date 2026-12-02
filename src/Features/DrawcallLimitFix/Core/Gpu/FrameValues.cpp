@@ -1209,6 +1209,8 @@ namespace DCLF
 			if (!added)
 				continue;
 			kept.item = item;
+			// The scene family keeps written and settling items too, so their other half comes from records after the first.
+			keptChanged = true;
 			// The nearest reference above the geometry names its owner.
 			for (const RE::NiAVObject* at = item.geometry.get(); at; at = at->parent)
 				if (const auto* owner = at->GetUserData()) {
@@ -1232,6 +1234,7 @@ namespace DCLF
 				WriterPublish::Unindex({ &kept.actor, 1 }, kept.item.geometry.get());
 			ReleaseItem(kept.item);
 			it = writtenItems.erase(it);
+			keptChanged = true;
 		}
 	}
 
@@ -1499,6 +1502,9 @@ namespace DCLF
 			if (root.live)
 				for (const auto& dependent : root.dependents)
 					add(dependent, root.root);
+		// Written and settling items that are not movers: listed in the last kWrittenKeepJobs jobs.
+		for (const auto& [geometry, written] : writtenItems)
+			add(written.item, written.item.listedRoot);
 		// The records of the geometries new to the set, read here inside the copy group member: the seal reads no engine memory.
 		ScenePublish::SeedKept(*kept);
 		kept->buildNs = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
@@ -2188,7 +2194,7 @@ namespace DCLF
 		// Read mode: the row's other half comes from the scene family's record (snapscene.md).
 		const ScenePublish::OtherHalf* scene = a_out.scene && !firstPerson ? a_out.scene->Find(item.geometry.get(), item.listedRoot.get()) : nullptr;
 		if (a_out.scene && !firstPerson)
-			ScenePublish::NoteRead(scene != nullptr);
+			ScenePublish::NoteRead(scene != nullptr, mover ? ScenePublish::ReadKind::Mover : ScenePublish::ReadKind::Written);
 		if (firstPerson)
 			row = out[item.slot];
 		else {
@@ -2440,7 +2446,7 @@ namespace DCLF
 					// Read mode: the sun entry and fade nodes come from the scene family's record.
 					const ScenePublish::OtherHalf* scene = a_out.scene ? a_out.scene->Find(dependent.geometry.get(), root.root.get()) : nullptr;
 					if (a_out.scene)
-						ScenePublish::NoteRead(scene != nullptr);
+						ScenePublish::NoteRead(scene != nullptr, ScenePublish::ReadKind::Root);
 					if (!scene || a_out.observeScene)
 						readLive();
 					const float* entry = scene ? scene->half : liveEntry;

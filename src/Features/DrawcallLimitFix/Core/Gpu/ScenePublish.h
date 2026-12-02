@@ -156,8 +156,16 @@ namespace DCLF::ScenePublish
 	/** @brief The step's table when the family observes, else null. */
 	const SceneTable* Observed(const Simulation::Publication::Step* a_step);
 
+	/** @brief The kind of row a read was for. */
+	enum class ReadKind : std::uint8_t
+	{
+		Mover,
+		Written,  // a written or settling item
+		Root      // a root's dependent
+	};
+
 	/** @brief Read mode: a row's other half came from a record (a_record) or was read live (no record). Any thread. */
-	void NoteRead(bool a_record) noexcept;
+	void NoteRead(bool a_record, ReadKind a_kind) noexcept;
 
 	/** @brief Where an observed row was sampled. */
 	enum class Site : std::uint8_t
