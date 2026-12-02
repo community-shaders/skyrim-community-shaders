@@ -231,7 +231,7 @@ namespace Simulation::Physics
 			// S2: steps in the tail, their start's wait for a player phase to end, and the main thread's waits for them.
 			std::atomic<std::uint64_t> tailSteps{ 0 }, gateWaits{ 0 }, gateNs{ 0 }, gateMaxNs{ 0 }, gateTimeouts{ 0 }, gateAtJoin{ 0 }, gateIdle{ 0 };
 			std::atomic<std::uint64_t> fronts{ 0 }, frontWaits{ 0 }, frontWaitNs{ 0 }, frontWaitMaxNs{ 0 };
-			std::atomic<std::uint64_t> ticks{ 0 }, tickWaits{ 0 }, tickWaitNs{ 0 }, tickWaitMaxNs{ 0 }, quietMisses{ 0 }, mainLocksBeside{ 0 }, mainLockBesideNs{ 0 };
+			std::atomic<std::uint64_t> ticks{ 0 }, proxyCached{ 0 }, tickWaits{ 0 }, tickWaitNs{ 0 }, tickWaitMaxNs{ 0 }, quietMisses{ 0 }, mainLocksBeside{ 0 }, mainLockBesideNs{ 0 };
 		};
 		Stats g_stats;
 
@@ -241,7 +241,7 @@ namespace Simulation::Physics
 			for (auto* a : { &s.steps, &s.stepNs, &s.stepMaxNs, &s.warm, &s.warmNs, &s.psi, &s.cellJobs, &s.cellNs, &s.ragdollJobs, &s.ragdollNs, &s.tailBesideSteps, &s.passes, &s.mainOnly,
 					 &s.firstAfterStep, &s.firstWithLock, &s.gapNs, &s.waits, &s.waitNs, &s.waitMaxNs, &s.queued, &s.replaced, &s.direct, &s.applied, &s.dropped, &s.setMax, &s.applyNs,
 					 &s.timeKept, &s.timeRestored, &s.driveTimeDiffers, &s.settersBeside, &s.drainEntries, &s.laneUs, &s.advanceUs, &s.capRaised, &s.tailSteps,
-					 &s.gateWaits, &s.gateNs, &s.gateMaxNs, &s.gateTimeouts, &s.gateAtJoin, &s.gateIdle, &s.fronts, &s.frontWaits, &s.frontWaitNs, &s.frontWaitMaxNs, &s.ticks, &s.tickWaits,
+					 &s.gateWaits, &s.gateNs, &s.gateMaxNs, &s.gateTimeouts, &s.gateAtJoin, &s.gateIdle, &s.fronts, &s.frontWaits, &s.frontWaitNs, &s.frontWaitMaxNs, &s.ticks, &s.proxyCached, &s.tickWaits,
 					 &s.tickWaitNs, &s.tickWaitMaxNs, &s.quietMisses, &s.mainLocksBeside, &s.mainLockBesideNs })
 				a->store(0, std::memory_order_relaxed);
 			for (auto& h : s.waitHist)
@@ -411,6 +411,50 @@ namespace Simulation::Physics
 			}
 			a_ns = NowNs() - start;
 			return true;
+		}
+
+		// CS_HAVOK_ASYNC_TICK=cache: the main tick does not wait for the step. Its one locked world use (havokq 2.2) is the player
+		// proxy controller's position read, vtable slot 9 (AE 0x140ed1dc0, `Unk_09`: (this, out, applyCenterOffset)). Only the
+		// main thread moves the proxy, in the player phase, so its value at the phase's end holds until the next phase: the tick
+		// gets it from there while a step runs. Any other locked use in the tick waits on the lock as before.
+		bool g_tickCache = false;
+		struct alignas(16) ProxyPosition
+		{
+			float value[2][4]{};  // first: 16-byte aligned, as the engine's hkVector4 out
+			const void* controller = nullptr;
+			bool valid[2]{};
+		};
+		ProxyPosition g_proxy;  // main thread
+		using ProxyRead = void (*)(void*, float*, bool, std::uintptr_t);
+		ProxyRead g_proxyRead = nullptr;
+
+		void ProxyReadHook(void* a_this, float* a_out, bool a_offset, std::uintptr_t a_d)
+		{
+			if (a_this == g_proxy.controller && ::GetCurrentThreadId() == g_mainThread && g_mainTick && g_proxy.valid[a_offset] && Beside()) {
+				std::copy_n(g_proxy.value[a_offset], 4, a_out);
+				if (Counting())
+					g_stats.proxyCached.fetch_add(1, std::memory_order_relaxed);
+				return;
+			}
+			g_proxyRead(a_this, a_out, a_offset, a_d);
+		}
+
+		/** @brief Main thread, at the player phase's end (no step runs): the player proxy's position, both ways. */
+		void CacheProxy()
+		{
+			g_proxy = {};
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto* controller = player ? player->GetCharController() : nullptr;
+			if (!controller || !g_proxyRead)
+				return;
+			const auto* vtbl = *reinterpret_cast<const std::uintptr_t* const*>(controller);
+			if (vtbl[9] != reinterpret_cast<std::uintptr_t>(&ProxyReadHook))
+				return;  // a rigid-body controller (not the proxy's class)
+			for (int offset = 0; offset < 2; ++offset) {
+				g_proxyRead(controller, g_proxy.value[offset], offset != 0, 0);
+				g_proxy.valid[offset] = true;
+			}
+			g_proxy.controller = controller;
 		}
 
 		/** @brief The step's hold ends: the main thread's player phase and tick may go on. */
@@ -933,11 +977,11 @@ namespace Simulation::Physics
 			if (g_asyncSwitch) {
 				logger::info("[Physics] segment '{}' async ({}): {} steps in the tail; their start waited {} times ({:.3f} ms mean, {:.3f} ms max, {} cut short at 200 ms, "
 							 "{} opened by a join, {} by an idle main thread); player phases {} ({} waited, {:.4f} ms a pass, {:.3f} ms mean, {:.3f} ms max); main ticks {} ({} waited, {:.4f} ms a pass, "
-							 "{:.3f} ms mean, {:.3f} ms max); Havok reads skipped beside a step {}; main-thread world locks beside a step {} ({:.3f} ms, probes only)",
+							 "{:.3f} ms mean, {:.3f} ms max; {} proxy reads from the player phase's end); Havok reads skipped beside a step {}; main-thread world locks beside a step {} ({:.3f} ms, probes only)",
 					g_segment, g_asyncOn.load() ? "on" : "off: an unchecked Havok plugin is loaded", s.tailSteps.load(), s.gateWaits.load(), per(s.gateNs.load(), s.gateWaits.load()),
 					s.gateMaxNs.load() / 1e6, s.gateTimeouts.load(), s.gateAtJoin.load(), s.gateIdle.load(), s.fronts.load(), s.frontWaits.load(), per(s.frontWaitNs.load(), s.fronts.load()),
 					per(s.frontWaitNs.load(), s.frontWaits.load()), s.frontWaitMaxNs.load() / 1e6, s.ticks.load(), s.tickWaits.load(), per(s.tickWaitNs.load(), s.ticks.load()),
-					per(s.tickWaitNs.load(), s.tickWaits.load()), s.tickWaitMaxNs.load() / 1e6, s.quietMisses.load(), s.mainLocksBeside.load(), s.mainLockBesideNs.load() / 1e6);
+					per(s.tickWaitNs.load(), s.tickWaits.load()), s.tickWaitMaxNs.load() / 1e6, s.proxyCached.load(), s.quietMisses.load(), s.mainLocksBeside.load(), s.mainLockBesideNs.load() / 1e6);
 			}
 			if (g_probes) {
 				// By kind and thread class.
@@ -1010,7 +1054,7 @@ namespace Simulation::Physics
 			// Async: the tick's Player3D reads the player's controller and bodies, and its equip queue adds bodies: not beside the step.
 			if (g_asyncOn.load(std::memory_order_relaxed)) {
 				std::uint64_t ns = 0;
-				const bool waited = WaitWhile(kWorldStep, ns);
+				const bool waited = !g_tickCache && WaitWhile(kWorldStep, ns);
 				if (Counting()) {
 					g_stats.ticks.fetch_add(1, std::memory_order_relaxed);
 					if (waited) {
@@ -1164,6 +1208,8 @@ namespace Simulation::Physics
 	{
 		if (!g_asyncOn.load(std::memory_order_relaxed))
 			return;
+		if (g_tickCache)
+			CacheProxy();
 		g_frontEnds.fetch_add(1, std::memory_order_acq_rel);
 		g_world.fetch_and(~kWorldFront, std::memory_order_acq_rel);
 		WakeWorld();
@@ -1341,6 +1387,11 @@ namespace Simulation::Physics
 		g_mainThread = ::GetCurrentThreadId();
 		g_asyncSwitch = split == Split::Async;
 		g_gateNow = Switches::EqualsNoCase("CS_HAVOK_ASYNC_GATE", "now");
+		g_tickCache = g_asyncSwitch && Switches::EqualsNoCase("CS_HAVOK_ASYNC_TICK", "cache");
+		if (g_tickCache) {
+			REL::Relocation<std::uintptr_t> proxy{ RE::VTABLE_bhkCharProxyController[0] };
+			g_proxyRead = reinterpret_cast<ProxyRead>(proxy.write_vfunc(9, &ProxyReadHook));
+		}
 		g_queue = QueueOn();
 		g_probes = split == Split::Observe || Switches::On("CS_HAVOK_PROBES");
 		g_frameDelta = reinterpret_cast<float*>(REL::RelocationID(512261, 389089).address());
