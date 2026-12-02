@@ -38,6 +38,10 @@ namespace DCLF::SceneCapture
 * - **The kept set.** FrameValues' sampling job hands its kept geometries (movers and the roots' dependents, with their listed roots)
 *   to Keep whenever its plans change the set. Before it does, it seeds the records of the geometries new to the set (SeedKept): the
 *   sampling job reads the engine inside its copy group member, off the main thread.
+* - **Free: seeded at the attach.** Under free (and observe, which checks it) every in-world attach seeds the records and structure of the
+*   geometries it brings, on the attaching thread right after the engine's attach (NoteStructure), and an in-world detach lets them go. A new
+*   kept set takes them with no engine read (the seal seeds only a set with an entry they miss), and a row whose step has no entry yet is
+*   composed from them at its sample (ComposeNow).
 * - **The composer, off the main thread.** A changed record wakes a lane on the workers that composes the entries reading it again from
 *   the records, outside the state lock, and applies them under it (a burst of writes makes a pass every 0.1 ms at most; a wake is
 *   posted for the gap's end). A newer kept set is installed there too. Each composition is stamped when it starts, so an older one never
@@ -150,6 +154,13 @@ namespace DCLF::ScenePublish
 	void SeedKept(Kept& a_kept);
 	/** @brief The sampling job: FrameValues' kept set changed. */
 	void Keep(std::shared_ptr<const Kept> a_kept);
+
+	/**
+	* @brief Free and observe, any thread: a_geometry's other half under a_listedRoot composed now from the records its in-world attach seeded
+	* (the newest values, not a step's). For a row whose step has no entry yet, so its first sample reads no engine. False when a record is
+	* missing (or the records are not seeded at attaches).
+	*/
+	bool ComposeNow(const RE::BSGeometry& a_geometry, const void* a_listedRoot, bool a_layer, OtherHalf& a_out);
 
 	/** @brief The step's table when the family reads, else null. */
 	const SceneTable* Read(const Simulation::Publication::Step* a_step);

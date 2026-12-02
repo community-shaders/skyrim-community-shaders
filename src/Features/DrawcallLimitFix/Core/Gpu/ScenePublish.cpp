@@ -42,6 +42,12 @@ namespace DCLF::ScenePublish
 			while (at < a_value && !a_max.compare_exchange_weak(at, a_value, std::memory_order_relaxed)) {}
 		}
 
+		/** @brief Records are seeded at in-world attaches: under free (the sampling job reads no engine) and observe (which checks them). */
+		bool SeedsAtAttach()
+		{
+			return Publishing() && (Simulation::Publication::Free() || Simulation::Publication::Observes(Family::Scene));
+		}
+
 		// ---- The records: the other half's inputs, written by the events on their threads ----
 
 		// The order of writes to a record: taken before the values are read, so a slow read never comes out newest.
@@ -105,6 +111,7 @@ namespace DCLF::ScenePublish
 				V values;
 				std::uint64_t seq = 0;   // the newest write's order (0: none yet)
 				std::uint64_t kept = 0;  // the newest kept set that watched it
+				bool world = false;      // seeded at an in-world attach and not detached since: kept from a prune
 			};
 
 			/** @brief Makes the record exist. True when it is new. */
@@ -149,6 +156,36 @@ namespace DCLF::ScenePublish
 				if (a_write(it->second.values))
 					Mark(shard, a_key, a_fade);
 				return true;
+			}
+
+			/** @brief Marks a watched record seeded at an attach (true) or left with the world (false). */
+			void SetWorld(const void* a_key, bool a_world)
+			{
+				auto& shard = ShardOf(a_key);
+				const std::scoped_lock lock(shard.lock);
+				if (const auto it = shard.map.find(a_key); it != shard.map.end())
+					it->second.world = a_world;
+			}
+
+			/** @brief Drops a_key's record when no kept set watched it. True when it went. */
+			bool DropUnkept(const void* a_key)
+			{
+				auto& shard = ShardOf(a_key);
+				const std::scoped_lock lock(shard.lock);
+				const auto it = shard.map.find(a_key);
+				if (it == shard.map.end() || it->second.kept)
+					return false;
+				shard.map.erase(it);
+				return true;
+			}
+
+			/** @brief Whether a_key's record is the world's (seeded at an in-world attach, not detached since). */
+			bool IsWorld(const void* a_key)
+			{
+				auto& shard = ShardOf(a_key);
+				const std::shared_lock lock(shard.lock);
+				const auto it = shard.map.find(a_key);
+				return it != shard.map.end() && it->second.world;
 			}
 
 			bool Watched(const void* a_key)
@@ -197,7 +234,7 @@ namespace DCLF::ScenePublish
 				for (auto& shard : shards) {
 					const std::scoped_lock lock(shard.lock);
 					for (auto it = shard.map.begin(); it != shard.map.end();)
-						if (it->second.kept < a_kept && !a_keep.contains(it->first)) {
+						if (it->second.kept < a_kept && !it->second.world && !a_keep.contains(it->first)) {
 							it = shard.map.erase(it);
 							++dropped;
 						} else
@@ -277,19 +314,25 @@ namespace DCLF::ScenePublish
 			std::vector<std::pair<const void*, std::uint32_t>> fadeNodes;
 			std::vector<const void*> chain;  // its parents, nearest first
 			bool mainOwned = false;          // its reference is the player or a projectile (written on the main thread)
+			bool world = false;              // seeded at an in-world attach and not detached since: kept from a prune
 			std::uint64_t kept = 0;
 		};
 		// Structures, and the indexes an edit finds the geometries it changes through. Edits take it unique; the seal shared.
 		std::shared_mutex g_structureLock;
 		ankerl::unordered_dense::map<const void*, Structure> g_structures;
-		ankerl::unordered_dense::map<const void*, std::vector<const void*>> g_under;   // node -> watched geometries with it on their chain
+		// node -> watched geometries with it on their chain. Sets: a cell's nodes are on thousands of chains once the world is seeded.
+		ankerl::unordered_dense::map<const void*, ankerl::unordered_dense::set<const void*>> g_under;
 		ankerl::unordered_dense::map<const void*, std::vector<const void*>> g_sorted;  // ordered or fade node -> geometries with an ordinal under it
 		std::vector<const void*> g_structureDirty;
 
-		void Unlink(ankerl::unordered_dense::map<const void*, std::vector<const void*>>& a_index, const void* a_node, const void* a_geometry)
+		template <class Index>
+		void Unlink(Index& a_index, const void* a_node, const void* a_geometry)
 		{
 			if (const auto it = a_index.find(a_node); it != a_index.end()) {
-				std::erase(it->second, a_geometry);
+				if constexpr (requires { it->second.contains(a_geometry); })
+					it->second.erase(a_geometry);
+				else
+					std::erase(it->second, a_geometry);
 				if (it->second.empty())
 					a_index.erase(it);
 			}
@@ -308,7 +351,7 @@ namespace DCLF::ScenePublish
 		void LinkStructure(const void* a_geometry, const Structure& a_structure)
 		{
 			for (const void* node : a_structure.chain)
-				g_under[node].push_back(a_geometry);
+				g_under[node].insert(a_geometry);
 			if (a_structure.ordered)
 				g_sorted[a_structure.ordered].push_back(a_geometry);
 			for (const auto& [node, index] : a_structure.fadeNodes)
@@ -323,6 +366,7 @@ namespace DCLF::ScenePublish
 			RE::NiPointer<RE::NiAVObject> node;  // held: a publish reads its bound
 			std::vector<const void*> keys;
 			std::uint64_t kept = 0;
+			bool world = false;  // seeded at an in-world attach and not detached since: kept from a prune
 		};
 		std::shared_mutex g_boundLock;
 		ankerl::unordered_dense::map<const void*, std::vector<const void*>> g_boundKeys;  // a writer's key -> the watched nodes it moves
@@ -339,6 +383,9 @@ namespace DCLF::ScenePublish
 			std::atomic<std::uint64_t> fadeNotes{ 0 }, fadeNotesOff{ 0 }, updates{ 0 }, boundPublishes{ 0 }, boundsRead{ 0 };
 			std::atomic<std::uint64_t> edits{ 0 }, editWalks{ 0 }, editOrdinals{ 0 }, editNs{ 0 }, editMaxNs{ 0 }, watchedLate{ 0 };
 			std::atomic<std::uint64_t> readRecord{ 0 }, readLive{ 0 };
+			// Free and observe: records seeded at in-world attaches, subtrees leaving the world, rows composed at their sample from them.
+			std::atomic<std::uint64_t> worldAttaches{ 0 }, worldGeometries{ 0 }, worldNs{ 0 }, worldMaxNs{ 0 }, worldLeaves{ 0 }, worldLeft{ 0 };
+			std::atomic<std::uint64_t> composedNow{ 0 }, composedNowMissing{ 0 }, seedChecked{ 0 }, seedDiffer{ 0 }, setsFromRecords{ 0 }, sealSeedSkipped{ 0 };
 			std::array<std::atomic<std::uint64_t>, 3> readLiveBy{};  // by ReadKind
 			// Observe, by site and pass kind (lane pass, main-only pass).
 			std::array<std::array<std::atomic<std::uint64_t>, 2>, 2> checked{}, noRecord{}, mismatched{};
@@ -405,17 +452,19 @@ namespace DCLF::ScenePublish
 
 		/**
 		* @brief Watches a_node from now: its record, read now on this thread, and the keys its writers publish under. Call where the node is
-		* alive: in the sampling job's member, or on the thread of an event that names it.
+		* alive: in the sampling job's member, or on the thread of an event that names it. a_world: seeded at an in-world attach.
 		*/
-		void WatchNode(const RE::NiAVObject* a_node, std::uint64_t a_kept)
+		void WatchNode(const RE::NiAVObject* a_node, std::uint64_t a_kept, bool a_world = false)
 		{
 			if (!a_node)
 				return;
 			auto& nodes = Nodes();
 			const bool added = nodes.Watch(a_node, a_kept);
+			if (a_world)
+				nodes.SetWorld(a_node, true);
 			{
 				std::shared_lock lock(g_boundLock);
-				if (const auto it = g_boundNodes.find(a_node); it != g_boundNodes.end() && it->second.kept >= a_kept && !added)
+				if (const auto it = g_boundNodes.find(a_node); it != g_boundNodes.end() && it->second.kept >= a_kept && !added && (!a_world || it->second.world))
 					return;
 			}
 			const auto seq = NextSeq();
@@ -431,6 +480,7 @@ namespace DCLF::ScenePublish
 			const std::unique_lock lock(g_boundLock);
 			auto [it, fresh] = g_boundNodes.try_emplace(a_node);
 			it->second.kept = (std::max)(it->second.kept, a_kept);
+			it->second.world |= a_world;
 			if (!fresh)
 				return;
 			it->second.node.reset(const_cast<RE::NiAVObject*>(a_node));
@@ -473,27 +523,31 @@ namespace DCLF::ScenePublish
 		}
 
 		/** @brief Watches a_property and its fade node, read now. */
-		void WatchProperty(const RE::BSShaderProperty* a_property, std::uint64_t a_kept)
+		void WatchProperty(const RE::BSShaderProperty* a_property, std::uint64_t a_kept, bool a_world = false)
 		{
 			if (!a_property)
 				return;
 			auto& properties = Properties();
 			properties.Watch(a_property, a_kept);
+			if (a_world)
+				properties.SetWorld(a_property, true);
 			const auto seq = NextSeq();
 			const auto values = ReadProperty(*a_property);
 			properties.Write(a_property, seq, [&](PropertyValues& a_values) {
 				a_values = values;
 				return true;
 			});
-			WatchNode(a_property->fadeNode, a_kept);
+			WatchNode(a_property->fadeNode, a_kept, a_world);
 		}
 
-		void WatchAlpha(const RE::NiAlphaProperty* a_alpha, std::uint64_t a_kept)
+		void WatchAlpha(const RE::NiAlphaProperty* a_alpha, std::uint64_t a_kept, bool a_world = false)
 		{
 			if (!a_alpha)
 				return;
 			auto& alphas = Alphas();
 			alphas.Watch(a_alpha, a_kept);
+			if (a_world)
+				alphas.SetWorld(a_alpha, true);
 			const auto seq = NextSeq();
 			const std::uint16_t flags = a_alpha->alphaFlags;
 			alphas.Write(a_alpha, seq, [&](AlphaValues& a_values) {
@@ -603,6 +657,7 @@ namespace DCLF::ScenePublish
 							continue;
 						UnlinkStructure(walked.geometry, it->second);
 						walked.structure.kept = it->second.kept;
+						walked.structure.world |= it->second.world;
 					} else
 						walked.structure.kept = a_kept;
 					it->second = std::move(walked.structure);
@@ -656,24 +711,24 @@ namespace DCLF::ScenePublish
 		* @brief An entry's other half from the records: false when one it needs is missing. a_structure is the geometry's (copied under the
 		* structure lock). Mirrors FrameValues' StoreListedRoot, StoreFadeNode and StoreForwardSort.
 		*/
-		bool Compose(const Entry& a_entry, const Structure* a_structure, OtherHalf& a_out, EntryKeys& a_keys)
+		bool Compose(const void* a_geometry, const void* a_listedRoot, bool a_layer, const Structure* a_structure, OtherHalf& a_out, EntryKeys& a_keys)
 		{
 			a_keys = {};
-			a_keys.keys[EntryKeys::kGeometry] = a_entry.geometry.get();
-			a_keys.keys[EntryKeys::kRoot] = a_entry.listedRoot.get();
+			a_keys.keys[EntryKeys::kGeometry] = a_geometry;
+			a_keys.keys[EntryKeys::kRoot] = a_listedRoot;
 			std::memset(&a_out, 0, sizeof(a_out));
 			GeometryValues geometry;
-			if (!a_structure || !Geometries().Get(a_entry.geometry.get(), geometry))
+			if (!a_structure || !Geometries().Get(a_geometry, geometry))
 				return false;
 			a_keys.keys[EntryKeys::kProperty] = geometry.property;
 			a_keys.keys[EntryKeys::kAlpha] = geometry.alpha;
 			// The sun entry: the listed root's bound, or an unbounded sphere.
 			NodeValues root;
-			if (a_entry.listedRoot) {
-				if (!Nodes().Get(a_entry.listedRoot.get(), root))
+			if (a_listedRoot) {
+				if (!Nodes().Get(a_listedRoot, root))
 					return false;
 			}
-			if (a_entry.listedRoot && root.bound[3] >= 0.0f)
+			if (a_listedRoot && root.bound[3] >= 0.0f)
 				std::memcpy(a_out.half, root.bound, sizeof(root.bound));
 			else
 				a_out.half[3] = std::numeric_limits<float>::max();
@@ -732,7 +787,7 @@ namespace DCLF::ScenePublish
 			} else
 				a_keys.keys[EntryKeys::kSort] = a_structure->ordered;
 			// The layer's fade node.
-			if (a_entry.layer && geometry.layer) {
+			if (a_layer && geometry.layer) {
 				a_keys.keys[EntryKeys::kLayer] = geometry.layer;
 				PropertyValues layer;
 				if (!Properties().Get(geometry.layer, layer))
@@ -740,10 +795,14 @@ namespace DCLF::ScenePublish
 				a_keys.keys[EntryKeys::kLayerFade] = layer.fadeNode;
 				if (!FadeRow(&layer, a_out.layerFade))
 					return false;
-			} else if (a_entry.layer) {
+			} else if (a_layer) {
 				a_out.layerFade[3] = -1.0f;
 			}
 			return true;
+		}
+		bool Compose(const Entry& a_entry, const Structure* a_structure, OtherHalf& a_out, EntryKeys& a_keys)
+		{
+			return Compose(a_entry.geometry.get(), a_entry.listedRoot.get(), a_entry.layer, a_structure, a_out, a_keys);
 		}
 
 		// ---- The composed state: the kept set, its values and the index from record keys to entries ----
@@ -923,7 +982,7 @@ namespace DCLF::ScenePublish
 			{
 				const std::unique_lock lock(g_structureLock);
 				for (auto it = g_structures.begin(); it != g_structures.end();)
-					if (it->second.kept < a_version && !a_live.contains(it->first)) {
+					if (it->second.kept < a_version && !it->second.world && !a_live.contains(it->first)) {
 						UnlinkStructure(it->first, it->second);
 						EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(it->second.geometry)));
 						it = g_structures.erase(it);
@@ -933,7 +992,7 @@ namespace DCLF::ScenePublish
 			}
 			const std::unique_lock lock(g_boundLock);
 			for (auto it = g_boundNodes.begin(); it != g_boundNodes.end();)
-				if (it->second.kept < a_version && !a_live.contains(it->first)) {
+				if (it->second.kept < a_version && !it->second.world && !a_live.contains(it->first)) {
 					for (const void* key : it->second.keys)
 						Unlink(g_boundKeys, key, it->first);
 					EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(it->second.node)));
@@ -1249,6 +1308,7 @@ namespace DCLF::ScenePublish
 		// Lock order: g_boundLock before g_lightLock.
 		std::mutex g_lightLock;
 		ankerl::unordered_dense::map<const void*, LightState> g_lightStates;                  // by BSLight
+		std::atomic<std::uint64_t> g_lightReadTracked{ 0 };                                    // free: lights read from their tracked record (not in the step)
 		ankerl::unordered_dense::map<const void*, std::vector<const void*>> g_lightUnder;     // node -> BSLights with it on their NiLight's chain
 		ankerl::unordered_dense::map<const void*, std::vector<const void*>> g_lightsByNi;     // NiLight -> its BSLights
 		std::atomic<bool> g_lightsChanged{ false };
@@ -1881,16 +1941,92 @@ namespace DCLF::ScenePublish
 					 "scene events and the writers' publishes, composed at the seal");
 	}
 
+	namespace
+	{
+		/**
+		* @brief Free: a_kept's new entries take the records their attach seeded, with no engine read. Each record is stamped with the set, so
+		* a detach leaves it to a prune. False when one has no record (attached before the switch, or its listed root not found at the attach).
+		*/
+		bool AdoptSeeded(const Kept& a_kept, const Kept* a_previous)
+		{
+			const auto version = a_kept.version;
+			std::vector<const Entry*> fresh;
+			for (const auto& entry : a_kept.entries) {
+				if (!entry.geometry || (a_previous && a_previous->at.contains(EntryKey{ entry.geometry.get(), entry.listedRoot.get() })))
+					continue;
+				GeometryValues values;
+				if (!Geometries().Get(entry.geometry.get(), values) || (entry.listedRoot && !Nodes().Watched(entry.listedRoot.get())) ||
+					(values.property && !Properties().Watched(values.property)) || (values.alpha && !Alphas().Watched(values.alpha)))
+					return false;
+				fresh.push_back(&entry);
+			}
+			{
+				const std::shared_lock lock(g_structureLock);
+				for (const auto* entry : fresh)
+					if (!g_structures.contains(entry->geometry.get()))
+						return false;
+			}
+			// Only the new entries are stamped: the carried ones were by an earlier set, and an installed set's index keeps them from a prune.
+			for (const auto* at : fresh) {
+				const auto& entry = *at;
+				GeometryValues values;
+				Geometries().Watch(entry.geometry.get(), version);
+				if (Geometries().Get(entry.geometry.get(), values)) {
+					if (values.property)
+						Properties().Watch(values.property, version);
+					if (values.layer)
+						Properties().Watch(values.layer, version);
+					if (values.alpha)
+						Alphas().Watch(values.alpha, version);
+					PropertyValues property;
+					if (values.property && Properties().Get(values.property, property) && property.fadeNode)
+						Nodes().Watch(property.fadeNode, version);
+				}
+				if (entry.listedRoot)
+					Nodes().Watch(entry.listedRoot.get(), version);
+			}
+			{
+				const std::unique_lock lock(g_structureLock);
+				for (const auto* entry : fresh)
+					if (const auto it = g_structures.find(entry->geometry.get()); it != g_structures.end())
+						it->second.kept = (std::max)(it->second.kept, version);
+			}
+			const std::unique_lock lock(g_boundLock);
+			for (const auto* entry : fresh)
+				if (const auto it = entry->listedRoot ? g_boundNodes.find(entry->listedRoot.get()) : g_boundNodes.end(); it != g_boundNodes.end())
+					it->second.kept = (std::max)(it->second.kept, version);
+			return true;
+		}
+	}
+
 	void SeedKept(Kept& a_kept)
 	{
 		if (!Publishing())
 			return;
-		// Free: no copy group holds the engine's writers while this job runs, so the seal seeds the set (at the sync point, lane jobs done).
+		// Free: no copy group holds the engine's writers while this job runs. The records seeded at the attaches serve; a set with an entry
+		// they miss is seeded by the seal (at the sync point, lane jobs done).
 		if (Simulation::Publication::Free()) {
-			a_kept.seedAtSeal = true;
+			a_kept.seedAtSeal = !AdoptSeeded(a_kept, SeededSet().get());
+			if (!a_kept.seedAtSeal)
+				g_stats.setsFromRecords.fetch_add(1, std::memory_order_relaxed);
 			return;
 		}
 		a_kept.seeded = Seed(a_kept, SeededSet().get(), false);
+	}
+
+	bool ComposeNow(const RE::BSGeometry& a_geometry, const void* a_listedRoot, bool a_layer, OtherHalf& a_out)
+	{
+		if (!SeedsAtAttach())
+			return false;
+		EntryKeys keys;
+		bool composed = false;
+		{
+			const std::shared_lock lock(g_structureLock);
+			const auto it = g_structures.find(&a_geometry);
+			composed = it != g_structures.end() && Compose(&a_geometry, a_listedRoot, a_layer, &it->second, a_out, keys);
+		}
+		(composed ? g_stats.composedNow : g_stats.composedNowMissing).fetch_add(1, std::memory_order_relaxed);
+		return composed;
 	}
 
 	void Keep(std::shared_ptr<const Kept> a_kept)
@@ -2001,7 +2137,7 @@ namespace DCLF::ScenePublish
 			// A new fade node is read now, on the writer's thread, where the property names it.
 			if (watched && (fields & PropertyField::kFadeNode) && property->fadeNode && property->fadeNode != fadeBefore && !Nodes().Watched(property->fadeNode)) {
 				g_stats.watchedLate.fetch_add(1, std::memory_order_relaxed);
-				WatchNode(static_cast<const RE::NiAVObject*>(property->fadeNode), 0);
+				WatchNode(static_cast<const RE::NiAVObject*>(property->fadeNode), 0, Properties().IsWorld(property->key));
 			}
 			return;
 		}
@@ -2030,7 +2166,9 @@ namespace DCLF::ScenePublish
 			});
 			if (!watched)
 				return;
-			// A swapped-in property or alpha is watched from now, read on the writer's thread where the geometry holds it.
+			// A swapped-in property or alpha is watched from now, read on the writer's thread where the geometry holds it, and is the world's
+			// while the geometry is.
+			const bool world = Geometries().IsWorld(geometry->key);
 			const auto watch = [&](const void* a_key, bool a_alpha) {
 				if (!a_key)
 					return;
@@ -2038,9 +2176,9 @@ namespace DCLF::ScenePublish
 					return;
 				g_stats.watchedLate.fetch_add(1, std::memory_order_relaxed);
 				if (a_alpha)
-					WatchAlpha(static_cast<const RE::NiAlphaProperty*>(a_key), 0);
+					WatchAlpha(static_cast<const RE::NiAlphaProperty*>(a_key), 0, world);
 				else
-					WatchProperty(static_cast<const RE::BSShaderProperty*>(a_key), 0);
+					WatchProperty(static_cast<const RE::BSShaderProperty*>(a_key), 0, world);
 			};
 			watch(geometry->property, false);
 			watch(layer, false);
@@ -2179,7 +2317,7 @@ namespace DCLF::ScenePublish
 					});
 					if (watched && fadeNode && !Nodes().Watched(fadeNode)) {
 						g_stats.watchedLate.fetch_add(1, std::memory_order_relaxed);
-						WatchNode(static_cast<const RE::NiAVObject*>(fadeNode), 0);
+						WatchNode(static_cast<const RE::NiAVObject*>(fadeNode), 0, Properties().IsWorld(property));
 					}
 				} else if (auto* node = at->AsNode(); node && stack.size() < 4096)
 					for (const auto& child : Engine::Children(*node))
@@ -2332,10 +2470,226 @@ namespace DCLF::ScenePublish
 		}
 	}
 
+	namespace
+	{
+		/**
+		* @brief The node FrameValues lists a_geometry under (its sun entry): a reference's topmost node, none for an actor, or with no reference
+		* the nearest BSMultiBoundNode. Mirrors Coordinator::MirrorSunEntry.
+		*/
+		const RE::NiAVObject* ListedRootOf(const RE::BSGeometry& a_geometry)
+		{
+			static const REL::Relocation<const RE::NiRTTI*> multiBound{ RE::BSMultiBoundNode::Ni_RTTI };
+			if (const auto* reference = a_geometry.GetUserData()) {
+				if (reference->GetFormType() == RE::FormType::ActorCharacter)
+					return nullptr;
+				const RE::NiAVObject* root = &a_geometry;
+				for (const RE::NiAVObject* node = a_geometry.parent; node && node->GetUserData() == reference; node = node->parent)
+					root = node;
+				return root;
+			}
+			for (const RE::NiAVObject* node = a_geometry.parent; node; node = node->parent)
+				if (const_cast<RE::NiAVObject*>(node)->GetRTTI() == multiBound.get())
+					return node;
+			return nullptr;
+		}
+
+		/**
+		* @brief An in-world attach, on the attaching thread right after the engine's attach: every geometry under a_root gets its records
+		* (geometry, properties, alpha, fade node, listed root) and its structure, read now, marked as the world's. The records then follow the
+		* writers' events like a kept set's, so a geometry kept later composes from them with no engine read.
+		*/
+		void SeedAttached(const RE::NiAVObject& a_root)
+		{
+			const auto start = NowNs();
+			std::vector<RE::BSGeometry*> geometries;
+			Engine::ForEachLive(&a_root, [&](RE::NiAVObject& a_object, std::uint32_t) {
+				if (auto* geometry = a_object.AsGeometry())
+					geometries.push_back(geometry);
+			});
+			if (geometries.empty())
+				return;
+			auto& records = Geometries();
+			std::vector<Walked> walked;
+			walked.reserve(geometries.size());
+			std::vector<const void*> sortNodes;
+			for (auto* geometry : geometries) {
+				const auto& data = geometry->GetGeometryRuntimeData();
+				const auto* property = data.shaderProperty.get();
+				const auto* alpha = data.alphaProperty.get();
+				const auto* layer = LayerPropertyOf(*geometry);
+				records.Watch(geometry, 0);
+				records.SetWorld(geometry, true);
+				const auto seq = NextSeq();
+				records.Write(geometry, seq, [&](GeometryValues& a_values) {
+					a_values = { property, alpha, layer };
+					return true;
+				});
+				WatchProperty(property, 0, true);
+				WatchProperty(layer, 0, true);
+				WatchAlpha(alpha, 0, true);
+				WatchNode(ListedRootOf(*geometry), 0, true);
+				auto& at = walked.emplace_back();
+				at.geometry = geometry;
+				at.structure.geometry.reset(geometry);
+				WalkChain(*geometry, at.structure);
+				at.structure.world = true;
+				if (at.structure.ordered) {
+					WatchNode(static_cast<const RE::NiAVObject*>(at.structure.ordered), 0, true);
+					sortNodes.push_back(at.structure.ordered);
+				}
+				for (const auto& [node, index] : at.structure.fadeNodes)
+					sortNodes.push_back(node);
+			}
+			std::ranges::sort(sortNodes);
+			sortNodes.erase(std::ranges::unique(sortNodes).begin(), sortNodes.end());
+			std::vector<std::pair<const void*, Ordinals>> ordinals(sortNodes.size());
+			for (std::size_t i = 0; i < sortNodes.size(); ++i) {
+				ordinals[i].first = sortNodes[i];
+				OrdinalsUnder(*static_cast<const RE::NiNode*>(sortNodes[i]), nullptr, ordinals[i].second);
+			}
+			// A kept geometry's structure is replaced by the same walk, its kept version carried.
+			{
+				const std::unique_lock lock(g_structureLock);
+				for (auto& at : walked) {
+					auto [it, added] = g_structures.try_emplace(at.geometry);
+					if (!added) {
+						UnlinkStructure(at.geometry, it->second);
+						at.structure.kept = it->second.kept;
+					}
+					it->second = std::move(at.structure);
+					LinkStructure(at.geometry, it->second);
+					g_structureDirty.push_back(at.geometry);
+				}
+				for (const auto& [node, nodeOrdinals] : ordinals)
+					ApplyOrdinals(node, nodeOrdinals);
+			}
+			Wake();
+			const auto ns = NowNs() - start;
+			g_stats.worldAttaches.fetch_add(1, std::memory_order_relaxed);
+			g_stats.worldGeometries.fetch_add(geometries.size(), std::memory_order_relaxed);
+			g_stats.worldNs.fetch_add(ns, std::memory_order_relaxed);
+			AddMax(g_stats.worldMaxNs, ns);
+		}
+
+		/**
+		* @brief An in-world detach, before the engine's: the subtree's records stop being the world's. Those no kept set watched go now, with
+		* their engine references; the rest go at a prune once no kept set reads them.
+		*/
+		void LeaveWorld(const RE::NiAVObject& a_root)
+		{
+			std::vector<const void*> geometries, nodes;
+			Engine::ForEachLive(&a_root, [&](RE::NiAVObject& a_object, std::uint32_t) {
+				(a_object.AsGeometry() ? geometries : nodes).push_back(&a_object);
+			});
+			std::vector<const void*> properties;
+			for (const void* geometry : geometries) {
+				GeometryValues values;
+				if (Geometries().Get(geometry, values))
+					for (const void* key : { values.property, values.layer, values.alpha })
+						if (key)
+							properties.push_back(key);
+				Geometries().SetWorld(geometry, false);
+				Geometries().DropUnkept(geometry);
+			}
+			for (const void* key : properties) {
+				Properties().SetWorld(key, false);
+				Properties().DropUnkept(key);
+				Alphas().SetWorld(key, false);
+				Alphas().DropUnkept(key);
+			}
+			std::vector<RE::NiPointer<RE::NiRefObject>> released;
+			{
+				const std::unique_lock lock(g_boundLock);
+				for (const void* node : nodes) {
+					Nodes().SetWorld(node, false);
+					const auto it = g_boundNodes.find(node);
+					if (it == g_boundNodes.end())
+						continue;
+					it->second.world = false;
+					if (it->second.kept || !Nodes().DropUnkept(node))
+						continue;
+					for (const void* key : it->second.keys)
+						Unlink(g_boundKeys, key, node);
+					released.emplace_back(std::move(it->second.node));
+					g_boundNodes.erase(it);
+				}
+			}
+			{
+				const std::unique_lock lock(g_structureLock);
+				for (const void* geometry : geometries) {
+					const auto it = g_structures.find(geometry);
+					if (it == g_structures.end())
+						continue;
+					it->second.world = false;
+					if (it->second.kept)
+						continue;
+					UnlinkStructure(geometry, it->second);
+					released.emplace_back(std::move(it->second.geometry));
+					g_structures.erase(it);
+				}
+			}
+			for (auto& reference : released)
+				EngineReleases::Push(std::move(reference));
+			g_stats.worldLeaves.fetch_add(1, std::memory_order_relaxed);
+			g_stats.worldLeft.fetch_add(geometries.size(), std::memory_order_relaxed);
+		}
+
+		/** @brief The edit's structure work for the watched geometries it moves. See NoteStructure. */
+		void Restructure(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_attached)
+		{
+			const auto start = NowNs();
+			const void* skip = a_attached ? nullptr : a_child;
+			std::vector<const void*> sortNodes;
+			std::vector<Walked> walked;
+			{
+				const std::shared_lock lock(g_structureLock);
+				if (g_structures.empty())
+					return;
+				// The ordered and fade nodes at or above the parent: the ordinals under them change.
+				for (std::uint32_t depth = 0; a_parent && depth < Engine::kMaxParentDepth; ++depth, a_parent = a_parent->parent)
+					if (g_sorted.contains(a_parent))
+						sortNodes.push_back(a_parent);
+				// The edit moves the watched geometries under the child (or the child itself): their walks are made again, a detach's ending
+				// at the child.
+				if (const auto it = g_under.find(a_child); it != g_under.end())
+					for (const void* geometry : it->second)
+						walked.push_back({ geometry, {} });
+				if (g_structures.contains(a_child))
+					walked.push_back({ a_child, {} });
+				for (auto& [geometry, structure] : walked)
+					structure.geometry = g_structures.find(geometry)->second.geometry;
+			}
+			if (sortNodes.empty() && walked.empty())
+				return;
+			g_stats.edits.fetch_add(1, std::memory_order_relaxed);
+			std::erase_if(walked, [](const Walked& a_walked) { return !a_walked.structure.geometry; });
+			for (auto& [geometry, structure] : walked) {
+				WalkChain(*structure.geometry, structure, skip);
+				if (structure.ordered) {
+					sortNodes.push_back(structure.ordered);
+					WatchNode(static_cast<const RE::NiAVObject*>(structure.ordered), 0);
+				}
+				for (const auto& [node, index] : structure.fadeNodes)
+					sortNodes.push_back(node);
+			}
+			g_stats.editWalks.fetch_add(walked.size(), std::memory_order_relaxed);
+			std::ranges::sort(sortNodes);
+			sortNodes.erase(std::ranges::unique(sortNodes).begin(), sortNodes.end());
+			std::vector<std::pair<const void*, Ordinals>> ordinals(sortNodes.size());
+			for (std::size_t i = 0; i < sortNodes.size(); ++i) {
+				ordinals[i].first = sortNodes[i];
+				OrdinalsUnder(*static_cast<const RE::NiNode*>(sortNodes[i]), skip, ordinals[i].second);
+			}
+			g_stats.editOrdinals.fetch_add(sortNodes.size(), std::memory_order_relaxed);
+			LinkWalked(walked, ordinals, 0, true);
+			const auto ns = NowNs() - start;
+			g_stats.editNs.fetch_add(ns, std::memory_order_relaxed);
+			AddMax(g_stats.editMaxNs, ns);
+		}
+	}
+
 	void NoteStructure(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_attached, bool a_inWorld)
 	{
-		// Out of the world too: a reference's 3D leaves the world whole, then its subtree is taken apart outside it.
-		(void)a_inWorld;
 		if (!a_child || !Publishing())
 			return;
 		// A watched node attached elsewhere (an arrow stuck in an actor) answers to its new parent's references: keyed again, read now.
@@ -2343,54 +2697,15 @@ namespace DCLF::ScenePublish
 			RekeyNode(a_child);
 			RekeyLightsUnder(a_child);
 		}
-		const auto start = NowNs();
-		const void* skip = a_attached ? nullptr : a_child;
-		std::vector<const void*> sortNodes;
-		std::vector<Walked> walked;
-		{
-			const std::shared_lock lock(g_structureLock);
-			if (g_structures.empty())
-				return;
-			// The ordered and fade nodes at or above the parent: the ordinals under them change.
-			for (std::uint32_t depth = 0; a_parent && depth < Engine::kMaxParentDepth; ++depth, a_parent = a_parent->parent)
-				if (g_sorted.contains(a_parent))
-					sortNodes.push_back(a_parent);
-			// The edit moves the watched geometries under the child (or the child itself): their walks are made again, a detach's ending
-			// at the child.
-			if (const auto it = g_under.find(a_child); it != g_under.end())
-				for (const void* geometry : it->second)
-					walked.push_back({ geometry, {} });
-			if (g_structures.contains(a_child))
-				walked.push_back({ a_child, {} });
-			for (auto& [geometry, structure] : walked)
-				structure.geometry = g_structures.find(geometry)->second.geometry;
-		}
-		if (sortNodes.empty() && walked.empty())
-			return;
-		g_stats.edits.fetch_add(1, std::memory_order_relaxed);
-		std::erase_if(walked, [](const Walked& a_walked) { return !a_walked.structure.geometry; });
-		for (auto& [geometry, structure] : walked) {
-			WalkChain(*structure.geometry, structure, skip);
-			if (structure.ordered) {
-				sortNodes.push_back(structure.ordered);
-				WatchNode(static_cast<const RE::NiAVObject*>(structure.ordered), 0);
-			}
-			for (const auto& [node, index] : structure.fadeNodes)
-				sortNodes.push_back(node);
-		}
-		g_stats.editWalks.fetch_add(walked.size(), std::memory_order_relaxed);
-		std::ranges::sort(sortNodes);
-		sortNodes.erase(std::ranges::unique(sortNodes).begin(), sortNodes.end());
-		std::vector<std::pair<const void*, Ordinals>> ordinals(sortNodes.size());
-		for (std::size_t i = 0; i < sortNodes.size(); ++i) {
-			ordinals[i].first = sortNodes[i];
-			OrdinalsUnder(*static_cast<const RE::NiNode*>(sortNodes[i]), skip, ordinals[i].second);
-		}
-		g_stats.editOrdinals.fetch_add(sortNodes.size(), std::memory_order_relaxed);
-		LinkWalked(walked, ordinals, 0, true);
-		const auto ns = NowNs() - start;
-		g_stats.editNs.fetch_add(ns, std::memory_order_relaxed);
-		AddMax(g_stats.editMaxNs, ns);
+		const bool seeds = SeedsAtAttach();
+		// A subtree leaving the world: its records may go at the next prune unless a kept set reads them.
+		if (seeds && !a_attached && a_inWorld)
+			LeaveWorld(*a_child);
+		// Out of the world too: a reference's 3D leaves the world whole, then its subtree is taken apart outside it.
+		Restructure(a_child, a_parent, a_attached);
+		// A subtree entering the world: its records are seeded here, on the attaching thread, so a geometry's first sample reads no engine.
+		if (seeds && a_attached && a_inWorld)
+			SeedAttached(*a_child);
 	}
 
 	namespace
@@ -2414,9 +2729,15 @@ namespace DCLF::ScenePublish
 		const std::size_t pass = a_mainOnly ? 1 : 0;
 		g_stats.checked[site][pass].fetch_add(1, std::memory_order_relaxed);
 		const auto* record = a_table ? a_table->Find(&a_geometry, a_listedRoot) : nullptr;
+		// A row the step has no entry for is checked against what its attach's records compose (free's first samples).
+		OtherHalf seeded;
+		const bool seedCheck = !record;
 		if (!record) {
 			g_stats.noRecord[site][pass].fetch_add(1, std::memory_order_relaxed);
-			return;
+			if (!ComposeNow(a_geometry, a_listedRoot, a_layerFade != nullptr, seeded))
+				return;
+			g_stats.seedChecked.fetch_add(1, std::memory_order_relaxed);
+			record = &seeded;
 		}
 		std::array<bool, kFields> differs{};
 		differs[kSunBound] = Differs(a_half + kSun, record->half + kSun, 4);
@@ -2430,10 +2751,14 @@ namespace DCLF::ScenePublish
 			differs[kLayerFade] = Differs(a_layerFade, record->layerFade, 4);
 		if (std::ranges::none_of(differs, [](bool a_differs) { return a_differs; }))
 			return;
-		g_stats.mismatched[site][pass].fetch_add(1, std::memory_order_relaxed);
-		for (std::size_t f = 0; f < kFields; ++f)
-			if (differs[f])
-				g_fields[f][pass].fetch_add(1, std::memory_order_relaxed);
+		if (seedCheck)
+			g_stats.seedDiffer.fetch_add(1, std::memory_order_relaxed);
+		else {
+			g_stats.mismatched[site][pass].fetch_add(1, std::memory_order_relaxed);
+			for (std::size_t f = 0; f < kFields; ++f)
+				if (differs[f])
+					g_fields[f][pass].fetch_add(1, std::memory_order_relaxed);
+		}
 		// Examples name lane passes only: a main-only pass's difference is the sealed step's lag.
 		if (a_mainOnly)
 			return;
@@ -2459,10 +2784,10 @@ namespace DCLF::ScenePublish
 				fmt::ptr(fadeNode), NameOf(&a_geometry), *reinterpret_cast<const float*>(node + 0x130), watched ? fmt::format("{:.3f}", kept.currentFade) : std::string("none"),
 				*reinterpret_cast<const std::uint8_t*>(node + 0x153), kept.lodType, kept.bound[0], kept.bound[1], kept.bound[2]);
 		}
-		logger::info("[SimPub] scene observe: {} '{}' under '{}' ({}) differs from the step in {} ({} pass): live sun ({:.3f} {:.3f} {:.3f} {:.3f}) fade ({:.3f} {:.3f} "
+		logger::info("[SimPub] scene observe: {}{} '{}' under '{}' ({}) differs from the step in {} ({} pass): live sun ({:.3f} {:.3f} {:.3f} {:.3f}) fade ({:.3f} {:.3f} "
 					 "{:.3f} {:.2f}) sort ({:.3f} {:.3f} {:.3f} {:08X}); record sun ({:.3f} {:.3f} {:.3f} {:.3f}) fade ({:.3f} {:.3f} {:.3f} {:.2f}) sort ({:.3f} "
 					 "{:.3f} {:.3f} {:08X})",
-			a_site == Site::Item ? "item" : "root dependent", NameOf(&a_geometry), NameOf(static_cast<const RE::NiAVObject*>(a_listedRoot)), OwnerOf(&a_geometry), fields,
+			seedCheck ? "attach-seeded " : "", a_site == Site::Item ? "item" : "root dependent", NameOf(&a_geometry), NameOf(static_cast<const RE::NiAVObject*>(a_listedRoot)), OwnerOf(&a_geometry), fields,
 			a_mainOnly ? "main-only" : "lane", a_half[0], a_half[1], a_half[2], a_half[3], a_half[4], a_half[5], a_half[6], a_half[7], a_half[8], a_half[9],
 			a_half[10], std::bit_cast<std::uint32_t>(a_half[11]), record->half[0], record->half[1], record->half[2], record->half[3], record->half[4],
 			record->half[5], record->half[6], record->half[7], record->half[8], record->half[9], record->half[10], std::bit_cast<std::uint32_t>(record->half[11]));
@@ -2475,6 +2800,15 @@ namespace DCLF::ScenePublish
 		const auto* lights = table ? table->lights.get() : nullptr;
 		const auto it = lights ? lights->find(&a_light) : SceneTable::Lights::const_iterator{};
 		if (!lights || it == lights->end()) {
+			// Free: a light queued after the seal takes the newest values its events left (the tracked record), not the engine's.
+			if (Simulation::Publication::Free()) {
+				const std::scoped_lock lock(g_lightLock);
+				if (const auto state = g_lightStates.find(&a_light); state != g_lightStates.end() && !state->second.values.mainOwned) {
+					a_out = state->second.values;
+					g_lightReadTracked.fetch_add(1, std::memory_order_relaxed);
+					return true;
+				}
+			}
 			g_lights.readNoRecord.fetch_add(1, std::memory_order_relaxed);
 			return false;
 		}
@@ -2566,7 +2900,10 @@ namespace DCLF::ScenePublish
 			load(g_stats.watchedLate), Nodes().Size(), Properties().Size(), Alphas().Size(), Geometries().Size());
 		if (Simulation::Publication::Reads(Family::Scene))
 			out += fmt::format(", read {} other halves from records and {} live (no record: movers {}, written or settling {}, roots' dependents {}); lights: {} from records, {} the main thread's read live, {} with no record read live",
-				load(g_stats.readRecord), load(g_stats.readLive), load(g_stats.readLiveBy[0]), load(g_stats.readLiveBy[1]), load(g_stats.readLiveBy[2]), load(g_lights.readRecord), load(g_lights.readMain), load(g_lights.readNoRecord));
+				load(g_stats.readRecord), load(g_stats.readLive), load(g_stats.readLiveBy[0]), load(g_stats.readLiveBy[1]), load(g_stats.readLiveBy[2]),
+				load(g_lights.readRecord) + load(g_lightReadTracked), load(g_lights.readMain), load(g_lights.readNoRecord));
+		if (Simulation::Publication::Free())
+			out += fmt::format(" (of the records, {} from the tracked lights after the seal)", load(g_lightReadTracked));
 		if (Simulation::Publication::Observes(Family::Scene))
 			out += fmt::format("; observe bounds at the seal: {} checked, {} stale (last written by a watch {}, a publish {}, the particles job {}, a root update {})",
 				g_boundChecks.load(std::memory_order_relaxed), g_boundStale.load(std::memory_order_relaxed), g_boundStaleBySource[1].load(std::memory_order_relaxed),
@@ -2578,6 +2915,12 @@ namespace DCLF::ScenePublish
 			g_particleKeysPublished.load(std::memory_order_relaxed), g_rootUpdates.load(std::memory_order_relaxed));
 		out += fmt::format("; in-world attaches and detaches while an update's copy group ran: {} on the main thread, {} on others", load(g_groupEdits.main),
 			load(g_groupEdits.other));
+		if (SeedsAtAttach())
+			out += fmt::format("; seeded at in-world attaches: {} attaches ({} geometries, {:.1f} us mean, {:.1f} us max on the attaching thread), {} subtrees left the "
+							   "world ({} geometries); rows composed at their sample from them {} ({} missing a record); kept sets from them {}; observe: {} checked, {} differ",
+				load(g_stats.worldAttaches), load(g_stats.worldGeometries), mean(load(g_stats.worldNs), load(g_stats.worldAttaches)), load(g_stats.worldMaxNs) / 1000.0,
+				load(g_stats.worldLeaves), load(g_stats.worldLeft), load(g_stats.composedNow), load(g_stats.composedNowMissing), load(g_stats.setsFromRecords),
+				load(g_stats.seedChecked), load(g_stats.seedDiffer));
 		if (Simulation::Publication::Observes(Family::Scene)) {
 			static constexpr std::array<const char*, 2> kSites{ "items", "root dependents" };
 			for (std::size_t site = 0; site < 2; ++site)
