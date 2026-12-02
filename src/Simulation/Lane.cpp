@@ -1426,6 +1426,61 @@ namespace Simulation::Lane
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		// The player's ground hold (shake.md). After a Havok step, the movement update sets the player's location from the character
+		// controller. The 3D update's first call (SE 39446 / AE 40522 +0x21: SE 0x1407314a0 / AE 0x1407c8560) then moves it on by the
+		// animation's motion, which on the ground points slightly down into it; the next step takes that part out again. Decoupled,
+		// several passes run between two steps, so the location sinks on every main-only pass and jumps back after the next step: a
+		// vertical saw at the lane's rate that the camera follows. On a decoupled pass, with the controller on the ground, the hold
+		// puts the location's height back on the controller's ground plane under its new x and y, as the step will.
+		// CS_SIM_LANE_GROUND=0 turns it off.
+		bool g_groundHold = true;
+		struct GroundStats
+		{
+			std::uint64_t held = 0, skipped = 0;
+			double sumLift = 0.0;
+			float maxLift = 0.0f;
+		} g_ground;  // main thread
+
+		struct PlayerRootMotion
+		{
+			static void thunk(RE::Actor* a_actor)
+			{
+				func(a_actor);
+				if (!g_groundHold || !g_pass.active || !g_pass.decoupled)
+					return;
+				auto* player = RE::PlayerCharacter::GetSingleton();
+				if (!player || a_actor != player)
+					return;
+				auto* controller = player->GetCharController();
+				if (!controller)
+					return;
+				const float* n = controller->supportNorm.quad.m128_f32;
+				if (controller->context.currentState != RE::hkpCharacterStateType::kOnGround || controller->flags.any(RE::CHARACTER_FLAGS::kNoSim) ||
+					n[2] < 0.7f) {
+					++g_ground.skipped;
+					return;
+				}
+				RE::hkVector4 feet;
+				controller->GetPosition(feet, true);
+				const float scale = RE::bhkWorld::GetWorldScaleInverse();
+				const float bx = feet.quad.m128_f32[0] * scale, by = feet.quad.m128_f32[1] * scale, bz = feet.quad.m128_f32[2] * scale;
+				auto& location = player->data.location;
+				// The ground plane through the controller's feet, under the location.
+				const float z = bz - (n[0] * (location.x - bx) + n[1] * (location.y - by)) / n[2];
+				const float lift = z - location.z;
+				// A larger gap is not this drift (a teleport, a step the controller has not taken yet): left to the engine.
+				if (std::abs(lift) > 4.0f) {
+					++g_ground.skipped;
+					return;
+				}
+				location.z = z;
+				++g_ground.held;
+				g_ground.sumLift += lift;
+				g_ground.maxLift = (std::max)(g_ground.maxLift, std::abs(lift));
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 		// The shader timers' callback (SE 527658 / AE 414570): Main::GetShaderTimerValue. Its deltas (timers 1 and 3) are the main
 		// iteration's on a lane pass, so the wind timer and the shaders step once per pass by the pass's time.
 		using ShaderTimerFn = float (*)(std::int32_t, bool);
@@ -1763,6 +1818,11 @@ namespace Simulation::Lane
 		stl::write_thunk_call<PlayerInChain<2>>(player3D.at);
 		stl::write_thunk_call<PlayerInChain<3>>(playerEquips.at);
 		stl::write_thunk_call<Player3DWait>(player3DWait.at);
+		g_groundHold = !Switches::Off("CS_SIM_LANE_GROUND");
+		if (const auto rootMotion = At(39446, 0x21, 40522, 0x21); g_groundHold && Opcode(rootMotion, 0xE8, "the player 3D update's root motion"))
+			stl::write_thunk_call<PlayerRootMotion>(rootMotion);
+		else
+			g_groundHold = false;
 		g_resetRule = Switches::EqualsNoCase("CS_SIM_LANE_STEP", "reset");
 		// First at the frame-job wait: the deferred time manager must run before the per-iteration sky and grass jobs read the delta.
 		if (!RenderGraph::Engine::MainTick::AddFirst("the simulation lane's sync point", AtFrameJobsJoined)) {
@@ -1803,6 +1863,9 @@ namespace Simulation::Lane
 	{
 		return fmt::format("[Lane] totals: {} passes, {} lane steps, {} main-only; {} lane call sites skipped, {} player parts skipped in the frame jobs, {} step messages sent, {} texture transform flips undone, {} presents released stage 9 early",
 			g_totalPasses.load(), g_totalLane.load(), g_totalMainOnly.load(), g_skips.load(), g_chainSkips.load(), g_messages.load(), g_flipsUndone.load(), g_earlyStage9.load()) +
+		       (g_groundHold ? fmt::format("; ground hold: {} passes held, {} skipped (off the ground), mean lift {:.3f}, max {:.3f} units", g_ground.held,
+											g_ground.skipped, g_ground.held ? g_ground.sumLift / static_cast<double>(g_ground.held) : 0.0, g_ground.maxLift) :
+							   "") +
 		       (g_probing ? fmt::format("; hits: {} on the player, {} on others, {} by the player, {} by projectiles", g_hitProbe.onPlayer.load(), g_hitProbe.onNpcs.load(),
 										g_hitProbe.byPlayer.load(), g_hitProbe.byProjectile.load()) :
 							"");
