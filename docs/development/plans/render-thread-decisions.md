@@ -2602,3 +2602,13 @@ pushes until the user is back.
      `actor-blood`. Director merge 367c7409d. Check (/O2, dir3, 367c7409d): quick in four modes; actor-blood in d3d11, guest and
      native-vulkan (red wounds, looked at); read quick in native-vulkan and guest, read lane-combat; observe lane-tour2; guest
      compat-actors; passed.
+353. **snapobj3: the object family's open items (queue item B2)** ([snapobj3.md](snapobj3.md)). The writer ahead of graph
+     animation was `UpdateCellNode` (SE 36019 / AE 36995, already `SWF_HOOK_UPDATE_CELL_NODE`): the object family now publishes
+     there as source `cell-node`, and world-pass mismatches are 0 in five configs (native-river was 165, lane-combat 325). The
+     float controllers publish texcoord records (both TexcoordOffset buffers and the flip count, `Lane::TextureFlips`);
+     TextureTransforms' frame start and the shadow build read the frame's buffer from the newest record at its captured flip, so
+     ShadowBuild no longer reads the live UV-scroll index (0 texcoord mismatches over 9.4M rows; records older than 4 flips read
+     live). Material captures already run at the writers; the request answers and attach captures go with the structure delta.
+     Emissive colours and temp effects have main-thread writers and stay captures. No SWF change. Off by default. Director merge
+     49f67b1b6. Check (/O2, dir3, 49f67b1b6): quick in four modes; read quick in native-vulkan and native-d3d12, read
+     native-river (water scroll looked at), guest-river, observe lod-view, read lane-combat; full non-unity build; passed.
