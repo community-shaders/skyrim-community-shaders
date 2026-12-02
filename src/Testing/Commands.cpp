@@ -19,6 +19,7 @@
 #include "RenderGraph/Frame/Recipe.h"
 #include "ShaderCache.h"
 #include "Simulation/Lane.h"
+#include "Simulation/Physics.h"
 #include "Snapshot/Publication.h"
 #include "StallProbe.h"
 #include "State.h"
@@ -1155,6 +1156,7 @@ namespace Testing
 			RegisterCommand("mark", [](const std::string& a_arg, std::string&) {
 				MemProbe::Mark(a_arg, Run().frame);
 				StallProbe::Mark(a_arg);
+				Simulation::Physics::Mark(a_arg);
 				return true;
 			});
 			RegisterCommand("vram-json", [](const std::string&, std::string&) {

@@ -1,6 +1,7 @@
 // The simulation lane (B5). See Lane.h and docs/development/plans/rw-b5.md.
 
 #include "Simulation/Lane.h"
+#include "Simulation/Physics.h"
 #include "Simulation/Publication.h"
 
 #include "Features/CameraLatencyFix/UpdateChain.h"
@@ -611,6 +612,9 @@ namespace Simulation::Lane
 				static SKSE::Trampoline trampoline("CS simulation lane tail");
 				trampoline.create(found.size() * 96);
 				for (const auto& read : found) {
+					// With the Havok input set, the keyframed drive (SE 76268 / AE 78100) runs on the stepping thread with the step's own time.
+					if (read.global == a_step && Physics::QueueOn())
+						continue;
 					const auto code = CaveCode(read.at, read.length, read.copy, read.global);
 					auto* cave = static_cast<std::uint8_t*>(trampoline.allocate(code.size()));
 					std::memcpy(cave, code.data(), code.size());
@@ -698,6 +702,8 @@ namespace Simulation::Lane
 			const auto* vats = RE::VATS::GetSingleton();
 			const bool vatsMode = vats && *reinterpret_cast<const std::int32_t*>(reinterpret_cast<std::uintptr_t>(vats) + 0x20) == 4;
 			setFrameDelta(game, *g_complex != 0, vatsMode);
+			// The Havok split's input set keeps the step's time inputs for its step's start.
+			Physics::OnLaneStepTime();
 			Tail::g_laneGame = game;
 			Tail::g_laneReal = real;
 			// The overlapped step's copies for its tail's reads: main-only passes write their own deltas while it runs.
