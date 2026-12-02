@@ -128,7 +128,7 @@ Stages `snapevent3` and `snapevent3-se`, both deleted at the end. `ca-free*`, `l
 
 ## Proposed decision-log line
 
-(next). **snapevent3: `free` with the physics plugins' windows, written items from records** ([snapevent3.md](plans/snapevent3.md)).
+(next). **snapevent3: `free` with the physics plugins' windows, written items from records** ([snapevent3.md](snapevent3.md)).
 crowd-anim's `free` hang with CBPC and HDT-SMP was a lost wakeup: the copy group's end, on a worker, closed the main thread's next
 read window while it waited for writers, so the last writer did not notify. Windows now carry a number and a close names its
 window. Written and settling items join the scene family's kept set: crowd-anim `free` reads 3.9k other halves live instead of
