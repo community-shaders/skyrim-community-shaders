@@ -263,9 +263,9 @@ namespace Simulation::Lane
 		// is the sync point). What runs beside the main thread is cut down to NPC work: the jobs with engine-wide effects run on the main
 		// thread instead, at list 4's end (Garbage, Ref movement, Havok reset: their place in the lists) or at the join (Non render-safe
 		// AI's ProcessLists and PostAIJobUpdate calls, Post process, Face morphing, Sky, Shared particles, Update grass, Post reset). The
-		// input is polled on the main thread every pass. The tail's writers that CS's capture reads (the NPC world pass, particles,
-		// animated objects) wait while a read window is open, from before the cull to the update's copy group's end, and the window waits
-		// for the writers in flight. The tail's reads of the frame-delta globals go to the lane step's copies.
+		// input is polled on the main thread every pass. CS reads the simulation publication, not the tail's writes. The tail's
+		// writers (the NPC world pass, particles, animated objects) wait only while a physics plugin's read window is open (CBPC and
+		// HDT-SMP write the bones the world pass reads and writes, U1), and the window waits for the writers in flight. The tail's reads of the frame-delta globals go to the lane step's copies.
 		namespace Tail
 		{
 			bool g_available = false;                  // the hooks are in (native, AE 1.6.1170 or SE 1.5.97)
@@ -316,7 +316,6 @@ namespace Simulation::Lane
 			constexpr std::uint32_t kIdMask = kOpen | kNumberMask;
 			std::atomic<std::uint32_t> g_gate{ 0 };
 			std::uint32_t g_nextNumber = 0;                   // main thread: the last window's number
-			std::atomic<std::uint32_t> g_captureWindow{ 0 };  // the window the update's capture opened, which its copy group's end closes
 			thread_local std::uint32_t t_writerDepth = 0;
 			thread_local bool t_counted = false;
 			// Runs on the writer's thread once its outermost writer span ends, after the read window may open (AfterWriter).
@@ -325,7 +324,7 @@ namespace Simulation::Lane
 			// CS_HAVOK_SPLIT=async (havokasync.md): the Havok step and the rest of list 4 from Cell animations on run in the tail too. The
 			// lane pass waits only for list 4's rows before Cell animations; list 4's end then comes beside a main pass, and the main
 			// thread runs the head jobs at its next tick or join. VM render-safe and IO wait for the join. Cell animations and each
-			// actor's Ragdoll post physics are gated writers (the read window, a stopgap until the publication's `free`), except the
+			// actor's Ragdoll post physics are gated writers (the physics plugins' read windows), except the
 			// step proper, which writes only Havok state.
 			bool g_async = false;                       // the async hooks are in
 			std::atomic<bool> g_stepAsync{ false };     // this overlapped step runs its Havok step in the tail
@@ -470,56 +469,46 @@ namespace Simulation::Lane
 				WriterScope& operator=(const WriterScope&) = delete;
 			};
 
-			/** @brief Where the main thread opens a read window. */
+			/** @brief Where the main thread opens a read window: only the physics plugins' (U1, snapsim-design.md section 9). */
 			enum class WindowSite
 			{
-				Entry,         // Main::Update's entry to its stage reset: CBPC's bone writes
-				Housekeeping,  // the housekeeping round robin (AE +0x7F6) to the copy group's end
-				TempEffects,   // the temp effects call (AE +0x8E6), before the cull: HDT-SMP's bone writes at +0x9DC come next
-				Capture        // the snapshot's capture to the copy group's end
+				Entry,       // Main::Update's entry to its stage reset: CBPC's bone writes
+				TempEffects  // the temp effects call (AE +0x8E6) to the capture: HDT-SMP's bone writes at +0x9DC come before the capture
 			};
 
-			// CS_SIM_SNAPSHOT=free: no read window, except the physics plugins' (U1, snapsim-design.md section 9) while one is loaded and
-			// CS_SIM_PLUGIN_WINDOW is not 0. The entry window covers CBPC; the temp effects call to the capture covers HDT-SMP's +0x9DC.
-			struct FreeWindows
+			// The physics plugins' windows, while one is loaded and CS_SIM_PLUGIN_WINDOW is not 0.
+			struct PluginWindows
 			{
-				bool free = false, cbpc = false, smp = false;
+				bool cbpc = false, smp = false;
 			};
-			const FreeWindows& Free()
+			const PluginWindows& Plugins()
 			{
-				static const FreeWindows windows = [] {
-					FreeWindows out;
-					out.free = Simulation::Publication::GetMode() == Simulation::Publication::Mode::Free;
-					if (out.free && !Switches::Off("CS_SIM_PLUGIN_WINDOW")) {
+				static const PluginWindows windows = [] {
+					PluginWindows out;
+					if (!Switches::Off("CS_SIM_PLUGIN_WINDOW")) {
 						out.cbpc = Compat::IsLoaded(Compat::Mod::Cbpc);
 						out.smp = Compat::IsLoaded(Compat::Mod::HdtSmp);
 					}
-					if (out.free)
-						logger::info("[Lane] free: no read window{}{}", out.cbpc ? "; CBPC's window at Main::Update's entry" : "",
-							out.smp ? "; HDT-SMP's window from the temp effects call to the capture" : "");
+					logger::info("[Lane] read windows: {}{}{}", out.cbpc || out.smp ? "" : "none", out.cbpc ? "CBPC's at Main::Update's entry" : "",
+						out.smp ? fmt::format("{}HDT-SMP's from the temp effects call to the capture", out.cbpc ? "; " : "") : std::string{});
 					return out;
 				}();
 				return windows;
 			}
-			std::atomic<std::uint64_t> g_freeSkipped{ 0 }, g_pluginWindows{ 0 };
 
 			/**
-			* @brief Main thread: the read window opens; it waits for the writers in flight. Nothing waits while no tail runs. Returns the id
-			* of the window open on return (this one, or one already open), or 0.
+			* @brief Main thread: a physics plugin's read window opens; it waits for the writers in flight. Nothing opens while no tail runs or
+			* the site's plugin is not loaded. Returns the id of the window open on return (this one, or one already open), or 0.
 			*/
 			std::uint32_t OpenWindow(WindowSite a_site)
 			{
 				if (!g_outstanding.load(std::memory_order_acquire) || !OnMainThread())
 					return 0;
+				if (const auto& plugins = Plugins(); a_site == WindowSite::Entry ? !plugins.cbpc : !plugins.smp)
+					return 0;
 				auto s = g_gate.load(std::memory_order_acquire);
 				if (s & kOpen)
 					return s & kIdMask;
-				if (const auto& free = Free(); free.free) {
-					const bool plugin = (a_site == WindowSite::Entry && free.cbpc) || (a_site == WindowSite::TempEffects && free.smp);
-					(plugin ? g_pluginWindows : g_freeSkipped).fetch_add(1, std::memory_order_relaxed);
-					if (!plugin)
-						return 0;
-				}
 				g_nextNumber = (g_nextNumber + kNumberOne) & kNumberMask;
 				if (!g_nextNumber)
 					g_nextNumber = kNumberOne;
@@ -1404,15 +1393,13 @@ namespace Simulation::Lane
 
 			/**
 			* @brief Main::Update's housekeeping round robin (SE 35565 +0x44E / AE 36564 +0x7F6, SE 35568 / AE 36567): its rounds run on the
-			* main thread beside nothing in vanilla, so the read window opens here: the tail's writers wait from here to the update's copy
-			* group's end. The FaceGen case races the tail's BSFaceGenNiNode updates (SE 26417 / AE 26998) once no window opens, so beside a
-			* tail it runs at the join instead, after face morphing, and this update runs no case. The round robin keeps its order.
+			* main thread beside nothing in vanilla. The FaceGen case races the tail's BSFaceGenNiNode updates (SE 26417 / AE 26998), so beside
+			* a tail it runs at the join instead, after face morphing, and this update runs no case. The round robin keeps its order.
 			*/
 			struct Housekeeping
 			{
 				static void thunk(RE::Main* a_main)
 				{
-					OpenWindow(WindowSite::Housekeeping);
 					if (g_housekeepingCase && *g_housekeepingCase == kFaceGenCase && g_outstanding.load(std::memory_order_acquire) && OnMainThread()) {
 						g_faceGenOwed = true;
 						*g_housekeepingCase = kFaceGenCase + 1;
@@ -1486,8 +1473,7 @@ namespace Simulation::Lane
 									  s.joinList4Waits.load(), s.joinList4Ns.load() / 1e6, s.stepPauses.load(), s.stepResumeWaits.load(), s.stepResumeNs.load() / 1e6,
 									  s.playerRagdolls.load(), s.flipsAtJoin.load()) :
 								  std::string{}) +
-				       fmt::format("; FaceGen housekeeping put off {}, run at the join {}", s.faceGenDeferred.load(), s.faceGenAtJoin.load()) + WriteCallers() +
-				       (Free().free ? fmt::format("; free: {} windows not opened, {} physics plugin windows", g_freeSkipped.load(), g_pluginWindows.load()) : std::string{});
+				       fmt::format("; FaceGen housekeeping put off {}, run at the join {}", s.faceGenDeferred.load(), s.faceGenAtJoin.load()) + WriteCallers();
 			}
 
 			/** @brief Plugin load, after the lane's sites were checked: the job and call-site hooks and the read patches. False leaves the lane multiplexed. */
@@ -1791,7 +1777,7 @@ namespace Simulation::Lane
 		{
 			static void thunk(void* a_this, float a_delta)
 			{
-				// The temp effects' call (SE +0x53C / AE +0x8E6) comes before the cull: the read window opens for the rest of the update.
+				// The temp effects' call (SE +0x53C / AE +0x8E6): HDT-SMP's read window opens here, for its bone writes at +0x9DC, until the capture.
 				if constexpr (N == 1)
 					Tail::OpenWindow(Tail::WindowSite::TempEffects);
 				if (g_mainOnly) {
@@ -1918,7 +1904,7 @@ namespace Simulation::Lane
 		{
 			if (!Tail::g_outstanding.load(std::memory_order_acquire))
 				g_watch.window.store(false, std::memory_order_release);
-			// The copy group's end closed it; this is the fallback.
+			// The capture closed HDT-SMP's window; this is the fallback.
 			Tail::CloseWindow();
 			if (!g_pass.active)
 				return;
@@ -2118,22 +2104,9 @@ namespace Simulation::Lane
 		return true;
 	}
 
-	void OpenReadWindow()
+	void CaptureBegins()
 	{
-		// Free: the capture ends HDT-SMP's window instead, and the copy group's end closes nothing.
-		if (Tail::Free().free) {
-			Tail::g_captureWindow.store(0, std::memory_order_release);
-			Tail::CloseWindow();
-			return;
-		}
-		Tail::g_captureWindow.store(Tail::OpenWindow(Tail::WindowSite::Capture), std::memory_order_release);
-	}
-
-	void CloseReadWindow()
-	{
-		// Only the window the capture read under: the main thread may have opened the next update's since.
-		if (const auto id = Tail::g_captureWindow.exchange(0, std::memory_order_acq_rel))
-			Tail::CloseWindow(id);
+		Tail::CloseWindow();
 	}
 
 	void SetAfterWriter(void (*a_callback)())

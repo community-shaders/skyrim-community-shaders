@@ -14,12 +14,13 @@
 * step at once: the next Take carries them. Snapshot::Build stores Take()'s step in FrameSnapshot::sim, so DCLF's game half, the copy
 * group's members and the render side read one pointer.
 *
-* CS_SIM_SNAPSHOT selects the mode: off (nothing installed, readers read the engine), observe (writers publish, readers read
-* the engine and compare each read with the newest record, counting mismatches), read (readers read the publication; the locks stay),
-* free (the default; readers read the publication and the locks are off: the stages are released at the capture's end, no read window but
-* the physics plugins', no update-end join, no guest stage-5 hold; the copy group's structure walks run at the lane's sync point,
-* CopyGroup::SubmitStructure, and the scene family seeds its records at in-world attaches). CS_SIM_SNAPSHOT_FAMILIES=actors,objects,scene
-* limits observe and read to some families.
+* CS_SIM_SNAPSHOT selects the mode: free (the default; readers read the publication) or observe (a diagnostic: readers read the engine and
+* compare each read with the newest record, counting mismatches; with no lock left, those live reads race the lane's writers). Neither
+* holds the engine's writers: the stages are released at the capture's end, no read window opens but the physics plugins' (U1), there is
+* no update-end join and no guest stage-5 hold; the copy group's structure walks run at the lane's sync point
+* (CopyGroup::SubmitStructure), and the scene family seeds its records at in-world attaches. Where the lane is not installed (AE 1.7.104,
+* or Main::Update's sites patched by another plugin) no step is sealed: the mode is Off, readers read the engine, and the copy group's
+* gate holds the engine's later writers instead (Snapshot/CopyGroup.h).
 *
 * A family's interface (for the leads of families B and C):
 * - Define the family's table type with `static constexpr Family kFamily`. Tables are immutable once in a step; a reader holds the step.
@@ -33,9 +34,8 @@ namespace Simulation::Publication
 {
 	enum class Mode : std::uint8_t
 	{
-		Off,
+		Off,  // the lane is not installed: no publication
 		Observe,
-		Read,
 		Free
 	};
 
@@ -48,16 +48,16 @@ namespace Simulation::Publication
 	};
 	inline constexpr std::size_t kFamilies = static_cast<std::size_t>(Family::kCount);
 
-	/** @brief CS_SIM_SNAPSHOT, read once. Any thread. */
+	/** @brief CS_SIM_SNAPSHOT, read once; Off where the lane is not installed. Any thread. */
 	Mode GetMode() noexcept;
 
-	/** @brief The family's writers publish: observe, read or free, and the family is in CS_SIM_SNAPSHOT_FAMILIES. Any thread. */
+	/** @brief The family's writers publish: observe or free. Any thread. */
 	bool Publishes(Family a_family) noexcept;
 	/** @brief The family's readers compare live reads with the records (observe). Any thread. */
 	bool Observes(Family a_family) noexcept;
-	/** @brief The family's readers read the records (read or free). Any thread. */
+	/** @brief The family's readers read the records (free). Any thread. */
 	bool Reads(Family a_family) noexcept;
-	/** @brief CS_SIM_SNAPSHOT=free: the copy group's stage hold, the read window, the update-end join and guest's stage-5 hold are off. Any thread. */
+	/** @brief The publication runs (free or observe): nothing holds the engine's writers for CS's reads. False only where the lane is not installed. Any thread. */
 	bool Free() noexcept;
 
 	const char* Name(Family a_family) noexcept;

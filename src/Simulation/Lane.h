@@ -107,14 +107,8 @@ namespace Simulation::Lane
 	*/
 	bool DeferAfterRagdolls(void (*a_call)(void*), void* a_arg) noexcept;
 
-	/**
-	* @brief Main thread: CS's engine reads of this update begin; the tail's writers that the capture reads wait until the update's copy
-	* group completes (CloseReadWindow). No-op while no tail runs.
-	*/
-	void OpenReadWindow();
-
-	/** @brief Any thread: the update's copy group completed; the tail's writers go on. */
-	void CloseReadWindow();
+	/** @brief Main thread, at the snapshot's capture: HDT-SMP's read window (from the temp effects call) ends. No-op while none is open. */
+	void CaptureBegins();
 
 	/**
 	* @brief At install: a_callback runs on a tail writer's thread when its outermost writer span ends (the actor world pass job,

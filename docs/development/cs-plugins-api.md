@@ -246,7 +246,7 @@ Each capability: who needs it, what ORG's contributor ABI already gives, what is
 | Havok async block list (Precision, PLANCK) | `Compat::HavokAsyncBlock()`, `src/Simulation/Physics.cpp` | the plugins declaring their world edits or using safe points (10) |
 | Improved Camera's lease while a step runs | `src/Simulation/PhysicsCost.cpp` | safe-point world edits for its bumpers (10) |
 | Improved Camera's late poses | DCLF `Integrations/ImprovedCamera/`, `Api/LatePoses.h` | view masks (12) |
-| CBPC and HDT-SMP read windows under `free` | `src/Simulation/Lane.cpp` (`Free()`) | a bone-writer phase or bone reports (11) |
+| CBPC and HDT-SMP read windows | `src/Simulation/Lane.cpp` (`Plugins()`) | a bone-writer phase or bone reports (11) |
 | RaceMenu partition watch and morphed-partition copy | DCLF `SkinPartitionWatch.cpp`, `SceneCapture.cpp` | skee's SWF reports and its buffer change (9; external-mod-requirements.md) |
 | SSE Display Tweaks' limits | `src/Features/Upscaling/ExternalLimits.cpp` | frame-pacing state from the present callback (6) |
 | EVLaS, tree LOD wind, Splashes of Storms, Moon and Stars, Flat Map Markers checks | their features | not plugin-API matters: each is a feature integration that stays |

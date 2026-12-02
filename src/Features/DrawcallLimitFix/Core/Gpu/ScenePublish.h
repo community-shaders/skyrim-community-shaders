@@ -50,7 +50,7 @@ namespace DCLF::SceneCapture
 *   drain and its apply, composes what changed since the composer's last drain, and copies the values into the step's table. At a take
 *   between seals the player's and projectiles' entries (written on the main thread between seals) and the entries under a fade node
 *   whose fade changed are composed again, into an overlay against the table.
-* - **Read** (CS_SIM_SNAPSHOT=read with scene): FrameValues' sampling takes a kept geometry's other half from the job's step. A geometry
+* - **Free** (CS_SIM_SNAPSHOT=free, the default): FrameValues' sampling takes a kept geometry's other half from the job's step. A geometry
 *   with no record is read live and counted. A new table makes the rows whose record changed due.
 * - **Observe**: the sampling job reads live as before and compares with the job's step, counting by field and naming examples.
 * - **Lights** (Light Limit Fix): the shadow scene node's lights, kept from SceneWriterFramework's light queue calls (add and remove, on the
@@ -175,7 +175,7 @@ namespace DCLF::ScenePublish
 		Root      // a root's dependent
 	};
 
-	/** @brief Read mode: a row's other half came from a record (a_record) or was read live (no record). Any thread. */
+	/** @brief Free: a row's other half came from a record (a_record) or was read live (no record). Any thread. */
 	void NoteRead(bool a_record, ReadKind a_kind) noexcept;
 
 	/** @brief Where an observed row was sampled. */
@@ -200,7 +200,7 @@ namespace DCLF::ScenePublish
 	void ObserveLight(const RE::BSLight& a_light);
 
 	/**
-	* @brief Read mode, main thread: a_light's values from the newest step's record, for Light Limit Fix's capture. False for a light the main
+	* @brief Free, main thread: a_light's values from the newest step's record, for Light Limit Fix's capture. False for a light the main
 	* thread writes (the player's, a projectile's), which is read live, and for a light the step has no record of (added after the seal).
 	*/
 	bool ReadLight(const RE::BSLight& a_light, LightRecord& a_out);

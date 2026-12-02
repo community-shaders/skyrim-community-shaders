@@ -17,48 +17,27 @@ namespace Simulation::Publication
 	{
 		constexpr std::array<const char*, kFamilies> kFamilyNames{ "actors", "objects", "scene" };
 
-		struct Settings
+		/** @brief CS_SIM_SNAPSHOT: unset or free is free, observe is observe; anything else (the retired off and read) is fatal. */
+		Mode Read()
 		{
-			Mode mode = Mode::Off;
-			std::array<bool, kFamilies> families{};
-		};
-
-		Settings Read()
-		{
-			Settings settings;
-			// Unset is free, the default; off turns the publication off.
 			const auto value = Switches::Value("CS_SIM_SNAPSHOT");
 			if (value.empty() || value == "free")
-				settings.mode = Mode::Free;
-			else if (value == "observe")
-				settings.mode = Mode::Observe;
-			else if (value == "read")
-				settings.mode = Mode::Read;
-			else if (value != "off")
-				logger::warn("[SimPub] CS_SIM_SNAPSHOT={} is not off, observe, read or free; off", value);
-			const auto list = Switches::List("CS_SIM_SNAPSHOT_FAMILIES");
-			if (list.empty())
-				settings.families.fill(true);
-			for (const auto& name : list) {
-				bool known = false;
-				for (std::size_t f = 0; f < kFamilies; ++f)
-					if (name == kFamilyNames[f]) {
-						settings.families[f] = true;
-						known = true;
-					}
-				if (!known)
-					logger::warn("[SimPub] CS_SIM_SNAPSHOT_FAMILIES names {}, which is not actors, objects or scene; ignored", name);
-			}
-			return settings;
+				return Mode::Free;
+			if (value == "observe")
+				return Mode::Observe;
+			RenderGraph::Fatal("simulation snapshot", fmt::format("CS_SIM_SNAPSHOT={} is not free or observe. The copy group's locks that off and read used are removed "
+															  "(lockremove.md); unset it",
+															  value));
+			return Mode::Free;
 		}
 
-		const Settings& Get()
+		Mode Get()
 		{
-			static const Settings settings = Read();
-			return settings;
+			static const Mode mode = Read();
+			return mode;
 		}
 
-		// Cleared at install when the lane cannot seal steps (VR, other runtimes).
+		// Cleared at install when the lane cannot seal steps (AE 1.7.104, or Main::Update's sites patched by another plugin).
 		std::atomic<bool> g_usable{ true };
 
 		std::array<Hooks, kFamilies> g_hooks{};
@@ -76,7 +55,7 @@ namespace Simulation::Publication
 			step->id = g_sealed;
 			bool changed = !g_current || g_current->id != g_sealed;
 			for (std::size_t f = 0; f < kFamilies; ++f) {
-				if (!g_hooks[f].take || !Publishes(static_cast<Family>(f)))
+				if (!g_hooks[f].take || GetMode() == Mode::Off)
 					continue;
 				step->tables[f] = g_hooks[f].take(a_seal, g_sealed);
 				changed = changed || !g_current || g_current->tables[f] != step->tables[f];
@@ -99,28 +78,27 @@ namespace Simulation::Publication
 
 	Mode GetMode() noexcept
 	{
-		return g_usable.load(std::memory_order_relaxed) ? Get().mode : Mode::Off;
+		return g_usable.load(std::memory_order_relaxed) ? Get() : Mode::Off;
 	}
 
-	bool Publishes(Family a_family) noexcept
+	bool Publishes(Family) noexcept
 	{
-		return GetMode() != Mode::Off && Get().families[static_cast<std::size_t>(a_family)];
+		return GetMode() != Mode::Off;
 	}
 
-	bool Observes(Family a_family) noexcept
+	bool Observes(Family) noexcept
 	{
-		return GetMode() == Mode::Observe && Publishes(a_family);
+		return GetMode() == Mode::Observe;
 	}
 
-	bool Reads(Family a_family) noexcept
+	bool Reads(Family) noexcept
 	{
-		const auto mode = GetMode();
-		return (mode == Mode::Read || mode == Mode::Free) && Publishes(a_family);
+		return GetMode() == Mode::Free;
 	}
 
 	bool Free() noexcept
 	{
-		return GetMode() == Mode::Free;
+		return GetMode() != Mode::Off;
 	}
 
 	const char* Name(Family a_family) noexcept
@@ -140,7 +118,7 @@ namespace Simulation::Publication
 			return;
 		const auto start = std::chrono::steady_clock::now();
 		for (std::size_t f = 0; f < kFamilies; ++f)
-			if (g_hooks[f].beforeSeal && Publishes(static_cast<Family>(f)))
+			if (g_hooks[f].beforeSeal)
 				g_hooks[f].beforeSeal();
 		++g_sealed;
 		Store(Make(true));
@@ -177,23 +155,15 @@ namespace Simulation::Publication
 
 	void Install()
 	{
-		const auto& settings = Get();
-		if (settings.mode == Mode::Off)
-			return;
-		// Free drops the locks, so a family on the old path would read without one.
-		if (settings.mode == Mode::Free && !std::ranges::all_of(settings.families, [](bool a_on) { return a_on; }))
-			RenderGraph::Fatal("simulation snapshot", "CS_SIM_SNAPSHOT=free needs every family in CS_SIM_SNAPSHOT_FAMILIES (actors, objects and scene)");
+		const auto mode = Get();
 		if (!Simulation::Lane::Available()) {
 			g_usable.store(false, std::memory_order_relaxed);
-			logger::warn("[SimPub] the simulation lane is not installed on this runtime, so no step is sealed; CS_SIM_SNAPSHOT is off");
+			logger::warn("[SimPub] the simulation lane is not installed on this runtime, so no step is sealed: CS's readers read the engine under the copy "
+						 "group's gate (Snapshot/CopyGroup.h)");
 			return;
 		}
-		std::string families;
-		for (std::size_t f = 0; f < kFamilies; ++f)
-			if (settings.families[f])
-				families += fmt::format("{}{}", families.empty() ? "" : ",", kFamilyNames[f]);
 		::Testing::RegisterExitReport([] { logger::info("{}", StatsLine()); });
-		logger::info("[SimPub] simulation snapshot: {} for {}", settings.mode == Mode::Observe ? "observe" : settings.mode == Mode::Read ? "read" : "free", families);
+		logger::info("[SimPub] simulation snapshot: {}", mode == Mode::Observe ? "observe" : "free");
 	}
 
 	std::string StatsLine()
@@ -204,7 +174,7 @@ namespace Simulation::Publication
 			seals ? g_sealNs.load(std::memory_order_relaxed) / 1000.0 / seals : 0.0, takes, takes ? g_takeNs.load(std::memory_order_relaxed) / 1000.0 / takes : 0.0,
 			g_made.load(std::memory_order_relaxed));
 		for (std::size_t f = 0; f < kFamilies; ++f)
-			if (g_hooks[f].stats && Publishes(static_cast<Family>(f)))
+			if (g_hooks[f].stats && GetMode() != Mode::Off)
 				out += fmt::format("; {}: {}", kFamilyNames[f], g_hooks[f].stats());
 		return out;
 	}

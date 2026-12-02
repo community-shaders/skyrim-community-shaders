@@ -198,6 +198,12 @@ game half, but nothing gates the engine on them: no barrier start, no stage rele
 
 ## 4. The switch
 
+**Now (2026-12-02, [lockremove.md](lockremove.md)):** `CS_SIM_SNAPSHOT` takes `free` (the default) or `observe` (the live reads and
+compares, which now race the lane's writers); `off` and `read` are fatal, and `CS_SIM_SNAPSHOT_FAMILIES` is gone. Where the lane is not
+installed (AE 1.7.104, or Main::Update's sites patched by another plugin) no step is sealed: that is not a mode but the lane-less
+fallback, where readers read the engine under the copy group's gate (L1, L3, L4; no tail, so no L2), logged once at install. The
+table below is the design as written.
+
 `CS_SIM_SNAPSHOT` (`cs.sim_snapshot`, kind Test while the leads work, then a behaviour switch with `free` as its default):
 
 | Value | Writers | Readers | Locks |
@@ -315,6 +321,13 @@ In this order, each step a commit, each checked by quick in four modes and crowd
 6. **Delete `off`** and the live sampling paths (`SampleRow` on live movers, the engine palette call). `observe` stays as the
    diagnostic.
 7. Docs: read-window-elimination.md, cpu-scheduling.md, the engine threading maps' CS side.
+
+**Done (lockremove.md, 2026-12-02).** Steps 1-3 were 355-357. Step 4: the housekeeping and capture windows and
+`OpenReadWindow`/`CloseReadWindow` are gone; `WriterScope`, `OpenWindow` and `CloseWindow` stay for U1's plugin windows (CBPC at
+Main::Update's entry, HDT-SMP from the temp effects call to the capture). Step 5: `ReleaseEngine`, `GuestStageEvent`, the update-end wait,
+the barrier callback and `pendingStage5` stay, taken only by the lane-less fallback; with the publication the seal releases the engine and
+nothing waits for the group (members still start at the render-safe barrier). Step 6: `off` and `read` are removed as settings; the live
+sampling paths stay for `observe` and the fallback.
 
 ## 8. Against the decision log
 

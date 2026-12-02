@@ -42,10 +42,10 @@ namespace DCLF::ScenePublish
 			while (at < a_value && !a_max.compare_exchange_weak(at, a_value, std::memory_order_relaxed)) {}
 		}
 
-		/** @brief Records are seeded at in-world attaches: under free (the sampling job reads no engine) and observe (which checks them). */
+		/** @brief Records are seeded at in-world attaches whenever the publication runs: the sampling job reads no engine (observe checks them). */
 		bool SeedsAtAttach()
 		{
-			return Publishing() && (Simulation::Publication::Free() || Simulation::Publication::Observes(Family::Scene));
+			return Publishing();
 		}
 
 		// ---- The records: the other half's inputs, written by the events on their threads ----
@@ -1933,9 +1933,6 @@ namespace DCLF::ScenePublish
 	{
 		if (!Publishing())
 			return;
-		// The bounds come from the actor and object families' publishes.
-		if (!Simulation::Publication::Publishes(Family::Actors) || !Simulation::Publication::Publishes(Family::Objects))
-			::RenderGraph::Fatal("simulation snapshot", "the scene family needs the actor and object families (CS_SIM_SNAPSHOT_FAMILIES): their publishes carry the bounds it keeps");
 		Simulation::Publication::RegisterFamily(Family::Scene, { .take = &Take, .beforeSeal = nullptr, .stats = &Stats });
 		logger::info("[SimPub] scene: the placement rows' other half (sun entry, fade node, forward sort) of FrameValues' kept geometries, kept from DCLF's "
 					 "scene events and the writers' publishes, composed at the seal");
@@ -2003,15 +2000,11 @@ namespace DCLF::ScenePublish
 	{
 		if (!Publishing())
 			return;
-		// Free: no copy group holds the engine's writers while this job runs. The records seeded at the attaches serve; a set with an entry
-		// they miss is seeded by the seal (at the sync point, lane jobs done).
-		if (Simulation::Publication::Free()) {
-			a_kept.seedAtSeal = !AdoptSeeded(a_kept, SeededSet().get());
-			if (!a_kept.seedAtSeal)
-				g_stats.setsFromRecords.fetch_add(1, std::memory_order_relaxed);
-			return;
-		}
-		a_kept.seeded = Seed(a_kept, SeededSet().get(), false);
+		// No copy group holds the engine's writers while this job runs. The records seeded at the attaches serve; a set with an entry they
+		// miss is seeded by the seal (at the sync point, lane jobs done).
+		a_kept.seedAtSeal = !AdoptSeeded(a_kept, SeededSet().get());
+		if (!a_kept.seedAtSeal)
+			g_stats.setsFromRecords.fetch_add(1, std::memory_order_relaxed);
 	}
 
 	bool ComposeNow(const RE::BSGeometry& a_geometry, const void* a_listedRoot, bool a_layer, OtherHalf& a_out)

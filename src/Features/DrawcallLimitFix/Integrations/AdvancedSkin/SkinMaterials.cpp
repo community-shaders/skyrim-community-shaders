@@ -117,7 +117,7 @@ namespace DCLF::Integrations::AdvancedSkin
 			return key;
 		}
 
-		/** @brief KeyOf from a surface record (read mode): the same fields, no engine read. */
+		/** @brief KeyOf from a surface record (free): the same fields, no engine read. */
 		SurfaceKey KeyOf(RE::BSGeometry* a_geometry, const Skin::SurfaceInputs& a_inputs, bool a_active)
 		{
 			SurfaceKey key{ .geometry = a_geometry, .active = a_active };
@@ -444,7 +444,7 @@ namespace DCLF::Integrations::AdvancedSkin
 		}
 
 		// a_slot's row now. Views still being imported are left out, so their flags and the detail switch are off until they arrive.
-		// a_recorded: the geometry's surface record (read mode), which replaces every engine read.
+		// a_recorded: the geometry's surface record (free), which replaces every engine read.
 		std::uint32_t ResolveMaterialSlot(MaterialState& a_state, Skin& a_skin, RE::BSGeometry* a_geometry, MaterialSlotState& a_slot,
 			const Skin::SurfaceInputs* a_recorded)
 		{
@@ -523,7 +523,7 @@ namespace DCLF::Integrations::AdvancedSkin
 			state.walkedAt = state.captures;
 			state.pending = false;
 			const auto geometry = a_capture.objectGeometry;
-			// The simulation publication (snapact2.md): read mode keys and resolves an actor's slot from its surface record, observe
+			// The simulation publication (snapact2.md): free keys and resolves an actor's slot from its surface record, observe
 			// compares the live surface with the newest record.
 			const auto step = Simulation::Publication::Newest();
 			const auto* records = WriterPublish::ReadActors(step.get());

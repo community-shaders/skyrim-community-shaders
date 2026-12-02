@@ -12,8 +12,8 @@
 * Native only. Guest and D3D11 keep the engine's writes. In native the engine's own writes are turned off where that is
 * safe, so each value has one producer, and the cadence test mode's skipped updates get the same values as rendered ones.
 *
-* - S1: render stages 5 to 9 of the main thread's set are signalled at the update's copy group's end (Snapshot/CopyGroup.h), not
-*   inside the render half.
+* - S1: render stages 5 to 9 of the main thread's set are signalled at the update's copy group's seal, the capture's end (or at
+*   the group's end where it gates, Snapshot/CopyGroup.h), not inside the render half. "The group's end" below means that point.
 * - S2: gFrameCounter (State+0x4C) moves once per game update, at the group's end, not in Renderer::End.
 * - S4: the main thread's render-unsafe bit is cleared at the group's end, not after the world draw.
 * - S5: the fade enable globals come back on 20 world updates after a teleport, counted here, not in Main::Draw.
@@ -76,8 +76,8 @@ namespace Snapshot::SideEffects
 	void AtSeal(std::uint32_t a_renders);
 
 	/**
-	* @brief The thread that ends the update's copy group: S7 and S8, the main thread's render-unsafe bit, the frame counter, then
-	* stage events 5-9 of the main thread's set, in that order. Native only. It runs once per update, after AtSeal's update's
+	* @brief The main thread at the update's copy group's seal (or, where the group gates, the thread that ends it): S7 and S8, the
+	* main thread's render-unsafe bit, the frame counter, then stage events 5-9 of the main thread's set, in that order. Native only. It runs once per update, after AtSeal's update's
 	* capture, and the main thread does not pass the update's frame-job wait before it.
 	*/
 	void AfterGroup();

@@ -414,7 +414,7 @@ namespace DCLF::WriterPublish
 			};
 			std::array<SourceCounts, kSources> sourceCounts;
 			std::atomic<std::uint64_t> g_dirtyMarks{ 0 }, g_dirtyForeign{ 0 }, g_republished{ 0 }, g_takes{ 0 }, g_merged{ 0 }, g_indexRebuilds{ 0 }, g_unpublished{ 0 };
-			// Read mode: listed actor geometries whose row and palette came from records, and those read live.
+			// Free: listed actor geometries whose row and palette came from records, and those read live.
 			std::atomic<std::uint64_t> g_readRows{ 0 }, g_readPalettes{ 0 }, g_livePalettes{ 0 };
 			std::array<std::array<std::atomic<std::uint32_t>, 8>, kSources> g_shown{};
 
@@ -1217,7 +1217,7 @@ namespace DCLF::WriterPublish
 			std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(Controller::kCount)> g_propertyRows{}, g_propertyMismatches{}, g_propertyLag{}, g_propertySwapped{};
 			std::array<std::atomic<std::uint32_t>, static_cast<std::size_t>(Controller::kCount)> g_propertyShown{};
 
-			// The values each property published last: read mode's source (latest wins). Most controller updates leave the shading
+			// The values each property published last: free's source (latest wins). Most controller updates leave the shading
 			// inputs as they were (a UV scroll, a colour at rest), and those publish nothing.
 			struct LastShard
 			{
