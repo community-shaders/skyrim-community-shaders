@@ -119,6 +119,42 @@ struct Skin : Feature
 	 * whose draws never reach SetupGeometry. Observes the geometry, so a new one is prepared at the next Prepass. Render thread.
 	 */
 	GeometryMaterial ResolveGeometryMaterial(RE::BSGeometry* a_geometry, RE::BSShaderProperty* a_property);
+
+	/**
+	* @brief Everything ResolveGeometryMaterial and the owner check read from a geometry's engine state, taken at once: the simulation
+	* publication's surface record (snapact2.md), made where the actor's record is made. Pointers are keys, never followed.
+	*/
+	struct SurfaceInputs
+	{
+		const void* property = nullptr;
+		const void* material = nullptr;
+		const void* textureSet = nullptr;
+		const void* diffuse = nullptr;
+		const void* normal = nullptr;
+		const void* parent = nullptr;
+		const void* alpha = nullptr;
+		std::uint64_t flags = 0;  // the property's flags
+		bool blending = false;    // the alpha property blends
+		bool compatible = false;  // SkinMaterials::IsCompatible
+		RE::ActorHandle owner;    // SkinSurfaces::Owner (compatible surfaces only)
+		// Compatible surfaces only:
+		bool overlay = false;  // SkinSurfaces::IsRaceMenuOverlay
+		bool head = false;
+		bool thickness = false;
+		std::string target;  // SkinCharacters::TargetOf(owner).key
+		std::string diffuseKey;
+		std::string normalKey;
+
+		/** @brief The pointers, flags and owner: the strings and part flags follow from them. */
+		bool SameKeys(const SurfaceInputs& a_other) const;
+		bool operator==(const SurfaceInputs&) const = default;
+	};
+	/** @brief The keys, flags and owner of a_geometry's surface. Any thread that may read the geometry. */
+	static void ReadSurfaceKeys(RE::BSGeometry* a_geometry, SurfaceInputs& a_out);
+	/** @brief The whole surface: ReadSurfaceKeys, then the texture keys, part flags and target. */
+	static SurfaceInputs ReadSurface(RE::BSGeometry* a_geometry);
+	/** @brief ResolveGeometryMaterial from a surface record instead of the engine. a_geometry is a key the entry holds. Locked. */
+	GeometryMaterial ResolveGeometryMaterial(RE::BSGeometry* a_geometry, const SurfaceInputs& a_inputs);
 	/**
 	 * @brief Changes whenever ResolveGeometryMaterial could return something else for a geometry whose property, material,
 	 * textures and parent are unchanged. Drawcall Limit Fix keeps a geometry's material until it changes. Render thread.
@@ -152,7 +188,9 @@ private:
 	struct GeometryEntry
 	{
 		RE::NiPointer<RE::BSGeometry> geometry;
-		RE::NiPointer<RE::BSShaderProperty> property;
+		RE::NiPointer<RE::BSShaderProperty> property;  ///< Held when observed live; null when observed from a surface record.
+		const void* propertyKey = nullptr;
+		bool compatible = false;  ///< The surface record's IsCompatible, for an entry observed from it.
 		const RE::BSShaderMaterial* materialPointer = nullptr;
 		const RE::BSTextureSet* textureSet = nullptr;
 		const RE::NiSourceTexture* diffuse = nullptr;
@@ -178,7 +216,7 @@ private:
 	 * @brief Marks the entries whose actor no longer owns the geometry, or whose property is not compatible: walks actors' 3D and
 	 * reads properties, so it is game-side work. Native runs it at the snapshot capture, guest at Prepass.
 	 */
-	void RevalidateOwners();
+	void RevalidateOwners(const Snapshot::FrameSnapshot* a_snapshot = nullptr);
 	/** @brief Drops entries no draw observed for 600 render frames. Game side in native (the capture), Prepass in guest. Locked. */
 	void PruneGeometries();
 	/** @brief Whether a_entry is stale: its actor no longer owns a_geometry, or its property is not compatible. Game-side reads, no lock. */
@@ -303,6 +341,8 @@ private:
 	void Prepare(GeometryEntry& a_entry, const SkinCharacters::State& a_state);
 	SkinData MakeData(const SkinMaterials::Material& a_material, bool a_head) const;
 	GeometryEntry& Observe(RE::BSGeometry* a_geometry, RE::BSShaderProperty* a_property);
+	GeometryEntry& Observe(RE::BSGeometry* a_geometry, const SurfaceInputs& a_inputs);
+	GeometryMaterial MaterialOf(GeometryEntry& a_entry, GeometryMaterial a_result);
 
 	// Editor
 	bool EditorDirty() const;
@@ -347,6 +387,8 @@ private:
 	void DrawEditorDialogs();
 	void DrawGlobalSettings();
 	float GetWaterHeight(const RE::TESObjectREFR* a_ref, const RE::NiPoint3& a_pos);
+	/** @brief GetWaterHeight with the reference's own water height already read (a_own; -NI_INFINITY when it has none). */
+	static float WaterHeightAt(float a_own, const RE::NiPoint3& a_pos);
 	struct Hooks
 	{
 		struct SetupGeometry

@@ -103,6 +103,9 @@ independently.
    - The director checks it against the decisions so far and logs it; only a call that is clearly the user's waits for them.
 2. **Implementation leads**, at most 3, by writer family, behind a switch. It turns on by default once crowd-anim, combat,
    movement and the four modes' quick pass, with the read-window waits measured near zero.
+2b. **Event-driven, hooks in SWF** (user, 2026-12-02): the publication feeds DCLF's event-driven scene from SceneEvents/SWF and
+   never walks the scene on the main thread; new writer hooks (fade-in writer, Animated cell object update's end, the material
+   controllers) are SceneWriterFramework hook families CS subscribes to, not CS-local detours. Lead C2 (snapscene2) does this first.
 3. **Remove the copy group and read windows** once nothing uses them.
 
 ## Phase 4: the Havok world split
