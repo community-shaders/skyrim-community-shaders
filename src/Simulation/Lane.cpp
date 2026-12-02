@@ -294,9 +294,11 @@ namespace Simulation::Lane
 				kPostProcess,
 				kFaceMorphing,
 				kPostReset,
+				kVmRenderSafe,  // async only
+				kIo,            // async only
 				kJobs
 			};
-			constexpr const char* kJobNames[kJobs] = { "Garbage", "Ref movement", "Havok reset", "Poll controls", "Post process", "Face morphing", "Post reset" };
+			constexpr const char* kJobNames[kJobs] = { "Garbage", "Ref movement", "Havok reset", "Poll controls", "Post process", "Face morphing", "Post reset", "VM render-safe", "IO" };
 			std::array<std::atomic<std::uint32_t>, kJobs> g_deferred{};
 			std::array<std::atomic<std::uint64_t>, kJobs> g_skipped{};
 			// Non render-safe AI's two calls after its actor list.
@@ -311,6 +313,22 @@ namespace Simulation::Lane
 			// Runs on the writer's thread once its outermost writer span ends, after the read window may open (AfterWriter).
 			void (*g_afterWriter)() = nullptr;
 
+			// CS_HAVOK_SPLIT=async (havokasync.md): the Havok step and the rest of list 4 from Cell animations on run in the tail too. The
+			// lane pass waits only for list 4's rows before Cell animations; list 4's end then comes beside a main pass, and the main
+			// thread runs the head jobs at its next tick or join. VM render-safe and IO wait for the join. Cell animations and each
+			// actor's Ragdoll post physics are gated writers (the read window, a stopgap until the publication's `free`), except the
+			// step proper, which writes only Havok state.
+			bool g_async = false;                       // the async hooks are in
+			std::atomic<bool> g_stepAsync{ false };     // this overlapped step runs its Havok step in the tail
+			std::atomic<std::uint32_t> g_preStep{ 0 };  // Cell animations was reached: list 4's rows before it are done
+			bool g_headRun = false;                     // main thread: this step's head jobs ran
+			std::atomic<std::uint64_t> g_list4DoneNs{ 0 };
+			// Cell animations' writer span: 1 holds a count, 2 let it go for the step proper.
+			std::atomic<int> g_cellScope{ 0 };
+			std::uint32_t g_playerHandle = 0;                     // the player's handle, for its Ragdoll post physics
+			std::atomic<bool> g_playerRagdollPending{ false };  // the player's Ragdoll post physics waits for the join
+			bool g_flipPatched = false;                           // Main::Update's TexcoordOffset flip is CS's (BeginPass, the join)
+
 			struct Stats
 			{
 				std::atomic<std::uint64_t> steps{ 0 }, joins{ 0 }, joinsAtLane{ 0 }, joinsDone{ 0 }, joinsSpecial{ 0 }, joinsIdle{ 0 }, joinsOther{ 0 }, joinsWaited{ 0 };
@@ -321,6 +339,9 @@ namespace Simulation::Lane
 				std::atomic<std::uint64_t> windowBreaches{ 0 };
 				// The tail's last writer's end, after the lane pass released it, summed over steps (how long the tail ran beside main passes).
 				std::atomic<std::uint64_t> tailNs{ 0 }, tailMaxNs{ 0 };
+				// Async: steps, head jobs at a tick or a join and their delay after list 4's end, the step proper's writer span taken back.
+				std::atomic<std::uint64_t> asyncSteps{ 0 }, headsAtTick{ 0 }, headsAtJoin{ 0 }, headDelayNs{ 0 }, headDelayMaxNs{ 0 }, joinList4Waits{ 0 }, joinList4Ns{ 0 };
+				std::atomic<std::uint64_t> stepPauses{ 0 }, stepResumeWaits{ 0 }, stepResumeNs{ 0 }, playerRagdolls{ 0 }, flipsAtJoin{ 0 };
 			};
 			Stats g_stats;
 			std::atomic<std::uint64_t> g_releaseNs{ 0 }, g_lastWriterEndNs{ 0 };
@@ -489,13 +510,14 @@ namespace Simulation::Lane
 				kAnimCopy,
 				kHavokCopy,
 				kStepCopy,
+				kStepSizeCopy,  // async only
 				kCopies
 			};
 			struct CaveState
 			{
 				std::uint32_t mainThread = 0;  // +0
 				std::uint32_t laneOn = 0;      // +4
-				float copies[kCopies]{};       // +8: delta, QFrameAnimTime, the Havok frame delta, the Havok step time
+				float copies[kCopies]{};       // +8: delta, QFrameAnimTime, the Havok frame delta, the Havok step time, its step size
 			};
 			CaveState g_cave;
 			std::uint32_t g_cavesPatched = 0;
@@ -520,7 +542,22 @@ namespace Simulation::Lane
 				{ 29618, 30450, 0x80, kDeltaCopy, 1 },   // the path manager's timer (Path update, list 5): subss
 			} };
 
-			/** @brief `movss` or `subss xmmN, [rip+disp32]` at a_at, reading a_global: its length (8 or 9), else 0. */
+			// Async (havokasync.md): the step itself and Cell animations run beside main passes, whose UpdateTimeManager rewrites the Havok
+			// time globals and QFrameAnimTime. Patched only with CS_HAVOK_SPLIT=async; a count that differs turns async off, not the tail.
+			struct AsyncReadSite
+			{
+				int se, ae;
+				std::uint32_t limitSe, limitAe;  // the function's length
+				Copy copy;
+				std::uint32_t expectedSe, expectedAe;
+			};
+			constexpr std::array<AsyncReadSite, 3> kAsyncReadSites{ {
+				{ 76018, 77851, 0x671, 0x82E, kStepCopy, 4, 4 },      // the step (bhkWorld slot 0x32): the time it advances
+				{ 76018, 77851, 0x671, 0x82E, kStepSizeCopy, 5, 6 },  // and its psi-step size (one of them an addss)
+				{ 38111, 39067, 0xC0, 0xC0, kAnimCopy, 1, 1 },        // Cell animations' QFrameAnimTime argument
+			} };
+
+			/** @brief `movss`, `addss` or `subss xmmN, [rip+disp32]` at a_at, reading a_global: its length (8 or 9), else 0. */
 			std::uint32_t ReadsGlobal(std::uintptr_t a_at, const void* a_global)
 			{
 				const auto* b = reinterpret_cast<const std::uint8_t*>(a_at);
@@ -532,7 +569,7 @@ namespace Simulation::Lane
 						return 0;
 					++i;
 				}
-				if (b[i] != 0x0F || (b[i + 1] != 0x10 && b[i + 1] != 0x5C) || (b[i + 2] & 0xC7) != 0x05)
+				if (b[i] != 0x0F || (b[i + 1] != 0x10 && b[i + 1] != 0x58 && b[i + 1] != 0x5C) || (b[i + 2] & 0xC7) != 0x05)
 					return 0;
 				const auto length = i + 7;
 				const auto target = a_at + length + static_cast<std::intptr_t>(*reinterpret_cast<const std::int32_t*>(a_at + i + 3));
@@ -583,7 +620,7 @@ namespace Simulation::Lane
 			}
 
 			/** @brief Finds every read and checks the counts; patches only when all match. Plugin load, main thread. */
-			bool PatchReads(const void* a_delta, const void* a_anim, const void* a_havok, const void* a_step)
+			bool PatchReads(const void* a_delta, const void* a_anim, const void* a_havok, const void* a_step, const void* a_stepSize)
 			{
 				struct Found
 				{
@@ -593,9 +630,12 @@ namespace Simulation::Lane
 					const void* global;
 				};
 				std::vector<Found> found;
+				const auto globalOf = [&](Copy a_copy) -> const void* {
+					return a_copy == kDeltaCopy ? a_delta : a_copy == kAnimCopy ? a_anim : a_copy == kHavokCopy ? a_havok : a_copy == kStepCopy ? a_step : a_stepSize;
+				};
 				for (const auto& site : kReadSites) {
 					const auto start = REL::RelocationID(site.se, site.ae).address();
-					const void* global = site.copy == kDeltaCopy ? a_delta : site.copy == kAnimCopy ? a_anim : site.copy == kHavokCopy ? a_havok : a_step;
+					const void* global = globalOf(site.copy);
 					std::uint32_t count = 0;
 					for (std::uint32_t off = 0; off < site.limit; ++off)
 						if (const auto length = ReadsGlobal(start + off, global)) {
@@ -609,11 +649,38 @@ namespace Simulation::Lane
 						return false;
 					}
 				}
+				if (g_async) {
+					std::vector<Found> extra;
+					bool match = true;
+					for (const auto& site : kAsyncReadSites) {
+						const auto start = REL::RelocationID(site.se, site.ae).address();
+						const auto limit = REL::Module::IsAE() ? site.limitAe : site.limitSe;
+						const auto expected = REL::Module::IsAE() ? site.expectedAe : site.expectedSe;
+						const void* global = globalOf(site.copy);
+						std::uint32_t count = 0;
+						for (std::uint32_t off = 0; off < limit; ++off)
+							if (const auto length = ReadsGlobal(start + off, global)) {
+								extra.push_back({ start + off, length, site.copy, global });
+								++count;
+								off += length - 1;
+							}
+						if (count != expected) {
+							logger::error("[Lane] tail: function {} has {} reads of its time global, not {}; CS_HAVOK_SPLIT=async acts as queue",
+								REL::Module::IsAE() ? site.ae : site.se, count, expected);
+							match = false;
+						}
+					}
+					if (match)
+						found.insert(found.end(), extra.begin(), extra.end());
+					else
+						g_async = false;
+				}
 				static SKSE::Trampoline trampoline("CS simulation lane tail");
 				trampoline.create(found.size() * 96);
 				for (const auto& read : found) {
 					// With the Havok input set, the keyframed drive (SE 76268 / AE 78100) runs on the stepping thread with the step's own time.
-					if (read.global == a_step && Physics::QueueOn())
+					// Async steps in the tail, beside main passes that rewrite the global: it reads the lane step's copy there too.
+					if (read.copy == kStepCopy && Physics::QueueOn() && !g_async)
 						continue;
 					const auto code = CaveCode(read.at, read.length, read.copy, read.global);
 					auto* cave = static_cast<std::uint8_t*>(trampoline.allocate(code.size()));
@@ -712,7 +779,15 @@ namespace Simulation::Lane
 				Tail::g_cave.copies[Tail::kAnimCopy] = game;
 				Tail::g_cave.copies[Tail::kHavokCopy] = g_havokFrameDelta ? *g_havokFrameDelta : game;
 				Tail::g_cave.copies[Tail::kStepCopy] = g_havokFrameDelta ? g_havokFrameDelta[-1] : game;
+				Tail::g_cave.copies[Tail::kStepSizeCopy] = g_havokFrameDelta ? g_havokFrameDelta[1] : game;
 				Tail::g_cave.laneOn = (Tail::g_debug & 2) ? 0 : 1;
+				// Async: this step's Havok step runs in the tail.
+				const bool async = Tail::g_async && Physics::AsyncOn();
+				if (async) {
+					auto* player = RE::PlayerCharacter::GetSingleton();
+					Tail::g_playerHandle = player ? player->GetHandle().native_handle() : 0;
+				}
+				Tail::g_stepAsync.store(async, std::memory_order_release);
 				Tail::g_step.store(true, std::memory_order_release);
 			}
 		}
@@ -738,7 +813,9 @@ namespace Simulation::Lane
 			{
 				static void thunk(void* a_data)
 				{
-					if (g_step.load(std::memory_order_acquire) && !(J <= kHavokReset && (g_debug & 4))) {
+					const bool defer = J >= kVmRenderSafe ? g_stepAsync.load(std::memory_order_acquire) :
+					                                        g_step.load(std::memory_order_acquire) && !(J <= kHavokReset && (g_debug & 4));
+					if (defer) {
 						g_deferred[J].fetch_add(1, std::memory_order_acq_rel);
 						g_skipped[J].fetch_add(1, std::memory_order_relaxed);
 						return;
@@ -754,8 +831,10 @@ namespace Simulation::Lane
 				static void thunk(void* a_data)
 				{
 					if (g_step.load(std::memory_order_acquire)) {
+						g_list4DoneNs.store(NowNs(), std::memory_order_relaxed);
 						g_list4Done.store(1, std::memory_order_release);
 						g_list4Done.notify_all();
+						// Async: the main thread runs the head jobs at its next tick or join.
 						g_headDone.wait(0, std::memory_order_acquire);
 					}
 					func(a_data);
@@ -811,6 +890,85 @@ namespace Simulation::Lane
 				{
 					const WriterScope scope;
 					func(a_handle);
+				}
+				static inline REL::Relocation<decltype(thunk)> func;
+			};
+
+			/** @brief Takes a writer span's count back for the Cell animations job after the step proper: waits while a read window is open. */
+			void ResumeCellWriter()
+			{
+				std::uint64_t start = 0;
+				for (auto s = g_gate.load(std::memory_order_acquire);;) {
+					if (s & kOpen) {
+						if (!start) {
+							start = NowNs();
+							g_stats.stepResumeWaits.fetch_add(1, std::memory_order_relaxed);
+						}
+						g_gate.wait(s, std::memory_order_acquire);
+						s = g_gate.load(std::memory_order_acquire);
+						continue;
+					}
+					if (g_gate.compare_exchange_weak(s, s + 1, std::memory_order_acq_rel, std::memory_order_acquire))
+						break;
+				}
+				if (start)
+					g_stats.stepResumeNs.fetch_add(NowNs() - start, std::memory_order_relaxed);
+			}
+
+			/**
+			* @brief Async: the Cell animations job (SE 38111 / AE 39067), list 4's first row after its sync. Reaching it releases the lane
+			* pass (its rows before are done) and starts the tail; the step waits for Physics' start rule, then the job runs as a gated
+			* writer whose span lets go during the step proper.
+			*/
+			struct CellAnimations
+			{
+				static void thunk(void* a_data)
+				{
+					if (!g_stepAsync.load(std::memory_order_acquire)) {
+						func(a_data);
+						return;
+					}
+					g_releaseNs.store(NowNs(), std::memory_order_relaxed);
+					g_lastWriterEndNs.store(0, std::memory_order_relaxed);
+					// Before the release: this job's writer span and the main thread's next pass must see the tail outstanding.
+					g_outstanding.store(true, std::memory_order_release);
+					if (g_watch.armed) {
+						g_watch.windows.fetch_add(1, std::memory_order_relaxed);
+						g_watch.window.store(true, std::memory_order_release);
+					}
+					g_preStep.store(1, std::memory_order_release);
+					g_preStep.notify_all();
+					Physics::StepWindowOpen();
+					g_stats.asyncSteps.fetch_add(1, std::memory_order_relaxed);
+					{
+						const WriterScope scope;
+						g_cellScope.store(t_counted ? 1 : 0, std::memory_order_release);
+						func(a_data);
+						// The step proper ended inside the job, or the job ran no step: the span's count is held again before it ends.
+						if (g_cellScope.exchange(0, std::memory_order_acq_rel) == 2)
+							ResumeCellWriter();
+					}
+					Physics::StepWindowClose();
+				}
+				static inline REL::Relocation<decltype(thunk)> func;
+			};
+
+			/**
+			* @brief Async: one actor's Ragdoll post physics (SE 40431 / AE 41447, by handle), a gated writer of its 3D root. The player's
+			* waits for the join: the main thread's Player3D writes the player's 3D beside the tail.
+			*/
+			struct RagdollActor
+			{
+				static std::uintptr_t thunk(std::uintptr_t a_handle, std::uintptr_t a_b, std::uintptr_t a_c, std::uintptr_t a_d)
+				{
+					if (!g_stepAsync.load(std::memory_order_acquire))
+						return func(a_handle, a_b, a_c, a_d);
+					if (g_playerHandle && static_cast<std::uint32_t>(a_handle) == g_playerHandle) {
+						g_playerRagdollPending.store(true, std::memory_order_release);
+						return 0;
+					}
+					const WriterScope scope;
+					return func(a_handle, a_b, a_c, a_d);
 				}
 				static inline REL::Relocation<decltype(thunk)> func;
 			};
@@ -879,6 +1037,42 @@ namespace Simulation::Lane
 				Other      // a test command, a mounted player, a mode change, a pause
 			};
 
+			/**
+			* @brief Main thread, async: list 4 ended in the tail and the serving thread waits at its end. The head jobs run in their place
+			* (before list 5), with the lane step's time and on set 0 as rw-b5c's lane pass ran them; then list 5 starts.
+			*/
+			void RunHead(bool a_atJoin)
+			{
+				if (g_headRun || !g_list4Done.load(std::memory_order_acquire))
+					return;
+				g_headRun = true;
+				const auto start = NowNs();
+				{
+					const AsJobThread asJob;
+					const float mainGame = *g_delta, mainReal = *g_realDelta, mainAnim = *g_frameAnimTime;
+					*g_delta = g_laneGame;
+					*g_realDelta = g_laneReal;
+					*g_frameAnimTime = g_laneGame;
+					if (!(g_debug & 4)) {
+						JobStub<kGarbage>::func(nullptr);
+						JobStub<kRefMovement>::func(nullptr);
+						JobStub<kHavokReset>::func(nullptr);
+					}
+					*g_delta = mainGame;
+					*g_realDelta = mainReal;
+					*g_frameAnimTime = mainAnim;
+				}
+				const auto end = NowNs();
+				g_stats.headNs.fetch_add(end - start, std::memory_order_relaxed);
+				(a_atJoin ? g_stats.headsAtJoin : g_stats.headsAtTick).fetch_add(1, std::memory_order_relaxed);
+				if (const auto done = g_list4DoneNs.load(std::memory_order_relaxed); done && start > done) {
+					g_stats.headDelayNs.fetch_add(start - done, std::memory_order_relaxed);
+					AddMax(g_stats.headDelayMaxNs, start - done);
+				}
+				g_headDone.store(1, std::memory_order_release);
+				g_headDone.notify_all();
+			}
+
 			/** @brief Main thread: waits for lists 5-7, then runs the deferred jobs in the lists' order with the step's time, then the sync point. */
 			void Join(JoinReason a_reason)
 			{
@@ -886,7 +1080,23 @@ namespace Simulation::Lane
 					return;
 				const auto start = NowNs();
 				const bool waited = !Finished();
+				const bool async = g_stepAsync.load(std::memory_order_acquire);
+				if (async) {
+					// The tail's Cell animations writer waits while a read window is open, and its step for a player phase: neither may hold
+					// the join. Then list 4's end needs the head jobs.
+					CloseWindow();
+					Physics::JoinBegin();
+					if (!g_list4Done.load(std::memory_order_acquire)) {
+						const auto list4 = NowNs();
+						g_list4Done.wait(0, std::memory_order_acquire);
+						g_stats.joinList4Waits.fetch_add(1, std::memory_order_relaxed);
+						g_stats.joinList4Ns.fetch_add(NowNs() - list4, std::memory_order_relaxed);
+					}
+					RunHead(true);
+				}
 				RenderGraph::Engine::MainTick::WaitForFrameJobsOriginal();
+				if (async)
+					Physics::JoinEnd();
 				const auto joined = NowNs();
 				// The tail's last writer ended before the join; how long the tail ran after the lane pass released it.
 				if (const auto release = g_releaseNs.load(std::memory_order_relaxed)) {
@@ -899,6 +1109,9 @@ namespace Simulation::Lane
 				g_step.store(false, std::memory_order_release);
 				g_list4Done.store(0, std::memory_order_relaxed);
 				g_headDone.store(0, std::memory_order_relaxed);
+				g_preStep.store(0, std::memory_order_relaxed);
+				g_headRun = false;
+				g_stepAsync.store(false, std::memory_order_release);
 				g_cave.laneOn = 0;
 				g_watch.window.store(false, std::memory_order_release);
 				{
@@ -908,6 +1121,18 @@ namespace Simulation::Lane
 					*g_delta = g_laneGame;
 					*g_realDelta = g_laneReal;
 					*g_frameAnimTime = g_laneGame;
+					// Async: what waited from list 4, in its order: the collision damage drain (Cell animations' end), the player's Ragdoll post
+					// physics, VM render-safe, IO.
+					if (async)
+						Physics::AtJoin();
+					if (g_playerRagdollPending.exchange(false, std::memory_order_acq_rel)) {
+						RagdollActor::func(g_playerHandle, 0, 0, 0);
+						g_stats.playerRagdolls.fetch_add(1, std::memory_order_relaxed);
+					}
+					for (auto n = g_deferred[kVmRenderSafe].exchange(0); n; --n)
+						JobStub<kVmRenderSafe>::func(nullptr);
+					for (auto n = g_deferred[kIo].exchange(0); n; --n)
+						JobStub<kIo>::func(nullptr);
 					if (g_aiPending.exchange(false, std::memory_order_acq_rel)) {
 						using Counter = void (*)(RE::ProcessLists*, bool);
 						static const auto counter = Fn<Counter>(40365, 41379);
@@ -937,6 +1162,11 @@ namespace Simulation::Lane
 				}
 				for (auto& count : g_deferred)
 					count.store(0, std::memory_order_relaxed);
+				// The tail's controllers (Cell animations) wrote the other texture transform buffer: the next pass's start flips to it.
+				if (async) {
+					g_flipOwed = true;
+					g_stats.flipsAtJoin.fetch_add(1, std::memory_order_relaxed);
+				}
 				SyncPoint(true, g_laneGame, g_laneReal);
 				const auto end = NowNs();
 				g_stats.joins.fetch_add(1, std::memory_order_relaxed);
@@ -960,6 +1190,14 @@ namespace Simulation::Lane
 			*/
 			bool WaitHook()
 			{
+				if (g_overlapPass && g_step.load(std::memory_order_acquire) && g_stepAsync.load(std::memory_order_acquire)) {
+					// Async: only list 4's rows before Cell animations; Cell animations itself started the tail.
+					const auto start = NowNs();
+					g_preStep.wait(0, std::memory_order_acquire);
+					g_stats.list4WaitNs.fetch_add(NowNs() - start, std::memory_order_relaxed);
+					g_stats.steps.fetch_add(1, std::memory_order_relaxed);
+					return true;
+				}
 				if (g_overlapPass && g_step.load(std::memory_order_acquire)) {
 					const auto start = NowNs();
 					g_list4Done.wait(0, std::memory_order_acquire);
@@ -992,6 +1230,8 @@ namespace Simulation::Lane
 					// A pass beside the tail: nothing of its own to wait for. A paused pass here is a defect of the join rules: join.
 					if (!g_pass.active)
 						Join(JoinReason::Other);
+					else if (g_stepAsync.load(std::memory_order_acquire))
+						RunHead(false);
 					return true;
 				}
 				return false;
@@ -1118,7 +1358,16 @@ namespace Simulation::Lane
 					s.joins.load(), s.joinsAtLane.load(), s.joinsDone.load(), s.joinsSpecial.load(), s.joinsIdle.load(), s.joinsOther.load(), s.joinsWaited.load(), s.joinWaitNs.load() / 1e6 / joins,
 					s.joinWorkNs.load() / 1e6 / joins, s.resetsSkipped.load(), s.uiPumps.load(), s.windows.load(), s.windowWaits.load(), s.windowWaitNs.load() / 1e6 / windows,
 					s.windowWaitMaxNs.load() / 1e6, s.writers.load(), s.writerWaits.load(), s.writerWaitNs.load() / 1e6, s.windowBreaches.load(), s.mountedJoins.load(), skipped, g_npcRootWrites.load(), g_nodeWrites.load(),
-					g_npcRootWritesBeside.load()) + WriteCallers();
+					g_npcRootWritesBeside.load()) +
+				       (g_async ? fmt::format("; async: {} steps, head jobs at a tick {} and at a join {} ({:.3f} ms after list 4's end on average, at most {:.3f}), joins that waited for "
+												  "list 4 {} ({:.3f} ms), step proper outside the writer span {} times ({} waited {:.3f} ms to take it back), player ragdoll post physics at the join {}, "
+												  "texture flips owed at the join {}",
+									  s.asyncSteps.load(), s.headsAtTick.load(), s.headsAtJoin.load(),
+									  s.headDelayNs.load() / 1e6 / (std::max<std::uint64_t>)(s.headsAtTick.load() + s.headsAtJoin.load(), 1), s.headDelayMaxNs.load() / 1e6,
+									  s.joinList4Waits.load(), s.joinList4Ns.load() / 1e6, s.stepPauses.load(), s.stepResumeWaits.load(), s.stepResumeNs.load() / 1e6,
+									  s.playerRagdolls.load(), s.flipsAtJoin.load()) :
+							   std::string{}) +
+				       WriteCallers();
 			}
 
 			/** @brief Plugin load, after the lane's sites were checked: the job and call-site hooks and the read patches. False leaves the lane multiplexed. */
@@ -1170,8 +1419,22 @@ namespace Simulation::Lane
 					logger::error("[Lane] tail: a call site is not the engine's code (another plugin patched it); the lane is not overlapped");
 					return false;
 				}
-				// The step time is SetFrameDelta's other store, just below the frame delta (AE 0x14202c688 / 0x14202c68c, SE 0x141e083a8 / ac).
-				if (!PatchReads(g_delta, g_frameAnimTime, g_havokFrameDelta, g_havokFrameDelta - 1))
+				// Async (havokasync.md) needs Main::Update's TexcoordOffset flip (SE +0x210 / AE +0x227, `xor dword [rip+d], 1` under the
+				// unpaused test) to be CS's: the tail's controllers pick the buffer to write from the index, beside the passes that flip it.
+				g_async = Physics::GetSplit() == Physics::Split::Async;
+				const auto flip = a_mainUpdate + REL::Relocate(0x210, 0x227);
+				if (g_async) {
+					const auto* b = reinterpret_cast<const std::uint8_t*>(flip);
+					const auto target = flip + 7 + *reinterpret_cast<const std::int32_t*>(flip + 2);
+					if (b[0] != 0x83 || b[1] != 0x35 || b[6] != 0x01 ||
+						target != reinterpret_cast<std::uintptr_t>(&RE::BSShaderManager::State::GetSingleton().textureTransformCurrentBuffer)) {
+						logger::error("[Lane] tail: Main::Update's texture transform flip is not the engine's code; CS_HAVOK_SPLIT=async acts as queue");
+						g_async = false;
+					}
+				}
+				// The step time is SetFrameDelta's other store, just below the frame delta (AE 0x14202c688 / 0x14202c68c, SE 0x141e083a8 / ac),
+				// and the psi-step size just above it (AE 0x14202c690, SE 0x141e083b0).
+				if (!PatchReads(g_delta, g_frameAnimTime, g_havokFrameDelta, g_havokFrameDelta - 1, g_havokFrameDelta + 1))
 					return false;
 				stl::write_thunk_call<StageReset>(reset);
 				stl::write_thunk_call<UiPumpGate>(uiGate);
@@ -1197,6 +1460,18 @@ namespace Simulation::Lane
 				detour(static_cast<MainUpdate*>(nullptr), REL::RelocationID(35565, 36564));
 				if (!ok)
 					RenderGraph::Fatal("simulation lane", "a job of the overlapped tail could not be detoured after its call sites were patched");
+				if (g_async) {
+					detour(static_cast<CellAnimations*>(nullptr), REL::RelocationID(38111, 39067));
+					detour(static_cast<RagdollActor*>(nullptr), REL::RelocationID(40431, 41447));
+					detour(static_cast<JobStub<kVmRenderSafe>*>(nullptr), REL::RelocationID(38117, 39073));
+					detour(static_cast<JobStub<kIo>*>(nullptr), REL::RelocationID(38128, 39084));
+					if (!ok)
+						RenderGraph::Fatal("simulation lane", "a job of the asynchronous Havok step could not be detoured after the tail's reads were patched");
+					static constexpr std::uint8_t kNops[7] = { 0x0F, 0x1F, 0x80, 0x00, 0x00, 0x00, 0x00 };
+					REL::safe_write(flip, kNops, sizeof(kNops));
+					g_flipPatched = true;
+					logger::info("[Lane] tail: CS_HAVOK_SPLIT=async: the Havok step, Ragdoll post physics and list 4's later rows run in the tail; VM render-safe and IO at the join");
+				}
 				RenderGraph::Engine::MainTick::SetWaitHook(&WaitHook, &Busy, &IdleJoin);
 				::Testing::RegisterExitReport([] { logger::info("{}", StatsLine()); });
 				logger::info("[Lane] tail: lists 5-7 of a decoupled lane step run beside the main passes that follow; {} frame-delta reads patched", g_cavesPatched);
@@ -1221,6 +1496,9 @@ namespace Simulation::Lane
 			g_pass.decoupled = g_available && GetMode() == Mode::Decoupled;
 			g_overlapPass = false;
 			if (!g_pass.decoupled) {
+				// The engine's own flip, every unpaused pass, where CS took it over.
+				if (Tail::g_flipPatched)
+					RE::BSShaderManager::State::GetSingleton().textureTransformCurrentBuffer ^= 1u;
 				// The mode changed while a tail ran: the lockstep pass runs every hook through, beside nothing.
 				Tail::Join(Tail::JoinReason::Other);
 				if (Tail::g_resetSkipped && Tail::g_stages) {
@@ -1253,7 +1531,13 @@ namespace Simulation::Lane
 			g_overlapPass = g_pass.lane && Tail::g_available;
 			g_chainDecoupled.store(true, std::memory_order_release);
 			// Main::Update flipped the texture transforms' buffer (SE +0x210 / AE +0x227); keep it unless a lane step wrote the other one.
-			if (g_flipOwed) {
+			// Where CS took the flip over (async), it flips here once a lane step's controllers wrote the other buffer.
+			if (Tail::g_flipPatched) {
+				if (std::exchange(g_flipOwed, false)) {
+					RE::BSShaderManager::State::GetSingleton().textureTransformCurrentBuffer ^= 1u;
+					++g_textureStep;
+				}
+			} else if (g_flipOwed) {
 				g_flipOwed = false;
 				++g_textureStep;
 			} else {
@@ -1291,9 +1575,11 @@ namespace Simulation::Lane
 				}
 				// The player's main iteration first, with the main iteration's delta, before any frame job reads it.
 				const auto playerBegin = std::chrono::steady_clock::now();
+				Physics::FrontBegin();
 				UpdatePlayerOriginal(g_pass.main);
 				const auto moveBegin = std::chrono::steady_clock::now();
 				PlayerMovementAndAnimation();
+				Physics::FrontEnd();
 				g_pass.playerMs = std::chrono::duration<double, std::milli>(moveBegin - playerBegin).count();
 				g_pass.moveAnimMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - moveBegin).count();
 				EnterLaneTime();
@@ -1324,8 +1610,11 @@ namespace Simulation::Lane
 					if (auto* manager = RE::BSInputDeviceManager::GetSingleton())
 						poll(manager, *g_realDelta);
 				}
+				// Async: the player phase does not run beside the tail's Havok step, and the step waits for it.
+				Physics::FrontBegin();
 				func(a_main);
 				PlayerMovementAndAnimation();
+				Physics::FrontEnd();
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -1549,8 +1838,10 @@ namespace Simulation::Lane
 			FrameTiming::OnMainPass(g_pass.lane);
 			if (g_pass.lane) {
 				++w.lanePasses;
-				// The step's controllers (list 4) wrote the other texture transform buffer: the next pass flips to it.
-				g_flipOwed = true;
+				// The step's controllers (list 4) wrote the other texture transform buffer: the next pass flips to it. An async step's run
+				// in the tail: its join owes the flip.
+				if (!Tail::g_stepAsync.load(std::memory_order_acquire))
+					g_flipOwed = true;
 				w.laneGame += g_pass.laneGame;
 				w.laneReal += g_pass.laneReal;
 				g_totalLane.fetch_add(1, std::memory_order_relaxed);
@@ -1670,6 +1961,25 @@ namespace Simulation::Lane
 	void JoinTail()
 	{
 		Tail::Join(Tail::JoinReason::Other);
+	}
+
+	void StepProperBegins() noexcept
+	{
+		int held = 1;
+		if (!Tail::g_cellScope.compare_exchange_strong(held, 2, std::memory_order_acq_rel))
+			return;
+		// The step writes only Havok state: the Cell animations job's writer span lets the read window open while it runs.
+		const auto s = Tail::g_gate.fetch_sub(1, std::memory_order_acq_rel) - 1;
+		if ((s & Tail::kOpen) && (s & ~Tail::kOpen) == 0)
+			Tail::g_gate.notify_all();
+		Tail::g_stats.stepPauses.fetch_add(1, std::memory_order_relaxed);
+	}
+
+	void StepProperEnds() noexcept
+	{
+		int paused = 2;
+		if (Tail::g_cellScope.compare_exchange_strong(paused, 1, std::memory_order_acq_rel))
+			Tail::ResumeCellWriter();
 	}
 
 	void OpenReadWindow()
