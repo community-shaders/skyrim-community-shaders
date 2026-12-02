@@ -596,8 +596,27 @@ namespace DCLF::SceneCapture
 					r.partitions.push_back(out);
 				}
 			}
+			// A skinned decal (BSSkinnedDecalTriShape, the blood on an actor) shares its target's skin instance, partitions and all, but
+			// draws its own renderer data once with the whole palette: its vfunc 0x1B0 sends SetupAndDrawPass (0x1414f3dc0) past the
+			// partition loop. So it is one partition of its own buffers, with no dismember flags.
+			static const REL::Relocation<std::uintptr_t> skinnedDecalVtable{ RE::VTABLE_BSSkinnedDecalTriShape[0] };
+			const bool skinnedDecal = *reinterpret_cast<const std::uintptr_t*>(&a_geometry) == skinnedDecalVtable.address();
+			if (skinnedDecal) {
+				r.partitions.clear();
+				if (r.rendererData) {
+					GeometryRecord::Partition own;
+					own.rendererData = r.rendererData;
+					own.vertexBuffer = r.vertexBuffer;
+					own.indexBuffer = r.indexBuffer;
+					own.buffersHeld = r.buffersHeld;
+					own.vertexDesc = r.vertexDesc;
+					own.vertices = static_cast<std::uint16_t>(r.vertexCount);
+					own.triangles = static_cast<std::uint16_t>(r.triangleCount);
+					r.partitions.push_back(own);
+				}
+			}
 			static const REL::Relocation<const RE::NiRTTI*> dismember{ RE::BSDismemberSkinInstance::Ni_RTTI };
-			if (r.skinRtti == dismember.get()) {
+			if (r.skinRtti == dismember.get() && !skinnedDecal) {
 				const auto& flags = static_cast<const RE::BSDismemberSkinInstance*>(skin)->GetRuntimeData();
 				if (flags.partitions)
 					for (std::int32_t i = 0; i < flags.numPartitions; ++i)
