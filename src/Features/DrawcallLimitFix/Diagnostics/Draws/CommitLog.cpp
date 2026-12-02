@@ -21,7 +21,16 @@ namespace DCLF::Diagnostics
 		if (!std::exchange(state.cullingSetupLogged, true))
 			logger::info("[DCLF] culling setup: mode {}, ViewProj {}, VS_PerFrame b{} {}", shape.cullMode, a_setup.hasViewProj ? "yes" : "no", kPerFrameVertexRegister,
 				perFrameBuffer ? "bound" : "not bound");
-		// Both epochs must rasterise identically for the colour EQUAL depth test.
+		// Both epochs must rasterise identically for the colour EQUAL depth test. A frame whose colour shape has another depth range than
+		// its Z-prepass draws no opaque colour, so the target's clear shows where DCLF's objects are.
+		if (a_setup.depthOnly) {
+			state.zFrame = a_setup.frame;
+			state.zDepthRange = { shape.minDepth, shape.maxDepth };
+		} else if (state.zFrame == a_setup.frame && (state.zDepthRange[0] != shape.minDepth || state.zDepthRange[1] != shape.maxDepth) &&
+				   state.depthRangeDiffers++ < 8) {
+			logger::warn("[DCLF] frame {}: the colour epoch's depth range [{}, {}] is not the Z-prepass's [{}, {}]; its EQUAL test draws nothing", a_setup.frame,
+				shape.minDepth, shape.maxDepth, state.zDepthRange[0], state.zDepthRange[1]);
+		}
 		if (state.epochLines[a_setup.depthOnly ? 1 : 0]++ % 480 != 0)
 			return;
 		// The packed ViewProj's z row, which produces the compared depth.

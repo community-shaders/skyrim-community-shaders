@@ -22,6 +22,12 @@ The fixes below are in the code. No recorded run has yet shown the check that co
 
 Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Details in `plans/confirm.md`.
 
+-   **Native's grey world after a freezing menu.** Fixed 2026-12-02 (lead menuflash2, `plans/menuflash2.md`). The frame that
+    captures a freezing menu's background draws the world, but its snapshot had no depth shift block, so its main pass posted the
+    unshifted depth range [0, 1] to DCLF's colour shape while the Z-prepass kept [0, 0.999998]. Until a revision adopted the
+    colour shape again (2-20 frames), the colour epoch's EQUAL test failed everywhere and kMAIN's clear colour showed where
+    DCLF's opaque objects are. A freezing menu's snapshots now take the block. `native-vulkan` and `native-d3d12`
+    `menu-scenes` and `menu-console-journal` pass (runs `*-mf2-ms`, `*-fix2`); DCLF warns when the two ranges differ.
 -   **Actor shader effects' particle glow, and native's world membranes (graph modes).** Confirmed 2026-12-01 (lead particles2,
     `plans/particles.md`). Detect Life's and a fire hit's glow is the effect's particle shader geometry, which graph modes dropped
     at `DrawParticleShaderTriShape`. Guest now latches those draws into the precipitation client; native draws them from the frame
@@ -523,19 +529,6 @@ refuses each, so they join instead of being registered by the engine every frame
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
 
--   **Native: the world's objects draw pale grey for 2-6 game updates after a freezing menu closes.** Both native modes, not guest
-    or d3d11, and not a regression: native Vulkan's `menu-scenes` runs show it back to 2026-11-28 (up to 20 frames); D3D12 trips
-    the flicker check only because its grey lasts 2 frames. Rocks, plants, actors and the cart go a flat pale blue-grey (a lerp of
-    about 0.9 toward one colour); terrain, object LOD and blood decals are normal. It needs a paused menu that does not freeze
-    the world (console or inventory) at some point before the freezing one (journal): the journal alone never shows it
-    (`menu-console-journal` is the short repro). The grey follows game snapshots, not render frames. Two D3D12 DCLF pass
-    captures in one run (`CS_DCLF_CAPTURE`, grey frame against 90 frames later) show identical material rows, textures, views,
-    pipelines and frame constants for the main opaque pass, while kMAIN at the post stage's start is already grey: it is added
-    between main opaque and post. All features off but DCLF and Graphics API: no grey. Each of these off alone, and three
-    groups of 13-16 features off, still grey: texture streaming, Skylighting, Physical Sky, Exponential Height Fog, SSGI, Dynamic
-    Cubemaps, Atmosphere and Fog, Upscaling, Camera Latency Fix. Details, runs and what is ruled out: `plans/menuflash.md`.
-    **Next:** two features may each cause it; test pairs from the list in `plans/menuflash.md`, or capture the deferred+water
-    stage of a grey frame. `menu-scenes` and `menu-console-journal` now fail on it (`max_unsettled`).
 -   **A refraction toggle's first "on" can draw skin opaque and untextured for several seconds.** The first SetRefraction on the
     player asks for Lighting pipelines that precompile does not hold; until they build (6 s on a loaded lab) the head, body and
     hands draw opaque and pink. 600 frames later, and on every later toggle, they draw as refraction like D3D11
