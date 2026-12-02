@@ -118,7 +118,7 @@ namespace
 		const auto published = RecordInputs(record->vitals);
 		const auto same = [](const auto& a_a, const auto& a_b) { return std::memcmp(&a_a, &a_b, sizeof(a_a)) == 0; };
 		// What the wetness reads: the height, and the ground position only in water (the water objects' bounds). The player's position is
-		// the main thread's (its movement runs after its 3D update): read mode reads it live.
+		// the main thread's (its movement runs after its 3D update): free reads it live.
 		const bool position = !a_actor.IsPlayerRef() &&
 		                      (!same(a_live.position.z, published.position.z) ||
 								  (a_live.inWater && (!same(a_live.position.x, published.position.x) || !same(a_live.position.y, published.position.y))));
@@ -160,7 +160,7 @@ void Skin::CaptureWetness(Snapshot::Builder& a_builder)
 	if (readNpcs)
 		wetnessNpcCapture = capture;
 
-	// The simulation publication (snapact2.md): read mode takes the inputs from the actors' records, observe compares the live reads
+	// The simulation publication (snapact2.md): free takes the inputs from the actors' records, observe compares the live reads
 	// with the newest records.
 	using DCLF::WriterPublish::ActorReader;
 	using DCLF::WriterPublish::ReaderCheck;

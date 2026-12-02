@@ -495,8 +495,8 @@ namespace Snapshot
 					for (const auto fn : Game().unrendered)
 						fn(*Game().previous);
 				}
-				// The update's game side ends here. The copy group's end releases the engine's next writers (stages 5-9); the main thread
-				// does not wait for it. The update's game-side end runs after the frame-job wait (UpdateEndAtTick).
+				// The update's game side ends here. The seal releases the engine's next writers (stages 5-9; gated, the copy group's end
+				// does); the main thread does not wait for the group. The update's game-side end runs after the frame-job wait (UpdateEndAtTick).
 				if (!std::exchange(g_sealedAtPresent, false)) {
 					SideEffects::AtSeal(rendered);
 					CopyGroup::Seal(rendered);
@@ -517,8 +517,8 @@ namespace Snapshot
 					const StallProbe::Scope probe(StallProbe::CsPart::GameFrame);
 					a_fresh->nativeFrame = Routed::GameFrame(a_main, *a_fresh);
 				}
-				// The update's game side ends here. The copy group's end releases the engine's next writers (stages 5-9); the main thread
-				// publishes and paces meanwhile. The update's game-side end and the test steps run after the frame-job wait (UpdateEndAtTick):
+				// The update's game side ends here. The seal releases the engine's next writers (stages 5-9; gated, the copy group's end
+				// does); the main thread publishes and paces meanwhile. The update's game-side end and the test steps run after the frame-job wait (UpdateEndAtTick):
 				// they can run engine code (a coc), which must not run beside the group or the engine's lists.
 				SideEffects::AtSeal(a_renders);
 				CopyGroup::Seal(a_renders);
@@ -586,9 +586,9 @@ namespace Snapshot
 		if (REL::Module::IsVR())
 			return;
 		stl::write_thunk_call<MainUpdate_DrawFrame>(REL::RelocationID(35565, 36564).address() + REL::Relocate(0x5D2, 0xA97));
-		// The update's copy group is joined before any other main-tick callback. In an update with frame jobs it ended before the lists
-		// that wait for it; in one without (the simulation lane's main-only pass) it can still read the player's rows and particles,
-		// which the AddFirst callbacks write (the player's 3D update, the shared particle job).
+		// The update's copy group is joined before any other main-tick callback. Gated (no simulation publication, CopyGroup.h), in an update
+		// with frame jobs it ended before the lists that wait for it, and in one without it can still read the player's rows and particles,
+		// which the AddFirst callbacks write (the player's 3D update, the shared particle job). With the publication nothing waits here.
 		if (!RenderGraph::Engine::MainTick::AddFront("the update's copy group join", [] { CopyGroup::JoinAtUpdateEnd(); }))
 			RenderGraph::Fatal("snapshot lifetimes", "the frame-job wait is not hooked, so the update's copy group would never be joined");
 		// At the frame-job wait, after the AddFirst callbacks: its game-side end and its test steps (the join there finds it joined).
@@ -617,8 +617,8 @@ namespace Snapshot
 		std::shared_ptr<FrameSnapshot> Build()
 		{
 			ZoneScopedN("CS.Snapshot.Capture");
-			// The simulation lane's tail stops writing until the update's copy group completes (usually opened earlier, before the cull).
-			Simulation::Lane::OpenReadWindow();
+			// HDT-SMP's read window, open since the temp effects call, ends here: its bone writes are done.
+			Simulation::Lane::CaptureBegins();
 			const PublishClaim claim;
 			// Engine reads from here on are captures, not live reads.
 			const EngineReads::CaptureScope scope;

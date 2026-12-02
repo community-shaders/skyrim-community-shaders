@@ -769,7 +769,7 @@ void LightLimitFix::ReadLights(RE::ShadowSceneNode* a_node, std::vector<Captured
 		auto* niLight = bsLight ? bsLight->light.get() : nullptr;
 		if (!niLight)
 			return;
-		// Read mode: a light the lane writes takes its values from the scene family's record at the last seal (snapscene2.md); the
+		// Free: a light the lane writes takes its values from the scene family's record at the last seal (snapscene2.md); the
 		// main thread's lights (the player's, projectiles') and lights added after the seal are read live.
 		DCLF::ScenePublish::LightRecord record{};
 		const bool published = readScene && DCLF::ScenePublish::ReadLight(*bsLight, record);

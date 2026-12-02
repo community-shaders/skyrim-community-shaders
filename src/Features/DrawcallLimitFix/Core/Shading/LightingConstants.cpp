@@ -475,7 +475,7 @@ namespace DCLF
 		// GetRenderPasses leaves materialAlpha times the fade node's currentFade, for whichever camera called it last.
 		// A member uses the material's alone, because the draw multiplies its root's fade in.
 		const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(a_property.material);
-		// Read mode: the controllers' inputs come from the published record (ControlledShadingScope).
+		// Free: the controllers' inputs come from the published record (ControlledShadingScope).
 		const auto* controlled = ControlledShadingFor(a_property);
 		shading.materialData[2] = a_member && material ? (controlled ? controlled->materialAlpha : material->materialAlpha) : a_property.alpha;
 		shading.materialData[3] = refraction && material ? material->refractionPower : 0.0f;

@@ -223,8 +223,8 @@ namespace DCLF::Scene
 		}
 
 		/**
-		* @brief A copy group member: it starts at the group's start and ends before the engine's later writers. With CS_SIM_SNAPSHOT=free it
-		* runs at the lane's sync point instead, where no lane writer runs.
+		* @brief A job at the lane's sync point, where no lane writer runs. Without the simulation publication (the lane not installed) a copy
+		* group member: it starts at the group's start and ends before the engine's later writers.
 		*/
 		void DispatchFrameStartJob(FrameStartJob& a_job)
 		{

@@ -340,7 +340,7 @@ namespace
 		Centres(BodiesOf(a_cache, a_actor.GetHandle().native_handle(), a_root), a_out.bodies);
 	}
 
-	/** @brief A row from the actor's record (read mode): no engine memory is read. */
+	/** @brief A row from the actor's record (free): no engine memory is read. */
 	void RowOfRecord(const DCLF::WriterPublish::ActorRecord& a_record, ActorRow& a_out)
 	{
 		a_out.position = a_record.vitals.position;
@@ -364,7 +364,7 @@ namespace
 			DCLF::WriterPublish::NoteReader(ActorReader::GrassBodies, ReaderCheck::NoField);
 			return;
 		}
-		// The player's position is written on the main thread after its 3D update (its movement), so read mode reads it live at the
+		// The player's position is written on the main thread after its 3D update (its movement), so free reads it live at the
 		// capture, as the main thread's own state; only its bodies come from the record.
 		const bool position = a_row.formID != 0x14 && std::memcmp(&a_row.position, &record->vitals.position, sizeof(RE::NiPoint3)) != 0;
 		const bool bodies = a_row.bodies.size() != record->bodies.size() ||
@@ -420,7 +420,7 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 		cache.loadEpoch = epoch;
 	}
 	constexpr float range = MAX_ACTOR_DISTANCE + kNpcRangeMargin;
-	// The simulation publication (snapact2.md): read mode takes every actor's row from its record, observe compares the live rows with
+	// The simulation publication (snapact2.md): free takes every actor's row from its record, observe compares the live rows with
 	// the newest records.
 	using DCLF::WriterPublish::ActorReader;
 	using DCLF::WriterPublish::ReaderCheck;

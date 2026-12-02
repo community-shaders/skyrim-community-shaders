@@ -257,7 +257,7 @@ namespace DCLF
 	ControlledShading ReadControlledShading(const RE::BSShaderProperty& a_property, bool a_effect);
 
 	/**
-	 * @brief Read mode: SampleShading and the effect port's sampler on this thread take the controlled inputs from a_values (a published
+	 * @brief Free: SampleShading and the effect port's sampler on this thread take the controlled inputs from a_values (a published
 	 * record) instead of the property while the scope lives. Null reads the property.
 	 */
 	struct ControlledShadingScope

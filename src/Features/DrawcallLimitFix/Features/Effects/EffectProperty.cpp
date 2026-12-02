@@ -36,7 +36,7 @@ namespace DCLF::Features::Effects
 		auto& row = a_shading.out;
 		auto& shading = row.shading;
 		shading.materialData[0] = shading.materialData[1] = 0.0f;
-		// Read mode: the controllers' inputs come from the published record (ControlledShadingScope).
+		// Free: the controllers' inputs come from the published record (ControlledShadingScope).
 		const auto* controlled = ControlledShadingFor(effect);
 		shading.materialData[2] = a_shading.member && material ? (controlled ? controlled->materialAlpha : material->baseColor.alpha) : effect.alpha;
 		// 1 picks the cloud light, as FUN_1414fcf80 does for a kCloudLOD property. 0 picks the sun.

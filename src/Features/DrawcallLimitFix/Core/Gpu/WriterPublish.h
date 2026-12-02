@@ -225,7 +225,7 @@ namespace DCLF::WriterPublish
 	/** @brief At plugin load, after Simulation::Publication::Install: the actor family's hooks when it publishes. */
 	void InstallActors();
 
-	/** @brief The actor family publishes records (CS_SIM_SNAPSHOT observe, read or free, with actors). Any thread. */
+	/** @brief The actor family publishes records (CS_SIM_SNAPSHOT observe or free). Any thread. */
 	bool PublishesActorRecords();
 
 	/**
@@ -264,7 +264,7 @@ namespace DCLF::WriterPublish
 		Ahead,         // observe: it differs while the lane's tail runs: the live value is a step its writer has not published yet
 		NoRecord,      // the actor or geometry has no record: read live
 		NoField,       // the record has no value for this reader (its sampler was off): read live
-		FromRecord,    // read mode: the value came from the record
+		FromRecord,    // free: the value came from the record
 		kCount
 	};
 
@@ -284,7 +284,7 @@ namespace DCLF::WriterPublish
 	/** @brief Whether a_formID's actor waits for the sync point's republish (another writer updated its root). Any thread. */
 	bool ActorRepublishPending(std::uint32_t a_formID);
 
-	/** @brief The step's actor table when the actor family reads (CS_SIM_SNAPSHOT=read), else null. */
+	/** @brief The step's actor table when the actor family reads (CS_SIM_SNAPSHOT=free), else null. */
 	const ActorTable* ReadActors(const Simulation::Publication::Step* a_step);
 
 	/**
@@ -299,7 +299,7 @@ namespace DCLF::WriterPublish
 	*/
 	void ObserveActorPalette(const RE::BSGeometry& a_geometry, std::uint32_t a_rows, const float* a_engineCurrent, const float* a_enginePrevious,
 		const float* a_lastCurrent);
-	/** @brief The sampling job, read mode: a listed geometry's row came from a record; its palette did, or was read live (a size change). */
+	/** @brief The sampling job, free: a listed geometry's row came from a record; its palette did, or was read live (a size change). */
 	void NoteActorRead(bool a_skinned, bool a_paletteFromRecord);
 
 	// ---- The object family of the simulation publication (CS_SIM_SNAPSHOT; snapsim-design.md 2.3, snapobj.md) ----
@@ -398,7 +398,7 @@ namespace DCLF::WriterPublish
 	/** @brief With the scene events (SceneWriterFramework elected): the object family's SWF call events when it publishes. */
 	void SubscribeObjectWriters();
 
-	/** @brief The step's object table when the object family reads (CS_SIM_SNAPSHOT=read), else null. */
+	/** @brief The step's object table when the object family reads (CS_SIM_SNAPSHOT=free), else null. */
 	const ObjectTable* ReadObjects(const Simulation::Publication::Step* a_step);
 
 	/**
@@ -408,7 +408,7 @@ namespace DCLF::WriterPublish
 	*/
 	void ObserveObjectRow(const RE::BSGeometry& a_geometry, const BindlessPlacement& a_row, bool a_previousTransform, bool a_moving, bool a_drawnIsWorld,
 		bool a_mover, const ObjectTable* a_sealed);
-	/** @brief The sampling job, read mode: a listed geometry's row came from an object record. */
+	/** @brief The sampling job, free: a listed geometry's row came from an object record. */
 	void NoteObjectRead();
 	/**
 	* @brief The shading sample, observe mode: a_property's live controlled inputs against its newest record, when it has one. a_sealed is the
@@ -416,14 +416,14 @@ namespace DCLF::WriterPublish
 	*/
 	void ObserveProperty(const RE::BSShaderProperty& a_property, const ObjectTable* a_sealed);
 	/**
-	* @brief Read mode: a_property's newest published controlled inputs, sealed or not (latest wins, as ParticleSnapshots). False when it has
+	* @brief Free: a_property's newest published controlled inputs, sealed or not (latest wins, as ParticleSnapshots). False when it has
 	* none. Any thread.
 	*/
 	bool NewestProperty(const RE::BSShaderProperty* a_property, ControlledShading& a_out);
 	/** @brief The texcoord readers (TextureTransforms' frame start, the shadow build) read texcoord records. Any thread. */
 	bool ReadsTexcoords();
 	/**
-	* @brief Read mode: a_material's texcoord offset (xy) and scale (zw) in TexcoordOffset buffer a_buffer, as a reader that captured
+	* @brief Free: a_material's texcoord offset (xy) and scale (zw) in TexcoordOffset buffer a_buffer, as a reader that captured
 	* a_buffer with a_flips (Simulation::Lane::TextureFlips) sees it: from the newest record a float controller published at or before
 	* that flip. False when no controller wrote the material in the last few flips: read it live (its buffers hold the same values). Any
 	* thread.
@@ -433,8 +433,8 @@ namespace DCLF::WriterPublish
 	int TexcoordBuffersDiffer(const RE::BSShaderMaterial* a_material);
 	/** @brief Observe mode, where the live read is safe (the copy group): a_live (buffer a_buffer at a_flips) against the records. */
 	void ObserveTexcoords(const RE::BSShaderMaterial* a_material, std::uint32_t a_buffer, std::uint64_t a_flips, const float (&a_live)[4]);
-	/** @brief The shading sample, read mode: a slot's controlled inputs came from a property record. */
+	/** @brief The shading sample, free: a slot's controlled inputs came from a property record. */
 	void NotePropertyRead();
-	/** @brief The sampling job, read mode: movers made due by changed records; a_all when the job missed a table and marked every record. */
+	/** @brief The sampling job, free: movers made due by changed records; a_all when the job missed a table and marked every record. */
 	void NoteObjectMarks(std::uint64_t a_changed, bool a_all);
 }

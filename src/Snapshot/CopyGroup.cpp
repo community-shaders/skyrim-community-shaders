@@ -6,7 +6,6 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Scheduling/EngineJobs.h"
-#include "Simulation/Lane.h"
 #include "Simulation/Publication.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "Snapshot/Publication.h"
@@ -33,9 +32,9 @@ namespace Snapshot::CopyGroup
 		// Under the lock.
 		bool started = false;
 		std::vector<std::pair<StartFn, Member>> onStart;
-		bool heldStage5 = false;  // guest: the engine raised stage 5 before the group's end, which raises it
-		bool released = false;    // guest: the group's end has run, so stage 5 passes
-		// The engine's later writers were released: at the group's end, or at its seal with CS_SIM_SNAPSHOT=free.
+		bool heldStage5 = false;  // guest, gated: the engine raised stage 5 before the group's end, which raises it
+		bool released = false;    // guest, gated: the group's end has run, so stage 5 passes
+		// The engine's later writers were released: at its seal, or at the group's end where the gate holds them (Gated).
 		std::atomic<bool> engineReleased{ false };
 		// Set last by the completion.
 		std::atomic<bool> done{ false };
@@ -63,9 +62,9 @@ namespace Snapshot::CopyGroup
 			std::shared_ptr<Group> update;                  // the update's group until the update's end joins it
 			std::shared_ptr<Group> awaiting;                // the group waiting for its render-safe barrier, until it starts
 			std::vector<StartFn> nextStarts;  // members asked for while no group collected
-			std::atomic<std::uint32_t> active{ 0 };  // update groups open or running (with free, one can still run beside the next)
+			std::atomic<std::uint32_t> active{ 0 };  // update groups open or running (ungated, one can still run beside the next)
 			bool sealedInUpdate = false;        // the update's group was sealed: no game half may open one before the update's end
-			bool pendingStage5 = false;         // guest: stage 5 held before the update's group was made
+			bool pendingStage5 = false;         // guest, gated: stage 5 held before the update's group was made
 			std::uint64_t nextId = 1;
 			std::uintptr_t stagesManager = 0;  // BSThreadStagesManager's global
 		};
@@ -86,7 +85,7 @@ namespace Snapshot::CopyGroup
 			std::atomic<std::uint64_t> outside{ 0 };
 			std::atomic<std::uint64_t> stage5Held{ 0 }, stage5Released{ 0 };
 			std::atomic<const char*> outsideFirst{ nullptr };
-			// Free: the engine released at the seal, and update-end joins that found the group still running (not waited).
+			// Ungated: the engine released at the seal, and update-end joins that found the group still running (not waited).
 			std::atomic<std::uint64_t> releasedAtSeal{ 0 }, joinsRunning{ 0 };
 			// Engine reads inside members by Touch site (the simulation publication's census).
 			static constexpr std::size_t kSites = 32;
@@ -96,7 +95,17 @@ namespace Snapshot::CopyGroup
 		};
 		Stats stats;
 
-		/** @brief Free: the structure jobs waiting for the lane's sync point (SubmitStructure). */
+		/**
+		* @brief The gate: the engine's later writers wait for the update's group (native: stages 5-9 at its end; guest: stage 5 held), and the
+		* update's end joins it. Only where the simulation publication does not run (the lane is not installed: AE 1.7.104, or Main::Update's
+		* sites patched by another plugin), since there the members read the engine. With the publication the members read it instead.
+		*/
+		bool Gated()
+		{
+			return !Simulation::Publication::Free();
+		}
+
+		/** @brief Ungated: the structure jobs waiting for the lane's sync point (SubmitStructure). */
 		struct SyncQueue
 		{
 			struct Job
@@ -194,11 +203,9 @@ namespace Snapshot::CopyGroup
 		void Complete(Group& a_group)
 		{
 			const auto completeNs = NowNs();
-			if (a_group.update) {
+			// Gated, the group's end releases the engine; ungated, its seal did.
+			if (a_group.update)
 				ReleaseEngine(a_group);
-				// The update's engine reads are done: the simulation lane's tail may write again.
-				Simulation::Lane::CloseReadWindow();
-			}
 			const auto now = NowNs();
 			if (a_group.snapshot)
 				StallProbe::OnGroupPart(StallProbe::GroupPart::End, static_cast<std::int64_t>(completeNs), static_cast<std::int64_t>(now), a_group.snapshot, 0,
@@ -267,11 +274,10 @@ namespace Snapshot::CopyGroup
 			return false;
 		}
 
-		/** @brief Guest: holds the engine's stage 5 on the main thread inside an update until the update's group ends. Under the lock. */
+		/** @brief Guest, gated: holds the engine's stage 5 on the main thread inside an update until the update's group ends. Under the lock. */
 		bool HoldStage5Locked(State& a_s)
 		{
-			// Free: the group's members read the simulation publication, so stage 5 is not held.
-			if (!Snapshot::InGameUpdate() || Simulation::Publication::Free())
+			if (!Snapshot::InGameUpdate() || !Gated())
 				return false;
 			if (a_s.update)
 				return a_s.update->released ? false : (a_s.update->heldStage5 = true);
@@ -369,16 +375,16 @@ namespace Snapshot::CopyGroup
 		auto& s = Get();
 		s.stagesManager = FindStagesManager();
 		Scheduling::EngineJobs::SetRenderSafeCallback(&OnRenderSafe);
-		g_memberCensus = Simulation::Publication::GetMode() != Simulation::Publication::Mode::Off;
+		g_memberCensus = !Gated();
 		// The census of the last lines' updates, at the run's end.
 		if (g_memberCensus)
 			::Testing::RegisterExitReport([] {
 				if (const auto line = TakeStatsLine(); !line.empty())
 					logger::info("{}", line);
 			});
-		// Native's side effects signal stages 5-9 at the group's end (SideEffects, which detours SetJobTaskEvent there). Guest's engine
-		// raises stage 5 itself inside Main::Draw; it is held until the group ends.
-		if (!RenderGraph::Engine::Native::Requested()) {
+		// Gated, native's side effects signal stages 5-9 at the group's end (SideEffects, which detours SetJobTaskEvent there), and guest's
+		// engine raises stage 5 itself inside Main::Draw, held until the group ends. Ungated, both come at the seal and guest holds nothing.
+		if (Gated() && !RenderGraph::Engine::Native::Requested()) {
 			// mov edx,[rip+tlsIndex]; mov rax,gs:[0x58]: the bytes the detour replaces, on SE and AE.
 			const auto site = REL::RelocationID(68165, 69514).address();
 			static constexpr std::uint8_t kHead[] = { 0x8B, 0x15 };
@@ -390,8 +396,12 @@ namespace Snapshot::CopyGroup
 			if (!GuestStageEvent::func.address())
 				::RenderGraph::Fatal("copy group", "SetJobTaskEvent could not be detoured");
 		}
-		logger::info("[Snapshot] copy group: CS's engine reads run in one group per update, from the render-safe barrier to the group's end, which {}",
-			RenderGraph::Engine::Native::Requested() ? "signals stages 5-9 (native)" : "releases the engine's held stage 5 (guest)");
+		if (Gated())
+			logger::info("[Snapshot] copy group: gated (no simulation publication): CS's engine reads run in one group per update, from the render-safe barrier to "
+						 "the group's end, which {}",
+				RenderGraph::Engine::Native::Requested() ? "signals stages 5-9 (native)" : "releases the engine's held stage 5 (guest)");
+		else
+			logger::info("[Snapshot] copy group: its members read the simulation publication; the engine is released at the capture's end and nothing waits for the group");
 	}
 
 	void SignalMainStage(std::uint32_t a_stage)
@@ -411,7 +421,7 @@ namespace Snapshot::CopyGroup
 		const bool update = Snapshot::InGameUpdate();
 		std::shared_ptr<Group> sealed, started;
 		Starts starts;
-		if (Simulation::Publication::Free())
+		if (!Gated())
 			FallBackStructureJobs();
 		{
 			std::scoped_lock lock(s.lock);
@@ -479,7 +489,7 @@ namespace Snapshot::CopyGroup
 
 	void SubmitStructure(const char* a_name, std::function<void()> a_job)
 	{
-		if (!Simulation::Publication::Free()) {
+		if (Gated()) {
 			Submit(a_name, std::move(a_job));
 			return;
 		}
@@ -532,8 +542,8 @@ namespace Snapshot::CopyGroup
 			Started(group, std::move(starts));
 		if (group->refs.load(std::memory_order_acquire) == 1)
 			stats.doneAtSeal.fetch_add(1, std::memory_order_relaxed);
-		// Free: the engine's later writers start at the capture's end (the update's game-side end, here), not at the group's end.
-		if (Simulation::Publication::Free() && group->update) {
+		// Ungated: the engine's later writers start at the capture's end (the update's game-side end, here), not at the group's end.
+		if (!Gated() && group->update) {
 			ReleaseEngine(*group);
 			stats.releasedAtSeal.fetch_add(1, std::memory_order_relaxed);
 		}
@@ -556,7 +566,7 @@ namespace Snapshot::CopyGroup
 		stats.joins.fetch_add(1, std::memory_order_relaxed);
 		if (group->done.load(std::memory_order_acquire))
 			return;
-		if (Simulation::Publication::Free()) {
+		if (!Gated()) {
 			stats.joinsRunning.fetch_add(1, std::memory_order_relaxed);
 			return;
 		}
@@ -633,10 +643,10 @@ namespace Snapshot::CopyGroup
 			census = fmt::format("; engine reads in members by site: {}{}", census.empty() ? std::string("none") : census,
 				stats.siteOverflow.load(std::memory_order_relaxed) ? fmt::format(" (+{} at sites past the table)", take(stats.siteOverflow)) : std::string{});
 		}
-		if (Simulation::Publication::Free()) {
+		if (!Gated()) {
 			auto& q = Sync();
 			const auto points = take(q.points);
-			census += fmt::format("; free: engine released at the seal {} times, {} update-end joins found the group running (not waited); structure jobs: {} at {} sync "
+			census += fmt::format("; ungated: engine released at the seal {} times, {} update-end joins found the group running (not waited); structure jobs: {} at {} sync "
 								  "points ({:.1f} us a point on the main thread, max {:.1f}), {} run as members (no sync point for 100 ms)",
 				take(stats.releasedAtSeal), take(stats.joinsRunning), take(q.ran), points, us(take(q.ns), points), static_cast<double>(take(q.maxNs)) / 1000.0,
 				take(q.fallbacks));

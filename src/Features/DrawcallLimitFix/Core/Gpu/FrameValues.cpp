@@ -313,7 +313,7 @@ namespace DCLF
 			return false;
 		}
 
-		/** @brief The row's other half from the scene family's record (read mode), and the layer's row from the row. */
+		/** @brief The row's other half from the scene family's record (free), and the layer's row from the row. */
 		void ApplyOtherHalf(const ScenePublish::OtherHalf& a_record, bool a_layer, BindlessPlacement& a_row, BindlessPlacement& a_layerRow)
 		{
 			std::memcpy(a_row.sunEntry, a_record.half, sizeof(a_record.half));
@@ -325,7 +325,7 @@ namespace DCLF
 
 		/**
 		 * @brief SampleRow for a_item, and its layer's row. False when the row's PreviousWorld is a billboard's base, not a transform.
-		 * With a_scene (read mode) the other half comes from the scene family's record instead of the engine.
+		 * With a_scene (free) the other half comes from the scene family's record instead of the engine.
 		 */
 		bool SampleItem(const Plan::Item& a_item, BindlessPlacement& a_row, BindlessPlacement& a_layer, const ScenePublish::OtherHalf* a_scene = nullptr)
 		{
@@ -731,10 +731,10 @@ namespace DCLF
 		// The simulation lane's NPC generation of the last sampling job when it was a main-only pass's, else 0 (rw-b5b). Two main-only
 		// jobs of one generation have no lane step between them, so only the player can have changed.
 		std::uint64_t lastMainOnlyGeneration = 0;
-		// Read mode: each actor's record the last job saw, so a newly sealed record makes the actor's movers due.
+		// Free: each actor's record the last job saw, so a newly sealed record makes the actor's movers due.
 		std::uint64_t actorsVersionSeen = 0;
-		std::uint64_t objectsVersionSeen = 0;  // read mode: the last object table the producer marked movers from
-		std::uint64_t sceneVersionSeen = 0;    // read mode: the last scene table the producer marked rows from
+		std::uint64_t objectsVersionSeen = 0;  // free: the last object table the producer marked movers from
+		std::uint64_t sceneVersionSeen = 0;    // free: the last scene table the producer marked rows from
 		// The kept set changed since the scene family was handed it.
 		bool keptChanged = true;
 		void HandKeptSet();
@@ -866,13 +866,13 @@ namespace DCLF
 			std::vector<std::uint8_t>& rowPrevious;  // Impl::rowPrevious
 			bool native = false;  // the drawn rows take previous values from what was drawn
 			const void* hiddenRoot = nullptr;  // the ticket hides the rows under this node (kHiddenBoundRadius)
-			const WriterPublish::ActorTable* actors = nullptr;  // read mode: the actor rows and palettes come from the job's step
+			const WriterPublish::ActorTable* actors = nullptr;  // free: the actor rows and palettes come from the job's step
 			const WriterPublish::ActorTable* observed = nullptr;  // observe mode: the job's step, to compare live reads with the newest records
 			bool observe = false;
-			const WriterPublish::ObjectTable* objects = nullptr;         // read mode: other movers' rows come from the job's step
+			const WriterPublish::ObjectTable* objects = nullptr;         // free: other movers' rows come from the job's step
 			const WriterPublish::ObjectTable* objectsObserved = nullptr;  // observe mode: the job's step
 			bool observeObjects = false;
-			const ScenePublish::SceneTable* scene = nullptr;          // read mode: the rows' other half comes from the job's step
+			const ScenePublish::SceneTable* scene = nullptr;          // free: the rows' other half comes from the job's step
 			const ScenePublish::SceneTable* sceneObserved = nullptr;  // observe mode: the job's step
 			bool observeScene = false;
 			bool mainOnly = false;  // the job is a main-only pass's
@@ -1574,7 +1574,7 @@ namespace DCLF
 			ReleaseLater(owed);
 		}
 		owedNodes.clear();
-		// Read mode: an actor with a record is due when its sealed record changes (below), not when its writers push keys: those name
+		// Free: an actor with a record is due when its sealed record changes (below), not when its writers push keys: those name
 		// writes of a step not sealed yet.
 		const auto* readActors = WriterPublish::ReadActors(a_job.sim.get());
 		if (readActors)
@@ -1585,7 +1585,7 @@ namespace DCLF
 				PoseWatch::OnMoveKey(key, PoseWatch::KeyStep::Mapped);
 			markKey(key);
 		}
-		// Read mode: the rows follow the records, which a step seals after the writers' keys were drained, so a record the job has not
+		// Free: the rows follow the records, which a step seals after the writers' keys were drained, so a record the job has not
 		// seen makes its actor's movers due (and they settle as keyed movers do).
 		if (const auto* actors = WriterPublish::ReadActors(a_job.sim.get()); actors && actors->actors && a_job.sim->version != actorsVersionSeen) {
 			actorsVersionSeen = a_job.sim->version;
@@ -1599,7 +1599,7 @@ namespace DCLF
 				}
 			});
 		}
-		// Read mode: the same for other movers' records. A table made from the one the producer saw last lists what changed; after a missed
+		// Free: the same for other movers' records. A table made from the one the producer saw last lists what changed; after a missed
 		// table every record's mover comes due once.
 		if (const auto* objects = WriterPublish::ReadObjects(a_job.sim.get()); objects && objects->version != objectsVersionSeen) {
 			const bool all = objects->after != objectsVersionSeen;
@@ -1616,7 +1616,7 @@ namespace DCLF
 			objectsVersionSeen = objects->version;
 			WriterPublish::NoteObjectMarks(marked, all);
 		}
-		// Read mode: the rows' other half follows the scene family's records. A table made from the one the producer saw last lists the keys
+		// Free: the rows' other half follows the scene family's records. A table made from the one the producer saw last lists the keys
 		// whose record changed; after a missed table every kept row comes due once.
 		if (const auto* scene = ScenePublish::Read(a_job.sim.get()); scene && scene->version != sceneVersionSeen) {
 			if (scene->after == sceneVersionSeen && scene->changed) {
@@ -2183,15 +2183,15 @@ namespace DCLF
 		bool changes = false;
 		// A billboard row's PreviousWorld holds its base rotation, bound radius and face mode (BillboardRow.h), never a previous transform.
 		bool previousTransform = false;
-		// Read mode: an actor's transform half and palette come from the simulation publication's record (snapact.md).
+		// Free: an actor's transform half and palette come from the simulation publication's record (snapact.md).
 		const WriterPublish::ActorRecord* record = nullptr;
 		const WriterPublish::ActorGeometry* published = a_out.actors && !firstPerson && paletteClass == 0 ? a_out.actors->Find(item.geometry.get(), &record) : nullptr;
 		// A surface-only geometry (a skin slot keyed before FrameValues listed it) has no row in the record yet: read live.
 		if (published && !published->rows)
 			published = nullptr;
-		// Read mode: another mover's transform half comes from its object record (snapobj.md).
+		// Free: another mover's transform half comes from its object record (snapobj.md).
 		const WriterPublish::ObjectRecord* object = !published && a_out.objects && !firstPerson && paletteClass == 0 ? a_out.objects->Find(item.geometry.get()) : nullptr;
-		// Read mode: the row's other half comes from the scene family's record (snapscene.md).
+		// Free: the row's other half comes from the scene family's record (snapscene.md).
 		const ScenePublish::OtherHalf* scene = a_out.scene && !firstPerson ? a_out.scene->Find(item.geometry.get(), item.listedRoot.get()) : nullptr;
 		// Free: a row the step has no entry for yet is composed from the records its attach seeded.
 		ScenePublish::OtherHalf composed;
@@ -2410,7 +2410,7 @@ namespace DCLF
 		const bool lastKnown = a_continued && std::size_t(at.current) + item.boneRows <= a_out.paletteOut.size();
 		const float* lastCurrent = lastKnown ? a_out.paletteOut[at.current].v : nullptr;
 		if (a_published && a_record && a_published->paletteRows == item.boneRows) {
-			// Read mode: the record's palette is current, and previous is what the engine's update would have kept: the block's last
+			// Free: the record's palette is current, and previous is what the engine's update would have kept: the block's last
 			// current (once a frame, as the sampling job runs once a frame), or the current itself for a new block.
 			current = a_record->palette[a_published->paletteAt].data();
 			previous = lastCurrent ? lastCurrent : current;
@@ -2448,7 +2448,7 @@ namespace DCLF
 				for (const auto& dependent : root.dependents) {
 					if (dependent.firstPerson || dependent.slot >= out.size() || !dependent.geometry)
 						continue;
-					// Read mode: the sun entry and fade nodes come from the scene family's record.
+					// Free: the sun entry and fade nodes come from the scene family's record.
 					const ScenePublish::OtherHalf* scene = a_out.scene ? a_out.scene->Find(dependent.geometry.get(), root.root.get()) : nullptr;
 					// Free: a dependent the step has no entry for yet is composed from the records its attach seeded.
 					ScenePublish::OtherHalf composed;
@@ -2559,7 +2559,7 @@ namespace DCLF
 			shadingListed[item->slot] = 0;
 		constexpr std::size_t kGrain = 128;
 		std::vector<std::vector<std::uint32_t>> changed((items.size() + kGrain - 1) / kGrain);
-		// The simulation publication's object family: read mode takes the controllers' inputs from the newest property records, observe
+		// The simulation publication's object family: free takes the controllers' inputs from the newest property records, observe
 		// mode compares the live inputs with them (snapobj.md).
 		const auto* simStep = a_job.sim.get();
 		const bool readProperties = WriterPublish::ReadObjects(simStep) != nullptr;

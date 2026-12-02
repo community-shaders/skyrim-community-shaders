@@ -115,7 +115,7 @@ public:
 	};
 	STATIC_ASSERT_ALIGNAS_16(LightData);
 
-	/** @brief A light's values from the simulation publication's scene record (read mode), for ProcessLight. */
+	/** @brief A light's values from the simulation publication's scene record (free), for ProcessLight. */
 	struct PublishedLightValues
 	{
 		RE::NiColor diffuse;
