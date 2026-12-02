@@ -2411,3 +2411,32 @@ pushes until the user is back.
      wetness, SkinMaterials and PoseBack still read live; Shield/Symbol items; U1's plugin window (removal step 2).
      Director merge dd5cf1db6. Check (/O2, dir3, dd5cf1db6): quick in four modes, read mode in native-vulkan quick, pose-watch
      and first-person-switch and guest lane-combat, native-vulkan refraction-toggle, full non-unity build passed.
+336. **havokq: Havok observe probes and the per-step input set (H1)** ([havokq.md](havokq.md)). `CS_HAVOK_SPLIT=observe`
+     measures the step and its parts, psi steps, the world lock's users by thread and caller, keyframed drives, setters,
+     callbacks and the damage drain; `queue` applies keyframed drives (SE 76268 / AE 78100) and the lane step's time on the
+     stepping thread at the step's start. S0: simType 2 single-threaded, 3 psi steps a step; only `FOCollisionListener` runs
+     game code on the step; the 1.5x step slowdown is CPU sharing; the damage array drains on the Cell animations thread; the
+     main tick's first world lock (`bhkCharProxyController::Unk_09`) and unlocked player body reads would make an async step
+     wait 0.13 / 0.32 / 0.51 ms a main-only pass (H2 moves them). `queue` passes ragdolls, lane-combat, river-footing(-frames),
+     stall-walk, pose-watch, crowd-anim and quick in four modes, rates within noise. Exact lockstep parity cannot be shown (off
+     against off already differs from a save load); off against queue within the off/off spread is the criterion.
+     Director merge fdb473f26 (Lane.cpp include conflict resolved). Check (/O2, dir3, fdb473f26): quick in four modes, queue
+     ragdolls, river-footing and lane-combat, physics-parity off, read + queue quick, full non-unity build passed.
+337. **particles: actor effects' particle glow and native membranes from the game half** ([particles.md](particles.md)).
+     Guest latches `DrawParticleShaderTriShape`'s Particle techniques into the precipitation family; native draws
+     `TicketPart::EffectParticles` after the blended draw, with the world pass's viewport (`LatchViewport` read a stale
+     shadow viewport outside a world pass scope). Native draws world membranes from `TicketPart::WorldMembranes` through the menu
+     path's code via a facts view; render-half game-mutated reads 0. `CS_DCLF_WORLD_MEMBRANES` is on by default and `live` is
+     gone. Left: a new particle technique's first frame is dropped while its program builds; head and hair, lit, projected and
+     first-person membranes. Director merge 3b07bda97. Check (/O2, dir3, 3b07bda97): quick in four modes, membranes in four
+     modes, menu-scenes in guest and native-vulkan, native-vulkan ui-menus2, guest refraction-toggle, full non-unity build
+     passed; native-d3d12 menu-scenes failed twice on one untextured frame after the journal closes (open defect; no older run).
+338. **A decoupled lane step keeps its whole Havok time by default** (user, 2026-12-01; havokq.md). SSE Display Tweaks sizes
+     Havok's psi step from the main passes' frame time, so a decoupled lane step overflowed the cap into the carry, which
+     main-only passes spent: physics ran 20-25% slow. `Physics::KeepLaneStepTime` gives the lane step its whole time in the
+     same psi steps (each at most 1/30 s) whatever `CS_HAVOK_SPLIT` is; `CS_HAVOK_KEEP_STEP_TIME=0` restores the engine's cap.
+     Native Vulkan crowd-anim: 10.0 s of lane time advanced the world 10.0 s (7.5 s with the switch at 0). Also: cs-test's
+     runner tests expect `FirstTimeSetupCompleted` and switches.json is in the writer's format. The non-unity build now runs
+     only for batches that add `.cpp` files or move code, otherwise every fourth batch (user). Commit ab95911cd. Check (/O2,
+     dir3, 84454ca65): quick in four modes, native-vulkan ragdolls, river-footing, lane-combat, stall-walk, crowd-anim
+     observe with the switch on and off, guest river-footing, full non-unity build passed.
