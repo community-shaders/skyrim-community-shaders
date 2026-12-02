@@ -308,7 +308,7 @@ namespace DCLF::Integrations::AdvancedSkin
 					break;
 				}
 			if (a_slot.keyedActor)
-				a_slot.keyedGeneration = WriterPublish::Index({ &a_slot.keyedActor, 1 }, { a_geometry, nullptr, false });
+				a_slot.keyedGeneration = WriterPublish::Index({ &a_slot.keyedActor, 1 }, { a_geometry, nullptr, false, false });
 		}
 
 		void LeaveSlot(MaterialState& a_state, std::uint32_t a_slot)

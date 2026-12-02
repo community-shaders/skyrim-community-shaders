@@ -1186,8 +1186,8 @@ namespace DCLF
 				++it;
 				continue;
 			}
-			// A geometry that became a mover keeps its mover's index entry, which its mover removes.
-			if (kept.actor && !moverAt.contains(it->first))
+			// Each source removes its own target: a geometry that became a mover keeps the mover's.
+			if (kept.actor)
 				WriterPublish::Unindex({ &kept.actor, 1 }, kept.item.geometry.get());
 			ReleaseItem(kept.item);
 			it = writtenItems.erase(it);
@@ -2070,6 +2070,9 @@ namespace DCLF
 		// Read mode: an actor's transform half and palette come from the simulation publication's record (snapact.md).
 		const WriterPublish::ActorRecord* record = nullptr;
 		const WriterPublish::ActorGeometry* published = a_out.actors && !firstPerson && paletteClass == 0 ? a_out.actors->Find(item.geometry.get(), &record) : nullptr;
+		// A surface-only geometry (a skin slot keyed before FrameValues listed it) has no row in the record yet: read live.
+		if (published && !published->rows)
+			published = nullptr;
 		if (firstPerson)
 			row = out[item.slot];
 		else {

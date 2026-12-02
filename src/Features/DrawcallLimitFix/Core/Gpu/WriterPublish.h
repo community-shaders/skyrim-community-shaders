@@ -79,6 +79,7 @@ namespace DCLF::WriterPublish
 		const RE::BSGeometry* geometry = nullptr;
 		const RE::NiAVObject* listedRoot = nullptr;
 		bool layer = false;  // the mover has a layer row
+		bool rows = true;    // the actor family samples its row and palette; false for a surface only (a skin slot FrameValues does not list)
 	};
 
 	/** @brief A mover's row as SampleItem makes it, and what the items' loop reads beside it. */
@@ -166,6 +167,7 @@ namespace DCLF::WriterPublish
 		std::uint32_t bonesAt = 0;                 // observe: the first bone in ActorRecord::bones
 		std::uint32_t bones = 0;                   // observe: the bones captured
 		std::shared_ptr<const void> surface;       // the surface sampler's value (Advanced Skin's material inputs), or null
+		bool rows = true;                          // false: no transform or palette was sampled (a surface only)
 	};
 
 	/** @brief An actor's published values. Immutable once published. */
@@ -254,6 +256,7 @@ namespace DCLF::WriterPublish
 		Match,         // observe: the live read equals the newest record
 		Mismatch,      // observe: it differs (logged by NoteReaderMismatch)
 		Pending,       // observe: it differs, and the actor waits for the sync point's republish
+		Ahead,         // observe: it differs while the lane's tail runs: the live value is a step its writer has not published yet
 		NoRecord,      // the actor or geometry has no record: read live
 		NoField,       // the record has no value for this reader (its sampler was off): read live
 		FromRecord,    // read mode: the value came from the record
@@ -262,7 +265,10 @@ namespace DCLF::WriterPublish
 
 	/** @brief A reader's count. Any thread. */
 	void NoteReader(ActorReader a_reader, ReaderCheck a_check, std::uint64_t a_count = 1);
-	/** @brief A reader's mismatch, logged for the first few of each reader. a_formID names its actor; a pending republish is counted apart. */
+	/**
+	* @brief A reader's mismatch, logged for the first few of each reader. a_formID names its actor. A pending republish and a read beside the
+	* lane's tail (the live value ahead of the actor's publish) are counted apart.
+	*/
 	void NoteReaderMismatch(ActorReader a_reader, std::uint32_t a_formID, const std::string& a_detail);
 	/** @brief Observe mode: a reader's read with no record, tallied by a_name (the first 64 names) for the stats line. Any thread. */
 	void NoteReaderMiss(ActorReader a_reader, const std::string& a_name, const std::function<std::string()>& a_detail = {});

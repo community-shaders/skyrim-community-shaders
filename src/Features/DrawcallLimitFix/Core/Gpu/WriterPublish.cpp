@@ -378,7 +378,7 @@ namespace DCLF::WriterPublish
 			constexpr std::size_t kReaders = static_cast<std::size_t>(ActorReader::kCount);
 			constexpr std::size_t kChecks = static_cast<std::size_t>(ReaderCheck::kCount);
 			constexpr std::array<const char*, kReaders> kReaderNames{ "grass-bodies", "wetness", "skin-surfaces", "skin-owners" };
-			constexpr std::array<const char*, kChecks> kCheckNames{ "match", "mismatch", "republish pending", "no record", "no field", "from records" };
+			constexpr std::array<const char*, kChecks> kCheckNames{ "match", "mismatch", "republish pending", "ahead (tail running)", "no record", "no field", "from records" };
 			std::array<std::array<std::atomic<std::uint64_t>, kChecks>, kReaders> readerCounts{};
 			std::array<std::atomic<std::uint32_t>, kReaders> readerShown{};
 			std::mutex readerMissLock;
@@ -553,20 +553,36 @@ namespace DCLF::WriterPublish
 					const auto it = index.find(a_actor);
 					if (it == index.end() || it->second.empty())
 						return;
-					record->geometries.reserve(it->second.size());
-					for (const auto& target : it->second) {
-						if (!target.geometry)
-							continue;
+					// A geometry several sources keyed is sampled once, with rows if any source needs them.
+					thread_local std::vector<std::pair<const RE::BSGeometry*, bool>> t_targets;
+					t_targets.clear();
+					for (const auto& target : it->second)
+						if (target.geometry)
+							t_targets.emplace_back(target.geometry, target.rows);
+					std::ranges::sort(t_targets);
+					std::size_t unique = 0;
+					for (std::size_t i = 0; i < t_targets.size(); ++i) {
+						if (unique && t_targets[unique - 1].first == t_targets[i].first)
+							t_targets[unique - 1].second = t_targets[unique - 1].second || t_targets[i].second;
+						else
+							t_targets[unique++] = t_targets[i];
+					}
+					t_targets.resize(unique);
+					record->geometries.reserve(unique);
+					for (const auto& [target, rows] : t_targets) {
 						auto& geometry = record->geometries.emplace_back();
-						geometry.geometry = target.geometry;
-						BindlessPlacement row;
-						geometry.previousTransform = g_transform(*target.geometry, row, geometry.moving, geometry.drawnIsWorld);
-						std::memcpy(geometry.transform, &row, sizeof(geometry.transform));
-						Palette(*target.geometry, *record, geometry, c, observe);
+						geometry.geometry = target;
+						geometry.rows = rows;
+						if (rows) {
+							BindlessPlacement row;
+							geometry.previousTransform = g_transform(*target, row, geometry.moving, geometry.drawnIsWorld);
+							std::memcpy(geometry.transform, &row, sizeof(geometry.transform));
+							Palette(*target, *record, geometry, c, observe);
+						}
 						if (surface) {
 							static const std::shared_ptr<const void> none;
-							const auto* before = previous ? previous->Find(target.geometry) : nullptr;
-							geometry.surface = surface(*const_cast<RE::BSGeometry*>(target.geometry), before ? before->surface : none);
+							const auto* before = previous ? previous->Find(target) : nullptr;
+							geometry.surface = surface(*const_cast<RE::BSGeometry*>(target), before ? before->surface : none);
 						}
 					}
 				}
@@ -574,9 +590,6 @@ namespace DCLF::WriterPublish
 				if (const auto bodies = g_bodies.load(std::memory_order_acquire); bodies)
 					if (auto* actor = const_cast<RE::TESObjectREFR*>(a_actor)->As<RE::Actor>())
 						record->hasBodies = bodies(*actor, record->bodies);
-				std::ranges::sort(record->geometries, std::less{}, &ActorGeometry::geometry);
-				const auto duplicate = std::ranges::unique(record->geometries, std::equal_to{}, &ActorGeometry::geometry);
-				record->geometries.erase(duplicate.begin(), duplicate.end());
 				record->seq = g_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
 				c.records.fetch_add(1, std::memory_order_relaxed);
 				c.geometries.fetch_add(record->geometries.size(), std::memory_order_relaxed);
@@ -591,6 +604,8 @@ namespace DCLF::WriterPublish
 				}
 				if (observe)
 					for (std::uint32_t i = 0; i < published->geometries.size(); ++i) {
+						if (!published->geometries[i].rows)
+							continue;
 						const auto* geometry = published->geometries[i].geometry;
 						auto& shard = LatestOf(geometry);
 						std::scoped_lock guard(shard.lock);
@@ -1439,6 +1454,10 @@ namespace DCLF::WriterPublish
 	{
 		if (Actors::IsDirty(a_formID)) {
 			NoteReader(a_reader, ReaderCheck::Pending);
+			return;
+		}
+		if (Simulation::Lane::TailOutstanding()) {
+			NoteReader(a_reader, ReaderCheck::Ahead);
 			return;
 		}
 		NoteReader(a_reader, ReaderCheck::Mismatch);
