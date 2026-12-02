@@ -2656,3 +2656,12 @@ pushes until the user is back.
      tick hold is open. Director merge 5e722c65d. Check for 356-357 (/O2, dir3, 5e722c65d): quick in four modes, lane-combat,
      crowd-anim with and without the plugin windows, lane-tour2, stall-walk, lod-view, menu-scenes in native and guest, read and
      observe quick, native compat-render with SmoothCam, Precision and TrueHUD, full non-unity build; passed.
+358. **u2cull: U2, the engine's main-thread code beside the tail** ([u2cull.md](u2cull.md)). Native skips the engine's main
+     camera walk: DCLF's PortalViews answer the walk's visibility map, the local map reads the graph from the scene node, and
+     native builds no scene lists, so two byte-checked patches jump the walk and nop the rooms' and multibound nodes' world-bound
+     refresh (redundant writes of constant shape bounds); occluder resets, plane judgement, frustums, multibound results, land
+     fade and the distant objects' cull still run. `CS_DCLF_ENGINE_WALK=1` keeps the walk; guest and d3d11 keep it; a plugin
+     patch inside the walk keeps it too. The housekeeping FaceGen case is put off beside a tail and runs at the join after face
+     morphing. The saving is below noise (the walk costs microseconds); the value is the race removed. Director merge 22eeb9e62
+     (switches.json re-rendered in schema order). Check (/O2, dir3, a6b99963d): quick in four modes, native and guest
+     Dragonsreach interiors, native local map, native-d3d12 lane-tour2 and menu-scenes, lod-view, crowd-anim; passed.
