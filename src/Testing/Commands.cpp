@@ -1619,36 +1619,19 @@ namespace Testing
 				});
 				return true;
 			});
-			// "key": <user event>, a key press queued as the keyboard's: Right, Left, Up, Down, Accept or Sneak. Menus act on the user
-			// event, so this moves an open menu's selection (the inventory's item list, for its 3D item). "dik:<code>" sends a bare
-			// DirectInput scan code with no user event, for plugins that read the code (dMenu's Home, FLICK's F7). Only the press is
-			// sent.
+			// "key": <menu user event>, a key press queued as the keyboard's: Right, Left, Up, Down or Accept. Menus act on the user event,
+			// so this moves an open menu's selection (the inventory's item list, for its 3D item). Only the press is sent.
 			RegisterCommand("key", [](const std::string& a_arg, std::string& a_error) {
-				static constexpr std::array<std::pair<std::string_view, std::uint32_t>, 6> kKeys{ { { "Right", 0xCD }, { "Left", 0xCB }, { "Up", 0xC8 },
-					{ "Down", 0xD0 }, { "Accept", 0x1C }, { "Sneak", 0x1D } } };
-				std::string userEvent;
-				std::uint32_t code = 0;
-				if (a_arg.starts_with("dik:")) {
-					const auto text = std::string_view(a_arg).substr(4);
-					const bool hex = text.starts_with("0x");
-					const auto digits = hex ? text.substr(2) : text;
-					const auto [end, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), code, hex ? 16 : 10);
-					if (ec != std::errc{} || end != digits.data() + digits.size() || code == 0 || code > 0xFF) {
-						a_error = fmt::format("'{}' is not dik:<scan code 1-255>", a_arg);
-						return false;
-					}
-				} else {
-					const auto key = std::ranges::find(kKeys, std::string_view(a_arg), &std::pair<std::string_view, std::uint32_t>::first);
-					if (key == kKeys.end()) {
-						a_error = fmt::format("'{}' is not Right, Left, Up, Down, Accept, Sneak or dik:<code>", a_arg);
-						return false;
-					}
-					userEvent = a_arg;
-					code = key->second;
+				static constexpr std::array<std::pair<std::string_view, std::uint32_t>, 5> kKeys{ { { "Right", 0xCD }, { "Left", 0xCB }, { "Up", 0xC8 },
+					{ "Down", 0xD0 }, { "Accept", 0x1C } } };
+				const auto key = std::ranges::find(kKeys, std::string_view(a_arg), &std::pair<std::string_view, std::uint32_t>::first);
+				if (key == kKeys.end()) {
+					a_error = fmt::format("'{}' is not Right, Left, Up, Down or Accept", a_arg);
+					return false;
 				}
 				// Sent as "cast" sends its buttons, on the main thread. The input queue's own events are not used: its cached event
 				// layout does not match this runtime (AddButtonEvent crashed in 69192).
-				AddTask([userEvent, code] {
+				AddTask([userEvent = std::string(a_arg), code = key->second] {
 					auto* devices = RE::BSInputDeviceManager::GetSingleton();
 					if (!devices)
 						return;
