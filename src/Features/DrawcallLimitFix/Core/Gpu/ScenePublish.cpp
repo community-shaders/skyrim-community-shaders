@@ -1707,8 +1707,11 @@ namespace DCLF::ScenePublish
 			const auto locked = NowNs();
 			g_stats.takeWaitNs.fetch_add(locked - start, std::memory_order_relaxed);
 			AddMax(g_stats.takeWaitMaxNs, locked - start);
-			if (!current || !current->values || current->kept != state.kept || !state.kept)
+			if (!current || !current->values || current->kept != state.kept || !state.kept) {
+				// No table of this set yet (the composer installed a set the seal has not published): the fade keys wait for the seal.
+				state.requeue.insert(state.requeue.end(), dirty.begin(), dirty.end());
 				return current;
+			}
 			std::vector<std::uint32_t> entries;
 			EntriesOf(state, dirty, entries);
 			entries.insert(entries.end(), state.mainEntries.begin(), state.mainEntries.end());
