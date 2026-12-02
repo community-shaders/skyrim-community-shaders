@@ -43,15 +43,17 @@ namespace Simulation::Physics
 
 		Split ReadSplit()
 		{
+			// Unset is async, the default. Async still acts as queue on
+			// fewer than 8 CPUs or while a mod on Compat::HavokAsyncBlock() is loaded.
 			const auto value = Switches::Value("CS_HAVOK_SPLIT");
-			if (value.empty() || value == "off")
+			if (value.empty() || value == "async")
+				return Split::Async;
+			if (value == "off")
 				return Split::Off;
 			if (value == "observe")
 				return Split::Observe;
 			if (value == "queue")
 				return Split::Queue;
-			if (value == "async")
-				return Split::Async;
 			logger::warn("[Physics] CS_HAVOK_SPLIT={} is not off, observe, queue or async; off", value);
 			return Split::Off;
 		}

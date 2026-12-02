@@ -1078,7 +1078,7 @@
 			"name": "CS_HAVOK_SPLIT",
 			"key": "cs.havok_split",
 			"type": "enum",
-			"default": "off",
+			"default": "async",
 			"choices": [
 				"off",
 				"observe",
@@ -1087,7 +1087,7 @@
 			],
 			"kind": "test",
 			"family": "cs",
-			"description": "off (default)|observe|queue|async: the Havok world split (Simulation/Physics.h, havok-design.md). observe: S0's probes only; queue: keyframed body drives and the lane step's time go through a per-step input set applied at the step's start; async: queue, and a decoupled overlapped lane step runs its Havok step, Ragdoll post physics and list 4's later rows in the tail (havokasync.md)"
+			"description": "off|observe|queue|async (default): the Havok world split (Simulation/Physics.h, havok-design.md). observe: S0's probes only; queue: keyframed body drives and the lane step's time go through a per-step input set applied at the step's start; async: queue, and a decoupled overlapped lane step runs its Havok step, Ragdoll post physics and list 4's later rows in the tail (havokasync.md)"
 		},
 		{
 			"name": "CS_HAVOK_THREADS",
@@ -1893,7 +1893,7 @@
 			"name": "CS_SIM_SNAPSHOT",
 			"key": "cs.sim_snapshot",
 			"type": "enum",
-			"default": "off",
+			"default": "free",
 			"choices": [
 				"off",
 				"observe",
@@ -1902,7 +1902,7 @@
 			],
 			"kind": "test",
 			"family": "cs",
-			"description": "off (default)|observe|read|free: the simulation publication (Simulation/Publication.h, snapsim-design.md). observe: engine writers publish what CS draws into per-lane-step records and CS's readers compare each live read with the newest record ([SimPub] lines); read: the readers read the sealed step's records, the locks stay; free: read without the locks (stage hold, read window, update-end join, guest stage-5 hold), every family required"
+			"description": "off|observe|read|free (default): the simulation publication (Simulation/Publication.h, snapsim-design.md). observe: engine writers publish what CS draws into per-lane-step records and CS's readers compare each live read with the newest record ([SimPub] lines); read: the readers read the sealed step's records, the locks stay; free: read without the locks (stage hold, read window, update-end join, guest stage-5 hold), every family required"
 		},
 		{
 			"name": "CS_SIM_SNAPSHOT_FAMILIES",

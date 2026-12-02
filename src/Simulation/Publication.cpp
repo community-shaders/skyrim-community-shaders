@@ -26,14 +26,15 @@ namespace Simulation::Publication
 		Settings Read()
 		{
 			Settings settings;
+			// Unset is free, the default; off turns the publication off.
 			const auto value = Switches::Value("CS_SIM_SNAPSHOT");
-			if (value == "observe")
+			if (value.empty() || value == "free")
+				settings.mode = Mode::Free;
+			else if (value == "observe")
 				settings.mode = Mode::Observe;
 			else if (value == "read")
 				settings.mode = Mode::Read;
-			else if (value == "free")
-				settings.mode = Mode::Free;
-			else if (!value.empty() && value != "off")
+			else if (value != "off")
 				logger::warn("[SimPub] CS_SIM_SNAPSHOT={} is not off, observe, read or free; off", value);
 			const auto list = Switches::List("CS_SIM_SNAPSHOT_FAMILIES");
 			if (list.empty())

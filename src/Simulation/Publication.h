@@ -14,9 +14,9 @@
 * step at once: the next Take carries them. Snapshot::Build stores Take()'s step in FrameSnapshot::sim, so DCLF's game half, the copy
 * group's members and the render side read one pointer.
 *
-* CS_SIM_SNAPSHOT selects the mode: off (default: nothing installed, readers read the engine), observe (writers publish, readers read
+* CS_SIM_SNAPSHOT selects the mode: off (nothing installed, readers read the engine), observe (writers publish, readers read
 * the engine and compare each read with the newest record, counting mismatches), read (readers read the publication; the locks stay),
-* free (readers read the publication and the locks are off: the stages are released at the capture's end, no read window but the physics
+* free (the default; readers read the publication and the locks are off: the stages are released at the capture's end, no read window but the physics
 * plugins', no update-end join, no guest stage-5 hold; the structure readers of snapscene2.md still read live). CS_SIM_SNAPSHOT_FAMILIES=actors,objects,scene limits observe and read to some families.
 *
 * A family's interface (for the leads of families B and C):

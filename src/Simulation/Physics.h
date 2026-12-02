@@ -4,9 +4,9 @@
 #include <string_view>
 
 /**
-* @brief The Havok world split (havok-design.md, phase 4), stages S0 and S1.
+* @brief The Havok world split (havok-design.md, phase 4), stages S0 to S2.
 *
-* CS_HAVOK_SPLIT picks the stage. Off (the default) installs nothing.
+* CS_HAVOK_SPLIT picks the stage; unset is async. Off installs nothing.
 * - observe (S0): probes only. The step's length and its parts, the world lock's users by thread and caller, the waits a split
 *   step would cause at main-only passes' fronts, contact callbacks by thread, keyframed-body and body-setter calls, and with
 *   CS_HAVOK_WATCH=1 data breakpoints on a few bodies and the step time. Tables go to the log at each test mark and at exit.
