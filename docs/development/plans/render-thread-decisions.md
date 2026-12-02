@@ -2677,3 +2677,16 @@ pushes until the user is back.
      brand-new quad at a cell edge can draw 1-2 frames without seams. Director merge 3953ef62d. Check (/O2, dir3, 3953ef62d):
      quick in four modes; texpop in guest, native-vulkan and native-d3d12 (d3d11 has no tex-stats command, expected); native and
      guest river, lod-view, lane-tour2; passed.
+360. **lockremove: the copy group's locks and the read windows removed** ([lockremove.md](lockremove.md); user, 2026-12-02: remove
+     them once `free` is validated). `CS_SIM_SNAPSHOT` is `free` (default) or `observe` (a diagnostic; its live compares now race
+     the lane's writers); `off` and `read` are fatal, naming the value, and `CS_SIM_SNAPSHOT_FAMILIES` is gone (no ini or config
+     in the MO2 instances sets either). The read windows are only the CBPC/HDT-SMP ones (U1); the housekeeping and capture windows
+     and the copy group's close are gone. The seal releases the engine, nothing waits for the group, and guest holds no stage.
+     The copy group's gate (stages 5-9 at its end, guest's stage-5 hold, the update-end wait) stays only for runtimes without the
+     lane (AE 1.7.104, or Main::Update's sites patched by another plugin), where no step is sealed: not a mode, logged at
+     install. Live reads left under `free`: the category capture and `FindCategoryNodeLive`, about 600 written items in
+     lane-combat, LLF's LOD dimmer, ShadowBuild texcoord records older than 4 flips, the loading-screen model. crowd-anim within
+     noise of before, 0 update-end join waits; without the plugin windows 0 windows and 0 writer waits. The lead's own checks
+     covered quick in four modes and observe, lane-combat, lane-tour2, stall-walk, lod-view, menu-scenes, loads, interiors,
+     crowd-anim and SE quick in four modes. Director merge 9c7af3b58. Merge check (targeted, per the user's rule that merge
+     checks test only what changed): build, native-vulkan and guest quick, full non-unity build; passed.
