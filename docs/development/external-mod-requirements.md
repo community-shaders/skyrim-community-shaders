@@ -239,23 +239,22 @@ after the world pass, as today, and needs no change.
 
 ## Precision
 
-Based on the public source (Precision 2.0.6). Precision is one of the two mods on the Havok async block list
-(`Compat::HavokAsyncBlock()`, `CS_HAVOK_ASYNC_BLOCK`; PLANCK, VR only, is the other). While it is loaded, `CS_HAVOK_SPLIT=async`
-acts as `queue`: the Havok step stays in the lane pass instead of running in the overlapped tail beside the main thread.
+Based on the public source (Precision 2.0.6) and [plans/precision.md](plans/precision.md). Precision runs beside the asynchronous
+Havok step through CS's compat hooks (`src/Compat/Precision.{h,cpp}`); it is no longer on the Havok async block list. If either
+hooked call is not where 2.0.6 puts it, `CS_HAVOK_SPLIT=async` acts as `queue` while Precision is loaded.
 
-**Why it needs the fallback** (user, 2026-12-02: keep it automatic):
-- **It adds Havok bodies from a job thread.** Its weapon and limb colliders (`bhkRigidBody`) and a contact listener are added
-  from the ragdoll post-physics job (SE 38112 / AE 39068), under the world lock. Under async, actors' ragdoll post-physics runs as
-  a tail writer beside the step's span, and the player's runs at the join. The world lock keeps each add safe, but whether its
-  colliders and listener see the step they are meant for has not been checked.
-- **It patches the main loop's pre-physics-step branch** (SE 76018 +0x2A9 / AE 77851 +0x407). The patch assumes the step runs at
-  that point of the loop. Under async the step moves to the tail, so the patched code may run at a different time relative to the
-  step, or not before it at all. Its hit-stop and collision timing could then lag or apply to the wrong step.
-- **Its features could not be exercised in the lab.** Its collision animations need Nemesis or Pandora output, which is not
-  installed, so its trails and attack collisions were not seen working under async.
+**What CS does on its behalf:**
+- **Its main update** (its call in Main::Update, SE 35565 +0x748 / AE 36564 +0xC26) runs its pending hits, adds and removes its
+  attack bodies, and reads then clears the hits its contact listener queues during the step. CS holds the tail's step proper off
+  while it runs, as for the player phase.
+- **Its hit-job work** (its call in the Ragdoll post physics job, SE 38112 +0x104 / AE 39068 +0xFC) clones skeletons, adds and
+  removes ragdolls (the player's too) and converts constraints. CS runs that call, with the game's hit jobs it wraps, at the join
+  after the player's Ragdoll post physics.
+- Its pre-step patch (SE 76018 +0x2A9 / AE 77851 +0x407) is inside the step's psi-step loop and needs nothing.
 
-**Needed:** either a check under async with its behaviour files installed (then it leaves the list, as SmoothCam and True
-Directional Movement did), or Havok access through declared safe points ([cs-plugins-api.md](cs-plugins-api.md) capability 10):
-add bodies and listeners from a callback CS runs where no step is in flight, and run its pre-step logic from a pre-step callback
-instead of the main loop patch.
+**What would let CS drop the hooks:** Havok access through declared safe points ([cs-plugins-api.md](cs-plugins-api.md)
+capability 10): add bodies, ragdolls and listeners from a callback CS runs where no step is in flight, and hand hits from the
+contact listener to the main update without a read-then-clear gap.
 
+**Not exercised:** its `Collision_*` annotations, recoil animations and pitch modifier need Nemesis or Pandora output, which is
+not installed. Its default weapon collisions (vanilla swing events) ran in lane-combat and compat-render.
