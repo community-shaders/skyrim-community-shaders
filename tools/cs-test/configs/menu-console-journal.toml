@@ -1,0 +1,99 @@
+# The shortest repro of the grey world after a freezing menu (plans/menuflash.md): the console (a paused menu that does not
+# freeze the world) opened and closed, then the journal (a freezing menu). Native draws the non-terrain objects pale grey for
+# 2-6 game updates after the journal closes; the journal alone does not. Guest and d3d11 are clean. Compose it:
+# native-vulkan+menu-console-journal, native-d3d12+menu-console-journal.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "world"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "menu"
+arg = "Console=show"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "console"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "menu"
+arg = "Console=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "exit-console:30"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "menu"
+arg = "Journal Menu=show"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "journal"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "menu"
+arg = "Journal Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "exit-journal:30"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shot_refs = []
+
+[expect.flicker]
+max_spike = 20
+max_tiles = 8
+
+[expect.flicker.bursts.exit-console]
+max_unsettled = 0.1
+
+[expect.flicker.bursts.exit-journal]
+max_unsettled = 0.1

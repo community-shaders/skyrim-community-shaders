@@ -195,6 +195,11 @@ that a repeat is recognised. They are not chased unless one recurs with a DCLF o
     resyncs. So the flood says only that passes kept running through a load that never ended. Not reproduced since: about 105
     launches up to 2026-11-06 (70 of them that night) loaded normally. The test build notes now ask testers for a Task Manager dump
     of a hung game.
+-   **Native D3D12: a GPU stall as the journal opened.** Once, on 2026-12-02 (run `1202-001724-menuflash-native-d3d12-mfcj-mfcj5`,
+    a probe build of `plans/menuflash.md` after a console open and close): the render thread waited in
+    `NativeState::PaceQueuedPresent` (`tl_timelineHostWait`) for 15.7 s right after `Journal Menu=show`, and the main thread waited
+    in `RenderThread::GameFrame`. The D3D12 timeline report lists the direct queue's waits one value behind. Dump and stacks:
+    `CommunityShaders-Hang-20261202-001823.dmp` and `.txt` in that run folder. Later runs of the same config passed. Not chased.
 
 ## Frames with DCLF's objects missing under standing claims
 
@@ -514,10 +519,19 @@ refuses each, so they join instead of being registered by the engine every frame
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
 
--   **Native D3D12: the first frame after closing the journal draws the world untextured.** In `native-d3d12+menu-scenes`, burst
-    `exit-journal` frame 1 shows the player, rocks, plants and the cart in flat pale grey; frame 2 is normal. It failed twice (runs
-    `1201-203422-dir3-native-d3d12-menu-scenes-ms-d3d12`, `...-ms-d3d12b`, build 3b07bda97); native Vulkan's run of the same config
-    passed. There is no earlier native D3D12 run of this config, so whether today's merges caused it is open.
+-   **Native: the world's objects draw pale grey for 2-6 game updates after a freezing menu closes.** Both native modes, not guest
+    or d3d11, and not a regression: native Vulkan's `menu-scenes` runs show it back to 2026-11-28 (up to 20 frames); D3D12 trips
+    the flicker check only because its grey lasts 2 frames. Rocks, plants, actors and the cart go a flat pale blue-grey (a lerp of
+    about 0.9 toward one colour); terrain, object LOD and blood decals are normal. It needs a paused menu that does not freeze
+    the world (console or inventory) at some point before the freezing one (journal): the journal alone never shows it
+    (`menu-console-journal` is the short repro). The grey follows game snapshots, not render frames. Two D3D12 DCLF pass
+    captures in one run (`CS_DCLF_CAPTURE`, grey frame against 90 frames later) show identical material rows, textures, views,
+    pipelines and frame constants for the main opaque pass, while kMAIN at the post stage's start is already grey: it is added
+    between main opaque and post. All features off but DCLF and Graphics API: no grey. Each of these off alone, and three
+    groups of 13-16 features off, still grey: texture streaming, Skylighting, Physical Sky, Exponential Height Fog, SSGI, Dynamic
+    Cubemaps, Atmosphere and Fog, Upscaling, Camera Latency Fix. Details, runs and what is ruled out: `plans/menuflash.md`.
+    **Next:** two features may each cause it; test pairs from the list in `plans/menuflash.md`, or capture the deferred+water
+    stage of a grey frame. `menu-scenes` and `menu-console-journal` now fail on it (`max_unsettled`).
 -   **A refraction toggle's first "on" can draw skin opaque and untextured for several seconds.** The first SetRefraction on the
     player asks for Lighting pipelines that precompile does not hold; until they build (6 s on a loaded lab) the head, body and
     hands draw opaque and pink. 600 frames later, and on every later toggle, they draw as refraction like D3D11

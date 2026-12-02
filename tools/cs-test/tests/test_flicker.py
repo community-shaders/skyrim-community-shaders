@@ -111,3 +111,18 @@ def test_a_burst_has_its_own_limits(tmp_path):
     assert found["failures"]
     with pytest.raises(ConfigError, match="expect.flicker.bursts.water"):
         resolve("base", ["expect.flicker={max_spike=8, bursts={water={spike=3}}}"])
+
+
+def test_a_held_wrong_state_is_unsettled_not_flicker(tmp_path):
+    # Frame 0 is the menu. Frames 1-12 hold half the frame 60 brighter, then the scene settles. Nothing comes back at once.
+    def held(i, x, y):
+        return 60.0 if 1 <= i <= 12 and x < W // 2 else 0.0
+    write_burst(tmp_path / "bursts" / "exit", frames(30, noise=1.0, flick=held))
+    write_burst(tmp_path / "bursts" / "still", frames(30, noise=1.5, drift=0.2))
+    contract = {"steps": [{"do": "burst", "arg": "exit:30"}, {"do": "burst", "arg": "still:30"}]}
+    found = flicker.check_run(contract, {"flicker": {"max_spike": 20, "max_unsettled": 0.1}}, tmp_path)
+    exit_found, still_found = found["bursts"]["exit"], found["bursts"]["still"]
+    assert exit_found["max_spike"] < 20 and exit_found["unsettled"]["max"] > 0.4 and exit_found["unsettled"]["frames"] == 12
+    assert still_found["unsettled"]["max"] == 0.0
+    assert [f for f in found["failures"] if "settled last frame" in f] == [f for f in found["failures"] if f.startswith("burst exit")]
+    assert len(found["failures"]) == 1
