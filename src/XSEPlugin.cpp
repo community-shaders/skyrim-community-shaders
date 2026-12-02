@@ -1,4 +1,5 @@
 #include "Compat/Compat.h"
+#include "Compat/SimpleDualSheath.h"
 #include "Deferred.h"
 #include "Features/DrawcallLimitFix.h"
 #include "Features/GraphicsAPI.h"
@@ -163,6 +164,9 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 
 				// Run feature PostPostLoad() first so features can disable themselves if needed
 				Feature::ForEachLoadedFeature("PostPostLoad", [](Feature* feature) { feature->PostPostLoad(); });
+				// Mods whose scene writes DCLF's mirror would miss, once DCLF subscribed to SceneWriterFramework.
+				if (globals::features::drawcallLimitFix.loaded)
+					Compat::SimpleDualSheath::Install();
 				// Native and guest mode draw the world through DCLF, so a DCLF that did not load is a startup error there.
 				if (!globals::features::drawcallLimitFix.loaded)
 					RenderGraph::Engine::Native::RequireDclf("its feature did not load (see its line above)");
