@@ -96,6 +96,13 @@ Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Detail
     **Shelved:** not reproduced on 2026-11-06 in 11 launches with two loads each (`vsoak.env`: shader debug info, 5 launches;
     `vsoak-errors.env`: with shader error reporting too, under which the faults came most often, 6 launches). Pick it up on a repeat,
     with `vsoak-errors.env`.
+-   **Native-vulkan device loss at the first world frame: an invalid GPU write to a page no live buffer holds.** Seen once,
+    2026-12-02, run `1202-092143-snapevent3-native-vulkan-crowd-anim-ca-free2` (`CS_SIM_SNAPSHOT=free`, 35.8 s, at the
+    `held-frame` milestone, frame 769, before any lane step). `VK_EXT_device_fault`: invalid write at `0x23f6dce000`, a page
+    between two live owned buffers (0xc3910 bytes past one of 240 bytes, 0x3c800 before one of 17,916 bytes); no descriptor heap
+    holds it. The queue's last checkpoints: `command list end` and `copy Engine::kPLAYER_FACEGEN_TINT to Native::Texture2D`.
+    Not the vertex-stage entry above (that one is DXVK with an Aftermath instruction error). The same build passed the config
+    before and after. Pick it up on a repeat.
 -   **Use-after-free in actor teardown on a save load.** It happened when a save was loaded after going through a door. A job
     thread in `Actor::Predestroy` -> `FUN_140720830` (middle-high process data, `+0x278`) -> `FUN_14021ca60`/`FUN_14021d140`
     destroyed a pool entry's object (keyed by a `BSLightingShaderProperty`) that was already freed. DCLF holds property and
