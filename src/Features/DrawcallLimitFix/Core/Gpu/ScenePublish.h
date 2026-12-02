@@ -17,31 +17,34 @@ namespace RE
 	class NiAVObject;
 }
 
+namespace DCLF::SceneCapture
+{
+	struct Update;
+}
+
 /**
-* @brief The simulation publication's scene family (family C, snapsim-design.md section 2.4; snapscene.md): the placement rows'
-* other half.
+* @brief The simulation publication's scene family (family C, snapsim-design.md section 2.4; snapscene.md, snapscene2.md, snapevent.md):
+* the placement rows' other half, kept from events.
 *
 * A placement row has two halves. The actor and object families publish the transform half (world, previous world, bound). This
 * family publishes the rest: the sun entry (the listed root's bound), the LOD fade node (its centre and LOD bits) and the forward
-* sort key (the ordered or fading node's centre and the leaf's ordinal). Those depend on the roots' bounds, the fade nodes' state
-* and the scene structure, which the lane's writers, the main thread's fade and cull steps and the join's structural edits change.
+* sort key (the ordered or fading node's centre and the leaf's ordinal).
 *
-* - **The kept set.** FrameValues' sampling job hands the geometries it keeps (movers and the roots' dependents, with their listed
-*   roots and whether they have a layer) to Keep whenever its plans change that set. The set holds engine references, which go
-*   through the retire lane when the last step holding it lets go.
-* - **The publish points.** The lane's seal (main thread, every writer of the step done and the main thread itself sealing): every
-*   kept geometry's other half is read once, in parallel, into the step's table, so a step's other halves pair with the actor and
-*   object families' sealed transform halves. The player's and projectiles' geometries, which the main thread writes between seals
-*   when the lane is decoupled, are read again at every take, as the actor and object families take their main-thread records. So
-*   are the geometries under a fade node whose fade or LOD level changed since the seal (DCLF's fade events: S8's steps, script
-*   fades and fade resets).
-* - **Read** (CS_SIM_SNAPSHOT=read with scene): FrameValues' sampling takes a kept geometry's other half from the job's step and its
-*   roots' sun entries and fade nodes too. A geometry with no record (new since the seal, or another listed root) is read live and
-*   counted. A new table makes the rows whose record changed due.
+* - **The inputs are records, written by the events on the writer's thread.** Node bounds come from the actor and object families'
+*   publishes (WriterPublish calls PublishBounds with the key it publishes). Fade values (current fade, LOD type, kIgnoreFade) come
+*   from DCLF's scene events (the values each SceneTracker update carries, and NoteFade from writers with no update). Property flags,
+*   fade node and material alpha, alpha flags and a geometry's properties come from the same updates. The structure (ordered node,
+*   the fade node on the chain, the ordinals) is computed on the editing thread at each in-world attach and detach (NoteStructure).
+* - **The kept set.** FrameValues' sampling job hands its kept geometries (movers and the roots' dependents, with their listed roots)
+*   to Keep whenever its plans change the set. Before it does, it seeds the records of the geometries new to the set (SeedKept): the
+*   sampling job reads the engine inside its copy group member, off the main thread.
+* - **The seal and the takes read no engine memory.** At the lane's seal (main thread) the entries whose records changed are composed
+*   again from the records into the step's table. At a take between seals the player's and projectiles' entries (written on the main
+*   thread between seals) and the entries under a fade node whose fade changed are composed again, into an overlay.
+* - **Read** (CS_SIM_SNAPSHOT=read with scene): FrameValues' sampling takes a kept geometry's other half from the job's step. A geometry
+*   with no record is read live and counted. A new table makes the rows whose record changed due.
 * - **Observe**: the sampling job reads live as before and compares with the job's step, counting by field and naming examples.
-*   The lag since the seal (rows the next writers moved, fades the main thread stepped) is what read mode would draw a step late.
-* - **Lights** (observe only): the shadow scene node's lights are recorded at the seal too, and Light Limit Fix's capture compares
-*   the lights it takes with them.
+* - **Lights** (Light Limit Fix): the shadow scene node's lights are recorded at the seal, read there from the engine.
 */
 namespace DCLF::ScenePublish
 {
@@ -83,7 +86,8 @@ namespace DCLF::ScenePublish
 		ankerl::unordered_dense::map<EntryKey, std::uint32_t, EntryKeyHash> at;  // (geometry, listed root) -> its entry
 		std::uint64_t version = 0;
 		std::uint32_t duplicates = 0;  // a geometry kept twice under the same listed root: its first entry stands
-		std::uint64_t buildNs = 0;     // the sampling job's time to make it
+		std::uint64_t buildNs = 0;     // the sampling job's time to make it and seed its new geometries
+		std::uint32_t seeded = 0;      // entries new to this set, whose records the sampling job seeded
 		Kept() = default;
 		Kept(const Kept&) = delete;
 		Kept& operator=(const Kept&) = delete;
@@ -110,13 +114,8 @@ namespace DCLF::ScenePublish
 		std::shared_ptr<const std::vector<OtherHalf>> values;  // by entry of kept, as of the seal
 		// The move keys of the records that changed since `after` (geometries and listed roots).
 		std::shared_ptr<const std::vector<const void*>> changed;
-		// Kept geometries the main thread writes between seals (the player's and projectiles'), by entry: read again at every take.
-		std::shared_ptr<const std::vector<std::uint32_t>> mainEntries;
 		using MainValues = ankerl::unordered_dense::map<std::uint32_t, OtherHalf>;  // by entry
-		// The entries under each fade node, as of the seal: a fade node's fade or LOD change between seals reads them again at the take.
-		using FadeEntries = ankerl::unordered_dense::map<const void*, std::vector<std::uint32_t>>;
-		std::shared_ptr<const FadeEntries> fadeEntries;
-		std::shared_ptr<const MainValues> mainValues;  // those that differ from the seal's, as of the last take
+		std::shared_ptr<const MainValues> mainValues;  // entries composed again at a take that differ from the seal's, as of the last take
 		// The shadow scene node's active and shadow lights as of the seal, by BSLight (a key).
 		using Lights = ankerl::unordered_dense::map<const void*, LightRecord>;
 		std::shared_ptr<const Lights> lights;
@@ -127,38 +126,17 @@ namespace DCLF::ScenePublish
 		const OtherHalf* Find(const void* a_geometry, const void* a_listedRoot) const;
 	};
 
-	/**
-	* @brief What a kept geometry's other half needs from the structure above it: its walk, made again at every seal (kept walks went
-	* stale, snapscene2.md), and the fade node and main-thread ownership the take's index uses. Only the seal's thread for the entry writes it.
-	*/
-	struct EntryStructure
-	{
-		static constexpr std::uint32_t kUnknown = 0xFFFFFFFFu;
-		const void* fadeNode = nullptr;           // the property's fade node the walk was made for
-		const void* ordered = nullptr;            // the nearest BSOrderedNode above the geometry
-		const void* anchor = nullptr;             // the nearest node above with a reference (its structural edits make the walk stale)
-		std::uint32_t orderedIndex = kUnknown;    // the geometry's ordinal under `ordered` (kNotFound when absent)
-		std::uint32_t fadeIndex = kUnknown;       // its ordinal under the fade node, filled when first needed
-		static constexpr std::uint32_t kNotFound = 0xFFFFFFFEu;
-		bool fadeOnChain = false;                 // the fade node is above the geometry
-		bool mainOwned = false;                   // its reference is the player or a projectile (written on the main thread)
-		bool valid = false;
-	};
-
-	/**
-	* @brief Reads a kept geometry's other half from the engine. FrameValues' (its row helpers). a_structure is the entry's walk: read again
-	* when not valid or made for another fade node, else used as it is.
-	*/
-	using Sampler = void (*)(const Entry& a_entry, OtherHalf& a_out, EntryStructure& a_structure);
-	/** @brief Set once, before the first seal. */
-	void SetSampler(Sampler a_sampler);
-
 	/** @brief At plugin load, after Simulation::Publication::Install: registers the family when it publishes. */
 	void InstallScene();
 
 	/** @brief The family publishes (observe or read with scene). Any thread. */
 	bool Publishing() noexcept;
 
+	/**
+	* @brief The sampling job, inside its copy group member, before Keep: seeds the records of a_kept's entries that the last kept set did
+	* not hold (their properties, alpha, fade nodes, listed roots, structure and the keys their writers publish bounds under).
+	*/
+	void SeedKept(Kept& a_kept);
 	/** @brief The sampling job: FrameValues' kept set changed. */
 	void Keep(std::shared_ptr<const Kept> a_kept);
 
@@ -198,16 +176,42 @@ namespace DCLF::ScenePublish
 	bool ReadLight(const RE::BSLight& a_light, LightRecord& a_out);
 
 	/**
-	* @brief Any thread, after the write: a fade node's current fade, door state or LOD level changed (DCLF's fade events). The next take
-	* reads the kept geometries under it again, so a fade the main thread steps between seals is not a step late.
+	* @brief Any thread, right after the write: a fade node's current fade, LOD type or kIgnoreFade may have changed. Takes those values now,
+	* on the writer's thread, into the node's record when the family watches it; the next take composes its entries again.
 	*/
 	void NoteFade(const void* a_fadeNode);
 
 	/**
-	* @brief Any thread, at a structural edit (DCLF's attach and detach events): a_child was attached under or detached from a_parent. The
-	* next seal walks again the entries whose reference is a_child or one of a_parent's references.
+	* @brief Any thread, at DCLF's scene update a_update (SceneTracker::PushUpdate): the values it carries, captured after the write, go
+	* into the records the family watches (fade values, property flags, fade node and material alpha, alpha flags, a geometry's properties).
 	*/
-	void NoteStructure(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent);
+	void NoteUpdate(const SceneCapture::Update& a_update);
+
+	/**
+	* @brief A particle system's update after it wrote (ParticleSnapshots' capture): the bounds above it change. Inside the Particles job
+	* the keys wait for the job's end (SWF_HOOK_PARTICLES_JOB), when every system and the bounds above it are written; outside it they
+	* publish now.
+	*/
+	void NoteParticleSystem(const RE::NiAVObject* a_system);
+
+	/** @brief With the scene events (SceneWriterFramework elected): the family's SWF call events when it publishes. */
+	void SubscribeWriters();
+
+	/** @brief Any thread, at a material controller's publish (WriterPublish): a Lighting property's material alpha after the controller wrote it. */
+	void NoteMaterialAlpha(const void* a_property, float a_alpha);
+
+	/**
+	* @brief Any thread, after a writer moved a_key (WriterPublish's actor and object publishes, on the writer's thread): the bounds of the
+	* watched nodes that answer to a_key (listed roots, fade and ordered nodes) are taken now.
+	*/
+	void PublishBounds(const void* a_key);
+
+	/**
+	* @brief Any thread, at a child edit (DCLF's attach and detach events): a_child attached under a_parent (after the engine's attach) or
+	* detaching from it (before). In the world or out of it, the structure of the watched geometries it changes (their ordered node, the fade node on
+	* their chain, their ordinals) is computed again on this thread, with a detaching child left out.
+	*/
+	void NoteStructure(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_attached, bool a_inWorld);
 
 	/** @brief Any thread: an in-world attach or detach while an update's copy group ran (the members' live structure reads could see it). */
 	void NoteGroupEdit(bool a_mainThread) noexcept;

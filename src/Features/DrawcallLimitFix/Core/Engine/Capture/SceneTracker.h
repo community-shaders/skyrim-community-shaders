@@ -153,8 +153,8 @@ namespace DCLF
 		void Push(Event* a_event);
 		/** @brief Links a chain onto the stack at once, then wakes the pump. */
 		void PushChain(Event* a_oldest, Event* a_newest, std::uint32_t a_wakes);
-		/** @brief Counts a child edit. Returns whether a_parent is the unheld roots' owner. */
-		static bool NoteEdit(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld);
+		/** @brief Counts a child edit (a_attached: after an attach; else before a detach). Returns whether a_parent is the unheld roots' owner. */
+		static bool NoteEdit(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, bool a_attached);
 
 		std::atomic<Event*> head{ nullptr };
 		bool installed = false;

@@ -380,77 +380,6 @@ namespace DCLF
 		}
 
 		/**
-		* @brief StoreForwardSort with the parent walk and ordinals kept in a_structure. The walk is made again when a_structure is not valid
-		* or names another fade node; the ordinal under the fade node only when first needed.
-		*/
-		void StoreForwardSortKept(const RE::BSGeometry& a_geometry, ScenePublish::EntryStructure& a_structure, float (&a_out)[4])
-		{
-			using Structure = ScenePublish::EntryStructure;
-			a_out[0] = a_out[1] = a_out[2] = a_out[3] = 0.0f;
-			const auto& data = a_geometry.GetGeometryRuntimeData();
-			const auto* property = data.shaderProperty.get();
-			const void* fadeNode = property ? property->fadeNode : nullptr;
-			if (!a_structure.valid || a_structure.fadeNode != fadeNode) {
-				const auto ancestors = AncestorsOf(a_geometry, fadeNode);
-				a_structure.fadeNode = fadeNode;
-				a_structure.ordered = ancestors.ordered;
-				a_structure.fadeOnChain = ancestors.fadeNode != nullptr;
-				a_structure.orderedIndex = Structure::kUnknown;
-				a_structure.fadeIndex = Structure::kUnknown;
-				a_structure.valid = true;
-			}
-			const auto* alpha = data.alphaProperty.get();
-			bool blended = alpha && (alpha->alphaFlags & 1);
-			if (!blended)
-				if (const auto* lighting = netimmerse_cast<RE::BSLightingShaderProperty*>(property); lighting && lighting->material)
-					blended = static_cast<const RE::BSLightingShaderMaterialBase*>(lighting->material)->materialAlpha < 1.0f;
-			// As StoreForwardSort: a fading part sorts with its root's parts at the fade node's centre, last child first.
-			const RE::NiNode* fading = nullptr;
-			if (a_structure.fadeOnChain && const_cast<RE::BSFadeNode*>(property->fadeNode)->GetRuntimeData().currentFade < 1.0f)
-				fading = static_cast<const RE::NiNode*>(fadeNode);
-			if (!blended && !fading)
-				return;
-			const auto* ordered = static_cast<const RE::NiNode*>(a_structure.ordered);
-			std::uint32_t* index = &a_structure.orderedIndex;
-			if (!ordered) {
-				ordered = fading;
-				index = &a_structure.fadeIndex;
-			}
-			if (!ordered)
-				return;
-			if (*index == Structure::kUnknown) {
-				std::uint32_t at = 0;
-				*index = OrdinalUnder(*ordered, a_geometry, at) ? at : Structure::kNotFound;
-			}
-			if (*index == Structure::kNotFound)
-				return;
-			std::uint32_t key = *index;
-			if (ordered == fading)
-				key = 0xFFFFu - (std::min)(key, 0xFFFEu);
-			const auto& bound = ordered->worldBound;
-			a_out[0] = bound.center.x;
-			a_out[1] = bound.center.y;
-			a_out[2] = bound.center.z;
-			a_out[3] = std::bit_cast<float>(key + 1);
-		}
-
-		/** @brief The scene family's sampler: a kept geometry's other half, at the lane's seal and the takes. */
-		void SampleSceneRecord(const ScenePublish::Entry& a_entry, ScenePublish::OtherHalf& a_out, ScenePublish::EntryStructure& a_structure)
-		{
-			const auto& geometry = *a_entry.geometry;
-			BindlessPlacement row;
-			StoreListedRoot(a_entry.listedRoot.get(), row.sunEntry);
-			StoreFadeNode(geometry.GetGeometryRuntimeData().shaderProperty.get(), row.lodFadeNode);
-			StoreForwardSortKept(geometry, a_structure, row.forwardSort);
-			std::memcpy(a_out.half, row.sunEntry, sizeof(a_out.half));
-			if (a_entry.layer)
-				StoreFadeNode(LayerPropertyOf(geometry), a_out.layerFade);
-			else
-				std::memset(a_out.layerFade, 0, sizeof(a_out.layerFade));
-		}
-		[[maybe_unused]] const bool sceneSamplerSet = (ScenePublish::SetSampler(&SampleSceneRecord), true);
-
-		/**
 		 * @brief The move keys an object answers to: itself, every reference on its chain, or every node above it if there is none.
 		 * A superset of the scene pass's keys, so the producer samples whatever the light path would. Call inside a copy group member.
 		 */
@@ -1570,6 +1499,8 @@ namespace DCLF
 			if (root.live)
 				for (const auto& dependent : root.dependents)
 					add(dependent, root.root);
+		// The records of the geometries new to the set, read here inside the copy group member: the seal reads no engine memory.
+		ScenePublish::SeedKept(*kept);
 		kept->buildNs = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
 		ScenePublish::Keep(std::move(kept));
 	}

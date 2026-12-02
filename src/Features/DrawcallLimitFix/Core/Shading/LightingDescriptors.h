@@ -177,6 +177,8 @@ namespace DCLF
 	 * w < 0 means no fade node. kIgnoreFade nodes are skipped by BSFadeNode::OnVisible.
 	 */
 	std::array<float, 4> LodFadeNodeOf(const RE::BSShaderProperty* a_property);
+	/** @brief LodFadeNodeOf from values: the property's flags, the fade node's centre, its LOD type byte (+0x153) and kIgnoreFade. */
+	std::array<float, 4> LodFadeNodeRow(std::uint64_t a_propertyFlags, const float* a_centre, std::uint8_t a_lodTypeByte, bool a_ignoreFade);
 	inline constexpr float kLodFadeHeld = 16.0f;
 	/** @brief Whether a LodFadeNodeOf row means the draw fades the property's LOD fades. */
 	inline bool LodFadesApply(const std::array<float, 4>& a_node) { return a_node[3] >= 0.0f && a_node[3] < kLodFadeHeld; }
