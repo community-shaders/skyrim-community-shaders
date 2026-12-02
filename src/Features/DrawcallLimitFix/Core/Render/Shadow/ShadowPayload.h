@@ -65,6 +65,11 @@ namespace DCLF::Draws
 		// How far back the shadow journals must keep changes. 0 means send everything whole.
 		std::uint64_t inputsOldestContentEpoch = 0;
 		std::uint64_t materialRowsOldestContentEpoch = 0;
+		// Under the simulation publication's object family: the frame's TexcoordOffset buffer and its flip count, and the rows' texcoords
+		// come from the float controllers' records (WriterPublish::TexcoordsAt) instead of the live index.
+		bool texcoordRecords = false;
+		std::uint32_t textureBuffer = 0;
+		std::uint64_t textureFlips = 0;
 	};
 
 	struct ShadowPayload

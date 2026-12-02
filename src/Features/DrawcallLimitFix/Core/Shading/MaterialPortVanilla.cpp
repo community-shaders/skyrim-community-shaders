@@ -6,6 +6,7 @@
 
 #include "Snapshot/CopyGroup.h"
 #include "Snapshot/EngineReads.h"
+#include "Simulation/Lane.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Materials.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
 #include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
@@ -490,6 +491,7 @@ namespace DCLF::MaterialPort
 		frame.techniqueByte7 = readByte(kTechniqueByte7);
 		frame.plainSnowSparkle = ActiveToggles().plainSnowSparkle;
 		readBytes(&frame.textureTransformBuffer, kTextureTransformBuffer, sizeof(std::uint32_t));
+		frame.textureFlips = Simulation::Lane::TextureFlips();
 		frame.lodTexParamsZ = readByte(kLodTexParamsZ);
 		frame.landSnowZ = readByte(kLandSnowZ);
 		readBytes(&frame.landSnowDivisor, kLandSnowDivisor, sizeof(std::int32_t));

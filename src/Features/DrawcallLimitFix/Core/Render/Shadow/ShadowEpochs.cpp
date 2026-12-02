@@ -8,6 +8,8 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/SunVolume.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/VertexStreams.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
+#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/ShadowSite.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Sites.h"
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/ExecutionOwners.h"
@@ -808,6 +810,14 @@ namespace DCLF
 		in.addresses.identity = &a_resources;
 		in.tablesGeneration = Scene::FrameView::Get().GetTablesGeneration();
 		in.lookupGeneration = Scene::FrameView::Get().GetLookups().shadowGeneration;
+		if (WriterPublish::ReadsTexcoords()) {
+			// The frame's capture names the buffer and the flip it was read at, so the build reads that buffer from the texcoord records,
+			// not the live index, which flips while the build runs.
+			const auto& vanilla = FrameGlobals::Current().material.vanilla;
+			in.texcoordRecords = true;
+			in.textureBuffer = vanilla.textureTransformBuffer & 1u;
+			in.textureFlips = vanilla.textureFlips;
+		}
 		if (auto* csState = globals::state) {
 			const auto* shared = reinterpret_cast<const std::byte*>(&csState->lastSharedData);
 			in.sharedData.assign(shared, shared + sizeof(State::SharedDataCB));

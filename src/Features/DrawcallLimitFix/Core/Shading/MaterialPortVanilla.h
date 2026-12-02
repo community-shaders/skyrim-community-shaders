@@ -31,6 +31,8 @@ namespace DCLF::MaterialPort
 
 		// The texture-transform buffer the frame reads, 0x142033180, which Main::Update flips.
 		std::uint32_t textureTransformBuffer = 0;
+		// Simulation::Lane::TextureFlips() read with it: the texcoord records' stamp a reader of this buffer takes.
+		std::uint64_t textureFlips = 0;
 
 		// LODTexParams.z: 1 when the byte at 0x142032fda is set, else 0.
 		std::uint8_t lodTexParamsZ = 0;
