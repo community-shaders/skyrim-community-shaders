@@ -1,3 +1,4 @@
+#include "Compat/Compat.h"
 #include "Deferred.h"
 #include "Features/DrawcallLimitFix.h"
 #include "Features/GraphicsAPI.h"
@@ -134,6 +135,8 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 		}
 	case SKSE::MessagingInterface::kPostLoad:
 		{
+			// Every SKSE plugin is loaded: the other mods CS works around.
+			Compat::Detect();
 			// Every plugin is loaded: SceneWriterFramework's copies elect the one that patches the engine's scene writers.
 			if (errors.empty() && globals::features::drawcallLimitFix.loaded)
 				globals::features::drawcallLimitFix.PostLoad();
