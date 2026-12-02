@@ -2623,3 +2623,36 @@ pushes until the user is back.
      and handed to lead snapevent4. Off by default. Director merge 536d14140. Check (/O2, dir3, 536d14140): quick in four modes;
      read quick in guest, read lane-tour2 and stall-walk; free quick and lane-combat; free + async crowd-anim (windows on);
      passed.
+355. **The best implementation on by default: `free` publication and async Havok** (user, 2026-12-02). Unset
+     `CS_SIM_SNAPSHOT` is `free` and unset `CS_HAVOK_SPLIT` is `async`; `off` still turns each off. Async still acts as queue
+     below 8 CPUs, outside native, in lockstep, or while a mod on `Compat::HavokAsyncBlock()` is loaded. The user's calls the
+     same day: the CBPC/HDT-SMP plugin windows stay (U1; what each mod would change is in external-mod-requirements.md); the
+     copy group and read windows are removed once `free` is validated; U2 is implemented (357); U-H1 (contact events up to one
+     lane period later) is accepted and documented in `Physics.h`; U-H3's automatic fallback stays (why Precision needed it is
+     in external-mod-requirements.md; 358 takes it off); U-H4 (multithreaded Havok) stays off; the land tangent correction
+     stays; focus shadows are to be made visible before their switch ships; FLICK's native stop stays; the plugins API is a
+     needs document only ([cs-plugins-api.md](../cs-plugins-api.md)). SE reference shots are keyed apart from AE's
+     (afcca6368). Director commit 80685d174. Check (/O2, dir3, 80685d174 and b56689c68): quick in four modes, an explicit
+     off/off quick, menu-scenes in three modes (guest's one exit-inventory spike reran clean 4 of 4, with and without the
+     new defaults), lane-combat in native and guest, crowd-anim, river-footing, ragdolls, havok-paths, lane-tour2, stall-walk,
+     lod-view, actor-blood, compat-actors, native-river, native-d3d12 rain, full non-unity build, and SE 1.5.97 quick in four
+     modes; passed.
+356. **snapevent4: the structure delta** ([snapevent4.md](snapevent4.md)). Under `free` every in-world attach seeds the scene
+     family's records and structure on the attaching thread (about 10 us an attach) and the detach lets them go; new kept sets
+     take them with no engine read, and a row the step has no entry for is built from them when sampled (the newest records:
+     main's call). crowd-anim's live other halves 3,944 -> 32 of 57.3M; written items and unrecorded lights 0. The frame-start
+     job, cut plans, material requests and mirror requests run at the lane's sync point (`CopyGroup::SubmitStructure`, 2-3 us a
+     sync point; copy group members after 100 ms without one, e.g. loading screens), so no copy group member reads the engine in
+     the world. The scene family tracks the whole world under `free` (main's call). Left: the category capture and
+     `FindCategoryNodeLive` at the frame start, and about 600 live reads of written items in lane-combat. Director merge
+     3f86f988f.
+357. **precision: Precision 2.0.6 under async Havok** ([precision.md](precision.md)). From its source (user's request):
+     its pre-step patch is inside the step function (76018 / 77851), so it stays correct; its main update (pending hits, body
+     adds and removes, a read-then-clear of the hit list) ran beside the step proper, and its post-ragdoll hit-job work changed
+     the player's 3D, ragdoll and graph beside the player phase. `src/Compat/Precision` holds the step proper off around its main
+     update (`Physics::PluginBegin/End`) and runs its hit-job call at the join after the player's Ragdoll post physics, so
+     Precision leaves the block list (PLANCK remains). crowd-anim n80 with Precision: async 220-250 against queue 176; its body
+     clones make the step about 7 times longer, and the main tick waits for it in about a quarter of ticks (4.5 ms): a narrower
+     tick hold is open. Director merge 5e722c65d. Check for 356-357 (/O2, dir3, 5e722c65d): quick in four modes, lane-combat,
+     crowd-anim with and without the plugin windows, lane-tour2, stall-walk, lod-view, menu-scenes in native and guest, read and
+     observe quick, native compat-render with SmoothCam, Precision and TrueHUD, full non-unity build; passed.
