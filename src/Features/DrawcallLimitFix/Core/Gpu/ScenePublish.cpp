@@ -90,14 +90,44 @@ namespace DCLF::ScenePublish
 			std::array<std::atomic<std::uint64_t>, kLightOwners> checked{}, noRecord{}, mismatched{};
 			std::array<std::atomic<std::uint64_t>, kLightFields> fields{};
 			std::atomic<std::uint64_t> sealed{ 0 };  // lights in the last sealed table
+			std::atomic<std::uint64_t> readRecord{ 0 }, readMain{ 0 }, readNoRecord{ 0 };  // read mode: by where the values came from
 		} g_lights;
 
 		// Fade nodes whose fade changed since the last seal. Any thread pushes; the main thread takes them.
 		std::mutex g_fadeLock;
 		std::vector<const void*> g_fades;
+		// Observe: the fade nodes noted since the last take, with the noting thread, so a fade field that differs from the step can be told
+		// apart: a hooked writer after the take, or no event at all.
+		ankerl::unordered_dense::map<const void*, std::uint32_t> g_notedSinceTake;
+		// Observe: fade nodes a lane pass saw differ with no event yet, until their next event names its thread (at most 64 named).
+		ankerl::unordered_dense::map<const void*, std::chrono::steady_clock::time_point> g_awaitingNote;
+		std::uint32_t g_awaitNamed = 0;
+
+		// Structural edits since the last seal: the edited child and the references above its parent. Any thread pushes; the seal takes them.
+		std::mutex g_structureLock;
+		std::vector<const void*> g_edited;
+
+		/** @brief The kept set's entries' walks (EntryStructure), by entry. Main thread, and the seal's parallel reads one entry each. */
+		struct Structures
+		{
+			std::shared_ptr<const Kept> kept;
+			std::vector<EntryStructure> entries;
+		};
+		Structures& KeptStructures()
+		{
+			static auto* structures = new Structures();
+			return *structures;
+		}
+
+		struct StructureStats
+		{
+			std::atomic<std::uint64_t> edits{ 0 }, walks{ 0 }, kept{ 0 }, unanchored{ 0 }, staleChecked{ 0 }, stale{ 0 };
+			std::atomic<std::uint64_t> fadeLateHooked{ 0 }, fadeNoEvent{ 0 };
+			std::atomic<std::uint64_t> groupEditsMain{ 0 }, groupEditsOther{ 0 };
+		} g_structure;
 
 		std::mutex g_examplesLock;
-		std::uint32_t g_examples = 0;
+		std::uint32_t g_examples = 0, g_staleExamples = 0;
 		constexpr std::uint32_t kMaxExamples = 40;
 
 		void AddMax(std::atomic<std::uint64_t>& a_max, std::uint64_t a_value)
@@ -193,6 +223,70 @@ namespace DCLF::ScenePublish
 			return false;
 		}
 
+		constexpr std::size_t kRewalkSeals = 32;
+
+		/** @brief The nearest node at or above a_object that has a reference: its structural edits make the entry's walk stale. */
+		const void* AnchorOf(const RE::NiAVObject* a_object)
+		{
+			for (std::uint32_t depth = 0; a_object && depth < 64; ++depth, a_object = a_object->parent)
+				if (a_object->GetUserData())
+					return a_object;
+			return nullptr;
+		}
+
+		/** @brief The kept set's walks for a_kept: those of entries the previous set kept are carried over. Main thread. */
+		void FollowKept(const std::shared_ptr<const Kept>& a_kept)
+		{
+			auto& structures = KeptStructures();
+			if (structures.kept == a_kept)
+				return;
+			std::vector<EntryStructure> entries(a_kept->entries.size());
+			if (const auto* previous = structures.kept.get())
+				for (std::size_t i = 0; i < entries.size(); ++i) {
+					const auto& entry = a_kept->entries[i];
+					if (const auto it = previous->at.find(EntryKey{ entry.geometry.get(), entry.listedRoot.get() });
+						it != previous->at.end() && it->second < structures.entries.size())
+						entries[i] = structures.entries[it->second];
+				}
+			structures.kept = a_kept;
+			structures.entries = std::move(entries);
+		}
+
+		/** @brief The structural edits since the last seal, as a set (taken: a_take, else copied). */
+		ankerl::unordered_dense::set<const void*> EditedSince(bool a_take)
+		{
+			std::vector<const void*> edited;
+			{
+				const std::scoped_lock lock(g_structureLock);
+				if (a_take)
+					edited.swap(g_edited);
+				else
+					edited = g_edited;
+			}
+			return ankerl::unordered_dense::set<const void*>(edited.begin(), edited.end());
+		}
+
+		/** @brief Whether an entry's walk is stale after a_edited: its reference or the geometry itself was edited, or it has no reference. */
+		bool Stale(const EntryStructure& a_structure, const Entry& a_entry, const ankerl::unordered_dense::set<const void*>& a_edited)
+		{
+			if (!a_structure.valid)
+				return true;
+			if (!a_structure.anchor)
+				return !a_edited.empty();
+			return a_edited.contains(a_structure.anchor) || a_edited.contains(a_entry.geometry.get());
+		}
+
+		/** @brief An entry's other half, its walk made first when stale. */
+		void SampleEntry(const Entry& a_entry, EntryStructure& a_structure, OtherHalf& a_out)
+		{
+			if (!a_structure.valid) {
+				a_structure.anchor = AnchorOf(a_entry.geometry.get());
+				a_structure.mainOwned = MainOwned(a_entry.geometry.get());
+				g_structure.walks.fetch_add(1, std::memory_order_relaxed);
+			}
+			g_sampler(a_entry, a_out, a_structure);
+		}
+
 		void AddKeys(const Entry& a_entry, std::vector<const void*>& a_changed)
 		{
 			a_changed.push_back(a_entry.geometry.get());
@@ -226,22 +320,61 @@ namespace DCLF::ScenePublish
 			auto values = std::make_shared<std::vector<OtherHalf>>(count);
 			const auto* previous = current.get();
 			const bool sameSet = previous && previous->kept == kept && previous->values;
-			// The main thread's entries and the fade index follow the kept set: made once per set.
-			std::vector<std::uint8_t> player(sameSet ? 0 : count, 0);
-			std::vector<const void*> fadeNode(sameSet ? 0 : count, nullptr);
+			// The entries' walks: kept across seals and sets, made again after a structural edit at their reference.
+			FollowKept(kept);
+			auto& structures = KeptStructures().entries;
+			{
+				const auto edited = EditedSince(true);
+				std::uint64_t unanchored = 0;
+				for (std::size_t i = 0; i < count; ++i) {
+					auto& structure = structures[i];
+					unanchored += structure.valid && !structure.anchor ? 1 : 0;
+					if (Stale(structure, kept->entries[i], edited))
+						structure.valid = false;
+				}
+				g_structure.unanchored.store(unanchored, std::memory_order_relaxed);
+				// A slice is walked again at every seal whatever the edits say, so a walk an unseen edit made stale is right again within
+				// kRewalkSeals seals.
+				static std::size_t cursor = 0;
+				const std::size_t slice = count / kRewalkSeals + 1;
+				for (std::size_t n = 0; n < slice && count; ++n, cursor = (cursor + 1) % count)
+					structures[cursor % count].valid = false;
+			}
+			const bool check = Simulation::Publication::Observes(Family::Scene);
 			RenderGraph::Frame::SharedExecutor().ParallelFor("CS.SimPub.Scene", count, 128, [&](std::size_t a_begin, std::size_t a_end) {
+				std::uint64_t stale = 0;
 				for (std::size_t i = a_begin; i < a_end; ++i) {
 					const auto& entry = kept->entries[i];
 					if (!entry.geometry)
 						continue;
-					g_sampler(entry, (*values)[i]);
-					if (sameSet)
+					SampleEntry(entry, structures[i], (*values)[i]);
+					if (!check)
 						continue;
-					player[i] = MainOwned(entry.geometry.get()) ? 1 : 0;
-					if (const auto* property = entry.geometry->GetGeometryRuntimeData().shaderProperty.get())
-						fadeNode[i] = property->fadeNode;
+					// Observe: the kept walk against a fresh one.
+					EntryStructure fresh;
+					OtherHalf value;
+					g_sampler(entry, value, fresh);
+					if (std::memcmp(&value, &(*values)[i], sizeof(value)) != 0) {
+						++stale;
+						const auto& kept_ = structures[i];
+						std::unique_lock lock(g_examplesLock, std::try_to_lock);
+						if (lock && g_staleExamples < 20) {
+							++g_staleExamples;
+							logger::info("[SimPub] scene observe: a kept walk is stale: '{}' ({}) kept ordered {} fade {} on chain {} index {:X}/{:X} anchor {}; fresh ordered {} fade {} on chain {} "
+										 "index {:X}/{:X} anchor {}; kept sort ({:.2f} {:.2f} {:.2f} {:08X}) fresh ({:.2f} {:.2f} {:.2f} {:08X})",
+								NameOf(entry.geometry.get()), OwnerOf(entry.geometry.get()), kept_.ordered, kept_.fadeNode, kept_.fadeOnChain, kept_.orderedIndex,
+								kept_.fadeIndex, kept_.anchor, fresh.ordered, fresh.fadeNode, fresh.fadeOnChain, fresh.orderedIndex, fresh.fadeIndex,
+								AnchorOf(entry.geometry.get()), (*values)[i].half[8], (*values)[i].half[9], (*values)[i].half[10],
+								std::bit_cast<std::uint32_t>((*values)[i].half[11]), value.half[8], value.half[9], value.half[10], std::bit_cast<std::uint32_t>(value.half[11]));
+						}
+					}
+				}
+				if (check) {
+					g_structure.staleChecked.fetch_add(a_end - a_begin, std::memory_order_relaxed);
+					g_structure.stale.fetch_add(stale, std::memory_order_relaxed);
 				}
 			});
+			g_structure.kept.store(count, std::memory_order_relaxed);
 			const auto sampled = std::chrono::steady_clock::now();
 			auto changed = std::make_shared<std::vector<const void*>>();
 			std::shared_ptr<const std::vector<std::uint32_t>> mainEntries;
@@ -262,10 +395,10 @@ namespace DCLF::ScenePublish
 				auto fadeIndex = std::make_shared<SceneTable::FadeEntries>();
 				for (std::size_t i = 0; i < count; ++i) {
 					const auto& entry = kept->entries[i];
-					if (player[i])
+					if (structures[i].mainOwned)
 						mains->push_back(static_cast<std::uint32_t>(i));
-					if (fadeNode[i])
-						(*fadeIndex)[fadeNode[i]].push_back(static_cast<std::uint32_t>(i));
+					if (structures[i].fadeNode)
+						(*fadeIndex)[structures[i].fadeNode].push_back(static_cast<std::uint32_t>(i));
 					const OtherHalf* old = previous ? previous->Find(entry.geometry.get(), entry.listedRoot.get()) : nullptr;
 					if (old && std::memcmp(old, &(*values)[i], sizeof(OtherHalf)) == 0)
 						continue;
@@ -311,9 +444,12 @@ namespace DCLF::ScenePublish
 			{
 				const std::scoped_lock lock(g_fadeLock);
 				fades.swap(g_fades);
+				g_notedSinceTake.clear();
 			}
 			if (!current || !current->kept || !current->values)
 				return current;
+			FollowKept(current->kept);
+			auto& structures = KeptStructures().entries;
 			const auto start = std::chrono::steady_clock::now();
 			// The main thread's entries and those under a fade node that changed, each once.
 			std::vector<std::uint32_t> entries;
@@ -336,12 +472,17 @@ namespace DCLF::ScenePublish
 			// The overlay holds every entry read again since the seal.
 			auto overlay = current->mainValues ? std::make_shared<SceneTable::MainValues>(*current->mainValues) : std::make_shared<SceneTable::MainValues>();
 			std::vector<const void*> changed;
+			// Edits since the seal stay for the next seal too.
+			const auto edited = EditedSince(false);
 			for (const auto i : entries) {
 				const auto& entry = kept.entries[i];
 				if (!entry.geometry)
 					continue;
+				auto& structure = structures[i];
+				if (Stale(structure, entry, edited))
+					structure.valid = false;
 				OtherHalf value;
-				g_sampler(entry, value);
+				SampleEntry(entry, structure, value);
 				const OtherHalf* old = current->Find(entry.geometry.get(), entry.listedRoot.get());
 				if (old && std::memcmp(old, &value, sizeof(value)) == 0)
 					continue;
@@ -474,6 +615,24 @@ namespace DCLF::ScenePublish
 		for (std::size_t f = 0; f < kFields; ++f)
 			if (differs[f])
 				g_stats.fields[f][pass].fetch_add(1, std::memory_order_relaxed);
+		// A fade field: was its fade node noted after the take (a hooked writer the step could not hold yet) or not at all?
+		const auto* property = a_geometry.GetGeometryRuntimeData().shaderProperty.get();
+		const auto* fadeNode = property ? property->fadeNode : nullptr;
+		std::uint32_t notedBy = 0;
+		bool fadeField = differs[kFadeCentre] || differs[kFadeBits] || differs[kSortCentre] || differs[kSortKey];
+		if (fadeField && fadeNode) {
+			{
+				const std::scoped_lock fadeLock(g_fadeLock);
+				if (const auto it = g_notedSinceTake.find(fadeNode); it != g_notedSinceTake.end())
+					notedBy = it->second;
+			}
+			(notedBy ? g_structure.fadeLateHooked : g_structure.fadeNoEvent).fetch_add(1, std::memory_order_relaxed);
+			if (!notedBy && !a_mainOnly) {
+				const std::scoped_lock fadeLock(g_fadeLock);
+				if (g_awaitNamed < 64)
+					g_awaitingNote.try_emplace(fadeNode, std::chrono::steady_clock::now());
+			}
+		}
 		std::unique_lock lock(g_examplesLock, std::try_to_lock);
 		if (!lock || g_examples >= kMaxExamples)
 			return;
@@ -482,6 +641,14 @@ namespace DCLF::ScenePublish
 		for (std::size_t f = 0; f < kFields; ++f)
 			if (differs[f])
 				fields += fmt::format("{}{}", fields.empty() ? "" : ",", kFieldNames[f]);
+		if (fadeField && fadeNode) {
+			const auto* node = reinterpret_cast<const std::byte*>(fadeNode);
+			logger::info("[SimPub] scene observe: fade node {} of '{}': currentFade {:.3f}, fadeAmount {:.3f}, +0x140 {:.3f}, LOD +0x152 {:02X} +0x153 {:02X}, door {}; {} (this thread {})",
+				fmt::ptr(fadeNode), NameOf(&a_geometry), *reinterpret_cast<const float*>(node + 0x130), *reinterpret_cast<const float*>(node + 0x100),
+				*reinterpret_cast<const float*>(node + 0x140), *reinterpret_cast<const std::uint8_t*>(node + 0x152), *reinterpret_cast<const std::uint8_t*>(node + 0x153),
+				*reinterpret_cast<const std::uint8_t*>(node + 0x154), notedBy ? fmt::format("noted after the take by thread {}", notedBy) : std::string("no fade event since the take"),
+				::GetCurrentThreadId());
+		}
 		logger::info("[SimPub] scene observe: {} '{}' under '{}' ({}) differs from the step in {} ({} pass): live sun ({:.3f} {:.3f} {:.3f} {:.3f}) fade ({:.3f} {:.3f} "
 					 "{:.3f} {:.2f}) sort ({:.3f} {:.3f} {:.3f} {:08X}); record sun ({:.3f} {:.3f} {:.3f} {:.3f}) fade ({:.3f} {:.3f} {:.3f} {:.2f}) sort ({:.3f} "
 					 "{:.3f} {:.3f} {:08X})",
@@ -500,6 +667,60 @@ namespace DCLF::ScenePublish
 			g_stats.fadeNotesOff.fetch_add(1, std::memory_order_relaxed);
 		const std::scoped_lock lock(g_fadeLock);
 		g_fades.push_back(a_fadeNode);
+		if (Simulation::Publication::Observes(Family::Scene)) {
+			g_notedSinceTake.insert_or_assign(a_fadeNode, static_cast<std::uint32_t>(::GetCurrentThreadId()));
+			if (const auto it = g_awaitingNote.find(a_fadeNode); it != g_awaitingNote.end()) {
+				++g_awaitNamed;
+				logger::info("[SimPub] scene observe: fade node {} that a lane pass saw differ is noted {:.3f} ms later on thread {} ({}), currentFade {:.3f}",
+					fmt::ptr(a_fadeNode), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - it->second).count(), ::GetCurrentThreadId(),
+					FrameAnchors::IsMainThread() ? "main" : "not main", *reinterpret_cast<const float*>(reinterpret_cast<const std::byte*>(a_fadeNode) + 0x130));
+				g_awaitingNote.erase(it);
+			}
+		}
+	}
+
+	void NoteGroupEdit(bool a_mainThread) noexcept
+	{
+		if (Publishing())
+			(a_mainThread ? g_structure.groupEditsMain : g_structure.groupEditsOther).fetch_add(1, std::memory_order_relaxed);
+	}
+
+	void NoteStructure(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent)
+	{
+		if (!a_child || !Publishing())
+			return;
+		g_structure.edits.fetch_add(1, std::memory_order_relaxed);
+		// The child and every reference above it: an entry's walk only reaches nodes below its reference.
+		std::array<const void*, 16> edited{};
+		std::size_t count = 0;
+		edited[count++] = a_child;
+		for (std::uint32_t depth = 0; a_parent && depth < 64 && count < edited.size(); ++depth, a_parent = a_parent->parent)
+			if (a_parent->GetUserData())
+				edited[count++] = a_parent;
+		const std::scoped_lock lock(g_structureLock);
+		g_edited.insert(g_edited.end(), edited.begin(), edited.begin() + count);
+	}
+
+	bool ReadLight(const RE::BSLight& a_light, LightRecord& a_out)
+	{
+		const auto* niLight = a_light.light.get();
+		if (!niLight)
+			return false;
+		if (MainOwned(niLight)) {
+			g_lights.readMain.fetch_add(1, std::memory_order_relaxed);
+			return false;
+		}
+		const auto step = Simulation::Publication::Newest();
+		const auto* table = step ? step->Table<SceneTable>() : nullptr;
+		const auto* lights = table ? table->lights.get() : nullptr;
+		const auto it = lights ? lights->find(&a_light) : SceneTable::Lights::const_iterator{};
+		if (!lights || it == lights->end()) {
+			g_lights.readNoRecord.fetch_add(1, std::memory_order_relaxed);
+			return false;
+		}
+		a_out = it->second;
+		g_lights.readRecord.fetch_add(1, std::memory_order_relaxed);
+		return true;
 	}
 
 	void ObserveLight(const RE::BSLight& a_light)
@@ -566,13 +787,20 @@ namespace DCLF::ScenePublish
 		out += fmt::format("; the player's and projectiles' {} kept geometries read at {} takes ({:.1f} us mean), {} tables made there, {} keys changed", load(g_stats.mainEntries), takes,
 			takes ? load(g_stats.takeNs) / 1000.0 / takes : 0.0, load(g_stats.mainTables), load(g_stats.mainChanged));
 		if (Simulation::Publication::Reads(Family::Scene))
-			out += fmt::format(", read {} other halves from records and {} live (no record)", load(g_stats.readRecord), load(g_stats.readLive));
+			out += fmt::format(", read {} other halves from records and {} live (no record); lights: {} from records, {} the main thread's read live, {} with no record read live",
+				load(g_stats.readRecord), load(g_stats.readLive), load(g_lights.readRecord), load(g_lights.readMain), load(g_lights.readNoRecord));
+		out += fmt::format("; walks: {} structural edits, {} entry walks made, {} kept entries ({} without a reference: walked at every seal with an edit)",
+			load(g_structure.edits), load(g_structure.walks), load(g_structure.kept), load(g_structure.unanchored));
+		out += fmt::format("; in-world attaches and detaches while an update's copy group ran: {} on the main thread, {} on others", load(g_structure.groupEditsMain),
+			load(g_structure.groupEditsOther));
 		if (Simulation::Publication::Observes(Family::Scene)) {
 			static constexpr std::array<const char*, 2> kSites{ "items", "root dependents" };
 			for (std::size_t site = 0; site < 2; ++site)
 				out += fmt::format("; observe {}: lane passes {} checked, {} no record, {} differ; main-only passes {} checked, {} no record, {} differ", kSites[site],
 					load(g_stats.checked[site][0]), load(g_stats.noRecord[site][0]), load(g_stats.mismatched[site][0]), load(g_stats.checked[site][1]),
 					load(g_stats.noRecord[site][1]), load(g_stats.mismatched[site][1]));
+			out += fmt::format("; kept walks checked {}, stale {}; fade fields differing: {} noted after the take, {} with no fade event", load(g_structure.staleChecked),
+				load(g_structure.stale), load(g_structure.fadeLateHooked), load(g_structure.fadeNoEvent));
 			out += "; fields differing (lane/main-only):";
 			for (std::size_t f = 0; f < kFields; ++f)
 				out += fmt::format(" {} {}/{}", kFieldNames[f], load(g_stats.fields[f][0]), load(g_stats.fields[f][1]));

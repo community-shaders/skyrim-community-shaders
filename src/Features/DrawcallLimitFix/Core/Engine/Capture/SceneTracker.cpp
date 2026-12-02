@@ -7,9 +7,11 @@
 #include "Snapshot/EngineReads.h"
 
 #include "Snapshot/CopyGroup.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/PrimaryCull.h"
 #include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
 #include "RenderGraph/Fatal.h"
+#include "RenderGraph/FrameAnchors.h"
 
 #include <algorithm>
 #include <atomic>
@@ -389,6 +391,8 @@ namespace DCLF
 
 	bool SceneTracker::NoteEdit(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld)
 	{
+		// The scene family's kept walks below the edit are stale.
+		ScenePublish::NoteStructure(a_child, a_parent);
 		// The particle manager holds its masters without being their parent, so its edits are counted apart.
 		const auto* owner = unheldOwner.load(std::memory_order_acquire);
 		const bool unheld = owner && a_parent == owner;
@@ -405,6 +409,8 @@ namespace DCLF
 		if (a_inWorld && Snapshot::CopyGroup::Active()) {
 			const auto thread = static_cast<std::uint32_t>(::GetCurrentThreadId());
 			(thread == renderThread.load(std::memory_order_relaxed) ? windowEditsRender : windowEditsOther).fetch_add(1, std::memory_order_relaxed);
+			// The simulation publication's structure census: what a member's live structure read could race.
+			ScenePublish::NoteGroupEdit(::FrameAnchors::IsMainThread());
 			std::uint32_t none = 0;
 			windowEditFirst.compare_exchange_strong(none, thread, std::memory_order_relaxed);
 		}
