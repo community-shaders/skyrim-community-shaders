@@ -2542,3 +2542,18 @@ pushes until the user is back.
      read as a crash); each write is now whole under one lock (3b8b2dd95). Director merge 85e06ba47. Check (/O2, dir3,
      85e06ba47 and 3b8b2dd95): quick in four modes twice; menu-scenes in native-vulkan, native-d3d12 and guest; native-vulkan
      menu-console-journal; full non-unity build; passed.
+348. **snapevent: the publication's scene family is event-driven; writer hooks in SWF (phase 3, item 2b)** ([snapevent.md](snapevent.md)).
+     The seal no longer walks the scene: each row's other half is built from records the writers' events keep current. Bounds
+     come from the actor and object publishes and new SWF job hooks; fade, property and alpha from `SceneTracker::PushUpdate`
+     and `NoteFade`; structure is computed at each child edit on the editing thread (DCLF's mirror lags the pump); the sampling
+     job seeds geometries new to a kept set. The objects family runs on SWF call events (the four material controllers were
+     already SWF families 30/31/51/52 and 61), and CS's controller and job detours are gone. SWF `snap/event-hooks` (ABI minor
+     7, pushed, pin 67c625c): `SWF_HOOK_ANIMATED_CELL_OBJECTS`, the cell attaches' fade-reset stores, `SWF_HOOK_PARTICLES_JOB`,
+     `SWF_HOOK_UPDATE_CELL_NODE`. Hardware write watches found the missed writers (particle roots, task-pool `NiAVObject::Update`
+     on the main thread, published through WriterPublish's existing detour, to move into SWF). The scene family requires the
+     actor and object families. Observe: lane-pass differences near snapscene2's except arrows stuck in actors (quick 7,
+     lane-combat 48, menu-scenes 7); 0 stale bounds. The seal still costs main-thread time (crowd-anim 248 us, was 191: about
+     1,000 changed rows recomputed each seal). Left to snapevent2: the seal's cost, lights read on the main thread, stuck
+     arrows, butterflies' LOD bits, the structure delta (item 3) and `free` (item 4). Off by default. Director merge bf38e073f.
+     Check (/O2, dir3, bf38e073f): quick in four modes off; read quick in native-vulkan, guest and native-d3d12, read
+     lane-combat, menu-scenes, crowd-anim (native-vulkan) and stall-walk (guest); observe lane-tour2; passed.
