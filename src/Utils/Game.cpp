@@ -9,6 +9,7 @@
 
 #include "Globals.h"
 #include "RenderGraph/Frame/Variables.h"
+#include "RenderGraph/FrameAnchors.h"
 #include "State.h"
 #include "Utils/GameThread.h"
 
@@ -189,6 +190,12 @@ namespace Util
 
 	RE::NiPoint3 GetEyePosition()
 	{
+		// Native's render owner draws with the frame camera, and the engine's renderer state there holds whatever eye the engine
+		// last drew with on that thread: the load's camera on native's render thread, or the main thread's last menu frame.
+		if (Snapshot::FrameCamera::Owned() && FrameAnchors::IsRenderOwner()) {
+			const auto& eye = Snapshot::FrameCamera::Main().GetCameraPosAdjust();
+			return { eye.x, eye.y, eye.z };
+		}
 		auto shadowState = CS_ENGINE_READ(ShadowState, RecordTime, globals::game::shadowState);
 		return shadowState->GetRuntimeData().posAdjust.getEye();
 	}

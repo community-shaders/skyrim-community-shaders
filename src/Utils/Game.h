@@ -55,6 +55,7 @@ namespace Util
 	/** @brief The display size the frame renders for: the adopted DisplaySize frame variable. Render owner. */
 	float2 DisplaySize();
 
+	/** @brief The eye the frame draws with (posAdjust): native's frame camera on the render owner, else the engine's renderer state. */
 	RE::NiPoint3 GetEyePosition();
 
 	float2 ConvertToDynamic(float2 a_size, bool a_ignoreLock = false);
