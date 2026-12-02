@@ -33,6 +33,8 @@
 #include "DrawcallLimitFix/Core/Settings/Switches.h"
 #include "DrawcallLimitFix/Integrations/LightLimitFix/LocalShadowViews.h"
 #include "Simulation/Lane.h"
+#include "Simulation/Publication.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 
 #define I18N_KEY_PREFIX "feature.light_limit_fix."
 
@@ -751,16 +753,20 @@ void LightLimitFix::ClearShaderCache()
 	clusterCullingCS = (ID3D11ComputeShader*)Util::CompileShader(L"Data\\Shaders\\LightLimitFix\\ClusterCullingCS.hlsl", clusterDefines, "cs_5_0");
 }
 
-void LightLimitFix::ReadLights(RE::ShadowSceneNode* a_node, std::vector<CapturedLight>& a_out)
+void LightLimitFix::ReadLights(RE::ShadowSceneNode* a_node, std::vector<CapturedLight>& a_out, bool a_capture)
 {
 	a_out.clear();
 	if (!a_node)
 		return;
+	const bool observeScene = a_capture && Simulation::Publication::Observes(Simulation::Publication::Family::Scene);
 	auto add = [&](const RE::NiPointer<RE::BSLight>& e) {
 		auto* bsLight = e.get();
 		auto* niLight = bsLight ? bsLight->light.get() : nullptr;
 		if (!niLight || !IsValidLight(bsLight))
 			return;
+		// Observe mode: the light against the scene family's record of it at the last seal (snapscene.md).
+		if (observeScene)
+			DCLF::ScenePublish::ObserveLight(*bsLight);
 		auto& light = a_out.emplace_back();
 		light.light = bsLight;
 		light.data = ProcessLight(bsLight, niLight);
@@ -795,7 +801,7 @@ std::shared_ptr<const LightLimitFixLights> LightLimitFix::CaptureLights()
 	const Snapshot::EngineReads::CaptureScope scope;
 	auto captured = std::make_shared<LightLimitFixLights>();
 	if (auto* smState = CS_ENGINE_READ(ShaderManagerState, CapturePoint, globals::game::smState)) {
-		ReadLights(smState->shadowSceneNode[0], captured->lights);
+		ReadLights(smState->shadowSceneNode[0], captured->lights, true);
 		if (localShadowHooksInstalled) {
 			captured->casterInputs = true;
 			ReadCasterInputs(smState->shadowSceneNode[0], captured->actors, captured->shadowLights);

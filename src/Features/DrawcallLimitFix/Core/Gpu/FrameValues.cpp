@@ -43,6 +43,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValueMoves.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "PoseWatch.h"
 #include "Simulation/Lane.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/PooledBackings.h"
@@ -312,10 +313,28 @@ namespace DCLF
 			return false;
 		}
 
-		/** @brief SampleRow for a_item, and its layer's row. False when the row's PreviousWorld is a billboard's base, not a transform. */
-		bool SampleItem(const Plan::Item& a_item, BindlessPlacement& a_row, BindlessPlacement& a_layer)
+		/** @brief The row's other half from the scene family's record (read mode), and the layer's row from the row. */
+		void ApplyOtherHalf(const ScenePublish::OtherHalf& a_record, bool a_layer, BindlessPlacement& a_row, BindlessPlacement& a_layerRow)
+		{
+			std::memcpy(a_row.sunEntry, a_record.half, sizeof(a_record.half));
+			if (a_layer) {
+				a_layerRow = a_row;
+				std::memcpy(a_layerRow.lodFadeNode, a_record.layerFade, sizeof(a_record.layerFade));
+			}
+		}
+
+		/**
+		 * @brief SampleRow for a_item, and its layer's row. False when the row's PreviousWorld is a billboard's base, not a transform.
+		 * With a_scene (read mode) the other half comes from the scene family's record instead of the engine.
+		 */
+		bool SampleItem(const Plan::Item& a_item, BindlessPlacement& a_row, BindlessPlacement& a_layer, const ScenePublish::OtherHalf* a_scene = nullptr)
 		{
 			const auto& geometry = *a_item.geometry;
+			if (a_scene) {
+				const bool transform = SampleTransformHalf(geometry, a_row);
+				ApplyOtherHalf(*a_scene, a_item.layerSlot != kNoObjectSlot, a_row, a_layer);
+				return transform;
+			}
 			const bool transform = FrameValues::SampleRow(geometry, a_item.listedRoot.get(), geometry.GetGeometryRuntimeData().shaderProperty.get(), a_row);
 			if (a_item.layerSlot != kNoObjectSlot) {
 				a_layer = a_row;
@@ -326,13 +345,18 @@ namespace DCLF
 
 		/**
 		 * @brief SampleItem with the transform half from a record of the simulation publication (an actor's or an object's): the other
-		 * half is read live. Returns a_previousTransform.
+		 * half comes from the scene family's record (a_scene) or is read live. Returns a_previousTransform.
 		 */
-		bool SampleItemPublished(const Plan::Item& a_item, const float (&a_transform)[28], bool a_previousTransform, BindlessPlacement& a_row, BindlessPlacement& a_layer)
+		bool SampleItemPublished(const Plan::Item& a_item, const float (&a_transform)[28], bool a_previousTransform, BindlessPlacement& a_row, BindlessPlacement& a_layer,
+			const ScenePublish::OtherHalf* a_scene)
 		{
 			const auto& geometry = *a_item.geometry;
 			static_assert(sizeof(a_transform) == offsetof(BindlessPlacement, sunEntry));
 			std::memcpy(&a_row, a_transform, sizeof(a_transform));
+			if (a_scene) {
+				ApplyOtherHalf(*a_scene, a_item.layerSlot != kNoObjectSlot, a_row, a_layer);
+				return a_previousTransform;
+			}
 			SampleOtherHalf(geometry, a_item.listedRoot.get(), geometry.GetGeometryRuntimeData().shaderProperty.get(), a_row);
 			if (a_item.layerSlot != kNoObjectSlot) {
 				a_layer = a_row;
@@ -354,6 +378,20 @@ namespace DCLF
 			a_out.drawnIsWorld = &previous == &geometry.world;
 			a_out.moving = std::memcmp(&geometry.world, &previous, sizeof(RE::NiTransform)) != 0;
 		}
+
+		/** @brief The scene family's sampler: a kept geometry's other half, at the lane's seal. */
+		void SampleSceneRecord(const ScenePublish::Entry& a_entry, ScenePublish::OtherHalf& a_out)
+		{
+			const auto& geometry = *a_entry.geometry;
+			BindlessPlacement row;
+			SampleOtherHalf(geometry, a_entry.listedRoot.get(), geometry.GetGeometryRuntimeData().shaderProperty.get(), row);
+			std::memcpy(a_out.half, row.sunEntry, sizeof(a_out.half));
+			if (a_entry.layer)
+				StoreFadeNode(LayerPropertyOf(geometry), a_out.layerFade);
+			else
+				std::memset(a_out.layerFade, 0, sizeof(a_out.layerFade));
+		}
+		[[maybe_unused]] const bool sceneSamplerSet = (ScenePublish::SetSampler(&SampleSceneRecord), true);
 
 		/**
 		 * @brief The move keys an object answers to: itself, every reference on its chain, or every node above it if there is none.
@@ -697,6 +735,10 @@ namespace DCLF
 		// Read mode: each actor's record the last job saw, so a newly sealed record makes the actor's movers due.
 		std::uint64_t actorsVersionSeen = 0;
 		std::uint64_t objectsVersionSeen = 0;  // read mode: the last object table the producer marked movers from
+		std::uint64_t sceneVersionSeen = 0;    // read mode: the last scene table the producer marked rows from
+		// The kept set changed since the scene family was handed it.
+		bool keptChanged = true;
+		void HandKeptSet();
 		ankerl::unordered_dense::map<const void*, std::uint64_t> actorSeqSeen;
 		bool OwnedByPlayer(const RE::NiAVObject* a_object) const;
 		std::vector<std::uint8_t> moverDue, rootDue;
@@ -830,6 +872,10 @@ namespace DCLF
 			const WriterPublish::ObjectTable* objects = nullptr;         // read mode: other movers' rows come from the job's step
 			const WriterPublish::ObjectTable* objectsObserved = nullptr;  // observe mode: the job's step
 			bool observeObjects = false;
+			const ScenePublish::SceneTable* scene = nullptr;          // read mode: the rows' other half comes from the job's step
+			const ScenePublish::SceneTable* sceneObserved = nullptr;  // observe mode: the job's step
+			bool observeScene = false;
+			bool mainOnly = false;  // the job is a main-only pass's
 		};
 		/**
 		 * @brief Writes a skin's palette block if it changes: a_current and a_previous. Lists the block in a_blocks, natively with a
@@ -1129,6 +1175,8 @@ namespace DCLF
 	void FrameValues::Impl::ApplyPlan(const Plan& a_plan)
 	{
 		++plansApplied;
+		if (a_plan.reset || !a_plan.moversLeft.empty() || !a_plan.rootsLeft.empty() || !a_plan.dependentsLeft.empty() || !a_plan.movers.empty() || !a_plan.roots.empty())
+			keptChanged = true;
 		if (a_plan.reset) {
 			++planResets;
 			ClearKept();
@@ -1375,6 +1423,37 @@ namespace DCLF
 		--liveRoots;
 	}
 
+	void FrameValues::Impl::HandKeptSet()
+	{
+		if (!std::exchange(keptChanged, false) || !ScenePublish::Publishing())
+			return;
+		DCLF_ZONE("CS.DCLF.FrameValues.SceneKept");
+		const auto start = std::chrono::steady_clock::now();
+		auto kept = std::make_shared<ScenePublish::Kept>();
+		kept->entries.reserve(liveMovers);
+		static std::uint64_t version = 0;
+		kept->version = ++version;
+		const auto add = [&](const Plan::Item& a_item, const RE::NiPointer<RE::NiAVObject>& a_listedRoot) {
+			if (!a_item.geometry || a_item.firstPerson)
+				return;
+			if (!kept->at.emplace(a_item.geometry.get(), static_cast<std::uint32_t>(kept->entries.size())).second) {
+				++kept->duplicates;
+				return;
+			}
+			kept->entries.push_back({ a_item.geometry, a_listedRoot, a_item.layerSlot != kNoObjectSlot });
+		};
+		for (const auto& mover : keptMovers)
+			if (mover.live)
+				add(mover.item, mover.item.listedRoot);
+		// A root's dependents take their sun entry from the root (Plan::Root).
+		for (const auto& root : keptRoots)
+			if (root.live)
+				for (const auto& dependent : root.dependents)
+					add(dependent, root.root);
+		kept->buildNs = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
+		ScenePublish::Keep(std::move(kept));
+	}
+
 	void FrameValues::Impl::MarkMover(std::uint32_t a_mover)
 	{
 		if (a_mover >= keptMovers.size() || !keptMovers[a_mover].live)
@@ -1480,6 +1559,20 @@ namespace DCLF
 			objectsVersionSeen = objects->version;
 			WriterPublish::NoteObjectMarks(marked, all);
 		}
+		// Read mode: the rows' other half follows the scene family's records. A table made from the one the producer saw last lists the keys
+		// whose record changed; after a missed table every kept row comes due once.
+		if (const auto* scene = ScenePublish::Read(a_job.sim.get()); scene && scene->version != sceneVersionSeen) {
+			if (scene->after == sceneVersionSeen && scene->changed) {
+				for (const void* key : *scene->changed)
+					markKey(key);
+			} else if (scene->kept) {
+				for (const auto& entry : scene->kept->entries) {
+					markKey(entry.geometry.get());
+					markKey(entry.listedRoot.get());
+				}
+			}
+			sceneVersionSeen = scene->version;
+		}
 		// The ticket shows or hides the player's third-person body: every row under it changes, moved or not.
 		static const FrameGlobals kNoGlobals;
 		const auto& globals = a_job.globals ? *a_job.globals : kNoGlobals;
@@ -1575,6 +1668,7 @@ namespace DCLF
 			blockOwner.resize(paletteOut.size() / 2, nullptr);
 		TracyCZoneEnd(sBegin);
 		MarkDue(a_job);
+		HandKeptSet();
 		WriterPublish::BeginSample();
 		part.emplace(StallProbe::GroupPart::SampleList, t_partSnapshot);
 		TracyCZoneN(sList, "CS.DCLF.FV.S.ListItems", true);
@@ -1620,9 +1714,11 @@ namespace DCLF
 		const auto* simStep = a_job.sim.get();
 		const bool observeActors = Simulation::Publication::Observes(Simulation::Publication::Family::Actors);
 		const bool observeObjects = Simulation::Publication::Observes(Simulation::Publication::Family::Objects);
+		const bool observeScene = Simulation::Publication::Observes(Simulation::Publication::Family::Scene);
 		const SampleOut sampleOut{ out, paletteOut, rowPrevious, Snapshot::FrameCamera::Owned(), hiddenRoot, WriterPublish::ReadActors(simStep),
 			observeActors && simStep ? simStep->Table<WriterPublish::ActorTable>() : nullptr, observeActors, WriterPublish::ReadObjects(simStep),
-			observeObjects && simStep ? simStep->Table<WriterPublish::ObjectTable>() : nullptr, observeObjects };
+			observeObjects && simStep ? simStep->Table<WriterPublish::ObjectTable>() : nullptr, observeObjects, ScenePublish::Read(simStep),
+			ScenePublish::Observed(simStep), observeScene, a_job.mainOnly };
 		std::uint64_t rootViewMarked = 0, rootViewPaletteMarked = 0;
 		ApplyRootViewSamples(a_job, sampleOut, rootViewMarked, rootViewPaletteMarked);
 		auto& changed = sampleChanged;
@@ -2034,16 +2130,26 @@ namespace DCLF
 		const WriterPublish::ActorGeometry* published = a_out.actors && !firstPerson && paletteClass == 0 ? a_out.actors->Find(item.geometry.get(), &record) : nullptr;
 		// Read mode: another mover's transform half comes from its object record (snapobj.md).
 		const WriterPublish::ObjectRecord* object = !published && a_out.objects && !firstPerson && paletteClass == 0 ? a_out.objects->Find(item.geometry.get()) : nullptr;
+		// Read mode: the row's other half comes from the scene family's record (snapscene.md).
+		const ScenePublish::OtherHalf* scene = a_out.scene && !firstPerson ? a_out.scene->Find(item.geometry.get(), item.listedRoot.get()) : nullptr;
+		if (a_out.scene && !firstPerson)
+			ScenePublish::NoteRead(scene != nullptr);
 		if (firstPerson)
 			row = out[item.slot];
 		else {
 			if (published)
-				previousTransform = SampleItemPublished(item, published->transform, published->previousTransform, row, layer);
+				previousTransform = SampleItemPublished(item, published->transform, published->previousTransform, row, layer, scene);
 			else if (object) {
-				previousTransform = SampleItemPublished(item, object->transform, object->previousTransform, row, layer);
+				previousTransform = SampleItemPublished(item, object->transform, object->previousTransform, row, layer, scene);
 				WriterPublish::NoteObjectRead();
 			} else
-				previousTransform = SampleItem(item, row, layer);
+				previousTransform = SampleItem(item, row, layer, scene);
+			// Observe mode: the live other half against the job's step.
+			if (a_out.observeScene) {
+				const bool hasLayer = item.layerSlot != kNoObjectSlot;
+				ScenePublish::Observe(a_out.sceneObserved, ScenePublish::Site::Item, *item.geometry, item.listedRoot.get(), row.sunEntry,
+					hasLayer ? layer.lodFadeNode : nullptr, a_out.mainOnly);
+			}
 			if (a_out.hiddenRoot && Under(*item.geometry, a_out.hiddenRoot))
 				row.bound[3] = layer.bound[3] = kHiddenBoundRadius;
 		}
@@ -2266,24 +2372,50 @@ namespace DCLF
 			DCLF_ZONE("CS.DCLF.FrameValues.Roots");
 			for (std::size_t r = a_begin; r < a_end; ++r) {
 				const auto& root = keptRoots[dueRoots[r]];
-				float entry[4];
-				StoreListedRoot(root.root.get(), entry);
+				// Read live only for a dependent without a record (or to observe).
+				float liveEntry[4];
+				bool liveRead = false;
+				const auto readLive = [&] {
+					if (!std::exchange(liveRead, true))
+						StoreListedRoot(root.root.get(), liveEntry);
+				};
 				for (const auto& dependent : root.dependents) {
 					if (dependent.firstPerson || dependent.slot >= out.size() || !dependent.geometry)
 						continue;
-					const auto write = [&](std::uint32_t a_slot, const RE::BSShaderProperty* a_property) {
+					// Read mode: the sun entry and fade nodes come from the scene family's record.
+					const ScenePublish::OtherHalf* scene = a_out.scene ? a_out.scene->Find(dependent.geometry.get(), root.root.get()) : nullptr;
+					if (a_out.scene)
+						ScenePublish::NoteRead(scene != nullptr);
+					if (!scene || a_out.observeScene)
+						readLive();
+					const float* entry = scene ? scene->half : liveEntry;
+					const bool hasLayer = dependent.layerSlot != kNoObjectSlot;
+					if (a_out.observeScene) {
+						BindlessPlacement live{};
+						std::memcpy(live.sunEntry, liveEntry, sizeof(liveEntry));
+						StoreFadeNode(dependent.geometry->GetGeometryRuntimeData().shaderProperty.get(), live.lodFadeNode);
+						float layerFade[4];
+						if (hasLayer)
+							StoreFadeNode(LayerPropertyOf(*dependent.geometry), layerFade);
+						ScenePublish::Observe(a_out.sceneObserved, ScenePublish::Site::Root, *dependent.geometry, root.root.get(), live.sunEntry,
+							hasLayer ? layerFade : nullptr, a_out.mainOnly);
+					}
+					const auto write = [&](std::uint32_t a_slot, const RE::BSShaderProperty* a_property, bool a_layer) {
 						auto& row = out[a_slot];
 						float fade[4];
-						StoreFadeNode(a_property, fade);
-						if (std::memcmp(row.sunEntry, entry, sizeof(entry)) == 0 && std::memcmp(row.lodFadeNode, fade, sizeof(fade)) == 0)
+						if (scene)
+							std::memcpy(fade, a_layer ? scene->layerFade : scene->half + 4, sizeof(fade));
+						else
+							StoreFadeNode(a_property, fade);
+						if (std::memcmp(row.sunEntry, entry, sizeof(row.sunEntry)) == 0 && std::memcmp(row.lodFadeNode, fade, sizeof(fade)) == 0)
 							return;
-						std::memcpy(row.sunEntry, entry, sizeof(entry));
+						std::memcpy(row.sunEntry, entry, sizeof(row.sunEntry));
 						std::memcpy(row.lodFadeNode, fade, sizeof(fade));
 						a_rootChanged[r].push_back(a_slot);
 					};
-					write(dependent.slot, dependent.geometry->GetGeometryRuntimeData().shaderProperty.get());
-					if (dependent.layerSlot != kNoObjectSlot && dependent.layerSlot < out.size())
-						write(dependent.layerSlot, LayerPropertyOf(*dependent.geometry));
+					write(dependent.slot, scene ? nullptr : dependent.geometry->GetGeometryRuntimeData().shaderProperty.get(), false);
+					if (hasLayer && dependent.layerSlot < out.size())
+						write(dependent.layerSlot, scene ? nullptr : LayerPropertyOf(*dependent.geometry), true);
 				}
 			}
 		});
