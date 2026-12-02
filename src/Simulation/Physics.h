@@ -14,8 +14,9 @@
 *   thread applies the set at the next step's start, so each drive uses the step time of the step that integrates it. A lane
 *   step's time inputs are kept and put back at its step's start. The step stays where it is. CS_HAVOK_PROBES=1 adds S0's probes.
 * - async (S2): queue, and in a decoupled overlapped lane step the Havok step leaves the lane pass's wait and heads the overlapped
-*   tail (Simulation::Lane). The step starts once the next main pass's player phase has ended, and the main thread's player phase
-*   and main tick do not run beside it: they wait for its end (counted). Off below 8 CPUs, outside native, in lockstep, and while a
+*   tail (Simulation::Lane). The step starts once the next main pass's player phase has ended, the main thread sleeps in the
+*   update-rate cap, or a join waits. The main thread's player phase and main tick never run beside the step proper: the step
+*   waits for them, and they wait for it (counted). Off below 8 CPUs, outside native, in lockstep, and while a
 *   Havok plugin that is not checked is loaded (U-H3, CS_HAVOK_ASYNC_BLOCK); then it acts as queue. See havokasync.md.
 */
 namespace Simulation::Physics
