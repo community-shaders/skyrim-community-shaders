@@ -442,6 +442,15 @@ both ways (no overlap, no hole). **Check:** a turn-only run's first `grass draws
     359), but a quad with no previous binding has nothing to hold. Not seen near the player. Fix direction: capture a new quad's
     seam binding at its attach, or draw it with the nearest neighbour's binding until its own arrives.
 
+## NPC self-shadowing flickers in the many-NPC scene (focus shadows, 2026-12-02)
+
+-   **Seen by the user during a crowd-anim run** (native, defaults, after focus shadows became visible in decision 361): NPCs'
+    self-shadowing flickers. Likely focus shadows: the focus targets (the player and the nearest actors) change as actors move,
+    and a target that changes between the focus maps' render and the marks, or between frames, would switch an NPC between its
+    focus map and the regular cascades for a frame. Not yet reproduced by a test; crowd-anim takes no bursts at the NPCs. To
+    check: a crowd-anim variant with bursts on nearby NPCs, with Focus Shadows on and off, and per-frame logging of the focus
+    target list against the marks drawn.
+
 ## Unattributed visual defect: flickering fog-coloured bands in first person
 
 The user reported full-width horizontal bands of broken geometry, flickering all over the screen, at the Riverwood river view in
