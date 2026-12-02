@@ -429,6 +429,19 @@ both ways (no overlap, no hole). **Check:** a turn-only run's first `grass draws
     these down by their verdict; an `eligible` entry there is a verdict DCLF kept stale). In another run, every world particle
     system froze for one window ("newly frozen" in the particles line) right after a live `dclf:first person=1` toggle.
 
+## One-frame defects after loads (from texpop, 2026-12-02)
+
+-   **The player's arm jumps to another pose for one frame after a load, under CPU load, in every graph mode.** Bursts in
+    native-vulkan, native-d3d12 and some guest runs spike at 20-35 about 4 s after a load; only the player's arm tiles change,
+    the ground stays at 97-99% sharpness and DCLF's main commits skip nothing, so it is not texture streaming. It shows only with
+    the CPUs busy (a build, or two games). Runs: `1202-140206-*-nvk-skip-a`/`-b`, `1202-145311-*`, and guest burst spikes of ~20 at
+    the player in `texpop` runs. Not chased; a pose (bone palette or actor record) from a different step for one frame is the
+    likely kind.
+-   **A brand-new land quad can draw 1-2 frames without seams at a new cell's edge.** Its seam row is requested when the quad
+    first appears and is invalid until the answer comes (since 25ffe8574). texpop held seam rows across window swaps (decision
+    359), but a quad with no previous binding has nothing to hold. Not seen near the player. Fix direction: capture a new quad's
+    seam binding at its attach, or draw it with the nearest neighbour's binding until its own arrives.
+
 ## Unattributed visual defect: flickering fog-coloured bands in first person
 
 The user reported full-width horizontal bands of broken geometry, flickering all over the screen, at the Riverwood river view in
