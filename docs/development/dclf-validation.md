@@ -78,6 +78,7 @@ Each compares a live path with a reference built from scratch and flags every mi
 | `CS_DCLF_PLAYER_PARITY` | `1`: the [compatibility monitor](#the-compatibility-monitor) starts on. The menu switches it live. |
 | `CS_DCLF_CAPTURE_PARITY` | `1`: the tables against the engine's own Lighting draws. Run with `CS_DCLF_PARITY_BOTH=1`. |
 | `CS_DCLF_PARITY_BOTH` | `1`: nothing is withheld from the engine, which draws everything while DCLF draws its set too (double draws). |
+| `CS_DCLF_ENGINE_WALK` | `1`: native keeps the engine's main camera walk in `Main::Update` and its room and multibound world bound refreshes, which native otherwise skips (DCLF's walk answers `Main::IsRoomVisible`). |
 
 ### Probes and diagnostics
 
