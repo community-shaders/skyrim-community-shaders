@@ -1111,28 +1111,29 @@ namespace DCLF::WriterPublish
 					PublishKey(owner, ObjectSource::HavokOther);
 			}
 
-			/** @brief Animated cell object update (SE 38143 / AE 39100): Havok-driven nodes and their children, list 6. */
-			struct AnimatedCellObjects
+			/**
+			* @brief Animated cell object update (SWF_HOOK_ANIMATED_CELL_OBJECTS, SE 38143 / AE 39100): Havok-driven nodes and their children,
+			* list 6. PRE counts the job in; POST publishes every node Havok wrote during it.
+			*/
+			void OnAnimatedCellObjects(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 			{
-				static void thunk(void* a_data)
-				{
+				if (SceneWriter::IsPre(a_event)) {
 					g_inHavokJob.fetch_add(1, std::memory_order_acq_rel);
-					func(a_data);
-					g_inHavokJob.fetch_sub(1, std::memory_order_acq_rel);
-					g_havokJobs.fetch_add(1, std::memory_order_relaxed);
-					std::vector<const void*> keys;
-					{
-						std::scoped_lock guard(havokLock);
-						keys.swap(havokKeys);
-					}
-					std::ranges::sort(keys);
-					keys.erase(std::ranges::unique(keys).begin(), keys.end());
-					g_havokKeys.fetch_add(keys.size(), std::memory_order_relaxed);
-					for (const void* key : keys)
-						PublishKey(key, ObjectSource::HavokJob);
+					return;
 				}
-				static inline REL::Relocation<decltype(thunk)> func;
-			};
+				g_inHavokJob.fetch_sub(1, std::memory_order_acq_rel);
+				g_havokJobs.fetch_add(1, std::memory_order_relaxed);
+				std::vector<const void*> keys;
+				{
+					std::scoped_lock guard(havokLock);
+					keys.swap(havokKeys);
+				}
+				std::ranges::sort(keys);
+				keys.erase(std::ranges::unique(keys).begin(), keys.end());
+				g_havokKeys.fetch_add(keys.size(), std::memory_order_relaxed);
+				for (const void* key : keys)
+					PublishKey(key, ObjectSource::HavokJob);
+			}
 
 			// Observe mode: a census of the material controllers' updates (open question 2: a controlled-property list built at attach
 			// or collected at the update). Calls, and the distinct targets (properties) updated, per lane step.
@@ -1280,30 +1281,28 @@ namespace DCLF::WriterPublish
 			}
 
 			/**
-			* @brief NiTimeController::Update(float* time) of a material controller: its target (+0x38) is the property it writes. Publishes
-			* the property after the update; observe mode also counts the calls and targets (open question 2).
+			* @brief A material controller's update (NiTimeController slot 0x27), at its SWF call event's POST: its target (+0x38) is the
+			* property it writes. Publishes the property; observe mode also counts the calls and targets (open question 2).
 			*/
 			template <std::size_t N>
-			struct ControllerUpdate
+			void OnControllerUpdate(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 			{
-				static void thunk(void* a_controller, float* a_time)
-				{
-					func(a_controller, a_time);
-					const void* target = *reinterpret_cast<void* const*>(static_cast<std::byte*>(a_controller) + 0x38);
-					// The alpha test controller's target is an NiAlphaProperty: counted, not published.
-					if constexpr (N < static_cast<std::size_t>(Controller::kCount))
-						if (target)
-							PublishProperty(static_cast<const RE::BSShaderProperty*>(target), static_cast<Controller>(N));
-					if (!Simulation::Publication::Observes(Publication::Objects))
-						return;
-					g_controllerCalls[N].fetch_add(1, std::memory_order_relaxed);
-					auto& shard = g_targets[(reinterpret_cast<std::uintptr_t>(target) >> 6) % g_targets.size()];
-					std::scoped_lock guard(shard.lock);
-					shard.step.insert(target);
-					shard.run.insert(target);
-				}
-				static inline REL::Relocation<decltype(thunk)> func;
-			};
+				const auto* controller = SceneWriter::Arg<const std::byte*>(a_event, 0);
+				if (!controller)
+					return;
+				const void* target = *reinterpret_cast<void* const*>(controller + 0x38);
+				// The alpha test controller's target is an NiAlphaProperty: counted, not published.
+				if constexpr (N < static_cast<std::size_t>(Controller::kCount))
+					if (target)
+						PublishProperty(static_cast<const RE::BSShaderProperty*>(target), static_cast<Controller>(N));
+				if (!Simulation::Publication::Observes(Publication::Objects))
+					return;
+				g_controllerCalls[N].fetch_add(1, std::memory_order_relaxed);
+				auto& shard = g_targets[(reinterpret_cast<std::uintptr_t>(target) >> 6) % g_targets.size()];
+				std::scoped_lock guard(shard.lock);
+				shard.step.insert(target);
+				shard.run.insert(target);
+			}
 
 			/** @brief At the sync point, observe mode: the step's distinct controller targets. Main thread. */
 			void BeforeSeal()
@@ -1354,13 +1353,31 @@ namespace DCLF::WriterPublish
 				return out;
 			}
 
-			void InstallControllers()
+			/** @brief The objects family's SceneWriterFramework call events: the material controllers and Animated cell object update. */
+			void SubscribeWriters()
 			{
-				stl::detour_thunk<ControllerUpdate<0>>(REL::RelocationID(101371, 108364));
-				stl::detour_thunk<ControllerUpdate<1>>(REL::RelocationID(101405, 108398));
-				stl::detour_thunk<ControllerUpdate<2>>(REL::RelocationID(101422, 108415));
-				stl::detour_thunk<ControllerUpdate<3>>(REL::RelocationID(101439, 108432));
-				stl::detour_thunk<ControllerUpdate<4>>(REL::RelocationID(101454, 108448));
+				struct Call
+				{
+					std::uint32_t hook;
+					SWF_EventFn handler;
+					std::uint32_t phases;
+				};
+				const Call calls[] = {
+					{ SWF_HOOK_FLOAT_CONTROLLER_UPDATE, &OnControllerUpdate<0>, SWF_PHASE_POST },
+					{ SWF_HOOK_COLOR_CONTROLLER_UPDATE, &OnControllerUpdate<1>, SWF_PHASE_POST },
+					{ SWF_HOOK_EFFECT_FLOAT_CONTROLLER_UPDATE, &OnControllerUpdate<2>, SWF_PHASE_POST },
+					{ SWF_HOOK_EFFECT_COLOR_CONTROLLER_UPDATE, &OnControllerUpdate<3>, SWF_PHASE_POST },
+					{ SWF_HOOK_ALPHA_TEST_REF_CONTROLLER_UPDATE, &OnControllerUpdate<4>, SWF_PHASE_POST },
+					// SWF's detour of the job is installed after the lane's, so its POST runs outside the lane's writer span: the publish
+					// does not hold the read window.
+					{ SWF_HOOK_ANIMATED_CELL_OBJECTS, &OnAnimatedCellObjects, SWF_PHASE_PRE | SWF_PHASE_POST },
+				};
+				const auto* api = SceneWriter::Api();
+				if (!api || api->abiMinor < 7)
+					::RenderGraph::Fatal("simulation snapshot", "the objects family needs SceneWriterFramework ABI minor 7 (SWF_HOOK_ANIMATED_CELL_OBJECTS)");
+				for (const auto& call : calls)
+					if (!SceneWriter::SubscribeCall(call.hook, call.handler, call.phases))
+						::RenderGraph::Fatal("simulation snapshot", fmt::format("SceneWriterFramework refused the objects family's call hook {}", call.hook));
 			}
 
 			void Removed(const RE::BSGeometry* a_geometry)
@@ -2256,14 +2273,14 @@ namespace DCLF::WriterPublish
 			return;
 		const bool observe = Simulation::Publication::Observes(Family::Objects);
 		Simulation::Publication::RegisterFamily(Family::Objects, { .take = &Objects::Take, .beforeSeal = observe ? &Objects::BeforeSeal : nullptr, .stats = &Objects::Stats });
-		// The material controllers publish their properties (and observe mode counts their calls).
-		Objects::InstallControllers();
-		// Installed after the lane's own detour of the job, so this runs outside its writer span: the publish does not hold the read window.
-		stl::detour_thunk<Objects::AnimatedCellObjects>(REL::RelocationID(38143, 39100));
-		if (!Objects::AnimatedCellObjects::func.address())
-			SKSE::stl::report_and_fail("simulation snapshot: Animated cell object update could not be detoured");
-		logger::info("[SimPub] objects: publishing at graph animation, the cells' world pass, reference moves and projectiles (SWF moved events) and at "
-					 "Animated cell object update's end (SE 38143 / AE 39100)");
+		logger::info("[SimPub] objects: publishing at graph animation, the cells' world pass, reference moves and projectiles (SWF moved events), at "
+					 "Animated cell object update's end and after the material controllers' updates (SWF call events)");
+	}
+
+	void SubscribeObjectWriters()
+	{
+		if (Simulation::Publication::Publishes(Simulation::Publication::Family::Objects) && !REL::Module::IsVR())
+			Objects::SubscribeWriters();
 	}
 
 	const ObjectTable* ReadObjects(const Simulation::Publication::Step* a_step)

@@ -309,7 +309,7 @@ namespace DCLF::WriterPublish
 	//   SceneWriterFramework moved events, job threads in Cell animations;
 	// - reference moves (Update3DPosition, SE 19115 / AE 19517), the caller's thread; projectiles (SE 42946 / AE 44126), the main thread;
 	// - DCLF features' own writers (tree wind's walk, particle systems' ordered nodes), at their move reports;
-	// - Animated cell object update (SE 38143 / AE 39100), at the job's end: every node Havok wrote during the job and the reference
+	// - Animated cell object update (SE 38143 / AE 39100, SWF_HOOK_ANIMATED_CELL_OBJECTS), at the job's end: every node Havok wrote during the job and the reference
 	//   above it, so the propagation to their children is included. A Havok node write outside the job publishes at once.
 	// Records are keyed by geometry; geometries are keys only, never followed by readers.
 
@@ -339,7 +339,7 @@ namespace DCLF::WriterPublish
 		ObjectSource source = ObjectSource::WorldPass;
 	};
 
-	/** @brief The material controllers that publish a property's controlled shading inputs. */
+	/** @brief The material controllers that publish a property's controlled shading inputs, at their SWF call events' POST (slot 0x27). */
 	enum class Controller : std::uint8_t
 	{
 		LightingFloat,   // BSLightingShaderPropertyFloatController::Update (SE 101371 / AE 108364)
@@ -391,6 +391,8 @@ namespace DCLF::WriterPublish
 
 	/** @brief At plugin load, after Simulation::Publication::Install: the object family's hooks when it publishes. */
 	void InstallObjects();
+	/** @brief With the scene events (SceneWriterFramework elected): the object family's SWF call events when it publishes. */
+	void SubscribeObjectWriters();
 
 	/** @brief The step's object table when the object family reads (CS_SIM_SNAPSHOT=read), else null. */
 	const ObjectTable* ReadObjects(const Simulation::Publication::Step* a_step);

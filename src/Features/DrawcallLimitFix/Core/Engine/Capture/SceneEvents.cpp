@@ -659,6 +659,8 @@ namespace DCLF::Scene
 		logger::info("[DCLF] scene events subscribed to SceneWriterFramework ({} engine calls: fades, property flags, materials and material alpha, LOD fades, emittance, Havok node transforms, controllers)",
 			std::size(kCalls));
 		InstallMoveEvents();
+		// The simulation publication's object family: the material controllers and Animated cell object update.
+		WriterPublish::SubscribeObjectWriters();
 		// RaceMenu's skin partition swaps, which no writer reports.
 		SkinPartitionWatch::Install();
 	}
