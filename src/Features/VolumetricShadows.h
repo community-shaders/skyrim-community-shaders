@@ -73,9 +73,20 @@ public:
 	 */
 	void CopyShadowLightData(ID3D11ShaderResourceView* a_shadowMap);
 
+	struct Settings
+	{
+		bool FocusShadows = true;  // the engine's focus shadows: the high-resolution shadow maps around the player and nearby actors
+	};
+	Settings settings;
+
+	/** @brief Draws the focus shadows toggle. */
+	virtual void DrawSettings() override;
+	/** @brief Reads the settings; a missing or malformed value keeps its default. Applies them once DataLoaded has run. */
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;
 	virtual void RestoreDefaultSettings() override;
+	/** @brief Saves the engine's focus target limit, which a CRT initializer copies from iNumFocusShadow:Display, and applies the settings. */
+	virtual void DataLoaded() override;
 
 	/** @brief Installs the engine hook for binding the shared shadow map SRV, and reserves the ORG path's anchor when it is on. */
 	virtual void PostPostLoad() override;
@@ -84,5 +95,13 @@ public:
 	virtual void EarlyPrepass() override;
 
 private:
+	/**
+	 * @brief Writes the engine's focus target limit: its saved value with focus shadows on, 0 with them off. Takes effect in the next
+	 * frame, in every mode. Does nothing before DataLoaded.
+	 */
+	void ApplyFocusShadows() const;
+
+	std::optional<std::uint32_t> engineFocusLimit;  // the limit as the engine set it from the INI, saved at DataLoaded
+
 	static void SetSharedShadowMapSRV(ID3D11DeviceContext* a_context, ID3D11ShaderResourceView* a_srv);
 };
