@@ -92,8 +92,6 @@ shot_refs = []
 max_spike = 20
 max_tiles = 8
 
-[expect.flicker.bursts.exit-console]
-max_unsettled = 0.1
-
+# No max_unsettled after the console: its echoed lines fade out and the guard walks on, which moves 15-30% of the frame.
 [expect.flicker.bursts.exit-journal]
 max_unsettled = 0.1
