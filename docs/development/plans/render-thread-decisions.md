@@ -2497,3 +2497,12 @@ pushes until the user is back.
      mismatches outside named cases; each family alone and all together pass; cost within noise (publish 10-14 us a record).
      Director merge 0f102e992. Check (/O2, dir3, 0f102e992): quick in four modes; read quick in native-vulkan and guest, rain
      and forest-walk in native-vulkan; observe lane-combat; passed.
+344. **snapscene2: the scene family's follow-up (phase 3, lead C2)** ([snapscene2.md](snapscene2.md)). The fading NPCs' lane
+     sort-key differences were DCLF's own fade write-back (`WriteFadeStores` at Main::Update's entry), not an engine writer; it
+     now calls `ScenePublish::NoteFade` (cadence-drop-cells 492 -> 1). Kept parent walks were tried and dropped (stale after
+     equipment edits under the fade node); the seal still walks every entry until the event-driven family (lead snapevent)
+     replaces it. Light Limit Fix reads lane-written lights from records in read mode. `CS_SIM_SNAPSHOT=free` is plumbed but
+     not run: it waits for the event-driven work. All behind `CS_SIM_SNAPSHOT`, off by default. Director merge 6b079cc97.
+     Check (/O2, dir3, 1b3758ada): quick in four modes, read quick in native-d3d12, read lane-tour2, observe stall-walk and
+     read cadence-drop-cells passed. One native-d3d12 quick stayed on the loading screen for 120 s with frames advancing (no
+     hang); the next run passed. Collected as a rare stuck load, not decided.
