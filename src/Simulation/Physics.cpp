@@ -1112,9 +1112,11 @@ namespace Simulation::Physics
 
 	void OnDataLoaded()
 	{
+		// The body log reads the world under its lock and hooks nothing, so off has it too: physics-parity compares off with queue.
+		if (!REL::Module::IsVR())
+			::Testing::RegisterFeatureCommand("physics", "bodies", [](const std::string& a_arg, std::string& a_error) { return LogBodies(a_arg, a_error); });
 		if (!g_installed)
 			return;
-		::Testing::RegisterFeatureCommand("physics", "bodies", [](const std::string& a_arg, std::string& a_error) { return LogBodies(a_arg, a_error); });
 		const auto setting = [](const char* a_name) -> std::string {
 			auto* s = RE::GetINISetting(a_name);
 			return s ? std::to_string(s->GetInteger()) : std::string("?");
