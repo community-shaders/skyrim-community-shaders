@@ -1060,8 +1060,9 @@ struct RenderGraphRuntime::Impl
 		// and the recordings kept across frames (their own queries, every queue, and their barrier batches).
 		const auto& timestamps = a_stats.GetCompletedTimestamps();
 		const double toMs = a_stats.GetGpuTicksToMilliseconds();
+		// The first three host frames, three more while a timestamp trace collects, and one in every 8192 for the steady state.
 		static std::uint32_t described = 0;
-		if (described < 3 || (a_out.timestampFrame && described < 6)) {
+		if (described < 3 || (a_out.timestampFrame && described < 6) || a_frameNumber % 8192 == 0) {
 			++described;
 			std::size_t replayed = 0, otherQueue = 0, barriers = 0;
 			for (const auto& timestamp : timestamps) {
@@ -1663,13 +1664,19 @@ std::shared_ptr<org::Runtime> RenderGraphRuntime::CreateOrgRuntime(const rhi::De
 		settings.autoAliasEnableLogging = true;
 		org::runtime::SetOpenRenderGraphSettings(settings);
 	}
-#if defined(CS_RELEASE_PROFILE)
-	// No pass timestamps and no readback of them: the statistics take this when the runtime below creates them.
-	auto settings = org::runtime::GetOpenRenderGraphSettings();
-	settings.collectPassStatistics = false;
-	settings.collectPipelineStatistics = false;
-	org::runtime::SetOpenRenderGraphSettings(settings);
-#endif
+	// CS_ORG_PASS_STATISTICS=0: no pass timestamps and no readback of them. The statistics take this when the runtime below creates them.
+	// On in every build: while the profiler is idle the kept recordings write no timestamps (FollowProfilerTimestamps), and the
+	// performance overlay's pass graph needs them.
+	const bool passStatistics = !Switches::Off("CS_ORG_PASS_STATISTICS");
+	if (!passStatistics) {
+		auto settings = org::runtime::GetOpenRenderGraphSettings();
+		settings.collectPassStatistics = false;
+		settings.collectPipelineStatistics = false;
+		org::runtime::SetOpenRenderGraphSettings(settings);
+		logger::info("[ORG] no pass timestamps (CS_ORG_PASS_STATISTICS=0)");
+	}
+	if (globals::profiler)
+		globals::profiler->SetGraphGpuTimes(passStatistics);
 	// The runtime's first run capacity. Its per-lease lists grow past it. ORG's tasks run on CS's executor.
 	// A failure deep in ORG's services (an unmapped staging page, the uploader's thread stopping) is fatal.
 	return org::Runtime::Create({ .device = a_device.Get(),

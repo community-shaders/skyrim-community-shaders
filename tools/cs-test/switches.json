@@ -1443,6 +1443,16 @@
 			"description": ""
 		},
 		{
+			"name": "CS_ORG_PASS_STATISTICS",
+			"key": "",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "other",
+			"family": "org",
+			"description": "0: the render graph records no pass timestamps and reads none back (the performance overlay's pass graph has no GPU times)"
+		},
+		{
 			"name": "CS_ORG_PIPELINE_CACHE",
 			"key": "org.pipeline_cache",
 			"type": "bool",

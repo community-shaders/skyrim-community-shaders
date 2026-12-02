@@ -182,6 +182,12 @@ public:
 	 */
 	void AddExternalSample(std::string_view a_name, float a_gpuMs);
 
+	/** @brief Whether the render graph times its passes on the GPU this session. Set once, when its runtime starts. */
+	void SetGraphGpuTimes(bool a_on) { graphGpuTimes = a_on; }
+
+	/** @brief False when no source can give a GPU time: no D3D11 queries, and the render graph times no pass. */
+	bool GpuTimesAvailable() const { return d3d11Ranges || graphGpuTimes; }
+
 	/** @brief Gets the live timings and history from the last collected frame. Rolling statistics are left at zero; see GetStatistics. */
 	const std::vector<TimerResult>& GetResults() const { return results; }
 
@@ -265,6 +271,7 @@ private:
 	ID3D11DeviceContext* context = nullptr;
 	// D3D11 timestamp queries around the ranges (CS_GPU_TIMERS=d3d11). Off, a range has its CPU time only.
 	bool d3d11Ranges = true;
+	bool graphGpuTimes = true;
 	// Without D3D11 queries: the open range, the CPU times of the frame being recorded, and those of the frames ended
 	// since the last collection.
 	std::string cpuRangeName;
