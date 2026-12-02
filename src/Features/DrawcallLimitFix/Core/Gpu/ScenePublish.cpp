@@ -223,8 +223,6 @@ namespace DCLF::ScenePublish
 			return false;
 		}
 
-		constexpr std::size_t kRewalkSeals = 32;
-
 		/** @brief The nearest node at or above a_object that has a reference: its structural edits make the entry's walk stale. */
 		const void* AnchorOf(const RE::NiAVObject* a_object)
 		{
@@ -264,16 +262,6 @@ namespace DCLF::ScenePublish
 					edited = g_edited;
 			}
 			return ankerl::unordered_dense::set<const void*>(edited.begin(), edited.end());
-		}
-
-		/** @brief Whether an entry's walk is stale after a_edited: its reference or the geometry itself was edited, or it has no reference. */
-		bool Stale(const EntryStructure& a_structure, const Entry& a_entry, const ankerl::unordered_dense::set<const void*>& a_edited)
-		{
-			if (!a_structure.valid)
-				return true;
-			if (!a_structure.anchor)
-				return !a_edited.empty();
-			return a_edited.contains(a_structure.anchor) || a_edited.contains(a_entry.geometry.get());
 		}
 
 		/** @brief An entry's other half, its walk made first when stale. */
@@ -324,21 +312,16 @@ namespace DCLF::ScenePublish
 			FollowKept(kept);
 			auto& structures = KeptStructures().entries;
 			{
-				const auto edited = EditedSince(true);
+				// Every walk is made again at every seal. Kept walks went stale where an edit under the fade node is not at the entry's
+				// reference (equipment changes in lane-tour2's dialogue: 316 stale walks, 315 sort keys wrong), and the family is to become
+				// event-driven (snapscene2.md), so they are not kept.
+				(void)EditedSince(true);
 				std::uint64_t unanchored = 0;
 				for (std::size_t i = 0; i < count; ++i) {
-					auto& structure = structures[i];
-					unanchored += structure.valid && !structure.anchor ? 1 : 0;
-					if (Stale(structure, kept->entries[i], edited))
-						structure.valid = false;
+					unanchored += structures[i].valid && !structures[i].anchor ? 1 : 0;
+					structures[i].valid = false;
 				}
 				g_structure.unanchored.store(unanchored, std::memory_order_relaxed);
-				// A slice is walked again at every seal whatever the edits say, so a walk an unseen edit made stale is right again within
-				// kRewalkSeals seals.
-				static std::size_t cursor = 0;
-				const std::size_t slice = count / kRewalkSeals + 1;
-				for (std::size_t n = 0; n < slice && count; ++n, cursor = (cursor + 1) % count)
-					structures[cursor % count].valid = false;
 			}
 			const bool check = Simulation::Publication::Observes(Family::Scene);
 			RenderGraph::Frame::SharedExecutor().ParallelFor("CS.SimPub.Scene", count, 128, [&](std::size_t a_begin, std::size_t a_end) {
@@ -472,15 +455,12 @@ namespace DCLF::ScenePublish
 			// The overlay holds every entry read again since the seal.
 			auto overlay = current->mainValues ? std::make_shared<SceneTable::MainValues>(*current->mainValues) : std::make_shared<SceneTable::MainValues>();
 			std::vector<const void*> changed;
-			// Edits since the seal stay for the next seal too.
-			const auto edited = EditedSince(false);
 			for (const auto i : entries) {
 				const auto& entry = kept.entries[i];
 				if (!entry.geometry)
 					continue;
 				auto& structure = structures[i];
-				if (Stale(structure, entry, edited))
-					structure.valid = false;
+				structure.valid = false;
 				OtherHalf value;
 				SampleEntry(entry, structure, value);
 				const OtherHalf* old = current->Find(entry.geometry.get(), entry.listedRoot.get());
