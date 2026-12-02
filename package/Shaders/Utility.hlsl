@@ -1181,13 +1181,18 @@ PS_OUTPUT main(PS_INPUT input)
 
 	shadowMapDepth = depth;
 
-	// The stencil holds the focus target's index + 1 where Main::RenderDepth drew a focus target. An X24_TYPELESS_G8_UINT view
-	// returns the stencil in green (D3D11 and DXVK alike). The ORG build keeps stencilValue 0: BasicRHI has no stencil view of
-	// a depth-stencil image (shadow-mask.md, "The focus shadows' stencil").
-#			if defined(FOCUS_SHADOW) && !defined(UTILITY_ORG)
+	// The stencil holds the focus target's index + 1 where a focus target's marks were drawn after the depth pass. An
+	// X24_TYPELESS_G8_UINT view returns the stencil in green (D3D11, DXVK and D3D12 alike). The ORG build reads the main depth's
+	// stencil plane view, which Vulkan returns in red.
+#			if defined(FOCUS_SHADOW)
 	uint3 stencilDimensions;
 	TexStencilSampler.GetDimensions(0, stencilDimensions.x, stencilDimensions.y, stencilDimensions.z);
-	stencilValue = TexStencilSampler.Load(float3(stencilDimensions.xy * depthUv, 0)).y;
+	uint4 stencilTexel = TexStencilSampler.Load(int3(stencilDimensions.xy * depthUv, 0));
+#				if defined(UTILITY_ORG) && defined(__spirv__)
+	stencilValue = stencilTexel.x;
+#				else
+	stencilValue = stencilTexel.y;
+#				endif
 	// Only the four focus slots index FocusShadowMapProj.
 	stencilValue = stencilValue <= 4 ? stencilValue : 0;
 #			endif

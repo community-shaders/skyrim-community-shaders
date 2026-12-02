@@ -106,6 +106,8 @@ namespace DCLF::Features::Shadows::Native
 		float fade = 0.0f;
 		float lodDimmer = 0.0f;
 		std::vector<MapValues> descriptors;  // shadowmapDescriptors, in order
+		// focusShadowmapDescriptors, one per focus target, while the light draws focus shadows. The masks project with their transforms.
+		std::vector<MapValues> focus;
 		// The shadow maps: whether DCLF draws the light (0) or why not (ShadowMapsNative's reasons), its draws and the state they leave.
 		std::uint8_t verdict = 0;
 		bool coverageLeft = false;  // the game half's verdict: the render side still checks its views' coverage
@@ -120,6 +122,9 @@ namespace DCLF::Features::Shadows::Native
 		std::uint32_t filterMode = 0, filterBits = 0;
 		bool sceneShadows = false;
 		bool focusTargets = false;  // FUN_1414cec50: the scene's shadows on and a focus target listed
+		// The focus targets' count and each one's FocusShadowFadeParam (SetupTechnique, AE 0x1414fa160): 1 near, fading to 0 by distance.
+		std::uint32_t focusCount = 0;
+		std::array<float, 4> focusFade{};
 		float poisson = 0.0f, resolution = 1.0f, farParam = 0.0f, biasScale = 0.0f, sunBiasScale = 0.0f, secondBiasScale = 0.0f;
 	};
 

@@ -26,6 +26,7 @@
 
 #include <rhi_helpers.h>
 
+#include <array>
 #include <cstring>
 #include <format>
 
@@ -58,8 +59,11 @@ namespace DCLF::Features::ShadowMask::Native
 		constexpr float kThird = 0.33333334f;           // SE DAT_1415d6764
 
 		// The rows of PS b0 and PS b2 (Utility.hlsl's packoffsets).
-		constexpr std::uint32_t kVPOSOffset = 0, kShadowSampleParam = 1, kEndSplits = 2, kStartSplits = 3;
-		constexpr std::uint32_t kAlphaTestRef = 2, kShadowLightParam = 3, kShadowMapProj = 16;
+		constexpr std::uint32_t kVPOSOffset = 0, kShadowSampleParam = 1, kEndSplits = 2, kStartSplits = 3, kFocusFade = 4;
+		constexpr std::uint32_t kAlphaTestRef = 2, kShadowLightParam = 3, kFocusShadowMapProj = 4, kShadowMapProj = 16;
+		constexpr std::uint32_t kFocusMaps = 4;
+		// The focus shadows' slots: the main depth's stencil (t5) and the focus maps (t6, compared through s6).
+		constexpr std::uint32_t kStencilSlot = 5, kFocusMapSlot = 6;
 
 		template <class T>
 		T Global(const Engine::Offset& a_offset)
@@ -172,6 +176,13 @@ namespace DCLF::Features::ShadowMask::Native
 					a_rows[r][c] = m[c * 4 + r];
 		}
 
+		/** @brief Focus masks drawn without the stencil, each reason logged once. */
+		Family::RefusalLog& StencilRefusals()
+		{
+			static Family::RefusalLog log("[DCLF] shadow mask: focus shadows are drawn without the focus targets' stencil");
+			return log;
+		}
+
 		/** @brief Draws left out while their program builds, each logged once by descriptor. */
 		Family::RefusalLog& LeftOut()
 		{
@@ -237,6 +248,8 @@ namespace DCLF::Features::ShadowMask::Native
 			std::uint32_t colourFormat = 0;
 			const std::uint32_t* writeTable = nullptr;
 			bool focusTargets = false;
+			std::uint32_t focusCount = 0;
+			std::array<float, 4> focusFade{};
 			Family::Viewport viewport;
 
 			bool Read(View a_view, const Shadows::Native::MaskSettings& a_settings, const Shadows::Native::SunSplits& a_sun, const RE::NiPoint3* a_menuEye,
@@ -324,6 +337,8 @@ namespace DCLF::Features::ShadowMask::Native
 				writeTable = reinterpret_cast<const std::uint32_t*>(REL::Offset(a_view == View::World ? Address::kWorldBlend : Address::kMenuBlend).address());
 				// FUN_1414cec50: focus shadows when the scene's shadows are on and a focus target is listed.
 				focusTargets = a_settings.focusTargets;
+				focusCount = a_settings.focusCount;
+				focusFade = a_settings.focusFade;
 				viewport = native ? Family::FrameViewport(static_cast<std::int32_t>(kShadowMaskTarget), -1, 1) : Family::LatchViewport(1);
 				return true;
 			}
@@ -334,6 +349,9 @@ namespace DCLF::Features::ShadowMask::Native
 		{
 			auto* rows = a_c.psTechnique;
 			Row(rows, kVPOSOffset, a_frame.vposX, a_frame.vposY, 0.0f, 0.0f);
+			// FocusShadowFadeParam, one per focus target, for every technique.
+			for (std::uint32_t i = 0; i < a_frame.focusCount; ++i)
+				rows[kFocusFade][i] = a_frame.focusFade[i];
 			const bool poisson = a_frame.filterMode - 2u < 2u;
 			if (!(a_technique & 0x200000u)) {
 				rows[kEndSplits][0] = a_slice;
@@ -390,6 +408,10 @@ namespace DCLF::Features::ShadowMask::Native
 			} else if (!descriptors.empty()) {
 				Projection(descriptors[0].lightTransform.data(), a_frame.adjust, false, rows + kShadowMapProj, 4);
 			}
+			// FocusShadowMapProj (c4-c15): a light that draws focus shadows projects each focus target's map as a cascade's.
+			if (a_light.drawFocusShadows)
+				for (std::uint32_t i = 0; i < a_light.focus.size() && i < kFocusMaps; ++i)
+					Projection(a_light.focus[i].lightTransform.data(), a_frame.adjust, true, rows + kFocusShadowMapProj + i * 3, 3);
 			const float bias = a_light.biasScale;
 			if (Engine::Running() == Engine::Runtime::Se1597) {
 				const float first = bias * kBiasFactor * (cascades ? a_frame.sunBiasScale : 1.0f);
@@ -508,6 +530,10 @@ namespace DCLF::Features::ShadowMask::Native
 			std::array<ID3D11ShaderResourceView*, kSlots> views{};
 			views[2] = Unwrap(depths[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV);
 			views[4] = Unwrap(depths[target].depthSRV);
+			// FUN_1414fbab0: a light that draws focus shadows binds kSHADOWMAPS, which holds the focus maps from slice 4, at t6.
+			const bool focus = a_light.drawFocusShadows && (technique & 0x100u);
+			if (focus)
+				views[kFocusMapSlot] = Unwrap(depths[RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS].depthSRV);
 			for (std::uint32_t t = 0; t < kSlots; ++t) {
 				auto* view = views[t];
 				GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
@@ -525,12 +551,25 @@ namespace DCLF::Features::ShadowMask::Native
 					return PassResult::Failed;
 				}
 			}
+			// t5: the main depth's stencil, which holds each focus target's index + 1 where its marks were drawn. It is read through the
+			// published main depth's stencil view (ShadowMaskDraws declares it), since t2 may hold another depth (Terrain Blending's).
+			// Without one the stencil reads 0 and no pixel takes the focus maps.
+			if (focus) {
+				std::uint32_t stencil = 0;
+				std::string why;
+				if (ShadowMaskDraws::ReadMainStencil(a_frame.view, stencil, why))
+					c.textures[kStencilSlot] = stencil;
+				else
+					StencilRefusals().Report(why);
+			}
 			// s4 compares (filter 4) when the filter has bits; then SetupGeometry leaves s3 alone, and it holds the default sampler
 			// (address 0, anisotropic) that the engine's draw and the ORG build's filter-0 path read. Without bits s3 is set to POINT.
 			const bool comparison = a_frame.filterBits != 0;
 			for (std::uint32_t s = 0; s < kSlots; ++s) {
 				std::uint32_t filter = 0;
 				if (s == 4 && comparison)
+					filter = 4;
+				else if (s == kFocusMapSlot && focus)
 					filter = 4;
 				else if (s == 3 && comparison)
 					filter = 3;
