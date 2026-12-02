@@ -630,9 +630,9 @@ namespace DCLF
 			return;
 		cutStats.plansKicked += batch->entries.size();
 		plansOutstanding += batch->entries.size();
-		// The subtree walks read engine memory: a copy group member. The batch holds the installed publication's retirement node, which
-		// keeps the roots alive.
-		Snapshot::CopyGroup::Submit("CS.DCLF.CutPlans", [this, batch = batch.release()] {
+		// The subtree walks read engine memory: a copy group member, or with CS_SIM_SNAPSHOT=free a job at the lane's sync point. The batch
+		// holds the installed publication's retirement node, which keeps the roots alive.
+		Snapshot::CopyGroup::SubmitStructure("CS.DCLF.CutPlans", [this, batch = batch.release()] {
 			DCLF_ZONE("CS.DCLF.CutPlans");
 			Snapshot::CopyGroup::Touch("PrimaryCull::CutPlans");
 			for (auto& planned : batch->entries) {

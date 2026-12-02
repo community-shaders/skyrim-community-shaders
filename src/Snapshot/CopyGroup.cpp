@@ -12,6 +12,7 @@
 #include "Snapshot/Publication.h"
 #include "Snapshot/SideEffects.h"
 #include "StallProbe.h"
+#include "Testing/Testing.h"
 
 #include <array>
 #include <atomic>
@@ -94,6 +95,46 @@ namespace Snapshot::CopyGroup
 			std::atomic<std::uint64_t> siteOverflow{ 0 };
 		};
 		Stats stats;
+
+		/** @brief Free: the structure jobs waiting for the lane's sync point (SubmitStructure). */
+		struct SyncQueue
+		{
+			struct Job
+			{
+				const char* name;
+				std::function<void()> run;
+				std::uint64_t queuedNs;
+			};
+			std::mutex lock;
+			std::vector<Job> jobs;
+			// Counters: jobs run at sync points, sync points that ran any, their main-thread time, jobs that fell back to a member.
+			std::atomic<std::uint64_t> ran{ 0 }, points{ 0 }, ns{ 0 }, maxNs{ 0 }, fallbacks{ 0 };
+		};
+		SyncQueue& Sync()
+		{
+			static auto* queue = new SyncQueue();
+			return *queue;
+		}
+
+		// A job waits this long for a sync point before it runs as a member. Decoupled lane steps come every 1/60 s or so, several updates
+		// apart, so only a paused game (or a loading screen) reaches it.
+		constexpr std::uint64_t kSyncWaitNs = 100'000'000;
+
+		/** @brief Open: jobs that waited kSyncWaitNs with no sync point (a paused game, a loading screen) run as members. */
+		void FallBackStructureJobs()
+		{
+			auto& q = Sync();
+			std::vector<SyncQueue::Job> late;
+			{
+				const std::scoped_lock lock(q.lock);
+				if (q.jobs.empty() || NowNs() - q.jobs.front().queuedNs < kSyncWaitNs)
+					return;
+				late.swap(q.jobs);
+			}
+			q.fallbacks.fetch_add(late.size(), std::memory_order_relaxed);
+			for (auto& job : late)
+				Submit(job.name, std::move(job.run));
+		}
 
 		using Starts = std::vector<std::pair<StartFn, Member>>;
 
@@ -329,6 +370,12 @@ namespace Snapshot::CopyGroup
 		s.stagesManager = FindStagesManager();
 		Scheduling::EngineJobs::SetRenderSafeCallback(&OnRenderSafe);
 		g_memberCensus = Simulation::Publication::GetMode() != Simulation::Publication::Mode::Off;
+		// The census of the last lines' updates, at the run's end.
+		if (g_memberCensus)
+			::Testing::RegisterExitReport([] {
+				if (const auto line = TakeStatsLine(); !line.empty())
+					logger::info("{}", line);
+			});
 		// Native's side effects signal stages 5-9 at the group's end (SideEffects, which detours SetJobTaskEvent there). Guest's engine
 		// raises stage 5 itself inside Main::Draw; it is held until the group ends.
 		if (!RenderGraph::Engine::Native::Requested()) {
@@ -364,6 +411,8 @@ namespace Snapshot::CopyGroup
 		const bool update = Snapshot::InGameUpdate();
 		std::shared_ptr<Group> sealed, started;
 		Starts starts;
+		if (Simulation::Publication::Free())
+			FallBackStructureJobs();
 		{
 			std::scoped_lock lock(s.lock);
 			// An update's game half seals a group left collecting outside an update (a loading screen's frames).
@@ -426,6 +475,35 @@ namespace Snapshot::CopyGroup
 				}))
 				::RenderGraph::Fatal("copy group", fmt::format("the scheduler refused the copy group's member '{}'", a_name));
 		});
+	}
+
+	void SubmitStructure(const char* a_name, std::function<void()> a_job)
+	{
+		if (!Simulation::Publication::Free()) {
+			Submit(a_name, std::move(a_job));
+			return;
+		}
+		auto& q = Sync();
+		const std::scoped_lock lock(q.lock);
+		q.jobs.push_back({ a_name, std::move(a_job), NowNs() });
+	}
+
+	void RunAtSyncPoint()
+	{
+		auto& q = Sync();
+		std::vector<SyncQueue::Job> jobs;
+		{
+			const std::scoped_lock lock(q.lock);
+			jobs.swap(q.jobs);
+		}
+		if (jobs.empty())
+			return;
+		const auto start = NowNs();
+		for (auto& job : jobs)
+			job.run();
+		q.ran.fetch_add(jobs.size(), std::memory_order_relaxed);
+		q.points.fetch_add(1, std::memory_order_relaxed);
+		AddMax(q.ns, q.maxNs, NowNs() - start);
 	}
 
 	void Seal(std::uint32_t a_renders)
@@ -555,9 +633,14 @@ namespace Snapshot::CopyGroup
 			census = fmt::format("; engine reads in members by site: {}{}", census.empty() ? std::string("none") : census,
 				stats.siteOverflow.load(std::memory_order_relaxed) ? fmt::format(" (+{} at sites past the table)", take(stats.siteOverflow)) : std::string{});
 		}
-		if (Simulation::Publication::Free())
-			census += fmt::format("; free: engine released at the seal {} times, {} update-end joins found the group running (not waited)", take(stats.releasedAtSeal),
-				take(stats.joinsRunning));
+		if (Simulation::Publication::Free()) {
+			auto& q = Sync();
+			const auto points = take(q.points);
+			census += fmt::format("; free: engine released at the seal {} times, {} update-end joins found the group running (not waited); structure jobs: {} at {} sync "
+								  "points ({:.1f} us a point on the main thread, max {:.1f}), {} run as members (no sync point for 100 ms)",
+				take(stats.releasedAtSeal), take(stats.joinsRunning), take(q.ran), points, us(take(q.ns), points), static_cast<double>(take(q.maxNs)) / 1000.0,
+				take(q.fallbacks));
+		}
 		return fmt::format(
 			"[Snapshot] copy group: {} groups ({} in updates), {} started at the render-safe barrier, {} at once; {} members ({} for the next group); open to start {:.0f} us "
 			"(max {:.0f}), start to end {:.0f} us (max {:.0f}); {} ended after their seal ({:.0f} us after it, max {:.0f}), {} done at it; update-end joins {}, {} waited "

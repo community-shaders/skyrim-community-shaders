@@ -11,6 +11,7 @@
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Switches.h"
+#include "Snapshot/CopyGroup.h"
 #include "Snapshot/SideEffects.h"
 #include "Testing/Testing.h"
 #include "Utils/FrameTiming.h"
@@ -1079,7 +1080,8 @@ namespace Simulation::Lane
 		{
 			++g_steps;
 			++g_npcGeneration;
-			// The step's writers are done: the simulation publication seals their records.
+			// The step's writers are done: free's structure jobs walk the scene here, and the simulation publication seals their records.
+			Snapshot::CopyGroup::RunAtSyncPoint();
 			Simulation::Publication::Seal();
 			if (auto* messaging = SKSE::GetMessagingInterface()) {
 				SimulationStepPublished message;

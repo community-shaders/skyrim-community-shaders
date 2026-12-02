@@ -2193,6 +2193,11 @@ namespace DCLF
 		const WriterPublish::ObjectRecord* object = !published && a_out.objects && !firstPerson && paletteClass == 0 ? a_out.objects->Find(item.geometry.get()) : nullptr;
 		// Read mode: the row's other half comes from the scene family's record (snapscene.md).
 		const ScenePublish::OtherHalf* scene = a_out.scene && !firstPerson ? a_out.scene->Find(item.geometry.get(), item.listedRoot.get()) : nullptr;
+		// Free: a row the step has no entry for yet is composed from the records its attach seeded.
+		ScenePublish::OtherHalf composed;
+		if (!scene && a_out.scene && !firstPerson &&
+			ScenePublish::ComposeNow(*item.geometry, item.listedRoot.get(), item.layerSlot != kNoObjectSlot, composed))
+			scene = &composed;
 		if (a_out.scene && !firstPerson)
 			ScenePublish::NoteRead(scene != nullptr, mover ? ScenePublish::ReadKind::Mover : ScenePublish::ReadKind::Written);
 		if (firstPerson)
@@ -2445,6 +2450,10 @@ namespace DCLF
 						continue;
 					// Read mode: the sun entry and fade nodes come from the scene family's record.
 					const ScenePublish::OtherHalf* scene = a_out.scene ? a_out.scene->Find(dependent.geometry.get(), root.root.get()) : nullptr;
+					// Free: a dependent the step has no entry for yet is composed from the records its attach seeded.
+					ScenePublish::OtherHalf composed;
+					if (!scene && a_out.scene && ScenePublish::ComposeNow(*dependent.geometry, root.root.get(), dependent.layerSlot != kNoObjectSlot, composed))
+						scene = &composed;
 					if (a_out.scene)
 						ScenePublish::NoteRead(scene != nullptr, ScenePublish::ReadKind::Root);
 					if (!scene || a_out.observeScene)

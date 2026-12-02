@@ -76,6 +76,16 @@ namespace Snapshot::CopyGroup
 	void Submit(const char* a_name, std::function<void()> a_job);
 
 	/**
+	* @brief Any thread. A job that walks the engine's scene structure. With CS_SIM_SNAPSHOT=free it runs at the lane's next sync point on the
+	* main thread, where no lane writer runs (RunAtSyncPoint). When no sync point comes for 100 ms (a paused game, a loading screen), it runs
+	* as a member of a later group (Open). Without free it is Submit.
+	*/
+	void SubmitStructure(const char* a_name, std::function<void()> a_job);
+
+	/** @brief Main thread, at the lane's sync point (the step's jobs done): runs the structure jobs queued since the last one. */
+	void RunAtSyncPoint();
+
+	/**
 	* @brief Main thread, the update's game-side end, after its renders on this thread (a_renders, 0 for a dropped update): the group
 	* takes no more members. Its completion runs when its last member ends, or here when none is left. An update whose game half did
 	* not open a group gets an empty one, so its completion still releases the engine.
