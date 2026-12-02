@@ -1,0 +1,130 @@
+# Blood hit decals on actors (BSTempEffectGeometryDecal, the skinned decals), with no mods. Bandits placed at the player hit
+# them for about 12 s (god mode keeps the player alive and still takes the hit effects); the player swings an iron sword back.
+# Then every actor's AI is turned off and the third-person camera looks down at the player's wounds, zoomed in, from two sides, which should be red as in d3d11,
+# never black blobs. Compose it with a mode: d3d11+actor-blood, guest+actor-blood, native-vulkan+actor-blood,
+# native-d3d12+actor-blood. Hit placement is random: compare the decals' colour, not their pixels.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.additem 12eb7 1"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.equipitem 12eb7"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.placeatme 1bcd8 4"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "draw"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "attack"
+arg = "right,0.2"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "attack"
+arg = "right,0.2"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "attack"
+arg = "right,0.2"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 6
+do = "console"
+arg = "tai"
+
+# tai alone leaves combat running. tcai stops it, and killall takes the bandits away from the camera.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "killall"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 45"
+
+# The camera looks down at the player's back and shoulders, zoomed in.
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "fov 35"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "blood"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 180"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "blood-back"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["blood", "blood-back"]
