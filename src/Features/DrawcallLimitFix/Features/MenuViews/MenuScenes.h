@@ -522,6 +522,9 @@ namespace DCLF::Features::MenuViews::Scenes
 		 */
 		void RenderWorldMembranes();
 
+		/** @brief At install: native's game half copies the world membranes into the frame ticket (TicketPart::WorldMembranes). */
+		void RegisterWorldMembranesCapture();
+
 		/**
 		 * @brief UI3DSceneManager::Render (AE 52727) in native mode for a scheme CS owns: its update half (lights, the root's update, the
 		 * scene node's light update) as the engine runs it, then the colour pass CS builds from the scene graph into its own frame.

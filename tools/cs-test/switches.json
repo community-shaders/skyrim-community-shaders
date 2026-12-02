@@ -763,7 +763,7 @@
 			"choices": [],
 			"kind": "feature",
 			"family": "dclf",
-			"description": "0 (default): graph modes draw no world membranes; 1: CS draws them (enchantment glows, hit shaders, Detect Life) in guest, after the deferred composite; live: in native too, reading the scene graph live on the render thread (a race, for tests only)"
+			"description": "1 (default): CS draws the world's membranes (enchantment glows, hit shaders, Detect Life) in graph modes, after the deferred composite; native from the game half's copy. 0: graph modes draw none"
 		},
 		{
 			"name": "CS_DCLF_WORLD_MEMBRANES_DUMP",
@@ -774,6 +774,16 @@
 			"kind": "diagnostic",
 			"family": "dclf",
 			"description": "N: the log gives every draw's latched constants and the frame rows of the first frame with N world membrane draws or more"
+		},
+		{
+			"name": "CS_DCLF_EFFECT_PARTICLES_OBSERVE",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "1: in guest, compares the effect particles' constants native computes with the engine's, and logs each draw's engine state once"
 		},
 		{
 			"name": "CS_DISABLE_FEATURES",

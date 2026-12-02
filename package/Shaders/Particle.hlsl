@@ -3,10 +3,11 @@
 
 #if defined(CS_ORG_BINDLESS)
 // The ORG build (Drawcall Limit Fix's precipitation family, Features/DrawcallLimitFix/Features/Precipitation): the ENVCUBE techniques
-// (rain, snow) drawn by the graph in the engine's place. One push block serves both stages, laid out as Water.hlsl's (the same headers
-// and the same latches): a draw's engine constants (VS PerTechnique and PerGeometry, PS PerGeometry), its descriptors, its textures' and
-// samplers' heap indices and its geometry are one latch region; Light Limit Fix's strict lights (PS b3) and the directional shadow record
-// (t98) follow it. The shared constants and the headers' other resources come from the heap through the push block.
+// (rain, snow) and the Particle techniques (a shader effect's particle shader geometry) drawn by the graph in the engine's place.
+// One push block serves both stages, laid out as Water.hlsl's (the same headers and the same latches): a draw's engine constants
+// (VS PerTechnique and PerGeometry, PS PerGeometry), its descriptors, its textures' and samplers' heap indices and its geometry are
+// one latch region; Light Limit Fix's strict lights (PS b3) and the directional shadow record (t98) follow it. The shared constants and
+// the headers' other resources come from the heap through the push block.
 #	define ORG_SHARED_CONSTANTS
 #	define ORG_HEADER_RESOURCES
 // The permutation block is the draw's (ParticleOrgPermutation), not a shared buffer.
@@ -35,7 +36,7 @@ struct ParticleOrgDraw
 	uint4 Samplers;        // s0-s3 sampler heap indices
 	uint2 VertexAddress;
 	uint2 IndexAddress;
-	uint2 VertexLayout;
+	uint2 VertexLayout;  // an ENVCUBE draw's VertexDesc
 	uint2 Padding;
 };
 
@@ -336,7 +337,14 @@ VS_OUTPUT main(VS_INPUT input)
 		colorTmp1 = 0;
 		colorTmp2 = fVars1.x;
 	}
-#		if !defined(GRAYSCALE_TO_COLOR)
+#		if defined(CS_ORG_BINDLESS)
+	// The ORG program takes the pixel descriptor's defines, so the vertex technique (ParticlesGryColor 1, ParticlesGryColorAlpha 3) is read.
+	const uint vertexTechnique = ParticleDraw.Descriptors.x;
+	if (vertexTechnique != 1 && vertexTechnique != 3) {
+		color1.rgb = ColorManagement::SRGBToWorking(color1.rgb);
+		color2.rgb = ColorManagement::SRGBToWorking(color2.rgb);
+	}
+#		elif !defined(GRAYSCALE_TO_COLOR)
 	color1.rgb = ColorManagement::SRGBToWorking(color1.rgb);
 	color2.rgb = ColorManagement::SRGBToWorking(color2.rgb);
 #		endif
@@ -362,23 +370,29 @@ VS_OUTPUT main(VS_INPUT input)
 /** @brief The draw's vertex a_vertexID, pulled as the input assembler reads it: its 16-bit index, then its attributes. */
 VS_INPUT ParticlePullVertex(uint a_vertexID)
 {
-	DCLFDrawVertexLayout = ParticleDraw.VertexLayout;
 	const uint indexNumber = ParticleDraw.FirstIndex + a_vertexID;
 	const uint indexWord = DeviceLoad(uint, DeviceRefAdd(ParticleDraw.IndexAddress, (indexNumber * 2) & ~3u));
 	const uint index = (indexNumber & 1) ? (indexWord >> 16) : (indexWord & 0xFFFF);
+
+	VS_INPUT input = (VS_INPUT)0;
+#			if defined(ENVCUBE)
+	DCLFDrawVertexLayout = ParticleDraw.VertexLayout;
 	DCLFStream first = { ParticleDraw.VertexAddress, ParticleDraw.VertexStride };
 	DCLFStream second = { DeviceRef(0, 0), 0u };
 	DCLFStreamsAt(index, first, second);
-
-	VS_INPUT input = (VS_INPUT)0;
 	input.Position = DCLFPullPosition(first, second);
 	// TEXCOORD0 is R16G16 (the input assembler gives z 0 and w 1), TEXCOORD1 R16G16B16A16 (VertexInput.cpp, BuildVertexElements).
 	input.TexCoord0 = float4(DCLFPullHalf2(1, first, second), 0, 1);
-#			if defined(ENVCUBE)
 	input.TexCoord1 = DCLFPullHalf4(2, first, second);
 #			else
-	input.Normal = DCLFPullUnorm4(3, 0, first, second);
-	input.TexCoord1 = (int4)DCLFPullHalf4(2, first, second);
+	// DrawParticleShaderTriShape's input layout (Precipitation.h, kEffectParticleStride): POSITION and NORMAL R32G32B32A32_FLOAT,
+	// TEXCOORD0 R32G32B32_FLOAT (w 1), TEXCOORD1 R8G8B8A8_SINT.
+	const DeviceRef vertex = DeviceRefAdd(ParticleDraw.VertexAddress, index * ParticleDraw.VertexStride);
+	input.Position = asfloat(DeviceLoad(uint4, vertex));
+	input.Normal = asfloat(DeviceLoad(uint4, DeviceRefAdd(vertex, 16)));
+	input.TexCoord0 = float4(asfloat(DeviceLoad(uint3, DeviceRefAdd(vertex, 32))), 1);
+	const int packed = asint(DeviceLoad(uint, DeviceRefAdd(vertex, 44)));
+	input.TexCoord1 = int4((packed << 24) >> 24, (packed << 16) >> 24, (packed << 8) >> 24, packed >> 24);
 #			endif
 	return input;
 }
