@@ -2440,3 +2440,15 @@ pushes until the user is back.
      only for batches that add `.cpp` files or move code, otherwise every fourth batch (user). Commit ab95911cd. Check (/O2,
      dir3, 84454ca65): quick in four modes, native-vulkan ragdolls, river-footing, lane-combat, stall-walk, crowd-anim
      observe with the switch on and off, guest river-footing, full non-unity build passed.
+339. **snapobj: the publication's object family (phase 3 lead B)** ([snapobj.md](snapobj.md)). Non-actor movers publish their
+     rows' transform half at each writer's end (graph animation, the cells' world passes, reference moves, projectiles, feature
+     move reports, and Animated cell object update's end, detoured directly); the four Lighting/effect material controllers
+     publish emissive multiplier and material/base alpha after each update (99.5% equal and dropped). Read takes objects from
+     the sealed step and properties latest-wins until lead C seals the structure (sealed property records lit first-person hands
+     for a frame). Observe: 0 mismatches for graph animation, Havok job, reference moves and properties; the rest are named
+     (a writer ahead of graph animation, render-side previous/flags, reattached 3D, particle ordered nodes). Havok children
+     propagate inside Animated cell object update (unblocks H2); properties are collected at the controllers' update. Cost
+     within noise. Left for B2: the writer ahead of graph animation, ShadowBuild's UV index with its texcoords,
+     TextureTransformsPool, emissive colours, temp effects, material captures. Director merge a9dc20da2. Check (/O2, dir3,
+     10cb24c5e): quick in four modes; read in native-vulkan quick, native-river and first-person-switch, guest forest-walk;
+     native-vulkan menu-scenes; passed (no non-unity build: no new .cpp files).
