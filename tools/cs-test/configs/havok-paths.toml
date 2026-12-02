@@ -1,0 +1,181 @@
+# havokasync (havok-design.md S2): the Havok contact paths S0 did not exercise. Riverwood's river: the player swims (water phantoms,
+# PlayerCharacter::ProcessInWater, the underwater camera), then on the bank grabs an apple with Telekinesis and lets it go
+# (bhkTelekinesisListener), then three Firebolts at clutter placed at the feet (impacts, collision damage). Each part is a test
+# mark, so the [Physics] segment tables (with CS_HAVOK_PROBES=1 or observe) count the callbacks per thread for that part. Compose
+# it with a mode: native-vulkan+havok-paths, `--set cs.havok_split=async --env CS_HAVOK_PROBES=1`.
+extends = ["base"]
+
+[run]
+timeout_s = 360
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Riverwood"
+
+# The swim: into the river below its surface (underwater.toml's place), no clip off, so the player floats up and swims.
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.setpos x 19900"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mark"
+arg = "swim"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -420"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 6
+do = "shot"
+arg = "swim"
+
+# Telekinesis: back on the dock (river-footing's place), an apple at the feet, looking down at it, the spell held 3 s.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 19300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -80"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.setangle x 60"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.placeatme 64b31 3"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "mark"
+arg = "telekinesis"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "cast"
+arg = "1a4cc,right,3"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 6
+do = "shot"
+arg = "telekinesis"
+
+# Impacts and collision damage: clutter at the feet, three Firebolts into it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.placeatme 64b31 10"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mark"
+arg = "impacts"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "cast"
+arg = "1c789,right"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "cast"
+arg = "1c789,right"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "cast"
+arg = "1c789,right"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 5
+do = "shot"
+arg = "impacts"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["swim", "telekinesis", "impacts"]
