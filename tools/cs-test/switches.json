@@ -763,7 +763,7 @@
 			"choices": [],
 			"kind": "feature",
 			"family": "dclf",
-			"description": "0 (default): graph modes draw no world membranes; 1: CS draws them (enchantment glows, hit shaders, Detect Life) in guest, after the deferred composite; live: in native too, reading the scene graph live on the render thread (a race, for tests only)"
+			"description": "1 (default): CS draws the world's membranes (enchantment glows, hit shaders, Detect Life) in graph modes, after the deferred composite; native from the game half's copy. 0: graph modes draw none"
 		},
 		{
 			"name": "CS_DCLF_WORLD_MEMBRANES_DUMP",
