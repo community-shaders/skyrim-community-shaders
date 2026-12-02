@@ -11,6 +11,8 @@
 #include "Features/DrawcallLimitFix/Core/Render/Direct/ViewSites.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/DeferredRanges.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MainRanges.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
@@ -329,7 +331,7 @@ namespace DCLF::Direct::detail
 		auto& arena = WorkerOf(a_slot);
 		const auto& list = *a_view.list;
 		const std::uint32_t parity = static_cast<std::uint32_t>(LiveParity(a_frame.frameValuesSeq));
-		const bool depthMain = a_run.site == Site::Depth && a_view.type == ViewType::Main;
+		const bool depthMain = a_run.site == Site::Depth && a_view.type == ViewType::Main && !a_view.focusMark;
 		const auto& bindings = a_view.bindings ? *a_view.bindings : a_run.bindings;
 		for (std::size_t i = a_first; i < a_end; ++i) {
 			const auto& batch = list[i];
@@ -573,6 +575,7 @@ namespace DCLF::Direct::detail
 		a_begin.contents = rhi::PassContents::Inline;
 		list.BeginPass(a_begin);
 		RecordContext context{ list, *slot.set, a_view.type, a_view.view.viewIndex, a_run.site, a_view.depthPass, a_bindings, &slot.counters };
+		context.markRef = a_view.focusMark;
 		if (DrawsIndirect(a_run, a_view))
 			context.indirect = &slot.indirect;
 		const bool valid = BeginList(context);
@@ -600,11 +603,28 @@ namespace DCLF::Direct::detail
 		return RecordViewPass(a_out, a_run, a_view, pass.begin, a_run.bindings);
 	}
 
+	/**
+	 * @brief The focus marks: each focus target's members again over the main depth, stencil set to its index + 1, as the engine's
+	 * Main::RenderDepth marks them for the shadow mask's focus test. After the main depth and before first person, as there.
+	 */
+	void RecordFocusMarks(SiteOut& a_out, SiteRun& a_run)
+	{
+		bool recorded = false;
+		for (auto* view : a_run.views)
+			if (view->focusMark) {
+				RecordPlainList(a_out, a_run, *view, false, "DCLF focus marks");
+				recorded = true;
+			}
+		if (recorded)
+			a_out.Inline().SetStencilRef(0);
+	}
+
 	void RecordDepthSite(SiteOut& a_out, SiteRun& a_run)
 	{
 		if (a_run.main)
 			RecordPlainList(a_out, a_run, *a_run.main, false, "DCLF direct depth");
 		RecordFamilies(a_out, a_run, true);
+		RecordFocusMarks(a_out, a_run);
 		RecordHostedDepthViews(a_out, a_run);
 	}
 
@@ -894,7 +914,11 @@ namespace DCLF::Direct::detail
 			RecordShadowSite(out, *run);
 			break;
 		case Site::Depth:
-			RecordDepthSite(out, *run);
+			// A GPU-driven frame's depth run records only the focus marks. The graph draws the rest.
+			if (run->slot->ownsEpochs)
+				RecordDepthSite(out, *run);
+			else
+				RecordFocusMarks(out, *run);
 			break;
 		case Site::Colour:
 			RecordColourSite(out, *run);
@@ -1166,16 +1190,22 @@ namespace DCLF::Direct::detail
 			++s.window.forwardSkipped;
 			return false;
 		}
+		HandOffRunNow(a_run);
+		return true;
+	}
+
+	void HandOffRunNow(SiteRun& a_run)
+	{
+		auto& s = S();
 		// Native records the late pass inline during submission on this thread, so the run is handed over directly.
 		if (SitesInline()) {
 			s.handedOff.store(&a_run, std::memory_order_release);
-			return true;
+			return;
 		}
 		// Guest hands off in stream order, ahead of the epoch's execution.
 		const auto handOff = [](void* a_user, rhi::CommandList&) { S().handedOff.store(static_cast<SiteRun*>(a_user), std::memory_order_release); };
-		if (!RenderGraphRuntime::Get().EmitCommands(handOff, &a_run, nullptr, 0, nullptr, 0, false, "DCLF forward draws"))
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the forward draws' hand-off could not be emitted");
-		return true;
+		if (!RenderGraphRuntime::Get().EmitCommands(handOff, &a_run, nullptr, 0, nullptr, 0, false, "DCLF site hand-off"))
+			::RenderGraph::Fatal("Drawcall Limit Fix", "a site run's hand-off could not be emitted");
 	}
 
 	namespace
@@ -1662,6 +1692,48 @@ namespace DCLF::Direct
 		return executed;
 	}
 
+	namespace
+	{
+		/** @brief Render thread. This frame's focus targets that are roots of the scene. Reads no engine state. */
+		std::uint32_t FocusMarkRoots(const FrameSlot& a_slot, std::array<std::uint32_t, Api::ShadowFocusTargets::kMax>& a_roots)
+		{
+			Api::ShadowFocusTargets targets;
+			targets.sceneFrame = a_slot.sceneFrame;
+			Extensions::FocusTargets(targets);
+			if (!targets.count)
+				return 0;
+			const auto roots = Extensions::RootListOf(Scene::FrameView::Get().GetTables());
+			std::uint32_t found = 0;
+			for (std::uint32_t i = 0; i < targets.count; ++i) {
+				a_roots[i] = targets.targets[i] ? roots.Find(targets.targets[i]) : kNoFadeRoot;
+				found += a_roots[i] != kNoFadeRoot ? 1u : 0u;
+			}
+			return found ? targets.count : 0u;
+		}
+
+		/**
+		 * @brief Adds a focus mark view per focus target to a depth run: the main list with the main camera, frustum culled, only the
+		 * target's members, stamping nothing. Target i's view sets stencil i + 1. Returns the views added.
+		 */
+		std::uint32_t AddFocusMarkViews(FrameSlot& a_slot, SiteRun& a_run, const Draws::BuildDrawsLatch& a_latch,
+			const std::array<std::uint32_t, Api::ShadowFocusTargets::kMax>& a_roots, std::uint32_t a_count)
+		{
+			std::uint32_t added = 0;
+			for (std::uint32_t i = 0; i < a_count; ++i) {
+				if (a_roots[i] == kNoFadeRoot)
+					continue;
+				CullView view = MainCullView(a_latch);
+				view.frustumCull = false;
+				view.focusRoot = a_roots[i] + 1;
+				view.focusMark = true;
+				view.noStamp = true;
+				NewView(a_slot, a_run, ViewType::Main, view, true).focusMark = i + 1;
+				++added;
+			}
+			return added;
+		}
+	}
+
 	void DepthCommitted(const MainCommitInputs& a_inputs)
 	{
 		DCLF_ZONE("CS.DCLF.Cpu.DepthCommitted");
@@ -1670,20 +1742,46 @@ namespace DCLF::Direct
 		if (!slot || !slot->set || !a_inputs.shape || !a_inputs.resources || !a_inputs.latch)
 			return;
 		TakePoolFirsts(*slot, a_inputs.resources->pool.get());
-		// A GPU-driven frame has no depth site. Only first person's forward part is culled with this commit.
+		std::array<std::uint32_t, Api::ShadowFocusTargets::kMax> markRoots{};
+		const std::uint32_t markTargets = FocusMarkRoots(*slot, markRoots);
+		// A GPU-driven frame has no depth site. First person's forward part and the focus marks are culled with this commit, and the
+		// marks are drawn by the depth epoch's late pass (core.z.focus-marks).
 		if (!slot->ownsEpochs) {
-			if (!slot->viewState)
+			if (!slot->viewState && !markTargets)
 				return;
 			auto& run = NewRun(*slot, Site::Depth, a_inputs);
 			Draws::RevisionShapes shapes;
 			AttachHostedViews(*slot, run, shapes);
+			// The marks take the newest cull frame of the slot's view batch set, often the last frame's: this frame's is published
+			// on the pool, sometimes after this commit, and the late pass must not wait for it. They skip the frustum test, which reads
+			// the cull frame's sphere parity, so a frame-old cull frame only feeds their LOD partitions.
+			const auto frame = LatestCullFrame();
+			const bool markFrame = frame && frame->set == slot->set && a_inputs.resources->pool;
+			const std::uint32_t marks = markFrame ? AddFocusMarkViews(*slot, run, *a_inputs.latch, markRoots, markTargets) : 0u;
 			OnCullFrame(*slot, [slot, run = &run](const std::shared_ptr<const CullFrame>& a_frame) {
 				run->cullFrame = a_frame;
 				DispatchSiteCulls(*slot, [slot, run, a_frame] {
 					for (auto* view : run->views)
-						DispatchCulls(*slot, *run, *view, a_frame);
+						if (!view->focusMark)
+							DispatchCulls(*slot, *run, *view, a_frame);
 				});
 			});
+			if (markTargets) {
+				++s.window.focusMarkFrames;
+				s.window.focusMarkViews += marks;
+			}
+			if (marks) {
+				DispatchSiteCulls(*slot, [slot, run = &run, frame] {
+					for (auto* view : run->views)
+						if (view->focusMark)
+							DispatchCulls(*slot, *run, *view, frame);
+				});
+				// The late pass exists only with the index pool (SitePasses.cpp's FocusMarksSite), so the pool is required above: a run
+				// handed to no pass would stay handed off.
+				HandOffRunNow(run);
+			} else if (markTargets) {
+				++s.window.focusMarksSkipped;
+			}
 			return;
 		}
 		auto& run = NewRun(*slot, Site::Depth, a_inputs);
@@ -1693,6 +1791,10 @@ namespace DCLF::Direct
 		AttachHostedViews(*slot, run, shapes);
 		auto& main = NewView(*slot, run, ViewType::Main, MainCullView(*a_inputs.latch), true);
 		run.main = &main;
+		if (const std::uint32_t marks = AddFocusMarkViews(*slot, run, *a_inputs.latch, markRoots, markTargets)) {
+			++s.window.focusMarkFrames;
+			s.window.focusMarkViews += marks;
+		}
 		slot->mainDepthCount = main.list->size();
 		slot->mainDepth = std::make_unique<std::atomic<const CulledBatch*>[]>(slot->mainDepthCount);
 		slot->mainDepthPending.store(static_cast<std::uint32_t>(slot->mainDepthCount), std::memory_order_relaxed);

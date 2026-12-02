@@ -111,6 +111,11 @@ namespace DCLF::Direct
 					const auto& main = *bindings.main;
 					return index < main.zGroups.size() && main.zGroups[index] < main.zPipelines.size() ? main.zPipelines[main.zGroups[index]] : rhi::PipelineHandle{};
 				}
+			case RecordPass::FocusMark:
+				{
+					const auto& main = *bindings.main;
+					return index < main.zGroups.size() && main.zGroups[index] < main.zMarkPipelines.size() ? main.zMarkPipelines[main.zGroups[index]] : rhi::PipelineHandle{};
+				}
 			case RecordPass::Colour:
 				{
 					const auto& main = *bindings.main;
@@ -408,7 +413,7 @@ namespace DCLF::Direct
 
 	bool BeginList(RecordContext& a_context)
 	{
-		a_context.pass = PassOf(a_context.view, a_context.depthPass);
+		a_context.pass = a_context.markRef ? RecordPass::FocusMark : PassOf(a_context.view, a_context.depthPass);
 		a_context.boundBucket = ~0u;
 		a_context.boundPipeline = {};
 		a_context.boundVertexLayout = 0;
@@ -443,6 +448,10 @@ namespace DCLF::Direct
 			a_context.boundBucket = 0;
 			a_context.boundPipeline = bindings.main->refraction;
 			list.BindPipeline(a_context.boundPipeline);
+		}
+		if (a_context.pass == RecordPass::FocusMark) {
+			a_context.stencilRef = a_context.markRef;
+			list.SetStencilRef(a_context.markRef);
 		}
 		return true;
 	}

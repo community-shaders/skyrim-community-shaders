@@ -88,6 +88,7 @@ namespace DCLF::Direct
 		Refraction,  // the refraction normals (IndirectState::refraction)
 		WaterMask,     // deferred range 0's pipelines (IndirectState::deferred), each with its stencil reference
 		WaterSurface,  // deferred range 1's
+		FocusMark,     // the focus marks (IndirectState::zMarkPipelines by zGroups), with the view's stencil reference
 	};
 
 	/** @brief A draw family's main draw this frame. Null pipelines mean it is not drawn. */
@@ -148,6 +149,8 @@ namespace DCLF::Direct
 		rhi::PipelineHandle boundPipeline{};
 		std::uint64_t boundVertexLayout = 0;
 		std::uint32_t stencilRef = ~0u;  // the water passes' last reference set
+		// A focus mark view's stencil reference. Nonzero makes BeginList take the FocusMark pass and set it.
+		std::uint32_t markRef = 0;
 		// Whether colour or depth draws use the keys' own pipelines under the main layout, and whether that layout is bound.
 		bool pushedColour = false;
 		bool mainLayoutBound = false;

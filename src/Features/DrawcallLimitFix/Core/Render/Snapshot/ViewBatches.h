@@ -54,7 +54,8 @@ namespace DCLF::Draws
 		const MainPayload* main = nullptr;
 		const ShadowPayload* shadow = nullptr;
 		std::shared_ptr<org::runtime::IUploadService> uploads;
-		// Only the forward family's lanes, rebuilt in full each set. Used by the GPU-driven graph's forward draws.
+		// Only the forward family's lanes and the actors' main lanes, rebuilt in full each set. Used by the GPU-driven graph's forward
+		// draws and focus marks.
 		bool forwardOnly = false;
 	};
 

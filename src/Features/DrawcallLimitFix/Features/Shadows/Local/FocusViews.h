@@ -15,6 +15,7 @@ namespace RE
 namespace DCLF::Api
 {
 	class ShadowSourceCamera;
+	class ShadowFocusTargets;
 }
 
 namespace DCLF::Features::Shadows::Local
@@ -83,4 +84,9 @@ namespace DCLF::Features::Shadows::Local
 
 	/** @brief The Focus source's camera, from the board. */
 	void FocusCamera(Api::ShadowSourceCamera& a_camera);
+	/**
+	 * @brief The Focus source's focusTargets: the board's targets when it holds a_targets' frame. Native takes the copy its light set
+	 * carries. Render thread.
+	 */
+	void FocusTargets(Api::ShadowFocusTargets& a_targets);
 }

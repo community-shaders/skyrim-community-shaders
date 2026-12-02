@@ -341,6 +341,23 @@ namespace DCLF::Draws::detail
 		}
 		/** @brief The Z groups the main list is ordered by. */
 		const std::vector<std::uint32_t>& ZGroups() const { return zGroups; }
+		/**
+		 * @brief A forward-only set's main list holds only the focus marks' candidates (Direct's focus mark views): the members of each
+		 * root with a skinned main member. Call before Add.
+		 */
+		void FindActorRoots(const ViewBatchInputs& a_in)
+		{
+			actorRoots.clear();
+			if (!forwardOnly)
+				return;
+			ForEachInput(a_in, [&](const DrawInput& a_input) {
+				if ((a_input.flags & kObjectPaletteBlock) && !(a_input.flags & kObjectForward) && (a_input.view.mask & kViewMain) && a_input.fadeRoot != ~0u) {
+					if (a_input.fadeRoot >= actorRoots.size())
+						actorRoots.resize(std::size_t(a_input.fadeRoot) + 1, 0);
+					actorRoots[a_input.fadeRoot] = 1;
+				}
+			});
+		}
 
 		/** @brief Add a_input's lanes and return its runs. With a_reuse, its sequences already exist and none are emitted. */
 		InputRuns Add(const DrawInput& a_input, const InputRuns* a_reuse = nullptr)
@@ -360,6 +377,9 @@ namespace DCLF::Draws::detail
 				return mainRun;
 			};
 			if (forwardOnly) {
+				// The focus marks' candidates: the main lanes of every root with a skinned member, an actor's.
+				if (drawable && !decalGroup && !forward && (mask & kViewMain) && a_input.fadeRoot < actorRoots.size() && actorRoots[a_input.fadeRoot])
+					AddMain(ViewType::Main, a_input, mainRuns(), ZGroupOf(a_input.pipelineIndex), a_input.pipelineIndex);
 				if (drawable && forward && (mask & kViewForward) && !(mask & kViewRefraction))
 					AddMain(ViewType::Forward, a_input, mainRuns(), 0, a_input.pipelineIndex);
 				if (drawable && (mask & kViewRefraction))
@@ -457,6 +477,7 @@ namespace DCLF::Draws::detail
 		SequenceSink* sinkTarget;
 		std::array<std::vector<Lane>, Direct::kViewTypes>* lanes;
 		bool forwardOnly = false;
+		std::vector<std::uint8_t> actorRoots;  // by fade root, forward-only sets only
 		std::vector<std::uint32_t> zGroups;
 		std::uint32_t reflectionBit = 0, firstPersonBit = 0;
 		std::array<std::uint32_t, kOcclusionViews> occlusionBits{};

@@ -169,6 +169,16 @@ namespace DCLF::Direct
 				});
 		}
 
+		// main.depth, GPU-driven graph only: the focus marks the depth commit culled, into the main depth before first person's depth.
+		// The CPU-driven graph's depth site records them itself.
+		std::shared_ptr<org::RenderPass> FocusMarksSite(const Api::PassContext& a_context)
+		{
+			const auto& main = *a_context.Main();
+			if (a_context.Conditions().cpuPipeline || !main.pool)
+				return nullptr;
+			return MakeSitePass(Site::Depth, {}, { main.nativeDepth }, [resources = a_context.Main()](org::PassBuilder& a_builder) { DeclareMainReads(a_builder, *resources); });
+		}
+
 		// main.colour: main colour, the decals, the families' colour and the second pass.
 		std::shared_ptr<org::RenderPass> ColourSite(const Api::PassContext& a_context)
 		{
@@ -296,6 +306,7 @@ namespace DCLF::Direct
 
 		constexpr Api::PassDef kSitePasses[] = {
 			{ .key = "core.z.direct", .passName = "cs.dclf.z.direct", .kind = Api::PassKind::Render, .make = &DepthSite, .cpuPipeline = true, .recordAtExecution = true },
+			{ .key = "core.z.focus-marks", .passName = "cs.dclf.z.focus-marks", .kind = Api::PassKind::Render, .make = &FocusMarksSite, .cpuPipeline = true, .recordAtExecution = true, .gpuLate = true },
 			{ .key = "core.direct", .passName = "cs.dclf.direct", .kind = Api::PassKind::Render, .make = &ColourSite, .cpuPipeline = true, .recordAtExecution = true },
 			{ .key = "core.forward-direct", .passName = "cs.dclf.forward.direct", .kind = Api::PassKind::Render, .make = &ForwardSite, .cpuPipeline = true, .recordAtExecution = true, .gpuLate = true },
 			{ .key = "core.shadow-direct", .passName = "cs.dclf.shadow.direct", .kind = Api::PassKind::Render, .make = &ShadowSite, .cpuPipeline = true, .recordAtExecution = true },

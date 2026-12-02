@@ -774,6 +774,8 @@ namespace DCLF
 			bool discards = false;
 			// Shared by equal Z keys.
 			rhi::PipelinePtr pulledDepth;
+			// pulledDepth's focus mark variant: depth test only, stencil set to the reference (IndirectState::zMarkPipelines).
+			rhi::PipelinePtr pulledMark;
 			// Null when the pulled stages would not build. That range then draws device-generated.
 			rhi::PipelinePtr pulledColour;
 			rhi::PipelinePtr pulledDecalDepth;
