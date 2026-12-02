@@ -132,39 +132,59 @@ namespace ImageBasedLighting
 	// High-level: compute the full diffuse ambient replacement
 	// ============================================================================
 
+	/// Env and sky terms shared by occluded and unoccluded ambient.
+	struct DiffuseIBLTerms
+	{
+		float3 env;
+		float3 sky;
+#if defined(EFFECTS11)
+		float skyFalloff;
+#endif
+	};
+
+	DiffuseIBLTerms GetDiffuseIBLTerms(float3 vanillaDALC, float3 rayDir)
+	{
+		DiffuseIBLTerms terms;
+		if (SharedData::iblSettings.DALCMode >= 2)
+			terms.env = vanillaDALC * SharedData::iblSettings.DALCAmount;
+		else
+			terms.env = GetEnvIBLColor(rayDir);
+		terms.sky = GetSkyIBLColor(rayDir);
+#if defined(EFFECTS11)
+		terms.skyFalloff = SharedData::iblSettings.ENBSkyFalloff ? saturate(-rayDir.z * 0.65 + 0.35) : 1.0;
+#endif
+		return terms;
+	}
+
 	/// Compute diffuse IBL ambient (gamma-space) without directional occlusion.
 	/// Falls back toward ReflectionCubemap-only IBL at the configured distance.
+	float3 GetDiffuseIBL(DiffuseIBLTerms terms, float3 positionMS = float3(0, 0, 0))
+	{
+		float3 linSky = terms.sky;
+#if defined(EFFECTS11)
+		linSky *= terms.skyFalloff;
+#endif
+		return ApplyAmbientReflectionFallback(terms.env, linSky, positionMS);
+	}
+
 	float3 GetDiffuseIBL(float3 vanillaDALC, float3 rayDir, float3 positionMS = float3(0, 0, 0))
 	{
-		float3 linEnv, linSky;
-		if (SharedData::iblSettings.DALCMode >= 2) {
-			linEnv = vanillaDALC * SharedData::iblSettings.DALCAmount;
-			linSky = GetSkyIBLColor(rayDir);
-		} else {
-			linEnv = GetEnvIBLColor(rayDir);
-			linSky = GetSkyIBLColor(rayDir);
-		}
-#if defined(EFFECTS11)
-		if (SharedData::iblSettings.ENBSkyFalloff)
-			linSky *= saturate(-rayDir.z * 0.65 + 0.35);
-#endif
-		return ApplyAmbientReflectionFallback(linEnv, linSky, positionMS);
+		return GetDiffuseIBL(GetDiffuseIBLTerms(vanillaDALC, rayDir), positionMS);
 	}
 
 	/// Compute diffuse IBL ambient with a skylighting visibility factor applied per DALCMode
 	/// (mode 3 dims both DALC and sky; modes 0-2 dim only the sky contribution).
+	float3 GetDiffuseIBLOccluded(DiffuseIBLTerms terms, float visibility, float3 positionMS = float3(0, 0, 0))
+	{
+		float3 linEnv = terms.env;
+		if (SharedData::iblSettings.DALCMode == 3)
+			linEnv *= visibility;
+		return ApplyAmbientReflectionFallback(linEnv, terms.sky * visibility, positionMS);
+	}
+
 	float3 GetDiffuseIBLOccluded(float3 vanillaDALC, float3 rayDir, float visibility, float3 positionMS = float3(0, 0, 0))
 	{
-		float3 linEnv, linSky;
-		if (SharedData::iblSettings.DALCMode == 3) {
-			linEnv = vanillaDALC * SharedData::iblSettings.DALCAmount * visibility;
-		} else if (SharedData::iblSettings.DALCMode == 2) {
-			linEnv = vanillaDALC * SharedData::iblSettings.DALCAmount;
-		} else {
-			linEnv = GetEnvIBLColor(rayDir);
-		}
-		linSky = GetSkyIBLColor(rayDir) * visibility;
-		return ApplyAmbientReflectionFallback(linEnv, linSky, positionMS);
+		return GetDiffuseIBLOccluded(GetDiffuseIBLTerms(vanillaDALC, rayDir), visibility, positionMS);
 	}
 
 	/// Combined env + sky IBL color with a visibility factor applied to the sky term.
