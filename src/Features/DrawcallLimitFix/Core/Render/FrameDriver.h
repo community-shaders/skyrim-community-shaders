@@ -46,6 +46,7 @@ namespace DCLF
 		AnimatedFades,  // the animation job's fade updates (Features/Fades/FadeWriters.cpp)
 		FirstPerson,  // the first-person latch and skeleton walk (Features/FirstPerson/FirstPersonView.cpp)
 		Portals,      // the main camera's portal programs (Features/Portals/PortalsFeature.cpp)
+		EffectParticles,  // the shader effects' particle shader geometry (Features/Precipitation/EffectParticles.cpp)
 		Count
 	};
 	inline constexpr std::size_t kTicketParts = static_cast<std::size_t>(TicketPart::Count);
