@@ -128,22 +128,20 @@ mod's workaround goes in its own file in `src/Compat/` and reads `IsLoaded` ther
 
 These mod checks are spread across CS today. The batch leads move the ones their mods touch:
 
-- Moved by the actors batch (detection through the registry; the workarounds stay where they are):
-  - `src/Simulation/Lane.cpp` (`Free()`): the free publication's read windows for CBPC and HDT-SMP.
+- Moved (actors batch), detection through the registry; the workarounds stay where they are:
+  - `src/Simulation/Lane.cpp` (`Free()`): the free publication's read windows for CBPC (`cbp.dll`) and HDT-SMP (`hdtSMP64.dll`).
   - `src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp`: the same two, logged at install.
-  - `src/Simulation/Physics.cpp` (data loaded): the Havok async block list is `Compat::HavokAsyncBlock()` (Precision, PLANCK,
-    SmoothCam). `cs.havok_async_block` / `CS_HAVOK_ASYNC_BLOCK` still replaces it with DLL names. While one is loaded, async
-    acts as queue.
+  - `src/Simulation/Physics.cpp` (data loaded): the Havok async block list is `Compat::HavokAsyncBlock()` (Precision and
+    PLANCK; SmoothCam and True Directional Movement left it, see the render and actors findings). `cs.havok_async_block` /
+    `CS_HAVOK_ASYNC_BLOCK` still replaces it with DLL names. While one is loaded, async acts as queue.
   - `src/Simulation/PhysicsCost.cpp`: Improved Camera for the lease wait.
-- `src/Features/DrawcallLimitFix/Integrations/ImprovedCamera/`: DCLF's Improved Camera integration (late poses, hidden
-  parts), and its native-mode issues in [known-mod-issues.md](known-mod-issues.md).
-- `src/Features/SkySync.cpp`: EVLaS (`EVLaS.dll`).
-- `src/Features/TreeWind.cpp`: K747's LOD wind (`K747_LodWind.dll`).
-- `src/Features/Upscaling/ExternalLimits.cpp`: SSE Display Tweaks (`SSEDisplayTweaks.dll`), its frame-rate limit.
-- `src/Features/WetnessEffects.cpp`: Splashes of Storms (`po3_SplashesOfStorms.dll`).
-- `src/Utils/Moon.h`: po3's Moon mod (`po3_MoonMod.dll`).
-- `src/XSEPlugin.cpp` (kPostPostLoad): Flat Map Markers (`FlatMapMarkersSSE.dll`).
-- `src/Features/Effects11/ENBExtender.cpp`: KiENBExtender and KiLoader.
+- Moved (render batch), now `Compat::IsLoaded`: Improved Camera in `src/Simulation/PhysicsCost.cpp` and in DCLF's
+  `Integrations/ImprovedCamera/`, EVLaS in `src/Features/SkySync.cpp`, K747's LOD wind in `src/Features/TreeWind.cpp`, SSE
+  Display Tweaks in `src/Features/Upscaling/ExternalLimits.cpp`, Splashes of Storms in `src/Features/WetnessEffects.cpp`, po3's
+  Moon mod in `src/Utils/Moon.h`, Flat Map Markers in `src/XSEPlugin.cpp`. Their workarounds stay where they are: each is part
+  of its feature.
+- Left: `src/Features/Effects11/ENBExtender.cpp` (KiENBExtender and KiLoader). It needs their module handles to patch imports,
+  and its KiLoader prompt hook must be in place before kPostLoad, when the registry is filled.
 
 Not candidates: checks for tools rather than mods (RenderDoc, usvfs, Steam, dxcompiler, NVPerf), and HorizonFix's check for
 its own companion DLL.
@@ -191,3 +189,120 @@ and `free`.
 cast is read-locked; no TDM world lock beside 4,729 tail steps). CBPC, HDT-SMP, Improved Camera and the block list are detected
 through src/Compat. Simple Dual Sheath's direct hidden stores are reported through SWF's Write from src/Compat; its sheathed
 left sword is still missing in guest and native (a DCLF gap for geometry attached hidden), open."
+
+### Rendering and HUD batch (compat-render)
+
+Runs are in `C:\Modding\CS-AB\runs\1202-*-crender-*` (stage `crender`: org_integration 6a2e34559 plus this batch's commits),
+on AE 1.6.1170. Categories: A (works everywhere), B (works in guest, broken in native), C (broken in guest and native). The
+number after B or C is the sub-category: 1 (fixable on CS's side), 2 (fixable in guest only), 3 (needs an API integration or a
+substantial change).
+
+| Mod | Category | Native | Runs |
+|---|---|---|---|
+| SmoothCam | B3 | arc and 3D crosshair not drawn, run passes | `r1-*`, `g-sc`, `d-sc`, `nv-rest`, `nv-sc-async` |
+| Precision | A, as far as checkable | loads and runs; trails and debug draws not exercised | `r1-*`, `nv-rest` |
+| TrueHUD | A | bars drawn | `r1-*`, `nv-rest` (`fight`) |
+| Detection Meter | B3 | ImGui set up, draws nothing (meter never shown in a run) | `nv-dm` |
+| Compass Navigation Overhaul + Infinity UI | A | compass drawn | every `start` shot |
+| moreHUD | A | labels and version line drawn | every `start` and `bow-aim` shot |
+| dMenu + imGui Icons | B3 | ImGui set up, never opened | `nv-dmenu` |
+| Better Third Person Selection | A | loads; Scaleform only | `r1-*`, `nv-rest` |
+| FLICK | C3: missing from guest's shot, crashes native | native stops at device creation with a message naming FLICK | main's `cr-nvk`, `nv-flick`, `nv-imgui`, `r1-native-vulkan`, `r3-*`, `r4-*` |
+| Simple Wearable Lanterns | A expected (engine light on an armour) | see Lantern below | `r1-*` |
+| DynDOLOD DLL | A (idle) | loads; nothing to do without DynDOLOD output | `r1-*` |
+
+**What each hooks** (source where open, the binaries otherwise; ids are SE / AE):
+
+- **SmoothCam 1.8.1:**
+  - `TESCameraState::Update` (vfunc 3) on all twelve player camera states, `HandleLookInput`, the third-person states'
+    `ProcessButton`.
+  - `FactorCameraOffset` (49866 / 50799), GFx invoke and gotoAndStop (80233 / 82256, 80230 / 82253), three arrow functions
+    (42998 / 44184, 43008 / 44199, 42928 / 44108), two patches in `CrosshairPickData::Pick` (25591 / 26127).
+  - It writes the camera node's and `NiCamera`'s world transforms directly in its Update hook.
+  - Havok: the engine's camera caster (32270 / 33007) and `bhkWorld::PickObject` with its own collector, only from those Update
+    hooks, so only in the main thread's player phase.
+  - It draws the arrow arc and the 3D crosshair with its own D3D11 shaders in a vtable hook on `IDXGISwapChain::Present`
+    (installed after `RenderStartup`, 75827 / 77649), on whatever render target and depth are bound.
+- **Precision 2.0.6:**
+  - Main update (35565 / 36564), the pre-physics-step branch in the main loop (76018 / 77851), the ragdoll post-physics job
+    (38112 / 39068), where it adds its own `bhkRigidBody` colliders and a contact listener under the world lock.
+  - hkbRagdollDriver drive and post-physics, the hit and attack path, seven collision-filter call sites, camera shake in
+    `TESCamera::Update`.
+  - Trails are engine geometry: a `BSTempEffectParticle` with a skinned NIF, bone locals written from its main update.
+  - Debug draws go through a Present vtable hook, only with `bDebug`.
+- **TrueHUD, moreHUD, Compass Navigation Overhaul, Infinity UI, Better Third Person Selection:** Scaleform only, no D3D11.
+  - TrueHUD and BTPS project world points with the engine's global world-to-camera matrix and viewport (519579 / 406126,
+    519618 / 406160), from their menus' `AdvanceMovie`.
+  - BTPS casts with `bhkWorld::PickObject` inside `CrosshairPickData::Pick`.
+- **Detection Meter, dMenu, FLICK:** ImGui with imgui_impl_dx11 on the game's device, set up in a hook on the engine's D3D
+  init (75595 / 77226).
+  - Detection Meter draws in `HUDMenu::PostDisplay`.
+  - dMenu draws at (75461 / 77246) +0x9.
+  - FLICK draws in its HUDMenu and CursorMenu PostDisplay hooks or in its Present hook, once a frame, whichever comes first.
+  - dMenu reads its keys from the device poll (67315 / 68617 +0x7B), so cs-test's `key` step cannot open it. FLICK opens with
+    its `fuck` console command.
+- **DynDOLOD DLL 2.45:** imports nothing graphical. Without DynDOLOD's output it stays idle, so its LOD and glow-window changes
+  were not exercised.
+- **Simple Wearable Lanterns:** an ESP and meshes. The lantern is an armour with an attached light.
+
+**SmoothCam.**
+
+- *Overlays (B3).*
+  - In native its Present-hook draws reach tripwire handles and fail cleanly (`[ORG native] SmoothCam.dll calls
+    ID3D11DeviceContext::Draw`, `nv-rest`): no crash, and the run passes. They work in d3d11 and guest.
+  - Best approach: the overlay API in org-extension-api-notes.md ("An overlay pass after the UI"). SmoothCam would hand CS its
+    arc and crosshair as world-space lines and a mesh, or register a raster pass on the overlay target with the frame's depth.
+  - Drawing its D3D11 calls through a guest-style D3D11 device onto native's final image would need a second device and a copy
+    each frame, which is what native removes.
+- *Black patches on the player: not SmoothCam's.*
+  - With SmoothCam's close camera, guest and native show black, hard-edged blobs on the player's skin and armour (`r1-guest`
+    `bow-aim`, `nv-rest` `interior`, `g-sc`, and `g-sc-noic` with Improved Camera off).
+  - They are the hit-blood decals from the fight. d3d11 draws the same decals as red wounds (`d-sc` `interior`). Without
+    SmoothCam the camera is too far to see them (`g-nomods`).
+  - This is a CS defect in the graph modes' actor decals, with or without SmoothCam. Native also logs `[DCLF] blood splatter: a
+    native draw is left out ... a streamed texture without its full window yet`.
+- *Havok.*
+  - Not an async-step risk: its casts run only in the player phase, which the async step never overlaps.
+  - With `cs.havok_split=async` and SmoothCam alone, async ran (`[Physics] async on`, 1797 steps in the tail) and the run
+    passed (`nv-sc-async`).
+  - It is off the default block list now (`Compat::HavokAsyncBlock()`: Precision and PLANCK).
+
+**FLICK.**
+
+- Native crashed every run with FLICK loaded, a frame after its first ImGui draw:
+  - a null read in `ImGui::ItemAdd` (FUCK.dll+0x10DF25, main's `1202-055336-dir3-native-vulkan-compat-render-cr-nvk`), or in
+    `ImGui::End` (+0x10759E, `nv-flick`);
+  - just after `[ORG native] FUCK.dll calls ID3D11DeviceContext::DrawIndexed`. Native's device makes its resources and maps
+    its buffers, but its draws fail.
+- Making its init fail does not help. FLICK's init (`Renderer::CreateD3DAndSwapChain`, from its PDB) bails when
+  `IDXGISwapChain::GetDesc` fails, and its draws then stop. But its input hook still calls `ImGui::GetMousePos` with no ImGui
+  context and crashes at the main menu (FUCK.dll+0x10AD17, `r3-native-vulkan`, `r3-native-d3d12`, both with that refusal).
+- What CS does, in `src/Compat/Flick.cpp`: with FLICK loaded, native mode stops at device creation with a message that names
+  FLICK and says to disable it for native, as it stops for anything else that still needs DXVK. It no longer crashes at a
+  random point (`r4-nv-flick`).
+- Guest: FLICK's menu opens (its cursor shows) but its window is missing from guest's `flick` shot. d3d11 shows it
+  (`r3-d3d11`, `r3-guest`). FLICK draws in the menus' PostDisplay on whatever D3D11 target is bound. Guest's shot reads the
+  graph's framebuffer slot, so whether the window reaches the screen in guest is not checked. If it does not, the guest fix
+  (sub-category 2) is to bind the target guest composites as the UI while foreign PostDisplay hooks run.
+- To draw in native it needs the overlay API. It already hands out an ImGui context, so CS could draw its `ImDrawData`.
+
+**Detection Meter and dMenu.**
+
+- Native passes with each alone (`nv-dm`, `nv-dmenu`): ImGui sets up on native's device and draws nothing while the meter or
+  the menu is hidden.
+- Neither could be shown in the runs: sneaking and dMenu's Home key go through the device poll.
+- Refusing them the swap chain's description does not work. Detection Meter's released build shows a message box when the
+  read fails, and that stops the game at load (`r2-nv`, an earlier build of this batch).
+- Detection Meter draws in `HUDMenu::PostDisplay` like FLICK, so in guest it may be missing like FLICK's window. It could not be
+  shown to check.
+- When one does show in native, its draws fail; whether that crashes like FLICK is not checked. Approach: the overlay API.
+
+**Lantern.** QwibLantern is 27000d63 in this load order: "Iron Lantern was equipped" and the item shows in the `lantern`
+shot (`r3-d3d11`, `r3-guest`). With SmoothCam the camera is too close to see the hip, so its light was not compared.
+
+**SmoothCam's arc.** No arc shows in any mode's `bow-aim` shot, d3d11 included, so the arc was not compared across modes.
+
+**Proposed decision-log line:** "SmoothCam leaves the async Havok block list (its casts run only in the player phase;
+nv-sc-async ran async with it). Native stops at device creation with FLICK loaded, naming it (its ImGui crashes there
+whether its init succeeds or not). D3D11 overlays (SmoothCam, Detection Meter, dMenu) draw nothing in native until the
+overlay API."

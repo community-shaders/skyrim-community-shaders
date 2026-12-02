@@ -2,6 +2,7 @@
 // havokasync.md.
 
 #include "Simulation/Physics.h"
+#include "Compat/Compat.h"
 
 #include "Compat/Compat.h"
 

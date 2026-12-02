@@ -51,6 +51,12 @@ namespace Compat
 			{ "CBPC", L"cbp.dll" },
 			{ "HDT-SMP", L"hdtSMP64.dll" },
 			{ "Active Ragdoll", L"activeragdoll.dll" },
+			{ "EVLaS", L"EVLaS.dll" },
+			{ "Windswept Tree LOD", L"K747_LodWind.dll" },
+			{ "SSE Display Tweaks", L"SSEDisplayTweaks.dll" },
+			{ "Splashes of Storms", L"po3_SplashesOfStorms.dll" },
+			{ "Moon and Stars", L"po3_MoonMod.dll" },
+			{ "Flat Map Markers", L"FlatMapMarkersSSE.dll" },
 		} };
 
 		std::array<std::atomic<bool>, static_cast<std::size_t>(Mod::Count)> g_loaded{};
@@ -92,10 +98,11 @@ namespace Compat
 
 	std::span<const Mod> HavokAsyncBlock()
 	{
-		// Precision and PLANCK move bodies and drive ragdolls from their own jobs; SmoothCam casts against the world from the main
-		// thread. True Directional Movement is not listed: its one cast takes the world's read lock, and its character controller
-		// writes are fields the step does not read (mod-compatibility.md).
-		static constexpr std::array kBlock{ Mod::Precision, Mod::ActiveRagdoll, Mod::SmoothCam };
+		// Precision adds bodies and contact listeners and patches the main loop's pre-step branch; PLANCK drives ragdolls from the
+		// physics jobs. Not listed: SmoothCam (its casts run only in the camera states' Update, inside the player phase, which never
+		// runs beside the step) and True Directional Movement (its one cast takes the world's read lock, and its character
+		// controller writes are fields the step does not read) (mod-compatibility.md).
+		static constexpr std::array kBlock{ Mod::Precision, Mod::ActiveRagdoll };
 		return kBlock;
 	}
 }

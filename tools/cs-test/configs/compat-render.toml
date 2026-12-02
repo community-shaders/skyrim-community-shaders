@@ -1,10 +1,14 @@
 # Mod compatibility, batch 1 (rendering and HUD): SmoothCam, Precision, TrueHUD, Detection Meter, Compass Navigation
 # Overhaul + Infinity UI, moreHUD (needs SkyUI), dMenu + imGui Icons, Better Third Person Selection, FLICK, Simple Wearable
 # Lanterns and the DynDOLOD DLL, on for the run (game.mods_on; docs/development/mod-compatibility.md). Bandits placed at the
-# player for the HUDs, an iron sword drawn and swung (Precision's trails), a bow drawn, aimed and shot (SmoothCam's arrow
-# line), a coc into Dragonsreach. Compose it with a mode: d3d11+compat-render, guest+compat-render,
-# native-vulkan+compat-render, native-d3d12+compat-render. With --set build.cs_off=true it is the load check without CS
-# (no steps run then).
+# player for the HUDs, an iron sword drawn and swung (Precision's trails), a bow drawn, held (SmoothCam's arrow line) and
+# shot, FLICK's ImGui menu opened and closed by its console command, a Simple Wearable Lantern equipped (QwibLantern,
+# 27000d63 in this load order) and one placed on the ground for the lantern shot, and a coc into Dragonsreach. Detection
+# Meter (sneaking) and dMenu (Home) are not opened: their input hooks sit on the device poll, which the key step's events do
+# not pass. Compose it with a mode: d3d11+compat-render, guest+compat-render, native-vulkan+compat-render,
+# native-d3d12+compat-render. Native mode stops at start with FLICK loaded (mod-compatibility.md), so a native run that
+# should reach the world sets game.mods_on to this list without "Compat - FLICK". With --set build.cs_off=true it is the load
+# check without CS (no steps run then).
 extends = ["base"]
 
 [run]
@@ -126,15 +130,7 @@ frames = 0
 wait = "elapsed"
 wait_s = 2
 do = "attack"
-arg = "right,2.5"
-
-[[steps]]
-at = "previous"
-frames = 0
-wait = "elapsed"
-wait_s = 3
-do = "shot"
-arg = "bow-aim"
+arg = "right,4"
 
 [[steps]]
 at = "previous"
@@ -142,7 +138,57 @@ frames = 0
 wait = "elapsed"
 wait_s = 2
 do = "shot"
+arg = "bow-aim"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "shot"
 arg = "arrow"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "fuck"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "flick"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "fuck"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.additem 27000d63 1"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.equipitem 27000d63"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.placeatme 27000d63 1"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "lantern"
 
 [[steps]]
 at = "previous"
@@ -163,4 +209,4 @@ do = "exit"
 
 [expect]
 reach = "world-ready"
-shots = ["start", "swing", "fight", "bow-aim", "arrow", "interior"]
+shots = ["start", "swing", "fight", "bow-aim", "arrow", "flick", "lantern", "interior"]

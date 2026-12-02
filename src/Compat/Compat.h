@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -45,6 +46,12 @@ namespace Compat
 		Cbpc,
 		HdtSmp,
 		ActiveRagdoll,
+		Evlas,
+		WindsweptTreeLod,
+		DisplayTweaks,
+		SplashesOfStorms,
+		MoonAndStars,
+		FlatMapMarkers,
 		Count
 	};
 

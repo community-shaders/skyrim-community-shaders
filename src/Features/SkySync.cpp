@@ -1,4 +1,5 @@
 #include "SkySync.h"
+#include "Compat/Compat.h"
 #include "../I18n/I18n.h"
 #include "RE/B/BSVolumetricLightingRenderData.h"
 #include "Snapshot/EngineReads.h"
@@ -219,7 +220,7 @@ void SkySync::PostPostLoad()
 	if (Util::Moon::IsMoonAndStarsLoaded())
 		logger::info("[Sky Sync] Moon and Stars detected, compatibility enabled");
 
-	if (GetModuleHandle(L"EVLaS.dll")) {
+	if (Compat::IsLoaded(Compat::Mod::Evlas)) {
 		DisableOnConflict("EVLaS");
 		return;
 	}

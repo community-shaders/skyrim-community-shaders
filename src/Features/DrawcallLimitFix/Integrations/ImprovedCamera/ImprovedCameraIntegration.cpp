@@ -3,6 +3,7 @@
 // so it names the player's third-person root as a late pose, and views drawn after the shadows leave the hidden parts out too.
 
 #include "Features/DrawcallLimitFix/Integrations/ImprovedCamera/ImprovedCamera.h"
+#include "Compat/Compat.h"
 #include "Snapshot/EngineReads.h"
 
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
@@ -15,9 +16,7 @@ namespace DCLF::Integrations::ImprovedCamera
 
 		bool PluginLoaded()
 		{
-			// Read at the first frame, long after the plugins loaded.
-			static const bool loaded = ::GetModuleHandleW(L"ImprovedCameraSE.dll") != nullptr;
-			return loaded;
+			return Compat::IsLoaded(Compat::Mod::ImprovedCamera);
 		}
 
 		// Render thread. The player's third-person root while the camera is in first person.

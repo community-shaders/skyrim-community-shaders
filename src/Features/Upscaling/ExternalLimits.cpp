@@ -1,4 +1,5 @@
 #include "Features/Upscaling/ExternalLimits.h"
+#include "Compat/Compat.h"
 
 #include "Features/Upscaling/Streamline.h"
 #include "RenderGraph/Switches.h"
@@ -52,7 +53,7 @@ namespace ExternalLimits
 		Limits Read()
 		{
 			Limits limits;
-			if (::GetModuleHandleW(L"SSEDisplayTweaks.dll")) {
+			if (Compat::IsLoaded(Compat::Mod::DisplayTweaks)) {
 				// Display Tweaks turns bLockFramerate off itself and limits in its Present replacement.
 				limits.rendered = DisplayTweaksLimit();
 				logger::info("[Pacing] SSE Display Tweaks' FramerateLimit: {:.1f} fps; Reflex takes it as a limit where it paces", limits.rendered);
