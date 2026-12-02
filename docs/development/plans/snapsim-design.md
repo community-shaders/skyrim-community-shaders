@@ -339,11 +339,12 @@ In this order, each step a commit, each checked by quick in four modes and crowd
   thread. Today the window keeps them apart from the tail's world pass, which reads and writes the same skeletons. This is the
   engine and a plugin, not CS reading. Options: (a) keep a narrow plugin window (entry and +0x9DC only, only while one of these
   DLLs is loaded); (b) lockstep while they are loaded, which reverses 293's "decoupled always"; (c) no window, accepting the
-  plugins' race with the tail. Recommended: (a). CS reads their bones on the main thread either way.
+  plugins' race with the tail. Recommended: (a). CS reads their bones on the main thread either way. **Kept as (a)** (user, 2026-12-02); what each
+  plugin would change is in [external-mod-requirements.md](../external-mod-requirements.md#cbpc-and-hdt-smp).
 - **U2. The engine's own main-thread code inside the window** (M1 the world cull, M1b the housekeeping FaceGen step). Without the
   window they run beside the tail. Recommended: native skips the world cull once CS's visibility covers its outputs, and the
   FaceGen step runs at the join. The user decides only if either changes what is seen (fades, LOD, a face up to one lane step
-  later); otherwise main's call.
+  later); otherwise main's call. **Implement the planned approach** (user, 2026-12-02; lead u2cull).
 - **U3. Memory.** Estimate: at 80 NPCs, rows and palettes (about 40 movers and 60 bones an actor, current and previous) about
   1 MB a step, under 5 MB with three steps alive and the other families. Only above 64 MB would it be the user's.
 

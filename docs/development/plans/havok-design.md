@@ -387,15 +387,16 @@ at n80; 0 unlocked accesses in S0's watch outside the listed and journaled ones;
 **The user's:**
 - **U-H1. Contact events one lane period later.** Under S2 the player's water state, the underwater camera switch, collision damage
   and trap hits on the player and telekinesis contacts reach the main iteration at the join: up to 16.7 ms later at 60 Hz than in
-  the lane pass. Recommended: accept (one frame at 60 Hz, and NPC-facing events are unchanged).
+  the lane pass. Recommended: accept (one frame at 60 Hz, and NPC-facing events are unchanged). **Accepted** (user, 2026-12-02).
 - **U-H2. Improved Camera's collision hooks.** Options (a) a plugin lease (Player3D and its PostDisplay hook wait for the step while
   the DLL is loaded), (b) S2 off while it is loaded, (c) accept the race. Recommended (a). Its bumper is a known native issue already.
 - **U-H3. Plugins not in the lab that call Havok directly** (Precision, PLANCK, SmoothCam, TDM): recommended S2 off while a listed
-  DLL is loaded, until each is checked.
+  DLL is loaded, until each is checked. **Kept automatic** (user, 2026-12-02). SmoothCam and TDM were checked and left the list
+  (decision 350); why Precision stays is in [external-mod-requirements.md](../external-mod-requirements.md#precision).
 - **U-H4. Multithreaded Havok as a default** (S3): it changes the solver's ordering, so stacks and ragdolls can settle
-  differently. Only the user turns it on by default.
+  differently. Only the user turns it on by default. **Left off** (user, 2026-12-02).
 - **U-H5. A physics tick decoupled from the lane** (S4): physics at a fixed rate with interpolated display. Not planned.
-- **The switch's default** stays `off` (user, 2026-12-01).
+- **The switch's default** is `async` (user, 2026-12-02: the best implementation on by default; was `off` from 2026-12-01).
 
 **Main's:**
 - The stage split, the lead split and order, the input-set entries, the event journal's list (from S0), the stopgap of gating

@@ -106,7 +106,8 @@ independently.
 2b. **Event-driven, hooks in SWF** (user, 2026-12-02): the publication feeds DCLF's event-driven scene from SceneEvents/SWF and
    never walks the scene on the main thread; new writer hooks (fade-in writer, Animated cell object update's end, the material
    controllers) are SceneWriterFramework hook families CS subscribes to, not CS-local detours. Lead C2 (snapscene2) does this first.
-3. **Remove the copy group and read windows** once nothing uses them.
+3. **Remove the copy group and read windows** once nothing uses them. The user's call (2026-12-02): remove them once `free` (the default since 80685d174) is
+   validated, after lead snapevent4's structure delta. The CBPC/HDT-SMP plugin windows stay (U1).
 
 ## Phase 4: the Havok world split
 

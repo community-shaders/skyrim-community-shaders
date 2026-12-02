@@ -214,3 +214,48 @@ None showed with the default configuration in the compat-actors runs. **Needed:*
 Simple Dual Sheath. Its node-override transforms are written from its worker threads inside its own main-thread task, after the
 engine's actor update; reporting them with `NotifyWritten(node, SWF_FIELD_TRANSFORM)` would keep the simulation publication's
 actor records exact (`cs.sim_snapshot` read and free).
+
+## CBPC and HDT-SMP
+
+Both write NPC physics bones (hair, cloth, breasts, capes) on the main thread: CBPC at `Main::Update`'s entry, HDT-SMP from the
+temp effects call (AE `Main::Update` +0x8E6) until CS's capture. With CS's simulation lane decoupled, the engine's per-actor world
+pass for the same skeletons can still run on worker threads beside these writes. CS reads the bones from its published records,
+so the race is between the plugin and the engine, not CS.
+
+**CS's workaround** (`src/Simulation/Lane.cpp`, `Free()`; detection through `src/Compat`): while `cbp.dll` or `hdtSMP64.dll` is
+loaded, a narrow read window covers those two spots, so the tail's world-pass writers wait while the plugin writes
+(`CS_SIM_PLUGIN_WINDOW`, on by default; kept by the user, 2026-12-02). It costs waits on the main thread at high NPC counts.
+
+**Needed** (either removes the window):
+- **Preferred: write the bones from a callback CS runs.** The plugin registers its bone update with CS (a bone-writer phase,
+  [cs-plugins-api.md](cs-plugins-api.md) capability 11). CS runs it at the lane's join or sync point, where no world pass for
+  the same actors runs, and nothing has to wait. Until that API exists, the plugin cannot do this alone.
+- **Or report the writes and take the writer span.** Wrap the bone writes in a writer span CS exposes, so the tail's world pass
+  and the plugin never overlap, and report each driven root with `NotifyWritten(root, SWF_FIELD_TRANSFORM)` so the publication's
+  actor records see the new bones in the same step. This also needs an API CS does not export yet.
+
+HDT-SMP also reads parents' world transforms on its own threads at its next `FrameEvent`. That read sees the engine's values
+after the world pass, as today, and needs no change.
+
+## Precision
+
+Based on the public source (Precision 2.0.6). Precision is one of the two mods on the Havok async block list
+(`Compat::HavokAsyncBlock()`, `CS_HAVOK_ASYNC_BLOCK`; PLANCK, VR only, is the other). While it is loaded, `CS_HAVOK_SPLIT=async`
+acts as `queue`: the Havok step stays in the lane pass instead of running in the overlapped tail beside the main thread.
+
+**Why it needs the fallback** (user, 2026-12-02: keep it automatic):
+- **It adds Havok bodies from a job thread.** Its weapon and limb colliders (`bhkRigidBody`) and a contact listener are added
+  from the ragdoll post-physics job (SE 38112 / AE 39068), under the world lock. Under async, actors' ragdoll post-physics runs as
+  a tail writer beside the step's span, and the player's runs at the join. The world lock keeps each add safe, but whether its
+  colliders and listener see the step they are meant for has not been checked.
+- **It patches the main loop's pre-physics-step branch** (SE 76018 +0x2A9 / AE 77851 +0x407). The patch assumes the step runs at
+  that point of the loop. Under async the step moves to the tail, so the patched code may run at a different time relative to the
+  step, or not before it at all. Its hit-stop and collision timing could then lag or apply to the wrong step.
+- **Its features could not be exercised in the lab.** Its collision animations need Nemesis or Pandora output, which is not
+  installed, so its trails and attack collisions were not seen working under async.
+
+**Needed:** either a check under async with its behaviour files installed (then it leaves the list, as SmoothCam and True
+Directional Movement did), or Havok access through declared safe points ([cs-plugins-api.md](cs-plugins-api.md) capability 10):
+add bodies and listeners from a callback CS runs where no step is in flight, and run its pre-step logic from a pre-step callback
+instead of the main loop patch.
+

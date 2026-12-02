@@ -18,6 +18,9 @@
 *   update-rate cap, or a join waits. The main thread's player phase and main tick never run beside the step proper: the step
 *   waits for them, and they wait for it (counted). Off below 8 CPUs, outside native, in lockstep, and while a
 *   Havok plugin that is not checked is loaded (U-H3, CS_HAVOK_ASYNC_BLOCK); then it acts as queue. See havokasync.md.
+*   Contact results written on the step's thread (the player's water state and underwater camera, collision damage and trap
+*   hits on the player, telekinesis contacts) reach game code at the join, up to one lane period (16.7 ms at 60 Hz) later than
+*   in lockstep (U-H1, accepted).
 */
 namespace Simulation::Physics
 {
