@@ -1,0 +1,58 @@
+# perf-taa with the GPU event timers: the 900 frames between the marks are one GPU timer window ("[GpuEvents] graph window 'pt'").
+# Compose with a mode (native-vulkan+perf-taa-gpu, native-d3d12+perf-taa-gpu). The timers cost a little; read frame rates from perf-taa.
+extends = ["base"]
+
+[run]
+timing = true
+exclusive = true
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "upscale"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "mark"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "org:gpu-window"
+arg = "pt"
+
+[[steps]]
+at = "previous"
+frames = 900
+do = "org:gpu-window"
+arg = "-"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "mark"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+
+[game]
+uncapped = true
+
+[env]
+CS_GPU_EVENT_TIMERS = "1000000"

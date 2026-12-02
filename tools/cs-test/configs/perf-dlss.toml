@@ -1,0 +1,42 @@
+# perf-taa with DLSS (the user's upscaler) instead of TAA. Compose with a mode.
+extends = ["base"]
+
+[run]
+timing = true                # a timing run: it takes the lab's timing hold, so lab builds wait
+exclusive = true             # every lab slot: a frame-rate sample, so no other game runs beside it
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "upscale"
+arg = "dlss"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "mark"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 900
+do = "mark"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+
+[game]
+uncapped = true   # no vsync and no frame-rate limiter from SSE Display Tweaks: frame rates are not held at the display's 144 Hz
