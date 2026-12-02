@@ -26,8 +26,10 @@ if (swf)
 There are two calls:
 
 - `NotifyWritten(object, fields)` reports a store the plugin already made. `swf.h` lists which object each `SWF_FIELD_*` expects.
+  DCLF also takes `SWF_FIELD_HIDDEN` on an `NiAVObject*` for a hidden bit the plugin stored itself.
 - `Write(kind, object, value)` makes the store for the plugin and reports it (`SWF_WRITE_HIDDEN`, `SWF_WRITE_SHADER_PROPERTY`,
-  `SWF_WRITE_ALPHA_PROPERTY`, `SWF_WRITE_ALPHA_FLAGS`). Prefer it where a `kind` exists.
+  `SWF_WRITE_ALPHA_PROPERTY`, `SWF_WRITE_ALPHA_FLAGS`). Prefer it where a `kind` exists. It reports nothing when the field
+  already holds the value, so it cannot report a store made before it.
 
 Writes to objects that are not attached to the world yet need no report: DCLF captures an object whole when it is attached.
 
@@ -197,8 +199,10 @@ event and DCLF's mirror keeps the weapon hidden. In guest and native the left-ha
 hide), on the thread that makes the store, with `SetVisible` kept as the fallback when `SWF_Connect` returns null.
 
 **CS's workaround until then** (`src/Compat/SimpleDualSheath.cpp`): every child attached while hidden is compared with its live
-bit at the next idle main tick, and one shown since is reported with `Write`. It corrects the mirror's bit, but the sword is
-still not drawn (mod-compatibility.md, Simple Dual Sheath), so the mod's own `Write` would hit the same gap.
+bit at each idle main tick until it changes (or about 300 ticks pass), and one shown since is reported with
+`NotifyWritten(node, SWF_FIELD_HIDDEN)`. The show can come several updates after the attach: the engine attaches the weapon
+through the mod's hook, and the mod's task shows it later. `Write` is no use for a store already made: it fires nothing when
+the object already holds the bit.
 
 ## Immersive Equipment Displays
 

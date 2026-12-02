@@ -2114,7 +2114,8 @@ AE 1.6.1170, decompiled for T7e (DCLF's particles: `drawcall-limit-fix.md`, "Par
 ## Blood: weapon blood and skinned decals (AE 1.6.1170, 2026-10-12)
 
 -   **Skinned decals** (`BSTempEffectGeometryDecal`: `Initialize` `0x1404a55b0`, `Attach` `0x1404a5800`, `Update` `0x1404a56e0`; the geometry is
-    made by `FUN_1404a3ec0`). The hit's decal is a `BSTriShape` (`FUN_140d2d8f0`, 0x168 bytes, named `SkinnedDecal`) over a new renderer
+    made by `FUN_1404a3ec0`). The hit's decal is a `BSSkinnedDecalTriShape` (`FUN_140d2d8f0`, 0x168 bytes, named `SkinnedDecal`; `+0x160`
+    holds the target geometry) over a new renderer
     buffer (`FUN_140e45f70`) with the target geometry's skin instance (`+0x130`, shared: a `BSDismemberSkinInstance` of several partitions on an
     actor body), and a new `BSEffectShaderProperty` (`FUN_1414bd5e0`) with a `BSEffectShaderMaterial` whose source texture is the decal texture
     set's first; flags `kSkinned`, `kDynamicDecal`, `kZBufferTest` set and `kZBufferWrite` cleared; an `NiAlphaProperty` with blending on,
@@ -2122,6 +2123,10 @@ AE 1.6.1170, decompiled for T7e (DCLF's particles: `drawcall-limit-fix.md`, "Par
     is the actor's `BGSDecalNode` (`FUN_1401fdfb0` lists the temp effect in its `decals`), or straight under the target geometry's parent
     without one. Its end fades it: `Update` calls the property's vfunc `0x188` (`SetMaterialAlpha`) with `1 - age / lifetime`, then detaches it
     (and the decal node with its last decal, counting the manager's `+0x10` down).
+    **Its draw:** it shares the target's skin instance, partitions included, but its vfunc `0x1B0` returns non-null, so
+    `SetupAndDrawPass` (`0x1414f3dc0`) skips the partition loop: it calls the bone setter once (the whole palette) and draws the
+    decal's own renderer data (`FUN_1414f2ad0`). Drawing the target's partitions instead covers the whole body with the decal's
+    multiply blend: black wounds and darkened armour.
 -   **World decals** (`BSTempEffectSimpleDecal`: `FUN_1404a9c70` clips and builds a `BSTriShape`, `FUN_140e52320`, into `+0x48`): their 3D is
     attached under the reference's `BGSDecalNode` (`AttachDecal`, `0x1401fdc30`: `NiNode::AttachChild`); `Update` (`0x1404ab3f0`) fades the
     last second through `FUN_1404ad450` (each geometry's property `SetMaterialAlpha`, vfunc `0x188`, when it differs) and detaches
