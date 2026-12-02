@@ -1634,7 +1634,9 @@ namespace DCLF::WriterPublish
 				if (actorRoot && PublishesActors() && !Actors::t_inWriter) {
 					Actors::MarkDirty(owner->GetFormID(), true);
 					Actors::Publish(owner, ActorSource::Foreign);
-				}
+				} else if (owner && !Actors::t_inWriter)
+					// A node under a reference updated on its own (the task pool's 3D tasks): its upward pass moved the root's bound.
+					ScenePublish::PublishBounds(owner);
 				if (!Observe())
 					return;
 				const bool npcRoot = actorRoot && !owner->IsPlayerRef();

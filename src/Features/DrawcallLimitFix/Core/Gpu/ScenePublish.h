@@ -208,7 +208,7 @@ namespace DCLF::ScenePublish
 
 	/**
 	* @brief Any thread, at a child edit (DCLF's attach and detach events): a_child attached under a_parent (after the engine's attach) or
-	* detaching from it (before). In the world, the structure of the watched geometries it changes (their ordered node, the fade node on
+	* detaching from it (before). In the world or out of it, the structure of the watched geometries it changes (their ordered node, the fade node on
 	* their chain, their ordinals) is computed again on this thread, with a detaching child left out.
 	*/
 	void NoteStructure(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_attached, bool a_inWorld);

@@ -121,10 +121,28 @@ namespace DCLF::ScenePublish
 				return true;
 			}
 
-			bool Watched(const void* a_key)
+			/**
+			* @brief a_write(values) when the key is watched, under the record's lock and newest by definition: for a value a_write reads live
+			* itself, so two publishers of one value write in the order they read it.
+			*/
+			template <class F>
+			bool Refresh(const void* a_key, F&& a_write, bool a_fade = false)
 			{
 				auto& shard = ShardOf(a_key);
 				const std::scoped_lock lock(shard.lock);
+				const auto it = shard.map.find(a_key);
+				if (it == shard.map.end())
+					return false;
+				it->second.seq = NextSeq();
+				if (a_write(it->second.values))
+					(a_fade ? shard.fadeDirty : shard.dirty).push_back(a_key);
+				return true;
+			}
+
+			bool Watched(const void* a_key)
+			{
+				auto& shard = ShardOf(a_key);
+				const std::shared_lock lock(shard.lock);
 				return shard.map.contains(a_key);
 			}
 
@@ -132,7 +150,7 @@ namespace DCLF::ScenePublish
 			bool Get(const void* a_key, V& a_out)
 			{
 				auto& shard = ShardOf(a_key);
-				const std::scoped_lock lock(shard.lock);
+				const std::shared_lock lock(shard.lock);
 				const auto it = shard.map.find(a_key);
 				if (it == shard.map.end() || !it->second.seq)
 					return false;
@@ -184,7 +202,7 @@ namespace DCLF::ScenePublish
 		private:
 			struct Shard
 			{
-				std::mutex lock;
+				std::shared_mutex lock;  // the seal's parallel compose reads shared
 				ankerl::unordered_dense::map<const void*, Record> map;
 				std::vector<const void*> dirty, fadeDirty;
 			};
@@ -281,7 +299,7 @@ namespace DCLF::ScenePublish
 		struct Counters
 		{
 			std::atomic<std::uint64_t> keptSets{ 0 }, entries{ 0 }, duplicates{ 0 }, keptNs{ 0 }, keptMaxNs{ 0 }, seeded{ 0 };
-			std::atomic<std::uint64_t> seals{ 0 }, sealNs{ 0 }, sealMaxNs{ 0 }, sealComposed{ 0 }, installs{ 0 }, installNs{ 0 }, installMaxNs{ 0 };
+			std::atomic<std::uint64_t> seals{ 0 }, sealNs{ 0 }, sealMaxNs{ 0 }, sealComposed{ 0 }, installs{ 0 }, installNs{ 0 }, installMaxNs{ 0 }, installComposed{ 0 }, sealLightsNs{ 0 }, sealDirtyNs{ 0 };
 			std::atomic<std::uint64_t> tablesMade{ 0 }, changed{ 0 }, missing{ 0 }, pruned{ 0 };
 			std::atomic<std::uint64_t> mainEntries{ 0 }, takes{ 0 }, takeNs{ 0 }, takeComposed{ 0 }, mainTables{ 0 }, mainChanged{ 0 };
 			std::atomic<std::uint64_t> fadeNotes{ 0 }, fadeNotesOff{ 0 }, updates{ 0 }, boundPublishes{ 0 }, boundsRead{ 0 };
@@ -386,6 +404,39 @@ namespace DCLF::ScenePublish
 				g_boundKeys[key].push_back(a_node);
 		}
 
+		/** @brief A watched node's keys made again after an attach moved it, and its bound read now. Any thread. */
+		void RekeyNode(const RE::NiAVObject* a_node)
+		{
+			{
+				std::shared_lock lock(g_boundLock);
+				if (!g_boundNodes.contains(a_node))
+					return;
+			}
+			std::vector<const void*> keys;
+			KeysOf(*a_node, keys);
+			{
+				const std::unique_lock lock(g_boundLock);
+				const auto it = g_boundNodes.find(a_node);
+				if (it == g_boundNodes.end())
+					return;
+				if (it->second.keys != keys) {
+					for (const void* key : it->second.keys)
+						Unlink(g_boundKeys, key, a_node);
+					it->second.keys = std::move(keys);
+					for (const void* key : it->second.keys)
+						g_boundKeys[key].push_back(a_node);
+				}
+			}
+			Nodes().Refresh(a_node, [&](NodeValues& a_values) {
+				const auto& bound = a_node->worldBound;
+				const float values[4]{ bound.center.x, bound.center.y, bound.center.z, bound.radius };
+				if (std::memcmp(a_values.bound, values, sizeof(values)) == 0)
+					return false;
+				std::memcpy(a_values.bound, values, sizeof(values));
+				return true;
+			});
+		}
+
 		/** @brief Watches a_property and its fade node, read now. */
 		void WatchProperty(const RE::BSShaderProperty* a_property, std::uint64_t a_kept)
 		{
@@ -417,7 +468,7 @@ namespace DCLF::ScenePublish
 		}
 
 		/** @brief a_geometry's chain: its parents, its nearest ordered node, the fade nodes on it, and whether the main thread writes it. */
-		void WalkChain(const RE::BSGeometry& a_geometry, Structure& a_out)
+		void WalkChain(const RE::BSGeometry& a_geometry, Structure& a_out, const void* a_detaching = nullptr)
 		{
 			static const REL::Relocation<const RE::NiRTTI*> orderedRtti{ RE::BSOrderedNode::Ni_RTTI };
 			static const void* const player = RE::PlayerCharacter::GetSingleton();
@@ -427,7 +478,10 @@ namespace DCLF::ScenePublish
 			a_out.orderedIndex = kNotFound;
 			a_out.mainOwned = false;
 			bool owned = false;
-			for (RE::NiAVObject* node = a_geometry.parent; node && a_out.chain.size() < Engine::kMaxParentDepth; node = node->parent) {
+			// A detaching node ends the chain: what is above it is no longer the geometry's.
+			if (&a_geometry == a_detaching)
+				return;
+			for (RE::NiAVObject* node = a_geometry.parent; node && a_out.chain.size() < Engine::kMaxParentDepth; node = node == a_detaching ? nullptr : node->parent) {
 				a_out.chain.push_back(node);
 				if (!a_out.ordered && node->GetRTTI() == orderedRtti.get())
 					a_out.ordered = node;
@@ -661,8 +715,9 @@ namespace DCLF::ScenePublish
 			std::shared_ptr<const Kept> kept;
 			std::vector<OtherHalf> values;  // by entry, as composed last
 			std::vector<std::uint8_t> valid;
-			std::vector<EntryKeys> keys;
-			ankerl::unordered_dense::map<const void*, std::vector<std::uint32_t>> index;  // a record's key -> the entries that read it
+			// Kept across sets, updated by what a set adds and drops: each entry's record keys, and a record's key -> the entries that read it.
+			ankerl::unordered_dense::map<EntryKey, EntryKeys, EntryKeyHash> keys;
+			ankerl::unordered_dense::map<const void*, std::vector<EntryKey>> index;
 			std::vector<std::uint32_t> mainEntries;
 			std::shared_ptr<const SceneTable::MainValues> overlay;  // entries composed at takes that differ from the sealed values
 		};
@@ -691,7 +746,7 @@ namespace DCLF::ScenePublish
 			return *kept;
 		}
 
-		void IndexEntry(State& a_state, std::uint32_t a_entry, const EntryKeys& a_keys, int a_delta)
+		void IndexEntry(State& a_state, const EntryKey& a_entry, const EntryKeys& a_keys, int a_delta)
 		{
 			for (std::size_t r = 0; r < a_keys.keys.size(); ++r) {
 				const void* key = a_keys.keys[r];
@@ -705,6 +760,19 @@ namespace DCLF::ScenePublish
 						a_state.index.erase(it);
 				}
 			}
+		}
+
+		/** @brief a_keys as the entry's record keys, the index following. */
+		void SetKeys(State& a_state, const EntryKey& a_entry, const EntryKeys& a_keys)
+		{
+			auto [it, added] = a_state.keys.try_emplace(a_entry, a_keys);
+			if (!added) {
+				if (it->second == a_keys)
+					return;
+				IndexEntry(a_state, a_entry, it->second, -1);
+				it->second = a_keys;
+			}
+			IndexEntry(a_state, a_entry, a_keys, 1);
 		}
 
 		/** @brief One entry composed again, before it is applied to the state. */
@@ -730,11 +798,8 @@ namespace DCLF::ScenePublish
 		/** @brief a_composed into the state. True when the entry's value or validity changed. */
 		bool Apply(State& a_state, std::uint32_t a_entry, const Composed& a_composed)
 		{
-			if (!(a_composed.keys == a_state.keys[a_entry])) {
-				IndexEntry(a_state, a_entry, a_state.keys[a_entry], -1);
-				IndexEntry(a_state, a_entry, a_composed.keys, 1);
-				a_state.keys[a_entry] = a_composed.keys;
-			}
+			const auto& entry = a_state.kept->entries[a_entry];
+			SetKeys(a_state, EntryKey{ entry.geometry.get(), entry.listedRoot.get() }, a_composed.keys);
 			const bool changed = (a_state.valid[a_entry] != 0) != a_composed.valid ||
 			                     (a_composed.valid && std::memcmp(&a_state.values[a_entry], &a_composed.value, sizeof(OtherHalf)) != 0);
 			if (!a_composed.valid && a_state.kept->entries[a_entry].geometry)
@@ -751,42 +816,92 @@ namespace DCLF::ScenePublish
 				a_changed.push_back(a_entry.listedRoot.get());
 		}
 
+		/** @brief The entries of a_state's set that read the keys. */
+		void EntriesOf(const State& a_state, const std::vector<const void*>& a_keys, std::vector<std::uint32_t>& a_out)
+		{
+			for (const void* key : a_keys)
+				if (const auto it = a_state.index.find(key); it != a_state.index.end())
+					for (const auto& entry : it->second)
+						if (const auto at = a_state.kept->at.find(entry); at != a_state.kept->at.end())
+							a_out.push_back(at->second);
+		}
+
 		/**
-		* @brief A new kept set: every entry composed (in parallel), the index made, and the records nothing watches any more dropped. Main
-		* thread. Returns the keys whose value differs from the last table.
+		* @brief A new kept set. Entries the last set held keep their values unless a_dirty names one of their records; the rest are composed
+		* (in parallel). The index follows what the set adds and drops, and the records nothing watches any more go every few sets. Main
+		* thread. The keys whose value differs from the last table go to a_changed.
 		*/
-		void Install(State& a_state, std::shared_ptr<const Kept> a_kept, const SceneTable* a_previous, std::vector<const void*>& a_changed)
+		void Install(State& a_state, std::shared_ptr<const Kept> a_kept, const SceneTable* a_previous, const std::vector<const void*>& a_dirty,
+			std::vector<const void*>& a_changed)
 		{
 			const auto start = NowNs();
 			const std::size_t count = a_kept->entries.size();
-			State next;
-			next.kept = std::move(a_kept);
-			next.values.resize(count);
-			next.valid.assign(count, 0);
-			next.keys.resize(count);
-			{
-				const std::shared_lock lock(g_structureLock);
-				RenderGraph::Frame::SharedExecutor().ParallelFor("CS.SimPub.Scene", count, 128, [&](std::size_t a_begin, std::size_t a_end) {
-					for (std::size_t i = a_begin; i < a_end; ++i) {
-						const auto& entry = next.kept->entries[i];
-						if (!entry.geometry)
-							continue;
-						const auto it = g_structures.find(entry.geometry.get());
-						next.valid[i] = Compose(entry, it != g_structures.end() ? &it->second : nullptr, next.values[i], next.keys[i]) ? 1 : 0;
-					}
-				});
-				for (std::size_t i = 0; i < count; ++i) {
-					if (!next.valid[i] && next.kept->entries[i].geometry)
-						g_stats.missing.fetch_add(1, std::memory_order_relaxed);
-					IndexEntry(next, static_cast<std::uint32_t>(i), next.keys[i], 1);
-					const auto& entry = next.kept->entries[i];
-					if (const auto it = g_structures.find(entry.geometry.get()); it != g_structures.end() && it->second.mainOwned)
-						next.mainEntries.push_back(static_cast<std::uint32_t>(i));
-					const OtherHalf* old = a_previous ? a_previous->Find(entry.geometry.get(), entry.listedRoot.get()) : nullptr;
-					if (!next.valid[i] || !old || std::memcmp(old, &next.values[i], sizeof(OtherHalf)) != 0)
-						AddKeys(entry, a_changed);
+			// The last set's entries whose records changed since the last seal.
+			ankerl::unordered_dense::set<EntryKey, EntryKeyHash> dirty;
+			if (a_state.kept) {
+				std::vector<std::uint32_t> touched;
+				EntriesOf(a_state, a_dirty, touched);
+				for (const auto i : touched) {
+					const auto& entry = a_state.kept->entries[i];
+					dirty.insert(EntryKey{ entry.geometry.get(), entry.listedRoot.get() });
 				}
 			}
+			State next;
+			next.kept = std::move(a_kept);
+			next.keys = std::move(a_state.keys);
+			next.index = std::move(a_state.index);
+			next.values.resize(count);
+			next.valid.assign(count, 0);
+			std::vector<std::uint32_t> compose;
+			for (std::size_t i = 0; i < count; ++i) {
+				const auto& entry = next.kept->entries[i];
+				if (!entry.geometry)
+					continue;
+				const EntryKey key{ entry.geometry.get(), entry.listedRoot.get() };
+				if (a_state.kept && !dirty.contains(key))
+					if (const auto old = a_state.kept->at.find(key); old != a_state.kept->at.end()) {
+						next.values[i] = a_state.values[old->second];
+						next.valid[i] = a_state.valid[old->second];
+						continue;
+					}
+				compose.push_back(static_cast<std::uint32_t>(i));
+			}
+			// The last set's entries this one drops leave the index.
+			if (a_state.kept)
+				for (const auto& entry : a_state.kept->entries) {
+					const EntryKey key{ entry.geometry.get(), entry.listedRoot.get() };
+					if (next.kept->at.contains(key))
+						continue;
+					if (const auto it = next.keys.find(key); it != next.keys.end()) {
+						IndexEntry(next, key, it->second, -1);
+						next.keys.erase(it);
+					}
+				}
+			std::vector<Composed> composed(compose.size());
+			{
+				const std::shared_lock lock(g_structureLock);
+				const auto run = [&](std::size_t a_begin, std::size_t a_end) {
+					for (std::size_t c = a_begin; c < a_end; ++c)
+						ComposeEntry(next, compose[c], composed[c]);
+				};
+				if (compose.size() > 64)
+					RenderGraph::Frame::SharedExecutor().ParallelFor("CS.SimPub.Scene", compose.size(), 32, run);
+				else
+					run(0, compose.size());
+				for (std::size_t i = 0; i < count; ++i)
+					if (const auto& entry = next.kept->entries[i]; entry.geometry)
+						if (const auto it = g_structures.find(entry.geometry.get()); it != g_structures.end() && it->second.mainOwned)
+							next.mainEntries.push_back(static_cast<std::uint32_t>(i));
+			}
+			for (std::size_t c = 0; c < compose.size(); ++c) {
+				const auto i = compose[c];
+				Apply(next, i, composed[c]);
+				const auto& entry = next.kept->entries[i];
+				const OtherHalf* old = a_previous ? a_previous->Find(entry.geometry.get(), entry.listedRoot.get()) : nullptr;
+				if (!next.valid[i] || !old || std::memcmp(old, &next.values[i], sizeof(OtherHalf)) != 0)
+					AddKeys(entry, a_changed);
+			}
+			g_stats.installComposed.fetch_add(compose.size(), std::memory_order_relaxed);
 			// The records no entry of this set reads and no newer set watches go, every few sets: a set mostly carries the last one's.
 			const auto version = next.kept->version;
 			static std::uint64_t installs = 0;
@@ -830,9 +945,7 @@ namespace DCLF::ScenePublish
 			std::vector<const void*>& a_changed)
 		{
 			a_composed.clear();
-			for (const void* key : a_keys)
-				if (const auto it = a_state.index.find(key); it != a_state.index.end())
-					a_composed.insert(a_composed.end(), it->second.begin(), it->second.end());
+			EntriesOf(a_state, a_keys, a_composed);
 			if (a_also)
 				a_composed.insert(a_composed.end(), a_also->begin(), a_also->end());
 			std::ranges::sort(a_composed);
@@ -847,8 +960,8 @@ namespace DCLF::ScenePublish
 					for (std::size_t i = a_begin; i < a_end; ++i)
 						ComposeEntry(a_state, a_composed[i], t_out[i]);
 				};
-				if (a_composed.size() > 256)
-					RenderGraph::Frame::SharedExecutor().ParallelFor("CS.SimPub.Scene", a_composed.size(), 128, compose);
+				if (a_composed.size() > 64)
+					RenderGraph::Frame::SharedExecutor().ParallelFor("CS.SimPub.Scene", a_composed.size(), 32, compose);
 				else
 					compose(0, a_composed.size());
 			}
@@ -989,12 +1102,16 @@ namespace DCLF::ScenePublish
 			auto lights = SealLights();
 			if (Simulation::Publication::Observes(Family::Scene))
 				ObserveBounds();
+			const auto lit = NowNs();
 			auto kept = KeptSlot().load(std::memory_order_acquire);
 			auto dirty = TakeDirty(true);
+			const auto drained = NowNs();
+			g_stats.sealLightsNs.fetch_add(lit - start, std::memory_order_relaxed);
+			g_stats.sealDirtyNs.fetch_add(drained - lit, std::memory_order_relaxed);
 			auto changed = std::make_shared<std::vector<const void*>>();
 			const auto* previous = current.get();
 			if (kept && kept != state.kept)
-				Install(state, std::move(kept), previous, *changed);
+				Install(state, std::move(kept), previous, dirty, *changed);
 			else if (state.kept) {
 				thread_local std::vector<std::uint32_t> composed;
 				g_stats.sealComposed.fetch_add(ComposeKeys(state, dirty, nullptr, composed, *changed), std::memory_order_relaxed);
@@ -1295,17 +1412,13 @@ namespace DCLF::ScenePublish
 		g_stats.fadeNotes.fetch_add(1, std::memory_order_relaxed);
 		if (!FrameAnchors::IsMainThread())
 			g_stats.fadeNotesOff.fetch_add(1, std::memory_order_relaxed);
-		auto& nodes = Nodes();
-		if (!nodes.Watched(a_fadeNode))
-			return;
-		// The writer just wrote the node: its fade values are taken now, on its thread.
-		const auto seq = NextSeq();
-		const auto* bytes = static_cast<const std::byte*>(a_fadeNode);
-		const float fade = *reinterpret_cast<const float*>(bytes + 0x130);
-		const std::uint8_t type = *reinterpret_cast<const std::uint8_t*>(bytes + 0x153);
-		const bool ignore = static_cast<const RE::NiAVObject*>(a_fadeNode)->GetFlags().any(RE::NiAVObject::Flag::kIgnoreFade);
-		nodes.Write(
-			a_fadeNode, seq, [&](NodeValues& a_values) {
+		// The writer just wrote the node: its fade values are read now, on its thread, under the record's lock.
+		Nodes().Refresh(
+			a_fadeNode, [&](NodeValues& a_values) {
+				const auto* bytes = static_cast<const std::byte*>(a_fadeNode);
+				const float fade = *reinterpret_cast<const float*>(bytes + 0x130);
+				const std::uint8_t type = *reinterpret_cast<const std::uint8_t*>(bytes + 0x153);
+				const bool ignore = static_cast<const RE::NiAVObject*>(a_fadeNode)->GetFlags().any(RE::NiAVObject::Flag::kIgnoreFade);
 				const bool changed = a_values.currentFade != fade || a_values.lodType != type || a_values.ignoreFade != ignore;
 				a_values.currentFade = fade;
 				a_values.lodType = type;
@@ -1331,8 +1444,10 @@ namespace DCLF::ScenePublish
 			const bool flags = fields & (NodeField::kHidden | NodeField::kFlags);
 			if (!fade && !type && !flags)
 				return;
-			Nodes().Write(
-				node->key, seq, [&](NodeValues& a_values) {
+			// Applied as it comes: the update was captured on its writer's thread right after the write, and a node's bound and fade
+			// fields have different writers, so one order for the record would drop one of them.
+			Nodes().Refresh(
+				node->key, [&](NodeValues& a_values) {
 					const auto before = a_values;
 					if (fade)
 						a_values.currentFade = node->currentFade;
@@ -1539,13 +1654,11 @@ namespace DCLF::ScenePublish
 			return;
 		g_stats.boundPublishes.fetch_add(1, std::memory_order_relaxed);
 		g_stats.boundsRead.fetch_add(it->second.size(), std::memory_order_relaxed);
-		for (const void* node : it->second) {
-			const auto& bound = static_cast<const RE::NiAVObject*>(node)->worldBound;
-			const float values[4]{ bound.center.x, bound.center.y, bound.center.z, bound.radius };
-			// The order is taken after the read: two writers of one root (an actor's body and its root update) publish concurrently, and the
-			// later read holds the later write.
-			const auto seq = NextSeq();
-			Nodes().Write(node, seq, [&](NodeValues& a_values) {
+		for (const void* node : it->second)
+			// Read under the record's lock: of two publishers of one bound, the later reader writes last.
+			Nodes().Refresh(node, [&](NodeValues& a_values) {
+				const auto& bound = static_cast<const RE::NiAVObject*>(node)->worldBound;
+				const float values[4]{ bound.center.x, bound.center.y, bound.center.z, bound.radius };
 				a_values.boundSource = t_boundSource;
 				a_values.boundThread = static_cast<std::uint32_t>(::GetCurrentThreadId());
 				if (std::memcmp(a_values.bound, values, sizeof(values)) == 0)
@@ -1553,13 +1666,17 @@ namespace DCLF::ScenePublish
 				std::memcpy(a_values.bound, values, sizeof(values));
 				return true;
 			});
-		}
 	}
 
 	void NoteStructure(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_attached, bool a_inWorld)
 	{
-		if (!a_child || !a_inWorld || !Publishing())
+		// Out of the world too: a reference's 3D leaves the world whole, then its subtree is taken apart outside it.
+		(void)a_inWorld;
+		if (!a_child || !Publishing())
 			return;
+		// A watched node attached elsewhere (an arrow stuck in an actor) answers to its new parent's references: keyed again, read now.
+		if (a_attached)
+			RekeyNode(a_child);
 		const auto start = NowNs();
 		const void* skip = a_attached ? nullptr : a_child;
 		std::vector<const void*> sortNodes;
@@ -1572,23 +1689,22 @@ namespace DCLF::ScenePublish
 			for (std::uint32_t depth = 0; a_parent && depth < Engine::kMaxParentDepth; ++depth, a_parent = a_parent->parent)
 				if (g_sorted.contains(a_parent))
 					sortNodes.push_back(a_parent);
-			// An attach moves the watched geometries under the child (or the child itself): their walks are made again.
-			if (a_attached) {
-				if (const auto it = g_under.find(a_child); it != g_under.end())
-					for (const void* geometry : it->second)
-						walked.push_back({ geometry, {} });
-				if (g_structures.contains(a_child))
-					walked.push_back({ a_child, {} });
-				for (auto& [geometry, structure] : walked)
-					structure.geometry = g_structures.find(geometry)->second.geometry;
-			}
+			// The edit moves the watched geometries under the child (or the child itself): their walks are made again, a detach's ending
+			// at the child.
+			if (const auto it = g_under.find(a_child); it != g_under.end())
+				for (const void* geometry : it->second)
+					walked.push_back({ geometry, {} });
+			if (g_structures.contains(a_child))
+				walked.push_back({ a_child, {} });
+			for (auto& [geometry, structure] : walked)
+				structure.geometry = g_structures.find(geometry)->second.geometry;
 		}
 		if (sortNodes.empty() && walked.empty())
 			return;
 		g_stats.edits.fetch_add(1, std::memory_order_relaxed);
 		std::erase_if(walked, [](const Walked& a_walked) { return !a_walked.structure.geometry; });
 		for (auto& [geometry, structure] : walked) {
-			WalkChain(*structure.geometry, structure);
+			WalkChain(*structure.geometry, structure, skip);
 			if (structure.ordered) {
 				sortNodes.push_back(structure.ordered);
 				WatchNode(static_cast<const RE::NiAVObject*>(structure.ordered), 0);
@@ -1652,8 +1768,16 @@ namespace DCLF::ScenePublish
 		for (std::size_t f = 0; f < kFields; ++f)
 			if (differs[f])
 				g_fields[f][pass].fetch_add(1, std::memory_order_relaxed);
+		// Examples name lane passes only: a main-only pass's difference is the sealed step's lag.
+		if (a_mainOnly)
+			return;
 		std::unique_lock lock(g_examplesLock, std::try_to_lock);
 		if (!lock || g_examples >= kMaxExamples)
+			return;
+		// At most three examples a reference, so one stale actor does not hide the rest.
+		const auto owner = OwnerOf(&a_geometry);
+		static ankerl::unordered_dense::map<std::string, std::uint32_t> perOwner;
+		if (++perOwner[owner] > 3)
 			return;
 		++g_examples;
 		std::string fields;
@@ -1755,14 +1879,14 @@ namespace DCLF::ScenePublish
 		const auto mean = [](std::uint64_t a_ns, std::uint64_t a_count) { return a_count ? a_ns / 1000.0 / a_count : 0.0; };
 		const auto seals = load(g_stats.seals), keptSets = load(g_stats.keptSets), installs = load(g_stats.installs), takes = load(g_stats.takes);
 		std::string out = fmt::format("{} kept sets handed over ({:.1f} us mean, {:.1f} us max to make and seed; {} geometries in the last, {} kept twice, {} entries seeded), "
-									  "{} seals ({:.1f} us mean, {:.1f} us max on the main thread; {} entries composed again), {} kept sets installed ({:.1f} us mean, "
-									  "{:.1f} us max), {} tables made, {} keys changed, {} compositions missing a record, {} records pruned",
+									  "{} seals ({:.1f} us mean, {:.1f} us max on the main thread: {:.1f} us the lights, {:.1f} us the dirty keys; {} entries composed again), {} kept sets installed ({:.1f} us mean, "
+									  "{:.1f} us max; {} entries composed there), {} tables made, {} keys changed, {} compositions missing a record, {} records pruned",
 			keptSets, mean(load(g_stats.keptNs), keptSets), load(g_stats.keptMaxNs) / 1000.0, load(g_stats.entries), load(g_stats.duplicates), load(g_stats.seeded), seals,
-			mean(load(g_stats.sealNs), seals), load(g_stats.sealMaxNs) / 1000.0, load(g_stats.sealComposed), installs, mean(load(g_stats.installNs), installs),
-			load(g_stats.installMaxNs) / 1000.0, load(g_stats.tablesMade), load(g_stats.changed), load(g_stats.missing), load(g_stats.pruned));
+			mean(load(g_stats.sealNs), seals), load(g_stats.sealMaxNs) / 1000.0, mean(load(g_stats.sealLightsNs), seals), mean(load(g_stats.sealDirtyNs), seals), load(g_stats.sealComposed), installs, mean(load(g_stats.installNs), installs),
+			load(g_stats.installMaxNs) / 1000.0, load(g_stats.installComposed), load(g_stats.tablesMade), load(g_stats.changed), load(g_stats.missing), load(g_stats.pruned));
 		out += fmt::format("; takes: {} ({:.1f} us mean; {} entries composed again, the player's and projectiles' {}), {} tables made, {} keys changed", takes,
 			mean(load(g_stats.takeNs), takes), load(g_stats.takeComposed), load(g_stats.mainEntries), load(g_stats.mainTables), load(g_stats.mainChanged));
-		out += fmt::format("; events: {} scene updates, {} fade notes ({} off the main thread), {} bound publishes ({} bounds read), {} in-world edits ({} walks, {} "
+		out += fmt::format("; events: {} scene updates, {} fade notes ({} off the main thread), {} bound publishes ({} bounds read), {} child edits ({} walks, {} "
 						   "ordinal passes, {:.1f} us mean, {:.1f} us max), {} watched late; records: {} nodes, {} properties, {} alphas, {} geometries",
 			load(g_stats.updates), load(g_stats.fadeNotes), load(g_stats.fadeNotesOff), load(g_stats.boundPublishes), load(g_stats.boundsRead), load(g_stats.edits),
 			load(g_stats.editWalks), load(g_stats.editOrdinals), mean(load(g_stats.editNs), load(g_stats.edits)), load(g_stats.editMaxNs) / 1000.0,
