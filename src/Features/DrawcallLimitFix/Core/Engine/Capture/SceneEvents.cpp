@@ -728,8 +728,11 @@ namespace DCLF::Extensions
 	{
 		if (a_reach != Api::MoveReach::Placements)
 			Scene::PushMove(a_key);
-		if (a_reach != Api::MoveReach::ScenePass)
+		if (a_reach != Api::MoveReach::ScenePass) {
 			FrameValueMoves::PushKey(a_key);
+			// A feature's writer reports its move after the write: the object family publishes the movers it names.
+			WriterPublish::OnReservedMove(a_key);
+		}
 		Scene::CountMove(a_writer.index);
 	}
 }
