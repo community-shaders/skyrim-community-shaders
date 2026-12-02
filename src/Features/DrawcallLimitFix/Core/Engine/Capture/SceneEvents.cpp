@@ -661,6 +661,7 @@ namespace DCLF::Scene
 		InstallMoveEvents();
 		// The simulation publication's object family: the material controllers and Animated cell object update.
 		WriterPublish::SubscribeObjectWriters();
+		ScenePublish::SubscribeWriters();
 		// RaceMenu's skin partition swaps, which no writer reports.
 		SkinPartitionWatch::Install();
 	}

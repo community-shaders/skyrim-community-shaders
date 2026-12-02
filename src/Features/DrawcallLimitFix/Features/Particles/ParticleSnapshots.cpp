@@ -6,6 +6,7 @@
 #include "Features/DrawcallLimitFix/Api/Feature.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
@@ -400,6 +401,8 @@ namespace DCLF::Features::Particles
 				if (Extensions::GeometryTypeOn(static_cast<std::uint8_t>(RE::BSGeometry::Type::kParticles))) {
 					Extensions::PushReservedMove(moveWriter, &a_system, Api::MoveReach::ScenePass);
 				}
+				// The simulation publication's scene family: the bounds above the system.
+				ScenePublish::NoteParticleSystem(&a_system);
 				// The update moves the nearest BSOrderedNode's bound, which the blended leaves beside it sort by. Fires and waterfalls rely on this.
 				static const REL::Relocation<const RE::NiRTTI*> orderedRtti{ RE::BSOrderedNode::Ni_RTTI };
 				for (const auto* node = a_system.parent; node; node = node->parent)

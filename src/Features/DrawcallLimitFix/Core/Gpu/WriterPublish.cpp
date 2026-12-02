@@ -3,6 +3,10 @@
 
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "RenderGraph/Fatal.h"
+
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/Switches.h"
 #include "Scheduling/EngineJobs.h"
@@ -553,6 +557,8 @@ namespace DCLF::WriterPublish
 				if (previous && previous->formID != record->formID)
 					previous.reset();
 				const auto surface = g_surface.load(std::memory_order_acquire);
+				// The scene family's watched nodes under the actor (its root, fade and ordered nodes): their bounds, now.
+				ScenePublish::PublishBounds(a_actor);
 				{
 					// Held while sampling: the movers keep their geometries alive until they leave the index.
 					std::shared_lock guard(indexLock);
@@ -1014,6 +1020,8 @@ namespace DCLF::WriterPublish
 				// writing publishes after it with a later order. Taken after the read, a slow read of a row another writer was changing could
 				// come out newest.
 				const auto seq = g_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
+				// The scene family's watched nodes a_key moves (listed roots, fade and ordered nodes): their bounds, now.
+				ScenePublish::PublishBounds(a_key);
 				{
 					// Held while sampling: the movers keep their geometries alive until they leave the index.
 					std::shared_lock guard(indexLock);
@@ -1206,6 +1214,9 @@ namespace DCLF::WriterPublish
 						it->second = record.values;
 					}
 				}
+				// The scene family's forward sort reads a Lighting property's material alpha.
+				if (!record.values.effect)
+					ScenePublish::NoteMaterialAlpha(a_property, record.values.materialAlpha);
 				if (Simulation::Publication::Observes(Publication::Objects)) {
 					auto& shard = LatestPropertyOf(a_property);
 					std::scoped_lock guard(shard.lock);

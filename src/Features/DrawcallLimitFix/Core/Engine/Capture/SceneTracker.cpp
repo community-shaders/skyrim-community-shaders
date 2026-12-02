@@ -229,7 +229,7 @@ namespace DCLF
 		CollectAncestors(a_child, event->ancestors);
 		event->captured = SceneCapture::CaptureAttached(*a_child);
 		// The child's parent now, or for a parentless root the node whose array took it.
-		NoteEdit(a_child, a_parent ? a_parent : a_child->parent, event->captured != nullptr);
+		NoteEdit(a_child, a_parent ? a_parent : a_child->parent, event->captured != nullptr, true);
 		if (const auto* root = watchedRoot.load(std::memory_order_acquire); root && a_child != root && Under(a_child, root))
 			SubtreeEvents().Push(SubtreeEvent{ a_child, SubtreeEvent::Kind::Attached });
 		// The held detach of this child goes with its attach, so the scene pass applies them together as a move.
@@ -264,7 +264,7 @@ namespace DCLF
 			return;
 		// Before the engine's detach, so the child's parent is still the node it leaves.
 		const bool inWorld = SceneCapture::InWorld(a_child);
-		const bool unheldExit = NoteEdit(a_child, a_parent ? a_parent : a_child->parent, inWorld);
+		const bool unheldExit = NoteEdit(a_child, a_parent ? a_parent : a_child->parent, inWorld, false);
 		// Name each watched key it takes away before the engine can free any of them.
 		if (const auto* root = watchedRoot.load(std::memory_order_acquire); root && a_child != root && Under(a_child, root))
 			Engine::ForEachLive(a_child, [](RE::NiAVObject& a_object, std::uint32_t) { SubtreeEvents().Push(SubtreeEvent{ &a_object, SubtreeEvent::Kind::Removed }); });
@@ -343,6 +343,8 @@ namespace DCLF
 					if (member)
 						SubtreeEvents().Push(SubtreeEvent{ node, (record->flags & 1u) ? SubtreeEvent::Kind::Hidden : SubtreeEvent::Kind::Shown });
 				}
+		// The simulation publication's scene family takes the values the update carries.
+		ScenePublish::NoteUpdate(a_update);
 		auto* event = new Event{};
 		event->type = EventType::Updated;
 		event->update = std::move(a_update);
@@ -389,10 +391,10 @@ namespace DCLF
 		});
 	}
 
-	bool SceneTracker::NoteEdit(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld)
+	bool SceneTracker::NoteEdit(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, bool a_attached)
 	{
-		// The scene family's kept walks below the edit are stale.
-		ScenePublish::NoteStructure(a_child, a_parent);
+		// The simulation publication's scene family: the structure of what the edit moves, computed again on this thread.
+		ScenePublish::NoteStructure(a_child, a_parent, a_attached, a_inWorld);
 		// The particle manager holds its masters without being their parent, so its edits are counted apart.
 		const auto* owner = unheldOwner.load(std::memory_order_acquire);
 		const bool unheld = owner && a_parent == owner;
