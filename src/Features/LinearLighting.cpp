@@ -294,11 +294,11 @@ RE::NiColor LinearLighting::SRGBToWorking(RE::NiColor color) const
 	return color;
 }
 
-RE::NiColor LinearLighting::LightColorToWorking(const RE::NiLight* light, bool effect) const
+RE::NiColor LinearLighting::LightColorToWorking(const RE::NiLight* light, bool effect, const RE::NiColor* a_diffuse) const
 {
 	if (!light)
 		return {};
-	const auto& diffuse = light->GetLightRuntimeData().diffuse;
+	const auto& diffuse = a_diffuse ? *a_diffuse : light->GetLightRuntimeData().diffuse;
 	if (IsSunlightOverridden(light))
 		return workingSunlightColor;
 

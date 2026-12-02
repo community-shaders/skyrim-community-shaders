@@ -115,6 +115,14 @@ public:
 	};
 	STATIC_ASSERT_ALIGNAS_16(LightData);
 
+	/** @brief A light's values from the simulation publication's scene record (read mode), for ProcessLight. */
+	struct PublishedLightValues
+	{
+		RE::NiColor diffuse;
+		float radius;
+		float fade;
+	};
+
 	/**
 	* @brief A scene light as UpdateLights takes it of the engine: ProcessLight's values, the NiLight's position and radius, the BSLight's
 	* fade, flags and rooms, and a shadow light's mask channel. Native's game half takes the list (CaptureLights) after the queued lights
@@ -764,7 +772,7 @@ public:
 	 * @param niLight The underlying NiLight with runtime extension data.
 	 * @return The populated LightData.
 	 */
-	LightData ProcessLight(RE::BSLight* bsLight, RE::NiLight* niLight) const;
+	LightData ProcessLight(RE::BSLight* bsLight, RE::NiLight* niLight, const PublishedLightValues* a_published = nullptr) const;
 
 	/**
 	 * @brief Computes the inverse-square attenuation at a given distance with smooth fade-out.

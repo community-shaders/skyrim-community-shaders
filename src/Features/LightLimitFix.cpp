@@ -644,7 +644,7 @@ void LightLimitFix::SetExtLightData(RE::NiLight* niLight, const RE::TESObjectLIG
 	runtimeData->size = std::clamp(size, 0.01f, 50.0f);
 }
 
-LightLimitFix::LightData LightLimitFix::ProcessLight(RE::BSLight* bsLight, RE::NiLight* niLight) const
+LightLimitFix::LightData LightLimitFix::ProcessLight(RE::BSLight* bsLight, RE::NiLight* niLight, const PublishedLightValues* a_published) const
 {
 	const auto runtimeData = LLFCommon::RuntimeLightDataExt::Get(niLight);
 
@@ -659,10 +659,10 @@ LightLimitFix::LightData LightLimitFix::ProcessLight(RE::BSLight* bsLight, RE::N
 
 	LightData light{};
 	light.lightFlags = runtimeData->flags;
-	const auto workingColor = globals::features::linearLighting.LightColorToWorking(niLight);
+	const auto workingColor = globals::features::linearLighting.LightColorToWorking(niLight, false, a_published ? &a_published->diffuse : nullptr);
 	light.color = { workingColor.red, workingColor.green, workingColor.blue };
-	light.radius = runtimeData->radius;
-	light.fade = runtimeData->fade;
+	light.radius = a_published ? a_published->radius : runtimeData->radius;
+	light.fade = a_published ? a_published->fade : runtimeData->fade;
 
 	const bool isInvSq = light.lightFlags.any(LightFlags::InverseSquare);
 	if (bsLight->pointLight && ((isInvSq && editorRef.disableInvSqLights) || (!isInvSq && editorRef.disableRegularLights)))
@@ -759,20 +759,36 @@ void LightLimitFix::ReadLights(RE::ShadowSceneNode* a_node, std::vector<Captured
 	if (!a_node)
 		return;
 	const bool observeScene = a_capture && Simulation::Publication::Observes(Simulation::Publication::Family::Scene);
+	const bool readScene = a_capture && Simulation::Publication::Reads(Simulation::Publication::Family::Scene);
 	auto add = [&](const RE::NiPointer<RE::BSLight>& e) {
 		auto* bsLight = e.get();
 		auto* niLight = bsLight ? bsLight->light.get() : nullptr;
-		if (!niLight || !IsValidLight(bsLight))
+		if (!niLight)
+			return;
+		// Read mode: a light the lane writes takes its values from the scene family's record at the last seal (snapscene2.md); the
+		// main thread's lights (the player's, projectiles') and lights added after the seal are read live.
+		DCLF::ScenePublish::LightRecord record{};
+		const bool published = readScene && DCLF::ScenePublish::ReadLight(*bsLight, record);
+		if (published ? record.hidden : !IsValidLight(bsLight))
 			return;
 		// Observe mode: the light against the scene family's record of it at the last seal (snapscene.md).
 		if (observeScene)
 			DCLF::ScenePublish::ObserveLight(*bsLight);
 		auto& light = a_out.emplace_back();
 		light.light = bsLight;
-		light.data = ProcessLight(bsLight, niLight);
-		light.position = niLight->world.translate;
-		light.lodDimmer = bsLight->lodDimmer;
-		light.lightRadius = niLight->GetLightRuntimeData().radius.x;
+		if (published) {
+			const PublishedLightValues values{ { record.diffuse[0], record.diffuse[1], record.diffuse[2] }, record.radius, record.fade };
+			light.data = ProcessLight(bsLight, niLight, &values);
+			light.position = { record.position[0], record.position[1], record.position[2] };
+			light.lodDimmer = record.lodDimmer;
+			// An inverse-square light's radius is the one ProcessLight computes and stores in the NiLight; the record holds the engine's.
+			light.lightRadius = light.data.lightFlags.any(LightFlags::InverseSquare) && bsLight->pointLight ? light.data.radius : record.radius;
+		} else {
+			light.data = ProcessLight(bsLight, niLight);
+			light.position = niLight->world.translate;
+			light.lodDimmer = bsLight->lodDimmer;
+			light.lightRadius = niLight->GetLightRuntimeData().radius.x;
+		}
 		light.global = IsGlobalLight(bsLight);
 		if (!light.global) {
 			for (const auto& roomPtr : bsLight->rooms)
