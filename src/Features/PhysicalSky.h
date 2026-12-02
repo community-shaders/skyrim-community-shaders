@@ -561,6 +561,17 @@ struct PhysicalSky final : public Feature
 	eastl::unique_ptr<ConstantBuffer> volCloudCb = nullptr;
 	eastl::unique_ptr<ConstantBuffer> cloudDispatchCb;
 	eastl::unique_ptr<Texture2D> texVolStormMotion, texVolCubeStormMotion;
+	/** @brief Mirrors CloudReflectionLayer in CloudReflection.hlsli. */
+	struct CloudReflectionLayer
+	{
+		float4 color;
+		float4 metadata;
+		float4 motion;
+		float2 lightning;
+		float transmission;
+	};
+	static_assert(sizeof(CloudReflectionLayer) == 60);
+	eastl::unique_ptr<StructuredBuffer> cloudReflectionLower;  ///< Low layer of each reflection trace texel.
 	eastl::unique_ptr<Texture2D> texVoxelTraceTr, texVoxelTraceLum, texVoxelTraceAux, texVoxelTraceMotion, texVoxelTraceLightning;
 
 	eastl::unique_ptr<Texture2D> texVolCloudAmbientSH = nullptr;
@@ -656,6 +667,7 @@ struct PhysicalSky final : public Feature
 	winrt::com_ptr<ID3D11ComputeShader> csVolShadowResample = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> csCloudShadowMean, csCloudShadowMeanVolcanic, csCloudShadowMeanVoxel;
 	winrt::com_ptr<ID3D11ComputeShader> csVolCubemap = nullptr;
+	winrt::com_ptr<ID3D11ComputeShader> csVolCubemapUpper;  ///< Adds the upper layers to every cubemap variant's output.
 	winrt::com_ptr<ID3D11ComputeShader> csVolAmbientSH = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> csCloudAmbientReduce;
 	winrt::com_ptr<ID3D11ComputeShader> csCloudAmbientLighting = nullptr;
