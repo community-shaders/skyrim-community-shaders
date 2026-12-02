@@ -77,6 +77,13 @@ namespace Simulation::Lane
 	std::uint64_t TextureStep() noexcept;
 
 	/**
+	* @brief How many times the TexcoordOffset buffer has flipped, in every mode. The controllers that write a buffer run between two
+	* flips and stamp their texcoord records with this count; a reader that captured the index with a count takes the newest record
+	* stamped at or before it. Any thread.
+	*/
+	std::uint64_t TextureFlips() noexcept;
+
+	/**
 	* @brief The overlapped lane (rw-b5c): lists 5-7 of the last lane step still run beside the main thread. They are joined at the next
 	* lane pass, or earlier when a pass needs the engine to itself. Any thread.
 	*/
