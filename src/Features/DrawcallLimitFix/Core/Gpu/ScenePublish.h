@@ -38,13 +38,20 @@ namespace DCLF::SceneCapture
 * - **The kept set.** FrameValues' sampling job hands its kept geometries (movers and the roots' dependents, with their listed roots)
 *   to Keep whenever its plans change the set. Before it does, it seeds the records of the geometries new to the set (SeedKept): the
 *   sampling job reads the engine inside its copy group member, off the main thread.
-* - **The seal and the takes read no engine memory.** At the lane's seal (main thread) the entries whose records changed are composed
-*   again from the records into the step's table. At a take between seals the player's and projectiles' entries (written on the main
-*   thread between seals) and the entries under a fade node whose fade changed are composed again, into an overlay.
+* - **The composer, off the main thread.** A changed record wakes a lane on the workers that composes the entries reading it again from
+*   the records, outside the state lock, and applies them under it (a burst of writes makes a pass every 0.1 ms at most; a wake is
+*   posted for the gap's end). A newer kept set is installed there too. Each composition is stamped when it starts, so an older one never
+*   overwrites a newer one.
+* - **The seal and the takes read no engine memory.** At the lane's seal (main thread) the seal waits for a composer pass between its
+*   drain and its apply, composes what changed since the composer's last drain, and copies the values into the step's table. At a take
+*   between seals the player's and projectiles' entries (written on the main thread between seals) and the entries under a fade node
+*   whose fade changed are composed again, into an overlay against the table.
 * - **Read** (CS_SIM_SNAPSHOT=read with scene): FrameValues' sampling takes a kept geometry's other half from the job's step. A geometry
 *   with no record is read live and counted. A new table makes the rows whose record changed due.
 * - **Observe**: the sampling job reads live as before and compares with the job's step, counting by field and naming examples.
-* - **Lights** (Light Limit Fix): the shadow scene node's lights are recorded at the seal, read there from the engine.
+* - **Lights** (Light Limit Fix): the shadow scene node's lights, kept from SceneWriterFramework's light queue calls (add and remove, on the
+*   calling thread) and refreshed by the publishes of the keys their writers move them under, the hidden bit's scene updates and each
+*   light's own world update (a flicker). The seal copies them when one changed.
 */
 namespace DCLF::ScenePublish
 {
@@ -88,6 +95,7 @@ namespace DCLF::ScenePublish
 		std::uint32_t duplicates = 0;  // a geometry kept twice under the same listed root: its first entry stands
 		std::uint64_t buildNs = 0;     // the sampling job's time to make it and seed its new geometries
 		std::uint32_t seeded = 0;      // entries new to this set, whose records the sampling job seeded
+		bool seedAtSeal = false;       // free: the seal seeds it (no copy group holds the engine's writers while the sampling job runs)
 		Kept() = default;
 		Kept(const Kept&) = delete;
 		Kept& operator=(const Kept&) = delete;
@@ -95,15 +103,18 @@ namespace DCLF::ScenePublish
 		~Kept();
 	};
 
-	/** @brief A scene light's engine values at the seal: what Light Limit Fix and the light cull read of it. */
+	/**
+	* @brief A scene light's values as its writers left them: what Light Limit Fix reads of it. The LOD dimmer is not here: the main thread
+	* writes it once a drawn frame (BSLight::CullAndFade), and Light Limit Fix reads it there.
+	*/
 	struct LightRecord
 	{
 		float position[3];  // the NiLight's world translation
 		float radius;       // NiLight radius.x
 		float fade;         // NiLight fade
 		float diffuse[3];   // NiLight diffuse
-		float lodDimmer;    // BSLight
 		bool hidden;        // the NiLight's kHidden
+		bool mainOwned;     // its reference is the player or a projectile: the main thread writes it between seals
 	};
 
 	/** @brief The scene family's table in a step. */
@@ -116,7 +127,7 @@ namespace DCLF::ScenePublish
 		std::shared_ptr<const std::vector<const void*>> changed;
 		using MainValues = ankerl::unordered_dense::map<std::uint32_t, OtherHalf>;  // by entry
 		std::shared_ptr<const MainValues> mainValues;  // entries composed again at a take that differ from the seal's, as of the last take
-		// The shadow scene node's active and shadow lights as of the seal, by BSLight (a key).
+		// The shadow scene node's lights as of the seal, by BSLight (a key): those queued for its lists and not queued for removal.
 		using Lights = ankerl::unordered_dense::map<const void*, LightRecord>;
 		std::shared_ptr<const Lights> lights;
 		std::uint64_t version = 0;  // one more for every table made
@@ -215,6 +226,9 @@ namespace DCLF::ScenePublish
 
 	/** @brief Any thread: an in-world attach or detach while an update's copy group ran (the members' live structure reads could see it). */
 	void NoteGroupEdit(bool a_mainThread) noexcept;
+
+	/** @brief Any thread, right after a writer with no event wrote a_niLight (its maker, TESObjectLIGH::GenDynamic): its records are read again. */
+	void NoteLightWritten(const void* a_niLight);
 
 	/** @brief The [SimPub] scene part. */
 	std::string Stats();
