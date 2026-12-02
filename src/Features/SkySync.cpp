@@ -118,42 +118,8 @@ void SkySync::DrawSettings()
 	if (ImGui::TreeNodeEx(T(TKEY("disabled_worldspaces"), "Disabled Worldspaces"), ImGuiTreeNodeFlags_None)) {
 		Util::TextUnformattedDisabled(T(TKEY("disabled_worldspaces_hint"), "Sky Sync leaves lighting to vanilla in these worldspaces."));
 
-		auto& worldspaces = settings.DisabledWorldspaces;
-		std::optional<size_t> removed;
-		if (ImGui::BeginTable("##DisabledWorldspaces", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
-			ImGui::TableSetupColumn(T(TKEY("worldspace_editor_id"), "Worldspace Editor ID"), ImGuiTableColumnFlags_WidthStretch);
-			ImGui::TableSetupColumn("##Remove", ImGuiTableColumnFlags_WidthFixed);
-			ImGui::TableHeadersRow();
-			for (size_t i = 0; i < worldspaces.size(); ++i) {
-				// By index, since a hand-edited list may hold duplicates
-				ImGui::PushID(static_cast<int>(i));
-				ImGui::TableNextRow();
-				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(worldspaces[i].c_str());
-				ImGui::TableNextColumn();
-				if (ImGui::SmallButton("X"))
-					removed = i;
-				Util::AddTooltip(T(TKEY("remove_worldspace_tooltip"), "Remove from the list"));
-				ImGui::PopID();
-			}
-			ImGui::EndTable();
-		}
-		if (removed) {
-			worldspaces.erase(worldspaces.begin() + *removed);
+		if (Util::WorldspaceListEditor(settings.DisabledWorldspaces))
 			UpdateWorldspaceDisabled();
-		}
-
-		const auto player = RE::PlayerCharacter::GetSingleton();
-		const auto worldspace = player ? player->GetWorldspace() : nullptr;
-		const std::string editorID = worldspace && worldspace->GetFormEditorID() ? worldspace->GetFormEditorID() : "";
-		{
-			auto addGuard = Util::DisableGuard(editorID.empty() || IsWorldspaceDisabled(worldspace));
-			const auto addLabel = I18n::GetSingleton()->Format(TKEY("add_current_worldspace"), { { "name", editorID.empty() ? std::string("-") : editorID } }, "Add Current Worldspace ({name})");
-			if (Util::Button(addLabel.c_str())) {
-				worldspaces.push_back(editorID);
-				UpdateWorldspaceDisabled();
-			}
-		}
 
 		ImGui::TreePop();
 	}
@@ -657,9 +623,7 @@ void SkySync::ResetSkyRotation(const RE::Sky* sky)
 
 bool SkySync::IsWorldspaceDisabled(const RE::TESWorldSpace* worldspace) const
 {
-	const char* editorID = worldspace ? worldspace->GetFormEditorID() : nullptr;
-	// Editor IDs are case-insensitive in the engine
-	return editorID && std::ranges::any_of(settings.DisabledWorldspaces, [editorID](const std::string& listed) { return !_stricmp(listed.c_str(), editorID); });
+	return Util::IsWorldspaceListed(settings.DisabledWorldspaces, worldspace);
 }
 
 std::pair<float, float> SkySync::GetSunHorizonHours(const RE::TESClimate::Timing& timing) const

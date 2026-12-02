@@ -4112,7 +4112,6 @@
     "feature.skin.wetness_perlin_noise_persistence": "Persistenz des Perlin-Rauschens der Nässe",
     "feature.skin.wetness_perlin_noise_scale": "Skalierung des Perlin-Rauschens der Nässe",
     "feature.skin.workspace_textures": "Textur-Werkzeuge",
-    "feature.sky_sync.add_current_worldspace": "Aktuelle Welt hinzufügen ({name})",
     "feature.sky_sync.crescent_intensity": "Intensität der Sichel",
     "feature.sky_sync.custom_angle": "Benutzerdefinierter Winkel",
     "feature.sky_sync.custom_angle_tooltip": "Lege einen benutzerdefinierten Winkel für die Bahn der Sonne fest.",
@@ -4166,7 +4165,6 @@
     "feature.sky_sync.moon_light_source_tooltip": "Wähle, welcher Mond nachts Schatten wirft.",
     "feature.sky_sync.name": "Sky Sync",
     "feature.sky_sync.new_moon_intensity": "Intensität des Neumonds",
-    "feature.sky_sync.remove_worldspace_tooltip": "Aus der Liste entfernen",
     "feature.sky_sync.shadow_transition_duration": "Dauer des Schattenübergangs",
     "feature.sky_sync.shadow_transition_duration_tooltip": "Wie lange (in Spielzeiteinheiten) die Schattenrichtung zum Überblenden zwischen den Quellen braucht. 300 = etwa 15 Sekunden bei einem Zeitfaktor von 20.",
     "feature.sky_sync.sun_path": "Sonnenbahn",
@@ -4177,7 +4175,6 @@
     "feature.sky_sync.sun_path_vanilla": "Vanilla",
     "feature.sky_sync.use_alternate_sun_path": "Alternative Sonnenbahn verwenden",
     "feature.sky_sync.use_alternate_sun_path_tooltip": "Berechnet die Sonnenposition anhand von Tageszeit und Jahreszeit statt der Vanilla-Bewegung.",
-    "feature.sky_sync.worldspace_editor_id": "Editor-ID der Welt",
     "feature.skylighting.description": "Simuliert realistisches Umgebungslicht, indem Himmelsverdeckung und gerichtete Beleuchtung berechnet werden. So entsteht eine genauere und natürlichere Ausleuchtung in Außenbereichen.",
     "feature.skylighting.diffuse_min_visibility": "Minimale Sichtbarkeit (diffus)",
     "feature.skylighting.key_feature_1": "Berechnung der Himmelsverdeckung für das Umgebungslicht",
@@ -5672,5 +5669,8 @@
     "ui.subrect.size_uv": "Größe UV (B, H)",
     "ui.table_filter.all_columns": "Alle Spalten",
     "ui.table_filter.filter_tooltip": "Tabelle nach der ausgewählten Spalte filtern. Groß-/Kleinschreibung wird nicht beachtet.",
-    "ui.table_filter.search_in": "Suchen in"
+    "ui.table_filter.search_in": "Suchen in",
+    "ui.worldspace_list.add_current": "Aktuelle Welt hinzufügen ({name})",
+    "ui.worldspace_list.editor_id": "Editor-ID der Welt",
+    "ui.worldspace_list.remove_tooltip": "Aus der Liste entfernen"
 }

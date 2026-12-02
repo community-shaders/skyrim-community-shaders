@@ -4112,7 +4112,6 @@
     "feature.skin.wetness_perlin_noise_persistence": "Persistance du bruit Perlin de l'humidité",
     "feature.skin.wetness_perlin_noise_scale": "Échelle du bruit Perlin de l'humidité",
     "feature.skin.workspace_textures": "Outils de texture",
-    "feature.sky_sync.add_current_worldspace": "Ajouter le monde actuel ({name})",
     "feature.sky_sync.crescent_intensity": "Intensité du croissant",
     "feature.sky_sync.custom_angle": "Angle personnalisé",
     "feature.sky_sync.custom_angle_tooltip": "Définit un angle personnalisé pour la trajectoire du soleil.",
@@ -4166,7 +4165,6 @@
     "feature.sky_sync.moon_light_source_tooltip": "Choisit la lune qui projette des ombres pendant la nuit.",
     "feature.sky_sync.name": "Sky Sync",
     "feature.sky_sync.new_moon_intensity": "Intensité de la nouvelle lune",
-    "feature.sky_sync.remove_worldspace_tooltip": "Retirer de la liste",
     "feature.sky_sync.shadow_transition_duration": "Durée de la transition d'ombre",
     "feature.sky_sync.shadow_transition_duration_tooltip": "Durée (en unités de temps de jeu) que met la direction de l'ombre à s'estomper entre les sources. 300 = environ 15 secondes avec un timescale de 20.",
     "feature.sky_sync.sun_path": "Trajet du soleil",
@@ -4177,7 +4175,6 @@
     "feature.sky_sync.sun_path_vanilla": "Vanilla",
     "feature.sky_sync.use_alternate_sun_path": "Utiliser un trajet solaire alternatif",
     "feature.sky_sync.use_alternate_sun_path_tooltip": "Calcule la position du soleil selon le moment de la journée et la saison, au lieu du mouvement vanilla.",
-    "feature.sky_sync.worldspace_editor_id": "ID d'éditeur du monde",
     "feature.skylighting.description": "Simule un éclairage ambiant réaliste en calculant l'occlusion du ciel et l'éclairage directionnel, pour un éclairage plus précis et plus naturel dans les environnements extérieurs.",
     "feature.skylighting.diffuse_min_visibility": "Visibilité minimale diffuse",
     "feature.skylighting.key_feature_1": "Calcul de l'occlusion du ciel pour l'éclairage ambiant",
@@ -5672,5 +5669,8 @@
     "ui.subrect.size_uv": "Taille UV (L, H)",
     "ui.table_filter.all_columns": "Toutes les colonnes",
     "ui.table_filter.filter_tooltip": "Filtrer le tableau par la colonne sélectionnée. Insensible à la casse.",
-    "ui.table_filter.search_in": "Rechercher dans"
+    "ui.table_filter.search_in": "Rechercher dans",
+    "ui.worldspace_list.add_current": "Ajouter le monde actuel ({name})",
+    "ui.worldspace_list.editor_id": "ID d'éditeur du monde",
+    "ui.worldspace_list.remove_tooltip": "Retirer de la liste"
 }
