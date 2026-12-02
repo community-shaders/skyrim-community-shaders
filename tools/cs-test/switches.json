@@ -426,6 +426,16 @@
 			"description": "1: effect meshes with a skin instance whose pass has no Skinned bit (the property without kSkinned: dog eyes) drawn by DCLF, each partition with the unskinned vertex stage and the geometry's world, as the engine draws them; 0 (default) they stay native (effect-variant (skinned))"
 		},
 		{
+			"name": "CS_DCLF_ENGINE_WALK",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "parity",
+			"family": "dclf",
+			"description": "1: native keeps the engine's main camera walk and its world bound refreshes"
+		},
+		{
 			"name": "CS_DCLF_LATE_POSE",
 			"key": "",
 			"type": "string",
@@ -504,16 +514,6 @@
 			"kind": "parity",
 			"family": "dclf",
 			"description": "1: the compatibility monitor starts on (the menu switches it live): engine state other plugins change with no hook DCLF sees, by reference and plugin"
-		},
-		{
-			"name": "CS_DCLF_ENGINE_WALK",
-			"key": "",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "parity",
-			"family": "dclf",
-			"description": "1: native keeps the engine's main camera walk and its world bound refreshes"
 		},
 		{
 			"name": "CS_DCLF_PORTAL_TRACE",
