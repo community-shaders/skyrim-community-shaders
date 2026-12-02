@@ -226,6 +226,14 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.FogPosition = vsout.WorldPosition.xyz - EyePosition.xyz;
 	vsout.PreviousWorldPosition = mul(PreviousWorld, previousInputPosition);
 
+#	if defined(PHYSICAL_SKY) && defined(TEX) && defined(CLOUDS)
+	// The pixel shader would output these layers fully transparent; place them outside the clip volume
+	// so they are never rasterised. Reflection draws still run: Cloud Shadows builds its occlusion from them.
+	if (SharedData::physSkyData.enabled && !SharedData::physSkyData.enableVanillaClouds &&
+		(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld) && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection))
+		vsout.Position = float4(2, 0, 0, 1);
+#	endif
+
 	return vsout;
 }
 #endif
