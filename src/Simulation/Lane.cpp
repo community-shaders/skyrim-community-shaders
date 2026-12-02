@@ -336,6 +336,9 @@ namespace Simulation::Lane
 			std::atomic<int> g_cellScope{ 0 };
 			std::uint32_t g_playerHandle = 0;                   // the player's handle, for its Ragdoll post physics
 			std::atomic<bool> g_playerRagdollPending{ false };  // the player's Ragdoll post physics waits for the join
+			// Work a plugin moved from the tail's Ragdoll post physics to the join, after the player's (DeferAfterRagdolls).
+			std::atomic<void (*)(void*)> g_afterRagdolls{ nullptr };
+			std::atomic<void*> g_afterRagdollsArg{ nullptr };
 			bool g_flipPatched = false;                         // Main::Update's TexcoordOffset flip is CS's (BeginPass, the join)
 
 			struct Stats
@@ -1197,6 +1200,8 @@ namespace Simulation::Lane
 						RagdollActor::func(g_playerHandle, 0, 0, 0);
 						g_stats.playerRagdolls.fetch_add(1, std::memory_order_relaxed);
 					}
+					if (const auto call = g_afterRagdolls.exchange(nullptr, std::memory_order_acq_rel))
+						call(g_afterRagdollsArg.load(std::memory_order_relaxed));
 					for (auto n = g_deferred[kVmRenderSafe].exchange(0); n; --n)
 						JobStub<kVmRenderSafe>::func(nullptr);
 					for (auto n = g_deferred[kIo].exchange(0); n; --n)
@@ -2057,6 +2062,15 @@ namespace Simulation::Lane
 		int paused = 2;
 		if (Tail::g_cellScope.compare_exchange_strong(paused, 1, std::memory_order_acq_rel))
 			Tail::ResumeCellWriter();
+	}
+
+	bool DeferAfterRagdolls(void (*a_call)(void*), void* a_arg) noexcept
+	{
+		if (!Tail::g_stepAsync.load(std::memory_order_acquire) || Tail::OnMainThread())
+			return false;
+		Tail::g_afterRagdollsArg.store(a_arg, std::memory_order_relaxed);
+		Tail::g_afterRagdolls.store(a_call, std::memory_order_release);
+		return true;
 	}
 
 	void OpenReadWindow()

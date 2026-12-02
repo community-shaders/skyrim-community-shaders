@@ -80,6 +80,15 @@ namespace Simulation::Physics
 	/** @brief Main thread: ends a QuietBegin that returned true. */
 	void QuietEnd() noexcept;
 
+	/**
+	* @brief Main thread, async: a plugin's main-thread work that uses the Havok world begins (Compat/Precision.h). Waits while the
+	* tail's step proper runs, and no step proper starts until PluginEnd. True if it holds the step off; a_waitedNs gets the wait.
+	*/
+	bool PluginBegin(std::uint64_t& a_waitedNs) noexcept;
+
+	/** @brief Main thread: ends a PluginBegin that returned true. */
+	void PluginEnd() noexcept;
+
 	/** @brief Main thread, async: it sleeps (the update-rate cap's wait) until IdleEnd; a tail step held for a player phase may start. */
 	void IdleBegin() noexcept;
 	void IdleEnd() noexcept;

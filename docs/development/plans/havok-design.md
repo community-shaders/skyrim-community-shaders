@@ -392,7 +392,7 @@ at n80; 0 unlocked accesses in S0's watch outside the listed and journaled ones;
   the DLL is loaded), (b) S2 off while it is loaded, (c) accept the race. Recommended (a). Its bumper is a known native issue already.
 - **U-H3. Plugins not in the lab that call Havok directly** (Precision, PLANCK, SmoothCam, TDM): recommended S2 off while a listed
   DLL is loaded, until each is checked. **Kept automatic** (user, 2026-12-02). SmoothCam and TDM were checked and left the list
-  (decision 350); why Precision stays is in [external-mod-requirements.md](../external-mod-requirements.md#precision).
+  (decision 350); Precision left it with compat hooks ([precision.md](precision.md)).
 - **U-H4. Multithreaded Havok as a default** (S3): it changes the solver's ordering, so stacks and ragdolls can settle
   differently. Only the user turns it on by default. **Left off** (user, 2026-12-02).
 - **U-H5. A physics tick decoupled from the lane** (S4): physics at a fixed rate with interpolated display. Not planned.
