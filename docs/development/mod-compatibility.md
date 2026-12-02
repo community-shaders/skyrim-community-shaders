@@ -165,7 +165,7 @@ substantial change).
 | moreHUD | A | labels and version line drawn | every `start` and `bow-aim` shot |
 | dMenu + imGui Icons | B3 | ImGui set up, never opened | `nv-dmenu` |
 | Better Third Person Selection | A | loads; Scaleform only | `r1-*`, `nv-rest` |
-| FLICK | B3 after the fix; before it, native crashed | refused at init, draws nothing | main's `cr-nvk`, `nv-flick`, `nv-imgui`, `r1-native-vulkan` |
+| FLICK | C3: missing from guest's shot, crashes native | native stops at device creation with a message naming FLICK | main's `cr-nvk`, `nv-flick`, `nv-imgui`, `r1-native-vulkan`, `r3-*`, `r4-*` |
 | Simple Wearable Lanterns | A expected (engine light on an armour) | see Lantern below | `r1-*` |
 | DynDOLOD DLL | A (idle) | loads; nothing to do without DynDOLOD output | `r1-*` |
 
@@ -232,10 +232,16 @@ substantial change).
     `ImGui::End` (+0x10759E, `nv-flick`);
   - just after `[ORG native] FUCK.dll calls ID3D11DeviceContext::DrawIndexed`. Native's device makes its resources and maps
     its buffers, but its draws fail.
-- FLICK's init (`Renderer::CreateD3DAndSwapChain`, from its PDB) bails, logs and leaves ImGui uninitialised when
-  `IDXGISwapChain::GetDesc` fails, and its draw then returns at once.
-- The fix, `src/Compat/Flick.cpp`: native's swap chain refuses that one call to FLICK's module. FLICK then loads and draws
-  nothing, like the other overlays in native.
+- Making its init fail does not help. FLICK's init (`Renderer::CreateD3DAndSwapChain`, from its PDB) bails when
+  `IDXGISwapChain::GetDesc` fails, and its draws then stop. But its input hook still calls `ImGui::GetMousePos` with no ImGui
+  context and crashes at the main menu (FUCK.dll+0x10AD17, `r3-native-vulkan`, `r3-native-d3d12`, both with that refusal).
+- What CS does, in `src/Compat/Flick.cpp`: with FLICK loaded, native mode stops at device creation with a message that names
+  FLICK and says to disable it for native, as it stops for anything else that still needs DXVK. It no longer crashes at a
+  random point (`r4-nv-flick`).
+- Guest: FLICK's menu opens (its cursor shows) but its window is missing from guest's `flick` shot. d3d11 shows it
+  (`r3-d3d11`, `r3-guest`). FLICK draws in the menus' PostDisplay on whatever D3D11 target is bound. Guest's shot reads the
+  graph's framebuffer slot, so whether the window reaches the screen in guest is not checked. If it does not, the guest fix
+  (sub-category 2) is to bind the target guest composites as the UI while foreign PostDisplay hooks run.
 - To draw in native it needs the overlay API. It already hands out an ImGui context, so CS could draw its `ImDrawData`.
 
 **Detection Meter and dMenu.**
@@ -243,13 +249,18 @@ substantial change).
 - Native passes with each alone (`nv-dm`, `nv-dmenu`): ImGui sets up on native's device and draws nothing while the meter or
   the menu is hidden.
 - Neither could be shown in the runs: sneaking and dMenu's Home key go through the device poll.
-- Refusing them the swap chain's description, as for FLICK, does not work. Detection Meter's released build shows a message
-  box when the read fails, and that stops the game at load (`r2-nv`, an earlier build of this batch).
+- Refusing them the swap chain's description does not work. Detection Meter's released build shows a message box when the
+  read fails, and that stops the game at load (`r2-nv`, an earlier build of this batch).
+- Detection Meter draws in `HUDMenu::PostDisplay` like FLICK, so in guest it may be missing like FLICK's window. It could not be
+  shown to check.
 - When one does show in native, its draws fail; whether that crashes like FLICK is not checked. Approach: the overlay API.
 
-**Lantern.** The config equips QwibLantern (27000d63 in this load order) and places one on the ground (the `lantern` shot).
-With SmoothCam the camera is too close to see the hip.
+**Lantern.** QwibLantern is 27000d63 in this load order: "Iron Lantern was equipped" and the item shows in the `lantern`
+shot (`r3-d3d11`, `r3-guest`). With SmoothCam the camera is too close to see the hip, so its light was not compared.
+
+**SmoothCam's arc.** No arc shows in any mode's `bow-aim` shot, d3d11 included, so the arc was not compared across modes.
 
 **Proposed decision-log line:** "SmoothCam leaves the async Havok block list (its casts run only in the player phase;
-nv-sc-async ran async with it). Native refuses FLICK the swap chain's description, so it skips its ImGui init instead of
-crashing. D3D11 overlays (SmoothCam, Detection Meter, dMenu, FLICK) draw nothing in native until the overlay API."
+nv-sc-async ran async with it). Native stops at device creation with FLICK loaded, naming it (its ImGui crashes there
+whether its init succeeds or not). D3D11 overlays (SmoothCam, Detection Meter, dMenu) draw nothing in native until the
+overlay API."

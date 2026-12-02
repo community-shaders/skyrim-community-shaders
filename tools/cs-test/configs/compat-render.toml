@@ -6,7 +6,9 @@
 # 27000d63 in this load order) and one placed on the ground for the lantern shot, and a coc into Dragonsreach. Detection
 # Meter (sneaking) and dMenu (Home) are not opened: their input hooks sit on the device poll, which the key step's events do
 # not pass. Compose it with a mode: d3d11+compat-render, guest+compat-render, native-vulkan+compat-render,
-# native-d3d12+compat-render. With --set build.cs_off=true it is the load check without CS (no steps run then).
+# native-d3d12+compat-render. Native mode stops at start with FLICK loaded (mod-compatibility.md), so a native run that
+# should reach the world sets game.mods_on to this list without "Compat - FLICK". With --set build.cs_off=true it is the load
+# check without CS (no steps run then).
 extends = ["base"]
 
 [run]

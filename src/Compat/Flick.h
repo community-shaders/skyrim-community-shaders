@@ -1,22 +1,17 @@
 #pragma once
 
+#include <string_view>
+
 // FLICK (FUCK.dll), an ImGui menu framework. It sets up ImGui with imgui_impl_dx11 on the game's device in its hook after the
-// engine's D3D init (AE 77226), reading the swap chain's description there first, and draws from its HUDMenu and CursorMenu
-// PostDisplay hooks and its Present hook. In native mode its resources are made but its draws fail (tripwire handles), and its
-// next ImGui frame crashes (ImGui::ItemAdd or ImGui::End, FUCK.dll+0x10DF25 / +0x10759E). When FLICK cannot read the swap
-// chain's description it logs that, leaves ImGui uninitialised and skips its draws from then on. Native mode therefore refuses
-// it that description: FLICK stays loaded and draws nothing.
-//
-// Detection Meter and dMenu use the same pattern but are not refused: Detection Meter's released build shows a message box
-// when the read fails, which stops the game, and neither crashed in native (they draw only while their meter or menu shows).
-// The way to draw any of them in native is an overlay API (org-extension-api-notes.md, "An overlay pass after the UI";
-// mod-compatibility.md).
+// engine's D3D init (AE 77226), and draws from its HUDMenu and CursorMenu PostDisplay hooks and its Present hook. Native mode
+// has no D3D11 for it: its resources are made but its draws fail (tripwire handles), and its next ImGui frame crashes
+// (ImGui::ItemAdd or ImGui::End, FUCK.dll+0x10DF25 / +0x10759E). Refusing it the swap chain's description, which makes it skip
+// its ImGui init, only moves the crash: its input hook then calls ImGui::GetMousePos with no ImGui context (FUCK.dll+0x10AD17,
+// at the main menu). So native mode stops at device creation with a message that names FLICK, as it does for anything else
+// that still needs DXVK (mod-compatibility.md).
 
 namespace Compat::Flick
 {
-	/**
-	 * @brief Any thread: whether native mode's swap chain refuses its description to the code at a_caller, because it is FLICK's.
-	 * Logs the first refusal. The swap chain asks only in native mode.
-	 */
-	bool RefuseNativeSwapChainDesc(const void* a_caller);
+	/** @brief Main thread, at native mode's device creation: why native mode cannot run with FLICK, or empty when FLICK is not loaded. */
+	std::string_view NativeBlocker();
 }

@@ -1,5 +1,4 @@
 #include "RenderGraph/Engine/Tripwire/TripwireHandles.h"
-#include "Compat/Flick.h"
 #include "Snapshot/EngineReads.h"
 
 #include <d3d11_4.h>
@@ -1533,11 +1532,8 @@ namespace RenderGraph::Engine::Tripwire
 		if (!a_out)
 			return E_INVALIDARG;
 		// After a resize the native swap chain's size and format are the current ones.
-		if (const auto* native = NativeOf(core); native && native->getDesc) {
-			if (Compat::Flick::RefuseNativeSwapChainDesc(_ReturnAddress()))
-				return DXGI_ERROR_INVALID_CALL;
+		if (const auto* native = NativeOf(core); native && native->getDesc)
 			return native->getDesc(a_out);
-		}
 		*a_out = desc;
 		return S_OK;
 	}

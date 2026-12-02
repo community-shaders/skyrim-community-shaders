@@ -1,4 +1,5 @@
 #include "RenderGraph/Engine/Native/Native.h"
+#include "Compat/Flick.h"
 
 #include <mutex>
 #include <set>
@@ -4828,6 +4829,8 @@ namespace RenderGraph::Engine::Native
 			Fail("a second device", "the game asked for a second D3D11 device; native mode makes one");
 		if (!a_desc || !a_swapChain || !a_device || !a_context)
 			Fail("the game's device creation", "D3D11CreateDeviceAndSwapChain was called without a swap chain, a device or a context");
+		if (const auto why = Compat::Flick::NativeBlocker(); !why.empty())
+			Fail("FLICK", why);
 
 		auto* state = new NativeState();
 		state->adapter.copy_from(a_adapter);
