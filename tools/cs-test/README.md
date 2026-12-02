@@ -146,6 +146,7 @@ The shipped configs:
 | `land-cocs` | five rounds of Dragonsreach and a coc back out, then frustum and occlusion culling: wrong placement rows after cocs (the frame audit names them); native Vulkan |
 | `graph-switches` | twelve cocs between Dragonsreach (DCLF's CPU pipeline) and Whiterun (GPU-driven), each attaching staged DCLF graphs at a load hold's release; no shots; `native-vulkan+graph-switches` |
 | `menu-scenes`, `menu-scenes-features-off` | the menu scenes in a load and in the world (loading model, inventory item, journal, stats), a shot in each; `-features-off` turns Terrain Blending and Dynamic Cubemaps off at boot, so menu draws must wait for shaders compiled on demand; compose them with `native-vulkan` or `guest` |
+| `menu-console-journal` | the console opened and closed, then the journal; the exit bursts fail when the world after a menu is not its settled self (`max_unsettled`), the grey world of `plans/menuflash.md`; compose it with `native-vulkan` or `native-d3d12` |
 | `menu-main`, `menu-main-load`, `menu-loading`, `menu-loadscreens`, `menu-items`, `menu-lockpick`, `menu-book`, `menu-ui`, `map`, `map-local`, `facegen` | the other menus and frame kinds: the main menu, its load, every load screen model, inventory items, lockpicking, a book, the CS menu (`cs-ui-expect`), the world and local maps, RaceMenu's face |
 | `perf-taa`, `perf-dragonsreach` | frame-rate samples between `mark` steps (`start`, `end`); set `game.uncapped = true` for timing; read the `[Perf]` lines and the render thread's stats line; compose them with a mode |
 | `flicker-scenes` | a 60-frame burst (see Bursts and flicker) in each pinned still scene: the autoloaded save (grass, trees, shadows), the sky above it, Riverwood's river down and along it (water), Whiterun (shadows) and Dragonsreach (an interior), with `expect.flicker` limits; compose it, `d3d11+flicker-scenes` (the reference), `guest+flicker-scenes`, `native-vulkan+flicker-scenes`, `native-vulkan+flicker-scenes+cap30`, and with `--set game.uncapped=true` |
@@ -302,6 +303,11 @@ min_frames = 50         # optional: frames with a grid
 [expect.flicker.bursts.river]
 max_spike = 35          # optional: one burst's own limits, over the shared ones (real motion, documented in the config)
 ```
+
+- `max_unsettled` (a share, 0-1, usually per burst): from frame 1 on, the share of 40x40-pixel tiles whose mean luma is more than
+  20 off the burst's last frame may not pass it. For bursts of a still scene taken as a menu closes: a wrong state that holds
+  for many frames does not come back at once, so the flicker spike misses it (`plans/menuflash.md`). The result's `unsettled`
+  names the worst frame and how many frames had more than 5% of the tiles off.
 
 - The game (`src/Features/Screenshot/Burst.*`, `ScreenshotFeature::StepBurst`) takes the next Presents from the first that renders the
   step's snapshot or newer, one capture a Present. Graph modes (guest and native) copy each frame into a ring of twelve readback

@@ -132,3 +132,12 @@ shot_refs = ["world", "inventory-item", "journal", "stats"]   # not loading-mode
 [expect.flicker]
 max_spike = 20
 max_tiles = 8
+
+# The world after a menu closes looks like the burst's settled last frame from its first frame on: the game is paused behind
+# the menu and AI is off. A wrong state that holds for many frames is no flicker (native drew the world untextured for 2-20
+# frames after the journal, plans/menuflash.md). The stats menu fades in from black in every mode, so exit-stats has no limit.
+[expect.flicker.bursts.exit-inventory]
+max_unsettled = 0.1
+
+[expect.flicker.bursts.exit-journal]
+max_unsettled = 0.1
