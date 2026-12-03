@@ -618,6 +618,8 @@ namespace DCLF
 			a_context->VSGetConstantBuffers(9, 2, boneBuffers);
 			const std::uint32_t rows = tables.boneRows[index];
 			const auto palette = PaletteRowsOf(tables.boneOffset[index], rows);
+			// A block drawn blended (presentation interpolation): its newest sample is what the engine holds.
+			const auto* newest = FrameValues::Get().NewestPalette(tables.boneOffset[index], rows);
 			auto check = [&](ID3D11Buffer* a_buffer, std::uint32_t a_first, const char* a_what) {
 				++boneChecks;
 				const auto mapped = a_buffer ? lastMappedAny.find(a_buffer) : lastMappedAny.end();
@@ -626,7 +628,7 @@ namespace DCLF
 					NoteMismatch(fmt::format("{} {}: no mapped palette to compare (buffer {}, {} rows)", Describe(geometry), a_what, fmt::ptr(a_buffer), rows));
 					return;
 				}
-				const auto* ours = (*framePalettes)[a_first].v;
+				const auto* ours = newest && a_first == palette.current ? newest[0].v : (*framePalettes)[a_first].v;
 				if (std::memcmp(mapped->second, ours, std::size_t(rows) * 16) != 0) {
 					++boneMismatches;
 					const auto* native = static_cast<const float*>(mapped->second);
@@ -635,7 +637,9 @@ namespace DCLF
 				}
 			};
 			check(boneBuffers[1], palette.current, "Bones (b10)");
-			check(boneBuffers[0], palette.previous, "PreviousBones (b9)");
+			// A blended block's previous half is what the last render drew, not the engine's previous update.
+			if (!newest)
+				check(boneBuffers[0], palette.previous, "PreviousBones (b9)");
 			for (auto* buffer : boneBuffers) {
 				if (buffer)
 					buffer->Release();
@@ -861,10 +865,14 @@ namespace DCLF
 				Describe(geometry), key.vertexDescriptor, key.pixelDescriptor, state->modifiedVertexDescriptor, state->modifiedPixelDescriptor,
 				a_pass->passEnum, a_pass->shaderProperty ? a_pass->shaderProperty->flags.underlying() : 0ull));
 		}
-		if (const auto* frameRows = FrameValues::Get().RowsIfDone(); frameRows && static_cast<std::size_t>(index) < frameRows->size() &&
-																	 !SameTransform((*frameRows)[index].world, geometry->world)) {
-			mismatch = true;
-			NoteMismatch(fmt::format("{} world transform differs from the frame's placement row", Describe(geometry)));
+		// A row drawn blended (presentation interpolation) compares its newest sample, which is what the engine holds.
+		if (const auto* frameRows = FrameValues::Get().RowsIfDone(); frameRows && static_cast<std::size_t>(index) < frameRows->size()) {
+			const float* newestWorld = FrameValues::Get().NewestWorld(static_cast<std::uint32_t>(index));
+			const auto& world = newestWorld ? *reinterpret_cast<const float(*)[12]>(newestWorld) : (*frameRows)[index].world;
+			if (!SameTransform(world, geometry->world)) {
+				mismatch = true;
+				NoteMismatch(fmt::format("{} world transform differs from the frame's placement row", Describe(geometry)));
+			}
 		}
 		if (!mismatch && !otherTechnique && !CompareMaterial(geometry, object.materialIndex)) {
 			mismatch = true;

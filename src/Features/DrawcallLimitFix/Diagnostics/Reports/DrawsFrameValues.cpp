@@ -29,6 +29,9 @@ namespace DCLF::Reports
 		if (c.stillRows || c.stillBlocks || c.aheadUploads || c.heldBack)
 			line += fmt::format("; {} rows and {} palette blocks drawn still (repeats), {} uploads sent a later ticket's rows, {} held a later ticket's back",
 				c.stillRows, c.stillBlocks, c.aheadUploads, c.heldBack);
+		if (c.blendRows || c.blendBlocks || c.blendMade)
+			line += fmt::format("; presentation blend: {:.1f} rows and {:.1f} palette blocks a frame, {} entries made, {} discontinuities, {:.0f} us a frame",
+				c.blendRows / n, c.blendBlocks / n, c.blendMade, c.blendBreaks, c.blendUs / n);
 		// Late poses. Hidden nodes found, and the plans and rows they shrank.
 		if (const auto late = LatePoses::TakeReport(); !late.empty())
 			line += "; " + late;
