@@ -510,9 +510,13 @@ void SkyLightning::Update(PhysicalSky& physicalSky, const std::string& currentWo
 	if (time > previousTime && pendingPhase == Phase::Idle && time >= nextEvent &&
 		(phase == Phase::Idle || phase == Phase::Flashing) && remaining <= leadTime &&
 		(replay || (automatic && eventHazard + rate * leadTime >= targetHazard))) {
-		// A seeded trigger starts its event from the seed, whatever the frames before it drew.
-		if (triggerSeed)
+		// A seeded trigger starts its event from the seed, whatever the frames and discharges before it drew. The generation seeds
+		// the GPU source query, so the event is generation 1, and an older ground pick must not match it.
+		if (triggerSeed) {
+			generation = 0;
+			groundPick.store(nullptr, std::memory_order_release);
 			randomState = std::exchange(triggerSeed, 0u);
+		}
 		const float kind = Random() * 100.f;
 		pendingGrounded = kind < settings.lightning.groundChance;
 		pendingCloudBase = kind < settings.lightning.groundChance + settings.lightning.cloudBaseChance;
