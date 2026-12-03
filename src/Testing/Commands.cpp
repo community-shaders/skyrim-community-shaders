@@ -13,6 +13,7 @@
 #include "Features/ScreenshotFeature.h"
 #include "Features/Upscaling.h"
 #include "Globals.h"
+#include "Input/InputThread.h"
 #include "Menu.h"
 #include "Profiler.h"
 #include "RenderGraph/Engine/Bink/Bink.h"
@@ -111,6 +112,35 @@ namespace Testing
 				g_lookSteadyY.store(y, std::memory_order_release);
 				g_lookSteady.store(x, std::memory_order_release);
 			}
+			return true;
+		}
+
+		/**
+		 * @brief "mouse": <x>[,<y>] adds mouse counts to the input thread's totals once, as the device would (x right, y down), or
+		 * rate:<x>[,<y>] adds them continuously, in counts a second (0 stops). Unlike "look", the counts reach the game through its mouse
+		 * read, so the render side sees them before the game's next poll. Native only (the input thread); background-safe.
+		 */
+		bool StartMouse(const std::string& a_arg, std::string& a_error)
+		{
+			if (!Input::Thread::Running()) {
+				a_error = "the input thread is not running (native mode only)";
+				return false;
+			}
+			const bool rate = a_arg.starts_with("rate:");
+			const std::string digits = rate ? a_arg.substr(5) : a_arg;
+			std::int32_t x = 0, y = 0;
+			const char* const digitsEnd = digits.data() + digits.size();
+			auto result = std::from_chars(digits.data(), digitsEnd, x);
+			if (result.ec == std::errc{} && result.ptr != digitsEnd && *result.ptr == ',')
+				result = std::from_chars(result.ptr + 1, digitsEnd, y);
+			if (result.ec != std::errc{} || result.ptr != digitsEnd) {
+				a_error = fmt::format("'{}' is not <x>[,<y>] or rate:<x>[,<y>]", a_arg);
+				return false;
+			}
+			if (rate)
+				Input::Thread::SetInjectRate(x, y);
+			else
+				Input::Thread::Inject(x, y);
 			return true;
 		}
 
@@ -1172,6 +1202,7 @@ namespace Testing
 			RegisterCommand("move", [](const std::string& a_arg, std::string& a_error) { return ParseMotion(a_arg, moving, a_error); });
 			RegisterCommand("turn", [](const std::string& a_arg, std::string& a_error) { return ParseMotion(a_arg, turning, a_error); });
 			RegisterCommand("look", StartLook);
+			RegisterCommand("mouse", StartMouse);
 			RegisterCommand("route", StartRoute);
 			RegisterCommand("signal", [](const std::string& a_arg, std::string&) {
 				auto& registry = Commands();
