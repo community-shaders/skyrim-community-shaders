@@ -379,6 +379,10 @@ namespace DCLF::Features::Sky::Native
 			BatchInputs inputs;
 			State* state = nullptr;
 			RE::NiPoint3 posAdjust, previousPosAdjust, eye;
+			// Native's main view and sun query: the snapshot camera's position, where the ticket took the sky root. The sky root follows
+			// the camera, so each object keeps its place relative to it and is drawn around the frame's eye, the drawn camera.
+			bool anchored = false;
+			RE::NiPoint3 snapshotEye;
 			std::array<float, 16> viewProj{};
 			SkyGlobals sky;
 			float skyScale = 0.0f, alphaRef = 0.0f;
@@ -410,6 +414,11 @@ namespace DCLF::Features::Sky::Native
 					posAdjust = { frame.CameraPosAdjust.x, frame.CameraPosAdjust.y, frame.CameraPosAdjust.z };
 					previousPosAdjust = { frame.CameraPreviousPosAdjust.x, frame.CameraPreviousPosAdjust.y, frame.CameraPreviousPosAdjust.z };
 					viewProj = Snapshot::FrameCamera::RowMajor(&frame.CameraViewProj);
+					if (const auto& snapshot = Snapshot::Current()) {
+						const auto& camera = snapshot->cameras.Current(Snapshot::ViewId::Main);
+						anchored = camera.valid;
+						snapshotEye = camera.position;
+					}
 				} else {
 					posAdjust = rss->posAdjust.getEye();
 					previousPosAdjust = rss->previousPosAdjust.getEye();
@@ -661,10 +670,23 @@ namespace DCLF::Features::Sky::Native
 
 			// SetupGeometry's constants.
 			auto& c = a_draw.constants;
-			const auto m = MatrixOf(a_object.world.data(), a_frame.posAdjust);
+			auto world = a_object.world;
+			auto previousWorld = a_object.previousWorld;
+			if (a_frame.anchored) {
+				// The object's place relative to the snapshot's camera, around this render's eye and around the eye the last render drew
+				// with (the previous eye), so the sky moves with the drawn camera and its motion is the camera's turn alone.
+				const RE::NiPoint3 rel{ world[9] - a_frame.snapshotEye.x, world[10] - a_frame.snapshotEye.y, world[11] - a_frame.snapshotEye.z };
+				world[9] = a_frame.posAdjust.x + rel.x;
+				world[10] = a_frame.posAdjust.y + rel.y;
+				world[11] = a_frame.posAdjust.z + rel.z;
+				previousWorld[9] = a_frame.previousPosAdjust.x + rel.x;
+				previousWorld[10] = a_frame.previousPosAdjust.y + rel.y;
+				previousWorld[11] = a_frame.previousPosAdjust.z + rel.z;
+			}
+			const auto m = MatrixOf(world.data(), a_frame.posAdjust);
 			MultiplyTranspose(m, a_frame.viewProj.data(), c.worldViewProj);
 			Transpose(m, c.world);
-			Transpose(MatrixOf(a_object.previousWorld.data(), a_frame.previousPosAdjust), c.previousWorld);
+			Transpose(MatrixOf(previousWorld.data(), a_frame.previousPosAdjust), c.previousWorld);
 			c.eyePosition[0] = a_frame.eye.x - a_frame.posAdjust.x;
 			c.eyePosition[1] = a_frame.eye.y - a_frame.posAdjust.y;
 			c.eyePosition[2] = a_frame.eye.z - a_frame.posAdjust.z;

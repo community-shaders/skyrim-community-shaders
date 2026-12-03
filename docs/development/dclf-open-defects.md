@@ -26,6 +26,14 @@ The fixes below are in the code. No recorded run has yet shown the check that co
     confirm): the test load order's loose meshes hold no `BSTreeNode` (its trees are Nature of the Wild Lands'), and Oculory's
     LOD output adds none, so it stays blocked.
 
+-   **Atmosphere and distant clouds flicker while the player runs (2026-12-03, skyflicker).** In native with Motion Interpolation on,
+    the whole sky dipped on each snapshot's first render and climbed back over its repeats. The camera blended while
+    `CameraPosAdjust` stayed the snapshot's eye, and shaders take the eye to be at the camera-relative origin (Physical Sky's AP
+    shadow, Sky.hlsl, view vectors). The sky root also stayed around the snapshot eye, so clouds shifted every snapshot. The fix makes
+    the drawn camera the frame's eye (`FrameCamera::WriteMain`). The sky root, Grass Collision's bodies and Skylighting's occlusion map
+    follow it (`plans/skyflicker.md`). interp-sky at cap 30 + lane 20: first-render sky step -8.0 -> +0.1 (`skystep.py`; off +0.5).
+    **Check:** the user's movement tests (interp-walk, interp-light and similar) show no sky or cloud flicker.
+
 ## Fixed and confirmed in game
 
 Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Details in `plans/confirm.md`.
@@ -464,13 +472,6 @@ both ways (no overlap, no hole). **Check:** a turn-only run's first `grass draws
     was the second render of a snapshot whose first render was right. **Next:** the pose goes wrong after the record (FrameValues'
     staging, the backings' journal, or the motion vectors under TAA). In an overlapping pair, try `cs.motion_interp=false` and an
     upscaler off, then log the player's palette blocks and rows as uploaded per render.
-
-## Atmosphere and distant clouds flicker while the player runs (2026-12-03)
-
--   **Seen by the user in the movement tests where the player runs some distance** (interp-walk and similar): the atmosphere
-    (sky/fog scattering) flickers, and so do a few distant clouds. Not yet reproduced by a test. To check: bursts on the sky in
-    interp-walk at defaults and at cap 30 + lane 20, with CS_MOTION_INTERP on and off (the camera position now blends while
-    sky and atmosphere inputs may still come from the newest pass), then d3d11 and guest for the same route.
 
 ## Unattributed visual defect: flickering fog-coloured bands in first person
 
