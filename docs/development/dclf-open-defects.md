@@ -66,6 +66,16 @@ The fixes below are in the code. No recorded run has yet shown the check that co
 
 Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Details in `plans/confirm.md`.
 
+-   **Vulkan sun region brighter than D3D11 and D3D12.** Fixed 2026-12-03 (lead vksun, `plans/vksun.md`). Not the sun or glare
+    draws: BasicRHI's Vulkan backend kept a 3D texture's depth as 1, so whole-texture copies took slice 0 only. Exponential Height
+    Fog's froxel history (about 96% of each froxel) kept zeros, so native Vulkan and guest drew a few percent of the fog's in-scatter:
+    the post-water composite added almost no warm haze, the whole sky was bluer and the sun's surroundings brighter. Found with the
+    post-water composite's debug views (medium luminance and fog volumes near zero in Vulkan) and a ladder through the fog's passes
+    (equal with `CS_ORG_FOG_DEBUG=8`, no history). BasicRHI now keeps the depth (`fix/vulkan-3d-depth`). `sun-glare` "sun" rings
+    (15-40 / 40-80 / 80-150 / 150-250 px): native Vulkan 180.1 / 159.1 / 142.0 / 115.6 before (1203-1201 `vs-base`), 173.6 / 153.6 /
+    137.0 / 112.7 after (1203-1326 `vs-fix1`); guest 173.8 / 153.8 / 137.4 / 113.2 after; native D3D12 173.5 / 153.5 / 136.9 /
+    112.6 and d3d11 173.4 / 153.4 / 136.6 / 112.4 (`vs-base`). Every shot and the sky colour match D3D12 within 0.7.
+
 -   **Guest drew no sun glare.** Fixed 2026-12-03 (lead guestglare, `plans/guestglare.md`). The engine drew the glare in its
     post-resolve's last RenderBatches (0x5C006072, AE 106584 +0x605), and in graph mode the engine's context drops every engine
     draw, so guest showed the disc without the halo. No sky claim withheld it. Guest now builds the glare's draw from the pass the
@@ -77,8 +87,8 @@ Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Detail
     native Vulkan 180.0 / 159.0 / 141.9 / 115.4 (1203-1137 `gg-nvk`), native D3D12 173.5 / 153.5 / 136.8 / 112.6 (1203-1139
     `gg-nd12`), d3d11 174.3 / 154.2 / 137.8 / 113.7 and 174.1 / 154.0 / 137.6 / 113.5 (`gg-d3d11`, `gg-d3d11b`). Guest matches
     native Vulkan within 0.3. Both Vulkan modes stay about 5 brighter around the sun than d3d11 and native D3D12 while the "away"
-    shot matches, so it is a Vulkan-wide difference near the sun, not guest's (see "Vulkan sun region brighter" under Graph-mode
-    port gaps). Native is unchanged: its rings equal sunglare's `sg-final`.
+    shot matches, so it is a Vulkan-wide difference near the sun, not guest's (fixed since:
+    "Vulkan sun region brighter" above). Native is unchanged: its rings equal sunglare's `sg-final`.
 
 -   **NPC self-shadowing flickering in the many-NPC scene (focus shadows).** Fixed 2026-12-03 (lead crowdshadow,
     `plans/crowdshadow.md`). Native's actor pre-cull (S6) read NPC root bounds live while the simulation lane rebuilt them, saw
@@ -620,14 +630,6 @@ refuses each, so they join instead of being registered by the engine every frame
 ## Graph-mode port gaps
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
-
--   **Vulkan sun region brighter than D3D11 and D3D12** (found by leads sunglare and guestglare). With Physical Sky off
-    (`sun-glare`), guest and native Vulkan draw the sun's rings about 6 / 5 / 4.5 / 2.5 brighter than d3d11 at 15-40 / 40-80 /
-    80-150 / 150-250 px (1203-1137 `gg-fix2` and `gg-nvk` against `gg-d3d11b`). Native D3D12 matches d3d11 within 0.6, and
-    the "away" shot matches in every mode, so it is not exposure. Before guest drew the glare its inner ring was already 4 brighter,
-    so part of it is the disc's edge. The same Sky.hlsl programs are drawn in both native backends. **Next:** compare the glare's
-    and the disc's draws alone in native Vulkan and native D3D12 (one shot each with the glare client off, then the disc's
-    pixel values), to find whether SPIR-V's form of the sun or glare pixel stage differs from DXIL's.
 
 -   **A refraction toggle's first "on" can draw skin opaque and untextured for several seconds.** The first SetRefraction on the
     player asks for Lighting pipelines that precompile does not hold; until they build (6 s on a loaded lab) the head, body and
