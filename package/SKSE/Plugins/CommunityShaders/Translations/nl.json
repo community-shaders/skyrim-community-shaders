@@ -4112,7 +4112,6 @@
     "feature.skin.wetness_perlin_noise_persistence": "Persistentie Perlin-ruis nattigheid",
     "feature.skin.wetness_perlin_noise_scale": "Schaal Perlin-ruis nattigheid",
     "feature.skin.workspace_textures": "Texturhulpmiddelen",
-    "feature.sky_sync.add_current_worldspace": "Huidige wereldruimte toevoegen ({name})",
     "feature.sky_sync.crescent_intensity": "Intensiteit sikkel",
     "feature.sky_sync.custom_angle": "Aangepaste hoek",
     "feature.sky_sync.custom_angle_tooltip": "Stel een aangepaste hoek in voor het traject van de zon.",
@@ -4166,7 +4165,6 @@
     "feature.sky_sync.moon_light_source_tooltip": "Kies welke maan 's nachts schaduwen werpt.",
     "feature.sky_sync.name": "Sky Sync",
     "feature.sky_sync.new_moon_intensity": "Intensiteit nieuwe maan",
-    "feature.sky_sync.remove_worldspace_tooltip": "Uit de lijst verwijderen",
     "feature.sky_sync.shadow_transition_duration": "Duur overgang schaduw",
     "feature.sky_sync.shadow_transition_duration_tooltip": "Hoe lang (in speltijdeenheden) de schaduwrichting nodig heeft om tussen bronnen te vervagen. 300 = ongeveer 15 seconden bij timescale 20.",
     "feature.sky_sync.sun_path": "Zonnepad",
@@ -4177,7 +4175,6 @@
     "feature.sky_sync.sun_path_vanilla": "Vanilla",
     "feature.sky_sync.use_alternate_sun_path": "Alternatief zonnepad gebruiken",
     "feature.sky_sync.use_alternate_sun_path_tooltip": "Berekent de zonnepositie op basis van tijd van de dag en seizoen, in plaats van de vanilla-beweging.",
-    "feature.sky_sync.worldspace_editor_id": "Editor-ID wereldruimte",
     "feature.skylighting.description": "Simuleert realistische omgevingsverlichting door hemelocclusie en richtingsgebonden verlichting te berekenen, voor nauwkeurigere en natuurlijkere verlichting in buitenomgevingen.",
     "feature.skylighting.diffuse_min_visibility": "Minimale zichtbaarheid diffuus",
     "feature.skylighting.key_feature_1": "Berekening van hemelocclusie voor omgevingsverlichting",
@@ -5672,5 +5669,8 @@
     "ui.subrect.size_uv": "Grootte UV (B, H)",
     "ui.table_filter.all_columns": "Alle kolommen",
     "ui.table_filter.filter_tooltip": "Filter de tabel op de geselecteerde kolom. Hoofdletterongevoelig.",
-    "ui.table_filter.search_in": "Zoeken in"
+    "ui.table_filter.search_in": "Zoeken in",
+    "ui.worldspace_list.add_current": "Huidige wereldruimte toevoegen ({name})",
+    "ui.worldspace_list.editor_id": "Editor-ID wereldruimte",
+    "ui.worldspace_list.remove_tooltip": "Uit de lijst verwijderen"
 }

@@ -137,16 +137,16 @@ float3 CalculateWindDisplacement(VS_INPUT input, float windTimer)
 }
 
 #	ifdef GRASS_LIGHTING
-// Grass meshes are rooted at the model origin.
+// The bounds fallback marks the canopy fully exposed.
 float GetCanopyHeight(VS_INPUT input, float canopyHeight)
 {
-	return saturate(input.Position.z / max(canopyHeight, 1.0));
+	return canopyHeight < 0.0 ? 1.0 : saturate(input.Position.z / max(canopyHeight, 1.0));
 }
 
 // A pivot below the root gives the clump a dome-shaped normal field.
 float3 GetClumpNormal(VS_INPUT input, float3x3 world3x3, float canopyHeight)
 {
-	return mul(world3x3, input.Position.xyz + float3(0, 0, 0.5 * max(canopyHeight, 1.0)));
+	return mul(world3x3, input.Position.xyz + float3(0, 0, 0.5 * max(abs(canopyHeight), 1.0)));
 }
 
 float4 GetMSPosition(VS_INPUT input, float3x3 world3x3)
@@ -816,9 +816,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	[branch] if ((PBRFlags & PBR::Flags::HasEmissive) != 0)
 	{
 		float3 glowColor = ColorManagement::TextureToWorking(TexEmissiveSampler.SampleBias(SampEmissiveSampler, uv, SharedData::MipBias).xyz, true) * SharedData::linearLightingSettings.glowmapMult;
-		float3 emitVertexColor = ColorManagement::PBRVertexColorToLinear(input.Color.xyz);
-		float emitVertexAO = max(max(emitVertexColor.r, emitVertexColor.g), emitVertexColor.b);
-		emitVertexColor = emitVertexAO == 0.0f ? 1.0f : emitVertexColor * lerp(1 / max(emitVertexAO, 1e-4), 1, SharedData::truePBRSettings.VertexAOStrength);
+		float3 emitVertexColor = PBR::ApplyVertexAOStrength(ColorManagement::PBRVertexColorToLinear(input.Color.xyz), SharedData::truePBRSettings.VertexAOStrength);
 		emitVertexColor = Color::LinearSRGBToWorking(emitVertexColor);
 		glowColor *= PBRParams1.z;
 		directColor += Color::LinearToPBRMaterial(glowColor) * Color::LinearToPBRMaterial(emitVertexColor);
