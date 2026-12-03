@@ -172,20 +172,14 @@ namespace DCLF
 								i.readyModes[OcclusionModeOf(v)] = true;
 							}
 							// Import now, in the maps' import order. A later import would rebuild the graph mid-play.
-							using T = RE::RENDER_TARGETS_DEPTHSTENCIL;
 							for (const auto map : Extensions::ShadowViewsSet().importOrder) {
 								const auto v = static_cast<std::uint32_t>(map);
 								const auto& entry = Extensions::OcclusionMapOf(v);
 								if (!entry.registered)
 									continue;
-								if (entry.target == Api::OcclusionTarget::EngineMask) {
-									(void)i.ImportShadowDepth(OcclusionDepthTarget(v), T::kPRECIPITATION_OCCLUSION_MAP);
-									continue;
-								}
-								Api::OcclusionTargetImport request;
-								entry.importTarget(request);
-								if (request.supplied)
-									(void)i.ImportDepthTexture(OcclusionDepthTarget(v), request.texture, request.view, T::kPRECIPITATION_OCCLUSION_MAP, request.graph);
+								ID3D11Texture2D* texture = nullptr;
+								ID3D11DepthStencilView* dsv = nullptr;
+								(void)i.ImportOcclusionTarget(v, texture, dsv);
 							}
 						}
 					i.NoteCapability(false, "the casters' and occlusion maps' modes and the catalog set up");

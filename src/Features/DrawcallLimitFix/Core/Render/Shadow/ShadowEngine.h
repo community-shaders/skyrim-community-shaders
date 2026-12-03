@@ -187,6 +187,11 @@ namespace DCLF
 		bool SetupShadow();
 		bool ImportShadowDepth(std::uint32_t a_index, std::uint32_t a_target);
 		/**
+		 * @brief Imports occlusion map a_view's own target and gives its texture and depth view. A feature's texture (an ImportedTexture
+		 * map) comes from the map's importTarget, the engine's mask from depth target 10. False when the target is missing.
+		 */
+		bool ImportOcclusionTarget(std::uint32_t a_view, ID3D11Texture2D*& a_texture, ID3D11DepthStencilView*& a_dsv);
+		/**
 		 * @brief Imports a texture as depth target a_index. For a graph-owned target, pass a_graph
 		 * so the same image is not imported twice.
 		 */

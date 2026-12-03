@@ -1141,6 +1141,33 @@ namespace DCLF
 		return ImportDepthTexture(a_index, data.texture, data.views[0], a_target);
 	}
 
+	bool ShadowEngine::ImportOcclusionTarget(std::uint32_t a_view, ID3D11Texture2D*& a_texture, ID3D11DepthStencilView*& a_dsv)
+	{
+		a_texture = nullptr;
+		a_dsv = nullptr;
+		constexpr auto target = static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kPRECIPITATION_OCCLUSION_MAP);
+		const auto& map = Extensions::OcclusionMapOf(a_view);
+		if (map.target == Api::OcclusionTarget::ImportedTexture) {
+			// The feature's own texture. Native lends it no slot of the engine's depth table, so target 10 holds the engine's mask there.
+			if (!map.importTarget)
+				return false;
+			Api::OcclusionTargetImport request;
+			map.importTarget(request);
+			if (!request.supplied)
+				return false;
+			a_texture = request.texture;
+			a_dsv = request.view;
+			return ImportDepthTexture(OcclusionDepthTarget(a_view), request.texture, request.view, target, std::move(request.graph));
+		}
+		auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
+		if (!renderer)
+			return false;
+		const auto& data = renderer->GetDepthStencilData().depthStencils[target];
+		a_texture = data.texture;
+		a_dsv = data.views[0];
+		return ImportDepthTexture(OcclusionDepthTarget(a_view), data.texture, data.views[0], target);
+	}
+
 	bool ShadowEngine::ImportDepthTexture(std::uint32_t a_index, ID3D11Texture2D* a_texture, ID3D11DepthStencilView* a_view, std::uint32_t a_label,
 		std::shared_ptr<org::ExternalTextureResource> a_graph)
 	{
