@@ -103,7 +103,8 @@ correct; nothing else changes.
 All `native-vulkan+loadframes` unless named. Base stage `dir3` (653a38a80): `lf-base-a`..`d`, `lf-base-noi-e`/`f`
 (`cs.motion_interp=false`), `guest+loadframes` `lf-base-g-a`/`b`, `lf-pair-a`/`b`, `lf-pairnoi-a`/`b`. Instrumented stage `lf`:
 `lf-t1-a`/`b`, `lf-t2-a`..`c`, `t3-0`..`3`, `t4-0`..`2` (`run.affinity=4`), `t5-0`/`1`, `native-vulkan+stall-run` `lf-seams`.
-Stage `lf` deleted.
+Final build (da3c5b6f2, no temporary logging): `guest+quick`, `native-vulkan+quick`, `native-d3d12+quick` passed
+(`lf-q-*`). d3d11 has no DCLF and no Extended Materials change beyond the identical DXBC. Stage `lf` deleted.
 
 ## Proposed decision-log line
 
