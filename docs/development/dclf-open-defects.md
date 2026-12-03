@@ -451,6 +451,13 @@ both ways (no overlap, no hole). **Check:** a turn-only run's first `grass draws
     check: a crowd-anim variant with bursts on nearby NPCs, with Focus Shadows on and off, and per-frame logging of the focus
     target list against the marks drawn.
 
+## Atmosphere and distant clouds flicker while the player runs (2026-12-03)
+
+-   **Seen by the user in the movement tests where the player runs some distance** (interp-walk and similar): the atmosphere
+    (sky/fog scattering) flickers, and so do a few distant clouds. Not yet reproduced by a test. To check: bursts on the sky in
+    interp-walk at defaults and at cap 30 + lane 20, with CS_MOTION_INTERP on and off (the camera position now blends while
+    sky and atmosphere inputs may still come from the newest pass), then d3d11 and guest for the same route.
+
 ## Unattributed visual defect: flickering fog-coloured bands in first person
 
 The user reported full-width horizontal bands of broken geometry, flickering all over the screen, at the Riverwood river view in
