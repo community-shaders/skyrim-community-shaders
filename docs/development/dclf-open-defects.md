@@ -674,6 +674,13 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 
 These differences from the engine are known, measured and left as they are. Each entry names what would remove it.
 
+### Not a defect: the tundra's flame-like red and yellow grass
+
+**What.** In native bursts close to the camera (interp-sky's start), tall tundra grass stalks look like red and yellow flames.
+**Checked** 2026-12-03 (lead grassfire, `plans/grassfire.md`). That is the grass's own diffuse texture, a red seed-head grass with
+yellow speckles. D3D11, guest, native Vulkan and native D3D12 draw it alike (`grass-fire`, runs `*-dir3-*-grass-fire-gf-*`; the
+interp-sky close-up `*-dir3-d3d11-interp-sky-gf-d3d11`). No change.
+
 ### A root seen again is drawn for one frame with its old fade
 
 **What.** The engine updates a fade root only when its cull reaches it (`BSFadeNode::OnVisible`). A root seen again after
