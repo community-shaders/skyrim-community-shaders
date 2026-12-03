@@ -155,7 +155,8 @@ namespace Snapshot::PrecipitationOcclusion
 	std::array<float, 16> Projection(const MapCamera& a_camera, const RE::NiPoint3& a_eye)
 	{
 		// Precipitation::RenderMask (AE 0x140408380): identity rows (AE 196452-196454, constant data) with the eye's offset from the
-		// occlusion camera as the translation, times the camera's view-projection.
+		// occlusion camera as the translation, times the camera's view-projection. The engine stores that product transposed, with the
+		// translation in the last column: its readers take mul(matrix, position), as UpdateProbesCS does.
 		DCLF::ShadowCameras::Camera matrices;
 		DCLF::ShadowCameras::CameraMatrices(a_camera.world, a_camera.frustum, a_camera.port, matrices);
 		std::array<float, 16> rows{ 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f };
@@ -164,7 +165,12 @@ namespace Snapshot::PrecipitationOcclusion
 		rows[13] = offset.y;
 		rows[14] = offset.z;
 		rows[15] = 1.0f;
-		return DCLF::ShadowCameras::Multiply(rows, matrices.viewProj);
+		const auto product = DCLF::ShadowCameras::Multiply(rows, matrices.viewProj);
+		std::array<float, 16> transposed;
+		for (std::uint32_t row = 0; row < 4; ++row)
+			for (std::uint32_t c = 0; c < 4; ++c)
+				transposed[c * 4 + row] = product[row * 4 + c];
+		return transposed;
 	}
 
 	WorldEye EyeOf(const CameraView& a_view)

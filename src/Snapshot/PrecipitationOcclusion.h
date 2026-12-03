@@ -77,7 +77,7 @@ namespace Snapshot::PrecipitationOcclusion
 	*/
 	MapCamera Compute(const ProjectionInputs& a_inputs, void (*a_adjust)(RE::NiFrustum&) = nullptr);
 
-	/** @brief Port of Precipitation::RenderMask's occlusion projection: the camera's view-projection with the eye's offset. */
+	/** @brief Port of Precipitation::RenderMask's occlusion projection: the camera's view-projection with the eye's offset, in the engine's layout (transposed). */
 	std::array<float, 16> Projection(const MapCamera& a_camera, const RE::NiPoint3& a_eye);
 
 	/** @brief The snapshot main camera's eye. */
