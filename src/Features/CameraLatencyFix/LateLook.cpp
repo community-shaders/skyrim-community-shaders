@@ -359,8 +359,11 @@ namespace CameraLatency::LateLook
 				stick = true;
 		}
 		const auto* controls = RE::PlayerControls::GetSingleton();
-		if (mouse || !stick || !controls)
+		if (mouse || !stick || !controls) {
+			// No stick look this poll: the render side stops turning by the pad until a poll applies some.
+			InputTap::ConsumePad({});
 			return;
+		}
 		// The stick's look vector is a rate the agent integrates over the update, like mouse x over the poll's delta: the counts that
 		// would turn as far are x * delta / (sensitivity * x scale). Mouse y is counts * sensitivity * y scale, signed by the invert setting.
 		const auto gains = ReadGains();
@@ -368,7 +371,7 @@ namespace CameraLatency::LateLook
 		const auto& look = controls->data.lookInputVec;
 		const double x = look.x * PollDelta() / std::max(gains.sensitivity * gains.xScale * horse, 1e-6f);
 		const double y = -look.y * (gains.invertY ? -1.0 : 1.0) / std::max(gains.sensitivity * gains.yScale * horse, 1e-6f);
-		InputTap::ConsumeVirtual({ x, y });
+		InputTap::ConsumePad({ x, y });
 	}
 
 	void ApplyTestLook(std::int32_t a_x, std::int32_t a_y)

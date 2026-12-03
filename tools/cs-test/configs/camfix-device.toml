@@ -1,0 +1,204 @@
+# The input thread's device path (presentation-interpolation.md section 1): the "mouse" command adds counts to the input thread's
+# totals at a steady rate, as a real mouse would, so they reach the game through its mouse read and late look sees them between
+# polls. A steady turn with bursts mid-turn and after the stop, in third and first person, then a pitch turn and one pitch step.
+# Read the late look line in the log: residual near 0, corrections nonzero. Compose it with a mode, Camera Latency Fix and a cap:
+# native-vulkan+camfix-device+camfix+cap30.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "mark"
+arg = "third-turn"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:900"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "burst"
+arg = "third-turn:40"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "third-turning"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "third-stop:40"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "third-stopped"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "mark"
+arg = "first-turn"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:900"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "burst"
+arg = "first-turn:40"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "first-turning"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "first-stop:40"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "first-stopped"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mark"
+arg = "pitch"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0,-300"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "burst"
+arg = "pitch-turn:30"
+
+[[steps]]
+at = "previous"
+frames = 40
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "mouse"
+arg = "0,200"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "pitch-end"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "mark"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["third-turning", "third-stopped", "first-turning", "first-stopped", "pitch-end"]

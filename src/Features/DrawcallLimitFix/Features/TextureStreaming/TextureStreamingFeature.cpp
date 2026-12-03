@@ -43,8 +43,10 @@ namespace DCLF::Features::Streaming
 		} windowTimes;
 
 		// The render thread's only part in the demand: a position, a direction and two ratios a frame, read by the worker.
-		void Commit(const Api::CommitContext&)
+		void Commit(const Api::CommitContext& a_commit)
 		{
+			if (a_commit.kind == Api::CommitKind::Colour)
+				TextureFeedback::NoteColourCommit();
 			// The world camera: native's the render frame's (the adopted snapshot's, turned by late look), guest's read now.
 			RE::NiPoint3 position;
 			RE::NiMatrix3 rotation;
@@ -87,6 +89,8 @@ namespace DCLF::Features::Streaming
 		constexpr std::uint8_t kFeedbackTicks = 32;
 		std::vector<float> feedbackFootprint;
 		std::vector<std::uint8_t> feedbackAge;
+		// The newest copy's words (Core/Gpu/TextureFeedback.h).
+		std::vector<std::uint32_t> feedbackCopy;
 		// A slot that never reported may belong to a shader that cannot, such as alpha-tested Lighting, grass or Effect.
 		// Those have only distance, so while in view they count as on screen.
 		std::vector<const RE::BSShaderMaterial*> reporter;
@@ -116,9 +120,6 @@ namespace DCLF::Features::Streaming
 				worldChanges = changes;
 				std::fill(feedbackAge.begin(), feedbackAge.end(), kFeedbackTicks);
 			}
-			auto* words = TextureFeedback::Words();
-			if (words)
-				words[0] = useFeedback ? 1u : 0u;
 			const auto scene = LatestPublishedScene();
 			const float k = pixelsPerRadian.load(std::memory_order_relaxed);
 			if (!scene.tables || !scene.lookups || k <= 0.0f)
@@ -160,12 +161,21 @@ namespace DCLF::Features::Streaming
 				touch(inView ? visibleFootprint : materialFootprint, material, footprint);
 			}
 			// The correction: each material's report since the last tick, on top of the floor.
-			if (words && useFeedback) {
+			if (useFeedback && TextureFeedback::Ref()) {
+				// A report is a word of the copy's epoch or the one before: a surface drawn in the 64 to 128 frames before the copy.
+				// A later copy that tore the read gives words of the next epoch, which count too.
+				std::uint32_t epoch = 0, previous = 0, next = 0;
+				const bool fresh = TextureFeedback::ReadNewest([&](const std::uint32_t* a_words, std::uint32_t a_frame) {
+					feedbackCopy.assign(a_words, a_words + materials);
+					epoch = TextureFeedback::EpochOf(a_frame);
+					previous = epoch == 1 ? TextureFeedback::kLastEpoch : epoch - 1;
+					next = epoch == TextureFeedback::kLastEpoch ? 1 : epoch + 1;
+				});
 				std::uint64_t reported = 0, finer = 0;
 				for (std::uint32_t material = 0; material < materials; ++material) {
-					const std::uint32_t value = words[material + 1];
-					if (value != TextureFeedback::kEmpty) {
-						words[material + 1] = TextureFeedback::kEmpty;
+					const std::uint32_t word = fresh ? feedbackCopy[material] : 0u, wordEpoch = word >> TextureFeedback::kEpochShift;
+					if (fresh && (wordEpoch == epoch || wordEpoch == previous || wordEpoch == next)) {
+						const std::uint32_t value = word & TextureFeedback::kValueMask;
 						feedbackFootprint[material] = static_cast<float>(value) / TextureFeedback::kFootprintScale - TextureFeedback::kFootprintOffset;
 						feedbackAge[material] = 0;
 						reporter[material] = lookups.materials[material].key.first;
@@ -206,8 +216,21 @@ namespace DCLF::Features::Streaming
 			return set;
 		}
 
+		bool Streams() { return TextureStreaming::Enabled() && !TextureStreaming::FullMode(); }
+
+		// The colour epoch's copy of the feedback words to the host, after its draws.
+		std::shared_ptr<org::RenderPass> MakeFeedbackReadback(const Api::PassContext&)
+		{
+			if (!Streams())
+				return nullptr;
+			TextureFeedback::Ensure();
+			return TextureFeedback::MakeReadbackPass();
+		}
+
 		void Install(Api::InstallContext& a_context)
 		{
+			a_context.RegisterPass({ .key = "texture-streaming.feedback-readback", .passName = "cs.dclf.texture-feedback-readback", .kind = Api::PassKind::Copy,
+				.make = &MakeFeedbackReadback, .cpuPipeline = true });
 			const auto master = a_context.RegisterSwitch({ .name = "CS_DCLF_TEX_STREAM", .kind = Api::SwitchKind::Feature, .reduced = Api::SwitchReduced::Zero, .description = "0: the game's textures stay whole, not shells with streamed mip windows; read at the first texture load", .after = "CS_DCLF_PLAIN_SNOW_SPARKLE" });
 			a_context.RegisterSwitch({ .name = "CS_DCLF_TEX_STREAM_FULL", .kind = Api::SwitchKind::Test, .reduced = Api::SwitchReduced::Never, .description = "1: every window the full chain, made as the texture loads (the baseline)", .after = "CS_DCLF_TEX_STREAM" });
 			a_context.RegisterSwitch({ .name = "CS_DCLF_TEX_STREAM_BASE", .kind = Api::SwitchKind::Other, .reduced = Api::SwitchReduced::Never, .description = "the base window's largest side (default 128)", .after = "CS_DCLF_TEX_STREAM_FULL" });
