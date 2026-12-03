@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <charconv>
 #include <chrono>
 #include <optional>
 #include <string>
@@ -274,6 +275,11 @@ namespace DCLF
 		if (p.started || !Enabled() || !HasTargetFormats())
 			return;
 		p.started = true;
+		if (const auto cold = ::Util::SwitchFile::Value("CS_DCLF_COLD_REFRACTION_MS"); !cold.empty()) {
+			std::from_chars(cold.data(), cold.data() + cold.size(), p.coldRefractionMs);
+			if (p.coldRefractionMs)
+				logger::info("[DCLF] pipeline precompile: refraction Lighting keys left for play, built {} ms after play asks (CS_DCLF_COLD_REFRACTION_MS)", p.coldRefractionMs);
+		}
 		if (::Util::SwitchFile::Value("CS_DCLF_PIPELINE_PRECOMPILE") == "0") {
 			logger::info("[DCLF] pipeline precompile: off (CS_DCLF_PIPELINE_PRECOMPILE=0); each pipeline builds when first drawn");
 			return;
@@ -512,7 +518,13 @@ namespace DCLF
 				families += queued ? 1u : 0u;
 			leave(job->main.size() + job->forward.size() + families, "main, forward and draw family");
 		} else {
+			std::uint32_t cold = 0;
 			for (const auto& key : job->main) {
+				if (p.coldRefractionMs && RasterRefraction(key.rasterFlags) && KeyFamily(key.rasterFlags) == Api::ProgramFamily::Count) {
+					++cold;
+					p.deferred.fetch_add(1, std::memory_order_relaxed);
+					continue;
+				}
 				if (!l.asked.try_emplace(key, ~0u).second) {
 					p.deferred.fetch_add(1, std::memory_order_relaxed);
 					continue;
@@ -522,6 +534,8 @@ namespace DCLF
 					p.expandedMain.insert_or_assign(key, std::move(expanded->second));
 				TryRequest(key);
 			}
+			if (cold)
+				logger::info("[DCLF] pipeline precompile: {} refraction Lighting keys left for play (CS_DCLF_COLD_REFRACTION_MS)", cold);
 			// Forward keys check their view's targets and program source themselves, and wait or are left for play as main keys are.
 			auto& f = l.forward;
 			for (const auto& key : job->forward) {

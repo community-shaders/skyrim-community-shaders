@@ -382,6 +382,16 @@
 			"description": "1: the tables against the engine's own lighting draws (run with CS_DCLF_PARITY_BOTH=1, so the engine draws what DCLF draws)"
 		},
 		{
+			"name": "CS_DCLF_COLD_REFRACTION_MS",
+			"key": "dclf.cold_refraction_ms",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "dclf",
+			"description": "<ms>: the startup step skips Lighting keys with refraction raster flags, and their builds start this long after play asks for them, so a refraction toggle meets a cold key"
+		},
+		{
 			"name": "CS_DCLF_CPU_BATCH",
 			"key": "",
 			"type": "string",
