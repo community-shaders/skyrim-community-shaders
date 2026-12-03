@@ -8,6 +8,17 @@ and report lines named here are described in [dclf-validation.md](./dclf-validat
 
 The fixes below are in the code. No recorded run has yet shown the check that confirms each one.
 
+-   **Native drew no sun and no sun glare** (lead sunglare, `plans/sunglare.md`). Three causes: the sun's billboard nodes were never
+    turned to the camera in native (no engine cull), so the disc and the query quad lay flat; every graph occlusion count read 0
+    (the query ring never noted its store, so the stage's move skipped it and the count was read from the staging lease), which
+    hid the glare in guest too; and no CS family drew the glare. Fixed: native's sky draws turn billboard leaves to their view's
+    camera, the ring notes its store, and a `cs.sky.glare` client draws the glare at the post-resolve's end (third person) or
+    over first person. `sun-glare` (Physical Sky off: its procedural sun zeroes the glare) against d3d11 (1203-0638 `sg-nops3`):
+    native Vulkan and D3D12 (1203-0649 `sg-final`) match around the sun within run-to-run exposure (D3D12 "sun" rings 153.5 /
+    136.8 / 112.5 against 153.6 / 137.0 / 112.8), first person once, no glare facing away; before, native had no sun at all
+    (1203-0606 `sg-before`). The sun's query now counts (5819 samples facing the sun). **Check:** guest+sun-glare matches d3d11
+    (the query fix reaches guest too), and the eave shot's partial occlusion (native's glare is a little dimmer there).
+
 -   **Land quads drew without seams for 1-30 frames after a neighbour's land loaded** (lead loadframes, `plans/loadframes.md`).
     Loading a land record rebuilds its quads and their neighbours, and the rebuilt quad's new weights view had no binding, so its
     seam row was invalid until the import lane answered. The capture now keeps the quad's last complete value until the new
@@ -658,17 +669,6 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     output. The ORG commit projects them with the snapshot's frame camera (`Snapshot::FrameCamera`, not `frameBufferCached`),
     with the same padding, and dispatches that rect with its origin in `PerFrameSSS.DispatchOrigin`. Worth doing only if SSS
     shows up in native GPU timings.
--   **Native draws no sun glare.** D3D11 and guest draw it (upstream #3256 fixed the third-person case there). The game side is
-    in place: `SunQuery.cpp` writes the sun's visibility from CS's query, so `Sun::Update` sets the glare node's scale and
-    hidden bit. The draw is missing, and it is more than a pass:
-    -   No CS family draws the glare. Sky's family leaves it out (`SkyDraws.cpp` `StagesOf`, sky descriptor 1): with the
-        vertex pull, DXC 1.9 emits invalid SPIR-V for its vertex stage (VUID-10684), so it needs a compiler workaround or a
-        non-pulled vertex path first.
-    -   The glare node is outside the sky batch, so its transform, scale and hidden bit need a place in the snapshot.
-    -   First person's glare draw over the view (`RenderFirstPersonView`, `Native/RenderDepth.h`) was dropped too.
-    **Next:** a native glare pass in the sky family after the sky, fed by the snapshot's glare node, once the vertex stage
-    compiles.
-
 ## Accepted differences
 
 These differences from the engine are known, measured and left as they are. Each entry names what would remove it.
