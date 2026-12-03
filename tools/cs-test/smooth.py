@@ -7,8 +7,8 @@ Reads stall-renders.csv (CS_STALL_PROBE=1): each Present's drawn camera eye (cam
 on snapshot ids: a render may repeat or skip snapshots. The segment runs from the update marked --segment to the next marked update
 (the whole run without the mark), less its first --skip seconds.
 
-Per series, over intervals between consecutive Presents (an interval over GAP_MS, a hitch or a load, or a step over JUMP units
-splits the series):
+Per series, over intervals between consecutive Presents (an interval over GAP_MS, a hitch or a load, a step over JUMP units, or a
+camera cut, a drawn heading change over CUT_YAW in one interval, splits the series):
 - speed: the median local speed, the displacement over +-WINDOW_MS around the Present divided by the time (units/s).
 - d2: the RMS second difference of position per Present, |p[i+1] - 2 p[i] + p[i-1]|, in units. Even steps read near 0 at any speed.
 - uneven: the mean of |d - v dt| / (|v| dt) over moving intervals, d the interval's displacement and v the local velocity. 0 is even
@@ -36,6 +36,8 @@ GAP_MS = 100.0  # a longer interval between Presents splits a series
 WINDOW_MS = 100.0  # half the window the local velocity and the relative fit use
 MOVING = 50.0  # units/s: slower is standing
 JUMP = 300.0  # units in one interval: a teleport, or a palette block taken over by another skin, splits the series
+CUT_YAW = 0.3  # radians of drawn heading in one interval: a camera cut (the route's sidestep turns and the chase catching up after them), drawn at once by design (over the rotation blend's 0.2), splits it
+CUTS = set()  # the Presents (present_ns) that follow a camera cut, set per run by analyse
 
 
 def segment_bounds(run, mark):
@@ -68,10 +70,10 @@ def norm(a):
 
 
 def runs_of(ts, ps):
-    """Splits (t, p) into runs with no interval over GAP_MS and no step over JUMP units."""
+    """Splits (t, p) into runs with no interval over GAP_MS, no step over JUMP units and no camera cut."""
     out, cur = [], []
     for t, p in zip(ts, ps):
-        if cur and ((t - cur[-1][0]) / 1e6 > GAP_MS or norm(sub(p, cur[-1][1])) > JUMP):
+        if cur and ((t - cur[-1][0]) / 1e6 > GAP_MS or norm(sub(p, cur[-1][1])) > JUMP or t in CUTS):
             out.append(cur)
             cur = []
         cur.append((t, p))
@@ -196,10 +198,17 @@ def analyse(run, segment, skip):
     ts = [int(r["present_ns"]) for r in rows]
     seconds = (ts[-1] - ts[0]) / 1e9 if len(ts) > 1 else 0.0
     sids = [int(r["snapshot"] or 0) for r in rows]
+    CUTS.clear()
+    for a, b in zip(rows, rows[1:]):
+        try:
+            if abs(math.remainder(float(b["drawn_yaw"]) - float(a["drawn_yaw"]), 2 * math.pi)) > CUT_YAW:
+                CUTS.add(int(b["present_ns"]))
+        except (KeyError, TypeError, ValueError):
+            pass
     out = {"run": run.name, "seconds": seconds, "presents": len(rows), "fps": len(rows) / seconds if seconds else 0.0,
            "snapshots": len(set(sids)), "series": {}, "relative": {}, "alpha": {}}
     print(f"{run.name}: {seconds:.1f} s, {len(rows)} presents ({out['fps']:.0f}/s), {out['snapshots']} snapshots "
-          f"({out['snapshots'] / seconds if seconds else 0:.0f}/s)")
+          f"({out['snapshots'] / seconds if seconds else 0:.0f}/s), {len(CUTS)} camera cuts")
     for name in ("alpha_main", "alpha_lane"):
         values = [float(r[name]) for r in rows if r.get(name)]
         out["alpha"][name] = {"count": len(values), "mean": statistics.fmean(values) if values else None}
