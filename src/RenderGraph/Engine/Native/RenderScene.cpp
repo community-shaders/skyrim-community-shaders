@@ -276,7 +276,7 @@ namespace RenderGraph::Engine::Native::Scene
 			// Light Limit Fix's scene lights, after the queued lights (added and removed above) and the casters' mask channels.
 			if (globals::features::lightLimitFix.loaded) {
 				const StallProbe::SlowScope slow("scene prepare: LLF light capture");
-				p.pointLights = globals::features::lightLimitFix.CaptureLights();
+				p.pointLights = globals::features::lightLimitFix.CaptureLights(a_snapshot);
 			}
 			// The first-person depth epoch takes the camera the shift placed, before the port below (as RenderDepth saw it).
 			if (p.firstPerson) {

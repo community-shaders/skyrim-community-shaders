@@ -8,6 +8,10 @@
 #include <vector>
 
 struct LightLimitFixLights;
+namespace Snapshot
+{
+	struct FrameSnapshot;
+}
 
 struct LightLimitFix : OverlayFeature
 {
@@ -123,6 +127,9 @@ public:
 		float fade;
 	};
 
+	/** @brief A captured position without a presentation clock. */
+	static constexpr std::uint8_t kNoClock = 0xFF;
+
 	/**
 	* @brief A scene light as UpdateLights takes it of the engine: ProcessLight's values, the NiLight's position and radius, the BSLight's
 	* fade, flags and rooms, and a shadow light's mask channel. Native's game half takes the list (CaptureLights) after the queued lights
@@ -141,6 +148,10 @@ public:
 		bool shadowLight = false;
 		bool frustum = false;
 		bool shadowMapRendered = false;  // IsShadowMapRendered
+		// The capture's presentation clock for the position (Simulation::Publication::Clock): Lane for a scene record of the lane's step,
+		// Main for a light read live on the main pass. kNoClock outside the capture.
+		std::uint8_t clock = kNoClock;
+		std::uint8_t probe = 0;  // with the stall probe: 1 the player carries it, 2 the watched NPC does
 		std::vector<RE::NiNode*> rooms;  // the rooms and portal nodes the light reaches
 	};
 
@@ -150,6 +161,7 @@ public:
 		RE::NiPoint3 position{};
 		RE::FormID formID = 0;
 		bool dead = false;
+		bool player = false;  // on the main clock; every other actor is on the lane's
 	};
 
 	/** @brief An active shadow light as the caster tracking reads it: its NiLight's placement, radius and hidden bit. Keys only. */
@@ -163,8 +175,11 @@ public:
 		bool hidden = false;
 	};
 
-	/** @brief Game side, native: the scene's lights for this update's render half (the driver's Prepared). */
-	std::shared_ptr<const LightLimitFixLights> CaptureLights();
+	/**
+	* @brief Game side, native: the scene's lights for this update's render half (the driver's Prepared), with a_snapshot's sample
+	* times for the presentation blend.
+	*/
+	std::shared_ptr<const LightLimitFixLights> CaptureLights(const Snapshot::FrameSnapshot& a_snapshot);
 
 	static constexpr uint32_t SHADOW_MASK_CHANNEL_COUNT = 4;
 	static constexpr uint32_t NO_SHADOW_MASK_INDEX = 255;
@@ -818,6 +833,10 @@ private:
 /** @brief LightLimitFix::CaptureLights' list. Forward-declared by the native driver, which hands it from its game half to its render half. */
 struct LightLimitFixLights
 {
+	// The capture's snapshot id and its sample times by clock (Snapshot::PresentationClock's MainTime and LaneTime; 0 unknown): the
+	// render half blends the positions to presentation time with them.
+	std::uint64_t id = 0;
+	std::array<double, 2> times{};
 	std::vector<LightLimitFix::CapturedLight> lights;
 	// The local shadow cache's caster tracking inputs, taken while its hooks are installed.
 	bool casterInputs = false;

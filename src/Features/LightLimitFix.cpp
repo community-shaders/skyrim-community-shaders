@@ -2,6 +2,8 @@
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
+#include "Snapshot/PresentationTrack.h"
+#include "StallProbe.h"
 #include "Snapshot/Publication.h"
 #include "RenderGraph/Engine/Native/RenderScene.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
@@ -788,12 +790,24 @@ void LightLimitFix::ReadLights(RE::ShadowSceneNode* a_node, std::vector<Captured
 			light.lodDimmer = bsLight->lodDimmer;
 			// An inverse-square light's radius is the one ProcessLight computes and stores in the NiLight; the record holds the engine's.
 			light.lightRadius = light.data.lightFlags.any(LightFlags::InverseSquare) && bsLight->pointLight ? light.data.radius : record.radius;
+			if (a_capture)
+				light.clock = static_cast<std::uint8_t>(Simulation::Publication::Clock::Lane);
 		} else {
 			light.data = ProcessLight(bsLight, niLight);
 			light.position = niLight->world.translate;
 			light.lodDimmer = bsLight->lodDimmer;
 			light.lightRadius = niLight->GetLightRuntimeData().radius.x;
+			if (a_capture)
+				light.clock = static_cast<std::uint8_t>(Simulation::Publication::Clock::Main);
 		}
+		// The presentation measurement: a light the player or the watched NPC carries (its first reference up the tree).
+		if (a_capture && StallProbe::On())
+			for (const RE::NiAVObject* at = niLight; at; at = at->parent)
+				if (const auto* reference = at->GetUserData()) {
+					const auto formID = reference->GetFormID();
+					light.probe = static_cast<std::uint8_t>(formID == 0x14 ? 1 : formID && formID == StallProbe::WatchedNpc() ? 2 : 0);
+					break;
+				}
 		light.global = IsGlobalLight(bsLight);
 		if (!light.global) {
 			for (const auto& roomPtr : bsLight->rooms)
@@ -817,10 +831,15 @@ void LightLimitFix::ReadLights(RE::ShadowSceneNode* a_node, std::vector<Captured
 		add(e);
 }
 
-std::shared_ptr<const LightLimitFixLights> LightLimitFix::CaptureLights()
+std::shared_ptr<const LightLimitFixLights> LightLimitFix::CaptureLights(const Snapshot::FrameSnapshot& a_snapshot)
 {
 	const Snapshot::EngineReads::CaptureScope scope;
 	auto captured = std::make_shared<LightLimitFixLights>();
+	// A light's scene record is the newest step's (ScenePublish::ReadLight), the step this snapshot took.
+	captured->id = a_snapshot.id;
+	captured->times[static_cast<std::size_t>(Simulation::Publication::Clock::Main)] = Snapshot::PresentationClock::MainTime(a_snapshot);
+	if (a_snapshot.sim)
+		captured->times[static_cast<std::size_t>(Simulation::Publication::Clock::Lane)] = Snapshot::PresentationClock::LaneTime(*a_snapshot.sim);
 	if (auto* smState = CS_ENGINE_READ(ShaderManagerState, CapturePoint, globals::game::smState)) {
 		ReadLights(smState->shadowSceneNode[0], captured->lights, true);
 		if (localShadowHooksInstalled) {
@@ -837,7 +856,7 @@ void LightLimitFix::ReadCasterInputs(RE::ShadowSceneNode* a_node, std::vector<Ca
 	a_lights.clear();
 	auto addActor = [&](RE::Actor* a_actor) {
 		if (a_actor && a_actor->Get3D())
-			a_actors.push_back({ a_actor->GetPosition(), a_actor->GetFormID(), a_actor->IsDead() });
+			a_actors.push_back({ a_actor->GetPosition(), a_actor->GetFormID(), a_actor->IsDead(), a_actor->IsPlayerRef() });
 	};
 	addActor(CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton()));
 	if (auto processLists = CS_ENGINE_READ(Data, CapturePoint, RE::ProcessLists::GetSingleton())) {
@@ -858,14 +877,74 @@ void LightLimitFix::ReadCasterInputs(RE::ShadowSceneNode* a_node, std::vector<Ca
 	}
 }
 
+namespace
+{
+	/**
+	* @brief Native with CS_MOTION_INTERP: the captured lights' positions and the caster tracking's actors, blended to the render's
+	* presentation time on their capture's clocks (presentation-interpolation.md section 5). A light on an actor then moves with the
+	* body DCLF draws, which blends on the same clocks and pairs. Render owner.
+	*/
+	Snapshot::PresentationTrack& LightTrack()
+	{
+		static Snapshot::PresentationTrack track;
+		return track;
+	}
+
+	// Actors are keyed apart from lights (BSLight pointers).
+	constexpr std::uint64_t kActorKey = 1ull << 63;
+
+	std::uint64_t LightKey(const RE::BSLight* a_light)
+	{
+		return reinterpret_cast<std::uintptr_t>(a_light);
+	}
+
+	/** @brief Starts this render's blend and feeds a capture it has not seen. False when nothing blends. */
+	bool SyncLightTrack(const LightLimitFixLights& a_lights)
+	{
+		using Clock = Simulation::Publication::Clock;
+		if (!Snapshot::PresentationClock::Enabled() || !Snapshot::FrameCamera::Owned())
+			return false;
+		// The frame camera's take starts the render's presentation clocks.
+		(void)Snapshot::FrameCamera::View();
+		auto& track = LightTrack();
+		track.BeginRender(Snapshot::PresentationClock::Current());
+		if (track.BeginFeed(a_lights.id + 1)) {
+			for (const auto& light : a_lights.lights) {
+				if (light.clock >= a_lights.times.size())
+					continue;
+				const float position[3]{ light.position.x, light.position.y, light.position.z };
+				track.Feed(LightKey(light.light), static_cast<Clock>(light.clock), a_lights.times[light.clock], position);
+			}
+			for (const auto& actor : a_lights.actors) {
+				const auto clock = actor.player ? Clock::Main : Clock::Lane;
+				const float position[3]{ actor.position.x, actor.position.y, actor.position.z };
+				track.Feed(kActorKey | actor.formID, clock, a_lights.times[static_cast<std::size_t>(clock)], position);
+			}
+			track.EndFeed();
+		}
+		return true;
+	}
+
+	/** @brief a_key's position at the presentation time, or a_newest without a blend. */
+	RE::NiPoint3 BlendedPosition(std::uint64_t a_key, const RE::NiPoint3& a_newest)
+	{
+		float position[3];
+		if (!LightTrack().Evaluate(a_key, position))
+			return a_newest;
+		return { position[0], position[1], position[2] };
+	}
+}
+
 void LightLimitFix::UpdateLights()
 {
 	// Native's render half: the lights its game half took. Otherwise (guest, a frame the engine's own skeleton draws) read now.
 	static std::vector<CapturedLight> readNow;
 	const std::vector<CapturedLight>* sceneLights = nullptr;
-	if (const auto& prepared = RenderGraph::Engine::Native::Scene::Current(); prepared.valid && prepared.pointLights)
+	bool blendLights = false;
+	if (const auto& prepared = RenderGraph::Engine::Native::Scene::Current(); prepared.valid && prepared.pointLights) {
 		sceneLights = &prepared.pointLights->lights;
-	else {
+		blendLights = SyncLightTrack(*prepared.pointLights);
+	} else {
 		auto smState = CS_ENGINE_READ(ShaderManagerState, RecordTime, globals::game::smState);
 		ReadLights(smState->shadowSceneNode[0], readNow);
 		sceneLights = &readNow;
@@ -903,12 +982,19 @@ void LightLimitFix::UpdateLights()
 	auto addLight = [&](const CapturedLight& a_captured) {
 		currentLightRooms.clear();
 		auto light = a_captured.data;
+		// Native: at the presentation time, as the body or object it rides on is drawn.
+		const RE::NiPoint3 position = blendLights ? BlendedPosition(LightKey(a_captured.light), a_captured.position) : a_captured.position;
+		if (a_captured.probe) {
+			const bool player = a_captured.probe == 1;
+			StallProbe::OnDrawnPoint(player ? StallProbe::WatchedPoint::PlayerLight : StallProbe::WatchedPoint::NpcLight, position);
+			StallProbe::OnDrawnPoint(player ? StallProbe::WatchedPoint::PlayerLightNewest : StallProbe::WatchedPoint::NpcLightNewest, a_captured.position);
+		}
 
 		light.lightFlags.reset(LightFlags::Shadow, LightFlags::ShadowCaster, LightFlags::LocalShadow);
 		// A shadow light's lodDimmer is zeroed past the shadow distance, which would drop demoted lights; use the light LOD fade instead.
 		if (a_captured.shadowLight && IsLocalShadowCacheActive()) {
 			const float radius = a_captured.lightRadius;
-			light.fade *= GetLightLODDimmer(a_captured.position.GetSquaredDistance(eyePositionCached) - radius * radius);
+			light.fade *= GetLightLODDimmer(position.GetSquaredDistance(eyePositionCached) - radius * radius);
 		} else {
 			light.fade *= a_captured.lodDimmer;
 		}
@@ -944,7 +1030,7 @@ void LightLimitFix::UpdateLights()
 				return;
 		}
 
-		SetLightPosition(light, a_captured.position);
+		SetLightPosition(light, position);
 
 		if ((light.color.x + light.color.y + light.color.z) * light.fade > 1e-4 && light.radius > 1e-4) {
 			for (auto* room : currentLightRooms)
@@ -1636,9 +1722,12 @@ bool LightLimitFix::TrackLocalShadowCasters()
 	bool hasCamera = false;
 	RE::NiTransform cameraWorld;
 	RE::NiFrustum cameraFrustum;
+	bool blendInputs = false;
 	if (const auto& prepared = RenderGraph::Engine::Native::Scene::Current(); prepared.valid && prepared.pointLights && prepared.pointLights->casterInputs) {
 		actors = &prepared.pointLights->actors;
 		shadowLights = &prepared.pointLights->shadowLights;
+		// The lights and actors where they are drawn this render, so the caster selection follows the drawn scene.
+		blendInputs = SyncLightTrack(*prepared.pointLights);
 		// The render frame's camera: the snapshot's, turned by late look.
 		if (const auto* view = &Snapshot::FrameCamera::View(); view->valid) {
 			hasCamera = true;
@@ -1672,13 +1761,14 @@ bool LightLimitFix::TrackLocalShadowCasters()
 	localShadowActors.clear();
 	localShadowActorHistoryNext.clear();
 	for (const auto& actor : *actors) {
+		// The speed is the captured positions' (a step's travel); the place is where the body is drawn.
 		float speed = 0.0f;
 		if (auto it = localShadowActorHistory.find(actor.formID); it != localShadowActorHistory.end())
 			speed = std::min(it->second.GetDistance(actor.position), LOCAL_SHADOW_ACTOR_MAX_SPEED);
 		localShadowActorHistoryNext.insert_or_assign(actor.formID, actor.position);
 		if (actor.dead && speed < LOCAL_SHADOW_ACTOR_REST_SPEED)
 			continue;
-		localShadowActors.push_back({ actor.position, speed });
+		localShadowActors.push_back({ blendInputs ? BlendedPosition(kActorKey | actor.formID, actor.position) : actor.position, speed });
 	}
 	std::swap(localShadowActorHistory, localShadowActorHistoryNext);
 
@@ -1700,9 +1790,10 @@ bool LightLimitFix::TrackLocalShadowCasters()
 			caster->light = light;
 		}
 
+		const RE::NiPoint3 position = blendInputs ? BlendedPosition(LightKey(light), entry.position) : entry.position;
 		const float teleportDistance = std::max(LOCAL_SHADOW_TELEPORT_DISTANCE, entry.radius * LOCAL_SHADOW_TELEPORT_RADIUS_FRACTION);
 		const bool teleported = caster->lastRenderedFrame != 0 &&
-		                        caster->renderedPosition.GetSquaredDistance(entry.position) > teleportDistance * teleportDistance;
+		                        caster->renderedPosition.GetSquaredDistance(position) > teleportDistance * teleportDistance;
 		if (caster->niLight != niLight || teleported) {
 			const int32_t slice = caster->slice;
 			*caster = LocalShadowCaster{};
@@ -1712,7 +1803,7 @@ bool LightLimitFix::TrackLocalShadowCasters()
 		caster->niLight = niLight;
 
 		caster->lastSeenFrame = frame;
-		caster->position = entry.position;
+		caster->position = position;
 		caster->rotation = entry.rotation;
 		caster->radius = entry.radius;
 		caster->hidden = entry.hidden;
