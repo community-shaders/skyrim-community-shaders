@@ -169,13 +169,15 @@ namespace DCLF::Diagnostics
 			}
 			if (rows && slot < rows->size() && sampled[slot]) {
 				++c.rowChecked;
-				const auto& row = (*rows)[slot];
-				if (!SameWorld(row.world, now[slot].world)) {
+				// A row drawn blended (presentation interpolation) compares its newest sample, which is what the engine holds.
+				const float* newestWorld = FrameValues::Get().NewestWorld(slot);
+				const auto& world = newestWorld ? *reinterpret_cast<const float(*)[12]>(newestWorld) : (*rows)[slot].world;
+				if (!SameWorld(world, now[slot].world)) {
 					++c.rowMismatch;
 					c.landRowMismatch += land ? 1u : 0u;
-					const auto owner = slotAt.find(PlaceKey(row.world));
+					const auto owner = slotAt.find(PlaceKey(world));
 					Name(c, *geometry, slot, "row",
-						fmt::format(" holds ({:.0f} {:.0f} {:.0f}){}", row.world[3], row.world[7], row.world[11],
+						fmt::format(" holds ({:.0f} {:.0f} {:.0f}){}", world[3], world[7], world[11],
 							owner != slotAt.end() ? fmt::format(", slot {}'s place", owner->second) : std::string(", no object's place")));
 				}
 			}

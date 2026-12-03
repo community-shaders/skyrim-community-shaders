@@ -23,6 +23,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Cull.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Direct.h"
 #include "Snapshot/FrameCamera.h"
+#include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
 #include "StallProbe.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Recorder.h"
@@ -621,26 +622,59 @@ namespace DCLF
 		};
 		// By slot, written by the sampling job for the rows it writes. Staging moves them into the staged rows and clears them.
 		std::vector<std::uint8_t> rowPrevious;
-		/** @brief A palette block a sampling job wrote: both halves, and whether its previous half is what was drawn (natively). */
+		// Which clock a written row's values step on, for the presentation blend (presentation-interpolation.md section 4). No clock: the
+		// row is read live or is a class item's, and draws its newest value. A first-person member's row blends in the first-person
+		// camera's space.
+		enum RowClock : std::uint8_t
+		{
+			kNoClock = 0,
+			kMainClock = 1,
+			kLaneClock = 2,
+			kClockMask = 3,
+			kFirstPersonRow = 4,
+		};
+		static std::uint8_t RowClockOf(Simulation::Publication::Clock a_clock)
+		{
+			return a_clock == Simulation::Publication::Clock::Main ? kMainClock : kLaneClock;
+		}
+		// By slot, beside rowPrevious, and moved and cleared with it.
+		std::vector<std::uint8_t> rowClock;
+		/** @brief A palette block a sampling job wrote: both halves, whether its previous half is what was drawn (natively), and its clock. */
 		struct StagedBlock
 		{
 			std::uint32_t offset = 0, rows = 0;
 			bool drawnPrevious = false;
+			std::uint8_t clock = kNoClock;
+		};
+		/** @brief A camera as the first-person blend uses it: world = rotation x local + eye. */
+		struct BlendCamera
+		{
+			float r[9]{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };  // row-major
+			float e[3]{};
+		};
+		/** @brief A sampling job's sample times: its Main and Lane source seconds (0 unknown) and the main camera of its snapshot. */
+		struct SampleTimes
+		{
+			std::array<double, Snapshot::PresentationClock::kClocks> clock{};
+			BlendCamera camera;
+			bool haveCamera = false;
 		};
 		std::vector<StagedBlock> sampledBlocks;  // the running job's
 		std::vector<std::pair<std::uint64_t, std::shared_ptr<const void>>> sampledFieldOwners;  // the running job's, null erases
 		/**
 		 * @brief What one sampling job changed in the sampled rows, kept until an upload of its ticket or a later one applies it to the
 		 * drawn rows. The game half samples update n+1 while the render thread may still draw ticket n; staging keeps n+1's rows away
-		 * from those renders, so each render draws one ticket's objects with that ticket's camera.
+		 * from those renders, so a render draws its ticket's row set, with values blended to presentation time (BlendDrawn).
 		 */
 		struct Staged
 		{
 			std::uint64_t seq = 0;  // the sampling job's
+			SampleTimes times;
 			std::size_t rowCount = 0, paletteCount = 0, shadingCount = 0;  // the sampled arrays' sizes after it
 			std::vector<std::pair<std::uint32_t, std::uint32_t>> rowRuns, paletteRuns, shadingRuns;  // (first, count)
 			std::vector<BindlessPlacement> rowData;
 			std::vector<RowPrevious> rowModes;  // by element of rowData
+			std::vector<std::uint8_t> rowClocks;  // by element of rowData
 			std::vector<PaletteRow> paletteData;
 			std::vector<BindlessShading> shadingData;
 			std::vector<StagedBlock> blocks;
@@ -649,7 +683,7 @@ namespace DCLF
 		std::deque<Staged> staged;
 		// Tickets no upload took pile up only without renders. Past this many the oldest go to the drawn rows early.
 		static constexpr std::size_t kMaxStaged = 8;
-		void StageSampled(std::uint64_t a_seq);
+		void StageSampled(std::uint64_t a_seq, const SampleTimes& a_times);
 		void ApplyStaged(std::uint64_t a_through);
 		void ApplyOne(const Staged& a_staged, bool a_native);
 		void OpenDrawnBuilds(const std::array<std::optional<std::uint64_t>, kBuiltInPools>& a_floors);
@@ -672,6 +706,46 @@ namespace DCLF
 		} drawn;
 		std::atomic<std::uint64_t> stillRows{ 0 }, stillBlocks{ 0 }, aheadUploads{ 0 }, heldBack{ 0 };
 		void DrawStill();
+
+		// The presentation blend (presentation-interpolation.md section 4). Native, with CS_MOTION_INTERP on. Chain owned.
+		// A row or palette block applied with its previous value taken from what was drawn, and with a clock, gets an entry: up to three
+		// timed samples and the value the last upload drew. Each upload draws the pair around its presentation time, lerped, with the
+		// last drawn value as previous. An entry leaves once the newest sample was drawn twice (previous == current).
+		struct Blend
+		{
+			std::uint8_t clock = kNoClock;  // kMainClock or kLaneClock, with kFirstPersonRow
+			std::uint8_t count = 0;         // samples held, oldest first
+			std::uint32_t width = 0;        // floats a value: a row's 3x4 world and bound, or a block's rows
+			std::array<double, 3> time{};
+			std::array<BlendCamera, 3> camera{};  // first person: the main camera of each sample's snapshot
+			std::vector<float> values;            // the samples, then at [3] the value the last upload drew
+
+			float* Sample(std::size_t a_index) { return values.data() + a_index * width; }
+			const float* Sample(std::size_t a_index) const { return values.data() + a_index * width; }
+			float* Drawn() { return values.data() + 3 * std::size_t(width); }
+		};
+		ankerl::unordered_dense::map<std::uint32_t, Blend> rowBlends;    // by slot
+		ankerl::unordered_dense::map<std::uint32_t, Blend> blockBlends;  // by palette block offset
+		std::uint64_t blendEpoch = 0;
+		// The newest applied tickets' sample times on each clock, the time before it (a still row's last value holds until then), and
+		// the newest applied ticket's main camera (first-person rows are placed by it, as its first-person view draws).
+		std::array<double, Snapshot::PresentationClock::kClocks> appliedTime{}, appliedBefore{};
+		BlendCamera appliedCamera, appliedCameraBefore;
+		std::vector<float> blendScratch;
+		std::vector<std::uint32_t> blendErase;
+		std::atomic<std::uint64_t> blendRows{ 0 }, blendBlocks{ 0 }, blendMade{ 0 }, blendBreaks{ 0 }, blendUs{ 0 };
+		/** @brief Adds a sample to the entry of a_key, made with a_drawn as the value drawn so far when there is none. */
+		bool PushBlend(ankerl::unordered_dense::map<std::uint32_t, Blend>& a_map, std::uint32_t a_key, std::uint8_t a_clock, std::uint32_t a_width,
+			const float* a_value, const float* a_drawn, const SampleTimes& a_times);
+		// Diagnostics: the newest samples of the blended rows and blocks, for comparisons against the engine (CaptureParity,
+		// FrameAudit). Made by uploads only while asked.
+		struct Newest
+		{
+			ankerl::unordered_dense::map<std::uint32_t, std::array<float, 12>> worlds;               // by slot
+			ankerl::unordered_dense::map<std::uint32_t, std::vector<PaletteRow>> blocks;             // by block offset: the current half
+		};
+		std::atomic<bool> newestWanted{ false };
+		std::shared_ptr<const Newest> newest, renderNewest;
 		std::vector<std::array<float, 4>> lastSphere;
 		std::vector<std::uint64_t> sphereSeq;
 		std::atomic<bool> spheresWanted{ false };
@@ -791,6 +865,10 @@ namespace DCLF
 			std::uint64_t npcGeneration = 0;
 			// The simulation publication's step the ticket's snapshot took (CS_SIM_SNAPSHOT), else null.
 			std::shared_ptr<const Simulation::Publication::Step> sim;
+			// A sampling job's sample times (its snapshot's capture time, its step's lane time) for the presentation blend.
+			SampleTimes times;
+			// An upload's presentation values: its render's (PresentationClock::Current at Kick).
+			Snapshot::PresentationClock::Frame present;
 			// The trim floor is the oldest content a backing in circulation held at Kick. nullopt means the journal keeps nothing.
 			FrameLeases leases;
 			std::array<std::optional<std::uint64_t>, kBuiltInPools> oldestContentEpochs;
@@ -864,6 +942,7 @@ namespace DCLF
 			std::vector<BindlessPlacement>& out;
 			std::vector<PaletteRow>& paletteOut;
 			std::vector<std::uint8_t>& rowPrevious;  // Impl::rowPrevious
+			std::vector<std::uint8_t>& rowClock;     // Impl::rowClock
 			bool native = false;  // the drawn rows take previous values from what was drawn
 			const void* hiddenRoot = nullptr;  // the ticket hides the rows under this node (kHiddenBoundRadius)
 			const WriterPublish::ActorTable* actors = nullptr;  // free: the actor rows and palettes come from the job's step
@@ -878,10 +957,10 @@ namespace DCLF
 			bool mainOnly = false;  // the job is a main-only pass's
 		};
 		/**
-		 * @brief Writes a skin's palette block if it changes: a_current and a_previous. Lists the block in a_blocks, natively with a
-		 * continued block's previous half to come from what was drawn. Returns whether it wrote.
+		 * @brief Writes a skin's palette block if it changes: a_current and a_previous. Lists the block in a_blocks with its clock, natively
+		 * with a continued block's previous half to come from what was drawn. Returns whether it wrote.
 		 */
-		static bool WritePalette(const SampleOut& a_out, std::uint32_t a_offset, std::uint32_t a_rows, bool a_continued, const void* a_current,
+		static bool WritePalette(const SampleOut& a_out, std::uint32_t a_offset, std::uint32_t a_rows, bool a_continued, std::uint8_t a_clock, const void* a_current,
 			const void* a_previous, std::vector<StagedBlock>& a_blocks, std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_runs);
 		struct PaletteRun
 		{
@@ -952,6 +1031,8 @@ namespace DCLF
 		// The job's copy group place ends once its engine reads are done, before its own bookkeeping.
 		void RunSample(Job& a_job, Snapshot::CopyGroup::Member& a_member);
 		void RunUpload(Job& a_job);
+		/** @brief The upload's blend step: each blend entry's row or block drawn at the render's presentation time. After DrawStill. */
+		void BlendDrawn(const Job& a_job);
 		/** @brief A kicked sampling job, dispatched once its copy group has started and the chain reaches it. */
 		struct PendingSample
 		{
@@ -1067,7 +1148,7 @@ namespace DCLF
 		a_member.Release();
 		MarkSampled(a_job.seq);
 		// Staged even after a failure: what the job wrote is in the sampled rows, and the next job's build forgets it.
-		StageSampled(a_job.seq);
+		StageSampled(a_job.seq, a_job.times);
 		if (staged.size() > kMaxStaged) {
 			OpenDrawnBuilds(drawnFloors);
 			ApplyStaged(staged[staged.size() - kMaxStaged - 1].seq);
@@ -1106,6 +1187,7 @@ namespace DCLF
 			// The late copies' rows of the last upload go back to the plain rows in every backing that held them.
 			MarkLateDirty();
 			DrawStill();
+			BlendDrawn(a_job);
 			const auto& out = drawn.rows.Get();
 			if (StallProbe::On())
 				MeasureDrawnBodies(a_job.seq, drawn.palettes.Get());
@@ -1145,6 +1227,7 @@ namespace DCLF
 		renderRows = drawn.rows.Shared();
 		renderPalettes = drawn.palettes.Shared();
 		renderShading = drawn.shading.Shared();
+		renderNewest = std::exchange(newest, nullptr);
 		done.store(a_job.seq, std::memory_order_release);
 		done.notify_all();
 		EndTurn(a_job.chain);
@@ -1725,6 +1808,8 @@ namespace DCLF
 		}
 		if (rowPrevious.size() < out.size())
 			rowPrevious.resize(out.size(), kKeepPrevious);
+		if (rowClock.size() < out.size())
+			rowClock.resize(out.size(), kNoClock);
 		if (blockOwner.size() < paletteOut.size() / 2)
 			blockOwner.resize(paletteOut.size() / 2, nullptr);
 		TracyCZoneEnd(sBegin);
@@ -1777,7 +1862,7 @@ namespace DCLF
 		const bool observeActors = Simulation::Publication::Observes(Simulation::Publication::Family::Actors);
 		const bool observeObjects = Simulation::Publication::Observes(Simulation::Publication::Family::Objects);
 		const bool observeScene = Simulation::Publication::Observes(Simulation::Publication::Family::Scene);
-		const SampleOut sampleOut{ out, paletteOut, rowPrevious, Snapshot::FrameCamera::Owned(), hiddenRoot, WriterPublish::ReadActors(simStep),
+		const SampleOut sampleOut{ out, paletteOut, rowPrevious, rowClock, Snapshot::FrameCamera::Owned(), hiddenRoot, WriterPublish::ReadActors(simStep),
 			observeActors && simStep ? simStep->Table<WriterPublish::ActorTable>() : nullptr, observeActors, WriterPublish::ReadObjects(simStep),
 			observeObjects && simStep ? simStep->Table<WriterPublish::ObjectTable>() : nullptr, observeObjects, ScenePublish::Read(simStep),
 			ScenePublish::Observed(simStep), observeScene, a_job.mainOnly };
@@ -2044,15 +2129,19 @@ namespace DCLF
 			// As SampleListed: natively the drawn rows take the previous transform from what the last render drew.
 			const bool drawnPrevious = a_out.native && continued && sample.previousTransform && !(GeometryPort::kMainPassRenderFlags & 0x10);
 			const auto mode = drawnPrevious ? kDrawnPrevious : kSampledPrevious;
+			// The first-person skeleton steps with the main passes and blends in the first-person camera's space.
+			constexpr std::uint8_t clock = kMainClock | kFirstPersonRow;
 			if (std::memcmp(&out[sample.slot], &row, sizeof(row)) != 0) {
 				out[sample.slot] = row;
 				a_out.rowPrevious[sample.slot] = mode;
+				a_out.rowClock[sample.slot] = clock;
 				rows.Mark(sample.slot);
 				++a_marked;
 			}
 			if (sample.layerSlot != kNoObjectSlot && sample.layerSlot < out.size() && std::memcmp(&out[sample.layerSlot], &layer, sizeof(layer)) != 0) {
 				out[sample.layerSlot] = layer;
 				a_out.rowPrevious[sample.layerSlot] = mode;
+				a_out.rowClock[sample.layerSlot] = clock;
 				rows.Mark(sample.layerSlot);
 				++a_marked;
 			}
@@ -2063,15 +2152,15 @@ namespace DCLF
 				continue;
 			const bool paletteContinued = std::exchange(blockOwner[sample.boneOffset], sample.geometry) == sample.geometry;
 			paletteRuns.clear();
-			if (WritePalette(a_out, sample.boneOffset, sample.boneRows, paletteContinued, sample.current.data(), sample.previous.data(), sampledBlocks, paletteRuns)) {
+			if (WritePalette(a_out, sample.boneOffset, sample.boneRows, paletteContinued, clock, sample.current.data(), sample.previous.data(), sampledBlocks, paletteRuns)) {
 				palettes.MarkRange(at.current, 2 * sample.boneRows);
 				a_paletteMarked += 2 * sample.boneRows;
 			}
 		}
 	}
 
-	bool FrameValues::Impl::WritePalette(const SampleOut& a_out, std::uint32_t a_offset, std::uint32_t a_rows, bool a_continued, const void* a_current,
-		const void* a_previous, std::vector<StagedBlock>& a_blocks, std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_runs)
+	bool FrameValues::Impl::WritePalette(const SampleOut& a_out, std::uint32_t a_offset, std::uint32_t a_rows, bool a_continued, std::uint8_t a_clock,
+		const void* a_current, const void* a_previous, std::vector<StagedBlock>& a_blocks, std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_runs)
 	{
 		auto& paletteOut = a_out.paletteOut;
 		const auto at = PaletteRowsOf(a_offset, a_rows);
@@ -2086,7 +2175,7 @@ namespace DCLF
 		if (currentChanges)
 			std::memcpy(&paletteOut[at.current], a_current, bytes);
 		// Natively the drawn rows take a continued block's previous half from what the last render drew.
-		a_blocks.push_back({ a_offset, a_rows, a_out.native && a_continued });
+		a_blocks.push_back({ a_offset, a_rows, a_out.native && a_continued, a_clock });
 		a_runs.emplace_back(at.current, 2 * a_rows);
 		return true;
 	}
@@ -2259,6 +2348,8 @@ namespace DCLF
 		                                     &DrawnPreviousWorld(*item.geometry) == &item.geometry->world;
 		const bool drawnPrevious = previousTransform && continued && a_out.native && !lodPrevious && !(GeometryPort::kMainPassRenderFlags & 0x10);
 		const auto mode = drawnPrevious ? kDrawnPrevious : kSampledPrevious;
+		// The record's clock times the row for the presentation blend. A row read live has none and draws its newest value.
+		const std::uint8_t clock = published && record ? RowClockOf(record->clock) : object ? RowClockOf(object->clock) : kNoClock;
 		const bool moving = published ? published->moving :
 		                    object    ? object->moving :
 		                                std::memcmp(&item.geometry->world, &DrawnPreviousWorld(*item.geometry), sizeof(RE::NiTransform)) != 0;
@@ -2281,12 +2372,14 @@ namespace DCLF
 		} else if (std::memcmp(&out[item.slot], &row, sizeof(row)) != 0) {
 			out[item.slot] = row;
 			a_out.rowPrevious[item.slot] = mode;
+			a_out.rowClock[item.slot] = firstPerson ? kNoClock : clock;
 			a_mine.slots.push_back(item.slot);
 			changes = true;
 		}
 		if (!firstPerson && item.layerSlot != kNoObjectSlot && item.layerSlot < out.size() && std::memcmp(&out[item.layerSlot], &layer, sizeof(layer)) != 0) {
 			out[item.layerSlot] = layer;
 			a_out.rowPrevious[item.layerSlot] = mode;
+			a_out.rowClock[item.layerSlot] = clock;
 			a_mine.slots.push_back(item.layerSlot);
 			changes = true;
 		}
@@ -2364,6 +2457,7 @@ namespace DCLF
 			if (std::memcmp(&out[item.slot], &row, sizeof(row)) != 0) {
 				out[item.slot] = row;
 				a_out.rowPrevious[item.slot] = kSampledPrevious;
+				a_out.rowClock[item.slot] = kNoClock;
 				a_mine.slots.insert(a_mine.slots.begin() + static_cast<std::ptrdiff_t>(deferred.slotsAt), item.slot);
 				changes = true;
 			}
@@ -2441,7 +2535,10 @@ namespace DCLF
 		const auto at = PaletteRowsOf(item.boneOffset, item.boneRows);
 		const bool lastKnown = a_continued && std::size_t(at.current) + item.boneRows <= a_out.paletteOut.size();
 		const float* lastCurrent = lastKnown ? a_out.paletteOut[at.current].v : nullptr;
+		// A palette from the record steps on its clock; one read live has none.
+		std::uint8_t clock = kNoClock;
 		if (a_published && a_record && a_published->paletteRows == item.boneRows) {
+			clock = RowClockOf(a_record->clock);
 			// Free: the record's palette is current, and previous is what the engine's update would have kept: the block's last
 			// current (once a frame, as the sampling job runs once a frame), or the current itself for a new block.
 			current = a_record->palette[a_published->paletteAt].data();
@@ -2455,7 +2552,7 @@ namespace DCLF
 		++a_mine.skins;
 		PoseWatch::OnPaletteSampled(geometry, current, item.boneRows);
 		PoseWatch::OnItem(&geometry, PoseWatch::ItemStep::Sampled);
-		const bool written = WritePalette(a_out, item.boneOffset, item.boneRows, a_continued, current, previous, a_mine.blocks, a_mine.paletteRuns);
+		const bool written = WritePalette(a_out, item.boneOffset, item.boneRows, a_continued, clock, current, previous, a_mine.blocks, a_mine.paletteRuns);
 		if (parts) {
 			g_paletteUpdateNs.fetch_add(updated - begin, std::memory_order_relaxed);
 			g_paletteWriteNs.fetch_add(StallProbe::ClockNs() - updated, std::memory_order_relaxed);
@@ -2772,11 +2869,12 @@ namespace DCLF
 	}
 
 	// At the end of each sampling job: what it changed in the sampled rows, for the uploads of its ticket and later ones.
-	void FrameValues::Impl::StageSampled(std::uint64_t a_seq)
+	void FrameValues::Impl::StageSampled(std::uint64_t a_seq, const SampleTimes& a_times)
 	{
 		DCLF_ZONE("CS.DCLF.FrameValues.Stage");
 		auto& next = staged.emplace_back();
 		next.seq = a_seq;
+		next.times = a_times;
 		next.rowCount = rows.Size();
 		next.paletteCount = palettes.Size();
 		next.shadingCount = shading.Size();
@@ -2784,11 +2882,15 @@ namespace DCLF
 		StageRuns(palettes, next.paletteRuns, next.paletteData);
 		StageRuns(shading, next.shadingRuns, next.shadingData);
 		next.rowModes.reserve(next.rowData.size());
+		next.rowClocks.reserve(next.rowData.size());
 		for (const auto& [first, count] : next.rowRuns)
 			for (std::uint32_t slot = first; slot < first + count; ++slot) {
 				next.rowModes.push_back(slot < rowPrevious.size() ? static_cast<RowPrevious>(rowPrevious[slot]) : kSampledPrevious);
+				next.rowClocks.push_back(slot < rowClock.size() ? rowClock[slot] : kNoClock);
 				if (slot < rowPrevious.size())
 					rowPrevious[slot] = kKeepPrevious;
+				if (slot < rowClock.size())
+					rowClock[slot] = kNoClock;
 			}
 		next.blocks = std::exchange(sampledBlocks, {});
 		next.fieldOwners = std::exchange(sampledFieldOwners, {});
@@ -2827,6 +2929,24 @@ namespace DCLF
 		const auto notDrawnSince = [&](std::uint64_t a_serial) { return a_serial > drawn.uploaded; };
 		// The upload after this one sends these rows' spheres.
 		const std::uint64_t sphereUpload = done.load(std::memory_order_acquire) + 1;
+		// The presentation blend's clocks: this ticket's sample times, and the time before each (a still value holds until then).
+		const bool blend = a_native && Snapshot::PresentationClock::Enabled();
+		if (blend) {
+			for (std::size_t c = 0; c < appliedTime.size(); ++c)
+				if (a_staged.times.clock[c] > appliedTime[c]) {
+					appliedBefore[c] = appliedTime[c];
+					appliedTime[c] = a_staged.times.clock[c];
+				}
+			if (a_staged.times.haveCamera) {
+				appliedCameraBefore = appliedCamera;
+				appliedCamera = a_staged.times.camera;
+			}
+		}
+		// Whether a value with a_clock blends: it has a clock and its ticket a time on it.
+		const auto blends = [&](std::uint8_t a_clock) {
+			const auto clock = a_clock & kClockMask;
+			return blend && clock != kNoClock && a_staged.times.clock[clock - 1] > 0.0 && (!(a_clock & kFirstPersonRow) || a_staged.times.haveCamera);
+		};
 
 		if (!a_staged.rowRuns.empty()) {
 			auto& out = drawn.rows.Mutable();
@@ -2840,10 +2960,25 @@ namespace DCLF
 						std::memcpy(previous, notDrawnSince(drawn.rowSerial[slot]) ? held.previousWorld : held.world, sizeof(previous));
 					else if (mode == kKeepPrevious)
 						std::memcpy(previous, held.previousWorld, sizeof(previous));
+					// What was drawn: the world above and the bound the row held.
+					float drawnValue[16];
+					std::memcpy(drawnValue, previous, sizeof(previous));
+					std::memcpy(drawnValue + 12, held.bound, sizeof(held.bound));
 					held = a_staged.rowData[at];
 					if (mode != kSampledPrevious)
 						std::memcpy(held.previousWorld, previous, sizeof(previous));
-					if (mode == kDrawnPrevious && std::memcmp(held.world, held.previousWorld, sizeof(held.world)) != 0)
+					// Only a continued row whose previous is what was drawn blends: never a new object, a billboard, LOD or a particle.
+					// A row that lost its clock (its record went) or its owner draws its newest value from here.
+					bool blending = false;
+					if (blend && mode == kDrawnPrevious && blends(a_staged.rowClocks[at])) {
+						float value[16];
+						std::memcpy(value, held.world, sizeof(held.world));
+						std::memcpy(value + 12, held.bound, sizeof(held.bound));
+						blending = PushBlend(rowBlends, slot, a_staged.rowClocks[at], 16, value, drawnValue, a_staged.times);
+					} else if (mode != kKeepPrevious && !rowBlends.empty())
+						rowBlends.erase(slot);
+					// Blending rows stay out of the moving list: the blend step sets their previous.
+					if (!blending && mode == kDrawnPrevious && std::memcmp(held.world, held.previousWorld, sizeof(held.world)) != 0)
 						drawn.moving.push_back(slot);
 					drawn.rowSerial[slot] = a_staged.seq;
 					TrackSphere(sphereUpload, slot, held);
@@ -2869,13 +3004,22 @@ namespace DCLF
 			const auto at = PaletteRowsOf(block.offset, block.rows);
 			if (block.offset < drawn.blockSerial.size())
 				drawn.blockSerial[block.offset] = a_staged.seq;
-			if (!a_native || !block.drawnPrevious || std::size_t(at.previous) + block.rows > heldPalettes)
+			if (!a_native || !block.drawnPrevious || std::size_t(at.previous) + block.rows > heldPalettes) {
+				// A new skin in the block, or one whose previous half is sampled: its newest value from here.
+				if (!blockBlends.empty())
+					blockBlends.erase(block.offset);
 				continue;
+			}
 			auto& out = drawn.palettes.Mutable();
 			std::copy_n(previousRows.begin() + static_cast<std::ptrdiff_t>(read), block.rows, out.begin() + at.previous);
 			read += block.rows;
 			drawn.palettes.MarkRange(at.previous, block.rows);
-			if (std::memcmp(&out[at.current], &out[at.previous], std::size_t(block.rows) * sizeof(PaletteRow)) != 0)
+			bool blending = false;
+			if (blends(block.clock))
+				blending = PushBlend(blockBlends, block.offset, block.clock, block.rows * 4, out[at.current].v, out[at.previous].v, a_staged.times);
+			else if (!blockBlends.empty())
+				blockBlends.erase(block.offset);
+			if (!blending && std::memcmp(&out[at.current], &out[at.previous], std::size_t(block.rows) * sizeof(PaletteRow)) != 0)
 				drawn.movingBlocks.emplace_back(block.offset, block.rows);
 		}
 
@@ -2928,6 +3072,334 @@ namespace DCLF
 		drawn.drawnMovingBlocks.swap(drawn.movingBlocks);
 		drawn.movingBlocks.clear();
 		drawn.uploaded = drawn.applied;
+	}
+
+	namespace
+	{
+		// The blend's discontinuity thresholds, between two consecutive samples of one row or block: a step longer than this (a teleport,
+		// a SetPosition) or a rotation element changing by more (a snap turn) draws the newest sample unblended. Elements of a unit
+		// rotation; 1.2 is about 75 degrees.
+		constexpr float kBlendJump = 1024.0f, kBlendTurn = 1.2f;
+
+		/**
+		 * @brief Lerps two 3x4 matrices (row-major, translation in w) element-wise, then gives each rotation row the lerp of the two rows'
+		 * lengths, so a turn between the samples does not shrink the part (a 60-degree step would shrink it by an eighth at the middle).
+		 */
+		void LerpMatrix(const float* a_a, const float* a_b, float a_alpha, float* a_out)
+		{
+			for (int k = 0; k < 12; ++k)
+				a_out[k] = a_a[k] + (a_b[k] - a_a[k]) * a_alpha;
+			for (int row = 0; row < 3; ++row) {
+				const float* ra = a_a + row * 4;
+				const float* rb = a_b + row * 4;
+				float* r = a_out + row * 4;
+				const float la = std::sqrt(ra[0] * ra[0] + ra[1] * ra[1] + ra[2] * ra[2]);
+				const float lb = std::sqrt(rb[0] * rb[0] + rb[1] * rb[1] + rb[2] * rb[2]);
+				const float l = std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+				if (l > 1e-6f) {
+					const float scale = (la + (lb - la) * a_alpha) / l;
+					r[0] *= scale;
+					r[1] *= scale;
+					r[2] *= scale;
+				}
+			}
+		}
+
+		/** @brief a_m (3x4, row-major, translation in w) into the camera's space: R^T (m - e). */
+		void ToCamera(const float (&a_r)[9], const float (&a_e)[3], const float* a_m, float* a_out)
+		{
+			const float t[3]{ a_m[3] - a_e[0], a_m[7] - a_e[1], a_m[11] - a_e[2] };
+			for (int i = 0; i < 3; ++i) {
+				for (int j = 0; j < 3; ++j)
+					a_out[i * 4 + j] = a_r[0 * 3 + i] * a_m[0 * 4 + j] + a_r[1 * 3 + i] * a_m[1 * 4 + j] + a_r[2 * 3 + i] * a_m[2 * 4 + j];
+				a_out[i * 4 + 3] = a_r[0 * 3 + i] * t[0] + a_r[1 * 3 + i] * t[1] + a_r[2 * 3 + i] * t[2];
+			}
+		}
+
+		/** @brief The inverse of ToCamera: R m + e. */
+		void FromCamera(const float (&a_r)[9], const float (&a_e)[3], const float* a_m, float* a_out)
+		{
+			for (int i = 0; i < 3; ++i) {
+				for (int j = 0; j < 3; ++j)
+					a_out[i * 4 + j] = a_r[i * 3 + 0] * a_m[0 * 4 + j] + a_r[i * 3 + 1] * a_m[1 * 4 + j] + a_r[i * 3 + 2] * a_m[2 * 4 + j];
+				a_out[i * 4 + 3] = a_r[i * 3 + 0] * a_m[3] + a_r[i * 3 + 1] * a_m[7] + a_r[i * 3 + 2] * a_m[11] + a_e[i];
+			}
+		}
+
+		/** @brief A point into the camera's space and back. */
+		void PointToCamera(const float (&a_r)[9], const float (&a_e)[3], const float* a_p, float* a_out)
+		{
+			const float t[3]{ a_p[0] - a_e[0], a_p[1] - a_e[1], a_p[2] - a_e[2] };
+			for (int i = 0; i < 3; ++i)
+				a_out[i] = a_r[0 * 3 + i] * t[0] + a_r[1 * 3 + i] * t[1] + a_r[2 * 3 + i] * t[2];
+		}
+		void PointFromCamera(const float (&a_r)[9], const float (&a_e)[3], const float* a_p, float* a_out)
+		{
+			for (int i = 0; i < 3; ++i)
+				a_out[i] = a_r[i * 3 + 0] * a_p[0] + a_r[i * 3 + 1] * a_p[1] + a_r[i * 3 + 2] * a_p[2] + a_e[i];
+		}
+
+		/** @brief Whether two 3x4 matrices are too far apart to blend: a translation jump or a large rotation change. */
+		bool Discontinuous(const float* a_a, const float* a_b)
+		{
+			const float dx = a_b[3] - a_a[3], dy = a_b[7] - a_a[7], dz = a_b[11] - a_a[11];
+			if (dx * dx + dy * dy + dz * dz > kBlendJump * kBlendJump)
+				return true;
+			// Relative to the matrix's scale (a row's world carries it).
+			const float scale = std::sqrt(a_a[0] * a_a[0] + a_a[1] * a_a[1] + a_a[2] * a_a[2]);
+			const float limit = kBlendTurn * (std::max)(scale, 1e-3f);
+			for (int i = 0; i < 3; ++i)
+				for (int j = 0; j < 3; ++j)
+					if (std::abs(a_b[i * 4 + j] - a_a[i * 4 + j]) > limit)
+						return true;
+			return false;
+		}
+	}
+
+	bool FrameValues::Impl::PushBlend(ankerl::unordered_dense::map<std::uint32_t, Blend>& a_map, std::uint32_t a_key, std::uint8_t a_clock,
+		std::uint32_t a_width, const float* a_value, const float* a_drawn, const SampleTimes& a_times)
+	{
+		const std::size_t clock = (a_clock & kClockMask) - 1;
+		const double time = a_times.clock[clock];
+		const bool firstPerson = a_clock & kFirstPersonRow;
+		const bool row = a_width == 16;
+		const std::uint32_t matrices = row ? 1 : a_width / 12;
+		auto [it, made] = a_map.try_emplace(a_key);
+		auto& entry = it->second;
+		if (!made && (entry.width != a_width || entry.clock != a_clock)) {
+			// A different skin size or clock in the place: start again from what was drawn.
+			made = true;
+			entry = {};
+		}
+		const std::size_t valueBytes = std::size_t(a_width) * sizeof(float);
+		if (made) {
+			entry.clock = a_clock;
+			entry.width = a_width;
+			entry.values.assign(std::size_t(a_width) * 4, 0.0f);
+			std::memcpy(entry.Drawn(), a_drawn, valueBytes);
+			// The drawn value held until the clock's previous sample: the motion starts there.
+			if (const double before = appliedBefore[clock]; before > 0.0 && before < time) {
+				std::memcpy(entry.Sample(0), a_drawn, valueBytes);
+				entry.time[0] = before;
+				entry.camera[0] = appliedCameraBefore;
+				entry.count = 1;
+			}
+			++blendMade;
+		}
+		const auto camera = a_times.camera;
+		if (entry.count && time <= entry.time[entry.count - 1]) {
+			// The same source time again (a later pass republished it): the newer value replaces it.
+			std::memcpy(entry.Sample(entry.count - 1), a_value, valueBytes);
+			entry.camera[entry.count - 1] = camera;
+			return true;
+		}
+		if (entry.count) {
+			// A step too large to blend starts the entry again from this sample. First-person members compare in the camera's space,
+			// so a fast turn of the view is not a break.
+			const float* last = entry.Sample(entry.count - 1);
+			bool jump = false;
+			float a[12], b[12];
+			for (std::uint32_t m = 0; m < matrices && !jump; ++m) {
+				const float* ma = last + m * 12;
+				const float* mb = a_value + m * 12;
+				if (firstPerson) {
+					ToCamera(entry.camera[entry.count - 1].r, entry.camera[entry.count - 1].e, ma, a);
+					ToCamera(camera.r, camera.e, mb, b);
+					ma = a;
+					mb = b;
+				}
+				jump = Discontinuous(ma, mb);
+			}
+			// A row hidden or shown (the third-person body's bound radius) is a break too.
+			if (row && (last[15] == kHiddenBoundRadius) != (a_value[15] == kHiddenBoundRadius))
+				jump = true;
+			if (jump) {
+				entry.count = 0;
+				++blendBreaks;
+			}
+		}
+		// A value held since its last sample holds until the clock's previous time, then moves to the new one.
+		if (const double before = appliedBefore[clock]; entry.count && before > entry.time[entry.count - 1] && before < time) {
+			if (entry.count == 3) {
+				std::memmove(entry.Sample(0), entry.Sample(1), 2 * valueBytes);
+				entry.time = { entry.time[1], entry.time[2], 0.0 };
+				entry.camera = { entry.camera[1], entry.camera[2], BlendCamera{} };
+				entry.count = 2;
+			}
+			std::memcpy(entry.Sample(entry.count), entry.Sample(entry.count - 1), valueBytes);
+			entry.time[entry.count] = before;
+			entry.camera[entry.count] = entry.camera[entry.count - 1];
+			++entry.count;
+		}
+		if (entry.count == 3) {
+			std::memmove(entry.Sample(0), entry.Sample(1), 2 * valueBytes);
+			entry.time = { entry.time[1], entry.time[2], 0.0 };
+			entry.camera = { entry.camera[1], entry.camera[2], BlendCamera{} };
+			entry.count = 2;
+		}
+		std::memcpy(entry.Sample(entry.count), a_value, valueBytes);
+		entry.time[entry.count] = time;
+		entry.camera[entry.count] = camera;
+		++entry.count;
+		return true;
+	}
+
+	// Native, once per upload, after DrawStill: every blend entry draws its pair around the render's presentation time. Rule 9 holds: the
+	// previous value is what the last upload drew. A render draws its ticket's row set, with values blended to presentation time.
+	void FrameValues::Impl::BlendDrawn(const Job& a_job)
+	{
+		const bool wantNewest = newestWanted.load(std::memory_order_relaxed);
+		if (rowBlends.empty() && blockBlends.empty())
+			return;
+		DCLF_ZONE("CS.DCLF.FrameValues.Blend");
+		const auto start = std::chrono::steady_clock::now();
+		const auto& frame = a_job.present;
+		// A reset (a cut, a teleport, a load, a pause): every entry draws its newest sample and leaves.
+		const bool reset = frame.epoch != std::exchange(blendEpoch, frame.epoch);
+		std::shared_ptr<Newest> made = wantNewest ? std::make_shared<Newest>() : nullptr;
+		auto& current = blendScratch;
+		// a_entry's value now into current. True when it is the newest sample.
+		const auto evaluate = [&](Blend& a_entry) {
+			const std::size_t width = a_entry.width;
+			current.resize(width);
+			const std::size_t clock = (a_entry.clock & kClockMask) - 1;
+			if (reset && a_entry.count > 1) {
+				std::memmove(a_entry.Sample(0), a_entry.Sample(a_entry.count - 1), width * sizeof(float));
+				a_entry.time[0] = a_entry.time[a_entry.count - 1];
+				a_entry.camera[0] = a_entry.camera[a_entry.count - 1];
+				a_entry.count = 1;
+			}
+			const auto takeNewest = [&] {
+				std::memcpy(current.data(), a_entry.Sample(a_entry.count - 1), width * sizeof(float));
+				return true;
+			};
+			if (a_entry.count < 2 || !frame.active)
+				return takeNewest();
+			// The pair whose start is at or before the presentation time. Older samples go.
+			const double present = frame.present[clock];
+			std::size_t i = 0;
+			while (i + 2 < a_entry.count && a_entry.time[i + 1] <= present)
+				++i;
+			if (i) {
+				const std::size_t keep = a_entry.count - i;
+				std::memmove(a_entry.Sample(0), a_entry.Sample(i), keep * width * sizeof(float));
+				for (std::size_t k = 0; k < keep; ++k) {
+					a_entry.time[k] = a_entry.time[k + i];
+					a_entry.camera[k] = a_entry.camera[k + i];
+				}
+				a_entry.count = static_cast<std::uint8_t>(keep);
+			}
+			const float alpha = frame.Alpha(static_cast<Snapshot::PresentationClock::Clock>(clock), a_entry.time[0], a_entry.time[1]);
+			if (alpha >= 1.0f && a_entry.count == 2)
+				return takeNewest();
+			const float* a = a_entry.Sample(0);
+			const float* b = a_entry.Sample(1);
+			const bool row = width == 16;
+			const std::size_t matrices = row ? 1 : width / 12;
+			if (a_entry.clock & kFirstPersonRow) {
+				// camB x lerp(camA^-1 MA, camB^-1 MB), camB the newest ticket's camera, which its first-person view draws with: the
+				// members stay locked to the screen however the camera moved between the samples.
+				const auto& ca = a_entry.camera[0];
+				const auto& cb = a_entry.camera[1];
+				float la[12], lb[12], mixed[12];
+				for (std::size_t m = 0; m < matrices; ++m) {
+					ToCamera(ca.r, ca.e, a + m * 12, la);
+					ToCamera(cb.r, cb.e, b + m * 12, lb);
+					LerpMatrix(la, lb, alpha, mixed);
+					FromCamera(appliedCamera.r, appliedCamera.e, mixed, current.data() + m * 12);
+				}
+				if (row) {
+					float pa[3], pb[3], p[3];
+					PointToCamera(ca.r, ca.e, a + 12, pa);
+					PointToCamera(cb.r, cb.e, b + 12, pb);
+					for (int k = 0; k < 3; ++k)
+						p[k] = pa[k] + (pb[k] - pa[k]) * alpha;
+					PointFromCamera(appliedCamera.r, appliedCamera.e, p, current.data() + 12);
+					current[15] = (std::max)(a[15], b[15]);
+				}
+			} else {
+				// Element-wise per matrix: records are final matrices with no hierarchy, and a step's rotation is moderate (larger ones
+				// broke above).
+				for (std::size_t m = 0; m < matrices; ++m)
+					LerpMatrix(a + m * 12, b + m * 12, alpha, current.data() + m * 12);
+				if (row) {
+					for (int k = 12; k < 15; ++k)
+						current[k] = a[k] + (b[k] - a[k]) * alpha;
+					current[15] = (std::max)(a[15], b[15]);
+				}
+			}
+			// Hidden bounds are never lerped: a hidden row keeps the newest bound.
+			if (row && (a[15] == kHiddenBoundRadius || b[15] == kHiddenBoundRadius))
+				std::memcpy(current.data() + 12, a_entry.Sample(a_entry.count - 1) + 12, 4 * sizeof(float));
+			return false;
+		};
+
+		auto& erase = blendErase;
+		erase.clear();
+		std::vector<BindlessPlacement>* rowsOut = nullptr;
+		const std::size_t slots = drawn.rows.Size();
+		for (auto& [slot, entry] : rowBlends) {
+			if (slot >= slots || entry.count == 0) {
+				erase.push_back(slot);
+				continue;
+			}
+			const bool atNewest = evaluate(entry);
+			const bool still = atNewest && std::memcmp(entry.Drawn(), current.data(), 12 * sizeof(float)) == 0;
+			BindlessPlacement row = drawn.rows.Get()[slot];
+			std::memcpy(row.world, current.data(), sizeof(row.world));
+			std::memcpy(row.bound, current.data() + 12, sizeof(row.bound));
+			std::memcpy(row.previousWorld, entry.Drawn(), sizeof(row.previousWorld));
+			if (std::memcmp(&row, &drawn.rows.Get()[slot], sizeof(row)) != 0) {
+				if (!rowsOut)
+					rowsOut = &drawn.rows.Mutable();
+				(*rowsOut)[slot] = row;
+				drawn.rows.Mark(slot);
+			}
+			std::memcpy(entry.Drawn(), current.data(), 16 * sizeof(float));
+			if (made)
+				std::memcpy(made->worlds[slot].data(), entry.Sample(entry.count - 1), 12 * sizeof(float));
+			// Drawn twice at the newest sample: the row is still and leaves the blend.
+			if (still)
+				erase.push_back(slot);
+		}
+		blendRows += rowBlends.size();
+		for (const auto slot : erase)
+			rowBlends.erase(slot);
+
+		erase.clear();
+		std::vector<PaletteRow>* palettesOut = nullptr;
+		for (auto& [offset, entry] : blockBlends) {
+			const std::uint32_t blockRows = entry.width / 4;
+			const auto at = PaletteRowsOf(offset, blockRows);
+			if (entry.count == 0 || std::size_t(at.previous) + blockRows > drawn.palettes.Size()) {
+				erase.push_back(offset);
+				continue;
+			}
+			const bool atNewest = evaluate(entry);
+			const std::size_t valueBytes = std::size_t(entry.width) * sizeof(float);
+			const bool still = atNewest && std::memcmp(entry.Drawn(), current.data(), valueBytes) == 0;
+			const auto& held = drawn.palettes.Get();
+			if (std::memcmp(held[at.current].v, current.data(), valueBytes) != 0 || std::memcmp(held[at.previous].v, entry.Drawn(), valueBytes) != 0) {
+				if (!palettesOut)
+					palettesOut = &drawn.palettes.Mutable();
+				std::memcpy((*palettesOut)[at.current].v, current.data(), valueBytes);
+				std::memcpy((*palettesOut)[at.previous].v, entry.Drawn(), valueBytes);
+				drawn.palettes.MarkRange(at.current, 2ull * blockRows);
+			}
+			std::memcpy(entry.Drawn(), current.data(), valueBytes);
+			if (made) {
+				auto& rowsMade = made->blocks[offset];
+				rowsMade.resize(blockRows);
+				std::memcpy(rowsMade.data(), entry.Sample(entry.count - 1), valueBytes);
+			}
+			if (still)
+				erase.push_back(offset);
+		}
+		blendBlocks += blockBlends.size();
+		for (const auto offset : erase)
+			blockBlends.erase(offset);
+		newest = std::move(made);
+		blendUs += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
 	}
 
 	void FrameValues::Impl::BuildLateRows(const Job& a_job)
@@ -3380,6 +3852,23 @@ namespace DCLF
 		job.mainOnly = Simulation::Lane::MainOnlyPass();
 		job.npcGeneration = job.mainOnly ? Simulation::Lane::NpcGeneration() : 0;
 		job.sim = kickBuilding ? kickBuilding->sim : nullptr;
+		// The presentation blend's sample times: Main records at the snapshot's capture, Lane records at their step's lane time.
+		if (kickBuilding) {
+			namespace Presentation = Snapshot::PresentationClock;
+			if (kickBuilding->camera.valid && kickBuilding->camera.timeNs) {
+				job.times.clock[static_cast<std::size_t>(Presentation::Clock::Main)] = Presentation::MainTime(*kickBuilding);
+				const auto& view = kickBuilding->camera.view;
+				for (int i = 0; i < 3; ++i)
+					for (int j = 0; j < 3; ++j)
+						job.times.camera.r[i * 3 + j] = view.rotation.entry[i][j];
+				job.times.camera.e[0] = view.position.x;
+				job.times.camera.e[1] = view.position.y;
+				job.times.camera.e[2] = view.position.z;
+				job.times.haveCamera = true;
+			}
+			if (job.sim)
+				job.times.clock[static_cast<std::size_t>(Presentation::Clock::Lane)] = Presentation::LaneTime(*job.sim);
+		}
 		// The rows the arrays will hold, before the job takes its place on the chain: an upload kicked after it leases for them.
 		const std::array<std::uint64_t, kBuiltInPools> rowsAsked{ job.plan->slots, 2ull * job.plan->boneCapacity, job.shadingSlots };
 		for (std::size_t part = 0; part < kBuiltInPools; ++part)
@@ -3533,6 +4022,11 @@ namespace DCLF
 		job.shadingSlots = s.neededRows[Impl::kShading].load(std::memory_order_acquire);
 		job.globals = a_globals;
 		job.ticketSample = a_ticketSample;
+		// The render's presentation values. The frame camera's take starts the render's presentation clocks, so make sure it ran.
+		if (Snapshot::PresentationClock::Enabled() && Snapshot::FrameCamera::Owned()) {
+			(void)Snapshot::FrameCamera::View();
+			job.present = Snapshot::PresentationClock::Current();
+		}
 		job.viewBatches = viewBatches;
 		job.forwardRows = std::exchange(forwardRows, nullptr);
 		TracyCZoneEnd(kJob);
@@ -3707,6 +4201,7 @@ namespace DCLF
 			s.renderRows.reset();
 			s.renderPalettes.reset();
 			s.renderShading.reset();
+			s.renderNewest.reset();
 		}
 		BindFrameLeases(s.frameLeases, s.registeredFrameLeases, s.boundPoints);
 		s.ReleaseLatePoses();
@@ -3735,6 +4230,26 @@ namespace DCLF
 		if (s.done.load(std::memory_order_acquire) < s.seq)
 			return nullptr;
 		return s.renderRows.get();
+	}
+
+	const float* FrameValues::NewestWorld(std::uint32_t a_slot) const
+	{
+		auto& s = *impl;
+		s.newestWanted.store(true, std::memory_order_relaxed);
+		if (!s.seq || s.done.load(std::memory_order_acquire) < s.seq || !s.renderNewest)
+			return nullptr;
+		const auto it = s.renderNewest->worlds.find(a_slot);
+		return it != s.renderNewest->worlds.end() ? it->second.data() : nullptr;
+	}
+
+	const FrameValues::PaletteRow* FrameValues::NewestPalette(std::uint32_t a_offset, std::uint32_t a_rows) const
+	{
+		auto& s = *impl;
+		s.newestWanted.store(true, std::memory_order_relaxed);
+		if (!s.seq || s.done.load(std::memory_order_acquire) < s.seq || !s.renderNewest)
+			return nullptr;
+		const auto it = s.renderNewest->blocks.find(a_offset);
+		return it != s.renderNewest->blocks.end() && it->second.size() == a_rows ? it->second.data() : nullptr;
 	}
 
 	bool FrameValues::ForwardRowsFilled(const std::vector<Direct::ForwardSortRow>* a_target) const
@@ -3808,6 +4323,11 @@ namespace DCLF
 		c.stillBlocks = s.stillBlocks.exchange(0);
 		c.aheadUploads = s.aheadUploads.exchange(0);
 		c.heldBack = s.heldBack.exchange(0);
+		c.blendRows = s.blendRows.exchange(0);
+		c.blendBlocks = s.blendBlocks.exchange(0);
+		c.blendMade = s.blendMade.exchange(0);
+		c.blendBreaks = s.blendBreaks.exchange(0);
+		c.blendUs = s.blendUs.exchange(0);
 		return c;
 	}
 

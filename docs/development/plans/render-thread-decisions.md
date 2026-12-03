@@ -2774,3 +2774,16 @@ pushes until the user is back.
      minus eye saw 12.6; cap 30 + lane 20 + uncapped still 80% / NPC 87%, saw 70.7. Director merge c1a963629. Merge check
      (targeted; the lead ran interp-walk at both rates, guest and d3d11 quick): build, native-vulkan interp-walk (still 58.9%,
      saw 10.0, matching the baseline); passed.
+370. **presclock: presentation clock and camera position (interpolation phase 2)** ([presclock.md](presclock.md)). Lane
+     steps carry their time (summed capped real seconds) and seal time; actor and object records carry a Main/Lane clock tag
+     set from the actor (the player and its main-thread mount are Main); one presentation clock per source maps source time to
+     wall time from arrivals and presents at now - (period + jitter margin), with one delay in lockstep and the history-break,
+     teleport, cut, load and pause resets; the native camera's position blends between the last two main passes before late
+     look (locked states also slerp rotation), with a one-pass positional pad on the portal walk's outer frustum;
+     CS_MOTION_INTERP=0 turns it off. interp-walk camera d2 5.23 -> 0.43, still 59% -> 0% at defaults; at cap 30 + lane 20,
+     still 80% -> 1.7% but d2 stays ~10 from game-driven rotation steps. Body minus eye rises until phase 3 (expected). User
+     call: the game-driven part of rotation also blends on the main clock, mouse and pad look stay immediate on top (amends
+     the plan's decision 1; lead presrot). Open: camfix-turn+cap30 third-turn burst at lane 20 varies 9-68 in every build
+     (presrot). Director merge 205c90870. Merge check (targeted; the lead ran mvec-turn, cadence-still, cadence-drop-cells,
+     update-cap30/240, latency-look, camfix-turn, guest and d3d11 quick): build, non-unity build (new .cpp), native-vulkan
+     interp-walk (cam d2 0.445); passed.
