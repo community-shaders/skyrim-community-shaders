@@ -557,19 +557,6 @@ both ways (no overlap, no hole). **Check:** a turn-only run's first `grass draws
     these down by their verdict; an `eligible` entry there is a verdict DCLF kept stale). In another run, every world particle
     system froze for one window ("newly frozen" in the particles line) right after a live `dclf:first person=1` toggle.
 
-## One-frame defects after loads (from texpop, 2026-12-02)
-
--   **The player's arm and sheathed sword jump to another pose for one frame after a load, when two games load at once.** Bursts
-    in native-vulkan, native-d3d12 and some guest runs spike at 15-35 at the player's forearm and the sword at the hip, always
-    around snapshot 234-252 after the load. Reproduced with `loadframes` (lead loadframes, `plans/loadframes.md`) in three of four
-    runs that loaded within 6 s of another game (1203-030724 `lf-pair-b` f66, 1203-034034 `lf-t2-a` f68, `lf-t2-c` f142), and in
-    none of 22 runs alone, even with a CPU stress process. The player's records are smooth: logging every record (source, thread,
-    order, palette checksum) showed only the main thread's 3D update around the defect frame, with no record out
-    of line. The sword's rows were not logged in a defect run. The interpolation clock did not re-anchor, and texpop saw it before interpolation. In `lf-pair-b` the defect frame
-    was the second render of a snapshot whose first render was right. **Next:** the pose goes wrong after the record (FrameValues'
-    staging, the backings' journal, or the motion vectors under TAA). In an overlapping pair, try `cs.motion_interp=false` and an
-    upscaler off, then log the player's palette blocks and rows as uploaded per render.
-
 ## Unattributed visual defect: flickering fog-coloured bands in first person
 
 The user reported full-width horizontal bands of broken geometry, flickering all over the screen, at the Riverwood river view in
@@ -744,6 +731,21 @@ or jumped bound; changes only at the load and the scripted 90 degree turn. White
 `1203-105504-*-av-trace-tour`): 0.70M reads, 0 at radius 0, 52 jumped, 1,242 changes, none with a zero or jumped bound; the 35
 one-update flips are one update of 35 roots at a camera switch. No change. If an S7 verdict ever needs the published bound, the
 object family's index (key to geometries) and records (bound at `transform + 24`) give it.
+
+### Not a defect: the sheathed war axe twitches for one update after a load
+
+**What.** Bursts after a load (`loadframes`) spiked at 15-35 at the player's forearm and the "sword" at the hip, around snapshot
+234-252, and only when two games loaded at once (texpop, loadframes).
+**Checked** 2026-12-03 (lead armpose, `plans/armpose.md`). The part that moves is the war axe on the player's hip (`WarAxe:0`
+under `Weapon (00013790)`); the arm and the scabbard beside it stay put. The engine puts it there: for one game update the axe's
+world transform sits about 3.4 units off (the same offset in every run), and both the player's record and the live node hold that
+value. It comes back every few seconds (native sampling job 224 or 226 after the load in every run, guest jobs 60 and 305).
+D3D11 draws it too: 600-frame grid bursts spiked 20-40 at the same tiles (`*-armpose-d3d11-armpose-long-d11-600g`, `-d11-noic`
+with ImprovedCameraSE off, `-d11-nophys` with CBPC and HDT-SMP off). The pairing only changes the rate: under two games the render
+rate falls to the update rate, so the twitch shows in one or two frames, which the flicker score counts. Alone, two or three
+renders a snapshot blend it over five frames (spike 4.3, `*-nv-alone`), and the 150-frame load burst often ended before it. The
+frame values are drawn as sampled: a CPU mirror of every backing matched the drawn rows after every send in 12 runs. No change.
+It would need the content (an animation or the skeleton's weapon node) to change.
 
 ### Not a defect: the tundra's flame-like red and yellow grass
 
