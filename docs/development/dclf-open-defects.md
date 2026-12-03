@@ -242,6 +242,20 @@ Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Detail
     2026-11-05 at 05:04 (`nvoglv64.dll+0xF63D9`, a null read, 32 s after launch) have no stack. The shadow views' buffers and draw
     data were reworked on 2026-11-03, and none of the 47 runs since 2026-11-04 crashed. **Next:** on a repeat, check that each
     view's target is the one the frame's shadow maps hold (a rebuilt or resized shadow map between preparation and recording).
+-   **D3D11 only, not chased: copy group fatal "group N waits for barrier round M while group K still waits for round L".**
+    Seen twice by watergap2 (2026-12-03, between 10:35 and 11:00, stage dir3 at 60054c695): `d3d11+river-match` with Dynamic
+    Cubemaps off (`wg2-nodc-d3d11`) and with Skylighting off (`wg2-nosl-d3d11`). Builds were saturating up to 13 of 16 CPUs then.
+    The run folders are deleted, so N, M, K and L are unknown. The fatal is in `StartOrAwaitLocked` (`Snapshot/CopyGroup.cpp`).
+    `State::awaiting` holds one group, so a second update group that has to wait for its render-safe barrier while an older one
+    still waits is fatal. Ungated (with the simulation publication, the default) nothing waits for a group, so the next update's
+    game half can open its group before the older group's barrier fires. Gated, the update's end waits for its group, so it cannot
+    happen there. **Not reproduced** (copygroup, b20be9780, stage `copygroup`): six `d3d11+river-match` runs with
+    `features.DynamicCubemaps=false` or `features.Skylighting=false` (Disable at Boot) all passed: two each alone, two in
+    parallel, and two in parallel beside a 15-process below-normal CPU burner (up to 12.8 of 16 CPUs busy). In all six, every copy
+    group started at once (0 at the barrier: in D3D11 the barrier fired before `Main::DrawFrame` in every update), so even one
+    waiting group never happened. The user ruled D3D11-only issues out of scope (the D3D11 path will be removed). If it recurs or
+    shows in guest or native, the likely fix is a queue of waiting groups that the barrier callback starts oldest first, keeping
+    the fatal only when gated (`plans/copygroup.md`).
 
 ### Crashes probably unrelated to DCLF
 
