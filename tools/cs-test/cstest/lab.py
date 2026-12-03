@@ -558,7 +558,8 @@ def merge_cache(lab, slot, clean, log=print):
             slot.set_state(cache=-1)
             return
         started = time.monotonic()
-        copied_n, deleted = mirror(slot.cache, lab.cache, exclude=lambda _: False)
+        # A .tmp file is a save the game did not finish (its pipeline caches write one and rename it into place).
+        copied_n, deleted = mirror(slot.cache, lab.cache, exclude=lambda rel: rel.endswith(".tmp"))
         if copied_n or deleted:
             generation += 1
             locks.write_json(lab.cache_state, {"generation": generation})
