@@ -2854,3 +2854,13 @@ pushes until the user is back.
      FrameValues or later; the GPU room resolve is designed, not built (26 files, five shader families, 1-3 frames per
      interior load). New cs-test config loadframes. Director merge d6ceeecec. Merge check (targeted; the lead ran guest, native-vulkan
      and native-d3d12 quick on the same tree): build, non-unity build; passed.
+377. **crowdshadow: NPC focus shadows no longer flicker in crowds** ([crowdshadow.md](crowdshadow.md)).
+     Native's actor pre-cull (S6, SideEffects.cpp) read NPC root bounds live while the simulation lane rebuilt them, often
+     seeing radius 0 mid-update. That marked actors in view kNotVisible for an update; the engine's focus loop skips those, so
+     an NPC left the 4 focus targets for one frame and took the cascades (crowd-focus bursts 16-32, 18-67 one-frame flips a
+     run). The pre-cull now tests the union of the geometry bounds in each actor's newest published actor-family record (live
+     bound only without a record; a zero live radius keeps the last sphere): bursts under 2 with interpolation on and off,
+     flips only while actors spawn (vanilla does the same). S7's animated-reference visibility reads live root bounds the same
+     way; not measured. New config crowd-focus (fails over max_spike 10 / max_tiles 4). Director merge 46692a7e0. Merge check
+     (targeted; the lead ran crowd-focus native-vulkan on/off interpolation and guest, native-vulkan and native-d3d12 quick):
+     build, native-vulkan crowd-focus (bursts 0.25-0.88, 0 flickering tiles); passed.
