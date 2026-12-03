@@ -19,6 +19,14 @@ namespace Snapshot::FrameCamera
 {
 	namespace
 	{
+		/** @brief A camera sample the blend holds, with its game-driven heading (LateLook::LookCamera::gameYaw; run 0: unknown). */
+		struct Pose
+		{
+			CameraSample sample{};
+			std::uint64_t yawRun = 0;
+			double gameYaw = 0.0;
+		};
+
 		/** @brief The render side's frame camera. Render owner. */
 		struct RenderCamera
 		{
@@ -38,7 +46,7 @@ namespace Snapshot::FrameCamera
 			CameraView drawn{};
 			// The camera samples the blend pairs, oldest first: each adopted snapshot's camera and the one before it.
 			static constexpr std::uint32_t kPoses = 4;
-			std::array<CameraSample, kPoses> poses{};
+			std::array<Pose, kPoses> poses{};
 			std::uint32_t poseCount = 0;
 			std::uint64_t poseEpoch = 0;
 		};
@@ -160,28 +168,46 @@ namespace Snapshot::FrameCamera
 		constexpr float kMaxBlendDistance = 1024.0f;
 
 		/** @brief Adds a sample to the blend's list, kept in id order without repeats; the oldest goes when it is full. */
-		void AddPose(RenderCamera& a_render, const CameraSample& a_sample)
+		void AddPose(RenderCamera& a_render, const Pose& a_pose)
 		{
-			if (!a_sample.valid)
+			const auto& sample = a_pose.sample;
+			if (!sample.valid)
 				return;
 			auto& poses = a_render.poses;
 			auto& count = a_render.poseCount;
 			for (std::uint32_t i = 0; i < count; ++i)
-				if (poses[i].id == a_sample.id)
+				if (poses[i].sample.id == sample.id)
 					return;
 			if (count == RenderCamera::kPoses) {
-				if (a_sample.id < poses[0].id)
+				if (sample.id < poses[0].sample.id)
 					return;
 				std::move(poses.begin() + 1, poses.begin() + count, poses.begin());
 				--count;
 			}
 			std::uint32_t at = count;
-			while (at > 0 && poses[at - 1].id > a_sample.id) {
+			while (at > 0 && poses[at - 1].sample.id > sample.id) {
 				poses[at] = poses[at - 1];
 				--at;
 			}
-			poses[at] = a_sample;
+			poses[at] = a_pose;
 			++count;
+		}
+
+		/** @brief A turn of a_angle radians about world up (positive turns right, as late look turns). */
+		RE::NiMatrix3 Heading(float a_angle)
+		{
+			const float c = std::cos(a_angle), s = std::sin(a_angle);
+			RE::NiMatrix3 m;
+			m.entry[0][0] = c;
+			m.entry[0][1] = s;
+			m.entry[0][2] = 0.0f;
+			m.entry[1][0] = -s;
+			m.entry[1][1] = c;
+			m.entry[1][2] = 0.0f;
+			m.entry[2][0] = 0.0f;
+			m.entry[2][1] = 0.0f;
+			m.entry[2][2] = 1.0f;
+			return m;
 		}
 
 		RE::NiPoint3 Lerp(const RE::NiPoint3& a_a, const RE::NiPoint3& a_b, float a_t)
@@ -262,10 +288,12 @@ namespace Snapshot::FrameCamera
 		}
 
 		/**
-		* @brief The presentation blend of the camera's position (presentation-interpolation.md, section 3): a_view, the newest snapshot's
-		* camera, is placed between the two main-pass samples around the main clock's presentation time. Rotation stays the newest's (late
-		* look turns it next), except in a locked state, which blends both. a_pivot gets the blended third-person pivot for late look's
-		* orbit. False when the newest is drawn as it is.
+		* @brief The presentation blend of the camera (presentation-interpolation.md, section 3): a_view, the newest snapshot's camera, is
+		* placed between the two main-pass samples around the main clock's presentation time. Rotation is the newest's turned back by the
+		* game-driven heading (LateLook::LookCamera::gameYaw) the newest holds beyond the blended pair, so the game's turns blend like the
+		* position while the look input's part stays the newest's (late look adds what came after it next). A locked state blends
+		* position and rotation. a_pivot gets the blended third-person pivot for late look's orbit. False when the newest is drawn as it
+		* is.
 		*/
 		bool Place(RenderCamera& a_render, const FrameSnapshot& a_snapshot, CameraView& a_view, RE::NiPoint3& a_pivot, bool& a_hasPivot)
 		{
@@ -279,10 +307,14 @@ namespace Snapshot::FrameCamera
 				return false;
 			// A snapshot after a jump pairs from its own camera on: its previous sample is from before the jump (it repeats without
 			// HistoryBreak).
+			// The heading's game-driven part: the previous sample's is the newest's less its step, when both are in one run.
+			const auto* look = a_snapshot.Block<CameraLatency::LateLook::LookCamera>();
+			const Pose newest{ a_snapshot.camera, look ? look->gameYawRun : 0, look ? look->gameYaw : 0.0 };
+			const bool previousInRun = look && look->gameYawPrevious != 0 && look->gameYawPrevious == a_snapshot.previousCamera.id;
 			const auto& events = a_snapshot.events;
 			if (!events.Has(Event::CameraCut) && !events.Has(Event::Teleport) && !events.Has(Event::LoadStarted) && !events.Has(Event::FirstAfterLoad))
-				AddPose(a_render, a_snapshot.previousCamera);
-			AddPose(a_render, a_snapshot.camera);
+				AddPose(a_render, { a_snapshot.previousCamera, previousInRun ? newest.yawRun : 0, previousInRun ? look->gameYaw - look->gameYawStep : 0.0 });
+			AddPose(a_render, newest);
 			const auto count = a_render.poseCount;
 			if (count < 2)
 				return false;
@@ -291,12 +323,14 @@ namespace Snapshot::FrameCamera
 			const double present = frame.present[static_cast<std::size_t>(PresentationClock::Clock::Main)];
 			std::uint32_t second = 1;
 			for (std::uint32_t j = count - 1; j >= 1; --j)
-				if (PresentationClock::MainTime(poses[j - 1]) <= present) {
+				if (PresentationClock::MainTime(poses[j - 1].sample) <= present) {
 					second = j;
 					break;
 				}
-			const auto& a = poses[second - 1];
-			const auto& b = poses[second];
+			const auto& pa = poses[second - 1];
+			const auto& pb = poses[second];
+			const auto& a = pa.sample;
+			const auto& b = pb.sample;
 			const auto& now = a_snapshot.camera;
 			if (a.mode != now.mode || b.mode != now.mode || a.id >= b.id)
 				return false;
@@ -307,6 +341,12 @@ namespace Snapshot::FrameCamera
 			const auto jump = eb - ea;
 			if (jump.x * jump.x + jump.y * jump.y + jump.z * jump.z > kMaxBlendDistance * kMaxBlendDistance)
 				return false;
+			// The game-driven heading at the presentation time, against the newest's: the newest rotation turns back by the difference.
+			if (now.mode != CameraMode::Locked && newest.yawRun != 0 && pa.yawRun == newest.yawRun && pb.yawRun == newest.yawRun) {
+				const double behind = newest.gameYaw - (pa.gameYaw + (pb.gameYaw - pa.gameYaw) * alpha);
+				if (std::abs(behind) <= CameraLatency::LateLook::kMaxGameYawBlend && std::abs(behind) > 1e-7)
+					a_view.rotation = Heading(static_cast<float>(-behind)) * a_view.rotation;
+			}
 			switch (now.mode) {
 			case CameraMode::ThirdPerson:
 				if (a.hasPivot && b.hasPivot && now.hasPivot) {
