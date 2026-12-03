@@ -20,6 +20,12 @@
 */
 namespace CameraLatency::LateLook
 {
+	/**
+	* @brief The largest game-driven turn the presentation blend spreads over a main pass (radians). A capture that turns further by
+	* itself starts a new run and is drawn at once.
+	*/
+	inline constexpr float kMaxGameYawBlend = 0.2f;
+
 	/** @brief Why a snapshot carries no correction. */
 	enum class LookLock : std::uint8_t
 	{
@@ -50,6 +56,13 @@ namespace CameraLatency::LateLook
 		float maxCorrection = 0.0f;                             // radians, for yaw and pitch each
 		bool autoDisable = true;
 		std::array<float, 3> pivot{};
+		// The heading's game-driven part: the turn the look input did not supply (the game turning the player, the chase camera).
+		// Summed over the captures of one run, so the presentation blend can spread it over a main pass while look input stays
+		// immediate. Filled while the camera follows look input, whatever the late look setting. Run 0: unknown at this capture.
+		std::uint64_t gameYawRun = 0;
+		double gameYaw = 0.0;                 // radians, summed since the run started
+		double gameYawStep = 0.0;             // this capture's part: gameYaw minus the previous capture's
+		std::uint64_t gameYawPrevious = 0;    // the previous capture's snapshot id when it is in this run, else 0
 
 		bool operator==(const LookCamera&) const = default;
 	};
@@ -86,7 +99,10 @@ namespace CameraLatency::LateLook
 	bool Correct(const Snapshot::FrameSnapshot& a_snapshot, bool a_historyBreak, const Snapshot::CameraView& a_view, Snapshot::CameraView& a_out,
 		const RE::NiPoint3* a_pivot = nullptr);
 
-	/** @brief The angle the game half's portal walk widens its frustum by while late look is on (radians, 0 otherwise). Game thread. */
+	/**
+	* @brief The angle the game half's portal walk widens its frustum by (radians): late look's limit while it is on, at least the
+	* game-driven turn the presentation blend may draw behind the snapshot while that runs, 0 otherwise. Game thread.
+	*/
 	float GuardAngle();
 
 	/** @brief Turns an automatic disable back off. Any thread (the Debug section's button). */

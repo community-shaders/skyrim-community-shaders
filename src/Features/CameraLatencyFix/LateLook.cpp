@@ -6,6 +6,7 @@
 #include "Globals.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
 #include "Utils/ThreadSide.h"
 
@@ -44,6 +45,13 @@ namespace CameraLatency::LateLook
 			// Elevation a count of y, learned from the snapshots: [0] the heading path, [1] free rotation. 0 until known.
 			std::array<float, 2> pitchGain{};
 			bool upBlocked = false, downBlocked = false;
+			// The game-driven heading's run (LookCamera::gameYaw): the last capture's values while it followed look input.
+			bool yawKnown = false;
+			bool yawThird = false, yawFree = false;
+			float yaw = 0.0f, yawPerCount = 0.0f;
+			double countsX = 0.0;
+			std::uint64_t yawId = 0, yawRun = 0, nextRun = 1;
+			double gameYaw = 0.0;
 		};
 
 		GameSide& Game()
@@ -119,12 +127,11 @@ namespace CameraLatency::LateLook
 			a_elevation = std::asin(std::clamp(a_rotation.entry[2][0], -1.0f, 1.0f));
 		}
 
+		/** @brief Whether the camera follows look input now, as late look would correct it with the setting on. */
 		LookLock Classify(const Snapshot::FrameSnapshot& a_snapshot, const UpdateChain::LookLatch& a_latch, bool& a_third, RE::ThirdPersonState*& a_state)
 		{
 			a_third = false;
 			a_state = nullptr;
-			if (!globals::features::cameraLatencyFix.settings.LateLook.Adopted())
-				return LookLock::Off;
 			if (a_snapshot.kind != Snapshot::FrameKind::World || a_snapshot.menus.paused || !a_snapshot.cameras.Current(Snapshot::ViewId::Main).valid)
 				return LookLock::NotWorld;
 			if (auto* ui = CS_ENGINE_READ(UI, CapturePoint, RE::UI::GetSingleton()); ui && (ui->IsMenuOpen(RE::Console::MENU_NAME) || ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME)))
@@ -191,6 +198,43 @@ namespace CameraLatency::LateLook
 			game.previousElevation = a_block.elevation;
 		}
 
+		/**
+		* @brief Splits the capture's heading change into the look input's part and the game's: the game's is the change the counts
+		* consumed since the previous capture do not explain (the residual monitor's prediction). Game thread, after the gains are set.
+		*/
+		void SplitHeading(LookCamera& a_block, bool a_follows, std::uint64_t a_id)
+		{
+			auto& game = Game();
+			if (!a_follows) {
+				game.yawKnown = false;
+				return;
+			}
+			double step = 0.0;
+			bool continues = game.yawKnown && game.yawThird == a_block.thirdPerson && game.yawFree == a_block.freeRotation;
+			if (continues) {
+				step = Wrap(a_block.yaw - game.yaw) - (a_block.consumed.x - game.countsX) * game.yawPerCount;
+				continues = std::abs(step) <= kMaxGameYawBlend;
+			}
+			if (continues) {
+				game.gameYaw += step;
+				a_block.gameYawPrevious = game.yawId;
+			} else {
+				game.yawRun = game.nextRun++;
+				game.gameYaw = 0.0;
+				step = 0.0;
+			}
+			a_block.gameYawRun = game.yawRun;
+			a_block.gameYaw = game.gameYaw;
+			a_block.gameYawStep = step;
+			game.yawKnown = true;
+			game.yawThird = a_block.thirdPerson;
+			game.yawFree = a_block.freeRotation;
+			game.yaw = a_block.yaw;
+			game.yawPerCount = a_block.yawPerCount;
+			game.countsX = a_block.consumed.x;
+			game.yawId = a_id;
+		}
+
 		void Capture(Snapshot::Builder& a_builder)
 		{
 			ThreadSide::ExpectGame("Camera Latency Fix's look capture");
@@ -204,8 +248,11 @@ namespace CameraLatency::LateLook
 			if (view.valid)
 				Angles(view.rotation, block.yaw, block.elevation);
 			RE::ThirdPersonState* third = nullptr;
-			block.lock = Classify(snapshot, latch, block.thirdPerson, third);
-			if (block.lock == LookLock::None) {
+			// The gains are taken whenever the camera follows look input: the presentation blend splits the heading with them even
+			// while late look is off.
+			const LookLock follows = Classify(snapshot, latch, block.thirdPerson, third);
+			block.lock = settings.LateLook.Adopted() ? follows : LookLock::Off;
+			if (follows == LookLock::None) {
 				const auto gains = ReadGains();
 				const float horse = gains.mounted ? gains.horseMult : 1.0f;
 				block.freeRotation = third && third->freeRotationEnabled;
@@ -214,9 +261,10 @@ namespace CameraLatency::LateLook
 				const float scale = block.freeRotation ? gains.freeRotationSpeed : (latch.rotationScale != 0.0f ? latch.rotationScale : std::numbers::pi_v<float>);
 				block.yawPerCount = gains.sensitivity * gains.xScale * horse * scale;
 				// Yaw: the heading turns in the movement agent after the camera is built, so the camera holds the previous update's poll;
-				// free rotation turns in the camera step itself. Pitch turns before the camera in every mode (measured: a pitch step shows
+				// free rotation turns in the camera step itself. Third person's chased camera holds one poll less after a simulation lane
+				// main-only pass (UpdateChain's headingThird). Pitch turns before the camera in every mode (measured: a pitch step shows
 				// in the next snapshot), so it holds this update's poll.
-				block.consumed = { block.freeRotation ? latch.free.x : latch.heading.x, latch.free.y };
+				block.consumed = { block.freeRotation ? latch.free.x : (third ? latch.headingThird.x : latch.heading.x), latch.free.y };
 				// Third person's chase (UpdateDelayedParameters: currentYaw follows the heading at fChaseCameraSpeed, at most
 				// fChaseCameraMaxAngle behind) catches up within the update at any turn under about 570 degrees a second, so the camera
 				// holds the latched heading. Faster flicks lag in the game's camera; the correction's limit covers them.
@@ -229,6 +277,7 @@ namespace CameraLatency::LateLook
 					}
 				}
 			}
+			SplitHeading(block, follows == LookLock::None, snapshot.id);
 			LearnPitch(block);
 			a_builder.Set(block);
 		}
@@ -484,9 +533,12 @@ namespace CameraLatency::LateLook
 	{
 		static const bool native = RenderGraph::Engine::Native::Requested();
 		const auto& feature = globals::features::cameraLatencyFix;
-		if (!native || !feature.loaded || !feature.settings.LateLook.Adopted())
+		if (!native || !feature.loaded)
 			return 0.0f;
-		return std::clamp(feature.settings.MaxCorrectionDegrees.Adopted(), 0.0f, 30.0f) / kDegrees;
+		const float blend = Snapshot::PresentationClock::Enabled() ? kMaxGameYawBlend : 0.0f;
+		if (!feature.settings.LateLook.Adopted())
+			return blend;
+		return std::max(blend, std::clamp(feature.settings.MaxCorrectionDegrees.Adopted(), 0.0f, 30.0f) / kDegrees);
 	}
 
 	void ClearAutoDisable()

@@ -17,6 +17,9 @@ namespace CameraLatency::UpdateChain
 			std::atomic<bool> polledEarly{ false };
 			// Main thread.
 			InputTap::TapCounts throughThis{}, throughPrevious{};
+			// Through the poll of the last update that was not a simulation lane main-only pass, and whether this one is.
+			InputTap::TapCounts throughLanePass{};
+			bool mainOnly = false;
 			std::uint64_t playerUpdates = 0, seenUpdates = 0;
 			bool ranBefore = false;
 			// The movement agent's gain (job threads write, the capture reads).
@@ -71,6 +74,9 @@ namespace CameraLatency::UpdateChain
 				auto& state = Get();
 				const bool tap = InputTap::Installed();
 				state.throughPrevious = state.throughThis;
+				if (!state.mainOnly)
+					state.throughLanePass = state.throughThis;
+				state.mainOnly = Simulation::Lane::MainOnlyPass();
 				if (tap)
 					state.throughThis = InputTap::Consumed();
 				// The simulation lane's main-only pass runs no Poll controls job: the input is polled here, whatever the setting, and the
@@ -142,6 +148,7 @@ namespace CameraLatency::UpdateChain
 		state.seenUpdates = state.playerUpdates;
 		LookLatch latch;
 		latch.heading = state.throughPrevious;
+		latch.headingThird = state.throughLanePass;
 		latch.free = state.throughThis;
 		latch.rotationScale = state.rotationScale.load(std::memory_order_relaxed);
 		latch.valid = ran && state.ranBefore;
