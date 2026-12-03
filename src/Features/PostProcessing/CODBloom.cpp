@@ -225,10 +225,15 @@ void CODBloom::Draw(TextureInfo& inout_tex)
 	context->PSSetConstantBuffers(1, 1, &cb);
 	context->PSSetSamplers(0, 1, &sampler);
 
+	// D3D mip dimensions floor at 1, so a thin axis never yields a zero-size viewport.
+	auto setMipTarget = [&](int mip) {
+		pass.SetTargets({ texBloomMipRTVs[mip].get() }, (float)std::max(1u, texBloom->desc.Width >> mip), (float)std::max(1u, texBloom->desc.Height >> mip));
+	};
+
 	// Threshold
 	{
 		globals::profiler->BeginPass("PostProcessing::CODBloom::Threshold");
-		pass.SetTargets({ texBloomMipRTVs[0].get() }, (float)texBloom->desc.Width, (float)texBloom->desc.Height);
+		setMipTarget(0);
 		srvs.at(0) = inout_tex.srv;
 		context->PSSetShaderResources(0, (uint)srvs.size(), srvs.data());
 		pass.SetShaders(vs, thresholdPS.get());
@@ -245,9 +250,7 @@ void CODBloom::Draw(TextureInfo& inout_tex)
 		if (i == 1)
 			pass.SetShaders(vs, downsamplePS.get());
 
-		uint mipWidth = texBloom->desc.Width >> (i + 1);
-		uint mipHeight = texBloom->desc.Height >> (i + 1);
-		pass.SetTargets({ texBloomMipRTVs[i + 1].get() }, (float)mipWidth, (float)mipHeight);
+		setMipTarget(i + 1);
 
 		srvs.fill(nullptr);
 		srvs.at(1) = texBloomMipSRVs[i].get();
@@ -261,7 +264,7 @@ void CODBloom::Draw(TextureInfo& inout_tex)
 	pass.SetShaders(vs, upsamplePS.get());
 	for (int i = usedMips - 2; i >= 1; i--) {
 		cbData.UpsampleMult = 1.f;
-		if (i == s_BloomMips - 2)
+		if (i == usedMips - 2)
 			cbData.UpsampleMult = settings.MipBlendFactor[i];
 		cbData.CurrentMipMult = settings.MipBlendFactor[i - 1];
 		bloomCB->Update(cbData);
@@ -269,9 +272,7 @@ void CODBloom::Draw(TextureInfo& inout_tex)
 		float blendFactor[4] = { cbData.CurrentMipMult, cbData.CurrentMipMult, cbData.CurrentMipMult, 0.f };
 		pass.SetBlendState(upsampleBlendState.get(), blendFactor);
 
-		uint mipWidth = texBloom->desc.Width >> i;
-		uint mipHeight = texBloom->desc.Height >> i;
-		pass.SetTargets({ texBloomMipRTVs[i].get() }, (float)mipWidth, (float)mipHeight);
+		setMipTarget(i);
 
 		srvs.fill(nullptr);
 		srvs.at(1) = texBloomMipSRVs[i + 1].get();
