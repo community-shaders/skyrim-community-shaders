@@ -4112,7 +4112,6 @@
     "feature.skin.wetness_perlin_noise_persistence": "Настойчивость шума Перлина влажности",
     "feature.skin.wetness_perlin_noise_scale": "Масштаб шума Перлина влажности",
     "feature.skin.workspace_textures": "Инструменты текстур",
-    "feature.sky_sync.add_current_worldspace": "Добавить текущий мир ({name})",
     "feature.sky_sync.crescent_intensity": "Интенсивность серпа",
     "feature.sky_sync.custom_angle": "Пользовательский угол",
     "feature.sky_sync.custom_angle_tooltip": "Установить пользовательский угол траектории солнца.",
@@ -4166,7 +4165,6 @@
     "feature.sky_sync.moon_light_source_tooltip": "Выберите луну, отбрасывающую тени ночью.",
     "feature.sky_sync.name": "Sky Sync",
     "feature.sky_sync.new_moon_intensity": "Интенсивность новолуния",
-    "feature.sky_sync.remove_worldspace_tooltip": "Удалить из списка",
     "feature.sky_sync.shadow_transition_duration": "Длительность перехода теней",
     "feature.sky_sync.shadow_transition_duration_tooltip": "Сколько (в единицах игрового времени) направление тени плавно меняется между источниками. 300 = около 15 секунд при timescale 20.",
     "feature.sky_sync.sun_path": "Путь солнца",
@@ -4177,7 +4175,6 @@
     "feature.sky_sync.sun_path_vanilla": "Ванильный",
     "feature.sky_sync.use_alternate_sun_path": "Использовать альтернативный путь солнца",
     "feature.sky_sync.use_alternate_sun_path_tooltip": "Рассчитывать положение солнца на основе времени суток и сезона вместо ванильного движения.",
-    "feature.sky_sync.worldspace_editor_id": "ID редактора мира",
     "feature.skylighting.description": "Имитирует реалистичное рассеянное освещение, рассчитывая окклюзию неба и направленное освещение, обеспечивая более точное и естественное освещение в наружных локациях.",
     "feature.skylighting.diffuse_min_visibility": "Минимальная диффузная видимость",
     "feature.skylighting.key_feature_1": "Расчёт окклюзии неба для рассеянного освещения",
@@ -5672,5 +5669,8 @@
     "ui.subrect.size_uv": "Размер UV (W, H)",
     "ui.table_filter.all_columns": "Все столбцы",
     "ui.table_filter.filter_tooltip": "Фильтровать таблицу по выбранному столбцу. Без учёта регистра.",
-    "ui.table_filter.search_in": "Искать в"
+    "ui.table_filter.search_in": "Искать в",
+    "ui.worldspace_list.add_current": "Добавить текущий мир ({name})",
+    "ui.worldspace_list.editor_id": "ID редактора мира",
+    "ui.worldspace_list.remove_tooltip": "Удалить из списка"
 }

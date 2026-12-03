@@ -4110,7 +4110,6 @@
     "feature.skin.wetness_perlin_noise_persistence": "濡れの Perlin ノイズのパーシステンス",
     "feature.skin.wetness_perlin_noise_scale": "濡れの Perlin ノイズのスケール",
     "feature.skin.workspace_textures": "テクスチャツール",
-    "feature.sky_sync.add_current_worldspace": "現在のワールドスペースを追加 ({name})",
     "feature.sky_sync.crescent_intensity": "三日月の強さ",
     "feature.sky_sync.custom_angle": "カスタムの角度",
     "feature.sky_sync.custom_angle_tooltip": "太陽の軌道のカスタムの角度を設定します。",
@@ -4164,7 +4163,6 @@
     "feature.sky_sync.moon_light_source_tooltip": "夜の間に影を落とす月を選びます。",
     "feature.sky_sync.name": "Sky Sync",
     "feature.sky_sync.new_moon_intensity": "新月の強さ",
-    "feature.sky_sync.remove_worldspace_tooltip": "リストから削除",
     "feature.sky_sync.shadow_transition_duration": "影の遷移時間",
     "feature.sky_sync.shadow_transition_duration_tooltip": "影の方向が光源の間でフェードするのにかかる時間です (ゲーム内の時間の単位)。300 は、タイムスケール 20 でおよそ 15 秒です。",
     "feature.sky_sync.sun_path": "太陽の軌道",
@@ -4175,7 +4173,6 @@
     "feature.sky_sync.sun_path_vanilla": "バニラ",
     "feature.sky_sync.use_alternate_sun_path": "代替の太陽の軌道を使う",
     "feature.sky_sync.use_alternate_sun_path_tooltip": "バニラの動きの代わりに、時間帯と季節に基づいて太陽の位置を計算します。",
-    "feature.sky_sync.worldspace_editor_id": "ワールドスペースのエディター ID",
     "feature.skylighting.description": "空の遮蔽と指向性の光を計算して、現実的な環境光を再現し、屋外の環境でより正確で自然な照明を提供します。",
     "feature.skylighting.diffuse_min_visibility": "拡散の最小可視性",
     "feature.skylighting.key_feature_1": "環境光のための空の遮蔽の計算",
@@ -5670,5 +5667,8 @@
     "ui.subrect.size_uv": "サイズ UV (W, H)",
     "ui.table_filter.all_columns": "すべての列",
     "ui.table_filter.filter_tooltip": "選択した列で表を絞り込みます。大文字と小文字は区別しません。",
-    "ui.table_filter.search_in": "検索対象"
+    "ui.table_filter.search_in": "検索対象",
+    "ui.worldspace_list.add_current": "現在のワールドスペースを追加 ({name})",
+    "ui.worldspace_list.editor_id": "ワールドスペースのエディター ID",
+    "ui.worldspace_list.remove_tooltip": "リストから削除"
 }
