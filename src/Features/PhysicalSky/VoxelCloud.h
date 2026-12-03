@@ -63,6 +63,8 @@ struct VoxelCloudManager
 	std::optional<std::array<uint32_t, 2>> PlanLighting(float3 direction);
 	/** @brief The placements as the data buffer holds them, for the render graph's latch. */
 	const std::vector<VoxelCloudData>& Instances() const { return active; }
+	/** @brief The render graph's: the lighting cache's contents are lost (a new target), so PlanLighting builds it all again. */
+	void InvalidateLighting() { lightingValid = false; }
 	void DrawSettings(SceneBlend& selection, const std::string& worldspace, float3 cameraMeters);
 	uint32_t Count() const { return static_cast<uint32_t>(active.size()); }
 	float2 Altitude() const { return altitude; }
@@ -99,4 +101,6 @@ private:
 	std::string key, error;
 	bool scanned = false;
 	Resource& LoadResource(const std::string& id, const VoxelCloudAsset& asset);
+	/** @brief Makes the lighting cache for the current placements (32 slices each) if it is missing or the wrong size. */
+	void EnsureLighting();
 };
