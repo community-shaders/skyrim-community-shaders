@@ -628,9 +628,18 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     -   Non-pulled `DCLF_BINDLESS_DRAW` builds read the permutation from a constant buffer and do not get the view-bits
         InReflection flag, if any of them draw into the faces.
 
+    **Measured 2026-12-03 (lead watergap, no code change):** mean brightness per region against D3D11 (run
+    `1203-053518-watergap-d3d11-river-wg-noic`), native Vulkan: river water 100 against 125, river wall-low 64 against 90,
+    east water-near 111 against 130, east under-bridge 78 against 67, east under-roof 82 against 58. Sunlit sand and boards
+    match within about 6. So in this run native water and low walls were darker, and covered areas brighter. Skylighting is
+    ruled out: native's occlusion map is drawn every frame, the probe update opens every frame (held once, about 0.3 s, at
+    the start), its cascade and occlusion inputs always import, zenith captures happen and DCLF draws the map, and keeping the
+    occlusion map uncleared after its first clear changed nothing (run `wg-noclear`).
+
     **Next:**
-    -   Run the same shot with Skylighting off in both modes. If the brightness under structures matches, compare Skylighting's
-        inputs on the graph.
+    -   Compare the deferred composite's inputs per input, native against D3D11 (`kSlotSources` in
+        `src/ORGDeferredComposite.cpp`): the probe array, coverage and zenith contents, IBL and the dynamic cubemap
+        environment. The covered-area brightening and the darker low walls both point there.
     -   Then compare the water's cube sampling.
 
     Capture and replay recipe: native RenderDoc captures deadlock (a batch waits on a value submitted later), so capture guest
