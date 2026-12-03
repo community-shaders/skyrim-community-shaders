@@ -3046,3 +3046,11 @@ pushes until the user is back.
      pipeline 930" to none; water now drawn by the water family. Director merge 8e6024e2e. Merge check (targeted): build,
      non-unity build, native-vulkan and guest river-match (holds settled 0.3 s and 0.7 s; native and guest shot means within
      2), native-d3d12 sun-glare; passed.
+397. **skyprobe: graph Skylighting matches D3D11; the remaining water gap is SSR** ([skyprobe.md](skyprobe.md)). On
+     river-match, guest's Skylighting equals D3D11's: the same zenith cadence (1 frame in 7), the same occluders and depth in
+     the zenith capture (mean abs difference 2/255), the same probe SH and grid sampling positions within run noise. The
+     under-bridge and under-roof gaps were D3D11's wind-blown foliage near the camera (under-bridge 104-118 over 6 D3D11 runs,
+     guest 112-113). The real gap is the water's screen-space reflections: water under the bridge 87 vs 81 closes to 92 vs 90
+     with Dynamic Cubemaps' SSR off; guest's raw SSR is noisier with higher alpha from the same inputs. The low wall's 1-3 is
+     untraced. Next: the SSR ray-march output and the graph ssr.raymarch step's samplers (s0/s2 default, s1/s3 bilinear clamp)
+     against the engine's binds. Docs only. Director merge 7058c981c. Merge check: none needed (no code).
