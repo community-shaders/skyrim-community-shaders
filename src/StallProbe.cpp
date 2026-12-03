@@ -167,10 +167,13 @@ namespace StallProbe
 			std::atomic<RE::NiAVObject*> bone{ nullptr };
 			const RE::NiAVObject* boneRoot = nullptr;              // main thread
 			std::vector<RE::NiPointer<RE::NiAVObject>> bonesHeld;  // main thread
-			// The watched rows: the NPC's form id, and per row the geometry (a key) and slot the sampling job named.
+			// The watched bodies: the NPC's form id, and per body the geometry (a key), its bone rows and its palette block (offset in the
+			// high half, rows in the low half; 0 for none). The geometry and rows are under watchMutex.
 			std::atomic<std::uint32_t> watchedNpc{ 0 };
-			std::array<std::atomic<const void*>, kWatched> watchedGeometry{};
-			std::array<std::atomic<std::uint32_t>, kWatched> watchedSlot{};
+			std::mutex watchMutex;
+			std::array<const void*, kWatched> watchedGeometry{};
+			std::array<std::uint32_t, kWatched> watchedRows{};
+			std::array<std::atomic<std::uint64_t>, kWatched> watchedBlock{};
 			std::unique_ptr<DrawnRows[]> drawnRows = std::make_unique<DrawnRows[]>(kDrawnRows);
 		};
 
@@ -391,8 +394,6 @@ namespace StallProbe
 			g_state = new State();
 			g_state->startNs = SteadyNs();
 			g_state->startTsc = __rdtsc();
-			for (auto& slot : g_state->watchedSlot)
-				slot.store(UINT32_MAX, std::memory_order_relaxed);
 			Testing::RegisterExitReport(&Report);
 			logger::info("[StallProbe] on: game updates, their parts and Presents are timed (stall-updates.csv, stall-renders.csv at exit)");
 			return true;
@@ -659,28 +660,34 @@ namespace StallProbe
 			return;
 		auto& s = *g_state;
 		const auto k = static_cast<std::size_t>(WatchedRow::Npc);
-		s.watchedSlot[k].store(UINT32_MAX, std::memory_order_relaxed);
-		s.watchedGeometry[k].store(nullptr, std::memory_order_relaxed);
+		std::scoped_lock lock(s.watchMutex);
+		s.watchedGeometry[k] = nullptr;
+		s.watchedRows[k] = 0;
+		s.watchedBlock[k].store(0, std::memory_order_relaxed);
 		s.watchedNpc.store(a_formID, std::memory_order_release);
 	}
 
-	void OnActorRowSlot(std::uint32_t a_formID, const void* a_geometry, std::uint32_t a_slot) noexcept
+	void OnActorPalette(std::uint32_t a_formID, const void* a_geometry, std::uint32_t a_boneOffset, std::uint32_t a_boneRows) noexcept
 	{
 		auto& s = *g_state;
 		const auto row = a_formID == 0x14 ? WatchedRow::Player : a_formID && a_formID == s.watchedNpc.load(std::memory_order_acquire) ? WatchedRow::Npc :
 		                                                                                                                                 WatchedRow::kCount;
 		if (row == WatchedRow::kCount)
 			return;
-		// The first skinned geometry seen keeps the row; a later sample of it updates its slot.
+		// The geometry with the most bones (the body) keeps the watch; a later sample of it updates its block.
 		const auto k = static_cast<std::size_t>(row);
-		const void* expected = nullptr;
-		if (s.watchedGeometry[k].compare_exchange_strong(expected, a_geometry, std::memory_order_acq_rel) || expected == a_geometry)
-			s.watchedSlot[k].store(a_slot, std::memory_order_release);
+		std::scoped_lock lock(s.watchMutex);
+		if (s.watchedGeometry[k] != a_geometry && a_boneRows <= s.watchedRows[k])
+			return;
+		s.watchedGeometry[k] = a_geometry;
+		s.watchedRows[k] = a_boneRows;
+		s.watchedBlock[k].store((std::uint64_t(a_boneOffset) << 32) | a_boneRows, std::memory_order_release);
 	}
 
-	std::uint32_t WatchedSlot(WatchedRow a_row) noexcept
+	std::pair<std::uint32_t, std::uint32_t> WatchedBlock(WatchedRow a_row) noexcept
 	{
-		return g_state->watchedSlot[static_cast<std::size_t>(a_row)].load(std::memory_order_acquire);
+		const auto block = g_state->watchedBlock[static_cast<std::size_t>(a_row)].load(std::memory_order_acquire);
+		return { static_cast<std::uint32_t>(block >> 32), static_cast<std::uint32_t>(block) };
 	}
 
 	void OnValuesKick(std::uint64_t a_seq) noexcept

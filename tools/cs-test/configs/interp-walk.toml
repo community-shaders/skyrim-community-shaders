@@ -1,4 +1,5 @@
-# The presentation measurement (presentation-interpolation.md phase 0): judder-walk's run west through the pines at speed 300, with a
+# The presentation measurement (presentation-interpolation.md phase 0): judder-walk's run west through the pines at speed 300 to its
+# first point (about 25 s; past it the chase stuck on the slope at -3000,-14550), with a
 # melee bandit placed at the player and sped up to chase it (AI and combat on, god mode), watched by the stall probe. Each Present's
 # drawn camera eye, the player's drawn row and the bandit's go to stall-renders.csv; tools/cs-test/smooth.py <run> scores how evenly
 # they move across renders. No shots, no loads after the walk: it exits at the route's end. Compose it with a mode and the rates
@@ -117,7 +118,7 @@ arg = "walk-start"
 at = "previous"
 frames = 0
 do = "route"
-arg = "1:1300,-16900;-5997,-12870"
+arg = "1:1300,-16900"
 
 [[steps]]
 at = "previous"

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 
 /**
 * @brief The stall probe (CS_STALL_PROBE=1): times each game update and its parts, and each Present, so a test run can tell what
@@ -169,20 +170,21 @@ namespace StallProbe
 	void SetWatchedNpc(std::uint32_t a_formID) noexcept;
 
 	/**
-	* @brief DCLF's sampling job, with the stall probe on: a skinned geometry of actor a_formID sampled into placement slot a_slot. The
-	* player's (0x14) and the watched NPC's first such geometry name the slot each render's drawn row is read from. Any thread.
+	* @brief DCLF's sampling job, with the stall probe on: a skinned geometry of actor a_formID sampled with its palette block at
+	* a_boneOffset (a_boneRows rows). The player's (0x14) and the watched NPC's geometry with the most bones names the block each render's
+	* drawn body is read from. Any thread.
 	*/
-	void OnActorRowSlot(std::uint32_t a_formID, const void* a_geometry, std::uint32_t a_slot) noexcept;
+	void OnActorPalette(std::uint32_t a_formID, const void* a_geometry, std::uint32_t a_boneOffset, std::uint32_t a_boneRows) noexcept;
 
-	/** @brief The slot OnActorRowSlot named for a_row, or UINT32_MAX. Any thread. */
-	std::uint32_t WatchedSlot(WatchedRow a_row) noexcept;
+	/** @brief The palette block (bone offset, rows) OnActorPalette named for a_row; rows 0 for none. Any thread. */
+	std::pair<std::uint32_t, std::uint32_t> WatchedBlock(WatchedRow a_row) noexcept;
 
 	/** @brief The thread that renders, at DCLF's frame values Kick: the upload job a_seq makes this render's rows. */
 	void OnValuesKick(std::uint64_t a_seq) noexcept;
 
 	/**
-	* @brief DCLF's upload job a_seq, once its drawn rows are final: the watched rows' world translations (a_have false for a row with no
-	* slot). The report joins them to the render that kicked a_seq. Any thread.
+	* @brief DCLF's upload job a_seq, once its drawn rows are final: the watched bodies' positions (a_have false for a body with no
+	* block). The report joins them to the render that kicked a_seq. Any thread.
 	*/
 	void OnDrawnRows(std::uint64_t a_seq, const std::array<RE::NiPoint3, static_cast<std::size_t>(WatchedRow::kCount)>& a_at,
 		const std::array<bool, static_cast<std::size_t>(WatchedRow::kCount)>& a_have) noexcept;
