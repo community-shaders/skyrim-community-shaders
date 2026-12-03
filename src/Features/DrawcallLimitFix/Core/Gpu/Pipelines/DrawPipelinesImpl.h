@@ -616,12 +616,16 @@ namespace DCLF
 			std::string error;
 			explicit operator bool() const noexcept { return payload != nullptr; }
 		};
-		/** @brief Builds a pipeline once on DCLF's build pool. a_done gets the result on the thread that built it. Nothing waits for it. */
+		/**
+		 * @brief Builds a pipeline once on DCLF's build pool. a_done gets the result on the thread that built it. Nothing waits for it.
+		 * With a_background the build queues behind every other build, and a_background can promote it once play asks for it.
+		 */
 		template <class Done>
-		static void RequestBuild(std::function<org::services::PipelinePayload()> a_build, Done a_done)
+		static void RequestBuild(std::function<org::services::PipelinePayload()> a_build, Done a_done, std::shared_ptr<BackgroundBuild> a_background = {})
 		{
 			buildsInFlight.fetch_add(1, std::memory_order_relaxed);
-			org::services::BuildPipeline(BuildSubmitter(), std::move(a_build), [a_done = std::move(a_done)](org::services::LiveBuild a_built) {
+			auto submit = a_background ? BackgroundSubmitter(std::move(a_background)) : BuildSubmitter();
+			org::services::BuildPipeline(submit, std::move(a_build), [a_done = std::move(a_done)](org::services::LiveBuild a_built) {
 				buildsInFlight.fetch_sub(1, std::memory_order_relaxed);
 				a_done(Artifact{ std::move(a_built.payload), std::move(a_built.error) });
 			});
@@ -1110,6 +1114,13 @@ namespace DCLF
 			ankerl::unordered_dense::map<PipelineKey, ManifestLine, PipelineKeyHash> expandedMain;
 			ankerl::unordered_dense::map<ShadowPipelineKey, ManifestLine, ShadowPipelineKeyHash> expandedShadow;
 			std::uint32_t expandedFailed = 0;
+			// The step's builds queue behind play's. A key play asks for is promoted: its handle while queued, else marked so its build
+			// queues with play's when requested. Cleared at the step's end.
+			ankerl::unordered_dense::map<PipelineKey, std::shared_ptr<BackgroundBuild>, PipelineKeyHash> backgroundMain;
+			ankerl::unordered_dense::map<ShadowPipelineKey, std::shared_ptr<BackgroundBuild>, ShadowPipelineKeyHash> backgroundShadow;
+			ankerl::unordered_dense::set<PipelineKey, PipelineKeyHash> playAskedMain;
+			ankerl::unordered_dense::set<ShadowPipelineKey, ShadowPipelineKeyHash> playAskedShadow;
+			std::uint32_t promoted = 0;
 			// A draw family's state bits when its build took a recorded state not yet checked, else ~0.
 			std::array<std::uint32_t, kDrawFamilyLanes> familyRecordedBits = MakeFamilyRecordedBits();
 			// Draw families built from a recorded state the live one contradicted, built again once their build finished.
@@ -1163,6 +1174,9 @@ namespace DCLF
 		static PipelineWords RefractionManifestIdentity(DXGI_FORMAT a_format, DXGI_FORMAT a_depthFormat, std::uint8_t a_writeMask, bool a_frontCCW);
 		/** @brief Lane. Play asked for a main key. If the expander made it, it joins the local manifest now, unless its build failed. */
 		void PromoteExpanded(const PipelineKey& a_key);
+		/** @brief The lane. Play asked for a key the startup step asked for first: its build moves ahead of the step's other builds. */
+		void PromoteBackground(const PipelineKey& a_key);
+		void PromoteBackgroundShadow(const ShadowPipelineKey& a_key);
 		/** @brief Lane. PromoteExpanded for a shadow key. */
 		void PromoteExpandedShadow(const ShadowPipelineKey& a_key);
 		/**

@@ -6,15 +6,18 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 
 namespace DCLF
 {
-	/** @brief What a build task is. Queued stages run before queued pipeline builds. */
+	/** @brief What a build task is. Queued stages run first, then pipeline builds, then background builds. */
 	enum class BuildKind : std::uint8_t
 	{
-		Stage,     // a shader stage: a disk cache lookup, else a compile
-		Pipeline,  // a pipeline build from ready stages
+		Stage,       // a shader stage: a disk cache lookup, else a compile
+		Pipeline,    // a pipeline build from ready stages
+		Background,  // a build nothing waits for yet: the startup pipeline step's, until play asks for it (BackgroundBuild)
 	};
+	inline constexpr std::size_t kBuildKinds = 3;
 
 	/**
 	 * @brief The executor shader compiles and pipeline builds run on. Tasks queue without bound and run on the preparation pool,
@@ -22,6 +25,24 @@ namespace DCLF
 	 * Nothing waits for these tasks. A stale result is ignored by its generation.
 	 */
 	std::function<bool(std::function<void()>)> BuildSubmitter(BuildKind a_kind = BuildKind::Pipeline);
+
+	/**
+	 * @brief A build queued as BuildKind::Background. Promote queues it again as BuildKind::Pipeline, for when play asks for it. It runs
+	 * once, from whichever queue reaches it first. Any thread.
+	 */
+	class BackgroundBuild
+	{
+	public:
+		void Promote();
+
+	private:
+		friend std::function<bool(std::function<void()>)> BackgroundSubmitter(std::shared_ptr<BackgroundBuild> a_handle);
+		struct State;
+		std::shared_ptr<State> state;
+	};
+
+	/** @brief A submitter whose task queues as BuildKind::Background, or as BuildKind::Pipeline once a_handle was promoted. */
+	std::function<bool(std::function<void()>)> BackgroundSubmitter(std::shared_ptr<BackgroundBuild> a_handle);
 
 	/** @brief CS_DCLF_STATS: the pump's tasks since the last call, by BuildKind. Times in ms. */
 	struct BuildPumpStats
@@ -36,7 +57,7 @@ namespace DCLF
 			Spread wait;  // queued until a runner took it
 			Spread run;
 		};
-		std::array<Kind, 2> kinds;
+		std::array<Kind, kBuildKinds> kinds;
 		std::uint32_t deepest = 0;  // the most tasks queued at once
 		unsigned width = 0;
 	};

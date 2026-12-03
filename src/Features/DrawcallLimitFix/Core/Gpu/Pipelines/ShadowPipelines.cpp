@@ -199,6 +199,10 @@ namespace DCLF
 		s.entries.try_emplace(a_key);
 		// A built key is listed in the pipeline manifest for the next startup, and a failed one is dropped from it. An expanded key
 		// is listed only once play asks for it (PromoteExpandedShadow).
+		// The startup step's build queues behind play's until play asks for its key.
+		std::shared_ptr<BackgroundBuild> background;
+		if (startup && !precompile.playAskedShadow.contains(a_key))
+			precompile.backgroundShadow.insert_or_assign(a_key, background = std::make_shared<BackgroundBuild>());
 		RequestBuild([build, program] { return build(*program); },
 			[completions = completions, key = a_key, generation = s.generation, live = std::move(live), manifestIdentity = std::move(manifestIdentity),
 				expanded = precompile.expandedShadow.contains(a_key)](Artifact a_artifact) {
@@ -208,7 +212,8 @@ namespace DCLF
 					PipelineManifest::Get().Forget(std::string(kShadowPipelineTag), manifestIdentity);
 				completions->shadow.Push({ key, generation, a_artifact, live });
 				WakePipelineLane();
-			});
+			},
+			std::move(background));
 		s.counters.requested.fetch_add(1, std::memory_order_relaxed);
 		if (!startup)
 			logger::warn("[DCLF] on-demand pipeline build: shadow technique {:08X}, raster {:X}, vertex layout {:016X}, view state {}, format {}, {}; {}", a_key.technique,
