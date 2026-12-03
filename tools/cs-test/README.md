@@ -465,6 +465,9 @@ Each game runs from a lab slot, so several run at once (the idea comes from Ocul
   writer per folder and each game rewrites its pipeline cache whole. A run starts from the shared one, and a run that ends cleanly
   puts its copy back, unless another run did so after it started (the log says "not kept"). The first run seeds it from MO2's
   `overwrite\ShaderCache`. `build.shader_cache = cold` empties the slot's copy and keeps nothing.
+  `build.shader_cache = private` starts from the shared one and keeps nothing, so a run can make its shaders cold without
+  touching the shared cache: with `--set 'saved_settings.Advanced={"Shader Defines"="CS_COLD_SALT=<n>"}'` (a new `<n>` each run),
+  every engine shader and DCLF stage misses the store, but the ORG setup and graph programs stay warm.
 
 The helper plugin `lab\plugin` (`!CSTestLab.dll`, built with `lab\plugin\build.cmd`; plain Win32 and Detours, no CommonLib)
 goes into every slot's `SKSE\Plugins`. It loads first, since SKSE loads plugins in directory order and `!` sorts first:

@@ -585,7 +585,10 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
             # cache files are written to survive that (the store's index has two copies, packs recover a torn tail, pipeline
             # caches are renamed into place), so only a game the harness stopped mid-run leaves a cache that is not kept.
             ended_itself = final is not None and final.by == "game"
-            lab_mod.merge_cache(lab, slot, clean=final is not None and final.outcome != "interrupted" and (not killed or ended_itself), log=log)
+            # A private cache is never kept: the slot starts from the shared one again next time.
+            private = harness["shader_cache"] == "private"
+            lab_mod.merge_cache(lab, slot, clean=not private and final is not None and final.outcome != "interrupted" and (not killed or ended_itself),
+                                log=log)
         if active:
             active.unlink(missing_ok=True)
         claim.release()
