@@ -1084,6 +1084,8 @@ void DrawcallLimitFix::PrecompileShader(const RE::BSShader& a_shader, bool a_pix
 
 void DrawcallLimitFix::PrecompileFamilyStages(const RE::BSShader& a_shader, bool a_pixel, std::uint32_t a_descriptor)
 {
+	// The engine loaded a_shader. A program family's pipelines need it, and a warm cache may never hand it to a compile task.
+	DCLF::ShaderPrograms::NoteFamilyShader(a_shader);
 	DCLF::Family::PrecompileStages(a_shader, a_pixel, a_descriptor);
 }
 
