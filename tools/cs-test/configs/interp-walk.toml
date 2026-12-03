@@ -1,6 +1,6 @@
-# The presentation measurement (presentation-interpolation.md phase 0): judder-walk's run west through the pines at speed 300 to its
-# first point (about 25 s; past it the chase stuck on the slope at -3000,-14550), with a
-# melee bandit placed at the player and sped up to chase it (AI and combat on, god mode), watched by the stall probe. Each Present's
+# The presentation measurement (presentation-interpolation.md phase 0): judder-walk's run west through the pines at the normal run
+# speed for about 15 s, with a melee bandit placed at the player to chase it (AI and combat on, god mode), watched by the stall probe.
+# The bandit keeps up for about 17 s and then stops on the slope near 19860,-25470, so the route ends before that. Each Present's
 # drawn camera eye, the player's drawn row and the bandit's go to stall-renders.csv; tools/cs-test/smooth.py <run> scores how evenly
 # they move across renders. No shots, no loads after the walk: it exits at the route's end. Compose it with a mode and the rates
 # under test: native-vulkan+interp-walk (defaults), native-vulkan+interp-walk+cap30 --set game.uncapped=true
@@ -82,19 +82,6 @@ frames = 1
 do = "console"
 arg = "player.setangle z 296"
 
-# Three times the speed. The carry weight change applies it.
-[[steps]]
-at = "previous"
-frames = 1
-do = "console"
-arg = "player.setav speedmult 300"
-
-[[steps]]
-at = "previous"
-frames = 1
-do = "console"
-arg = "player.modav carryweight 1"
-
 # The cells around the new place load, then the bandit comes in at the player and is watched at the same speed.
 [[steps]]
 at = "previous"
@@ -106,7 +93,7 @@ arg = "player.placeatme 1bcd8 1"
 at = "previous"
 frames = 30
 do = "watch"
-arg = "0,300"
+arg = "0"
 
 [[steps]]
 at = "previous"
@@ -118,7 +105,7 @@ arg = "walk-start"
 at = "previous"
 frames = 0
 do = "route"
-arg = "1:1300,-16900"
+arg = "1:18800,-25000"
 
 [[steps]]
 at = "previous"
