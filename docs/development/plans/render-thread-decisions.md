@@ -2937,3 +2937,13 @@ pushes until the user is back.
      builds). Merge check (targeted; the lead ran cold and warm in native Vulkan, guest and native D3D12, and D3D11): build,
      non-unity build, native-vulkan refraction-toggle cold at 8 s (on1 whole, on1late and on2 invisible, off2 whole; looked at)
      and guest refraction-toggle; passed.
+386. **coldcompile: no settings change wipes the shader store** ([coldcompile.md](coldcompile.md)). The user ruled that
+     loads waiting on the shader compile after a settings change are intended by the cache's design; the only adjustment
+     wanted is removing full-cache wipes on settings changes. None exist: the disk store is deleted only by the explicit Full
+     Recache button and the DevBench bridge. The Advanced settings' ShaderCache::Clear() calls (Shader Defines, Half
+     Precision, Avoid Flow Control) clear memory only and stay, because the memory maps don't key on the user's defines or
+     compile flags; the store, which does, recompiles only changed programs (native run with a new define: 7,521 of 7,531
+     absorbed, 0 compiled). The post-processing pipeline selector's false "full recache pending" banner is removed. New
+     cs-test option build.shader_cache = private (start from the shared cache, never keep the copy). Left: the memory clear
+     re-checks every shader against the store (10-70 s); Light Limit Fix's lights visualisation overwrites the user's Shader
+     Defines. Director merge be6497400. Merge check: build, non-unity build; passed.
