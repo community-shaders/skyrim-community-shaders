@@ -3014,3 +3014,15 @@ pushes until the user is back.
      update rate, so the twitch scores; alone, renders blend it over several frames. A CPU copy of every frame-value buffer
      matched the drawn rows after every send (12 runs, about 50,000 sends), which clears FrameValues' staging and journal.
      Moved to accepted differences. Docs only. Director merge 62155b6b5. Merge check: none needed (no code).
+394. **ripples: graph water samples its frame textures as the engine does** ([ripples.md](ripples.md)). DCLF's scene water
+     took clamp + point samplers for every slot without a material texture (MainBuild::PackMaterialSamplers): refraction t1,
+     displacement t2, flow map t8 and SSR t10/t11. The engine's SetupGeometry samples refraction and SSR bilinear, so point
+     sampling the half-resolution SSR and the refraction copy, offset by the normal, added pixel-scale noise and pulled in
+     more raw SSR. MaterialPortEvaluation::SetSamplerModes sets a slot's modes without a texture and the material row uses
+     them; the water port sets SetupGeometry's (LODLandNoise t15 and Effect slot 0 now take the modes they already set).
+     river-match water Laplacian guest 19.3 -> 18.2, native Vulkan 19.2 -> 18.5 (D3D11 18.2-18.4); water mean 121.9 -> 123.5
+     and 117.3 -> 120.0 (D3D11 124-126). Open, shared by guest and native: low wall 3-4 brighter, under the bridge 5-6 darker
+     (closes with Skylighting's minimum visibilities at 1); guest water about 8% more fine detail with upscaling off. A guest
+     run with Skylighting off at boot stayed on the loading screen once: likely the cold compile after a settings change
+     (intended). Director merge 965fd595f (defects-doc conflict: kept both sides' newer lines). Merge check (targeted):
+     build, non-unity build, native-d3d12 and guest river-match, native-vulkan quick; passed.
