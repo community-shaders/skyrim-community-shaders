@@ -259,6 +259,7 @@ namespace Snapshot
 		bool worldLoaded = false;                             // the player has 3D and a parent cell: a frozen menu can draw the world behind it
 		bool firstPersonShown = false;                        // the player's first-person root is not hidden at the capture's start (Main::RenderPlayerView's test)
 		bool thirdPersonShown = false;                        // the player's third-person root is not hidden at the capture's start (a pov switch hides it)
+		bool motionInterp = false;                            // native: presentation interpolation on at this capture (PresentationClock::LatchCapture)
 		EngineValues engine{};                                // what the frame driver sets its engine variables from at the adoption
 		std::shared_ptr<const UiCommandStream> ui;            // the UI command stream (native; set at the update's DrawInterface end)
 		std::shared_ptr<const void> nativeFrame;              // native: a routed update's render payload (Native/RenderThread.h), else null

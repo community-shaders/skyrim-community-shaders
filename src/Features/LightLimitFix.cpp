@@ -880,7 +880,7 @@ void LightLimitFix::ReadCasterInputs(RE::ShadowSceneNode* a_node, std::vector<Ca
 namespace
 {
 	/**
-	* @brief Native with CS_MOTION_INTERP: the captured lights' positions and the caster tracking's actors, blended to the render's
+	* @brief Native with Motion Interpolation on: the captured lights' positions and the caster tracking's actors, blended to the render's
 	* presentation time on their capture's clocks (presentation-interpolation.md section 5). A light on an actor then moves with the
 	* body DCLF draws, which blends on the same clocks and pairs. Render owner.
 	*/
@@ -902,12 +902,17 @@ namespace
 	bool SyncLightTrack(const LightLimitFixLights& a_lights)
 	{
 		using Clock = Simulation::Publication::Clock;
-		if (!Snapshot::PresentationClock::Enabled() || !Snapshot::FrameCamera::Owned())
+		if (!Snapshot::PresentationClock::Available() || !Snapshot::FrameCamera::Owned())
 			return false;
 		// The frame camera's take starts the render's presentation clocks.
 		(void)Snapshot::FrameCamera::View();
 		auto& track = LightTrack();
 		track.BeginRender(Snapshot::PresentationClock::Current());
+		// The adopted snapshot has Motion Interpolation off: the lights as captured.
+		if (!Snapshot::PresentationClock::Current().enabled) {
+			Snapshot::PresentationClock::NoteHeld(Snapshot::PresentationClock::Held::Lights, 0);
+			return false;
+		}
 		if (track.BeginFeed(a_lights.id + 1)) {
 			for (const auto& light : a_lights.lights) {
 				if (light.clock >= a_lights.times.size())
@@ -921,6 +926,7 @@ namespace
 				track.Feed(kActorKey | actor.formID, clock, a_lights.times[static_cast<std::size_t>(clock)], position);
 			}
 			track.EndFeed();
+			Snapshot::PresentationClock::NoteHeld(Snapshot::PresentationClock::Held::Lights, track.Size());
 		}
 		return true;
 	}

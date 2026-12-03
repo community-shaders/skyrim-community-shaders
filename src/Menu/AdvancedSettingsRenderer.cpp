@@ -21,11 +21,13 @@
 #include "Menu/MenuIcons.h"
 #include "ShaderCache.h"
 #include "Simulation/Lane.h"
+#include "Snapshot/PresentationClock.h"
 #include "State.h"
 #include "Util.h"
 #include "Utils/Format.h"
 #include "Utils/GameThread.h"
 #include "Utils/SwitchFile.h"
+#include "Utils/DebugSection.h"
 #include "Utils/UI.h"
 #include "Vram/Debug.h"
 #include "Vram/VramLedger.h"
@@ -63,6 +65,7 @@ namespace
 		// Simulation
 		{ Ids::kSimulation, "menu.advanced.simulation_decoupled", "Decouple NPC Simulation" },
 		{ Ids::kSimulation, "menu.advanced.simulation_rate", "NPC Simulation Rate" },
+		{ Ids::kSimulation, "menu.advanced.motion_interpolation", "Motion Interpolation" },
 		// Testing (the A/B testing label is not translated)
 		{ Ids::kTesting, nullptr, "A/B Test Interval" },
 		{ Ids::kTesting, "menu.advanced.test_conditions", "Test Conditions" },
@@ -162,6 +165,50 @@ void AdvancedSettingsRenderer::RenderSimulationSection()
 	}
 	if (!available)
 		ImGui::TextDisabled("%s", T("menu.advanced.simulation_unavailable", "Not available on this game version: everything steps together."));
+
+	namespace Presentation = Snapshot::PresentationClock;
+	const bool native = Presentation::Available();
+	{
+		const Util::DisableGuard disable(!native || Presentation::Overridden());
+		bool interpolate = Presentation::Overridden() ? Presentation::Effective() : Presentation::Setting();
+		if (ImGui::Checkbox(T("menu.advanced.motion_interpolation", "Motion Interpolation"), &interpolate))
+			Presentation::SetSetting(interpolate);
+		Util::SettingHint(T("menu.advanced.motion_interpolation_hint",
+			"Native renderer only. Moves things smoothly between game updates: each frame shows the camera, your character, other "
+			"characters, physics objects, lights, grass bending and scrolling textures blended between their last two updates, instead "
+			"of jumping at each update. The cost is a small delay: your character and the camera's position are shown one game update "
+			"late, and other characters and physics one NPC simulation step late. Mouse and gamepad look stay immediate."));
+	}
+	if (!native)
+		ImGui::TextDisabled("%s", T("menu.advanced.motion_interpolation_native_only", "Needs the native renderer."));
+	else if (Presentation::Overridden())
+		ImGui::TextDisabled("%s", T("menu.advanced.motion_interpolation_overridden", "Set by CS_MOTION_INTERP for this session."));
+
+	if (Util::DebugSection section; section) {
+		if (!native) {
+			ImGui::TextDisabled("%s", T("menu.advanced.motion_debug_native_only", "Motion interpolation runs with the native renderer only."));
+			return;
+		}
+		ImGui::Text(T("menu.advanced.motion_debug_state", "Blending now: %s, clock resets: %llu"),
+			Presentation::Active() ? T("menu.advanced.motion_debug_yes", "yes") : T("menu.advanced.motion_debug_no", "no (off, paused, a menu or a cut)"),
+			static_cast<unsigned long long>(Presentation::Resets()));
+		const auto drawClock = [](const char* a_format, Presentation::Clock a_clock) {
+			const auto stats = Presentation::GetStats(a_clock);
+			ImGui::Text(a_format, stats.periodMs, stats.delayMs, stats.marginMs, stats.alpha, static_cast<unsigned long long>(stats.samples),
+				static_cast<unsigned long long>(stats.anchors), static_cast<unsigned long long>(stats.lateRenders));
+		};
+		drawClock(T("menu.advanced.motion_debug_main_clock",
+					  "Player and camera clock: period %.2f ms, delay %.2f ms, margin %.2f ms, alpha %.2f; %llu samples, %llu anchors, %llu late renders"),
+			Presentation::Clock::Main);
+		drawClock(T("menu.advanced.motion_debug_lane_clock",
+					  "NPC and physics clock: period %.2f ms, delay %.2f ms, margin %.2f ms, alpha %.2f; %llu samples, %llu anchors, %llu late renders"),
+			Presentation::Clock::Lane);
+		const auto held = [](Presentation::Held a_kind) { return static_cast<unsigned long long>(Presentation::HeldCount(a_kind)); };
+		ImGui::Text(T("menu.advanced.motion_debug_held", "Blending: rows %llu, palette blocks %llu, lights %llu, grass bodies %llu, texture transforms %llu"),
+			held(Presentation::Held::Rows), held(Presentation::Held::Palettes), held(Presentation::Held::Lights), held(Presentation::Held::Grass),
+			held(Presentation::Held::TextureTransforms));
+		ImGui::TextDisabled("%s", T("menu.advanced.motion_debug_input_hint", "The mouse and gamepad source is in Camera Latency Fix's Debug section."));
+	}
 }
 
 void AdvancedSettingsRenderer::RenderLoggingSection()

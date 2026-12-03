@@ -707,7 +707,7 @@ namespace DCLF
 		std::atomic<std::uint64_t> stillRows{ 0 }, stillBlocks{ 0 }, aheadUploads{ 0 }, heldBack{ 0 };
 		void DrawStill();
 
-		// The presentation blend (presentation-interpolation.md section 4). Native, with CS_MOTION_INTERP on. Chain owned.
+		// The presentation blend (presentation-interpolation.md section 4). Native, with Motion Interpolation on. Chain owned.
 		// A row or palette block applied with its previous value taken from what was drawn, and with a clock, gets an entry: up to three
 		// timed samples and the value the last upload drew. Each upload draws the pair around its presentation time, lerped, with the
 		// last drawn value as previous. An entry leaves once the newest sample was drawn twice (previous == current).
@@ -2932,7 +2932,8 @@ namespace DCLF
 		// The upload after this one sends these rows' spheres.
 		const std::uint64_t sphereUpload = done.load(std::memory_order_acquire) + 1;
 		// The presentation blend's clocks: this ticket's sample times, and the time before each (a still value holds until then).
-		const bool blend = a_native && Snapshot::PresentationClock::Enabled();
+		// A ticket kicked from a snapshot with Motion Interpolation off carries no times, so it makes no entries and erases the ones it writes.
+		const bool blend = a_native && Snapshot::PresentationClock::Available();
 		if (blend) {
 			for (std::size_t c = 0; c < appliedTime.size(); ++c)
 				if (a_staged.times.clock[c] > appliedTime[c]) {
@@ -3253,6 +3254,8 @@ namespace DCLF
 	void FrameValues::Impl::BlendDrawn(const Job& a_job)
 	{
 		const bool wantNewest = newestWanted.load(std::memory_order_relaxed);
+		Snapshot::PresentationClock::NoteHeld(Snapshot::PresentationClock::Held::Rows, rowBlends.size());
+		Snapshot::PresentationClock::NoteHeld(Snapshot::PresentationClock::Held::Palettes, blockBlends.size());
 		if (rowBlends.empty() && blockBlends.empty())
 			return;
 		DCLF_ZONE("CS.DCLF.FrameValues.Blend");
@@ -3859,8 +3862,9 @@ namespace DCLF
 		job.mainOnly = Simulation::Lane::MainOnlyPass();
 		job.npcGeneration = job.mainOnly ? Simulation::Lane::NpcGeneration() : 0;
 		job.sim = kickBuilding ? kickBuilding->sim : nullptr;
-		// The presentation blend's sample times: Main records at the snapshot's capture, Lane records at their step's lane time.
-		if (kickBuilding) {
+		// The presentation blend's sample times: Main records at the snapshot's capture, Lane records at their step's lane time. None while
+		// the snapshot has Motion Interpolation off.
+		if (kickBuilding && kickBuilding->motionInterp) {
 			namespace Presentation = Snapshot::PresentationClock;
 			if (kickBuilding->camera.valid && kickBuilding->camera.timeNs) {
 				job.times.clock[static_cast<std::size_t>(Presentation::Clock::Main)] = Presentation::MainTime(*kickBuilding);
@@ -4030,7 +4034,7 @@ namespace DCLF
 		job.globals = a_globals;
 		job.ticketSample = a_ticketSample;
 		// The render's presentation values. The frame camera's take starts the render's presentation clocks, so make sure it ran.
-		if (Snapshot::PresentationClock::Enabled() && Snapshot::FrameCamera::Owned()) {
+		if (Snapshot::PresentationClock::Available() && Snapshot::FrameCamera::Owned()) {
 			(void)Snapshot::FrameCamera::View();
 			job.present = Snapshot::PresentationClock::Current();
 		}
