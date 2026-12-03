@@ -63,6 +63,13 @@ is the cost with the overlay closed, and the cost with it open.
 - Overlay: `1202-174708-f10gpu-native-vulkan-f10-overlay-f10-nvk`, `1202-174824-f10gpu-native-d3d12-f10-overlay-f10-d12`,
   `1202-175444-f10gpu-guest-f10-overlay-f10-guest`.
 - Cost: `1202-18*-f10gpu-*-perf-taa-c2-{on,off}-{1,2}` and `-o2-{ts,nots}-{1,2}` (under the f10gpu hold).
+- Release-profile build of this branch (`build\Rel`, CS_RELEASE_PROFILE=ON, /O2): f10-overlay in native Vulkan
+  (`frame 600 total 12.75 ms, 378 of 386 timers with GPU time`, shot shows the graph), native D3D12 (`259 of 311`) and guest
+  (`382 of 408`): `1202-185702-f10gpu-rel-*`, `1202-185810-f10gpu-rel-guest-*`.
+- The message: native Vulkan with `CS_ORG_PASS_STATISTICS=0` shows "No GPU times: render pass timestamps are off" where the
+  graph was (`1202-185920-f10gpu-native-vulkan-f10-overlay-nostats`).
+- Quick in d3d11, guest, native Vulkan and native D3D12 (Opt): passed against references.
+- Each changed .cpp (Profiler, ProfilingRenderer, RenderGraphRuntime, SwitchRegistry) compiled on its own with the Opt flags.
 
 ## Proposed decision-log line
 
