@@ -2947,3 +2947,15 @@ pushes until the user is back.
      cs-test option build.shader_cache = private (start from the shared cache, never keep the copy). Left: the memory clear
      re-checks every shader against the store (10-70 s); Light Limit Fix's lights visualisation overwrites the user's Shader
      Defines. Director merge be6497400. Merge check: build, non-unity build; passed.
+387. **watergap2: graph water re-measured; native Skylighting projection transposed** ([watergap2.md](watergap2.md)). The
+     old water numbers compared different views: in native the player sinks through Riverwood's dock (z -220 against
+     -153). New config river-match holds the player on the dock (tcl), so every mode logs the same camera. With it, guest
+     equals D3D11; native Vulkan and D3D12 agree with each other and differ from D3D11 (near water 118 vs 125, water by the
+     mill wall 126 vs 118, low wall 109 vs 102). Water terms output one at a time: the engine cube, Dynamic Cubemaps, fresnel
+     and refraction match; Skylighting's visibility does not, as native probes read close to open sky.
+     Snapshot::PrecipitationOcclusion::Projection now returns the engine's (transposed) layout, so native probes read the
+     occlusion map DCLF draws (before, no translation, an empty map); rain occlusion for the rain emitter and Wetness use
+     the same matrix. Open: native's Prepass shared-constant commit mostly takes a non-world GetCommonBufferData block, so
+     AccumulateOcclusion is mostly 0 and the image is unchanged yet (lead skyconst). Graph ripples 5-10% sharper in guest and
+     native, not explained. Director merge b20be9780. Merge check (targeted): build, native-vulkan river-match, native-vulkan
+     and guest rain (both rain and wet; cameras differ by the dock sink); passed.
