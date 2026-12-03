@@ -35,7 +35,7 @@ Hold endings (`C:/Modding/CS-AB/runs`), warm, default settings:
 
 | config | before | after (`*-settle426a-*-final`) |
 | --- | --- | --- |
-| native-vulkan+sun-glare | released at stall 5.4-5.5 s (`1203-101119-dir3`, `1203-134149-dir3`, `1203-154624-...-probe3`), 7.1-9.6 s with other waits | settled 1.36 s (`1203-155538`); probe-build fix1 1.51 s |
+| native-vulkan+sun-glare | released at stall 5.4-5.5 s (`1203-101119-dir3`, `1203-134149-dir3`, `1203-154624-...-probe3`, kept: its log has both probes), 7.1-9.6 s with other waits | settled 1.36 s (`1203-155538`) |
 | native-d3d12+sun-glare | released at stall 5.4-5.5 s (`1203-120301-vksun`, `1203-132033-vksun`, `1203-132246-vksun`) | settled 2.92 s (`1203-155630`) |
 | guest+sun-glare | settled 2.9-3.8 s (`1203-134241-dir3`, `1203-132702-vksun`) | settled 3.61 s (`1203-155720`) |
 | native-vulkan+quick | settled 1.35 s (`1203-153703-dir3`) | settled 1.60 s (`1203-155814`) |
