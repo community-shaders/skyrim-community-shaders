@@ -73,7 +73,7 @@ namespace SceneSettingsInternal
 		std::filesystem::directory_iterator iterator(
 			directory, std::filesystem::directory_options::skip_permission_denied, ec);
 		if (ec) {
-			logger::error("[SceneSettings] Failed to enumerate {} '{}': {}", context, directory.string(), ec.message());
+			logger::error("[SceneSettings] Failed to enumerate {} '{}': {}", context, Util::PathHelpers::ToUtf8(directory), ec.message());
 			return paths;
 		}
 
@@ -83,14 +83,14 @@ namespace SceneSettingsInternal
 			std::error_code statusError;
 			const bool matches = directories ? entry.is_directory(statusError) : entry.is_regular_file(statusError);
 			if (statusError) {
-				logger::warn("[SceneSettings] Could not inspect '{}': {}", entry.path().string(), statusError.message());
+				logger::warn("[SceneSettings] Could not inspect '{}': {}", Util::PathHelpers::ToUtf8(entry.path()), statusError.message());
 			} else if (matches) {
 				paths.push_back(entry.path());
 			}
 
 			iterator.increment(ec);
 			if (ec) {
-				logger::error("[SceneSettings] Failed while enumerating {} '{}': {}", context, directory.string(), ec.message());
+				logger::error("[SceneSettings] Failed while enumerating {} '{}': {}", context, Util::PathHelpers::ToUtf8(directory), ec.message());
 				break;
 			}
 		}
