@@ -52,6 +52,7 @@ The shader patches were reverted. With the eye at the origin they are no-ops.
 | run | result |
 |---|---|
 | interp-sky cap30 on / off | i0 +0.09 / +0.54, sky steady |
+| interp-sky defaults, base / fix | i0 -0.62, i1 +1.41 (n45) / i0 +0.27, i1 +0.09 |
 | interp-walk defaults | cam d2 0.99 (base same day 1.18), still 0.0% |
 | interp-walk cap30 + lane 20 | cam d2 1.18 (base same day 1.32), still 0.0%, grass-player 0.79 |
 | interp-light cap30 + lane 20 | cam 1.17, plight 3.3, pgrass 0.94 (decision 374: lights 1.8-3.3, grass 0.9-1.8) |
