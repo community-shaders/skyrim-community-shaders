@@ -8,6 +8,14 @@ and report lines named here are described in [dclf-validation.md](./dclf-validat
 
 The fixes below are in the code. No recorded run has yet shown the check that confirms each one.
 
+-   **Land quads drew without seams for 1-30 frames after a neighbour's land loaded** (lead loadframes, `plans/loadframes.md`).
+    Loading a land record rebuilds its quads and their neighbours, and the rebuilt quad's new weights view had no binding, so its
+    seam row was invalid until the import lane answered. The capture now keeps the quad's last complete value until the new
+    source's textures are bound (31860a366). Temporary logging showed the hold at work: `native-vulkan+stall-run` (1203-0422
+    `lf-seams`) held 39 quads for 376 captures in 17 s, some for 27-30 captures. A brand-new quad still waits for its first
+    binding, as it waits for its resources. **Check:** a burst at a cell's edge while cells load (`stall-run` with a burst) shows
+    no ground losing its seam blend for a frame.
+
 -   **Stood-in BSTreeNode trees on the tree manager's tree list.** The tree list's loop (`FUN_140437e50`, list `+0x20`) visits
     a tree by its first child's multibound cull result, which no cull refreshes for a stood-in root. A stale "in" animates the
     tree every frame, and a stale "out" freezes it (`skyrim-engine-notes.md`, "Tree manager list (T7b5)"). The fix:
@@ -70,8 +78,13 @@ Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Detail
     when a room loses its last light (once, DCLF room 35 against the engine's -1). Light Limit Fix now keeps a room's number while
     a light reaches it (`LightLimitFix::UpdateLights`); it used to renumber every room whenever the lit set changed, which gated
     DCLF's objects as another room until the next map arrived. Runs `rooms` and `roomswalk` (cs-ab). **Next:** removing the
-    remaining frames needs the room resolved on the GPU in the frame: each object's record holds a stable room slot, and a table
-    from slot to Light Limit Fix's number is written after its Prepass.
+    remaining frames needs the room resolved on the GPU in the frame. Sized by lead loadframes (`plans/loadframes.md`, section 2)
+    and not built: the record word becomes a stable key slot given by core at the join for every room or portal node (freed at
+    detach), and a slot -> Light Limit Fix index table is filled on the render thread after Light Limit Fix's Prepass and bound
+    before the colour passes (a new late frame-value table in guest, native Vulkan and native D3D12). `LightLimitFix.hlsli`'s DCLF
+    `RoomIndexOf()` reads through it, and the CPU parity readers resolve through it too. That touches core's ancestor values (26
+    files), the three graph modes and five shader families: several hundred lines and a validation pass in every mode, for the
+    1-3 frames after each interior load.
 
 ## Open crashes
 
@@ -431,16 +444,16 @@ both ways (no overlap, no hole). **Check:** a turn-only run's first `grass draws
 
 ## One-frame defects after loads (from texpop, 2026-12-02)
 
--   **The player's arm jumps to another pose for one frame after a load, under CPU load, in every graph mode.** Bursts in
-    native-vulkan, native-d3d12 and some guest runs spike at 20-35 about 4 s after a load; only the player's arm tiles change,
-    the ground stays at 97-99% sharpness and DCLF's main commits skip nothing, so it is not texture streaming. It shows only with
-    the CPUs busy (a build, or two games). Runs: `1202-140206-*-nvk-skip-a`/`-b`, `1202-145311-*`, and guest burst spikes of ~20 at
-    the player in `texpop` runs. Not chased; a pose (bone palette or actor record) from a different step for one frame is the
-    likely kind.
--   **A brand-new land quad can draw 1-2 frames without seams at a new cell's edge.** Its seam row is requested when the quad
-    first appears and is invalid until the answer comes (since 25ffe8574). texpop held seam rows across window swaps (decision
-    359), but a quad with no previous binding has nothing to hold. Not seen near the player. Fix direction: capture a new quad's
-    seam binding at its attach, or draw it with the nearest neighbour's binding until its own arrives.
+-   **The player's arm and sheathed sword jump to another pose for one frame after a load, when two games load at once.** Bursts
+    in native-vulkan, native-d3d12 and some guest runs spike at 15-35 at the player's forearm and the sword at the hip, always
+    around snapshot 234-252 after the load. Reproduced with `loadframes` (lead loadframes, `plans/loadframes.md`) in three of four
+    runs that loaded within 6 s of another game (1203-030724 `lf-pair-b` f66, 1203-034034 `lf-t2-a` f68, `lf-t2-c` f142), and in
+    none of 22 runs alone, even with a CPU stress process. The player's records are smooth: logging every record (source, thread,
+    order, palette checksum) showed only the main thread's 3D update around the defect frame, with no record out
+    of line. The sword's rows were not logged in a defect run. The interpolation clock did not re-anchor, and texpop saw it before interpolation. In `lf-pair-b` the defect frame
+    was the second render of a snapshot whose first render was right. **Next:** the pose goes wrong after the record (FrameValues'
+    staging, the backings' journal, or the motion vectors under TAA). In an overlapping pair, try `cs.motion_interp=false` and an
+    upscaler off, then log the player's palette blocks and rows as uploaded per render.
 
 ## NPC self-shadowing flickers in the many-NPC scene (focus shadows, 2026-12-02)
 
