@@ -1,0 +1,58 @@
+# Light Limit Fix's lights visualisation keeps the user's Shader Defines. The saved settings hold a user define the shaders do
+# not read; the visualisation is switched on and off through setting steps, and LLF adds or removes only its LLFDEBUG define.
+# The log should show "Shader Defines compiled: CS_USER_DEFINE=1" at startup, then "CS_USER_DEFINE=1;LLFDEBUG" and
+# "CS_USER_DEFINE=1" again, and the user's "Shader Defines" in SettingsUser.json is unchanged after the run.
+# Shots: "off" plain, "vis" with the light limit colours, "off-again" plain.
+# Compose it: d3d11+llf-vis-defines, guest+llf-vis-defines, native-vulkan+llf-vis-defines.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[build]
+shader_cache = "private"
+
+[features]
+LightLimitFix = true
+
+[saved_settings.Advanced]
+"Shader Defines" = "CS_USER_DEFINE=1"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+do = "shot"
+arg = "off"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "LightLimitFix.EnableLightsVisualisation=true"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "shot"
+arg = "vis"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "LightLimitFix.EnableLightsVisualisation=false"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "shot"
+arg = "off-again"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["off", "vis", "off-again"]
