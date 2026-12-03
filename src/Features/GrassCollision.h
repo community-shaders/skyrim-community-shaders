@@ -82,8 +82,17 @@ public:
 	struct Block
 	{
 		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::GrassCollision;
+		/** @brief A box's actor and the presentation clock of its bodies (Simulation::Publication::Clock, or kNoClock: not blended). */
+		struct Source
+		{
+			RE::FormID formID = 0;
+			std::uint8_t clock = kNoClock;
+			bool operator==(const Source&) const = default;
+		};
+		static constexpr std::uint8_t kNoClock = 0xFF;
 		std::vector<BoundingBoxPacked> boxes;  // at most MAX_BOUNDING_BOXES
 		std::vector<float4> collisions;        // the shapes the boxes index: centre (camera-relative) and radius
+		std::vector<Source> sources;           // by box
 
 		bool operator==(const Block&) const = default;
 	};
@@ -93,6 +102,12 @@ public:
 
 	/** @brief The adopted snapshot's block, or an empty one. */
 	static const Block& FrameBlock();
+
+	/**
+	* @brief Native with CS_MOTION_INTERP: a_block with each actor's bodies at the render's presentation time, on its clock, as DCLF draws
+	* the actor's body (presentation-interpolation.md section 5). a_block itself when nothing blends. Render owner.
+	*/
+	static const Block& PresentedBlock(const Block& a_block);
 
 	/** @brief Releases the cached collision update compute shader so it can be recompiled. */
 	virtual void ClearShaderCache() override;

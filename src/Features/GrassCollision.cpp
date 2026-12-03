@@ -3,8 +3,11 @@
 #include "GrassCollision/ORGGrassCollision.h"
 #include "Simulation/Publication.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
+#include "Snapshot/PresentationTrack.h"
 #include "Snapshot/Publication.h"
 #include "Snapshot/Retire.h"
+#include "StallProbe.h"
 
 #include <ankerl/unordered_dense.h>
 
@@ -310,6 +313,7 @@ namespace
 		std::vector<float4> bodies;  // world centre and radius, in the walk's order
 		const void* actor = nullptr;  // observe mode: the record's key
 		std::uint32_t formID = 0;
+		std::uint8_t clock = GrassCollision::Block::kNoClock;  // from a record: its presentation clock
 	};
 
 	/**
@@ -346,6 +350,7 @@ namespace
 		a_out.position = a_record.vitals.position;
 		a_out.actor = a_record.actor;
 		a_out.formID = a_record.formID;
+		a_out.clock = static_cast<std::uint8_t>(a_record.clock);
 		a_out.bodies.resize(a_record.bodies.size());
 		std::memcpy(a_out.bodies.data(), a_record.bodies.data(), a_record.bodies.size() * sizeof(float4));
 	}
@@ -542,7 +547,8 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 			collisionShapes.push_back({ body.x - cameraPosition.x, body.y - cameraPosition.y, body.z - cameraPosition.z, body.w });
 		}
 
-		std::sort(collisionShapes.begin(), collisionShapes.end(), [](const float4& a, const float4& b) {
+		// Stable: the same bodies keep their order from capture to capture, so the presentation blend pairs them.
+		std::stable_sort(collisionShapes.begin(), collisionShapes.end(), [](const float4& a, const float4& b) {
 			return a.w > b.w;
 		});
 
@@ -577,6 +583,7 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 
 		if (boundingBox.IndexStart != boundingBox.IndexEnd) {
 			boundingBoxData.push_back(boundingBox);
+			block.sources.push_back({ actorCandidate.row->formID, actorCandidate.row->clock });
 			collisionIndexExtent = boundingBox.IndexEnd;
 			if (boundingBoxData.size() == MAX_BOUNDING_BOXES)
 				break;
@@ -595,6 +602,96 @@ const GrassCollision::Block& GrassCollision::FrameBlock()
 	static const Block empty{};
 	const Block* block = Snapshot::CurrentBlock<Block>();
 	return block ? *block : empty;
+}
+
+const GrassCollision::Block& GrassCollision::PresentedBlock(const Block& a_block)
+{
+	using Clock = Simulation::Publication::Clock;
+	if (!Snapshot::PresentationClock::Enabled() || !Snapshot::FrameCamera::Owned() || a_block.sources.size() != a_block.boxes.size())
+		return a_block;
+	const auto& snapshot = Snapshot::Current();
+	if (!snapshot)
+		return a_block;
+	const auto& camera = snapshot->cameras.Current(Snapshot::ViewId::Main);
+	if (!camera.valid)
+		return a_block;
+	// The frame camera's take starts the render's presentation clocks.
+	(void)Snapshot::FrameCamera::View();
+	static Snapshot::PresentationTrack track;
+	static Block presented;
+	static std::vector<float> values;
+	track.BeginRender(Snapshot::PresentationClock::Current());
+	// The shapes are relative to the snapshot's eye: the samples are kept in world space.
+	const RE::NiPoint3 eye = camera.position;
+	const auto boxShapes = [&](std::size_t a_box) {
+		const auto& box = a_block.boxes[a_box];
+		const std::size_t first = (std::min)(static_cast<std::size_t>(box.IndexStart), a_block.collisions.size());
+		const std::size_t end = std::clamp(static_cast<std::size_t>(box.IndexEnd), first, a_block.collisions.size());
+		return std::pair{ first, end };
+	};
+	if (track.BeginFeed(snapshot->id + 1)) {
+		std::array<double, 2> times{ Snapshot::PresentationClock::MainTime(*snapshot), snapshot->sim ? Snapshot::PresentationClock::LaneTime(*snapshot->sim) : 0.0 };
+		for (std::size_t b = 0; b < a_block.boxes.size(); ++b) {
+			const auto& source = a_block.sources[b];
+			if (source.clock >= times.size())
+				continue;
+			const auto [first, end] = boxShapes(b);
+			values.clear();
+			for (std::size_t k = first; k < end; ++k) {
+				const auto& shape = a_block.collisions[k];
+				values.insert(values.end(), { shape.x + eye.x, shape.y + eye.y, shape.z + eye.z, shape.w });
+			}
+			track.Feed(source.formID, static_cast<Clock>(source.clock), times[source.clock], values, 4);
+		}
+		track.EndFeed();
+	}
+	// The presentation measurement: the centre of the player's and the watched NPC's bodies, drawn and newest.
+	const std::uint32_t watched = StallProbe::On() ? StallProbe::WatchedNpc() : 0u;
+	const auto probe = [&](const RE::FormID a_formID, std::size_t a_first, std::size_t a_end, const float* a_drawn) {
+		if (!StallProbe::On() || a_end <= a_first || (a_formID != 0x14 && (!watched || a_formID != watched)))
+			return;
+		RE::NiPoint3 drawn{}, newest{};
+		for (std::size_t k = a_first; k < a_end; ++k) {
+			const auto& shape = a_block.collisions[k];
+			newest += RE::NiPoint3(shape.x, shape.y, shape.z);
+			const float* v = a_drawn ? a_drawn + (k - a_first) * 4 : nullptr;
+			drawn += v ? RE::NiPoint3(v[0] - eye.x, v[1] - eye.y, v[2] - eye.z) : RE::NiPoint3(shape.x, shape.y, shape.z);
+		}
+		const float n = static_cast<float>(a_end - a_first);
+		const bool player = a_formID == 0x14;
+		StallProbe::OnDrawnPoint(player ? StallProbe::WatchedPoint::PlayerGrass : StallProbe::WatchedPoint::NpcGrass, drawn / n + eye);
+		StallProbe::OnDrawnPoint(player ? StallProbe::WatchedPoint::PlayerGrassNewest : StallProbe::WatchedPoint::NpcGrassNewest, newest / n + eye);
+	};
+	bool any = false;
+	for (std::size_t b = 0; b < a_block.boxes.size(); ++b) {
+		const auto& source = a_block.sources[b];
+		if (source.clock == Block::kNoClock)
+			continue;
+		const auto [first, end] = boxShapes(b);
+		values.resize((end - first) * 4);
+		if (!track.Evaluate(source.formID, values)) {
+			probe(source.formID, first, end, nullptr);
+			continue;
+		}
+		probe(source.formID, first, end, values.data());
+		if (!any) {
+			presented = a_block;
+			any = true;
+		}
+		auto& box = presented.boxes[b];
+		box.MinExtent = { FLT_MAX, FLT_MAX };
+		box.MaxExtent = { -FLT_MAX, -FLT_MAX };
+		for (std::size_t k = first; k < end; ++k) {
+			const float* v = values.data() + (k - first) * 4;
+			auto& shape = presented.collisions[k];
+			shape = { v[0] - eye.x, v[1] - eye.y, v[2] - eye.z, v[3] };
+			box.MinExtent.x = std::min(box.MinExtent.x, shape.x - shape.w);
+			box.MinExtent.y = std::min(box.MinExtent.y, shape.y - shape.w);
+			box.MaxExtent.x = std::max(box.MaxExtent.x, shape.x + shape.w);
+			box.MaxExtent.y = std::max(box.MaxExtent.y, shape.y + shape.w);
+		}
+	}
+	return any ? presented : a_block;
 }
 
 GrassCollision::PerFrame GrassCollision::NextPerFrame(const RE::NiPoint3& a_eye, const Block& a_block)
@@ -646,7 +743,7 @@ void GrassCollision::Update(const RE::NiPoint3& a_eye)
 		if (!collisionTexture)
 			return;
 
-		const auto& block = FrameBlock();
+		const auto& block = PresentedBlock(FrameBlock());
 		const PerFrame perFrameData = NextPerFrame(a_eye, block);
 		LogColliders("D3D11", block);
 
@@ -756,7 +853,7 @@ void GrassCollision::EarlyPrepass()
 	const auto& snapshot = Snapshot::Current();
 	if (!snapshot || !snapshot->cameras.Current(Snapshot::ViewId::Main).valid)
 		return;
-	const auto& block = FrameBlock();
+	const auto& block = PresentedBlock(FrameBlock());
 	const PerFrame perFrameData = NextPerFrame(snapshot->cameras.Current(Snapshot::ViewId::Main).position, block);
 	LogColliders("ORG", block);
 
