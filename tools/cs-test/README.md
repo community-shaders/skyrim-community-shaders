@@ -89,6 +89,7 @@ The shipped configs:
 | `physical-sky` | Physical Sky turned off and on, its volumetric clouds on, off and on, then the sky off and on with the clouds on (`setting` steps): its clients, the clouds' screen targets and Atmosphere and Fog's composite switch with frame revisions, a shot after each; compose it, `native-vulkan+physical-sky`, `d3d11+physical-sky` |
 | `clouds`, `clouds-long`, `clouds-off-long` | Physical Sky's volumetric clouds turned on after world-ready, shots 240 frames later and 900 (`clouds-long`: 6000, as plain D3D11 compiles the cloud programs with FXC first); `clouds-off-long` keeps them off, the baseline at the same frames; compose them, `guest+clouds` |
 | `clouds-sky`, `clouds-sky-cloudy` | the volumetric clouds looked at: Whiterun at 13:00 with time stopped, combat and AI off, the camera pitched up, a shot toward the sun and one away from it, in SkyrimClear or SkyrimCloudy_A; cloud region means compare between modes (psclouds.md); compose them, `d3d11+clouds-sky-cloudy`, `guest+clouds-sky-cloudy`, `native-d3d12+clouds-sky-cloudy`; Linear Lighting runs only in Post Processing mode: `--set features.PostProcessing=true --set 'saved_settings.General={"Post Processing Mode"="PostProcessing"}'` |
+| `clouds-lightning`, `clouds-layers`, `clouds-assets`, `clouds-water` | Physical Sky's other cloud paths, set up as `clouds-sky` (weather before coc, time stopped, AI off): a seeded lightning discharge (`call physicalsky.lightning=<seed>`) in a stormy weather; the middle and cirrus layers switched off in turn; a voxel cloud, voxel noise and a local cloud map from synthetic assets (`game.data_files` ps-assets); the clouds reflected in Riverwood's river. Grid region means compare between modes (pswx.md); compose them, `d3d11+clouds-lightning`, `guest+clouds-layers`, `native-vulkan+clouds-assets`, `native-d3d12+clouds-water` |
 | `quality-burst` | XeSS, then FSR, with the quality mode changed many times a few frames apart (new SDK contexts while frames are in flight); compose it, `native-d3d12+quality-burst` |
 | `dynres` | DLSS, FSR and XeSS in turn, each with the quality mode changed through the `setting` step (some on consecutive frames) and shots at qualities 1, 4, 0 and 1 again, time stopped: a ratio change is constants and latched viewports, adopted with no build and no new version; compose it, `native-vulkan+dynres`, `native-d3d12+dynres`, `guest+dynres` |
 | `dynres-vram` | FSR at quality 4, then at 0, two VRAM dumps each (`vram-json`, ORG's allocator as the source): the VRAM cost of display-size render textures (decision 6a); run at a 3840x2160 display, compose it, `native-vulkan+dynres-vram` |
@@ -183,7 +184,8 @@ native runs then agree closely enough for reference shots. A new config with sho
 **Test-only files.** `game.data_files = ["<name>", ...]` copies each `tools/cs-test/data/<name>` folder into the slot's Data for
 the run (the next slot build deletes them): `fx-adapt` is a plain Effects11 preset with an adaptation (loose `enbseries.ini` and
 `enbseries/`, which Effects11's legacy preset reads from Data), `storm-tamriel` puts Physical Sky storm instances in Tamriel
-(`storm-tamriel.toml`).
+(`storm-tamriel.toml`), `ps-assets` holds a synthetic voxel cloud and local cloud map (`clouds-assets.toml`; written by
+`data/make_ps_assets.py`).
 
 **Timing runs.** `game.uncapped = true` turns SSE Display Tweaks' frame limit off for the run (a slot-only override) and makes the
 run exclusive. Dev-Fast builds are /Od: say so when quoting their frame rates.

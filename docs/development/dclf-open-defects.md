@@ -73,6 +73,11 @@ The fixes below are in the code. No recorded run has yet shown the check that co
 
 Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Details in `plans/confirm.md`.
 
+-   **Physical Sky's voxel clouds were unshadowed on the graph.** Fixed 2026-12-03 (lead pswx, `plans/pswx.md`, `b822918e5`).
+    The voxel lighting cache was made only by D3D11's renderer, so guest and native drew the voxel cloud bright white with contour
+    rings. The manager now makes the cache with its placements, and the clouds client rebuilds it when the adopted registration's
+    target changes. `clouds-assets`' voxel cloud box: D3D11 155, graph 232 before (`psw-b`), 171 after in all three graph modes
+    (`psw-d`); the shading looks alike, the remaining brightness is the dense-cloud entry in "Graph-mode port gaps".
 -   **Every native load hold ended by its stall release with 426 objects waiting on "pipeline".** Fixed 2026-12-03 (lead
     settle426, `plans/settle426.md`). The 426 were water shapes. Their Water family keys sat in the pipeline lane's blocked list
     with no family source, because only Community Shaders' compile tasks recorded the family's engine shader and a warm load made
@@ -296,7 +301,9 @@ Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Detail
     group started at once (0 at the barrier: in D3D11 the barrier fired before `Main::DrawFrame` in every update), so even one
     waiting group never happened. The user ruled D3D11-only issues out of scope (the D3D11 path will be removed). If it recurs or
     shows in guest or native, the likely fix is a queue of waiting groups that the barrier callback starts oldest first, keeping
-    the fatal only when gated (`plans/copygroup.md`).
+    the fatal only when gated (`plans/copygroup.md`). **Seen again** (pswx, 2026-12-03 17:22, `1203-172239-pswx-d3d11-clouds-lightning-psw-b`,
+    run folder kept): `d3d11+clouds-lightning`, 205 frames after world-ready, "group 242 waits for barrier round 209 while group
+    240 still waits for round 207", with builds saturating the CPUs; the other 30 pswx runs passed.
 
 ### Crashes probably unrelated to DCLF
 
@@ -703,8 +710,22 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 -   **Native Vulkan: Physical Lens's ghosts and starburst lose the device on the RX 6600.** Seen in `cs.pp.physical-lens.request-plans`
     with frame generation off (step 6's lead, `native-vulkan+fg-fx`, 2026-11-19). The lens image mapping and Camera FX are fine.
     **Next:** reproduce with `DXVK_DEBUG=hang` and the RGD crash flow on Vulkan only.
--   **Physical Sky's lightning, storms, voxel clouds, local NDF, middle and cirrus layers and clouds in water reflections are
-    untested on the graph.** Only clear and SkyrimCloudy_A weather at one spot ran (`clouds`, `clouds-long`, `clouds-sky`, `clouds-sky-cloudy`).
+-   **Physical Sky's dense clouds are 8-16 brighter on the graph (guest and native alike).** In `clouds-assets` (synthetic assets,
+    2026-12-03, `plans/pswx.md`) the voxel cloud reads D3D11 154.6 against 171.2 / 171.4 / 171.0 and the local cloud deck 168.7
+    against 176.1 / 176.2 / 177.0 (guest, native-vulkan, native-d3d12, `psw-d`); open sky and thin clouds match. The graph deck
+    has less dark self-shadow. Cascade shadows, multiple scattering and ambient off do not close it (multiple scattering off widens
+    the deck's gap to 14), so it is the single-scattered sunlight through dense cloud. The rest of Physical Sky's paths now have
+    graph configs and match: lightning (`clouds-lightning`, a seeded strike at the same place in every mode, flash within 1-3),
+    middle and cirrus layers (`clouds-layers`, sky within 0.5), local cloud maps (`clouds-assets`), clouds in water
+    (`clouds-water`); storms matched in `storm-tamriel` (haze). **Next:** a one-frame GPU snapshot of the shadow volume and the
+    voxel lighting cache, guest against D3D11, at `clouds-assets`' `voxel` shot.
+-   **Graph water reflection: dark blotches on Lake Ilinalta.** `clouds-water`'s `lake-down` shot (Bleak Falls Barrow, looking
+    west) shows dark patches on the lake in guest, native-vulkan and native-d3d12 that D3D11 does not draw (`psw-e`). They stay
+    with Physical Sky inactive (`psw-ncs2`, taken while features compiled), so they are the water's reflection, not the clouds.
+    Not chased (pswx). **Next:** compare the water reflection target, guest against D3D11, at that view.
+-   **Graph modes: the player is not drawn at Bleak Falls Barrow's terrace.** Same runs: D3D11 draws the player in both shots,
+    the graph modes do not, with the same player and camera positions in the place log. Riverwood and Whiterun draw him in every
+    mode. Not chased (pswx).
 -   **Graph-mode covered areas differ a little from D3D11 (guest and native alike).** On `river-match` after ripples' fix
     (2026-12-03, `plans/ripples.md`) the water matches D3D11 under DLSS; the lighting gaps remain: the low wall 3-4 brighter, under
     the bridge 5-6 darker, under the roof 1-3 brighter. With Skylighting's minimum visibilities at 1 under the bridge matches and the
