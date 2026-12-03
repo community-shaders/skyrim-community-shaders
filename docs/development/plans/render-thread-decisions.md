@@ -3068,3 +3068,16 @@ pushes until the user is back.
      common defines aren't in the revision. Director merge cee657a5b. Merge check (targeted; the lead ran llf-vis-defines in
      four modes): build, non-unity build, quick in guest, native Vulkan and native D3D12, native-vulkan shader-reload-resize;
      passed.
+399. **pswx: Physical Sky's remaining paths tested on the graph; voxel cloud lighting fixed** ([pswx.md](pswx.md)). New
+     configs, kept as regression tests: clouds-lightning (a seeded strike via the new `call physicalsky.lightning=<seed>`
+     test command; a seeded event is generation 1 because the source query hashes it), clouds-layers, clouds-assets
+     (synthetic voxel and local cloud assets from data/make_ps_assets.py) and clouds-water (Lake Ilinalta). Lightning (same
+     strike and bolt in every mode, flash within 1-3), middle and cirrus layers (sky within 0.5), local cloud maps and clouds
+     in water match D3D11; storms matched in storm-tamriel. Voxel clouds were unshadowed on the graph: the voxel lighting
+     cache (t85) was made only by D3D11's UpdateLighting and PlanLighting spent its one full rebuild on frames with no
+     target bound. VoxelCloudManager::EnsureLighting makes it from Update, and the clouds client invalidates and plans only
+     while a target is bound: voxel box 232 -> about 171 (D3D11 155). Open: dense clouds 8-16 brighter on the graph (direct
+     sunlight through dense cloud); dark blotches on Lake Ilinalta from the graph water reflection (passed to ssrgap); the
+     player not drawn at Bleak Falls Barrow's terrace in graph modes (lead bfbplayer). Director merge 165a5cf74 (defects-doc
+     conflict: kept the SSR entry and pswx's new entries). Merge check (targeted): build, native-vulkan and d3d11
+     clouds-assets (voxel cloud shaded, no rings; looked at), guest clouds-sky-cloudy; passed.
