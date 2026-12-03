@@ -2754,3 +2754,14 @@ pushes until the user is back.
      copies are 4-5 frames old when read; D3D12 main opaque 2.12 ms (fast level); graph time +0.02-0.03 ms; 4 MiB readback.
      Director merge 2bce98ced. Merge check (targeted; the lead ran quick in four modes and texpop in three): build,
      native-d3d12 texpop (Lighting now built through 366's cached D3D12 path); passed.
+368. **inputthread: the input thread (presentation interpolation phase 1)** ([inputthread.md](inputthread.md),
+     [presentation-interpolation.md](presentation-interpolation.md); user plan, supersedes rel-camfix C-6). Native mode reads
+     the mouse by Raw Input on a message-only window on its own thread and serves the game's mouse read from it with no device
+     call. The engine's only mouse Acquire is inside that read (Ghidra, SE: BSDirectInputManager::GetDeviceState from
+     BSWin32MouseDevice::Poll), so DirectInput never re-registers and takes the mouse; a lost registration is retaken, and a
+     1 kHz DirectInput fallback starts after 3 losses a minute or a failed re-register. ClipCursor replaces exclusive mode's
+     confinement while foreground with the OS cursor hidden and the game unpaused. XInput is polled every 1 ms; gamepad look
+     between polls is the last poll's gain times the stick integral. latency-look drawn camera p50 7.3 -> 5.0 ms (same-base A/B);
+     residual 0.000/0.001 deg. Gamepad and focused feel wait for the user's hand check. Director merge 69725469c. Merge check
+     (targeted; the lead ran camfix-turn, latency-look, first-person-switch, update-cap30/240, guest and d3d11 quick): build,
+     non-unity build (new .cpp), native-vulkan camfix-device; passed.

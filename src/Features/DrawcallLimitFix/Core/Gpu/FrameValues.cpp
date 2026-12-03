@@ -966,6 +966,8 @@ namespace DCLF
 		void TrackSphere(std::uint64_t a_seq, std::uint32_t a_slot, const BindlessPlacement& a_row);
 		void PostSnapshotSpheres(const Job& a_job, const std::vector<BindlessPlacement>& a_out);
 		static void StoreLiveSpheres(const Job& a_job, const std::vector<BindlessPlacement>& a_out);
+		/** @brief The stall probe's presentation measurement: the watched bodies' positions as upload a_seq draws them. */
+		static void MeasureDrawnBodies(std::uint64_t a_seq, const std::vector<PaletteRow>& a_palettes);
 		void StoreForwardRows(const Job& a_job, const std::vector<BindlessPlacement>& a_out);
 		// The forward rows the last producer filled, read by the render thread once done reaches forwardRowsSeq.
 		const std::vector<Direct::ForwardSortRow>* forwardRowsTarget = nullptr;
@@ -1105,6 +1107,8 @@ namespace DCLF
 			MarkLateDirty();
 			DrawStill();
 			const auto& out = drawn.rows.Get();
+			if (StallProbe::On())
+				MeasureDrawnBodies(a_job.seq, drawn.palettes.Get());
 			StoreLiveSpheres(a_job, out);
 			StoreForwardRows(a_job, out);
 			PostSnapshotSpheres(a_job, out);
@@ -1911,6 +1915,29 @@ namespace DCLF
 		forwardRowsSeq = a_job.seq;
 	}
 
+	void FrameValues::Impl::MeasureDrawnBodies(std::uint64_t a_seq, const std::vector<PaletteRow>& a_palettes)
+	{
+		// A skinned geometry's placement row does not follow its actor; its palette does. The body's position is the mean of its bones'
+		// skin translations (each bone's three rows hold the translation in w), from the block's current half.
+		constexpr auto kRows = static_cast<std::size_t>(StallProbe::WatchedRow::kCount);
+		std::array<RE::NiPoint3, kRows> at{};
+		std::array<bool, kRows> have{};
+		for (std::size_t k = 0; k < kRows; ++k) {
+			const auto [offset, rows] = StallProbe::WatchedBlock(static_cast<StallProbe::WatchedRow>(k));
+			const auto current = PaletteRowsOf(offset, rows).current;
+			if (rows < 3 || std::size_t(current) + rows > a_palettes.size())
+				continue;
+			double sum[3]{};
+			for (std::uint32_t b = 0; b + 3 <= rows; b += 3)
+				for (std::uint32_t r = 0; r < 3; ++r)
+					sum[r] += a_palettes[current + b + r].v[3];
+			const double bones = rows / 3;
+			at[k] = { static_cast<float>(sum[0] / bones), static_cast<float>(sum[1] / bones), static_cast<float>(sum[2] / bones) };
+			have[k] = true;
+		}
+		StallProbe::OnDrawnRows(a_seq, at, have);
+	}
+
 	void FrameValues::Impl::StoreLiveSpheres(const Job& a_job, const std::vector<BindlessPlacement>& a_out)
 	{
 		const auto* set = a_job.viewBatches.get();
@@ -2204,8 +2231,12 @@ namespace DCLF
 		if (firstPerson)
 			row = out[item.slot];
 		else {
-			if (published)
+			if (published) {
 				previousTransform = SampleItemPublished(item, published->transform, published->previousTransform, row, layer, scene);
+				// The presentation measurement's watched bodies: the player's and the watched NPC's palette block.
+				if (published->paletteRows && item.boneRows && StallProbe::On())
+					StallProbe::OnActorPalette(record->formID, item.geometry.get(), item.boneOffset, item.boneRows);
+			}
 			else if (object) {
 				previousTransform = SampleItemPublished(item, object->transform, object->previousTransform, row, layer, scene);
 				WriterPublish::NoteObjectRead();
@@ -3492,6 +3523,8 @@ namespace DCLF
 		TracyCZoneN(kJob, "CS.DCLF.FV.K.Job", true);
 		const std::uint64_t seq = ++s.seq;
 		s.kickedSeq.store(seq, std::memory_order_release);
+		if (StallProbe::On())
+			StallProbe::OnValuesKick(seq);
 		Impl::Job job;
 		job.upload = true;
 		job.seq = seq;

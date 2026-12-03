@@ -1,0 +1,130 @@
+# The presentation measurement (presentation-interpolation.md phase 0): judder-walk's run west through the pines at the normal run
+# speed for about 15 s, with a melee bandit placed at the player to chase it (AI and combat on, god mode), watched by the stall probe.
+# The bandit keeps up for about 17 s and then stops on the slope near 19860,-25470, so the route ends before that. Each Present's
+# drawn camera eye, the player's drawn row and the bandit's go to stall-renders.csv; tools/cs-test/smooth.py <run> scores how evenly
+# they move across renders. No shots, no loads after the walk: it exits at the route's end. Compose it with a mode and the rates
+# under test: native-vulkan+interp-walk (defaults), native-vulkan+interp-walk+cap30 --set game.uncapped=true
+# --set cs.sim_lane_rate=20 (the faults' rates).
+extends = ["base"]
+
+[env]
+CS_STALL_PROBE = "1"
+
+[run]
+timing = true                # a timing run: it takes the lab's timing hold, so lab builds wait
+timeout_s = 420
+
+# The suite's pinned scene without tai and tcai, so the bandit chases: god mode, 13:00 with time stopped, the weather locked, the
+# Health Low tutorial closed, judder-walk's place, then facing west.
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 22997"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -27309"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -1276"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 296"
+
+# The cells around the new place load, then the bandit comes in at the player and is watched at the same speed.
+[[steps]]
+at = "previous"
+frames = 300
+do = "console"
+arg = "player.placeatme 1bcd8 1"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "watch"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mark"
+arg = "walk-start"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "route"
+arg = "1:18800,-25000"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 180
+do = "mark"
+arg = "walk-end"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
+
+# Walking moves every tile.
+[expect.flicker]
+max_spike = 1000
+max_tiles = 10000
