@@ -5,6 +5,7 @@
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FaceTint.h"
 #include "Snapshot/FrameCamera.h"
+#include "Snapshot/PresentationClock.h"
 #include "Snapshot/PrecipitationOcclusion.h"
 #include "Snapshot/Retire.h"
 #include "Snapshot/SideEffects.h"
@@ -347,6 +348,7 @@ namespace Snapshot
 			auto& main = a_snapshot.cameras.current[static_cast<std::size_t>(ViewId::Main)];
 			main = CaptureMainCamera();
 			CaptureCameraSample(a_snapshot, a_previous);
+			a_snapshot.motionInterp = PresentationClock::LatchCapture();
 
 			auto& events = a_snapshot.events;
 			events.gameDelta = a_snapshot.gameDelta;
@@ -722,6 +724,7 @@ namespace Snapshot
 		fresh->events.gameUpdates = 0;
 		fresh->loadEpoch = g_loadEpoch.load(std::memory_order_acquire);
 		fresh->menus = CaptureMenus(a_source == FrameSource::MainThread);
+		fresh->motionInterp = PresentationClock::LatchCapture();
 		switch (a_source) {
 		case FrameSource::MainThread:
 			{

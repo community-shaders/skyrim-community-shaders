@@ -11,6 +11,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <optional>
 
 namespace Snapshot::PresentationClock
 {
@@ -99,12 +100,40 @@ namespace Snapshot::PresentationClock
 			// Copies for other threads.
 			std::array<std::atomic<double>, kClocks> periodMs{}, marginMs{}, delayMs{};
 			std::array<std::atomic<std::uint64_t>, kClocks> samples{}, anchors{}, lateRenders{};
+			std::array<std::atomic<float>, kClocks> alpha{};
+			std::atomic<bool> active{ false };
+			std::atomic<int> lastEnabled{ -1 };  // the adopted value the log last named
 		};
 
 		State& Get()
 		{
 			static State state;
 			return state;
+		}
+
+		/** @brief The setting and the newest capture's value. Any thread. */
+		struct Settings
+		{
+			std::atomic<bool> setting{ true };
+			std::atomic<bool> captured{ false };
+			std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(Held::Count)> held{};
+		};
+
+		Settings& GetSettings()
+		{
+			static Settings settings;
+			return settings;
+		}
+
+		/** @brief CS_MOTION_INTERP's value when set: 1 on, 0 off. Read once. */
+		std::optional<bool> Override()
+		{
+			static const std::optional<bool> value = []() -> std::optional<bool> {
+				if (!Switches::IsSet("CS_MOTION_INTERP"))
+					return std::nullopt;
+				return !Switches::Off("CS_MOTION_INTERP");
+			}();
+			return value;
 		}
 
 		/** @brief One delay for both clocks: in lockstep the lane steps with every pass, and without the lane there is no lane step. */
@@ -123,14 +152,60 @@ namespace Snapshot::PresentationClock
 				a_state.samples[c].store(s.samples, std::memory_order_relaxed);
 				a_state.anchors[c].store(s.anchors, std::memory_order_relaxed);
 				a_state.lateRenders[c].store(s.lateRenders, std::memory_order_relaxed);
+				a_state.alpha[c].store(a_state.frame.NewestAlpha(static_cast<Clock>(c)), std::memory_order_relaxed);
 			}
+			a_state.active.store(a_state.frame.active, std::memory_order_relaxed);
 		}
+	}
+
+	bool Available()
+	{
+		static const bool native = RenderGraph::Engine::Native::Requested();
+		return native;
+	}
+
+	bool Setting()
+	{
+		return GetSettings().setting.load(std::memory_order_relaxed);
+	}
+
+	void SetSetting(bool a_on)
+	{
+		GetSettings().setting.store(a_on, std::memory_order_relaxed);
+	}
+
+	bool Overridden()
+	{
+		return Override().has_value();
+	}
+
+	bool Effective()
+	{
+		return Override().value_or(Setting());
+	}
+
+	bool LatchCapture()
+	{
+		auto& settings = GetSettings();
+		const bool on = Available() && Effective();
+		settings.captured.store(on, std::memory_order_relaxed);
+		return on;
 	}
 
 	bool Enabled()
 	{
-		static const bool enabled = RenderGraph::Engine::Native::Requested() && !Switches::Off("CS_MOTION_INTERP");
-		return enabled;
+		return GetSettings().captured.load(std::memory_order_relaxed);
+	}
+
+	void NoteHeld(Held a_kind, std::uint64_t a_count)
+	{
+		if (a_kind < Held::Count)
+			GetSettings().held[static_cast<std::size_t>(a_kind)].store(a_count, std::memory_order_relaxed);
+	}
+
+	std::uint64_t HeldCount(Held a_kind)
+	{
+		return a_kind < Held::Count ? GetSettings().held[static_cast<std::size_t>(a_kind)].load(std::memory_order_relaxed) : 0;
 	}
 
 	float Frame::Alpha(Clock a_clock, double a_from, double a_to) const
@@ -160,7 +235,6 @@ namespace Snapshot::PresentationClock
 	{
 		static const bool registered = [] {
 			::Testing::RegisterExitReport([] { logger::info("{}", StatsLine()); });
-			logger::info("[PresClock] presentation interpolation {} (CS_MOTION_INTERP)", Enabled() ? "on" : "off");
 			return true;
 		}();
 		(void)registered;
@@ -169,8 +243,14 @@ namespace Snapshot::PresentationClock
 		auto& main = state.sources[static_cast<std::size_t>(Clock::Main)];
 		auto& lane = state.sources[static_cast<std::size_t>(Clock::Lane)];
 		state.cameraAlpha = 1.0f;
+		// The adopted snapshot's setting: a change takes effect at the first render of the snapshot that carries it.
+		const bool enabled = a_snapshot.motionInterp;
+		frame.enabled = enabled;
+		if (state.lastEnabled.exchange(enabled ? 1 : 0, std::memory_order_relaxed) != (enabled ? 1 : 0))
+			logger::info("[PresClock] presentation interpolation {} ({})", enabled ? "on" : "off",
+				!Available() ? "native renderer only" : Overridden() ? "CS_MOTION_INTERP" : "the Motion Interpolation setting");
 		const bool world = a_snapshot.kind == FrameKind::World && !a_snapshot.menus.paused && a_snapshot.camera.valid;
-		if (!Enabled() || !world || a_historyBreak) {
+		if (!enabled || !world || a_historyBreak) {
 			// One reset for a run of inactive renders.
 			if (!state.inactive) {
 				state.inactive = true;
@@ -181,7 +261,7 @@ namespace Snapshot::PresentationClock
 			lane.Reset();
 			frame.active = false;
 			// A break's own snapshot is the first sample after it.
-			if (Enabled() && world) {
+			if (enabled && world) {
 				state.mainId = a_snapshot.id;
 				main.Feed(MainTime(a_snapshot), Seconds(a_snapshot.published), 1);
 				if (a_snapshot.sim) {
@@ -245,12 +325,18 @@ namespace Snapshot::PresentationClock
 		stats.samples = state.samples[c].load(std::memory_order_relaxed);
 		stats.anchors = state.anchors[c].load(std::memory_order_relaxed);
 		stats.lateRenders = state.lateRenders[c].load(std::memory_order_relaxed);
+		stats.alpha = state.alpha[c].load(std::memory_order_relaxed);
 		return stats;
 	}
 
 	std::uint64_t Resets()
 	{
 		return Get().resets.load(std::memory_order_relaxed);
+	}
+
+	bool Active()
+	{
+		return Get().active.load(std::memory_order_relaxed);
 	}
 
 	std::string StatsLine()

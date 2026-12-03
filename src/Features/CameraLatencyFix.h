@@ -12,6 +12,9 @@
 * - Late look (native only): each render turns the snapshot's camera by the look input the game has not shown yet, with the game's
 *   own gains and limits (CameraLatencyFix/LateLook.h). The game consumes the same input, so the next snapshot lands where the view is.
 *
+* Native mode reads the mouse and gamepad on the input thread (Input/InputThread.h). Its mouse source is a setting: Raw Input (default)
+* or the game's DirectInput mouse read by the thread at 1 kHz.
+*
 * Notes: docs/development/plans/rel-camfix.md; the engine's chain: rel-enginelat.md.
 */
 struct CameraLatencyFix : Feature
@@ -51,5 +54,6 @@ struct CameraLatencyFix : Feature
 		CS::Setting<bool> LateLook = true;                // native: turn each render by the unconsumed look input
 		CS::Setting<bool> AutoDisable = true;             // the residual monitor may turn late look off
 		CS::Setting<float> MaxCorrectionDegrees = 10.0f;  // the most late look turns the view, for yaw and pitch each
+		CS::Setting<bool> RawInput = true;                // native: the input thread reads the mouse with Raw Input; off, with DirectInput at 1 kHz
 	} settings;
 };

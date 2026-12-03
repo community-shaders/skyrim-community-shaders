@@ -438,8 +438,8 @@
 		{
 			"name": "CS_DCLF_ENGINE_WALK",
 			"key": "",
-			"type": "string",
-			"default": "",
+			"type": "bool",
+			"default": "0",
 			"choices": [],
 			"kind": "parity",
 			"family": "dclf",
@@ -1157,7 +1157,7 @@
 			"choices": [],
 			"kind": "feature",
 			"family": "cs",
-			"description": "0: native draws the newest snapshot's camera position again instead of blending it between the last two main passes at the main presentation clock (Snapshot/PresentationClock.h, presentation-interpolation.md); 1 (default) blends. Native only"
+			"description": "Overrides the Motion Interpolation setting (Advanced, Simulation Lane) when set: 0 draws every source at its newest sample, 1 blends the camera, bodies, lights, grass bodies and texture transforms to presentation time (Snapshot/PresentationClock.h, presentation-interpolation.md). Unset: the setting decides (on by default). Native only"
 		},
 		{
 			"name": "CS_NATIVE_D3D11",

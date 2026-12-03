@@ -38,6 +38,45 @@ at the update-rate cap. CS's **render thread** renders the newest published snap
 on the game. It reads only the snapshot, the payload and its own render-side state. Engine objects a snapshot names are released
 on the game thread later, through the **retire queue**, once the GPU is done with them.
 
+### Presentation interpolation
+
+Native has three rates: the render thread (free), main-thread passes (the player, the camera, the input poll, the capture; capped
+by "Update Rate Cap") and the simulation lane (NPCs, Havok, the world; "NPC Simulation Rate"). A render does not draw the newest
+sample of each source. It draws each source one of its own periods late, blended between its last two completed samples
+([plans/presentation-interpolation.md](plans/presentation-interpolation.md), decisions 368-373):
+
+- **Two clocks** (`Snapshot/PresentationClock`): Main (the camera position, the player, the mount, first person) and Lane
+  (everything the lane writes). Each maps source time to wall time from arrivals and presents at now - (period + jitter margin).
+  In lockstep or with the lane off both use one delay. A history break, teleport, cut, load, pause or non-world frame resets them
+  (the frame is inactive and draws the newest samples).
+- **What blends**: the camera position (`FrameCamera`, before late look), the game-driven part of the camera's heading (decision
+  372), DCLF's rows and palette blocks (`FrameValues::BlendDrawn`), Light Limit Fix's captured lights, Grass Collision's bodies and
+  the sun cascades' caster spheres (`Snapshot/PresentationTrack`), and texture transforms. Each keeps up to three timed samples. A
+  jump over 1024 units, a large rotation step or a new owner draws the newest sample. Mouse and gamepad look stay immediate
+  (late look). No extrapolation, and the render thread never evaluates animation: it lerps published poses.
+- **The setting**: "Motion Interpolation" (Advanced, Simulation Lane card; on by default; saved as `Advanced."Motion
+  Interpolation"`). Each capture takes it into `FrameSnapshot::motionInterp`, and a render follows the snapshot it adopted
+  (`Frame::enabled`), so a change never lands mid-frame. `CS_MOTION_INTERP` (cs-test `cs.motion_interp`) overrides it when set.
+  Game-half readers (culling guards) use `PresentationClock::Enabled()`, the newest capture's value. Off, a ticket carries no sample
+  times, so nothing blends and held entries draw their newest sample and leave.
+- **Cost**: one main pass of delay on the player's position and the camera position, one lane step (plus margin) on NPCs and
+  physics; about 1 ms of producer time a render at 80 skinned actors on DCLF's frame-values pool thread (presrows.md).
+- **Debug**: the Simulation Lane card's Debug section shows both clocks (period, delay, margin, alpha, samples, late renders,
+  resets) and the entries each blend holds.
+
+### The input thread
+
+Native reads the mouse and the gamepad on the input thread (`Input/InputThread`, decision 368), not through the game's DirectInput
+read. Mouse counts come from Raw Input on a message-only window (`RIDEV_INPUTSINK`, never `RIDEV_NOLEGACY`), counted only while a
+window of the process is in the foreground. The game's mouse read (`BSWin32MouseDevice::Poll`'s device read) is served from the
+thread's totals with no device call (`CameraLatencyFix/InputTap`), so the engine never acquires the mouse and DirectInput never
+takes the registration. The thread retakes a lost registration, and after 3 losses a minute (or a failed register) reads the
+game's DirectInput mouse itself at 1 kHz. Camera Latency Fix's "Read the Mouse With Raw Input" setting (on by default) picks that
+DirectInput read from the start. While the game window is in the foreground with the cursor hidden and the game not paused, the
+thread confines the cursor with `ClipCursor`, as exclusive mode did. XInput is polled every 1 ms; gamepad look between polls is
+the last poll's gain times the stick's integral. Keyboard stays on DirectInput. The source, losses, gamepad and confinement show in
+Camera Latency Fix's Debug section.
+
 ### Routed and unrouted frames
 
 A **routed** update is native, `FrameKind::World`, not paused, no map open, and not the debug camera path
@@ -74,7 +113,9 @@ All paths are under `src/`.
 | `FrameSnapshot`, `BlockId`, `Events`, `MenuStates`, `CameraView` | `Snapshot/FrameSnapshot.h` | The contract. Immutable once published. Blocks are value structs, one per feature (decision 22). |
 | Publish and adopt | `Snapshot/Publication.{h,cpp}` | `RegisterCapture`, `Building()` (game side), `Current()` and `CurrentBlock<T>()` (render side), `Render()`, `GameStep()`, `VisualDelta()`, `StepOnce()`, `HistoryBreak()`, `PaceGameUpdate()`, `CaptureFrame()` for frame-only snapshots. |
 | Shared frame state | `Snapshot/CoreFrame.{h,cpp}` | `BlockId::CoreFrame`: sun, DALC, sky flags, near/far, water tiles (decision 20). |
-| Frame camera | `Snapshot/FrameCamera.{h,cpp}` | Per-render camera block, render-owned jitter, previous camera = last drawn (decisions 41, 42). |
+| Frame camera | `Snapshot/FrameCamera.{h,cpp}` | Per-render camera block, render-owned jitter, previous camera = last drawn (decisions 41, 42). The camera position blend (370, 372). |
+| Presentation clocks and keyed blends | `Snapshot/PresentationClock.{h,cpp}`, `Snapshot/PresentationTrack.{h,cpp}` | The Main and Lane clocks, the Motion Interpolation setting, and the render-side blend of lights and grass bodies (decisions 370, 371). |
+| Input thread | `Input/InputThread.{h,cpp}`, `Features/CameraLatencyFix/InputTap.{h,cpp}` | Raw Input mouse, XInput pad, `ClipCursor`; the game's mouse read served from it (decision 368). |
 | Game-visible side effects | `Snapshot/SideEffects.{h,cpp}` | What the engine's render half did that game code reads (S1-S25 in [plans/render-side-effects.md](plans/render-side-effects.md)): stage events, visibility, fades, decal queue, CS's own engine writes. |
 | Retire queue | `Snapshot/Retire.{h,cpp}` | Engine lane (drained on the main thread at MainTick, after the frame-job wait) and render lane (drained at adoption). |
 | Live-read detector | `Snapshot/EngineReads.{h,cpp}` | `CS_ENGINE_READ`, scopes by half (`RenderHalfScope`, `FrameStartScope`). |
@@ -174,7 +215,7 @@ only show in native, often only on repeats or after loads.
 | 7 | Game identity and render identity are separate. "A new game frame" keys on the snapshot id; slots and counters key on the render frame. | 26, 35, 49 | One update can render several times or not at all. |
 | 8 | World state steps once per snapshot (`GameStep()`, `StepOnce`); visual-only animation steps by render delta (`VisualDelta()`). | 23, 27, 49 | A repeat must hold the world still; a skipped snapshot must lose no time. |
 | 9 | Previous-frame inputs (transforms, palettes, cameras, histories) come from the last render, not the last update. A repeat draws still what did not move. | 41, 43, 245, 252 | Otherwise TAA smears moving objects on repeats and motion vectors jump after skipped updates. |
-| 10 | Each render draws exactly its ticket's object state. Rows reach the GPU only through staged records applied in ticket order. | 252, 260 | An upload that sent a later ticket's rows drew objects one update ahead of the camera, and a row numbering mismatch read past written rows (the device loss). Visibility that pairs with the camera is per ticket too: first person through its ticket part, the third-person body through its rows (decision 274). |
+| 10 | A render draws its ticket's row set, with values blended to presentation time. Rows reach the GPU only through staged records applied in ticket order; the blend only lerps between samples those records brought, never a later ticket's set. | 252, 260, 371 | An upload that sent a later ticket's rows drew objects one update ahead of the camera, and a row numbering mismatch read past written rows (the device loss). Visibility that pairs with the camera is per ticket too: first person through its ticket part, the third-person body through its rows (decision 274). Values blend so bodies, camera, lights and grass move evenly between updates (presentation interpolation above). |
 | 11 | Anything a repeat reads that the game half can change goes in per-render pools or ticket copies, never the newest installed list. | 255, 260 | Texture-transform rows sampled from the newest list caused purple fires and the device loss. |
 | 12 | Events of skipped snapshots merge into the next one; a cut resets histories even if its snapshot was never rendered. | 50, 71 | `HistoryBreak()` and `Events::MergeOlder`. |
 | 13 | A ticket that retires unrendered returns its scene fragment (`ReturnPostedFragment`) or hands it to the next ticket. Ticket parts with per-update values fold. | 251, TH-o, 237 | A lost fragment stalls the next frame revision forever (DCLF drew the exterior with the interior camera). |

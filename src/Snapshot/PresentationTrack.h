@@ -18,7 +18,7 @@ namespace Snapshot
 	*   again from the new sample (it draws the newest).
 	* - An epoch change (a cut, a teleport, a load, a pause) keeps only each key's newest sample.
 	* - A key not fed by the newest sample set leaves.
-	* Render owner. CS_MOTION_INTERP=0 (PresentationClock::Enabled false) holds nothing.
+	* Render owner. A frame with Motion Interpolation off (Frame::enabled false) holds nothing.
 	*/
 	class PresentationTrack
 	{
@@ -27,11 +27,15 @@ namespace Snapshot
 
 		/**
 		* @brief Once a render or more, before Evaluate: takes the render's presentation values (PresentationClock::Current, after the
-		* frame camera's take). An epoch change collapses every key to its newest sample. Calling it again in the same render is harmless.
+		* frame camera's take). An epoch change collapses every key to its newest sample; a frame with interpolation off drops every key.
+		* Calling it again in the same render is harmless.
 		*/
 		void BeginRender(const PresentationClock::Frame& a_frame);
 
-		/** @brief Starts the sample set of capture a_id. False when a_id was the last set fed: the caller skips feeding. */
+		/**
+		* @brief Starts the sample set of capture a_id. False when a_id was the last set fed, or the render's frame has interpolation off:
+		* the caller skips feeding.
+		*/
 		bool BeginFeed(std::uint64_t a_id);
 		/**
 		* @brief a_key's sample at a_time on a_clock (source seconds; 0 means unknown, and the key leaves). a_stride is the floats a point:

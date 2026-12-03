@@ -607,7 +607,7 @@ const GrassCollision::Block& GrassCollision::FrameBlock()
 const GrassCollision::Block& GrassCollision::PresentedBlock(const Block& a_block)
 {
 	using Clock = Simulation::Publication::Clock;
-	if (!Snapshot::PresentationClock::Enabled() || !Snapshot::FrameCamera::Owned() || a_block.sources.size() != a_block.boxes.size())
+	if (!Snapshot::PresentationClock::Available() || !Snapshot::FrameCamera::Owned() || a_block.sources.size() != a_block.boxes.size())
 		return a_block;
 	const auto& snapshot = Snapshot::Current();
 	if (!snapshot)
@@ -621,6 +621,11 @@ const GrassCollision::Block& GrassCollision::PresentedBlock(const Block& a_block
 	static Block presented;
 	static std::vector<float> values;
 	track.BeginRender(Snapshot::PresentationClock::Current());
+	// The adopted snapshot has Motion Interpolation off: the bodies as captured.
+	if (!Snapshot::PresentationClock::Current().enabled) {
+		Snapshot::PresentationClock::NoteHeld(Snapshot::PresentationClock::Held::Grass, 0);
+		return a_block;
+	}
 	// The shapes are relative to the snapshot's eye: the samples are kept in world space.
 	const RE::NiPoint3 eye = camera.position;
 	const auto boxShapes = [&](std::size_t a_box) {
@@ -644,6 +649,7 @@ const GrassCollision::Block& GrassCollision::PresentedBlock(const Block& a_block
 			track.Feed(source.formID, static_cast<Clock>(source.clock), times[source.clock], values, 4);
 		}
 		track.EndFeed();
+		Snapshot::PresentationClock::NoteHeld(Snapshot::PresentationClock::Held::Grass, track.Size());
 	}
 	// The presentation measurement: the centre of the player's and the watched NPC's bodies, drawn and newest.
 	const std::uint32_t watched = StallProbe::On() ? StallProbe::WatchedNpc() : 0u;

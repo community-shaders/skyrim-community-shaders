@@ -157,13 +157,15 @@ namespace DCLF::Features::TextureTransforms
 			if (const auto& building = Snapshot::Building(); building && building->sim)
 				values->time = Snapshot::PresentationClock::LaneTime(*building->sim);
 			std::shared_ptr<const Values> made(std::move(values));
-			if (Snapshot::PresentationClock::Enabled()) {
+			if (const auto& building = Snapshot::Building(); building && building->motionInterp) {
 				auto ring = std::make_shared<Reads>();
 				if (const auto last = publishedReads.load(std::memory_order_acquire))
 					ring->reads = { last->reads[1], last->reads[2], nullptr };
 				ring->reads[2] = made;
 				publishedReads.store(std::shared_ptr<const Reads>(std::move(ring)), std::memory_order_release);
-			}
+			} else if (publishedReads.load(std::memory_order_relaxed))
+				// Motion Interpolation off: no reads are kept, so turning it back on starts from fresh pairs.
+				publishedReads.store(nullptr, std::memory_order_release);
 			published.store(std::move(made), std::memory_order_release);
 		}
 
@@ -183,7 +185,7 @@ namespace DCLF::Features::TextureTransforms
 			auto input = std::make_shared<KickInput>();
 			input->list = installed;
 			// The render's presentation clocks begin at the frame camera's take.
-			if (Snapshot::PresentationClock::Enabled() && Snapshot::FrameCamera::Owned()) {
+			if (Snapshot::PresentationClock::Available() && Snapshot::FrameCamera::Owned()) {
 				(void)Snapshot::FrameCamera::View();
 				input->present = Snapshot::PresentationClock::Current();
 				input->blend = input->present.active;
@@ -265,7 +267,7 @@ namespace DCLF::Features::TextureTransforms
 					index.try_emplace(KeyOf(values->list->entries[i]), static_cast<std::uint32_t>(i));
 				indexed = values->read;
 			}
-			std::uint64_t changed = 0, unread = 0, variablesChanged = 0;
+			std::uint64_t changed = 0, unread = 0, variablesChanged = 0, lerped = 0;
 			for (std::size_t i = 0; i < count; ++i) {
 				const auto& entry = list->entries[i];
 				auto& row = out[i + 1];
@@ -288,6 +290,7 @@ namespace DCLF::Features::TextureTransforms
 						jump = jump || std::abs(b[c] - a[c]) > kTransformJump;
 					for (std::size_t c = 0; c < 4; ++c)
 						next.values[c] = jump ? b[c] : a[c] + (b[c] - a[c]) * alpha;
+					lerped += jump ? 0u : 1u;
 				} else if (found) {
 					std::memcpy(next.values, found->data(), sizeof(next.values));
 				} else {
@@ -303,6 +306,7 @@ namespace DCLF::Features::TextureTransforms
 				}
 			}
 			CountPoolLine(count, changed, unread, list ? list->variables : 0u, variablesChanged);
+			Snapshot::PresentationClock::NoteHeld(Snapshot::PresentationClock::Held::TextureTransforms, lerped);
 		}
 
 		void Send(Api::FrameValuePoolProducer& a_producer)

@@ -2,6 +2,7 @@
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
 #include "Simulation/Lane.h"
 #include "Snapshot/SideEffects.h"
@@ -817,6 +818,7 @@ void State::SaveCoreToJson(json& settings)
 	advanced["Update Rate Cap"] = updateRateCap.load(std::memory_order_relaxed);
 	advanced["Simulation Lane"] = { { "Mode", Simulation::Lane::GetMode() == Simulation::Lane::Mode::Lockstep ? "Lockstep" : "Decoupled" },
 		{ "Rate", Simulation::Lane::GetRate() } };
+	advanced["Motion Interpolation"] = Snapshot::PresentationClock::Setting();
 	settings["Advanced"] = advanced;
 
 	json general;
@@ -983,6 +985,8 @@ void State::LoadFromJson(nlohmann::json& settings)
 			if (lane.contains("Rate") && lane["Rate"].is_number_unsigned())
 				Simulation::Lane::SetRate(static_cast<std::uint32_t>(std::min<std::uint64_t>(lane["Rate"].get<std::uint64_t>(), Simulation::Lane::kRateMax)));
 		}
+		if (advanced.contains("Motion Interpolation") && advanced["Motion Interpolation"].is_boolean())
+			Snapshot::PresentationClock::SetSetting(advanced["Motion Interpolation"].get<bool>());
 	}
 
 	if (settings.contains("General") && settings["General"].is_object()) {

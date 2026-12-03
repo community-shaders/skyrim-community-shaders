@@ -25,6 +25,12 @@ namespace Snapshot
 	void PresentationTrack::BeginRender(const PresentationClock::Frame& a_frame)
 	{
 		frame = a_frame;
+		// Motion Interpolation off: nothing is held, so turning it on starts from fresh samples.
+		if (!a_frame.enabled) {
+			Clear();
+			epoch = a_frame.epoch;
+			return;
+		}
 		if (std::exchange(epoch, a_frame.epoch) == a_frame.epoch)
 			return;
 		// A reset: every key draws its newest sample from here.
@@ -35,7 +41,7 @@ namespace Snapshot
 
 	bool PresentationTrack::BeginFeed(std::uint64_t a_id)
 	{
-		if (!PresentationClock::Enabled() || a_id == lastSet)
+		if (!frame.enabled || a_id == lastSet)
 			return false;
 		lastSet = a_id;
 		++sets;

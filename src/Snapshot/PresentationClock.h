@@ -22,14 +22,36 @@
 * Everything resets on HistoryBreak (CameraCut, Teleport, LoadStarted, FirstAfterLoad), on pause and on non-world frames: the frame
 * is then inactive (alpha 1, the newest sample) and the epoch steps, so consumers drop the samples they hold.
 *
-* CS_MOTION_INTERP=0 turns it off (native only; on by default).
+* The Motion Interpolation setting (Advanced, Simulation Lane card; on by default) turns it on or off natively. CS_MOTION_INTERP, when
+* set, overrides the setting. Each capture takes the setting into its snapshot (FrameSnapshot::motionInterp), and a render follows
+* the snapshot it adopted, so a change never lands mid-frame.
 */
 namespace Snapshot::PresentationClock
 {
 	using Clock = Simulation::Publication::Clock;
 	inline constexpr std::size_t kClocks = 2;
 
-	/** @brief Presentation interpolation runs: native, CS_MOTION_INTERP not 0. Any thread. */
+	/** @brief Presentation interpolation can run: the native renderer. Any thread. */
+	bool Available();
+
+	/** @brief The Motion Interpolation setting as saved (true by default). Any thread. */
+	bool Setting();
+	/** @brief Stores the setting. Any thread; the next capture takes it. */
+	void SetSetting(bool a_on);
+	/** @brief CS_MOTION_INTERP is set: it wins over the setting at every capture (the saved setting is kept). Any thread. */
+	bool Overridden();
+	/** @brief The value captures take: CS_MOTION_INTERP when set, else the setting. Any thread. */
+	bool Effective();
+
+	/**
+	* @brief Game thread, at each capture: Available() and the setting, kept as the newest capture's value. The capture stores it in its
+	* snapshot.
+	*/
+	bool LatchCapture();
+	/**
+	* @brief The newest capture's value (LatchCapture), for the game half's readers (culling guards). Any thread. Render-side consumers
+	* read Frame::enabled instead, which follows the adopted snapshot.
+	*/
 	bool Enabled();
 
 	/**
@@ -38,6 +60,7 @@ namespace Snapshot::PresentationClock
 	*/
 	struct Frame
 	{
+		bool enabled = false;                 // the adopted snapshot has interpolation on (FrameSnapshot::motionInterp)
 		bool active = false;                  // blending holds: enabled, a world frame, not paused, no history break
 		std::uint64_t epoch = 0;              // steps at every reset: samples held from an older epoch are dropped
 		std::array<double, kClocks> present{};  // the presentation time on each clock
@@ -77,9 +100,27 @@ namespace Snapshot::PresentationClock
 	struct Stats
 	{
 		double periodMs = 0.0, marginMs = 0.0, delayMs = 0.0;
+		float alpha = 1.0f;  // the newest sample pair's alpha at the last render (1 while inactive)
 		std::uint64_t samples = 0, anchors = 0, lateRenders = 0;
 	};
 	Stats GetStats(Clock a_clock);
 	std::uint64_t Resets();
+	/** @brief The last render's frame was active (blending). Any thread. */
+	bool Active();
 	std::string StatsLine();
+
+	/** @brief What each blend holds entries for, for the Debug section. */
+	enum class Held : std::uint8_t
+	{
+		Rows,               // DCLF's row blend entries
+		Palettes,           // DCLF's palette block blend entries
+		Lights,             // Light Limit Fix's light and actor keys
+		Grass,              // Grass Collision's actor keys
+		TextureTransforms,  // texture transform values lerped by the last upload
+		Count
+	};
+	/** @brief The owner of a blend notes how many entries it holds. Any thread. */
+	void NoteHeld(Held a_kind, std::uint64_t a_count);
+	/** @brief The last count noted for a_kind. Any thread. */
+	std::uint64_t HeldCount(Held a_kind);
 }

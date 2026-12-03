@@ -1,5 +1,7 @@
 #include "Features/CameraLatencyFix/InputTap.h"
 
+#include "Features/CameraLatencyFix.h"
+#include "Globals.h"
 #include "Input/InputThread.h"
 #include "Input/Seqlock.h"
 #include "Snapshot/EngineReads.h"
@@ -58,7 +60,10 @@ namespace CameraLatency::InputTap
 			return static_cast<std::int32_t>(std::clamp<std::int64_t>(a_value, std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::max()));
 		}
 
-		/** @brief The game's window and whether the input thread may confine the cursor: not while paused or with bBackgroundMouse. Game poll. */
+		/**
+		* @brief The game's window, whether the input thread may confine the cursor (not while paused or with bBackgroundMouse), and the
+		* mouse source setting as adopted. Game poll.
+		*/
 		void PublishGameState()
 		{
 			static RE::Setting* backgroundMouse = [] {
@@ -74,6 +79,7 @@ namespace CameraLatency::InputTap
 			const bool paused = !ui || ui->numPausesGame != 0 || (main && main->GetRuntimeData().freezeTime);
 			const bool background = CS_ENGINE_READ(Ini, Other, backgroundMouse && backgroundMouse->GetBool());
 			Input::Thread::SetGameState(window, !paused && !background);
+			Input::Thread::SetRawInput(globals::features::cameraLatencyFix.settings.RawInput.Adopted());
 		}
 
 		// BSWin32MouseDevice::Poll's call of BSDirectInputManager::GetDeviceState(manager, device, 0x14, &dInputNextState). That wrapper
