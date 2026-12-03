@@ -41,7 +41,25 @@ Shared files touched (small): `Snapshot/FrameSnapshot.h` (one field), `Snapshot/
 
 ## Runs
 
-(below)
+Stage `presui` (git da2b97e15), runs under C:/Modding/CS-AB/runs, background, native Vulkan unless named.
+
+| Run | How it was set | Result |
+|---|---|---|
+| 1203-014447 pu-iw-on | interp-walk, default setting | passed; log "presentation interpolation on (the Motion Interpolation setting)". cam d2 0.44 / still 0.1%, player 0.52 / 0.1%, NPC 0.32 / 0.1%, player-cam 0.32, npc-cam 0.44 |
+| 1203-014547 pu-iw-setoff | `saved_settings.Advanced={"Motion Interpolation"=false}` | passed; log "off (the Motion Interpolation setting)", clocks 0 samples. cam 5.26 / 59.1%, player 5.55 / 59.1%, NPC 4.95 / 59.3%, player-cam 1.84, npc-cam 3.88 |
+| 1203-014638 pu-iw-envoff | `cs.motion_interp=false` (the switch over a saved "on") | passed; log "off (CS_MOTION_INTERP)"; the same scores as setoff (cam 5.26, player 5.56, NPC 4.97) |
+| 1203-014743 pu-dev-dinput | camfix-device+camfix, `saved_settings.Camera Latency Fix={RawInput=false}` | passed; log "the mouse is read with DirectInput at 1 kHz (Camera Latency Fix setting)" at the first game poll; injected counts reach the game; residual 0.000 / 0.001 over 834 updates |
+| 1203-014851 pu-dev-raw | the same, default | passed; Raw Input only; residual 0.000 / 0.001 over 837 updates |
+| 1203-015011 / 015042 | guest+quick, d3d11+quick | passed; no input thread; the clock logs "off" (now "native renderer only") |
+
+The on/off scores match presrows' (on: player 0.60, NPC 0.36, still 0.2%; off: 5.28 / 4.76, 42-59% still), so the setting drives
+the whole blend. The real-device side of the DirectInput read (focus, buttons, wheel, alt-tab) needs the user's hand check: the
+background runs have no foreground, so the thread's DirectInput read returns nothing there and only injected counts move. A
+mid-run toggle was not run (no cs-test step changes a setting); adoption per snapshot is by construction (the capture latches it).
+
+Each changed .cpp compiles on its own with the build's flags (cl from build/Opt's unity command, PCH, one file each).
+`switches.json` was regenerated from the stage's dump (`run list-switches`): CS_MOTION_INTERP's description, and
+CS_DCLF_ENGINE_WALK's type and default, which the base's switch table already had and the schema had not caught up with.
 
 ## For the user (menu)
 
