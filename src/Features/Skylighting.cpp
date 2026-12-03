@@ -1,6 +1,7 @@
 #include "Skylighting.h"
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
 #include "Snapshot/PrecipitationOcclusion.h"
 #include "Snapshot/Publication.h"
 
@@ -729,7 +730,12 @@ void Skylighting::RenderSkyOcclusionMap(RE::Precipitation* a_precip, bool a_dclf
 			return;
 		// The engine's ComputeProjection ran twice for this map, so the camera's previous forward is the direction itself.
 		const RE::NiPoint3 forward{ direction.x, direction.y, direction.z };
-		const Snapshot::PrecipitationOcclusion::ProjectionInputs inputs{ forward, cubeSize, forward, Snapshot::PrecipitationOcclusion::EyeOf(*main), block->fixed };
+		// Placed at the frame camera's eye, which the probes' positions are relative to (Util::GetEyePosition): the drawn camera, which
+		// the presentation blend moves off the snapshot's.
+		auto eye = Snapshot::PrecipitationOcclusion::EyeOf(*main);
+		const auto& frameEye = Snapshot::FrameCamera::Main().GetCameraPosAdjust();
+		eye.position = { frameEye.x, frameEye.y, frameEye.z };
+		const Snapshot::PrecipitationOcclusion::ProjectionInputs inputs{ forward, cubeSize, forward, eye, block->fixed };
 		{
 			ZoneScopedN("Skylighting - Setup Projection");
 			occlusionCamera = Snapshot::PrecipitationOcclusion::Compute(inputs, zenith ? nullptr : &QuarterFrustum);

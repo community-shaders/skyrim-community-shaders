@@ -89,7 +89,8 @@ namespace Snapshot::FrameCamera
 	/**
 	* @brief The render frame's main camera as a view: the adopted snapshot's, turned by late look in native (Camera Latency Fix). What
 	* the frame is drawn with, for render-side readers that cull or place by the camera (frustum planes, view direction). Its position
-	* is where the camera is; the per-frame block keeps the snapshot's eye as CameraPosAdjust and carries any move in its view matrix.
+	* is where the camera is, and native's per-frame block takes it as CameraPosAdjust (the eye), so it can differ from the snapshot's
+	* camera position by the presentation blend and a late look orbit.
 	* Guest and plain D3D11: the adopted snapshot's camera. Render owner.
 	*/
 	const CameraView& View();

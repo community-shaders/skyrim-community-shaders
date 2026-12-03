@@ -54,6 +54,10 @@ sample of each source. It draws each source one of its own periods late, blended
   the sun cascades' caster spheres (`Snapshot/PresentationTrack`), and texture transforms. Each keeps up to three timed samples. A
   jump over 1024 units, a large rotation step or a new owner draws the newest sample. Mouse and gamepad look stay immediate
   (late look). No extrapolation, and the render thread never evaluates animation: it lerps published poses.
+- **The eye**: native's per-frame block takes the drawn camera's position (the blend, then a late look orbit) as `CameraPosAdjust`,
+  so the eye is at the origin of camera-relative space as shaders assume (view rays from positions alone). Records are absolute and
+  made relative to it per render. Values a capture made relative to the snapshot camera are moved by the difference (Grass
+  Collision's bodies, the sky root), and Skylighting's occlusion map is placed at the frame eye (skyflicker, decision proposed).
 - **The setting**: "Motion Interpolation" (Advanced, Simulation Lane card; on by default; saved as `Advanced."Motion
   Interpolation"`). Each capture takes it into `FrameSnapshot::motionInterp`, and a render follows the snapshot it adopted
   (`Frame::enabled`), so a change never lands mid-frame. `CS_MOTION_INTERP` (cs-test `cs.motion_interp`) overrides it when set.

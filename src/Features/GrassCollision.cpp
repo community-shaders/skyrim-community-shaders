@@ -618,16 +618,36 @@ const GrassCollision::Block& GrassCollision::PresentedBlock(const Block& a_block
 	// The frame camera's take starts the render's presentation clocks.
 	(void)Snapshot::FrameCamera::View();
 	static Snapshot::PresentationTrack track;
-	static Block presented;
+	static Block presented, rebased;
 	static std::vector<float> values;
+	// The shapes are relative to the snapshot's eye: the samples are kept in world space.
+	const RE::NiPoint3 eye = camera.position;
+	// The shader takes them relative to the frame camera's eye (CameraPosAdjust), the drawn camera, which the presentation blend and
+	// late look move off the snapshot's: the result moves by the difference.
+	const auto& frameEye = Snapshot::FrameCamera::Main().GetCameraPosAdjust();
+	const RE::NiPoint3 shift{ eye.x - frameEye.x, eye.y - frameEye.y, eye.z - frameEye.z };
+	const auto rebase = [&](const Block& a_out) -> const Block& {
+		if (shift.x == 0.0f && shift.y == 0.0f && shift.z == 0.0f)
+			return a_out;
+		if (&rebased != &a_out)
+			rebased = a_out;
+		for (auto& shape : rebased.collisions) {
+			shape.x += shift.x;
+			shape.y += shift.y;
+			shape.z += shift.z;
+		}
+		for (auto& box : rebased.boxes) {
+			box.MinExtent = { box.MinExtent.x + shift.x, box.MinExtent.y + shift.y };
+			box.MaxExtent = { box.MaxExtent.x + shift.x, box.MaxExtent.y + shift.y };
+		}
+		return rebased;
+	};
 	track.BeginRender(Snapshot::PresentationClock::Current());
 	// The adopted snapshot has Motion Interpolation off: the bodies as captured.
 	if (!Snapshot::PresentationClock::Current().enabled) {
 		Snapshot::PresentationClock::NoteHeld(Snapshot::PresentationClock::Held::Grass, 0);
-		return a_block;
+		return rebase(a_block);
 	}
-	// The shapes are relative to the snapshot's eye: the samples are kept in world space.
-	const RE::NiPoint3 eye = camera.position;
 	const auto boxShapes = [&](std::size_t a_box) {
 		const auto& box = a_block.boxes[a_box];
 		const std::size_t first = (std::min)(static_cast<std::size_t>(box.IndexStart), a_block.collisions.size());
@@ -697,7 +717,7 @@ const GrassCollision::Block& GrassCollision::PresentedBlock(const Block& a_block
 			box.MaxExtent.y = std::max(box.MaxExtent.y, shape.y + shape.w);
 		}
 	}
-	return any ? presented : a_block;
+	return rebase(any ? presented : a_block);
 }
 
 GrassCollision::PerFrame GrassCollision::NextPerFrame(const RE::NiPoint3& a_eye, const Block& a_block)
@@ -855,12 +875,17 @@ void GrassCollision::EarlyPrepass()
 	if (!graph.IsActive() || !perFrame)
 		return;
 
-	// The main view's eye, the snapshot's main camera: the colliders are relative to it.
+	// The main view's eye, the frame camera's (the drawn camera): PresentedBlock makes the colliders relative to it.
 	const auto& snapshot = Snapshot::Current();
 	if (!snapshot || !snapshot->cameras.Current(Snapshot::ViewId::Main).valid)
 		return;
 	const auto& block = PresentedBlock(FrameBlock());
-	const PerFrame perFrameData = NextPerFrame(snapshot->cameras.Current(Snapshot::ViewId::Main).position, block);
+	RE::NiPoint3 eye = snapshot->cameras.Current(Snapshot::ViewId::Main).position;
+	if (Snapshot::FrameCamera::Owned()) {
+		const auto& frameEye = Snapshot::FrameCamera::Main().GetCameraPosAdjust();
+		eye = { frameEye.x, frameEye.y, frameEye.z };
+	}
+	const PerFrame perFrameData = NextPerFrame(eye, block);
 	LogColliders("ORG", block);
 
 	// The frame's update, as the D3D11 path uploads it: the graph's path stages it for the anchor.

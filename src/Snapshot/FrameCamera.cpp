@@ -421,19 +421,12 @@ namespace Snapshot::FrameCamera
 			const auto& snapshot = Current();
 			if (!snapshot || !a_drawn.valid)
 				return false;
-			// The eye (CameraPosAdjust) stays the snapshot's: the frame's camera-relative positions are formed from it. A late look orbit
-			// moves the camera, so the move goes into the view matrix as a translation.
-			const auto& eye = snapshot->cameras.Current(ViewId::Main).position;
-			auto view = a_drawn.view;
-			auto viewProj = a_drawn.viewProj;
-			if (a_drawn.position != eye) {
-				const auto& r = a_drawn.rotation.entry;
-				const RE::NiPoint3 d = a_drawn.position - eye;
-				view[12] = -(d.x * r[0][2] + d.y * r[1][2] + d.z * r[2][2]);
-				view[13] = -(d.x * r[0][1] + d.y * r[1][1] + d.z * r[2][1]);
-				view[14] = -(d.x * r[0][0] + d.y * r[1][0] + d.z * r[2][0]);
-				viewProj = DCLF::ShadowCameras::Multiply(view, a_drawn.proj);
-			}
+			// The eye (CameraPosAdjust) is the drawn camera's position: the snapshot's camera placed by the presentation blend and a late
+			// look orbit. Shaders take the eye at the origin of camera-relative space (view rays from positions alone), so the eye must be
+			// where the camera is drawn. Absolute records (DCLF's rows, lights, particles) are made relative to it per render.
+			const auto& eye = a_drawn.position;
+			const auto& view = a_drawn.view;
+			const auto& viewProj = a_drawn.viewProj;
 			auto* out = reinterpret_cast<float*>(&a_out.data);
 			// The first render has no previous camera: its own, so it starts without motion.
 			const Previous self{ viewProj, eye };
