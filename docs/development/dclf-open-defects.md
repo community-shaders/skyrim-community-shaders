@@ -77,6 +77,17 @@ Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Detail
     (15-40 / 40-80 / 80-150 / 150-250 px): native Vulkan 180.1 / 159.1 / 142.0 / 115.6 before (1203-1201 `vs-base`), 173.6 / 153.6 /
     137.0 / 112.7 after (1203-1326 `vs-fix1`); guest 173.8 / 153.8 / 137.4 / 113.2 after; native D3D12 173.5 / 153.5 / 136.9 /
     112.6 and d3d11 173.4 / 153.4 / 136.6 / 112.4 (`vs-base`). Every shot and the sky colour match D3D12 within 0.7.
+-   **Native Skylighting probes read open sky, so native water by walls and covered areas were brighter than guest.** Fixed
+    2026-12-03 (lead skyconst, `plans/skyconst.md`; the transpose of the occlusion projection was fixed before by watergap2). Every
+    frame DCLF's occlusion view re-imported its target from the engine's depth target 10. Guest puts Skylighting's map there, but
+    native never does, so in native DCLF drew the sky map into the engine's precipitation map (the precipitation mask's target),
+    and the probes read an empty map. DCLF now imports each map's own target (`ShadowEngine::ImportOcclusionTarget`). A probe
+    payload (map empty / occluded / visible per probe) read empty at every probe in native and now shows content as in guest
+    (`skyconst-*-sc-cat`, `sc-cat-fixed`). `river-match` (`*-sc-final`): the water by the mill wall 125.8 -> 111.0 (D3D11 113.5,
+    guest 112.9), the water under the bridge 91.9 -> 82.0 (guest 81.6), under the bridge 109.8 -> 112.1 (guest 112.9); native
+    D3D12 the same. Guest and D3D11 unchanged. Watergap2's reading that the Prepass step committed the non-world skylighting block
+    was wrong: the commit at the Prepass tap holds the in-world block (AccumulateOcclusion 1; 0 only on zenith frames, as in
+    guest). Native rain occlusion (the precipitation mask) no longer shares its target with the sky map; not checked in rain.
 
 -   **Guest drew no sun glare.** Fixed 2026-12-03 (lead guestglare, `plans/guestglare.md`). The engine drew the glare in its
     post-resolve's last RenderBatches (0x5C006072, AE 106584 +0x605), and in graph mode the engine's context drops every engine
@@ -682,22 +693,12 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     Lighting on.
 -   **Physical Sky's lightning, storms, voxel clouds, local NDF, middle and cirrus layers and clouds in water reflections are
     untested on the graph.** Only clear weather at one spot ran (`clouds.toml`, `clouds-long.toml`).
--   **Native water by walls and native covered areas: Skylighting's probes stay open (graph-mode water gap).** Re-measured
-    2026-12-03 (lead watergap2, `plans/watergap2.md`). The earlier numbers compared different views: in native the player sinks
-    through Riverwood's dock (vis-defects item 4), so `river`'s native camera is 67 units lower. With the player held on the dock
-    (new config `river-match`), guest matches D3D11 within run-to-run noise. Native's near water is about 6% darker, and its water
-    by the mill wall and its low walls are about 7% brighter (two runs each, native Vulkan and D3D12 alike). Graph-mode ripples
-    are about 5-10% sharper in both graph modes. That part is not explained.
-    The native difference is Skylighting: its probes are close to unit SH (open sky). Two causes:
-    -   Fixed (built, not confirmed in the final image): `Snapshot::PrecipitationOcclusion::Projection` returned the transposed
-        layout of the engine's occlusion projection (guest parity log), so native's probes projected with no translation and
-        read an empty map. The rain emitter's and Wetness's native rain occlusion used the same matrix.
-    -   Open: in native the probe update mostly gets the non-world skylighting block (AccumulateOcclusion 0, zero matrices).
-        The Prepass step's shared-constant commit seems to take `State::lastFeatureData` after a later
-        `UpdateSharedData(false)`, so the probes hardly accumulate.
-    **Next:** find when and on which thread native commits the Prepass step's shared constants (`SharedConstants::Commit`,
-    `Sources` reads `lastFeatureData` live) and commit what the anchor's Run saw. Check with the probe payload debug in
-    `plans/watergap2.md` (AccumulateOcclusion close to 1) and the composite's visibility view, then measure `river-match` again.
+-   **Graph-mode water and covered areas differ a little from D3D11 (guest and native alike).** On `river-match` (the player held
+    on Riverwood's dock) after skyconst's fix (2026-12-03, `plans/skyconst.md`), native matches guest within 1-4 luma in every
+    region, and both graph modes differ from D3D11 the same way: the near water is 2-6 darker (native Vulkan 117, D3D12 120,
+    guest 122, D3D11 124-126), the low wall 4-6 brighter (106-109 against 102-103), under the bridge 5 darker. Ripples are 5-10%
+    sharper in both graph modes. **Next:** compare guest's water terms against D3D11 (watergap2's band method); this is no
+    longer native-only.
 -   **A cold shader store makes boot slow with the clouds:** the 50 cloud programs compile before data-loaded, beyond the 120 s
     load limit on a first run. Warm per mode first.
 -   **`ORG_FRAME_PLACEMENT=1`: the image goes wrong after a frame placement change.** In `native-vulkan+resize` (2026-11-22,

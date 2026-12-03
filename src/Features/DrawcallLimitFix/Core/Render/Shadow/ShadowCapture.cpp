@@ -439,14 +439,16 @@ namespace DCLF
 
 	void IndirectDraws::OcclusionView(std::uint32_t a_view, const RE::NiTransform& a_world, const RE::NiFrustum& a_frustum, const std::array<float, 4>& a_port)
 	{
-		// Builds DCLF's view from the camera Skylighting just set up, before RenderMask draws the map. Skylighting swaps its own
-		// texture into depth target 10 for the sky map. Runs every frame the map renders, so next frame's build has its pipelines.
+		// Builds DCLF's view from the camera Skylighting just set up, before RenderMask draws the map. The map draws into its own target:
+		// the sky map into Skylighting's texture, which native never puts in depth target 10. Runs every frame the map renders, so next
+		// frame's build has its pipelines.
 		auto& engine = *impl->shadowEngine;
 		if (a_view >= kOcclusionViews || !Extensions::OcclusionOn(a_view) || !engine.SetupShadow())
 			return;
-		constexpr auto target = static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kPRECIPITATION_OCCLUSION_MAP);
 		const std::uint32_t rasterState = EngineRasterStateId(0, 1, 0, 0, kOcclusionRenderMode);
-		if (!rasterState || !engine.ImportShadowDepth(OcclusionDepthTarget(a_view), target))
+		ID3D11Texture2D* texture = nullptr;
+		ID3D11DepthStencilView* dsv = nullptr;
+		if (!rasterState || !engine.ImportOcclusionTarget(a_view, texture, dsv))
 			return;
 		auto& occlusion = engine.occlusion[a_view];
 		const std::uint32_t mode = OcclusionModeOf(a_view);
@@ -458,9 +460,6 @@ namespace DCLF
 			engine.readyStates[mode].Add(rasterState, false);
 			engine.NoteCapability(engine.shadowCatalogBuilt, fmt::format("occlusion map {} draws with rasterizer state {}, not in the catalog", a_view, rasterState));
 		}
-		const auto& depth = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer)->GetDepthStencilData().depthStencils[target];
-		if (!depth.texture || !depth.views[0])
-			return;
 		auto& view = occlusion.view;
 		view = {};
 		view.viewId = ~0u;
@@ -470,10 +469,10 @@ namespace DCLF
 		view.slice = 0;
 		view.rasterState = rasterState;
 		D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
-		depth.views[0]->GetDesc(&dsvDesc);
+		dsv->GetDesc(&dsvDesc);
 		view.dsvFormat = dsvDesc.Format;
 		D3D11_TEXTURE2D_DESC desc{};
-		depth.texture->GetDesc(&desc);
+		texture->GetDesc(&desc);
 		ShadowCameras::Camera camera;
 		ShadowCameras::CameraMatrices(a_world, a_frustum, a_port, camera);
 		const auto port = ShadowCameras::Viewport(camera.port, desc.Width, desc.Height);
