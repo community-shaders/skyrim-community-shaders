@@ -133,14 +133,14 @@ World-anchored HUD markers and the underwater test stay on the newest camera.
 
 ## Phases
 
-| Phase | Work | Depends on |
-|---|---|---|
-| 0 | Measurement: per-Present columns in `stall-renders.csv` (both alphas, drawn camera position, drawn translation of the player's and a watched NPC's row); a script scoring the second difference per present interval and body minus camera. `judder.py` and `shake.py` stop looking renders up by snapshot id. Raw Input against stock DirectInput tested | - |
-| 1 | Input thread, tap served from it, gamepad look between polls | - |
-| 2 | Times, clock tag, presentation clock, camera position blend | 0 |
-| 3 | Row and palette blend, discontinuities, first person | 2 |
-| 4 | Lights, grass collision bodies, texture transforms, particles | 3 |
-| 5 | Settings, Debug section, i18n, docs, decision log | 1-4 |
+| Phase | Work | Depends on | Status |
+|---|---|---|---|
+| 0 | Measurement: per-Present columns in `stall-renders.csv` (both alphas, drawn camera position, drawn translation of the player's and a watched NPC's row); a script scoring the second difference per present interval and body minus camera. `judder.py` and `shake.py` stop looking renders up by snapshot id. Raw Input against stock DirectInput tested | - | done: decision 369 ([presmeasure.md](presmeasure.md)) |
+| 1 | Input thread, tap served from it, gamepad look between polls | - | done: decision 368 ([inputthread.md](inputthread.md)); hand check of real devices pending |
+| 2 | Times, clock tag, presentation clock, camera position blend | 0 | done: decision 370 ([presclock.md](presclock.md)); game-driven rotation blend: decision 372 ([presrot.md](presrot.md)), edge burst closed by 373 ([edgespike.md](edgespike.md)) |
+| 3 | Row and palette blend, discontinuities, first person | 2 | done: decision 371 ([presrows.md](presrows.md)) |
+| 4 | Lights, grass collision bodies, texture transforms, particles | 3 | done ([presstep.md](presstep.md); decision line pending). Particles and Advanced Skin's wetness stay unblended |
+| 5 | Settings, Debug section, i18n, docs, decision log | 1-4 | done ([presui.md](presui.md); decision line pending) |
 
 Phases 0 and 1 run in parallel. Leads work in their own worktrees; the main session validates and merges.
 

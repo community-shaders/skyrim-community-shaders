@@ -150,6 +150,47 @@ These mod checks are spread across CS today. The batch leads move the ones their
 Not candidates: checks for tools rather than mods (RenderDoc, usvfs, Steam, dxcompiler, NVPerf), and HorizonFix's check for
 its own companion DLL.
 
+## Native input and motion interpolation
+
+What native mode changes for mods that read input or move objects (decisions 368-373;
+[render-thread-handoff.md](render-thread-handoff.md), "Presentation interpolation" and "The input thread"). Guest and D3D11
+are unchanged.
+
+**The mouse.**
+- Native reads the mouse on CS's input thread with Raw Input (a message-only window, `RIDEV_INPUTSINK`, without
+  `RIDEV_NOLEGACY`, so `WM_MOUSEMOVE` and the cursor still work). The game's own mouse read is served from the thread's counts,
+  so the engine never acquires its DirectInput mouse.
+- A process has one Raw Input target per device class. A mod that calls `RegisterRawInputDevices` for the mouse takes it from
+  CS's thread. The thread takes it back once a second (logged once per taker's window class); after 3 losses in a minute, or if
+  registering fails, it switches to reading the game's DirectInput mouse at 1 kHz for the session. The mod then gets nothing
+  between CS's retakes, or nothing at all once CS has fallen back and DirectInput's own acquire holds the registration.
+- A mod that reads the mouse through its own DirectInput device: its `Acquire` registers DirectInput's hidden window and takes
+  the registration the same way. Non-exclusive background devices still read while acquired; CS retakes and may fall back as
+  above.
+- A mod that hooks the game's mouse state (`BSWin32MouseDevice`'s `dInputNextState`, the input events built from it, or
+  `PlayerControls` / `LookHandler`) sees the same counts, wheel and buttons as before: CS fills the state where DirectInput did.
+  A hook on `BSDirectInputManager::GetDeviceState` for the mouse no longer runs for it (CS's call thunk replaces that call).
+- Camera Latency Fix's "Read the Mouse With Raw Input" (on by default) turned off makes the thread read the DirectInput mouse
+  from the start. That is the setting for a mod that needs the mouse's Raw Input for itself. Keyboard stays on DirectInput.
+- The cursor: the thread confines it to the game window with `ClipCursor` while the game is in the foreground, the cursor is
+  hidden and the game is not paused, as DirectInput's exclusive mode did. A mod that calls `ClipCursor` itself is overridden
+  within 5 ms while those hold; it is released on focus loss, pause and exit.
+- The gamepad: XInput is read every 1 ms with `XInputGetState`, which consumes nothing, so the game and other mods read it as
+  before.
+
+**Moving objects (Motion Interpolation, on by default).**
+- A render draws each source one of its own periods late, blended between its last two completed samples: the player, the camera
+  position and first person on the main passes, everything the simulation lane writes on lane steps. A mod that writes a
+  transform (a node's local or world, an actor's position) is seen at its next capture and drawn blended toward it over one
+  period. Its write is shown one period later than without interpolation.
+- A move of more than 1024 units between two samples, a rotation step over about 75 degrees, or a new owner of the row draws the
+  new place at once. A scripted move under 1024 units (`SetPosition`, `MoveTo`, a mod's own short teleport) slides over one period
+  instead of popping. A SceneWriterFramework discontinuity flag for those writers is the planned fix (plans/presrows.md, "What is left").
+- A mod that reads where something is drawn (world-to-screen markers, a 3D crosshair) and uses the newest engine transform is
+  ahead of the drawn body by up to one period. HUD markers drawn by CS stay on the newest camera.
+- Mods that draw with D3D11 or read the engine's camera matrices see the engine's newest camera, not the blended one.
+- Turning Motion Interpolation off (Advanced, Simulation Lane) draws every source at its newest sample again.
+
 ## Findings
 
 Each batch lead adds a section per mod: modes tested, category, cause, approach, and the decision-log line.
