@@ -37,6 +37,7 @@ namespace RenderGraph::Programs
 			const std::wstring target(a_target);
 			return ProgramBuild::WithCommonDefines(a_own, target.c_str());
 		};
+		environment.refreshDefines = [](const org::services::ProgramDefines& a_defines) { return ProgramBuild::RefreshDefines(a_defines); };
 		environment.versionFor = [](const org::services::LivePipelineSlot& a_slot, const org::RecordingContext& a_recording) {
 			return PipelineVersions::VersionFor(a_slot, a_recording);
 		};

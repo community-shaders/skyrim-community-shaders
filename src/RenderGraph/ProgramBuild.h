@@ -18,6 +18,14 @@ namespace RenderGraph::ProgramBuild
 	 * Reads State's defines, so call it at setup, not from a compile thread. It is the environment's common defines.
 	 */
 	Defines WithCommonDefines(const Defines& a_own, const wchar_t* a_target);
+
+	/**
+	 * @brief Any thread. a_defines, made by WithCommonDefines, with State's defines as they are now: the defines of the revision
+	 * they were made at are replaced by the current ones. A program queued before a Shader Defines change and built or rebuilt
+	 * after compiles with the new ones. Without WithCommonDefines' revision tag, a_defines unchanged. The environment's
+	 * refreshDefines.
+	 */
+	Defines RefreshDefines(const Defines& a_defines);
 }
 
 #endif
