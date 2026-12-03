@@ -54,7 +54,8 @@ namespace DCLF
 	 * Two kinds of job run on DCLF's pool, one after another in kick order (one chain). The game half kicks a sampling job per ticket:
 	 * it applies the new placement plans to the set it keeps, samples only what moved under engine-read leases, stages what it changed,
 	 * and runs the game-side pools' samples. The render half kicks an upload job per render: it applies the staged tickets up to its own
-	 * to the rows it sends (never a later ticket's, which the game half may sample meanwhile), fills the render's CPU slot (forward
+	 * to the rows it sends (never a later ticket's, which the game half may sample meanwhile), natively blends the moving rows and palettes
+	 * to the render's presentation time (a render draws its ticket's row set, with values blended to presentation time), fills the render's CPU slot (forward
 	 * sort rows, live spheres), runs the per-render pools, and uploads the changed rows on the dedicated upload queue. It then signals
 	 * the frame-wait timeline, always, even after a failure. The GPU waits for that signal and the render thread never does. Nothing
 	 * the render half kicks takes an engine-read lease.
@@ -193,6 +194,14 @@ namespace DCLF
 		const org::async::KeptChunks<PaletteRow>* PalettesIfDone(bool a_wait = false) const;
 		/** @brief Render thread. The shading rows, likewise. */
 		const org::async::KeptChunks<BindlessShading>* ShadingIfDone(bool a_wait = false) const;
+		/**
+		 * @brief Diagnostics, render thread, once RowsIfDone gave rows. A slot the render's upload drew blended (presentation interpolation):
+		 * its newest sample's world (3x4, row-major), which is what the engine holds; null for a slot drawn as sampled. The first call asks
+		 * the uploads to keep these, so the first render after it may answer null.
+		 */
+		const float* NewestWorld(std::uint32_t a_slot) const;
+		/** @brief Diagnostics, likewise for a palette block: its newest sample's current half (a_rows rows), or null. */
+		const PaletteRow* NewestPalette(std::uint32_t a_offset, std::uint32_t a_rows) const;
 		/** @brief The producer's counters since the last take. */
 		struct Counters
 		{
@@ -208,6 +217,9 @@ namespace DCLF
 			// Native: rows and palette blocks a repeated render drew still. Uploads that sent a later ticket's rows than their own (0 unless
 			// renders stopped while tickets piled up), and uploads that held a later ticket's staged rows back.
 			std::uint64_t stillRows = 0, stillBlocks = 0, aheadUploads = 0, heldBack = 0;
+			// Native, the presentation blend: rows and palette blocks drawn blended (summed over uploads), entries made, discontinuities
+			// that drew a newest sample unblended, and the blend step's time.
+			std::uint64_t blendRows = 0, blendBlocks = 0, blendMade = 0, blendBreaks = 0, blendUs = 0;
 		};
 		/** @brief Takes and resets the counters. */
 		Counters TakeCounters();
