@@ -2834,3 +2834,15 @@ pushes until the user is back.
      (targeted; the lead ran interp-light, llf-local-shadows, lane-combat, forest-walk, first-person-switch, shadows-blend,
      quick, mvec-turn, cadence-still, native-river, crowd-anim, guest and d3d11 quick): build, non-unity build, native-vulkan
      interp-light at cap 30 + lane 20 (lights 1.8-3.3, grass 0.9-1.8 vs 6.7-8.2 newest); passed.
+375. **presui: Motion Interpolation and mouse source settings (interpolation phase 5; plan complete)** ([presui.md](presui.md)).
+     "Motion Interpolation" (Advanced, Simulation Lane card, on by default, native only) is the control; CS_MOTION_INTERP /
+     cs.motion_interp overrides it when set (the checkbox greys out). Each capture stores the setting in its snapshot and a
+     render follows the snapshot it adopted, so a change never lands mid-frame; off, tickets carry no sample times and held
+     entries draw their newest sample and leave. Camera Latency Fix's "Read the Mouse With Raw Input" (on by default) makes
+     the input thread read DirectInput at 1 kHz when off (the pre-thread path is gone); its .ini is 1-1-0. The Simulation Lane
+     card's Debug section shows both clocks and each blend's entry count. render-thread-handoff.md and mod-compatibility.md
+     describe the model, rule 10's wording and the input thread. interp-walk: on, cam d2 0.44, NPC 0.32; off (setting or
+     switch), 5.26 and 4.95 with 59% still. Director merge 653a38a80 (TextureTransformsPool conflict with 374's rename
+     resolved to presui's on/off handling with the rename). Merge check (targeted; the lead ran interp-walk on/off by setting
+     and switch, camfix-device with each mouse source, guest and d3d11 quick): build, non-unity build, native-vulkan
+     interp-walk (cam d2 0.375); passed.
