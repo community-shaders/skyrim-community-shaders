@@ -348,6 +348,15 @@ that a repeat is recognised. They are not chased unless one recurs with a DCLF o
     in `RenderThread::GameFrame`. The D3D12 timeline report lists the direct queue's waits one value behind. Dump and stacks:
     `CommunityShaders-Hang-20261202-001823.dmp` and `.txt` in that run folder. Later runs of the same config passed. Not chased.
 
+## Load hold
+
+-   **Every load hold ends by its stall release with 426 objects waiting on "pipeline".** Seen by lead vanillaload in every
+    mode, default included: `load hold: released after ... no progress ... objects by reason: pipeline 426` (default mode
+    native Vulkan sun-glare, 5.4 s; every Vanilla run). The count stands at 426 for the whole hold, so no hold ends "settled"
+    and each load waits at least the 5 s stall. Nothing is reported withheld after the release, and the shots are complete.
+    **Next:** log the first waiting objects' pipeline keys at the release and see whether their keys are never requested,
+    blocked (`l.blocked`) or failed for good.
+
 ## Frames with DCLF's objects missing under standing claims
 
 -   **Objects reach the drawn scene late (open; admission latency).** In graph modes the engine draws none of DCLF's classes, so
@@ -807,6 +816,14 @@ camera brought newly loaded roots into view. There, a few maps differed by 2,500
 FrameValues (`BindlessShading`, PS t121), sampled at the frame's start for the slots the walk named by their shading events.
 The engine's own draw reads the property when it sets the draw up. So a value written after the frame's start reaches DCLF's
 draws a frame later than the engine's:
+-   **Vanilla post processing holds a cold load for the whole precompile (intended).** Lead vanillaload (2026-12-03):
+    `native-vulkan+sun-glare` with "Post Processing Mode" = "Vanilla" never left the loading screen in the lab. No deadlock:
+    Vanilla turns Linear Lighting off, which changes every shader's defines, so every shader is cold (cs-test keeps no cache
+    from a killed run). DCLF's load hold then waits for the whole cold precompile: 143 s on native Vulkan, past the 120 s
+    load limit, 101 s on D3D12. The user ruled that loads waiting on the shader compile after a settings change are intended,
+    so the fix (precompile stages queued behind play's, the hold counting only play's queues; cold hold 143 s to 32 s) was
+    not merged. In the lab, warm Vanilla per mode before timing a Vanilla config.
+
 -   a controller on the animation job, which runs alongside the render thread (a candle's flickering emissive);
 -   a cull's `GetRenderPasses`: the alpha it leaves on a non-member's property, and the LOD fades a held fade node keeps on the
     property. A member's LOD fades are the draw's own (LodFadeFrame).
