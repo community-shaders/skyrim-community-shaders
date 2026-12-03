@@ -52,6 +52,22 @@ public:
 		bool EnableFarLOD = true;
 		float FarLODPixelSize = 4.0f;
 		float MeshLODBandPixels = 3.0f;
+		// Grass wind: lean along the shared Wind service direction, and sway harder with storminess (0 = off).
+		bool WindFollowShared = true;
+		float WindStormBoost = 1.0f;
+		// Gusts: 0 = off. Frequency 1 = about one gust slot every 14 s.
+		float WindGustStrength = 1.0f;
+		// Flutter: fast shaking of the grass during gusts. Strength 0 = off; speed in shakes per second.
+		float WindFlutterStrength = 0.5f;
+		float WindFlutterSpeed = 3.0f;
+		// Share of the rolling ripple left in a full storm (1 = unchanged); storms are then mostly gusts and flutter.
+		float WindStormRipple = 0.30f;
+		// Storm waves: extra speed (0 = vanilla speed) and how irregular their length and height are (0 = regular).
+		float WindStormWaveSpeed = 2.0f;
+		float WindStormWaveVariation = 1.0f;
+		// Gust front: the gust sweeps across the land along the wind at this speed (world units per second). Off = everywhere at once.
+		bool WindGustFront = true;
+		float WindFrontSpeed = 1200.0f;  // world units per second, at least kMinFrontSpeed
 	};
 
 	Settings settings;
@@ -87,6 +103,20 @@ public:
 private:
 	/** @brief Lazily compiles the culling shader. */
 	ID3D11ComputeShader* GetCullCS();
+
+	// Gust envelope samples for the gust front: this many, spanning +/- this many seconds around now. Matches GustTable in GrassCullingCS.
+	static constexpr uint32_t kGustTableSize = 64;
+	static constexpr float kGustTableHalfWindow = 8.0f;
+	// The shader hard-codes these two numbers in its table lookup (GrassCullingCS.hlsl); change both together.
+	static_assert(kGustTableSize == 64 && kGustTableHalfWindow == 8.0f, "GustTable in GrassCullingCS.hlsl must match");
+	// The table covers +/- kGustTableHalfWindow seconds, so grass further downwind than speed x that window would all read the table's end.
+	// 800 units per second covers 6400 units each way; the default grass range is about 8000.
+	static constexpr float kMinFrontSpeed = 800.0f;
+	/** @brief Time offset in seconds of gust table sample i, from -kGustTableHalfWindow to +kGustTableHalfWindow. */
+	static constexpr float GustTableOffset(uint32_t i)
+	{
+		return -kGustTableHalfWindow + (2.0f * kGustTableHalfWindow) * static_cast<float>(i) / static_cast<float>(kGustTableSize - 1);
+	}
 
 	struct alignas(16) CullParamsCB
 	{
@@ -134,11 +164,34 @@ private:
 		float ndcDepthAtInfinity;
 
 		float ndcDepthNumerator;
-		float pad0[3];
+		// Gust strength setting, 0-2: scales the gust envelope the shader looks up per instance.
+		float gust;
+		// Flutter gain, 0-2 (strength and storminess): the shake is this times the gust at the instance. Phase now and last frame in radians.
+		float flutter;
+		float flutterPhase;
+
+		float flutterPrevPhase;
+		// Gust front: wind direction (unit) and seconds of delay per world unit along it. 0 = the gust reaches everything at once.
+		float frontDir[2];
+		float frontSecondsPerUnit;
+
+		// The gust envelope at now + (-kGustTableHalfWindow .. +kGustTableHalfWindow) seconds, kGustTableSize samples.
+		float gustTable[kGustTableSize];
+
+		// Scale of the rolling ripple, 0-1 (lowered in storms).
+		float rippleScale;
+		// Storm waves: weight 0-1 (storminess) and irregularity 0-1. The storm wave time is per bucket (CullBucketEntry).
+		float stormWave;
+		float stormVariation;
+		float pad2;
 	};
 	STATIC_ASSERT_ALIGNAS_16(CullParamsCB);
-	static_assert(sizeof(CullParamsCB) == 304 && offsetof(CullParamsCB, occlusionTightness) == 280 && offsetof(CullParamsCB, ndcDepthAtInfinity) == 284 &&
-				  offsetof(CullParamsCB, ndcDepthNumerator) == 288);
+	static_assert(sizeof(CullParamsCB) == 592 && offsetof(CullParamsCB, occlusionTightness) == 280 && offsetof(CullParamsCB, ndcDepthAtInfinity) == 284 &&
+				  offsetof(CullParamsCB, ndcDepthNumerator) == 288 && offsetof(CullParamsCB, gust) == 292 &&
+				  offsetof(CullParamsCB, flutter) == 296 && offsetof(CullParamsCB, flutterPhase) == 300 && offsetof(CullParamsCB, flutterPrevPhase) == 304 &&
+				  offsetof(CullParamsCB, frontDir) == 308 && offsetof(CullParamsCB, frontSecondsPerUnit) == 316 && offsetof(CullParamsCB, gustTable) == 320 &&
+				  offsetof(CullParamsCB, rippleScale) == 576 &&
+				  offsetof(CullParamsCB, stormWave) == 580 && offsetof(CullParamsCB, stormVariation) == 584);
 
 	struct alignas(16) CullBucketCB
 	{
@@ -182,11 +235,15 @@ private:
 	struct alignas(16) CullBucketEntry
 	{
 		CullBucketCB cull;
-		uint32_t pad0[2]{};
+		// Storm wave time now and last frame: (timeBase + storm extra) x wavePeriod, wrapped at kStormTimerWrap.
+		float stormTimer = 0.0f;
+		float stormPrevTimer = 0.0f;
 		uint32_t dispatchStart = 0;
 		uint32_t pad1 = 0;
 	};
-	static_assert(sizeof(CullBucketEntry) == 112 && offsetof(CullBucketEntry, dispatchStart) == 104);
+	static_assert(sizeof(CullBucketEntry) == 112 && offsetof(CullBucketEntry, stormTimer) == 96 && offsetof(CullBucketEntry, dispatchStart) == 104);
+	// Every sine in StormWindScalar (GrassCullingCS.hlsl) repeats every 200 pi of its timer, so wrapping there is seamless.
+	static constexpr double kStormTimerWrap = 200.0 * std::numbers::pi;
 
 	/** @brief Sizes the cull dispatch over every CullBucketEntry, matching DispatchParams in GrassCullingCS. */
 	struct alignas(16) CullDispatchCB
@@ -411,6 +468,7 @@ private:
 
 	// Shared visible-run ranges indexed by each bucket's table window.
 	std::unique_ptr<Buffer> sliceTable;
+
 	uint32_t sliceTableCapacity = 0;
 	std::vector<std::pair<uint32_t, uint32_t>> sliceTableCPU;
 	// Ordered by cull slot.
@@ -423,6 +481,8 @@ private:
 	float fadeInTimeRcp = 0.0f;
 	float timeBase = 0.0f;
 	float prevTimeBase = 0.0f;
+	double stormTimeExtra = 0.0;
+	double stormTimeExtraPrev = 0.0;
 	float grassStartFadeDistance = 0.0f;
 	float vanillaMaxDistance = 0.0f;
 	float maxGrassDistance = 0.0f;
