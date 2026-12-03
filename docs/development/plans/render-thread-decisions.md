@@ -2980,3 +2980,15 @@ pushes until the user is back.
      merge aaf4cc599 (defects-doc conflict: both sides were entries since fixed). Merge check (targeted): build, non-unity
      build, native-vulkan and guest sun-glare, native-vulkan and native-d3d12 clouds (image means within 1, top third within
      2.6); passed.
+390. **skyconst: native draws the sky occlusion map into its own target** ([skyconst.md](skyconst.md)). Native Skylighting's
+     probes read an empty map: IndirectDraws::OcclusionView re-imported its target from the engine's depth target 10 every
+     frame; guest puts Skylighting's texture there, native never does, so native DCLF drew the sky map into the engine's
+     precipitation map (the precipitation mask's target) and Skylighting's graph twin stayed cleared.
+     ShadowEngine::ImportOcclusionTarget gives the sky map the feature's importTarget; only the precipitation mask uses target
+     10, and native no longer reads an engine depth target for the sky map. watergap2's reading (387) was wrong: the Prepass
+     commit holds the in-world block (AccumulateOcclusion 1, 0 only on zenith frames as in guest). river-match: water by the
+     mill wall 125.8 -> 111.0 (guest 112.9, D3D11 113.5), water under the bridge 91.9 -> 82.0 (guest 81.6); native D3D12 the
+     same; guest and D3D11 unchanged. Guest and native share the remaining small gap to D3D11 (near water 2-6 darker, low wall
+     4-6 brighter, ripples 5-10% sharper). Director merge 86b9ee075 (defects-doc conflict: kept both fixed entries). Merge
+     check (targeted): build, native-vulkan river-match, native-vulkan and native-d3d12 rain (the same rainy, wet frame;
+     looked at); passed.
