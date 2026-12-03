@@ -1131,6 +1131,8 @@ namespace DCLF
 			ankerl::unordered_dense::map<PipelineKey, std::uint32_t, PipelineKeyHash> recordedUse;
 			// Keys built from a recorded state the live one contradicted, built again once their first build finished.
 			std::vector<PipelineKey> rebuild;
+			// CS_DCLF_COLD_REFRACTION_MS: refraction Lighting keys left for play, and the delay before their builds.
+			std::uint32_t coldRefractionMs = 0;
 			std::uint32_t stageCompiles = 0;
 			std::uint32_t otherTargets = 0;
 			std::string sources;

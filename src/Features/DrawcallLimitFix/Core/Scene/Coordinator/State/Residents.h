@@ -70,6 +70,7 @@ namespace DCLF::Scene
 		{
 			std::uint32_t pipeline = 0, material = 0;
 			std::uint32_t pipelineGeneration = 0, materialGeneration = 0;
+			std::uint32_t since = 0;  // the scene frame it was first staged
 		};
 		ankerl::unordered_dense::map<std::uint32_t, StagedBinding> stagedBindings;
 		std::vector<ResidentCounted> stagedCounted;

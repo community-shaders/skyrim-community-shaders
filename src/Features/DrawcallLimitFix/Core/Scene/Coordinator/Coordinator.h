@@ -916,6 +916,7 @@ namespace DCLF
 		void ApplyAccumulatePatch(const AccumulatePatch& a_patch);
 		void LeaveMainForRebind(std::uint32_t a_slot);
 		bool RebindKeepsDrawing(std::uint32_t a_slot) const;
+		bool RefractionGroupWaits(std::uint32_t a_slot, const void* a_group, std::uint32_t a_pipeline) const;
 		void StageBinding(std::uint32_t a_slot, std::uint32_t a_pipeline, std::uint32_t a_material);
 		void UnstageBinding(std::uint32_t a_slot);
 		void AddStagedReferences(const StagedBinding& a_staged);

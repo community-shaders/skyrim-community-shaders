@@ -80,6 +80,17 @@ Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Detail
     shot matches, so it is a Vulkan-wide difference near the sun, not guest's (see "Vulkan sun region brighter" under Graph-mode
     port gaps). Native is unchanged: its rings equal sunglare's `sg-final`.
 
+-   **A refraction toggle's first "on" drew the skin opaque for several seconds.** Fixed 2026-12-03 (lead refrtoggle,
+    `plans/refrtoggle.md`). The "pink, untextured" parts were the bare skin under the helmet and armour: each part kept its
+    opaque binding until its own refraction key built, and the armour's keys built first, so the armour turned invisible while
+    the skin still drew. A reference's parts now switch to refraction together: a ready part stays staged while another part
+    with the same `moveKey` waits, up to 600 frames. New test switch `CS_DCLF_COLD_REFRACTION_MS` (`dclf.cold_refraction_ms`)
+    leaves refraction keys out of the startup step and builds them late, since a warm pipeline manifest hides the defect.
+    Before: `on2` showed a bald opaque head alone (`*-rt-nvk-cold3`). After, cold at 8 s: `on1` shows the whole player as it
+    was, `on1late` and `on2` invisible, in native Vulkan, guest and native D3D12 (`*-rt-nvk-fix2`, `*-rt-guest-cold`,
+    `*-rt-d12-cold`); warm, `on1` matches `on1late` and D3D11 in all modes (`*-rt-nvk-warm`, `*-rt-guest-warm`,
+    `*-rt-d12-warm`, `*-rt-d3d11b`). Left: a cold toggle still waits for the keys' Lighting pipelines, which refraction never
+    draws; not requiring them would remove the wait.
 -   **NPC self-shadowing flickering in the many-NPC scene (focus shadows).** Fixed 2026-12-03 (lead crowdshadow,
     `plans/crowdshadow.md`). Native's actor pre-cull (S6) read NPC root bounds live while the simulation lane rebuilt them, saw
     radius 0 mid-update, and marked actors in view kNotVisible for one update. The engine's focus target loop skips those, so an
@@ -629,10 +640,6 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     and the disc's draws alone in native Vulkan and native D3D12 (one shot each with the glare client off, then the disc's
     pixel values), to find whether SPIR-V's form of the sun or glare pixel stage differs from DXIL's.
 
--   **A refraction toggle's first "on" can draw skin opaque and untextured for several seconds.** The first SetRefraction on the
-    player asks for Lighting pipelines that precompile does not hold; until they build (6 s on a loaded lab) the head, body and
-    hands draw opaque and pink. 600 frames later, and on every later toggle, they draw as refraction like D3D11
-    (`refraction-toggle`, shot `on1` against `on1late`). **Next:** find why the waiting binding draws, or precompile those keys.
 -   **The dynamic-resolution upsample is wrong while a window is sized or moved with an SDK upscaler.** The upscaler is suspended
     then, and the engine's `ISUpsampleDynamicResolution` step stands in. Since `resize` it reads its row (no flat frame), but the
     `dragging` shots of `tabout-drag` and `drag-still` show the render-size image magnified about 2.25x (the 1.5 ratio twice; guest

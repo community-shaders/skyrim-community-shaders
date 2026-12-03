@@ -38,9 +38,11 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <limits>
 #include <stdexcept>
 #include <string_view>
+#include <thread>
 #include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Policy.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelinesImpl.h"
@@ -308,17 +310,25 @@ namespace DCLF
 		std::shared_ptr<BackgroundBuild> background;
 		if (startup && !precompile.playAskedMain.contains(a_key))
 			precompile.backgroundMain.insert_or_assign(a_key, background = std::make_shared<BackgroundBuild>());
-		RequestBuild([build, program] { return build(*program); },
-			[completions = completions, key = a_key, generation = l.generation, live = std::move(live), manifestTag, manifestIdentity = std::move(manifestIdentity),
-				manifestInputs = std::move(manifestInputs), expanded = precompile.expandedMain.contains(a_key)](Artifact a_artifact) {
-				if (a_artifact && !expanded)
-					PipelineManifest::Get().Record(manifestTag, manifestIdentity, manifestInputs);
-				else
-					PipelineManifest::Get().Forget(manifestTag, manifestIdentity);
-				completions->main.Push({ key, generation, a_artifact, live });
-				WakePipelineLane();
-			},
-			std::move(background));
+		auto done = [completions = completions, key = a_key, generation = l.generation, live = std::move(live), manifestTag, manifestIdentity = std::move(manifestIdentity),
+						manifestInputs = std::move(manifestInputs), expanded = precompile.expandedMain.contains(a_key)](Artifact a_artifact) {
+			if (a_artifact && !expanded)
+				PipelineManifest::Get().Record(manifestTag, manifestIdentity, manifestInputs);
+			else
+				PipelineManifest::Get().Forget(manifestTag, manifestIdentity);
+			completions->main.Push({ key, generation, a_artifact, live });
+			WakePipelineLane();
+		};
+		// CS_DCLF_COLD_REFRACTION_MS starts a refraction key's build late, as a cold SPIR-V compile would finish late. Its own
+		// thread waits, so the build workers stay free. Only play's builds take it, so none of these has a background handle.
+		if (const std::uint32_t coldMs = !startup && !member && RasterRefraction(a_key.rasterFlags) ? precompile.coldRefractionMs : 0u) {
+			std::thread([build, program, done = std::move(done), coldMs]() mutable {
+				std::this_thread::sleep_for(std::chrono::milliseconds(coldMs));
+				RequestBuild([build, program] { return build(*program); }, std::move(done));
+			}).detach();
+		} else {
+			RequestBuild([build, program] { return build(*program); }, std::move(done), std::move(background));
+		}
 		l.counters.requested.fetch_add(1, std::memory_order_relaxed);
 		if (member)
 			l.programFamilyCounters[f].requested.fetch_add(1, std::memory_order_relaxed);

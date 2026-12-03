@@ -437,7 +437,8 @@ namespace DCLF::Scene
 
 		if (rebindingMembers.erase(objectId)) {
 			// A drawn member switches binding in the publication that can draw it, and draws its current one until then.
-			if (std::uint32_t why = 0; !MainReadyWith(objectId, binding.pipelineSlot, binding.materialSlot, why)) {
+			if (std::uint32_t why = 0; !MainReadyWith(objectId, binding.pipelineSlot, binding.materialSlot, why) ||
+										   RefractionGroupWaits(objectId, trackedEntry->moveKey, binding.pipelineSlot)) {
 				StageBinding(objectId, binding.pipelineSlot, binding.materialSlot);
 				residentJoining.erase(a_entry.geometry);
 				return;
@@ -774,6 +775,30 @@ namespace DCLF::Scene
 			tables.objects[a_slot].flags &= ~kObjectMember;
 			tables.NoteChange(a_slot, kChangeBindings);
 		}
+	}
+
+	bool Coordinator::RefractionGroupWaits(std::uint32_t a_slot, const void* a_group, std::uint32_t a_pipeline) const
+	{
+		// SetRefraction changes every part of a reference at once. A part whose binding is ready waits while another part of the same
+		// reference still waits on its own, so the reference turns at once, as the engine draws it. Otherwise the skin under the armour
+		// shows until its pipelines build. A part held longer than kRefractionGroupHoldFrames turns alone.
+		constexpr std::uint32_t kRefractionGroupHoldFrames = 600;
+		const auto refraction = [&](std::uint32_t a_p) { return a_p < tables.pipelines.size() && RasterRefraction(tables.pipelines[a_p].rasterFlags); };
+		if (!a_group || stagedBindings.empty() || (!refraction(a_pipeline) && !refraction(tables.objects[a_slot].pipelineIndex)))
+			return false;
+		if (const auto own = stagedBindings.find(a_slot); own != stagedBindings.end() && sceneFrame - own->second.since > kRefractionGroupHoldFrames)
+			return false;
+		for (const auto& [slot, staged] : stagedBindings) {
+			if (slot == a_slot || slot >= tables.objects.size() || !IsResidentSlot(slot) || (!refraction(staged.pipeline) && !refraction(tables.objects[slot].pipelineIndex)))
+				continue;
+			const auto* geometry = slot < tables.objectGeometry.size() ? tables.objectGeometry[slot] : nullptr;
+			const auto entry = geometry ? tracked.find(const_cast<RE::BSGeometry*>(geometry)) : tracked.end();
+			if (entry == tracked.end() || entry->second.moveKey != a_group)
+				continue;
+			if (std::uint32_t why = 0; !MainReadyWith(slot, staged.pipeline, staged.material, why))
+				return true;
+		}
+		return false;
 	}
 
 	bool Coordinator::RebindKeepsDrawing(std::uint32_t a_slot) const
