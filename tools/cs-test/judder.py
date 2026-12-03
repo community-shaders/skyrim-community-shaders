@@ -12,8 +12,8 @@ The walking direction is the location's displacement over five updates on each s
 - blip: a back step that recovers, the next step at least the size of a normal step (the one-frame flicker);
 - rel: for the drawn body against the drawn camera (bone minus cam along the direction), a one-update dip of more than REL units
   that comes back (the body seen to jump towards the camera and recover).
-Then the same over renders: native renders draw their snapshot's sampled rows with its captured camera (stall-renders.csv), so
-a render sequence that repeats or steps back in snapshot ids shows the drawn body's steps per Present.
+Then the same over renders, keyed on Presents: each render's drawn player row against its drawn camera eye (stall-renders.csv's
+player_* and cam_*), with the snapshot ids' backward steps, repeats and skips for reference.
 
 Before those: which update's location the root bone holds at each point (the engine moves the 3D root in the Non render-safe AI
 job, AE 40522, after the world view; the "player_moved" hop), and the camera's one-update jumps towards the body, each put down
@@ -21,6 +21,7 @@ to the third-person camera's collision snap when the camera_out hop's blend (Thi
 corner or the route's sidestep turns the walking direction and shows as a jump too: read them with the run's route log lines.
 """
 import argparse
+import bisect
 import csv
 import math
 import statistics
@@ -258,7 +259,9 @@ def main():
     moved = [math.hypot(*sub(vec(outs[k], "bone"), vec(ins[k], "bone"))[:2]) for k in outs if k in ins]
     if moved:
         print(f"  bone moved during the sampling job: over 0.01 unit {sum(m > 0.01 for m in moved)} of {len(moved)}, max {max(moved):.2f}")
-    # Renders: the drawn snapshot per Present.
+    # Renders, keyed on Presents: each carries the camera eye and the player's row it drew (stall-renders.csv's cam_* and player_*).
+    # The render thread may repeat or skip snapshots, so nothing is looked up by snapshot id; the walking direction is the nearest
+    # capture's before the Present (it changes slowly).
     renders = run / "stall-renders.csv"
     if renders.exists():
         drawn = []
@@ -266,18 +269,28 @@ def main():
             for row in csv.DictReader(f):
                 t = int(row["present_ns"])
                 if start <= t <= (end or t):
-                    drawn.append(int(row["snapshot"]))
+                    drawn.append(row)
         if drawn:
-            backs = sum(1 for a, b in zip(drawn, drawn[1:]) if b < a)
-            repeats = sum(1 for a, b in zip(drawn, drawn[1:]) if b == a)
-            skips = sum(1 for a, b in zip(drawn, drawn[1:]) if b > a + 1)
+            sids = [int(r["snapshot"] or 0) for r in drawn]
+            backs = sum(1 for a, b in zip(sids, sids[1:]) if b < a)
+            repeats = sum(1 for a, b in zip(sids, sids[1:]) if b == a)
+            skips = sum(1 for a, b in zip(sids, sids[1:]) if b > a + 1)
             print(f"renders: {len(drawn)}, snapshot id back {backs}, repeats {repeats}, skipped updates {skips}")
-            source = outs or cap_by
-            series = [source[s] for s in drawn if s in source and s in cap_by and s in dirs_by_sid]
-            rel = [dot2(sub(vec(r, "bone"), vec(cap_by[r["sid"]], "cam")), dirs_by_sid[r["sid"]]) for r in series]
+            if "player_x" not in drawn[0]:
+                print("  no drawn columns (a run before the presentation measurement): per-render body-cam skipped")
+                return
+            cap_t = [r["t"] for r in captures]
+            rel = []
+            for r in drawn:
+                if not r.get("player_x") or not r.get("cam_x"):
+                    continue
+                i = bisect.bisect_right(cap_t, int(r["present_ns"])) - 1
+                d = dirs_by_sid.get(captures[i]["sid"]) if i >= 0 else None
+                if d:
+                    rel.append(dot2(sub(vec(r, "player"), vec(r, "cam")), d))
             dips = rel_dips(rel)
-            print(f"  drawn bone-cam per render: dips {len(dips)} ({len(dips) / minutes:.1f}/min)")
-
+            print(f"  drawn player row - cam per render: {len(rel)} renders, dips {len(dips)} ({len(dips) / minutes:.1f}/min), "
+                  f"largest {max((x for _, x in dips), default=0):.1f}")
 
 if __name__ == "__main__":
     main()

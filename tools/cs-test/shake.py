@@ -3,7 +3,7 @@
 Usage: shake.py <run folder> [<run folder> ...]
 
 Per segment (the run's marks) it reads the player's location and the world camera at each capture (one per game update), and
-for native runs also the camera each Present drew (stall-renders.csv's snapshot, looked up in the captures). For each series:
+for native runs also the camera eye each Present drew (stall-renders.csv's cam_z). For each series:
 - updates/s and the median update length;
 - jumps: one-update steps up or down of more than JUMP units, a second (walking up or down a slope counts too);
 - saw: the height against a straight line fitted over the 100 ms around it, the 1st to 99th percentile spread (units). A camera
@@ -81,7 +81,6 @@ def main():
         run = Path(arg)
         print(f"== {run.name}")
         ms = marks(run)
-        caps = {}
         by_seg = {}
         with open(run / "stall-hops.csv", newline="", encoding="utf-8") as f:
             for row in csv.DictReader(f):
@@ -89,17 +88,16 @@ def main():
                     continue
                 t = int(row["ns"])
                 rec = (t, float(row["loc_z"]), float(row["cam_z"]))
-                caps[int(float(row["id"] or 0))] = rec
                 by_seg.setdefault(segment_of(t, ms), []).append(rec)
+        # Renders, keyed on Presents: the eye each one drew (cam_z), never a capture looked up by snapshot id.
         renders = {}
         path = run / "stall-renders.csv"
         if path.exists():
             with open(path, newline="", encoding="utf-8") as f:
                 for row in csv.DictReader(f):
-                    sid = int(row["snapshot"] or 0)
-                    if sid in caps:
+                    if row.get("cam_z"):
                         t = int(row["present_ns"])
-                        renders.setdefault(segment_of(t, ms), []).append((t, caps[sid][2]))
+                        renders.setdefault(segment_of(t, ms), []).append((t, float(row["cam_z"])))
         for name, recs in by_seg.items():
             # A run without marks reads as one segment, "pre", from its first world update.
             if (name == "pre" and len(by_seg) > 1) or len(recs) < 30:
