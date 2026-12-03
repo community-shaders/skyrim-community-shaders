@@ -3081,3 +3081,15 @@ pushes until the user is back.
      player not drawn at Bleak Falls Barrow's terrace in graph modes (lead bfbplayer). Director merge 165a5cf74 (defects-doc
      conflict: kept the SSR entry and pswx's new entries). Merge check (targeted): build, native-vulkan and d3d11
      clouds-assets (voxel cloud shaded, no rings; looked at), guest clouds-sky-cloudy; passed.
+400. **ssrgap: graph water's mask writes depth for the SSR ray start** ([ssrgap.md](ssrgap.md)). The engine draws water as a
+     mask that tests and writes depth (mode 3), then the surface; between them ISReflectionsRayTracing starts each water
+     pixel's ray at kMAIN's depth. Since a4d58a5e6 DCLF's mask only tested depth (to stop bands where the surface landed a depth
+     step behind the mask), so graph rays started at the river bed (water depth 0.981 in D3D11 against 0.986 in guest):
+     stretched reflections that hit more often. The mask's depth mode is 3 again and, in DCLF builds only, Water.hlsl's mask
+     writes SV_Depth 2.5e-7 behind the water so the surface still passes (SV_DepthGreaterEqual failed DXIL validation on
+     D3D12). Samplers, SSR constants, projection and the blur matched the engine already. river-match: SSR alpha 110 -> 97
+     (D3D11 98); under the bridge guest 81 -> 85-87, native 82 -> 85-87 (D3D11 87-88); no bands; Lake Ilinalta's blotches
+     gone. Open: guest's open water about 4 brighter than D3D11 and native with SSR off too (outside the ray march); the low
+     wall 1-3. Director merge 9b398e11a (defects-doc conflict: dropped the fixed entries, kept the open ones). Merge check
+     (targeted): build, non-unity build, native-vulkan clouds-water (no blotches; looked at), native-d3d12 river-match, guest
+     river (shoreline clean; looked at); passed.
