@@ -369,7 +369,7 @@ try {
 
 		for (const auto& [key, file] : files) {
 			const auto& [directory, featureShortName] = key;
-			const auto path = directory / std::format("{}_{}.json", safeModName, featureShortName);
+			const auto path = directory / Util::PathHelpers::FromUtf8(std::format("{}_{}.json", safeModName, featureShortName));
 			if (!WriteGroupedOverwriteFile(file.allowedRoot, path, featureShortName, file.typeDescription, file.entries,
 					file.extraMetadata)) {
 				logger::error("[SceneSettings] Preset '{}' failed to write '{}'", safeModName, Util::PathHelpers::ToUtf8(path));

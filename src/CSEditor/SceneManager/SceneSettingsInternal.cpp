@@ -95,9 +95,7 @@ namespace SceneSettingsInternal
 			}
 		}
 
-		std::sort(paths.begin(), paths.end(), [](const auto& lhs, const auto& rhs) {
-			return lhs.generic_string() < rhs.generic_string();
-		});
+		std::sort(paths.begin(), paths.end());
 		return paths;
 	}
 
