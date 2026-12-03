@@ -1,0 +1,58 @@
+# perf-taa-gpu with two VRAM attribution dumps at the start mark (the second is the one to read: a dump writes the previous
+# snapshot). Shows where each owner's memory lies (video, system, spilled) beside the GPU timer window 'pt'.
+# Compose with a mode: native-d3d12+perf-taa-vram.
+extends = ["perf-taa-gpu"]
+
+[cs]
+vram_debug = true
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "upscale"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 580
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "mark"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "org:gpu-window"
+arg = "pt"
+
+[[steps]]
+at = "previous"
+frames = 900
+do = "org:gpu-window"
+arg = "-"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "mark"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
