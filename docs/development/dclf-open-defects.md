@@ -16,8 +16,9 @@ The fixes below are in the code. No recorded run has yet shown the check that co
     over first person. `sun-glare` (Physical Sky off: its procedural sun zeroes the glare) against d3d11 (1203-0638 `sg-nops3`):
     native Vulkan and D3D12 (1203-0649 `sg-final`) match around the sun within run-to-run exposure (D3D12 "sun" rings 153.5 /
     136.8 / 112.5 against 153.6 / 137.0 / 112.8), first person once, no glare facing away; before, native had no sun at all
-    (1203-0606 `sg-before`). The sun's query now counts (5819 samples facing the sun). **Check:** guest+sun-glare matches d3d11
-    (the query fix reaches guest too), and the eave shot's partial occlusion (native's glare is a little dimmer there).
+    (1203-0606 `sg-before`). The sun's query now counts (5819 samples facing the sun). Guest's sun query counts too now (1203-0653 `sg-final-ps`,
+    up to 5819 samples). **Check:** guest+sun-glare against d3d11 (with Physical Sky off it never loaded, three times, before
+    and after the fix), and the eave shot's partial occlusion (native's glare is a little dimmer there).
 
 -   **Land quads drew without seams for 1-30 frames after a neighbour's land loaded** (lead loadframes, `plans/loadframes.md`).
     Loading a land record rebuilds its quads and their neighbours, and the rebuilt quad's new weights view had no binding, so its
