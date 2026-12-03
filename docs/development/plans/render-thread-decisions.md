@@ -2846,3 +2846,11 @@ pushes until the user is back.
      resolved to presui's on/off handling with the rename). Merge check (targeted; the lead ran interp-walk on/off by setting
      and switch, camfix-device with each mouse source, guest and d3d11 quick): build, non-unity build, native-vulkan
      interp-walk (cam d2 0.375); passed.
+376. **loadframes: after-load seams and terrain mip warnings** ([loadframes.md](loadframes.md)).
+     A rebuilt land quad (a land record load rebuilds its neighbours too) keeps drawing its last complete seam value until
+     the new resources' textures are bound (31860a366); a brand-new quad still waits for its first binding, as d3d11 does.
+     GetTerrainLayerMipLevel returns once, so its 12 X4000 warnings are gone (2c492c747; optimized DXBC is the same program).
+     The after-load arm pose needs two games loading at once and the player's records stay smooth, so it enters in
+     FrameValues or later; the GPU room resolve is designed, not built (26 files, five shader families, 1-3 frames per
+     interior load). New cs-test config loadframes. Director merge d6ceeecec. Merge check (targeted; the lead ran guest, native-vulkan
+     and native-d3d12 quick on the same tree): build, non-unity build; passed.
