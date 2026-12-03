@@ -82,8 +82,40 @@ Stage `presclock` (cs-test runs under C:/Modding/CS-AB/runs, prefix 1202-22). Al
 | update-cap240 (u240, u240b, u240off) | first run failed the turn shot (view direction differs from the reference); rerun on and off both passed: a flaky turn amount, not the blend. Main period 4.2 ms, delay 5 ms; lane margin 4.5-5.3 ms (the async tail) |
 | guest+quick, d3d11+quick (m2qg, m2qd) | passed (unchanged modes) |
 
-Pending: phase 0's per-Present columns and second-difference score (presmeasure). The camfix bursts measure image change,
-not position steps, so they are not the score.
+The camfix bursts measure image change, not position steps, so they are not the score.
+
+## Score (interp-walk + smooth.py, after merging presmeasure)
+
+`StallProbe::OnPresentationAlpha(camera alpha, lane newest-pair alpha)` is called once a render in `TakeDrawn` while the clock is
+active. On and off ran back to back on stage presclock (git 03170c613).
+
+| Run | Rates | cam d2 / uneven / still | player d2 / still | player-cam d2 / saw | npc-cam d2 / saw |
+|---|---|---|---|---|---|
+| 1202-230144 iw-def-on | defaults | **0.43 / 0.14 / 0.0%** | 5.53 / 59% | 5.53 / 11.3 | 5.05 / 8.7 |
+| 1202-230238 iw-def-off | defaults | 5.23 / 1.19 / 59.1% | 5.49 / 59% | 1.73 / 11.1 | 4.29 / 13.6 |
+| 1202-230331 iw-l20-on | cap 30, lane 20, uncapped | **9.93 / 0.33 / 1.7%** | 7.43 / 80% | 12.95 / 68.1 | 12.74 / 61.3 |
+| 1202-230437 iw-l20-off | cap 30, lane 20, uncapped | 11.68 / 1.68 / 80.2% | 7.32 / 80% | 10.01 / 56.6 | 12.24 / 55.1 |
+
+- The camera's still share drops to 0-2% and uneven to 0.1-0.3 at both rates. d2 drops 12x at defaults.
+- Body minus camera rises, as expected while the rows still step (phase 3).
+- At cap 30, cam d2 stays near 10. The CSV shows why: the alpha ramps evenly (0.2 a render), and the remaining spikes (4.6 units
+  against 2.2 a render) are exactly the renders where the drawn yaw steps (0.03-0.05 rad, game-driven heading changes on the
+  route, no look input). Third person's eye is pivot + newest rotation x offset, so a 30 Hz rotation step swings the eye around
+  the orbit. That follows from "rotation immediate" (decision 1). Blending the game-driven part of rotation (turns that late
+  look does not supply) would remove it; that is the user's call.
+- Using the snapshot's game time instead of the capture time as the main source time changed nothing (runs 1202-231339,
+  1202-231231); the capture time stays, as the plan says.
+
+## camfix-turn third-turn spike (lane 20, cap 30)
+
+| Build | Runs | third-turn spike |
+|---|---|---|
+| org_integration c1a963629 (no presclock), stage presclock-oi | 1202-230543 oi-ct, oi-ct2 | 19.4 (0 tiles), 22.9 (30 tiles) |
+| presclock, CS_MOTION_INTERP=0 | 1202-225006 m2ctoff, 1202-231432 ct3off | 67.9 (969 tiles), 9.3 (2 tiles) |
+| presclock, on | 1202-224709 m2ct, 1202-231557 ct3on | 62.4 (975 tiles), 57.3 (2 tiles) |
+
+It is in org_integration too, and it varies run to run from 9 to 68 in every build. Two runs each cannot tell whether it comes
+from inputthread or whether the blend makes it larger.
 
 ## Proposed decision line
 
