@@ -2925,3 +2925,15 @@ pushes until the user is back.
      native unchanged. Both Vulkan modes read about 5 brighter near the sun than D3D11 and native D3D12 (not exposure, the
      away shot matches): lead vksun. Director merge d2eeca665. Merge check (targeted; the lead ran sun-glare in all four
      modes on the same code): build, non-unity build; passed.
+385. **refrtoggle: a reference's parts switch to refraction together** ([refrtoggle.md](refrtoggle.md)). The first refraction
+     toggle's "pink, untextured" parts were the player's bare skin under armour that had already turned: each part kept its
+     opaque binding until its own refraction key built (MergeJoin's per-part readiness), and the armour's keys built first.
+     Coordinator::RefractionGroupWaits keeps a ready part staged while another staged part with the same moveKey still waits;
+     the last admission re-queues them all, and after 600 scene frames a part switches alone. New test switch
+     CS_DCLF_COLD_REFRACTION_MS (dclf.cold_refraction_ms) leaves refraction keys out of the startup step and starts their
+     builds late on their own thread, since a warm manifest hides the defect. Left: a cold toggle still waits for the keys'
+     Lighting pipelines, which refraction never draws. Director merge a685a99eb (MainPipelines.cpp conflict with 383's
+     background queue resolved: one completion, the background handle on the normal path, the cold delay only for play's
+     builds). Merge check (targeted; the lead ran cold and warm in native Vulkan, guest and native D3D12, and D3D11): build,
+     non-unity build, native-vulkan refraction-toggle cold at 8 s (on1 whole, on1late and on2 invisible, off2 whole; looked at)
+     and guest refraction-toggle; passed.
