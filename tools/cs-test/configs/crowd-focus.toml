@@ -1,0 +1,150 @@
+# crowdshadow.md: NPC self-shadowing in crowd-anim's scene with Focus Shadows on and off. 80 melee bandits stand and animate
+# at the player (combat AI off) in sunlight, third person. Bursts with focus shadows on, off and on again while they animate,
+# then the same with animation stopped (sgtm), so a flicker that follows the focus target set (the nearest actors, which
+# change as they move) is told apart from one that does not. Compose it with a mode: native-vulkan+crowd-focus,
+# guest+crowd-focus, d3d11+crowd-focus; add --set cs.motion_interp=false to compare without presentation blending.
+extends = ["base"]
+
+[run]
+timeout_s = 360
+
+# crowd-anim's rates: no frame limit, no update-rate cap.
+[game]
+uncapped = true
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[saved_settings.Advanced]
+"Update Rate Cap" = 0
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.placeatme 1bcd8 40"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "console"
+arg = "player.placeatme 1bcd8 40"
+
+# The placed actors settle (they spawn on top of each other and push apart).
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 8
+do = "shot"
+arg = "crowd"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "burst"
+arg = "on-anim:120"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "VolumetricShadows.FocusShadows=false"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "burst"
+arg = "off-anim:120"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "VolumetricShadows.FocusShadows=true"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "burst"
+arg = "on-anim2:120"
+
+# Animation stopped: the actors hold their pose, so the focus targets stay put.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "sgtm 0.0001"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "burst"
+arg = "on-still:120"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "VolumetricShadows.FocusShadows=false"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "burst"
+arg = "off-still:120"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["crowd"]
+
+# The animating crowd's own motion scores up to about 3.5 with focus shadows off; an NPC switching between its focus map and the
+# cascades for a frame scored 16-32 (crowdshadow.md).
+[expect.flicker]
+max_spike = 10
+max_tiles = 4
