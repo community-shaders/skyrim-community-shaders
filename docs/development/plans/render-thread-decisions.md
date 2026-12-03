@@ -2892,3 +2892,10 @@ pushes until the user is back.
      dir3 at 4e9985bf6). No change; grass-fire stays as the four-mode grass comparison, and an "Accepted differences" entry
      records it. watergap (no merge): the river gap was measured again and Skylighting ruled out; the composite's inputs are
      next (lead watergap2), notes in the defect entry.
+381. **texxform: texture transforms before the Z-prepass are not a defect** ([texxform.md](texxform.md)). No epoch before
+     main.depth reads the main material rows in guest, native Vulkan or native D3D12: the reflection and first-person depth
+     run inside main.depth after texture-transforms.apply (the logged epoch order matches in all three modes), and the
+     shadow/occlusion epoch reads the shadow rows, whose latch carries no animated rows. ResolveSchedule already refuses an
+     install that places the animated-rows pass anywhere else, and every latch takes the one blended backing per render, so
+     the reflection draws the main view's blended values. The entry moved to accepted differences; a readback of the copy
+     joins the material-row readback entry. Docs only. Director merge 0a2d8788f. Merge check: none needed (no code).
