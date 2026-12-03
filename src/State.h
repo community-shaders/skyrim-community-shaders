@@ -73,7 +73,9 @@ public:
 	bool enableDeveloperMode = false;  ///< Explicit developer mode toggle; also enabled when log level is debug/trace.
 	// Guarded by shaderDefinesMutex; read it through GetDefinesString().
 	std::string shaderDefinesString = "";
-	std::shared_ptr<const std::vector<std::pair<std::string, std::string>>> shaderDefines = std::make_shared<const std::vector<std::pair<std::string, std::string>>>();  // data structure to parse string into; needed to avoid dangling pointers
+	std::shared_ptr<const std::vector<std::pair<std::string, std::string>>> shaderDefines = std::make_shared<const std::vector<std::pair<std::string, std::string>>>();  // the user's defines, then the feature defines; needed to avoid dangling pointers
+	std::vector<std::pair<std::string, std::string>> userShaderDefines;  // parsed from shaderDefinesString
+	std::vector<std::string> featureShaderDefines;                       // set by features through SetFeatureDefine()
 	std::mutex shaderDefinesMutex;
 
 	double smoothDrawCalls[RE::BSShader::Type::Total + 1];
@@ -319,6 +321,14 @@ public:
 	 * @param defines Semicolon-separated define string (e.g. "FOO=1;BAR=2").
 	 */
 	void SetDefines(std::string defines);
+	/**
+	 * @brief Adds or removes a feature's own define. Feature defines are compiled after the user's, but are not
+	 * part of the user's Shader Defines setting, so they are never saved or shown in it.
+	 * @param name The define's name, compiled without a value.
+	 * @param enabled Whether the define is added or removed.
+	 */
+	void SetFeatureDefine(std::string_view name, bool enabled);
+	/** @brief The defines every shader compiles with: the user's, then the feature defines the user did not set. */
 	std::shared_ptr<const std::vector<std::pair<std::string, std::string>>> GetDefines();
 	/** @brief Returns a copy of the normalized define string; safe to call from any thread. */
 	std::string GetDefinesString();
@@ -731,6 +741,9 @@ private:
 	/// GetName() of each feature whose settings differ from the last save or load.
 	std::unordered_set<std::string> changedFeatures;
 	bool coreSettingsChanged = false;
+
+	/** @brief Rebuilds shaderDefines from the user's and the feature defines; the caller holds shaderDefinesMutex. */
+	void PublishShaderDefines();
 	/// The core sections as last saved or loaded; partial saves patch it.
 	nlohmann::json savedCore;
 
