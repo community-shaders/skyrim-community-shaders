@@ -137,16 +137,16 @@ float3 CalculateWindDisplacement(VS_INPUT input, float windTimer)
 }
 
 #	ifdef GRASS_LIGHTING
-// Grass meshes are rooted at the model origin.
+// The bounds fallback marks the canopy fully exposed.
 float GetCanopyHeight(VS_INPUT input, float canopyHeight)
 {
-	return saturate(input.Position.z / max(canopyHeight, 1.0));
+	return canopyHeight < 0.0 ? 1.0 : saturate(input.Position.z / max(canopyHeight, 1.0));
 }
 
 // A pivot below the root gives the clump a dome-shaped normal field.
 float3 GetClumpNormal(VS_INPUT input, float3x3 world3x3, float canopyHeight)
 {
-	return mul(world3x3, input.Position.xyz + float3(0, 0, 0.5 * max(canopyHeight, 1.0)));
+	return mul(world3x3, input.Position.xyz + float3(0, 0, 0.5 * max(abs(canopyHeight), 1.0)));
 }
 
 float4 GetMSPosition(VS_INPUT input, float3x3 world3x3)
