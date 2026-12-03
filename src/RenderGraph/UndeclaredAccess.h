@@ -45,7 +45,7 @@ namespace RenderGraph::UndeclaredAccess
 	/** @brief Notes a_resource as immutable after creation, made with its contents and only read. Its creator calls it while On(). */
 	void NoteImmutable(const std::shared_ptr<org::Resource>& a_resource);
 
-	/** @brief Notes a_resource as a host feedback buffer, written by shaders unordered and read only by the CPU, so nothing needs ordering.
+	/** @brief Notes a_resource as a feedback buffer, written by shaders unordered and read by the CPU or a copy whose words need no ordering.
 	*  Only for buffers made for that use. Its creator calls it while On(). */
 	void NoteHostFeedback(const std::shared_ptr<org::Resource>& a_resource);
 

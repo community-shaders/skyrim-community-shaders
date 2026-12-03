@@ -78,9 +78,15 @@ demand, which is why that rule's wait is short. Their distance demand exists, bu
 The finest of the two wins, after the budget's pull-back. The render thread's only part is a position, a direction and two ratios per frame, in a
 commit hook.
 
-**Feedback's cost.** The shader writes straight to host-visible memory through a device address in the material row, so there is no pass,
-copy or fence. Only one pixel in 64 writes, on a pattern that moves each frame. Writes are not atomic: a value lost to a race comes back on a
-later frame. It is compiled in only when streaming is on, so a run without streaming keeps its shaders and pipelines. Both toggles apply live.
+**Feedback's path.** The shader writes a word per material slot in a video memory buffer, through a device address in the material row
+(`Core/Gpu/TextureFeedback.cpp`). Only one pixel in 64 writes, on a pattern that moves each frame. A word keeps the finest value of its epoch
+(64 frames, the pattern's period) and holds the epoch in its high 16 bits, so the CPU never clears it. Writes are not atomic: a value lost to
+a race comes back on a later frame. The colour epoch's last pass, `cs.dclf.texture-feedback-readback`, copies the 256 KiB of words into its
+run's region of a readback buffer. At the next colour commit of that run the copy is done, and the worker reads the newest such copy at its
+tick. A surface reports when its word is of the copy's epoch, the one before or the one after (a later copy tearing the read). Nothing waits,
+and no copy needs a fence or an order with the draws, since each word is valid alone. `dclf:tex-stats` logs how many copies the worker read
+and how many frames old they were. Feedback is compiled in only when streaming is on, so a run without streaming keeps its shaders and
+pipelines. Both toggles apply live; with Use Shader Feedback off the shaders still write and the worker ignores the words.
 
 Feedback runs on opaque Lighting only. It needs `[earlydepthstencil]`, or the store turns off early depth testing, and a draw that writes
 depth in colour and alpha-tests would then write depth for a fragment it discards. Alpha-tested and other shaders stay on the distance floor.

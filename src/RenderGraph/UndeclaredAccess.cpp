@@ -268,7 +268,7 @@ namespace RenderGraph::UndeclaredAccess
 	{
 		if (!a_resource.IsRenderGraphManaged() || NotedImmutable(&a_resource))
 			return;
-		// No GPU pass reads a host feedback buffer, so there is nothing for a declaration to order.
+		// A feedback buffer's words need no order between its writers and readers, so there is nothing for a declaration to order.
 		if (Noted(Feedbacks(), &a_resource))
 			return;
 		Raise(a_where, a_what, { "graph-managed", a_resource.GetName(), "an ORG resource the graph manages" });

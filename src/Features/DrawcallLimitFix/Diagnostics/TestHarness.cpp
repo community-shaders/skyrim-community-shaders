@@ -37,6 +37,7 @@
 #include "Vram/VramLedger.h"
 #include "Features/DrawcallLimitFix/Features/TextureStreaming/TextureStreaming.h"
 #include "TextureStreaming/Census.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/TextureFeedback.h"
 #include "TextureStreaming/Streamer.h"
 
 
@@ -62,6 +63,9 @@ namespace DCLF
 					stats.bytesRead >> 20, stats.noted, stats.feedbackReported, stats.feedbackFiner, stats.loadFailures, stats.safetyNetLoads, stats.storageFills, stats.passedThrough);
 				logger::info("[TextureStreaming] budget {} MiB (card {}, driver {}): {} used, {} of it in system memory, {} not windows ({} outside DXVK), {} allowed for windows, {} wanted, {} of that on screen; pulled back {:.2f} mips by distance, {:.2f} on screen",
 					stats.budgetBytes >> 20, stats.cardBytes >> 20, stats.driverBudgetBytes >> 20, stats.usedBytes >> 20, stats.overflowBytes >> 20, stats.otherBytes >> 20, stats.outsideBytes >> 20, stats.allowanceBytes >> 20, stats.wantedBytes >> 20, stats.visibleBytes >> 20, stats.distancePullback, stats.visiblePullback);
+				const auto readback = TextureFeedback::TakeReadbackStats();
+				logger::info("[TextureStreaming] feedback readback since the last report: {} copies read, {:.1f} frames old on average when read, {} at most", readback.reads,
+					readback.reads ? double(readback.ageFrames) / double(readback.reads) : 0.0, readback.maxAge);
 				logger::info("[TextureStreaming] left to the engine: {} loads, {} of them failed", stats.passedThrough, stats.engineFailures);
 				logger::info("[TextureStreaming] builds: {} first windows (read {} ms, create {} ms in all), {} later (read {} ms, create {} ms in all)", stats.baseBuilds, stats.baseReadMicroseconds / 1000,
 					stats.baseCreateMicroseconds / 1000, stats.otherBuilds, stats.otherReadMicroseconds / 1000, stats.otherCreateMicroseconds / 1000);
