@@ -12,6 +12,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/FrameAnchors.h"
+#include "Snapshot/PresentationClock.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalBytecode.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalProgramModel.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalPrograms.h"
@@ -1025,6 +1026,23 @@ namespace DCLF
 		for (std::uint32_t p = 0; p < 6; ++p)
 			camera.view.plane[p] = planes.plane[p];
 		camera.view.mask = planes.mask;
+		// The presentation blend draws the camera up to one main pass behind this one (Snapshot/PresentationClock.h): every plane moves
+		// out by the camera's travel since the last walk, so rooms at the edge of that view have their programs too.
+		float pad = 0.0f;
+		{
+			static Vec3 lastEye{};
+			static bool haveLast = false;
+			constexpr float kMaxPad = 256.0f;
+			if (Snapshot::PresentationClock::Enabled() && haveLast) {
+				const float dx = camera.eye.x - lastEye.x, dy = camera.eye.y - lastEye.y, dz = camera.eye.z - lastEye.z;
+				const float travel = std::sqrt(dx * dx + dy * dy + dz * dz);
+				pad = travel <= kMaxPad ? travel : 0.0f;
+			}
+			lastEye = camera.eye;
+			haveLast = true;
+		}
+		for (std::uint32_t p = 0; p < 6; ++p)
+			camera.view.plane[p][3] -= pad;
 		camera.relative = camera.view;
 		const auto& e = camera.eye;
 		for (std::uint32_t p = 0; p < 2; ++p)
@@ -1033,7 +1051,7 @@ namespace DCLF
 				camera.relative.plane[p][3] = n[3] - ((e.y * n[1] + n[0] * e.x) + e.z * n[2]);
 			}
 		for (std::uint32_t p = 2; p < 6; ++p)
-			camera.relative.plane[p][3] = 0.0f;
+			camera.relative.plane[p][3] = -pad;
 		// Judge the graph's planes before the walk, as the actor culler does (FUN_1414a8ba0). A linked pair needs its neighbour accepted.
 		if (graph)
 			ForList(graph, kGraphOccluders, [&](const void* a_occluder) {

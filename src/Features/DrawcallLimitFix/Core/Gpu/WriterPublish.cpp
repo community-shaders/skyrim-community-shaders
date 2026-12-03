@@ -547,6 +547,28 @@ namespace DCLF::WriterPublish
 				return true;
 			}
 
+			// The mount the player's body runs (its per-actor job on the main thread): it steps with the player. Null when none.
+			std::atomic<const void*> g_mainMount{ nullptr };
+
+			/** @brief The clock a_actor's record steps at (ActorRecord::clock). */
+			Simulation::Publication::Clock ClockOf(const RE::TESObjectREFR* a_actor, ActorSource a_source)
+			{
+				using Clock = Simulation::Publication::Clock;
+				if (a_source == ActorSource::Player3D || a_actor == RE::PlayerCharacter::GetSingleton())
+					return Clock::Main;
+				if (a_source == ActorSource::ActorJob) {
+					// Only the player's body runs a ridden mount's job on the main thread; a job thread runs every other actor's.
+					if (FrameAnchors::IsMainThread()) {
+						g_mainMount.store(a_actor, std::memory_order_relaxed);
+						return Clock::Main;
+					}
+					const void* mount = a_actor;
+					g_mainMount.compare_exchange_strong(mount, nullptr, std::memory_order_relaxed);
+					return Clock::Lane;
+				}
+				return a_actor == g_mainMount.load(std::memory_order_relaxed) ? Clock::Main : Clock::Lane;
+			}
+
 			/**
 			* @brief a_actor's record: every geometry FrameValues draws of it (the move key index under the actor), sampled now. On the
 			* thread that just wrote it, after the write.
@@ -562,6 +584,7 @@ namespace DCLF::WriterPublish
 				record->actor = a_actor;
 				record->formID = a_actor->GetFormID();
 				record->source = a_source;
+				record->clock = ClockOf(a_actor, a_source);
 				// The actor's last record: a surface nothing changed in is shared with it.
 				auto previous = Newest(a_actor);
 				if (previous && previous->formID != record->formID)
@@ -1052,8 +1075,11 @@ namespace DCLF::WriterPublish
 				}
 				if (batch.empty())
 					return;
-				for (auto& entry : batch)
+				const auto clock = FrameAnchors::IsMainThread() && Simulation::Lane::MainOnlyPass() ? Simulation::Publication::Clock::Main : Simulation::Publication::Clock::Lane;
+				for (auto& entry : batch) {
 					entry.second.seq = seq;
+					entry.second.clock = clock;
+				}
 				if (Simulation::Publication::Observes(Publication::Objects))
 					for (const auto& [geometry, record] : batch) {
 						CheckLate(geometry, record);

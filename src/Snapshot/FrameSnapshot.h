@@ -160,6 +160,26 @@ namespace Snapshot
 		const CameraView& Current(ViewId a_view) const { return current[static_cast<std::size_t>(a_view)]; }
 	};
 
+	/** @brief How the main camera is placed, for the presentation blend (Snapshot/FrameCamera.cpp). */
+	enum class CameraMode : std::uint8_t
+	{
+		Locked,       // a state that does not follow look input (furniture, vanity, killcam, free camera, transitions): position and rotation blend
+		FirstPerson,  // the eye blends
+		ThirdPerson   // third person or mounted: the pivot and the eye's offset from it in camera space blend
+	};
+
+	/** @brief The main camera at one capture, with what the presentation blend needs beside it. */
+	struct CameraSample
+	{
+		bool valid = false;
+		std::uint64_t id = 0;     // the game update's snapshot id it was captured in
+		std::int64_t timeNs = 0;  // steady_clock (QPC) nanoseconds at the capture
+		CameraView view{};
+		CameraMode mode = CameraMode::Locked;
+		bool hasPivot = false;  // third person: the state's camera anchor (late look's orbit pivot) was captured
+		RE::NiPoint3 pivot{};
+	};
+
 	/**
 	* @brief The per-feature block ids, one line per block. A block is a struct with `static constexpr BlockId kId` and an
 	* operator==, copied from game data by its feature's capture (Snapshot::RegisterCapture). Blocks are values: no engine
@@ -233,6 +253,8 @@ namespace Snapshot
 		std::uint64_t loadEpoch = 0;  // loading screens begun this session
 		MenuStates menus{};
 		Cameras cameras{};
+		CameraSample camera{};          // the main camera's sample at this capture (its view is cameras.Current(Main))
+		CameraSample previousCamera{};  // the previous published game update's sample: the camera blend's pair (invalid for the first)
 		bool interior = false;                                // the player's cell is an interior
 		bool worldLoaded = false;                             // the player has 3D and a parent cell: a frozen menu can draw the world behind it
 		bool firstPersonShown = false;                        // the player's first-person root is not hidden at the capture's start (Main::RenderPlayerView's test)

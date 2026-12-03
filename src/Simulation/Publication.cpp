@@ -43,6 +43,10 @@ namespace Simulation::Publication
 		std::array<Hooks, kFamilies> g_hooks{};
 		// Main thread.
 		std::uint64_t g_sealed = 0, g_version = 0;
+		// The sealed lane step's times (Step::time, seconds, sealNs).
+		double g_laneTime = 0.0;
+		float g_laneSeconds = 0.0f;
+		std::int64_t g_sealAt = 0;
 		std::shared_ptr<const Step> g_current;
 		std::atomic<std::shared_ptr<const Step>> g_newest;
 		std::atomic<std::uint64_t> g_seals{ 0 }, g_takes{ 0 }, g_made{ 0 }, g_sealNs{ 0 }, g_takeNs{ 0 };
@@ -53,6 +57,9 @@ namespace Simulation::Publication
 		{
 			auto step = std::make_shared<Step>();
 			step->id = g_sealed;
+			step->time = g_laneTime;
+			step->seconds = g_laneSeconds;
+			step->sealNs = g_sealAt;
 			bool changed = !g_current || g_current->id != g_sealed;
 			for (std::size_t f = 0; f < kFamilies; ++f) {
 				if (!g_hooks[f].take || GetMode() == Mode::Off)
@@ -112,11 +119,14 @@ namespace Simulation::Publication
 		g_hooks[static_cast<std::size_t>(a_family)] = a_hooks;
 	}
 
-	void Seal()
+	void Seal(float a_game, float a_real)
 	{
 		if (GetMode() == Mode::Off)
 			return;
 		const auto start = std::chrono::steady_clock::now();
+		g_laneTime += a_real;
+		g_laneSeconds = a_game;
+		g_sealAt = std::chrono::duration_cast<std::chrono::nanoseconds>(start.time_since_epoch()).count();
 		for (std::size_t f = 0; f < kFamilies; ++f)
 			if (g_hooks[f].beforeSeal)
 				g_hooks[f].beforeSeal();

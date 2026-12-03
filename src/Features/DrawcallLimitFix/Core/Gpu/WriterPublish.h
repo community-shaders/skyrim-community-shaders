@@ -182,6 +182,9 @@ namespace DCLF::WriterPublish
 		std::uint32_t formID = 0;     // the actor's form id
 		std::uint64_t seq = 0;        // publish order, across all actors
 		ActorSource source = ActorSource::ActorJob;
+		// The rate its values step at: Main for the player and the mount the player's body runs, Lane for every other actor. Set by
+		// Publish from the actor, not the thread: the main thread also republishes lane actors at the sync point.
+		Simulation::Publication::Clock clock = Simulation::Publication::Clock::Lane;
 		std::vector<ActorGeometry> geometries;  // by geometry address
 		std::vector<std::array<float, 4>> palette;
 		std::vector<RE::NiTransform> bones;  // observe only
@@ -341,6 +344,9 @@ namespace DCLF::WriterPublish
 		bool moving = false;             // world differs from the previous world the draw uses
 		bool drawnIsWorld = false;       // the draw's previous world is the current one (LOD)
 		ObjectSource source = ObjectSource::WorldPass;
+		// The rate its values step at: Main for a main-thread write in a pass that runs no lane step, Lane otherwise (the lane's jobs,
+		// and the main thread's own lane work: projectiles, the sync point).
+		Simulation::Publication::Clock clock = Simulation::Publication::Clock::Lane;
 	};
 
 	/** @brief The material controllers that publish a property's controlled shading inputs, at their SWF call events' POST (slot 0x27). */
