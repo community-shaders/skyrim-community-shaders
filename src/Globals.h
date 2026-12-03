@@ -35,6 +35,7 @@ class ViewAtmosphere;
 struct WaterEffects;
 struct PerformanceOverlay;
 struct WetnessEffects;
+struct WindFeature;
 struct ExtendedTranslucency;
 struct Upscaling;
 class Profiler;
@@ -133,6 +134,7 @@ namespace globals
 		extern WaterEffects waterEffects;
 		extern PerformanceOverlay performanceOverlay;
 		extern WetnessEffects wetnessEffects;
+		extern WindFeature wind;
 		extern ExtendedTranslucency extendedTranslucency;
 		extern Upscaling upscaling;
 		extern HDRDisplay hdrDisplay;

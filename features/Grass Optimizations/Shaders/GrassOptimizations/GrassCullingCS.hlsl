@@ -48,7 +48,24 @@ cbuffer CullParams : register(b0)
 	float NDCDepthAtInfinity;
 
 	float NDCDepthNumerator;
-	float3 _pad0;
+	// Gust strength 0-2, flutter gain 0-2, shake phase now and last frame (radians); see GrassOptimizations CullParamsCB.
+	float Gust;
+	float Flutter;
+	float FlutterPhase;
+
+	float FlutterPrevPhase;
+	// Gust front: unit wind direction and seconds of delay per world unit (0 = no sweep).
+	float3 FrontParams;
+
+	// Gust envelope at now - 8 s .. now + 8 s, 64 samples (kGustTableSize / kGustTableHalfWindow in GrassOptimizations.h).
+	float4 GustTable[16];
+
+	// Scale of the rolling ripple, 0-1 (lowered in storms).
+	float RippleScale;
+	// Storm waves: weight 0-1 and irregularity 0-1 (the storm wave time is per bucket).
+	float StormWave;
+	float StormVariation;
+	float _pad2;
 };
 
 // CullBucketCB fields followed by the dispatch range.
@@ -77,12 +94,30 @@ struct CullBucket
 	float3 CanopyHeights;
 	// Lowest alpha threshold among depth-writing draws.
 	float AlphaTestRef;
-	uint2 _entryPad0;
+	// Storm wave time now and last frame, wrapped on the CPU (kStormTimerWrap in GrassOptimizations.h).
+	float StormTimer;
+	float StormPrevTimer;
 	// Buckets are sorted by DispatchStart for lookup.
 	uint DispatchStart;
 	uint _entryPad1;
 };
 StructuredBuffer<CullBucket> Buckets : register(t4);
+
+// The vanilla wave with a random length and height: slow sines with unrelated frequencies warp the phase and vary the height along the
+// travel direction. Every sine here repeats every 200 pi of the timer, which the CPU wrap relies on (kStormTimerWrap).
+float StormWindScalar(float2 localXY, float timer, float variation)
+{
+	float u = (localXY.x + localXY.y) * -0.0078125 + timer;
+	// The warp stretches and squeezes the wave locally (wavelength about 0.6x to 2.4x). Its slope stays under 0.6, so the phase
+	// always rises and the wave never folds back on itself.
+	u += variation * 1.1 * (sin(0.23 * u + 1.3) + 0.5 * sin(0.61 * u + 4.1));
+	const float phase = 0.4 * u;
+	float sine, cosine;
+	sincos(phase, sine, cosine);
+	const float v = (sin(Math::PI * sine) + sin(Math::TAU * sine)) * 0.3 + 0.2 * cos(Math::PI * cosine);
+	const float amp = 1.0 + variation * (0.4 * sin(0.37 * u + 0.7) + 0.3 * sin(0.83 * u + 2.9));
+	return v * amp;
+}
 
 cbuffer DispatchParams : register(b1)
 {
@@ -320,6 +355,35 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 		flags |= GrassInstance::FlagSimpleShading;
 
 	wind = float2(GrassInstance::WindScalar(data1.xy, Bucket.TimeBase * Bucket.WavePeriod), GrassInstance::WindScalar(data1.xy, Bucket.PrevTimeBase * Bucket.WavePeriod));
+	[branch] if (StormWave > 0.001)
+	{
+		// In storms the waves are faster and irregular, blended in with storminess.
+		const float2 stormWind = float2(StormWindScalar(data1.xy, Bucket.StormTimer, StormVariation), StormWindScalar(data1.xy, Bucket.StormPrevTimer, StormVariation));
+		wind = lerp(wind, stormWind, StormWave);
+	}
+
+	// Gust at this instance: the gust table shifted by how far downwind of the camera it is, so a gust sweeps across the land.
+	const float delay = dot(dv.xy, FrontParams.xy) * FrontParams.z;
+	const float tablePos = clamp((8.0 - delay) * (63.0 / 16.0), 0.0, 63.0);
+	const uint t0 = (uint)tablePos;
+	const uint t1 = min(t0 + 1, 63u);
+	const float gustHere = lerp(GustTable[t0 >> 2][t0 & 3], GustTable[t1 >> 2][t1 & 3], frac(tablePos)) * Gust;
+
+	// A gust leans the grass along the wind and flattens the ripple while it lasts; it eases back when the gust passes.
+	const float gustKeep = 1.0 - 0.5 * saturate(gustHere);
+	wind = wind * (RippleScale * gustKeep) + gustHere * 0.9;
+
+	// Flutter: fast shaking along the wind during the gust only. Each instance has its own phase from its position.
+	const float flutterHere = saturate(gustHere) * Flutter;
+	[branch] if (flutterHere > 0.001)
+	{
+		const float instancePhase = frac(sin(dot(data1.xy, float2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
+		const float2 phase = float2(FlutterPhase, FlutterPrevPhase) + instancePhase;
+		wind += flutterHere * 0.35 * (0.6 * sin(phase) + 0.4 * sin(3.0 * phase + instancePhase));
+	}
+
+	// Vanilla grass wind is about +/-0.8. The default storm gust reaches about 1.5; this only catches every slider at its maximum together.
+	wind = clamp(wind, -2.0, 2.0);
 
 	return tier;
 }

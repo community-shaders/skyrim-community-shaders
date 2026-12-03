@@ -1,6 +1,7 @@
 #include "Features/GrassLighting.h"
 #include "Features/GrassOptimizations.h"
 #include "Features/LinearLighting.h"
+#include "Wind.h"
 
 #include <bit>
 
@@ -62,7 +63,11 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 
 	GrassPerGeometry geometry{};
 	std::memcpy(geometry.fogNearColor, fogNearColor, sizeof(geometry.fogNearColor));
-	geometry.windVector[2] = std::min(*grassWindAmount, 60.0f) * *windGrassMultiplier;
+	// Grass sways up to this much more in a full storm than in calm weather (boost 0-2; clamped in case a saved file holds anything else).
+	// Done here, not in the grass vertex shader: that stage already uses register b5 for Grass Collision.
+	const auto& wind = Wind::Get();
+	const float stormBoost = std::clamp(settings.WindStormBoost, 0.0f, 2.0f);
+	geometry.windVector[2] = std::min(*grassWindAmount, 60.0f) * *windGrassMultiplier * (1.0f + stormBoost * wind.storminess);
 	geometry.scaleMask[2] = 1.0f;
 
 	if (auto* sunLight = GetSunLight()) {
@@ -88,8 +93,9 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 		const auto& draw = bucket->drawResources.key.draw;
 
 		data.geometry = geometry;
-		data.geometry.windVector[0] = draw.windDirection[0];
-		data.geometry.windVector[1] = draw.windDirection[1];
+		// Lean with the shared wind (same direction as rain, snow and Tree Wind) instead of the engine's fixed vector.
+		data.geometry.windVector[0] = settings.WindFollowShared ? wind.direction.x : draw.windDirection[0];
+		data.geometry.windVector[1] = settings.WindFollowShared ? wind.direction.y : draw.windDirection[1];
 		data.geometry.scaleMask[0] = data.geometry.scaleMask[1] = draw.uniformScale ? 1.0f : 0.0f;
 		data.material = bucket->drawResources.key.material.constants;
 
@@ -140,7 +146,10 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 		};
 
 		data.cull = cull;
-		cullEntries.push_back({ .cull = cull });
+		const auto stormTimer = [&](float a_base, double a_extra) {
+			return static_cast<float>(std::fmod((static_cast<double>(a_base) + a_extra) * static_cast<double>(draw.wavePeriod), kStormTimerWrap));
+		};
+		cullEntries.push_back({ .cull = cull, .stormTimer = stormTimer(timeBase, stormTimeExtra), .stormPrevTimer = stormTimer(prevTimeBase, stormTimeExtraPrev) });
 		++slot;
 	}
 
