@@ -351,6 +351,10 @@ public:
 	* new ShaderGeneration adopts the rebuilt graphs (RenderGraph/PipelineVersions.h).
 	*/
 	static void RequestShaderReload(std::string_view a_changedFile = {}, bool a_force = false);
+	/** @brief Render thread. Asks for the live pipelines whose shaders read a define changed between two State defines revisions to be built again. */
+	static void RequestDefinesReload(std::uint64_t a_from, std::uint64_t a_to);
+	/** @brief Any thread. No defines reload is being asked for, no reload runs, and the frames bind the newest pipeline versions. */
+	static bool DefinesReloadSettled();
 	/** @brief Any thread: the next a_epochs completed epochs log each graphics timestamp range in GPU order ("[TSDUMP]"). */
 	static void RequestTimestampDump(std::uint32_t a_epochs);
 
@@ -405,6 +409,8 @@ private:
 	std::uint64_t buildPointsAtSeal = 0;  // buildPoints at the last SealPresented
 	std::uint64_t pipelineGenerationPublished = 0;  // the registry's newest generation its Service published. Render thread
 	std::uint64_t pipelineGenerationRaised = 0;     // the last ShaderGeneration that ServicePipelineReload wrote. Render thread
+	double reloadProgressLoggedAt = 0.0;           // the running reload's age at its last progress line. Render thread
+	std::uint64_t definesRevisionSeen = 0;          // State's defines revision at ServicePipelineReload's last call. Render thread
 	Segment segment = Segment::Count;
 	bool attempted = false;
 	FrameConfig frameConfig;  // ConfigureFrame's (frameConfigured)

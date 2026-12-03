@@ -201,6 +201,8 @@ namespace RenderGraph::TestSupport
 				const auto reload = registry->LastReload();
 				return reload.serial > harness.reloadSerial && (reload.rebuilt == 0 || RenderGraph::PipelineVersions::Adopted() >= reload.generation);
 			});
+			// "defines" waits until a Shader Defines change's reload finished and a frame revision adopted its pipeline generation.
+			::Testing::RegisterWait("defines", [] { return RenderGraphRuntime::DefinesReloadSettled(); });
 			// "nvperf" waits until the last capture is done or failed.
 			::Testing::RegisterWait("nvperf", [] {
 				auto& harness = OrgHarness();

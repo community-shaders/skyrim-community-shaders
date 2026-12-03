@@ -2,12 +2,18 @@
 # not read; the visualisation is switched on and off through setting steps, and LLF adds or removes only its LLFDEBUG define.
 # The log should show "Shader Defines compiled: CS_USER_DEFINE=1" at startup, then "CS_USER_DEFINE=1;LLFDEBUG" and
 # "CS_USER_DEFINE=1" again, and the user's "Shader Defines" in SettingsUser.json is unchanged after the run.
-# Shots: "off" plain, "vis" with the light limit colours, "off-again" plain.
-# Compose it: d3d11+llf-vis-defines, guest+llf-vis-defines, native-vulkan+llf-vis-defines.
+# In the graph modes each change rebuilds the live pipelines built from the files that read LLFDEBUG (Lighting.hlsl, Effect.hlsl,
+# RunGrass.hlsl) off the render thread; the "defines" wait holds until a frame revision adopted them. With the private cache the
+# first change compiles DCLF's Lighting set cold: 100-200 s on native D3D12, 500 s on native Vulkan and over 900 s in guest with
+# other builds on the CPUs, hence the long wait and timeout. The way back hits the store (7-16 s).
+# Shots: "off" plain; "vis" on the adopting frame and "vis-later" 120 frames on, with the light limit colours (the adopting frame
+# can still show the old pipelines); "off-again" and "off-later" the same for the way back (d3d11 compiles on demand, so its
+# "off-again" can still show the colours).
+# Compose it: d3d11+llf-vis-defines, guest+llf-vis-defines, native-vulkan+llf-vis-defines, native-d3d12+llf-vis-defines.
 extends = ["base"]
 
 [run]
-timeout_s = 420
+timeout_s = 2400
 
 [build]
 shader_cache = "private"
@@ -32,9 +38,17 @@ arg = "LightLimitFix.EnableLightsVisualisation=true"
 
 [[steps]]
 at = "previous"
-frames = 600
+frames = 120
 do = "shot"
 arg = "vis"
+wait = "defines"
+wait_s = 1500
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "vis-later"
 
 [[steps]]
 at = "previous"
@@ -44,9 +58,17 @@ arg = "LightLimitFix.EnableLightsVisualisation=false"
 
 [[steps]]
 at = "previous"
-frames = 600
+frames = 120
 do = "shot"
 arg = "off-again"
+wait = "defines"
+wait_s = 1500
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "off-later"
 
 [[steps]]
 at = "previous"
@@ -55,4 +77,4 @@ do = "exit"
 
 [expect]
 reach = "world-ready"
-shots = ["off", "vis", "off-again"]
+shots = ["off", "vis", "vis-later", "off-again", "off-later"]

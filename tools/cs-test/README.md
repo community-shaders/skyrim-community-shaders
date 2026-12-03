@@ -203,6 +203,8 @@ A step after a coc or a `load` is anchored at that load's `world-ready` instead 
   `timeouts.step_wait`): `step N: waited 60 s for world-ready after the previous step, and no load started` (a coc to where
   the player already stands moves nothing, so it is not seen as a load). Through boot, compiling, a load or a menu the phase
   timeouts time the wait.
+- `wait = "defines"` holds until a Shader Defines change's pipeline rebuild finished and a frame revision adopted it (graph
+  modes; passes at once in d3d11).
 - `wait = "elapsed"` is a pause: the step holds until `wait_s` seconds (required) have passed since it began waiting, for a
   mark a fixed time after a milestone rather than a number of updates (sched-census's `still`).
 - A step after a `shot` holds until the shot is saved (timeout as for `await`). A run's first shot waits several frames for
