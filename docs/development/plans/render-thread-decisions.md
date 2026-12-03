@@ -2802,3 +2802,17 @@ pushes until the user is back.
      ba05f62bc. Merge check (targeted; the lead ran first-person-switch, mvec-turn, cadence-still, cadence-drop-cells,
      lane-combat, native-interior, crowd-anim, guest and d3d11 quick): build, native-vulkan interp-walk (player d2 0.47,
      player minus eye 0.26); passed.
+372. **presrot: game-driven camera rotation blends; third-person latch after main-only passes** ([presrot.md](presrot.md);
+     user call 2026-12-02, amends the plan's "rotation immediate"). Late look's capture splits each pass's heading change into
+     consumed counts times gain and the game's remainder, summed per run (a lock, mode change or game turn over 0.2 rad ends
+     the run and is drawn at once); the render side turns the newest rotation back by the remainder beyond the blended pair
+     before placing the eye, then late look adds newer input. Pitch is not split. The split runs with Late Look off too.
+     interp-walk at cap 30 + lane 20: camera d2 6.95 off -> 0.84 on, player minus eye 3.17 -> 0.86 (smooth.py now splits at
+     drawn-heading cuts over 0.3 rad: the route's scripted SetHeading turns, which were also phase 3's 4 clock resets).
+     Separate fix: late look's third-person heading latch skips simulation-lane main-only passes, where the chased camera
+     received two polls at once; at lane 20 the residual went 0.60/0.90 -> 0.000/0.001 deg, late look no longer switches
+     itself off, and the camfix-turn third-turn spike went 9-68 -> 4-8 (it was in every build, before the input thread too).
+     Open: at cap 60 + lane 40 the camfix-turn third-turn burst spikes ~29 at the left edge (73-104 flickering tiles) with
+     interpolation on and off alike and residual 0.000, so it is neither the blend nor the latch. Director merge 89a60ff63.
+     Merge check (targeted; the lead ran interp-walk at both rates, camfix-turn, camfix-device, latency-look, three quicks):
+     build, non-unity build, camfix-turn at cap 30 + lane 20 (spike 5.3) and at lane 40 (above); passed.
