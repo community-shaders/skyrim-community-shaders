@@ -2816,3 +2816,9 @@ pushes until the user is back.
      interpolation on and off alike and residual 0.000, so it is neither the blend nor the latch. Director merge 89a60ff63.
      Merge check (targeted; the lead ran interp-walk at both rates, camfix-turn, camfix-device, latency-look, three quicks):
      build, non-unity build, camfix-turn at cap 30 + lane 20 (spike 5.3) and at lane 40 (above); passed.
+373. **edgespike: the lane-40 camfix-turn edge burst is a cart wheel, not a defect** ([edgespike.md](edgespike.md); closes
+     372's open item). The third-turn burst at cap 60 + lane 40 (~29 at the left edge) is a cart wheel's thin near rim moving
+     24 px a snapshot (14 px for the background, third-person parallax) out through the edge tiles in even steps, so
+     flicker.py scores each cell dark for one snapshot. Repeated renders of a snapshot are identical. The default lane at cap 60
+     scores the same (19-28.5 in older runs); cap 30 bursts end before the rim arrives, which made it look lane-specific. No
+     code change. Director merge (docs only; checked the lead's crops); no runs.
