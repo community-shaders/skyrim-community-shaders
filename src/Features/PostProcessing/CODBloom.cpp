@@ -45,7 +45,7 @@ void CODBloom::DrawDebugSection()
 {
 	Util::SectionCard card("##CODBloomMips", ICON_TI_SPARKLES, T("feature.post_processing.codbloom.debug_card_mips", "Bloom Mips"));
 	static int mip = 0;
-	ImGui::SliderInt(T("feature.post_processing.codbloom.debug_mip_level", "Debug Mip Level"), &mip, 0, (int)s_BloomMips - 1, "%d", ImGuiSliderFlags_NoInput | ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SliderInt(T("feature.post_processing.codbloom.debug_mip_level", "Debug Mip Level"), &mip, 0, (int)mipCount - 1, "%d", ImGuiSliderFlags_NoInput | ImGuiSliderFlags_AlwaysClamp);
 	Util::SettingHint(T("feature.post_processing.codbloom.debug_mip_hint", "Shows one mip of the bloom texture, from full size down to the smallest."), false);
 	if (texBloomMipSRVs[mip] && texBloom)
 		ImGui::Image(texBloomMipSRVs[mip].get(), { texBloom->desc.Width * .2f, texBloom->desc.Height * .2f });
@@ -90,7 +90,10 @@ void CODBloom::SetupResources()
 			.Texture2D = { .MostDetailedMip = 0, .MipLevels = 1 }
 		};
 
-		texDesc.MipLevels = srvDesc.Texture2D.MipLevels = s_BloomMips;
+		mipCount = Util::MipChainLength(texDesc.Width, texDesc.Height, s_BloomMips);
+		texBloomMipSRVs = {};
+		texBloomMipRTVs = {};
+		texDesc.MipLevels = srvDesc.Texture2D.MipLevels = mipCount;
 		texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
 		texDesc.MiscFlags = 0;
 
@@ -98,7 +101,7 @@ void CODBloom::SetupResources()
 		texBloom->CreateSRV(srvDesc);
 
 		// SRV for each mip
-		for (uint i = 0; i < s_BloomMips; i++) {
+		for (uint i = 0; i < mipCount; i++) {
 			D3D11_SHADER_RESOURCE_VIEW_DESC mipSrvDesc = {
 				.Format = texDesc.Format,
 				.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D,
@@ -108,7 +111,7 @@ void CODBloom::SetupResources()
 		}
 
 		// RTV for each mip
-		for (uint i = 0; i < s_BloomMips; i++) {
+		for (uint i = 0; i < mipCount; i++) {
 			D3D11_RENDER_TARGET_VIEW_DESC mipRtvDesc = {
 				.Format = texDesc.Format,
 				.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D,
@@ -233,7 +236,7 @@ void CODBloom::Draw(TextureInfo& inout_tex)
 		globals::profiler->EndPass();
 	}
 
-	const int usedMips = static_cast<int>(settings.MipBlendFactor[s_BloomMips - 2] == 0.f && settings.MipBlendFactor[s_BloomMips - 3] == 1.f ? s_BloomMips - 1 : s_BloomMips);
+	const int usedMips = static_cast<int>(std::min<size_t>(mipCount, settings.MipBlendFactor[s_BloomMips - 2] == 0.f && settings.MipBlendFactor[s_BloomMips - 3] == 1.f ? s_BloomMips - 1 : s_BloomMips));
 
 	// Downsample
 	globals::profiler->BeginPass("PostProcessing::CODBloom::Downsample");

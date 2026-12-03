@@ -1,7 +1,6 @@
 #include "ScreenSpaceGI.h"
 
 #include <DirectXTex.h>
-#include <bit>
 
 #include "../I18n/I18n.h"
 #include "CSEditor/SceneManager/SceneWidgetInterceptor.h"
@@ -404,22 +403,6 @@ void ScreenSpaceGI::PostPostLoad()
 	MenuOpenCloseEventHandler::Register();
 }
 
-namespace
-{
-	/**
-	 * @brief Mip count for a texture of the given size, capped at a_maxMips.
-	 * D3D11 allows at most floor(log2(largest side)) + 1 levels, and minimizing the window shrinks the
-	 * engine's targets to 8x8. A zero-sized side yields 1, since a count of 0 would request a full chain.
-	 */
-	constexpr uint32_t MipChainLength(uint32_t a_width, uint32_t a_height, uint32_t a_maxMips)
-	{
-		return std::max(1u, std::min(a_maxMips, static_cast<uint32_t>(std::bit_width(std::max(a_width, a_height)))));
-	}
-	static_assert(MipChainLength(8, 8, 5) == 4);
-	static_assert(MipChainLength(1920, 1080, 5) == 5);
-	static_assert(MipChainLength(0, 0, 5) == 1);
-}
-
 void ScreenSpaceGI::SetupResources()
 {
 	auto renderer = globals::game::renderer;
@@ -462,7 +445,7 @@ void ScreenSpaceGI::SetupResources()
 		srvDesc.Format = uavDesc.Format = texDesc.Format = DXGI_FORMAT_R11G11B10_FLOAT;
 		texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 		// Mips the target cannot hold keep null UAVs, which the passes bind as no-ops.
-		const uint mipCount = MipChainLength(texDesc.Width, texDesc.Height, 5);
+		const uint mipCount = Util::MipChainLength(texDesc.Width, texDesc.Height, 5);
 		for (uint i = 0; i < 5; ++i) {
 			uavRadiance[i] = nullptr;
 			uavWorkingDepth[i] = nullptr;

@@ -1,5 +1,7 @@
 #pragma once
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <filesystem>
@@ -89,6 +91,16 @@ namespace Util
 	 * @return Bytes, or 0 for a null resource or an unknown format.
 	 */
 	uint64_t ResourceBytes(ID3D11Resource* a_resource);
+
+	/**
+	 * @brief Mip count for a texture of the given size, capped at a_maxMips.
+	 * D3D11 allows at most floor(log2(largest side)) + 1 levels, and minimizing shrinks the engine's targets to 8x8.
+	 * @return At least 1, since a count of 0 would request a full chain.
+	 */
+	constexpr uint32_t MipChainLength(uint32_t a_width, uint32_t a_height, uint32_t a_maxMips)
+	{
+		return std::max(1u, std::min(a_maxMips, static_cast<uint32_t>(std::bit_width(std::max(a_width, a_height)))));
+	}
 
 	/**
 	 * @brief Holds the engine's renderer lock, which guards the immediate context, for its scope.
