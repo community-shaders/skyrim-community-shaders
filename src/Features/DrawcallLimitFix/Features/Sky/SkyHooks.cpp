@@ -45,7 +45,7 @@ namespace DCLF::Features::Sky
 		// The most draws one run holds (SkyDraws' kMaxDraws).
 		constexpr std::size_t kMaxRunDraws = 128;
 
-		const char* NameOf(View a_view) { return a_view == View::Main ? "main" : a_view == View::Face ? "face" : "sun occlusion"; }
+		const char* NameOf(View a_view) { return a_view == View::Main ? "main" : a_view == View::Face ? "face" : a_view == View::Glare ? "sun glare" : "sun occlusion"; }
 
 		namespace Queries = ::RenderGraph::Engine::OcclusionQueries;
 
@@ -620,6 +620,46 @@ namespace DCLF::Features::Sky
 		Queries::Bracket bracket;
 		bracket.Begin(Queries::kSunSlot, a_tag);
 		(void)DrawSun(a_accumulator, *sun, nullptr, bracket, [] {});
+	}
+
+	void SubmitGlare(RE::BSShaderAccumulator* a_accumulator)
+	{
+		// Nothing to draw while the glare's node is hidden, as the engine's batch would hold no glare pass.
+		if (!Native::GlareVisible())
+			return;
+		static Family::RefusalLog skips("[DCLF] sky: the sun glare is not drawn");
+		if (!FrameAnchors::IsRenderOwner() || !SkyDraws::Available() || !SkyDraws::CanTakeGlare()) {
+			skips.Report("its client cannot draw now");
+			return;
+		}
+		Family::BeginBatch();
+		auto run = std::make_shared<Run>();
+		run->view = View::Glare;
+		// The glare's pixel stage reads Physical Sky's resources and the header textures as the main batch's do. Its t17 is the
+		// Z-prepass copy, as VanillaBinding binds it while kMAIN is the depth target.
+		PublishedInputIds published;
+		std::uint32_t sceneDepth = GpuTextures::kInvalid;
+		if (!ResolveHeaders(run->headerIndices, run->owners, published) ||
+			!ReadInputs(View::Glare, published, run->headerIndices, sceneDepth, run->physSky, run->owners)) {
+			skips.Report("its inputs cannot be read", "see the sky's refusals");
+			SkyDraws::Keep(std::move(run->owners));
+			return;
+		}
+		auto* renderer = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer);
+		constexpr auto kMain = static_cast<std::uint32_t>(RE::RENDER_TARGETS::kMAIN);
+		Native::BatchInputs inputs;
+		inputs.view = View::Glare;
+		inputs.colourFormats = { FormatOf(renderer->GetRuntimeData().renderTargets[kMain].RTV), 0u, 0u };
+		inputs.depthFormat = FormatOf(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].views[0]);
+		inputs.physSky = run->physSky;
+		std::string why;
+		const auto built = Native::BuildGlare(a_accumulator, inputs, run->draws.emplace_back(), run->owners, why);
+		if (built != Native::PassResult::Drawn) {
+			skips.Report(built == Native::PassResult::LeftOut ? "its program is still building" : "its draw cannot be computed", why);
+			SkyDraws::Keep(std::move(run->owners));
+			return;
+		}
+		SkyDraws::Submit(std::move(run));
 	}
 
 	namespace

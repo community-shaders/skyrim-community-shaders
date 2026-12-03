@@ -53,6 +53,7 @@ namespace DCLF::Features::Sky
 		Main,  // the main pass's GBuffer (the Sky anchor)
 		Face,  // a water reflection face (the SkyReflections anchor)
 		Sun,   // the sun's occlusion query draw into kMAIN (the EngineQueries anchor)
+		Glare, // native: the sun glare over kMAIN at the post-resolve's end and over first person (the EngineDraws anchor)
 		Count
 	};
 
@@ -214,6 +215,13 @@ namespace DCLF::Features::Sky
 	 */
 	void SubmitSunQuery(RE::BSShaderAccumulator* a_accumulator, const SunQueryBlock& a_block, std::uint64_t a_tag);
 
+	/**
+	 * @brief Native, render thread, inside a native RenderWorld point: the sun glare's draw (BuildGlare) at the EngineDraws anchor, as
+	 * the post-resolve's last RenderBatches (0x5C006072) and first person's glare draw make it. Nothing is drawn while the glare's node
+	 * is hidden.
+	 */
+	void SubmitGlare(RE::BSShaderAccumulator* a_accumulator);
+
 	/** @brief Registers the sun query's capture. */
 	void InstallSunQuery();
 
@@ -237,6 +245,8 @@ namespace DCLF::Features::Sky
 		bool HasSunClient();
 		/** @brief Whether a run of the sun's anchor now would draw. False is logged once. */
 		bool CanTakeSun();
+		/** @brief Whether the glare's client is registered and a run of its anchor now would draw. */
+		bool CanTakeGlare();
 		std::string Status();
 	}
 }

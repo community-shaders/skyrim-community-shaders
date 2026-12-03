@@ -283,6 +283,8 @@ namespace RenderGraph::Frame::Recipes::Table
 				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.skeleton.frame@image-space", "cs.engine.imagespace.world.water" } },
 				// The post-water composite of the medium into kMAIN, after the water is blended in (ViewAtmosphere's post-water hook).
 				{ .anchor = Anchor::EngineDraws, .clients = { "cs.view-atmosphere.composite" } },
+				// Native: the sun glare, the post-resolve's last batch.
+				{ .anchor = Anchor::EngineDraws, .clients = { "cs.sky.glare" }, .instanceCount = 2 },
 				{ .anchor = Anchor::EngineQueries, .clients = { "cs.sky.sun" }, .instanceCount = 2 },
 				{ .point = true },
 			} },
@@ -302,6 +304,8 @@ namespace RenderGraph::Frame::Recipes::Table
 				{ .anchor = Anchor::EngineDraws, .clients = { "cs.water.surface" } },
 				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.skeleton.frame@image-space", "cs.engine.imagespace.world.water" } },
 				{ .anchor = Anchor::EngineDraws, .clients = { "cs.view-atmosphere.composite" } },
+				// Native: the sun glare, the post-resolve's last batch.
+				{ .anchor = Anchor::EngineDraws, .clients = { "cs.sky.glare" }, .instanceCount = 2 },
 				{ .anchor = Anchor::EngineQueries, .clients = { "cs.sky.sun" }, .instanceCount = 2 },
 				{ .point = true },
 			} },
@@ -310,7 +314,7 @@ namespace RenderGraph::Frame::Recipes::Table
 			.commitSite = "BeforeGpuWork, before DCLF's first-person epoch or later GPU work; at the latest RenderWorldPostProcess' entry (Frame/PostChain.cpp)",
 			.epochs = { Own(StageSegment(SegmentId::SunWater)) } },
 		{ .id = StageId::FirstPerson, .owner = Owner::Fragment, .name = "first person", .commit = "Main::RenderFirstPersonView", .epochs = { Covered(Segment::FirstPerson) } },
-		// Post: RenderWorldPostProcess (SE 100430, AE 107148). First person's sun query, VL, the pre-tonemap composite, upscale and tonemap.
+		// Post: RenderWorldPostProcess (SE 100430, AE 107148). First person's sun glare and sun query, VL, the pre-tonemap composite, upscale and tonemap.
 		// Ends at a point at RenderEndOfFrameEffects' return. The upscaler's evaluate is recorded at execution in both modes.
 		{ .id = StageId::Post,
 			.owner = Owner::Cs,
@@ -319,6 +323,8 @@ namespace RenderGraph::Frame::Recipes::Table
 			.names = { "CS stage: post", "CS stage: post inputs", "FrameSegments::Post / " },
 			.steps = { {
 				{ .anchor = Anchor::EngineCopy, .clients = { "cs.engine.skeleton.main-copy" } },
+				// Native: first person's sun glare, drawn over the first-person view.
+				{ .anchor = Anchor::EngineDraws, .clients = { "cs.sky.glare" }, .instanceCount = 2 },
 				{ .anchor = Anchor::EngineQueries, .clients = { "cs.sky.sun" }, .instanceCount = 2 },
 				{ .anchor = Anchor::VolumetricLighting, .clients = { "cs.volumetric-lighting" }, .whole = true },
 				{ .anchor = Anchor::ImageSpace, .clients = { "cs.engine.imagespace.post.composites" } },

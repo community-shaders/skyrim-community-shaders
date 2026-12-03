@@ -108,6 +108,16 @@ namespace DCLF::Features::Sky::Native
 	 */
 	bool BuildFace(const FaceView& a_view, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners, std::string& a_why);
 
+	/** @brief Native, render thread: whether the frame's ticket holds the sun glare (its node was not hidden at the capture). */
+	bool GlareVisible();
+
+	/**
+	 * @brief Native, render thread: the sun glare's draw (raw technique 1, SunGlare) from the ticket's sky root, as the post-resolve's last
+	 * RenderBatches (0x5C006072) draws it: depth off, additive, over kMAIN. Inside a native RenderWorld point (WorldPass), whose camera is
+	 * the frame's.
+	 */
+	PassResult BuildGlare(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, Draw& a_draw, Family::Owners& a_owners, std::string& a_why);
+
 	/** @brief Leaves only the group's sky-object effects linked, so the engine's call draws them and nothing of the clouds. */
 	void DetachClouds(RE::BSBatchRenderer::GeometryGroup* a_group);
 

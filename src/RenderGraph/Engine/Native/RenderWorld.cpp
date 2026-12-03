@@ -1,6 +1,6 @@
 // Main::RenderWorld in native, driven by CS. See RenderWorld.h. The engine's order (AE 1.6.1170 0x1414cdaa0, SE 1.5.97
 // 0x1412e3ec0): the accumulator started (its pre-resolve runs inside), the colour targets unbound, the ImageSpace calls, the
-// post-resolve, then the sun's query draw. CS makes each CS point inside the resolve functions (SE 99938 / 99939, AE 106583 / 106584)
+// post-resolve (the sun glare last), then the sun's query draw. CS makes each CS point inside the resolve functions (SE 99938 / 99939, AE 106583 / 106584)
 // in their order, with their clears and their copy, and calls no engine function.
 
 #include "RenderGraph/Engine/Native/RenderWorld.h"
@@ -64,8 +64,11 @@ namespace RenderGraph::Engine::Native
 				ImageSpace::NativeReflections();
 		}
 
-		/** @brief The post-resolve (SE 99939, AE 106584) for the main accumulator with render flags a_flags: one depth shift window. */
-		void PostResolve(RE::BSShaderAccumulator* a_accumulator, std::uint32_t a_flags)
+		/**
+		 * @brief The post-resolve (SE 99939, AE 106584) for the main accumulator with render flags a_flags: one depth shift window.
+		 * a_firstPerson: the frame draws the first-person view (RenderScene's game half).
+		 */
+		void PostResolve(RE::BSShaderAccumulator* a_accumulator, std::uint32_t a_flags, bool a_firstPerson)
 		{
 			const WorldPass::ShiftWindow window;
 			// 2 when the camera is under water (TESWaterSystem's state): the blended draw then comes before the water.
@@ -91,6 +94,13 @@ namespace RenderGraph::Engine::Native
 				DCLF::Features::Forward::NativeBlendedDraw(true);
 				DCLF::Features::Precipitation::NativeEffectParticles();
 			}
+			// The post-resolve's last batch, RenderBatches(0x5C006072): the sun glare over everything drawn so far (AE 0x1414b3390). In
+			// first person D3D11 draws the glare once, measured against native drawing it here and again over the first-person view
+			// (sun-glare's sun-fp shot), so first person leaves it to RenderFirstPersonView.
+			if (!a_firstPerson) {
+				const WorldPass::Scope glare(WorldPass::Point::SunGlare);
+				DCLF::Features::Sky::SubmitGlare(a_accumulator);
+			}
 		}
 	}
 
@@ -107,7 +117,7 @@ namespace RenderGraph::Engine::Native
 		// StartAccumulating's render flags (p0 << 4 | 0x41), RenderWorld's ImageSpace calls, then the post-resolve's flags.
 		PreResolve(accumulator, (a_firstPerson ? 0x10u : 0u) | 0x41u);
 		ImageSpace::RenderWorldImageSpace();
-		PostResolve(accumulator, (Scene::Current().postResolveFlag ? 1u : 0u) | 0x40u);
+		PostResolve(accumulator, (Scene::Current().postResolveFlag ? 1u : 0u) | 0x40u, Scene::Current().firstPerson);
 		// The shadow state the resolve functions leave (RT1 and RT2 unbound, slots 3 and 4 in restore mode, the full depth range, the alpha
 		// reference 128/255) is not written: no engine code that reads it runs after in native (the native post chain sets every target).
 		// ClearItemsList and RenderFirstPersonView_End are not called: in native nothing registers into the main accumulator, so its
