@@ -109,10 +109,14 @@ std::vector<std::string> SceneSettingsManager::GetOverwriteModNames()
 
 std::vector<std::filesystem::path> SceneSettingsManager::FindPresetFiles(const std::string& packId)
 {
+	return FindPresetFiles(Util::PathHelpers::GetUnifiedPackPath(packId), packId);
+}
+
+std::vector<std::filesystem::path> SceneSettingsManager::FindPresetFiles(const std::filesystem::path& packRoot, const std::string& packId)
+{
 	std::vector<std::filesystem::path> found;
 	if (packId.empty())
 		return found;
-	const auto packRoot = Util::PathHelpers::GetUnifiedPackPath(packId);
 	const auto prefix = packId + "_";
 
 	const auto sweepDir = [&](const std::filesystem::path& directory) {
