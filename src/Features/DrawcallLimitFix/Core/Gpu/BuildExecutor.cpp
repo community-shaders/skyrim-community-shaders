@@ -32,6 +32,8 @@ namespace DCLF
 		 *
 		 * Shader stages run before queued pipeline builds. A stage is mostly a disk cache hit of a few milliseconds, and a pipeline
 		 * build can take a hundred. A stage behind a load's builds held its pipeline, and the objects drawn with it, for seconds.
+		 * Background builds run last: with a cold driver cache the startup pipeline step queues over a thousand builds of 50-100 ms,
+		 * and play's builds behind them held a load's objects for minutes.
 		 */
 		struct BuildPump
 		{
@@ -42,7 +44,7 @@ namespace DCLF
 				Clock::time_point queued;
 			};
 
-			std::array<org::async::InboxQueue<Item>, 2> tasks;  // BuildKind order: stages first; runners never spin on each other
+			std::array<org::async::InboxQueue<Item>, kBuildKinds> tasks;  // BuildKind order: stages first; runners never spin on each other
 			// A pop may precede its push's count, so this can read below zero for a moment.
 			std::atomic<std::int64_t> queued{ 0 };
 			std::atomic<unsigned> runners{ 0 };
@@ -55,7 +57,7 @@ namespace DCLF
 
 			// CS_DCLF_STATS: each kind's queue waits and run times in ms, and the deepest queue, under statsLock.
 			std::mutex statsLock;
-			std::array<std::vector<float>, 2> waits, runs;
+			std::array<std::vector<float>, kBuildKinds> waits, runs;
 			std::int64_t deepest = 0;
 
 			bool Submit(BuildKind a_kind, Task a_task)
@@ -126,6 +128,58 @@ namespace DCLF
 			static auto* pump = new BuildPump;
 			return *pump;
 		}
+	}
+
+	struct BackgroundBuild::State
+	{
+		std::mutex lock;
+		std::function<void()> task;
+		bool submitted = false, promoted = false;
+		std::atomic<bool> taken{ false };
+
+		/** @brief The queued task: the first queue to reach it runs it, the other finds it taken. */
+		static std::function<void()> Runner(const std::shared_ptr<State>& a_state)
+		{
+			return [a_state] {
+				if (a_state->taken.exchange(true, std::memory_order_acq_rel))
+					return;
+				std::function<void()> task;
+				{
+					std::scoped_lock guard(a_state->lock);
+					task = std::move(a_state->task);
+				}
+				if (task)
+					task();
+			};
+		}
+	};
+
+	void BackgroundBuild::Promote()
+	{
+		if (!state)
+			return;
+		{
+			std::scoped_lock guard(state->lock);
+			if (std::exchange(state->promoted, true) || !state->submitted)
+				return;  // promoted already, or the submitter queues it as a pipeline build
+		}
+		if (!state->taken.load(std::memory_order_acquire))
+			Pump().Submit(BuildKind::Pipeline, State::Runner(state));
+	}
+
+	std::function<bool(std::function<void()>)> BackgroundSubmitter(std::shared_ptr<BackgroundBuild> a_handle)
+	{
+		a_handle->state = std::make_shared<BackgroundBuild::State>();
+		return [state = a_handle->state](std::function<void()> a_task) {
+			bool promoted = false;
+			{
+				std::scoped_lock guard(state->lock);
+				state->task = std::move(a_task);
+				state->submitted = true;
+				promoted = state->promoted;
+			}
+			return Pump().Submit(promoted ? BuildKind::Pipeline : BuildKind::Background, BackgroundBuild::State::Runner(state));
+		};
 	}
 
 	unsigned BuildWidth()

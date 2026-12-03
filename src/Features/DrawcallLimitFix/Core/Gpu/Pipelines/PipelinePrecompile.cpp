@@ -670,14 +670,18 @@ namespace DCLF
 			return;
 		p.active = false;
 		SetBuildFullWidth(false);
+		p.backgroundMain.clear();
+		p.backgroundShadow.clear();
+		p.playAskedMain.clear();
+		p.playAskedShadow.clear();
 		// The driver cache holds every pipeline built, so the next start reads them instead of compiling.
 		::RenderGraph::PipelineCache::RequestSave();
 		const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(PipelinePrecompileDetail::Clock::now() - p.startedAt).count();
-		logger::info("[DCLF] pipeline precompile: done in {} ms: {} keys ({}{}), {} built, {} failed{}, {} left for play, {} shader stages compiled for them", ms,
+		logger::info("[DCLF] pipeline precompile: done in {} ms: {} keys ({}{}), {} built, {} failed{}, {} left for play, {} shader stages compiled for them, {} moved ahead when play asked for them", ms,
 			p.total.load(std::memory_order_relaxed), p.sources, p.otherTargets ? fmt::format("; {} for other targets or features skipped", p.otherTargets) : std::string(),
 			p.built.load(std::memory_order_relaxed), p.failed.load(std::memory_order_relaxed),
 			p.expandedFailed ? fmt::format(" ({} of them expanded keys, now listed as unbuildable)", p.expandedFailed) : std::string(),
-			p.deferred.load(std::memory_order_relaxed), p.stageCompiles);
+			p.deferred.load(std::memory_order_relaxed), p.stageCompiles, p.promoted);
 		p.pending.store(false, std::memory_order_release);
 	}
 
@@ -804,5 +808,33 @@ namespace DCLF
 		if (const auto entry = lane.shadow.entries.find(a_key); entry != lane.shadow.entries.end() && entry->second.failed)
 			return;
 		PipelineManifest::Get().Record(line.tag, line.identity, {});
+	}
+
+	void DrawPipelines::Impl::PromoteBackground(const PipelineKey& a_key)
+	{
+		auto& p = precompile;
+		if (!p.main.contains(a_key))
+			return;
+		if (const auto found = p.backgroundMain.find(a_key); found != p.backgroundMain.end()) {
+			found->second->Promote();
+			p.backgroundMain.erase(found);
+			++p.promoted;
+		} else if (p.playAskedMain.insert(a_key).second) {
+			++p.promoted;  // not requested yet (its program, or an input, is on its way)
+		}
+	}
+
+	void DrawPipelines::Impl::PromoteBackgroundShadow(const ShadowPipelineKey& a_key)
+	{
+		auto& p = precompile;
+		if (!p.shadow.contains(a_key))
+			return;
+		if (const auto found = p.backgroundShadow.find(a_key); found != p.backgroundShadow.end()) {
+			found->second->Promote();
+			p.backgroundShadow.erase(found);
+			++p.promoted;
+		} else if (p.playAskedShadow.insert(a_key).second) {
+			++p.promoted;
+		}
 	}
 }
