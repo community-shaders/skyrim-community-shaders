@@ -705,11 +705,15 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     **Next:** reproduce with `DXVK_DEBUG=hang` and the RGD crash flow on Vulkan only.
 -   **Physical Sky's lightning, storms, voxel clouds, local NDF, middle and cirrus layers and clouds in water reflections are
     untested on the graph.** Only clear and SkyrimCloudy_A weather at one spot ran (`clouds`, `clouds-long`, `clouds-sky`, `clouds-sky-cloudy`).
--   **Graph-mode covered areas differ a little from D3D11 (guest and native alike).** On `river-match` after ripples' fix
-    (2026-12-03, `plans/ripples.md`) the water matches D3D11 under DLSS; the lighting gaps remain: the low wall 3-4 brighter, under
-    the bridge 5-6 darker, under the roof 1-3 brighter. With Skylighting's minimum visibilities at 1 under the bridge matches and the
-    wall gap halves (`rp-slvis1`); Screen Space GI off does not close it. **Next:** compare Skylighting's probe SH at those spots,
-    guest against D3D11 (watergap2's UpdateProbesCS payload). With upscaling off guest water still has about 8% more fine detail.
+-   **Graph-mode water under structures is darker than D3D11: the water's SSR (guest and native alike).** On `river-match`
+    (2026-12-03, `plans/skyprobe.md`) the water under the bridge is 81 in guest and native against 87 in D3D11, and the river
+    water 3-5 darker. With Dynamic Cubemaps' water SSR off the gap under the bridge falls to 1 (`sp-nossr`), and guest's open
+    water is then brighter than D3D11's, so the SSR term pulls graph water down more. Skylighting is ruled out: the zenith
+    cadence, the occluders and depth in its capture, the probe SH and the sampling positions match D3D11 within run noise. The
+    earlier under-bridge and under-roof gaps were D3D11's wind-blown foliage (104-118 over 6 runs). The low wall stays 1-3
+    brighter, not traced. **Next:** a band view of `ISReflectionsRayTracing`'s output (alpha, hit colour) in both modes, and the
+    engine's sampler states for the ray march against the graph's `ssr.raymarch` step (`WorldSteps.inl`: s0 and s2 at the
+    default, s1 and s3 bilinear clamp). With upscaling off guest water still has about 8% more fine detail.
 -   **Guest with Skylighting disabled at boot stayed on the loading screen** (`features.Skylighting=false`, one run, lead ripples,
     held-frame for 120 s). Not chased.
 -   **A cold shader store makes boot slow with the clouds:** the 50 cloud programs compile before data-loaded, beyond the 120 s
