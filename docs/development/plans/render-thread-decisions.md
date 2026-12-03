@@ -2899,3 +2899,9 @@ pushes until the user is back.
      install that places the animated-rows pass anywhere else, and every latch takes the one blended backing per render, so
      the reflection draws the main view's blended values. The entry moved to accepted differences; a readback of the copy
      joins the material-row readback entry. Docs only. Director merge 0a2d8788f. Merge check: none needed (no code).
+382. **animvis: native's animated-reference visibility (S7) is not torn** ([animvis.md](animvis.md)). S7 reads live root
+     bounds as S6 did before 377, but measured they never tear: native-vulkan river-flicker and lane-tour traces, 1.7M reads,
+     0 at radius 0, 2,845 verdict changes, none with a zero or jumped bound (changes only at loads, scripted turns and camera
+     switches). No code change; noted under Accepted differences. If ever needed, S7 can take published bounds from the
+     objects family, whose index today holds only FrameValues' movers. Docs only. Director merge 845c0f70a. Merge check: none
+     needed (no code).
