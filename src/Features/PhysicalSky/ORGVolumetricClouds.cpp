@@ -534,6 +534,7 @@ struct ORGVolumetricClouds::Impl
 	std::optional<std::uint32_t> queryStamp;  // the stamp of the run that last dispatched the lightning query
 	std::uint64_t middleCommits = 0;          // the middle weather map's updates committed when the bounds were last asked for
 	std::uint64_t ndfCommits = 0;             // the same for the NDF maps and the noise LUTs the height bounds read
+	FrameAnchors::Texture voxelLightingTarget;  // the voxel lighting cache the adopted registration binds, when PlanLighting last ran
 
 	void Open(Pending& a_pending, std::uint32_t a_entry, std::uint32_t a_x, std::uint32_t a_y = 1, std::uint32_t a_z = 1)
 	{
@@ -1487,7 +1488,15 @@ void ORGVolumetricClouds::Stage(PhysicalSky& a_feature, const Frame& a_frame)
 	}
 
 	// The main view and cubemap pass.
-	if (a_frame.voxelActive)
+	// The lighting cache is built only into the target the adopted registration binds. A registration without it (the cache is
+	// made with the placements, a revision before the graph registers it) or with an older one leaves the cache to build again.
+	const auto adoptedKey = state.client.Adopted();
+	const auto lightingTarget = adoptedKey ? adoptedKey->observed.inputs.voxelLighting : FrameAnchors::Texture{};
+	if (lightingTarget != state.voxelLightingTarget) {
+		state.voxelLightingTarget = lightingTarget;
+		f.voxelCloudManager.InvalidateLighting();
+	}
+	if (a_frame.voxelActive && lightingTarget)
 		if (const auto update = f.voxelCloudManager.PlanLighting(c.dirlightDir)) {
 			Impl::Put(frame, kVoxelUpdateOffset, std::array<std::uint32_t, 4>{ (*update)[0], (*update)[1], 0u, 0u });
 			state.Open(frame, kVoxelLighting, 64, 64, ((*update)[1] + 3u) / 4u);

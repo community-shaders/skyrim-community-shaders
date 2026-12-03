@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cfloat>
+#include <charconv>
 #include <cmath>
 #include <imgui_stdlib.h>
 #include <set>
@@ -28,6 +29,9 @@
 #include "PostProcessingMode.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "SkySync.h"
+#if !defined(CS_RELEASE_PROFILE)
+#	include "Testing/Testing.h"
+#endif
 #include "TerrainShadows.h"
 
 #include "I18n/I18n.h"
@@ -597,6 +601,19 @@ void PhysicalSky::DataLoaded()
 {
 	cloudStormManager.LoadInstances();
 	voxelCloudManager.LoadInstances();
+#if !defined(CS_RELEASE_PROFILE)
+	// For test runs: "call physicalsky.lightning=<seed>" starts a discharge from that seed, as the New Lightning button does.
+	::Testing::RegisterFeatureCommand("physicalsky", "lightning", [this](const std::string& a_arg, std::string& a_error) {
+		uint32_t seed = 0;
+		const auto [end, error] = std::from_chars(a_arg.data(), a_arg.data() + a_arg.size(), seed);
+		if (a_arg.empty() || error != std::errc{} || end != a_arg.data() + a_arg.size()) {
+			a_error = fmt::format("lightning takes a seed, not '{}'", a_arg);
+			return false;
+		}
+		lightning.RequestTrigger(seed);
+		return true;
+	});
+#endif
 	if (!globals::features::skySync.loaded) {
 		failedLoadedMessage = T("feature.physical_sky.sky_sync_required", "Sky Sync is required for Physical Sky to function.");
 		loaded = false;

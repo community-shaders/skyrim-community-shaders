@@ -242,11 +242,14 @@ void SkyLightning::ReadSource(PhysicalSky& sky)
 void SkyLightning::SelectSource(PhysicalSky& sky, const float4* positions)
 {
 	float4 selected{};
+	uint32_t index = kCandidates;
 	for (uint32_t i = 0; i < kCandidates; ++i)
 		if (positions[i].w > 0.f) {
 			selected = positions[i];
+			index = i;
 			break;
 		}
+	logger::info("[PhysicalSky] lightning {}: query candidate {} of {}", generation, index, kCandidates);
 	if (selected.w <= 0.f) {
 		pendingPhase = Phase::Idle;
 		nextEvent = time + std::clamp(60.0 / std::max(sky.settings.lightning.rate, 1.f), 0.1, 3.0);
@@ -328,6 +331,8 @@ void SkyLightning::PromoteSource(PhysicalSky& sky)
 	eventSeed = pendingSeed;
 	randomState = eventSeed;
 	BuildChannel(sky.cbData.zBottom);
+	logger::info("[PhysicalSky] lightning {}: seed {:08x}, source {:.0f} {:.0f} {:.0f}, ground {:.0f} {:.0f} {:.0f}, {}{}, {} segments", generation, eventSeed, source.x, source.y,
+		source.z, ground.x, ground.y, ground.z, grounded ? "ground strike" : "cloud discharge", cloudBase ? " from the base" : "", channel.size());
 	// The render graph's cloud passes read the channel from their latch (Channel()).
 	if (!ORGVolumetricClouds::On()) {
 		std::array<Segment, kMaxSegments> upload{};
@@ -471,6 +476,11 @@ void SkyLightning::Update(PhysicalSky& physicalSky, const std::string& currentWo
 	data.lightningControl = { static_cast<float>(generation), 0.f, 0.f, overrideWeather ? 1.f : 0.f };
 	if (!available)
 		return;
+	// A seeded trigger draws the same source kind and channel in every run.
+	if (const uint32_t seed = requestedSeed.exchange(0, std::memory_order_relaxed)) {
+		Trigger();
+		triggerSeed = seed;
+	}
 	previousTime = time;
 	// The snapshot's game time, once per new snapshot (PhysicalSky::Reset): 0 while paused and on a repeated snapshot.
 	if (const double elapsed = physicalSky.frameGameDelta; std::isfinite(elapsed))
@@ -500,6 +510,13 @@ void SkyLightning::Update(PhysicalSky& physicalSky, const std::string& currentWo
 	if (time > previousTime && pendingPhase == Phase::Idle && time >= nextEvent &&
 		(phase == Phase::Idle || phase == Phase::Flashing) && remaining <= leadTime &&
 		(replay || (automatic && eventHazard + rate * leadTime >= targetHazard))) {
+		// A seeded trigger starts its event from the seed, whatever the frames and discharges before it drew. The generation seeds
+		// the GPU source query, so the event is generation 1, and an older ground pick must not match it.
+		if (triggerSeed) {
+			generation = 0;
+			groundPick.store(nullptr, std::memory_order_release);
+			randomState = std::exchange(triggerSeed, 0u);
+		}
 		const float kind = Random() * 100.f;
 		pendingGrounded = kind < settings.lightning.groundChance;
 		pendingCloudBase = kind < settings.lightning.groundChance + settings.lightning.cloudBaseChance;

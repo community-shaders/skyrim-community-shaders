@@ -273,6 +273,9 @@ void VoxelCloudManager::Update(const SceneBlend& selection, const std::string& w
 	if (!ORGCloudMaps::On())
 		data->Update(active.data(), active.size() * sizeof(VoxelCloudData));
 	bindings.back() = data->SRV();
+	// The lighting cache exists before the first cloud pass: the render graph's clients read it as an input, and only D3D11's
+	// renderer runs UpdateLighting.
+	EnsureLighting();
 }
 
 void VoxelCloudManager::Bind() const
@@ -316,20 +319,10 @@ std::optional<std::array<uint32_t, 2>> VoxelCloudManager::PlanLighting(float3 di
 	return update;
 }
 
-void VoxelCloudManager::UpdateLighting(ID3D11ComputeShader* shader, float3 direction)
+void VoxelCloudManager::EnsureLighting()
 {
-	if (!shader || active.empty())
+	if (active.empty())
 		return;
-	auto geometry = active;
-	for (auto& cloud : geometry) {
-		// The cached integral is in local UVW under a directional light. Moving
-		// the placement cannot change it; density and fade are applied at lookup.
-		cloud.centerWeight = {};
-		cloud.parameters.y = 0.f;
-		cloud.noise = {};
-	}
-	const bool changed = geometry.size() != lightingGeometry.size() ||
-	                     std::memcmp(geometry.data(), lightingGeometry.data(), geometry.size() * sizeof(VoxelCloudData)) != 0;
 	const UINT slices = Count() * 32u;
 	if (!lighting || lighting->desc.ArraySize != slices) {
 		D3D11_TEXTURE2D_DESC desc{};
@@ -354,6 +347,24 @@ void VoxelCloudManager::UpdateLighting(ID3D11ComputeShader* shader, float3 direc
 		lighting->CreateUAV(uav);
 		lightingValid = false;
 	}
+}
+
+void VoxelCloudManager::UpdateLighting(ID3D11ComputeShader* shader, float3 direction)
+{
+	if (!shader || active.empty())
+		return;
+	auto geometry = active;
+	for (auto& cloud : geometry) {
+		// The cached integral is in local UVW under a directional light. Moving
+		// the placement cannot change it; density and fade are applied at lookup.
+		cloud.centerWeight = {};
+		cloud.parameters.y = 0.f;
+		cloud.noise = {};
+	}
+	const bool changed = geometry.size() != lightingGeometry.size() ||
+	                     std::memcmp(geometry.data(), lightingGeometry.data(), geometry.size() * sizeof(VoxelCloudData)) != 0;
+	const UINT slices = Count() * 32u;
+	EnsureLighting();
 	if (!lightingConstants)
 		lightingConstants = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<std::array<uint32_t, 4>>());
 	const bool rebuild = changed || !lightingValid;

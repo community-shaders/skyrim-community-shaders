@@ -37,6 +37,8 @@ public:
 	void Replay();
 	/// Searches for a new discharge using the current distance, size and type settings.
 	void Trigger();
+	/// Asks the next available Update for Trigger with this random seed, from any thread. Test runs use it ("call physicalsky.lightning").
+	void RequestTrigger(uint32_t a_seed) { requestedSeed.store(a_seed ? a_seed : 1u, std::memory_order_relaxed); }
 	/// Reports ownership even between flashes, so vanilla cannot start a second scheduler.
 	bool OwnsWeather() const { return ownsWeather.load(std::memory_order_relaxed); }
 	/// Clears an existing vanilla flash and stops a thunder sound already playing at takeover.
@@ -83,6 +85,8 @@ private:
 	std::atomic<std::shared_ptr<const GroundPick>> groundPick;
 	bool thunderPlayed = false;
 	std::atomic_bool ownsWeather = false;
+	std::atomic<uint32_t> requestedSeed = 0;  // zero when no trigger is asked for
+	uint32_t triggerSeed = 0;                 // the asked-for seed until its event starts
 	Phase phase = Phase::Idle;
 	// The pending source owns the other mask lane, but never contributes light or sound.
 	Phase pendingPhase = Phase::Idle;

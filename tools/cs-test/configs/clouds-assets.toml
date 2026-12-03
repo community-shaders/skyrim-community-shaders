@@ -1,0 +1,121 @@
+# Physical Sky's voxel clouds, voxel noise and local cloud maps on the graph, from synthetic test assets copied into the run's Data
+# (game.data_files ps-assets, written by data/make_ps_assets.py): a voxel cumulus 2.4 km north of the player and a banded local deck
+# north-west of it. Whiterun at 13:00 in SkyrimClear, set before coc; time stopped, AI off, the camera pitched up 30 degrees.
+# Shots: "clear", "voxel" with the voxel cloud placed, "voxel-noise" with the voxel noise on, "local" with the local deck added.
+# Compose it: d3d11+clouds-assets, guest+clouds-assets, native-vulkan+clouds-assets, native-d3d12+clouds-assets.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[game]
+data_files = ["ps-assets"]
+
+[features]
+PhysicalSky = true
+
+[[steps]]
+at = "world-ready"
+frames = 200
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.setangle x -30"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "shot"
+arg = "clear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = 'PhysicalSky.voxelClouds={"states":[{"value":{"placements":[{"asset":"TestCumulus","worldspace":"Tamriel","center":[512.0,2200.0,1300.0]}]},"weight":1.0}]}'
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "voxel"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "PhysicalSky.cloudNoise.useVoxelNoise=true"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "voxel-noise"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = 'PhysicalSky.cloudMap.localCloud={"states":[{"value":{"asset":"TestDeck","worldspace":"Tamriel","center":[-1500.0,3500.0],"size":[4000.0,4000.0],"altitude":1500.0,"heightSpan":900.0},"weight":1.0}]}'
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "local"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["clear", "voxel", "voxel-noise", "local"]

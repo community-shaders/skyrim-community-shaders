@@ -1,0 +1,178 @@
+# Physical Sky's lightning on the graph. Whiterun at 13:00 in a stormy weather of the default pack (0010A241: lightning
+# intensity 1), set before coc; time stopped, AI off, the camera pitched up 15 degrees. Automatic strikes are off (rate 0), and one
+# discharge is started from a fixed seed (`call physicalsky.lightning=4242`), a ground strike 1-2.5 km away whose 1024 strokes of
+# 5 ms make a steady flash of about 5 s. Shots: "storm" before it, "flash" and a 30-frame burst during it, "flash-back" turned around.
+# Compose it: d3d11+clouds-lightning, guest+clouds-lightning, native-vulkan+clouds-lightning, native-d3d12+clouds-lightning.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[features]
+PhysicalSky = true
+
+[[steps]]
+at = "world-ready"
+frames = 200
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "0010A241"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "PhysicalSky.lightning.rate=0.0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "PhysicalSky.lightning.strokeCount=1024"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "PhysicalSky.lightning.strokeDuration=5.0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "PhysicalSky.lightning.strokeInterval=5.0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "PhysicalSky.lightning.strokeDecay=1.0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "PhysicalSky.lightning.groundChance=100.0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "PhysicalSky.lightning.distanceRange=[1.0, 2.5]"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "PhysicalSky.cloudLayer.wind.lowVelocity=[0.0, 0.0]"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "PhysicalSky.cloudLayer.wind.highVelocity=[0.0, 0.0]"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "PhysicalSky.cloudLayer.wind.development=0.0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "PhysicalSky.cloudLayer.wind.disturbance=0.0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.setangle x -15"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "shot"
+arg = "storm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "call"
+arg = "physicalsky.lightning=4242"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "flash"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "flash:30"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 180"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "flash-back"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["storm", "flash", "flash-back"]

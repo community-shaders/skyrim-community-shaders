@@ -1,0 +1,130 @@
+# Physical Sky's clouds in water reflections on the graph. Lake Ilinalta seen from Bleak Falls Barrow at 13:00 in cloudy weather
+# (SkyrimCloudy_A, set before coc Riverwood), volumetric clouds on, the player held on the barrow's terrace (tcl, setpos); time
+# stopped, AI off. Shots: "lake" west over the lake with the clouds and their reflection, "lake-down" pitched further down.
+# Compose it: d3d11+clouds-water, guest+clouds-water, native-vulkan+clouds-water, native-d3d12+clouds-water.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[features]
+PhysicalSky = true
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+# No clip: the player stays where setpos puts it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 199
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimCloudy_A"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.setpos x 1875"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -47096"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z 8497"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x 15"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 270"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "shot"
+arg = "lake"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 25"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 250"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "lake-down"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["lake", "lake-down"]
