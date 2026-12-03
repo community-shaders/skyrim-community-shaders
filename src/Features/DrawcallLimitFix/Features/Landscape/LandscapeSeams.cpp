@@ -31,6 +31,12 @@ namespace DCLF::Features::Landscape
 			std::array<ID3D11ShaderResourceView*, LandscapeSeamsFix::NumPSTextures> views{};
 			const RE::BSGeometry* geometry = nullptr;
 			std::uint32_t row = 0;  // the quad table's row, 0 for none
+			// The last value put, while every texture was bound. A rebuilt quad (a neighbour's land loaded) keeps drawing it until
+			// the new resources' textures are bound, so the quad keeps its seams meanwhile.
+			std::array<float, Api::kShadingFieldValueFloats> value{};
+			std::shared_ptr<const void> sealed;
+			bool complete = false;
+			bool waiting = false;  // a new source's textures are asked for and the last complete value is drawn
 		};
 		// The quad data's slot in the shading row. It names a quad table row, not a descriptor.
 		constexpr std::size_t kDataSlot = 1;
@@ -93,6 +99,8 @@ namespace DCLF::Features::Landscape
 		std::vector<std::uint32_t> dirty;  // Slots to capture again this frame.
 		// Why this frame's captures recaptured, for the zone's text: new, device, source, views, forced, invalid, superseded.
 		std::array<std::uint32_t, 7> reasons{};
+		// This frame's quads that drew their last complete value while a new source's textures were asked for.
+		std::uint32_t heldSources = 0;
 		// This frame's invalid bindings (asked for, or failed) by texture slot.
 		std::array<std::uint32_t, LandscapeSeamsFix::NumPSTextures> invalidSlots{};
 
@@ -111,7 +119,7 @@ namespace DCLF::Features::Landscape
 		// Only valid when the seams fix changed nothing and the relocation log is complete.
 		bool Unchanged(const Captured& a_previous, const RE::BSGeometry* a_geometry)
 		{
-			if (a_previous.geometry != a_geometry || !a_previous.source || ViewsOf(*a_previous.source) != a_previous.views)
+			if (a_previous.waiting || a_previous.geometry != a_geometry || !a_previous.source || ViewsOf(*a_previous.source) != a_previous.views)
 				return false;
 			for (std::size_t t = 0; t < a_previous.bindings.size(); ++t) {
 				// An unresolved or held binding is tried again every frame.
@@ -223,6 +231,7 @@ namespace DCLF::Features::Landscape
 			auto [entry, inserted] = captured.try_emplace(a_slot);
 			auto& previous = entry->second;
 			const Views views = ViewsOf(*source);
+			const bool sameGeometry = previous.geometry == geometry;
 			previous.geometry = geometry;
 			bool invalid = false, superseded = false;
 			for (std::size_t t = 0; t < previous.bindings.size(); ++t) {
@@ -242,6 +251,27 @@ namespace DCLF::Features::Landscape
 			}
 			if (!changed)
 				return true;
+			std::array<GpuTextures::Binding, LandscapeSeamsFix::NumPSTextures> bindings{};
+			bool valid = views[0] != nullptr;
+			// These are IMMUTABLE D3D11 resources or file textures, exempt from graph tracking, so one import per view is enough.
+			for (std::size_t t = 0; t < views.size(); ++t) {
+				if (t == kDataSlot)
+					continue;
+				// The land's textures stream. The binding follows the window there is now; a new window supersedes it, which the
+				// relocation log names, and the quad is captured again then.
+				// The same view keeps its last binding while a new one is asked for.
+				const GpuTextures::Binding held = previous.views[t] == views[t] ? previous.bindings[t] : GpuTextures::Binding{};
+				bindings[t] = BindView(views[t], &held);
+				valid &= bindings[t].index != GpuTextures::kInvalid;
+			}
+			// A rebuild gives the quad new resources, whose weights are a new view with nothing to hold. Until every texture of the
+			// new source is bound, the quad keeps its last complete value, which still holds the old resources.
+			if (!valid && previous.complete && sameGeometry && !inserted && !a_changedDevice && (sourceChanged || viewsChanged)) {
+				previous.waiting = true;
+				++heldSources;
+				a_capture.Put(a_slot, previous.value, previous.sealed);
+				return true;
+			}
 			std::array<std::uint32_t, LandscapeSeamsFix::NumPSTextures> indices{};
 			std::vector<std::shared_ptr<const void>> owners;
 			owners.reserve(views.size());
@@ -250,22 +280,15 @@ namespace DCLF::Features::Landscape
 				ReleaseRow(previous.row);
 				previous.row = row;
 			}
-			bool valid = views[0] != nullptr;
-			// These are IMMUTABLE D3D11 resources or file textures, exempt from graph tracking, so one import per view is enough.
 			for (std::size_t t = 0; t < views.size(); ++t) {
 				if (t == kDataSlot) {
 					indices[t] = previous.row;
 					continue;
 				}
-				auto& binding = previous.bindings[t];
-				// The land's textures stream. The binding follows the window there is now; a new window supersedes it, which the
-				// relocation log names, and the quad is captured again then.
-				// The same view keeps its last binding while a new one is asked for.
-				const GpuTextures::Binding held = previous.views[t] == views[t] ? binding : GpuTextures::Binding{};
-				binding = BindView(views[t], &held);
+				previous.bindings[t] = std::move(bindings[t]);
+				const auto& binding = previous.bindings[t];
 				if (binding.index == GpuTextures::kInvalid)
 					++invalidSlots[t];
-				valid &= binding.index != GpuTextures::kInvalid;
 				indices[t] = binding.index + 1;  // Zero is an unpopulated row; descriptor zero is still usable.
 				owners.push_back(binding.owner);
 			}
@@ -275,7 +298,15 @@ namespace DCLF::Features::Landscape
 			static_assert(sizeof(indices) == sizeof(value));
 			if (valid)
 				std::memcpy(value.data(), indices.data(), sizeof(indices));
-			a_capture.Put(a_slot, value, textures.Seal(owners));
+			auto sealed = textures.Seal(owners);
+			previous.complete = valid;
+			previous.waiting = false;
+			if (valid) {
+				previous.value = value;
+				previous.sealed = sealed;
+			} else
+				previous.sealed.reset();
+			a_capture.Put(a_slot, value, std::move(sealed));
 			return true;
 		}
 
@@ -283,6 +314,7 @@ namespace DCLF::Features::Landscape
 		{
 			DCLF_ZONE("CS.DCLF.Landscape.Seams");
 			reasons = {};
+			heldSources = 0;
 			invalidSlots = {};
 			// The zone's text: the pass, the quads it captured again and why. Called where the capture ends.
 			const char* pass = "dirty";
@@ -292,9 +324,9 @@ namespace DCLF::Features::Landscape
 					return;
 				char text[320];
 				const auto written = fmt::format_to_n(text, sizeof(text),
-					"{}: quads {} dirty {} changed {}; recaptured new {} device {} source {} views {} forced {} invalid {} superseded {}; invalid by slot {}",
+					"{}: quads {} dirty {} changed {}; recaptured new {} device {} source {} views {} forced {} invalid {} superseded {}; held {}; invalid by slot {}",
 					pass, candidates.size(), dirtyCount, a_capture.changedObjects.size(), reasons[0], reasons[1], reasons[2], reasons[3], reasons[4], reasons[5], reasons[6],
-					fmt::join(invalidSlots, "/"));
+					heldSources, fmt::join(invalidSlots, "/"));
 				ZoneText(text, std::min<std::size_t>(written.size, sizeof(text)));
 			};
 			auto& textures = GpuTextures::Get();
