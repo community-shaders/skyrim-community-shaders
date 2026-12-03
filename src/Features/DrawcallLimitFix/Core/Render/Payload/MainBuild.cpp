@@ -823,6 +823,10 @@ namespace DCLF::Draws
 			} else if (ProjectedSlot(projected, sampler) >= 0) {
 				address = 3;  // SetupGeometry: wrap, anisotropic (engine notes: samplers)
 				filter = 1;
+			} else if (material.filterModes[sampler] != kUnwrittenFilterMode) {
+				// A slot the material sets modes for without a texture: a frame texture's sampler (water's refraction, SSR).
+				address = material.addressModes[sampler];
+				filter = material.filterModes[sampler];
 			}
 			if (filter == kUnwrittenFilterMode)
 				filter = 0;

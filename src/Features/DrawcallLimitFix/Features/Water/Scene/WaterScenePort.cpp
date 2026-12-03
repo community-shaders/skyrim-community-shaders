@@ -258,8 +258,19 @@ namespace DCLF::Features::Water::WaterScene
 					a_port.BindTexture(a_slot, a_port.View(a_field), kWrap);
 				a_port.SetFilterMode(a_slot, kAnisotropic);
 			};
+			// The frame textures' samplers, as SetupGeometry sets them: refraction, SSR and the displacement bilinear, the flow map
+			// wrapped and point-sampled, the depth point-sampled and clamped (the default).
+			if (pass & Port::Flag::kReflections) {
+				a_port.SetSamplerModes(10, 0, kBilinear);
+				a_port.SetSamplerModes(11, 0, kBilinear);
+			}
+			if (pass & Port::Flag::kRefractions)
+				a_port.SetSamplerModes(1, 0, kBilinear);
+			if (pass & Port::Flag::kWading)
+				a_port.SetSamplerModes(2, kWrap, kBilinear);
 			const bool flowmap = (pass & Port::Flag::kFlowmap) != 0;
 			if (flowmap) {
+				a_port.SetSamplerModes(8, kWrap, 0);
 				bindNormal(9, kFlowNormals);
 				bindNormal(4, kNormal1);
 			}

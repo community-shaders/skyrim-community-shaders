@@ -198,6 +198,12 @@ namespace DCLF::Api
 	float* MaterialPortEvaluation::PSFloats() { return out.ps.floats.data(); }
 	void MaterialPortEvaluation::SetFilterMode(std::uint32_t a_slot, std::uint32_t a_mode) { out.filterModes[a_slot] = a_mode; }
 
+	void MaterialPortEvaluation::SetSamplerModes(std::uint32_t a_slot, std::uint32_t a_addressMode, std::uint32_t a_filterMode)
+	{
+		out.addressModes[a_slot] = a_addressMode;
+		out.filterModes[a_slot] = a_filterMode;
+	}
+
 	void MaterialPortEvaluation::BindTexture(std::uint32_t a_slot, ID3D11ShaderResourceView* a_view, std::uint32_t a_addressMode)
 	{
 		out.textures[a_slot] = a_view;

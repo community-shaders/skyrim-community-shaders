@@ -108,6 +108,11 @@ namespace DCLF::Api
 		float* PSFloats();
 		void SetFilterMode(std::uint32_t a_slot, std::uint32_t a_mode);
 		void BindTexture(std::uint32_t a_slot, ID3D11ShaderResourceView* a_view, std::uint32_t a_addressMode);
+		/**
+		 * @brief A slot's sampler modes without a material texture: the sampler of a register the draw reads a frame texture
+		 * through, as the engine's SetupGeometry sets it.
+		 */
+		void SetSamplerModes(std::uint32_t a_slot, std::uint32_t a_addressMode, std::uint32_t a_filterMode);
 
 	private:
 		// Copies a_bytes at a_offset into a_out if the snapshot has them, otherwise leaves a_out as it is.
