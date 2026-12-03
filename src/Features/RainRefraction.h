@@ -34,7 +34,7 @@ public:
 	/** @brief User settings, used while Effects 11 is not active; mirrors the preset's [RAIN] Enable, MotionStretch and MotionTransparency. */
 	struct Settings
 	{
-		bool Enable = true;
+		bool Enable = false;
 		float MotionStretch = 2.0f;
 		float MotionTransparency = 0.91f;
 	} settings;
