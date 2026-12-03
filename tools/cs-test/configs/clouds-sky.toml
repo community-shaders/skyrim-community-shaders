@@ -1,0 +1,91 @@
+# Physical Sky's volumetric clouds looked at: Whiterun at 13:00 in clear weather (SkyrimClear), time stopped, AI off, the camera pitched up,
+# a shot toward the sun ("sun"), then one turned away from it ("shade") (psclouds.md). Sky region means compare across modes.
+# Compose it: d3d11+clouds-sky, guest+clouds-sky, native-vulkan+clouds-sky, native-d3d12+clouds-sky.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[features]
+PhysicalSky = true
+
+[[steps]]
+at = "world-ready"
+frames = 200
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.setangle x -40"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "shot"
+arg = "sun"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 180"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "shade"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["sun", "shade"]
