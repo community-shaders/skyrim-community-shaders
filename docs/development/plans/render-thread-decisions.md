@@ -2992,3 +2992,11 @@ pushes until the user is back.
      4-6 brighter, ripples 5-10% sharper). Director merge 86b9ee075 (defects-doc conflict: kept both fixed entries). Merge
      check (targeted): build, native-vulkan river-match, native-vulkan and native-d3d12 rain (the same rainy, wet frame;
      looked at); passed.
+391. **psclouds: Physical Sky's graph clouds match D3D11** ([psclouds.md](psclouds.md)). The "6% darker" gap is gone on
+     86b9ee075: cloud region means match within 0-4 luma (graph modes never darker) in d3d11, guest, native D3D12 and native
+     Vulkan, with the Effects11 "Legacy" profile and with Linear Lighting on (SkyrimCloudy_A cloud body 187.6 / 188.0 / 187.9
+     / 188.7; SkyrimClear open sky within 1). Most likely vksun's 3D copy fix (389): the clouds' ambient transport and
+     Atmosphere and Fog's medium history copy whole 3D volumes, which filled slice 0 only on Vulkan. New configs clouds-sky
+     and clouds-sky-cloudy look up at the clouds with the weather set before coc (setting it mid-run leaves a mid-transition
+     shape per mode). Linear Lighting is off under Effects11 "Legacy" (IsLinearLightingActive), so turning it on needs Post
+     Processing Mode = PostProcessing. Configs and docs only. Director merge 8fb0d0f29. Merge check: none needed (no code).
