@@ -63,7 +63,8 @@ probes (`sc-cat-fixed`).
 
 `C:/Modding/CS-AB/runs`, labels `sc-*`, stage `skyconst`: `sc-trace` (commit trace), `sc-dbg16` (AccumulateOcclusion payload),
 `sc-sh` (probe SH view), `sc-pay` (map and probe depth payload), `sc-par` (guest projection parity: port and engine matrices
-agree within the snap grid), `sc-fix` and `sc-cat` (fixed direction), `sc-cat-fixed`, `sc-final` (four modes). Debug shaders and
+agree within the snap grid), `sc-fix` and `sc-cat` (fixed direction), `sc-cat-fixed`, `sc-final` (four modes). Kept:
+`sc-trace` (1203-125400), `sc-cat-fixed` and `sc-final`; the other diagnostic runs and the stage were deleted. Debug shaders and
 helpers are in the session scratchpad (`skyconst/`); the instrumentation was not committed.
 
 ## Proposed decision-log line
