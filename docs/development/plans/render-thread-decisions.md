@@ -3000,3 +3000,17 @@ pushes until the user is back.
      and clouds-sky-cloudy look up at the clouds with the weather set before coc (setting it mid-run leaves a mid-transition
      shape per mode). Linear Lighting is off under Effects11 "Legacy" (IsLinearLightingActive), so turning it on needs Post
      Processing Mode = PostProcessing. Configs and docs only. Director merge 8fb0d0f29. Merge check: none needed (no code).
+392. **vanillaload: Vanilla's cold load wait is intended; the fix is not taken** ([dclf-open-defects.md](../dclf-open-defects.md),
+     Load hold and Accepted differences). native-vulkan+sun-glare with Post Processing Mode "Vanilla" stayed on the loading
+     screen: no deadlock, but Vanilla turns Linear Lighting off, so every shader is cold in the lab, and DCLF's load hold
+     waited for the whole cold precompile (143 s Vulkan, 101 s D3D12). Lead vanillaload's fix (precompile stages queued
+     behind play's as BuildKind::BackgroundStage, the hold counting only play's queues; cold hold 32 s) was dropped: the
+     user ruled that loads waiting on the shader compile after a settings change are intended. Open from it: every load hold
+     ends by its stall release with 426 objects waiting on "pipeline" (at least the 5 s stall per load, nothing withheld).
+393. **armpose: the after-load "arm pose" is the war axe, drawn the same in D3D11** ([armpose.md](armpose.md)). The one-frame
+     jump is the war axe on the player's hip, about 3.4 units off its path for one game update with the same offset in every
+     run; the player's record and the live engine node agree, and D3D11 draws it too (600-frame bursts, spike 20-40 at the
+     axe; with Improved Camera or CBPC and HDT-SMP off as well). Two games loading at once only lower the render rate to the
+     update rate, so the twitch scores; alone, renders blend it over several frames. A CPU copy of every frame-value buffer
+     matched the drawn rows after every send (12 runs, about 50,000 sends), which clears FrameValues' staging and journal.
+     Moved to accepted differences. Docs only. Director merge 62155b6b5. Merge check: none needed (no code).
