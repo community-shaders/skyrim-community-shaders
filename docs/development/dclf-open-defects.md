@@ -58,7 +58,8 @@ Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Detail
     with Focus Shadows on and off): before, spikes 16-32 on NPC bodies and 18-67 one-frame target flips a run (`*-cf-nvk3`,
     `*-cf-nvk4`, also with `cs.motion_interp=false`); after, bursts under 2 and flips only while the bandits spawn
     (`*-cf-fix1`, `*-cf-fix2`, `*-cf-final`, `*-cf-final-noint`). Guest never flickered (`*-cf-guest`). Not yet looked at by the
-    user. Left: S7 reads animated references' live bounds the same way (not measured).
+    user. S7 reads animated references' live bounds the same way, but they never read torn (lead animvis, see "Accepted
+    differences").
 
 -   **Native's grey world after a freezing menu.** Fixed 2026-12-02 (lead menuflash2, `plans/menuflash2.md`). The frame that
     captures a freezing menu's background draws the world, but its snapshot had no depth shift block, so its main pass posted the
@@ -681,6 +682,20 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 ## Accepted differences
 
 These differences from the engine are known, measured and left as they are. Each entry names what would remove it.
+
+### Not a defect: animated references' live bounds in native's S7
+
+**What.** Native's animated-reference visibility (S7, `DecideAnimatedVisibility` in `Snapshot/SideEffects.cpp`) tests each
+animated root DCLF has no verdict for by its live world bound, like the actor pre-cull did before crowdshadow's fix. The worry was
+the same torn read (radius 0 while the simulation lane rebuilds the bound), which would hold an animated object at the hidden rate
+for an update.
+**Checked** 2026-12-03 (lead animvis, `plans/animvis.md`) with a temporary trace of every S7 verdict against the root's previous
+verdict and bound. River (`native-vulkan+river-flicker`, water wheel in view, still camera, run `1203-105104-*-av-trace1`):
+1.02M reads, 0 at radius 0, 17 with the bound jumping more than 5% of its radius, 1,603 verdict changes, none of them with a zero
+or jumped bound; changes only at the load and the scripted 90 degree turn. Whiterun tour (`native-vulkan+lane-tour`, run
+`1203-105504-*-av-trace-tour`): 0.70M reads, 0 at radius 0, 52 jumped, 1,242 changes, none with a zero or jumped bound; the 35
+one-update flips are one update of 35 roots at a camera switch. No change. If an S7 verdict ever needs the published bound, the
+object family's index (key to geometries) and records (bound at `transform + 24`) give it.
 
 ### Not a defect: the tundra's flame-like red and yellow grass
 
