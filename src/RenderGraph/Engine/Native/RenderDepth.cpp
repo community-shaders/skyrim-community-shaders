@@ -5,13 +5,14 @@
 // then the copy into kPOST_ZPREPASS_COPY. RenderShadowMasks (AE 0x1414cd600, SE 0x1412e3ac0): the clear colour, SetCameraData and the
 // current camera, the world's masks when the scene's shadows are on, the clear colours restored. RenderFirstPersonView (AE 0x1414cb6d0,
 // SE 0x1412e21a0): the depth range and targets set, the first-person accumulator rendered (DCLF's colour point) and finished, the sun
-// glare culled and drawn over first person, the sun's second occlusion query.
+// glare culled and drawn over first person (Sky's glare client), the sun's second occlusion query.
 
 #include "RenderGraph/Engine/Native/RenderDepth.h"
 
 #include "Features/DrawcallLimitFix.h"
 #include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPerson.h"
 #include "Features/DrawcallLimitFix/Features/ShadowMask/ShadowMask.h"
+#include "Features/DrawcallLimitFix/Features/Sky/Sky.h"
 #include "RenderGraph/Engine/Native/EngineAccess.h"
 #include "RenderGraph/Engine/Native/RenderScene.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
@@ -76,6 +77,14 @@ namespace RenderGraph::Engine::Native
 		ZoneScopedN("CS.Native.RenderFirstPersonView");
 		globals::state->BeginPerfEvent("First Person View");
 		DCLF::Features::FirstPerson::ColourDrawPoint();
+		// The glare over first person: the engine culls the sun's glare node with the world camera into the main accumulator and submits
+		// it, which draws the glare's batch again on kMAIN. The glare reads its state and camera from CS's frame, as at RenderWorld's
+		// points, so the scopes are opened here for it alone.
+		{
+			const WorldPass::RenderWorldScope worldPass;
+			const WorldPass::Scope glare(WorldPass::Point::SunGlare);
+			DCLF::Features::Sky::SubmitGlare(Access::Global<RE::BSShaderAccumulator*>(528064, 415009));
+		}
 		globals::state->EndPerfEvent();
 	}
 }

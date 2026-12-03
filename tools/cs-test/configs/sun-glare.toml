@@ -1,0 +1,214 @@
+# The sun glare (dclf-open-defects.md, "Native draws no sun glare"; plans/sunglare.md): the plain outside Honningbrew Meadery at
+# 16:00 in clear weather, looking up at the sun in third person ("sun"), from beside the meadery with its eave close to the sun
+# ("eave": the occlusion query thins the glare), away from the sun ("away": no glare), then in first person at the sun ("sun-fp":
+# the glare drawn again over the first-person view). Compose it: d3d11+sun-glare (the reference), guest+sun-glare,
+# native-vulkan+sun-glare, native-d3d12+sun-glare.
+extends = ["base"]
+
+[game]
+# As first-person.toml: Improved Camera off in every mode, so first person draws the same player.
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[run]
+timeout_s = 420
+
+# Physical Sky's procedural sun replaces the vanilla disc and zeroes the glare (Sky.hlsl: the glare carries IsSun), so the vanilla
+# sun and glare are drawn with it off.
+[features]
+PhysicalSky = false
+
+# God mode and AI off (the save is a guard fight), time stopped at 16:00, the weather locked.
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 16"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+# The save's guard may have opened the Health Low tutorial before god mode, which pauses the game.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# Save95's spot, facing the sun.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x -25"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 285"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "sun"
+
+# Beside the meadery: its eave next to the sun.
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.setpos x 31900"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -17800"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4300"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x -25"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 285"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "shot"
+arg = "eave"
+
+# Back at the save's spot, facing away from the sun.
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x -25"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 105"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "away"
+
+# First person, facing the sun.
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.setangle z 285"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.setangle x -25"
+
+[[steps]]
+at = "previous"
+frames = 150
+do = "shot"
+arg = "sun-fp"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["sun", "eave", "away", "sun-fp"]

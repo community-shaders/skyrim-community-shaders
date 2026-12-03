@@ -9,6 +9,7 @@
 #include "RenderGraph/Engine/ImageSpace/ImageSpaceBlock.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/PlacementRows/BillboardRow.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
@@ -29,6 +30,8 @@
 #include <rhi_helpers.h>
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <cstring>
 #include <format>
 
@@ -100,6 +103,8 @@ namespace DCLF::Features::Sky::Native
 
 		constexpr std::uint32_t kFirstPass = 0x5C00005D;
 		constexpr std::uint32_t kLastPass = 0x5C000064;
+		// The sun glare's pass id (raw technique 1, SunGlare). FinishAccumulatingPostResolveDepth draws it last (AE 0x1414b3390).
+		constexpr std::uint32_t kGlarePass = 0x5C006072;
 
 		/** @brief SetupTechnique's raw technique for a pass id (BSSkyShader::SetupTechnique's switch). */
 		std::uint32_t TechniqueOf(std::uint32_t a_pass)
@@ -794,8 +799,7 @@ namespace DCLF::Features::Sky::Native
 		{
 			if (a_result == PassResult::LeftOut) {
 				a_draws.pop_back();
-				const char* view = a_view == View::Main ? "main" : a_view == View::Face ? "face" :
-				                                                                          "sun";
+				const char* view = a_view == View::Main ? "main" : a_view == View::Face ? "face" : a_view == View::Glare ? "glare" : "sun";
 				LeftOut().Report(std::format("a {} draw of technique {}", view, a_technique));
 			}
 			return a_result != PassResult::Failed;
@@ -974,14 +978,19 @@ namespace DCLF::Features::Sky::Native
 			const PassObject* object = nullptr;  // native: what the game half took
 			std::uint32_t passId = 0;
 			std::uint32_t sub = 0;  // the batch sub-group (FindTechniqueGroup), or the cloud list
+			std::int32_t billboard = -1;              // native: the billboard node above it (RootObjects::billboards), or -1
+			const RE::NiTransform* relative = nullptr;  // native: its transform relative to that node
 		};
 
-		/** @brief GetRenderPasses' pass id for a sky object type (AE 0x1414e6fd0), or 0 for the sun glare, which no face draws. */
+		/**
+		 * @brief GetRenderPasses' pass id for a sky object type (AE 0x1414e6fd0). The sun glare's (0x5C006072) is outside the sky
+		 * batch's range: Order leaves it out of the batch, and BuildGlare draws it at the post-resolve's end.
+		 */
 		std::uint32_t PassIdOf(const RE::BSShaderProperty* a_property, std::uint32_t a_type)
 		{
 			switch (a_type) {
 			case 1:
-				return 0;
+				return kGlarePass;
 			case 3:
 				if (Field<float>(a_property, kBlendValue) <= 0.0f)
 					return 0x5C000062;
@@ -1033,6 +1042,142 @@ namespace DCLF::Features::Sky::Native
 			return false;
 		}
 
+		/**
+		 * @brief An NiBillboardNode above sky objects, as the game half took it: its world before the turn (0x140d3e650 rebuilds it from
+		 * the parent's world and its local) and its face mode. The engine turns it to the camera in the cull (NiBillboardNode::OnVisible),
+		 * which native does not run, so native's draws turn its leaves to their view's camera (Turn).
+		 */
+		struct Billboard
+		{
+			RE::NiTransform base;
+			std::uint32_t mode = 0;
+		};
+
+		/** @brief A camera's world axes and position, as 0x140d3e650 reads them: its rotation's columns are forward, up and right. */
+		struct Viewer
+		{
+			RE::NiPoint3 forward, up, right, eye;
+
+			static Viewer Of(const RE::NiMatrix3& a_rotation, const RE::NiPoint3& a_eye)
+			{
+				const auto& r = a_rotation.entry;
+				return { { r[0][0], r[1][0], r[2][0] }, { r[0][1], r[1][1], r[2][1] }, { r[0][2], r[1][2], r[2][2] }, a_eye };
+			}
+		};
+
+		/** @brief The node's rotation as 0x140d3e650 turns it for a camera (Common/DCLFObjects.hlsli, DCLFBillboardRotation, is its twin). */
+		RE::NiMatrix3 BillboardRotation(const Billboard& a_node, const Viewer& a_camera)
+		{
+			const auto bits = [](std::uint32_t a_bits) { return std::bit_cast<float>(a_bits); };
+			const float kShort = bits(0x358637bdu), kNear = bits(0x3a83126fu), kAligned = bits(0x3f7fffefu), kPi = bits(0x40490fdbu), kFlat = bits(0x2b8cbcccu);
+			using V = RE::NiPoint3;
+			const auto dot = [](const V& a, const V& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+			// v * M (a row vector): the vector in M's frame when M's columns are its axes.
+			const auto inFrame = [](const V& v, const RE::NiMatrix3& m) {
+				const auto& e = m.entry;
+				return V{ v.x * e[0][0] + v.y * e[1][0] + v.z * e[2][0], v.x * e[0][1] + v.y * e[1][1] + v.z * e[2][1], v.x * e[0][2] + v.y * e[1][2] + v.z * e[2][2] };
+			};
+			const auto columns = [](const V& x, const V& y, const V& z) {
+				RE::NiMatrix3 m;
+				m.entry[0][0] = x.x, m.entry[0][1] = y.x, m.entry[0][2] = z.x;
+				m.entry[1][0] = x.y, m.entry[1][1] = y.y, m.entry[1][2] = z.y;
+				m.entry[2][0] = x.z, m.entry[2][1] = y.z, m.entry[2][2] = z.z;
+				return m;
+			};
+			RE::NiMatrix3 base = a_node.base.rotate;
+			const V pivot = a_node.base.translate;
+			const std::uint32_t mode = a_node.mode;
+			V toward{ -a_camera.forward.x, -a_camera.forward.y, -a_camera.forward.z };
+			V up = a_camera.up, right = a_camera.right;
+			bool turned = true;
+			if (mode == 3 || mode == 4) {
+				// FUN_140d3f240: the axes turned by the rotation taking toward onto the direction from the pivot to the camera.
+				V d{ a_camera.eye.x - pivot.x, a_camera.eye.y - pivot.y, a_camera.eye.z - pivot.z };
+				const float lengthSq = d.y * d.y + d.x * d.x + d.z * d.z;
+				if (lengthSq < kNear) {
+					turned = false;
+				} else {
+					const float length = std::sqrt(lengthSq);
+					d = length <= kShort ? V{} : V{ d.x / length, d.y / length, d.z / length };
+					const float cosine = dot(toward, d);
+					if (cosine < kAligned) {
+						const float angle = -1.0f < cosine ? (1.0f <= cosine ? 0.0f : std::acos(cosine)) : kPi;
+						V n{ toward.z * d.y - toward.y * d.z, toward.x * d.z - toward.z * d.x, toward.y * d.x - toward.x * d.y };
+						const float nLength = std::sqrt(n.y * n.y + n.x * n.x + n.z * n.z);
+						n = nLength <= kShort ? V{} : V{ n.x / nLength, n.y / nLength, n.z / nLength };
+						const float sn = std::sin(angle), c = std::cos(angle), k = 1.0f - c;
+						const float xy = n.y * n.x * k, xz = n.z * n.x * k, yz = n.z * n.y * k;
+						const float q[3][3]{ { n.x * n.x * k + c, n.z * sn + xy, xz - n.y * sn }, { xy - n.z * sn, n.y * n.y * k + c, n.x * sn + yz },
+							{ n.y * sn + xz, yz - n.x * sn, n.z * n.z * k + c } };
+						const auto apply = [&](const V& v) {
+							return V{ q[0][0] * v.x + q[0][1] * v.y + q[0][2] * v.z, q[1][0] * v.x + q[1][1] * v.y + q[1][2] * v.z, q[2][0] * v.x + q[2][1] * v.y + q[2][2] * v.z };
+						};
+						toward = d;
+						up = apply(up);
+						right = apply(right);
+					}
+				}
+			}
+			const V a = inFrame(toward, base), u = inFrame(up, base), r = inFrame(right, base);
+			RE::NiMatrix3 m;  // the identity
+			if (!turned) {
+			} else if (mode == 0 || mode == 3) {
+				// ALWAYS_FACE_CAMERA, ALWAYS_FACE_CENTER: about the toward axis until the right axis has no base-frame y.
+				const float length = std::sqrt(r.y * r.y + u.y * u.y);
+				V x, y;
+				if (length <= kShort) {
+					x = { -r.x, -r.y, -r.z };
+					y = { -u.x, -u.y, -u.z };
+				} else {
+					const float c = u.y / length, sn = -(r.y / length);
+					x = { r.x * c + u.x * sn, r.y * c + u.y * sn, r.z * c + u.z * sn };
+					y = { u.x * c - r.x * sn, u.y * c - r.y * sn, u.z * c - r.z * sn };
+				}
+				m = columns(x, y, a);
+			} else if (mode == 2 || mode == 4) {
+				// RIGID_FACE_CAMERA, RIGID_FACE_CENTER: the camera's axes exactly.
+				m = columns(r, u, a);
+			} else if (mode == 1) {
+				// ROTATE_ABOUT_UP: about the base's y toward the camera.
+				const V d = inFrame(V{ a_camera.eye.x - pivot.x, a_camera.eye.y - pivot.y, a_camera.eye.z - pivot.z }, base);
+				const float length = std::sqrt(d.z * d.z + d.x * d.x);
+				if (kFlat <= length)
+					m = columns({ d.z / length, 0.0f, -(d.x / length) }, { 0.0f, 1.0f, 0.0f }, { d.x / length, 0.0f, d.z / length });
+			} else if (mode == 5) {
+				// BSROTATE_ABOUT_UP: the base rotation dropped, about the world's z toward the camera.
+				base = RE::NiMatrix3();
+				const float dx = a_camera.eye.x - pivot.x, dy = a_camera.eye.y - pivot.y;
+				const float length = std::sqrt(dy * dy + dx * dx);
+				if (kFlat <= length)
+					m = columns({ -(dy / length), dx / length, 0.0f }, { dx / length, dy / length, 0.0f }, { 0.0f, 0.0f, 1.0f });
+			}
+			return base * m;
+		}
+
+		/** @brief A leaf's world below a billboard turned to a_camera: the turned node times the leaf's transform relative to it. */
+		RE::NiTransform TurnedWorld(const Billboard& a_node, const RE::NiTransform& a_relative, const Viewer& a_camera)
+		{
+			RE::NiTransform node = a_node.base;
+			node.rotate = BillboardRotation(a_node, a_camera);
+			return node * a_relative;
+		}
+
+		/**
+		 * @brief a_object with its world turned to a_camera when it hangs below a billboard (a_billboard), as the engine's cull would have
+		 * left it. Its previous world is the same turn: no motion of its own, as DCLF's billboards. a_out holds the copy.
+		 */
+		const PassObject& Turned(const PassObject& a_object, const Billboard* a_billboard, const RE::NiTransform& a_relative, const Viewer& a_camera, PassObject& a_out)
+		{
+			if (!a_billboard)
+				return a_object;
+			a_out = a_object;
+			const auto world = TurnedWorld(*a_billboard, a_relative, a_camera);
+			static_assert(sizeof(RE::NiTransform) == sizeof(a_out.world));
+			std::memcpy(a_out.world.data(), &world, sizeof(world));
+			a_out.previousWorld = a_out.world;
+			return a_out;
+		}
+
 		/** @brief One object under the sky root as the game half took it, in the cull's pre-order. Hidden objects are left out with their subtrees. */
 		struct RootObject
 		{
@@ -1053,6 +1198,9 @@ namespace DCLF::Features::Sky::Native
 			std::uint32_t passId = 0;
 			std::uint32_t sub = 0;
 			std::string name;  // Effect: the geometry's name, for the refusal
+			// Pass: the billboard node above it (RootObjects::billboards), or -1, and its transform relative to that node.
+			std::int32_t billboard = -1;
+			RE::NiTransform relative;
 		};
 
 		/** @brief The sky root's objects, the sun's query pass and the sky globals, taken once per game update (TicketPart::SkyRoot). */
@@ -1060,9 +1208,38 @@ namespace DCLF::Features::Sky::Native
 		{
 			bool root = false;
 			std::vector<RootObject> objects;
+			std::vector<Billboard> billboards;
 			SkyGlobals globals;
 			PassObject sun;  // the sun's query geometry, not drawable without one
+			// The billboard node above the sun's query geometry, or -1, and the geometry's transform relative to it.
+			std::int32_t sunBillboard = -1;
+			RE::NiTransform sunRelative;
+
+			const Billboard* BillboardAt(std::int32_t a_index) const
+			{
+				return a_index >= 0 && a_index < static_cast<std::int32_t>(billboards.size()) ? &billboards[a_index] : nullptr;
+			}
 		};
+
+		/** @brief The billboard node nearest above a_object, or null, with a_object's transform relative to it. Reads the engine. */
+		const RE::NiNode* BillboardAbove(const RE::NiAVObject* a_object, RE::NiTransform& a_relative)
+		{
+			if (!a_object)
+				return nullptr;
+			a_relative = a_object->local;
+			for (const RE::NiNode* node = a_object->parent; node; node = node->parent) {
+				if (netimmerse_cast<RE::NiBillboardNode*>(const_cast<RE::NiNode*>(node)))
+					return node;
+				a_relative = node->local * a_relative;
+			}
+			return nullptr;
+		}
+
+		/** @brief A billboard node's base and face mode (0x140d3e650: the parent's world times its local, before the turn). */
+		Billboard TakeBillboard(const RE::NiNode& a_node)
+		{
+			return { a_node.parent ? a_node.parent->world * a_node.local : a_node.local, PlacementRows::BillboardFaceMode(&a_node) };
+		}
 
 		const RootObjects* TicketRoot()
 		{
@@ -1075,27 +1252,43 @@ namespace DCLF::Features::Sky::Native
 			return root ? &root->globals : nullptr;
 		}
 
-		void Flatten(RE::NiAVObject* a_object, std::vector<RootObject>& a_out)
+		/**
+		 * @brief Takes a_object's subtree into a_out in pre-order. a_billboard is the billboard node above it (RootObjects::billboards) or
+		 * -1, and a_relative its transform relative to that node.
+		 */
+		void Flatten(RE::NiAVObject* a_object, RootObjects& a_out, std::int32_t a_billboard, const RE::NiTransform& a_relative)
 		{
 			if (!a_object)
 				return;
 			const auto flags = a_object->GetFlags();
 			if (flags.all(RE::NiAVObject::Flag::kHidden))
 				return;
-			const auto index = a_out.size();
+			auto& objects = a_out.objects;
+			const auto index = objects.size();
 			{
-				auto& entry = a_out.emplace_back();
+				auto& entry = objects.emplace_back();
 				entry.always = flags.all(RE::NiAVObject::Flag::kAlwaysDraw);
 				entry.bound = a_object->worldBound;
 			}
 			if (auto* node = a_object->AsNode()) {
-				a_out[index].kind = RootObject::Kind::Node;
+				objects[index].kind = RootObject::Kind::Node;
+				// A billboard node's children are relative to it; below another node they add its local.
+				std::int32_t billboard = a_billboard;
+				RE::NiTransform relative = a_relative;
+				if (netimmerse_cast<RE::NiBillboardNode*>(node)) {
+					billboard = static_cast<std::int32_t>(a_out.billboards.size());
+					a_out.billboards.push_back(TakeBillboard(*node));
+					relative = RE::NiTransform();
+				}
 				for (auto& child : node->GetChildren())
-					Flatten(child.get(), a_out);
-				a_out[index].end = static_cast<std::uint32_t>(a_out.size());
+					if (child)
+						Flatten(child.get(), a_out, billboard, billboard >= 0 ? relative * child->local : relative);
+				objects[index].end = static_cast<std::uint32_t>(objects.size());
 				return;
 			}
-			auto& entry = a_out[index];
+			auto& entry = objects[index];
+			entry.billboard = a_billboard;
+			entry.relative = a_relative;
 			entry.end = static_cast<std::uint32_t>(index + 1);
 			auto* geometry = a_object->AsGeometry();
 			auto* property = geometry ? geometry->GetGeometryRuntimeData().shaderProperty.get() : nullptr;
@@ -1126,12 +1319,20 @@ namespace DCLF::Features::Sky::Native
 			auto out = std::make_shared<RootObjects>();
 			out->globals = SkyGlobals::Take();
 			out->sun = TakeSunPass(SunQueryGeometryNow());
+			if (const auto* node = BillboardAbove(SunQueryGeometryNow(), out->sunRelative)) {
+				out->sunBillboard = static_cast<std::int32_t>(out->billboards.size());
+				out->billboards.push_back(TakeBillboard(*node));
+			}
 			auto* sky = CS_ENGINE_READ(Sky, CapturePoint, globals::game::sky);
 			if (!sky || !sky->root)
 				return out;
 			CS_ENGINE_READ_MARK(Scene, CapturePoint);
 			out->root = true;
-			Flatten(sky->root.get(), out->objects);
+			Flatten(sky->root.get(), *out, -1, RE::NiTransform());
+			// The sun glare's node is not under the sky root (Main::RenderFirstPersonView culls it on its own): its subtree follows the
+			// root's, where no root cull visits it. Hidden while Sun::Update hides it, as the root's hidden objects.
+			if (auto* sun = sky->sun; sun && sun->sunGlareNode)
+				Flatten(sun->sunGlareNode.get(), *out, -1, RE::NiTransform());
 			return out;
 		}
 
@@ -1167,7 +1368,7 @@ namespace DCLF::Features::Sky::Native
 						why = std::format("a sky-object effect is in view ({})", object.name);
 					break;
 				case RootObject::Kind::Pass:
-					passes.push_back({ object.geometry, object.property, &object.pass, object.passId, object.sub });
+					passes.push_back({ object.geometry, object.property, &object.pass, object.passId, object.sub, object.billboard, &object.relative });
 					break;
 				case RootObject::Kind::None:
 					break;
@@ -1197,10 +1398,14 @@ namespace DCLF::Features::Sky::Native
 		 * @brief What a root pass's draw reads: native the game half's values, guest the geometry and property now (as the engine's
 		 * GetRenderPasses pass holds them). a_live holds guest's.
 		 */
-		const PassObject& ObjectOf(const FacePass& a_pass, bool a_captured, PassObject& a_live)
+		const PassObject& ObjectOf(const FacePass& a_pass, bool a_captured, const Viewer& a_camera, PassObject& a_live)
 		{
-			if (a_captured)
-				return *a_pass.object;
+			if (a_captured) {
+				// Native: a leaf below a billboard is turned to the view's camera, as the engine's cull of the view would turn it.
+				const auto* root = TicketRoot();
+				const auto* billboard = root && a_pass.relative ? root->BillboardAt(a_pass.billboard) : nullptr;
+				return Turned(*a_pass.object, billboard, billboard ? *a_pass.relative : RE::NiTransform(), a_camera, a_live);
+			}
 			CS_ENGINE_READ_MARK(Scene, RecordTime);
 			a_live = TakePass(a_pass.geometry, a_pass.property, Global<const RE::BSShader*>(Address::kSkyShader));
 			return a_live;
@@ -1254,7 +1459,8 @@ namespace DCLF::Features::Sky::Native
 		 * cloud layers as BuildClouds walks geometry group 13, the clouds starting from a_cloudModes.
 		 */
 		bool DrawRootPasses(const Frame& a_frame, const std::vector<FacePass>& a_batch, const std::vector<FacePass>& a_clouds, View a_view,
-			std::uint32_t a_renderFlags, Modes a_modes, Modes a_cloudModes, bool a_captured, std::vector<Draw>& a_draws, Family::Owners& a_owners, std::string& a_why)
+			std::uint32_t a_renderFlags, Modes a_modes, Modes a_cloudModes, bool a_captured, const Viewer& a_camera, std::vector<Draw>& a_draws, Family::Owners& a_owners,
+			std::string& a_why)
 		{
 			PassObject live;
 			a_draws.reserve(a_batch.size() + a_clouds.size());
@@ -1273,7 +1479,7 @@ namespace DCLF::Features::Sky::Native
 					modes.Setup(technique);
 					current = technique;
 				}
-				const auto& object = ObjectOf(facePass, a_captured, live);
+				const auto& object = ObjectOf(facePass, a_captured, a_camera, live);
 				// SetupGeometry: the sun and the moons blend additively.
 				if (object.type == 0 || object.type == 6)
 					modes.blend = 2;
@@ -1284,7 +1490,7 @@ namespace DCLF::Features::Sky::Native
 			current = UINT32_MAX;
 			std::int32_t lastLayer = -1;
 			for (const auto& facePass : a_clouds) {
-				const auto& object = ObjectOf(facePass, a_captured, live);
+				const auto& object = ObjectOf(facePass, a_captured, a_camera, live);
 				if (!(a_renderFlags & 0x108))
 					modes.cull = object.twoSided ? 0u : 1u;
 				modes.alphaTest = object.alphaTest;
@@ -1333,7 +1539,16 @@ namespace DCLF::Features::Sky::Native
 	const PassObject* TicketSunPass(const Snapshot::EngineRef& a_geometry)
 	{
 		const auto* root = TicketRoot();
-		return root && root->sun.drawable && a_geometry.Names(root->sun.geometry) ? &root->sun : nullptr;
+		if (!root || !root->sun.drawable || !a_geometry.Names(root->sun.geometry))
+			return nullptr;
+		// The query geometry hangs below the sun's billboard: turned to the frame's camera, as the world's cull turned it in the engine.
+		const auto* billboard = root->BillboardAt(root->sunBillboard);
+		const auto& view = Snapshot::FrameCamera::View();
+		if (!billboard || !view.valid)
+			return &root->sun;
+		// Render thread: the turned copy lives until the next call.
+		static PassObject turned;
+		return &Turned(root->sun, billboard, root->sunRelative, Viewer::Of(view.rotation, view.position), turned);
 	}
 
 	void RegisterRootCapture()
@@ -1362,7 +1577,8 @@ namespace DCLF::Features::Sky::Native
 			return false;
 		frame.eye = eye;
 		const Modes atBatch = Modes::Current();
-		return DrawRootPasses(frame, batch, clouds, View::Main, a_inputs.renderFlags, atBatch, MainCloudModes(atBatch, !batch.empty()), true, a_draws, a_owners, a_why);
+		return DrawRootPasses(frame, batch, clouds, View::Main, a_inputs.renderFlags, atBatch, MainCloudModes(atBatch, !batch.empty()), true, Viewer::Of(world.rotate, eye),
+			a_draws, a_owners, a_why);
 	}
 
 	bool BuildFace(const FaceView& a_view, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners, std::string& a_why)
@@ -1378,7 +1594,62 @@ namespace DCLF::Features::Sky::Native
 		Frame frame;
 		if (!frame.ReadFace(a_view, a_inputs, captured ? TicketGlobals() : nullptr, a_why))
 			return false;
-		return DrawRootPasses(frame, batch, clouds, View::Face, kFaceRenderFlags, Modes::FaceBatch(), Modes::FaceClouds(), captured, a_draws, a_owners, a_why);
+		return DrawRootPasses(frame, batch, clouds, View::Face, kFaceRenderFlags, Modes::FaceBatch(), Modes::FaceClouds(), captured, Viewer::Of(a_view.world.rotate, a_view.eye),
+			a_draws, a_owners, a_why);
+	}
+
+	namespace
+	{
+		/**
+		 * @brief The sun glare the frame's ticket took with the sky root, or null. The capture leaves out hidden subtrees, and Sun::Update
+		 * hides the glare's node while the sun is occluded or below the horizon.
+		 */
+		const RootObject* TicketGlare()
+		{
+			const auto* root = TicketRoot();
+			if (!root || !root->root)
+				return nullptr;
+			const auto glare = std::ranges::find(root->objects, kGlarePass, &RootObject::passId);
+			return glare != root->objects.end() && glare->kind == RootObject::Kind::Pass ? &*glare : nullptr;
+		}
+	}
+
+	bool GlareVisible()
+	{
+		return TicketGlare() != nullptr;
+	}
+
+	PassResult BuildGlare(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, Draw& a_draw, Family::Owners& a_owners, std::string& a_why)
+	{
+		DCLF_ZONE("CS.DCLF.Sky.Native.BuildGlare");
+		const auto* glare = TicketGlare();
+		if (!glare) {
+			a_why = "the frame's ticket holds no visible sun glare";
+			return PassResult::Failed;
+		}
+		const auto* root = TicketRoot();
+		Frame frame;
+		if (!frame.Read(a_accumulator, a_inputs, &root->globals, a_why))
+			return PassResult::Failed;
+		// The glare's node is a billboard: turned to the frame's camera, as the engine's cull of the sky root (or first person's cull of
+		// the node) turns it.
+		RE::NiTransform cameraWorld;
+		RE::NiFrustum frustum;
+		RE::NiPoint3 eye;
+		if (!MainCamera(cameraWorld, frustum, eye)) {
+			a_why = "the adopted snapshot has no main camera";
+			return PassResult::Failed;
+		}
+		PassObject turned;
+		const auto& object = Turned(glare->pass, root->BillboardAt(glare->billboard), glare->relative, Viewer::Of(cameraWorld.rotate, eye), turned);
+		// RenderBatches(0x5C006072) at the post-resolve's end: the group step's cull and alpha test for the glare's sub-group (render
+		// flags 0x44, which keep neither), then SetupTechnique's depth off, additive blend and write mode 11. The resolve functions
+		// leave stencil, fill, depth bias, scissor and alpha to coverage at 0 there.
+		Modes modes;
+		modes.cull = (glare->sub == 2 || glare->sub == 3) ? 0u : 1u;
+		modes.alphaTest = glare->sub == 1 || glare->sub == 3 || glare->sub == 4;
+		modes.Setup(TechniqueOf(kGlarePass));
+		return BuildPass(frame, object, TechniqueOf(kGlarePass), modes, nullptr, a_draw, a_owners, a_why);
 	}
 
 	void DetachClouds(RE::BSBatchRenderer::GeometryGroup* a_group)

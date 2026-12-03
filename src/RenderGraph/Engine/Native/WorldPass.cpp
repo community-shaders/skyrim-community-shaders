@@ -77,6 +77,13 @@ namespace RenderGraph::Engine::Native::WorldPass
 					s.colours = { kMain, -1, -1 };
 					return s;
 				}
+			case Point::SunGlare:
+				{
+					// kMAIN with kMAIN's depth (the post-resolve's last batch). The glare's technique turns the depth test off.
+					auto s = Base(kTest);
+					s.colours = { kMain, -1, -1 };
+					return s;
+				}
 			default:
 				return {};
 			}

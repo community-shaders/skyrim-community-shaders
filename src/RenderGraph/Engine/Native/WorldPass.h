@@ -22,6 +22,7 @@ namespace RenderGraph::Engine::Native::WorldPass
 		WaterMask,     // the water mask's batch
 		WaterSurface,  // geometry group 10 and the water techniques' batch
 		SunQuery,      // the sun's occlusion draw after the post-resolve
+		SunGlare,      // the sun glare's draw: the post-resolve's last batch, and first person's glare draw
 		Count
 	};
 

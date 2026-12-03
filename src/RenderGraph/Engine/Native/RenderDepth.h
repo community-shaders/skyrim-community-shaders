@@ -20,9 +20,9 @@ namespace RenderGraph::Engine::Native
 
 	/**
 	 * @brief Native: Main::RenderFirstPersonView (SE 100411, AE 107129) driven by CS, with no engine function called: DCLF's first-person
-	 * colour epoch at the point of the engine's first-person accumulator render. Not made: that render and its blended groups (nothing
-	 * registers into the first-person accumulator in native), the depth range and target writes around it, the sun glare's cull and
-	 * draw over first person (no CS family draws the glare; the engine's draw was dropped) and the sun's second occlusion query (the
+	 * colour epoch at the point of the engine's first-person accumulator render, then the sun glare over first person (Sky's glare
+	 * client, while the glare's node is not hidden). Not made: the first-person render and its blended groups (nothing registers into
+	 * the first-person accumulator in native), the depth range and target writes around it, and the sun's second occlusion query (the
 	 * first, Main::RenderWorld's, already tests against the first-person depth DCLF's Z-prepass wrote). Render owner.
 	 */
 	void RenderFirstPersonView();

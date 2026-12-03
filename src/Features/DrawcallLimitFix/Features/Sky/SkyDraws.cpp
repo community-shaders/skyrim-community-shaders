@@ -1,5 +1,5 @@
 // The sky family's render graph side. One client per view, made once at setup, draws a batch's latched draws in engine order.
-// In graph mode a third client draws the sun's occlusion draw with an ORG query.
+// In graph mode a third client draws the sun's occlusion draw with an ORG query. In native a fourth draws the sun glare.
 // The clients are declared at setup and registered by the first frame revision (frame revision plan, 6.19).
 
 // volk must precede every Vulkan header in this translation unit.
@@ -15,6 +15,7 @@
 #include "Features/CloudShadows/ORGCloudShadows.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/Constants/EngineConstants.h"
+#include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Queries/OcclusionQueries.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
@@ -53,7 +54,7 @@ namespace DCLF::Features::Sky::SkyDraws
 		constexpr std::uint32_t kFaces = 6;
 		// One face instance per face the engine may draw in a frame. An anchor's own epoch uses instance 0 alone.
 		constexpr std::uint32_t kFaceInstances = kFaces;
-		// Two sun queries a frame at most, the world's and first person's.
+		// Two sun queries a frame at most, the world's and first person's. The glare is drawn as often, at the same two places.
 		constexpr std::uint32_t kSunInstances = 2;
 		constexpr std::uint32_t kDrawStride = static_cast<std::uint32_t>(sizeof(DrawConstants));
 		constexpr std::size_t kViews = static_cast<std::size_t>(View::Count);
@@ -75,13 +76,14 @@ namespace DCLF::Features::Sky::SkyDraws
 			FaceClouds,  // a face's cloud draws that write Cloud Shadows' layers, without a depth target (as Cloud Shadows binds them)
 			SunMain,     // the sun's occlusion draw on kMAIN with kMAIN's depth, reading the Z-prepass copy at t17
 			SunCopy,     // the same with kPOST_ZPREPASS_COPY as the depth target, and a null view at t17 (D3D11 unbinds it)
+			Glare,       // the sun glare on kMAIN with kMAIN's depth (depth off), reading the Z-prepass copy at t17
 		};
 
 		bool IsSun(Part a_part) { return a_part == Part::SunMain || a_part == Part::SunCopy; }
 
 		bool InPart(Part a_part, const Draw& a_draw)
 		{
-			return a_part == Part::Main || IsSun(a_part) || (a_part == Part::FaceClouds) == a_draw.occlusion;
+			return a_part == Part::Main || a_part == Part::Glare || IsSun(a_part) || (a_part == Part::FaceClouds) == a_draw.occlusion;
 		}
 
 		namespace Queries = ::RenderGraph::Engine::OcclusionQueries;
@@ -162,6 +164,8 @@ namespace DCLF::Features::Sky::SkyDraws
 				if (part == Part::Main) {
 					for (std::size_t i = 0; i < c.colours.size(); ++i)
 						bindings.colours[i] = a_builder.RenderTarget(c.colours[i]).View();
+				} else if (part == Part::Glare) {
+					bindings.colours[0] = a_builder.RenderTarget(c.colours[0]).View();
 				} else {
 					for (std::uint32_t f = 0; f < kFaces; ++f)
 						bindings.faces[f] = a_builder.RenderTarget(c.cubemap, org::RtvView{ UINT32_MAX, 0, f }).View();
@@ -177,7 +181,7 @@ namespace DCLF::Features::Sky::SkyDraws
 				} else {
 					bindings.depth = a_builder.DepthReadWrite(c.depth).View();
 					bindings.hasDepth = true;
-					if (part == Part::Main && c.sceneDepth) {
+					if ((part == Part::Main || part == Part::Glare) && c.sceneDepth) {
 						bindings.sceneDepth = a_builder.ShaderResource(c.sceneDepth).View();
 						bindings.hasSceneDepth = true;
 					}
@@ -326,6 +330,11 @@ namespace DCLF::Features::Sky::SkyDraws
 						draw(program, i, { colours.data(), count });
 						continue;
 					}
+					if (part == Part::Glare) {
+						colours[count++] = { .view = &a_bindings.colours[0] };
+						draw(program, i, { colours.data(), count });
+						continue;
+					}
 					colours[count++] = { .view = &a_bindings.faces[face] };
 					if (part != Part::FaceClouds || !a_bindings.hasLayers || latched.layer < 0) {
 						draw(program, i, { colours.data(), count });
@@ -375,9 +384,8 @@ namespace DCLF::Features::Sky::SkyDraws
 		 */
 		void StagesOf(bool a_pixel, std::uint32_t a_descriptor, std::vector<Family::StageRequest>& a_out)
 		{
-			// The sun glare is outside the sky batch and never drawn here. Its vertex stage reads SharedData, and with the vertex pull
-			// DXC 1.9 emits invalid SPIR-V for it (VUID-10684).
-			if (!a_pixel || (a_descriptor & 0xFF) == 1)
+			// The sun glare is drawn only by native's glare client, outside CS's deferred pass: its plain form alone.
+			if (!a_pixel || a_descriptor == (1u | 256u))
 				return;
 			a_out.push_back({ .descriptor = a_descriptor, .stage = Family::DefineStage::Pixel, .variant = (a_descriptor & 256) ? 0u : kVariantFaces });
 		}
@@ -424,16 +432,17 @@ namespace DCLF::Features::Sky::SkyDraws
 			auto client = std::make_shared<Client>();
 			client->view = a_shape.view;
 			client->shape = a_shape;
-			client->id = a_shape.view == View::Main ? "cs.sky.main" : a_shape.view == View::Face ? "cs.sky.faces" : "cs.sky.sun";
+			client->id = a_shape.view == View::Main ? "cs.sky.main" : a_shape.view == View::Face ? "cs.sky.faces" : a_shape.view == View::Sun ? "cs.sky.sun" : "cs.sky.glare";
 			client->anchor = a_shape.view == View::Main ? FrameAnchors::Anchor::Sky :
 			                 a_shape.view == View::Face ? FrameAnchors::Anchor::SkyReflections :
-			                                              FrameAnchors::Anchor::EngineQueries;
+			                 a_shape.view == View::Sun  ? FrameAnchors::Anchor::EngineQueries :
+			                                              FrameAnchors::Anchor::EngineDraws;
 			if (a_shape.view == View::Face) {
 				client->instances = kFaceInstances;
 				client->clearsFace = true;
 			}
 			// The sun client in CS stages takes one instance per query a stage run may take. Its first tap in a run is instance 0.
-			if (a_shape.view == View::Sun && FrameAnchors::NamedByStage(client->id))
+			if ((a_shape.view == View::Sun || a_shape.view == View::Glare) && FrameAnchors::NamedByStage(client->id))
 				client->instances = kSunInstances;
 			client->latch = std::make_shared<org::LatchBlock>(client->id + ".latch", client->instances * kMaxDraws * kDrawStride);
 			client->gate = ::RenderGraph::RunGate::Create(client->id + ".gate", client->instances * kMaxDraws);
@@ -458,6 +467,13 @@ namespace DCLF::Features::Sky::SkyDraws
 				}
 				client->readbacks = std::make_unique<::RenderGraph::Frame::Observed<std::size_t>>(client->id + ".readbacks");
 				client->readbacks->Observe(client->queries->Readbacks().size());
+			} else if (a_shape.view == View::Glare) {
+				client->colours[0] = FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(RE::RENDER_TARGETS::kMAIN)));
+				client->sceneDepth = FrameAnchors::EngineTexture(FrameAnchors::Depth(static_cast<std::uint32_t>(kSceneDepth)));
+				if (!client->colours[0] || !client->sceneDepth) {
+					logger::warn("[DCLF] sky: the sun glare's client cannot import kMAIN or the Z-prepass copy; native draws no sun glare");
+					return nullptr;
+				}
 			} else if (a_shape.view == View::Main) {
 				for (std::size_t i = 0; i < client->colours.size(); ++i) {
 					client->colours[i] = a_shape.colours[i] >= 0 ? FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(a_shape.colours[i]))) : nullptr;
@@ -537,6 +553,8 @@ namespace DCLF::Features::Sky::SkyDraws
 			if (shape.view == View::Sun) {
 				addPass("occlusion", Part::SunMain, 0);
 				addPass("occlusion-copy", Part::SunCopy, 1);
+			} else if (shape.view == View::Glare) {
+				addPass("draws", Part::Glare, 0);
 			} else if (shape.view == View::Main) {
 				addPass("draws", Part::Main, 0);
 			} else {
@@ -629,6 +647,15 @@ namespace DCLF::Features::Sky::SkyDraws
 			sun.depth = static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
 			shapes.push_back(sun);
 		}
+		// Native draws the sun glare itself (SubmitGlare). Guest leaves it to the engine's D3D11 draw.
+		if (::RenderGraph::Engine::Native::Active()) {
+			Shape glare;
+			glare.view = View::Glare;
+			glare.colours = { static_cast<std::int32_t>(RE::RENDER_TARGETS::kMAIN), -1, -1 };
+			glare.depth = static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
+			glare.cloudShadows = cloudShadows;
+			shapes.push_back(glare);
+		}
 		namespace RF = ::RenderGraph::Frame;
 		for (const auto& shape : shapes) {
 			auto client = MakeClient(shape);
@@ -676,6 +703,14 @@ namespace DCLF::Features::Sky::SkyDraws
 		if (!client)
 			return false;
 		return Family::HeldForBatch("sun", client->id, static_cast<std::uint32_t>(::RenderGraph::Frame::SegmentId::Sun), client->anchor);
+	}
+
+	bool CanTakeGlare()
+	{
+		const auto& client = GetState().clients.Registered(static_cast<std::size_t>(View::Glare));
+		if (!client)
+			return false;
+		return Family::HeldForBatch("sun glare", client->id, static_cast<std::uint32_t>(::RenderGraph::Frame::SegmentId::Sun), client->anchor);
 	}
 
 	Family::InputResult ReadPublished(View a_view, std::string_view a_id, std::uint32_t& a_index)

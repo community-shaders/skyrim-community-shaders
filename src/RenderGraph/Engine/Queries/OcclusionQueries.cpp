@@ -159,6 +159,7 @@ namespace RenderGraph::Engine::OcclusionQueries
 			bool unresolved = false;         // its pass had not declared the readback, so nothing was resolved into it
 			org::GraphHost::GpuPoint point;
 			std::uint64_t seals = 0;
+			bool sealed = false;  // point is a seal's, taken after the run was submitted (Harvest)
 		};
 
 		struct Chunk
@@ -255,6 +256,15 @@ namespace RenderGraph::Engine::OcclusionQueries
 						SkipSlot(a_globals, *slot, run.unresolved ? "its readback was not declared yet" : "its run was committed but not submitted");
 				run.harvested = true;
 				return true;
+			}
+			// A stage's tap calls executed at its commit, before the stage submits the run, so the point Executed took names only earlier
+			// work. The run is submitted by the frame's end, so the first seal after Executed covers it: its point is the run's.
+			if (!a_retired && !run.sealed) {
+				auto* host = RenderGraphRuntime::Get().Host();
+				if (!host || host->Seals() <= run.seals)
+					return false;
+				run.point = host->SealedPoint();
+				run.sealed = true;
 			}
 			// At the lease's next commit the run has retired. Its point may name later work on other queues, so do not ask it then.
 			if (!a_retired && !run.point.Reached())
@@ -389,6 +399,10 @@ namespace RenderGraph::Engine::OcclusionQueries
 		bool made = false;
 		for (std::uint32_t chunk = 0; chunk <= State::ChunkIndex(range); ++chunk)
 			state->ChunkOf(chunk * kRunsPerChunk, true, &made);
+		// A stage commits into its staging run and records the run it submits: the registry moves this run there only when told the
+		// ring stored at this lease index (RunSlotsRegistry::MoveAll asks only those). Before the globals' lock, which MoveRun takes
+		// under the registry's.
+		::RenderGraph::RunSlotsRegistry::NoteStored(&state->mover, range);
 		auto& globals = Get();
 		const std::scoped_lock lock(globals.mutex);
 		if (state->runs.size() <= range)
