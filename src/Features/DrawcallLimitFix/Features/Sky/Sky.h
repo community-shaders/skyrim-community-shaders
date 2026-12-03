@@ -37,7 +37,12 @@ namespace DCLF::Features::Sky
 		// Sun::SubmitOcclusionQuery's draw (SE 25799 +0xAD, AE 26353 +0xAF). Read back for the sun glare by Sun::UpdateOcclusionQueries.
 		// SE 99958 at 0x1412ccad0, AE 106604 at 0x1414b4c00.
 		inline constexpr Engine::Offset kSunOcclusionQuery{ { 106604 }, { 99958 } };
+		// The post-resolve's last RenderBatches, the sun glare's (SE 99939 +0x616, AE 106584 +0x605, in FUN_1414b3390).
+		inline constexpr Engine::Offset kGlareBatch{ { 106584, 0x605 }, { 99939, 0x616 } };
 	}
+
+	/** @brief The sun glare's pass id (raw technique 1, SunGlare), outside the sky batch's range. The post-resolve draws it last. */
+	inline constexpr std::uint32_t kGlarePass = 0x5C006072;
 
 	/** @brief The scene depth the main view imports for t17: the Z-prepass copy. */
 	inline constexpr auto kSceneDepth = RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY;
@@ -53,7 +58,7 @@ namespace DCLF::Features::Sky
 		Main,  // the main pass's GBuffer (the Sky anchor)
 		Face,  // a water reflection face (the SkyReflections anchor)
 		Sun,   // the sun's occlusion query draw into kMAIN (the EngineQueries anchor)
-		Glare, // native: the sun glare over kMAIN at the post-resolve's end and over first person (the EngineDraws anchor)
+		Glare, // the sun glare over kMAIN at the post-resolve's end and over first person (the EngineDraws anchor)
 		Count
 	};
 
