@@ -2745,3 +2745,12 @@ pushes until the user is back.
      -> ~23 s, guest 48.2 -> 38.5 s. Cost: one cold pipeline rebuild after a cap reset (guest worst, 58.7 s once). Director
      merge 6139dbdb4. Merge check (targeted; the lead ran quick in four modes and D3D12 menu-scenes): build, native-d3d12 quick;
      passed.
+367. **feedbackrb: texture feedback in device memory, read back** ([feedbackrb.md](feedbackrb.md); user request, replaces
+     365's GPU_UPLOAD placement). Texture streaming's feedback buffer is plain device-local memory on both backends and every
+     vendor (no ReBAR or GPU upload heap). The colour epoch's last pass (`cs.dclf.texture-feedback-readback`) copies its 256 KiB
+     into a per-run region of a 16-region readback ring, and the worker reads the newest copy whose run has committed again,
+     never waiting. Words carry a 64-frame epoch in their high 16 bits, so the CPU never clears device memory and torn or old
+     copies are harmless. Reports and upgrades match the base in guest, native Vulkan and D3D12 (texpop, ~460 upgrades);
+     copies are 4-5 frames old when read; D3D12 main opaque 2.12 ms (fast level); graph time +0.02-0.03 ms; 4 MiB readback.
+     Director merge 2bce98ced. Merge check (targeted; the lead ran quick in four modes and texpop in three): build,
+     native-d3d12 texpop (Lighting now built through 366's cached D3D12 path); passed.
