@@ -7,8 +7,11 @@
 // The mip of a legacy layer's height: its own height map when it has one, else its colour's alpha.
 float GetTerrainLayerMipLevel(float2 coords, bool hasHeightMap, Texture2D<float4> heightMap, Texture2D<float4> color)
 {
-	[branch] if (hasHeightMap) return GetMipLevel(coords, heightMap);
-	return GetMipLevel(coords, color);
+	// One return: FXC reads an early return inside a [branch] as a possibly uninitialized result (X4000).
+	float mipLevel;
+	[branch] if (hasHeightMap) mipLevel = GetMipLevel(coords, heightMap);
+	else mipLevel = GetMipLevel(coords, color);
+	return mipLevel;
 }
 #	endif
 
