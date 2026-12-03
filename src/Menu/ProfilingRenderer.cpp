@@ -200,6 +200,18 @@ void ProfilingRenderer::SetupTimingTableColumns(bool includePercentColumn)
 		ImGui::TableSetupColumn(T("menu.profiling.percent", "%"), metricFlags, kTimingTablePercentColumnWidth * scale);
 }
 
+bool ProfilingRenderer::DrawNoGpuTimes()
+{
+	if (globals::profiler->GetTotalTimeMs() > 0.0f)
+		return false;
+	// The render graph's passes are timed only while a window reads them, so their first times come a few frames after it opens.
+	if (globals::profiler->GpuTimesAvailable())
+		ImGui::TextDisabled("%s", T("menu.profiling.gpu_times_pending", "Waiting for the first GPU times..."));
+	else
+		ImGui::TextDisabled("%s", T("menu.profiling.gpu_times_off", "No GPU times: render pass timestamps are off (CS_ORG_PASS_STATISTICS=0). CPU times are still shown in CPU mode."));
+	return true;
+}
+
 void ProfilingRenderer::RenderGraph()
 {
 	auto& profiler = (*globals::profiler);
@@ -230,6 +242,8 @@ void ProfilingRenderer::RenderGraph()
 		accumulated += timeMs;
 	}
 
+	if (!cpuMode && DrawNoGpuTimes())
+		return;
 	if (!tasks.empty())
 		gpuGraph.Render(tasks, kMainGraphLegendWidth, kMainGraphHeight, kMainGraphMinFrameTimeSec);
 }
@@ -813,6 +827,8 @@ void ProfilingRenderer::RenderOverlayGraph()
 		ImGui::TextDisabled("%s", T("menu.profiling.all_groups_hidden", "Every render pass is hidden. Pick some in the Performance Overlay settings."));
 		return;
 	}
+	if (!cpuMode && DrawNoGpuTimes())
+		return;
 	overlayGraph.Render(tasks, kMainGraphLegendWidth, kMainGraphHeight, kMainGraphMinFrameTimeSec);
 }
 

@@ -5345,6 +5345,8 @@
     "menu.profiling.cost_chip_tooltip": "Average time this feature's passes take each frame. Click for the breakdown.",
     "menu.profiling.cpu": "CPU",
     "menu.profiling.gpu": "GPU",
+    "menu.profiling.gpu_times_off": "No GPU times: render pass timestamps are off (CS_ORG_PASS_STATISTICS=0). CPU times are still shown in CPU mode.",
+    "menu.profiling.gpu_times_pending": "Waiting for the first GPU times...",
     "menu.profiling.no_timing_data_world": "No timing data available (enter game world)",
     "menu.profiling.open_page": "Open Profiling Page",
     "menu.profiling.open_page_tooltip": "Every feature's passes side by side, with this feature expanded",

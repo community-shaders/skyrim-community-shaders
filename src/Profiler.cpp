@@ -471,19 +471,33 @@ void Profiler::LogResultsIfRequested()
 		return;
 	lastLoggedFrame = collectedFrames;
 
-	std::vector<const TimerResult*> sorted;
-	for (const auto& r : results)
-		sorted.push_back(&r);
-	std::sort(sorted.begin(), sorted.end(), [](const auto* a, const auto* b) { return a->avgMs > b->avgMs; });
-	std::string line;
-	for (const auto* r : sorted) {
-		if (r->avgMs < 0.01f)
+	// The rolling GPU averages, as GetStatistics gives them to the menu. The results themselves carry only the last values.
+	struct Row
+	{
+		const TimerResult* result;
+		float avgMs;
+		float p95Ms;
+	};
+	std::vector<Row> sorted;
+	std::uint32_t gpuTimed = 0;
+	for (const auto& r : results) {
+		const auto it = knownTimerIndex.find(r.name);
+		if (it == knownTimerIndex.end())
 			continue;
-		line += fmt::format(" | {} {:.2f}/p95 {:.2f}", r->name, r->avgMs, r->p95Ms);
-		if (r->splitFraction > 0.0f)
-			line += fmt::format(" [split {:.0f}%]", r->splitFraction * 100.0f);
+		const auto& gpu = knownTimers[it->second].gpu;
+		sorted.push_back({ &r, gpu.GetAverage(), gpu.GetPercentile(95.0f) });
+		gpuTimed += r.gpuTimeMs > 0.0f;
 	}
-	logger::info("[Profiler] frame {} total {:.2f} ms{}", collectedFrames, totalTimeMs, line);
+	std::sort(sorted.begin(), sorted.end(), [](const Row& a, const Row& b) { return a.avgMs > b.avgMs; });
+	std::string line;
+	for (const auto& row : sorted) {
+		if (row.avgMs < 0.01f)
+			continue;
+		line += fmt::format(" | {} {:.2f}/p95 {:.2f}", row.result->name, row.avgMs, row.p95Ms);
+		if (row.result->splitFraction > 0.0f)
+			line += fmt::format(" [split {:.0f}%]", row.result->splitFraction * 100.0f);
+	}
+	logger::info("[Profiler] frame {} total {:.2f} ms, {} of {} timers with GPU time{}", collectedFrames, totalTimeMs, gpuTimed, results.size(), line);
 }
 
 double Profiler::QpcTicksToMs()
