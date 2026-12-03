@@ -70,6 +70,29 @@ off, presclock's too). Those are camera cuts and are drawn at once by design. Le
 0.3 rad or a 60-unit move (`d2b.py` in the session scratchpad), the camera's d2 at cap 30 drops from 1.54 to 0.84 (p99 7.1 to
 1.6), near the defaults' 0.41. Defaults are unchanged. smooth.py could exclude cuts the same way; left to the tooling owner.
 
+## Clock resets at lane 20 (main's question)
+
+interp-walk at cap 30, lane 20 logs 5 clock resets against 1 at defaults. The 4 extra are CameraCut events (HistoryBreak), not
+spurious: the route driver gets stuck on the bandit three times near the route's end ("route: stuck ..., stepping right") and turns
+the player 90 degrees with `SetHeading` for a second, then back. The camera's heading jumps 2-4 rad in one update (the cut), and
+the chased camera catches up by another 0.34 rad over the next update or two (drawn at once: over the blend's 0.2 rad limit).
+Blending a 90 degree scripted turn would be wrong, so the clock is left as it is. `smooth.py` now splits its series at a drawn
+heading step over 0.3 rad (`CUT_YAW`) and prints the count, so these test-made cuts no longer dominate the score (12 cuts, the same
+in every lane-20 run, on and off, presclock's too).
+
+## Final score after merging org_integration ba05f62bc (phase 3), smooth.py with cut splits
+
+| Run | Rates | cam d2 | player d2 | npc d2 | player-cam d2 / saw | npc-cam d2 / saw |
+|---|---|---|---|---|---|---|
+| 1203-003357 m-iw-def-on | defaults | 0.42 | 0.51 | 1.03 | 0.36 / 13.4 | 1.07 / 10.4 |
+| 1203-003449 m-iw-def-off | defaults | 5.26 | 5.55 | 5.25 | 1.83 / 11.7 | 4.35 / 7.9 |
+| 1203-003541 m-iw-l20-on | cap 30, lane 20, uncapped | **0.84** | 0.38 | 0.36 | **0.86** / 12.8 | 0.91 / 7.9 |
+| 1203-003647 m-iw-l20-off | same | 6.95 | 7.24 | 8.00 | 3.17 / 15.3 | 7.97 / 14.0 |
+
+Rescored with cut splits, the pre-merge lane-20 runs read cam d2 1.54 (presclock, position blend only), 0.84 (presrot) and 6.9
+(off). Same build: camfix-turn+cap30 at lane 20 (m-ct) third-turn 4.3 / 0 tiles, residual 0.000 / 0.001 over 362 updates;
+native-vulkan, guest and d3d11 quick passed.
+
 ## Runs
 
 All native-vulkan, stage presrot unless named, C:/Modding/CS-AB/runs.
