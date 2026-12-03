@@ -68,6 +68,14 @@ The fixes below are in the code. No recorded run has yet shown the check that co
 
 Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Details in `plans/confirm.md`.
 
+-   **Physical Sky's graph clouds darker than D3D11.** Gone on org_integration 86b9ee075 (lead psclouds, `plans/psclouds.md`);
+    no code change. New configs `clouds-sky` and `clouds-sky-cloudy` look up at the clouds in Whiterun at 13:00 with time stopped
+    and AI off. In SkyrimCloudy_A, cloud region means (luma) match within 0-4 in every mode, graph modes never darker: the cloud
+    body right of the sun reads D3D11 187.6, guest 188.0, native D3D12 187.9, native Vulkan 188.7; the shade-side cloud 141.6,
+    145.0, 145.8, 144.9 (`1203-14135*`..`1203-141654-*-psc-cloudy`). With Post Processing mode (Linear Lighting active) the same:
+    185.8, 187.5, 189.4 and 141.7, 143.3, 146.2 (`*-psc-cloudy-pp`). Open clear sky in SkyrimClear matches within 1. The old gap
+    most likely came from the Vulkan 3D copies vksun fixed: the clouds' ambient source volumes are whole 3D copies.
+    Native's sun disc and the cloud around it read a few lower where the camera frames differently; that is framing, not shading.
 -   **Vulkan sun region brighter than D3D11 and D3D12.** Fixed 2026-12-03 (lead vksun, `plans/vksun.md`). Not the sun or glare
     draws: BasicRHI's Vulkan backend kept a 3D texture's depth as 1, so whole-texture copies took slice 0 only. Exponential Height
     Fog's froxel history (about 96% of each froxel) kept zeros, so native Vulkan and guest drew a few percent of the fog's in-scatter:
@@ -687,12 +695,8 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 -   **Native Vulkan: Physical Lens's ghosts and starburst lose the device on the RX 6600.** Seen in `cs.pp.physical-lens.request-plans`
     with frame generation off (step 6's lead, `native-vulkan+fg-fx`, 2026-11-19). The lens image mapping and Camera FX are fine.
     **Next:** reproduce with `DXVK_DEBUG=hang` and the RGD crash flow on Vulkan only.
--   **Physical Sky's graph clouds are about 6% darker than D3D11.** Same frame, clear weather, Whiterun: guest's overcast sky
-    reads 223 against D3D11's 239. Under the washout (Linear Lighting off) the clear skies already differ, so the gap is not
-    pinned. First suspects: the ambient inputs (ground-reflection SH, ambient transport). **Next:** compare with Linear
-    Lighting on.
 -   **Physical Sky's lightning, storms, voxel clouds, local NDF, middle and cirrus layers and clouds in water reflections are
-    untested on the graph.** Only clear weather at one spot ran (`clouds.toml`, `clouds-long.toml`).
+    untested on the graph.** Only clear and SkyrimCloudy_A weather at one spot ran (`clouds`, `clouds-long`, `clouds-sky`, `clouds-sky-cloudy`).
 -   **Graph-mode water and covered areas differ a little from D3D11 (guest and native alike).** On `river-match` (the player held
     on Riverwood's dock) after skyconst's fix (2026-12-03, `plans/skyconst.md`), native matches guest within 1-4 luma in every
     region, and both graph modes differ from D3D11 the same way: the near water is 2-6 darker (native Vulkan 117, D3D12 120,
