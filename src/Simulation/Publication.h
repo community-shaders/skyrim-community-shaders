@@ -48,6 +48,16 @@ namespace Simulation::Publication
 	};
 	inline constexpr std::size_t kFamilies = static_cast<std::size_t>(Family::kCount);
 
+	/**
+	* @brief Which rate a record's values step at, for presentation interpolation (Snapshot/PresentationClock.h). Main: the main-thread
+	* passes (the player, the player's mount, the first-person skeleton). Lane: the simulation lane's steps (everything else).
+	*/
+	enum class Clock : std::uint8_t
+	{
+		Main,
+		Lane
+	};
+
 	/** @brief CS_SIM_SNAPSHOT, read once; Off where the lane is not installed. Any thread. */
 	Mode GetMode() noexcept;
 
@@ -67,6 +77,10 @@ namespace Simulation::Publication
 	{
 		std::uint64_t id = 0;       // lane steps sealed before it was made: the step whose writes it holds
 		std::uint64_t version = 0;  // one more for every step made (seals and main-thread publishes)
+		// The lane step whose writes it holds (Lane::SyncPoint, through Seal). Copied by Take.
+		double time = 0.0;          // the lane's own time: the real seconds of every lane step sealed so far, each capped as the lane caps it
+		float seconds = 0.0f;       // the step's game seconds (the frame delta its jobs saw)
+		std::int64_t sealNs = 0;    // steady_clock (QPC) nanoseconds at the seal
 
 		/** @brief a_T's table, or null when its family does not publish. */
 		template <class T>
@@ -92,8 +106,11 @@ namespace Simulation::Publication
 	/** @brief At install, before the first Take. */
 	void RegisterFamily(Family a_family, const Hooks& a_hooks);
 
-	/** @brief Main thread, at the lane's sync point (every update in lockstep): the lane step's tables are sealed. */
-	void Seal();
+	/**
+	* @brief Main thread, at the lane's sync point (every update in lockstep): the lane step's tables are sealed. a_game and a_real are the
+	* step's game and real seconds (Lane::SyncPoint's).
+	*/
+	void Seal(float a_game, float a_real);
 
 	/** @brief Main thread, at the frame snapshot's build: the newest sealed step with the main thread's records. Null when off. */
 	std::shared_ptr<const Step> Take();

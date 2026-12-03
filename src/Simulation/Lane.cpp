@@ -1076,7 +1076,7 @@ namespace Simulation::Lane
 			++g_npcGeneration;
 			// The step's writers are done: free's structure jobs walk the scene here, and the simulation publication seals their records.
 			Snapshot::CopyGroup::RunAtSyncPoint();
-			Simulation::Publication::Seal();
+			Simulation::Publication::Seal(a_game, a_real);
 			if (auto* messaging = SKSE::GetMessagingInterface()) {
 				SimulationStepPublished message;
 				message.decoupled = a_decoupled ? 1 : 0;
