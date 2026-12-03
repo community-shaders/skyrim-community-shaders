@@ -22,6 +22,16 @@ The fixes below are in the code. No recorded run has yet shown the check that co
 
 Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Details in `plans/confirm.md`.
 
+-   **NPC self-shadowing flickering in the many-NPC scene (focus shadows).** Fixed 2026-12-03 (lead crowdshadow,
+    `plans/crowdshadow.md`). Native's actor pre-cull (S6) read NPC root bounds live while the simulation lane rebuilt them, saw
+    radius 0 mid-update, and marked actors in view kNotVisible for one update. The engine's focus target loop skips those, so an
+    NPC left the focus targets for a frame and took the cascades (its hair's shadow on its back gone for a frame). The pre-cull
+    now tests the union of the geometry bounds of each actor's published record. New config `crowd-focus` (80 bandits, bursts
+    with Focus Shadows on and off): before, spikes 16-32 on NPC bodies and 18-67 one-frame target flips a run (`*-cf-nvk3`,
+    `*-cf-nvk4`, also with `cs.motion_interp=false`); after, bursts under 2 and flips only while the bandits spawn
+    (`*-cf-fix1`, `*-cf-fix2`, `*-cf-final`, `*-cf-final-noint`). Guest never flickered (`*-cf-guest`). Not yet looked at by the
+    user. Left: S7 reads animated references' live bounds the same way (not measured).
+
 -   **Native's grey world after a freezing menu.** Fixed 2026-12-02 (lead menuflash2, `plans/menuflash2.md`). The frame that
     captures a freezing menu's background draws the world, but its snapshot had no depth shift block, so its main pass posted the
     unshifted depth range [0, 1] to DCLF's colour shape while the Z-prepass kept [0, 0.999998]. Until a revision adopted the
@@ -441,15 +451,6 @@ both ways (no overlap, no hole). **Check:** a turn-only run's first `grass draws
     first appears and is invalid until the answer comes (since 25ffe8574). texpop held seam rows across window swaps (decision
     359), but a quad with no previous binding has nothing to hold. Not seen near the player. Fix direction: capture a new quad's
     seam binding at its attach, or draw it with the nearest neighbour's binding until its own arrives.
-
-## NPC self-shadowing flickers in the many-NPC scene (focus shadows, 2026-12-02)
-
--   **Seen by the user during a crowd-anim run** (native, defaults, after focus shadows became visible in decision 361): NPCs'
-    self-shadowing flickers. Likely focus shadows: the focus targets (the player and the nearest actors) change as actors move,
-    and a target that changes between the focus maps' render and the marks, or between frames, would switch an NPC between its
-    focus map and the regular cascades for a frame. Not yet reproduced by a test; crowd-anim takes no bursts at the NPCs. To
-    check: a crowd-anim variant with bursts on nearby NPCs, with Focus Shadows on and off, and per-frame logging of the focus
-    target list against the marks drawn.
 
 ## Atmosphere and distant clouds flicker while the player runs (2026-12-03)
 
