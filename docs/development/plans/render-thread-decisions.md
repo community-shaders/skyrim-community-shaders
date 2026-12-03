@@ -2705,3 +2705,24 @@ pushes until the user is back.
      frame, 0.01 ms GPU. Director merge 100467dc5. Merge check (targeted: the branch was tested on f38bb0ccf, before the new
      defaults, snapevent4 and lockremove): quick in four modes, focus-shadow on/off in guest and native-vulkan (on/off differs
      on the player above on/on-again), menu-scenes in native-vulkan and guest; passed.
+362. **d3d12perf: native D3D12's gap to Vulkan is a bimodal colour pass** ([d3d12perf.md](d3d12perf.md); user report 110 vs
+     155 fps). Same settings in both backends; every run GPU-bound. The whole gap is DCLF's colour shading, bimodal from run to
+     run (main opaque 6.8-8.4 ms slow, 2.3 fast, Vulkan 1.9; the Z-prepass and every other pass match). Not recording mode, the
+     pipeline cache, resolution, present or submit waits. `DEVICE_REF_ASSUME_UNIFORM` now applies to every D3D12 vendor: the
+     DeviceRef slot is uniform within a draw by construction, which the API contract allows (slow-mode main opaque 8.4 -> 6.8
+     ms); DCLF's colour sub-ranges time on D3D12. The slow mode goes to lead d3d12perf2. Director merge a2f269fb2.
+363. **psocache: D3D12 already caches pipelines; its slower warm start is elsewhere** ([psocache.md](psocache.md); user's
+     question). BasicRHI's one cache interface serves both backends (D3D12: `ID3D12PipelineLibrary1` keyed by a hash of the whole
+     PSO stream; warm starts serve all 5,472 pipelines at 0.12-0.16 ms each). The cache now reports driver time on both backends
+     and D3D12 writes its file outside the lock (BasicRHI `feat/pipeline-cache-timing` 16a74ff, pushed). DCLF keeps each DXIL
+     module's reflection for the session instead of reading it through DXC per pipeline (D3D12 precompile 6.5 -> 5.0 s). Left to
+     lead psocache2: ~22 ms per D3D12 DCLF pipeline build, 24 shaders recompiled on every D3D12 start, Vulkan's 3.6 GB cache
+     file. Director merge 4f4cbbede.
+364. **f10gpu: the F10 pass graph has GPU times in Release** ([f10gpu.md](f10gpu.md); user report). The Release profile turned
+     ORG's pass statistics off, so native modes (no D3D11 queries) had no GPU source and guest lost its graph rows. They are on
+     in every build now (`CS_ORG_PASS_STATISTICS=0` turns them off): with the overlay closed the kept recordings write no
+     timestamps (0 pairs read back in steady state); an open overlay costs about 1.0-1.2 ms of render-thread CPU a frame, as in
+     Opt builds (left: profile that cost; smooth the bursty graph). The graph says why when it has no GPU times;
+     `CS_PROFILER_LOG` now logs the rolling GPU averages. Director merge 68ec6d849. Merge check for 362-364 (targeted): build;
+     native-d3d12 and native-vulkan quick after 362-363; build after 364 (the lead checked quick in four modes and the overlay in
+     a Release-profile build); passed.
