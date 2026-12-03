@@ -4112,7 +4112,6 @@
     "feature.skin.wetness_perlin_noise_persistence": "Persistencia del ruido Perlin de humedad",
     "feature.skin.wetness_perlin_noise_scale": "Escala del ruido Perlin de humedad",
     "feature.skin.workspace_textures": "Herramientas de textura",
-    "feature.sky_sync.add_current_worldspace": "Añadir mundo actual ({name})",
     "feature.sky_sync.crescent_intensity": "Intensidad del creciente",
     "feature.sky_sync.custom_angle": "Ángulo personalizado",
     "feature.sky_sync.custom_angle_tooltip": "Establece un ángulo personalizado para la trayectoria del sol.",
@@ -4166,7 +4165,6 @@
     "feature.sky_sync.moon_light_source_tooltip": "Selecciona qué luna proyecta sombras durante la noche.",
     "feature.sky_sync.name": "Sky Sync",
     "feature.sky_sync.new_moon_intensity": "Intensidad de la luna nueva",
-    "feature.sky_sync.remove_worldspace_tooltip": "Quitar de la lista",
     "feature.sky_sync.shadow_transition_duration": "Duración de la transición de sombra",
     "feature.sky_sync.shadow_transition_duration_tooltip": "Cuánto tiempo (en unidades de tiempo de juego) tarda la dirección de la sombra en desvanecerse entre fuentes. 300 = unos 15 segundos con una escala de tiempo de 20.",
     "feature.sky_sync.sun_path": "Trayectoria del sol",
@@ -4177,7 +4175,6 @@
     "feature.sky_sync.sun_path_vanilla": "Original",
     "feature.sky_sync.use_alternate_sun_path": "Usar trayectoria solar alternativa",
     "feature.sky_sync.use_alternate_sun_path_tooltip": "Calcula la posición del sol según la hora del día y la estación, en lugar del movimiento original.",
-    "feature.sky_sync.worldspace_editor_id": "ID de editor del mundo",
     "feature.skylighting.description": "Simula una iluminación ambiental realista calculando la oclusión del cielo y la iluminación direccional, para una iluminación más precisa y natural en los entornos exteriores.",
     "feature.skylighting.diffuse_min_visibility": "Visibilidad mínima difusa",
     "feature.skylighting.key_feature_1": "Cálculo de oclusión del cielo para la iluminación ambiental",
@@ -5672,5 +5669,8 @@
     "ui.subrect.size_uv": "Tamaño UV (A, H)",
     "ui.table_filter.all_columns": "Todas las columnas",
     "ui.table_filter.filter_tooltip": "Filtra la tabla por la columna seleccionada. No distingue mayúsculas.",
-    "ui.table_filter.search_in": "Buscar en"
+    "ui.table_filter.search_in": "Buscar en",
+    "ui.worldspace_list.add_current": "Añadir mundo actual ({name})",
+    "ui.worldspace_list.editor_id": "ID de editor del mundo",
+    "ui.worldspace_list.remove_tooltip": "Quitar de la lista"
 }

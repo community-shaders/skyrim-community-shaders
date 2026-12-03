@@ -4112,7 +4112,6 @@
     "feature.skin.wetness_perlin_noise_persistence": "Persystencja szumu Perlina (pot)",
     "feature.skin.wetness_perlin_noise_scale": "Skala szumu Perlina (pot)",
     "feature.skin.workspace_textures": "Narzędzia tekstur",
-    "feature.sky_sync.add_current_worldspace": "Dodaj bieżący świat ({name})",
     "feature.sky_sync.crescent_intensity": "Intensywność sierpa",
     "feature.sky_sync.custom_angle": "Własny kąt nachylenia",
     "feature.sky_sync.custom_angle_tooltip": "Ręczne ustawienie kąta orbity słońca, jeśli nie korzystasz z profilu północnego ani południowego.",
@@ -4166,7 +4165,6 @@
     "feature.sky_sync.moon_light_source_tooltip": "Wskazuje, który księżyc ma dyktować kierunek rzucania nocnych cieni.",
     "feature.sky_sync.name": "Sky Sync",
     "feature.sky_sync.new_moon_intensity": "Intensywność nowiu",
-    "feature.sky_sync.remove_worldspace_tooltip": "Usuń z listy",
     "feature.sky_sync.shadow_transition_duration": "Czas przejścia cienia",
     "feature.sky_sync.shadow_transition_duration_tooltip": "Jak długo (w jednostkach czasu gry) kierunek cienia zanika między źródłami. 300 = około 15 sekund przy timescale 20.",
     "feature.sky_sync.sun_path": "Ścieżka słońca",
@@ -4177,7 +4175,6 @@
     "feature.sky_sync.sun_path_vanilla": "Oryginalna (Vanilla)",
     "feature.sky_sync.use_alternate_sun_path": "Użyj alternatywnej ścieżki słońca",
     "feature.sky_sync.use_alternate_sun_path_tooltip": "Włącza zmodyfikowany matematycznie łuk słońca, eliminujący nagłe skoki światła w południe.",
-    "feature.sky_sync.worldspace_editor_id": "ID edytora świata",
     "feature.skylighting.description": "Zaawansowane oświetlenie mapy nieba (Skylighting). Sprawia, że światło docierające z nieboskłonu jest poprawnie blokowane przez dachy, nawisy skalne czy gęste korony drzew, eliminując jasne plamy pod zadaszeniami.",
     "feature.skylighting.diffuse_min_visibility": "Min. widoczność światła rozproszonego",
     "feature.skylighting.key_feature_1": "Dynamiczne cieniowanie mapą nieba",
@@ -5672,5 +5669,8 @@
     "ui.subrect.size_uv": "Rozmiar UV (szer., wys.)",
     "ui.table_filter.all_columns": "Wszystkie kolumny",
     "ui.table_filter.filter_tooltip": "Filtruj tabelę według wybranej kolumny. Bez rozróżniania wielkości liter.",
-    "ui.table_filter.search_in": "Szukaj w"
+    "ui.table_filter.search_in": "Szukaj w",
+    "ui.worldspace_list.add_current": "Dodaj bieżący świat ({name})",
+    "ui.worldspace_list.editor_id": "ID edytora świata",
+    "ui.worldspace_list.remove_tooltip": "Usuń z listy"
 }
