@@ -1,5 +1,5 @@
 // The sky family's render graph side. One client per view, made once at setup, draws a batch's latched draws in engine order.
-// In graph mode a third client draws the sun's occlusion draw with an ORG query. In native a fourth draws the sun glare.
+// In graph mode a third client draws the sun's occlusion draw with an ORG query, and a fourth draws the sun glare.
 // The clients are declared at setup and registered by the first frame revision (frame revision plan, 6.19).
 
 // volk must precede every Vulkan header in this translation unit.
@@ -384,7 +384,7 @@ namespace DCLF::Features::Sky::SkyDraws
 		 */
 		void StagesOf(bool a_pixel, std::uint32_t a_descriptor, std::vector<Family::StageRequest>& a_out)
 		{
-			// The sun glare is drawn only by native's glare client, outside CS's deferred pass: its plain form alone.
+			// The sun glare is drawn only by the glare's client, outside CS's deferred pass: its plain form alone.
 			if (!a_pixel || a_descriptor == (1u | 256u))
 				return;
 			a_out.push_back({ .descriptor = a_descriptor, .stage = Family::DefineStage::Pixel, .variant = (a_descriptor & 256) ? 0u : kVariantFaces });
@@ -471,7 +471,7 @@ namespace DCLF::Features::Sky::SkyDraws
 				client->colours[0] = FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(RE::RENDER_TARGETS::kMAIN)));
 				client->sceneDepth = FrameAnchors::EngineTexture(FrameAnchors::Depth(static_cast<std::uint32_t>(kSceneDepth)));
 				if (!client->colours[0] || !client->sceneDepth) {
-					logger::warn("[DCLF] sky: the sun glare's client cannot import kMAIN or the Z-prepass copy; native draws no sun glare");
+					logger::warn("[DCLF] sky: the sun glare's client cannot import kMAIN or the Z-prepass copy; no sun glare is drawn");
 					return nullptr;
 				}
 			} else if (a_shape.view == View::Main) {
@@ -647,15 +647,14 @@ namespace DCLF::Features::Sky::SkyDraws
 			sun.depth = static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
 			shapes.push_back(sun);
 		}
-		// Native draws the sun glare itself (SubmitGlare). Guest leaves it to the engine's D3D11 draw.
-		if (::RenderGraph::Engine::Native::Active()) {
-			Shape glare;
-			glare.view = View::Glare;
-			glare.colours = { static_cast<std::int32_t>(RE::RENDER_TARGETS::kMAIN), -1, -1 };
-			glare.depth = static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
-			glare.cloudShadows = cloudShadows;
-			shapes.push_back(glare);
-		}
+		// The sun glare: native draws it from the frame's ticket (SubmitGlare), guest from the engine's registered pass at its batch
+		// (SkyHooks' GlareBatch), since the engine's context drops the engine's draw.
+		Shape glare;
+		glare.view = View::Glare;
+		glare.colours = { static_cast<std::int32_t>(RE::RENDER_TARGETS::kMAIN), -1, -1 };
+		glare.depth = static_cast<std::int32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
+		glare.cloudShadows = cloudShadows;
+		shapes.push_back(glare);
 		namespace RF = ::RenderGraph::Frame;
 		for (const auto& shape : shapes) {
 			auto client = MakeClient(shape);

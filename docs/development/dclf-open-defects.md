@@ -18,7 +18,7 @@ The fixes below are in the code. No recorded run has yet shown the check that co
     136.8 / 112.5 against 153.6 / 137.0 / 112.8), first person once, no glare facing away; before, native had no sun at all
     (1203-0606 `sg-before`). The sun's query now counts (5819 samples facing the sun). Guest's sun query counts too now (1203-0653 `sg-final-ps`,
     up to 5819 samples). **Check:** the eave shot's partial occlusion (native's glare is a little dimmer there). Guest now loads
-    `sun-glare` (entry below), and guest draws no glare: see "Guest draws no sun glare" under Graph-mode port gaps.
+    `sun-glare` (entry below), and guest draws the glare since lead guestglare ("Guest drew no sun glare", Fixed and confirmed).
 
 -   **A load after a feature change held its loading screen until every startup pipeline was built** (lead guestload,
     `plans/guestload.md`). `guest+sun-glare` (Physical Sky off) never loaded, three times on 2026-12-03. Cause: Physical Sky off
@@ -65,6 +65,20 @@ The fixes below are in the code. No recorded run has yet shown the check that co
 ## Fixed and confirmed in game
 
 Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Details in `plans/confirm.md`.
+
+-   **Guest drew no sun glare.** Fixed 2026-12-03 (lead guestglare, `plans/guestglare.md`). The engine drew the glare in its
+    post-resolve's last RenderBatches (0x5C006072, AE 106584 +0x605), and in graph mode the engine's context drops every engine
+    draw, so guest showed the disc without the halo. No sky claim withheld it. Guest now builds the glare's draw from the pass the
+    engine registered (its cull turned the billboard) at that call, takes the pass out so the engine's call draws nothing, and the
+    `cs.sky.glare` client draws it at EngineDraws, the same client native uses. The engine reaches that call in third person after
+    the world's blended draws, and again when first person submits the glare's node, so guest draws it once in each case, as
+    D3D11 does. `sun-glare` "sun" rings (15-40 / 40-80 / 80-150 / 150-250 px): guest 180.5 / 159.6 / 142.5 / 116.1 and 180.0 /
+    158.9 / 141.7 / 115.3 (1203-1134 `gg-fix1`, 1203-1137 `gg-fix2`), before 177.5 / 147.9 / 119.2 / 93.3 (guestload's runs);
+    native Vulkan 180.0 / 159.0 / 141.9 / 115.4 (1203-1137 `gg-nvk`), native D3D12 173.5 / 153.5 / 136.8 / 112.6 (1203-1139
+    `gg-nd12`), d3d11 174.3 / 154.2 / 137.8 / 113.7 and 174.1 / 154.0 / 137.6 / 113.5 (`gg-d3d11`, `gg-d3d11b`). Guest matches
+    native Vulkan within 0.3. Both Vulkan modes stay about 5 brighter around the sun than d3d11 and native D3D12 while the "away"
+    shot matches, so it is a Vulkan-wide difference near the sun, not guest's (see "Vulkan sun region brighter" under Graph-mode
+    port gaps). Native is unchanged: its rings equal sunglare's `sg-final`.
 
 -   **NPC self-shadowing flickering in the many-NPC scene (focus shadows).** Fixed 2026-12-03 (lead crowdshadow,
     `plans/crowdshadow.md`). Native's actor pre-cull (S6) read NPC root bounds live while the simulation lane rebuilt them, saw
@@ -607,14 +621,13 @@ refuses each, so they join instead of being registered by the engine every frame
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
 
--   **Guest draws no sun glare** (found by lead guestload, `plans/guestload.md`). With Physical Sky off (`sun-glare`), guest's
-    "sun" shot has the disc but not the glare's halo. Rings at 15-40 / 40-80 / 80-150 / 150-250 px: guest 177.5 / 147.9 / 119.2 /
-    93.3 (1203-1101 `gl-final`, the same in `gl-repro` and `gl-fix-cold3`), d3d11 173.2 / 153.9 / 137.2 / 113.3 (1203-1101
-    `gl-d3d11`). Guest's values match native's before its glare client (147.2 / 118.4 / 91.2), so the glare is missing, not
-    dimmer. Guest's sun query counts (5819 samples), so the engine should not hide the glare node. Guest leaves the glare to the
-    engine's D3D11 batch (`SkyDraws.cpp`: the glare client is native only), so the draw is lost between that batch and the
-    screen. **Next:** check in a guest capture whether pass 0x5C006072 is drawn at the post-resolve's end, and whether a sky
-    claim withholds it.
+-   **Vulkan sun region brighter than D3D11 and D3D12** (found by leads sunglare and guestglare). With Physical Sky off
+    (`sun-glare`), guest and native Vulkan draw the sun's rings about 6 / 5 / 4.5 / 2.5 brighter than d3d11 at 15-40 / 40-80 /
+    80-150 / 150-250 px (1203-1137 `gg-fix2` and `gg-nvk` against `gg-d3d11b`). Native D3D12 matches d3d11 within 0.6, and
+    the "away" shot matches in every mode, so it is not exposure. Before guest drew the glare its inner ring was already 4 brighter,
+    so part of it is the disc's edge. The same Sky.hlsl programs are drawn in both native backends. **Next:** compare the glare's
+    and the disc's draws alone in native Vulkan and native D3D12 (one shot each with the glare client off, then the disc's
+    pixel values), to find whether SPIR-V's form of the sun or glare pixel stage differs from DXIL's.
 
 -   **A refraction toggle's first "on" can draw skin opaque and untextured for several seconds.** The first SetRefraction on the
     player asks for Lighting pipelines that precompile does not hold; until they build (6 s on a loaded lab) the head, body and

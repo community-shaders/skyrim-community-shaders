@@ -108,6 +108,17 @@ namespace DCLF::Features::Sky::Native
 	 */
 	bool BuildFace(const FaceView& a_view, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners, std::string& a_why);
 
+	/** @brief Guest, render thread: whether the accumulator registered a sun glare pass (its node was culled and not hidden). */
+	bool HasRegisteredGlare(RE::BSShaderAccumulator* a_accumulator);
+
+	/**
+	 * @brief Guest, render thread, at the post-resolve's glare batch, before it: the draws of the glare passes the accumulator registered,
+	 * as RenderBatches(0x5C006072) draws them. The engine's cull turned the glare's billboard. False, with a_why, when a pass cannot be
+	 * computed.
+	 */
+	bool BuildRegisteredGlare(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners,
+		std::string& a_why);
+
 	/** @brief Native, render thread: whether the frame's ticket holds the sun glare (its node was not hidden at the capture). */
 	bool GlareVisible();
 
@@ -136,6 +147,8 @@ namespace DCLF::Features::Sky::Native
 
 	/** @brief Takes the sky sub-groups out, as the engine's auto clear would after drawing them. */
 	Detached DetachBatch(RE::BSShaderAccumulator* a_accumulator);
+	/** @brief The glare's sub-groups taken out, so the engine's glare batch finds nothing to draw. */
+	Detached DetachGlare(RE::BSShaderAccumulator* a_accumulator);
 	/** @brief Puts them back when the engine would have kept them. After the engine's call. */
 	void Reattach(Detached& a_detached);
 }

@@ -622,40 +622,97 @@ namespace DCLF::Features::Sky
 		(void)DrawSun(a_accumulator, *sun, nullptr, bracket, [] {});
 	}
 
+	namespace
+	{
+		Family::RefusalLog& GlareSkips()
+		{
+			static Family::RefusalLog log("[DCLF] sky: the sun glare is not drawn");
+			return log;
+		}
+
+		/**
+		 * @brief A glare run with its inputs read, and the inputs its draw is built with. Null, logged, when its client cannot draw now
+		 * or an input cannot be read.
+		 */
+		std::shared_ptr<Run> GlareRun(Native::BatchInputs& a_inputs)
+		{
+			if (!FrameAnchors::IsRenderOwner() || !SkyDraws::Available() || !SkyDraws::CanTakeGlare()) {
+				GlareSkips().Report("its client cannot draw now");
+				return nullptr;
+			}
+			Family::BeginBatch();
+			auto run = std::make_shared<Run>();
+			run->view = View::Glare;
+			// The glare's pixel stage reads Physical Sky's resources and the header textures as the main batch's do. Its t17 is the
+			// Z-prepass copy, as VanillaBinding binds it while kMAIN is the depth target.
+			PublishedInputIds published;
+			std::uint32_t sceneDepth = GpuTextures::kInvalid;
+			if (!ResolveHeaders(run->headerIndices, run->owners, published) ||
+				!ReadInputs(View::Glare, published, run->headerIndices, sceneDepth, run->physSky, run->owners)) {
+				GlareSkips().Report("its inputs cannot be read", "see the sky's refusals");
+				SkyDraws::Keep(std::move(run->owners));
+				return nullptr;
+			}
+			auto* renderer = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer);
+			constexpr auto kMain = static_cast<std::uint32_t>(RE::RENDER_TARGETS::kMAIN);
+			a_inputs.view = View::Glare;
+			a_inputs.colourFormats = { FormatOf(renderer->GetRuntimeData().renderTargets[kMain].RTV), 0u, 0u };
+			a_inputs.depthFormat = FormatOf(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].views[0]);
+			a_inputs.physSky = run->physSky;
+			return run;
+		}
+
+		/**
+		 * @brief Guest: the post-resolve's last RenderBatches (Address::kGlareBatch), the sun glare's. The engine's call reaches the
+		 * main accumulator after the world's blended draws, and again when first person submits the glare's node on its own. The
+		 * glare's draw is computed from the registered pass and drawn by the glare's client; the engine's call finds no glare pass.
+		 * Native's driver makes no such call (SubmitGlare).
+		 */
+		struct GlareBatch
+		{
+			static void thunk(void* a_accumulator, std::uint32_t a_first, std::uint32_t a_last, std::uint32_t a_flags, std::int32_t a_group)
+			{
+				auto* accumulator = static_cast<RE::BSShaderAccumulator*>(a_accumulator);
+				if (a_first != kGlarePass || a_last != kGlarePass || ::RenderGraph::Engine::Native::Active() || !Native::HasRegisteredGlare(accumulator)) {
+					func(a_accumulator, a_first, a_last, a_flags, a_group);
+					return;
+				}
+				Native::BatchInputs inputs;
+				auto run = GlareRun(inputs);
+				if (!run) {
+					func(a_accumulator, a_first, a_last, a_flags, a_group);
+					return;
+				}
+				inputs.renderFlags = a_flags;
+				std::string why;
+				if (!Native::BuildRegisteredGlare(accumulator, inputs, run->draws, run->owners, why) || run->draws.size() > kMaxRunDraws) {
+					GlareSkips().Report("its draw cannot be computed", why.empty() ? std::string("more draws than one run holds") : why);
+					SkyDraws::Keep(std::move(run->owners));
+					func(a_accumulator, a_first, a_last, a_flags, a_group);
+					return;
+				}
+				auto detached = Native::DetachGlare(accumulator);
+				func(a_accumulator, a_first, a_last, a_flags, a_group);
+				Native::Reattach(detached);
+				SubmitRun(std::move(run));
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+	}
+
 	void SubmitGlare(RE::BSShaderAccumulator* a_accumulator)
 	{
 		// Nothing to draw while the glare's node is hidden, as the engine's batch would hold no glare pass.
 		if (!Native::GlareVisible())
 			return;
-		static Family::RefusalLog skips("[DCLF] sky: the sun glare is not drawn");
-		if (!FrameAnchors::IsRenderOwner() || !SkyDraws::Available() || !SkyDraws::CanTakeGlare()) {
-			skips.Report("its client cannot draw now");
-			return;
-		}
-		Family::BeginBatch();
-		auto run = std::make_shared<Run>();
-		run->view = View::Glare;
-		// The glare's pixel stage reads Physical Sky's resources and the header textures as the main batch's do. Its t17 is the
-		// Z-prepass copy, as VanillaBinding binds it while kMAIN is the depth target.
-		PublishedInputIds published;
-		std::uint32_t sceneDepth = GpuTextures::kInvalid;
-		if (!ResolveHeaders(run->headerIndices, run->owners, published) ||
-			!ReadInputs(View::Glare, published, run->headerIndices, sceneDepth, run->physSky, run->owners)) {
-			skips.Report("its inputs cannot be read", "see the sky's refusals");
-			SkyDraws::Keep(std::move(run->owners));
-			return;
-		}
-		auto* renderer = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer);
-		constexpr auto kMain = static_cast<std::uint32_t>(RE::RENDER_TARGETS::kMAIN);
 		Native::BatchInputs inputs;
-		inputs.view = View::Glare;
-		inputs.colourFormats = { FormatOf(renderer->GetRuntimeData().renderTargets[kMain].RTV), 0u, 0u };
-		inputs.depthFormat = FormatOf(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].views[0]);
-		inputs.physSky = run->physSky;
+		auto run = GlareRun(inputs);
+		if (!run)
+			return;
 		std::string why;
 		const auto built = Native::BuildGlare(a_accumulator, inputs, run->draws.emplace_back(), run->owners, why);
 		if (built != Native::PassResult::Drawn) {
-			skips.Report(built == Native::PassResult::LeftOut ? "its program is still building" : "its draw cannot be computed", why);
+			GlareSkips().Report(built == Native::PassResult::LeftOut ? "its program is still building" : "its draw cannot be computed", why);
 			SkyDraws::Keep(std::move(run->owners));
 			return;
 		}
@@ -782,6 +839,8 @@ namespace DCLF::Features::Sky
 		HookSites::RequireCall("the sky batch (FinishAccumulating's RenderBatches of the sky techniques)", REL::Offset(Address::kSkyBatch).address());
 		if (Address::kCloudGroup.Known())
 			HookSites::RequireCall("the cloud group (FinishAccumulating's RenderPersistentPassList of group 13)", REL::Offset(Address::kCloudGroup).address());
+		if (!::RenderGraph::Engine::Native::Requested() && Address::kGlareBatch.Known())
+			HookSites::RequireCall("the sun glare's batch (the post-resolve's last RenderBatches)", REL::Offset(Address::kGlareBatch).address());
 	}
 
 	void MainBatch(RE::BSShaderAccumulator* a_accumulator, std::uint32_t a_flags)
@@ -799,6 +858,10 @@ namespace DCLF::Features::Sky
 		const bool clouds = Address::kCloudGroup.Known();
 		if (clouds)
 			stl::write_thunk_call<CloudGroup>(REL::Offset(Address::kCloudGroup).address());
+		// Guest's engine context drops the engine's glare draw, so the glare's client draws it. Native makes no engine call there.
+		const bool glare = !::RenderGraph::Engine::Native::Requested() && Address::kGlareBatch.Known();
+		if (glare)
+			stl::write_thunk_call<GlareBatch>(REL::Offset(Address::kGlareBatch).address());
 		if (::RenderGraph::Engine::GraphMode() && Address::kSunOcclusionQuery.Known()) {
 			stl::detour_thunk<SunOcclusionQuery>(REL::Offset(Address::kSunOcclusionQuery).address());
 			HookSites::NoteDetour("BSShaderAccumulator's occlusion query draw (the sun's, on the graph)", SunOcclusionQuery::func.address());
@@ -806,6 +869,6 @@ namespace DCLF::Features::Sky
 		// Its capture runs only in native.
 		InstallSunQuery();
 		Family::AddSetup("sky", [] { return SkyDraws::Setup(); });
-		logger::info("[DCLF] sky: hooks installed (the sky batch{})", clouds ? ", the cloud group" : "");
+		logger::info("[DCLF] sky: hooks installed (the sky batch{}{})", clouds ? ", the cloud group" : "", glare ? ", the sun glare's batch" : "");
 	}
 }

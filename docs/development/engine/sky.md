@@ -101,7 +101,7 @@ later, in the depth epoch, loading the face (`reflection/view.faces`).
 
 What is not in the batch: the **sun occlusion query** (SunOcclude) is drawn by `Sun::SubmitOcclusionQuery` (SE 25799, `0x1403bbf20`;
 its draw SE 99958) from `Main::RenderWorld`'s end into the sun's own accumulator (Sun+0x50) with an engine occlusion query, read back
-by `Sun::UpdateOcclusionQueries`; the **sun glare** (0x5C006072) is outside the range. The glare stays the engine's; the query is the
+by `Sun::UpdateOcclusionQueries`; the **sun glare** (0x5C006072) is outside the range. The glare is the `cs.sky.glare` client's; the query is the
 graph's with `CS_ORG_OCCLUSION_QUERIES=1` ([occlusion-queries.md](./occlusion-queries.md)).
 
 **The depth bias viewport offsets** (`BSGraphics::CreateDepthBiasViewportOffsets`, SE 75829 `0x140d891f0`, AE `0x140e65d10`, renamed
@@ -215,7 +215,10 @@ made once with the faces' client.
   the failure.
 - **The face clouds' layers are drawn again** into every later layer: n(n-1)/2 extra occlusion-only draws a face for n layers.
 - **The moon masks' depth** is written into the Z-prepass copy as on D3D11, by the anchor's pass at the same point.
-- **The sun glare** stays the engine's (above). The sun occlusion query is the graph's with `CS_ORG_OCCLUSION_QUERIES=1`
+- **The sun glare** is drawn by the `cs.sky.glare` client at the EngineDraws anchor: guest builds it from the registered pass at the
+  post-resolve's last RenderBatches (SE 99939 +0x616, AE 106584 +0x605), which the engine reaches after the world's blended draws and
+  again when first person submits the glare's node; native from the frame ticket (plans/sunglare.md). The engine's context drops the
+  engine's own draw. The sun occlusion query is the graph's with `CS_ORG_OCCLUSION_QUERIES=1`
   ([occlusion-queries.md](./occlusion-queries.md)).
 
 ## Cloud layers
@@ -286,7 +289,6 @@ render thread at its first draw`). Constants come from the engine constants capt
   engine's `BeginQuery` and `EndQuery` are bracketed, the draw is latched, and the `cs.sky.sun` client at the `EngineQueries` anchor
   draws it with an ORG occlusion query whose count answers `GetQueryData`. Without the switch it is not hooked, and no vouch is left
   for it (the `sky: sun occlusion query` reason is deleted).
-- **The sun glare** (`0x5C006072`, outside the batch's technique range).
 - A batch whose targets are not its client's (the main view's: `kMAIN`, `kMOTION_VECTOR`, `NORMALROUGHNESS` with kMAIN's depth; the
   faces': the reflection cubemap with `kCUBEMAP_REFLECTIONS`), or another accumulator, cubemap or the forward pass.
 - Cloud Shadows on D3D11 (its occlusion at t25 is not on the graph): no client is made.

@@ -103,8 +103,6 @@ namespace DCLF::Features::Sky::Native
 
 		constexpr std::uint32_t kFirstPass = 0x5C00005D;
 		constexpr std::uint32_t kLastPass = 0x5C000064;
-		// The sun glare's pass id (raw technique 1, SunGlare). FinishAccumulatingPostResolveDepth draws it last (AE 0x1414b3390).
-		constexpr std::uint32_t kGlarePass = 0x5C006072;
 
 		/** @brief SetupTechnique's raw technique for a pass id (BSSkyShader::SetupTechnique's switch). */
 		std::uint32_t TechniqueOf(std::uint32_t a_pass)
@@ -844,56 +842,88 @@ namespace DCLF::Features::Sky::Native
 		return TakePass(a_geometry, a_geometry ? Field<const RE::BSShaderProperty*>(a_geometry, 0x128) : nullptr, Global<const RE::BSShader*>(Address::kSkyShader));
 	}
 
+	namespace
+	{
+		/**
+		 * @brief The draws of every pass the accumulator registered for the pass ids a_first to a_last, in the engine's order, as
+		 * RenderBatches draws them. A draw whose program still builds is left out.
+		 */
+		bool BuildRange(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, std::uint32_t a_first, std::uint32_t a_last, std::vector<Draw>& a_draws,
+			Family::Owners& a_owners, std::string& a_why)
+		{
+			a_draws.clear();
+			// Each draw leases about eight owners (geometry, textures, samplers); a batch holds a dozen draws or so.
+			a_draws.reserve(16);
+			a_owners.reserve(a_owners.size() + 128);
+			auto* batch = BatchOf(a_accumulator);
+			if (!batch) {
+				a_why = "the accumulator has no batch renderer";
+				return false;
+			}
+			Frame frame;
+			if (!frame.Read(a_accumulator, a_inputs, nullptr, a_why))
+				return false;
+			Modes modes = Modes::Current();
+			std::uint32_t current = UINT32_MAX;
+			for (std::uint32_t passId = a_first; passId <= a_last; ++passId) {
+				auto* group = PassGroupOf(batch, passId);
+				if (!group)
+					continue;
+				for (std::uint32_t sub = 0; sub < 5; ++sub) {
+					auto* head = Field<RE::BSRenderPass*>(group, sub * 8);
+					if (!head)
+						continue;
+					// BSBatchRenderer's group step: the cull, alpha test and alpha to coverage of the sub-group.
+					if (!(a_inputs.renderFlags & 0x108))
+						modes.cull = (sub == 2 || sub == 3) ? 0u : 1u;
+					modes.alphaTest = sub == 1 || sub == 3 || sub == 4;
+					modes.alphaToCoverage = 0;
+					for (auto* pass = head; pass; pass = pass->passGroupNext) {
+						const std::uint32_t technique = TechniqueOf(pass->passEnum);
+						if (technique != current) {
+							if (current != UINT32_MAX)
+								modes.Restore();
+							modes.Setup(technique);
+							current = technique;
+						}
+						CS_ENGINE_READ_MARK(Scene, RecordTime);
+						const auto object = TakePass(pass->geometry, pass->shaderProperty, pass->shader);
+						// SetupGeometry: the sun and the moons blend additively.
+						if (object.drawable && (object.type == 0 || object.type == 6))
+							modes.blend = 2;
+						if (!Take(BuildPass(frame, object, technique, modes, nullptr, a_draws.emplace_back(), a_owners, a_why), a_draws, a_inputs.view, technique))
+							return false;
+					}
+				}
+			}
+			return true;
+		}
+	}
+
 	bool BuildBatch(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners,
 		std::string& a_why)
 	{
 		DCLF_ZONE("CS.DCLF.Sky.Native.Build");
-		a_draws.clear();
-		// Each draw leases about eight owners (geometry, textures, samplers); a batch holds a dozen draws or so.
-		a_draws.reserve(16);
-		a_owners.reserve(a_owners.size() + 128);
+		return BuildRange(a_accumulator, a_inputs, kFirstPass, kLastPass, a_draws, a_owners, a_why);
+	}
+
+	bool HasRegisteredGlare(RE::BSShaderAccumulator* a_accumulator)
+	{
 		auto* batch = BatchOf(a_accumulator);
-		if (!batch) {
-			a_why = "the accumulator has no batch renderer";
+		auto* group = batch ? PassGroupOf(batch, kGlarePass) : nullptr;
+		if (!group)
 			return false;
-		}
-		Frame frame;
-		if (!frame.Read(a_accumulator, a_inputs, nullptr, a_why))
-			return false;
-		Modes modes = Modes::Current();
-		std::uint32_t current = UINT32_MAX;
-		for (std::uint32_t passId = kFirstPass; passId <= kLastPass; ++passId) {
-			auto* group = PassGroupOf(batch, passId);
-			if (!group)
-				continue;
-			for (std::uint32_t sub = 0; sub < 5; ++sub) {
-				auto* head = Field<RE::BSRenderPass*>(group, sub * 8);
-				if (!head)
-					continue;
-				// BSBatchRenderer's group step: the cull, alpha test and alpha to coverage of the sub-group.
-				if (!(a_inputs.renderFlags & 0x108))
-					modes.cull = (sub == 2 || sub == 3) ? 0u : 1u;
-				modes.alphaTest = sub == 1 || sub == 3 || sub == 4;
-				modes.alphaToCoverage = 0;
-				for (auto* pass = head; pass; pass = pass->passGroupNext) {
-					const std::uint32_t technique = TechniqueOf(pass->passEnum);
-					if (technique != current) {
-						if (current != UINT32_MAX)
-							modes.Restore();
-						modes.Setup(technique);
-						current = technique;
-					}
-					CS_ENGINE_READ_MARK(Scene, RecordTime);
-					const auto object = TakePass(pass->geometry, pass->shaderProperty, pass->shader);
-					// SetupGeometry: the sun and the moons blend additively.
-					if (object.drawable && (object.type == 0 || object.type == 6))
-						modes.blend = 2;
-					if (!Take(BuildPass(frame, object, technique, modes, nullptr, a_draws.emplace_back(), a_owners, a_why), a_draws, a_inputs.view, technique))
-						return false;
-				}
-			}
-		}
-		return true;
+		for (std::uint32_t sub = 0; sub < 5; ++sub)
+			if (Field<RE::BSRenderPass*>(group, sub * 8))
+				return true;
+		return false;
+	}
+
+	bool BuildRegisteredGlare(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners,
+		std::string& a_why)
+	{
+		DCLF_ZONE("CS.DCLF.Sky.Native.BuildRegisteredGlare");
+		return BuildRange(a_accumulator, a_inputs, kGlarePass, kGlarePass, a_draws, a_owners, a_why);
 	}
 
 	bool BuildClouds(RE::BSShaderAccumulator* a_accumulator, RE::BSBatchRenderer::GeometryGroup* a_group, const BatchInputs& a_inputs, std::int32_t& a_lastLayer,
@@ -1673,27 +1703,40 @@ namespace DCLF::Features::Sky::Native
 		a_group->passList.tail = tail;
 	}
 
+	namespace
+	{
+		Detached DetachRange(RE::BSShaderAccumulator* a_accumulator, std::uint32_t a_first, std::uint32_t a_last)
+		{
+			Detached detached;
+			auto* batch = BatchOf(a_accumulator);
+			if (!batch)
+				return detached;
+			detached.restore = !Field<bool>(batch, 0x6C);
+			for (std::uint32_t passId = a_first; passId <= a_last; ++passId) {
+				auto* group = PassGroupOf(batch, passId);
+				if (!group)
+					continue;
+				Detached::Entry entry;
+				entry.group = group;
+				auto* heads = reinterpret_cast<RE::BSRenderPass**>(group);
+				for (std::uint32_t sub = 0; sub < 5; ++sub)
+					entry.heads[sub] = std::exchange(heads[sub], nullptr);
+				auto* bits = reinterpret_cast<std::uint32_t*>(group + 0x28);
+				entry.bits = std::exchange(*bits, 0u);
+				detached.entries.push_back(entry);
+			}
+			return detached;
+		}
+	}
+
 	Detached DetachBatch(RE::BSShaderAccumulator* a_accumulator)
 	{
-		Detached detached;
-		auto* batch = BatchOf(a_accumulator);
-		if (!batch)
-			return detached;
-		detached.restore = !Field<bool>(batch, 0x6C);
-		for (std::uint32_t passId = kFirstPass; passId <= kLastPass; ++passId) {
-			auto* group = PassGroupOf(batch, passId);
-			if (!group)
-				continue;
-			Detached::Entry entry;
-			entry.group = group;
-			auto* heads = reinterpret_cast<RE::BSRenderPass**>(group);
-			for (std::uint32_t sub = 0; sub < 5; ++sub)
-				entry.heads[sub] = std::exchange(heads[sub], nullptr);
-			auto* bits = reinterpret_cast<std::uint32_t*>(group + 0x28);
-			entry.bits = std::exchange(*bits, 0u);
-			detached.entries.push_back(entry);
-		}
-		return detached;
+		return DetachRange(a_accumulator, kFirstPass, kLastPass);
+	}
+
+	Detached DetachGlare(RE::BSShaderAccumulator* a_accumulator)
+	{
+		return DetachRange(a_accumulator, kGlarePass, kGlarePass);
 	}
 
 	void Reattach(Detached& a_detached)
