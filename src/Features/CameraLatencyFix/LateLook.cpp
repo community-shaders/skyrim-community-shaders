@@ -261,9 +261,10 @@ namespace CameraLatency::LateLook
 				const float scale = block.freeRotation ? gains.freeRotationSpeed : (latch.rotationScale != 0.0f ? latch.rotationScale : std::numbers::pi_v<float>);
 				block.yawPerCount = gains.sensitivity * gains.xScale * horse * scale;
 				// Yaw: the heading turns in the movement agent after the camera is built, so the camera holds the previous update's poll;
-				// free rotation turns in the camera step itself. Pitch turns before the camera in every mode (measured: a pitch step shows
+				// free rotation turns in the camera step itself. Third person's chased camera holds one poll less after a simulation lane
+				// main-only pass (UpdateChain's headingThird). Pitch turns before the camera in every mode (measured: a pitch step shows
 				// in the next snapshot), so it holds this update's poll.
-				block.consumed = { block.freeRotation ? latch.free.x : latch.heading.x, latch.free.y };
+				block.consumed = { block.freeRotation ? latch.free.x : (third ? latch.headingThird.x : latch.heading.x), latch.free.y };
 				// Third person's chase (UpdateDelayedParameters: currentYaw follows the heading at fChaseCameraSpeed, at most
 				// fChaseCameraMaxAngle behind) catches up within the update at any turn under about 570 degrees a second, so the camera
 				// holds the latched heading. Faster flicks lag in the game's camera; the correction's limit covers them.

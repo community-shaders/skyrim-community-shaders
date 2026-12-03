@@ -29,6 +29,10 @@ namespace CameraLatency::UpdateChain
 	struct LookLatch
 	{
 		InputTap::TapCounts heading;  // through the poll the previous update read: the heading and first person
+		// Third person's chased camera: through the poll of the last earlier update that was not a simulation lane main-only pass.
+		// Measured at lane 20 and cap 30: a main-only pass's poll shows in the third-person camera one update later than in first
+		// person (the turn lands two polls at once at the next pass), so after such a pass the camera holds one poll less.
+		InputTap::TapCounts headingThird;
 		InputTap::TapCounts free;     // through this update's poll: third person's free rotation, and pitch
 		float rotationScale = 0.0f;   // the movement agent's heading speed for a look vector of 1 (radians a second), 0 before it ran
 		bool valid = false;           // PlayerCharacter::Update ran in this update and the one before
