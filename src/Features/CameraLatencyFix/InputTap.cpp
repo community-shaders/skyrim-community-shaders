@@ -1,10 +1,14 @@
 #include "Features/CameraLatencyFix/InputTap.h"
 
+#include "Input/InputThread.h"
+#include "Input/Seqlock.h"
+#include "Snapshot/EngineReads.h"
+
 #include <array>
 #include <atomic>
-#include <chrono>
+#include <cmath>
 #include <cstring>
-#include <mutex>
+#include <limits>
 
 namespace CameraLatency::InputTap
 {
@@ -18,21 +22,21 @@ namespace CameraLatency::InputTap
 		};
 		static_assert(sizeof(MouseState) == 0x14);
 
-		// IDirectInputDevice8's methods by vtable slot, as BSDirectInputManager::GetDeviceState (SE 0x140c16650, AE 0x140cda670)
-		// calls them: Acquire, then Poll, then GetDeviceState.
-		constexpr std::size_t kAcquire = 7, kGetDeviceState = 9, kPoll = 25;
+		// What the game's polls took. Written only at the game's poll (one poll at a time: the serving thread's job or the early poll).
+		struct GameSide
+		{
+			std::int64_t givenX = 0, givenY = 0, givenZ = 0;  // the input thread's totals at the game's last read
+			double virtualX = 0.0, virtualY = 0.0;            // counts from no device, consumed when applied
+			double padGainX = 0.0, padGainY = 0.0;            // counts a stick-second, from the last poll
+			double padIntegralX = 0.0, padIntegralY = 0.0;    // the stick's integral at the last poll
+			bool padValid = false;
+		};
 
 		struct Tap
 		{
-			std::mutex mutex;  // around each real read: a device call, never a frame wait
-			void* device = nullptr;
-			std::int64_t readX = 0, readY = 0, readZ = 0;     // every count read
-			std::int64_t givenX = 0, givenY = 0, givenZ = 0;  // the counts handed to the game
-			double virtualX = 0.0, virtualY = 0.0;            // counts from no device, consumed when applied
-			std::array<std::uint8_t, 8> buttons{};            // the newest read's
-			bool gameReadOk = false;
-			std::chrono::steady_clock::time_point gameReadAt{};
-			std::atomic<std::uint64_t> gameReads{ 0 }, renderReads{ 0 }, failedReads{ 0 }, skipped{ 0 };
+			GameSide writer;  // the poll's copy
+			Input::Seqlock<GameSide> published;
+			std::atomic<std::uint64_t> gameReads{ 0 }, renderReads{ 0 }, padPolls{ 0 };
 			std::atomic<bool> installed{ false };
 		};
 
@@ -42,63 +46,64 @@ namespace CameraLatency::InputTap
 			return tap;
 		}
 
-		/** @brief One real read, as the engine's wrapper does it. False when the device refused (its state is zero then). */
-		bool ReadDevice(void* a_device, MouseState& a_state)
+		std::int64_t Now()
 		{
-			auto** vtable = *static_cast<void***>(a_device);
-			using Call = long (*)(void*);
-			using GetState = long (*)(void*, std::uint32_t, void*);
-			const auto acquired = reinterpret_cast<Call>(vtable[kAcquire])(a_device);
-			// The engine takes DI_OK (0) and S_FALSE (1, already acquired) as success.
-			if (static_cast<unsigned long>(acquired) > 1) {
-				a_state = {};
-				return false;
-			}
-			reinterpret_cast<Call>(vtable[kPoll])(a_device);
-			if (reinterpret_cast<GetState>(vtable[kGetDeviceState])(a_device, sizeof(MouseState), &a_state) < 0) {
-				a_state = {};
-				return false;
-			}
-			return true;
+			LARGE_INTEGER counter;
+			QueryPerformanceCounter(&counter);
+			return counter.QuadPart;
 		}
 
-		void Add(Tap& a_tap, const MouseState& a_state)
+		std::int32_t Narrow(std::int64_t a_value)
 		{
-			a_tap.readX += a_state.x;
-			a_tap.readY += a_state.y;
-			a_tap.readZ += a_state.z;
-			a_tap.buttons = a_state.buttons;
+			return static_cast<std::int32_t>(std::clamp<std::int64_t>(a_value, std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::max()));
 		}
 
-		// BSWin32MouseDevice::Poll's call of BSDirectInputManager::GetDeviceState(manager, device, 0x14, &dInputNextState).
+		/** @brief The game's window and whether the input thread may confine the cursor: not while paused or with bBackgroundMouse. Game poll. */
+		void PublishGameState()
+		{
+			static RE::Setting* backgroundMouse = [] {
+				auto* ini = RE::INISettingCollection::GetSingleton();
+				return ini ? ini->GetSetting("bBackgroundMouse:Controls") : nullptr;
+			}();
+			static void* window = nullptr;
+			if (!window)
+				if (auto* renderer = CS_ENGINE_READ(Renderer, Other, RE::BSGraphics::Renderer::GetSingleton()))
+					window = reinterpret_cast<void*>(renderer->GetRuntimeData().renderWindows[0].hWnd);
+			const auto* main = RE::Main::GetSingleton();
+			const auto* ui = CS_ENGINE_READ(UI, Other, RE::UI::GetSingleton());
+			const bool paused = !ui || ui->numPausesGame != 0 || (main && main->GetRuntimeData().freezeTime);
+			const bool background = CS_ENGINE_READ(Ini, Other, backgroundMouse && backgroundMouse->GetBool());
+			Input::Thread::SetGameState(window, !paused && !background);
+		}
+
+		// BSWin32MouseDevice::Poll's call of BSDirectInputManager::GetDeviceState(manager, device, 0x14, &dInputNextState). That wrapper
+		// is the engine's only caller of the mouse's Acquire, so with this thunk the game never acquires the mouse.
 		struct MouseRead
 		{
 			static void thunk(void* a_manager, void* a_device, std::uint32_t a_size, void* a_state)
 			{
-				if (!a_device || a_size != sizeof(MouseState)) {
+				if (!a_device || a_size != sizeof(MouseState) || !Input::Thread::Running()) {
 					func(a_manager, a_device, a_size, a_state);
 					return;
 				}
 				auto& tap = Get();
-				MouseState state;
-				std::scoped_lock lock(tap.mutex);
-				tap.device = a_device;
-				tap.gameReadOk = ReadDevice(a_device, state);
-				tap.gameReadAt = std::chrono::steady_clock::now();
-				tap.gameReads.fetch_add(1, std::memory_order_relaxed);
-				if (tap.gameReadOk)
-					Add(tap, state);
-				else
-					tap.failedReads.fetch_add(1, std::memory_order_relaxed);
-				// The game gets every count read since it last read, the render side's reads included, and the newest buttons.
+				Input::Thread::SetMouseDevice(a_device);
+				PublishGameState();
+				const auto sample = Input::Thread::Read();
+				auto& game = tap.writer;
+				// The game gets every count since it last read, and the newest buttons while it has the foreground.
 				MouseState out;
-				out.x = static_cast<std::int32_t>(tap.readX - tap.givenX);
-				out.y = static_cast<std::int32_t>(tap.readY - tap.givenY);
-				out.z = static_cast<std::int32_t>(tap.readZ - tap.givenZ);
-				out.buttons = tap.gameReadOk ? tap.buttons : std::array<std::uint8_t, 8>{};
-				tap.givenX = tap.readX;
-				tap.givenY = tap.readY;
-				tap.givenZ = tap.readZ;
+				out.x = Narrow(sample.x - game.givenX);
+				out.y = Narrow(sample.y - game.givenY);
+				out.z = Narrow(sample.wheel - game.givenZ);
+				if (sample.foreground)
+					for (std::size_t i = 0; i < 5; ++i)
+						out.buttons[i] = (sample.buttons >> i) & 1 ? 0x80 : 0;
+				game.givenX = sample.x;
+				game.givenY = sample.y;
+				game.givenZ = sample.wheel;
+				tap.published.Store(game);
+				tap.gameReads.fetch_add(1, std::memory_order_relaxed);
 				std::memcpy(a_state, &out, sizeof(out));
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -107,12 +112,13 @@ namespace CameraLatency::InputTap
 
 	void Install()
 	{
+		Input::Thread::Start();
 		const auto site = REL::RelocationID(67491, 68802).address() + REL::Relocate(0x5F, 0x74);
 		if (*reinterpret_cast<const std::uint8_t*>(site) != 0xE8)
 			SKSE::stl::report_and_fail("Camera Latency Fix: the mouse poll's device read is not the engine's call (another mod patched it)");
 		stl::write_thunk_call<MouseRead>(site);
 		Get().installed.store(true, std::memory_order_release);
-		logger::info("[CameraLatencyFix] input tap: the mouse poll's device read is hooked");
+		logger::info("[CameraLatencyFix] input tap: the mouse poll's device read is served by the input thread");
 	}
 
 	bool Installed()
@@ -122,41 +128,63 @@ namespace CameraLatency::InputTap
 
 	TapCounts Consumed()
 	{
-		auto& tap = Get();
-		std::scoped_lock lock(tap.mutex);
-		return { static_cast<double>(tap.givenX) + tap.virtualX, static_cast<double>(tap.givenY) + tap.virtualY };
+		const auto game = Get().published.Load();
+		return { static_cast<double>(game.givenX) + game.virtualX, static_cast<double>(game.givenY) + game.virtualY };
 	}
 
 	TapCounts Read()
 	{
 		auto& tap = Get();
-		std::scoped_lock lock(tap.mutex);
-		// Only while the game reads the device itself: an unacquired device (the window in the background) gives nothing, and a game
-		// that stopped polling (a load) has no use for the counts.
-		if (tap.device && tap.gameReadOk && std::chrono::steady_clock::now() - tap.gameReadAt < std::chrono::milliseconds(250)) {
-			MouseState state;
-			if (ReadDevice(tap.device, state)) {
-				Add(tap, state);
-				tap.renderReads.fetch_add(1, std::memory_order_relaxed);
-			} else
-				tap.failedReads.fetch_add(1, std::memory_order_relaxed);
-		} else
-			tap.skipped.fetch_add(1, std::memory_order_relaxed);
-		return { static_cast<double>(tap.readX) + tap.virtualX, static_cast<double>(tap.readY) + tap.virtualY };
+		const auto sample = Input::Thread::Read();
+		const auto game = tap.published.Load();
+		tap.renderReads.fetch_add(1, std::memory_order_relaxed);
+		TapCounts counts{ static_cast<double>(sample.x) + game.virtualX, static_cast<double>(sample.y) + game.virtualY };
+		// The gamepad between polls: the game's gain at its last poll times the stick's integral since then.
+		if (game.padValid && sample.padConnected) {
+			double x, y;
+			Input::Thread::StickIntegralAt(sample, Now(), x, y);
+			counts.x += game.padGainX * (x - game.padIntegralX);
+			counts.y += game.padGainY * (y - game.padIntegralY);
+		}
+		return counts;
 	}
 
 	void ConsumeVirtual(TapCounts a_counts)
 	{
 		auto& tap = Get();
-		std::scoped_lock lock(tap.mutex);
-		tap.virtualX += a_counts.x;
-		tap.virtualY += a_counts.y;
+		tap.writer.virtualX += a_counts.x;
+		tap.writer.virtualY += a_counts.y;
+		tap.published.Store(tap.writer);
+	}
+
+	void ConsumePad(TapCounts a_counts)
+	{
+		auto& tap = Get();
+		auto& game = tap.writer;
+		game.virtualX += a_counts.x;
+		game.virtualY += a_counts.y;
+		const auto sample = Input::Thread::Read();
+		double x = 0.0, y = 0.0;
+		if (sample.padConnected)
+			Input::Thread::StickIntegralAt(sample, Now(), x, y);
+		// The gain is what this poll applied over the stick's integral since the previous poll. A stick inside the game's dead zone
+		// applies nothing, so its gain is 0 and the render side does not turn either.
+		constexpr double kMinIntegral = 1e-4;
+		const double dx = x - game.padIntegralX, dy = y - game.padIntegralY;
+		const bool valid = sample.padConnected && game.padValid;
+		game.padGainX = valid && std::abs(dx) > kMinIntegral ? a_counts.x / dx : 0.0;
+		game.padGainY = valid && std::abs(dy) > kMinIntegral ? a_counts.y / dy : 0.0;
+		game.padIntegralX = x;
+		game.padIntegralY = y;
+		game.padValid = sample.padConnected;
+		tap.published.Store(game);
+		if (game.padGainX != 0.0 || game.padGainY != 0.0)
+			tap.padPolls.fetch_add(1, std::memory_order_relaxed);
 	}
 
 	TapStats GetStats()
 	{
 		const auto& tap = Get();
-		return { tap.gameReads.load(std::memory_order_relaxed), tap.renderReads.load(std::memory_order_relaxed), tap.failedReads.load(std::memory_order_relaxed),
-			tap.skipped.load(std::memory_order_relaxed) };
+		return { tap.gameReads.load(std::memory_order_relaxed), tap.renderReads.load(std::memory_order_relaxed), tap.padPolls.load(std::memory_order_relaxed) };
 	}
 }
