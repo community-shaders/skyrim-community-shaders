@@ -169,6 +169,29 @@ namespace StallProbe
 	/** @brief The "watch" test command: the NPC whose drawn row the renders record, by form id (0 for none). Any thread. */
 	void SetWatchedNpc(std::uint32_t a_formID) noexcept;
 
+	/** @brief The watched NPC's form id (0 for none). Any thread. */
+	std::uint32_t WatchedNpc() noexcept;
+
+	/**
+	* @brief Points on the watched actors each render records beside their bodies (presentation-interpolation.md phase 4): a light the
+	* actor carries and the centre of its grass collision bodies, each as drawn and as its newest sample.
+	*/
+	enum class WatchedPoint : std::uint8_t
+	{
+		PlayerLight,
+		PlayerLightNewest,
+		NpcLight,
+		NpcLightNewest,
+		PlayerGrass,
+		PlayerGrassNewest,
+		NpcGrass,
+		NpcGrassNewest,
+		kCount
+	};
+
+	/** @brief The thread that renders: a_point this render (stall-renders.csv's point columns). */
+	void OnDrawnPoint(WatchedPoint a_point, const RE::NiPoint3& a_position) noexcept;
+
 	/**
 	* @brief DCLF's sampling job, with the stall probe on: a skinned geometry of actor a_formID sampled with its palette block at
 	* a_boneOffset (a_boneRows rows). The player's (0x14) and the watched NPC's geometry with the most bones names the block each render's

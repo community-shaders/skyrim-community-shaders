@@ -1268,13 +1268,15 @@ namespace Testing
 				});
 				return true;
 			});
-			// "watch": <n>[,<speedmult>]. The n-th nearest living NPC becomes the stall probe's watched NPC (stall-renders.csv's npc_* columns,
-			// presentation-interpolation.md phase 0). A speed multiplier sets its SpeedMult, applied by a carry weight change as the console does.
+			// "watch": <n>[,<speedmult>[,<item>]]. The n-th nearest living NPC becomes the stall probe's watched NPC (stall-renders.csv's npc_*
+			// columns, presentation-interpolation.md phase 0). A speed multiplier sets its SpeedMult, applied by a carry weight change as the
+			// console does (0 leaves it). An item (a form id in hex, such as a torch, 1d4ec) is given to it and equipped.
 			RegisterCommand("watch", [](const std::string& a_arg, std::string&) {
 				std::size_t index = 0;
 				float speed = 0.0f;
-				std::sscanf(a_arg.c_str(), "%zu,%f", &index, &speed);
-				AddTask([index, speed] {
+				RE::FormID item = 0;
+				std::sscanf(a_arg.c_str(), "%zu,%f,%x", &index, &speed, &item);
+				AddTask([index, speed, item] {
 					const auto [actor, away] = NearestActor(index, [](RE::Actor& a_actor) { return !a_actor.IsDead(); });
 					if (!actor) {
 						logger::info("[TEST] watch: no actor at {}", index);
@@ -1285,9 +1287,14 @@ namespace Testing
 						values->SetActorValue(RE::ActorValue::kSpeedMult, speed);
 						values->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kPermanent, RE::ActorValue::kCarryWeight, 1.0f);
 					}
+					auto* object = item ? RE::TESForm::LookupByID<RE::TESBoundObject>(item) : nullptr;
+					if (object) {
+						actor->AddObjectToContainer(object, nullptr, 1, nullptr);
+						RE::ActorEquipManager::GetSingleton()->EquipObject(actor, object);
+					}
 					StallProbe::SetWatchedNpc(actor->GetFormID());
-					logger::info("[TEST] watch: {} ({:08X}) at {:.0f} units{}", actor->GetDisplayFullName(), actor->GetFormID(), away,
-						speed > 0.0f ? fmt::format(", speed {:.0f}", speed) : std::string{});
+					logger::info("[TEST] watch: {} ({:08X}) at {:.0f} units{}{}", actor->GetDisplayFullName(), actor->GetFormID(), away,
+						speed > 0.0f ? fmt::format(", speed {:.0f}", speed) : std::string{}, object ? fmt::format(", equipped {:08X}", item) : std::string{});
 				});
 				return true;
 			});
