@@ -3054,3 +3054,17 @@ pushes until the user is back.
      with Dynamic Cubemaps' SSR off; guest's raw SSR is noisier with higher alpha from the same inputs. The low wall's 1-3 is
      untraced. Next: the SSR ray-march output and the graph ssr.raymarch step's samplers (s0/s2 default, s1/s3 bilinear clamp)
      against the engine's binds. Docs only. Director merge 7058c981c. Merge check: none needed (no code).
+398. **defrebuild: Shader Defines changes reach the graph programs** ([defrebuild.md](defrebuild.md)). In guest and native a
+     Shader Defines change (the Advanced field, or a feature define such as LLFDEBUG) reached neither DCLF's programs (they
+     re-read defines only on a shader reload) nor OMS/ORG programs (they kept the defines they were queued with). State's
+     GetDefinesRevision moves only when the define list changes; ORG's WithCommonDefines tags its result with the revision and
+     ProgramBuild::RefreshDefines swaps in the current defines at every stage request (OMS ProgramEnvironment::refreshDefines,
+     fix/refresh-defines 8c84e82, pushed; the tag never reaches compiler or store keys). When the revision moves, the pipeline
+     registry reloads, through the hot-reload path, the files naming a changed define and their includers (found off the
+     render thread); frames keep the old pipelines until a frame revision adopts the new generation. Half Precision and Avoid
+     Flow Control change FXC flags only, which DXC never reads. llf-vis-defines draws the visualisation in guest, native Vulkan
+     and D3D12. The first change recompiles every registered DCLF Lighting pipeline (104-506 s under loaded CPUs; a wait after
+     a settings change, frames never block). Left: the visualisation draws darker than d3d11 in graph modes; Linear Lighting's
+     common defines aren't in the revision. Director merge cee657a5b. Merge check (targeted; the lead ran llf-vis-defines in
+     four modes): build, non-unity build, quick in guest, native Vulkan and native D3D12, native-vulkan shader-reload-resize;
+     passed.
