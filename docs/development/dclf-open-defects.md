@@ -8,6 +8,11 @@ and report lines named here are described in [dclf-validation.md](./dclf-validat
 
 The fixes below are in the code. No recorded run has yet shown the check that confirms each one.
 
+-   **Graph water ripples sharper and darker than D3D11** (lead ripples, `plans/ripples.md`). DCLF's scene water read its frame
+    textures (refraction, SSR, displacement, flow map) with clamp and point sampling: the material row gave every slot without a
+    material texture sampler (0, 0). The water port now sets SetupGeometry's modes (`MaterialPortEvaluation::SetSamplerModes`).
+    river-match water Laplacian guest 19.3 -> 18.2, native 19.2 -> 18.5 (D3D11 18.2-18.4); water mean guest 121.9 -> 123.5, native
+    117.3 -> 120.0 (D3D11 124-126). Built and measured on the lead's stage; confirm after the merge on guest and native river-match.
 -   **Native drew no sun and no sun glare** (lead sunglare, `plans/sunglare.md`). Three causes: the sun's billboard nodes were never
     turned to the camera in native (no engine cull), so the disc and the query quad lay flat; every graph occlusion count read 0
     (the query ring never noted its store, so the stage's move skipped it and the count was read from the staging lease), which
@@ -693,12 +698,13 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     Lighting on.
 -   **Physical Sky's lightning, storms, voxel clouds, local NDF, middle and cirrus layers and clouds in water reflections are
     untested on the graph.** Only clear weather at one spot ran (`clouds.toml`, `clouds-long.toml`).
--   **Graph-mode water and covered areas differ a little from D3D11 (guest and native alike).** On `river-match` (the player held
-    on Riverwood's dock) after skyconst's fix (2026-12-03, `plans/skyconst.md`), native matches guest within 1-4 luma in every
-    region, and both graph modes differ from D3D11 the same way: the near water is 2-6 darker (native Vulkan 117, D3D12 120,
-    guest 122, D3D11 124-126), the low wall 4-6 brighter (106-109 against 102-103), under the bridge 5 darker. Ripples are 5-10%
-    sharper in both graph modes. **Next:** compare guest's water terms against D3D11 (watergap2's band method); this is no
-    longer native-only.
+-   **Graph-mode covered areas differ a little from D3D11 (guest and native alike).** On `river-match` after ripples' fix
+    (2026-12-03, `plans/ripples.md`) the water matches D3D11 under DLSS; the lighting gaps remain: the low wall 3-4 brighter, under
+    the bridge 5-6 darker, under the roof 1-3 brighter. With Skylighting's minimum visibilities at 1 under the bridge matches and the
+    wall gap halves (`rp-slvis1`); Screen Space GI off does not close it. **Next:** compare Skylighting's probe SH at those spots,
+    guest against D3D11 (watergap2's UpdateProbesCS payload). With upscaling off guest water still has about 8% more fine detail.
+-   **Guest with Skylighting disabled at boot stayed on the loading screen** (`features.Skylighting=false`, one run, lead ripples,
+    held-frame for 120 s). Not chased.
 -   **A cold shader store makes boot slow with the clouds:** the 50 cloud programs compile before data-loaded, beyond the 120 s
     load limit on a first run. Warm per mode first.
 -   **`ORG_FRAME_PLACEMENT=1`: the image goes wrong after a frame placement change.** In `native-vulkan+resize` (2026-11-22,
