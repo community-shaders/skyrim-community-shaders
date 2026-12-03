@@ -2916,3 +2916,12 @@ pushes until the user is back.
      compile is not yet observed (check: the hold ends before "pipeline precompile: done" with "moved ahead" above 0). Guest
      draws no sun glare: lead guestglare. Director merge 5cb0a5ed2. Merge check (targeted; the lead ran guest sun-glare
      cold and warm, d3d11, native-vulkan and native-d3d12 quick on the same code): build, non-unity build; passed.
+384. **guestglare: guest draws the sun glare** ([guestglare.md](guestglare.md)). In graph mode the engine's D3D11 context
+     keeps binds and drops draws, guest included, so the engine's glare draw (the post-resolve's last
+     RenderBatches(0x5C006072)) drew nothing. A guest-only GlareBatch hook builds the draw from the engine's registered pass
+     (the engine's cull has already turned the billboard), takes the pass out and submits it to the cs.sky.glare client;
+     if the client can't draw, the engine's call runs as before. Native keeps drawing it from the frame ticket. sun-glare
+     rings, shot "sun": guest 177.5/147.9/119.2/93.3 before, 180.5/159.6/142.5/116.1 after; d3d11 174.3/154.2/137.8/113.7;
+     native unchanged. Both Vulkan modes read about 5 brighter near the sun than D3D11 and native D3D12 (not exposure, the
+     away shot matches): lead vksun. Director merge d2eeca665. Merge check (targeted; the lead ran sun-glare in all four
+     modes on the same code): build, non-unity build; passed.
