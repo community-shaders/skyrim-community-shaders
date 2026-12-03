@@ -2726,3 +2726,13 @@ pushes until the user is back.
      `CS_PROFILER_LOG` now logs the rolling GPU averages. Director merge 68ec6d849. Merge check for 362-364 (targeted): build;
      native-d3d12 and native-vulkan quick after 362-363; build after 364 (the lead checked quick in four modes and the overlay in
      a Release-profile build); passed.
+365. **d3d12perf2: native D3D12's slow mode was texture feedback in system memory** ([d3d12perf2.md](d3d12perf2.md)). DCLF's
+     Lighting colour pixel shader reads (and sometimes writes) texture streaming's feedback buffer from one pixel in 64, so nearly
+     every wave touches it; on D3D12 that buffer was a committed `HostCached` CUSTOM heap in system memory, so main opaque and
+     decals stalled on the bus (the Z-prepass has no feedback and matched Vulkan). It is now `HostVisibleDeviceLocal` (a
+     GPU_UPLOAD heap) where the device supports GPU upload heaps; otherwise it stays in system memory. Warm native-d3d12 perf-taa
+     138 fps in 4 of 4 runs (was 67-85 in most; Vulkan 130), perf-dlss 159-163 (was 117-176, bimodal); the main-opaque list
+     7.04 -> 2.12 ms. VRAM pressure, residency priority and upload heaps were ruled out; the shader store does not differ between
+     fast and slow runs. Left: devices without GPU upload heaps keep the old cost; Vulkan's memory type for the buffer is
+     unchecked (its colour pass was already fast). Director merge 41c7ccc05. Merge check (targeted; the lead ran D3D12 and
+     Vulkan quick and four warm perf runs): build; passed.
