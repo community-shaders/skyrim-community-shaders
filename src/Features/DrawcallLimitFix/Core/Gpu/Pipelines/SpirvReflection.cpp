@@ -3,12 +3,11 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/SpirvReflection.h"
 
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DxilStages.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ShaderPrograms.h"
 
 #include <ankerl/unordered_dense.h>
 
-#include <array>
-#include <cstring>
 #include <memory>
 #include <shared_mutex>
 
@@ -16,27 +15,12 @@ namespace DCLF
 {
 	namespace
 	{
-		// A DXIL module by content: its hash, its size and the container's own digest (bytes 4-19).
-		struct ModuleKey
-		{
-			std::uint64_t hash = 0;
-			std::uint64_t size = 0;
-			std::array<std::byte, 16> digest{};
-			bool operator==(const ModuleKey&) const = default;
-		};
-
-		struct ModuleKeyHash
-		{
-			using is_avalanching = void;
-			std::uint64_t operator()(const ModuleKey& a_key) const noexcept { return a_key.hash; }
-		};
-
 		// DXIL reflection goes through DXC, which loads the whole module: about a millisecond a stage. The same pulled stages
 		// serve many pipelines, so each module is read once a session.
 		struct DxilReflections
 		{
 			std::shared_mutex lock;
-			ankerl::unordered_dense::map<ModuleKey, std::shared_ptr<const org::services::ShaderReflection>, ModuleKeyHash> byModule;
+			ankerl::unordered_dense::map<DxilStages::ModuleKey, std::shared_ptr<const org::services::ShaderReflection>, DxilStages::ModuleKeyHash> byModule;
 		};
 
 		DxilReflections& Reflections()
@@ -44,16 +28,6 @@ namespace DCLF
 			// Never destroyed, because pipeline builds may still run while the process tears down.
 			static auto* reflections = new DxilReflections;
 			return *reflections;
-		}
-
-		ModuleKey KeyOf(std::span<const std::byte> a_module)
-		{
-			ModuleKey key;
-			key.hash = ankerl::unordered_dense::detail::wyhash::hash(a_module.data(), a_module.size());
-			key.size = a_module.size();
-			if (a_module.size() >= 4 + key.digest.size())
-				std::memcpy(key.digest.data(), a_module.data() + 4, key.digest.size());
-			return key;
 		}
 	}
 
@@ -71,7 +45,7 @@ namespace DCLF
 			return ShaderReflection::Parse(a_module, layout);
 
 		auto& reflections = Reflections();
-		const auto key = KeyOf(a_module);
+		const auto key = DxilStages::KeyOf(a_module);
 		{
 			std::shared_lock lock(reflections.lock);
 			if (const auto found = reflections.byModule.find(key); found != reflections.byModule.end()) {

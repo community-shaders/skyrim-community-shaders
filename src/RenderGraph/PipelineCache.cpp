@@ -79,6 +79,12 @@ namespace RenderGraph::PipelineCache
 			reported = true;
 			logger::info("[ORG] pipeline cache: {} ({} KB read); pipeline binaries: {} ({} entries, {} KB read)", LoadName(stats.load), stats.loadedBytes >> 10,
 				LoadName(stats.binaryLoad), stats.binaryEntries, stats.binaryLoadedBytes >> 10);
+			// A file over its cap keeps pipelines no build uses any more. This start builds without it, through the driver's own cache,
+			// and its first save replaces the file with what this session made.
+			if (stats.skippedBytes)
+				logger::info("[ORG] pipeline cache: the file ({} MB) is over its size cap and was not read; pipelines are built without it this start, "
+							 "and the next save replaces it with this session's pipelines",
+					stats.skippedBytes >> 20);
 		}
 		const bool asked = saveAsked.load();
 		const std::uint64_t changes = Changes(stats);
@@ -100,12 +106,14 @@ namespace RenderGraph::PipelineCache
 		saveAsked.store(false);
 		savedChanges = changes;
 		// The driver's serialization and the file write: the blocking lane.
-		const bool posted = Frame::Detach(Frame::Executor::Streaming, "pipeline cache save", [device = a_device, hits = stats.hits, misses = stats.misses] {
+		const bool posted = Frame::Detach(Frame::Executor::Streaming, "pipeline cache save", [device = a_device, hits = stats.hits, misses = stats.misses, unchanged = stats.unchangedSaves] {
 			const auto result = (*device)->SavePipelineCache();
 			rhi::PipelineCacheStats after{};
 			(void)(*device)->GetPipelineCacheStats(after);
-			logger::info("[ORG] pipeline cache saved ({}): {} KB, {} pipelines served from it and {} built so far; {}", result == rhi::Result::Ok ? "ok" : "failed",
-				after.savedBytes >> 10, hits, misses, DriverTime(after));
+			// The driver may keep none of the pipelines built since: its data is then what the file holds, and the file is left alone.
+			const char* outcome = result != rhi::Result::Ok ? "failed" : after.unchangedSaves != unchanged ? "unchanged, not written" : "ok";
+			logger::info("[ORG] pipeline cache saved ({}): {} KB, {} pipelines served from it and {} built so far; {}", outcome,
+				(after.savedBytes ? after.savedBytes : after.loadedBytes) >> 10, hits, misses, DriverTime(after));
 			if (after.binaryLoad != rhi::PipelineCacheLoadResult::Off && after.binaryLoad != rhi::PipelineCacheLoadResult::Unsupported)
 				logger::info("[ORG] pipeline binaries: {} KB, {} entries ({} added this session, {} left out as unused), {} pipelines made from them and {} built",
 					after.binarySavedBytes >> 10, after.binaryEntries, after.binaryStored, after.binaryPruned, after.binaryHits, after.binaryMisses);

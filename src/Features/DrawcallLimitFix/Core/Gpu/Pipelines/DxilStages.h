@@ -5,7 +5,9 @@
 
 #include <ORGModuleServices/ShaderReflection.h>
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <string>
 
@@ -24,9 +26,30 @@ namespace DCLF::DxilStages
 	/** @brief Whether a_binary is a DXIL container. */
 	using org::services::IsDxil;
 
-	/** @brief A DXIL pixel stage's depth-related facts. A stage DXC cannot read is treated as deferring depth. */
+	/** @brief A DXIL module by content: its hash, its size and the container's own digest (bytes 4-19). */
+	struct ModuleKey
+	{
+		std::uint64_t hash = 0;
+		std::uint64_t size = 0;
+		std::array<std::byte, 16> digest{};
+		bool operator==(const ModuleKey&) const = default;
+	};
+
+	struct ModuleKeyHash
+	{
+		using is_avalanching = void;
+		std::uint64_t operator()(const ModuleKey& a_key) const noexcept { return a_key.hash; }
+	};
+
+	/** @brief a_module's key, for results kept per module for the session. */
+	ModuleKey KeyOf(std::span<const std::byte> a_module);
+
+	/**
+	 * @brief A DXIL pixel stage's depth-related facts. A stage DXC cannot read is treated as deferring depth.
+	 * DXC disassembles the whole module to find them, so each module's facts are kept for the session.
+	 */
 	using FragmentFacts = org::services::DxilFragmentFacts;
-	inline FragmentFacts Fragment(std::span<const std::byte> a_dxil) { return org::services::DxilFragment(a_dxil); }
+	FragmentFacts Fragment(std::span<const std::byte> a_dxil);
 
 	/** @brief Whether a_request is a D3D12 pulled build. */
 	bool NeedsFrameSource(const org::services::ShaderCompileRequest& a_request);

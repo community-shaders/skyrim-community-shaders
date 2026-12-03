@@ -292,6 +292,16 @@
 			"description": "0: no pipeline binary store; the lowered binding models lower and compile every pipeline each run, through the pipeline cache. 1: the store on NVIDIA, where it is off by default (2 MiB of process memory per pipeline)"
 		},
 		{
+			"name": "BASICRHI_VK_PIPELINE_CACHE_MAX_MB",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "other",
+			"family": "basicrhi",
+			"description": "Megabytes the Vulkan pipeline cache file may reach before a start skips reading it and rewrites it with that session's pipelines (default 1024; 0: no cap)"
+		},
+		{
 			"name": "BASICRHI_VK_PIPELINE_ROBUSTNESS",
 			"key": "",
 			"type": "string",
