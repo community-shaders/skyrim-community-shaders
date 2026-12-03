@@ -16,6 +16,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeState.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeWriters.h"
@@ -68,6 +69,9 @@ namespace Snapshot::SideEffects
 			std::uint64_t updates = 0, skipped = 0, engineStagesSkipped = 0;
 			std::uint64_t decalsAccepted = 0, decalsStuck = 0, fadeEnables = 0;
 			std::uint64_t actors = 0, actorsInView = 0, actorsHidden = 0, actorsFadedIn = 0, actorsNoFadeNode = 0;
+			// Where the pre-cull's spheres came from: the actor family's published records, the live root bound, or the actor's last
+			// sphere because the live bound read zero (the lane was rebuilding it).
+			std::uint64_t actorsPublished = 0, actorsLive = 0, actorsHeld = 0;
 			// The hidden rate's audit: actors whose animation in this update ran at the hidden rate, those of them in this capture's
 			// view, and actors in view only through late look's guard angle.
 			std::uint64_t actorsSlow = 0, actorsSlowInView = 0, actorsGuardKept = 0;
@@ -359,6 +363,56 @@ namespace Snapshot::SideEffects
 		}
 
 		/**
+		* @brief The sphere the actor pre-cull tests for a_actor. In free mode the simulation lane rebuilds NPC bounds on its job threads
+		* while the capture runs, and a live read of the root's bound mid-update can see radius 0 and drop an actor in view for one
+		* update (the focus shadows' target list, which skips kNotVisible actors, then switched an NPC for a frame). The
+		* sphere is the union of the geometry bounds of the actor's newest published record, which is what the render draws. Without a
+		* record the live root bound serves; a live radius of zero keeps the actor's last sphere.
+		*/
+		std::array<float, 4> ActorSphere(const RE::Actor& a_actor, const RE::BSFadeNode& a_fade, const DCLF::WriterPublish::ActorTable* a_published,
+			const ankerl::unordered_dense::map<const RE::Actor*, std::array<float, 4>>& a_last)
+		{
+			if (const auto* record = a_published ? a_published->Record(&a_actor) : nullptr) {
+				std::array<float, 4> sphere{ 0.0f, 0.0f, 0.0f, -1.0f };
+				for (const auto& geometry : record->geometries) {
+					if (!geometry.rows)
+						continue;
+					const float* bound = geometry.transform + 24;
+					// A hidden row's radius is negative; a row without a bound has +max.
+					if (!(bound[3] >= 0.0f) || bound[3] >= 1.0e30f)
+						continue;
+					if (sphere[3] < 0.0f) {
+						sphere = { bound[0], bound[1], bound[2], bound[3] };
+						continue;
+					}
+					const float dx = bound[0] - sphere[0], dy = bound[1] - sphere[1], dz = bound[2] - sphere[2];
+					const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+					if (d + bound[3] <= sphere[3])
+						continue;
+					if (d + sphere[3] <= bound[3]) {
+						sphere = { bound[0], bound[1], bound[2], bound[3] };
+						continue;
+					}
+					const float radius = 0.5f * (d + sphere[3] + bound[3]);
+					const float t = (radius - sphere[3]) / d;
+					sphere = { sphere[0] + dx * t, sphere[1] + dy * t, sphere[2] + dz * t, radius };
+				}
+				if (sphere[3] > 0.0f) {
+					++stats.actorsPublished;
+					return sphere;
+				}
+			}
+			const auto& bound = a_fade.worldBound;
+			if (bound.radius <= 0.0f)
+				if (const auto found = a_last.find(&a_actor); found != a_last.end()) {
+					++stats.actorsHeld;
+					return found->second;
+				}
+			++stats.actorsLive;
+			return { bound.center.x, bound.center.y, bound.center.z, bound.radius };
+		}
+
+		/**
 		* @brief S6 (decision 12). HighActorCuller::Operate (AE 40335, SE 39262) for every high actor, with the main camera's frustum
 		* tested by the SIMD sphere cull: BSFadeNodeCuller::Process1's six planes on the root's world bound, then the fade threshold.
 		* The occluder test (FUN_1414a8ba0) is not repeated: a root in view and faded in counts as tested and not occluded.
@@ -383,6 +437,11 @@ namespace Snapshot::SideEffects
 			static std::vector<Entry> entries;
 			static std::vector<float> x, y, z, r;
 			static std::vector<std::uint8_t> pass;
+			// Each actor's last sphere, for a live bound read while the lane rebuilds it. Rebuilt every capture from the listed actors.
+			static ankerl::unordered_dense::map<const RE::Actor*, std::array<float, 4>> lastSphere;
+			static ankerl::unordered_dense::map<const RE::Actor*, std::array<float, 4>> nextSphere;
+			nextSphere.clear();
+			const auto* published = DCLF::WriterPublish::ReadActors(a_snapshot.sim.get());
 			entries.clear();
 			x.clear();
 			y.clear();
@@ -398,11 +457,14 @@ namespace Snapshot::SideEffects
 				entries.push_back({ actor.get(), root, fade });
 				if (!fade)
 					continue;
-				x.push_back(fade->worldBound.center.x);
-				y.push_back(fade->worldBound.center.y);
-				z.push_back(fade->worldBound.center.z);
-				r.push_back(fade->worldBound.radius);
+				const auto sphere = ActorSphere(*actor, *fade, published, lastSphere);
+				nextSphere[actor.get()] = sphere;
+				x.push_back(sphere[0]);
+				y.push_back(sphere[1]);
+				z.push_back(sphere[2]);
+				r.push_back(sphere[3]);
 			}
+			std::swap(lastSphere, nextSphere);
 			CullSpheres(x, y, z, r, active, planeCount, pass);
 			// The same test without late look's guard, for the audit's count of actors only the guard keeps in view.
 			static std::vector<std::uint8_t> unguarded;
@@ -854,10 +916,12 @@ namespace Snapshot::SideEffects
 		return fmt::format(
 				   "[Snapshot] side effects over {} updates ({} skipped): stages 5-9 signalled {} times by CS at the copy group's end, {} engine signals skipped; "
 				   "frame counter {}; render-unsafe bit cleared {} times (last mask {:#x} to {:#x}); decals accepted {} ({} stuck in the test states); fade enables {}; "
-				   "actor pre-cull {:.1f} actors an update, {:.1f} in view, {:.1f} not visible, {:.1f} faded in, {:.1f} without a fade node",
+				   "actor pre-cull {:.1f} actors an update, {:.1f} in view, {:.1f} not visible, {:.1f} faded in, {:.1f} without a fade node "
+				   "(spheres {:.1f} published, {:.1f} live, {:.2f} held over a zero live bound)",
 				   s.updates, s.skipped, signalled, s.engineStagesSkipped, FrameCounter(), maskClears, maskBefore, maskAfter, s.decalsAccepted,
 				   s.decalsStuck, s.fadeEnables, double(s.actors) * perUpdate, double(s.actorsInView) * perUpdate, double(s.actorsHidden) * perUpdate,
-				   double(s.actorsFadedIn) * perUpdate, double(s.actorsNoFadeNode) * perUpdate) +
+				   double(s.actorsFadedIn) * perUpdate, double(s.actorsNoFadeNode) * perUpdate, double(s.actorsPublished) * perUpdate,
+				   double(s.actorsLive) * perUpdate, double(s.actorsHeld) * perUpdate) +
 		       fmt::format("; hidden rate {:.1f} actors an update ({:.2f} of them in this capture's view), {:.2f} in view only by late look's guard (mean {:.2f} deg)",
 				   double(s.actorsSlow) * perUpdate, double(s.actorsSlowInView) * perUpdate, double(s.actorsGuardKept) * perUpdate, s.guardSum * perUpdate * kDegrees) +
 		       fmt::format("; animated roots {:.1f} an update ({:.1f} DCLF's, {:.1f} of the rest in view)",
