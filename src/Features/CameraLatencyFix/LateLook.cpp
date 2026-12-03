@@ -388,7 +388,8 @@ namespace CameraLatency::LateLook
 			InputTap::ConsumeVirtual({ static_cast<double>(a_x), static_cast<double>(a_y) });
 	}
 
-	bool Correct(const Snapshot::FrameSnapshot& a_snapshot, bool a_historyBreak, const Snapshot::CameraView& a_view, Snapshot::CameraView& a_out)
+	bool Correct(const Snapshot::FrameSnapshot& a_snapshot, bool a_historyBreak, const Snapshot::CameraView& a_view, Snapshot::CameraView& a_out,
+		const RE::NiPoint3* a_pivot)
 	{
 		auto& render = Render();
 		const auto* block = a_snapshot.Block<LookCamera>();
@@ -450,7 +451,7 @@ namespace CameraLatency::LateLook
 		a_out = a_view;
 		a_out.rotation = turn * a_view.rotation;
 		if (block->orbit) {
-			const RE::NiPoint3 pivot{ block->pivot[0], block->pivot[1], block->pivot[2] };
+			const RE::NiPoint3 pivot = a_pivot ? *a_pivot : RE::NiPoint3{ block->pivot[0], block->pivot[1], block->pivot[2] };
 			a_out.position = pivot + turn * (a_view.position - pivot);
 		}
 		RE::NiTransform world;

@@ -2,6 +2,7 @@
 
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
 #include "StallProbe.h"
 
@@ -10,6 +11,8 @@
 #include "Globals.h"
 #include "RenderGraph/Engine/Native/Native.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace Snapshot::FrameCamera
@@ -30,8 +33,14 @@ namespace Snapshot::FrameCamera
 			// What the last render frame drew: the previous camera of the next one.
 			Previous last{};
 			bool haveLast = false;
-			// The render frame's main camera: the snapshot's, turned by late look (Camera Latency Fix). Taken once a render frame.
+			// The render frame's main camera: the snapshot's, placed by the presentation blend and turned by late look (Camera Latency
+			// Fix). Taken once a render frame.
 			CameraView drawn{};
+			// The camera samples the blend pairs, oldest first: each adopted snapshot's camera and the one before it.
+			static constexpr std::uint32_t kPoses = 4;
+			std::array<CameraSample, kPoses> poses{};
+			std::uint32_t poseCount = 0;
+			std::uint64_t poseEpoch = 0;
 		};
 
 		RenderCamera& Render()
@@ -147,22 +156,215 @@ namespace Snapshot::FrameCamera
 
 	namespace
 	{
+		// A pair further apart than this is a jump the events missed: the newest is drawn.
+		constexpr float kMaxBlendDistance = 1024.0f;
+
+		/** @brief Adds a sample to the blend's list, kept in id order without repeats; the oldest goes when it is full. */
+		void AddPose(RenderCamera& a_render, const CameraSample& a_sample)
+		{
+			if (!a_sample.valid)
+				return;
+			auto& poses = a_render.poses;
+			auto& count = a_render.poseCount;
+			for (std::uint32_t i = 0; i < count; ++i)
+				if (poses[i].id == a_sample.id)
+					return;
+			if (count == RenderCamera::kPoses) {
+				if (a_sample.id < poses[0].id)
+					return;
+				std::move(poses.begin() + 1, poses.begin() + count, poses.begin());
+				--count;
+			}
+			std::uint32_t at = count;
+			while (at > 0 && poses[at - 1].id > a_sample.id) {
+				poses[at] = poses[at - 1];
+				--at;
+			}
+			poses[at] = a_sample;
+			++count;
+		}
+
+		RE::NiPoint3 Lerp(const RE::NiPoint3& a_a, const RE::NiPoint3& a_b, float a_t)
+		{
+			return a_a + (a_b - a_a) * a_t;
+		}
+
+		/** @brief a_d in a_r's camera space: its components along the rotation's columns. */
+		RE::NiPoint3 ToCamera(const RE::NiMatrix3& a_r, const RE::NiPoint3& a_d)
+		{
+			const auto& r = a_r.entry;
+			return { r[0][0] * a_d.x + r[1][0] * a_d.y + r[2][0] * a_d.z, r[0][1] * a_d.x + r[1][1] * a_d.y + r[2][1] * a_d.z,
+				r[0][2] * a_d.x + r[1][2] * a_d.y + r[2][2] * a_d.z };
+		}
+
+		/** @brief A rotation matrix's unit quaternion (w, x, y, z). */
+		std::array<float, 4> Quaternion(const RE::NiMatrix3& a_r)
+		{
+			const auto& m = a_r.entry;
+			std::array<float, 4> q{};
+			const float trace = m[0][0] + m[1][1] + m[2][2];
+			if (trace > 0.0f) {
+				const float s = std::sqrt(trace + 1.0f) * 2.0f;
+				q = { 0.25f * s, (m[2][1] - m[1][2]) / s, (m[0][2] - m[2][0]) / s, (m[1][0] - m[0][1]) / s };
+			} else if (m[0][0] > m[1][1] && m[0][0] > m[2][2]) {
+				const float s = std::sqrt(1.0f + m[0][0] - m[1][1] - m[2][2]) * 2.0f;
+				q = { (m[2][1] - m[1][2]) / s, 0.25f * s, (m[0][1] + m[1][0]) / s, (m[0][2] + m[2][0]) / s };
+			} else if (m[1][1] > m[2][2]) {
+				const float s = std::sqrt(1.0f + m[1][1] - m[0][0] - m[2][2]) * 2.0f;
+				q = { (m[0][2] - m[2][0]) / s, (m[0][1] + m[1][0]) / s, 0.25f * s, (m[1][2] + m[2][1]) / s };
+			} else {
+				const float s = std::sqrt(1.0f + m[2][2] - m[0][0] - m[1][1]) * 2.0f;
+				q = { (m[1][0] - m[0][1]) / s, (m[0][2] + m[2][0]) / s, (m[1][2] + m[2][1]) / s, 0.25f * s };
+			}
+			return q;
+		}
+
+		RE::NiMatrix3 FromQuaternion(const std::array<float, 4>& a_q)
+		{
+			const auto [w, x, y, z] = a_q;
+			RE::NiMatrix3 m;
+			m.entry[0][0] = 1.0f - 2.0f * (y * y + z * z);
+			m.entry[0][1] = 2.0f * (x * y - z * w);
+			m.entry[0][2] = 2.0f * (x * z + y * w);
+			m.entry[1][0] = 2.0f * (x * y + z * w);
+			m.entry[1][1] = 1.0f - 2.0f * (x * x + z * z);
+			m.entry[1][2] = 2.0f * (y * z - x * w);
+			m.entry[2][0] = 2.0f * (x * z - y * w);
+			m.entry[2][1] = 2.0f * (y * z + x * w);
+			m.entry[2][2] = 1.0f - 2.0f * (x * x + y * y);
+			return m;
+		}
+
+		RE::NiMatrix3 Slerp(const RE::NiMatrix3& a_a, const RE::NiMatrix3& a_b, float a_t)
+		{
+			auto a = Quaternion(a_a), b = Quaternion(a_b);
+			float dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+			if (dot < 0.0f) {
+				for (auto& v : b)
+					v = -v;
+				dot = -dot;
+			}
+			std::array<float, 4> q;
+			if (dot > 0.9995f) {
+				for (std::uint32_t i = 0; i < 4; ++i)
+					q[i] = a[i] + (b[i] - a[i]) * a_t;
+			} else {
+				const float theta = std::acos(std::clamp(dot, -1.0f, 1.0f));
+				const float s = std::sin(theta);
+				const float wa = std::sin((1.0f - a_t) * theta) / s, wb = std::sin(a_t * theta) / s;
+				for (std::uint32_t i = 0; i < 4; ++i)
+					q[i] = a[i] * wa + b[i] * wb;
+			}
+			const float length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+			for (auto& v : q)
+				v /= length;
+			return FromQuaternion(q);
+		}
+
 		/**
-		* @brief Takes the render frame's main camera: the adopted snapshot's, turned by late look. Once a render frame, so every block of
-		* the frame and every reader of View() see one camera.
+		* @brief The presentation blend of the camera's position (presentation-interpolation.md, section 3): a_view, the newest snapshot's
+		* camera, is placed between the two main-pass samples around the main clock's presentation time. Rotation stays the newest's (late
+		* look turns it next), except in a locked state, which blends both. a_pivot gets the blended third-person pivot for late look's
+		* orbit. False when the newest is drawn as it is.
 		*/
-		void TakeDrawn(CameraView& a_drawn)
+		bool Place(RenderCamera& a_render, const FrameSnapshot& a_snapshot, CameraView& a_view, RE::NiPoint3& a_pivot, bool& a_hasPivot)
+		{
+			a_hasPivot = false;
+			const auto& frame = PresentationClock::Current();
+			if (!frame.active || frame.epoch != a_render.poseEpoch) {
+				a_render.poseCount = 0;
+				a_render.poseEpoch = frame.epoch;
+			}
+			if (!frame.active)
+				return false;
+			// A snapshot after a jump pairs from its own camera on: its previous sample is from before the jump (it repeats without
+			// HistoryBreak).
+			const auto& events = a_snapshot.events;
+			if (!events.Has(Event::CameraCut) && !events.Has(Event::Teleport) && !events.Has(Event::LoadStarted) && !events.Has(Event::FirstAfterLoad))
+				AddPose(a_render, a_snapshot.previousCamera);
+			AddPose(a_render, a_snapshot.camera);
+			const auto count = a_render.poseCount;
+			if (count < 2)
+				return false;
+			// The pair around the presentation time; before the oldest pair, its start.
+			const auto& poses = a_render.poses;
+			const double present = frame.present[static_cast<std::size_t>(PresentationClock::Clock::Main)];
+			std::uint32_t second = 1;
+			for (std::uint32_t j = count - 1; j >= 1; --j)
+				if (PresentationClock::MainTime(poses[j - 1]) <= present) {
+					second = j;
+					break;
+				}
+			const auto& a = poses[second - 1];
+			const auto& b = poses[second];
+			const auto& now = a_snapshot.camera;
+			if (a.mode != now.mode || b.mode != now.mode || a.id >= b.id)
+				return false;
+			const auto alpha = frame.Alpha(PresentationClock::Clock::Main, PresentationClock::MainTime(a), PresentationClock::MainTime(b));
+			PresentationClock::NoteCameraAlpha(alpha);
+			const auto& ea = a.view.position;
+			const auto& eb = b.view.position;
+			const auto jump = eb - ea;
+			if (jump.x * jump.x + jump.y * jump.y + jump.z * jump.z > kMaxBlendDistance * kMaxBlendDistance)
+				return false;
+			switch (now.mode) {
+			case CameraMode::ThirdPerson:
+				if (a.hasPivot && b.hasPivot && now.hasPivot) {
+					// The pivot and the eye's offset from it in each sample's camera space, placed by the newest rotation: the boom keeps
+					// its length and the camera stays behind the player however the view turned.
+					a_pivot = Lerp(a.pivot, b.pivot, alpha);
+					a_hasPivot = true;
+					const auto offset = Lerp(ToCamera(a.view.rotation, ea - a.pivot), ToCamera(b.view.rotation, eb - b.pivot), alpha);
+					a_view.position = a_pivot + a_view.rotation * offset;
+					break;
+				}
+				a_view.position = Lerp(ea, eb, alpha);
+				break;
+			case CameraMode::FirstPerson:
+				a_view.position = Lerp(ea, eb, alpha);
+				break;
+			case CameraMode::Locked:
+				a_view.position = Lerp(ea, eb, alpha);
+				a_view.rotation = Slerp(a.view.rotation, b.view.rotation, alpha);
+				break;
+			}
+			// View() readers: the matrices of the placed camera (the view is camera-relative; a locked state's rotation changed).
+			RE::NiTransform world;
+			world.rotate = a_view.rotation;
+			world.translate = a_view.position;
+			world.scale = 1.0f;
+			std::array<float, 4> port;
+			static_assert(sizeof(port) == sizeof(a_view.port));
+			std::memcpy(port.data(), &a_view.port, sizeof(port));
+			DCLF::ShadowCameras::Camera matrices;
+			DCLF::ShadowCameras::CameraMatrices(world, a_view.frustum, port, matrices);
+			a_view.view = matrices.view;
+			a_view.proj = matrices.proj;
+			a_view.viewProj = matrices.viewProj;
+			return true;
+		}
+
+		/**
+		* @brief Takes the render frame's main camera: the adopted snapshot's, placed by the presentation blend and turned by late look.
+		* Once a render frame, so every block of the frame and every reader of View() see one camera.
+		*/
+		void TakeDrawn(RenderCamera& a_render, CameraView& a_drawn)
 		{
 			a_drawn = {};
 			const auto& snapshot = Current();
 			if (!snapshot)
 				return;
+			const bool historyBreak = HistoryBreak();
+			PresentationClock::BeginRender(*snapshot, historyBreak);
 			const auto& view = snapshot->cameras.Current(ViewId::Main);
 			a_drawn = view;
 			if (!view.valid)
 				return;
+			RE::NiPoint3 pivot;
+			bool hasPivot = false;
+			Place(a_render, *snapshot, a_drawn, pivot, hasPivot);
 			CameraView turned;
-			if (CameraLatency::LateLook::Correct(*snapshot, HistoryBreak(), view, turned))
+			if (CameraLatency::LateLook::Correct(*snapshot, historyBreak, a_drawn, turned, hasPivot ? &pivot : nullptr))
 				a_drawn = turned;
 			if (StallProbe::On()) {
 				const auto& r = a_drawn.rotation.entry;
@@ -205,7 +407,7 @@ namespace Snapshot::FrameCamera
 			auto& render = Render();
 			const auto frame = Snapshot::Render().frame;
 			if (!render.built || render.builtFrame != frame)
-				TakeDrawn(render.drawn);
+				TakeDrawn(render, render.drawn);
 			if (render.built && render.builtFrame != frame && render.wrote) {
 				const auto& drawn = render.main.data;
 				render.last.viewProjUnjittered = RowMajor(&drawn.CameraViewProjUnjittered);

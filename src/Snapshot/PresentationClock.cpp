@@ -1,0 +1,267 @@
+// The presentation clocks: one per source of motion, mapping source time to wall time from arrivals. See PresentationClock.h.
+
+#include "Snapshot/PresentationClock.h"
+
+#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Switches.h"
+#include "Simulation/Lane.h"
+#include "Testing/Testing.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+
+namespace Snapshot::PresentationClock
+{
+	namespace
+	{
+		// A gap longer than this between two samples (a hitch, a pause the events missed) re-anchors the clock.
+		constexpr double kGap = 0.25;
+		// The period's bounds: 1000 to 10 samples a second.
+		constexpr double kMinPeriod = 0.001, kMaxPeriod = 0.1;
+		// How fast the offset follows arrivals, and how fast the jitter margin forgets a late sample (per sample).
+		constexpr double kOffsetGain = 0.05, kMarginDecay = 0.97;
+		// D rises fast (a late sample would stall the blend) and falls slowly (per render).
+		constexpr double kDelayRise = 0.25, kDelayFall = 0.02;
+		// A floor on the margin: the capture-to-publish and publish-to-adopt hop.
+		constexpr double kMinMargin = 0.0005;
+
+		double Seconds(std::chrono::steady_clock::time_point a_time)
+		{
+			return std::chrono::duration<double>(a_time.time_since_epoch()).count();
+		}
+
+		/** @brief One source's clock. Render owner. */
+		struct Source
+		{
+			bool have = false;
+			double newest = 0.0, previous = 0.0;  // source times of the last two samples
+			double offset = 0.0;                  // wall = source + offset
+			double period = 1.0 / 60.0;
+			double margin = kMinMargin;
+			double delay = 1.0 / 60.0 + kMinMargin;
+			bool settle = true;  // the next render takes the target delay at once
+			std::uint64_t samples = 0, anchors = 0, lateRenders = 0;
+
+			double Target() const { return period + (std::min)(margin, period); }
+
+			void Reset()
+			{
+				have = false;
+				settle = true;
+			}
+
+			/** @brief A new sample: a_source seconds, arrived at a_arrival (wall seconds), a_steps source steps after the last one. */
+			void Feed(double a_source, double a_arrival, std::uint64_t a_steps)
+			{
+				if (have && a_source <= newest)
+					return;
+				++samples;
+				const double lateness = a_arrival - (a_source + offset);
+				if (!have || a_source - newest > kGap * (std::max<std::uint64_t>)(a_steps, 1) || std::abs(lateness) > kGap) {
+					offset = a_arrival - a_source;
+					previous = newest = a_source;
+					have = true;
+					settle = true;
+					++anchors;
+					return;
+				}
+				const double step = (a_source - newest) / static_cast<double>((std::max<std::uint64_t>)(a_steps, 1));
+				period += (std::clamp(step, kMinPeriod, kMaxPeriod) - period) * 0.1;
+				offset += lateness * kOffsetGain;
+				margin = (std::max)({ lateness - lateness * kOffsetGain, margin * kMarginDecay, kMinMargin });
+				previous = newest;
+				newest = a_source;
+			}
+
+			/** @brief This render's delay, eased toward the target. */
+			void Ease()
+			{
+				const double target = Target();
+				if (settle) {
+					delay = target;
+					settle = false;
+				} else
+					delay += (target - delay) * (target > delay ? kDelayRise : kDelayFall);
+			}
+		};
+
+		/** @brief The render side's clocks. Render owner, except the stats. */
+		struct State
+		{
+			std::array<Source, kClocks> sources{};
+			Frame frame{};
+			std::uint64_t mainId = 0, laneId = 0;
+			bool inactive = true;
+			float cameraAlpha = 1.0f;
+			std::atomic<std::uint64_t> resets{ 0 };
+			// Copies for other threads.
+			std::array<std::atomic<double>, kClocks> periodMs{}, marginMs{}, delayMs{};
+			std::array<std::atomic<std::uint64_t>, kClocks> samples{}, anchors{}, lateRenders{};
+		};
+
+		State& Get()
+		{
+			static State state;
+			return state;
+		}
+
+		/** @brief One delay for both clocks: in lockstep the lane steps with every pass, and without the lane there is no lane step. */
+		bool OneClock()
+		{
+			return Simulation::Publication::GetMode() == Simulation::Publication::Mode::Off || Simulation::Lane::GetMode() == Simulation::Lane::Mode::Lockstep;
+		}
+
+		void Publish(State& a_state)
+		{
+			for (std::size_t c = 0; c < kClocks; ++c) {
+				const auto& s = a_state.sources[c];
+				a_state.periodMs[c].store(s.period * 1000.0, std::memory_order_relaxed);
+				a_state.marginMs[c].store(s.margin * 1000.0, std::memory_order_relaxed);
+				a_state.delayMs[c].store(s.delay * 1000.0, std::memory_order_relaxed);
+				a_state.samples[c].store(s.samples, std::memory_order_relaxed);
+				a_state.anchors[c].store(s.anchors, std::memory_order_relaxed);
+				a_state.lateRenders[c].store(s.lateRenders, std::memory_order_relaxed);
+			}
+		}
+	}
+
+	bool Enabled()
+	{
+		static const bool enabled = RenderGraph::Engine::Native::Requested() && !Switches::Off("CS_MOTION_INTERP");
+		return enabled;
+	}
+
+	float Frame::Alpha(Clock a_clock, double a_from, double a_to) const
+	{
+		if (!active || !(a_to > a_from))
+			return 1.0f;
+		const double t = (present[static_cast<std::size_t>(a_clock)] - a_from) / (a_to - a_from);
+		return static_cast<float>(std::clamp(t, 0.0, 1.0));
+	}
+
+	double MainTime(const FrameSnapshot& a_snapshot)
+	{
+		return MainTime(a_snapshot.camera);
+	}
+
+	double MainTime(const CameraSample& a_sample)
+	{
+		return static_cast<double>(a_sample.timeNs) * 1e-9;
+	}
+
+	double LaneTime(const Simulation::Publication::Step& a_step)
+	{
+		return a_step.time;
+	}
+
+	void BeginRender(const FrameSnapshot& a_snapshot, bool a_historyBreak)
+	{
+		static const bool registered = [] {
+			::Testing::RegisterExitReport([] { logger::info("{}", StatsLine()); });
+			logger::info("[PresClock] presentation interpolation {} (CS_MOTION_INTERP)", Enabled() ? "on" : "off");
+			return true;
+		}();
+		(void)registered;
+		auto& state = Get();
+		auto& frame = state.frame;
+		auto& main = state.sources[static_cast<std::size_t>(Clock::Main)];
+		auto& lane = state.sources[static_cast<std::size_t>(Clock::Lane)];
+		state.cameraAlpha = 1.0f;
+		const bool world = a_snapshot.kind == FrameKind::World && !a_snapshot.menus.paused && a_snapshot.camera.valid;
+		if (!Enabled() || !world || a_historyBreak) {
+			// One reset for a run of inactive renders.
+			if (!state.inactive) {
+				state.inactive = true;
+				++frame.epoch;
+				state.resets.fetch_add(1, std::memory_order_relaxed);
+			}
+			main.Reset();
+			lane.Reset();
+			frame.active = false;
+			// A break's own snapshot is the first sample after it.
+			if (Enabled() && world) {
+				state.mainId = a_snapshot.id;
+				main.Feed(MainTime(a_snapshot), Seconds(a_snapshot.published), 1);
+				if (a_snapshot.sim) {
+					state.laneId = a_snapshot.sim->id;
+					lane.Feed(LaneTime(*a_snapshot.sim), Seconds(a_snapshot.published), 1);
+				}
+			}
+			Publish(state);
+			return;
+		}
+		state.inactive = false;
+		const double arrival = Seconds(a_snapshot.published);
+		if (a_snapshot.id != state.mainId) {
+			main.Feed(MainTime(a_snapshot), arrival, state.mainId && a_snapshot.id > state.mainId ? a_snapshot.id - state.mainId : 1);
+			state.mainId = a_snapshot.id;
+		}
+		if (const auto& sim = a_snapshot.sim; sim && sim->id != state.laneId) {
+			lane.Feed(LaneTime(*sim), arrival, state.laneId && sim->id > state.laneId ? sim->id - state.laneId : 1);
+			state.laneId = sim->id;
+		}
+		const double now = Seconds(std::chrono::steady_clock::now());
+		main.Ease();
+		lane.Ease();
+		const bool one = OneClock();
+		frame.active = main.have;
+		for (std::size_t c = 0; c < kClocks; ++c) {
+			auto& source = state.sources[c];
+			const double delay = one ? main.delay : source.delay;
+			frame.present[c] = now - delay - source.offset;
+			frame.newest[c] = source.newest;
+			frame.previous[c] = source.previous;
+			if (source.have && frame.present[c] > source.newest)
+				++source.lateRenders;
+		}
+		Publish(state);
+	}
+
+	const Frame& Current()
+	{
+		return Get().frame;
+	}
+
+	void NoteCameraAlpha(float a_alpha)
+	{
+		Get().cameraAlpha = a_alpha;
+	}
+
+	float CameraAlpha()
+	{
+		return Get().cameraAlpha;
+	}
+
+	Stats GetStats(Clock a_clock)
+	{
+		const auto& state = Get();
+		const auto c = static_cast<std::size_t>(a_clock);
+		Stats stats;
+		stats.periodMs = state.periodMs[c].load(std::memory_order_relaxed);
+		stats.marginMs = state.marginMs[c].load(std::memory_order_relaxed);
+		stats.delayMs = state.delayMs[c].load(std::memory_order_relaxed);
+		stats.samples = state.samples[c].load(std::memory_order_relaxed);
+		stats.anchors = state.anchors[c].load(std::memory_order_relaxed);
+		stats.lateRenders = state.lateRenders[c].load(std::memory_order_relaxed);
+		return stats;
+	}
+
+	std::uint64_t Resets()
+	{
+		return Get().resets.load(std::memory_order_relaxed);
+	}
+
+	std::string StatsLine()
+	{
+		std::string out = fmt::format("[PresClock] {}; {} resets", Enabled() ? "on" : "off", Resets());
+		constexpr std::array<const char*, kClocks> kNames{ "main", "lane" };
+		for (std::size_t c = 0; c < kClocks; ++c) {
+			const auto s = GetStats(static_cast<Clock>(c));
+			out += fmt::format("; {}: period {:.2f} ms, margin {:.2f} ms, delay {:.2f} ms, {} samples, {} anchors, {} late renders", kNames[c], s.periodMs, s.marginMs,
+				s.delayMs, s.samples, s.anchors, s.lateRenders);
+		}
+		return out;
+	}
+}

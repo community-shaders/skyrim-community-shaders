@@ -1150,6 +1150,16 @@
 			"description": "0: the engine builds each land quadrant four times per land attach again (Land Quad Build Fix off; move-stalls.md)"
 		},
 		{
+			"name": "CS_MOTION_INTERP",
+			"key": "cs.motion_interp",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "feature",
+			"family": "cs",
+			"description": "0: native draws the newest snapshot's camera position again instead of blending it between the last two main passes at the main presentation clock (Snapshot/PresentationClock.h, presentation-interpolation.md); 1 (default) blends. Native only"
+		},
+		{
 			"name": "CS_NATIVE_D3D11",
 			"key": "",
 			"type": "string",

@@ -79,10 +79,12 @@ namespace CameraLatency::LateLook
 	void ApplyTestLook(std::int32_t a_x, std::int32_t a_y);
 
 	/**
-	* @brief The drawn main camera for this render: a_snapshot's main camera turned by the unconsumed input. Returns false (a_out
-	* untouched) when there is nothing to correct. Render owner, once a render frame.
+	* @brief The drawn main camera for this render: a_view (a_snapshot's main camera, placed by the presentation blend) turned by the
+	* unconsumed input. Third person orbits a_pivot when given (the blended pivot, which goes with a_view's blended position), else the
+	* block's. Returns false (a_out untouched) when there is nothing to correct. Render owner, once a render frame.
 	*/
-	bool Correct(const Snapshot::FrameSnapshot& a_snapshot, bool a_historyBreak, const Snapshot::CameraView& a_view, Snapshot::CameraView& a_out);
+	bool Correct(const Snapshot::FrameSnapshot& a_snapshot, bool a_historyBreak, const Snapshot::CameraView& a_view, Snapshot::CameraView& a_out,
+		const RE::NiPoint3* a_pivot = nullptr);
 
 	/** @brief The angle the game half's portal walk widens its frustum by while late look is on (radians, 0 otherwise). Game thread. */
 	float GuardAngle();

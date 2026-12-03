@@ -278,6 +278,36 @@ namespace Snapshot
 			return view;
 		}
 
+		/** @brief The main camera's sample for the presentation blend: its time, how the camera state places it, and third person's pivot. */
+		void CaptureCameraSample(FrameSnapshot& a_snapshot, const FrameSnapshot* a_previous)
+		{
+			auto& sample = a_snapshot.camera;
+			sample = {};
+			const auto& main = a_snapshot.cameras.Current(ViewId::Main);
+			sample.valid = main.valid;
+			sample.id = a_snapshot.id;
+			sample.timeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+			sample.view = main;
+			a_snapshot.previousCamera = a_previous && a_previous->camera.valid && a_previous->camera.id != a_snapshot.id ? a_previous->camera : CameraSample{};
+			auto* camera = CS_ENGINE_READ(Camera, CapturePoint, RE::PlayerCamera::GetSingleton());
+			if (!main.valid || !camera || !camera->currentState)
+				return;
+			if (camera->IsCurrentState(RE::CameraState::kFirstPerson, RE::CameraState::kFirstPerson)) {
+				sample.mode = CameraMode::FirstPerson;
+				return;
+			}
+			if (!camera->IsCurrentState(RE::CameraState::kThirdPerson, RE::CameraState::kThirdPerson) && !camera->IsCurrentState(RE::CameraState::kMount, RE::CameraState::kMount))
+				return;
+			const auto* third = static_cast<const RE::ThirdPersonState*>(camera->currentState.get());
+			if (third->toggleAnimCam)
+				return;
+			sample.mode = CameraMode::ThirdPerson;
+			if (const auto* anchor = third->thirdPersonCameraObj) {
+				sample.pivot = anchor->world.translate;
+				sample.hasPivot = true;
+			}
+		}
+
 		float DistanceSquared(const RE::NiPoint3& a, const RE::NiPoint3& b)
 		{
 			const float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;
@@ -316,6 +346,7 @@ namespace Snapshot
 				RenderGraph::Engine::Native::WaterEffects::SetupSunAndSky();
 			auto& main = a_snapshot.cameras.current[static_cast<std::size_t>(ViewId::Main)];
 			main = CaptureMainCamera();
+			CaptureCameraSample(a_snapshot, a_previous);
 
 			auto& events = a_snapshot.events;
 			events.gameDelta = a_snapshot.gameDelta;
