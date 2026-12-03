@@ -809,8 +809,20 @@ struct PS_OUTPUT
 #	if defined(STENCIL)
 	float4 WaterMask: SV_Target0;
 	float2 MotionVector: SV_Target1;
+#		if defined(DCLF_BINDLESS)
+	// DCLF's mask writes depth a few steps behind the water (DCLFMaskDepthPush), so its surface still passes LESS_EQUAL. The mask
+	// shader is cheap, so the late depth test SV_Depth causes costs little (conservative depth needs centroid positions in DXIL).
+	float Depth: SV_Depth;
+#		endif
 #	endif
 };
+
+#	if defined(STENCIL) && defined(DCLF_BINDLESS)
+// The engine's mask writes the water's depth, which the SSR ray march reads as each water pixel's start. DCLF's mask and surface
+// pipelines land one or two depth steps apart on the same water, so the mask writes its depth this much farther and the surface
+// (test and write) passes on it. About four D24 steps; SSR's ray thickness is 1e-3.
+static const float DCLFMaskDepthPush = 2.5e-7;
+#	endif
 
 #	ifdef PSHADER
 
@@ -2156,6 +2168,9 @@ PS_OUTPUT main(PS_INPUT input)
 	psout.WaterMask = float4(0, 0, VdotN, 0);
 
 	psout.MotionVector = MotionBlur::GetSSMotionVector(input.WorldPosition, input.PreviousWorldPosition);
+#			if defined(DCLF_BINDLESS)
+	psout.Depth = min(input.HPosition.z + DCLFMaskDepthPush, 1.0);
+#			endif
 #		endif
 
 	return psout;
