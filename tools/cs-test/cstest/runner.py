@@ -581,7 +581,11 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
             watch.presents.finish()
             watch.presents = None
         if launched:
-            lab_mod.merge_cache(lab, slot, clean=not killed and final is not None and final.outcome != "interrupted", log=log)
+            # A game that reported its outcome ends itself with TerminateProcess, and its teardown can outlast EXIT_WAIT_S. Its
+            # cache files are written to survive that (the store's index has two copies, packs recover a torn tail, pipeline
+            # caches are renamed into place), so only a game the harness stopped mid-run leaves a cache that is not kept.
+            ended_itself = final is not None and final.by == "game"
+            lab_mod.merge_cache(lab, slot, clean=final is not None and final.outcome != "interrupted" and (not killed or ended_itself), log=log)
         if active:
             active.unlink(missing_ok=True)
         claim.release()
