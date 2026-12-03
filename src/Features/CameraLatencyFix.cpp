@@ -4,6 +4,7 @@
 #include "Features/CameraLatencyFix/LateLook.h"
 #include "Features/CameraLatencyFix/UpdateChain.h"
 #include "I18n/I18n.h"
+#include "Input/InputThread.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "Utils/DebugSection.h"
 #include "Utils/UI.h"
@@ -74,8 +75,21 @@ void CameraLatencyFix::DrawDebugSection()
 		ImGui::Text("%s", T(TKEY("debug_late_look_native_only"), "Late look runs with the native renderer only."));
 		return;
 	}
+	const auto input = Input::Thread::GetStats();
+	const char* source = T(TKEY("debug_input_source_none"), "not running");
+	if (input.source == Input::Thread::Source::RawInput)
+		source = T(TKEY("debug_input_source_raw"), "Raw Input");
+	else if (input.source == Input::Thread::Source::DirectInput)
+		source = T(TKEY("debug_input_source_dinput"), "DirectInput (fallback)");
+	ImGui::Text(T(TKEY("debug_input_source"), "Mouse source: %s"), source);
+	ImGui::Text(T(TKEY("debug_input_thread"), "Raw Input reports: %llu, registration lost: %llu, DirectInput reads: %llu"), input.reports, input.registrationLost,
+		input.fallbackReads);
+	ImGui::Text(T(TKEY("debug_input_pad"), "Gamepad: %s, polls: %llu"),
+		input.padConnected ? T(TKEY("debug_input_pad_connected"), "connected") : T(TKEY("debug_input_pad_none"), "none"), input.padPolls);
+	ImGui::Text(T(TKEY("debug_input_clip"), "Cursor confined: %s (confined %llu times, released %llu)"),
+		input.clipped ? T(TKEY("debug_input_clip_yes"), "yes") : T(TKEY("debug_input_clip_no"), "no"), input.clips, input.clipReleases);
 	const auto tap = CameraLatency::InputTap::GetStats();
-	ImGui::Text(T(TKEY("debug_tap"), "Mouse reads: game %llu, render %llu, refused %llu, skipped %llu"), tap.gameReads, tap.renderReads, tap.failedReads, tap.skipped);
+	ImGui::Text(T(TKEY("debug_tap"), "Mouse reads: game %llu, render %llu; polls with a gamepad gain: %llu"), tap.gameReads, tap.renderReads, tap.padPolls);
 	const auto look = CameraLatency::LateLook::GetStats();
 	ImGui::Text(T(TKEY("debug_corrected"), "Renders: %llu, corrected: %llu, reset at cuts: %llu"), look.renders, look.corrected, look.historyResets);
 	ImGui::Text(T(TKEY("debug_correction"), "Correction: mean %.2f deg, max %.2f deg"), look.meanCorrectionDeg, look.maxCorrectionDeg);
