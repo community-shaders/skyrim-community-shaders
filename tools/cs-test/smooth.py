@@ -21,6 +21,10 @@ For player and NPC against the camera (body - eye):
 - rel d2: the RMS second difference of body - eye per Present (units). A body that holds its place on screen reads near 0.
 - rel saw: the 99th percentile of |body - eye| against a straight line fitted over +-WINDOW_MS (units).
 
+For the watched actors' points (phase 4; blank before it): a light each carries (plight, nlight) and the centre of its grass
+collision bodies (pgrass, ngrass), as drawn and as their newest sample (the same names with 0), each against its body (point - body):
+rel d2 and saw as above. A point drawn ahead of its body by one period reads as a sawtooth in the newest point's d2.
+
 The alpha columns (alpha_main, alpha_lane) are the presentation clock's blend factors, blank until the clock exists; their mean and
 how many Presents carry them are printed.
 """
@@ -229,7 +233,16 @@ def analyse(run, segment, skip):
         if r:
             out["relative"][f"{body}-cam"] = r
             print(f"  {body}-cam: d2 {r['d2']:7.3f}  saw {r['saw']:6.3f}  ({r['presents']} presents)")
+    for name, body in POINTS:
+        r = score_relative(ts, [point(row, name) for row in rows], series[body])
+        if r:
+            out["relative"][f"{name}-{body}"] = r
+            print(f"  {name}-{body}: d2 {r['d2']:7.3f}  saw {r['saw']:6.3f}  ({r['presents']} presents)")
     return out
+
+
+# The watched points and the body each rides on.
+POINTS = [(f"{who}{what}{newest}", "player" if who == "p" else "npc") for what in ("light", "grass") for who in ("p", "n") for newest in ("", "0")]
 
 
 def main():

@@ -13,6 +13,9 @@
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "Simulation/Lane.h"
 #include "Simulation/Publication.h"
+#include "Snapshot/FrameCamera.h"
+#include "Snapshot/PresentationClock.h"
+#include "Snapshot/Publication.h"
 
 #include <ankerl/unordered_dense.h>
 
@@ -59,6 +62,7 @@ namespace DCLF::Features::TextureTransforms
 			std::shared_ptr<const TextureTransformList> list;
 			std::vector<std::array<float, 4>> values;
 			std::uint64_t read = 0;  // the frame start that filled it: a reused Values is a new read
+			double time = 0.0;       // the lane step's time (PresentationClock::LaneTime) the values were written in, 0 unknown
 		};
 		// The key lookup over one Values, for a render whose list differs from the game half's newest. A flat map: a node map's
 		// allocations cost most of the time (rw-a5.md).
@@ -68,8 +72,19 @@ namespace DCLF::Features::TextureTransforms
 
 		// The game half's last reads. The upload jobs read the newest.
 		std::atomic<std::shared_ptr<const Values>> published;
+		/**
+		 * @brief The last three reads, newest last, for the presentation blend (presentation-interpolation.md section 5): the values
+		 * step once a lane step, so natively a render draws them lerped to the lane clock's presentation time, as the rows.
+		 */
+		struct Reads
+		{
+			std::array<std::shared_ptr<const Values>, 3> reads;
+		};
+		std::atomic<std::shared_ptr<const Reads>> publishedReads;
 		// Game half: the reads it filled before, reused once nothing else holds them (no allocation per lane step).
-		std::array<std::shared_ptr<Values>, 3> spares;
+		std::array<std::shared_ptr<Values>, 6> spares;
+		// A component that changed more than this in one step (a scroll's loop back, a switched value) draws the newest.
+		constexpr float kTransformJump = 0.25f;
 		std::uint64_t reads = 0;
 
 		// The upload jobs run one at a time in frame order.
@@ -139,15 +154,41 @@ namespace DCLF::Features::TextureTransforms
 					WriterPublish::ObserveTexcoords(entry.material, static_cast<std::uint32_t>(buffer), flips, read);
 				values->values[i] = { read[0], read[1], read[2], read[3] };
 			}
-			published.store(std::shared_ptr<const Values>(std::move(values)), std::memory_order_release);
+			if (const auto& building = Snapshot::Building(); building && building->sim)
+				values->time = Snapshot::PresentationClock::LaneTime(*building->sim);
+			std::shared_ptr<const Values> made(std::move(values));
+			if (Snapshot::PresentationClock::Enabled()) {
+				auto reads = std::make_shared<Reads>();
+				if (const auto last = publishedReads.load(std::memory_order_acquire))
+					reads->reads = { last->reads[1], last->reads[2], nullptr };
+				reads->reads[2] = made;
+				publishedReads.store(std::shared_ptr<const Reads>(std::move(reads)), std::memory_order_release);
+			}
+			published.store(std::move(made), std::memory_order_release);
 		}
+
+		/** @brief A render's kick: its list, and natively its presentation values. */
+		struct KickInput
+		{
+			std::shared_ptr<const TextureTransformList> list;
+			Snapshot::PresentationClock::Frame present;
+			bool blend = false;
+		};
 
 		/** @brief Render thread, with each upload: the list the render's payload installed. */
 		Api::FrameValueInput Kick(const Api::FrameValuePoolKick&)
 		{
 			DCLF_ZONE("CS.DCLF.FV.Kick.TextureTransforms");
 			const std::uint64_t rows = (installed ? installed->entries.size() + installed->animatedSlots.size() : 0u) + 1u;
-			return { installed, rows };
+			auto input = std::make_shared<KickInput>();
+			input->list = installed;
+			// The render's presentation clocks begin at the frame camera's take.
+			if (Snapshot::PresentationClock::Enabled() && Snapshot::FrameCamera::Owned()) {
+				(void)Snapshot::FrameCamera::View();
+				input->present = Snapshot::PresentationClock::Current();
+				input->blend = input->present.active;
+			}
+			return { std::shared_ptr<const void>(std::move(input)), rows };
 		}
 
 		// Nothing is sampled or sent. TextureTransformsCS writes every row the render's draws point at before any of them reads it.
@@ -164,7 +205,8 @@ namespace DCLF::Features::TextureTransforms
 			DCLF_ZONE("CS.DCLF.FrameValues.TextureTransforms");
 			a_producer.BeginBuild(transforms);
 			auto& out = transforms.Mutable();
-			const auto* list = a_producer.Input<TextureTransformList>();
+			const auto* input = a_producer.Input<KickInput>();
+			const auto* list = input ? input->list.get() : nullptr;
 			const std::size_t count = list ? list->entries.size() : 0;
 			const std::size_t animated = list ? list->animatedSlots.size() : 0;
 			if (out.size() < count + animated + 1) {
@@ -188,6 +230,30 @@ namespace DCLF::Features::TextureTransforms
 				}
 			}
 			const auto values = published.load(std::memory_order_acquire);
+			// Natively, the pair of reads around the lane clock's presentation time (the rows' rule: the pair whose start is at or before
+			// it). All three of the newest's list, so entry i of each is the same entry.
+			const Values* from = nullptr;
+			const Values* to = nullptr;
+			float alpha = 1.0f;
+			if (input && input->blend && values && values->time > 0.0)
+				if (const auto reads = publishedReads.load(std::memory_order_acquire); reads && reads->reads[2] == values) {
+					using Clock = Snapshot::PresentationClock::Clock;
+					const auto& r = reads->reads;
+					const auto usable = [&](const std::shared_ptr<const Values>& a_read, const Values& a_next) {
+						return a_read && a_read->list == values->list && a_read->time > 0.0 && a_read->time < a_next.time &&
+						       a_read->values.size() == values->values.size();
+					};
+					const double present = input->present.present[static_cast<std::size_t>(Clock::Lane)];
+					if (usable(r[1], *values)) {
+						from = r[1].get();
+						to = values.get();
+						if (present < r[1]->time && usable(r[0], *r[1])) {
+							from = r[0].get();
+							to = r[1].get();
+						}
+						alpha = input->present.Alpha(Clock::Lane, from->time, to->time);
+					}
+				}
 			// The same list as the game half's read: entry i is values[i]. Another list: by key, through an index built once per read.
 			const bool sameList = values && values->list.get() == list;
 			static std::uint64_t indexed = 0;
@@ -212,7 +278,17 @@ namespace DCLF::Features::TextureTransforms
 				else if (values)
 					if (const auto it = index.find(KeyOf(entry)); it != index.end())
 						found = &values->values[it->second];
-				if (found) {
+				if (found && from) {
+					// The newest's index: entry k of the pair is the same entry.
+					const std::size_t k = static_cast<std::size_t>(found - values->values.data());
+					const auto& a = from->values[k];
+					const auto& b = to->values[k];
+					bool jump = false;
+					for (std::size_t c = 0; c < 4; ++c)
+						jump = jump || std::abs(b[c] - a[c]) > kTransformJump;
+					for (std::size_t c = 0; c < 4; ++c)
+						next.values[c] = jump ? b[c] : a[c] + (b[c] - a[c]) * alpha;
+				} else if (found) {
 					std::memcpy(next.values, found->data(), sizeof(next.values));
 				} else {
 					// Not read yet (a list newer than the game half's last frame start): the row keeps the installed values.

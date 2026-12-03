@@ -76,7 +76,12 @@ namespace StallProbe
 			bool haveEye = false;
 			float alphaMain = std::numeric_limits<float>::quiet_NaN(), alphaLane = std::numeric_limits<float>::quiet_NaN();
 			std::uint64_t valuesSeq = 0;
+			// The watched actors' lights and grass bodies (OnDrawnPoint), by WatchedPoint.
+			std::array<RE::NiPoint3, static_cast<std::size_t>(WatchedPoint::kCount)> points{};
+			std::uint32_t havePoints = 0;
 		};
+		constexpr const char* kPointNames[static_cast<std::size_t>(WatchedPoint::kCount)] = { "plight", "plight0", "nlight", "nlight0", "pgrass",
+			"pgrass0", "ngrass", "ngrass0" };
 
 		constexpr auto kWatched = static_cast<std::size_t>(WatchedRow::kCount);
 		/** @brief One upload job's watched rows, by its sequence in a ring. Written by the job, read by the report. */
@@ -188,6 +193,8 @@ namespace StallProbe
 		thread_local bool t_haveEye = false;
 		thread_local float t_alphaMain = std::numeric_limits<float>::quiet_NaN(), t_alphaLane = std::numeric_limits<float>::quiet_NaN();
 		thread_local std::uint64_t t_valuesSeq = 0;
+		thread_local std::array<RE::NiPoint3, static_cast<std::size_t>(WatchedPoint::kCount)> t_points{};
+		thread_local std::uint32_t t_havePoints = 0;
 
 		std::int64_t SteadyNs() noexcept
 		{
@@ -282,7 +289,10 @@ namespace StallProbe
 					out << ",m." << name;
 				out << ",newest_camera_ns,newest_present_ns,poll_ns,up_start_ns,up_end_ns,capture_ns,yaw,pitch,drawn_yaw,drawn_pitch";
 				// The presentation measurement: blank where a render has no value (no blend yet, no watched row, no upload).
-				out << ",values_seq,alpha_main,alpha_lane,cam_x,cam_y,cam_z,player_x,player_y,player_z,npc_x,npc_y,npc_z\n";
+				out << ",values_seq,alpha_main,alpha_lane,cam_x,cam_y,cam_z,player_x,player_y,player_z,npc_x,npc_y,npc_z";
+				for (const auto* name : kPointNames)
+					out << ',' << name << "_x," << name << "_y," << name << "_z";
+				out << '\n';
 				const auto point = [&out](bool a_have, const RE::NiPoint3& a_at) {
 					if (a_have)
 						out << ',' << a_at.x << ',' << a_at.y << ',' << a_at.z;
@@ -310,6 +320,8 @@ namespace StallProbe
 					const bool joined = r.valuesSeq && rows.seq.load(std::memory_order_acquire) == r.valuesSeq;
 					for (std::size_t k = 0; k < kWatched; ++k)
 						point(joined && rows.have[k], rows.at[k]);
+					for (std::size_t k = 0; k < r.points.size(); ++k)
+						point((r.havePoints >> k) & 1u, r.points[k]);
 					out << '\n';
 				}
 			}
@@ -583,6 +595,8 @@ namespace StallProbe
 		record.alphaMain = std::exchange(t_alphaMain, std::numeric_limits<float>::quiet_NaN());
 		record.alphaLane = std::exchange(t_alphaLane, std::numeric_limits<float>::quiet_NaN());
 		record.valuesSeq = std::exchange(t_valuesSeq, 0);
+		record.points = t_points;
+		record.havePoints = std::exchange(t_havePoints, 0u);
 		record.newestAtPresentNs = s.newestNs.load(std::memory_order_acquire);
 		if (const auto& snapshot = Snapshot::Current()) {
 			record.snapshot = snapshot->id;
@@ -665,6 +679,18 @@ namespace StallProbe
 		s.watchedRows[k] = 0;
 		s.watchedBlock[k].store(0, std::memory_order_relaxed);
 		s.watchedNpc.store(a_formID, std::memory_order_release);
+	}
+
+	std::uint32_t WatchedNpc() noexcept
+	{
+		return On() ? g_state->watchedNpc.load(std::memory_order_acquire) : 0u;
+	}
+
+	void OnDrawnPoint(WatchedPoint a_point, const RE::NiPoint3& a_position) noexcept
+	{
+		const auto k = static_cast<std::size_t>(a_point);
+		t_points[k] = a_position;
+		t_havePoints |= 1u << k;
 	}
 
 	void OnActorPalette(std::uint32_t a_formID, const void* a_geometry, std::uint32_t a_boneOffset, std::uint32_t a_boneRows) noexcept
