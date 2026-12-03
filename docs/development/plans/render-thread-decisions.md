@@ -2967,3 +2967,16 @@ pushes until the user is back.
      ungated can in principle in any mode if list 4 runs late and the next update opens its group first. If it recurs or
      shows in guest or native: queue waiting groups oldest first and start every group whose round has fired. Docs only.
      Director merge 4f3291391. Merge check: none needed (no code).
+389. **vksun: BasicRHI's Vulkan backend keeps a 3D texture's depth** ([vksun.md](vksun.md)). The Vulkan backend stored
+     depthOrLayers = 1 for every Texture3D, so a whole-texture copy took slice 0 only. Exponential Height Fog copies its
+     froxel scattering volume into a history each run (about 96% of each froxel), so on Vulkan slices 1-63 stayed zero and
+     native Vulkan and guest drew almost no fog in-scatter: a bluer sky everywhere and a brighter sun region (the "Vulkan sun
+     region" gap from 379/384; the sun and glare draws were right). depthOrLayers now holds a 3D texture's depth, as
+     import_image did; barriers and subresource ranges take their layer count from VkTextureLayerCount (BasicRHI
+     fix/vulkan-3d-depth 01efb0a, pushed). sun-glare "sun" rings: native Vulkan 180.1/159.1/142.0/115.6 before,
+     173.6/153.6/137.0/112.7 after; guest 173.8/153.8/137.4/113.2; D3D12 173.5/153.5/136.9/112.6; d3d11 173.4/153.4/136.6/112.4.
+     Other whole 3D copies on Vulkan (Atmosphere and Fog's medium history with Physical Sky) now take every slice too.
+     native-vulkan+sun-glare with Post Processing Mode "Vanilla" stayed on the loading screen twice; not chased. Director
+     merge aaf4cc599 (defects-doc conflict: both sides were entries since fixed). Merge check (targeted): build, non-unity
+     build, native-vulkan and guest sun-glare, native-vulkan and native-d3d12 clouds (image means within 1, top third within
+     2.6); passed.
