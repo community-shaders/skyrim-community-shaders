@@ -250,10 +250,16 @@ namespace DCLF
 		// CS compilation workers request the same stages the runtime uses. Requests before ORG initialization wait for StartPrecompile.
 		void Precompile(const RE::BSShader& a_shader, bool a_pixel, std::uint32_t a_descriptor);
 		/**
-		 * @brief Any thread. The engine shader of a program family's shader type, as Community Shaders' compile workers last handed it to
-		 * Precompile. Null before the first. For a family whose engine shader has no known global (ProgramFamilyContribution::programSource).
+		 * @brief Any thread. The engine shader of a program family's shader type, as the engine's shader load (NoteFamilyShader) or
+		 * Community Shaders' compile workers (Precompile) last handed it over. Null before the first. For a family whose engine shader
+		 * has no known global (ProgramFamilyContribution::programSource).
 		 */
 		static const RE::BSShader* FamilyShader(Api::ProgramFamily a_family);
+		/**
+		 * @brief Any thread. Records a_shader as its program family's engine shader, if its type is a family's. The engine's shader load
+		 * calls it for every shader, so a family's pipelines do not wait for a compile task that a warm cache never makes.
+		 */
+		static void NoteFamilyShader(const RE::BSShader& a_shader);
 		void StartPrecompile();
 		/**
 		 * @brief Any thread. Precompile as Community Shaders' compile jobs, for a descriptor no Community Shaders compile task will hand

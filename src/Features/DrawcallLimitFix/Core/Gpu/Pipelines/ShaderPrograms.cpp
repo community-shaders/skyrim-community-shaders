@@ -830,7 +830,7 @@ namespace DCLF
 
 	namespace
 	{
-		// The engine shader per program family, as Precompile last saw it (FamilyShader).
+		// The engine shader per program family, as NoteFamilyShader last saw it (FamilyShader).
 		std::array<std::atomic<const RE::BSShader*>, Extensions::kProgramFamilies> precompileFamilyShaders{};
 	}
 
@@ -840,14 +840,19 @@ namespace DCLF
 		return f < precompileFamilyShaders.size() ? precompileFamilyShaders[f].load(std::memory_order_acquire) : nullptr;
 	}
 
+	void ShaderPrograms::NoteFamilyShader(const RE::BSShader& a_shader)
+	{
+		if (const auto family = Extensions::FamilyOfShader(static_cast<std::uint8_t>(a_shader.shaderType.get())); family != Api::ProgramFamily::Count)
+			precompileFamilyShaders[static_cast<std::size_t>(family)].store(&a_shader, std::memory_order_release);
+	}
+
 	void ShaderPrograms::Precompile(const RE::BSShader& a_shader, bool a_pixel, std::uint32_t a_descriptor)
 	{
 		const auto type = a_shader.shaderType.get();
 		// A deferred range family's stages are drawn only once a pipeline has both, so they are asked for here and never waited for.
 		// A stage that fails leaves its keys native, as a family's stage compiled on demand does.
 		const auto family = Extensions::FamilyOfShader(static_cast<std::uint8_t>(type));
-		if (family != Api::ProgramFamily::Count)
-			precompileFamilyShaders[static_cast<std::size_t>(family)].store(&a_shader, std::memory_order_release);
+		NoteFamilyShader(a_shader);
 		if (family != Api::ProgramFamily::Count && Extensions::FamilyRules(ProgramFamilySlotOf(family).keyBit).deferredRanges) {
 			{
 				std::lock_guard lock(stages->mutex);

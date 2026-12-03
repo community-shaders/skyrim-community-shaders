@@ -33,7 +33,7 @@ namespace DCLF::Features::Water::Indirect
 		// The engine targets the ranges draw into (RE::RENDER_TARGET values, Water.h's kMaskTargets and kSurfaceTargets).
 		constexpr std::uint32_t kMainTarget = 1, kNormalMaskTarget = 4, kNormalMaskSwapTarget = 5, kMotionVectorTarget = 7, kRawWaterTarget = 88;
 
-		/** @brief The engine's BSWaterShader, as Community Shaders' compile workers handed it over. */
+		/** @brief The engine's BSWaterShader, as its load handed it over (ShaderPrograms::FamilyShader). */
 		const void* WaterShaderSource() { return ShaderPrograms::FamilyShader(Api::ProgramFamily::Water); }
 
 		/** @brief Whether a vertex layout has a vertex colour, which makes the stencil pass 6E (Port::DeriveRenderPasses' hasColors). */

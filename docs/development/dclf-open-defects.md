@@ -73,6 +73,13 @@ The fixes below are in the code. No recorded run has yet shown the check that co
 
 Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Details in `plans/confirm.md`.
 
+-   **Every native load hold ended by its stall release with 426 objects waiting on "pipeline".** Fixed 2026-12-03 (lead
+    settle426, `plans/settle426.md`). The 426 were water shapes. Their Water family keys sat in the pipeline lane's blocked list
+    with no family source, because only Community Shaders' compile tasks recorded the family's engine shader and a warm load made
+    none. The engine's shader load now records it (`ShaderPrograms::NoteFamilyShader`). Native sun-glare holds end settled:
+    Vulkan 5.4 s stall -> 1.36 s (`1203-155538-settle426a-native-vulkan-sun-glare-final`), D3D12 5.4 s -> 2.92 s (`1203-155630`);
+    the shots went from "objects waiting: pipeline 930" to "none". Guest and quick holds settle as before; river passes its
+    references in both native modes with the water drawn by the water family.
 -   **Physical Sky's graph clouds darker than D3D11.** Gone on org_integration 86b9ee075 (lead psclouds, `plans/psclouds.md`);
     no code change. New configs `clouds-sky` and `clouds-sky-cloudy` look up at the clouds in Whiterun at 13:00 with time stopped
     and AI off. In SkyrimCloudy_A, cloud region means (luma) match within 0-4 in every mode, graph modes never darker: the cloud
@@ -352,15 +359,6 @@ that a repeat is recognised. They are not chased unless one recurs with a DCLF o
     `NativeState::PaceQueuedPresent` (`tl_timelineHostWait`) for 15.7 s right after `Journal Menu=show`, and the main thread waited
     in `RenderThread::GameFrame`. The D3D12 timeline report lists the direct queue's waits one value behind. Dump and stacks:
     `CommunityShaders-Hang-20261202-001823.dmp` and `.txt` in that run folder. Later runs of the same config passed. Not chased.
-
-## Load hold
-
--   **Every load hold ends by its stall release with 426 objects waiting on "pipeline".** Seen by lead vanillaload in every
-    mode, default included: `load hold: released after ... no progress ... objects by reason: pipeline 426` (default mode
-    native Vulkan sun-glare, 5.4 s; every Vanilla run). The count stands at 426 for the whole hold, so no hold ends "settled"
-    and each load waits at least the 5 s stall. Nothing is reported withheld after the release, and the shots are complete.
-    **Next:** log the first waiting objects' pipeline keys at the release and see whether their keys are never requested,
-    blocked (`l.blocked`) or failed for good.
 
 ## Frames with DCLF's objects missing under standing claims
 
