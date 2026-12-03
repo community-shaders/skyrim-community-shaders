@@ -369,6 +369,9 @@ namespace Snapshot::FrameCamera
 			if (StallProbe::On()) {
 				const auto& r = a_drawn.rotation.entry;
 				StallProbe::OnDrawnCamera(std::atan2(r[0][0], r[1][0]), std::asin(std::clamp(r[2][0], -1.0f, 1.0f)), a_drawn.position);
+				// The camera's blend factor, and the lane clock's on its newest step pair (nothing blends on the lane before phase 3).
+				if (const auto& frame = PresentationClock::Current(); frame.active)
+					StallProbe::OnPresentationAlpha(PresentationClock::CameraAlpha(), frame.NewestAlpha(PresentationClock::Clock::Lane));
 			}
 		}
 
