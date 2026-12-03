@@ -3,25 +3,56 @@
 #include "RenderGraph/BufferRef.h"
 
 #include <cstdint>
+#include <functional>
+#include <memory>
 
-// Texture streaming's feedback buffer. One word per material slot in host-visible memory that the colour pass writes and the
-// streaming worker reads directly, so it costs no pass, copy or wait. The sides never sync, and a value lost to a race returns later.
+namespace org
+{
+	class RenderPass;
+}
+
+// Texture streaming's feedback. One word per material slot in video memory, which the colour pass's pixel stages write.
+// The colour epoch copies the words into a readback region of its run, and the streaming worker reads the newest done copy.
+// Nothing waits, and the CPU never writes the buffer. A word carries the epoch it was written in, so each word of any copy is
+// valid on its own: a copy torn by a later one, or an older one, only gives older words.
 namespace DCLF::TextureFeedback
 {
-	// Word 0 turns the writes on. A slot's word is at slot + 1. Slots are 16 bits.
+	// A slot's word is at the slot. Slots are 16 bits.
 	inline constexpr std::uint32_t kSlots = 1u << 16;
-	inline constexpr std::uint32_t kWords = kSlots + 1;
-	inline constexpr std::uint32_t kEmpty = ~0u;
+
+	// A word is the epoch in the high 16 bits and the value in the low 16. Epochs run from 1 to 0xFFFF, so a zero word is empty.
+	// An epoch is 64 frames, the period of Lighting.hlsl's pixel pattern, so each epoch's finest value covers every pixel once.
+	inline constexpr std::uint32_t kEpochShift = 16, kValueMask = 0xFFFFu, kEpochFrameShift = 6, kLastEpoch = 0xFFFFu;
+
+	/** @brief The epoch of a frame of SharedData::FrameCountAlwaysActive, as Lighting.hlsl computes it. */
+	constexpr std::uint32_t EpochOf(std::uint32_t a_frame) { return (a_frame >> kEpochFrameShift) % kLastEpoch + 1; }
 
 	// Values store the footprint, log2 of the UV one pixel covers, as Lighting.hlsl encodes it.
 	inline constexpr float kFootprintOffset = 32.0f, kFootprintScale = 256.0f;
 
-	/** @brief Render thread. Makes the buffer once, when the graph's host is up. */
+	/** @brief Any thread. Makes the buffer and its readback once, when the graph's host is up. */
 	void Ensure();
 
 	/** @brief Any thread. The view ref the pixel stages write through, or null. */
 	RenderGraph::BufferRef Ref();
 
-	/** @brief Any thread. The mapped words, kWords of them, or null. */
-	volatile std::uint32_t* Words();
+	/** @brief A graph build. The colour epoch's copy of the words into the run's readback region, or null without the buffer. */
+	std::shared_ptr<org::RenderPass> MakeReadbackPass();
+
+	/** @brief Render thread, in the colour commit: the run's region holds its last execution's copy, which is done. */
+	void NoteColourCommit();
+
+	/**
+	 * @brief The streaming worker. Calls a_read with the newest done copy's kSlots words, mapped only during the call, and the frame
+	 * it was recorded in, if no earlier call read that copy. Returns whether it did.
+	 */
+	bool ReadNewest(const std::function<void(const std::uint32_t*, std::uint32_t)>& a_read);
+
+	/** @brief The readback's counts since the last take: copies read, and their age in frames when read (sum and largest). */
+	struct ReadbackStats
+	{
+		std::uint64_t reads = 0, ageFrames = 0;
+		std::uint32_t maxAge = 0;
+	};
+	ReadbackStats TakeReadbackStats();
 }

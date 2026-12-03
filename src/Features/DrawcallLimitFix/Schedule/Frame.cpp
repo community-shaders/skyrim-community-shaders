@@ -80,7 +80,8 @@ namespace DCLF::Schedule
 			"diag.after-depth",
 			"core.z.direct",
 		};
-		// The colour epoch: the build, the sort by pipeline, the decal buckets' sort and the colour draws.
+		// The colour epoch: the build, the sort by pipeline, the decal buckets' sort, the colour draws, then the copy of the texture
+		// feedback they wrote.
 		constexpr std::string_view kMainColour[] = {
 			"core.latched-copies",
 			"core.build-draws",
@@ -91,6 +92,7 @@ namespace DCLF::Schedule
 			"main-view.colour",
 			"diag.after-colour",
 			"core.direct",
+			"texture-streaming.feedback-readback",
 		};
 		// The water epochs: the deferred ranges the colour segment culled. Range 0 is the water mask, range 1 the water surface.
 		constexpr std::string_view kWaterMask[] = {
