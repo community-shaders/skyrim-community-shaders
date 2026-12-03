@@ -41,6 +41,18 @@ static json BlendScenePeriods(const json& baseline,
 	return result;
 }
 
+/** @brief The entry's value clamped to its control's range, so blends run on the value that is applied. */
+static json ClampToControlRange(const SceneSettingsManager::SettingEntry& entry)
+{
+	json value = entry.value;
+	if (!value.is_number())
+		return value;
+	if (const auto* setting = FindAllowedCatalogSetting(entry.featureShortName, entry.settingPath, entry.settingKey);
+		setting && ClampCatalogNumericValue(*setting, value))
+		WarnOnceAboutClampedSceneSetting(entry.featureShortName, *setting, entry.value, value);
+	return value;
+}
+
 void SceneSettingsManager::ResolveAndApply(bool force, bool allowLocationTransitions)
 {
 	if (resolverSuspended || sceneLayerSuspendDepth > 0)
@@ -101,9 +113,10 @@ void SceneSettingsManager::ResolveAndApply(bool force, bool allowLocationTransit
 	// Regions overlap within a cell, so region-scoped settings can go stale without the cell changing.
 	const bool locationContextChanged = locationId != lastResolvedLocationId || cellChanged ||
 	                                    regionId != lastResolvedRegionId || worldspaceId != lastResolvedWorldspaceId;
-	// Only walking between exterior cells of one worldspace eases; anything behind a loading screen
-	// has to be in place by the time the player sees it.
-	const bool walkedBetweenWorldspaceCells = allowLocationTransitions && cellChanged &&
+	// Only walking into another exterior cell or region of one worldspace eases; anything behind a
+	// loading screen has to be in place by the time the player sees it.
+	const bool walkedBetweenWorldspaceCells = allowLocationTransitions &&
+	                                          (cellChanged || regionId != lastResolvedRegionId) &&
 	                                          !suppressLocationTransitionUntilContextResolved &&
 	                                          !interior && !lastResolvedInterior &&
 	                                          lastResolvedCellId != 0 &&
@@ -779,7 +792,7 @@ void SceneSettingsManager::CollectPeriodValueGroups(
 			}
 			if (!IsResolvableEntry(entry, type))
 				continue;
-			const auto& value = entry.value;
+			const auto value = ClampToControlRange(entry);
 			if (!SceneBlend::IsBlendable(value))
 				continue;
 			auto& periodValues = values[GetEntryAddress(entry)];
@@ -973,7 +986,7 @@ void SceneSettingsManager::OverlayEntries(ResolvedSettingMap& resolved, const st
 		if (entry.deleted)
 			resolved.erase(address);
 		else
-			resolved[std::move(address)] = entry.value;
+			resolved[std::move(address)] = ClampToControlRange(entry);
 	}
 }
 
