@@ -7,6 +7,7 @@
 #include <OpenRenderGraph/GraphHost.h>
 #include <Resources/Buffers/Buffer.h>
 #include <rhi.h>
+#include <rhi_feature_info.h>
 
 #include <atomic>
 #include <memory>
@@ -41,9 +42,13 @@ namespace DCLF::TextureFeedback
 			made = RenderGraph::BufferRefOf(*buffer);
 		} else {
 			// An UPLOAD buffer cannot have unordered access, and the graph's allocator takes only the standard heaps.
+			// A GPU_UPLOAD heap keeps the buffer in video memory. The colour pass reads and writes it from many pixels, and system
+			// memory over the bus made that pass several times slower. Without GPU upload heaps it is host-cached system memory.
+			ResourceAllocationFeatureInfo allocation{};
+			const bool videoMemory = host->Device().QueryFeatureInfo(&allocation.header) == rhi::Result::Ok && allocation.gpuUploadHeapSupported;
 			rhi::ResourceDesc desc{};
 			desc.type = rhi::ResourceType::Buffer;
-			desc.heapType = rhi::HeapType::HostCached;
+			desc.heapType = videoMemory ? rhi::HeapType::HostVisibleDeviceLocal : rhi::HeapType::HostCached;
 			desc.resourceFlags = rhi::RF_AllowUnorderedAccess;
 			desc.debugName = "cs.dclf.texture-feedback";
 			desc.buffer.sizeBytes = bytes;
