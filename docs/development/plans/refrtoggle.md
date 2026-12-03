@@ -14,7 +14,8 @@ binding until its new one is ready (`MergeJoin`: `MainReadyWith`, then `StageBin
 The armour's refraction keys came ready first, so the armour turned invisible while the skin parts, whose keys were still
 building, kept drawing opaque. With the armour gone the bare skin showed. Once the skin keys built, the skin turned too.
 
-Evidence (native Vulkan, `CS_DCLF_COLD_REFRACTION_MS`, with the builds held on the workers so they finish at different times):
+Evidence (native Vulkan, a temporary variant of `CS_DCLF_COLD_REFRACTION_MS` that slept on the build workers, so the keys finished
+at different times; not committed):
 the facegen head key was admitted at 11:29:06.7, after shot `on2` at 11:29:05.1, and every other part's key before it. `on2`
 shows the player invisible except an opaque bald head (`rt-nvk-cold3`). With all keys late by the same amount, no part turns
 early and no skin shows (`rt-nvk-cold2`).
@@ -43,7 +44,7 @@ This follows the "last ready form" model: until every part can draw as refractio
 
 | Run | Mode | Cold | on1 | on1late | on2 |
 | --- | --- | --- | --- | --- | --- |
-| rt-nvk-fix1 | native Vulkan | workers held | opaque whole | opaque whole | opaque whole (head key still building), no skin alone |
+| rt-nvk-fix1 | native Vulkan | workers held (temporary variant) | opaque whole | opaque whole | opaque whole (head key still building), no skin alone |
 | rt-nvk-fix2 | native Vulkan | 8000 ms | opaque whole | invisible | invisible |
 | rt-guest-cold | guest | 8000 ms | opaque whole | opaque whole (shot 8.0 s after the toggle, at the delay) | invisible |
 | rt-d12-cold | native D3D12 | 8000 ms | opaque whole | invisible | invisible |
