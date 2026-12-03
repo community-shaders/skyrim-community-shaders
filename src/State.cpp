@@ -1355,8 +1355,12 @@ void State::PublishShaderDefines()
 		defines.emplace_back(name, std::string{});
 		compiled += (compiled.empty() ? "" : ";") + name;
 	}
-	logger::info("Shader Defines compiled: {}", compiled);
+	if (defines == *shaderDefines)
+		return;
 	shaderDefines = std::make_shared<const std::vector<std::pair<std::string, std::string>>>(std::move(defines));
+	shaderDefinesHistory.push_back(shaderDefines);
+	shaderDefinesRevision = shaderDefinesHistory.size();
+	logger::info("Shader Defines compiled: {} (revision {})", compiled, shaderDefinesRevision);
 }
 
 std::string State::GetDefinesString()
@@ -1369,6 +1373,18 @@ std::shared_ptr<const std::vector<std::pair<std::string, std::string>>> State::G
 {
 	std::scoped_lock lock(shaderDefinesMutex);
 	return shaderDefines;
+}
+
+std::uint64_t State::GetDefinesRevision()
+{
+	std::scoped_lock lock(shaderDefinesMutex);
+	return shaderDefinesRevision;
+}
+
+std::shared_ptr<const std::vector<std::pair<std::string, std::string>>> State::GetDefinesAt(std::uint64_t a_revision)
+{
+	std::scoped_lock lock(shaderDefinesMutex);
+	return a_revision >= 1 && a_revision <= shaderDefinesHistory.size() ? shaderDefinesHistory[a_revision - 1] : nullptr;
 }
 
 bool State::ShaderEnabled(const RE::BSShader::Type a_type)

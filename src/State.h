@@ -76,6 +76,9 @@ public:
 	std::shared_ptr<const std::vector<std::pair<std::string, std::string>>> shaderDefines = std::make_shared<const std::vector<std::pair<std::string, std::string>>>();  // the user's defines, then the feature defines; needed to avoid dangling pointers
 	std::vector<std::pair<std::string, std::string>> userShaderDefines;  // parsed from shaderDefinesString
 	std::vector<std::string> featureShaderDefines;                       // set by features through SetFeatureDefine()
+	// Guarded by shaderDefinesMutex. Moves when shaderDefines changes; each revision's list is kept (GetDefinesAt).
+	std::uint64_t shaderDefinesRevision = 1;
+	std::vector<std::shared_ptr<const std::vector<std::pair<std::string, std::string>>>> shaderDefinesHistory{ shaderDefines };  // index: revision - 1
 	std::mutex shaderDefinesMutex;
 
 	double smoothDrawCalls[RE::BSShader::Type::Total + 1];
@@ -330,6 +333,13 @@ public:
 	void SetFeatureDefine(std::string_view name, bool enabled);
 	/** @brief The defines every shader compiles with: the user's, then the feature defines the user did not set. */
 	std::shared_ptr<const std::vector<std::pair<std::string, std::string>>> GetDefines();
+	/**
+	 * @brief Any thread. Moves each time GetDefines() changes, and only then. Graph programs built at an earlier revision are
+	 * built again (RenderGraphRuntime::ServicePipelineReload).
+	 */
+	std::uint64_t GetDefinesRevision();
+	/** @brief Any thread. GetDefines() as it was at a revision, or null for a revision there never was. */
+	std::shared_ptr<const std::vector<std::pair<std::string, std::string>>> GetDefinesAt(std::uint64_t revision);
 	/** @brief Returns a copy of the normalized define string; safe to call from any thread. */
 	std::string GetDefinesString();
 
