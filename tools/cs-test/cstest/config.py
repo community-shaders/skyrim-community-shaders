@@ -154,8 +154,8 @@ def check_fixed(merged):
             if want is dict and not isinstance(value, dict):
                 raise ConfigError(f"{table}.{name} must be a table, not {value!r}")
     shader_cache = merged.get("build", {}).get("shader_cache", "warm")
-    if shader_cache not in ("warm", "cold"):
-        raise ConfigError(f"build.shader_cache takes warm or cold, not {shader_cache!r}")
+    if shader_cache not in ("warm", "cold", "private"):
+        raise ConfigError(f"build.shader_cache takes warm, cold or private, not {shader_cache!r}")
     live = merged.get("expect", {}).get("live_frames", 0)
     if live < 0:
         raise ConfigError(f"expect.live_frames takes a whole number of at least 0, not {live!r}")

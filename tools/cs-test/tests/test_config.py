@@ -92,7 +92,7 @@ def test_set_steps_replaces(configs):
     (["org.ports=most"], "takes one of"),
     (["env.CS_DISABLE_FEATURES=Upscaling"], "instead"),
     (["features.NoSuchFeature=false"], "unknown key"),
-    (["build.shader_cache=lukewarm"], "warm or cold"),
+    (["build.shader_cache=lukewarm"], "warm, cold or private"),
     (["expect.reach=somewhere"], "milestone"),
     (["expect.live_frames=-1"], "at least 0"),
     (["expect.live_frames=soon"], "whole number"),

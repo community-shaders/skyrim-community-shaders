@@ -34,7 +34,9 @@ The fixes below are in the code. No recorded run has yet shown the check that co
     later. Warm, guest+sun-glare loads with a 0.8 s hold (1203-1101 `gl-final`). **Check:** a cold-pipeline load with no shader compile: the hold should end
     well before `pipeline precompile: done`, and that line's "moved ahead" count should be above 0. The cs-test harness also
     throws away a slot's shader cache when another run updated the shared one meanwhile ("slot N's not kept"), so a cold
-    feature combination can stay cold across runs.
+    feature combination can stay cold across runs. A cold shader compile that holds a load under background compilation is intended (user,
+    2026-12-03), so the compile queue stays as it is; lead coldcompile instead checked that no settings change wipes the shader
+    store (`plans/coldcompile.md`).
 
 -   **Land quads drew without seams for 1-30 frames after a neighbour's land loaded** (lead loadframes, `plans/loadframes.md`).
     Loading a land record rebuilds its quads and their neighbours, and the rebuilt quad's new weights view had no binding, so its
