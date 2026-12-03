@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -146,8 +147,45 @@ namespace StallProbe
 	/** @brief The thread that renders: a_mark happened now. The Camera mark also notes the newest published snapshot. */
 	void MarkRender(RenderMark a_mark) noexcept;
 
-	/** @brief The thread that renders: the camera this render draws (late look may have turned the snapshot's). */
-	void OnDrawnCamera(float a_yaw, float a_pitch) noexcept;
+	/** @brief The thread that renders: the camera this render draws (late look may have turned the snapshot's), and its eye. */
+	void OnDrawnCamera(float a_yaw, float a_pitch, const RE::NiPoint3& a_position) noexcept;
+
+	/**
+	* @brief The thread that renders: the presentation clock's blend factors this render drew with (presentation-interpolation.md
+	* phase 2): a_main for the main-pass sources (player, camera position), a_lane for the lane's. Each in [0, 1], 1 = the newest
+	* sample. Not called while nothing blends: the columns stay blank.
+	*/
+	void OnPresentationAlpha(float a_main, float a_lane) noexcept;
+
+	/** @brief The rows the measurement watches in each render's drawn rows (stall-renders.csv's player_* and npc_* columns). */
+	enum class WatchedRow : std::uint8_t
+	{
+		Player,
+		Npc,
+		kCount
+	};
+
+	/** @brief The "watch" test command: the NPC whose drawn row the renders record, by form id (0 for none). Any thread. */
+	void SetWatchedNpc(std::uint32_t a_formID) noexcept;
+
+	/**
+	* @brief DCLF's sampling job, with the stall probe on: a skinned geometry of actor a_formID sampled into placement slot a_slot. The
+	* player's (0x14) and the watched NPC's first such geometry name the slot each render's drawn row is read from. Any thread.
+	*/
+	void OnActorRowSlot(std::uint32_t a_formID, const void* a_geometry, std::uint32_t a_slot) noexcept;
+
+	/** @brief The slot OnActorRowSlot named for a_row, or UINT32_MAX. Any thread. */
+	std::uint32_t WatchedSlot(WatchedRow a_row) noexcept;
+
+	/** @brief The thread that renders, at DCLF's frame values Kick: the upload job a_seq makes this render's rows. */
+	void OnValuesKick(std::uint64_t a_seq) noexcept;
+
+	/**
+	* @brief DCLF's upload job a_seq, once its drawn rows are final: the watched rows' world translations (a_have false for a row with no
+	* slot). The report joins them to the render that kicked a_seq. Any thread.
+	*/
+	void OnDrawnRows(std::uint64_t a_seq, const std::array<RE::NiPoint3, static_cast<std::size_t>(WatchedRow::kCount)>& a_at,
+		const std::array<bool, static_cast<std::size_t>(WatchedRow::kCount)>& a_have) noexcept;
 
 	/** @brief The "look" test command's step: a_counts mouse counts went into the poll now. Any thread. */
 	void OnLookStep(std::int32_t a_counts, std::int32_t a_countsY = 0) noexcept;

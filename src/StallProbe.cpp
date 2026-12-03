@@ -15,6 +15,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -69,7 +70,23 @@ namespace StallProbe
 			float yaw = 0.0f, pitch = 0.0f;
 			// The camera the render drew: the snapshot's, or late look's turn of it (Camera Latency Fix).
 			float drawnYaw = 0.0f, drawnPitch = 0.0f;
+			// The presentation measurement (presentation-interpolation.md phase 0): the drawn eye, the clock's blend factors (NaN: none),
+			// and the frame values upload whose watched rows the report joins in.
+			RE::NiPoint3 drawnEye{};
+			bool haveEye = false;
+			float alphaMain = std::numeric_limits<float>::quiet_NaN(), alphaLane = std::numeric_limits<float>::quiet_NaN();
+			std::uint64_t valuesSeq = 0;
 		};
+
+		constexpr auto kWatched = static_cast<std::size_t>(WatchedRow::kCount);
+		/** @brief One upload job's watched rows, by its sequence in a ring. Written by the job, read by the report. */
+		struct DrawnRows
+		{
+			std::atomic<std::uint64_t> seq{ 0 };
+			std::array<RE::NiPoint3, kWatched> at{};
+			std::array<bool, kWatched> have{};
+		};
+		constexpr std::size_t kDrawnRows = 1 << 17;
 
 		/** @brief One game update's latency chain, by snapshot id in a ring. Written on the game thread, read at Present. */
 		struct Chain
@@ -150,6 +167,11 @@ namespace StallProbe
 			std::atomic<RE::NiAVObject*> bone{ nullptr };
 			const RE::NiAVObject* boneRoot = nullptr;              // main thread
 			std::vector<RE::NiPointer<RE::NiAVObject>> bonesHeld;  // main thread
+			// The watched rows: the NPC's form id, and per row the geometry (a key) and slot the sampling job named.
+			std::atomic<std::uint32_t> watchedNpc{ 0 };
+			std::array<std::atomic<const void*>, kWatched> watchedGeometry{};
+			std::array<std::atomic<std::uint32_t>, kWatched> watchedSlot{};
+			std::unique_ptr<DrawnRows[]> drawnRows = std::make_unique<DrawnRows[]>(kDrawnRows);
 		};
 
 		State* g_state = nullptr;
@@ -159,6 +181,10 @@ namespace StallProbe
 		thread_local std::array<std::int64_t, kRenderMarks> t_renderMarks{};
 		thread_local std::int64_t t_newestAtCamera = 0;
 		thread_local float t_drawnYaw = 0.0f, t_drawnPitch = 0.0f;
+		thread_local RE::NiPoint3 t_drawnEye{};
+		thread_local bool t_haveEye = false;
+		thread_local float t_alphaMain = std::numeric_limits<float>::quiet_NaN(), t_alphaLane = std::numeric_limits<float>::quiet_NaN();
+		thread_local std::uint64_t t_valuesSeq = 0;
 
 		std::int64_t SteadyNs() noexcept
 		{
@@ -251,7 +277,15 @@ namespace StallProbe
 					out << ",r." << name;
 				for (const auto* name : kRenderMarkNames)
 					out << ",m." << name;
-				out << ",newest_camera_ns,newest_present_ns,poll_ns,up_start_ns,up_end_ns,capture_ns,yaw,pitch,drawn_yaw,drawn_pitch\n";
+				out << ",newest_camera_ns,newest_present_ns,poll_ns,up_start_ns,up_end_ns,capture_ns,yaw,pitch,drawn_yaw,drawn_pitch";
+				// The presentation measurement: blank where a render has no value (no blend yet, no watched row, no upload).
+				out << ",values_seq,alpha_main,alpha_lane,cam_x,cam_y,cam_z,player_x,player_y,player_z,npc_x,npc_y,npc_z\n";
+				const auto point = [&out](bool a_have, const RE::NiPoint3& a_at) {
+					if (a_have)
+						out << ',' << a_at.x << ',' << a_at.y << ',' << a_at.z;
+					else
+						out << ",,,";
+				};
 				for (std::size_t i = 0; i < renders; ++i) {
 					const auto& r = s.renders[i];
 					out << r.presentNs << ',' << r.publishedNs << ',' << r.snapshot;
@@ -261,7 +295,19 @@ namespace StallProbe
 						out << ',' << ns;
 					out << ',' << r.newestAtCameraNs << ',' << r.newestAtPresentNs << ',' << r.pollNs << ',' << r.updatePlayerStartNs << ','
 						<< r.updatePlayerEndNs << ',' << r.captureNs << ',' << r.yaw << ',' << r.pitch << ',' << r.drawnYaw << ','
-						<< r.drawnPitch << '\n';
+						<< r.drawnPitch << ',' << r.valuesSeq << ',';
+					if (!std::isnan(r.alphaMain))
+						out << r.alphaMain;
+					out << ',';
+					if (!std::isnan(r.alphaLane))
+						out << r.alphaLane;
+					point(r.haveEye, r.drawnEye);
+					// The upload job finished before the exit report; a later upload in the same ring entry leaves the row blank.
+					const auto& rows = s.drawnRows[r.valuesSeq % kDrawnRows];
+					const bool joined = r.valuesSeq && rows.seq.load(std::memory_order_acquire) == r.valuesSeq;
+					for (std::size_t k = 0; k < kWatched; ++k)
+						point(joined && rows.have[k], rows.at[k]);
+					out << '\n';
 				}
 			}
 			{
@@ -345,6 +391,8 @@ namespace StallProbe
 			g_state = new State();
 			g_state->startNs = SteadyNs();
 			g_state->startTsc = __rdtsc();
+			for (auto& slot : g_state->watchedSlot)
+				slot.store(UINT32_MAX, std::memory_order_relaxed);
 			Testing::RegisterExitReport(&Report);
 			logger::info("[StallProbe] on: game updates, their parts and Presents are timed (stall-updates.csv, stall-renders.csv at exit)");
 			return true;
@@ -529,6 +577,11 @@ namespace StallProbe
 		record.newestAtCameraNs = std::exchange(t_newestAtCamera, 0);
 		record.drawnYaw = t_drawnYaw;
 		record.drawnPitch = t_drawnPitch;
+		record.drawnEye = t_drawnEye;
+		record.haveEye = std::exchange(t_haveEye, false);
+		record.alphaMain = std::exchange(t_alphaMain, std::numeric_limits<float>::quiet_NaN());
+		record.alphaLane = std::exchange(t_alphaLane, std::numeric_limits<float>::quiet_NaN());
+		record.valuesSeq = std::exchange(t_valuesSeq, 0);
 		record.newestAtPresentNs = s.newestNs.load(std::memory_order_acquire);
 		if (const auto& snapshot = Snapshot::Current()) {
 			record.snapshot = snapshot->id;
@@ -586,10 +639,63 @@ namespace StallProbe
 			t_newestAtCamera = g_state->newestNs.load(std::memory_order_acquire);
 	}
 
-	void OnDrawnCamera(float a_yaw, float a_pitch) noexcept
+	void OnDrawnCamera(float a_yaw, float a_pitch, const RE::NiPoint3& a_position) noexcept
 	{
 		t_drawnYaw = a_yaw;
 		t_drawnPitch = a_pitch;
+		t_drawnEye = a_position;
+		t_haveEye = true;
+	}
+
+	void OnPresentationAlpha(float a_main, float a_lane) noexcept
+	{
+		t_alphaMain = a_main;
+		t_alphaLane = a_lane;
+	}
+
+	void SetWatchedNpc(std::uint32_t a_formID) noexcept
+	{
+		if (!On())
+			return;
+		auto& s = *g_state;
+		const auto k = static_cast<std::size_t>(WatchedRow::Npc);
+		s.watchedSlot[k].store(UINT32_MAX, std::memory_order_relaxed);
+		s.watchedGeometry[k].store(nullptr, std::memory_order_relaxed);
+		s.watchedNpc.store(a_formID, std::memory_order_release);
+	}
+
+	void OnActorRowSlot(std::uint32_t a_formID, const void* a_geometry, std::uint32_t a_slot) noexcept
+	{
+		auto& s = *g_state;
+		const auto row = a_formID == 0x14 ? WatchedRow::Player : a_formID && a_formID == s.watchedNpc.load(std::memory_order_acquire) ? WatchedRow::Npc :
+		                                                                                                                                 WatchedRow::kCount;
+		if (row == WatchedRow::kCount)
+			return;
+		// The first skinned geometry seen keeps the row; a later sample of it updates its slot.
+		const auto k = static_cast<std::size_t>(row);
+		const void* expected = nullptr;
+		if (s.watchedGeometry[k].compare_exchange_strong(expected, a_geometry, std::memory_order_acq_rel) || expected == a_geometry)
+			s.watchedSlot[k].store(a_slot, std::memory_order_release);
+	}
+
+	std::uint32_t WatchedSlot(WatchedRow a_row) noexcept
+	{
+		return g_state->watchedSlot[static_cast<std::size_t>(a_row)].load(std::memory_order_acquire);
+	}
+
+	void OnValuesKick(std::uint64_t a_seq) noexcept
+	{
+		t_valuesSeq = a_seq;
+	}
+
+	void OnDrawnRows(std::uint64_t a_seq, const std::array<RE::NiPoint3, kWatched>& a_at, const std::array<bool, kWatched>& a_have) noexcept
+	{
+		auto& rows = g_state->drawnRows[a_seq % kDrawnRows];
+		rows.seq.store(0, std::memory_order_relaxed);
+		std::atomic_thread_fence(std::memory_order_release);
+		rows.at = a_at;
+		rows.have = a_have;
+		rows.seq.store(a_seq, std::memory_order_release);
 	}
 
 	void OnLookStep(std::int32_t a_counts, std::int32_t a_countsY) noexcept

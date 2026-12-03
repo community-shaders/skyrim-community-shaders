@@ -966,6 +966,8 @@ namespace DCLF
 		void TrackSphere(std::uint64_t a_seq, std::uint32_t a_slot, const BindlessPlacement& a_row);
 		void PostSnapshotSpheres(const Job& a_job, const std::vector<BindlessPlacement>& a_out);
 		static void StoreLiveSpheres(const Job& a_job, const std::vector<BindlessPlacement>& a_out);
+		/** @brief The stall probe's presentation measurement: the watched rows' translations as upload a_seq draws them. */
+		static void MeasureDrawnRows(std::uint64_t a_seq, const std::vector<BindlessPlacement>& a_out);
 		void StoreForwardRows(const Job& a_job, const std::vector<BindlessPlacement>& a_out);
 		// The forward rows the last producer filled, read by the render thread once done reaches forwardRowsSeq.
 		const std::vector<Direct::ForwardSortRow>* forwardRowsTarget = nullptr;
@@ -1105,6 +1107,8 @@ namespace DCLF
 			MarkLateDirty();
 			DrawStill();
 			const auto& out = drawn.rows.Get();
+			if (StallProbe::On())
+				MeasureDrawnRows(a_job.seq, out);
 			StoreLiveSpheres(a_job, out);
 			StoreForwardRows(a_job, out);
 			PostSnapshotSpheres(a_job, out);
@@ -1911,6 +1915,23 @@ namespace DCLF
 		forwardRowsSeq = a_job.seq;
 	}
 
+	void FrameValues::Impl::MeasureDrawnRows(std::uint64_t a_seq, const std::vector<BindlessPlacement>& a_out)
+	{
+		constexpr auto kRows = static_cast<std::size_t>(StallProbe::WatchedRow::kCount);
+		std::array<RE::NiPoint3, kRows> at{};
+		std::array<bool, kRows> have{};
+		for (std::size_t k = 0; k < kRows; ++k) {
+			const auto slot = StallProbe::WatchedSlot(static_cast<StallProbe::WatchedRow>(k));
+			if (slot >= a_out.size())
+				continue;
+			// World is a 3x4 row-major transform: the translation is each row's last float.
+			const auto& world = a_out[slot].world;
+			at[k] = { world[3], world[7], world[11] };
+			have[k] = true;
+		}
+		StallProbe::OnDrawnRows(a_seq, at, have);
+	}
+
 	void FrameValues::Impl::StoreLiveSpheres(const Job& a_job, const std::vector<BindlessPlacement>& a_out)
 	{
 		const auto* set = a_job.viewBatches.get();
@@ -2204,8 +2225,12 @@ namespace DCLF
 		if (firstPerson)
 			row = out[item.slot];
 		else {
-			if (published)
+			if (published) {
 				previousTransform = SampleItemPublished(item, published->transform, published->previousTransform, row, layer, scene);
+				// The presentation measurement's watched rows: the player's and the watched NPC's body.
+				if (published->paletteRows && StallProbe::On())
+					StallProbe::OnActorRowSlot(record->formID, item.geometry.get(), item.slot);
+			}
 			else if (object) {
 				previousTransform = SampleItemPublished(item, object->transform, object->previousTransform, row, layer, scene);
 				WriterPublish::NoteObjectRead();
@@ -3492,6 +3517,8 @@ namespace DCLF
 		TracyCZoneN(kJob, "CS.DCLF.FV.K.Job", true);
 		const std::uint64_t seq = ++s.seq;
 		s.kickedSeq.store(seq, std::memory_order_release);
+		if (StallProbe::On())
+			StallProbe::OnValuesKick(seq);
 		Impl::Job job;
 		job.upload = true;
 		job.seq = seq;

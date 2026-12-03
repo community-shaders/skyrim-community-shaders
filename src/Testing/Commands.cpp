@@ -1237,6 +1237,29 @@ namespace Testing
 				});
 				return true;
 			});
+			// "watch": <n>[,<speedmult>]. The n-th nearest living NPC becomes the stall probe's watched NPC (stall-renders.csv's npc_* columns,
+			// presentation-interpolation.md phase 0). A speed multiplier sets its SpeedMult, applied by a carry weight change as the console does.
+			RegisterCommand("watch", [](const std::string& a_arg, std::string&) {
+				std::size_t index = 0;
+				float speed = 0.0f;
+				std::sscanf(a_arg.c_str(), "%zu,%f", &index, &speed);
+				AddTask([index, speed] {
+					const auto [actor, away] = NearestActor(index, [](RE::Actor& a_actor) { return !a_actor.IsDead(); });
+					if (!actor) {
+						logger::info("[TEST] watch: no actor at {}", index);
+						return;
+					}
+					if (speed > 0.0f) {
+						auto* values = actor->AsActorValueOwner();
+						values->SetActorValue(RE::ActorValue::kSpeedMult, speed);
+						values->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kPermanent, RE::ActorValue::kCarryWeight, 1.0f);
+					}
+					StallProbe::SetWatchedNpc(actor->GetFormID());
+					logger::info("[TEST] watch: {} ({:08X}) at {:.0f} units{}", actor->GetDisplayFullName(), actor->GetFormID(), away,
+						speed > 0.0f ? fmt::format(", speed {:.0f}", speed) : std::string{});
+				});
+				return true;
+			});
 			// "face-female": <n>,<distance>,<side>[,strip], as face-npc among the female actors; strip unequips her worn armor.
 			RegisterCommand("face-female", [](const std::string& a_arg, std::string&) {
 				std::size_t index = 0;

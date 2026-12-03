@@ -166,7 +166,7 @@ namespace Snapshot::FrameCamera
 				a_drawn = turned;
 			if (StallProbe::On()) {
 				const auto& r = a_drawn.rotation.entry;
-				StallProbe::OnDrawnCamera(std::atan2(r[0][0], r[1][0]), std::asin(std::clamp(r[2][0], -1.0f, 1.0f)));
+				StallProbe::OnDrawnCamera(std::atan2(r[0][0], r[1][0]), std::asin(std::clamp(r[2][0], -1.0f, 1.0f)), a_drawn.position);
 			}
 		}
 
