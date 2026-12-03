@@ -432,11 +432,16 @@ Texture2D<float4> TexSkyTail : register(t66);
 		return tr;
 	}
 
-	/// Transmittance towards the body lighting the scene, not along the shadow direction, which swings between bodies and holds above the horizon
-	float3 SampleDirLightTr(SamplerState samp)
+	/// Direction to the body lighting the scene, not the shadow direction, which swings between bodies and holds above the horizon
+	float3 GetDirLightBodyDir()
 	{
 		const float3 bodyDir = SharedData::physSkyData.dirLightBodyDir;
-		return SampleTr(dot(bodyDir, bodyDir) > 1e-6 ? bodyDir : normalize(SharedData::DirLightDirection.xyz), samp, SharedData::physSkyData.diskAngularRadius.w);
+		return dot(bodyDir, bodyDir) > 1e-6 ? bodyDir : normalize(SharedData::DirLightDirection.xyz);
+	}
+
+	float3 SampleDirLightTr(SamplerState samp)
+	{
+		return SampleTr(GetDirLightBodyDir(), samp, SharedData::physSkyData.diskAngularRadius.w);
 	}
 
 	float3 SampleViewCelestialTr(float3 direction, SamplerState samp)
@@ -461,9 +466,7 @@ Texture2D<float4> TexSkyTail : register(t66);
 
 		SharedData::PhysSkyData data = SharedData::physSkyData;
 
-		// The body lighting the scene, as in SampleDirLightTr: the shadow direction swings between bodies and holds above the horizon
-		const float3 bodyDir = data.dirLightBodyDir;
-		float3 dirLightDir = dot(bodyDir, bodyDir) > 1e-6 ? bodyDir : SharedData::DirLightDirection.xyz;
+		float3 dirLightDir = GetDirLightBodyDir();
 		float3 dirLightColor = SharedData::DirLightColor;
 
 		// TODO: planet shadowing

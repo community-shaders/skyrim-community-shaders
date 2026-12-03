@@ -2084,14 +2084,10 @@ void PhysicalSky::Reset()
 	float2 dynres = Util::ConvertToDynamic(res);
 	dynres = { floor(dynres.x), floor(dynres.y) };
 
-	// SkySync's directions are sky-local; the LUTs and shaders work in world space
 	const auto* sky = globals::game::sky;
-	const auto toWorld = [sky](const RE::NiPoint3& dir) {
-		return sky && sky->root ? sky->root->world.rotate * dir : dir;
-	};
-	auto sunDir = toWorld(skySync.rawDirections[static_cast<int>(SkySync::Caster::Sun)]);
-	auto masserDir = toWorld(skySync.rawDirections[static_cast<int>(SkySync::Caster::Masser)]);
-	auto secundaDir = toWorld(skySync.rawDirections[static_cast<int>(SkySync::Caster::Secunda)]);
+	auto sunDir = skySync.GetComputedDirection(sky, SkySync::Caster::Sun);
+	auto masserDir = skySync.GetComputedDirection(sky, SkySync::Caster::Masser);
+	auto secundaDir = skySync.GetComputedDirection(sky, SkySync::Caster::Secunda);
 
 	// Wide gamut support: when ACEScg is active, transform color parameters
 	// from sRGB gamut to AP1 gamut so that the LUTs are natively generated in AP1 space.
@@ -2255,11 +2251,10 @@ void PhysicalSky::Reset()
 	}
 	cbData.sunDiskCos = settings.proceduralSun ? std::cos(cbData.diskAngularRadius.x) : 0.f;
 	// Caster order matches the disc slots and phase LUT rows: Sun, Masser, Secunda
-	const auto blend = skySync.GetDirectionalLightBlend();
+	const auto blend = skySync.GetDirectionalLightBlend(sky);
 	const std::array bodyRadii{ cbData.diskAngularRadius.x, cbData.diskAngularRadius.y, cbData.diskAngularRadius.z };
 	cbData.diskAngularRadius.w = std::lerp(bodyRadii[static_cast<size_t>(blend.source)], bodyRadii[static_cast<size_t>(blend.target)], blend.targetWeight);
-	const auto bodyDir = toWorld(blend.direction);
-	cbData.dirLightBodyDir = { bodyDir.x, bodyDir.y, bodyDir.z };
+	cbData.dirLightBodyDir = { blend.direction.x, blend.direction.y, blend.direction.z };
 	cbData.dirLightDiskIndex = static_cast<uint>(blend.discBody);
 	const auto discDir = skySync.GetCelestialDirection(globals::game::sky, blend.discBody);
 	cbData.dirLightDisc = { discDir.x, discDir.y, discDir.z, blend.discWeight };
