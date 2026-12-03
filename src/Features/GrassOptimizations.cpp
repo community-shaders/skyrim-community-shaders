@@ -5,6 +5,7 @@
 #include "TruePBR.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
 #include "Utils/VersionedRelocation.h"
+#include "Wind.h"
 
 #define I18N_KEY_PREFIX "feature.grass_optimizations."
 
@@ -28,7 +29,9 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	MidLODPixelSize,
 	EnableFarLOD,
 	FarLODPixelSize,
-	MeshLODBandPixels)
+	MeshLODBandPixels,
+	WindFollowShared,
+	WindStormBoost)
 
 void GrassOptimizations::LoadSettings(json& o_json)
 {
@@ -182,6 +185,25 @@ void GrassOptimizations::DrawSettings()
 	}
 
 	ImGui::EndDisabled();
+
+	ImGui::SeparatorText(T(TKEY("wind"), "Wind"));
+	{
+		const auto& wind = Wind::Get();
+		const float angleDeg = wind.angle * 57.29578f;
+		ImGui::Text("%s", std::vformat(T(TKEY("wind_status"), "Shared wind: angle {:.0f} deg   speed {:.2f}   storminess {:.2f}"),
+							  std::make_format_args(angleDeg, wind.speed, wind.storminess))
+							  .c_str());
+	}
+	ImGui::Checkbox(T(TKEY("wind_follow_shared"), "Follow Shared Wind Direction"), &settings.WindFollowShared);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_follow_shared_tooltip"),
+							  "Grass leans along the same wind direction as rain, snow and Tree Wind. Off = the engine's fixed grass wind direction."));
+	}
+	ImGui::SliderFloat(T(TKEY("wind_storm_boost"), "Storm Sway Boost"), &settings.WindStormBoost, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_storm_boost_tooltip"),
+							  "Extra grass sway in a full storm, on top of the weather's own grass wind. 1 = twice as strong at full storminess. 0 = off."));
+	}
 }
 
 bool GrassOptimizations::HasShaderDefine(RE::BSShader::Type shaderType)

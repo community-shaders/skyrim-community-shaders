@@ -52,6 +52,9 @@ public:
 		bool EnableFarLOD = true;
 		float FarLODPixelSize = 4.0f;
 		float MeshLODBandPixels = 3.0f;
+		// Grass wind: lean along the shared Wind service direction, and sway harder with storminess (0 = off).
+		bool WindFollowShared = true;
+		float WindStormBoost = 1.0f;
 	};
 
 	Settings settings;
