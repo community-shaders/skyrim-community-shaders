@@ -1076,7 +1076,7 @@ std::string UnifiedPresetCatalog::DuplicatePack(const std::string& id, const std
 		auto manifest = ReadPackManifest(root, &manifestError);
 		if (!manifestError.empty())
 			return {};
-		manifest[PackManifest::kNameKey] = newName;
+		manifest[PackManifest::kNameKey] = newId;
 		if (!Util::FileHelpers::WriteJsonAtomically(GetPackManifestPath(root), manifest, 4, "preset pack manifest") || !transaction.Commit())
 			return {};
 	} catch (const std::exception& e) {
