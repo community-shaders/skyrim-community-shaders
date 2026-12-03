@@ -2864,3 +2864,31 @@ pushes until the user is back.
      way; not measured. New config crowd-focus (fails over max_spike 10 / max_tiles 4). Director merge 46692a7e0. Merge check
      (targeted; the lead ran crowd-focus native-vulkan on/off interpolation and guest, native-vulkan and native-d3d12 quick):
      build, native-vulkan crowd-focus (bursts 0.25-0.88, 0 flickering tiles); passed.
+378. **skyflicker: the drawn camera is the frame's eye (amends 370)** ([skyflicker.md](skyflicker.md)).
+     Native's per-frame block takes the drawn camera's position (presentation blend, then a late-look orbit) as
+     CameraPosAdjust, no longer the snapshot's eye with the move in the view matrix. Shaders assume the eye is at the
+     camera-relative origin (Physical Sky's AP shadow and composite, Sky.hlsl, Lighting/Grass/Water view vectors), so the
+     sky's shading dipped on each fresh render and recovered over the repeats, the atmosphere and cloud flicker the user saw
+     while running. The previous eye is the last render's block, so motion vectors and history compare render to render. The
+     sky root (DCLF sky objects keep their place relative to the snapshot camera, drawn around this render's eye), Grass
+     Collision's bodies and Skylighting's occlusion map follow the frame eye. Game-side code that makes a value camera-relative
+     must use the frame eye. interp-sky at cap 30 + lane 20: first-render sky step -8.0 to +0.1 (interpolation off +0.5);
+     interp-walk and interp-light as smooth as the base the same day. New config interp-sky and tools/cs-test/skystep.py.
+     Director merge 4e9985bf6. Merge check (targeted; the lead ran the four quick modes, camfix-turn, native-river,
+     interp-walk/light): build, non-unity build, native-vulkan interp-walk passed; the first interp-sky run died on a full C:
+     and passed on 60054c695 (sky step i0 +0.36, i1 +0.40).
+379. **sunglare: native draws the sun disc and its glare; graph occlusion counts are real** ([sunglare.md](sunglare.md)).
+     Native's sky draws turn billboard leaves to their view's camera from the root capture (the engine turns them in culls
+     native does not run; the disc and the sun's query quad lay flat, so native had no sun at all). The sun glare is a
+     native-only sky client at EngineDraws (cs.sky.glare), drawn at the post-resolve's end in third person and once over the
+     first-person view in first person, as D3D11. QueryRing notes its stores with RunSlotsRegistry, so a stage's counts are
+     read from the run it submitted: every graph occlusion count read 0 before, in all graph modes; decal occlusion tests now
+     get real counts too. The VUID-10684 SPIR-V blocker no longer reproduces with DXC 1.9.0.5399. sun-glare rings around the
+     sun, d3d11 153.6/137.0/112.8, native D3D12 153.5/136.8/112.5, Vulkan +5 (exposure). Guest sun-glare (Physical Sky off)
+     never loads, before and after: lead guestload. Director merge 60054c695. Merge check (targeted): build, non-unity build,
+     native-vulkan and native-d3d12 sun-glare, guest quick, guest and native-vulkan actor-blood (decals); passed.
+380. **grassfire: the tundra's flame-like grass is its real texture** ([grassfire.md](grassfire.md)). The red and yellow
+     stalks in interp-sky's native bursts look the same in D3D11, guest, native Vulkan and native D3D12 (grass-fire, stage
+     dir3 at 4e9985bf6). No change; grass-fire stays as the four-mode grass comparison, and an "Accepted differences" entry
+     records it. watergap (no merge): the river gap was measured again and Skylighting ruled out; the composite's inputs are
+     next (lead watergap2), notes in the defect entry.
