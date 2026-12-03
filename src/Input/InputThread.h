@@ -17,6 +17,9 @@
 *
 * While the game's window is in the foreground with its cursor hidden and the game not paused, the thread confines the cursor to the
 * window, as DirectInput's exclusive mode did.
+*
+* Camera Latency Fix's "Read the Mouse With Raw Input" setting picks the source: off, the thread reads the DirectInput mouse at 1 kHz
+* from the start, as in the fallback. Turning it back on takes the Raw Input registration again.
 */
 namespace Input::Thread
 {
@@ -25,7 +28,7 @@ namespace Input::Thread
 	{
 		None,         // the thread is not running
 		RawInput,     // Raw Input on the thread's window
-		DirectInput,  // the fallback: the game's DirectInput mouse, read by the thread at 1 kHz
+		DirectInput,  // the game's DirectInput mouse, read by the thread at 1 kHz: the fallback, or the setting
 	};
 
 	/** @brief The published state. Totals only grow; readers take differences. */
@@ -54,6 +57,12 @@ namespace Input::Thread
 	/** @brief The right stick's integral at the QPC time a_time, extended from a_sample with its newest stick value. */
 	void StickIntegralAt(const Sample& a_sample, std::int64_t a_time, double& a_x, double& a_y);
 
+	/**
+	* @brief The mouse source the user picked: Raw Input (true, the default) or DirectInput read by the thread. Any thread; the thread
+	* switches at its next wake.
+	*/
+	void SetRawInput(bool a_rawInput);
+
 	/** @brief The game's DirectInput mouse, for the fallback. The game's poll, each read. */
 	void SetMouseDevice(void* a_device);
 
@@ -80,6 +89,7 @@ namespace Input::Thread
 		std::uint64_t clips = 0, clipReleases = 0;
 		bool clipped = false;
 		bool padConnected = false;
+		bool bySetting = false;  // DirectInput because the setting asks for it, not the fallback
 	};
 	Stats GetStats();
 }

@@ -18,7 +18,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	EarlyPoll,
 	LateLook,
 	AutoDisable,
-	MaxCorrectionDegrees)
+	MaxCorrectionDegrees,
+	RawInput)
 
 CameraLatencyFix::CameraLatencyFix()
 {
@@ -26,6 +27,7 @@ CameraLatencyFix::CameraLatencyFix()
 	settings.LateLook.Bind(CS::SettingRegistry::Declare("CameraLatencyFix.LateLook"));
 	settings.AutoDisable.Bind(CS::SettingRegistry::Declare("CameraLatencyFix.AutoDisable"));
 	settings.MaxCorrectionDegrees.Bind(CS::SettingRegistry::Declare("CameraLatencyFix.MaxCorrectionDegrees"));
+	settings.RawInput.Bind(CS::SettingRegistry::Declare("CameraLatencyFix.RawInput"));
 }
 
 void CameraLatencyFix::DrawSettings()
@@ -62,6 +64,17 @@ void CameraLatencyFix::DrawSettings()
 								  "view this much wider, so larger values cost a little more in interiors."));
 		}
 	}
+	{
+		auto _ = Util::DisableGuard(!native);
+		Util::Checkbox(T(TKEY("raw_input"), "Read the Mouse With Raw Input"), settings.RawInput);
+	}
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("raw_input_tooltip"),
+							  "Native renderer only. Community Shaders reads the mouse and gamepad on its own thread. On: the mouse comes from Windows "
+							  "Raw Input, every report as it arrives, and the cursor is kept inside the game window while you play. Off: the same thread "
+							  "reads the game's DirectInput mouse 1000 times a second instead. Turn it off if another mod that reads the mouse stops "
+							  "working. The thread also switches to DirectInput by itself when another program keeps taking Raw Input."));
+	}
 }
 
 void CameraLatencyFix::DrawDebugSection()
@@ -79,6 +92,8 @@ void CameraLatencyFix::DrawDebugSection()
 	const char* source = T(TKEY("debug_input_source_none"), "not running");
 	if (input.source == Input::Thread::Source::RawInput)
 		source = T(TKEY("debug_input_source_raw"), "Raw Input");
+	else if (input.source == Input::Thread::Source::DirectInput && input.bySetting)
+		source = T(TKEY("debug_input_source_dinput_setting"), "DirectInput (setting)");
 	else if (input.source == Input::Thread::Source::DirectInput)
 		source = T(TKEY("debug_input_source_dinput"), "DirectInput (fallback)");
 	ImGui::Text(T(TKEY("debug_input_source"), "Mouse source: %s"), source);
@@ -130,6 +145,7 @@ void CameraLatencyFix::SaveSettings(json& o_json)
 void CameraLatencyFix::LoadSettings(json& o_json)
 {
 	settings = o_json;
+	settings.MaxCorrectionDegrees = std::clamp(settings.MaxCorrectionDegrees.Get(), 1.0f, 30.0f);
 }
 
 void CameraLatencyFix::RestoreDefaultSettings()
