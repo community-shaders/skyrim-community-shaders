@@ -2959,3 +2959,11 @@ pushes until the user is back.
      AccumulateOcclusion is mostly 0 and the image is unchanged yet (lead skyconst). Graph ripples 5-10% sharper in guest and
      native, not explained. Director merge b20be9780. Merge check (targeted): build, native-vulkan river-match, native-vulkan
      and guest rain (both rain and wet; cameras differ by the dock sink); passed.
+388. **copygroup: the D3D11 copy group fatal is not reproduced; not chased** ([copygroup.md](copygroup.md)). "group N waits
+     for barrier round M while group K still waits" (two d3d11+river-match runs with a feature off, lead watergap2) did not
+     recur in six d3d11+river-match runs with Dynamic Cubemaps or Skylighting off, two under CPU stress (no group even waited
+     for its barrier). The user ruled D3D11-only defects are not chased, as that path will be removed. From the code
+     (CopyGroup.cpp StartOrAwaitLocked): State::awaiting holds one waiting group; gated publication cannot reach the fatal,
+     ungated can in principle in any mode if list 4 runs late and the next update opens its group first. If it recurs or
+     shows in guest or native: queue waiting groups oldest first and start every group whose round has fired. Docs only.
+     Director merge 4f3291391. Merge check: none needed (no code).
