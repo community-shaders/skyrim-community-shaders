@@ -687,20 +687,26 @@ void SkySync::ProcessMoon(const RE::Sky* sky, const Caster type, RE::NiPoint3 di
 	intensities[idx] = color.w * GetHorizonDim(GetHeightAboveHorizon(dirs[idx]));
 }
 
-RE::NiPoint3 SkySync::GetCelestialDirection(const RE::Sky* sky, const Caster caster) const
+RE::NiPoint3 SkySync::GetComputedDirection(const RE::Sky* sky, const Caster caster) const
 {
 	const auto idx = static_cast<size_t>(caster);
 	assert(idx < std::size(rawDirections));
+	const auto& dir = rawDirections[idx];
+	return sky && sky->root ? sky->root->world.rotate * dir : dir;
+}
+
+RE::NiPoint3 SkySync::GetCelestialDirection(const RE::Sky* sky, const Caster caster) const
+{
 	if (!sky || !sky->root)
 		return ZenithDirection;
 
-	RE::NiPoint3 dir = rawDirections[idx];
-	if (dir.SqrLength() > 0.0f)
-		dir = sky->root->world.rotate * dir;
-	else if (caster == Caster::Sun)  // SetSunPosition writes only the local translate, so the world one may be stale
-		dir = sky->sun && sky->sun->root ? sky->sun->root->world.translate - sky->root->world.translate : RE::NiPoint3{};
-	else
-		dir = Util::Moon::GetDirection(caster == Caster::Masser ? sky->masser : sky->secunda);
+	RE::NiPoint3 dir = GetComputedDirection(sky, caster);
+	if (dir.SqrLength() <= 0.0f) {
+		if (caster == Caster::Sun)  // SetSunPosition writes only the local translate, so the world one may be stale
+			dir = sky->sun && sky->sun->root ? sky->sun->root->world.translate - sky->root->world.translate : RE::NiPoint3{};
+		else
+			dir = Util::Moon::GetDirection(caster == Caster::Masser ? sky->masser : sky->secunda);
+	}
 
 	if (dir.Unitize() <= FLT_EPSILON)
 		return ZenithDirection;
@@ -742,13 +748,13 @@ SkySync::Caster SkySync::GetMoonLightCaster(const RE::Sky* sky) const
 	}
 }
 
-SkySync::DirectionalLightBlend SkySync::GetDirectionalLightBlend() const
+SkySync::DirectionalLightBlend SkySync::GetDirectionalLightBlend(const RE::Sky* sky) const
 {
 	const auto [source, target] = active ? GetLightBodies() : std::pair{ Caster::Sun, Caster::Sun };
 	assert(source != Caster::Zenith && target != Caster::Zenith);
 	const float targetWeight = active ? 1.0f - shadowFader.sourceShare : 1.0f;
 	// A hidden moon has no direction, so the blend leans entirely on the other body
-	RE::NiPoint3 direction = rawDirections[static_cast<size_t>(source)] * (1.0f - targetWeight) + rawDirections[static_cast<size_t>(target)] * targetWeight;
+	RE::NiPoint3 direction = GetComputedDirection(sky, source) * (1.0f - targetWeight) + GetComputedDirection(sky, target) * targetWeight;
 	direction.Unitize();
 	return { source, target, targetWeight, direction, targetWeight < 0.5f ? source : target, std::abs(2.0f * targetWeight - 1.0f) };
 }
