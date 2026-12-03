@@ -2765,3 +2765,12 @@ pushes until the user is back.
      residual 0.000/0.001 deg. Gamepad and focused feel wait for the user's hand check. Director merge 69725469c. Merge check
      (targeted; the lead ran camfix-turn, latency-look, first-person-switch, update-cap30/240, guest and d3d11 quick): build,
      non-unity build (new .cpp), native-vulkan camfix-device; passed.
+369. **presmeasure: presentation measurement (interpolation phase 0)** ([presmeasure.md](presmeasure.md)). Each Present in
+     stall-renders.csv records DCLF's upload sequence, the drawn camera eye (after late look), the player's and a watched NPC's
+     drawn bodies (palette bone centroids from DCLF's upload job, after DrawStill, so phase 3's blend shows in them) and two
+     reserved alpha columns filled through StallProbe::OnPresentationAlpha. `watch <n>` picks the NPC; `interp-walk` (player
+     runs about 15 s, a melee bandit chases) and smooth.py score even displacement per Present and body minus eye; judder.py
+     and shake.py key renders on Presents, not snapshot ids. Baseline native Vulkan: defaults still 58% (60 of 144), player
+     minus eye saw 12.6; cap 30 + lane 20 + uncapped still 80% / NPC 87%, saw 70.7. Director merge c1a963629. Merge check
+     (targeted; the lead ran interp-walk at both rates, guest and d3d11 quick): build, native-vulkan interp-walk (still 58.9%,
+     saw 10.0, matching the baseline); passed.
