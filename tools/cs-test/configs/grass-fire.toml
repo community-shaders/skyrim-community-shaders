@@ -1,0 +1,110 @@
+# Tundra grass texture (dclf-open-defects.md, "Tundra grass draws with a flame-like texture"; plans/grassfire.md): interp-sky's
+# place in the open Whiterun tundra, standing still, the camera pitched down onto the orange grass, then one shot and a 4-frame
+# burst. Compare the four modes: d3d11+grass-fire, guest+grass-fire, native-vulkan+grass-fire, native-d3d12+grass-fire.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+# The suite's pinned scene: god mode, 13:00 with time stopped, the weather locked, the
+# Health Low tutorial closed, then a place on stall-walk's route in the open tundra (south of the
+# Western Watchtower), facing west-north-west.
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 9547"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -20448"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -3830"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 296"
+
+# The cells around the new place load. No bandit: its blood particles (not blended, presstep.md) would cover the sky's scores.
+[[steps]]
+at = "previous"
+frames = 300
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "look"
+arg = "step:0,300"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "grass"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "grass:4"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
