@@ -620,6 +620,15 @@ refuses each, so they join instead of being registered by the engine every frame
 
 ## Outside DCLF
 
+-   **Light Limit Fix's lights visualisation replaced the user's Shader Defines** (lead llfdefines, `plans/llfdefines.md`; found by
+    coldcompile). The toggle called `SetDefines("LLFDEBUG")` / `SetDefines("")`, so switching it on and off lost the user's
+    defines. Fixed on `fix/llf-debug-defines`: LLF adds or removes only its own define through `State::SetFeatureDefine`, merged
+    after the user's in `GetDefines()`; the setting's text is never changed. The switch moved to `LightLimitFix::Reset`, so
+    presets, loaded settings and setting steps reach it too. `llf-vis-defines` (1203-154530 d3d11, 1203-154654 native Vulkan,
+    1203-154839 guest): the compiled defines go `CS_USER_DEFINE=1`, `CS_USER_DEFINE=1;LLFDEBUG`, `CS_USER_DEFINE=1`, and
+    d3d11 draws the visualisation. **Left:** guest and native draw no visualisation, because `Clear(Lighting)` does not rebuild
+    DCLF's graph Lighting programs, which keep the defines they were built with (older than the fix; the user's Shader Defines
+    field has the same gap there). **Next:** a defines revision in `State` that asks DCLF's program registry for an async rebuild.
 -   **SE 1.5.97: legacy FullScreenBlur adapters are not installed.** Every SE 1.5.97 run logs "Legacy FullScreenBlur stage-count
     opcode contexts do not match the verified 1.5.97/1.6.1170 sequences" and installs no blur adapters, with or without DCLF.
     **Next:** compare the opcode contexts against the SE executable.
