@@ -8,6 +8,17 @@ and report lines named here are described in [dclf-validation.md](./dclf-validat
 
 The fixes below are in the code. No recorded run has yet shown the check that confirms each one.
 
+-   **Graph-mode water under structures darker than D3D11, and dark blotches on Lake Ilinalta: SSR rays started at the river
+    bed** (lead ssrgap, `plans/ssrgap.md`). The engine's water mask writes depth, and the SSR ray march reads that depth as each
+    water pixel's start. DCLF's mask only tested depth (a4d58a5e6, to stop bands where the surface landed a step behind it), so
+    the march started at the bed below the water: reflections were stretched and hit more often. Water depth sampled at two
+    water pixels (bit-encoded): D3D11 0.98125 and 0.97192, guest before 0.98593 and 0.97733. The mask now writes depth 2.5e-7
+    farther (SV_Depth, DCLF builds only) so the surface still passes. `river-match` (`sg-base*`, `sg-fix*`, `sg-fin`): SSR alpha
+    in the water 97.9 D3D11, 110.3 guest before, 97.3 guest and 98.3 native after (noise 23.1 / 22.8 / 23.7 / 23.3); water
+    under the bridge D3D11 87.2-88.4, guest 81.2 -> 84.9-86.6, native Vulkan 85.3-86.6, native D3D12 84.2; native open water
+    124.2-125.7 (D3D11 124.2-124.5). pswx's `clouds-water` blotches are gone in guest and native Vulkan (`sg-cw`). Guest's
+    open water now reads 128-132: see "Guest's open water is about 4 brighter" below. Confirm after the merge.
+
 -   **Graph water ripples sharper and darker than D3D11** (lead ripples, `plans/ripples.md`). DCLF's scene water read its frame
     textures (refraction, SSR, displacement, flow map) with clamp and point sampling: the material row gave every slot without a
     material texture sampler (0, 0). The water port now sets SetupGeometry's modes (`MaterialPortEvaluation::SetSamplerModes`).
@@ -705,15 +716,12 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     **Next:** reproduce with `DXVK_DEBUG=hang` and the RGD crash flow on Vulkan only.
 -   **Physical Sky's lightning, storms, voxel clouds, local NDF, middle and cirrus layers and clouds in water reflections are
     untested on the graph.** Only clear and SkyrimCloudy_A weather at one spot ran (`clouds`, `clouds-long`, `clouds-sky`, `clouds-sky-cloudy`).
--   **Graph-mode water under structures is darker than D3D11: the water's SSR (guest and native alike).** On `river-match`
-    (2026-12-03, `plans/skyprobe.md`) the water under the bridge is 81 in guest and native against 87 in D3D11, and the river
-    water 3-5 darker. With Dynamic Cubemaps' water SSR off the gap under the bridge falls to 1 (`sp-nossr`), and guest's open
-    water is then brighter than D3D11's, so the SSR term pulls graph water down more. Skylighting is ruled out: the zenith
-    cadence, the occluders and depth in its capture, the probe SH and the sampling positions match D3D11 within run noise. The
-    earlier under-bridge and under-roof gaps were D3D11's wind-blown foliage (104-118 over 6 runs). The low wall stays 1-3
-    brighter, not traced. **Next:** a band view of `ISReflectionsRayTracing`'s output (alpha, hit colour) in both modes, and the
-    engine's sampler states for the ray march against the graph's `ssr.raymarch` step (`WorldSteps.inl`: s0 and s2 at the
-    default, s1 and s3 bilinear clamp). With upscaling off guest water still has about 8% more fine detail.
+-   **Guest's open water is about 4 brighter than D3D11 and native, with or without SSR** (lead ssrgap, `plans/ssrgap.md`).
+    On `river-match` with Dynamic Cubemaps' SSR off: guest 131.2, D3D11 126.6, native Vulkan 123.9 (`sg-nossr`); with SSR on
+    guest 128-132, D3D11 124.2-124.5, native 124-126. SSR's hit mask matches in all three modes since the mask depth fix, so this
+    is outside the ray march. Until that fix the too-dark SSR hid it. **Next:** band the water's non-SSR terms (cube reflection,
+    refraction, sun, fog) guest against native, which match each other everywhere else.
+    The low wall stays 1-3 brighter, not traced. With upscaling off guest water still has about 8% more fine detail.
 -   **Guest with Skylighting disabled at boot stayed on the loading screen** (`features.Skylighting=false`, one run, lead ripples,
     held-frame for 120 s). Not chased.
 -   **A cold shader store makes boot slow with the clouds:** the 50 cloud programs compile before data-loaded, beyond the 120 s
