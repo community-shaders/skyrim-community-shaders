@@ -3036,3 +3036,13 @@ pushes until the user is back.
      CS_USER_DEFINE=1 in d3d11, guest and native Vulkan. Open: guest and native don't rebuild DCLF's graph Lighting programs
      when defines change, so the visualisation (and edited Shader Defines) don't show there (lead defrebuild). Director merge
      12a18546c. Merge check (targeted; the lead ran llf-vis-defines in three modes): build, non-unity build; passed.
+396. **settle426: water family shaders are recorded at engine load** ([settle426.md](settle426.md)). The 426 objects every
+     native load hold waited on were water shapes: their Water family keys sat in l.blocked with "no family source", because
+     ShaderPrograms::FamilyShader(Water) was set only by ShaderPrograms::Precompile, which only CS compile tasks call; a warm
+     load with no Water compile task left it null for the session (blocked keys retry only on a frame input change). The
+     water still showed through the engine's EngineDraws-anchor batches. The BSShader_LoadShaders hook now also calls
+     ShaderPrograms::NoteFamilyShader, which Precompile uses too. No queue order, priority or hold progress counting changed.
+     Warm native sun-glare: stall release 5.4 s -> settled 1.4 s (Vulkan), 2.9 s (D3D12); shots go from "objects waiting:
+     pipeline 930" to none; water now drawn by the water family. Director merge 8e6024e2e. Merge check (targeted): build,
+     non-unity build, native-vulkan and guest river-match (holds settled 0.3 s and 0.7 s; native and guest shot means within
+     2), native-d3d12 sun-glare; passed.
