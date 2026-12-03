@@ -177,8 +177,6 @@ void LightLimitFix::DrawDebugSection()
 	if (!section)
 		return;
 
-	auto shaderCache = globals::shaderCache;
-
 	ImGui::Text("%s", std::vformat(T(TKEY("clustered_light_count"), "Clustered Light Count : {}"), std::make_format_args(lightCount)).c_str());
 	ImGui::Text("%s", std::vformat(T(TKEY("particle_light_count"), "Particle Lights : {}"), std::make_format_args(particleLightCount)).c_str());
 	if (IsLocalShadowsEnabled()) {
@@ -216,12 +214,17 @@ void LightLimitFix::DrawDebugSection()
 								  " - Visualize the Shadow Mask.\n"));
 		}
 	}
-	currentEnableLightsVisualisation = settings.EnableLightsVisualisation;
-	if (previousEnableLightsVisualisation != currentEnableLightsVisualisation) {
-		globals::state->SetDefines(settings.EnableLightsVisualisation ? "LLFDEBUG" : "");
-		shaderCache->Clear(RE::BSShader::Type::Lighting);
-		previousEnableLightsVisualisation = currentEnableLightsVisualisation;
-	}
+}
+
+void LightLimitFix::Reset()
+{
+	// The visualisation adds its own define next to the user's Shader Defines, so the user's setting is never changed.
+	// Done here rather than in the menu so the define also follows presets, loaded settings and test steps.
+	if (lightsVisualisationDefine == static_cast<bool>(settings.EnableLightsVisualisation))
+		return;
+	lightsVisualisationDefine = settings.EnableLightsVisualisation;
+	globals::state->SetFeatureDefine("LLFDEBUG", lightsVisualisationDefine);
+	globals::shaderCache->Clear(RE::BSShader::Type::Lighting);
 }
 
 void LightLimitFix::DrawOverlay()

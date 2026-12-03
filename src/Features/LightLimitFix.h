@@ -360,8 +360,7 @@ public:
 
 	ConstantBuffer* strictLightDataCB = nullptr;
 
-	bool previousEnableLightsVisualisation = settings.EnableLightsVisualisation;
-	bool currentEnableLightsVisualisation = settings.EnableLightsVisualisation;
+	bool lightsVisualisationDefine = false;  ///< Whether LLFDEBUG is in the compile defines.
 
 	ID3D11ComputeShader* clusterBuildingCS = nullptr;
 	ID3D11ComputeShader* clusterCullingCS = nullptr;
@@ -401,6 +400,9 @@ public:
 	virtual void SaveSettings(json& o_json) override;
 	virtual void LoadSettings(json& o_json) override;
 	virtual void RestoreDefaultSettings() override;
+
+	/** @brief End of frame: makes the LLFDEBUG define follow the lights visualisation setting. */
+	virtual void Reset() override;
 
 	/** @brief Draws the ImGui settings UI for light limit fix configuration and debug visualization. */
 	virtual void DrawSettings() override;

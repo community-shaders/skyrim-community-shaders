@@ -1327,8 +1327,36 @@ void State::SetDefines(std::string a_defines)
 	{
 		std::scoped_lock lock(shaderDefinesMutex);
 		shaderDefinesString = std::move(definesString);
-		shaderDefines = std::make_shared<const std::vector<std::pair<std::string, std::string>>>(std::move(parsedDefines));
+		userShaderDefines = std::move(parsedDefines);
+		PublishShaderDefines();
 	}
+}
+
+void State::SetFeatureDefine(std::string_view a_name, bool a_enabled)
+{
+	std::scoped_lock lock(shaderDefinesMutex);
+	const auto found = std::ranges::find(featureShaderDefines, a_name);
+	if (a_enabled == (found != featureShaderDefines.end()))
+		return;
+	if (a_enabled)
+		featureShaderDefines.emplace_back(a_name);
+	else
+		featureShaderDefines.erase(found);
+	PublishShaderDefines();
+}
+
+void State::PublishShaderDefines()
+{
+	auto defines = userShaderDefines;
+	std::string compiled = shaderDefinesString;
+	for (const auto& name : featureShaderDefines) {
+		if (std::ranges::any_of(defines, [&](const auto& a_define) { return a_define.first == name; }))
+			continue;
+		defines.emplace_back(name, std::string{});
+		compiled += (compiled.empty() ? "" : ";") + name;
+	}
+	logger::info("Shader Defines compiled: {}", compiled);
+	shaderDefines = std::make_shared<const std::vector<std::pair<std::string, std::string>>>(std::move(defines));
 }
 
 std::string State::GetDefinesString()
