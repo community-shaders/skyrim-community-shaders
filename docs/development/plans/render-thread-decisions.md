@@ -2905,3 +2905,14 @@ pushes until the user is back.
      switches). No code change; noted under Accepted differences. If ever needed, S7 can take published bounds from the
      objects family, whose index today holds only FrameValues' movers. Docs only. Director merge 845c0f70a. Merge check: none
      needed (no code).
+383. **guestload: startup pipeline builds queue behind play's** ([guestload.md](guestload.md)). guest+sun-glare never
+     loaded: no deadlock, but DCLF's load hold waited for play's pipelines queued behind all 1,622 builds of the startup
+     pipeline step (Physical Sky off changes the Lighting programs, so the driver cache missed every key; cs-test compiles in
+     the background, and a killed run saves no cache, so the cold combination stayed cold). A finished build counts as
+     progress, so the stall release never fired. BuildExecutor now has a lowest BuildKind::Background queue; the step's
+     main and shadow builds go there, and play's request for one of their keys promotes it (whichever copy is reached first
+     runs, once). Users without background compilation see no change. Warm guest+sun-glare hold 0.8 s; a cold run with a
+     shader compile ended its hold 3 s after the compile while the step still built. A cold pipeline cache without a shader
+     compile is not yet observed (check: the hold ends before "pipeline precompile: done" with "moved ahead" above 0). Guest
+     draws no sun glare: lead guestglare. Director merge 5cb0a5ed2. Merge check (targeted; the lead ran guest sun-glare
+     cold and warm, d3d11, native-vulkan and native-d3d12 quick on the same code): build, non-unity build; passed.
