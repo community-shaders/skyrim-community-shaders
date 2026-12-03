@@ -57,7 +57,7 @@ the label says off (`--set cs.motion_interp=false`), back to back on one stage.
 
 | Run | Rates | cam d2 / still | player d2 / still | npc d2 / still | player-cam d2 / saw | npc-cam d2 / saw |
 |---|---|---|---|---|---|---|
-| presclock (phase 2) on, 1202-230144 | defaults | 0.43 / 0.0% | 5.53 / 59% | 5.05 / 59% | 5.53 / 11.3 | 5.05 / 8.7 |
+| presclock (phase 2) on, 1202-230144 | defaults | 0.43 / 0.0% | 5.53 / 59% | - | 5.53 / 11.3 | 5.05 / 8.7 |
 | 1203-002724 pr-iw-def-on-2 | defaults | 0.54 / 0.2% | **0.60 / 0.2%** | **0.36 / 0.3%** | **0.28** / 12.4 | **0.57** / 8.5 |
 | 1203-002816 pr-iw-def-off-2 | defaults | 4.89 / 42% | 5.28 / 42% | 4.76 / 42% | 2.11 / 20.6 | 4.25 / 10.2 |
 | presclock on, 1202-230331 | cap 30, lane 20, uncapped | 9.93 / 1.7% | 7.43 / 80% | - | 12.95 / 68.1 | 12.74 / 61.3 |
