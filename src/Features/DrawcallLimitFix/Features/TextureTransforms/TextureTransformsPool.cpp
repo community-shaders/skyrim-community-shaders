@@ -158,11 +158,11 @@ namespace DCLF::Features::TextureTransforms
 				values->time = Snapshot::PresentationClock::LaneTime(*building->sim);
 			std::shared_ptr<const Values> made(std::move(values));
 			if (Snapshot::PresentationClock::Enabled()) {
-				auto reads = std::make_shared<Reads>();
+				auto ring = std::make_shared<Reads>();
 				if (const auto last = publishedReads.load(std::memory_order_acquire))
-					reads->reads = { last->reads[1], last->reads[2], nullptr };
-				reads->reads[2] = made;
-				publishedReads.store(std::shared_ptr<const Reads>(std::move(reads)), std::memory_order_release);
+					ring->reads = { last->reads[1], last->reads[2], nullptr };
+				ring->reads[2] = made;
+				publishedReads.store(std::shared_ptr<const Reads>(std::move(ring)), std::memory_order_release);
 			}
 			published.store(std::move(made), std::memory_order_release);
 		}
@@ -236,9 +236,9 @@ namespace DCLF::Features::TextureTransforms
 			const Values* to = nullptr;
 			float alpha = 1.0f;
 			if (input && input->blend && values && values->time > 0.0)
-				if (const auto reads = publishedReads.load(std::memory_order_acquire); reads && reads->reads[2] == values) {
+				if (const auto ring = publishedReads.load(std::memory_order_acquire); ring && ring->reads[2] == values) {
 					using Clock = Snapshot::PresentationClock::Clock;
-					const auto& r = reads->reads;
+					const auto& r = ring->reads;
 					const auto usable = [&](const std::shared_ptr<const Values>& a_read, const Values& a_next) {
 						return a_read && a_read->list == values->list && a_read->time > 0.0 && a_read->time < a_next.time &&
 						       a_read->values.size() == values->values.size();
