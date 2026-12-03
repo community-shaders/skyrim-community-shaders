@@ -322,11 +322,9 @@ that a repeat is recognised. They are not chased unless one recurs with a DCLF o
     fires: key rows per (material, packing).
 -   **No readback check of the material row bytes.** BuildDraws parity checks the rows' addresses only. Nothing reads back a
     backing's material rows and compares them with the kept rows, which would catch a part that the four-part journal
-    (`kMaterialRowParts`) failed to send. The extras have this check per backing; the rows do not.
--   **Texture transforms reach epochs before the Z-prepass a frame late.** `cs.dclf.z.texture-transforms` runs first in the
-    Z-prepass epoch. An epoch that reads the main material rows before it (the reflection, Skylighting's occlusion) draws with the
-    previous frame's `TexcoordOffset`, effect falloff and base colour. No GPU readback checks the patched bytes. Comments in
-    `Core/Scene/Model/Tables.h` and `Core/Shading/MaterialPortFrame.h` still name the removed `RefreshMaterialTransforms`.
+    (`kMaterialRowParts`) failed to send. The extras have this check per backing; the rows do not. The texture transforms' frame
+    copy of the animated rows (`animated-material-rows`, written by `TextureTransformsCS`) has no readback either; the same check
+    would cover it.
 
 ## LOD gates
 
@@ -690,6 +688,23 @@ These differences from the engine are known, measured and left as they are. Each
 **Checked** 2026-12-03 (lead grassfire, `plans/grassfire.md`). That is the grass's own diffuse texture, a red seed-head grass with
 yellow speckles. D3D11, guest, native Vulkan and native D3D12 draw it alike (`grass-fire`, runs `*-dir3-*-grass-fire-gf-*`; the
 interp-sky close-up `*-dir3-d3d11-interp-sky-gf-d3d11`). No change.
+
+### Not a defect: texture transforms reaching an epoch before the Z-prepass
+
+**What.** The entry said `cs.dclf.z.texture-transforms` runs first in the Z-prepass epoch, so an earlier epoch that reads the main
+material rows (the reflection, Skylighting's occlusion) would draw the previous frame's `TexcoordOffset` and frame variables.
+**Checked** 2026-12-03 (lead texxform, `plans/texxform.md`). No epoch before the Z-prepass reads the main rows, in any mode. The
+reflection faces and first-person depth are hosted by `main.depth` after `texture-transforms.apply` (`Schedule/Frame.cpp`), in the
+GPU-driven graph and the CPU pipeline's depth site alike. Skylighting's occlusion map is drawn in the shadow epoch, which reads the
+shadow rows (`ShadowMaterialRow`), never the main rows or the frame copy. The `Reflection`, `SkyOcclusion` and `FirstPersonDepth`
+segments have no epoch. `ResolveSchedule` fails the install unless the pass is in `main.depth` before `core.z.build-draws`. The
+logged `[ORG] epoch order: 10,2,11,0,12,...` is the same in guest, native Vulkan and native D3D12 (runs
+`1203-101528-dir3-guest-actor-blood-ab-guest`, `1203-101615-dir3-native-vulkan-actor-blood-ab-nvk`,
+`1203-101207-dir3-native-d3d12-sun-glare-sg-nd12`): only the shadow view comes before the Z-prepass. Every main and view latch
+takes the render's one copy (`PassAnimatedRows`), so the reflection draws the same blended values as the main view. The comments
+naming `RefreshMaterialTransforms` were already gone. No change.
+**Left.** Shadow rows take an alpha-tested caster's texture transform from the newest buffer at the shadow build, not blended to
+presentation time. That is at most one lane step on an animated alpha-tested caster's shadow, and not visible.
 
 ### A root seen again is drawn for one frame with its old fade
 
