@@ -2736,3 +2736,12 @@ pushes until the user is back.
      fast and slow runs. Left: devices without GPU upload heaps keep the old cost; Vulkan's memory type for the buffer is
      unchecked (its colour pass was already fast). Director merge 41c7ccc05. Merge check (targeted; the lead ran D3D12 and
      Vulkan quick and four warm perf runs): build; passed.
+366. **psocache2: D3D12 and Vulkan warm starts** ([psocache2.md](psocache2.md)). D3D12's slower warm start was DCLF disassembling
+     DXIL five times per pipeline build (fragment facts are now kept per module) and an uncached DXC preprocess per pulled stage
+     (the rewritten frame source is now a shader store artifact). The 24 recompiles per start were cs-test dropping the cache of
+     every game whose teardown outlasted the exit wait (fixed in c2c23c71d). Vulkan's 3.6 GB pipeline cache file was 97% stale:
+     BasicRHI perf/pipeline-cache-bound (dd8fef9) skips a file over BASICRHI_VK_PIPELINE_CACHE_MAX_MB (default 1024) so the
+     next save rewrites it, and skips saves that match the file. Warm quick world-ready: D3D12 32.2 -> ~23 s, Vulkan 29.9-36.1
+     -> ~23 s, guest 48.2 -> 38.5 s. Cost: one cold pipeline rebuild after a cap reset (guest worst, 58.7 s once). Director
+     merge 6139dbdb4. Merge check (targeted; the lead ran quick in four modes and D3D12 menu-scenes): build, native-d3d12 quick;
+     passed.
