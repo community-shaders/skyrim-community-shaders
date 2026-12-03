@@ -711,11 +711,13 @@ namespace DCLF
 		// A row or palette block applied with its previous value taken from what was drawn, and with a clock, gets an entry: up to three
 		// timed samples and the value the last upload drew. Each upload draws the pair around its presentation time, lerped, with the
 		// last drawn value as previous. An entry leaves once the newest sample was drawn twice (previous == current).
+		// A row's blended floats: its 3x4 world, its bound and its sun entry (the root's sphere the sun cascades' caster test reads).
+		static constexpr std::uint32_t kRowBlendWidth = 20;
 		struct Blend
 		{
 			std::uint8_t clock = kNoClock;  // kMainClock or kLaneClock, with kFirstPersonRow
 			std::uint8_t count = 0;         // samples held, oldest first
-			std::uint32_t width = 0;        // floats a value: a row's 3x4 world and bound, or a block's rows
+			std::uint32_t width = 0;        // floats a value: a row's kRowBlendWidth, or a block's rows
 			std::array<double, 3> time{};
 			std::array<BlendCamera, 3> camera{};  // first person: the main camera of each sample's snapshot
 			std::vector<float> values;            // the samples, then at [3] the value the last upload drew
@@ -2960,10 +2962,11 @@ namespace DCLF
 						std::memcpy(previous, notDrawnSince(drawn.rowSerial[slot]) ? held.previousWorld : held.world, sizeof(previous));
 					else if (mode == kKeepPrevious)
 						std::memcpy(previous, held.previousWorld, sizeof(previous));
-					// What was drawn: the world above and the bound the row held.
-					float drawnValue[16];
+					// What was drawn: the world above, and the bound and sun entry the row held.
+					float drawnValue[kRowBlendWidth];
 					std::memcpy(drawnValue, previous, sizeof(previous));
 					std::memcpy(drawnValue + 12, held.bound, sizeof(held.bound));
+					std::memcpy(drawnValue + 16, held.sunEntry, sizeof(held.sunEntry));
 					held = a_staged.rowData[at];
 					if (mode != kSampledPrevious)
 						std::memcpy(held.previousWorld, previous, sizeof(previous));
@@ -2971,10 +2974,11 @@ namespace DCLF
 					// A row that lost its clock (its record went) or its owner draws its newest value from here.
 					bool blending = false;
 					if (blend && mode == kDrawnPrevious && blends(a_staged.rowClocks[at])) {
-						float value[16];
+						float value[kRowBlendWidth];
 						std::memcpy(value, held.world, sizeof(held.world));
 						std::memcpy(value + 12, held.bound, sizeof(held.bound));
-						blending = PushBlend(rowBlends, slot, a_staged.rowClocks[at], 16, value, drawnValue, a_staged.times);
+						std::memcpy(value + 16, held.sunEntry, sizeof(held.sunEntry));
+						blending = PushBlend(rowBlends, slot, a_staged.rowClocks[at], kRowBlendWidth, value, drawnValue, a_staged.times);
 					} else if (mode != kKeepPrevious && !rowBlends.empty())
 						rowBlends.erase(slot);
 					// Blending rows stay out of the moving list: the blend step sets their previous.
@@ -3162,7 +3166,7 @@ namespace DCLF
 		const std::size_t clock = (a_clock & kClockMask) - 1;
 		const double time = a_times.clock[clock];
 		const bool firstPerson = a_clock & kFirstPersonRow;
-		const bool row = a_width == 16;
+		const bool row = a_width == kRowBlendWidth;
 		const std::uint32_t matrices = row ? 1 : a_width / 12;
 		auto [it, made] = a_map.try_emplace(a_key);
 		auto& entry = it->second;
@@ -3294,7 +3298,7 @@ namespace DCLF
 				return takeNewest();
 			const float* a = a_entry.Sample(0);
 			const float* b = a_entry.Sample(1);
-			const bool row = width == 16;
+			const bool row = width == kRowBlendWidth;
 			const std::size_t matrices = row ? 1 : width / 12;
 			if (a_entry.clock & kFirstPersonRow) {
 				// camB x lerp(camA^-1 MA, camB^-1 MB), camB the newest ticket's camera, which its first-person view draws with: the
@@ -3308,24 +3312,26 @@ namespace DCLF
 					LerpMatrix(la, lb, alpha, mixed);
 					FromCamera(appliedCamera.r, appliedCamera.e, mixed, current.data() + m * 12);
 				}
-				if (row) {
+				// The bound and the sun entry: centres in the camera's space, the larger radius.
+				for (std::size_t sphere = 12; row && sphere < kRowBlendWidth; sphere += 4) {
 					float pa[3], pb[3], p[3];
-					PointToCamera(ca.r, ca.e, a + 12, pa);
-					PointToCamera(cb.r, cb.e, b + 12, pb);
+					PointToCamera(ca.r, ca.e, a + sphere, pa);
+					PointToCamera(cb.r, cb.e, b + sphere, pb);
 					for (int k = 0; k < 3; ++k)
 						p[k] = pa[k] + (pb[k] - pa[k]) * alpha;
-					PointFromCamera(appliedCamera.r, appliedCamera.e, p, current.data() + 12);
-					current[15] = (std::max)(a[15], b[15]);
+					PointFromCamera(appliedCamera.r, appliedCamera.e, p, current.data() + sphere);
+					current[sphere + 3] = (std::max)(a[sphere + 3], b[sphere + 3]);
 				}
 			} else {
 				// Element-wise per matrix: records are final matrices with no hierarchy, and a step's rotation is moderate (larger ones
 				// broke above).
 				for (std::size_t m = 0; m < matrices; ++m)
 					LerpMatrix(a + m * 12, b + m * 12, alpha, current.data() + m * 12);
-				if (row) {
-					for (int k = 12; k < 15; ++k)
+				// The bound and the sun entry (the cascades' caster test): lerped centres, the larger radius.
+				for (std::size_t sphere = 12; row && sphere < kRowBlendWidth; sphere += 4) {
+					for (std::size_t k = sphere; k < sphere + 3; ++k)
 						current[k] = a[k] + (b[k] - a[k]) * alpha;
-					current[15] = (std::max)(a[15], b[15]);
+					current[sphere + 3] = (std::max)(a[sphere + 3], b[sphere + 3]);
 				}
 			}
 			// Hidden bounds are never lerped: a hidden row keeps the newest bound.
@@ -3348,6 +3354,7 @@ namespace DCLF
 			BindlessPlacement row = drawn.rows.Get()[slot];
 			std::memcpy(row.world, current.data(), sizeof(row.world));
 			std::memcpy(row.bound, current.data() + 12, sizeof(row.bound));
+			std::memcpy(row.sunEntry, current.data() + 16, sizeof(row.sunEntry));
 			std::memcpy(row.previousWorld, entry.Drawn(), sizeof(row.previousWorld));
 			if (std::memcmp(&row, &drawn.rows.Get()[slot], sizeof(row)) != 0) {
 				if (!rowsOut)
@@ -3355,7 +3362,7 @@ namespace DCLF
 				(*rowsOut)[slot] = row;
 				drawn.rows.Mark(slot);
 			}
-			std::memcpy(entry.Drawn(), current.data(), 16 * sizeof(float));
+			std::memcpy(entry.Drawn(), current.data(), kRowBlendWidth * sizeof(float));
 			if (made)
 				std::memcpy(made->worlds[slot].data(), entry.Sample(entry.count - 1), 12 * sizeof(float));
 			// Drawn twice at the newest sample: the row is still and leaves the blend.
