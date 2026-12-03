@@ -17,8 +17,24 @@ The fixes below are in the code. No recorded run has yet shown the check that co
     native Vulkan and D3D12 (1203-0649 `sg-final`) match around the sun within run-to-run exposure (D3D12 "sun" rings 153.5 /
     136.8 / 112.5 against 153.6 / 137.0 / 112.8), first person once, no glare facing away; before, native had no sun at all
     (1203-0606 `sg-before`). The sun's query now counts (5819 samples facing the sun). Guest's sun query counts too now (1203-0653 `sg-final-ps`,
-    up to 5819 samples). **Check:** guest+sun-glare against d3d11 (with Physical Sky off it never loaded, three times, before
-    and after the fix), and the eave shot's partial occlusion (native's glare is a little dimmer there).
+    up to 5819 samples). **Check:** the eave shot's partial occlusion (native's glare is a little dimmer there). Guest now loads
+    `sun-glare` (entry below), and guest draws no glare: see "Guest draws no sun glare" under Graph-mode port gaps.
+
+-   **A load after a feature change held its loading screen until every startup pipeline was built** (lead guestload,
+    `plans/guestload.md`). `guest+sun-glare` (Physical Sky off) never loaded, three times on 2026-12-03. Cause: Physical Sky off
+    changes the Lighting programs, so the driver cache misses every DCLF pipeline. With background compilation, as every cs-test
+    run has it, the startup pipeline step's 1,622 builds run during the load, and play's builds queued behind them in one FIFO.
+    The load hold waits for the scene's pipelines, and a finished build counts as progress, so it never stalls out. It ended
+    0.1 s after the step ended: 31.8 s for a 40.7 s step (1203-1043 `gl-quick-nops2`, guest+quick with Physical Sky off) and
+    84 s for a 95 s step (1203-1036 `gl-repro`). That is past cs-test's 120 s load timeout when a run starts cold or has a few
+    compiles, and a killed run saves no cache, so the next run is cold again. Fixed: the step's main and shadow builds queue as
+    background builds behind play's, and a key play asks for is promoted to the normal queue. After the fix, on a cold run
+    (Physical Sky and Skylighting off, 1203-1056 `gl-fix-cold3`, run with a 420 s load timeout to see its end), the hold ended
+    3 s after the 1,200-variant shader compile and while the step still built: the step had not finished when the run exited 15 s
+    later. Warm, guest+sun-glare loads with a 0.8 s hold (1203-1101 `gl-final`). **Check:** a cold-pipeline load with no shader compile: the hold should end
+    well before `pipeline precompile: done`, and that line's "moved ahead" count should be above 0. The cs-test harness also
+    throws away a slot's shader cache when another run updated the shared one meanwhile ("slot N's not kept"), so a cold
+    feature combination can stay cold across runs.
 
 -   **Land quads drew without seams for 1-30 frames after a neighbour's land loaded** (lead loadframes, `plans/loadframes.md`).
     Loading a land record rebuilds its quads and their neighbours, and the rebuilt quad's new weights view had no binding, so its
@@ -591,6 +607,15 @@ refuses each, so they join instead of being registered by the engine every frame
 ## Graph-mode port gaps
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
+
+-   **Guest draws no sun glare** (found by lead guestload, `plans/guestload.md`). With Physical Sky off (`sun-glare`), guest's
+    "sun" shot has the disc but not the glare's halo. Rings at 15-40 / 40-80 / 80-150 / 150-250 px: guest 177.5 / 147.9 / 119.2 /
+    93.3 (1203-1101 `gl-final`, the same in `gl-repro` and `gl-fix-cold3`), d3d11 173.2 / 153.9 / 137.2 / 113.3 (1203-1101
+    `gl-d3d11`). Guest's values match native's before its glare client (147.2 / 118.4 / 91.2), so the glare is missing, not
+    dimmer. Guest's sun query counts (5819 samples), so the engine should not hide the glare node. Guest leaves the glare to the
+    engine's D3D11 batch (`SkyDraws.cpp`: the glare client is native only), so the draw is lost between that batch and the
+    screen. **Next:** check in a guest capture whether pass 0x5C006072 is drawn at the post-resolve's end, and whether a sky
+    claim withholds it.
 
 -   **A refraction toggle's first "on" can draw skin opaque and untextured for several seconds.** The first SetRefraction on the
     player asks for Lighting pipelines that precompile does not hold; until they build (6 s on a loaded lab) the head, body and
