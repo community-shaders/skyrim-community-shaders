@@ -2787,3 +2787,18 @@ pushes until the user is back.
      (presrot). Director merge 205c90870. Merge check (targeted; the lead ran mvec-turn, cadence-still, cadence-drop-cells,
      update-cap30/240, latency-look, camfix-turn, guest and d3d11 quick): build, non-unity build (new .cpp), native-vulkan
      interp-walk (cam d2 0.445); passed.
+371. **presrows: rows and palettes blend to presentation time (interpolation phase 3)** ([presrows.md](presrows.md)). DCLF's
+     written rows and palette blocks carry a Main/Lane clock and their ticket's sample times; ApplyOne keeps a sparse entry
+     (three timed samples plus the last drawn value) only where previous is what was drawn; the upload's blend step after
+     DrawStill draws the pair around the render's presentation time with the last drawn value as previous, and the entry leaves
+     once its newest sample was drawn twice. The lerp is element-wise and keeps row lengths. A 1024-unit jump, a rotation
+     element change over 1.2, a hidden-root change, a new owner, a lost record or a clock reset draws the newest sample.
+     First-person members blend in the first-person camera's space. CaptureParity and FrameAudit read the newest sample.
+     Rule 10 now reads: a render draws its ticket's row set, with values blended to presentation time. CS_MOTION_INTERP=0
+     turns it off. interp-walk defaults: player d2 5.28 -> 0.60, NPC 4.76 -> 0.36, still 42% -> 0%, player minus eye 5.53 ->
+     0.28; at cap 30 + lane 20 body minus eye stays ~10 from the camera's game-driven yaw steps (presrot). crowd-anim (80
+     bandits): 2.35 vs 2.10 MB sent a render, 1 ms on the frame-values pool thread, frame rate unchanged, so no GPU blend.
+     Follow-ups: SWF SetPosition/MoveTo discontinuity hook; 4 single-render clock resets at lane 20 (presrot). Director merge
+     ba05f62bc. Merge check (targeted; the lead ran first-person-switch, mvec-turn, cadence-still, cadence-drop-cells,
+     lane-combat, native-interior, crowd-anim, guest and d3d11 quick): build, native-vulkan interp-walk (player d2 0.47,
+     player minus eye 0.26); passed.
