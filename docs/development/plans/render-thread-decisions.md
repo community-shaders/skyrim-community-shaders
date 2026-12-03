@@ -3026,3 +3026,13 @@ pushes until the user is back.
      run with Skylighting off at boot stayed on the loading screen once: likely the cold compile after a settings change
      (intended). Director merge 965fd595f (defects-doc conflict: kept both sides' newer lines). Merge check (targeted):
      build, non-unity build, native-d3d12 and guest river-match, native-vulkan quick; passed.
+395. **llfdefines: feature defines no longer overwrite the user's Shader Defines** ([llfdefines.md](llfdefines.md)). Light
+     Limit Fix's lights visualisation called SetDefines("LLFDEBUG" / ""), replacing the user's defines. State now keeps a
+     separate feature-define list: SetFeatureDefine(name, enabled) adds or removes one name, GetDefines() returns the user's
+     defines then each feature define the user hasn't set (every compile and the disk store keys), and GetDefinesString()
+     (settings save, the Advanced field) returns only the user's text. LightLimitFix::Reset (end of frame, after Present)
+     sets LLFDEBUG to match EnableLightsVisualisation, so presets, loaded settings and test steps reach it; the narrow
+     Clear(Lighting) stays. New config llf-vis-defines. Logs go CS_USER_DEFINE=1 -> CS_USER_DEFINE=1;LLFDEBUG ->
+     CS_USER_DEFINE=1 in d3d11, guest and native Vulkan. Open: guest and native don't rebuild DCLF's graph Lighting programs
+     when defines change, so the visualisation (and edited Shader Defines) don't show there (lead defrebuild). Director merge
+     12a18546c. Merge check (targeted; the lead ran llf-vis-defines in three modes): build, non-unity build; passed.
