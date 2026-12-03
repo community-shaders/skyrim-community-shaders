@@ -2822,3 +2822,15 @@ pushes until the user is back.
      flicker.py scores each cell dark for one snapshot. Repeated renders of a snapshot are identical. The default lane at cap 60
      scores the same (19-28.5 in older runs); cap 30 bursts end before the rim arrives, which made it look lane-specific. No
      code change. Director merge (docs only; checked the lead's crops); no runs.
+374. **presstep: lights, grass bodies, sun entry and texture transforms follow the blend (interpolation phase 4)**
+     ([presstep.md](presstep.md)). A render-side keyed blend (Snapshot::PresentationTrack: three timed samples per key, the
+     rows' pair and alpha, the 1024-unit break) places Light Limit Fix's captured lights (Lane for a scene record, Main for a
+     live read), the local shadow cache's actors and Grass Collision's bodies per actor at presentation time. The row blend
+     also lerps the sun entry, so the cascades' caster test follows the drawn body. Texture transforms keep their last three
+     lane-step reads and lerp on the lane clock (a 0.25 jump draws the newest). Light/grass point minus body d2 at cap 30 +
+     lane 20: 6.8-8.4 -> 0.9-2.2; at defaults 5.0-5.6 -> 0.15-0.25; crowd-anim fps unchanged. Not blended: particle rows,
+     Advanced Skin's wetness waterline (shading rows have no clock), the engine's shadow-light choice; a blended shadow light
+     keeps its newest shadow projection. Director merge f8b99392b plus a C4459 rename the non-unity build caught. Merge check
+     (targeted; the lead ran interp-light, llf-local-shadows, lane-combat, forest-walk, first-person-switch, shadows-blend,
+     quick, mvec-turn, cadence-still, native-river, crowd-anim, guest and d3d11 quick): build, non-unity build, native-vulkan
+     interp-light at cap 30 + lane 20 (lights 1.8-3.3, grass 0.9-1.8 vs 6.7-8.2 newest); passed.
