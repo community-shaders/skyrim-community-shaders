@@ -1295,6 +1295,17 @@ public:
 	std::vector<uint8_t> contactPaletteBuilt;
 	uint contactSkinDrawsLast = 0;
 	uint contactCarriedLast = 0;
+	/** @brief World units a contact probe point may drift from the last capture before the contact map redraws. */
+	static constexpr float kContactHeldTolerance = 1.0f;
+	std::vector<uint32_t> contactHeldHandles;
+	std::vector<uint32_t> contactProbeHandles;
+	std::vector<float> contactHeldPoints;
+	std::vector<float> contactProbePoints;
+	uint32_t contactHeldPassClock = UINT32_MAX;
+	/** @brief Probes the contact inputs (center, root transforms and bounds, stamp bones); true when they match the last capture within kContactHeldTolerance. */
+	bool ContactInputsStatic();
+	/** @brief Makes the last probe the reference for ContactInputsStatic and records the pass clock it was captured at. */
+	void HoldContactInputs(uint32_t a_passClock);
 	struct ContactSkinAudit
 	{
 		const void* partition = nullptr;
