@@ -1,0 +1,174 @@
+# The player's height between lane steps (groundhold.md): uncapped, so main passes outrun the 60 Hz lane. The player stands, then
+# runs stall-walk's route at normal speed and at three times the speed, with a consecutive-frame burst in each part. The stall probe's
+# movement columns give the player's location and camera height per update: tools/cs-test/shake.py <run folder> reads the vertical
+# shake per segment. Compose it with a mode: native-vulkan+ground-run, guest+ground-run.
+extends = ["base"]
+
+[run]
+timing = true                # a timing run: it takes the lab's timing hold, so lab builds wait
+timeout_s = 300
+
+[cs]
+stall_probe = true
+
+[game]
+uncapped = true
+
+[saved_settings.Advanced]
+"Update Rate Cap" = 0
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 22997"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -27309"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -1276"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 296"
+
+# Standing, once the cells around the new place have loaded.
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "mark"
+arg = "stand"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "burst"
+arg = "stand:60"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "run"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "route"
+arg = "1:1300,-16900;-5997,-12870"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "burst"
+arg = "run:60"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "console"
+arg = "player.setav speedmult 300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.modav carryweight 1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 1
+do = "mark"
+arg = "fast"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "burst"
+arg = "fast:60"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "exit"
+
+[expect]
+reach = "world-ready"
+
+# Running moves every tile; the bursts are looked at, not scored.
+[expect.flicker]
+max_spike = 1000
+max_tiles = 10000

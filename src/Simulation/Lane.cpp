@@ -737,6 +737,56 @@ namespace Simulation::Lane
 
 		// ---- the player's main iteration ----
 
+		// The foot IK raycast DB (BGSFootIkRaycastInterfaceDB; its pointer is SE 514961 / AE 401101). It keeps one 0x38-byte entry per
+		// actor: the handle at +0x08, a free mark at +0x2E and at +0x30 the "foot IK holds the height" flag. The foot IK's ground
+		// raycasts set the flag during the actor's animation update. While it is set, the movement's bhkCharacterMoveFinishEvent handler
+		// (SE 0x140731a50 / AE 0x1407c8ca0) keeps the location's z instead of taking the controller's, and the 3D update's root motion
+		// (SE 0x1407314a0 / AE 0x1407c8560) adds the animation's motion instead of easing toward the controller. The Player animation job
+		// (SE 38099 / AE 39055) clears every flag (SE 0x1404e83d0 / AE 0x140542e40) right before the player's animation, so the player's
+		// movement and 3D update always read the flag its last animation set.
+		// Decoupled, the player's animation runs on the main thread every pass. The player's part of the clear runs with it
+		// (PlayerMovementAndAnimation), and the job's clear on a lane step leaves the player's flag alone (FootIk::Clear). The job's clear
+		// would otherwise reach the player between its animation and its next movement and 3D update.
+		namespace FootIk
+		{
+			std::atomic<std::uint32_t> g_playerHandle{ 0 };
+
+			/** @brief The player's flag in the DB, or null when the player has no entry. */
+			std::uint8_t* PlayerFlag()
+			{
+				const auto handle = g_playerHandle.load(std::memory_order_relaxed);
+				auto* db = *reinterpret_cast<std::uint8_t**>(REL::RelocationID(514961, 401101).address());
+				if (!db || !handle)
+					return nullptr;
+				auto* entries = *reinterpret_cast<std::uint8_t**>(db + 0x40);
+				const auto count = *reinterpret_cast<std::uint32_t*>(db + 0x50);
+				for (std::uint32_t i = 0; i < count; ++i) {
+					auto* entry = entries + i * 0x38;
+					if (entry[0x2E] == 0 && *reinterpret_cast<std::uint32_t*>(entry + 0x08) == handle)
+						return entry + 0x30;
+				}
+				return nullptr;
+			}
+
+			/** @brief The Player animation job's clear (SE 38099 / AE 39055 +0xB). Decoupled, the player's flag is kept. Job thread. */
+			struct Clear
+			{
+				static void thunk(void* a_db)
+				{
+					if (!g_chainDecoupled.load(std::memory_order_acquire)) {
+						func(a_db);
+						return;
+					}
+					auto* flag = PlayerFlag();
+					const std::uint8_t kept = flag ? *flag : 0;
+					func(a_db);
+					if (flag)
+						*flag = kept;
+				}
+				static inline REL::Relocation<decltype(thunk)> func;
+			};
+		}
+
 		/** @brief The player's movement and animation, as the movement and Player animation jobs run them. Main thread. */
 		void PlayerMovementAndAnimation()
 		{
@@ -755,7 +805,11 @@ namespace Simulation::Lane
 				void* vats = RE::VATS::GetSingleton();
 				move(player, *g_delta * (vats ? multiplier(vats) : 1.0f));
 			}
-			// The Player animation job's tail call (SE 40358 / AE 41371): the graph update and the pose, with its own gate.
+			// The Player animation job: the player's part of the foot IK clear, then the job's tail call (SE 40358 / AE 41371): the graph
+			// update and the pose, with its own gate.
+			FootIk::g_playerHandle.store(player->GetHandle().native_handle(), std::memory_order_relaxed);
+			if (auto* flag = FootIk::PlayerFlag())
+				*flag = 0;
 			using Animate = void (*)(RE::ProcessLists*);
 			static const auto animate = Fn<Animate>(40358, 41371);
 			animate(lists);
@@ -1781,61 +1835,6 @@ namespace Simulation::Lane
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		// The player's ground hold (shake.md). After a Havok step, the movement update sets the player's location from the character
-		// controller. The 3D update's first call (SE 39446 / AE 40522 +0x21: SE 0x1407314a0 / AE 0x1407c8560) then moves it on by the
-		// animation's motion, which on the ground points slightly down into it; the next step takes that part out again. Decoupled,
-		// several passes run between two steps, so the location sinks on every main-only pass and jumps back after the next step: a
-		// vertical saw at the lane's rate that the camera follows. On a decoupled pass, with the controller on the ground, the hold
-		// puts the location's height back on the controller's ground plane under its new x and y, as the step will.
-		// CS_SIM_LANE_GROUND=0 turns it off.
-		bool g_groundHold = true;
-		struct GroundStats
-		{
-			std::uint64_t held = 0, skipped = 0;
-			double sumLift = 0.0;
-			float maxLift = 0.0f;
-		} g_ground;  // main thread
-
-		struct PlayerRootMotion
-		{
-			static void thunk(RE::Actor* a_actor)
-			{
-				func(a_actor);
-				if (!g_groundHold || !g_pass.active || !g_pass.decoupled)
-					return;
-				auto* player = RE::PlayerCharacter::GetSingleton();
-				if (!player || a_actor != player)
-					return;
-				auto* controller = player->GetCharController();
-				if (!controller)
-					return;
-				const float* n = controller->supportNorm.quad.m128_f32;
-				if (controller->context.currentState != RE::hkpCharacterStateType::kOnGround || controller->flags.any(RE::CHARACTER_FLAGS::kNoSim) ||
-					n[2] < 0.7f) {
-					++g_ground.skipped;
-					return;
-				}
-				RE::hkVector4 feet;
-				controller->GetPosition(feet, true);
-				const float scale = RE::bhkWorld::GetWorldScaleInverse();
-				const float bx = feet.quad.m128_f32[0] * scale, by = feet.quad.m128_f32[1] * scale, bz = feet.quad.m128_f32[2] * scale;
-				auto& location = player->data.location;
-				// The ground plane through the controller's feet, under the location.
-				const float z = bz - (n[0] * (location.x - bx) + n[1] * (location.y - by)) / n[2];
-				const float lift = z - location.z;
-				// A larger gap is not this drift (a teleport, a step the controller has not taken yet): left to the engine.
-				if (std::abs(lift) > 4.0f) {
-					++g_ground.skipped;
-					return;
-				}
-				location.z = z;
-				++g_ground.held;
-				g_ground.sumLift += lift;
-				g_ground.maxLift = (std::max)(g_ground.maxLift, std::abs(lift));
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
 		// The shader timers' callback (SE 527658 / AE 414570): Main::GetShaderTimerValue. Its deltas (timers 1 and 3) are the main
 		// iteration's on a lane pass, so the wind timer and the shaders step once per pass by the pass's time.
 		using ShaderTimerFn = float (*)(std::int32_t, bool);
@@ -2155,13 +2154,14 @@ namespace Simulation::Lane
 		} };
 		// The player's parts in the frame jobs.
 		const Site playerAnim{ At(38099, 0x1B, 39055, 0x1B), 0xE9, "the Player animation job's tail call" };
+		const Site footIkClear{ At(38099, 0xB, 39055, 0xB), 0xE8, "the Player animation job's foot IK clear" };
 		const Site playerMove{ At(40296, 0x185, 41306, 0x189), 0xE8, "the player's movement job queue" };
 		const Site player3D{ At(38133, 0x183, 39089, 0x19B), 0xE8, "Non render-safe AI's player 3D update" };
 		const Site playerEquips{ At(38133, 0x196, 39089, 0x1AE), 0xE8, "Non render-safe AI's player equips" };
 		const Site player3DWait{ At(39446, 0xA1, 40522, 0xA1), 0xE8, "the player 3D update's stage wait" };
 
 		for (const auto& site : { clear, start, player, trees, w1, projectiles, hazards, casters, imageSpace, splatter, interfaceEffects, grid, tempEffects, finishProjectiles,
-				 tempNodes, timeManager, playerAnim, playerMove, player3D, playerEquips, player3DWait })
+				 tempNodes, timeManager, playerAnim, footIkClear, playerMove, player3D, playerEquips, player3DWait })
 			Opcode(site.at, site.op, site.name);
 		for (const auto& site : lists)
 			if (site.at)
@@ -2195,16 +2195,11 @@ namespace Simulation::Lane
 			stl::write_thunk_call<LaneCall<16>>(lists[5].at);
 		}
 		stl::write_thunk_jmp<PlayerInChain<0>>(playerAnim.at);
+		stl::write_thunk_call<FootIk::Clear>(footIkClear.at);
 		stl::write_thunk_call<PlayerInChain<1>>(playerMove.at);
 		stl::write_thunk_call<PlayerInChain<2>>(player3D.at);
 		stl::write_thunk_call<PlayerInChain<3>>(playerEquips.at);
 		stl::write_thunk_call<Player3DWait>(player3DWait.at);
-		g_groundHold = !Switches::Off("CS_SIM_LANE_GROUND");
-		if (g_groundHold) {
-			const auto rootMotion = At(39446, 0x21, 40522, 0x21);
-			Opcode(rootMotion, 0xE8, "the player 3D update's root motion");
-			stl::write_thunk_call<PlayerRootMotion>(rootMotion);
-		}
 		// First at the frame-job wait: the deferred time manager must run before the per-iteration sky and grass jobs read the delta.
 		if (!RenderGraph::Engine::MainTick::AddFirst("the simulation lane's sync point", AtFrameJobsJoined)) {
 			logger::error("[Lane] the frame-job wait is not hooked; the lane stays in lockstep");
@@ -2244,9 +2239,6 @@ namespace Simulation::Lane
 	{
 		return fmt::format("[Lane] totals: {} passes, {} lane steps, {} main-only; {} lane call sites skipped, {} player parts skipped in the frame jobs, {} step messages sent, {} texture transform flips undone, {} presents released stage 9 early",
 			g_totalPasses.load(), g_totalLane.load(), g_totalMainOnly.load(), g_skips.load(), g_chainSkips.load(), g_messages.load(), g_flipsUndone.load(), g_earlyStage9.load()) +
-		       (g_groundHold ? fmt::format("; ground hold: {} passes held, {} skipped (off the ground), mean lift {:.3f}, max {:.3f} units", g_ground.held,
-											g_ground.skipped, g_ground.held ? g_ground.sumLift / static_cast<double>(g_ground.held) : 0.0, g_ground.maxLift) :
-							   "") +
 		       (g_probing ? fmt::format("; hits: {} on the player, {} on others, {} by the player, {} by projectiles", g_hitProbe.onPlayer.load(), g_hitProbe.onNpcs.load(),
 										g_hitProbe.byPlayer.load(), g_hitProbe.byProjectile.load()) :
 							"");
