@@ -1,0 +1,96 @@
+# The player's shadow in the guard fight (shadowpose.md): the autoloaded save left to fight, 13:00, third person, the field of view
+# at 110 so the actors' shadows stay in frame while the camera swings, and eight 300-frame bursts 600 frames apart (about 5,000
+# frames). Look at the frames kept around each burst's worst spikes: a body shadow that loses its pose for a frame spikes there.
+# Compose it with a mode: native-vulkan+shadow-pose, guest+shadow-pose. Improved Camera is installed for the user; to run with it
+# in native, add --set 'game.mods_off=["Skyrim Engine Telemetry"]' (native-vulkan turns it off). Add --set dclf.shadow_skin_audit=true
+# for the per-slot audit of skinned casters ([DCLF] shadow skin audit).
+extends = ["base"]
+
+[run]
+timeout_s = 900
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "fov 110"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "burst"
+arg = "b1:300"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "burst"
+arg = "b2:300"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "burst"
+arg = "b3:300"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "burst"
+arg = "b4:300"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "burst"
+arg = "b5:300"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "burst"
+arg = "b6:300"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "burst"
+arg = "b7:300"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "burst"
+arg = "b8:300"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
