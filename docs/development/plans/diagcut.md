@@ -48,4 +48,18 @@ is the follow-up.
 
 ## Evidence
 
-See the report to main (runs, Release strings check, capture run).
+- Opt build, stage diagcut: guest-quick, native-quick, native-d3d12-quick passed (runs 1204-145917, 1204-150301, 1204-150346);
+  the start shots look right in all three. No `[VkTrace]` line: nothing hooked. The only unlisted-switch warning is
+  `CS_PACING_EXTERNAL_LIMIT` (above).
+- DCLF capture, native Vulkan, a 3 s window (run 1204-1510xx-diagcut-capture): the zip held 35 files with screenshot.png and the
+  shadows folder (sun.csv, slots.txt, audit.txt, three mask shots); the manifest notes no failure.
+- Release (CS_RELEASE_PROFILE, LTCG, unity on, Ninja; target CommunityShaders only, since the AIO target needs DXVK's DLLs) links.
+  The DLL is 53.8 MB against Opt's 68.2 MB. Its PDB has none of StallProbe::OnPresent, InstallLookHops, EngineZones::Install,
+  PoseWatch::OnItem, GpuEventTimers::OnPresent, PassSkipDrawIndexed, SpillLab::Command, Census::InstallGameHooks,
+  GpuCounters::RequestCapture, Trace::Start, RegisterGenericCommands, StepBurst; it has the capture (DrawControls,
+  RunSceneLaneWork, SunWatch, RequestCapture). The DLL has none of the log strings `[StallProbe]`, `[EngineZones]`, `[PoseWatch]`,
+  `[SpillLab]`, `texture-census`, the CS_TEST_CRASH/HANG warnings, `[TEST] burst`, `[GPA]`, `queued command`; it keeps
+  `[DCLF] capture ... written to` and `shadows/sun.csv`. Strings left on purpose: switch descriptions in the registry, the GPU
+  counter panel's description, GpuTimingSource's `[GpuEvents] graph` lines (that path is dead in Release: it needs
+  GpuEventTimers::Requested).
+- switches.json regenerated from the stage's dump (two descriptions changed).
