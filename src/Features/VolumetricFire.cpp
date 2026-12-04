@@ -913,6 +913,7 @@ void VolumetricFire::GameReset()
 	tracked.clear();
 	logged.clear();
 	budgetLogged.clear();
+	coverLogged.clear();
 	scanCountdown = 0;
 	work.clear();
 	retry.clear();
@@ -1179,6 +1180,8 @@ void VolumetricFire::ResolveCover()
 	int covered = 0;
 	for (const auto id : ids) {
 		auto& fire = tracked[id];
+		std::string shares;
+		bool anyShare = false;
 		for (auto& v : fire.volumes) {
 			// how much of this copy the kept copies of other fires cover together (two references' copies on one hearth
 			// interleave: none covers a copy alone, but together they do)
@@ -1188,13 +1191,34 @@ void VolumetricFire::ResolveCover()
 					coveredShare += inside(v, *k.v);
 			}
 			v.covered = coveredShare > detection.coverOverlap;
+			shares += std::format("{}{:.2f}", shares.empty() ? "" : " ", coveredShare);
+			anyShare = anyShare || coveredShare > 0.0f;
 		}
+		if (anyShare && coverLogged.insert(id).second)
+			logger::info("[VolumetricFire] fire {:08X}: its copies covered by other fires' kept copies {} (not drawn above {:.2f})", id, shares, detection.coverOverlap);
 		for (auto& v : fire.volumes) {
 			if (v.covered)
 				covered++;
 			else
 				kept.push_back({ id, &v });
 		}
+	}
+	// the overlap gain: how much of each drawn copy's flame (its footprint, about half its box) the other drawn copies'
+	// flames overlap - the brightness is shared out once here, never per frame
+	auto flameOverlap = [](const Tracked::Volume& a, const Tracked::Volume& b) {
+		const float ha = 0.25f * std::min(a.size.x, a.size.y), hb = 0.25f * std::min(b.size.x, b.size.y);
+		const float ox = std::max(0.0f, std::min(a.bottom.x + ha, b.bottom.x + hb) - std::max(a.bottom.x - ha, b.bottom.x - hb));
+		const float oy = std::max(0.0f, std::min(a.bottom.y + ha, b.bottom.y + hb) - std::max(a.bottom.y - ha, b.bottom.y - hb));
+		const float oz = std::max(0.0f, std::min(a.bottom.z + a.size.z, b.bottom.z + b.size.z) - std::max(a.bottom.z, b.bottom.z));
+		return (ox * oy) / std::max(4.0f * ha * ha, 1.0f) * oz / std::max(a.size.z, 1.0f);
+	};
+	for (const auto& a : kept) {
+		float overlap = 0.0f;
+		for (const auto& b : kept) {
+			if (b.v != a.v)
+				overlap += flameOverlap(*a.v, *b.v);
+		}
+		const_cast<Tracked::Volume*>(a.v)->overlapGain = 1.0f / (1.0f + overlap);
 	}
 	if (covered && coveredLogged.insert(covered).second)
 		logger::info("[VolumetricFire] {} volume(s) not drawn: inside another fire's (stacked references, the lower FormID kept)", covered);
@@ -1309,7 +1333,7 @@ void VolumetricFire::DrawFires()
 			d.size = { v.size.x * sizeScale, v.size.y * sizeScale, v.size.z * sizeScale };
 			d.yaw = v.yaw;
 			d.phase = v.phase;
-			d.gain = v.gain;
+			d.gain = v.gain * v.overlapGain;
 			d.isSmall = fire.torch;
 			d.fadeLo = v.fadeLo;
 			d.fadeHi = v.fadeHi;
@@ -1357,7 +1381,8 @@ void VolumetricFire::DrawFires()
 	int smallKept = 0, largeKept = 0, volumesKept = 0;
 	float coverKept = 0.0f;
 	// the march's cost goes with the pixels a box covers times its steps: a finer step counts for more
-	const float stepCost = kStepVox[1] / kStepVox[std::clamp(settings.Quality, 0, 3)] * (settings.HalfResolution ? 0.25f : 1.0f);
+	// (a quarter of the pixels at half resolution, but the upsample and the per-copy setup stay: about 0.3 of the cost)
+	const float stepCost = kStepVox[1] / kStepVox[std::clamp(settings.Quality, 0, 3)] * (settings.HalfResolution ? 0.3f : 1.0f);
 	const float screenArea = std::max(dyn.x * dyn.y, 1.0f);
 	for (auto& u : units) {
 		// a kind whose frames are not resident yet (its load is running) keeps the mesh flames until they are
@@ -1365,24 +1390,25 @@ void VolumetricFire::DrawFires()
 		for (size_t i = 0; draw && i < u.draws.size(); i++)
 			draw = KindReady(u.draws[i].kind);
 		// the scene budget (fires only): a stacked hall stays within it, the farther fires keep their mesh flames
-		// (a fire's copies are marched in one box: its cost is that box's screen rectangle)
+		// the estimate: each copy's screen rectangle (its own box is marched) times the step cost, in screens
 		float cover = 0.0f;
 		const bool kindsReady = draw;
 		if (draw && !u.isSmall) {
-			LONG l = LONG_MAX, tp = LONG_MAX, r = LONG_MIN, b = LONG_MIN;
 			for (auto& d : u.draws) {
 				D3D11_RECT rect{};
 				const float c = std::cos(d.yaw), s = std::sin(d.yaw);
 				if (screenRect({ d.bottom.x - eye.x, d.bottom.y - eye.y, d.bottom.z - eye.z, c }, d.size, c, s, rect))
-					l = std::min(l, rect.left), tp = std::min(tp, rect.top), r = std::max(r, rect.right), b = std::max(b, rect.bottom);
+					cover += static_cast<float>((rect.right - rect.left) * (rect.bottom - rect.top)) / screenArea * stepCost;
 			}
-			if (r > l && b > tp)
-				cover = static_cast<float>((r - l) * (b - tp)) / screenArea * stepCost;
 			const bool first = largeKept == 0;
 			draw = first || (volumesKept + static_cast<int>(u.draws.size()) <= settings.MaxVolumes && coverKept + cover <= settings.MaxCover);
-			if (!draw && kindsReady && u.fires.size() && budgetLogged.insert(u.draws.front().fireId).second)
+			const RE::FormID fid = u.draws.front().fireId;
+			if (!draw && kindsReady && budgetLogged.insert(fid).second)
 				logger::info("[VolumetricFire] fire {:08X} keeps its mesh flames: over the scene budget ({} of {} volumes, cover {:.2f} + {:.2f} of {:.2f})",
-					u.draws.front().fireId, volumesKept, settings.MaxVolumes, coverKept, cover, settings.MaxCover);
+					fid, volumesKept, settings.MaxVolumes, coverKept, cover, settings.MaxCover);
+			else if (draw && budgetLogged.erase(fid))
+				logger::info("[VolumetricFire] fire {:08X} drawn again: within the scene budget ({} of {} volumes, cover {:.2f} + {:.2f} of {:.2f})",
+					fid, volumesKept, settings.MaxVolumes, coverKept, cover, settings.MaxCover);
 		}
 		if (draw) {
 			draws.insert(draws.end(), u.draws.begin(), u.draws.end());
@@ -1418,7 +1444,9 @@ void VolumetricFire::DrawFires()
 	};
 	std::vector<March> marches;
 	for (auto& d : draws) {  // far to near
-		if (marches.empty() || marches.back().copies.front()->fire != d.fire || marches.back().kind != d.kind || marches.back().copies.size() >= kMaxCopies) {
+		// each copy marched in its own box (one box around a fire's copies marched mostly empty air: about 3x the cost) and
+		// at its own point of the loop (copies sharing one frame pulsed together)
+		{
 			March m;
 			m.kind = d.kind;
 			m.speed = d.speed;
@@ -1517,8 +1545,16 @@ void VolumetricFire::DrawFires()
 			data.CopyC[i] = { kind.resolution.z * kind.voxelCm / std::max(d.size.z, 1.0f), d.gain, 0.0f, 0.0f };
 		}
 		const float3 size{ hi.x - lo.x, hi.y - lo.y, hi.z - lo.z };
-		data.BoxCenter = { 0.5f * (lo.x + hi.x) - eye.x, 0.5f * (lo.y + hi.y) - eye.y, lo.z - eye.z, 1.0f };
-		data.BoxSize = { size.x, size.y, size.z, 0.0f };
+		// the march's box: a single copy's own (turned) box, else the box around the copies (world axes)
+		const bool single = m.copies.size() == 1;
+		const auto& d0 = *m.copies.front();
+		const float c0 = single ? std::cos(d0.yaw) : 1.0f, s0 = single ? std::sin(d0.yaw) : 0.0f;
+		const float3 boxSize = single ? d0.size : size;
+		if (single)
+			data.BoxCenter = { d0.bottom.x - eye.x, d0.bottom.y - eye.y, d0.bottom.z - eye.z, c0 };
+		else
+			data.BoxCenter = { 0.5f * (lo.x + hi.x) - eye.x, 0.5f * (lo.y + hi.y) - eye.y, lo.z - eye.z, 1.0f };
+		data.BoxSize = { boxSize.x, boxSize.y, boxSize.z, s0 };
 		data.VolRes = { kind.resolution.x, kind.resolution.y, kind.resolution.z, 0.0f };
 		data.Screen = { target.x, target.y, 1.0f / target.x, 1.0f / target.y };
 		for (int i = 0; i < 8; i++)
@@ -1537,7 +1573,7 @@ void VolumetricFire::DrawFires()
 		const int quality = m.isSmall ? 0 : std::clamp(settings.Quality, 0, 3);
 		data.P[6].x = kStepVox[quality];
 		// enough steps for the whole box's diagonal at that step: the flame tops are never cut off
-		const float diagonal = std::sqrt(size.x * size.x + size.y * size.y + size.z * size.z);
+		const float diagonal = std::sqrt(boxSize.x * boxSize.x + boxSize.y * boxSize.y + boxSize.z * boxSize.z);
 		data.P[6].y = std::clamp(diagonal / std::max(kStepVox[quality] * voxel, 1e-3f) + 8.0f, kMaxSteps[quality], 1024.0f);
 		if (m.isSmall)
 			data.P[4].w = 0.0f;
@@ -1550,7 +1586,7 @@ void VolumetricFire::DrawFires()
 
 		// the box's screen rectangle (the whole screen when a corner is behind the camera), in the target's pixels
 		D3D11_RECT rect{};
-		if (!screenRect(data.BoxCenter, size, 1.0f, 0.0f, rect))
+		if (!screenRect(data.BoxCenter, boxSize, c0, s0, rect))
 			continue;  // off screen
 		if (half)
 			rect = { rect.left / 2, rect.top / 2, (rect.right + 1) / 2, (rect.bottom + 1) / 2 };

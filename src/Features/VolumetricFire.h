@@ -76,8 +76,8 @@ struct VolumetricFire : Feature
 		float DarkShading = 1.0f;       // the cool flame's extra absorption (CoolAbsorb) scaled: darker tongues against a bright scene
 		// the scene's budget (fires, not torches): volumes drawn, and the screen they cover (in screens, at Medium's step; a
 		// finer quality counts more) - the nearest fires first, the rest keep their mesh flames
-		int MaxVolumes = 24;
-		float MaxCover = 0.35f;
+		int MaxVolumes = 32;
+		float MaxCover = 0.7f;
 		bool HalfResolution = true;  // march at half resolution, then a depth-aware upsample onto the scene
 	} settings;
 
@@ -175,6 +175,9 @@ struct VolumetricFire : Feature
 			// another fire's volume already covers this spot (stacked references: Embers XD places several on one pit) - not
 			// drawn; decided when a fire's 3D loads or goes, the lower FormID kept
 			bool covered = false;
+			// the copy's share of brightness where its neighbours' flames overlap it (1 / (1 + the overlap)): a pit's copies
+			// do not add up to white, a single flame keeps its full strength; set with covered
+			float overlapGain = 1.0f;
 		};
 		std::vector<Volume> volumes;
 		RE::NiPoint3 centre{};    // the volumes' middle: the fire's distance
@@ -263,7 +266,8 @@ struct VolumetricFire : Feature
 	winrt::com_ptr<ID3D11Texture2D> fireTexture = nullptr;       // the fires at half resolution: rgb light, a transmittance
 	winrt::com_ptr<ID3D11RenderTargetView> fireRTV = nullptr;
 	winrt::com_ptr<ID3D11ShaderResourceView> fireSRV = nullptr;
-	std::unordered_set<RE::FormID> budgetLogged;  // fires the scene budget left on their mesh flames, logged once
+	std::unordered_set<RE::FormID> budgetLogged;  // fires the scene budget left on their mesh flames (logged; logged again when back)
+	std::unordered_set<RE::FormID> coverLogged;   // fires whose copies' cover by other fires was logged
 	winrt::com_ptr<ID3D11SamplerState> volumeSampler = nullptr;
 	winrt::com_ptr<ID3D11BlendState> blendState = nullptr;
 	winrt::com_ptr<ID3D11RasterizerState> rasterState = nullptr;
