@@ -19,12 +19,12 @@ namespace Snapshot::FrameCamera
 {
 	namespace
 	{
-		/** @brief A camera sample the blend holds, with its game-driven heading (LateLook::LookCamera::gameYaw; run 0: unknown). */
+		/** @brief A camera sample the blend holds, with its game-driven turn (LateLook::LookCamera::gameTurn; run 0: unknown). */
 		struct Pose
 		{
 			CameraSample sample{};
-			std::uint64_t yawRun = 0;
-			double gameYaw = 0.0;
+			std::uint64_t turnRun = 0;
+			std::array<double, 2> gameTurn{};  // heading, elevation
 		};
 
 		/** @brief The render side's frame camera. Render owner. */
@@ -193,23 +193,6 @@ namespace Snapshot::FrameCamera
 			++count;
 		}
 
-		/** @brief A turn of a_angle radians about world up (positive turns right, as late look turns). */
-		RE::NiMatrix3 Heading(float a_angle)
-		{
-			const float c = std::cos(a_angle), s = std::sin(a_angle);
-			RE::NiMatrix3 m;
-			m.entry[0][0] = c;
-			m.entry[0][1] = s;
-			m.entry[0][2] = 0.0f;
-			m.entry[1][0] = -s;
-			m.entry[1][1] = c;
-			m.entry[1][2] = 0.0f;
-			m.entry[2][0] = 0.0f;
-			m.entry[2][1] = 0.0f;
-			m.entry[2][2] = 1.0f;
-			return m;
-		}
-
 		RE::NiPoint3 Lerp(const RE::NiPoint3& a_a, const RE::NiPoint3& a_b, float a_t)
 		{
 			return a_a + (a_b - a_a) * a_t;
@@ -290,9 +273,9 @@ namespace Snapshot::FrameCamera
 		/**
 		* @brief The presentation blend of the camera (presentation-interpolation.md, section 3): a_view, the newest snapshot's camera, is
 		* placed between the two main-pass samples around the main clock's presentation time. Rotation is the newest's turned back by the
-		* game-driven heading (LateLook::LookCamera::gameYaw) the newest holds beyond the blended pair, so the game's turns blend like the
-		* position while the look input's part stays the newest's (late look adds what came after it next). A locked state blends
-		* position and rotation. a_pivot gets the blended third-person pivot for late look's orbit. False when the newest is drawn as it
+		* game-driven turn (LateLook::LookCamera::gameTurn, heading and elevation) the newest holds beyond the blended pair, so the game's
+		* turns blend like the position while the look input's part stays the newest's (late look adds what came after it next; without
+		* late look it steps with the snapshots). A locked state blends position and rotation. a_pivot gets the blended third-person pivot for late look's orbit. False when the newest is drawn as it
 		* is.
 		*/
 		bool Place(RenderCamera& a_render, const FrameSnapshot& a_snapshot, CameraView& a_view, RE::NiPoint3& a_pivot, bool& a_hasPivot)
@@ -307,13 +290,21 @@ namespace Snapshot::FrameCamera
 				return false;
 			// A snapshot after a jump pairs from its own camera on: its previous sample is from before the jump (it repeats without
 			// HistoryBreak).
-			// The heading's game-driven part: the previous sample's is the newest's less its step, when both are in one run.
+			// The game-driven turn: the previous sample's is the newest's less its step, when both are in one run.
 			const auto* look = a_snapshot.Block<CameraLatency::LateLook::LookCamera>();
-			const Pose newest{ a_snapshot.camera, look ? look->gameYawRun : 0, look ? look->gameYaw : 0.0 };
-			const bool previousInRun = look && look->gameYawPrevious != 0 && look->gameYawPrevious == a_snapshot.previousCamera.id;
+			Pose newest{ a_snapshot.camera };
+			Pose previous{ a_snapshot.previousCamera };
+			if (look) {
+				newest.turnRun = look->gameTurnRun;
+				newest.gameTurn = look->gameTurn;
+				if (look->gameTurnPrevious != 0 && look->gameTurnPrevious == a_snapshot.previousCamera.id) {
+					previous.turnRun = look->gameTurnRun;
+					previous.gameTurn = { look->gameTurn[0] - look->gameTurnStep[0], look->gameTurn[1] - look->gameTurnStep[1] };
+				}
+			}
 			const auto& events = a_snapshot.events;
 			if (!events.Has(Event::CameraCut) && !events.Has(Event::Teleport) && !events.Has(Event::LoadStarted) && !events.Has(Event::FirstAfterLoad))
-				AddPose(a_render, { a_snapshot.previousCamera, previousInRun ? newest.yawRun : 0, previousInRun ? look->gameYaw - look->gameYawStep : 0.0 });
+				AddPose(a_render, previous);
 			AddPose(a_render, newest);
 			const auto count = a_render.poseCount;
 			if (count < 2)
@@ -341,11 +332,14 @@ namespace Snapshot::FrameCamera
 			const auto jump = eb - ea;
 			if (jump.x * jump.x + jump.y * jump.y + jump.z * jump.z > kMaxBlendDistance * kMaxBlendDistance)
 				return false;
-			// The game-driven heading at the presentation time, against the newest's: the newest rotation turns back by the difference.
-			if (now.mode != CameraMode::Locked && newest.yawRun != 0 && pa.yawRun == newest.yawRun && pb.yawRun == newest.yawRun) {
-				const double behind = newest.gameYaw - (pa.gameYaw + (pb.gameYaw - pa.gameYaw) * alpha);
-				if (std::abs(behind) <= CameraLatency::LateLook::kMaxGameYawBlend && std::abs(behind) > 1e-7)
-					a_view.rotation = Heading(static_cast<float>(-behind)) * a_view.rotation;
+			// The game-driven turn at the presentation time, against the newest's: the newest rotation turns back by the difference.
+			if (now.mode != CameraMode::Locked && newest.turnRun != 0 && pa.turnRun == newest.turnRun && pb.turnRun == newest.turnRun) {
+				std::array<double, 2> behind{};
+				for (std::size_t k = 0; k < 2; ++k)
+					behind[k] = newest.gameTurn[k] - (pa.gameTurn[k] + (pb.gameTurn[k] - pa.gameTurn[k]) * alpha);
+				const double angle = std::sqrt(behind[0] * behind[0] + behind[1] * behind[1]);
+				if (angle <= CameraLatency::LateLook::kMaxGameTurnBlend && angle > 1e-7)
+					a_view.rotation = CameraLatency::LateLook::Turn(a_view.rotation, static_cast<float>(-behind[0]), static_cast<float>(-behind[1]));
 			}
 			switch (now.mode) {
 			case CameraMode::ThirdPerson:

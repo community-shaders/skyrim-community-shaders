@@ -45,13 +45,13 @@ namespace CameraLatency::LateLook
 			// Elevation a count of y, learned from the snapshots: [0] the heading path, [1] free rotation. 0 until known.
 			std::array<float, 2> pitchGain{};
 			bool upBlocked = false, downBlocked = false;
-			// The game-driven heading's run (LookCamera::gameYaw): the last capture's values while it followed look input.
-			bool yawKnown = false;
-			bool yawThird = false, yawFree = false;
-			float yaw = 0.0f, yawPerCount = 0.0f;
-			double countsX = 0.0;
-			std::uint64_t yawId = 0, yawRun = 0, nextRun = 1;
-			double gameYaw = 0.0;
+			// The game-driven turn's run (LookCamera::gameTurn): the last capture's values while it followed look input.
+			bool turnKnown = false;
+			bool turnThird = false, turnFree = false;
+			float yaw = 0.0f, elevation = 0.0f, yawPerCount = 0.0f;
+			InputTap::TapCounts counts{};
+			std::uint64_t turnId = 0, turnRun = 0, nextRun = 1;
+			std::array<double, 2> gameTurn{};
 		};
 
 		GameSide& Game()
@@ -199,40 +199,57 @@ namespace CameraLatency::LateLook
 		}
 
 		/**
-		* @brief Splits the capture's heading change into the look input's part and the game's: the game's is the change the counts
-		* consumed since the previous capture do not explain (the residual monitor's prediction). Game thread, after the gains are set.
+		* @brief Splits the capture's turn into the look input's part and the game's, for heading and elevation alike: the game's is the
+		* change the counts consumed since the previous capture do not explain. Game thread, after the gains are set and before LearnPitch
+		* takes this capture into the pitch gain (the split uses the gain the previous captures gave).
 		*/
-		void SplitHeading(LookCamera& a_block, bool a_follows, std::uint64_t a_id)
+		void SplitTurn(LookCamera& a_block, bool a_follows, std::uint64_t a_id)
 		{
 			auto& game = Game();
 			if (!a_follows) {
-				game.yawKnown = false;
+				game.turnKnown = false;
 				return;
 			}
-			double step = 0.0;
-			bool continues = game.yawKnown && game.yawThird == a_block.thirdPerson && game.yawFree == a_block.freeRotation;
+			std::array<double, 2> step{};
+			bool continues = game.turnKnown && game.turnThird == a_block.thirdPerson && game.turnFree == a_block.freeRotation;
 			if (continues) {
-				step = Wrap(a_block.yaw - game.yaw) - (a_block.consumed.x - game.countsX) * game.yawPerCount;
-				continues = std::abs(step) <= kMaxGameYawBlend;
+				step[0] = Wrap(a_block.yaw - game.yaw) - (a_block.consumed.x - game.counts.x) * game.yawPerCount;
+				const double countsY = a_block.consumed.y - game.counts.y;
+				const double moved = a_block.elevation - game.elevation;
+				const double gain = game.pitchGain[a_block.freeRotation ? 1 : 0];
+				if (std::abs(countsY) >= 1.0 && gain == 0.0) {
+					// Pitch input whose elevation per count is not learned yet: the split is unknown, so the run starts again.
+					continues = false;
+				} else {
+					const double input = countsY * gain;
+					step[1] = moved - input;
+					// A pitch limit cut the input short (the camera moved less than the input asks, the same way or not at all): the
+					// game added no turn of its own.
+					if (input != 0.0 && step[1] * input < 0.0 && moved * input >= 0.0)
+						step[1] = 0.0;
+				}
+				continues = continues && std::sqrt(step[0] * step[0] + step[1] * step[1]) <= kMaxGameTurnBlend;
 			}
 			if (continues) {
-				game.gameYaw += step;
-				a_block.gameYawPrevious = game.yawId;
+				game.gameTurn[0] += step[0];
+				game.gameTurn[1] += step[1];
+				a_block.gameTurnPrevious = game.turnId;
 			} else {
-				game.yawRun = game.nextRun++;
-				game.gameYaw = 0.0;
-				step = 0.0;
+				game.turnRun = game.nextRun++;
+				game.gameTurn = {};
+				step = {};
 			}
-			a_block.gameYawRun = game.yawRun;
-			a_block.gameYaw = game.gameYaw;
-			a_block.gameYawStep = step;
-			game.yawKnown = true;
-			game.yawThird = a_block.thirdPerson;
-			game.yawFree = a_block.freeRotation;
+			a_block.gameTurnRun = game.turnRun;
+			a_block.gameTurn = game.gameTurn;
+			a_block.gameTurnStep = step;
+			game.turnKnown = true;
+			game.turnThird = a_block.thirdPerson;
+			game.turnFree = a_block.freeRotation;
 			game.yaw = a_block.yaw;
+			game.elevation = a_block.elevation;
 			game.yawPerCount = a_block.yawPerCount;
-			game.countsX = a_block.consumed.x;
-			game.yawId = a_id;
+			game.counts = a_block.consumed;
+			game.turnId = a_id;
 		}
 
 		void Capture(Snapshot::Builder& a_builder)
@@ -248,7 +265,7 @@ namespace CameraLatency::LateLook
 			if (view.valid)
 				Angles(view.rotation, block.yaw, block.elevation);
 			RE::ThirdPersonState* third = nullptr;
-			// The gains are taken whenever the camera follows look input: the presentation blend splits the heading with them even
+			// The gains are taken whenever the camera follows look input: the presentation blend splits the turn with them even
 			// while late look is off.
 			const LookLock follows = Classify(snapshot, latch, block.thirdPerson, third);
 			block.lock = settings.LateLook.Adopted() ? follows : LookLock::Off;
@@ -277,7 +294,7 @@ namespace CameraLatency::LateLook
 					}
 				}
 			}
-			SplitHeading(block, follows == LookLock::None, snapshot.id);
+			SplitTurn(block, follows == LookLock::None, snapshot.id);
 			LearnPitch(block);
 			a_builder.Set(block);
 		}
@@ -298,6 +315,30 @@ namespace CameraLatency::LateLook
 			m.entry[2][1] = t * y * z + s * x;
 			m.entry[2][2] = c + t * z * z;
 			return m;
+		}
+
+		/** @brief The turn Turn applies to a_rotation: elevation about its right axis, then heading about world up. Identity without a right axis. */
+		RE::NiMatrix3 TurnMatrix(const RE::NiMatrix3& a_rotation, float a_yaw, float a_elevation)
+		{
+			// Elevation about the camera's right axis (its local Z, the view's x), then heading about world up.
+			const auto& r = a_rotation.entry;
+			RE::NiPoint3 right{ r[0][2], r[1][2], r[2][2] };
+			const float length = std::sqrt(right.x * right.x + right.y * right.y + right.z * right.z);
+			if (length < 1e-6f)
+				return RE::NiMatrix3{};
+			right = { right.x / length, right.y / length, right.z / length };
+			RE::NiMatrix3 heading;
+			const float c = std::cos(a_yaw), s = std::sin(a_yaw);
+			heading.entry[0][0] = c;
+			heading.entry[0][1] = s;
+			heading.entry[0][2] = 0.0f;
+			heading.entry[1][0] = -s;
+			heading.entry[1][1] = c;
+			heading.entry[1][2] = 0.0f;
+			heading.entry[2][0] = 0.0f;
+			heading.entry[2][1] = 0.0f;
+			heading.entry[2][2] = 1.0f;
+			return heading * AxisRotation(right, a_elevation);
 		}
 
 		/** @brief The residual monitor: a new snapshot's camera against the one the previous snapshot and the counts between them predict. */
@@ -440,6 +481,11 @@ namespace CameraLatency::LateLook
 			InputTap::ConsumeVirtual({ static_cast<double>(a_x), static_cast<double>(a_y) });
 	}
 
+	RE::NiMatrix3 Turn(const RE::NiMatrix3& a_rotation, float a_yaw, float a_elevation)
+	{
+		return TurnMatrix(a_rotation, a_yaw, a_elevation) * a_rotation;
+	}
+
 	bool Correct(const Snapshot::FrameSnapshot& a_snapshot, bool a_historyBreak, const Snapshot::CameraView& a_view, Snapshot::CameraView& a_out,
 		const RE::NiPoint3* a_pivot)
 	{
@@ -480,26 +526,10 @@ namespace CameraLatency::LateLook
 		if (std::abs(yaw) < 1e-6f && std::abs(elevation) < 1e-6f)
 			return false;
 
-		// Elevation about the camera's right axis (its local Z, the view's x), then heading about world up.
 		const auto& r = a_view.rotation.entry;
-		RE::NiPoint3 right{ r[0][2], r[1][2], r[2][2] };
-		const float length = std::sqrt(right.x * right.x + right.y * right.y + right.z * right.z);
-		if (length < 1e-6f)
+		if (r[0][2] * r[0][2] + r[1][2] * r[1][2] + r[2][2] * r[2][2] < 1e-12f)
 			return false;
-		right = { right.x / length, right.y / length, right.z / length };
-		RE::NiMatrix3 heading;
-		const float c = std::cos(yaw), s = std::sin(yaw);
-		heading.entry[0][0] = c;
-		heading.entry[0][1] = s;
-		heading.entry[0][2] = 0.0f;
-		heading.entry[1][0] = -s;
-		heading.entry[1][1] = c;
-		heading.entry[1][2] = 0.0f;
-		heading.entry[2][0] = 0.0f;
-		heading.entry[2][1] = 0.0f;
-		heading.entry[2][2] = 1.0f;
-		const auto turn = heading * AxisRotation(right, elevation);
-
+		const auto turn = TurnMatrix(a_view.rotation, yaw, elevation);
 		a_out = a_view;
 		a_out.rotation = turn * a_view.rotation;
 		if (block->orbit) {
@@ -535,7 +565,7 @@ namespace CameraLatency::LateLook
 		const auto& feature = globals::features::cameraLatencyFix;
 		if (!native || !feature.loaded)
 			return 0.0f;
-		const float blend = Snapshot::PresentationClock::Enabled() ? kMaxGameYawBlend : 0.0f;
+		const float blend = Snapshot::PresentationClock::Enabled() ? kMaxGameTurnBlend : 0.0f;
 		if (!feature.settings.LateLook.Adopted())
 			return blend;
 		return std::max(blend, std::clamp(feature.settings.MaxCorrectionDegrees.Adopted(), 0.0f, 30.0f) / kDegrees);

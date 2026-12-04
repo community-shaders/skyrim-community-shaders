@@ -287,7 +287,9 @@ namespace Snapshot::SideEffects
 		}
 
 		// Late look's turn of a drawn view is input that came after the capture: about the view's turn over the last update, a few
-		// times over (the snapshot's yaw is through the previous update's poll). The pre-cull widens by that, capped by the guard.
+		// times over (the snapshot's yaw is through the previous update's poll). The presentation blend draws the game-driven heading and
+		// elevation up to one update's turn behind. The pre-cull widens by that on every side, capped by the guard. The turn is the view
+		// direction's angle, so pitch counts as well as yaw.
 		constexpr float kTurnScale = 3.0f;
 		constexpr float kDegrees = 180.0f / std::numbers::pi_v<float>;
 		constexpr float kTurnMargin = 0.5f / kDegrees;  // half a degree
