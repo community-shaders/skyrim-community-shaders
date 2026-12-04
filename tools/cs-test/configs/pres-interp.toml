@@ -1,6 +1,6 @@
 # Presentation interpolation (plans/presinterp.md): the autoloaded save's place at 13:00, time stopped, AI off. A still burst first
 # (grass and tree wind move on every Present). In third person and
-# then in first person with a sword drawn: a game-driven pitch sweep (player.setangle x in half-degree steps two frames apart), a
+# then in first person with a sword drawn: a game-driven pitch sweep (player.setangle x in half-degree steps a frame apart), a
 # game-driven yaw sweep (setangle z), then an input-driven turn through the input thread ("mouse rate", which late look sees), a
 # 60-frame burst in each and a "mark" before each. With the stall probe on, stall-renders.csv has each Present's drawn yaw and pitch:
 # game-driven pitch and yaw move on every Present, and input-driven look moves on every Present with late look on and steps with
@@ -146,199 +146,199 @@ arg = "t-pitch:60"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -8"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -7.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -7"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -6.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -6"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -5.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -4.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -4"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -3.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -3"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -2.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -2"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -1.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -1"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -0.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 0"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 0.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 1"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 1.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 2"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 2.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 3"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 3.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 4"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 4.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 5.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 6"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 6.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 7"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 7.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 8"
 
@@ -356,199 +356,199 @@ arg = "t-yaw:60"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 200"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 200.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 201"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 201.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 202"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 202.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 203"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 203.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 204"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 204.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 205"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 205.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 206"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 206.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 207"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 207.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 208"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 208.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 209"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 209.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 210"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 210.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 211"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 211.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 212"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 212.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 213"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 213.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 214"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 214.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 215"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 215.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 216"
 
@@ -632,199 +632,199 @@ arg = "f-pitch:60"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -8"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -7.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -7"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -6.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -6"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -5.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -4.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -4"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -3.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -3"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -2.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -2"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -1.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -1"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x -0.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 0"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 0.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 1"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 1.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 2"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 2.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 3"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 3.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 4"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 4.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 5.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 6"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 6.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 7"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 7.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle x 8"
 
@@ -842,199 +842,199 @@ arg = "f-yaw:60"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 200"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 200.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 201"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 201.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 202"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 202.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 203"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 203.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 204"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 204.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 205"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 205.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 206"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 206.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 207"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 207.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 208"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 208.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 209"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 209.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 210"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 210.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 211"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 211.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 212"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 212.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 213"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 213.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 214"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 214.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 215"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 215.5"
 
 [[steps]]
 at = "previous"
-frames = 2
+frames = 1
 do = "console"
 arg = "player.setangle z 216"
 
