@@ -30,6 +30,8 @@ These fixes are merged. Each still needs the check named.
     camera, so late look's pitch tilted every reflection; fixed. The lab did not reproduce the user's slide before or after that
     fix (late look, interpolation and DLSS each checked). **Check (user):** the river at distance with a pitch, third person,
     DLSS at about 2x the update rate. If it still slides, a short screen recording tells which layer moves.
+    presinterp2: slow input pitch now moves late look from the first count, and the water scroll and timer are presented; the
+    lab's third-person river bursts show the reflections and the bank moving together on every Present.
 -   **Stood-in BSTreeNode trees on the tree manager's list** (`TreeAnimation`, `skyrim-engine-notes.md`, "Tree manager list
     (T7b5)"). DCLF writes each stood-in tree's multibound result around the list's loop. **Check:** the `tree animation list`
     line's "loops given DCLF's verdicts" above 0. **Blocked:** the test load order has no `BSTreeNode` (its trees are Nature of
@@ -46,6 +48,9 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Native presentation interpolation, round 2: late look never learned its pitch gain from slow input (under one count of y an
+    update), so input pitch stepped at the update rate; the water normal scroll and reflection timer held on repeats: decision TBD,
+    `plans/presinterp2.md`. Left: FrameValues onto `Presented` costs a third more blend time (not merged).
 -   The standing player sank between lane steps on decoupled passes (the lane's foot IK clear reached the player between its
     animation and its next movement); the ground hold is gone: decision 420, `plans/groundhold.md`.
 -   Graph mode logged and went on after soft failures (guest device, graph resources, bindings, shared constants, revision host,
@@ -53,7 +58,7 @@ Confirmed in game; details in the decision named.
     now fatal or waits on the real signal; decision 422, `plans/failloud.md`. Left: the defrag Pin's cause.
 -   Native presentation interpolation: game-driven camera pitch stepped at the update rate, game time and time-driven shader values
     (caustics, fog noise, stars, grass and tree wind, cloud scroll) held on repeats, and the first-person pass drew with the engine
-    camera instead of the drawn one: decision 414, `plans/presinterp.md`. Left: water normal scroll, FrameValues onto `Presented`.
+    camera instead of the drawn one: decision 414, `plans/presinterp.md`.
 -   Native D3D12 GPU hangs and device losses (0x887A0006) seconds after a settings change, a load or a camera cut, in the sun
     glare's or Atmosphere and Fog's draw (a kept late command list submitted again; D3D12 now records late batches at each
     submission): decision 413, `plans/d3d12hang.md`. Left: the cause. Not the list's lifetime (`plans/listlife.md`): no list is

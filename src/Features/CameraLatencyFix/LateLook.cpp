@@ -45,6 +45,9 @@ namespace CameraLatency::LateLook
 			// Elevation a count of y, learned from the snapshots: [0] the heading path, [1] free rotation. 0 until known.
 			std::array<float, 2> pitchGain{};
 			bool upBlocked = false, downBlocked = false;
+			// Counts of y and the elevation they moved, summed over captures with y input until a whole count is in.
+			double pendingCounts = 0.0;
+			float pendingMoved = 0.0f;
 			// The game-driven turn's run (LookCamera::gameTurn): the last capture's values while it followed look input.
 			bool turnKnown = false;
 			bool turnThird = false, turnFree = false;
@@ -159,19 +162,33 @@ namespace CameraLatency::LateLook
 			return LookLock::None;
 		}
 
-		/** @brief Learns the elevation a count of y gives, and the game's pitch limits, from consecutive snapshots. Game thread. */
+		/**
+		* @brief Learns the elevation a count of y gives, and the game's pitch limits, from consecutive snapshots. Game thread.
+		* Mouse counts are whole, and the game applies a capture's counts before the camera is built, so one count gives an exact
+		* sample: slow pitch input (one count every few updates) is learned at its first count. The stick's counts are fractional,
+		* so captures with y input are summed until a whole count is in. Captures without y input are left out of the sum: a turn
+		* there is the game's own.
+		*/
 		void LearnPitch(LookCamera& a_block)
 		{
 			auto& game = Game();
 			const bool same = game.havePrevious && game.previousLock == LookLock::None && a_block.lock == LookLock::None &&
 			                  game.previousThird == a_block.thirdPerson && game.previousFree == a_block.freeRotation;
-			if (!same)
+			if (!same) {
 				game.upBlocked = game.downBlocked = false;
+				game.pendingCounts = 0.0;
+				game.pendingMoved = 0.0f;
+			}
 			auto& gain = game.pitchGain[a_block.freeRotation ? 1 : 0];
-			if (same) {
-				const double counts = a_block.consumed.y - game.previousY;
-				const float moved = a_block.elevation - game.previousElevation;
-				if (std::abs(counts) >= 2.0) {
+			if (same && a_block.consumed.y != game.previousY) {
+				game.pendingCounts += a_block.consumed.y - game.previousY;
+				game.pendingMoved += a_block.elevation - game.previousElevation;
+				const double counts = game.pendingCounts;
+				const float moved = game.pendingMoved;
+				// The first gain needs a move well above rounding, so a low sensitivity sums a few counts first.
+				if (std::abs(counts) >= 1.0 && (gain != 0.0f || std::abs(moved) < 1e-5f || std::abs(moved) > 2e-4f)) {
+					game.pendingCounts = 0.0;
+					game.pendingMoved = 0.0f;
 					if (std::abs(moved) < 1e-5f) {
 						// Input but no change: the game holds the pitch at a limit in the direction the input points.
 						if (gain != 0.0f)
@@ -179,10 +196,9 @@ namespace CameraLatency::LateLook
 					} else {
 						game.upBlocked = game.downBlocked = false;
 						const float sample = static_cast<float>(moved / counts);
-						if (gain == 0.0f) {
-							if (std::abs(moved) > 2e-4f)
-								gain = sample;
-						} else if (sample * gain > 0.0f && std::abs(sample) < std::abs(gain) * 3.0f && std::abs(sample) * 3.0f > std::abs(gain))
+						if (gain == 0.0f)
+							gain = sample;
+						else if (sample * gain > 0.0f && std::abs(sample) < std::abs(gain) * 3.0f && std::abs(sample) * 3.0f > std::abs(gain))
 							gain = 0.8f * gain + 0.2f * sample;
 					}
 				}

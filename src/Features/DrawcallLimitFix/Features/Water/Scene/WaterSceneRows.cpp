@@ -5,7 +5,7 @@
 //   upload the adopted publication's rows whenever they changed, and the fit holds back an object whose row is past the table.
 // - the water material pool: a frame-value pool of one WaterMaterialRow per water material, read at t58. The WaterMaterial
 //   shading field names each slot's row. Each row is Port::EvaluateMaterial with this frame's inputs, since fog, the water
-//   lighting and the timer move every frame.
+//   lighting and the timer move every frame, plus the normal scroll's rate, which the draw applies up to the render's game time.
 // - the frame row: a one-row frame-value pool read at t59, Port::TechniqueRows plus the frame inputs the shader needs.
 // The material rows' inputs are Port::CaptureGameFrame, taken by the game half in the shading field's capture. The frame row
 // holds the render's own values (the target size, the camera planes), so native makes it per render from Port::CaptureFrame on
@@ -33,12 +33,16 @@
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
 #include "Features/DrawcallLimitFix/Features/Water/Draw/WaterDraw.h"
 #include "Features/DrawcallLimitFix/Features/Water/Port/WaterPort.h"
+#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "Snapshot/FrameCamera.h"
+#include "Snapshot/PresentationClock.h"
+#include "Snapshot/Publication.h"
 
 #include <ORGModuleServices/GrowableBufferTypes.h>
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <unordered_map>
@@ -247,11 +251,17 @@ namespace DCLF::Features::Water::WaterScene
 
 		// ---- The frame inputs, the material pool and the frame row. Render thread, apart from the producers.
 
-		/** @brief A pool row: the material it evaluates and how many member slots name it. */
+		/**
+		 * @brief A pool row: the material it evaluates, how many member slots name it, and its normal scroll at the last kick (the
+		 * engine writes it each update from the water clock, wrapped to [0, 1)).
+		 */
 		struct MaterialEntry
 		{
 			const void* material = nullptr;
 			std::uint32_t users = 0;
+			bool haveScroll = false;
+			double scrollTime = 0.0;  // the game time of the kick that took scroll
+			std::array<std::array<float, 4>, 2> scroll{};
 		};
 
 		/** @brief A slot's water material as last resolved. Row 0 means the slot is not a member. */
@@ -274,6 +284,7 @@ namespace DCLF::Features::Water::WaterScene
 			std::vector<std::uint32_t> members;  // the slots with a row
 			Port::FrameInputs frame;
 			bool haveFrame = false;
+			double gameTime = 0.0;  // the snapshot being built's game time at the capture
 		};
 
 		PoolState& Pool()
@@ -375,6 +386,8 @@ namespace DCLF::Features::Water::WaterScene
 			static REL::Relocation<RE::BSShaderAccumulator**> mainAccumulator{ REL::Offset(Engine::Address::kMainAccumulator) };
 			state.frame = Port::CaptureGameFrame(*mainAccumulator);
 			state.haveFrame = true;
+			const auto& building = Snapshot::Building();
+			state.gameTime = building ? building->gameTime : 0.0;
 			for (const auto slot : a_capture.changedObjects)
 				ResolveSlot(state, a_capture, slot);
 			// A material swap or a reused slot shows here even when its shading was not published again. A slot that leaves takes
@@ -409,6 +422,29 @@ namespace DCLF::Features::Water::WaterScene
 		KeptWholeArray<WaterMaterialRow> producedMaterials;
 		KeptWholeArray<WaterFrameRow> producedFrame;
 
+		// A longer gap between two kicks (a load, a long pause) gives no scroll rate: the render then draws the capture's scroll.
+		constexpr double kMaxScrollGap = 0.5;
+
+		/**
+		 * @brief The normal scroll's change a game second since a_entry's last kick, and a_entry takes this kick's scroll. The scroll
+		 * wraps at 1, so each change is taken the short way round. Zero for a new row, a long gap, or game time that did not advance.
+		 */
+		void ScrollRate(MaterialEntry& a_entry, double a_gameTime, const Port::MaterialRow& a_row, WaterMaterialRow& a_out)
+		{
+			const double gap = a_gameTime - a_entry.scrollTime;
+			const bool rated = a_entry.haveScroll && gap > 0.0 && gap <= kMaxScrollGap;
+			for (std::size_t r = 0; r < 2; ++r) {
+				const auto& scroll = a_row.vs[3 + r].v;
+				for (std::size_t c = 0; c < 4; ++c) {
+					const float change = scroll[c] - a_entry.scroll[r][c];
+					a_out.scrollRate[r][c] = rated ? static_cast<float>((change - std::round(change)) / gap) : 0.0f;
+					a_entry.scroll[r][c] = scroll[c];
+				}
+			}
+			a_entry.scrollTime = a_gameTime;
+			a_entry.haveScroll = true;
+		}
+
 		/** @brief Game half, right after this frame's capture: every live row, evaluated with this frame. */
 		Api::FrameValueInput KickMaterials(const Api::FrameValuePoolKick&)
 		{
@@ -418,8 +454,11 @@ namespace DCLF::Features::Water::WaterScene
 			input->count = count;
 			if (state.haveFrame)
 				for (std::uint32_t r = 1; r < count; ++r)
-					if (const auto* material = static_cast<const RE::BSWaterShaderMaterial*>(state.rows[r].material))
-						input->rows.emplace_back(r, GpuRowOf(Port::EvaluateMaterial(Port::BytesOf(*material), state.frame)));
+					if (const auto* material = static_cast<const RE::BSWaterShaderMaterial*>(state.rows[r].material)) {
+						const auto rows = Port::EvaluateMaterial(Port::BytesOf(*material), state.frame);
+						auto& [at, row] = input->rows.emplace_back(r, GpuRowOf(rows));
+						ScrollRate(state.rows[r], state.gameTime, rows, row);
+					}
 			return { std::move(input), count };
 		}
 
@@ -467,7 +506,8 @@ namespace DCLF::Features::Water::WaterScene
 			return { std::bit_cast<float>(a_x), std::bit_cast<float>(a_y), std::bit_cast<float>(a_z), std::bit_cast<float>(a_w) };
 		}
 
-		WaterFrameRow FrameRowOf(const Port::FrameInputs& a_frame)
+		/** @brief The frame row. a_toPresent is the game seconds from the material rows' ticket to the render's presentation time. */
+		WaterFrameRow FrameRowOf(const Port::FrameInputs& a_frame, float a_toPresent)
 		{
 			using enum FrameRowEntry;
 			WaterFrameRow out;
@@ -492,16 +532,23 @@ namespace DCLF::Features::Water::WaterScene
 			for (std::size_t r = 0; r < 4; ++r)
 				for (std::size_t c = 0; c < 4; ++c)
 					out.rows[static_cast<std::size_t>(ViewProj0) + r][c] = a_frame.viewProj[r * 4 + c];
+			at(Presentation) = { a_toPresent, 0.0f, 0.0f, 0.0f };
 			return out;
 		}
 
-		/** @brief Native: each render's upload, on the render thread. Guest: the game half, with the material rows' inputs. */
+		/**
+		 * @brief Native: each render's upload, on the render thread. Guest: the game half, with the material rows' inputs.
+		 * Natively the scroll is taken at the render's game time (PresentationClock::Frame::gameTime), which lies between the ticket's
+		 * previous capture and its own, so the material rows' scroll rate times the gap lerps the last two captures' scrolls.
+		 */
 		Api::FrameValueInput KickFrame(const Api::FrameValuePoolKick&)
 		{
-			if (Snapshot::FrameCamera::Owned())
-				return { std::make_shared<const WaterFrameRow>(FrameRowOf(Port::CaptureFrame(nullptr))), 1 };
+			if (Snapshot::FrameCamera::Owned()) {
+				const double toPresent = Snapshot::PresentationClock::Current().gameTime - FrameGlobals::Current().gameTime;
+				return { std::make_shared<const WaterFrameRow>(FrameRowOf(Port::CaptureFrame(nullptr), static_cast<float>(std::clamp(toPresent, -kMaxScrollGap, 0.0)))), 1 };
+			}
 			const auto& state = Pool();
-			return { std::make_shared<const WaterFrameRow>(state.haveFrame ? FrameRowOf(state.frame) : WaterFrameRow{}), 1 };
+			return { std::make_shared<const WaterFrameRow>(state.haveFrame ? FrameRowOf(state.frame, 0.0f) : WaterFrameRow{}), 1 };
 		}
 
 		void SampleFrame(Api::FrameValuePoolProducer& a_producer)

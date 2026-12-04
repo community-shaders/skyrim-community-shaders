@@ -5,6 +5,7 @@
 #include "Features/DrawcallLimitFix/Features/Water/Port/WaterPort.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
+#include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
 #include "RenderGraph/Frame/Variables.h"
@@ -131,6 +132,11 @@ namespace DCLF::Features::Water::Port
 		FrameInputs f = block ? block->inputs : FrameInputs{};
 		if (!block)
 			ReadGame(f);
+		else if (const auto& snapshot = Snapshot::Current()) {
+			// The reflection timer at the render's game time, between the snapshots' timers (PresentationClock::AtGameTime).
+			static Snapshot::Presented<double, Snapshot::ClockTraits> timer;
+			f.timer = static_cast<float>(Snapshot::PresentationClock::AtGameTime(timer, snapshot->gameTime, static_cast<double>(f.timer)));
+		}
 		f.frame = globals::state ? globals::state->frameCount : 0;
 		if (Snapshot::FrameCamera::Owned()) {
 			// Native: the frame camera, with the render side's last drawn camera as the previous one.
