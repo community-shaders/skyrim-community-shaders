@@ -77,7 +77,7 @@ struct VolumetricFire : Feature
 		// the scene's budget (fires, not torches): volumes drawn, and the screen they cover (in screens, at Medium's step; a
 		// finer quality counts more) - the nearest fires first, the rest keep their mesh flames
 		int MaxVolumes = 32;
-		float MaxCover = 0.7f;
+		float FireBudget = 0.1f;  // the scene budget: the estimated march (screens of 64 steps at full resolution)
 		bool HalfResolution = true;  // march at half resolution, then a depth-aware upsample onto the scene
 	} settings;
 
@@ -266,8 +266,18 @@ struct VolumetricFire : Feature
 	winrt::com_ptr<ID3D11Texture2D> fireTexture = nullptr;       // the fires at half resolution: rgb light, a transmittance
 	winrt::com_ptr<ID3D11RenderTargetView> fireRTV = nullptr;
 	winrt::com_ptr<ID3D11ShaderResourceView> fireSRV = nullptr;
-	std::unordered_set<RE::FormID> budgetLogged;  // fires the scene budget left on their mesh flames (logged; logged again when back)
+	// each fire's side of the scene budget: it changes over only after kBudgetFrames frames on the other side
+	struct BudgetState
+	{
+		bool dropped = false;  // keeps its mesh flames
+		uint16_t run = 0;      // frames in a row on the other side
+		uint32_t lastFrame = 0;
+	};
+	std::unordered_map<RE::FormID, BudgetState> budgetState;
+	float sceneCostLogged = 0.0f;  // the last logged scene estimate
+	double sceneCostLoggedAt = -10.0;
 	std::unordered_set<RE::FormID> coverLogged;   // fires whose copies' cover by other fires was logged
+	std::unordered_set<uint64_t> pairLogged;      // neighbouring fires (low FormID << 32 | high) whose shares were logged
 	winrt::com_ptr<ID3D11SamplerState> volumeSampler = nullptr;
 	winrt::com_ptr<ID3D11BlendState> blendState = nullptr;
 	winrt::com_ptr<ID3D11RasterizerState> rasterState = nullptr;
