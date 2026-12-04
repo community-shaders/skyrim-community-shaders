@@ -337,6 +337,10 @@ private:
 	void LoadTable();
 	const TableRow* FindRow(RE::TESObjectREFR* a_ref, const std::string& a_model, uint32_t a_signature) const;
 	void PlaceRow(Tracked& a_fire, const TableRow& a_row, RE::NiAVObject* a_root);
+	uint32_t FindLook(Tracked& a_fire, const TableRow& a_row, RE::NiAVObject* a_root);
+	void TranslateMeasured(Tracked& a_fire, const TableRow& a_row, RE::NiAVObject* a_root);
+	static bool InScene(const Tracked& a_fire);  // its cell is the loaded scene the player is in (not the cell just left)
+	bool cellChanged = false;                    // this frame: the player entered another cell
 	void MeasureVolumes(Tracked& a_fire, RE::FormID a_id, RE::TESObjectREFR* a_ref);
 	std::unordered_set<std::string> effectsLogged;  // models whose effect shapes were listed (what is hidden and why)
 };

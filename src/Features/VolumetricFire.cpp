@@ -1003,6 +1003,21 @@ bool VolumetricFire::Alive(const Tracked& a_fire)
 	return ref && !Gone(ref.get()) && ref->Get3D() == a_fire.root;
 }
 
+// in the scene the player is in: its cell attached, and inside the player's own cell when indoors (an interior just left
+// stays loaded for a while - its fires held the nearest-fire slots and the new room's fires came in as mesh flames)
+bool VolumetricFire::InScene(const Tracked& a_fire)
+{
+	auto ref = a_fire.ref.get();
+	auto player = RE::PlayerCharacter::GetSingleton();
+	auto cell = ref ? ref->GetParentCell() : nullptr;
+	auto here = player ? player->GetParentCell() : nullptr;
+	if (!cell || !cell->IsAttached())
+		return false;
+	if (!here)
+		return true;
+	return here->IsInteriorCell() ? cell == here : !cell->IsInteriorCell();
+}
+
 void VolumetricFire::SetCardsHidden(Tracked& a_fire, bool a_hidden)
 {
 	if (a_fire.hidden == a_hidden)
@@ -1255,8 +1270,20 @@ void VolumetricFire::ScanFires()
 	if (auto player = RE::PlayerCharacter::GetSingleton()) {
 		auto cell = player->GetParentCell();
 		const bool wasInterior = lastCell && lastCell->IsInteriorCell();
-		if (cell && cell != lastCell && (cell->IsInteriorCell() || wasInterior || !lastCell))
+		if (cell && cell != lastCell && (cell->IsInteriorCell() || wasInterior || !lastCell)) {
 			needSweep = true;  // a door or a coc: every loaded reference looked at once more (cheap - bases are cached)
+			cellChanged = true;
+			// the cell just left: its fires leave the candidates now (their cards shown again), not when their 3D unloads
+			for (auto it = tracked.begin(); it != tracked.end();) {
+				if (!Alive(it->second) || !InScene(it->second)) {
+					SetCardsHidden(it->second, false);
+					selectState.erase(it->first);
+					it = tracked.erase(it);
+					coverDirty = true;
+				} else
+					++it;
+			}
+		}
 		if (cell)
 			lastCell = cell;
 	}
@@ -1281,11 +1308,17 @@ void VolumetricFire::ScanFires()
 	const auto start = std::chrono::steady_clock::now();
 	int newBases = 0;
 	int done = 0;
+	// the frame after a door or a coc: the whole queue at once, so the new cell's fires are chosen before its first frame
+	// draws (a fire placed a frame later came in as mesh flames and switched while walking in)
+	const bool all = cellChanged;
+	cellChanged = false;
 	while (!work.empty()) {
+		if (all)
+			newBases = 0;
 		if (!Classify(work.front(), newBases))
 			break;
 		work.pop_front();
-		if ((++done & 7) == 0 && std::chrono::steady_clock::now() - start > kScanBudget)
+		if (!all && (++done & 7) == 0 && std::chrono::steady_clock::now() - start > kScanBudget)
 			break;
 	}
 	if (coverDirty)
@@ -1497,7 +1530,7 @@ void VolumetricFire::DrawFires()
 	std::vector<Tracked*> suppressed;  // fires another reference draws: their flames hidden while fires are drawn
 	const float sizeScale = settings.SizeScale / kDefaultSize;
 	for (auto& [id, fire] : tracked) {
-		if (!Alive(fire)) {
+		if (!Alive(fire) || !InScene(fire)) {
 			SetCardsHidden(fire, false);
 			continue;
 		}
