@@ -3272,3 +3272,15 @@ pushes until the user is back.
      shared cache, and lab slots set the shader store limit to 16 GB (660f78774; user request: leads' caches replaced each
      other's work). Merge check (targeted): build, non-unity build, native-d3d12 and native-vulkan quick after boot warms;
      passed, shot looked at.
+419. **One switch reader; lab probes out of Release** (lead diagcut; user calls 2026-12-04). Utils/Switches.h is the only
+     reader (environment, then the test config's dclf_ini, then CommunityShaders-DCLF.ini; Set/Find/Path); SwitchFile is gone
+     and about 30 raw getenv reads go through it, so every switch can be set in the ini. CommunityShaders.env stays
+     (Switches::ApplyEnvironmentFile): it is how DXVK and the Vulkan loader see a value under MO2. Release
+     (CS_RELEASE_PROFILE) compiles out StallProbe, EngineZones, PoseWatch, GpuEventTimers, MemProbe, SpillLab, the texture
+     census, CS_TEST_CRASH/HANG, the screenshot burst, GPU counters and the test runner; it keeps the DCLF capture, logs,
+     the hang watchdog and crash dumps (Release DLL 53.8 MB vs Opt 68.2; probe symbols absent from its PDB). VkDriverTrace:
+     the per-allocation module-name walk runs only for its lab switches; the client memory priority for DLSS, DLSS-G,
+     FidelityFX and Streamline stays on by default (user) through a path that classifies the caller's module once per module
+     (director, a195ec763). The last CS_PACING_EXTERNAL_LIMIT read removed. Lead: Opt quick runs in three modes, a DCLF
+     capture with shadows/ in native Vulkan, a Release link. Merge f4db47efe. Merge check (targeted): build, non-unity build,
+     native-vulkan, guest (VkTrace hooked at priority 1), native-d3d12 quick; passed.
