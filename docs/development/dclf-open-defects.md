@@ -46,6 +46,9 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Graph mode logged and went on after soft failures (guest device, graph resources, bindings, shared constants, revision host,
+    in-stream epochs) and waited on bounded timeouts (submit 10 s, frame pace 250 ms, Physics cut and polls, CopyGroup 100 ms):
+    now fatal or waits on the real signal; decision TBD, `plans/failloud.md`. Left: the defrag Pin's cause.
 -   Native presentation interpolation: game-driven camera pitch stepped at the update rate, game time and time-driven shader values
     (caustics, fog noise, stars, grass and tree wind, cloud scroll) held on repeats, and the first-person pass drew with the engine
     camera instead of the drawn one: decision 414, `plans/presinterp.md`. Left: water normal scroll, FrameValues onto `Presented`.
