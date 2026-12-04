@@ -77,5 +77,7 @@ compile for about 330 s. Quick runs need a warm cache: two guest+boot runs warme
 The logs' error lines match cleanup-rg's runs on the same base, with no new kinds. The Streamline load line now reads "Reflex
 and PCL loaded, and DLSS-G".
 
-Not run: frame generation (FSR-FG with the queue depth constant, DLSS-G). The SEH removal and the queue depth change touch
-that path. `guest+fg` is the config to run.
+`1204-131828-cleanup-feat-guest-fg-cleanfeat` (guest+fg, FSR-FG) passed and its shots look normal. Once FSR-FG is switched
+on, the [FGTEST] lines read about 106 rendered and 196-200 FSR-FG presents a second, x2. One `slEvaluateFeature ... (result
+38)` appears at the switch frame: the frame is presented without generation, and later frames generate. No guest+fg run on the
+base was available to compare. DLSS-G was not run (it needs the foreground).
