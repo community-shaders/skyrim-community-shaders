@@ -221,3 +221,38 @@ namespace GpuCounters::Trace
 	/// SKSE's kPostLoadGame (any thread): a headless trace's startFrame counts from the next present.
 	void OnGameLoaded();
 }
+
+#if defined(CS_RELEASE_PROFILE)
+// Release builds compile the traces out with the GPU counters.
+namespace GpuCounters::Trace
+{
+	inline std::vector<Template> Templates() { return {}; }
+	inline std::string ReloadTemplates() { return "GPU counter traces are not in Release builds"; }
+	inline std::filesystem::path TemplateDirectory() { return {}; }
+	inline std::filesystem::path ReportDirectory() { return {}; }
+	inline std::vector<std::string> SavedReports() { return {}; }
+	inline std::shared_ptr<const Report> LoadReport(std::string_view, std::string& error)
+	{
+		error = "GPU counter traces are not in Release builds";
+		return nullptr;
+	}
+	inline bool Start(std::string_view, std::string_view, std::string_view, std::string& error)
+	{
+		error = "GPU counter traces are not in Release builds";
+		return false;
+	}
+	inline bool StartInline(std::string_view, std::string_view, std::string_view, std::string& error)
+	{
+		error = "GPU counter traces are not in Release builds";
+		return false;
+	}
+	inline std::string ReportToJson(const Report&) { return {}; }
+	inline void Cancel() {}
+	inline Status GetStatus() { return {}; }
+	inline std::shared_ptr<const Report> Latest() { return nullptr; }
+	inline std::string FormatReport(const Report&) { return {}; }
+	inline bool EnvironmentRequested() { return false; }
+	inline void OnPresentEnd(std::uint64_t) {}
+	inline void OnGameLoaded() {}
+}
+#endif

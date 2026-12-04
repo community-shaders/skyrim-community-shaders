@@ -16,6 +16,7 @@
 #if !defined(CS_RELEASE_PROFILE)
 #	include "Testing/Testing.h"
 #endif
+#include "Utils/Switches.h"
 #include "Utils/UI.h"
 
 #define I18N_KEY_PREFIX "feature.renderdoc."
@@ -152,8 +153,7 @@ void RenderDoc::Load()
 	}
 
 	// DXVK resources can outlive RenderDoc's normal frame-usage tracking.
-	char refAllBuf[8] = {};
-	const bool refAll = !(GetEnvironmentVariableA("CS_RENDERDOC_REF_ALL", refAllBuf, sizeof(refAllBuf)) && refAllBuf[0] == '0');
+	const bool refAll = !Switches::Off("CS_RENDERDOC_REF_ALL");
 	renderDocApi->SetCaptureOptionU32(eRENDERDOC_Option_RefAllResources, refAll ? 1 : 0);
 	// Reused command lists may have been recorded before capture begins.
 	renderDocApi->SetCaptureOptionU32(eRENDERDOC_Option_CaptureAllCmdLists, 1);
@@ -177,7 +177,8 @@ void RenderDoc::Load()
 	// Initialize capture count tracking
 	lastCaptureCount = renderDocApi->GetNumCaptures();
 
-	// RenderDoc replay requires DXVK's classic descriptor and conservative barrier paths.
+	// RenderDoc replay requires DXVK's classic descriptor and conservative barrier paths. DXVK reads only the environment, so
+	// these are its variables as the environment holds them, not switches.
 	if (!DxvkLoader::NativeModeRequested()) {
 		if (GetEnvironmentVariableA("DXVK_CONFIG", nullptr, 0) == 0) {
 			SetEnvironmentVariableA("DXVK_CONFIG",
@@ -592,9 +593,8 @@ void RenderDoc::ClearFrameCaptures()
 std::filesystem::path RenderDoc::GetCapturesPath() const
 {
 	// CS_RENDERDOC_CAPTURE_DIR moves the captures out of the game's folder, which cs-test's lab slots clean after a run.
-	wchar_t dir[MAX_PATH]{};
-	if (GetEnvironmentVariableW(L"CS_RENDERDOC_CAPTURE_DIR", dir, MAX_PATH) && dir[0])
-		return std::filesystem::path(dir);
+	if (auto dir = Switches::Path("CS_RENDERDOC_CAPTURE_DIR"); !dir.empty())
+		return dir;
 	return Util::PathHelpers::GetCommunityShaderPath() / "Captures";
 }
 
@@ -631,10 +631,8 @@ static std::filesystem::path FindRegisteredRenderDocLayerDll()
 
 std::filesystem::path RenderDoc::GetRenderDocDllPath() const
 {
-	wchar_t overridePath[MAX_PATH]{};
-	if (GetEnvironmentVariableW(L"CS_RENDERDOC_DLL", overridePath, MAX_PATH) && overridePath[0]) {
-		return std::filesystem::path(overridePath);
-	}
+	if (auto overridePath = Switches::Path("CS_RENDERDOC_DLL"); !overridePath.empty())
+		return overridePath;
 
 	// Bind the same DLL as the Vulkan layer to avoid two RenderDoc instances.
 	if (auto layerDll = FindRegisteredRenderDocLayerDll(); !layerDll.empty()) {

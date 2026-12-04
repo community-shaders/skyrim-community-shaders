@@ -9,7 +9,7 @@
 #include "RenderGraph/FrameClock.h"
 #include "RenderGraph/GraphResources.h"
 #include "RenderGraph/RenderGraphRuntime.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 
 #include <OpenRenderGraph/GraphHost.h>
 #include <Render/RenderGraph/ReadOrderCheck.h>

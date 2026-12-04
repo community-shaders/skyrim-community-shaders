@@ -1,4 +1,7 @@
+#if !defined(CS_RELEASE_PROFILE)  // Release builds compile the GPU counters out (GpuCounters.h).
+
 #include "Features/RemoteControl/GpuCountersTrace.h"
+#include "Utils/Switches.h"
 
 #include "Features/RemoteControl/GpuTimestamps.h"
 #include "Features/RemoteControl/GpuCountersBackend.h"
@@ -429,13 +432,6 @@ namespace GpuCounters::Trace
 			}
 			if (!a_store.errors.empty())
 				logger::warn("[NvPerf] trace templates: {}", a_store.errors);
-		}
-
-		std::string Env(const char* a_name)
-		{
-			char value[4096]{};
-			const DWORD length = ::GetEnvironmentVariableA(a_name, value, sizeof(value));
-			return length && length < sizeof(value) ? std::string(value, length) : std::string{};
 		}
 
 		std::string FileLabel(std::string_view a_label)
@@ -1299,7 +1295,7 @@ namespace GpuCounters::Trace
 		{
 			if (a_runner.environmentHandled || !EnvironmentRequested())
 				return;
-			const auto name = Env("CS_NVPERF_TEMPLATE");
+			const auto name = Switches::Value("CS_NVPERF_TEMPLATE");
 			auto t = FindTemplate(name);
 			// A timestamp trace needs no profiler: only an NvPerf one waits for Probe (under DXVK, the graph's registration).
 			if (t && t->timingSource == TimingSource::NvPerf && !Probe()) {
@@ -1316,7 +1312,7 @@ namespace GpuCounters::Trace
 				return;
 			}
 			const auto apply = [](const char* a_name, auto& a_field) {
-				if (const auto text = Env(a_name); !text.empty())
+				if (const auto text = Switches::Value(a_name); !text.empty())
 					a_field = static_cast<std::remove_reference_t<decltype(a_field)>>(std::strtoull(text.c_str(), nullptr, 10));
 			};
 			apply("CS_NVPERF_START_FRAME", t->startFrame);
@@ -1325,7 +1321,7 @@ namespace GpuCounters::Trace
 			apply("CS_NVPERF_MAX_REPEATS", t->maxRepeats);
 			apply("CS_NVPERF_MIN_SAMPLES", t->minSamples);
 			apply("CS_NVPERF_MAX_SAMPLES", t->maxSamples);
-			if (const auto text = Env("CS_NVPERF_HALF_WIDTH"); !text.empty())
+			if (const auto text = Switches::Value("CS_NVPERF_HALF_WIDTH"); !text.empty())
 				t->relativeHalfWidth = std::strtod(text.c_str(), nullptr);
 			t->samples = std::clamp<std::uint32_t>(t->samples, 1, 64);
 			t->repeats = std::clamp<std::uint32_t>(t->repeats, 1, 16);
@@ -1336,10 +1332,10 @@ namespace GpuCounters::Trace
 			t->maxSamples = bounds.maxSamples;
 			Request request;
 			request.t = std::move(*t);
-			request.label = Env("CS_NVPERF_LABEL");
+			request.label = Switches::Value("CS_NVPERF_LABEL");
 			if (request.label.empty())
 				request.label = request.t.name;
-			request.baseline = Env("CS_NVPERF_BASELINE");
+			request.baseline = Switches::Value("CS_NVPERF_BASELINE");
 			request.headless = true;
 			std::lock_guard lock(a_runner.mutex);
 			a_runner.pending = std::move(request);
@@ -1606,7 +1602,7 @@ namespace GpuCounters::Trace
 
 	bool EnvironmentRequested()
 	{
-		static const bool requested = !Env("CS_NVPERF_TEMPLATE").empty();
+		static const bool requested = !Switches::Value("CS_NVPERF_TEMPLATE").empty();
 		return requested;
 	}
 
@@ -1687,3 +1683,5 @@ namespace GpuCounters::Trace
 		SetStatus(runner, State::Running);
 	}
 }
+
+#endif

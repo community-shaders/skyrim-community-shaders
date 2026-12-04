@@ -10,7 +10,7 @@
 #include "DxvkPresenter.h"
 
 #include "../../DxvkLoader.h"
-#include "Utils/SwitchFile.h"
+#include "Utils/Switches.h"
 #include "../../Globals.h"
 #include "../../RenderGraph/Backend.h"
 #include "../../RenderGraph/Engine/Native/Native.h"
@@ -18,7 +18,7 @@
 #include "../../RenderGraph/Backend.h"
 #include "../../RenderGraph/RenderGraphRuntime.h"
 #include "ORGUpscaling.h"
-#include "../../RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "../../State.h"
 #include "../../Utils/Game.h"
 
@@ -481,10 +481,10 @@ bool Streamline::Initialize()
 	// sl.common never recycles the input copies it makes each frame, and holds 32 frames of them (3.3 GB at 4K, past the budget of
 	// a 16 GB card). They do make the interposer enable VK_NV_low_latency on DXVK's device, which Nsight Graphics refuses to capture,
 	// so CS_STREAMLINE_REFLEX=0 leaves them out for a capture.
-	const bool reflexRequested = Util::SwitchFile::Value("CS_STREAMLINE_REFLEX") != "0";
+	const bool reflexRequested = ::Switches::Value("CS_STREAMLINE_REFLEX") != "0";
 	// CS_STREAMLINE_DLSS=0 leaves DLSS and DLSS-G out. On a machine with an NVIDIA GPU, DLSS-G's plugin adds VK_NV_optical_flow to
 	// the device even when DXVK runs on another vendor's GPU (DXVK_FILTER_DEVICE_NAME), and that device then fails to create.
-	const bool dlssRequested = Util::SwitchFile::Value("CS_STREAMLINE_DLSS") != "0";
+	const bool dlssRequested = ::Switches::Value("CS_STREAMLINE_DLSS") != "0";
 	// Native mode loads both frame generation plugins as guest does. Native unloads DLSS-G again before its first swap chain
 	// (UnloadDLSSGBeforeFirstSwapchain), but slInit must load it so the device takes its extensions and queues.
 	std::vector<sl::Feature> featuresToLoad = { sl::kFeatureFSR, sl::kFeatureXeSS, sl::kFeatureFSR_G };

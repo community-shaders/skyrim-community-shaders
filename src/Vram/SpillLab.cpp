@@ -1,5 +1,7 @@
 #include "Vram/SpillLab.h"
 
+#if !defined(CS_RELEASE_PROFILE)
+
 #include "DxvkExports.h"
 #include "Features/Upscaling/VkDriverTrace.h"
 #include "Globals.h"
@@ -210,3 +212,5 @@ namespace Vram::SpillLab
 		}
 	}
 }
+
+#endif

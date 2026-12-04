@@ -1,4 +1,9 @@
 // The step runner and the exit. Steps count game frames (OnGameUpdate); the exit and the live-image shots count Presents.
+// Not in Release builds (CS_RELEASE_PROFILE): Commands.cpp has the empty entry points.
+#include "Testing/Internal.h"
+
+#if !defined(CS_RELEASE_PROFILE)
+
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
 #include "Testing/Internal.h"
@@ -6,7 +11,7 @@
 #include "Features/ScreenshotFeature.h"
 #include "Globals.h"
 #include "State.h"
-#include "Utils/SwitchFile.h"
+#include "Utils/Switches.h"
 #include "Vram/MemProbe.h"
 #include "Vram/SpillLab.h"
 
@@ -87,7 +92,7 @@ namespace Testing
 			std::string folder = "Saves\\";
 			if (auto* setting = CS_ENGINE_READ(Ini, Other, RE::GetINISetting("sLocalSavePath:General")); setting && setting->GetType() == RE::Setting::Type::kString && setting->data.s && *setting->data.s)
 				folder = setting->data.s;
-			auto file = Util::SwitchFile::Directory().parent_path() / folder / a_name;
+			auto file = ::Switches::Directory().parent_path() / folder / a_name;
 			if (file.extension() != ".ess")
 				file += ".ess";
 			return file;
@@ -486,3 +491,5 @@ namespace Testing
 		}
 	}
 }
+
+#endif

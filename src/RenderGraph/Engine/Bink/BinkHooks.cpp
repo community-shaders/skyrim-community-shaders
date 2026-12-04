@@ -13,7 +13,7 @@
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "Testing/Testing.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Utils/Logging.h"
 
 #include <algorithm>

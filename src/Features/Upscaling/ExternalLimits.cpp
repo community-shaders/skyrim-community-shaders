@@ -2,7 +2,7 @@
 #include "Compat/Compat.h"
 
 #include "Features/Upscaling/Streamline.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Snapshot/EngineReads.h"
 
 #include <charconv>
@@ -68,9 +68,6 @@ namespace ExternalLimits
 
 	double RenderedFrameRateLimit()
 	{
-		static const bool s_on = Switches::Value("CS_PACING_EXTERNAL_LIMIT") != "0";
-		if (!s_on)
-			return 0.0;
 		static Limits s_limits = Read();
 		// Reflex paces from its first frame on: Renderer::End's busy-wait would only sit between the record and the Present.
 		if (s_limits.lock) {

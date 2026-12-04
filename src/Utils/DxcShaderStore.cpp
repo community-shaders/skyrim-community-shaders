@@ -1,4 +1,5 @@
 #include "Utils/DxcShaderStore.h"
+#include "Utils/Switches.h"
 
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/SpirvReflect.h"
@@ -300,11 +301,8 @@ namespace Util
 		static const std::optional<std::regex> pattern = []() -> std::optional<std::regex> {
 			// Without CS_SHADER_DXC, only the shaders measured faster through DXC on DXVK build with it: the image-space blurs.
 			// An empty CS_SHADER_DXC builds everything with FXC.
-			char value[1024];
-			const DWORD length = GetEnvironmentVariableA("CS_SHADER_DXC", value, sizeof(value));
-			if (!length && GetLastError() == ERROR_ENVVAR_NOT_FOUND)
-				strcpy_s(value, R"(/(ISBlurCS|ISVolumetricLightingBlur[HV]CS)\.hlsl:)");
-			else if (!length || length >= sizeof(value))
+			const auto value = Switches::Find("CS_SHADER_DXC").value_or(R"(/(ISBlurCS|ISVolumetricLightingBlur[HV]CS)\.hlsl:)");
+			if (value.empty())
 				return std::nullopt;
 			try {
 				return std::regex(value, std::regex::icase | std::regex::optimize);

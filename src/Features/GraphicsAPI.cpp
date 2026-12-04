@@ -8,6 +8,7 @@
 #include "State.h"
 #include "Testing/Testing.h"
 #include "Utils/FileSystem.h"
+#include "Utils/Switches.h"
 #include "Utils/UI.h"
 
 #include <array>
@@ -26,35 +27,15 @@ namespace
 
 	Boot g_boot;
 
-	/**
-	 * @brief An environment variable's value, read from the process environment. Not through Switches, which caches: ApplyAtBoot
-	 * sets CS_ORG_NATIVE and CS_ORG_NATIVE_BACKEND after reading them, and a cached read would hide that from Native::Requested.
-	 */
-	std::string Environment(const char* a_name)
+	/** @brief The mode the switches ask for, or Mode::Count when CS_ORG_NATIVE is not set. */
+	GraphicsAPI::Mode FromSwitches()
 	{
-		char value[64]{};
-		const DWORD length = ::GetEnvironmentVariableA(a_name, value, sizeof(value));
-		if (length == 0 || length >= sizeof(value))
-			return {};
-		return value;
-	}
-
-	void SetEnvironment(const char* a_name, const char* a_value)
-	{
-		::SetEnvironmentVariableA(a_name, a_value);
-		// std::getenv reads the C runtime's own copy, which SetEnvironmentVariable does not change.
-		_putenv_s(a_name, a_value);
-	}
-
-	/** @brief The mode the environment asks for, or Mode::Count when it does not set CS_ORG_NATIVE. */
-	GraphicsAPI::Mode FromEnvironment()
-	{
-		const auto native = Environment("CS_ORG_NATIVE");
+		const auto native = Switches::Value("CS_ORG_NATIVE");
 		if (native.empty())
 			return GraphicsAPI::Mode::Count;
 		if (native != "1")
 			return GraphicsAPI::Mode::DXVK;
-		return _stricmp(Environment("CS_ORG_NATIVE_BACKEND").c_str(), "d3d12") == 0 ? GraphicsAPI::Mode::NativeD3D12 : GraphicsAPI::Mode::NativeVulkan;
+		return Switches::EqualsNoCase("CS_ORG_NATIVE_BACKEND", "d3d12") ? GraphicsAPI::Mode::NativeD3D12 : GraphicsAPI::Mode::NativeVulkan;
 	}
 
 	/** @brief The ini override ([Override] Mode), or Mode::Count when the ini sets none. */
@@ -133,7 +114,7 @@ namespace
 		case GraphicsAPI::Source::TestRun:
 			return "the test run";
 		case GraphicsAPI::Source::Environment:
-			return "the environment";
+			return "the switches";
 		default:
 			return "the default";
 		}
@@ -201,12 +182,12 @@ bool GraphicsAPI::Available(Mode a_mode)
 void GraphicsAPI::ApplyAtBoot()
 {
 	Boot boot;
-	if (const auto mode = FromEnvironment(); mode != Mode::Count) {
+	if (const auto mode = FromSwitches(); mode != Mode::Count) {
 		// Set by the user or a test configuration: left exactly as it is.
 		boot = { mode, Source::Environment };
 		g_boot = boot;
-		logger::info("[Graphics API] {} (set by the environment: CS_ORG_NATIVE={}, CS_ORG_NATIVE_BACKEND={})", ModeName(mode),
-			Environment("CS_ORG_NATIVE"), Environment("CS_ORG_NATIVE_BACKEND"));
+		logger::info("[Graphics API] {} (set by the switches: CS_ORG_NATIVE={}, CS_ORG_NATIVE_BACKEND={})", ModeName(mode),
+			Switches::Value("CS_ORG_NATIVE"), Switches::Value("CS_ORG_NATIVE_BACKEND"));
 		return;
 	}
 	if (Testing::Configured()) {
@@ -222,8 +203,8 @@ void GraphicsAPI::ApplyAtBoot()
 	}
 	g_boot = boot;
 	if (boot.mode != Mode::DXVK) {
-		SetEnvironment("CS_ORG_NATIVE", "1");
-		SetEnvironment("CS_ORG_NATIVE_BACKEND", boot.mode == Mode::NativeD3D12 ? "d3d12" : "vulkan");
+		Switches::Set("CS_ORG_NATIVE", "1");
+		Switches::Set("CS_ORG_NATIVE_BACKEND", boot.mode == Mode::NativeD3D12 ? "d3d12" : "vulkan");
 	}
 	logger::info("[Graphics API] {} (set by {})", ModeName(boot.mode), SourceName(boot.source));
 }

@@ -10,7 +10,7 @@
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/ImGuiBasicRHI.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_win32.h>

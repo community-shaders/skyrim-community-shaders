@@ -27,7 +27,7 @@
 #include "Features/InteriorSun.h"
 #include "Features/LODBlending.h"
 #include "Features/DrawcallLimitFix.h"
-#include "Utils/SwitchFile.h"
+#include "Utils/Switches.h"
 #include "Features/LightLimitFix.h"
 #include "Features/LinearLighting.h"
 #include "Features/PerformanceOverlay.h"
@@ -389,6 +389,7 @@ namespace globals
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
+#if !defined(CS_RELEASE_PROFILE)
 	// CS_PASS_SKIP's drops: the engine runs as usual, and these calls do nothing inside the chosen event.
 	struct PassSkipDrawIndexed
 	{
@@ -659,9 +660,11 @@ namespace globals
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
+#endif
 
 	void InstallD3DHooks(ID3D11DeviceContext* a_context)
 	{
+#if !defined(CS_RELEASE_PROFILE)
 		if (GpuEventTimers::PassSkipRequested()) {
 			stl::detour_vfunc<12, PassSkipDrawIndexed>(a_context);
 			stl::detour_vfunc<13, PassSkipDraw>(a_context);
@@ -693,6 +696,7 @@ namespace globals
 			stl::detour_vfunc<54, OpGenMips>(a_context);
 			stl::detour_vfunc<57, OpResolve>(a_context);
 		}
+#endif
 		stl::detour_vfunc<14, ID3D11DeviceContext_Map>(a_context);
 		stl::detour_vfunc<15, ID3D11DeviceContext_Unmap>(a_context);
 		stl::detour_vfunc<48, ID3D11DeviceContext_UpdateSubresource>(a_context);

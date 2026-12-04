@@ -1,3 +1,5 @@
+#if !defined(CS_RELEASE_PROFILE)  // Release builds compile the GPU counters out (GpuCounters.h).
+
 #include "Features/RemoteControl/Gpa.h"
 
 #include "Features/RemoteControl/GpuCountersHost.h"
@@ -226,3 +228,5 @@ namespace GpuCounters::detail
 		return std::make_unique<GpaD3D11Backend>();
 	}
 }
+
+#endif

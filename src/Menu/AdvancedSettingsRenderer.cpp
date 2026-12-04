@@ -26,7 +26,7 @@
 #include "Util.h"
 #include "Utils/Format.h"
 #include "Utils/GameThread.h"
-#include "Utils/SwitchFile.h"
+#include "Utils/Switches.h"
 #include "Utils/DebugSection.h"
 #include "Utils/UI.h"
 #include "Vram/Debug.h"
@@ -831,7 +831,7 @@ void AdvancedSettingsRenderer::RenderTestingSection()
 				"heap usage."));
 		ImGui::SameLine();
 		if (Util::Button(T("menu.advanced.vram_dump", "Dump VRAM Attribution"))) {
-			const auto path = Vram::WriteJson(Util::SwitchFile::Directory());
+			const auto path = Vram::WriteJson(::Switches::Directory());
 			if (path.empty())
 				logger::warn("[VRAM] Could not write the VRAM attribution dump");
 			else

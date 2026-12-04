@@ -74,7 +74,7 @@ struct ScreenshotFeature : public Feature
 	 * frame renders a_minSnapshot or newer, into a_directory. It waits behind earlier requests and counts as one in
 	 * ScriptedCapturesPending until its files are written.
 	 */
-	void RequestBurst(std::filesystem::path a_directory, std::uint32_t a_count, bool a_png, std::uint64_t a_minSnapshot);
+	void RequestBurst(std::filesystem::path a_directory, std::uint32_t a_count, bool a_png, std::uint64_t a_minSnapshot);  // not in Release builds
 	/** @brief Any thread: whether a RequestCapture capture is still to be saved (requested, read back or being encoded). */
 	bool ScriptedCapturesPending() const { return scriptedInFlight.load(std::memory_order_acquire) != 0; }
 	bool applyCropToScreenshot = true;

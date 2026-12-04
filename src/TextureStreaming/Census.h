@@ -26,3 +26,15 @@ namespace TextureStreaming::Census
 	/** @brief Writes every live texture's row and returns the file; logs the totals. */
 	std::filesystem::path WriteJson(const std::filesystem::path& a_directory);
 }
+
+#if defined(CS_RELEASE_PROFILE)
+// Release builds compile the census out.
+namespace TextureStreaming::Census
+{
+	inline bool Enabled() { return false; }
+	inline void InstallGameHooks() {}
+	inline void InstallD3DHooks(ID3D11DeviceContext*) {}
+	inline void NoteRendererUse(ID3D11ShaderResourceView*) {}
+	inline std::filesystem::path WriteJson(const std::filesystem::path&) { return {}; }
+}
+#endif

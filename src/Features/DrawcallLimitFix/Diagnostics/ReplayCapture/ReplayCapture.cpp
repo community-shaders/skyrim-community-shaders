@@ -5,7 +5,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/FrameSource.h"
 #include "RenderGraph/Backend.h"
 #include "RenderGraph/RenderGraphRuntime.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 
 #include <OpenRenderGraph/GraphHost.h>
 #include <rhi_interop.h>

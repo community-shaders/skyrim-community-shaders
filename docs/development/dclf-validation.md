@@ -29,14 +29,14 @@ Every engine address here is Skyrim AE 1.6.1170's, the only runtime DCLF install
 
 ### How switches are read
 
--   A switch is read from the environment first, then from `<Documents>\My Games\Skyrim Special Edition\SKSE\CommunityShaders-DCLF.ini`,
-    a flat `NAME=value` file beside `CommunityShaders.log` (`Core/Settings/Switches.h`, `Utils/SwitchFile.h`). The file exists
-    because Mod Organizer 2 hands the game its own environment block, so variables a launcher exports may never arrive.
--   Some switches are read from the environment only: the render graph's `CS_ORG_*` (and everything else read through
-    `RenderGraph/Switches.h`), `CS_GPU_*`, `CS_NVPERF_*`, and DXVK's and the Vulkan loader's variables. The switches file does not
-    carry them. `CommunityShaders.env` beside the log does: the plugin applies it to the process environment and the C runtime's
-    copy at load (`XSEPlugin.cpp`, `[DevEnv]` lines), so `GetEnvironmentVariable` and `getenv` both see it. A switch read before
-    that (`CS_TEST_CRASH`) needs the real environment.
+-   Every switch is read through one reader, `src/Utils/Switches.h`: the environment first, then a test configuration's `dclf_ini`,
+    then `<Documents>\My Games\Skyrim Special Edition\SKSE\CommunityShaders-DCLF.ini`, a flat `NAME=value` file beside
+    `CommunityShaders.log`. The file exists because Mod Organizer 2 hands the game its own environment block, so variables a
+    launcher exports may never arrive. `src/Testing/SwitchRegistry.cpp` lists every switch.
+-   DXVK's and the Vulkan loader's own variables reach them only through the environment. `CommunityShaders.env` beside the log
+    sets environment variables: the plugin writes it into the process environment and the C runtime's copy at load
+    (`Switches::ApplyEnvironmentFile`, `[Switches]` lines), before anything reads a switch. A variable the real environment has
+    wins.
 -   Every switch is read once, on first use, so none changes under a running frame. Feature switches register at install
     (`RegisterSwitch`, `Api::FeatureSwitch`). Core's are listed in `Core/Settings/Switches.cpp` and described in the one switch
     table (`kSwitches`, `src/Testing/SwitchRegistry.cpp`).
@@ -110,7 +110,7 @@ The other switches a test run sets:
 
 | Switch | Format | Effect |
 | --- | --- | --- |
-| `CS_DISABLE_FEATURES` | `<short name>,...` | Those features are disabled at boot for this run only (the saved "Disable at Boot" settings are not changed). Read through `Switches::List` (`State.cpp`): the environment or `CommunityShaders.env`, never the switches file, so a scenario sets it and it does not carry over to later runs. Such a run compiles on demand: give its first shot `wait = "shaders"`. |
+| `CS_DISABLE_FEATURES` | `<short name>,...` | Those features are disabled at boot for this run only (the saved "Disable at Boot" settings are not changed). Read through `Switches::List` (`State.cpp`). Set it in the environment or a test configuration, not the switches file, so it does not carry over to later runs. Such a run compiles on demand: give its first shot `wait = "shaders"`. |
 | `CS_DCLF_LATE_POSE` | `0\|1` | `0`: the player's parts Improved Camera hides after the shadow maps are not looked for; `1`: they are looked for in first person without the plugin too. |
 | `CS_DCLF_TEX_STREAM_FULL` | `1` | Every texture window is the full chain, made as the texture loads (the streaming baseline). |
 | `CS_DCLF_TEX_STREAM_DELAY_MS` | `<ms>` | A delay before each background window build, to see late windows. |
@@ -145,29 +145,29 @@ DCLF's registry, so DCLF's startup summary does not list them.
 
 ### Other Community Shaders switches
 
-Not DCLF's, but read in the same runs. "Env" means the environment (and `CommunityShaders.env`) only; "file" means the
-switches file too (`Util::SwitchFile`).
+Not DCLF's, but read in the same runs. Every one is read through `Switches`, so the environment, `CommunityShaders.env` and the
+switches file all set it. Those marked "lab" are compiled out of Release builds (`CS_RELEASE_PROFILE`).
 
 | Switch | Where | Meaning |
 | --- | --- | --- |
-| `CS_TEST_CRASH` | `CrashDump.cpp`, env (the real environment only) | `<seconds>`: a worker thread faults that long after load, to test the crash dump path ([Crash triage](#crash-triage)). |
-| `CS_HANG_WATCHDOG`, `CS_TEST_HANG` | `HangWatchdog.cpp`, env | See [Hangs](#hangs). |
-| `CS_AB_PROBE` | `Vram/MemProbe.h`, env | `1`: a row of memory figures a second in `CS-AB-memory.csv`, which `tools/cs-test/compare.py` reads. |
-| `CS_NATIVE_D3D11` | `DxvkLoader.cpp`, env | `1`: the native D3D11 runtime instead of DXVK (no render graph). |
-| `CS_PASS_SKIP`, `CS_PASS_ROUNDS` | `GpuEventTimers.cpp`, env | Cost attribution by dropping events' draws ([Cost attribution](#cost-attribution-cutting-pieces-out)); `CS_PASS_ROUNDS` is how many times the list is cycled (default 2). |
-| `CS_PASS_SAMPLE` | `GpuEventTimers.cpp`, env | Set: a sampler thread profiles the main thread during `CS_PASS_SKIP` runs and logs each thread's share of wall time (`[PassSkip] thread ...`). |
-| `CS_GPU_EVENT_STATS` | `GpuEventTimers.cpp`, env | `<event>\|<event>...`: D3D11 pipeline statistics for those engine events, logged every `CS_GPU_EVENT_TIMERS` frames (`[GpuStats]`). |
-| `CS_GPU_OP_PROBE` | `GpuEventTimers.cpp`, env | Set: each D3D11 call is an event of its own, unless it sits inside a native batch. |
-| `CS_SHADER_DXC` | `Utils/DxcShaderStore.cpp`, env | A regex over `<path>:<target>` choosing the game shaders built with DXC; unset: the image-space blurs only; empty: none ([dxc-game-shaders.md](./dxc-game-shaders.md)). |
-| `CS_FXC_REQUEST_DUMP` | `Utils/FxcShaderStore.cpp`, env | `<folder>`: one line per FXC request in `fxc-requests.jsonl`, for `tools/shader-compare/dxc_survey.py`. |
-| `CS_RENDERDOC_DLL` | `Features/RenderDoc.cpp`, env | The RenderDoc DLL to load instead of the installed one. |
-| `CS_RENDERDOC_REF_ALL` | `Features/RenderDoc.cpp`, env | `0`: RenderDoc's "reference all resources" option off (on by default: DXVK resources outlive its frame tracking). |
-| `CS_STREAMLINE_DLSS` | `Upscaling/Streamline.cpp`, file | `0`: Streamline loads neither DLSS nor DLSS-G (DLSS-G's plugin adds `VK_NV_optical_flow` even when DXVK runs on another vendor's GPU). |
-| `CS_TEX_CENSUS` | `TextureStreaming/Census.cpp`, file | `1`: the texture survey; `dclf:tex-census` writes `texture-census-<n>.json` ([texture-streaming.md](./texture-streaming.md)). |
-| `CS_VRAM_DEBUG` | `Vram/Debug.cpp`, file | `1`: VRAM attribution's debug hooks (`memory-usage.md`). |
-| `CS_GPA`, `CS_GPA_DIR` | `RemoteControl/Gpa.cpp`, env | `1` (or a GPU counter request): AMD's GPUPerfAPI counters; `0` never. `CS_GPA_DIR` is where its DLLs are (default the DXVK runtime folder). |
-| `CS_GPU_COUNTERS_<suffix>` | `RemoteControl/GpuCounters.cpp`, env | The vendor-neutral names of the range capture's `CS_NVPERF_<suffix>` (`RANGES`, `METRICS`, `START_FRAME`, `SAMPLES`, `CSV`); either works. |
-| `CS_NVPERF_MIN_SAMPLES`, `CS_NVPERF_MAX_SAMPLES`, `CS_NVPERF_MAX_REPEATS`, `CS_NVPERF_HALF_WIDTH` | `RemoteControl/GpuCountersTrace.cpp`, env | A template trace's statistics bounds ([nsight-perf.md](./nsight-perf.md)). |
+| `CS_TEST_CRASH` | `CrashDump.cpp`, lab | `<seconds>`: a worker thread faults that long after load, to test the crash dump path ([Crash triage](#crash-triage)). |
+| `CS_HANG_WATCHDOG`, `CS_TEST_HANG` | `HangWatchdog.cpp` (`CS_TEST_HANG`: lab) | See [Hangs](#hangs). |
+| `CS_AB_PROBE` | `Vram/MemProbe.h`, lab | `1`: a row of memory figures a second in `CS-AB-memory.csv`, which `tools/cs-test/compare.py` reads. |
+| `CS_NATIVE_D3D11` | `DxvkLoader.cpp` | `1`: the native D3D11 runtime instead of DXVK (no render graph). |
+| `CS_PASS_SKIP`, `CS_PASS_ROUNDS` | `GpuEventTimers.cpp`, lab | Cost attribution by dropping events' draws ([Cost attribution](#cost-attribution-cutting-pieces-out)); `CS_PASS_ROUNDS` is how many times the list is cycled (default 2). |
+| `CS_PASS_SAMPLE` | `GpuEventTimers.cpp`, lab | Set: a sampler thread profiles the main thread during `CS_PASS_SKIP` runs and logs each thread's share of wall time (`[PassSkip] thread ...`). |
+| `CS_GPU_EVENT_STATS` | `GpuEventTimers.cpp`, lab | `<event>\|<event>...`: D3D11 pipeline statistics for those engine events, logged every `CS_GPU_EVENT_TIMERS` frames (`[GpuStats]`). |
+| `CS_GPU_OP_PROBE` | `GpuEventTimers.cpp`, lab | Set: each D3D11 call is an event of its own, unless it sits inside a native batch. |
+| `CS_SHADER_DXC` | `Utils/DxcShaderStore.cpp` | A regex over `<path>:<target>` choosing the game shaders built with DXC; unset: the image-space blurs only; empty: none ([dxc-game-shaders.md](./dxc-game-shaders.md)). |
+| `CS_FXC_REQUEST_DUMP` | `Utils/FxcShaderStore.cpp` | `<folder>`: one line per FXC request in `fxc-requests.jsonl`, for `tools/shader-compare/dxc_survey.py`. |
+| `CS_RENDERDOC_DLL` | `Features/RenderDoc.cpp` | The RenderDoc DLL to load instead of the installed one. |
+| `CS_RENDERDOC_REF_ALL` | `Features/RenderDoc.cpp` | `0`: RenderDoc's "reference all resources" option off (on by default: DXVK resources outlive its frame tracking). |
+| `CS_STREAMLINE_DLSS` | `Upscaling/Streamline.cpp` | `0`: Streamline loads neither DLSS nor DLSS-G (DLSS-G's plugin adds `VK_NV_optical_flow` even when DXVK runs on another vendor's GPU). |
+| `CS_TEX_CENSUS` | `TextureStreaming/Census.cpp`, lab | `1`: the texture survey; `dclf:tex-census` writes `texture-census-<n>.json` ([texture-streaming.md](./texture-streaming.md)). |
+| `CS_VRAM_DEBUG` | `Vram/Debug.cpp` | `1`: VRAM attribution's debug hooks (`memory-usage.md`). |
+| `CS_GPA`, `CS_GPA_DIR` | `RemoteControl/Gpa.cpp`, lab | `1` (or a GPU counter request): AMD's GPUPerfAPI counters; `0` never. `CS_GPA_DIR` is where its DLLs are (default the DXVK runtime folder). |
+| `CS_GPU_COUNTERS_<suffix>` | `RemoteControl/GpuCounters.cpp`, lab | The vendor-neutral names of the range capture's `CS_NVPERF_<suffix>` (`RANGES`, `METRICS`, `START_FRAME`, `SAMPLES`, `CSV`); either works. |
+| `CS_NVPERF_MIN_SAMPLES`, `CS_NVPERF_MAX_SAMPLES`, `CS_NVPERF_MAX_REPEATS`, `CS_NVPERF_HALF_WIDTH` | `RemoteControl/GpuCountersTrace.cpp`, lab | A template trace's statistics bounds ([nsight-perf.md](./nsight-perf.md)). |
 | `DXVK_SHADER_DUMP_PATH` | DCLF's `DrawPipelinesImpl.h`, env | DXVK's own variable; DCLF also writes each pipeline's pixel SPIR-V there, named by its label. |
 
 The render graph's own switches, and BasicRHI's `BASICRHI_VK_CRASH_MARKERS`, are in [render-graph.md](./render-graph.md#switches).

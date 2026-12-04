@@ -3,7 +3,7 @@
 
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Fatal.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Scheduling/EngineJobs.h"
 
 #include <ORGModuleServices/Async/SchedulerTaskService.h>

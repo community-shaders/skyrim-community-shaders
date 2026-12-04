@@ -9,6 +9,7 @@
 * changes no register the callee reads. CS_SNAPSHOT_DETECT=1 or CS_ENGINE_ZONES=1 installs the sites (AE 1.6.1170; SE 1.5.97 for
 * the sites with an SE match). CS_SNAPSHOT_DETECT=1 logs the tables at each load and at exit. CS_ENGINE_ZONES=1 in Tracy builds
 * also gives each call a zone while Tracy is connected. The snapshot roadmap's phases 3 to 5 drive native's count to zero.
+* Release builds (CS_RELEASE_PROFILE) compile the detector out: Install does nothing and CallTarget reads the call itself.
 */
 namespace EngineZones
 {

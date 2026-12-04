@@ -6,8 +6,8 @@
 #include "Globals.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
-#include "RenderGraph/Switches.h"
-#include "Utils/SwitchFile.h"
+#include "Utils/Switches.h"
+#include "Utils/Switches.h"
 
 #include <algorithm>
 #include <array>
@@ -60,21 +60,13 @@ namespace RenderGraph::Engine::Native
 
 	namespace
 	{
-		/** @brief An environment switch read directly, since Switches caches its reads. Empty when unset or too long. */
-		std::string Environment(const char* a_name)
-		{
-			char value[32]{};
-			const DWORD length = ::GetEnvironmentVariableA(a_name, value, sizeof(value));
-			return length != 0 && length < sizeof(value) ? std::string(value) : std::string();
-		}
-
-		/** @brief Whether this is guest mode, DXVK with the render graph on. Read from the environment because this runs before the first cached read. */
+		/** @brief Whether this is guest mode, DXVK with the render graph on. */
 		bool GuestMode()
 		{
-			const auto org = Environment("CS_ORG");
+			const auto org = Switches::Value("CS_ORG");
 			if (org == "0" || org == "features")
 				return false;
-			return Environment("CS_NATIVE_D3D11") != "1";
+			return !Switches::On("CS_NATIVE_D3D11");
 		}
 	}
 
@@ -93,7 +85,7 @@ namespace RenderGraph::Engine::Native
 		// DCLF draws the world's geometry in native and guest mode, and the engine's draws are dropped there.
 		if (std::ranges::contains(Switches::List("CS_DISABLE_FEATURES"), std::string_view("DrawcallLimitFix")))
 			RequireDclf("CS_DISABLE_FEATURES names DrawcallLimitFix");
-		if (Util::SwitchFile::Value("CS_DCLF", false) == "0")
+		if (::Switches::Value("CS_DCLF") == "0")
 			RequireDclf("CS_DCLF=0");
 		if (!Requested())
 			return;

@@ -4,7 +4,7 @@
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/RenderGraphRuntime.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Vram/Debug.h"
 
 #include <bit>
@@ -76,8 +76,9 @@ namespace DxvkLoader
 			return direct;
 		}
 
-		// The environment as it is now: the RenderDoc feature may have set DXVK_CONFIG since the switches were read.
-		std::string Environment(const char* a_name)
+		// One of DXVK's own variables as the environment holds it now, which is all DXVK reads: not a CS switch, so not read
+		// through Switches. The RenderDoc feature may have set DXVK_CONFIG since load.
+		std::string DxvkEnvironment(const char* a_name)
 		{
 			const DWORD size = ::GetEnvironmentVariableA(a_name, nullptr, 0);
 			if (size == 0)
@@ -101,12 +102,12 @@ namespace DxvkLoader
 		 */
 		void LimitCompilerThreads()
 		{
-			std::string config = Environment("DXVK_CONFIG");
+			std::string config = DxvkEnvironment("DXVK_CONFIG");
 			if (NamesCompilerThreads(config)) {
 				logger::info("[DXVK] DXVK_CONFIG sets the compiler thread count; leaving it");
 				return;
 			}
-			auto file = Environment("DXVK_CONFIG_FILE");
+			auto file = DxvkEnvironment("DXVK_CONFIG_FILE");
 			if (file.empty())
 				file = "dxvk.conf";
 			if (std::ifstream stream{ file }) {
@@ -152,10 +153,7 @@ namespace DxvkLoader
 	bool NativeModeRequested()
 	{
 		// Debug override for testing against the native D3D11 runtime.
-		static const bool s_native = [] {
-			char buf[8] = {};
-			return GetEnvironmentVariableA("CS_NATIVE_D3D11", buf, sizeof(buf)) && buf[0] == '1';
-		}();
+		static const bool s_native = Switches::On("CS_NATIVE_D3D11");
 		return s_native;
 	}
 

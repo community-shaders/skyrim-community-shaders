@@ -7,7 +7,7 @@
 
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameClock.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 
 std::uint32_t ORGExponentialHeightFog::Debug()
 {

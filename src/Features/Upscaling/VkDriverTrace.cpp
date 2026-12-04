@@ -1,6 +1,6 @@
 #include "VkDriverTrace.h"
 
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 
 #include <Windows.h>
 
@@ -28,9 +28,9 @@ namespace VkDriverTrace
 		VkPhysicalDeviceMemoryProperties memory{};
 		// CS_VK_PRIORITY=module=priority,...: replaces the residency priority of that module's device memory.
 		std::map<std::string, float> priorities;
-		// Other clients' video memory (DLSS, DLSS-G, FidelityFX, Streamline) gets this: their memory is default, so the driver demotes it
-		// before DXVK's and the graph's, and frame generation collapses (docs/development/vram-spill-lab.md). CS_VK_CLIENT_PRIORITY replaces
-		// it; 0 leaves them alone.
+		// Other clients' video memory (DLSS, DLSS-G, FidelityFX, Streamline) gets this: their memory is default, so under pressure the
+		// driver demotes it before DXVK's and the graph's, and frame generation collapses (docs/development/vram-spill-lab.md).
+		// CS_VK_CLIENT_PRIORITY replaces it; 0 leaves them alone.
 		float clientPriority = 1.0f;
 		bool tracing = false;
 		// CS_VK_SPILL=module,...: that module's device memory goes in system memory instead, as if the driver had demoted it.
@@ -57,7 +57,49 @@ namespace VkDriverTrace
 		std::unordered_map<VkDeviceMemory, Allocation> allocations;
 		std::map<std::string, Owner> owners;
 
-		// The first caller outside the loader, the interposer and the driver.
+		// What a module is to the priority rule. Each module is named once and remembered, so an allocation costs a short stack
+		// capture and a lookup per frame, with no file names or strings.
+		enum class Kind : std::uint8_t
+		{
+			Pass,    // the loader, the interposer or the driver: look further up the stack
+			Own,     // DXVK or CS: its memory keeps the priority it asks for
+			Client,  // anything else: Streamline, DLSS, FidelityFX
+		};
+		std::mutex kindLock;
+		std::unordered_map<HMODULE, Kind> kinds;
+
+		Kind KindOf(HMODULE a_module)
+		{
+			std::lock_guard guard(kindLock);
+			if (const auto found = kinds.find(a_module); found != kinds.end())
+				return found->second;
+			char path[MAX_PATH]{};
+			(void)GetModuleFileNameA(a_module, path, MAX_PATH);
+			const std::string name = std::filesystem::path(path).filename().string();
+			const Kind kind = name == "vulkan-1.dll" || name == "sl.interposer.dll" || name.starts_with("nvoglv") ? Kind::Pass :
+			                  name.starts_with("dxvk_") || name == "CommunityShaders.dll"                          ? Kind::Own :
+			                                                                                                         Kind::Client;
+			kinds.emplace(a_module, kind);
+			return kind;
+		}
+
+		// The kind of the first caller outside the loader, the interposer and the driver.
+		Kind CallerKind()
+		{
+			void* frames[16];
+			const USHORT count = RtlCaptureStackBackTrace(2, ARRAYSIZE(frames), frames, nullptr);
+			for (USHORT i = 0; i < count; ++i) {
+				HMODULE module = nullptr;
+				if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+						static_cast<const char*>(frames[i]), &module))
+					continue;
+				if (const Kind kind = KindOf(module); kind != Kind::Pass)
+					return kind;
+			}
+			return Kind::Client;
+		}
+
+		// The first caller outside the loader, the interposer and the driver, by name: tracing, spills and per-module priorities.
 		std::string CallerModule()
 		{
 			void* frames[16];
@@ -75,6 +117,19 @@ namespace VkDriverTrace
 					return name;
 			}
 			return "(unknown)";
+		}
+
+		// Only the client priority asks: the caller's kind is enough.
+		VKAPI_ATTR VkResult VKAPI_CALL AllocateClient(VkDevice a_device, const VkMemoryAllocateInfo* a_info, const VkAllocationCallbacks* a_callbacks, VkDeviceMemory* a_memory)
+		{
+			const VkResult result = realAllocate(a_device, a_info, a_callbacks, a_memory);
+			if (result != VK_SUCCESS)
+				return result;
+			const auto flags = memory.memoryTypes[a_info->memoryTypeIndex].propertyFlags;
+			const bool deviceLocal = (memory.memoryHeaps[memory.memoryTypes[a_info->memoryTypeIndex].heapIndex].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0;
+			if (deviceLocal && (flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) == 0 && CallerKind() == Kind::Client)
+				realSetPriority(a_device, *a_memory, clientPriority);
+			return result;
 		}
 
 		VKAPI_ATTR VkResult VKAPI_CALL Allocate(VkDevice a_device, const VkMemoryAllocateInfo* a_info, const VkAllocationCallbacks* a_callbacks, VkDeviceMemory* a_memory)
@@ -204,8 +259,10 @@ namespace VkDriverTrace
 				at = end + 1;
 			}
 		}
-		// Without the driver's priorities (VK_EXT_pageable_device_local_memory) there is nothing to set, and only tracing hooks anything.
-		if (!tracing && (!realSetPriority || clientPriority <= 0.0f))
+		// Without the driver's priorities (VK_EXT_pageable_device_local_memory) the priorities have nothing to set. With only the
+		// client priority, allocations take the short path (AllocateClient); the lab switches take the named one.
+		const bool clientOnly = !tracing && spilled.empty() && priorities.empty();
+		if (clientOnly && (!realSetPriority || clientPriority <= 0.0f))
 			return;
 		if (!realAllocate || !realFree || !realPresent) {
 			logger::warn("[VkTrace] the driver's entry points did not resolve");
@@ -214,7 +271,7 @@ namespace VkDriverTrace
 
 		(void)DetourTransactionBegin();
 		(void)DetourUpdateThread(GetCurrentThread());
-		(void)DetourAttach(reinterpret_cast<PVOID*>(&realAllocate), reinterpret_cast<PVOID>(Allocate));
+		(void)DetourAttach(reinterpret_cast<PVOID*>(&realAllocate), clientOnly ? reinterpret_cast<PVOID>(AllocateClient) : reinterpret_cast<PVOID>(Allocate));
 		if (tracing) {
 			(void)DetourAttach(reinterpret_cast<PVOID*>(&realFree), reinterpret_cast<PVOID>(Free));
 			(void)DetourAttach(reinterpret_cast<PVOID*>(&realPresent), reinterpret_cast<PVOID>(Present));

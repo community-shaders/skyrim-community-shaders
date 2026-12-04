@@ -1,10 +1,13 @@
 #include "GpuEventTimers.h"
+
+#if !defined(CS_RELEASE_PROFILE)
 #include "Snapshot/EngineReads.h"
 
 #include "Globals.h"
 #include "RenderGraph/GpuLoadPass.h"
 #include "RenderGraph/GpuTimingSource.h"
 #include "State.h"
+#include "Utils/Switches.h"
 
 #include <algorithm>
 #include <string>
@@ -40,9 +43,7 @@ namespace GpuEventTimers
 
 		std::uint32_t ReadInterval()
 		{
-			char value[32] = {};
-			const DWORD length = GetEnvironmentVariableA("CS_GPU_EVENT_TIMERS", value, sizeof(value));
-			return length && length < sizeof(value) ? static_cast<std::uint32_t>(std::strtoul(value, nullptr, 10)) : 0u;
+			return static_cast<std::uint32_t>(Switches::Number("CS_GPU_EVENT_TIMERS"));
 		}
 
 		struct Event
@@ -404,12 +405,9 @@ namespace GpuEventTimers
 		void Read()
 		{
 			read = true;
-			char roundsValue[16]{};
-			if (GetEnvironmentVariableA("CS_PASS_ROUNDS", roundsValue, sizeof(roundsValue)))
-				rounds = static_cast<std::uint32_t>(std::strtoul(roundsValue, nullptr, 10));
-			char value[8192]{};
-			const DWORD length = GetEnvironmentVariableA("CS_PASS_SKIP", value, sizeof(value));
-			std::string text(value, length < sizeof(value) ? length : 0);
+			if (Switches::IsSet("CS_PASS_ROUNDS"))
+				rounds = static_cast<std::uint32_t>(Switches::Number("CS_PASS_ROUNDS"));
+			const std::string text = Switches::Value("CS_PASS_SKIP");
 			for (std::size_t at = 0; at < text.size();) {
 				const auto end = std::min(text.find('|', at), text.size());
 				names.push_back(text.substr(at, end - at));
@@ -428,9 +426,7 @@ namespace GpuEventTimers
 		void SetupLoad()
 		{
 			loadReady = true;
-			char value[32]{};
-			if (GetEnvironmentVariableA("CS_GPU_LOAD", value, sizeof(value)))
-				loadGroups = static_cast<std::uint32_t>(std::strtoul(value, nullptr, 10));
+			loadGroups = static_cast<std::uint32_t>(Switches::Number("CS_GPU_LOAD"));
 			if (!loadGroups)
 				return;
 			if (OnGraph() && GpuLoadPass::Register(loadGroups)) {
@@ -705,8 +701,7 @@ RWTexture2D<float> Out : register(u0);
 		{
 			if (samplerStarted.exchange(true))
 				return;
-			char value[8]{};
-			if (!GetEnvironmentVariableA("CS_PASS_SAMPLE", value, sizeof(value)))
+			if (!Switches::IsSet("CS_PASS_SAMPLE"))
 				return;
 			std::thread(SamplerThread, GetCurrentThreadId()).detach();
 		}
@@ -787,8 +782,7 @@ RWTexture2D<float> Out : register(u0);
 
 	bool PassSkipRequested()
 	{
-		char value[8192]{};
-		return GetEnvironmentVariableA("CS_PASS_SKIP", value, sizeof(value)) != 0;
+		return Switches::IsSet("CS_PASS_SKIP");
 	}
 
 	bool PassSkipDropping()
@@ -838,19 +832,16 @@ RWTexture2D<float> Out : register(u0);
 			static StatsState state;
 			if (!state.read) {
 				state.read = true;
-				char value[512] = {};
-				const DWORD length = GetEnvironmentVariableA("CS_GPU_EVENT_STATS", value, sizeof(value));
-				if (length && length < sizeof(value)) {
-					std::string_view list(value, length);
+				if (const auto value = Switches::Value("CS_GPU_EVENT_STATS"); !value.empty()) {
+					std::string_view list(value);
 					while (!list.empty()) {
 						const auto bar = list.find('|');
 						if (const auto name = list.substr(0, bar); !name.empty())
 							state.filters.emplace_back(name);
 						list = bar == std::string_view::npos ? std::string_view{} : list.substr(bar + 1);
 					}
-					char interval[32] = {};
-					if (const DWORD n = GetEnvironmentVariableA("CS_GPU_EVENT_TIMERS", interval, sizeof(interval)); n && n < sizeof(interval))
-						state.interval = std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(std::strtoul(interval, nullptr, 10)));
+					if (Switches::IsSet("CS_GPU_EVENT_TIMERS"))
+						state.interval = std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(Switches::Number("CS_GPU_EVENT_TIMERS")));
 					logger::info("[GpuStats] pipeline statistics on for {} event names, logged every {} frames", state.filters.size(), state.interval);
 				}
 			}
@@ -999,8 +990,7 @@ RWTexture2D<float> Out : register(u0);
 	// CS_GPU_OP_PROBE: names a D3D11 call as an event of its own, unless it sits inside a native batch (too many draws).
 	bool OpProbeRequested()
 	{
-		char value[8]{};
-		return GetEnvironmentVariableA("CS_GPU_OP_PROBE", value, sizeof(value)) != 0;
+		return Switches::IsSet("CS_GPU_OP_PROBE");
 	}
 
 	namespace
@@ -1199,3 +1189,5 @@ RWTexture2D<float> Out : register(u0);
 		state.window = static_cast<std::uint32_t>(state.labels.size() - 1);
 	}
 }
+
+#endif

@@ -4,7 +4,7 @@
 #include "Simulation/Publication.h"
 
 #include "RenderGraph/Fatal.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Simulation/Lane.h"
 #include "Testing/Testing.h"
 

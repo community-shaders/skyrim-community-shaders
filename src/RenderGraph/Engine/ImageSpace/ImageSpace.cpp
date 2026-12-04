@@ -10,7 +10,7 @@
 #include "RenderGraph/Engine/Scaleform/Scaleform.h"
 #include "RenderGraph/Engine/TonemapAnchor.h"
 #include "RenderGraph/Fatal.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"

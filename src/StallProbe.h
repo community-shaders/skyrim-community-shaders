@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -19,6 +20,8 @@
 * The latency chain: each render record also carries the drawn snapshot's input poll (the one its
 * Main::UpdatePlayer consumed), that call, its camera capture and angles, the render's adoption, camera and record marks and the
 * newest published snapshot at its camera and Present. The "look" test command's steps go to stall-looks.csv.
+*
+* Release builds (CS_RELEASE_PROFILE) compile the probe out: the definitions at the end of this file do nothing, and the clocks stay.
 */
 namespace StallProbe
 {
@@ -321,3 +324,58 @@ namespace StallProbe
 	/** @brief The most timed sites and jobs EngineZones may number. */
 	inline constexpr std::uint32_t kMaxSlots = 160;
 }
+
+#if defined(CS_RELEASE_PROFILE)
+namespace StallProbe
+{
+	inline bool On() noexcept { return false; }
+	inline Scope::Scope(CsPart a_part) noexcept : part(a_part) {}
+	inline Scope::~Scope() = default;
+	inline RenderScope::RenderScope(RenderPart a_part) noexcept : on(false), part(a_part) {}
+	inline RenderScope::~RenderScope() = default;
+	inline SlowScope::SlowScope(const char* a_what, const void* a_fn, std::uint32_t a_minUs) noexcept : what(a_what), fn(a_fn), minUs(a_minUs) {}
+	inline SlowScope::~SlowScope() = default;
+	inline void NoteSlow(std::string_view) {}
+	inline void NameSlot(std::uint32_t, const char*, bool) noexcept {}
+	inline void SiteTime(std::uint32_t, std::int64_t) noexcept {}
+	inline void UpdateEnd(std::int64_t, std::int64_t) noexcept {}
+	inline void Mark(const std::string&) {}
+	inline void OnPresent() noexcept {}
+	inline void OnInputPoll() noexcept {}
+	inline void OnCapture(std::uint64_t, float, float) noexcept {}
+	inline void OnPublish(std::int64_t) noexcept {}
+	inline void MarkRender(RenderMark) noexcept {}
+	inline void OnDrawnCamera(float, float, const RE::NiPoint3&) noexcept {}
+	inline void OnPresentationAlpha(float, float) noexcept {}
+	inline void SetWatchedNpc(std::uint32_t) noexcept {}
+	inline std::uint32_t WatchedNpc() noexcept { return 0; }
+	inline void OnDrawnPoint(WatchedPoint, const RE::NiPoint3&) noexcept {}
+	inline void OnActorPalette(std::uint32_t, const void*, std::uint32_t, std::uint32_t) noexcept {}
+	inline std::pair<std::uint32_t, std::uint32_t> WatchedBlock(WatchedRow) noexcept { return {}; }
+	inline void OnValuesKick(std::uint64_t) noexcept {}
+	inline void OnDrawnRows(std::uint64_t, const std::array<RE::NiPoint3, static_cast<std::size_t>(WatchedRow::kCount)>&,
+		const std::array<bool, static_cast<std::size_t>(WatchedRow::kCount)>&) noexcept {}
+	inline void OnLookStep(std::int32_t, std::int32_t) noexcept {}
+	inline void InstallLookHops() {}
+	inline void OnLookHop(LookHop, float, float, std::uint64_t) noexcept {}
+	inline void OnGroupPart(GroupPart, std::int64_t, std::int64_t, std::uint64_t, std::uint32_t, std::uint32_t, const char*, std::int64_t) noexcept {}
+	inline std::int64_t ClockNs() noexcept
+	{
+		return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	}
+	inline std::int64_t ThreadCycles() noexcept
+	{
+		ULONG64 cycles = 0;
+		::QueryThreadCycleTime(::GetCurrentThread(), &cycles);
+		return static_cast<std::int64_t>(cycles);
+	}
+	inline GroupPartScope::GroupPartScope(GroupPart a_part, std::uint64_t) noexcept : part(a_part), id(0) {}
+	inline GroupPartScope::~GroupPartScope() = default;
+	inline std::int64_t Now() noexcept
+	{
+		LARGE_INTEGER t{};
+		::QueryPerformanceCounter(&t);
+		return t.QuadPart;
+	}
+}
+#endif

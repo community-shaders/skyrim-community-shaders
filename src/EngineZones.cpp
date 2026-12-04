@@ -1,10 +1,28 @@
 #include "EngineZones.h"
 
+#if defined(CS_RELEASE_PROFILE)
+
+#	include "Snapshot/EngineReads.h"
+
+// Release builds compile the detector out. The engine-read detector still begins its frames here, and CallTarget reads the call.
+namespace EngineZones
+{
+	void Install() {}
+
+	void BeginFrame(std::uint8_t a_kind) noexcept { Snapshot::EngineReads::BeginFrame(a_kind); }
+
+	std::uintptr_t CallTarget(std::uintptr_t a_callSite) { return a_callSite + 5 + *reinterpret_cast<const std::int32_t*>(a_callSite + 1); }
+
+	void Report(const char*) {}
+}
+
+#else
+
 #include "RenderGraph/Engine/Native/WaterEffects.h"
 #include "RenderGraph/Engine/Scaleform/Scaleform.h"
 #include "RenderGraph/Frame/FrameDescription.h"
 #include "RenderGraph/Frame/FrameDriver.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Scheduling/EngineJobs.h"
 #include "Snapshot/EngineReads.h"
 #include "StallProbe.h"
@@ -967,3 +985,5 @@ namespace EngineZones
 		}
 	}
 }
+
+#endif

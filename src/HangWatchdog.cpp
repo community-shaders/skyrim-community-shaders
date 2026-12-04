@@ -1,4 +1,5 @@
 #include "HangWatchdog.h"
+#include "Utils/Switches.h"
 
 #include "CrashDump.h"
 #include "Testing/Testing.h"
@@ -43,14 +44,15 @@ namespace HangWatchdog
 		/** @brief The progress count: shaders compiled and loading events. A change is a beat. */
 		std::uint64_t Progress() { return progressEvents.load(std::memory_order_relaxed) + Testing::GetCompileProgress().done; }
 
-		// CS_TEST_HANG=<seconds> (a development switch): the render thread sleeps past the threshold once, that long after the watch
-		// starts, to exercise the watchdog and the helper end to end.
+#if !defined(CS_RELEASE_PROFILE)
+		// CS_TEST_HANG=<seconds> (a development switch, not in Release builds): the render thread sleeps past the threshold once, that
+		// long after the watch starts, to exercise the watchdog and the helper end to end.
 		std::uint64_t testHangAt = 0;
+#endif
 
 		std::uint64_t ReadSeconds(const char* a_name, std::uint64_t a_default)
 		{
-			const char* value = std::getenv(a_name);
-			return value && *value ? std::strtoull(value, nullptr, 10) : a_default;
+			return Switches::Number(a_name, a_default);
 		}
 
 		std::string Stamp()
@@ -275,10 +277,12 @@ namespace HangWatchdog
 			static CellAttachSink sink;
 			events->AddEventSink<RE::TESCellAttachDetachEvent>(&sink);
 		}
-		testHangAt = ReadSeconds("CS_TEST_HANG", 0);
 		logger::info("[HANG] the render thread watchdog reports a Present stall of {} s or more", seconds);
+#if !defined(CS_RELEASE_PROFILE)
+		testHangAt = ReadSeconds("CS_TEST_HANG", 0);
 		if (testHangAt)
 			logger::warn("[HANG] CS_TEST_HANG: the render thread stalls for {} s, {} s after the watch starts", seconds + 10, testHangAt);
+#endif
 		std::thread(Watch).detach();
 		watching.store(true, std::memory_order_release);
 	}
@@ -288,16 +292,20 @@ namespace HangWatchdog
 		if (!watching.load(std::memory_order_acquire))
 			return;
 		const auto now = GetTickCount64();
+#if !defined(CS_RELEASE_PROFILE)
 		if (lastBeat.load(std::memory_order_relaxed) == 0 && testHangAt)
 			testHangAt = now + testHangAt * 1000;
+#endif
 		// Every beat: a loading screen presents from one of the engine's job threads, the game from its main thread.
 		renderThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
 		beats.fetch_add(1, std::memory_order_relaxed);
 		lastBeat.store(now, std::memory_order_release);
+#if !defined(CS_RELEASE_PROFILE)
 		if (testHangAt && now >= testHangAt) {
 			testHangAt = 0;
 			logger::warn("[HANG] CS_TEST_HANG: the render thread sleeps now");
 			std::this_thread::sleep_for(std::chrono::milliseconds(thresholdMs + 10000));
 		}
+#endif
 	}
 }

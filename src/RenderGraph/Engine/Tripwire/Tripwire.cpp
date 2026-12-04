@@ -7,7 +7,7 @@
 #include "Globals.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Fatal.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Utils/D3D.h"
 
 #include "RenderGraph/Frame/BoundaryCheck.h"

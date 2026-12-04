@@ -9,7 +9,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelinesRhi.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include "RenderGraph/ComputeProgram.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 
 #include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/Buffers/Buffer.h>

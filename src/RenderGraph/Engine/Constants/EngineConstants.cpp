@@ -6,7 +6,7 @@
 #include "Snapshot/EngineReads.h"
 #include "Utils/Hash.h"
 
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 
 #include "Globals.h"
 #include "RenderGraph/Engine/Buffers/UploadRing.h"

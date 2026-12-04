@@ -6,7 +6,7 @@
 #include "ShaderCache.h"
 #include "Snapshot/Publication.h"
 #include "Utils/LogTee.h"
-#include "Utils/SwitchFile.h"
+#include "Utils/Switches.h"
 
 #include <spdlog/sinks/base_sink.h>
 
@@ -94,7 +94,7 @@ namespace Testing
 		std::mutex holdsMutex;
 		std::set<std::string, std::less<>> holds;
 
-		std::filesystem::path StatusPath() { return Util::SwitchFile::Directory() / "CommunityShaders-Test.status.json"; }
+		std::filesystem::path StatusPath() { return ::Switches::Directory() / "CommunityShaders-Test.status.json"; }
 
 		std::string Timestamp()
 		{

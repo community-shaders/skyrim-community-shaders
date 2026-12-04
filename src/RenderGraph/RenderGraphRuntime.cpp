@@ -34,7 +34,7 @@
 #include "RenderGraph/Relocation/DxvkSource.h"
 #include "RenderGraph/Relocation/Holders.h"
 #include "RenderGraph/UndeclaredAccess.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Features/RemoteControl/GpuTimestamps.h"
 #include "Features/RemoteControl/GpuCounters.h"
 #include "State.h"

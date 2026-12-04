@@ -1,3 +1,5 @@
+#if !defined(CS_RELEASE_PROFILE)  // Release builds compile the GPU counters out (GpuCounters.h).
+
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
@@ -579,3 +581,4 @@ namespace GpuCounters::detail
 	}
 }
 
+#endif

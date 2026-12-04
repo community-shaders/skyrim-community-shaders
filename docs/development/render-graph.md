@@ -1174,8 +1174,9 @@ To see what the persistent graph executes (batches per queue, the barriers befor
 
 ## Switches
 
-Every switch is read once, through `src/RenderGraph/Switches.h` (`Switches::On`, `Off`, `Equals`, `Value`, `Number`, `List`):
-the first read of a name is kept for the session, from any thread, whole at any length. New switches go through it, get a row in
+Every switch is read once, through `src/Utils/Switches.h` (`Switches::On`, `Off`, `Equals`, `Value`, `Find`, `Number`, `List`,
+`Path`): the first read of a name is kept for the session, from any thread, whole at any length. A value comes from the environment,
+then a test configuration's `dclf_ini`, then the switches file `CommunityShaders-DCLF.ini` beside the log. New switches go through it, get a row in
 the switch table (`kSwitches` in `src/Testing/SwitchRegistry.cpp`) and get a row here. A list switch (names or numbers separated by
 commas) is read with `Switches::List`: each item trimmed, empty items left out, case kept. Never parse one by hand.
 
@@ -1220,11 +1221,12 @@ commas) is read with `Switches::List`: each item trimmed, empty items left out, 
 | `CS_GPU_TIMERS=graph` | GPU timers from the render graph alone ("GPU timers from the graph"): the profiler makes no D3D11 query, its D3D11 ranges keep CPU times only, `CS_GPU_EVENT_TIMERS` logs the graph's ranges (`[GpuEvents] graph ...`), and `CS_GPU_LOAD` runs as a graph pass at the Present anchor. Default `d3d11`. |
 | `CS_PROFILER_LOG=<frames>` | Log the profiling window's rolling averages every that many collected frames, sorted by cost, with `[split N%]` on timers that straddle DXVK submissions. For comparing two configurations from their logs. |
 
-Every `CS_*` switch can also be set in `CommunityShaders.env`, beside `CommunityShaders.log`
-(`Documents\My Games\Skyrim Special Edition\SKSE`): one `NAME=value` per line, `#` for comments, read
+Every `CS_*` switch can also be set in the switches file `CommunityShaders-DCLF.ini`, or in `CommunityShaders.env`, both beside
+`CommunityShaders.log` (`Documents\My Games\Skyrim Special Edition\SKSE`): one `NAME=value` per line, `#` for comments, read
 when the plugin loads. This covers launches that do not pass a new environment to the game, such as an MO2
-instance that was already running. A variable set in the real environment wins, and every value taken
-from the file is logged (`[DevEnv]`).
+instance that was already running. `CommunityShaders.env` is written into the process environment, so DXVK and the Vulkan loader
+see its variables too. A variable set in the real environment wins, and every value taken from `CommunityShaders.env` is logged
+(`[Switches]`).
 
 ## DXVK fork: allocation-pool locking
 

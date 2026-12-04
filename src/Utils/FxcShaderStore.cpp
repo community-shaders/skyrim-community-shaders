@@ -1,4 +1,5 @@
 #include "Utils/FxcShaderStore.h"
+#include "Utils/Switches.h"
 
 #include "Globals.h"
 #include "State.h"
@@ -86,11 +87,7 @@ namespace Util
 		// game and its artifact's key in the store. tools/shader-compare/dxc_survey.py reads it.
 		void DumpRequest(const FxcRequest& a_request, const org::services::ShaderStoreResult& a_store)
 		{
-			static const auto folder = []() -> std::filesystem::path {
-				wchar_t value[MAX_PATH];
-				const DWORD length = GetEnvironmentVariableW(L"CS_FXC_REQUEST_DUMP", value, MAX_PATH);
-				return length && length < MAX_PATH ? std::filesystem::path(value) : std::filesystem::path{};
-			}();
+			static const auto folder = Switches::Path("CS_FXC_REQUEST_DUMP");
 			if (folder.empty())
 				return;
 			static std::mutex mutex;

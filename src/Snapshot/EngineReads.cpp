@@ -2,7 +2,7 @@
 
 #include "RenderGraph/Frame/FrameDescription.h"
 #include "RenderGraph/Frame/FrameDriver.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Testing/Testing.h"
 
 #include <algorithm>

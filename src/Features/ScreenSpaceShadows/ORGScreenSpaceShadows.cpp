@@ -17,7 +17,7 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/RunGate.h"
 #include "RenderGraph/ShaderBindings.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "RenderGraph/AnchorPasses.h"
 #include "Utils/Game.h"
 #if defined(ORG_MODULE_SERVICES_HAS_DXC)

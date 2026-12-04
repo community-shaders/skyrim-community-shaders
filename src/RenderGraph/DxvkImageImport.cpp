@@ -7,7 +7,7 @@
 #include "RenderGraph/BufferRefs.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/ImageRegistry.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Utils/Align.h"
 
 #include <Resources/ExternalTextureResource.h>

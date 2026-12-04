@@ -17,7 +17,7 @@
 #include "RenderGraph/Engine/MainTick.h"
 #include "RenderGraph/FrameClock.h"
 #include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "RenderGraph/PublishedResources.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"

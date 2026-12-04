@@ -1,6 +1,9 @@
 #pragma once
 
+#if !defined(CS_RELEASE_PROFILE)
+
 #include "Snapshot/EngineReads.h"
+#include "Utils/Switches.h"
 
 #include <Windows.h>
 #include <psapi.h>
@@ -124,8 +127,7 @@ namespace MemProbe
 	{
 		static std::once_flag once;
 		std::call_once(once, [&] {
-			char value[2]{};
-			if (!GetEnvironmentVariableA("CS_AB_PROBE", value, sizeof(value)) || value[0] != '1')
+			if (!Switches::On("CS_AB_PROBE"))
 				return;
 			{
 				std::lock_guard guard(detail::Lock());
@@ -157,3 +159,19 @@ namespace MemProbe
 		Row(label, a_frame);
 	}
 }
+
+#else
+
+#	include <cstdint>
+#	include <filesystem>
+#	include <string_view>
+
+// Release builds compile the probe out.
+namespace MemProbe
+{
+	inline void Row(std::string_view, std::uint32_t = 0) {}
+	inline void Start(const std::filesystem::path&) {}
+	inline void Mark(std::string_view, std::uint32_t) {}
+}
+
+#endif

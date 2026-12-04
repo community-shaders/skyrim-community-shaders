@@ -12,7 +12,7 @@
 #include "RenderGraph/Engine/Targets/EngineTargets.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Snapshot/FaceTint.h"
 #include "Snapshot/FrameSnapshot.h"
 #include "Snapshot/Publication.h"

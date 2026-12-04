@@ -1877,9 +1877,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "<priority>: hooks the driver's vkAllocateMemory and gives video memory other clients allocate (DLSS, DLSS-G, FidelityFX, Streamline) that residency priority; unset or 0: no hook"
 		},
 		{
 			"name": "CS_VK_DRIVER_TRACE",
@@ -1887,9 +1887,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "1: hooks the driver's memory calls and logs, every five seconds, the present rate and the device memory each module holds (walks the stack on every allocation)"
 		},
 		{
 			"name": "CS_VK_PRIORITY",

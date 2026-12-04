@@ -8,7 +8,7 @@
 #include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 
 #include <atomic>
 #include <string>

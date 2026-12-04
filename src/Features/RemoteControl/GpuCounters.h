@@ -217,3 +217,41 @@ namespace GpuCounters
 	bool PushCommandBufferRange(void* a_nativeCommandBuffer, const char* a_name);
 	void PopCommandBufferRange(void* a_nativeCommandBuffer, bool a_pushed);
 }
+
+#if defined(CS_RELEASE_PROFILE)
+// Release builds compile the GPU counters out: no backend is built, and the panels say so (DeviceInfo::built is false).
+namespace GpuCounters
+{
+	inline bool Probe() { return false; }
+	inline DeviceInfo GetDeviceInfo() { return {}; }
+	inline std::vector<MetricRequest> DefaultMetrics() { return {}; }
+	inline void BeforeDeviceCreation() {}
+	inline bool ParseMetric(std::string_view, MetricRequest&, std::string& error)
+	{
+		error = "GPU counters are not in Release builds";
+		return false;
+	}
+	inline std::string FormatMetric(const MetricRequest& metric) { return metric.name; }
+	inline std::string MetricLabel(const MetricRequest& metric) { return metric.name; }
+	inline void RegisterVulkanDevice(const DxvkOrgInteropDeviceInfo&, void*, org::GraphHost&) {}
+	inline bool EnvironmentRequested() { return false; }
+	inline bool RequestCapture(const CaptureConfiguration&, std::uint64_t&, std::string& error)
+	{
+		error = "GPU counters are not in Release builds";
+		return false;
+	}
+	inline void CancelCapture() {}
+	inline Status GetStatus() { return {}; }
+	inline std::shared_ptr<const CaptureResult> LatestResult() { return nullptr; }
+	inline void SetCompletionCallback(std::function<void(const CaptureResult&)>) {}
+	inline std::filesystem::path CsvPath() { return {}; }
+	inline void OnPresentBegin() {}
+	inline void OnPresentEnd() {}
+	inline bool RangesActive() noexcept { return false; }
+	inline void PushRange(std::string_view) {}
+	inline void PopRange() {}
+	inline bool CommandBufferRangesActive() noexcept { return false; }
+	inline bool PushCommandBufferRange(void*, const char*) { return false; }
+	inline void PopCommandBufferRange(void*, bool) {}
+}
+#endif

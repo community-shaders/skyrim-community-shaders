@@ -15,7 +15,7 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
 #include "Globals.h"
 #include "RenderGraph/PipelineCache.h"
-#include "Utils/SwitchFile.h"
+#include "Utils/Switches.h"
 #include "Snapshot/EngineReads.h"
 
 #include <algorithm>
@@ -275,12 +275,12 @@ namespace DCLF
 		if (p.started || !Enabled() || !HasTargetFormats())
 			return;
 		p.started = true;
-		if (const auto cold = ::Util::SwitchFile::Value("CS_DCLF_COLD_REFRACTION_MS"); !cold.empty()) {
+		if (const auto cold = ::Switches::Value("CS_DCLF_COLD_REFRACTION_MS"); !cold.empty()) {
 			std::from_chars(cold.data(), cold.data() + cold.size(), p.coldRefractionMs);
 			if (p.coldRefractionMs)
 				logger::info("[DCLF] pipeline precompile: refraction Lighting keys left for play, built {} ms after play asks (CS_DCLF_COLD_REFRACTION_MS)", p.coldRefractionMs);
 		}
-		if (::Util::SwitchFile::Value("CS_DCLF_PIPELINE_PRECOMPILE") == "0") {
+		if (::Switches::Value("CS_DCLF_PIPELINE_PRECOMPILE") == "0") {
 			logger::info("[DCLF] pipeline precompile: off (CS_DCLF_PIPELINE_PRECOMPILE=0); each pipeline builds when first drawn");
 			return;
 		}

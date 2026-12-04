@@ -1,6 +1,8 @@
 #include "PoseWatch.h"
 
-#include "RenderGraph/Switches.h"
+#if !defined(CS_RELEASE_PROFILE)
+
+#include "Utils/Switches.h"
 #include "Utils/Hash.h"
 
 #include <algorithm>
@@ -304,3 +306,5 @@ namespace PoseWatch
 		}
 	}
 }
+
+#endif

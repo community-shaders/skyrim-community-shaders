@@ -7,7 +7,7 @@
 #include "Features/DynamicCubemaps/ORGDynamicCubemaps.h"
 #include "Features/IBL.h"
 #include "Globals.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 
 ORGIBL::ORGIBL() = default;
 ORGIBL::~ORGIBL() = default;

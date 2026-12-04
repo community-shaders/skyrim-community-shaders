@@ -9,7 +9,7 @@
 #include "RenderGraph/DxvkOrgInterop.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "TextureStreaming/ORGWindows.h"
-#include "Utils/SwitchFile.h"
+#include "Utils/Switches.h"
 #include "Vram/Debug.h"
 #include "Vram/DxvkMemory.h"
 #include "Vram/OrgMemory.h"
@@ -87,7 +87,7 @@ namespace TextureStreaming
 
 		std::uint32_t SwitchNumber(std::string_view a_name, std::uint32_t a_default)
 		{
-			const auto text = Util::SwitchFile::Value(a_name);
+			const auto text = ::Switches::Value(a_name);
 			std::uint32_t value = a_default;
 			if (!text.empty())
 				std::from_chars(text.data(), text.data() + text.size(), value);
@@ -98,17 +98,17 @@ namespace TextureStreaming
 		Settings WithSwitches(Settings a_settings)
 		{
 			const auto flag = [](std::string_view a_name, bool a_value) {
-				const auto text = Util::SwitchFile::Value(a_name);
+				const auto text = ::Switches::Value(a_name);
 				return text.empty() ? a_value : text != "0";
 			};
 			a_settings.distance = flag("CS_DCLF_TEX_DISTANCE", a_settings.distance);
 			a_settings.feedback = flag("CS_DCLF_TEX_FEEDBACK", a_settings.feedback);
-			if (const auto text = Util::SwitchFile::Value("CS_DCLF_TEX_STREAM_DISTANCE_SCALE"); !text.empty())
+			if (const auto text = ::Switches::Value("CS_DCLF_TEX_STREAM_DISTANCE_SCALE"); !text.empty())
 				std::from_chars(text.data(), text.data() + text.size(), a_settings.distanceScale);
 			a_settings.baseSize = SwitchNumber("CS_DCLF_TEX_STREAM_BASE", a_settings.baseSize);
 			a_settings.rateMB = SwitchNumber("CS_DCLF_TEX_STREAM_RATE_MB", a_settings.rateMB);
 			a_settings.budgetMB = SwitchNumber("CS_DCLF_TEX_STREAM_BUDGET_MB", a_settings.budgetMB);
-			if (const auto text = Util::SwitchFile::Value("CS_DCLF_TEX_STREAM_VISIBLE_OFFSET"); !text.empty())
+			if (const auto text = ::Switches::Value("CS_DCLF_TEX_STREAM_VISIBLE_OFFSET"); !text.empty())
 				std::from_chars(text.data(), text.data() + text.size(), a_settings.visibleOffset);
 			a_settings.visibleOffset = std::clamp(a_settings.visibleOffset, 0.0f, Policy::kMaxVisibleOffset);
 			return a_settings;
@@ -1164,7 +1164,7 @@ namespace TextureStreaming
 		static const bool enabled = [] {
 			if (REL::Module::IsVR())
 				return false;
-			const auto text = Util::SwitchFile::Value("CS_DCLF_TEX_STREAM");
+			const auto text = ::Switches::Value("CS_DCLF_TEX_STREAM");
 			return text.empty() ? globals::features::textureStreaming.loaded : text != "0";
 		}();
 		return enabled;
@@ -1190,7 +1190,7 @@ namespace TextureStreaming
 
 	bool FullMode()
 	{
-		static const bool full = Util::SwitchFile::Enabled("CS_DCLF_TEX_STREAM_FULL");
+		static const bool full = Switches::On("CS_DCLF_TEX_STREAM_FULL");
 		return full;
 	}
 

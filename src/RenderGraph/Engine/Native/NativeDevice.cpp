@@ -41,7 +41,7 @@
 #include "RenderGraph/GpuTimingSource.h"
 #include "RenderGraph/GraphResources.h"
 #include "RenderGraph/RenderGraphRuntime.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Utils/FrameTiming.h"
 #include "Utils/Align.h"
 #include "RenderGraph/DxgiFormats.h"
