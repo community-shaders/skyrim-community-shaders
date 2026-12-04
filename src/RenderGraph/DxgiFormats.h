@@ -35,6 +35,10 @@ namespace RenderGraph::DxgiFormats
 		}
 	}
 
+	/** @brief The typeless depth image formats DepthFormatsOf knows. */
+	inline constexpr DXGI_FORMAT kTypelessDepthFormats[] = { DXGI_FORMAT_R16_TYPELESS, DXGI_FORMAT_R24G8_TYPELESS, DXGI_FORMAT_R32_TYPELESS,
+		DXGI_FORMAT_R32G8X24_TYPELESS };
+
 	/** @brief Whether a depth-stencil view format has a stencil plane. */
 	constexpr bool HasStencil(DXGI_FORMAT a_dsvFormat) noexcept
 	{

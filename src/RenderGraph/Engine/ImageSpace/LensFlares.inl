@@ -93,26 +93,15 @@ namespace NativePost
 			return {};
 		}
 
-		/** @brief NiCamera::WorldPtToScreenPt3 (AE 0x140d2c5b0) with the snapshot camera's matrix and port. */
+		/** @brief NiCamera::WorldPtToScreenPt3 with the snapshot camera's matrix and port, at the engine's tolerance. */
 		bool WorldToScreen(const Snapshot::CameraView& a_camera, const RE::NiPoint3& a_p, float& a_x, float& a_y, float& a_z)
 		{
-			const auto& m = a_camera.worldToCam;
-			const float w = std::fabs(a_p.x * m[3][0] + a_p.y * m[3][1] + a_p.z * m[3][2] + m[3][3]);
-			if (!(kScreenTolerance < w))
+			RE::NiPoint3 screen;
+			if (!Snapshot::FrameCamera::WorldToScreen(a_camera, a_p, screen, kScreenTolerance))
 				return false;
-			const float inverse = 1.0f / w;
-			// NiRect's fields are protected: left, right, top, bottom.
-			std::array<float, 4> port;
-			std::memcpy(port.data(), &a_camera.port, sizeof(port));
-			float x = a_p.y * m[0][1] + a_p.x * m[0][0] + a_p.z * m[0][2] + m[0][3];
-			float y = m[1][1] * a_p.y + m[1][0] * a_p.x + m[1][2] * a_p.z + m[1][3];
-			x = inverse * x;
-			y = inverse * y;
-			x = (port[1] - port[0]) * 0.5f * x;
-			y = (port[2] - port[3]) * 0.5f * y;
-			a_x = (port[1] + port[0]) * 0.5f + x;
-			a_y = (port[2] + port[3]) * 0.5f + y;
-			a_z = (m[2][1] * a_p.y + m[2][0] * a_p.x + m[2][2] * a_p.z + m[2][3]) * inverse;
+			a_x = screen.x;
+			a_y = screen.y;
+			a_z = screen.z;
 			return true;
 		}
 

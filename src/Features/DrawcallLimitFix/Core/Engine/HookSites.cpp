@@ -1,5 +1,7 @@
 #include "HookSites.h"
 
+#include "RenderGraph/Engine/CodeCheck.h"
+
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -28,12 +30,8 @@ namespace DCLF::HookSites
 			Get().conflicts.push_back(fmt::format("{}: {}", a_name, a_why));
 		}
 
-		std::uintptr_t BranchTarget(std::uintptr_t a_site)
-		{
-			std::int32_t displacement = 0;
-			std::memcpy(&displacement, reinterpret_cast<const void*>(a_site + 1), sizeof(displacement));
-			return a_site + 5 + static_cast<std::intptr_t>(displacement);
-		}
+		using ::RenderGraph::Engine::CodeCheck::BranchTarget;
+		using ::RenderGraph::Engine::CodeCheck::ModuleAt;
 
 		// In the game's .text, so an engine function and not another module's hook.
 		bool InGame(std::uintptr_t a_address)
@@ -42,19 +40,10 @@ namespace DCLF::HookSites
 			return a_address >= text.address() && a_address < text.address() + text.size();
 		}
 
-		HMODULE ModuleAt(std::uintptr_t a_address)
-		{
-			HMODULE module = nullptr;
-			if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCSTR>(a_address), &module))
-				return nullptr;
-			return module;
-		}
-
 		// Community Shaders' own code. Its hooks are not another plugin's.
 		bool Own(std::uintptr_t a_address)
 		{
-			static const HMODULE self = ModuleAt(reinterpret_cast<std::uintptr_t>(&ModuleAt));
-			return self && ModuleAt(Resolve(a_address)) == self;
+			return ::RenderGraph::Engine::CodeCheck::InModule(Resolve(a_address), ::RenderGraph::Engine::CodeCheck::OwnModule());
 		}
 
 		constexpr DWORD kExecutable = PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
@@ -436,19 +425,8 @@ namespace DCLF::HookSites
 
 	std::uintptr_t Resolve(std::uintptr_t a_address)
 	{
-		// A few hops at most: a JMP rel32 into a stub, then the stub's jmp [rip+disp] to the hook.
-		for (int hop = 0; hop < 4 && a_address; ++hop) {
-			const auto* bytes = reinterpret_cast<const std::uint8_t*>(a_address);
-			if (bytes[0] == 0xE9)
-				a_address = BranchTarget(a_address);
-			else if (bytes[0] == 0xFF && bytes[1] == 0x25) {
-				std::int32_t displacement = 0;
-				std::memcpy(&displacement, bytes + 2, sizeof(displacement));
-				std::memcpy(&a_address, reinterpret_cast<const void*>(a_address + 6 + static_cast<std::intptr_t>(displacement)), sizeof(a_address));
-			} else
-				break;
-		}
-		return a_address;
+		// Usually a JMP rel32 into a stub, then the stub's jmp [rip+disp] to the hook.
+		return ::RenderGraph::Engine::CodeCheck::FollowJumps(a_address);
 	}
 
 	std::string ModuleOf(std::uintptr_t a_address)

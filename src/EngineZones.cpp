@@ -22,6 +22,7 @@ namespace EngineZones
 #include "RenderGraph/Engine/Scaleform/Scaleform.h"
 #include "RenderGraph/Frame/FrameDescription.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "Utils/Runtime.h"
 #include "Utils/Switches.h"
 #include "Scheduling/EngineJobs.h"
 #include "Snapshot/EngineReads.h"
@@ -816,14 +817,12 @@ namespace EngineZones
 		const bool allSites = zones || Reads::Logging();
 		if (!allSites && !probe)
 			return;
-		const auto version = REL::Module::get().version();
-		const bool ae = version == REL::Version(1, 6, 1170, 0);
-		const bool se = version == REL::Version(1, 5, 97, 0);
-		if (!ae && !se) {
+		if (!Util::Runtime::Checked()) {
 			g_unsupported = "the call sites are for AE 1.6.1170 and SE 1.5.97 only";
-			logger::info("[EngineZones] {}; this runtime is {}", g_unsupported, version.string());
+			logger::info("[EngineZones] {}; this runtime is {}", g_unsupported, REL::Module::get().version().string());
 			return;
 		}
+		const bool ae = REL::Module::IsAE();
 		static SKSE::Trampoline trampoline("CS engine zones");
 		// Placed from the end of the engine's code (the default), so every call site in it reaches the trampoline with a rel32.
 		// A site's stub is at most 70 bytes; the zone stubs take about 300.

@@ -29,6 +29,50 @@ namespace RenderGraph::Engine::CodeCheck
 		return a_site + 5 + relative;
 	}
 
+	/**
+	* @brief Where code at a_address leads, through JMP rel32 (E9), JMP rel8 (EB) and absolute-jump trampolines (FF 25), a few hops at
+	* most: the first instruction that is not one of them. The address must be readable code.
+	*/
+	inline std::uintptr_t FollowJumps(std::uintptr_t a_address) noexcept
+	{
+		for (int hop = 0; hop < 8 && a_address; ++hop) {
+			const auto* code = reinterpret_cast<const std::uint8_t*>(a_address);
+			if (code[0] == 0xE9)
+				a_address = BranchTarget(a_address);
+			else if (code[0] == 0xEB)
+				a_address = a_address + 2 + static_cast<std::int8_t>(code[1]);
+			else if (code[0] == 0xFF && code[1] == 0x25) {
+				std::int32_t displacement = 0;
+				std::memcpy(&displacement, code + 2, sizeof(displacement));
+				std::memcpy(&a_address, reinterpret_cast<const void*>(a_address + 6 + static_cast<std::intptr_t>(displacement)), sizeof(a_address));
+			} else
+				break;
+		}
+		return a_address;
+	}
+
+	/** @brief The module a_address lies in, or null. */
+	inline HMODULE ModuleAt(std::uintptr_t a_address) noexcept
+	{
+		HMODULE module = nullptr;
+		if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(a_address), &module))
+			return nullptr;
+		return module;
+	}
+
+	/** @brief Community Shaders' own module. */
+	inline HMODULE OwnModule() noexcept
+	{
+		static const HMODULE own = ModuleAt(reinterpret_cast<std::uintptr_t>(&ModuleAt));
+		return own;
+	}
+
+	/** @brief Whether a_address lies in a_module. */
+	inline bool InModule(std::uintptr_t a_address, HMODULE a_module) noexcept
+	{
+		return a_module && ModuleAt(a_address) == a_module;
+	}
+
 	/** @brief Whether a_site is a rel32 CALL to a_target. */
 	inline bool IsCallTo(std::uintptr_t a_site, std::uintptr_t a_target) noexcept
 	{

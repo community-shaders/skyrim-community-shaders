@@ -544,4 +544,26 @@ namespace Snapshot::FrameCamera
 	{
 		return Render().jitter;
 	}
+
+	bool WorldToScreen(const CameraView& a_view, const RE::NiPoint3& a_point, RE::NiPoint3& a_out, float a_epsilon)
+	{
+		const auto& m = a_view.worldToCam;
+		const float w = std::fabs(a_point.x * m[3][0] + a_point.y * m[3][1] + a_point.z * m[3][2] + m[3][3]);
+		if (!(a_epsilon < w))
+			return false;
+		const float inverse = 1.0f / w;
+		// NiRect's fields are protected: left, right, top, bottom.
+		std::array<float, 4> port;
+		std::memcpy(port.data(), &a_view.port, sizeof(port));
+		float x = a_point.y * m[0][1] + a_point.x * m[0][0] + a_point.z * m[0][2] + m[0][3];
+		float y = m[1][1] * a_point.y + m[1][0] * a_point.x + m[1][2] * a_point.z + m[1][3];
+		x = inverse * x;
+		y = inverse * y;
+		x = (port[1] - port[0]) * 0.5f * x;
+		y = (port[2] - port[3]) * 0.5f * y;
+		a_out.x = (port[1] + port[0]) * 0.5f + x;
+		a_out.y = (port[2] + port[3]) * 0.5f + y;
+		a_out.z = (m[2][1] * a_point.y + m[2][0] * a_point.x + m[2][2] * a_point.z + m[2][3]) * inverse;
+		return true;
+	}
 }
