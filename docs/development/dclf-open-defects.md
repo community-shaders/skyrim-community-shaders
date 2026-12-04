@@ -193,6 +193,9 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 
 ## Parity checks and tooling
 
+-   **DoF focus differs by path (unchecked).** D3D11 tracks focus with `TexPreviousFocus`; the graph uses `OrgResetFocus` and
+    `RWFocus` (dof.cs.hlsl 198-209 and 404-407; DoF.cpp:829 against ORGDoF.cpp:384). It may show as a focus difference against
+    the reference. Noted by cleanup-feat (plans/cleanup-feat.md); not measured.
 -   **Re-baseline the parity suite.** The parity flags recorded in October came from runs before the simulation publication,
     the removal of the read windows (decision 360) and the event-driven scene. Several checks have been removed since (walk,
     accumulated, Skylighting and LOD gate parity). Flags still in the code with old, unattributed reports: set parity's
