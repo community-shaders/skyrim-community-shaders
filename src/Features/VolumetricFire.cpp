@@ -860,11 +860,9 @@ bool VolumetricFire::ReadRow(const json& a_j, const std::string& a_where, TableR
 			tv.yaw = Get(v, "yaw", tv.yaw);
 			tv.gain = Clamped(Get(v, "gain", tv.gain), 0.0f, 8.0f, 1.0f);
 			tv.phase = Get(v, "phase", tv.phase);
-			// a volume as large as a house is a typo, not a fire (and would be marched across the whole screen)
-			tv.size = { std::clamp(tv.size.x, 0.0f, 2048.0f), std::clamp(tv.size.y, 0.0f, 2048.0f), std::min(tv.size.z, 2048.0f) };
-			if (tv.size.z > 0.0f && std::abs(tv.offset.x) < 1e5f && std::abs(tv.offset.y) < 1e5f && std::abs(tv.offset.z) < 1e5f)
-
-
+			// a volume as large as a house is a typo, not a fire (and would be marched across the whole screen): skipped
+			const bool sized = tv.size.x >= 0.0f && tv.size.y >= 0.0f && tv.size.z > 0.0f && std::max({ tv.size.x, tv.size.y, tv.size.z }) <= 2048.0f;
+			if (sized && std::abs(tv.offset.x) < 1e5f && std::abs(tv.offset.y) < 1e5f && std::abs(tv.offset.z) < 1e5f)
 				row.volumes.push_back(tv);
 			else
 				logger::warn("[VolumetricFire] {}: a volume with no height or out of range, skipped", a_where);
