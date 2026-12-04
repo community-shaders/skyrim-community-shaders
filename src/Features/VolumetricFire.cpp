@@ -31,7 +31,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	FlameOpacity,
 	DarkShading,
 	MaxVolumes,
-	MaxCover)
+	MaxCover,
+	HalfResolution)
 
 namespace
 {
@@ -119,9 +120,12 @@ void VolumetricFire::DrawSettings()
 	ImGui::SliderInt(T(TKEY("quality"), "Quality"), &settings.Quality, 0, 3, qualities[std::clamp(settings.Quality, 0, 3)]);
 	ImGui::SliderInt(T(TKEY("max_fires"), "Max Fires"), &settings.MaxFires, 1, kMaxFiresLimit);
 	ImGui::SliderInt(T(TKEY("max_volumes"), "Max Volumes"), &settings.MaxVolumes, 1, 64);
-	ImGui::SliderFloat(T(TKEY("max_cover"), "Max Screen Cover"), &settings.MaxCover, 0.2f, 4.0f, "%.2f");
+	ImGui::SliderFloat(T(TKEY("max_cover"), "Max Screen Cover"), &settings.MaxCover, 0.05f, 2.0f, "%.2f");
 	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::Text("%s", T(TKEY("max_cover_tip"), "The scene's fire budget: the screen the drawn fires may cover (1 = one screen at Medium; finer qualities count more). The nearest fires first; the rest keep their mesh flames."));
+		ImGui::Text("%s", T(TKEY("max_cover_tip"), "The scene's fire budget: the screen the drawn fires may cover (1 = one screen at Medium and full resolution; finer qualities count more, half resolution a quarter). The nearest fires first; the rest keep their mesh flames."));
+	ImGui::Checkbox(T(TKEY("half_resolution"), "Half Resolution"), &settings.HalfResolution);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("half_resolution_tip"), "March the fires at half resolution and upsample them along the scene's depth: about a quarter of the cost."));
 	ImGui::SliderInt(T(TKEY("max_small_fires"), "Max Torches"), &settings.MaxSmallFires, 0, 64);
 	ImGui::SliderFloat(T(TKEY("small_distance"), "Torch Distance"), &settings.SmallDistance, 200.0f, 4000.0f, "%.0f units");
 	ImGui::SliderFloat(T(TKEY("intensity"), "Intensity"), &settings.Intensity, 0.0f, 2.0f, "%.3f");
@@ -183,6 +187,11 @@ void VolumetricFire::SetupResources()
 	blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
 	DX::ThrowIfFailed(device->CreateBlendState(&blendDesc, blendState.put()));
 	Util::SetResourceName(blendState.get(), "VolumetricFire::Blend");
+	// the half-resolution fire target (cleared to no light, transmittance 1): the transmittance multiplies too
+	blendDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+	blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_SRC_ALPHA;
+	DX::ThrowIfFailed(device->CreateBlendState(&blendDesc, accumulateState.put()));
+	Util::SetResourceName(accumulateState.get(), "VolumetricFire::Accumulate");
 
 	D3D11_RASTERIZER_DESC rasterDesc{};
 	rasterDesc.FillMode = D3D11_FILL_SOLID;
@@ -206,6 +215,7 @@ void VolumetricFire::ClearShaderCache()
 {
 	fireVS = nullptr;
 	firePS = nullptr;
+	compositePS = nullptr;
 	CompileShaders();
 }
 
@@ -215,6 +225,8 @@ void VolumetricFire::CompileShaders()
 		fireVS.attach(vs), Util::SetResourceName(vs, "VolumetricFire::VS");
 	if (auto ps = reinterpret_cast<ID3D11PixelShader*>(Util::CompileShader(L"Data\\Shaders\\VolumetricFire\\VolumetricFire.hlsl", {}, "ps_5_0", "MainPS")))
 		firePS.attach(ps), Util::SetResourceName(ps, "VolumetricFire::PS");
+	if (auto ps = reinterpret_cast<ID3D11PixelShader*>(Util::CompileShader(L"Data\\Shaders\\VolumetricFire\\VolumetricFire.hlsl", {}, "ps_5_0", "CompositePS")))
+		compositePS.attach(ps), Util::SetResourceName(ps, "VolumetricFire::CompositePS");
 }
 
 void VolumetricFire::LoadKinds()
@@ -900,6 +912,7 @@ void VolumetricFire::GameReset()
 	UnhideAll();
 	tracked.clear();
 	logged.clear();
+	budgetLogged.clear();
 	scanCountdown = 0;
 	work.clear();
 	retry.clear();
@@ -1236,6 +1249,7 @@ void VolumetricFire::DrawFires()
 	struct Draw
 	{
 		Tracked* fire;
+		RE::FormID fireId = 0;
 		float distance;
 		RE::NiPoint3 bottom;  // world
 		float3 size;
@@ -1288,6 +1302,7 @@ void VolumetricFire::DrawFires()
 				continue;
 			Draw d;
 			d.fire = &fire;
+			d.fireId = id;
 			d.distance = distance;
 			d.bottom = v.bottom;
 			d.size = { v.size.x * sizeScale, v.size.y * sizeScale, v.size.z * sizeScale };
@@ -1341,7 +1356,7 @@ void VolumetricFire::DrawFires()
 	int smallKept = 0, largeKept = 0, volumesKept = 0;
 	float coverKept = 0.0f;
 	// the march's cost goes with the pixels a box covers times its steps: a finer step counts for more
-	const float stepCost = kStepVox[1] / kStepVox[std::clamp(settings.Quality, 0, 3)];
+	const float stepCost = kStepVox[1] / kStepVox[std::clamp(settings.Quality, 0, 3)] * (settings.HalfResolution ? 0.25f : 1.0f);
 	const float screenArea = std::max(dyn.x * dyn.y, 1.0f);
 	for (auto& u : units) {
 		// a kind whose frames are not resident yet (its load is running) keeps the mesh flames until they are
@@ -1349,16 +1364,24 @@ void VolumetricFire::DrawFires()
 		for (size_t i = 0; draw && i < u.draws.size(); i++)
 			draw = KindReady(u.draws[i].kind);
 		// the scene budget (fires only): a stacked hall stays within it, the farther fires keep their mesh flames
+		// (a fire's copies are marched in one box: its cost is that box's screen rectangle)
 		float cover = 0.0f;
+		const bool kindsReady = draw;
 		if (draw && !u.isSmall) {
+			LONG l = LONG_MAX, tp = LONG_MAX, r = LONG_MIN, b = LONG_MIN;
 			for (auto& d : u.draws) {
 				D3D11_RECT rect{};
 				const float c = std::cos(d.yaw), s = std::sin(d.yaw);
 				if (screenRect({ d.bottom.x - eye.x, d.bottom.y - eye.y, d.bottom.z - eye.z, c }, d.size, c, s, rect))
-					cover += static_cast<float>((rect.right - rect.left) * (rect.bottom - rect.top)) / screenArea * stepCost;
+					l = std::min(l, rect.left), tp = std::min(tp, rect.top), r = std::max(r, rect.right), b = std::max(b, rect.bottom);
 			}
+			if (r > l && b > tp)
+				cover = static_cast<float>((r - l) * (b - tp)) / screenArea * stepCost;
 			const bool first = largeKept == 0;
 			draw = first || (volumesKept + static_cast<int>(u.draws.size()) <= settings.MaxVolumes && coverKept + cover <= settings.MaxCover);
+			if (!draw && kindsReady && u.fires.size() && budgetLogged.insert(u.draws.front().fireId).second)
+				logger::info("[VolumetricFire] fire {:08X} keeps its mesh flames: over the scene budget ({} of {} volumes, cover {:.2f} + {:.2f} of {:.2f})",
+					u.draws.front().fireId, volumesKept, settings.MaxVolumes, coverKept, cover, settings.MaxCover);
 		}
 		if (draw) {
 			draws.insert(draws.end(), u.draws.begin(), u.draws.end());
@@ -1383,17 +1406,72 @@ void VolumetricFire::DrawFires()
 	// far to near: each pass blends over the ones behind it
 	std::reverse(draws.begin(), draws.end());
 
+	// one march per fire: its copies (same kind) in one box around them all - overlapping copies are marched once
+	struct March
+	{
+		uint32_t kind = 0;
+		float speed = 1.0f, phase = 0.0f, fireGain = 1.0f;
+		float3 tint{ 1.0f, 1.0f, 1.0f };
+		bool isSmall = false, fadeLo = false, fadeHi = false;
+		std::vector<const Draw*> copies;
+	};
+	std::vector<March> marches;
+	for (auto& d : draws) {  // far to near
+		if (marches.empty() || marches.back().copies.front()->fire != d.fire || marches.back().kind != d.kind || marches.back().copies.size() >= kMaxCopies) {
+			March m;
+			m.kind = d.kind;
+			m.speed = d.speed;
+			m.phase = d.phase;
+			m.fireGain = d.fireGain;
+			m.tint = d.tint;
+			m.isSmall = d.isSmall;
+			m.fadeLo = d.fadeLo;
+			m.fadeHi = d.fadeHi;
+			marches.push_back(std::move(m));
+		}
+		marches.back().copies.push_back(&d);
+	}
+
+	const bool half = settings.HalfResolution && compositePS;
+	const float2 target = half ? float2{ std::ceil(dyn.x * 0.5f), std::ceil(dyn.y * 0.5f) } : dyn;
+	if (half) {
+		D3D11_TEXTURE2D_DESC want{};
+		want.Width = (mainDesc.Width + 1) / 2;
+		want.Height = (mainDesc.Height + 1) / 2;
+		D3D11_TEXTURE2D_DESC have{};
+		if (fireTexture)
+			fireTexture->GetDesc(&have);
+		if (!fireTexture || have.Width != want.Width || have.Height != want.Height) {
+			fireTexture = nullptr, fireRTV = nullptr, fireSRV = nullptr;
+			want.MipLevels = 1;
+			want.ArraySize = 1;
+			want.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+			want.SampleDesc.Count = 1;
+			want.Usage = D3D11_USAGE_DEFAULT;
+			want.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+			auto device = globals::d3d::device;
+			DX::ThrowIfFailed(device->CreateTexture2D(&want, nullptr, fireTexture.put()));
+			DX::ThrowIfFailed(device->CreateRenderTargetView(fireTexture.get(), nullptr, fireRTV.put()));
+			DX::ThrowIfFailed(device->CreateShaderResourceView(fireTexture.get(), nullptr, fireSRV.put()));
+			Util::SetResourceName(fireTexture.get(), "VolumetricFire::HalfRes");
+		}
+	}
+
 	Effects11Util::D3D11FullStateBackup backup;
 	backup.Save(context);
 
 	globals::profiler->BeginPass("VolumetricFire");
 
-	D3D11_VIEWPORT viewport{ 0.0f, 0.0f, dyn.x, dyn.y, 0.0f, 1.0f };
+	D3D11_VIEWPORT viewport{ 0.0f, 0.0f, target.x, target.y, 0.0f, 1.0f };
 	context->RSSetViewports(1, &viewport);
 	context->RSSetState(rasterState.get());
-	ID3D11RenderTargetView* rtv = main.RTV;
+	ID3D11RenderTargetView* rtv = half ? fireRTV.get() : main.RTV;
+	if (half) {
+		const float clear[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+		context->ClearRenderTargetView(rtv, clear);
+	}
 	context->OMSetRenderTargets(1, &rtv, nullptr);
-	context->OMSetBlendState(blendState.get(), nullptr, 0xFFFFFFFF);
+	context->OMSetBlendState(half ? accumulateState.get() : blendState.get(), nullptr, 0xFFFFFFFF);
 	context->OMSetDepthStencilState(depthState.get(), 0);
 	context->IASetInputLayout(nullptr);
 	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -1408,42 +1486,59 @@ void VolumetricFire::DrawFires()
 	context->PSSetSamplers(0, 1, &sampler);
 	ID3D11ShaderResourceView* depthSRV = Util::GetCurrentSceneDepthSRV(false);
 
-	for (auto& d : draws) {
-		if (d.kind >= kinds.size() || kinds[d.kind].frames.empty())
+	bool anyDrawn = false;
+	for (auto& m : marches) {
+		if (m.kind >= kinds.size() || kinds[m.kind].frames.empty())
 			continue;
-		const auto& kind = kinds[d.kind];
+		const auto& kind = kinds[m.kind];
 		// the two frames either side of this moment and the blend between them (the data keeps every other simulated frame)
-		const double t = (clockSeconds * d.speed + d.phase) * kind.fps;
+		const double t = (clockSeconds * m.speed + m.phase) * kind.fps;
 		const uint32_t count = static_cast<uint32_t>(kind.frames.size());
 		const uint32_t frame = static_cast<uint32_t>(t) % count;
 		const uint32_t next = (frame + 1) % count;
 		const float blend = static_cast<float>(t - std::floor(t));
 
 		FireCB data{};
-		const float c = std::cos(d.yaw), s = std::sin(d.yaw);
-		data.BoxCenter = { d.bottom.x - eye.x, d.bottom.y - eye.y, d.bottom.z - eye.z, c };
-		data.BoxSize = { d.size.x, d.size.y, d.size.z, s };
-		// the look's per-cm values stay per source cm: cm of the source volume per game unit at this fire's size
-		const float cmPerUnit = kind.resolution.z * kind.voxelCm / std::max(d.size.z, 1.0f);
-		data.VolRes = { kind.resolution.x, kind.resolution.y, kind.resolution.z, cmPerUnit };
-		data.Screen = { dyn.x, dyn.y, 1.0f / dyn.x, 1.0f / dyn.y };
+		// the box around every copy (world axes), and each copy's own box
+		float3 lo{ FLT_MAX, FLT_MAX, FLT_MAX }, hi{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
+		float voxel = FLT_MAX, gainMax = 0.0f;
+		for (size_t i = 0; i < m.copies.size(); i++) {
+			const auto& d = *m.copies[i];
+			const float c = std::cos(d.yaw), s = std::sin(d.yaw);
+			const float ex = 0.5f * (std::abs(c) * d.size.x + std::abs(s) * d.size.y), ey = 0.5f * (std::abs(s) * d.size.x + std::abs(c) * d.size.y);
+			lo = { std::min(lo.x, d.bottom.x - ex), std::min(lo.y, d.bottom.y - ey), std::min(lo.z, d.bottom.z) };
+			hi = { std::max(hi.x, d.bottom.x + ex), std::max(hi.y, d.bottom.y + ey), std::max(hi.z, d.bottom.z + d.size.z) };
+			voxel = std::min(voxel, d.size.z / kind.resolution.z);
+			gainMax = std::max(gainMax, d.gain);
+			data.CopyA[i] = { d.bottom.x - eye.x, d.bottom.y - eye.y, d.bottom.z - eye.z, c };
+			data.CopyB[i] = { d.size.x, d.size.y, d.size.z, s };
+			// the look's per-cm values stay per source cm: cm of the source volume per game unit at this copy's size
+			data.CopyC[i] = { kind.resolution.z * kind.voxelCm / std::max(d.size.z, 1.0f), d.gain, 0.0f, 0.0f };
+		}
+		const float3 size{ hi.x - lo.x, hi.y - lo.y, hi.z - lo.z };
+		data.BoxCenter = { 0.5f * (lo.x + hi.x) - eye.x, 0.5f * (lo.y + hi.y) - eye.y, lo.z - eye.z, 1.0f };
+		data.BoxSize = { size.x, size.y, size.z, 0.0f };
+		data.VolRes = { kind.resolution.x, kind.resolution.y, kind.resolution.z, 0.0f };
+		data.Screen = { target.x, target.y, 1.0f / target.x, 1.0f / target.y };
 		for (int i = 0; i < 8; i++)
 			data.P[i] = kind.p[i];
-		data.P[0].w *= settings.Intensity * d.fireGain * d.gain;
+		data.P[0].w *= settings.Intensity * m.fireGain;
 		data.P[3].w *= settings.FlameOpacity;
 		data.P[10] = { kind.cool.x * settings.FlameOpacity * settings.DarkShading, kind.cool.y, kind.cool.z, kMaxLod };
 		data.P[1].y = kind.plain ? 0.0f : std::max(settings.CoreBoost, 0.0f);  // the hot core
 		// the cards' emissive hue, a quarter of the way: a blue or green fire mod reads as such, a white one changes nothing
 		// (a plain kind keeps its own colour: a pinkish card hue turned its flame pink)
-		const float3 tint = kind.plain ? float3{ 1.0f, 1.0f, 1.0f } : float3{ 0.75f + 0.25f * d.tint.x, 0.75f + 0.25f * d.tint.y, 0.75f + 0.25f * d.tint.z };
+		const float3 tint = kind.plain ? float3{ 1.0f, 1.0f, 1.0f } : float3{ 0.75f + 0.25f * m.tint.x, 0.75f + 0.25f * m.tint.y, 0.75f + 0.25f * m.tint.z };
 		data.P[8] = { kind.plain ? 0.0f : settings.Highlight, tint.x, tint.y, tint.z };
-		data.P[11] = { kind.plain ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
-		data.P[9] = { settings.TopFade, Util::IsInterior() ? settings.IndoorSmoke : 1.0f, d.fadeLo ? 1.0f : 0.0f, d.fadeHi ? 1.0f : 0.0f };
+		data.P[11] = { kind.plain ? 1.0f : 0.0f, half ? 2.0f : 1.0f, static_cast<float>(m.copies.size()), voxel };
+		data.P[9] = { settings.TopFade, Util::IsInterior() ? settings.IndoorSmoke : 1.0f, 0.0f, 0.0f };
 		// torches march at the low step and without the smoke shadow taps: dozens of sconces stay cheap
-		const int quality = d.isSmall ? 0 : std::clamp(settings.Quality, 0, 3);
+		const int quality = m.isSmall ? 0 : std::clamp(settings.Quality, 0, 3);
 		data.P[6].x = kStepVox[quality];
-		data.P[6].y = kMaxSteps[quality];
-		if (d.isSmall)
+		// enough steps for the whole box's diagonal at that step: the flame tops are never cut off
+		const float diagonal = std::sqrt(size.x * size.x + size.y * size.y + size.z * size.z);
+		data.P[6].y = std::clamp(diagonal / std::max(kStepVox[quality] * voxel, 1e-3f) + 8.0f, kMaxSteps[quality], 1024.0f);
+		if (m.isSmall)
 			data.P[4].w = 0.0f;
 		data.P[6].z = kind.densityPeak;
 		data.P[1].x = kind.flamePeak;
@@ -1452,16 +1547,47 @@ void VolumetricFire::DrawFires()
 		data.Misc = { static_cast<float>(kind.gradient.size()), blend, 0.0f, static_cast<float>(globals::state->frameCount % 64u) };
 		fireCB->Update(data);
 
-		// the box's screen rectangle (the whole screen when a corner is behind the camera)
+		// the box's screen rectangle (the whole screen when a corner is behind the camera), in the target's pixels
 		D3D11_RECT rect{};
-		if (!screenRect(data.BoxCenter, d.size, c, s, rect))
+		if (!screenRect(data.BoxCenter, size, 1.0f, 0.0f, rect))
 			continue;  // off screen
+		if (half)
+			rect = { rect.left / 2, rect.top / 2, (rect.right + 1) / 2, (rect.bottom + 1) / 2 };
 		context->RSSetScissorRects(1, &rect);
 
 		ID3D11ShaderResourceView* srvs[3]{ depthSRV, kind.frames[frame].get(), kind.frames[next].get() };
 		context->PSSetShaderResources(0, 3, srvs);
 		context->Draw(3, 0);
 		drawnLastFrame++;
+		anyDrawn = true;
+	}
+
+	// the half-resolution fires onto the scene: rgb added, the scene multiplied by the transmittance
+	if (half && anyDrawn) {
+		ID3D11RenderTargetView* mainRTV = main.RTV;
+		context->OMSetRenderTargets(1, &mainRTV, nullptr);
+		context->OMSetBlendState(blendState.get(), nullptr, 0xFFFFFFFF);
+		D3D11_VIEWPORT fullView{ 0.0f, 0.0f, dyn.x, dyn.y, 0.0f, 1.0f };
+		context->RSSetViewports(1, &fullView);
+		D3D11_RECT all{ 0, 0, static_cast<LONG>(dyn.x), static_cast<LONG>(dyn.y) };
+		context->RSSetScissorRects(1, &all);
+		FireCB data{};
+		data.Screen = { dyn.x, dyn.y, target.x, target.y };
+		fireCB->Update(data);
+		context->PSSetShader(compositePS.get(), nullptr, 0);
+		ID3D11ShaderResourceView* srvs[4]{ depthSRV, nullptr, nullptr, fireSRV.get() };
+		context->PSSetShaderResources(0, 4, srvs);
+		context->Draw(3, 0);
+		ID3D11ShaderResourceView* none[4]{};
+		context->PSSetShaderResources(0, 4, none);
+		context->PSSetShader(firePS.get(), nullptr, 0);
+	}
+	D3D11_VIEWPORT full{ 0.0f, 0.0f, dyn.x, dyn.y, 0.0f, 1.0f };
+	context->RSSetViewports(1, &full);
+	{
+		ID3D11RenderTargetView* mainRTV = main.RTV;
+		context->OMSetRenderTargets(1, &mainRTV, nullptr);
+		context->OMSetBlendState(blendState.get(), nullptr, 0xFFFFFFFF);
 	}
 
 	globals::profiler->EndPass();
@@ -1479,7 +1605,8 @@ void VolumetricFire::DrawFires()
 			data.VolRes = { 1.0f, 1.0f, 1.0f, 1.0f };
 			data.Screen = { dyn.x, dyn.y, 1.0f / dyn.x, 1.0f / dyn.y };
 			data.P[8] = { 0.0f, 0.0f, 1.0f, 1.0f };
-			data.Misc = { 0.0f, 0.0f, 1.0f, 0.0f };  // z: outline mode
+			data.P[11] = { 0.0f, 1.0f, 0.0f, 0.0f };  // y: full-resolution depth
+			data.Misc = { 0.0f, 0.0f, 1.0f, 0.0f };   // z: outline mode
 			D3D11_RECT rect{};
 			if (!screenRect(data.BoxCenter, d.size, c, s, rect))
 				continue;

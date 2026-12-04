@@ -76,8 +76,9 @@ struct VolumetricFire : Feature
 		float DarkShading = 1.0f;       // the cool flame's extra absorption (CoolAbsorb) scaled: darker tongues against a bright scene
 		// the scene's budget (fires, not torches): volumes drawn, and the screen they cover (in screens, at Medium's step; a
 		// finer quality counts more) - the nearest fires first, the rest keep their mesh flames
-		int MaxVolumes = 12;
-		float MaxCover = 1.2f;
+		int MaxVolumes = 24;
+		float MaxCover = 0.35f;
+		bool HalfResolution = true;  // march at half resolution, then a depth-aware upsample onto the scene
 	} settings;
 
 	// one fire kind: its look from Data\Shaders\VolumetricFire\<Kind>\<Kind>.json (read at start), its frames loaded on demand
@@ -116,6 +117,8 @@ struct VolumetricFire : Feature
 		bool plain = false;
 	};
 
+	static constexpr int kMaxCopies = 12;  // copies of one fire marched together (the shader's kMaxCopies)
+
 	struct alignas(16) FireCB
 	{
 		float4 BoxCenter;  // xyz camera-relative bottom-centre of the box, w = yaw cos
@@ -126,6 +129,11 @@ struct VolumetricFire : Feature
 						   // P10: CoolAbsorb, CoolLo, CoolHi, coarsest mip; P11: x plain look
 		float4 Grad[16];
 		float4 Misc;  // x gradient stops, y blend toward the next frame, z show bounds, w noise frame
+		// a fire's copies, marched together in one box: bottom centre (camera-relative) + yaw cos, size + yaw sin, x source cm
+		// per game unit, y brightness
+		float4 CopyA[kMaxCopies];
+		float4 CopyB[kMaxCopies];
+		float4 CopyC[kMaxCopies];
 	};
 	STATIC_ASSERT_ALIGNAS_16(FireCB);
 
@@ -250,6 +258,12 @@ struct VolumetricFire : Feature
 	eastl::unique_ptr<ConstantBuffer> fireCB = nullptr;
 	winrt::com_ptr<ID3D11VertexShader> fireVS = nullptr;
 	winrt::com_ptr<ID3D11PixelShader> firePS = nullptr;
+	winrt::com_ptr<ID3D11PixelShader> compositePS = nullptr;     // the half-resolution fires onto the scene
+	winrt::com_ptr<ID3D11BlendState> accumulateState = nullptr;  // into the fire target: light added, transmittance multiplied
+	winrt::com_ptr<ID3D11Texture2D> fireTexture = nullptr;       // the fires at half resolution: rgb light, a transmittance
+	winrt::com_ptr<ID3D11RenderTargetView> fireRTV = nullptr;
+	winrt::com_ptr<ID3D11ShaderResourceView> fireSRV = nullptr;
+	std::unordered_set<RE::FormID> budgetLogged;  // fires the scene budget left on their mesh flames, logged once
 	winrt::com_ptr<ID3D11SamplerState> volumeSampler = nullptr;
 	winrt::com_ptr<ID3D11BlendState> blendState = nullptr;
 	winrt::com_ptr<ID3D11RasterizerState> rasterState = nullptr;
