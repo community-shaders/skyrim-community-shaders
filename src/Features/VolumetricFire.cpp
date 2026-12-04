@@ -1203,10 +1203,11 @@ void VolumetricFire::ResolveCover()
 				kept.push_back({ id, &v });
 		}
 	}
-	// the overlap gain: how much of each drawn copy's flame (its footprint, about half its box) the other drawn copies'
-	// flames overlap - the brightness is shared out once here, never per frame
+	// the overlap gain: how much the other drawn copies overlap each drawn copy - their boxes with the light they throw
+	// around them (1.5 x the box across; the flames alone barely touch: a pit's copies add up where the eye looks through
+	// several) - the brightness is shared out once here, never per frame (offline: a pit's copies 0.76 - 0.89, a single 1)
 	auto flameOverlap = [](const Tracked::Volume& a, const Tracked::Volume& b) {
-		const float ha = 0.25f * std::min(a.size.x, a.size.y), hb = 0.25f * std::min(b.size.x, b.size.y);
+		const float ha = 0.75f * std::min(a.size.x, a.size.y), hb = 0.75f * std::min(b.size.x, b.size.y);
 		const float ox = std::max(0.0f, std::min(a.bottom.x + ha, b.bottom.x + hb) - std::max(a.bottom.x - ha, b.bottom.x - hb));
 		const float oy = std::max(0.0f, std::min(a.bottom.y + ha, b.bottom.y + hb) - std::max(a.bottom.y - ha, b.bottom.y - hb));
 		const float oz = std::max(0.0f, std::min(a.bottom.z + a.size.z, b.bottom.z + b.size.z) - std::max(a.bottom.z, b.bottom.z));
