@@ -362,6 +362,12 @@ cbuffer PerGeometry : register(b2)
 #		define REFRACTIVE_RAIN
 #		include "Common/BRDF.hlsli"
 #		include "Common/LightDisk.hlsli"
+#		if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
+#			if defined(EXP_HEIGHT_FOG)
+#				include "ExponentialHeightFog/ExponentialHeightFog.hlsli"
+#			endif
+#			include "Common/ViewMedium.hlsli"
+#		endif
 
 namespace Raindrop
 {
@@ -552,6 +558,15 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		AddPointLighting(posWS.xyz, drop, directLighting);
 
 		psout.Color.xyz = ColorManagement::LinearToScene(refractColor * ballTransmittance + reflectColor * fresnel + directLighting);
+#		if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
+		// Rain draws after the view medium is composited over the scene, so each drop takes its own share of the
+		// fog and cloud medium in front of it, as Effect.hlsl does for alpha-blended effects
+		if (SharedData::PostWaterComposite && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld) &&
+			!(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection)) {
+			const ViewAtmosphere::Medium medium = ViewMedium::SampleViewMedium(posWS.xyz, uv, SampSourceTexture);
+			psout.Color.xyz = ColorManagement::SceneColor::ScaleAndAddLinear(psout.Color.xyz, medium.transmittance, medium.luminance);
+		}
+#		endif
 		psout.Color.w = alpha;
 		psout.Normal = float4(0, 1, 0, alpha);
 		psout.Color.rgb = PreExposure::EncodeScene(psout.Color.rgb);
