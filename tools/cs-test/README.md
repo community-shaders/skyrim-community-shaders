@@ -570,7 +570,7 @@ the same ones: `hold.json` (the hold and the queue, written with a temporary fil
    whose game has a live owner is skipped; a game no lab run started is left alone and the run does not start.
 3. Builds the slot: brings the lab's mod copies up to date, then the slot's game folder and Data to this run's mods and staged
    build (under the stage's lock). Writes the run-only files into the slot: `game.uncapped`'s SSE Display Tweaks override and
-   `[saved_settings]`. Copies the shared shader cache into the slot when it changed. Writes the home.
+   `[saved_settings]`. Copies the stage's shared shader cache into the slot when it changed. Writes the home.
 4. Waits for the launch lock, then starts `skse64_loader.exe` in the slot with `CS_TEST_LAB_HOME` and `SteamAppId`. Steam must be
    running. It keeps the system awake (see Power). It sets `CS_UPSCALE_UNFOCUSED=1` unless the config sets it, except for a focused exclusive
    run: frame generation and HDR's composite stop while another process has the foreground. `tabout` sets it to 0 to test the
