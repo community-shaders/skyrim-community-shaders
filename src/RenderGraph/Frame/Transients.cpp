@@ -27,33 +27,9 @@ namespace RenderGraph::Frame::Transients
 		}
 
 		Span FromAlias(org::AliasSpan a_span) { return { a_span.first, a_span.last }; }
-	}
 
-	std::uint32_t PositionOf(SegmentId a_segment)
-	{
-		switch (a_segment) {
-		case SegmentId::Start:
-			return Pos(StageId::Start);
-		case SegmentId::PreDepth:
-			return Pos(StageId::PreDepth);
-		case SegmentId::PreMain:
-			return Pos(StageId::PreMain);
-		case SegmentId::Deferred:
-			return Pos(StageId::Deferred);
-		case SegmentId::Water:
-			return Pos(StageId::Water);
-		case SegmentId::PostWater:
-			return Pos(StageId::PostWater);
-		case SegmentId::Sun:
-			return Pos(StageId::Sun);
-		case SegmentId::SunWater:
-			return Pos(StageId::SunWater);
-		case SegmentId::Post:
-			return Pos(StageId::Post);
-		case SegmentId::Ui:
-		default:
-			return Pos(StageId::Ui);
-		}
+		/** @brief Native mode with CS stages. Set by Install. */
+		bool On() { return Get().on.load(std::memory_order_acquire); }
 	}
 
 	std::string Describe(Span a_span)
@@ -63,8 +39,6 @@ namespace RenderGraph::Frame::Transients
 		const auto name = [](std::uint32_t a_position) -> std::string { return Recipes::StageName(static_cast<StageId>(a_position)); };
 		return a_span.first == a_span.last ? name(a_span.first) : fmt::format("{} to {}", name(a_span.first), name(a_span.last));
 	}
-
-	bool On() { return Get().on.load(std::memory_order_acquire); }
 
 	bool Install(org::GraphHost& a_host)
 	{
@@ -86,14 +60,6 @@ namespace RenderGraph::Frame::Transients
 					 "the frame transients' derived spans): {}",
 			list);
 		return true;
-	}
-
-	std::shared_ptr<const void> Place(std::string a_label, std::span<const std::shared_ptr<org::PixelBuffer>> a_textures)
-	{
-		auto& state = Get();
-		if (!On() || !state.host)
-			return nullptr;
-		return state.host->AddFrameTransients(a_textures, std::move(a_label));
 	}
 
 	std::optional<std::pair<std::string, Span>> FrameTransientOf(std::string_view a_name)

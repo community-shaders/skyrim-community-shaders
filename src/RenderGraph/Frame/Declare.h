@@ -172,7 +172,7 @@ namespace RenderGraph::Frame
 
 	/**
 	* @brief A count from the inputs. A new count makes a new version even at the same extent, as a reset does. A History texture's
-	* new version is born cleared, and FirstFrame says so.
+	* new version is born cleared, and Written is false until a run writes it.
 	*/
 	using RenewFn = std::function<std::uint64_t(const Inputs&)>;
 
@@ -715,13 +715,6 @@ namespace RenderGraph::Frame
 			return WrittenOf(a_texture.Declaration().get());
 		}
 
-		/** @brief !Written: true from a new version's adoption until the first run that writes it was submitted. */
-		template <class Twin>
-		bool FirstFrame(const DeclaredTexture<Twin>& a_texture) const
-		{
-			return !Written(a_texture);
-		}
-
 		/** @brief Whether the texture is declared and live. */
 		template <class Twin>
 		bool Has(const DeclaredTexture<Twin>& a_texture) const
@@ -737,9 +730,6 @@ namespace RenderGraph::Frame
 
 		/** @brief Whether a submitted run wrote the buffer's bound version (NoteWritten). */
 		bool Written(const DeclaredBuffer& a_buffer) const;
-
-		/** @brief !Written: true from a new version's adoption until the first run that writes it was submitted. */
-		bool FirstFrame(const DeclaredBuffer& a_buffer) const { return !Written(a_buffer); }
 
 		/** @brief Whether the buffer is declared and live. */
 		bool Has(const DeclaredBuffer& a_buffer) const { return static_cast<bool>(a_buffer); }

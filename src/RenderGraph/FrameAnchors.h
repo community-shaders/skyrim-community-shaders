@@ -391,9 +391,6 @@ namespace FrameAnchors
 	Texture ShareImage(ID3D11Texture2D* a_texture, const DxvkOrgInteropImageInfo& a_image, const org::TextureDescription& a_desc, std::string_view a_name,
 		const std::source_location& a_caller = std::source_location::current());
 
-	/** @brief The CS stages holding staged values now, a bit per SegmentId, for the residue census. Any thread, no lock. */
-	std::uint32_t StagesHoldingValues();
-
 	/** @brief Render owner. Whether the description being read is a stage's build key rather than a frame's.
 	*  A rows callback then sets every row a frame may pick, plus requested and always-present rows. */
 	bool DescribingKey();

@@ -1,7 +1,6 @@
 // The Havok step's cost and the plugin lease, stage S3. See PhysicsCost.h and docs/development/plans/havokcost.md.
 
 #include "Simulation/PhysicsCost.h"
-#include "Compat/Compat.h"
 
 #include "Compat/Compat.h"
 

@@ -49,35 +49,7 @@ namespace RenderGraph::Frame::Driver
 {
 	namespace
 	{
-		constexpr std::uint32_t kKinds = static_cast<std::uint32_t>(Kind::Count);
 		constexpr std::uint32_t kErrors = static_cast<std::uint32_t>(TapError::Count);
-
-		// Current, lagging and absent, as NoteScheduled counts them.
-		constexpr std::uint32_t kScheduled = 3;
-
-		std::size_t ScheduledIndex(FrameAnchors::Reason a_how)
-		{
-			return a_how == FrameAnchors::Reason::None ? 0 : a_how == FrameAnchors::Reason::Behind ? 1 : 2;
-		}
-
-		/** @brief Per segment counts since the last report. */
-		struct SegmentCounts
-		{
-			std::uint64_t declared = 0;
-			std::uint64_t taps = 0;        // end taps that fired in a declared frame
-			std::uint64_t recordings = 0;  // all asked at a Begin
-			std::uint64_t late = 0;        // mid-frame re-records, which should never happen
-			std::uint64_t switches = 0;    // per frame slot
-			std::array<std::uint64_t, kScheduled> scheduled{};
-			std::uint64_t absentTaps = 0;  // taps in frames without a schedule
-			std::uint64_t lagged = 0;      // work left out because the schedule lagged
-			std::uint64_t buildSwitches = 0;  // staged builds switched in whole with their recordings
-			std::uint64_t keyBuilds = 0;      // builds asked for because the stage's key changed
-			std::uint64_t absentAfter = 0;    // absent frames after the segment first ran
-		};
-
-		/** @brief Lag buckets in frames since a slot began to wait for the description. */
-		constexpr std::array<std::uint64_t, 7> kLagBuckets{ 0, 1, 2, 3, 4, 8, 16 };
 
 		struct State
 		{
@@ -89,13 +61,9 @@ namespace RenderGraph::Frame::Driver
 			std::array<bool, kSegments> tapped{};
 			bool captured = false;  // gIsInMenuMode2, so no more capture until no menu freezes the background
 			std::atomic<std::uint64_t> freezeChanges{ 0 };  // frames where the engine's own test differed from Begin's
-			std::mutex mutex;
-			std::array<std::uint64_t, kKinds> frames{};
-			std::array<SegmentCounts, kSegments> segments{};
-			std::vector<std::pair<const char*, std::uint64_t>> hosted;  // by host name, since the last report
+			std::mutex mutex;  // the log windows and kindChanges
 			std::atomic<std::uint64_t> loadStart{ 0 };     // the frame a loading screen started in plus one, 0 for none
 			std::uint64_t kindChanges = 0;
-			std::uint32_t errorLines = 0;
 			struct RecordingLog
 			{
 				std::chrono::steady_clock::time_point start{};
@@ -104,10 +72,6 @@ namespace RenderGraph::Frame::Driver
 			};
 			std::array<RecordingLog, kSegments> recordingLog{};
 			std::array<RecordingLog, kSegments> switchLog{};
-			std::array<std::uint64_t, kLagBuckets.size()> lags{};
-			std::array<std::uint64_t, kLagBuckets.size()> lagsTotal{};
-			std::array<bool, kSegments> everPresent{};  // session
-			std::array<std::uint64_t, kSegments> absentAfterTotal{};  // session
 			std::unordered_map<std::string, std::uint64_t> untappable;  // per client, the frame its work last lagged with nothing on its way
 		};
 
@@ -476,7 +440,6 @@ namespace RenderGraph::Frame::Driver
 		}
 		{
 			const std::lock_guard lock(state.mutex);
-			++state.frames[static_cast<std::size_t>(next.kind)];
 			if (state.began && (next.kind != state.current.kind || next.sceneDraws != state.current.sceneDraws)) {
 				// Kind changes are rare, but a flapping test would flood the log.
 				if (++state.kindChanges <= 256 || state.kindChanges % 1000 == 0) {
@@ -509,11 +472,6 @@ namespace RenderGraph::Frame::Driver
 		{
 			ZoneScopedN("CS.Frame.Begin.ImageSpace");
 			Engine::ImageSpace::OnFrameBegin();
-		}
-		{
-			const std::lock_guard lock(state.mutex);
-			for (std::uint32_t s = 0; s < kSegments; ++s)
-				state.segments[s].declared += state.current.segments[s].declared;
 		}
 		state.began = true;
 	}
@@ -757,19 +715,6 @@ namespace RenderGraph::Frame::Driver
 		NoteTapError(TapError::Unbacked, SegmentId::Count, a_what, a_where);
 	}
 
-	void NoteHosted(const char* a_host, std::uint32_t a_count)
-	{
-		auto& state = Get();
-		const std::lock_guard lock(state.mutex);
-		// By the name's text: a literal may have two addresses in a build without string pooling.
-		for (auto& [host, count] : state.hosted)
-			if (std::string_view(host) == a_host) {
-				count += a_count;
-				return;
-			}
-		state.hosted.emplace_back(a_host, a_count);
-	}
-
 	bool NoteTap(SegmentId a_segment, std::string_view a_tap)
 	{
 		auto& state = Get();
@@ -779,8 +724,6 @@ namespace RenderGraph::Frame::Driver
 			return false;
 		}
 		state.tapped[s] = true;
-		const std::lock_guard lock(state.mutex);
-		++state.segments[s].taps;
 		return true;
 	}
 
@@ -788,7 +731,6 @@ namespace RenderGraph::Frame::Driver
 	{
 		auto& state = Get();
 		const std::lock_guard lock(state.mutex);
-		++state.segments[static_cast<std::size_t>(a_segment)].recordings;
 		// A steady scene asks for no recordings, so a flapping field shows up here.
 		WindowedLine(state.recordingLog[static_cast<std::size_t>(a_segment)], fmt::format("recordings of the {} segment", SegmentName(a_segment)), a_frame, [&] {
 			logger::info("[ORG] declared frame: the {} segment is recorded for a new description (frame {}): {}", SegmentName(a_segment), a_frame, a_reason);
@@ -799,51 +741,10 @@ namespace RenderGraph::Frame::Driver
 	{
 		auto& state = Get();
 		const std::lock_guard lock(state.mutex);
-		++state.segments[static_cast<std::size_t>(a_segment)].switches;
-		std::size_t bucket = 0;
-		while (bucket + 1 < kLagBuckets.size() && a_lag >= kLagBuckets[bucket + 1])
-			++bucket;
-		++state.lags[bucket];
-		++state.lagsTotal[bucket];
 		WindowedLine(state.switchLog[static_cast<std::size_t>(a_segment)], fmt::format("schedule switches of the {} segment", SegmentName(a_segment)), a_frame, [&] {
 			logger::info("[ORG] schedule: the {} segment switches in frame {} (slot {}, {} frames after a slot began to wait for it): {}", SegmentName(a_segment), a_frame,
 				a_slot, a_lag, a_what);
 		});
-	}
-
-	void NoteScheduled(SegmentId a_segment, FrameAnchors::Reason a_how)
-	{
-		auto& state = Get();
-		const std::lock_guard lock(state.mutex);
-		const auto s = static_cast<std::size_t>(a_segment);
-		++state.segments[s].scheduled[ScheduledIndex(a_how)];
-		if (a_how != FrameAnchors::Reason::Absent)
-			state.everPresent[s] = true;
-		else if (state.everPresent[s]) {
-			++state.segments[s].absentAfter;
-			++state.absentAfterTotal[s];
-		}
-	}
-
-	void NoteBuildSwitch(SegmentId a_segment)
-	{
-		auto& state = Get();
-		const std::lock_guard lock(state.mutex);
-		++state.segments[static_cast<std::size_t>(a_segment)].buildSwitches;
-	}
-
-	void NoteKeyBuild(SegmentId a_segment)
-	{
-		auto& state = Get();
-		const std::lock_guard lock(state.mutex);
-		++state.segments[static_cast<std::size_t>(a_segment)].keyBuilds;
-	}
-
-	void NoteLaggedWork(SegmentId a_segment)
-	{
-		auto& state = Get();
-		const std::lock_guard lock(state.mutex);
-		++state.segments[static_cast<std::size_t>(a_segment)].lagged;
 	}
 
 	void NoteStepLag(SegmentId a_segment, std::string_view a_client, std::string_view a_what)
@@ -852,7 +753,6 @@ namespace RenderGraph::Frame::Driver
 		auto& seen = state.untappable[std::string(a_client)];
 		if (FrameAnchors::Place(a_client).MayLag()) {
 			seen = 0;
-			NoteLaggedWork(a_segment);
 			return;
 		}
 		// Work a build left out lags one frame while the next description asks for it.
@@ -861,7 +761,6 @@ namespace RenderGraph::Frame::Driver
 		if (seen + 1 != frame) {
 			if (seen != frame)
 				seen = frame;
-			NoteLaggedWork(a_segment);
 			return;
 		}
 		NoteTapError(TapError::Untappable, a_segment,
@@ -870,17 +769,4 @@ namespace RenderGraph::Frame::Driver
 				a_what, a_client));
 	}
 
-	void NoteAbsentTap(SegmentId a_segment)
-	{
-		auto& state = Get();
-		const std::lock_guard lock(state.mutex);
-		++state.segments[static_cast<std::size_t>(a_segment)].absentTaps;
-	}
-
-	void NoteLateRequest(SegmentId a_segment)
-	{
-		auto& state = Get();
-		const std::lock_guard lock(state.mutex);
-		++state.segments[static_cast<std::size_t>(a_segment)].late;
-	}
 }

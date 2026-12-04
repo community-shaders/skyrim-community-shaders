@@ -827,25 +827,37 @@ namespace Snapshot::SideEffects
 			"frame-job wait");
 	}
 
-	void EveryIteration(const Iteration& a_iteration)
+	namespace
 	{
-		if (!installed)
-			return;
-		++stats.updates;
-		ReadMainBit();
-		AcceptQueuedDecals();
-		CountFadeEnable(a_iteration.world);
-		WriteCsEngineState(a_iteration.gameDelta);
-	}
+		/** @brief What a main iteration's side effects need from it. */
+		struct Iteration
+		{
+			bool world = false;      // the iteration shows the world (FrameKind::World): the fade count counts only those
+			float gameDelta = 0.0f;  // the game time it stepped (0 while paused): CS's own engine writes
+		};
 
-	void EveryCapture(const FrameSnapshot& a_snapshot)
-	{
-		if (!installed)
-			return;
-		g_captureGuard = LookGuard(a_snapshot);
-		stats.guardSum += g_captureGuard;
-		DecideActorPreCull(a_snapshot);
-		DecideAnimatedVisibility(a_snapshot);
+		/** @brief Once per main iteration: the main thread's render-unsafe bit, the decal tests, the fade enable count and CS's engine writes. */
+		void EveryIteration(const Iteration& a_iteration)
+		{
+			if (!installed)
+				return;
+			++stats.updates;
+			ReadMainBit();
+			AcceptQueuedDecals();
+			CountFadeEnable(a_iteration.world);
+			WriteCsEngineState(a_iteration.gameDelta);
+		}
+
+		/** @brief Once per capture, after EveryIteration: the actor pre-cull and the animated roots' verdicts, from the capture's main camera. */
+		void EveryCapture(const FrameSnapshot& a_snapshot)
+		{
+			if (!installed)
+				return;
+			g_captureGuard = LookGuard(a_snapshot);
+			stats.guardSum += g_captureGuard;
+			DecideActorPreCull(a_snapshot);
+			DecideAnimatedVisibility(a_snapshot);
+		}
 	}
 
 	void AfterCapture(const FrameSnapshot& a_snapshot)

@@ -69,12 +69,6 @@ namespace RenderGraph::Frame::PostChain
 	 */
 	std::array<float, 2> UpdateJitter(RE::BSGraphics::State* a_state);
 
-	/** @brief Records the frame's final jitter (State +0x44 / +0x48 after Upscaling's override). The post chain's rows read it. */
-	void NoteJitter(float a_x, float a_y);
-
-	/** @brief The jitter NoteJitter recorded last. */
-	std::array<float, 2> Jitter();
-
-	/** @brief Fills a_frame.post at Renderer::Begin and counts structure changes. Render owner. */
+	/** @brief Fills a_frame.post at Renderer::Begin. Render owner. */
 	void OnBegin(Description& a_frame);
 }

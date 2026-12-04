@@ -63,10 +63,9 @@ namespace RenderGraph::Frame::Recipes
 			std::map<std::uint32_t, Traced> traces;  // by epoch
 			std::map<std::uint32_t, std::uint64_t> checked;  // by epoch, the generation the last check saw
 			std::uint64_t printedHash = 0;
-			std::uint32_t prints = 0, unprinted = 0;
-			std::uint32_t passes = 0, previousInputs = 0, outsideInputs = 0, findings = 0, fallbackTraces = 0;
+			std::uint32_t prints = 0;
+			std::uint32_t previousInputs = 0, outsideInputs = 0;
 			std::uint32_t sourceLater = 0;  // resources the fragment sources' stages declare and only later stages write
-			std::uint32_t accepted = 0;   // builds the check accepted before their attach
 			std::set<std::string> loggedFindings;
 			bool complete = false;  // a check has seen every epoch's build traced
 		};
@@ -178,10 +177,8 @@ namespace RenderGraph::Frame::Recipes
 					break;
 				}
 			}
-			a_state.passes = static_cast<std::uint32_t>(a_passes.size());
 			a_state.previousInputs = report.previousInputs;
 			a_state.outsideInputs = report.outsideInputs;
-			a_state.findings = static_cast<std::uint32_t>(a_findings.size());
 			a_state.sourceLater = report.laterDeclared;
 		}
 	}
@@ -359,7 +356,6 @@ namespace RenderGraph::Frame::Recipes
 					return;
 				}
 				++traced;
-				++state.fallbackTraces;
 				entry = { generation, std::move(trace) };
 			}
 			state.checked[epoch] = generation;
@@ -380,10 +376,8 @@ namespace RenderGraph::Frame::Recipes
 		if (hash == state.printedHash)
 			return;
 		state.printedHash = hash;
-		if (++state.prints > 12) {
-			++state.unprinted;
+		if (++state.prints > 12)
 			return;
-		}
 		logger::info("[ORG] world recipe ({} passes; {} inputs from the previous frame, {} from outside the graphs, {} declared by the fragment sources' stages "
 					 "and written later; {} findings):",
 			passes.size(), state.previousInputs, state.outsideInputs, state.sourceLater, findings.size());
@@ -413,7 +407,6 @@ namespace RenderGraph::Frame::Recipes
 		State scratch;
 		std::vector<std::string> findings;
 		Validate(scratch, RecipePasses(state, a_epoch, a_trace.get()), findings);
-		++state.accepted;
 		Report(state, findings, fmt::format(" (epoch {}'s new build, before its attach)", a_epoch));
 	}
 }

@@ -588,7 +588,7 @@ namespace NativePost
 			f.cameraNear = Field<float>(camera, 0x160);
 			f.cameraFar = Field<float>(camera, 0x164);
 		}
-		f.jitter = Frame::PostChain::Jitter();
+		f.jitter = Snapshot::FrameCamera::Jitter();
 		if (const auto dof = EffectAt(3))
 			if (const auto* steps = Field<const bool*>(dof, 0x98))
 				std::memcpy(f.dofSteps.data(), steps, sizeof(f.dofSteps));
@@ -799,11 +799,7 @@ namespace NativePost
 		auto adaptRows = RowsOf(EffectIndex(E::ISHDRDownSample16LightAdapt));
 		HdrParams(a_f, tonemap.rows, fade, &adaptRows);
 		// UpdateParams clears the adaptation while it is off, and Render on the reset edge.
-		if (a_f.adaptOff) {
-			a_state.adaptTarget = -1;
-			a_state.resetPending = false;
-		}
-		if (a_state.resetPending) {
+		if (a_f.adaptOff || a_state.resetPending) {
 			a_state.adaptTarget = -1;
 			a_state.resetPending = false;
 		}
@@ -1464,7 +1460,6 @@ namespace NativePost
 			RaiseShape("ImageSpace: the HDR effect's luminance chain changed");
 		const auto levels = HeldLevels();
 		if (levels == 0) {
-			Frame::Driver::NoteLaggedWork(Frame::SegmentId::Post);
 			return;
 		}
 		// The adaptation reset follows the snapshot's count: the first HDR effect after the count moved resets, however often a
@@ -1561,7 +1556,6 @@ namespace NativePost
 			return false;
 		const auto held = Menu().group.Held(0);
 		if (!Menu().group.Registered() || !held || !held->levels) {
-			Frame::Driver::NoteLaggedWork(Frame::SegmentId::Ui);
 			return true;
 		}
 		auto state = r.state;

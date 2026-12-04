@@ -334,7 +334,6 @@ bool TakeStartStep(std::size_t a_effect, bool a_compute, std::array<std::uint32_
 		}
 		// The engine may run more heightmap steps for new timer settings before the revision with them is adopted.
 		if (id == E::ISWaterWadingHeightmap && start.group.Ahead(&held->key)) {
-			Frame::Driver::NoteLaggedWork(segment);
 			return true;
 		}
 		Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, segment,

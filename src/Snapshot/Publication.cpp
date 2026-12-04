@@ -407,12 +407,11 @@ namespace Snapshot
 		}
 
 		/**
-		* @brief Main thread, after Main::Update's frame-job wait: the update's copy group is done (a frame-job update never waits here),
-		* then the update's game-side end and a routed update's test steps, inside the update as they ran before.
+		* @brief Main thread, after Main::Update's frame-job wait and the copy group's join (the tick's first callback): the update's
+		* game-side end and a routed update's test steps, inside the update.
 		*/
 		void UpdateEndAtTick()
 		{
-			CopyGroup::JoinAtUpdateEnd();
 			auto& game = Game();
 			auto snapshot = std::exchange(game.updateEnd, nullptr);
 			if (!snapshot)
@@ -624,7 +623,7 @@ namespace Snapshot
 		// which the AddFirst callbacks write (the player's 3D update, the shared particle job). With the publication nothing waits here.
 		if (!RenderGraph::Engine::MainTick::AddFront("the update's copy group join", [] { CopyGroup::JoinAtUpdateEnd(); }))
 			RenderGraph::Fatal("snapshot lifetimes", "the frame-job wait is not hooked, so the update's copy group would never be joined");
-		// At the frame-job wait, after the AddFirst callbacks: its game-side end and its test steps (the join there finds it joined).
+		// At the frame-job wait, after the AddFirst callbacks: its game-side end and its test steps.
 		if (!RenderGraph::Engine::MainTick::Add("the snapshot update's end", [] { UpdateEndAtTick(); }))
 			RenderGraph::Fatal("snapshot lifetimes", "the frame-job wait is not hooked, so the update's copy group would never be joined");
 		// The engine lane drains once the update's frame jobs are joined, right after Main::DrawFrame: they run beside it (the cell

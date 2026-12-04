@@ -423,7 +423,6 @@ bool TakeMenuStep(std::size_t a_effect, bool a_compute, std::array<std::uint32_t
 	auto& menu = Menu();
 	// The first revision registers the group; a menu scene can draw before it, such as the first loading screen's.
 	if (!menu.group.Registered()) {
-		Frame::Driver::NoteLaggedWork(Frame::SegmentId::Ui);
 		return true;
 	}
 	const auto id = kEffects[a_effect].id;
@@ -445,7 +444,6 @@ bool TakeMenuStep(std::size_t a_effect, bool a_compute, std::array<std::uint32_t
 				const auto held = menu.group.Held(0);
 				const auto level = menu.lumLevel++;
 				if (!held) {
-					Frame::Driver::NoteLaggedWork(Frame::SegmentId::Ui);
 					return true;
 				}
 				const auto levels = held->levels;
@@ -495,7 +493,6 @@ bool StageMenuKey(const StepKey& a_key, bool a_known, std::size_t a_effect, bool
 	const auto find = known ? menu.group.Find(key, Anchor::ImageSpace) : StepFind<MenuBuild>{ .found = menu.group.AheadOfNewest() ? StepFound::Behind : StepFound::NoPass };
 	if (find.found == StepFound::Behind) {
 		// The engine may draw for new sizes before the revision with their registration is adopted.
-		Frame::Driver::NoteLaggedWork(Frame::SegmentId::Ui);
 		return true;
 	}
 	if (find.found == StepFound::NoPass) {

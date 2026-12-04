@@ -1060,7 +1060,6 @@ namespace RenderGraph::Engine::Skeleton
 			});
 			if (count) {
 				group.taken += count;
-				RenderGraph::Frame::Driver::NoteHosted(kHostInfo[HostIndex(a_host)].name, count);
 			}
 		}
 
@@ -1318,7 +1317,6 @@ namespace RenderGraph::Engine::Skeleton
 			if (group.placed++ == 0)
 				logger::info("[ORG] engine skeleton: the first {} clear at a place runs at the UI stage's {} place ({} frame)", kGroupNames[index], kPlaceNames[p],
 					RenderGraph::Frame::KindName(RenderGraph::Frame::Driver::Current().kind));
-			RenderGraph::Frame::Driver::NoteHosted(kPlaceNames[p], 1);
 			return true;
 		}
 
@@ -1506,7 +1504,6 @@ namespace RenderGraph::Engine::Skeleton
 			if (!staged)
 				return NoPlace(a_target, a_flags, fmt::format("the {} stage place did not take it", info.name));
 			++state.taken;
-			RenderGraph::Frame::Driver::NoteHosted(info.name, 1);
 			return true;
 		}
 
@@ -1672,7 +1669,6 @@ namespace RenderGraph::Engine::Skeleton
 			}
 			const char* where = nullptr;
 			if (CopyDeclared(a_kind, a_hostable, where)) {
-				RenderGraph::Frame::Driver::NoteHosted(where, 1);
 				return true;
 			}
 			if (!copy.client.Registered()) {
@@ -1920,11 +1916,8 @@ namespace RenderGraph::Engine::Skeleton
 		ObserveTargets(false);
 		// A loading screen cut this frame short, so its waiting work is abandoned.
 		if (RenderGraph::Frame::Driver::LoadStartedThisFrame()) {
-			std::uint32_t abandoned = 0;
 			for (auto& group : state.groups)
-				abandoned += static_cast<std::uint32_t>(std::exchange(group.hostedPending, {}).size());
-			if (abandoned)
-				RenderGraph::Frame::Driver::NoteHosted("abandoned at a load's start", abandoned);
+				group.hostedPending.clear();
 			return;
 		}
 		for (std::size_t g = 0; g < kGroups; ++g) {

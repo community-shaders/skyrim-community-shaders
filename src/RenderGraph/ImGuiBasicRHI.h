@@ -60,9 +60,6 @@ namespace ImGuiBasicRHI
 	/** @brief Destroys every ImGui texture, so ImGui recreates them next frame, such as after a font reload. */
 	void InvalidateTextures();
 
-	/** @brief Whether an ImTextureID is one of the backend's textures (ImGui's, or MakeTexture's). */
-	bool IsOwnTexture(std::uint64_t a_texture);
-
 	/** @brief An RGBA8 texture from CPU pixels, one span per level, uploaded with the next Commit. Render thread. Null, logged, on failure. */
 	std::shared_ptr<Texture> MakeTexture(std::uint32_t a_width, std::uint32_t a_height, std::span<const std::span<const std::byte>> a_levels,
 		const char* a_name);

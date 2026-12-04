@@ -312,8 +312,6 @@ namespace RenderGraph::Engine::Tripwire
 	/** @brief Installs the native services once, before the native handles reach the engine. */
 	void SetNativeServices(const NativeServices& a_services);
 
-	bool NativeServicesInstalled();
-
 	/**
 	 * @brief Told of every context call that reaches nothing, draws and dispatches among them, in either mode, before it is recorded.
 	 * Must be cheap and must not call the context. Any thread.

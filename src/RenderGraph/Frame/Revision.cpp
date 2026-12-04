@@ -250,9 +250,7 @@ namespace RenderGraph::Frame::Revision
 			std::vector<std::uint32_t> others;  // closure epochs that are not CS stages
 			// A bit per fragment source with epochs among others. Each records a fragment against versionSet, adopted with it.
 			std::uint32_t sourceMembers = 0;
-			std::uint64_t askedAgain = 0;
 			std::uint32_t recordingCount = 0;
-			std::uint32_t buildCount = 0;
 			// Render thread: whether the builds for its reshapes were asked for, and the epochs asked.
 			bool reshapeBuildsAsked = false;
 			std::vector<std::uint32_t> reshapeEpochs;
@@ -1047,8 +1045,7 @@ namespace RenderGraph::Frame::Revision
 			while (!a_coordinator.retiring.empty() && a_coordinator.retiring.front().first <= completed)
 				a_coordinator.retiring.pop_front();
 			// The assembler keeps the publication the last adoption replaced until it is reclaimed. It names that revision's versions.
-			if (a_coordinator.assembler)
-				a_coordinator.assembler->ReclaimRetired();
+			a_coordinator.assembler->ReclaimRetired();
 			// A replaced version goes once its retiring revision, the recordings that bound it and the frames that ran it are gone.
 			// One still held long after is a holder this rule missed.
 			constexpr std::uint64_t kHeldFrames = 600;
@@ -1449,7 +1446,6 @@ namespace RenderGraph::Frame::Revision
 			// A staged build found first is a new input: drops before it are not starvation.
 			if (progress.newBuilds)
 				a_coordinator.revisionWatch.NoteInput();
-			revision.askedAgain += progress.askedAgain;
 			if (progress.askedAgain) {
 				const std::lock_guard lock(a_coordinator.statsMutex);
 				a_coordinator.window.askedAgain += progress.askedAgain;
@@ -1526,7 +1522,6 @@ namespace RenderGraph::Frame::Revision
 				}
 			}
 			revision.recordingCount = progress.recordings;
-			revision.buildCount = progress.builds;
 			Adopt(a_coordinator, a_frame, std::span<const std::optional<Fragment>>(fragments.data(), a_coordinator.sourceCount));
 		}
 
@@ -1701,7 +1696,7 @@ namespace RenderGraph::Frame::Revision
 			if (state.source.afterAdoption)
 				state.source.afterAdoption();
 		}
-		// After any adoption, so FirstFrame sees the versions this frame binds.
+		// After any adoption, so Written sees the versions this frame binds.
 		Declarations::NoteBegin(frame);
 	}
 

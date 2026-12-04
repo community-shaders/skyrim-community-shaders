@@ -302,13 +302,6 @@ public:
 		std::uint64_t value;
 		VkPipelineStageFlags2 stages;
 	};
-	/**
-	* @brief Render thread. Queues a_record into DXVK's own command buffer in D3D11 stream order, outside render passes. False when unsupported.
-	* The recording finds every image in its DXVK layout and must leave it there. a_bindsState makes DXVK forget all bindings after.
-	*/
-	bool EmitExternalCommands(void (*a_record)(void* a_user, VkCommandBuffer a_commandBuffer), void* a_user,
-		std::span<const ExternalCommandsWait> a_waits, std::span<const ExternalCommandsWait> a_signals, bool a_bindsState,
-		const char* a_label, bool a_fullBarrier = false);
 	/** @brief An ORG timeline point as the semaphore EmitExternalCommands takes (the frame-wait timeline's too); none when it has none. */
 	static ExternalCommandsWait NativeTimelinePoint(const rhi::TimelinePoint& a_point);
 	/** @brief A caller's recording of an external epoch's segments (EmitExternalEpoch), in place of executing them. */
@@ -351,8 +344,6 @@ public:
 	* new ShaderGeneration adopts the rebuilt graphs (RenderGraph/PipelineVersions.h).
 	*/
 	static void RequestShaderReload(std::string_view a_changedFile = {}, bool a_force = false);
-	/** @brief Render thread. Asks for the live pipelines whose shaders read a define changed between two State defines revisions to be built again. */
-	static void RequestDefinesReload(std::uint64_t a_from, std::uint64_t a_to);
 	/** @brief Any thread. No defines reload is being asked for, no reload runs, and the frames bind the newest pipeline versions. */
 	static bool DefinesReloadSettled();
 	/** @brief Any thread: the next a_epochs completed epochs log each graphics timestamp range in GPU order ("[TSDUMP]"). */
@@ -386,6 +377,15 @@ public:
 	~RenderGraphRuntime();
 
 private:
+	/**
+	* @brief Render thread. Queues a_record into DXVK's own command buffer in D3D11 stream order, outside render passes. False when unsupported.
+	* The recording finds every image in its DXVK layout and must leave it there. a_bindsState makes DXVK forget all bindings after.
+	*/
+	bool EmitExternalCommands(void (*a_record)(void* a_user, VkCommandBuffer a_commandBuffer), void* a_user,
+		std::span<const ExternalCommandsWait> a_waits, std::span<const ExternalCommandsWait> a_signals, bool a_bindsState,
+		const char* a_label, bool a_fullBarrier = false);
+	/** @brief Render thread. Asks for the live pipelines whose shaders read a define changed between two State defines revisions to be built again. */
+	static void RequestDefinesReload(std::uint64_t a_from, std::uint64_t a_to);
 	RenderGraphRuntime() = default;
 	/** @brief Every frame, serves the registry's reload, raises ShaderGeneration for new versions and releases unpinned ones. Render thread. */
 	void ServicePipelineReload();

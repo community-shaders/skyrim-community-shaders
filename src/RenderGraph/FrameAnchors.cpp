@@ -645,7 +645,6 @@ namespace FrameAnchors
 			// The description a slot last began to wait for, per segment, and the frame it did: a switch's lag counts from it.
 			std::array<std::uint64_t, kDeclared> waitHash{};
 			std::array<std::uint64_t, kDeclared> waitFrame{};
-			bool inBegin = false; // BeginFrame is choosing schedules. A recording asked for outside it is a mid-frame re-record
 			std::array<std::uint64_t, kDeclared> endedFrame{};
 			// Taps so far of each step in the held run. Reset when the frame's first tap takes the ticket.
 			std::array<std::array<std::uint32_t, kMaxSteps>, kDeclared> stepTaps{};
@@ -2231,8 +2230,6 @@ namespace FrameAnchors
 			if (a_asked)
 				*a_asked = true;
 			Driver::NoteRecording(static_cast<SegmentId>(a_declared), a_frame, fmt::format("{}{}", reason, a_why));
-			if (!a_state.inBegin)
-				Driver::NoteLateRequest(static_cast<SegmentId>(a_declared));
 			auto data = std::make_shared<SegmentHostData>();
 			data->segment = a_declared;
 			data->fields = a_fields;
@@ -2292,7 +2289,6 @@ namespace FrameAnchors
 					const auto key = a_state.declaredKeys[a_declared].load(std::memory_order_acquire);
 					CutToKey(wanted, key.get(), SegmentClients(*built, a_declared));
 				}
-			const bool keyLags = !(a_state.frameWanted[a_declared] == wanted);
 			// A stage outside its frame kinds still gets a first schedule recorded ahead for every slot.
 			// After a kind switch its first frames may lag, but are never blank.
 			if (!a_world && host.StagedGeneration(epoch) == 0) {
@@ -2314,7 +2310,6 @@ namespace FrameAnchors
 			if (!wanted.declared)
 				return wanted;
 			if (!wanted.graph) {
-				Driver::NoteScheduled(segment, Reason::Absent);
 				return wanted;
 			}
 			// A recording for an older revision's versions holds that revision's whole set, also versions replaced since. A stage
@@ -2360,11 +2355,9 @@ namespace FrameAnchors
 				}
 			}
 			if (!active.recording) {
-				Driver::NoteScheduled(segment, Reason::Absent);
 				wanted.graph = 0;
 				return wanted;
 			}
-			Driver::NoteScheduled(segment, active.fields == wanted && !keyLags ? Reason::None : Reason::Behind);
 			a_state.frameRecording[a_declared] = active.recording;
 			a_state.frameBuilt[a_declared] = active.built;
 			return active.fields;
@@ -2485,7 +2478,6 @@ namespace FrameAnchors
 				a_state.nextKeys[a_declared].store(std::make_shared<BuildKey>(*keep), std::memory_order_release);
 				logger::info("[ORG] absent passes: the {} asks for a build at frame {} ({}): {}", info.names.label, a_frame.frame, why, text);
 				RenderGraph::Builds::Ask({ .epochs = { epoch } }, fmt::format("frame anchors: the {}'s key: {}", info.names.label, why));
-				Driver::NoteKeyBuild(static_cast<SegmentId>(a_declared));
 			} else if (!equal(next.get(), keep)) {
 				// Passes unused for the hold leave with the stage's next build, whatever asks for it.
 				keep->serial = ++a_state.keySerial;
@@ -2674,7 +2666,6 @@ namespace FrameAnchors
 			if (!fields.graph) {
 				// No schedule for this slot yet, so the stage is absent and draws nothing.
 				// Its end tap still ends it, so later stages' windows open on time.
-				Driver::NoteAbsentTap(segment);
 				if (end)
 					a_state.endedFrame[a_declared] = frame.frame;
 				return { RunStatus::Idle };
@@ -2729,9 +2720,8 @@ namespace FrameAnchors
 				const bool on = i < RenderGraph::Frame::kSegmentClients && (held.clientsOn >> i & 1u);
 				if (!on) {
 					if (active) {
-						if (comparable && i < RenderGraph::Frame::kSegmentClients && (wanted.clientsOn >> i & 1u))
-							Driver::NoteLaggedWork(segment);
-						else
+						// Work the frame's description has on lags while its build records: not drawn this frame.
+						if (!(comparable && i < RenderGraph::Frame::kSegmentClients && (wanted.clientsOn >> i & 1u)))
 							Driver::NoteTapError(Driver::TapError::NotInDescription, segment,
 								fmt::format("{} had work at the {} tap, and the schedule has it off", clients[i]->id, tap));
 					}
@@ -2743,9 +2733,7 @@ namespace FrameAnchors
 				const std::uint32_t declaredInstances = clients[i]->maxInstances > 1 ? held.instances[i] : clients[i]->repeats ? UINT32_MAX : 1u;
 				const bool inRange = clients[i]->maxInstances <= 1 || local < StepInstances(step, *clients[i]).second;
 				if (instance >= declaredInstances || !inRange) {
-					if (clients[i]->maxInstances > 1 && comparable && instance < wanted.instances[i])
-						Driver::NoteLaggedWork(segment);
-					else
+					if (!(clients[i]->maxInstances > 1 && comparable && instance < wanted.instances[i]))
 						Driver::NoteTapError(Driver::TapError::InstanceNotDeclared, segment,
 							fmt::format("{} at the {} tap, instance {} of {} declared", clients[i]->id, tap, instance, declaredInstances));
 					continue;
@@ -3068,12 +3056,6 @@ namespace FrameAnchors
 		return present && (rows[a_row / 64] >> (a_row % 64) & 1u) != 0;
 	}
 
-	std::uint32_t StagesHoldingValues()
-	{
-		const auto& state = Anchors();
-		return state.submittingStage.load(std::memory_order_acquire) ? 0u : state.stagesOpenMask.load(std::memory_order_acquire);
-	}
-
 	std::vector<std::uint32_t> SegmentEpochs()
 	{
 		std::vector<std::uint32_t> epochs;
@@ -3104,7 +3086,6 @@ namespace FrameAnchors
 			}
 		// Each segment takes its slot's schedule here and keeps it to the frame's end.
 		// A world frame draws every stage. Other frame kinds draw the UI stage.
-		state.inBegin = true;
 		for (std::uint32_t d = 0; d < kDeclared; ++d) {
 			state.frameRecording[d].reset();
 			state.frameBuilt[d].reset();
@@ -3126,7 +3107,6 @@ namespace FrameAnchors
 				ZoneScopedN("CS.Anchors.UpdateKey");
 				UpdateKey(state, d, RenderGraph::Frame::Recipes::KindHas(a_frame.kind, a_frame.capture, static_cast<SegmentId>(d)), a_frame, kindSwitch);
 			}
-		state.inBegin = false;
 	}
 
 	/** @brief A revision's member stages, each with one recording request per frame slot that has a schedule. */
@@ -3245,8 +3225,6 @@ namespace FrameAnchors
 				if ((need.segments >> d & 1u) && state.declaredEpochs[d] &&
 					std::ranges::none_of(a_revision.members, [&](const RevisionRecordings::Member& a_member) { return a_member.declared == d; }))
 					a_revision.members.push_back({ d });
-		// Requests made here are Begin's, not mid-frame re-records.
-		const bool inBegin = std::exchange(state.inBegin, true);
 		for (auto& member : a_revision.members) {
 			const auto declared = member.declared;
 			const auto& label = declaredInfo[declared].names.label;
@@ -3321,7 +3299,6 @@ namespace FrameAnchors
 					missing(declared, s);
 			}
 		}
-		state.inBegin = inBegin;
 		// A needed build must be the one the member installs: staged, or already attached.
 		for (const auto& need : a_revision.needs)
 			for (const auto& member : a_revision.members) {
@@ -3400,7 +3377,6 @@ namespace FrameAnchors
 					return status.Ready() && status.recordings.front()->buildGeneration != member.staged;
 				});
 				Driver::NoteSwitch(segment, a_frame, 0, a_frame - member.stagedSince, what);
-				Driver::NoteBuildSwitch(segment);
 				state.stagedSnapshots[declared].store(nullptr, std::memory_order_release);
 				state.stagedPasses[declared].store(nullptr, std::memory_order_release);
 				state.stagedKeys[declared].store(nullptr, std::memory_order_release);
@@ -3770,12 +3746,10 @@ namespace FrameAnchors
 					ui = d;
 			if (ui == kDeclared || state.host->StagedGeneration(EpochOfDeclared(ui)) != 0)
 				return;
-			state.inBegin = true;
 			const RenderGraph::Frame::SegmentFields wanted = DescribeDeclared(state, ui, true);
 			if (wanted.graph)
 				for (std::uint32_t s = 0; s < RenderGraphRuntime::kGameFramesInFlight; ++s)
 					(void)RequestDeclared(state, ui, wanted, s, 0, fmt::format(" (the first frame's, at {})", a_caller));
-			state.inBegin = false;
 			if (wanted.graph)
 				logger::info("[ORG] frame segments: the {}'s first schedule is asked for at {} for every frame slot (build {}); each slot switches it in when it is recorded",
 					declaredInfo[ui].names.label, a_caller, wanted.graph);

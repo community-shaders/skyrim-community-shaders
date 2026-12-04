@@ -2175,7 +2175,6 @@ void Upscaling::Main_UpdateJitter::thunk(RE::BSGraphics::State* a_state)
 	// ConfigureUpscaling moves this frame's ratios into the previous ones.
 	const float previousWidth = upscaling.dynamicResolutionWidthRatio, previousHeight = upscaling.dynamicResolutionHeightRatio;
 	upscaling.ConfigureUpscaling(a_state, jitter);
-	RenderGraph::Frame::PostChain::NoteJitter(jitter[0], jitter[1]);
 	Snapshot::FrameCamera::BeginRender(jitter, { upscaling.dynamicResolutionWidthRatio, upscaling.dynamicResolutionHeightRatio, previousWidth, previousHeight });
 }
 

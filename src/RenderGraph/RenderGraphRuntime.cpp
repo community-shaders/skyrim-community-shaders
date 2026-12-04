@@ -1857,8 +1857,6 @@ bool RenderGraphRuntime::Initialize()
 			state->queueSubmit2 = getDeviceProcAddr ? reinterpret_cast<PFN_vkQueueSubmit2>(getDeviceProcAddr(info.device, "vkQueueSubmit2")) : nullptr;
 			if (!state->queueSubmit2)
 				return disable("DXVK's Vulkan device has no vkQueueSubmit2");
-			if (!state->lockQueueSubmissions)
-				return disable("DXVK has no dxvkLockQueueSubmissions (an older DXVK build)");
 			state->deviceProcAddr = getDeviceProcAddr;
 			state->adoptedDevice = info.device;
 			adopt.submissionHooks.submit = &Impl::Submit;
@@ -2018,7 +2016,7 @@ bool RenderGraphRuntime::Initialize()
 		return disable(std::string("graph host creation failed: ") + e.what());
 	}
 
-	if (state->setTeardownCallback)
+	if (!state->native)
 		state->setTeardownCallback(&Impl::OnDxvkTeardown, nullptr);
 	// CS_ORG_RECORDING_TIMESTAMPS also times the recordings kept across frames. Native stages are all kept recordings,
 	// so without it they report nothing while GPU timings are collected.
@@ -2118,7 +2116,7 @@ bool RenderGraphRuntime::Initialize()
 	impl = std::move(state);
 	disabledReason.clear();
 	// Guest mode: DXVK's moves of the pinless imports reach ORG's relocation service through this source.
-	if (!impl->native && impl->trackResources)
+	if (!impl->native)
 		RenderGraph::Relocation::DxvkSource::Install();
 	if (impl->native) {
 		logger::info("[ORG] Render graph runs natively on BasicRHI's {} device; submissions go to its queues directly",
@@ -2168,7 +2166,7 @@ bool RenderGraphRuntime::Initialize()
 	if ((*impl->device)->QueryFeatureInfo(&indirect.header) == rhi::Result::Ok) {
 		logger::info("[ORG] Indirect commands: generated commands {}, index buffer arguments {}, pipeline sets {} (up to {} pipelines); game resource imports {}",
 			indirect.constantArguments, indirect.indexBufferArguments, indirect.pipelineSets, indirect.maxPipelineSetCount,
-			impl->native ? "native" : impl->trackResources ? "pinless (relocations followed)" : "pinned");
+			impl->native ? "native" : "pinless (relocations followed)");
 	}
 	return true;
 }
@@ -2187,11 +2185,11 @@ void RenderGraphRuntime::Shutdown()
 	// CS's external client waits for its submissions while the runtime it shares with the host is whole.
 	RenderGraph::ExternalWork::Shutdown();
 	auto state = std::move(impl);
-	if (state->setTeardownCallback)
+	if (!state->native)
 		state->setTeardownCallback(nullptr, nullptr);
 	// Graph work in DXVK's stream must reach the queue before the host waits on its timelines.
 	// If DXVK dropped it the wait would never end, so leak the graph as at process exit.
-	if (state->enqueueSubmission && !state->WaitForStreamSubmissions(std::chrono::seconds(5))) {
+	if (!state->native && !state->WaitForStreamSubmissions(std::chrono::seconds(5))) {
 		logger::warn("[ORG] Queued render graph submissions never reached the queue; leaking the graph");
 		if (state->device && *state->device)
 			rhi::vulkan::abandon_device(state->device->Get());
@@ -2374,17 +2372,12 @@ bool RenderGraphRuntime::BuildIfRequested(std::string_view a_caller)
 
 bool RenderGraphRuntime::BuildsSettled() const
 {
-	return !impl || !impl->builds || impl->builds->Settled();
+	return !impl || impl->builds->Settled();
 }
 
 bool RenderGraphRuntime::RebuildRequestedUnstaged() const
 {
-	if (!impl)
-		return false;
-	if (impl->builds)
-		return impl->builds->UnstagedRebuildRequested();
-	auto* host = const_cast<RenderGraphRuntime*>(this)->Host();
-	return host && host->RebuildRequested();
+	return impl && impl->builds->UnstagedRebuildRequested();
 }
 
 bool RenderGraphRuntime::BuildSetupGraphs(std::string_view a_caller)
@@ -2812,7 +2805,7 @@ RenderGraphRuntime::EpochResult RenderGraphRuntime::TryExecuteEpoch(Segment a_se
 	std::shared_ptr<Impl::EpochStream> outerStream;
 	bool streamOpen = false;
 	if (!joined) {
-		impl->batching = impl->enqueueSubmission && impl->enqueueSubmissions;
+		impl->batching = !impl->native;
 		impl->pendingCount = 0;
 		impl->joinOpen = true;
 		if (!impl->native) {
@@ -3176,9 +3169,6 @@ void RenderGraphRuntime::ServicePipelineReload()
 		RenderGraph::Builds::Ask(std::move(wanted), why);
 		(void)RenderGraph::Frame::Vars::Set(RenderGraph::Frame::Vars::ShaderGeneration(), pipelineGenerationRaised, why);
 		logger::info("[ORG] {}: every graph is built again off the render thread; the revision that carries it adopts them", why);
-	} else if (result.published && impl && impl->host && !impl->builds) {
-		// No build manager: the host builds again at its next build point, and those builds pin the new versions.
-		impl->host->RequestRebuild("shader reload: new pipeline versions");
 	}
 	// The versions no graph or kept recording pins any more go once the retirement clock passes everything submitted so far.
 	if (impl && impl->host) {
@@ -3268,7 +3258,7 @@ bool RenderGraphRuntime::DescribeResources(std::span<IUnknown* const> a_objects,
 
 bool RenderGraphRuntime::PinlessImports() const
 {
-	return impl && impl->trackResources;
+	return impl && !impl->native;
 }
 
 bool RenderGraphRuntime::TrackResources(std::span<IUnknown* const> a_objects, std::span<DxvkOrgInteropTrackedResource> a_resources, std::span<HRESULT> a_results)
