@@ -72,12 +72,15 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 -   **Native Vulkan: Physical Lens's ghosts and starburst lose the device on the RX 6600.** Seen in `cs.pp.physical-lens.request-plans`
     with frame generation off (step 6's lead, `native-vulkan+fg-fx`, 2026-11-19). The lens image mapping and Camera FX are fine.
     **Next:** reproduce with `DXVK_DEBUG=hang` and the RGD crash flow on Vulkan only.
--   **Guest's open water is about 4 brighter than D3D11 and native, with or without SSR** (lead ssrgap, `plans/ssrgap.md`).
-    On `river-match` with Dynamic Cubemaps' SSR off: guest 131.2, D3D11 126.6, native Vulkan 123.9 (`sg-nossr`); with SSR on
-    guest 128-132, D3D11 124.2-124.5, native 124-126. SSR's hit mask matches in all three modes since the mask depth fix, so this
-    is outside the ray march. Until that fix the too-dark SSR hid it. **Next:** band the water's non-SSR terms (cube reflection,
-    refraction, sun, fog) guest against native, which match each other everywhere else.
-    The low wall stays 1-3 brighter, not traced. With upscaling off guest water still has about 8% more fine detail.
+-   **Guest's open water is about 4 brighter than D3D11 and native, with or without SSR** (leads ssrgap, guestwater;
+    `plans/ssrgap.md`, `plans/guestwater.md`). On `river-match` with Dynamic Cubemaps' SSR off: guest 129.1-129.7, native Vulkan
+    124.7-126.2 (three runs each, `gw-base*`), D3D11 126.1. **Cause narrowed to Skylighting's probe field:** with its minimum
+    visibilities at 1 guest and native match (125.7 against 125.4, `gw-slvis`), and so does the low wall (107.9 against 108.0).
+    The water draw's inputs, its pre-exposure, ISWaterBlend, the post-water composite and the post chain match, and so do
+    Skylighting's constants as the water reads them. The gap sits where the water reflects the mill: guest's Skylighting specular
+    visibility there is higher, so the reflection takes more of the sky cube (final water +7.6 in that band, within 2 below it).
+    **Next:** compare the sky-direction occlusion map (not the zenith capture skyprobe checked) and the probe SH at the mill,
+    guest against native. With upscaling off guest water still has about 8% more fine detail.
 -   **`ORG_FRAME_PLACEMENT=1`: the image goes wrong after a frame placement change.** In `native-vulkan+resize` (2026-11-22,
     build `23b46168e`), the `grid` shot after the ViewAtmosphere grid change (`nearPixelSize`, `middleSlices`) came out dark in
     one run (mean 45 against 94), green with coloured lens-flare sparkles in another, and correct in a third. Placement off is
