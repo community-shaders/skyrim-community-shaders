@@ -586,7 +586,8 @@ bool VolumetricFire::FindCards(RE::NiAVObject* a_root, Tracked& a_fire, std::str
 			a_found += std::format("{}'{}' {} ({}){}", a_found.empty() ? "" : ", ", a_geom->name.c_str(), source.empty() ? palette : source, how, "");
 		return RE::BSVisit::BSVisitControl::kContinue;
 	});
-	if (const std::string model = a_root ? a_root->name.c_str() : ""; effectsLogged.insert(model).second)
+	// only fires are logged (every loaded mesh passes through here)
+	if (const std::string model = a_root ? a_root->name.c_str() : ""; !a_fire.cards.empty() && effectsLogged.insert(model).second)
 		logger::info("[VolumetricFire] effect shapes of '{}': {} card(s), {} other flame shape(s) hidden with them; {}", model, a_fire.cards.size(), a_fire.extraFlames.size(), effects);
 	const float n = static_cast<float>(std::max<size_t>(a_fire.cards.size(), 1));
 	a_fire.gain = std::clamp(std::sqrt(std::max(gainSum / n, 0.0f)), 0.5f, 2.0f) * gainOverride;
