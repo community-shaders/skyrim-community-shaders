@@ -81,7 +81,7 @@ namespace RenderGraph::Frame::Revision
 		constexpr std::uint32_t kRevisionBuilds = 3;
 		constexpr std::uint32_t kRevisionRecordings = 4;
 		constexpr std::uint32_t kRevisionInputWaits = 5;
-		// Each fragment source's fragments (cleanup plan A5, step 4): its fragment, then the buffer set its recordings name. They
+		// Each fragment source's fragments: its fragment, then the buffer set its recordings name. They
 		// inherit like the others, so a revision of CS stages keeps a source's adopted fragment and a fragment alone keeps the rest.
 		constexpr std::uint32_t kRevisionFragmentSlots = 6;
 		constexpr std::uint32_t kRevisionSlots = kRevisionFragmentSlots + 2 * kMaxFragmentSources;
@@ -284,7 +284,7 @@ namespace RenderGraph::Frame::Revision
 			std::uint64_t adoptedVersions = 0;
 			// Whether its epochs ran in the last frame (FragmentSource::drawing), sampled at each Begin.
 			bool drawing = false;
-			// Fragments that could not serve a revision waiting for this source, since the last new input (cleanup plan B10).
+			// Fragments that could not serve a revision waiting for this source, since the last new input.
 			StarvationWatch watch;
 		};
 
@@ -344,7 +344,7 @@ namespace RenderGraph::Frame::Revision
 			std::uint64_t extentSerial = 0;
 			std::uint64_t renewSerial = 0;
 			std::uint64_t plannedSerial = 0;
-			// The starvation rule (cleanup plan B10) for the revision's member recordings.
+			// The starvation rule for the revision's member recordings.
 			StarvationWatch revisionWatch{ "the frame revision's member recordings" };
 			std::uint64_t serials = 0;
 			// The variables: the newest snapshot taken at Begin and the one the last started revision carries.
@@ -570,7 +570,7 @@ namespace RenderGraph::Frame::Revision
 			if (staged.empty())
 				return true;
 			const Boundary::Caller caller("fragment source");
-			// A refusal goes to the source, which stops the game (cleanup plan A3, step 10). Nothing of the revision was adopted yet.
+			// A refusal goes to the source, which stops the game. Nothing of the revision was adopted yet.
 			auto* manager = RenderGraphRuntime::Get().Builds();
 			if (const auto refused = manager ? manager->AttachStaged(staged) : std::string("the build manager is gone"); !refused.empty()) {
 				DropFragment(a_coordinator, a_state, std::move(a_fragment), FragmentDrop::Refused, refused, staged);
@@ -1451,7 +1451,7 @@ namespace RenderGraph::Frame::Revision
 				a_coordinator.window.askedAgain += progress.askedAgain;
 				a_coordinator.session.askedAgain += progress.askedAgain;
 			}
-			// Recordings dropped and asked again with no new input since are the revision's misses (cleanup plan B10).
+			// Recordings dropped and asked again with no new input since are the revision's misses.
 			if (!progress.ready)
 				for (std::uint32_t i = 0; i < progress.askedAgain; ++i)
 					if (a_coordinator.revisionWatch.NoteMiss(fmt::format("revision {} (inputs from frame {}, {} staged builds) asked again for its recordings ({}); "

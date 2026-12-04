@@ -1882,7 +1882,7 @@ bool RenderGraphRuntime::Initialize()
 			// taken by DXVK's own transfer queue, or no compute-only family, it exports none. Without one the compute kind aliases
 			// the graphics queue, and ORG folds its passes into the graphics slot (QueueRegistry::PhysicalSlot).
 			// The compute queue's work may wait for stream points DXVK has not submitted yet, so nothing may wait for the whole
-			// device while holding DXVK's submissions back (perf3-fg.md).
+			// device while holding DXVK's submissions back.
 			const bool takeCompute = info.computeQueue != VK_NULL_HANDLE;
 			// Graph copies move off DXVK's stream to DXVK's spare transfer-only queue. Never the compute queue, where a copy waits
 			// behind a running dispatch, and never the uploader's: a batch waiting there on the GPU would hold back the uploader's
@@ -2042,7 +2042,7 @@ bool RenderGraphRuntime::Initialize()
 		OnEpochFailed(a_failure.epoch, a_failure.keptGraph, a_failure.error);
 	});
 	// Every graph build pins the pipeline versions its recordings bind, so a shader reload never changes what a graph or a kept
-	// recording binds (cleanup plan A4). The revision that carries a reload's ShaderGeneration adopts the rebuilt graphs.
+	// recording binds. The revision that carries a reload's ShaderGeneration adopts the rebuilt graphs.
 	RenderGraph::PipelineVersions::Attach(*state->host);
 	RenderGraph::PipelineVersions::Install();
 	// The frame anchors' passes, before any graph is built (so adding the extension rebuilds nothing).
@@ -2540,7 +2540,7 @@ namespace
 		// keeps its slot, and the holders of device addresses follow the journal (Relocation::FollowBufferMoves).
 		org::relocation::DefragmentBudget budget{};
 		budget.moveBuffers = true;
-		// Per-frame buffers have their own blocks, so the shared blocks' slack is lower than it was: measured 11-13 %, 120-140 MB.
+		// Per-frame buffers have their own blocks, so the shared blocks' slack is low (about 11-13 %, 120-140 MB).
 		// Start above 10 % (and ORG's 64 MB).
 		budget.minSlackFraction = 0.10;
 		(void)a_host.DefragmentAtIdle(budget);
@@ -2573,7 +2573,7 @@ void RenderGraphRuntime::SealPresented()
 		if (!released->empty())
 			ReleaseAfterD3D11(std::move(released));
 	}
-	// Native mode bring-up. Logs the host's runs in flight every 600 presents, so a run that never retires shows early.
+	// Native mode: logs the host's runs in flight every 600 presents, so a run that never retires shows early.
 	if (impl && impl->native && impl->host) {
 		static std::uint64_t s_presents = 0;
 		// Once: what DCLF's frame values need (FrameValues::Available), the frame-wait timeline and a streaming queue of the uploader's own.

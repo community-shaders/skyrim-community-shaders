@@ -132,7 +132,7 @@ public:
 
 	/**
 	* @brief Makes ORG's runtime on a_device with CS's settings (pass statistics, alias logging) applied first, since the runtime
-	* reads them when it is made. Native mode makes it with its device (stage 3), guest mode in Initialize. A failure throws.
+	* reads them when it is made. Native mode makes it with its device, guest mode in Initialize. A failure throws.
 	*/
 	static std::shared_ptr<org::Runtime> CreateOrgRuntime(const rhi::DevicePtr& a_device);
 

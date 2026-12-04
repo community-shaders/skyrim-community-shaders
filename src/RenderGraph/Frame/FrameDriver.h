@@ -115,7 +115,7 @@ namespace RenderGraph::Frame::Driver
 		LateChange,            // a registration or structural build request made inside the frame, outside its adoption point (rule R1)
 		EngineDraw,            // an engine draw or dispatch reached the D3D11 context in graph mode (the flush latch withheld its state)
 		EngineWork,            // an engine clear, copy, map or query that graph mode has no place for reached the D3D11 context
-		Uncovered,             // an epoch the recipe has a fragment source cover was not covered while the source draws (cleanup plan A3, step 6)
+		Uncovered,             // an epoch the recipe has a fragment source cover was not covered while the source draws
 		SceneMismatch,         // a DCLF scene check found tracked state the scene does not match (a missed detach, a record naming a freed slot)
 		DrawInputs,            // a DCLF draw's inputs were incomplete (past its buffers, a frame buffer not filled, a frame texture not resolved)
 		EngineLeak,            // the engine drew a main-view pass of an object DCLF's frame set holds

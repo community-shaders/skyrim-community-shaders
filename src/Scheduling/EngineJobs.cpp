@@ -572,7 +572,7 @@ namespace Scheduling::EngineJobs
 
 		/**
 		* @brief JobList::Finish's wait (Wait, replaced whole). A host thread (a job waiting on a list it began) runs the list's
-		* unclaimed entries itself, as a JobThread helps; any other thread, the main thread among them, runs none, as before. Then it
+		* unclaimed entries itself, as a JobThread helps; any other thread, the main thread among them, runs none. Then it
 		* blocks on the list's progress until the last signal group is done. It never runs another list's entries and never spins.
 		*/
 		void Wait(List* a_list)

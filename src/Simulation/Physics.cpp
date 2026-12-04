@@ -269,10 +269,10 @@ namespace Simulation::Physics
 
 		bool Counting() noexcept { return g_counting.load(std::memory_order_relaxed); }
 
-		// ---- the main thread's first world lock after a lane release (S2's predicted waits) ----
+		// ---- the main thread's first world lock after a lane release ----
 		//
-		// A split step would release the lane pass at the step's start, so the main thread's work after the release would run beside
-		// the step. Its first world lock comes a gap after today's release; it would wait for what is left of the step proper.
+		// An estimate of what the main thread's first world lock after a lane pass's release waits for when the step runs beside it:
+		// the last step proper's length less the gap from the release to the lock.
 
 		std::atomic<std::uint64_t> g_lastStepNs{ 0 };   // the last lane step's step proper
 		std::uint64_t g_releaseNs = 0;                   // the main thread's return from a lane pass's frame-job wait

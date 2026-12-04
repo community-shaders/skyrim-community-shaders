@@ -1,4 +1,4 @@
-// The simulation lane (B5). See Lane.h and docs/development/plans/rw-b5.md.
+// The simulation lane. See Lane.h and docs/development/plans/rw-b5.md.
 
 #include "Simulation/Lane.h"
 #include "Compat/Compat.h"
@@ -63,7 +63,7 @@ namespace Simulation::Lane
 		std::atomic<bool> g_chainDecoupled{ false };
 		// The pass runs no lane step: the main thread skips the lane's call sites. Main thread only.
 		bool g_mainOnly = false;
-		// The pass is a lane pass whose lists 5-7 run beside the main passes that follow (rw-b5c). Main thread only.
+		// The pass is a lane pass whose lists 5-7 run beside the main passes that follow. Main thread only.
 		bool g_overlapPass = false;
 		// The last pass's main game seconds, for CS's readers of the frame delta (FrameSeconds).
 		std::atomic<float> g_mainSeconds{ 0.0f };
@@ -151,7 +151,7 @@ namespace Simulation::Lane
 
 		/**
 		* @brief CS_SIM_LANE_WATCH=1: which threads read the engine's frame-delta globals while a lane pass waits for its frame jobs
-		* (rw-b5b, race 5 of the overlapped lane). Hardware data breakpoints (DR0-DR2, read or write, 4 bytes) on BSTimer.delta,
+		* (race 5 of the overlapped lane). Hardware data breakpoints (DR0-DR2, read or write, 4 bytes) on BSTimer.delta,
 		* realTimeDelta and QFrameAnimTime are set on every thread but the main one once the game runs; a vectored handler counts each
 		* hit by the instruction after the access, and only while the main thread waits at the frame-job wait of a lane pass. Those are
 		* the lane's readers that an overlapped lane step would race with the main iteration's own delta. Diagnostic only.
@@ -212,7 +212,7 @@ namespace Simulation::Lane
 					context.ContextFlags = CONTEXT_DEBUG_REGISTERS;
 					if (GetThreadContext(thread, &context)) {
 						context.Dr0 = reinterpret_cast<DWORD64>(g_delta);
-						// realTimeDelta had no reader in the tail (rw-b5b); the Havok world's step time (just below its frame delta) is watched instead.
+						// realTimeDelta has no reader in the tail; the Havok world's step time (just below its frame delta) is watched instead.
 						context.Dr1 = reinterpret_cast<DWORD64>(g_havokFrameDelta ? g_havokFrameDelta - 1 : g_realDelta);
 						context.Dr2 = reinterpret_cast<DWORD64>(g_frameAnimTime);
 						context.Dr3 = reinterpret_cast<DWORD64>(g_havokFrameDelta);
@@ -256,7 +256,7 @@ namespace Simulation::Lane
 			return out;
 		}
 
-		// ---- the overlapped tail (rw-b5c) ----
+		// ---- the overlapped tail ----
 		//
 		// A decoupled lane pass returns from its frame-job wait once list 4 (the Havok step, ragdolls, Papyrus' render-safe pump, IO) is
 		// done. Lists 5-7 then run on the host threads beside the main passes that follow, and the next lane pass joins them (the join
@@ -559,8 +559,8 @@ namespace Simulation::Lane
 			// ---- the frame-delta reads inside the tail ----
 			//
 			// The tail's code reads BSTimer.delta, Main::QFrameAnimTime and the Havok world's frame delta and step time live (rw-b5b 3.5,
-			// and this round's watch). Each read, `movss` or `subss xmmN, [rip+global]`, becomes a jump to a cave: on any thread but the
-			// main one, while an overlapped step runs, it reads the lane step's copy; otherwise the global, as before. Main-only passes
+			// and the CS_SIM_LANE_WATCH watch). Each read, `movss` or `subss xmmN, [rip+global]`, becomes a jump to a cave: on any thread but the
+			// main one, while an overlapped step runs, it reads the lane step's copy; otherwise the global. Main-only passes
 			// write their own deltas into the globals while the tail runs (their UpdateTimeManager calls bhkWorld::SetFrameDelta too).
 			enum Copy : std::uint32_t
 			{
@@ -587,7 +587,7 @@ namespace Simulation::Lane
 				Copy copy;               // the global it reads
 				std::uint32_t expected;  // reads of the global in that range, SE and AE alike
 			};
-			// rw-b5b's watch (AE) and this round's mapping of the SE functions (rw-b5c.md, race 5).
+			// The read sites in AE and SE (rw-b5c.md, race 5).
 			constexpr std::array<ReadSite, 9> kReadSites{ {
 				{ 18716, 19206, 0x40, kAnimCopy, 1 },    // UpdateParticleSystemManagerJob (Particles, list 5)
 				{ 40367, 41381, 0x200, kDeltaCopy, 1 },  // the actor world pass job's body (Non render-safe AI, list 6)
@@ -861,7 +861,7 @@ namespace Simulation::Lane
 			*g_frameAnimTime = g_pass.mainGame;
 		}
 
-		// ---- the overlapped tail's hooks and join (rw-b5c) ----
+		// ---- the overlapped tail's hooks and join ----
 		namespace Tail
 		{
 			/**
@@ -1101,7 +1101,7 @@ namespace Simulation::Lane
 
 			/**
 			* @brief Main thread, async: list 4 ended in the tail and the serving thread waits at its end. The head jobs run in their place
-			* (before list 5), with the lane step's time and on set 0 as rw-b5c's lane pass ran them; then list 5 starts.
+			* (before list 5), with the lane step's time and on set 0, as a lane pass runs them; then list 5 starts.
 			*/
 			void RunHead(bool a_atJoin)
 			{

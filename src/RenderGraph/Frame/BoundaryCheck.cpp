@@ -233,7 +233,7 @@ namespace RenderGraph::Frame::Boundary
 			// A census that cannot allocate counts nothing.
 			return;
 		}
-		// Rule R1: registrations and structural build requests are made only inside the adoption point (plan step 10c's follow-up).
+		// Rule R1: registrations and structural build requests are made only inside the adoption point.
 		try {
 			Driver::NoteTapError(Driver::TapError::LateChange, SegmentId::Count,
 				fmt::format("{} came inside the frame, outside its adoption point; registrations and structural build requests are made only there", key), a_where);

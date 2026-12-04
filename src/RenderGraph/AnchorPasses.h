@@ -176,7 +176,7 @@ namespace RenderGraph::AnchorPasses
 	};
 
 	/**
-	* @brief The one clear of CS's passes (cleanup plan B20): a whole texture through its UAV (UnorderedAccessClear) to a float
+	* @brief The one clear of CS's passes: a whole texture through its UAV (UnorderedAccessClear) to a float
 	* or uint value. A versioned twin is cleared through its slot (ClearOf), so a new version needs no build. With a gate entry it
 	* clears only on runs whose commit opened it, and is recorded at execution. A clear is per-run behaviour, such as a debug
 	* view or a reset a user asked for; a version's first contents are its Birth (Frame/Birth.h), never a clear.

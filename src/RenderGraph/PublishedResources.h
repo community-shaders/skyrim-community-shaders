@@ -32,7 +32,7 @@ namespace FrameAnchors
 * ORG's sequencer orders it after the producer's write. Nothing is copied.
 * Only resources the graph never aliases may be published. A reader earlier in the frame than the producer reads the previous frame.
 * A versioned twin is published as its slot, so its new versions need no build. Publishing never rebuilds a graph that holds the
-* id: another resource under a published id is fatal (cleanup plan A12). Publish ids once, at setup, as declared textures whose
+* id: another resource under a published id is fatal. Publish ids once, at setup, as declared textures whose
 * versions follow the owner's settings; an id that is off is one texel, never gone. A dependent reads the owner's adopted
 * setting to learn whether it is on, not whether the id is published.
 * Everything here runs on the render thread.

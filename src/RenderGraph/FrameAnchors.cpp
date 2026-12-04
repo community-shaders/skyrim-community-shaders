@@ -1354,7 +1354,7 @@ namespace FrameAnchors
 
 		/**
 		* @brief An import may change its texture or views only inside the frame's adoption point, where declared clients' keys run.
-		* Elsewhere the change was discovered mid-frame (step 9b): a tap error naming the import and its caller. Returns whether it is refused.
+		* Elsewhere the change was discovered mid-frame: a tap error naming the import and its caller. Returns whether it is refused.
 		*/
 		bool RefusedOutsideAdoption(std::string_view a_id, std::string_view a_change, const std::source_location& a_caller)
 		{
@@ -1540,7 +1540,7 @@ namespace FrameAnchors
 		}
 
 		/**
-		* @brief The views declared at an image's first import (step 9b): the caller's, plus an SRV and an RTV wherever the bind
+		* @brief The views declared at an image's first import: the caller's, plus an SRV and an RTV wherever the bind
 		* flags allow them and the texture's format is typed. Then a later importer of the image asking for those finds them, and no
 		* view is added mid-frame. Depth textures and UAVs keep only the views the caller names, since their formats need the caller.
 		*/
@@ -2268,7 +2268,7 @@ namespace FrameAnchors
 			// A schedule of an older build is gone. Builds attach only at a frame boundary, before this.
 			if (active.recording && !host.EpochRecordingCurrent(*active.recording))
 				active = {};
-			// Versions change only with a frame revision, which installs every member stage's recordings for them (step 9b). A
+			// Versions change only with a frame revision, which installs every member stage's recordings for them. A
 			// schedule that binds a replaced version had a slot published outside one: a tap error, and the slot has no schedule.
 			if (active.recording && !host.EpochRecordingVersionsCurrent(*active.recording, slot)) {
 				Driver::NoteTapError(Driver::TapError::StaleRecording, segment,

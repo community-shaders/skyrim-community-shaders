@@ -8,7 +8,7 @@
 #include <Render/Runtime/StreamingUploadTypes.h>
 
 /**
-* @brief What a declared texture's version holds before its first writer runs (cleanup plan B5).
+* @brief What a declared texture's version holds before its first writer runs.
 *
 * The revision lane applies it to every version: the first one too, and exported ones. A version is ready only once its birth
 * is done, so no frame ever binds one that is not. Nothing in the frame clears or fills a version for its first contents.

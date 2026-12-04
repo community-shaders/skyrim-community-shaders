@@ -94,7 +94,7 @@ namespace RenderGraph::Frame::Vars
 		friend bool operator==(const CubemapShape&, const CubemapShape&) = default;
 	};
 
-	/** @brief What an upscaler SDK context is made for (plan 11, 4.3). */
+	/** @brief What an upscaler SDK context is made for. */
 	struct UpscalerOptions
 	{
 		Upscaler method = Upscaler::None;

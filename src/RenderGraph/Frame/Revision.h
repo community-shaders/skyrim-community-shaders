@@ -88,8 +88,8 @@ namespace RenderGraph::Frame::Revision
 	bool RegisterInputProducer(std::string_view a_variable, InputProducer a_producer);
 
 	/**
-	* @brief Main thread, first in Frame::Driver::OnBegin inside the adoption point. Advances the revision in preparation,
-	* adopts it when it is ready, and hands newer inputs to the lane. Never waits. Another thread's Begin adopts nothing (D-4).
+	* @brief The render owner, first in Frame::Driver::OnBegin inside the adoption point. Advances the revision in preparation,
+	* adopts it when it is ready, and hands newer inputs to the lane. Never waits.
 	*/
 	void AdoptLatest();
 
@@ -145,7 +145,7 @@ namespace RenderGraph::Frame::Revision
 	inline constexpr std::uint64_t kAnyFrameVersions = UINT64_MAX;
 
 	/**
-	* @brief The frame's texture and buffer versions a source's next recordings name (cleanup plan A5, step 4). While a revision whose
+	* @brief The frame's texture and buffer versions a source's next recordings name. While a revision whose
 	* closure has the source's epochs is in preparation, they are its pending versions and serial is that revision's. Otherwise
 	* versions is null (the adopted ones) and serial is the last adopted revision that had the source's epochs, 0 before the first.
 	*/
@@ -192,8 +192,8 @@ namespace RenderGraph::Frame::Revision
 	};
 
 	/**
-	* @brief A client whose epochs are recorded off the render thread and adopted as fragments of the frame revision (cleanup plan
-	* A5, step 4). Every callback runs on the render owner unless it says otherwise. Only adopt and drop are required.
+	* @brief A client whose epochs are recorded off the render thread and adopted as fragments of the frame revision.
+	* Every callback runs on the render owner unless it says otherwise. Only adopt and drop are required.
 	*/
 	struct FragmentSource
 	{

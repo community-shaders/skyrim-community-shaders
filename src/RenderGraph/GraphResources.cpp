@@ -689,7 +689,7 @@ namespace GraphResources
 			return false;
 		try {
 			// A version may change the slice count only through a revision that switches in graphs built for it (ORG array-size
-			// versions). A join publishes at once, so another slice count is a new slot, as before.
+			// versions). A join publishes at once, so another slice count is a new slot.
 			const auto previous = a_previous ? a_previous->CurrentResource() : nullptr;
 			const bool sameSlices = previous && previous->GetArraySize() == image->GetArraySize();
 			if (a_previous && a_sameShape && !sameSlices)
@@ -738,7 +738,7 @@ namespace GraphResources
 			return;
 		if (a_graph._resolverMap.contains(id))
 			RenderGraph::Fatal(fmt::format("registering {} with a graph", name), "a versioned slot is registered under its id");
-		// The same twin from two clients is one registration. Another resource under the name is fatal (cleanup plan A12).
+		// The same twin from two clients is one registration. Another resource under the name is fatal.
 		if (const auto registered = a_graph.RegisteredResource(id)) {
 			if (registered != graph)
 				RenderGraph::Fatal(fmt::format("registering {} with a graph", name), fmt::format("{} is registered under its id", registered->GetName()));

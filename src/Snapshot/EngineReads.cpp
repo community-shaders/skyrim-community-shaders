@@ -69,9 +69,9 @@ namespace Snapshot::EngineReads
 		}
 
 		/**
-		* @brief Engine memory only render code writes in native (render-thread snapshots, snap7-split section 2): the target tables,
+		* @brief Engine memory only render code writes in native (snap7-split.md section 2): the target tables,
 		* BSGraphics::State, the shadow state, the shader state, the bound state and the current accumulator. Reading it is not a read
-		* of game state once the game thread runs no engine render code (phase 7 item 5). Every other object is game-mutated.
+		* of game state once the game thread runs no engine render code. Every other object is game-mutated.
 		*/
 		constexpr bool RenderOwned(Object a_object)
 		{

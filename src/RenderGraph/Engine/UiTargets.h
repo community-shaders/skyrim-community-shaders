@@ -10,7 +10,7 @@ namespace RenderGraph::Frame
 }
 
 /**
-* @brief Where the interface draws, in graph mode (cleanup plan B17, phase 3 design 3.7).
+* @brief Where the interface draws, in graph mode.
 *
 * Scaleform, Bink and the ImGui overlay draw into uiTarget by its slot. That is HDR Display's UI texture while HDR is on, which
 * the HDR composite reads, and else the back buffer. The back buffer is kFRAMEBUFFER's slot, which the present copies into the

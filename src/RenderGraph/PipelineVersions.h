@@ -17,7 +17,7 @@ namespace org::services
 }
 
 /**
-* @brief Shader hot reload's pipeline versions (cleanup plan A4).
+* @brief Shader hot reload's pipeline versions.
 *
 * Every graph build pins the pipeline registry's generation it is made at (org::services::PipelinePins, under its recording tag).
 * Its recordings bind each live pipeline's version at that generation, and hold the pin, so a version lives while a graph or a kept recording binds it.

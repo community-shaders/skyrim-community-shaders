@@ -5,14 +5,14 @@
 #include <string_view>
 
 /**
-* @brief The frame boundary census (frame revision plan, step 1). Rule R1: what a recording binds changes only at the adoption point.
+* @brief The frame boundary census. Rule R1: what a recording binds changes only at the adoption point.
 *
 * The adoption point is Frame::Driver::OnBegin, marked with a Scope. On the render thread, outside it, this counts:
 * - late versions: every versioned resource adoption ORG reports (VersionedResource::SetAdoptionObserver), by resource name and caller tag;
 * - late changes: client registrations and structural build requests made inside the frame, by what, caller tag and source site.
 *   Other build requests are kept until the adoption point (Builds::Ask), so they are never late;
 * - late attaches: graph builds attached or staged graphs switched in outside the adoption point;
-* - refusals: builds ORG refused at their staging, attach or switch, by site and reason, on any thread (plan Q9).
+* - refusals: builds ORG refused at their staging, attach or switch, by site and reason, on any thread.
 * Late versions and late attaches are tap errors (TapError::OutsideAdoption), late changes are TapError::LateChange. All are
 * fatal in development builds. In release builds (CS_RELEASE_PROFILE) the census still counts, and the first of each kind is
 * logged and raises the DCLF menu's warning (Driver::NoteTapError). There are no exceptions. A new resource's first version is

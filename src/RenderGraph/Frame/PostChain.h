@@ -17,7 +17,7 @@ namespace RenderGraph::Frame::PostChain
 	/** @brief Installs the chain's detours. Native mode, with the ImageSpace hooks. */
 	void Install();
 
-	/** @brief Whether the detours are installed (CS_ORG_SEGMENT_POST not 0). Any thread. */
+	/** @brief Whether the detours are installed. Any thread. */
 	bool On();
 
 	/** @brief Reads the post fields from the engine now. Render owner. read is false before the ImageSpace manager exists. */
@@ -57,7 +57,7 @@ namespace RenderGraph::Frame::PostChain
 	std::uint32_t VolumetricParity();
 
 	/**
-	 * @brief Whether CS computes the TAA jitter (native-post-chain.md, decision 3): every graph mode (SE untested at runtime). Main_UpdateJitter then calls
+	 * @brief Whether CS computes the TAA jitter (decision 3): every graph mode (SE untested at runtime). Main_UpdateJitter then calls
 	 * UpdateJitter in place of the engine's (AE 77245 +0xE2).
 	 */
 	bool OwnsJitter();

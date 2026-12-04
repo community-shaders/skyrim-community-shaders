@@ -176,7 +176,7 @@ namespace RenderGraph::Engine::Native::RenderThread
 		 * @brief The window calls of the engine's window apply (SE 75454 / AE 77239), which Renderer::Begin's body makes in full screen
 		 * when the swap chain is not (always in native, which presents borderless), in renders that run engine code. On the render
 		 * thread they would send to the game thread's window and wait for it, while the game thread may wait for Renderer::Lock, which
-		 * the render thread holds: a deadlock (snap7-devloss5). There they are posted to the window's thread instead.
+		 * the render thread holds: a deadlock. There they are posted to the window's thread instead.
 		 */
 		struct WindowShow
 		{

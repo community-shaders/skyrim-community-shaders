@@ -22,7 +22,7 @@ namespace RenderGraph::Frame
 }
 
 /**
-* @brief A feature's Buffer.h texture over a twin's D3D11 export, re-pointed when the twin's version changes (cleanup plan B15).
+* @brief A feature's Buffer.h texture over a twin's D3D11 export, re-pointed when the twin's version changes.
 *
 * A feature that still has D3D11 readers holds a ::Texture2D or ::Texture3D. MakeWrapper makes one over the twin's export. At
 * every revision adoption, after the twins adopt their new versions, RetargetWrappers points each live wrapper's texture, its
@@ -30,7 +30,7 @@ namespace RenderGraph::Frame
 * at the adoption point. Readers that keep a raw view pointer across frames must read it again after an adoption.
 *
 * The objects are plain D3D11 objects (DXVK's in guest mode, native handles in native mode), not tripwire handles, so CS's own
-* D3D11 code binds them on the raw context as before.
+* D3D11 code binds them on the raw context.
 *
 * The feature owns the ::Texture2D or ::Texture3D. The D3D11Wrapper is its registration. The object is touched only when the twin's
 * export changes, so it must live while the twin can get a new version. Dropping the registration stops the re-pointing. A

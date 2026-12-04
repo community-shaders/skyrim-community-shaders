@@ -10,7 +10,7 @@
 
 /**
 * @brief CS's use of ORG's epoch recording requests and cache (OpenRenderGraph/EpochRecordings.h).
-* A failed recording stops the game, as before: the cache's failure hook is RenderGraph::Fatal.
+* A failed recording stops the game: the cache's failure hook is RenderGraph::Fatal.
 */
 namespace RenderGraph::Frame::EpochRecordings
 {

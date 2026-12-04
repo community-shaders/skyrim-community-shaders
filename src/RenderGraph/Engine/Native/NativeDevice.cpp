@@ -1525,7 +1525,7 @@ namespace RenderGraph::Engine::Native
 				constexpr uint64_t kPlacedBufferMaxBytes = 1ull << 20;
 				static const bool placedOff = Switches::Off("CS_NATIVE_PLACED_BUFFERS");
 				// Only engine buffers made with contents. A placed range is not zeroed as a new device allocation is, and a buffer made
-				// empty can be drawn before the engine fills it (flicker at interior loads in native-tour).
+				// empty can be drawn before the engine fills it (it would flicker at interior loads).
 				if (placedOff || !a_record.initialData || a_desc.heapType == rhi::HeapType::Readback || a_desc.buffer.sizeBytes > kPlacedBufferMaxBytes)
 					return false;
 				rhi::ma::AllocationDesc allocation{};
@@ -2299,7 +2299,7 @@ namespace RenderGraph::Engine::Native
 				WaitPresents();
 				if (lost.load(std::memory_order_relaxed))
 					return;
-				// HDR10 the output cannot show presents SDR, as before.
+				// HDR10 the output cannot show presents SDR.
 				const bool hdr = a_config.hdr && swapchain->IsColorSpaceSupported(rhi::SwapchainColorSpace::Hdr10St2084);
 				if (a_config.hdr && !hdr)
 					logger::warn("[ORG native] HDR is on, but the display path does not take HDR10 (ST.2084, Rec. 2020). Presenting SDR.");
@@ -2469,7 +2469,7 @@ namespace RenderGraph::Engine::Native
 
 			/**
 			 * @brief Every ten seconds, the queued presents' wall times: what the submission thread spends per present, which no CPU
-			 * time readout shows when the present blocks (fgcost.md). Submission thread, under presentLock.
+			 * time readout shows when the present blocks. Submission thread, under presentLock.
 			 */
 			void LogPresentStats()
 			{
@@ -5164,9 +5164,9 @@ namespace RenderGraph::Engine::Native
 	{
 		if (!g_device || !a_texture)
 			return nullptr;
-		// A defrag move leaves the new image in CopyDest, and a later render target draw found it there (D3D12 validation, 2026-11-22):
-		// some user of the handle still takes it as resting in Common. Until that is found, defrag leaves these textures alone. Frame
-		// placement still places them: a placement change is followed every frame.
+		// A defrag move leaves the new image in CopyDest, and some user of the handle takes it as resting in Common (D3D12
+		// validation reports a render target draw finding it in CopyDest). So defrag leaves these textures alone. Frame placement
+		// still places them: a placement change is followed every frame.
 		::RenderGraph::Relocation::Pin(*a_texture);
 		const bool deferred = a_flags == WrapFlags::DeferInitialize;
 		const auto dimension = static_cast<D3D11_RESOURCE_DIMENSION>(a_wrap.dimension);

@@ -210,7 +210,7 @@ namespace RenderGraph::Frame::Driver
 		* @brief Renderer::Begin (SE 75460, AE 77245), on whichever thread renders the frame, inside Renderer::Lock. Native's render
 		* thread runs StartRendererFrame without it and the engine's body only when it needs it (RenderThread). In the graph modes
 		* that thread owns rendering until another one begins a frame (Engine::LoadingScreen). Then the frame clock moves, so OnBegin
-		* reads the frame it starts. Revisions adopt only on the main thread (D-4): another thread's frames keep the revision adopted last.
+		* reads the frame it starts. The thread that owns rendering adopts revisions (OnBegin).
 		* Every frame adopts a snapshot: its game update's, or a frame-only one published here (Snapshot::CaptureFrame).
 		*/
 		struct RendererBegin
@@ -353,7 +353,7 @@ namespace RenderGraph::Frame::Driver
 	namespace
 	{
 		/**
-		* @brief The one writer of the engine values the frame observes (plan A7): whether the player is in an interior cell, and
+		* @brief The one writer of the engine values the frame observes: whether the player is in an interior cell, and
 		* the volumetric lighting volume size, from the adopted snapshot (the game thread took them). At each Begin. Writing the
 		* same value is no event.
 		*/

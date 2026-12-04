@@ -7,7 +7,7 @@
 #include <optional>
 
 /**
-* @brief Names for the engine's render targets and their views (cleanup plan B4, phase 3 design 4.1).
+* @brief Names for the engine's render targets and their views.
 *
 * A TargetRef says which engine target a field handle is, and which of its views. Targets::Identify answers it for a field handle,
 * and Targets::Slot (EngineTargetSet.h) gives the declared texture for it. This header includes nothing of ORG or OMS, so ports

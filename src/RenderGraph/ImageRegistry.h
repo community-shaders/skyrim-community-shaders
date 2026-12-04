@@ -1,6 +1,6 @@
 #pragma once
 
-// One registry of the graph resource of each image (cleanup plan B15, phase 3 design 4.2).
+// One registry of the graph resource of each image.
 // An image has at most one live graph resource, since each resource tracks the image's layout and two would race.
 // Registering a second live resource for one image is fatal. Owners retire their resource before its image can go,
 // so a reused image handle never finds an old resource.

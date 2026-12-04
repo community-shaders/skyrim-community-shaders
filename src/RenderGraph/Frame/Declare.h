@@ -197,7 +197,7 @@ namespace RenderGraph::Frame
 		RenewFn a_renew = {});
 
 	/**
-	* @brief Whether a declared texture exists for a revision's values (the existence rule, cleanup plan B6). A texture that does not
+	* @brief Whether a declared texture exists for a revision's values (the existence rule). A texture that does not
 	* exist keeps its slot and its published id at its smallest extent: one texel, or 2^(mips-1) for a fixed mip count. Empty: it
 	* always exists.
 	*/

@@ -74,7 +74,9 @@ namespace RenderGraphSchedule
 			return;
 		ImGui::SetNextWindowSize(ImVec2(1200.0f, 650.0f), ImGuiCond_FirstUseEver);
 		bool open = true;
-		if (ImGui::Begin("Render graph schedule", &open)) {
+		// The ### suffix keeps the window's ID the same in every language.
+		const auto title = std::format("{}###RenderGraphSchedule", T("ui.render_graph_schedule.title", "Render graph schedule"));
+		if (ImGui::Begin(title.c_str(), &open)) {
 			if (const auto snapshot = Snapshot())
 				org::debugui::ShowScheduleInspector(*snapshot, g_inspector);
 			else if (!Graph())

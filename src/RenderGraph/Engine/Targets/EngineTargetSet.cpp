@@ -46,7 +46,7 @@ namespace RenderGraph::Engine::Targets
 		constexpr std::uint32_t kMain = RT::kMAIN;
 		constexpr std::uint32_t kNoiseVolume = RE::RENDER_TARGETS_3D::kVOLUMETRIC_LIGHTING_NOISE;
 
-		// --- The targets nothing uses (design 3.6). They have no memory in both modes. ---
+		// --- The targets nothing uses. They have no memory in both modes. ---
 
 		/** @brief A render target kept without memory, and why nothing uses it. */
 		struct UnbackedColour
@@ -1610,7 +1610,7 @@ namespace RenderGraph::Engine::Targets
 		*/
 		GraphResources::Options TwinOptions(std::uint32_t a_bindFlags, bool a_framePlaced = false)
 		{
-			// Guest mode keeps every target Persistent, as before: DXVK owns the images, so nothing could place them.
+			// Guest mode keeps every target Persistent: DXVK owns the images, so nothing could place them.
 			const bool placed = a_framePlaced && Native::Active();
 			return { .lifetime = placed ? GraphResources::Lifetime::Transient : GraphResources::Lifetime::Persistent,
 				.d3d11 = ExportsOf(a_bindFlags),

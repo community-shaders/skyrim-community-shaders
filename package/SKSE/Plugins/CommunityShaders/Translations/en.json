@@ -5861,6 +5861,7 @@
     "ui.recache_banner": "A full shader recache is pending and will run on the next game restart. Click to dismiss.",
     "ui.render_graph_schedule.no_schedule": "No schedule yet: the graph traces its executables from the next frame it compiles or runs.",
     "ui.render_graph_schedule.not_running": "The render graph is not running: %s",
+    "ui.render_graph_schedule.title": "Render graph schedule",
     "ui.restore": "Restore",
     "ui.restore_saved_settings_confirm": "You have unsaved changes. Restoring the saved settings will discard them. This cannot be undone.",
     "ui.restore_saved_settings_title": "Restore Saved Settings?",

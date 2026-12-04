@@ -338,7 +338,7 @@ namespace FrameAnchors
 	void LatchMainThread();
 
 	/**
-	* @brief How imports change (frame revision plan, step 9b). The first import of an id makes its slot, with every view the texture's
+	* @brief How imports change. The first import of an id makes its slot, with every view the texture's
 	* bind flags allow in its format plus the views the caller names. Later calls with the same texture return the slot. A new texture
 	* under the id, or a view the slot lacks, is a change: inside the frame's adoption point (a declared client's key, make or adopted
 	* call) it becomes a pending version of the revision being prepared, adopted with it. Anywhere else it is TapError::OutsideAdoption,
