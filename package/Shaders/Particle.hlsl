@@ -322,6 +322,27 @@ namespace Raindrop
 	static const float WaterF0 = 0.02;
 	static const float Roughness = 0.3;              // Perceptual roughness of the drop's surface highlight
 	static const float TransmissionExponent = 32.0;  // Tightness of the glow of a light seen through a drop
+	static const float IOR = 1.333;
+
+	/**
+	 * @brief Direction a view ray leaves a water sphere after refracting in and out.
+	 * A ray entering at impact parameter b (the sine of its entry angle) is turned 2 (thetaI - thetaT) toward the drop's
+	 * centre line, so a drop shows an inverted view about 165 degrees wide: sky in its lower half, ground in its upper half.
+	 * @param V Direction to the camera.
+	 * @param N Front surface normal.
+	 * @param transmittance Share of the light the two interfaces let through.
+	 */
+	float3 BallLensDirection(float3 V, float3 N, out float transmittance)
+	{
+		const float3 lateral = N - dot(N, V) * V;  // From the drop's centre line toward the entry point
+		const float b = saturate(length(lateral));
+		const float deviation = 2.0 * (asin(b) - asin(b / IOR));
+		// Both interfaces see the same pair of angles, so the Schlick loss applies twice
+		const float fresnel = 0.02 + 0.98 * pow(1.0 - sqrt(1.0 - b * b), 5.0);
+		transmittance = (1.0 - fresnel) * (1.0 - fresnel);
+		const float3 axis = b > 1e-4 ? lateral / b : 0.0;
+		return cos(deviation) * -V - sin(deviation) * axis;
+	}
 }
 #	endif
 
@@ -463,9 +484,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float fresnel = 0.02 + 0.98 * pow(1.0 - NdotV, 5.0);
 
 		float3 reflectDir = reflect(-V, normalWS);
-		float3 refractDir = refract(-V, normalWS, 1.0 / 1.33);
-		if (dot(refractDir, refractDir) < 1e-4)
-			refractDir = -V;
+		float ballTransmittance;
+		float3 refractDir = Raindrop::BallLensDirection(V, normalWS, ballTransmittance);
 
 		float3 reflectColor = ColorManagement::SceneToLinear(DynamicCubemaps::EnvReflectionsTexture.SampleLevel(SampSourceTexture, reflectDir, 0).xyz);
 		float3 refractColor = ColorManagement::SceneToLinear(DynamicCubemaps::EnvReflectionsTexture.SampleLevel(SampSourceTexture, refractDir, 0).xyz);
@@ -485,7 +505,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 		AddPointLighting(posWS.xyz, drop, directLighting);
 
-		psout.Color.xyz = ColorManagement::LinearToScene(lerp(refractColor, reflectColor, fresnel) + directLighting);
+		psout.Color.xyz = ColorManagement::LinearToScene(refractColor * ballTransmittance + reflectColor * fresnel + directLighting);
 		psout.Color.w = alpha;
 		psout.Normal = float4(0, 1, 0, alpha);
 		psout.Color.rgb = PreExposure::EncodeScene(psout.Color.rgb);
