@@ -273,7 +273,7 @@ struct ORGViewAtmosphereReflection::Impl
 			return false;
 		if (!globals::features::physicalSky.cbData.enabled || globals::state->isMapMenuOpen)
 			return false;
-		// Readers wait for the cloud client (physical-sky-port.md open question 24): with the clouds on, only a registration that
+		// Readers wait for the cloud client: with the clouds on, only a registration that
 		// binds their outputs runs, once they are written.
 		return a_inputs.clouds == CloudsOnGraph();
 	}

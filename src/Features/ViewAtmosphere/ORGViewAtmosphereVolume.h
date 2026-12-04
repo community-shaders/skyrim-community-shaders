@@ -22,7 +22,7 @@ namespace RenderGraph::AnchorPasses
 }
 
 /**
-* @brief The shared atmosphere and fog volume on the render graph (view-atmosphere-port.md 3.6): per grid, the inject pass
+* @brief The shared atmosphere and fog volume on the render graph: per grid, the inject pass
 * (LightScattering.cs) writes the source volume from the history, then the integrate pass (Integrate.cs) writes the medium's
 * luminance and transmittance. The passes belong to ORGViewAtmosphere's medium client, which adds them while the shared volume
 * is on, and whose commit writes the parameters this class computes.

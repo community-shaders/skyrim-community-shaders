@@ -6,7 +6,7 @@
 #include <string_view>
 
 /**
-* @brief Atmosphere and Fog's reflection medium on the render graph, in guest and native mode (view-atmosphere-port.md 3.7).
+* @brief Atmosphere and Fog's reflection medium on the render graph, in guest and native mode.
 *
 * Client "cs.view-atmosphere.reflection" at the ReflectionsPrepass anchor (start stage), declared at Setup. Each cubemap render
 * it runs what ViewAtmosphere::RenderReflection runs on D3D11, on the same conditions: the sky SH (Reflection.cs.hlsl with

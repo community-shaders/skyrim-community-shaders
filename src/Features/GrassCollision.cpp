@@ -226,7 +226,7 @@ namespace
 	}
 
 	/**
-	* @brief The actor family's body sampler (snapact2.md): each actor's bodies are read where its record is made, on its writer's
+	* @brief The actor family's body sampler: each actor's bodies are read where its record is made, on its writer's
 	* thread after the world pass, so the capture reads no Havok body. The kept bodies are sharded by actor, since actors publish on
 	* many threads at once.
 	*/
@@ -425,7 +425,7 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 		cache.loadEpoch = epoch;
 	}
 	constexpr float range = MAX_ACTOR_DISTANCE + kNpcRangeMargin;
-	// The simulation publication (snapact2.md): free takes every actor's row from its record, observe compares the live rows with
+	// The simulation publication: free takes every actor's row from its record, observe compares the live rows with
 	// the newest records.
 	using DCLF::WriterPublish::ActorReader;
 	using DCLF::WriterPublish::ReaderCheck;

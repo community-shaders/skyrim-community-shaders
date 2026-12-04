@@ -41,7 +41,7 @@ void ORGVolumetricClouds::SetInputSource(InputSource a_source) { inputs = std::m
 #include "RenderGraph/ShaderBindings.h"
 #include "State.h"
 
-// The handle table's names, in the shader's order (physical-sky-port.md, 6a).
+// The handle table's names, in the shader's order.
 #include "../../../features/Physical Sky/Shaders/PhysicalSky/CloudTableList.hlsli"
 
 #include <OpenRenderGraph/GraphHost.h>
@@ -364,7 +364,7 @@ namespace
 	};
 
 	/**
-	* @brief What the last Stage found that is no variable yet (B2's interim): the registration key without its shadow map, and
+	* @brief What the last Stage found that is not a frame variable: the registration key without its shadow map, and
 	* the shadow map as an engine depth target or another view. The client's key imports the shadow map from it.
 	*/
 	struct CloudSeen

@@ -52,13 +52,13 @@ namespace
 struct ORGTerrainBlending::Impl
 {
 	RenderGraph::Programs::Fixed<ComputeProgram> program;
-	// Declared at Setup on the display size (decision 6a). A new size is a new version, adopted with a frame revision.
+	// Declared at Setup on the display size. A new size is a new version, adopted with a frame revision.
 	RenderGraph::Frame::DeclaredTexture2D blendedDepth;
 	RenderGraph::Frame::DeclaredTexture2D blendedDepth16;
 	RenderGraph::Frame::DeclaredTexture2D mask;
 	// Registered whatever Enabled is. Its key imports the depth textures the last depth pass, or setup's build point, found.
 	RenderGraph::Frame::DeclaredClient client;
-	// The terrain depth texture Observe saw last, the graph's or Terrain Blending's D3D11 one (B2's interim). Zero before the first
+	// The terrain depth texture Observe saw last, the graph's or Terrain Blending's D3D11 one. Zero before the first
 	// observation. The main depth is an engine target, whose slot never changes.
 	RenderGraph::Frame::Observed<std::uintptr_t> observedTerrainDepth{ "TerrainBlending.TerrainDepth" };
 	// Why a frame blended nothing, each reason logged once.
@@ -358,7 +358,7 @@ bool ORGTerrainBlending::Setup()
 	next->program = RenderGraph::Programs::Queue("TerrainBlending",
 		ComputeProgram::Desc{ .source = kShader, .constantWords = ShaderBindings::Words<DepthBlendBlock>(), .defines = { { L"MASK_OUTPUT", L"" } } });
 	using namespace RenderGraph::Frame;
-	// The engine and D3D11 features read them through exports, so never aliased. Declared on the display size (decision 6a):
+	// The engine and D3D11 features read them through exports, so never aliased. Declared on the display size:
 	// a new size is a new version that readers follow without a graph build. The engine target set writes it before this.
 	const GraphResources::Options exported{ .lifetime = GraphResources::Lifetime::Persistent, .d3d11 = GraphResources::Export::SRV };
 	const auto declare = [&](std::string_view a_id, DXGI_FORMAT a_format) {

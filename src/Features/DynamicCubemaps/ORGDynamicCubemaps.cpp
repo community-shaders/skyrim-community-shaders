@@ -468,8 +468,8 @@ struct ORGDynamicCubemaps::Impl
 			(*dirty)[entry].store(entry == kFilteredMipZeroEntry);
 		return dirty;
 	}();
-	// The capture's colour source, as the last update found it: Deferred's forward target, which the engine binds. Not a variable
-	// yet (B2's interim). The key reads it and imports it, so no import is made mid-frame. kMAIN until the first update.
+	// The capture's colour source, as the last update found it: Deferred's forward target, which the engine binds. Not a frame
+	// variable. The key reads it and imports it, so no import is made mid-frame. kMAIN until the first update.
 	RenderGraph::Frame::Observed<std::uint32_t> captureMain{ "DynamicCubemaps.CaptureMain" };
 
 	/** @brief The capture's colour source a revision carries. */
@@ -811,7 +811,7 @@ bool ORGDynamicCubemaps::Impl::MakeClient(ORGDynamicCubemaps* a_self, const Clie
 	const auto& made = self->impl;
 	if (!made)
 		return false;
-	// The passes are made for a cubemap of kMips mips. The engine makes its targets once a session (Q4), so another size is an error.
+	// The passes are made for a cubemap of kMips mips. The engine makes its targets once a session, so another size is an error.
 	if (a_key.size != made->size)
 		Fatal(fmt::format("the engine's reflection cubemap is now {0}x{0}; the passes are made for {1}x{1}", a_key.size, made->size));
 	const auto gated = [self](std::shared_ptr<const Plan> (Impl::*a_plan)() const) {

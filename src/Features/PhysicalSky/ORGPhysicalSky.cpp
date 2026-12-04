@@ -115,7 +115,7 @@ namespace
 	};
 
 	/**
-	* @brief What the last Prepass found for the AP shadow that is no variable yet (B2's interim): its inputs without the shadow
+	* @brief What the last Prepass found for the AP shadow that is not a frame variable: its inputs without the shadow
 	* map, and the shadow map as an engine depth target or another view. The Prepass client's key imports it.
 	*/
 	struct ShadowSeen
@@ -636,7 +636,7 @@ Texture2D* ORGPhysicalSky::MakeApShadow(const D3D11_TEXTURE2D_DESC& a_desc)
 	if (twin)
 		return nullptr;
 	using namespace RenderGraph::Frame;
-	// Sized for the display (decision 6a): the pass covers the dynamic-resolution region.
+	// Sized for the display: the pass covers the dynamic-resolution region.
 	// D3D11 writes it on frames the graph does not, every reader reads it, and the next frame's reflection faces read it.
 	// Every version is born zero, which is no shadow, so nothing in the frame clears a new one.
 	const GraphResources::Options options{ .lifetime = GraphResources::Lifetime::History,
@@ -827,7 +827,7 @@ void ORGPhysicalSky::StageComposite(const PhysicalSky& a_feature)
 	inputs.main = frame->main;
 	// Whether the composite binds the depth copy is the key's: Dynamic Cubemaps is loaded or not for the session.
 	inputs.clouds = CloudsOnGraph(a_feature);
-	// Not variables yet: a change is an event, and the next revision registers the client again.
+	// Not frame variables: a change is an event, and the next revision registers the client again.
 	state.compositeObserved.Observe(inputs);
 	state.compositeFrame = RenderGraph::FrameClock::BeginFrame();
 }

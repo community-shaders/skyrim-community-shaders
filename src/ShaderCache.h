@@ -670,7 +670,7 @@ namespace SIE
 
 		/**
 		 * @brief Starts compile jobs for what is queued, while fewer run than the scheduler's background arena allows: every worker
-		 * while no world frame renders, a quarter of them in the world (cpu-scheduling.md, Q-2). Each job takes the best queued task
+		 * while no world frame renders, a quarter of them in the world. Each job takes the best queued task
 		 * when it starts. Any thread, without compilationMutex.
 		 */
 		void DispatchCompilations();

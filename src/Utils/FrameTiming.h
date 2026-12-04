@@ -5,7 +5,7 @@
 #include <span>
 
 /**
- * @brief Frame timing at the points that define it, for the performance overlay (frame-timing.md).
+ * @brief Frame timing at the points that define it, for the performance overlay.
  *
  * The present interval is stamped where a frame is handed to the swap chain: native mode's present on the submission thread, the
  * Present hook's call elsewhere. The CPU time of the main, render and submission threads comes from their cycle counters. Main-loop

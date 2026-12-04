@@ -242,14 +242,14 @@ struct ORGUpscaling::Impl
 	RenderGraph::Frame::DeclaredClient upscaleClient, hudlessClient;
 	// The evaluate's own client, with a constant key while it has one (HasEvaluateClient).
 	RenderGraph::Frame::DeclaredClient evaluateClient;
-	// Frame generation's inputs, on the depth QueueFrameGenInputs reads (kMAIN's or its copy), observed (B2's interim).
+	// Frame generation's inputs, on the depth QueueFrameGenInputs reads (kMAIN's or its copy), observed.
 	// Each registration keeps the key it was made for.
 	RenderGraph::Frame::DeclaredClientOf<const InputsKey> inputsClient;
 	RenderGraph::Frame::Observed<bool> inputsDepthCopy{ "Upscaling.FrameGenDepthCopy" };
 
 	// The engine targets the Upscale anchor uses, found once at setup: their slots and formats never change in a session.
 	DepthInputs inputs;
-	// The hudless copy's source texture and view, as the last copy found them (B2's interim). The hudless client's key imports
+	// The hudless copy's source texture and view, as the last copy found them. The hudless client's key imports
 	// them, so the copy makes no import mid-frame.
 	RenderGraph::Frame::Observed<HudlessSource> hudlessSource{ "Upscaling.HudlessSource" };
 
@@ -808,7 +808,7 @@ namespace
 				const auto impl = weak.lock();
 				if (!impl)
 					return std::nullopt;
-				// The quality mode is no dependency (decision 6a): the depth upscale is gated, and the frame opens it below native
+				// The quality mode is no dependency: the depth upscale is gated, and the frame opens it below native
 				// only, as Upscaling::IsUpscalingActive says. So a quality change builds nothing.
 				const bool depth = SdkMethod(a_in.Get(Vars::UpscaleMethod()));
 				return UpscaleKey{ a_in.Get(Vars::DisplaySize()), depth };

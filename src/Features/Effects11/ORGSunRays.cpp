@@ -174,7 +174,7 @@ namespace
 
 	/**
 	* @brief What the client is made for. The areas are part of it, since a kept recording fixes its viewports. The sources
-	* are observed by Effects11's Draw* calls, not variables yet.
+	* are observed by Effects11's Draw* calls, not frame variables.
 	*/
 	struct Shape
 	{
@@ -883,7 +883,7 @@ bool ORGSunRays::PrepareFrame()
 	impl->preparedFrame = frame;
 	impl->pendingVolumetric = impl->pendingSun = false;
 
-	// Not variables yet: a change of the inputs is an event, and the next revision registers the client again.
+	// Not frame variables: a change of the inputs is an event, and the next revision registers the client again.
 	const auto now = Impl::Observe();
 	// An input the graph cannot read is fatal: D3D11 never draws the rays in graph mode.
 	if (now.missing)

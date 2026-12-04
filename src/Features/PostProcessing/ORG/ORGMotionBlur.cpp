@@ -77,7 +77,7 @@ namespace ORGPostChain
 		/**
 		* @brief MotionBlur::Draw on the graph: velocity reductions into a 20 x 20 grid, its neighbour max, then the blur.
 		* The horizontal grid is declared on the display size. It is History: once the dispatches follow the dynamic size again
-		* (frame revision plan, step 8), the rows below it carry over across frames as on D3D11.
+		*, the rows below it carry over across frames as on D3D11.
 		*/
 		class MotionBlurEffect final : public Effect
 		{

@@ -22,7 +22,7 @@
 #include <type_traits>
 #include <utility>
 
-// NvPerf's traces (NvPerfTrace.h): templates, the runner that drives a template's captures through RequestCapture (or, for a
+// NvPerf's traces (GpuCountersTrace.h): templates, the runner that drives a template's captures through RequestCapture (or, for a
 // timestamp trace, samples the render graph's pass timestamps) on the render thread, and the report.
 namespace GpuCounters::Trace
 {

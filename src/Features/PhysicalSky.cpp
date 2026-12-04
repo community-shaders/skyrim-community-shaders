@@ -2188,7 +2188,7 @@ void PhysicalSky::Reset()
 	const float lowCloudThicknessKm = lowCloudTopKm - shadowBottomKm;
 	auto& skySync = globals::features::skySync;
 	// The light colours are published once, at the end, never cleared in between: the game side's Sky::Update reads them while this
-	// runs on the render thread in native, and a cleared value there lit one snapshot with the weather's sunlight (post-sun.md).
+	// runs on the render thread in native, and a cleared value there lit one snapshot with the weather's sunlight.
 	// The storm replacement the culls read is published at the end the same way.
 	std::optional<std::array<RE::NiColor, 3>> lightColors;
 	struct Publish

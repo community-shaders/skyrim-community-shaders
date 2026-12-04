@@ -279,7 +279,7 @@ struct ORGViewAtmosphere::Impl
 	{
 		auto desc = VolumeDesc(D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS);
 		const auto& s = globals::features::viewAtmosphere.settings;
-		// Sized for the display (decision 6a). The shaders map the dynamic-resolution region.
+		// Sized for the display. The shaders map the dynamic-resolution region.
 		const auto display = a_in.Get(RenderGraph::Frame::Vars::DisplaySize());
 		const auto layout = ViewAtmosphere::LayoutFor(float2{ static_cast<float>(display.width), static_cast<float>(display.height) }, a_in.Get(s.nearPixelSize),
 			a_in.Get(s.middlePixelSize), a_in.Get(s.distantPixelSize), a_in.Get(s.nearSlices), a_in.Get(s.middleSlices), a_in.Get(s.distantSlices));

@@ -20,7 +20,7 @@
 #endif
 
 // Dual-target (Common/OrgResources.hlsli). On the render graph every program of this file has the same push block, and
-// reads every resource handle from one table (PhysicalSky/CloudTableList.hlsli, physical-sky-port.md 6a). The constant
+// reads every resource handle from one table (PhysicalSky/CloudTableList.hlsli). The constant
 // buffers and the per-frame structured buffers are latch regions. The C++ side fills the table and the regions.
 #define ORG_SHARED_CONSTANTS
 #define ORG_HEADER_RESOURCES

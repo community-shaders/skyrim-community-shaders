@@ -1,4 +1,4 @@
-// The handle table of every Volumetrics.cs.hlsl program on the render graph (physical-sky-port.md, 6a): one uint per
+// The handle table of every Volumetrics.cs.hlsl program on the render graph: one uint per
 // resource its include closure declares, in this order. HLSL and C++ (ORGVolumetricClouds) both include this file, so
 // keep it to this one macro. Names are the shader's declared names; TexVoxelModeling0-7 and TexVoxelDistance0-7 are the
 // elements of D3D11's arrays (t60-t67, t68-t75). The latches (the constant buffers, the structured buffers, the AP shadow's

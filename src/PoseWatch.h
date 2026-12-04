@@ -2,7 +2,7 @@
 
 /**
 * @brief The pose watch (CS_POSE_WATCH=1, with the stall probe on): a diagnostic that counts, every second, the game updates and how
-* many of them changed the player's animated pose and one nearby NPC's, with the longest time between two changes (rel-playeranim.md).
+* many of them changed the player's animated pose and one nearby NPC's, with the longest time between two changes.
 *
 * Each update's end (Main::Update returned, the frame jobs joined) reads three bones of each actor (head, pelvis, right hand): their
 * local transforms (what the animation graph wrote) and their world transforms relative to the actor's 3D root (what the scene graph

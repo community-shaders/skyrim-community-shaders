@@ -2042,7 +2042,7 @@ void ORGFxRuntime::Impl::PrepareFrame(const RenderGraph::Engine::TonemapTargets&
 		noChainFrames.Report("a tonemap after this frame's stage, such as a menu scene's");
 		return;
 	}
-	// Not variables yet: a change of the targets or of FX11's compiled effects plans again at the next revision.
+	// Not frame variables: a change of the targets or of FX11's compiled effects plans again at the next revision.
 	const auto now = Observe(a_targets);
 	observed.Observe(now);
 	frameInput = a_targets.input;

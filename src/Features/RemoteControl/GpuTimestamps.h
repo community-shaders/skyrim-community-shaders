@@ -6,7 +6,7 @@
 
 /**
  * @brief Per-frame GPU times of the render graph's ranges from OpenRenderGraph's pass timestamps: the samples of NvPerf's
- * timestamp traces (NvPerfTrace.h, "source": "timestamps"). Cheap and continuous: every frame is a sample, on every queue.
+ * timestamp traces (GpuCountersTrace.h, "source": "timestamps"). Cheap and continuous: every frame is a sample, on every queue.
  *
  * Collecting turns on the graph host's recording timestamps (GraphHost::SetRecordingTimestamps), which rebuilds the
  * graph so that the recordings kept across frames (Drawcall Limit Fix's revision epochs) are recorded again with timestamps
@@ -36,7 +36,7 @@ namespace GpuCounters::Timestamps
 		bool nested = false;    // a part of a pass, inside its range (GpuCounters::PushCommandBufferRange: a shadow view, a draw group)
 		bool replayed = false;  // from a recording kept across frames (its own queries)
 		double us = 0.0;        // end - begin
-		// The queue's ticks (comparable within one queue, across its epochs) and their length: a trace's spans (NvPerfTrace.h).
+		// The queue's ticks (comparable within one queue, across its epochs) and their length: a trace's spans (GpuCountersTrace.h).
 		std::uint64_t beginTick = 0, endTick = 0;
 		double usPerTick = 0.0;
 	};

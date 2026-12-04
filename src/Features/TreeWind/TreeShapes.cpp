@@ -776,7 +776,7 @@ namespace TreeShapes
 
 	BendWeights::BuildLane& BendWeights::Builder()
 	{
-		// Builds are long CPU work, so they run in the scheduler's background arena (cpu-scheduling.md), not on the blocking lane.
+		// Builds are long CPU work, so they run in the scheduler's background arena, not on the blocking lane.
 		if (!builder)
 			builder = std::make_unique<BuildLane>(RenderGraph::Frame::LaneDesc{ "tree wind bend data", RenderGraph::Frame::Executor::Background },
 				[](std::function<void()>& a_job) { a_job(); });

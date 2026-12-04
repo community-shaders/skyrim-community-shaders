@@ -479,7 +479,7 @@ namespace Vram
 					a_org.allocatorValid ? "its allocator's blocks, plus tracked resources outside them" :
 										   "tracked resources (no allocator statistics)" });
 				lines.push_back({ "ORG resources", orgCounted - orgAliasPools, Kind::Attributed, 2, {} });
-				// Old backings of moved resources stay allocated until the GPU is done with them (org-relocation.md).
+				// Old backings of moved resources stay allocated until the GPU is done with them.
 				if (const auto relocation = org::relocation::GetStats(); relocation.awaitingRetirement)
 					lines.push_back({ "Relocations awaiting retirement", relocation.awaitingRetirementBytes, Kind::Residual, 3,
 						fmt::format("{} old backings of moved resources the GPU may still read; part of the line above", relocation.awaitingRetirement) });
@@ -612,7 +612,7 @@ namespace Vram
 
 	namespace
 	{
-		// ORG's relocation counters (org-relocation.md): moves, ignored moves by reason, retirements, owner records by class.
+		// ORG's relocation counters: moves, ignored moves by reason, retirements, owner records by class.
 		nlohmann::json RelocationJson()
 		{
 			using namespace org::relocation;

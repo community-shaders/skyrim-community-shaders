@@ -757,28 +757,13 @@ bool Upscaling::GetEffectiveReflex() const
 		switch (GetFrameGenMethod()) {
 		case FrameGenMethod::kDLSSG:
 			// Required: sl.dlss_g reports eFailReflexNotDetectedAtRuntime and generates nothing
-			// without it, and Reflex's frame limiter works on this path (measured holding 41.25 fps
-			// presented with DXVK's limiter disabled).
+			// without it. Reflex's frame limiter works on this path.
 			return true;
 		case FrameGenMethod::kFSR:
-			// Off. FidelityFX's replacement swapchain owns present, and Reflex paces
-			// through the present it owns, so the limit it is handed cannot be applied -- measured
-			// 37 fps rendered against a 20.5 fps limit. Nor was there a latency benefit to weigh
-			// against that: with Reflex off, on, and on+boost the frame rate and render-to-present
-			// latency were identical (3.13 / 3.13 / 3.15 ms), because DXVK's SyncFrameLatency
-			// already holds the queue at about one frame.
-			//
-			// The third reason that used to be here -- that leaving it off let DXVK's limiter take
-			// the cap -- is gone with that limiter, so low-latency mode was re-tested against this
-			// path's pacing jitter. It does not help. Three paired runs of the capped bench,
-			// display-interval deviation:
-			//
-			//     mode off  2.65 / 2.16 / 1.82 ms   mean 2.21
-			//     mode on   2.20 / 3.40 / 2.63 ms   mean 2.74
-			//
-			// Slightly worse, with the ranges overlapping. A single first run showed 2.20 against
-			// 2.65 and looked like a 17% win; it was noise, which is worth recording because the
-			// same shape of false positive has now appeared three times in this area.
+			// Off. FidelityFX's replacement swapchain owns present, and Reflex paces through the
+			// present it owns, so the limit it is handed cannot be applied. It gives no latency
+			// benefit either: DXVK's SyncFrameLatency already holds the queue at about one frame,
+			// and low-latency mode does not improve this path's pacing.
 			return false;
 		default:
 			break;
@@ -922,36 +907,24 @@ double Upscaling::GetTargetFrameRate() const
 	const int divisor = settings.frameRateLimitDivisor;
 
 	// Vertical sync is itself a cap at the refresh rate, so "unlocked" cannot mean unpaced here.
-	// It matters because an external frame-generation layer owns the present: FFX's replacement
-	// returns immediately instead of blocking on vblank, so nothing throttles the render thread.
-	// Measured with vsync on, rate unlocked and FSR-FG active: presents held at 57.8 fps while the
-	// render loop spun at 1131-1797 fps, burning the frame budget on frames that were never shown.
-	// With frame generation off the same settings blocked correctly at ~60, which is why this only
-	// surfaces on the FG path.
+	// With frame generation an external layer owns the present: FFX's replacement returns at once
+	// instead of blocking on vblank, so without this cap nothing throttles the render thread and it
+	// renders frames that are never shown.
 	if (divisor <= 0 && settings.vsync)
 		return std::max(1.0, static_cast<double>(GetMonitorRefreshRate()));
 
 	if (divisor <= 0) {
-		// Unlocked means unlocked, for every frame-generation method. This used to return the
-		// refresh rate for DLSS-G, reasoning that sl.dlss_g presents tear-free and so cannot exceed
-		// the refresh rate anyway. That is true, but it does not justify silently capping a setting
-		// the user set to unlimited: the cap lands on the PRESENTED cadence (see
-		// GetRenderedFrameRateLimit), so 2x generation halved the RENDERED rate and with it the
-		// input latency the user actually feels. FSR-FG never did this, which is how the
-		// discrepancy was noticed. If guaranteed generation headroom is wanted, use the divisor.
+		// Unlocked means unlocked, for every frame-generation method. A DLSS-G cap lands on the
+		// presented cadence (GetRenderedFrameRateLimit), so capping at the refresh rate would halve
+		// the rendered rate with 2x generation, and raise input latency. The divisor gives
+		// generation headroom when it is wanted.
 		return 0.0;
 	}
 	const int refresh = GetMonitorRefreshRate();
 
-	// Honour the same floor the settings UI applies when it builds the divisor list, so a saved
-	// divisor that the current refresh rate cannot support does not quietly cap the game.
-	//
-	// The UI only offers divisors where refresh/d >= kMinTargetFps, and rewrites the setting to a
-	// valid one the first time it is drawn. Until then the stale value was used as-is: a divisor
-	// of 3 saved against a 165 Hz display became a 20 fps target on a 60 Hz one, and FSR-FG halves
-	// the rendered rate again -- a 10 fps main menu that jumped to 60 the moment the menu was
-	// opened and the setting was silently rewritten. Clamping here makes the two agree whether or
-	// not the UI has been drawn.
+	// Honour the same floor the settings UI applies when it builds the divisor list
+	// (refresh / d >= kMinTargetFps), so a divisor saved against a faster display does not cap the
+	// game before the UI is first drawn and rewrites it.
 	const int effective = ResolveFrameRateDivisor(divisor, refresh);
 	if (effective != divisor) {
 		static int s_reported = 0;
@@ -960,12 +933,9 @@ double Upscaling::GetTargetFrameRate() const
 				divisor, refresh, effective, refresh / std::max(1, effective));
 	}
 
-	// Deliberately NOT rounded to a whole frame rate. The target is a submultiple of the display
-	// refresh, and rounding it breaks that relationship: at 165 Hz a divisor of 4 becomes 41 fps
-	// (24.390 ms) instead of 41.25 (24.242 ms, exactly four refresh intervals). That 0.61% error
-	// drifts a full refresh interval roughly once a second, so a frame slips and the display shows
-	// one long interval followed by a short one -- measured as ~1.4% of frames beyond twice the
-	// median, with the exact-dividing divisors 1 and 3 pacing visibly tighter.
+	// Not rounded to a whole frame rate: the target is a submultiple of the display refresh. At
+	// 165 Hz a divisor of 4 is 41.25 fps, exactly four refresh intervals; 41 fps would drift a
+	// refresh interval about once a second and slip a frame.
 	return std::max(1.0, static_cast<double>(refresh) / effective);
 }
 
@@ -986,29 +956,17 @@ double Upscaling::GetRenderedFrameRateLimit() const
 
 	switch (GetFrameGenMethod()) {
 	case FrameGenMethod::kFSR: {
-		// Handing FFX the output target undivided, the way the DLSS-G branch below does, was
-		// measured and rejected. It does not pace better and it breaks the cap: against a 30 fps
-		// target it delivered 59.8 fps, because Reflex then holds the render loop at 30 and FFX
-		// still doubles it. Normalised for rate the jitter is unchanged -- 7.9% of the frame
-		// interval divided against 8.4% undivided -- so this only moved the rate, not the cadence.
-		//
-		// Divide by what FFX is actually presenting per rendered frame, not by an assumed 2.
-		// Frame generation being switched on does not mean it is generating: wherever the render
-		// pass supplies no interpolation inputs -- the main menu, load screens -- FFX reports
-		// numFramesActuallyPresented = 1 and passes frames through. Halving the cap there starved
-		// the menu to half the target for generation that never happened: measured 15 fps rendered
-		// against a 30 fps target, and 10 fps before the divisor clamp above.
+		// FFX's replacement swapchain owns the present loop, so the limiter sees rendered frames
+		// only: the target is divided by what FFX presents per rendered frame. That is not always 2:
+		// where the render pass supplies no interpolation inputs (the main menu, load screens) FFX
+		// presents one frame per rendered frame and passes them through.
 		const uint32_t presented = Streamline::GetSingleton()->GetFrameGenerationMultiplier();
 		return static_cast<double>(targetFps) / static_cast<double>(std::max(1u, presented));
 	}
 	case FrameGenMethod::kDLSSG:
-		// Unlike FFX -- whose replacement swapchain owns the present loop, so the limiter only
-		// ever sees rendered frames -- sl.dlss_g emits its generated frame from inside the same
-		// present that Reflex's frame-limit interval (and DXVK's limiter behind Streamline)
-		// throttles. The limit therefore lands on the PRESENTED cadence, and pre-dividing by the
-		// multiplier here divides a second time: measured 41 rendered / 82.6 presented against a
-		// 165 Hz target, i.e. target / multiplier^2. Hand the limiter the output target and let
-		// DLSS-G's own pacing derive the rendered cadence from it.
+		// sl.dlss_g emits its generated frame from inside the present that Reflex's frame limit
+		// throttles, so the limit lands on the presented cadence. The limiter gets the output
+		// target undivided, and DLSS-G's pacing derives the rendered cadence from it.
 		return static_cast<double>(targetFps);
 	default:
 		return static_cast<double>(targetFps);
@@ -1770,8 +1728,7 @@ void Upscaling::SeparateFromGraphEpochs()
 	// render graph has enabled on DXVK's device). Their command buffer must not run directly after a render-graph epoch's command buffer,
 	// which binds the graph's descriptor heaps: on NVIDIA's driver the evaluate then computes from the wrong descriptors whenever the two
 	// run back to back on the GPU, and writes black or garbage output (docs/development/render-graph.md, "Hazard: external Vulkan work
-	// directly after a graph epoch"; found at the Sleeping Giant Inn, where Drawcall Limit Fix's first-person colour epoch is the last epoch
-	// before the upscaler). DXVK work that binds image descriptors in between avoids it: a UAV clear of a small typed texture, which DXVK
+	// directly after a graph epoch"). DXVK work that binds image descriptors in between avoids it: a UAV clear of a small typed texture, which DXVK
 	// runs as a compute shader. A plain flush, an empty submission or a buffer fill does not. The frame anchors also run it after each
 	// late epoch, so frame generation's present work never follows one either.
 	// Native mode has no DXVK command stream to separate: its evaluates are graph work in the epoch's own list.
@@ -1867,7 +1824,7 @@ void Upscaling::Upscale()
 
 		// Not timed: this is the first use of either image in DXVK's next command list, so DXVK moves the copy
 		// into that list's init buffer, ahead of any timestamp a D3D11 timer here would write.
-		// CS_ORG_UPSCALING: the copy is a pass at the Upscale anchor, which runs after this point (PerformUpscaling).
+		// Graph mode: the copy is a pass at the Upscale anchor, which runs after this point (PerformUpscaling).
 		if (result == Streamline::EvaluationResult::kReady && !ORGUpscaling::Get().QueueCopyToMain())
 			context->CopyResource(mainTexture, upscaled);
 
@@ -1881,7 +1838,7 @@ void Upscaling::PerformUpscaling()
 	CS_GPU_ZONE(globals::state->tracyCtx, "Upscaling");
 	Upscale();
 	UpscaleDepth();
-	// CS_ORG_UPSCALING: the copy into kMAIN and the depth upscale queued above.
+	// Graph mode: the copy into kMAIN and the depth upscale queued above.
 	ORGUpscaling::Get().RunUpscale();
 
 	// Writes engine state: locks dynamic resolution after the upscale.
@@ -1940,7 +1897,7 @@ void Upscaling::UpscaleDepth()
 	}
 
 	const JitterCB jitterData = DepthUpscaleConstants();
-	// CS_ORG_UPSCALING: the copies and both draws are passes at the Upscale anchor, which PerformUpscaling runs next.
+	// Graph mode: the copies and both draws are passes at the Upscale anchor, which PerformUpscaling runs next.
 	if (ORGUpscaling::Get().QueueDepthUpscale(jitterData.jitter, jitterData.useWideKernel))
 		return;
 
@@ -2128,7 +2085,7 @@ void Upscaling::Main_UpdateJitter::thunk(RE::BSGraphics::State* a_state)
 	streamline->BeginRenderFrame();
 	// SimulationEnd once per snapshot (a repeated render has no new simulation), or every render frame when the render thread marks
 	// the simulation (Streamline::RenderThreadSimulationMarkers). RenderSubmitStart once per render frame, at the render's start:
-	// Reflex counts the GPU work submitted after it as the frame's (fgcost.md).
+	// Reflex counts the GPU work submitted after it as the frame's.
 	if (!Upscaling::IsWindowUnusable() && upscaling.GetEffectiveReflex()) {
 		static std::uint64_t s_lastSimEndSnapshot = 0;
 		static std::uint64_t s_lastSubmitFrame = UINT64_MAX;

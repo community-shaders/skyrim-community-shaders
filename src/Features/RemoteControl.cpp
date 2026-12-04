@@ -467,7 +467,7 @@ void RemoteControl::DrawNvPerfPanel()
 }
 
 /**
- * @brief The trace controls (NvPerfTrace.h): a template, a label and an optional baseline report; the running trace's
+ * @brief The trace controls (GpuCountersTrace.h): a template, a label and an optional baseline report; the running trace's
  * progress; the latest report's groups, rows and warnings.
  */
 void RemoteControl::DrawNvPerfTraces()

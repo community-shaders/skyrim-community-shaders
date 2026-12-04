@@ -80,7 +80,7 @@ namespace
 
 	/**
 	* @brief What the client's passes read: the engine's cascades, its volumetric copy and the cascades' width. The engine makes
-	* them once a session (Q4) and raises ShadowCascades then, so the key imports them when a revision carries that change.
+	* them once a session and raises ShadowCascades then, so the key imports them when a revision carries that change.
 	*/
 	struct CascadeInputs
 	{

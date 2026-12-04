@@ -86,7 +86,7 @@ namespace EngineZones
 			{ 35556, 0x252, 100412, 36555, 0x2C3, 107130, Role::Helper, "AE 107130 (in Main::DrawFrame)" },
 			{ 35556, 0x363, 99025, 36555, 0x329, 105676, Role::Render, "ImageSpaceManager::RenderEffect #1 (in Main::DrawFrame)" },
 			// Not a render function: it only reads the job serving thread's state (+0x6c) to decide whether DrawFrame waits for the UI
-			// job (snap3-facegen.md). Bookkeeping, so a helper.
+			// job. Bookkeeping, so a helper.
 			{ 35556, 0x36D, 34551, 36555, 0x333, 35406, Role::Helper, "JobListManager::FrameJobs (in Main::DrawFrame)" },
 			{ 35556, 0x37D, 68167, 36555, 0x343, 69516, Role::Helper, "WaitForJobTask (in Main::DrawFrame)" },
 			{ 35556, 0x3AB, 79947, 36555, 0x371, 82084, Role::Producer, "MenuManager::DrawInterface (in Main::DrawFrame)" },
@@ -325,8 +325,8 @@ namespace EngineZones
 			{ 100520, 0x1447, 99025, 107245, 0x12D1, 105676, Role::Render, "ImageSpaceManager::RenderEffect (in ImageSpace::RenderSSAO)" },
 			{ 51855, 0x877, 99025, 52727, 0x85C, 105676, Role::Render, "ImageSpaceManager::RenderEffect (in UI3DSceneManager::Render)" },
 			{ 51855, 0x7A1, 99023, 52727, 0x7A4, 105674, Role::Render, "ImageSpaceManager::RenderEndOfFrameEffects (in UI3DSceneManager::Render)" },
-			// The stall probe's parts of a game update (CS_STALL_PROBE, StallProbe.h), by hand from Ghidra (AE 1.6.1170 only;
-			// decoupled-input-streaming.md section 2). Main::Update's own call closes each update's record.
+			// The stall probe's parts of a game update (CS_STALL_PROBE, StallProbe.h), by hand from Ghidra (AE 1.6.1170 only).
+			// Main::Update's own call closes each update's record.
 			{ 0, 0x0, 0, 36544, 0x160, 36564, Role::Update, "Main::Update (in the main loop AE 36544)", true },
 			{ 0, 0x0, 0, 36550, 0x11F, 36564, Role::Update, "Main::Update (in MainLoop)", true },
 			{ 0, 0x0, 0, 36564, 0x9A, 35772, Role::Update, "BGSSaveLoadManager update (in Main::Update)", true },
@@ -345,7 +345,7 @@ namespace EngineZones
 			{ 0, 0x0, 0, 36564, 0x9BF, 13408, Role::Update, "Scene cull (in Main::Update)", true },
 			{ 0, 0x0, 0, 36564, 0xAAD, 35409, Role::Update, "WaitForFrameJobs (in Main::Update)", true },
 			{ 0, 0x0, 0, 36581, 0x201, 13288, Role::Update, "TES grid update on a cell change (in Main::UpdatePlayer)", true },
-			// The grid update's parts (rel-stall.md). The grid shift itself is GridCellArray::SetCenter, a virtual call: its cell
+			// The grid update's parts. The grid shift itself is GridCellArray::SetCenter, a virtual call: its cell
 			// detaches are timed in GridCellArray::Detach. Per-cell parts are counted too.
 			{ 0, 0x0, 0, 13288, 0x6FD, 18545, Role::Update, "Cell loader flush (in the TES grid update)", true },
 			{ 0, 0x0, 0, 13288, 0x9A9, 13362, Role::Update, "Load the whole grid (in the TES grid update)", true },
@@ -560,7 +560,7 @@ namespace EngineZones
 		std::array<bool, kCount> g_closesUpdate{};  // Main::Update's calls: their return closes the probe's update record
 		std::uint32_t g_timedSlots = 0;             // the stall probe slots numbered so far
 
-		// The serving thread's frame jobs (AE 1.6.1170; rel-stall.md). Each update JobListManager's serving thread runs its job lists in
+		// The serving thread's frame jobs (AE 1.6.1170). Each update JobListManager's serving thread runs its job lists in
 		// order. A list is an array of (function, argument) pairs that the job workers run in parallel between its barriers. The stall
 		// probe times each job by swapping its function for a timed thunk. The names come from the static table the lists were built
 		// from: (function, name) pairs, a list ending at "JobListEnd", the table at a null function.

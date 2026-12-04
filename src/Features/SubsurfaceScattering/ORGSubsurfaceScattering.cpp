@@ -406,7 +406,7 @@ bool ORGSubsurfaceScattering::Setup(const D3D11_TEXTURE2D_DESC& a_desc)
 		auto fixed = std::make_shared<Fixed>();
 		// Deferred::pointSampler's description.
 		fixed->pointSampler = ShaderBindings::Sampler(ShaderBindings::SamplerPreset::PointClamp);
-		// kMAIN's description on the display size (decision 6a). A new size registers the client again with transients of
+		// kMAIN's description on the display size. A new size registers the client again with transients of
 		// that size, and the revision switches in with its builds. The engine target set writes the display size first.
 		const auto onDisplay = [a_desc](const Inputs& a_in) {
 			const auto display = a_in.Get(Vars::DisplaySize());

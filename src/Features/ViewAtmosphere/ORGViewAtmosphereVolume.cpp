@@ -39,7 +39,7 @@
 #include "State.h"
 #include "Utils/Game.h"
 
-// The handle tables' names, in the shaders' order (view-atmosphere-port.md 3.6).
+// The handle tables' names, in the shaders' order.
 #include "../../../features/Atmosphere and Fog/Shaders/ViewAtmosphere/MediumTableList.hlsli"
 
 #include <OpenRenderGraph/GraphHost.h>
@@ -103,7 +103,7 @@ namespace
 	}
 	constexpr std::uint32_t kEntries = 2 * 2 * kGrids;
 
-	/** @brief What the last Prepass found that is no variable yet (B2's interim). The key imports the depth views. */
+	/** @brief What the last Prepass found that is not a frame variable. The key imports the depth views. */
 	struct Seen
 	{
 		RenderGraph::DepthViewSource shadowMap;
@@ -264,7 +264,7 @@ void ORGViewAtmosphereVolume::AddPasses(const Inputs& a_inputs, RenderGraph::Anc
 	injectTable[InjectSlot::ViewAtmosphereData] = Bind::Srv(a_parameters);
 	injectTable[InjectSlot::TexTrLut] = Bind::Published(ORGPhysicalSky::kTransmittanceLutId);
 	injectTable[InjectSlot::TexDiskPhaseLut] = Bind::Published(ORGPhysicalSky::kDiskPhaseLutId);
-	// The clouds' outputs, once a cloud run wrote them (physical-sky-port.md open question 24).
+	// The clouds' outputs, once a cloud run wrote them.
 	injectTable[InjectSlot::TexShadowVolume] = published(a_inputs.clouds, ORGVolumetricClouds::kShadowVolumeId);
 	injectTable[InjectSlot::MeanProfile] = published(a_inputs.clouds, ORGVolumetricClouds::kCloudShadowMeanId);
 	// The cloud diffuse transport (D3D11's CloudDiffuseTransport(), t70) is the reflection sky SH's second row. It is born zero

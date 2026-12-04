@@ -160,7 +160,7 @@ void Skin::CaptureWetness(Snapshot::Builder& a_builder)
 	if (readNpcs)
 		wetnessNpcCapture = capture;
 
-	// The simulation publication (snapact2.md): free takes the inputs from the actors' records, observe compares the live reads
+	// The simulation publication: free takes the inputs from the actors' records, observe compares the live reads
 	// with the newest records.
 	using DCLF::WriterPublish::ActorReader;
 	using DCLF::WriterPublish::ReaderCheck;

@@ -95,7 +95,7 @@ namespace DxvkLoader
 		}
 
 		/**
-		 * @brief Sizes DXVK's pipeline compiler threads to the background budget of cpu-scheduling.md: B = max(1, W / 4), at
+		 * @brief Sizes DXVK's pipeline compiler threads to its background budget: B = max(1, W / 4), at
 		 * most 8, where W = P - 2 workers on the P CPUs the process may use (guest's hot threads are the main thread and
 		 * dxvk-cs). DXVK starts one per CPU otherwise. A count the user set, in DXVK_CONFIG or in dxvk.conf, wins.
 		 */

@@ -125,7 +125,7 @@ void Skin::RevalidateOwners(const Snapshot::FrameSnapshot* a_snapshot)
 	using DCLF::WriterPublish::ActorReader;
 	using DCLF::WriterPublish::ReaderCheck;
 	std::lock_guard lock(mutex);
-	// The simulation publication (snapact2.md): free takes a recorded geometry's owner and compatibility from its surface record;
+	// The simulation publication: free takes a recorded geometry's owner and compatibility from its surface record;
 	// observe compares the live verdict with the newest record's.
 	const auto* records = a_snapshot ? DCLF::WriterPublish::ReadActors(a_snapshot->sim.get()) : nullptr;
 	const bool observe = !records && Simulation::Publication::Observes(Simulation::Publication::Family::Actors);

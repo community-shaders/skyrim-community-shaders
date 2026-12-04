@@ -170,7 +170,7 @@ namespace
 		kInputs
 	};
 
-	/** @brief What the client reads and whether it keeps history, as the last Prepass found them. Not variables yet. */
+	/** @brief What the client reads and whether it keeps history, as the last Prepass found them. Not frame variables. */
 	struct FogSeen
 	{
 		bool farEnabled = false;
@@ -809,8 +809,8 @@ struct ORGExponentialHeightFog::Impl
 		using namespace RenderGraph::Frame;
 		const auto& fog = globals::features::exponentialHeightFog.settings;
 		const auto& quality = globals::features::viewAtmosphere.settings;
-		// The grid follows the display size (decision 6a) and the grid settings. The existence rule makes it one texel while the
-		// volumes are off, and while Atmosphere and Fog's shared volume replaces them (view-atmosphere-port.md 3.3), so both switch
+		// The grid follows the display size and the grid settings. The existence rule makes it one texel while the
+		// volumes are off, and while Atmosphere and Fog's shared volume replaces them, so both switch
 		// with one revision. The ids stay published.
 		const auto dependencies = DependsOn(Vars::DisplaySize(), quality.nearPixelSize, quality.nearSlices, quality.middlePixelSize, quality.middleSlices);
 		// Atmosphere and Fog sets up first (the feature list's order), so its switch can be read here.

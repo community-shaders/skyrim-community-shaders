@@ -122,7 +122,7 @@ struct Skin : Feature
 
 	/**
 	* @brief Everything ResolveGeometryMaterial and the owner check read from a geometry's engine state, taken at once: the simulation
-	* publication's surface record (snapact2.md), made where the actor's record is made. Pointers are keys, never followed.
+	* publication's surface record, made where the actor's record is made. Pointers are keys, never followed.
 	*/
 	struct SurfaceInputs
 	{

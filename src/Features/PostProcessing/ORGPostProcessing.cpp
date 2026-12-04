@@ -311,7 +311,7 @@ namespace ORGPostChain
 
 	RasterProgram::Viewport Builder::DynamicViewport() const
 	{
-		// After the upscale the dynamic part is the whole of kMAIN (step 8). A recording never follows the ratio.
+		// After the upscale the dynamic part is the whole of kMAIN. A recording never follows the ratio.
 		return FullViewport();
 	}
 

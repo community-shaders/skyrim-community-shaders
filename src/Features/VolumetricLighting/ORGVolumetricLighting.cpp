@@ -528,7 +528,7 @@ struct ORGVolumetricLighting::Impl
 	// The density volume, declared on the size settings and the Interior variable, or with the feature off on the engine's size.
 	// A declared transient: each registration makes its own at the key's extent.
 	RenderGraph::Frame::DeclaredTransient3D volume;
-	// The client, declared on the inputs the last VL render found (B2's interim). The engine targets it reads are stable slots.
+	// The client, declared on the inputs the last VL render found. The engine targets it reads are stable slots.
 	RenderGraph::Frame::DeclaredClient client;
 	RenderGraph::Frame::Observed<VLInputs> observed{ "VolumetricLighting.Inputs" };
 	VLPending pending;

@@ -4,7 +4,7 @@
 #include <vector>
 
 /**
- * @brief The statistics of NvPerf's traces (NvPerfTrace.h): a series of per-frame values summarized as BasicRenderer's
+ * @brief The statistics of NvPerf's traces (GpuCountersTrace.h): a series of per-frame values summarized as BasicRenderer's
  * statistical sampler does (BasicTelemetry's StatisticalSampler): the mean with a Student-t confidence interval whose
  * standard error comes from the Newey-West long-run variance, so autocorrelated frames count as the effective sample count
  * they are worth; median, p05/p95, and the samples a median-absolute-deviation test flags (counted, never dropped).

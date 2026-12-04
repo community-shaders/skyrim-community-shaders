@@ -21,7 +21,7 @@ namespace RenderGraph::Engine
 * the plan asks for, and the programs lane compiles them before the revision starts. The client is declared on the same values:
 * its key reads the shape and the built programs, and its make builds the chain. So a new plan, its builds and the textures' new
 * versions switch in together, and the render thread never compiles. The tonemap's targets and FX11's compiled effects are not
-* variables yet: Prepare observes them and invalidates both keys when they change.
+* frame variables: Prepare observes them and invalidates both keys when they change.
 * FX11 stays the value store, and the commit copies its variables' bytes into one latch region per pass.
 * A plan or build that fails is fatal. FX11 never draws the chain in graph mode: a frame without a held plan (no stage holds the
 * chain, or it lags behind a revision) draws the game's own tonemap, logged. A reload after the plan runs the plan's last values.

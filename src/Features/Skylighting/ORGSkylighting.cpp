@@ -192,7 +192,7 @@ namespace
 	};
 
 	/**
-	* @brief The shadow cascades' view the last shadow mask draw bound, as the last Update saw it (B2's interim): an engine depth
+	* @brief The shadow cascades' view the last shadow mask draw bound, as the last Update saw it: an engine depth
 	* target, or a view that is none, which the key imports.
 	*/
 	struct CascadesSeen

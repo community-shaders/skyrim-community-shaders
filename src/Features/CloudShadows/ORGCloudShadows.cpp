@@ -281,7 +281,7 @@ bool ORGCloudShadows::Setup()
 		Fatal("the last cloud layer could not be imported");
 
 	// The layers and the occlusion cubemap are sized once, from the engine's reflection cubemap, which the engine makes once a
-	// session (Q4). The client is declared on that cubemap, so a revision that carries another edge is fatal: the D3D11 layers
+	// session. The client is declared on that cubemap, so a revision that carries another edge is fatal: the D3D11 layers
 	// and their views do not follow it. The first evaluation is at the next revision.
 	const UINT layerEdge = next->width;
 	CopyClient() = RenderGraph::Frame::DeclareClient<std::uint32_t>(

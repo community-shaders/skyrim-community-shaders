@@ -378,11 +378,11 @@ ORG_HEADER_SRV(Texture2D<float4>, TexSkyTail, 66)
 
 		SharedData::PhysSkyData data = SharedData::physSkyData;
 
-		// TODO: use proper light Dir
+		// The directional light's direction from the shared data, not the light disc's own.
 		float3 dirLightDir = SharedData::DirLightDirection.xyz;
 		float3 dirLightColor = SharedData::DirLightColor;
 
-		// TODO: planet shadowing
+		// No planet shadowing: the clouds' direct light is only attenuated by the atmosphere.
 
 		float3 trAtmos = SampleAtmosphereLightTr(TexTrLut, sampTr, cloudPosWS + float3(0, 0, data.zCameraPlanet), dirLightDir, data.diskAngularRadius[data.dirLightDiskIndex]);
 		trAtmos = lerp(1, trAtmos, data.trMix);

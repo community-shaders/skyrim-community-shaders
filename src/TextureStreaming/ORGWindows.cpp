@@ -106,7 +106,7 @@ namespace TextureStreaming::ORG
 			std::atomic<bool> failed{ false };
 			std::atomic<std::uint64_t> serial{ 0 };
 			std::atomic<std::uint64_t> made{ 0 }, installFrames{ 0 }, retried{ 0 };
-			// The windows' bindless indices, which a relocation of their texture changes (org-relocation.md).
+			// The windows' bindless indices, which a relocation of their texture changes.
 			RenderGraph::Relocation::IndexCache indices;
 		};
 
