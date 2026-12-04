@@ -349,9 +349,7 @@ void ORGViewAtmosphereVolume::Observe()
 {
 	// As ViewAtmosphere::Render binds them.
 	Seen seen;
-	Deferred::DirectionalShadowLightData light{};
-	if (globals::deferred && globals::deferred->GetDirectionalShadowLightData(light))
-		seen.shadowMap = RenderGraph::DepthViewSource::Of(globals::deferred->GetDirectionalShadowMap());
+	seen.shadowMap = RenderGraph::DepthViewSource::Of(Deferred::LatchDirectionalShadow().map);
 	auto& lights = globals::features::lightLimitFix;
 	if (lights.loaded) {
 		if (lights.IsLocalShadowCacheActive() && lights.GetLocalShadowDataSRV()) {
@@ -404,10 +402,11 @@ ViewAtmosphere::Parameters ORGViewAtmosphereVolume::Stage()
 	auto& lights = globals::features::lightLimitFix;
 	auto& ibl = globals::features::ibl;
 	auto& cubemaps = globals::features::dynamicCubemaps;
-	const bool hasLight = globals::deferred && globals::deferred->GetDirectionalShadowLightData(staged.latch.light);
+	const auto shadow = Deferred::LatchDirectionalShadow();
+	staged.latch.light = shadow.light;
 	const bool localLights = useFog && fog.settings.volumetricFogEnabled && lights.loaded;
 	const bool engineShadows = localLights && fog.BuildEngineLocalShadowData(staged.latch.engineShadows) != nullptr;
-	parameters.flags.z = ViewAtmosphere::InputFlags{ .directionalShadow = hasLight && globals::deferred->GetDirectionalShadowMap(),
+	parameters.flags.z = ViewAtmosphere::InputFlags{ .directionalShadow = shadow.map != nullptr,
 		.ibl = useFog && ibl.loaded && ibl.settings.EnableIBL && !ibl.IsDisabledForCurrentScene(),
 		.probes = globals::features::skylighting.loaded,
 		.localLights = localLights,

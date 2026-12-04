@@ -64,7 +64,7 @@ namespace RenderGraph::Engine::Textures
 					info.dimension = static_cast<D3D11_RESOURCE_DIMENSION>(a_dimension);
 					info.width = a_width;
 					info.height = a_height;
-					info.mipLevels = a_mips;
+					info.mips = a_mips;
 					info.format = a_format;
 					info.initialData = a_data;
 					info.srv.Format = a_format;

@@ -740,6 +740,16 @@ bool Deferred::GetDirectionalShadowLightData(DirectionalShadowLightData& a_out)
 	return true;
 }
 
+Deferred::DirectionalShadowLatch Deferred::LatchDirectionalShadow()
+{
+	DirectionalShadowLatch latch;
+	if (!globals::deferred || !globals::deferred->GetDirectionalShadowLightData(latch.light))
+		return latch;
+	latch.lit = true;
+	latch.map = globals::deferred->GetDirectionalShadowMap();
+	return latch;
+}
+
 namespace
 {
 	// The last sun shadow record. t98 is written from it every frame, so a frame with no sun shadow light keeps the last one.

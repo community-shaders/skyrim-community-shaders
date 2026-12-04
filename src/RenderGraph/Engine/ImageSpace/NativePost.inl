@@ -1902,36 +1902,9 @@ void CompositesFamily(Engine&& a_engine)
 
 namespace NativePost
 {
-	/** @brief Follows E9 rel32, EB rel8 and FF 25 jumps from a_address to the first instruction that is not one. */
-	std::uintptr_t FollowJumps(std::uintptr_t a_address)
-	{
-		for (int hop = 0; hop < 8 && a_address; ++hop) {
-			const auto* code = reinterpret_cast<const std::uint8_t*>(a_address);
-			if (code[0] == 0xE9)
-				a_address = a_address + 5 + *reinterpret_cast<const std::int32_t*>(code + 1);
-			else if (code[0] == 0xEB)
-				a_address = a_address + 2 + static_cast<std::int8_t>(code[1]);
-			else if (code[0] == 0xFF && code[1] == 0x25)
-				a_address = *reinterpret_cast<const std::uintptr_t*>(a_address + 6 + *reinterpret_cast<const std::int32_t*>(code + 2));
-			else
-				break;
-		}
-		return a_address;
-	}
-
-	bool InModule(std::uintptr_t a_address, HMODULE a_module)
-	{
-		HMODULE owner = nullptr;
-		return GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(a_address), &owner) &&
-		       owner == a_module;
-	}
-
-	HMODULE OwnModule()
-	{
-		HMODULE own = nullptr;
-		GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&OwnModule), &own);
-		return own;
-	}
+	using ::RenderGraph::Engine::CodeCheck::FollowJumps;
+	using ::RenderGraph::Engine::CodeCheck::InModule;
+	using ::RenderGraph::Engine::CodeCheck::OwnModule;
 
 	/**
 	* @brief Why a CS-detoured container holds another mod's hook, or empty: its entry must lead to CS's module, and the original code

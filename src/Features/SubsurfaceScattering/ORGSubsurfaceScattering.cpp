@@ -27,7 +27,6 @@
 #include <OpenRenderGraph/GraphHost.h>
 #include <Render/LatchBlock.h>
 #include <Render/RenderGraph/RenderGraph.h>
-#include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/ExternalTextureResource.h>
 #include <Resources/VersionedTexture.h>
 
@@ -180,136 +179,6 @@ namespace
 		std::shared_ptr<GraphResources::Texture2D> diffuseNoAlbedo, blurTemp;
 	};
 
-	/** @brief Kept for the build, so the recording can be submitted again. */
-	struct PassFrame
-	{
-		std::shared_ptr<const ModePrograms> programs;
-		std::shared_ptr<const org::LatchBlock> latch;
-		std::shared_ptr<const RenderGraph::RunGate> gate;
-		const ComputeProgram* program = nullptr;
-		std::uint32_t pointSampler = 0;
-	};
-
-	// The main target without albedo, into the albedo-free copy.
-	struct ExtractionBindings
-	{
-		SharedConstants::Bindings shared;
-		org::DeclaredViewToken output, color, mask, albedo;
-	};
-
-	class ExtractionPass final : public org::TypedRenderGraphPass<ExtractionPass, PassFrame, ExtractionBindings>
-	{
-	public:
-		ExtractionPass(const Fixed& a_fixed, const Shape& a_shape, FrameAnchors::Texture a_output) :
-			programs(a_shape.programs),
-			program(a_shape.programs->extraction.get()),
-			latch(a_fixed.latch),
-			gate(a_fixed.gate),
-			output(std::move(a_output)),
-			targets(a_shape.targets) {}
-
-		ExtractionBindings Declare(org::PassBuilder& a_builder)
-		{
-			a_builder.PreferQueue(org::QueueKind::Graphics);
-			ExtractionBindings bindings{};
-			bindings.shared = SharedConstants::Declare(a_builder);
-			bindings.output = a_builder.UnorderedAccess(output).View();
-			bindings.color = a_builder.ShaderResource(targets.main).View();
-			bindings.mask = a_builder.ShaderResource(targets.mask).View();
-			bindings.albedo = a_builder.ShaderResource(targets.albedo).View();
-			return bindings;
-		}
-
-		void Revision(std::vector<std::uint64_t>& a_out) const
-		{
-			FrameAnchors::RevisionOf(a_out, program, latch.get(), gate.get());
-		}
-
-		PassFrame Prepare(const ExtractionBindings&, const org::PassPrepareContext&) const { return { programs, latch, gate, program, 0 }; }
-
-		static void Record(const ExtractionBindings& a_bindings, const PassFrame& a_frame, org::PassRecordContext& a_recording)
-		{
-			if (!a_frame.program)
-				return;
-			const ExtractionBlock block{ SharedConstants::Index(a_recording, a_bindings.shared), a_recording.Index(a_bindings.output),
-				a_recording.Index(a_bindings.color), a_recording.Index(a_bindings.mask), a_recording.Index(a_bindings.albedo),
-				ShaderBindings::LatchOf(*a_frame.latch, a_recording.Run(), 0) };
-			a_frame.gate->Dispatch(a_recording, *a_frame.program, ShaderBindings::Data(block), kGateEntry);
-		}
-
-	private:
-		std::shared_ptr<const ModePrograms> programs;
-		const ComputeProgram* program;
-		std::shared_ptr<const org::LatchBlock> latch;
-		std::shared_ptr<const RenderGraph::RunGate> gate;
-		FrameAnchors::Texture output;
-		Targets targets;
-	};
-
-	// Horizontal into the temporary, vertical into the main target, or Burley's from the albedo-free copy into the main target.
-	struct BlurBindings
-	{
-		SharedConstants::Bindings shared;
-		org::DeclaredViewToken output, color, depth, mask, albedo, normal;
-	};
-
-	class BlurPass final : public org::TypedRenderGraphPass<BlurPass, PassFrame, BlurBindings>
-	{
-	public:
-		BlurPass(const Fixed& a_fixed, const Shape& a_shape, const Program& a_program, FrameAnchors::Texture a_color, FrameAnchors::Texture a_output) :
-			programs(a_shape.programs),
-			program(a_program.get()),
-			latch(a_fixed.latch),
-			gate(a_fixed.gate),
-			pointSampler(a_fixed.pointSampler.Index()),
-			color(std::move(a_color)),
-			output(std::move(a_output)),
-			targets(a_shape.targets) {}
-
-		BlurBindings Declare(org::PassBuilder& a_builder)
-		{
-			a_builder.PreferQueue(org::QueueKind::Graphics);
-			BlurBindings bindings{};
-			bindings.shared = SharedConstants::Declare(a_builder);
-			bindings.output = a_builder.UnorderedAccess(output).View();
-			bindings.color = a_builder.ShaderResource(color).View();
-			bindings.depth = a_builder.ShaderResource(targets.depth).View();
-			bindings.mask = a_builder.ShaderResource(targets.mask).View();
-			bindings.albedo = a_builder.ShaderResource(targets.albedo).View();
-			bindings.normal = a_builder.ShaderResource(targets.normal).View();
-			return bindings;
-		}
-
-		void Revision(std::vector<std::uint64_t>& a_out) const
-		{
-			FrameAnchors::RevisionOf(a_out, program, latch.get(), gate.get());
-			a_out.push_back(pointSampler);
-		}
-
-		PassFrame Prepare(const BlurBindings&, const org::PassPrepareContext&) const { return { programs, latch, gate, program, pointSampler }; }
-
-		static void Record(const BlurBindings& a_bindings, const PassFrame& a_frame, org::PassRecordContext& a_recording)
-		{
-			if (!a_frame.program)
-				return;
-			const BlurBlock block{ SharedConstants::Index(a_recording, a_bindings.shared), a_recording.Index(a_bindings.output),
-				a_recording.Index(a_bindings.color), a_recording.Index(a_bindings.depth), a_recording.Index(a_bindings.mask),
-				a_recording.Index(a_bindings.albedo), a_recording.Index(a_bindings.normal), a_frame.pointSampler,
-				ShaderBindings::LatchOf(*a_frame.latch, a_recording.Run(), 0) };
-			a_frame.gate->Dispatch(a_recording, *a_frame.program, ShaderBindings::Data(block), kGateEntry);
-		}
-
-	private:
-		std::shared_ptr<const ModePrograms> programs;
-		const ComputeProgram* program;
-		std::shared_ptr<const org::LatchBlock> latch;
-		std::shared_ptr<const RenderGraph::RunGate> gate;
-		std::uint32_t pointSampler;
-		FrameAnchors::Texture color;
-		FrameAnchors::Texture output;  // the temporary, or the engine's main target slot
-		Targets targets;
-	};
-
 	/** @brief The registration for a new shape, when a revision starts. Only the shape's mode has passes. */
 	bool MakeClient(const std::shared_ptr<const Fixed>& a_fixed, const Shape& a_shape, FrameAnchors::ClientDesc& a_client)
 	{
@@ -326,38 +195,34 @@ namespace
 		const auto temp = working->blurTemp ? RenderGraph::AnchorPasses::TextureOf(*working->blurTemp) : FrameAnchors::Texture();
 		// After SSGI's passes, below 200, and before the composite, as the D3D11 path runs. Every pass waits on the gate entry, so
 		// the anchor can run in a frame phase.
-		const auto pass = [&a_client](const char* a_name, std::int32_t a_order, std::function<std::shared_ptr<org::RenderPass>()> a_make,
-							  bool a_atExecution = false) {
-			a_client.passes.push_back({ .name = a_name,
-				.anchor = FrameAnchors::Anchor::DeferredPasses,
-				.order = a_order,
-				.kind = FrameAnchors::PassKind::Compute,
-				.make = std::move(a_make),
-				.atExecution = a_atExecution });
-		};
-		pass("cs.subsurface.extract", 200,
-			[a_fixed, a_shape, diffuse]() -> std::shared_ptr<org::RenderPass> { return std::make_shared<ExtractionPass>(*a_fixed, a_shape, diffuse); });
+		using namespace RenderGraph::AnchorPasses;
+		const auto& targets = a_shape.targets;
+		Builder builder(FrameAnchors::Anchor::DeferredPasses, kClientId, mode == kBurley ? 199 : 200, a_fixed->latch, a_fixed->gate);
 		if (mode == kBurley) {
 			// Burley's extraction writes only masked pixels. D3D11 reads stale values elsewhere, but the graph clears to zero, which
 			// also keeps it aliasable.
-			pass(
-				"cs.subsurface.clear", 199,
-				[a_fixed, working]() {
-					return RenderGraph::AnchorPasses::MakeClear(RenderGraph::AnchorPasses::ClearOf("cs.subsurface.clear", *working->diffuseNoAlbedo, {}, kGateEntry),
-						a_fixed->gate);
-				},
-				true);
-			pass("cs.subsurface.burley", 201, [a_fixed, a_shape, diffuse]() -> std::shared_ptr<org::RenderPass> {
-				return std::make_shared<BlurPass>(*a_fixed, a_shape, a_shape.programs->blur, diffuse, a_shape.targets.main);
-			});
-		} else {
-			pass("cs.subsurface.horizontal", 201, [a_fixed, a_shape, diffuse, temp]() -> std::shared_ptr<org::RenderPass> {
-				return std::make_shared<BlurPass>(*a_fixed, a_shape, a_shape.programs->blur, diffuse, temp);
-			});
-			pass("cs.subsurface.vertical", 202, [a_fixed, a_shape, temp]() -> std::shared_ptr<org::RenderPass> {
-				return std::make_shared<BlurPass>(*a_fixed, a_shape, a_shape.programs->secondBlur, temp, a_shape.targets.main);
-			});
+			builder.Add(ClearOf("clear", *working->diffuseNoAlbedo, {}, kGateEntry));
 		}
+		// The main target without albedo, into the albedo-free copy.
+		builder.Add(Dispatch{ .name = "extract",
+			.program = a_shape.programs->extraction,
+			.bindings = { Bind::Shared(), Bind::Uav(diffuse), Bind::Srv(targets.main), Bind::Srv(targets.mask), Bind::Srv(targets.albedo), Bind::Latch(0) },
+			.gate = kGateEntry });
+		// Horizontal into the temporary, vertical into the main target, or Burley's from the albedo-free copy into the main target.
+		const auto blur = [&](const char* a_name, const Program& a_program, const FrameAnchors::Texture& a_color, const FrameAnchors::Texture& a_output) {
+			builder.Add(Dispatch{ .name = a_name,
+				.program = a_program,
+				.bindings = { Bind::Shared(), Bind::Uav(a_output), Bind::Srv(a_color), Bind::Srv(targets.depth), Bind::Srv(targets.mask), Bind::Srv(targets.albedo),
+					Bind::Srv(targets.normal), Bind::Handle(a_fixed->pointSampler.Index()), Bind::Latch(0) },
+				.gate = kGateEntry });
+		};
+		if (mode == kBurley) {
+			blur("burley", a_shape.programs->blur, diffuse, targets.main);
+		} else {
+			blur("horizontal", a_shape.programs->blur, diffuse, temp);
+			blur("vertical", a_shape.programs->secondBlur, temp, targets.main);
+		}
+		a_client.passes = builder.TakeOrFatal(ORGSubsurfaceScattering::kName);
 		a_client.registerResources = [working](org::RenderGraph& a_graph) {
 			RenderGraph::Frame::RegisterTransients(a_graph, { working->diffuseNoAlbedo.get(), working->blurTemp.get() });
 		};

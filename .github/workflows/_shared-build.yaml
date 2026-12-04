@@ -310,6 +310,22 @@ jobs:
                   fi
                   hlslkit-compile --fxc "${{ steps.find_fxc.outputs.fxc_path }}" --shader-dir build/ALL/aio/Shaders --output-dir build/ShaderCache --config .github/configs/shader-validation.yaml --max-warnings 0 --suppress-warnings X1519
 
+            # Dual-target shaders (Common/OrgResources.hlsli) built for FXC, DXC SPIR-V and DXC DXIL, with the push block's
+            # size checked. DXC with SPIR-V codegen comes from Microsoft's release; prepare-shaders made the
+            # package/Shaders/ORGModuleServices copy the shaders include.
+            - name: Fetch DXC
+              if: steps.check-hlsl.outputs.skip != 'true'
+              shell: pwsh
+              run: |
+                  $zip = Join-Path $env:RUNNER_TEMP 'dxc.zip'
+                  Invoke-WebRequest -Uri 'https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip' -OutFile $zip
+                  Expand-Archive -Path $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'dxc')
+
+            - name: Check dual-target shaders
+              if: steps.check-hlsl.outputs.skip != 'true'
+              shell: bash
+              run: python tools/check-dual-target-shaders.py --fxc "${{ steps.find_fxc.outputs.fxc_path }}" --dxc "$RUNNER_TEMP/dxc/bin/x64/dxc.exe"
+
             - name: Upload shader validation logs
               if: failure() && steps.check-hlsl.outputs.skip != 'true'
               uses: actions/upload-artifact@v7

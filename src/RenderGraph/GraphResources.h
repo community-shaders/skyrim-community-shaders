@@ -14,6 +14,11 @@
 
 #include "RenderGraph/Frame/Birth.h"
 
+namespace RenderGraph
+{
+	struct TextureShape;
+}
+
 namespace org
 {
 	class ExternalTextureResource;
@@ -101,27 +106,6 @@ namespace GraphResources
 	/** @brief Notes a transient twin's name while it lives (Resource's constructor and destructor). */
 	void NoteTransientName(const std::string& a_name, bool a_live);
 
-	/** @brief What ExportTexture makes an image from. DXGI_FORMAT_UNKNOWN leaves a view out.
-	*  A typeless texture takes its DSV's format, as the engine's R24G8_TYPELESS depth targets need. */
-	struct ExportDesc
-	{
-		D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_TEXTURE2D;
-		UINT width = 0;
-		UINT height = 0;
-		UINT depthOrArraySize = 1;  // the depth of a 3D texture, the array size of a 2D one (six per cube)
-		UINT mips = 1;              // 0: the whole chain, as in D3D11
-		UINT samples = 1;
-		DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
-		UINT bindFlags = 0;  // D3D11_BIND_*
-		UINT miscFlags = 0;  // only D3D11_RESOURCE_MISC_TEXTURECUBE
-		DXGI_FORMAT srv = DXGI_FORMAT_UNKNOWN;
-		DXGI_FORMAT rtv = DXGI_FORMAT_UNKNOWN;
-		DXGI_FORMAT uav = DXGI_FORMAT_UNKNOWN;
-		DXGI_FORMAT dsv = DXGI_FORMAT_UNKNOWN;
-		bool array = false;  // array views even with one slice (Options::array)
-	};
-
-	/** @brief An exported image: the graph's texture and the D3D11 texture DXVK made of the same memory. Both null on failure. */
 	/** @brief One subresource's bytes for an upload (Texture2D::Upload, Texture3D::Upload): rows of texels, or of 4x4 blocks. */
 	struct SubresourceData
 	{
@@ -290,15 +274,21 @@ namespace GraphResources
 				NoteTransientName(name, false);
 		}
 
-		/** @brief The texture's D3D11 shape at a_extent, view formats left unknown. False for a buffer, or when a_extent changes
-		*  the mip count. Called with the register lock held. */
-		virtual bool ShapeAt(const Extent& a_extent, ExportDesc& a_out) const;
+		/** @brief The texture's D3D11 shape at a_extent. False for a buffer, or when a_extent changes its shape class. Called with the
+		*  register lock held. */
+		virtual bool ShapeAt(const Extent& a_extent, RenderGraph::TextureShape& a_out) const;
 
 		/** @brief Sets the description's size to an adopted version's. */
 		virtual void SetExtent(const Extent&) {}
 
 		/** @brief WhyNotPreparable's cause, or null. Fills a_shape when it returns null. Called with the register lock held. */
-		const char* NotPreparableCause(const Extent& a_next, ExportDesc& a_shape) const;
+		const char* NotPreparableCause(const Extent& a_next, RenderGraph::TextureShape& a_shape) const;
+
+		/**
+		* @brief Makes a texture twin's graph resource, and its D3D11 export and views when Options::d3d11 asks (MakeExport, the path
+		* every exported version takes). Refuses a shape the graph cannot make.
+		*/
+		void MakeTexture(const RenderGraph::TextureShape& a_shape);
 
 		/** @brief The views' names, as Buffer.h's detail::SetD3DName gives them. */
 		void NameViews() const;
@@ -355,7 +345,7 @@ namespace GraphResources
 		Extent CurrentExtent() const override;
 
 	protected:
-		bool ShapeAt(const Extent& a_extent, ExportDesc& a_out) const override;
+		bool ShapeAt(const Extent& a_extent, RenderGraph::TextureShape& a_out) const override;
 		void SetExtent(const Extent& a_extent) override;
 
 	private:
@@ -378,7 +368,7 @@ namespace GraphResources
 		Extent CurrentExtent() const override;
 
 	protected:
-		bool ShapeAt(const Extent& a_extent, ExportDesc& a_out) const override;
+		bool ShapeAt(const Extent& a_extent, RenderGraph::TextureShape& a_out) const override;
 		void SetExtent(const Extent& a_extent) override;
 
 	private:

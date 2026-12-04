@@ -4,6 +4,7 @@
 #include "RenderGraph/AnchorPasses.h"
 
 #include "RenderGraph/ComputeProgram.h"
+#include "RenderGraph/DxgiFormats.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/GraphResources.h"
 #include "RenderGraph/ProgramService.h"
@@ -23,6 +24,7 @@
 #include <Resources/ResourceIdentifier.h>
 #include <Resources/GloballyIndexedResource.h>
 #include <Resources/VersionedTexture.h>
+#include <rhi_helpers.h>
 
 #include <algorithm>
 #include <tuple>
@@ -445,6 +447,17 @@ namespace RenderGraph::AnchorPasses
 			std::shared_ptr<const Spec<Copy>> spec;
 		};
 
+		/** @brief The depth-stencil view format of a depth image format, typeless or already the view's (DxgiFormats), else Unknown. */
+		rhi::Format DepthViewFormatOf(rhi::Format a_format)
+		{
+			for (const auto typeless : DxgiFormats::kTypelessDepthFormats) {
+				const auto dsv = rhi::helpers::ToRHI(DxgiFormats::DepthFormatsOf(typeless).dsv);
+				if (a_format == rhi::helpers::ToRHI(typeless) || a_format == dsv)
+					return dsv;
+			}
+			return rhi::Format::Unknown;
+		}
+
 		/** @brief The depth-stencil view's format for a single-sample 2D depth texture, else Unknown. */
 		rhi::Format DepthCopyFormat(const FrameAnchors::Texture& a_texture)
 		{
@@ -453,32 +466,16 @@ namespace RenderGraph::AnchorPasses
 			if (!current || !current->TryGetRHIResourceDesc(desc) || desc.type != rhi::ResourceType::Texture2D ||
 				(desc.resourceFlags & rhi::RF_AllowDepthStencil) == 0 || desc.texture.depthOrLayers != 1 || desc.texture.sampleCount != 1)
 				return rhi::Format::Unknown;
-			switch (desc.texture.format) {
-			case rhi::Format::R24G8_Typeless:
-			case rhi::Format::D24_UNorm_S8_UInt:
-				return rhi::Format::D24_UNorm_S8_UInt;
-			case rhi::Format::R32G8X24_Typeless:
-			case rhi::Format::D32_Float_S8X24_UInt:
-				return rhi::Format::D32_Float_S8X24_UInt;
-			case rhi::Format::R32_Typeless:
-			case rhi::Format::D32_Float:
-				return rhi::Format::D32_Float;
-			case rhi::Format::R16_Typeless:
-			case rhi::Format::D16_UNorm:
-				return rhi::Format::D16_UNorm;
-			default:
-				return rhi::Format::Unknown;
-			}
+			return DepthViewFormatOf(desc.texture.format);
 		}
 
 		bool HasStencil(rhi::Format a_depthFormat)
 		{
-			return a_depthFormat == rhi::Format::D24_UNorm_S8_UInt || a_depthFormat == rhi::Format::D32_Float_S8X24_UInt;
+			for (const auto typeless : DxgiFormats::kTypelessDepthFormats)
+				if (const auto dsv = DxgiFormats::DepthFormatsOf(typeless).dsv; a_depthFormat == rhi::helpers::ToRHI(dsv))
+					return DxgiFormats::HasStencil(dsv);
+			return false;
 		}
-
-		/** @brief The depth copy formats DepthCopyFormat gives. Each one's program is queued at setup. */
-		constexpr std::array kDepthCopyFormats{ rhi::Format::D24_UNorm_S8_UInt, rhi::Format::D32_Float_S8X24_UInt, rhi::Format::D32_Float,
-			rhi::Format::D16_UNorm };
 
 		/** @brief Written once at setup (QueuePrograms), read from then on. An empty handle: the format has stencil and shaders cannot write it. */
 		struct DepthCopies
@@ -841,8 +838,9 @@ namespace RenderGraph::AnchorPasses
 		auto& copies = DepthCopyPrograms();
 		if (copies.queued || !Programs::Available())
 			return;
-		for (const auto format : kDepthCopyFormats)
-			QueueDepthCopy(format);
+		// Every format DepthCopyFormat gives.
+		for (const auto typeless : DxgiFormats::kTypelessDepthFormats)
+			QueueDepthCopy(rhi::helpers::ToRHI(DxgiFormats::DepthFormatsOf(typeless).dsv));
 		copies.queued = true;
 	}
 

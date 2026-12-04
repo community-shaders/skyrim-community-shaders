@@ -174,20 +174,12 @@ struct WaterOrgDraw
 };
 
 #		if defined(WATER_ORG_SCENE)
-// The draw's FrameBuffer rows (b12, c0-c44), as the local map camera gives them (OrgSceneFrame, below).
-struct OrgSceneFrameRows
-{
-	float4 Rows[45];
-};
-// The menu scenes' push block has a palettes entry; water draws are never skinned.
-struct WaterOrgBones
-{
-	float4 Rows[480];
-};
+// The rows are the local map camera's. The menu scenes' push block has a palettes entry; water draws are never skinned.
+#			include "Common/OrgSceneDraw.hlsli"
 #			define WATER_ORG_RESOURCES(X)                    \
 				X(SHARED, ConstantBuffer, Shared, 0)            \
 				X(LATCH, WaterOrgDraw, WaterDraw, 2)            \
-				X(EXTERN_LATCH, WaterOrgBones, Bones, 9)        \
+				X(EXTERN_LATCH, OrgSceneBones, Bones, 9)        \
 				X(EXTERN_LATCH, OrgSceneFrameRows, Frame, 12)   \
 				X(UNREAD, Texture2D<float4>, DepthTexture, 17)  \
 				X(UNREAD_LATCH, DirectionalShadowLightData, DirectionalShadowLight, 98)
@@ -219,14 +211,8 @@ struct WaterOrgBones
 ORG_PUSH_BLOCK(WATER_ORG_RESOURCES(ORG_HANDLE))
 WATER_ORG_RESOURCES(ORG_RESOURCE)
 #		if defined(WATER_ORG_SCENE)
-// FrameBuffer as the local map camera gives it, loaded raw from its latch (Common/NamespacedCBuffer.hlsli, ORG_SHARED_FRAMEBUFFER_AT).
-struct OrgSceneFrameAt
-{
-	uint FrameSrv;
-	uint FrameOffset;
-};
-static OrgSceneFrameAt OrgSceneFrame = { OrgHandle_Frame, OrgOffset_Frame };
-#			define ORG_SHARED_FRAMEBUFFER_AT OrgSceneFrame
+#			define ORG_SCENE_DRAW_NO_BONES
+#			include "Common/OrgSceneDrawBindings.hlsli"
 #		endif
 // Physical Sky's header reads its resources through these.
 PHYS_SKY_ORG_HANDLES(WaterDraw.PhysSky)

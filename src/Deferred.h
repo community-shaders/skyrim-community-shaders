@@ -135,6 +135,17 @@ public:
 	 */
 	bool GetDirectionalShadowLightData(DirectionalShadowLightData& a_out);
 
+	/** @brief The directional shadow as a graph pass latches it (LatchDirectionalShadow). */
+	struct DirectionalShadowLatch
+	{
+		DirectionalShadowLightData light{};           // zero without a sun shadow light
+		bool lit = false;                             // a sun shadow light this frame
+		ID3D11ShaderResourceView* map = nullptr;      // GetDirectionalShadowMap, null unless lit
+	};
+
+	/** @brief The sun shadow light's parameters and shadow map as of now, for passes that latch them. Empty before Deferred exists. */
+	static DirectionalShadowLatch LatchDirectionalShadow();
+
 	// The engine's blend states as the deferred pass draws with them (OverrideBlendStates, made once on its first call; null
 	// until then), and the forward ones they replace for its duration.
 	ID3D11BlendState* deferredBlendStates[7][2][13][2]{};

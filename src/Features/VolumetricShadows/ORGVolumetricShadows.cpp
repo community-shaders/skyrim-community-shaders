@@ -6,6 +6,7 @@
 #include "Snapshot/EngineReads.h"
 
 #include "Globals.h"
+#include "RenderGraph/AnchorPasses.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Frame/Declare.h"
@@ -22,7 +23,6 @@
 #include <OpenRenderGraph/GraphHost.h>
 #include <Render/OwnedDescriptorBinding.h>
 #include <Render/RenderGraph/RenderGraph.h>
-#include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/ExternalTextureResource.h>
 #include <Resources/GloballyIndexedResource.h>
 
@@ -118,121 +118,6 @@ namespace
 		return desc;
 	}
 
-	org::ResourcePtrAndRange MipOf(const std::shared_ptr<org::Resource>& a_texture, std::uint32_t a_mip)
-	{
-		return org::Subresources(a_texture, org::Mip(a_mip, 1));
-	}
-
-	struct DownsampleBindings
-	{
-		org::DeclaredViewToken cascades, volumetric, output;
-	};
-
-	struct DispatchFrame
-	{
-		const ComputeProgram* program = nullptr;
-		ShaderBindings::Handle sampler = 0;
-		std::shared_ptr<const RenderGraph::RunGate> gate;  // its entry, which the commit opens
-		std::uint32_t entry = 0;
-	};
-
-	// One cascade into its mip, with the volumetric copy's depth folded in.
-	class DownsamplePass final : public org::TypedRenderGraphPass<DownsamplePass, DispatchFrame, DownsampleBindings>
-	{
-	public:
-		// At the build, on the render thread, so it sees the resources as they are now.
-		DownsamplePass(const std::shared_ptr<Resources>& a_resources, const CascadeInputs& a_inputs, std::uint32_t a_mip) :
-			resources(a_resources), program(a_resources->downsample[a_mip].Get()), cascades(a_inputs.cascades),
-			volumetric(a_inputs.volumetric), output(a_resources->shadowCopy->Graph()), mip(a_mip) {}
-
-		DownsampleBindings Declare(org::PassBuilder& a_builder)
-		{
-			a_builder.PreferQueue(org::QueueKind::Graphics);
-			// Both cascades, as the D3D11 path's Texture2DArray view.
-			const org::SrvView wholeArray{ .variant = static_cast<std::uint32_t>(org::SRVViewType::Texture2DArrayFull) };
-			DownsampleBindings bindings{};
-			bindings.cascades = a_builder.ShaderResource(cascades, wholeArray).View();
-			bindings.volumetric = volumetric ? a_builder.ShaderResource(volumetric, wholeArray).View() : bindings.cascades;
-			bindings.output = a_builder.UnorderedAccess(MipOf(output, mip), org::UavView{ .mip = mip }).View();
-			return bindings;
-		}
-
-		void Revision(std::vector<std::uint64_t>& a_out) const
-		{
-			FrameAnchors::RevisionOf(a_out, program.get(), cascades.Key(), volumetric.Key(), output.get());
-		}
-
-		DispatchFrame Prepare(const DownsampleBindings&, const org::PassPrepareContext&) const
-		{
-			return { program.get(), resources->sampler.Index(), resources->gate, DownsampleEntry(mip) };
-		}
-
-		static void Record(const DownsampleBindings& a_bindings, const DispatchFrame& a_frame, org::PassRecordContext& a_recording)
-		{
-			if (!a_frame.program)
-				return;
-			const DownsampleBlock block{ a_recording.Index(a_bindings.cascades), a_recording.Index(a_bindings.volumetric),
-				a_recording.Index(a_bindings.output), a_frame.sampler };
-			a_frame.gate->Dispatch(a_recording, *a_frame.program, ShaderBindings::Data(block), a_frame.entry);
-		}
-
-	private:
-		std::shared_ptr<Resources> resources;  // keeps the program and sampler alive while the pass is
-		std::shared_ptr<const ComputeProgram> program;
-		FrameAnchors::Texture cascades;
-		FrameAnchors::Texture volumetric;
-		std::shared_ptr<org::Resource> output;
-		std::uint32_t mip;
-	};
-
-	struct BlurBindings
-	{
-		org::DeclaredViewToken input, output;
-	};
-
-	// One direction of the 11x11 blur on one mip, through the temporary.
-	class BlurPass final : public org::TypedRenderGraphPass<BlurPass, DispatchFrame, BlurBindings>
-	{
-	public:
-		BlurPass(const std::shared_ptr<Resources>& a_resources, std::uint32_t a_mip, bool a_horizontal) :
-			resources(a_resources), program((a_horizontal ? a_resources->blurHorizontal : a_resources->blurVertical).Get()),
-			input(a_horizontal ? a_resources->shadowCopy->Graph() : a_resources->blurTemp->Graph()),
-			output(a_horizontal ? a_resources->blurTemp->Graph() : a_resources->shadowCopy->Graph()), mip(a_mip), horizontal(a_horizontal) {}
-
-		BlurBindings Declare(org::PassBuilder& a_builder)
-		{
-			a_builder.PreferQueue(org::QueueKind::Graphics);
-			return { a_builder.ShaderResource(MipOf(input, mip), org::SrvView{ .mip = mip }).View(),
-				a_builder.UnorderedAccess(MipOf(output, mip), org::UavView{ .mip = mip }).View() };
-		}
-
-		void Revision(std::vector<std::uint64_t>& a_out) const
-		{
-			FrameAnchors::RevisionOf(a_out, program.get(), input.get(), output.get());
-		}
-
-		DispatchFrame Prepare(const BlurBindings&, const org::PassPrepareContext&) const
-		{
-			return { program.get(), 0, resources->gate, BlurEntry(mip, horizontal) };
-		}
-
-		static void Record(const BlurBindings& a_bindings, const DispatchFrame& a_frame, org::PassRecordContext& a_recording)
-		{
-			if (!a_frame.program)
-				return;
-			const BlurBlock block{ a_recording.Index(a_bindings.input), a_recording.Index(a_bindings.output) };
-			a_frame.gate->Dispatch(a_recording, *a_frame.program, ShaderBindings::Data(block), a_frame.entry);
-		}
-
-	private:
-		std::shared_ptr<Resources> resources;
-		std::shared_ptr<const ComputeProgram> program;
-		std::shared_ptr<org::Resource> input;
-		std::shared_ptr<org::Resource> output;
-		std::uint32_t mip;
-		bool horizontal;
-	};
-
 	/** @brief Null unless it exists with a depth SRV. */
 	FrameAnchors::Texture ImportShadowMap(std::uint32_t a_depthStencil)
 	{
@@ -269,25 +154,30 @@ namespace
 		auto& client = a_client;
 		client.id = kClientId;
 		const bool complete = a_inputs.Complete();
-		auto add = [&](std::string a_name, std::int32_t a_order, std::function<std::shared_ptr<org::RenderPass>()> a_make) {
-			client.passes.push_back({ .name = std::string(kClientId) + "." + std::move(a_name),
-				.anchor = FrameAnchors::Anchor::EarlyPrepass,
-				.order = kOrder + a_order,
-				.kind = FrameAnchors::PassKind::Compute,
-				.make = std::move(a_make) });
-		};
-		for (std::uint32_t mip = 0; mip < kMips; ++mip) {
-			const std::int32_t order = static_cast<std::int32_t>(mip) * 3;
-			add(fmt::format("downsample-mip{}", mip), order, [a_resources, a_inputs, complete, mip]() -> std::shared_ptr<org::RenderPass> {
-				return complete ? std::make_shared<DownsamplePass>(a_resources, a_inputs, mip) : nullptr;
-			});
-			add(fmt::format("blur-h-mip{}", mip), order + 1, [a_resources, complete, mip]() -> std::shared_ptr<org::RenderPass> {
-				return complete ? std::make_shared<BlurPass>(a_resources, mip, true) : nullptr;
-			});
-			add(fmt::format("blur-v-mip{}", mip), order + 2, [a_resources, complete, mip]() -> std::shared_ptr<org::RenderPass> {
-				return complete ? std::make_shared<BlurPass>(a_resources, mip, false) : nullptr;
-			});
+		using namespace RenderGraph::AnchorPasses;
+		Builder builder(FrameAnchors::Anchor::EarlyPrepass, kClientId, kOrder, {}, a_resources->gate);
+		if (complete) {
+			auto& copy = *a_resources->shadowCopy;
+			auto& temp = *a_resources->blurTemp;
+			for (std::uint32_t mip = 0; mip < kMips; ++mip) {
+				// One cascade into its mip, with the volumetric copy's depth folded in. Both read as the D3D11 path's Texture2DArray view.
+				builder.Add(Dispatch{ .name = fmt::format("downsample-mip{}", mip),
+					.program = a_resources->downsample[mip].Get(),
+					.bindings = { Bind::SrvArray(a_inputs.cascades), Bind::SrvArray(a_inputs.volumetric ? a_inputs.volumetric : a_inputs.cascades),
+						Bind::Uav(copy, mip), Bind::Handle(a_resources->sampler.Index()) },
+					.gate = DownsampleEntry(mip) });
+				// The 11x11 blur on the mip, through the temporary.
+				builder.Add(Dispatch{ .name = fmt::format("blur-h-mip{}", mip),
+					.program = a_resources->blurHorizontal.Get(),
+					.bindings = { Bind::Srv(copy, mip), Bind::Uav(temp, mip) },
+					.gate = BlurEntry(mip, true) });
+				builder.Add(Dispatch{ .name = fmt::format("blur-v-mip{}", mip),
+					.program = a_resources->blurVertical.Get(),
+					.bindings = { Bind::Srv(temp, mip), Bind::Uav(copy, mip) },
+					.gate = BlurEntry(mip, false) });
+			}
 		}
+		client.passes = builder.TakeOrFatal(ORGVolumetricShadows::kName);
 		client.registerResources = [a_resources](org::RenderGraph& a_graph) {
 			a_resources->shadowCopy->Register(a_graph);
 			a_resources->blurTemp->Register(a_graph);

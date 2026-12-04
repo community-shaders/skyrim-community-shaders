@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <bit>
 #include <cstdint>
 
 namespace RenderGraph::Engine::Scaleform::GfxTextures
@@ -31,13 +30,8 @@ namespace RenderGraph::Engine::Scaleform::GfxTextures
 			if (!Eligible(a_desc))
 				return false;
 			Textures::CreateInfo info;
-			info.dimension = D3D11_RESOURCE_DIMENSION_TEXTURE2D;
-			info.width = a_desc.Width;
-			info.height = a_desc.Height;
-			info.depthOrArraySize = 1;
-			info.mipLevels = a_desc.MipLevels ? a_desc.MipLevels : static_cast<UINT>(std::bit_width((std::max)(a_desc.Width, a_desc.Height)));
-			info.format = a_desc.Format;
-			info.bindFlags = D3D11_BIND_SHADER_RESOURCE;
+			static_cast<RenderGraph::TextureShape&>(info) = RenderGraph::TextureShape::Of(a_desc);
+			info.mips = info.MipCount();
 			info.initialData = a_data;
 			info.srv.Format = a_desc.Format;
 			info.srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;

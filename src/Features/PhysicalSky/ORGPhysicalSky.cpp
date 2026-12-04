@@ -750,12 +750,11 @@ bool ORGPhysicalSky::AccumShadow(const PhysicalSky& a_feature)
 	auto& inputs = seen.inputs;
 	ShadowLatch latch{};
 	if (!globals::state->isMapMenuOpen) {
-		const bool hasLight = globals::deferred && globals::deferred->GetDirectionalShadowLightData(latch.light);
-		latch.lightCount = hasLight ? 1u : 0u;
-		if (auto* shadowMap = globals::deferred ? globals::deferred->GetDirectionalShadowMap() : nullptr; shadowMap && hasLight) {
-			// The key imports it: an engine depth target's slot, or the view as its own.
-			seen.shadowMap = RenderGraph::DepthViewSource::Of(shadowMap);
-		}
+		const auto shadow = Deferred::LatchDirectionalShadow();
+		latch.light = shadow.light;
+		latch.lightCount = shadow.lit ? 1u : 0u;
+		// The key imports it: an engine depth target's slot, or the view as its own.
+		seen.shadowMap = RenderGraph::DepthViewSource::Of(shadow.map);
 		std::string missing;
 		auto& terrainShadows = globals::features::terrainShadows;
 		if (terrainShadows.IsShadowMapReady()) {
