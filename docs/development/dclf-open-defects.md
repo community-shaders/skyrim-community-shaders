@@ -750,12 +750,15 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     middle and cirrus layers (`clouds-layers`, sky within 0.5), local cloud maps (`clouds-assets`), clouds in water
     (`clouds-water`); storms matched in `storm-tamriel` (haze). **Next:** a one-frame GPU snapshot of the shadow volume and the
     voxel lighting cache, guest against D3D11, at `clouds-assets`' `voxel` shot.
--   **Guest's open water is about 4 brighter than D3D11 and native, with or without SSR** (lead ssrgap, `plans/ssrgap.md`).
-    On `river-match` with Dynamic Cubemaps' SSR off: guest 131.2, D3D11 126.6, native Vulkan 123.9 (`sg-nossr`); with SSR on
-    guest 128-132, D3D11 124.2-124.5, native 124-126. SSR's hit mask matches in all three modes since the mask depth fix, so this
-    is outside the ray march. Until that fix the too-dark SSR hid it. **Next:** band the water's non-SSR terms (cube reflection,
-    refraction, sun, fog) guest against native, which match each other everywhere else.
-    The low wall stays 1-3 brighter, not traced. With upscaling off guest water still has about 8% more fine detail.
+-   **Guest's open water is about 4 brighter than D3D11 and native, with or without SSR** (leads ssrgap, guestwater;
+    `plans/ssrgap.md`, `plans/guestwater.md`). On `river-match` with Dynamic Cubemaps' SSR off: guest 129.1-129.7, native Vulkan
+    124.7-126.2 (three runs each, `gw-base*`), D3D11 126.1. **Cause narrowed to Skylighting's probe field:** with its minimum
+    visibilities at 1 guest and native match (125.7 against 125.4, `gw-slvis`), and so does the low wall (107.9 against 108.0).
+    The water draw's inputs, its pre-exposure, ISWaterBlend, the post-water composite and the post chain match, and so do
+    Skylighting's constants as the water reads them. The gap sits where the water reflects the mill: guest's Skylighting specular
+    visibility there is higher, so the reflection takes more of the sky cube (final water +7.6 in that band, within 2 below it).
+    **Next:** compare the sky-direction occlusion map (not the zenith capture skyprobe checked) and the probe SH at the mill,
+    guest against native. With upscaling off guest water still has about 8% more fine detail.
 -   **Guest with Skylighting disabled at boot stayed on the loading screen** (`features.Skylighting=false`, one run, lead ripples,
     held-frame for 120 s). Not chased.
 -   **A cold shader store makes boot slow with the clouds:** the 50 cloud programs compile before data-loaded, beyond the 120 s
