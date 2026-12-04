@@ -1,0 +1,42 @@
+{
+    "format": 1,
+    "meshes": {
+        "clutter\\woodfires\\campfire01burning.nif": [
+            {
+                "fire": "defaultfire",
+                "kind": "Campfire",
+                "note": "test: one low, wide flame",
+                "volumes": [
+                    {
+                        "offset": [0, 0, 8],
+                        "size": [95, 95, 40]
+                    }
+                ],
+                "signature": "dba4321d"
+            },
+            {
+                "fire": "defaultfire",
+                "kind": "Campfire",
+                "note": "test: one low, wide flame",
+                "volumes": [
+                    {
+                        "offset": [0, 0, 8],
+                        "size": [95, 95, 40]
+                    }
+                ],
+                "signature": "8cf09df3"
+            },
+            {
+                "fire": "defaultfire",
+                "kind": "Campfire",
+                "note": "test: one low, wide flame",
+                "volumes": [
+                    {
+                        "offset": [0, 0, 8],
+                        "size": [95, 95, 40]
+                    }
+                ]
+            }
+        ]
+    }
+}

@@ -12,9 +12,9 @@ A pack can contain:
 | `FireMeshes.json`                            | the **mesh table**: where each fire mesh's volumes go and which fire draws them | no (unlisted fires are measured) |
 | `Detection.ini`                              | which effect shapes count as flames                                             | no (built-in rules)              |
 
-Several packs can be installed; MO2 (or the Data folder) decides which file wins. `FireMeshes.json` and `Detection.ini`
-are single files: a pack that adds meshes to another pack ships the merged file (the validator below reports what it
-read).
+Several packs can be installed side by side, each in its own folder under `Packs\` with a priority (see
+[Several packs](#several-packs)); small changes go in a drop-in file (`<Name>_VFIRE.ini` or `_VFIRE.json` in `Data\`), and
+other SKSE plugins can send rows. Everything is merged once, when the game loads. `Detection.ini` stays a single file.
 
 Check a pack before you publish it:
 
@@ -22,7 +22,8 @@ Check a pack before you publish it:
 python tools/validate-volumetric-fire-pack.py "path\to\MyPack\Shaders\VolumetricFire"
 ```
 
-It reports every problem the game would log (and the game never crashes on them: a bad row, kind or key is logged once in
+Point it at `Data` (or a folder holding `Shaders\VolumetricFire` and drop-in files) to check every pack, the
+drop-ins and the merge together. It reports every problem the game would log (and the game never crashes on them: a bad row, kind or key is logged once in
 `CommunityShaders.log` with `[VolumetricFire]` and skipped, the rest of the pack still loads). A minimal working pack is in
 [`example-pack/`](./example-pack/).
 
@@ -185,16 +186,39 @@ The user's **Each Fire's Own Flame** setting turns the translated kind off; ever
 - `format`: the table format, 1. A newer number is read for the keys this build knows, with a warning.
 - `meshes`: model path (as the base form names it, relative to `meshes\`, any case, `/` or `\`) -> a row or an array of
   rows (variants of the mesh, told apart by `signature`).
-- `references`: `"Plugin.esp|formid"` (the FormID without its load-order byte) -> one row for that reference only. A
-  reference row wins over its mesh's rows.
+- `references`: `"Plugin.esp|formid"` -> one row for that reference only. The FormID is written without its load-order
+  byte (`Skyrim.esm|0dcc1f`, `0x` allowed); for a light plugin (ESL or ESL-flagged) the last three digits
+  (`MyMod.esp|801`). A key whose plugin is not loaded is logged once and unused.
+- `bases`: `"Plugin.esp|formid"` of a base object (a static, light or activator) -> a row for every reference of it.
+- `keywords`: a keyword's editor ID -> a row for every reference whose base object has that keyword.
+- `editorids`: a base object's editor ID -> a row for every reference of it (needs the base's editor ID loaded, e.g.
+  by powerofthree's Tweaks; otherwise use `bases`).
+- `name`, `priority`, `patch`: only in drop-ins and plugin messages (below); a pack sets its priority in its manifest.
 - Keys the reader does not know (`note`, `source`, `comment` ...) are ignored: use them for your own notes.
 
 ### Matching
 
-For a reference, in order: its reference row; its mesh path's row whose `signature` matches the 3D's; its mesh path's row
-with no `signature`; for PGPatcher's copies (`_pgpatcher_dups\<n>\<path>`) the original path's rows; else no row (the
-fire is measured from its flame cards and logged once: `no FireMeshes.json row for '<path>' (signature xxxxxxxx)`, which
-is the line to copy into the table).
+For a reference, the most specific key that has a row wins, in this order:
+
+1. its reference row (`references`);
+2. its base object's row (`bases`);
+3. its base object's editor ID (`editorids`);
+4. a keyword on its base object (`keywords`);
+5. its mesh path's row whose `signature` matches the loaded 3D's;
+6. its mesh path's row with no `signature`;
+7. for PGPatcher's copies (`_pgpatcher_dups\<n>\<path>`), the original path's rows (5, 6).
+
+Within one key, the row with the highest priority wins (see [Several packs](#several-packs)). A row with `cells` only
+counts in those cells or worldspaces; when it does not apply, the next row or key is tried. With no row at all, the fire
+is measured from its flame cards and logged once: `no FireMeshes.json row for '<path>' (signature xxxxxxxx)`, which is
+the line to copy into the table.
+
+The base object and model are read from the reference as the game has it **now**, when its 3D loads, not from the
+plugin that placed it. So Base Object Swapper and SkyPatcher work: a swapped base or model gets its own row (by its base
+key or its mesh path), and a reference whose base is swapped after it was first seen is classified again. Keyword
+Item Distributor and Spell Perk Item Distributor do not apply: they distribute to items and actors, not to the
+statics, lights and activators fires are made of. A plugin that adds a keyword to a fire's base object at load (any
+record patcher) is seen by `keywords` rows.
 
 `signature` is 8 hex digits: an FNV-1a hash of the sorted names of every geometry in the loaded 3D. A texture or mesh
 replacer that renames or adds shapes gets a new signature, so a row can be written for it alone; the game log prints each
@@ -211,6 +235,11 @@ fire's signature.
 | `measure`   | false         | place the volume in game from the mesh's own flame card (torches: their card moves with the mesh variant); `kind` names the kind it is measured with |
 | `suppress`  | false         | draw nothing and hide this fire's flames while fires are drawn: another reference on the same spot draws it                                          |
 | `look`      | none          | the translated look, below                                                                                                                           |
+| `gain`      | 1             | every volume's brightness x this (0..8)                                                                                                              |
+| `cells`     | anywhere      | only in these cells or worldspaces (editor IDs, e.g. `["WhiterunDragonsreach", "Tamriel"]`)                                                          |
+| `patch`     | false         | a patch row: changes only the keys it sets on the row that wins (drop-ins and plugin messages default to `true`)                                     |
+| `anchor`    | `table`       | `table`: the volumes as written; `fuel`: placed on the logs found in the loaded 3D (see [Fuel anchor](#fuel-anchor))                                 |
+| `fuelNames` | Detection.ini | the fuel shape names for `anchor: fuel` (lower-case substrings), instead of `[Detection] FuelNames`                                                  |
 
 Volume (in the mesh's own space, before the reference's scale; up to 12 per row: a long hearth is several copies):
 
@@ -243,6 +272,141 @@ it); `look.second` optionally describes a second card drawn into the same volume
 The translated look suits fires drawn with **card** flames (a scrolling flame strip). Fires whose flames are **particle
 emitters** (many vanilla campfires) have no single card to extrude: give them `"fire": "defaultfire"`.
 
+## Several packs
+
+Each pack is a folder under `Data\Shaders\VolumetricFire\Packs\` with a `manifest.json`, its kinds and its
+`FireMeshes.json`:
+
+```
+Data\Shaders\VolumetricFire\Packs\EmbersCampfires\manifest.json
+Data\Shaders\VolumetricFire\Packs\EmbersCampfires\FireMeshes.json
+Data\Shaders\VolumetricFire\Packs\EmbersCampfires\Campfire\Campfire.json, frame_000.dds ...
+```
+
+```json
+{ "name": "Embers Campfires", "version": "1.2.0", "format": 1, "priority": 20, "anchor": "table" }
+```
+
+| Key        | Default         | Meaning                                                                                          |
+| ---------- | --------------- | ------------------------------------------------------------------------------------------------ |
+| `name`     | the folder name | shown in the log                                                                                 |
+| `version`  | ""              | shown in the log                                                                                 |
+| `format`   | 1               | the table format; a newer number is read with a warning                                          |
+| `priority` | 0               | higher wins                                                                                      |
+| `anchor`   | `table`         | the default `anchor` for this pack's rows (`fuel`: [Fuel anchor](#fuel-anchor)); a row overrides |
+
+A pack with no manifest is named after its folder at priority 0. The files directly in `Data\Shaders\VolumetricFire\`
+(the single-pack layout) are the pack `(default)` at priority 0.
+
+**Rows.** Rows are merged by key (the same mesh path and signature, the same reference, base, keyword or editor ID).
+For one key, the row with the highest priority wins whole; on equal priority, the pack whose name sorts last wins (so
+the result never depends on the order the file system lists folders). Other keys are not affected: a pack that rows
+only campfires leaves every other fire to the packs below it.
+
+**Kinds.** Kinds are named by their folder. Two packs with a kind of the same name: the higher priority pack's kind is
+used (same tie rule). A row names a kind by name, so a pack can use another pack's kind.
+
+**The log.** Each pack is listed once at load (`pack 'Embers Campfires' 1.2.0 (folder EmbersCampfires): priority 20`),
+and each fire once, with the pack whose row won and the rows it beat:
+`fire 0001A2B3: row from pack 'Embers Campfires' (priority 20) over 'Vanilla Fires' (10); patched by ...`.
+
+### Example: two packs over one campfire
+
+[`example-multipack/`](./example-multipack/) is this example, laid out as `Data`: `Packs\WideCampfire` (priority 10)
+rows `clutter\woodfires\campfire01burning.nif` with one low, wide volume; `Packs\TallCampfire` (priority 20) rows the
+same mesh with one tall, narrow volume. Every vanilla campfire is drawn tall and narrow; the log says
+`row from pack 'Tall Campfire' (priority 20) over 'Wide Campfire' (10), '(default)' (0)`. Swap the two priorities and
+restart: the campfires are wide again. Fires only one pack rows are drawn from it either way. The folder also holds
+`Packs\FuelAnchor` (a fuel-anchored row for `campfire01landburning.nif`) and `ThroneBraziers_VFIRE.ini` (a drop-in that
+suppresses `effects\fxfirewithembers01_lite.nif`). Its rows name the kind `Campfire`, which another pack installs:
+validate it together with that pack (copy both into one `Data` folder) to see the merge report.
+
+## Drop-in files
+
+A drop-in is one file in `Data\` (beside the plugins) whose name ends in `_VFIRE.ini` or `_VFIRE.json`, read in name
+order after the packs. It is a layer of changes with its own priority (default 1000, above any pack that does not set
+more) and its rows are **patches** by default: they change only the keys they set on the row that wins. A drop-in can
+suppress a fire, retune its brightness, switch it to another kind or limit a row to some cells, without copying a pack's
+row.
+
+`MyTweaks_VFIRE.ini`:
+
+```ini
+[General]
+Name = My tweaks
+Priority = 1000
+; false: the rows are full rows that compete with the packs' rows by priority
+Patch = true
+
+[Rows]
+; <key type>:<key> = fire:..., kind:..., gain:..., suppress, measure, cells:A;B
+mesh:effects\fxfirewithembers01_lite.nif = suppress
+base:Skyrim.esm|0dcc1f = gain:0.8
+keyword:MyFireKeyword = fire:defaultfire, kind:Campfire
+editorid:CampfireBurning01 = gain:1.2, cells:Tamriel
+ref:MyMod.esp|801 = suppress
+```
+
+Key types: `mesh` (a model path, any case, `\` or `/`), `ref` and `base` (`Plugin.esp|formid` as in
+`references`), `keyword` and `editorid`. Values are comma separated; `cells` are separated by `;`. A line the reader
+cannot use is logged and skipped. Comments go on their own line.
+
+`MyTweaks_VFIRE.json` is the same as a `FireMeshes.json` table (`meshes`, `references`, `bases`, `keywords`,
+`editorids`) plus `name`, `priority` and `patch` at the top; it can hold everything a row can (volumes, look, anchor).
+
+## Rows from other plugins
+
+An SKSE plugin can send rows at run time: an SKSE message of type `'VFIR'` (`0x56464952`) whose data is a JSON table,
+the same as a `_VFIRE.json` (with `name`, `priority`, `patch`; priority 1000 and patch `true` by default). Send it to
+`CommunityShaders` (or to every listener) once the game data is loaded. The rows are kept, merged with the packs on the
+next frame, and every fire is classified again once (never per frame). The log names the sending plugin.
+
+```cpp
+// in your plugin's SKSE message handler
+if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) {
+    static const std::string rows = R"({
+        "name": "My Mod", "priority": 1500,
+        "bases": { "MyMod.esp|801": { "fire": "defaultfire", "kind": "Campfire", "gain": 0.9 } }
+    })";
+    SKSE::GetMessagingInterface()->Dispatch(0x56464952, (void*)rows.data(), static_cast<std::uint32_t>(rows.size()), "CommunityShaders");
+}
+```
+
+The data is copied when the message arrives; the plugin can free it afterwards.
+
+## Fuel anchor
+
+`"anchor": "fuel"` (on a row, or on a whole pack in its manifest) places the row's flames on the logs of the loaded mesh
+instead of the row's offsets. It is meant for packs that cover many log fires (campfires, pits, Embers XD's variants)
+whose logs differ: one row then fits every variant. It is off by default.
+
+Once per model (and signature), when its first reference loads:
+
+1. The **fuel shapes** are the geometries whose names contain one of `fuelNames` (the row's, else `[Detection]
+FuelNames`, by default `coal, log, burningwood, woodfire, ash`). Their vertices are read once (the game's CPU copy
+   where it keeps one, else one read-back of the vertex buffer) into the mesh's own space.
+2. Each shape is split into **pieces** (connected triangles; several logs in one shape are separate pieces). Pieces
+   that are not logs are dropped: effect cards, embers, coal, stones and ash by name or texture (unless the name says
+   wood: `log`, `wood`, `bark`, `branch`), and by shape: fewer than 12 vertices, thinner than 1 unit, shorter than 3
+   radii, flat, or not cylinder-like (the spread of the surface's distance to the axis over 0.35 of the radius).
+3. Each log is fitted as a **cylinder**: its long axis, length, radius and fit error, and which end is raised.
+4. The **core** is the highest point where two logs cross (closer than 1.5 x their radii added); with no crossing, the
+   top of the logs above their middle.
+5. **Flames:** the tallest flame (the row's tallest volume, its proportions; without volumes, sized from the logs'
+   reach) stands at the core, rising from where the logs rest. Smaller flames go on each log 70 % of the way to its
+   raised end (a log longer than 1.6 core widths gets a second, lower one at 35 %), 0.45..0.7 of the core's height
+   (taller on steeper logs), skipped where the core already covers them. At most `MaxTiles` flames. The kind, look,
+   softness and caps are the row's.
+
+If no log fits, the row's own volumes are used. The log shows the result once per model
+(`fuel fit '<model>|<signature>|...': 2 fuel shape(s), 9 piece(s), 7 log(s) [length 86, radius 8.0, tilt 34 deg ...];
+core (...) where logs cross; not logs: ...`) and once per fire (`anchor fuel: 7 log(s) fitted, core at (...), 6 copies`).
+With `DebugBoxes = true`, each fitted log is drawn as a dotted line of small boxes along its axis with a larger box at
+its raised end, and the core as the largest box, beside the flame boxes.
+
+The data pack's `tools/fuel_fit.py` runs the same fit offline on a NIF and draws a picture of it (the mesh, the fitted
+cylinders, raised ends, core and flame boxes), to check a mesh before writing rows.
+
 ## Detection.ini
 
 All keys optional; lists are comma separated, matched as lower-case substrings. Comments go on their own line (`;` at
@@ -272,8 +436,10 @@ TileRatio = 1.8
 MaxTiles = 6
 ; a copy this much inside another fire's kept copies is not drawn (stacked references)
 CoverOverlap = 0.3
-; outline every drawn volume (for writing rows)
+; outline every drawn volume (for writing rows), and a fuel anchor's fitted logs
 DebugBoxes = false
+; fuel shape names for "anchor": "fuel"
+FuelNames = coal, log, burningwood, woodfire, ash
 
 [Kinds]
 ; model paths drawn with a line kind
@@ -292,6 +458,8 @@ fireatlas02 = 1.2, 0.8
 1. Install the pack, set `DebugBoxes = true`, and look at the fire in game: each drawn volume's box is outlined.
 2. `CommunityShaders.log` lists each fire once: its model, signature, cards, bounds and the volumes drawn.
 3. Write or adjust the row, restart the game (the data is read at start), compare.
+
+To change another pack's fires, prefer a drop-in patch (one line) over copying its rows into your pack.
 
 ## Limits
 
