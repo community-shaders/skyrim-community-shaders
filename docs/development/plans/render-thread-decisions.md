@@ -3164,3 +3164,11 @@ pushes until the user is back.
      worktree stages now copy every `features/*/SKSE` (the default presets); a stage without them failed every reference
      shot on lightness. Director merge 88313a25e. Merge check (targeted): build, non-unity build, native-vulkan, native-d3d12 and guest quick
      (looked at); passed.
+408. **grasscol: grass no longer bends ahead of a running player** ([grasscol.md](grasscol.md)). Grass Collision's graph
+     path published its per-frame clipmap values (PosOffset, ArrayOrigin) only while `GrassShared::DclfOwned` was set; the
+     game half sets that flag and each render's BeginFrame clears it, so DCLF's grass drew with values 14-28 frames old and
+     read each cell where the eye had been (p90 241 units behind, max 1950). EarlyPrepass now publishes every frame. Draw-row
+     values match the frame's on 881/881 frames (native Vulkan), 920/920 (guest), 2135/2135 (native D3D12); grass-run bursts
+     match d3d11. New config grass-run. Left: `DclfOwned` is written by both threads (cross-thread feature state). Director
+     merge 080a098a2. Merge check (targeted): build, non-unity build, native-vulkan grass-run (grass ahead stands; looked
+     at), guest quick; passed.
