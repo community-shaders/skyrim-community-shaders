@@ -69,7 +69,7 @@ public:
 	Settings settings;
 
 	ConstantBuffer* perFrame = nullptr;
-	// The constants of the latest Update, published to GrassShared on frames DCLF owns grass.
+	// The constants of the latest Update or EarlyPrepass, published to GrassShared for DCLF's grass.
 	PerFrame lastPerFrame{};
 
 	eastl::unique_ptr<Buffer> collisionBoundingBoxes = nullptr;

@@ -35,6 +35,8 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Grass bending several paces ahead of a running player on the graph (DCLF's grass drew with a collision frame's values up to
+    tens of frames old): decision TBD, `plans/grasscol.md`.
 -   A far-cascade slab of false shadow in some view directions (a new shadow key slot kept the old shape, so an Argonian head read
     a human head's vertex layout and was flattened across the cascade): decision 407, `plans/shadowslots.md`.
 -   Physical Sky's dense clouds 8-16 brighter on the graph (the air added twice): decision 405, `plans/densecloud.md`.

@@ -895,11 +895,13 @@ void GrassCollision::EarlyPrepass()
 		.instances = std::as_bytes(std::span(block.collisions.data(), perFrameData.BoundingBoxCount ? collisions : 0)),
 		.enabled = settings.EnableGrassCollision });
 
-	// The engine's grass reads these from its first SetupGeometry of the frame; DCLF's grass from the depth commit.
+	// The engine's grass reads these from its first SetupGeometry of the frame; DCLF's grass from the depth commit, later on this
+	// thread. They place the texture's cells, so DCLF must draw with this frame's values: they are published every frame. A draw
+	// with an older frame's values reads each cell where the eye was then, and the grass bends ahead of a moving player.
+	// GrassShared::DclfOwned is no gate here: the game half sets it and the render's BeginFrame clears it.
 	perFrame->Update(perFrameData);
 	lastPerFrame = perFrameData;
-	if (GrassShared::DclfOwned())
-		PublishCollision();
+	PublishCollision();
 }
 
 void GrassCollision::SetupResources()
