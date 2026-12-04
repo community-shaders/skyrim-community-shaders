@@ -41,7 +41,7 @@ namespace Snapshot
 	template <class T>
 	struct LerpTraits
 	{
-		static T Lerp(const T& a_a, const T& a_b, float a_t) { return a_a + (a_b - a_a) * a_t; }
+		static void Lerp(const T& a_a, const T& a_b, float a_t, T& a_out) { a_out = a_a + (a_b - a_a) * a_t; }
 		static bool Discontinuous(const T&, const T&) { return false; }
 	};
 
@@ -50,7 +50,7 @@ namespace Snapshot
 	*/
 	struct ClockTraits
 	{
-		static double Lerp(double a_a, double a_b, float a_t) { return a_a + (a_b - a_a) * static_cast<double>(a_t); }
+		static void Lerp(double a_a, double a_b, float a_t, double& a_out) { a_out = a_a + (a_b - a_a) * static_cast<double>(a_t); }
 		static bool Discontinuous(double a_a, double a_b) { return a_b < a_a; }
 	};
 
@@ -59,18 +59,18 @@ namespace Snapshot
 	*/
 	struct WrappedTraits
 	{
-		static float Lerp(float a_a, float a_b, float a_t)
+		static void Lerp(float a_a, float a_b, float a_t, float& a_out)
 		{
 			const float d = a_b - a_a;
-			return a_b - (d - std::round(d)) * (1.0f - a_t);
+			a_out = a_b - (d - std::round(d)) * (1.0f - a_t);
 		}
 		static bool Discontinuous(float, float) { return false; }
 	};
 
 	/**
 	* @brief A value shown at presentation time: up to N timed samples, oldest first, and the value the last render drew (the previous
-	* value of motion vectors). Traits give Lerp(a, b, t) and Discontinuous(a, b). A Traits object is held, so traits can carry state
-	* (a width, a stride). Owned by one thread.
+	* value of motion vectors). Traits give Lerp(a, b, t, out) and Discontinuous(a, b). A Traits object is held, so traits can carry
+	* state (a width, a stride). Owned by one thread.
 	*/
 	template <class T, class Traits = LerpTraits<T>, std::size_t N = 3>
 	class Presented
@@ -106,10 +106,13 @@ namespace Snapshot
 
 		/**
 		* @brief The value at a_present into a_out. Samples before the pair a_present falls in go. Inactive (a_active false) or with one
-		* sample, the newest. Returns true when a_out is the newest sample's value. False with no samples (a_out untouched).
+		* sample, the newest. Returns true when a_out is the newest sample's value, false when it is a blend or there are no samples
+		* (a_out untouched then; Count() tells them apart). a_alpha, when given, gets the pair's factor (1 for the newest).
 		*/
-		bool Evaluate(double a_present, bool a_active, T& a_out)
+		bool Evaluate(double a_present, bool a_active, T& a_out, float* a_alpha = nullptr)
 		{
+			if (a_alpha)
+				*a_alpha = 1.0f;
 			if (!count)
 				return false;
 			if (count < 2 || !a_active) {
@@ -119,11 +122,13 @@ namespace Snapshot
 			if (const std::size_t i = PairStart(time.data(), count, a_present))
 				Drop(i);
 			const float alpha = PairAlpha(a_present, time[0], time[1]);
+			if (a_alpha)
+				*a_alpha = alpha;
 			if (alpha >= 1.0f && count == 2) {
 				a_out = value[1];
 				return true;
 			}
-			a_out = traits.Lerp(value[0], value[1], alpha);
+			traits.Lerp(value[0], value[1], alpha, a_out);
 			return false;
 		}
 
@@ -164,9 +169,10 @@ namespace Snapshot
 		void Drop(std::size_t a_first)
 		{
 			const std::size_t keep = count - a_first;
+			// Swapped, not moved: a slot keeps its storage (a vector's capacity) for the next push.
 			for (std::size_t k = 0; k < keep; ++k) {
 				time[k] = time[k + a_first];
-				value[k] = std::move(value[k + a_first]);
+				std::swap(value[k], value[k + a_first]);
 			}
 			count = keep;
 		}

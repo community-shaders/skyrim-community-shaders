@@ -3330,11 +3330,9 @@ namespace DCLF
 			};
 			if (a_entry.count < 2 || !frame.active)
 				return takeNewest();
-			// The pair whose start is at or before the presentation time. Older samples go.
+			// The pair whose start is at or before the presentation time (Snapshot/Presented.h's rule). Older samples go.
 			const double present = frame.present[clock];
-			std::size_t i = 0;
-			while (i + 2 < a_entry.count && a_entry.time[i + 1] <= present)
-				++i;
+			const std::size_t i = Snapshot::PairStart(a_entry.time.data(), a_entry.count, present);
 			if (i) {
 				const std::size_t keep = a_entry.count - i;
 				std::memmove(a_entry.Sample(0), a_entry.Sample(i), keep * width * sizeof(float));

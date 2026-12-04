@@ -247,13 +247,20 @@ namespace DCLF::Features::TextureTransforms
 					};
 					const double present = input->present.present[static_cast<std::size_t>(Clock::Lane)];
 					if (usable(r[1], *values)) {
-						from = r[1].get();
-						to = values.get();
-						if (present < r[1]->time && usable(r[0], *r[1])) {
-							from = r[0].get();
-							to = r[1].get();
-						}
-						alpha = input->present.Alpha(Clock::Lane, from->time, to->time);
+						// The usable reads oldest first, then the shared pair rule (Snapshot/Presented.h).
+						std::array<const Values*, 3> reads{};
+						std::array<double, 3> times{};
+						std::size_t n = 0;
+						if (usable(r[0], *r[1]))
+							reads[n++] = r[0].get();
+						reads[n++] = r[1].get();
+						reads[n++] = values.get();
+						for (std::size_t k = 0; k < n; ++k)
+							times[k] = reads[k]->time;
+						const std::size_t first = Snapshot::PairStart(times.data(), n, present);
+						from = reads[first];
+						to = reads[first + 1];
+						alpha = Snapshot::PairAlpha(present, from->time, to->time);
 					}
 				}
 			// The same list as the game half's read: entry i is values[i]. Another list: by key, through an index built once per read.

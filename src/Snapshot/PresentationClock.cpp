@@ -215,10 +215,9 @@ namespace Snapshot::PresentationClock
 
 	float Frame::Alpha(Clock a_clock, double a_from, double a_to) const
 	{
-		if (!active || !(a_to > a_from))
+		if (!active)
 			return 1.0f;
-		const double t = (present[static_cast<std::size_t>(a_clock)] - a_from) / (a_to - a_from);
-		return static_cast<float>(std::clamp(t, 0.0, 1.0));
+		return PairAlpha(present[static_cast<std::size_t>(a_clock)], a_from, a_to);
 	}
 
 	double MainTime(const FrameSnapshot& a_snapshot)
