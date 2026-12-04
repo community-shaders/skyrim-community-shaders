@@ -217,7 +217,7 @@ float3 AccumulateLocalLightScattering(
 
 	float phaseG = SharedData::exponentialHeightFogSettings.volumetricFogScatteringDistribution;
 	float3 localScattering = 0.0f.xxx;
-	float shadowNoise = float(Rand4DPCG32(int4(coord, VolumetricFogStateFrameIndexMod8)).w) / float(uint(0xffffffff));
+	float shadowNoise = float(Random::Rand4DPCG32(int4(coord, VolumetricFogStateFrameIndexMod8)).w) / float(uint(0xffffffff));
 	[loop] for (uint lightIndex = 0; lightIndex < lightCount; lightIndex++)
 	{
 		uint clusteredLightIndex = LightLimitFix::lightList[grid.offset + lightIndex];

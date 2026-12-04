@@ -9,17 +9,10 @@
 #endif
 #include "CloudShadows/CloudShadows.hlsli"
 #include "TerrainShadows/TerrainShadows.hlsli"
+#include "Common/DirectionalShadowLightData.hlsli"
 
 namespace AtmosphereShadow
 {
-	struct DirectionalShadowLightData
-	{
-		column_major float4x4 ShadowProj[2];
-		column_major float4x4 InvShadowProj[2];
-		float2 EndSplitDistances;
-		float2 StartSplitDistances;
-	};
-
 #if defined(CS_ORG_BINDLESS) && defined(ORG_HEADER_RESOURCES)
 	// ORG: the pass lists TexDirectShadows (EXTERN) and ApShadowLight (EXTERN_LATCH). The latch holds the light,
 	// then the light count (0 or 1) and a uint the pass may use.

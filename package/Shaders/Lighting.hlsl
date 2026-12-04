@@ -77,45 +77,19 @@ struct LightingOrgDraw
 	uint2 Padding2;
 };
 
-// The draw's FrameBuffer rows (b12, c0-c44), as bound (OrgSceneFrame, below).
-struct OrgSceneFrameRows
-{
-	float4 Rows[45];
-};
-
-// The draw's palettes (Common/Skinned.hlsli): previous frame's 240 rows, then this frame's. Read by row, never loaded whole.
-struct LightingOrgBones
-{
-	float4 Rows[480];
-};
+#	include "Common/OrgSceneDraw.hlsli"
 
 #	define LIGHTING_ORG_RESOURCES(X)                \
 		X(SHARED, ConstantBuffer, Shared, 0)         \
 		X(LATCH, LightingOrgDraw, LightingDraw, 2)   \
-		X(EXTERN_LATCH, LightingOrgBones, Bones, 9) \
+		X(EXTERN_LATCH, OrgSceneBones, Bones, 9)    \
 		X(EXTERN_LATCH, OrgSceneFrameRows, Frame, 12)  \
 		X(UNREAD, Texture2D<float4>, DepthTexture, 17) \
 		X(UNREAD_LATCH, DirectionalShadowLightData, DirectionalShadowLight, 98)
 ORG_PUSH_BLOCK(LIGHTING_ORG_RESOURCES(ORG_HANDLE))
 LIGHTING_ORG_RESOURCES(ORG_RESOURCE)
 
-// FrameBuffer (the engine's VS_PerFrame, b12) as the draw had it bound, latched with it: the shared
-// FrameBuffer's ConstantBuffer view, read in this build's vertex stage, made DXC emit invalid SPIR-V (a Function-storage
-// ConstantBuffer). Common/NamespacedCBuffer.hlsli loads it raw from here instead (ORG_SHARED_FRAMEBUFFER_AT).
-struct OrgSceneFrameAt
-{
-	uint FrameSrv;
-	uint FrameOffset;
-};
-static OrgSceneFrameAt OrgSceneFrame = { OrgHandle_Frame, OrgOffset_Frame };
-#	define ORG_SHARED_FRAMEBUFFER_AT OrgSceneFrame
-
-static ByteAddressBuffer OrgBonesBuffer = ResourceDescriptorHeap[OrgHandle_Bones];
-/** @brief Row a_row of palette a_palette (0 previous, 1 current) of the draw's latched bones. */
-float4 OrgBoneRow(uint a_palette, uint a_row)
-{
-	return asfloat(OrgBonesBuffer.Load4(OrgOffset_Bones + (a_palette * 240 + a_row) * 16));
-}
+#	include "Common/OrgSceneDrawBindings.hlsli"
 
 /** @brief The heap index of texture register a_register: the latched slot below t16, else the null view (CS's registers, read only by the features this build turns off). */
 uint LightingOrgTexture(uint a_register)

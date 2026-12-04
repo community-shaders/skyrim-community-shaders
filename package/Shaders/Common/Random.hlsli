@@ -161,6 +161,22 @@ namespace Random
 		return v;
 	}
 
+	// 4D PCG hash, as UE's Rand4DPCG32 (jcgt.org/published/0009/03/02/).
+	uint4 Rand4DPCG32(int4 p)
+	{
+		uint4 v = uint4(p) * 1664525u + 1013904223u;
+		v.x += v.y * v.w;
+		v.y += v.z * v.x;
+		v.z += v.x * v.y;
+		v.w += v.y * v.z;
+		v ^= v >> 16u;
+		v.x += v.y * v.w;
+		v.y += v.z * v.x;
+		v.z += v.x * v.y;
+		v.w += v.y * v.z;
+		return v;
+	}
+
 	uint iqint3(uint2 x)
 	{
 		uint2 q = 1103515245U * ((x >> 1U) ^ (x.yx));

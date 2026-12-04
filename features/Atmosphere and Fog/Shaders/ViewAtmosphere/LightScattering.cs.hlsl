@@ -71,13 +71,7 @@ cbuffer MediumDispatch : register(b0)
 	uint3 MediumPadding;
 };
 #endif
-struct DirectionalShadowLightData
-{
-	column_major float4x4 ShadowProj[2];
-	column_major float4x4 InvShadowProj[2];
-	float2 EndSplitDistances;
-	float2 StartSplitDistances;
-};
+#include "Common/DirectionalShadowLightData.hlsli"
 ORG_HEADER_SRV(StructuredBuffer<DirectionalShadowLightData>, DirectionalShadowLights, 98)
 
 #if defined(TERRAIN_SHADOWS)
@@ -154,20 +148,6 @@ cbuffer EngineLocalShadowCB : register(b1)
 #	define VolumetricFogHasLocalShadowCache ((ViewAtmosphere::Data[0].flags.z & 64u) != 0u)
 #	define VolumetricFogHasEngineLocalShadows ((ViewAtmosphere::Data[0].flags.z & 128u) != 0u)
 #	define VolumetricFogStateFrameIndexMod8 (SharedData::FrameCount & 7u)
-uint4 Rand4DPCG32(int4 p)
-{
-	uint4 v = uint4(p) * 1664525u + 1013904223u;
-	v.x += v.y * v.w;
-	v.y += v.z * v.x;
-	v.z += v.x * v.y;
-	v.w += v.y * v.z;
-	v ^= v >> 16u;
-	v.x += v.y * v.w;
-	v.y += v.z * v.x;
-	v.z += v.x * v.y;
-	v.w += v.y * v.z;
-	return v;
-}
 namespace ExponentialHeightFog
 {
 	float3 ComputeCellWorldPosition(uint3 coord, float3 offset, out float viewDepth)

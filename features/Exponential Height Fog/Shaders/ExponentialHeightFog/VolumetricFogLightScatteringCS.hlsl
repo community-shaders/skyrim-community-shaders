@@ -8,13 +8,7 @@
 #include "Common/OrgResources.hlsli"
 #include "ExponentialHeightFog/VolumetricFogConstants.hlsli"
 
-struct DirectionalShadowLightData
-{
-	column_major float4x4 ShadowProj[2];
-	column_major float4x4 InvShadowProj[2];
-	float2 EndSplitDistances;
-	float2 StartSplitDistances;
-};
+#include "Common/DirectionalShadowLightData.hlsli"
 
 #define LIGHT_SCATTERING_RESOURCES(X)                                                 \
 	X(SHARED, ConstantBuffer, Shared, 0)                                              \
@@ -104,23 +98,6 @@ LightLimitFix::LocalShadowData EngineLocalShadowAt(uint a_index)
 #endif
 #define SKYLIGHTING_PROBE_REGISTER t50
 #include "Skylighting/Skylighting.hlsli"
-
-// 4D PCG hash matching UE's Rand4DPCG32 (jcgt.org/published/0009/03/02/)
-uint4 Rand4DPCG32(int4 p)
-{
-	uint4 v = uint4(p);
-	v = v * 1664525u + 1013904223u;
-	v.x += v.y * v.w;
-	v.y += v.z * v.x;
-	v.z += v.x * v.y;
-	v.w += v.y * v.z;
-	v ^= (v >> 16u);
-	v.x += v.y * v.w;
-	v.y += v.z * v.x;
-	v.z += v.x * v.y;
-	v.w += v.y * v.z;
-	return v;
-}
 
 // The largest history value the scattering keeps. Above it the integrated volume, in half floats, would overflow.
 static const float kMaxHistoryValue = 65504.0f;
@@ -251,7 +228,7 @@ float2 FixupHistoryUV(float2 uv, float previousCellDepth, out bool validHistory)
 		// Per-voxel random noise matching UE's LightScatteringCS:
 		// Rand4DPCG32(int4(GridCoordinate.xyz, StateFrameIndexMod8 + 8 * SampleIndex))
 		// This decorrelates the jitter pattern across voxels, preventing coherent temporal artifacts
-		uint3 Rand32Bits = Rand4DPCG32(int4(dispatchID.xyz, VolumetricFogStateFrameIndexMod8 + 8 * sampleIndex)).xyz;
+		uint3 Rand32Bits = Random::Rand4DPCG32(int4(dispatchID.xyz, VolumetricFogStateFrameIndexMod8 + 8 * sampleIndex)).xyz;
 		float3 Rand3D = (float3(Rand32Bits) / float(uint(0xffffffff))) * 2.0f - 1.0f;
 		float3 cellOffset = VolumetricFogFrameJitterOffsets[sampleIndex].xyz + VolumetricFogSampleJitterMultiplier * Rand3D;
 

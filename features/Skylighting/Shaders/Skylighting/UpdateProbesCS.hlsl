@@ -3,13 +3,7 @@
 #define ORG_SHARED_CONSTANTS
 #include "Common/OrgResources.hlsli"
 
-struct DirectionalShadowLightData
-{
-	column_major float4x4 ShadowProj[2];
-	column_major float4x4 InvShadowProj[2];
-	float2 EndSplitDistances;
-	float2 StartSplitDistances;
-};
+#include "Common/DirectionalShadowLightData.hlsli"
 
 // The directional shadow data, which D3D11 reads from Deferred's structured buffer at t2. The ORG build
 // reads it from a latch, stored as float4 columns so no load depends on matrix packing. FXC drops the
