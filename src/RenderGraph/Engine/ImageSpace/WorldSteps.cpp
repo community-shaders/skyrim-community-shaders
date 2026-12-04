@@ -1,3 +1,8 @@
+// The RenderWorld scopes as CS passes, wherever the deferred+water stage runs.
+//
+// The reflections, SAO, snow pass and water blend are passes CS declares here from its ports of the effect shaders.
+// The engine's draw is withheld. Its hook only stages the constants the engine computed (TakeWorldStep).
+
 #include "RenderGraph/Engine/ImageSpace/WorldSteps.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Core.h"
@@ -137,13 +142,207 @@ namespace RenderGraph::Engine::ImageSpace
 					a_rows[row / 64] |= 1ull << (row % 64);
 		}
 
-		/**
-		* @brief The scopes and water blend clients' registrations for a_build's key, in Main::RenderWorld's order. Their declarations
-		* register them when the revision starts, and the revision switches their builds in. Render thread.
-		*/
-		void BuildWorldSteps(WorldBuild& a_build)
+		/** @brief One world step before its spec is made, and whether it is the water blend client's. */
+		struct WorldStep
 		{
-			auto& state = IS();
+			bool water = false;
+			StepKey key;
+			StepDesc desc;
+		};
+
+		/** @brief The world steps for a build, in Main::RenderWorld's order. Each Add appends one scope's steps. */
+		class WorldStepList
+		{
+		public:
+			explicit WorldStepList(const WorldBuild& a_build) :
+				world(World()), key(a_build.key), build(a_build) {}
+
+			/** @brief The reflections pass: the SSR mask downsample (raster or compute), the ray march and its blur. */
+			void AddReflections()
+			{
+				for (std::uint16_t p = 0; p < 2; ++p) {
+					StepDesc d{ .name = fmt::format("ssr.downsample.n{}", p), .output = Owned(world.ssrMask), .area = StepArea::Render };
+					d.inputs[0] = Normals(p);
+					d.samplers[0] = { 4, 1 };
+					Add(WorldScope::Reflections, E::ISDownsampleIgnoreBrightest, Variant::Parity(p), std::move(d));
+				}
+				// At divider 4 the compute form replaces it (AE 107146): u0 the mask target, t0 the normals, 4 samples, no jitter compensation.
+				// The engine's ray march then still reads the normals, so nothing reads what it writes.
+				for (std::uint16_t p = 0; p < 2; ++p) {
+					StepDesc d{ .name = fmt::format("ssr.downsample.cs.n{}", p), .output = Owned(world.ssrMask) };
+					d.inputs[0] = Normals(p);
+					d.samplers[0] = { 4, 1 };
+					Add(WorldScope::Reflections, E::ISDownsampleIgnoreBrightestCS, Variant::Parity(p), std::move(d));
+				}
+				for (std::uint16_t v = 0; v < 3; ++v) {
+					StepDesc d{ .name = v == 2 ? std::string("ssr.raymarch.mask") : fmt::format("ssr.raymarch.n{}", v), .output = Engine(T::kSSR_RAW), .area = StepArea::Render };
+					d.inputs[0] = v == 2 ? Owned(world.ssrMask) : Normals(v);
+					d.inputs[1] = Engine(T::kMAIN);
+					d.inputs[2] = mainDepth;
+					d.inputs[3] = Engine(T::kMAIN_ONLY_ALPHA);
+					d.inputs[4] = reflections;
+					d.samplers[1] = { 0, 1 };
+					d.samplers[3] = { 0, 1 };
+					d.permutation = key.ssr ? kSsrPermutation : 0u;
+					Add(WorldScope::Reflections, E::ISReflectionsRayTracing, v == 2 ? Variant::kRayMarchMask : Variant::Parity(v), std::move(d));
+				}
+				{
+					StepDesc h{ .name = "ssr.blur.h", .output = Engine(T::kSSR_BLURRED0) };
+					h.inputs[0] = Engine(T::kSSR_RAW);
+					Add(WorldScope::Reflections, E::ISReflectionBlurHCS, 0, std::move(h));
+					StepDesc v{ .name = "ssr.blur.v", .output = Engine(T::kSSR) };
+					v.inputs[0] = Engine(T::kSSR_BLURRED0);
+					Add(WorldScope::Reflections, E::ISReflectionBlurVCS, 0, std::move(v));
+				}
+			}
+
+			/** @brief RenderSSAO's first call: camera Z, the minify levels, the raw AO and its blur. */
+			void AddSao()
+			{
+				// RenderSSAO's first call. kSAO_CAMERAZ stays an engine target because Upscaling's depth upscale writes it too.
+				// Levels are point filtered up to level 4 and linear after, as RenderSSAO sets.
+				{
+					StepDesc d{ .name = "sao.cameraz", .output = Engine(T::kSAO_CAMERAZ, 0), .area = StepArea::Render };
+					d.inputs[0] = depthCopy;
+					Add(WorldScope::Ssao, E::ISSAOCameraZ, 0, std::move(d));
+				}
+				for (std::uint32_t level = 1; level < build.saoLevels && level <= kMaxMip; ++level) {
+					for (const bool contrast : { false, true }) {
+						if (contrast && level != build.contrastLevel)
+							continue;
+						StepDesc d{ .name = fmt::format("sao.minify{}{}", contrast ? ".contrast" : "", level), .output = Engine(T::kSAO_CAMERAZ, level) };
+						d.inputs[0] = Engine(T::kSAO_CAMERAZ, level - 1);
+						d.samplers[0] = { 0, static_cast<std::uint8_t>(level > 4 ? 1 : 0) };
+						Add(WorldScope::Ssao, contrast ? E::ISMinifyContrast : E::ISMinify, static_cast<std::uint16_t>(level), std::move(d));
+					}
+				}
+				// Variant bit 0 is the normals parity, bit 1 the history written. The temporal form reads the other history.
+				for (const bool temporal : { true, false })
+					for (std::uint16_t h = 0; h < 2; ++h)
+						for (std::uint16_t p = 0; p < 2; ++p) {
+							StepDesc d{ .name = fmt::format("sao.rawao{}.h{}.n{}", temporal ? "" : ".notemporal", h, p), .output = Owned(world.saoHistory[h]), .area = StepArea::Render };
+							d.inputs[0] = Engine(T::kSAO_CAMERAZ);
+							d.inputs[1] = Normals(p);
+							if (temporal)
+								d.inputs[2] = Owned(world.saoHistory[1 - h]);
+							d.inputs[3] = Engine(T::kMOTION_VECTOR);
+							d.samplers[0] = { 0, 2 };
+							d.samplers[1] = { 0, 1 };
+							d.samplers[2] = { 0, 1 };
+							d.samplers[3] = { 0, 1 };
+							Add(WorldScope::Ssao, temporal ? E::ISSAORawAO : E::ISSAORawAONoTemporal, Variant::SaoRawAo(p, h), std::move(d));
+						}
+				for (std::uint16_t h = 0; h < 2; ++h) {
+					StepDesc d{ .name = fmt::format("sao.blur.h{}", h), .output = Owned(world.saoTemp), .area = StepArea::Render };
+					d.inputs[0] = Owned(world.saoHistory[h]);
+					d.samplers[0] = { 0, 3 };
+					Add(WorldScope::Ssao, E::ISSAOBlurH, Variant::SaoBlurH(h), std::move(d));
+				}
+				{
+					StepDesc d{ .name = "sao.blur.v", .output = Owned(world.sao), .area = StepArea::Render };
+					d.inputs[0] = Owned(world.saoTemp);
+					d.samplers[0] = { 0, 3 };
+					Add(WorldScope::Ssao, E::ISSAOBlurV, 0, std::move(d));
+				}
+			}
+
+			/** @brief The snow pass, or its copy of kMAIN into kSNOW_SWAP. */
+			void AddSnow()
+			{
+				// The snow pass (SE 0x1412ee8d0) or a copy of kMAIN into kSNOW_SWAP. No test scene reaches the snow pass.
+				{
+					StepDesc d{ .name = "snow.sss", .output = Engine(T::kSNOW_SWAP) };
+					d.inputs[0] = Engine(T::kSAO_CAMERAZ, 0);
+					d.inputs[1] = Engine(T::kMAIN);
+					d.inputs[2] = Engine(T::kSNOW_SPECALPHA);
+					d.samplers[0] = { 0, 1 };
+					d.samplers[1] = { 0, 1 };
+					Add(WorldScope::Snow, E::ISSnowSSS, 0, std::move(d));
+					StepDesc c{ .name = "snow.copy", .output = Engine(T::kSNOW_SWAP) };
+					c.inputs[0] = Engine(T::kMAIN);
+					Add(WorldScope::Snow, E::ISCopySubRegionCS, 0, std::move(c));
+				}
+			}
+
+			/** @brief RenderSSAO's second call: the composite into kMAIN, of each form, or its copy. */
+			void AddComposite()
+			{
+				// The composite into kMAIN. Form 3, with neither SAO nor fog, is a copy.
+				// Variant: form in the high byte, blur in bit 1, normals parity in bit 0.
+				constexpr std::array<E::ImageSpaceEffectEnum, 3> kComposite{ E::ISSAOCompositeSAO, E::ISSAOCompositeSAOFog, E::ISSAOCompositeFog };
+				for (std::uint16_t form = 0; form < 3; ++form)
+					for (std::uint16_t blur = 0; blur < 2; ++blur)
+						for (std::uint16_t p = 0; p < 2; ++p) {
+							StepDesc d{ .name = fmt::format("sao.composite{}{}.n{}", form, blur ? ".blurred" : "", p), .output = Engine(T::kMAIN), .area = StepArea::Render };
+							d.inputs[0] = Engine(T::kSNOW_SWAP);
+							d.inputs[1] = Owned(world.sao);
+							d.inputs[2] = depthCopy;
+							d.inputs[3] = Normals(p);
+							d.inputs[4] = Engine(T::kSNOW_SPECALPHA);
+							d.inputs[5] = Engine(T::kSHADOW_MASK);
+							d.inputs[6] = Engine(blur ? T::kSSR : T::kSSR_RAW);
+							d.samplers[6] = { 0, 1 };
+							Add(WorldScope::SsaoComposite, kComposite[form], Variant::SaoComposite(form, blur != 0, p), std::move(d));
+						}
+				{
+					StepDesc d{ .name = "sao.composite.copy", .output = Engine(T::kMAIN), .area = StepArea::Render };
+					d.inputs[0] = Engine(T::kSNOW_SWAP);
+					Add(WorldScope::SsaoComposite, E::ISCopy, Variant::kSaoCompositeCopy, std::move(d));
+				}
+			}
+
+			/** @brief The water blend of each history parity, the water client's. */
+			void AddWaterBlend()
+			{
+				// The engine alternates kWATER_1 and kWATER_2 by frame counter. Odd parity writes kWATER_2 and reads kWATER_1.
+				// These stay engine targets because the skeleton's clears and the deferred path name them.
+				for (std::uint16_t h = 0; h < 2; ++h) {
+					StepDesc d{ .name = fmt::format("water.blend.h{}", h), .output = Engine(T::kMAIN), .output1 = Engine(h ? T::kWATER_2 : T::kWATER_1), .area = StepArea::Render };
+					d.inputs[0] = Engine(T::kRAW_WATER);
+					d.inputs[1] = Engine(h ? T::kWATER_1 : T::kWATER_2);
+					d.inputs[2] = Engine(T::kMOTION_VECTOR);
+					d.inputs[3] = mainDepth;
+					d.inputs[4] = Normals(h ? 0 : 1);
+					d.samplers[1] = { 0, 1 };
+					Add(WorldScope::WaterBlend, E::ISWaterBlend, Variant::Parity(h), std::move(d));
+				}
+			}
+
+			std::vector<WorldStep> steps;
+
+		private:
+			using E = Effects;
+			using T = RE::RENDER_TARGET;
+
+			static StepTexture Engine(T a_target, std::uint32_t a_mip = AnchorPasses::kAllMips)
+			{
+				return StepTexture::Engine(a_mip == AnchorPasses::kAllMips ? static_cast<std::int32_t>(a_target) : WithMip(static_cast<std::int32_t>(a_target), a_mip));
+			}
+
+			static StepTexture Normals(std::uint32_t a_parity) { return Engine(a_parity ? T::kNORMAL_TAAMASK_SSRMASK_SWAP : T::kNORMAL_TAAMASK_SSRMASK); }
+
+			static StepTexture Owned(const OwnedTarget& a_target) { return StepTexture::Owned(a_target); }
+
+			void Add(WorldScope a_scope, E::ImageSpaceEffectEnum a_effect, std::uint16_t a_variant, StepDesc a_desc)
+			{
+				a_desc.effect = a_effect;
+				steps.push_back({ a_scope == WorldScope::WaterBlend, { a_scope, a_effect, a_variant }, std::move(a_desc) });
+			}
+
+			const WorldSteps& world;
+			const WorldKey& key;
+			const WorldBuild& build;
+			const StepTexture mainDepth = StepTexture::Engine(kDepthInput | 0);
+			const StepTexture depthCopy = StepTexture::Engine(kDepthInput | 7);    // RenderSSAO's t0 is depth target 7
+			const StepTexture reflections = StepTexture::Engine(kCubeInput | 0);  // CS binds it with its own sampler
+		};
+
+		/**
+		* @brief The sizes and textures a world build is made for: the revision's kMAIN, the SAO levels and contrast level, the
+		* registration's transient textures and the kept textures' extents.
+		*/
+		void MakeWorldTargets(WorldBuild& a_build)
+		{
 			auto& world = World();
 			const auto& a_key = a_build.key;
 			// kMAIN as the revision this build is for makes it: the engine's records and the import keep the adopted size until then.
@@ -157,210 +356,78 @@ namespace RenderGraph::Engine::ImageSpace
 			KeptExtentLike(world.sao, RE::RENDER_TARGET::kSAO);
 			for (auto& history : world.saoHistory)
 				KeptExtentLike(history, RE::RENDER_TARGET::kSAO_RAWAO);
+		}
 
-			using E = Effects;
-			using T = RE::RENDER_TARGET;
-			const auto engine = [](T a_target, std::uint32_t a_mip = AnchorPasses::kAllMips) {
-				return StepTexture::Engine(a_mip == AnchorPasses::kAllMips ? static_cast<std::int32_t>(a_target) : WithMip(static_cast<std::int32_t>(a_target), a_mip));
-			};
-			const auto normals = [&](std::uint32_t a_parity) { return engine(a_parity ? T::kNORMAL_TAAMASK_SSRMASK_SWAP : T::kNORMAL_TAAMASK_SSRMASK); };
-			const auto mainDepth = StepTexture::Engine(kDepthInput | 0);
-			const auto depthCopy = StepTexture::Engine(kDepthInput | 7);          // RenderSSAO's t0 is depth target 7
-			const auto reflections = StepTexture::Engine(kCubeInput | 0);         // CS binds it with its own sampler
-			const auto owned = [](const OwnedTarget& a_target) { return StepTexture::Owned(a_target); };
-
-			struct Pending
-			{
-				bool water = false;
-				StepKey key;
-				StepDesc desc;
-			};
-			std::vector<Pending> steps;
-			const auto add = [&](WorldScope a_scope, E::ImageSpaceEffectEnum a_effect, std::uint16_t a_variant, StepDesc a_desc) {
-				a_desc.effect = a_effect;
-				steps.push_back({ a_scope == WorldScope::WaterBlend, { a_scope, a_effect, a_variant }, std::move(a_desc) });
-			};
-
-			for (std::uint16_t p = 0; p < 2; ++p) {
-				StepDesc d{ .name = fmt::format("ssr.downsample.n{}", p), .output = owned(world.ssrMask), .area = StepArea::Render };
-				d.inputs[0] = normals(p);
-				d.samplers[0] = { 4, 1 };
-				add(WorldScope::Reflections, E::ISDownsampleIgnoreBrightest, Variant::Parity(p), std::move(d));
-			}
-			// At divider 4 the compute form replaces it (AE 107146): u0 the mask target, t0 the normals, 4 samples, no jitter compensation.
-			// The engine's ray march then still reads the normals, so nothing reads what it writes.
-			for (std::uint16_t p = 0; p < 2; ++p) {
-				StepDesc d{ .name = fmt::format("ssr.downsample.cs.n{}", p), .output = owned(world.ssrMask) };
-				d.inputs[0] = normals(p);
-				d.samplers[0] = { 4, 1 };
-				add(WorldScope::Reflections, E::ISDownsampleIgnoreBrightestCS, Variant::Parity(p), std::move(d));
-			}
-			for (std::uint16_t v = 0; v < 3; ++v) {
-				StepDesc d{ .name = v == 2 ? std::string("ssr.raymarch.mask") : fmt::format("ssr.raymarch.n{}", v), .output = engine(T::kSSR_RAW), .area = StepArea::Render };
-				d.inputs[0] = v == 2 ? owned(world.ssrMask) : normals(v);
-				d.inputs[1] = engine(T::kMAIN);
-				d.inputs[2] = mainDepth;
-				d.inputs[3] = engine(T::kMAIN_ONLY_ALPHA);
-				d.inputs[4] = reflections;
-				d.samplers[1] = { 0, 1 };
-				d.samplers[3] = { 0, 1 };
-				d.permutation = a_key.ssr ? kSsrPermutation : 0u;
-				add(WorldScope::Reflections, E::ISReflectionsRayTracing, v == 2 ? Variant::kRayMarchMask : Variant::Parity(v), std::move(d));
-			}
-			{
-				StepDesc h{ .name = "ssr.blur.h", .output = engine(T::kSSR_BLURRED0) };
-				h.inputs[0] = engine(T::kSSR_RAW);
-				add(WorldScope::Reflections, E::ISReflectionBlurHCS, 0, std::move(h));
-				StepDesc v{ .name = "ssr.blur.v", .output = engine(T::kSSR) };
-				v.inputs[0] = engine(T::kSSR_BLURRED0);
-				add(WorldScope::Reflections, E::ISReflectionBlurVCS, 0, std::move(v));
-			}
-
-			// RenderSSAO's first call. kSAO_CAMERAZ stays an engine target because Upscaling's depth upscale writes it too.
-			// Levels are point filtered up to level 4 and linear after, as RenderSSAO sets.
-			{
-				StepDesc d{ .name = "sao.cameraz", .output = engine(T::kSAO_CAMERAZ, 0), .area = StepArea::Render };
-				d.inputs[0] = depthCopy;
-				add(WorldScope::Ssao, E::ISSAOCameraZ, 0, std::move(d));
-			}
-			for (std::uint32_t level = 1; level < a_build.saoLevels && level <= kMaxMip; ++level) {
-				for (const bool contrast : { false, true }) {
-					if (contrast && level != a_build.contrastLevel)
-						continue;
-					StepDesc d{ .name = fmt::format("sao.minify{}{}", contrast ? ".contrast" : "", level), .output = engine(T::kSAO_CAMERAZ, level) };
-					d.inputs[0] = engine(T::kSAO_CAMERAZ, level - 1);
-					d.samplers[0] = { 0, static_cast<std::uint8_t>(level > 4 ? 1 : 0) };
-					add(WorldScope::Ssao, contrast ? E::ISMinifyContrast : E::ISMinify, static_cast<std::uint16_t>(level), std::move(d));
-				}
-			}
-			// Variant bit 0 is the normals parity, bit 1 the history written. The temporal form reads the other history.
-			for (const bool temporal : { true, false })
-				for (std::uint16_t h = 0; h < 2; ++h)
-					for (std::uint16_t p = 0; p < 2; ++p) {
-						StepDesc d{ .name = fmt::format("sao.rawao{}.h{}.n{}", temporal ? "" : ".notemporal", h, p), .output = owned(world.saoHistory[h]), .area = StepArea::Render };
-						d.inputs[0] = engine(T::kSAO_CAMERAZ);
-						d.inputs[1] = normals(p);
-						if (temporal)
-							d.inputs[2] = owned(world.saoHistory[1 - h]);
-						d.inputs[3] = engine(T::kMOTION_VECTOR);
-						d.samplers[0] = { 0, 2 };
-						d.samplers[1] = { 0, 1 };
-						d.samplers[2] = { 0, 1 };
-						d.samplers[3] = { 0, 1 };
-						add(WorldScope::Ssao, temporal ? E::ISSAORawAO : E::ISSAORawAONoTemporal, Variant::SaoRawAo(p, h), std::move(d));
-					}
-			for (std::uint16_t h = 0; h < 2; ++h) {
-				StepDesc d{ .name = fmt::format("sao.blur.h{}", h), .output = owned(world.saoTemp), .area = StepArea::Render };
-				d.inputs[0] = owned(world.saoHistory[h]);
-				d.samplers[0] = { 0, 3 };
-				add(WorldScope::Ssao, E::ISSAOBlurH, Variant::SaoBlurH(h), std::move(d));
-			}
-			{
-				StepDesc d{ .name = "sao.blur.v", .output = owned(world.sao), .area = StepArea::Render };
-				d.inputs[0] = owned(world.saoTemp);
-				d.samplers[0] = { 0, 3 };
-				add(WorldScope::Ssao, E::ISSAOBlurV, 0, std::move(d));
-			}
-
-			// The snow pass (SE 0x1412ee8d0) or a copy of kMAIN into kSNOW_SWAP. No test scene reaches the snow pass.
-			{
-				StepDesc d{ .name = "snow.sss", .output = engine(T::kSNOW_SWAP) };
-				d.inputs[0] = engine(T::kSAO_CAMERAZ, 0);
-				d.inputs[1] = engine(T::kMAIN);
-				d.inputs[2] = engine(T::kSNOW_SPECALPHA);
-				d.samplers[0] = { 0, 1 };
-				d.samplers[1] = { 0, 1 };
-				add(WorldScope::Snow, E::ISSnowSSS, 0, std::move(d));
-				StepDesc c{ .name = "snow.copy", .output = engine(T::kSNOW_SWAP) };
-				c.inputs[0] = engine(T::kMAIN);
-				add(WorldScope::Snow, E::ISCopySubRegionCS, 0, std::move(c));
-			}
-
-			// The composite into kMAIN. Form 3, with neither SAO nor fog, is a copy.
-			// Variant: form in the high byte, blur in bit 1, normals parity in bit 0.
-			constexpr std::array<E::ImageSpaceEffectEnum, 3> kComposite{ E::ISSAOCompositeSAO, E::ISSAOCompositeSAOFog, E::ISSAOCompositeFog };
-			for (std::uint16_t form = 0; form < 3; ++form)
-				for (std::uint16_t blur = 0; blur < 2; ++blur)
-					for (std::uint16_t p = 0; p < 2; ++p) {
-						StepDesc d{ .name = fmt::format("sao.composite{}{}.n{}", form, blur ? ".blurred" : "", p), .output = engine(T::kMAIN), .area = StepArea::Render };
-						d.inputs[0] = engine(T::kSNOW_SWAP);
-						d.inputs[1] = owned(world.sao);
-						d.inputs[2] = depthCopy;
-						d.inputs[3] = normals(p);
-						d.inputs[4] = engine(T::kSNOW_SPECALPHA);
-						d.inputs[5] = engine(T::kSHADOW_MASK);
-						d.inputs[6] = engine(blur ? T::kSSR : T::kSSR_RAW);
-						d.samplers[6] = { 0, 1 };
-						add(WorldScope::SsaoComposite, kComposite[form], Variant::SaoComposite(form, blur != 0, p), std::move(d));
-					}
-			{
-				StepDesc d{ .name = "sao.composite.copy", .output = engine(T::kMAIN), .area = StepArea::Render };
-				d.inputs[0] = engine(T::kSNOW_SWAP);
-				add(WorldScope::SsaoComposite, E::ISCopy, Variant::kSaoCompositeCopy, std::move(d));
-			}
-
-			// The engine alternates kWATER_1 and kWATER_2 by frame counter. Odd parity writes kWATER_2 and reads kWATER_1.
-			// These stay engine targets because the skeleton's clears and the deferred path name them.
-			for (std::uint16_t h = 0; h < 2; ++h) {
-				StepDesc d{ .name = fmt::format("water.blend.h{}", h), .output = engine(T::kMAIN), .output1 = engine(h ? T::kWATER_2 : T::kWATER_1), .area = StepArea::Render };
-				d.inputs[0] = engine(T::kRAW_WATER);
-				d.inputs[1] = engine(h ? T::kWATER_1 : T::kWATER_2);
-				d.inputs[2] = engine(T::kMOTION_VECTOR);
-				d.inputs[3] = mainDepth;
-				d.inputs[4] = normals(h ? 0 : 1);
-				d.samplers[1] = { 0, 1 };
-				add(WorldScope::WaterBlend, E::ISWaterBlend, Variant::Parity(h), std::move(d));
-			}
-
+		/** @brief The scopes client's (a_water false) or the water blend client's registration in a_build from a_steps. */
+		void RegisterWorldPart(WorldBuild& a_build, bool a_water, const std::vector<WorldStep>& a_steps)
+		{
+			auto& state = IS();
 			const auto& table = a_build.table;
-			for (const bool water : { false, true }) {
-				const auto p = static_cast<std::uint8_t>(water ? 1 : 0);
-				const auto partIndex = static_cast<std::size_t>(water ? PostPart::WorldWater : PostPart::WorldScopes);
-				auto& client = state.post[partIndex];
-				client.batch.clear();
-				auto& part = table->parts[p];
-				// Each client of a stage has its own rows. The water client's follow the scopes'.
-				if (water)
-					part.rowBase = table->parts[0].count;
-				std::vector<FrameAnchors::PassDesc> passes;
-				for (auto& step : steps) {
-					if (step.water != water)
-						continue;
-					std::string error;
-					auto spec = MakeStepSpec(step.desc, part.count, error);
-					if (!spec) {
-						logger::info("[ORG] ImageSpace: world step {} has no pass ({})", step.desc.name, error);
-						continue;
-					}
-					const auto entry = AddStep(*table, p, step.key, spec);
-					if (entry == kGateEntries) {
-						logger::error("[ORG] ImageSpace: the world steps do not fit a stage's rows; {} has no pass", step.desc.name);
-						continue;
-					}
-					passes.push_back(StepPassDesc(table, p, entry, client, spec));
+			const bool water = a_water;
+			const auto p = static_cast<std::uint8_t>(water ? 1 : 0);
+			const auto partIndex = static_cast<std::size_t>(water ? PostPart::WorldWater : PostPart::WorldScopes);
+			auto& client = state.post[partIndex];
+			client.batch.clear();
+			auto& part = table->parts[p];
+			// Each client of a stage has its own rows. The water client's follow the scopes'.
+			if (water)
+				part.rowBase = table->parts[0].count;
+			std::vector<FrameAnchors::PassDesc> passes;
+			for (const auto& step : a_steps) {
+				if (step.water != water)
+					continue;
+				std::string error;
+				auto spec = MakeStepSpec(step.desc, part.count, error);
+				if (!spec) {
+					logger::info("[ORG] ImageSpace: world step {} has no pass ({})", step.desc.name, error);
+					continue;
 				}
-				auto desc = PartClientDesc(partIndex, std::move(passes));
-				desc.registerResources = [water](org::RenderGraph& a_graph) {
-					if (water)
-						return;
-					const auto& current = World();
-					// Only targets kept across frames.
-					for (const auto* target : { &current.sao, &current.saoHistory[0], &current.saoHistory[1] })
-						if (*target)
-							target->texture->Register(a_graph);
-				};
-				// Rows read the registration's own table, never a newer one's.
-				const std::shared_ptr<const StepTable<2>> rows = table;
-				if (water)
-					desc.rows = [rows](std::array<std::uint64_t, 4>& a_rows) { WorldWaterRows(rows->parts[1], a_rows); };
-				else
-					desc.rows = [rows](std::array<std::uint64_t, 4>& a_rows) { WorldScopeRows(rows->parts[0], a_rows); };
-				desc.repeats = true;
-				desc.segmentOnly = FrameAnchors::NamedByStage(client.id);
-				// An empty client is no client. Its declaration then registers none.
-				if (!desc.passes.empty())
-					a_build.descs[p] = std::move(desc);
+				const auto entry = AddStep(*table, p, step.key, spec);
+				if (entry == kGateEntries) {
+					logger::error("[ORG] ImageSpace: the world steps do not fit a stage's rows; {} has no pass", step.desc.name);
+					continue;
+				}
+				passes.push_back(StepPassDesc(table, p, entry, client, spec));
 			}
+			auto desc = PartClientDesc(partIndex, std::move(passes));
+			desc.registerResources = [water](org::RenderGraph& a_graph) {
+				if (water)
+					return;
+				const auto& current = World();
+				// Only targets kept across frames.
+				for (const auto* target : { &current.sao, &current.saoHistory[0], &current.saoHistory[1] })
+					if (*target)
+						target->texture->Register(a_graph);
+			};
+			// Rows read the registration's own table, never a newer one's.
+			const std::shared_ptr<const StepTable<2>> rows = table;
+			if (water)
+				desc.rows = [rows](std::array<std::uint64_t, 4>& a_rows) { WorldWaterRows(rows->parts[1], a_rows); };
+			else
+				desc.rows = [rows](std::array<std::uint64_t, 4>& a_rows) { WorldScopeRows(rows->parts[0], a_rows); };
+			desc.repeats = true;
+			desc.segmentOnly = FrameAnchors::NamedByStage(client.id);
+			// An empty client is no client. Its declaration then registers none.
+			if (!desc.passes.empty())
+				a_build.descs[p] = std::move(desc);
+		}
+
+		/**
+		* @brief The scopes and water blend clients' registrations for a_build's key, in Main::RenderWorld's order. Their declarations
+		* register them when the revision starts, and the revision switches their builds in. Render thread.
+		*/
+		void BuildWorldSteps(WorldBuild& a_build)
+		{
+			MakeWorldTargets(a_build);
+			WorldStepList list(a_build);
+			list.AddReflections();
+			list.AddSao();
+			list.AddSnow();
+			list.AddComposite();
+			list.AddWaterBlend();
+			for (const bool water : { false, true })
+				RegisterWorldPart(a_build, water, list.steps);
+			const auto& table = a_build.table;
 			logger::info("[ORG] ImageSpace: the RenderWorld scopes are CS passes: {} scope passes ({} SAO levels, contrast level {}), {} water blend passes, for {}x{} "
 						 "(render-size viewports latched per draw), built for the revision starting now",
 				table->parts[0].count, a_build.saoLevels, a_build.contrastLevel, table->parts[1].count, a_build.width, a_build.height);
