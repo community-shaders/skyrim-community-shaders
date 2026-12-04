@@ -3093,3 +3093,16 @@ pushes until the user is back.
      wall 1-3. Director merge 9b398e11a (defects-doc conflict: dropped the fixed entries, kept the open ones). Merge check
      (targeted): build, non-unity build, native-vulkan clouds-water (no blotches; looked at), native-d3d12 river-match, guest
      river (shoreline clean; looked at); passed.
+401. **dynresize: end-of-frame effects draw in the dynamic-resolution part during a drag** ([dynresize.md](dynresize.md)).
+     With the SDK upscaler suspended (window sized or moved), the engine's ISUpsampleDynamicResolution stands in, and the
+     end-of-frame shaders that scale UVs by the dynamic-resolution ratios (tonemap blend, ISCopy, refraction, world map, DoF,
+     radial blur, double vision) draw on D3D11 in the dynamic-resolution viewport (RenderEndOfFrameEffects' UpdateViewPort).
+     The graph drew them over the whole target, so each stretched the image 1.5x before the upsample (drag-still at 1.5^3). New
+     StepArea::Dynamic: a latched viewport using the ratios while dynamic resolution is unlocked and the whole output while
+     locked (normal upscaler frames are locked, unchanged); native composites follow the selector they write
+     (NativeStep::dynamicViewport). A gated pre-copy (image to scratch) before a Dynamic scratch writer fills the transient
+     scratch around the part, only in frames where it draws a partial viewport (without it, black or blue-tinted frames).
+     drag-still matches D3D11 in guest, native Vulkan and native D3D12; guest tabout-drag too. Open: native frames during a size
+     change show the render-size image top-left with grey around (lead nativeresize). Director merge 687d330de (defects-doc
+     conflict: kept both fixed entries). Merge check (targeted): build, non-unity build, native-vulkan drag-still (dragging
+     framed as dragged; looked at), guest and native-d3d12 quick; passed.
