@@ -2,7 +2,6 @@
 #include "Snapshot/EngineReads.h"
 #include "Utils/Logging.h"
 
-#include "RenderGraph/Switches.h"
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
@@ -1156,10 +1155,8 @@ void ORGPostProcessing::BeforeTonemap(const RenderGraph::Engine::TonemapTargets&
 
 	// As PreProcess (#3199): with linear lighting Composite ends with Color Grading's LUT, or, with no grading and nothing after it,
 	// with the output conversion into kMAIN. Color Grading then only bakes its LUT, so it builds before Composite, which reads it.
-	// CS_PP_FUSION=0 keeps the separate passes, to compare.
-	static const bool fusionOn = !Switches::Off("CS_PP_FUSION");
 	auto fusion = ORGPostChain::Fusion::None;
-	if (const auto composite = std::ranges::find(order, Index::Composite); fusionOn && linear && composite != order.end()) {
+	if (const auto composite = std::ranges::find(order, Index::Composite); linear && composite != order.end()) {
 		// Color Grading is the only effect between Composite and the effects after grading.
 		if (const auto grading = std::ranges::find(order, Index::ColorGrading); grading != order.end()) {
 			if (!pp.GetPipelineFeature<ColorGrading>(Index::ColorGrading)->settings.skipLUT) {
