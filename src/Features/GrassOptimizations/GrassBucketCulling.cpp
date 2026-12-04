@@ -1,16 +1,20 @@
 #include "Features/GrassOptimizations.h"
 #include "Profiler.h"
+#include "Utils/WorldCamera.h"
 
-void GrassOptimizations::CullGrass(const RE::NiCamera* camera)
+void GrassOptimizations::CullGrass(const RE::NiCamera* camera, const RE::NiPoint3& eyePosition)
 {
 	auto* ctx = globals::d3d::context;
 
+	// Cull from the PerFrame eye position so the CPU frustum matches the GPU view-projection.
+	RE::NiTransform cullTransform = camera->world;
+	cullTransform.translate = eyePosition;
+
 	RE::NiFrustumPlanes frustum{};
 	constexpr float frustumEdgePadding = 128.0f;
-	Util::ComputeFrustumPlanes(frustum, camera->GetRuntimeData2().viewFrustum, camera->world, frustumEdgePadding);
+	Util::ComputeFrustumPlanes(frustum, camera->GetRuntimeData2().viewFrustum, cullTransform, frustumEdgePadding);
 
-	const RE::NiPoint3 cameraTranslation = camera->world.translate;
-	const __m128 cameraPosition = _mm_setr_ps(cameraTranslation.x, cameraTranslation.y, cameraTranslation.z, 0.0f);
+	const __m128 cameraPosition = _mm_setr_ps(eyePosition.x, eyePosition.y, eyePosition.z, 0.0f);
 
 	FrustumSoA frustumSoA;
 	BuildFrustumSoA(frustumSoA, frustum);
@@ -46,7 +50,7 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera)
 
 	const auto& rotate = camera->world.rotate;
 	cullForward = { rotate.entry[0][0], rotate.entry[1][0], rotate.entry[2][0] };
-	cullForwardDotEye = cullForward.Dot(cameraTranslation);
+	cullForwardDotEye = cullForward.Dot(eyePosition);
 	cullPixelsPerRadius = !viewFrustum.bOrtho && settings.MinPixelSize > 0.0f ? params.projScale / settings.MinPixelSize : 0.0f;
 	params.edgeFadeStart = std::clamp(settings.EdgeFadeStart, 0.0f, 1.0f);
 
@@ -184,10 +188,19 @@ bool GrassOptimizations::DispatchCull(ID3D11DeviceContext* ctx)
 	return true;
 }
 
-bool GrassOptimizations::IsMainCameraPerFrame(const RE::NiPoint3& mainCameraPos)
+RE::NiPoint3 GrassOptimizations::GetMainCameraEyePosition(const RE::NiCamera* cam)
+{
+	// PerFrame receives the camera table's posAdjust, which can differ from the camera's world translation.
+	if (RE::NiPoint3 posAdjust; Util::GetWorldCameraPosAdjust(posAdjust))
+		return posAdjust;
+
+	return cam->world.translate;
+}
+
+bool GrassOptimizations::IsMainCameraPerFrame(const RE::NiPoint3& eyePosition)
 {
 	const auto& posAdjust = globals::game::frameBufferCached.GetCameraPosAdjust();
-	const RE::NiPoint3 eyeOffset{ posAdjust.x - mainCameraPos.x, posAdjust.y - mainCameraPos.y, posAdjust.z - mainCameraPos.z };
+	const RE::NiPoint3 eyeOffset{ posAdjust.x - eyePosition.x, posAdjust.y - eyePosition.y, posAdjust.z - eyePosition.z };
 
 	return eyeOffset.SqrLength() < 64.0f * 64.0f;
 }

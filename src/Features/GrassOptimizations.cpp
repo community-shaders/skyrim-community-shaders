@@ -215,7 +215,7 @@ RE::NiDirectionalLight* GrassOptimizations::GetSunLight()
 	return sun ? skyrim_cast<RE::NiDirectionalLight*>(sun->light.get()) : nullptr;
 }
 
-void GrassOptimizations::UpdateGrass(const RE::NiCamera* cam)
+void GrassOptimizations::UpdateGrass(const RE::NiCamera* cam, const RE::NiPoint3& eyePosition)
 {
 	auto* ctx = globals::d3d::context;
 
@@ -264,7 +264,7 @@ void GrassOptimizations::UpdateGrass(const RE::NiCamera* cam)
 		return;
 	}
 
-	CullGrass(cam);
+	CullGrass(cam, eyePosition);
 }
 
 GrassOptimizations::GrassPassSetup GrassOptimizations::SetupGrassPass(RE::BSShader* shader, RE::BSRenderPass* pass)
@@ -561,12 +561,18 @@ void GrassOptimizations::Hooks::BSGrassShader_SetupGeometry::thunk(RE::BSShader*
 {
 	auto& self = globals::features::grassOptimizations;
 
-	// Cull with main-camera PerFrame data so shadows cannot change occlusion or fades.
+	// Cull with main-camera PerFrame data so shadows cannot change occlusion or fades,
+	// with a fallback when no PerFrame has matched the main camera for a few frames.
 	const auto frame = globals::game::graphicsState->frameCount;
 	if (self.lastFrame != frame) {
 		const auto* cam = RE::Main::WorldRootCamera();
-		if (!cam || IsMainCameraPerFrame(cam->world.translate)) {
-			self.UpdateGrass(cam);
+		const RE::NiPoint3 eyePosition = cam ? GetMainCameraEyePosition(cam) : RE::NiPoint3{};
+		const bool mainCamera = !cam || IsMainCameraPerFrame(eyePosition);
+		if (mainCamera)
+			self.mainCameraFrame = frame;
+
+		if (mainCamera || frame - self.mainCameraFrame > 2) {
+			self.UpdateGrass(cam, eyePosition);
 			self.lastFrame = frame;
 		}
 	}
