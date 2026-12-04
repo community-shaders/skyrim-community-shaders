@@ -35,6 +35,8 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Post Processing's DoF blurred the whole screen on the graph (its near layer had no alpha), and a saved choice equal to the
+    Baseline pack's value was not written, so it came back when the base changed: decision TBD, `plans/ppdof.md`.
 -   A far-cascade slab of false shadow in some view directions (a new shadow key slot kept the old shape, so an Argonian head read
     a human head's vertex layout and was flattened across the cascade): decision 407, `plans/shadowslots.md`.
 -   Physical Sky's dense clouds 8-16 brighter on the graph (the air added twice): decision 405, `plans/densecloud.md`.

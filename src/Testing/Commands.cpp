@@ -18,6 +18,7 @@
 #include "Profiler.h"
 #include "RenderGraph/Engine/Bink/Bink.h"
 #include "RenderGraph/Frame/Recipe.h"
+#include "SaveManager.h"
 #include "ShaderCache.h"
 #include "Simulation/Lane.h"
 #include "Simulation/Physics.h"
@@ -1154,35 +1155,40 @@ namespace Testing
 			RegisterCommand("weather", Weather);
 			RegisterCommand("feature", SetFeature);
 			RegisterCommand("setting", SetSetting);
-			// "settings": "save" writes the user config as the menu's Save does, "load" reads it back as Restore Saved Settings does,
+			// "settings", inside the next ImGui frame as the menu's buttons act: "save" writes the user config as the menu's Save
+			// does, "load" reads it back as Restore Saved Settings does, "restore=<ShortName>" is the feature's Restore Defaults,
 			// "show=<ShortName>" logs the feature's settings JSON.
 			RegisterCommand("settings", [](const std::string& a_arg, std::string& a_error) {
-				auto* state = globals::state;
-				if (!state) {
-					a_error = "no state";
-					return false;
-				}
-				if (a_arg == "save") {
-					state->Save();
-				} else if (a_arg == "load") {
-					state->Load();
-				} else if (a_arg.starts_with("show=")) {
-					const auto name = a_arg.substr(5);
+				Feature* feature = nullptr;
+				const auto equals = a_arg.find('=');
+				const auto verb = a_arg.substr(0, equals);
+				if (equals != std::string::npos && (verb == "show" || verb == "restore")) {
 					const auto& list = Feature::GetFeatureList();
-					const auto found = std::ranges::find_if(list, [&](Feature* a_feature) { return a_feature && a_feature->GetShortName() == name; });
+					const auto found = std::ranges::find_if(list, [name = a_arg.substr(equals + 1)](Feature* a_feature) { return a_feature && a_feature->GetShortName() == name; });
 					if (found == list.end()) {
-						a_error = fmt::format("no feature '{}'", name);
+						a_error = fmt::format("no feature '{}'", a_arg.substr(equals + 1));
 						return false;
 					}
-					json settings;
-					(*found)->SaveSettings(settings);
-					logger::info("[TEST] settings show {} = {}", name, settings.dump());
-					return true;
-				} else {
-					a_error = fmt::format("'{}' is not save, load or show=<feature>", a_arg);
+					feature = *found;
+				} else if (a_arg != "save" && a_arg != "load") {
+					a_error = fmt::format("'{}' is not save, load, restore=<feature> or show=<feature>", a_arg);
 					return false;
 				}
-				logger::info("[TEST] settings {}", a_arg);
+				Menu::GetSingleton()->PostUiTask([a_arg, verb, feature] {
+					if (verb == "show") {
+						json settings;
+						feature->SaveSettings(settings);
+						logger::info("[TEST] settings show {} = {}", feature->GetShortName(), settings.dump());
+						return;
+					}
+					if (verb == "restore")
+						globals::state->RestoreFeatureLayers(feature);
+					else if (a_arg == "save")
+						SaveManager::SaveAll();
+					else
+						globals::state->Load();
+					logger::info("[TEST] settings {}", a_arg);
+				});
 				return true;
 			});
 			// "timestep": the game timer's fixed step in milliseconds (BSTimer's clamp, what iFPSClamp sets), 0 for the wall clock. With a
