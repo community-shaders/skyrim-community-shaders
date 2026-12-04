@@ -6,9 +6,6 @@
 # Compose it with a cap so native repeats snapshots: native-vulkan+water-pitch-third+cap30+camfix --set cs.stall_probe=true.
 extends = ["base"]
 
-[game]
-mods_off = ["ImprovedCameraSE"]
-
 [run]
 timeout_s = 420
 
