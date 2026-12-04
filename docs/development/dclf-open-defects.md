@@ -49,8 +49,10 @@ These fixes are merged. Each still needs the check named.
 Confirmed in game; details in the decision named.
 
 -   Native presentation interpolation, round 2: late look never learned its pitch gain from slow input (under one count of y an
-    update), so input pitch stepped at the update rate; the water normal scroll and reflection timer held on repeats: decision TBD,
+    update), so input pitch stepped at the update rate; the water normal scroll and reflection timer held on repeats: decision 423,
     `plans/presinterp2.md`. Left: FrameValues onto `Presented` costs a third more blend time (not merged).
+-   ORG frame placement (switch on) published a new version 10-78 times a second, each with the same layout, and every graph
+    re-planned for each; multi-epoch candidates the version declines no longer count as uncovered: decision 424, `plans/placement.md`.
 -   The standing player sank between lane steps on decoupled passes (the lane's foot IK clear reached the player between its
     animation and its next movement); the ground hold is gone: decision 420, `plans/groundhold.md`.
 -   Graph mode logged and went on after soft failures (guest device, graph resources, bindings, shared constants, revision host,
@@ -119,17 +121,19 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     visibility there is higher, so the reflection takes more of the sky cube (final water +7.6 in that band, within 2 below it).
     **Next:** compare the sky-direction occlusion map (not the zenith capture skyprobe checked) and the probe SH at the mill,
     guest against native. With upscaling off guest water still has about 8% more fine detail.
--   **`ORG_FRAME_PLACEMENT=1`: the image goes wrong after a frame placement change.** In `native-vulkan+resize` (2026-11-22,
-    build `23b46168e`), the `grid` shot after the ViewAtmosphere grid change (`nearPixelSize`, `middleSlices`) came out dark in
-    one run (mean 45 against 94), green with coloured lens-flare sparkles in another, and correct in a third. Placement off is
-    correct every time; the `fog`, `fsr` and `taa` shots match. Every running graph had placed from the same frame placement
-    version by the shot, so it is not graphs on mixed versions. The likely mechanism is a one-frame glitch when the graphs
-    switch to the new version, poisoning eye adaptation and lens flare, which then take seconds to recover. Suspects: the
-    descriptor rewrite of a re-placed resource while frames are still in flight, or a reader of an engine target outside the
-    graphs that follows its new image only at the frame's end (`Native::FollowGraphTextures`). The switch stays off by default.
-    **Next:** register test switches (engine targets as placement candidates; forced new heaps at a version change), since
-    cs-test refuses unregistered `--set env.X`, and repeat the run several times with each. Details:
-    `plans/org-placement-relocation-log.md`, entry 35.
+-   **`ORG_FRAME_PLACEMENT=1`: the image goes wrong after a frame placement change (open gap in ORG; placement stays off).**
+    In `native-vulkan+resize` (2026-11-22) the `grid` shot came out dark (mean 45 against 94) or green with lens-flare sparkles
+    after a version change. Cause (lead placement, `plans/placement.md`): every native epoch is revision-driven, and FrameAnchors
+    switches each epoch's recording on its own. Placement versions are published from any thread and taken per graph at its next
+    recording, and the re-placement moves resources in place. So a frame can mix recordings of several versions. A resource
+    several epochs share (frame-placed engine targets, declared transients) is then written at its old backing and read at its
+    new one, which enters from Undefined. Versions also share heap bytes, so old recordings write offsets the new layout gave to
+    other resources. Native D3D11 handles follow only at the seal. Eye adaptation spreads the garbage frame. The version churn
+    that made it frequent (10-78 versions a second, from "uncovered" multi-epoch candidates the version declines to place) is
+    fixed (decision TBD). Today the grid change does not reproduce it in 5 runs, since moves now come only at heap growth.
+    **Next (user, 2026-12-04: its own design pass):** an atomic in-world switch (one frame revision over every epoch), or a
+    reuse-aware alias planner that locks resources used by pre-recorded commands to their previous layout and aliases new
+    resources around them. `ORG_FRAME_PLACEMENT` and the non-placement transient paths stay until then.
 -   **Subsurface Scattering has no face rect on the graph: its passes run over the whole render area.** Upstream #3276 (sync
     batch 18) runs the SSS passes only over a padded screen rect around the faces drawn this frame. D3D11 builds the rect in
     the `BSLightingShader_SetupSkin` hook: each facegen pass adds its geometry's world bound to `SubsurfaceScattering::skinBounds`,
