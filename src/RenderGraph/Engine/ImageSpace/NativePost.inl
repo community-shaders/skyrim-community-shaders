@@ -269,6 +269,9 @@ namespace NativePost
 		NativeSteps::Rows rows;
 		bool compute = false;
 		std::array<std::uint32_t, 3> groups{};
+		// A StepArea::Dynamic step draws in the dynamic-resolution part of its output. False for a composite whose selector is off:
+		// its shader then reads the image unscaled, so it draws the whole output (SetLegacySelector).
+		bool dynamicViewport = true;
 	};
 
 	struct Runtime
@@ -1019,10 +1022,13 @@ namespace NativePost
 
 	/**
 	* @brief Before AE 1.7.99 the shaders' selector float is set at the draw by Legacy Graphics Compatibility's Render hooks, from the
-	* parent effect's +0x88 (LegacyGraphicsCompatibilityShaders.cpp). The native steps set it in their rows the same way.
+	* parent effect's +0x88 (LegacyGraphicsCompatibilityShaders.cpp). The native steps set it in their rows the same way. A step with the
+	* selector on scales its UVs by the dynamic-resolution ratios, so it draws in the dynamic-resolution part, as on D3D11; otherwise in
+	* the whole output. Either way the image stays in the top-left part for the upsample.
 	*/
 	void SetLegacySelector(NativeStep& a_step, bool a_dynamic)
 	{
+		a_step.dynamicViewport = false;
 		if (!LegacyGraphicsCompatibility::IsLegacyVersion())
 			return;
 		const auto translation = LegacyGraphicsCompatibility::GetLegacyImageSpaceSelectorTranslation(a_step.key.effect);
@@ -1034,6 +1040,7 @@ namespace NativePost
 		const auto id = static_cast<std::uint32_t>(translation->floatIndex / 4);
 		const float value = LegacyGraphicsCompatibility::ResolveLegacyImageSpaceSelector(*translation, a_dynamic);
 		std::memcpy(a_step.rows.bytes.data() + (a_step.rows.offsets[id] + translation->floatIndex % 4) * 4u, &value, 4);
+		a_step.dynamicViewport = value > 0.5f;
 	}
 
 	/** @brief One slot step: the slot's group and scope, variant 0, the effect's param rows all zero. */
@@ -1314,6 +1321,8 @@ namespace NativePost
 		const auto [w, h] = a_f.Size(a_call.destination);
 		SetId(step.rows, 2, kWorldMapTexel / w, kWorldMapTexel / h);
 		SetLegacySelector(step, a_f.worldMapDynamic);
+		// ISWorldMap.hlsl scales its UVs whatever the selector.
+		step.dynamicViewport = true;
 		steps.push_back(std::move(step));
 		return steps;
 	}
@@ -1392,10 +1401,12 @@ namespace NativePost
 		native.shader = ShaderOf(a_step.effect);
 		native.armed = true;
 		native.computeRows = a_step.compute;
+		native.fullViewport = !a_step.dynamicViewport;
 		const bool taken = WorldStepKey(a_step.key) ? StageWorldKey(a_step.key, a_step.effect, a_step.compute, a_step.groups) :
 		                                              StageChainKey(a_step.key, a_step.group, a_step.effect, a_step.compute, a_step.groups);
 		native.armed = false;
 		native.computeRows = false;
+		native.fullViewport = false;
 		++R().staged;
 		return taken;
 	}
