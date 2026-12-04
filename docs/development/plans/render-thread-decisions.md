@@ -3162,5 +3162,5 @@ pushes until the user is back.
      trace (`CS_DCLF_SHADOW_TRACE`), mask debug channels and map thumbnails, slot bits in flattened depth, the slot table and
      palette audits; a native DCLF capture now holds a `shadows/` folder read by `tools/dclf-capture-shadows.py`. Lab:
      worktree stages now copy every `features/*/SKSE` (the default presets); a stage without them failed every reference
-     shot on lightness. Merge check (targeted): build, non-unity build, native-vulkan, native-d3d12 and guest quick
+     shot on lightness. Director merge 88313a25e. Merge check (targeted): build, non-unity build, native-vulkan, native-d3d12 and guest quick
      (looked at); passed.
