@@ -1082,7 +1082,9 @@ namespace GraphResources
 
 	void Texture2D::Create()
 	{
-		MakeTexture(TextureShape::Of(desc));
+		auto shape = TextureShape::Of(desc);
+		shape.array = options.array;
+		MakeTexture(shape);
 	}
 
 	bool Texture2D::Upload(std::span<const SubresourceData> a_subresources, UINT a_width, UINT a_height) const
