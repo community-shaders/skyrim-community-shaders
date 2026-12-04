@@ -2,12 +2,18 @@
 
 namespace Util
 {
+	/** @brief The world camera's camera-table entry in the form State::SetCameraData uploads to PerFrame. */
+	struct WorldCameraData
+	{
+		RE::NiPoint3 posAdjust;
+		DirectX::SimpleMath::Matrix viewProj;  // Transposed like PerFrame's CameraViewProj
+	};
+
 	/**
-	 * @brief Reads the world camera's posAdjust from BSGraphics::State::cameraDataCacheA.
+	 * @brief Reads the world camera's entry from BSGraphics::State::cameraDataCacheA.
 	 *
-	 * State::SetCameraData uploads this value to PerFrame, so it matches what the world camera draws with.
 	 * Prefers the jittered entry the scene uses, else the unjittered one.
 	 * @return False when there is no world camera or the table has no entry for it.
 	 */
-	bool GetWorldCameraPosAdjust(RE::NiPoint3& a_out);
+	bool GetWorldCameraData(WorldCameraData& a_out);
 }

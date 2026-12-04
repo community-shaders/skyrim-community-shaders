@@ -1,12 +1,12 @@
 #include "Features/GrassOptimizations.h"
 #include "Profiler.h"
-#include "Utils/WorldCamera.h"
 
-void GrassOptimizations::CullGrass(const RE::NiCamera* camera, const RE::NiPoint3& eyePosition)
+void GrassOptimizations::CullGrass(const RE::NiCamera* camera, const CullView& view)
 {
 	auto* ctx = globals::d3d::context;
 
-	// Cull from the PerFrame eye position so the CPU frustum matches the GPU view-projection.
+	// Place the frustum at the view's eye position so the CPU frustum matches the GPU view-projection.
+	const RE::NiPoint3& eyePosition = view.eyePosition;
 	RE::NiTransform cullTransform = camera->world;
 	cullTransform.translate = eyePosition;
 
@@ -19,10 +19,6 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera, const RE::NiPoint
 	FrustumSoA frustumSoA;
 	BuildFrustumSoA(frustumSoA, frustum);
 
-	const auto& frameBuffer = globals::game::frameBufferCached;
-	const auto& mainCameraViewProj = frameBuffer.GetCameraViewProj();
-	const auto& mainCameraPos = frameBuffer.GetCameraPosAdjust();
-
 	CullParamsCB params{};
 
 	for (int i = 0; i < 6; ++i) {
@@ -32,10 +28,10 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera, const RE::NiPoint
 		params.frustumPlanes[i][3] = frustum.cullingPlanes[i].constant;
 	}
 
-	std::memcpy(params.cameraViewProj, &mainCameraViewProj, sizeof(params.cameraViewProj));
-	params.cameraPos[0] = mainCameraPos.x;
-	params.cameraPos[1] = mainCameraPos.y;
-	params.cameraPos[2] = mainCameraPos.z;
+	std::memcpy(params.cameraViewProj, &view.viewProj, sizeof(params.cameraViewProj));
+	params.cameraPos[0] = eyePosition.x;
+	params.cameraPos[1] = eyePosition.y;
+	params.cameraPos[2] = eyePosition.z;
 
 	params.minPixelSize = settings.MinPixelSize;
 	params.fullDetailPixelSize = settings.FullDetailPixelSize;
@@ -186,15 +182,6 @@ bool GrassOptimizations::DispatchCull(ID3D11DeviceContext* ctx)
 	ctx->Dispatch(params.dispatchWidth, (params.groupCount + params.dispatchWidth - 1) / params.dispatchWidth, 1);
 
 	return true;
-}
-
-RE::NiPoint3 GrassOptimizations::GetMainCameraEyePosition(const RE::NiCamera* cam)
-{
-	// PerFrame receives the camera table's posAdjust, which can differ from the camera's world translation.
-	if (RE::NiPoint3 posAdjust; Util::GetWorldCameraPosAdjust(posAdjust))
-		return posAdjust;
-
-	return cam->world.translate;
 }
 
 bool GrassOptimizations::IsMainCameraPerFrame(const RE::NiPoint3& eyePosition)

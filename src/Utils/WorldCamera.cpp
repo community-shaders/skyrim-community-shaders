@@ -4,10 +4,11 @@
 
 namespace
 {
-	// Mirrors RE::BSGraphics::CameraStateData and its GetPosAdjust accessor, which the
+	// Mirrors RE::BSGraphics::CameraStateData and its GetViewData/GetPosAdjust accessors, which the
 	// multi-runtime build of CS's CommonLib leaves out.
 	struct CameraStateData
 	{
+		RE::BSGraphics::ViewData* GetViewData() noexcept { return &camViewData; }
 		RE::NiPoint3* GetPosAdjust() noexcept { return &posAdjust; }
 
 		RE::NiCamera* referenceCamera;         // 000
@@ -20,6 +21,7 @@ namespace
 		std::uint32_t numData;                 // 288
 		std::uint32_t pad28C;                  // 28C
 	};
+	static_assert(offsetof(CameraStateData, camViewData) == 0x10);
 	static_assert(offsetof(CameraStateData, posAdjust) == 0x260);
 	static_assert(offsetof(CameraStateData, useJitter) == 0x284);
 	static_assert(sizeof(CameraStateData) == 0x290);
@@ -41,7 +43,7 @@ namespace
 
 namespace Util
 {
-	bool GetWorldCameraPosAdjust(RE::NiPoint3& a_out)
+	bool GetWorldCameraData(WorldCameraData& a_out)
 	{
 		const auto* camera = RE::Main::WorldRootCamera();
 		if (!camera || !globals::game::graphicsState)
@@ -53,7 +55,10 @@ namespace Util
 		if (!entry)
 			return false;
 
-		a_out = *entry->GetPosAdjust();
+		// ViewData holds row-vector matrices; PerFrame stores them transposed.
+		const DirectX::SimpleMath::Matrix viewProj = entry->GetViewData()->viewProjMat;
+		a_out.posAdjust = *entry->GetPosAdjust();
+		a_out.viewProj = viewProj.Transpose();
 
 		return true;
 	}

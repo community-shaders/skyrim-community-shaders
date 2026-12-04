@@ -305,11 +305,18 @@ private:
 	/** @brief Test a coarse AABB and return the planes its children still need to test. */
 	static bool ClassifyAabb(const FrustumSoA& f, __m128 lo, __m128 hi, uint32_t& intersectingPlanes);
 
+	/** @brief The main camera's eye position and view-projection, taken from one source so CPU and GPU culling agree. */
+	struct CullView
+	{
+		RE::NiPoint3 eyePosition;
+		DirectX::SimpleMath::Matrix viewProj;  // PerFrame layout
+	};
+
 	/** @brief Uploads admitted data and culls grass once per frame using the validated main camera. */
-	void UpdateGrass(const RE::NiCamera* cam, const RE::NiPoint3& eyePosition);
+	void UpdateGrass(const RE::NiCamera* cam, const CullView& view);
 
 	/** @brief Builds visibility and dispatches culling for the validated main camera. */
-	void CullGrass(const RE::NiCamera* cam, const RE::NiPoint3& eyePosition);
+	void CullGrass(const RE::NiCamera* cam, const CullView& view);
 
 	/** @brief Returns the exterior directional light used by optimized grass constants. */
 	static RE::NiDirectionalLight* GetSunLight();
@@ -344,9 +351,6 @@ private:
 	bool OwnsGrass() const { return loaded && ownsGrass.load(std::memory_order_acquire); }
 
 	const GrassBucketStore::CullSnapshot* ActiveSnapshot() const { return OwnsGrass() ? bucketStore.GetCullSnapshot() : nullptr; }
-
-	/** @brief Returns the eye position PerFrame receives for the main camera. */
-	static RE::NiPoint3 GetMainCameraEyePosition(const RE::NiCamera* cam);
 
 	/** @brief Returns whether PerFrame contains the main camera rather than a reflection, cubemap or shadow camera. */
 	static bool IsMainCameraPerFrame(const RE::NiPoint3& eyePosition);
