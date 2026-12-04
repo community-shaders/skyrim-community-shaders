@@ -3284,3 +3284,15 @@ pushes until the user is back.
      (director, a195ec763). The last CS_PACING_EXTERNAL_LIMIT read removed. Lead: Opt quick runs in three modes, a DCLF
      capture with shadows/ in native Vulkan, a Release link. Merge f4db47efe. Merge check (targeted): build, non-unity build,
      native-vulkan, guest (VkTrace hooked at priority 1), native-d3d12 quick; passed.
+420. **The player sank between lane steps because of the foot IK clear; the ground hold is removed** (leads groundhold,
+     groundhold2; user: find the cause, then remove the hold). The player's foot IK flag (BGSFootIkRaycastInterfaceDB, SE
+     514961 / AE 401101, entry byte +0x30) decides whether bhkCharacterMoveFinishEvent's handler keeps the location's z or takes
+     the controller's, and whether root motion adds the animation's motion or eases toward the controller. The Player
+     animation job (SE 38099 / AE 39055) clears it just before the player's animation. Decoupled, the player's animation runs
+     on the main thread every pass but the clear stayed in the lane step, after it: once per step the next movement snapped z
+     up to the controller and root motion carried it back down, a saw at the lane rate. Lane.cpp's FootIk clears the
+     player's flag before its main-thread animation and a hook on the job's clear (+0xB) restores the player's flag on
+     decoupled passes. CS_SIM_LANE_GROUND, PlayerRootMotion and its stats removed. Standing saw: native Vulkan 0.655 to
+     0.013 (lead), guest 0.000; running saw about 4 in every build including lockstep (route terrain). Merge 0b4567822.
+     Merge check (targeted): build, non-unity build, native-vulkan ground-run (standing saw 0.016, shake.py), guest quick,
+     native-d3d12 quick; passed.
