@@ -1,4 +1,5 @@
 #include "RenderGraph/Engine/ImageSpace/Steps.h"
+#include "RenderGraph/Engine/ImageSpace/StepSource.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Core.h"
 #include "RenderGraph/Engine/ImageSpace/Draws.h"
@@ -225,90 +226,9 @@ namespace RenderGraph::Engine::ImageSpace
 	bool StageStep(PostClient& a_client, std::uint32_t a_entry, const Spec* a_spec, std::size_t a_effect, bool a_compute, std::array<std::uint32_t, 3> a_groups)
 	{
 		auto& state = IS();
-		static REL::Relocation<void (*)(bool)> setDirtyStates{ REL::RelocationID(75580, 77386) };
 		Pending pending{ .entry = a_entry, .compute = a_compute, .groups = a_groups };
 		std::vector<std::shared_ptr<const void>> blocks;
-		if (a_compute && NativeSteps::Get().armed && NativeSteps::Get().computeRows) {
-			// The native post chain's dispatch: its CS b0 rows are computed, nothing of the engine's is bound or captured.
-			auto& native = NativeSteps::Get();
-			const auto rowsAt = Constants::Upload({ native.rows.bytes.data(), native.rows.size });
-			if (!rowsAt.owner) {
-				RenderGraph::Fatal(kEffects[a_effect].effectName, "its computed constants have no ring chunk");
-			}
-			pending.at = { .srv = rowsAt.srvIndex, .offset = rowsAt.offset, .size = native.rows.size };
-			blocks.push_back(rowsAt.owner);
-			++native.taken;
-		} else if (a_compute) {
-			// A native dispatch applies no engine state: only the CS b0 buffer is bound for the capture.
-			if (!NativeSteps::Get().armed)
-				setDirtyStates(true);
-			else
-				++NativeSteps::Get().taken;
-			ID3D11Buffer* constants = Tripwire::Unwrap(Constants::EngineComputeBuffer());
-			if (!constants) {
-				RenderGraph::Fatal(kEffects[a_effect].effectName, "no engine compute constant buffer");
-			}
-			globals::d3d::context->CSSetConstantBuffers(0, 1, &constants);
-			const auto use = Constants::Capture(Constants::StageBit(Constants::Stage::Compute));
-			const auto* slot = use.Valid() ? Constants::Find(use, Constants::Stage::Compute, 0) : nullptr;
-			const auto at = slot ? Constants::Where(*slot) : Constants::Location{};
-			if (!slot || !at.owner) {
-				RenderGraph::Fatal(kEffects[a_effect].effectName, "the capture holds no compute constants for its dispatch");
-			}
-			pending.at = { .srv = at.srvIndex, .offset = at.offset, .size = at.size };
-			blocks.push_back(at.owner);
-		} else if (auto& native = NativeSteps::Get(); native.armed) {
-			// Native: the rows the engine's SetupGeometry would write and CS's FrameBuffer, with no engine state applied.
-			const auto frameAt = NativeSteps::FrameLocation();
-			const auto rowsAt = native.rowsAt.owner ? native.rowsAt : native.rows.size ? Constants::Upload({ native.rows.bytes.data(), native.rows.size }) : frameAt;
-			if (!frameAt.owner || !rowsAt.owner) {
-				RenderGraph::Fatal(kEffects[a_effect].effectName, "its computed constants have no ring chunk");
-			}
-			pending.at = { .srv = rowsAt.srvIndex, .offset = rowsAt.offset, .frameSrv = frameAt.srvIndex, .frameOffset = frameAt.offset, .size = native.rows.size,
-				.frameSize = frameAt.size };
-			blocks.push_back(rowsAt.owner);
-			blocks.push_back(frameAt.owner);
-			++native.taken;
-			if (a_spec && a_spec->latchViewport) {
-				pending.at.viewport = RenderViewportOf(*a_spec);
-				pending.vertices = 6;
-			}
-		} else {
-			setDirtyStates(false);
-			const auto use = Constants::Capture(Constants::kDrawStages);
-			const auto* slot = use.Valid() ? Constants::Find(use, Constants::Stage::Pixel, 2) : nullptr;
-			const auto* frameSlot = use.Valid() ? Constants::Find(use, Constants::Stage::Pixel, 12) : nullptr;
-			if (!frameSlot) {
-				RenderGraph::Fatal(kEffects[a_effect].effectName, "the capture holds no PerFrame constants for its draw");
-			}
-			const auto frameAt = Constants::Where(*frameSlot);
-			const auto at = slot ? Constants::Where(*slot) : frameAt;
-			if (!at.owner || !frameAt.owner) {
-				RenderGraph::Fatal(kEffects[a_effect].effectName, "its captured constants have no ring chunk");
-			}
-			pending.at = { .srv = at.srvIndex, .offset = at.offset, .frameSrv = frameAt.srvIndex, .frameOffset = frameAt.offset, .size = slot ? at.size : 0u,
-				.frameSize = frameAt.size };
-			blocks.push_back(at.owner);
-			blocks.push_back(frameAt.owner);
-			// A render-size step draws its quad, two triangles, in the viewport of this draw's ratios. A StepArea::Dynamic step takes the
-			// engine's own viewport, which SetDirtyStates just applied: the effect keeps the dynamic-resolution one or sets the whole target.
-			if (a_spec && a_spec->latchViewport) {
-				pending.at.viewport = RenderViewportOf(*a_spec);
-				if (a_spec->followsLock) {
-					const auto mip = MipOfName(a_spec->key.output);
-					const auto shift = mip == AnchorPasses::kAllMips ? 0u : mip;
-					const float width = static_cast<float>((std::max)(a_spec->width >> shift, 1u));
-					const float height = static_cast<float>((std::max)(a_spec->height >> shift, 1u));
-					D3D11_VIEWPORT viewport{};
-					UINT count = 1;
-					globals::d3d::context->RSGetViewports(&count, &viewport);
-					if (count == 1 && viewport.Width > 0.0f && viewport.Height > 0.0f)
-						pending.at.viewport = { std::clamp(SnapToPixel(viewport.Width), 1.0f, width) / width, std::clamp(SnapToPixel(viewport.Height), 1.0f, height) / height,
-							0.0f, 0.0f };
-				}
-				pending.vertices = 6;
-			}
-		}
+		StepSource::StepConstants(pending, blocks, a_spec, a_effect, a_compute);
 		a_client.batch.push_back(std::move(pending));
 		for (auto& block : blocks)
 			state.postKeep.push_back(std::move(block));
@@ -325,7 +245,7 @@ namespace RenderGraph::Engine::ImageSpace
 	void CheckStepState(std::size_t a_effect, const Spec& a_spec, const std::array<std::int32_t, kMaxTargets>& a_targets)
 	{
 		// A native step applies no engine state, so there is nothing bound to compare.
-		if (NativeSteps::Get().armed)
+		if (!StepSource::EngineStateBound())
 			return;
 		static std::set<std::size_t> checked;
 		if (!checked.insert(a_effect).second)

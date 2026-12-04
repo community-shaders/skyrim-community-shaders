@@ -1,4 +1,5 @@
 #include "RenderGraph/Engine/ImageSpace/Draws.h"
+#include "RenderGraph/Engine/ImageSpace/StepSource.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Core.h"
 #include "RenderGraph/Engine/ImageSpace/MenuSteps.h"
@@ -337,10 +338,10 @@ namespace RenderGraph::Engine::ImageSpace
 		if (!a_explicit)
 			KeepRenderTargets(a_shader);
 		shader->PreRender();
-		native.effect = IS().current->effect;
-		native.armed = true;
-		TakeDraw();
-		native.armed = false;
+		{
+			const ArmedStep armed(IS().current->effect, native.shader);
+			TakeDraw();
+		}
 		shader->PostRender();
 		static std::array<bool, kEffects.size()> s_logged{};
 		if (!std::exchange(s_logged[native.effect], true)) {
@@ -362,9 +363,10 @@ namespace RenderGraph::Engine::ImageSpace
 		}
 		native.effect = IS().current->effect;
 		a_shader->PreRender();
-		native.armed = true;
-		TakeDispatch(a_groups[0], a_groups[1], a_groups[2]);
-		native.armed = false;
+		{
+			const ArmedStep armed(native.effect, native.shader);
+			TakeDispatch(a_groups[0], a_groups[1], a_groups[2]);
+		}
 		a_shader->PostRender();
 	}
 }

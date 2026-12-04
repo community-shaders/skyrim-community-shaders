@@ -5,6 +5,7 @@
 #include "RenderGraph/Engine/ImageSpace/NativePost.h"
 #include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
 #include "RenderGraph/Engine/ImageSpace/StartSteps.h"
+#include "RenderGraph/Engine/ImageSpace/StepSource.h"
 #include "RenderGraph/Engine/ImageSpace/Steps.h"
 #include "RenderGraph/Engine/ImageSpace/WorldSteps.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
@@ -264,14 +265,8 @@ namespace RenderGraph::Engine::ImageSpace
 		*/
 		bool UiSceneKeyOf(Effects::ImageSpaceEffectEnum a_effect, StepKey& a_key, std::int32_t& a_source)
 		{
-			const auto& shadow = RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData();
-			auto& native = NativeSteps::Get();
-			std::int32_t destination = static_cast<std::int32_t>(shadow.renderTargets[0]);
-			std::int32_t bound = shadow.PSTexture[0] ? InputOfView(shadow.PSTexture[0]) : -1;
-			if (native.shader && native.armed) {
-				// A native draw applied no engine state: its target and t0 come from the effect's texture list.
-				NativeSteps::TextureTargets(*native.shader, bound, destination);
-			}
+			std::int32_t bound = -1, destination = -1;
+			StepSource::DrawTargets(false, bound, destination);
 			a_source = -1;
 			if (destination < 0 || destination > 0xff)
 				return false;
@@ -296,8 +291,6 @@ namespace RenderGraph::Engine::ImageSpace
 		*/
 		void StageLoadedSources(Pending& a_pending, std::uint32_t a_slots)
 		{
-			const auto& shadow = RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData();
-			auto& native = NativeSteps::Get();
 			auto owners = std::make_shared<std::vector<std::shared_ptr<const void>>>();
 			SourcesAt sources{};
 			std::string targets;
@@ -306,22 +299,9 @@ namespace RenderGraph::Engine::ImageSpace
 					sources[slot] = 0;
 					continue;
 				}
-				auto* view = shadow.PSTexture[slot];
-				// Default textures are loaded textures like the masks, so read them by heap index.
-				auto input = view ? InputOfView(view) : -1;
-				auto target = input >= 0 && !(input & kDefaultTextureInput) ? input : -1;
-				if (const auto* baked = Menu().bakedMasks) {
-					// A snapshot bake: its masks are loaded textures, never engine targets.
-					view = (*baked)[slot];
-					target = -1;
-				} else if (native.shader && native.armed) {
-					// Native: the slot from the effect's texture list.
-					std::int32_t listedTarget = -1;
-					ID3D11ShaderResourceView* listedView = nullptr;
-					const bool known = NativeSteps::SlotTexture(*native.shader, slot, listedTarget, listedView);
-					view = known ? listedView : nullptr;
-					target = listedTarget;
-				}
+				ID3D11ShaderResourceView* view = nullptr;
+				std::int32_t target = -1;
+				StepSource::SlotSource(slot, target, view);
 				if (target >= 0)
 					targets += fmt::format("{}t{} {}", targets.empty() ? "" : ", ", slot, NameForLog(target));
 				auto& textures = ::DCLF::GpuTextures::Get();

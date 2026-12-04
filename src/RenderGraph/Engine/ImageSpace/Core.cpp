@@ -1,4 +1,5 @@
 #include "RenderGraph/Engine/ImageSpace/Core.h"
+#include "RenderGraph/Engine/ImageSpace/StepSource.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Draws.h"
 #include "RenderGraph/Engine/ImageSpace/MenuSteps.h"
@@ -1046,7 +1047,7 @@ namespace RenderGraph::Engine::ImageSpace
 		const auto& data = graphics->GetRuntimeData();
 		// A StepArea::Dynamic step draws the whole output while dynamic resolution is locked, as UpdateViewPort(0, 0, false) gives it,
 		// and when its native step reads the image unscaled (NativePost's dynamicViewport).
-		if (a_spec.followsLock && (data.dynamicResolutionLock != 0 || (NativeSteps::Get().armed && NativeSteps::Get().fullViewport)))
+		if (a_spec.followsLock && (data.dynamicResolutionLock != 0 || StepSource::WholeOutput()))
 			return { 1.0f, 1.0f, 0.0f, 0.0f };
 		const float x = std::clamp(SnapToPixel(width * data.dynamicResolutionWidthRatio), 1.0f, width);
 		const float y = std::clamp(SnapToPixel(height * data.dynamicResolutionHeightRatio), 1.0f, height);

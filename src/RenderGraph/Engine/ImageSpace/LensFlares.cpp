@@ -1,4 +1,5 @@
 #include "RenderGraph/Engine/ImageSpace/NativePost.h"
+#include "RenderGraph/Engine/ImageSpace/StepSource.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Core.h"
 #include "RenderGraph/Engine/ImageSpace/Draws.h"
@@ -326,13 +327,11 @@ namespace RenderGraph::Engine::ImageSpace
 						return;
 					const auto previous = state.current;
 					state.current = EffectScope{ .shader = a_shader, .effect = a_effect, .covered = true, .eligible = true };
-					auto& native = NativeSteps::Get();
-					native.effect = a_effect;
-					native.shader = a_shader;
-					native.rowsAt = {};
-					native.armed = true;
-					TakeDraw();
-					native.armed = false;
+					NativeSteps::Get().rowsAt = {};
+					{
+						const ArmedStep armed(a_effect, a_shader);
+						TakeDraw();
+					}
 					state.current = previous;
 					LeaveScope();
 				}

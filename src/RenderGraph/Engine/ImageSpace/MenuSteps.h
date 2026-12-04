@@ -59,8 +59,6 @@ namespace RenderGraph::Engine::ImageSpace
 		};
 		std::vector<EffectCall> calls;
 		std::uint64_t lagged = 0;  // draws withheld before the UI stage's first build held the client
-		// A snapshot bake's mask views while StageFaceTint stages it, in place of the effect's texture list.
-		const std::array<ID3D11ShaderResourceView*, kMaxSlots>* bakedMasks = nullptr;
 	};
 
 	MenuSteps& Menu();

@@ -1,4 +1,5 @@
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
+#include "RenderGraph/Engine/ImageSpace/StepSource.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Core.h"
 #include "RenderGraph/Engine/ImageSpace/Draws.h"
@@ -298,22 +299,19 @@ namespace RenderGraph::Engine::ImageSpace
 		if (effect < 0)
 			return false;
 		auto& state = IS();
-		auto& native = NativeSteps::Get();
 		const auto before = state.taken;
 		EnterScope(ScopeKind::Effect);
-		std::memcpy(native.rows.bytes.data(), a_rows.bytes.data(), sizeof(a_rows.bytes));
-		native.rows.size = a_rows.size;
-		std::memcpy(native.rows.offsets.data(), a_rows.offsets.data(), sizeof(a_rows.offsets));
-		native.rows.count = a_rows.count;
-		native.rowsAt = {};
-		native.sprite = {};
-		native.effect = static_cast<std::size_t>(effect);
-		native.shader = nullptr;
-		native.armed = true;
-		Menu().bakedMasks = &a_masks;
-		(void)TakeMenuStep(static_cast<std::size_t>(effect), false, {});
-		Menu().bakedMasks = nullptr;
-		native.armed = false;
+		NativeSteps::Rows rows;
+		std::memcpy(rows.bytes.data(), a_rows.bytes.data(), sizeof(a_rows.bytes));
+		rows.size = a_rows.size;
+		std::memcpy(rows.offsets.data(), a_rows.offsets.data(), sizeof(a_rows.offsets));
+		rows.count = a_rows.count;
+		StepSource::SetRows(rows);
+		{
+			const ArmedStep armed(static_cast<std::size_t>(effect), nullptr);
+			NativeSteps::Get().masks = &a_masks;
+			(void)TakeMenuStep(static_cast<std::size_t>(effect), false, {});
+		}
 		LeaveScope();
 		return state.taken != before;
 	}

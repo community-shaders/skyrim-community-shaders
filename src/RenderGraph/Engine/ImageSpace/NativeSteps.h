@@ -30,6 +30,7 @@ namespace RenderGraph::Engine::ImageSpace
 			bool computeRows = false;  // with armed, a compute step's CS b0 rows are these (the native post chain), not the engine's buffer
 			bool fullViewport = false;  // with armed, a StepArea::Dynamic step draws the whole output (NativePost's dynamicViewport)
 			ID3D11ShaderResourceView* flowSource = nullptr;  // with armed, a flow copy's source (native water work), not the shadow state's
+			const std::array<ID3D11ShaderResourceView*, kMaxSlots>* masks = nullptr;  // with armed, a face tint bake's mask views (StageFaceTint)
 			Rows rows;
 			const RE::BSImagespaceShader* shader = nullptr;  // the step's shader, while armed
 			// A lens flare sprite's draw: its vertex rows, its quad and the texture at slot 0.

@@ -1,4 +1,5 @@
 #include "RenderGraph/Engine/ImageSpace/NativePost.h"
+#include "RenderGraph/Engine/ImageSpace/StepSource.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Core.h"
 #include "RenderGraph/Engine/ImageSpace/Draws.h"
@@ -1341,20 +1342,13 @@ namespace RenderGraph::Engine::ImageSpace
 		bool Stage(const NativeStep& a_step)
 		{
 			ZoneScopedN("CS.PostNative.Stage");
-			auto& native = NativeSteps::Get();
-			native.rows = a_step.rows;
-			native.rowsAt = {};
-			native.sprite = {};
-			native.effect = a_step.effect;
-			native.shader = ShaderOf(a_step.effect);
-			native.armed = true;
-			native.computeRows = a_step.compute;
-			native.fullViewport = !a_step.dynamicViewport;
-			const bool taken = WorldStepKey(a_step.key) ? StageWorldKey(a_step.key, a_step.effect, a_step.compute, a_step.groups) :
-			                                              StageChainKey(a_step.key, a_step.group, a_step.effect, a_step.compute, a_step.groups);
-			native.armed = false;
-			native.computeRows = false;
-			native.fullViewport = false;
+			StepSource::SetRows(a_step.rows);
+			bool taken = false;
+			{
+				const ArmedStep armed(a_step.effect, ShaderOf(a_step.effect), a_step.compute, !a_step.dynamicViewport);
+				taken = WorldStepKey(a_step.key) ? StageWorldKey(a_step.key, a_step.effect, a_step.compute, a_step.groups) :
+				                                   StageChainKey(a_step.key, a_step.group, a_step.effect, a_step.compute, a_step.groups);
+			}
 			++R().staged;
 			return taken;
 		}
@@ -1421,17 +1415,12 @@ namespace RenderGraph::Engine::ImageSpace
 			auto state = r.state;
 			EnterScope(ScopeKind::HDR);
 			RenderGraph::Engine::TonemapCallSite(static_cast<std::uint32_t>(a_source), static_cast<std::uint32_t>(a_final), [&](std::uint32_t a_from) {
-				auto& native = NativeSteps::Get();
 				for (const auto& step : MenuHdrSteps(f, state, static_cast<std::int32_t>(a_from), a_final, held->levels)) {
-					native.rows = step.rows;
-					native.rowsAt = {};
-					native.sprite = {};
-					native.effect = step.effect;
-					native.shader = ShaderOf(step.effect);
-					native.armed = true;
-					native.computeRows = false;
-					StageMenuKey(step.key, true, step.effect, false, {}, -1);
-					native.armed = false;
+					StepSource::SetRows(step.rows);
+					{
+						const ArmedStep armed(step.effect, ShaderOf(step.effect));
+						StageMenuKey(step.key, true, step.effect, false, {}, -1);
+					}
 					++r.staged;
 				}
 			});
@@ -1452,16 +1441,12 @@ namespace RenderGraph::Engine::ImageSpace
 			EnterScope(ScopeKind::Effect);
 			if (IS().scopeDepth == 0)
 				return false;
-			auto& native = NativeSteps::Get();
-			native.rows = step.rows;
-			native.rowsAt = {};
-			native.sprite = {};
-			native.effect = step.effect;
-			native.shader = ShaderOf(step.effect);
-			native.armed = true;
-			native.computeRows = false;
-			const bool taken = StageMenuKey(step.key, true, step.effect, false, {}, -1);
-			native.armed = false;
+			StepSource::SetRows(step.rows);
+			bool taken = false;
+			{
+				const ArmedStep armed(step.effect, ShaderOf(step.effect));
+				taken = StageMenuKey(step.key, true, step.effect, false, {}, -1);
+			}
 			++R().staged;
 			LeaveScope();
 			return taken;

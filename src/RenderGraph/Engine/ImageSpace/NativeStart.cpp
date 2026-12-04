@@ -1,4 +1,5 @@
 #include "RenderGraph/Engine/ImageSpace/NativePost.h"
+#include "RenderGraph/Engine/ImageSpace/StepSource.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Core.h"
 #include "RenderGraph/Engine/ImageSpace/Draws.h"
@@ -53,27 +54,6 @@ namespace RenderGraph::Engine::ImageSpace
 				return rows;
 			}
 
-			/** @brief Arms the native step for a_effect with a_rows. */
-			void Arm(std::size_t a_effect, const NativeSteps::Rows& a_rows, bool a_compute)
-			{
-				auto& native = NativeSteps::Get();
-				native.rows = a_rows;
-				native.rowsAt = {};
-				native.sprite = {};
-				native.effect = a_effect;
-				native.shader = ShaderOf(a_effect);
-				native.computeRows = a_compute;
-				native.armed = true;
-			}
-
-			void Disarm()
-			{
-				auto& native = NativeSteps::Get();
-				native.armed = false;
-				native.computeRows = false;
-				native.flowSource = nullptr;
-			}
-
 			/** @brief The displacement steps in order: the restart's clear, the texture offset, the ripples, the heightmap steps. */
 			void StageDisplacement(const Native::WaterEffects::Displacement& a_displacement)
 			{
@@ -86,22 +66,21 @@ namespace RenderGraph::Engine::ImageSpace
 				start.heightmaps = 0;
 				if (a_displacement.clear) {
 					const auto effect = NativePost::EffectIndex(Effects::ISWaterDisplacementClearSimulation);
-					Arm(effect, NativePost::RowsOf(effect), false);
+					StepSource::SetRows(NativePost::RowsOf(effect));
+					const ArmedStep armed(effect, ShaderOf(effect));
 					TakeStartStep(effect, false, {});
-					Disarm();
 				}
 				for (const auto& step : a_displacement.steps) {
 					const auto effect = NativePost::EffectIndex(EffectOf(step.kind));
-					Arm(effect, RowsOf(step, effect), false);
+					StepSource::SetRows(RowsOf(step, effect));
+					const ArmedStep armed(effect, ShaderOf(effect));
 					if (step.kind == Step::Kind::Ripple) {
 						if (const char* why = NativeSteps::BuildShape(a_displacement.rippleGeometry, NativeSteps::Get().sprite)) {
-							Disarm();
 							Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Start, fmt::format("a native water ripple has no quad: {}", why));
 							continue;
 						}
 					}
 					TakeStartStep(effect, false, {});
-					Disarm();
 				}
 				start.scope = WorldScope::None;
 				LeaveScope();
@@ -118,10 +97,10 @@ namespace RenderGraph::Engine::ImageSpace
 					auto rows = NativePost::ExplicitRows(2);
 					for (std::uint32_t i = 0; i < 8; ++i)
 						NativePost::SetBits(rows, i / 4, i % 4, copy.region[i]);
-					Arm(effect, rows, true);
+					StepSource::SetRows(rows);
+					const ArmedStep armed(effect, ShaderOf(effect), true);
 					NativeSteps::Get().flowSource = copy.source.get();
 					TakeStartStep(effect, true, { (copy.region[2] + 7) >> 3, (copy.region[3] + 7) >> 3, 1 });
-					Disarm();
 				}
 				start.scope = WorldScope::None;
 				LeaveScope();
@@ -134,12 +113,14 @@ namespace RenderGraph::Engine::ImageSpace
 				EnterScope(ScopeKind::Water);
 				start.scope = WorldScope::UnderwaterMask;
 				const auto effect = NativePost::EffectIndex(Effects::ISUnderwaterMask);
-				Arm(effect, NativePost::RowsOf(effect), false);
-				if (const char* why = NativeSteps::BuildShape(a_mask.quad.get(), NativeSteps::Get().sprite))
-					Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Start, fmt::format("the native underwater mask has no quad: {}", why));
-				else
-					TakeStartStep(effect, false, {});
-				Disarm();
+				StepSource::SetRows(NativePost::RowsOf(effect));
+				{
+					const ArmedStep armed(effect, ShaderOf(effect));
+					if (const char* why = NativeSteps::BuildShape(a_mask.quad.get(), NativeSteps::Get().sprite))
+						Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, Frame::SegmentId::Start, fmt::format("the native underwater mask has no quad: {}", why));
+					else
+						TakeStartStep(effect, false, {});
+				}
 				start.scope = WorldScope::None;
 				LeaveScope();
 			}

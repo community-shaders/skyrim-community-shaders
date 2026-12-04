@@ -5,6 +5,7 @@
 #include "RenderGraph/Engine/ImageSpace/MenuSteps.h"
 #include "RenderGraph/Engine/ImageSpace/NativePost.h"
 #include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
+#include "RenderGraph/Engine/ImageSpace/StepSource.h"
 #include "RenderGraph/Engine/ImageSpace/Steps.h"
 #include "RenderGraph/Engine/ImageSpace/WorldSteps.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawFamily.h"
@@ -175,19 +176,9 @@ namespace RenderGraph::Engine::ImageSpace
 		/** @brief Writes a geometry step's buffer refs (a ripple's quad, a water shape the underwater mask draws) into the PerFrame words for its vertex stage. Returns why not, or empty. */
 		std::string StageGeometry(Pending& a_pending)
 		{
-			auto& state = IS();
-			auto& native = NativeSteps::Get();
-			const auto* shape = static_cast<const DCLF::Family::TriShape*>(state.drawShape);
-			std::uint32_t start = state.drawStart, triangles = state.drawTriangles;
-			std::uint32_t topology = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-			if (native.armed) {
-				// Native: the quad BuildShape read from the geometry the engine passed to Render.
-				shape = static_cast<const DCLF::Family::TriShape*>(native.sprite.shape);
-				start = 0;
-				triangles = native.sprite.triangles;
-			} else {
-				topology = static_cast<std::uint32_t>(RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData().topology);
-			}
+			const auto draw = StepSource::DrawGeometry();
+			const auto* shape = static_cast<const DCLF::Family::TriShape*>(draw.shape);
+			const auto start = draw.start, triangles = draw.triangles, topology = draw.topology;
 			DCLF::Family::Geometry geometry;
 			auto owners = std::make_shared<DCLF::Family::Owners>();
 			std::string detail;
@@ -301,7 +292,7 @@ namespace RenderGraph::Engine::ImageSpace
 			variant = instance;
 		}
 		// Checked once a session. A difference means our RE of the update is wrong.
-		if (start.scope == WorldScope::WaterDisplacement && !NativeSteps::Get().armed) {
+		if (start.scope == WorldScope::WaterDisplacement && StepSource::EngineStateBound()) {
 			const auto bound = static_cast<std::int32_t>(RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData().renderTargets[0]);
 			const auto planned = Variant::DisplacementTarget(variant);
 			static bool logged = false;
@@ -350,8 +341,7 @@ namespace RenderGraph::Engine::ImageSpace
 			}
 		} else if (id == E::ISCopySubRegionCS) {
 			// BGSAutoWater loads these and never writes them, so the graph exempts them from declarations. Held until the run retires.
-			auto& native = NativeSteps::Get();
-			auto* view = native.armed ? native.flowSource : RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData().CSTexture[0];
+			auto* view = StepSource::FlowSource();
 			auto binding = view ? ::DCLF::GpuTextures::Get().ResolveBinding(view, kImageSpaceTag) : ::DCLF::GpuTextures::Binding{};
 			if (!binding) {
 				client.batch.pop_back();

@@ -5,6 +5,7 @@
 #include "RenderGraph/Engine/ImageSpace/NativePost.h"
 #include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
 #include "RenderGraph/Engine/ImageSpace/StartSteps.h"
+#include "RenderGraph/Engine/ImageSpace/StepSource.h"
 #include "RenderGraph/Engine/ImageSpace/Steps.h"
 #include "RenderGraph/Engine/ImageSpace/WorldSteps.h"
 #include "Deferred.h"
@@ -999,16 +1000,8 @@ namespace RenderGraph::Engine::ImageSpace
 		std::uint16_t IblfVariantNow(Effects::ImageSpaceEffectEnum a_effect)
 		{
 			const bool compute = CoveredEffect(a_effect).compute;
-			auto& native = NativeSteps::Get();
 			std::int32_t input = -1, output = -1;
-			if (native.armed && native.shader && !compute) {
-				// A native draw applied no engine state: its targets come from the effect's texture list.
-				NativeSteps::TextureTargets(*native.shader, input, output);
-			} else {
-				const auto& shadow = RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData();
-				input = InputOfView(compute ? shadow.CSTexture[0] : shadow.PSTexture[0]);
-				output = compute ? TargetOfUav(shadow.CSUAV[0]) : static_cast<std::int32_t>(shadow.renderTargets[0]);
-			}
+			StepSource::DrawTargets(compute, input, output);
 			const auto plain = [](std::int32_t a_name) { return a_name >= 0 && a_name < 0x7f; };
 			if (!plain(input) || !plain(output))
 				return Variant::kIblfNoStep;
@@ -1191,50 +1184,17 @@ namespace RenderGraph::Engine::ImageSpace
 					fmt::format("lens flare sprite {} of the frame is past the sprite pass's {} records; it draws nothing", sprite, kLensFlareSprites));
 				return;
 			}
-			auto& native = NativeSteps::Get();
 			Constants::Location pixelAt, vertexAt;
-			const DCLF::Family::TriShape* shape = nullptr;
-			std::uint32_t start = 0, triangles = 0, topology = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+			if (const char* why = StepSource::SpriteConstants(pixelAt, vertexAt)) {
+				Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, segment, why);
+				return;
+			}
+			const auto draw = StepSource::DrawGeometry();
+			const auto* shape = static_cast<const DCLF::Family::TriShape*>(draw.shape);
+			const auto start = draw.start, triangles = draw.triangles, topology = draw.topology;
 			ID3D11ShaderResourceView* view = nullptr;
 			std::int32_t input = -1;
-			if (native.armed) {
-				// Native: the rows, the quad and the texture BuildSprite made, with no engine state applied.
-				pixelAt = native.rows.size ? Constants::Upload({ native.rows.bytes.data(), native.rows.size }) : Constants::Location{};
-				vertexAt = native.sprite.vertex.size ? Constants::Upload({ native.sprite.vertex.bytes.data(), native.sprite.vertex.size }) : Constants::Location{};
-				if (!pixelAt.owner || !vertexAt.owner) {
-					Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, segment, "a native lens flare sprite has no PerGeometry for a stage; it draws nothing");
-					return;
-				}
-				shape = static_cast<const DCLF::Family::TriShape*>(native.sprite.shape);
-				triangles = native.sprite.triangles;
-				view = native.sprite.view;
-				input = native.sprite.target;
-				++native.taken;
-			} else {
-				static REL::Relocation<void (*)(bool)> setDirtyStates{ REL::RelocationID(75580, 77386) };
-				setDirtyStates(false);
-				// Both stages read their own PerGeometry: the vertex stage places the sprite, the pixel stage tints it.
-				const auto use = Constants::Capture(Constants::kDrawStages);
-				const auto* pixel = use.Valid() ? Constants::Find(use, Constants::Stage::Pixel, 2) : nullptr;
-				const auto* vertex = use.Valid() ? Constants::Find(use, Constants::Stage::Vertex, 2) : nullptr;
-				if (!pixel || !vertex) {
-					Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, segment,
-						fmt::format("a lens flare sprite's capture holds no PerGeometry for its {} stage; it draws nothing", pixel ? "vertex" : "pixel"));
-					return;
-				}
-				pixelAt = Constants::Where(*pixel);
-				vertexAt = Constants::Where(*vertex);
-				if (!pixelAt.owner || !vertexAt.owner)
-					RenderGraph::Fatal("ISLensFlare", "its captured constants have no ring chunk");
-				const auto& shadow = RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData();
-				shape = static_cast<const DCLF::Family::TriShape*>(state.drawShape);
-				start = state.drawStart;
-				triangles = state.drawTriangles;
-				topology = static_cast<std::uint32_t>(shadow.topology);
-				view = shadow.PSTexture[0];
-				const auto bound = view ? InputOfView(view) : -1;
-				input = bound >= 0 && !(bound & kDefaultTextureInput) ? bound : -1;
-			}
+			StepSource::SpriteTexture(input, view);
 			DCLF::Family::Geometry geometry;
 			auto owners = std::make_shared<DCLF::Family::Owners>();
 			std::string detail;
@@ -1676,7 +1636,7 @@ namespace RenderGraph::Engine::ImageSpace
 			return true;
 		}
 		// A native step applies no engine state, so there is nothing bound to check.
-		if (!NativeSteps::Get().armed)
+		if (StepSource::EngineStateBound())
 			CheckLensFlareState(id);
 		if (id == Effects::ISLensFlareVisibility)
 			return StageStep(client, entry, part.SpecOf(entry), a_effect, false, {});
