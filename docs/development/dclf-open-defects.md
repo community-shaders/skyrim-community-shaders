@@ -25,7 +25,7 @@ These fixes are merged. Each still needs the check named.
     shows no ground losing its seam blend for a frame.
 -   **Sky and clouds flicker while running** (decision 378, `plans/skyflicker.md`). The drawn camera is now the frame's eye.
     **Check (user):** the user's movement tests (interp-walk, interp-light and similar) show no sky or cloud flicker.
--   **Water reflections slide and snap back while the camera pitches** (user, 12-03, the river at Honningbrew; decision TBD,
+-   **Water reflections slide and snap back while the camera pitches** (user, 12-03, the river at Honningbrew; decision 411,
     `plans/waterrefl.md`). Native's SSR ray march took its water normal from the snapshot camera while depth came from the drawn
     camera, so late look's pitch tilted every reflection; fixed. The lab did not reproduce the user's slide before or after that
     fix (late look, interpolation and DLSS each checked). **Check (user):** the river at distance with a pitch, third person,

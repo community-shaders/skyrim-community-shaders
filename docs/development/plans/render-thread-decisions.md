@@ -3194,3 +3194,14 @@ pushes until the user is back.
      `CS_DCLF_SHADOW_SKIN_AUDIT` (`dclf.shadow_skin_audit`) and the `shadow-pose` config. The entry waits on the user's build
      and a DCLF capture while it shows. Director merge ff9ee948a. Merge check (targeted): build, non-unity build,
      native-vulkan quick with the audit on (passed; the audit reports every 600 frames, past a quick run).
+411. **waterrefl: native SSR's water normal comes from the drawn camera** ([waterrefl.md](waterrefl.md)). The user saw
+     water reflections slide and snap back with camera pitch at a distance (the river by Whiterun). Native's ReadReflections
+     took the ray march's view-space water up direction from the snapshot camera while depth and projection came from the
+     drawn camera's frame block, so late look's pitch correction tilted every reflection ray by twice the correction. Native
+     now reads Snapshot::FrameCamera::View(). The user's slide was not reproduced before or after: late look in first person
+     (1.25-2.3 deg corrections) at the Honningbrew river and Lake Ilinalta, third-person pitch (native matched d3d11), and
+     the user's setup (DLSS, uncapped, about 2.3 renders per update, interpolation on and off). Open lead: third-person pitch
+     changes only on a snapshot's first render, so at 2x render rate the view steps at 60 Hz and DLSS history on water may
+     lag each step; blending third-person pitch is a user call (12-02 kept rotation immediate). Left: RunLensFlares places
+     flares with the snapshot camera (same mismatch class, unchecked). New config water-pitch. Director merge 9b2653365.
+     Merge check (targeted): build, non-unity build, native-vulkan river-match (reflections present; looked at); passed.
