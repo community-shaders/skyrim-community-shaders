@@ -602,6 +602,7 @@ namespace SharedData
 		float4 TextureBounds;
 		float2 TextureRadiusScale;
 		float2 pad1;
+		float4 DropVelocity;
 	};
 
 	struct ProceduralSunSettings

@@ -196,6 +196,7 @@ RainRefraction::PerFrame RainRefraction::GetCommonBufferData()
 	const auto& footprint = IsManagedByENB() && presetRaindrops.srv ? presetRaindrops.footprint : defaultRaindrops.footprint;
 	data.TextureBounds = float4{ footprint.uvBounds[0], footprint.uvBounds[1], footprint.uvBounds[2], footprint.uvBounds[3] };
 	data.TextureRadiusScale = float2{ footprint.radiusScale[0], footprint.radiusScale[1] };
+	data.DropVelocity = dropVelocity;
 
 	perFrameCache = data;
 	return data;
@@ -209,10 +210,53 @@ bool RainRefraction::IsRefractiveRainPass()
 	       perFrameCache.Enable;
 }
 
-void RainRefraction::ModifyParticle()
+void RainRefraction::MeasureDropVelocity(RE::BSRenderPass* a_pass)
+{
+	if (!dropVelocityChecker.IsNewFrame())
+		return;
+	const auto* property = a_pass ? netimmerse_cast<RE::BSParticleShaderProperty*>(a_pass->shaderProperty) : nullptr;
+	auto* emitter = property ? property->particleEmitter : nullptr;
+	// Only the engine's rain emitter class, whose BSParticleShaderCubeEmitter layout the offset is read from
+	static const std::uintptr_t rainVtable = RE::VTABLE_BSParticleShaderRainEmitter[0].address();
+	if (!emitter || *reinterpret_cast<const std::uintptr_t*>(emitter) != rainVtable) {
+		hasLastCompositeOffset = false;
+		dropVelocity = {};
+		return;
+	}
+	const auto* cube = static_cast<const RE::BSParticleShaderCubeEmitter*>(emitter);
+	const RE::NiPoint3 offset = cube->compositeOffsetVector;
+	const float cubeSize = std::max(cube->cubeSize, 1.0f);
+	// The engine steps the offset by game time, which is this wall-clock step times the time multiplier. Dividing by
+	// the wall-clock step streaks the rain over a real shutter, so it slows and shortens with Slow Time and kill cams.
+	const float seconds = RE::BSTimer::GetSingleton()->realTimeDelta;
+	if (hasLastCompositeOffset && seconds > 0.0f) {
+		// The offset wraps over the cube, so the step is the shortest one modulo the cube size
+		const auto step = [cubeSize](float a_now, float a_last) {
+			const float d = std::fmod(a_now - a_last, cubeSize);
+			if (d > 0.5f * cubeSize)
+				return d - cubeSize;
+			if (d < -0.5f * cubeSize)
+				return d + cubeSize;
+			return d;
+		};
+		const float3 measured{ step(offset.x, lastCompositeOffset.x) / seconds, step(offset.y, lastCompositeOffset.y) / seconds,
+			step(offset.z, lastCompositeOffset.z) / seconds };
+		if (std::isfinite(measured.x) && std::isfinite(measured.y) && std::isfinite(measured.z)) {
+			// Averaged over a few frames, so a hitch does not flash every streak to a new length
+			const float blend = dropVelocity.w > 0.0f ? 0.25f : 1.0f;
+			dropVelocity = float4{ std::lerp(dropVelocity.x, measured.x, blend), std::lerp(dropVelocity.y, measured.y, blend),
+				std::lerp(dropVelocity.z, measured.z, blend), 1.0f };
+		}
+	}
+	lastCompositeOffset = offset;
+	hasLastCompositeOffset = true;
+}
+
+void RainRefraction::ModifyParticle(RE::BSRenderPass* a_pass)
 {
 	if (globals::state->currentPixelDescriptor != static_cast<uint32_t>(SIE::ShaderCache::ParticleShaderTechniques::EnvCubeRain))
 		return;
+	MeasureDropVelocity(a_pass);
 
 	// The rain vertex shader reads the Enable flag whether or not refraction is active this frame
 	auto context = globals::d3d::context;

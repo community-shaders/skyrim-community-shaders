@@ -49,6 +49,7 @@ public:
 		float4 TextureBounds{ 0, 0, 1, 1 };  ///< UV rectangle of the raindrop texture's alpha coverage
 		float2 TextureRadiusScale{ 1, 1 };   ///< Billboard half-extents per unit drop radius
 		float2 pad1{};
+		float4 DropVelocity{};  ///< xyz: measured rain motion in world units per real second; w: 1 once measured
 	};
 	STATIC_ASSERT_ALIGNAS_16(PerFrame);
 
@@ -79,18 +80,26 @@ public:
 	/** @brief Loads enbraindrops.png from the Effects 11 preset folder; called whenever a preset is applied. */
 	void LoadPresetRaindrops(const std::filesystem::path& a_presetPath);
 
-	/** @brief Binds the vertex shader feature buffers for rain passes, plus the raindrop texture while refraction is active. */
-	void ModifyParticle();
+	/** @brief Binds the vertex shader feature buffers for rain passes, plus the raindrop texture while refraction is active, and measures the rain's motion. */
+	void ModifyParticle(RE::BSRenderPass* a_pass);
 	/** @brief Switches refractive rain passes to alpha blending. */
 	void ParticleShaderHacks();
 
 private:
 	/** @brief Returns true when the current particle pass is rain and refractive rain is active this frame. */
 	bool IsRefractiveRainPass();
+	/** @brief Measures how far the engine moved the rain volume since the previous frame, per real second, from the emitter's offset. */
+	void MeasureDropVelocity(RE::BSRenderPass* a_pass);
 
 	winrt::com_ptr<ID3D11BlendState> alphaBlendState;
 
 	// The feature buffer is rebuilt several times per frame and the particle hooks run per pass
 	PerFrame perFrameCache{};
 	Util::FrameChecker perFrameCacheChecker;
+
+	// Rain motion: the emitter's offset last frame, and the smoothed velocity it gives; used by the next frame's buffer
+	RE::NiPoint3 lastCompositeOffset{};
+	float4 dropVelocity{};
+	bool hasLastCompositeOffset = false;
+	Util::FrameChecker dropVelocityChecker;
 };

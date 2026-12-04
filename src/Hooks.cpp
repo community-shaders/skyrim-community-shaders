@@ -467,7 +467,7 @@ namespace PostProcessingExtensions
 		{
 			func(This, Pass, RenderFlags);
 			if (globals::features::rainRefraction.loaded)
-				globals::features::rainRefraction.ModifyParticle();
+				globals::features::rainRefraction.ModifyParticle(Pass);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
