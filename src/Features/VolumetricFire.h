@@ -77,7 +77,6 @@ struct VolumetricFire : Feature
 		// the scene's budget (fires, not torches): volumes drawn, and the screen they cover (in screens, at Medium's step; a
 		// finer quality counts more) - the nearest fires first, the rest keep their mesh flames
 		int MaxVolumes = 32;
-		float FireBudget = 0.1f;     // the scene budget: the estimated march (screens of 64 steps at full resolution)
 		bool HalfResolution = true;  // march at half resolution, then a depth-aware upsample onto the scene
 	} settings;
 
@@ -223,7 +222,7 @@ struct VolumetricFire : Feature
 		float hearthRatio = 1.4f;                                                        // or a footprint this many times longer than tall
 		float smallHeightPerRadius = 0.85f;                                              // a single torch card's bound is its diagonal: the flame is this x its radius
 		bool debugBoxes = false;                                                         // outline every drawn volume (a debug view)
-		float coverOverlap = 0.5f;                                                       // a volume this much inside another fire's is not drawn
+		float coverOverlap = 0.3f;                                                       // a volume whose footprint other fires' kept copies cover this much is not drawn
 	} detection;
 
 	std::vector<Kind> kinds;
@@ -266,18 +265,18 @@ struct VolumetricFire : Feature
 	winrt::com_ptr<ID3D11Texture2D> fireTexture = nullptr;       // the fires at half resolution: rgb light, a transmittance
 	winrt::com_ptr<ID3D11RenderTargetView> fireRTV = nullptr;
 	winrt::com_ptr<ID3D11ShaderResourceView> fireSRV = nullptr;
-	// each fire's side of the scene budget: it changes over only after kBudgetFrames frames on the other side
-	struct BudgetState
+	// each fire's side of the selection (drawn or on its mesh flames): it changes over only after kSwitchFrames frames
+	// wanting the other side
+	struct SelectState
 	{
-		bool dropped = false;  // keeps its mesh flames
-		uint16_t run = 0;      // frames in a row on the other side
+		bool drawn = false;
+		uint16_t run = 0;  // frames in a row wanting the other side
 		uint32_t lastFrame = 0;
 	};
-	std::unordered_map<RE::FormID, BudgetState> budgetState;
-	float sceneCostLogged = 0.0f;  // the last logged scene estimate
-	double sceneCostLoggedAt = -10.0;
-	std::unordered_set<RE::FormID> coverLogged;  // fires whose copies' cover by other fires was logged
-	std::unordered_set<uint64_t> pairLogged;     // neighbouring fires (low FormID << 32 | high) whose shares were logged
+	std::unordered_map<RE::FormID, SelectState> selectState;
+	std::unordered_set<RE::FormID> coverLogged;   // fires whose copies' cover by other fires was logged
+	std::unordered_set<uint64_t> pairLogged;      // neighbouring fires (low FormID << 32 | high) whose shares were logged
+	std::unordered_set<RE::FormID> closeLogged;   // fires whose box was marched at a longer step close to the camera (logged once)
 	winrt::com_ptr<ID3D11SamplerState> volumeSampler = nullptr;
 	winrt::com_ptr<ID3D11BlendState> blendState = nullptr;
 	winrt::com_ptr<ID3D11RasterizerState> rasterState = nullptr;
