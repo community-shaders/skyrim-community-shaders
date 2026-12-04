@@ -828,6 +828,10 @@ bool VolumetricFire::ReadRow(const json& a_j, const std::string& a_where, TableR
 				row.fuelNames.push_back(Lower(n.get<std::string>()));
 		}
 	}
+	if (a_j.contains("blend")) {
+		row.blend = std::clamp(Get(a_j, "blend", row.blend), 0.0f, 2.0f);
+		row.fields |= kFieldAnchor;
+	}
 	row.kind = GetString(a_j, "kind");
 	row.suppress = GetBool(a_j, "suppress", false);
 	row.measure = GetBool(a_j, "measure", false);
@@ -907,7 +911,7 @@ void VolumetricFire::AddRow(std::unordered_map<std::string, Rows>& a_map, const 
 }
 
 // one table (a pack's FireMeshes.json, a drop-in's json, a plugin's message): its rows under every key it uses
-void VolumetricFire::AddRows(const json& j, const std::string& a_source, const std::string& a_pack, int a_priority, bool a_patch, bool a_anchorFuel)
+void VolumetricFire::AddRows(const json& j, const std::string& a_source, const std::string& a_pack, int a_priority, bool a_patch, bool a_anchorFuel, float a_blend)
 {
 	if (const int format = GetInt(j, "format", 1); format > kTableFormat)
 		logger::warn("[VolumetricFire] {}: format {} is newer than this build reads ({}): keys it does not know are ignored", a_source, format, kTableFormat);
@@ -917,6 +921,7 @@ void VolumetricFire::AddRows(const json& j, const std::string& a_source, const s
 		a_row.pack = a_pack;
 		a_row.patch = a_patch;
 		a_row.anchorFuel = a_anchorFuel;
+		a_row.blend = a_blend;
 		if (ReadRow(a_r, std::format("{} {}", a_source, a_where), a_row)) {
 			added++;
 			return true;
@@ -1041,7 +1046,7 @@ void VolumetricFire::LoadTable()
 	// packs side by side: Packs\<Pack>\manifest.json + FireMeshes.json
 	for (auto& pack : packs) {
 		if (json j = ReadJsonFile(pack.dir / "FireMeshes.json"); j.is_object())
-			AddRows(j, std::format("Packs\\{}\\FireMeshes.json", pack.folder), pack.name, pack.priority, false, pack.anchorFuel);
+			AddRows(j, std::format("Packs\\{}\\FireMeshes.json", pack.folder), pack.name, pack.priority, false, pack.anchorFuel, pack.blend);
 	}
 	// drop-in layers anywhere in Data's top folder: <anything>_VFIRE.json / <anything>_VFIRE.ini, in name order
 	std::vector<std::filesystem::path> dropIns;
@@ -1247,6 +1252,7 @@ std::optional<VolumetricFire::TableRow> VolumetricFire::FindRow(RE::TESObjectREF
 			row.gain *= p->gain;
 		if (p->fields & kFieldAnchor) {
 			row.anchorFuel = p->anchorFuel;
+			row.blend = p->blend;
 			if (!p->fuelNames.empty())
 				row.fuelNames = p->fuelNames;
 		}
@@ -1282,6 +1288,7 @@ void VolumetricFire::ScanPacks()
 			pack.version = GetString(m, "version");
 			pack.priority = GetInt(m, "priority", 0);
 			pack.anchorFuel = Lower(GetString(m, "anchor", "table")) == "fuel";
+			pack.blend = std::clamp(Get(m, "blend", 0.3f), 0.0f, 2.0f);
 			if (const int format = GetInt(m, "format", 1); format > kTableFormat)
 				logger::warn("[VolumetricFire] pack '{}': format {} is newer than this build reads ({})", pack.name, format, kTableFormat);
 		} else
@@ -1562,8 +1569,10 @@ const VolumetricFire::FuelFit& VolumetricFire::FitFuel(const std::string& a_key,
 		}
 		return RE::BSVisit::BSVisitControl::kContinue;
 	});
-	// the core: the highest point where two logs cross (closer than their radii); else above the logs' middle
+	// the core: the middle of the points where two logs cross (closer than their radii), at the highest crossing; else above the logs' middle
 	float best = -FLT_MAX;
+	RE::NiPoint3 crossSum{};
+	int crossings = 0;
 	for (size_t i = 0; i < fit.logs.size(); i++) {
 		for (size_t k = i + 1; k < fit.logs.size(); k++) {
 			RE::NiPoint3 p, q;
@@ -1571,10 +1580,17 @@ const VolumetricFire::FuelFit& VolumetricFire::FitFuel(const std::string& a_key,
 			if (p.GetDistance(q) > 1.5f * (fit.logs[i].radius + fit.logs[k].radius))
 				continue;
 			const RE::NiPoint3 m = (p + q) * 0.5f;
+			crossSum += m;
+			crossings++;
 			if (m.z > best)
-				best = m.z, fit.apex = m, fit.crossed = true;
+				best = m.z, fit.crossed = true;
 		}
 	}
+	if (fit.crossed) {  // the middle of every crossing (the pile's centre), at the highest crossing's height
+		fit.apex = crossSum / static_cast<float>(crossings);
+		fit.apex.z = best;
+	}
+
 	if (!fit.crossed && !fit.logs.empty()) {
 		RE::NiPoint3 mid{};
 		float top = -FLT_MAX;
@@ -1603,9 +1619,11 @@ const VolumetricFire::FuelFit& VolumetricFire::FitFuel(const std::string& a_key,
 	return fuelFits.emplace(a_key, std::move(fit)).first->second;
 }
 
-// "anchor": "fuel": the row's copies placed from the fitted logs: the tallest flame (the row's tallest volume) at the core
-// where the logs cross, rising from where the logs rest; smaller ones along each log's upper surface toward its raised end
-// (a long log gets a second, lower one), none taller than the row's tallest. False = no log fitted: the table row as written
+// "anchor": "fuel": the row's copies placed from the fitted logs as ONE fire: a body volume sized to the whole pile (its
+// footprint around the core where the logs cross, at least the row's tallest volume, at most 1.6 x it), rising from where
+// the logs rest; smaller licks on the logs INSIDE that body (never at the log ends), on the raised logs taller. The copies
+// are marched together, merged by a smooth union ("blend") and share one point of the loop, so they burn together.
+// False = no log fitted: the table row as written
 bool VolumetricFire::FuelRow(const TableRow& a_row, RE::NiAVObject* a_root, const std::string& a_key, Tracked& a_fire, TableRow& a_out, std::string& a_note)
 {
 	const auto& names = a_row.fuelNames.empty() ? detection.fuelNames : a_row.fuelNames;
@@ -1618,12 +1636,18 @@ bool VolumetricFire::FuelRow(const TableRow& a_row, RE::NiAVObject* a_root, cons
 		a_note = "anchor fuel: no log fitted on this mesh, the table's volumes";
 		return false;
 	}
-	// the core flame: the row's tallest volume (its proportions), else sized from the logs' spread
-	float3 core{};
-	for (auto& tv : a_row.volumes) {
-		if (tv.size.z > core.z)
-			core = tv.size;
+	// how wide a volume is for its height: a baked kind keeps its own proportions (its box width per flame-band height); the
+	// translated look takes the width it is given
+	float widthPerHeight = 1.0f;
+	for (auto& k : kinds) {
+		if (!k.translated && Lower(k.name) == Lower(a_row.kind)) {
+			widthPerHeight = k.sizeUnits.x / std::max((k.flameTop - k.flameBase) * k.sizeUnits.z, 1.0f);
+			break;
+		}
 	}
+	float tallest = 0.0f;
+	for (auto& tv : a_row.volumes)
+		tallest = std::max(tallest, tv.size.z);
 	float minZ = FLT_MAX, meanRadius = 0.0f, reach = 0.0f;
 	for (auto& l : fit.logs) {
 		minZ = std::min(minZ, l.low.z);
@@ -1631,48 +1655,58 @@ bool VolumetricFire::FuelRow(const TableRow& a_row, RE::NiAVObject* a_root, cons
 		reach = std::max(reach, RE::NiPoint3{ l.high.x - fit.apex.x, l.high.y - fit.apex.y, 0.0f }.Length());
 		reach = std::max(reach, RE::NiPoint3{ l.low.x - fit.apex.x, l.low.y - fit.apex.y, 0.0f }.Length());
 	}
-	if (core.z <= 0.0f) {
-		const float w = std::clamp(reach, 8.0f, 80.0f);
-		core = { w, w, 1.3f * w };
-	}
+	// the body: as wide as 80 % of the pile's reach on both sides of the core (the log ends burn least)
+	const float footprint = 1.6f * reach;
+	float bodyH = footprint / widthPerHeight;
+	bodyH = tallest > 0.0f ? std::clamp(bodyH, tallest, 1.6f * tallest) : std::clamp(bodyH, 16.0f, 160.0f);
+	const float bodyW = bodyH * widthPerHeight;
 	a_out = a_row;
 	a_out.volumes.clear();
-	TableVolume centre;
+	TableVolume body;
 	const float bottom = std::min(minZ + 0.5f * meanRadius, fit.apex.z);
-	centre.offset = { fit.apex.x, fit.apex.y, bottom };
-	centre.size = core;
-	a_out.volumes.push_back(centre);
-	// along the logs: 70 % of the way to the raised end, on the upper surface; a log longer than 1.6 core widths gets a
-	// second one at 35 %, lower; a spot the core already covers is skipped
-	std::vector<TableVolume> sides;
-	const float coreWidth = std::max(core.x, core.y);
+	body.offset = { fit.apex.x, fit.apex.y, bottom };
+	body.size = { bodyW, bodyW, bodyH };
+	a_out.volumes.push_back(body);
+	// the licks: on each log, the point furthest from the core whose lick still lies inside the body (90 %)
+	const float lickBase = 0.55f * bodyH;
+	std::vector<TableVolume> licks;
 	for (auto& l : fit.logs) {
 		const RE::NiPoint3 d = l.high - l.low;
 		const float length = d.Length();
 		const float rise = std::clamp(d.z / std::max(length, 1e-3f), 0.0f, 1.0f);
-		const int count = length > 1.6f * coreWidth ? 2 : 1;
-		for (int i = 0; i < count; i++) {
-			const float t = i == 0 ? 0.7f : 0.35f;
-			const RE::NiPoint3 p = l.low + d * t;
-			if (RE::NiPoint3{ p.x - fit.apex.x, p.y - fit.apex.y, 0.0f }.Length() < 0.35f * coreWidth)
-				continue;
-			TableVolume tv;
-			const float h = std::min(core.z * (0.45f + 0.25f * rise) * (i == 0 ? 1.0f : 0.7f), 0.7f * core.z);
-			const float w = std::clamp(2.4f * l.radius, 4.0f, 0.7f * coreWidth);
-			tv.offset = { p.x, p.y, p.z };
-			tv.size = { w, w, std::max(h, w) };
-			sides.push_back(tv);
+		const float h = std::min(lickBase * (0.85f + 0.3f * rise), 0.7f * bodyH);
+		const float w = h * widthPerHeight;
+		const float inside = std::max(0.0f, 0.9f * (0.5f * bodyW - 0.5f * w));
+		float bestDist = -1.0f;
+		RE::NiPoint3 best{};
+		for (int s = 0; s <= 20; s++) {
+			const RE::NiPoint3 p = l.low + d * (static_cast<float>(s) / 20.0f);
+			const float dist = RE::NiPoint3{ p.x - fit.apex.x, p.y - fit.apex.y, 0.0f }.Length();
+			if (dist <= inside && dist > bestDist)
+				bestDist = dist, best = p;
 		}
+		if (bestDist < 0.15f * bodyW)
+			continue;  // nothing of this log inside the body away from the core: the body covers it
+		bool crowded = false;
+		for (auto& o : licks)
+			crowded = crowded || RE::NiPoint3{ o.offset.x - best.x, o.offset.y - best.y, 0.0f }.Length() < 0.5f * w;
+		if (crowded)
+			continue;
+		TableVolume tv;
+		tv.offset = { best.x, best.y, std::max(best.z, bottom) };
+		tv.size = { w, w, h };
+		licks.push_back(tv);
 	}
-	std::sort(sides.begin(), sides.end(), [](const TableVolume& a, const TableVolume& b) { return a.size.z > b.size.z; });
-	for (auto& tv : sides) {
+	std::sort(licks.begin(), licks.end(), [](const TableVolume& a, const TableVolume& b) { return a.size.z > b.size.z; });
+	for (auto& tv : licks) {
 		if (a_out.volumes.size() >= static_cast<size_t>(std::min(detection.maxTiles, kMaxCopies)))
-
 			break;
 		a_out.volumes.push_back(tv);
 	}
-	for (size_t i = 0; i < a_out.volumes.size(); i++)
-		a_out.volumes[i].phase = 7.3f * static_cast<float>(i);
+	for (auto& tv : a_out.volumes)
+		tv.phase = 0.0f;  // one point of the loop for every copy: they flicker together
+	a_fire.merged = true;
+	a_fire.blend = a_row.blend;
 	// the debug view: each log's axis as a dotted line and a larger mark at its raised end, the core larger still (world)
 	const auto& xf = a_root->world;
 	for (auto& l : fit.logs) {
@@ -1681,7 +1715,7 @@ bool VolumetricFire::FuelRow(const TableRow& a_row, RE::NiAVObject* a_root, cons
 		a_fire.fuelMarks.emplace_back(xf * l.high, 5.0f * xf.scale);
 	}
 	a_fire.fuelMarks.emplace_back(xf * fit.apex, 8.0f * xf.scale);
-	a_note = std::format("anchor fuel: {} log(s) fitted, core at ({:.0f}, {:.0f}, {:.0f}) {}, {} cop{}", fit.logs.size(), fit.apex.x, fit.apex.y, fit.apex.z, fit.crossed ? "where logs cross" : "(no crossing)", a_out.volumes.size(), a_out.volumes.size() == 1 ? "y" : "ies");
+	a_note = std::format("anchor fuel: {} log(s) fitted, core at ({:.0f}, {:.0f}, {:.0f}) {}; one body {:.0f} wide x {:.0f} tall + {} lick(s) inside it, merged (blend {:.2f})", fit.logs.size(), fit.apex.x, fit.apex.y, fit.apex.z, fit.crossed ? "where logs cross" : "(no crossing)", bodyW, bodyH, a_out.volumes.size() - 1, a_row.blend);
 	return true;
 }
 
@@ -2292,6 +2326,7 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 	// where it burns: its table row through its own transform, else measured from its cards - either way once, here
 	fire.volumes.clear();
 	fire.suppressed = false;
+	fire.merged = false;
 	// the row from what the game has now: this reference's current base (Base Object Swapper, record patches) and its model
 	std::string from, anchorNote;
 	std::optional<TableRow> found_row;
@@ -2581,10 +2616,13 @@ void VolumetricFire::ResolveCover()
 	};
 	for (const auto& a : kept) {
 		float overlap = 0.0f;
+		// a fuel-anchored fire's own copies are merged in one march by a smooth union (they do not add up): not counted
+		const bool merged = tracked[a.id].merged;
 		for (const auto& b : kept) {
-			if (b.v != a.v)
+			if (b.v != a.v && !(merged && b.id == a.id))
 				overlap += flameOverlap(*a.v, *b.v);
 		}
+
 		const_cast<Tracked::Volume*>(a.v)->overlapGain = 1.0f / (1.0f + overlap);
 	}
 	if (covered && coveredLogged.insert(covered).second)
@@ -2656,6 +2694,8 @@ void VolumetricFire::DrawFires()
 		float speed = 1.0f;
 		float fireGain = 1.0f;
 		float3 tint = { 1.0f, 1.0f, 1.0f };
+		bool merged = false;  // a fuel-anchored fire's copy: marched with the fire's other copies (a smooth union)
+		float blend = 0.0f;
 	};
 	// what competes for the fire limits: each fire as a whole (all its volumes, its flames hidden or shown together)
 	struct Unit
@@ -2710,6 +2750,8 @@ void VolumetricFire::DrawFires()
 			d.speed = fire.speed;
 			d.fireGain = fire.gain;
 			d.tint = fire.tint;
+			d.merged = fire.merged;
+			d.blend = fire.blend;
 			u.draws.push_back(d);
 		}
 		units.push_back(std::move(u));
@@ -2862,10 +2904,21 @@ void VolumetricFire::DrawFires()
 		float speed = 1.0f, phase = 0.0f, fireGain = 1.0f;
 		float3 tint{ 1.0f, 1.0f, 1.0f };
 		bool isSmall = false, fadeLo = false, fadeHi = false;
+		float blend = 0.0f;
 		std::vector<const Draw*> copies;
 	};
 	std::vector<March> marches;
-	for (auto& d : draws) {  // far to near
+	std::unordered_map<RE::FormID, size_t> mergedMarch;  // a fuel-anchored fire's one march
+	for (auto& d : draws) {                              // far to near
+		// a fuel-anchored fire: its copies (the body and the licks inside it) in one march - one box (the body's), one frame,
+		// merged by a smooth union - so they read as one fire burning together
+		if (d.merged) {
+			if (auto it = mergedMarch.find(d.fireId); it != mergedMarch.end() && marches[it->second].kind == d.kind && marches[it->second].copies.size() < static_cast<size_t>(kMaxCopies)) {
+				marches[it->second].copies.push_back(&d);
+				continue;
+			}
+			mergedMarch[d.fireId] = marches.size();
+		}
 		// each copy marched in its own box (one box around a fire's copies marched mostly empty air: about 3x the cost) and
 		// at its own point of the loop (copies sharing one frame pulsed together)
 		{
@@ -2879,6 +2932,7 @@ void VolumetricFire::DrawFires()
 			m.isSmall = d.isSmall;
 			m.fadeLo = d.fadeLo;
 			m.fadeHi = d.fadeHi;
+			m.blend = d.merged ? d.blend : 0.0f;
 			marches.push_back(std::move(m));
 		}
 		marches.back().copies.push_back(&d);
@@ -3101,7 +3155,8 @@ void VolumetricFire::DrawFires()
 		data.Ext[1] = { kind.blackbody ? 1.0f : 0.0f, kind.kelvin.x, kind.kelvin.y, kind.gradientShare };
 		const double clock = clockSeconds + m.phase;
 		data.Ext[2] = { kind.turbulence, kind.turbulenceScale, velocity ? 0.0f : static_cast<float>(std::fmod(clock * kind.turbulenceSpeed + 6400.0, 64.0)), kind.turbulenceStart };
-		data.Ext[4] = { kind.softness, 0.0f, 0.0f, 0.0f };
+		data.Ext[4] = { kind.softness, m.blend, 0.0f, 0.0f };
+
 		data.Ext[3] = { static_cast<float>(std::fmod(clock / kind.flowPeriod, 1.0) + (clock < 0.0 ? 1.0 : 0.0)), kind.flowPeriod * std::abs(kind.turbulenceSpeed), kind.turbulenceFull, kind.turbulenceOctave ? 1.0f : 0.0f };
 		fireCB->Update(data);
 

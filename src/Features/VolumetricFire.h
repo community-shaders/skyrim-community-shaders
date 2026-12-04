@@ -240,6 +240,9 @@ struct VolumetricFire : Feature
 		RE::NiAVObject* lookShape[2]{};
 		// the debug view of a fuel anchor (world): points along each fitted log's axis, its raised end and the core (size)
 		std::vector<std::pair<RE::NiPoint3, float>> fuelMarks;
+		// a fuel-anchored fire: its copies marched as one (one frame, one box) and merged by a smooth union of this width
+		bool merged = false;
+		float blend = 0.0f;
 	};
 
 	// FireMeshes.json: the volumes of a fire mesh in its own space (the reference's, before its scale) - the flames' bottom
@@ -276,6 +279,9 @@ struct VolumetricFire : Feature
 		// offsets; the table row is the fallback when the 3D has none
 		bool anchorFuel = false;
 		std::vector<std::string> fuelNames;  // the row's own fuel shape names (else Detection.ini FuelNames)
+		// "blend": a fuel-anchored fire's copies are marched together and merged by a smooth union this wide (in flame
+		// density, 0..2; 0 = the densest copy only), so the core and its licks read as one fire
+		float blend = 0.3f;
 	};
 
 	// the detection data (Data/Shaders/VolumetricFire/Detection.ini, optional): new fire meshes need no per-mod patch
@@ -325,6 +331,7 @@ struct VolumetricFire : Feature
 		std::string folder, name, version;
 		int priority = 0;
 		bool anchorFuel = false;  // the pack's default "anchor"
+		float blend = 0.3f;       // the pack's default "blend"
 		std::filesystem::path dir;
 	};
 	std::vector<Pack> packs;
@@ -413,7 +420,7 @@ private:
 	std::optional<TableRow> FindRow(RE::TESObjectREFR* a_ref, const std::string& a_model, uint32_t a_signature, std::string& a_from) const;
 	bool ReadRow(const json& a_j, const std::string& a_where, TableRow& a_row);
 	void AddRow(std::unordered_map<std::string, Rows>& a_map, const std::string& a_key, TableRow&& a_row);
-	void AddRows(const json& a_j, const std::string& a_source, const std::string& a_pack, int a_priority, bool a_patch, bool a_anchorFuel = false);
+	void AddRows(const json& a_j, const std::string& a_source, const std::string& a_pack, int a_priority, bool a_patch, bool a_anchorFuel = false, float a_blend = 0.3f);
 	void ResolveKeys();
 	void ScanPacks();
 	// "anchor": "fuel": the logs found in a model's fuel shapes, fitted as cylinders in the model's own space - once per
@@ -427,7 +434,7 @@ private:
 	struct FuelFit
 	{
 		std::vector<FuelLog> logs;
-		RE::NiPoint3 apex{};   // the core: the highest point where two logs cross, else above the logs' middle
+		RE::NiPoint3 apex{};   // the core: the middle of the logs' crossings at the highest one's height, else above the logs
 		bool crossed = false;  // the logs do cross
 		std::string note;
 	};

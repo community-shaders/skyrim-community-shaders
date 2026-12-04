@@ -48,7 +48,9 @@ cbuffer FireCB : register(b0)
 	//       w the height (0..1) where it starts
 	// Ext3: x the flow phase (0..1), y the flow period x speed (noise cells a voxel/s of velocity moves per period), z the
 	//       height where it is full, w 1 = a second, finer octave
-	// Ext4: x tip softness (0 = as baked: the sharpening fades out at the flames' thin edges and the tips' falloff softens)
+	// Ext4: x tip softness (0 = as baked: the sharpening fades out at the flames' thin edges and the tips' falloff softens),
+	//       y the smooth union's width (a fuel-anchored fire's copies marched together; 0 = the densest copy)
+
 	float4 Ext[5];
 };
 
@@ -158,7 +160,16 @@ float3 Turbulence(float3 uvw)
 
 // a blackbody's hue at a temperature (Planck's law at three wavelengths, brightest channel 1): the brightness stays the
 // flames' own
-float3 Blackbody(float kelvin)
+// the smooth maximum of two densities (a polynomial k-blend): equal to max() where they differ by more than k, up to k / 4
+// above it where they are equal - two overlapping copies merge into one mass without a seam
+float SmoothMax(float a, float b, float k)
+{
+	const float h = saturate(0.5 + 0.5 * (b - a) / k);
+	return lerp(a, b, h) + k * h * (1.0 - h);
+}
+
+float3 Blackbody(
+	float kelvin)
 {
 	const float3 lambda = float3(610e-9, 550e-9, 465e-9);
 	const float3 e = exp(min(1.4388e-2 / (lambda * max(kelvin, 500.0)), 80.0)) - 1.0;
@@ -256,12 +267,16 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 	const int maxSteps = (int)P6.y;
 	[loop] for (int i = 0; i < maxSteps && t < tOut; ++i)
 	{
-		// where the copies overlap the densest one is taken (not their sum): an overlap is no brighter than one flame
+		// where the copies overlap the densest one is taken (not their sum): an overlap is no brighter than one flame. A
+		// fuel-anchored fire (Ext4.y > 0, its copies marched together) merges them by a smooth union of that width instead:
+		// where a lick meets the body the density rises smoothly (by at most a quarter of the width) - no seam, one fire
 		const float3 p = eye + dir * t;
 		float3 uvw = 0;
 		float4 s0 = 0;
 		int best = -1;
 		float bestDensity = 0.004;  // below this: empty air
+		const float blend = Ext[4].y;
+		float merged = 0.0;  // the smooth union of the copies' densities here
 		[loop] for (int k = 0; k < copies; ++k)
 		{
 			const float3 r = p - CopyA[k].xyz;
@@ -271,6 +286,8 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 				continue;
 			const float4 sk0 = Fetch(u, lod);
 			const float density = sk0.g + sk0.b;
+			if (blend > 0.0 && density > 0.004)
+				merged = merged > 0.0 ? SmoothMax(merged, density, blend) : density;
 			if (density > bestDensity) {
 				bestDensity = density;
 				best = k;
@@ -290,10 +307,15 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 				s0 = Fetch(uvw, lod);
 			}
 		}
+		// the smooth union: the densest copy's flame and smoke raised to the merged density (never lowered)
+		const float unionScale = blend > 0.0 ? clamp(merged / bestDensity, 1.0, 1.0 + blend) : 1.0;
+		s0.gb *= unionScale;
 		const float dtCm = dt * CopyC[best].x;  // the step in the source's cm (the look's per-cm values)
 		const float3 downUVW = float3(0, 0, -1.0 / VolRes.z);
 		const float shadowStepCm = P5.w * CopyC[best].x * CopyB[best].z / VolRes.z;
-		const float4 s1 = Fetch(uvw, lod + P2.w);
+		float4 s1 = Fetch(uvw, lod + P2.w);
+		s1.gb *= unionScale;
+
 		// the cooler top of the flames and the smoke above them fade out toward the box top (no translucent curtain)
 		float topFade = lerp(1.0 - smoothstep(P9.x, 1.0, uvw.z), 1.0, plain);
 
