@@ -8,6 +8,13 @@ and report lines named here are described in [dclf-validation.md](./dclf-validat
 
 The fixes below are in the code. No recorded run has yet shown the check that confirms each one.
 
+-   **Physical Sky's dense clouds 8-16 brighter on the graph: the air was added twice** (lead densecloud, `plans/densecloud.md`).
+    The graph's cloud programs do not bind the view medium, so `ViewAtmosphere::Enabled()` is always false in them and they blended
+    the aerial perspective into the clouds themselves, while Atmosphere and Fog's composite added it again. The term grows with
+    opacity, so dense cores were lifted toward the haze colour and open sky and thin clouds stayed matched. The main, voxel, upper
+    and lightning-channel views now test `CloudAirFromViewAtmosphere()` (PostWaterComposite on the graph, `Enabled()` on D3D11).
+    `clouds-assets` (`fix-a`): voxel cloud D3D11 156.1, guest 156.8, native Vulkan 157.2, native D3D12 157.1 (guest 170.0 before,
+    `dc-c`); local deck 169.2 / 169.0 / 168.9 / 168.9 (guest 176.2 before); open sky within 1. Confirm after the merge.
 -   **Graph-mode water under structures darker than D3D11, and dark blotches on Lake Ilinalta: SSR rays started at the river
     bed** (lead ssrgap, `plans/ssrgap.md`). The engine's water mask writes depth, and the SSR ray march reads that depth as each
     water pixel's start. DCLF's mask only tested depth (a4d58a5e6, to stop bands where the surface landed a step behind it), so
@@ -725,15 +732,6 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 -   **Native Vulkan: Physical Lens's ghosts and starburst lose the device on the RX 6600.** Seen in `cs.pp.physical-lens.request-plans`
     with frame generation off (step 6's lead, `native-vulkan+fg-fx`, 2026-11-19). The lens image mapping and Camera FX are fine.
     **Next:** reproduce with `DXVK_DEBUG=hang` and the RGD crash flow on Vulkan only.
--   **Physical Sky's dense clouds are 8-16 brighter on the graph (guest and native alike).** In `clouds-assets` (synthetic assets,
-    2026-12-03, `plans/pswx.md`) the voxel cloud reads D3D11 154.6 against 171.2 / 171.4 / 171.0 and the local cloud deck 168.7
-    against 176.1 / 176.2 / 177.0 (guest, native-vulkan, native-d3d12, `psw-d`); open sky and thin clouds match. The graph deck
-    has less dark self-shadow. Cascade shadows, multiple scattering and ambient off do not close it (multiple scattering off widens
-    the deck's gap to 14), so it is the single-scattered sunlight through dense cloud. The rest of Physical Sky's paths now have
-    graph configs and match: lightning (`clouds-lightning`, a seeded strike at the same place in every mode, flash within 1-3),
-    middle and cirrus layers (`clouds-layers`, sky within 0.5), local cloud maps (`clouds-assets`), clouds in water
-    (`clouds-water`); storms matched in `storm-tamriel` (haze). **Next:** a one-frame GPU snapshot of the shadow volume and the
-    voxel lighting cache, guest against D3D11, at `clouds-assets`' `voxel` shot.
 -   **Graph modes: the player is not drawn at Bleak Falls Barrow's terrace.** Same runs: D3D11 draws the player in both shots,
     the graph modes do not, with the same player and camera positions in the place log. Riverwood and Whiterun draw him in every
     mode. Not chased (pswx).
