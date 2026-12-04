@@ -13,7 +13,6 @@ wait on shader compiles after a settings change, which the cache design intends.
 
 These fixes are merged. Each still needs the check named.
 
-
 -   **Native sun glare at the eave** (decision 379, `plans/sunglare.md`). Native and guest draw the sun and its glare, and
     graph occlusion counts are real. **Check:** `sun-glare`'s eave shot (partial occlusion); native's glare is a little dimmer
     there than D3D11's.
