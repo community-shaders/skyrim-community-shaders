@@ -3131,3 +3131,16 @@ pushes until the user is back.
      the drag). Left: why the schedule goes without cs.upscaling for tens of frames after a drag. Director merge 3e3bcb043 (this
      merge). Merge check (targeted): build, non-unity build, native-vulkan and native-d3d12 tabout-drag-shots (every shot full
      frame, bottom-right detail sd 30-52 against 3.8 for the grey frames), guest quick; passed.
+405. **densecloud: graph clouds leave the aerial perspective to the composite** ([densecloud.md](densecloud.md)). Physical
+     Sky's dense clouds were 8-16 brighter on the graph. The graph's cloud programs do not bind the view medium, so they
+     compile with VIEW_ATMOSPHERE_ABSENT and ViewAtmosphere::Enabled() is always false in them: the main, voxel, upper
+     (middle/cirrus) and lightning-channel views blended the aerial perspective into the cloud themselves, and Atmosphere and
+     Fog's post-water composite added it again. The term scales with opacity, so dense cores were lifted toward the haze
+     colour while open sky and thin clouds matched (it looked like missing self-shadow; the shadow volume and voxel cache were
+     ruled out). CloudAirFromViewAtmosphere() returns SharedData::PostWaterComposite on the graph and Enabled() on D3D11; all
+     four views use it. clouds-assets: voxel cloud D3D11 156.1, guest 156.8, native Vulkan 157.2, D3D12 157.1 (guest 170.0
+     before); local deck 169.2 / 169.0 / 168.9 / 168.9 (176.2 before). Left: CLOUD_REFLECTION and other VIEW_ATMOSPHERE_ABSENT
+     passes still use ReflectionEnabled(), always false on the graph (unmeasured); two one-off native D3D12 failures in the
+     lead's runs (a 15 s PaceQueuedPresent stall, a device removal), both passed on retry, dumps kept. Director merge b82240866.
+     Merge check (targeted): build, native-vulkan and d3d11 clouds-assets (clouds match; looked at), guest clouds-layers;
+     passed.

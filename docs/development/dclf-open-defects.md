@@ -35,6 +35,7 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Physical Sky's dense clouds 8-16 brighter on the graph (the air added twice): decision 405, `plans/densecloud.md`.
 -   Native frames after a window size change showed the render-size image top-left with grey around: decision 404, `plans/nativeresize.md`. Left: the post schedule lacks `cs.upscaling` for tens of frames after a drag, so those frames take the engine's upsample instead of the SDK upscaler.
 -   Player not drawn after a long teleport (Bleak Falls Barrow's terrace): decision 402, `plans/bfbplayer.md`.
 -   Graph water started SSR rays at the river bed (dark water under structures, blotches on Lake Ilinalta): decision 400.
