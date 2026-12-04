@@ -1,6 +1,7 @@
 #include "ResourceBrowser.h"
 
 #include "Files.h"
+#include "Utils/UI.h"
 
 #include <cctype>
 #include <imgui_stdlib.h>
@@ -79,7 +80,7 @@ namespace SkinEditor
 
 	std::optional<std::string> ResourcePicker(ResourceBrowser& a_state, const char* a_label, const std::string& a_start, std::string_view a_suffix)
 	{
-		if (ImGui::Button(a_label))
+		if (Util::Button(a_label))
 			OpenResourceBrowser(a_state, a_start);
 		return ResourceBrowserPopup(a_state, a_suffix);
 	}
@@ -94,11 +95,11 @@ namespace SkinEditor
 		ImGui::TextUnformatted(T("feature.skin.browser_title", "Game Data folder, as the game sees it"));
 		ImGui::TextDisabled("%s/", a_state.directory.c_str());
 		ImGui::BeginDisabled(a_state.directory == Root);
-		if (ImGui::Button(T("feature.skin.browser_up", "Up")))
+		if (Util::Button(T("feature.skin.browser_up", "Up")))
 			Enter(a_state, Parent(a_state.directory));
 		ImGui::EndDisabled();
 		ImGui::SameLine();
-		if (ImGui::Button(T("feature.skin.refresh_surfaces", "Refresh")))
+		if (Util::Button(T("feature.skin.refresh_surfaces", "Refresh")))
 			a_state.listed = false;
 		ImGui::SameLine();
 		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);
@@ -122,7 +123,7 @@ namespace SkinEditor
 		ImGui::TextDisabled("%s", T("feature.skin.browser_archive_hint", "Files packed in a BSA are not listed; enter their resource path as text instead."));
 		if (!enter.empty())
 			Enter(a_state, std::move(enter));
-		if (chosen || ImGui::Button(T("feature.skin.cancel", "Cancel")))
+		if (chosen || Util::Button(T("feature.skin.cancel", "Cancel")))
 			ImGui::CloseCurrentPopup();
 		ImGui::EndPopup();
 		return chosen;

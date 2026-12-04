@@ -8,6 +8,7 @@
 #include "Features/PostProcessing/PhysicalLens.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/Targets/EngineTargetSet.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Revision.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/GraphResources.h"
@@ -327,7 +328,7 @@ namespace ORGPostChain
 				return bindings;
 			}
 
-			void Revision(std::vector<std::uint64_t>& a_out) const { a_out.push_back(reinterpret_cast<std::uintptr_t>(spec.get())); }
+			void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::RevisionOf(a_out, spec.get()); }
 
 			LensDispatchFrame Prepare(const LensDispatchBindings&, const org::PassPrepareContext&) const { return { spec }; }
 
@@ -403,7 +404,7 @@ namespace ORGPostChain
 				return bindings;
 			}
 
-			void Revision(std::vector<std::uint64_t>& a_out) const { a_out.push_back(reinterpret_cast<std::uintptr_t>(spec.get())); }
+			void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::RevisionOf(a_out, spec.get()); }
 
 			LensDrawFrame Prepare(const LensDrawBindings&, const org::PassPrepareContext&) const { return { spec }; }
 
@@ -473,7 +474,7 @@ namespace ORGPostChain
 				return bindings;
 			}
 
-			void Revision(std::vector<std::uint64_t>& a_out) const { a_out.push_back(reinterpret_cast<std::uintptr_t>(spec.get())); }
+			void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::RevisionOf(a_out, spec.get()); }
 
 			LensUploadFrame Prepare(const LensUploadBindings&, const org::PassPrepareContext&) const { return { spec }; }
 
@@ -1430,7 +1431,7 @@ namespace ORGPostChain
 						mapping = std::make_unique<GraphResources::Texture2D>(TextureDesc(table.width, table.height, 3, kMappingFormat), std::string(Published::kPhysicalLensMapping), persistent);
 						focus = std::make_unique<GraphResources::Texture2D>(TextureDesc(1, 1, 1, kFocusFormat), "PostProcessing::PhysicalLens::Focus",
 							GraphResources::Options{ .lifetime = GraphResources::Lifetime::History });
-						constants = org::LatchBlock::Create("cs.pp.physical-lens.constants", kUploadBytes);
+						constants = RenderGraph::MakeLatch("cs.pp.physical-lens.constants", kUploadBytes);
 						imagingBuffer = MakeConstantBuffer(kImagingBytes, kImagingName);
 						tableBuffer = MakeConstantBuffer(kTableBytes, kTableName);
 						lensBuffer = MakeConstantBuffer(kLensBytes, kLensName);

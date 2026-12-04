@@ -24,8 +24,6 @@ public:
 	ID3D11ShaderResourceView* GetSRV() const;
 	/** @brief Reports whether a build succeeded this frame. */
 	bool IsValid() const;
-	/** @brief Reports whether this frame's pyramid was built from main depth. */
-	bool HasCurrentSceneDepth() const { return IsValid() && usingLiveDepth; }
 	/** @brief Returns the active base width in texels, rounded up. */
 	uint32_t GetWidth() const { return width; }
 	/** @brief Returns the active base height in texels, rounded up. */

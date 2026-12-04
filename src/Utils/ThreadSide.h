@@ -4,7 +4,7 @@
 #include <string_view>
 
 /**
-* @brief Cheap checks for CS state that one side of native's split frame owns (snapshot roadmap, post-race.md). Native runs the
+* @brief Cheap checks for CS state that one side of native's split frame owns. Native runs the
 * game update on the game thread and its render half on the render thread at the same time, so state one side writes and the
 * other reads without a hand-off races. Each check logs once per call site when it fails, and does nothing in guest, before the
 * render thread starts or while it is parked (then one thread runs both sides).

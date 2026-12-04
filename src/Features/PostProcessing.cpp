@@ -553,12 +553,10 @@ std::vector<PostProcessing::FeaturePipelineIndex> PostProcessing::ChainOrder() c
 	if (bypass)
 		return order;
 	const bool inMainLoadingMenu = globals::state->IsMainOrLoadingMenuOpen();
-	const bool upscalingLoaded = globals::features::upscaling.loaded;
 	for (const bool afterGrading : { false, true }) {
 		for (size_t index = 0; index < pipeline.size(); ++index) {
 			const auto& pipe = pipeline[index];
-			if (pipe && pipe->IsActive() && pipe->DrawAfterColorGrading() == afterGrading && !(inMainLoadingMenu && pipe->DisableInMainLoadingMenu()) &&
-				(!pipe->DrawBeforeUpscaling() || !upscalingLoaded))
+			if (pipe && pipe->IsActive() && pipe->DrawAfterColorGrading() == afterGrading && !(inMainLoadingMenu && pipe->DisableInMainLoadingMenu()))
 				order.push_back(static_cast<FeaturePipelineIndex>(index));
 		}
 	}
@@ -605,13 +603,13 @@ void PostProcessing::SetupResources()
 {
 	colorTargets.clear();
 	colorTargetLastUse.clear();
-	colorTargetRetry.clear();
+	colorTargetFailed.clear();
 
 	auto& renderTargets = CS_ENGINE_READ(Renderer, Other, globals::game::renderer)->GetRuntimeData().renderTargets;
 	renderTargets[RE::RENDER_TARGETS::kMAIN].texture->GetDesc(&mainColorDesc);
 	renderTargets[RE::RENDER_TARGETS::kMAIN_COPY].texture->GetDesc(&sceneColorDesc);
 
-	copyCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<CopyCB>());
+	copyCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<CopyCB>(), "PostProcessing::CopyCB");
 
 	if (auto rawPtr = reinterpret_cast<ID3D11VertexShader*>(Util::CompileShader(L"Data\\Shaders\\PostProcessing\\fullscreen.hlsli", {}, "vs_5_0", "FullscreenTriangleVS")))
 		fullscreenVS.attach(rawPtr);
@@ -738,13 +736,9 @@ Texture2D* PostProcessing::GetColorTarget(ID3D11Texture2D* input, UINT width, UI
 		}
 	}
 
-	const auto now = std::chrono::steady_clock::now();
 	const auto key = std::tuple{ width, height, format, bindFlags };
-	if (const auto retry = colorTargetRetry.find(key); retry != colorTargetRetry.end()) {
-		if (now < retry->second)
-			return nullptr;
-		colorTargetRetry.erase(retry);
-	}
+	if (colorTargetFailed.contains(key))
+		return nullptr;
 
 	try {
 		const D3D11_TEXTURE2D_DESC desc{
@@ -769,7 +763,7 @@ Texture2D* PostProcessing::GetColorTarget(ID3D11Texture2D* input, UINT width, UI
 	} catch (const std::exception& e) {
 		logger::error("[PostProcessing] Could not create a {}x{} color scratch target (format {}, bind flags {}): {}",
 			width, height, static_cast<uint>(format), bindFlags, e.what());
-		colorTargetRetry.emplace(key, now + std::chrono::seconds(5));
+		colorTargetFailed.insert(key);
 		return nullptr;
 	}
 }
@@ -842,51 +836,6 @@ void PostProcessing::DrawFeature(PostProcessFeature& feature, PostProcessFeature
 	}
 }
 
-void PostProcessing::DrawBeforeUpscaling()
-{
-	if (!IsPipelineRunning())
-		return;
-
-	auto& upscaling = globals::features::upscaling;
-	if (!upscaling.loaded)
-		return;
-
-	auto renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
-	auto state = globals::state;
-
-	bool inMainLoadingMenu = state->IsMainOrLoadingMenuOpen();
-	auto gameTexMain = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
-	// Engine target fields can be tripwire handles: the passes bind these through DXVK's context.
-	PostProcessFeature::TextureInfo lastTexColor = { RenderGraph::Engine::Tripwire::Unwrap(gameTexMain.texture), RenderGraph::Engine::Tripwire::Unwrap(gameTexMain.SRV) };
-	bool processing = false;
-
-	state->BeginPerfEvent("[Post Processing] Pre-Upscale");
-
-	UpdatePipeline();
-
-	// go through each fx
-	for (auto& pipe : pipeline) {
-		if (pipe && pipe->IsActive() && !pipe->DrawAfterColorGrading() && !(inMainLoadingMenu && pipe->DisableInMainLoadingMenu()) && pipe->DrawBeforeUpscaling()) {
-			if (!processing) {
-				globals::d3d::context->OMSetRenderTargets(0, nullptr, nullptr);
-				CS_ENGINE_READ(Shaders, Other, globals::game::stateUpdateFlags)->set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);  // a write: the engine re-binds its targets
-				if (!BeginLinearProcessing(lastTexColor))
-					break;
-				processing = true;
-			}
-			DrawFeature(*pipe, lastTexColor);
-		}
-	}
-
-	if (processing) {
-		const CopyCB conversion{ .gamma = globals::features::linearLighting.IsLinearLightingActive() ? 1.f : Util::ColorSpace::GAME_GAMMA_INV };
-		if (const auto copy = PrepareRenderTargetCopy(gameTexMain.texture, lastTexColor, conversion))
-			CopyToRenderTarget(*copy);
-	}
-
-	state->EndPerfEvent();
-}
-
 void PostProcessing::BeforeTonemapAnchor(const RenderGraph::Engine::TonemapTargets& a_targets)
 {
 	ORGPostProcessing::Get().BeforeTonemap(a_targets, isrefraction);
@@ -947,8 +896,7 @@ std::optional<RE::RENDER_TARGET> PostProcessing::PreProcess(RE::RENDER_TARGET a_
 	UpdatePipeline();
 
 	const auto canDraw = [&](const auto& pipe) {
-		return !bypass && pipe && pipe->IsActive() && !(inMainLoadingMenu && pipe->DisableInMainLoadingMenu()) &&
-		       (!pipe->DrawBeforeUpscaling() || !upscaling.loaded);
+		return !bypass && pipe && pipe->IsActive() && !(inMainLoadingMenu && pipe->DisableInMainLoadingMenu());
 	};
 	const auto& grading = pipeline[static_cast<size_t>(FeaturePipelineIndex::ColorGrading)];
 	const auto& composite = pipeline[static_cast<size_t>(FeaturePipelineIndex::Composite)];

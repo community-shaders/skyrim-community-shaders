@@ -12,7 +12,7 @@ namespace ExternalLimits
 {
 	namespace
 	{
-		// Renderer::End's wait: 16.3934 ms since the last Present returned (SE 75461 / AE 77246, time-pacing.md).
+		// Renderer::End's wait: 16.3934 ms since the last Present returned (SE 75461 / AE 77246).
 		constexpr double kEngineLockFps = 1000.0 / 16.3934;
 
 		/** @brief [Render] FramerateLimit in a_file, or a_fallback when the file or the key is missing or not a number. */

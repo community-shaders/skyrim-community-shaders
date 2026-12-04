@@ -19,7 +19,7 @@ struct HDROutputConstants
 	float uiBrightness;
 	float isSceneLinear;
 	float isMainOrLoadingMenu;
-	float fgTweenMenuMidAlphaBoost;  ///< TweenMenu: soften AA band when compositing here (UIBrightnessCS skips while paused)
+	float hdrPad1;
 	float previewSDR;                ///< 1.0 = emit gamma 2.2 SDR (crop preview) instead of PQ HDR10
 	float applyAutoHDR;              ///< 1.0 = expand SDR tonemap (Effects11 or PP SDR+AutoHDR) into HDR
 };
@@ -84,13 +84,6 @@ HDR_OUTPUT_RESOURCES(ORG_RESOURCE)
 				uiLinear *= PerFrame.uiBrightness;
 				uiGamma22 = TransferFunctions::LinearToGamma22(uiLinear);
 			}
-#if 0
-            if (PerFrame.fgTweenMenuMidAlphaBoost > 0.5 && ui.a > 1e-3) {
-                float midBand = smoothstep(0.3, 0.35, ui.a) * (1.0 - smoothstep(0.55, 0.6, ui.a));
-                const float fgMidAlphaBoost = 0.12;
-                ui.a = saturate(ui.a + midBand * fgMidAlphaBoost);
-            }
-#endif
 
 			float3 compositedColorGamma22 = uiGamma22 + sceneGamma22 * (1.0 - ui.a);
 

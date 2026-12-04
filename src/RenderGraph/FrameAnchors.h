@@ -64,6 +64,16 @@ namespace RenderGraph
 namespace FrameAnchors
 {
 	/**
+	* @brief A pass's Revision words: each object's address. Another object (a new spec, program or latch) is another revision.
+	* Null pointers add zero.
+	*/
+	template <class... T>
+	void RevisionOf(std::vector<std::uint64_t>& a_out, const T*... a_objects)
+	{
+		(a_out.push_back(reinterpret_cast<std::uintptr_t>(a_objects)), ...);
+	}
+
+	/**
 	* @brief A graph texture as passes declare it. Either a slot, whose new same-shape D3D11 textures become versions, or a plain resource.
 	* Declare the Texture itself, never Current(). Two handles are equal when they name the same slot, whatever version is current.
 	*/
@@ -383,6 +393,15 @@ namespace FrameAnchors
 	* everywhere. A depth source is kept while its texture stays the same.
 	*/
 	Texture ImportTexture(std::string_view a_id, const ImportSource& a_source, const std::source_location& a_caller = std::source_location::current());
+
+	/**
+	* @brief Which engine depth target a_view is, or UINT32_MAX. A field handle is identified by the target set. A view the engine
+	* bound may be DXVK's own object, which the set cannot identify, so it is compared by what the fields wrap. Render thread.
+	*/
+	std::uint32_t EngineDepthOf(ID3D11ShaderResourceView* a_view);
+
+	/** @brief A depth view that is no engine target (a shadow map), imported as its own under a_id. Null for a null view. */
+	Texture ImportDepthView(std::string_view a_id, ID3D11ShaderResourceView* a_view, const std::source_location& a_caller = std::source_location::current());
 
 	/**
 	* @brief The one graph resource of an image used by a graph outside the anchors, such as DCLF's epochs. Render thread.

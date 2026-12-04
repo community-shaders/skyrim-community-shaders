@@ -225,7 +225,7 @@ namespace ORGPostChain
 				// textures instead, which a transient chain image cannot do. A debug switch is no variable, so it is observed.
 				observedDebugOff = flare.debugsettings.disableThreshold || flare.debugsettings.disableGhosts;
 				a_observed.push_back(observedDebugOff ? 1u : 0u);
-				// The ghosts and the debug blur are no variables yet.
+				// The ghosts and the debug blur are not frame variables.
 				observedGroups = LiveGroups(flare);
 				observedBlurPasses = LiveBlurPasses(flare);
 				a_observed.push_back(observedGroups);

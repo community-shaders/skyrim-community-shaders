@@ -318,7 +318,7 @@ namespace
 				.snapshot = Snapshot::CurrentId(),
 				.rendersOfSnapshot = render.rendersOfSnapshot,
 				.repeat = render.repeat };
-			owner->runs.Store(RenderGraphRuntime::Get().Host()->CurrentRun(), request);
+			owner->runs.Store(RenderGraph::RunGate::Current(), request);
 		};
 		// No executed callback, since in a stage it would run before the commit submits. The next capture point takes the GPU point instead.
 		return true;
@@ -580,11 +580,7 @@ namespace
 			.width = a_key.display.width,
 			.height = a_key.display.height,
 			.gate = 0u });
-		if (builder.Failed()) {
-			logger::error("[ORG] Screenshot: the clean scene's copy could not be built: {}", builder.Failure());
-			return false;
-		}
-		a_client.passes = builder.Take();
+		a_client.passes = builder.TakeOrFatal("Screenshot");
 		a_client.gates = { clean.gate };
 		a_client.registerResources = [twin = clean.texture.Get()](org::RenderGraph& a_graph) { twin->Register(a_graph); };
 		const std::weak_ptr<CleanScene> weak = a_clean;

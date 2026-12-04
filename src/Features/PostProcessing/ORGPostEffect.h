@@ -331,7 +331,7 @@ namespace ORGPostChain
 		/**
 		* @brief For draws the D3D11 path limits to the dynamic-resolution part. The whole of kMAIN: the chain runs after the
 		* upscale, where Upscaling locks dynamic resolution, so the dynamic part is the whole image. The ratio is a per-frame
-		* value, so the effect's constants carry CommitContext::DynamicSize and nothing rebuilds on it (frame revision plan, step 8).
+		* value, so the effect's constants carry CommitContext::DynamicSize and nothing rebuilds on it.
 		*/
 		RasterProgram::Viewport DynamicViewport() const;
 		/** @brief As a D3D11 viewport of width >> a_mip. */

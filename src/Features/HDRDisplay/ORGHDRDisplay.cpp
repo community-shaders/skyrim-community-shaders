@@ -5,6 +5,7 @@
 
 #include <winrt/base.h>
 
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/Switches.h"
 
@@ -228,19 +229,15 @@ namespace
 			if (inputs->clearTarget)
 				inputs->clearProgram = a_state.clearProgram.Get();
 		}
-		inputs->groupsX = (inputs->width + kOutputGroupSize - 1) / kOutputGroupSize;
-		inputs->groupsY = (inputs->height + kOutputGroupSize - 1) / kOutputGroupSize;
+		inputs->groupsX = Util::DivideRoundUp(inputs->width, kOutputGroupSize);
+		inputs->groupsY = Util::DivideRoundUp(inputs->height, kOutputGroupSize);
 		inputs->uiClearProgram = a_state.clearProgram.Get();
-		inputs->uiGroupsX = (inputs->width + kClearGroupSize - 1) / kClearGroupSize;
-		inputs->uiGroupsY = (inputs->height + kClearGroupSize - 1) / kClearGroupSize;
+		inputs->uiGroupsX = Util::DivideRoundUp(inputs->width, kClearGroupSize);
+		inputs->uiGroupsY = Util::DivideRoundUp(inputs->height, kClearGroupSize);
 
 		auto builder = MakePasses(*inputs, a_state.latch, a_state.gate);
-		if (builder.Failed()) {
-			logger::error("[ORG] HDR Display: {}", builder.Failure());
-			return nullptr;
-		}
 		a_client.sharedConstants = builder.ReadsSharedConstants();
-		a_client.passes = builder.Take();
+		a_client.passes = builder.TakeOrFatal("HDR Display");
 		a_client.gates = { a_state.gate };
 		// The newest registration's commit runs for the one the schedule holds (it taps by id), so the commit reads the adopted inputs.
 		logger::info("[ORG] HDR Display: the composite is registered for the next revision ({}x{}, back buffer copy {})", inputs->width, inputs->height,
@@ -256,7 +253,7 @@ bool ORGHDRDisplay::Setup()
 	// Hot reload swaps the pipeline in place (RenderGraphRuntime::RequestShaderReload), so the program is queued once.
 	auto state = std::make_unique<Impl>();
 	state->program = RenderGraph::Programs::Queue("HDRDisplay", ProgramDesc());
-	state->latch = std::make_shared<org::LatchBlock>("cs.hdr.latch", static_cast<std::uint32_t>(sizeof(HDRDisplay::HDRDataCB)));
+	state->latch = RenderGraph::MakeLatch("cs.hdr.latch", static_cast<std::uint32_t>(sizeof(HDRDisplay::HDRDataCB)));
 	state->gate = RenderGraph::RunGate::Create("cs.hdr.gate", kGateEntries);
 	state->clearProgram = RenderGraph::Programs::Queue("HDRDisplay",
 		ComputeProgram::Desc{ .source = kClearShader, .constantWords = ShaderBindings::Words<ClearBlock>(), .commonDefines = false });
@@ -289,7 +286,7 @@ bool ORGHDRDisplay::Setup()
 				const auto held = current.client.Adopted();
 				if (!held)
 					return;
-				current.latch->WriteValue(RenderGraphRuntime::Get().Host()->CurrentRun(), 0, current.constants);
+				current.latch->WriteValue(RenderGraph::RunGate::Current(), 0, current.constants);
 				// Every run closes the gate first, so only a movie frame's run clears.
 				if (current.clearGroupsX)
 					current.gate->OpenDispatch(kSceneClearEntry, current.clearGroupsX, current.clearGroupsY, 1);
@@ -326,11 +323,10 @@ Texture2D* ORGHDRDisplay::MakeTexture(Texture a_texture, const D3D11_TEXTURE2D_D
 	// D3D11 writes and reads it too, so exported and never aliased. HDR Display makes its own views.
 	auto texture = RenderGraph::Frame::DeclareTexture2D(a_name, RenderGraph::Frame::DisplaySized(a_desc),
 		GraphResources::Options{ .lifetime = GraphResources::Lifetime::Persistent, .d3d11 = GraphResources::Export::SRV });
-	if (!texture->D3D11() || !texture->Versioned())
+	if (!texture->D3D11())
 		Fatal(fmt::format("{} could not be declared on the render graph", a_name));
 	// The composite, Bink, Scaleform and Upscaling's hudless copy declare it in their graphs, by its slot.
-	if (!PublishedResources::Publish(*texture))
-		Fatal(fmt::format("{} could not be published", a_name));
+	PublishedResources::Publish(*texture);
 	// The twin keeps the image, the wrapper keeps the D3D11 texture and its views.
 	auto* d3d11 = texture->D3D11();
 	auto* wrapper = HdrWrapTwin(texture, a_name);
@@ -438,8 +434,8 @@ ORGHDRDisplay::Composed ORGHDRDisplay::Compose(const HDRDisplay::HDRDataCB& a_co
 		return Composed::Nothing;
 	}
 	state.constants = a_constants;
-	state.clearGroupsX = a_clearScene ? (held->width + kClearGroupSize - 1) / kClearGroupSize : 0;
-	state.clearGroupsY = a_clearScene ? (held->height + kClearGroupSize - 1) / kClearGroupSize : 0;
+	state.clearGroupsX = a_clearScene ? Util::DivideRoundUp(held->width, kClearGroupSize) : 0;
+	state.clearGroupsY = a_clearScene ? Util::DivideRoundUp(held->height, kClearGroupSize) : 0;
 	const auto ran = FrameAnchors::Run(FrameAnchors::Anchor::HDROutput);
 	state.clearGroupsX = state.clearGroupsY = 0;
 	if (!ran)

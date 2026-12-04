@@ -442,7 +442,7 @@ public:
 	static constexpr uint32_t kShaderStoreMinMB = 512;
 	static constexpr uint32_t kShaderStoreMaxMB = 32768;
 
-	/// The game thread's update-rate cap, in updates per second (render-thread roadmap decision 2); 0 is uncapped. It paces routed
+	/// The game thread's update-rate cap, in updates per second; 0 is uncapped. It paces routed
 	/// updates while native's render thread renders them (Snapshot::PaceGameUpdate).
 	/// Atomic: written from the UI thread, read on the game thread.
 	std::atomic<uint32_t> updateRateCap{ 60 };

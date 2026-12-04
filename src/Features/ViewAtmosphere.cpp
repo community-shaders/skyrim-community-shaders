@@ -289,7 +289,9 @@ bool ViewAtmosphere::Prepare()
 		lastFrame = UINT32_MAX;
 		return false;
 	}
-	if (!injectCS || !integrateCS) {
+	// Compiled once per shader cache: a failed compile turns the volume off until the cache is cleared.
+	if (!volumeShadersRequested) {
+		volumeShadersRequested = true;
 		std::vector<std::pair<const char*, const char*>> defines{ { "PHYSICAL_SKY", "" } };
 		if (globals::features::exponentialHeightFog.loaded)
 			defines.emplace_back("EXP_HEIGHT_FOG", "");
@@ -299,13 +301,11 @@ bool ViewAtmosphere::Prepare()
 			defines.emplace_back("TERRAIN_SHADOWS", "");
 		if (globals::features::cloudShadows.loaded)
 			defines.emplace_back("CLOUD_SHADOWS", "");
-		if (!injectCS)
-			injectCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\ViewAtmosphere\\LightScattering.cs.hlsl", defines, "cs_5_0")));
-		if (!integrateCS)
-			integrateCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\ViewAtmosphere\\Integrate.cs.hlsl", { { "PHYSICAL_SKY", "" } }, "cs_5_0")));
-		if (!injectCS || !integrateCS)
-			return false;
+		injectCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\ViewAtmosphere\\LightScattering.cs.hlsl", defines, "cs_5_0")));
+		integrateCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\ViewAtmosphere\\Integrate.cs.hlsl", { { "PHYSICAL_SKY", "" } }, "cs_5_0")));
 	}
+	if (!injectCS || !integrateCS)
+		return false;
 	if (!parameters) {
 		parameters = std::make_unique<StructuredBuffer>(StructuredBufferDesc<Parameters>(uint64_t(1), false, true), 1u, "ViewAtmosphere::Parameters");
 		parameters->CreateSRV();
@@ -685,6 +685,7 @@ void ViewAtmosphere::ClearShaderCache()
 	reflectionCS = nullptr;
 	reflectionSkyCS = nullptr;
 	reflectionShadersRequested = false;
+	volumeShadersRequested = false;
 	injectCS = nullptr;
 	integrateCS = nullptr;
 	prepared = ready = false;

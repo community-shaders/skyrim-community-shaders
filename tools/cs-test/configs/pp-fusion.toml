@@ -1,9 +1,7 @@
-# Post Processing's fused draws (#3199) against the separate passes, in Dragonsreach held still (god mode, AI off, time
-# stopped, the HUD off, a fixed game step): a shot with Color Grading on (Composite grades), with Skip LUT (no fusion), then
-# with Color Grading off (Composite converts into kMAIN). Grading is turned off last: turning it on again re-imports its curve
-# ramp outside a revision start, which is fatal (an open item of pp-fx.md).
-# Run it on one stage with and without --set cs.pp_fusion=false, and compare each shot pair with shotdiff.py. A second run
-# without the switch gives the floor between runs.
+# Post Processing's fused draws (#3199) in Dragonsreach held still (god mode, AI off, time stopped, the HUD off, a fixed game
+# step): a shot with Color Grading on (Composite grades), with Skip LUT (no fusion), then with Color Grading off (Composite
+# converts into kMAIN). Grading is turned off last: turning it on again re-imports its curve ramp outside a revision start,
+# which is fatal (an open item of pp-fx.md). Compare the shots with d3d11's with shotdiff.py.
 # Compose it: native-vulkan+pp-fusion, guest+pp-fusion.
 extends = ["base"]
 

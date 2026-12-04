@@ -2,7 +2,6 @@
 #include "Snapshot/EngineReads.h"
 #include "Utils/Logging.h"
 
-#include "RenderGraph/Switches.h"
 
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
@@ -12,6 +11,7 @@
 #include "Features/LinearLighting.h"
 #include "Features/PostProcessing/ColorGrading.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Engine/Targets/EngineTargetSet.h"
 #include "RenderGraph/Engine/TonemapAnchor.h"
 #include "Globals.h"
@@ -311,7 +311,7 @@ namespace ORGPostChain
 
 	RasterProgram::Viewport Builder::DynamicViewport() const
 	{
-		// After the upscale the dynamic part is the whole of kMAIN (step 8). A recording never follows the ratio.
+		// After the upscale the dynamic part is the whole of kMAIN. A recording never follows the ratio.
 		return FullViewport();
 	}
 
@@ -909,12 +909,8 @@ struct ORGPostProcessing::Impl
 		}
 		const auto& programSet = *a_key.programs;
 		auto next = std::make_shared<ORGPostChain::BuildState>();
-		next->latch = std::make_shared<org::LatchBlock>("cs.pp.latch", ORGPostChain::kLatchBytes);
+		next->latch = RenderGraph::MakeLatch("cs.pp.latch", ORGPostChain::kLatchBytes);
 		next->gate = RenderGraph::RunGate::Create("cs.pp.gate", ORGPostChain::kGateEntries);
-		if (!next->gate) {
-			a_failure = "the chain's run gate could not be made";
-			return nullptr;
-		}
 		next->passes = std::make_unique<RenderGraph::AnchorPasses::Builder>(FrameAnchors::Anchor::Tonemap, ORGPostChain::kClientId, ORGPostChain::kOrderBase,
 			next->latch, next->gate);
 		next->main = main;
@@ -1034,7 +1030,7 @@ struct ORGPostProcessing::Impl
 			return;
 		auto& pp = globals::features::postProcessing;
 		const auto& gate = *a_build.state->gate;
-		const ORGPostChain::CommitContext commit(*a_build.state->latch, RenderGraphRuntime::Get().Host()->CurrentRun(), gate, dynamicSize);
+		const ORGPostChain::CommitContext commit(*a_build.state->latch, RenderGraph::RunGate::Current(), gate, dynamicSize);
 		gate.OpenDraw(ORGPostChain::kDrawEntry);
 		for (const auto& [groups, entry] : a_build.state->fixed)
 			gate.OpenDispatch(entry, groups[0], groups[1], groups[2]);
@@ -1156,10 +1152,8 @@ void ORGPostProcessing::BeforeTonemap(const RenderGraph::Engine::TonemapTargets&
 
 	// As PreProcess (#3199): with linear lighting Composite ends with Color Grading's LUT, or, with no grading and nothing after it,
 	// with the output conversion into kMAIN. Color Grading then only bakes its LUT, so it builds before Composite, which reads it.
-	// CS_PP_FUSION=0 keeps the separate passes, to compare.
-	static const bool fusionOn = !Switches::Off("CS_PP_FUSION");
 	auto fusion = ORGPostChain::Fusion::None;
-	if (const auto composite = std::ranges::find(order, Index::Composite); fusionOn && linear && composite != order.end()) {
+	if (const auto composite = std::ranges::find(order, Index::Composite); linear && composite != order.end()) {
 		// Color Grading is the only effect between Composite and the effects after grading.
 		if (const auto grading = std::ranges::find(order, Index::ColorGrading); grading != order.end()) {
 			if (!pp.GetPipelineFeature<ColorGrading>(Index::ColorGrading)->settings.skipLUT) {

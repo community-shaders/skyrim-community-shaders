@@ -472,8 +472,7 @@ bool PhysicalGlare::EnsureTargets(uint resolution)
 	if (texOutput && currentFFTResolution == resolution)
 		return true;
 
-	const auto now = std::chrono::steady_clock::now();
-	if (now < nextTargetAttempt)
+	if (targetsFailed)
 		return false;
 
 	try {
@@ -512,8 +511,8 @@ bool PhysicalGlare::EnsureTargets(uint resolution)
 		return true;
 	} catch (const std::exception& e) {
 		ReleaseFFTTextures();
-		logger::error("[PostProcessing] Could not create Physical Glare targets: {}", e.what());
-		nextTargetAttempt = now + std::chrono::seconds(5);
+		logger::error("[PostProcessing] Could not create Physical Glare targets; the glare is off: {}", e.what());
+		targetsFailed = true;
 		return false;
 	}
 }

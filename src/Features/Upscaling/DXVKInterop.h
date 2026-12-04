@@ -38,8 +38,6 @@ public:
 			return owner != nullptr && commandBuffer != VK_NULL_HANDLE && ringLock.owns_lock();
 		}
 		VkCommandBuffer GetCommandBuffer() const { return commandBuffer; }
-		/** @brief Whether a fault left this transaction's queue submission potentially in flight. */
-		bool SubmissionMayBeInFlight() const { return submissionMayBeInFlight; }
 
 	private:
 		friend class DXVKInterop;
@@ -54,7 +52,6 @@ public:
 		VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
 		const char* timingLabel = nullptr;
 		bool submitted = false;
-		bool submissionMayBeInFlight = false;
 		std::unique_lock<std::recursive_mutex> ringLock;
 	};
 
@@ -105,9 +102,8 @@ public:
 
 	/** @brief Whether the command ring is ready (CreateCommandResources succeeded). */
 	bool CommandResourcesReady() const;
-	/** @brief Whether an ambiguous submission fault quarantined the command ring. */
+	/** @brief Whether a failed Vulkan call quarantined the command ring. */
 	bool HasCommandRingFault() const;
-	/** @brief True once VK_ERROR_DEVICE_LOST has been observed. Terminal for the session. */
 	/** @brief Recreates a quarantined command ring after proving the Vulkan device idle. */
 	[[nodiscard]] bool RecoverCommandRing();
 	/** @brief Whether frame generation shares DXVK's game submission queue. */

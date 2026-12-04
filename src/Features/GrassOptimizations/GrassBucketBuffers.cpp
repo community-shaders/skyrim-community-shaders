@@ -34,12 +34,7 @@ bool GrassOptimizations::EnsureCullBucketCapacity(uint32_t slots)
 	cullBucketCB.reset();
 	cullBucketCBSlots = 0;
 
-	try {
-		cullBucketCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc(capacity * kSlotBytes), "GrassOptimizations::CullBucketCB");
-	} catch (...) {
-		logger::error("[GRASS OPTIMIZATIONS] cull bucket CB create failed slots={}", capacity);
-		return false;
-	}
+	cullBucketCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc(capacity * kSlotBytes), "GrassOptimizations::CullBucketCB");
 
 	cullBucketCBSlots = capacity;
 
@@ -166,19 +161,13 @@ bool GrassOptimizations::UploadSliceTable(ID3D11DeviceContext* ctx)
 		desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
 		desc.StructureByteStride = 2 * sizeof(uint32_t);
 
-		try {
-			sliceTable = std::make_unique<Buffer>(desc, nullptr, "GrassOptimizations::SliceTable");
-			D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
-			srv.Format = DXGI_FORMAT_UNKNOWN;
-			srv.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
-			srv.Buffer.NumElements = capacity;
-			sliceTable->CreateSRV(srv);
-			sliceTableCapacity = capacity;
-		} catch (...) {
-			logger::error("[GRASS OPTIMIZATIONS] slice table create failed elements={}", capacity);
-			sliceTable.reset();
-			return false;
-		}
+		sliceTable = std::make_unique<Buffer>(desc, nullptr, "GrassOptimizations::SliceTable");
+		D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+		srv.Format = DXGI_FORMAT_UNKNOWN;
+		srv.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+		srv.Buffer.NumElements = capacity;
+		sliceTable->CreateSRV(srv);
+		sliceTableCapacity = capacity;
 	}
 
 	D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -374,56 +363,41 @@ std::unique_ptr<Buffer> GrassBucketStore::CreateRawBuffer(uint64_t bytes, uint32
 
 std::unique_ptr<Buffer> GrassBucketStore::CreateInstancePoolBuffer(uint32_t capacity)
 {
-	try {
-		auto buffer = CreateRawBuffer((uint64_t)capacity * kSourceStride, D3D11_BIND_SHADER_RESOURCE, 0, "GrassOptimizations::InstancePool");
-		D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
-		srv.Format = DXGI_FORMAT_R32_TYPELESS;
-		srv.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
-		srv.BufferEx.NumElements = capacity * kSourceStride / 4;
-		srv.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
+	auto buffer = CreateRawBuffer((uint64_t)capacity * kSourceStride, D3D11_BIND_SHADER_RESOURCE, 0, "GrassOptimizations::InstancePool");
+	D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+	srv.Format = DXGI_FORMAT_R32_TYPELESS;
+	srv.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
+	srv.BufferEx.NumElements = capacity * kSourceStride / 4;
+	srv.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
 
-		buffer->CreateSRV(srv);
-		return buffer;
-	} catch (...) {
-		logger::error("[GRASS OPTIMIZATIONS] instance pool create failed instances={}", capacity);
-		return nullptr;
-	}
+	buffer->CreateSRV(srv);
+	return buffer;
 }
 
 std::unique_ptr<Buffer> GrassBucketStore::CreateGroupPoolBuffer(uint32_t capacity)
 {
-	try {
-		return CreateStructuredBuffer(capacity, sizeof(CullGroup), "GrassOptimizations::GroupPool");
-	} catch (...) {
-		logger::error("[GRASS OPTIMIZATIONS] group pool create failed groups={}", capacity);
-		return nullptr;
-	}
+	return CreateStructuredBuffer(capacity, sizeof(CullGroup), "GrassOptimizations::GroupPool");
 }
 
 bool GrassBucketStore::CreateCullOutput(GrassCullBuffers& buffers, uint32_t capacity)
 {
-	try {
-		buffers.records = CreateRawBuffer((uint64_t)capacity * kTierCount * kCullRecordStride, D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE, 0, "GrassOptimizations::CompactedBuf");
-		for (uint32_t tier = 0; tier < kTierCount; ++tier) {
-			D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
-			srv.Format = DXGI_FORMAT_R32_TYPELESS;
-			srv.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
-			srv.BufferEx.FirstElement = tier * capacity * kCullRecordStride / 4;
-			srv.BufferEx.NumElements = capacity * kCullRecordStride / 4;
-			srv.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
+	buffers.records = CreateRawBuffer((uint64_t)capacity * kTierCount * kCullRecordStride, D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE, 0, "GrassOptimizations::CompactedBuf");
+	for (uint32_t tier = 0; tier < kTierCount; ++tier) {
+		D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+		srv.Format = DXGI_FORMAT_R32_TYPELESS;
+		srv.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
+		srv.BufferEx.FirstElement = tier * capacity * kCullRecordStride / 4;
+		srv.BufferEx.NumElements = capacity * kCullRecordStride / 4;
+		srv.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
 
-			buffers.records->CreateSRV(srv);
-			buffers.compactedSRVs[tier] = std::move(buffers.records->srv);
-			Util::SetResourceName(buffers.compactedSRVs[tier].get(), "GrassOptimizations::CompactedBuf Tier%u SRV", tier);
-		}
-
-		buffers.capacity = capacity;
-
-		return true;
-	} catch (...) {
-		logger::error("[GRASS OPTIMIZATIONS] cull output create failed instances={}", capacity);
-		return false;
+		buffers.records->CreateSRV(srv);
+		buffers.compactedSRVs[tier] = std::move(buffers.records->srv);
+		Util::SetResourceName(buffers.compactedSRVs[tier].get(), "GrassOptimizations::CompactedBuf Tier%u SRV", tier);
 	}
+
+	buffers.capacity = capacity;
+
+	return true;
 }
 
 bool GrassBucketStore::EnsureArgsCapacity(uint32_t count)
@@ -433,16 +407,11 @@ bool GrassBucketStore::EnsureArgsCapacity(uint32_t count)
 
 	const uint64_t capacity = std::max<uint64_t>(count, 2ull * argsCapacity);
 
-	try {
-		auto buffer = CreateRawBuffer(capacity * kTierCount * kArgsStride, D3D11_BIND_UNORDERED_ACCESS, D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS, "GrassOptimizations::ArgsBuf");
-		arguments = std::move(buffer);
-		argsCapacity = (uint32_t)capacity;
+	auto buffer = CreateRawBuffer(capacity * kTierCount * kArgsStride, D3D11_BIND_UNORDERED_ACCESS, D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS, "GrassOptimizations::ArgsBuf");
+	arguments = std::move(buffer);
+	argsCapacity = (uint32_t)capacity;
 
-		return true;
-	} catch (...) {
-		logger::error("[GRASS OPTIMIZATIONS] args buffer create failed buckets={}", capacity);
-		return false;
-	}
+	return true;
 }
 
 bool GrassBucketStore::PrepareCullOutputs(std::span<GrassBucket*> visible)
@@ -599,19 +568,14 @@ uint8_t* GrassBucketStore::MapUploadStaging(ID3D11DeviceContext* ctx, uint64_t b
 	// Append without discarding until the staging buffer wraps.
 	if (!uploadStaging || uploadStaging->desc.ByteWidth < bytes) {
 		uploadStaging.reset();
-		try {
-			D3D11_BUFFER_DESC desc{};
-			desc.ByteWidth = (UINT)std::max<uint64_t>(4 * kUploadBudgetBytes, std::bit_ceil(bytes));
-			desc.Usage = D3D11_USAGE_DYNAMIC;
-			// The vertex-buffer binding permits NO_OVERWRITE on D3D11.0.
-			desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-			desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-			uploadStaging = std::make_unique<Buffer>(desc, nullptr, "GrassOptimizations::UploadStaging");
-			uploadStagingOffset = desc.ByteWidth;  // The first map must discard.
-		} catch (...) {
-			logger::error("[GRASS OPTIMIZATIONS] upload staging create failed bytes={}", bytes);
-			return nullptr;
-		}
+		D3D11_BUFFER_DESC desc{};
+		desc.ByteWidth = (UINT)std::max<uint64_t>(4 * kUploadBudgetBytes, std::bit_ceil(bytes));
+		desc.Usage = D3D11_USAGE_DYNAMIC;
+		// The vertex-buffer binding permits NO_OVERWRITE on D3D11.0.
+		desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		uploadStaging = std::make_unique<Buffer>(desc, nullptr, "GrassOptimizations::UploadStaging");
+		uploadStagingOffset = desc.ByteWidth;  // The first map must discard.
 	}
 
 	const bool wrap = uploadStagingOffset + bytes > uploadStaging->desc.ByteWidth;

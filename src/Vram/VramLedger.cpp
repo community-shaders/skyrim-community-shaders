@@ -7,6 +7,7 @@
 #include "Globals.h"
 #include "RenderGraph/DxvkOrgInterop.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "Utils/D3D.h"
 #include "Vram/Attribution.h"
 #include "Vram/Debug.h"
 #include "Vram/DxvkMemory.h"
@@ -478,7 +479,7 @@ namespace Vram
 					a_org.allocatorValid ? "its allocator's blocks, plus tracked resources outside them" :
 										   "tracked resources (no allocator statistics)" });
 				lines.push_back({ "ORG resources", orgCounted - orgAliasPools, Kind::Attributed, 2, {} });
-				// Old backings of moved resources stay allocated until the GPU is done with them (org-relocation.md).
+				// Old backings of moved resources stay allocated until the GPU is done with them.
 				if (const auto relocation = org::relocation::GetStats(); relocation.awaitingRetirement)
 					lines.push_back({ "Relocations awaiting retirement", relocation.awaitingRetirementBytes, Kind::Residual, 3,
 						fmt::format("{} old backings of moved resources the GPU may still read; part of the line above", relocation.awaitingRetirement) });
@@ -582,11 +583,7 @@ namespace Vram
 			if (!a_resource)
 				return;
 			SetOwner(a_resource, fmt::format("Game/{}/{}", a_kind, a_name).c_str(), a_overwrite);
-			UINT size = 0;
-			if (a_resource->GetPrivateData(WKPDID_D3DDebugObjectName, &size, nullptr) != S_OK || size == 0) {
-				const auto name = fmt::format("{}{}", a_name, a_suffix);
-				a_resource->SetPrivateData(WKPDID_D3DDebugObjectName, static_cast<UINT>(name.size()), name.c_str());
-			}
+			Util::SetResourceNameIfUnnamed(a_resource, fmt::format("{}{}", a_name, a_suffix));
 		};
 
 		for (std::size_t i = 0; i < RE::RENDER_TARGETS::kTOTAL; ++i) {
@@ -615,7 +612,7 @@ namespace Vram
 
 	namespace
 	{
-		// ORG's relocation counters (org-relocation.md): moves, ignored moves by reason, retirements, owner records by class.
+		// ORG's relocation counters: moves, ignored moves by reason, retirements, owner records by class.
 		nlohmann::json RelocationJson()
 		{
 			using namespace org::relocation;

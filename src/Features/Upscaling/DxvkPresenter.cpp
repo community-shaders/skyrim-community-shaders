@@ -42,6 +42,9 @@ namespace FrameGen
 				set(a_sync ? 1u : 0u);
 		}
 
+		// FSR-FG's present queue depth. Depths 1 and 3 paced worse (tools/pacing/README.md).
+		constexpr uint32_t kFsrPresentQueueDepth = 2;
+
 		void PushPresentQueueDepth(uint32_t a_depth)
 		{
 			// A bounded overlap for a steady proxy. Fully synchronous wedges the swap chain recreate that installs the FFX wrap,
@@ -220,14 +223,9 @@ namespace FrameGen
 		// The proxy is steady now, so relax the fully synchronous present of the switch into a bounded overlap. Depth zero
 		// blocks the render thread on every present (measured: the GPU idle a third of the frame with FSR-FG). Neither extreme
 		// works: fully synchronous wedges the recreate that installs the FFX wrap, unrestricted wedges shortly after it.
-		if (a_owner == Method::kFSR) {
-			// Depth also decides how far DXVK's presenter may run ahead of FFX's paced present. Overridable for sweeping.
-			static const uint32_t s_depth = [] {
-				const auto v = Switches::Number("CS_FSRFG_QDEPTH", 2);
-				return v >= 1 && v <= 8 ? static_cast<uint32_t>(v) : 2u;
-			}();
-			PushPresentQueueDepth(s_depth);
-		}
+		// Depth also decides how far DXVK's presenter may run ahead of FFX's paced present.
+		if (a_owner == Method::kFSR)
+			PushPresentQueueDepth(kFsrPresentQueueDepth);
 	}
 
 	void DxvkPresenter::BeforePresent(Method)
@@ -235,7 +233,7 @@ namespace FrameGen
 		// The proxy install sets depth zero again, so the bounded overlap is applied from the steady present, not once at settle.
 		// FSR-FG only. DLSS-G paces by blocking in its own present, and a second waiting gate deadlocks it.
 		if (Streamline::GetSingleton()->IsFSRFGPresentOwner())
-			PushPresentQueueDepth(2u);
+			PushPresentQueueDepth(kFsrPresentQueueDepth);
 	}
 
 	bool DxvkPresenter::Quiesce(Method a_leaving)

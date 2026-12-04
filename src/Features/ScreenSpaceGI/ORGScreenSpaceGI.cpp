@@ -7,6 +7,7 @@
 #include "Features/ScreenSpaceGI.h"
 #include "Globals.h"
 #include "RenderGraph/AnchorPasses.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/Observed.h"
@@ -16,7 +17,6 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/RunGate.h"
 #include "RenderGraph/ShaderBindings.h"
-#include "RenderGraph/Switches.h"
 #include "Snapshot/Publication.h"
 #include "Utils/Game.h"
 #if defined(ORG_MODULE_SERVICES_HAS_DXC)
@@ -87,72 +87,7 @@ namespace
 
 	static_assert(sizeof(ScreenSpaceGI::SSGICB) % 16 == 0);
 
-	/** @brief CS_ORG_SSGI_DEBUG=<n> changes one thing about the graph path, to bisect a fault with one run per mode. Read once. */
-	enum class Debug : std::uint32_t
-	{
-		Off,
-		NoAliasing,    // 1: no transient is aliased
-		NoOutputs,     // 2: the composite gets no SSGI
-		NoChain,       // 3: no dispatch runs and the outputs are cleared each run
-		ClearCoCg,     // 4: CoCg cleared after the chain, luma only
-		ClearHistory,  // 5: histories cleared before the chain, no temporal reuse
-		NoBlur,        // 6: blur off
-		NoTemporal,    // 7: temporal denoiser off
-		FullRes,       // 8: full resolution, no upsample
-		MainDepth,     // 9: depth from kMAIN instead of the final depth copy
-		// 10-15: one transient kept out of the alias pool.
-		KeepWorkingDepth,
-		KeepRadianceTemp,
-		KeepNormal,
-		KeepRadiance,
-		KeepAccumScratch,
-		KeepBlurInputs,
-		KeepSssDiffuse,  // 16: unused; Subsurface Scattering has CS_ORG_SSS_KEEP_APART. Kept so 17 stays 17.
-		PrivatePool,     // 17: SSGI's transients alias only with each other, in a private pool
-		Count
-	};
-
-	constexpr std::array<const char*, static_cast<std::size_t>(Debug::Count)> kDebugNames{ "off", "no aliasing", "no outputs to the composite",
-		"no dispatches, outputs cleared", "CoCg output cleared", "history cleared each run", "blur off", "temporal denoiser off",
-		"full resolution", "depth from kMAIN", "WorkingDepth not aliased", "RadianceTemp not aliased", "Normal not aliased",
-		"Radiance not aliased", "AccumFramesScratch not aliased", "blur inputs not aliased", "SSS::DiffuseNoAlbedo not aliased",
-		"SSGI's own alias pool" };
-
-	// Any value no other resource uses.
-	constexpr std::uint64_t kPrivatePool = 0x5591'0000'0000'0017ull;
-
-	Debug DebugMode()
-	{
-		static const Debug mode = [] {
-			const auto value = Switches::Number("CS_ORG_SSGI_DEBUG", 0);
-			return value < static_cast<std::uint64_t>(Debug::Count) ? static_cast<Debug>(value) : Debug::Off;
-		}();
-		return mode;
-	}
-
-	bool KeptApart(std::string_view a_name)
-	{
-		switch (DebugMode()) {
-		case Debug::NoAliasing:
-			return true;
-		case Debug::KeepWorkingDepth:
-			return a_name == "SSGI::WorkingDepth";
-		case Debug::KeepRadianceTemp:
-			return a_name == "SSGI::RadianceTemp";
-		case Debug::KeepNormal:
-			return a_name == "SSGI::Normal";
-		case Debug::KeepRadiance:
-			return a_name == "SSGI::Radiance";
-		case Debug::KeepAccumScratch:
-			return a_name == "SSGI::AccumFramesScratch";
-		case Debug::KeepBlurInputs:
-			return a_name == "SSGI::IlYBlurInput" || a_name == "SSGI::IlCoCgBlurInput";
-		default:
-			return false;
-		}
-	}
-
-	/** @brief One revision's shape settings, with the debug overrides. */
+	/** @brief One revision's shape settings. */
 	struct Config
 	{
 		int resolutionMode = 0;
@@ -174,19 +109,6 @@ namespace
 			const auto& settings = globals::features::screenSpaceGI.settings;
 			Config config{ std::clamp(a_in.Get(settings.ResolutionMode), 0, 2), a_in.Get(settings.Enabled), a_in.Get(settings.EnableGI),
 				a_in.Get(settings.EnableExperimentalSpecularGI), a_in.Get(settings.EnableTemporalDenoiser), a_in.Get(settings.EnableBlur) };
-			switch (DebugMode()) {
-			case Debug::NoBlur:
-				config.blur = false;
-				break;
-			case Debug::NoTemporal:
-				config.temporal = false;
-				break;
-			case Debug::FullRes:
-				config.resolutionMode = 0;
-				break;
-			default:
-				break;
-			}
 			return config;
 		}
 	};
@@ -323,8 +245,7 @@ namespace
 	{
 		EngineInputs inputs;
 		// At DeferredPasses the D3D11 path's scene depth is already the final depth copy.
-		inputs.depth = FrameAnchors::EngineTexture(FrameAnchors::Depth(DebugMode() == Debug::MainDepth ? RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN :
-		                                                                           RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY));
+		inputs.depth = FrameAnchors::EngineTexture(FrameAnchors::Depth(RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY));
 		inputs.main = FrameAnchors::EngineTexture(FrameAnchors::Colour(a_main));
 		inputs.normalRoughness = FrameAnchors::EngineTexture(FrameAnchors::Colour(NORMALROUGHNESS));
 		inputs.motionVectors = FrameAnchors::EngineTexture(FrameAnchors::Colour(RE::RENDER_TARGET::kMOTION_VECTOR));
@@ -512,13 +433,10 @@ namespace
 		return binds;
 	}
 
-	/** @brief A display-size transient, aliasable unless a debug mode keeps it apart. Made at each registration. */
+	/** @brief A display-size aliasable transient. Made at each registration. */
 	Texture MakeTransient(DXGI_FORMAT a_format, UINT a_mips, const char* a_name, const Vars::Extent2D& a_size)
 	{
-		GraphResources::Options options{ .lifetime = KeptApart(a_name) ? GraphResources::Lifetime::History : GraphResources::Lifetime::Transient };
-		if (DebugMode() == Debug::PrivatePool && options.lifetime == GraphResources::Lifetime::Transient)
-			options.aliasPool = kPrivatePool;
-		return std::make_shared<GraphResources::Texture2D>(TextureDesc(a_format, a_mips, a_size), a_name, options);
+		return std::make_shared<GraphResources::Texture2D>(TextureDesc(a_format, a_mips, a_size), a_name, GraphResources::Options{ .lifetime = GraphResources::Lifetime::Transient });
 	}
 
 	/** @brief Registered with each build of the anchor's graph: the declared textures, then this registration's transients. */
@@ -616,19 +534,6 @@ struct ORGScreenSpaceGI::Impl
 
 		AnchorPasses::Builder builder(FrameAnchors::Anchor::DeferredPasses, kClientId, kOrderFirst, fixed->latch, fixed->gate);
 		if (on) {
-			// Debug clears run every run.
-			const auto clearEachRun = [&](const char* a_name, const GraphResources::Texture2D* a_texture) {
-				if (a_texture)
-					builder.Add(AnchorPasses::ClearOf(a_name, *a_texture));
-			};
-			if (DebugMode() == Debug::ClearHistory) {
-				clearEachRun("debug-clear-accum", state->accum);
-				clearEachRun("debug-clear-ao", state->ao);
-				clearEachRun("debug-clear-y", state->y);
-				clearEachRun("debug-clear-cocg", state->coCg);
-				clearEachRun("debug-clear-spec", state->spec);
-				clearEachRun("debug-clear-prev-geo", state->prevGeo);
-			}
 			for (std::uint32_t step = 0; step < kSteps; ++step) {
 				if (!UsesStep(config, step))
 					continue;
@@ -645,22 +550,9 @@ struct ORGScreenSpaceGI::Impl
 			// Without the blur, the next frame reads counts the disocclusion pass cannot write in place. The size is the revision's.
 			if (!config.blur)
 				builder.Add(AnchorPasses::CopyOf("keep-accumulation", *state->accumScratch, *state->accum, a_shape.size.width, a_shape.size.height));
-			if (DebugMode() == Debug::NoChain) {
-				clearEachRun("debug-clear-out-ao", state->Out(kAo));
-				clearEachRun("debug-clear-out-y", state->Out(kY));
-				clearEachRun("debug-clear-out-cocg", state->Out(kCoCg));
-				clearEachRun("debug-clear-out-spec", state->spec ? state->Out(kSpecular) : nullptr);
-			}
-			if (DebugMode() == Debug::ClearCoCg)
-				clearEachRun("debug-clear-out-cocg", state->Out(kCoCg));
 		}
-		if (builder.Failed()) {
-			logger::error("[ORG] Screen Space GI: {}", builder.Failure());
-			return false;
-		}
-
 		a_client.id = kClientId;
-		a_client.passes = builder.Take();
+		a_client.passes = builder.TakeOrFatal("Screen Space GI");
 		a_client.sharedConstants = builder.ReadsSharedConstants();
 		a_client.gates = { fixed->gate };
 		a_client.registerResources = Registrar(state);
@@ -689,9 +581,7 @@ struct ORGScreenSpaceGI::Impl
 		const auto extent = adopted.Extent(fixed->accum);
 		const float2 texDim{ static_cast<float>(extent[0]), static_cast<float>(extent[1]) };
 		const auto constants = feature.BuildConstants(texDim);
-		fixed->latch->WriteValue(RenderGraphRuntime::Get().Host()->CurrentRun(), 0, constants);
-		if (DebugMode() == Debug::NoChain)
-			return;
+		fixed->latch->WriteValue(RenderGraph::RunGate::Current(), 0, constants);
 		// The dynamic render size, never past the bound textures.
 		const auto dynamic = RenderGraph::Frame::Vars::DynamicArea();
 		const std::array<uint, 2> full{ (std::min)(static_cast<uint>(dynamic.x), static_cast<uint>(extent[0])),
@@ -701,7 +591,7 @@ struct ORGScreenSpaceGI::Impl
 		const std::array<uint, 2> internal{ full[0] >> shift, full[1] >> shift };
 		const auto open = [&](Step a_step, const std::array<uint, 2>& a_size, uint a_tile) {
 			if (UsesStep(a_state.shape.config, a_step))
-				fixed->gate->OpenDispatch(a_step, (a_size[0] + a_tile - 1) / a_tile, (a_size[1] + a_tile - 1) / a_tile);
+				fixed->gate->OpenDispatch(a_step, Util::DivideRoundUp(a_size[0], a_tile), Util::DivideRoundUp(a_size[1], a_tile));
 		};
 		open(kPrefilterDepths, full, 16);
 		open(kRadianceDisocc, internal, 8);
@@ -728,7 +618,7 @@ bool ORGScreenSpaceGI::Setup(const D3D11_TEXTURE2D_DESC& a_main)
 		auto fixed = std::make_shared<Fixed>();
 		fixed->pointSampler = ShaderBindings::Sampler(ShaderBindings::SamplerPreset::PointClamp);
 		fixed->linearSampler = ShaderBindings::Sampler(ShaderBindings::SamplerPreset::LinearClamp);
-		fixed->latch = std::make_shared<org::LatchBlock>("cs.ssgi.latch", static_cast<std::uint32_t>(sizeof(ScreenSpaceGI::SSGICB)));
+		fixed->latch = RenderGraph::MakeLatch("cs.ssgi.latch", static_cast<std::uint32_t>(sizeof(ScreenSpaceGI::SSGICB)));
 		fixed->gate = RenderGraph::RunGate::Create("cs.ssgi.gate", kSteps);
 
 		// History, declared on the display size and the settings that make each exist (one texel while it does not). Every
@@ -814,16 +704,12 @@ bool ORGScreenSpaceGI::Setup(const D3D11_TEXTURE2D_DESC& a_main)
 			[self](const Shape& a_shape, FrameAnchors::ClientDesc& a_client) { return self->MakeClient(a_shape, a_client); });
 		// The composite reads them by id, ordered after the chain. Published once: readers follow their versions.
 		for (std::uint32_t i = 0; i < kOutputs; ++i)
-			if (!PublishedResources::Publish(kOutputInfo[i].id, *fixed->outputs[i]))
-				Fatal("the composite's inputs could not be published");
+			PublishedResources::Publish(kOutputInfo[i].id, *fixed->outputs[i]);
 		impl = std::move(next);
 		const auto config = Config::For(Frame::Inputs(nullptr));
 		logger::info("[ORG] Screen Space GI runs on the render graph ({}x{}, {}, resolution mode {}, blur {}); its textures, programs and client "
 					 "follow the frame revisions",
 			a_main.Width, a_main.Height, config.enabled ? "on" : "off", config.resolutionMode, config.blur);
-		if (const auto mode = DebugMode(); mode != Debug::Off)
-			logger::warn("[ORG] Screen Space GI debug: CS_ORG_SSGI_DEBUG={} ({}); temporal {}, GI {}, specular {}", static_cast<std::uint32_t>(mode),
-				kDebugNames[static_cast<std::size_t>(mode)], config.temporal, config.gi, config.specular);
 		return true;
 	} catch (const std::exception& e) {
 		Fatal(fmt::format("setup threw: {}", e.what()));
@@ -851,7 +737,7 @@ void ORGScreenSpaceGI::Prepass()
 
 ORGScreenSpaceGI::Outputs ORGScreenSpaceGI::GetOutputs() const
 {
-	if (!IsActive() || DebugMode() == Debug::NoOutputs)
+	if (!IsActive())
 		return {};
 	const auto& outputs = impl->fixed->outputs;
 	return { outputs[kAo]->SRV(), outputs[kY]->SRV(), outputs[kCoCg]->SRV(), outputs[kSpecular]->SRV() };

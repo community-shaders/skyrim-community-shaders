@@ -77,7 +77,7 @@ namespace ORGPostChain
 					source = copy->Graph();
 				} else {
 					// Each loaded LUT is an import of its own, never a new texture under one id: that would change an import
-					// mid-frame (step 9b). The key holds the import, so a new LUT registers the chain again.
+					// mid-frame. The key holds the import, so a new LUT registers the chain again.
 					auto* texture = lut.texLUT2D->resource.get();
 					source = FrameAnchors::ImportTexture(fmt::format("cs.d3d11.pp.lut.{:x}", reinterpret_cast<std::uintptr_t>(texture)), { .texture = texture, .srv = lut.texLUT2D->srv.get(), .immutable = true });
 					if (!source)

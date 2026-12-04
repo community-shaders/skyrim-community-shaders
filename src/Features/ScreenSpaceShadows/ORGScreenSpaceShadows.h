@@ -29,8 +29,6 @@ public:
 	/** @brief At the feature's Prepass. @return The SRV for the engine's t45, or null on the D3D11 path. */
 	ID3D11ShaderResourceView* Prepass();
 
-	/** @brief Null on the D3D11 path. */
-	ID3D11ShaderResourceView* ShadowSRV() const;
 	~ORGScreenSpaceShadows();
 
 private:

@@ -47,12 +47,6 @@ namespace SkinEditor
 		outputs[OutputKey(a_resource)] = std::filesystem::absolute(a_file);
 	}
 
-	void ForgetOutputs()
-	{
-		std::lock_guard lock(outputMutex);
-		outputs.clear();
-	}
-
 	std::string UTF8(const std::filesystem::path& a_path)
 	{
 		return Util::PathHelpers::ToUtf8(a_path);

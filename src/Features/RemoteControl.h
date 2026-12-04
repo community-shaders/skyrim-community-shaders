@@ -82,7 +82,7 @@ private:
 		};
 		std::vector<RecentCapture> recent;  // newest first
 		std::uint64_t viewedCaptureId = 0;  // 0: the newest
-		// Traces (NvPerfTrace.h).
+		// Traces (GpuCountersTrace.h).
 		std::string traceTemplate = "dclf-passes";
 		std::string traceLabel;
 		std::string traceBaseline;  // a saved report's label, empty: none

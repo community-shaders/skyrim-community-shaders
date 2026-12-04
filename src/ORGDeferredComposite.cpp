@@ -392,7 +392,7 @@ struct ORGDeferredComposite::Impl
 		return true;
 	}
 
-	/** @brief Setup. The client follows what SetFrame saw (B2's interim, until the inputs are variables). */
+	/** @brief Setup. The client follows what SetFrame saw. */
 	void Declare()
 	{
 		client = RenderGraph::Frame::DeclareClient<Targets>(

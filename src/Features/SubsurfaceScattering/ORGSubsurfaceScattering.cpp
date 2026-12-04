@@ -1,5 +1,6 @@
 #include "ORGSubsurfaceScattering.h"
 
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Switches.h"
 
 // volk must precede every Vulkan header in this translation unit.
@@ -221,16 +222,14 @@ namespace
 
 		void Revision(std::vector<std::uint64_t>& a_out) const
 		{
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(program));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(latch.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(gate.get()));
+			FrameAnchors::RevisionOf(a_out, program, latch.get(), gate.get());
 		}
 
 		PassFrame Prepare(const ExtractionBindings&, const org::PassPrepareContext&) const { return { programs, latch, gate, program, 0 }; }
 
 		static void Record(const ExtractionBindings& a_bindings, const PassFrame& a_frame, org::PassRecordContext& a_recording)
 		{
-			if (!a_frame.program || !a_frame.latch || !a_frame.gate)
+			if (!a_frame.program)
 				return;
 			const ExtractionBlock block{ SharedConstants::Index(a_recording, a_bindings.shared), a_recording.Index(a_bindings.output),
 				a_recording.Index(a_bindings.color), a_recording.Index(a_bindings.mask), a_recording.Index(a_bindings.albedo),
@@ -283,9 +282,7 @@ namespace
 
 		void Revision(std::vector<std::uint64_t>& a_out) const
 		{
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(program));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(latch.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(gate.get()));
+			FrameAnchors::RevisionOf(a_out, program, latch.get(), gate.get());
 			a_out.push_back(pointSampler);
 		}
 
@@ -293,7 +290,7 @@ namespace
 
 		static void Record(const BlurBindings& a_bindings, const PassFrame& a_frame, org::PassRecordContext& a_recording)
 		{
-			if (!a_frame.program || !a_frame.latch || !a_frame.gate)
+			if (!a_frame.program)
 				return;
 			const BlurBlock block{ SharedConstants::Index(a_recording, a_bindings.shared), a_recording.Index(a_bindings.output),
 				a_recording.Index(a_bindings.color), a_recording.Index(a_bindings.depth), a_recording.Index(a_bindings.mask),
@@ -366,7 +363,7 @@ namespace
 		};
 		a_client.commit = [a_fixed, mode](const FrameAnchors::Point&) {
 			auto& feature = globals::features::subsurfaceScattering;
-			a_fixed->latch->WriteValue(RenderGraphRuntime::Get().Host()->CurrentRun(), 0, feature.BuildBlurConstants(mode));
+			a_fixed->latch->WriteValue(RenderGraph::RunGate::Current(), 0, feature.BuildBlurConstants(mode));
 			// Only when the frame drew skin, as DrawSSS checks.
 			if (feature.validMaterials) {
 				const auto groups = Util::GetScreenDispatchCount();
@@ -409,7 +406,7 @@ bool ORGSubsurfaceScattering::Setup(const D3D11_TEXTURE2D_DESC& a_desc)
 		auto fixed = std::make_shared<Fixed>();
 		// Deferred::pointSampler's description.
 		fixed->pointSampler = ShaderBindings::Sampler(ShaderBindings::SamplerPreset::PointClamp);
-		// kMAIN's description on the display size (decision 6a). A new size registers the client again with transients of
+		// kMAIN's description on the display size. A new size registers the client again with transients of
 		// that size, and the revision switches in with its builds. The engine target set writes the display size first.
 		const auto onDisplay = [a_desc](const Inputs& a_in) {
 			const auto display = a_in.Get(Vars::DisplaySize());
@@ -424,7 +421,7 @@ bool ORGSubsurfaceScattering::Setup(const D3D11_TEXTURE2D_DESC& a_desc)
 			GraphResources::Options{ .lifetime = keepApart ? GraphResources::Lifetime::History : GraphResources::Lifetime::Transient });
 		fixed->blurTemp = DeclareTransient2D("SSS::BlurHorizontalTemp", SizedDesc2D{ DependsOn(Vars::DisplaySize()), onDisplay },
 			GraphResources::Options{ .lifetime = GraphResources::Lifetime::Transient });
-		fixed->latch = std::make_shared<org::LatchBlock>("cs.subsurface.latch", static_cast<std::uint32_t>(sizeof(LatchData)));
+		fixed->latch = RenderGraph::MakeLatch("cs.subsurface.latch", static_cast<std::uint32_t>(sizeof(LatchData)));
 		fixed->gate = RenderGraph::RunGate::Create("cs.subsurface.dispatch");
 		if (!fixed->pointSampler)
 			Fatal("its sampler could not be made");

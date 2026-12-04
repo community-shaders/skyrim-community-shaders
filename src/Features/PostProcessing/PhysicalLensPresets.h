@@ -43,7 +43,7 @@ namespace PhysicalLensOptics
 #	define PHYSICAL_LENS_PUPIL_GRID 33
 #endif
 	inline constexpr unsigned SourceCount = 16, PathsPerSource = 24, Grid = PHYSICAL_LENS_PUPIL_GRID;
-	inline constexpr unsigned Vertices = Grid * Grid, DrawVertices = Vertices * 6 + 6;
+	inline constexpr unsigned Vertices = Grid * Grid;
 	inline constexpr unsigned BeamDrawVertices = 6 + 12 * (Grid - 1) * (Grid - 1);
 	template <class Index = std::uint16_t>
 	inline std::array<Index, BeamDrawVertices> BeamIndices()
@@ -54,18 +54,6 @@ namespace PhysicalLensOptics
 		for (unsigned quad = 0; quad < 2 * (Grid - 1) * (Grid - 1); ++quad) {
 			unsigned first = 4 + quad * 4;
 			for (unsigned corner : { 0u, 1u, 2u, 2u, 1u, 3u }) indices[at++] = Index(first + corner);
-		}
-		return indices;
-	}
-	template <class Index = std::uint16_t>
-	inline std::array<Index, DrawVertices> SplatIndices()
-	{
-		static_assert(sizeof(Index) > 2 || 4 + 4 * Vertices <= 65536);
-		std::array<Index, DrawVertices> indices{ 0, 1, 2, 2, 1, 3 };
-		unsigned at = 6;
-		for (unsigned sample = 0; sample < Vertices; ++sample) {
-			unsigned a = 4 + sample * 4;
-			for (unsigned index : { a, a + 1, a + 2, a + 2, a + 1, a + 3 }) indices[at++] = Index(index);
 		}
 		return indices;
 	}

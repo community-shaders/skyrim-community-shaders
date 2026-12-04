@@ -236,6 +236,12 @@ namespace RenderGraph::AnchorPasses
 		/** @brief The passes added, for ClientDesc::passes. */
 		std::vector<FrameAnchors::PassDesc> Take() { return std::move(passes); }
 
+		/**
+		 * @brief Take, for a client whose make function cannot fail: a failed builder is fatal, naming a_area and the failure.
+		 * A make function's false is fatal anyway (Frame::Declare), so this says where.
+		 */
+		std::vector<FrameAnchors::PassDesc> TakeOrFatal(std::string_view a_area);
+
 	private:
 		bool Check(std::string_view a_name, const std::vector<Bind>& a_bindings, std::uint32_t a_programWords, std::optional<std::uint32_t> a_gate,
 			const std::vector<Bind>& a_table = {});

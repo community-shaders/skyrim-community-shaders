@@ -16,7 +16,7 @@
 * the records go to stall-updates.csv and stall-renders.csv in the run folder (the log folder outside a test run), with a summary
 * in the log and the status report ("stall"). tools/cs-test/stall.py reads them.
 *
-* The latency chain (rel-latency.md): each render record also carries the drawn snapshot's input poll (the one its
+* The latency chain: each render record also carries the drawn snapshot's input poll (the one its
 * Main::UpdatePlayer consumed), that call, its camera capture and angles, the render's adoption, camera and record marks and the
 * newest published snapshot at its camera and Present. The "look" test command's steps go to stall-looks.csv.
 */
@@ -215,7 +215,7 @@ namespace StallProbe
 	/** @brief The "look" test command's step: a_counts mouse counts went into the poll now. Any thread. */
 	void OnLookStep(std::int32_t a_counts, std::int32_t a_countsY = 0) noexcept;
 
-	/** @brief The engine points the look hops (rel-enginelat.md) mark. */
+	/** @brief The engine points the look hops mark. */
 	enum class LookHop : std::uint8_t
 	{
 		Poll,         // the input poll's dispatch ended (look vector x)
@@ -255,7 +255,7 @@ namespace StallProbe
 	*/
 	void OnLookHop(LookHop a_hop, float a_value, float a_value2 = 0.0f, std::uint64_t a_id = 0) noexcept;
 
-	/** @brief The copy group's parts (rw-a5.md): what the time from the render-safe barrier to the group's end is made of. */
+	/** @brief The copy group's parts: what the time from the render-safe barrier to the group's end is made of. */
 	enum class GroupPart : std::uint8_t
 	{
 		Open,              // the update's group opened (value: the barrier round it waits for, 0 for none; value2: the group's id)

@@ -5,6 +5,7 @@
 
 #include <winrt/base.h>
 
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameClock.h"
 #include "RenderGraph/Switches.h"
 
@@ -169,7 +170,7 @@ namespace
 		kInputs
 	};
 
-	/** @brief What the client reads and whether it keeps history, as the last Prepass found them. Not variables yet. */
+	/** @brief What the client reads and whether it keeps history, as the last Prepass found them. Not frame variables. */
 	struct FogSeen
 	{
 		bool farEnabled = false;
@@ -404,7 +405,7 @@ namespace
 		}
 
 		// The recording depends only on what the pass was made with. The gate decides each run.
-		void Revision(std::vector<std::uint64_t>& a_out) const { a_out.push_back(reinterpret_cast<std::uintptr_t>(state.get())); }
+		void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::RevisionOf(a_out, state.get()); }
 
 		DispatchFrame Prepare(const DispatchBindings&, const org::PassPrepareContext&) const { return { state, &Of(), step, isFar }; }
 
@@ -503,7 +504,7 @@ namespace
 			return { a_builder.CopyDestination(state->textures->directionalShadowLights->Graph()) };
 		}
 
-		void Revision(std::vector<std::uint64_t>& a_out) const { a_out.push_back(reinterpret_cast<std::uintptr_t>(state.get())); }
+		void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::RevisionOf(a_out, state.get()); }
 
 		UploadFrame Prepare(const UploadBindings&, const org::PassPrepareContext&) const { return { state }; }
 
@@ -548,7 +549,7 @@ namespace
 			return { source(*v.scattering), destination(*v.scatteringHistory), source(*v.conservativeDepth), destination(*v.conservativeDepthHistory) };
 		}
 
-		void Revision(std::vector<std::uint64_t>& a_out) const { a_out.push_back(reinterpret_cast<std::uintptr_t>(state.get())); }
+		void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::RevisionOf(a_out, state.get()); }
 
 		HistoryFrame Prepare(const HistoryBindings&, const org::PassPrepareContext&) const { return {}; }
 
@@ -596,7 +597,7 @@ namespace
 			return { use.resources.front(), use.views[0], use.views[1] };
 		}
 
-		void Revision(std::vector<std::uint64_t>& a_out) const { a_out.push_back(reinterpret_cast<std::uintptr_t>(state.get())); }
+		void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::RevisionOf(a_out, state.get()); }
 
 		ClearFrame Prepare(const ClearBindings&, const org::PassPrepareContext&) const { return {}; }
 
@@ -808,8 +809,8 @@ struct ORGExponentialHeightFog::Impl
 		using namespace RenderGraph::Frame;
 		const auto& fog = globals::features::exponentialHeightFog.settings;
 		const auto& quality = globals::features::viewAtmosphere.settings;
-		// The grid follows the display size (decision 6a) and the grid settings. The existence rule makes it one texel while the
-		// volumes are off, and while Atmosphere and Fog's shared volume replaces them (view-atmosphere-port.md 3.3), so both switch
+		// The grid follows the display size and the grid settings. The existence rule makes it one texel while the
+		// volumes are off, and while Atmosphere and Fog's shared volume replaces them, so both switch
 		// with one revision. The ids stay published.
 		const auto dependencies = DependsOn(Vars::DisplaySize(), quality.nearPixelSize, quality.nearSlices, quality.middlePixelSize, quality.middleSlices);
 		// Atmosphere and Fog sets up first (the feature list's order), so its switch can be read here.
@@ -870,8 +871,8 @@ struct ORGExponentialHeightFog::Impl
 		if (!*made->directionalShadowLights)
 			RenderGraph::Fatal(ORGExponentialHeightFog::kName, "the shadow light buffer could not be made");
 		// Published once, for the session. Readers follow the versions, so neither a resize nor turning the fog off publishes again.
-		if (!PublishedResources::Publish(*made->nearVolume.integrated) || !PublishedResources::Publish(*made->farVolume.integrated))
-			RenderGraph::Fatal(ORGExponentialHeightFog::kName, "the integrated volumes could not be published");
+		PublishedResources::Publish(*made->nearVolume.integrated);
+		PublishedResources::Publish(*made->farVolume.integrated);
 		textures = std::move(made);
 	}
 
@@ -964,7 +965,7 @@ struct ORGExponentialHeightFog::Impl
 		}
 		data.fog.gridSizeAndFlags.w &= bound;
 		data.fog.farGridSizeAndFlags.w &= bound;
-		shape.latch->WriteValue(RenderGraphRuntime::Get().Host()->CurrentRun(), 0, data);
+		shape.latch->WriteValue(RenderGraph::RunGate::Current(), 0, data);
 		pending.reset();
 		const auto open = [&](const Volume& a_volume, bool a_far) {
 			for (std::uint32_t step = 0; step < static_cast<std::uint32_t>(Step::Count); ++step) {
@@ -1094,7 +1095,7 @@ void ORGExponentialHeightFog::Setup()
 	// Linear clamp, and the comparison sampler for the directional shadow map.
 	fixed->linearSampler = ShaderBindings::CreateSamplerFromD3D11(ExponentialHeightFog::SamplerDesc(false));
 	fixed->shadowSampler = ShaderBindings::CreateSamplerFromD3D11(ExponentialHeightFog::SamplerDesc(true));
-	fixed->latch = std::make_shared<org::LatchBlock>("cs.exp-height-fog.latch", static_cast<std::uint32_t>(sizeof(LatchData)));
+	fixed->latch = RenderGraph::MakeLatch("cs.exp-height-fog.latch", static_cast<std::uint32_t>(sizeof(LatchData)));
 	fixed->gate = RenderGraph::RunGate::Create("cs.exp-height-fog.gate", 2 * static_cast<std::uint32_t>(Step::Count));
 	if (!fixed->linearSampler || !fixed->shadowSampler)
 		Fatal("a sampler could not be made");

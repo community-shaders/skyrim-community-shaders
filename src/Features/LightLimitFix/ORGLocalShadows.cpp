@@ -6,6 +6,7 @@
 #include "Features/LightLimitFix.h"
 #include "Globals.h"
 #include "RenderGraph/ComputeProgram.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
@@ -150,7 +151,7 @@ namespace
 			DependsOn(settings.LocalShadowResolution, settings.LocalShadowSlots, Vars::EngineShadowMap()),
 			[](const Inputs& a_in) { return LocalShadowCacheDesc(LocalShadowCacheResolution(a_in), LocalShadowCacheSlots(a_in)); },
 			exported, ExistsWhen(DependsOn(settings.EnableLocalShadows, Vars::EngineShadowMap()), [](const Inputs& a_in) { return LocalShadowCacheOn(a_in); }));
-		if (!made->texture->SRV() || !made->texture->Versioned())
+		if (!made->texture->SRV())
 			RenderGraph::Fatal(ORGLocalShadows::kName, "the cache could not be made and exported");
 		return made;
 	}
@@ -187,17 +188,14 @@ namespace
 
 		void Revision(std::vector<std::uint64_t>& a_out) const
 		{
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(program.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(latch.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(gate.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(cache.get()));
+			FrameAnchors::RevisionOf(a_out, program.get(), latch.get(), gate.get(), cache.get());
 		}
 
 		CopyFrame Prepare(const CopyBindings&, const org::PassPrepareContext&) const { return { program, latch, gate }; }
 
 		static void Record(const CopyBindings& a_bindings, const CopyFrame& a_frame, org::PassRecordContext& a_recording)
 		{
-			if (!a_frame.program || !a_frame.latch || !a_frame.gate)
+			if (!a_frame.program)
 				return;
 			CopyBlock block{ a_recording.Index(a_bindings.source), a_recording.Index(a_bindings.cache), {} };
 			// An unstaged copy has zero groups, so it does no work.
@@ -242,7 +240,7 @@ namespace
 
 		void Revision(std::vector<std::uint64_t>& a_out) const
 		{
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(latch.get()));
+			FrameAnchors::RevisionOf(a_out, latch.get());
 			a_out.push_back(bytes);
 		}
 
@@ -350,11 +348,7 @@ bool ORGLocalShadows::Setup(std::uint32_t a_dataStride, std::uint32_t a_capacity
 	shared->data = std::make_unique<GraphResources::StructuredBuffer>(dataDesc, a_capacity, std::string(kDataId), exported);
 	if (!*shared->data || !shared->data->SRV())
 		Fatal("the slot data could not be created and exported");
-	try {
-		shared->latch = org::LatchBlock::Create("LightLimitFix::LocalShadowLatch", kDataOffset + a_capacity * a_dataStride);
-	} catch (const std::exception& e) {
-		Fatal(fmt::format("the latch could not be created: {}", e.what()));
-	}
+	shared->latch = RenderGraph::MakeLatch("LightLimitFix::LocalShadowLatch", kDataOffset + a_capacity * a_dataStride);
 	shared->gate = RenderGraph::RunGate::Create("LightLimitFix::LocalShadowCopyGate", kMaxCopies);
 	shared->slotData.assign(static_cast<std::size_t>(a_capacity) * a_dataStride, std::byte{ 0 });
 
@@ -363,8 +357,8 @@ bool ORGLocalShadows::Setup(std::uint32_t a_dataStride, std::uint32_t a_capacity
 	made->cache = DeclareLocalShadowCache();
 	// Published once. A new resolution or slot count is a version readers follow.
 	// DCLF's colour passes and the fog read them by name, ordered after the copies.
-	if (!PublishedResources::Publish(*shared->data) || !PublishedResources::Publish(kCacheId, *made->cache->texture))
-		Fatal("the cache or its data could not be published");
+	PublishedResources::Publish(*shared->data);
+	PublishedResources::Publish(kCacheId, *made->cache->texture);
 
 	using namespace RenderGraph::Frame;
 	const auto& settings = LocalShadowSettings();
@@ -429,7 +423,7 @@ void ORGLocalShadows::SetFrame(std::span<const Copy> a_copies, std::span<const s
 			shared.copies[i] = {};
 	}
 	const std::uint32_t threadsPerTexel = (std::min)(scale, kGroupSize);
-	shared.groups = (shape.resolution * threadsPerTexel + kGroupSize - 1) / kGroupSize;
+	shared.groups = Util::DivideRoundUp(shape.resolution * threadsPerTexel, kGroupSize);
 	// Slots past the adopted count stay zero, so no reader finds an old slot's data there.
 	const std::size_t bytes = (std::min)(a_data.size(), shared.slotData.size());
 	std::memcpy(shared.slotData.data(), a_data.data(), bytes);

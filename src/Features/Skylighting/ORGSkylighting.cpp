@@ -2,6 +2,7 @@
 #include "Snapshot/EngineReads.h"
 
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameClock.h"
 
 // volk must precede every Vulkan header in this translation unit.
@@ -191,7 +192,7 @@ namespace
 	};
 
 	/**
-	* @brief The shadow cascades' view the last shadow mask draw bound, as the last Update saw it (B2's interim): an engine depth
+	* @brief The shadow cascades' view the last shadow mask draw bound, as the last Update saw it: an engine depth
 	* target, or a view that is none, which the key imports.
 	*/
 	struct CascadesSeen
@@ -252,9 +253,7 @@ namespace
 		// Per-frame values are latched and gated, so the recording depends only on these.
 		void Revision(std::vector<std::uint64_t>& a_out) const
 		{
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(frame.program.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(frame.latch.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(frame.gate.get()));
+			FrameAnchors::RevisionOf(a_out, frame.program.get(), frame.latch.get(), frame.gate.get());
 			a_out.push_back(frame.sampler);
 		}
 
@@ -262,7 +261,7 @@ namespace
 
 		static void Record(const ProbeBindings& a_bindings, const ProbeFrame& a_frame, org::PassRecordContext& a_recording)
 		{
-			if (!a_frame.program || !a_frame.latch || !a_frame.gate)
+			if (!a_frame.program)
 				return;
 			UpdateProbesBlock block{};
 			block.shared = SharedConstants::Index(a_recording, a_bindings.shared);
@@ -315,15 +314,14 @@ namespace
 
 		void Revision(std::vector<std::uint64_t>& a_out) const
 		{
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(frame.program.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(frame.gate.get()));
+			FrameAnchors::RevisionOf(a_out, frame.program.get(), frame.gate.get());
 		}
 
 		ClearFrame Prepare(const ClearBindings&, const org::PassPrepareContext&) const { return frame; }
 
 		static void Record(const ClearBindings& a_bindings, const ClearFrame& a_frame, org::PassRecordContext& a_recording)
 		{
-			if (!a_frame.program || !a_frame.gate)
+			if (!a_frame.program)
 				return;
 			// Native mode: the map is Skylighting's alone and its render pass clears it with a load op every run.
 			// Guest mode: the draw clears it when the gate entry is open.
@@ -342,47 +340,6 @@ namespace
 		std::shared_ptr<org::ExternalTextureResource> map;
 		ClearFrame frame;
 	};
-
-	/**
-	* @brief Which engine depth target a view is, or UINT32_MAX. A field handle is identified by the target set. A view the shadow
-	* mask draw bound may be DXVK's own object, which the set cannot identify, so it is compared by what the fields wrap.
-	*/
-	std::uint32_t EngineDepthOf(ID3D11ShaderResourceView* a_srv)
-	{
-		namespace Tripwire = RenderGraph::Engine::Tripwire;
-		namespace Targets = RenderGraph::Engine::Targets;
-		if (!a_srv)
-			return UINT32_MAX;
-		if (Tripwire::IsHandle(a_srv)) {
-			const auto target = Targets::Identify(static_cast<const ID3D11View*>(a_srv));
-			return target && target->kind == Targets::Kind::Depth ? target->index : UINT32_MAX;
-		}
-		winrt::com_ptr<ID3D11Resource> resource;
-		a_srv->GetResource(resource.put());
-		if (!resource)
-			return UINT32_MAX;
-		const auto& depthStencils = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetDepthStencilData().depthStencils;
-		for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kTOTAL); ++i)
-			if (depthStencils[i].texture && Tripwire::Unwrap(depthStencils[i].texture) == Tripwire::Unwrap(static_cast<ID3D11Texture2D*>(resource.get())))
-				return i;
-		return UINT32_MAX;
-	}
-
-	/** @brief A shadow map view that is no engine target, imported as its own. */
-	FrameAnchors::Texture ImportShadowMap(ID3D11ShaderResourceView* a_srv, const char* a_id)
-	{
-		if (!a_srv)
-			return nullptr;
-		winrt::com_ptr<ID3D11Resource> resource;
-		a_srv->GetResource(resource.put());
-		auto texture = resource.try_as<ID3D11Texture2D>();
-		if (!texture)
-			return nullptr;
-		RE::BSGraphics::DepthStencilData target{};
-		target.texture = texture.get();
-		target.depthSRV = a_srv;
-		return FrameAnchors::ImportTexture(a_id, { .depth = &target });
-	}
 
 	D3D11_TEXTURE3D_DESC VolumeDesc(const std::uint32_t (&a_dims)[3], DXGI_FORMAT a_format)
 	{
@@ -420,7 +377,7 @@ struct ORGSkylighting::Impl
 			occlusion = FrameAnchors::ImportTexture("cs.skylighting.occlusion", { .depth = &occlusionTarget });
 		}
 		auto shadowCascades = a_cascades.depth != UINT32_MAX ? FrameAnchors::EngineTexture(FrameAnchors::Depth(a_cascades.depth)) :
-		                                                        ImportShadowMap(a_cascades.other.get(), "cs.skylighting.shadow-cascades");
+		                                                        FrameAnchors::ImportDepthView("cs.skylighting.shadow-cascades", a_cascades.other.get());
 		auto esramShadows = FrameAnchors::EngineTexture(FrameAnchors::Depth(RE::RENDER_TARGETS_DEPTHSTENCIL::kVOLUMETRIC_LIGHTING_SHADOWMAPS_ESRAM));
 		return Imports{ std::move(occlusion), std::move(shadowCascades), std::move(esramShadows) };
 	}
@@ -429,7 +386,7 @@ struct ORGSkylighting::Impl
 	bool ResolveInputs(const Inputs& a_inputs)
 	{
 		CascadesSeen seen;
-		seen.depth = EngineDepthOf(a_inputs.shadowCascades);
+		seen.depth = FrameAnchors::EngineDepthOf(a_inputs.shadowCascades);
 		if (seen.depth == UINT32_MAX)
 			seen.other.copy_from(a_inputs.shadowCascades);
 		if (!a_inputs.shadowCascades)
@@ -462,13 +419,8 @@ struct ORGSkylighting::Impl
 				return nullptr;
 			return std::make_shared<OcclusionClearPass>(std::move(map), *resources);
 		});  // count from the gate's clear entry, depth loaded
-		if (builder.Failed()) {
-			logger::critical("[ORG] Skylighting: its client could not be made: {}", builder.Failure());
-			return false;
-		}
-
 		a_client.id = kClientId;
-		a_client.passes = builder.Take();
+		a_client.passes = builder.TakeOrFatal("Skylighting");
 		a_client.sharedConstants = true;
 		a_client.gates = { resources->gate };
 		a_client.registerResources = [resources = resources](org::RenderGraph& a_graph) {
@@ -488,7 +440,7 @@ struct ORGSkylighting::Impl
 			}
 			if (!state->pending)
 				return;
-			resources->latch->WriteValue(RenderGraphRuntime::Get().Host()->CurrentRun(), 0, *state->pending);
+			resources->latch->WriteValue(RenderGraph::RunGate::Current(), 0, *state->pending);
 			resources->gate->OpenDispatch(kUpdateEntry, resources->groups[0], resources->groups[1], resources->groups[2]);
 			state->pending.reset();
 		};
@@ -512,12 +464,12 @@ bool ORGSkylighting::Setup(const Skylighting& a_feature)
 	auto next = std::make_unique<Impl>();
 	next->state = std::make_shared<ClientState>();
 	auto resources = std::make_shared<Resources>();
-	resources->groups[0] = (dims[0] + kGroupX - 1) / kGroupX;
-	resources->groups[1] = (dims[1] + kGroupY - 1) / kGroupY;
+	resources->groups[0] = Util::DivideRoundUp(dims[0], kGroupX);
+	resources->groups[1] = Util::DivideRoundUp(dims[1], kGroupY);
 	resources->groups[2] = dims[2];
 	resources->program = RenderGraph::Programs::Queue("Skylighting", ComputeProgram::Desc{ .source = kShader, .constantWords = ShaderBindings::Words<UpdateProbesBlock>() });
 	resources->sampler = ShaderBindings::CreateSampler({ .compareEnable = true, .compareOp = rhi::CompareOp::LessEqual, .reduction = rhi::ReductionMode::Comparison });
-	resources->latch = std::make_shared<org::LatchBlock>("cs.skylighting.latch", static_cast<std::uint32_t>(sizeof(Shadows)));
+	resources->latch = RenderGraph::MakeLatch("cs.skylighting.latch", static_cast<std::uint32_t>(sizeof(Shadows)));
 	resources->gate = RenderGraph::RunGate::Create("cs.skylighting.gate", kGateEntries);
 	if (!resources->sampler)
 		Fatal("the probe update's sampler could not be made");
@@ -577,11 +529,10 @@ bool ORGSkylighting::Setup(const Skylighting& a_feature)
 	next->resources = resources;
 
 	// DCLF's colour passes read them by name, ordered after the update. Published once, for the session: readers follow the versions.
-	if (!PublishedResources::Publish(*resources->volumes[static_cast<std::size_t>(Volume::ProbeArray)]) ||
-		!PublishedResources::Publish(*resources->volumes[static_cast<std::size_t>(Volume::ShadowVisibility)]) ||
-		!PublishedResources::Publish(*resources->volumes[static_cast<std::size_t>(Volume::Coverage)]))
-		Fatal("the probe volumes could not be published");
-	// The client follows the shadow cascades the last Update found (B2's interim). Before the first, there is none.
+	PublishedResources::Publish(*resources->volumes[static_cast<std::size_t>(Volume::ProbeArray)]);
+	PublishedResources::Publish(*resources->volumes[static_cast<std::size_t>(Volume::ShadowVisibility)]);
+	PublishedResources::Publish(*resources->volumes[static_cast<std::size_t>(Volume::Coverage)]);
+	// The client follows the shadow cascades the last Update found. Before the first, there is none.
 	auto* made = next.get();
 	next->client = RF::DeclareClient<Imports>(
 		kClientId, RF::DependsOn(next->cascades.Var()),
@@ -627,8 +578,7 @@ Texture2D* ORGSkylighting::MakeOcclusionMap(const D3D11_TEXTURE2D_DESC& a_desc, 
 		Fatal(fmt::format("the graph's sky occlusion map has views in formats {}/{}, the target's are {}/{}", static_cast<int>(srvDesc.Format),
 			static_cast<int>(dsvDesc.Format), static_cast<int>(a_srvFormat), static_cast<int>(a_dsvFormat)));
 	// Published so DCLF's shadow epoch and the probe update share one resource.
-	if (!PublishedResources::Publish(*texture))
-		Fatal("the sky occlusion map could not be published");
+	PublishedResources::Publish(*texture);
 	// The twin keeps the image. The wrapper keeps the D3D11 texture and its views, and follows the twin.
 	auto wrapper = GraphResources::MakeWrapper(*texture, kOcclusionId.data());
 	MapWrappers()[0] = wrapper;
@@ -650,8 +600,7 @@ Texture2D* ORGSkylighting::MakeZenithMap()
 	if (!texture->D3D11() || !texture->SRV() || !texture->DSV())
 		Fatal("the zenith map could not be made on the render graph");
 	// Published so DCLF's colour passes and the composite read it after the copy.
-	if (!PublishedResources::Publish(*texture))
-		Fatal("the zenith map could not be published");
+	PublishedResources::Publish(*texture);
 	auto wrapper = GraphResources::MakeWrapper(*texture, kZenithId.data());
 	MapWrappers()[1] = wrapper;
 	twin = std::move(texture);

@@ -72,7 +72,7 @@ namespace Compat
 
 	/**
 	 * @brief The mods that use the Havok world from their own hooks or threads and were not checked against a Havok step beside the
-	 * main passes (U-H3, havok-design.md). While one is loaded, the Havok split's async step acts as queue.
+	 * main passes. While one is loaded, the Havok split's async step acts as queue.
 	 */
 	std::span<const Mod> HavokAsyncBlock();
 }

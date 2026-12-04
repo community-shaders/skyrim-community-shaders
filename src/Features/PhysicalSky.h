@@ -479,7 +479,6 @@ struct PhysicalSky final : public Feature
 	winrt::com_ptr<ID3D11ShaderResourceView> importedAdjustmentLutSrv = nullptr;
 	CloudNoiseGenerator cloudNoiseGenerator;
 	NdfTextureManager ndfTexManager{ "Cloud Map" };
-	bool SetLocalCloudState(const LocalNdfState& state);
 	NdfManager ndfManager;
 	LocalNdfManager localNdfManager;
 	CirrusMapManager cirrusMapManager;

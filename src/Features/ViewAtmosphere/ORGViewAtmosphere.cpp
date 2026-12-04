@@ -19,6 +19,7 @@
 #include "Features/ViewAtmosphere/ORGViewAtmosphereVolume.h"
 #include "Globals.h"
 #include "RenderGraph/AnchorPasses.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/Engine/Targets/EngineTargetSet.h"
 #include "RenderGraph/Frame/Declare.h"
@@ -31,7 +32,6 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/RunGate.h"
 #include "RenderGraph/ShaderBindings.h"
-#include "RenderGraph/Switches.h"
 #include "State.h"
 #include "Utils/Logging.h"
 
@@ -106,7 +106,7 @@ namespace
 
 		void Revision(std::vector<std::uint64_t>& a_out) const
 		{
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(latch.get()));
+			FrameAnchors::RevisionOf(a_out, latch.get());
 			a_out.push_back((static_cast<std::uint64_t>(offset) << 32) | bytes);
 		}
 
@@ -173,22 +173,6 @@ namespace
 		bool operator==(const CompositeProgramKey& a_other) const { return reloads == a_other.reloads; }
 	};
 
-	/** @brief The composite's debug view, 1 to 13, from CS_ORG_VIEW_ATMOSPHERE_DEBUG (Composite.cs.hlsl lists them). 0 when off. */
-	std::uint32_t DebugView()
-	{
-		static const std::uint32_t s_view = [] {
-			const auto view = Switches::Number("CS_ORG_VIEW_ATMOSPHERE_DEBUG", 0);
-			if (view > 13) {
-				logger::warn("[ORG] Atmosphere and Fog: CS_ORG_VIEW_ATMOSPHERE_DEBUG={} is not a debug view (1 to 13); it is off", view);
-				return 0u;
-			}
-			if (view)
-				logger::info("[ORG] Atmosphere and Fog: the post-water composite draws debug view {}", view);
-			return static_cast<std::uint32_t>(view);
-		}();
-		return s_view;
-	}
-
 	/** @brief The groups the hook asks for. Read by the commit of the same run. */
 	struct CompositeRun
 	{
@@ -252,12 +236,12 @@ struct ORGViewAtmosphere::Impl
 			"[ORG] Atmosphere and Fog: the first post-water composite: kMAIN {}x{} format {}, groups for {}x{}, depth format {}; "
 			"fog on {}, volumetric {}, density {:.4f}/{:.4f}, start {:.0f}, volumetric start {:.0f}, local range {:.0f}, near range {:.0f}; "
 			"the fog's graph volumes {} (slices {}/{}); Physical Sky renders {}, clouds {}, lightning {:.2f}; PostWaterComposite {}, near plane {:.2f}, "
-			"camera ({:.0f}, {:.0f}, {:.0f}), debug view {}",
+			"camera ({:.0f}, {:.0f}, {:.0f})",
 			a_main.Width, a_main.Height, static_cast<int>(a_main.Format), a_width, a_height, static_cast<int>(depthFormat), fog.enabled.Get(), fog.volumetricFogEnabled.Get(),
 			fog.fogDensity.Get(), fog.fogDensity2.Get(), fog.startDistance, fog.volumetricFogStartDistance, atmosphere.localRange, atmosphere.nearRange,
 			orgFog.NearSRV() ? "ran this frame" : "did not run this frame", slices ? slices->first : 0u, slices ? slices->second : 0u,
 			sky.enabled, sky.enableVolumetricClouds, sky.lightningColorIntensity.w, shared.PostWaterComposite,
-			shared.CameraData.y, camera.x, camera.y, camera.z, DebugView());
+			shared.CameraData.y, camera.x, camera.y, camera.z);
 		ReportAnalyticInputs();
 	}
 
@@ -295,7 +279,7 @@ struct ORGViewAtmosphere::Impl
 	{
 		auto desc = VolumeDesc(D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS);
 		const auto& s = globals::features::viewAtmosphere.settings;
-		// Sized for the display (decision 6a). The shaders map the dynamic-resolution region.
+		// Sized for the display. The shaders map the dynamic-resolution region.
 		const auto display = a_in.Get(RenderGraph::Frame::Vars::DisplaySize());
 		const auto layout = ViewAtmosphere::LayoutFor(float2{ static_cast<float>(display.width), static_cast<float>(display.height) }, a_in.Get(s.nearPixelSize),
 			a_in.Get(s.middlePixelSize), a_in.Get(s.distantPixelSize), a_in.Get(s.nearSlices), a_in.Get(s.middleSlices), a_in.Get(s.distantSlices));
@@ -336,8 +320,9 @@ struct ORGViewAtmosphere::Impl
 		// The shared volume's source pair has the atlas's shape and existence.
 		volume.Setup({ dependencies, AtlasDesc, exists() });
 		// Published once, for the session. Readers follow the versions.
-		if (!PublishedResources::Publish(*luminance) || !PublishedResources::Publish(*transmittance) || !PublishedResources::Publish(*parameters))
-			Fatal("the medium could not be published");
+		PublishedResources::Publish(*luminance);
+		PublishedResources::Publish(*transmittance);
+		PublishedResources::Publish(*parameters);
 	}
 
 	/** @brief The medium's registration for a key: the parameters copy, and the shared volume's passes while it is on. */
@@ -354,13 +339,9 @@ struct ORGViewAtmosphere::Impl
 			});
 			volume.AddPasses(*a_key.volume, volumeBuilder, *luminance, *transmittance, *parameters);
 		}
-		if (builder.Failed() || volumeBuilder.Failed()) {
-			logger::error("[ORG] Atmosphere and Fog: the medium's passes: {}", builder.Failed() ? builder.Failure() : volumeBuilder.Failure());
-			return false;
-		}
 		a_client.id = kMediumClientId;
-		a_client.passes = builder.Take();
-		for (auto& pass : volumeBuilder.Take())
+		a_client.passes = builder.TakeOrFatal("Atmosphere and Fog");
+		for (auto& pass : volumeBuilder.TakeOrFatal("Atmosphere and Fog"))
 			a_client.passes.push_back(std::move(pass));
 		a_client.sharedConstants = volumeBuilder.ReadsSharedConstants();
 		a_client.gates = { volume.Gate() };
@@ -463,8 +444,6 @@ struct ORGViewAtmosphere::Impl
 			defines.emplace_back("IBL", "");
 		if (globals::features::dynamicCubemaps.loaded)
 			defines.emplace_back("DYNAMIC_CUBEMAPS", "");
-		if (const auto debug = DebugView())
-			defines.emplace_back("VIEW_ATMOSPHERE_COMPOSITE_DEBUG", std::to_string(debug));
 		return { .source = kCompositeShader, .constantWords = kCompositeWords, .defines = RenderGraph::AnchorPasses::Defines(defines) };
 	}
 
@@ -528,13 +507,9 @@ struct ORGViewAtmosphere::Impl
 				inputs.clouds ? Bind::Published(ORGVolumetricClouds::kVolTrId) : Bind::Srv(*noCloud), cloud(ORGVolumetricClouds::kVolLumId),
 				cloud(ORGVolumetricClouds::kLightningChannelsId) },
 			.gate = 0u });
-		if (builder.Failed()) {
-			logger::error("[ORG] Atmosphere and Fog: the post-water composite's pass: {}", builder.Failure());
-			return false;
-		}
 		const bool shared = builder.ReadsSharedConstants();
 		a_client.id = kCompositeClientId;
-		a_client.passes = builder.Take();
+		a_client.passes = builder.TakeOrFatal("Atmosphere and Fog");
 		a_client.commit = [this](const FrameAnchors::Point&) {
 			if (pendingRun)
 				gate->OpenDispatch(0, pendingRun->groupsX, pendingRun->groupsY, 1);
@@ -664,7 +639,7 @@ void ORGViewAtmosphere::Setup()
 	auto state = std::make_unique<Impl>();
 	// ViewAtmosphere's linear clamp sampler.
 	state->sampler = ShaderBindings::Sampler(ShaderBindings::SamplerPreset::LinearClamp);
-	state->latch = std::make_shared<org::LatchBlock>("cs.view-atmosphere.latch", kParametersBytes);
+	state->latch = RenderGraph::MakeLatch("cs.view-atmosphere.latch", kParametersBytes);
 	state->gate = RenderGraph::RunGate::Create("cs.view-atmosphere.composite.gate", 1);
 	if (!state->sampler)
 		Fatal("the sampler could not be made");

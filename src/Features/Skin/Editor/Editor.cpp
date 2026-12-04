@@ -28,7 +28,7 @@ namespace
 		ImGui::InputTextWithHint("##path", T("feature.skin.constant_not_selected", "Constant / not selected"), &a_path);
 		ImGui::SameLine();
 		// Source images are working files, not game resources, so they come from anywhere on disk.
-		if (ImGui::Button(T("feature.skin.choose_image", "Choose image")))
+		if (Util::Button(T("feature.skin.choose_image", "Choose image")))
 			if (const auto path = ChooseFile(false, ImageFilter, nullptr))
 				a_path = UTF8(*path);
 	}
@@ -102,7 +102,7 @@ void Skin::DrawTextureTools()
 		ImGui::Spacing();
 		{
 			Util::DisableGuard disabled(resource.empty());
-			if (ImGui::Button(T("feature.skin.build_and_save_dds", "Build and save DDS"), ImVec2(-FLT_MIN, 0))) {
+			if (Util::Button(T("feature.skin.build_and_save_dds", "Build and save DDS"), ImVec2(-FLT_MIN, 0))) {
 				PublishResource(root, resource, editor.tools.detail ? PackDetail(editor.tools) : PackControls(editor.tools));
 				editor.thumbnailKey.clear();
 				editor.generatedDDS = resource;
@@ -120,7 +120,7 @@ void Skin::DrawTextureTools()
 			{
 				Util::DisableGuard disabled(!usable);
 				const auto assign = I18n::GetSingleton()->Format("feature.skin.assign_to_layer", { { "layer", LayerLabel(editor.layer) } }, "Use in {layer}");
-				if (ImGui::Button(assign.c_str())) {
+				if (Util::Button(assign.c_str())) {
 					PushUndo({ editor.material, editor.character });
 					LayerChanges(editor.layer, true)->textures[editor.generatedDetail ? 2 : 0] = { TextureMode::Resource, editor.generatedDDS };
 					editor.section = 0;

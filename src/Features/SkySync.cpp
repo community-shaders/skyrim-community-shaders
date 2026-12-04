@@ -396,7 +396,7 @@ RE::BSVolumetricLightingRenderData SkySync::BlendNightVolumetricLighting(const R
 void SkySync::Sky_Update::thunk(RE::Sky* sky, float deltaTime)
 {
 	// Sky::Update is the game's update, on the game thread before the snapshot capture: Sky Sync's work here is game-side
-	// logic (decision 8), so its engine reads count as captures. Its results reach the frame through SkySync::Block.
+	// logic, so its engine reads count as captures. Its results reach the frame through SkySync::Block.
 	const Snapshot::EngineReads::CaptureScope scope;
 	auto& lightning = globals::features::physicalSky.lightning;
 	lightning.SuppressVanilla(sky);

@@ -28,6 +28,7 @@ namespace RenderGraph::Engine
 
 #include <chrono>
 #include <map>
+#include <set>
 #include <optional>
 #include <tuple>
 
@@ -239,7 +240,6 @@ struct PostProcessing : Feature
 	 * Render hook, and the native post chain, skip it outside the UI's 3D scenes).
 	 */
 	static bool SkipsVanillaBloom();
-	void DrawBeforeUpscaling();
 	void DrawFeature(PostProcessFeature& feature, PostProcessFeature::TextureInfo& lastTexColor);
 
 	/// Render-thread scratch for the serial color chain. The returned target
@@ -333,5 +333,5 @@ private:
 	std::vector<std::unique_ptr<Texture2D>> colorTargets;
 	std::vector<uint32_t> colorTargetLastUse;  // frame each pooled target was last requested, parallel to colorTargets
 	uint32_t colorTargetSerial = 0;            // keeps scratch target names unique after idle ones are freed
-	std::map<std::tuple<UINT, UINT, DXGI_FORMAT, UINT>, std::chrono::steady_clock::time_point> colorTargetRetry;
+	std::set<std::tuple<UINT, UINT, DXGI_FORMAT, UINT>> colorTargetFailed;  // sizes and formats whose creation failed; not retried until SetupResources
 };

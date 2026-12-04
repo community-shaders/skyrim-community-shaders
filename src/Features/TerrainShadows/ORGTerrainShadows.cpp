@@ -4,6 +4,7 @@
 #include "Features/TerrainShadows/ORGTerrainShadows.h"
 
 #include "RenderGraph/AnchorPasses.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/Variables.h"
@@ -131,7 +132,7 @@ namespace
 		}
 
 		// The recording depends only on what the pass was made with.
-		void Revision(std::vector<std::uint64_t>& a_out) const { a_out.push_back(reinterpret_cast<std::uintptr_t>(spec.get())); }
+		void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::RevisionOf(a_out, spec.get()); }
 
 		UpdateFrame Prepare(const UpdateBindings&, const org::PassPrepareContext&) const { return { spec }; }
 
@@ -188,7 +189,7 @@ namespace
 	/** @brief Runs only in a graph holding this heightmap's client. Its contents were uploaded when it was staged. */
 	void Commit(Heightmap& a_heightmap, org::LatchBlock& a_latch, RenderGraph::RunGate& a_gate)
 	{
-		const org::RunRef run = RenderGraphRuntime::Get().Host()->CurrentRun();
+		const org::RunRef run = RenderGraph::RunGate::Current();
 		if (a_heightmap.pending.empty())
 			return;
 		a_latch.Write(run, 0, std::as_bytes(std::span(a_heightmap.pending)));
@@ -214,19 +215,9 @@ namespace
 		a_impl.staged.erase(a_impl.staged.begin(), std::next(found));
 
 		const std::uint32_t maxDispatches = heightmap->maxDispatches;
-		std::shared_ptr<org::LatchBlock> latch;
-		try {
-			latch = std::make_shared<org::LatchBlock>("TerrainShadows::UpdateLatch", maxDispatches * static_cast<std::uint32_t>(sizeof(Constants)));
-		} catch (const std::exception& e) {
-			logger::error("[ORG] Terrain Shadows: its latch block could not be created ({})", e.what());
-			return false;
-		}
+		const auto latch = RenderGraph::MakeLatch("TerrainShadows::UpdateLatch", maxDispatches * static_cast<std::uint32_t>(sizeof(Constants)));
 		// One entry per stripe.
 		auto gate = RenderGraph::RunGate::Create("TerrainShadows::UpdateGate", maxDispatches);
-		if (!gate) {
-			logger::error("[ORG] Terrain Shadows: its run gate could not be created");
-			return false;
-		}
 		const auto spec = std::make_shared<const UpdateSpec>(
 			UpdateSpec{ a_impl.program.Get(), latch, gate, heightmap->texture->Graph(), a_impl.shadowHeights->Versioned(), maxDispatches });
 
@@ -239,13 +230,8 @@ namespace
 			builder.Add(
 				"refresh", FrameAnchors::PassKind::Compute,
 				[spec]() -> std::shared_ptr<org::RenderPass> { return std::make_shared<ShadowUpdatePass<true>>(spec); }, true);
-		if (builder.Failed()) {
-			logger::error("[ORG] Terrain Shadows: {}", builder.Failure());
-			return false;
-		}
-
 		a_client.id = kClientId;
-		a_client.passes = builder.Take();
+		a_client.passes = builder.TakeOrFatal("Terrain Shadows");
 		// The declaration holds the shadow height map's twin.
 		a_client.registerResources = [heightmap, shadowHeights = a_impl.shadowHeights](org::RenderGraph& a_graph) {
 			heightmap->texture->Register(a_graph);
@@ -290,11 +276,10 @@ void ORGTerrainShadows::Setup()
 				.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS };
 		},
 		GraphResources::Options{ .lifetime = GraphResources::Lifetime::Persistent, .d3d11 = GraphResources::Export::SRV });
-	if (!next->shadowHeights->SRV() || !next->shadowHeights->Versioned())
+	if (!next->shadowHeights->SRV())
 		Fatal("its shadow height map could not be created");
 	// DCLF's colour passes read it by name, ordered after the update. Published once.
-	if (!PublishedResources::Publish(*next->shadowHeights))
-		Fatal("the shadow height map could not be published");
+	PublishedResources::Publish(*next->shadowHeights);
 	const std::weak_ptr<Impl> state = next;
 	next->client = DeclareClient<HeightMapIdentity>(
 		kClientId, DependsOn(Vars::HeightMap()),

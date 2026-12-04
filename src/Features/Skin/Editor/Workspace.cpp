@@ -40,11 +40,6 @@ bool Skin::CharacterDirty() const
 	return editor.draftTarget && editor.character != editor.characterBaseline;
 }
 
-bool Skin::EditorDirty() const
-{
-	return MaterialDirty() || CharacterDirty();
-}
-
 bool Skin::LayerDirty(Layer a_layer) const
 {
 	switch (a_layer) {

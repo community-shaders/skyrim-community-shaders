@@ -829,6 +829,13 @@ namespace RenderGraph::AnchorPasses
 			failure = std::format("{}: {}", prefix, a_reason);
 	}
 
+	std::vector<FrameAnchors::PassDesc> Builder::TakeOrFatal(std::string_view a_area)
+	{
+		if (Failed())
+			RenderGraph::Fatal(a_area, failure);
+		return Take();
+	}
+
 	void QueuePrograms()
 	{
 		auto& copies = DepthCopyPrograms();

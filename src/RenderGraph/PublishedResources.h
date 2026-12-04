@@ -40,15 +40,15 @@ namespace FrameAnchors
 namespace PublishedResources
 {
 	/** @brief Publishes a_resource under a_id for every epoch's graph from the next build on. Call after creating the twin.
-	*  False, logged, when the twin is empty, aliasable or the runtime is inactive. */
-	bool Publish(std::string_view a_id, const GraphResources::Resource& a_resource);
+	*  Fatal when the twin is empty or aliasable, or the runtime is inactive. */
+	void Publish(std::string_view a_id, const GraphResources::Resource& a_resource);
 
 	/** @brief Publish for a 2D texture, whose shape picks the whole-resource view (ShaderResourceIndex). */
-	bool Publish(std::string_view a_id, const GraphResources::Texture2D& a_texture);
+	void Publish(std::string_view a_id, const GraphResources::Texture2D& a_texture);
 
 	/** @brief Publish under the twin's own name. */
-	bool Publish(const GraphResources::Resource& a_resource);
-	bool Publish(const GraphResources::Texture2D& a_texture);
+	void Publish(const GraphResources::Resource& a_resource);
+	void Publish(const GraphResources::Texture2D& a_texture);
 
 	/** @brief Publishes a FrameAnchors import of a D3D11 texture under its import id, so every epoch's readers use the writers' resource.
 	*  a_srv is the view readers find bound. */

@@ -19,6 +19,7 @@
 #include "Features/VolumetricLighting.h"
 #include "Globals.h"
 #include "RenderGraph/AnchorPasses.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Pipeline/Descriptions.h"
@@ -527,7 +528,7 @@ struct ORGVolumetricLighting::Impl
 	// The density volume, declared on the size settings and the Interior variable, or with the feature off on the engine's size.
 	// A declared transient: each registration makes its own at the key's extent.
 	RenderGraph::Frame::DeclaredTransient3D volume;
-	// The client, declared on the inputs the last VL render found (B2's interim). The engine targets it reads are stable slots.
+	// The client, declared on the inputs the last VL render found. The engine targets it reads are stable slots.
 	RenderGraph::Frame::DeclaredClient client;
 	RenderGraph::Frame::Observed<VLInputs> observed{ "VolumetricLighting.Inputs" };
 	VLPending pending;
@@ -954,8 +955,8 @@ struct ORGVolumetricLighting::Impl
 		// One group per row or column, each covering kBlurGroup - 2 * kBlurWindow pixels.
 		const auto width = static_cast<std::uint32_t>(data.blur[0]), height = static_cast<std::uint32_t>(data.blur[1]);
 		constexpr std::uint32_t span = kBlurGroup - 2 * kBlurWindow;
-		next.blurHGroups = { (width + span - 1) / span, height };
-		next.blurVGroups = { width, (height + span - 1) / span };
+		next.blurHGroups = { Util::DivideRoundUp(width, span), height };
+		next.blurVGroups = { width, Util::DivideRoundUp(height, span) };
 		run = next;
 		const auto result = FrameAnchors::Run(kAnchor);
 		const bool opened = run->opened;
@@ -983,7 +984,7 @@ struct ORGVolumetricLighting::Impl
 			return;
 		run->opened = true;
 		const auto& gate = *fixed->gate;
-		fixed->latch->WriteValue(RenderGraphRuntime::Get().Host()->CurrentRun(), 0, run->data);
+		fixed->latch->WriteValue(RenderGraph::RunGate::Current(), 0, run->data);
 		const auto& size = run->size;
 		if (run->noise) {
 			const auto& noise = fixed->noiseSize;
@@ -1169,7 +1170,7 @@ void ORGVolumetricLighting::Setup()
 		apply.targets = { { .format = fixed->outputFormat } };
 		fixed->apply = RenderGraph::Programs::Queue("VolumetricLighting", std::move(apply));
 
-		fixed->latch = std::make_shared<org::LatchBlock>("cs.volumetric-lighting.latch", static_cast<std::uint32_t>(sizeof(LatchData)));
+		fixed->latch = RenderGraph::MakeLatch("cs.volumetric-lighting.latch", static_cast<std::uint32_t>(sizeof(LatchData)));
 		fixed->gate = RenderGraph::RunGate::Create("cs.volumetric-lighting.gate", kGateEntries);
 
 		// Made as the engine makes its own (AE 107023, R8_UNORM at the INI's size), filled once by ISPerlinNoiseCS.

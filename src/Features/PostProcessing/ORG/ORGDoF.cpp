@@ -143,7 +143,7 @@ namespace ORGPostChain
 						return "its custom aperture cannot be imported";
 				}
 
-				// The settings come from the revision (Key). These are no variables yet. The depth's slot is stable, so it is not one.
+				// The settings come from the revision (Key). These are not frame variables. The depth's slot is stable, so it is not one.
 				for (const std::uint64_t word : { std::uint64_t(frame.cameraLens), std::uint64_t(frame.postSmoothing),
 						 std::uint64_t(reinterpret_cast<std::uintptr_t>(shape.Key())) })
 					a_key.push_back(word);

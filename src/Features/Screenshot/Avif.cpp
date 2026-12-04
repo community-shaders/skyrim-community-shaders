@@ -100,7 +100,7 @@ bool Screenshot::SaveHdrAvif(const DirectX::Image& source, const std::filesystem
 	encoder->codecChoice = AVIF_CODEC_CHOICE_AOM;
 	encoder->quality = AVIF_QUALITY_LOSSLESS;
 	encoder->speed = 8;
-	// One thread: the encode runs as one background task (cpu-scheduling.md), and aom starts no threads of its own.
+	// One thread: the encode runs as one background task, and aom starts no threads of its own.
 	encoder->maxThreads = 1;
 	encoder->autoTiling = AVIF_TRUE;
 

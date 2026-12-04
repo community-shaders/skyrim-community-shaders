@@ -1,11 +1,15 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
+#include <memory>
+#include <string>
 #include <string_view>
 
 namespace org
 {
 	class GraphHost;
+	class LatchBlock;
 }
 
 namespace RenderGraph
@@ -29,4 +33,10 @@ namespace RenderGraph
 
 	/** @brief The render graph's host, at a port's setup. Fatal, naming a_area, when the graph does not run. */
 	org::GraphHost& RequireGraphHost(std::string_view a_area);
+
+	/**
+	 * @brief A latch block named a_name with a_bytes a run (org::LatchBlock::Create). Fatal when it cannot be made: graph mode has no
+	 * path without it.
+	 */
+	std::shared_ptr<org::LatchBlock> MakeLatch(std::string a_name, std::uint32_t a_bytes);
 }

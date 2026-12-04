@@ -3773,6 +3773,42 @@ namespace FrameAnchors
 			[&](const D3D11_TEXTURE2D_DESC& a_desc) { return DescribeColour(a_desc, target.SRV, target.RTV, target.UAV); }, a_caller);
 	}
 
+	std::uint32_t EngineDepthOf(ID3D11ShaderResourceView* a_view)
+	{
+		namespace Tripwire = RenderGraph::Engine::Tripwire;
+		namespace Targets = RenderGraph::Engine::Targets;
+		if (!a_view)
+			return UINT32_MAX;
+		if (Tripwire::IsHandle(a_view)) {
+			const auto target = Targets::Identify(static_cast<const ID3D11View*>(a_view));
+			return target && target->kind == Targets::Kind::Depth ? target->index : UINT32_MAX;
+		}
+		winrt::com_ptr<ID3D11Resource> resource;
+		a_view->GetResource(resource.put());
+		if (!resource)
+			return UINT32_MAX;
+		const auto& depthStencils = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetDepthStencilData().depthStencils;
+		for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kTOTAL); ++i)
+			if (depthStencils[i].texture && Tripwire::Unwrap(depthStencils[i].texture) == Tripwire::Unwrap(static_cast<ID3D11Texture2D*>(resource.get())))
+				return i;
+		return UINT32_MAX;
+	}
+
+	Texture ImportDepthView(std::string_view a_id, ID3D11ShaderResourceView* a_view, const std::source_location& a_caller)
+	{
+		if (!a_view)
+			return nullptr;
+		winrt::com_ptr<ID3D11Resource> resource;
+		a_view->GetResource(resource.put());
+		auto texture = resource.try_as<ID3D11Texture2D>();
+		if (!texture)
+			return nullptr;
+		RE::BSGraphics::DepthStencilData target{};
+		target.texture = texture.get();
+		target.depthSRV = a_view;
+		return ImportTexture(a_id, { .depth = &target }, a_caller);
+	}
+
 	Texture ImportTexture(std::string_view a_id, const ImportSource& a_source, const std::source_location& a_caller)
 	{
 		if (a_id.empty())

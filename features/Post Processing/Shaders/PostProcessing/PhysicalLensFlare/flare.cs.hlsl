@@ -14,14 +14,6 @@ ORG_PUSH_BLOCK(PHYSICAL_LENS_OPTICS_RESOURCES(ORG_HANDLE) PHYSICAL_LENS_EXPOSURE
 // RegionData, before selection: lit count, regional mean, two component roots.
 // After selection: threshold, regional mean, selected base/excess source + 1.
 PHYSICAL_LENS_FLARE_RESOURCES(ORG_RESOURCE)
-#ifdef PHYSICAL_LENS_COMPACT_BEAMS
-#	if defined(CS_ORG_BINDLESS)
-#		error PHYSICAL_LENS_COMPACT_BEAMS has no ORG build
-#	endif
-RWStructuredBuffer<uint> OutRasterQuads : register(u5);
-RWByteAddressBuffer RasterArguments : register(u3);
-groupshared uint RasterFirst, RasterCount, RasterQuadStart;
-#endif
 groupshared float PathScores[1024];
 groupshared uint PathOrder[1024];
 groupshared uint JobBase;
@@ -778,18 +770,5 @@ float2 PupilQuantile(float2 q)
 		float areaWeight = smoothstep(.25, 1, (sourceCovariance.x + sourceCovariance.y) / max(opticalVariance, .25));
 		bundle.Covariance = float4(covariance, max(areaWeight, saturate((5 - sqrt(max(covariance.x, covariance.y))) * .5)));
 		OutBundles[group.y * 3 + group.z] = bundle;
-#ifdef PHYSICAL_LENS_COMPACT_BEAMS
-		bool visible = job.Weight > 0 && bundle.CenterFlux.z > 0 && bundle.CenterFlux.w > 0;
-		bool hasPoint = bundle.Covariance.w > 0;
-		RasterQuadStart = hasPoint ? 0 : 1;
-		RasterCount = visible ? uint(hasPoint) + (bundle.Covariance.w < 1 ? 2 * (grid - 1) * (grid - 1) : 0) : 0;
-		RasterArguments.InterlockedAdd(group.z * 20 + 4, RasterCount, RasterFirst);
-#endif
 	}
-#ifdef PHYSICAL_LENS_COMPACT_BEAMS
-	GroupMemoryBarrierWithGroupSync();
-	uint bandStart = group.z * (1 + 2 * (Grid - 1) * (Grid - 1)) * PathsPerSource;
-	for (uint q = lane; q < RasterCount; q += 64)
-		OutRasterQuads[bandStart + RasterFirst + q] = (group.y << 14) | (RasterQuadStart + q);
-#endif
 }

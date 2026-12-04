@@ -93,11 +93,19 @@ namespace Util
 	void SetResourceName(ID3D11DeviceChild* Resource, const char* Format, ...);
 
 	/**
-	 * @brief A texture's or buffer's size from its descriptor: every mip, array slice and sample.
-	 * @param a_resource The resource to measure.
-	 * @return Bytes, or 0 for a null resource or an unknown format.
+	 * @brief Names a D3D11 object unless it already has a name. Callers serialise writes to one object themselves.
+	 * @param a_resource The D3D11 device child to name; null does nothing.
+	 * @param a_name The name.
 	 */
-	uint64_t ResourceBytes(ID3D11Resource* a_resource);
+	void SetResourceNameIfUnnamed(ID3D11DeviceChild* a_resource, std::string_view a_name);
+
+	/** @brief a_value / a_divisor rounded up: the groups a dispatch needs to cover a_value threads. */
+	template <class T, class U>
+	constexpr auto DivideRoundUp(T a_value, U a_divisor)
+	{
+		return (a_value + a_divisor - 1) / a_divisor;
+	}
+
 
 	/**
 	 * @brief Enables D3D11 multithread protection and holds the immediate context's lock for the scope.
@@ -141,8 +149,6 @@ namespace Util
 	 */
 	void ClearShaderCompileFailures();
 
-	/** @brief True for supported float-sampled material formats with continuous alpha, including sRGB aliases; excludes BC1, integer and typeless formats. */
-	bool SupportsMaterialAlpha(DXGI_FORMAT format);
 
 	/**
 	 * @brief Apply an alpha-blended highlight tint to a texture via CPU staging copy.

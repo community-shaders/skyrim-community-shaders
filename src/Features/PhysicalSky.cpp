@@ -2087,15 +2087,6 @@ bool PhysicalSky::ShadersOK()
 	return baseShadersOk && volumetricShadersOk && voxelShadersOk;
 }
 
-bool PhysicalSky::SetLocalCloudState(const LocalNdfState& state)
-{
-	if (state.enabled && (state.worldspace.empty() || LocalNdfManager::AssetPath(state.asset).empty()))
-		return false;
-	settings.cloudMap.localCloud.states = nlohmann::json::array({ { { "value", state }, { "weight", 1.f } } });
-	volMainHistoryValid = false;
-	return true;
-}
-
 void PhysicalSky::ResolveSkyReplacement()
 {
 	ThreadSide::ExpectGame("Physical Sky's storm replacement lookup");
@@ -2197,7 +2188,7 @@ void PhysicalSky::Reset()
 	const float lowCloudThicknessKm = lowCloudTopKm - shadowBottomKm;
 	auto& skySync = globals::features::skySync;
 	// The light colours are published once, at the end, never cleared in between: the game side's Sky::Update reads them while this
-	// runs on the render thread in native, and a cleared value there lit one snapshot with the weather's sunlight (post-sun.md).
+	// runs on the render thread in native, and a cleared value there lit one snapshot with the weather's sunlight.
 	// The storm replacement the culls read is published at the end the same way.
 	std::optional<std::array<RE::NiColor, 3>> lightColors;
 	struct Publish

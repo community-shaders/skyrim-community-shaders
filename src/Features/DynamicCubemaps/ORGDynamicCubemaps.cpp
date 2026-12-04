@@ -8,6 +8,7 @@
 
 #include "Features/DynamicCubemaps.h"
 #include "Globals.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Switches.h"
 
 #include "Deferred.h"
@@ -258,7 +259,7 @@ namespace
 		}
 
 		// Everything the recording depends on is fixed with the plan. The frame's work is in the latch.
-		void Revision(std::vector<std::uint64_t>& a_out) const { a_out.push_back(reinterpret_cast<std::uintptr_t>(plan.get())); }
+		void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::RevisionOf(a_out, plan.get()); }
 
 		GatedFrame Prepare(const GatedBindings&, const org::PassPrepareContext&) const { return { plan }; }
 
@@ -368,7 +369,7 @@ namespace
 			return bindings;
 		}
 
-		void Revision(std::vector<std::uint64_t>& a_out) const { a_out.push_back(reinterpret_cast<std::uintptr_t>(plan.get())); }
+		void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::RevisionOf(a_out, plan.get()); }
 
 		CopyFrame Prepare(const CopyBindings&, const org::PassPrepareContext&) const { return { plan, gate, entry, dirty }; }
 
@@ -467,8 +468,8 @@ struct ORGDynamicCubemaps::Impl
 			(*dirty)[entry].store(entry == kFilteredMipZeroEntry);
 		return dirty;
 	}();
-	// The capture's colour source, as the last update found it: Deferred's forward target, which the engine binds. Not a variable
-	// yet (B2's interim). The key reads it and imports it, so no import is made mid-frame. kMAIN until the first update.
+	// The capture's colour source, as the last update found it: Deferred's forward target, which the engine binds. Not a frame
+	// variable. The key reads it and imports it, so no import is made mid-frame. kMAIN until the first update.
 	RenderGraph::Frame::Observed<std::uint32_t> captureMain{ "DynamicCubemaps.CaptureMain" };
 
 	/** @brief The capture's colour source a revision carries. */
@@ -697,7 +698,7 @@ struct ORGDynamicCubemaps::Impl
 		for (std::uint32_t i = 0; i < 2; ++i)
 			if (encoded[i])
 				feature.cubemapValid[i] = true;
-		latch->WriteValue(RenderGraphRuntime::Get().Host()->CurrentRun(), 0, data);
+		latch->WriteValue(RenderGraph::RunGate::Current(), 0, data);
 		if (copyGate)
 			for (std::uint32_t entry = 0; entry < kCopyEntries; ++entry)
 				if ((*copyDirty)[entry].load(std::memory_order_acquire))
@@ -763,7 +764,7 @@ bool ORGDynamicCubemaps::Setup()
 		stateDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
 		stateDesc.StructureByteStride = sizeof(DynamicCubemaps::CaptureLightingState);
 		state->lightingState = std::make_unique<GraphResources::StructuredBuffer>(stateDesc, 1, "DynamicCubemaps::CaptureLightingState", history);
-		state->latch = std::make_shared<org::LatchBlock>("cs.dyncubemaps.latch", static_cast<std::uint32_t>(sizeof(FrameLatch)));
+		state->latch = RenderGraph::MakeLatch("cs.dyncubemaps.latch", static_cast<std::uint32_t>(sizeof(FrameLatch)));
 		if (!state->sampler || !state->Complete())
 			Fatal("its sampler or textures could not be made");
 		// The engine made its targets just before CS's setup, and the feature loaded its default cubemap.
@@ -792,9 +793,10 @@ bool ORGDynamicCubemaps::Setup()
 				return ClientKey{ cubemap.size ? cubemap.size : current->size, std::move(imports) };
 			},
 			[self](const ClientKey& a_key, FrameAnchors::ClientDesc& a_client) { return Impl::MakeClient(self, a_key, a_client); });
-		for (std::uint32_t i = 0; i < 2; ++i)
-			if (!PublishedResources::Publish(*impl->env[i]) || !PublishedResources::Publish(*impl->bc6h[i]))
-				Fatal("the cubemaps could not be published");
+		for (std::uint32_t i = 0; i < 2; ++i) {
+			PublishedResources::Publish(*impl->env[i]);
+			PublishedResources::Publish(*impl->bc6h[i]);
+		}
 		logger::info("[ORG] Dynamic Cubemaps: the cubemaps update on the render graph at DeferredPasses ({}x{}, {} mips); the client follows the frame revisions",
 			size, size, kMips);
 		return true;
@@ -809,7 +811,7 @@ bool ORGDynamicCubemaps::Impl::MakeClient(ORGDynamicCubemaps* a_self, const Clie
 	const auto& made = self->impl;
 	if (!made)
 		return false;
-	// The passes are made for a cubemap of kMips mips. The engine makes its targets once a session (Q4), so another size is an error.
+	// The passes are made for a cubemap of kMips mips. The engine makes its targets once a session, so another size is an error.
 	if (a_key.size != made->size)
 		Fatal(fmt::format("the engine's reflection cubemap is now {0}x{0}; the passes are made for {1}x{1}", a_key.size, made->size));
 	const auto gated = [self](std::shared_ptr<const Plan> (Impl::*a_plan)() const) {
