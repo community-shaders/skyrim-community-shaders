@@ -1346,6 +1346,29 @@ void VolumetricFire::DrawFires()
 
 	globals::profiler->EndPass();
 
+	// the debug view ([Detection] DebugBoxes): every drawn volume's box outlined, seen through the scene - a volume that
+	// moved or resized between two frames shows in a frame diff
+	if (detection.debugBoxes) {
+		ID3D11ShaderResourceView* depthOnly[3]{ depthSRV, nullptr, nullptr };
+		context->PSSetShaderResources(0, 3, depthOnly);
+		for (auto& d : draws) {
+			const float c = std::cos(d.yaw), s = std::sin(d.yaw);
+			FireCB data{};
+			data.BoxCenter = { d.bottom.x - eye.x, d.bottom.y - eye.y, d.bottom.z - eye.z, c };
+			data.BoxSize = { d.size.x, d.size.y, d.size.z, s };
+			data.VolRes = { 1.0f, 1.0f, 1.0f, 1.0f };
+			data.Screen = { dyn.x, dyn.y, 1.0f / dyn.x, 1.0f / dyn.y };
+			data.P[8] = { 0.0f, 0.0f, 1.0f, 1.0f };
+			data.Misc = { 0.0f, 0.0f, 1.0f, 0.0f };  // z: outline mode
+			D3D11_RECT rect{};
+			if (!screenRect(data.BoxCenter, d.size, c, s, rect))
+				continue;
+			fireCB->Update(data);
+			context->RSSetScissorRects(1, &rect);
+			context->Draw(3, 0);
+		}
+	}
+
 	ID3D11ShaderResourceView* nullSRVs[3]{};
 	context->PSSetShaderResources(0, 3, nullSRVs);
 
