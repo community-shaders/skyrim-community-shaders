@@ -130,7 +130,7 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     new one, which enters from Undefined. Versions also share heap bytes, so old recordings write offsets the new layout gave to
     other resources. Native D3D11 handles follow only at the seal. Eye adaptation spreads the garbage frame. The version churn
     that made it frequent (10-78 versions a second, from "uncovered" multi-epoch candidates the version declines to place) is
-    fixed (decision TBD). Today the grid change does not reproduce it in 5 runs, since moves now come only at heap growth.
+    fixed (decision 424). Today the grid change does not reproduce it in 5 runs, since moves now come only at heap growth.
     **Next (user, 2026-12-04: its own design pass):** an atomic in-world switch (one frame revision over every epoch), or a
     reuse-aware alias planner that locks resources used by pre-recorded commands to their previous layout and aliases new
     resources around them. `ORG_FRAME_PLACEMENT` and the non-placement transient paths stay until then.
