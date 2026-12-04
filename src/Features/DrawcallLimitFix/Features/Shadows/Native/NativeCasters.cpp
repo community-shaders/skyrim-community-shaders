@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace DCLF::Features::Shadows::Native
@@ -93,6 +94,54 @@ namespace DCLF::Features::Shadows::Native
 			FrameDriver::Get().ShadowCasterKept(a_light, a_first, a_slots);
 		}
 
+		SunFit lastFit;  // game side: the sun trace's record of this update's sun camera, copied into the set
+
+		/** @brief The sun trace's record: the view camera a_world the cascades were just fitted to, and what the fit left on a_sun. */
+		void ReadFit(RE::BSShadowDirectionalLight& a_sun, RE::NiCamera& a_world)
+		{
+			static const float* viewShadowDistance = reinterpret_cast<const float*>(REL::RelocationID(528314, 415263).address());
+			auto& fit = lastFit;
+			const std::uint64_t serial = fit.serial + 1;
+			fit = {};
+			fit.serial = serial;
+			fit.valid = true;
+			const auto& r = a_world.world.rotate.entry;
+			const auto& e = a_world.world.translate;
+			const auto& l = a_world.previousWorld.translate;
+			fit.eye = { e.x, e.y, e.z };
+			fit.lastEye = { l.x, l.y, l.z };
+			fit.dir = { r[0][0], r[1][0], r[2][0] };
+			fit.up = { r[0][1], r[1][1], r[2][1] };
+			fit.right = { r[0][2], r[1][2], r[2][2] };
+			fit.frustum = a_world.GetRuntimeData2().viewFrustum;
+			fit.viewShadowDistance = *viewShadowDistance;
+			if (const auto* light = a_sun.light.get()) {
+				const auto& lr = light->world.rotate.entry;
+				fit.lightDir = { lr[0][0], lr[1][0], lr[2][0] };
+			}
+			const auto& sun = a_sun.GetShadowDirectionalLightRuntimeData();
+			fit.sunUpdate = sun.sunUpdate;
+			fit.sunUpdateMode = sun.sunUpdateMode;
+			auto& descriptors = a_sun.GetRuntimeData().shadowmapDescriptors;
+			for (std::uint32_t i = 0; i < a_sun.shadowMapCount && i < fit.cascades.size() && i < descriptors.size(); ++i) {
+				auto& descriptor = descriptors[i];
+				auto& cascade = fit.cascades[i];
+				if (!descriptor.camera)
+					continue;
+				auto& camera = *descriptor.camera;
+				const auto& ce = camera.world.translate;
+				const auto& cr = camera.world.rotate.entry;
+				cascade.eye = { ce.x, ce.y, ce.z };
+				if (i == 0)
+					fit.sunDir = { cr[0][0], cr[1][0], cr[2][0] };
+				cascade.frustum = camera.GetRuntimeData2().viewFrustum;
+				static_assert(sizeof(cascade.port) == sizeof(descriptor.port));
+				std::memcpy(cascade.port.data(), &descriptor.port, sizeof(cascade.port));
+				// ShadowmapDescriptor::unitsPerTexel (+0xCC): CommonLib says uint32, the engine stores a float.
+				cascade.unitsPerTexel = *reinterpret_cast<const float*>(reinterpret_cast<const std::byte*>(&descriptor) + 0xCC);
+			}
+		}
+
 		RE::NiCamera* WorldCamera()
 		{
 			const auto* graph = DCLF::Engine::Global<const std::byte*>(DCLF::Engine::Address::kWorldSceneGraph);
@@ -114,6 +163,8 @@ namespace DCLF::Features::Shadows::Native
 			data.drawFocusShadows = a_focusOn;
 			UpdateSunCamera(*sun, a_world);
 			Sun::SunViews::Get().Update(sun);
+			if (SunTraceActive())
+				ReadFit(*sun, a_world);
 			if (a_focusOn) {
 				UpdateFocusCameras(*sun, a_world);
 				Local::FocusViews::Get().Update(sun);
@@ -203,6 +254,7 @@ namespace DCLF::Features::Shadows::Native
 		const bool focusOn = DCLF::Engine::Global<std::uint8_t>(DCLF::Engine::Address::kFocusShadows) != 0 && DCLF::Engine::Global<std::uint32_t>(DCLF::Engine::Address::kFocusTargetCount) != 0;
 		FocusFound() = 0;
 		keptThisFrame = 0;
+		lastFit.valid = false;
 		SelectSun(*node, *world, focusOn);
 		// Stage 5 is the game-side producer's (Snapshot/SideEffects.cpp).
 		AfterFullFrustum();
@@ -268,6 +320,7 @@ namespace DCLF::Features::Shadows::Native
 			set->boards.sun = std::make_shared<const Sun::SunFrame>(Sun::SunBoard());
 			set->boards.lights = std::make_shared<const Local::LightFrame>(Local::LightsBoard());
 			set->boards.focus = std::make_shared<const Local::FocusFrame>(Local::FocusBoard());
+			set->fit = lastFit;
 		}
 		MadeSet(std::move(set));
 	}
@@ -300,6 +353,8 @@ namespace DCLF::Features::Shadows::Native
 		for (const auto& light : set->lights)
 			if (Engine::RenderLightNatively(light))
 				drawnMaps.push_back(light.light);
+		if (SunTraceActive())
+			TraceSunMaps();
 	}
 
 	bool DrewMaps(const RE::BSShadowLight* a_light)

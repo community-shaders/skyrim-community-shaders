@@ -532,6 +532,7 @@ namespace DCLF::Draws
 		std::uint64_t vertexLayout = 0;
 		std::uint32_t technique = 0;
 		std::uint32_t reserved = 0;
+		bool operator==(const ShadowSlotEntry&) const = default;
 	};
 	static_assert(sizeof(ShadowSlotEntry) == 16);
 	constexpr std::uint32_t kShadowSlotTechniqueKnown = 0x80000000u;

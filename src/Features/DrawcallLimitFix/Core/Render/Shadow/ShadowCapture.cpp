@@ -279,6 +279,32 @@ namespace DCLF
 		return impl->shadowEngine->pendingViews.size();
 	}
 
+	void IndirectDraws::TraceShadowViews(std::vector<ShadowViewTrace>& a_out) const
+	{
+		for (const auto& view : impl->shadowEngine->pendingViews) {
+			auto& out = a_out.emplace_back();
+			out.viewId = view.viewId;
+			out.renderMode = view.renderMode;
+			out.targetIndex = view.targetIndex;
+			out.slice = view.slice;
+			out.x = view.x;
+			out.y = view.y;
+			out.width = view.width;
+			out.height = view.height;
+			out.casterClass = view.casterClass;
+			out.cullPlaneMask = view.cullPlaneMask;
+			out.slot = view.slot;
+			out.rasterState = view.rasterState;
+			out.minDepth = view.minDepth;
+			out.maxDepth = view.maxDepth;
+			out.eye = { view.eye.x, view.eye.y, view.eye.z };
+			out.viewProj = view.viewProj;
+			out.hasViewProj = view.hasViewProj;
+			out.sunView = view.sunView;
+			out.focus = view.focus;
+		}
+	}
+
 	void IndirectDraws::DropShadowViewsFrom(std::size_t a_mark)
 	{
 		auto& pending = impl->shadowEngine->pendingViews;
@@ -419,6 +445,8 @@ namespace DCLF
 			view.viewBlock[5] = a_parabola ? a_parabola[1] : *parabolaSide.get();
 			// c2 is unused. Records are absolute and Utility.hlsl subtracts the view's CameraPosAdjust.
 			view.viewBlock[8] = view.viewBlock[9] = view.viewBlock[10] = 0.0f;
+			// c2.w: the sun trace's slot bits (SetShadowTraceBits), 0 outside a shot set.
+			view.viewBlock[11] = static_cast<float>(shadowTraceBits);
 		}
 		// With DCLF's own camera, the engine's block is not captured.
 		if (!owned)

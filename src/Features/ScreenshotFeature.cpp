@@ -297,12 +297,26 @@ namespace
 	//   HDR / D3D12        -> swap-chain back buffer after ApplyHDR, plus separate FG UI.
 	//   otherwise          -> kFRAMEBUFFER (tonemapped UNORM).
 	// forCapture: post-blur screenshot uses the snapshot; pre-blur preview uses hdrTexture.
-	CaptureSource SelectCaptureSource(winrt::com_ptr<ID3D11Texture2D>& holder, bool forCapture)
+	CaptureSource SelectCaptureSource(winrt::com_ptr<ID3D11Texture2D>& holder, bool forCapture, std::int32_t a_engineTarget = -1)
 	{
 		CaptureSource src;
 		auto* renderer = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer);
 		if (!renderer) {
 			return src;
+		}
+
+		// A request for an engine render target (RequestCapture's a_engineTarget) comes before every source of the frame.
+		if (a_engineTarget >= 0 && a_engineTarget < RE::RENDER_TARGETS::kTOTAL) {
+			auto& target = renderer->GetRuntimeData().renderTargets[a_engineTarget];
+			if (auto* texture = ResolveSlotTexture(target, holder)) {
+				src.texture = texture;
+				src.srv = target.SRV;
+				src.needsPreviewCache = true;
+				src.description = "an engine target (the request's)";
+				src.engineTarget = a_engineTarget;
+				src.importName = "screenshot.target";
+				return src;
+			}
 		}
 
 		if (IsFlatHdrScreenshotCapture()) {
@@ -936,6 +950,7 @@ void ScreenshotFeature::ProcessCaptureRequest()
 	// A deferred capture keeps the path it was requested with.
 	if (!captureDeferred) {
 		captureOutputPath.clear();
+		captureEngineTarget = -1;
 		std::lock_guard lock(requestedPathsMutex);
 		// A burst takes the Presents from here until it has its frames. Later requests wait behind it.
 		if (!activeBurst && !requestedPaths.empty() && requestedPaths.front().burst) {
@@ -945,6 +960,7 @@ void ScreenshotFeature::ProcessCaptureRequest()
 		// A request waits for a frame that renders the snapshot it names.
 		if (!activeBurst && !requestedPaths.empty() && Snapshot::CurrentId() >= requestedPaths.front().minSnapshot) {
 			captureOutputPath = std::move(requestedPaths.front().path);
+			captureEngineTarget = requestedPaths.front().engineTarget;
 			requestedPaths.pop();
 			captureRequested = true;
 		}
@@ -1132,7 +1148,7 @@ bool ScreenshotFeature::CaptureInto(const std::shared_ptr<ScreenshotBurst::Burst
 
 	CaptureStateGuard guard(context);
 	winrt::com_ptr<ID3D11Texture2D> sourceTextureKeepAlive;
-	const auto src = SelectCaptureSource(sourceTextureKeepAlive, /*forCapture=*/true);
+	const auto src = SelectCaptureSource(sourceTextureKeepAlive, /*forCapture=*/true, captureEngineTarget);
 	logger::debug("Capturing from {}", src.description);
 
 	const auto* cleanDesc = src.graphCleanScene ? ORGScreenshot::Get().CleanSceneDesc() : nullptr;
@@ -1280,10 +1296,10 @@ bool ScreenshotFeature::CaptureInto(const std::shared_ptr<ScreenshotBurst::Burst
 	return true;
 }
 
-void ScreenshotFeature::RequestCapture(std::filesystem::path a_outputPath, std::uint64_t a_minSnapshot)
+void ScreenshotFeature::RequestCapture(std::filesystem::path a_outputPath, std::uint64_t a_minSnapshot, std::int32_t a_engineTarget)
 {
 	std::lock_guard lock(requestedPathsMutex);
-	requestedPaths.push({ std::move(a_outputPath), a_minSnapshot });
+	requestedPaths.push({ .path = std::move(a_outputPath), .minSnapshot = a_minSnapshot, .engineTarget = a_engineTarget });
 	scriptedInFlight.fetch_add(1, std::memory_order_acq_rel);
 }
 

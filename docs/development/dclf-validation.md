@@ -370,6 +370,7 @@ The bundle:
 | `features.json` | Every CS feature (loaded, version, disabled) and each DCLF integration's status line. |
 | `settings.json` | The whole CS settings (`State::SaveToJson`). |
 | `loadorder.txt`, `location.json` | The plugins in order; the player's cell, worldspace and position (read on the main thread). |
+| `shadows/` | Native only. What the sun's shadows were made from: see [The capture's shadows folder](#the-captures-shadows-folder). |
 | `modules.txt` | Every loaded DLL with its file version. |
 | `start/`, `end/` | `snapshot.txt` (the menu's "This frame" lines, the scene executor's queues and `ParallelFor` waits, the integrations, the render-thread growth census), `fades.json` (the fade census), `scene-growth.txt` (the scene lane's growth census) and the VRAM attribution JSON. |
 | `frames.csv` | One row per Present: Present-to-Present ms, DCLF's render-thread µs in the last finished frame, the wait for a scene snapshot, frames since the last scene pass, epochs not ready, the executor's queues by domain, loading, running, CPU pipeline, interior. |
@@ -391,6 +392,32 @@ Reading a capture:
   row has the actor's form ID and name, the three values, the root's bits and generation, the frame of DCLF's last store, and
   `lastWriter` (the path that last wrote its fade). `totals.refreshNoMirror` counts the fade refreshes dropped because the mirror
   had no record.
+
+
+#### The capture's shadows folder
+
+A wrong sun shadow can come from the cascades' fit, from what was drawn into their maps or from how the mask reads them, and a
+screenshot shows none of the three. In native the capture runs the sun trace (`Features/ShadowMask/SunWatch.cpp`) for its window
+and keeps what tells them apart. `CS_DCLF_SHADOW_TRACE=1` (`dclf.shadow_trace`) runs the same trace for a whole session: rows in
+`CommunityShaders-ShadowTrace.csv`, a shot set every five seconds in `ShadowTrace\` beside the log (the newest 20 kept).
+
+| File | What it answers |
+|---|---|
+| `sun.csv` | A row every ten world renders, every render while a check fails. The camera the cascades were fitted to (the game half's), the snapshot's and the drawn one; each cascade's splits, camera, viewport and light transform; whether the drawn view's slice of each cascade lies inside its map (`cN_drawn_out_far` above the fitted one's means pixels past the map's far plane, which always read as shadowed); the map draw's projection against the mask's transform (`cN_draw_vs_mask_*`) and the mask's constants against it; the mask's biases and fade. |
+| `mask-slots-low.png`, `-mid.png`, `-high.png` | Three shots of `kSHADOW_MASK`, taken after `screenshot.png`. Red is the mask the frame used. Green is the depth each pixel read from its cascade's map, blue the receiver's depth less that (0.5 at equal). The top left 720x360 pixels hold cascade 0's whole map and cascade 1's, 360 pixels square each: green a texel's depth (white: nothing drawn there), blue the depth times 32, wrapped. A caster above a cascade's near plane is drawn flattened onto it and shadows everything under it; in these shots its depth there carries five bits of its object slot (bits 0-4, 5-9, 10-14 by file). |
+| `slots.txt` | The object slots by name at the window's end: flags, geometry and parent, bound, world place, bone block, name with ancestors, vertex layout (the tables' and the engine's), shadow technique, geometry type, position stream row. |
+| `audit.txt` | `AuditFrameRows` and `AuditFramePalettes` at the window's end: placement rows and buffers against the engine; every skin's bone block against where its bones are; face shapes' position rows. |
+
+`python tools/dclf-capture-shadows.py <capture.zip>` reads the folder: per cascade the map's empty, drawn and flattened shares
+and the flattened part's object by name, then the trace's largest values and failed checks, then the audit.
+
+-   **The lighting is wrong while the three shots are taken** (under a second): the cascaded mask writes its other channels
+    then, which other readers of the mask take for their own lights. `screenshot.png` is taken first.
+-   **Reading a map.** A healthy far map is terrain with empty areas around the loaded cells and a few flattened hills or
+    towers near its edges. One slot flattened across most of a map, and not a terrain block, is a draw gone wrong: on
+    2026-12-04 that was an NPC's head decoded by another vertex layout (decision 407), which no value in the tables showed.
+-   **Not in it:** local lights' maps and masks, the focus maps, and anything outside native (the trace is driven from
+    native's world masks; the manifest says "skipped").
 
 ### The periodic report
 

@@ -7,6 +7,7 @@
 #include <memory>
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include "Features/DrawcallLimitFix/Api/Views.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDrawStats.h"
@@ -390,6 +391,30 @@ namespace DCLF
 		std::size_t CapturedShadowViews() const;
 		/** @brief Forgets the views captured from a_mark on, so the engine draws their light after all. */
 		void DropShadowViewsFrom(std::size_t a_mark);
+
+		/** @brief A captured shadow view's draw values, for the sun trace (SunWatch.cpp). */
+		struct ShadowViewTrace
+		{
+			std::uint32_t viewId = 0, renderMode = 0, targetIndex = 0, slice = 0;
+			std::uint32_t x = 0, y = 0, width = 0, height = 0;  // the viewport in its slice
+			std::uint32_t casterClass = 0, cullPlaneMask = 0, slot = 0, rasterState = 0;
+			float minDepth = 0.0f, maxDepth = 1.0f;
+			std::array<float, 3> eye{};
+			std::array<float, 16> viewProj{};  // as VS_PerFrame holds it (transposed), relative to eye
+			bool hasViewProj = false, sunView = false, focus = false;
+		};
+		/** @brief The views this frame's shadow epoch has captured so far, as values. Render thread. */
+		void TraceShadowViews(std::vector<ShadowViewTrace>& a_out) const;
+		/**
+		 * @brief The sun trace's slot bits for the views captured from now on: 0 for none, else which five bits of its object slot a
+		 * flattened caster's depth carries (1: bits 0-4, 2: 5-9, 3: 10-14; Utility.hlsl, DCLFEyeDelta.w). Render thread.
+		 */
+		static void SetShadowTraceBits(std::uint32_t a_bits) { shadowTraceBits = a_bits; }
+
+	private:
+		static inline std::uint32_t shadowTraceBits = 0;
+
+	public:
 
 		/**
 		 * @brief Runs one epoch that culls casters into every captured shadow view and draws the occlusion maps. Returns the maps drawn.

@@ -108,8 +108,12 @@ namespace DCLF::Draws
 		// View blocks, zeroed counts, and the commit's SharedData and FeatureData.
 		std::array<LatchedList, 3> latched;
 		static constexpr std::size_t kCommitList = 2;
-		// Not compared, because the latch and the buckets imply them.
+		// Not compared, because the latch implies it.
 		ShadowLatchLayout latchLayout;
+		// Each view's buckets and its key slots' buckets, and the key slots' vertex layouts and techniques. Both are part of the shape:
+		// a new key slot can resolve to a pipeline the buckets already bind (a caster with another vertex layout drawn by the same
+		// canonical pipeline), which changes neither the views nor the indirect version, and the latch's copies of these tables are
+		// written once per shape. A draw whose slot the latch does not hold decodes its vertices by the bucket's layout.
 		std::shared_ptr<const std::vector<RowBuckets>> rows;
 		// Key slots are append-only per lookups instance, so this table only gains entries.
 		std::shared_ptr<const std::vector<ShadowSlotEntry>> slotLayouts;
@@ -117,12 +121,8 @@ namespace DCLF::Draws
 		// and target load and store. The first variant has all of them and the latch is written against it.
 		std::uint64_t activeViews = ~0ull;
 
-		bool SameShape(const ShadowFrame& o) const
-		{
-			// The version covers the pipelines the buckets bind.
-			return latch == o.latch && latched == o.latched && SameHandle(resourceHeap, o.resourceHeap) && SameHandle(samplerHeap, o.samplerHeap) && indirect.valid == o.indirect.valid &&
-			       SameHandle(indirect.layout, o.indirect.layout) && indirect.version == o.indirect.version && views == o.views && activeViews == o.activeViews;
-		}
+		/** @brief Whether a recording and latch tables made for o serve this frame (ShadowShape.cpp). */
+		bool SameShape(const ShadowFrame& o) const;
 	};
 
 	/** @brief The capacities the sealed shadow buffers hold, taking the smallest slot's. */

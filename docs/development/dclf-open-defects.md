@@ -35,6 +35,8 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   A far-cascade slab of false shadow in some view directions (a new shadow key slot kept the old shape, so an Argonian head read
+    a human head's vertex layout and was flattened across the cascade): decision 407, `plans/shadowslots.md`.
 -   Physical Sky's dense clouds 8-16 brighter on the graph (the air added twice): decision 405, `plans/densecloud.md`.
 -   Native frames after a window size change showed the render-size image top-left with grey around: decision 404, `plans/nativeresize.md`. Left: the post schedule lacks `cs.upscaling` for tens of frames after a drag, so those frames take the engine's upsample instead of the SDK upscaler.
 -   Player not drawn after a long teleport (Bleak Falls Barrow's terrace): decision 402, `plans/bfbplayer.md`.
@@ -156,6 +158,13 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
     (`1202-001724-menuflash-native-d3d12-mfcj-mfcj5`): the render thread waited 15.7 s in `NativeState::PaceQueuedPresent` right
     after `Journal Menu=show`. The D3D12 timeline report lists the direct queue's waits one value behind. Later runs passed.
     **Next:** on a repeat, read the timeline report's last signalled and awaited values.
+
+-   **Native Vulkan: dev fatal "uncovered epoch" tap error.** Once, 2026-12-03, about 160 s into a user play run on
+    `diag/shadow-trace` (`CS_ORG_MISMATCH_FATAL` on). Later runs set the switch off. **Next:** on a repeat, read which epoch
+    the tap named and which writer it lacked.
+-   **Access violations at exit.** Twice, 2026-12-03, user runs on `diag/shadow-trace` crashed while the game closed, on
+    worker threads in engine code (`plans/shadowslots.md`). It looked like a shutdown race; not verified. **Next:** on a repeat,
+    check whether a CS or DCLF thread still ran while the engine tore down.
 
 These have no DCLF or Community Shaders frame on the stack. They are recorded so that a repeat is recognised, and are not
 chased unless one recurs with a DCLF or CS frame on the stack:

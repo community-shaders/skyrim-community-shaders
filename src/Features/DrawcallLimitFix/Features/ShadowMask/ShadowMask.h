@@ -18,6 +18,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <span>
 #include <string>
@@ -158,6 +159,28 @@ namespace DCLF::Features::ShadowMask
 	 * frame's sun light) that changed since the last world render, a diagnostic for the rare render with no sunlight (SunWatch.cpp).
 	 */
 	void WatchSun(const Shadows::Native::LightSet* a_set, const Run& a_run);
+
+	/**
+	 * @brief Native, at the world masks once their run is built, while the sun trace runs (SunWatch.cpp): its row and its shot
+	 * set's step. It compares the camera the cascades were fitted to with the camera the frame is drawn with, each cascade's map
+	 * draw with the projection the mask reads it by, and tests whether the drawn view's slice of each cascade lies inside its map.
+	 */
+	void TraceSun(const Shadows::Native::LightSet* a_set, const Run& a_run);
+
+	/**
+	 * @brief Whether this render's cascaded mask carries the sun trace's debug channels (Utility.hlsl, DebugColor.x): while a shot
+	 * set is being taken. The lighting is wrong on those renders. Render thread, as the mask's draw is built.
+	 */
+	bool SunTraceDebugChannels();
+
+	/**
+	 * @brief Starts a capture's sun trace: sun.csv and one shot set into a_directory (made if missing). It replaces the switch's
+	 * trace until EndSunTrace. Nothing is written outside native, where the world masks are not CS's. Render thread.
+	 */
+	void BeginSunTrace(const std::filesystem::path& a_directory);
+
+	/** @brief Ends a capture's sun trace and closes its file. Render thread. */
+	void EndSunTrace();
 
 	/**
 	 * @brief Native: a menu scene's shadow masks (UI3DSceneManager::Render's call of SE 51856 / AE 52728) for a render CS draws itself, with
