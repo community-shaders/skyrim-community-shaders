@@ -79,4 +79,8 @@ Cost: the submission thread records the late batches each frame, about 1.3 ms mo
 
 ## Runs
 
-Kept (diagnostic runs deleted): FINAL_RUNS.
+With the fix, `native-d3d12+clouds-layers` x1-x16 passed, `native-d3d12+clouds-sky` y1-y4 passed and `native-d3d12-tour`
+y5 passed. The shots show the sun glare, the clouds and Whiterun as expected.
+
+Kept (diagnostic runs deleted): `1204-045727-...-clouds-layers-x1`, `1204-051020-...-clouds-layers-x16`,
+`1204-051151` to `1204-051418` (`clouds-sky-y1`..`y4`), `1204-051508-...-tour-y5`.
