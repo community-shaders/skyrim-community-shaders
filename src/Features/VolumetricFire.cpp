@@ -362,6 +362,12 @@ void VolumetricFire::ReleaseKinds(bool a_idleOnly)
 
 namespace
 {
+	// a reference that should not burn: disabled, deleted, or marked for deletion (a removed placed campfire stays loaded)
+	bool Gone(const RE::TESObjectREFR* a_ref)
+	{
+		return !a_ref || a_ref->IsDisabled() || a_ref->IsDeleted() || a_ref->IsMarkedForDeletion();
+	}
+
 	bool ContainsAny(const std::string& a_s, const std::vector<std::string>& a_patterns)
 	{
 		for (auto& p : a_patterns) {
@@ -601,7 +607,7 @@ bool VolumetricFire::Alive(const Tracked& a_fire)
 	if (!a_fire.root)
 		return false;
 	auto ref = a_fire.ref.get();
-	return ref && ref->Get3D() == a_fire.root;
+	return ref && !Gone(ref.get()) && ref->Get3D() == a_fire.root;
 }
 
 void VolumetricFire::SetCardsHidden(Tracked& a_fire, bool a_hidden)
@@ -674,7 +680,7 @@ void VolumetricFire::Sweep()
 		return;
 	work.clear();
 	tes->ForEachReference([&](RE::TESObjectREFR* a_ref) {
-		if (a_ref)
+		if (!Gone(a_ref))
 			work.push_back(a_ref->GetFormID());
 		return RE::BSContainer::ForEachResult::kContinue;
 	});
@@ -695,7 +701,7 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 		return true;
 	};
 	auto a_ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_id);
-	if (!a_ref || a_ref->IsDisabled() || a_ref->IsDeleted() || a_ref->Is(RE::FormType::ActorCharacter))
+	if (Gone(a_ref) || a_ref->Is(RE::FormType::ActorCharacter))
 		return drop();
 	auto base = a_ref->GetBaseObject();
 	auto root = a_ref->Get3D();
@@ -1193,7 +1199,7 @@ void VolumetricFire::ProbeFuel(RE::FormID a_id, Tracked& a_fire)
 			auto tes = RE::TES::GetSingleton();
 			const float reach = std::max(detection.neighbourReach, 0.5f * std::max(fhi.x - flo.x, fhi.y - flo.y));
 			auto consider = [&](RE::TESObjectREFR* a_other) {
-				if (!a_other || a_other == ref.get() || a_other->IsDisabled() || a_other->IsDeleted() || a_other->Is(RE::FormType::ActorCharacter))
+				if (!a_other || a_other == ref.get() || Gone(a_other) || a_other->Is(RE::FormType::ActorCharacter))
 					return;
 				// our own distance test (the interior range walk handed back the whole cell on AE)
 				const auto op = a_other->GetPosition();
