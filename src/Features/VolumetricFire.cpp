@@ -563,6 +563,12 @@ const VolumetricFire::TableRow* VolumetricFire::FindRow(RE::TESObjectREFR* a_ref
 			return &it->second;
 	}
 	auto it = meshRows.find(a_model);
+	// PGPatcher's copies of a mesh (_pgpatcher_dups\<n>\<the mesh's own path>) take the original path's rows
+	constexpr std::string_view kDups = "_pgpatcher_dups\\";
+	if (it == meshRows.end() && a_model.starts_with(kDups)) {
+		if (const auto cut = a_model.find('\\', kDups.size()); cut != std::string::npos)
+			it = meshRows.find(a_model.substr(cut + 1));
+	}
 	if (it == meshRows.end())
 		return nullptr;
 	for (auto& row : it->second) {
@@ -738,6 +744,41 @@ bool VolumetricFire::FindCards(RE::NiAVObject* a_root, Tracked& a_fire, std::str
 	a_fire.particleCards = false;
 	std::string effects;                     // every effect shape and what was decided for it (logged once per model)
 	std::vector<std::string> geometryNames;  // every geometry's name: the mesh variant's signature
+	// a flame card: kept, and its look (gain, speed, hue) read off its material
+	auto addCard = [&](RE::BSGeometry* a_geom, RE::BSEffectShaderProperty* effect, RE::BSEffectShaderMaterial* material, const std::string& source, const std::string& palette, const char* how) {
+		a_fire.cards.emplace_back(a_geom);
+		if (netimmerse_cast<RE::NiParticleSystem*>(a_geom))
+			a_fire.particleCards = true;
+		const auto& c = material->baseColor;
+		const float lum = 0.2126f * c.red + 0.7152f * c.green + 0.0722f * c.blue;
+		gainSum += lum * material->baseColorScale;
+		const float peak = std::max({ c.red, c.green, c.blue, 1e-3f });
+		tintSum = { tintSum.x + c.red / peak, tintSum.y + c.green / peak, tintSum.z + c.blue / peak };
+		for (auto ctrl = effect->GetControllers(); ctrl; ctrl = ctrl->GetNext()) {
+			if (ctrl->frequency > 0.0f) {
+				speedSum += ctrl->frequency;
+				speedCount++;
+			}
+		}
+		for (auto& [pattern, gs] : detection.overrides) {
+			if (source.find(pattern) != std::string::npos || palette.find(pattern) != std::string::npos) {
+				gainOverride = gs.x;
+				speedOverride = gs.y;
+			}
+		}
+		if (a_found.size() < 400)
+			a_found += std::format("{}'{}' {} ({}){}", a_found.empty() ? "" : ", ", a_geom->name.c_str(), source.empty() ? palette : source, how, "");
+	};
+	// a heat-haze card drawn through the flame palette and named as a flame: the only flame of vanilla's
+	// fxfirewithembers01_lite (the Dragonsreach throne braziers) - a card only when the mesh has no other
+	struct HazeFlame
+	{
+		RE::BSGeometry* geom;
+		RE::BSEffectShaderProperty* effect;
+		RE::BSEffectShaderMaterial* material;
+		std::string source, palette;
+	};
+	std::vector<HazeFlame> hazeFlames;
 	RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geom) {
 		geometryNames.push_back(Lower(a_geom->name.c_str()));
 		{
@@ -767,6 +808,8 @@ bool VolumetricFire::FindCards(RE::NiAVObject* a_root, Tracked& a_fire, std::str
 			if (flameNamed) {
 				a_fire.extraFlames.emplace_back(a_geom);
 				note("ignored texture/name -> hidden with cards");
+				if (ContainsAny(palette, detection.flameTextures) && !ContainsAny(own, detection.ignoreNames))
+					hazeFlames.push_back({ a_geom, effect, material, source, palette });
 			} else
 				note("ignored");
 			return RE::BSVisit::BSVisitControl::kContinue;
@@ -792,30 +835,15 @@ bool VolumetricFire::FindCards(RE::NiAVObject* a_root, Tracked& a_fire, std::str
 		}
 		note(how);
 
-		a_fire.cards.emplace_back(a_geom);
-		if (netimmerse_cast<RE::NiParticleSystem*>(a_geom))
-			a_fire.particleCards = true;
-		const auto& c = material->baseColor;
-		const float lum = 0.2126f * c.red + 0.7152f * c.green + 0.0722f * c.blue;
-		gainSum += lum * material->baseColorScale;
-		const float peak = std::max({ c.red, c.green, c.blue, 1e-3f });
-		tintSum = { tintSum.x + c.red / peak, tintSum.y + c.green / peak, tintSum.z + c.blue / peak };
-		for (auto ctrl = effect->GetControllers(); ctrl; ctrl = ctrl->GetNext()) {
-			if (ctrl->frequency > 0.0f) {
-				speedSum += ctrl->frequency;
-				speedCount++;
-			}
-		}
-		for (auto& [pattern, gs] : detection.overrides) {
-			if (source.find(pattern) != std::string::npos || palette.find(pattern) != std::string::npos) {
-				gainOverride = gs.x;
-				speedOverride = gs.y;
-			}
-		}
-		if (a_found.size() < 400)
-			a_found += std::format("{}'{}' {} ({}){}", a_found.empty() ? "" : ", ", a_geom->name.c_str(), source.empty() ? palette : source, how, "");
+		addCard(a_geom, effect, material, source, palette, how);
 		return RE::BSVisit::BSVisitControl::kContinue;
 	});
+	if (a_fire.cards.empty() && !hazeFlames.empty()) {
+		for (auto& h : hazeFlames) {
+			std::erase(a_fire.extraFlames, static_cast<RE::NiAVObject*>(h.geom));
+			addCard(h.geom, h.effect, h.material, h.source, h.palette, "palette flame");
+		}
+	}
 	std::sort(geometryNames.begin(), geometryNames.end());
 	uint32_t hash = 2166136261u;
 	for (size_t i = 0; i < geometryNames.size(); i++) {
