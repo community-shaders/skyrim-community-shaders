@@ -30,7 +30,7 @@ cbuffer FireCB : register(b0)
 	float4 P9;         // x top fade start (box height 0..1), y smoke scale (indoors less), z/w fade at the y=0 / y=1 end
 	float4 P10;        // CoolAbsorb, CoolLo, CoolHi, the coarsest mip a far fire samples
 	float4 P11;        // x 1 = the plain look (no top fade, no cool tint or fade), y depth pixels per target pixel (2 = half
-	                   // resolution), z copies, w the smallest copy's voxel (game units)
+					   // resolution), z copies, w the smallest copy's voxel (game units)
 	float4 Grad[16];   // t, linear rgb
 	float4 Misc;       // x gradient stops, y blend toward the next frame, z 1 = a volume's outline box (P8.yzw its colour), w noise frame
 	// the fire's copies (one march over the box around them all): bottom centre (camera-relative) + yaw cos, size + yaw sin,
