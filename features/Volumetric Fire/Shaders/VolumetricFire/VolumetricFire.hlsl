@@ -195,7 +195,7 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 			}
 		}
 		if (best < 0) {
-			t += 2.0 * dt;  // empty air: a longer step (most of a box above the flames is air)
+			t += 3.0 * dt;  // empty air: a longer step (most of a box above the flames is air)
 			continue;
 		}
 		const float dtCm = dt * CopyC[best].x;  // the step in the source's cm (the look's per-cm values)
