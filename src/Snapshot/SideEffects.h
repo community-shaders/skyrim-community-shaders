@@ -40,29 +40,10 @@ namespace Snapshot::SideEffects
 	/** @brief Whether the hooks are installed: native mode. Any thread, after Hooks::Install. */
 	bool Installed();
 
-	/** @brief What a main iteration's side effects need from it, so they can run without a snapshot. */
-	struct Iteration
-	{
-		bool world = false;      // the iteration shows the world (FrameKind::World): S5 counts only those
-		float gameDelta = 0.0f;  // the game time it stepped (0 while paused): CS's own engine writes
-	};
-
 	/**
-	* @brief Game thread, once per main iteration, whether or not it publishes a snapshot (render-effects.md 5.1): the main thread's
-	* render-unsafe bit read for the group's end (S4), the decal tests (S17), the fade enable count (S5) and CS's own engine writes.
-	* Native only.
-	*/
-	void EveryIteration(const Iteration& a_iteration);
-
-	/**
-	* @brief Game thread, once per capture, after EveryIteration: what needs the capture's main camera, the actor pre-cull (S6) and the
-	* animated roots' verdicts (S7, written at the group's end). Native only.
-	*/
-	void EveryCapture(const FrameSnapshot& a_snapshot);
-
-	/**
-	* @brief Game thread, right after the snapshot is built and before the render half: EveryIteration, then EveryCapture. Today every
-	* main iteration captures. Native only.
+	* @brief Game thread, right after the snapshot is built and before the render half: the main iteration's side effects (the main
+	* thread's render-unsafe bit for the group's end, the decal tests, the fade enable count and CS's own engine writes), then what
+	* needs the capture's main camera (the actor pre-cull and the animated roots' verdicts). Every main iteration captures. Native only.
 	*/
 	void AfterCapture(const FrameSnapshot& a_snapshot);
 

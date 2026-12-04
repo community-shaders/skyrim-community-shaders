@@ -533,25 +533,6 @@ namespace PublishedResources
 		return true;
 	}
 
-	std::string DescribeIndex(std::string_view a_id)
-	{
-		const auto source = IndexSourceOf(a_id);
-		if (!source.found)
-			return "not registered";
-		if (!source.published)
-			return "registered, not published";
-		if (!source.current)
-			return "published, with no current resource";
-		const auto* indexed = dynamic_cast<const org::GloballyIndexedResource*>(source.current.get());
-		if (!indexed)
-			return fmt::format("'{}' is not an indexed resource", source.current->GetName());
-		if (!source.view)
-			return fmt::format("'{}': primary view, {} slices, has SRV {}", source.current->GetName(), indexed->GetNumSRVSlices(), indexed->HasSRV());
-		const auto slices = indexed->GetNumSRVSlices(*source.view);
-		return fmt::format("'{}': view {}, {} slices, {} mips, has SRV {}", source.current->GetName(), static_cast<int>(*source.view), slices,
-			slices ? indexed->GetNumSRVMipLevels(*source.view) : 0u, indexed->HasSRV());
-	}
-
 	bool IsVersioned(std::string_view a_id)
 	{
 		if (const auto snapshot = ThreadSnapshot()) {

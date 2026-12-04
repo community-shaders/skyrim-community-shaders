@@ -9,7 +9,7 @@
 #include <string_view>
 
 /**
-* @brief CS owns the engine's render targets (cleanup plan A1/B1, phase 3 design section 3).
+* @brief CS owns the engine's render targets.
 *
 * Each engine target is a declared texture on Vars::EngineTargetShapes() (and Vars::DisplaySize() for kFRAMEBUFFER). The engine's
 * fields hold tripwire handles that live for the session. When the engine makes its set again (a window resize, a display

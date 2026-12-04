@@ -9,6 +9,7 @@
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/ShaderBindings.h"
 #include "State.h"
+#include "Utils/Logging.h"
 
 #include <shared_mutex>
 #include <string_view>
@@ -118,8 +119,8 @@ namespace RenderGraph::Engine::Pipeline
 			}
 			auto* token = new Token(key, raw);
 			if (FAILED(a_object->SetPrivateDataInterface(kTokenGuid, token))) {
-				static std::atomic<bool> warned{ false };
-				if (!warned.exchange(true))
+				static Util::OnceFlag warned;
+				if (warned.First())
 					logger::warn("[ORG] engine pipeline descriptions: an object refused private data, so its description outlives it");
 			}
 			token->Release();

@@ -106,7 +106,7 @@ namespace Snapshot
 	};
 
 	/**
-	* @brief The engine values the frame driver observes as frame variables (Interior, VolumetricLightingSize; plan A7), taken on the
+	* @brief The engine values the frame driver observes as frame variables (Interior, VolumetricLightingSize), taken on the
 	* game thread: by a game update's capture and a main-thread frame-only one. A loading screen's or a movie's keeps the last.
 	*/
 	struct EngineValues

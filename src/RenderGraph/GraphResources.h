@@ -26,11 +26,6 @@ namespace org
 	struct BufferVersion;
 }
 
-namespace RenderGraph::Engine::Native
-{
-	enum class WrapFlags : std::uint32_t;
-}
-
 /**
 * @brief Graph-backed twins of Buffer.h's wrappers, for features whose GPU work moved onto the render graph.
 *
@@ -127,38 +122,6 @@ namespace GraphResources
 	};
 
 	/** @brief An exported image: the graph's texture and the D3D11 texture DXVK made of the same memory. Both null on failure. */
-	struct ExportedTexture
-	{
-		std::shared_ptr<org::ExternalTextureResource> graph;
-		winrt::com_ptr<ID3D11Resource> d3d11;
-		std::uint64_t image = 0;   // the VkImage, for readers that hold DXVK's description of it
-		std::uint32_t layout = 0;  // the VkImageLayout D3D11 rests it in, which every image of its shape class rests in too
-	};
-
-	/** @brief Exports a graph texture for an owner that makes its own D3D11 views. Render thread. Empty on failure. Registers it in
-	*  ImageRegistry as made. The caller keeps the image alive while D3D11 may use it, then retires it in ImageRegistry and hands it
-	*  to ReleaseAfterD3D11. Kept for its last callers until they move to ExportForEngine. */
-	ExportedTexture ExportTexture(const ExportDesc& a_desc, const std::string& a_name);
-
-	/** @brief An ORG image with its D3D11 export, made by ExportForEngine and retired by Retire. */
-	struct EngineExport
-	{
-		std::shared_ptr<org::ExternalTextureResource> graph;
-		winrt::com_ptr<ID3D11Resource> d3d11;  // named a_name for RenderDoc
-		std::uint64_t image = 0;               // the VkImage (ID3D12Resource on D3D12), its key in ImageRegistry
-	};
-
-	/**
-	* @brief An ORG image with its D3D11 export, registered in ImageRegistry as made, with no slot (ImageRegistry::SetSlot adds one).
-	* Any thread (the revision lane). Guest: the wrap holds the graph texture (Tripwire::AttachGraphResource), so DXVK's zero fill
-	* never outlives the image. Native with WrapFlags::DeferInitialize: the graph texture starts Undefined, so its first writer
-	* discards. Throws std::runtime_error naming a_name on any failure; never empty.
-	*/
-	EngineExport ExportForEngine(const ExportDesc& a_desc, std::string a_name, RenderGraph::Engine::Native::WrapFlags a_flags);
-
-	/** @brief The one way to retire an EngineExport: forgets it in ImageRegistry, releases the D3D11 side, then the image after D3D11's last use. Render thread. */
-	void Retire(EngineExport&& a_export);
-
 	/** @brief One subresource's bytes for an upload (Texture2D::Upload, Texture3D::Upload): rows of texels, or of 4x4 blocks. */
 	struct SubresourceData
 	{

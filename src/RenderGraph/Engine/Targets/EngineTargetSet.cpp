@@ -20,6 +20,7 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/D3D.h"
 #include "Utils/GameThread.h"
+#include "RenderGraph/DxgiFormats.h"
 
 #include <algorithm>
 #include <array>
@@ -46,7 +47,7 @@ namespace RenderGraph::Engine::Targets
 		constexpr std::uint32_t kMain = RT::kMAIN;
 		constexpr std::uint32_t kNoiseVolume = RE::RENDER_TARGETS_3D::kVOLUMETRIC_LIGHTING_NOISE;
 
-		// --- The targets nothing uses (design 3.6). They have no memory in both modes. ---
+		// --- The targets nothing uses. They have no memory in both modes. ---
 
 		/** @brief A render target kept without memory, and why nothing uses it. */
 		struct UnbackedColour
@@ -333,20 +334,6 @@ namespace RenderGraph::Engine::Targets
 			return { DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R32_FLOAT };
 		}
 
-		/** @brief The views' formats of a typeless depth texture format. */
-		DepthFormats FormatsOfTypeless(DXGI_FORMAT a_format)
-		{
-			switch (a_format) {
-			case DXGI_FORMAT_R24G8_TYPELESS:
-				return { a_format, DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_R24_UNORM_X8_TYPELESS };
-			case DXGI_FORMAT_R16_TYPELESS:
-				return { a_format, DXGI_FORMAT_D16_UNORM, DXGI_FORMAT_R16_UNORM };
-			case DXGI_FORMAT_R32_TYPELESS:
-				return { a_format, DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R32_FLOAT };
-			default:
-				return { a_format, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN };
-			}
-		}
 
 		DXGI_FORMAT WithoutSrgb(DXGI_FORMAT a_format)
 		{
@@ -1175,13 +1162,7 @@ namespace RenderGraph::Engine::Targets
 		constexpr std::uint32_t kSaoMipCount = 12;
 
 		/** @brief How many binary digits a_value has: the engine's loop that counts doublings while they stay at or below it. */
-		std::uint32_t BitLength(std::uint32_t a_value)
-		{
-			std::uint32_t bits = 0;
-			for (; a_value; a_value >>= 1)
-				++bits;
-			return bits;
-		}
+		std::uint32_t BitLength(std::uint32_t a_value) { return static_cast<std::uint32_t>(std::bit_width(a_value)); }
 
 		ScreenSizes SizesFor(const Extent2D& a_screen, const SetState::SizeSettings& a_settings)
 		{
@@ -1610,7 +1591,7 @@ namespace RenderGraph::Engine::Targets
 		*/
 		GraphResources::Options TwinOptions(std::uint32_t a_bindFlags, bool a_framePlaced = false)
 		{
-			// Guest mode keeps every target Persistent, as before: DXVK owns the images, so nothing could place them.
+			// Guest mode keeps every target Persistent: DXVK owns the images, so nothing could place them.
 			const bool placed = a_framePlaced && Native::Active();
 			return { .lifetime = placed ? GraphResources::Lifetime::Transient : GraphResources::Lifetime::Persistent,
 				.d3d11 = ExportsOf(a_bindFlags),
@@ -2365,7 +2346,7 @@ namespace RenderGraph::Engine::Targets
 			return DXGI_FORMAT_UNKNOWN;
 		if (a_target.kind != Kind::Depth)
 			return shape.format;
-		const auto formats = FormatsOfTypeless(shape.format);
+		const auto formats = DxgiFormats::DepthFormatsOf(shape.format);
 		switch (a_target.view) {
 		case View::Dsv:
 		case View::ReadOnlyDsv:
@@ -2373,7 +2354,7 @@ namespace RenderGraph::Engine::Targets
 		case View::Srv:
 			return formats.srv;
 		case View::StencilSrv:
-			return DXGI_FORMAT_X24_TYPELESS_G8_UINT;
+			return formats.stencilSrv;
 		default:
 			return shape.format;
 		}

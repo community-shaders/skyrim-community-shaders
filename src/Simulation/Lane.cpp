@@ -1,4 +1,4 @@
-// The simulation lane (B5). See Lane.h and docs/development/plans/rw-b5.md.
+// The simulation lane. See Lane.h and docs/development/plans/rw-b5.md.
 
 #include "Simulation/Lane.h"
 #include "Compat/Compat.h"
@@ -7,6 +7,7 @@
 
 #include "Features/CameraLatencyFix/UpdateChain.h"
 #include "RenderGraph/Engine/MainTick.h"
+#include "RenderGraph/Engine/CodeCheck.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/Engine/Native/Native.h"
@@ -15,6 +16,8 @@
 #include "Snapshot/SideEffects.h"
 #include "Testing/Testing.h"
 #include "Utils/FrameTiming.h"
+#include "Utils/AtomicStats.h"
+#include "Utils/Runtime.h"
 
 #include <algorithm>
 #include <array>
@@ -63,7 +66,7 @@ namespace Simulation::Lane
 		std::atomic<bool> g_chainDecoupled{ false };
 		// The pass runs no lane step: the main thread skips the lane's call sites. Main thread only.
 		bool g_mainOnly = false;
-		// The pass is a lane pass whose lists 5-7 run beside the main passes that follow (rw-b5c). Main thread only.
+		// The pass is a lane pass whose lists 5-7 run beside the main passes that follow. Main thread only.
 		bool g_overlapPass = false;
 		// The last pass's main game seconds, for CS's readers of the frame delta (FrameSeconds).
 		std::atomic<float> g_mainSeconds{ 0.0f };
@@ -74,8 +77,6 @@ namespace Simulation::Lane
 		// The step rule's phase: real time against a fixed grid of lane periods. A pass steps the lane when its end is the nearest to the
 		// next grid point, and the grid moves on by one period, so the steps keep the configured rate however the passes fall.
 		float g_phase = 0.0f;
-		// CS_SIM_LANE_STEP=reset: the old rule (the time since the last step against the period), for comparison.
-		bool g_resetRule = false;
 		std::uint64_t g_steps = 0;
 		// NpcGeneration: stepped at each sync point, or at each call when nothing is kept. Main thread.
 		std::uint64_t g_npcGeneration = 1;
@@ -121,12 +122,10 @@ namespace Simulation::Lane
 			return REL::Module::IsAE() ? REL::ID(a_aeFn).address() + a_aeOff : REL::ID(a_seFn).address() + a_seOff;
 		}
 
-		bool Opcode(std::uintptr_t a_site, std::uint8_t a_op, const char* a_name)
+		/** @brief Fatal unless the byte at a_site is a_op (CodeCheck's policy). */
+		void Opcode(std::uintptr_t a_site, std::uint8_t a_op, const char* a_name)
 		{
-			if (*reinterpret_cast<const std::uint8_t*>(a_site) == a_op)
-				return true;
-			logger::error("[Lane] {} at {:#x} is not the engine's code (another plugin patched it); the lane stays in lockstep", a_name, a_site);
-			return false;
+			RenderGraph::Engine::CodeCheck::RequireOpcode("simulation lane", a_name, a_site, a_op);
 		}
 
 		void LogWindow()
@@ -151,7 +150,7 @@ namespace Simulation::Lane
 
 		/**
 		* @brief CS_SIM_LANE_WATCH=1: which threads read the engine's frame-delta globals while a lane pass waits for its frame jobs
-		* (rw-b5b, race 5 of the overlapped lane). Hardware data breakpoints (DR0-DR2, read or write, 4 bytes) on BSTimer.delta,
+		* (race 5 of the overlapped lane). Hardware data breakpoints (DR0-DR2, read or write, 4 bytes) on BSTimer.delta,
 		* realTimeDelta and QFrameAnimTime are set on every thread but the main one once the game runs; a vectored handler counts each
 		* hit by the instruction after the access, and only while the main thread waits at the frame-job wait of a lane pass. Those are
 		* the lane's readers that an overlapped lane step would race with the main iteration's own delta. Diagnostic only.
@@ -212,7 +211,7 @@ namespace Simulation::Lane
 					context.ContextFlags = CONTEXT_DEBUG_REGISTERS;
 					if (GetThreadContext(thread, &context)) {
 						context.Dr0 = reinterpret_cast<DWORD64>(g_delta);
-						// realTimeDelta had no reader in the tail (rw-b5b); the Havok world's step time (just below its frame delta) is watched instead.
+						// realTimeDelta has no reader in the tail; the Havok world's step time (just below its frame delta) is watched instead.
 						context.Dr1 = reinterpret_cast<DWORD64>(g_havokFrameDelta ? g_havokFrameDelta - 1 : g_realDelta);
 						context.Dr2 = reinterpret_cast<DWORD64>(g_frameAnimTime);
 						context.Dr3 = reinterpret_cast<DWORD64>(g_havokFrameDelta);
@@ -256,7 +255,7 @@ namespace Simulation::Lane
 			return out;
 		}
 
-		// ---- the overlapped tail (rw-b5c) ----
+		// ---- the overlapped tail ----
 		//
 		// A decoupled lane pass returns from its frame-job wait once list 4 (the Havok step, ragdolls, Papyrus' render-safe pump, IO) is
 		// done. Lists 5-7 then run on the host threads beside the main passes that follow, and the next lane pass joins them (the join
@@ -269,14 +268,9 @@ namespace Simulation::Lane
 		namespace Tail
 		{
 			bool g_available = false;                  // the hooks are in (native, AE 1.6.1170 or SE 1.5.97)
-			bool g_switch = true;                      // CS_SIM_LANE_OVERLAP
-			// CS_SIM_LANE_OVERLAP_DEBUG, a diagnostic: 1 joins the tail at the lane pass's own tick (the overlap's machinery without the
-			// overlap), 2 leaves the tail's frame-delta reads on the globals, 4 leaves the head jobs in list 5.
-			std::uint64_t g_debug = 0;
 			std::atomic<bool> g_step{ false };         // the running lane step is overlapped: the job stubs defer, list 4's end waits
 			std::atomic<bool> g_outstanding{ false };  // lists 5-7 run beside the main thread
 			std::atomic<std::uint32_t> g_list4Done{ 0 }, g_headDone{ 0 };
-			DWORD g_mainThread = 0;
 			void* g_stages = nullptr;                    // BSThreadStagesManager, from the reset call
 			bool g_resetSkipped = false;                 // main thread: this pass did not reset the stage events
 			float g_laneGame = 0.0f, g_laneReal = 0.0f;  // the overlapped step's time, for the join's work and its message
@@ -321,7 +315,7 @@ namespace Simulation::Lane
 			// Runs on the writer's thread once its outermost writer span ends, after the read window may open (AfterWriter).
 			void (*g_afterWriter)() = nullptr;
 
-			// CS_HAVOK_SPLIT=async (havokasync.md): the Havok step and the rest of list 4 from Cell animations on run in the tail too. The
+			// Async (havokasync.md): the Havok step and the rest of list 4 from Cell animations on run in the tail too. The
 			// lane pass waits only for list 4's rows before Cell animations; list 4's end then comes beside a main pass, and the main
 			// thread runs the head jobs at its next tick or join. VM render-safe and IO wait for the join. Cell animations and each
 			// actor's Ragdoll post physics are gated writers (the physics plugins' read windows), except the
@@ -359,17 +353,9 @@ namespace Simulation::Lane
 			Stats g_stats;
 			std::atomic<std::uint64_t> g_releaseNs{ 0 }, g_lastWriterEndNs{ 0 };
 
-			std::uint64_t NowNs()
-			{
-				return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-			}
 
-			void AddMax(std::atomic<std::uint64_t>& a_max, std::uint64_t a_value)
-			{
-				for (auto most = a_max.load(std::memory_order_relaxed); a_value > most && !a_max.compare_exchange_weak(most, a_value);) {}
-			}
 
-			bool OnMainThread() { return ::GetCurrentThreadId() == g_mainThread; }
+			bool OnMainThread() { return ::FrameAnchors::IsMainThread(); }
 
 			/** @brief The calling thread's slot in Skyrim's TLS, or null before it has one. */
 			std::byte* EngineTls()
@@ -435,7 +421,7 @@ namespace Simulation::Lane
 					for (auto s = g_gate.load(std::memory_order_acquire);;) {
 						if (s & kOpen) {
 							if (!start) {
-								start = NowNs();
+								start = Util::SteadyNowNs();
 								g_stats.writerWaits.fetch_add(1, std::memory_order_relaxed);
 							}
 							g_gate.wait(s, std::memory_order_acquire);
@@ -446,7 +432,7 @@ namespace Simulation::Lane
 							break;
 					}
 					if (start)
-						g_stats.writerWaitNs.fetch_add(NowNs() - start, std::memory_order_relaxed);
+						g_stats.writerWaitNs.fetch_add(Util::SteadyNowNs() - start, std::memory_order_relaxed);
 					g_stats.writers.fetch_add(1, std::memory_order_relaxed);
 					t_counted = true;
 				}
@@ -456,7 +442,7 @@ namespace Simulation::Lane
 						return;
 					if (t_counted) {
 						t_counted = false;
-						g_lastWriterEndNs.store(NowNs(), std::memory_order_relaxed);
+						g_lastWriterEndNs.store(Util::SteadyNowNs(), std::memory_order_relaxed);
 						const auto s = g_gate.fetch_sub(1, std::memory_order_acq_rel) - 1;
 						if ((s & kOpen) && (s & kCountMask) == 0)
 							g_gate.notify_all();
@@ -476,7 +462,7 @@ namespace Simulation::Lane
 				TempEffects  // the temp effects call (AE +0x8E6) to the capture: HDT-SMP's bone writes at +0x9DC come before the capture
 			};
 
-			// The physics plugins' windows, while one is loaded and CS_SIM_PLUGIN_WINDOW is not 0.
+			// The physics plugins' windows, while one is loaded. Without them CBPC's and HDT-SMP's bone writes would race the capture.
 			struct PluginWindows
 			{
 				bool cbpc = false, smp = false;
@@ -485,10 +471,8 @@ namespace Simulation::Lane
 			{
 				static const PluginWindows windows = [] {
 					PluginWindows out;
-					if (!Switches::Off("CS_SIM_PLUGIN_WINDOW")) {
-						out.cbpc = Compat::IsLoaded(Compat::Mod::Cbpc);
-						out.smp = Compat::IsLoaded(Compat::Mod::HdtSmp);
-					}
+					out.cbpc = Compat::IsLoaded(Compat::Mod::Cbpc);
+					out.smp = Compat::IsLoaded(Compat::Mod::HdtSmp);
 					logger::info("[Lane] read windows: {}{}{}", out.cbpc || out.smp ? "" : "none", out.cbpc ? "CBPC's at Main::Update's entry" : "",
 						out.smp ? fmt::format("{}HDT-SMP's from the temp effects call to the capture", out.cbpc ? "; " : "") : std::string{});
 					return out;
@@ -521,16 +505,16 @@ namespace Simulation::Lane
 					g_reading.store(true, std::memory_order_release);
 					return id;
 				}
-				const auto start = NowNs();
+				const auto start = Util::SteadyNowNs();
 				g_stats.windowWaits.fetch_add(1, std::memory_order_relaxed);
 				// The last writer's end notifies while the window is open; a close of this window (CloseWindow) notifies too.
 				while ((s & kIdMask) == id && (s & kCountMask)) {
 					g_gate.wait(s, std::memory_order_acquire);
 					s = g_gate.load(std::memory_order_acquire);
 				}
-				const auto waited = NowNs() - start;
+				const auto waited = Util::SteadyNowNs() - start;
 				g_stats.windowWaitNs.fetch_add(waited, std::memory_order_relaxed);
-				AddMax(g_stats.windowWaitMaxNs, waited);
+				Util::AtomicMax(g_stats.windowWaitMaxNs, waited);
 				if ((s & kIdMask) != id)
 					return 0;
 				g_reading.store(true, std::memory_order_release);
@@ -559,8 +543,8 @@ namespace Simulation::Lane
 			// ---- the frame-delta reads inside the tail ----
 			//
 			// The tail's code reads BSTimer.delta, Main::QFrameAnimTime and the Havok world's frame delta and step time live (rw-b5b 3.5,
-			// and this round's watch). Each read, `movss` or `subss xmmN, [rip+global]`, becomes a jump to a cave: on any thread but the
-			// main one, while an overlapped step runs, it reads the lane step's copy; otherwise the global, as before. Main-only passes
+			// and the CS_SIM_LANE_WATCH watch). Each read, `movss` or `subss xmmN, [rip+global]`, becomes a jump to a cave: on any thread but the
+			// main one, while an overlapped step runs, it reads the lane step's copy; otherwise the global. Main-only passes
 			// write their own deltas into the globals while the tail runs (their UpdateTimeManager calls bhkWorld::SetFrameDelta too).
 			enum Copy : std::uint32_t
 			{
@@ -587,7 +571,7 @@ namespace Simulation::Lane
 				Copy copy;               // the global it reads
 				std::uint32_t expected;  // reads of the global in that range, SE and AE alike
 			};
-			// rw-b5b's watch (AE) and this round's mapping of the SE functions (rw-b5c.md, race 5).
+			// The read sites in AE and SE (rw-b5c.md, race 5).
 			constexpr std::array<ReadSite, 9> kReadSites{ {
 				{ 18716, 19206, 0x40, kAnimCopy, 1 },    // UpdateParticleSystemManagerJob (Particles, list 5)
 				{ 40367, 41381, 0x200, kDeltaCopy, 1 },  // the actor world pass job's body (Non render-safe AI, list 6)
@@ -601,7 +585,7 @@ namespace Simulation::Lane
 			} };
 
 			// Async (havokasync.md): the step itself and Cell animations run beside main passes, whose UpdateTimeManager rewrites the Havok
-			// time globals and QFrameAnimTime. Patched only with CS_HAVOK_SPLIT=async; a count that differs turns async off, not the tail.
+			// time globals and QFrameAnimTime. Patched only with async; a count that differs is fatal.
 			struct AsyncReadSite
 			{
 				int se, ae;
@@ -677,7 +661,7 @@ namespace Simulation::Lane
 				return c;
 			}
 
-			/** @brief Finds every read and checks the counts; patches only when all match. Plugin load, main thread. */
+			/** @brief Finds every read and checks the counts (fatal on a mismatch), then patches. Plugin load, main thread. */
 			bool PatchReads(const void* a_delta, const void* a_anim, const void* a_havok, const void* a_step, const void* a_stepSize)
 			{
 				struct Found
@@ -704,15 +688,11 @@ namespace Simulation::Lane
 							++count;
 							off += length - 1;
 						}
-					if (count != site.expected) {
-						logger::error("[Lane] tail: function {} has {} reads of its frame-delta global, not {} (another plugin patched it?); the lane is not overlapped",
-							REL::Module::IsAE() ? site.ae : site.se, count, site.expected);
-						return false;
-					}
+					if (count != site.expected)
+						RenderGraph::Fatal("simulation lane", fmt::format("function {} at {:#x} has {} reads of its frame-delta global, not {}; another plugin may have patched it",
+																  REL::Module::IsAE() ? site.ae : site.se, RenderGraph::Engine::CodeCheck::Offset(start), count, site.expected));
 				}
 				if (g_async) {
-					std::vector<Found> extra;
-					bool match = true;
 					for (const auto& site : kAsyncReadSites) {
 						const auto start = REL::RelocationID(site.se, site.ae).address();
 						const auto limit = REL::Module::IsAE() ? site.limitAe : site.limitSe;
@@ -721,20 +701,14 @@ namespace Simulation::Lane
 						std::uint32_t count = 0;
 						for (std::uint32_t off = 0; off < limit; ++off)
 							if (const auto length = ReadsGlobal(start + off, global)) {
-								extra.push_back({ start + off, length, site.copy, global });
+								found.push_back({ start + off, length, site.copy, global });
 								++count;
 								off += length - 1;
 							}
-						if (count != expected) {
-							logger::error("[Lane] tail: function {} has {} reads of its time global, not {}; CS_HAVOK_SPLIT=async acts as queue",
-								REL::Module::IsAE() ? site.ae : site.se, count, expected);
-							match = false;
-						}
+						if (count != expected)
+							RenderGraph::Fatal("simulation lane", fmt::format("function {} at {:#x} has {} reads of its time global, not {}; another plugin may have patched it",
+																	  REL::Module::IsAE() ? site.ae : site.se, RenderGraph::Engine::CodeCheck::Offset(start), count, expected));
 					}
-					if (match)
-						found.insert(found.end(), extra.begin(), extra.end());
-					else
-						g_async = false;
 				}
 				static SKSE::Trampoline trampoline("CS simulation lane tail");
 				trampoline.create(found.size() * 96);
@@ -841,7 +815,7 @@ namespace Simulation::Lane
 				Tail::g_cave.copies[Tail::kHavokCopy] = g_havokFrameDelta ? *g_havokFrameDelta : game;
 				Tail::g_cave.copies[Tail::kStepCopy] = g_havokFrameDelta ? g_havokFrameDelta[-1] : game;
 				Tail::g_cave.copies[Tail::kStepSizeCopy] = g_havokFrameDelta ? g_havokFrameDelta[1] : game;
-				Tail::g_cave.laneOn = (Tail::g_debug & 2) ? 0 : 1;
+				Tail::g_cave.laneOn = 1;
 				// Async: this step's Havok step runs in the tail.
 				const bool async = Tail::g_async && Physics::AsyncOn();
 				if (async) {
@@ -861,7 +835,7 @@ namespace Simulation::Lane
 			*g_frameAnimTime = g_pass.mainGame;
 		}
 
-		// ---- the overlapped tail's hooks and join (rw-b5c) ----
+		// ---- the overlapped tail's hooks and join ----
 		namespace Tail
 		{
 			/**
@@ -875,7 +849,7 @@ namespace Simulation::Lane
 				static void thunk(void* a_data)
 				{
 					const bool defer = J >= kVmRenderSafe ? g_stepAsync.load(std::memory_order_acquire) :
-					                                        g_step.load(std::memory_order_acquire) && !(J <= kHavokReset && (g_debug & 4));
+					                                        g_step.load(std::memory_order_acquire);
 					if (defer) {
 						g_deferred[J].fetch_add(1, std::memory_order_acq_rel);
 						g_skipped[J].fetch_add(1, std::memory_order_relaxed);
@@ -892,7 +866,7 @@ namespace Simulation::Lane
 				static void thunk(void* a_data)
 				{
 					if (g_step.load(std::memory_order_acquire)) {
-						g_list4DoneNs.store(NowNs(), std::memory_order_relaxed);
+						g_list4DoneNs.store(Util::SteadyNowNs(), std::memory_order_relaxed);
 						g_list4Done.store(1, std::memory_order_release);
 						g_list4Done.notify_all();
 						// Async: the main thread runs the head jobs at its next tick or join.
@@ -962,7 +936,7 @@ namespace Simulation::Lane
 				for (auto s = g_gate.load(std::memory_order_acquire);;) {
 					if (s & kOpen) {
 						if (!start) {
-							start = NowNs();
+							start = Util::SteadyNowNs();
 							g_stats.stepResumeWaits.fetch_add(1, std::memory_order_relaxed);
 						}
 						g_gate.wait(s, std::memory_order_acquire);
@@ -973,7 +947,7 @@ namespace Simulation::Lane
 						break;
 				}
 				if (start)
-					g_stats.stepResumeNs.fetch_add(NowNs() - start, std::memory_order_relaxed);
+					g_stats.stepResumeNs.fetch_add(Util::SteadyNowNs() - start, std::memory_order_relaxed);
 			}
 
 			/**
@@ -989,7 +963,7 @@ namespace Simulation::Lane
 						func(a_data);
 						return;
 					}
-					g_releaseNs.store(NowNs(), std::memory_order_relaxed);
+					g_releaseNs.store(Util::SteadyNowNs(), std::memory_order_relaxed);
 					g_lastWriterEndNs.store(0, std::memory_order_relaxed);
 					// Before the release: this job's writer span and the main thread's next pass must see the tail outstanding.
 					g_outstanding.store(true, std::memory_order_release);
@@ -1101,35 +1075,33 @@ namespace Simulation::Lane
 
 			/**
 			* @brief Main thread, async: list 4 ended in the tail and the serving thread waits at its end. The head jobs run in their place
-			* (before list 5), with the lane step's time and on set 0 as rw-b5c's lane pass ran them; then list 5 starts.
+			* (before list 5), with the lane step's time and on set 0, as a lane pass runs them; then list 5 starts.
 			*/
 			void RunHead(bool a_atJoin)
 			{
 				if (g_headRun || !g_list4Done.load(std::memory_order_acquire))
 					return;
 				g_headRun = true;
-				const auto start = NowNs();
+				const auto start = Util::SteadyNowNs();
 				{
 					const AsJobThread asJob;
 					const float mainGame = *g_delta, mainReal = *g_realDelta, mainAnim = *g_frameAnimTime;
 					*g_delta = g_laneGame;
 					*g_realDelta = g_laneReal;
 					*g_frameAnimTime = g_laneGame;
-					if (!(g_debug & 4)) {
-						JobStub<kGarbage>::func(nullptr);
-						JobStub<kRefMovement>::func(nullptr);
-						JobStub<kHavokReset>::func(nullptr);
-					}
+					JobStub<kGarbage>::func(nullptr);
+					JobStub<kRefMovement>::func(nullptr);
+					JobStub<kHavokReset>::func(nullptr);
 					*g_delta = mainGame;
 					*g_realDelta = mainReal;
 					*g_frameAnimTime = mainAnim;
 				}
-				const auto end = NowNs();
+				const auto end = Util::SteadyNowNs();
 				g_stats.headNs.fetch_add(end - start, std::memory_order_relaxed);
 				(a_atJoin ? g_stats.headsAtJoin : g_stats.headsAtTick).fetch_add(1, std::memory_order_relaxed);
 				if (const auto done = g_list4DoneNs.load(std::memory_order_relaxed); done && start > done) {
 					g_stats.headDelayNs.fetch_add(start - done, std::memory_order_relaxed);
-					AddMax(g_stats.headDelayMaxNs, start - done);
+					Util::AtomicMax(g_stats.headDelayMaxNs, start - done);
 				}
 				g_headDone.store(1, std::memory_order_release);
 				g_headDone.notify_all();
@@ -1142,7 +1114,7 @@ namespace Simulation::Lane
 			{
 				if (!g_outstanding.load(std::memory_order_acquire) || !OnMainThread())
 					return;
-				const auto start = NowNs();
+				const auto start = Util::SteadyNowNs();
 				const bool waited = !Finished();
 				const bool async = g_stepAsync.load(std::memory_order_acquire);
 				if (async) {
@@ -1151,22 +1123,22 @@ namespace Simulation::Lane
 					CloseWindow();
 					Physics::JoinBegin();
 					if (!g_list4Done.load(std::memory_order_acquire)) {
-						const auto list4 = NowNs();
+						const auto list4 = Util::SteadyNowNs();
 						g_list4Done.wait(0, std::memory_order_acquire);
 						g_stats.joinList4Waits.fetch_add(1, std::memory_order_relaxed);
-						g_stats.joinList4Ns.fetch_add(NowNs() - list4, std::memory_order_relaxed);
+						g_stats.joinList4Ns.fetch_add(Util::SteadyNowNs() - list4, std::memory_order_relaxed);
 					}
 					RunHead(true);
 				}
 				RenderGraph::Engine::MainTick::WaitForFrameJobsOriginal();
 				if (async)
 					Physics::JoinEnd();
-				const auto joined = NowNs();
+				const auto joined = Util::SteadyNowNs();
 				// The tail's last writer ended before the join; how long the tail ran after the lane pass released it.
 				if (const auto release = g_releaseNs.load(std::memory_order_relaxed)) {
 					const auto end = std::max(g_lastWriterEndNs.load(std::memory_order_relaxed), release);
 					g_stats.tailNs.fetch_add(end - release, std::memory_order_relaxed);
-					AddMax(g_stats.tailMaxNs, end - release);
+					Util::AtomicMax(g_stats.tailMaxNs, end - release);
 				}
 				CloseWindow();
 				g_outstanding.store(false, std::memory_order_release);
@@ -1236,7 +1208,7 @@ namespace Simulation::Lane
 					g_stats.flipsAtJoin.fetch_add(1, std::memory_order_relaxed);
 				}
 				SyncPoint(true, g_laneGame, g_laneReal);
-				const auto end = NowNs();
+				const auto end = Util::SteadyNowNs();
 				g_stats.joins.fetch_add(1, std::memory_order_relaxed);
 				(a_reason == JoinReason::LanePass ? g_stats.joinsAtLane :
 					a_reason == JoinReason::Done  ? g_stats.joinsDone :
@@ -1260,31 +1232,29 @@ namespace Simulation::Lane
 			{
 				if (g_overlapPass && g_step.load(std::memory_order_acquire) && g_stepAsync.load(std::memory_order_acquire)) {
 					// Async: only list 4's rows before Cell animations; Cell animations itself started the tail.
-					const auto start = NowNs();
+					const auto start = Util::SteadyNowNs();
 					g_preStep.wait(0, std::memory_order_acquire);
-					g_stats.list4WaitNs.fetch_add(NowNs() - start, std::memory_order_relaxed);
+					g_stats.list4WaitNs.fetch_add(Util::SteadyNowNs() - start, std::memory_order_relaxed);
 					g_stats.steps.fetch_add(1, std::memory_order_relaxed);
 					// At a capped rate list 4 may already have ended in the update-rate cap's wait.
 					RunHead(false);
 					return true;
 				}
 				if (g_overlapPass && g_step.load(std::memory_order_acquire)) {
-					const auto start = NowNs();
+					const auto start = Util::SteadyNowNs();
 					g_list4Done.wait(0, std::memory_order_acquire);
-					const auto list4 = NowNs();
+					const auto list4 = Util::SteadyNowNs();
 					{
 						// Lists 4 is done and list 5 has not begun: the head jobs in their place, with the lane step's time still in the globals.
 						const AsJobThread asJob;
-						if (!(g_debug & 4)) {
-							JobStub<kGarbage>::func(nullptr);
-							JobStub<kRefMovement>::func(nullptr);
-							JobStub<kHavokReset>::func(nullptr);
-						}
+						JobStub<kGarbage>::func(nullptr);
+						JobStub<kRefMovement>::func(nullptr);
+						JobStub<kHavokReset>::func(nullptr);
 					}
 					g_stats.list4WaitNs.fetch_add(list4 - start, std::memory_order_relaxed);
-					g_stats.headNs.fetch_add(NowNs() - list4, std::memory_order_relaxed);
+					g_stats.headNs.fetch_add(Util::SteadyNowNs() - list4, std::memory_order_relaxed);
 					g_stats.steps.fetch_add(1, std::memory_order_relaxed);
-					g_releaseNs.store(NowNs(), std::memory_order_relaxed);
+					g_releaseNs.store(Util::SteadyNowNs(), std::memory_order_relaxed);
 					g_lastWriterEndNs.store(0, std::memory_order_relaxed);
 					// Before the release: a writer of list 5 must see the tail outstanding.
 					g_outstanding.store(true, std::memory_order_release);
@@ -1481,20 +1451,14 @@ namespace Simulation::Lane
 
 			bool Install(std::uintptr_t a_mainUpdate)
 			{
-				g_mainThread = ::GetCurrentThreadId();
-				g_cave.mainThread = g_mainThread;
-				g_switch = !Switches::Off("CS_SIM_LANE_OVERLAP");
-				g_debug = Switches::Number("CS_SIM_LANE_OVERLAP_DEBUG", 0);
-				if (!g_switch) {
-					logger::info("[Lane] tail: CS_SIM_LANE_OVERLAP=0, the lane step is joined inside the lane pass");
-					return false;
-				}
-				// With few CPUs the tail takes them from the main, render and copy group threads, and the main rate fell (rw-b5c.md, 4 CPUs:
-				// 84-87 against 112 main iterations a second at 80 bandits). Below 8 the lane stays multiplexed unless forced.
+				// The caves compare thread ids directly. Install runs on the main thread.
+				g_cave.mainThread = ::GetCurrentThreadId();
+				// With few CPUs the tail takes them from the main, render and copy group threads, and the main rate falls (rw-b5c.md, 4 CPUs:
+				// 84-87 against 112 main iterations a second at 80 bandits). Below 8 the lane stays multiplexed.
 				DWORD_PTR processMask = 0, systemMask = 0;
 				const auto cpus = ::GetProcessAffinityMask(::GetCurrentProcess(), &processMask, &systemMask) ? std::popcount(static_cast<std::uint64_t>(processMask)) : 0;
-				if (cpus < kMinCpus && !Switches::EqualsNoCase("CS_SIM_LANE_OVERLAP", "force")) {
-					logger::info("[Lane] tail: {} CPUs (fewer than {}); the lane step is joined inside the lane pass (CS_SIM_LANE_OVERLAP=force overlaps anyway)", cpus, kMinCpus);
+				if (cpus < kMinCpus) {
+					logger::info("[Lane] tail: {} CPUs (fewer than {}); the lane step is joined inside the lane pass", cpus, kMinCpus);
 					return false;
 				}
 				if (!RenderGraph::Engine::Native::Requested()) {
@@ -1504,10 +1468,7 @@ namespace Simulation::Lane
 				// The Havok world's frame delta: SetFrameDelta (SE 76017 / AE 77850) starts movaps xmm3,xmm0; xorps xmm2,xmm2; movss [rip+d],xmm3.
 				const auto setFrameDelta = REL::RelocationID(76017, 77850).address();
 				static constexpr std::uint8_t kHead[] = { 0x0F, 0x28, 0xD8, 0x0F, 0x57, 0xD2, 0xF3, 0x0F, 0x11, 0x1D };
-				if (std::memcmp(reinterpret_cast<const void*>(setFrameDelta), kHead, sizeof(kHead)) != 0) {
-					logger::error("[Lane] tail: bhkWorld::SetFrameDelta is not the engine's code; the lane is not overlapped");
-					return false;
-				}
+				RenderGraph::Engine::CodeCheck::RequireBytes("simulation lane", "bhkWorld::SetFrameDelta", setFrameDelta, kHead);
 				g_havokFrameDelta = reinterpret_cast<float*>(setFrameDelta + 14 + *reinterpret_cast<const std::int32_t*>(setFrameDelta + 10));
 				// Every call site first.
 				const auto at = [](int a_seFn, std::ptrdiff_t a_seOff, int a_aeFn, std::ptrdiff_t a_aeOff) { return At(a_seFn, a_seOff, a_aeFn, a_aeOff); };
@@ -1516,27 +1477,23 @@ namespace Simulation::Lane
 				const auto nrsLists = at(38133, 0x177, 39089, 0x18F);
 				const auto nrsPostAi = at(38133, 0x1C5, 39089, 0x1DD);
 				const auto housekeeping = a_mainUpdate + REL::Relocate(0x44E, 0x7F6);
-				const auto callsTo = [](std::uintptr_t a_site, std::uintptr_t a_target) {
-					return *reinterpret_cast<const std::uint8_t*>(a_site) == 0xE8 && a_site + 5 + *reinterpret_cast<const std::int32_t*>(a_site + 1) == a_target;
-				};
-				if (!callsTo(reset, REL::RelocationID(68163, 69510).address()) || !callsTo(uiGate, REL::RelocationID(34551, 35406).address()) ||
-					!callsTo(nrsLists, REL::RelocationID(40370, 41384).address()) || !callsTo(nrsPostAi, REL::RelocationID(35586, 36592).address()) ||
-					*reinterpret_cast<const std::uint8_t*>(housekeeping) != 0xE8) {
-					logger::error("[Lane] tail: a call site is not the engine's code (another plugin patched it); the lane is not overlapped");
-					return false;
-				}
+				namespace Check = RenderGraph::Engine::CodeCheck;
+				Check::RequireCall("simulation lane", "Main::Update's stage reset", reset, REL::RelocationID(68163, 69510).address());
+				Check::RequireCall("simulation lane", "Main::Update's UI gate", uiGate, REL::RelocationID(34551, 35406).address());
+				Check::RequireCall("simulation lane", "Non render-safe AI's lists", nrsLists, REL::RelocationID(40370, 41384).address());
+				Check::RequireCall("simulation lane", "Non render-safe AI's post AI", nrsPostAi, REL::RelocationID(35586, 36592).address());
+				Check::RequireOpcode("simulation lane", "Main::Update's housekeeping", housekeeping, 0xE8);
 				// Async (havokasync.md) needs Main::Update's TexcoordOffset flip (SE +0x210 / AE +0x227, `xor dword [rip+d], 1` under the
 				// unpaused test) to be CS's: the tail's controllers pick the buffer to write from the index, beside the passes that flip it.
-				g_async = Physics::GetSplit() == Physics::Split::Async;
+				g_async = Physics::QueueOn();
 				const auto flip = a_mainUpdate + REL::Relocate(0x210, 0x227);
 				if (g_async) {
 					const auto* b = reinterpret_cast<const std::uint8_t*>(flip);
 					const auto target = flip + 7 + *reinterpret_cast<const std::int32_t*>(flip + 2);
 					if (b[0] != 0x83 || b[1] != 0x35 || b[6] != 0x01 ||
-						target != reinterpret_cast<std::uintptr_t>(&RE::BSShaderManager::State::GetSingleton().textureTransformCurrentBuffer)) {
-						logger::error("[Lane] tail: Main::Update's texture transform flip is not the engine's code; CS_HAVOK_SPLIT=async acts as queue");
-						g_async = false;
-					}
+						target != reinterpret_cast<std::uintptr_t>(&RE::BSShaderManager::State::GetSingleton().textureTransformCurrentBuffer))
+						RenderGraph::Fatal("simulation lane", fmt::format("Main::Update's texture transform flip at {:#x} is not the engine's code; another plugin may have patched it",
+																  RenderGraph::Engine::CodeCheck::Offset(flip)));
 				}
 				// The step time is SetFrameDelta's other store, just below the frame delta (AE 0x14202c688 / 0x14202c68c, SE 0x141e083a8 / ac),
 				// and the psi-step size just above it (AE 0x14202c690, SE 0x141e083b0).
@@ -1579,7 +1536,7 @@ namespace Simulation::Lane
 					static constexpr std::uint8_t kNops[7] = { 0x0F, 0x1F, 0x80, 0x00, 0x00, 0x00, 0x00 };
 					REL::safe_write(flip, kNops, sizeof(kNops));
 					g_flipPatched = true;
-					logger::info("[Lane] tail: CS_HAVOK_SPLIT=async: the Havok step, Ragdoll post physics and list 4's later rows run in the tail; VM render-safe and IO at the join");
+					logger::info("[Lane] tail: async: the Havok step, Ragdoll post physics and list 4's later rows run in the tail; VM render-safe and IO at the join");
 				}
 				RenderGraph::Engine::MainTick::SetWaitHook(&WaitHook, &Busy, &IdleJoin);
 				::Testing::RegisterExitReport([] { logger::info("{}", StatsLine()); });
@@ -1627,16 +1584,12 @@ namespace Simulation::Lane
 			g_accGame += g_pass.mainGame;
 			g_accReal += g_pass.mainReal;
 			const float period = 1.0f / static_cast<float>(GetRate());
-			if (g_resetRule) {
-				g_pass.lane = g_accReal + 0.5f * g_pass.mainReal >= period || g_accReal >= kForceStepSeconds;
-			} else {
-				// The pass's own delta is the best guess of its length: it steps when its end is nearer the grid point than the next pass's.
-				g_phase += g_pass.mainReal;
-				g_pass.lane = g_phase + 0.5f * g_pass.mainReal >= period || g_accReal >= kForceStepSeconds;
-				if (g_pass.lane) {
-					// After a long pass the grid does not catch up with a burst of steps: at most half a period stays owed.
-					g_phase = std::clamp(g_phase - period, -0.5f * period, 0.5f * period);
-				}
+			// The pass's own delta is the best guess of its length: it steps when its end is nearer the grid point than the next pass's.
+			g_phase += g_pass.mainReal;
+			g_pass.lane = g_phase + 0.5f * g_pass.mainReal >= period || g_accReal >= kForceStepSeconds;
+			if (g_pass.lane) {
+				// After a long pass the grid does not catch up with a burst of steps: at most half a period stays owed.
+				g_phase = std::clamp(g_phase - period, -0.5f * period, 0.5f * period);
 			}
 			g_mainOnly = !g_pass.lane;
 			g_overlapPass = g_pass.lane && Tail::g_available;
@@ -1921,8 +1874,6 @@ namespace Simulation::Lane
 						Tail::Join(Tail::JoinReason::Other);
 					}
 				}
-				if ((Tail::g_debug & 1) && Tail::g_outstanding.load(std::memory_order_acquire))
-					Tail::Join(Tail::JoinReason::Other);
 				Player3D();
 				// Without the engine's frame-time smoothing: it drops the longest of the last samples, and decoupled passes alternate
 				// short main-only passes with longer lane passes, so the smoothed deltas would sum to less than the wall clock.
@@ -1997,16 +1948,17 @@ namespace Simulation::Lane
 		HitProbe g_hitProbe;
 		bool g_probing = false;
 
+		/** @brief CS_SIM_LANE, a test override of the menu's mode: lockstep or decoupled. Any other value is fatal. */
 		Mode ModeFromEnvironment(Mode a_fallback)
 		{
 			const auto value = Switches::Value("CS_SIM_LANE");
-			if (value == "lockstep")
-				return Mode::Lockstep;
-			if (value == "decoupled")
-				return Mode::Decoupled;
-			if (!value.empty())
-				logger::warn("[Lane] CS_SIM_LANE={} is not lockstep or decoupled; ignored", value);
-			return a_fallback;
+			if (value.empty())
+				return a_fallback;
+			if (value != "lockstep" && value != "decoupled")
+				RenderGraph::Fatal("simulation lane", fmt::format("CS_SIM_LANE={} is not lockstep or decoupled", value));
+			static std::once_flag logged;
+			std::call_once(logged, [&] { logger::info("[Lane] CS_SIM_LANE={} overrides the menu's mode", value); });
+			return value == "lockstep" ? Mode::Lockstep : Mode::Decoupled;
 		}
 	}
 
@@ -2027,8 +1979,12 @@ namespace Simulation::Lane
 
 	void SetRate(std::uint32_t a_rate) noexcept
 	{
-		if (const auto value = Switches::Value("CS_SIM_LANE_RATE"); !value.empty())
+		// CS_SIM_LANE_RATE, a test override of the menu's rate.
+		if (const auto value = Switches::Value("CS_SIM_LANE_RATE"); !value.empty()) {
 			a_rate = static_cast<std::uint32_t>(std::strtoul(std::string(value).c_str(), nullptr, 10));
+			static std::once_flag logged;
+			std::call_once(logged, [&] { logger::info("[Lane] CS_SIM_LANE_RATE={} overrides the menu's rate", value); });
+		}
 		g_rate.store(std::clamp(a_rate, kRateMin, kRateMax), std::memory_order_relaxed);
 	}
 
@@ -2046,8 +2002,7 @@ namespace Simulation::Lane
 
 	void BeforePresent()
 	{
-		static const bool early = !Switches::Off("CS_PRESENT_RELEASE");
-		if (!early || !g_pass.active || !g_pass.lane || RenderGraph::Engine::Native::Active() || !::FrameAnchors::IsMainThread())
+		if (!g_pass.active || !g_pass.lane || RenderGraph::Engine::Native::Active() || !::FrameAnchors::IsMainThread())
 			return;
 		// SetJobTaskEvent (SE 68165 / AE 69514) on the main thread sets its own set's event: 1:9, as Main::DrawFrame does after the present.
 		using SetJobTaskEvent = void (*)(std::uint32_t);
@@ -2159,11 +2114,8 @@ namespace Simulation::Lane
 		g_complex = reinterpret_cast<std::uint32_t*>(REL::RelocationID(516932, 403438).address());
 		SetMode(GetMode());
 		SetRate(GetRate());
-		if (REL::Module::IsVR())
-			return;
-		const auto version = REL::Module::get().version();
-		if (version != REL::Version(1, 6, 1170, 0) && version != REL::Version(1, 5, 97, 0)) {
-			logger::info("[Lane] runtime {} is not AE 1.6.1170 or SE 1.5.97: the lane stays in lockstep", version.string());
+		if (!Util::Runtime::Checked()) {
+			logger::info("[Lane] runtime {} is not AE 1.6.1170 or SE 1.5.97: the lane stays in lockstep", REL::Module::get().version().string());
 			return;
 		}
 
@@ -2208,15 +2160,12 @@ namespace Simulation::Lane
 		const Site playerEquips{ At(38133, 0x196, 39089, 0x1AE), 0xE8, "Non render-safe AI's player equips" };
 		const Site player3DWait{ At(39446, 0xA1, 40522, 0xA1), 0xE8, "the player 3D update's stage wait" };
 
-		bool ok = true;
 		for (const auto& site : { clear, start, player, trees, w1, projectiles, hazards, casters, imageSpace, splatter, interfaceEffects, grid, tempEffects, finishProjectiles,
 				 tempNodes, timeManager, playerAnim, playerMove, player3D, playerEquips, player3DWait })
-			ok = Opcode(site.at, site.op, site.name) && ok;
+			Opcode(site.at, site.op, site.name);
 		for (const auto& site : lists)
 			if (site.at)
-				ok = Opcode(site.at, site.op, site.name) && ok;
-		if (!ok)
-			return;
+				Opcode(site.at, site.op, site.name);
 
 		stl::write_thunk_call<ClearLists>(clear.at);
 		stl::write_thunk_call<LaneCall<0>>(start.at);
@@ -2251,11 +2200,11 @@ namespace Simulation::Lane
 		stl::write_thunk_call<PlayerInChain<3>>(playerEquips.at);
 		stl::write_thunk_call<Player3DWait>(player3DWait.at);
 		g_groundHold = !Switches::Off("CS_SIM_LANE_GROUND");
-		if (const auto rootMotion = At(39446, 0x21, 40522, 0x21); g_groundHold && Opcode(rootMotion, 0xE8, "the player 3D update's root motion"))
+		if (g_groundHold) {
+			const auto rootMotion = At(39446, 0x21, 40522, 0x21);
+			Opcode(rootMotion, 0xE8, "the player 3D update's root motion");
 			stl::write_thunk_call<PlayerRootMotion>(rootMotion);
-		else
-			g_groundHold = false;
-		g_resetRule = Switches::EqualsNoCase("CS_SIM_LANE_STEP", "reset");
+		}
 		// First at the frame-job wait: the deferred time manager must run before the per-iteration sky and grass jobs read the delta.
 		if (!RenderGraph::Engine::MainTick::AddFirst("the simulation lane's sync point", AtFrameJobsJoined)) {
 			logger::error("[Lane] the frame-job wait is not hooked; the lane stays in lockstep");
@@ -2265,8 +2214,8 @@ namespace Simulation::Lane
 		::Testing::RegisterExitReport([] { logger::info("{}", StatsLine()); });
 		Tail::g_available = Tail::Install(REL::RelocationID(35565, 36564).address());
 		logger::info("[Lane] installed: {} at {} Hz; Main::Update split into the main iteration and the lane step (hooks pass through in lockstep); "
-					 "steps on a {} rule",
-			GetMode() == Mode::Decoupled ? "decoupled" : "lockstep", GetRate(), g_resetRule ? "reset" : "fixed grid");
+					 "steps on a fixed grid",
+			GetMode() == Mode::Decoupled ? "decoupled" : "lockstep", GetRate());
 	}
 
 	void OnDataLoaded()

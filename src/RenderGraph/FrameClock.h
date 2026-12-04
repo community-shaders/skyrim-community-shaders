@@ -9,7 +9,7 @@ class RenderGraphRuntime;
 namespace RenderGraph
 {
 	/**
-	* @brief The one frame clock (cleanup plan A10, B12), a static facade over CS's org::async::FrameClock. RenderGraphRuntime owns
+	* @brief The one frame clock, a static facade over CS's org::async::FrameClock. RenderGraphRuntime owns
 	* it and moves it. Everyone else only reads it.
 	*
 	* - beginFrame moves at each Renderer::Begin, before the frame driver's OnBegin, so Begin reads the frame it starts. 0 before

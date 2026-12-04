@@ -9,7 +9,7 @@
 #include <string_view>
 
 /**
-* @brief Observed state with no owner yet, as a frame variable (cleanup plan B2, an interim).
+* @brief Observed state with no owner yet, as a frame variable.
 *
 * A feature that reads something outside CS each frame (the effects an engine manager made, a chain's order) writes it here
 * where it sees it. A change raises one variable event, so the next revision carries it. A declaration depends on Var() and its

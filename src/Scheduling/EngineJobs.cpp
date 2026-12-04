@@ -5,6 +5,10 @@
 #include "RenderGraph/Fatal.h"
 #include "StallProbe.h"
 #include "Testing/Testing.h"
+#include "Utils/Hash.h"
+#include "Utils/Align.h"
+#include "Utils/Runtime.h"
+#include "RenderGraph/Engine/CodeCheck.h"
 
 // Addresses and layouts: docs/development/plans/sched-p3.md (Ghidra, AE 1.6.1170 and SE 1.5.97). The task dispatch and the wait:
 // docs/development/plans/sched-p3b.md.
@@ -151,13 +155,7 @@ namespace Scheduling::EngineJobs
 		bool g_installed = false;
 
 		/** @brief Whether this runtime's job sites are known (AE 1.6.1170 and SE 1.5.97, not VR): Install takes the job lists over there. */
-		bool Supported()
-		{
-			if (REL::Module::IsVR())
-				return false;
-			const auto version = REL::Module::get().version();
-			return version == REL::Version(1, 6, 1170, 0) || version == REL::Version(1, 5, 97, 0);
-		}
+		bool Supported() { return Util::Runtime::Checked(); }
 
 		// The render-safe barrier. The serving lists are resolved once at kDataLoaded: list 1 counts the frame-job updates, list 4's
 		// entries before "Wait For Shadow Culling" make the barrier. Only the serving thread begins them.
@@ -178,7 +176,7 @@ namespace Scheduling::EngineJobs
 		[[noreturn]] void Fail(std::string_view a_why) { RenderGraph::Fatal("engine jobs", a_why); }
 
 		// Fibonacci hashing: the product's top 12 bits.
-		std::size_t Hash(const List* a_list) { return static_cast<std::size_t>((reinterpret_cast<std::uintptr_t>(a_list) * 0x9E3779B97F4A7C15ull) >> 52); }
+		std::size_t Hash(const List* a_list) { return static_cast<std::size_t>(Util::FibonacciHash(reinterpret_cast<std::uintptr_t>(a_list), 12)); }
 
 		Slot* Find(const List* a_list)
 		{
@@ -572,7 +570,7 @@ namespace Scheduling::EngineJobs
 
 		/**
 		* @brief JobList::Finish's wait (Wait, replaced whole). A host thread (a job waiting on a list it began) runs the list's
-		* unclaimed entries itself, as a JobThread helps; any other thread, the main thread among them, runs none, as before. Then it
+		* unclaimed entries itself, as a JobThread helps; any other thread, the main thread among them, runs none. Then it
 		* blocks on the list's progress until the last signal group is done. It never runs another list's entries and never spins.
 		*/
 		void Wait(List* a_list)
@@ -753,20 +751,13 @@ namespace Scheduling::EngineJobs
 		/** @brief Fatal unless a_site is a call or jump (a_opcode) to a_target. */
 		void RequireBranch(std::string_view a_what, std::uintptr_t a_site, std::uint8_t a_opcode, std::uintptr_t a_target)
 		{
-			const auto* bytes = reinterpret_cast<const std::uint8_t*>(a_site);
-			const auto base = REL::Module::get().base();
-			if (bytes[0] != a_opcode)
-				Fail(fmt::format("{} at {:#x} is not the engine's code (byte {:#04x}, another mod patched it)", a_what, a_site - base, bytes[0]));
-			const auto target = a_site + 5 + *reinterpret_cast<const std::int32_t*>(a_site + 1);
-			if (target != a_target)
-				Fail(fmt::format("{} at {:#x} goes to {:#x}, not the engine's {:#x} (another mod patched it)", a_what, a_site - base, target - base, a_target - base));
+			RenderGraph::Engine::CodeCheck::RequireBranch("engine jobs", a_what, a_site, a_opcode, a_target);
 		}
 
 		/** @brief Fatal unless a_site holds a_bytes. */
 		void RequireBytes(std::string_view a_what, std::uintptr_t a_site, std::span<const std::uint8_t> a_bytes)
 		{
-			if (std::memcmp(reinterpret_cast<const void*>(a_site), a_bytes.data(), a_bytes.size()) != 0)
-				Fail(fmt::format("{} at {:#x} is not the engine's code (another mod patched it)", a_what, a_site - REL::Module::get().base()));
+			RenderGraph::Engine::CodeCheck::RequireBytes("engine jobs", a_what, a_site, a_bytes);
 		}
 
 		/** @brief Called by the job stub after each entry RunJobsInternal ran. Any thread. */
@@ -834,7 +825,7 @@ namespace Scheduling::EngineJobs
 			const std::array<std::uint8_t, 8> unwind = { 0x01, 0x04, 0x01, 0x00, 0x04, 0x42, 0x00, 0x00 };
 			// The unwind data must be 4-byte aligned: the block starts on 16 bytes.
 			const auto raw = reinterpret_cast<std::uintptr_t>(a_trampoline.allocate(codeSize + unwind.size() + sizeof(RUNTIME_FUNCTION) + 15));
-			auto* mem = reinterpret_cast<std::uint8_t*>((raw + 15) & ~std::uintptr_t(15));
+			auto* mem = reinterpret_cast<std::uint8_t*>(Util::AlignUp<std::uintptr_t>(raw, 16));
 			std::memcpy(mem, code.data(), codeSize);
 			std::memcpy(mem + codeSize, unwind.data(), unwind.size());
 			auto* function = reinterpret_cast<RUNTIME_FUNCTION*>(mem + codeSize + unwind.size());

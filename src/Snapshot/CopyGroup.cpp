@@ -12,6 +12,8 @@
 #include "Snapshot/SideEffects.h"
 #include "StallProbe.h"
 #include "Testing/Testing.h"
+#include "Utils/AtomicStats.h"
+#include "RenderGraph/Engine/CodeCheck.h"
 
 #include <array>
 #include <atomic>
@@ -44,15 +46,11 @@ namespace Snapshot::CopyGroup
 
 	namespace
 	{
-		std::uint64_t NowNs()
-		{
-			return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-		}
-
-		void AddMax(std::atomic<std::uint64_t>& a_sum, std::atomic<std::uint64_t>& a_max, std::uint64_t a_value)
+		/** @brief Adds a_value to a_sum and raises a_max to it. */
+		void AddSumMax(std::atomic<std::uint64_t>& a_sum, std::atomic<std::uint64_t>& a_max, std::uint64_t a_value)
 		{
 			a_sum.fetch_add(a_value, std::memory_order_relaxed);
-			for (auto max = a_max.load(std::memory_order_relaxed); a_value > max && !a_max.compare_exchange_weak(max, a_value, std::memory_order_relaxed);) {}
+			Util::AtomicMax(a_max, a_value);
 		}
 
 		struct State
@@ -136,7 +134,7 @@ namespace Snapshot::CopyGroup
 			std::vector<SyncQueue::Job> late;
 			{
 				const std::scoped_lock lock(q.lock);
-				if (q.jobs.empty() || NowNs() - q.jobs.front().queuedNs < kSyncWaitNs)
+				if (q.jobs.empty() || Util::SteadyNowNs() - q.jobs.front().queuedNs < kSyncWaitNs)
 					return;
 				late.swap(q.jobs);
 			}
@@ -160,11 +158,11 @@ namespace Snapshot::CopyGroup
 		Starts StartLocked(Group& a_group, bool a_atBarrier)
 		{
 			a_group.started = true;
-			a_group.startNs = NowNs();
+			a_group.startNs = Util::SteadyNowNs();
 			if (a_group.snapshot)
 				StallProbe::OnGroupPart(StallProbe::GroupPart::Start, static_cast<std::int64_t>(a_group.startNs), static_cast<std::int64_t>(a_group.startNs),
 					a_group.snapshot, a_atBarrier ? 1u : 0u, static_cast<std::uint32_t>(a_group.members.load(std::memory_order_relaxed)));
-			AddMax(stats.openToStartNs, stats.openToStartMaxNs, a_group.startNs - a_group.openNs);
+			AddSumMax(stats.openToStartNs, stats.openToStartMaxNs, a_group.startNs - a_group.openNs);
 			(a_atBarrier ? stats.barrierStarts : stats.atOnce).fetch_add(1, std::memory_order_relaxed);
 			return std::exchange(a_group.onStart, {});
 		}
@@ -202,17 +200,17 @@ namespace Snapshot::CopyGroup
 
 		void Complete(Group& a_group)
 		{
-			const auto completeNs = NowNs();
+			const auto completeNs = Util::SteadyNowNs();
 			// Gated, the group's end releases the engine; ungated, its seal did.
 			if (a_group.update)
 				ReleaseEngine(a_group);
-			const auto now = NowNs();
+			const auto now = Util::SteadyNowNs();
 			if (a_group.snapshot)
 				StallProbe::OnGroupPart(StallProbe::GroupPart::End, static_cast<std::int64_t>(completeNs), static_cast<std::int64_t>(now), a_group.snapshot, 0,
 					static_cast<std::uint32_t>(a_group.members.load(std::memory_order_relaxed)));
-			AddMax(stats.startToDoneNs, stats.startToDoneMaxNs, now - a_group.startNs);
+			AddSumMax(stats.startToDoneNs, stats.startToDoneMaxNs, now - a_group.startNs);
 			if (a_group.sealNs && now >= a_group.sealNs) {
-				AddMax(stats.sealToDoneNs, stats.sealToDoneMaxNs, now - a_group.sealNs);
+				AddSumMax(stats.sealToDoneNs, stats.sealToDoneMaxNs, now - a_group.sealNs);
 				stats.doneAfterSeal.fetch_add(1, std::memory_order_relaxed);
 			}
 			if (a_group.snapshot)
@@ -235,7 +233,7 @@ namespace Snapshot::CopyGroup
 			auto group = std::make_shared<Group>();
 			group->id = a_s.nextId++;
 			group->update = a_update;
-			group->openNs = NowNs();
+			group->openNs = Util::SteadyNowNs();
 			if (a_update) {
 				if (a_s.sealedInUpdate)
 					::RenderGraph::Fatal("copy group", "a game half opened a copy group after the update's group was sealed");
@@ -314,9 +312,8 @@ namespace Snapshot::CopyGroup
 			const auto wait = REL::RelocationID(68167, 69516).address();
 			static constexpr std::uint8_t kHead[] = { 0x48, 0x8B, 0x05 };
 			static constexpr std::uint8_t kTail[] = { 0x44, 0x8B, 0xC1, 0x48, 0x8B, 0x48, 0x08, 0x4A, 0x8B, 0x0C, 0xC1, 0x48, 0x85, 0xC9 };
-			const auto* bytes = reinterpret_cast<const std::uint8_t*>(wait);
-			if (std::memcmp(bytes, kHead, sizeof(kHead)) != 0 || std::memcmp(bytes + 7, kTail, sizeof(kTail)) != 0)
-				::RenderGraph::Fatal("copy group", fmt::format("WaitForJobTask at {:#x} is not the engine's code; another plugin may have patched it", wait));
+			::RenderGraph::Engine::CodeCheck::RequireBytes("copy group", "WaitForJobTask's head", wait, kHead);
+			::RenderGraph::Engine::CodeCheck::RequireBytes("copy group", "WaitForJobTask's stage lookup", wait + 7, kTail);
 			return wait + 7 + *reinterpret_cast<const std::int32_t*>(wait + 3);
 		}
 
@@ -389,9 +386,8 @@ namespace Snapshot::CopyGroup
 			const auto site = REL::RelocationID(68165, 69514).address();
 			static constexpr std::uint8_t kHead[] = { 0x8B, 0x15 };
 			static constexpr std::uint8_t kTls[] = { 0x65, 0x48, 0x8B, 0x04, 0x25, 0x58, 0x00, 0x00, 0x00 };
-			const auto* bytes = reinterpret_cast<const std::uint8_t*>(site);
-			if (std::memcmp(bytes, kHead, sizeof(kHead)) != 0 || std::memcmp(bytes + 6, kTls, sizeof(kTls)) != 0)
-				::RenderGraph::Fatal("copy group", fmt::format("SetJobTaskEvent at {:#x} is not the engine's code; another plugin may have patched it", site));
+			::RenderGraph::Engine::CodeCheck::RequireBytes("copy group", "SetJobTaskEvent's head", site, kHead);
+			::RenderGraph::Engine::CodeCheck::RequireBytes("copy group", "SetJobTaskEvent's TLS read", site + 6, kTls);
 			stl::detour_thunk<GuestStageEvent>(site);
 			if (!GuestStageEvent::func.address())
 				::RenderGraph::Fatal("copy group", "SetJobTaskEvent could not be detoured");
@@ -495,7 +491,7 @@ namespace Snapshot::CopyGroup
 		}
 		auto& q = Sync();
 		const std::scoped_lock lock(q.lock);
-		q.jobs.push_back({ a_name, std::move(a_job), NowNs() });
+		q.jobs.push_back({ a_name, std::move(a_job), Util::SteadyNowNs() });
 	}
 
 	void RunAtSyncPoint()
@@ -508,12 +504,12 @@ namespace Snapshot::CopyGroup
 		}
 		if (jobs.empty())
 			return;
-		const auto start = NowNs();
+		const auto start = Util::SteadyNowNs();
 		for (auto& job : jobs)
 			job.run();
 		q.ran.fetch_add(jobs.size(), std::memory_order_relaxed);
 		q.points.fetch_add(1, std::memory_order_relaxed);
-		AddMax(q.ns, q.maxNs, NowNs() - start);
+		AddSumMax(q.ns, q.maxNs, Util::SteadyNowNs() - start);
 	}
 
 	void Seal(std::uint32_t a_renders)
@@ -534,7 +530,7 @@ namespace Snapshot::CopyGroup
 				started = StartOrAwaitLocked(s, group, starts);
 			}
 			s.sealedInUpdate = true;
-			group->sealNs = NowNs();
+			group->sealNs = Util::SteadyNowNs();
 		}
 		if (group->snapshot)
 			StallProbe::OnGroupPart(StallProbe::GroupPart::Seal, static_cast<std::int64_t>(group->sealNs), static_cast<std::int64_t>(group->sealNs), group->snapshot, a_renders);
@@ -570,7 +566,7 @@ namespace Snapshot::CopyGroup
 			stats.joinsRunning.fetch_add(1, std::memory_order_relaxed);
 			return;
 		}
-		const auto start = NowNs();
+		const auto start = Util::SteadyNowNs();
 		// A group that does not end in 5 s is logged once with its state: a member never released, or a barrier that never came.
 		for (bool logged = false; !group->done.load(std::memory_order_acquire);) {
 			bool expected = false;
@@ -589,7 +585,7 @@ namespace Snapshot::CopyGroup
 			}
 		}
 		stats.joinWaits.fetch_add(1, std::memory_order_relaxed);
-		AddMax(stats.joinWaitNs, stats.joinWaitMaxNs, NowNs() - start);
+		AddSumMax(stats.joinWaitNs, stats.joinWaitMaxNs, Util::SteadyNowNs() - start);
 	}
 
 	bool Active()

@@ -17,7 +17,7 @@ namespace Simulation::Publication
 	{
 		constexpr std::array<const char*, kFamilies> kFamilyNames{ "actors", "objects", "scene" };
 
-		/** @brief CS_SIM_SNAPSHOT: unset or free is free, observe is observe; anything else (the retired off and read) is fatal. */
+		/** @brief CS_SIM_SNAPSHOT: unset or free is free, observe is observe (readers compare live reads with the records); anything else is fatal. */
 		Mode Read()
 		{
 			const auto value = Switches::Value("CS_SIM_SNAPSHOT");
@@ -25,9 +25,7 @@ namespace Simulation::Publication
 				return Mode::Free;
 			if (value == "observe")
 				return Mode::Observe;
-			RenderGraph::Fatal("simulation snapshot", fmt::format("CS_SIM_SNAPSHOT={} is not free or observe. The copy group's locks that off and read used are removed "
-															  "(lockremove.md); unset it",
-															  value));
+			RenderGraph::Fatal("simulation snapshot", fmt::format("CS_SIM_SNAPSHOT={} is not free or observe", value));
 			return Mode::Free;
 		}
 

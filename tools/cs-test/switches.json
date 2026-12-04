@@ -1056,65 +1056,6 @@
 			"description": "seconds without progress before the hang watchdog writes its report (default 15)"
 		},
 		{
-			"name": "CS_HAVOK_ASYNC_BLOCK",
-			"key": "cs.havok_async_block",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "test",
-			"family": "cs",
-			"description": "';'-separated DLL names; while one is loaded CS_HAVOK_SPLIT=async acts as queue (havok-design.md U-H3; default Precision and PLANCK from src/Compat, none for none; havokasync.md)"
-		},
-		{
-			"name": "CS_HAVOK_ASYNC_GATE",
-			"key": "cs.havok_async_gate",
-			"type": "enum",
-			"default": "front",
-			"choices": [
-				"front",
-				"now"
-			],
-			"kind": "test",
-			"family": "cs",
-			"description": "front (default)|now: with CS_HAVOK_SPLIT=async, the tail's Havok step starts after the next player phase ends, or as soon as none runs (havokasync.md)"
-		},
-		{
-			"name": "CS_HAVOK_KEEP_STEP_TIME",
-			"key": "cs.havok_keep_step_time",
-			"type": "bool",
-			"default": "1",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "cs",
-			"description": "0: a decoupled lane step loses the time over Havok's psi-step cap again (physics ran 20-25% slow with SSE Display Tweaks); on by default, whatever CS_HAVOK_SPLIT is (havokq.md)"
-		},
-		{
-			"name": "CS_HAVOK_LEASE",
-			"key": "cs.havok_lease",
-			"type": "enum",
-			"default": "on",
-			"choices": [
-				"on",
-				"off"
-			],
-			"kind": "test",
-			"family": "cs",
-			"description": "on (default)|off: with CS_HAVOK_SPLIT=async and Improved Camera loaded, the main tick and its HUDMenu::PostDisplay hook wait while a step runs (havok-design.md U-H2, Simulation/PhysicsCost.h); nothing waits without async"
-		},
-		{
-			"name": "CS_HAVOK_POOL",
-			"key": "cs.havok_pool",
-			"type": "enum",
-			"default": "cs",
-			"choices": [
-				"cs",
-				"engine"
-			],
-			"kind": "test",
-			"family": "cs",
-			"description": "cs (default)|engine: with CS_HAVOK_THREADS, the step's helpers are host jobs on CS's scheduler, or Havok's own hkCpuJobThreadPool threads (havokcost.md)"
-		},
-		{
 			"name": "CS_HAVOK_PROBES",
 			"key": "cs.havok_probes",
 			"type": "bool",
@@ -1122,42 +1063,7 @@
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "cs",
-			"description": "1: with CS_HAVOK_SPLIT=queue, S0's probes too (the world lock's users, keyframed drives, setters, callbacks); observe always has them (havok-design.md, havokq.md)"
-		},
-		{
-			"name": "CS_HAVOK_RAGDOLL_FANOUT",
-			"key": "cs.havok_ragdoll_fanout",
-			"type": "bool",
-			"default": "0",
-			"choices": [],
-			"kind": "test",
-			"family": "cs",
-			"description": "1: the Ragdoll animation job's per-actor loop (SE 40360 / AE 41373) runs one actor at a time on several host threads (havokcost.md)"
-		},
-		{
-			"name": "CS_HAVOK_SPLIT",
-			"key": "cs.havok_split",
-			"type": "enum",
-			"default": "async",
-			"choices": [
-				"off",
-				"observe",
-				"queue",
-				"async"
-			],
-			"kind": "test",
-			"family": "cs",
-			"description": "off|observe|queue|async (default): the Havok world split (Simulation/Physics.h, havok-design.md). observe: S0's probes only; queue: keyframed body drives and the lane step's time go through a per-step input set applied at the step's start; async: queue, and a decoupled overlapped lane step runs its Havok step, Ragdoll post physics and list 4's later rows in the tail (havokasync.md)"
-		},
-		{
-			"name": "CS_HAVOK_THREADS",
-			"key": "cs.havok_threads",
-			"type": "int",
-			"default": "0",
-			"choices": [],
-			"kind": "test",
-			"family": "cs",
-			"description": "N (1-8): the Havok world steps multithreaded (simType 3) on N threads; 0 (default) keeps the engine's single-threaded step. Changes the solver's ordering (havok-design.md U-H4, havokcost.md)"
+			"description": "1: the Havok split's probes (the world lock's users, keyframed drives, setters, callbacks; havok-design.md, havokq.md)"
 		},
 		{
 			"name": "CS_HAVOK_TIMING",
@@ -1167,7 +1073,7 @@
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "cs",
-			"description": "1: the Havok step's and the ragdoll loop's timings in the [Physics] segment tables with CS_HAVOK_SPLIT off, for baselines (havokcost.md)"
+			"description": "1: the ragdoll loop's timings in the [Physics] segment tables, for baselines (havokcost.md)"
 		},
 		{
 			"name": "CS_HAVOK_WATCH",
@@ -1218,16 +1124,6 @@
 			"kind": "diagnostic",
 			"family": "cs",
 			"description": "0: native's render thread keeps rendering at full rate while the game is deactivated (Main::SetActive(false)) instead of once every 50 ms, as the engine's loop passes (re.md)"
-		},
-		{
-			"name": "CS_NATIVE_PLACED_BUFFERS",
-			"key": "cs.native_placed_buffers",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "test",
-			"family": "cs",
-			"description": "0: native engine buffers are committed resources again, one device allocation each (move-stalls.md)"
 		},
 		{
 			"name": "CS_NVPERF_BASELINE",
@@ -1410,6 +1306,16 @@
 			"description": "native: compact ORG's device-local memory at loading screens (GraphHost::DefragmentAtIdle)"
 		},
 		{
+			"name": "CS_ORG_ENGINE_CENSUS_TAP",
+			"key": "",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "0: in graph mode a game draw outside the engine's draw functions is logged, not a tap error"
+		},
+		{
 			"name": "CS_ORG_ENGINE_CONSTANTS_LOG_FRAMES",
 			"key": "",
 			"type": "int",
@@ -1422,12 +1328,12 @@
 		{
 			"name": "CS_ORG_ENGINE_DRAW_TAP",
 			"key": "",
-			"type": "string",
-			"default": "",
+			"type": "bool",
+			"default": "0",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "org",
-			"description": ""
+			"description": "1: in graph mode an engine draw or clear that no port takes (dropped, or left on D3D11) is a tap error, not a log line"
 		},
 		{
 			"name": "CS_ORG_FOG_DEBUG",
@@ -1495,12 +1401,12 @@
 		{
 			"name": "CS_ORG_NATIVE_SYNC_PRESENT",
 			"key": "",
-			"type": "string",
-			"default": "",
+			"type": "bool",
+			"default": "0",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "org",
-			"description": ""
+			"description": "1: native: each present waits for the GPU to go idle, which tells a cross-frame memory reuse race from a GPU ordering bug"
 		},
 		{
 			"name": "CS_ORG_NATIVE_VALIDATION",
@@ -1545,12 +1451,12 @@
 		{
 			"name": "CS_ORG_PRESENT_COPY_SKIP",
 			"key": "",
-			"type": "string",
-			"default": "",
+			"type": "bool",
+			"default": "0",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "org",
-			"description": ""
+			"description": "1 (development builds): the present keeps its barriers and skips its copy to the swap chain, for timing; the screen shows garbage"
 		},
 		{
 			"name": "CS_ORG_RAW_ACCESS_CHECK",
@@ -1693,16 +1599,6 @@
 			"description": "org: ORG's allocator counts beside DXVK's memory, for the VRAM heaps and texture streaming's budget"
 		},
 		{
-			"name": "CS_PACING_EXTERNAL_LIMIT",
-			"key": "",
-			"type": "bool",
-			"default": "1",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "cs",
-			"description": "0: the engine's bLockFramerate wait and SSE Display Tweaks' FramerateLimit stay out of CS's Reflex limiter and pace on their own after the record, as before (re.md)"
-		},
-		{
 			"name": "CS_PASS_ROUNDS",
 			"key": "",
 			"type": "int",
@@ -1733,30 +1629,6 @@
 			"description": ""
 		},
 		{
-			"name": "CS_POSE_BACK",
-			"key": "cs.pose_back",
-			"type": "enum",
-			"default": "off",
-			"choices": [
-				"off",
-				"capture",
-				"redirect"
-			],
-			"kind": "diagnostic",
-			"family": "cs",
-			"description": "off (default)|capture|redirect: B4's NPC pose back copy in lockstep. capture keeps a back copy per NPC at the pose write's and the world pass's ends and copies it over the live skeleton after the frame-job wait, counting every byte that differs; redirect also makes the pose write write the back copy only, which the world pass's start copies in (Simulation/PoseBack.h, rw-b4.md)"
-		},
-		{
-			"name": "CS_POSE_BACK_PROBE",
-			"key": "cs.pose_back_probe",
-			"type": "bool",
-			"default": "0",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "cs",
-			"description": "1, with cs.pose_back on: at the sync point, every NPC's keyframed Havok bodies against their bones' world transforms of this update and the last (rw-b4.md, Q10)"
-		},
-		{
 			"name": "CS_POSE_WATCH",
 			"key": "cs.pose_watch",
 			"type": "bool",
@@ -1775,16 +1647,6 @@
 			"kind": "diagnostic",
 			"family": "cs",
 			"description": "0: Post Processing's graph chain runs Composite, Color Grading and the output copy as separate passes, for an A/B of the fused draws (#3199)"
-		},
-		{
-			"name": "CS_PRESENT_RELEASE",
-			"key": "cs.present_release",
-			"type": "bool",
-			"default": "1",
-			"choices": [],
-			"kind": "test",
-			"family": "cs",
-			"description": "0: the engine's jobs that wait for an update's draw start after its present, as before; 1 (default): in guest and d3d11 the update's copy group is sealed and stage event 9 is set right before the blocking present, so lists 4-7 run during the present's wait (guest-pacing.md)"
 		},
 		{
 			"name": "CS_PROFILER_LOG",
@@ -1917,26 +1779,6 @@
 			"description": "0: the decoupled lane leaves the player's height to the engine between lane steps (it sinks by the animation's motion and jumps back at each step: a vertical camera shake); 1 (default): on decoupled passes the player's location stays on the character controller's ground plane (shake.md)"
 		},
 		{
-			"name": "CS_SIM_LANE_OVERLAP",
-			"key": "cs.sim_lane_overlap",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "test",
-			"family": "cs",
-			"description": "0: the decoupled simulation lane joins its whole lane step inside the lane pass (rw-b5's multiplexed lane); unset (native, 8 or more CPUs): lists 5-7 of the step run beside the main passes that follow and are joined at the next lane pass (rw-b5c.md); force: also with fewer CPUs"
-		},
-		{
-			"name": "CS_SIM_LANE_OVERLAP_DEBUG",
-			"key": "cs.sim_lane_overlap_debug",
-			"type": "int",
-			"default": "0",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "cs",
-			"description": "bits, the overlapped lane's diagnostic (rw-b5c.md): 1 joins the tail at the lane pass's own tick, 2 leaves the tail's frame-delta reads on the globals, 4 leaves Garbage, Ref movement and Havok reset in list 5"
-		},
-		{
 			"name": "CS_SIM_LANE_PROBE",
 			"key": "cs.sim_lane_probe",
 			"type": "bool",
@@ -1957,19 +1799,6 @@
 			"description": "the simulation lane's rate in Hz (20-240), overriding the setting (rw-b5.md)"
 		},
 		{
-			"name": "CS_SIM_LANE_STEP",
-			"key": "cs.sim_lane_step",
-			"type": "enum",
-			"default": "grid",
-			"choices": [
-				"grid",
-				"reset"
-			],
-			"kind": "test",
-			"family": "cs",
-			"description": "grid (default): decoupled lane steps follow a fixed grid of lane periods, at the pass nearest each grid point; reset: the time since the last step against the period, then a reset (rw-b5; about 51 steps a second at 60 Hz and 150 passes) (guest-pacing.md)"
-		},
-		{
 			"name": "CS_SIM_LANE_WATCH",
 			"key": "cs.sim_lane_watch",
 			"type": "bool",
@@ -1978,16 +1807,6 @@
 			"kind": "diagnostic",
 			"family": "cs",
 			"description": "1: data breakpoints on the frame-delta globals (and the Havok world's frame delta) count which threads read them while a lane step's jobs run beside or before the main thread's wait, for the exit report (rw-b5b.md, rw-b5c.md)"
-		},
-		{
-			"name": "CS_SIM_PLUGIN_WINDOW",
-			"key": "cs.sim_plugin_window",
-			"type": "bool",
-			"default": "1",
-			"choices": [],
-			"kind": "test",
-			"family": "cs",
-			"description": "0 opens no read window for CBPC (Main::Update's entry) or HDT-SMP (the temp effects call to the capture) while they are loaded (U1, snapsim-design.md section 9)"
 		},
 		{
 			"name": "CS_SIM_SNAPSHOT",

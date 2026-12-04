@@ -417,11 +417,6 @@ namespace GpuTimingSource
 			OnEventFrames(state, dropped);
 	}
 
-	const std::vector<Frame>& CompletedFrames()
-	{
-		return Get().completed;
-	}
-
 	void StartWindow(std::string_view a_label)
 	{
 		if (!EventsOnGraph())

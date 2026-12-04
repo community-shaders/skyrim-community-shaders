@@ -17,6 +17,7 @@
 #include "RenderGraph/ImageRegistry.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/D3D.h"
+#include "RenderGraph/DxgiFormats.h"
 
 #include <ORGModuleServices/TexelEncoding.h>
 #include <OpenRenderGraph/GraphHost.h>
@@ -47,6 +48,20 @@ namespace GraphResources
 {
 	namespace
 	{
+		/** @brief What an exported texture is made of: the graph texture, its D3D11 export, and the image's handle and resting layout. */
+		struct ExportedTexture
+		{
+			std::shared_ptr<org::ExternalTextureResource> graph;
+			winrt::com_ptr<ID3D11Resource> d3d11;
+			std::uint64_t image = 0;   // the VkImage, for readers that hold DXVK's description of it
+			std::uint32_t layout = 0;  // the VkImageLayout D3D11 rests it in, which every image of its shape class rests in too
+		};
+
+		/** @brief Exports a graph texture for an owner that makes its own D3D11 views. Render thread. Empty on failure. Registers it in
+		*  ImageRegistry as made. The caller keeps the image alive while D3D11 may use it, then retires it in ImageRegistry and hands it
+		*  to ReleaseAfterD3D11. */
+		ExportedTexture ExportTexture(const ExportDesc& a_desc, const std::string& a_name);
+
 		/** @brief In graph mode a texture that could not be made is fatal, since nothing draws in its place. Its log line says why. */
 		void RequireMade(const Resource& a_resource, const std::string& a_name)
 		{
@@ -96,26 +111,16 @@ namespace GraphResources
 		{
 			if (!IsDepth(a_shape))
 				return { a_shape.format, a_shape.format, DXGI_FORMAT_UNKNOWN };
-			switch (a_shape.format) {
-			case DXGI_FORMAT_R16_TYPELESS:
-				return { DXGI_FORMAT_D16_UNORM, DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_D16_UNORM };
-			case DXGI_FORMAT_R24G8_TYPELESS:
-				return { DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_R24_UNORM_X8_TYPELESS, DXGI_FORMAT_D24_UNORM_S8_UINT };
-			case DXGI_FORMAT_R32_TYPELESS:
-				return { DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_D32_FLOAT };
-			case DXGI_FORMAT_R32G8X24_TYPELESS:
-				return { DXGI_FORMAT_D32_FLOAT_S8X24_UINT, DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, DXGI_FORMAT_D32_FLOAT_S8X24_UINT };
-			default:
-				return {};
-			}
+			// The image is made in its depth view format.
+			const auto depth = RenderGraph::DxgiFormats::DepthFormatsOf(a_shape.format);
+			return { depth.dsv, depth.srv, depth.dsv };
 		}
 
 		UINT MipCount(const Shape& a_shape)
 		{
 			if (a_shape.mips)
 				return a_shape.mips;
-			const UINT largest = (std::max)({ a_shape.width, a_shape.height, Is3D(a_shape) ? a_shape.depthOrArraySize : 1u, 1u });
-			return static_cast<UINT>(std::bit_width(largest));
+			return RenderGraph::DxgiFormats::FullMipCount(a_shape.width, a_shape.height, Is3D(a_shape) ? a_shape.depthOrArraySize : 1u);
 		}
 
 		/** @brief A PixelBuffer reads mips from one entry per slice and mip, an external texture from one entry per mip. */
@@ -339,7 +344,7 @@ namespace GraphResources
 		/** @brief 0 in the description means the whole chain, as in D3D11. */
 		UINT MipsOf(const D3D11_TEXTURE2D_DESC& a_desc)
 		{
-			return a_desc.MipLevels ? a_desc.MipLevels : static_cast<UINT>(std::bit_width((std::max)({ a_desc.Width, a_desc.Height, 1u })));
+			return a_desc.MipLevels ? a_desc.MipLevels : RenderGraph::DxgiFormats::FullMipCount(a_desc.Width, a_desc.Height);
 		}
 	}
 
@@ -594,74 +599,24 @@ namespace GraphResources
 			return { std::move(texture), std::move(d3d11), static_cast<std::uint32_t>(info.image.layout) };
 		}
 
-		/** @brief Keeps an image whose export failed for the session, since DXVK's stream may name it and nothing says when it is done. */
-		void KeepFailedExportImage(rhi::ResourcePtr a_image)
+		ExportedTexture ExportTexture(const ExportDesc& a_desc, const std::string& a_name)
 		{
-			static std::mutex mutex;
-			static auto* kept = new std::vector<rhi::ResourcePtr>;
-			const std::lock_guard lock(mutex);
-			kept->push_back(std::move(a_image));
+			auto& runtime = RenderGraphRuntime::Get();
+			if (!runtime.IsActive()) {
+				logger::warn("[ORG] {}: not exported, the render graph is not running", a_name);
+				return {};
+			}
+			rhi::ResourcePtr wrapped;
+			try {
+				return MakeExportedTexture(a_desc, a_name, RenderGraph::Engine::Native::WrapFlags::None, "GraphResources::ExportTexture", wrapped);
+			} catch (const std::exception& e) {
+				logger::error("[ORG] {}: not exported: {}", a_name, e.what());
+				// DXVK's stream may still initialize the image, so it goes once D3D11 is past this point.
+				if (wrapped)
+					runtime.ReleaseAfterD3D11(std::make_shared<rhi::ResourcePtr>(std::move(wrapped)));
+				return {};
+			}
 		}
-	}
-
-	ExportedTexture ExportTexture(const ExportDesc& a_desc, const std::string& a_name)
-	{
-		auto& runtime = RenderGraphRuntime::Get();
-		if (!runtime.IsActive()) {
-			logger::warn("[ORG] {}: not exported, the render graph is not running", a_name);
-			return {};
-		}
-		rhi::ResourcePtr wrapped;
-		try {
-			return MakeExportedTexture(a_desc, a_name, RenderGraph::Engine::Native::WrapFlags::None, "GraphResources::ExportTexture", wrapped);
-		} catch (const std::exception& e) {
-			logger::error("[ORG] {}: not exported: {}", a_name, e.what());
-			// DXVK's stream may still initialize the image, so it goes once D3D11 is past this point.
-			if (wrapped)
-				runtime.ReleaseAfterD3D11(std::make_shared<rhi::ResourcePtr>(std::move(wrapped)));
-			return {};
-		}
-	}
-
-	EngineExport ExportForEngine(const ExportDesc& a_desc, std::string a_name, RenderGraph::Engine::Native::WrapFlags a_flags)
-	{
-		if (!RenderGraphRuntime::Get().IsActive())
-			throw std::runtime_error(fmt::format("{}: not exported, the render graph is not running", a_name));
-		rhi::ResourcePtr wrapped;
-		ExportedTexture exported;
-		try {
-			exported = MakeExportedTexture(a_desc, a_name, a_flags, "GraphResources::ExportForEngine", wrapped);
-		} catch (const std::exception& e) {
-			if (wrapped)
-				KeepFailedExportImage(std::move(wrapped));
-			throw std::runtime_error(fmt::format("{}: not exported: {}", a_name, e.what()));
-		}
-		const bool native = RenderGraph::Engine::Native::Active();
-		// DXVK may still run the wrap's zero fill after the export is dropped, so the wrap keeps the image.
-		if (!native)
-			(void)RenderGraph::Engine::Tripwire::AttachGraphResource(exported.d3d11.get(), exported.graph);
-		// A deferred native wrap left the image Undefined, so its first use discards rather than reads a layout it never had.
-		const bool deferred =
-			(static_cast<std::uint32_t>(a_flags) & static_cast<std::uint32_t>(RenderGraph::Engine::Native::WrapFlags::DeferInitialize)) != 0;
-		if (native && deferred)
-			exported.graph->SeedInitialLayout(rhi::ResourceLayout::Undefined);
-		Util::SetResourceName(exported.d3d11.get(), "%s", a_name.c_str());
-		EngineExport result;
-		result.graph = std::move(exported.graph);
-		result.d3d11 = std::move(exported.d3d11);
-		result.image = exported.image;
-		return result;
-	}
-
-	void Retire(EngineExport&& a_export)
-	{
-		EngineExport retired = std::move(a_export);
-		// No lookup finds the image after this, though frames may still finish with it.
-		RenderGraph::ImageRegistry::Retire(retired.graph.get());
-		// The D3D11 side goes first, as in Resource::Reset. The image goes once D3D11's last use is done.
-		retired.d3d11 = nullptr;
-		if (retired.graph)
-			RenderGraphRuntime::Get().ReleaseAfterD3D11(std::move(retired.graph));
 	}
 
 	namespace
@@ -725,7 +680,7 @@ namespace GraphResources
 			return false;
 		try {
 			// A version may change the slice count only through a revision that switches in graphs built for it (ORG array-size
-			// versions). A join publishes at once, so another slice count is a new slot, as before.
+			// versions). A join publishes at once, so another slice count is a new slot.
 			const auto previous = a_previous ? a_previous->CurrentResource() : nullptr;
 			const bool sameSlices = previous && previous->GetArraySize() == image->GetArraySize();
 			if (a_previous && a_sameShape && !sameSlices)
@@ -774,7 +729,7 @@ namespace GraphResources
 			return;
 		if (a_graph._resolverMap.contains(id))
 			RenderGraph::Fatal(fmt::format("registering {} with a graph", name), "a versioned slot is registered under its id");
-		// The same twin from two clients is one registration. Another resource under the name is fatal (cleanup plan A12).
+		// The same twin from two clients is one registration. Another resource under the name is fatal.
 		if (const auto registered = a_graph.RegisteredResource(id)) {
 			if (registered != graph)
 				RenderGraph::Fatal(fmt::format("registering {} with a graph", name), fmt::format("{} is registered under its id", registered->GetName()));
@@ -1223,7 +1178,7 @@ namespace GraphResources
 	{
 		UINT TwinMipsOf3D(const D3D11_TEXTURE3D_DESC& a_desc)
 		{
-			return a_desc.MipLevels ? a_desc.MipLevels : static_cast<UINT>(std::bit_width((std::max)({ a_desc.Width, a_desc.Height, a_desc.Depth, 1u })));
+			return a_desc.MipLevels ? a_desc.MipLevels : RenderGraph::DxgiFormats::FullMipCount(a_desc.Width, a_desc.Height, a_desc.Depth);
 		}
 	}
 

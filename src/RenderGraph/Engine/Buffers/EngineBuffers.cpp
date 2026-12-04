@@ -16,6 +16,7 @@
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/UndeclaredAccess.h"
+#include "Utils/Align.h"
 
 #include <OpenRenderGraph/GraphHost.h>
 #include <Render/ResourceUseDeclaration.h>
@@ -37,7 +38,7 @@ namespace RenderGraph::Engine::Buffers
 		namespace
 		{
 			/** @brief Raw views load whole words, so a buffer is a whole number of them. */
-			UINT WholeWords(UINT a_bytes) { return (a_bytes + 3) & ~3u; }
+			UINT WholeWords(UINT a_bytes) { return Util::AlignUp<UINT>(a_bytes, 4); }
 
 			/** @brief The D3D11 buffer over a graph buffer. A failure is fatal. */
 			winrt::com_ptr<ID3D11Buffer> Wrap(RenderGraphRuntime& a_runtime, org::Buffer& a_buffer, const D3D11_BUFFER_DESC& a_desc)

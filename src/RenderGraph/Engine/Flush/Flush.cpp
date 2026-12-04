@@ -347,10 +347,10 @@ namespace RenderGraph::Engine::Flush
 			return on;
 		}
 
-		/** @brief Whether a game draw outside every draw function is a tap error. CS_ORG_ENGINE_DRAW_TAP=0 turns it off. */
+		/** @brief Whether a game draw outside every draw function is a tap error. On by default; CS_ORG_ENGINE_CENSUS_TAP=0 turns it off. */
 		bool EngineCensusTap()
 		{
-			static const bool on = !Switches::Off("CS_ORG_ENGINE_DRAW_TAP");
+			static const bool on = !Switches::Off("CS_ORG_ENGINE_CENSUS_TAP");
 			return on;
 		}
 
@@ -508,7 +508,7 @@ namespace RenderGraph::Engine::Flush
 		MainTick::Add("Engine draw census", [] { Tick(); });
 		config.installed = true;
 		logger::info("[ORG] engine draws: the engine's context keeps binds and drops draws (graph mode), reports every {} frames", kReportFrames);
-		logger::info("[ORG] engine draws: a dropped engine draw is {}, and a game draw outside the draw functions is {} (CS_ORG_ENGINE_DRAW_TAP=1 or 0)",
+		logger::info("[ORG] engine draws: a dropped engine draw is {}, and a game draw outside the draw functions is {} (CS_ORG_ENGINE_DRAW_TAP=1, CS_ORG_ENGINE_CENSUS_TAP=0)",
 			EngineDrawTap() ? "an EngineDraw tap error" : "logged", EngineCensusTap() ? "an EngineDraw tap error" : "logged");
 	}
 

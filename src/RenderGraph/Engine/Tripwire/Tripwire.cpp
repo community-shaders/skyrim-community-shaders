@@ -486,9 +486,12 @@ namespace RenderGraph::Engine::Tripwire
 		Detail::nativeServices.store(&s_services, std::memory_order_release);
 	}
 
-	bool NativeServicesInstalled()
+	namespace
 	{
-		return Detail::nativeServices.load(std::memory_order_acquire) != nullptr;
+		bool NativeServicesInstalled()
+		{
+			return Detail::nativeServices.load(std::memory_order_acquire) != nullptr;
+		}
 	}
 
 	bool IsOwnCode(const void* a_address)

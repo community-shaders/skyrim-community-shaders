@@ -47,6 +47,7 @@
 #include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/Async/Retirement.h"
 #include "RenderGraph/PipelineVersions.h"
+#include "Utils/Align.h"
 #include <ORGModuleServices/BackingPool.h>
 #include <ORGModuleServices/PipelineRegistry.h>
 #if defined(ORG_MODULE_SERVICES_HAS_DXC)
@@ -160,7 +161,7 @@ namespace
 		getProperties2(a_physicalDevice, &properties);
 		const VkDeviceSize bytes = VkDeviceSize(kDxvkSamplerPoolSize) * descriptorBuffer.samplerDescriptorSize;
 		const VkDeviceSize alignment = std::max<VkDeviceSize>(descriptorBuffer.descriptorBufferOffsetAlignment, 1);
-		return (bytes + alignment - 1) / alignment * alignment;
+		return Util::AlignUp(bytes, alignment);
 	}
 
 	// The binding requirements BasicRHI checks the device with. Negotiation and adoption must use the same ones.
@@ -1857,8 +1858,6 @@ bool RenderGraphRuntime::Initialize()
 			state->queueSubmit2 = getDeviceProcAddr ? reinterpret_cast<PFN_vkQueueSubmit2>(getDeviceProcAddr(info.device, "vkQueueSubmit2")) : nullptr;
 			if (!state->queueSubmit2)
 				return disable("DXVK's Vulkan device has no vkQueueSubmit2");
-			if (!state->lockQueueSubmissions)
-				return disable("DXVK has no dxvkLockQueueSubmissions (an older DXVK build)");
 			state->deviceProcAddr = getDeviceProcAddr;
 			state->adoptedDevice = info.device;
 			adopt.submissionHooks.submit = &Impl::Submit;
@@ -1884,7 +1883,7 @@ bool RenderGraphRuntime::Initialize()
 			// taken by DXVK's own transfer queue, or no compute-only family, it exports none. Without one the compute kind aliases
 			// the graphics queue, and ORG folds its passes into the graphics slot (QueueRegistry::PhysicalSlot).
 			// The compute queue's work may wait for stream points DXVK has not submitted yet, so nothing may wait for the whole
-			// device while holding DXVK's submissions back (perf3-fg.md).
+			// device while holding DXVK's submissions back.
 			const bool takeCompute = info.computeQueue != VK_NULL_HANDLE;
 			// Graph copies move off DXVK's stream to DXVK's spare transfer-only queue. Never the compute queue, where a copy waits
 			// behind a running dispatch, and never the uploader's: a batch waiting there on the GPU would hold back the uploader's
@@ -1934,7 +1933,7 @@ bool RenderGraphRuntime::Initialize()
 			(void)(*state->device)->OpenPipelineCache(path.c_str());
 	}
 	// CS_SUBMIT_TRACE=<file> turns on BasicRHI's submission trace before any list is recorded, so every kept list is named.
-	if (char path[8]{}; GetEnvironmentVariableA("CS_SUBMIT_TRACE", path, sizeof(path)))
+	if (Switches::IsSet("CS_SUBMIT_TRACE"))
 		rhi::submittrace::Enable(true);
 	if ((*state->device)->CreateTimeline(state->nativeTimelines, 0, "CS native timeline lookup") != rhi::Result::Ok || !state->nativeTimelines)
 		return disable("BasicRHI could not create a timeline on DXVK's Vulkan device");
@@ -2018,7 +2017,7 @@ bool RenderGraphRuntime::Initialize()
 		return disable(std::string("graph host creation failed: ") + e.what());
 	}
 
-	if (state->setTeardownCallback)
+	if (!state->native)
 		state->setTeardownCallback(&Impl::OnDxvkTeardown, nullptr);
 	// CS_ORG_RECORDING_TIMESTAMPS also times the recordings kept across frames. Native stages are all kept recordings,
 	// so without it they report nothing while GPU timings are collected.
@@ -2044,7 +2043,7 @@ bool RenderGraphRuntime::Initialize()
 		OnEpochFailed(a_failure.epoch, a_failure.keptGraph, a_failure.error);
 	});
 	// Every graph build pins the pipeline versions its recordings bind, so a shader reload never changes what a graph or a kept
-	// recording binds (cleanup plan A4). The revision that carries a reload's ShaderGeneration adopts the rebuilt graphs.
+	// recording binds. The revision that carries a reload's ShaderGeneration adopts the rebuilt graphs.
 	RenderGraph::PipelineVersions::Attach(*state->host);
 	RenderGraph::PipelineVersions::Install();
 	// The frame anchors' passes, before any graph is built (so adding the extension rebuilds nothing).
@@ -2118,7 +2117,7 @@ bool RenderGraphRuntime::Initialize()
 	impl = std::move(state);
 	disabledReason.clear();
 	// Guest mode: DXVK's moves of the pinless imports reach ORG's relocation service through this source.
-	if (!impl->native && impl->trackResources)
+	if (!impl->native)
 		RenderGraph::Relocation::DxvkSource::Install();
 	if (impl->native) {
 		logger::info("[ORG] Render graph runs natively on BasicRHI's {} device; submissions go to its queues directly",
@@ -2168,7 +2167,7 @@ bool RenderGraphRuntime::Initialize()
 	if ((*impl->device)->QueryFeatureInfo(&indirect.header) == rhi::Result::Ok) {
 		logger::info("[ORG] Indirect commands: generated commands {}, index buffer arguments {}, pipeline sets {} (up to {} pipelines); game resource imports {}",
 			indirect.constantArguments, indirect.indexBufferArguments, indirect.pipelineSets, indirect.maxPipelineSetCount,
-			impl->native ? "native" : impl->trackResources ? "pinless (relocations followed)" : "pinned");
+			impl->native ? "native" : "pinless (relocations followed)");
 	}
 	return true;
 }
@@ -2187,11 +2186,11 @@ void RenderGraphRuntime::Shutdown()
 	// CS's external client waits for its submissions while the runtime it shares with the host is whole.
 	RenderGraph::ExternalWork::Shutdown();
 	auto state = std::move(impl);
-	if (state->setTeardownCallback)
+	if (!state->native)
 		state->setTeardownCallback(nullptr, nullptr);
 	// Graph work in DXVK's stream must reach the queue before the host waits on its timelines.
 	// If DXVK dropped it the wait would never end, so leak the graph as at process exit.
-	if (state->enqueueSubmission && !state->WaitForStreamSubmissions(std::chrono::seconds(5))) {
+	if (!state->native && !state->WaitForStreamSubmissions(std::chrono::seconds(5))) {
 		logger::warn("[ORG] Queued render graph submissions never reached the queue; leaking the graph");
 		if (state->device && *state->device)
 			rhi::vulkan::abandon_device(state->device->Get());
@@ -2374,17 +2373,12 @@ bool RenderGraphRuntime::BuildIfRequested(std::string_view a_caller)
 
 bool RenderGraphRuntime::BuildsSettled() const
 {
-	return !impl || !impl->builds || impl->builds->Settled();
+	return !impl || impl->builds->Settled();
 }
 
 bool RenderGraphRuntime::RebuildRequestedUnstaged() const
 {
-	if (!impl)
-		return false;
-	if (impl->builds)
-		return impl->builds->UnstagedRebuildRequested();
-	auto* host = const_cast<RenderGraphRuntime*>(this)->Host();
-	return host && host->RebuildRequested();
+	return impl && impl->builds->UnstagedRebuildRequested();
 }
 
 bool RenderGraphRuntime::BuildSetupGraphs(std::string_view a_caller)
@@ -2547,7 +2541,7 @@ namespace
 		// keeps its slot, and the holders of device addresses follow the journal (Relocation::FollowBufferMoves).
 		org::relocation::DefragmentBudget budget{};
 		budget.moveBuffers = true;
-		// Per-frame buffers have their own blocks, so the shared blocks' slack is lower than it was: measured 11-13 %, 120-140 MB.
+		// Per-frame buffers have their own blocks, so the shared blocks' slack is low (about 11-13 %, 120-140 MB).
 		// Start above 10 % (and ORG's 64 MB).
 		budget.minSlackFraction = 0.10;
 		(void)a_host.DefragmentAtIdle(budget);
@@ -2580,7 +2574,7 @@ void RenderGraphRuntime::SealPresented()
 		if (!released->empty())
 			ReleaseAfterD3D11(std::move(released));
 	}
-	// Native mode bring-up. Logs the host's runs in flight every 600 presents, so a run that never retires shows early.
+	// Native mode: logs the host's runs in flight every 600 presents, so a run that never retires shows early.
 	if (impl && impl->native && impl->host) {
 		static std::uint64_t s_presents = 0;
 		// Once: what DCLF's frame values need (FrameValues::Available), the frame-wait timeline and a streaming queue of the uploader's own.
@@ -2812,7 +2806,7 @@ RenderGraphRuntime::EpochResult RenderGraphRuntime::TryExecuteEpoch(Segment a_se
 	std::shared_ptr<Impl::EpochStream> outerStream;
 	bool streamOpen = false;
 	if (!joined) {
-		impl->batching = impl->enqueueSubmission && impl->enqueueSubmissions;
+		impl->batching = !impl->native;
 		impl->pendingCount = 0;
 		impl->joinOpen = true;
 		if (!impl->native) {
@@ -3176,9 +3170,6 @@ void RenderGraphRuntime::ServicePipelineReload()
 		RenderGraph::Builds::Ask(std::move(wanted), why);
 		(void)RenderGraph::Frame::Vars::Set(RenderGraph::Frame::Vars::ShaderGeneration(), pipelineGenerationRaised, why);
 		logger::info("[ORG] {}: every graph is built again off the render thread; the revision that carries it adopts them", why);
-	} else if (result.published && impl && impl->host && !impl->builds) {
-		// No build manager: the host builds again at its next build point, and those builds pin the new versions.
-		impl->host->RequestRebuild("shader reload: new pipeline versions");
 	}
 	// The versions no graph or kept recording pins any more go once the retirement clock passes everything submitted so far.
 	if (impl && impl->host) {
@@ -3268,7 +3259,7 @@ bool RenderGraphRuntime::DescribeResources(std::span<IUnknown* const> a_objects,
 
 bool RenderGraphRuntime::PinlessImports() const
 {
-	return impl && impl->trackResources;
+	return impl && !impl->native;
 }
 
 bool RenderGraphRuntime::TrackResources(std::span<IUnknown* const> a_objects, std::span<DxvkOrgInteropTrackedResource> a_resources, std::span<HRESULT> a_results)

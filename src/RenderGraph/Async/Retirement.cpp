@@ -69,11 +69,6 @@ namespace RenderGraph::Frame::Retirement
 		State().Join().NoteCpuFrameSignalled(a_value);
 	}
 
-	std::string StateText()
-	{
-		return State().Join().StateText();
-	}
-
 	void Poll()
 	{
 		State().Join().Poll();

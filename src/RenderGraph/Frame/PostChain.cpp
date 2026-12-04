@@ -19,8 +19,6 @@
 #include <algorithm>
 #include <functional>
 #include <array>
-#include <map>
-#include <mutex>
 #include <unordered_map>
 
 namespace RenderGraph::Frame::PostChain
@@ -102,16 +100,9 @@ namespace RenderGraph::Frame::PostChain
 			bool installed = false;
 			bool inChain = false;     // from RenderWorldPostProcess's entry to its return
 			bool endOfFrame = false;
-			// Each slot's fields from four frames before. A change is a new recording for that slot.
-			std::array<PostFields, RenderGraphRuntime::kGameFramesInFlight> bySlot{};
-			std::array<bool, RenderGraphRuntime::kGameFramesInFlight> haveSlot{};
-			std::mutex mutex;
-			std::uint64_t frames = 0, changedFrames = 0;
-			std::map<std::string, std::uint64_t> changes;  // fields that changed against the same slot, by name
-			// UpdateJitter's index into the State tables, and the frame's final jitter (NoteJitter).
+			// UpdateJitter's index into the State tables.
 			std::uint32_t jitterIndex = 0;
 			bool jitterIndexRead = false;
-			std::array<float, 2> jitter{};
 		};
 
 		State& Get()
@@ -148,20 +139,6 @@ namespace RenderGraph::Frame::PostChain
 		bool Active(const RE::ImageSpaceEffect* a_effect)
 		{
 			return a_effect && const_cast<RE::ImageSpaceEffect*>(a_effect)->IsActive();
-		}
-
-		void CountFields(std::map<std::string, std::uint64_t>& a_counts, const std::string& a_diff)
-		{
-			std::size_t start = 0;
-			while (start < a_diff.size()) {
-				const auto end = a_diff.find(", ", start);
-				const auto item = a_diff.substr(start, end == std::string::npos ? std::string::npos : end - start);
-				const auto arrow = item.find(" -> ");
-				++a_counts[arrow == std::string::npos || arrow == 0 ? item : item.substr(0, item.rfind(' ', arrow - 1))];
-				if (end == std::string::npos)
-					break;
-				start = end + 2;
-			}
 		}
 
 		/**
@@ -279,16 +256,6 @@ namespace RenderGraph::Frame::PostChain
 		return jitter;
 	}
 
-	void NoteJitter(float a_x, float a_y)
-	{
-		Get().jitter = { a_x, a_y };
-	}
-
-	std::array<float, 2> Jitter()
-	{
-		return Get().jitter;
-	}
-
 	PostFields Read()
 	{
 		PostFields fields;
@@ -377,22 +344,9 @@ namespace RenderGraph::Frame::PostChain
 
 	void OnBegin(Description& a_frame)
 	{
-		auto& state = Get();
 		if (!On() || (a_frame.kind != Kind::World && !(a_frame.kind == Kind::FrozenWorld && a_frame.capture)))
 			return;
 		a_frame.post = Read();
-		const std::lock_guard lock(state.mutex);
-		++state.frames;
-		// A slot's copy is recorded again when its fields change from the same slot's last ones.
-		auto& kept = state.bySlot[a_frame.slot];
-		if (state.haveSlot[a_frame.slot]) {
-			if (const auto diff = DiffPost(kept, a_frame.post); !diff.empty()) {
-				++state.changedFrames;
-				CountFields(state.changes, diff);
-			}
-		}
-		kept = a_frame.post;
-		state.haveSlot[a_frame.slot] = true;
 	}
 
 	namespace

@@ -224,7 +224,7 @@ so the race is between the plugin and the engine, not CS.
 
 **CS's workaround** (`src/Simulation/Lane.cpp`, `Free()`; detection through `src/Compat`): while `cbp.dll` or `hdtSMP64.dll` is
 loaded, a narrow read window covers those two spots, so the tail's world-pass writers wait while the plugin writes
-(`CS_SIM_PLUGIN_WINDOW`, on by default; kept by the user, 2026-12-02). It costs waits on the main thread at high NPC counts.
+(always on while one is loaded; the user kept the windows on 2026-12-02). It costs waits on the main thread at high NPC counts.
 
 **Needed** (either removes the window):
 - **Preferred: write the bones from a callback CS runs.** The plugin registers its bone update with CS (a bone-writer phase,
@@ -241,7 +241,7 @@ after the world pass, as today, and needs no change.
 
 Based on the public source (Precision 2.0.6) and [plans/precision.md](plans/precision.md). Precision runs beside the asynchronous
 Havok step through CS's compat hooks (`src/Compat/Precision.{h,cpp}`); it is no longer on the Havok async block list. If either
-hooked call is not where 2.0.6 puts it, `CS_HAVOK_SPLIT=async` acts as `queue` while Precision is loaded.
+hooked call is not where 2.0.6 puts it, the async Havok step acts as queue while Precision is loaded.
 
 **What CS does on its behalf:**
 - **Its main update** (its call in Main::Update, SE 35565 +0x748 / AE 36564 +0xC26) runs its pending hits, adds and removes its

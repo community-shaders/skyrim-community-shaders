@@ -30,10 +30,6 @@ namespace rhi
 	enum class Format : std::uint32_t;
 }
 
-namespace RE
-{
-}
-
 namespace RenderGraph::Engine
 {
 	struct TonemapTargets;

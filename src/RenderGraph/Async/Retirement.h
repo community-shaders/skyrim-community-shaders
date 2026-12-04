@@ -60,6 +60,4 @@ namespace RenderGraph::Frame::Retirement
 	 * Only one call runs at a time. Others return at once and the next run catches up, so nobody waits.
 	 */
 	void Poll();
-	/** @brief Any thread, read racily for a stall's message. The clock, the noted points and both sources' counts. */
-	std::string StateText();
 }

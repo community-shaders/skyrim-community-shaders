@@ -7,7 +7,7 @@
 // requests to its build thread.
 // The old graph runs until the new one is attached.
 // Staged epochs' builds are staged, not attached: a frame revision, or a fragment adoption, attaches them with the
-// recordings made on them (frame revision plan step 10a).
+// recordings made on them.
 
 #include <ORGModuleServices/StagedBuilds.h>
 

@@ -2,6 +2,8 @@
 
 #include <d3d11.h>
 
+#include "Utils/Align.h"
+
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -142,7 +144,7 @@ namespace RenderGraph::Engine::Scaleform
 		/** @brief Appends a_bytes at a_alignment and returns their offset. */
 		std::uint32_t Append(const void* a_bytes, std::size_t a_size, std::size_t a_alignment = 4)
 		{
-			const std::size_t offset = (staging.size() + a_alignment - 1) / a_alignment * a_alignment;
+			const std::size_t offset = Util::AlignUp(staging.size(), a_alignment);
 			staging.resize(offset + a_size);
 			if (a_size)
 				std::memcpy(staging.data() + offset, a_bytes, a_size);

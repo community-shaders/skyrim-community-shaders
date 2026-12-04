@@ -117,6 +117,15 @@ std::int32_t EffectIndexOf(Effects::ImageSpaceEffectEnum a_effect)
 	return -1;
 }
 
+/** @brief a_effect's row in kEffects. Fatal for an effect the table does not cover. */
+const auto& CoveredEffect(Effects::ImageSpaceEffectEnum a_effect)
+{
+	const auto index = EffectIndexOf(a_effect);
+	if (index < 0)
+		RenderGraph::Fatal("ImageSpace", fmt::format("effect {} is not in CS's effect table", static_cast<std::uint32_t>(a_effect)));
+	return kEffects[static_cast<std::size_t>(index)];
+}
+
 /** @brief An engine colour target's shape in a_in, a revision's values. Fatal when it has none. */
 Engine::Targets::Shape RevisionShapeOf(const Frame::Inputs& a_in, std::uint32_t a_index)
 {
@@ -487,7 +496,6 @@ public:
 	{
 		switch (a_find.found) {
 		case StepFound::Behind:
-			Frame::Driver::NoteLaggedWork(a_segment);
 			return false;
 		case StepFound::NoPass:
 			Frame::Driver::NoteTapError(Frame::Driver::TapError::NoPass, a_segment, fmt::format("{} {} has no CS pass; it draws nothing", a_what(), a_where));

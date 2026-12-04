@@ -1,6 +1,7 @@
 #include "PoseWatch.h"
 
 #include "RenderGraph/Switches.h"
+#include "Utils/Hash.h"
 
 #include <algorithm>
 #include <array>
@@ -271,11 +272,7 @@ namespace PoseWatch
 			const void* expected = nullptr;
 			if (!watch.geometry.compare_exchange_strong(expected, &a_geometry, std::memory_order_acq_rel) && expected != &a_geometry)
 				return;
-			// FNV-1a over the rows.
-			std::uint64_t hash = 1469598103934665603ull;
-			const auto* bytes = reinterpret_cast<const std::uint8_t*>(a_current);
-			for (std::size_t i = 0; i < std::size_t(a_rows) * 16; ++i)
-				hash = (hash ^ bytes[i]) * 1099511628211ull;
+			const auto hash = Util::Fnv1a{}.Bytes(a_current, std::size_t(a_rows) * 16).Value();
 			watch.samples.fetch_add(1, std::memory_order_relaxed);
 			if (watch.hash.exchange(hash, std::memory_order_relaxed) != hash)
 				watch.changed.fetch_add(1, std::memory_order_relaxed);

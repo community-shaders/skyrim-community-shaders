@@ -27,6 +27,7 @@
 #include "Simulation/Lane.h"
 #include "Simulation/Physics.h"
 #include "Simulation/Publication.h"
+#include "Utils/AtomicStats.h"
 
 #include <algorithm>
 #include <atomic>
@@ -407,12 +408,11 @@ namespace Snapshot
 		}
 
 		/**
-		* @brief Main thread, after Main::Update's frame-job wait: the update's copy group is done (a frame-job update never waits here),
-		* then the update's game-side end and a routed update's test steps, inside the update as they ran before.
+		* @brief Main thread, after Main::Update's frame-job wait and the copy group's join (the tick's first callback): the update's
+		* game-side end and a routed update's test steps, inside the update.
 		*/
 		void UpdateEndAtTick()
 		{
-			CopyGroup::JoinAtUpdateEnd();
 			auto& game = Game();
 			auto snapshot = std::exchange(game.updateEnd, nullptr);
 			if (!snapshot)
@@ -438,7 +438,7 @@ namespace Snapshot
 				Retire::LetGo(std::move(*unadopted));
 			}
 			const auto folded = a_fresh->events.gameUpdates;
-			for (auto most = stats.mostFolded.load(std::memory_order_relaxed); folded > most && !stats.mostFolded.compare_exchange_weak(most, folded);) {}
+			Util::AtomicMax(stats.mostFolded, folded);
 			// A dropped routed update's events too.
 			if (auto dropped = std::move(Game().dropped)) {
 				a_fresh->events.MergeOlder(dropped->events);
@@ -624,7 +624,7 @@ namespace Snapshot
 		// which the AddFirst callbacks write (the player's 3D update, the shared particle job). With the publication nothing waits here.
 		if (!RenderGraph::Engine::MainTick::AddFront("the update's copy group join", [] { CopyGroup::JoinAtUpdateEnd(); }))
 			RenderGraph::Fatal("snapshot lifetimes", "the frame-job wait is not hooked, so the update's copy group would never be joined");
-		// At the frame-job wait, after the AddFirst callbacks: its game-side end and its test steps (the join there finds it joined).
+		// At the frame-job wait, after the AddFirst callbacks: its game-side end and its test steps.
 		if (!RenderGraph::Engine::MainTick::Add("the snapshot update's end", [] { UpdateEndAtTick(); }))
 			RenderGraph::Fatal("snapshot lifetimes", "the frame-job wait is not hooked, so the update's copy group would never be joined");
 		// The engine lane drains once the update's frame jobs are joined, right after Main::DrawFrame: they run beside it (the cell
@@ -835,8 +835,7 @@ namespace Snapshot
 
 	void SealBeforePresent()
 	{
-		static const bool on = !Switches::Off("CS_PRESENT_RELEASE");
-		if (!on || !g_sealAtPresent || g_sealedAtPresent || !t_inGameUpdate || !::FrameAnchors::IsMainThread())
+		if (!g_sealAtPresent || g_sealedAtPresent || !t_inGameUpdate || !::FrameAnchors::IsMainThread())
 			return;
 		g_sealedAtPresent = true;
 		const auto renders = std::exchange(g_sealAtPresent, 0u);
@@ -921,7 +920,7 @@ namespace Snapshot
 			// Relative due time in 100 ns units.
 			LARGE_INTEGER due{};
 			due.QuadPart = -(std::max<LONGLONG>)(1, std::chrono::duration_cast<std::chrono::nanoseconds>(next - now).count() / 100);
-			// The lane tail's Havok step may start while the main thread sleeps here (CS_HAVOK_SPLIT=async).
+			// The lane tail's Havok step may start while the main thread sleeps here (async Havok).
 			Simulation::Physics::IdleBegin();
 			const bool waited = ::SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) && ::WaitForSingleObject(timer, INFINITE) == WAIT_OBJECT_0;
 			Simulation::Physics::IdleEnd();

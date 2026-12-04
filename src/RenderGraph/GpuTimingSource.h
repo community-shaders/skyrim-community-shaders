@@ -86,9 +86,6 @@ namespace GpuTimingSource
 	/** @brief Render thread, at Present. Hands on every earlier Present whose epochs have all completed, oldest first. */
 	void OnPresent();
 
-	/** @brief Valid until the next OnPresent. Render thread. */
-	const std::vector<Frame>& CompletedFrames();
-
 	/** @brief Render thread. Frames from the next one on form a window labelled a_label. */
 	void StartWindow(std::string_view a_label);
 }

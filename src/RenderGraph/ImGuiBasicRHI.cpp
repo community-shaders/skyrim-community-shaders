@@ -127,8 +127,6 @@ namespace ImGuiBasicRHI
 
 	bool Installed() { return Imgui::Installed(); }
 
-	bool IsOwnTexture(std::uint64_t a_texture) { return Imgui::IsOwnTexture(a_texture); }
-
 	std::shared_ptr<Texture> MakeTexture(std::uint32_t a_width, std::uint32_t a_height, std::span<const std::span<const std::byte>> a_levels, const char* a_name)
 	{
 		EnsureHost();

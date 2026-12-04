@@ -71,7 +71,7 @@ namespace Simulation::Lane
 
 	/**
 	* @brief The texture transforms' step: it steps when the engine's TexcoordOffset buffer flips to a lane step's values, once a lane
-	* step when decoupled (rw-b5c), at every call otherwise. A reader of every material's TexcoordOffset may keep its values while it
+	* step when decoupled, at every call otherwise. A reader of every material's TexcoordOffset may keep its values while it
 	* holds. Main thread.
 	*/
 	std::uint64_t TextureStep() noexcept;
@@ -84,7 +84,7 @@ namespace Simulation::Lane
 	std::uint64_t TextureFlips() noexcept;
 
 	/**
-	* @brief The overlapped lane (rw-b5c): lists 5-7 of the last lane step still run beside the main thread. They are joined at the next
+	* @brief The overlapped lane: lists 5-7 of the last lane step still run beside the main thread. They are joined at the next
 	* lane pass, or earlier when a pass needs the engine to itself. Any thread.
 	*/
 	bool TailOutstanding() noexcept;
@@ -93,7 +93,7 @@ namespace Simulation::Lane
 	void JoinTail();
 
 	/**
-	* @brief The Havok step proper of a tail step (CS_HAVOK_SPLIT=async) begins or ends, on its thread. The Cell animations job's
+	* @brief The Havok step proper of a tail step (async) begins or ends, on its thread. The Cell animations job's
 	* writer span lets the read window open while the step runs, since the step writes only Havok state, which CS's capture does not
 	* read live (havokasync.md); it takes the span back at the step's end.
 	*/
@@ -101,7 +101,7 @@ namespace Simulation::Lane
 	void StepProperEnds() noexcept;
 
 	/**
-	* @brief A tail thread of an async step (CS_HAVOK_SPLIT=async): a_call(a_arg) runs at the join on the main thread instead, right
+	* @brief A tail thread of an async step: a_call(a_arg) runs at the join on the main thread instead, right
 	* after the player's Ragdoll post physics, with the lane step's time and as a job thread would run it. One slot; a later call
 	* replaces an earlier one that has not run. False on any other thread or step: the caller runs the work itself.
 	*/
@@ -122,12 +122,12 @@ namespace Simulation::Lane
 
 	/**
 	* @brief Any thread: a node's world pass ran (the writer publish observe mode's hooks). Counted when it runs on a thread other than the
-	* main one while a read window holds the tail's writers: the overlapped lane's race-1 watch (rw-b5c).
+	* main one while a read window holds the tail's writers: the overlapped lane's race-1 watch.
 	*/
 	void NoteSceneWrite(bool a_npcRoot, std::uintptr_t a_caller) noexcept;
 
 	/**
-	* @brief The NPC generation, for captures that keep what they read of NPCs (rw-b5b). Decoupled, it steps once a lane step, at the
+	* @brief The NPC generation, for captures that keep what they read of NPCs. Decoupled, it steps once a lane step, at the
 	* sync point: NPCs change only in the lane step, so a capture may reuse its NPC rows while the value holds. The player and the
 	* camera are not covered: they change every pass. In lockstep, or without the lane, it steps at every call, so nothing is kept.
 	* Main thread.
@@ -137,8 +137,7 @@ namespace Simulation::Lane
 	/**
 	* @brief Main thread, in guest and d3d11, right before the swap chain's present, which blocks for the GPU or the display: releases
 	* the frame jobs that wait for the present (stage event 9: list 7 and list 6's end), so they run during that wait instead of after
-	* it, where the main thread would wait for them at the frame-job wait. Only in a pass whose frame jobs run. CS_PRESENT_RELEASE=0 leaves
-	* stage 9 to the engine, after the present.
+	* it, where the main thread would wait for them at the frame-job wait. Only in a pass whose frame jobs run.
 	*/
 	void BeforePresent();
 

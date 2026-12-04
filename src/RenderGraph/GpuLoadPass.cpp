@@ -9,7 +9,6 @@
 #include "RenderGraph/GpuTimingSource.h"
 #include "RenderGraph/ProgramService.h"
 #include "RenderGraph/RenderGraphRuntime.h"
-#include "RenderGraph/Switches.h"
 
 #include <OpenRenderGraph/GraphHost.h>
 #include <Render/RenderGraph/RenderGraph.h>

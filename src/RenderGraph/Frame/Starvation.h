@@ -11,7 +11,7 @@
 namespace RenderGraph::Frame
 {
 	/**
-	* @brief The one starvation rule (cleanup plan B10), on org::async::StarvationWatch. Work that is asked for again and again with
+	* @brief The one starvation rule, on org::async::StarvationWatch. Work that is asked for again and again with
 	* no new input never lands: that is a schedule bug, not a wait. The owner notes each new input and each miss (NoteInput,
 	* NoteMiss). Past kStarvedAfter misses since the last input, a miss is a TapError::Starved, and the count starts again.
 	*

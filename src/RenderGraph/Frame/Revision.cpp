@@ -81,7 +81,7 @@ namespace RenderGraph::Frame::Revision
 		constexpr std::uint32_t kRevisionBuilds = 3;
 		constexpr std::uint32_t kRevisionRecordings = 4;
 		constexpr std::uint32_t kRevisionInputWaits = 5;
-		// Each fragment source's fragments (cleanup plan A5, step 4): its fragment, then the buffer set its recordings name. They
+		// Each fragment source's fragments: its fragment, then the buffer set its recordings name. They
 		// inherit like the others, so a revision of CS stages keeps a source's adopted fragment and a fragment alone keeps the rest.
 		constexpr std::uint32_t kRevisionFragmentSlots = 6;
 		constexpr std::uint32_t kRevisionSlots = kRevisionFragmentSlots + 2 * kMaxFragmentSources;
@@ -250,9 +250,7 @@ namespace RenderGraph::Frame::Revision
 			std::vector<std::uint32_t> others;  // closure epochs that are not CS stages
 			// A bit per fragment source with epochs among others. Each records a fragment against versionSet, adopted with it.
 			std::uint32_t sourceMembers = 0;
-			std::uint64_t askedAgain = 0;
 			std::uint32_t recordingCount = 0;
-			std::uint32_t buildCount = 0;
 			// Render thread: whether the builds for its reshapes were asked for, and the epochs asked.
 			bool reshapeBuildsAsked = false;
 			std::vector<std::uint32_t> reshapeEpochs;
@@ -286,7 +284,7 @@ namespace RenderGraph::Frame::Revision
 			std::uint64_t adoptedVersions = 0;
 			// Whether its epochs ran in the last frame (FragmentSource::drawing), sampled at each Begin.
 			bool drawing = false;
-			// Fragments that could not serve a revision waiting for this source, since the last new input (cleanup plan B10).
+			// Fragments that could not serve a revision waiting for this source, since the last new input.
 			StarvationWatch watch;
 		};
 
@@ -346,7 +344,7 @@ namespace RenderGraph::Frame::Revision
 			std::uint64_t extentSerial = 0;
 			std::uint64_t renewSerial = 0;
 			std::uint64_t plannedSerial = 0;
-			// The starvation rule (cleanup plan B10) for the revision's member recordings.
+			// The starvation rule for the revision's member recordings.
 			StarvationWatch revisionWatch{ "the frame revision's member recordings" };
 			std::uint64_t serials = 0;
 			// The variables: the newest snapshot taken at Begin and the one the last started revision carries.
@@ -572,7 +570,7 @@ namespace RenderGraph::Frame::Revision
 			if (staged.empty())
 				return true;
 			const Boundary::Caller caller("fragment source");
-			// A refusal goes to the source, which stops the game (cleanup plan A3, step 10). Nothing of the revision was adopted yet.
+			// A refusal goes to the source, which stops the game. Nothing of the revision was adopted yet.
 			auto* manager = RenderGraphRuntime::Get().Builds();
 			if (const auto refused = manager ? manager->AttachStaged(staged) : std::string("the build manager is gone"); !refused.empty()) {
 				DropFragment(a_coordinator, a_state, std::move(a_fragment), FragmentDrop::Refused, refused, staged);
@@ -1047,8 +1045,7 @@ namespace RenderGraph::Frame::Revision
 			while (!a_coordinator.retiring.empty() && a_coordinator.retiring.front().first <= completed)
 				a_coordinator.retiring.pop_front();
 			// The assembler keeps the publication the last adoption replaced until it is reclaimed. It names that revision's versions.
-			if (a_coordinator.assembler)
-				a_coordinator.assembler->ReclaimRetired();
+			a_coordinator.assembler->ReclaimRetired();
 			// A replaced version goes once its retiring revision, the recordings that bound it and the frames that ran it are gone.
 			// One still held long after is a holder this rule missed.
 			constexpr std::uint64_t kHeldFrames = 600;
@@ -1449,13 +1446,12 @@ namespace RenderGraph::Frame::Revision
 			// A staged build found first is a new input: drops before it are not starvation.
 			if (progress.newBuilds)
 				a_coordinator.revisionWatch.NoteInput();
-			revision.askedAgain += progress.askedAgain;
 			if (progress.askedAgain) {
 				const std::lock_guard lock(a_coordinator.statsMutex);
 				a_coordinator.window.askedAgain += progress.askedAgain;
 				a_coordinator.session.askedAgain += progress.askedAgain;
 			}
-			// Recordings dropped and asked again with no new input since are the revision's misses (cleanup plan B10).
+			// Recordings dropped and asked again with no new input since are the revision's misses.
 			if (!progress.ready)
 				for (std::uint32_t i = 0; i < progress.askedAgain; ++i)
 					if (a_coordinator.revisionWatch.NoteMiss(fmt::format("revision {} (inputs from frame {}, {} staged builds) asked again for its recordings ({}); "
@@ -1526,7 +1522,6 @@ namespace RenderGraph::Frame::Revision
 				}
 			}
 			revision.recordingCount = progress.recordings;
-			revision.buildCount = progress.builds;
 			Adopt(a_coordinator, a_frame, std::span<const std::optional<Fragment>>(fragments.data(), a_coordinator.sourceCount));
 		}
 
@@ -1701,7 +1696,7 @@ namespace RenderGraph::Frame::Revision
 			if (state.source.afterAdoption)
 				state.source.afterAdoption();
 		}
-		// After any adoption, so FirstFrame sees the versions this frame binds.
+		// After any adoption, so Written sees the versions this frame binds.
 		Declarations::NoteBegin(frame);
 	}
 

@@ -197,7 +197,7 @@ Each capability: who needs it, what ORG's contributor ABI already gives, what is
 
 - **Who:** Precision and PLANCK (on the block list: async acts as queue while one is loaded), Improved Camera's bumpers (the
   lease), SmoothCam and TDM (checked and off the list).
-- **CS has:** async Havok on by default (80685d174), `Compat::HavokAsyncBlock()`, `CS_HAVOK_ASYNC_BLOCK`, Improved Camera's lease
+- **CS has:** async Havok on by default (80685d174), `Compat::HavokAsyncBlock()`, Improved Camera's lease
   in `src/Simulation/PhysicsCost.cpp`.
 - **Missing:**
   - written rules: which calls are safe beside a step (locked casts wait correctly), which are not (unlocked body and shape
@@ -210,7 +210,7 @@ Each capability: who needs it, what ORG's contributor ABI already gives, what is
 
 - **Who:** CBPC and HDT-SMP (NPC physics bones), Faster HDT-SMP.
 - **CS has:** with `free` publication (the default since 80685d174), a narrow read window at each plugin's write site while its
-  DLL is loaded (`CS_SIM_PLUGIN_WINDOW`), and their bones re-read at the capture.
+  DLL is loaded, and their bones re-read at the capture.
 - **Missing:** a bone-writer phase: the plugin registers a callback that CS runs at a defined point of the update, or reports
   the bones it owns per actor, so the tail's world pass and the publication know about them without a window.
 - **Open:** would CBPC and HDT-SMP's authors adopt a callback that moves their work out of their own hooks? Without them, the

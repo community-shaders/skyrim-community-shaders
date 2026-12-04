@@ -24,6 +24,7 @@
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
 #include "RenderGraph/Fatal.h"
+#include "RenderGraph/Engine/CodeCheck.h"
 
 #include <ORGModuleServices/Cpu/SphereCull.h>
 
@@ -118,20 +119,12 @@ namespace Snapshot::SideEffects
 		/** @brief Fatal unless a_site is a CALL rel32 to a_target: the patches below assume the engine's own code. */
 		void RequireCall(const char* a_what, std::uintptr_t a_site, std::uintptr_t a_target)
 		{
-			const auto* bytes = reinterpret_cast<const std::uint8_t*>(a_site);
-			std::int32_t relative = 0;
-			std::memcpy(&relative, bytes + 1, sizeof(relative));
-			if (bytes[0] != 0xE8 || a_site + 5 + relative != a_target)
-				RenderGraph::Fatal("snapshot side effects", fmt::format("{} at {:#x} is not the engine's call; another plugin may have patched it", a_what, a_site));
+			RenderGraph::Engine::CodeCheck::RequireCall("snapshot side effects", a_what, a_site, a_target);
 		}
 
 		void RequireBytes(const char* a_what, std::uintptr_t a_site, std::initializer_list<std::uint8_t> a_bytes)
 		{
-			const auto* bytes = reinterpret_cast<const std::uint8_t*>(a_site);
-			std::size_t i = 0;
-			for (const auto expected : a_bytes)
-				if (bytes[i++] != expected)
-					RenderGraph::Fatal("snapshot side effects", fmt::format("{} at {:#x} is not the engine's code; another plugin may have patched it", a_what, a_site));
+			RenderGraph::Engine::CodeCheck::RequireBytes("snapshot side effects", a_what, a_site, a_bytes);
 		}
 
 		/** @brief A short jump from a_from to a_to over engine code, after checking the bytes it replaces. */
@@ -829,25 +822,37 @@ namespace Snapshot::SideEffects
 			"frame-job wait");
 	}
 
-	void EveryIteration(const Iteration& a_iteration)
+	namespace
 	{
-		if (!installed)
-			return;
-		++stats.updates;
-		ReadMainBit();
-		AcceptQueuedDecals();
-		CountFadeEnable(a_iteration.world);
-		WriteCsEngineState(a_iteration.gameDelta);
-	}
+		/** @brief What a main iteration's side effects need from it. */
+		struct Iteration
+		{
+			bool world = false;      // the iteration shows the world (FrameKind::World): the fade count counts only those
+			float gameDelta = 0.0f;  // the game time it stepped (0 while paused): CS's own engine writes
+		};
 
-	void EveryCapture(const FrameSnapshot& a_snapshot)
-	{
-		if (!installed)
-			return;
-		g_captureGuard = LookGuard(a_snapshot);
-		stats.guardSum += g_captureGuard;
-		DecideActorPreCull(a_snapshot);
-		DecideAnimatedVisibility(a_snapshot);
+		/** @brief Once per main iteration: the main thread's render-unsafe bit, the decal tests, the fade enable count and CS's engine writes. */
+		void EveryIteration(const Iteration& a_iteration)
+		{
+			if (!installed)
+				return;
+			++stats.updates;
+			ReadMainBit();
+			AcceptQueuedDecals();
+			CountFadeEnable(a_iteration.world);
+			WriteCsEngineState(a_iteration.gameDelta);
+		}
+
+		/** @brief Once per capture, after EveryIteration: the actor pre-cull and the animated roots' verdicts, from the capture's main camera. */
+		void EveryCapture(const FrameSnapshot& a_snapshot)
+		{
+			if (!installed)
+				return;
+			g_captureGuard = LookGuard(a_snapshot);
+			stats.guardSum += g_captureGuard;
+			DecideActorPreCull(a_snapshot);
+			DecideAnimatedVisibility(a_snapshot);
+		}
 	}
 
 	void AfterCapture(const FrameSnapshot& a_snapshot)

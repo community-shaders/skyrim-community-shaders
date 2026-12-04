@@ -79,6 +79,7 @@ namespace RenderGraph::Engine::Bink
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/ShaderBindings.h"
 #include "Utils/Logging.h"
+#include "Utils/Align.h"
 
 #include <OpenRenderGraph/GraphHost.h>
 #include <Render/FrameArena.h>
@@ -116,8 +117,6 @@ namespace RenderGraph::Engine::Bink::Graph
 		};
 		static_assert(sizeof(QuadBlock) == 48);
 		constexpr std::uint32_t kQuadWords = ShaderBindings::Words<QuadBlock>();
-
-		std::uint64_t AlignUp(std::uint64_t a_value, std::uint64_t a_alignment) { return (a_value + a_alignment - 1) / a_alignment * a_alignment; }
 	}
 
 	struct Tile
@@ -610,10 +609,10 @@ namespace RenderGraph::Engine::Bink::Graph
 				return nullptr;
 			Tile tile;
 			tile.desc = desc;
-			tile.rowPitch = static_cast<std::uint32_t>(AlignUp(std::uint64_t(desc.width) * 4, kRowAlignment));
+			tile.rowPitch = static_cast<std::uint32_t>(Util::AlignUp<std::uint64_t>(std::uint64_t(desc.width) * 4, kRowAlignment));
 			tile.offset = bytes;
 			tile.edge = desc.x + desc.width > a_layout.videoWidth || desc.y + desc.height > a_layout.videoHeight;
-			bytes = AlignUp(bytes + std::uint64_t(tile.rowPitch) * desc.height, kPlacementAlignment);
+			bytes = Util::AlignUp<std::uint64_t>(bytes + std::uint64_t(tile.rowPitch) * desc.height, kPlacementAlignment);
 			movie->tiles.push_back(tile);
 		}
 		movie->stagingBytes = bytes;

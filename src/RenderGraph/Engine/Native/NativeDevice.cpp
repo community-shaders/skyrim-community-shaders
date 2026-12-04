@@ -43,6 +43,9 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/Switches.h"
 #include "Utils/FrameTiming.h"
+#include "Utils/Align.h"
+#include "RenderGraph/DxgiFormats.h"
+#include "Utils/Logging.h"
 
 #include <OpenRenderGraph/DeviceMemory.h>
 #include <OpenRenderGraph/GraphHost.h>
@@ -738,20 +741,11 @@ namespace RenderGraph::Engine::Native
 				logger::error("[ORG native] {}: {}; resources like it are not made (logged once)", a_name, a_why);
 		}
 
+		/** @brief A typeless depth format's depth SRV format; any other format as it is. */
 		DXGI_FORMAT DepthSrvFormat(DXGI_FORMAT a_format)
 		{
-			switch (a_format) {
-			case DXGI_FORMAT_R24G8_TYPELESS:
-				return DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
-			case DXGI_FORMAT_R32G8X24_TYPELESS:
-				return DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
-			case DXGI_FORMAT_R32_TYPELESS:
-				return DXGI_FORMAT_R32_FLOAT;
-			case DXGI_FORMAT_R16_TYPELESS:
-				return DXGI_FORMAT_R16_UNORM;
-			default:
-				return a_format;
-			}
+			const auto srv = ::RenderGraph::DxgiFormats::DepthFormatsOf(a_format).srv;
+			return srv != DXGI_FORMAT_UNKNOWN ? srv : a_format;
 		}
 
 		struct TextureRequest;
@@ -884,16 +878,7 @@ namespace RenderGraph::Engine::Native
 			}
 		}
 
-		uint32_t FullMipCount(uint32_t a_width, uint32_t a_height, uint32_t a_depth)
-		{
-			uint32_t size = (std::max)({ a_width, a_height, a_depth, 1u });
-			uint32_t mips = 1;
-			while (size > 1) {
-				size >>= 1;
-				++mips;
-			}
-			return mips;
-		}
+		using ::RenderGraph::DxgiFormats::FullMipCount;
 
 		struct TextureRequest
 		{
@@ -1497,7 +1482,7 @@ namespace RenderGraph::Engine::Native
 				desc.resourceFlags = a_unorderedAccess ? rhi::RF_AllowUnorderedAccess : rhi::RF_None;
 				desc.debugName = a_record.name.c_str();
 				// Round up to whole words so a raw view reaches the last index of an odd-sized index list.
-				desc.buffer.sizeBytes = (a_size + 3) & ~uint64_t(3);
+				desc.buffer.sizeBytes = Util::AlignUp<uint64_t>(a_size, 4);
 				if (MakePlacedBuffer(a_record, desc)) {
 					a_record.size = a_size;
 					a_record.hostVisible = a_heap != rhi::HeapType::DeviceLocal;
@@ -1518,28 +1503,35 @@ namespace RenderGraph::Engine::Native
 			 * allocation each. The record's handle keeps the allocation alive and does not destroy the resource itself. ORG frees an
 			 * allocation's range at once, so the handle's last reference parks it until the GPU finishes the work made up to the frame's
 			 * end, as BasicRHI's deferred deletion does for a committed buffer. Otherwise a buffer made meanwhile could take the range while
-			 * frames in flight still read it. False when the allocator cannot place it; the caller then makes a committed buffer.
+			 * frames in flight still read it. False for a buffer it does not place, and when the allocator cannot place it (logged once);
+			 * the caller then makes a committed buffer.
 			 */
 			bool MakePlacedBuffer(NativeResource& a_record, const rhi::ResourceDesc& a_desc)
 			{
 				constexpr uint64_t kPlacedBufferMaxBytes = 1ull << 20;
-				static const bool placedOff = Switches::Off("CS_NATIVE_PLACED_BUFFERS");
 				// Only engine buffers made with contents. A placed range is not zeroed as a new device allocation is, and a buffer made
-				// empty can be drawn before the engine fills it (flicker at interior loads in native-tour).
-				if (placedOff || !a_record.initialData || a_desc.heapType == rhi::HeapType::Readback || a_desc.buffer.sizeBytes > kPlacedBufferMaxBytes)
+				// empty can be drawn before the engine fills it (it would flicker at interior loads).
+				if (!a_record.initialData || a_desc.heapType == rhi::HeapType::Readback || a_desc.buffer.sizeBytes > kPlacedBufferMaxBytes)
 					return false;
 				rhi::ma::AllocationDesc allocation{};
 				allocation.heapType = a_desc.heapType;
 				allocation.owner = "Native engine buffers";
 				std::shared_ptr<org::memory::AllocatedResource> placed;
-				if (org::memory::CreateAllocatedResource(a_desc, allocation, placed) != rhi::Result::Ok || !placed)
+				const auto refused = [&](const char* a_why) {
+					static Util::OnceFlag logged;
+					if (logged.First())
+						logger::warn("[ORG native] engine buffer '{}' ({} bytes) is not placed: {}; it and later refusals get committed buffers", a_record.name,
+							a_desc.buffer.sizeBytes, a_why);
 					return false;
+				};
+				if (org::memory::CreateAllocatedResource(a_desc, allocation, placed) != rhi::Result::Ok || !placed)
+					return refused("the allocator could not place it");
 				rhi::Resource resource = placed->Resource();
 				auto* allocated = placed.get();
 				std::shared_ptr<void> keep(allocated, [placed = std::move(placed)](void*) mutable { RenderGraphRuntime::Get().ReleaseAtFrameEnd(std::move(placed)); });
 				rhi::ResourcePtr handle(Rhi(), resource, nullptr, std::move(keep));
 				if (!DescribeBuffer(a_record, handle.Get()))
-					return false;
+					return refused("its placed range has no address");
 				a_record.resource = std::move(handle);
 				return true;
 			}
@@ -2299,7 +2291,7 @@ namespace RenderGraph::Engine::Native
 				WaitPresents();
 				if (lost.load(std::memory_order_relaxed))
 					return;
-				// HDR10 the output cannot show presents SDR, as before.
+				// HDR10 the output cannot show presents SDR.
 				const bool hdr = a_config.hdr && swapchain->IsColorSpaceSupported(rhi::SwapchainColorSpace::Hdr10St2084);
 				if (a_config.hdr && !hdr)
 					logger::warn("[ORG native] HDR is on, but the display path does not take HDR10 (ST.2084, Rec. 2020). Presenting SDR.");
@@ -2469,7 +2461,7 @@ namespace RenderGraph::Engine::Native
 
 			/**
 			 * @brief Every ten seconds, the queued presents' wall times: what the submission thread spends per present, which no CPU
-			 * time readout shows when the present blocks (fgcost.md). Submission thread, under presentLock.
+			 * time readout shows when the present blocks. Submission thread, under presentLock.
 			 */
 			void LogPresentStats()
 			{
@@ -5164,9 +5156,9 @@ namespace RenderGraph::Engine::Native
 	{
 		if (!g_device || !a_texture)
 			return nullptr;
-		// A defrag move leaves the new image in CopyDest, and a later render target draw found it there (D3D12 validation, 2026-11-22):
-		// some user of the handle still takes it as resting in Common. Until that is found, defrag leaves these textures alone. Frame
-		// placement still places them: a placement change is followed every frame.
+		// A defrag move leaves the new image in CopyDest, and some user of the handle takes it as resting in Common (D3D12
+		// validation reports a render target draw finding it in CopyDest). So defrag leaves these textures alone. Frame placement
+		// still places them: a placement change is followed every frame.
 		::RenderGraph::Relocation::Pin(*a_texture);
 		const bool deferred = a_flags == WrapFlags::DeferInitialize;
 		const auto dimension = static_cast<D3D11_RESOURCE_DIMENSION>(a_wrap.dimension);

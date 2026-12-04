@@ -30,7 +30,7 @@ namespace RenderGraph::Engine::Native::Access
 		static Slot slots[kSlots];
 		static std::mutex insert;
 		const std::uint64_t key = (a_se << 32) | (a_ae & 0xFFFFFFFFu);
-		const std::size_t first = static_cast<std::size_t>((key * 0x9E3779B97F4A7C15ull) >> 56);
+		const std::size_t first = static_cast<std::size_t>(Util::FibonacciHash(key, 8));
 		for (std::size_t i = 0; i < kSlots; ++i) {
 			auto& slot = slots[(first + i) % kSlots];
 			const auto found = slot.key.load(std::memory_order_acquire);

@@ -11,22 +11,16 @@
 #include <vector>
 
 /**
-* @brief The frame driver. At each Renderer::Begin it builds the frame's description and keeps the declared frame's tap census.
+* @brief The frame driver. At each Renderer::Begin it builds the frame's description and checks the declared frame's taps.
 *
 * The frame kind is the adopted frame snapshot's (Snapshot/FrameSnapshot.h): a game update's, decided on the game thread from the
 * menu stack (MenuManager SE 79938, AE 82075) and the player's 3D, or a frame-only snapshot's published at Begin for a loading
 * screen (the serving thread), a Bink tick (SE 87890, AE 90259) or a main-thread frame outside Main::Update. Never from the
 * census flags, which are a frame stale.
 * FrameAnchors fills each segment's fields and asks for missing recordings, made while the engine draws the shadow maps.
-* A tap the description does not cover, or a segment whose tap never fired, is a tap error, counted and logged.
-* OnBegin runs on the beginning thread, inside Renderer::Lock except on native's render thread. The rest is render owner, except the
-* counters.
+* A tap the description does not cover, or a segment whose tap never fired, is a tap error (NoteTapError).
+* OnBegin runs on the beginning thread, inside Renderer::Lock except on native's render thread. The rest is render owner.
 */
-namespace FrameAnchors
-{
-	enum class Reason : std::uint8_t;
-}
-
 namespace RenderGraph::Frame::Driver
 {
 	/** @brief Installs the driver's hooks (Engine::InstallGameHooks, after the Bink hooks). Logs the switch's state. */
@@ -121,7 +115,7 @@ namespace RenderGraph::Frame::Driver
 		LateChange,            // a registration or structural build request made inside the frame, outside its adoption point (rule R1)
 		EngineDraw,            // an engine draw or dispatch reached the D3D11 context in graph mode (the flush latch withheld its state)
 		EngineWork,            // an engine clear, copy, map or query that graph mode has no place for reached the D3D11 context
-		Uncovered,             // an epoch the recipe has a fragment source cover was not covered while the source draws (cleanup plan A3, step 6)
+		Uncovered,             // an epoch the recipe has a fragment source cover was not covered while the source draws
 		SceneMismatch,         // a DCLF scene check found tracked state the scene does not match (a missed detach, a record naming a freed slot)
 		DrawInputs,            // a DCLF draw's inputs were incomplete (past its buffers, a frame buffer not filled, a frame texture not resolved)
 		EngineLeak,            // the engine drew a main-view pass of an object DCLF's frame set holds
@@ -159,9 +153,6 @@ namespace RenderGraph::Frame::Driver
 	/** @brief The violation kinds raised this session, in the order they first happened. Empty in a clean session. Any thread. */
 	std::vector<std::string> ViolationWarnings();
 
-	/** @brief a_count clears or copies handed to host a_host were written at its commit. Render owner. */
-	void NoteHosted(const char* a_host, std::uint32_t a_count);
-
 	/** @brief A segment's end tap fired this frame. Returns false for a repeat. Render owner. */
 	bool NoteTap(SegmentId a_segment, std::string_view a_tap);
 
@@ -172,28 +163,8 @@ namespace RenderGraph::Frame::Driver
 	*  Logged at most 16 per segment in 5 s, the rest counted. */
 	void NoteSwitch(SegmentId a_segment, std::uint64_t a_frame, std::uint32_t a_slot, std::uint64_t a_lag, std::string_view a_what);
 
-	/**
-	* @brief Counts how a declared segment runs this frame: Reason None (on the schedule of the frame's description), Behind (on
-	* the slot's older schedule while the new one records) or Absent (no schedule for the slot yet). Render owner.
-	*/
-	void NoteScheduled(SegmentId a_segment, FrameAnchors::Reason a_how);
-
-	/** @brief A stage asked for a build because its key changed. */
-	void NoteKeyBuild(SegmentId a_segment);
-
-	void NoteBuildSwitch(SegmentId a_segment);
-
-	/** @brief Work the lagging schedule leaves out but the frame's description has on. Not drawn this frame, counted, not a mismatch. */
-	void NoteLaggedWork(SegmentId a_segment);
-
-	/** @brief A client's work the running schedule leaves out. Lagged work when FrameAnchors::Place(client).MayLag(), else TapError::Untappable. Render owner. */
+	/** @brief A client's work the running schedule leaves out. Not drawn this frame when FrameAnchors::Place(client).MayLag(), else TapError::Untappable. Render owner. */
 	void NoteStepLag(SegmentId a_segment, std::string_view a_client, std::string_view a_what);
-
-	/** @brief A tap of a segment with no schedule this frame. It draws nothing. Render owner. */
-	void NoteAbsentTap(SegmentId a_segment);
-
-	/** @brief A recording asked for after Begin, a forbidden mid-frame re-record. Counted. Render owner. */
-	void NoteLateRequest(SegmentId a_segment);
 
 	/** @brief Whether a mismatch stops the game. True in every build but the Release profile. CS_ORG_MISMATCH_FATAL overrides. */
 	bool MismatchFatal();

@@ -29,7 +29,6 @@
 #include "Scheduling/EngineJobs.h"
 #include "Simulation/Lane.h"
 #include "Simulation/Physics.h"
-#include "Simulation/PoseBack.h"
 #include "Simulation/Publication.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
@@ -345,9 +344,7 @@ bool Load()
 		Hooks::InstallEarlyHooks();
 		// Before Main's init makes the JobThreads, so every job list is counted from its first Begin.
 		Scheduling::EngineJobs::Install();
-		// B4's pose back copy (CS_POSE_BACK); nothing is hooked with it off.
-		Simulation::PoseBack::Install();
-		// Phase 4's Havok split (CS_HAVOK_SPLIT; nothing is hooked with it off). Before the lane: the lane reads its switch.
+		// The Havok split. Before the lane: the lane reads whether it is installed.
 		Simulation::Physics::Install();
 		// B5's simulation lane: Main::Update's split (its hooks pass through in lockstep).
 		Simulation::Lane::Install();

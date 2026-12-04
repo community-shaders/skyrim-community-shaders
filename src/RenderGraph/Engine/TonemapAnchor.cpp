@@ -48,21 +48,24 @@ namespace RenderGraph::Engine
 		}
 	}
 
-	bool RunTonemapAnchor(std::uint32_t a_input, std::uint32_t a_output)
+	namespace
 	{
-		TonemapTargets targets;
-		if (!ImageSpace::ChainTonemapTargets(targets))
-			targets = EngineTargets(a_input, a_output);
-		// Effects11 replaces the chain's tonemap step, so it reads and writes what that step does while CS's steps draw the chain: the
-		// scene in kMAIN, and the final target the chain's later steps read. The engine's own targets there hold nothing CS's steps use.
-		TonemapTargets fx = targets;
-		if (!targets.chain && !ImageSpace::ChainSceneTargets(fx))
-			fx = targets;
-		// The FX runtime settles its passes before the anchor runs them.
-		ORGFxRuntime::Get().Prepare(fx);
-		if (globals::features::postProcessing.loaded)
-			globals::features::postProcessing.BeforeTonemapAnchor(targets);
-		return FrameAnchors::Run({ .anchor = FrameAnchors::Anchor::Tonemap, .input = static_cast<std::int32_t>(a_input), .output = static_cast<std::int32_t>(a_output) });
+		bool RunTonemapAnchor(std::uint32_t a_input, std::uint32_t a_output)
+		{
+			TonemapTargets targets;
+			if (!ImageSpace::ChainTonemapTargets(targets))
+				targets = EngineTargets(a_input, a_output);
+			// Effects11 replaces the chain's tonemap step, so it reads and writes what that step does while CS's steps draw the chain: the
+			// scene in kMAIN, and the final target the chain's later steps read. The engine's own targets there hold nothing CS's steps use.
+			TonemapTargets fx = targets;
+			if (!targets.chain && !ImageSpace::ChainSceneTargets(fx))
+				fx = targets;
+			// The FX runtime settles its passes before the anchor runs them.
+			ORGFxRuntime::Get().Prepare(fx);
+			if (globals::features::postProcessing.loaded)
+				globals::features::postProcessing.BeforeTonemapAnchor(targets);
+			return FrameAnchors::Run({ .anchor = FrameAnchors::Anchor::Tonemap, .input = static_cast<std::int32_t>(a_input), .output = static_cast<std::int32_t>(a_output) });
+		}
 	}
 
 	void TonemapCallSite(std::uint32_t a_input, std::uint32_t a_output, const std::function<void(std::uint32_t)>& a_render)

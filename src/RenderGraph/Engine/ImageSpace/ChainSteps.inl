@@ -428,11 +428,7 @@ std::array<bool, ChainGroup::kCount> ChainGroupsOn(const Frame::PostFields& a_po
 	}
 	on[ChainGroup::kHdrCopy] |= !post.hdr;
 	on[ChainGroup::kHdr] |= post.hdr;
-	on[post.adapt ? ChainGroup::kHdrAdapt : ChainGroup::kHdrLum] |= post.hdr;
 	on[ChainGroup::kBloom + (std::min)(post.bloom, std::uint8_t{ 6 })] |= post.hdr;
-	// Effects11 owning the tonemap keeps the game's on too: a frame its chain lags draws the game's tonemap
-	// (Effects11::RenderTonemap). Gated, so frames where the chain runs skip it.
-	on[post.fade ? ChainGroup::kTonemapFade : ChainGroup::kTonemap] |= post.hdr;
 	on[ChainGroup::kTaa] |= post.taa;
 	// The engine's own dynamic-resolution upsample runs when its ratio is not 1 and unlocked. A ratio is no build input
 	// (decision 6a), so the upsample stays on. Gated, so frames without it skip it.
@@ -445,7 +441,8 @@ std::array<bool, ChainGroup::kCount> ChainGroupsOn(const Frame::PostFields& a_po
 	on[SlotGroup(5, post.ldr)] = true;
 	// The engine turns refraction on mid-frame when it draws a refracting object. Gated.
 	on[SlotGroup(1, false)] = true;
-	// The engine picks the tonemap form and the last luminance form late, so both stay on and the unused one skips.
+	// The engine picks the tonemap form and the last luminance form late, so both stay on and the unused one skips. Effects11
+	// owning the tonemap keeps the game's on too: a frame its chain lags draws the game's tonemap (Effects11::RenderTonemap).
 	on[ChainGroup::kHdrLum] |= post.hdr;
 	on[ChainGroup::kHdrAdapt] |= post.hdr;
 	on[ChainGroup::kTonemap] |= post.hdr;
@@ -1294,7 +1291,7 @@ enum class ChainDraw : std::uint8_t
 */
 std::uint16_t IblfVariantNow(Effects::ImageSpaceEffectEnum a_effect)
 {
-	const bool compute = kEffects[static_cast<std::size_t>(EffectIndexOf(a_effect))].compute;
+	const bool compute = CoveredEffect(a_effect).compute;
 	auto& native = NativeSteps::Get();
 	std::int32_t input = -1, output = -1;
 	if (native.armed && native.shader && !compute) {
@@ -1368,7 +1365,6 @@ ChainDraw ChainKeyOf(Effects::ImageSpaceEffectEnum a_effect, StepKey& a_key, std
 				const auto held = chain.group.Held(1);
 				const auto level = chain.lumLevel++;
 				if (!held) {
-					Frame::Driver::NoteLaggedWork(Frame::SegmentId::Post);
 					return ChainDraw::Nothing;
 				}
 				const auto levels = held->levels;
@@ -1484,7 +1480,6 @@ bool StageChainKey(StepKey a_key, std::uint8_t a_group, std::size_t a_effect, bo
 		// Without the routed tonemap's scratch this frame, draw no TAA.
 		if (heldOn(routedKey)) {
 			if (!chain.scratchWritten) {
-				Frame::Driver::NoteLaggedWork(segment);
 				return true;
 			}
 			key = routedKey;
@@ -1592,7 +1587,7 @@ void CheckLensFlareState(Effects::ImageSpaceEffectEnum a_effect)
 	const std::uint32_t plannedMode = sprite ? 5 : 0, plannedWrite = sprite ? 2 : 5;
 	if (target != plannedTarget || shadow.alphaBlendMode != plannedMode || shadow.alphaBlendWriteMode != plannedWrite)
 		logger::error("[ORG] ImageSpace: the engine's {} writes rt{} with blend mode {} and write mode {}; CS's step writes rt{} with {} and {}",
-			kEffects[static_cast<std::size_t>(EffectIndexOf(a_effect))].effectName, target, shadow.alphaBlendMode, shadow.alphaBlendWriteMode, plannedTarget,
+			CoveredEffect(a_effect).effectName, target, shadow.alphaBlendMode, shadow.alphaBlendWriteMode, plannedTarget,
 			plannedMode, plannedWrite);
 }
 
@@ -1962,7 +1957,6 @@ void OpenCapture()
 	if (!RowOn(segment, row) || !made) {
 		logger::warn("[ORG] ImageSpace: the frozen background's copy is not in frame {}'s schedule (made {}, row {}); kMENUBG keeps its last image",
 			Frame::Driver::Current().frame, made, row);
-		Frame::Driver::NoteLaggedWork(segment);
 		return;
 	}
 	client.batch.push_back({ .entry = entry });

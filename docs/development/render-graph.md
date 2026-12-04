@@ -760,7 +760,8 @@ Scaleform):
 
 In graph mode the engine's context (the guest or native handle) keeps every bind and drops every draw and dispatch
 (`src/RenderGraph/Engine/Flush/Flush.h`). So work left to the engine is not drawn. The engine draw census names each dropped
-draw once per caller chain. With `CS_ORG_ENGINE_DRAW_TAP=1` each one is a tap error.
+draw once per caller chain. With `CS_ORG_ENGINE_DRAW_TAP=1` each one is a tap error. A game draw outside the engine's draw
+functions is a tap error by default; `CS_ORG_ENGINE_CENSUS_TAP=0` logs it instead.
 
 ### Rebuilds during play
 
@@ -1211,6 +1212,9 @@ commas) is read with `Switches::List`: each item trimmed, empty items left out, 
 | `CS_DISABLE_FEATURES=<short name>,...` | Not a graph switch, but read through `Switches::List` (`State.cpp`): those features are disabled at boot for this run only. See dclf-validation.md, "Test harness". |
 | `CS_ORG_RECORDING_TIMESTAMPS=1` | Kept recordings carry ORG's pass timestamps (by default they carry them only while the profiler has a reader, such as the performance overlay). |
 | `CS_ORG_PASS_STATISTICS=0` | No ORG pass timestamps and no readback, in every build. The performance overlay's pass graph then says it has no GPU times. On by default, Release too: with the profiler idle, no timestamp is written. |
+| `ORG_FRAME_PLACEMENT=1` | Native: the host places every epoch's transients over the whole frame instead of each graph packing its own (`GraphHost::SetFramePlacement`). Off by default; `ORG_FRAME_PLACEMENT_LOG=1` logs the lifetimes. |
+| `CS_ORG_ENGINE_DRAW_TAP=1` | Graph modes: an engine draw or clear no port takes (dropped, or left on D3D11) is a tap error instead of a log line. |
+| `CS_ORG_ENGINE_CENSUS_TAP=0` | Graph modes: a game draw outside the engine's draw functions is logged instead of being a tap error. |
 | `CS_ORG_ALIAS_LOG=1` | Log every alias plan's placements, ranks and exclusions (ORG's `autoAliasEnableLogging`), and each pair of one graph's transients that share memory (`Persistent alias overlap: ...`). Each plan line names its epoch and whether it runs in DXVK's stream (`inHostStream`); `Persistent alias epoch N: ... queue slots=...` lists the queues its batches use. The epochs share alias pools; the runtime's alias ledger orders their transients (`GraphHost::SetPrivateAliasEpochs` keeps an epoch out). |
 | `CS_ORG_SHARED_CONSTANTS_CHECK=1` | After each epoch that uploads CS's shared constants, read the D3D11 buffers back and log whether the bytes match (stalls). |
 | `CS_FRAME_LATENCY=<n>` | The frame-pace timeline's depth, 0 to `kGameFramesInFlight` (0 turns the render thread's own pacing off). |

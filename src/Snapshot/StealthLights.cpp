@@ -2,7 +2,9 @@
 
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Fatal.h"
+#include "RenderGraph/Engine/CodeCheck.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <string>
@@ -22,12 +24,13 @@ namespace Snapshot::StealthLights
 
 		bool installed = false;
 
+		/** @brief Diagnostic counters. NPC calls come from AI job threads, so each counter is atomic. */
 		struct Stats
 		{
-			std::uint64_t playerCalls = 0, npcCalls = 0, npcNoGeometry = 0, pending = 0;
-			float lastPlayer = 0.0f;
+			std::atomic<std::uint64_t> playerCalls{ 0 }, npcCalls{ 0 }, npcNoGeometry{ 0 }, pending{ 0 };
+			std::atomic<float> lastPlayer{ 0.0f };
 		};
-		Stats stats;  // diagnostics; NPC calls may come from AI jobs
+		Stats stats;
 
 		/** @brief The lights ProcessQueuedLights (SE 99701, AE 106335) would leave in a ShadowSceneNode, without applying them. */
 		struct Membership
@@ -170,9 +173,10 @@ namespace Snapshot::StealthLights
 					*a_ambient = (sun.ambient.red + sun.ambient.green + sun.ambient.blue) * kThird;
 					*a_sun = (sun.diffuse.red + sun.diffuse.green + sun.diffuse.blue) * sun.fade * kThird;
 				}
-				++stats.playerCalls;
-				stats.pending += m.pending ? 1 : 0;
-				stats.lastPlayer = sum;
+				stats.playerCalls.fetch_add(1, std::memory_order_relaxed);
+				if (m.pending)
+					stats.pending.fetch_add(1, std::memory_order_relaxed);
+				stats.lastPlayer.store(sum, std::memory_order_relaxed);
 				return sum;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -221,9 +225,9 @@ namespace Snapshot::StealthLights
 				auto* actor = std::exchange(t_actor, nullptr);
 				auto* process = actor ? actor->GetMiddleHighProcess() : nullptr;
 				auto* geometry = process ? SkinGeometry(actor, process->lightingProperty.get()) : nullptr;
-				++stats.npcCalls;
+				stats.npcCalls.fetch_add(1, std::memory_order_relaxed);
 				if (!node || !geometry) {
-					++stats.npcNoGeometry;
+					stats.npcNoGeometry.fetch_add(1, std::memory_order_relaxed);
 					return 0.0f;
 				}
 				MembershipScope scope;
@@ -239,11 +243,7 @@ namespace Snapshot::StealthLights
 
 		void RequireCall(const char* a_what, std::uintptr_t a_site, std::uintptr_t a_target)
 		{
-			const auto* bytes = reinterpret_cast<const std::uint8_t*>(a_site);
-			std::int32_t relative = 0;
-			std::memcpy(&relative, bytes + 1, sizeof(relative));
-			if (bytes[0] != 0xE8 || a_site + 5 + relative != a_target)
-				RenderGraph::Fatal("stealth lights", fmt::format("{} at {:#x} is not the engine's call; another plugin may have patched it", a_what, a_site));
+			RenderGraph::Engine::CodeCheck::RequireCall("stealth lights", a_what, a_site, a_target);
 		}
 	}
 
@@ -272,8 +272,12 @@ namespace Snapshot::StealthLights
 	{
 		if (!installed)
 			return {};
-		const auto s = std::exchange(stats, {});
+		const auto take = [](std::atomic<std::uint64_t>& a_counter) { return a_counter.exchange(0, std::memory_order_relaxed); };
+		const auto playerCalls = take(stats.playerCalls);
+		const auto pending = take(stats.pending);
+		const auto npcCalls = take(stats.npcCalls);
+		const auto npcNoGeometry = take(stats.npcNoGeometry);
 		return fmt::format("stealth light level {} player sums ({} with queued lights counted early, last {:.4f}), {} NPC sums ({} without skin geometry)",
-			s.playerCalls, s.pending, s.lastPlayer, s.npcCalls, s.npcNoGeometry);
+			playerCalls, pending, stats.lastPlayer.exchange(0.0f, std::memory_order_relaxed), npcCalls, npcNoGeometry);
 	}
 }

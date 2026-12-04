@@ -285,9 +285,9 @@ namespace RenderGraph::Relocation
 
 	void DxvkSource::Collect()
 	{
-		const auto poll = DxvkExports::Get().pollInteropRelocations2;
-		if (!poll || !RenderGraphRuntime::Get().PinlessImports())
+		if (!RenderGraphRuntime::Get().PinlessImports())
 			return;
+		const auto poll = DxvkExports::Get().pollInteropRelocations2;
 		ZoneScopedN("CS.ORG.Relocation.DxvkPoll");
 		std::vector<DxvkOrgInteropRelocation2> taken;
 		{
