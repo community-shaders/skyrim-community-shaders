@@ -68,6 +68,13 @@ public:
 	/** @brief Whether the evaluate is the post stage's pass. */
 	bool EvaluatesInStage() const;
 
+	/**
+	* @brief Whether the frame can run the SDK upscaler: its schedule holds the evaluate pass and the Upscale client (whose commit
+	* hands the evaluate its run and copies the output into kMAIN), or the evaluate is not a graph pass. After a size or move ends,
+	* the upscaler resumes before builds with them switch in. Render thread, from the frame's Begin.
+	*/
+	bool EvaluateScheduled() const;
+
 	/** @brief Whether the graph holds the target, so the caller makes no D3D11 texture for it. */
 	bool Holds(Target a_target) const;
 

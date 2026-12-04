@@ -952,6 +952,14 @@ bool ORGUpscaling::EvaluatesInStage() const
 	return IsActive();
 }
 
+bool ORGUpscaling::EvaluateScheduled() const
+{
+	if (!EvaluatesInStage() || !HasEvaluateClient(*impl))
+		return true;
+	// The Upscale client's commit hands the evaluate its run and opens the copy into kMAIN, so both must be in the schedule.
+	return FrameAnchors::Place(kEvaluateClientId, FrameAnchors::Anchor::Upscale).draws && FrameAnchors::Place(kClientId, FrameAnchors::Anchor::Upscale).draws;
+}
+
 bool ORGUpscaling::Holds(Target) const
 {
 	return IsActive();
