@@ -14,6 +14,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/Model/SceneSet.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
 #include "RenderGraph/Engine/Native/RenderScene.h"
+#include "Snapshot/FrameCamera.h"
 
 namespace DCLF::Features::FirstPerson
 {
@@ -26,8 +27,11 @@ namespace DCLF::Features::FirstPerson
 
 		using ViewSubmit = IndirectDraws::ViewSubmit;
 
-		// Builds VS_PerFrame (b12) for the first-person camera, as the native driver's game half took it after the first-person shift.
-		// The eye comes from DrawWorld +0x00, which is in world space.
+		// Builds VS_PerFrame (b12) for the first-person camera. Natively it is the render's drawn main camera (Snapshot::FrameCamera::View:
+		// the presentation blend and late look) with the first-person camera's frustum and port, as the native driver's game half took
+		// them after the first-person shift. FrameValues places the first-person members by the same drawn camera, so they keep their
+		// place on screen and sit where the world pass draws them. The engine's camera path's eye comes from DrawWorld +0x00, which is
+		// in world space.
 		bool CaptureCamera(FirstPersonFrame& a_f)
 		{
 			auto& f = a_f;
@@ -38,8 +42,13 @@ namespace DCLF::Features::FirstPerson
 				const auto& taken = prepared.firstPersonCamera;
 				if (!taken.valid)
 					return false;
-				ShadowCameras::CameraMatrices(taken.world, taken.frustum, taken.port, view);
+				RE::NiTransform world = taken.world;
 				eyeWorld = taken.eye;
+				if (const auto& drawn = Snapshot::FrameCamera::View(); Snapshot::FrameCamera::Owned() && drawn.valid) {
+					world.rotate = drawn.rotation;
+					eyeWorld = { drawn.position.x, drawn.position.y, drawn.position.z };
+				}
+				ShadowCameras::CameraMatrices(world, taken.frustum, taken.port, view);
 			} else {
 				auto* camera = *REL::Relocation<RE::NiCamera**>{ REL::Offset(kFirstPersonCamera) };
 				if (!camera)

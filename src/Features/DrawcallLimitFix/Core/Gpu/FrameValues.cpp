@@ -652,6 +652,17 @@ namespace DCLF
 			float r[9]{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };  // row-major
 			float e[3]{};
 		};
+		static BlendCamera BlendCameraOf(const RE::NiMatrix3& a_rotation, const RE::NiPoint3& a_eye)
+		{
+			BlendCamera camera;
+			for (int i = 0; i < 3; ++i)
+				for (int j = 0; j < 3; ++j)
+					camera.r[i * 3 + j] = a_rotation.entry[i][j];
+			camera.e[0] = a_eye.x;
+			camera.e[1] = a_eye.y;
+			camera.e[2] = a_eye.z;
+			return camera;
+		}
 		/** @brief A sampling job's sample times: its Main and Lane source seconds (0 unknown) and the main camera of its snapshot. */
 		struct SampleTimes
 		{
@@ -871,6 +882,9 @@ namespace DCLF
 			SampleTimes times;
 			// An upload's presentation values: its render's (PresentationClock::Current at Kick).
 			Snapshot::PresentationClock::Frame present;
+			// An upload's render's drawn main camera (Snapshot::FrameCamera::View at Kick), which places the first-person members.
+			BlendCamera place;
+			bool havePlace = false;
 			// The trim floor is the oldest content a backing in circulation held at Kick. nullopt means the journal keeps nothing.
 			FrameLeases leases;
 			std::array<std::optional<std::uint64_t>, kBuiltInPools> oldestContentEpochs;
@@ -2945,10 +2959,15 @@ namespace DCLF
 				appliedCamera = a_staged.times.camera;
 			}
 		}
-		// Whether a value with a_clock blends: it has a clock and its ticket a time on it.
+		// Whether a value with a_clock gets an entry: it has a clock and its ticket a time on it. A first-person member needs only its
+		// ticket's camera: its entry also places it by the drawn camera, with Motion Interpolation off too (one sample, no blend).
 		const auto blends = [&](std::uint8_t a_clock) {
 			const auto clock = a_clock & kClockMask;
-			return blend && clock != kNoClock && a_staged.times.clock[clock - 1] > 0.0 && (!(a_clock & kFirstPersonRow) || a_staged.times.haveCamera);
+			if (!blend || clock == kNoClock)
+				return false;
+			if (a_clock & kFirstPersonRow)
+				return a_staged.times.haveCamera;
+			return a_staged.times.clock[clock - 1] > 0.0;
 		};
 
 		if (!a_staged.rowRuns.empty()) {
@@ -2971,15 +2990,24 @@ namespace DCLF
 					held = a_staged.rowData[at];
 					if (mode != kSampledPrevious)
 						std::memcpy(held.previousWorld, previous, sizeof(previous));
+					const std::uint8_t clockOfRow = a_staged.rowClocks[at];
+					const bool firstPersonRow = (clockOfRow & kFirstPersonRow) != 0;
+					if (mode == kSampledPrevious) {
+						// A new first-person member: its sampled previous is what it starts from.
+						std::memcpy(drawnValue, held.previousWorld, sizeof(held.previousWorld));
+						std::memcpy(drawnValue + 12, held.bound, sizeof(held.bound));
+						std::memcpy(drawnValue + 16, held.sunEntry, sizeof(held.sunEntry));
+					}
 					// Only a continued row whose previous is what was drawn blends: never a new object, a billboard, LOD or a particle.
 					// A row that lost its clock (its record went) or its owner draws its newest value from here.
+					// A first-person member always has an entry while its ticket has a camera, which places it by the drawn camera.
 					bool blending = false;
-					if (blend && mode == kDrawnPrevious && blends(a_staged.rowClocks[at])) {
+					if (blend && (mode == kDrawnPrevious || firstPersonRow) && blends(clockOfRow)) {
 						float value[kRowBlendWidth];
 						std::memcpy(value, held.world, sizeof(held.world));
 						std::memcpy(value + 12, held.bound, sizeof(held.bound));
 						std::memcpy(value + 16, held.sunEntry, sizeof(held.sunEntry));
-						blending = PushBlend(rowBlends, slot, a_staged.rowClocks[at], kRowBlendWidth, value, drawnValue, a_staged.times);
+						blending = PushBlend(rowBlends, slot, clockOfRow, kRowBlendWidth, value, drawnValue, a_staged.times);
 					} else if (mode != kKeepPrevious && !rowBlends.empty())
 						rowBlends.erase(slot);
 					// Blending rows stay out of the moving list: the blend step sets their previous.
@@ -3261,7 +3289,9 @@ namespace DCLF
 		DCLF_ZONE("CS.DCLF.FrameValues.Blend");
 		const auto start = std::chrono::steady_clock::now();
 		const auto& frame = a_job.present;
-		// A reset (a cut, a teleport, a load, a pause): every entry draws its newest sample and leaves.
+		// First-person members are placed by the render's drawn camera, which its first-person view draws with.
+		const BlendCamera& place = a_job.havePlace ? a_job.place : appliedCamera;
+		// A reset (a cut, a teleport, a load, a pause): every entry draws its newest sample and leaves, except a first-person member's.
 		const bool reset = frame.epoch != std::exchange(blendEpoch, frame.epoch);
 		std::shared_ptr<Newest> made = wantNewest ? std::make_shared<Newest>() : nullptr;
 		auto& current = blendScratch;
@@ -3276,8 +3306,26 @@ namespace DCLF
 				a_entry.camera[0] = a_entry.camera[a_entry.count - 1];
 				a_entry.count = 1;
 			}
+			const bool firstPerson = a_entry.clock & kFirstPersonRow;
+			const bool row = width == kRowBlendWidth;
+			const std::size_t matrices = row ? 1 : width / 12;
 			const auto takeNewest = [&] {
-				std::memcpy(current.data(), a_entry.Sample(a_entry.count - 1), width * sizeof(float));
+				const float* newestValue = a_entry.Sample(a_entry.count - 1);
+				std::memcpy(current.data(), newestValue, width * sizeof(float));
+				if (firstPerson) {
+					// Its place in its sample's camera space, put at the drawn camera.
+					const auto& c = a_entry.camera[a_entry.count - 1];
+					float local[12];
+					for (std::size_t m = 0; m < matrices; ++m) {
+						ToCamera(c.r, c.e, newestValue + m * 12, local);
+						FromCamera(place.r, place.e, local, current.data() + m * 12);
+					}
+					for (std::size_t sphere = 12; row && sphere < kRowBlendWidth; sphere += 4) {
+						float p[3];
+						PointToCamera(c.r, c.e, newestValue + sphere, p);
+						PointFromCamera(place.r, place.e, p, current.data() + sphere);
+					}
+				}
 				return true;
 			};
 			if (a_entry.count < 2 || !frame.active)
@@ -3301,10 +3349,8 @@ namespace DCLF
 				return takeNewest();
 			const float* a = a_entry.Sample(0);
 			const float* b = a_entry.Sample(1);
-			const bool row = width == kRowBlendWidth;
-			const std::size_t matrices = row ? 1 : width / 12;
-			if (a_entry.clock & kFirstPersonRow) {
-				// camB x lerp(camA^-1 MA, camB^-1 MB), camB the newest ticket's camera, which its first-person view draws with: the
+			if (firstPerson) {
+				// place x lerp(camA^-1 MA, camB^-1 MB), place the render's drawn camera, which its first-person view draws with: the
 				// members stay locked to the screen however the camera moved between the samples.
 				const auto& ca = a_entry.camera[0];
 				const auto& cb = a_entry.camera[1];
@@ -3313,7 +3359,7 @@ namespace DCLF
 					ToCamera(ca.r, ca.e, a + m * 12, la);
 					ToCamera(cb.r, cb.e, b + m * 12, lb);
 					LerpMatrix(la, lb, alpha, mixed);
-					FromCamera(appliedCamera.r, appliedCamera.e, mixed, current.data() + m * 12);
+					FromCamera(place.r, place.e, mixed, current.data() + m * 12);
 				}
 				// The bound and the sun entry: centres in the camera's space, the larger radius.
 				for (std::size_t sphere = 12; row && sphere < kRowBlendWidth; sphere += 4) {
@@ -3322,7 +3368,7 @@ namespace DCLF
 					PointToCamera(cb.r, cb.e, b + sphere, pb);
 					for (int k = 0; k < 3; ++k)
 						p[k] = pa[k] + (pb[k] - pa[k]) * alpha;
-					PointFromCamera(appliedCamera.r, appliedCamera.e, p, current.data() + sphere);
+					PointFromCamera(place.r, place.e, p, current.data() + sphere);
 					current[sphere + 3] = (std::max)(a[sphere + 3], b[sphere + 3]);
 				}
 			} else {
@@ -3368,8 +3414,9 @@ namespace DCLF
 			std::memcpy(entry.Drawn(), current.data(), kRowBlendWidth * sizeof(float));
 			if (made)
 				std::memcpy(made->worlds[slot].data(), entry.Sample(entry.count - 1), 12 * sizeof(float));
-			// Drawn twice at the newest sample: the row is still and leaves the blend.
-			if (still)
+			// Drawn twice at the newest sample: the row is still and leaves the blend. A first-person member stays: the drawn camera
+			// places it every render.
+			if (still && !(entry.clock & kFirstPersonRow))
 				erase.push_back(slot);
 		}
 		blendRows += rowBlends.size();
@@ -3402,7 +3449,7 @@ namespace DCLF
 				rowsMade.resize(blockRows);
 				std::memcpy(rowsMade.data(), entry.Sample(entry.count - 1), valueBytes);
 			}
-			if (still)
+			if (still && !(entry.clock & kFirstPersonRow))
 				erase.push_back(offset);
 		}
 		blendBlocks += blockBlends.size();
@@ -3863,20 +3910,17 @@ namespace DCLF
 		job.npcGeneration = job.mainOnly ? Simulation::Lane::NpcGeneration() : 0;
 		job.sim = kickBuilding ? kickBuilding->sim : nullptr;
 		// The presentation blend's sample times: Main records at the snapshot's capture, Lane records at their step's lane time. None while
-		// the snapshot has Motion Interpolation off.
+		// the snapshot has Motion Interpolation off. The snapshot's main camera is taken either way: first-person members are placed by
+		// the drawn camera relative to it.
+		if (kickBuilding && kickBuilding->camera.valid) {
+			const auto& view = kickBuilding->camera.view;
+			job.times.camera = Impl::BlendCameraOf(view.rotation, view.position);
+			job.times.haveCamera = true;
+		}
 		if (kickBuilding && kickBuilding->motionInterp) {
 			namespace Presentation = Snapshot::PresentationClock;
-			if (kickBuilding->camera.valid && kickBuilding->camera.timeNs) {
+			if (kickBuilding->camera.valid && kickBuilding->camera.timeNs)
 				job.times.clock[static_cast<std::size_t>(Presentation::Clock::Main)] = Presentation::MainTime(*kickBuilding);
-				const auto& view = kickBuilding->camera.view;
-				for (int i = 0; i < 3; ++i)
-					for (int j = 0; j < 3; ++j)
-						job.times.camera.r[i * 3 + j] = view.rotation.entry[i][j];
-				job.times.camera.e[0] = view.position.x;
-				job.times.camera.e[1] = view.position.y;
-				job.times.camera.e[2] = view.position.z;
-				job.times.haveCamera = true;
-			}
 			if (job.sim)
 				job.times.clock[static_cast<std::size_t>(Presentation::Clock::Lane)] = Presentation::LaneTime(*job.sim);
 		}
@@ -4035,8 +4079,12 @@ namespace DCLF
 		job.ticketSample = a_ticketSample;
 		// The render's presentation values. The frame camera's take starts the render's presentation clocks, so make sure it ran.
 		if (Snapshot::PresentationClock::Available() && Snapshot::FrameCamera::Owned()) {
-			(void)Snapshot::FrameCamera::View();
+			const auto& drawnCamera = Snapshot::FrameCamera::View();
 			job.present = Snapshot::PresentationClock::Current();
+			if (drawnCamera.valid) {
+				job.place = Impl::BlendCameraOf(drawnCamera.rotation, drawnCamera.position);
+				job.havePlace = true;
+			}
 		}
 		job.viewBatches = viewBatches;
 		job.forwardRows = std::exchange(forwardRows, nullptr);
