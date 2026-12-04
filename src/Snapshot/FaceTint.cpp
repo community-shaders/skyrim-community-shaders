@@ -7,6 +7,7 @@
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/FrameClock.h"
 #include "Snapshot/Publication.h"
+#include "RenderGraph/Engine/CodeCheck.h"
 
 #include <atomic>
 #include <cstddef>
@@ -152,12 +153,7 @@ namespace Snapshot::FaceTint
 		/** @brief Turns a CALL to the engine's UpdatePending into a five-byte NOP, after checking it is the engine's own call. */
 		void RemoveCall(const char* a_what, std::uintptr_t a_site)
 		{
-			const auto target = REL::RelocationID(26455, 27041).address();
-			const auto* bytes = reinterpret_cast<const std::uint8_t*>(a_site);
-			std::int32_t relative = 0;
-			std::memcpy(&relative, bytes + 1, sizeof(relative));
-			if (bytes[0] != 0xE8 || a_site + 5 + relative != target)
-				RenderGraph::Fatal("face tint", fmt::format("{} at {:#x} is not the engine's call; another plugin may have patched it", a_what, a_site));
+			RenderGraph::Engine::CodeCheck::RequireCall("face tint", a_what, a_site, REL::RelocationID(26455, 27041).address());
 			REL::safe_write(a_site, REL::NOP5, sizeof(REL::NOP5));
 		}
 	}

@@ -2,6 +2,7 @@
 
 #include "RenderGraph/Engine/Scaleform/UiResources.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "Utils/Align.h"
 
 #include <algorithm>
 #include <cstring>
@@ -264,7 +265,7 @@ namespace RenderGraph::Engine::Scaleform
 
 	std::uint32_t UiStream::Append(const void* a_bytes, std::size_t a_size)
 	{
-		const std::size_t offset = (payload.size() + 15) / 16 * 16;
+		const std::size_t offset = Util::AlignUp<std::size_t>(payload.size(), 16);
 		payload.resize(offset + a_size);
 		if (a_size)
 			std::memcpy(payload.data() + offset, a_bytes, a_size);

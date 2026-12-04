@@ -6,6 +6,7 @@
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/EngineReads.h"
 #include "Testing/Testing.h"
+#include "RenderGraph/FrameAnchors.h"
 
 #include <atomic>
 #include <mutex>
@@ -37,7 +38,6 @@ namespace GameThread
 		}
 
 		std::atomic<bool> g_installed{ false };
-		std::atomic<std::uint32_t> g_mainThread{ 0 };
 		std::atomic<bool> g_inline{ false };  // VR: no main tick, so tasks run where posted
 		std::atomic<std::uint64_t> g_missed{ 0 };
 		thread_local std::uint32_t t_taskDepth = 0;
@@ -68,7 +68,6 @@ namespace GameThread
 	{
 		if (g_installed.exchange(true))
 			return;
-		g_mainThread.store(::GetCurrentThreadId(), std::memory_order_release);
 		if (REL::Module::IsVR()) {
 			g_inline.store(true, std::memory_order_release);
 			logger::info("[GameThread] VR has no main tick: game-thread tasks run where they are posted");
@@ -99,7 +98,7 @@ namespace GameThread
 
 	bool CanWriteNow() noexcept
 	{
-		return InTask() || (::GetCurrentThreadId() == g_mainThread.load(std::memory_order_acquire) && !InUiFrame());
+		return InTask() || (::FrameAnchors::IsMainThread() && !InUiFrame());
 	}
 
 	void Run(std::string_view a_what, std::function<void()> a_task)

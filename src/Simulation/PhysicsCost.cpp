@@ -7,6 +7,7 @@
 #include "RenderGraph/Engine/MainTick.h"
 #include "RenderGraph/Switches.h"
 #include "Simulation/Physics.h"
+#include "Utils/AtomicStats.h"
 
 #include <algorithm>
 #include <atomic>
@@ -17,15 +18,7 @@ namespace Simulation::PhysicsCost
 {
 	namespace
 	{
-		std::uint64_t NowNs()
-		{
-			return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-		}
 
-		void AddMax(std::atomic<std::uint64_t>& a_max, std::uint64_t a_value)
-		{
-			for (auto most = a_max.load(std::memory_order_relaxed); a_value > most && !a_max.compare_exchange_weak(most, a_value);) {}
-		}
 
 		/** @brief CS_HAVOK_TIMING=1: the ragdoll loop's timings, for baselines. */
 		bool Timing()
@@ -57,15 +50,15 @@ namespace Simulation::PhysicsCost
 			static void thunk(std::uintptr_t a_lists)
 			{
 				const auto count = *reinterpret_cast<const std::uint32_t*>(a_lists + 0x40);
-				const auto start = NowNs();
+				const auto start = Util::SteadyNowNs();
 				func(a_lists);
 				if (!Count())
 					return;
-				const auto ns = NowNs() - start;
+				const auto ns = Util::SteadyNowNs() - start;
 				g_stats.ragdollLoops.fetch_add(1, std::memory_order_relaxed);
 				g_stats.ragdollActors.fetch_add(count, std::memory_order_relaxed);
 				g_stats.ragdollNs.fetch_add(ns, std::memory_order_relaxed);
-				AddMax(g_stats.ragdollMaxNs, ns);
+				Util::AtomicMax(g_stats.ragdollMaxNs, ns);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -83,13 +76,13 @@ namespace Simulation::PhysicsCost
 			g_stats.leaseChecks.fetch_add(1, std::memory_order_relaxed);
 			if (!Physics::StepRunning())
 				return;
-			const auto start = NowNs();
+			const auto start = Util::SteadyNowNs();
 			while (Physics::StepRunning())
 				std::this_thread::yield();
-			const auto ns = NowNs() - start;
+			const auto ns = Util::SteadyNowNs() - start;
 			g_stats.leaseWaits.fetch_add(1, std::memory_order_relaxed);
 			g_stats.leaseWaitNs.fetch_add(ns, std::memory_order_relaxed);
-			AddMax(g_stats.leaseMaxNs, ns);
+			Util::AtomicMax(g_stats.leaseMaxNs, ns);
 		}
 
 		/** @brief HUDMenu::PostDisplay (vtable slot 6), wrapping Improved Camera's hook there: its bumper builds the player's shape. */

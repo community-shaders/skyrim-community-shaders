@@ -47,6 +47,7 @@
 #include "RenderGraph/Async/Lanes.h"
 #include "RenderGraph/Async/Retirement.h"
 #include "RenderGraph/PipelineVersions.h"
+#include "Utils/Align.h"
 #include <ORGModuleServices/BackingPool.h>
 #include <ORGModuleServices/PipelineRegistry.h>
 #if defined(ORG_MODULE_SERVICES_HAS_DXC)
@@ -160,7 +161,7 @@ namespace
 		getProperties2(a_physicalDevice, &properties);
 		const VkDeviceSize bytes = VkDeviceSize(kDxvkSamplerPoolSize) * descriptorBuffer.samplerDescriptorSize;
 		const VkDeviceSize alignment = std::max<VkDeviceSize>(descriptorBuffer.descriptorBufferOffsetAlignment, 1);
-		return (bytes + alignment - 1) / alignment * alignment;
+		return Util::AlignUp(bytes, alignment);
 	}
 
 	// The binding requirements BasicRHI checks the device with. Negotiation and adoption must use the same ones.

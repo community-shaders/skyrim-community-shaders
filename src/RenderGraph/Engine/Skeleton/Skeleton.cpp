@@ -29,6 +29,7 @@
 #include "RenderGraph/ShaderBindings.h"
 #include "RenderGraph/Switches.h"
 #include "Utils/Logging.h"
+#include "RenderGraph/DxgiFormats.h"
 
 #include <OpenRenderGraph/GraphHost.h>
 #include <Render/LatchBlock.h>
@@ -637,7 +638,7 @@ namespace RenderGraph::Engine::Skeleton
 			}
 		}
 
-		bool HasStencil(DXGI_FORMAT a_format) { return a_format == DXGI_FORMAT_D24_UNORM_S8_UINT || a_format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT; }
+		using RenderGraph::DxgiFormats::HasStencil;
 
 		/** @brief A clear program's description. Its key's depth flags are 0 for colour. */
 		RasterProgram::Desc DescribeClear(const ProgramKey& a_key)

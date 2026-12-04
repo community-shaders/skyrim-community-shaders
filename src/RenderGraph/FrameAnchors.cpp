@@ -33,7 +33,9 @@
 #include "RenderGraph/SharedConstants.h"
 #include "Snapshot/EngineReads.h"
 #include "RenderGraph/Testing/GraphFrames.h"
+#include "Utils/Hash.h"
 
+#include <DirectXTex.h>
 #include <OpenRenderGraph/GraphHost.h>
 #include <Render/LatchBlock.h>
 #include <Render/PassExecutionContext.h>
@@ -1508,36 +1510,7 @@ namespace FrameAnchors
 		}
 
 		/** @brief Whether a DXGI format is typeless, so a view's format cannot be taken from it. */
-		bool Typeless(DXGI_FORMAT a_format)
-		{
-			switch (a_format) {
-			case DXGI_FORMAT_R32G32B32A32_TYPELESS:
-			case DXGI_FORMAT_R32G32B32_TYPELESS:
-			case DXGI_FORMAT_R16G16B16A16_TYPELESS:
-			case DXGI_FORMAT_R32G32_TYPELESS:
-			case DXGI_FORMAT_R32G8X24_TYPELESS:
-			case DXGI_FORMAT_R10G10B10A2_TYPELESS:
-			case DXGI_FORMAT_R8G8B8A8_TYPELESS:
-			case DXGI_FORMAT_R16G16_TYPELESS:
-			case DXGI_FORMAT_R32_TYPELESS:
-			case DXGI_FORMAT_R24G8_TYPELESS:
-			case DXGI_FORMAT_R8G8_TYPELESS:
-			case DXGI_FORMAT_R16_TYPELESS:
-			case DXGI_FORMAT_R8_TYPELESS:
-			case DXGI_FORMAT_BC1_TYPELESS:
-			case DXGI_FORMAT_BC2_TYPELESS:
-			case DXGI_FORMAT_BC3_TYPELESS:
-			case DXGI_FORMAT_BC4_TYPELESS:
-			case DXGI_FORMAT_BC5_TYPELESS:
-			case DXGI_FORMAT_B8G8R8A8_TYPELESS:
-			case DXGI_FORMAT_B8G8R8X8_TYPELESS:
-			case DXGI_FORMAT_BC6H_TYPELESS:
-			case DXGI_FORMAT_BC7_TYPELESS:
-				return true;
-			default:
-				return false;
-			}
-		}
+		bool Typeless(DXGI_FORMAT a_format) { return DirectX::IsTypeless(a_format, false); }
 
 		/**
 		* @brief The views declared at an image's first import: the caller's, plus an SRV and an RTV wherever the bind
@@ -2159,7 +2132,7 @@ namespace FrameAnchors
 			// A kept recording binds the revisions its passes depend on beyond their bindings, so they go in the description.
 			// A pass that cannot tell is logged once per build.
 			if (const auto& passes = a_passes) {
-				std::uint64_t hash = 1469598103934665603ull;
+				Util::Fnv1a hash;
 				std::uint32_t untold = 0;
 				for (const auto& weak : *passes) {
 					const auto pass = weak.lock();
@@ -2168,9 +2141,9 @@ namespace FrameAnchors
 						++untold;
 						continue;
 					}
-					hash = (hash ^ revision) * 1099511628211ull;
+					hash.Mix(revision);
 				}
-				fields.passes = hash;
+				fields.passes = hash.Value();
 				static std::array<std::uint64_t, kDeclared> logged{};
 				if (untold && logged[a_declared] != fields.graph) {
 					logged[a_declared] = fields.graph;

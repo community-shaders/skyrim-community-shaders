@@ -4,6 +4,7 @@
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/EngineReads.h"
+#include "Utils/Hash.h"
 
 #include "RenderGraph/Switches.h"
 
@@ -18,6 +19,7 @@
 #include "RenderGraph/FrameStaging.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/RenderGraphRuntime.h"
+#include "Utils/Align.h"
 
 #include <d3d11_1.h>
 
@@ -269,7 +271,7 @@ namespace RenderGraph::Engine::Constants
 			{
 				if (!Active() || !FrameAnchors::IsRenderOwner() || a_bytes.empty())
 					return {};
-				const auto size = static_cast<std::uint32_t>((a_bytes.size() + kAlignment - 1) & ~std::size_t(kAlignment - 1));
+				const auto size = static_cast<std::uint32_t>(Util::AlignUp<std::size_t>(a_bytes.size(), kAlignment));
 				std::array<std::byte, 4096> padded{};
 				if (size > padded.size())
 					return {};
@@ -334,7 +336,7 @@ namespace RenderGraph::Engine::Constants
 			static std::uint32_t Hash(const void* a_pointer)
 			{
 				const auto value = reinterpret_cast<std::uintptr_t>(a_pointer) >> 4;
-				return static_cast<std::uint32_t>((value * 0x9E3779B97F4A7C15ull) >> 40) & (kIndexSize - 1);
+				return static_cast<std::uint32_t>(Util::FibonacciHash(value, 24)) & (kIndexSize - 1);
 			}
 
 			Entry* Find(const void* a_resource)

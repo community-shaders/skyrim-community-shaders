@@ -8,11 +8,15 @@
 
 #include "RenderGraph/Engine/MainTick.h"
 #include "RenderGraph/Fatal.h"
+#include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/Switches.h"
 #include "Scheduling/EngineJobs.h"
 #include "Simulation/Lane.h"
 #include "Simulation/PhysicsCost.h"
 #include "Testing/Testing.h"
+#include "Utils/Hash.h"
+#include "Utils/AtomicStats.h"
+#include "Utils/Runtime.h"
 
 #include <algorithm>
 #include <array>
@@ -32,22 +36,13 @@ namespace Simulation::Physics
 {
 	namespace
 	{
-		std::uint64_t NowNs()
-		{
-			return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-		}
 
-		void AddMax(std::atomic<std::uint64_t>& a_max, std::uint64_t a_value)
-		{
-			for (auto most = a_max.load(std::memory_order_relaxed); a_value > most && !a_max.compare_exchange_weak(most, a_value);) {}
-		}
 
 		bool g_installed = false;
 		bool g_probes = false;                 // CS_HAVOK_PROBES=1
 		bool g_queue = false;                  // the input set: the hooks are in
 		bool g_asyncSwitch = false;            // the step may run in the tail: the hooks are in
 		std::atomic<bool> g_asyncOn{ false };  // and no unchecked Havok plugin is loaded (kDataLoaded)
-		DWORD g_mainThread = 0;
 
 		// The Havok step's time globals: bhkWorld::SetFrameDelta's frame delta (the time the next step advances) and step size.
 		float* g_frameDelta = nullptr;  // SE 512261 / AE 389089
@@ -115,7 +110,7 @@ namespace Simulation::Physics
 		{
 			if (t_inStep)
 				return kStep;
-			if (::GetCurrentThreadId() == g_mainThread)
+			if (::FrameAnchors::IsMainThread())
 				return g_mainTick ? kMainTick : kMainFront;
 			if (!t_otherNoted)
 				NoteOther();
@@ -173,7 +168,7 @@ namespace Simulation::Physics
 
 			void Add(std::uint64_t a_key, std::uint64_t a_ns) noexcept
 			{
-				const auto h = (a_key * 0x9E3779B97F4A7C15ull) >> (64 - kBits);
+				const auto h = Util::FibonacciHash(a_key, kBits);
 				for (std::size_t i = 0; i < 64; ++i) {
 					auto& slot = slots[(h + i) & (kSize - 1)];
 					auto key = slot.key.load(std::memory_order_acquire);
@@ -279,7 +274,7 @@ namespace Simulation::Physics
 			if (wait) {
 				s.waits.fetch_add(1, std::memory_order_relaxed);
 				s.waitNs.fetch_add(wait, std::memory_order_relaxed);
-				AddMax(s.waitMaxNs, wait);
+				Util::AtomicMax(s.waitMaxNs, wait);
 			}
 			g_sites.Add(Key(a_caller, kFirstLock, Lane::MainOnlyPass(), a_class), wait);
 		}
@@ -317,7 +312,7 @@ namespace Simulation::Physics
 		/** @brief The step time the call would read now: an overlapped tail reads the lane step's copy (Lane's caves), others the global. */
 		float StepTimeNow()
 		{
-			if (::GetCurrentThreadId() != g_mainThread && Lane::TailOutstanding())
+			if (!::FrameAnchors::IsMainThread() && Lane::TailOutstanding())
 				return g_laneFrameDelta.load(std::memory_order_relaxed);
 			return *g_frameDelta;
 		}
@@ -396,12 +391,12 @@ namespace Simulation::Physics
 			auto s = g_world.load(std::memory_order_acquire);
 			if (!(s & a_mask))
 				return false;
-			const auto start = NowNs();
+			const auto start = Util::SteadyNowNs();
 			while (s & a_mask) {
 				::WaitOnAddress(&g_world, &s, sizeof(s), 5);
 				s = g_world.load(std::memory_order_acquire);
 			}
-			a_ns = NowNs() - start;
+			a_ns = Util::SteadyNowNs() - start;
 			return true;
 		}
 
@@ -429,7 +424,7 @@ namespace Simulation::Physics
 			for (auto s = g_world.load(std::memory_order_acquire);;) {
 				if ((s & (kWorldFront | kWorldTick | kWorldQuiet | kWorldPlugin)) && !(s & kWorldJoining)) {
 					if (!start)
-						start = NowNs();
+						start = Util::SteadyNowNs();
 					::WaitOnAddress(&g_world, &s, sizeof(s), 1);
 					s = g_world.load(std::memory_order_acquire);
 					continue;
@@ -438,10 +433,10 @@ namespace Simulation::Physics
 					break;
 			}
 			if (start && Counting()) {
-				const auto ns = NowNs() - start;
+				const auto ns = Util::SteadyNowNs() - start;
 				g_stats.stepStartWaits.fetch_add(1, std::memory_order_relaxed);
 				g_stats.stepStartNs.fetch_add(ns, std::memory_order_relaxed);
-				AddMax(g_stats.stepStartMaxNs, ns);
+				Util::AtomicMax(g_stats.stepStartMaxNs, ns);
 			}
 		}
 
@@ -466,7 +461,7 @@ namespace Simulation::Physics
 					return result;
 				}
 				const bool warm = (a_flags & 1) != 0;
-				const bool tailStep = g_asyncSwitch && !warm && ::GetCurrentThreadId() != g_mainThread && Lane::TailOutstanding();
+				const bool tailStep = g_asyncSwitch && !warm && !::FrameAnchors::IsMainThread() && Lane::TailOutstanding();
 				if (tailStep)
 					AcquireStep();
 				t_inStep = true;
@@ -485,9 +480,9 @@ namespace Simulation::Physics
 					Lane::StepProperBegins();
 				const bool tail = Lane::TailOutstanding();
 				const float advance = tailStep ? g_laneFrameDelta.load(std::memory_order_relaxed) : *g_frameDelta;
-				const auto start = NowNs();
+				const auto start = Util::SteadyNowNs();
 				const auto result = func(a_world, a_flags, a_c, a_d);
-				const auto ns = NowNs() - start;
+				const auto ns = Util::SteadyNowNs() - start;
 				g_stepThread.store(0, std::memory_order_release);
 				t_inStep = false;
 				--t_stepDepth;
@@ -510,7 +505,7 @@ namespace Simulation::Physics
 					} else {
 						s.steps.fetch_add(1, std::memory_order_relaxed);
 						s.stepNs.fetch_add(ns, std::memory_order_relaxed);
-						AddMax(s.stepMaxNs, ns);
+						Util::AtomicMax(s.stepMaxNs, ns);
 						if (tail)
 							s.tailBesideSteps.fetch_add(1, std::memory_order_relaxed);
 					}
@@ -538,11 +533,11 @@ namespace Simulation::Physics
 		{
 			static void thunk(void* a_data)
 			{
-				const auto start = NowNs();
+				const auto start = Util::SteadyNowNs();
 				func(a_data);
 				if (!Counting())
 					return;
-				const auto ns = NowNs() - start;
+				const auto ns = Util::SteadyNowNs() - start;
 				(Ragdoll ? g_stats.ragdollJobs : g_stats.cellJobs).fetch_add(1, std::memory_order_relaxed);
 				(Ragdoll ? g_stats.ragdollNs : g_stats.cellNs).fetch_add(ns, std::memory_order_relaxed);
 			}
@@ -575,7 +570,7 @@ namespace Simulation::Physics
 			}
 			if (entries.empty())
 				return;
-			const auto start = NowNs();
+			const auto start = Util::SteadyNowNs();
 			const float now = StepTimeNow();
 			std::uint64_t applied = 0, dropped = 0, differs = 0;
 			for (auto& entry : entries) {
@@ -601,8 +596,8 @@ namespace Simulation::Physics
 			s.applied.fetch_add(applied, std::memory_order_relaxed);
 			s.dropped.fetch_add(dropped, std::memory_order_relaxed);
 			s.driveTimeDiffers.fetch_add(differs, std::memory_order_relaxed);
-			s.applyNs.fetch_add(NowNs() - start, std::memory_order_relaxed);
-			AddMax(s.setMax, entries.size());
+			s.applyNs.fetch_add(Util::SteadyNowNs() - start, std::memory_order_relaxed);
+			Util::AtomicMax(s.setMax, entries.size());
 		}
 
 		/** @brief Main thread, when no step runs: the set's references dropped (destructors run here, as the Garbage job's do). */
@@ -664,9 +659,9 @@ namespace Simulation::Physics
 					return;
 				}
 				const auto caller = t_helperCaller ? t_helperCaller : reinterpret_cast<std::uintptr_t>(_ReturnAddress());
-				const auto start = NowNs();
+				const auto start = Util::SteadyNowNs();
 				func(a_lock);
-				const auto ns = NowNs() - start;
+				const auto ns = Util::SteadyNowNs() - start;
 				++t_lockDepth;
 				if (t_holdDepth[Write]++ == 0) {
 					t_holdStart[Write] = start + ns;
@@ -675,7 +670,7 @@ namespace Simulation::Physics
 				const bool beside = Beside();
 				if (Counting()) {
 					g_sites.Add(Key(caller, Write ? kWrite : kRead, beside, ThreadClass()), ns);
-					if (beside && ::GetCurrentThreadId() == g_mainThread) {
+					if (beside && ::FrameAnchors::IsMainThread()) {
 						g_stats.mainLocksBeside.fetch_add(1, std::memory_order_relaxed);
 						g_stats.mainLockBesideNs.fetch_add(ns, std::memory_order_relaxed);
 						std::array<void*, 8> frames{};
@@ -687,7 +682,7 @@ namespace Simulation::Physics
 						++entry.second;
 					}
 				}
-				if (g_firstPending && ::GetCurrentThreadId() == g_mainThread)
+				if (g_firstPending && ::FrameAnchors::IsMainThread())
 					FirstMainLock(start, caller, ThreadClass());
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -702,7 +697,7 @@ namespace Simulation::Physics
 				if (t_lockDepth && reinterpret_cast<std::uintptr_t>(a_lock) == g_worldLock.load(std::memory_order_relaxed)) {
 					--t_lockDepth;
 					if (t_holdDepth[Write] && --t_holdDepth[Write] == 0 && Counting())
-						g_sites.Add(Key(t_holdCaller[Write], Write ? kWriteHold : kReadHold, Beside(), ThreadClass()), NowNs() - t_holdStart[Write]);
+						g_sites.Add(Key(t_holdCaller[Write], Write ? kWriteHold : kReadHold, Beside(), ThreadClass()), Util::SteadyNowNs() - t_holdStart[Write]);
 				}
 				func(a_lock);
 			}
@@ -759,7 +754,7 @@ namespace Simulation::Physics
 			{
 				// Async: the drain applies collision damage, the player's included, which the main iteration reads; it runs at the join
 				// (U-H1). The array keeps filling until then; the next step comes after the join.
-				if (g_asyncSwitch && a_listener && ::GetCurrentThreadId() != g_mainThread && Lane::TailOutstanding()) {
+				if (g_asyncSwitch && a_listener && !::FrameAnchors::IsMainThread() && Lane::TailOutstanding()) {
 					g_drainPending.store(a_listener, std::memory_order_release);
 					return;
 				}
@@ -1077,7 +1072,7 @@ namespace Simulation::Physics
 					if (waited) {
 						g_stats.tickWaits.fetch_add(1, std::memory_order_relaxed);
 						g_stats.tickWaitNs.fetch_add(ns, std::memory_order_relaxed);
-						AddMax(g_stats.tickWaitMaxNs, ns);
+						Util::AtomicMax(g_stats.tickWaitMaxNs, ns);
 					}
 				}
 			}
@@ -1095,7 +1090,7 @@ namespace Simulation::Physics
 			if (g_asyncOn.load(std::memory_order_relaxed)) {
 				if (g_world.fetch_and(~kWorldTick, std::memory_order_acq_rel) & kWorldTick)
 					WakeWorld();
-				g_tickEndNs.store(NowNs(), std::memory_order_relaxed);
+				g_tickEndNs.store(Util::SteadyNowNs(), std::memory_order_relaxed);
 				g_tickEnds.fetch_add(1, std::memory_order_release);
 			}
 			MaybeArmWatch();
@@ -1111,7 +1106,7 @@ namespace Simulation::Physics
 		{
 			if (Lane::MainOnlyPass())
 				return;
-			g_releaseNs = NowNs();
+			g_releaseNs = Util::SteadyNowNs();
 			g_firstPending = true;
 			if (Counting())
 				g_stats.firstAfterStep.fetch_add(1, std::memory_order_relaxed);
@@ -1155,16 +1150,14 @@ namespace Simulation::Physics
 			});
 			lock->UnlockForRead();
 			std::ranges::sort(bodies, [](const Body& a, const Body& b) { return a.form != b.form ? a.form < b.form : a.index < b.index; });
-			std::uint64_t hash = 1469598103934665603ull;
+			Util::Fnv1a hash;
 			std::string lines;
 			for (const auto& body : bodies) {
-				for (const float v : { body.x, body.y, body.z }) {
-					hash ^= std::bit_cast<std::uint32_t>(v);
-					hash *= 1099511628211ull;
-				}
+				for (const float v : { body.x, body.y, body.z })
+					hash.Mix(std::bit_cast<std::uint32_t>(v));
 				lines += fmt::format("\n  {:08X}#{} type {} {:.5f} {:.5f} {:.5f}", body.form, body.index, body.type, body.x, body.y, body.z);
 			}
-			logger::info("[Physics] bodies '{}': {} bodies, hash {:016x}{}", a_label, bodies.size(), hash, lines);
+			logger::info("[Physics] bodies '{}': {} bodies, hash {:016x}{}", a_label, bodies.size(), hash.Value(), lines);
 			return true;
 		}
 	}
@@ -1201,7 +1194,7 @@ namespace Simulation::Physics
 		if (waited) {
 			g_stats.frontWaits.fetch_add(1, std::memory_order_relaxed);
 			g_stats.frontWaitNs.fetch_add(waitedNs, std::memory_order_relaxed);
-			AddMax(g_stats.frontWaitMaxNs, waitedNs);
+			Util::AtomicMax(g_stats.frontWaitMaxNs, waitedNs);
 		}
 	}
 
@@ -1232,12 +1225,12 @@ namespace Simulation::Physics
 	{
 		const auto ends = g_frontEnds.load(std::memory_order_acquire);
 		const auto ticks = g_tickEnds.load(std::memory_order_acquire);
-		const auto start = NowNs();
+		const auto start = Util::SteadyNowNs();
 		bool waited = false, cut = false, joined = false, idled = false;
 		for (auto s = g_world.load(std::memory_order_acquire);;) {
 			// Idle: the main thread sleeps in the update-rate cap, or a tick ended after the release and no player phase began for a while.
 			const bool idle = (s & kWorldIdle) ||
-			                  (g_tickEnds.load(std::memory_order_acquire) != ticks && NowNs() - g_tickEndNs.load(std::memory_order_relaxed) > kIdleAfterTickNs);
+			                  (g_tickEnds.load(std::memory_order_acquire) != ticks && Util::SteadyNowNs() - g_tickEndNs.load(std::memory_order_relaxed) > kIdleAfterTickNs);
 			const bool due = (s & kWorldJoining) || g_frontEnds.load(std::memory_order_acquire) != ends || idle || cut;
 			if (due && !(s & kWorldFront)) {
 				joined = (s & kWorldJoining) != 0;
@@ -1246,17 +1239,17 @@ namespace Simulation::Physics
 			}
 			waited = true;
 			// A main thread that runs no player phase (a long load, a hang elsewhere) does not hold the step for ever.
-			if (!cut && NowNs() - start > 200'000'000ull)
+			if (!cut && Util::SteadyNowNs() - start > 200'000'000ull)
 				cut = true;
 			::WaitOnAddress(&g_world, &s, sizeof(s), 1);
 			s = g_world.load(std::memory_order_acquire);
 		}
 		if (!Counting() || !waited)
 			return;
-		const auto ns = NowNs() - start;
+		const auto ns = Util::SteadyNowNs() - start;
 		g_stats.gateWaits.fetch_add(1, std::memory_order_relaxed);
 		g_stats.gateNs.fetch_add(ns, std::memory_order_relaxed);
-		AddMax(g_stats.gateMaxNs, ns);
+		Util::AtomicMax(g_stats.gateMaxNs, ns);
 		if (cut)
 			g_stats.gateTimeouts.fetch_add(1, std::memory_order_relaxed);
 		if (joined)
@@ -1341,11 +1334,7 @@ namespace Simulation::Physics
 		 */
 		void KeepLaneStepTime() noexcept
 		{
-			static const bool s_supported = [] {
-				const auto version = REL::Module::get().version();
-				return !REL::Module::IsVR() && (version == REL::Version(1, 6, 1170, 0) || version == REL::Version(1, 5, 97, 0));
-			}();
-			if (!s_supported)
+			if (!Util::Runtime::Checked())
 				return;
 			static auto* const frameDelta = reinterpret_cast<float*>(REL::RelocationID(512261, 389089).address());
 			static auto* const stepSize = reinterpret_cast<float*>(REL::RelocationID(512263, 389091).address());
@@ -1398,16 +1387,12 @@ namespace Simulation::Physics
 
 	void Install()
 	{
-		if (REL::Module::IsVR())
-			return;
-		const auto version = REL::Module::get().version();
-		if (version != REL::Version(1, 6, 1170, 0) && version != REL::Version(1, 5, 97, 0)) {
-			logger::info("[Physics] runtime {} is not AE 1.6.1170 or SE 1.5.97: the Havok split is not installed", version.string());
+		if (!Util::Runtime::Checked()) {
+			logger::info("[Physics] runtime {} is not AE 1.6.1170 or SE 1.5.97: the Havok split is not installed", REL::Module::get().version().string());
 			return;
 		}
 		// The step's cost pieces (S3): before the lane, so the lease's tick wait runs before the lane's Player3D.
 		PhysicsCost::Install();
-		g_mainThread = ::GetCurrentThreadId();
 		g_asyncSwitch = true;
 		g_queue = true;
 		g_probes = Switches::On("CS_HAVOK_PROBES");

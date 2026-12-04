@@ -27,6 +27,7 @@
 #include "Simulation/Lane.h"
 #include "Simulation/Physics.h"
 #include "Simulation/Publication.h"
+#include "Utils/AtomicStats.h"
 
 #include <algorithm>
 #include <atomic>
@@ -437,7 +438,7 @@ namespace Snapshot
 				Retire::LetGo(std::move(*unadopted));
 			}
 			const auto folded = a_fresh->events.gameUpdates;
-			for (auto most = stats.mostFolded.load(std::memory_order_relaxed); folded > most && !stats.mostFolded.compare_exchange_weak(most, folded);) {}
+			Util::AtomicMax(stats.mostFolded, folded);
 			// A dropped routed update's events too.
 			if (auto dropped = std::move(Game().dropped)) {
 				a_fresh->events.MergeOlder(dropped->events);

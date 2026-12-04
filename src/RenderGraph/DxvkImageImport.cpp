@@ -8,6 +8,7 @@
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/ImageRegistry.h"
 #include "RenderGraph/Switches.h"
+#include "Utils/Align.h"
 
 #include <Resources/ExternalTextureResource.h>
 #include <Resources/TextureDescription.h>
@@ -236,7 +237,7 @@ namespace RenderGraph
 		if (!a_device || !a_buffer || !a_bytes)
 			return {};
 		// A raw view loads whole words, so it covers the last partial word too. Imported buffers are padded to whole words.
-		const std::uint64_t end = a_offset + ((a_bytes + 3) & ~std::uint64_t(3));
+		const std::uint64_t end = a_offset + Util::AlignUp<std::uint64_t>(a_bytes, 4);
 		auto& imports = Imports();
 		std::shared_ptr<ImportedBuffer> imported;
 		{

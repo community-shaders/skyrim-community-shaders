@@ -2,6 +2,7 @@
 
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Fatal.h"
+#include "RenderGraph/Engine/CodeCheck.h"
 
 #include <atomic>
 #include <cstddef>
@@ -242,11 +243,7 @@ namespace Snapshot::StealthLights
 
 		void RequireCall(const char* a_what, std::uintptr_t a_site, std::uintptr_t a_target)
 		{
-			const auto* bytes = reinterpret_cast<const std::uint8_t*>(a_site);
-			std::int32_t relative = 0;
-			std::memcpy(&relative, bytes + 1, sizeof(relative));
-			if (bytes[0] != 0xE8 || a_site + 5 + relative != a_target)
-				RenderGraph::Fatal("stealth lights", fmt::format("{} at {:#x} is not the engine's call; another plugin may have patched it", a_what, a_site));
+			RenderGraph::Engine::CodeCheck::RequireCall("stealth lights", a_what, a_site, a_target);
 		}
 	}
 

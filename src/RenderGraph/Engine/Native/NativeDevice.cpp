@@ -43,6 +43,9 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/Switches.h"
 #include "Utils/FrameTiming.h"
+#include "Utils/Align.h"
+#include "RenderGraph/DxgiFormats.h"
+#include "Utils/Logging.h"
 
 #include <OpenRenderGraph/DeviceMemory.h>
 #include <OpenRenderGraph/GraphHost.h>
@@ -738,20 +741,11 @@ namespace RenderGraph::Engine::Native
 				logger::error("[ORG native] {}: {}; resources like it are not made (logged once)", a_name, a_why);
 		}
 
+		/** @brief A typeless depth format's depth SRV format; any other format as it is. */
 		DXGI_FORMAT DepthSrvFormat(DXGI_FORMAT a_format)
 		{
-			switch (a_format) {
-			case DXGI_FORMAT_R24G8_TYPELESS:
-				return DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
-			case DXGI_FORMAT_R32G8X24_TYPELESS:
-				return DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
-			case DXGI_FORMAT_R32_TYPELESS:
-				return DXGI_FORMAT_R32_FLOAT;
-			case DXGI_FORMAT_R16_TYPELESS:
-				return DXGI_FORMAT_R16_UNORM;
-			default:
-				return a_format;
-			}
+			const auto srv = ::RenderGraph::DxgiFormats::DepthFormatsOf(a_format).srv;
+			return srv != DXGI_FORMAT_UNKNOWN ? srv : a_format;
 		}
 
 		struct TextureRequest;
@@ -884,16 +878,7 @@ namespace RenderGraph::Engine::Native
 			}
 		}
 
-		uint32_t FullMipCount(uint32_t a_width, uint32_t a_height, uint32_t a_depth)
-		{
-			uint32_t size = (std::max)({ a_width, a_height, a_depth, 1u });
-			uint32_t mips = 1;
-			while (size > 1) {
-				size >>= 1;
-				++mips;
-			}
-			return mips;
-		}
+		using ::RenderGraph::DxgiFormats::FullMipCount;
 
 		struct TextureRequest
 		{
@@ -1497,7 +1482,7 @@ namespace RenderGraph::Engine::Native
 				desc.resourceFlags = a_unorderedAccess ? rhi::RF_AllowUnorderedAccess : rhi::RF_None;
 				desc.debugName = a_record.name.c_str();
 				// Round up to whole words so a raw view reaches the last index of an odd-sized index list.
-				desc.buffer.sizeBytes = (a_size + 3) & ~uint64_t(3);
+				desc.buffer.sizeBytes = Util::AlignUp<uint64_t>(a_size, 4);
 				if (MakePlacedBuffer(a_record, desc)) {
 					a_record.size = a_size;
 					a_record.hostVisible = a_heap != rhi::HeapType::DeviceLocal;
@@ -1533,8 +1518,8 @@ namespace RenderGraph::Engine::Native
 				allocation.owner = "Native engine buffers";
 				std::shared_ptr<org::memory::AllocatedResource> placed;
 				const auto refused = [&](const char* a_why) {
-					static std::atomic<bool> logged{ false };
-					if (!logged.exchange(true))
+					static Util::OnceFlag logged;
+					if (logged.First())
 						logger::warn("[ORG native] engine buffer '{}' ({} bytes) is not placed: {}; it and later refusals get committed buffers", a_record.name,
 							a_desc.buffer.sizeBytes, a_why);
 					return false;

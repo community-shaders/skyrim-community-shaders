@@ -17,6 +17,7 @@
 #include "RenderGraph/ImageRegistry.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/D3D.h"
+#include "RenderGraph/DxgiFormats.h"
 
 #include <ORGModuleServices/TexelEncoding.h>
 #include <OpenRenderGraph/GraphHost.h>
@@ -110,26 +111,16 @@ namespace GraphResources
 		{
 			if (!IsDepth(a_shape))
 				return { a_shape.format, a_shape.format, DXGI_FORMAT_UNKNOWN };
-			switch (a_shape.format) {
-			case DXGI_FORMAT_R16_TYPELESS:
-				return { DXGI_FORMAT_D16_UNORM, DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_D16_UNORM };
-			case DXGI_FORMAT_R24G8_TYPELESS:
-				return { DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_R24_UNORM_X8_TYPELESS, DXGI_FORMAT_D24_UNORM_S8_UINT };
-			case DXGI_FORMAT_R32_TYPELESS:
-				return { DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_D32_FLOAT };
-			case DXGI_FORMAT_R32G8X24_TYPELESS:
-				return { DXGI_FORMAT_D32_FLOAT_S8X24_UINT, DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, DXGI_FORMAT_D32_FLOAT_S8X24_UINT };
-			default:
-				return {};
-			}
+			// The image is made in its depth view format.
+			const auto depth = RenderGraph::DxgiFormats::DepthFormatsOf(a_shape.format);
+			return { depth.dsv, depth.srv, depth.dsv };
 		}
 
 		UINT MipCount(const Shape& a_shape)
 		{
 			if (a_shape.mips)
 				return a_shape.mips;
-			const UINT largest = (std::max)({ a_shape.width, a_shape.height, Is3D(a_shape) ? a_shape.depthOrArraySize : 1u, 1u });
-			return static_cast<UINT>(std::bit_width(largest));
+			return RenderGraph::DxgiFormats::FullMipCount(a_shape.width, a_shape.height, Is3D(a_shape) ? a_shape.depthOrArraySize : 1u);
 		}
 
 		/** @brief A PixelBuffer reads mips from one entry per slice and mip, an external texture from one entry per mip. */
@@ -353,7 +344,7 @@ namespace GraphResources
 		/** @brief 0 in the description means the whole chain, as in D3D11. */
 		UINT MipsOf(const D3D11_TEXTURE2D_DESC& a_desc)
 		{
-			return a_desc.MipLevels ? a_desc.MipLevels : static_cast<UINT>(std::bit_width((std::max)({ a_desc.Width, a_desc.Height, 1u })));
+			return a_desc.MipLevels ? a_desc.MipLevels : RenderGraph::DxgiFormats::FullMipCount(a_desc.Width, a_desc.Height);
 		}
 	}
 
@@ -1187,7 +1178,7 @@ namespace GraphResources
 	{
 		UINT TwinMipsOf3D(const D3D11_TEXTURE3D_DESC& a_desc)
 		{
-			return a_desc.MipLevels ? a_desc.MipLevels : static_cast<UINT>(std::bit_width((std::max)({ a_desc.Width, a_desc.Height, a_desc.Depth, 1u })));
+			return a_desc.MipLevels ? a_desc.MipLevels : RenderGraph::DxgiFormats::FullMipCount(a_desc.Width, a_desc.Height, a_desc.Depth);
 		}
 	}
 

@@ -9,6 +9,7 @@
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/FrameClock.h"
 #include "StallProbe.h"
+#include "Utils/AtomicStats.h"
 
 #include <algorithm>
 #include <array>
@@ -159,11 +160,8 @@ namespace Snapshot
 				if (left)
 					StallProbe::NoteSlow(fmt::format("retire left {} for later", left));
 			}
-			const auto most = [](std::atomic<std::uint64_t>& a_most, std::uint64_t a_value) {
-				for (auto at = a_most.load(std::memory_order_relaxed); a_value > at && !a_most.compare_exchange_weak(at, a_value);) {}
-			};
-			most(a_lane.mostWaiting, gpuBusy.size());
-			most(a_lane.mostLeft, left);
+			Util::AtomicMax(a_lane.mostWaiting, gpuBusy.size());
+			Util::AtomicMax(a_lane.mostLeft, left);
 		}
 
 		void RequireMainThread(const char* a_what)
