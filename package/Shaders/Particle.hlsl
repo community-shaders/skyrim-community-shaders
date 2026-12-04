@@ -18,6 +18,9 @@ namespace Raindrop
 {
 	static const float Radius = 0.003 / GAME_UNIT_TO_M;
 	static const float MinimumRadiusPixels = 1.0;  // Smaller drops widen to this and fade by the area they gained
+	// Exposure a drop is streaked over at a MotionStretch of 1: the streak follows the rain's measured motion, so drops
+	// slow down with game time, lengthen in gusts and keep their length at any frame rate
+	static const float ShutterTime = 1.0 / 120.0;
 }
 #endif
 
@@ -110,8 +113,12 @@ VS_OUTPUT main(VS_INPUT input)
 	if (SharedData::rainRefractionSettings.Enable) {
 		// Physically sized drop, centered on the vanilla streak and stretched along its motion
 		float2 corner = sign(input.TexCoord1.xy);
-		float3 motion = Velocity.xyz * abs(input.TexCoord1.y) * SharedData::rainRefractionSettings.MotionStretch;
-		float4 center = msPosition - float4(Velocity.xyz * 0.5, 0);
+		// The engine's Velocity is a fixed streak vector; the measured motion replaces it once the feature has one
+		const float4 dropVelocity = SharedData::rainRefractionSettings.DropVelocity;
+		float3 motion = dropVelocity.w > 0.0 ? dropVelocity.xyz * Raindrop::ShutterTime * SharedData::rainRefractionSettings.MotionStretch :
+		                                       Velocity.xyz * abs(input.TexCoord1.y) * SharedData::rainRefractionSettings.MotionStretch;
+		// The streak trails the drop's current position
+		float4 center = msPosition - float4(motion * 0.5, 0);
 		float4 leading = mul(WorldViewProj, center + float4(motion * 0.5, 0));
 		float4 trailing = mul(WorldViewProj, center - float4(motion * 0.5, 0));
 		float4 dropPosition = lerp(trailing, leading, corner.y * 0.5 + 0.5);
