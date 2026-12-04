@@ -616,6 +616,16 @@
 			"description": "where CS_DCLF_SHADER_DEBUG copies the HLSL sources"
 		},
 		{
+			"name": "CS_DCLF_SHADOW_TRACE",
+			"key": "dclf.shadow_trace",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "1: native: the sun trace for the whole session, as a DCLF capture runs it for its window. CommunityShaders-ShadowTrace.csv beside the log holds the cascades' fitted camera against the drawn one, each cascade's map draw against the mask's transform and whether the drawn view lies inside each map; every five seconds three shots of the shadow mask go to the ShadowTrace folder (both cascades' maps, and a flattened caster's object slot; the lighting is wrong while they are taken)"
+		},
+		{
 			"name": "CS_DCLF_SHRINK",
 			"key": "",
 			"type": "string",

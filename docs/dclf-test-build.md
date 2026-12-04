@@ -89,6 +89,10 @@ The zip holds DCLF's state at the start and the end, what it did during the reco
 Community Shaders settings, your load order and your SKSE plugins. Paths under your user folder are written as
 `%USERPROFILE%`.
 
+For a shadow problem, take the capture outdoors while the wrong shadow is on screen and keep looking at it until the capture
+ends. Shortly after it starts the sunlight looks wrong for under a second: that is the capture photographing the sun's shadow
+maps, not a new problem.
+
 ## What to send
 
 For anything you can see while the game runs, a diagnostic capture is the one file to send. Otherwise, send these files from

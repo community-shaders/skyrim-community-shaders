@@ -64,9 +64,11 @@ struct ScreenshotFeature : public Feature
 	/**
 	 * @brief Any thread: the back buffer of the next Present whose frame renders snapshot a_minSnapshot or a newer one (0: the next
 	 * Present) saved to a_outputPath (its extension replaced by the format's), for scripted runs that must tie a capture to a frame
-	 * (DCLF's test harness, dclf:shot=, cs-test's shots). Later requests wait behind it.
+	 * (DCLF's test harness, dclf:shot=, cs-test's shots). Later requests wait behind it. With a_engineTarget (an
+	 * RE::RENDER_TARGETS index) the shot copies that engine render target as it is at the capture point, not the frame; in a graph
+	 * mode a change of source waits for the copy's registration, so the shot is of a later Present.
 	 */
-	void RequestCapture(std::filesystem::path a_outputPath, std::uint64_t a_minSnapshot = 0);
+	void RequestCapture(std::filesystem::path a_outputPath, std::uint64_t a_minSnapshot = 0, std::int32_t a_engineTarget = -1);
 	/**
 	 * @brief Any thread: a burst (ScreenshotBurst) of a_count captures of consecutive rendered frames, from the first Present whose
 	 * frame renders a_minSnapshot or newer, into a_directory. It waits behind earlier requests and counts as one in
@@ -138,10 +140,12 @@ private:
 		std::filesystem::path path;
 		std::uint64_t minSnapshot = 0;
 		std::shared_ptr<ScreenshotBurst::Burst> burst;  // RequestBurst's
+		std::int32_t engineTarget = -1;                 // the engine render target the shot copies, or -1 for the frame
 	};
 	std::mutex requestedPathsMutex;
 	std::queue<RequestedCapture> requestedPaths;
 	std::filesystem::path captureOutputPath;  // render thread: the path Capture() saves to (empty: the user's capture, BuildScreenshotPath)
+	std::int32_t captureEngineTarget = -1;    // render thread: the engine render target that capture copies, or -1 for the frame
 
 	// SRV-readable copy used when the capture source's own SRV can't be sampled
 	// directly (kFRAMEBUFFER on flat aliases the swap-chain backbuffer).

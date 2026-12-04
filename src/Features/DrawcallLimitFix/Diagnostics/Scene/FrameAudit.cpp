@@ -9,7 +9,10 @@
 #include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
 #include "TextureStreaming/Streamer.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <filesystem>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -190,5 +193,214 @@ namespace DCLF::Diagnostics
 			"{} plans ({} resets, {} items), {} sampled, {} settled, {} failures; {}",
 			c.objects, c.land, c.bufferChecked, c.bufferMismatch, c.landBufferMismatch, rows ? "held" : "not done", c.rowChecked, c.rowMismatch, c.landRowMismatch,
 			c.firstMismatches.empty() ? "" : "; first: ", c.firstMismatches, p.plans, p.planResets, p.planItems, p.sampled, p.settled, p.failures, materials);
+	}
+	std::string AuditFramePalettes()
+	{
+		const auto& tables = Scene::FrameView::Get().GetTables();
+		const auto* palettes = FrameValues::Get().PalettesIfDone();
+		if (!palettes)
+			return "palettes: not ready";
+		struct Entry
+		{
+			std::uint32_t slot = 0, offset = 0, rows = 0;
+			float toSkin = 0.0f, toBones = 0.0f, toBound = 0.0f;
+			RE::NiPoint3 drawn;
+			const RE::BSGeometry* geometry = nullptr;
+			bool junk = false;
+		};
+		std::vector<Entry> entries;
+		std::uint32_t sizeDiffers = 0, outOfRange = 0, noSkin = 0, overlaps = 0;
+		std::uint32_t noSkinCasters = 0;
+		std::string noSkinNames;
+		std::string firstOverlap;
+		std::unordered_map<std::uint32_t, std::uint32_t> blockOwner;  // by first row
+		const auto mean = [](const float* a_rows, std::uint32_t a_count) {
+			double sum[3]{};
+			for (std::uint32_t r = 0; r < a_count; ++r)
+				sum[r % 3] += a_rows[r * 4 + 3];
+			const double bones = (std::max)(a_count / 3, 1u);
+			return RE::NiPoint3{ static_cast<float>(sum[0] / bones), static_cast<float>(sum[1] / bones), static_cast<float>(sum[2] / bones) };
+		};
+		const auto distance = [](const RE::NiPoint3& a_a, const RE::NiPoint3& a_b) {
+			const float x = a_a.x - a_b.x, y = a_a.y - a_b.y, z = a_a.z - a_b.z;
+			return std::sqrt(x * x + y * y + z * z);
+		};
+		for (std::uint32_t slot = 0; slot < tables.objects.size() && slot < tables.objectGeometry.size() && slot < tables.boneOffset.size() && slot < tables.boneRows.size(); ++slot) {
+			const auto* geometry = tables.objectGeometry[slot];
+			if (!geometry || !(tables.objects[slot].flags & kObjectPaletteBlock))
+				continue;
+			const auto* skin = geometry->GetGeometryRuntimeData().skinInstance.get();
+			if (!skin || !skin->boneMatrices) {
+				++noSkin;
+				// A member with a block and no skin (a particle member's quads): whether a shadow view may draw it, and its rows' range.
+				if (!(tables.objects[slot].flags & kObjectNoShadow)) {
+					++noSkinCasters;
+					const std::uint32_t offset = tables.boneOffset[slot], rows = tables.boneRows[slot];
+					const auto at = PaletteRowsOf(offset, rows);
+					float largest = 0.0f;
+					if (std::size_t(at.current) + rows <= palettes->size())
+						for (std::uint32_t r = 0; r < rows; ++r)
+							for (std::uint32_t c = 0; c < 4; ++c)
+								largest = (std::max)(largest, std::abs((*palettes)[at.current + r].v[c]));
+					if (noSkinCasters <= 6)
+						noSkinNames += fmt::format(" ['{}' < '{}' slot {} flags {:#x} block {}+{} largest value {:.0f}, bound r {:.0f}]", geometry->name.c_str() ? geometry->name.c_str() : "",
+							geometry->parent && geometry->parent->name.c_str() ? geometry->parent->name.c_str() : "", slot, tables.objects[slot].flags, offset, rows, largest,
+							geometry->worldBound.radius);
+				}
+				continue;
+			}
+			Entry e;
+			e.slot = slot;
+			e.offset = tables.boneOffset[slot];
+			e.rows = tables.boneRows[slot];
+			e.geometry = geometry;
+			if (const auto [owner, added] = blockOwner.emplace(e.offset, slot); !added && tables.objectGeometry[owner->second] != geometry) {
+				if (overlaps++ == 0)
+					firstOverlap = fmt::format("; first shared block: row {} by slots {} and {}", e.offset, owner->second, slot);
+			}
+			const auto at = PaletteRowsOf(e.offset, e.rows);
+			if (e.rows < 3 || std::size_t(at.current) + e.rows > palettes->size()) {
+				++outOfRange;
+				continue;
+			}
+			if (skin->numMatrices * 3 != e.rows)
+				++sizeDiffers;
+			std::vector<float> drawn(std::size_t(e.rows) * 4);
+			for (std::uint32_t r = 0; r < e.rows; ++r)
+				for (std::uint32_t c = 0; c < 4; ++c) {
+					drawn[r * 4 + c] = (*palettes)[at.current + r].v[c];
+					e.junk |= !std::isfinite(drawn[r * 4 + c]) || std::abs(drawn[r * 4 + c]) > (c < 3 ? 50.0f : 2.0e6f);
+				}
+			e.drawn = mean(drawn.data(), e.rows);
+			const std::uint32_t engineRows = (std::min)(e.rows, skin->numMatrices * 3);
+			e.toSkin = distance(e.drawn, mean(static_cast<const float*>(skin->boneMatrices), engineRows));
+			// Where the bones are now. The pointers are the ones the skin's own update reads.
+			if (skin->bones && skin->numMatrices) {
+				double sum[3]{};
+				std::uint32_t counted = 0;
+				for (std::uint32_t i = 0; i < skin->numMatrices; ++i)
+					if (const auto* bone = skin->bones[i]) {
+						sum[0] += bone->world.translate.x;
+						sum[1] += bone->world.translate.y;
+						sum[2] += bone->world.translate.z;
+						++counted;
+					}
+				if (counted)
+					e.toBones = distance(e.drawn, { static_cast<float>(sum[0] / counted), static_cast<float>(sum[1] / counted), static_cast<float>(sum[2] / counted) });
+			}
+			e.toBound = distance(e.drawn, geometry->worldBound.center);
+			entries.push_back(e);
+		}
+		// The face shapes' position rows: each row's snapshot values (a head's own space, some tens of units), and regions two rows share.
+		std::string faces;
+		{
+			std::uint32_t rows = 0, empty = 0, large = 0, shared = 0;
+			std::string names;
+			std::vector<std::pair<std::uint32_t, std::uint32_t>> regions;  // (first, slot)
+			for (std::uint32_t slot = 0; slot < tables.streamRow.size() && slot < tables.objectGeometry.size(); ++slot) {
+				const std::uint32_t index = tables.streamRow[slot];
+				if (index == kNoStreamRow || index >= tables.streamRows.size())
+					continue;
+				const auto& row = tables.streamRows[index];
+				++rows;
+				float largest = 0.0f;
+				bool finite = true;
+				if (!row.vertices || !row.owner) {
+					++empty;
+				} else {
+					for (std::uint32_t v = 0; v < row.count; ++v)
+						for (std::uint32_t c = 0; c < 3; ++c) {
+							const float value = row.vertices[v * 4 + c];
+							finite &= std::isfinite(value);
+							largest = (std::max)(largest, std::abs(value));
+						}
+				}
+				regions.emplace_back(row.first, slot);
+				const bool bad = !row.vertices || !row.owner || !finite || largest > 300.0f || row.object != slot;
+				large += bad ? 1u : 0u;
+				if (bad && large <= 6) {
+					const auto* geometry = tables.objectGeometry[slot];
+					names += fmt::format(" [slot {} '{}' row {} (object {}) first {} count {} generation {} largest {:.0f}{}{}]", slot,
+						geometry && geometry->name.c_str() ? geometry->name.c_str() : "", index, row.object, row.first, row.count, row.generation, largest, finite ? "" : " NOT FINITE",
+						row.vertices && row.owner ? "" : " NO POSITIONS");
+				}
+			}
+			std::sort(regions.begin(), regions.end());
+			for (std::size_t i = 1; i < regions.size(); ++i)
+				shared += regions[i].first == regions[i - 1].first ? 1u : 0u;
+			faces = fmt::format("; face position rows {}: {} without positions or with values no head has, {} sharing a region{}", rows, large, shared, names);
+			(void)empty;
+		}
+		if (entries.empty())
+			return fmt::format("palettes: no skinned objects ({} without a skin)", noSkin) + faces;
+		const auto median = [&](float Entry::*a_field) {
+			std::vector<float> values;
+			for (const auto& e : entries)
+				values.push_back(e.*a_field);
+			std::nth_element(values.begin(), values.begin() + values.size() / 2, values.end());
+			return values[values.size() / 2];
+		};
+		const float medianSkin = median(&Entry::toSkin), medianBones = median(&Entry::toBones), medianBound = median(&Entry::toBound);
+		// The farthest from the rest: by how far each distance lies from its median.
+		const auto score = [&](const Entry& a_e) {
+			// The skin's own matrices are not kept current for a skin whose palette comes from the published record, so they do not rank.
+			return (std::max)({ std::abs(a_e.toBones - medianBones), std::abs(a_e.toBound - medianBound), a_e.junk ? 1.0e9f : 0.0f });
+		};
+		std::sort(entries.begin(), entries.end(), [&](const Entry& a_a, const Entry& a_b) { return score(a_a) > score(a_b); });
+		std::uint32_t farCount = 0, junkCount = 0;
+		for (const auto& e : entries) {
+			farCount += score(e) > 500.0f ? 1u : 0u;
+			junkCount += e.junk ? 1u : 0u;
+		}
+		std::string first;
+		for (std::size_t k = 0; k < entries.size() && k < 5; ++k) {
+			const auto& e = entries[k];
+			if (score(e) <= 500.0f)
+				break;
+			std::string chain;
+			std::uint32_t depth = 0;
+			for (const RE::NiAVObject* at = e.geometry; at && depth < 5; at = at->parent, ++depth)
+				chain += fmt::format("{}'{}'", depth ? " < " : "", at->name.c_str() ? at->name.c_str() : "");
+			first += fmt::format("{}slot {} {} ({}, parent {}, refs {}) block {}+{}{}: drawn mean ({:.0f} {:.0f} {:.0f}), {:.0f} from its skin's matrices, {:.0f} from its bones, {:.0f} from "
+								 "its bound ({:.0f} {:.0f} {:.0f} r {:.0f})",
+				k ? " | " : "; farthest: ", e.slot, chain, static_cast<const void*>(e.geometry), static_cast<const void*>(e.geometry->parent), e.geometry->GetRefCount(), e.offset,
+				e.rows, e.junk ? " JUNK VALUES" : "", e.drawn.x, e.drawn.y, e.drawn.z, e.toSkin, e.toBones, e.toBound, e.geometry->worldBound.center.x,
+				e.geometry->worldBound.center.y, e.geometry->worldBound.center.z, e.geometry->worldBound.radius);
+		}
+		return fmt::format("palettes: {} skins ({} members without a skin), {} far from the rest, {} with junk values, {} of another size, {} past the rows, {} sharing a block{}; "
+						   "medians {:.0f} to the skin's matrices, {:.0f} to the bones, {:.0f} to the bound{}",
+			entries.size(), noSkin, farCount, junkCount, sizeDiffers, outOfRange, overlaps, firstOverlap, medianSkin, medianBones, medianBound, first) +
+			   fmt::format("; members without a skin that may cast: {}{}", noSkinCasters, noSkinNames) + faces;
+	}
+	bool WriteSlotTable(const std::filesystem::path& a_path)
+	{
+		const auto& tables = Scene::FrameView::Get().GetTables();
+		std::FILE* file = nullptr;
+		_wfopen_s(&file, a_path.c_str(), L"w");
+		if (!file)
+			return false;
+		for (std::uint32_t slot = 0; slot < tables.objects.size() && slot < tables.objectGeometry.size(); ++slot) {
+			const auto* geometry = tables.objectGeometry[slot];
+			if (!geometry)
+				continue;
+			std::string chain;
+			std::uint32_t depth = 0;
+			for (const RE::NiAVObject* at = geometry; at && depth < 5; at = at->parent, ++depth)
+				chain += fmt::format("{}'{}'", depth ? " < " : "", at->name.c_str() ? at->name.c_str() : "");
+			const auto& w = geometry->world;
+			const auto line = fmt::format("{}\tflags {:#x}\tgeometry {}\tparent {}\trefs {}\tbound ({:.0f} {:.0f} {:.0f}) r {:.0f}\tworld ({:.0f} {:.0f} {:.0f}) scale {:.3g}\tbones {}+{}\tskin {}\t{}\n",
+				slot, tables.objects[slot].flags, static_cast<const void*>(geometry), static_cast<const void*>(geometry->parent), geometry->GetRefCount(),
+				geometry->worldBound.center.x, geometry->worldBound.center.y, geometry->worldBound.center.z, geometry->worldBound.radius, w.translate.x, w.translate.y,
+				w.translate.z, w.scale, slot < tables.boneOffset.size() ? tables.boneOffset[slot] : 0u, slot < tables.boneRows.size() ? tables.boneRows[slot] : 0u,
+				geometry->GetGeometryRuntimeData().skinInstance ? 1 : 0,
+				fmt::format("{} desc {:#x} engine desc {:#x} technique {:#x} type {} stream {}", chain,
+					tables.objects[slot].geometryIndex < tables.geometries.size() ? tables.geometries[tables.objects[slot].geometryIndex].vertexDesc : 0ull,
+					*reinterpret_cast<const std::uint64_t*>(&geometry->GetGeometryRuntimeData().vertexDesc), slot < tables.shadowTechnique.size() ? tables.shadowTechnique[slot] : 0u,
+					static_cast<std::uint32_t>(geometry->GetType().get()), slot < tables.streamRow.size() && tables.streamRow[slot] != kNoStreamRow && tables.streamRow[slot] < tables.streamRows.size() ?
+					fmt::format("first {} count {} generation {}", tables.streamRows[tables.streamRow[slot]].first, tables.streamRows[tables.streamRow[slot]].count, tables.streamRows[tables.streamRow[slot]].generation) : std::string("none")));
+			std::fputs(line.c_str(), file);
+		}
+		std::fclose(file);
+		return true;
 	}
 }

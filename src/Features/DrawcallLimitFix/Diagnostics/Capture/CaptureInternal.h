@@ -49,6 +49,7 @@ namespace DCLF::Capture
 		std::filesystem::path dir;
 		float seconds = 10.0f;
 		bool fromMenu = true;
+		bool shadows = false;  // the sun trace runs for this capture (native only)
 
 		std::chrono::system_clock::time_point startWall;
 		std::chrono::steady_clock::time_point start, end;

@@ -19,8 +19,10 @@
 #include "Features/DrawcallLimitFix/Diagnostics/PlayerParity.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Reports/FrameSummary.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Reports/Schedule.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Scene/FrameAudit.h"
 #include "Features/DrawcallLimitFix/Diagnostics/TelemetryProfile.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeCensus.h"
+#include "Features/DrawcallLimitFix/Features/ShadowMask/ShadowMask.h"
 #include "Features/DrawcallLimitFix/Integrations/AdvancedSkin/AdvancedSkin.h"
 #include "Features/DrawcallLimitFix/Integrations/IntegrationList.h"
 
@@ -32,6 +34,7 @@
 #include "Menu.h"
 #include "Menu/MenuIcons.h"
 #include "RenderGraph/Async/Lanes.h"
+#include "RenderGraph/Engine/Native/Native.h"
 #include "State.h"
 #include "Utils/FileSystem.h"
 #include "Utils/LogTee.h"
@@ -271,7 +274,7 @@ namespace DCLF::Capture
 			}
 			s->dir = *logDir / ("DCLF-Capture-" + Stamp(s->startWall));
 			std::error_code error;
-			for (const auto* sub : { "start", "end", "telemetry", "logs" })
+			for (const auto* sub : { "start", "end", "telemetry", "logs", "shadows" })
 				std::filesystem::create_directories(s->dir / sub, error);
 			if (error) {
 				std::lock_guard lock(statusMutex);
@@ -295,6 +298,14 @@ namespace DCLF::Capture
 			WriteRenderSnapshot(*s, "start");
 			AskLane(s, "start");
 			globals::features::screenshotFeature.RequestCapture(s->dir / "screenshot.png");
+			// The shadows section: the sun trace's rows for the window and, once the screenshot is taken, its shot set (three shots of
+			// the shadow mask that show both sun cascades' maps and name a caster flattened across one; the lighting is wrong on the
+			// renders they take). Native only, where the world masks are CS's.
+			if (dclf.installed && ::RenderGraph::Engine::Native::Active()) {
+				Features::ShadowMask::BeginSunTrace(s->dir / "shadows");
+				s->shadows = true;
+			} else
+				s->Note("shadows", "skipped: native modes only (the sun trace runs from native's world masks)");
 			s->frames.reserve(kMaxFrames);
 			QueryPerformanceCounter(&lastPresent);
 			progress = 0.0f;
@@ -345,6 +356,14 @@ namespace DCLF::Capture
 			WriteRenderSnapshot(s, "end");
 			AskLane(a_session, "end");
 			Diagnostics::TelemetryPhase("off");
+			if (s.shadows) {
+				// The sun trace's rows end here. A shot of its set still in flight is waited for before packaging.
+				Features::ShadowMask::EndSunTrace();
+				s.Note("shadows/sun.csv", std::filesystem::exists(s.dir / "shadows" / "sun.csv") ? "ok" : "failed: not written");
+				// The slot table the shots' object slots are read against, and the frame's rows and palettes against the engine now.
+				s.Note("shadows/slots.txt", Diagnostics::WriteSlotTable(s.dir / "shadows" / "slots.txt") ? "ok" : "failed: could not write the file");
+				WriteText(s, s.dir / "shadows" / "audit.txt", Diagnostics::AuditFrameRows() + '\n' + Diagnostics::AuditFramePalettes() + '\n', "shadows/audit.txt");
+			}
 			s.environment = BuildEnvironment();
 			s.features = BuildFeatures();
 			if (globals::state) {
@@ -390,6 +409,12 @@ namespace DCLF::Capture
 			const auto asked = s.laneAsked.load(std::memory_order_acquire), done = s.laneDone.load(std::memory_order_acquire);
 			if (done < asked)
 				s.Note("scene", fmt::format("timed out: {} of {} scene sections written", done, asked));
+			if (s.shadows)
+				for (const auto* part : { "low", "mid", "high" }) {
+					const auto name = fmt::format("shadows/mask-slots-{}.png", part);
+					std::error_code ec;
+					s.Note(name, std::filesystem::exists(s.dir / name, ec) ? "ok" : "failed: the shot was not taken in the window");
+				}
 			// The flushed reports have run on both threads, so statistics go quiet again.
 			Reports::captureStatistics.store(false, std::memory_order_relaxed);
 			logger::info("[DCLF] capture {}: packaging {}", s.id, s.dir.string());
@@ -451,6 +476,8 @@ namespace DCLF::Capture
 		Reports::captureStatistics.store(false, std::memory_order_relaxed);
 		if (now == Phase::Recording)
 			Diagnostics::TelemetryPhase("off");
+		if (session->shadows)
+			Features::ShadowMask::EndSunTrace();
 		DetachTee(*session);
 		std::error_code error;
 		std::filesystem::remove_all(session->dir, error);
@@ -511,7 +538,9 @@ namespace DCLF::Capture
 				if (!session)
 					break;
 				const bool laneDone = session->laneDone.load(std::memory_order_acquire) >= session->laneAsked.load(std::memory_order_acquire);
-				if ((laneDone && ++session->finishFrames >= 2) || std::chrono::steady_clock::now() > session->finishDeadline)
+				// The shadows section's last shot may still be on its way to its file.
+				const bool shotsDone = !session->shadows || !globals::features::screenshotFeature.ScriptedCapturesPending();
+				if ((laneDone && shotsDone && ++session->finishFrames >= 2) || std::chrono::steady_clock::now() > session->finishDeadline)
 					Finish(session);
 				break;
 			}
