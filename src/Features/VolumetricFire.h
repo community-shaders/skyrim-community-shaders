@@ -274,9 +274,9 @@ struct VolumetricFire : Feature
 		uint32_t lastFrame = 0;
 	};
 	std::unordered_map<RE::FormID, SelectState> selectState;
-	std::unordered_set<RE::FormID> coverLogged;   // fires whose copies' cover by other fires was logged
-	std::unordered_set<uint64_t> pairLogged;      // neighbouring fires (low FormID << 32 | high) whose shares were logged
-	std::unordered_set<RE::FormID> closeLogged;   // fires whose box was marched at a longer step close to the camera (logged once)
+	std::unordered_set<RE::FormID> coverLogged;  // fires whose copies' cover by other fires was logged
+	std::unordered_set<uint64_t> pairLogged;     // neighbouring fires (low FormID << 32 | high) whose shares were logged
+	std::unordered_set<RE::FormID> closeLogged;  // fires whose box was marched at a longer step close to the camera (logged once)
 	winrt::com_ptr<ID3D11SamplerState> volumeSampler = nullptr;
 	winrt::com_ptr<ID3D11BlendState> blendState = nullptr;
 	winrt::com_ptr<ID3D11RasterizerState> rasterState = nullptr;
