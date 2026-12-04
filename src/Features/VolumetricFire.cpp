@@ -407,7 +407,40 @@ void VolumetricFire::LoadKinds()
 			k.p[6] = { Get(look, "StepVox", 1.25f), Get(look, "MaxSteps", 256.0f), k.flamePeak, Get(look, "SmokeClear", 2.0f) };
 			k.p[7] = { Get(look, "Yellow", 0.6f), Get(look, "CoreKnee", 3.0f), Get(look, "YellowLo", 0.2f), Get(look, "YellowHi", 0.45f) };
 			k.cool = { Get(look, "CoolAbsorb", 0.0f), Get(look, "CoolLo", 0.05f), Get(look, "CoolHi", 0.35f) };
+			// the values that set a loop's length or a mip inside what the shader can afford (a pack's ShadowSteps of 1e6 would
+			// hang the GPU), the rest never negative
+			k.p[4].w = std::clamp(k.p[4].w, 0.0f, 8.0f);  // ShadowSteps
+			k.p[4].y = std::clamp(k.p[4].y, 0.0f, 8.0f);  // ScatterMip
+			k.p[2].w = std::clamp(k.p[2].w, 0.0f, 8.0f);  // SharpMip
+			for (auto* v : { &k.p[0].x, &k.p[0].y, &k.p[0].z, &k.p[0].w, &k.p[1].z, &k.p[1].w, &k.p[3].x, &k.p[3].y, &k.p[3].z, &k.p[3].w, &k.p[4].x, &k.p[4].z,
+					 &k.p[5].w, &k.p[6].w, &k.p[7].y, &k.cool.x })
+				*v = std::clamp(*v, 0.0f, 1e4f);
 			k.plain = GetBool(j, "plainLook", false);
+			// colour by temperature: "gradient" (the Gradient above) or "blackbody" (Planck's hue at BlackbodyKelvin)
+			const std::string colour = Lower(GetString(look, "Colour", GetString(look, "Color", "gradient")));
+			k.blackbody = colour == "blackbody";
+			if (colour != "gradient" && colour != "blackbody")
+				logger::warn("[VolumetricFire] kind {}: look Colour '{}' unknown (gradient or blackbody): gradient", name, colour);
+			if (float v[2]; GetN(look, "BlackbodyKelvin", v, 2))
+				k.kelvin = { std::clamp(v[0], 300.0f, 40000.0f), std::clamp(v[1], 300.0f, 40000.0f) };
+			k.gradientShare = Clamped(Get(look, "GradientShare", k.gradientShare), 0.0f, 1.0f, 0.0f);
+			// the detail motion on the flame tips (0 = none, the default: a kind looks as it was baked)
+			k.turbulence = Clamped(Get(look, "Turbulence", k.turbulence), 0.0f, 16.0f, 0.0f);
+			k.turbulenceScale = Clamped(Get(look, "TurbulenceScale", k.turbulenceScale), 1.0f, 128.0f, 8.0f);
+			k.turbulenceSpeed = Clamped(Get(look, "TurbulenceSpeed", k.turbulenceSpeed), -16.0f, 16.0f, 0.6f);
+			k.turbulenceStart = Clamped(Get(look, "TurbulenceStart", k.turbulenceStart), 0.0f, 1.0f, 0.25f);
+			k.turbulenceFull = Clamped(Get(look, "TurbulenceFull", k.turbulenceFull), 0.0f, 1.0f, 0.7f);
+			k.turbulenceOctave = GetBool(look, "TurbulenceOctave", false);
+			k.softness = Clamped(Get(look, "Softness", k.softness), 0.0f, 1.0f, 0.0f);
+			k.highlight = Get(look, "Highlight", -1.0f);
+			k.flowPeriod = Clamped(Get(look, "FlowPeriod", k.flowPeriod), 0.1f, 20.0f, 1.5f);
+			k.fuelGlow = Clamped(Get(look, "FuelGlow", k.fuelGlow), 0.0f, 16.0f, 0.0f);
+			k.colourMix = Clamped(Get(look, "ColourMix", k.colourMix), 0.0f, 1.0f, 1.0f);
+			// the optional channels: declared in the json, their files checked here (a declared channel with no files is
+			// dropped with a warning; the fire still draws from its frames)
+			k.velocityMax = Clamped(Get(j, "velocityMax", 0.0f), 0.0f, 1e4f, 0.0f);
+			k.hasAux = GetBool(j, "aux", false);
+			k.hasColour = GetBool(j, "colour", GetBool(j, "color", false));
 			if (k.gradient.size() < 2)
 				k.gradient = { { 0.0f, 0.06f, 0.01f, 0.0f }, { 1.0f, 1.0f, 0.45f, 0.1f } };
 
@@ -421,6 +454,18 @@ void VolumetricFire::LoadKinds()
 				logger::warn("[VolumetricFire] {}: no frames, skipped", name);
 				continue;
 			}
+			if (k.hasAux && !std::filesystem::exists(k.dir / "aux_000.dds", ec)) {
+				logger::warn("[VolumetricFire] {}: \"aux\" declared but no aux_000.dds: drawn without velocity and fuel", name);
+				k.hasAux = false;
+			}
+			if (k.hasColour && !std::filesystem::exists(k.dir / "colour_000.dds", ec)) {
+				logger::warn("[VolumetricFire] {}: \"colour\" declared but no colour_000.dds: drawn with its gradient", name);
+				k.hasColour = false;
+			}
+			if (k.hasAux || k.hasColour || k.turbulence > 0.0f || k.blackbody)
+				logger::info("[VolumetricFire] kind {}: {}{}{}{}", name, k.hasAux ? std::format("velocity / fuel channel (velocity max {:.1f} voxels/s), ", k.velocityMax) : std::string{},
+					k.hasColour ? "colour channel, " : "", k.blackbody ? std::format("blackbody colour {:.0f}..{:.0f} K, ", k.kelvin.x, k.kelvin.y) : std::string{},
+					k.turbulence > 0.0f ? std::format("tip turbulence {:.1f} voxels at {:.1f}-voxel cells{}", k.turbulence, k.turbulenceScale, k.hasAux && k.velocityMax > 0.0f ? ", carried along the velocity" : ", scrolled upward") : std::string{ "no turbulence" });
 			logger::info("[VolumetricFire] kind {}: {} frames at {} fps, loaded while a fire of this kind is in range; flames {:.2f}..{:.2f} of the box height", name, k.frameCount, k.fps, k.flameBase, k.flameTop);
 			kinds.push_back(std::move(k));
 		} catch (const std::exception& e) {
@@ -432,21 +477,29 @@ void VolumetricFire::LoadKinds()
 
 namespace
 {
-	// a kind's frames, read and created on a worker thread (the device is free-threaded); empty = a frame failed
-	VolumetricFire::Kind::Frames LoadFrames(std::filesystem::path a_dir, int a_count, std::string a_name)
+	// a kind's frames, read and created on a worker thread (the device is free-threaded); empty = a frame failed. The
+	// optional channels follow the frames: aux_### (velocity, fuel) then colour_###, each a_count long
+	VolumetricFire::Kind::Frames LoadFrames(std::filesystem::path a_dir, int a_count, std::string a_name, bool a_aux, bool a_colour)
 	{
 		VolumetricFire::Kind::Frames frames;
-		frames.reserve(a_count);
-		for (int i = 0; i < a_count; i++) {
-			if (stopping)
-				return {};
-			auto srv = LoadVolume(a_dir / std::format("frame_{:03d}.dds", i));
-			if (!srv) {
-				logger::warn("[VolumetricFire] {}: frame {} missing or not a 3D texture", a_name, i);
-				return {};
+		std::vector<const char*> sets{ "frame" };
+		if (a_aux)
+			sets.push_back("aux");
+		if (a_colour)
+			sets.push_back("colour");
+		frames.reserve(a_count * sets.size());
+		for (auto* set : sets) {
+			for (int i = 0; i < a_count; i++) {
+				if (stopping)
+					return {};
+				auto srv = LoadVolume(a_dir / std::format("{}_{:03d}.dds", set, i));
+				if (!srv) {
+					logger::warn("[VolumetricFire] {}: {}_{:03d}.dds missing or not a 3D texture: the kind is not drawn", a_name, set, i);
+					return {};
+				}
+				Util::SetResourceName(srv.get(), "VolumetricFire::%s %s %d", a_name.c_str(), set, i);
+				frames.push_back(std::move(srv));
 			}
-			Util::SetResourceName(srv.get(), "VolumetricFire::%s frame %d", a_name.c_str(), i);
-			frames.push_back(std::move(srv));
 		}
 		return frames;
 	}
@@ -464,7 +517,7 @@ bool VolumetricFire::KindReady(uint32_t a_kind)
 		if (!k.failed && !stopping) {
 			static const bool atExit = [] { return std::atexit([] { stopping = true; }) == 0; }();
 			(void)atExit;
-			k.pending = std::async(std::launch::async, LoadFrames, k.dir, k.frameCount, k.name);
+			k.pending = std::async(std::launch::async, LoadFrames, k.dir, k.frameCount, k.name, k.hasAux, k.hasColour);
 		}
 
 		return false;
@@ -489,7 +542,7 @@ bool VolumetricFire::KindReady(uint32_t a_kind)
 	// the look as drawn: the kind's values with the settings applied (per source cm; Intensity before a fire's own gain)
 	logger::info("[VolumetricFire] kind {} effective look: Emission {:.4f}, Intensity {:.3f}, FlameAbsorb {:.4f}, CoolAbsorb {:.4f} (CoolLo {:.2f}, CoolHi {:.2f}), SmokeAbsorb {:.3f}, {}",
 		k.name, k.p[0].y, k.p[0].w * settings.Intensity, k.p[3].w * settings.FlameOpacity, k.cool.x * settings.FlameOpacity * settings.DarkShading, k.cool.y, k.cool.z, k.p[3].x,
-		k.plain ? std::string("plain look (no top fade, cool tint, hot core, highlight limit or card tint)") : std::format("top fade from {:.2f}, hot core {:.2f}, highlight {:.2f}", settings.TopFade, settings.CoreBoost, settings.Highlight));
+		k.plain ? std::string("plain look (no top fade, cool tint, hot core or card tint)") : std::format("top fade from {:.2f}, hot core {:.2f}, highlight {:.2f}", settings.TopFade, settings.CoreBoost, settings.Highlight));
 	return true;
 }
 
@@ -2113,7 +2166,9 @@ void VolumetricFire::DrawFires()
 		}
 		// the two frames either side of this moment and the blend between them (the data keeps every other simulated frame)
 		// (a negative phase from a pack wraps round: never a negative frame)
-		const uint32_t count = static_cast<uint32_t>(kind.frames.size());
+		const uint32_t count = static_cast<uint32_t>(kind.frameCount);
+		if (count == 0 || kind.frames.size() < count * (1u + kind.hasAux + kind.hasColour))
+			continue;
 		double t = std::fmod((clockSeconds * m.speed + m.phase) * kind.fps, static_cast<double>(count));
 		if (!(t >= 0.0))
 			t = t < 0.0 ? t + count : 0.0;
@@ -2160,7 +2215,8 @@ void VolumetricFire::DrawFires()
 		// the cards' emissive hue, a quarter of the way: a blue or green fire mod reads as such, a white one changes nothing
 		// (a plain kind keeps its own colour: a pinkish card hue turned its flame pink)
 		const float3 tint = kind.plain ? float3{ 1.0f, 1.0f, 1.0f } : float3{ 0.75f + 0.25f * m.tint.x, 0.75f + 0.25f * m.tint.y, 0.75f + 0.25f * m.tint.z };
-		data.P[8] = { kind.plain ? 0.0f : settings.Highlight, tint.x, tint.y, tint.z };
+		// the highlight roll-off applies to every kind (a plain kind's cores clipped to white without it); a kind may set its own
+		data.P[8] = { kind.highlight >= 0.0f ? std::min(kind.highlight, 64.0f) : settings.Highlight, tint.x, tint.y, tint.z };
 		data.P[11] = { kind.plain ? 1.0f : 0.0f, half ? 2.0f : 1.0f, static_cast<float>(m.copies.size()), voxel };
 		data.P[9] = { settings.TopFade, Util::IsInterior() ? settings.IndoorSmoke : 1.0f, 0.0f, 0.0f };
 		// the box's screen rectangle (its silhouette cut at the near plane)
@@ -2186,6 +2242,15 @@ void VolumetricFire::DrawFires()
 		for (size_t i = 0; i < kind.gradient.size(); i++)
 			data.Grad[i] = kind.gradient[i];
 		data.Misc = { static_cast<float>(kind.gradient.size()), blend, 0.0f, static_cast<float>(globals::state->frameCount % 64u) };
+		// the optional channels and the tip motion; the scroll and the flow phase wrap without a seam (the noise repeats
+		// every 64 cells; the flow's two phases crossfade)
+		const bool velocity = kind.hasAux && kind.velocityMax > 0.0f;
+		data.Ext[0] = { kind.hasAux ? 1.0f : 0.0f, velocity ? kind.velocityMax : 0.0f, kind.hasColour ? kind.colourMix : 0.0f, kind.hasAux ? kind.fuelGlow : 0.0f };
+		data.Ext[1] = { kind.blackbody ? 1.0f : 0.0f, kind.kelvin.x, kind.kelvin.y, kind.gradientShare };
+		const double clock = clockSeconds + m.phase;
+		data.Ext[2] = { kind.turbulence, kind.turbulenceScale, velocity ? 0.0f : static_cast<float>(std::fmod(clock * kind.turbulenceSpeed + 6400.0, 64.0)), kind.turbulenceStart };
+		data.Ext[4] = { kind.softness, 0.0f, 0.0f, 0.0f };
+		data.Ext[3] = { static_cast<float>(std::fmod(clock / kind.flowPeriod, 1.0) + (clock < 0.0 ? 1.0 : 0.0)), kind.flowPeriod * std::abs(kind.turbulenceSpeed), kind.turbulenceFull, kind.turbulenceOctave ? 1.0f : 0.0f };
 		fireCB->Update(data);
 
 		drawnRect = { std::min(drawnRect.left, rect.left), std::min(drawnRect.top, rect.top), std::max(drawnRect.right, rect.right), std::max(drawnRect.bottom, rect.bottom) };
@@ -2195,7 +2260,13 @@ void VolumetricFire::DrawFires()
 
 		ID3D11ShaderResourceView* srvs[3]{ depthSRV, kind.frames[frame].get(), kind.frames[next].get() };
 		context->PSSetShaderResources(0, 3, srvs);
+		// t8..t10: the optional channels (null when absent: the shader never samples them then)
+		const uint32_t colourBase = count * (kind.hasAux ? 2u : 1u);
+		ID3D11ShaderResourceView* extra[3]{ kind.hasAux ? kind.frames[count + frame].get() : nullptr, kind.hasColour ? kind.frames[colourBase + frame].get() : nullptr,
+			kind.hasColour ? kind.frames[colourBase + next].get() : nullptr };
+		context->PSSetShaderResources(8, 3, extra);
 		context->Draw(3, 0);
+
 		drawnLastFrame++;
 		anyDrawn = true;
 	}
@@ -2258,6 +2329,7 @@ void VolumetricFire::DrawFires()
 
 	ID3D11ShaderResourceView* nullSRVs[3]{};
 	context->PSSetShaderResources(0, 3, nullSRVs);
+	context->PSSetShaderResources(8, 3, nullSRVs);
 
 	backup.Restore(context);
 	backup.Release();

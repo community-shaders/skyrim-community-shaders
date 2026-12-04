@@ -5,6 +5,9 @@
 // The volume (two neighbouring frames of the loop, blended; BC1 3D textures with mips, uvw = x, y, z-up over the fire's box):
 //   r = temperature remapped to 0..1 of the colour gradient, g = sqrt(flames / flamePeak), b = sqrt(density / densityPeak)
 //   (the flames in green, BC1's 6-bit channel)
+// Optional, per frame (a pack supplies them or not; absent = never sampled, no cost):
+//   aux:    rgb = velocity (0.5 = still, 0 / 1 = -/+ VelocityMax voxels per second), a = fuel (0..1 of its peak)
+//   colour: rgb = the simulation's own colour (EmberGen's coloured smoke / an RGB grid), mixed over the gradient
 // Output: rgb = the fire's radiance along the pixel's ray, a = the smoke's transmittance (the scene behind is multiplied by it)
 
 #include "Common/FrameBuffer.hlsli"
@@ -38,6 +41,15 @@ cbuffer FireCB : register(b0)
 	float4 CopyA[kMaxCopies];
 	float4 CopyB[kMaxCopies];
 	float4 CopyC[kMaxCopies];
+	// the optional channels and the detail motion (all 0 = the plain baked fire):
+	// Ext0: x aux present, y VelocityMax (voxels / s at the channel's end), z colour grid mix, w fuel glow
+	// Ext1: x 1 = blackbody colour, y / z the Kelvin at temperature 0 / 1, w the gradient's share kept under blackbody
+	// Ext2: x turbulence (voxels of displacement), y its scale (voxels per noise cell), z upward scroll (cells, wrapped),
+	//       w the height (0..1) where it starts
+	// Ext3: x the flow phase (0..1), y the flow period x speed (noise cells a voxel/s of velocity moves per period), z the
+	//       height where it is full, w 1 = a second, finer octave
+	// Ext4: x tip softness (0 = as baked: the sharpening fades out at the flames' thin edges and the tips' falloff softens)
+	float4 Ext[5];
 };
 
 Texture2D<float> DepthTexture : register(t0);
@@ -51,6 +63,10 @@ Texture2D<float4> CardPalette : register(t5);    // its palette (greyscale -> co
 Texture2D<float4> SecondTexture : register(t6);  // the second card (the haze / glow under the flames), when the fire has one
 Texture2D<float4> SecondPalette : register(t7);
 SamplerState CardSampler : register(s1);  // wraps: the cards scroll through their texture
+// the optional channels (bound only when the pack has them)
+Texture3D<float4> AuxVolume : register(t8);          // velocity + fuel (this frame)
+Texture3D<float4> ColourVolume : register(t9);       // the simulation's colour (this frame)
+Texture3D<float4> ColourVolumeNext : register(t10);  // (the next frame)
 
 struct VS_OUTPUT
 {
@@ -94,6 +110,74 @@ float4 Fetch(float3 uvw, float mip)
 float4 FetchLight(float3 uvw, float mip)
 {
 	return Volume.SampleLevel(VolumeSampler, uvw, mip);
+}
+
+// a vector value noise in -1..1, periodic every 64 cells (the scroll wraps there without a seam)
+float3 Hash3(int3 c)
+{
+	uint3 q = uint3(c & 63);
+	uint h = q.x * 73856093u ^ q.y * 19349663u ^ q.z * 83492791u;
+	h = (h ^ (h >> 13)) * 1274126177u;
+	return float3(h & 1023u, (h >> 10) & 1023u, (h >> 20) & 1023u) / 511.5 - 1.0;
+}
+
+float3 Noise3(float3 p)
+{
+	const int3 i = (int3)floor(p);
+	const float3 f = p - floor(p);
+	const float3 w = f * f * (3.0 - 2.0 * f);
+	const float3 x00 = lerp(Hash3(i), Hash3(i + int3(1, 0, 0)), w.x);
+	const float3 x10 = lerp(Hash3(i + int3(0, 1, 0)), Hash3(i + int3(1, 1, 0)), w.x);
+	const float3 x01 = lerp(Hash3(i + int3(0, 0, 1)), Hash3(i + int3(1, 0, 1)), w.x);
+	const float3 x11 = lerp(Hash3(i + int3(0, 1, 1)), Hash3(i + int3(1, 1, 1)), w.x);
+	return lerp(lerp(x00, x10, w.y), lerp(x01, x11, w.y), w.z);
+}
+
+// the detail motion at a point (in voxels): noise scrolled upward, or carried along the exported velocity (two noise
+// phases half a period apart, crossfaded: the detail flows with the fire and never stretches or jumps), strongest at the tips
+float3 Turbulence(float3 uvw)
+{
+	const float tip = smoothstep(Ext[2].w, max(Ext[3].z, Ext[2].w + 1e-3), uvw.z);
+	if (tip <= 0.0)
+		return 0;
+	float3 q = uvw * VolRes.xyz / max(Ext[2].y, 1e-3);
+	q.z -= Ext[2].z;
+	float3 n;
+	if (Ext[0].x > 0.5 && Ext[0].y > 0.0) {
+		const float3 vel = (AuxVolume.SampleLevel(VolumeSampler, uvw, 0).rgb * 2.0 - 1.0) * Ext[0].y / max(Ext[2].y, 1e-3);
+		const float a = Ext[3].x, b = frac(a + 0.5);
+		const float3 na = Noise3(q - vel * a * Ext[3].y);
+		const float3 nb = Noise3(q - vel * b * Ext[3].y + 17.0);
+		n = lerp(na, nb, abs(2.0 * a - 1.0));
+	} else
+		n = Noise3(q);
+	if (Ext[3].w > 0.5)
+		n += 0.5 * Noise3(q * 2.03 + 31.0);
+	return n * Ext[2].x * tip;
+}
+
+// a blackbody's hue at a temperature (Planck's law at three wavelengths, brightest channel 1): the brightness stays the
+// flames' own
+float3 Blackbody(float kelvin)
+{
+	const float3 lambda = float3(610e-9, 550e-9, 465e-9);
+	const float3 e = exp(min(1.4388e-2 / (lambda * max(kelvin, 500.0)), 80.0)) - 1.0;
+	const float3 b = 1.0 / (pow(lambda / 465e-9, 5.0) * e);
+	return b / max(b.r, max(b.g, b.b));
+}
+
+// the highlight roll-off: the brightest channel compressed softly toward the limit (the hue kept below it, never clipped),
+// and the more a pixel is compressed the more it is graded toward white - an orange core goes orange, yellow, then a
+// little white, the way a hot flame does, instead of every core clipping to white or staying flat orange
+float3 Rolloff(float3 L, float limit)
+{
+	const float m = max(L.r, max(L.g, L.b));
+	if (limit <= 0.0 || m <= 1e-6)
+		return L;
+	const float k = limit * (1.0 - exp(-m / limit)) / m;  // 1 for dim light, toward limit / m for bright
+	const float3 graded = L * k;
+	const float white = 0.3 * (1.0 - k);
+	return lerp(graded, max(graded.r, max(graded.g, graded.b)), white);
 }
 
 float Temperature(float4 s) { return s.r; }
@@ -198,6 +282,14 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 			t += 3.0 * dt;  // empty air: a longer step (most of a box above the flames is air)
 			continue;
 		}
+		// the detail motion: the sample displaced by animated noise, mostly at the tips (the box itself never moves)
+		if (Ext[2].x > 0.0) {
+			const float3 off = Turbulence(uvw);
+			if (any(off != 0.0)) {
+				uvw = saturate(uvw + off / VolRes.xyz);
+				s0 = Fetch(uvw, lod);
+			}
+		}
 		const float dtCm = dt * CopyC[best].x;  // the step in the source's cm (the look's per-cm values)
 		const float3 downUVW = float3(0, 0, -1.0 / VolRes.z);
 		const float shadowStepCm = P5.w * CopyC[best].x * CopyB[best].z / VolRes.z;
@@ -213,18 +305,33 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 		const float edge = smoothstep(0.0, 0.08 + texel.x, side.x) * smoothstep(0.0, 0.08 + texel.y, side.y) * smoothstep(0.0, 0.3 + texel.z, 1.0 - uvw.z);
 
 		// flames: emission coloured by the temperature through the gradient
-		const float fl = Sharpen(Flames(s0) * P0.x, Flames(s1) * P0.x, P2.x) * edge;
+		// soft edges and tips (Ext4.x): the unsharp mask fades out where the flame is thin, so a tongue's edge falls off
+		// smoothly instead of ending in a cut-out line
+		const float flBlur = Flames(s1) * P0.x;
+		const float soft = Ext[4].x;
+		const float fl = Sharpen(Flames(s0) * P0.x, flBlur, P2.x * lerp(1.0, smoothstep(0.02, 0.3, flBlur), soft)) * edge;
 		const float tk = Sharpen(Temperature(s0), Temperature(s1), P2.y);
 		const float u = pow(saturate(tk), P1.z) * P1.w;
 		// a lick's hotter inside turns yellow, its cooler edge stays orange; CoreKnee compresses the brightest emission
 		float3 col = FireGradient(u);
 		col.g = max(col.g, lerp(col.g, 0.6 * col.r, P7.x * smoothstep(P7.z, P7.w, u)));
+		// colour by temperature, physically: the blackbody hue at the voxel's temperature (the gradient's share kept by Ext1.w)
+		if (Ext[1].x > 0.5)
+			col = lerp(Blackbody(lerp(Ext[1].y, Ext[1].z, saturate(tk))), col, Ext[1].w);
+		// the simulation's own colour (an RGB grid), over the gradient
+		if (Ext[0].z > 0.0)
+			col = lerp(col, lerp(ColourVolume.SampleLevel(VolumeSampler, uvw, lod).rgb, ColourVolumeNext.SampleLevel(VolumeSampler, uvw, lod).rgb, Misc.y), Ext[0].z);
 		// the cool end of the ramp (the tongues' tips, the wisps above) is a dark orange-brown, not a saturated red, and it
 		// fades out faster with height: above ~30 % of the box (the flames' upper half) the cool parts lose most of their light
 		const float cool = 1.0 - smoothstep(0.04, 0.22, u);
 		col = lerp(col, float3(0.22, 0.09, 0.03), 0.7 * cool * (1.0 - plain));
 		const float coolFade = lerp(1.0, 0.2, cool * smoothstep(0.22, 0.45, uvw.z) * (1.0 - plain));
-		float3 ef = col * pow(fl, P0.z) * P0.y * topFade * coolFade * CopyC[best].y;
+		// ... and the emission's shaping power eases toward 1 up the box: the tips fade out as a glow, not a hard tongue
+		float3 ef = col * pow(fl, lerp(P0.z, min(P0.z, 1.2), soft * smoothstep(0.25, 0.75, uvw.z))) * P0.y * topFade * coolFade * CopyC[best].y;
+		// unburnt fuel glows faintly where it is hot (FuelGlow; the aux channel's alpha)
+		if (Ext[0].x > 0.5 && Ext[0].w > 0.0)
+			ef += col * AuxVolume.SampleLevel(VolumeSampler, uvw, 0).a * saturate(tk) * Ext[0].w * topFade * CopyC[best].y;
+
 		ef *= rcp(1.0 + P7.y * max(ef.r, max(ef.g, ef.b)));
 		// the hot core: the hottest flame in the lower part of the box (where the fire sits on its fuel) glows brighter
 		ef *= 1.0 + P1.y * smoothstep(0.35, 0.75, u) * (1.0 - smoothstep(0.12, 0.45, uvw.z));
@@ -256,9 +363,7 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 	L *= P0.w * P8.yzw;
 	// the brightest channel softly limited to the highlight, the others scaled with it: the hue survives the tone curve, so a
 	// dense core stays yellow and the tongues orange instead of all clipping to white
-	const float m = max(L.r, max(L.g, L.b));
-	if (P8.x > 0.0 && m > 1e-6)
-		L *= P8.x * (1.0 - exp(-m / P8.x)) / m;
+	L = Rolloff(L, P8.x);
 	return float4(L, T);
 }
 
@@ -379,9 +484,7 @@ float4 TranslatedPS(VS_OUTPUT input) : SV_Target0
 		}
 		t += dt;
 	}
-	const float m = max(L.r, max(L.g, L.b));
-	if (Grad[0].z > 0.0 && m > 1e-6)
-		L *= Grad[0].z * (1.0 - exp(-m / Grad[0].z)) / m;
+	L = Rolloff(L, Grad[0].z);
 	return float4(L, T);
 }
 

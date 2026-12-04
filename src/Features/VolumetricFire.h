@@ -125,6 +125,22 @@ struct VolumetricFire : Feature
 		// the translated kind ("translated": true): no frames - each fire's own flame cards are drawn as the volume (TranslatedPS)
 		// with these values: emission, absorption, cool absorption, the envelope's taper; and the second card layer's weight
 		bool translated = false;
+		// optional channels per frame (EmberGen's other grids): aux_###.dds (rgb velocity, a fuel) and colour_###.dds (rgb),
+		// loaded with the frames into Frames after them: [0, frameCount) frames, then aux, then colour
+		bool hasAux = false, hasColour = false;
+		float velocityMax = 0.0f;  // voxels per second at the aux channel's ends
+		float fuelGlow = 0.0f;
+		float colourMix = 1.0f;
+		// colour by temperature: the gradient (default) or a blackbody; Kelvin at temperature 0 / 1, the gradient's share kept
+		bool blackbody = false;
+		float2 kelvin{ 800.0f, 2400.0f };
+		float gradientShare = 0.0f;
+		// the detail motion on the flame tips: displacement (voxels), noise cell (voxels), upward scroll (cells / s), the
+		// height band it ramps in over, the flow period (s, along the velocity), a second octave
+		float turbulence = 0.0f, turbulenceScale = 8.0f, turbulenceSpeed = 0.6f, turbulenceStart = 0.25f, turbulenceFull = 0.7f, flowPeriod = 1.5f;
+		bool turbulenceOctave = false;
+		float softness = 0.0f;    // the tips and thin edges fade out softly (0 = as baked)
+		float highlight = -1.0f;  // the highlight roll-off's limit for this kind (< 0 = the user's Highlight Limit)
 		float4 translatedLook{ 2.2f, 1.6f, 2.0f, 0.65f };
 		float secondWeight = 0.3f;
 	};
@@ -146,6 +162,8 @@ struct VolumetricFire : Feature
 		float4 CopyA[kMaxCopies];
 		float4 CopyB[kMaxCopies];
 		float4 CopyC[kMaxCopies];
+		// the optional channels and the detail motion (the shader's Ext0..Ext3; all 0 = the plain baked fire)
+		float4 Ext[5];
 	};
 	STATIC_ASSERT_ALIGNAS_16(FireCB);
 
