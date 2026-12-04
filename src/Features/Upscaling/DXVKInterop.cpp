@@ -13,70 +13,24 @@ namespace
 	{
 		VkResult endResult = VK_ERROR_DEVICE_LOST;
 		VkResult submitResult = VK_ERROR_DEVICE_LOST;
-		DWORD exceptionCode = 0;
-		bool queueLockAcquired = false;
-		bool faulted = false;
 	};
 
-	struct VulkanResultAttempt
+	/// Holds DXVK's submission queue lock for a scope.
+	class SubmissionQueueLock
 	{
-		VkResult result = VK_ERROR_DEVICE_LOST;
+	public:
+		explicit SubmissionQueueLock(IDXGIVkInteropDevice* a_interopDevice) noexcept :
+			interopDevice(a_interopDevice)
+		{
+			interopDevice->LockSubmissionQueue();
+		}
+		~SubmissionQueueLock() { interopDevice->ReleaseSubmissionQueue(); }
+		SubmissionQueueLock(const SubmissionQueueLock&) = delete;
+		SubmissionQueueLock& operator=(const SubmissionQueueLock&) = delete;
+
+	private:
+		IDXGIVkInteropDevice* interopDevice;
 	};
-
-	VulkanResultAttempt CreateCommandPoolSEH(VkDevice a_device,
-		const VkCommandPoolCreateInfo* a_createInfo, VkCommandPool* a_commandPool) noexcept
-	{
-		VulkanResultAttempt attempt{};
-		attempt.result = vkCreateCommandPool(a_device, a_createInfo, nullptr, a_commandPool);
-		return attempt;
-	}
-
-	VulkanResultAttempt AllocateCommandBuffersSEH(VkDevice a_device,
-		const VkCommandBufferAllocateInfo* a_allocateInfo, VkCommandBuffer* a_commandBuffers) noexcept
-	{
-		VulkanResultAttempt attempt{};
-		attempt.result = vkAllocateCommandBuffers(a_device, a_allocateInfo, a_commandBuffers);
-		return attempt;
-	}
-
-	struct CounterAttempt
-	{
-		VkResult result = VK_ERROR_DEVICE_LOST;
-		uint64_t value = 0;
-	};
-
-	CounterAttempt GetTimelineValueSEH(VkDevice a_device, VkSemaphore a_semaphore) noexcept
-	{
-		CounterAttempt attempt{};
-		attempt.result = vkGetSemaphoreCounterValue(a_device, a_semaphore, &attempt.value);
-		return attempt;
-	}
-
-	VulkanResultAttempt WaitForTimelineSEH(VkDevice a_device, VkSemaphore a_semaphore, uint64_t a_value) noexcept
-	{
-		VulkanResultAttempt attempt{};
-		VkSemaphoreWaitInfo waitInfo{ VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO };
-		waitInfo.semaphoreCount = 1;
-		waitInfo.pSemaphores = &a_semaphore;
-		waitInfo.pValues = &a_value;
-		attempt.result = vkWaitSemaphores(a_device, &waitInfo, UINT64_MAX);
-		return attempt;
-	}
-
-	VulkanResultAttempt ResetCommandBufferSEH(VkCommandBuffer a_commandBuffer) noexcept
-	{
-		VulkanResultAttempt attempt{};
-		attempt.result = vkResetCommandBuffer(a_commandBuffer, 0);
-		return attempt;
-	}
-
-	VulkanResultAttempt BeginCommandBufferSEH(VkCommandBuffer a_commandBuffer,
-		const VkCommandBufferBeginInfo* a_beginInfo) noexcept
-	{
-		VulkanResultAttempt attempt{};
-		attempt.result = vkBeginCommandBuffer(a_commandBuffer, a_beginInfo);
-		return attempt;
-	}
 
 	void DestroyImageView(PFN_vkDestroyImageView a_destroyImageView,
 		VkDevice a_device, VkImageView a_view) noexcept
@@ -98,11 +52,6 @@ namespace
 			vkFreeCommandBuffers(a_device, a_commandPool, a_count, a_commandBuffers);
 	}
 
-	void ReleaseSubmissionQueue(IDXGIVkInteropDevice* a_interopDevice) noexcept
-	{
-		a_interopDevice->ReleaseSubmissionQueue();
-	}
-
 	/// Waits until DXVK has handed every enqueued ring submission to the queue (DXVKInterop::streamPending).
 	void WaitForStreamPending(std::atomic<uint32_t>& a_pending) noexcept
 	{
@@ -114,38 +63,27 @@ namespace
 	/// the stream thread. FlushRenderingCommands (DXVK's Flush and SynchronizeCsThread(SynchronizeAll)) waits until DXVK has
 	/// submitted every D3D11 command recorded so far, which is what orders this buffer after them; then the submission
 	/// queue's lock is taken for the submit.
-	QueueSubmitAttempt DirectQueueSubmitSEH(IDXGIVkInteropDevice* a_interopDevice, VkQueue a_queue,
-		VkCommandBuffer a_commandBuffer, VkSemaphore a_timeline, uint64_t a_value, std::atomic<uint32_t>& a_streamPending) noexcept
+	QueueSubmitAttempt DirectQueueSubmit(IDXGIVkInteropDevice* a_interopDevice, VkQueue a_queue,
+		VkCommandBuffer a_commandBuffer, VkSemaphore a_timeline, uint64_t a_value, std::atomic<uint32_t>& a_streamPending)
 	{
 		QueueSubmitAttempt attempt{};
-		__try {
-			attempt.endResult = vkEndCommandBuffer(a_commandBuffer);
-			if (attempt.endResult == VK_SUCCESS) {
-				a_interopDevice->FlushRenderingCommands();
-				// FlushRenderingCommands has DXVK's worker process the enqueued ones; its submission thread submits them.
-				WaitForStreamPending(a_streamPending);
-				__try {
-					a_interopDevice->LockSubmissionQueue();
-					attempt.queueLockAcquired = true;
-					VkTimelineSemaphoreSubmitInfo timelineInfo{ VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO };
-					timelineInfo.signalSemaphoreValueCount = 1;
-					timelineInfo.pSignalSemaphoreValues = &a_value;
-					VkSubmitInfo submitInfo{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
-					submitInfo.pNext = &timelineInfo;
-					submitInfo.commandBufferCount = 1;
-					submitInfo.pCommandBuffers = &a_commandBuffer;
-					submitInfo.signalSemaphoreCount = 1;
-					submitInfo.pSignalSemaphores = &a_timeline;
-					attempt.submitResult = vkQueueSubmit(a_queue, 1, &submitInfo, VK_NULL_HANDLE);
-				} __finally {
-					if (attempt.queueLockAcquired)
-						ReleaseSubmissionQueue(a_interopDevice);
-				}
-			}
-		} __except (EXCEPTION_EXECUTE_HANDLER) {
-			attempt.faulted = true;
-			attempt.exceptionCode = GetExceptionCode();
-		}
+		attempt.endResult = vkEndCommandBuffer(a_commandBuffer);
+		if (attempt.endResult != VK_SUCCESS)
+			return attempt;
+		a_interopDevice->FlushRenderingCommands();
+		// FlushRenderingCommands has DXVK's worker process the enqueued ones; its submission thread submits them.
+		WaitForStreamPending(a_streamPending);
+		SubmissionQueueLock lock(a_interopDevice);
+		VkTimelineSemaphoreSubmitInfo timelineInfo{ VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO };
+		timelineInfo.signalSemaphoreValueCount = 1;
+		timelineInfo.pSignalSemaphoreValues = &a_value;
+		VkSubmitInfo submitInfo{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
+		submitInfo.pNext = &timelineInfo;
+		submitInfo.commandBufferCount = 1;
+		submitInfo.pCommandBuffers = &a_commandBuffer;
+		submitInfo.signalSemaphoreCount = 1;
+		submitInfo.pSignalSemaphores = &a_timeline;
+		attempt.submitResult = vkQueueSubmit(a_queue, 1, &submitInfo, VK_NULL_HANDLE);
 		return attempt;
 	}
 
@@ -153,25 +91,18 @@ namespace
 	{
 		VkResult endResult = VK_ERROR_DEVICE_LOST;
 		HRESULT enqueueResult = E_FAIL;
-		DWORD exceptionCode = 0;
-		bool faulted = false;
 	};
 
 	/// Puts a recorded command buffer into DXVK's command stream (dxvkEnqueueInteropSubmission) on the stream thread:
 	/// DXVK closes its command list and submits the buffer after it, on its submission thread, before whatever D3D11
 	/// records next. Nothing is waited for.
-	StreamSubmitAttempt StreamSubmitSEH(PFN_dxvkEnqueueInteropSubmission a_enqueue, const DxvkOrgInteropSubmission& a_submission,
-		VkCommandBuffer a_commandBuffer) noexcept
+	StreamSubmitAttempt StreamSubmit(PFN_dxvkEnqueueInteropSubmission a_enqueue, const DxvkOrgInteropSubmission& a_submission,
+		VkCommandBuffer a_commandBuffer)
 	{
 		StreamSubmitAttempt attempt{};
-		__try {
-			attempt.endResult = vkEndCommandBuffer(a_commandBuffer);
-			if (attempt.endResult == VK_SUCCESS)
-				attempt.enqueueResult = a_enqueue(globals::d3d::device, &a_submission);
-		} __except (EXCEPTION_EXECUTE_HANDLER) {
-			attempt.faulted = true;
-			attempt.exceptionCode = GetExceptionCode();
-		}
+		attempt.endResult = vkEndCommandBuffer(a_commandBuffer);
+		if (attempt.endResult == VK_SUCCESS)
+			attempt.enqueueResult = a_enqueue(globals::d3d::device, &a_submission);
 		return attempt;
 	}
 
@@ -184,40 +115,6 @@ namespace
 		barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
 		vkCmdPipelineBarrier(a_commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &barrier, 0,
 			nullptr, 0, nullptr);
-	}
-
-	struct DeviceIdleAttempt
-	{
-		VkResult result = VK_ERROR_INITIALIZATION_FAILED;
-		DWORD exceptionCode = 0;
-		bool queueLockAcquired = false;
-		bool functionAvailable = false;
-		bool faulted = false;
-	};
-
-	DeviceIdleAttempt WaitDeviceIdleSEH(IDXGIVkInteropDevice* a_interopDevice,
-		PFN_vkGetDeviceProcAddr a_getDeviceProcAddr, VkDevice a_device) noexcept
-	{
-		DeviceIdleAttempt attempt{};
-		__try {
-			a_interopDevice->FlushRenderingCommands();
-			__try {
-				a_interopDevice->LockSubmissionQueue();
-				attempt.queueLockAcquired = true;
-				auto waitIdle = reinterpret_cast<PFN_vkDeviceWaitIdle>(
-					a_getDeviceProcAddr(a_device, "vkDeviceWaitIdle"));
-				attempt.functionAvailable = waitIdle != nullptr;
-				if (waitIdle)
-					attempt.result = waitIdle(a_device);
-			} __finally {
-				if (attempt.queueLockAcquired)
-					ReleaseSubmissionQueue(a_interopDevice);
-			}
-		} __except (EXCEPTION_EXECUTE_HANDLER) {
-			attempt.faulted = true;
-			attempt.exceptionCode = GetExceptionCode();
-		}
-		return attempt;
 	}
 
 	VkResult CreateTimelineSemaphore(VkDevice a_device, VkSemaphore* a_semaphore) noexcept
@@ -512,12 +409,12 @@ bool DXVKInterop::SlotComplete(uint32_t a_slot, VkResult& a_error) const
 	a_error = VK_SUCCESS;
 	if (a_slot >= slotTimelineValues.size() || slotTimelineValues[a_slot] == 0)
 		return true;
-	const CounterAttempt counter = GetTimelineValueSEH(device, completionTimeline);
-	if (counter.result != VK_SUCCESS) {
-		a_error = counter.result;
+	uint64_t value = 0;
+	if (const VkResult result = vkGetSemaphoreCounterValue(device, completionTimeline, &value); result != VK_SUCCESS) {
+		a_error = result;
 		return false;
 	}
-	return counter.value >= slotTimelineValues[a_slot];
+	return value >= slotTimelineValues[a_slot];
 }
 
 bool DXVKInterop::WaitForSubmissions()
@@ -529,10 +426,13 @@ bool DXVKInterop::WaitForSubmissions()
 		interopDevice->FlushRenderingCommands();
 		WaitForStreamPending(streamPending);
 	}
-	const VulkanResultAttempt waitAttempt = WaitForTimelineSEH(device, completionTimeline, lastTimelineValue);
-	if (waitAttempt.result != VK_SUCCESS) {
+	VkSemaphoreWaitInfo waitInfo{ VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO };
+	waitInfo.semaphoreCount = 1;
+	waitInfo.pSemaphores = &completionTimeline;
+	waitInfo.pValues = &lastTimelineValue;
+	if (const VkResult result = vkWaitSemaphores(device, &waitInfo, UINT64_MAX); result != VK_SUCCESS) {
 		commandRingFaulted = true;
-		logger::error("[DXVKInterop] waiting for the command ring's submissions failed ({})", static_cast<int>(waitAttempt.result));
+		logger::error("[DXVKInterop] waiting for the command ring's submissions failed ({})", static_cast<int>(result));
 		return false;
 	}
 	return true;
@@ -546,21 +446,25 @@ bool DXVKInterop::WaitDeviceIdle()
 	if (deviceLost)
 		return true;
 
-	const DeviceIdleAttempt attempt = WaitDeviceIdleSEH(interopDevice.get(), vkGetDeviceProcAddr, device);
-	if (attempt.faulted) {
-		logger::error("[DXVKInterop] device-idle synchronization faulted (SEH {:#x})", attempt.exceptionCode);
-		return false;
-	} else if (!attempt.functionAvailable) {
+	const auto waitIdle = reinterpret_cast<PFN_vkDeviceWaitIdle>(vkGetDeviceProcAddr(device, "vkDeviceWaitIdle"));
+	if (!waitIdle) {
 		logger::error("[DXVKInterop] vkDeviceWaitIdle is unavailable");
 		return false;
-	} else if (attempt.result != VK_SUCCESS) {
-		if (attempt.result == VK_ERROR_DEVICE_LOST) {
+	}
+	interopDevice->FlushRenderingCommands();
+	VkResult result;
+	{
+		SubmissionQueueLock queueLock(interopDevice.get());
+		result = waitIdle(device);
+	}
+	if (result != VK_SUCCESS) {
+		if (result == VK_ERROR_DEVICE_LOST) {
 			deviceLost = true;
 			commandRingFaulted = true;
 			logger::critical("[DXVKInterop] device lost; Vulkan interop is unavailable for this session");
 			return true;
 		}
-		logger::error("[DXVKInterop] vkDeviceWaitIdle failed ({})", static_cast<int>(attempt.result));
+		logger::error("[DXVKInterop] vkDeviceWaitIdle failed ({})", static_cast<int>(result));
 		return false;
 	}
 	return true;
@@ -582,13 +486,10 @@ bool DXVKInterop::CreateCommandResources(uint32_t a_framesInFlight)
 	poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
 	poolInfo.queueFamilyIndex = queueFamilyIndex;
 	VkCommandPool createdCommandPool = VK_NULL_HANDLE;
-	const VulkanResultAttempt poolAttempt = CreateCommandPoolSEH(device, &poolInfo, &createdCommandPool);
-	const bool poolCreated = poolAttempt.result == VK_SUCCESS;
-	if (!poolCreated) {
+	if (const VkResult result = vkCreateCommandPool(device, &poolInfo, nullptr, &createdCommandPool); result != VK_SUCCESS) {
 		createdCommandPool = VK_NULL_HANDLE;
 		commandRingFaulted = true;
-		logger::error("[DXVKInterop] vkCreateCommandPool failed ({})",
-			static_cast<int>(poolAttempt.result));
+		logger::error("[DXVKInterop] vkCreateCommandPool failed ({})", static_cast<int>(result));
 		return false;
 	}
 	commandPool = createdCommandPool;
@@ -598,14 +499,8 @@ bool DXVKInterop::CreateCommandResources(uint32_t a_framesInFlight)
 	allocInfo.commandPool = commandPool;
 	allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
 	allocInfo.commandBufferCount = framesInFlight;
-	const VulkanResultAttempt allocateAttempt =
-		AllocateCommandBuffersSEH(device, &allocInfo, allocatedCommandBuffers.data());
-	const bool commandBuffersAllocated =
-		allocateAttempt.result == VK_SUCCESS;
-	if (!commandBuffersAllocated) {
-		std::fill(allocatedCommandBuffers.begin(), allocatedCommandBuffers.end(), VK_NULL_HANDLE);
-		logger::error("[DXVKInterop] vkAllocateCommandBuffers failed ({})",
-			static_cast<int>(allocateAttempt.result));
+	if (const VkResult result = vkAllocateCommandBuffers(device, &allocInfo, allocatedCommandBuffers.data()); result != VK_SUCCESS) {
+		logger::error("[DXVKInterop] vkAllocateCommandBuffers failed ({})", static_cast<int>(result));
 		commandRingFaulted = true;
 		DestroyCommandResources();
 		commandRingFaulted = true;
@@ -765,7 +660,7 @@ bool DXVKInterop::RecoverCommandRing()
 		return false;
 	}
 
-	logger::warn("[DXVKInterop] recovered the command ring after an ambiguous submission fault");
+	logger::warn("[DXVKInterop] recovered the command ring after a failed Vulkan call");
 	return true;
 }
 
@@ -881,10 +776,9 @@ DXVKInterop::CommandTransaction DXVKInterop::BeginFrameCommandBuffer(const char*
 			allocInfo.commandPool = commandPool;
 			allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
 			allocInfo.commandBufferCount = 1;
-			const VulkanResultAttempt allocateAttempt = AllocateCommandBuffersSEH(device, &allocInfo, &newCb);
-			if (allocateAttempt.result != VK_SUCCESS) {
+			if (const VkResult result = vkAllocateCommandBuffers(device, &allocInfo, &newCb); result != VK_SUCCESS) {
 				commandRingFaulted = true;
-				logger::error("[DXVKInterop] command ring growth failed (allocate={})", static_cast<int>(allocateAttempt.result));
+				logger::error("[DXVKInterop] command ring growth failed (allocate={})", static_cast<int>(result));
 				return {};
 			}
 			commandBuffers.push_back(newCb);
@@ -929,21 +823,17 @@ DXVKInterop::CommandTransaction DXVKInterop::BeginFrameCommandBuffer(const char*
 	if (commandFrameIndex < pendingResourceReleases.size())
 		pendingResourceReleases[commandFrameIndex].clear();
 
-	const VulkanResultAttempt resetAttempt = ResetCommandBufferSEH(cb);
-	if (resetAttempt.result != VK_SUCCESS) {
+	if (const VkResult result = vkResetCommandBuffer(cb, 0); result != VK_SUCCESS) {
 		commandRingFaulted = true;
-		logger::error("[DXVKInterop] vkResetCommandBuffer failed ({})",
-			static_cast<int>(resetAttempt.result));
+		logger::error("[DXVKInterop] vkResetCommandBuffer failed ({})", static_cast<int>(result));
 		return {};
 	}
 
 	VkCommandBufferBeginInfo beginInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
 	beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-	const VulkanResultAttempt beginAttempt = BeginCommandBufferSEH(cb, &beginInfo);
-	if (beginAttempt.result != VK_SUCCESS) {
+	if (const VkResult result = vkBeginCommandBuffer(cb, &beginInfo); result != VK_SUCCESS) {
 		commandRingFaulted = true;
-		logger::error("[DXVKInterop] vkBeginCommandBuffer failed ({})",
-			static_cast<int>(beginAttempt.result));
+		logger::error("[DXVKInterop] vkBeginCommandBuffer failed ({})", static_cast<int>(result));
 		return {};
 	}
 	CommandTransaction transaction(this, commandFrameIndex, cb, std::move(ringLock));
@@ -993,32 +883,22 @@ bool DXVKInterop::SubmitFrameCommandBuffer(CommandTransaction& a_transaction)
 		submission.user = this;
 		submission.label = a_transaction.timingLabel;
 		streamPending.fetch_add(1, std::memory_order_acq_rel);
-		const StreamSubmitAttempt attempt = StreamSubmitSEH(enqueueSubmission, submission, commandBuffer);
-		if (!attempt.faulted && (attempt.endResult != VK_SUCCESS || FAILED(attempt.enqueueResult))) {
+		const StreamSubmitAttempt attempt = StreamSubmit(enqueueSubmission, submission, commandBuffer);
+		if (attempt.endResult != VK_SUCCESS || FAILED(attempt.enqueueResult)) {
 			streamPending.fetch_sub(1, std::memory_order_acq_rel);  // not enqueued: no callback will come
 			streamPending.notify_all();
-		}
-		if (attempt.faulted || attempt.endResult != VK_SUCCESS || FAILED(attempt.enqueueResult)) {
 			commandRingFaulted = true;
-			if (attempt.faulted)
-				logger::error("[DXVKInterop] enqueueing a ring submission faulted (SEH {:#x})", attempt.exceptionCode);
-			else if (attempt.endResult != VK_SUCCESS)
+			if (attempt.endResult != VK_SUCCESS)
 				logger::error("[DXVKInterop] vkEndCommandBuffer failed ({})", static_cast<int>(attempt.endResult));
 			else
 				logger::error("[DXVKInterop] dxvkEnqueueInteropSubmission failed ({:#x})", static_cast<uint32_t>(attempt.enqueueResult));
-			// A fault inside DXVK may have left it queued.
-			a_transaction.submissionMayBeInFlight = attempt.faulted;
 			return false;
 		}
 	} else {
-		const QueueSubmitAttempt attempt = DirectQueueSubmitSEH(interopDevice.get(), queue, commandBuffer, completionTimeline, value, streamPending);
-		if (attempt.faulted || attempt.endResult != VK_SUCCESS || attempt.submitResult != VK_SUCCESS) {
+		const QueueSubmitAttempt attempt = DirectQueueSubmit(interopDevice.get(), queue, commandBuffer, completionTimeline, value, streamPending);
+		if (attempt.endResult != VK_SUCCESS || attempt.submitResult != VK_SUCCESS) {
 			commandRingFaulted = true;
-			if (attempt.faulted) {
-				logger::error("[DXVKInterop] vkQueueSubmit faulted (SEH {:#x})", attempt.exceptionCode);
-				a_transaction.submissionMayBeInFlight = attempt.queueLockAcquired;
-				return false;
-			} else if (attempt.endResult != VK_SUCCESS) {
+			if (attempt.endResult != VK_SUCCESS) {
 				logger::error("[DXVKInterop] vkEndCommandBuffer failed ({})",
 					static_cast<int>(attempt.endResult));
 			} else {
@@ -1040,7 +920,7 @@ void DXVKInterop::QueueViewsForDeferredDelete(const CommandTransaction& a_transa
 	const VkImageView* a_views, uint32_t a_count)
 {
 	if (a_transaction.owner != this || !a_transaction.ringLock.owns_lock() ||
-		(!a_transaction.submitted && !a_transaction.submissionMayBeInFlight) ||
+		!a_transaction.submitted ||
 		!a_views || a_transaction.slot >= pendingViewDeletes.size())
 		return;
 	auto& slot = pendingViewDeletes[a_transaction.slot];
@@ -1053,7 +933,7 @@ void DXVKInterop::QueueResourcesForDeferredRelease(const CommandTransaction& a_t
 	ID3D11Resource* const* a_resources, uint32_t a_count)
 {
 	if (a_transaction.owner != this || !a_transaction.ringLock.owns_lock() ||
-		(!a_transaction.submitted && !a_transaction.submissionMayBeInFlight) ||
+		!a_transaction.submitted ||
 		!a_resources || a_transaction.slot >= pendingResourceReleases.size())
 		return;
 	auto& slot = pendingResourceReleases[a_transaction.slot];

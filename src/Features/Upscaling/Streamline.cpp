@@ -106,8 +106,6 @@ namespace
 		// plugin has asked for the tags, after the plugin is unloaded too. So they stay on from the first load (2.4 GB of copies otherwise).
 		std::atomic<bool> frameGenerationHasLoaded = { false };
 
-		// Disable dispatch after an SEH fault to prevent repeated crashes.
-
 		bool reflexCacheValid = false;
 		sl::ReflexMode reflexCachedMode = sl::ReflexMode::eOff;
 		uint32_t reflexCachedFrameLimitUs = 0;
@@ -150,7 +148,6 @@ namespace
 	std::atomic<bool> g_fsrfgCurrentlyLoaded{ false };
 	std::atomic<bool> g_fsrfgOwnsPresent{ false };
 
-	// Keep this free of C++ unwinding because it executes inside __try.
 	bool ReconcileFgFeatureLoad(sl::Feature a_feature, std::atomic<bool>& a_desired, std::atomic<bool>& a_current)
 	{
 		const bool want = a_desired.load(std::memory_order_acquire);
@@ -1313,116 +1310,16 @@ static VkImageAspectFlags cs_ImageAspect(VkFormat a_format)
 	}
 }
 
-struct cs_VulkanResultAttempt
-{
-	VkResult result = VK_ERROR_DEVICE_LOST;
-	DWORD exceptionCode = 0;
-};
-
-struct cs_VulkanVoidAttempt
-{
-	DWORD exceptionCode = 0;
-	bool completed = false;
-};
-
-struct cs_VulkanProcAttempt
-{
-	PFN_vkVoidFunction function = nullptr;
-	DWORD exceptionCode = 0;
-};
-
-struct cs_GetVkImageAttempt
-{
-	bool succeeded = false;
-	DWORD exceptionCode = 0;
-};
-
-static cs_GetVkImageAttempt cs_GetVkImageSEH(DXVKInterop* a_dxvk, ID3D11Resource* a_resource,
-	VkImage* a_image, VkImageLayout* a_layout, VkImageCreateInfo* a_info) noexcept
-{
-	cs_GetVkImageAttempt attempt{};
-	__try {
-		attempt.succeeded = a_dxvk &&
-			a_dxvk->GetVkImage(a_resource, a_image, a_layout, a_info);
-	} __except (EXCEPTION_EXECUTE_HANDLER) {
-		attempt.exceptionCode = GetExceptionCode();
-	}
-	return attempt;
-}
-
-static cs_VulkanProcAttempt cs_GetDeviceProcAddrSEH(
-	PFN_vkGetDeviceProcAddr a_getProcAddr, VkDevice a_device, const char* a_name) noexcept
-{
-	cs_VulkanProcAttempt attempt{};
-	__try {
-		if (a_getProcAddr)
-			attempt.function = a_getProcAddr(a_device, a_name);
-	} __except (EXCEPTION_EXECUTE_HANDLER) {
-		attempt.exceptionCode = GetExceptionCode();
-	}
-	return attempt;
-}
-
-static cs_VulkanResultAttempt cs_CreateImageViewSEH(PFN_vkCreateImageView a_createImageView,
-	VkDevice a_device, const VkImageViewCreateInfo* a_createInfo, VkImageView* a_view) noexcept
-{
-	cs_VulkanResultAttempt attempt{};
-	__try {
-		if (a_createImageView)
-			attempt.result = a_createImageView(a_device, a_createInfo, nullptr, a_view);
-	} __except (EXCEPTION_EXECUTE_HANDLER) {
-		attempt.exceptionCode = GetExceptionCode();
-	}
-	return attempt;
-}
-
-static cs_VulkanVoidAttempt cs_DestroyImageViewSEH(PFN_vkDestroyImageView a_destroyImageView,
-	VkDevice a_device, VkImageView a_view) noexcept
-{
-	cs_VulkanVoidAttempt attempt{};
-	__try {
-		if (a_destroyImageView && a_view != VK_NULL_HANDLE)
-			a_destroyImageView(a_device, a_view, nullptr);
-		attempt.completed = true;
-	} __except (EXCEPTION_EXECUTE_HANDLER) {
-		attempt.exceptionCode = GetExceptionCode();
-	}
-	return attempt;
-}
-
-static cs_VulkanVoidAttempt cs_PipelineBarrierSEH(VkCommandBuffer a_commandBuffer,
-	const VkImageMemoryBarrier* a_barrier) noexcept
-{
-	cs_VulkanVoidAttempt attempt{};
-	__try {
-		vkCmdPipelineBarrier(a_commandBuffer,
-			VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
-			0, nullptr, 0, nullptr, 1, a_barrier);
-		attempt.completed = true;
-	} __except (EXCEPTION_EXECUTE_HANDLER) {
-		attempt.exceptionCode = GetExceptionCode();
-	}
-	return attempt;
-}
-
 // Streamline's Vulkan backend requires a matching VkImageView for every resource.
 static bool cs_WrapInteropImage(DXVKInterop* a_dxvk, VkDevice a_device, PFN_vkCreateImageView a_createView,
 	ID3D11Resource* a_res, sl::Resource& a_out, sl::SubresourceRange& a_subresource,
-	VkImageView& a_outView, bool& a_terminalFault)
+	VkImageView& a_outView)
 {
 	a_outView = VK_NULL_HANDLE;
 	VkImage image = VK_NULL_HANDLE;
 	VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
 	VkImageCreateInfo info{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
-	const cs_GetVkImageAttempt imageAttempt =
-		cs_GetVkImageSEH(a_dxvk, a_res, &image, &layout, &info);
-	if (imageAttempt.exceptionCode) {
-		a_terminalFault = true;
-		logger::error("[Streamline] DXVK image interop faulted (SEH {:#x})",
-			imageAttempt.exceptionCode);
-		return false;
-	}
-	if (!imageAttempt.succeeded || image == VK_NULL_HANDLE)
+	if (!a_dxvk || !a_dxvk->GetVkImage(a_res, &image, &layout, &info) || image == VK_NULL_HANDLE)
 		return false;
 	VkImageView view = VK_NULL_HANDLE;
 	if (!a_createView)
@@ -1434,15 +1331,10 @@ static bool cs_WrapInteropImage(DXVKInterop* a_dxvk, VkDevice a_device, PFN_vkCr
 	ci.subresourceRange.aspectMask = cs_ImageAspect(info.format);
 	ci.subresourceRange.levelCount = 1;
 	ci.subresourceRange.layerCount = 1;
-	const cs_VulkanResultAttempt createAttempt =
-		cs_CreateImageViewSEH(a_createView, a_device, &ci, &view);
-	if (createAttempt.exceptionCode || createAttempt.result != VK_SUCCESS || view == VK_NULL_HANDLE) {
-		if (createAttempt.exceptionCode || view != VK_NULL_HANDLE) {
-			a_terminalFault = true;
-		}
+	const VkResult createResult = a_createView(a_device, &ci, nullptr, &view);
+	if (createResult != VK_SUCCESS || view == VK_NULL_HANDLE) {
 		view = VK_NULL_HANDLE;
-		logger::error("[Streamline] Vulkan image-view creation failed (result {}, SEH {:#x})",
-			static_cast<int>(createAttempt.result), createAttempt.exceptionCode);
+		logger::error("[Streamline] Vulkan image-view creation failed (result {})", static_cast<int>(createResult));
 		a_outView = VK_NULL_HANDLE;
 		return false;
 	}
@@ -1476,18 +1368,13 @@ static bool cs_DestroyViews([[maybe_unused]] DXVKInterop* a_dxvk, VkDevice a_dev
 	for (uint32_t i = 0; i < a_count; ++i) {
 		if (a_views[i] == VK_NULL_HANDLE)
 			continue;
-		const cs_VulkanVoidAttempt destroyAttempt =
-			cs_DestroyImageViewSEH(a_destroyImageView, a_device, a_views[i]);
-		if (!destroyAttempt.completed) {
-			a_views[i] = VK_NULL_HANDLE;
-			return false;
-		}
+		a_destroyImageView(a_device, a_views[i], nullptr);
 		a_views[i] = VK_NULL_HANDLE;
 	}
 	return true;
 }
 
-static bool cs_BarrierUpscalerOutput(VkCommandBuffer a_commandBuffer, const sl::Resource& a_output)
+static void cs_BarrierUpscalerOutput(VkCommandBuffer a_commandBuffer, const sl::Resource& a_output)
 {
 	VkImageMemoryBarrier barrier{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
 	barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
@@ -1500,17 +1387,15 @@ static bool cs_BarrierUpscalerOutput(VkCommandBuffer a_commandBuffer, const sl::
 	barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 	barrier.subresourceRange.levelCount = a_output.mipLevels;
 	barrier.subresourceRange.layerCount = a_output.arrayLayers;
-	const cs_VulkanVoidAttempt barrierAttempt = cs_PipelineBarrierSEH(a_commandBuffer, &barrier);
-	return barrierAttempt.completed;
+	vkCmdPipelineBarrier(a_commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr,
+		1, &barrier);
 }
 
 static bool cs_SubmitPresentTags(DXVKInterop* a_dxvk, sl::FrameToken& a_token,
 	const sl::ViewportHandle& a_viewport, const sl::ResourceTag* a_tags, uint32_t a_tagCount,
 	const VkImageView* a_views, uint32_t a_viewCount,
-	ID3D11Resource* const* a_resources, uint32_t a_resourceCount, sl::Result& a_tagResult,
-	bool& a_lifetimesRetained)
+	ID3D11Resource* const* a_resources, uint32_t a_resourceCount, sl::Result& a_tagResult)
 {
-	a_lifetimesRetained = false;
 	auto transaction = a_dxvk->BeginFrameCommandBuffer();
 	if (!transaction) {
 		logger::error("[Streamline] present tags: could not acquire an interop command buffer");
@@ -1526,11 +1411,6 @@ static bool cs_SubmitPresentTags(DXVKInterop* a_dxvk, sl::FrameToken& a_token,
 	}
 	if (!a_dxvk->SubmitFrameCommandBuffer(transaction)) {
 		logger::error("[Streamline] present tags: interop submit failed");
-		if (transaction.SubmissionMayBeInFlight()) {
-			a_dxvk->QueueViewsForDeferredDelete(transaction, a_views, a_viewCount);
-			a_dxvk->QueueResourcesForDeferredRelease(transaction, a_resources, a_resourceCount);
-			a_lifetimesRetained = true;
-		}
 		return false;
 	}
 
@@ -1539,21 +1419,13 @@ static bool cs_SubmitPresentTags(DXVKInterop* a_dxvk, sl::FrameToken& a_token,
 	return true;
 }
 
-static bool cs_CanReleaseFailedFSRFrame(DXVKInterop* a_dxvk,
-	DXVKInterop::CommandTransaction& a_transaction, const sl::ViewportHandle& a_viewport,
-	const VkImageView* a_views, uint32_t a_viewCount,
-	ID3D11Resource* const* a_resources, uint32_t a_resourceCount)
+static bool cs_CanReleaseFailedFSRFrame(const sl::ViewportHandle& a_viewport)
 {
-	if (!a_transaction.SubmissionMayBeInFlight()) {
-		const sl::Result discardResult = cs_DiscardFSRFrameGenerationPreparedFrame(a_viewport);
-		if (discardResult == sl::Result::eOk || discardResult == sl::Result::eErrorInvalidState)
-			return true;
-		logger::error("[Streamline] failed to discard a partially accepted FSR-FG frame (result {})",
-			static_cast<int>(discardResult));
-	}
-
-	a_dxvk->QueueResourcesForDeferredRelease(a_transaction, a_resources, a_resourceCount);
-	a_dxvk->QueueViewsForDeferredDelete(a_transaction, a_views, a_viewCount);
+	const sl::Result discardResult = cs_DiscardFSRFrameGenerationPreparedFrame(a_viewport);
+	if (discardResult == sl::Result::eOk || discardResult == sl::Result::eErrorInvalidState)
+		return true;
+	logger::error("[Streamline] failed to discard a partially accepted FSR-FG frame (result {})",
+		static_cast<int>(discardResult));
 	return false;
 }
 
@@ -1923,15 +1795,9 @@ static sl::Result cs_EvaluateFeatureCore(sl::Feature a_feature, const sl::Viewpo
 	}
 
 	VkDevice vkDevice = dxvk->GetDevice();
-	const cs_VulkanProcAttempt createProcAttempt = cs_GetDeviceProcAddrSEH(
-		dxvk->GetDeviceProcAddr(), vkDevice, "vkCreateImageView");
-	const cs_VulkanProcAttempt destroyProcAttempt = cs_GetDeviceProcAddrSEH(
-		dxvk->GetDeviceProcAddr(), vkDevice, "vkDestroyImageView");
-	if (createProcAttempt.exceptionCode || destroyProcAttempt.exceptionCode) {
-		return sl::Result::eErrorExceptionHandler;
-	}
-	auto vkCreateImageView = reinterpret_cast<PFN_vkCreateImageView>(createProcAttempt.function);
-	auto vkDestroyImageView = reinterpret_cast<PFN_vkDestroyImageView>(destroyProcAttempt.function);
+	const auto getProcAddr = dxvk->GetDeviceProcAddr();
+	auto vkCreateImageView = getProcAddr ? reinterpret_cast<PFN_vkCreateImageView>(getProcAddr(vkDevice, "vkCreateImageView")) : nullptr;
+	auto vkDestroyImageView = getProcAddr ? reinterpret_cast<PFN_vkDestroyImageView>(getProcAddr(vkDevice, "vkDestroyImageView")) : nullptr;
 	if (!vkCreateImageView || !vkDestroyImageView)
 		return sl::Result::eErrorNotInitialized;
 	ID3D11Resource* resources[] = {
@@ -1941,14 +1807,12 @@ static sl::Result cs_EvaluateFeatureCore(sl::Feature a_feature, const sl::Viewpo
 	sl::SubresourceRange subresources[5]{};
 	int nv = 0;
 	int nr = 0;
-	bool viewCreationTerminalFault = false;
 	const auto wrap = [&](ID3D11Resource* a_res, sl::Resource& a_out) -> bool {
 		VkImageView v = VK_NULL_HANDLE;
 		if (nr >= static_cast<int>(std::size(subresources)))
 			return false;
 		const bool wrapped = cs_WrapInteropImage(
-			dxvk, vkDevice, vkCreateImageView, a_res, a_out, subresources[nr], v,
-			viewCreationTerminalFault);
+			dxvk, vkDevice, vkCreateImageView, a_res, a_out, subresources[nr], v);
 		if (v != VK_NULL_HANDLE && nv < static_cast<int>(std::size(views)))
 			views[nv++] = v;
 		if (!wrapped)
@@ -1968,14 +1832,8 @@ static sl::Result cs_EvaluateFeatureCore(sl::Feature a_feature, const sl::Viewpo
 	if (ok && haveHudless)
 		ok = wrap(a_hudlessColor, hudlessRes);
 	if (!ok) {
-		if (viewCreationTerminalFault) {
-			// The destroy entry point already faulted on these handles; calling it again would fault
-			// again, so abandon the views rather than retrying the destroy.
-			std::fill(std::begin(views), std::end(views), VK_NULL_HANDLE);
-		} else {
-			cs_DestroyViews(dxvk, vkDevice, vkDestroyImageView, views, static_cast<uint32_t>(nv),
-				resources, static_cast<uint32_t>(std::size(resources)));
-		}
+		cs_DestroyViews(dxvk, vkDevice, vkDestroyImageView, views, static_cast<uint32_t>(nv),
+			resources, static_cast<uint32_t>(std::size(resources)));
 		return sl::Result::eErrorMissingInputParameter;
 	}
 
@@ -2004,9 +1862,7 @@ static sl::Result cs_EvaluateFeatureCore(sl::Feature a_feature, const sl::Viewpo
 		if (tagRes != sl::Result::eOk) {
 			logger::error("[Streamline] slSetTagForFrame failed for feature {} viewport {} (result {})",
 				static_cast<uint32_t>(a_feature), vpId, static_cast<int>(tagRes));
-			const bool canRelease = a_feature != sl::kFeatureFSR_G ||
-				cs_CanReleaseFailedFSRFrame(dxvk, transaction, a_viewport,
-					views, static_cast<uint32_t>(nv), resources, static_cast<uint32_t>(std::size(resources)));
+			const bool canRelease = a_feature != sl::kFeatureFSR_G || cs_CanReleaseFailedFSRFrame(a_viewport);
 			if (canRelease)
 				cs_DestroyViews(dxvk, vkDevice, vkDestroyImageView, views,
 					static_cast<uint32_t>(nv), resources,
@@ -2016,9 +1872,7 @@ static sl::Result cs_EvaluateFeatureCore(sl::Feature a_feature, const sl::Viewpo
 
 		evalRes = cs_EvaluateFeature(a_feature, *token, a_viewport, cmd);
 		if (evalRes != sl::Result::eOk) {
-			const bool canRelease = a_feature != sl::kFeatureFSR_G ||
-				cs_CanReleaseFailedFSRFrame(dxvk, transaction, a_viewport,
-					views, static_cast<uint32_t>(nv), resources, static_cast<uint32_t>(std::size(resources)));
+			const bool canRelease = a_feature != sl::kFeatureFSR_G || cs_CanReleaseFailedFSRFrame(a_viewport);
 			if (canRelease)
 				cs_DestroyViews(dxvk, vkDevice, vkDestroyImageView, views,
 					static_cast<uint32_t>(nv), resources,
@@ -2026,12 +1880,8 @@ static sl::Result cs_EvaluateFeatureCore(sl::Feature a_feature, const sl::Viewpo
 			return evalRes;
 		}
 
-		if (haveColor && !cs_BarrierUpscalerOutput(cmd, colorOutRes)) {
-			// The destroy entry point already faulted on these handles; calling it again would fault
-			// again, so abandon the views rather than retrying the destroy.
-			std::fill(std::begin(views), std::end(views), VK_NULL_HANDLE);
-			return sl::Result::eErrorExceptionHandler;
-		}
+		if (haveColor)
+			cs_BarrierUpscalerOutput(cmd, colorOutRes);
 
 		if (dxvk->SubmitFrameCommandBuffer(transaction)) {
 			dxvk->QueueResourcesForDeferredRelease(
@@ -2043,16 +1893,10 @@ static sl::Result cs_EvaluateFeatureCore(sl::Feature a_feature, const sl::Viewpo
 				s_evalFrameByVp[vpId] = g_sl.renderFrameId.load(std::memory_order_acquire);
 		} else {
 			if (a_feature == sl::kFeatureFSR_G) {
-				const bool canRelease = cs_CanReleaseFailedFSRFrame(dxvk, transaction, a_viewport,
-					views, static_cast<uint32_t>(nv), resources, static_cast<uint32_t>(std::size(resources)));
-				if (canRelease)
+				if (cs_CanReleaseFailedFSRFrame(a_viewport))
 					cs_DestroyViews(dxvk, vkDevice, vkDestroyImageView, views,
 						static_cast<uint32_t>(nv), resources,
 						static_cast<uint32_t>(std::size(resources)));
-			} else if (transaction.SubmissionMayBeInFlight()) {
-				dxvk->QueueResourcesForDeferredRelease(
-					transaction, resources, static_cast<uint32_t>(std::size(resources)));
-				dxvk->QueueViewsForDeferredDelete(transaction, views, static_cast<uint32_t>(nv));
 			} else {
 				cs_DestroyViews(dxvk, vkDevice, vkDestroyImageView, views,
 					static_cast<uint32_t>(nv), resources,
@@ -2706,33 +2550,17 @@ ID3D11Resource* a_depth, ID3D11Resource* a_motionVectors,
 	}
 
 	VkDevice vkDevice = dxvk->GetDevice();
-	const cs_VulkanProcAttempt createProcAttempt = cs_GetDeviceProcAddrSEH(
-		dxvk->GetDeviceProcAddr(), vkDevice, "vkCreateImageView");
-	const cs_VulkanProcAttempt destroyProcAttempt = cs_GetDeviceProcAddrSEH(
-		dxvk->GetDeviceProcAddr(), vkDevice, "vkDestroyImageView");
-	if (createProcAttempt.exceptionCode || destroyProcAttempt.exceptionCode) {
-		return;
-	}
-	auto vkCreateImageView = reinterpret_cast<PFN_vkCreateImageView>(createProcAttempt.function);
-	auto vkDestroyImageView = reinterpret_cast<PFN_vkDestroyImageView>(destroyProcAttempt.function);
+	const auto getProcAddr = dxvk->GetDeviceProcAddr();
+	auto vkCreateImageView = getProcAddr ? reinterpret_cast<PFN_vkCreateImageView>(getProcAddr(vkDevice, "vkCreateImageView")) : nullptr;
+	auto vkDestroyImageView = getProcAddr ? reinterpret_cast<PFN_vkDestroyImageView>(getProcAddr(vkDevice, "vkDestroyImageView")) : nullptr;
 	if (!vkCreateImageView || !vkDestroyImageView)
 		return;
 	ID3D11Resource* resources[] = { a_depth, a_motionVectors, a_hudlessColor };
 	VkImageView views[3]{};
 	uint32_t viewCount = 0;
-	bool viewCreationTerminalFault = false;
 	const auto destroyViews = [&]() {
 		return cs_DestroyViews(dxvk, vkDevice, vkDestroyImageView, views, viewCount,
 			resources, static_cast<uint32_t>(std::size(resources)));
-	};
-	const auto abandonViewsAfterCreationFailure = [&]() {
-		if (!viewCreationTerminalFault) {
-			destroyViews();
-			return;
-		}
-		// The destroy entry point already faulted on these handles; calling it again would fault
-		// again, so abandon the views rather than retrying the destroy.
-		std::fill(std::begin(views), std::end(views), VK_NULL_HANDLE);
 	};
 
 	const auto makeResource = [&](ID3D11Resource* a_res, sl::Resource& a_out,
@@ -2740,7 +2568,7 @@ ID3D11Resource* a_depth, ID3D11Resource* a_motionVectors,
 		if (viewCount >= std::size(views))
 			return false;
 		VkImageView& view = views[viewCount];
-		if (!cs_WrapInteropImage(dxvk, vkDevice, vkCreateImageView, a_res, a_out, a_subresource, view, viewCreationTerminalFault))
+		if (!cs_WrapInteropImage(dxvk, vkDevice, vkCreateImageView, a_res, a_out, a_subresource, view))
 			return false;
 		++viewCount;
 		return true;
@@ -2751,7 +2579,7 @@ ID3D11Resource* a_depth, ID3D11Resource* a_motionVectors,
 	if (!makeResource(a_depth, depthRes, depthRange) ||
 		!makeResource(a_motionVectors, mvecRes, mvecRange)) {
 		cs_NoteDlssgTagSkip("could not wrap depth/motion-vector resources for Vulkan");
-		abandonViewsAfterCreationFailure();
+		destroyViews();
 		return;
 	}
 
@@ -2774,7 +2602,7 @@ ID3D11Resource* a_depth, ID3D11Resource* a_motionVectors,
 		if (makeResource(a_hudlessColor, hudlessRes, hudlessRange)) {
 			tags[tagCount++] = { &hudlessRes, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent, &displayExtent };
 		} else if (viewCount != viewsBeforeHudless) {
-			abandonViewsAfterCreationFailure();
+			destroyViews();
 			return;
 		} else {
 			tags[tagCount++] = { nullptr, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eOnlyValidNow, nullptr };
@@ -2785,16 +2613,13 @@ ID3D11Resource* a_depth, ID3D11Resource* a_motionVectors,
 	}
 
 	sl::Result tagResult = sl::Result::eErrorNotInitialized;
-	bool lifetimesRetained = false;
 	if (cs_SubmitPresentTags(dxvk, *token, g_sl.viewport, tags, tagCount,
-			views, viewCount, resources, static_cast<uint32_t>(std::size(resources)), tagResult,
-			lifetimesRetained)) {
+			views, viewCount, resources, static_cast<uint32_t>(std::size(resources)), tagResult)) {
 		g_sl.dlssgTaggedThisFrame = true;
 		cs_NoteDlssgTagSkip(nullptr);
 	} else {
 		cs_NoteDlssgTagSkip("tag submission rejected");
-		if (!lifetimesRetained)
-			destroyViews();
+		destroyViews();
 		logger::error("[Streamline] DLSS-G present tagging failed (last tag result {})",
 			static_cast<int>(tagResult));
 	}
@@ -2827,10 +2652,8 @@ void Streamline::ClearDLSSGTags()
 	if (!dxvk->CommandResourcesReady())
 		return;
 	sl::Result tagResult = sl::Result::eErrorNotInitialized;
-	bool lifetimesRetained = false;
 	if (cs_SubmitPresentTags(dxvk, *token, g_sl.viewport, tags,
-			static_cast<uint32_t>(std::size(tags)), nullptr, 0, nullptr, 0, tagResult,
-			lifetimesRetained)) {
+			static_cast<uint32_t>(std::size(tags)), nullptr, 0, nullptr, 0, tagResult)) {
 		g_sl.dlssgTaggedThisFrame = true;
 	} else {
 		logger::error("[Streamline] DLSS-G passthrough tag submission failed (result {})",

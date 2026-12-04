@@ -113,26 +113,20 @@ ID3D11ShaderResourceView* GrassMeshLibrary::GetTextureClassification(RE::NiSourc
 		return nullptr;  // Retry textures whose renderer resource is not ready yet.
 
 	if (!entry.normalLength) {
-		try {
-			const float unknown = 0.0f;
-			D3D11_SUBRESOURCE_DATA init{ &unknown, 0, 0 };
-			entry.normalLength = std::make_unique<Buffer>(StructuredBufferDesc<float>(uint64_t{ 1 }), &init, "GrassOptimizations::NormalLength");
+		const float unknown = 0.0f;
+		D3D11_SUBRESOURCE_DATA init{ &unknown, 0, 0 };
+		entry.normalLength = std::make_unique<Buffer>(StructuredBufferDesc<float>(uint64_t{ 1 }), &init, "GrassOptimizations::NormalLength");
 
-			D3D11_SHADER_RESOURCE_VIEW_DESC sv{};
-			sv.Format = DXGI_FORMAT_UNKNOWN;
-			sv.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
-			sv.Buffer.NumElements = 1;
-			entry.normalLength->CreateSRV(sv);
+		D3D11_SHADER_RESOURCE_VIEW_DESC sv{};
+		sv.Format = DXGI_FORMAT_UNKNOWN;
+		sv.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+		sv.Buffer.NumElements = 1;
+		entry.normalLength->CreateSRV(sv);
 
-			D3D11_UNORDERED_ACCESS_VIEW_DESC uv{};
-			uv.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-			uv.Buffer.NumElements = 1;
-			entry.normalLength->CreateUAV(uv);
-
-		} catch (...) {
-			entry.normalLength.reset();
-			return nullptr;
-		}
+		D3D11_UNORDERED_ACCESS_VIEW_DESC uv{};
+		uv.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+		uv.Buffer.NumElements = 1;
+		entry.normalLength->CreateUAV(uv);
 	}
 	// The previous grass draw may still have this result bound for reading.
 	ID3D11ShaderResourceView* nullSRV = nullptr;

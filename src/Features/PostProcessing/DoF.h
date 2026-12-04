@@ -187,5 +187,6 @@ struct DoF : public PostProcessFeature
 
 private:
 	bool EnsurePostSmoothingTargets(const D3D11_TEXTURE2D_DESC& colorDesc);
-	std::chrono::steady_clock::time_point nextPostSmoothingAttempt{};
+	// A failed creation turns the smoothing off for the session: it is not retried.
+	bool postSmoothingFailed = false;
 };

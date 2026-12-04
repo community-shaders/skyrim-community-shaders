@@ -273,7 +273,8 @@ struct PhysicalGlare : public PostProcessFeature
 	[[nodiscard]] bool DebugViewShown() const;
 
 	uint currentFFTResolution = 0;
-	std::chrono::steady_clock::time_point nextTargetAttempt{};
+	// A failed creation turns the glare off for the session: it is not retried.
+	bool targetsFailed = false;
 
 	virtual void SetupResources() override;
 	virtual void ClearShaderCache() override;

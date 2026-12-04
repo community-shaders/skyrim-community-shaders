@@ -603,7 +603,7 @@ void PostProcessing::SetupResources()
 {
 	colorTargets.clear();
 	colorTargetLastUse.clear();
-	colorTargetRetry.clear();
+	colorTargetFailed.clear();
 
 	auto& renderTargets = CS_ENGINE_READ(Renderer, Other, globals::game::renderer)->GetRuntimeData().renderTargets;
 	renderTargets[RE::RENDER_TARGETS::kMAIN].texture->GetDesc(&mainColorDesc);
@@ -736,13 +736,9 @@ Texture2D* PostProcessing::GetColorTarget(ID3D11Texture2D* input, UINT width, UI
 		}
 	}
 
-	const auto now = std::chrono::steady_clock::now();
 	const auto key = std::tuple{ width, height, format, bindFlags };
-	if (const auto retry = colorTargetRetry.find(key); retry != colorTargetRetry.end()) {
-		if (now < retry->second)
-			return nullptr;
-		colorTargetRetry.erase(retry);
-	}
+	if (colorTargetFailed.contains(key))
+		return nullptr;
 
 	try {
 		const D3D11_TEXTURE2D_DESC desc{
@@ -767,7 +763,7 @@ Texture2D* PostProcessing::GetColorTarget(ID3D11Texture2D* input, UINT width, UI
 	} catch (const std::exception& e) {
 		logger::error("[PostProcessing] Could not create a {}x{} color scratch target (format {}, bind flags {}): {}",
 			width, height, static_cast<uint>(format), bindFlags, e.what());
-		colorTargetRetry.emplace(key, now + std::chrono::seconds(5));
+		colorTargetFailed.insert(key);
 		return nullptr;
 	}
 }

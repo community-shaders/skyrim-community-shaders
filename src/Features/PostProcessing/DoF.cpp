@@ -610,8 +610,7 @@ bool DoF::EnsurePostSmoothingTargets(const D3D11_TEXTURE2D_DESC& colorDesc)
 	if (texPostSmooth && texPostSmooth2)
 		return true;
 
-	const auto now = std::chrono::steady_clock::now();
-	if (now < nextPostSmoothingAttempt)
+	if (postSmoothingFailed)
 		return false;
 
 	auto desc = colorDesc;
@@ -630,8 +629,8 @@ bool DoF::EnsurePostSmoothingTargets(const D3D11_TEXTURE2D_DESC& colorDesc)
 		texPostSmooth2 = std::move(smoothed);
 		return true;
 	} catch (const std::exception& e) {
-		logger::error("[PostProcessing] Could not create DoF smoothing targets: {}", e.what());
-		nextPostSmoothingAttempt = now + std::chrono::seconds(5);
+		logger::error("[PostProcessing] Could not create DoF smoothing targets; DoF's post smoothing is off: {}", e.what());
+		postSmoothingFailed = true;
 		return false;
 	}
 }

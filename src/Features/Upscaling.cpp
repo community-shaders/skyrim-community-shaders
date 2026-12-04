@@ -718,11 +718,9 @@ void Upscaling::BeginRenderFrame()
 		}
 	}
 	auto* dxvk = DXVKInterop::GetSingleton();
-	// Report an unrecoverable ring once, not once per frame. This runs every frame, so a fault that
-	// cannot be recovered -- a lost device above all -- used to re-enter recovery and log on every
-	// single one: 81k "recovery failed" lines against 243k vkDeviceWaitIdle(-4) in one session.
-	// frameGeneration is deliberately not cleared here either; it is persisted user configuration,
-	// and IsFrameGenerationActive() already returns false while the ring is faulted.
+	// A quarantined ring is recreated here. A failed recovery (a lost device above all) is reported once, not every frame.
+	// frameGeneration stays as it is: it is persisted user configuration, and IsFrameGenerationActive() is false while the ring
+	// is faulted.
 	static bool ringRecoveryReported = false;
 	if (dxvk->HasCommandRingFault()) {
 		if (!dxvk->RecoverCommandRing()) {
@@ -1047,7 +1045,6 @@ HRESULT Upscaling::PresentWithFrameGeneration(IDXGISwapChain* a_swapChain, UINT 
 			logger::critical("[Upscaling] FSR prepared frame could not be discarded safely; present blocked");
 			return E_FAIL;
 		}
-		// Ambiguous submissions keep their Vulkan views quarantined until FFX swapchain teardown.
 		streamline->SetDLSSGDesiredLoaded(false);
 		streamline->SetFSRFGDesiredLoaded(false);
 		FrameGen::ActivePresenter().RequestConfig(FrameGen::Controller::Presentation(FrameGen::Method::kNone), a_reason);

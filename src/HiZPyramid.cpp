@@ -78,45 +78,39 @@ bool HiZPyramid::CreateTexture(ID3D11Device* device, uint32_t dstW, uint32_t dst
 	textureDesc.Usage = D3D11_USAGE_DEFAULT;
 	textureDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
 
-	try {
-		auto newTexture = std::make_unique<Texture2D>(textureDesc, "HiZPyramid::Texture");
+	auto newTexture = std::make_unique<Texture2D>(textureDesc, "HiZPyramid::Texture");
 
-		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-		srvDesc.Format = DXGI_FORMAT_R32_FLOAT;
-		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-		srvDesc.Texture2D.MipLevels = textureDesc.MipLevels;
-		newTexture->CreateSRV(srvDesc);
+	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+	srvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+	srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+	srvDesc.Texture2D.MipLevels = textureDesc.MipLevels;
+	newTexture->CreateSRV(srvDesc);
 
-		// Restrict SPD reads to mip 0 so they cannot overlap its output UAVs.
-		winrt::com_ptr<ID3D11ShaderResourceView> newMip0SRV;
-		srvDesc.Texture2D.MipLevels = 1;
-		DX::ThrowIfFailed(device->CreateShaderResourceView(newTexture->resource.get(), &srvDesc, newMip0SRV.put()));
-		Util::SetResourceName(newMip0SRV.get(), "HiZPyramid::Texture Mip0 SRV");
+	// Restrict SPD reads to mip 0 so they cannot overlap its output UAVs.
+	winrt::com_ptr<ID3D11ShaderResourceView> newMip0SRV;
+	srvDesc.Texture2D.MipLevels = 1;
+	DX::ThrowIfFailed(device->CreateShaderResourceView(newTexture->resource.get(), &srvDesc, newMip0SRV.put()));
+	Util::SetResourceName(newMip0SRV.get(), "HiZPyramid::Texture Mip0 SRV");
 
-		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
-		uavDesc.Format = DXGI_FORMAT_R32_FLOAT;
-		uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
-		newTexture->CreateUAV(uavDesc);
+	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
+	uavDesc.Format = DXGI_FORMAT_R32_FLOAT;
+	uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+	newTexture->CreateUAV(uavDesc);
 
-		decltype(outputUAVs) newOutputUAVs(outputMipCount);
-		for (uint32_t i = 0; i < outputMipCount; ++i) {
-			uavDesc.Texture2D.MipSlice = i + 1;
-			DX::ThrowIfFailed(device->CreateUnorderedAccessView(newTexture->resource.get(), &uavDesc, newOutputUAVs[i].put()));
-			Util::SetResourceName(newOutputUAVs[i].get(), "HiZPyramid::Texture Mip%u UAV", i + 1);
-		}
-
-		// Replace resources only after every view was created.
-		texture = std::move(newTexture);
-		mip0SRV = std::move(newMip0SRV);
-		outputUAVs = std::move(newOutputUAVs);
-
-		logger::debug("[HiZ Pyramid] Created {}x{} texture with {} mip levels", dstW, dstH, textureDesc.MipLevels);
-		return true;
-
-	} catch (...) {
-		logger::error("[HiZ Pyramid] Texture or view creation failed");
-		return false;
+	decltype(outputUAVs) newOutputUAVs(outputMipCount);
+	for (uint32_t i = 0; i < outputMipCount; ++i) {
+		uavDesc.Texture2D.MipSlice = i + 1;
+		DX::ThrowIfFailed(device->CreateUnorderedAccessView(newTexture->resource.get(), &uavDesc, newOutputUAVs[i].put()));
+		Util::SetResourceName(newOutputUAVs[i].get(), "HiZPyramid::Texture Mip%u UAV", i + 1);
 	}
+
+	// Replace resources only after every view was created.
+	texture = std::move(newTexture);
+	mip0SRV = std::move(newMip0SRV);
+	outputUAVs = std::move(newOutputUAVs);
+
+	logger::debug("[HiZ Pyramid] Created {}x{} texture with {} mip levels", dstW, dstH, textureDesc.MipLevels);
+	return true;
 }
 
 bool HiZPyramid::Build(ID3D11Device* device, ID3D11DeviceContext* ctx, bool forceRefresh)

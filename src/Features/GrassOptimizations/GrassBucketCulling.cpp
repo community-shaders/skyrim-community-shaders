@@ -143,18 +143,13 @@ bool GrassOptimizations::DispatchCull(ID3D11DeviceContext* ctx)
 	static_assert((size_t)GrassMeshLibrary::LODTier::kMiddle == 0 && (size_t)GrassMeshLibrary::LODTier::kFar == 1 && kTierCount == 3,
 		"GrassCullingCS tiers must match LODTier");
 
-	try {
-		if (!cullDispatchCB)
-			cullDispatchCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<CullDispatchCB>(false), "GrassOptimizations::CullDispatchCB");
+	if (!cullDispatchCB)
+		cullDispatchCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<CullDispatchCB>(false), "GrassOptimizations::CullDispatchCB");
 
-		if (cullEntries.size() > cullBucketBufferCapacity) {
-			const uint32_t capacity = std::max<uint32_t>(64, std::bit_ceil((uint32_t)cullEntries.size()));
-			cullBucketBuffer = GrassBucketStore::CreateStructuredBuffer(capacity, sizeof(CullBucketEntry), "GrassOptimizations::CullBuckets");
-			cullBucketBufferCapacity = capacity;
-		}
-	} catch (...) {
-		logger::error("[GRASS OPTIMIZATIONS] cull inputs create failed buckets={}", cullEntries.size());
-		return false;
+	if (cullEntries.size() > cullBucketBufferCapacity) {
+		const uint32_t capacity = std::max<uint32_t>(64, std::bit_ceil((uint32_t)cullEntries.size()));
+		cullBucketBuffer = GrassBucketStore::CreateStructuredBuffer(capacity, sizeof(CullBucketEntry), "GrassOptimizations::CullBuckets");
+		cullBucketBufferCapacity = capacity;
 	}
 
 	// Contiguous dispatch ranges let the shader find each bucket by binary search.
