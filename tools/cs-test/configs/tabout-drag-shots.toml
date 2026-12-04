@@ -1,0 +1,66 @@
+# tabout-drag with six shots through the size change (a burst waits for its readback ring, which each resize makes again), so a
+# frame that loses the dynamic-resolution upsample shows even when one shot misses it. Compose it: native-vulkan+tabout-drag-shots.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[saved_settings.Upscaling]
+upscaleMethod = 2
+
+[[steps]]
+at = "world-ready"
+frames = 120
+do = "window"
+arg = "drag:1600x900:120"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "shot"
+arg = "resizing0"
+
+[[steps]]
+at = "previous"
+frames = 18
+do = "shot"
+arg = "resizing1"
+
+[[steps]]
+at = "previous"
+frames = 18
+do = "shot"
+arg = "resizing2"
+
+[[steps]]
+at = "previous"
+frames = 18
+do = "shot"
+arg = "resizing3"
+
+[[steps]]
+at = "previous"
+frames = 18
+do = "shot"
+arg = "resizing4"
+
+[[steps]]
+at = "previous"
+frames = 18
+do = "shot"
+arg = "resizing5"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "dragged"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["resizing0", "resizing1", "resizing2", "resizing3", "resizing4", "resizing5", "dragged"]
