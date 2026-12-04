@@ -3152,3 +3152,15 @@ pushes until the user is back.
      guest's Skylighting specular visibility there is higher, so the reflection takes more sky cube. Next: the sky-direction
      occlusion map and the probe SH at the mill, guest against native (skyprobe compared guest against D3D11 only). Docs only.
      Director merge d558baa89. Merge check: none needed (no code).
+407. **shadowslots: a new shadow key slot rewrites the held latch tables** ([shadowslots.md](shadowslots.md)). After some
+     play, some view directions showed a far-cascade slab of false shadow that moved with an actor. A caster with a new
+     (vertex layout, technique) pair took a new shadow key slot; when it mapped to an already-bound pipeline,
+     `ShadowFrame::SameShape` (which skipped `rows` and `slotLayouts`) kept the old shape, so the slot's draws read the
+     bucket's pushed vertex layout. An Argonian head (no vertex colours) read a human head's bone offsets, stretched, and the
+     clamped sun cascade flattened it to depth 0. `SameShape` now compares rows and slot layouts by value. Two unattended
+     repro runs (about 12,000 frames of a guard fight) clean, and the user confirmed in play. Kept as diagnostics: the sun
+     trace (`CS_DCLF_SHADOW_TRACE`), mask debug channels and map thumbnails, slot bits in flattened depth, the slot table and
+     palette audits; a native DCLF capture now holds a `shadows/` folder read by `tools/dclf-capture-shadows.py`. Lab:
+     worktree stages now copy every `features/*/SKSE` (the default presets); a stage without them failed every reference
+     shot on lightness. Merge check (targeted): build, non-unity build, native-vulkan, native-d3d12 and guest quick
+     (looked at); passed.
