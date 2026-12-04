@@ -417,6 +417,8 @@ namespace RenderGraph::Engine::ImageSpace
 			// A render-size step: the pass's render area is the whole output, and its vertex stage reads the viewport from the
 			// latch (ConstantsAt::viewport), which the step's hook writes at each draw from the engine's ratios.
 			bool latchViewport = false;
+			// With latchViewport: the whole output while dynamic resolution is locked (StepArea::Dynamic).
+			bool followsLock = false;
 			// Its program, from the revision its build was made for (WantSpecProgram). Null when it has none.
 			std::shared_ptr<const RasterProgram> raster;
 			std::shared_ptr<const ComputeProgram> compute;
@@ -1473,6 +1475,7 @@ namespace RenderGraph::Engine::ImageSpace
 			{
 				bool armed = false;  // StageStep stages rows from here, not from a capture
 				bool computeRows = false;  // with armed, a compute step's CS b0 rows are these (the native post chain), not the engine's buffer
+				bool fullViewport = false;  // with armed, a StepArea::Dynamic step draws the whole output (NativePost's dynamicViewport)
 				ID3D11ShaderResourceView* flowSource = nullptr;  // with armed, a flow copy's source (native water work), not the shadow state's
 				Rows rows;
 				const RE::BSImagespaceShader* shader = nullptr;  // the step's shader, while armed
@@ -1878,6 +1881,10 @@ namespace RenderGraph::Engine::ImageSpace
 			if (!graphics)
 				return { 1.0f, 1.0f, 0.0f, 0.0f };
 			const auto& data = graphics->GetRuntimeData();
+			// A StepArea::Dynamic step draws the whole output while dynamic resolution is locked, as UpdateViewPort(0, 0, false) gives it,
+			// and when its native step reads the image unscaled (NativePost's dynamicViewport).
+			if (a_spec.followsLock && (data.dynamicResolutionLock != 0 || (NativeSteps::Get().armed && NativeSteps::Get().fullViewport)))
+				return { 1.0f, 1.0f, 0.0f, 0.0f };
 			const float x = std::clamp(SnapToPixel(width * data.dynamicResolutionWidthRatio), 1.0f, width);
 			const float y = std::clamp(SnapToPixel(height * data.dynamicResolutionHeightRatio), 1.0f, height);
 			return { x / width, y / height, 0.0f, 0.0f };

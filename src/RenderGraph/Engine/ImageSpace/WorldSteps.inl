@@ -39,6 +39,11 @@ enum class StepArea : std::uint8_t
 {
 	Full,
 	Render,  // the output scaled by the engine's dynamic-resolution ratios at each draw, through the latch
+	// As Render, but the whole output while dynamic resolution is locked, as Renderer::UpdateViewPort(0, 0, false) gives it. The
+	// end-of-frame effects whose shaders scale their UVs by the ratios draw there (RenderEndOfFrameEffects sets that viewport and
+	// the effect keeps it, +0x88), so the image stays in the top-left part until the upsample: the tonemap or its copy, refraction,
+	// the world map, the depth of field's downsample and composites, the radial blur and get hit's double vision.
+	Dynamic,
 };
 
 /** @brief Engine mode numbers. Address 0 clamp, 3 wrap, 4 border, 5 mirror. Filter 0 point, 1 linear without mips, 2 trilinear. */
@@ -238,7 +243,8 @@ std::shared_ptr<const Spec> MakeStepSpec(const StepDesc& a_desc, std::uint32_t a
 		const float height = static_cast<float>((std::max)(spec->height >> shift, 1u));
 		// A render-size step records the whole output. Its quad is drawn in the viewport the hook latches at each draw, so a new
 		// ratio needs no registration (decision 6a).
-		spec->latchViewport = a_desc.area == StepArea::Render && !info.geometry && !info.vertexStage;
+		spec->latchViewport = a_desc.area != StepArea::Full && !info.geometry && !info.vertexStage;
+		spec->followsLock = a_desc.area == StepArea::Dynamic;
 		key.viewport = OriginViewport(width, height);
 	}
 	WantSpecProgram(*spec);
@@ -276,10 +282,17 @@ struct StepPart
 	std::array<std::uint8_t, kGateEntries> route{};
 	std::array<bool, kGateEntries> copy{};
 	std::array<std::uint16_t, kGateEntries> copyBack{};
+	// A writer's copy of the image into the scratch target, opened in a frame whose draw covers only the dynamic-resolution part,
+	// so the copy back leaves the rest of the image as it was.
+	std::array<std::uint16_t, kGateEntries> preCopy{};
 	// Set on the build thread when a graph build makes the pass. A pass MakePass left out stays false.
 	std::array<std::atomic<bool>, kGateEntries> made{};
 
-	StepPart() { copyBack.fill(kNoCopy); }
+	StepPart()
+	{
+		copyBack.fill(kNoCopy);
+		preCopy.fill(kNoCopy);
+	}
 
 	bool Made(std::uint32_t a_entry) const { return a_entry < count && made[a_entry].load(std::memory_order_acquire); }
 	const Spec* SpecOf(std::uint32_t a_entry) const { return a_entry < kGateEntries ? specs[a_entry].get() : nullptr; }
@@ -1229,9 +1242,22 @@ bool StageStep(PostClient& a_client, std::uint32_t a_entry, const Spec* a_spec, 
 			.frameSize = frameAt.size };
 		blocks.push_back(at.owner);
 		blocks.push_back(frameAt.owner);
-		// A render-size step draws its quad, two triangles, in the viewport of this draw's ratios.
+		// A render-size step draws its quad, two triangles, in the viewport of this draw's ratios. A StepArea::Dynamic step takes the
+		// engine's own viewport, which SetDirtyStates just applied: the effect keeps the dynamic-resolution one or sets the whole target.
 		if (a_spec && a_spec->latchViewport) {
 			pending.at.viewport = RenderViewportOf(*a_spec);
+			if (a_spec->followsLock) {
+				const auto mip = MipOfName(a_spec->key.output);
+				const auto shift = mip == AnchorPasses::kAllMips ? 0u : mip;
+				const float width = static_cast<float>((std::max)(a_spec->width >> shift, 1u));
+				const float height = static_cast<float>((std::max)(a_spec->height >> shift, 1u));
+				D3D11_VIEWPORT viewport{};
+				UINT count = 1;
+				globals::d3d::context->RSGetViewports(&count, &viewport);
+				if (count == 1 && viewport.Width > 0.0f && viewport.Height > 0.0f)
+					pending.at.viewport = { std::clamp(SnapToPixel(viewport.Width), 1.0f, width) / width, std::clamp(SnapToPixel(viewport.Height), 1.0f, height) / height,
+						0.0f, 0.0f };
+			}
 			pending.vertices = 6;
 		}
 	}

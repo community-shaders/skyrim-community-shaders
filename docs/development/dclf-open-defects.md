@@ -19,6 +19,13 @@ The fixes below are in the code. No recorded run has yet shown the check that co
     124.2-125.7 (D3D11 124.2-124.5). pswx's `clouds-water` blotches are gone in guest and native Vulkan (`sg-cw`). Guest's
     open water now reads 128-132: see "Guest's open water is about 4 brighter" below. Confirm after the merge.
 
+-   **The end-of-frame effects stretched the image during a drag with an SDK upscaler** (lead dynresize, `plans/dynresize.md`). With
+    the upscaler suspended, the effects whose shaders scale UVs by the dynamic-resolution ratios (tonemap, refraction, depth of
+    field, radial blur, double vision, world map) drew over the whole target, so the `dragging` shots were magnified 1.5x per
+    effect. They draw in the dynamic-resolution part while it is unlocked (`StepArea::Dynamic`), and a gated pre-copy fills the
+    transient scratch around it (without it, black or blue-tinted frames). `drag-still` matches D3D11 in guest, native Vulkan and
+    native D3D12 (runs `1203-190411`, `1203-190448`, `1203-190528`); guest `tabout-drag` too. The native size-change case is in
+    "Graph-mode port gaps".
 -   **Graph water ripples sharper and darker than D3D11** (lead ripples, `plans/ripples.md`). DCLF's scene water read its frame
     textures (refraction, SSR, displacement, flow map) with clamp and point sampling: the material row gave every slot without a
     material texture sampler (0, 0). The water port now sets SetupGeometry's modes (`MaterialPortEvaluation::SetSamplerModes`).
@@ -707,11 +714,12 @@ refuses each, so they join instead of being registered by the engine every frame
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
 
--   **The dynamic-resolution upsample is wrong while a window is sized or moved with an SDK upscaler.** The upscaler is suspended
-    then, and the engine's `ISUpsampleDynamicResolution` step stands in. Since `resize` it reads its row (no flat frame), but the
-    `dragging` shots of `tabout-drag` and `drag-still` show the render-size image magnified about 2.25x (the 1.5 ratio twice; guest
-    and native) or, in a native frame during a size change, unscaled in the top-left two thirds. It lasts only while sizing or moving.
-    **Next:** dump the step's row and its source's size in one dragging frame per mode against D3D11's (`plans/resize.md`, "Left").
+-   **Native frames during a window size change with an SDK upscaler are not upsampled.** In `tabout-drag` (native Vulkan and
+    D3D12) the image stays at the render size in the top-left part with grey around; the HUD is at full size. The tonemap and the
+    upsample are staged and made in those frames; with TAA, or in guest, the same drag is right. Likely the kFRAMEBUFFER versions
+    the tonemap, the upsample's copy back and the present bind differ while the engine resizes every frame. A drag without a size
+    change is right since lead dynresize. **Next:** log the kFRAMEBUFFER version and extent each of those passes binds in one
+    size-change frame (`plans/dynresize.md`, "Left").
 -   **A cold loading screen can lose its frame schedule.** With a cold shader store and a load that outlasts the intro movie, the
     UI stage's build after the targets are registered again is staged together with the post build, which compiles about 75
     ImageSpace programs one by one through `GetNow` at the graph's build ("Setup did not queue it"). That took 40 s in batch 16,

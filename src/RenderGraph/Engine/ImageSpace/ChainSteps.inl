@@ -720,6 +720,7 @@ void BuildChainSteps(ChainBuild& a_build)
 		bool ldr = false;    // a copy back's side: the final target, else kMAIN
 		bool capture = false;  // the frozen background's copy: the final target into kMENUBG (desc.name only)
 		bool through = false;  // the pass-through copy of a routed build (ChainRoute)
+		bool pre = false;      // with copy: the image into the scratch target, before the group's StepArea::Dynamic writers
 		std::uint8_t route = ChainRoute::kAny;
 	};
 	std::vector<Pending> steps;
@@ -730,6 +731,13 @@ void BuildChainSteps(ChainBuild& a_build)
 	};
 	const auto copyBack = [&](std::uint8_t a_part, std::uint8_t a_group, bool a_ldr, std::string a_name) {
 		Pending pending{ .part = a_part, .group = a_group, .key = { WorldScope::None, E::ISCopy, 0 }, .copy = true, .ldr = a_ldr };
+		pending.desc.name = std::move(a_name);
+		steps.push_back(std::move(pending));
+	};
+	// A StepArea::Dynamic writer of the scratch target draws only the dynamic-resolution part in a dynamic frame, and the scratch is
+	// transient. This copy fills the rest from the image first, so the copy back keeps it.
+	const auto preCopy = [&](std::uint8_t a_part, std::uint8_t a_group, bool a_ldr, std::string a_name) {
+		Pending pending{ .part = a_part, .group = a_group, .key = { WorldScope::None, E::ISCopy, 0 }, .copy = true, .ldr = a_ldr, .pre = true };
 		pending.desc.name = std::move(a_name);
 		steps.push_back(std::move(pending));
 	};
@@ -874,8 +882,10 @@ void BuildChainSteps(ChainBuild& a_build)
 	}
 
 	const auto single = [&](std::uint8_t a_part, std::uint32_t a_slot, bool a_ldr, E::ImageSpaceEffectEnum a_effect, const char* a_name, StepSampler a_sampler,
-							StepTexture a_second = {}, StepSampler a_secondSampler = {}) {
-		StepDesc d{ .name = a_name, .output = scratch(a_ldr) };
+							StepTexture a_second = {}, StepSampler a_secondSampler = {}, StepArea a_area = StepArea::Full) {
+		if (a_area == StepArea::Dynamic)
+			preCopy(a_part, SlotGroup(a_slot, a_ldr), a_ldr, fmt::format("{}.precopy", a_name));
+		StepDesc d{ .name = a_name, .output = scratch(a_ldr), .area = a_area };
 		d.inputs[0] = image(a_ldr);
 		d.samplers[0] = a_sampler;
 		if (a_second) {
@@ -893,7 +903,8 @@ void BuildChainSteps(ChainBuild& a_build)
 		const auto scope = a_ldr ? WorldScope::LdrSlot : WorldScope::PreSlot;
 		const auto group = SlotGroup(3, a_ldr);
 		{
-			StepDesc d{ .name = "dof.downsample", .output = owned(chain.dofDown) };
+			// The depth of field's Render sets the dynamic-viewport flag (+0x88) on this child, and its compute blur covers the render-size part.
+			StepDesc d{ .name = "dof.downsample", .output = owned(chain.dofDown), .area = StepArea::Dynamic };
 			d.inputs[0] = image(a_ldr);
 			d.samplers[0] = kLinear;
 			add(a_part, group, scope, E::ISHDRDownSample4, 0, std::move(d));
@@ -918,7 +929,7 @@ void BuildChainSteps(ChainBuild& a_build)
 		}();
 		constexpr std::array<E::ImageSpaceEffectEnum, 2> kMaskedComposites{ E::ISDepthOfFieldMaskedFogged, E::ISDistantBlurMaskedFogged };
 		const auto composite = [&](E::ImageSpaceEffectEnum a_effect, bool a_masked) {
-			StepDesc d{ .name = fmt::format("dof.composite{}", static_cast<std::uint32_t>(a_effect)), .output = scratch(a_ldr) };
+			StepDesc d{ .name = fmt::format("dof.composite{}", static_cast<std::uint32_t>(a_effect)), .output = scratch(a_ldr), .area = StepArea::Dynamic };
 			d.inputs[0] = image(a_ldr);
 			d.inputs[1] = owned(chain.dofDown);
 			d.inputs[2] = mainDepth;
@@ -930,6 +941,7 @@ void BuildChainSteps(ChainBuild& a_build)
 			}
 			add(a_part, group, scope, a_effect, 0, std::move(d), true);
 		};
+		preCopy(a_part, group, a_ldr, "dof.precopy");
 		for (const auto effect : kComposites)
 			composite(effect, false);
 		for (const auto effect : kMaskedComposites)
@@ -937,9 +949,9 @@ void BuildChainSteps(ChainBuild& a_build)
 		copyBack(a_part, group, a_ldr, "dof.copyback");
 	};
 	const auto radial = [&](std::uint8_t a_part, bool a_ldr) {
-		single(a_part, 5, a_ldr, E::ISRadialBlur, "radialblur", kPoint);
-		single(a_part, 5, a_ldr, E::ISRadialBlurMedium, "radialblur.medium", kPoint);
-		single(a_part, 5, a_ldr, E::ISRadialBlurHigh, "radialblur.high", kPoint);
+		single(a_part, 5, a_ldr, E::ISRadialBlur, "radialblur", kPoint, {}, {}, StepArea::Dynamic);
+		single(a_part, 5, a_ldr, E::ISRadialBlurMedium, "radialblur.medium", kPoint, {}, {}, StepArea::Dynamic);
+		single(a_part, 5, a_ldr, E::ISRadialBlurHigh, "radialblur.high", kPoint, {}, {}, StepArea::Dynamic);
 		slotCopy(a_part, 5, a_ldr, "radialblur");
 	};
 	constexpr std::array<E::ImageSpaceEffectEnum, 7> kBlurHdr{ E::ISBlur3, E::ISBlur5, E::ISBlur7, E::ISBlur9, E::ISBlur11, E::ISBlur13, E::ISBlur15 };
@@ -966,8 +978,9 @@ void BuildChainSteps(ChainBuild& a_build)
 			d.inputs[0] = owned(*kBlurs[k].first);
 			inner(a_part, 7, a_ldr, blur, k, false, std::move(d));
 		}
+		preCopy(a_part, SlotGroup(7, a_ldr), a_ldr, "gethit.precopy");
 		{
-			StepDesc d{ .name = "gethit.doublevision", .output = scratch(a_ldr) };
+			StepDesc d{ .name = "gethit.doublevision", .output = scratch(a_ldr), .area = StepArea::Dynamic };
 			d.inputs[0] = image(a_ldr);
 			d.inputs[1] = owned(chain.getHitA);
 			inner(a_part, 7, a_ldr, E::ISDoubleVision, 0, false, std::move(d), true);
@@ -1000,10 +1013,10 @@ void BuildChainSteps(ChainBuild& a_build)
 	};
 
 	// Slot 4 has no effect.
-	single(1, 0, false, E::ISWorldMap, "worldmap", kLinear, mainDepth, kPoint);
-	single(1, 0, false, E::ISWorldMapNoSkyBlur, "worldmap.nosky", kLinear, mainDepth, kPoint);
+	single(1, 0, false, E::ISWorldMap, "worldmap", kLinear, mainDepth, kPoint, StepArea::Dynamic);
+	single(1, 0, false, E::ISWorldMapNoSkyBlur, "worldmap.nosky", kLinear, mainDepth, kPoint, StepArea::Dynamic);
 	slotCopy(1, 0, false, "worldmap");
-	single(1, 1, false, E::ISRefraction, "refraction", kLinear, engine(T::kREFRACTION_NORMALS), kPoint);
+	single(1, 1, false, E::ISRefraction, "refraction", kLinear, engine(T::kREFRACTION_NORMALS), kPoint, StepArea::Dynamic);
 	slotCopy(1, 1, false, "refraction");
 	single(1, 2, false, E::ISFXAA, "fxaa", kLinear);
 	slotCopy(1, 2, false, "fxaa");
@@ -1014,7 +1027,7 @@ void BuildChainSteps(ChainBuild& a_build)
 
 	// Used when the HDR switch 513463 / 391301 is off.
 	{
-		StepDesc d{ .name = "hdr.copy", .output = engine(kFinal) };
+		StepDesc d{ .name = "hdr.copy", .output = engine(kFinal), .area = StepArea::Dynamic };
 		d.inputs[0] = engine(T::kMAIN);
 		add(1, ChainGroup::kHdrCopy, WorldScope::HdrCopy, E::ISCopy, 0, std::move(d));
 	}
@@ -1037,7 +1050,8 @@ void BuildChainSteps(ChainBuild& a_build)
 	for (const bool routed : { false, true })
 		for (const bool fade : { false, true })
 			for (std::uint16_t p = 0; p < 2; ++p) {
-				StepDesc d{ .name = fmt::format("tonemap{}.p{}{}", fade ? ".fade" : "", p, routed ? ".taa" : ""), .output = routed ? scratch(true) : engine(kFinal) };
+				StepDesc d{ .name = fmt::format("tonemap{}.p{}{}", fade ? ".fade" : "", p, routed ? ".taa" : ""), .output = routed ? scratch(true) : engine(kFinal),
+					.area = StepArea::Dynamic };
 				d.inputs[0] = owned(chain.bloom);
 				d.inputs[1] = engine(T::kMAIN);
 				d.inputs[2] = owned(chain.adapt[p]);
@@ -1137,6 +1151,7 @@ void BuildChainSteps(ChainBuild& a_build)
 			return entry;
 		};
 		std::vector<std::uint32_t> finals;
+		std::optional<std::pair<std::uint16_t, std::uint8_t>> pre;  // the open pre-copy's entry and group
 		for (auto& step : steps) {
 			if (step.part != p)
 				continue;
@@ -1174,7 +1189,26 @@ void BuildChainSteps(ChainBuild& a_build)
 				a_build.captureEntry = static_cast<std::uint16_t>(*added);
 				continue;
 			}
+			if (step.copy && step.pre) {
+				// Opened by the writer after it, in a frame where it draws only the dynamic-resolution part.
+				const auto& to = step.ldr ? chain.ldrScratch : chain.hdrScratch;
+				AnchorPasses::Builder builder(Anchor::ImageSpace, client.id, static_cast<std::int32_t>(entry), client.latch, client.gate);
+				builder.Add(AnchorPasses::Copy{ .name = step.desc.name,
+					.source = ImportOf(ImportOfName(step.ldr ? kFinal : T::kMAIN)),
+					.target = AnchorPasses::TextureOf(*to.texture),
+					.gate = entry });
+				const auto added = addCopy(step, builder);
+				if (!added) {
+					logger::error("[ORG] ImageSpace: post step {} has no pass ({}); a dynamic-resolution frame's effect after it leaves the rest of the "
+								  "image undefined",
+						step.desc.name, builder.Failure());
+					continue;
+				}
+				pre = std::pair{ static_cast<std::uint16_t>(*added), step.group };
+				continue;
+			}
 			if (step.copy) {
+				pre.reset();
 				// The draw that writes the scratch opens this copy's gate entry.
 				const auto& from = step.ldr ? chain.ldrScratch : chain.hdrScratch;
 				AnchorPasses::Builder builder(Anchor::ImageSpace, client.id, static_cast<std::int32_t>(entry), client.latch, client.gate);
@@ -1211,8 +1245,11 @@ void BuildChainSteps(ChainBuild& a_build)
 			AddStep(*table, p, step.key, spec);
 			part.group[entry] = step.group;
 			part.route[entry] = step.route;
-			if (step.final)
+			if (step.final) {
 				finals.push_back(entry);
+				if (pre && pre->second == step.group && spec->followsLock)
+					part.preCopy[entry] = pre->first;
+			}
 			passes.push_back(StepPassDesc(table, p, entry, client, spec));
 		}
 		rowBase += part.count;
@@ -1483,6 +1520,12 @@ bool StageChainKey(StepKey a_key, std::uint8_t a_group, std::size_t a_effect, bo
 				{ -1, -1, static_cast<std::int32_t>((part.keys[entry].variant >> 15) & 1u ? RE::RENDER_TARGET::kTEMPORAL_AA_WATER_2 : RE::RENDER_TARGET::kTEMPORAL_AA_WATER_1) });
 	const auto staged = client.batch.size();
 	const bool taken = StageStep(client, entry, part.SpecOf(entry), a_effect, a_compute, a_groups);
+	// A draw of only the dynamic-resolution part into the scratch target takes the image's copy first.
+	if (client.batch.size() > staged && part.preCopy[entry] != kNoCopy) {
+		const auto& viewport = client.batch[staged].at.viewport;
+		if (viewport[0] != 1.0f || viewport[1] != 1.0f)
+			client.batch.insert(client.batch.begin() + static_cast<std::ptrdiff_t>(staged), { .entry = part.preCopy[entry] });
+	}
 	// A step whose constants could not be staged opens nothing.
 	if (client.batch.size() > staged && part.copyBack[entry] != kNoCopy)
 		client.batch.push_back({ .entry = part.copyBack[entry] });
