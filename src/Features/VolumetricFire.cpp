@@ -269,6 +269,7 @@ void VolumetricFire::LoadKinds()
 			k.p[6] = { Get(look, "StepVox", 1.25f), Get(look, "MaxSteps", 256.0f), k.flamePeak, Get(look, "SmokeClear", 2.0f) };
 			k.p[7] = { Get(look, "Yellow", 0.6f), Get(look, "CoreKnee", 3.0f), Get(look, "YellowLo", 0.2f), Get(look, "YellowHi", 0.45f) };
 			k.cool = { Get(look, "CoolAbsorb", 0.0f), Get(look, "CoolLo", 0.05f), Get(look, "CoolHi", 0.35f) };
+			k.plain = j.value("plainLook", false);
 			if (k.gradient.size() < 2)
 				k.gradient = { { 0.0f, 0.06f, 0.01f, 0.0f }, { 1.0f, 1.0f, 0.45f, 0.1f } };
 
@@ -341,6 +342,10 @@ bool VolumetricFire::KindReady(uint32_t a_kind)
 	for (auto& o : kinds)
 		resident += o.frames.empty() ? 0 : o.bytes;
 	logger::info("[VolumetricFire] kind {} loaded: {} frames, {:.1f} MB of video memory ({:.1f} MB resident in all)", k.name, k.frames.size(), k.bytes / 1048576.0, resident / 1048576.0);
+	// the look as drawn: the kind's values with the settings applied (per source cm; Intensity before a fire's own gain)
+	logger::info("[VolumetricFire] kind {} effective look: Emission {:.4f}, Intensity {:.3f}, FlameAbsorb {:.4f}, CoolAbsorb {:.4f} (CoolLo {:.2f}, CoolHi {:.2f}), SmokeAbsorb {:.3f}, {}",
+		k.name, k.p[0].y, k.p[0].w * settings.Intensity, k.p[3].w * settings.FlameOpacity, k.cool.x * settings.FlameOpacity * settings.DarkShading, k.cool.y, k.cool.z, k.p[3].x,
+		k.plain ? std::string("plain look (no top fade, cool tint, hot core, highlight limit or card tint)") : std::format("top fade from {:.2f}, hot core {:.2f}, highlight {:.2f}", settings.TopFade, settings.CoreBoost, settings.Highlight));
 	return true;
 }
 
@@ -1314,10 +1319,12 @@ void VolumetricFire::DrawFires()
 		data.P[0].w *= settings.Intensity * d.fireGain * d.gain;
 		data.P[3].w *= settings.FlameOpacity;
 		data.P[10] = { kind.cool.x * settings.FlameOpacity * settings.DarkShading, kind.cool.y, kind.cool.z, kMaxLod };
-		data.P[1].y = std::max(settings.CoreBoost, 0.0f);  // the hot core
+		data.P[1].y = kind.plain ? 0.0f : std::max(settings.CoreBoost, 0.0f);  // the hot core
 		// the cards' emissive hue, a quarter of the way: a blue or green fire mod reads as such, a white one changes nothing
-		const float3 tint{ 0.75f + 0.25f * d.tint.x, 0.75f + 0.25f * d.tint.y, 0.75f + 0.25f * d.tint.z };
-		data.P[8] = { settings.Highlight, tint.x, tint.y, tint.z };
+		// (a plain kind keeps its own colour: a pinkish card hue turned its flame pink)
+		const float3 tint = kind.plain ? float3{ 1.0f, 1.0f, 1.0f } : float3{ 0.75f + 0.25f * d.tint.x, 0.75f + 0.25f * d.tint.y, 0.75f + 0.25f * d.tint.z };
+		data.P[8] = { kind.plain ? 0.0f : settings.Highlight, tint.x, tint.y, tint.z };
+		data.P[11] = { kind.plain ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
 		data.P[9] = { settings.TopFade, Util::IsInterior() ? settings.IndoorSmoke : 1.0f, d.fadeLo ? 1.0f : 0.0f, d.fadeHi ? 1.0f : 0.0f };
 		// torches march at the low step and without the smoke shadow taps: dozens of sconces stay cheap
 		const int quality = d.isSmall ? 0 : std::clamp(settings.Quality, 0, 3);

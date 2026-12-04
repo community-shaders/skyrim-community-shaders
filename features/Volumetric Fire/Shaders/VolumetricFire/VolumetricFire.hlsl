@@ -27,6 +27,7 @@ cbuffer FireCB : register(b0)
 	float4 P8;         // x highlight limit (0 = none), yzw the cards' tint
 	float4 P9;         // x top fade start (box height 0..1), y smoke scale (indoors less), z/w fade at the y=0 / y=1 end
 	float4 P10;        // CoolAbsorb, CoolLo, CoolHi, the coarsest mip a far fire samples
+	float4 P11;        // x 1 = the plain look (the baked fire's own math: no top fade, no cool tint or fade)
 	float4 Grad[16];   // t, linear rgb
 	float4 Misc;       // x gradient stops, y blend toward the next frame, z 1 = a volume's outline box (P8.yzw its colour), w noise frame
 };
@@ -167,7 +168,8 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 		}
 		const float4 s1 = Fetch(uvw, lod + P2.w);
 		// the cooler top of the flames and the smoke above them fade out toward the box top (no translucent curtain)
-		float topFade = 1.0 - smoothstep(P9.x, 1.0, uvw.z);
+		const float plain = P11.x;
+		float topFade = lerp(1.0 - smoothstep(P9.x, 1.0, uvw.z), 1.0, plain);
 		// a line's end piece fades toward its outer end
 		topFade *= lerp(1.0, smoothstep(0.05, 0.6, uvw.y), P9.z) * lerp(1.0, smoothstep(0.05, 0.6, 1.0 - uvw.y), P9.w);
 
@@ -181,8 +183,8 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 		// the cool end of the ramp (the tongues' tips, the wisps above) is a dark orange-brown, not a saturated red, and it
 		// fades out faster with height: above ~30 % of the box (the flames' upper half) the cool parts lose most of their light
 		const float cool = 1.0 - smoothstep(0.04, 0.22, u);
-		col = lerp(col, float3(0.22, 0.09, 0.03), 0.7 * cool);
-		const float coolFade = lerp(1.0, 0.2, cool * smoothstep(0.22, 0.45, uvw.z));
+		col = lerp(col, float3(0.22, 0.09, 0.03), 0.7 * cool * (1.0 - plain));
+		const float coolFade = lerp(1.0, 0.2, cool * smoothstep(0.22, 0.45, uvw.z) * (1.0 - plain));
 		float3 ef = col * pow(fl, P0.z) * P0.y * topFade * coolFade;
 		ef *= rcp(1.0 + P7.y * max(ef.r, max(ef.g, ef.b)));
 		// the hot core: the hottest flame in the lower part of the box (where the fire sits on its fuel) glows brighter

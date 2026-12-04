@@ -107,6 +107,9 @@ struct VolumetricFire : Feature
 		std::vector<float4> gradient;       // t, linear rgb
 		float4 p[8]{};                      // the look, packed as the shader's P0..P7
 		float3 cool{ 0.0f, 0.05f, 0.35f };  // CoolAbsorb (per cm at flame 1), CoolLo, CoolHi: the dark shading
+		// the plain look ("plainLook" in the kind's json): the baked fire's own math as its source renderer draws it - no top
+		// fade, cool tint or fade, hot core, highlight limit or card tint; its look values are calibrated for exactly that
+		bool plain = false;
 	};
 
 	struct alignas(16) FireCB
@@ -115,8 +118,8 @@ struct VolumetricFire : Feature
 		float4 BoxSize;    // xyz size (game units), w = yaw sin
 		float4 VolRes;     // xyz voxels, w = source cm per game unit (at this fire's scale)
 		float4 Screen;     // xy dynamic-resolution size, zw 1 / that
-		float4 P[11];      // P8: x highlight limit, yzw tint; P9: x top fade start, y smoke scale, z/w fade at the y=0 / y=1 end;
-						   // P10: CoolAbsorb, CoolLo, CoolHi, coarsest mip
+		float4 P[12];      // P8: x highlight limit, yzw tint; P9: x top fade start, y smoke scale, z/w fade at the y=0 / y=1 end;
+						   // P10: CoolAbsorb, CoolLo, CoolHi, coarsest mip; P11: x plain look
 		float4 Grad[16];
 		float4 Misc;  // x gradient stops, y blend toward the next frame, z show bounds, w noise frame
 	};
