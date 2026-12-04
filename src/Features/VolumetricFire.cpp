@@ -1148,8 +1148,8 @@ void VolumetricFire::ScanFires()
 		ResolveCover();
 }
 
-// stacked references (Embers XD puts about 11 on the Dragonsreach pit): every volume, lowest FormID first, is drawn unless
-// it lies mostly inside one already kept from another fire - the same answer whatever order the references loaded in.
+// stacked references (Embers XD puts about 11 on the Dragonsreach pit): every copy, lowest FormID first, is drawn unless
+// it lies mostly inside the copies already kept from other fires - the same answer whatever order the references loaded in.
 // Runs when a fire's 3D loads or goes, never per frame; one fire's own tiles never cover each other
 void VolumetricFire::ResolveCover()
 {
@@ -1180,13 +1180,14 @@ void VolumetricFire::ResolveCover()
 	for (const auto id : ids) {
 		auto& fire = tracked[id];
 		for (auto& v : fire.volumes) {
-			v.covered = false;
+			// how much of this copy the kept copies of other fires cover together (two references' copies on one hearth
+			// interleave: none covers a copy alone, but together they do)
+			float coveredShare = 0.0f;
 			for (const auto& k : kept) {
-				if (k.id != id && inside(v, *k.v) > detection.coverOverlap) {
-					v.covered = true;
-					break;
-				}
+				if (k.id != id)
+					coveredShare += inside(v, *k.v);
 			}
+			v.covered = coveredShare > detection.coverOverlap;
 		}
 		for (auto& v : fire.volumes) {
 			if (v.covered)
