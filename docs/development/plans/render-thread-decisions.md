@@ -3330,3 +3330,16 @@ pushes until the user is back.
      time (crowd-anim n80 510 to 650 us), branch feat/pres-interp-2-fv. The user's slide still unreproduced (suspect: DLSS
      history on water without a reactive mask). Merge 905c196bf. Merge check (targeted): build, non-unity build,
      native-vulkan water-pitch-third, guest and native-d3d12 quick, native-vulkan quick with Improved Camera off; passed.
+424. **Frame placement stays off; version churn fixed; cross-version hazard documented as an open ORG gap** (lead placement;
+     user decision 2026-12-04, superseding "fix and make default"). Cause of the placement corruption: native epochs are
+     revision-driven and each adopts a published placement version at its next recording, moving resources in place, so a
+     frame runs recordings of several versions; resources shared by epochs (frame-placed engine targets, declared transients)
+     are written at the old backing and read at the new one (entered from Undefined), versions share heap bytes, and eye
+     adaptation spreads the garbage. Fix options for a later full design pass (user): an atomic in-world switch (one frame
+     revision over every epoch) or a reuse-aware alias planner (resources used by pre-recorded commands locked to their
+     previous layout, new resources aliased elsewhere); plans/placement.md. The lead's idle-point adoption was not built.
+     ORG a46d5df: multi-epoch candidates a version declines to place no longer count as uncovered, which flipped the summary
+     hash every plan (placement on: 1,280 versions and 1,211 forced re-placements in 3 minutes, now 31 and 59, all in the
+     first load). New config placement-resize. Not the D3D12 kept-list hang. Left: 512 MB placed against a 101 MB need with
+     placement on (stale holders). Merge 1dc081b8a. Merge check (targeted): build, non-unity build, native-vulkan,
+     native-d3d12, guest quick; passed.
