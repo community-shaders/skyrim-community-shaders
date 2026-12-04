@@ -199,8 +199,13 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 		// the cooler top of the flames and the smoke above them fade out toward the box top (no translucent curtain)
 		float topFade = lerp(1.0 - smoothstep(P9.x, 1.0, uvw.z), 1.0, plain);
 
+		// the box's faces: whatever reaches them (the smoke above a plain-look fire, which has no top fade) fades out over the
+		// last few voxels instead of being cut off - a hard-edged rectangle in the smoke otherwise
+		const float2 side = min(uvw.xy, 1.0 - uvw.xy);
+		const float edge = smoothstep(0.0, 0.06, side.x) * smoothstep(0.0, 0.06, side.y) * smoothstep(0.0, 0.15, 1.0 - uvw.z);
+
 		// flames: emission coloured by the temperature through the gradient
-		const float fl = Sharpen(Flames(s0) * P0.x, Flames(s1) * P0.x, P2.x);
+		const float fl = Sharpen(Flames(s0) * P0.x, Flames(s1) * P0.x, P2.x) * edge;
 		const float tk = Sharpen(Temperature(s0), Temperature(s1), P2.y);
 		const float u = pow(saturate(tk), P1.z) * P1.w;
 		// a lick's hotter inside turns yellow, its cooler edge stays orange; CoreKnee compresses the brightest emission
@@ -217,7 +222,7 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 		ef *= 1.0 + P1.y * smoothstep(0.35, 0.75, u) * (1.0 - smoothstep(0.12, 0.45, uvw.z));
 
 		// smoke: absorbs; lit by the flames' light scattered over a radius (shadowed toward the flames below) and a little ambient
-		const float d = Sharpen(Smoke(s0), Smoke(s1), P2.z) * rcp(1.0 + P6.w * fl) * P9.y * topFade;
+		const float d = Sharpen(Smoke(s0), Smoke(s1), P2.z) * rcp(1.0 + P6.w * fl) * P9.y * topFade * edge;
 		// the flame itself absorbs (FlameAbsorb, per cm at flame 1), its cool parts more (dark shading: the remapped temperature
 		// under CoolLo .. CoolHi): it is no longer see-through, and the hot parts stand out against a bright scene
 		const float coolAbsorb = 1.0 - smoothstep(P10.y, max(P10.y + 1e-3, P10.z), u);
@@ -270,18 +275,28 @@ float4 CompositePS(VS_OUTPUT input) : SV_Target0
 	const float2 f = halfPixel - base;
 	const int2 offsets[4] = { int2(0, 0), int2(1, 0), int2(0, 1), int2(1, 1) };
 	const float4 bilinear = float4((1 - f.x) * (1 - f.y), f.x * (1 - f.y), (1 - f.x) * f.y, f.x * f.y);
+	// taps whose scene lies at another depth (a chair's edge in front of the fire, or the wall behind its edge) are left out;
+	// where none matches, the nearest-depth tap alone (no halo of the other side's fire)
 	float4 sum = 0;
 	float weights = 0;
+	float4 nearest = float4(0, 0, 0, 1);
+	float nearestDelta = 1e9;
 	[unroll] for (int i = 0; i < 4; i++)
 	{
 		const int2 tap = clamp(base + offsets[i], int2(0, 0), int2(Screen.zw) - 1);
 		// the depth pixel the march used for this tap (MainPS at half resolution: its pixel x 2)
 		const float tapDistance = SceneDistance(min(tap * 2 + 1, int2(Screen.xy) - 1), Screen.xy);
-		const float w = bilinear[i] * rcp(0.01 + abs(reference - tapDistance) / max(reference, 1e-3));
-		sum += w * FireTexture[tap];
+		const float delta = abs(reference - tapDistance) / max(reference, 1e-3);
+		const float4 value = FireTexture[tap];
+		if (delta < nearestDelta) {
+			nearestDelta = delta;
+			nearest = value;
+		}
+		const float w = bilinear[i] * (delta < 0.03 ? 1.0 : 0.0);
+		sum += w * value;
 		weights += w;
 	}
-	const float4 fire = sum / max(weights, 1e-6);
+	const float4 fire = weights > 1e-4 ? sum / weights : nearest;
 	if (fire.a > 0.999 && max(fire.r, max(fire.g, fire.b)) < 1e-5)
 		discard;
 	return fire;
