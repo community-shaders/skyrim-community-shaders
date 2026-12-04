@@ -34,6 +34,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "Scheduling/EngineThreads.h"
 #include "Testing/Testing.h"
+#include "Utils/Switches.h"
 
 #define DLLEXPORT __declspec(dllexport)
 
@@ -79,7 +80,8 @@ extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* a_s
 	FrameAnchors::LatchMainThread();
 	CrashDump::Start();
 	logger::info("Loaded {} {} (build {})", Plugin::NAME, Plugin::VERSION.string(), Plugin::BUILD_DESCRIBE);
-	// The test configuration (and the old CommunityShaders.env), before anything reads a switch.
+	// CommunityShaders.env, then the test configuration, before anything reads a switch.
+	Switches::ApplyEnvironmentFile();
 	Testing::LoadConfig();
 	// The graphics API (DXVK Vulkan, native Vulkan or native D3D12): sets CS_ORG_NATIVE and CS_ORG_NATIVE_BACKEND for it.
 	GraphicsAPI::ApplyAtBoot();

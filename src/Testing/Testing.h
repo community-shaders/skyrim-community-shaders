@@ -15,8 +15,9 @@
 namespace Testing
 {
 	/**
-	 * @brief SKSEPlugin_Load, before anything reads a switch: reads the test configuration and applies its switches.
-	 * Also applies CommunityShaders.env beside the log, where manual runs set switches.
+	 * @brief SKSEPlugin_Load, after Switches::ApplyEnvironmentFile and before anything reads a switch: reads the test configuration
+	 * and applies its switches. Release builds (CS_RELEASE_PROFILE) read none: no test runs there, and the commands, waits and steps
+	 * do nothing.
 	 */
 	void LoadConfig();
 

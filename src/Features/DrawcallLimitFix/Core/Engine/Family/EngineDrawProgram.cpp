@@ -14,7 +14,7 @@
 #include "ShaderCache.h"
 #include "Utils/Logging.h"
 #include "Utils/SharedShaderStore.h"
-#include "Utils/SwitchFile.h"
+#include "Utils/Switches.h"
 
 #include <algorithm>
 #include <atomic>
@@ -537,7 +537,7 @@ namespace DCLF::Family
 		if (!ProgramsDetail::Available())
 			return;
 		// A test switch for a cold shader store's first run. The manifest is still read and saved, so it keeps its keys.
-		static const bool prebuild = Util::SwitchFile::Value("CS_DCLF_PROGRAM_MANIFEST") != "0";
+		static const bool prebuild = ::Switches::Value("CS_DCLF_PROGRAM_MANIFEST") != "0";
 		if (!prebuild) {
 			logger::info("[DCLF] {}: the manifest's programs are not queued (CS_DCLF_PROGRAM_MANIFEST=0); each builds at its first draw", impl->family);
 			return;

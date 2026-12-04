@@ -1,3 +1,5 @@
+#if !defined(CS_RELEASE_PROFILE)  // Release builds compile the GPU counters out (GpuCounters.h).
+
 #include "Features/RemoteControl/TraceStatistics.h"
 
 #include <BasicTelemetry/Sampling.h>
@@ -58,3 +60,5 @@ namespace GpuCounters::Trace::Statistics
 		return std::abs(a_mean - a_baseMean) > std::sqrt(a_halfWidth * a_halfWidth + a_baseHalfWidth * a_baseHalfWidth);
 	}
 }
+
+#endif

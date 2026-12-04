@@ -1,6 +1,6 @@
 #include "VkDriverTrace.h"
 
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 
 #include <Windows.h>
 
@@ -28,10 +28,10 @@ namespace VkDriverTrace
 		VkPhysicalDeviceMemoryProperties memory{};
 		// CS_VK_PRIORITY=module=priority,...: replaces the residency priority of that module's device memory.
 		std::map<std::string, float> priorities;
-		// Other clients' video memory (DLSS, DLSS-G, FidelityFX, Streamline) gets this: their memory is default, so the driver demotes it
-		// before DXVK's and the graph's, and frame generation collapses (docs/development/vram-spill-lab.md). CS_VK_CLIENT_PRIORITY replaces
-		// it; 0 leaves them alone.
-		float clientPriority = 1.0f;
+		// CS_VK_CLIENT_PRIORITY=<priority>: other clients' video memory (DLSS, DLSS-G, FidelityFX, Streamline) gets it. Their memory is
+		// default, so under pressure the driver demotes it before DXVK's and the graph's (docs/development/vram-spill-lab.md). 0 (unset):
+		// left alone.
+		float clientPriority = 0.0f;
 		bool tracing = false;
 		// CS_VK_SPILL=module,...: that module's device memory goes in system memory instead, as if the driver had demoted it.
 		std::vector<std::string> spilled;
@@ -204,8 +204,10 @@ namespace VkDriverTrace
 				at = end + 1;
 			}
 		}
-		// Without the driver's priorities (VK_EXT_pageable_device_local_memory) there is nothing to set, and only tracing hooks anything.
-		if (!tracing && (!realSetPriority || clientPriority <= 0.0f))
+		// Each hooked allocation walks the stack to name its caller, so nothing is hooked unless a switch asks for it. Without the
+		// driver's priorities (VK_EXT_pageable_device_local_memory) the priority switches have nothing to set.
+		const bool prioritise = realSetPriority && (clientPriority > 0.0f || !priorities.empty());
+		if (!tracing && !prioritise && spilled.empty())
 			return;
 		if (!realAllocate || !realFree || !realPresent) {
 			logger::warn("[VkTrace] the driver's entry points did not resolve");

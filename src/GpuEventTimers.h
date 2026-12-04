@@ -43,3 +43,21 @@ namespace GpuEventTimers
 	 */
 	void StartWindow(std::string_view a_label);
 }
+
+#if defined(CS_RELEASE_PROFILE)
+// Release builds compile the timers and their probes (the pass dropper, the GPU load, the sampler) out.
+namespace GpuEventTimers
+{
+	inline bool Requested() { return false; }
+	inline void BeginEvent(std::string_view) {}
+	inline void EndEvent() {}
+	inline bool OpProbeRequested() { return false; }
+	inline bool OpBegin(ID3D11DeviceContext*, const char*, std::uint32_t, ID3D11Resource*, ID3D11View*, void*) { return false; }
+	inline void OpEnd() {}
+	inline bool PassSkipRequested() { return false; }
+	inline bool PassSkipDropping() { return false; }
+	inline void PassSkipAfterPresent() {}
+	inline void OnPresent() {}
+	inline void StartWindow(std::string_view) {}
+}
+#endif

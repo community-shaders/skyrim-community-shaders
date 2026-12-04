@@ -1,4 +1,5 @@
 #include "Profiler.h"
+#include "Utils/Switches.h"
 
 #include "DxvkExports.h"
 #include "RenderGraph/DxvkOrgInterop.h"
@@ -462,11 +463,7 @@ void Profiler::LogResultsIfRequested()
 {
 	// CS_PROFILER_LOG=<frames>: log the rolling averages every that many collected frames, for runs where
 	// the menu cannot be read (automated validation, comparing two configurations from their logs).
-	static const uint64_t interval = [] {
-		char value[32] = {};
-		const DWORD length = GetEnvironmentVariableA("CS_PROFILER_LOG", value, sizeof(value));
-		return length && length < sizeof(value) ? std::strtoull(value, nullptr, 10) : 0ull;
-	}();
+	static const uint64_t interval = Switches::Number("CS_PROFILER_LOG");
 	if (interval == 0 || collectedFrames - lastLoggedFrame < interval)
 		return;
 	lastLoggedFrame = collectedFrames;

@@ -15,7 +15,7 @@
  * - Native D3D12: as native Vulkan, on BasicRHI's D3D12 device (CS_ORG_NATIVE=1, CS_ORG_NATIVE_BACKEND=d3d12).
  *
  * Where the mode comes from, first match wins:
- * 1. The environment: CS_ORG_NATIVE (and CS_ORG_NATIVE_BACKEND) already set, by the user or the old CommunityShaders.env.
+ * 1. The switches: CS_ORG_NATIVE (and CS_ORG_NATIVE_BACKEND) set by the user (environment, CommunityShaders.env or the switches file).
  * 2. A test run (CommunityShaders-Test.json): its own switches only, so the menu choice never changes what a test runs.
  * 3. The override in the feature's ini (Data\Shaders\Features\GraphicsAPI.ini, [Override] Mode = dxvk | vulkan | d3d12).
  * 4. The menu choice, saved in SettingsUser.json.

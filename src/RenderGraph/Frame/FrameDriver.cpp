@@ -21,7 +21,7 @@
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/FrameClock.h"
 #include "RenderGraph/RenderGraphRuntime.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FaceTint.h"
 #include "Snapshot/Publication.h"

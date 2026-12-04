@@ -5,7 +5,7 @@
 #include "Compat/Compat.h"
 
 #include "RenderGraph/Engine/MainTick.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Simulation/Physics.h"
 #include "Utils/AtomicStats.h"
 

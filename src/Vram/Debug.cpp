@@ -5,7 +5,7 @@
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/DxvkOrgInterop.h"
 #include "Utils/D3D.h"
-#include "Utils/SwitchFile.h"
+#include "Utils/Switches.h"
 #include "Vram/DxvkMemory.h"
 
 #include <DbgHelp.h>
@@ -175,7 +175,7 @@ namespace Vram::Debug
 
 	bool Enabled()
 	{
-		static const bool enabled = Util::SwitchFile::Enabled("CS_VRAM_DEBUG");
+		static const bool enabled = Switches::On("CS_VRAM_DEBUG");
 		return enabled;
 	}
 

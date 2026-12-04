@@ -9,7 +9,7 @@
 #include "Features/DynamicCubemaps.h"
 #include "Globals.h"
 #include "RenderGraph/Fatal.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 
 #include "Deferred.h"
 #include "RenderGraph/ComputeProgram.h"

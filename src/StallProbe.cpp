@@ -1,9 +1,11 @@
 #include "StallProbe.h"
 
+#if !defined(CS_RELEASE_PROFILE)
+
 #include "PoseWatch.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Simulation/Physics.h"
 #include "Snapshot/Publication.h"
 #include "Testing/Testing.h"
@@ -944,10 +946,12 @@ namespace StallProbe
 		// The player's third-person 3D update in the Non render-safe AI job (AE only: the call's place is known there).
 		if (REL::Module::IsAE()) {
 			const auto call = REL::ID(40522).address() + 0x94;
-			if (*reinterpret_cast<const std::uint8_t*>(call) != 0xE8)
-				SKSE::stl::report_and_fail("rel-judder: AE 40522 has no call at +0x94");
-			stl::write_thunk_call<PlayerThirdPersonUpdate>(call);
-			logger::info("[StallProbe] the player's third-person 3D update (AE 40522 +0x94) is hooked");
+			if (*reinterpret_cast<const std::uint8_t*>(call) != 0xE8) {
+				logger::error("[StallProbe] AE 40522 has no call at +0x94: the player's third-person 3D update is not hooked");
+			} else {
+				stl::write_thunk_call<PlayerThirdPersonUpdate>(call);
+				logger::info("[StallProbe] the player's third-person 3D update (AE 40522 +0x94) is hooked");
+			}
 		}
 		if (!RenderGraph::Engine::GraphMode())
 			stl::detour_thunk<StageEvent>(REL::RelocationID(68165, 69514));
@@ -961,3 +965,5 @@ namespace StallProbe
 		stl::write_vfunc<0x3, CameraStateUpdate<2>>(RE::VTABLE_FirstPersonState[0]);
 	}
 }
+
+#endif

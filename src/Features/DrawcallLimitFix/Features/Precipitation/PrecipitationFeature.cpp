@@ -5,7 +5,7 @@
 #include "Features/DrawcallLimitFix/Features/Precipitation/Precipitation.h"
 #include "RenderGraph/Engine/Native/Native.h"
 
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 
 #include <string>
 

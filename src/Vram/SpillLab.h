@@ -29,3 +29,12 @@ namespace Vram::SpillLab
 	/** @brief Every Present. */
 	void OnPresent();
 }
+
+#if defined(CS_RELEASE_PROFILE)
+// Release builds compile the spill lab out.
+namespace Vram::SpillLab
+{
+	inline bool Command(const std::string&) { return false; }
+	inline void OnPresent() {}
+}
+#endif

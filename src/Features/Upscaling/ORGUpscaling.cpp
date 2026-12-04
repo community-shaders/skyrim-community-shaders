@@ -25,7 +25,7 @@
 #include "RenderGraph/RunGate.h"
 #include "RenderGraph/ShaderBindings.h"
 #include "RenderGraph/SharedConstants.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Utils/Logging.h"
 
 #include <OpenRenderGraph/GraphHost.h>

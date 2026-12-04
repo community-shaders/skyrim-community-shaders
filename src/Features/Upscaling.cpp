@@ -24,7 +24,7 @@
 #include "RenderGraph/Engine/Scaleform/Scaleform.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/RenderGraphRuntime.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Upscaling/FrameGenController.h"
 #include "Upscaling/ORGUpscaling.h"
 #include "Upscaling/PresentationRevision.h"

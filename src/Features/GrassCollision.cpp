@@ -14,7 +14,7 @@
 #include "Globals.h"
 #include "GrassShared/GrassFrame.h"
 #include "I18n/I18n.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Simulation/Lane.h"
 #include "Simulation/Physics.h"
 #include "State.h"

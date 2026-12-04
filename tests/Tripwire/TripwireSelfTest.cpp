@@ -2,7 +2,7 @@
 // (cmake/XSEPlugin.cmake adds this file to the plugin). Logs "[ORG] tripwire self-test: PASS", or each failed check and "FAIL".
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Engine/Tripwire/TripwireHandles.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Utils/D3D.h"
 
 #include <d3d11_1.h>

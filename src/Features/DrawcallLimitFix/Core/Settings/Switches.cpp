@@ -3,7 +3,7 @@
 
 #include "RenderGraph/Fatal.h"
 #include "Testing/SwitchRegistry.h"
-#include "Utils/SwitchFile.h"
+#include "Utils/Switches.h"
 
 #include <Windows.h>
 
@@ -102,12 +102,12 @@ namespace DCLF
 				for (const auto& entry : kCore) {
 					v.kind[static_cast<std::size_t>(entry.id)] = CoreSwitchRow(entry).kind;
 					auto& value = v.value[static_cast<std::size_t>(entry.id)];
-					value = Util::SwitchFile::Value(entry.name);
+					value = ::Switches::Value(entry.name);
 					v.enabled[static_cast<std::size_t>(entry.id)] = value == "1";
 				}
 				// Known: a row of the switch table, Core's or another reader's.
 				auto known = [](std::string_view a_name) { return Testing::SwitchRegistry::Find(a_name) != nullptr; };
-				for (const auto& name : Util::SwitchFile::FileNames())
+				for (const auto& name : ::Switches::FileNames())
 					if (!known(name))
 						v.unknown.push_back(name);
 				if (auto* block = GetEnvironmentStringsW()) {
@@ -191,7 +191,7 @@ namespace DCLF
 		}
 	}
 
-	std::filesystem::path SwitchesDirectory() { return Util::SwitchFile::Directory(); }
+	std::filesystem::path SwitchesDirectory() { return ::Switches::Directory(); }
 
 	const std::string& SwitchValue(Switch a_switch)
 	{
@@ -223,7 +223,7 @@ namespace DCLF
 		entry.before = a_switch.before;
 		entry.kind = static_cast<Kind>(a_switch.kind);
 		entry.reduced = a_switch.reduced == Api::SwitchReduced::UnlessOne ? Reduced::UnlessOne : a_switch.reduced == Api::SwitchReduced::Zero ? Reduced::Zero : Reduced::Never;
-		entry.value = Util::SwitchFile::Value(entry.name, false);
+		entry.value = ::Switches::Value(entry.name);
 		entry.enabled = entry.value == "1";
 		return { static_cast<std::uint32_t>(registered.size() - 1) };
 	}

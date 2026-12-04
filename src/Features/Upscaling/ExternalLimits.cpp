@@ -2,7 +2,7 @@
 #include "Compat/Compat.h"
 
 #include "Features/Upscaling/Streamline.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Snapshot/EngineReads.h"
 
 #include <charconv>

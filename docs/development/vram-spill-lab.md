@@ -27,7 +27,8 @@ of 14.25 GB).
 | **Shipped** | 1.0 | 1.0 | 1.0 | **30 ms** |
 
 With no ballast it is 14 ms, and 19 to 24 ms at 5,120 MiB. FSR-FG behaves the same: about 4 presents a second before (it did not finish its
-window in 170 s), 32 ms with the fix. `CS_VK_CLIENT_PRIORITY=0` restores the old behaviour for comparison.
+window in 170 s), 32 ms with the fix. The fix is opt-in: `CS_VK_CLIENT_PRIORITY=1` turns it on. It hooks the driver's
+`vkAllocateMemory` and walks the stack on every allocation to name its caller, so no build hooks it unless a switch asks.
 
 Ties do not protect anything, because the driver does not know which memory is hot. Any scheme that leaves FG's memory level with the rest
 still collapses.
@@ -114,9 +115,9 @@ All of it is inert until asked for. The commands are cs-test steps (`spill`, `de
 | `dclf:frame-window=<label>` | Logs p50, p95 and max frame times since the last window (`-` starts one that is not logged) |
 | `dclf:ballast=<MiB>[:<priority>]` | Holds device memory, for real pressure. Needs the hook, and frees with 0 |
 | `dclf:demote=<filter>` | Moves images to the spill pool: still video memory, demoted first |
-| `CS_VK_SPILL=<module>,...` | A module's device memory in system memory from creation, for FidelityFX, DLSS and DLSS-G. Needs `CS_VK_DRIVER_TRACE=1` |
-| `CS_VK_PRIORITY=<module>=<priority>,...` | A module's priority. Needs `CS_VK_DRIVER_TRACE=1` |
-| `CS_VK_CLIENT_PRIORITY=<priority>` | Other clients' priority; 0 leaves them alone |
+| `CS_VK_SPILL=<module>,...` | A module's device memory in system memory from creation, for FidelityFX, DLSS and DLSS-G |
+| `CS_VK_PRIORITY=<module>=<priority>,...` | A module's priority |
+| `CS_VK_CLIENT_PRIORITY=<priority>` | Other clients' priority; unset or 0 leaves them alone (no hook) |
 | `DXVK_MEMORY_PRIORITIES=<spill>,<protected>` | DXVK's two pools' priorities |
 | `DXVK_DEVICE_MEMORY_REPORT=1` | Logs the driver's own memory by `VkObjectType` every 10 s |
 

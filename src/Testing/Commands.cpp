@@ -1,5 +1,10 @@
 // The command and wait registries, and the generic commands, which work with every feature off. A step names a command by "do" and
 // passes "arg". Features register their own (DCLF's under "dclf:").
+// Release builds (CS_RELEASE_PROFILE) run no test configuration: the registries take nothing and run nothing (the end of this file).
+#include "Testing/Internal.h"
+
+#if !defined(CS_RELEASE_PROFILE)
+
 #include "Features/CameraLatencyFix/LateLook.h"
 #include "Snapshot/EngineReads.h"
 #include "Testing/Internal.h"
@@ -2142,3 +2147,34 @@ namespace Testing
 			SteerRoute();
 	}
 }
+
+#else
+
+namespace Testing
+{
+	void RegisterCommand(std::string, Command) {}
+	void RegisterCommandPrefix(std::string, std::function<bool(const std::string&, const std::string&, std::string&)>) {}
+	bool HasCommand(std::string_view) { return false; }
+	void RegisterFeatureCommand(std::string, std::string, Command) {}
+	bool RunFeatureCommand(std::string_view, std::string_view, const std::string&, std::string& a_error)
+	{
+		a_error = "test commands are not in Release builds";
+		return false;
+	}
+	void RegisterWait(std::string, std::function<bool()>) {}
+	LookCounts TakeLookCounts() { return {}; }
+	std::int32_t TakeLookAngle() { return 0; }
+	void ApplyLook(LookCounts) {}
+	void RegisterExitReport(std::function<void()>) {}
+	bool RunCommandLine(const std::string&, std::string& a_error)
+	{
+		a_error = "test commands are not in Release builds";
+		return false;
+	}
+	void QueueCommandLine(std::string) {}
+	void OnGameUpdate() {}
+	void OnFrameEnd() {}
+	void OnGamePresent() {}
+}
+
+#endif

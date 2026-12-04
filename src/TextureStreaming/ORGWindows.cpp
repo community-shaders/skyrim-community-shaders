@@ -3,7 +3,7 @@
 
 #include "TextureStreaming/ORGWindows.h"
 
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 
 #include "Globals.h"
 #include "RenderGraph/DxvkImageImport.h"

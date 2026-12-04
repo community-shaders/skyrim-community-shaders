@@ -18,7 +18,7 @@
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
 #include "State.h"
@@ -965,8 +965,10 @@ void ScreenshotFeature::ProcessCaptureRequest()
 			captureRequested = true;
 		}
 	}
+#if !defined(CS_RELEASE_PROFILE)
 	if (activeBurst)
 		StepBurst();
+#endif
 	if (captureRequested.exchange(false)) {
 		// Hotkeys and the button are handled after the UI draws, so the pre-UI snapshot needs a one-frame wait.
 		// Scripted captures (RequestCapture) keep the frame they were asked for.
@@ -975,6 +977,7 @@ void ScreenshotFeature::ProcessCaptureRequest()
 			captureRequested = true;
 		} else {
 			captureDeferred = false;
+#if !defined(CS_RELEASE_PROFILE)
 			// A scripted shot names the snapshot its frame rendered (cs-test's cadence comparison reads it).
 			if (!captureOutputPath.empty()) {
 				// The eye the frame drew with, to compare with the player's place the shot step logged, and in native what DCLF still withholds.
@@ -986,6 +989,7 @@ void ScreenshotFeature::ProcessCaptureRequest()
 					view._22, view._23, view._31, view._32, view._33,
 					Snapshot::FrameCamera::Owned() ? "; " + DCLF::LoadHold::DescribeWaiting() + "; " + DCLF::Diagnostics::AuditFrameRows() : std::string());
 			}
+#endif
 			try {
 				Capture();
 			} catch (const std::exception& e) {
@@ -1054,10 +1058,12 @@ void ScreenshotFeature::ProcessScreenshot(PendingScreenshot& a_screenshot)
 		}
 	} comScope{ com };
 	auto& screenshot = a_screenshot;
+#if !defined(CS_RELEASE_PROFILE)
 	if (screenshot.burst) {
 		ProcessBurstEntry(screenshot);
 		return;
 	}
+#endif
 
 	// A render-graph readback (ORGScreenshot): its crop into the image here, off the render thread.
 	if (!screenshot.readback.data.empty()) {
@@ -1303,6 +1309,7 @@ void ScreenshotFeature::RequestCapture(std::filesystem::path a_outputPath, std::
 	scriptedInFlight.fetch_add(1, std::memory_order_acq_rel);
 }
 
+#if !defined(CS_RELEASE_PROFILE)
 void ScreenshotFeature::RequestBurst(std::filesystem::path a_directory, std::uint32_t a_count, bool a_png, std::uint64_t a_minSnapshot)
 {
 	auto burst = std::make_shared<ScreenshotBurst::Burst>();
@@ -1416,4 +1423,5 @@ void ScreenshotFeature::ProcessBurstEntry(PendingScreenshot& a_screenshot)
 	burst.height = a_screenshot.height;
 	burst.frames.push_back(std::move(frame));
 }
+#endif
 #undef I18N_KEY_PREFIX

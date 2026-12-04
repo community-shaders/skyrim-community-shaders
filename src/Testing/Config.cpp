@@ -3,7 +3,7 @@
 #include "Testing/SwitchRegistry.h"
 
 #include "Feature.h"
-#include "Utils/SwitchFile.h"
+#include "Utils/Switches.h"
 
 #include <fstream>
 
@@ -11,50 +11,6 @@ namespace Testing
 {
 	namespace
 	{
-		/** @brief Sets a variable in both copies of the environment: Win32's and the C runtime's (std::getenv reads its own). */
-		void SetEnvironment(const std::string& a_name, const std::string& a_value)
-		{
-			SetEnvironmentVariableA(a_name.c_str(), a_value.c_str());
-			_putenv_s(a_name.c_str(), a_value.c_str());
-		}
-
-		bool InEnvironment(const std::string& a_name) { return GetEnvironmentVariableA(a_name.c_str(), nullptr, 0) != 0; }
-
-		/**
-		 * @brief The old CommunityShaders.env beside the log, one NAME=value per line, '#' for comments. A launcher such as an
-		 * already-running MO2 does not pass a new environment to the game. Manual runs set switches with it.
-		 */
-		void ApplyEnvFile()
-		{
-			const auto path = Util::SwitchFile::Directory() / "CommunityShaders.env";
-			std::ifstream file(path);
-			if (!file)
-				return;
-			std::string line;
-			while (std::getline(file, line)) {
-				const auto first = line.find_first_not_of(" \t");
-				if (first == std::string::npos || line[first] == '#')
-					continue;
-				const auto equals = line.find('=', first);
-				if (equals == std::string::npos)
-					continue;
-				std::string name = line.substr(first, equals - first);
-				std::string value = line.substr(equals + 1);
-				while (!name.empty() && (name.back() == ' ' || name.back() == '\t'))
-					name.pop_back();
-				while (!value.empty() && (value.back() == '\r' || value.back() == ' ' || value.back() == '\t'))
-					value.pop_back();
-				if (name.empty())
-					continue;
-				if (InEnvironment(name)) {
-					logger::info("[DevEnv] {} is already set by the environment; ignoring the file's value", name);
-					continue;
-				}
-				SetEnvironment(name, value);
-				logger::info("[DevEnv] {}={} (from {})", name, value, path.filename().string());
-			}
-		}
-
 		/** @brief A JSON value as a switch value: strings as they are, booleans as 1 or 0, numbers as written. */
 		std::string SwitchText(const json& a_value)
 		{
@@ -87,6 +43,7 @@ namespace Testing
 			return items;
 		}
 
+#if !defined(CS_RELEASE_PROFILE)
 		double Seconds(const json& a_object, const char* a_key, double a_default)
 		{
 			const auto found = a_object.find(a_key);
@@ -150,6 +107,8 @@ namespace Testing
 			}
 		}
 
+#endif
+
 		std::string Join(const std::vector<std::string>& a_items)
 		{
 			std::string text;
@@ -186,11 +145,10 @@ namespace Testing
 						break;
 					}
 					const auto text = SwitchText(value);
-					if (InEnvironment(name)) {
+					if (!Switches::SetUnlessInEnvironment(name, text)) {
 						logger::info("[TEST] config: {} is already set by the environment; the config's '{}' is ignored", name, text);
 						continue;
 					}
-					SetEnvironment(name, text);
 					logger::info("[TEST] config: {}={}", name, text);
 					++applied;
 				}
@@ -210,7 +168,7 @@ namespace Testing
 					}
 					if (known == SwitchRegistry::Known::Unchecked)
 						uncheckedAtLoad.push_back(name);
-					Util::SwitchFile::SetFileValue(name, SwitchText(value));
+					::Switches::SetFileValue(name, SwitchText(value));
 					logger::info("[TEST] config: {}={} (dclf_ini)", name, SwitchText(value));
 					++applied;
 				}
@@ -230,12 +188,10 @@ namespace Testing
 				named.push_back(feature);
 			}
 			if (!named.empty()) {
-				char existing[4096]{};
-				const DWORD length = GetEnvironmentVariableA(a_switch, existing, sizeof(existing));
-				std::string list = length && length < sizeof(existing) ? std::string(existing, length) : std::string{};
+				std::string list = Switches::Value(a_switch);
 				for (const auto& feature : named)
 					list += (list.empty() ? "" : ",") + feature;
-				SetEnvironment(a_switch, list);
+				Switches::Set(a_switch, list);
 			}
 			return named;
 		};
@@ -287,8 +243,8 @@ namespace Testing
 	{
 		auto& run = Run();
 		run.start = std::chrono::steady_clock::now();
-		ApplyEnvFile();
-		const auto path = Util::SwitchFile::Directory() / "CommunityShaders-Test.json";
+#if !defined(CS_RELEASE_PROFILE)
+		const auto path = ::Switches::Directory() / "CommunityShaders-Test.json";
 		std::ifstream file(path);
 		if (!file)
 			return;
@@ -328,5 +284,6 @@ namespace Testing
 			std::filesystem::create_directories(run.config.runDir / "shots", error);
 		}
 		StartStatusThread();
+#endif
 	}
 }

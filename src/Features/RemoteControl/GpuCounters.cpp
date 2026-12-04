@@ -1,4 +1,7 @@
+#if !defined(CS_RELEASE_PROFILE)  // Release builds compile the GPU counters out (GpuCounters.h).
+
 #include "Features/RemoteControl/GpuCounters.h"
+#include "Utils/Switches.h"
 
 #include "Features/RemoteControl/GpuTimestamps.h"
 #include "Features/RemoteControl/GpuCountersBackend.h"
@@ -362,21 +365,13 @@ namespace GpuCounters
 		// exists; only Nsight Perf's are optional (NVPERF_ENABLED).
 		constexpr bool kBuilt = true;
 
-		// The Win32 environment: the switches file is applied with SetEnvironmentVariable after the CRT copied its own.
-		std::string Env(const char* a_name)
-		{
-			char value[4096]{};
-			const DWORD length = ::GetEnvironmentVariableA(a_name, value, sizeof(value));
-			return length && length < sizeof(value) ? std::string(value, length) : std::string{};
-		}
-
 		// A switch by its suffix: CS_GPU_COUNTERS_<suffix>, else the older CS_NVPERF_<suffix>.
 		std::string Switch(std::string_view a_suffix)
 		{
 			const std::string suffix(a_suffix);
-			if (auto value = Env(("CS_GPU_COUNTERS_" + suffix).c_str()); !value.empty())
+			if (auto value = Switches::Value(("CS_GPU_COUNTERS_" + suffix).c_str()); !value.empty())
 				return value;
-			return Env(("CS_NVPERF_" + suffix).c_str());
+			return Switches::Value(("CS_NVPERF_" + suffix).c_str());
 		}
 
 		constexpr std::uint32_t kVendorAmd = 0x1002, kVendorNvidia = 0x10DE;
@@ -881,3 +876,5 @@ namespace GpuCounters
 			org::runtime::EndRecordingSubRange();
 	}
 }
+
+#endif

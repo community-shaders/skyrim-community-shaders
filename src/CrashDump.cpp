@@ -1,4 +1,5 @@
 #include "CrashDump.h"
+#include "Utils/Switches.h"
 #include "CrashDumpShared.h"
 #include "Testing/Testing.h"
 
@@ -224,10 +225,11 @@ namespace CrashDump
 			helper = { request, done, shared };
 			logger::info("[CRASH] crash dumps are written by {} (pid {}) to {}", exe.filename().string(), info.dwProcessId, dump.string());
 
-			// CS_TEST_CRASH=<seconds> (a development switch): a worker thread faults that long after load, to exercise the
-			// handler and the helper end to end.
-			if (const char* test = std::getenv("CS_TEST_CRASH"); test && *test) {
-				const int seconds = std::max(1, std::atoi(test));
+#if !defined(CS_RELEASE_PROFILE)
+			// CS_TEST_CRASH=<seconds> (a development switch, not in Release builds): a worker thread faults that long after load, to
+			// exercise the handler and the helper end to end.
+			if (const auto test = Switches::Value("CS_TEST_CRASH"); !test.empty()) {
+				const int seconds = std::max(1, std::atoi(test.c_str()));
 				logger::warn("[CRASH] CS_TEST_CRASH: a deliberate access violation in {} s", seconds);
 				std::thread([seconds] {
 					SetThreadDescription(GetCurrentThread(), L"CS crash test");
@@ -235,6 +237,7 @@ namespace CrashDump
 					*static_cast<volatile int*>(nullptr) = 0;
 				}).detach();
 			}
+#endif
 		}
 
 		void CopyPath(wchar_t (&a_to)[1024], const std::filesystem::path& a_from)

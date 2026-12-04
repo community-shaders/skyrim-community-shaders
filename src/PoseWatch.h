@@ -57,3 +57,15 @@ namespace PoseWatch
 	*/
 	void OnPaletteSampled(const RE::BSGeometry& a_geometry, const float* a_current, std::uint32_t a_rows) noexcept;
 }
+
+#if defined(CS_RELEASE_PROFILE)
+// Release builds compile the watch out.
+namespace PoseWatch
+{
+	inline bool On() noexcept { return false; }
+	inline void Sample(Point) noexcept {}
+	inline void OnMoveKey(const void*, KeyStep) noexcept {}
+	inline void OnItem(const RE::NiAVObject*, ItemStep) noexcept {}
+	inline void OnPaletteSampled(const RE::BSGeometry&, const float*, std::uint32_t) noexcept {}
+}
+#endif

@@ -5,7 +5,7 @@
 #include "Snapshot/EngineReads.h"
 
 #include "RenderGraph/Fatal.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include <winrt/base.h>
 
 #include <cstring>

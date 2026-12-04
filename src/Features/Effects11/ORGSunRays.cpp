@@ -2,7 +2,7 @@
 #include "Snapshot/EngineReads.h"
 
 #include "RenderGraph/Fatal.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include <winrt/base.h>
 
 // volk must precede every Vulkan header in this translation unit.

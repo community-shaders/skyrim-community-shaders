@@ -1,6 +1,8 @@
 #include "Census.h"
 
-#include "Utils/SwitchFile.h"
+#if !defined(CS_RELEASE_PROFILE)
+
+#include "Utils/Switches.h"
 
 #include <DirectXTex.h>
 #include <intrin.h>
@@ -260,7 +262,7 @@ namespace TextureStreaming::Census
 
 	bool Enabled()
 	{
-		static const bool enabled = Util::SwitchFile::Enabled("CS_TEX_CENSUS");
+		static const bool enabled = Switches::On("CS_TEX_CENSUS");
 		return enabled;
 	}
 
@@ -364,3 +366,5 @@ namespace TextureStreaming::Census
 		return path;
 	}
 }
+
+#endif

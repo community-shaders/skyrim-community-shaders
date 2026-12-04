@@ -28,7 +28,7 @@
 #include "Features/ScreenshotFeature.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/Native/RenderScene.h"
-#include "RenderGraph/Switches.h"
+#include "Utils/Switches.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/FrameSnapshot.h"

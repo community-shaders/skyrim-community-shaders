@@ -1,4 +1,7 @@
+#if !defined(CS_RELEASE_PROFILE)  // Release builds compile the GPU counters out (GpuCounters.h).
+
 #include "Features/RemoteControl/Gpa.h"
+#include "Utils/Switches.h"
 
 #include "DxvkExports.h"
 #include "DxvkLoader.h"
@@ -34,13 +37,6 @@ namespace GpuCounters::detail
 				return library;
 			}
 
-			std::string Env(const char* a_name)
-			{
-				char value[1024]{};
-				const DWORD length = ::GetEnvironmentVariableA(a_name, value, sizeof(value));
-				return length && length < sizeof(value) ? std::string(value, length) : std::string{};
-			}
-
 			// Whether any adapter is AMD's, through the system DXGI (DXVK's is dxvk_dxgi.dll): GPUPerfAPI is AMD's alone.
 			bool AmdAdapterPresent()
 			{
@@ -72,7 +68,7 @@ namespace GpuCounters::detail
 
 			bool Requested()
 			{
-				const auto value = Env("CS_GPA");
+				const auto value = Switches::Value("CS_GPA");
 				if (value == "0")
 					return false;
 				return value == "1" || GpuCounters::EnvironmentRequested();
@@ -339,7 +335,7 @@ namespace GpuCounters::detail
 			return;
 		}
 		const wchar_t* file = a_dxvkModule ? L"GPUPerfAPIVK-x64.dll" : L"GPUPerfAPIDX11-x64.dll";
-		const auto dir = gpa::Env("CS_GPA_DIR");
+		const auto dir = Switches::Value("CS_GPA_DIR");
 		const std::filesystem::path path = (dir.empty() ? DxvkLoader::GetRuntimeDir() : std::filesystem::path(dir)) / file;
 		lib.module = ::LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
 		if (!lib.module) {
@@ -377,3 +373,5 @@ namespace GpuCounters::detail
 		logger::info("[GPA] {} loaded and initialized before device creation", Util::PathHelpers::ToUtf8(path));
 	}
 }
+
+#endif
