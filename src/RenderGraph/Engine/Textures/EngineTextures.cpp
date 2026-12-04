@@ -86,39 +86,27 @@ namespace RenderGraph::Engine::Textures
 				logger::warn("[ORG] engine textures: {} left to the engine: {} (logged once)", a_name, a_why);
 		}
 
-		bool Is3D(const CreateInfo& a_info) { return a_info.dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D; }
-
-		/** @brief One image entry per mip. */
-		org::TextureDescription Describe(const CreateInfo& a_info, rhi::Format a_format)
+		/** @brief Its graph views: an SRV, and a UAV when it binds one, all in its format. */
+		RenderGraph::TextureViews ViewsOf(const CreateInfo& a_info, rhi::Format a_format, unsigned short a_channels)
 		{
-			const bool cube = (a_info.miscFlags & D3D11_RESOURCE_MISC_TEXTURECUBE) != 0;
-			const UINT slices = Is3D(a_info) ? 1u : (std::max)(a_info.depthOrArraySize, 1u);
-			org::TextureDescription desc{};
-			desc.type = Is3D(a_info) ? rhi::ResourceType::Texture3D : rhi::ResourceType::Texture2D;
-			desc.format = a_format;
-			desc.isCubemap = cube;
-			desc.arraySize = cube ? slices / 6 : slices;
-			desc.isArray = slices > (cube ? 6u : 1u);
-			desc.depth = Is3D(a_info) ? a_info.depthOrArraySize : 1u;
-			desc.sampleCount = 1;
-			desc.hasSRV = true;
-			desc.srvFormat = a_format;
-			desc.hasUAV = (a_info.bindFlags & D3D11_BIND_UNORDERED_ACCESS) != 0;
-			desc.uavFormat = a_format;
-			// Importers that clear it need a CPU-side UAV, as the twins and the anchors' imports have.
-			desc.hasNonShaderVisibleUAV = desc.hasUAV;
-			for (UINT mip = 0; mip < a_info.mipLevels; ++mip)
-				desc.imageDimensions.push_back({ (std::max)(a_info.width >> mip, 1u), (std::max)(a_info.height >> mip, 1u), 0, 0 });
-			return desc;
+			RenderGraph::TextureViews views;
+			views.image = a_format;
+			views.srv = a_format;
+			if (a_info.bindFlags & D3D11_BIND_UNORDERED_ACCESS)
+				views.uav = a_format;
+			views.channels = a_channels;
+			return views;
 		}
 
 		/** @brief Null when it can. */
 		const char* Unsupported(const CreateInfo& a_info)
 		{
-			if (a_info.dimension != D3D11_RESOURCE_DIMENSION_TEXTURE2D && !Is3D(a_info))
+			if (a_info.dimension != D3D11_RESOURCE_DIMENSION_TEXTURE2D && !a_info.Is3D())
 				return "not a 2D or 3D texture";
-			if (!a_info.width || !a_info.height || !a_info.mipLevels || !a_info.depthOrArraySize)
+			if (!a_info.width || !a_info.height || !a_info.mips || !a_info.depthOrArraySize)
 				return "an empty description";
+			if (a_info.usage != D3D11_USAGE_DEFAULT || a_info.cpuAccess || a_info.samples != 1)
+				return "not DEFAULT usage with one sample and no CPU access";
 			if (a_info.miscFlags & ~UINT(D3D11_RESOURCE_MISC_TEXTURECUBE))
 				return "misc flags other than a cube";
 			if (a_info.bindFlags & ~UINT(D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS))
@@ -148,22 +136,7 @@ namespace RenderGraph::Engine::Textures
 		{
 			auto& runtime = RenderGraphRuntime::Get();
 			auto* host = runtime.Host();
-			rhi::ResourceDesc desc{};
-			desc.type = Is3D(a_info) ? rhi::ResourceType::Texture3D : rhi::ResourceType::Texture2D;
-			desc.heapType = rhi::HeapType::DeviceLocal;
-			std::uint32_t flags = rhi::RF_None;
-			if (a_info.bindFlags & D3D11_BIND_UNORDERED_ACCESS)
-				flags |= rhi::RF_AllowUnorderedAccess;
-			if (a_info.miscFlags & D3D11_RESOURCE_MISC_TEXTURECUBE)
-				flags |= rhi::RF_TextureCubeCompatible;
-			desc.resourceFlags = static_cast<rhi::ResourceFlags>(flags);
-			desc.debugName = a_info.name.c_str();
-			desc.texture.format = a_format;
-			desc.texture.width = a_info.width;
-			desc.texture.height = a_info.height;
-			desc.texture.depthOrLayers = static_cast<std::uint16_t>(a_info.depthOrArraySize);
-			desc.texture.mipLevels = static_cast<std::uint16_t>(a_info.mipLevels);
-			desc.texture.sampleCount = 1;
+			const auto desc = RenderGraph::ImageDescOf(a_info, a_format, a_info.name.c_str());
 			if (host->Device().CreateCommittedResource(desc, a_record->image) != rhi::Result::Ok || !a_record->image)
 				return "BasicRHI could not create the image";
 			a_texture = runtime.WrapTexture(a_record->image.Get(), a_wrap, a_out, a_info.name.c_str(), a_info.initialData);
@@ -191,26 +164,8 @@ namespace RenderGraph::Engine::Textures
 			std::string why;
 			if (!Native::CanWrapGraphTexture(a_info.format, a_info.bindFlags, why))
 				return "native mode cannot wrap an ORG texture of its format";
-			const bool cube = (a_info.miscFlags & D3D11_RESOURCE_MISC_TEXTURECUBE) != 0;
-			const UINT layers = Is3D(a_info) ? 1u : (std::max)(a_info.depthOrArraySize, 1u);
-			org::TextureDescription desc{};
-			desc.type = Is3D(a_info) ? rhi::ResourceType::Texture3D : rhi::ResourceType::Texture2D;
-			desc.format = a_format;
-			desc.isCubemap = cube;
-			desc.arraySize = cube ? (std::max)(layers / 6, 1u) : layers;
-			desc.isArray = layers > (cube ? 6u : 1u);
-			desc.depth = Is3D(a_info) ? a_info.depthOrArraySize : 1u;
-			desc.hasSRV = true;
-			desc.srvFormat = a_format;
-			desc.hasUAV = (a_info.bindFlags & D3D11_BIND_UNORDERED_ACCESS) != 0;
-			desc.uavFormat = a_format;
-			desc.hasNonShaderVisibleUAV = desc.hasUAV;
-			desc.channels = 4;
-			desc.allowAlias = false;
-			// Slice-major, as a PixelBuffer reads them.
-			for (UINT slice = 0; slice < layers; ++slice)
-				for (UINT mip = 0; mip < a_info.mipLevels; ++mip)
-					desc.imageDimensions.push_back({ (std::max)(a_info.width >> mip, 1u), (std::max)(a_info.height >> mip, 1u), 0, 0 });
+			const UINT layers = a_info.Slices();
+			const auto desc = RenderGraph::DescribeTexture(a_info, ViewsOf(a_info, a_format, 4), RenderGraph::ImageEntries::PerSliceAndMip);
 			std::shared_ptr<org::PixelBuffer> graph;
 			try {
 				graph = org::PixelBuffer::CreateShared(desc);
@@ -227,7 +182,7 @@ namespace RenderGraph::Engine::Textures
 				const auto& uploads = host ? host->GetRuntime().Uploads() : nullptr;
 				if (!uploads)
 					return "the graphs have no upload service";
-				const UINT subresources = a_info.mipLevels * layers;
+				const UINT subresources = a_info.MipCount() * layers;
 				std::vector<rhi::helpers::SubresourceData> sources;
 				sources.reserve(subresources);
 				for (UINT i = 0; i < subresources; ++i) {
@@ -237,7 +192,7 @@ namespace RenderGraph::Engine::Textures
 					sources.push_back({ source.pSysMem, source.SysMemPitch, source.SysMemSlicePitch });
 				}
 				uploads->UploadTextureSubresources(org::runtime::UploadTarget::FromShared(graph), a_format, a_info.width, a_info.height,
-					Is3D(a_info) ? a_info.depthOrArraySize : 1u, a_info.mipLevels, layers, sources.data(), subresources, __FILE__, __LINE__);
+					a_info.Depth(), a_info.MipCount(), layers, sources.data(), subresources, __FILE__, __LINE__);
 			}
 			a_record.graph = std::move(graph);
 			return nullptr;
@@ -279,21 +234,12 @@ namespace RenderGraph::Engine::Textures
 			LogOnce(g_loggedFormat, a_info.name, "the device cannot sample (or store to) its format");
 			return false;
 		}
-		DxvkOrgInteropTextureWrap wrap{};
-		wrap.dimension = static_cast<std::uint32_t>(a_info.dimension);
-		wrap.width = a_info.width;
-		wrap.height = a_info.height;
-		wrap.depthOrArraySize = a_info.depthOrArraySize;
-		wrap.mipLevels = a_info.mipLevels;
-		wrap.format = static_cast<std::uint32_t>(a_info.format);
-		wrap.sampleCount = 1;
-		wrap.bindFlags = a_info.bindFlags;
-		wrap.miscFlags = a_info.miscFlags;
+		const auto wrap = RenderGraph::WrapOf(a_info);
 		DxvkOrgInteropResourceInfo info{};
 		winrt::com_ptr<ID3D11Resource> texture;
 		auto record = std::make_shared<Record>();
 		g_live.fetch_add(1, std::memory_order_relaxed);
-		const auto graphDesc = Describe(a_info, format);
+		const auto graphDesc = RenderGraph::DescribeTexture(a_info, ViewsOf(a_info, format, 0), RenderGraph::ImageEntries::PerMip);
 		if (Native::Active()) {
 			if (const char* why = MakeNative(a_info, format, wrap, info, *record, texture))
 				return fail(g_loggedImage, why);
@@ -307,7 +253,7 @@ namespace RenderGraph::Engine::Textures
 		record->dimension = a_info.dimension;
 		record->desc.Width = a_info.width;
 		record->desc.Height = a_info.height;
-		record->desc.MipLevels = a_info.mipLevels;
+		record->desc.MipLevels = a_info.MipCount();
 		record->desc.ArraySize = a_info.depthOrArraySize;
 		record->desc.Format = a_info.format;
 		record->desc.SampleDesc.Count = 1;
@@ -347,8 +293,8 @@ namespace RenderGraph::Engine::Textures
 			options.name = a_info.name;
 			options.graph = record->graph;
 			options.owner = record;
-			if (Is3D(a_info)) {
-				D3D11_TEXTURE3D_DESC desc3D{ a_info.width, a_info.height, a_info.depthOrArraySize, a_info.mipLevels, a_info.format, D3D11_USAGE_DEFAULT,
+			if (a_info.Is3D()) {
+				D3D11_TEXTURE3D_DESC desc3D{ a_info.width, a_info.height, a_info.depthOrArraySize, a_info.MipCount(), a_info.format, D3D11_USAGE_DEFAULT,
 					a_info.bindFlags, 0, a_info.miscFlags };
 				textureHandle.copy_from(Tripwire::CreateTexture3D(desc3D, options, texture.as<ID3D11Texture3D>().get()).get());
 			} else {

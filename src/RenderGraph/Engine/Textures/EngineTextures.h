@@ -6,6 +6,8 @@
 #include <string>
 #include <winrt/base.h>
 
+#include "RenderGraph/TextureShape.h"
+
 namespace org
 {
 	class Resource;
@@ -47,16 +49,11 @@ namespace RenderGraph::Engine::Textures
 		std::int32_t components[4]{};
 	};
 
-	struct CreateInfo
+	/** @brief A 2D (cubes included) or 3D texture, DEFAULT usage, with SRV and UAV bind flags and only the cube misc flag. */
+	struct CreateInfo : RenderGraph::TextureShape
 	{
-		D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_TEXTURE2D;  // 2D, cubes included, or 3D
-		UINT width = 0;
-		UINT height = 0;
-		UINT depthOrArraySize = 1;  // six per cube
-		UINT mipLevels = 1;
-		DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
-		UINT bindFlags = D3D11_BIND_SHADER_RESOURCE;
-		UINT miscFlags = 0;  // only D3D11_RESOURCE_MISC_TEXTURECUBE
+		CreateInfo() { bindFlags = D3D11_BIND_SHADER_RESOURCE; }
+
 		/** @brief One entry per subresource, mip-major within each slice. Null for zeroed contents. */
 		const D3D11_SUBRESOURCE_DATA* initialData = nullptr;
 		D3D11_SHADER_RESOURCE_VIEW_DESC srv{};

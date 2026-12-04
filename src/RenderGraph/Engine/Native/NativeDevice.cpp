@@ -45,6 +45,7 @@
 #include "Utils/FrameTiming.h"
 #include "Utils/Align.h"
 #include "RenderGraph/DxgiFormats.h"
+#include "RenderGraph/TextureShape.h"
 #include "Utils/Logging.h"
 
 #include <OpenRenderGraph/DeviceMemory.h>
@@ -880,13 +881,9 @@ namespace RenderGraph::Engine::Native
 
 		using ::RenderGraph::DxgiFormats::FullMipCount;
 
-		struct TextureRequest
+		/** @brief A texture the engine or CS asks native for: its shape, contents and name. */
+		struct TextureRequest : ::RenderGraph::TextureShape
 		{
-			D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_TEXTURE2D;
-			uint32_t width = 1, height = 1, depthOrArraySize = 1, mipLevels = 1, sampleCount = 1;
-			DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
-			D3D11_USAGE usage = D3D11_USAGE_DEFAULT;
-			UINT bindFlags = 0, cpuAccess = 0, miscFlags = 0;
 			const D3D11_SUBRESOURCE_DATA* data = nullptr;
 			std::string name;
 			// Graph-owned before RenderGraphRuntime::Initialize too. Only the back buffer asks: the ORG runtime exists from stage 3.
@@ -908,7 +905,7 @@ namespace RenderGraph::Engine::Native
 		bool IsExemptRequest(const TextureRequest& a_request)
 		{
 			return (a_request.bindFlags & ~UINT(D3D11_BIND_SHADER_RESOURCE)) == 0 && (a_request.bindFlags & D3D11_BIND_SHADER_RESOURCE) &&
-			       a_request.usage != D3D11_USAGE_DYNAMIC && a_request.usage != D3D11_USAGE_STAGING && !a_request.cpuAccess && a_request.sampleCount <= 1 &&
+			       a_request.usage != D3D11_USAGE_DYNAMIC && a_request.usage != D3D11_USAGE_STAGING && !a_request.cpuAccess && a_request.samples <= 1 &&
 			       a_request.data && a_request.data->pSysMem;
 		}
 
@@ -933,8 +930,8 @@ namespace RenderGraph::Engine::Native
 			}
 			logger::error("[ORG native] {} refused: {}. Request: dimension {}, {}x{}, depth or array {}, mips {}, samples {}, DXGI format {}, usage {}, bind {:#x}, "
 						  "CPU access {:#x}, misc {:#x}{}",
-				a_request.name, a_why, static_cast<int>(a_request.dimension), a_request.width, a_request.height, a_request.depthOrArraySize, a_request.mipLevels,
-				a_request.sampleCount, static_cast<int>(a_request.format), static_cast<int>(a_request.usage), a_request.bindFlags, a_request.cpuAccess,
+				a_request.name, a_why, static_cast<int>(a_request.dimension), a_request.width, a_request.height, a_request.depthOrArraySize, a_request.mips,
+				a_request.samples, static_cast<int>(a_request.format), static_cast<int>(a_request.usage), a_request.bindFlags, a_request.cpuAccess,
 				a_request.miscFlags, a_request.data ? ", with data" : "");
 		}
 
@@ -1098,7 +1095,7 @@ namespace RenderGraph::Engine::Native
 			{
 				if (a_request.usage == D3D11_USAGE_STAGING)
 					return MakeStaging(a_request, false, a_out);
-				if (a_request.sampleCount > 1) {
+				if (a_request.samples > 1) {
 					LogOnce(loggedMultisample, a_request.name, "native multisampled textures are not built");
 					return E_NOTIMPL;
 				}
@@ -1143,47 +1140,26 @@ namespace RenderGraph::Engine::Native
 					return E_INVALIDARG;
 				}
 
-				const bool cube = (a_request.miscFlags & D3D11_RESOURCE_MISC_TEXTURECUBE) != 0;
 				const uint32_t depth = a_request.dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D ? a_request.depthOrArraySize : 1;
 				const uint32_t layers = a_request.dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D ? 1 : a_request.depthOrArraySize;
-				const uint32_t mips = a_request.mipLevels ? a_request.mipLevels : FullMipCount(a_request.width, a_request.height, depth);
+				const uint32_t mips = a_request.MipCount();
 				const bool exempt = IsExemptRequest(a_request);
 				if (!exempt) {
 					std::shared_ptr<NativeResource> owned;
-					if (MakeGraphOwned(a_request, dxgiFormat, format, viewFormat, support, typelessDepth, cube, mips, layers, depth, owned)) {
+					if (MakeGraphOwned(a_request, dxgiFormat, format, viewFormat, support, typelessDepth, mips, layers, depth, owned)) {
 						a_out = std::move(owned);
 						return S_OK;
 					}
 				}
 
-				rhi::ResourceDesc desc{};
-				desc.type = a_request.dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D ? rhi::ResourceType::Texture3D :
-				            a_request.dimension == D3D11_RESOURCE_DIMENSION_TEXTURE1D ? rhi::ResourceType::Texture1D :
-				                                                                       rhi::ResourceType::Texture2D;
-				desc.heapType = rhi::HeapType::DeviceLocal;
-				uint32_t flags = rhi::RF_None;
-				if (a_request.bindFlags & D3D11_BIND_RENDER_TARGET)
-					flags |= rhi::RF_AllowRenderTarget;
-				if (a_request.bindFlags & D3D11_BIND_DEPTH_STENCIL)
-					flags |= rhi::RF_AllowDepthStencil;
-				if (a_request.bindFlags & D3D11_BIND_UNORDERED_ACCESS)
-					flags |= rhi::RF_AllowUnorderedAccess;
-				if (cube)
-					flags |= rhi::RF_TextureCubeCompatible;
-				desc.resourceFlags = static_cast<rhi::ResourceFlags>(flags);
-				desc.debugName = a_request.name.c_str();
-				desc.texture.format = format;
-				desc.texture.width = a_request.width;
-				desc.texture.height = a_request.height;
-				desc.texture.depthOrLayers = static_cast<uint16_t>(depth > 1 ? depth : layers);
-				desc.texture.mipLevels = static_cast<uint16_t>(mips);
-				desc.texture.sampleCount = 1;
+				const auto desc = ::RenderGraph::ImageDescOf(a_request, format, a_request.name.c_str());
 
 				auto record = std::make_shared<NativeResource>();
 				record->name = a_request.name;
 				NoteRequest(*record, a_request);
 				if (Rhi().CreateCommittedResource(desc, record->resource) != rhi::Result::Ok || !record->resource) {
-					LogRefused(a_request, fmt::format("BasicRHI could not create the image (resource format {}, flags {:#x})", static_cast<int>(format), flags));
+					LogRefused(a_request, fmt::format("BasicRHI could not create the image (resource format {}, flags {:#x})", static_cast<int>(format),
+												  static_cast<uint32_t>(desc.resourceFlags)));
 					return E_OUTOFMEMORY;
 				}
 
@@ -1226,7 +1202,7 @@ namespace RenderGraph::Engine::Native
 			 * False when ORG cannot make it as D3D11 asked, and the caller falls back to BasicRHI.
 			 */
 			bool MakeGraphOwned(const TextureRequest& a_request, DXGI_FORMAT a_dxgiFormat, rhi::Format a_format, rhi::Format a_viewFormat, const rhi::FormatSupport& a_support,
-				bool a_typelessDepth, bool a_cube, uint32_t a_mips, uint32_t a_layers, uint32_t a_depth, std::shared_ptr<NativeResource>& a_out)
+				bool a_typelessDepth, uint32_t a_mips, uint32_t a_layers, uint32_t a_depth, std::shared_ptr<NativeResource>& a_out)
 			{
 				// The engine's startup textures stay host-made until the graph is up. The back buffer is graph-owned from stage 3.
 				if (!a_request.beforeGraph && !RenderGraphRuntime::Get().IsActive())
@@ -1254,29 +1230,18 @@ namespace RenderGraph::Engine::Native
 					return false;
 				}
 
-				org::TextureDescription desc{};
-				desc.type = volume ? rhi::ResourceType::Texture3D : rhi::ResourceType::Texture2D;
-				desc.format = a_format;
-				desc.isCubemap = a_cube;
-				desc.arraySize = a_cube ? (std::max)(a_layers / 6, 1u) : a_layers;
-				desc.isArray = a_layers > (a_cube ? 6u : 1u);
-				desc.depth = a_depth;
-				desc.hasSRV = true;
+				::RenderGraph::TextureViews views;
+				views.image = a_format;
 				const rhi::Format depthSrv = depthStencil ? rhi::helpers::ToRHI(DepthSrvFormat(a_request.format)) : rhi::Format::Unknown;
-				desc.srvFormat = depthStencil && depthSrv != rhi::Format::Unknown && depthSrv != a_format ? depthSrv : a_format;
-				desc.hasUAV = unordered;
-				desc.uavFormat = a_format;
-				desc.hasNonShaderVisibleUAV = unordered;
-				desc.hasRTV = renderTarget;
-				desc.rtvFormat = a_format;
-				desc.hasDSV = depthStencil;
-				desc.dsvFormat = a_format;
-				desc.channels = depthStencil ? 1 : 4;
-				desc.allowAlias = false;
-				// Slice-major, as a PixelBuffer reads them.
-				for (uint32_t slice = 0; slice < a_layers; ++slice)
-					for (uint32_t mip = 0; mip < a_mips; ++mip)
-						desc.imageDimensions.push_back({ (std::max)(a_request.width >> mip, 1u), (std::max)(a_request.height >> mip, 1u), 0, 0 });
+				views.srv = depthStencil && depthSrv != rhi::Format::Unknown && depthSrv != a_format ? depthSrv : a_format;
+				if (unordered)
+					views.uav = a_format;
+				if (renderTarget)
+					views.rtv = a_format;
+				if (depthStencil)
+					views.dsv = a_format;
+				views.channels = depthStencil ? 1 : 4;
+				const auto desc = ::RenderGraph::DescribeTexture(a_request, views, ::RenderGraph::ImageEntries::PerSliceAndMip);
 
 				auto record = std::make_shared<NativeResource>();
 				record->name = a_request.name;
@@ -1416,7 +1381,7 @@ namespace RenderGraph::Engine::Native
 				}
 				const uint32_t depth = a_request.dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D ? a_request.depthOrArraySize : 1;
 				const uint32_t layers = a_request.dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D ? 1 : a_request.depthOrArraySize;
-				const uint32_t mips = a_request.mipLevels ? a_request.mipLevels : FullMipCount(a_request.width, a_request.height, depth);
+				const uint32_t mips = a_request.MipCount();
 				auto record = std::make_shared<NativeResource>();
 				record->kind = NativeResource::Kind::Staging;
 				record->name = a_request.name;
@@ -2780,22 +2745,19 @@ namespace RenderGraph::Engine::Native
 
 		HRESULT CreateTexture1D(const D3D11_TEXTURE1D_DESC& a_desc, const D3D11_SUBRESOURCE_DATA* a_data, ID3D11Texture1D** a_out)
 		{
-			TextureRequest request{ D3D11_RESOURCE_DIMENSION_TEXTURE1D, a_desc.Width, 1, a_desc.ArraySize, a_desc.MipLevels, 1, a_desc.Format, a_desc.Usage,
-				a_desc.BindFlags, a_desc.CPUAccessFlags, a_desc.MiscFlags, a_data, "Native::Texture1D" };
+			const TextureRequest request{ ::RenderGraph::TextureShape::Of(a_desc), a_data, "Native::Texture1D" };
 			return MakeTextureHandle(request, a_desc, a_out, &Tripwire::CreateTexture1D);
 		}
 
 		HRESULT CreateTexture2D(const D3D11_TEXTURE2D_DESC& a_desc, const D3D11_SUBRESOURCE_DATA* a_data, ID3D11Texture2D** a_out)
 		{
-			TextureRequest request{ D3D11_RESOURCE_DIMENSION_TEXTURE2D, a_desc.Width, a_desc.Height, a_desc.ArraySize, a_desc.MipLevels, a_desc.SampleDesc.Count,
-				a_desc.Format, a_desc.Usage, a_desc.BindFlags, a_desc.CPUAccessFlags, a_desc.MiscFlags, a_data, "Native::Texture2D" };
+			const TextureRequest request{ ::RenderGraph::TextureShape::Of(a_desc), a_data, "Native::Texture2D" };
 			return MakeTextureHandle(request, a_desc, a_out, &Tripwire::CreateTexture2D);
 		}
 
 		HRESULT CreateTexture3D(const D3D11_TEXTURE3D_DESC& a_desc, const D3D11_SUBRESOURCE_DATA* a_data, ID3D11Texture3D** a_out)
 		{
-			TextureRequest request{ D3D11_RESOURCE_DIMENSION_TEXTURE3D, a_desc.Width, a_desc.Height, a_desc.Depth, a_desc.MipLevels, 1, a_desc.Format, a_desc.Usage,
-				a_desc.BindFlags, a_desc.CPUAccessFlags, a_desc.MiscFlags, a_data, "Native::Texture3D" };
+			const TextureRequest request{ ::RenderGraph::TextureShape::Of(a_desc), a_data, "Native::Texture3D" };
 			return MakeTextureHandle(request, a_desc, a_out, &Tripwire::CreateTexture3D);
 		}
 
@@ -4737,22 +4699,19 @@ namespace RenderGraph::Engine::Native
 		}
 		const auto& shape = record->shape;
 		const bool cube = record->image.viewType == VK_IMAGE_VIEW_TYPE_CUBE || record->image.viewType == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
-		org::TextureDescription desc{};
-		desc.type = shape.dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D ? rhi::ResourceType::Texture3D : rhi::ResourceType::Texture2D;
-		desc.format = shape.viewFormat;
-		desc.hasSRV = true;
+		::RenderGraph::TextureShape texture;
+		texture.dimension = shape.dimension;
+		texture.width = shape.width;
+		texture.height = shape.height;
+		texture.depthOrArraySize = shape.dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D ? shape.depth : shape.layers;
+		texture.mips = shape.mips;
+		texture.miscFlags = cube && shape.layers % 6 == 0 ? D3D11_RESOURCE_MISC_TEXTURECUBE : 0u;
+		::RenderGraph::TextureViews views;
 		const rhi::Format srvFormat = a_srvFormat != DXGI_FORMAT_UNKNOWN ? rhi::helpers::ToRHI(a_srvFormat) : rhi::Format::Unknown;
-		desc.srvFormat = srvFormat != rhi::Format::Unknown ? srvFormat : shape.viewFormat;
-		desc.format = desc.srvFormat;
-		desc.channels = 4;
-		desc.depth = shape.depth;
-		desc.isCubemap = cube && shape.layers % 6 == 0;
-		const std::uint32_t slices = desc.isCubemap ? shape.layers / 6 : shape.layers;
-		desc.isArray = slices > 1;
-		desc.arraySize = slices;
-		// One entry per mip, as an external texture reads them.
-		for (std::uint32_t mip = 0; mip < shape.mips; ++mip)
-			desc.imageDimensions.push_back({ shape.Width(mip), shape.Height(mip), 0, 0 });
+		views.image = srvFormat != rhi::Format::Unknown ? srvFormat : shape.viewFormat;
+		views.srv = views.image;
+		views.channels = 4;
+		auto desc = ::RenderGraph::DescribeTexture(texture, views, ::RenderGraph::ImageEntries::PerMip);
 		desc.initialLayout = rhi::ResourceLayout::ShaderResource;
 		const std::string id = fmt::format("cs.native.texture.{}", record->serial);
 		auto image = ::RenderGraph::ImportDxvkImage(g_device->Rhi(), record->image, id.c_str());
@@ -5060,21 +5019,21 @@ namespace RenderGraph::Engine::Native
 			switch (a_request.dimension) {
 			case D3D11_RESOURCE_DIMENSION_TEXTURE3D:
 				{
-					const D3D11_TEXTURE3D_DESC desc{ a_request.width, a_request.height, a_depth, a_request.mipLevels, a_request.format, D3D11_USAGE_DEFAULT,
+					const D3D11_TEXTURE3D_DESC desc{ a_request.width, a_request.height, a_depth, a_request.mips, a_request.format, D3D11_USAGE_DEFAULT,
 						a_request.bindFlags, 0, a_request.miscFlags };
 					result.copy_from(Tripwire::CreateTexture3D(desc, std::move(options)).get());
 					break;
 				}
 			case D3D11_RESOURCE_DIMENSION_TEXTURE1D:
 				{
-					const D3D11_TEXTURE1D_DESC desc{ a_request.width, a_request.mipLevels, a_layers, a_request.format, D3D11_USAGE_DEFAULT, a_request.bindFlags, 0,
+					const D3D11_TEXTURE1D_DESC desc{ a_request.width, a_request.mips, a_layers, a_request.format, D3D11_USAGE_DEFAULT, a_request.bindFlags, 0,
 						a_request.miscFlags };
 					result.copy_from(Tripwire::CreateTexture1D(desc, std::move(options)).get());
 					break;
 				}
 			default:
 				{
-					const D3D11_TEXTURE2D_DESC desc{ a_request.width, a_request.height, a_request.mipLevels, a_layers, a_request.format, { a_request.sampleCount, 0 },
+					const D3D11_TEXTURE2D_DESC desc{ a_request.width, a_request.height, a_request.mips, a_layers, a_request.format, { a_request.samples, 0 },
 						D3D11_USAGE_DEFAULT, a_request.bindFlags, 0, a_request.miscFlags };
 					result.copy_from(Tripwire::CreateTexture2D(desc, std::move(options)).get());
 					break;
@@ -5086,9 +5045,7 @@ namespace RenderGraph::Engine::Native
 		/** @brief A wrap's request: the texture as D3D11 describes it, with no CPU access. */
 		TextureRequest WrapRequestOf(const DxvkOrgInteropTextureWrap& a_wrap, const D3D11_SUBRESOURCE_DATA* a_data, const char* a_name)
 		{
-			return { static_cast<D3D11_RESOURCE_DIMENSION>(a_wrap.dimension), a_wrap.width, a_wrap.height, (std::max)(a_wrap.depthOrArraySize, 1u),
-				(std::max)(a_wrap.mipLevels, 1u), (std::max)(a_wrap.sampleCount, 1u), static_cast<DXGI_FORMAT>(a_wrap.format), D3D11_USAGE_DEFAULT, a_wrap.bindFlags, 0,
-				a_wrap.miscFlags, a_data, a_name ? a_name : "Native::Wrapped" };
+			return { ::RenderGraph::TextureShape::Of(a_wrap), a_data, a_name ? a_name : "Native::Wrapped" };
 		}
 	}
 
@@ -5118,12 +5075,12 @@ namespace RenderGraph::Engine::Native
 			LogOnce(loggedFormat, request.name, "BasicRHI does not know the format of the image to wrap");
 			return nullptr;
 		}
-		if (!NativeState::FillImage(*record, a_image, request, dxgiFormat, format, support, request.mipLevels, layers, depth, VK_IMAGE_LAYOUT_GENERAL)) {
+		if (!NativeState::FillImage(*record, a_image, request, dxgiFormat, format, support, request.mips, layers, depth, VK_IMAGE_LAYOUT_GENERAL)) {
 			LogOnce(loggedDescribe, request.name, "BasicRHI did not describe the image to wrap");
 			return nullptr;
 		}
 		// Zeroed when there is no data, as DXVK's wrap does. A deferred wrap leaves both to the graph (WrapFlags::DeferInitialize).
-		if (!deferred && !g_device->Initialize(*record, a_image, request, format, request.mipLevels, layers, depth)) {
+		if (!deferred && !g_device->Initialize(*record, a_image, request, format, request.mips, layers, depth)) {
 			LogOnce(loggedInitialize, request.name, "the image to wrap could not be moved into GENERAL or given its contents");
 			return nullptr;
 		}
@@ -5180,7 +5137,7 @@ namespace RenderGraph::Engine::Native
 			return nullptr;
 		}
 		// The record describes the texture's image as a tracked texture's does: GENERAL, the layout ORG's ledger names Common.
-		if (!NativeState::FillImage(*record, a_texture->GetAPIResource(), request, dxgiFormat, format, support, request.mipLevels, layers, depth,
+		if (!NativeState::FillImage(*record, a_texture->GetAPIResource(), request, dxgiFormat, format, support, request.mips, layers, depth,
 				VK_IMAGE_LAYOUT_GENERAL)) {
 			LogOnce(loggedDescribe, request.name, "BasicRHI did not describe the ORG texture to wrap");
 			return nullptr;
@@ -5197,7 +5154,7 @@ namespace RenderGraph::Engine::Native
 		if (!deferred) {
 			// Registered as owned so the first contents go through the ledger. The caller registers it again with its slot.
 			NoteOwnedImage(*record);
-			if (!g_device->InitializeTracked(*record, request, format, request.mipLevels, layers, depth)) {
+			if (!g_device->InitializeTracked(*record, request, format, request.mips, layers, depth)) {
 				LogOnce(loggedInitialize, request.name, "the ORG texture's first layout could not be written");
 				return nullptr;
 			}
