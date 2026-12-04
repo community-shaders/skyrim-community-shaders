@@ -30,6 +30,7 @@ struct TerrainHelper;
 struct TerrainShadows;
 struct TreeWind;
 struct UnifiedWater;
+struct VolumetricFire;
 struct VolumetricLighting;
 class ViewAtmosphere;
 struct WaterEffects;
@@ -128,6 +129,7 @@ namespace globals
 		extern TerrainShadows terrainShadows;
 		extern TreeWind treeWind;
 		extern UnifiedWater unifiedWater;
+		extern VolumetricFire volumetricFire;
 		extern VolumetricLighting volumetricLighting;
 		extern ViewAtmosphere viewAtmosphere;
 		extern WaterEffects waterEffects;
