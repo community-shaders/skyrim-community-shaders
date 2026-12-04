@@ -1002,22 +1002,17 @@ struct ORGExponentialHeightFog::Impl
 	}
 
 	/** @brief Mode 9's clears of each volume's histories and the textures copied into them, to zero, every run. Nothing gates them. */
-	static void AddClears(std::vector<FrameAnchors::PassDesc>& a_passes, const std::shared_ptr<const FogState>& a_state, std::string_view a_prefix,
-		std::int32_t& a_order)
+	static void AddClears(RenderGraph::AnchorPasses::Builder& a_passes, const std::shared_ptr<const FogState>& a_state)
 	{
 		constexpr std::array<const char*, 4> names{ "scattering", "scattering-history", "depth", "depth-history" };
 		for (const bool isFar : { false, true }) {
 			if (isFar && !a_state->shape.observed.farEnabled)
 				continue;
 			for (std::uint32_t i = 0; i < names.size(); ++i)
-				a_passes.push_back({ .name = std::format("{}.{}debug-clear-{}", a_prefix, isFar ? "far." : "near.", names[i]),
-					.anchor = FrameAnchors::Anchor::Prepass,
-					.order = a_order++,
-					.kind = FrameAnchors::PassKind::Compute,
-					.make = [a_state, isFar, i] {
-						const auto& textures = isFar ? a_state->textures->farVolume : a_state->textures->nearVolume;
-						return RenderGraph::AnchorPasses::MakeClear(RenderGraph::AnchorPasses::ClearOf("debug-clear", *textures.Cleared()[i]));
-					} });
+				a_passes.Add(std::format("{}debug-clear-{}", isFar ? "far." : "near.", names[i]), FrameAnchors::PassKind::Compute, [a_state, isFar, i] {
+					const auto& textures = isFar ? a_state->textures->farVolume : a_state->textures->nearVolume;
+					return RenderGraph::AnchorPasses::MakeClear(RenderGraph::AnchorPasses::ClearOf("debug-clear", *textures.Cleared()[i]));
+				});
 		}
 	}
 
@@ -1034,14 +1029,14 @@ struct ORGExponentialHeightFog::Impl
 		auto& client = a_client;
 		client.id = kClientId;
 		const std::shared_ptr<const FogState> shared = built;
-		std::int32_t order = kOrder;
-		const auto add = [&](std::string a_name, FrameAnchors::PassKind a_kind, std::function<std::shared_ptr<org::RenderPass>()> a_make) {
-			client.passes.push_back({ .name = "cs.exp-height-fog." + std::move(a_name), .anchor = FrameAnchors::Anchor::Prepass, .order = order++, .kind = a_kind, .make = std::move(a_make) });
+		RenderGraph::AnchorPasses::Builder passes(FrameAnchors::Anchor::Prepass, kClientId, kOrder);
+		const auto add = [&](std::string_view a_name, FrameAnchors::PassKind a_kind, std::function<std::shared_ptr<org::RenderPass>()> a_make) {
+			passes.Add(a_name, a_kind, std::move(a_make));
 		};
 		add("upload", FrameAnchors::PassKind::Copy, [shared] { return std::make_shared<UploadPass>(shared); });
 		const auto& observedShape = a_shape.observed;
 		if (observedShape.temporal && ORGExponentialHeightFog::Debug() == 9)
-			AddClears(client.passes, shared, "cs.exp-height-fog", order);
+			AddClears(passes, shared);
 		const auto addVolume = [&](bool a_far) {
 			const std::string volume = a_far ? "far." : "near.";
 			constexpr std::array<std::pair<Step, const char*>, 4> steps{ { { Step::Depth, "depth" }, { Step::Material, "material" },
@@ -1058,6 +1053,7 @@ struct ORGExponentialHeightFog::Impl
 			addVolume(true);
 		else
 			add("far.clear", FrameAnchors::PassKind::Compute, [shared] { return std::make_shared<ClearPass>(shared); });
+		client.passes = passes.Take();
 		client.registerResources = [shared](org::RenderGraph& a_graph) {
 			shared->textures->nearVolume.Register(a_graph);
 			shared->textures->farVolume.Register(a_graph);
@@ -1147,11 +1143,11 @@ bool ORGExponentialHeightFog::Prepass()
 	inputs.depth = true;
 
 	LatchData data{};
-	const bool hasShadowLight = globals::deferred && globals::deferred->GetDirectionalShadowLightData(data.directionalShadow);
-	// Null unless this frame drew the shadow mask, as the D3D11 path reads it.
-	auto* directionalShadowMap = globals::deferred ? globals::deferred->GetDirectionalShadowMap() : nullptr;
-	if (directionalShadowMap && hasShadowLight) {
-		seen.inputs[kDirectionalShadowMap] = ImportDepthView(directionalShadowMap, "cs.exp-height-fog.directional-shadow-map");
+	// The map is null unless this frame drew the shadow mask, as the D3D11 path reads it.
+	const auto shadow = Deferred::LatchDirectionalShadow();
+	data.directionalShadow = shadow.light;
+	if (shadow.map) {
+		seen.inputs[kDirectionalShadowMap] = ImportDepthView(shadow.map, "cs.exp-height-fog.directional-shadow-map");
 		if (!seen.inputs[kDirectionalShadowMap])
 			Fatal("the directional shadow map cannot be imported");
 		inputs.directionalShadow = true;

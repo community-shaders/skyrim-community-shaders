@@ -726,15 +726,10 @@ struct ORGVolumetricLighting::Impl
 		auto* twin = made->volume.get();
 		const std::shared_ptr<const VLRegistration> shared = made;
 		a_client.id = kClientId;
-		std::int32_t order = 0;
-		const auto add = [&](std::string a_name, FrameAnchors::PassKind a_kind, std::function<std::shared_ptr<org::RenderPass>()> a_make) {
+		AnchorPasses::Builder passes(kAnchor, kClientId, 0);
+		const auto add = [&](std::string_view a_name, FrameAnchors::PassKind a_kind, std::function<std::shared_ptr<org::RenderPass>()> a_make) {
 			// Gated so the anchor can run in a frame phase. A copy skips at execution when its entry is closed.
-			a_client.passes.push_back({ .name = fmt::format("{}.{}", kClientId, a_name),
-				.anchor = kAnchor,
-				.order = order++,
-				.kind = a_kind,
-				.make = std::move(a_make),
-				.atExecution = a_kind == FrameAnchors::PassKind::Copy });
+			passes.Add(a_name, a_kind, std::move(a_make), a_kind == FrameAnchors::PassKind::Copy);
 		};
 		add("noise", FrameAnchors::PassKind::Compute, [this, shared] {
 			return MakeStep(*shared, kNoiseEntry, "noise", [&](AnchorPasses::Builder& a_builder) {
@@ -839,6 +834,7 @@ struct ORGVolumetricLighting::Impl
 					.gate = kDepthCopyEntry });
 			});
 		});
+		a_client.passes = passes.Take();
 		a_client.registerResources = [fixedState = fixed, shared](org::RenderGraph& a_graph) {
 			fixedState->noiseVolume->Register(a_graph);
 			RenderGraph::Frame::RegisterTransients(a_graph, { shared->volume.get() });

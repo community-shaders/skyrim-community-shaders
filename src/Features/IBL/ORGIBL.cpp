@@ -26,7 +26,6 @@ ORGIBL::~ORGIBL() = default;
 #include <OpenRenderGraph/GraphHost.h>
 #include <Render/OwnedDescriptorBinding.h>
 #include <Render/RenderGraph/RenderGraph.h>
-#include <RenderPasses/Base/TypedRenderGraphPass.h>
 #include <Resources/ExternalTextureResource.h>
 
 namespace
@@ -57,23 +56,9 @@ namespace
 		ShaderBindings::Handle envTexture, iblTexture, linearSampler;
 	};
 
-	// A cubemap into a 3x1 SH texture, one 16x16 group.
-	struct ProjectBindings
-	{
-		org::DeclaredViewToken source, target;
-	};
-
 	// The environment's projection or clear, then the sky's. Every commit opens both.
 	constexpr std::uint32_t kEnvEntry = 0;
 	constexpr std::uint32_t kSkyEntry = 1;
-
-	struct ProjectFrame
-	{
-		std::shared_ptr<const ComputeProgram> program;
-		ShaderBindings::Handle sampler = 0;
-		std::shared_ptr<const RenderGraph::RunGate> gate;
-		std::uint32_t entry = 0;
-	};
 
 	/** @brief An import, or another feature's published texture by id. */
 	struct Source
@@ -93,49 +78,6 @@ namespace
 		bool envPublished = false;  // Dynamic Cubemaps' cubemap is a published graph texture
 
 		bool operator==(const ClientKey&) const = default;
-	};
-
-	class ProjectPass final : public org::TypedRenderGraphPass<ProjectPass, ProjectFrame, ProjectBindings>
-	{
-	public:
-		ProjectPass(std::shared_ptr<const ComputeProgram> a_program, ShaderBindings::Handle a_sampler, Source a_source, std::shared_ptr<org::Resource> a_target,
-			std::shared_ptr<const RenderGraph::RunGate> a_gate, std::uint32_t a_entry) :
-			program(std::move(a_program)), sampler(a_sampler), source(std::move(a_source)), target(std::move(a_target)), gate(std::move(a_gate)), entry(a_entry) {}
-
-		ProjectBindings Declare(org::PassBuilder& a_builder)
-		{
-			a_builder.PreferQueue(org::QueueKind::Graphics);
-			// A cube view of mip 0, as the D3D11 path samples it.
-			if (source.resource)
-				return { a_builder.ShaderResource(source.resource).View(), a_builder.UnorderedAccess(target).View() };
-			const org::SrvView cube{ .variant = static_cast<std::uint32_t>(org::SRVViewType::TextureCube) };
-			return { a_builder.ShaderResource(org::ResourceIdentifier(source.published), cube).View(), a_builder.UnorderedAccess(target).View() };
-		}
-
-		void Revision(std::vector<std::uint64_t>& a_out) const
-		{
-			FrameAnchors::RevisionOf(a_out, program.get(), source.resource.Key());
-			a_out.push_back(std::hash<std::string_view>{}(source.published));
-			FrameAnchors::RevisionOf(a_out, target.get());
-		}
-
-		ProjectFrame Prepare(const ProjectBindings&, const org::PassPrepareContext&) const { return { program, sampler, gate, entry }; }
-
-		static void Record(const ProjectBindings& a_bindings, const ProjectFrame& a_frame, org::PassRecordContext& a_recording)
-		{
-			if (!a_frame.program)
-				return;
-			const DiffuseIBLBlock block{ a_recording.Index(a_bindings.source), a_recording.Index(a_bindings.target), a_frame.sampler };
-			a_frame.gate->Dispatch(a_recording, *a_frame.program, ShaderBindings::Data(block), a_frame.entry);
-		}
-
-	private:
-		std::shared_ptr<const ComputeProgram> program;
-		ShaderBindings::Handle sampler;
-		Source source;
-		std::shared_ptr<org::Resource> target;
-		std::shared_ptr<const RenderGraph::RunGate> gate;
-		std::uint32_t entry = 0;
 	};
 }
 
@@ -158,28 +100,29 @@ struct ORGIBL::Impl
 		const Source envSource{ {}, a_key.envPublished ? ORGDynamicCubemaps::kEnvId : std::string_view{} };
 		if (a_key.sky && !skySource.resource)
 			logger::warn("[ORG] IBL: the engine's reflection cubemap cannot be imported; the sky SH is zero");
-		auto makePass = [program = program.Get(), sampler = sampler.Index(), gate = gate](bool a_env, Source a_source,
-							GraphResources::Texture2D* a_target) -> std::shared_ptr<org::RenderPass> {
-			const std::uint32_t entry = a_env ? kEnvEntry : kSkyEntry;
-			if (!a_source)
-				return RenderGraph::AnchorPasses::MakeClear(RenderGraph::AnchorPasses::ClearOf("cs.ibl.clear", *a_target, {}, entry), gate);
-			return std::make_shared<ProjectPass>(program, sampler, a_source, a_target->Graph(), gate, entry);
-		};
 		a_client.id = kClientId;
-		// A projection dispatches through its entry. A clear records at execution and skips a closed run.
-		// The D3D11 path also skips the environment unless the DALC mode reads it, and the last values stay.
+		// Each projects a cubemap into a 3x1 SH texture, one 16x16 group through its entry, or clears it without a source (recorded
+		// at execution, skipping a closed run). The D3D11 path also skips the environment unless the DALC mode reads it, and the
+		// last values stay.
+		using namespace RenderGraph::AnchorPasses;
+		Builder builder(FrameAnchors::Anchor::Prepass, kClientId, a_key.environment ? 0 : 1, {}, gate);
+		const auto add = [&](const char* a_name, std::uint32_t a_entry, const Source& a_source, const GraphResources::Texture2D& a_target) {
+			if (!a_source) {
+				builder.Add(ClearOf(a_name, a_target, {}, a_entry));
+				return;
+			}
+			// A cube view of mip 0, as the D3D11 path samples it.
+			builder.Add(Dispatch{ .name = a_name,
+				.program = program.Get(),
+				.bindings = { a_source.resource ? Bind::Srv(a_source.resource) :
+				                                  Bind::Published(a_source.published, static_cast<std::uint32_t>(org::SRVViewType::TextureCube)),
+					Bind::Uav(a_target), Bind::Handle(sampler.Index()) },
+				.gate = a_entry });
+		};
 		if (a_key.environment)
-			a_client.passes.push_back({ .name = "cs.ibl.env-sh",
-				.anchor = FrameAnchors::Anchor::Prepass,
-				.kind = FrameAnchors::PassKind::Compute,
-				.make = [makePass, envSource, target = env.get()] { return makePass(true, envSource, target); },
-				.atExecution = true });
-		a_client.passes.push_back({ .name = "cs.ibl.sky-sh",
-			.anchor = FrameAnchors::Anchor::Prepass,
-			.order = 1,
-			.kind = FrameAnchors::PassKind::Compute,
-			.make = [makePass, skySource, target = sky.get()] { return makePass(false, skySource, target); },
-			.atExecution = true });
+			add("env-sh", kEnvEntry, envSource, *env);
+		add("sky-sh", kSkyEntry, skySource, *sky);
+		a_client.passes = builder.TakeOrFatal(ORGIBL::kName);
 		a_client.gates = { gate };
 		a_client.commit = [gate = gate](const FrameAnchors::Point&) {
 			gate->OpenDispatch(kEnvEntry, 1);

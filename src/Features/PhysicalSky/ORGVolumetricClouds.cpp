@@ -1346,12 +1346,13 @@ void ORGVolumetricClouds::Stage(PhysicalSky& a_feature, const Frame& a_frame)
 	// The AP shadow's inputs, as RenderVolumetricClouds binds them for the main view (t7, t36, t37, t98).
 	CloudShadowLight light{};
 	if (!globals::state->isMapMenuOpen) {
-		const bool hasLight = globals::deferred && globals::deferred->GetDirectionalShadowLightData(light.light);
-		light.lightCount = hasLight ? 1u : 0u;
-		if (auto* shadowMap = globals::deferred ? globals::deferred->GetDirectionalShadowMap() : nullptr; shadowMap) {
-			seen.shadowDepth = FrameAnchors::EngineDepthOf(shadowMap);
+		const auto shadow = Deferred::LatchDirectionalShadow();
+		light.light = shadow.light;
+		light.lightCount = shadow.lit ? 1u : 0u;
+		if (shadow.map) {
+			seen.shadowDepth = FrameAnchors::EngineDepthOf(shadow.map);
 			if (seen.shadowDepth == UINT32_MAX)
-				seen.shadowOther.copy_from(shadowMap);
+				seen.shadowOther.copy_from(shadow.map);
 		}
 		auto& terrainShadows = globals::features::terrainShadows;
 		if (terrainShadows.IsShadowMapReady() && terrainShadows.texShadowHeight &&

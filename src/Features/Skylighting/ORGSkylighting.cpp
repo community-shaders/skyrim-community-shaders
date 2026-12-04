@@ -203,85 +203,6 @@ namespace
 		bool operator==(const CascadesSeen& a_other) const { return depth == a_other.depth && other.get() == a_other.other.get(); }
 	};
 
-	struct ProbeBindings
-	{
-		SharedConstants::Bindings shared;
-		org::DeclaredViewToken occlusion, shadowCascades, esramShadows, zenith;
-		std::array<org::DeclaredViewToken, kVolumes> volumes;
-	};
-
-	struct ProbeFrame
-	{
-		std::shared_ptr<const ComputeProgram> program;
-		std::shared_ptr<const org::LatchBlock> latch;
-		std::shared_ptr<const RenderGraph::RunGate> gate;
-		ShaderBindings::Handle sampler = 0;
-	};
-
-	/** @brief The commit opens it on frames that update. */
-	class UpdateProbesPass final : public org::TypedRenderGraphPass<UpdateProbesPass, ProbeFrame, ProbeBindings>
-	{
-	public:
-		// At the build, on the render thread. The volumes are declared through their slots, so a new version needs no build.
-		UpdateProbesPass(const Resources& a_resources, const Imports& a_imports) :
-			occlusion(a_imports.occlusion), shadowCascades(a_imports.shadowCascades), esramShadows(a_imports.esramShadows), zenith(a_resources.zenith)
-		{
-			for (std::size_t i = 0; i < kVolumes; ++i)
-				volumes[i] = RenderGraph::AnchorPasses::TextureOf(*a_resources.volumes[i]);
-			frame.program = a_resources.program.Get();
-			frame.latch = a_resources.latch;
-			frame.gate = a_resources.gate;
-			frame.sampler = a_resources.sampler.Index();
-		}
-
-		ProbeBindings Declare(org::PassBuilder& a_builder)
-		{
-			a_builder.PreferQueue(org::QueueKind::Graphics);
-			ProbeBindings bindings{};
-			bindings.shared = SharedConstants::Declare(a_builder);
-			bindings.occlusion = a_builder.ShaderResource(occlusion).View();
-			// The shader reads the cascades as one Texture2DArray, so use the whole-array view.
-			const org::SrvView wholeArray{ .variant = static_cast<std::uint32_t>(org::SRVViewType::Texture2DArrayFull) };
-			bindings.shadowCascades = a_builder.ShaderResource(shadowCascades, wholeArray).View();
-			bindings.esramShadows = a_builder.ShaderResource(esramShadows, wholeArray).View();
-			bindings.zenith = a_builder.ShaderResource(zenith).View();
-			for (std::size_t i = 0; i < kVolumes; ++i)
-				bindings.volumes[i] = a_builder.UnorderedAccess(volumes[i]).View();
-			return bindings;
-		}
-
-		// Per-frame values are latched and gated, so the recording depends only on these.
-		void Revision(std::vector<std::uint64_t>& a_out) const
-		{
-			FrameAnchors::RevisionOf(a_out, frame.program.get(), frame.latch.get(), frame.gate.get());
-			a_out.push_back(frame.sampler);
-		}
-
-		ProbeFrame Prepare(const ProbeBindings&, const org::PassPrepareContext&) const { return frame; }
-
-		static void Record(const ProbeBindings& a_bindings, const ProbeFrame& a_frame, org::PassRecordContext& a_recording)
-		{
-			if (!a_frame.program)
-				return;
-			UpdateProbesBlock block{};
-			block.shared = SharedConstants::Index(a_recording, a_bindings.shared);
-			block.occlusion = a_recording.Index(a_bindings.occlusion);
-			block.shadowCascades = a_recording.Index(a_bindings.shadowCascades);
-			block.esramShadows = a_recording.Index(a_bindings.esramShadows);
-			block.zenith = a_recording.Index(a_bindings.zenith);
-			for (std::size_t i = 0; i < kVolumes; ++i)
-				block.volumes[i] = a_recording.Index(a_bindings.volumes[i]);
-			block.comparisonSampler = a_frame.sampler;
-			block.shadows = ShaderBindings::LatchOf(*a_frame.latch, a_recording.Run());
-			a_frame.gate->Dispatch(a_recording, *a_frame.program, ShaderBindings::Data(block), kUpdateEntry);
-		}
-
-	private:
-		FrameAnchors::Texture occlusion, shadowCascades, esramShadows, zenith;
-		std::array<FrameAnchors::Texture, kVolumes> volumes;
-		ProbeFrame frame;
-	};
-
 	struct ClearBindings
 	{
 		org::DeclaredViewToken depth;
@@ -403,15 +324,22 @@ struct ORGSkylighting::Impl
 	{
 		namespace AnchorPasses = RenderGraph::AnchorPasses;
 		// The zenith copy, then the update at -1, before IBL. The clear at 0 touches nothing IBL uses.
-		AnchorPasses::Builder builder(FrameAnchors::Anchor::Prepass, kClientId, -2, {}, resources->gate);
+		AnchorPasses::Builder builder(FrameAnchors::Anchor::Prepass, kClientId, -2, resources->latch, resources->gate);
 		// The zenith frame's map, copied before the update reads it and before the clear empties it. A gate, not a revision.
 		const auto& occlusionTwin = *OcclusionTwin();
 		auto zenithCopy = AnchorPasses::CopyOf("copy-zenith", occlusionTwin, *ZenithTwin(), occlusionTwin.Desc().Width, occlusionTwin.Desc().Height);
 		zenithCopy.gate = kZenithEntry;
 		builder.Add(std::move(zenithCopy));
-		builder.Add("update-probes", FrameAnchors::PassKind::Compute, [resources = resources, a_imports]() -> std::shared_ptr<org::RenderPass> {
-			return std::make_shared<UpdateProbesPass>(*resources, a_imports);
-		});  // counts from the gate's update entry
+		// The commit opens it on frames that update. The volumes are declared through their slots, so a new version needs no build.
+		// The shader reads the cascades as one Texture2DArray, so they take the whole-array view.
+		using AnchorPasses::Bind;
+		std::vector<Bind> probeBindings{ Bind::Shared(), Bind::Srv(a_imports.occlusion), Bind::SrvArray(a_imports.shadowCascades),
+			Bind::SrvArray(a_imports.esramShadows), Bind::Srv(resources->zenith) };
+		for (const auto& volume : resources->volumes)
+			probeBindings.push_back(Bind::Uav(*volume));
+		probeBindings.push_back(Bind::Handle(resources->sampler.Index()));
+		probeBindings.push_back(Bind::Latch(0));
+		builder.Add(AnchorPasses::Dispatch{ .name = "update-probes", .program = resources->program.Get(), .bindings = std::move(probeBindings), .gate = kUpdateEntry });
 		// Left out without a twin or program.
 		builder.Add("clear-occlusion", FrameAnchors::PassKind::Render, [resources = resources]() -> std::shared_ptr<org::RenderPass> {
 			auto map = ORGSkylighting::Get().OcclusionMap();
