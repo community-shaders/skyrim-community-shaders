@@ -353,7 +353,7 @@ namespace
 		ImGui::TableNextColumn();
 		ImGui::TextUnformatted(preset->version.c_str());
 		ImGui::TableNextColumn();
-		ImGui::TextUnformatted(preset->path.string().c_str());
+		ImGui::TextUnformatted(Util::PathHelpers::ToUtf8(preset->path).c_str());
 		ImGui::EndTable();
 	}
 

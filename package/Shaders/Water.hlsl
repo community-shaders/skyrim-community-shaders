@@ -1245,7 +1245,7 @@ PS_OUTPUT main(PS_INPUT input)
 		lightColorMul = pow(lightColorMul, TransferFunctions::GAME_GAMMA);
 #					endif
 		float LdotN = saturate(dot(lightDirection, normal));
-		float3 lightColor = (Color::PointLight(LightColor[lightIndex].xyz) * pow(LdotN, FresnelRI.z)) * lightColorMul;
+		float3 lightColor = (Color::PointLight(LightColor[lightIndex].xyz) * (FresnelRI.z > 0.0 ? pow(LdotN, FresnelRI.z) : 1.0)) * lightColorMul;
 		finalColor += lightColor;
 	}
 #				endif
@@ -1328,7 +1328,7 @@ PS_OUTPUT main(PS_INPUT input)
 			float3 H = normalize(normalizedLightDirection - viewDirection);
 			float HdotN = saturate(dot(H, normal));
 
-			float3 lightColor = Color::PointLight(light.color.xyz) * pow(HdotN, FresnelRI.z) * light.fade * intensityMultiplier;
+			float3 lightColor = Color::PointLight(light.color.xyz) * (FresnelRI.z > 0.0 ? pow(HdotN, FresnelRI.z) : 1.0) * light.fade * intensityMultiplier;
 
 			// Water lights only with its narrow specular lobe, which a lamp's reflection fills on a few pixels: the local
 			// shadow (a filtered cube map lookup) is only read where the lobe adds something.

@@ -618,6 +618,10 @@ void PhysicalSky::SetupVolumetricResources()
 	texLightningCubeHistory = createCube(kVolCubeSize, DXGI_FORMAT_R16G16_FLOAT, "PhysicalSky::LightningCubeHistory");
 	texLightningCubeLum = createCube(kVolCubeSize, DXGI_FORMAT_R16G16B16A16_FLOAT, "PhysicalSky::LightningCubeRadiance");
 	texVolCubeStormMotion = createCube(kVolCubeSize / 4u, DXGI_FORMAT_R16G16B16A16_FLOAT, "PhysicalSky::VolCubeStormMotion");
+	constexpr UINT kCubeTraceTexels = (kVolCubeSize / 4u) * (kVolCubeSize / 4u) * 6u;
+	cloudReflectionLower = eastl::make_unique<StructuredBuffer>(StructuredBufferDesc<CloudReflectionLayer>(kCubeTraceTexels, true, false),
+		kCubeTraceTexels, "PhysicalSky::CloudReflectionLower");
+	cloudReflectionLower->CreateUAV();
 	for (auto* texture : { texLightningTrace.get(), texLightningCubeTrace.get(), texLightningCubeMask.get(), texLightningCubeHistory.get(), texLightningCubeLum.get() })
 		context->ClearUnorderedAccessViewFloat(texture->uav.get(), kClearLuminance);
 	lightning.SetupResources();
@@ -847,6 +851,7 @@ void PhysicalSky::CompileVolumetricShaders()
 		ShaderInfo{ &csCloudShadowMeanVolcanic, "Volumetrics.cs.hlsl", { { "VOLCANIC_STORMS_ONLY", "" } }, "buildCloudShadowMean" },
 		ShaderInfo{ &csCloudShadowMeanVoxel, "Volumetrics.cs.hlsl", { { "CLOUD_VOXELS", "" } }, "buildCloudShadowMean" },
 		ShaderInfo{ &csVolCubemap, "Volumetrics.cs.hlsl", { { "CLOUD_REFLECTION", "" } }, "renderCubemap" },
+		ShaderInfo{ &csVolCubemapUpper, "Volumetrics.cs.hlsl", { { "CLOUD_REFLECTION", "" } }, "renderCubemapUpper" },
 		ShaderInfo{ &csCloudCrossSection, "CloudCrossSection.cs.hlsl", {} },
 		ShaderInfo{ &csLightningQuery, "Volumetrics.cs.hlsl", { { "CLOUD_VOXELS", "" } }, "findLightningSource" },
 		ShaderInfo{ &csLightningComposite, "Volumetrics.cs.hlsl", { { "CLOUD_VOXELS", "" } }, "compositeLightning" },
@@ -1404,16 +1409,40 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 		                     cloudStormManager.VolcanicOnly() ? csVolShadowVolcanic.get() :
 		                                                        csVolShadowVolume.get();
 		context->CSSetShader(shadowShader, nullptr, 0);
+
+		// Half-rate march: texShadowVolumeRaw persists and the resample below blends it into
+		// history at 10% per frame, so reusing last frame's grid is invisible. March anyway
+		// whenever the voxels' meaning changed, or the reused grid would be misplaced.
+		const auto camera = globals::game::frameBufferCached.GetCameraPosAdjust();
+		const float cellSize = shadowRangeGu / kShadowVolW;  // Mirrors CloudShadowVolume::GridCenter (W == H)
+		static_assert(kShadowVolW == kShadowVolH);
+		const ShadowVolumeKey key{
+			.cellX = static_cast<int64_t>(std::floor(camera.x / cellSize)),
+			.cellY = static_cast<int64_t>(std::floor(camera.y / cellSize)),
+			// Same x, then y, then z tie-break as renderShadowColumns and renderShadowVolume.
+			.axis = std::abs(ray_px_dir.x) == dir_max_component ? 0u : (std::abs(ray_px_dir.y) == dir_max_component ? 1u : 2u),
+			.bottom = cloudData.shadowVolumeBottom,
+			.top = cloudData.shadowVolumeTop,
+			.range = shadowRangeGu,
+			.shader = shadowShader,
+		};
+		const bool rebuild = !volMainHistoryValid || key != shadowVolumeKey;
+		const bool march = rebuild || !shadowVolumeMarchedLastFrame;
+		shadowVolumeMarchedLastFrame = march;
+
 		globals::profiler->BeginPass("PhysicalSky::VolumetricShadowVolume");
-		if (serialColumns) {
-			const uint32_t columnsY = horizontal ? kShadowVolD : kShadowVolH;
-			context->Dispatch((kShadowVolW + 7u) / 8u, (columnsY + 7u) / 8u, 1);
-		} else if (horizontal) {
-			context->Dispatch(kShadowVolW, kShadowVolD, 1);
-		} else {
-			constexpr uint32_t columnsPerGroup = kShadowVolW / kShadowVolD;
-			static_assert(kShadowVolW % kShadowVolD == 0);
-			context->Dispatch(kShadowVolW / columnsPerGroup, kShadowVolH, 1);
+		if (march) {
+			if (serialColumns) {
+				const uint32_t columnsY = horizontal ? kShadowVolD : kShadowVolH;
+				context->Dispatch((kShadowVolW + 7u) / 8u, (columnsY + 7u) / 8u, 1);
+			} else if (horizontal) {
+				context->Dispatch(kShadowVolW, kShadowVolD, 1);
+			} else {
+				constexpr uint32_t columnsPerGroup = kShadowVolW / kShadowVolD;
+				static_assert(kShadowVolW % kShadowVolD == 0);
+				context->Dispatch(kShadowVolW / columnsPerGroup, kShadowVolH, 1);
+			}
+			shadowVolumeKey = key;
 		}
 		ID3D11UnorderedAccessView* nullUav = nullptr;
 		context->CSSetUnorderedAccessViews(0, 1, &nullUav, nullptr);
@@ -1908,10 +1937,16 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 		auto* stormMotionOutput = texVolCubeStormMotion->uav.get();
 		context->CSSetUnorderedAccessViews(7, 1, &stormMotionOutput, nullptr);
 		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
+		auto* lowerLayer = cloudReflectionLower->UAV();
+		context->CSSetUnorderedAccessViews(4, 1, &lowerLayer, nullptr);
 		context->CSSetShader(voxelActive ? csVolCubemapVoxel.get() : (cloudStormManager.VolcanicOnly() && csVolCubemapVolcanic ? csVolCubemapVolcanic.get() : csVolCubemap.get()), nullptr, 0);
 		globals::profiler->BeginPass("PhysicalSky::VolumetricCubemap");
 		context->Dispatch(kVolCubeSize / 4u, kVolCubeSize / 4u, 6);
+		context->CSSetShader(csVolCubemapUpper.get(), nullptr, 0);
+		context->Dispatch(kVolCubeSize / 4u, kVolCubeSize / 4u, 6);
 		globals::profiler->EndPass();
+		lowerLayer = nullptr;
+		context->CSSetUnorderedAccessViews(4, 1, &lowerLayer, nullptr);
 		context->CSSetShaderResources(54, 1, nullTemporalSrvs);
 		stormMotionOutput = nullptr;
 		context->CSSetUnorderedAccessViews(7, 1, &stormMotionOutput, nullptr);

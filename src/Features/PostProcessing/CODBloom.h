@@ -40,6 +40,7 @@ struct CODBloom : public PostProcessFeature
 	winrt::com_ptr<ID3D11SamplerState> colorSampler = nullptr;
 
 	std::unique_ptr<Texture2D> texBloom = nullptr;
+	uint mipCount = s_BloomMips;
 	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, s_BloomMips> texBloomMipSRVs = { nullptr };
 	std::array<winrt::com_ptr<ID3D11RenderTargetView>, s_BloomMips> texBloomMipRTVs = { nullptr };
 

@@ -664,11 +664,12 @@ namespace WetnessEffects
 		                      SharedData::wetnessEffectsSettings.EnableWallRain &&
 		                      SharedData::wetnessEffectsSettings.WallRainDensity > 0.0;
 		float impactCoverage = wallRainActive ? smoothstep(0.5, 0.9, vertexNormal.z) : 1.0;
+		const float impactOcclusionCutoff = 0.5;
 		bool shouldCalculateRaindrops = (vertexNormal.z > 0.0) &&
 		                                (impactCoverage > 0.0) &&
 		                                (SharedData::wetnessEffectsSettings.Raining > 0.0) &&
 		                                (SharedData::wetnessEffectsSettings.EnableRaindropFx) &&
-		                                (wetnessOcclusion > 0.5) && (calculateRipples || calculateSplashes);
+		                                (wetnessOcclusion > impactOcclusionCutoff) && (calculateRipples || calculateSplashes);
 
 		[branch] if (shouldCalculateRaindrops)
 		{
@@ -707,6 +708,13 @@ namespace WetnessEffects
 			state.glossinessSpecular *= shoreFactor;
 		}
 
+		// Rain-flow beads stay off the surface splashes cover, fading back in below the splash occlusion cutoff so
+		// they do not snap there. Ripples need no term: standing water in beadCoverage already removes the beads.
+		bool splashesVisible = calculateSplashes && SharedData::wetnessEffectsSettings.SplashesStrength > 0.0 &&
+		                       SharedData::wetnessEffectsSettings.RaindropChance > 0.0;
+		float splashOcclusionFade = smoothstep(impactOcclusionCutoff * 0.5, impactOcclusionCutoff, wetnessOcclusion);
+		float impactSurfaceCoverage = splashesVisible ? impactCoverage * splashOcclusionFade : 0.0;
+
 		flatnessAmount *= smoothstep(SharedData::wetnessEffectsSettings.PuddleMinWetness, 1.0, state.glossinessSpecular);
 
 		float standingWater = enablePuddleEffects ? flatnessAmount : 0.0;
@@ -714,7 +722,7 @@ namespace WetnessEffects
 		float heightCoverage = smoothstep(0.0, heightEdge, waterLevel - surfaceHeight.x);
 		standingWater *= lerp(1.0, heightCoverage, surfaceHeight.y);
 		float puddleCoverage = smoothstep(0.02, 0.1, standingWater);
-		float beadCoverage = 1.0 - smoothstep(0.0, 0.02, standingWater);
+		float beadCoverage = (1.0 - impactSurfaceCoverage) * (1.0 - smoothstep(0.0, 0.02, standingWater));
 		float3 rippleNormal = normalize(lerp(float3(0, 0, 1), raindropInfo.xyz, lerp(flatnessAmount, 1.0, 0.5)));
 		state.normal = normalize(lerp(shadingNormal, rippleNormal, puddleCoverage));
 

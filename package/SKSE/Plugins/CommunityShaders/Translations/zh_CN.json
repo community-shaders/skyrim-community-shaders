@@ -4110,7 +4110,6 @@
     "feature.skin.wetness_perlin_noise_persistence": "湿润 Perlin 噪声持续度",
     "feature.skin.wetness_perlin_noise_scale": "湿润 Perlin 噪声比例",
     "feature.skin.workspace_textures": "贴图工具",
-    "feature.sky_sync.add_current_worldspace": "添加当前世界空间（{name}）",
     "feature.sky_sync.crescent_intensity": "新月牙亮度",
     "feature.sky_sync.custom_angle": "自定义角度",
     "feature.sky_sync.custom_angle_tooltip": "设置太阳轨迹的自定义角度。",
@@ -4164,7 +4163,6 @@
     "feature.sky_sync.moon_light_source_tooltip": "选择夜晚投射阴影的月亮。",
     "feature.sky_sync.name": "天空同步",
     "feature.sky_sync.new_moon_intensity": "新月亮度",
-    "feature.sky_sync.remove_worldspace_tooltip": "从列表中移除",
     "feature.sky_sync.shadow_transition_duration": "阴影过渡时长",
     "feature.sky_sync.shadow_transition_duration_tooltip": "阴影方向在光源之间淡化所需的游戏时间单位。100 = 在时间倍率 20 下约 5 秒。",
     "feature.sky_sync.sun_path": "太阳路径",
@@ -4175,7 +4173,6 @@
     "feature.sky_sync.sun_path_vanilla": "原版",
     "feature.sky_sync.use_alternate_sun_path": "使用备用太阳路径",
     "feature.sky_sync.use_alternate_sun_path_tooltip": "根据时间和季节计算太阳位置，而非原版运动。",
-    "feature.sky_sync.worldspace_editor_id": "世界空间编辑器 ID",
     "feature.skylighting.description": "通过计算天空遮蔽和方向光照，模拟逼真的环境照明，在户外环境中提供更精确自然的照明。",
     "feature.skylighting.diffuse_min_visibility": "漫反射最小可见度",
     "feature.skylighting.key_feature_1": "天空遮蔽计算，用于环境光照",
@@ -5670,5 +5667,8 @@
     "ui.subrect.size_uv": "尺寸 UV（宽，高）",
     "ui.table_filter.all_columns": "所有列",
     "ui.table_filter.filter_tooltip": "按所选列筛选表格。不区分大小写。",
-    "ui.table_filter.search_in": "搜索范围"
+    "ui.table_filter.search_in": "搜索范围",
+    "ui.worldspace_list.add_current": "添加当前世界空间（{name}）",
+    "ui.worldspace_list.editor_id": "世界空间编辑器 ID",
+    "ui.worldspace_list.remove_tooltip": "从列表中移除"
 }

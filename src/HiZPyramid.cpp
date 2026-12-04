@@ -58,15 +58,11 @@ ID3D11ShaderResourceView* HiZPyramid::GetLiveDepthSRV()
 
 bool HiZPyramid::CreateTexture(ID3D11Device* device, uint32_t dstW, uint32_t dstH, uint32_t outputMipCount)
 {
-	uint32_t availableOutputMips = 0;
-	for (uint32_t size = std::max(dstW, dstH); size > 1; size >>= 1)
-		++availableOutputMips;
-	outputMipCount = std::min(outputMipCount, availableOutputMips);
-
 	D3D11_TEXTURE2D_DESC textureDesc{};
 	textureDesc.Width = dstW;
 	textureDesc.Height = dstH;
-	textureDesc.MipLevels = outputMipCount + 1;
+	textureDesc.MipLevels = Util::MipChainLength(dstW, dstH, outputMipCount + 1);
+	outputMipCount = textureDesc.MipLevels - 1;
 	textureDesc.ArraySize = 1;
 	textureDesc.Format = DXGI_FORMAT_R32_FLOAT;
 	textureDesc.SampleDesc.Count = 1;
