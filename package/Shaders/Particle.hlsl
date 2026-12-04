@@ -14,15 +14,52 @@
 #endif
 
 #if defined(ENVCUBE) && defined(RAIN) && defined(RAIN_REFRACTION)
+#	include "Common/Random.hlsli"
+
 namespace Raindrop
 {
-	static const float Radius = 0.003 / GAME_UNIT_TO_M;
 	static const float MinimumRadiusPixels = 1.0;  // Smaller drops widen to this and fade by the area they gained
 	// Exposure a drop is streaked over at a MotionStretch of 1: the streak follows the rain's measured motion, so drops
 	// slow down with game time, lengthen in gusts and keep their length at any frame rate
 	static const float ShutterTime = 1.0 / 120.0;
 	// Streak at which motion blur leaves the opacity unchanged: a 9 m/s drop over the default stretch of 2
 	static const float ReferenceStreak = 9.0 * ShutterTime * 2.0 / GAME_UNIT_TO_M;
+
+	// Drop sizes follow Marshall-Palmer, N(D) = N0 exp(-lambda D) with lambda = 4.1 R^-0.21 per mm at a rain rate R in
+	// mm/h: many small drops and few large ones. Truncated to the drops a raindrop billboard can show.
+	static const float RainRate = 25.0;  // Heavy rain
+	static const float DiameterRate = 4.1 * pow(RainRate, -0.21);
+	static const float MinimumDiameter = 0.5;
+	static const float MaximumDiameter = 5.0;
+	// The drop the engine's fall speed stands for: the one falling at the distribution's mean speed, so the rain
+	// keeps its mean speed
+	static const float ReferenceDiameter = 0.92;
+	static const float SpeedSteps = 8.0;  // Mirrors RainRefraction::kFallSpeedSteps
+
+	/** @brief Terminal fall speed in m/s of a drop of the given diameter in mm (Gunn-Kinzer fit, Atlas et al. 1973). */
+	float TerminalVelocity(float diameter)
+	{
+		return 9.65 - 10.3 * exp(-0.6 * diameter);
+	}
+
+	/** @brief A drop's size and fall speed relative to the reference drop. */
+	struct Variant
+	{
+		float radius;      ///< True radius in game units
+		float speedScale;  ///< A multiple of 1 / SpeedSteps, so its extra fall wraps with the fall phase
+	};
+
+	/** @brief Size and speed of the drop at seed, the position its four corners share. */
+	Variant GetVariant(float3 seed)
+	{
+		const float u = (Random::pcg3d(asuint(seed)).x >> 8) / 16777216.0;
+		const float span = 1.0 - exp(-DiameterRate * (MaximumDiameter - MinimumDiameter));
+		const float diameter = MinimumDiameter - log(1.0 - u * span) / DiameterRate;
+		Variant variant;
+		variant.radius = 0.5e-3 * diameter / GAME_UNIT_TO_M;
+		variant.speedScale = max(1.0, round(TerminalVelocity(diameter) / TerminalVelocity(ReferenceDiameter) * SpeedSteps)) / SpeedSteps;
+		return variant;
+	}
 }
 #endif
 
@@ -102,7 +139,14 @@ VS_OUTPUT main(VS_INPUT input)
 	float2 positionOffset = mul(rotationMatrix, input.TexCoord1.xy) * ScaleAdjust + mul(rotationMatrix, input.TexCoord1.zw);
 #		endif
 
-	float3 normalizedPosition = (fVars0.xyz + input.Position.xyz) / fVars2.xxx;
+	float3 dropOffset = 0.0;
+#		if defined(RAIN) && defined(RAIN_REFRACTION)
+	const Raindrop::Variant variant = Raindrop::GetVariant(input.Position.xyz);
+	// Each drop falls at its own speed: on top of the rain's offset it travels its extra share of the rain's fall
+	if (SharedData::rainRefractionSettings.Enable)
+		dropOffset.z = (variant.speedScale - 1.0) * SharedData::rainRefractionSettings.FallPhase;
+#		endif
+	float3 normalizedPosition = (fVars0.xyz + dropOffset + input.Position.xyz) / fVars2.xxx;
 	normalizedPosition = normalizedPosition >= -normalizedPosition ? frac(abs(normalizedPosition)) :
 	                                                                 -frac(abs(normalizedPosition));
 
@@ -117,7 +161,8 @@ VS_OUTPUT main(VS_INPUT input)
 		float2 corner = sign(input.TexCoord1.xy);
 		// The engine's Velocity is a fixed streak vector; the measured motion replaces it once the feature has one
 		const float4 dropVelocity = SharedData::rainRefractionSettings.DropVelocity;
-		float3 motion = dropVelocity.w > 0.0 ? dropVelocity.xyz * Raindrop::ShutterTime * SharedData::rainRefractionSettings.MotionStretch :
+		const float3 velocity = float3(dropVelocity.xy, dropVelocity.z * variant.speedScale);
+		float3 motion = dropVelocity.w > 0.0 ? velocity * Raindrop::ShutterTime * SharedData::rainRefractionSettings.MotionStretch :
 		                                       Velocity.xyz * abs(input.TexCoord1.y) * SharedData::rainRefractionSettings.MotionStretch;
 		// The streak trails the drop's current position
 		float4 center = msPosition - float4(motion * 0.5, 0);
@@ -126,7 +171,8 @@ VS_OUTPUT main(VS_INPUT input)
 		float4 dropPosition = lerp(trailing, leading, corner.y * 0.5 + 0.5);
 
 		float2 renderSize = SharedData::BufferDim.xy * FrameBuffer::DynamicResolutionParams1.xy;
-		float2 radiusClip = Raindrop::Radius * SharedData::rainRefractionSettings.TextureRadiusScale * abs(float2(FrameBuffer::CameraProj[0][0], FrameBuffer::CameraProj[1][1]));
+		const float dropRadius = variant.radius;
+		float2 radiusClip = dropRadius * SharedData::rainRefractionSettings.TextureRadiusScale * abs(float2(FrameBuffer::CameraProj[0][0], FrameBuffer::CameraProj[1][1]));
 		float2 radiusPixels = radiusClip * renderSize * 0.5 / max(abs(dropPosition.w), EPSILON_DIVISION);
 		float rasterScale = max(1.0, Raindrop::MinimumRadiusPixels / max(min(radiusPixels.x, radiusPixels.y), EPSILON_DIVISION));
 		float2 motionPixels = (leading.xy / max(abs(leading.w), EPSILON_DIVISION) - trailing.xy / max(abs(trailing.w), EPSILON_DIVISION)) * renderSize * 0.5;
@@ -140,7 +186,7 @@ VS_OUTPUT main(VS_INPUT input)
 		// Motion blur spreads a drop's coverage over its streak: a drop of radius r sweeping D in one exposure averages
 		// pi r^2 / (pi r^2 + 2 r D). Taken relative to the reference streak, longer streaks (faster drops, gusts, stretch)
 		// thin out and shorter ones firm up, so each drop leaves the same coverage whatever its streak length.
-		float exposure = (Math::PI * Raindrop::Radius + 2.0 * Raindrop::ReferenceStreak) / (Math::PI * Raindrop::Radius + 2.0 * length(motion));
+		float exposure = (Math::PI * dropRadius + 2.0 * Raindrop::ReferenceStreak) / (Math::PI * dropRadius + 2.0 * length(motion));
 		vsout.RaindropData.z = saturate(dropArea / max(rasterArea, EPSILON_DIVISION)) * exposure;
 
 		vsout.Position = dropPosition;

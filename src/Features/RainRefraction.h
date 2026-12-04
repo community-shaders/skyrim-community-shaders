@@ -30,6 +30,8 @@ public:
 
 	static constexpr float kMinMotionStretch = 0.01f;
 	static constexpr float kMaxMotionStretch = 3.0f;
+	/** @brief Drops fall at multiples of 1 / kFallSpeedSteps of the rain's speed. Mirrors Raindrop::SpeedSteps in Particle.hlsl. */
+	static constexpr int kFallSpeedSteps = 8;
 
 	/** @brief User settings, used while Effects 11 is not active; mirrors the preset's [RAIN] Enable, MotionStretch and MotionTransparency. */
 	struct Settings
@@ -45,7 +47,7 @@ public:
 		uint Enable;
 		float MotionStretch;
 		float MotionTransparency;
-		float pad0;
+		float FallPhase;                     ///< The rain's vertical travel, wrapped over kFallSpeedSteps cubes
 		float4 TextureBounds{ 0, 0, 1, 1 };  ///< UV rectangle of the raindrop texture's alpha coverage
 		float2 TextureRadiusScale{ 1, 1 };   ///< Billboard half-extents per unit drop radius
 		float2 pad1{};
@@ -100,6 +102,7 @@ private:
 	// Rain motion: the emitter's offset last frame, and the smoothed velocity it gives; used by the next frame's buffer
 	RE::NiPoint3 lastCompositeOffset{};
 	float4 dropVelocity{};
+	double fallPhase = 0.0;
 	bool hasLastCompositeOffset = false;
 	Util::FrameChecker dropVelocityChecker;
 };
