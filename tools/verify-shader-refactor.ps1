@@ -135,6 +135,12 @@ try {
     }
     tar -xf $tar -C $baseRoot
     if ($LASTEXITCODE -ne 0) { throw "Failed to extract base archive." }
+    # package/Shaders/ORGModuleServices is the copy CMake's configure makes of ORGModuleServices' shaders (gitignored), so git archive
+    # has none. The base tree takes the working tree's copy: both compile against the same one.
+    $omsCopy = "package/Shaders/ORGModuleServices"
+    if ((Test-Path $omsCopy) -and -not (Test-Path (Join-Path $baseRoot $omsCopy))) {
+        Copy-Item -Recurse $omsCopy (Join-Path $baseRoot $omsCopy)
+    }
     $baseFile = Join-Path $baseRoot $relPath
     $workInclude = @($IncludeDir) + @($featureInclude | Where-Object { $_ -and ($IncludeDir -notcontains $_) })
     $baseInclude = @($workInclude | ForEach-Object { Join-Path $baseRoot $_ })
