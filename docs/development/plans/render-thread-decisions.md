@@ -3222,3 +3222,15 @@ pushes until the user is back.
      open (which resource a kept list reaches); the one dclf build-draws hang after a load may be separate. Merge
      cac53839a. Merge check (targeted): build, non-unity build, native-d3d12 and native-vulkan clouds-layers, guest quick;
      passed, shots looked at.
+414. **Presentation interpolation: game-driven tilt, presentation game time, first person on the drawn camera, Presented<T>**
+     (lead presinterp; user calls 2026-12-04). LateLook::SplitTurn splits each capture's turn into input and game parts
+     for heading and pitch together; FrameCamera::Place turns the newest rotation back on both axes, so game-driven pitch
+     blends like yaw. Input-driven rotation without late look stays stepped (user). Each render takes a game time lerped
+     on the main clock, never past the newest snapshot (SharedData::Timer, grass wind, tree clock steps, cloud offsets).
+     The native first-person pass and its FrameValues members use FrameCamera::View(). Snapshot::Presented<T, Traits, N>
+     and one pair rule (PairStart/PairAlpha) hold the camera pose ring, PresentationTrack and the game clock;
+     TextureTransformsPool, FrameValues and Frame::Alpha use the pair rule. Left: FrameValues entries onto Presented,
+     water normal scroll, sun cascade padding, late look's pitch gain needs captures with 2+ y counts. Lead: pitch moves
+     within every changed pair (9/139 Presents with interpolation off), wind moves every render. Merge 5c2fcbc5b, plus a
+     C4459 fix in TextureTransformsPool. Merge check (targeted): build, non-unity build, native-vulkan pres-interp (first
+     person shot looked at), native-d3d12 quick, guest quick; passed.
