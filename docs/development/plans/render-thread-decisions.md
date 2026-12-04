@@ -3144,3 +3144,11 @@ pushes until the user is back.
      lead's runs (a 15 s PaceQueuedPresent stall, a device removal), both passed on retry, dumps kept. Director merge b82240866.
      Merge check (targeted): build, native-vulkan and d3d11 clouds-assets (clouds match; looked at), guest clouds-layers;
      passed.
+406. **guestwater: guest's open-water gap is Skylighting's probe field (no fix)** ([guestwater.md](guestwater.md)). Guest's
+     open water reads 4 brighter than native and D3D11 with SSR off (129.1-129.7 against 124.7-126.2 over three runs each);
+     with Skylighting's minimum visibilities at 1 guest and native match (125.7 against 125.4), and the low wall too (107.9
+     against 108.0). The water draw's inputs, its pre-exposure, ISWaterBlend, the post-water composite and the post chain
+     match, and so do Skylighting's constants as the water reads them. The gap sits where the water reflects the mill:
+     guest's Skylighting specular visibility there is higher, so the reflection takes more sky cube. Next: the sky-direction
+     occlusion map and the probe SH at the mill, guest against native (skyprobe compared guest against D3D11 only). Docs only.
+     Director merge d558baa89. Merge check: none needed (no code).
