@@ -35,6 +35,9 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Native D3D12 GPU hangs and device losses (0x887A0006) seconds after a settings change, a load or a camera cut, in the sun
+    glare's or Atmosphere and Fog's draw (a kept late command list submitted again; D3D12 now records late batches at each
+    submission): decision TBD, `plans/d3d12hang.md`. Left: which resource a kept list reaches is not pinned down.
 -   Grass bending several paces ahead of a running player on the graph (DCLF's grass drew with a collision frame's values up to
     tens of frames old): decision TBD, `plans/grasscol.md`.
 -   A far-cascade slab of false shadow in some view directions (a new shadow key slot kept the old shape, so an Argonian head read
@@ -156,10 +159,6 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
     `VK_EXT_device_fault`: invalid write at `0x23f6dce000`, between two live owned buffers; no descriptor heap holds it. Last
     checkpoints: `command list end` and `copy Engine::kPLAYER_FACEGEN_TINT to Native::Texture2D`. The same build passed the
     config before and after. **Next:** on a repeat, check the facegen tint copy's destination extent and lifetime.
--   **Native D3D12: a GPU stall as the journal opened.** Once, 2026-12-02, a probe build of `plans/menuflash.md`
-    (`1202-001724-menuflash-native-d3d12-mfcj-mfcj5`): the render thread waited 15.7 s in `NativeState::PaceQueuedPresent` right
-    after `Journal Menu=show`. The D3D12 timeline report lists the direct queue's waits one value behind. Later runs passed.
-    **Next:** on a repeat, read the timeline report's last signalled and awaited values.
 
 -   **Native Vulkan: dev fatal "uncovered epoch" tap error.** Once, 2026-12-03, about 160 s into a user play run on
     `diag/shadow-trace` (`CS_ORG_MISMATCH_FATAL` on). Later runs set the switch off. **Next:** on a repeat, read which epoch
