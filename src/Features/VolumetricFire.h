@@ -303,6 +303,7 @@ struct VolumetricFire : Feature
 		float smallHeightPerRadius = 0.85f;                                                        // a single torch card's bound is its diagonal: the flame is this x its radius
 		std::vector<std::string> fuelNames = { "coal", "log", "burningwood", "woodfire", "ash" };  // fuel shapes ("anchor": "fuel")
 		bool debugBoxes = false;                                                                   // outline every drawn volume (a debug view)
+		float gpuSpikeLog = 0.0f;                                                                  // ms: a fire pass slower than this is logged, step by step (0 = off)
 		float coverOverlap = 0.3f;                                                                 // a volume whose footprint other fires' kept copies cover this much is not drawn
 	} detection;
 
@@ -397,6 +398,25 @@ struct VolumetricFire : Feature
 	winrt::com_ptr<ID3D11BlendState> blendState = nullptr;
 	winrt::com_ptr<ID3D11RasterizerState> rasterState = nullptr;
 	winrt::com_ptr<ID3D11DepthStencilState> depthState = nullptr;
+	// [Detection] GpuSpikeLog: a GPU timestamp before every march, read back kProbeFrames frames later; a frame whose fire
+	// pass took longer than the limit is logged with its longest steps (which fire, which kind, how much screen)
+	struct SpikeProbe
+	{
+		winrt::com_ptr<ID3D11Query> disjoint;
+		std::vector<winrt::com_ptr<ID3D11Query>> stamps;
+		std::vector<std::string> labels;  // what ran from each stamp to the next
+		std::string loading;              // the kinds whose frames were loading on the worker that frame
+		uint32_t used = 0, frame = 0;
+		bool issued = false;
+	};
+	static constexpr uint32_t kProbeFrames = 4;
+	SpikeProbe probes[kProbeFrames];
+	uint32_t probeSlot = 0;
+	int spikeLines = 0;
+	bool probeAnnounced = false;
+	void ProbeBegin();
+	void ProbeStamp(std::string a_label);
+	void ProbeEnd();
 
 private:
 	void LoadKinds();

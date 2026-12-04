@@ -450,7 +450,11 @@ MaxTiles = 6
 CoverOverlap = 0.3
 ; outline every drawn volume (for writing rows), and a fuel anchor's fitted logs
 DebugBoxes = false
-; fuel shape names for "anchor": "fuel"
+; ms: a frame whose fire pass takes longer is logged with its three longest steps (which fire, kind and screen area)
+; and the kinds loading then; 0 = off. GPU timestamps around every march, for finding a stutter
+GpuSpikeLog = 0
+; fuel shape names
+ for "anchor": "fuel"
 FuelNames = coal, log, burningwood, woodfire, ash
 
 [Kinds]

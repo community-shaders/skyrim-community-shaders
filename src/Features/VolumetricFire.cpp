@@ -708,6 +708,7 @@ void VolumetricFire::LoadDetection()
 	detection.hearthRatio = static_cast<float>(ini.GetDoubleValue("Kinds", "HearthRatio", detection.hearthRatio));
 	detection.smallHeightPerRadius = static_cast<float>(ini.GetDoubleValue("Kinds", "SmallHeightPerRadius", detection.smallHeightPerRadius));
 	detection.debugBoxes = ini.GetBoolValue("Detection", "DebugBoxes", detection.debugBoxes);
+	detection.gpuSpikeLog = static_cast<float>(ini.GetDoubleValue("Detection", "GpuSpikeLog", detection.gpuSpikeLog));
 	detection.coverOverlap = static_cast<float>(ini.GetDoubleValue("Detection", "CoverOverlap", detection.coverOverlap));
 	CSimpleIniA::TNamesDepend keys;
 	if (ini.GetAllKeys("Overrides", keys)) {
@@ -738,6 +739,8 @@ void VolumetricFire::LoadDetection()
 	detection.hearthRatio = Clamped(detection.hearthRatio, 0.5f, 100.0f, d.hearthRatio);
 	detection.smallHeightPerRadius = Clamped(detection.smallHeightPerRadius, 0.1f, 4.0f, d.smallHeightPerRadius);
 	detection.coverOverlap = Clamped(detection.coverOverlap, 0.0f, 1.0f, d.coverOverlap);
+	detection.gpuSpikeLog = Clamped(detection.gpuSpikeLog, 0.0f, 1000.0f, 0.0f);
+
 	logger::info("[VolumetricFire] Detection.ini: {} flame texture patterns, {} ignore patterns, {} overrides, scroller rule {}",
 		detection.flameTextures.size(), detection.ignore.size(), detection.overrides.size(), detection.scrollerRule);
 }
@@ -860,6 +863,8 @@ bool VolumetricFire::ReadRow(const json& a_j, const std::string& a_where, TableR
 			// a volume as large as a house is a typo, not a fire (and would be marched across the whole screen)
 			tv.size = { std::clamp(tv.size.x, 0.0f, 2048.0f), std::clamp(tv.size.y, 0.0f, 2048.0f), std::min(tv.size.z, 2048.0f) };
 			if (tv.size.z > 0.0f && std::abs(tv.offset.x) < 1e5f && std::abs(tv.offset.y) < 1e5f && std::abs(tv.offset.z) < 1e5f)
+
+
 				row.volumes.push_back(tv);
 			else
 				logger::warn("[VolumetricFire] {}: a volume with no height or out of range, skipped", a_where);
@@ -2629,6 +2634,90 @@ void VolumetricFire::ResolveCover()
 		logger::info("[VolumetricFire] {} volume(s) not drawn: inside another fire's (stacked references: the larger fuel bed, then the lower FormID kept)", covered);
 }
 
+// [Detection] GpuSpikeLog: this frame's probe read back from kProbeFrames frames ago (logged when that pass was slower than the
+// limit), then started again for this frame. A sample not ready by then, or disjoint, is dropped
+void VolumetricFire::ProbeBegin()
+{
+	if (detection.gpuSpikeLog <= 0.0f)
+		return;
+	auto context = globals::d3d::context;
+	auto& p = probes[probeSlot];
+	if (p.issued && p.used >= 2) {
+		D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj{};
+		if (context->GetData(p.disjoint.get(), &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && !dj.Disjoint && dj.Frequency) {
+			std::vector<uint64_t> t(p.used);
+			bool ready = true;
+			for (uint32_t i = 0; i < p.used && ready; i++)
+				ready = context->GetData(p.stamps[i].get(), &t[i], sizeof(uint64_t), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
+			if (ready) {
+				auto ms = [&](uint32_t a_i) { return t[a_i + 1] > t[a_i] ? static_cast<double>(t[a_i + 1] - t[a_i]) * 1000.0 / static_cast<double>(dj.Frequency) : 0.0; };
+				const double total = t.back() > t.front() ? static_cast<double>(t.back() - t.front()) * 1000.0 / static_cast<double>(dj.Frequency) : 0.0;
+				if (!probeAnnounced) {
+					probeAnnounced = true;
+					logger::info("[VolumetricFire] GPU spike log on: a fire pass over {:.1f} ms is logged (first sample: {:.3f} ms over {} step(s))", detection.gpuSpikeLog, total, p.used - 1);
+				}
+				if (total > detection.gpuSpikeLog && spikeLines < 200) {
+					spikeLines++;
+					std::vector<uint32_t> order(p.used - 1);
+					std::iota(order.begin(), order.end(), 0u);
+					const size_t top = std::min<size_t>(3, order.size());
+					std::partial_sort(order.begin(), order.begin() + top, order.end(), [&](uint32_t a, uint32_t b) { return ms(a) > ms(b); });
+					std::string longest;
+					for (size_t i = 0; i < top; i++)
+						longest += std::format("{}{} {:.2f} ms", i ? "; " : "", p.labels[order[i]], ms(order[i]));
+					logger::info("[VolumetricFire] GPU spike: frame {} fire pass {:.2f} ms over {} step(s); longest: {}; kinds loading: {}", p.frame, total, p.used - 1, longest,
+						p.loading.empty() ? "none" : p.loading);
+				}
+			}
+		}
+	}
+	p.issued = false;
+	p.used = 0;
+	p.labels.clear();
+	if (!p.disjoint) {
+		D3D11_QUERY_DESC desc{ D3D11_QUERY_TIMESTAMP_DISJOINT, 0 };
+		if (FAILED(globals::d3d::device->CreateQuery(&desc, p.disjoint.put())))
+			return;
+	}
+	p.frame = frameIndex;
+	p.loading.clear();
+	for (auto& k : kinds) {
+		if (k.pending.valid() && k.pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+			p.loading += (p.loading.empty() ? "" : ", ") + k.name;
+	}
+	context->Begin(p.disjoint.get());
+	p.issued = true;
+	ProbeStamp("setup");
+}
+
+// a timestamp: the step from here to the next stamp is a_label's
+void VolumetricFire::ProbeStamp(std::string a_label)
+{
+	auto& p = probes[probeSlot];
+	if (detection.gpuSpikeLog <= 0.0f || !p.issued || p.used >= 256)
+		return;
+	if (p.used == p.stamps.size()) {
+		D3D11_QUERY_DESC desc{ D3D11_QUERY_TIMESTAMP, 0 };
+		winrt::com_ptr<ID3D11Query> query;
+		if (FAILED(globals::d3d::device->CreateQuery(&desc, query.put())))
+			return;
+		p.stamps.push_back(std::move(query));
+	}
+	globals::d3d::context->End(p.stamps[p.used].get());
+	p.labels.push_back(std::move(a_label));
+	p.used++;
+}
+
+void VolumetricFire::ProbeEnd()
+{
+	auto& p = probes[probeSlot];
+	if (detection.gpuSpikeLog <= 0.0f || !p.issued)
+		return;
+	ProbeStamp("end");
+	globals::d3d::context->End(p.disjoint.get());
+	probeSlot = (probeSlot + 1) % kProbeFrames;
+}
+
 void VolumetricFire::DrawFires()
 {
 	drawnLastFrame = 0;
@@ -2973,6 +3062,7 @@ void VolumetricFire::DrawFires()
 	backup.Save(context);
 
 	globals::profiler->BeginPass("VolumetricFire");
+	ProbeBegin();
 
 	D3D11_VIEWPORT viewport{ 0.0f, 0.0f, target.x, target.y, 0.0f, 1.0f };
 	context->RSSetViewports(1, &viewport);
@@ -3057,6 +3147,7 @@ void VolumetricFire::DrawFires()
 			if (half)
 				rect = { rect.left / 2, rect.top / 2, (rect.right + 1) / 2, (rect.bottom + 1) / 2 };
 			context->RSSetScissorRects(1, &rect);
+			ProbeStamp(std::format("{:08X} translated {}x{}", m.fireId, rect.right - rect.left, rect.bottom - rect.top));
 			context->PSSetShader(translatedPS.get(), nullptr, 0);
 			ID3D11SamplerState* samplers[2]{ volumeSampler.get(), cardSampler.get() };
 			context->PSSetSamplers(0, 2, samplers);
@@ -3165,6 +3256,8 @@ void VolumetricFire::DrawFires()
 			rect = { rect.left / 2, rect.top / 2, (rect.right + 1) / 2, (rect.bottom + 1) / 2 };
 		context->RSSetScissorRects(1, &rect);
 
+		ProbeStamp(std::format("{:08X} {} {} cop{} {}x{} {:.0f} steps", m.fireId, kind.name, m.copies.size(), m.copies.size() == 1 ? "y" : "ies", rect.right - rect.left,
+			rect.bottom - rect.top, data.P[6].y));
 		ID3D11ShaderResourceView* srvs[3]{ depthSRV, kind.frames[frame].get(), kind.frames[next].get() };
 		context->PSSetShaderResources(0, 3, srvs);
 		// t8..t10: the optional channels (null when absent: the shader never samples them then)
@@ -3192,6 +3285,7 @@ void VolumetricFire::DrawFires()
 		FireCB data{};
 		data.Screen = { dyn.x, dyn.y, target.x, target.y };
 		fireCB->Update(data);
+		ProbeStamp(std::format("composite {}x{}", around.right - around.left, around.bottom - around.top));
 		context->PSSetShader(compositePS.get(), nullptr, 0);
 		ID3D11ShaderResourceView* srvs[4]{ depthSRV, nullptr, nullptr, fireSRV.get() };
 		context->PSSetShaderResources(0, 4, srvs);
@@ -3208,6 +3302,7 @@ void VolumetricFire::DrawFires()
 		context->OMSetBlendState(blendState.get(), nullptr, 0xFFFFFFFF);
 	}
 
+	ProbeEnd();
 	globals::profiler->EndPass();
 
 	// the debug view ([Detection] DebugBoxes): every drawn volume's box outlined, seen through the scene - a volume that
