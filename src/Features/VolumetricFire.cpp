@@ -1456,7 +1456,9 @@ void VolumetricFire::DrawFires()
 			hull.resize(std::max(k - 1, 0));
 			// Sutherland-Hodgman against the four screen edges
 			for (int e = 0; e < 4 && !hull.empty(); e++) {
-				auto in = [e](const float2& q) { return e == 0 ? q.x >= -1.0f : e == 1 ? q.x <= 1.0f : e == 2 ? q.y >= -1.0f : q.y <= 1.0f; };
+				auto in = [e](const float2& q) { return e == 0 ? q.x >= -1.0f : e == 1 ? q.x <= 1.0f :
+					                                                        e == 2     ? q.y >= -1.0f :
+					                                                                     q.y <= 1.0f; };
 				auto at = [e](const float2& a, const float2& b) {
 					const float edge = (e & 1) ? 1.0f : -1.0f;
 					const float t = e < 2 ? (edge - a.x) / (b.x - a.x) : (edge - a.y) / (b.y - a.y);
