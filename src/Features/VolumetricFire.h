@@ -238,6 +238,8 @@ struct VolumetricFire : Feature
 		LookLayer look[2];
 		int lookLayers = 0;
 		RE::NiAVObject* lookShape[2]{};
+		// the debug view of a fuel anchor (world): points along each fitted log's axis, its raised end and the core (size)
+		std::vector<std::pair<RE::NiPoint3, float>> fuelMarks;
 	};
 
 	// FireMeshes.json: the volumes of a fire mesh in its own space (the reference's, before its scale) - the flames' bottom
@@ -414,7 +416,24 @@ private:
 	void AddRows(const json& a_j, const std::string& a_source, const std::string& a_pack, int a_priority, bool a_patch, bool a_anchorFuel = false);
 	void ResolveKeys();
 	void ScanPacks();
-	bool FuelRow(const TableRow& a_row, RE::NiAVObject* a_root, TableRow& a_out, std::string& a_note);
+	// "anchor": "fuel": the logs found in a model's fuel shapes, fitted as cylinders in the model's own space - once per
+	// model, variant and fuel name list
+	struct FuelLog
+	{
+		RE::NiPoint3 low{}, high{};  // the axis' ends: high = the raised end
+		float radius = 0.0f;
+		float error = 0.0f;  // the spread of the surface's distance from the axis / the radius (0 = a perfect cylinder)
+	};
+	struct FuelFit
+	{
+		std::vector<FuelLog> logs;
+		RE::NiPoint3 apex{};   // the core: the highest point where two logs cross, else above the logs' middle
+		bool crossed = false;  // the logs do cross
+		std::string note;
+	};
+	std::unordered_map<std::string, FuelFit> fuelFits;
+	const FuelFit& FitFuel(const std::string& a_key, RE::NiAVObject* a_root, const std::vector<std::string>& a_names);
+	bool FuelRow(const TableRow& a_row, RE::NiAVObject* a_root, const std::string& a_key, Tracked& a_fire, TableRow& a_out, std::string& a_note);
 	static void OnMessage(SKSE::MessagingInterface::Message* a_message);
 
 public:

@@ -3,6 +3,7 @@
 #include <DirectXPackedVector.h>
 #include <DirectXTex.h>
 #include <imgui.h>
+#include <numeric>
 
 #include "Deferred.h"
 #include "Features/Effects11/D3D11StateBackup.h"
@@ -1291,53 +1292,396 @@ void VolumetricFire::ScanPacks()
 	std::sort(packs.begin(), packs.end(), [](const Pack& a, const Pack& b) { return a.folder < b.folder; });
 }
 
-// "anchor": "fuel": the row's copies placed on the fuel shapes (logs, coals, ash - by name) of this loaded 3D, read once
-// (observers: only while the 3D is the reference's, which the caller holds): a footprint cut into copies along its length as
-// the generator does, each as tall as the row's tallest volume and no taller than the fuel's narrower side, standing on the
-// fuel's top. False = no fuel shape found (the table row is used as written)
-bool VolumetricFire::FuelRow(const TableRow& a_row, RE::NiAVObject* a_root, TableRow& a_out, std::string& a_note)
+namespace
 {
-	const auto& names = a_row.fuelNames.empty() ? detection.fuelNames : a_row.fuelNames;
-	std::vector<RE::NiAVObject*> fuel;
+	// a shape's vertex positions (its own space) and triangles: the CPU copy where the game keeps one, else the GPU buffers
+	// read back once through a staging copy - on the render thread, when a fire is classified (cached per model), never per
+	// frame. False: no readable static geometry (skinned, dynamic, no position)
+	bool ReadShape(RE::BSGeometry* a_geom, std::vector<RE::NiPoint3>& a_verts, std::vector<uint16_t>& a_indices)
+	{
+		auto* tri = a_geom->AsTriShape();
+		if (!tri || netimmerse_cast<RE::BSDynamicTriShape*>(a_geom) || a_geom->GetGeometryRuntimeData().skinInstance)
+			return false;
+		auto* data = a_geom->GetGeometryRuntimeData().rendererData;
+		const uint32_t vertexCount = tri->GetTrishapeRuntimeData().vertexCount;
+		const uint32_t indexCount = 3u * tri->GetTrishapeRuntimeData().triangleCount;
+		if (!data || vertexCount == 0 || indexCount == 0)
+			return false;
+		const uint64_t desc = *reinterpret_cast<const uint64_t*>(&data->vertexDesc);
+		const uint32_t stride = static_cast<uint32_t>(desc & 0xF) * 4;  // the vertex size in dwords (nif vertex desc)
+		// Skyrim SE keeps float positions (the layout's size with float positions = the stride); half floats only where the
+		// flag says so and the stride is the smaller layout's
+		auto layout = data->vertexDesc;
+		const bool full = data->vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_FULLPREC) || layout.GetSize() == stride;
+		const uint32_t at = data->vertexDesc.GetAttributeOffset(RE::BSGraphics::Vertex::VA_POSITION);
+		if (!data->vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_VERTEX) || stride < at + (full ? 12u : 6u))
+			return false;
+		auto readBack = [](ID3D11Buffer* a_buffer, size_t a_size, std::vector<uint8_t>& a_out) {
+			if (!a_buffer)
+				return false;
+			D3D11_BUFFER_DESC bd{};
+			a_buffer->GetDesc(&bd);
+			if (bd.ByteWidth < a_size)
+				return false;
+			bd.Usage = D3D11_USAGE_STAGING;
+			bd.BindFlags = 0;
+			bd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+			bd.MiscFlags = 0;
+			bd.StructureByteStride = 0;
+			winrt::com_ptr<ID3D11Buffer> staging;
+			if (FAILED(globals::d3d::device->CreateBuffer(&bd, nullptr, staging.put())))
+				return false;
+			auto context = globals::d3d::context;
+			context->CopyResource(staging.get(), a_buffer);
+			D3D11_MAPPED_SUBRESOURCE mapped{};
+			if (FAILED(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &mapped)))
+				return false;
+			const auto* p = static_cast<const uint8_t*>(mapped.pData);
+			a_out.assign(p, p + a_size);
+			context->Unmap(staging.get(), 0);
+			return true;
+		};
+		std::vector<uint8_t> vbytes, ibytes;
+		const uint8_t* vsrc = data->rawVertexData;
+		if (!vsrc) {
+			if (!readBack(reinterpret_cast<::ID3D11Buffer*>(data->vertexBuffer), static_cast<size_t>(vertexCount) * stride, vbytes))
+				return false;
+			vsrc = vbytes.data();
+		}
+		const uint16_t* isrc = data->rawIndexData;
+		if (!isrc) {
+			if (!readBack(reinterpret_cast<::ID3D11Buffer*>(data->indexBuffer), indexCount * sizeof(uint16_t), ibytes))
+				return false;
+			isrc = reinterpret_cast<const uint16_t*>(ibytes.data());
+		}
+		a_verts.resize(vertexCount);
+		for (uint32_t i = 0; i < vertexCount; i++) {
+			const uint8_t* v = vsrc + static_cast<size_t>(i) * stride + at;
+			if (full) {
+				float f[3];
+				std::memcpy(f, v, sizeof(f));
+				a_verts[i] = { f[0], f[1], f[2] };
+			} else {
+				uint16_t h[3];
+				std::memcpy(h, v, sizeof(h));
+				a_verts[i] = { DirectX::PackedVector::XMConvertHalfToFloat(h[0]), DirectX::PackedVector::XMConvertHalfToFloat(h[1]), DirectX::PackedVector::XMConvertHalfToFloat(h[2]) };
+			}
+		}
+		a_indices.assign(isrc, isrc + indexCount);
+		for (auto& i : a_indices) {
+			if (i >= vertexCount)
+				return false;  // not this shape's buffer layout: not trusted
+		}
+		return true;
+	}
+
+	// the eigenvectors of a symmetric 3x3 (Jacobi rotations): columns of a_vec, sorted by a_val, largest first
+	void Eigen3(double a_m[3][3], double a_vec[3][3], double a_val[3])
+	{
+		double v[3][3]{ { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+		for (int sweep = 0; sweep < 24; sweep++) {
+			const double off = std::abs(a_m[0][1]) + std::abs(a_m[0][2]) + std::abs(a_m[1][2]);
+			if (off < 1e-12)
+				break;
+			for (int p = 0; p < 2; p++) {
+				for (int q = p + 1; q < 3; q++) {
+					if (std::abs(a_m[p][q]) < 1e-15)
+						continue;
+					const double theta = (a_m[q][q] - a_m[p][p]) / (2.0 * a_m[p][q]);
+					const double t = (theta >= 0 ? 1.0 : -1.0) / (std::abs(theta) + std::sqrt(theta * theta + 1.0));
+					const double c = 1.0 / std::sqrt(t * t + 1.0), s = t * c;
+					for (int k = 0; k < 3; k++) {
+						const double mkp = a_m[k][p], mkq = a_m[k][q];
+						a_m[k][p] = c * mkp - s * mkq;
+						a_m[k][q] = s * mkp + c * mkq;
+					}
+					for (int k = 0; k < 3; k++) {
+						const double mpk = a_m[p][k], mqk = a_m[q][k];
+						a_m[p][k] = c * mpk - s * mqk;
+						a_m[q][k] = s * mpk + c * mqk;
+					}
+					for (int k = 0; k < 3; k++) {
+						const double vkp = v[k][p], vkq = v[k][q];
+						v[k][p] = c * vkp - s * vkq;
+						v[k][q] = s * vkp + c * vkq;
+					}
+				}
+			}
+		}
+		int order[3]{ 0, 1, 2 };
+		std::sort(order, order + 3, [&](int a, int b) { return a_m[a][a] > a_m[b][b]; });
+		for (int i = 0; i < 3; i++) {
+			a_val[i] = a_m[order[i]][order[i]];
+			for (int k = 0; k < 3; k++)
+				a_vec[k][i] = v[k][order[i]];
+		}
+	}
+
+	// the closest points of two segments (a0-a1, b0-b1)
+	void ClosestPoints(const RE::NiPoint3& a0, const RE::NiPoint3& a1, const RE::NiPoint3& b0, const RE::NiPoint3& b1, RE::NiPoint3& a_onA, RE::NiPoint3& a_onB)
+	{
+		const RE::NiPoint3 d1 = a1 - a0, d2 = b1 - b0, r = a0 - b0;
+		const float a = d1.Dot(d1), e = d2.Dot(d2), f = d2.Dot(r);
+		float s = 0.0f, t = 0.0f;
+		if (a > 1e-6f && e > 1e-6f) {
+			const float c = d1.Dot(r), b = d1.Dot(d2), denom = a * e - b * b;
+			s = denom > 1e-6f ? std::clamp((b * f - c * e) / denom, 0.0f, 1.0f) : 0.0f;
+			t = (b * s + f) / e;
+			if (t < 0.0f)
+				t = 0.0f, s = std::clamp(-c / a, 0.0f, 1.0f);
+			else if (t > 1.0f)
+				t = 1.0f, s = std::clamp((b - c) / a, 0.0f, 1.0f);
+		}
+		a_onA = a0 + d1 * s;
+		a_onB = b0 + d2 * t;
+	}
+}
+
+// "anchor": "fuel", once per model (and variant, and fuel name list): the fuel shapes' vertices in the model's own space,
+// split into pieces (the triangles' connected parts, joined where their vertices coincide), the pieces that are not logs
+// dropped (cards, embers, coals, stones, ash: by name, texture and shape), each log fitted as a cylinder (its long axis from
+// the vertices' spread, its length, radius and how well a cylinder fits), and where the logs cross (the fire's core)
+const VolumetricFire::FuelFit& VolumetricFire::FitFuel(const std::string& a_key, RE::NiAVObject* a_root, const std::vector<std::string>& a_names)
+{
+	if (auto it = fuelFits.find(a_key); it != fuelFits.end())
+		return it->second;
+	FuelFit fit;
+	std::vector<std::string> dropped;
+	const auto inverse = a_root->world.Invert();
+	int shapes = 0, pieces = 0;
+	static const std::vector<std::string> notLogNames = { "flame", "fire", "smoke", "glow", "ember", "spark", "card", "coal", "ash", "stone", "rock" };
+	static const std::vector<std::string> notLogTextures = { "ember", "coal", "ash", "stone", "rock", "effects", "fxfire", "glow", "smoke" };
+	static const std::vector<std::string> woodWords = { "log", "wood", "bark", "branch", "timber" };
 	RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geom) {
-		const std::string n = Lower(a_geom->name.c_str());
-		if (ContainsAny(n, names) && !ContainsAny(n, { "flame", "smoke", "glow", "fire" }) && a_geom->worldBound.radius >= 1.0f)
-			fuel.push_back(a_geom);
+		const std::string name = Lower(a_geom->name.c_str());
+		if (!ContainsAny(name, a_names))
+			return RE::BSVisit::BSVisitControl::kContinue;
+		shapes++;
+		const bool woodName = ContainsAny(name, woodWords);
+		auto* lighting = netimmerse_cast<RE::BSLightingShaderProperty*>(a_geom->GetGeometryRuntimeData().shaderProperty.get());
+		std::string texture;
+		if (lighting) {
+			auto* material = static_cast<RE::BSLightingShaderMaterialBase*>(lighting->material);
+			if (const char* path = material && material->textureSet ? material->textureSet->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse) : nullptr)
+				texture = Lower(path);
+		}
+		if (!lighting && !woodName) {  // a log drawn with an effect shader (a glowing burning log) stays: its shape decides
+			dropped.push_back(std::format("{} (an effect card, not a lit mesh)", name));
+			return RE::BSVisit::BSVisitControl::kContinue;
+		}
+		if (!woodName && (ContainsAny(name, notLogNames) || ContainsAny(texture, notLogTextures))) {
+			dropped.push_back(std::format("{} (name / texture: not wood)", name));
+			return RE::BSVisit::BSVisitControl::kContinue;
+		}
+		std::vector<RE::NiPoint3> verts;
+		std::vector<uint16_t> indices;
+		if (!ReadShape(a_geom, verts, indices)) {
+			dropped.push_back(std::format("{} (vertices not readable)", name));
+			return RE::BSVisit::BSVisitControl::kContinue;
+		}
+		// to the model's space: the shape's world transform, then the root's inverse
+		for (auto& v : verts)
+			v = inverse * (a_geom->world * v);
+		// pieces: union-find over the triangles, and over vertices at the same spot (a log's UV seams split its vertices)
+		std::vector<uint32_t> parent(verts.size());
+		std::iota(parent.begin(), parent.end(), 0u);
+		std::function<uint32_t(uint32_t)> findRoot = [&](uint32_t a) {
+			while (parent[a] != a)
+				a = parent[a] = parent[parent[a]];
+			return a;
+		};
+		auto join = [&](uint32_t a, uint32_t b) { parent[findRoot(a)] = findRoot(b); };
+		for (size_t i = 0; i + 2 < indices.size(); i += 3)
+			join(indices[i], indices[i + 1]), join(indices[i], indices[i + 2]);
+		std::unordered_map<uint64_t, uint32_t> spots;
+		for (uint32_t i = 0; i < verts.size(); i++) {
+			auto q = [](float a) { return static_cast<uint64_t>(static_cast<int64_t>(std::floor(a * 20.0f)) & 0x1FFFFF); };
+			const uint64_t key = q(verts[i].x) | (q(verts[i].y) << 21) | (q(verts[i].z) << 42);
+			if (auto [it, fresh] = spots.try_emplace(key, i); !fresh)
+				join(i, it->second);
+		}
+		std::unordered_map<uint32_t, std::vector<uint32_t>> groups;
+		for (uint32_t i = 0; i < verts.size(); i++)
+			groups[findRoot(i)].push_back(i);
+		for (auto& [root, members] : groups) {
+			pieces++;
+			if (members.size() < 12) {
+				dropped.push_back(std::format("{}: a piece of {} vertices (too few)", name, members.size()));
+				continue;
+			}
+			RE::NiPoint3 mean{};
+			for (auto i : members)
+				mean += verts[i];
+			mean = mean / static_cast<float>(members.size());
+			double cov[3][3]{};
+			for (auto i : members) {
+				const double d[3]{ verts[i].x - mean.x, verts[i].y - mean.y, verts[i].z - mean.z };
+				for (int r = 0; r < 3; r++)
+					for (int c = 0; c < 3; c++)
+						cov[r][c] += d[r] * d[c];
+			}
+			double vec[3][3], val[3];
+			Eigen3(cov, vec, val);
+			RE::NiPoint3 axis{ static_cast<float>(vec[0][0]), static_cast<float>(vec[1][0]), static_cast<float>(vec[2][0]) };
+			axis = axis / std::max(axis.Length(), 1e-6f);
+			float lo = FLT_MAX, hi = -FLT_MAX, sum = 0.0f, sum2 = 0.0f;
+			for (auto i : members) {
+				const RE::NiPoint3 d = verts[i] - mean;
+				const float along = d.Dot(axis);
+				lo = std::min(lo, along), hi = std::max(hi, along);
+				const float across = (d - axis * along).Length();
+				sum += across, sum2 += across * across;
+			}
+			const float n = static_cast<float>(members.size());
+			const float radius = sum / n;
+			const float spread = std::sqrt(std::max(sum2 / n - radius * radius, 0.0f));
+			const float length = hi - lo;
+			const float error = spread / std::max(radius, 1e-3f);
+			const float round = static_cast<float>(val[2] / std::max(val[1], 1e-9));  // 1 = round across, 0 = flat
+			std::string why;
+			if (radius < 1.0f)
+				why = "too thin";
+			else if (length < 3.0f * radius)
+				why = std::format("not long (length {:.0f}, radius {:.1f})", length, radius);
+			else if (round < 0.2f)
+				why = std::format("flat ({:.2f})", round);
+			else if (error > 0.35f)
+				why = std::format("not a cylinder (error {:.2f})", error);
+			if (!why.empty()) {
+				dropped.push_back(std::format("{}: {}", name, why));
+				continue;
+			}
+			FuelLog log;
+			log.low = mean + axis * lo;
+			log.high = mean + axis * hi;
+			if (log.low.z > log.high.z)
+				std::swap(log.low, log.high);
+			log.radius = radius;
+			log.error = error;
+			fit.logs.push_back(log);
+		}
 		return RE::BSVisit::BSVisitControl::kContinue;
 	});
-	if (fuel.empty()) {
-		a_note = "anchor fuel: no fuel shape on this mesh, the table's volumes";
+	// the core: the highest point where two logs cross (closer than their radii); else above the logs' middle
+	float best = -FLT_MAX;
+	for (size_t i = 0; i < fit.logs.size(); i++) {
+		for (size_t k = i + 1; k < fit.logs.size(); k++) {
+			RE::NiPoint3 p, q;
+			ClosestPoints(fit.logs[i].low, fit.logs[i].high, fit.logs[k].low, fit.logs[k].high, p, q);
+			if (p.GetDistance(q) > 1.5f * (fit.logs[i].radius + fit.logs[k].radius))
+				continue;
+			const RE::NiPoint3 m = (p + q) * 0.5f;
+			if (m.z > best)
+				best = m.z, fit.apex = m, fit.crossed = true;
+		}
+	}
+	if (!fit.crossed && !fit.logs.empty()) {
+		RE::NiPoint3 mid{};
+		float top = -FLT_MAX;
+		for (auto& l : fit.logs) {
+			mid += (l.low + l.high) * 0.5f;
+			top = std::max(top, std::max(l.low.z, l.high.z) + l.radius);
+		}
+		fit.apex = mid / static_cast<float>(fit.logs.size());
+		fit.apex.z = top;
+	}
+	std::string logs;
+	for (auto& l : fit.logs) {
+		const RE::NiPoint3 d = l.high - l.low;
+		const float tilt = std::asin(std::clamp(d.z / std::max(d.Length(), 1e-3f), -1.0f, 1.0f)) * 57.2958f;
+		logs += std::format("{}[length {:.0f}, radius {:.1f}, tilt {:.0f} deg, error {:.2f}, raised end ({:.0f}, {:.0f}, {:.0f})]", logs.empty() ? "" : " ", d.Length(), l.radius, tilt, l.error, l.high.x, l.high.y, l.high.z);
+	}
+	fit.note = std::format("{} fuel shape(s), {} piece(s), {} log(s) {}; core ({:.0f}, {:.0f}, {:.0f}) {}", shapes, pieces, fit.logs.size(), logs, fit.apex.x, fit.apex.y, fit.apex.z, fit.crossed ? "where logs cross" : "above the logs (none cross)");
+	logger::info("[VolumetricFire] fuel fit '{}': {}{}{}", a_key, fit.note, dropped.empty() ? "" : "; not logs: ", [&] {
+		std::string s;
+		for (size_t i = 0; i < dropped.size() && i < 12; i++)
+			s += (i ? ", " : "") + dropped[i];
+		if (dropped.size() > 12)
+			s += std::format(" (+{} more)", dropped.size() - 12);
+		return s;
+	}());
+	return fuelFits.emplace(a_key, std::move(fit)).first->second;
+}
+
+// "anchor": "fuel": the row's copies placed from the fitted logs: the tallest flame (the row's tallest volume) at the core
+// where the logs cross, rising from where the logs rest; smaller ones along each log's upper surface toward its raised end
+// (a long log gets a second, lower one), none taller than the row's tallest. False = no log fitted: the table row as written
+bool VolumetricFire::FuelRow(const TableRow& a_row, RE::NiAVObject* a_root, const std::string& a_key, Tracked& a_fire, TableRow& a_out, std::string& a_note)
+{
+	const auto& names = a_row.fuelNames.empty() ? detection.fuelNames : a_row.fuelNames;
+	std::string key = a_key;
+	for (auto& n : names)
+		key += "|" + n;
+	const FuelFit& fit = FitFuel(key, a_root, names);
+	a_fire.fuelMarks.clear();
+	if (fit.logs.empty()) {
+		a_note = "anchor fuel: no log fitted on this mesh, the table's volumes";
 		return false;
 	}
-	const auto fp = Measure(fuel, detection.tileRatio, detection.maxTiles);
-	float top = -FLT_MAX;
-	for (auto* f : fuel)
-		top = std::max(top, f->worldBound.center.z);
-	const auto& xf = a_root->world;
-	const float scale = std::max(xf.scale, 1e-3f);
-	float tallest = 0.0f;
-	for (auto& tv : a_row.volumes)
-		tallest = std::max(tallest, tv.size.z * scale);
-	const int tiles = fp.tiles;
-	const float pieceLength = fp.length / static_cast<float>(tiles);
-	const float width = std::max(0.7f * std::min(fp.width, pieceLength), 4.0f);
-	const float height = std::min(tallest > 0.0f ? tallest : width * 1.2f, std::max(fp.width, 4.0f));
-	const RE::NiPoint3 centre = (fp.lo + fp.hi) * 0.5f;
-	const auto inverse = xf.Invert();
+	// the core flame: the row's tallest volume (its proportions), else sized from the logs' spread
+	float3 core{};
+	for (auto& tv : a_row.volumes) {
+		if (tv.size.z > core.z)
+			core = tv.size;
+	}
+	float minZ = FLT_MAX, meanRadius = 0.0f, reach = 0.0f;
+	for (auto& l : fit.logs) {
+		minZ = std::min(minZ, l.low.z);
+		meanRadius += l.radius / static_cast<float>(fit.logs.size());
+		reach = std::max(reach, RE::NiPoint3{ l.high.x - fit.apex.x, l.high.y - fit.apex.y, 0.0f }.Length());
+		reach = std::max(reach, RE::NiPoint3{ l.low.x - fit.apex.x, l.low.y - fit.apex.y, 0.0f }.Length());
+	}
+	if (core.z <= 0.0f) {
+		const float w = std::clamp(reach, 8.0f, 80.0f);
+		core = { w, w, 1.3f * w };
+	}
 	a_out = a_row;
 	a_out.volumes.clear();
-	for (int t = 0; t < tiles; t++) {
-		RE::NiPoint3 c{ centre.x, centre.y, top };
-		if (tiles > 1)
-			(fp.alongX ? c.x : c.y) += (static_cast<float>(t) + 0.5f) * pieceLength - 0.5f * fp.length;
-		TableVolume tv;
-		const RE::NiPoint3 local = inverse * c;
-		tv.offset = { local.x, local.y, local.z };
-		tv.size = { width / scale, width / scale, height / scale };
-		tv.phase = 7.3f * static_cast<float>(t);
+	TableVolume centre;
+	const float bottom = std::min(minZ + 0.5f * meanRadius, fit.apex.z);
+	centre.offset = { fit.apex.x, fit.apex.y, bottom };
+	centre.size = core;
+	a_out.volumes.push_back(centre);
+	// along the logs: 70 % of the way to the raised end, on the upper surface; a log longer than 1.6 core widths gets a
+	// second one at 35 %, lower; a spot the core already covers is skipped
+	std::vector<TableVolume> sides;
+	const float coreWidth = std::max(core.x, core.y);
+	for (auto& l : fit.logs) {
+		const RE::NiPoint3 d = l.high - l.low;
+		const float length = d.Length();
+		const float rise = std::clamp(d.z / std::max(length, 1e-3f), 0.0f, 1.0f);
+		const int count = length > 1.6f * coreWidth ? 2 : 1;
+		for (int i = 0; i < count; i++) {
+			const float t = i == 0 ? 0.7f : 0.35f;
+			const RE::NiPoint3 p = l.low + d * t;
+			if (RE::NiPoint3{ p.x - fit.apex.x, p.y - fit.apex.y, 0.0f }.Length() < 0.35f * coreWidth)
+				continue;
+			TableVolume tv;
+			const float h = std::min(core.z * (0.45f + 0.25f * rise) * (i == 0 ? 1.0f : 0.7f), 0.7f * core.z);
+			const float w = std::clamp(2.4f * l.radius, 4.0f, 0.7f * coreWidth);
+			tv.offset = { p.x, p.y, p.z };
+			tv.size = { w, w, std::max(h, w) };
+			sides.push_back(tv);
+		}
+	}
+	std::sort(sides.begin(), sides.end(), [](const TableVolume& a, const TableVolume& b) { return a.size.z > b.size.z; });
+	for (auto& tv : sides) {
+		if (a_out.volumes.size() >= static_cast<size_t>(std::min(detection.maxTiles, kMaxCopies)))
+
+			break;
 		a_out.volumes.push_back(tv);
 	}
-	a_note = std::format("anchor fuel: {} fuel shape(s), {:.0f} x {:.0f} footprint, {} cop{} {:.0f} wide x {:.0f} tall", fuel.size(), fp.length, fp.width, tiles, tiles == 1 ? "y" : "ies", width, height);
+	for (size_t i = 0; i < a_out.volumes.size(); i++)
+		a_out.volumes[i].phase = 7.3f * static_cast<float>(i);
+	// the debug view: each log's axis as a dotted line and a larger mark at its raised end, the core larger still (world)
+	const auto& xf = a_root->world;
+	for (auto& l : fit.logs) {
+		for (int k = 0; k <= 6; k++)
+			a_fire.fuelMarks.emplace_back(xf * (l.low + (l.high - l.low) * (static_cast<float>(k) / 6.0f)), 1.5f * xf.scale);
+		a_fire.fuelMarks.emplace_back(xf * l.high, 5.0f * xf.scale);
+	}
+	a_fire.fuelMarks.emplace_back(xf * fit.apex, 8.0f * xf.scale);
+	a_note = std::format("anchor fuel: {} log(s) fitted, core at ({:.0f}, {:.0f}, {:.0f}) {}, {} cop{}", fit.logs.size(), fit.apex.x, fit.apex.y, fit.apex.z, fit.crossed ? "where logs cross" : "(no crossing)", a_out.volumes.size(), a_out.volumes.size() == 1 ? "y" : "ies");
 	return true;
 }
 
@@ -1957,7 +2301,7 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 	}
 	if (found_row && found_row->anchorFuel && !found_row->suppress) {
 		TableRow onFuel;
-		if (FuelRow(*found_row, root, onFuel, anchorNote))
+		if (FuelRow(*found_row, root, std::format("{}|{:08x}", modelPath, fire.signature), fire, onFuel, anchorNote))
 			found_row = std::move(onFuel), found_row->measure = false;
 	}
 	const TableRow* row = found_row ? &*found_row : nullptr;
@@ -2074,6 +2418,7 @@ void VolumetricFire::ScanFires()
 	// another plugin sent rows: the table merged again and every fire classified again (once, not per frame)
 	if (apiDirty.exchange(false)) {
 		LoadTable();
+		fuelFits.clear();
 		UnhideAll();
 		tracked.clear();
 		selectState.clear();
@@ -2831,6 +3176,28 @@ void VolumetricFire::DrawFires()
 			fireCB->Update(data);
 			context->RSSetScissorRects(1, &rect);
 			context->Draw(3, 0);
+		}
+		// a fuel anchor's fitted logs: small boxes along each axis, a larger one at its raised end, the largest at the core
+		std::unordered_set<const Tracked*> marked;
+		for (auto& d : draws) {
+			if (!marked.insert(d.fire).second)
+				continue;
+			for (auto& [at, size] : d.fire->fuelMarks) {
+				FireCB data{};
+				data.BoxCenter = { at.x - eye.x, at.y - eye.y, at.z - 0.5f * size - eye.z, 1.0f };
+				data.BoxSize = { size, size, size, 0.0f };
+				data.VolRes = { 1.0f, 1.0f, 1.0f, 1.0f };
+				data.Screen = { dyn.x, dyn.y, 1.0f / dyn.x, 1.0f / dyn.y };
+				data.P[8] = { 0.0f, 0.0f, 1.0f, 1.0f };
+				data.P[11] = { 0.0f, 1.0f, 0.0f, 0.0f };
+				data.Misc = { 0.0f, 0.0f, 1.0f, 0.0f };
+				D3D11_RECT rect{};
+				if (!screenRect(data.BoxCenter, float3{ size, size, size }, 1.0f, 0.0f, rect))
+					continue;
+				fireCB->Update(data);
+				context->RSSetScissorRects(1, &rect);
+				context->Draw(3, 0);
+			}
 		}
 	}
 
