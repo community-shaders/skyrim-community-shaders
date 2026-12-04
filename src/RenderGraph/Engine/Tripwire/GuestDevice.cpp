@@ -3,6 +3,8 @@
 
 #include "Globals.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Fatal.h"
+#include "RenderGraph/Mode.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "Utils/Switches.h"
 
@@ -24,39 +26,34 @@ namespace RenderGraph::Engine::Tripwire
 			static Guest guest;
 			return guest;
 		}
-	}
 
-	bool GuestRequested()
-	{
-		static const bool requested = Engine::GraphMode() && !Native::Requested();
-		return requested;
+		[[noreturn]] void FailGuest(std::string_view a_why)
+		{
+			::RenderGraph::Fatal("guest mode (DXVK with the render graph)",
+				fmt::format("the engine's device and context could not be wrapped: {}. Guest mode withholds the engine's draws through these handles, so it "
+							"cannot run without them. Set CS_ORG=0 to play without the render graph.",
+					a_why));
+		}
 	}
 
 	void InstallGuestDevice()
 	{
 		auto& guest = GetGuest();
-		if (!GuestRequested() || guest.context.load(std::memory_order_acquire))
+		if (!::RenderGraph::Mode::Guest() || guest.context.load(std::memory_order_acquire))
 			return;
+		// InitD3D made the renderer, its device and context and both globals. Guest mode wraps them all or does not run.
 		auto* renderer = CS_ENGINE_READ(Renderer, Other, RE::BSGraphics::Renderer::GetSingleton());
-		if (!renderer) {
-			logger::warn("[ORG] tripwire guest: no renderer yet, nothing installed");
-			return;
-		}
+		if (!renderer)
+			FailGuest("the engine's renderer does not exist after InitD3D");
 		auto& data = renderer->GetRuntimeData();
 		auto* device = reinterpret_cast<ID3D11Device*>(data.forwarder);
 		auto* context = reinterpret_cast<ID3D11DeviceContext*>(data.context);
 		// Device creation (SE 75589 / AE 77396) writes both globals once, from the same objects as RendererData's fields.
 		REL::Relocation<ID3D11Device**> deviceGlobal{ REL::RelocationID(524729, 411348) };
 		REL::Relocation<ID3D11DeviceContext**> contextGlobal{ REL::RelocationID(524771, 411391) };
-		if (!device || !context || *deviceGlobal != device || *contextGlobal != context) {
-			logger::warn("[ORG] tripwire guest: the engine's device and context pointers do not match (device {} / {}, context {} / {}), nothing installed",
-				fmt::ptr(device), fmt::ptr(*deviceGlobal), fmt::ptr(context), fmt::ptr(*contextGlobal));
-			return;
-		}
-		if (IsHandle(device) || IsHandle(context)) {
-			logger::warn("[ORG] tripwire guest: the engine's device or context is a handle already, nothing installed");
-			return;
-		}
+		if (!device || !context || *deviceGlobal != device || *contextGlobal != context)
+			FailGuest(fmt::format("RendererData's device and context do not match the globals (device {} / {}, context {} / {}); another mod may have replaced one",
+				fmt::ptr(device), fmt::ptr(*deviceGlobal), fmt::ptr(context), fmt::ptr(*contextGlobal)));
 
 		// The engine's reference moves to the handle, and the extra reference here is never dropped.
 		// So an engine Release at shutdown frees nothing still in use, and DXVK's objects outlive the handles.

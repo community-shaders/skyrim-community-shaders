@@ -6,7 +6,7 @@
 #include "Globals.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Fatal.h"
-#include "Utils/Switches.h"
+#include "RenderGraph/Mode.h"
 #include "Utils/Switches.h"
 
 #include <algorithm>
@@ -37,8 +37,7 @@ namespace RenderGraph::Engine::Native
 
 	bool Requested()
 	{
-		static const bool requested = Switches::On("CS_ORG_NATIVE");
-		return requested;
+		return Mode::Native();
 	}
 
 	void Stage(std::string_view a_stage, std::string_view a_detail)
@@ -56,18 +55,6 @@ namespace RenderGraph::Engine::Native
 			fmt::format("{} still needs DXVK ({}). Native mode has no DXVK and does not fall back to it. Fix the cause, or turn CS_ORG_NATIVE off "
 						"to run on DXVK.",
 				a_dependency, a_why));
-	}
-
-	namespace
-	{
-		/** @brief Whether this is guest mode, DXVK with the render graph on. */
-		bool GuestMode()
-		{
-			const auto org = Switches::Value("CS_ORG");
-			if (org == "0" || org == "features")
-				return false;
-			return !Switches::On("CS_NATIVE_D3D11");
-		}
 	}
 
 	void RequireDclf(std::string_view a_cause)
@@ -147,8 +134,6 @@ namespace RenderGraph::Engine
 {
 	bool GraphMode()
 	{
-		// VR's engine loop was not checked, so it never runs on the graph.
-		static const bool on = !REL::Module::IsVR() && (Native::Requested() || Native::GuestMode());
-		return on;
+		return Mode::Graph();
 	}
 }

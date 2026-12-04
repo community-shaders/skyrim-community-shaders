@@ -4,6 +4,7 @@
 #include "RenderGraph/Engine/Textures/EngineTextures.h"
 #include "RenderGraph/Engine/Tripwire/GuestDevice.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "RenderGraph/Mode.h"
 
 #include <d3d11.h>
 
@@ -82,7 +83,7 @@ namespace RenderGraph::Engine::Scaleform::GfxTextures
 		if (!Engine::GraphMode())
 			return;
 		// The hook sits on the guest device at renderer +0x490. Without the guest that device is DXVK's own, shared with CS, so nothing is patched.
-		if (!Tripwire::GuestRequested()) {
+		if (!::RenderGraph::Mode::Guest()) {
 			logger::info("[ORG] Scaleform: native mode has no guest device, so GFx's textures are not hooked");
 			return;
 		}

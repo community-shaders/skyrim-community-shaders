@@ -5112,9 +5112,12 @@ namespace RenderGraph::Engine::Native
 		const uint32_t layers = dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D ? 1 : request.depthOrArraySize;
 		auto record = MakeWrapRecord(a_name);
 		NoteRequest(*record, request);
-		static std::atomic<bool> loggedDescribe = false, loggedInitialize = false;
+		static std::atomic<bool> loggedDescribe = false, loggedInitialize = false, loggedFormat = false;
 		rhi::FormatSupport support{};
-		(void)g_device->Rhi().QueryFormatSupport(format, support);
+		if (g_device->Rhi().QueryFormatSupport(format, support) != rhi::Result::Ok) {
+			LogOnce(loggedFormat, request.name, "BasicRHI does not know the format of the image to wrap");
+			return nullptr;
+		}
 		if (!NativeState::FillImage(*record, a_image, request, dxgiFormat, format, support, request.mipLevels, layers, depth, VK_IMAGE_LAYOUT_GENERAL)) {
 			LogOnce(loggedDescribe, request.name, "BasicRHI did not describe the image to wrap");
 			return nullptr;
@@ -5171,7 +5174,11 @@ namespace RenderGraph::Engine::Native
 		auto record = MakeWrapRecord(a_name);
 		NoteRequest(*record, request);
 		rhi::FormatSupport support{};
-		(void)g_device->Rhi().QueryFormatSupport(format, support);
+		if (g_device->Rhi().QueryFormatSupport(format, support) != rhi::Result::Ok) {
+			static std::atomic<bool> loggedFormat = false;
+			LogOnce(loggedFormat, request.name, "BasicRHI does not know the format of the ORG texture to wrap");
+			return nullptr;
+		}
 		// The record describes the texture's image as a tracked texture's does: GENERAL, the layout ORG's ledger names Common.
 		if (!NativeState::FillImage(*record, a_texture->GetAPIResource(), request, dxgiFormat, format, support, request.mipLevels, layers, depth,
 				VK_IMAGE_LAYOUT_GENERAL)) {

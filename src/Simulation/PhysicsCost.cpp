@@ -74,11 +74,9 @@ namespace Simulation::PhysicsCost
 			if (!g_leaseOn.load(std::memory_order_relaxed))
 				return;
 			g_stats.leaseChecks.fetch_add(1, std::memory_order_relaxed);
-			if (!Physics::StepRunning())
-				return;
 			const auto start = Util::SteadyNowNs();
-			while (Physics::StepRunning())
-				std::this_thread::yield();
+			if (!Physics::WaitStepEnd())
+				return;
 			const auto ns = Util::SteadyNowNs() - start;
 			g_stats.leaseWaits.fetch_add(1, std::memory_order_relaxed);
 			g_stats.leaseWaitNs.fetch_add(ns, std::memory_order_relaxed);

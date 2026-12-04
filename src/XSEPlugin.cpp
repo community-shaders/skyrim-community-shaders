@@ -19,6 +19,7 @@
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/FrameAnchors.h"
+#include "RenderGraph/Mode.h"
 #include "RenderGraph/Testing/OrgCommands.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -85,6 +86,8 @@ extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* a_s
 	Testing::LoadConfig();
 	// The graphics API (DXVK Vulkan, native Vulkan or native D3D12): sets CS_ORG_NATIVE and CS_ORG_NATIVE_BACKEND for it.
 	GraphicsAPI::ApplyAtBoot();
+	// Every mode question reads what this works out from those switches.
+	RenderGraph::Mode::Resolve();
 	// The port switches native and guest mode turn on, before anything reads them.
 	RenderGraph::Engine::Native::ApplySwitches();
 	SKSE::Init(a_skse);

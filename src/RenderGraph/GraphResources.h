@@ -180,7 +180,7 @@ namespace GraphResources
 		/** @brief The ORG resource's name, "Feature::Name". */
 		const std::string& Name() const { return name; }
 
-		/** @brief The graph resource passes declare; null when the twin could not be created. */
+		/** @brief The graph resource passes declare. Null only with the graph off: graph mode stops the game when a twin cannot be made. */
 		const std::shared_ptr<org::Resource>& Graph() const { return graph; }
 
 		/** @brief The slot a versioned texture's passes declare, the same across its versions. Null otherwise. */
@@ -303,12 +303,14 @@ namespace GraphResources
 		/** @brief The views' names, as Buffer.h's detail::SetD3DName gives them. */
 		void NameViews() const;
 
-		/** @brief After Create, sets up a versioned texture's slot. Returns true when the new texture became a_previous's next version.
-		*  False means a new slot, which readers declare only after a build. */
-		bool AdoptSlot(std::shared_ptr<org::VersionedTexture> a_previous, bool a_sameShape);
+		/**
+		* @brief After Create, sets up a versioned texture's slot: a new one, which readers declare only after a build, or a_join, whose
+		* next version the texture becomes. Fatal when it cannot join a_join (another shape class or slice count).
+		*/
+		void AdoptSlot(std::shared_ptr<org::VersionedTexture> a_join);
 
 		/** @brief AdoptSlot's work, without telling the image registry (RenderGraph::ImageRegistry::SetSlot) about the slot. */
-		bool JoinSlot(std::shared_ptr<org::VersionedTexture> a_previous, bool a_sameShape);
+		void JoinSlot(std::shared_ptr<org::VersionedTexture> a_join);
 
 		std::string name;
 		Options options;
@@ -345,7 +347,8 @@ namespace GraphResources
 		/**
 		* @brief The texture's first contents, one entry per subresource in D3D11CalcSubresource order, through the graph's upload
 		* service: the next graph submission copies them before its own work. Only for a texture no graph has used yet. a_width and
-		* a_height default to the texture's mip 0 size. Bytes are copied before return. Any thread. False, logged, on failure.
+		* a_height default to the texture's mip 0 size. Bytes are copied before return. Any thread. Fatal in graph mode when it
+		* cannot; false and logged with the graph off.
 		*/
 		bool Upload(std::span<const SubresourceData> a_subresources, UINT a_width = 0, UINT a_height = 0) const;
 

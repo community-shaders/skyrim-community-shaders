@@ -85,6 +85,9 @@ namespace Simulation::Physics
 	/** @brief A step runs on another thread than the calling one. False when nothing is installed. Any thread. */
 	bool StepRunning() noexcept;
 
+	/** @brief Waits until no step runs on another thread; true if it waited. The step's end wakes the waiter. Any thread. */
+	bool WaitStepEnd() noexcept;
+
 	/** @brief Inside a counted segment: the 10 s after a test mark, or from the start until the first mark. Any thread. */
 	bool InSegment() noexcept;
 

@@ -1,6 +1,6 @@
 #include "RenderGraph/Backend.h"
 
-#include "Utils/Switches.h"
+#include "RenderGraph/Mode.h"
 
 #include <atomic>
 
@@ -14,16 +14,7 @@ namespace RenderGraph::Backend
 
 	rhi::Backend Requested()
 	{
-		static const rhi::Backend requested = [] {
-			const auto value = Switches::Value("CS_ORG_NATIVE_BACKEND");
-			if (value.empty() || Switches::EqualsNoCase("CS_ORG_NATIVE_BACKEND", "vulkan"))
-				return rhi::Backend::Vulkan;
-			if (Switches::EqualsNoCase("CS_ORG_NATIVE_BACKEND", "d3d12"))
-				return rhi::Backend::D3D12;
-			logger::error("[ORG] CS_ORG_NATIVE_BACKEND={} is not a backend (vulkan or d3d12); the render graph stays on Vulkan", value);
-			return rhi::Backend::Vulkan;
-		}();
-		return requested;
+		return Mode::NativeD3D12() ? rhi::Backend::D3D12 : rhi::Backend::Vulkan;
 	}
 
 	const char* Name(rhi::Backend a_backend)
@@ -61,17 +52,6 @@ namespace RenderGraph::Backend
 #else
 		return false;
 #endif
-	}
-
-	std::string RequestError()
-	{
-		if (Requested() != rhi::Backend::D3D12)
-			return {};
-		if (!D3D12Built())
-			return "CS_ORG_NATIVE_BACKEND=d3d12, but this build has no D3D12 backend (built with CS_ORG_D3D12=OFF)";
-		if (!Switches::On("CS_ORG_NATIVE"))
-			return "CS_ORG_NATIVE_BACKEND=d3d12 needs CS_ORG_NATIVE=1: DXVK runs the game on Vulkan, so the render graph cannot share a D3D12 device with it";
-		return {};
 	}
 }
 

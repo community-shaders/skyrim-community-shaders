@@ -110,12 +110,11 @@ namespace Snapshot::CopyGroup
 			{
 				const char* name;
 				std::function<void()> run;
-				std::uint64_t queuedNs;
 			};
 			std::mutex lock;
 			std::vector<Job> jobs;
-			// Counters: jobs run at sync points, sync points that ran any, their main-thread time, jobs that fell back to a member.
-			std::atomic<std::uint64_t> ran{ 0 }, points{ 0 }, ns{ 0 }, maxNs{ 0 }, fallbacks{ 0 };
+			// Counters: jobs run at sync points, sync points that ran any, their main-thread time, jobs run as members with no step coming.
+			std::atomic<std::uint64_t> ran{ 0 }, points{ 0 }, ns{ 0 }, maxNs{ 0 }, members{ 0 };
 		};
 		SyncQueue& Sync()
 		{
@@ -123,23 +122,36 @@ namespace Snapshot::CopyGroup
 			return *queue;
 		}
 
-		// A job waits this long for a sync point before it runs as a member. Decoupled lane steps come every 1/60 s or so, several updates
-		// apart, so only a paused game (or a loading screen) reaches it.
-		constexpr std::uint64_t kSyncWaitNs = 100'000'000;
+		/**
+		* @brief Main thread, at Open: whether the lane steps in no update until this state ends, so no sync point comes. That is a frame
+		* outside an update (a loading screen's), a paused game or frozen time, and a load in progress: Lane joins its tail at such a pass
+		* and starts no step (Lane's SpecialPass reads the same engine state).
+		*/
+		bool NoSyncPointComes(bool a_update)
+		{
+			if (!a_update)
+				return true;
+			const auto* ui = RE::UI::GetSingleton();
+			const auto* main = RE::Main::GetSingleton();
+			if (!ui || !main || ui->numPausesGame != 0 || main->GetRuntimeData().freezeTime)
+				return true;
+			static const auto* loading = reinterpret_cast<const std::uint8_t*>(REL::RelocationID(514186, 400336).address());
+			return *loading != 0;
+		}
 
-		/** @brief Open: jobs that waited kSyncWaitNs with no sync point (a paused game, a loading screen) run as members. */
-		void FallBackStructureJobs()
+		/** @brief Open, with no sync point coming (NoSyncPointComes): the queued structure jobs run as members of the group. */
+		void RunStructureJobsAsMembers()
 		{
 			auto& q = Sync();
-			std::vector<SyncQueue::Job> late;
+			std::vector<SyncQueue::Job> jobs;
 			{
 				const std::scoped_lock lock(q.lock);
-				if (q.jobs.empty() || Util::SteadyNowNs() - q.jobs.front().queuedNs < kSyncWaitNs)
+				if (q.jobs.empty())
 					return;
-				late.swap(q.jobs);
+				jobs.swap(q.jobs);
 			}
-			q.fallbacks.fetch_add(late.size(), std::memory_order_relaxed);
-			for (auto& job : late)
+			q.members.fetch_add(jobs.size(), std::memory_order_relaxed);
+			for (auto& job : jobs)
 				Submit(job.name, std::move(job.run));
 		}
 
@@ -417,8 +429,8 @@ namespace Snapshot::CopyGroup
 		const bool update = Snapshot::InGameUpdate();
 		std::shared_ptr<Group> sealed, started;
 		Starts starts;
-		if (!Gated())
-			FallBackStructureJobs();
+		if (!Gated() && NoSyncPointComes(update))
+			RunStructureJobsAsMembers();
 		{
 			std::scoped_lock lock(s.lock);
 			// An update's game half seals a group left collecting outside an update (a loading screen's frames).
@@ -491,7 +503,7 @@ namespace Snapshot::CopyGroup
 		}
 		auto& q = Sync();
 		const std::scoped_lock lock(q.lock);
-		q.jobs.push_back({ a_name, std::move(a_job), Util::SteadyNowNs() });
+		q.jobs.push_back({ a_name, std::move(a_job) });
 	}
 
 	void RunAtSyncPoint()
@@ -643,9 +655,9 @@ namespace Snapshot::CopyGroup
 			auto& q = Sync();
 			const auto points = take(q.points);
 			census += fmt::format("; ungated: engine released at the seal {} times, {} update-end joins found the group running (not waited); structure jobs: {} at {} sync "
-								  "points ({:.1f} us a point on the main thread, max {:.1f}), {} run as members (no sync point for 100 ms)",
+								  "points ({:.1f} us a point on the main thread, max {:.1f}), {} run as members (paused, loading or outside an update)",
 				take(stats.releasedAtSeal), take(stats.joinsRunning), take(q.ran), points, us(take(q.ns), points), static_cast<double>(take(q.maxNs)) / 1000.0,
-				take(q.fallbacks));
+				take(q.members));
 		}
 		return fmt::format(
 			"[Snapshot] copy group: {} groups ({} in updates), {} started at the render-safe barrier, {} at once; {} members ({} for the next group); open to start {:.0f} us "

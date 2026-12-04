@@ -3,6 +3,7 @@
 #include "DxvkExports.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Mode.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/Switches.h"
 #include "Vram/Debug.h"
@@ -152,9 +153,7 @@ namespace DxvkLoader
 
 	bool NativeModeRequested()
 	{
-		// Debug override for testing against the native D3D11 runtime.
-		static const bool s_native = Switches::On("CS_NATIVE_D3D11");
-		return s_native;
+		return RenderGraph::Mode::Current() == RenderGraph::Mode::Kind::SystemD3D11;
 	}
 
 	bool Load()

@@ -31,23 +31,23 @@ namespace ShaderBindings
 	using SamplerPreset = org::shader_bindings::SamplerPreset;
 	using org::shader_bindings::SamplerDescOf;
 
-	/** @brief A sampler in the graph's sampler heap. Render thread, with the runtime active. Empty and logged on failure. */
+	/** @brief A sampler in the graph's sampler heap. Render thread, with the runtime active. Fatal when the backend cannot make it. */
 	org::OwnedDescriptorBinding CreateSampler(const rhi::SamplerDesc& a_desc);
 
-	/** @brief Converts a D3D11 sampler description, the one converter for every port. */
+	/** @brief Converts a D3D11 sampler description, the one converter for every port. Fatal for an enum that is not a D3D11 value. */
 	rhi::SamplerDesc SamplerFromD3D11(const D3D11_SAMPLER_DESC& a_desc);
 
 	inline org::OwnedDescriptorBinding CreateSamplerFromD3D11(const D3D11_SAMPLER_DESC& a_desc) { return CreateSampler(SamplerFromD3D11(a_desc)); }
 
 	/**
 	 * @brief The shared sampler for a_preset, made on first use and kept for the device it was made on. Every port that asks for
-	 * a preset gets the same descriptor. Render thread or a graph callback, with the runtime active. Empty and logged on failure.
+	 * a preset gets the same descriptor. Render thread or a graph callback, with the runtime active. Fatal when the backend cannot make it.
 	 */
 	org::OwnedDescriptorBinding Sampler(SamplerPreset a_preset);
 
 	/**
 	 * @brief An SRV in the graph's heap for a resource the graph does not track. a_owner keeps the resource alive.
-	 * The caller must keep the resource in its shader-read layout whenever a shader may read it. Render thread. Empty on failure.
+	 * The caller must keep the resource in its shader-read layout whenever a shader may read it. Render thread. Fatal when the backend cannot make it.
 	 */
 	org::OwnedDescriptorBinding CreateShaderResourceView(rhi::Resource a_resource, std::shared_ptr<const void> a_owner, const rhi::SrvDesc& a_desc);
 }

@@ -216,7 +216,7 @@ namespace Simulation::Physics
 			// Lane steps' game time against what the steps advanced (decoupled), in microseconds, and the lane steps whose cap was raised.
 			std::atomic<std::uint64_t> laneUs{ 0 }, advanceUs{ 0 }, capRaised{ 0 };
 			// S2: steps in the tail, their start's wait for a player phase to end, and the main thread's waits for them.
-			std::atomic<std::uint64_t> tailSteps{ 0 }, gateWaits{ 0 }, gateNs{ 0 }, gateMaxNs{ 0 }, gateTimeouts{ 0 }, gateAtJoin{ 0 }, gateIdle{ 0 };
+			std::atomic<std::uint64_t> tailSteps{ 0 }, gateWaits{ 0 }, gateNs{ 0 }, gateMaxNs{ 0 }, gateAtJoin{ 0 }, gateIdle{ 0 };
 			std::atomic<std::uint64_t> fronts{ 0 }, frontWaits{ 0 }, frontWaitNs{ 0 }, frontWaitMaxNs{ 0 };
 			std::atomic<std::uint64_t> ticks{ 0 }, tickWaits{ 0 }, stepStartWaits{ 0 }, stepStartNs{ 0 }, stepStartMaxNs{ 0 }, tickWaitNs{ 0 }, tickWaitMaxNs{ 0 }, quietMisses{ 0 }, mainLocksBeside{ 0 }, mainLockBesideNs{ 0 };
 		};
@@ -228,7 +228,7 @@ namespace Simulation::Physics
 			for (auto* a : { &s.steps, &s.stepNs, &s.stepMaxNs, &s.warm, &s.warmNs, &s.psi, &s.cellJobs, &s.cellNs, &s.ragdollJobs, &s.ragdollNs, &s.tailBesideSteps, &s.passes, &s.mainOnly,
 					 &s.firstAfterStep, &s.firstWithLock, &s.gapNs, &s.waits, &s.waitNs, &s.waitMaxNs, &s.queued, &s.replaced, &s.direct, &s.applied, &s.dropped, &s.setMax, &s.applyNs,
 					 &s.timeKept, &s.timeRestored, &s.driveTimeDiffers, &s.settersBeside, &s.drainEntries, &s.laneUs, &s.advanceUs, &s.capRaised, &s.tailSteps,
-					 &s.gateWaits, &s.gateNs, &s.gateMaxNs, &s.gateTimeouts, &s.gateAtJoin, &s.gateIdle, &s.fronts, &s.frontWaits, &s.frontWaitNs, &s.frontWaitMaxNs, &s.ticks, &s.tickWaits, &s.stepStartWaits, &s.stepStartNs, &s.stepStartMaxNs,
+					 &s.gateWaits, &s.gateNs, &s.gateMaxNs, &s.gateAtJoin, &s.gateIdle, &s.fronts, &s.frontWaits, &s.frontWaitNs, &s.frontWaitMaxNs, &s.ticks, &s.tickWaits, &s.stepStartWaits, &s.stepStartNs, &s.stepStartMaxNs,
 					 &s.tickWaitNs, &s.tickWaitMaxNs, &s.quietMisses, &s.mainLocksBeside, &s.mainLockBesideNs })
 				a->store(0, std::memory_order_relaxed);
 			for (auto& h : s.waitHist)
@@ -385,7 +385,7 @@ namespace Simulation::Physics
 			::WakeByAddressAll(&g_world);
 		}
 
-		/** @brief Waits while a_mask is set in the word; true if it waited. a_ns gets the time. */
+		/** @brief Waits while a_mask is set in the word; true if it waited. a_ns gets the time. Every clear of a bit wakes the word. */
 		bool WaitWhile(std::uint32_t a_mask, std::uint64_t& a_ns) noexcept
 		{
 			auto s = g_world.load(std::memory_order_acquire);
@@ -393,7 +393,7 @@ namespace Simulation::Physics
 				return false;
 			const auto start = Util::SteadyNowNs();
 			while (s & a_mask) {
-				::WaitOnAddress(&g_world, &s, sizeof(s), 5);
+				::WaitOnAddress(&g_world, &s, sizeof(s), INFINITE);
 				s = g_world.load(std::memory_order_acquire);
 			}
 			a_ns = Util::SteadyNowNs() - start;
@@ -425,7 +425,8 @@ namespace Simulation::Physics
 				if ((s & (kWorldFront | kWorldTick | kWorldQuiet | kWorldPlugin)) && !(s & kWorldJoining)) {
 					if (!start)
 						start = Util::SteadyNowNs();
-					::WaitOnAddress(&g_world, &s, sizeof(s), 1);
+					// FrontEnd, AtTickEnd, QuietEnd and PluginEnd clear their bits, and JoinBegin sets the join's, each with a wake.
+					::WaitOnAddress(&g_world, &s, sizeof(s), INFINITE);
 					s = g_world.load(std::memory_order_acquire);
 					continue;
 				}
@@ -484,6 +485,7 @@ namespace Simulation::Physics
 				const auto result = func(a_world, a_flags, a_c, a_d);
 				const auto ns = Util::SteadyNowNs() - start;
 				g_stepThread.store(0, std::memory_order_release);
+				::WakeByAddressAll(&g_stepThread);
 				t_inStep = false;
 				--t_stepDepth;
 				if (tailStep) {
@@ -968,11 +970,11 @@ namespace Simulation::Physics
 				s.advanceUs.load() / 1e6, s.capRaised.load());
 			if (g_asyncSwitch) {
 				logger::info(
-					"[Physics] segment '{}' async ({}): {} steps in the tail; their start waited {} times ({:.3f} ms mean, {:.3f} ms max, {} cut short at 200 ms, "
+					"[Physics] segment '{}' async ({}): {} steps in the tail; their start waited {} times ({:.3f} ms mean, {:.3f} ms max, "
 					"{} opened by a join, {} by an idle main thread); player phases {} ({} waited, {:.4f} ms a pass, {:.3f} ms mean, {:.3f} ms max); main ticks {} ({} waited, {:.4f} ms a pass, "
 					"{:.3f} ms mean, {:.3f} ms max); the step proper waited for a player phase or tick {} times ({:.3f} ms mean, {:.3f} ms max); Havok reads skipped beside a step {}; main-thread world locks beside a step {} ({:.3f} ms, probes only)",
 					g_segment, g_asyncOn.load() ? "on" : "off: an unchecked Havok plugin is loaded", s.tailSteps.load(), s.gateWaits.load(), per(s.gateNs.load(), s.gateWaits.load()),
-					s.gateMaxNs.load() / 1e6, s.gateTimeouts.load(), s.gateAtJoin.load(), s.gateIdle.load(), s.fronts.load(), s.frontWaits.load(), per(s.frontWaitNs.load(), s.fronts.load()),
+					s.gateMaxNs.load() / 1e6, s.gateAtJoin.load(), s.gateIdle.load(), s.fronts.load(), s.frontWaits.load(), per(s.frontWaitNs.load(), s.fronts.load()),
 					per(s.frontWaitNs.load(), s.frontWaits.load()), s.frontWaitMaxNs.load() / 1e6, s.ticks.load(), s.tickWaits.load(), per(s.tickWaitNs.load(), s.ticks.load()),
 					per(s.tickWaitNs.load(), s.tickWaits.load()), s.tickWaitMaxNs.load() / 1e6, s.stepStartWaits.load(), per(s.stepStartNs.load(), s.stepStartWaits.load()), s.stepStartMaxNs.load() / 1e6, s.quietMisses.load(), s.mainLocksBeside.load(), s.mainLockBesideNs.load() / 1e6);
 			}
@@ -1167,6 +1169,19 @@ namespace Simulation::Physics
 		return g_installed && Beside();
 	}
 
+	bool WaitStepEnd() noexcept
+	{
+		if (!g_installed)
+			return false;
+		bool waited = false;
+		for (auto stepping = g_stepThread.load(std::memory_order_acquire); stepping != 0 && stepping != ::GetCurrentThreadId();
+			 stepping = g_stepThread.load(std::memory_order_acquire)) {
+			::WaitOnAddress(&g_stepThread, &stepping, sizeof(stepping), INFINITE);
+			waited = true;
+		}
+		return waited;
+	}
+
 	bool InSegment() noexcept
 	{
 		return g_counting.load(std::memory_order_relaxed);
@@ -1226,22 +1241,25 @@ namespace Simulation::Physics
 		const auto ends = g_frontEnds.load(std::memory_order_acquire);
 		const auto ticks = g_tickEnds.load(std::memory_order_acquire);
 		const auto start = Util::SteadyNowNs();
-		bool waited = false, cut = false, joined = false, idled = false;
+		bool waited = false, joined = false, idled = false;
 		for (auto s = g_world.load(std::memory_order_acquire);;) {
 			// Idle: the main thread sleeps in the update-rate cap, or a tick ended after the release and no player phase began for a while.
-			const bool idle = (s & kWorldIdle) ||
-			                  (g_tickEnds.load(std::memory_order_acquire) != ticks && Util::SteadyNowNs() - g_tickEndNs.load(std::memory_order_relaxed) > kIdleAfterTickNs);
-			const bool due = (s & kWorldJoining) || g_frontEnds.load(std::memory_order_acquire) != ends || idle || cut;
+			const bool ticked = g_tickEnds.load(std::memory_order_acquire) != ticks;
+			const std::uint64_t sinceTick = ticked ? Util::SteadyNowNs() - g_tickEndNs.load(std::memory_order_relaxed) : 0;
+			const bool idle = (s & kWorldIdle) || (ticked && sinceTick > kIdleAfterTickNs);
+			const bool due = (s & kWorldJoining) || g_frontEnds.load(std::memory_order_acquire) != ends || idle;
 			if (due && !(s & kWorldFront)) {
 				joined = (s & kWorldJoining) != 0;
 				idled = idle && !joined && g_frontEnds.load(std::memory_order_relaxed) == ends;
 				break;
 			}
 			waited = true;
-			// A main thread that runs no player phase (a long load, a hang elsewhere) does not hold the step for ever.
-			if (!cut && Util::SteadyNowNs() - start > 200'000'000ull)
-				cut = true;
-			::WaitOnAddress(&g_world, &s, sizeof(s), 1);
+			// A pass with no player phase joins (loads, saves, pauses and moves are special passes, Lane::Join) or idles, and each wakes
+			// the word. After a tick's end the wait lasts until kIdleAfterTickNs has passed, rounded up to whole milliseconds.
+			DWORD timeout = INFINITE;
+			if (ticked && !idle)
+				timeout = static_cast<DWORD>((kIdleAfterTickNs - sinceTick + 999'999) / 1'000'000);
+			::WaitOnAddress(&g_world, &s, sizeof(s), timeout);
 			s = g_world.load(std::memory_order_acquire);
 		}
 		if (!Counting() || !waited)
@@ -1250,8 +1268,6 @@ namespace Simulation::Physics
 		g_stats.gateWaits.fetch_add(1, std::memory_order_relaxed);
 		g_stats.gateNs.fetch_add(ns, std::memory_order_relaxed);
 		Util::AtomicMax(g_stats.gateMaxNs, ns);
-		if (cut)
-			g_stats.gateTimeouts.fetch_add(1, std::memory_order_relaxed);
 		if (joined)
 			g_stats.gateAtJoin.fetch_add(1, std::memory_order_relaxed);
 		if (idled)

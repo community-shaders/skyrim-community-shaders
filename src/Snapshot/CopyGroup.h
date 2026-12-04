@@ -78,8 +78,8 @@ namespace Snapshot::CopyGroup
 
 	/**
 	* @brief Any thread. A job that walks the engine's scene structure. With the publication it runs at the lane's next sync point on the
-	* main thread, where no lane writer runs (RunAtSyncPoint). When no sync point comes for 100 ms (a paused game, a loading screen), it runs
-	* as a member of a later group (Open). Gated it is Submit.
+	* main thread, where no lane writer runs (RunAtSyncPoint). In an update where the lane starts no step (a paused game, frozen time, a
+	* load) and in a frame outside an update (a loading screen's), Open runs the queued ones as members of its group. Gated it is Submit.
 	*/
 	void SubmitStructure(const char* a_name, std::function<void()> a_job);
 
