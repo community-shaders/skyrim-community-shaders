@@ -3260,3 +3260,15 @@ pushes until the user is back.
      switches.json regenerated (24a3d41a1).
      Merge check for 415-417 (targeted): build, non-unity build, guest quick, native-vulkan quick and pp-dof, native-d3d12
      quick (after a boot run warmed the shader edits); passed, shots looked at.
+418. **Latch write check and stall-report argument reread** (lead frameupload). Under org.latch_write_check, ORG's LatchBlock
+     asks GraphHost before every host write into a stable run's region (Write/WriteValue, so every RunGate open; Zero;
+     Bytes; ZeroStableRun; CopyStableRun's target) whether the leases that last read it have completed (ORG 5cb2999). BasicRHI's
+     D3D12 stall report rereads each indirect command's argument words and marks changed ones; the cap is 1024 commands
+     (bdddd29). clouds-layers with keeps on: 1 hang in 18, 0 early writes of about 13M; native-vulkan 3/3, 0 of about 2M. So the
+     D3D12 kept-list hang is not host latch/gate writes racing the GPU, and moving them onto UploadInstance would not fix it;
+     the uploaded-latch design is recorded in plans/frameupload.md, not built. Hangs follow the deferred+water and water
+     staged builds' switch-in (user: chase that next, lead switchin). Inventory of direct per-frame writes in the notes
+     (about 230 latch and gate call sites). Merge 06706a41c. Also cs-test keeps a shader cache per stage, seeded from the first
+     shared cache, and lab slots set the shader store limit to 16 GB (660f78774; user request: leads' caches replaced each
+     other's work). Merge check (targeted): build, non-unity build, native-d3d12 and native-vulkan quick after boot warms;
+     passed, shot looked at.
