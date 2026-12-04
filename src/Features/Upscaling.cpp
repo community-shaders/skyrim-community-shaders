@@ -1721,6 +1721,19 @@ void Upscaling::NotifyDisplayState(bool a_on)
 
 namespace
 {
+	/** @brief Logs the first frame of each run of frames that skip the upscaler because their schedule lacks it. Render thread. */
+	void NoteEvaluateLag()
+	{
+		static std::uint64_t s_lastFrame = 0;
+		static std::uint32_t s_logged = 0;
+		const auto frame = RenderGraph::Frame::Driver::Current().frame;
+		if (frame != s_lastFrame + 1 && s_logged < 16) {
+			++s_logged;
+			logger::info("[Upscaling] frame {}: the schedule has no upscaler passes yet (it just resumed); the dynamic-resolution upsample draws the frame", frame);
+		}
+		s_lastFrame = frame;
+	}
+
 	/** @brief The window state now: minimized, or being sized or moved. */
 	bool ReadUpscalerSuspended()
 	{
@@ -2200,8 +2213,15 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 	// renders at its size, so without it the window would show a frame no pass finished.
 	const bool windowUsable = !Upscaling::IsWindowUnusable();
 
-	if (!Upscaling::IsUpscalerSuspended() && (upscaleMethod == UpscaleMethod::kFSR || upscaleMethod == UpscaleMethod::kXeSS || upscaleMethod == UpscaleMethod::kDLSS))
-		upscaling.PerformUpscaling();
+	// A frame whose schedule lacks the upscaler's passes draws as a suspended one: the engine's dynamic-resolution upsample, which
+	// every post chain build holds, scales it. Upscaling without them would leave kMAIN at the render size with the ratios locked.
+	const bool sdkMethod = upscaleMethod == UpscaleMethod::kFSR || upscaleMethod == UpscaleMethod::kXeSS || upscaleMethod == UpscaleMethod::kDLSS;
+	if (!Upscaling::IsUpscalerSuspended() && sdkMethod) {
+		if (ORGUpscaling::Get().EvaluateScheduled())
+			upscaling.PerformUpscaling();
+		else
+			NoteEvaluateLag();
+	}
 
 	// As the post chain's description (PostChain::Read): a suspended upscaler suspends TAA too, so the end-of-frame effects and the
 	// description agree.

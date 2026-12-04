@@ -12,6 +12,15 @@ wait on shader compiles after a settings change, which the cache design intends.
 ## Fixes waiting for a confirming run
 
 These fixes are merged. Each still needs the check named.
+-   **Native frames after a window size change showed the render-size image in the top-left part with grey around** (lead
+    nativeresize, `plans/nativeresize.md`). Not the dynamic-resolution chain: once the drag ends the upscaler resumes and
+    `PerformUpscaling` locks the ratios, while for some 40 to 80 frames the frame's schedule still lacks `cs.upscaling` (the copy into
+    kMAIN and the evaluate's run). kMAIN kept the render-size world and the post chain drew it as full size. An SDK upscaler now runs
+    only when `ORGUpscaling::EvaluateScheduled()`; otherwise the frame takes the dynamic-resolution upsample. `tabout-drag-shots`
+    (six shots through the drag): native Vulkan grey before (`1203-193738` `nr-shots1`), every shot full frame and no locked frame
+    without the copy after (`nr-fix3`, `nr-fix3-d3d12`, `nr-fin`). **Check:** after the merge, native Vulkan and D3D12
+    `tabout-drag-shots`; the log's "the schedule has no upscaler passes yet" lines mark the frames that took the engine's upsample.
+
 
 -   **Native sun glare at the eave** (decision 379, `plans/sunglare.md`). Native and guest draw the sun and its glare, and
     graph occlusion counts are real. **Check:** `sun-glare`'s eave shot (partial occlusion); native's glare is a little dimmer
@@ -57,12 +66,6 @@ Confirmed in game; details in the decision named.
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
 
--   **Native frames during a window size change with an SDK upscaler are not upsampled.** In `tabout-drag` (native Vulkan and
-    D3D12) the image stays at the render size in the top-left part with grey around; the HUD is at full size. The tonemap and the
-    upsample are staged and made in those frames; with TAA, or in guest, the same drag is right. Likely the kFRAMEBUFFER versions
-    the tonemap, the upsample's copy back and the present bind differ while the engine resizes every frame. A drag without a size
-    change is right since lead dynresize. **Next:** log the kFRAMEBUFFER version and extent each of those passes binds in one
-    size-change frame (`plans/dynresize.md`, "Left").
 -   **A cold loading screen can lose its frame schedule.** With a cold shader store and a load that outlasts the intro movie, the
     UI stage's build after the targets are registered again is staged together with the post build, which compiles about 75
     ImageSpace programs one by one through `GetNow` at the graph's build ("Setup did not queue it"). That took 40 s in batch 16,
