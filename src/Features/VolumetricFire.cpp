@@ -49,6 +49,7 @@ namespace
 	constexpr float kCloseShare = 0.25f;                                // a box covering more of the screen is marched at a longer step ...
 	constexpr float kCloseStepMax = 2.5f;                               // ... up to this many times the step
 	constexpr uint32_t kReleaseFrames = 600;                            // a kind no fire has wanted for this many frames (~10 s) is released
+	constexpr int kTableFormat = 1;                                     // the FireMeshes.json format this build reads
 
 	std::string Lower(std::string a_s)
 	{
@@ -63,19 +64,73 @@ namespace
 		return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
 	}
 
+	// a finite value in [a_min, a_max]; anything else (NaN, inf) the default
+	float Clamped(float a_value, float a_min, float a_max, float a_default)
+	{
+		return std::isfinite(a_value) ? std::clamp(a_value, a_min, a_max) : a_default;
+	}
+
+	// a pack's numbers: a wrong type, a non-finite value or a missing key gives the default (a pack never throws)
 	float Get(const json& a_j, const char* a_key, float a_default)
 	{
+		if (!a_j.is_object())
+			return a_default;
 		auto it = a_j.find(a_key);
-		return it != a_j.end() && it->is_number() ? it->get<float>() : a_default;
+		if (it == a_j.end() || !it->is_number())
+			return a_default;
+		const float v = it->get<float>();
+		return std::isfinite(v) ? v : a_default;
+	}
+
+	// n numbers from an array (at least n long, every one finite), else false and a_out untouched
+	bool GetN(const json& a_j, const char* a_key, float* a_out, size_t a_n)
+	{
+		if (!a_j.is_object())
+			return false;
+		auto it = a_j.find(a_key);
+		if (it == a_j.end() || !it->is_array() || it->size() < a_n)
+			return false;
+		float v[4]{};
+		for (size_t i = 0; i < a_n; i++) {
+			if (!(*it)[i].is_number() || !std::isfinite(v[i] = (*it)[i].get<float>()))
+				return false;
+		}
+		std::copy_n(v, a_n, a_out);
+		return true;
 	}
 
 	float3 Get3(const json& a_j, const char* a_key, float3 a_default)
 	{
-		auto it = a_j.find(a_key);
-		if (it == a_j.end() || !it->is_array() || it->size() != 3)
-			return a_default;
-		return { (*it)[0].get<float>(), (*it)[1].get<float>(), (*it)[2].get<float>() };
+		float v[3];
+		return GetN(a_j, a_key, v, 3) ? float3{ v[0], v[1], v[2] } : a_default;
 	}
+
+	bool GetBool(const json& a_j, const char* a_key, bool a_default)
+	{
+		if (!a_j.is_object())
+			return a_default;
+		auto it = a_j.find(a_key);
+		return it != a_j.end() && it->is_boolean() ? it->get<bool>() : a_default;
+	}
+
+	std::string GetString(const json& a_j, const char* a_key, const std::string& a_default = {})
+	{
+		if (!a_j.is_object())
+			return a_default;
+		auto it = a_j.find(a_key);
+		return it != a_j.end() && it->is_string() ? it->get<std::string>() : a_default;
+	}
+
+	int GetInt(const json& a_j, const char* a_key, int a_default)
+	{
+		if (!a_j.is_object())
+			return a_default;
+		auto it = a_j.find(a_key);
+		return it != a_j.end() && it->is_number_integer() ? it->get<int>() : a_default;
+	}
+
+	// set at process exit: a kind's loader stops between frames (the device may already be going away)
+	std::atomic<bool> stopping = false;
 
 	// one frame: a BC1 3D texture with its mips
 	winrt::com_ptr<ID3D11ShaderResourceView> LoadVolume(const std::filesystem::path& a_path)
@@ -101,12 +156,34 @@ void VolumetricFire::RestoreDefaultSettings()
 
 void VolumetricFire::LoadSettings(json& o_json)
 {
-	settings = o_json;
-	settings.MaxFires = std::clamp(settings.MaxFires, 1, kMaxFiresLimit);
-	settings.MaxSmallFires = std::clamp(settings.MaxSmallFires, 0, 64);
-	settings.Quality = std::clamp(settings.Quality, 0, 3);
-	settings.FlameOpacity = std::clamp(settings.FlameOpacity, 0.0f, 3.0f);
-	settings.DarkShading = std::clamp(settings.DarkShading, 0.0f, 3.0f);
+	try {
+		settings = o_json;
+	} catch (const std::exception& e) {
+		logger::warn("[VolumetricFire] settings unreadable ({}): defaults", e.what());
+		settings = {};
+	}
+	Sanitize();
+}
+
+// every setting inside its slider's range (a hand-edited settings file or a typed-in value never reaches the draw out of range)
+void VolumetricFire::Sanitize()
+{
+	auto& s = settings;
+	const Settings d{};
+	s.MaxDistance = Clamped(s.MaxDistance, 500.0f, 8000.0f, d.MaxDistance);
+	s.Quality = std::clamp(s.Quality, 0, 3);
+	s.MaxFires = std::clamp(s.MaxFires, 1, kMaxFiresLimit);
+	s.Intensity = Clamped(s.Intensity, 0.0f, 2.0f, d.Intensity);
+	s.CoreBoost = Clamped(s.CoreBoost, 0.0f, 3.0f, d.CoreBoost);
+	s.Highlight = Clamped(s.Highlight, 0.0f, 8.0f, d.Highlight);
+	s.SizeScale = Clamped(s.SizeScale, 0.25f, 3.0f, d.SizeScale);
+	s.MaxSmallFires = std::clamp(s.MaxSmallFires, 0, 64);
+	s.SmallDistance = Clamped(s.SmallDistance, 200.0f, 4000.0f, d.SmallDistance);
+	s.IndoorSmoke = Clamped(s.IndoorSmoke, 0.0f, 1.0f, d.IndoorSmoke);
+	s.TopFade = Clamped(s.TopFade, 0.2f, 1.0f, d.TopFade);
+	s.FlameOpacity = Clamped(s.FlameOpacity, 0.0f, 3.0f, d.FlameOpacity);
+	s.DarkShading = Clamped(s.DarkShading, 0.0f, 3.0f, d.DarkShading);
+	s.MaxVolumes = std::clamp(s.MaxVolumes, 1, 64);
 }
 
 void VolumetricFire::SaveSettings(json& o_json)
@@ -257,41 +334,51 @@ void VolumetricFire::LoadKinds()
 	const std::filesystem::path root = "Data\\Shaders\\VolumetricFire";
 	std::error_code ec;
 	if (!std::filesystem::is_directory(root, ec)) {
-		logger::warn("[VolumetricFire] {} not found: no fire kinds installed", root.string());
+		logger::info("[VolumetricFire] {} not found: no fire data installed, the feature does nothing", root.string());
 		return;
 	}
-	for (auto& dir : std::filesystem::directory_iterator(root, ec)) {
-		if (!dir.is_directory())
-			continue;
-		const auto name = dir.path().filename().string();
-		const auto jsonPath = dir.path() / (name + ".json");
+	std::vector<std::filesystem::path> dirs;
+	for (std::filesystem::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+		if (it->is_directory(ec))
+			dirs.push_back(it->path());
+	}
+	std::sort(dirs.begin(), dirs.end());  // the same kind order (and the same default kinds) whatever the file system lists first
+	for (auto& dirPath : dirs) {
+		const auto name = dirPath.filename().string();
+		const auto jsonPath = dirPath / (name + ".json");
 		if (!std::filesystem::exists(jsonPath, ec))
 			continue;
 		try {
 			std::ifstream f(jsonPath);
-			json j = json::parse(f);
+			json j = json::parse(f, nullptr, false, true);
+			if (j.is_discarded() || !j.is_object()) {
+				logger::warn("[VolumetricFire] kind {}: {} is not a JSON object, skipped", name, jsonPath.string());
+				continue;
+			}
 			Kind k;
 			k.name = name;
-			k.fps = Get(j, "fps", 60.0f);
+			k.fps = Clamped(Get(j, "fps", 60.0f), 1.0f, 240.0f, 60.0f);
 			k.sizeUnits = Get3(j, "sizeUnits", k.sizeUnits);
+			k.sizeUnits = { std::clamp(k.sizeUnits.x, 1.0f, 4096.0f), std::clamp(k.sizeUnits.y, 1.0f, 4096.0f), std::clamp(k.sizeUnits.z, 1.0f, 4096.0f) };
 			k.originUnits = Get3(j, "originUnits", k.originUnits);
-			k.refFlameRadius = Get(j, "refFlameRadius", k.refFlameRadius);
+			k.refFlameRadius = std::max(Get(j, "refFlameRadius", k.refFlameRadius), 1.0f);
 			k.anchorDrop = Get(j, "anchorDrop", k.anchorDrop);
-			k.line = j.value("line", false);
-			k.isSmall = j.value("small", false);
-			k.refFlameHeight = Get(j, "refFlameHeight", k.refFlameHeight);
-			k.refWidth = Get(j, "refWidth", k.refWidth);
+			k.line = GetBool(j, "line", false);
+			k.isSmall = GetBool(j, "small", false);
+			k.refFlameHeight = std::max(Get(j, "refFlameHeight", k.refFlameHeight), 1.0f);
+			k.refWidth = std::max(Get(j, "refWidth", k.refWidth), 1.0f);
 			k.flameBase = std::clamp(Get(j, "flameBase", k.flameBase), 0.0f, 0.9f);
 			k.flameTop = Get(j, "flameTop", k.flameTop);
 			if (k.flameTop <= k.flameBase + 0.05f)
 				k.flameTop = (k.line ? 0.5f : kFlameShare);
 			k.flameTop = std::min(k.flameTop, 1.0f);
 			k.resolution = Get3(j, "resolution", k.resolution);
-			k.flamePeak = Get(j, "flamePeak", 1.0f);
-			k.densityPeak = Get(j, "densityPeak", 1.0f);
-			k.voxelCm = Get(j, "voxelCm", 1.0f);
-			const json look = j.value("look", json::object());
-			if (j.value("translated", false)) {
+			k.resolution = { std::clamp(k.resolution.x, 1.0f, 1024.0f), std::clamp(k.resolution.y, 1.0f, 1024.0f), std::clamp(k.resolution.z, 1.0f, 1024.0f) };
+			k.flamePeak = std::max(Get(j, "flamePeak", 1.0f), 1e-3f);
+			k.densityPeak = std::max(Get(j, "densityPeak", 1.0f), 1e-3f);
+			k.voxelCm = std::max(Get(j, "voxelCm", 1.0f), 1e-3f);
+			const json look = j.contains("look") && j["look"].is_object() ? j["look"] : json::object();
+			if (GetBool(j, "translated", false)) {
 				// no frames: each fire's own flame cards are the volume
 				k.translated = true;
 				k.translatedLook = { Get(look, "Emission", k.translatedLook.x), Get(look, "Absorb", k.translatedLook.y), Get(look, "CoolAbsorb", k.translatedLook.z),
@@ -302,9 +389,13 @@ void VolumetricFire::LoadKinds()
 				kinds.push_back(std::move(k));
 				continue;
 			}
-			for (auto& g : look.value("Gradient", json::array())) {
-				if (g.size() == 4 && k.gradient.size() < 16)
-					k.gradient.push_back({ g[0].get<float>(), SrgbToLinear(g[1].get<float>()), SrgbToLinear(g[2].get<float>()), SrgbToLinear(g[3].get<float>()) });
+			if (auto grad = look.find("Gradient"); grad != look.end() && grad->is_array()) {
+				for (auto& g : *grad) {
+					const bool numbers = g.is_array() && g.size() == 4 && std::all_of(g.begin(), g.end(), [](const json& x) { return x.is_number(); });
+					if (numbers && k.gradient.size() < 16)
+						k.gradient.push_back({ std::clamp(g[0].get<float>(), 0.0f, 1.0f), SrgbToLinear(Clamped(g[1].get<float>(), 0.0f, 255.0f, 0.0f)), SrgbToLinear(Clamped(g[2].get<float>(), 0.0f, 255.0f, 0.0f)), SrgbToLinear(Clamped(g[3].get<float>(), 0.0f, 255.0f, 0.0f)) });
+				}
+				std::sort(k.gradient.begin(), k.gradient.end(), [](const float4& a, const float4& b) { return a.x < b.x; });
 			}
 			const float3 scatter = Get3(look, "ScatterColour", { 1.0f, 0.42f, 0.12f });
 			k.p[0] = { Get(look, "FlameGain", 1.1f), Get(look, "Emission", 1.5f), Get(look, "ShapePow", 2.2f), Get(look, "Intensity", 1.0f) };
@@ -316,16 +407,16 @@ void VolumetricFire::LoadKinds()
 			k.p[6] = { Get(look, "StepVox", 1.25f), Get(look, "MaxSteps", 256.0f), k.flamePeak, Get(look, "SmokeClear", 2.0f) };
 			k.p[7] = { Get(look, "Yellow", 0.6f), Get(look, "CoreKnee", 3.0f), Get(look, "YellowLo", 0.2f), Get(look, "YellowHi", 0.45f) };
 			k.cool = { Get(look, "CoolAbsorb", 0.0f), Get(look, "CoolLo", 0.05f), Get(look, "CoolHi", 0.35f) };
-			k.plain = j.value("plainLook", false);
+			k.plain = GetBool(j, "plainLook", false);
 			if (k.gradient.size() < 2)
 				k.gradient = { { 0.0f, 0.06f, 0.01f, 0.0f }, { 1.0f, 1.0f, 0.45f, 0.1f } };
 
-			if (const int format = j.value("format", 1); format != 2) {
+			if (const int format = GetInt(j, "format", 1); format != 2) {
 				logger::warn("[VolumetricFire] {}: data format {} is not supported (2 = BC1 frames, blended): update the fire data", name, format);
 				continue;
 			}
-			k.dir = dir.path();
-			k.frameCount = j.value("frames", 0);
+			k.dir = dirPath;
+			k.frameCount = std::clamp(GetInt(j, "frames", 0), 0, 4096);
 			if (k.frameCount <= 0 || !std::filesystem::exists(k.dir / "frame_000.dds", ec)) {
 				logger::warn("[VolumetricFire] {}: no frames, skipped", name);
 				continue;
@@ -347,6 +438,8 @@ namespace
 		VolumetricFire::Kind::Frames frames;
 		frames.reserve(a_count);
 		for (int i = 0; i < a_count; i++) {
+			if (stopping)
+				return {};
 			auto srv = LoadVolume(a_dir / std::format("frame_{:03d}.dds", i));
 			if (!srv) {
 				logger::warn("[VolumetricFire] {}: frame {} missing or not a 3D texture", a_name, i);
@@ -368,8 +461,12 @@ bool VolumetricFire::KindReady(uint32_t a_kind)
 	if (k.translated || !k.frames.empty())
 		return true;
 	if (!k.pending.valid()) {
-		if (!k.failed)
+		if (!k.failed && !stopping) {
+			static const bool atExit = [] { return std::atexit([] { stopping = true; }) == 0; }();
+			(void)atExit;
 			k.pending = std::async(std::launch::async, LoadFrames, k.dir, k.frameCount, k.name);
+		}
+
 		return false;
 	}
 	if (k.pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
@@ -530,13 +627,30 @@ void VolumetricFire::LoadDetection()
 		for (auto& k : keys) {
 			auto values = SplitList(ini.GetValue("Overrides", k.pItem, ""));
 			float2 gs{ 1.0f, 1.0f };
-			if (values.size() > 0)
-				gs.x = std::stof(values[0]);
-			if (values.size() > 1)
-				gs.y = std::stof(values[1]);
+			auto number = [&](size_t a_i, float a_default) {
+				if (values.size() <= a_i)
+					return a_default;
+				char* end = nullptr;
+				const float v = std::strtof(values[a_i].c_str(), &end);
+				if (end == values[a_i].c_str() || !std::isfinite(v)) {
+					logger::warn("[VolumetricFire] Detection.ini [Overrides] {}: '{}' is not a number, {} used", k.pItem, values[a_i], a_default);
+					return a_default;
+				}
+				return std::clamp(v, 0.0f, 8.0f);
+			};
+			gs.x = number(0, 1.0f);
+			gs.y = number(1, 1.0f);
 			detection.overrides.emplace_back(Lower(k.pItem), gs);
 		}
 	}
+	// the numbers inside what the code can use (a typo never makes every fire a thousand tiles or none a fire)
+	const Detection d{};
+	detection.minFlameHeight = Clamped(detection.minFlameHeight, 0.0f, 1000.0f, d.minFlameHeight);
+	detection.tileRatio = Clamped(detection.tileRatio, 1.0f, 100.0f, d.tileRatio);
+	detection.maxTiles = std::clamp(detection.maxTiles, 1, kMaxCopies);
+	detection.hearthRatio = Clamped(detection.hearthRatio, 0.5f, 100.0f, d.hearthRatio);
+	detection.smallHeightPerRadius = Clamped(detection.smallHeightPerRadius, 0.1f, 4.0f, d.smallHeightPerRadius);
+	detection.coverOverlap = Clamped(detection.coverOverlap, 0.0f, 1.0f, d.coverOverlap);
 	logger::info("[VolumetricFire] Detection.ini: {} flame texture patterns, {} ignore patterns, {} overrides, scroller rule {}",
 		detection.flameTextures.size(), detection.ignore.size(), detection.overrides.size(), detection.scrollerRule);
 }
@@ -554,85 +668,126 @@ void VolumetricFire::LoadTable()
 	}
 	json j = json::parse(file, nullptr, false, true);
 	if (j.is_discarded() || !j.is_object()) {
-		logger::warn("[VolumetricFire] FireMeshes.json unreadable: every fire is measured from its flame cards");
+		logger::warn("[VolumetricFire] FireMeshes.json is not valid JSON (an object at the top): ignored, every fire is measured from its flame cards");
 		return;
 	}
-	auto readRow = [&](const json& a_j) {
-		TableRow row;
-		if (auto sig = a_j.find("signature"); sig != a_j.end() && sig->is_string()) {
-			row.signature = static_cast<uint32_t>(std::stoul(sig->get<std::string>(), nullptr, 16));
+	// the pack format (docs/volumetric-fire/packs.md): 1 = this reader; a newer file is read for what this reader knows
+	if (const int format = GetInt(j, "format", 1); format > kTableFormat)
+		logger::warn("[VolumetricFire] FireMeshes.json format {} is newer than this build reads ({}): keys it does not know are ignored", format, kTableFormat);
+	size_t skipped = 0;
+	// one row: false = not a usable row (logged, skipped - the rest of the file still loads)
+	auto readRow = [&](const json& a_j, const std::string& a_where, TableRow& row) {
+		if (!a_j.is_object()) {
+			logger::warn("[VolumetricFire] FireMeshes.json {}: a row is not an object, skipped", a_where);
+			return false;
+		}
+		if (auto sig = a_j.find("signature"); sig != a_j.end()) {
+			const std::string text = sig->is_string() ? sig->get<std::string>() : std::string{};
+			char* end = nullptr;
+			const unsigned long value = std::strtoul(text.c_str(), &end, 16);
+			if (text.empty() || end != text.c_str() + text.size()) {
+				logger::warn("[VolumetricFire] FireMeshes.json {}: signature '{}' is not 8 hex digits, row skipped", a_where, sig->dump());
+				return false;
+			}
+			row.signature = static_cast<uint32_t>(value);
 			row.anySignature = false;
 		}
-		row.kind = a_j.value("kind", std::string{});
-		row.suppress = a_j.value("suppress", false);
-		row.measure = a_j.value("measure", false);
+		row.kind = GetString(a_j, "kind");
+		row.suppress = GetBool(a_j, "suppress", false);
+		row.measure = GetBool(a_j, "measure", false);
 		// which fire draws it, one word: "translated" (its own flame, the default) or "defaultfire" (the Default Fire)
-		row.defaultFire = Lower(a_j.value("fire", std::string{ "translated" })) == "defaultfire";
+		const std::string fire = Lower(GetString(a_j, "fire", "translated"));
+		if (fire != "translated" && fire != "defaultfire")
+			logger::warn("[VolumetricFire] FireMeshes.json {}: fire '{}' unknown (translated or defaultfire): translated", a_where, fire);
+		row.defaultFire = fire == "defaultfire";
 		if (auto vols = a_j.find("volumes"); vols != a_j.end() && vols->is_array()) {
 			for (auto& v : *vols) {
 				TableVolume tv;
 				tv.offset = Get3(v, "offset", tv.offset);
 				tv.size = Get3(v, "size", tv.size);
 				tv.yaw = Get(v, "yaw", tv.yaw);
-				tv.gain = Get(v, "gain", tv.gain);
+				tv.gain = Clamped(Get(v, "gain", tv.gain), 0.0f, 8.0f, 1.0f);
 				tv.phase = Get(v, "phase", tv.phase);
-				if (tv.size.z > 0.0f)
+				// a volume as large as a house is a typo, not a fire (and would be marched across the whole screen)
+				tv.size = { std::clamp(tv.size.x, 0.0f, 2048.0f), std::clamp(tv.size.y, 0.0f, 2048.0f), std::min(tv.size.z, 2048.0f) };
+				if (tv.size.z > 0.0f && std::abs(tv.offset.x) < 1e5f && std::abs(tv.offset.y) < 1e5f && std::abs(tv.offset.z) < 1e5f)
 					row.volumes.push_back(tv);
+				else
+					logger::warn("[VolumetricFire] FireMeshes.json {}: a volume with no height or out of range, skipped", a_where);
 			}
 		}
 		// the translated look: the main card, and its "second" (the haze / glow card under it)
 		auto readLayer = [](const json& a_l, LookLayer& a_out) {
 			auto get4 = [&](const char* a_key, float4 a_default) {
-				auto it = a_l.find(a_key);
-				if (it == a_l.end() || !it->is_array() || it->size() < 4)
-					return a_default;
-				return float4{ (*it)[0].get<float>(), (*it)[1].get<float>(), (*it)[2].get<float>(), (*it)[3].get<float>() };
+				float v[4];
+				return GetN(a_l, a_key, v, 4) ? float4{ v[0], v[1], v[2], v[3] } : a_default;
 			};
 			auto get2 = [&](const char* a_key, float2 a_default) {
-				auto it = a_l.find(a_key);
-				if (it == a_l.end() || !it->is_array() || it->size() < 2)
-					return a_default;
-				return float2{ (*it)[0].get<float>(), (*it)[1].get<float>() };
+				float v[2];
+				return GetN(a_l, a_key, v, 2) ? float2{ v[0], v[1] } : a_default;
 			};
-			a_out.texture = Lower(a_l.value("tex", std::string{}));
-			a_out.palette = Lower(a_l.value("pal", std::string{}));
+			a_out.texture = Lower(GetString(a_l, "tex"));
+			a_out.palette = Lower(GetString(a_l, "pal"));
 			const float2 u = get2("u", { 0.0f, 1.0f }), v = get2("v", { 0.0f, 1.0f });
 			a_out.window = { u.x, u.y, v.x, v.y };
 			a_out.period = Get(a_l, "period", a_out.period);
-			if (std::abs(a_out.period) < 0.05f)
+			if (std::abs(a_out.period) < 0.05f || std::abs(a_out.period) > 1000.0f)
 				a_out.period = 4.267f;
 			a_out.alpha = get4("alpha", a_out.alpha);
 			a_out.red = get4("red", a_out.red);
 			a_out.aspect = std::clamp(Get(a_l, "aspect", a_out.aspect), 0.2f, 3.0f);
-			a_out.mult = Get(a_l, "mult", a_out.mult);
+			a_out.mult = Clamped(Get(a_l, "mult", a_out.mult), 0.0f, 64.0f, 1.0f);
 			const float4 base = get4("base", { 1.0f, 1.0f, 1.0f, 1.0f });
 			a_out.baseRed = base.x;
 			a_out.baseAlpha = base.w;
-			a_out.particles = a_l.value("source", std::string{}) == "particles";
+			a_out.particles = GetString(a_l, "source") == "particles";
 			return !a_out.texture.empty() && !a_out.palette.empty();
 		};
-		if (auto look = a_j.find("look"); look != a_j.end() && look->is_object() && readLayer(*look, row.look[0])) {
-			row.lookLayers = 1;
-			if (auto second = look->find("second"); second != look->end() && second->is_object() && readLayer(*second, row.look[1]))
-				row.lookLayers = 2;
+		if (auto look = a_j.find("look"); look != a_j.end() && look->is_object()) {
+			if (readLayer(*look, row.look[0])) {
+				row.lookLayers = 1;
+				if (auto second = look->find("second"); second != look->end() && second->is_object() && readLayer(*second, row.look[1]))
+					row.lookLayers = 2;
+			} else
+				logger::warn("[VolumetricFire] FireMeshes.json {}: look without tex and pal: drawn with a baked kind", a_where);
 		}
-		return row;
+		return true;
 	};
 	size_t variants = 0;
 	if (auto meshes = j.find("meshes"); meshes != j.end() && meshes->is_object()) {
 		for (auto& [model, rows] : meshes->items()) {
 			auto& list = meshRows[Lower(model)];
-			for (auto& r : rows.is_array() ? rows : json::array({ rows })) {
-				list.push_back(readRow(r));
-				variants++;
+			const json one = json::array({ rows });
+			for (auto& r : rows.is_array() ? rows : one) {
+				TableRow row;
+				if (readRow(r, std::format("mesh '{}'", model), row)) {
+					list.push_back(std::move(row));
+					variants++;
+				} else
+					skipped++;
 			}
+			if (list.empty())
+				meshRows.erase(Lower(model));
 		}
 	}
 	if (auto refs = j.find("references"); refs != j.end() && refs->is_object()) {
-		for (auto& [key, r] : refs->items())
-			refRows[Lower(key)] = readRow(r);
+		for (auto& [key, r] : refs->items()) {
+			// "Plugin.esp|00abcd": the plugin and the reference's FormID without its load-order byte(s)
+			const auto bar = key.find('|');
+			TableRow row;
+			if (bar == std::string::npos || bar == 0 || bar + 1 >= key.size()) {
+				logger::warn("[VolumetricFire] FireMeshes.json reference '{}': not 'Plugin.esp|formid', skipped", key);
+				skipped++;
+			} else if (readRow(r, std::format("reference '{}'", key), row)) {
+				// the FormID normalised to 6 hex digits, as FindRow builds its key
+				const auto id = std::strtoul(key.c_str() + bar + 1, nullptr, 16);
+				refRows[Lower(std::format("{}|{:06x}", key.substr(0, bar), id & 0xFFFFFF))] = std::move(row);
+			} else
+				skipped++;
+		}
 	}
-	logger::info("[VolumetricFire] FireMeshes.json: {} mesh(es), {} variant(s), {} reference row(s)", meshRows.size(), variants, refRows.size());
+	logger::info("[VolumetricFire] FireMeshes.json: {} mesh(es), {} variant(s), {} reference row(s){}", meshRows.size(), variants, refRows.size(),
+		skipped ? std::format(", {} row(s) skipped (see the warnings above)", skipped) : std::string{});
 }
 
 const VolumetricFire::TableRow* VolumetricFire::FindRow(RE::TESObjectREFR* a_ref, const std::string& a_model, uint32_t a_signature) const
@@ -1046,6 +1201,24 @@ bool VolumetricFire::InScene(const Tracked& a_fire)
 	return here->IsInteriorCell() ? cell == here : !cell->IsInteriorCell();
 }
 
+// the fire's shapes are still the geometry of its live 3D: found again by walking down from the root (valid while Alive) and
+// compared as addresses, never dereferenced first - a 3D unloaded and another allocated at the same address (the game's
+// pools reuse blocks) passes Alive(), but not this
+bool VolumetricFire::ShapesValid(const Tracked& a_fire)
+{
+	if (!Alive(a_fire))
+		return false;
+	std::vector<const RE::NiAVObject*> live;
+	RE::BSVisit::TraverseScenegraphGeometries(a_fire.root, [&](RE::BSGeometry* a_geom) {
+		live.push_back(a_geom);
+		return RE::BSVisit::BSVisitControl::kContinue;
+	});
+	std::sort(live.begin(), live.end());
+	auto has = [&](const RE::NiAVObject* a_shape) { return !a_shape || std::binary_search(live.begin(), live.end(), a_shape); };
+	return std::all_of(a_fire.cards.begin(), a_fire.cards.end(), has) && std::all_of(a_fire.extraFlames.begin(), a_fire.extraFlames.end(), has) &&
+	       std::all_of(a_fire.bed.begin(), a_fire.bed.end(), has) && has(a_fire.lookShape[0]) && has(a_fire.lookShape[1]);
+}
+
 void VolumetricFire::SetCardsHidden(Tracked& a_fire, bool a_hidden)
 {
 	if (a_fire.hidden == a_hidden)
@@ -1055,19 +1228,26 @@ void VolumetricFire::SetCardsHidden(Tracked& a_fire, bool a_hidden)
 		a_fire.hidden = false;
 		return;
 	}
-	for (auto& card : a_fire.cards) {
-		if (card)
-			card->SetAppCulled(a_hidden);
-	}
-	for (auto& extra : a_fire.extraFlames) {
-		if (extra)
-			extra->SetAppCulled(a_hidden);
-	}
+	// only shapes still in the live 3D are touched (a hide or show is rare: the walk is cheap here)
+	std::vector<RE::NiAVObject*> live;
+	RE::BSVisit::TraverseScenegraphGeometries(a_fire.root, [&](RE::BSGeometry* a_geom) {
+		live.push_back(a_geom);
+		return RE::BSVisit::BSVisitControl::kContinue;
+	});
+	std::sort(live.begin(), live.end());
+	auto cull = [&](RE::NiAVObject* a_shape) {
+		if (a_shape && std::binary_search(live.begin(), live.end(), a_shape))
+			a_shape->SetAppCulled(a_hidden);
+	};
+	for (auto& card : a_fire.cards)
+		cull(card);
+	for (auto& extra : a_fire.extraFlames)
+		cull(extra);
 	// the translated look's second card (a heat-haze card, otherwise left alone) is part of the volume: hidden with the cards
 	if (auto second = a_fire.lookLayers > 1 ? a_fire.lookShape[1] : nullptr; second &&
 																			 std::find(a_fire.cards.begin(), a_fire.cards.end(), second) == a_fire.cards.end() &&
 																			 std::find(a_fire.extraFlames.begin(), a_fire.extraFlames.end(), second) == a_fire.extraFlames.end())
-		second->SetAppCulled(a_hidden);
+		cull(second);
 	a_fire.hidden = a_hidden;
 }
 
@@ -1181,8 +1361,10 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 	}
 
 	auto& fire = tracked[a_id];
-	if (fire.root == root)
+	// the same 3D (and its shapes still in it): nothing to do; a load event or a failed shape check found it again
+	if (fire.root == root && !fire.stale)
 		return true;
+	fire.stale = false;
 	SetCardsHidden(fire, false);
 	fire.cards.clear();
 	fire.extraFlames.clear();
@@ -1265,7 +1447,7 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 		fire.centre = fire.centre / static_cast<float>(fire.volumes.size());
 	}
 	if (logged.insert(a_id).second) {
-		const auto* first = fire.volumes.empty() ? nullptr : &fire.volumes.front();
+		const auto* first = fire.volumes.empty() || fire.volumes.front().kind >= kinds.size() ? nullptr : &fire.volumes.front();
 		logger::info("[VolumetricFire] fire {:08X} base {:08X} '{}' model '{}' signature {:08x}: {} card(s) [{}]; bounds {:.0f} x {:.0f} x {:.0f} at ({:.0f}, {:.0f}, {:.0f}); gain {:.2f}; speed {:.2f}; other flame shapes hidden with them {}; {}; {} volume(s){}",
 			a_id, base->GetFormID(), base->GetName(), modelPath, fire.signature, fire.cards.size(), found,
 			fp.hi.x - fp.lo.x, fp.hi.y - fp.lo.y, fp.height, (fp.lo.x + fp.hi.x) * 0.5f, (fp.lo.y + fp.hi.y) * 0.5f, fp.lo.z, fire.gain, fire.speed, fire.extraFlames.size(),
@@ -1285,6 +1467,12 @@ void VolumetricFire::CheckTracked()
 			it = tracked.erase(it);
 			coverDirty = true;
 		} else {
+			// the 3D is the same address: its shapes must be too (else a new 3D at the old address - found again)
+			if (!it->second.stale && !ShapesValid(it->second)) {
+				it->second.stale = true;
+				it->second.hidden = false;  // the shapes it hid are not in this 3D: nothing to show again
+				work.push_back(it->first);
+			}
 			++it;
 		}
 	}
@@ -1301,9 +1489,18 @@ void VolumetricFire::ScanFires()
 {
 	{
 		std::lock_guard lock(incomingLock);
+		// a load event for a fire already tracked: its 3D may be a new one at the old address - found again when its shapes
+		// are not in it (nothing to show again then: what it hid is gone)
+		for (const auto id : incoming) {
+			if (auto it = tracked.find(id); it != tracked.end() && !it->second.stale && !ShapesValid(it->second)) {
+				it->second.stale = true;
+				it->second.hidden = false;
+			}
+		}
 		work.insert(work.end(), incoming.begin(), incoming.end());
 		incoming.clear();
 	}
+
 	if (auto player = RE::PlayerCharacter::GetSingleton()) {
 		auto cell = player->GetParentCell();
 		const bool wasInterior = lastCell && lastCell->IsInteriorCell();
@@ -1523,6 +1720,7 @@ void VolumetricFire::DrawFires()
 	listening = true;
 	if (globals::state->IsFullScreenMenuOpen())
 		return;
+	Sanitize();
 
 	clockSeconds += globals::game::deltaTime ? static_cast<double>(*globals::game::deltaTime) : 1.0 / 60.0;
 
@@ -1567,7 +1765,7 @@ void VolumetricFire::DrawFires()
 	std::vector<Tracked*> suppressed;  // fires another reference draws: their flames hidden while fires are drawn
 	const float sizeScale = settings.SizeScale / kDefaultSize;
 	for (auto& [id, fire] : tracked) {
-		if (!Alive(fire) || !InScene(fire)) {
+		if (fire.stale || !Alive(fire) || !InScene(fire)) {
 			SetCardsHidden(fire, false);
 			continue;
 		}
@@ -1614,8 +1812,12 @@ void VolumetricFire::DrawFires()
 	auto context = globals::d3d::context;
 	auto renderer = globals::game::renderer;
 	auto& main = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
+	if (!main.texture || !main.RTV)
+		return;
 	D3D11_TEXTURE2D_DESC mainDesc{};
 	main.texture->GetDesc(&mainDesc);
+	if (mainDesc.Width == 0 || mainDesc.Height == 0)
+		return;
 	const float2 dyn = Util::ConvertToDynamic(float2{ static_cast<float>(mainDesc.Width), static_cast<float>(mainDesc.Height) });
 	const Matrix& viewProj = fb.GetCameraViewProj();
 	// a box's screen rectangle: its silhouette cut at the near plane (a box around or behind the camera is cut there, not
@@ -1777,8 +1979,7 @@ void VolumetricFire::DrawFires()
 		marches.back().copies.push_back(&d);
 	}
 
-	const bool half = settings.HalfResolution && compositePS;
-	const float2 target = half ? float2{ std::ceil(dyn.x * 0.5f), std::ceil(dyn.y * 0.5f) } : dyn;
+	bool half = settings.HalfResolution && compositePS;
 	if (half) {
 		D3D11_TEXTURE2D_DESC want{};
 		want.Width = (mainDesc.Width + 1) / 2;
@@ -1795,13 +1996,19 @@ void VolumetricFire::DrawFires()
 			want.Usage = D3D11_USAGE_DEFAULT;
 			want.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
 			auto device = globals::d3d::device;
-			DX::ThrowIfFailed(device->CreateTexture2D(&want, nullptr, fireTexture.put()));
-			DX::ThrowIfFailed(device->CreateRenderTargetView(fireTexture.get(), nullptr, fireRTV.put()));
-			DX::ThrowIfFailed(device->CreateShaderResourceView(fireTexture.get(), nullptr, fireSRV.put()));
-			Util::SetResourceName(fireTexture.get(), "VolumetricFire::HalfRes");
-			logger::info("[VolumetricFire] half-resolution target {} at {} x {} (was {} x {})", have.Width ? "re-created" : "created", want.Width, want.Height, have.Width, have.Height);
+			// a failure (out of video memory) draws at full resolution this frame and tries again on the next size change
+			if (FAILED(device->CreateTexture2D(&want, nullptr, fireTexture.put())) || FAILED(device->CreateRenderTargetView(fireTexture.get(), nullptr, fireRTV.put())) ||
+				FAILED(device->CreateShaderResourceView(fireTexture.get(), nullptr, fireSRV.put()))) {
+				fireTexture = nullptr, fireRTV = nullptr, fireSRV = nullptr;
+				logger::warn("[VolumetricFire] half-resolution target {} x {} could not be created: marching at full resolution", want.Width, want.Height);
+			} else {
+				Util::SetResourceName(fireTexture.get(), "VolumetricFire::HalfRes");
+				logger::info("[VolumetricFire] half-resolution target {} at {} x {} (was {} x {})", have.Width ? "re-created" : "created", want.Width, want.Height, have.Width, have.Height);
+			}
 		}
+		half = fireRTV && fireSRV;
 	}
+	const float2 target = half ? float2{ std::ceil(dyn.x * 0.5f), std::ceil(dyn.y * 0.5f) } : dyn;
 
 	Effects11Util::D3D11FullStateBackup backup;
 	backup.Save(context);
@@ -1854,7 +2061,8 @@ void VolumetricFire::DrawFires()
 			// a layer's values: P[slot] window, +1 alpha ramp, +2 red ramp, +3 loop position / mult / aspect / atlas, +4 base / weight
 			auto layer = [&](int a_i, int a_slot, float a_weight) {
 				const auto& lk = f.look[a_i];
-				const double loop = (clockSeconds + d0.phase) / lk.period + 0.29 * a_i;
+				const double loop = (clockSeconds + d0.phase) / lk.period + 0.29 * a_i;  // period never 0 (the reader)
+
 				data.P[a_slot] = lk.window;
 				data.P[a_slot + 1] = lk.alpha;
 				data.P[a_slot + 2] = lk.red;
@@ -1904,9 +2112,12 @@ void VolumetricFire::DrawFires()
 			continue;
 		}
 		// the two frames either side of this moment and the blend between them (the data keeps every other simulated frame)
-		const double t = (clockSeconds * m.speed + m.phase) * kind.fps;
+		// (a negative phase from a pack wraps round: never a negative frame)
 		const uint32_t count = static_cast<uint32_t>(kind.frames.size());
-		const uint32_t frame = static_cast<uint32_t>(t) % count;
+		double t = std::fmod((clockSeconds * m.speed + m.phase) * kind.fps, static_cast<double>(count));
+		if (!(t >= 0.0))
+			t = t < 0.0 ? t + count : 0.0;
+		const uint32_t frame = std::min(static_cast<uint32_t>(t), count - 1);
 		const uint32_t next = (frame + 1) % count;
 		const float blend = static_cast<float>(t - std::floor(t));
 
@@ -1914,7 +2125,7 @@ void VolumetricFire::DrawFires()
 		// the box around every copy (world axes), and each copy's own box
 		float3 lo{ FLT_MAX, FLT_MAX, FLT_MAX }, hi{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
 		float voxel = FLT_MAX, gainMax = 0.0f;
-		for (size_t i = 0; i < m.copies.size(); i++) {
+		for (size_t i = 0; i < m.copies.size() && i < kMaxCopies; i++) {
 			const auto& d = *m.copies[i];
 			const float c = std::cos(d.yaw), s = std::sin(d.yaw);
 			const float ex = 0.5f * (std::abs(c) * d.size.x + std::abs(s) * d.size.y), ey = 0.5f * (std::abs(s) * d.size.x + std::abs(c) * d.size.y);

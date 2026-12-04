@@ -185,6 +185,8 @@ struct VolumetricFire : Feature
 		float3 tint = { 1.0f, 1.0f, 1.0f };  // the cards' emissive hue, lightly
 		bool tooSmall = false;               // torch / candle sized: drawn with a small kind if one is installed
 		bool hidden = false;
+		// its shapes are not in its 3D any more (a new 3D at the old address): never drawn or touched, found again
+		bool stale = false;
 		uint32_t signature = 0;  // FNV-1a of the 3D's geometry names (sorted): which variant of a mesh path this is
 
 		// a volume of this fire, in world space: fixed when the 3D loads (references do not move), never measured again
@@ -333,6 +335,8 @@ private:
 	bool Classify(RE::FormID a_id, int& a_newBases);
 	void SetCardsHidden(Tracked& a_fire, bool a_hidden);
 	static bool Alive(const Tracked& a_fire);
+	static bool ShapesValid(const Tracked& a_fire);  // Alive and every shape it keeps still in its 3D (walked down from the root)
+	void Sanitize();                                 // every setting inside its range
 	void UnhideAll();
 	void LoadDetection();
 	bool FindCards(RE::NiAVObject* a_root, Tracked& a_fire, std::string& a_found);
