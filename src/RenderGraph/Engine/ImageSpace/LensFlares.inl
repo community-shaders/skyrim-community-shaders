@@ -357,7 +357,9 @@ namespace NativePost
 		const std::span<const Light> lights = set ? std::span<const Light>(set->lights) : std::span<const Light>{};
 		const auto& snapshot = Snapshot::Current();
 		const auto* block = snapshot ? snapshot->Block<Block>() : nullptr;
-		const auto* camera = snapshot ? &snapshot->cameras.Current(Snapshot::ViewId::Main) : nullptr;
+		// The drawn camera (the snapshot's, placed by the presentation blend and turned by late look): the flares sit on the image the
+		// world was drawn with, and the snapshot's own camera would place them where the update left it.
+		const auto* camera = snapshot ? &Snapshot::FrameCamera::View() : nullptr;
 		if (block && block->lensFlares.on && camera && camera->valid) {
 			const auto& in = block->lensFlares;
 			++s.frames;
