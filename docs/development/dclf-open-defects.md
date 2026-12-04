@@ -51,7 +51,8 @@ Confirmed in game; details in the decision named.
     camera instead of the drawn one: decision 414, `plans/presinterp.md`. Left: water normal scroll, FrameValues onto `Presented`.
 -   Native D3D12 GPU hangs and device losses (0x887A0006) seconds after a settings change, a load or a camera cut, in the sun
     glare's or Atmosphere and Fog's draw (a kept late command list submitted again; D3D12 now records late batches at each
-    submission): decision 413, `plans/d3d12hang.md`. Left: which resource a kept list reaches is not pinned down.
+    submission): decision 413, `plans/d3d12hang.md`. Left: the cause. Not the list's lifetime (`plans/listlife.md`): no list is
+    submitted again or reset while pending, and kept lists with a 30 us delay per resubmission did not hang either.
 -   Post Processing's DoF blurred the whole screen on the graph (its near layer had no alpha), and a saved choice equal to the
     Baseline pack's value was not written, so it came back when the base changed: decision 409, `plans/ppdof.md`.
 -   Grass bending several paces ahead of a running player on the graph (DCLF's grass drew with a collision frame's values up to
