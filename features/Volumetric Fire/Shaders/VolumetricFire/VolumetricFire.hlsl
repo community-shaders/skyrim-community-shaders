@@ -241,7 +241,7 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 		}
 		L += T * (ef * dtCm + ls * (1.0 - tr));
 		T *= tr;
-		if (T < 0.003) {
+		if (T < 0.01) {  // nothing behind shows any more (1 %): the rest of the ray is not marched
 			T = 0;
 			break;
 		}
