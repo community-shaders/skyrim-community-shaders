@@ -1,0 +1,203 @@
+# Water reflections while a third-person camera pitches over a river (plans/presinterp2.md): river-flicker's place at Riverwood's
+# river, third person, looking down at the water. Pitch comes from the input thread ("mouse rate", native only), as a real mouse
+# gives it: first slowly (20 counts a second, under one count an update, the first pitch input of the session, so late look must
+# learn its pitch gain from it), then at a usual speed down and up (240 counts a second). A 40-frame burst in each sweep: on each
+# Present the reflections and the bank move together. With the stall probe on, stall-renders.csv has each Present's drawn pitch.
+# Compose it with a cap so native repeats snapshots: native-vulkan+water-pitch-third+cap30+camfix --set cs.stall_probe=true.
+extends = ["base"]
+
+[game]
+mods_off = ["ImprovedCameraSE"]
+
+[run]
+timeout_s = 420
+
+[expect]
+reach = "world-ready"
+shots = ["still", "end"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 199
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.setpos x 19300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -45300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -80"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x 10"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "still"
+
+# Slow pitch down: about two thirds of a count an update at 30 updates a second.
+[[steps]]
+at = "previous"
+frames = 1
+do = "mark"
+arg = "slow"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0,20"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "burst"
+arg = "slow:40"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "mouse"
+arg = "rate:0,0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.setangle x 4"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "mark"
+arg = "down"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0,240"
+
+[[steps]]
+at = "previous"
+frames = 6
+do = "burst"
+arg = "down:40"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "mouse"
+arg = "rate:0,0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.setangle x 20"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "mark"
+arg = "up"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0,-240"
+
+[[steps]]
+at = "previous"
+frames = 6
+do = "burst"
+arg = "up:40"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "mouse"
+arg = "rate:0,0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 10"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"

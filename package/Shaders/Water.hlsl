@@ -282,11 +282,13 @@ void WaterOrgPermutation()
 // frame record's descriptor indices. Features/Water/Scene/WaterScene.h and Features/Water/Draw/WaterDraw.h must match the constants below.
 #		include "Common/DCLFObjects.hlsli"
 
-// The water material pool's row (WaterScene::WaterMaterialRow): VS b1 c0-c5, then PS b1 c0-c13. Row 0 is none.
+// The water material pool's row (WaterScene::WaterMaterialRow): VS b1 c0-c5, then PS b1 c0-c13, then NormalsScroll0 and 1's change
+// a game second. Row 0 is none.
 struct DCLFWaterMaterial
 {
 	float4 VS[6];
 	float4 PS[14];
+	float4 ScrollRate[2];
 };
 
 // The water object row (WaterScene::WaterObjectRow): the property's cell and flow offsets, its plane, its flags and stencil bit.
@@ -314,6 +316,8 @@ static const uint kDCLFWaterFrameSunColor = 5;
 static const uint kDCLFWaterFrameFlowmap = 9;
 static const uint kDCLFWaterFrameUnifiedWaterFlow = 10;
 static const uint kDCLFWaterFrameDisplacementOffset = 11;
+static const uint kDCLFWaterFrameEye = 8;            // w the reflection timer at the render's game time
+static const uint kDCLFWaterFramePresentation = 18;  // x the game seconds from the material rows' capture to the render's game time
 // The water flags and descriptor bits ObjectUV and CellTexCoordOffset depend on (Port::EvaluateObject).
 static const uint kDCLFWaterFlagVertexColors = 0x100;
 static const uint kDCLFWaterFlagFlowmap = 0x8000;
@@ -527,8 +531,10 @@ void DCLFWaterVertexStatics()
 	VSFogParam = material.VS[0];
 	VSFogNearColor = material.VS[1];
 	VSFogFarColor = material.VS[2];
-	NormalsScroll0 = material.VS[3];
-	NormalsScroll1 = material.VS[4];
+	// The scroll at the render's game time: the capture's, moved by its rate back to the presentation time.
+	const float toPresent = DCLFWaterFrameRow(kDCLFWaterFramePresentation).x;
+	NormalsScroll0 = material.VS[3] + material.ScrollRate[0] * toPresent;
+	NormalsScroll1 = material.VS[4] + material.ScrollRate[1] * toPresent;
 	NormalsScale = material.VS[5];
 	World = DCLFWaterWorld(DCLFObjectIndex, FrameBuffer::CameraPosAdjust.xyz);
 	PreviousWorld = DCLFWaterWorld(DCLFObjectIndex, FrameBuffer::CameraPreviousPosAdjust.xyz);
@@ -981,7 +987,8 @@ void DCLFWaterPixelStatics()
 	const DCLFWaterMaterial material = DCLFWaterMaterialOf(object);
 	ShallowColor = material.PS[0];
 	DeepColor = material.PS[1];
-	ReflectionColor = material.PS[2];
+	// The timer in w is the frame row's, taken at the render's game time.
+	ReflectionColor = float4(material.PS[2].xyz, DCLFWaterFrameRow(kDCLFWaterFrameEye).w);
 	FresnelRI = material.PS[3];
 	BlendRadius = material.PS[4];
 	VarAmounts = material.PS[5];
