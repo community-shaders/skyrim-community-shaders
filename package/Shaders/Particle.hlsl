@@ -299,6 +299,9 @@ cbuffer PerGeometry : register(b2)
 #	define LinearSampler SampSourceTexture
 #	include "Common/Permutation.hlsli"
 #	include "Common/ShadowSampling.hlsli"
+#	if defined(PHYSICAL_SKY)
+#		include "PhysicalSky/Common.hlsli"
+#	endif
 
 #	if defined(IBL)
 #		include "IBL/IBL.hlsli"
@@ -332,7 +335,7 @@ struct ParticleSurface
 };
 
 /** @brief Light a particle sends toward the viewer from lightColor arriving along L (toward the light). */
-float3 ShadeLight(ParticleSurface surface, float3 lightColor, float3 L, float2 disk = float2(0.0, 1.0))
+float3 ShadeLight(ParticleSurface surface, float3 lightColor, float3 L, float2 disk = float2(0.0, 1.0), float transmissionScale = 1.0)
 {
 #	if defined(REFRACTIVE_RAIN)
 	if (surface.isRaindrop) {
@@ -347,7 +350,7 @@ float3 ShadeLight(ParticleSurface surface, float3 lightColor, float3 L, float2 d
 
 		// A light behind the drop is seen through it along the refracted view ray; normalized Phong lobe
 		float transmissionLobe = LightDisk::PhongCosine(surface.refractDir, L, Raindrop::TransmissionExponent, disk) * (Raindrop::TransmissionExponent + 2.0) / Math::TAU;
-		float3 transmission = transmissionLobe * (1.0 - BRDF::F_Schlick(Raindrop::WaterF0, NdotV));
+		float3 transmission = transmissionLobe * (1.0 - BRDF::F_Schlick(Raindrop::WaterF0, NdotV)) * transmissionScale;
 
 		return ColorManagement::SceneToLinear(lightColor) * (specular + transmission);
 	}
@@ -363,6 +366,10 @@ float3 GetDirLightColor(float3 positionWS)
 	// Menu and reflection passes don't match the world heightmap and cloud state
 	if (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld)
 		dirLightColor *= ShadowSampling::GetWorldShadow(positionWS, FrameBuffer::CameraPosAdjust.xyz);
+#	if defined(PHYSICAL_SKY)
+	if (SharedData::physSkyData.enabled && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld))
+		dirLightColor *= PhysSky::GetDirlightTransmittance(positionWS + FrameBuffer::CameraPosAdjust.xyz, LinearSampler, true);
+#	endif
 	return dirLightColor;
 }
 
@@ -465,7 +472,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 		// The env cubemap only carries faint bounce light, so lights are shaded on the drop directly
 		ParticleSurface drop = { true, normalWS, V, refractDir };
-		float3 directLighting = ShadeLight(drop, GetDirLightColor(posWS.xyz), SharedData::DirLightDirection.xyz, LightDisk::DirectionalSource());
+		// The sun's glow through the drop needs the direct beam's transmittance through the clouds; the cloud shadow
+		// volume is softened for shading surfaces and lets it through under overcast, so only its reflection is kept
+		float3 directLighting = ShadeLight(drop, GetDirLightColor(posWS.xyz), SharedData::DirLightDirection.xyz, LightDisk::DirectionalSource(), 0.0);
 #		if defined(PHYSICAL_SKY) && defined(RAIN)
 		const float3 lightningPosition = posWS.xyz + FrameBuffer::CameraPosAdjust.xyz;
 		[unroll] for (uint emitter = 0u; emitter < 2u; ++emitter)
