@@ -1,0 +1,99 @@
+# Frame placement changes (plans/placement.md): resize's fog grid changes, each followed by a burst, so a frame that goes
+# wrong when the graphs take a new frame placement version shows in the burst, before eye adaptation hides or spreads it.
+# Then the grid shot resize takes, and an upscale switch with a burst. Compose it: native-vulkan+placement-resize,
+# native-d3d12+placement-resize, guest+placement-resize.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[features]
+ExponentialHeightFog = true
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "setting"
+arg = "ExponentialHeightFog.enabled=1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "ExponentialHeightFog.volumetricFogEnabled=1"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "fog"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "ViewAtmosphere.nearSlices=96"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "setting"
+arg = "ViewAtmosphere.nearSlices=100"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "setting"
+arg = "ViewAtmosphere.nearPixelSize=12"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "near:90"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "ViewAtmosphere.middleSlices=48"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "middle:90"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "grid"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "fsr:90"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "fsrend"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["fog", "grid", "fsrend"]
+no_log = ["frame tap error", "declared view mismatch:", "binds a version the frame does not read"]
