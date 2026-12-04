@@ -3306,3 +3306,16 @@ pushes until the user is back.
      glare's or composite's. Open: old/new build overlap on those bytes across queues; the glare's bindless indices. Decision
      413's workaround stays. Merge baae781f6; notes plans/switchin.md. Merge check (targeted): build, non-unity build,
      native-d3d12 and native-vulkan quick; passed.
+422. **Fail loudly; real waits; one Mode.h** (lead failloud; cleanrg survey batches 5-6 and the mode item). In graph mode these
+     are fatal with a clear message instead of logged: guest device install, GraphResources refusals (one Refuse path; a
+     mismatched slot join), ShaderBindings, SharedConstants (Make), PublishedResources off the render owner, Revision without a
+     host or build manager, PublishBuffer without a slot, the runtime's in-stream log-once paths. Native Tripwire refuses
+     invalid depth-stencil, rasterizer and sampler descriptions with E_INVALIDARG as D3D11 does; converters no longer clamp.
+     Off-render-thread graphics submit is fatal (no 10 s poll); frame pace waits unbounded (device loss fatal, a GPU that
+     never arrives is the hang watchdog's); Physics waits on its world word (no polls, no 200 ms cut); the Improved Camera
+     lease waits on the step-end word; CopyGroup structure jobs run as members only when no lane step comes (no 100 ms
+     fallback). Defrag's Pin kept (org.defrag only; reason in the notes). RenderGraph/Mode.h resolves the graph mode once
+     after GraphicsAPI::ApplyAtBoot; an invalid backend or d3d12 without native mode is fatal at boot; VR runs as Dxvk.
+     None of the new fatal checks fired in the lead's runs (three modes, interiors, settings). Merge 3ff82f99c. Merge check
+     (targeted): build, non-unity build, guest quick, native-vulkan ground-run (standing saw 0.052, no jumps), native-d3d12
+     quick, native-interior (shots looked at); passed.
