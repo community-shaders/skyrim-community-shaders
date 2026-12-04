@@ -3319,3 +3319,14 @@ pushes until the user is back.
      None of the new fatal checks fired in the lead's runs (three modes, interiors, settings). Merge 3ff82f99c. Merge check
      (targeted): build, non-unity build, guest quick, native-vulkan ground-run (standing saw 0.052, no jumps), native-d3d12
      quick, native-interior (shots looked at); passed.
+423. **Late look learns pitch from slow input; water scroll and timer at presentation time** (lead presinterp2). LearnPitch
+     learned only from captures with 2+ y counts, so slow aiming (under a count an update) never taught it and input pitch
+     stepped at the update rate; captures are now summed until a whole count is in (8a34c3368). Each water material row
+     carries the normal scroll's rate per game second (the short way round the wrap at 1) and the frame row the game seconds
+     from the ticket to the render's presentation game time, so the shader advances the scroll on decision 414's clock; the
+     reflection timer is taken with AtGameTime in CaptureFrame (6aa68ad78). Guest unchanged. Lead: water-pitch-third (Riverwood's
+     river, third person): the mill wall and its reflection moved together on every Present at normal speed, never one alone
+     slowly; river-flicker repeat/first water change 0.81/1.00. FrameValues onto Presented not merged: a third more blend
+     time (crowd-anim n80 510 to 650 us), branch feat/pres-interp-2-fv. The user's slide still unreproduced (suspect: DLSS
+     history on water without a reactive mask). Merge 905c196bf. Merge check (targeted): build, non-unity build,
+     native-vulkan water-pitch-third, guest and native-d3d12 quick, native-vulkan quick with Improved Camera off; passed.
