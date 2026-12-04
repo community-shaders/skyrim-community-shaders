@@ -172,6 +172,16 @@
 			"description": ""
 		},
 		{
+			"name": "BASICRHI_KEPT_LIST_CHECK",
+			"key": "org.kept_list_check",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "other",
+			"family": "basicrhi",
+			"description": "1: in a D3D12 stall or lost-device report, log what the stuck submission's kept lists bake in that changed since they were recorded (resources freed or placed over, slots written again); also BASICRHI_DX12_SUBMIT_LOG=1k"
+		},
+		{
 			"name": "BASICRHI_LIST_LIFETIME",
 			"key": "org.list_lifetime",
 			"type": "int",
@@ -1869,7 +1879,7 @@
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "cs",
-			"description": "<priority>: hooks the driver's vkAllocateMemory and gives video memory other clients allocate (DLSS, DLSS-G, FidelityFX, Streamline) that residency priority; unset or 0: no hook"
+			"description": "<priority>: the residency priority of video memory other clients allocate (DLSS, DLSS-G, FidelityFX, Streamline); default 1, 0 leaves it alone and hooks nothing"
 		},
 		{
 			"name": "CS_VK_DRIVER_TRACE",
