@@ -2,7 +2,7 @@
 
 User report (12-03): water reflections slide and snap back as the camera moves, mostly when pitching and from a distance, seen
 at the river outside Whiterun. The user's session: native Vulkan, DLSS, no frame generation, about 97-119 fps against the 60 Hz
-update rate, usually third person. Camera Latency Fix (late look) is a Beta feature, off by default.
+update rate, usually third person. Camera Latency Fix (late look) is on by default.
 
 ## What reflects in the water
 

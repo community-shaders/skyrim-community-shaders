@@ -48,7 +48,7 @@ Confirmed in game; details in the decision named.
 
 -   Native presentation interpolation: game-driven camera pitch stepped at the update rate, game time and time-driven shader values
     (caustics, fog noise, stars, grass and tree wind, cloud scroll) held on repeats, and the first-person pass drew with the engine
-    camera instead of the drawn one: decision TBD, `plans/presinterp.md`. Left: water normal scroll, FrameValues onto `Presented`.
+    camera instead of the drawn one: decision 414, `plans/presinterp.md`. Left: water normal scroll, FrameValues onto `Presented`.
 -   Native D3D12 GPU hangs and device losses (0x887A0006) seconds after a settings change, a load or a camera cut, in the sun
     glare's or Atmosphere and Fog's draw (a kept late command list submitted again; D3D12 now records late batches at each
     submission): decision 413, `plans/d3d12hang.md`. Left: which resource a kept list reaches is not pinned down.
