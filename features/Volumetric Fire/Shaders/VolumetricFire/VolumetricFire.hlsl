@@ -45,6 +45,12 @@ Texture3D<float4> Volume : register(t1);
 Texture3D<float4> VolumeNext : register(t2);
 Texture2D<float4> FireTexture : register(t3);  // the composite pass: the fires marched at half resolution (rgb light, a transmittance)
 SamplerState VolumeSampler : register(s0);
+// the translated look (TranslatedPS): the fire's own flame cards' textures, as the game has them loaded
+Texture2D<float4> CardTexture : register(t4);    // the main card's flame texture
+Texture2D<float4> CardPalette : register(t5);    // its palette (greyscale -> colour / alpha)
+Texture2D<float4> SecondTexture : register(t6);  // the second card (the haze / glow under the flames), when the fire has one
+Texture2D<float4> SecondPalette : register(t7);
+SamplerState CardSampler : register(s1);  // wraps: the cards scroll through their texture
 
 struct VS_OUTPUT
 {
@@ -253,6 +259,129 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 	const float m = max(L.r, max(L.g, L.b));
 	if (P8.x > 0.0 && m > 1e-6)
 		L *= P8.x * (1.0 - exp(-m / P8.x)) / m;
+	return float4(L, T);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The translated look: the fire's OWN flame, drawn as a volume. Each fire mesh's flame card (its texture, palette, vertex
+// colour ramps, texture window and V scroll, read offline into FireMeshes.json) is extruded toward the camera - the way the
+// game turns its cards to the camera - inside a round envelope that narrows with height, and scrolled at the card's own
+// speed; its colour and alpha come through the card's own palette exactly as the effect shader maps them
+// (GrayscaleToColor / GrayscaleToAlpha). The volume then absorbs (dark where the flame texture is dim: the cool edge) so it
+// is solid, not additive. One copy per draw (CopyA/B[0]); the box is the copy's own.
+//   P0  main card: u0, u1, v0, v1 (its texture window)       P5  second card: the same
+//   P1  main card: vertex alpha at 0, 1/3, 2/3, 1 of the height (the palette's alpha row)   P6  second
+//   P2  main card: vertex red at those heights (the palette's colour row)                    P7  second
+//   P3  main card: x loop position (0..1, scroll), y emissive multiple, z width / height, w 1 = particle atlas (8 tiles)
+//   P8  second card: the same
+//   P4  main card: base colour red, alpha, the layer's weight   P9 second card: the same (weight 0 = no second card)
+//   P10 x emission, y absorption, z cool absorption, w the envelope's taper (its radius at the top against the bottom)
+//   P11 y depth pixels per target pixel, z step (game units), w steps at most;  Misc.w noise frame
+//   Grad[0] x the horizontal across-the-card axis (camera-relative, toward the camera's right), y the same, z highlight limit
+
+float Ramp4(float4 v, float h)
+{
+	const float x = saturate(h) * 3.0;
+	return x < 1.0 ? lerp(v.x, v.y, x) : (x < 2.0 ? lerp(v.y, v.z, x - 1.0) : lerp(v.z, v.w, x - 2.0));
+}
+
+// one card layer at card-width coordinate q (a wider copy repeats the card, a turn of its texture further on), height h:
+// a = the palette alpha, col = the palette colour x the emissive multiple, grey = the texture's greyscale
+void CardLayer(Texture2D<float4> tex, Texture2D<float4> pal, float4 win, float4 aRamp, float4 rRamp, float4 info, float4 base,
+	float q, float h, out float a, out float3 col, out float grey)
+{
+	float4 t;
+	if (info.w > 0.5) {
+		// a particle flame's atlas (4 x 2 tiles): the tiles in turn over the loop, cross-faded
+		const float f = info.x * 8.0;
+		const float fi = floor(f);
+		const float ff = f - fi;
+		const float2 inTile = float2(frac(q), 1.0 - h);
+		t = 0;
+		[unroll] for (int j = 0; j < 2; ++j)
+		{
+			const float tile = fmod(fi + j + 3.0 * floor(q), 8.0);
+			const float2 corner = float2(fmod(tile, 4.0) * 0.25, floor(tile / 4.0) * 0.5);
+			const float2 uv = corner + clamp(inTile * float2(0.25, 0.5), 0.002, float2(0.248, 0.498));
+			t += tex.SampleLevel(CardSampler, uv, 0) * (j == 0 ? 1.0 - ff : ff);
+		}
+	} else {
+		const float2 uv = float2(lerp(win.x, win.y, frac(q)), lerp(win.w, win.z, h) + info.x + 0.37 * floor(q));
+		t = tex.SampleLevel(CardSampler, uv, 0);
+	}
+	const float aRow = clamp(Ramp4(aRamp, h) * base.y, 0.01, 0.99);
+	const float rRow = clamp(Ramp4(rRamp, h) * base.x, 0.01, 0.99);
+	a = pal.SampleLevel(VolumeSampler, float2(t.a, aRow), 0).a;
+	col = pal.SampleLevel(VolumeSampler, float2(t.g, rRow), 0).rgb * info.y;
+	grey = t.g;
+}
+
+float4 TranslatedPS(VS_OUTPUT input) : SV_Target0
+{
+	const float2 pix = input.pos.xy;
+	const float2 uv = pix * Screen.zw;
+	const float2 ndc = float2(uv.x * 2 - 1, 1 - uv.y * 2);
+	const float depth = DepthTexture.Load(int3(pix * P11.y, 0));
+	const float3 eye = mul(FrameBuffer::CameraViewInverse, float4(0, 0, 0, 1)).xyz;
+	const float3 scenePos = Unproject(ndc, depth);
+	const float sceneDist = length(scenePos - eye);
+	const float3 dir = (scenePos - eye) / max(sceneDist, 1e-4);
+
+	const float c = BoxCenter.w, s = BoxSize.w;
+	const float3 rel = eye - BoxCenter.xyz;
+	const float3 Ou = float3((c * rel.x + s * rel.y) / BoxSize.x + 0.5, (-s * rel.x + c * rel.y) / BoxSize.y + 0.5, rel.z / BoxSize.z);
+	float3 Du = float3((c * dir.x + s * dir.y) / BoxSize.x, (-s * dir.x + c * dir.y) / BoxSize.y, dir.z / BoxSize.z);
+	Du += 1e-9 * (step(0.0, Du) * 2.0 - 1.0);
+	const float3 invDu = rcp(Du);
+	const float3 ta = (0.0 - Ou) * invDu, tb = (1.0 - Ou) * invDu;
+	const float3 tlo = min(ta, tb), thi = max(ta, tb);
+	const float tIn = max(max(tlo.x, tlo.y), max(tlo.z, 0.0));
+	const float tOut = min(min(min(thi.x, thi.y), thi.z), sceneDist);
+	if (tOut <= tIn)
+		discard;
+
+	const float2 across = Grad[0].xy;  // toward the camera's right, horizontal
+	const float height = BoxSize.z;
+	const float halfWidth = 0.5 * BoxSize.x;                                       // the envelope's radius at the bottom
+	const float card0 = max(height * P3.z, 1.0), card1 = max(height * P8.z, 1.0);  // each card's own width at this height
+	const float dt = P11.z;
+	const float dtNorm = dt / max(halfWidth, 1.0);  // the look's values are per half-width of the flame
+
+	float T = 1.0;
+	float3 L = 0;
+	float t = tIn + dt * Random::InterleavedGradientNoise(pix, (uint)Misc.w);
+	const int maxSteps = (int)P11.w;
+	[loop] for (int i = 0; i < maxSteps && t < tOut; ++i)
+	{
+		const float3 r = eye + dir * t - BoxCenter.xyz;  // from the bottom centre
+		const float h = r.z / height;
+		const float2 l = float2(c * r.x + s * r.y, -s * r.x + c * r.y) / halfWidth;
+		const float radius = length(l) / (1.0 - P10.w * saturate(h));
+		const float env = saturate((1.0 - radius) / 0.3) * saturate(h / 0.04) * saturate((1.0 - h) / 0.3);
+		if (env <= 0.0) {
+			t += dt;
+			continue;
+		}
+		const float side = dot(r.xy, across);
+		float a0, g0, a1 = 0.0, g1 = 0.0;
+		float3 c0, c1 = 0;
+		CardLayer(CardTexture, CardPalette, P0, P1, P2, P3, P4, side / card0 + 0.5, h, a0, c0, g0);
+		if (P9.z > 0.0)
+			CardLayer(SecondTexture, SecondPalette, P5, P6, P7, P8, P9, side / card1 + 0.5, h, a1, c1, g1);
+		const float d0 = a0 * env * P4.z, d1 = a1 * env * P9.z;
+		const float density = d0 + d1;
+		const float sigma = density * P10.y + (d0 * (1.0 - g0) + d1 * (1.0 - g1)) * P10.z;
+		L += T * (c0 * d0 + c1 * d1) * P10.x * dtNorm;
+		T *= exp(-sigma * dtNorm);
+		if (T < 0.01) {
+			T = 0;
+			break;
+		}
+		t += dt;
+	}
+	const float m = max(L.r, max(L.g, L.b));
+	if (Grad[0].z > 0.0 && m > 1e-6)
+		L *= Grad[0].z * (1.0 - exp(-m / Grad[0].z)) / m;
 	return float4(L, T);
 }
 
