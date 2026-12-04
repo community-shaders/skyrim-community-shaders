@@ -197,6 +197,7 @@ RainRefraction::PerFrame RainRefraction::GetCommonBufferData()
 	data.TextureBounds = float4{ footprint.uvBounds[0], footprint.uvBounds[1], footprint.uvBounds[2], footprint.uvBounds[3] };
 	data.TextureRadiusScale = float2{ footprint.radiusScale[0], footprint.radiusScale[1] };
 	data.DropVelocity = dropVelocity;
+	data.FallPhase = static_cast<float>(fallPhase);
 
 	perFrameCache = data;
 	return data;
@@ -229,7 +230,7 @@ void RainRefraction::MeasureDropVelocity(RE::BSRenderPass* a_pass)
 	// The engine steps the offset by game time, which is this wall-clock step times the time multiplier. Dividing by
 	// the wall-clock step streaks the rain over a real shutter, so it slows and shortens with Slow Time and kill cams.
 	const float seconds = RE::BSTimer::GetSingleton()->realTimeDelta;
-	if (hasLastCompositeOffset && seconds > 0.0f) {
+	if (hasLastCompositeOffset) {
 		// The offset wraps over the cube, so the step is the shortest one modulo the cube size
 		const auto step = [cubeSize](float a_now, float a_last) {
 			const float d = std::fmod(a_now - a_last, cubeSize);
@@ -239,9 +240,13 @@ void RainRefraction::MeasureDropVelocity(RE::BSRenderPass* a_pass)
 				return d + cubeSize;
 			return d;
 		};
-		const float3 measured{ step(offset.x, lastCompositeOffset.x) / seconds, step(offset.y, lastCompositeOffset.y) / seconds,
-			step(offset.z, lastCompositeOffset.z) / seconds };
-		if (std::isfinite(measured.x) && std::isfinite(measured.y) && std::isfinite(measured.z)) {
+		const float3 travelled{ step(offset.x, lastCompositeOffset.x), step(offset.y, lastCompositeOffset.y), step(offset.z, lastCompositeOffset.z) };
+		// Wrapped over kFallSpeedSteps cubes, so the extra fall of a drop at a speed step of 1 / kFallSpeedSteps is a
+		// whole number of cubes when it wraps, which the shader's wrap over the cube hides
+		if (std::isfinite(travelled.z))
+			fallPhase = std::fmod(fallPhase + travelled.z, static_cast<double>(kFallSpeedSteps) * cubeSize);
+		const float3 measured{ travelled.x / seconds, travelled.y / seconds, travelled.z / seconds };
+		if (seconds > 0.0f && std::isfinite(measured.x) && std::isfinite(measured.y) && std::isfinite(measured.z)) {
 			// Averaged over a few frames, so a hitch does not flash every streak to a new length
 			const float blend = dropVelocity.w > 0.0f ? 0.25f : 1.0f;
 			dropVelocity = float4{ std::lerp(dropVelocity.x, measured.x, blend), std::lerp(dropVelocity.y, measured.y, blend),
