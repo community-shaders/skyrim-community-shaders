@@ -329,6 +329,7 @@ void VolumetricFire::LoadKinds()
 	kinds.clear();
 	baseHasFlames.clear();
 	LoadDetection();
+	ScanPacks();
 	LoadTable();
 	kindsLoaded = true;
 	const std::filesystem::path root = "Data\\Shaders\\VolumetricFire";
@@ -337,13 +338,43 @@ void VolumetricFire::LoadKinds()
 		logger::info("[VolumetricFire] {} not found: no fire data installed, the feature does nothing", root.string());
 		return;
 	}
-	std::vector<std::filesystem::path> dirs;
-	for (std::filesystem::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-		if (it->is_directory(ec))
-			dirs.push_back(it->path());
-	}
-	std::sort(dirs.begin(), dirs.end());  // the same kind order (and the same default kinds) whatever the file system lists first
-	for (auto& dirPath : dirs) {
+	// the kind folders: the default pack's (Data\Shaders\VolumetricFire\<Kind>), then each pack's (Packs\<Pack>\<Kind>); a kind
+	// name in several packs: the highest priority wins (then the pack name sorting last)
+	struct KindDir
+	{
+		std::filesystem::path path;
+		const Pack* pack;
+	};
+	std::vector<KindDir> dirs;
+	auto listDirs = [&](const std::filesystem::path& a_root, const Pack* a_pack) {
+		std::vector<std::filesystem::path> found;
+		for (std::filesystem::directory_iterator it(a_root, ec), end; !ec && it != end; it.increment(ec)) {
+			if (it->is_directory(ec) && (a_pack || Lower(it->path().filename().string()) != "packs"))
+				found.push_back(it->path());
+		}
+		ec.clear();
+		std::sort(found.begin(), found.end());  // the same kind order (and the same default kinds) whatever the file system lists first
+		for (auto& f : found)
+			dirs.push_back({ f, a_pack });
+	};
+	listDirs(root, nullptr);
+	for (auto& pack : packs)
+		listDirs(pack.dir, &pack);
+	auto addKind = [&](Kind&& k, const Pack* a_pack) {
+		k.priority = a_pack ? a_pack->priority : 0;
+		k.pack = a_pack ? a_pack->name : "(default)";
+		for (auto& other : kinds) {
+			if (Lower(other.name) != Lower(k.name))
+				continue;
+			const bool wins = k.priority != other.priority ? k.priority > other.priority : k.pack > other.pack;
+			logger::info("[VolumetricFire] kind {}: pack '{}' ({}) {} pack '{}' ({})", k.name, k.pack, k.priority, wins ? "replaces" : "loses to", other.pack, other.priority);
+			if (wins)
+				other = std::move(k);
+			return;
+		}
+		kinds.push_back(std::move(k));
+	};
+	for (auto& [dirPath, dirPack] : dirs) {
 		const auto name = dirPath.filename().string();
 		const auto jsonPath = dirPath / (name + ".json");
 		if (!std::filesystem::exists(jsonPath, ec))
@@ -386,7 +417,7 @@ void VolumetricFire::LoadKinds()
 				k.secondWeight = Get(look, "SecondLayer", k.secondWeight);
 				logger::info("[VolumetricFire] kind {}: translated (each fire's own flame cards as the volume): emission {:.2f}, absorb {:.2f}, cool absorb {:.2f}, taper {:.2f}, second layer {:.2f}",
 					name, k.translatedLook.x, k.translatedLook.y, k.translatedLook.z, k.translatedLook.w, k.secondWeight);
-				kinds.push_back(std::move(k));
+				addKind(std::move(k), dirPack);
 				continue;
 			}
 			if (auto grad = look.find("Gradient"); grad != look.end() && grad->is_array()) {
@@ -467,7 +498,7 @@ void VolumetricFire::LoadKinds()
 					k.hasColour ? "colour channel, " : "", k.blackbody ? std::format("blackbody colour {:.0f}..{:.0f} K, ", k.kelvin.x, k.kelvin.y) : std::string{},
 					k.turbulence > 0.0f ? std::format("tip turbulence {:.1f} voxels at {:.1f}-voxel cells{}", k.turbulence, k.turbulenceScale, k.hasAux && k.velocityMax > 0.0f ? ", carried along the velocity" : ", scrolled upward") : std::string{ "no turbulence" });
 			logger::info("[VolumetricFire] kind {}: {} frames at {} fps, loaded while a fire of this kind is in range; flames {:.2f}..{:.2f} of the box height", name, k.frameCount, k.fps, k.flameBase, k.flameTop);
-			kinds.push_back(std::move(k));
+			addKind(std::move(k), dirPack);
 		} catch (const std::exception& e) {
 			logger::error("[VolumetricFire] {}: {}", jsonPath.string(), e.what());
 		}
@@ -663,6 +694,8 @@ void VolumetricFire::LoadDetection()
 		detection.ignoreNames = v;
 	if (auto v = SplitList(ini.GetValue("Detection", "IgnoreTextures", nullptr)); !v.empty())
 		detection.ignoreTextures = v;
+	if (auto v = SplitList(ini.GetValue("Detection", "FuelNames", nullptr)); !v.empty())
+		detection.fuelNames = v;
 	if (auto v = SplitList(ini.GetValue("Detection", "SmallFires", nullptr)); !v.empty())
 		detection.smallPatterns = v;
 	detection.scrollerRule = ini.GetBoolValue("Detection", "ScrollerRule", detection.scrollerRule);
@@ -708,166 +741,604 @@ void VolumetricFire::LoadDetection()
 		detection.flameTextures.size(), detection.ignore.size(), detection.overrides.size(), detection.scrollerRule);
 }
 
-// FireMeshes.json: rows by mesh path (variants told apart by their geometry names) and by reference
-void VolumetricFire::LoadTable()
+// a row's match keys and how rows from several sources merge (docs/volumetric-fire/packs.md, "Several packs"):
+//   sources, each with a priority: Data\Shaders\VolumetricFire\FireMeshes.json (the default pack, 0), every
+//   Data\Shaders\VolumetricFire\Packs\<Pack>\ (manifest.json "priority", default 0), every Data\*_VFIRE.json / *_VFIRE.ini
+//   (drop-in layers, default 1000, their rows patches by default) and SKSE messages from other plugins (default 1000)
+//   per match key the rows are kept best first: higher priority, then the pack whose name sorts last; a full row replaces,
+//   a patch row ("patch": true) changes only the keys it sets on whatever full row wins
+// All of it happens at load (and when another plugin sends rows): nothing per frame
+namespace
 {
-	meshRows.clear();
-	refRows.clear();
-	const std::filesystem::path path = "Data\\Shaders\\VolumetricFire\\FireMeshes.json";
-	std::ifstream file(path);
-	if (!file.good()) {
-		logger::info("[VolumetricFire] no FireMeshes.json: every fire is measured from its flame cards");
-		return;
+	enum RowField : uint32_t
+	{
+		kFieldFire = 1,
+		kFieldKind = 2,
+		kFieldSuppress = 4,
+		kFieldVolumes = 8,
+		kFieldMeasure = 16,
+		kFieldLook = 32,
+		kFieldGain = 64,
+		kFieldAnchor = 128,
+	};
+
+	bool Better(const VolumetricFire::TableRow& a, const VolumetricFire::TableRow& b)
+	{
+		return a.priority != b.priority ? a.priority > b.priority : a.pack > b.pack;
 	}
-	json j = json::parse(file, nullptr, false, true);
-	if (j.is_discarded() || !j.is_object()) {
-		logger::warn("[VolumetricFire] FireMeshes.json is not valid JSON (an object at the top): ignored, every fire is measured from its flame cards");
-		return;
+
+	// "Plugin.esp|0x01ABCD" / "Plugin.esp|1abcd": the plugin and the FormID without its load-order byte(s) (light plugins: the
+	// last three digits)
+	bool SplitFormKey(const std::string& a_key, std::string& a_plugin, RE::FormID& a_id)
+	{
+		const auto bar = a_key.rfind('|');
+		if (bar == std::string::npos || bar == 0 || bar + 1 >= a_key.size())
+			return false;
+		a_plugin = a_key.substr(0, bar);
+		const std::string digits = a_key.substr(bar + 1);
+		char* end = nullptr;
+		const unsigned long id = std::strtoul(digits.c_str(), &end, 16);
+		if (end != digits.c_str() + digits.size())
+			return false;
+		a_id = static_cast<RE::FormID>(id) & 0xFFFFFF;
+		return true;
 	}
-	// the pack format (docs/volumetric-fire/packs.md): 1 = this reader; a newer file is read for what this reader knows
-	if (const int format = GetInt(j, "format", 1); format > kTableFormat)
-		logger::warn("[VolumetricFire] FireMeshes.json format {} is newer than this build reads ({}): keys it does not know are ignored", format, kTableFormat);
-	size_t skipped = 0;
-	// one row: false = not a usable row (logged, skipped - the rest of the file still loads)
-	auto readRow = [&](const json& a_j, const std::string& a_where, TableRow& row) {
-		if (!a_j.is_object()) {
-			logger::warn("[VolumetricFire] FireMeshes.json {}: a row is not an object, skipped", a_where);
+}
+
+// one row: false = not a usable row (logged, skipped - the rest of the file still loads)
+bool VolumetricFire::ReadRow(const json& a_j, const std::string& a_where, TableRow& row)
+{
+	if (!a_j.is_object()) {
+		logger::warn("[VolumetricFire] {}: a row is not an object, skipped", a_where);
+		return false;
+	}
+	if (auto sig = a_j.find("signature"); sig != a_j.end()) {
+		const std::string text = sig->is_string() ? sig->get<std::string>() : std::string{};
+		char* end = nullptr;
+		const unsigned long value = std::strtoul(text.c_str(), &end, 16);
+		if (text.empty() || end != text.c_str() + text.size()) {
+			logger::warn("[VolumetricFire] {}: signature '{}' is not 8 hex digits, row skipped", a_where, sig->dump());
 			return false;
 		}
-		if (auto sig = a_j.find("signature"); sig != a_j.end()) {
-			const std::string text = sig->is_string() ? sig->get<std::string>() : std::string{};
-			char* end = nullptr;
-			const unsigned long value = std::strtoul(text.c_str(), &end, 16);
-			if (text.empty() || end != text.c_str() + text.size()) {
-				logger::warn("[VolumetricFire] FireMeshes.json {}: signature '{}' is not 8 hex digits, row skipped", a_where, sig->dump());
-				return false;
-			}
-			row.signature = static_cast<uint32_t>(value);
-			row.anySignature = false;
+		row.signature = static_cast<uint32_t>(value);
+		row.anySignature = false;
+	}
+	row.patch = GetBool(a_j, "patch", row.patch);
+	if (a_j.contains("kind"))
+		row.fields |= kFieldKind;
+	if (a_j.contains("suppress"))
+		row.fields |= kFieldSuppress;
+	if (a_j.contains("measure"))
+		row.fields |= kFieldMeasure;
+	if (a_j.contains("fire"))
+		row.fields |= kFieldFire;
+	if (a_j.contains("gain"))
+		row.fields |= kFieldGain;
+	if (a_j.contains("anchor") || a_j.contains("fuelNames"))
+		row.fields |= kFieldAnchor;
+	// "anchor": "table" (the volumes as written) or "fuel" (placed on the fuel shapes of the loaded 3D, once)
+	if (const std::string anchor = Lower(GetString(a_j, "anchor", row.anchorFuel ? "fuel" : "table")); anchor == "fuel" || anchor == "table")
+		row.anchorFuel = anchor == "fuel";
+	else
+		logger::warn("[VolumetricFire] {}: anchor '{}' unknown (table or fuel): {}", a_where, anchor, row.anchorFuel ? "fuel" : "table");
+	if (auto names = a_j.find("fuelNames"); names != a_j.end() && names->is_array()) {
+		for (auto& n : *names) {
+			if (n.is_string() && !n.get<std::string>().empty())
+				row.fuelNames.push_back(Lower(n.get<std::string>()));
 		}
-		row.kind = GetString(a_j, "kind");
-		row.suppress = GetBool(a_j, "suppress", false);
-		row.measure = GetBool(a_j, "measure", false);
-		// which fire draws it, one word: "translated" (its own flame, the default) or "defaultfire" (the Default Fire)
-		const std::string fire = Lower(GetString(a_j, "fire", "translated"));
-		if (fire != "translated" && fire != "defaultfire")
-			logger::warn("[VolumetricFire] FireMeshes.json {}: fire '{}' unknown (translated or defaultfire): translated", a_where, fire);
-		row.defaultFire = fire == "defaultfire";
-		if (auto vols = a_j.find("volumes"); vols != a_j.end() && vols->is_array()) {
-			for (auto& v : *vols) {
-				TableVolume tv;
-				tv.offset = Get3(v, "offset", tv.offset);
-				tv.size = Get3(v, "size", tv.size);
-				tv.yaw = Get(v, "yaw", tv.yaw);
-				tv.gain = Clamped(Get(v, "gain", tv.gain), 0.0f, 8.0f, 1.0f);
-				tv.phase = Get(v, "phase", tv.phase);
-				// a volume as large as a house is a typo, not a fire (and would be marched across the whole screen)
-				tv.size = { std::clamp(tv.size.x, 0.0f, 2048.0f), std::clamp(tv.size.y, 0.0f, 2048.0f), std::min(tv.size.z, 2048.0f) };
-				if (tv.size.z > 0.0f && std::abs(tv.offset.x) < 1e5f && std::abs(tv.offset.y) < 1e5f && std::abs(tv.offset.z) < 1e5f)
-					row.volumes.push_back(tv);
-				else
-					logger::warn("[VolumetricFire] FireMeshes.json {}: a volume with no height or out of range, skipped", a_where);
-			}
+	}
+	row.kind = GetString(a_j, "kind");
+	row.suppress = GetBool(a_j, "suppress", false);
+	row.measure = GetBool(a_j, "measure", false);
+	row.gain = Clamped(Get(a_j, "gain", 1.0f), 0.0f, 8.0f, 1.0f);
+	// which fire draws it, one word: "translated" (its own flame, the default) or "defaultfire" (the Default Fire)
+	const std::string fire = Lower(GetString(a_j, "fire", "translated"));
+	if (fire != "translated" && fire != "defaultfire")
+		logger::warn("[VolumetricFire] {}: fire '{}' unknown (translated or defaultfire): translated", a_where, fire);
+	row.defaultFire = fire == "defaultfire";
+	// only in these cells / worldspaces (editor IDs), when given
+	if (auto cells = a_j.find("cells"); cells != a_j.end() && cells->is_array()) {
+		for (auto& c : *cells) {
+			if (c.is_string())
+				row.cells.push_back(Lower(c.get<std::string>()));
 		}
-		// the translated look: the main card, and its "second" (the haze / glow card under it)
-		auto readLayer = [](const json& a_l, LookLayer& a_out) {
-			auto get4 = [&](const char* a_key, float4 a_default) {
-				float v[4];
-				return GetN(a_l, a_key, v, 4) ? float4{ v[0], v[1], v[2], v[3] } : a_default;
-			};
-			auto get2 = [&](const char* a_key, float2 a_default) {
-				float v[2];
-				return GetN(a_l, a_key, v, 2) ? float2{ v[0], v[1] } : a_default;
-			};
-			a_out.texture = Lower(GetString(a_l, "tex"));
-			a_out.palette = Lower(GetString(a_l, "pal"));
-			const float2 u = get2("u", { 0.0f, 1.0f }), v = get2("v", { 0.0f, 1.0f });
-			a_out.window = { u.x, u.y, v.x, v.y };
-			a_out.period = Get(a_l, "period", a_out.period);
-			if (std::abs(a_out.period) < 0.05f || std::abs(a_out.period) > 1000.0f)
-				a_out.period = 4.267f;
-			a_out.alpha = get4("alpha", a_out.alpha);
-			a_out.red = get4("red", a_out.red);
-			a_out.aspect = std::clamp(Get(a_l, "aspect", a_out.aspect), 0.2f, 3.0f);
-			a_out.mult = Clamped(Get(a_l, "mult", a_out.mult), 0.0f, 64.0f, 1.0f);
-			const float4 base = get4("base", { 1.0f, 1.0f, 1.0f, 1.0f });
-			a_out.baseRed = base.x;
-			a_out.baseAlpha = base.w;
-			a_out.particles = GetString(a_l, "source") == "particles";
-			return !a_out.texture.empty() && !a_out.palette.empty();
+	}
+	if (auto vols = a_j.find("volumes"); vols != a_j.end() && vols->is_array()) {
+		row.fields |= kFieldVolumes;
+		for (auto& v : *vols) {
+			TableVolume tv;
+			tv.offset = Get3(v, "offset", tv.offset);
+			tv.size = Get3(v, "size", tv.size);
+			tv.yaw = Get(v, "yaw", tv.yaw);
+			tv.gain = Clamped(Get(v, "gain", tv.gain), 0.0f, 8.0f, 1.0f);
+			tv.phase = Get(v, "phase", tv.phase);
+			// a volume as large as a house is a typo, not a fire (and would be marched across the whole screen)
+			tv.size = { std::clamp(tv.size.x, 0.0f, 2048.0f), std::clamp(tv.size.y, 0.0f, 2048.0f), std::min(tv.size.z, 2048.0f) };
+			if (tv.size.z > 0.0f && std::abs(tv.offset.x) < 1e5f && std::abs(tv.offset.y) < 1e5f && std::abs(tv.offset.z) < 1e5f)
+				row.volumes.push_back(tv);
+			else
+				logger::warn("[VolumetricFire] {}: a volume with no height or out of range, skipped", a_where);
+		}
+	}
+	// the translated look: the main card, and its "second" (the haze / glow card under it)
+	auto readLayer = [](const json& a_l, LookLayer& a_out) {
+		auto get4 = [&](const char* a_key, float4 a_default) {
+			float v[4];
+			return GetN(a_l, a_key, v, 4) ? float4{ v[0], v[1], v[2], v[3] } : a_default;
 		};
-		if (auto look = a_j.find("look"); look != a_j.end() && look->is_object()) {
-			if (readLayer(*look, row.look[0])) {
-				row.lookLayers = 1;
-				if (auto second = look->find("second"); second != look->end() && second->is_object() && readLayer(*second, row.look[1]))
-					row.lookLayers = 2;
-			} else
-				logger::warn("[VolumetricFire] FireMeshes.json {}: look without tex and pal: drawn with a baked kind", a_where);
-		}
-		return true;
+		auto get2 = [&](const char* a_key, float2 a_default) {
+			float v[2];
+			return GetN(a_l, a_key, v, 2) ? float2{ v[0], v[1] } : a_default;
+		};
+		a_out.texture = Lower(GetString(a_l, "tex"));
+		a_out.palette = Lower(GetString(a_l, "pal"));
+		const float2 u = get2("u", { 0.0f, 1.0f }), v = get2("v", { 0.0f, 1.0f });
+		a_out.window = { u.x, u.y, v.x, v.y };
+		a_out.period = Get(a_l, "period", a_out.period);
+		if (std::abs(a_out.period) < 0.05f || std::abs(a_out.period) > 1000.0f)
+			a_out.period = 4.267f;
+		a_out.alpha = get4("alpha", a_out.alpha);
+		a_out.red = get4("red", a_out.red);
+		a_out.aspect = std::clamp(Get(a_l, "aspect", a_out.aspect), 0.2f, 3.0f);
+		a_out.mult = Clamped(Get(a_l, "mult", a_out.mult), 0.0f, 64.0f, 1.0f);
+		const float4 base = get4("base", { 1.0f, 1.0f, 1.0f, 1.0f });
+		a_out.baseRed = base.x;
+		a_out.baseAlpha = base.w;
+		a_out.particles = GetString(a_l, "source") == "particles";
+		return !a_out.texture.empty() && !a_out.palette.empty();
 	};
-	size_t variants = 0;
+	if (auto look = a_j.find("look"); look != a_j.end() && look->is_object()) {
+		row.fields |= kFieldLook;
+		if (readLayer(*look, row.look[0])) {
+			row.lookLayers = 1;
+			if (auto second = look->find("second"); second != look->end() && second->is_object() && readLayer(*second, row.look[1]))
+				row.lookLayers = 2;
+		} else
+			logger::warn("[VolumetricFire] {}: look without tex and pal: drawn with a baked kind", a_where);
+	}
+	return true;
+}
+
+void VolumetricFire::AddRow(std::unordered_map<std::string, Rows>& a_map, const std::string& a_key, TableRow&& a_row)
+{
+	auto& list = a_map[a_key];
+	list.insert(std::upper_bound(list.begin(), list.end(), a_row, [](const TableRow& a, const TableRow& b) { return Better(a, b); }), std::move(a_row));
+}
+
+// one table (a pack's FireMeshes.json, a drop-in's json, a plugin's message): its rows under every key it uses
+void VolumetricFire::AddRows(const json& j, const std::string& a_source, const std::string& a_pack, int a_priority, bool a_patch, bool a_anchorFuel)
+{
+	if (const int format = GetInt(j, "format", 1); format > kTableFormat)
+		logger::warn("[VolumetricFire] {}: format {} is newer than this build reads ({}): keys it does not know are ignored", a_source, format, kTableFormat);
+	size_t added = 0, skipped = 0;
+	auto read = [&](const json& a_r, const std::string& a_where, TableRow& a_row) {
+		a_row.priority = a_priority;
+		a_row.pack = a_pack;
+		a_row.patch = a_patch;
+		a_row.anchorFuel = a_anchorFuel;
+		if (ReadRow(a_r, std::format("{} {}", a_source, a_where), a_row)) {
+			added++;
+			return true;
+		}
+		skipped++;
+		return false;
+	};
 	if (auto meshes = j.find("meshes"); meshes != j.end() && meshes->is_object()) {
 		for (auto& [model, rows] : meshes->items()) {
-			auto& list = meshRows[Lower(model)];
 			const json one = json::array({ rows });
 			for (auto& r : rows.is_array() ? rows : one) {
 				TableRow row;
-				if (readRow(r, std::format("mesh '{}'", model), row)) {
-					list.push_back(std::move(row));
-					variants++;
-				} else
-					skipped++;
+				if (read(r, std::format("mesh '{}'", model), row)) {
+					const std::string key = Lower(model) + (row.anySignature ? "|*" : std::format("|{:08x}", row.signature));
+					AddRow(meshRows, key, std::move(row));
+				}
 			}
-			if (list.empty())
-				meshRows.erase(Lower(model));
 		}
 	}
-	if (auto refs = j.find("references"); refs != j.end() && refs->is_object()) {
-		for (auto& [key, r] : refs->items()) {
-			// "Plugin.esp|00abcd": the plugin and the reference's FormID without its load-order byte(s)
-			const auto bar = key.find('|');
+	// references and base objects by plugin and FormID: resolved to load-order FormIDs once the plugins are loaded
+	for (const char* section : { "references", "bases" }) {
+		auto it = j.find(section);
+		if (it == j.end() || !it->is_object())
+			continue;
+		for (auto& [key, r] : it->items()) {
+			std::string plugin;
+			RE::FormID id = 0;
 			TableRow row;
-			if (bar == std::string::npos || bar == 0 || bar + 1 >= key.size()) {
-				logger::warn("[VolumetricFire] FireMeshes.json reference '{}': not 'Plugin.esp|formid', skipped", key);
+			if (!SplitFormKey(key, plugin, id)) {
+				logger::warn("[VolumetricFire] {} {} '{}': not 'Plugin.esp|formid', skipped", a_source, section, key);
 				skipped++;
-			} else if (readRow(r, std::format("reference '{}'", key), row)) {
-				// the FormID normalised to 6 hex digits, as FindRow builds its key
-				const auto id = std::strtoul(key.c_str() + bar + 1, nullptr, 16);
-				refRows[Lower(std::format("{}|{:06x}", key.substr(0, bar), id & 0xFFFFFF))] = std::move(row);
-			} else
-				skipped++;
+			} else if (read(r, std::format("{} '{}'", section, key), row))
+				unresolved.push_back({ section[0] == 'r', plugin, id, std::move(row) });
 		}
 	}
-	logger::info("[VolumetricFire] FireMeshes.json: {} mesh(es), {} variant(s), {} reference row(s){}", meshRows.size(), variants, refRows.size(),
-		skipped ? std::format(", {} row(s) skipped (see the warnings above)", skipped) : std::string{});
+	for (auto [section, map] : { std::pair{ "keywords", &keywordRows }, std::pair{ "editorids", &editorRows } }) {
+		auto it = j.find(section);
+		if (it == j.end() || !it->is_object())
+			continue;
+		for (auto& [key, r] : it->items()) {
+			TableRow row;
+			if (read(r, std::format("{} '{}'", section, key), row))
+				AddRow(*map, Lower(key), std::move(row));
+		}
+	}
+	logger::info("[VolumetricFire] {} (pack '{}', priority {}{}): {} row(s){}", a_source, a_pack, a_priority, a_patch ? ", patches" : "", added,
+		skipped ? std::format(", {} skipped (see the warnings above)", skipped) : std::string{});
 }
 
-const VolumetricFire::TableRow* VolumetricFire::FindRow(RE::TESObjectREFR* a_ref, const std::string& a_model, uint32_t a_signature) const
+namespace
 {
-	if (auto file = a_ref->GetFile(0); file && !refRows.empty()) {
-		const auto key = Lower(std::format("{}|{:06x}", file->GetFilename(), a_ref->GetLocalFormID()));
-		if (auto it = refRows.find(key); it != refRows.end())
-			return &it->second;
+	json ReadJsonFile(const std::filesystem::path& a_path)
+	{
+		std::ifstream file(a_path);
+		if (!file.good())
+			return json();
+		json j = json::parse(file, nullptr, false, true);
+		if (j.is_discarded() || !j.is_object()) {
+			logger::warn("[VolumetricFire] {} is not valid JSON (an object at the top): ignored", a_path.string());
+			return json();
+		}
+		return j;
 	}
-	auto it = meshRows.find(a_model);
+
+	// a *_VFIRE.ini line: "<key type>:<key> = fire:defaultfire, kind:Campfire, gain:0.8, suppress, cells:A;B" as the json row
+	// it stands for (key types: mesh, ref, base, keyword, editorid)
+	bool IniRow(const std::string& a_value, json& a_row)
+	{
+		a_row = json::object();
+		std::stringstream ss(a_value);
+		std::string item;
+		while (std::getline(ss, item, ',')) {
+			item.erase(0, item.find_first_not_of(" \t"));
+			item.erase(item.find_last_not_of(" \t") + 1);
+			if (item.empty())
+				continue;
+			const auto colon = item.find(':');
+			const std::string name = Lower(item.substr(0, colon));
+			const std::string value = colon == std::string::npos ? std::string{} : item.substr(colon + 1);
+			if (name == "suppress")
+				a_row["suppress"] = value.empty() || Lower(value) == "true";
+			else if (name == "measure")
+				a_row["measure"] = value.empty() || Lower(value) == "true";
+			else if (name == "fire" || name == "kind")
+				a_row[name] = value;
+			else if (name == "gain") {
+				char* end = nullptr;
+				const float g = std::strtof(value.c_str(), &end);
+				if (end == value.c_str())
+					return false;
+				a_row["gain"] = g;
+			} else if (name == "cells") {
+				json cells = json::array();
+				std::stringstream cs(value);
+				std::string cell;
+				while (std::getline(cs, cell, ';'))
+					cells.push_back(cell);
+				a_row["cells"] = cells;
+			} else
+				return false;
+		}
+		return true;
+	}
+}
+
+void VolumetricFire::LoadTable()
+{
+	std::lock_guard tableGuard(tableLock);
+	meshRows.clear();
+	refRows.clear();
+	baseRows.clear();
+	keywordRows.clear();
+	editorRows.clear();
+	unresolved.clear();
+	std::error_code ec;
+	// the default pack: Data\Shaders\VolumetricFire\FireMeshes.json
+	const std::filesystem::path root = "Data\\Shaders\\VolumetricFire";
+	if (json j = ReadJsonFile(root / "FireMeshes.json"); j.is_object())
+		AddRows(j, "FireMeshes.json", "(default)", 0, false);
+	else
+		logger::info("[VolumetricFire] no FireMeshes.json: every fire without a pack's row is measured from its flame cards");
+	// packs side by side: Packs\<Pack>\manifest.json + FireMeshes.json
+	for (auto& pack : packs) {
+		if (json j = ReadJsonFile(pack.dir / "FireMeshes.json"); j.is_object())
+			AddRows(j, std::format("Packs\\{}\\FireMeshes.json", pack.folder), pack.name, pack.priority, false, pack.anchorFuel);
+	}
+	// drop-in layers anywhere in Data's top folder: <anything>_VFIRE.json / <anything>_VFIRE.ini, in name order
+	std::vector<std::filesystem::path> dropIns;
+	for (std::filesystem::directory_iterator it("Data", ec), end; !ec && it != end; it.increment(ec)) {
+		const std::string name = Lower(it->path().filename().string());
+		if (it->is_regular_file(ec) && (name.ends_with("_vfire.json") || name.ends_with("_vfire.ini")))
+			dropIns.push_back(it->path());
+	}
+	std::sort(dropIns.begin(), dropIns.end());
+	for (auto& path : dropIns) {
+		const std::string file = path.filename().string();
+		const std::string stem = file.substr(0, Lower(file).rfind("_vfire"));
+		if (Lower(file).ends_with(".json")) {
+			if (json j = ReadJsonFile(path); j.is_object())
+				AddRows(j, file, GetString(j, "name", stem), GetInt(j, "priority", 1000), GetBool(j, "patch", true));
+			continue;
+		}
+		CSimpleIniA ini;
+		ini.SetUnicode();
+		ini.SetMultiKey(true);
+		if (ini.LoadFile(path.string().c_str()) < 0) {
+			logger::warn("[VolumetricFire] {} unreadable: ignored", file);
+			continue;
+		}
+		json j = json::object();
+		for (const char* section : { "meshes", "references", "bases", "keywords", "editorids" })
+			j[section] = json::object();
+		CSimpleIniA::TNamesDepend keys;
+		ini.GetAllKeys("Rows", keys);
+		keys.sort(CSimpleIniA::Entry::LoadOrder());
+		for (auto& k : keys) {
+			const std::string key = k.pItem;
+			const auto colon = key.find(':');
+			const std::string type = colon == std::string::npos ? std::string{} : Lower(key.substr(0, colon));
+			static const std::unordered_map<std::string, const char*> kSections{ { "mesh", "meshes" }, { "ref", "references" }, { "base", "bases" },
+				{ "keyword", "keywords" }, { "editorid", "editorids" } };
+			json row;
+			const auto section = kSections.find(type);
+			if (section == kSections.end() || !IniRow(ini.GetValue("Rows", k.pItem, ""), row)) {
+				logger::warn("[VolumetricFire] {} [Rows] '{}': not '<mesh|ref|base|keyword|editorid>:<key> = fire:..., kind:..., gain:..., suppress, cells:A;B', skipped", file, key);
+				continue;
+			}
+			j[section->second][key.substr(colon + 1)] = row;
+		}
+		AddRows(j, file, ini.GetValue("General", "Name", stem.c_str()), static_cast<int>(ini.GetLongValue("General", "Priority", 1000)), ini.GetBoolValue("General", "Patch", true));
+	}
+	// rows other plugins sent (SKSE messages), kept for every reload
+	{
+		std::lock_guard lock(apiLock);
+		for (auto& m : apiMessages) {
+			json j = json::parse(m.text, nullptr, false, true);
+			if (j.is_discarded() || !j.is_object()) {
+				logger::warn("[VolumetricFire] rows from plugin '{}': not a JSON object, ignored", m.sender);
+				continue;
+			}
+			AddRows(j, std::format("rows from plugin '{}'", m.sender), GetString(j, "name", m.sender), GetInt(j, "priority", 1000), GetBool(j, "patch", true));
+		}
+	}
+	if (dataLoaded)
+		ResolveKeys();
+}
+
+// references and base objects to load-order FormIDs (plugins loaded): a key whose plugin is not loaded is left out, logged once
+void VolumetricFire::ResolveKeys()
+{
+	std::lock_guard tableGuard(tableLock);
+	auto handler = RE::TESDataHandler::GetSingleton();
+	if (!handler)
+		return;
+	size_t missing = 0;
+	for (auto& u : unresolved) {
+		const RE::FormID id = handler->LookupFormID(u.id, u.plugin);
+		if (!id) {
+			if (missing++ < 20)
+				logger::info("[VolumetricFire] {} {}|{:06X} ({}): not in the load order, its row is unused", u.reference ? "reference" : "base", u.plugin, u.id, u.row.pack);
+			continue;
+		}
+		auto& list = (u.reference ? refRows : baseRows)[id];
+		list.insert(std::upper_bound(list.begin(), list.end(), u.row, [](const TableRow& a, const TableRow& b) { return Better(a, b); }), u.row);
+	}
+	unresolved.clear();
+	logger::info("[VolumetricFire] rows by key: {} mesh, {} reference, {} base, {} keyword, {} editor ID{}", meshRows.size(), refRows.size(), baseRows.size(), keywordRows.size(), editorRows.size(),
+		missing ? std::format("; {} key(s) not in the load order", missing) : std::string{});
+}
+
+// another plugin's rows (SKSE message, type 'VFIR', data = a JSON table as a _VFIRE.json); kept and merged on the render thread
+void VolumetricFire::OnMessage(SKSE::MessagingInterface::Message* a_message)
+{
+	auto self = &globals::features::volumetricFire;
+	if (!a_message || a_message->type != kMessageRows || !a_message->data)
+		return;
+	std::lock_guard lock(self->apiLock);
+	self->apiMessages.push_back({ a_message->sender ? a_message->sender : "?", std::string(static_cast<const char*>(a_message->data), a_message->dataLen) });
+	self->apiDirty = true;
+	logger::info("[VolumetricFire] rows received from plugin '{}' ({} bytes)", a_message->sender ? a_message->sender : "?", a_message->dataLen);
+}
+
+void VolumetricFire::Load()
+{
+	if (auto messaging = SKSE::GetMessagingInterface())
+		messaging->RegisterListener(nullptr, OnMessage);  // any plugin
+}
+
+// the row for one reference, from what the game has now (its current base - after Base Object Swapper or a record patch -
+// and that base's model): the most specific full row (reference, base, editor ID, keyword, model + signature, model) whose
+// cells match, then every matching patch in priority order. a_from names the winning pack and the ones it beat (logged)
+std::optional<VolumetricFire::TableRow> VolumetricFire::FindRow(RE::TESObjectREFR* a_ref, const std::string& a_model, uint32_t a_signature, std::string& a_from) const
+{
+	a_from.clear();
+	auto base = a_ref->GetBaseObject();
+	std::string cellId, worldId;
+	if (auto cell = a_ref->GetParentCell()) {
+		cellId = Lower(cell->GetFormEditorID());
+		if (auto world = cell->IsInteriorCell() ? nullptr : cell->GetRuntimeData().worldSpace)
+
+			worldId = Lower(world->GetFormEditorID());
+	}
+	auto inCells = [&](const TableRow& r) {
+		return r.cells.empty() || std::find(r.cells.begin(), r.cells.end(), cellId) != r.cells.end() || (!worldId.empty() && std::find(r.cells.begin(), r.cells.end(), worldId) != r.cells.end());
+	};
+	// every list that matches this reference, most specific first
+	std::vector<const Rows*> lists;
+	if (auto it = refRows.find(a_ref->GetFormID()); it != refRows.end())
+		lists.push_back(&it->second);
+	if (base) {
+		if (auto it = baseRows.find(base->GetFormID()); it != baseRows.end())
+			lists.push_back(&it->second);
+		if (const char* edid = base->GetFormEditorID(); edid && *edid && !editorRows.empty()) {
+			if (auto it = editorRows.find(Lower(edid)); it != editorRows.end())
+				lists.push_back(&it->second);
+		}
+		if (auto keywords = base->As<RE::BGSKeywordForm>(); keywords && !keywordRows.empty()) {
+			std::vector<const Rows*> byKeyword;
+			keywords->ForEachKeyword([&](RE::BGSKeyword* a_kw) {
+				if (const char* kw = a_kw ? a_kw->GetFormEditorID() : nullptr; kw && *kw) {
+					if (auto it = keywordRows.find(Lower(kw)); it != keywordRows.end())
+						byKeyword.push_back(&it->second);
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			lists.insert(lists.end(), byKeyword.begin(), byKeyword.end());
+		}
+	}
+	auto addModel = [&](const std::string& a_path) {
+		const size_t before = lists.size();
+		if (auto it = meshRows.find(std::format("{}|{:08x}", a_path, a_signature)); it != meshRows.end())
+			lists.push_back(&it->second);
+		if (auto it = meshRows.find(a_path + "|*"); it != meshRows.end())
+			lists.push_back(&it->second);
+		return lists.size() > before;
+	};
 	// PGPatcher's copies of a mesh (_pgpatcher_dups\<n>\<the mesh's own path>) take the original path's rows
 	constexpr std::string_view kDups = "_pgpatcher_dups\\";
-	if (it == meshRows.end() && a_model.starts_with(kDups)) {
+	if (!addModel(a_model) && a_model.starts_with(kDups)) {
 		if (const auto cut = a_model.find('\\', kDups.size()); cut != std::string::npos)
-			it = meshRows.find(a_model.substr(cut + 1));
+			addModel(a_model.substr(cut + 1));
 	}
-	if (it == meshRows.end())
-		return nullptr;
-	for (auto& row : it->second) {
-		if (!row.anySignature && row.signature == a_signature)
-			return &row;
+	const TableRow* full = nullptr;
+	const Rows* fullList = nullptr;
+	for (auto* list : lists) {
+		for (auto& r : *list) {
+			if (!r.patch && inCells(r)) {
+				full = &r;
+				fullList = list;
+				break;
+			}
+		}
+		if (full)
+			break;
 	}
-	for (auto& row : it->second) {
-		if (row.anySignature)
-			return &row;
+	std::vector<const TableRow*> patches;
+	for (auto* list : lists) {
+		for (auto& r : *list) {
+			if (r.patch && inCells(r))
+				patches.push_back(&r);
+		}
 	}
-	return nullptr;
+	if (!full && patches.empty())
+		return std::nullopt;
+	TableRow row = full ? *full : TableRow{};
+	if (full) {
+		a_from = std::format("pack '{}' (priority {})", full->pack, full->priority);
+		std::string beaten;
+		for (auto& r : *fullList) {
+			if (&r != full && !r.patch)
+				beaten += std::format("{}'{}' ({})", beaten.empty() ? "" : ", ", r.pack, r.priority);
+		}
+		if (!beaten.empty())
+			a_from += " over " + beaten;
+	} else
+		row.measure = true;                                                                                                 // patches alone: placed from the mesh's own cards, as a fire with no row
+	std::stable_sort(patches.begin(), patches.end(), [](const TableRow* a, const TableRow* b) { return Better(*b, *a); });  // lowest first: the highest has the last word
+	for (auto* p : patches) {
+		if (p->fields & kFieldFire)
+			row.defaultFire = p->defaultFire;
+		if (p->fields & kFieldKind)
+			row.kind = p->kind;
+		if (p->fields & kFieldSuppress)
+			row.suppress = p->suppress;
+		if (p->fields & kFieldMeasure)
+			row.measure = p->measure;
+		if (p->fields & kFieldGain)
+			row.gain *= p->gain;
+		if (p->fields & kFieldAnchor) {
+			row.anchorFuel = p->anchorFuel;
+			if (!p->fuelNames.empty())
+				row.fuelNames = p->fuelNames;
+		}
+		if (p->fields & kFieldVolumes) {
+			row.volumes = p->volumes;
+			row.measure = false;
+		}
+		if (p->fields & kFieldLook) {
+			row.lookLayers = p->lookLayers;
+			row.look[0] = p->look[0];
+			row.look[1] = p->look[1];
+		}
+		a_from += std::format("{}patched by '{}' ({})", a_from.empty() ? "" : "; ", p->pack, p->priority);
+	}
+	return row;
+}
+
+// Packs/<folder>/manifest.json: {"name", "version", "format", "priority", "anchor"}; a pack with no manifest is named after
+// its folder at priority 0. In folder name order (the tie rule then uses the names)
+void VolumetricFire::ScanPacks()
+{
+	packs.clear();
+	const std::filesystem::path root = "Data\\Shaders\\VolumetricFire\\Packs";
+	std::error_code ec;
+	for (std::filesystem::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+		if (!it->is_directory(ec))
+			continue;
+		Pack pack;
+		pack.dir = it->path();
+		pack.folder = pack.name = it->path().filename().string();
+		if (json m = ReadJsonFile(pack.dir / "manifest.json"); m.is_object()) {
+			pack.name = GetString(m, "name", pack.name);
+			pack.version = GetString(m, "version");
+			pack.priority = GetInt(m, "priority", 0);
+			pack.anchorFuel = Lower(GetString(m, "anchor", "table")) == "fuel";
+			if (const int format = GetInt(m, "format", 1); format > kTableFormat)
+				logger::warn("[VolumetricFire] pack '{}': format {} is newer than this build reads ({})", pack.name, format, kTableFormat);
+		} else
+			logger::info("[VolumetricFire] pack folder '{}' has no manifest.json: named after its folder, priority 0", pack.folder);
+		logger::info("[VolumetricFire] pack '{}' {} (folder {}): priority {}{}", pack.name, pack.version, pack.folder, pack.priority, pack.anchorFuel ? ", anchor fuel" : "");
+		packs.push_back(std::move(pack));
+	}
+	std::sort(packs.begin(), packs.end(), [](const Pack& a, const Pack& b) { return a.folder < b.folder; });
+}
+
+// "anchor": "fuel": the row's copies placed on the fuel shapes (logs, coals, ash - by name) of this loaded 3D, read once
+// (observers: only while the 3D is the reference's, which the caller holds): a footprint cut into copies along its length as
+// the generator does, each as tall as the row's tallest volume and no taller than the fuel's narrower side, standing on the
+// fuel's top. False = no fuel shape found (the table row is used as written)
+bool VolumetricFire::FuelRow(const TableRow& a_row, RE::NiAVObject* a_root, TableRow& a_out, std::string& a_note)
+{
+	const auto& names = a_row.fuelNames.empty() ? detection.fuelNames : a_row.fuelNames;
+	std::vector<RE::NiAVObject*> fuel;
+	RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geom) {
+		const std::string n = Lower(a_geom->name.c_str());
+		if (ContainsAny(n, names) && !ContainsAny(n, { "flame", "smoke", "glow", "fire" }) && a_geom->worldBound.radius >= 1.0f)
+			fuel.push_back(a_geom);
+		return RE::BSVisit::BSVisitControl::kContinue;
+	});
+	if (fuel.empty()) {
+		a_note = "anchor fuel: no fuel shape on this mesh, the table's volumes";
+		return false;
+	}
+	const auto fp = Measure(fuel, detection.tileRatio, detection.maxTiles);
+	float top = -FLT_MAX;
+	for (auto* f : fuel)
+		top = std::max(top, f->worldBound.center.z);
+	const auto& xf = a_root->world;
+	const float scale = std::max(xf.scale, 1e-3f);
+	float tallest = 0.0f;
+	for (auto& tv : a_row.volumes)
+		tallest = std::max(tallest, tv.size.z * scale);
+	const int tiles = fp.tiles;
+	const float pieceLength = fp.length / static_cast<float>(tiles);
+	const float width = std::max(0.7f * std::min(fp.width, pieceLength), 4.0f);
+	const float height = std::min(tallest > 0.0f ? tallest : width * 1.2f, std::max(fp.width, 4.0f));
+	const RE::NiPoint3 centre = (fp.lo + fp.hi) * 0.5f;
+	const auto inverse = xf.Invert();
+	a_out = a_row;
+	a_out.volumes.clear();
+	for (int t = 0; t < tiles; t++) {
+		RE::NiPoint3 c{ centre.x, centre.y, top };
+		if (tiles > 1)
+			(fp.alongX ? c.x : c.y) += (static_cast<float>(t) + 0.5f) * pieceLength - 0.5f * fp.length;
+		TableVolume tv;
+		const RE::NiPoint3 local = inverse * c;
+		tv.offset = { local.x, local.y, local.z };
+		tv.size = { width / scale, width / scale, height / scale };
+		tv.phase = 7.3f * static_cast<float>(t);
+		a_out.volumes.push_back(tv);
+	}
+	a_note = std::format("anchor fuel: {} fuel shape(s), {:.0f} x {:.0f} footprint, {} cop{} {:.0f} wide x {:.0f} tall", fuel.size(), fp.length, fp.width, tiles, tiles == 1 ? "y" : "ies", width, height);
+	return true;
 }
 
 // the row's fire: "translated" (the default) = its own flame card(s), found on this 3D by their texture (the material holds
@@ -951,7 +1422,7 @@ void VolumetricFire::PlaceRow(Tracked& a_fire, const TableRow& a_row, RE::NiAVOb
 			v.bottom = at;
 			v.yaw = yaw + tv.yaw * 0.01745329f;
 			v.phase = a_fire.phase + tv.phase;
-			v.gain = tv.gain;
+			v.gain = tv.gain * a_row.gain;
 			a_fire.volumes.push_back(v);
 		}
 		a_fire.torch = a_fire.tooSmall;
@@ -979,7 +1450,7 @@ void VolumetricFire::PlaceRow(Tracked& a_fire, const TableRow& a_row, RE::NiAVOb
 		v.bottom = { at.x, at.y, at.z - kind.flameBase * v.size.z };
 		v.yaw = yaw + tv.yaw * 0.01745329f;
 		v.phase = a_fire.phase + tv.phase;
-		v.gain = tv.gain;
+		v.gain = tv.gain * a_row.gain;
 		a_fire.volumes.push_back(v);
 	}
 	a_fire.torch = kind.isSmall;
@@ -1344,6 +1815,10 @@ void VolumetricFire::DataLoaded()
 	loadSink.owner = this;
 	if (auto events = RE::ScriptEventSourceHolder::GetSingleton())
 		events->AddEventSink<RE::TESObjectLoadedEvent>(&loadSink);
+	// the plugins are loaded: references and base objects in the rows become load-order FormIDs
+	std::lock_guard tableGuard(tableLock);
+	dataLoaded = true;
+	ResolveKeys();
 }
 
 // every loaded reference queued once (after a load, or when the feature is switched on): later changes come from the event
@@ -1415,7 +1890,7 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 
 	auto& fire = tracked[a_id];
 	// the same 3D (and its shapes still in it): nothing to do; a load event or a failed shape check found it again
-	if (fire.root == root && !fire.stale)
+	if (fire.root == root && !fire.stale && fire.base == base->GetFormID())
 		return true;
 	fire.stale = false;
 	SetCardsHidden(fire, false);
@@ -1425,6 +1900,7 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 	fire.lookShape[0] = fire.lookShape[1] = nullptr;
 	fire.tooSmall = false;
 	fire.ref = a_ref->GetHandle();
+	fire.base = base->GetFormID();
 	fire.root = root;
 	fire.kind = 0;
 	fire.phase = static_cast<float>((a_id * 2654435761u) % 10007u) / 10007.0f * 60.0f;
@@ -1472,7 +1948,19 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 	// where it burns: its table row through its own transform, else measured from its cards - either way once, here
 	fire.volumes.clear();
 	fire.suppressed = false;
-	const TableRow* row = FindRow(a_ref, modelPath, fire.signature);
+	// the row from what the game has now: this reference's current base (Base Object Swapper, record patches) and its model
+	std::string from, anchorNote;
+	std::optional<TableRow> found_row;
+	{
+		std::lock_guard tableGuard(tableLock);
+		found_row = FindRow(a_ref, modelPath, fire.signature, from);
+	}
+	if (found_row && found_row->anchorFuel && !found_row->suppress) {
+		TableRow onFuel;
+		if (FuelRow(*found_row, root, onFuel, anchorNote))
+			found_row = std::move(onFuel), found_row->measure = false;
+	}
+	const TableRow* row = found_row ? &*found_row : nullptr;
 	if (row && !row->measure) {
 		fire.suppressed = row->suppress;
 		if (!row->suppress)
@@ -1486,6 +1974,12 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 		}
 		MeasureVolumes(fire, a_id, a_ref);
 		TranslateMeasured(fire, *row, root);
+		for (auto& v : fire.volumes)
+			v.gain *= row->gain;
+		fire.suppressed = row->suppress;
+		if (row->suppress)
+			fire.volumes.clear();
+
 	} else {
 		MeasureVolumes(fire, a_id, a_ref);
 		if (untabled.insert(std::format("{}|{:08x}", modelPath, fire.signature)).second)
@@ -1506,6 +2000,9 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 			fp.hi.x - fp.lo.x, fp.hi.y - fp.lo.y, fp.height, (fp.lo.x + fp.hi.x) * 0.5f, (fp.lo.y + fp.hi.y) * 0.5f, fp.lo.z, fire.gain, fire.speed, fire.extraFlames.size(),
 			row ? (row->suppress ? "table: suppressed (another reference draws it)" : (row->measure ? "measured (table: measure)" : "from the table")) : "measured", fire.volumes.size(),
 			first ? std::format(", first {} {:.0f} x {:.0f} x {:.0f} at ({:.0f}, {:.0f}, {:.0f}) yaw {:.2f}", kinds[first->kind].name, first->size.x, first->size.y, first->size.z, first->bottom.x, first->bottom.y, first->bottom.z, first->yaw) : std::string{});
+		// which pack's row won (and which it beat, which patches changed it), and a fuel anchor's result
+		if (!from.empty() || !anchorNote.empty())
+			logger::info("[VolumetricFire] fire {:08X}: row from {}{}{}", a_id, from.empty() ? "patches only" : from, anchorNote.empty() ? "" : "; ", anchorNote);
 	}
 	return true;
 }
@@ -1574,7 +2071,17 @@ void VolumetricFire::ScanFires()
 		if (cell)
 			lastCell = cell;
 	}
-	if (work.empty() && ++idleSweepFrames > 600)  // about every 5-10 s while nothing is queued; bases are cached, so cheap
+	// another plugin sent rows: the table merged again and every fire classified again (once, not per frame)
+	if (apiDirty.exchange(false)) {
+		LoadTable();
+		UnhideAll();
+		tracked.clear();
+		selectState.clear();
+		logged.clear();
+		needSweep = true;
+	}
+	if (work.empty() && ++idleSweepFrames > 600)
+		// about every 5-10 s while nothing is queued; bases are cached, so cheap
 		needSweep = true;
 	if (needSweep) {
 		Sweep();

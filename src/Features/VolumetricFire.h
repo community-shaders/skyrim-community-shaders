@@ -7,6 +7,7 @@
 #include <deque>
 #include <future>
 #include <mutex>
+#include <optional>
 #include <unordered_set>
 
 /**
@@ -94,7 +95,9 @@ struct VolumetricFire : Feature
 		using Frames = std::vector<winrt::com_ptr<ID3D11ShaderResourceView>>;
 		std::string name;
 		std::filesystem::path dir;
-		int frameCount = 0;           // frames in the data (frame_000.dds ...)
+		int frameCount = 0;  // frames in the data (frame_000.dds ...)
+		int priority = 0;    // its pack's priority: a kind of the same name in a higher pack wins
+		std::string pack;
 		Frames frames;                // resident frames: empty until a fire of this kind is in range
 		std::future<Frames> pending;  // the worker loading them
 		bool failed = false;          // a load failed: not retried until the kinds are read again
@@ -205,6 +208,7 @@ struct VolumetricFire : Feature
 		bool hidden = false;
 		// its shapes are not in its 3D any more (a new 3D at the old address): never drawn or touched, found again
 		bool stale = false;
+		RE::FormID base = 0;     // the base it was classified with (Base Object Swapper may swap it: classified again)
 		uint32_t signature = 0;  // FNV-1a of the 3D's geometry names (sorted): which variant of a mesh path this is
 
 		// a volume of this fire, in world space: fixed when the 3D loads (references do not move), never measured again
@@ -258,6 +262,18 @@ struct VolumetricFire : Feature
 		bool measure = false;      // placed in game from its own flame card (torches), not from volumes here
 		LookLayer look[2];         // the translated look: the main flame card and the second card (the haze / glow under it)
 		int lookLayers = 0;        // 0 = no look (only a baked kind can draw it)
+		// where it came from and how it merges (several packs, drop-in layers, other plugins): higher priority wins, then the
+		// pack name sorting last; a patch changes only the keys it sets (fields) on the full row that wins
+		int priority = 0;
+		std::string pack;
+		bool patch = false;
+		uint32_t fields = 0;
+		float gain = 1.0f;               // every volume's brightness x this
+		std::vector<std::string> cells;  // only in these cells / worldspaces (editor IDs, lower case); empty = anywhere
+		// "anchor": "fuel" - the copies placed on the fuel shapes (logs, coals) read from the loaded 3D once, not the table's
+		// offsets; the table row is the fallback when the 3D has none
+		bool anchorFuel = false;
+		std::vector<std::string> fuelNames;  // the row's own fuel shape names (else Detection.ini FuelNames)
 	};
 
 	// the detection data (Data/Shaders/VolumetricFire/Detection.ini, optional): new fire meshes need no per-mod patch
@@ -273,22 +289,55 @@ struct VolumetricFire : Feature
 		float minFlameHeight = 40.0f;                                                                         // smaller fires (torches, candles) are logged, not drawn
 		float tileRatio = 1.8f;                                                                               // a footprint this many times longer than wide is tiled
 		int maxTiles = 6;
-		std::vector<std::pair<std::string, float2>> overrides;                           // texture substring -> (gain, speed)
-		std::vector<std::string> hearthPatterns = { "fireplace", "firepit", "hearth" };  // model substrings drawn with the line kind
-		float hearthRatio = 1.4f;                                                        // or a footprint this many times longer than tall
-		float smallHeightPerRadius = 0.85f;                                              // a single torch card's bound is its diagonal: the flame is this x its radius
-		bool debugBoxes = false;                                                         // outline every drawn volume (a debug view)
-		float coverOverlap = 0.3f;                                                       // a volume whose footprint other fires' kept copies cover this much is not drawn
+		std::vector<std::pair<std::string, float2>> overrides;                                     // texture substring -> (gain, speed)
+		std::vector<std::string> hearthPatterns = { "fireplace", "firepit", "hearth" };            // model substrings drawn with the line kind
+		float hearthRatio = 1.4f;                                                                  // or a footprint this many times longer than tall
+		float smallHeightPerRadius = 0.85f;                                                        // a single torch card's bound is its diagonal: the flame is this x its radius
+		std::vector<std::string> fuelNames = { "coal", "log", "burningwood", "woodfire", "ash" };  // fuel shapes ("anchor": "fuel")
+		bool debugBoxes = false;                                                                   // outline every drawn volume (a debug view)
+		float coverOverlap = 0.3f;                                                                 // a volume whose footprint other fires' kept copies cover this much is not drawn
 	} detection;
 
 	std::vector<Kind> kinds;
-	std::unordered_map<RE::FormID, Tracked> tracked;                  // by reference FormID
-	std::unordered_map<RE::FormID, bool> baseHasFlames;               // base form -> its 3D carries flame cards (found once per base)
-	std::unordered_set<RE::FormID> logged;                            // references already written to the log
-	std::unordered_set<int> coveredLogged;                            // covered-volume counts already written to the log
-	std::unordered_map<std::string, std::vector<TableRow>> meshRows;  // model path -> its variants
-	std::unordered_map<std::string, TableRow> refRows;                // "plugin|local formid" -> one reference's own row
-	std::unordered_set<std::string> untabled;                         // meshes with no row, logged once each
+	std::unordered_map<RE::FormID, Tracked> tracked;     // by reference FormID
+	std::unordered_map<RE::FormID, bool> baseHasFlames;  // base form -> its 3D carries flame cards (found once per base)
+	std::unordered_set<RE::FormID> logged;               // references already written to the log
+	std::unordered_set<int> coveredLogged;               // covered-volume counts already written to the log
+	// the rows by match key, each list best first (docs/volumetric-fire/packs.md): merged at load, never per frame
+	using Rows = std::vector<TableRow>;
+	std::unordered_map<std::string, Rows> meshRows;  // "model|signature" / "model|*"
+	std::unordered_map<RE::FormID, Rows> refRows;    // by reference (resolved once the plugins are loaded)
+	std::unordered_map<RE::FormID, Rows> baseRows;   // by base object
+	std::unordered_map<std::string, Rows> keywordRows, editorRows;
+	struct Unresolved
+	{
+		bool reference;
+		std::string plugin;
+		RE::FormID id;
+		TableRow row;
+	};
+	std::vector<Unresolved> unresolved;
+	// packs side by side: Data/Shaders/VolumetricFire/Packs/<folder>/manifest.json
+	struct Pack
+	{
+		std::string folder, name, version;
+		int priority = 0;
+		bool anchorFuel = false;  // the pack's default "anchor"
+		std::filesystem::path dir;
+	};
+	std::vector<Pack> packs;
+	// rows other plugins sent (SKSE message kMessageRows: a JSON table), kept for every reload
+	static constexpr uint32_t kMessageRows = 0x56464952;  // 'VFIR'
+	struct ApiMessage
+	{
+		std::string sender, text;
+	};
+	std::mutex apiLock;
+	std::vector<ApiMessage> apiMessages;
+	std::atomic<bool> apiDirty = false;
+	std::recursive_mutex tableLock;  // the row maps: loaded on the render thread, resolved at data load
+	bool dataLoaded = false;
+	std::unordered_set<std::string> untabled;  // meshes with no row, logged once each
 	uint32_t scanCountdown = 0;
 
 	// references to (re)check: queued when their 3D loads or unloads (the game's object-loaded event) and by one sweep of
@@ -359,7 +408,19 @@ private:
 	void LoadDetection();
 	bool FindCards(RE::NiAVObject* a_root, Tracked& a_fire, std::string& a_found);
 	void LoadTable();
-	const TableRow* FindRow(RE::TESObjectREFR* a_ref, const std::string& a_model, uint32_t a_signature) const;
+	std::optional<TableRow> FindRow(RE::TESObjectREFR* a_ref, const std::string& a_model, uint32_t a_signature, std::string& a_from) const;
+	bool ReadRow(const json& a_j, const std::string& a_where, TableRow& a_row);
+	void AddRow(std::unordered_map<std::string, Rows>& a_map, const std::string& a_key, TableRow&& a_row);
+	void AddRows(const json& a_j, const std::string& a_source, const std::string& a_pack, int a_priority, bool a_patch, bool a_anchorFuel = false);
+	void ResolveKeys();
+	void ScanPacks();
+	bool FuelRow(const TableRow& a_row, RE::NiAVObject* a_root, TableRow& a_out, std::string& a_note);
+	static void OnMessage(SKSE::MessagingInterface::Message* a_message);
+
+public:
+	virtual void Load() override;
+
+private:
 	void PlaceRow(Tracked& a_fire, const TableRow& a_row, RE::NiAVObject* a_root);
 	uint32_t FindLook(Tracked& a_fire, const TableRow& a_row, RE::NiAVObject* a_root);
 	void TranslateMeasured(Tracked& a_fire, const TableRow& a_row, RE::NiAVObject* a_root);
