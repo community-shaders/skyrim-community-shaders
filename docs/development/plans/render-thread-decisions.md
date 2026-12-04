@@ -3296,3 +3296,13 @@ pushes until the user is back.
      0.013 (lead), guest 0.000; running saw about 4 in every build including lockstep (route terrain). Merge 0b4567822.
      Merge check (targeted): build, non-unity build, native-vulkan ground-run (standing saw 0.016, shake.py), guest quick,
      native-d3d12 quick; passed.
+421. **D3D12 kept-list hang paused; stall-time kept list check** (lead switchin; user: resume on the RX 6600, possibly related
+     to its glare crash). With org.d3d12_keep_lists=true, native-d3d12+clouds-layers did not hang in 19 runs plus 3 stress
+     runs (switchin-stress: about 31 epoch-13 and 17 epoch-18 in-world switch-ins each) at about 180 fps, against about 160
+     when it hung; every run still had the epoch 13+14 switch-in. BasicRHI 03b736c adds a check run only at stall or device
+     loss time for the stuck submission's resubmitted lists (freed or re-pointed handles, new placements over a kept
+     resource's bytes, descriptor slots written again), switch org.kept_list_check. In clean runs it showed SSS, SSGI, Post
+     Processing and ImageSpace kept lists naming frame-alias-arena bytes the next build places over (by design); never the
+     glare's or composite's. Open: old/new build overlap on those bytes across queues; the glare's bindless indices. Decision
+     413's workaround stays. Merge baae781f6; notes plans/switchin.md. Merge check (targeted): build, non-unity build,
+     native-d3d12 and native-vulkan quick; passed.
