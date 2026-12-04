@@ -3121,3 +3121,13 @@ pushes until the user is back.
      2026-12-03 cleanup" (October crashes and hangs with no repeat, checks whose switches or tags are gone, D3D11-only items,
      cold compiles after a settings change, the LLF local-shadow section that no longer holds); parity flags consolidated into
      one "re-baseline the parity suite" entry. Docs only. Director merge 705935b49.
+404. **nativeresize: an SDK upscaler runs only when its passes are scheduled** ([nativeresize.md](nativeresize.md)). Native
+     frames after a window size change showed the render-size image top-left with grey around. Every frame during the drag was
+     right; after it the upscaler resumed (PerformUpscaling locks the dynamic-resolution ratios) while for 40-80 frames the
+     frame's schedule still lacked the cs.upscaling client (the copy into kMAIN and the evaluate's run), so kMAIN kept the
+     render-size world and the post chain drew it as full size. Upscaling::Main_PostProcessing runs an SDK upscaler only when
+     ORGUpscaling::EvaluateScheduled() (evaluate and Upscale clients placed at the Upscale anchor); otherwise the frame draws
+     as suspended and takes the dynamic-resolution upsample (softer, correct). New config tabout-drag-shots (six shots through
+     the drag). Left: why the schedule goes without cs.upscaling for tens of frames after a drag. Director merge 3e3bcb043 (this
+     merge). Merge check (targeted): build, non-unity build, native-vulkan and native-d3d12 tabout-drag-shots (every shot full
+     frame, bottom-right detail sd 30-52 against 3.8 for the grey frames), guest quick; passed.

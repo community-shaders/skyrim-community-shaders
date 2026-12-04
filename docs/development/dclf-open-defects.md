@@ -12,14 +12,6 @@ wait on shader compiles after a settings change, which the cache design intends.
 ## Fixes waiting for a confirming run
 
 These fixes are merged. Each still needs the check named.
--   **Native frames after a window size change showed the render-size image in the top-left part with grey around** (lead
-    nativeresize, `plans/nativeresize.md`). Not the dynamic-resolution chain: once the drag ends the upscaler resumes and
-    `PerformUpscaling` locks the ratios, while for some 40 to 80 frames the frame's schedule still lacks `cs.upscaling` (the copy into
-    kMAIN and the evaluate's run). kMAIN kept the render-size world and the post chain drew it as full size. An SDK upscaler now runs
-    only when `ORGUpscaling::EvaluateScheduled()`; otherwise the frame takes the dynamic-resolution upsample. `tabout-drag-shots`
-    (six shots through the drag): native Vulkan grey before (`1203-193738` `nr-shots1`), every shot full frame and no locked frame
-    without the copy after (`nr-fix3`, `nr-fix3-d3d12`, `nr-fin`). **Check:** after the merge, native Vulkan and D3D12
-    `tabout-drag-shots`; the log's "the schedule has no upscaler passes yet" lines mark the frames that took the engine's upsample.
 
 
 -   **Native sun glare at the eave** (decision 379, `plans/sunglare.md`). Native and guest draw the sun and its glare, and
@@ -44,6 +36,7 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Native frames after a window size change showed the render-size image top-left with grey around: decision 404, `plans/nativeresize.md`. Left: the post schedule lacks `cs.upscaling` for tens of frames after a drag, so those frames take the engine's upsample instead of the SDK upscaler.
 -   Player not drawn after a long teleport (Bleak Falls Barrow's terrace): decision 402, `plans/bfbplayer.md`.
 -   Graph water started SSR rays at the river bed (dark water under structures, blotches on Lake Ilinalta): decision 400.
 -   End-of-frame effects stretched the image during a drag with an SDK upscaler: decision 401.
