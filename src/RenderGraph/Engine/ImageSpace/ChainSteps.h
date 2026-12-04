@@ -113,12 +113,6 @@ namespace RenderGraph::Engine::ImageSpace
 
 	std::uint8_t SlotGroup(std::uint32_t a_slot, bool a_ldr);
 
-	/** @brief Packs a variant's read and write targets (RE::RENDER_TARGET below 256). The menu composites key their copies by it. */
-	constexpr std::uint16_t InOut(std::int32_t a_in, std::int32_t a_out)
-	{
-		return static_cast<std::uint16_t>(((a_in & 0x7f) << 8) | (a_out & 0xff));
-	}
-
 	/**
 	* @brief Replays the engine's end-of-frame loop (SE 0x141297410) only to check it against CS's description.
 	* An active effect the schedule lacks is a mismatch unless the frame's description at Begin has it, which a later build brings.
@@ -126,12 +120,6 @@ namespace RenderGraph::Engine::ImageSpace
 	void CheckEndOfFrame(std::int32_t a_source, std::int32_t a_final);
 
 	inline constexpr std::array<std::string_view, 2> kAdaptedIds{ "ImageSpace::AdaptedLuminance0", "ImageSpace::AdaptedLuminance1" };
-
-	/**
-	* @brief Which draw this is inside slot 6 or 7, by occurrence of its shader in the slot, and whether the last blur draw blends.
-	* CS draws the full-screen blur in place, so the engine's copy of its input has nothing to do.
-	*/
-	std::uint16_t InnerVariant(std::int32_t a_slot, Effects::ImageSpaceEffectEnum a_effect, std::uint32_t a_occurrence, bool a_blended);
 
 	void DeclareChainSteps();
 
@@ -143,12 +131,6 @@ namespace RenderGraph::Engine::ImageSpace
 
 	/** @brief The radius index of a bloom bright pass or blur, or -1. a_bright says which of the two it is. */
 	std::int32_t BloomRadiusOf(Effects::ImageSpaceEffectEnum a_effect, bool& a_bright);
-
-	/** @brief A luminance level's variant. The last of a_levels levels carries a_parity, which picks the adapted target it writes. */
-	constexpr std::uint16_t LuminanceVariant(std::uint32_t a_level, std::uint32_t a_levels, std::uint32_t a_parity)
-	{
-		return static_cast<std::uint16_t>(a_level + 1 == a_levels ? (a_level | (1u << 8) | (a_parity << 9)) : a_level);
-	}
 
 	/** @brief The engine's target for the last of a_levels luminance levels of a_parity. */
 	constexpr std::int32_t HdrLastTarget(std::uint32_t a_levels, std::uint32_t a_parity)
@@ -169,13 +151,42 @@ namespace RenderGraph::Engine::ImageSpace
 		StepTexture bloomSwap, bloom;
 	};
 
+	/** @brief Where an HDR effect step is drawn: the world chain's HDR effect, or a menu scene's from source into final. */
+	struct HdrPlace
+	{
+		bool menu = false;
+		std::int32_t source = -1, final = -1;
+	};
+
+	/** @brief An HDR effect step: its key, and its chain group in the world chain. */
+	struct HdrStep
+	{
+		StepKey key;
+		std::uint8_t group = 0;
+	};
+
+	/**
+	* @brief The key of an HDR effect step drawn at a_place: the downsample, luminance level a_level of a_levels or the last level's
+	* light adaptation, a bloom bright pass or blur, a tonemap. The last level, its adaptation, the bright passes and the tonemap carry
+	* the luminance parity a_parity. a_last says whether a luminance step is the last level (by default a_level + 1 == a_levels). The
+	* world chain keys the downsample by nothing and the tonemap by its parity; a menu scene keys both by its targets. Empty for an
+	* effect the HDR effect does not draw.
+	*/
+	std::optional<HdrStep> HdrStepOf(const HdrPlace& a_place, Effects::ImageSpaceEffectEnum a_effect, std::uint32_t a_parity, std::uint32_t a_level = 0,
+		std::uint32_t a_levels = 0, std::optional<bool> a_last = std::nullopt);
+
+	/** @brief Whether a_effect is one of the HDR effect's luminance steps, whose key needs the level count. */
+	constexpr bool IsLuminanceStep(Effects::ImageSpaceEffectEnum a_effect)
+	{
+		return a_effect == Effects::ISHDRDownSample4RGB2Lum || a_effect == Effects::ISHDRDownSample16Lum || a_effect == Effects::ISHDRDownSample16LightAdapt;
+	}
+
 	/**
 	* @brief The HDR effect's steps after its downsample, in the engine's order: the luminance levels, the last level and its light
-	* adaptation of each parity while HdrLevelsFit, then the bloom of each radius. a_add(group, effect, variant, desc) takes each,
-	* with its ChainGroup.
+	* adaptation of each parity while HdrLevelsFit, then the bloom of each radius. a_add(step, desc) takes each, keyed for a_place.
 	*/
 	template <class Add>
-	void AddHdrSteps(std::uint32_t a_levels, const HdrStepTargets& a_targets, Add&& a_add)
+	void AddHdrSteps(const HdrPlace& a_place, std::uint32_t a_levels, const HdrStepTargets& a_targets, Add&& a_add)
 	{
 		using E = Effects;
 		using T = RE::RENDER_TARGET;
@@ -184,38 +195,39 @@ namespace RenderGraph::Engine::ImageSpace
 		constexpr std::int32_t kDownsample = T::kHDR_DOWNSAMPLE0, kFirstLevel = T::kHDR_DOWNSAMPLE1;
 		const auto levelEffect = [](std::uint32_t a_level) { return a_level == 0 ? E::ISHDRDownSample4RGB2Lum : E::ISHDRDownSample16Lum; };
 		const auto levelInput = [&](std::uint32_t a_level) { return a_level == 0 ? kDownsample : kFirstLevel + static_cast<std::int32_t>(a_level) - 1; };
+		const auto step = [&](E::ImageSpaceEffectEnum a_effect, std::uint32_t a_parity, std::uint32_t a_level = 0) {
+			return *HdrStepOf(a_place, a_effect, a_parity, a_level, a_levels);
+		};
 		for (std::uint32_t level = 0; level + 1 < a_levels; ++level) {
 			StepDesc d{ .name = fmt::format("hdr.luminance{}", level), .output = engine(kFirstLevel + static_cast<std::int32_t>(level)) };
 			d.inputs[0] = engine(levelInput(level));
 			d.samplers[0] = level == 0 ? kLinear : kPoint;
-			a_add(ChainGroup::kHdr, levelEffect(level), static_cast<std::uint16_t>(level), std::move(d));
+			a_add(step(levelEffect(level), 0, level), std::move(d));
 		}
 		if (HdrLevelsFit(a_levels)) {
 			const auto lastLevel = a_levels - 1;
 			for (std::uint16_t p = 0; p < 2; ++p) {
-				const auto variant = LuminanceVariant(lastLevel, a_levels, p);
 				StepDesc l{ .name = fmt::format("hdr.luminance{}.p{}", lastLevel, p), .output = a_targets.adapted[p] };
 				l.inputs[0] = engine(levelInput(lastLevel));
 				l.samplers[0] = lastLevel == 0 ? kLinear : kPoint;
-				a_add(ChainGroup::kHdrLum, levelEffect(lastLevel), variant, std::move(l));
+				a_add(step(levelEffect(lastLevel), p, lastLevel), std::move(l));
 				StepDesc a{ .name = fmt::format("hdr.adapt.p{}", p), .output = a_targets.adapted[p] };
 				a.inputs[0] = engine(levelInput(lastLevel));
 				a.inputs[1] = a_targets.adapted[1 - p];
 				a.samplers[0] = kLinear;
-				a_add(ChainGroup::kHdrAdapt, E::ISHDRDownSample16LightAdapt, variant, std::move(a));
+				a_add(step(E::ISHDRDownSample16LightAdapt, p, lastLevel), std::move(a));
 			}
 		}
 		for (std::uint8_t r = 0; r < 7; ++r) {
-			const auto group = static_cast<std::uint8_t>(ChainGroup::kBloom + r);
 			for (std::uint16_t p = 0; p < 2; ++p) {
 				StepDesc b{ .name = fmt::format("bloom{}.bright.p{}", r, p), .output = a_targets.bloomSwap };
 				b.inputs[0] = engine(kDownsample);
 				b.inputs[1] = a_targets.adapted[p];
-				a_add(group, kBrightPasses[r], p, std::move(b));
+				a_add(step(kBrightPasses[r], p), std::move(b));
 			}
 			StepDesc d{ .name = fmt::format("bloom{}.blur", r), .output = a_targets.bloom };
 			d.inputs[0] = a_targets.bloomSwap;
-			a_add(group, kBloomBlurs[r], 0, std::move(d));
+			a_add(step(kBloomBlurs[r], 0), std::move(d));
 		}
 	}
 

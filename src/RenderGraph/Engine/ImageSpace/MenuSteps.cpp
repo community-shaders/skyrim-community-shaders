@@ -50,7 +50,7 @@ namespace RenderGraph::Engine::ImageSpace
 		/** @brief Its own client, first in the UI stage. */
 		constexpr StepKey FrozenKey()
 		{
-			return { WorldScope::MenuCopy, Effects::ISCopy, InOut(RE::RENDER_TARGET::kMENUBG, RE::RENDER_TARGET::kFRAMEBUFFER) };
+			return { WorldScope::MenuCopy, Effects::ISCopy, Variant::InOut(RE::RENDER_TARGET::kMENUBG, RE::RENDER_TARGET::kFRAMEBUFFER) };
 		}
 
 		/** @brief Its own client, a step of both the start stage and the UI stage. */
@@ -65,7 +65,7 @@ namespace RenderGraph::Engine::ImageSpace
 		/** @brief Its own client's entry a_page: the page texture copied into kBOOK_TEXT_0 + a_page. */
 		constexpr StepKey BookKey(std::uint32_t a_page)
 		{
-			return { WorldScope::MenuCopy, Effects::ISCopy, InOut(kLoadedSource, RE::RENDER_TARGET::kBOOK_TEXT_0 + static_cast<std::int32_t>(a_page)) };
+			return { WorldScope::MenuCopy, Effects::ISCopy, Variant::InOut(kLoadedSource, RE::RENDER_TARGET::kBOOK_TEXT_0 + static_cast<std::int32_t>(a_page)) };
 		}
 
 		/** @brief ISSimpleColor's stencil mode in a menu's 3D scene: it fills only where the scene's draws wrote stencil (AE 0x140972590). */
@@ -97,17 +97,17 @@ namespace RenderGraph::Engine::ImageSpace
 			// A menu scene's HDR effect on the engine's own targets, ending with the tonemap into the final target.
 			const auto levels = a_levels;
 			if (HdrLevelsFit(levels)) {
+				const HdrPlace kPlace{ .menu = true, .source = kSource, .final = kFinal };
 				{
 					StepDesc d{ .name = "hdr.downsample", .output = engine(T::kHDR_DOWNSAMPLE0) };
 					d.inputs[0] = engine(kSource);
 					d.samplers[0] = kLinear;
-					add(WorldScope::MenuHdr, E::ISHDRDownSample4, InOut(kSource, 0), std::move(d));
+					const auto step = *HdrStepOf(kPlace, E::ISHDRDownSample4, 0);
+					add(step.key.scope, step.key.effect, step.key.variant, std::move(d));
 				}
-				AddHdrSteps(levels,
+				AddHdrSteps(kPlace, levels,
 					{ .adapted = { engine(HdrLastTarget(levels, 0)), engine(HdrLastTarget(levels, 1)) }, .bloomSwap = engine(T::kHDR_BLURSWAP), .bloom = engine(T::kHDR_BLOOM) },
-					[&](std::uint8_t, E::ImageSpaceEffectEnum a_effect, std::uint16_t a_variant, StepDesc a_desc) {
-						add(WorldScope::MenuHdr, a_effect, a_variant, std::move(a_desc));
-					});
+					[&](const HdrStep& a_step, StepDesc a_desc) { add(a_step.key.scope, a_step.key.effect, a_step.key.variant, std::move(a_desc)); });
 				for (const bool fade : { false, true })
 					for (std::uint16_t p = 0; p < 2; ++p) {
 						StepDesc d{ .name = fmt::format("tonemap{}.p{}", fade ? ".fade" : "", p), .output = engine(kFinal) };
@@ -116,18 +116,18 @@ namespace RenderGraph::Engine::ImageSpace
 						d.inputs[2] = engine(HdrLastTarget(levels, p));
 						d.samplers[0] = kLinear;
 						d.samplers[2] = kLinear;
-						add(WorldScope::MenuHdr, fade ? E::ISHDRTonemapBlendCinematicFade : E::ISHDRTonemapBlendCinematic, static_cast<std::uint16_t>((p << 15) | InOut(kSource, kFinal)),
-							std::move(d));
+						const auto step = *HdrStepOf(kPlace, fade ? E::ISHDRTonemapBlendCinematicFade : E::ISHDRTonemapBlendCinematic, p);
+						add(step.key.scope, step.key.effect, step.key.variant, std::move(d));
 					}
 			}
 			// kMAIN with every channel written, and kMENUBG with alpha write mode 1 (SE 0x1412e2550).
 			{
 				StepDesc d{ .name = "copy.main", .output = engine(kFinal) };
 				d.inputs[0] = engine(T::kMAIN);
-				add(WorldScope::MenuCopy, E::ISCopy, InOut(T::kMAIN, kFinal), std::move(d));
+				add(WorldScope::MenuCopy, E::ISCopy, Variant::InOut(T::kMAIN, kFinal), std::move(d));
 				StepDesc f{ .name = "copy.frozen", .output = engine(kFinal), .blend = PackBlend(0, 0, 1, 0) };
 				f.inputs[0] = engine(T::kMENUBG);
-				add(WorldScope::MenuCopy, E::ISCopy, InOut(T::kMENUBG, kFinal), std::move(f));
+				add(WorldScope::MenuCopy, E::ISCopy, Variant::InOut(T::kMENUBG, kFinal), std::move(f));
 			}
 
 			// A menu's 3D scene with TAA (UI3DSceneManager::Render, AE 0x140972590). ISSimpleColor clears the TAA mask at its bind and fills
@@ -141,7 +141,7 @@ namespace RenderGraph::Engine::ImageSpace
 					.depth = engine(kDepthInput | 0),
 					.stencilMode = kUiMaskStencilMode,
 					.stencilRef = 0xff };
-				add(WorldScope::MenuCopy, E::ISSimpleColor, InOut(0, T::kTEMPORAL_AA_MASK), std::move(m));
+				add(WorldScope::MenuCopy, E::ISSimpleColor, Variant::InOut(0, T::kTEMPORAL_AA_MASK), std::move(m));
 				for (const std::int32_t source : { kFinal, kSource })
 					for (std::int32_t p = 0; p < 2; ++p) {
 						StepDesc d{ .name = fmt::format("taa.ui.rt{}.p{}", source, p),
@@ -153,11 +153,11 @@ namespace RenderGraph::Engine::ImageSpace
 						d.inputs[3] = engine(kDepthInput | 0);
 						d.inputs[4] = engine(T::kTEMPORAL_AA_MASK);
 						d.samplers[1] = kLinear;
-						add(WorldScope::MenuCopy, E::ISTemporalAA_UI, static_cast<std::uint16_t>((p << 15) | InOut(source, T::kIMAGESPACE_TEMP_COPY)), std::move(d));
+						add(WorldScope::MenuCopy, E::ISTemporalAA_UI, Variant::MenuParity(p, source, T::kIMAGESPACE_TEMP_COPY), std::move(d));
 					}
 				StepDesc c{ .name = "copy.taa.ui", .output = engine(kFinal) };
 				c.inputs[0] = engine(T::kIMAGESPACE_TEMP_COPY);
-				add(WorldScope::MenuCopy, E::ISCopy, InOut(T::kIMAGESPACE_TEMP_COPY, kFinal), std::move(c));
+				add(WorldScope::MenuCopy, E::ISCopy, Variant::InOut(T::kIMAGESPACE_TEMP_COPY, kFinal), std::move(c));
 			}
 
 			// The local map (LocalMapRenderer::Render, AE 16335): ISLocalMap from kLOCAL_MAP_SWAP, which its batches drew, into kLOCAL_MAP, which
@@ -165,7 +165,7 @@ namespace RenderGraph::Engine::ImageSpace
 			if (targets[T::kLOCAL_MAP].texture && targets[T::kLOCAL_MAP_SWAP].texture) {
 				StepDesc d{ .name = "localmap", .output = engine(T::kLOCAL_MAP) };
 				d.inputs[0] = engine(T::kLOCAL_MAP_SWAP);
-				add(WorldScope::MenuCopy, E::ISLocalMap, InOut(T::kLOCAL_MAP_SWAP, T::kLOCAL_MAP), std::move(d));
+				add(WorldScope::MenuCopy, E::ISLocalMap, Variant::InOut(T::kLOCAL_MAP_SWAP, T::kLOCAL_MAP), std::move(d));
 			}
 
 			// The book's page texture into each page's target (BookMenu::PreDisplay's RenderEffect texture form, effect 0x22). t0 is the loaded
@@ -214,7 +214,7 @@ namespace RenderGraph::Engine::ImageSpace
 			for (auto& step : steps) {
 				// The frozen composite and the face tint are entry 0 of their own clients, the book pages entries of theirs. Other steps take
 				// the menu client's next entry.
-				const bool book = step.key.scope == WorldScope::MenuCopy && step.key.effect == Effects::ISCopy && (step.key.variant >> 8) == kLoadedSource;
+				const bool book = step.key.scope == WorldScope::MenuCopy && step.key.effect == Effects::ISCopy && Variant::InOf(step.key.variant) == kLoadedSource;
 				const auto p = static_cast<std::uint8_t>(step.key == FrozenKey() ? 1 : step.key == TintKey() ? 2 : book ? kBookPart : 0);
 				auto& owner = state.post[static_cast<std::size_t>(kMenuParts[p])];
 				const auto entry = table->parts[p].count;
@@ -276,7 +276,7 @@ namespace RenderGraph::Engine::ImageSpace
 			if (destination < 0 || destination > 0xff)
 				return false;
 			if (a_effect == Effects::ISSimpleColor) {
-				a_key = { WorldScope::MenuCopy, a_effect, InOut(0, destination) };
+				a_key = { WorldScope::MenuCopy, a_effect, Variant::InOut(0, destination) };
 				return true;
 			}
 			a_source = bound;
@@ -285,7 +285,7 @@ namespace RenderGraph::Engine::ImageSpace
 			if (a_source < 0 || (a_source & (kKindBits | kMipBits)) || a_source > 0x7f || !helper)
 				return false;
 			const auto parity = static_cast<std::uint16_t>(*reinterpret_cast<const std::int32_t*>(helper + 0x34) & 1);
-			a_key = { WorldScope::MenuCopy, a_effect, static_cast<std::uint16_t>((parity << 15) | InOut(a_source, destination)) };
+			a_key = { WorldScope::MenuCopy, a_effect, Variant::MenuParity(parity, a_source, destination) };
 			return true;
 		}
 
@@ -392,40 +392,18 @@ namespace RenderGraph::Engine::ImageSpace
 		std::int32_t uiSource = -1;
 		if (menu.inHdr) {
 			const auto parity = static_cast<std::uint16_t>(Frame::PostChain::LuminanceParity());
-			switch (id) {
-			case E::ISHDRDownSample4:
-				key = { WorldScope::MenuHdr, id, InOut(menu.source, 0) };
+			std::uint32_t level = 0, levels = 0;
+			if (IsLuminanceStep(id)) {
+				// Count against the build the frame holds for the menu part, not the newest. With none held the draw is not drawn.
+				const auto held = menu.group.Held(0);
+				level = menu.lumLevel++;
+				if (!held)
+					return true;
+				levels = held->levels;
+			}
+			if (const auto step = HdrStepOf({ .menu = true, .source = menu.source, .final = menu.final }, id, parity, level, levels)) {
+				key = step->key;
 				known = true;
-				break;
-			case E::ISHDRDownSample4RGB2Lum:
-			case E::ISHDRDownSample16Lum:
-			case E::ISHDRDownSample16LightAdapt:
-				{
-					// Count against the build the frame holds for the menu part, not the newest. With none held the draw is not drawn.
-					const auto held = menu.group.Held(0);
-					const auto level = menu.lumLevel++;
-					if (!held) {
-						return true;
-					}
-					const auto levels = held->levels;
-					key = { WorldScope::MenuHdr, id, LuminanceVariant(level, levels, parity) };
-					known = true;
-					break;
-				}
-			case E::ISHDRTonemapBlendCinematic:
-			case E::ISHDRTonemapBlendCinematicFade:
-				key = { WorldScope::MenuHdr, id, static_cast<std::uint16_t>((parity << 15) | InOut(menu.source, menu.final)) };
-				known = true;
-				break;
-			default:
-				{
-					bool bright = false;
-					if (BloomRadiusOf(id, bright) >= 0) {
-						key = { WorldScope::MenuHdr, id, static_cast<std::uint16_t>(bright ? parity : 0) };
-						known = true;
-					}
-					break;
-				}
 			}
 		} else if (id == E::ISAlphaBlend) {
 			key = { WorldScope::MenuCopy, id, 0 };
@@ -434,7 +412,7 @@ namespace RenderGraph::Engine::ImageSpace
 			known = UiSceneKeyOf(id, key, uiSource);
 		} else if (!menu.calls.empty() && menu.calls.back().effect == static_cast<std::uint32_t>(RE::ImageSpaceManager::GetCurrentIndex(id))) {
 			const auto& call = menu.calls.back();
-			key = { WorldScope::MenuCopy, id, InOut(call.source, call.destination) };
+			key = { WorldScope::MenuCopy, id, Variant::InOut(call.source, call.destination) };
 			known = call.source >= 0 && call.destination >= 0;
 		}
 		return StageMenuKey(key, known, a_effect, a_compute, a_groups, uiSource);

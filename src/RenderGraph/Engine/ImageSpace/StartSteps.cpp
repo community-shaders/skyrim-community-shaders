@@ -107,24 +107,23 @@ namespace RenderGraph::Engine::ImageSpace
 				a_desc.effect = a_effect;
 				steps.push_back({ { a_scope, a_effect, a_variant }, std::move(a_desc) });
 			};
-			// The variant's high byte is the target each step writes. The other one is its input.
+			// Each step writes one target of the pair (its variant names it) and reads the other.
 			for (const std::int32_t out : { static_cast<std::int32_t>(T::kWATER_DISPLACEMENT), static_cast<std::int32_t>(T::kWATER_DISPLACEMENT_SWAP) }) {
 				const std::int32_t in = out == T::kWATER_DISPLACEMENT ? T::kWATER_DISPLACEMENT_SWAP : T::kWATER_DISPLACEMENT;
-				const auto high = static_cast<std::uint16_t>(out << 8);
 				{
 					StepDesc d{ .name = fmt::format("water.texoffset.{}", out), .output = engine(out) };
 					d.inputs[0] = engine(in);
 					d.samplers[0] = kPoint;
-					add(WorldScope::WaterDisplacement, E::ISWaterDisplacementTexOffset, high, std::move(d));
+					add(WorldScope::WaterDisplacement, E::ISWaterDisplacementTexOffset, Variant::Displacement(out, 0), std::move(d));
 				}
 				for (std::uint16_t r = 0; r < kRippleInstances; ++r)
-					add(WorldScope::WaterDisplacement, E::ISWaterDisplacementWadingRipple, static_cast<std::uint16_t>(high | r),
+					add(WorldScope::WaterDisplacement, E::ISWaterDisplacementWadingRipple, Variant::Displacement(out, r),
 						StepDesc{ .name = fmt::format("water.ripple.{}.{}", out, r), .output = engine(out) });
 				for (std::uint16_t h = 0; h < a_build.heightmapInstances; ++h) {
 					StepDesc d{ .name = fmt::format("water.heightmap.{}.{}", out, h), .output = engine(out) };
 					d.inputs[0] = engine(in);
 					d.samplers[0] = kLinear;
-					add(WorldScope::WaterDisplacement, E::ISWaterWadingHeightmap, static_cast<std::uint16_t>(high | h), std::move(d));
+					add(WorldScope::WaterDisplacement, E::ISWaterWadingHeightmap, Variant::Displacement(out, h), std::move(d));
 				}
 			}
 			// Native's displacement restart (Native/WaterEffects.h): the engine clears kWATER_DISPLACEMENT to 0.5, what ClearSimulation draws.
@@ -272,12 +271,12 @@ namespace RenderGraph::Engine::ImageSpace
 				start.target = WaterDisplacementTarget();
 			switch (id) {
 			case E::ISWaterDisplacementTexOffset:
-				variant = static_cast<std::uint16_t>(start.target << 8);
+				variant = Variant::Displacement(start.target, 0);
 				break;
 			case E::ISWaterDisplacementWadingRipple:
 				instance = start.ripples++;
 				limit = kRippleInstances;
-				variant = static_cast<std::uint16_t>((start.target << 8) | instance);
+				variant = Variant::Displacement(start.target, instance);
 				break;
 			case E::ISWaterWadingHeightmap:
 				// The pair swaps after the ripples, then after each heightmap step.
@@ -286,7 +285,7 @@ namespace RenderGraph::Engine::ImageSpace
 					start.target = other(start.target);
 				}
 				instance = start.heightmaps++;
-				variant = static_cast<std::uint16_t>((start.target << 8) | instance);
+				variant = Variant::Displacement(start.target, instance);
 				start.target = other(start.target);
 				break;
 			default:
@@ -304,7 +303,7 @@ namespace RenderGraph::Engine::ImageSpace
 		// Checked once a session. A difference means our RE of the update is wrong.
 		if (start.scope == WorldScope::WaterDisplacement && !NativeSteps::Get().armed) {
 			const auto bound = static_cast<std::int32_t>(RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData().renderTargets[0]);
-			const auto planned = static_cast<std::int32_t>(variant >> 8);
+			const auto planned = Variant::DisplacementTarget(variant);
 			static bool logged = false;
 			if (bound != planned && !std::exchange(logged, true))
 				logger::error("[ORG] ImageSpace: the water update's {} writes rt{}, and CS planned rt{}", kEffects[a_effect].effectName, bound, planned);

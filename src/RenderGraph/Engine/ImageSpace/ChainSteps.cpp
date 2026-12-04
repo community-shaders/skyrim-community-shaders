@@ -55,8 +55,6 @@ namespace RenderGraph::Engine::ImageSpace
 			constexpr std::uint8_t kAny = 0;
 			constexpr std::uint8_t kDirect = 1;
 			constexpr std::uint8_t kRouted = 2;
-			constexpr std::uint16_t kTonemapBit = 1u << 14;  // bit 15 is the parity
-			constexpr std::uint16_t kTaaBit = 1u << 13;      // bits 15 and 14 are the history and the normals target
 		}
 	}
 
@@ -126,18 +124,6 @@ namespace RenderGraph::Engine::ImageSpace
 
 		/** @brief How often the image-based flares' blur loops may repeat a draw (the engine's count is 3 by default). A later repeat has no pass. */
 		constexpr std::uint32_t kIblfRepeats = 4;
-
-		/** @brief No image-based flare step has this variant: it names target 127, which does not exist. */
-		constexpr std::uint16_t kIblfNoStep = 0xffff;
-
-		/**
-		* @brief An image-based flare step's variant: its t0 and output targets (RE::RENDER_TARGET below 127), and which repeat of that pair in
-		* the frame it is. The blur loops draw the same pair several times, and each repeat is its own pass.
-		*/
-		constexpr std::uint16_t IblfVariant(std::int32_t a_in, std::int32_t a_out, std::uint32_t a_repeat)
-		{
-			return static_cast<std::uint16_t>((a_out & 0x7f) | ((a_in & 0x7f) << 7) | ((a_repeat & 3u) << 14));
-		}
 
 		std::array<bool, ChainGroup::kCount> ChainGroupsOn(const Frame::PostFields& a_post);
 
@@ -307,7 +293,7 @@ namespace RenderGraph::Engine::ImageSpace
 				if (part.route[entry] != ChainRoute::kAny && (part.route[entry] == ChainRoute::kRouted) != routed)
 					continue;
 				// TAA's history pair is CS's. A frame slot writes one history and reads the other.
-				if (group == ChainGroup::kTaa && !key && !part.copy[entry] && ((part.keys[entry].variant >> 15) & 1u) != (frame.parity & 1u))
+				if (group == ChainGroup::kTaa && !key && !part.copy[entry] && Variant::HighParity(part.keys[entry].variant) != (frame.parity & 1u))
 					continue;
 				const auto row = part.rowBase + entry;
 				if (row < 256)
@@ -479,7 +465,7 @@ namespace RenderGraph::Engine::ImageSpace
 				add(0, ChainGroup::kSaoCs, WorldScope::SaoCs, E::ISSAOCameraZAndMipsCS, 0, std::move(z));
 				for (std::uint16_t ds = 0; ds < 2; ++ds)
 					for (std::uint16_t p = 0; p < 2; ++p) {
-						const auto variant = static_cast<std::uint16_t>(ds | (p << 1));
+						const auto variant = Variant::SaoCs(ds, p);
 						StepDesc a{ .name = fmt::format("saocs.rawao.d{}.h{}", ds, p), .output = owned(chain.saoCsHistory[ds + 2 * p]) };
 						a.inputs[0] = engine(T::kSAO_CAMERAZ);
 						a.inputs[1] = owned(chain.saoCsHistory[ds + 2 * (1 - p)]);
@@ -536,7 +522,7 @@ namespace RenderGraph::Engine::ImageSpace
 						d.samplers[1] = kLinear;
 						d.samplers[2] = kLinear;
 					}
-					add(0, ChainGroup::kIblf, WorldScope::Iblf, a_effect, IblfVariant(a_in, a_out, a_repeat), std::move(d));
+					add(0, ChainGroup::kIblf, WorldScope::Iblf, a_effect, Variant::Iblf(a_in, a_out, a_repeat), std::move(d));
 				};
 				constexpr std::int32_t kLights = T::kIBLENSFLARES_LIGHTS_FILTER, k4x4 = T::kIBLENSFLARES_DOWNSAMPLE_4X_4X_PING,
 									   k16x4 = T::kIBLENSFLARES_DOWNSAMPLE_16X_4Y_PING, k16x4Blur = T::kIBLENSFLARES_DOWNSAMPLE_16X_4Y_BLUR,
@@ -686,7 +672,7 @@ namespace RenderGraph::Engine::ImageSpace
 			const auto blurOf = [&](std::uint32_t a_radiusIndex) { return chain.blurHdr[a_radiusIndex] ? kBlurHdr[a_radiusIndex] : kBlurLdr[a_radiusIndex]; };
 			const auto inner = [&](std::uint8_t a_part, std::int32_t a_slot, bool a_ldr, E::ImageSpaceEffectEnum a_effect, std::uint32_t a_occurrence, bool a_blended,
 								   StepDesc a_desc, bool a_final = false) {
-				const auto variant = InnerVariant(a_slot, a_effect, a_occurrence, a_blended);
+				const auto variant = Variant::Inner(a_slot, a_effect, a_occurrence, a_blended);
 				add(a_part, SlotGroup(static_cast<std::uint32_t>(a_slot), a_ldr), a_ldr ? WorldScope::LdrSlot : WorldScope::PreSlot, a_effect, variant, std::move(a_desc),
 					a_final);
 			};
@@ -767,10 +753,8 @@ namespace RenderGraph::Engine::ImageSpace
 				add(1, ChainGroup::kHdr, WorldScope::Hdr, E::ISHDRDownSample4, 0, std::move(d));
 			}
 			const auto levels = chain.levels;
-			AddHdrSteps(levels, { .adapted = { owned(chain.adapt[0]), owned(chain.adapt[1]) }, .bloomSwap = owned(chain.bloomSwap), .bloom = owned(chain.bloom) },
-				[&](std::uint8_t a_group, E::ImageSpaceEffectEnum a_effect, std::uint16_t a_variant, StepDesc a_desc) {
-					add(1, a_group, WorldScope::Hdr, a_effect, a_variant, std::move(a_desc));
-				});
+			AddHdrSteps({}, levels, { .adapted = { owned(chain.adapt[0]), owned(chain.adapt[1]) }, .bloomSwap = owned(chain.bloomSwap), .bloom = owned(chain.bloom) },
+				[&](const HdrStep& a_step, StepDesc a_desc) { add(1, a_step.group, a_step.key.scope, a_step.key.effect, a_step.key.variant, std::move(a_desc)); });
 
 			// t0 bloom, t1 kMAIN, t2 adapted luminance of the frame's parity.
 			for (const bool routed : { false, true })
@@ -784,7 +768,7 @@ namespace RenderGraph::Engine::ImageSpace
 						d.samplers[0] = kLinear;
 						d.samplers[2] = kLinear;
 						add(2, fade ? ChainGroup::kTonemapFade : ChainGroup::kTonemap, WorldScope::Tonemap, fade ? E::ISHDRTonemapBlendCinematicFade : E::ISHDRTonemapBlendCinematic,
-							static_cast<std::uint16_t>((p << 15) | (routed ? ChainRoute::kTonemapBit : 0)), std::move(d));
+							static_cast<std::uint16_t>(Variant::Tonemap(p) | (routed ? Variant::kTonemapRouted : 0)), std::move(d));
 						steps.back().route = routed ? ChainRoute::kRouted : ChainRoute::kDirect;
 					}
 			// CS's history pair replaces kTEMPORAL_AA_ACCUMULATION_1/2. t2 motion vectors, t3 depth, t4 TAA mask, t5 the frame's normals target.
@@ -813,7 +797,7 @@ namespace RenderGraph::Engine::ImageSpace
 								d.samplers[6] = { 3, 1 };
 							}
 							add(2, ChainGroup::kTaa, WorldScope::Taa, water ? E::ISTemporalAA_Water : E::ISTemporalAA,
-								static_cast<std::uint16_t>((h << 15) | (n << 14) | (routed ? ChainRoute::kTaaBit : 0)), std::move(d), !routed);
+								static_cast<std::uint16_t>(Variant::Taa(h, n) | (routed ? Variant::kTaaRouted : 0)), std::move(d), !routed);
 							steps.back().route = routed ? ChainRoute::kRouted : ChainRoute::kDirect;
 						}
 				if (!routed) {
@@ -1009,7 +993,7 @@ namespace RenderGraph::Engine::ImageSpace
 		};
 
 		/**
-		* @brief An image-based flare draw's variant (IblfVariant) from the targets the engine bound for it: t0 and the render target, or
+		* @brief An image-based flare draw's variant (Variant::Iblf) from the targets the engine bound for it: t0 and the render target, or
 		* u0 for the compute downsample. Counts the frame's repeats of the pair. kIblfNoStep for a target no step names.
 		*/
 		std::uint16_t IblfVariantNow(Effects::ImageSpaceEffectEnum a_effect)
@@ -1027,9 +1011,9 @@ namespace RenderGraph::Engine::ImageSpace
 			}
 			const auto plain = [](std::int32_t a_name) { return a_name >= 0 && a_name < 0x7f; };
 			if (!plain(input) || !plain(output))
-				return kIblfNoStep;
+				return Variant::kIblfNoStep;
 			const auto repeat = Chain().iblfDraws[{ static_cast<std::int32_t>(a_effect), input, output }]++;
-			return repeat < kIblfRepeats ? IblfVariant(input, output, repeat) : kIblfNoStep;
+			return repeat < kIblfRepeats ? Variant::Iblf(input, output, repeat) : Variant::kIblfNoStep;
 		}
 
 		/** @brief A chain draw's key from the engine's parity globals and the frame state. Only the image-based flares' variants name targets. */
@@ -1070,46 +1054,25 @@ namespace RenderGraph::Engine::ImageSpace
 				// In place, the full-screen blur's copy of its input is the image itself.
 				if (slot == 6 && (a_effect == E::ISCopy || a_effect == E::ISCopyDynamicFetchDisabled))
 					return ChainDraw::Nothing;
-				a_key = { ldr ? WorldScope::LdrSlot : WorldScope::PreSlot, a_effect, InnerVariant(slot, a_effect, occurrence, slot == 6 && FullBlurRadius() < 1.0f) };
+				a_key = { ldr ? WorldScope::LdrSlot : WorldScope::PreSlot, a_effect, Variant::Inner(slot, a_effect, occurrence, slot == 6 && FullBlurRadius() < 1.0f) };
 				return ChainDraw::Step;
 			}
 			const auto parity = static_cast<std::uint16_t>(Frame::PostChain::LuminanceParity());
 			if (chain.inHdr) {
-				switch (a_effect) {
-				case E::ISHDRDownSample4:
-					a_group = ChainGroup::kHdr;
-					a_key = { WorldScope::Hdr, a_effect, 0 };
-					return ChainDraw::Step;
-				case E::ISHDRDownSample4RGB2Lum:
-				case E::ISHDRDownSample16Lum:
-				case E::ISHDRDownSample16LightAdapt:
-					{
-						// Count against the build the frame holds for the HDR part, not the newest. With none held the draw is not drawn.
-						const auto held = chain.group.Held(1);
-						const auto level = chain.lumLevel++;
-						if (!held) {
-							return ChainDraw::Nothing;
-						}
-						const auto levels = held->levels;
-						const bool isLast = level + 1 == levels;
-						a_group = isLast ? (a_effect == E::ISHDRDownSample16LightAdapt ? ChainGroup::kHdrAdapt : ChainGroup::kHdrLum) : ChainGroup::kHdr;
-						a_key = { WorldScope::Hdr, a_effect, LuminanceVariant(level, levels, parity) };
-						return ChainDraw::Step;
-					}
-				case E::ISHDRTonemapBlendCinematic:
-				case E::ISHDRTonemapBlendCinematicFade:
-					a_group = a_effect == E::ISHDRTonemapBlendCinematicFade ? ChainGroup::kTonemapFade : ChainGroup::kTonemap;
-					a_key = { WorldScope::Tonemap, a_effect, static_cast<std::uint16_t>(parity << 15) };
-					return ChainDraw::Step;
-				default:
-					break;
+				std::uint32_t level = 0, levels = 0;
+				if (IsLuminanceStep(a_effect)) {
+					// Count against the build the frame holds for the HDR part, not the newest. With none held the draw is not drawn.
+					const auto held = chain.group.Held(1);
+					level = chain.lumLevel++;
+					if (!held)
+						return ChainDraw::Nothing;
+					levels = held->levels;
 				}
-				bool bright = false;
-				const auto radius = BloomRadiusOf(a_effect, bright);
-				if (radius < 0)
+				const auto step = HdrStepOf({}, a_effect, parity, level, levels);
+				if (!step)
 					return ChainDraw::Unknown;
-				a_group = static_cast<std::uint8_t>(ChainGroup::kBloom + radius);
-				a_key = { WorldScope::Hdr, a_effect, static_cast<std::uint16_t>(bright ? parity : 0) };
+				a_group = step->group;
+				a_key = step->key;
 				return ChainDraw::Step;
 			}
 			switch (a_effect) {
@@ -1119,7 +1082,7 @@ namespace RenderGraph::Engine::ImageSpace
 					a_group = ChainGroup::kTaa;
 					const auto history = static_cast<std::uint16_t>(Frame::Driver::Current().parity & 1u);
 					const auto normals = static_cast<std::uint16_t>(globals::deferred && globals::deferred->forwardRenderTargets[2] == RE::RENDER_TARGET::kNORMAL_TAAMASK_SSRMASK_SWAP);
-					a_key = { WorldScope::Taa, a_effect, static_cast<std::uint16_t>((history << 15) | (normals << 14)) };
+					a_key = { WorldScope::Taa, a_effect, Variant::Taa(history, normals) };
 					return ChainDraw::Step;
 				}
 			case E::ISUpsampleDynamicResolution:
@@ -1501,13 +1464,6 @@ namespace RenderGraph::Engine::ImageSpace
 			check(ChainGroup::kUpsample);
 	}
 
-	std::uint16_t InnerVariant(std::int32_t a_slot, Effects::ImageSpaceEffectEnum a_effect, std::uint32_t a_occurrence, bool a_blended)
-	{
-		const bool blends = a_slot == 6 && a_blended && a_effect == Effects::ISHDRDownSample4 && a_occurrence == 1;
-		// Bit 10 marks an inner draw, so none shares a key with a slot's own draws.
-		return static_cast<std::uint16_t>((blends ? 0x8000u : 0u) | (a_occurrence & 7u) << 12 | (a_slot == 7 ? 0x800u : 0u) | 0x400u);
-	}
-
 	void DeclareChainSteps()
 	{
 		using T = RE::RENDER_TARGET;
@@ -1559,6 +1515,37 @@ namespace RenderGraph::Engine::ImageSpace
 		return -1;
 	}
 
+	std::optional<HdrStep> HdrStepOf(const HdrPlace& a_place, Effects::ImageSpaceEffectEnum a_effect, std::uint32_t a_parity, std::uint32_t a_level,
+		std::uint32_t a_levels, std::optional<bool> a_last)
+	{
+		using E = Effects;
+		const auto scope = [&](WorldScope a_world) { return a_place.menu ? WorldScope::MenuHdr : a_world; };
+		switch (a_effect) {
+		case E::ISHDRDownSample4:
+			return HdrStep{ { scope(WorldScope::Hdr), a_effect, a_place.menu ? Variant::InOut(a_place.source, 0) : std::uint16_t{ 0 } }, ChainGroup::kHdr };
+		case E::ISHDRDownSample4RGB2Lum:
+		case E::ISHDRDownSample16Lum:
+		case E::ISHDRDownSample16LightAdapt:
+			{
+				const bool last = a_last.value_or(a_level + 1 == a_levels);
+				const auto group = last ? (a_effect == E::ISHDRDownSample16LightAdapt ? ChainGroup::kHdrAdapt : ChainGroup::kHdrLum) : ChainGroup::kHdr;
+				return HdrStep{ { scope(WorldScope::Hdr), a_effect, Variant::Luminance(a_level, a_levels, a_parity) }, group };
+			}
+		case E::ISHDRTonemapBlendCinematic:
+		case E::ISHDRTonemapBlendCinematicFade:
+			return HdrStep{ { scope(WorldScope::Tonemap), a_effect,
+								a_place.menu ? Variant::MenuParity(a_parity, a_place.source, a_place.final) : Variant::Tonemap(a_parity) },
+				a_effect == E::ISHDRTonemapBlendCinematicFade ? ChainGroup::kTonemapFade : ChainGroup::kTonemap };
+		default:
+			break;
+		}
+		bool bright = false;
+		const auto radius = BloomRadiusOf(a_effect, bright);
+		if (radius < 0)
+			return std::nullopt;
+		return HdrStep{ { scope(WorldScope::Hdr), a_effect, bright ? Variant::BrightPass(a_parity) : std::uint16_t{ 0 } }, static_cast<std::uint8_t>(ChainGroup::kBloom + radius) };
+	}
+
 	bool ChainStepNow()
 	{
 		const auto& chain = Chain();
@@ -1599,14 +1586,14 @@ namespace RenderGraph::Engine::ImageSpace
 		bool routedTonemap = false, routedTaa = false;
 		if (key.scope == WorldScope::Tonemap) {
 			auto routedKey = key;
-			routedKey.variant |= ChainRoute::kTonemapBit;
+			routedKey.variant |= Variant::kTonemapRouted;
 			if (heldOn(routedKey)) {
 				key = routedKey;
 				routedTonemap = true;
 			}
 		} else if (key.scope == WorldScope::Taa) {
 			auto routedKey = key;
-			routedKey.variant |= ChainRoute::kTaaBit;
+			routedKey.variant |= Variant::kTaaRouted;
 			// Without the routed tonemap's scratch this frame, draw no TAA.
 			if (heldOn(routedKey)) {
 				if (!chain.scratchWritten) {
@@ -1642,7 +1629,7 @@ namespace RenderGraph::Engine::ImageSpace
 		if (id == Effects::ISTemporalAA_Water)
 			if (const auto* spec = part.SpecOf(entry))
 				CheckStepState(a_effect, *spec,
-					{ -1, -1, static_cast<std::int32_t>((part.keys[entry].variant >> 15) & 1u ? RE::RENDER_TARGET::kTEMPORAL_AA_WATER_2 : RE::RENDER_TARGET::kTEMPORAL_AA_WATER_1) });
+					{ -1, -1, static_cast<std::int32_t>(Variant::HighParity(part.keys[entry].variant) ? RE::RENDER_TARGET::kTEMPORAL_AA_WATER_2 : RE::RENDER_TARGET::kTEMPORAL_AA_WATER_1) });
 		const auto staged = client.batch.size();
 		const bool taken = StageStep(client, entry, part.SpecOf(entry), a_effect, a_compute, a_groups);
 		// A draw of only the dynamic-resolution part into the scratch target takes the image's copy first.
@@ -1713,7 +1700,7 @@ namespace RenderGraph::Engine::ImageSpace
 		const auto parity = static_cast<std::uint16_t>(*reinterpret_cast<const std::uint32_t*>(chain.saoCsHelper + 0x24) & 1u);
 		std::uint16_t variant = 0;
 		if (id == E::ISSAORawAOCS || id == E::ISSAOBlurHCS)
-			variant = static_cast<std::uint16_t>(downscaled | (parity << 1));
+			variant = Variant::SaoCs(downscaled, parity);
 		else if (id == E::ISSAOBlurVCS)
 			variant = downscaled;
 		const StepKey key{ WorldScope::SaoCs, id, variant };

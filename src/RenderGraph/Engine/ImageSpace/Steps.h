@@ -2,6 +2,7 @@
 
 #include "RenderGraph/Engine/ImageSpace/Core.h"
 #include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
+#include "RenderGraph/Engine/ImageSpace/StepKeys.h"
 #include "RenderGraph/AnchorPasses.h"
 #include "RenderGraph/Engine/Targets/TargetRef.h"
 #include "RenderGraph/Frame/Declare.h"
@@ -27,43 +28,6 @@
 
 namespace RenderGraph::Engine::ImageSpace
 {
-	// The RenderWorld scopes as CS passes, wherever the deferred+water stage runs. Included by ImageSpace.cpp.
-	// ChainSteps.cpp reuses its step helpers for the post chain.
-	//
-	// The reflections, SAO, snow pass and water blend are passes CS declares here from its ports of the effect shaders.
-	// The engine's draw is withheld. Its hook only stages the constants the engine computed (TakeWorldStep).
-
-	/** @brief Set by the scopes' hooks. */
-	enum class WorldScope : std::uint8_t
-	{
-		None,
-		Reflections,    // 100428 / 107146
-		Ssao,           // RenderSSAO's first call (100520 / 107245)
-		Snow,           // RenderSnowSSS (100537 / 107267), or the kMAIN copy into kSNOW_SWAP
-		SsaoComposite,  // RenderSSAO's second call
-		WaterBlend,
-		// The world post chain's steps (ChainSteps.cpp).
-		Composite,   // 99024 / 105675
-		PreSlot,     // 99023 / 105674
-		HdrCopy,     // when HDR is off
-		Hdr,         // downsample, luminance, adaptation, bright pass and blur
-		Tonemap,
-		Taa,
-		Screenshot,
-		LdrSlot,     // after the tonemap (usesLDR)
-		Upsample,
-		LensFlare,   // BSLensFlare's frame function (SE 100274), before the composites
-		Iblf,        // the image-based lens flares (AE 0x1414d21b0), inside the composites
-		SaoCs,       // the compute SAO (100526 / 107252), from Main::Draw before the post chain
-		// The start stage's water effects (StartSteps.cpp).
-		WaterDisplacement,  // 31385 / 32176
-		FlowCopy,           // 35561 / 36560
-		UnderwaterMask,     // ISUnderwaterMask over each water shape near the camera (AE 32225, from Main::RenderWaterEffects)
-		// The menu and loading screen composites (MenuSteps.cpp).
-		MenuHdr,   // inside UI3DSceneManager::Render
-		MenuCopy,  // ImageSpaceManager::RenderEffect with ISCopy
-	};
-
 	enum class StepArea : std::uint8_t
 	{
 		Full,
@@ -144,15 +108,6 @@ namespace RenderGraph::Engine::ImageSpace
 
 	/** @brief Null with a_error when the effect is not covered or a texture is missing. */
 	std::shared_ptr<const Spec> MakeStepSpec(const StepDesc& a_desc, std::uint32_t a_entry, std::string& a_error);
-
-	struct StepKey
-	{
-		WorldScope scope = WorldScope::None;
-		Effects::ImageSpaceEffectEnum effect = Effects::ISCopy;
-		std::uint16_t variant = 0;
-
-		friend auto operator<=>(const StepKey&, const StepKey&) = default;
-	};
 
 	/** @brief No copy entry. */
 	inline constexpr std::uint16_t kNoCopy = 0xffff;

@@ -89,9 +89,9 @@ namespace RenderGraph::Engine::ImageSpace
 				case Effects::ISDownsampleIgnoreBrightestCS:
 					return a_fields.ssrDownsample == 2;
 				case Effects::ISReflectionsRayTracing:
-					// Variant 2 reads the downsampled mask. 0 and 1 read the normals of that parity. After the compute downsample (divider 4)
+					// The mask variant reads the downsampled mask. The parity variants read the normals of that parity. After the compute downsample (divider 4)
 					// the engine leaves the ray march's input at the normals (AE 107146), so it reads them too.
-					return (a_key.variant == 2) == (a_fields.ssrDownsample == 1);
+					return (a_key.variant == Variant::kRayMarchMask) == (a_fields.ssrDownsample == 1);
 				case Effects::ISReflectionBlurHCS:
 				case Effects::ISReflectionBlurVCS:
 					return a_fields.ssrBlur;
@@ -101,17 +101,15 @@ namespace RenderGraph::Engine::ImageSpace
 			case WorldScope::Ssao:
 				if ((a_key.effect == Effects::ISSAORawAO && !a_fields.saoTemporal) || (a_key.effect == Effects::ISSAORawAONoTemporal && a_fields.saoTemporal))
 					return false;
-				// Variant bit 1 is the history written.
 				if (a_key.effect == Effects::ISSAORawAO || a_key.effect == Effects::ISSAORawAONoTemporal || a_key.effect == Effects::ISSAOBlurH)
-					return a_buildKey || ((a_key.variant >> 1) & 1u) == a_parity;
+					return a_buildKey || Variant::SaoHistory(a_key.variant) == a_parity;
 				return true;
 			case WorldScope::Snow:
 				return a_buildKey || (a_key.effect == Effects::ISSnowSSS ? a_fields.snow : !a_fields.snow);
 			case WorldScope::SsaoComposite:
-				// High byte is the form: 0 SAO, 1 SAO and fog, 2 fog, 3 copy. Bit 1 reads the blurred reflections.
-				if ((a_key.variant >> 8) != a_fields.saoForm)
+				if (Variant::SaoCompositeForm(a_key.variant) != a_fields.saoForm)
 					return false;
-				return (a_key.variant >> 8) == 3 || (((a_key.variant >> 1) & 1u) != 0) == a_fields.ssrBlur;
+				return a_key.variant == Variant::kSaoCompositeCopy || Variant::SaoCompositeBlurred(a_key.variant) == a_fields.ssrBlur;
 			default:
 				return true;
 			}
@@ -187,7 +185,7 @@ namespace RenderGraph::Engine::ImageSpace
 				StepDesc d{ .name = fmt::format("ssr.downsample.n{}", p), .output = owned(world.ssrMask), .area = StepArea::Render };
 				d.inputs[0] = normals(p);
 				d.samplers[0] = { 4, 1 };
-				add(WorldScope::Reflections, E::ISDownsampleIgnoreBrightest, p, std::move(d));
+				add(WorldScope::Reflections, E::ISDownsampleIgnoreBrightest, Variant::Parity(p), std::move(d));
 			}
 			// At divider 4 the compute form replaces it (AE 107146): u0 the mask target, t0 the normals, 4 samples, no jitter compensation.
 			// The engine's ray march then still reads the normals, so nothing reads what it writes.
@@ -195,7 +193,7 @@ namespace RenderGraph::Engine::ImageSpace
 				StepDesc d{ .name = fmt::format("ssr.downsample.cs.n{}", p), .output = owned(world.ssrMask) };
 				d.inputs[0] = normals(p);
 				d.samplers[0] = { 4, 1 };
-				add(WorldScope::Reflections, E::ISDownsampleIgnoreBrightestCS, p, std::move(d));
+				add(WorldScope::Reflections, E::ISDownsampleIgnoreBrightestCS, Variant::Parity(p), std::move(d));
 			}
 			for (std::uint16_t v = 0; v < 3; ++v) {
 				StepDesc d{ .name = v == 2 ? std::string("ssr.raymarch.mask") : fmt::format("ssr.raymarch.n{}", v), .output = engine(T::kSSR_RAW), .area = StepArea::Render };
@@ -207,7 +205,7 @@ namespace RenderGraph::Engine::ImageSpace
 				d.samplers[1] = { 0, 1 };
 				d.samplers[3] = { 0, 1 };
 				d.permutation = a_key.ssr ? kSsrPermutation : 0u;
-				add(WorldScope::Reflections, E::ISReflectionsRayTracing, v, std::move(d));
+				add(WorldScope::Reflections, E::ISReflectionsRayTracing, v == 2 ? Variant::kRayMarchMask : Variant::Parity(v), std::move(d));
 			}
 			{
 				StepDesc h{ .name = "ssr.blur.h", .output = engine(T::kSSR_BLURRED0) };
@@ -249,13 +247,13 @@ namespace RenderGraph::Engine::ImageSpace
 						d.samplers[1] = { 0, 1 };
 						d.samplers[2] = { 0, 1 };
 						d.samplers[3] = { 0, 1 };
-						add(WorldScope::Ssao, temporal ? E::ISSAORawAO : E::ISSAORawAONoTemporal, static_cast<std::uint16_t>(p | (h << 1)), std::move(d));
+						add(WorldScope::Ssao, temporal ? E::ISSAORawAO : E::ISSAORawAONoTemporal, Variant::SaoRawAo(p, h), std::move(d));
 					}
 			for (std::uint16_t h = 0; h < 2; ++h) {
 				StepDesc d{ .name = fmt::format("sao.blur.h{}", h), .output = owned(world.saoTemp), .area = StepArea::Render };
 				d.inputs[0] = owned(world.saoHistory[h]);
 				d.samplers[0] = { 0, 3 };
-				add(WorldScope::Ssao, E::ISSAOBlurH, static_cast<std::uint16_t>(h << 1), std::move(d));
+				add(WorldScope::Ssao, E::ISSAOBlurH, Variant::SaoBlurH(h), std::move(d));
 			}
 			{
 				StepDesc d{ .name = "sao.blur.v", .output = owned(world.sao), .area = StepArea::Render };
@@ -293,12 +291,12 @@ namespace RenderGraph::Engine::ImageSpace
 						d.inputs[5] = engine(T::kSHADOW_MASK);
 						d.inputs[6] = engine(blur ? T::kSSR : T::kSSR_RAW);
 						d.samplers[6] = { 0, 1 };
-						add(WorldScope::SsaoComposite, kComposite[form], static_cast<std::uint16_t>((form << 8) | (blur << 1) | p), std::move(d));
+						add(WorldScope::SsaoComposite, kComposite[form], Variant::SaoComposite(form, blur != 0, p), std::move(d));
 					}
 			{
 				StepDesc d{ .name = "sao.composite.copy", .output = engine(T::kMAIN), .area = StepArea::Render };
 				d.inputs[0] = engine(T::kSNOW_SWAP);
-				add(WorldScope::SsaoComposite, E::ISCopy, static_cast<std::uint16_t>(3 << 8), std::move(d));
+				add(WorldScope::SsaoComposite, E::ISCopy, Variant::kSaoCompositeCopy, std::move(d));
 			}
 
 			// The engine alternates kWATER_1 and kWATER_2 by frame counter. Odd parity writes kWATER_2 and reads kWATER_1.
@@ -311,7 +309,7 @@ namespace RenderGraph::Engine::ImageSpace
 				d.inputs[3] = mainDepth;
 				d.inputs[4] = normals(h ? 0 : 1);
 				d.samplers[1] = { 0, 1 };
-				add(WorldScope::WaterBlend, E::ISWaterBlend, h, std::move(d));
+				add(WorldScope::WaterBlend, E::ISWaterBlend, Variant::Parity(h), std::move(d));
 			}
 
 			const auto& table = a_build.table;
@@ -559,14 +557,14 @@ namespace RenderGraph::Engine::ImageSpace
 		switch (id) {
 		case E::ISDownsampleIgnoreBrightest:
 		case E::ISDownsampleIgnoreBrightestCS:
-			variant = EngineNormalsParity();
+			variant = Variant::Parity(EngineNormalsParity());
 			break;
 		case E::ISReflectionsRayTracing:
 			{
 				static REL::Relocation<const bool*> downsample{ REL::RelocationID(513568, 391448) };
 				static REL::Relocation<const std::int32_t*> mode{ REL::RelocationID(513454, 391287) };
 				// Only the raster downsample (divider 2 or 3) moves the ray march's input to the mask.
-				variant = (*downsample.get() && *mode.get() > 1 && *mode.get() != 4) ? 2 : EngineNormalsParity();
+				variant = (*downsample.get() && *mode.get() > 1 && *mode.get() != 4) ? Variant::kRayMarchMask : Variant::Parity(EngineNormalsParity());
 				break;
 			}
 		case E::ISMinify:
@@ -576,10 +574,10 @@ namespace RenderGraph::Engine::ImageSpace
 			break;
 		case E::ISSAORawAO:
 		case E::ISSAORawAONoTemporal:
-			variant = static_cast<std::uint16_t>(EngineNormalsParity() | (parity << 1));
+			variant = Variant::SaoRawAo(EngineNormalsParity(), parity);
 			break;
 		case E::ISSAOBlurH:
-			variant = static_cast<std::uint16_t>(parity << 1);
+			variant = Variant::SaoBlurH(parity);
 			break;
 		case E::ISSAOCompositeSAO:
 		case E::ISSAOCompositeSAOFog:
@@ -587,14 +585,14 @@ namespace RenderGraph::Engine::ImageSpace
 			{
 				static REL::Relocation<const bool*> blur{ REL::RelocationID(528114, 415059) };
 				const std::uint16_t form = id == E::ISSAOCompositeSAO ? 0 : id == E::ISSAOCompositeSAOFog ? 1 : 2;
-				variant = static_cast<std::uint16_t>((form << 8) | ((*blur.get() ? 1u : 0u) << 1) | EngineNormalsParity());
+				variant = Variant::SaoComposite(form, *blur.get(), EngineNormalsParity());
 				break;
 			}
 		case E::ISCopy:
-			variant = 3 << 8;
+			variant = Variant::kSaoCompositeCopy;
 			break;
 		case E::ISWaterBlend:
-			variant = static_cast<std::uint16_t>(EngineFrameCounter() & 1u);
+			variant = Variant::Parity(EngineFrameCounter() & 1u);
 			break;
 		default:
 			break;

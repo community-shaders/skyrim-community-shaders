@@ -218,15 +218,19 @@ namespace RenderGraph::Engine::ImageSpace
 			* @brief The HDR effect's steps from a_source (ImageSpaceEffectHDR::Render, AE 107183): the adaptation reset, the downsample, the
 			* luminance levels, the last level or its light adaptation, the bloom of the frame's radius and the tonemap. Advances a_state.
 			*/
-			std::vector<NativeStep> HdrSteps(const ImageSpaceFrame& a_f, PostState& a_state, std::int32_t a_source, std::uint32_t a_levels)
+			std::vector<NativeStep> HdrSteps(const HdrPlace& a_place, const ImageSpaceFrame& a_f, PostState& a_state, std::int32_t a_source, std::uint32_t a_levels)
 			{
 				ZoneScopedN("CS.PostNative.HdrSteps");
 				using E = Effects;
 				using T = RE::RENDER_TARGET;
 				std::vector<NativeStep> steps;
+				const auto hdrStep = [&](E::ImageSpaceEffectEnum a_effect, std::uint32_t a_parity, std::uint32_t a_level = 0, std::optional<bool> a_last = std::nullopt) {
+					const auto step = *HdrStepOf(a_place, a_effect, a_parity, a_level, a_levels, a_last);
+					return Step(step.key.scope, step.key.effect, step.key.variant, step.group);
+				};
 				const bool fade = a_f.D(0x118) > 0.0f;
-				auto tonemap = Step(WorldScope::Tonemap, fade ? E::ISHDRTonemapBlendCinematicFade : E::ISHDRTonemapBlendCinematic, 0,
-					fade ? ChainGroup::kTonemapFade : ChainGroup::kTonemap);
+				const auto tonemapEffect = fade ? E::ISHDRTonemapBlendCinematicFade : E::ISHDRTonemapBlendCinematic;
+				auto tonemap = hdrStep(tonemapEffect, 0);
 				auto adaptRows = RowsOf(EffectIndex(E::ISHDRDownSample16LightAdapt));
 				HdrParams(a_f, tonemap.rows, fade, &adaptRows);
 				// UpdateParams clears the adaptation while it is off, and Render on the reset edge.
@@ -235,7 +239,7 @@ namespace RenderGraph::Engine::ImageSpace
 					a_state.resetPending = false;
 				}
 				{
-					auto down = Step(WorldScope::Hdr, E::ISHDRDownSample4, 0, ChainGroup::kHdr);
+					auto down = hdrStep(E::ISHDRDownSample4, 0);
 					const auto [w, h] = a_f.Size(a_source);
 					SetId(down.rows, 0, 1.0f);
 					SetId(down.rows, 1, 1.0f / w, 1.0f / h);
@@ -261,7 +265,7 @@ namespace RenderGraph::Engine::ImageSpace
 					if (a_state.adaptTarget < 0 || !isLast) {
 						const auto effect = level == 0 ? E::ISHDRDownSample4RGB2Lum : E::ISHDRDownSample16Lum;
 						const auto parity = static_cast<std::uint32_t>(a_state.lumParity);
-						auto lum = Step(WorldScope::Hdr, effect, LuminanceVariant(level, a_levels, parity), isLast ? ChainGroup::kHdrLum : ChainGroup::kHdr);
+						auto lum = hdrStep(effect, parity, level, isLast);
 						const auto [w, h] = a_f.Size(input);
 						SetId(lum.rows, 0, 0.0f);
 						SetId(lum.rows, 1, 1.0f / w, 1.0f / h);
@@ -274,8 +278,7 @@ namespace RenderGraph::Engine::ImageSpace
 					++level;
 				}
 				if (a_state.adaptTarget >= 0 && level > 0) {
-					auto adapt = Step(WorldScope::Hdr, E::ISHDRDownSample16LightAdapt, LuminanceVariant(level - 1, a_levels, static_cast<std::uint32_t>(a_state.lumParity)),
-						ChainGroup::kHdrAdapt);
+					auto adapt = hdrStep(E::ISHDRDownSample16LightAdapt, static_cast<std::uint32_t>(a_state.lumParity), level - 1, true);
 					adapt.rows = adaptRows;
 					const auto [w, h] = a_f.Size(input);
 					SetId(adapt.rows, 3, 1.0f / w, 1.0f / h);
@@ -306,8 +309,7 @@ namespace RenderGraph::Engine::ImageSpace
 							SetId(a_rows, a_first + tap, t[0], t[1], t[2], t[3]);
 						}
 					};
-					const auto group = static_cast<std::uint8_t>(ChainGroup::kBloom + r);
-					auto bright = Step(WorldScope::Hdr, kBrightPasses[r], static_cast<std::uint16_t>(a_state.lumParity), group);
+					auto bright = hdrStep(kBrightPasses[r], static_cast<std::uint32_t>(a_state.lumParity));
 					if (a_f.blurBright[r]) {
 						SetId(bright.rows, 0, threshold, a_f.D(0xd4));
 						fill(bright.rows, 2, vertical);
@@ -315,11 +317,11 @@ namespace RenderGraph::Engine::ImageSpace
 						fill(bright.rows, 1, vertical);
 					}
 					steps.push_back(std::move(bright));
-					auto blur = Step(WorldScope::Hdr, kBloomBlurs[r], 0, group);
+					auto blur = hdrStep(kBloomBlurs[r], 0);
 					fill(blur.rows, 1, horizontal);
 					steps.push_back(std::move(blur));
 				}
-				tonemap.key.variant = static_cast<std::uint16_t>(a_state.lumParity << 15);
+				tonemap.key = HdrStepOf(a_place, tonemapEffect, static_cast<std::uint32_t>(a_state.lumParity))->key;
 				steps.push_back(std::move(tonemap));
 				return steps;
 			}
@@ -427,7 +429,7 @@ namespace RenderGraph::Engine::ImageSpace
 					const auto history = static_cast<std::uint16_t>(Frame::Driver::Current().parity & 1u);
 					const auto normals = EngineNormalsParity();
 					const auto effect = a_f.taaWater ? E::ISTemporalAA_Water : E::ISTemporalAA;
-					NativeStep taa{ .key = { WorldScope::Taa, effect, static_cast<std::uint16_t>((history << 15) | (normals << 14)) }, .group = ChainGroup::kTaa,
+					NativeStep taa{ .key = { WorldScope::Taa, effect, Variant::Taa(history, normals) }, .group = ChainGroup::kTaa,
 						.effect = EffectIndex(effect) };
 					taa.rows = TaaRows(a_f, route.taaOut);
 					steps.push_back(std::move(taa));
@@ -618,7 +620,7 @@ namespace RenderGraph::Engine::ImageSpace
 				constexpr std::array<E::ImageSpaceEffectEnum, 7> kLdr{ E::ISNonHDRBlur3, E::ISNonHDRBlur5, E::ISNonHDRBlur7, E::ISNonHDRBlur9, E::ISNonHDRBlur11,
 					E::ISNonHDRBlur13, E::ISNonHDRBlur15 };
 				const auto effect = Chain().blurHdr[a_r] ? kHdr[a_r] : kLdr[a_r];
-				auto step = Step(a_ldr ? WorldScope::LdrSlot : WorldScope::PreSlot, effect, InnerVariant(static_cast<std::int32_t>(a_slot), effect, a_occurrence, false),
+				auto step = Step(a_ldr ? WorldScope::LdrSlot : WorldScope::PreSlot, effect, Variant::Inner(static_cast<std::int32_t>(a_slot), effect, a_occurrence, false),
 					SlotGroup(a_slot, a_ldr));
 				const auto radius = a_f.slotBlurRadius[a_r];
 				const float fraction = [&] {
@@ -662,7 +664,7 @@ namespace RenderGraph::Engine::ImageSpace
 				const auto group = SlotGroup(6, a_ldr);
 				const float amount = a_f.D(0x128);
 				{
-					auto down = Step(scope, E::ISHDRDownSample4, InnerVariant(6, E::ISHDRDownSample4, 0, false), group);
+					auto down = Step(scope, E::ISHDRDownSample4, Variant::Inner(6, E::ISHDRDownSample4, 0, false), group);
 					const auto [w, h] = a_f.Size(a_call.source);
 					SetId(down.rows, 0, 0.0f);
 					SetId(down.rows, 1, 1.0f / w, 1.0f / h);
@@ -677,7 +679,7 @@ namespace RenderGraph::Engine::ImageSpace
 				}
 				{
 					const bool blended = amount < 1.0f;
-					auto up = Step(scope, E::ISHDRDownSample4, InnerVariant(6, E::ISHDRDownSample4, 1, blended), group);
+					auto up = Step(scope, E::ISHDRDownSample4, Variant::Inner(6, E::ISHDRDownSample4, 1, blended), group);
 					const auto [w, h] = a_f.Size(a_call.destination);
 					SetId(up.rows, 0, a_f.fullBlurLegacy ? 1.0f : 0.0f);
 					SetId(up.rows, 1, 1.0f / w, 1.0f / h, (std::min)(amount, 1.0f), 0.0f);
@@ -697,10 +699,10 @@ namespace RenderGraph::Engine::ImageSpace
 				std::vector<NativeStep> steps;
 				const auto scope = a_ldr ? WorldScope::LdrSlot : WorldScope::PreSlot;
 				const auto group = SlotGroup(7, a_ldr);
-				steps.push_back(Step(scope, E::ISCopy, InnerVariant(7, E::ISCopy, 0, false), group));
+				steps.push_back(Step(scope, E::ISCopy, Variant::Inner(7, E::ISCopy, 0, false), group));
 				for (std::uint32_t k = 0; k < 4; ++k)
 					steps.push_back(SlotBlurStep(a_f, 7, a_ldr, 1, kGetHitRadius, RE::RENDER_TARGET::kGETHIT_BUFFER, a_f.getHitDynamic, k % 2 == 0, k));
-				auto vision = Step(scope, E::ISDoubleVision, InnerVariant(7, E::ISDoubleVision, 0, false), group);
+				auto vision = Step(scope, E::ISDoubleVision, Variant::Inner(7, E::ISDoubleVision, 0, false), group);
 				const float strength = a_f.D(0x12c);
 				const float angle = a_f.timer * kGetHitTurn;
 				SetId(vision.rows, 0, 0.0f, 0.0f, a_f.getHitScale * a_f.getHitAmount, a_f.getHitAmount);
@@ -839,20 +841,6 @@ namespace RenderGraph::Engine::ImageSpace
 				return true;
 			}
 
-			/**
-			* @brief A world HDR step's key as the menu composite registers it (MenuStepList, TakeMenuStep): the downsample by its source, the
-			* tonemap by its parity, source and final target, the luminance and bloom steps by the same variants as the world's.
-			*/
-			StepKey MenuHdrKey(const StepKey& a_key, std::int32_t a_source, std::int32_t a_final)
-			{
-				StepKey key{ WorldScope::MenuHdr, a_key.effect, a_key.variant };
-				if (a_key.effect == Effects::ISHDRDownSample4)
-					key.variant = InOut(a_source, 0);
-				else if (a_key.scope == WorldScope::Tonemap)
-					key.variant = static_cast<std::uint16_t>(a_key.variant | InOut(a_source, a_final));
-				return key;
-			}
-
 			/** @brief A menu scene's HDR steps from a_source into a_final: the world HDR effect's, from a_data with the adaptation reset (AE 0x1414d13c0). */
 			std::vector<NativeStep> MenuHdrSteps(const ImageSpaceFrame& a_frame, PostState& a_state, std::int32_t a_source, std::int32_t a_final, std::uint32_t a_levels)
 			{
@@ -862,10 +850,7 @@ namespace RenderGraph::Engine::ImageSpace
 				// the bloom blur's rows read (observed: 1, 1).
 				auto frame = a_frame;
 				frame.range = 1.0f;
-				auto steps = HdrSteps(frame, a_state, a_source, a_levels);
-				for (auto& step : steps)
-					step.key = MenuHdrKey(step.key, a_source, a_final);
-				return steps;
+				return HdrSteps({ .menu = true, .source = a_source, .final = a_final }, frame, a_state, a_source, a_levels);
 			}
 
 			/** @brief The manager's spare image-space target (+0x60), which the slots ping-pong with. */
@@ -1413,7 +1398,7 @@ namespace RenderGraph::Engine::ImageSpace
 			EnterScope(ScopeKind::HDR);
 			{
 				const ChainHdrGuard chain;
-				for (const auto& step : HdrSteps(r.frame, r.state, a_source, levels))
+				for (const auto& step : HdrSteps({}, r.frame, r.state, a_source, levels))
 					Stage(step);
 				LeaveScope();
 			}
@@ -1461,7 +1446,7 @@ namespace RenderGraph::Engine::ImageSpace
 		{
 			ZoneScopedN("CS.PostNative.LocalMap");
 			using T = RE::RENDER_TARGET;
-			auto step = Step(WorldScope::MenuCopy, Effects::ISLocalMap, InOut(T::kLOCAL_MAP_SWAP, T::kLOCAL_MAP), 0);
+			auto step = Step(WorldScope::MenuCopy, Effects::ISLocalMap, Variant::InOut(T::kLOCAL_MAP_SWAP, T::kLOCAL_MAP), 0);
 			SetId(step.rows, 0, a_texelX, a_texelY);
 			// As the engine's RenderEffect: one effect scope, whose end runs the staged step at the ImageSpace anchor.
 			EnterScope(ScopeKind::Effect);
