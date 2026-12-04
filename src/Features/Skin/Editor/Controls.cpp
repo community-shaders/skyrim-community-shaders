@@ -211,7 +211,7 @@ void Skin::DrawTextureInputs(SkinMaterials::Changes& a_changes, const SkinMateri
 		if (LayerAvailable(Layer::CharacterMaterial)) {
 			const float width = ImGui::CalcTextSize(LayerLabel(Layer::CharacterMaterial)).x + ImGui::GetStyle().FramePadding.x * 2.0f;
 			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (ImGui::GetContentRegionAvail().x - width) * 0.5f));
-			if (ImGui::Button(LayerLabel(Layer::CharacterMaterial)))
+			if (Util::Button(LayerLabel(Layer::CharacterMaterial)))
 				editor.layer = Layer::CharacterMaterial;
 		}
 		return;
@@ -318,7 +318,7 @@ void Skin::DrawTextureChannels(const SkinMaterials::Material& a_material)
 	} else {
 		Util::Text::Disabled("%s", T("feature.skin.no_per_material_dds_dependency", "No per-material DDS dependency"));
 	}
-	if (ImGui::Button(T("feature.skin.check_dependencies", "Check dependencies"))) {
+	if (Util::Button(T("feature.skin.check_dependencies", "Check dependencies"))) {
 		CheckTextures(a_material);
 		Notify(T("feature.skin.all_explicit_skin_dds_inputs_are_readable_single_2d_textures", "All explicit Skin DDS inputs are readable single 2D textures. Package them using the displayed paths."));
 	}

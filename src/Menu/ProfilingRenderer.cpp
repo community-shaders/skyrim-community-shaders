@@ -566,7 +566,7 @@ void ProfilingRenderer::SplitMarker(bool a_split)
 {
 	if (!a_split)
 		return;
-	ImGui::SameLine(0.0f, 2.0f);
+	ImGui::SameLine(0.0f, ThemeManager::Constants::INLINE_MARKER_GAP * Util::GetUIScale());
 	ImGui::TextDisabled("*");
 	if (ImGui::IsItemHovered())
 		ImGui::SetTooltip("%s", T("menu.profiling.split_tooltip",

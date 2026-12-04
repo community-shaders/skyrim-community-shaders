@@ -43,6 +43,7 @@ void Skin::SetupResources()
 	PerGeometryCB = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<PerGeometryData>(), "Skin::PerGeometryCB");
 	const auto sampler = DetailSamplerDesc();
 	DX::ThrowIfFailed(globals::d3d::device->CreateSamplerState(&sampler, detailSampler.put()));
+	Util::SetResourceName(detailSampler.get(), "Skin::DetailSampler");
 	Invalidate(true);
 }
 

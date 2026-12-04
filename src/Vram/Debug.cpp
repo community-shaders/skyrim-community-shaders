@@ -4,6 +4,7 @@
 #include "Globals.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/DxvkOrgInterop.h"
+#include "Utils/D3D.h"
 #include "Utils/SwitchFile.h"
 #include "Vram/DxvkMemory.h"
 
@@ -202,9 +203,7 @@ namespace Vram::Debug
 		static std::mutex mutex;
 		std::lock_guard lock(mutex);
 		SetOwner(a_resource, TextureOwner(a_path), true);
-		UINT size = 0;
-		if (a_resource->GetPrivateData(WKPDID_D3DDebugObjectName, &size, nullptr) != S_OK || size == 0)
-			a_resource->SetPrivateData(WKPDID_D3DDebugObjectName, static_cast<UINT>(a_path.size()), a_path.data());
+		Util::SetResourceNameIfUnnamed(a_resource, a_path);
 	}
 
 	void InstallGameHooks()

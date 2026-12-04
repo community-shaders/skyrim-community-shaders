@@ -7,6 +7,7 @@
 #include "Globals.h"
 #include "Snapshot/Publication.h"
 #include "State.h"
+#include "Utils/UI.h"
 
 #define I18N_KEY_PREFIX "feature.tree_wind."
 
@@ -55,13 +56,13 @@ void TreeWind::DrawSettings()
 	ImGui::Text("%s", std::vformat(T(TKEY("status_shapes"), "Tree LOD shapes with bend data: {}"), std::make_format_args(shapeCount)).c_str());
 
 	ImGui::SeparatorText(T(TKEY("presets"), "Presets"));
-	if (ImGui::Button(T(TKEY("preset_gentle"), "Gentle")))
+	if (Util::Button(T(TKEY("preset_gentle"), "Gentle")))
 		ApplyPreset(Preset::Gentle);
 	ImGui::SameLine();
-	if (ImGui::Button(T(TKEY("preset_default"), "Default")))
+	if (Util::Button(T(TKEY("preset_default"), "Default")))
 		ApplyPreset(Preset::Default);
 	ImGui::SameLine();
-	if (ImGui::Button(T(TKEY("preset_windy"), "Windy")))
+	if (Util::Button(T(TKEY("preset_windy"), "Windy")))
 		ApplyPreset(Preset::Windy);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("presets_tooltip"), "Set the sway, speed, flutter and gust values. Distances and weather thresholds stay as they are."));

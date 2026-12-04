@@ -58,7 +58,7 @@ void TexturePreview::Draw(ID3D11ShaderResourceView* srv, const char* id, const c
 		const char* channels[] = { "RGB", "R", "G", "B", "A" };
 		ImGui::Combo(T(TKEY("debug_texture_channel"), "Channel"), &view.channel, channels, IM_ARRAYSIZE(channels));
 		ImGui::DragFloat2(T(TKEY("debug_texture_range"), "Display range"), &view.range.x, 0.01f);
-		if (ImGui::Button(T(TKEY("debug_texture_reset_range"), "Reset display range")))
+		if (Util::Button(T(TKEY("debug_texture_reset_range"), "Reset display range")))
 			view.range = { 0.f, 1.f };
 		ImGui::Text(T(TKEY("debug_texture_dimensions"), "%u x %u x %u"), width, height, depth);
 		const ImVec2 displaySize{ width * scale, height * scale };

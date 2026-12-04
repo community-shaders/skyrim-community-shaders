@@ -5,9 +5,6 @@ ORG_HEADER_SRV(Texture2D<float2>, TexMiddleBounds, 105)
 
 bool MiddleIntervalEmpty(float3 start, float3 end)
 {
-#ifdef DISABLE_MIDDLE_BOUNDS
-	return false;
-#else
 	uint width, height, levels;
 	TexMiddleBounds.GetDimensions(0u, width, height, levels);
 	if (levels == 0u)
@@ -35,7 +32,6 @@ bool MiddleIntervalEmpty(float3 start, float3 end)
 	const float h1 = CloudProfileAltitude(end, FrameBuffer::CameraPosAdjust.xy, info.cloudCurvatureRadius);
 	const float minimum = min(min(h0, h1), h0 + vertex * (slope + vertex * curve));
 	return max(h0, h1) < altitude.x || minimum > altitude.y;
-#endif
 }
 
 #endif

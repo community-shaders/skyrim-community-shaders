@@ -9,9 +9,6 @@
 	X(SRV, Texture2D<float4>, ApertureField, 5)       \
 	X(SAMPLER, SamplerState, ApertureSampler, 0)
 #if defined(CS_ORG_BINDLESS)
-#	if defined(PHYSICAL_LENS_COMPACT_BEAMS) || defined(PHYSICAL_LENS_GATHER)
-#		error PHYSICAL_LENS_COMPACT_BEAMS and PHYSICAL_LENS_GATHER have no ORG build
-#	endif
 struct GhostChannelConstants
 {
 	uint RenderChannel, CoarsePass;
@@ -30,12 +27,7 @@ ORG_PUSH_BLOCK(PHYSICAL_LENS_OPTICS_RESOURCES(ORG_HANDLE) PHYSICAL_LENS_BEAM_RES
 #endif
 PHYSICAL_LENS_BEAM_RESOURCES(ORG_RESOURCE)
 PHYSICAL_LENS_BEAM_ORG_RESOURCES(ORG_RESOURCE)
-#ifdef PHYSICAL_LENS_COMPACT_BEAMS
-StructuredBuffer<uint> RasterQuads : register(t6);
-#endif
-#ifdef PHYSICAL_LENS_GATHER
-static const uint CoarsePass = 0;
-#elif defined(CS_ORG_BINDLESS)
+#if defined(CS_ORG_BINDLESS)
 static uint RenderChannel = GhostChannel.RenderChannel;
 static uint CoarsePass = GhostChannel.CoarsePass;
 #else
@@ -46,24 +38,6 @@ cbuffer GhostChannel : register(b5)
 }
 #endif
 static const uint RayPlane = PathsPerSource * 3 * Vertices;
-#ifdef PHYSICAL_LENS_GATHER
-struct Vertex
-{
-	float4 Position;
-	float Valid;
-	float3 Aperture;
-	float Irradiance;
-	float2 Kernel;
-	float2 PointCoverage;
-	float3 WaveMip;
-	float2 BoxSigma;
-	float2 ClipSigma;
-	float4 ExtraApertures;
-	float4 CellEdges;
-	float2 ExtraStops;
-	float VioletGain;
-};
-#else
 struct Vertex
 {
 	float4 Position: SV_Position;
@@ -80,50 +54,29 @@ struct Vertex
 	nointerpolation float2 ExtraStops: TEXCOORD7;
 	nointerpolation float VioletGain: TEXCOORD8;
 };
-#endif
 
 float Cross(float2 a, float2 b) { return a.x * b.y - a.y * b.x; }
-#ifdef PHYSICAL_LENS_GATHER
-#	define RETURN_BEAM return
-void BeamVertex(uint vertex, uint instance, uint band, uint cellStep, out Vertex output)
-#else
-#	ifdef PHYSICAL_LENS_AREA_LAYERS
-#		define RETURN_BEAM                                                              \
+#ifdef PHYSICAL_LENS_AREA_LAYERS
+#	define RETURN_BEAM                                                              \
 			{                                                                            \
 				output.Position.xy = AreaRasterPosition(output.Position.xy, CoarsePass); \
 				return output;                                                           \
 			}
-#	else
-#		define RETURN_BEAM return output
-#	endif
-#	if defined(CS_ORG_BINDLESS)
+#else
+#	define RETURN_BEAM return output
+#endif
+#if defined(CS_ORG_BINDLESS)
 Vertex VSMain(uint vertexId : SV_VertexID, uint instance : SV_InstanceID)
-#	else
+#else
 Vertex VSMain(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
-#	endif
 #endif
 {
 #if defined(CS_ORG_BINDLESS)
 	uint vertex = BeamIndices[vertexId];
 #endif
-#ifndef PHYSICAL_LENS_GATHER
 	uint band = RenderChannel;
 	uint cellStep = 1;
-#endif
-#ifdef PHYSICAL_LENS_COMPACT_BEAMS
-	uint packed = RasterQuads[band * (1 + 2 * (Grid - 1) * (Grid - 1)) * PathsPerSource + instance];
-	instance = packed >> 14;
-	uint quad = packed & 16383;
-	if (quad > 0) {
-		uint cells = uint(Jobs[instance].Padding) - 1;
-		uint localCell = (quad - 1) / 2;
-		uint paddedCell = (localCell / cells) * (Grid - 1) + localCell % cells;
-		vertex += 4 + paddedCell * 8 + ((quad - 1) % 2) * 4;
-	}
-#endif
-#ifndef PHYSICAL_LENS_GATHER
 	Vertex output;
-#endif
 	output = (Vertex)0;
 	output.Position.w = 1;
 	output.Valid = -1;
@@ -357,7 +310,6 @@ struct GhostColor
 	float Violet: SV_Target1;
 };
 
-#ifndef PHYSICAL_LENS_GATHER
 float ShadeGhost(Vertex input)
 {
 	bool isPoint = input.PointCoverage.x < 0;
@@ -447,5 +399,3 @@ float2 PSPackedViolet(Vertex input) :
 	float value = ShadeGhost(input);
 	return float2(value, value * input.VioletGain);
 }
-
-#endif

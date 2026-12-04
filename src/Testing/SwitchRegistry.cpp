@@ -86,7 +86,6 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_FEATURE_GPU_ZONES", .type = Bool, .kind = Diagnostic, .description = "1: Tracy GPU zones on CS's D3D11 work and each feature's frame callbacks (a D3D11 query pair each, Tracy builds)" },
 			{ .name = "CS_FORCE_FSR_FG" },
 			{ .name = "CS_FRAME_LATENCY" },
-			{ .name = "CS_FSRFG_QDEPTH" },
 			{ .name = "CS_FXC_REQUEST_DUMP", .key = "cs.fxc_request_dump", .description = "<folder>: one line per FXC request in fxc-requests.jsonl there, to repeat the build outside the game" },
 			{ .name = "CS_GPA", .key = "cs.gpa", .type = Bool, .description = "1: GPUPerfAPI loads at startup (it must exist before the device)" },
 			{ .name = "CS_GPA_DIR" },

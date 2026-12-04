@@ -407,6 +407,7 @@ namespace TextureStreaming
 				FAILED(a_texture.device->CreateShaderResourceView(window.get(), nullptr, view.put())))
 				return Fail(a_texture, "could not create the window");
 			Vram::Debug::TagGameTexture(window.get(), a_texture.path);
+			Util::SetResourceName(view.get(), "TextureStreaming::Window %s SRV", a_texture.path.c_str());
 			CountBuild(a_read);
 			Install(a_texture, a_read.top, a_read.bytes, view.get(), nullptr);
 		}
@@ -643,8 +644,12 @@ namespace TextureStreaming
 			if (RenderGraph::Engine::Native::Active()) {
 				if (!RenderGraph::Engine::Native::CreateStreamShell(entry->desc, texture.put(), view.put()))
 					return nullptr;
-			} else if (FAILED(a_device->CreateTexture2D(&entry->desc, nullptr, texture.put())) || FAILED(a_device->CreateShaderResourceView(texture.get(), nullptr, view.put())))
-				return nullptr;
+			} else {
+				if (FAILED(a_device->CreateTexture2D(&entry->desc, nullptr, texture.put())) || FAILED(a_device->CreateShaderResourceView(texture.get(), nullptr, view.put())))
+					return nullptr;
+				Util::SetResourceName(texture.get(), "TextureStreaming::Shell %s", path.c_str());
+				Util::SetResourceName(view.get(), "TextureStreaming::Shell %s SRV", path.c_str());
+			}
 			entry->id = g_nextId.fetch_add(1, std::memory_order_relaxed);
 			if (FAILED(Dxvk().enable(view.get(), OnMissing, OnGone, OnFill, entry->id)))
 				return nullptr;  // DXVK committed storage after all (d3d11.deferTextureAllocation off)

@@ -191,15 +191,6 @@ namespace PhysicalLensImaging
 		const auto m = SensorTransfer(lens);
 		return m.a + m.b / (distanceMM - lens.sensorZ);
 	}
-	/// Image-side working f-number, including finite-conjugate exposure loss.
-	inline double WorkingFNumber(const Model& lens, double distanceMM)
-	{
-		const auto pupil = Transfer(lens, lens.stop);
-		const auto rear = Transfer(lens, lens.count - 1);
-		double inverseDistance = 1 / (distanceMM - lens.sensorZ);
-		double radius = lens.surfaces[lens.stop].aperture / std::abs(pupil.a + pupil.b * inverseDistance);
-		return 1 / (2 * radius * std::abs(rear.c + rear.d * inverseDistance));
-	}
 
 	/// Sag and radial derivative divided by height, including every A12 term.
 	inline bool Sag(const Surface& s, double radiusSquared, double& sag, double& gradient)

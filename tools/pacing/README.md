@@ -147,7 +147,7 @@ dropped frame, which is not, and because there are no hitches uncapped under any
 ### Present queue depth
 
 Also swept, since it decides how far DXVK's presenter may run ahead of FFX's paced present
-(`CS_FSRFG_QDEPTH`). The existing depth of 2 is already the best of the three:
+(`kFsrPresentQueueDepth` in `DxvkPresenter.cpp`). The existing depth of 2 is already the best of the three:
 
 | depth | sd | sd excl. 1% | hitches |
 | --- | --- | --- | --- |
@@ -190,8 +190,8 @@ dropped.
 
 ### Sweeping it again
 
-`CS_FSRFG_SAFETY` and `CS_FSRFG_VARIANCE` override the host's values inside sl.fsr_g, and
-`CS_FSRFG_QDEPTH` overrides the queue depth, so neither needs a rebuild to test.
+`CS_FSRFG_SAFETY` and `CS_FSRFG_VARIANCE` override the host's values inside sl.fsr_g, so they need no
+rebuild to test. The queue depth is a constant.
 
 ## What actually paces the FSR-FG loop
 

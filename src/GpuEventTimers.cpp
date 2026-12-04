@@ -457,6 +457,7 @@ RWTexture2D<float> Out : register(u0);
 			}
 			auto* device = globals::d3d::device;
 			device->CreateComputeShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, loadShader.put());
+			Util::SetResourceName(loadShader.get(), "PassSkip::LoadCS");
 			D3D11_TEXTURE2D_DESC desc{};
 			desc.Width = desc.Height = 256;
 			desc.MipLevels = desc.ArraySize = 1;
@@ -467,6 +468,8 @@ RWTexture2D<float> Out : register(u0);
 			winrt::com_ptr<ID3D11Texture2D> texture;
 			device->CreateTexture2D(&desc, nullptr, texture.put());
 			device->CreateUnorderedAccessView(texture.get(), nullptr, loadUav.put());
+			Util::SetResourceName(texture.get(), "PassSkip::LoadTarget");
+			Util::SetResourceName(loadUav.get(), "PassSkip::LoadTarget UAV");
 			logger::info("[PassSkip] GPU load: {} groups", loadGroups);
 		}
 

@@ -13,6 +13,7 @@
 #include "Hooks.h"
 #include "ScreenshotFeature.h"
 #include "State.h"
+#include "Testing/Testing.h"
 #include "Upscaling/DXVKInterop.h"
 #include "Upscaling/DxvkPresenter.h"
 #include "RenderGraph/FrameAnchors.h"
@@ -687,7 +688,7 @@ void Upscaling::BeginRenderFrame()
 			settings.frameGenMethod = static_cast<uint>(request == 2 ? FrameGenMethod::kDLSSG : FrameGenMethod::kFSR);
 		logger::info("[FGTEST] switch: frame generation {}", request == 0 ? "off" : request == 2 ? "DLSS-G" : "FSR-FG");
 	}
-	{  // The [FGTEST] line: frames rendered and FSR-FG's presents each second.
+	if (Testing::Configured()) {  // The [FGTEST] line in test runs: frames rendered and FSR-FG's presents each second.
 		static uint64_t secondTick = 0, lastTick = 0, lastPresented = 0;
 		static uint32_t frames = 0, worst = 0, stalls = 0;
 		const auto now = GetTickCount64();
@@ -831,24 +832,6 @@ int Upscaling::GetMonitorRefreshRate() const
 	}
 
 	return s_cachedHz >= 1.0 ? static_cast<int>(std::lround(s_cachedHz)) : 60;
-}
-
-int Upscaling::GetHighestRefreshRate() const
-{
-	DEVMODEA current{};
-	current.dmSize = sizeof(current);
-	if (!EnumDisplaySettingsA(nullptr, ENUM_CURRENT_SETTINGS, &current))
-		return GetMonitorRefreshRate();
-	DWORD best = current.dmDisplayFrequency;
-	for (DWORD i = 0;; ++i) {
-		DEVMODEA mode{};
-		mode.dmSize = sizeof(mode);
-		if (!EnumDisplaySettingsA(nullptr, i, &mode))
-			break;
-		if (mode.dmPelsWidth == current.dmPelsWidth && mode.dmPelsHeight == current.dmPelsHeight)
-			best = std::max(best, mode.dmDisplayFrequency);
-	}
-	return static_cast<int>(best);
 }
 
 std::vector<int> Upscaling::FrameRateDivisorOptions(int a_refresh)
@@ -2200,11 +2183,6 @@ void Upscaling::MenuManagerDrawInterfaceStartHook::thunk(int64_t a1)
 void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32_t a3, RE::RENDER_TARGET a_target, void* a_4, bool a_5)
 {
 	FrameAnchors::Run(FrameAnchors::Anchor::PostProcessing);
-
-	auto& postProcessing = globals::features::postProcessing;
-	if (postProcessing.loaded) {
-		postProcessing.DrawBeforeUpscaling();
-	}
 
 	auto& upscaling = globals::features::upscaling;
 	auto upscaleMethod = upscaling.FrameUpscaleMethod();

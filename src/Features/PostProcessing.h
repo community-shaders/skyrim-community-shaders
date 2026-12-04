@@ -239,7 +239,6 @@ struct PostProcessing : Feature
 	 * Render hook, and the native post chain, skip it outside the UI's 3D scenes).
 	 */
 	static bool SkipsVanillaBloom();
-	void DrawBeforeUpscaling();
 	void DrawFeature(PostProcessFeature& feature, PostProcessFeature::TextureInfo& lastTexColor);
 
 	/// Render-thread scratch for the serial color chain. The returned target

@@ -58,16 +58,6 @@ namespace SkinSurfaces
 		};
 	}
 
-	std::string DiffuseKey(RE::BSShaderProperty* a_property)
-	{
-		return TextureKeys(a_property).diffuse;
-	}
-
-	std::string NormalKey(RE::BSShaderProperty* a_property)
-	{
-		return TextureKeys(a_property).normal;
-	}
-
 	bool HasThickness(RE::BSShaderProperty* a_property)
 	{
 		if (!SkinMaterials::IsCompatible(a_property))

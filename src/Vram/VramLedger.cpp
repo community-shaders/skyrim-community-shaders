@@ -7,6 +7,7 @@
 #include "Globals.h"
 #include "RenderGraph/DxvkOrgInterop.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "Utils/D3D.h"
 #include "Vram/Attribution.h"
 #include "Vram/Debug.h"
 #include "Vram/DxvkMemory.h"
@@ -582,11 +583,7 @@ namespace Vram
 			if (!a_resource)
 				return;
 			SetOwner(a_resource, fmt::format("Game/{}/{}", a_kind, a_name).c_str(), a_overwrite);
-			UINT size = 0;
-			if (a_resource->GetPrivateData(WKPDID_D3DDebugObjectName, &size, nullptr) != S_OK || size == 0) {
-				const auto name = fmt::format("{}{}", a_name, a_suffix);
-				a_resource->SetPrivateData(WKPDID_D3DDebugObjectName, static_cast<UINT>(name.size()), name.c_str());
-			}
+			Util::SetResourceNameIfUnnamed(a_resource, fmt::format("{}{}", a_name, a_suffix));
 		};
 
 		for (std::size_t i = 0; i < RE::RENDER_TARGETS::kTOTAL; ++i) {

@@ -82,13 +82,5 @@ namespace PhysicalLensImaging
 		projectionFocal = -1 / (slope + (height - reverse.sensorZ * slope) / focusMM);
 		return std::isfinite(projectionFocal) && projectionFocal > 0;
 	}
-	/// Configure a complete camera-coupled lens, also used by offline validation.
-	inline bool ConfigureCamera(int preset, double focalMM, double fNumber, double focusMM,
-		unsigned blades, double roundness, Model& result, double& projectionFocal)
-	{
-		Model infinity;
-		return CameraInfinity(preset, focalMM, fNumber, infinity) &&
-		       FocusCamera(infinity, fNumber, focusMM, CameraApertureExtent(blades, roundness), result, projectionFocal);
-	}
 
 }

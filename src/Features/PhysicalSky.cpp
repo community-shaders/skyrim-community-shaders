@@ -2087,15 +2087,6 @@ bool PhysicalSky::ShadersOK()
 	return baseShadersOk && volumetricShadersOk && voxelShadersOk;
 }
 
-bool PhysicalSky::SetLocalCloudState(const LocalNdfState& state)
-{
-	if (state.enabled && (state.worldspace.empty() || LocalNdfManager::AssetPath(state.asset).empty()))
-		return false;
-	settings.cloudMap.localCloud.states = nlohmann::json::array({ { { "value", state }, { "weight", 1.f } } });
-	volMainHistoryValid = false;
-	return true;
-}
-
 void PhysicalSky::ResolveSkyReplacement()
 {
 	ThreadSide::ExpectGame("Physical Sky's storm replacement lookup");

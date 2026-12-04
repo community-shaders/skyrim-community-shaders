@@ -345,7 +345,6 @@ private:
 	GeometryMaterial MaterialOf(GeometryEntry& a_entry, GeometryMaterial a_result);
 
 	// Editor
-	bool EditorDirty() const;
 	bool MaterialDirty() const;
 	bool CharacterDirty() const;
 	bool LayerDirty(Layer a_layer) const;

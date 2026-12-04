@@ -906,16 +906,6 @@
 			"description": ""
 		},
 		{
-			"name": "CS_FSRFG_QDEPTH",
-			"key": "",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "other",
-			"family": "cs",
-			"description": ""
-		},
-		{
 			"name": "CS_FXC_REQUEST_DUMP",
 			"key": "cs.fxc_request_dump",
 			"type": "string",

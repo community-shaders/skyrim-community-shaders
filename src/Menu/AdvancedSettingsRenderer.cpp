@@ -823,14 +823,14 @@ void AdvancedSettingsRenderer::RenderTestingSection()
 		FeatureIssues::Test::DrawDeveloperModeTestingUI();
 
 		ImGui::Spacing();
-		if (ImGui::Button(T("menu.advanced.vram_attribution", "VRAM Attribution")))
+		if (Util::Button(T("menu.advanced.vram_attribution", "VRAM Attribution")))
 			RenderGraphMemory::OpenWindow();
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::TextUnformatted(T("menu.advanced.vram_attribution_tooltip",
 				"Every D3D11 and render graph resource with its owner and size, by owner, source or heap, reconciled against the driver's "
 				"heap usage."));
 		ImGui::SameLine();
-		if (ImGui::Button(T("menu.advanced.vram_dump", "Dump VRAM Attribution"))) {
+		if (Util::Button(T("menu.advanced.vram_dump", "Dump VRAM Attribution"))) {
 			const auto path = Vram::WriteJson(Util::SwitchFile::Directory());
 			if (path.empty())
 				logger::warn("[VRAM] Could not write the VRAM attribution dump");

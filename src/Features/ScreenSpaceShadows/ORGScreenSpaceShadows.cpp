@@ -354,8 +354,3 @@ ID3D11ShaderResourceView* ORGScreenSpaceShadows::Prepass()
 	return impl->fixed->output->SRV();
 }
 
-ID3D11ShaderResourceView* ORGScreenSpaceShadows::ShadowSRV() const
-{
-	return IsActive() ? impl->fixed->output->SRV() : nullptr;
-}
-
