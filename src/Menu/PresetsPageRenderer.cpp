@@ -1118,6 +1118,10 @@ void PresetsPageRenderer::Render()
 {
 	auto& catalog = UnifiedPresetCatalog::GetSingleton();
 	EnsureDiscovered();
+	if (!duplicatedPackId.empty()) {
+		catalog.Discover();
+		selectedPackId = std::exchange(duplicatedPackId, {});
+	}
 
 	ImGui::BeginChild("PresetsPage", ImVec2(0, 0), false);
 
@@ -1151,6 +1155,4 @@ void PresetsPageRenderer::Render()
 		const auto title = std::format("{}{}", T("menu.presets.duplicate", "Duplicate Preset"), kDuplicatePopupId);
 		duplicateModal.Draw(title.c_str(), ImGui::GetFontSize() * kDuplicateModalWidthEm, DrawDuplicateContents);
 	}
-	if (!duplicatedPackId.empty())
-		selectedPackId = std::exchange(duplicatedPackId, {});
 }

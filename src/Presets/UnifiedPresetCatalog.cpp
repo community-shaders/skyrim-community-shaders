@@ -1084,6 +1084,5 @@ std::string UnifiedPresetCatalog::DuplicatePack(const std::string& id, const std
 		return {};
 	}
 	logger::info("[Presets] Duplicated '{}' as '{}'", id, newId);
-	Discover();
 	return newId;
 }
