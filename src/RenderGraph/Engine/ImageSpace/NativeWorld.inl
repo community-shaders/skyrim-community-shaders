@@ -414,11 +414,11 @@ namespace NativePost
 		std::array<float, 3> position{};
 	};
 
-	/** @brief The current camera at RenderSSAO's calls: the world camera, which is the snapshot's main camera in native mode. */
+	/** @brief The current camera at RenderSSAO's calls: the world camera. Native: the drawn camera, whose eye and frustum the depth was drawn with. */
 	CameraValues CurrentCamera()
 	{
 		if (NativeBlock()) {
-			const auto& view = MainCamera();
+			const auto& view = Snapshot::FrameCamera::View();
 			return { view.frustum, { view.position.x, view.position.y, view.position.z } };
 		}
 		const auto camera = reinterpret_cast<std::uintptr_t>(*G().currentCamera);
