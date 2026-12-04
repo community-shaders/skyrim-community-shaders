@@ -3106,3 +3106,12 @@ pushes until the user is back.
      change show the render-size image top-left with grey around (lead nativeresize). Director merge 687d330de (defects-doc
      conflict: kept both fixed entries). Merge check (targeted): build, non-unity build, native-vulkan drag-still (dragging
      framed as dragged; looked at), guest and native-d3d12 quick; passed.
+402. **bfbplayer: unmirrored subtrees are retried past their batch** ([bfbplayer.md](bfbplayer.md)). After a long teleport
+     (coc Riverwood, setpos to Bleak Falls Barrow) the player vanished in every graph mode: the move detached his root before
+     the new cell's category node existed; that node's walk found the root missing from the mirror and queued it, and
+     RefreshBatchCategories retried the queue in the same batch, found it still unmirrored and dropped it for good. DCLF then
+     tracked none of his 25 geometries, and graph frames drop the engine's own draws. Retries now start with the next batch,
+     and a retry whose root is still unmirrored is queued again, keeping its reference, for up to 60 scene frames
+     (kSubtreeRetryFrames), then dropped and counted (back after 9 batches, 35 ms, in the test). New config bfb-player. Director
+     merge a6fa50bca (defects-doc conflict: dropped the fixed entries). Merge check (targeted): build, non-unity build,
+     native-vulkan and guest bfb-player (player drawn; looked at), native-vulkan stall-walk; passed.
