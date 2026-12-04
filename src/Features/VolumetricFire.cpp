@@ -31,7 +31,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	FlameOpacity,
 	DarkShading,
 	MaxVolumes,
-	HalfResolution)
+	HalfResolution,
+	Translated)
 
 namespace
 {
@@ -116,6 +117,15 @@ void VolumetricFire::SaveSettings(json& o_json)
 void VolumetricFire::DrawSettings()
 {
 	ImGui::Checkbox(T(TKEY("enable"), "Enable"), &settings.Enabled);
+	if (ImGui::Checkbox(T(TKEY("translated"), "Each Fire's Own Flame"), &settings.Translated)) {
+		// the volumes are placed when a fire's 3D loads: placed again for the other look
+		UnhideAll();
+		tracked.clear();
+		selectState.clear();
+		needSweep = true;
+	}
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("translated_tip"), "Draw each fire's own flame (its mesh's flame texture, colours and motion) as the volume. Off: a baked fire from the fire data is drawn for every fire."));
 	ImGui::SliderFloat(T(TKEY("max_distance"), "Max Distance"), &settings.MaxDistance, 500.0f, 8000.0f, "%.0f units");
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::Text("%s", T(TKEY("max_distance_tip"), "Fires farther than this keep their mesh flames."));
@@ -176,6 +186,9 @@ void VolumetricFire::SetupResources()
 	samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
 	DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, volumeSampler.put()));
 	Util::SetResourceName(volumeSampler.get(), "VolumetricFire::VolumeSampler");
+	samplerDesc.AddressU = samplerDesc.AddressV = samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+	DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, cardSampler.put()));
+	Util::SetResourceName(cardSampler.get(), "VolumetricFire::CardSampler");
 
 	// rgb added, the scene behind multiplied by the smoke's transmittance (alpha); alpha left as it was
 	D3D11_BLEND_DESC blendDesc{};
@@ -218,6 +231,7 @@ void VolumetricFire::ClearShaderCache()
 	fireVS = nullptr;
 	firePS = nullptr;
 	compositePS = nullptr;
+	translatedPS = nullptr;
 	CompileShaders();
 }
 
@@ -229,6 +243,8 @@ void VolumetricFire::CompileShaders()
 		firePS.attach(ps), Util::SetResourceName(ps, "VolumetricFire::PS");
 	if (auto ps = reinterpret_cast<ID3D11PixelShader*>(Util::CompileShader(L"Data\\Shaders\\VolumetricFire\\VolumetricFire.hlsl", {}, "ps_5_0", "CompositePS")))
 		compositePS.attach(ps), Util::SetResourceName(ps, "VolumetricFire::CompositePS");
+	if (auto ps = reinterpret_cast<ID3D11PixelShader*>(Util::CompileShader(L"Data\\Shaders\\VolumetricFire\\VolumetricFire.hlsl", {}, "ps_5_0", "TranslatedPS")))
+		translatedPS.attach(ps), Util::SetResourceName(ps, "VolumetricFire::TranslatedPS");
 }
 
 void VolumetricFire::LoadKinds()
@@ -275,6 +291,17 @@ void VolumetricFire::LoadKinds()
 			k.densityPeak = Get(j, "densityPeak", 1.0f);
 			k.voxelCm = Get(j, "voxelCm", 1.0f);
 			const json look = j.value("look", json::object());
+			if (j.value("translated", false)) {
+				// no frames: each fire's own flame cards are the volume
+				k.translated = true;
+				k.translatedLook = { Get(look, "Emission", k.translatedLook.x), Get(look, "Absorb", k.translatedLook.y), Get(look, "CoolAbsorb", k.translatedLook.z),
+					std::clamp(Get(look, "Taper", k.translatedLook.w), 0.0f, 0.9f) };
+				k.secondWeight = Get(look, "SecondLayer", k.secondWeight);
+				logger::info("[VolumetricFire] kind {}: translated (each fire's own flame cards as the volume): emission {:.2f}, absorb {:.2f}, cool absorb {:.2f}, taper {:.2f}, second layer {:.2f}",
+					name, k.translatedLook.x, k.translatedLook.y, k.translatedLook.z, k.translatedLook.w, k.secondWeight);
+				kinds.push_back(std::move(k));
+				continue;
+			}
 			for (auto& g : look.value("Gradient", json::array())) {
 				if (g.size() == 4 && k.gradient.size() < 16)
 					k.gradient.push_back({ g[0].get<float>(), SrgbToLinear(g[1].get<float>()), SrgbToLinear(g[2].get<float>()), SrgbToLinear(g[3].get<float>()) });
@@ -338,7 +365,7 @@ bool VolumetricFire::KindReady(uint32_t a_kind)
 		return false;
 	auto& k = kinds[a_kind];
 	k.lastWanted = frameIndex;
-	if (!k.frames.empty())
+	if (k.translated || !k.frames.empty())
 		return true;
 	if (!k.pending.valid()) {
 		if (!k.failed)
@@ -550,6 +577,42 @@ void VolumetricFire::LoadTable()
 					row.volumes.push_back(tv);
 			}
 		}
+		// the translated look: the main card, and its "second" (the haze / glow card under it)
+		auto readLayer = [](const json& a_l, LookLayer& a_out) {
+			auto get4 = [&](const char* a_key, float4 a_default) {
+				auto it = a_l.find(a_key);
+				if (it == a_l.end() || !it->is_array() || it->size() < 4)
+					return a_default;
+				return float4{ (*it)[0].get<float>(), (*it)[1].get<float>(), (*it)[2].get<float>(), (*it)[3].get<float>() };
+			};
+			auto get2 = [&](const char* a_key, float2 a_default) {
+				auto it = a_l.find(a_key);
+				if (it == a_l.end() || !it->is_array() || it->size() < 2)
+					return a_default;
+				return float2{ (*it)[0].get<float>(), (*it)[1].get<float>() };
+			};
+			a_out.texture = Lower(a_l.value("tex", std::string{}));
+			a_out.palette = Lower(a_l.value("pal", std::string{}));
+			const float2 u = get2("u", { 0.0f, 1.0f }), v = get2("v", { 0.0f, 1.0f });
+			a_out.window = { u.x, u.y, v.x, v.y };
+			a_out.period = Get(a_l, "period", a_out.period);
+			if (std::abs(a_out.period) < 0.05f)
+				a_out.period = 4.267f;
+			a_out.alpha = get4("alpha", a_out.alpha);
+			a_out.red = get4("red", a_out.red);
+			a_out.aspect = std::clamp(Get(a_l, "aspect", a_out.aspect), 0.2f, 3.0f);
+			a_out.mult = Get(a_l, "mult", a_out.mult);
+			const float4 base = get4("base", { 1.0f, 1.0f, 1.0f, 1.0f });
+			a_out.baseRed = base.x;
+			a_out.baseAlpha = base.w;
+			a_out.particles = a_l.value("source", std::string{}) == "particles";
+			return !a_out.texture.empty() && !a_out.palette.empty();
+		};
+		if (auto look = a_j.find("look"); look != a_j.end() && look->is_object() && readLayer(*look, row.look[0])) {
+			row.lookLayers = 1;
+			if (auto second = look->find("second"); second != look->end() && second->is_object() && readLayer(*second, row.look[1]))
+				row.lookLayers = 2;
+		}
 		return row;
 	};
 	size_t variants = 0;
@@ -599,20 +662,77 @@ const VolumetricFire::TableRow* VolumetricFire::FindRow(RE::TESObjectREFR* a_ref
 // a table row's volumes through the reference's own transform (its 3D root's world: placement, turn and scale)
 void VolumetricFire::PlaceRow(Tracked& a_fire, const TableRow& a_row, RE::NiAVObject* a_root)
 {
+	const auto& xf = a_root->world;
+	const float yaw = std::atan2(xf.rotate.entry[1][0], xf.rotate.entry[0][0]);
+	a_fire.lookLayers = 0;
+	a_fire.lookShape[0] = a_fire.lookShape[1] = nullptr;
+	// the translated look: the row's own flame card(s), found on this 3D by their texture (the material holds the textures
+	// the volume samples); a layer whose card is not on this 3D (a patched mesh) is left out, the main one missing = the
+	// baked kind
+	uint32_t translatedKind = UINT32_MAX;
+	for (uint32_t k = 0; k < kinds.size() && translatedKind == UINT32_MAX; k++) {
+		if (kinds[k].translated)
+			translatedKind = k;
+	}
+	if (settings.Translated && translatedKind != UINT32_MAX && a_row.lookLayers > 0 && !a_fire.tooSmall) {
+		RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geom) {
+			auto prop = a_geom->GetGeometryRuntimeData().shaderProperty.get();
+			auto effect = prop ? netimmerse_cast<RE::BSEffectShaderProperty*>(prop) : nullptr;
+			auto material = effect ? static_cast<RE::BSEffectShaderMaterial*>(effect->GetMaterial()) : nullptr;
+			if (!material || material->sourceTexturePath.empty())
+				return RE::BSVisit::BSVisitControl::kContinue;
+			const std::string source = Lower(material->sourceTexturePath.c_str());
+			for (int i = 0; i < a_row.lookLayers; i++) {
+				const auto& want = a_row.look[i].texture;
+				if (!a_fire.lookShape[i] && (source == want || source.ends_with(want) || want.ends_with(source)))
+					a_fire.lookShape[i] = a_geom;
+			}
+			return RE::BSVisit::BSVisitControl::kContinue;
+		});
+		if (a_fire.lookShape[0]) {
+			a_fire.look[0] = a_row.look[0];
+			a_fire.lookLayers = 1;
+			if (a_row.lookLayers > 1 && a_fire.lookShape[1]) {
+				a_fire.look[1] = a_row.look[1];
+				a_fire.lookLayers = 2;
+			} else
+				a_fire.lookShape[1] = nullptr;
+		} else {
+			a_fire.lookShape[1] = nullptr;
+			logger::info("[VolumetricFire] '{}': its table look's card ('{}') is not on this mesh: the baked kind instead", a_root->name.c_str(), a_row.look[0].texture);
+		}
+	}
+	if (a_fire.lookLayers > 0) {
+		// the fire's own flame: the table's volumes as they are (the flames' bottom centre and height), as wide as the card at
+		// that height (at least the table's width)
+		for (auto& tv : a_row.volumes) {
+			const RE::NiPoint3 at = xf * RE::NiPoint3{ tv.offset.x, tv.offset.y, tv.offset.z };
+			const float h = tv.size.z * xf.scale;
+			const float w = std::max(h * a_fire.look[0].aspect, tv.size.x * xf.scale);
+			Tracked::Volume v;
+			v.kind = translatedKind;
+			v.size = { w, w, h };
+			v.bottom = at;
+			v.yaw = yaw + tv.yaw * 0.01745329f;
+			v.phase = a_fire.phase + tv.phase;
+			v.gain = tv.gain;
+			a_fire.volumes.push_back(v);
+		}
+		a_fire.torch = false;
+		return;
+	}
 	uint32_t kindIndex = UINT32_MAX;
 	for (uint32_t k = 0; k < kinds.size() && kindIndex == UINT32_MAX; k++) {
-		if (Lower(kinds[k].name) == Lower(a_row.kind))
+		if (!kinds[k].translated && Lower(kinds[k].name) == Lower(a_row.kind))
 			kindIndex = k;
 	}
 	for (uint32_t k = 0; k < kinds.size() && kindIndex == UINT32_MAX; k++) {
-		if (kinds[k].isSmall == a_fire.tooSmall)
+		if (!kinds[k].translated && kinds[k].isSmall == a_fire.tooSmall)
 			kindIndex = k;
 	}
 	if (kindIndex == UINT32_MAX)
 		return;
 	const auto& kind = kinds[kindIndex];
-	const auto& xf = a_root->world;
-	const float yaw = std::atan2(xf.rotate.entry[1][0], xf.rotate.entry[0][0]);
 	const float band = std::max((kind.flameTop - kind.flameBase) * kind.sizeUnits.z, 1.0f);
 	for (auto& tv : a_row.volumes) {
 		const RE::NiPoint3 at = xf * RE::NiPoint3{ tv.offset.x, tv.offset.y, tv.offset.z };
@@ -900,6 +1020,11 @@ void VolumetricFire::SetCardsHidden(Tracked& a_fire, bool a_hidden)
 		if (extra)
 			extra->SetAppCulled(a_hidden);
 	}
+	// the translated look's second card (a heat-haze card, otherwise left alone) is part of the volume: hidden with the cards
+	if (auto second = a_fire.lookLayers > 1 ? a_fire.lookShape[1] : nullptr; second &&
+																			 std::find(a_fire.cards.begin(), a_fire.cards.end(), second) == a_fire.cards.end() &&
+																			 std::find(a_fire.extraFlames.begin(), a_fire.extraFlames.end(), second) == a_fire.extraFlames.end())
+		second->SetAppCulled(a_hidden);
 	a_fire.hidden = a_hidden;
 }
 
@@ -1018,6 +1143,8 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 	SetCardsHidden(fire, false);
 	fire.cards.clear();
 	fire.extraFlames.clear();
+	fire.lookLayers = 0;
+	fire.lookShape[0] = fire.lookShape[1] = nullptr;
 	fire.tooSmall = false;
 	fire.ref = a_ref->GetHandle();
 	fire.root = root;
@@ -1048,14 +1175,22 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 	fire.kind = 0;
 	bool kindFound = false;
 	for (uint32_t k = 0; k < kinds.size(); k++) {
-		if (kinds[k].isSmall == fire.tooSmall && (kinds[k].isSmall || kinds[k].line == hearth)) {
+		if (!kinds[k].translated && kinds[k].isSmall == fire.tooSmall && (kinds[k].isSmall || kinds[k].line == hearth)) {
 			fire.kind = k;
 			kindFound = true;
 			break;
 		}
 	}
-	if (!kindFound && fire.tooSmall)
-		fire.kind = UINT32_MAX;  // no small kind installed: keeps its cards
+	// no kind of its own sort: a large fire takes any baked large kind; none (or a torch) keeps its cards unless its table row
+	// has a translated look (the translated kind has no frames to measure a fire with)
+	for (uint32_t k = 0; !kindFound && !fire.tooSmall && k < kinds.size(); k++) {
+		if (!kinds[k].translated && !kinds[k].isSmall) {
+			fire.kind = k;
+			kindFound = true;
+		}
+	}
+	if (!kindFound)
+		fire.kind = UINT32_MAX;
 	// where it burns: its table row through its own transform, else measured from its cards - either way once, here
 	fire.volumes.clear();
 	fire.suppressed = false;
@@ -1455,6 +1590,27 @@ void VolumetricFire::DrawFires()
 		rect.bottom = static_cast<LONG>(std::ceil((0.5f - std::clamp(smin.y, -1.0f, 1.0f) * 0.5f) * dyn.y));
 		return true;
 	};
+	// a translated fire's textures, read off its own cards' materials (the game keeps them loaded with the mesh): t4..t7 = the
+	// main card's texture and palette, the second card's (the main card's again when it has none: weight 0, never sampled)
+	auto lookTextures = [](const Tracked& a_fire, ID3D11ShaderResourceView* a_out[4]) {
+		auto srv = [](const RE::NiPointer<RE::NiSourceTexture>& a_tex) -> ID3D11ShaderResourceView* {
+			return a_tex && a_tex->rendererTexture ? a_tex->rendererTexture->resourceView : nullptr;
+		};
+		for (int i = 0; i < 2; i++) {
+			a_out[2 * i] = a_out[2 * i + 1] = nullptr;
+			auto geom = i < a_fire.lookLayers && a_fire.lookShape[i] ? a_fire.lookShape[i]->AsGeometry() : nullptr;
+			auto prop = geom ? geom->GetGeometryRuntimeData().shaderProperty.get() : nullptr;
+			auto effect = prop ? netimmerse_cast<RE::BSEffectShaderProperty*>(prop) : nullptr;
+			auto material = effect ? static_cast<RE::BSEffectShaderMaterial*>(effect->GetMaterial()) : nullptr;
+			if (material) {
+				a_out[2 * i] = srv(material->sourceTexture);
+				a_out[2 * i + 1] = srv(material->greyscaleTexture);
+			}
+		}
+		if (!a_out[2] || !a_out[3])
+			a_out[2] = a_out[0], a_out[3] = a_out[1];
+		return a_out[0] && a_out[1];
+	};
 	std::vector<Draw> draws;
 	// which fires are drawn: the nearest, up to Max Fires (Max Torches) and Max Volumes copies. A fire drawn now counts as
 	// kKeepBand nearer, so another must be clearly nearer to take its place, and a fire changes side only after
@@ -1493,9 +1649,12 @@ void VolumetricFire::DrawFires()
 			logger::info("[VolumetricFire] fire {:08X} {}: {:.0f} units away ({} volume(s); nearest {} of {} volumes wanted)", fid,
 				st.drawn ? "drawn again" : "keeps its mesh flames", u.distance, n, volumesWanted, settings.MaxVolumes);
 		// a kind whose frames are not resident yet (its load is running) keeps the mesh flames until they are
+		// (a translated fire: while its own cards' textures are there to sample)
 		bool draw = st.drawn;
-		for (size_t i = 0; draw && i < u.draws.size(); i++)
-			draw = KindReady(u.draws[i].kind);
+		for (size_t i = 0; draw && i < u.draws.size(); i++) {
+			ID3D11ShaderResourceView* look[4]{};
+			draw = KindReady(u.draws[i].kind) && (!kinds[u.draws[i].kind].translated || (translatedPS && lookTextures(*u.draws[i].fire, look)));
+		}
 		if (draw) {
 			draws.insert(draws.end(), u.draws.begin(), u.draws.end());
 			if (!u.isSmall)
@@ -1606,9 +1765,74 @@ void VolumetricFire::DrawFires()
 	bool anyDrawn = false;
 	D3D11_RECT drawnRect{ LONG_MAX, LONG_MAX, LONG_MIN, LONG_MIN };  // around every march: the composite runs only there
 	for (auto& m : marches) {
-		if (m.kind >= kinds.size() || kinds[m.kind].frames.empty())
+		if (m.kind >= kinds.size() || (!kinds[m.kind].translated && kinds[m.kind].frames.empty()))
 			continue;
 		const auto& kind = kinds[m.kind];
+		if (kind.translated) {
+			// the fire's own flame card(s) as the volume (TranslatedPS): one copy, in its own box
+			const auto& d0 = *m.copies.front();
+			const Tracked& f = *d0.fire;
+			ID3D11ShaderResourceView* look[4]{};
+			if (!translatedPS || f.lookLayers < 1 || !lookTextures(f, look))
+				continue;
+			FireCB data{};
+			const float c0 = std::cos(d0.yaw), s0 = std::sin(d0.yaw);
+			data.BoxCenter = { d0.bottom.x - eye.x, d0.bottom.y - eye.y, d0.bottom.z - eye.z, c0 };
+			data.BoxSize = { d0.size.x, d0.size.y, d0.size.z, s0 };
+			data.Screen = { target.x, target.y, 1.0f / target.x, 1.0f / target.y };
+			const bool second = f.lookLayers > 1 && look[2] != look[0];
+			// a layer's values: P[slot] window, +1 alpha ramp, +2 red ramp, +3 loop position / mult / aspect / atlas, +4 base / weight
+			auto layer = [&](int a_i, int a_slot, float a_weight) {
+				const auto& lk = f.look[a_i];
+				const double loop = (clockSeconds + d0.phase) / lk.period + 0.29 * a_i;
+				data.P[a_slot] = lk.window;
+				data.P[a_slot + 1] = lk.alpha;
+				data.P[a_slot + 2] = lk.red;
+				data.P[a_slot + 3] = { static_cast<float>(loop - std::floor(loop)), lk.mult, lk.aspect, lk.particles ? 1.0f : 0.0f };
+				data.P[a_slot + 4] = { lk.baseRed, lk.baseAlpha, a_weight * d0.gain, 0.0f };
+			};
+			layer(0, 0, 1.0f);
+			if (second)
+				layer(1, 5, kind.secondWeight);
+			// Intensity scales the translated look as it does the baked one (its default is 1x)
+			const float intensity = settings.Intensity / 0.19f;
+			data.P[10] = { kind.translatedLook.x * intensity, kind.translatedLook.y * settings.FlameOpacity,
+				kind.translatedLook.z * settings.FlameOpacity * settings.DarkShading, kind.translatedLook.w };
+			// across the card: horizontal, toward the camera's right as it looks at the fire (the game turns its cards to the camera)
+			float2 toBox{ d0.bottom.x - eye.x, d0.bottom.y - eye.y };
+			const float toBoxLength = std::max(std::sqrt(toBox.x * toBox.x + toBox.y * toBox.y), 1e-3f);
+			data.Grad[0] = { toBox.y / toBoxLength, -toBox.x / toBoxLength, settings.Highlight, 0.0f };
+			D3D11_RECT rect{};
+			if (!screenRect(data.BoxCenter, d0.size, c0, s0, rect))
+				continue;
+			const float share = static_cast<float>((rect.right - rect.left) * (rect.bottom - rect.top)) / std::max(dyn.x * dyn.y, 1.0f);
+			const float stepScale = std::clamp(std::sqrt(share / kCloseShare), 1.0f, kCloseStepMax);
+			if (stepScale > 1.0f && closeLogged.insert(m.fireId).second)
+				logger::info("[VolumetricFire] fire {:08X}: a copy's box covers {:.2f} of the screen, marched at {:.1f}x the step", m.fireId, share, stepScale);
+			// the card is extruded along the view: the step need only follow the round envelope and the height (a twelfth of the
+			// flame's half-width at Medium)
+			const float dt = std::max(0.5f * d0.size.x * kStepVox[std::clamp(settings.Quality, 0, 3)] / 15.0f * stepScale, 0.5f);
+			const float diagonal = std::sqrt(d0.size.x * d0.size.x + d0.size.y * d0.size.y + d0.size.z * d0.size.z);
+			data.P[11] = { 0.0f, half ? 2.0f : 1.0f, dt, std::clamp(diagonal / dt + 8.0f, 16.0f, 256.0f) };
+			data.Misc = { 0.0f, 0.0f, 0.0f, static_cast<float>(globals::state->frameCount % 64u) };
+			fireCB->Update(data);
+			drawnRect = { std::min(drawnRect.left, rect.left), std::min(drawnRect.top, rect.top), std::max(drawnRect.right, rect.right), std::max(drawnRect.bottom, rect.bottom) };
+			if (half)
+				rect = { rect.left / 2, rect.top / 2, (rect.right + 1) / 2, (rect.bottom + 1) / 2 };
+			context->RSSetScissorRects(1, &rect);
+			context->PSSetShader(translatedPS.get(), nullptr, 0);
+			ID3D11SamplerState* samplers[2]{ volumeSampler.get(), cardSampler.get() };
+			context->PSSetSamplers(0, 2, samplers);
+			context->PSSetShaderResources(0, 1, &depthSRV);
+			context->PSSetShaderResources(4, 4, look);
+			context->Draw(3, 0);
+			ID3D11ShaderResourceView* none[4]{};
+			context->PSSetShaderResources(4, 4, none);
+			context->PSSetShader(firePS.get(), nullptr, 0);
+			drawnLastFrame++;
+			anyDrawn = true;
+			continue;
+		}
 		// the two frames either side of this moment and the blend between them (the data keeps every other simulated frame)
 		const double t = (clockSeconds * m.speed + m.phase) * kind.fps;
 		const uint32_t count = static_cast<uint32_t>(kind.frames.size());

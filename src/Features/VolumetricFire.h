@@ -24,6 +24,11 @@
  * are hidden while the volume draws in their place, and shown again beyond the draw distance, so distant fires keep the
  * mesh's own flames. The volumes are marched after the deferred composite, against the scene depth, and blended into the
  * HDR main target (emission added, the scene behind dimmed by the smoke) before upscaling and post-processing.
+ *
+ * The translated look (the default, with the Translated kind installed): a table row's "look" is the mesh's own flame card -
+ * its texture, palette, texture window, scroll and vertex colour ramps, read offline - and the volume is that card extruded
+ * toward the camera inside a round, tapering envelope, sampling the textures the game already has loaded for the card, so
+ * each fire keeps its own flame (vanilla, Embers XD, any mod's) and needs no frames.
  */
 struct VolumetricFire : Feature
 {
@@ -78,6 +83,9 @@ struct VolumetricFire : Feature
 		// finer quality counts more) - the nearest fires first, the rest keep their mesh flames
 		int MaxVolumes = 32;
 		bool HalfResolution = true;  // march at half resolution, then a depth-aware upsample onto the scene
+		// draw each fire's OWN flame as a volume (its cards' texture, palette, colour ramps and scroll, from FireMeshes.json)
+		// instead of a baked fire kind; needs the Translated kind (Translated\Translated.json) in the fire data
+		bool Translated = true;
 	} settings;
 
 	// one fire kind: its look from Data\Shaders\VolumetricFire\<Kind>\<Kind>.json (read at start), its frames loaded on demand
@@ -114,6 +122,11 @@ struct VolumetricFire : Feature
 		// the plain look ("plainLook" in the kind's json): the baked fire's own math as its source renderer draws it - no top
 		// fade, cool tint or fade, hot core, highlight limit or card tint; its look values are calibrated for exactly that
 		bool plain = false;
+		// the translated kind ("translated": true): no frames - each fire's own flame cards are drawn as the volume (TranslatedPS)
+		// with these values: emission, absorption, cool absorption, the envelope's taper; and the second card layer's weight
+		bool translated = false;
+		float4 translatedLook{ 2.2f, 1.6f, 2.0f, 0.65f };
+		float secondWeight = 0.3f;
 	};
 
 	static constexpr int kMaxCopies = 12;  // copies of one fire marched together (the shader's kMaxCopies)
@@ -135,6 +148,20 @@ struct VolumetricFire : Feature
 		float4 CopyC[kMaxCopies];
 	};
 	STATIC_ASSERT_ALIGNAS_16(FireCB);
+
+	// a flame card's look, read offline from the mesh (tools/translate_look.py): what the translated mode draws as the volume
+	struct LookLayer
+	{
+		std::string texture, palette;             // the card's flame texture and palette (lower case, as the material names them)
+		float4 window{ 0.0f, 1.0f, 0.0f, 1.0f };  // u0, u1, v0, v1: the texture window one card shows
+		float period = 4.267f;                    // seconds: the V scroll's loop (negative: scrolls the other way)
+		float4 alpha{ 1.0f, 1.0f, 0.8f, 0.0f };   // vertex alpha at 0, 1/3, 2/3, 1 of the card's height
+		float4 red{ 0.3f, 0.2f, 0.1f, 0.0f };     // vertex red at those heights
+		float aspect = 0.8f;                      // the card's width over its height
+		float mult = 1.0f;                        // emissive multiple
+		float baseRed = 1.0f, baseAlpha = 1.0f;   // the material's base colour: red indexes the palette's colour row, alpha its alpha row
+		bool particles = false;                   // a particle flame's 4 x 2 atlas: its tiles in turn
+	};
 
 	// a fire reference found near the camera: its flame cards (found from the cards themselves - effect-shader geometry with
 	// a known flame texture, or a palette-mapped scrolling card named as a flame - never from a list of meshes) and the
@@ -182,6 +209,11 @@ struct VolumetricFire : Feature
 		RE::NiPoint3 centre{};    // the volumes' middle: the fire's distance
 		bool suppressed = false;  // its table row says another reference draws this fire: its flames are hidden, nothing drawn
 		bool torch = false;       // a torch: its own distance and budget
+		// the translated look (its table row's) and the shapes whose materials hold each layer's textures (observers, valid
+		// while Alive()); the second layer's shape (a heat-haze card) is hidden with the cards: it is part of the volume
+		LookLayer look[2];
+		int lookLayers = 0;
+		RE::NiAVObject* lookShape[2]{};
 	};
 
 	// FireMeshes.json: the volumes of a fire mesh in its own space (the reference's, before its scale) - the flames' bottom
@@ -202,6 +234,8 @@ struct VolumetricFire : Feature
 		std::string kind;          // the fire kind drawn (by name)
 		bool suppress = false;     // draw nothing: another reference on the same spot draws this fire
 		std::vector<TableVolume> volumes;
+		LookLayer look[2];   // the translated look: the main flame card and the second card (the haze / glow under it)
+		int lookLayers = 0;  // 0 = no look (only a baked kind can draw it)
 	};
 
 	// the detection data (Data/Shaders/VolumetricFire/Detection.ini, optional): new fire meshes need no per-mod patch
@@ -261,6 +295,8 @@ struct VolumetricFire : Feature
 	winrt::com_ptr<ID3D11VertexShader> fireVS = nullptr;
 	winrt::com_ptr<ID3D11PixelShader> firePS = nullptr;
 	winrt::com_ptr<ID3D11PixelShader> compositePS = nullptr;     // the half-resolution fires onto the scene
+	winrt::com_ptr<ID3D11PixelShader> translatedPS = nullptr;    // the translated look: a fire's own flame card as the volume
+	winrt::com_ptr<ID3D11SamplerState> cardSampler = nullptr;    // the cards' textures: wrapped (they scroll)
 	winrt::com_ptr<ID3D11BlendState> accumulateState = nullptr;  // into the fire target: light added, transmittance multiplied
 	winrt::com_ptr<ID3D11Texture2D> fireTexture = nullptr;       // the fires at half resolution: rgb light, a transmittance
 	winrt::com_ptr<ID3D11RenderTargetView> fireRTV = nullptr;

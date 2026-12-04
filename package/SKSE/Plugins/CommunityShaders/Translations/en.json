@@ -4526,6 +4526,8 @@
     "feature.volumetric_fire.size": "Size",
     "feature.volumetric_fire.small_distance": "Torch Distance",
     "feature.volumetric_fire.top_fade": "Top Fade",
+    "feature.volumetric_fire.translated": "Each Fire's Own Flame",
+    "feature.volumetric_fire.translated_tip": "Draw each fire's own flame (its mesh's flame texture, colours and motion) as the volume. Off: a baked fire from the fire data is drawn for every fire.",
     "feature.volumetric_lighting.description": "Volumetric Lighting creates realistic light scattering effects through fog, dust, and atmospheric particles.\nThis adds dramatic god rays and atmospheric depth to both interior and exterior environments.",
     "feature.volumetric_lighting.enable_exteriors": "Enable Volumetric Lighting in Exteriors",
     "feature.volumetric_lighting.enable_interiors": "Enable Volumetric Lighting in Interiors",
