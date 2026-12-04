@@ -21,6 +21,7 @@ from .stage import load_manifest
 DISPLAY_TWEAKS_FILE = "SSEDisplayTweaks_custom.ini"
 DISPLAY_TWEAKS_UNCAPPED = "[Render]\nEnableVSync=false\nEnableTearing=true\nFramerateLimit=0\n"
 SETTINGS_USER = Path("SKSE/Plugins/CommunityShaders/SettingsUser.json")
+LAB_SHADER_STORE_MB = 16384
 STEAM_EXE = "steam.exe"
 CRASH_DUMP_EXE = "CommunityShadersCrashDump.exe"
 
@@ -433,9 +434,12 @@ def prepare_slot(paths, lab, slot, stage, stage_mod, contract, harness, command,
         log("Uncapped: SSE Display Tweaks' vsync and limiter off for this run")
     for name in harness.get("data_files", []):
         copy_data_files(slot, name, log)
-    if harness["saved_settings"]:
-        write_saved_settings(slot, harness["saved_settings"], log)
-    lab_mod.prepare_cache(lab, slot, harness["shader_cache"] == "cold", log=log)
+    # The shader store's size limit: a stage's cache holds every graph mode's shaders, more than the default 4 GB. A config's
+    # [saved_settings] can still set its own.
+    saved = {"Advanced": {"Shader Store Max MB": LAB_SHADER_STORE_MB}}
+    deep_merge(saved, copy.deepcopy(harness["saved_settings"] or {}))
+    write_saved_settings(slot, saved, log)
+    lab_mod.prepare_cache(lab, slot, stage, harness["shader_cache"] == "cold", log=log)
     save = lab_mod.write_home(paths, slot, contract, harness["prefs_ini"], plugins_off, set_ini_values, log=log,
                                plugins_on=plugins_on)
     log(f"Slot {slot.number}: home ready, save {save}" + (f"; plugins off: {', '.join(plugins_off)}" if plugins_off else ""))

@@ -38,7 +38,7 @@ check-schema [<CommunityShaders-Switches.json>]
 - **sweep** runs the base, then one run per varied key: on (`on-one`) or off (`off-one`). It prints an outcome table.
 - **compare** shows two runs' outcomes, config differences, milestone times and error kinds. It diffs their common shots (`shotdiff.py`) and memory (`compare.py`, when both runs have `CS-AB-memory.csv`). Both also run alone: `python tools/cs-test/shotdiff.py a.png b.png [diff.png]`, `python tools/cs-test/compare.py <run>...`.
 - **ref** keeps and checks reference shots (see Reference shots).
-- **status** shows the lab's locks, the runs in its slots with their game PIDs and logs, and the shared shader cache's generation. It changes nothing.
+- **status** shows the lab's locks, the runs in its slots with their game PIDs and logs, and each stage's shader cache generation. It changes nothing.
 - **hold** and **roster**: see Sharing the lab.
 - **restore** puts back the CS mod the old MO2 harness left swapped in `modlist.txt` (its `state.json`). Lab runs change nothing outside the lab.
 - **schema** copies the game's switch dump (by default the newest run folder's) to `switches.json`, the schema, and lists what changed. It refuses a dump made with DCLF off.
@@ -470,10 +470,14 @@ Each game runs from a lab slot, so several run at once (the idea comes from Ocul
   `build.cs_off_s` seconds (default 60) after the lab helper's data-loaded (Start On Save loads the save meanwhile), then the
   harness stops it. It ends `crashed` when the game exits first and `never-loaded` without data-loaded. `--stage` still names a
   stage (for the run's name and lock); its files are not used: `run compat-menus --stage nfg --set build.cs_off=true`.
-- `ShaderCache\`: the shared shader cache. Every slot has its own copy in `Data\ShaderCache`, because the shader store allows one
-  writer per folder and each game rewrites its pipeline cache whole. A run starts from the shared one, and a run that ends cleanly
-  puts its copy back, unless another run did so after it started (the log says "not kept"). The first run seeds it from MO2's
-  `overwrite\ShaderCache`. `build.shader_cache = cold` empties the slot's copy and keeps nothing.
+- `ShaderCaches\<stage>\`: each stage's shared shader cache (`<stage>.json` beside it holds its generation). Stages built from
+  different sources compile different shaders, so they don't share one. Every slot has its own copy in `Data\ShaderCache`,
+  because the shader store allows one writer per folder and each game rewrites its pipeline cache whole. A run starts from its
+  stage's shared cache, and a run that ends cleanly puts its copy back, unless another run on the same stage did so after it
+  started (the log says "not kept"). A new stage's cache starts as a copy of `ShaderCache\` (the first shared cache, else MO2's
+  `overwrite\ShaderCache`). Lab slots set the shader store's limit to 16 GB (`LAB_SHADER_STORE_MB`), because one cache holds
+  every graph mode's shaders; a config's `[saved_settings]` can set its own. `build.shader_cache = cold` empties the slot's
+  copy and keeps nothing.
   `build.shader_cache = private` starts from the shared one and keeps nothing, so a run can make its shaders cold without
   touching the shared cache: with `--set 'saved_settings.Advanced={"Shader Defines"="CS_COLD_SALT=<n>"}'` (a new `<n>` each run),
   every engine shader and DCLF stage misses the store, but the ORG setup and graph programs stay warm.

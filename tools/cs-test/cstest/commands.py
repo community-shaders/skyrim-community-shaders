@@ -236,7 +236,8 @@ def status(paths, log=print):
     for active in lab_mod.active_runs(paths):
         games = procs.pids_of(lab.slot(active["slot"]).exe)
         log(f"Run {active['run_id']} in slot {active['slot']} (PID {active['pid']}); game {', '.join(map(str, games)) or 'not running'}; log {active['log']}")
-    log(f"Shader cache: generation {lab_mod.cache_generation(lab)} at {lab.cache}")
+    for state in sorted(lab.caches.glob("*.json")):
+        log(f"Shader cache of stage {state.stem}: generation {lab_mod.cache_generation(lab, state.stem)} at {lab.caches / state.stem}")
     if paths.modlist.exists():
         state = mo2.get_state(paths)
         if state["originalMod"]:

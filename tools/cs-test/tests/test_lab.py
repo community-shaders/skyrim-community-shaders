@@ -186,34 +186,54 @@ def test_shader_cache_seed_merge_and_conflict(fake):
     a, b = lab.slot(0), lab.slot(1)
     for slot in (a, b):
         slot.data.mkdir(parents=True, exist_ok=True)
-        lab_mod.prepare_cache(lab, slot, cold=False, log=lambda *_: None)
-    assert (a.cache / "v3" / "index.a").read_text() == "original" and lab_mod.cache_generation(lab) == 1
+        lab_mod.prepare_cache(lab, slot, "s1", cold=False, log=lambda *_: None)
+    assert (a.cache / "v3" / "index.a").read_text() == "original" and lab_mod.cache_generation(lab, "s1") == 1
     # Slot 0 compiles something and ends cleanly: its cache is the shared one now.
     (a.cache / "v3" / "packs").mkdir()
     (a.cache / "v3" / "packs" / "00000001.pack").write_text("new")
     lab_mod.merge_cache(lab, a, clean=True, log=lambda *_: None)
-    assert lab_mod.cache_generation(lab) == 2 and (lab.cache / "v3" / "packs" / "00000001.pack").exists()
+    assert lab_mod.cache_generation(lab, "s1") == 2 and (lab.stage_cache("s1")[0] / "v3" / "packs" / "00000001.pack").exists()
     # Slot 1 started from generation 1: its cache is not kept, and its next run starts from generation 2.
     messages = []
     lab_mod.merge_cache(lab, b, clean=True, log=messages.append)
     assert "not kept" in messages[0] and b.state()["cache"] == -1
-    lab_mod.prepare_cache(lab, b, cold=False, log=lambda *_: None)
+    lab_mod.prepare_cache(lab, b, "s1", cold=False, log=lambda *_: None)
     assert (b.cache / "v3" / "packs" / "00000001.pack").read_text() == "new"
     # MO2's cache was only read.
     assert not (fake.overwrite / "ShaderCache" / "v3" / "packs").exists()
+
+
+def test_stages_keep_separate_caches(fake):
+    lab = lab_mod.Lab(fake)
+    a, b = lab.slot(0), lab.slot(1)
+    for slot in (a, b):
+        slot.data.mkdir(parents=True, exist_ok=True)
+    lab_mod.prepare_cache(lab, a, "s1", cold=False, log=lambda *_: None)
+    lab_mod.prepare_cache(lab, b, "s2", cold=False, log=lambda *_: None)
+    # Both stages start from MO2's cache; each run's work goes back to its own stage only.
+    for slot, text in ((a, "one"), (b, "two")):
+        (slot.cache / "v3" / "packs").mkdir()
+        (slot.cache / "v3" / "packs" / "00000001.pack").write_text(text)
+        lab_mod.merge_cache(lab, slot, clean=True, log=lambda *_: None)
+    assert lab_mod.cache_generation(lab, "s1") == 2 and lab_mod.cache_generation(lab, "s2") == 2
+    assert (lab.stage_cache("s1")[0] / "v3" / "packs" / "00000001.pack").read_text() == "one"
+    assert (lab.stage_cache("s2")[0] / "v3" / "packs" / "00000001.pack").read_text() == "two"
+    # A slot that moves to another stage takes that stage's cache.
+    lab_mod.prepare_cache(lab, a, "s2", cold=False, log=lambda *_: None)
+    assert (a.cache / "v3" / "packs" / "00000001.pack").read_text() == "two"
 
 
 def test_a_killed_or_cold_run_keeps_nothing(fake):
     lab = lab_mod.Lab(fake)
     slot = lab.slot(0)
     slot.data.mkdir(parents=True)
-    lab_mod.prepare_cache(lab, slot, cold=False, log=lambda *_: None)
+    lab_mod.prepare_cache(lab, slot, "s1", cold=False, log=lambda *_: None)
     lab_mod.merge_cache(lab, slot, clean=False, log=lambda *_: None)
-    assert slot.state()["cache"] == -1 and lab_mod.cache_generation(lab) == 1
-    lab_mod.prepare_cache(lab, slot, cold=True, log=lambda *_: None)
+    assert slot.state()["cache"] == -1 and lab_mod.cache_generation(lab, "s1") == 1
+    lab_mod.prepare_cache(lab, slot, "s1", cold=True, log=lambda *_: None)
     assert not slot.cache.exists()
     lab_mod.merge_cache(lab, slot, clean=True, log=lambda *_: None)
-    assert lab_mod.cache_generation(lab) == 1
+    assert lab_mod.cache_generation(lab, "s1") == 1
 
 
 def test_mods_on_go_on_top_for_the_run(fake):

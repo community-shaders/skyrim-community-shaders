@@ -3,11 +3,12 @@
 The lab folder (D:\\CSLab) sits on the game's volume, so the game's files hard-link into it:
 
     mods/<mod>/        copies of the MO2 mods that live on another volume; mods/_overwrite/ is MO2's overwrite folder
-    ShaderCache/       the shared shader cache; ShaderCache.json holds its generation
+    ShaderCache/       the first shared shader cache; it seeds each stage's cache
+    ShaderCaches/<stage>/  a stage's shared shader cache; <stage>.json beside it holds its generation
     slots/<n>/game/    a slot's game folder: the game folder's own files, and Data built from the layers
     slots/<n>/home/    the slot's Documents and local AppData: INIs, plugins.txt, the save, the SKSE logs
     slots/<n>/manifest.json   what each file in the slot's Data came from
-    slots/<n>/slot.json       the shader cache generation it holds, and its last game's PID
+    slots/<n>/slot.json       the stage cache and generation it holds, and its last game's PID
 
 Data is MO2's view of the game: the game's own Data, then each enabled mod by priority, then the staged build, then
 overwrite. Every CS mod in the mod list is left out but the staged one. A file the game or a plugin may write is copied
@@ -193,11 +194,15 @@ class Lab:
         self.root = Path(paths.lab)
         self.mirrors = self.root / "mods"
         self.cache = self.root / "ShaderCache"
-        self.cache_state = self.root / "ShaderCache.json"
+        self.caches = self.root / "ShaderCaches"
         self.locks = paths.locks
 
     def slot(self, number):
         return Slot(self.root, number)
+
+    def stage_cache(self, stage):
+        """A stage's shared shader cache and the file that holds its generation."""
+        return self.caches / stage, self.caches / f"{stage}.json"
 
     def lock(self, name, command=""):
         return locks.Lock(self.locks / f"{name}.lock", command)
@@ -500,71 +505,82 @@ def write_home(paths, slot, contract, prefs, plugins_off, set_ini_values, log=pr
 
 
 # The shader cache. The store keeps one writer per folder (a named mutex from the folder's path), and every game rewrites its
-# pipeline cache whole, so two games never share a folder. Each slot has its own copy. The shared one is the newest a run
-# finished with: a run starts from it and, ending cleanly, puts its copy back when no other run did so meanwhile.
+# pipeline cache whole, so two games never share a folder. Each slot has its own copy. Each stage has its own shared cache:
+# stages built from different sources compile different shaders, and one shared cache made their runs replace each other's
+# work. A stage's shared cache is the newest a run on that stage finished with: a run starts from it and, ending cleanly,
+# puts its copy back when no other run on the stage did so meanwhile. A new stage's cache starts as a copy of the first
+# shared cache (ShaderCache), so only its own changes compile.
 
-def cache_generation(lab):
+def cache_generation(lab, stage):
+    _, state = lab.stage_cache(stage)
     try:
-        return json.loads(lab.cache_state.read_text(encoding="utf-8"))["generation"]
+        return json.loads(state.read_text(encoding="utf-8"))["generation"]
     except (OSError, ValueError, KeyError):
         return 0
 
 
-def prepare_cache(lab, slot, cold, log=print):
-    """Before a run: the slot's cache from the shared one (or empty for a cold run)."""
+def prepare_cache(lab, slot, stage, cold, log=print):
+    """Before a run: the slot's cache from the stage's shared one (or empty for a cold run)."""
     if cold:
         if slot.cache.exists():
             shutil.rmtree(slot.cache)
-        slot.set_state(cache=-1)
+        slot.set_state(cache=-1, cache_stage=None)
         log(f"Slot {slot.number}: empty shader cache for this run (build.shader_cache = cold)")
         return
+    shared, state = lab.stage_cache(stage)
     lock = lab.lock("cache", f"slot {slot.number} cache")
     lock.acquire(600, log=log)
     try:
-        generation = cache_generation(lab)
+        generation = cache_generation(lab, stage)
         if generation == 0:
-            seed = lab.paths.overwrite / "ShaderCache"
-            log(f"Making the lab's shared shader cache from {seed}")
+            seed = lab.cache if lab.cache.exists() else lab.paths.overwrite / "ShaderCache"
+            log(f"Making stage {stage}'s shared shader cache from {seed}")
             started = time.monotonic()
-            mirror(seed, lab.cache, exclude=lambda _: False)
+            mirror(seed, shared, exclude=lambda _: False)
             generation = 1
-            locks.write_json(lab.cache_state, {"generation": generation})
+            locks.write_json(state, {"generation": generation})
             log(f"  {time.monotonic() - started:.1f} s")
-        if slot.state().get("cache") != generation:
+        held = slot.state()
+        if held.get("cache_stage") != stage or held.get("cache") != generation:
             started = time.monotonic()
-            copied_n, deleted = mirror(lab.cache, slot.cache, exclude=lambda _: False)
-            slot.set_state(cache=generation)
-            log(f"Slot {slot.number}: shader cache from the shared one (generation {generation}): {copied_n} files copied, {deleted} deleted, "
-                f"in {time.monotonic() - started:.1f} s")
+            copied_n, deleted = mirror(shared, slot.cache, exclude=lambda _: False)
+            slot.set_state(cache=generation, cache_stage=stage)
+            log(f"Slot {slot.number}: shader cache from stage {stage}'s shared one (generation {generation}): {copied_n} files copied, "
+                f"{deleted} deleted, in {time.monotonic() - started:.1f} s")
     finally:
         lock.release()
 
 
 def merge_cache(lab, slot, clean, log=print):
-    """After a run: the slot's cache becomes the shared one, if the run ended cleanly and no other run's cache went in since it
-    started. A killed game may have left a pipeline cache half written, so its slot starts from the shared one next time."""
-    held = slot.state().get("cache")
-    if held is None or held < 0:
+    """After a run: the slot's cache becomes its stage's shared one, if the run ended cleanly and no other run on the stage put
+    its cache back since this one started. A killed game may have left a pipeline cache half written, so its slot starts from
+    the shared one next time."""
+    held_state = slot.state()
+    held = held_state.get("cache")
+    stage = held_state.get("cache_stage")
+    if held is None or held < 0 or not stage:
         return
     if not clean:
         slot.set_state(cache=-1)
         return
+    shared, state = lab.stage_cache(stage)
     lock = lab.lock("cache", f"slot {slot.number} cache")
     lock.acquire(600, log=log)
     try:
-        generation = cache_generation(lab)
+        generation = cache_generation(lab, stage)
         if held != generation:
-            log(f"Shader cache: slot {slot.number}'s not kept: another run's (generation {generation}) went in after this run started from {held}")
+            log(f"Shader cache: slot {slot.number}'s not kept: another run on stage {stage} (generation {generation}) went in after "
+                f"this run started from {held}")
             slot.set_state(cache=-1)
             return
         started = time.monotonic()
         # A .tmp file is a save the game did not finish (its pipeline caches write one and rename it into place).
-        copied_n, deleted = mirror(slot.cache, lab.cache, exclude=lambda rel: rel.endswith(".tmp"))
+        copied_n, deleted = mirror(slot.cache, shared, exclude=lambda rel: rel.endswith(".tmp"))
         if copied_n or deleted:
             generation += 1
-            locks.write_json(lab.cache_state, {"generation": generation})
-            log(f"Shader cache: slot {slot.number}'s is the shared one now (generation {generation}): {copied_n} files copied, {deleted} deleted, "
-                f"in {time.monotonic() - started:.1f} s")
+            locks.write_json(state, {"generation": generation})
+            log(f"Shader cache: slot {slot.number}'s is stage {stage}'s shared one now (generation {generation}): {copied_n} files copied, "
+                f"{deleted} deleted, in {time.monotonic() - started:.1f} s")
         slot.set_state(cache=generation)
     finally:
         lock.release()
