@@ -1,3 +1,6 @@
+// How an engine ImageSpace draw or dispatch reaches a step: the effect scopes the hooks open, the shape the steps register for, and
+// each draw's native or captured route.
+
 #include "RenderGraph/Engine/ImageSpace/Draws.h"
 #include "RenderGraph/Engine/ImageSpace/StepSource.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
@@ -50,9 +53,9 @@ namespace RenderGraph::Engine::ImageSpace
 		}
 
 		/**
-		* @brief Whether the current effect's draw can be staged without the engine's (NativeSteps): a covered, eligible quad draw of a world,
-		* start or post chain step whose step is found from engine globals alone. Steps that read the engine's bound state to find their
-		* pass or inputs (lens flares, image-based flares, geometry and loaded-texture steps, menus) stay the capture's.
+		* @brief Why the current effect's draw stays the capture's, or null when it can be staged without the engine's (NativeSteps): a
+		* covered, eligible draw of a step. Geometry, loaded-texture and no-raster steps stay the capture's, except the lens flare sprites,
+		* the wading ripples and the tint masks, which the native path makes whole; so does the image-based flares' compute downsample.
 		*/
 		const char* NativeStepNow()
 		{

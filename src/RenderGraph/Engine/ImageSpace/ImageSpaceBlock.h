@@ -13,7 +13,7 @@ namespace RenderGraph::Engine::ImageSpace
 	/**
 	* @brief The game data the native post chain computes its ImageSpace effects from: the blended ImageSpace data, the effect
 	* selection the game decides (the end-of-frame slots), and the settings the formulas read. One function fills it
-	* (ReadGameInputs in NativePost.inl): native mode calls it in the snapshot capture, guest mode at today's read points.
+	* (ReadGameA and ReadGameB in NativePost.cpp): native mode calls it in the snapshot capture, guest mode at today's read points.
 	*/
 	struct GameInputs
 	{

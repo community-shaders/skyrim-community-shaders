@@ -1,3 +1,13 @@
+// The native post chain's deferred families: the reflections pass (SE 100428 / AE 107146), RenderSSAO's two calls (100520 / 107245)
+// and the water blend (100550 / 107285).
+//
+// Their containers are not called. CS reads the values the containers read, at the container's own hook, computes each step's rows
+// from them and stages the steps of the world steps' build (WorldSteps.cpp). Then it writes back the engine state the containers
+// leave behind. A container stays the engine's only when another mod hooks it (decision 4) or the world steps have no build yet.
+//
+// The globals are SE/AE pairs, matched in Ghidra by the order of their references in each SE/AE function pair (perf2-native.md).
+// SE is untested at runtime.
+
 #include "RenderGraph/Engine/ImageSpace/NativePost.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Core.h"

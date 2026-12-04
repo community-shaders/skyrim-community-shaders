@@ -1,3 +1,6 @@
+// The ImageSpace steps' core: the effects CS covers, how a step's pass is described (Spec) and made, its programs and states, and
+// the batches that open the passes a frame drew.
+
 #include "RenderGraph/Engine/ImageSpace/Core.h"
 #include "RenderGraph/Engine/ImageSpace/StepSource.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"

@@ -1,3 +1,10 @@
+// The start stage's water effects as CS passes, in graph mode.
+//
+// Main::RenderWaterEffects runs the displacement simulation, the flow copies and the underwater mask inside the start stage's window.
+// How many ripples, heightmap steps and flow copies a frame makes is the engine's late decision. So each is a set of
+// instances, all on, and the k-th draw of its kind is instance k. Unused instances stay closed in the run gate.
+// The heightmap steps' count is the engine's bound from its timer settings (HeightmapStepBound), part of the shape.
+
 #include "RenderGraph/Engine/ImageSpace/StartSteps.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Core.h"
@@ -31,13 +38,6 @@ namespace RenderGraph::Engine::ImageSpace
 {
 	namespace
 	{
-		// The start stage's water effects as CS passes, in graph mode. Included by ImageSpace.cpp after WorldSteps.cpp and ChainSteps.cpp.
-		//
-		// Main::RenderWaterEffects runs the displacement simulation, the flow copies and the underwater mask inside the start stage's window.
-		// How many ripples, heightmap steps and flow copies a frame makes is the engine's late decision. So each is a set of
-		// instances, all on, and the k-th draw of its kind is instance k. Unused instances stay closed in the run gate.
-		// The heightmap steps' count is the engine's bound from its timer settings (HeightmapStepBound), part of the shape.
-
 		/** @brief Instances of each repeated water step a frame. More in one frame is a mismatch. */
 		constexpr std::uint16_t kRippleInstances = 8;  // per target of the pair
 		constexpr std::uint16_t kFlowInstances = 32;

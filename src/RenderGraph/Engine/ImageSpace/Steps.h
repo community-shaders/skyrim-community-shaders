@@ -1,5 +1,10 @@
 #pragma once
 
+// Step groups: what the world, post chain, start and menu steps share. A step is one engine ImageSpace effect draw as a CS pass,
+// held by a CS stage. The engine's draw is withheld and its hook stages the constants for the pass; a native step stages rows CS
+// computed instead (StepSource.h).
+
+
 #include "RenderGraph/Engine/ImageSpace/Core.h"
 #include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
 #include "RenderGraph/Engine/ImageSpace/StepKeys.h"

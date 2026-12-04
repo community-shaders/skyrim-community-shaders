@@ -10,6 +10,10 @@
 
 namespace RenderGraph::Engine::ImageSpace
 {
+	/**
+	* @brief ImageSpace steps without the engine's draw: a covered draw is staged from rows computed from the engine's param, and the
+	* engine's Render returns at once. Steps NativeStepNow declines stay the capture's.
+	*/
 	namespace NativeSteps
 	{
 		/** @brief The PerFrame bytes a step reads (FrameBuffer, c0-c44). */

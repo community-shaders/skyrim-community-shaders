@@ -1,3 +1,17 @@
+// Screenshots in the graph modes: the vanilla screenshot (S24, decision 15) and a save's screenshot (S15).
+//
+// The vanilla screenshot takes the same route in native and guest mode, since neither has a CS pass for DrawFrame's copies from
+// kFRAMEBUFFER. The game side keeps its part on the game thread. PrintScreen's request is taken in the snapshot capture, before Main::DrawFrame
+// sees it, and the engine's own screenshot function (SE 35882 / AE 36853) runs there: it names the file, shows the HUD message,
+// moves iScreenShotIndex and saves the INI. Its one render call, Renderer::SaveRenderTargetToFile of kSCREENSHOT (0x4C), only
+// records the file. The capture mode (AE 36591) and Papyrus's TakeScreenshot call the same function. The snapshot carries the files,
+// and the render side has CS's Screenshot feature save the frame to each. So DrawFrame's two PrintScreen copies never run.
+//
+// A save's screenshot: the save request pump asks for it through the manager's +0x211. The capture takes it as a count, the render
+// side's end-of-frame effects copy the frame into kSAVE_GAME_SCREENSHOT and report the count back, and a later capture completes the
+// request as the engine's end-of-frame effects did (+0x211 cleared, +0x218 the frame counter). Main::DrawFrame's handshake then
+// marks it ready and the pump writes the save. Native only: guest's end-of-frame effects complete the request at render.
+
 #include "RenderGraph/Engine/ImageSpace/NativePost.h"
 #include "RenderGraph/Engine/ImageSpace/Core.h"
 #include "RenderGraph/Engine/ImageSpace/Draws.h"

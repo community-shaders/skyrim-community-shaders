@@ -1,3 +1,6 @@
+// ImageSpace steps without the engine's draw: a covered draw is staged from rows computed from the engine's param, and the engine's
+// Render returns at once. Steps NativeStepNow declines stay the capture's.
+
 #include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Core.h"

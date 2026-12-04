@@ -1,3 +1,5 @@
+// The menu and loading screen composites as CS passes (MenuSteps.h).
+
 #include "RenderGraph/Engine/ImageSpace/MenuSteps.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Core.h"

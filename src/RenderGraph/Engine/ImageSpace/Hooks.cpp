@@ -1,3 +1,5 @@
+// The engine functions ImageSpace detours in graph mode, and the check for other mods' hooks on them.
+
 #include "RenderGraph/Engine/ImageSpace/Hooks.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
 #include "RenderGraph/Engine/ImageSpace/Core.h"

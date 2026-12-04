@@ -1,3 +1,6 @@
+// Native's water work as start steps: the displacement simulation, the flow copies and the underwater mask the game side planned
+// (Native/WaterEffects.h), staged with CS's rows and no engine call.
+
 #include "RenderGraph/Engine/ImageSpace/NativePost.h"
 #include "RenderGraph/Engine/ImageSpace/StepSource.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"

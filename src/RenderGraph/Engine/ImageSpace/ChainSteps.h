@@ -17,6 +17,7 @@
 
 namespace RenderGraph::Engine::ImageSpace
 {
+	/** @brief Groups a frame's description turns on or off together. */
 	namespace ChainGroup
 	{
 		inline constexpr std::uint8_t kComposite = 0;
@@ -121,6 +122,7 @@ namespace RenderGraph::Engine::ImageSpace
 
 	inline constexpr std::array<std::string_view, 2> kAdaptedIds{ "ImageSpace::AdaptedLuminance0", "ImageSpace::AdaptedLuminance1" };
 
+	/** @brief Setup. The kept chain textures, the adapted pair published once, and the three clients declared on their variables. */
 	void DeclareChainSteps();
 
 	/** @brief The bloom's bright passes and blurs by radius index (3 to 15 pixels). */

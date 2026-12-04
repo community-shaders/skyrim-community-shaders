@@ -1,3 +1,10 @@
+// Native's lens flares (the engine's gather, SE 100274 / AE 106988, and its parts: AE 0x1414c2a90 the visible flares and their history
+// slots, 0x1414c33b0 a flare's screen position and fade, 0x1414c3810 a sprite's constants), computed by CS and staged as the lens flare
+// steps with no engine call. The game inputs come from the snapshot's ImageSpace block; the lights from the shadow light set the native
+// caster selection made (Shadows/Native/LightSet.h): each kept light with lens flare data, as values. A flare's history (how many frames
+// in a row it was seen, and its texel in kLENSFLAREVIS) is kept per light here, by render frame, where the engine kept it in the light
+// and counted game frames.
+
 #include "RenderGraph/Engine/ImageSpace/NativePost.h"
 #include "RenderGraph/Engine/ImageSpace/StepSource.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"

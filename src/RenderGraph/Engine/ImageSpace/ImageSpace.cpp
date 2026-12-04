@@ -1,3 +1,5 @@
+// ImageSpace's entry points (ImageSpace.h).
+
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
 #include "RenderGraph/Engine/ImageSpace/StepSource.h"
 #include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
@@ -87,7 +89,7 @@ namespace RenderGraph::Engine::ImageSpace
 			PublishFlowMap();
 			RaiseShape("ImageSpace::Setup, the flow map");
 		}
-			// The first revision registers the clients the engine is ready for, so the build is ready for the main menu.
+		// The first revision registers the clients the engine is ready for, so the build is ready for the main menu.
 		DeclareSteps();
 	}
 
@@ -121,7 +123,7 @@ namespace RenderGraph::Engine::ImageSpace
 		NativePost::RenderScreenshots();
 		if (!Usable())
 			return;
-			NoteWorldBegin();
+		NoteWorldBegin();
 		NativePost::ReadA();
 		// The engine makes its ImageSpace manager, effects and blend states after CS's setup, with no hook of ours. Until it has,
 		// each Begin raises the shape. Then the hooks raise what changes.
@@ -194,7 +196,7 @@ namespace RenderGraph::Engine::ImageSpace
 		return a_out.input && a_out.output;
 	}
 
-		void WorldPostProcess(std::uint32_t a_target, const std::function<void()>& a_engine)
+	void WorldPostProcess(std::uint32_t a_target, const std::function<void()>& a_engine)
 	{
 		// Native never enters the engine's body, unless another mod hooks it. Its steps' families decide themselves whether CS draws them.
 		// VL's render comes first: Main::Draw ran it before RenderPostProcess, whose reads take its activity, colour and targets.
