@@ -1383,7 +1383,6 @@ void VolumetricFire::DrawFires()
 	// far to near: each pass blends over the ones behind it
 	std::reverse(draws.begin(), draws.end());
 
-
 	Effects11Util::D3D11FullStateBackup backup;
 	backup.Save(context);
 
