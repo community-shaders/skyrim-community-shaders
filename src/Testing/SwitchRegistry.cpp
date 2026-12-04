@@ -204,6 +204,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "ORG_FRAME_PLACEMENT_LOG", .key = "org.frame_placement_log", .type = Bool, .defaultValue = "0", .description = "true: log every frame-placement resource and slot" },
 			{ .name = "ORG_GRAPH_REPLAY_OUTPUT" },
 			{ .name = "ORG_RELOCATION_STRESS", .key = "org.relocation_stress", .type = Int, .defaultValue = "0", .description = "<n>: ORG moves n ReadOnly graph backings at each relocation commit, to test the follow path" },
+			{ .name = "ORG_LATCH_WRITE_CHECK", .key = "org.latch_write_check", .type = Int, .defaultValue = "0", .description = "1: log a host write into a stable run's latch or gate region while its last submission may still read it; 2: also end the process" },
 			{ .name = "SARP_D3D12_DRED" },
 			{ .name = "SARP_D3D12_GPU_VALIDATION", .type = Bool },
 			{ .name = "VK_INSTANCE_LAYERS" },
