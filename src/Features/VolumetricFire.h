@@ -193,6 +193,7 @@ struct VolumetricFire : Feature
 		bool fuelProbe = true;          // log each fire's fuel shapes in detail (the fuel and group lines are always logged)
 		bool fuelBoxes = false;         // draw outline boxes (fuel: green / orange, volume: cyan) - a debug view
 		float heightCap = 1.2f;         // the volume no taller than this x the fuel footprint's width
+		float widthCap = 1.5f;          // a round kind's flames no wider than this x the fuel footprint's width
 		float flameVisible = 0.6f;      // the visible share of the original flame cards' height (their bounds hold transparent tips)
 		float neighbourReach = 160.0f;  // game units searched around the fire for a neighbour's fuel
 		float mergeGap = 16.0f;         // fires whose fuel footprints overlap or lie this close (XY) ...

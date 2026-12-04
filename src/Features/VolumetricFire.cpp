@@ -480,6 +480,7 @@ void VolumetricFire::LoadDetection()
 	detection.fuelProbe = ini.GetBoolValue("Fuel", "Probe", detection.fuelProbe);
 	detection.fuelBoxes = ini.GetBoolValue("Fuel", "DebugBoxes", detection.fuelBoxes);
 	detection.heightCap = static_cast<float>(ini.GetDoubleValue("Fuel", "HeightCap", detection.heightCap));
+	detection.widthCap = static_cast<float>(ini.GetDoubleValue("Fuel", "WidthCap", detection.widthCap));
 	detection.flameVisible = std::clamp(static_cast<float>(ini.GetDoubleValue("Fuel", "FlameVisible", detection.flameVisible)), 0.1f, 1.0f);
 	detection.neighbourReach = static_cast<float>(ini.GetDoubleValue("Fuel", "NeighbourReach", detection.neighbourReach));
 	detection.mergeGap = static_cast<float>(ini.GetDoubleValue("Fuel", "MergeGap", detection.mergeGap));
@@ -1734,8 +1735,8 @@ void VolumetricFire::DrawFires()
 		}
 		const bool alongX = ex >= ey;
 		const float length = std::max(ex, ey), width = std::min(ex, ey);
-		// a footprint much longer than wide (a hearth, a long pit) burns the line kind laid along the fuel; the others the
-		// round kind stretched to the fuel's footprint. Falls back to whichever large kind is installed
+		// a footprint much longer than wide (a hearth, a long pit) burns the line kind laid along the fuel when one is installed,
+		// else copies of the round kind end to end; the others one copy of the round kind. Falls back to any large kind
 		const bool wantLine = length > detection.tileRatio * width;
 		uint32_t kindIndex = UINT32_MAX;
 		for (uint32_t k = 0; k < kinds.size(); k++) {
@@ -1775,18 +1776,29 @@ void VolumetricFire::DrawFires()
 		const float sizeScale = settings.SizeScale / 0.8f;  // 0.8 (the default) = the fuel's own footprint
 		const uint32_t key = g.members.front().first;
 		if (!kind.line) {
-			// the kind's visible flames (refFlameRadius across, kFlameShare of its height) fill the fuel footprint and the
-			// original flame's height: scaled per axis
-			const float sx = 0.5f * ex / std::max(kind.refFlameRadius, 1.0f) * sizeScale;
-			const float sy = 0.5f * ey / std::max(kind.refFlameRadius, 1.0f) * sizeScale;
-			// the flames fill flameBase..flameTop of the box: that band is the original flame's height, and flameBase sits on
-			// the fuel top (the box's empty floor goes down into the fuel)
-			const float sz = g.height / std::max((kind.flameTop - kind.flameBase) * kind.sizeUnits.z, 1.0f) * sizeScale;
-			Draw d = base;
-			d.size = { kind.sizeUnits.x * sx, kind.sizeUnits.y * sy, kind.sizeUnits.z * sz };
-			d.bottom = { centre.x + kind.originUnits.x * sx, centre.y + kind.originUnits.y * sy, g.base - kind.flameBase * d.size.z + kind.originUnits.z * sz };
-			d.yaw = ((key * 2654435761u) >> 31) ? 3.14159265f : 0.0f;  // a half turn keeps the box on the footprint
-			u.draws.push_back(d);
+			// the kind's fire at its own proportions, never stretched: its flame band (flameBase..flameTop of the box) as tall as
+			// the original flame, flameBase on the fuel top, and its flames (refFlameRadius) no wider than widthCap x the fuel.
+			// A long fuel bed gets copies end to end along its length, each at its own point of the loop
+			const float flameWidth = 2.0f * std::max(kind.refFlameRadius, 1.0f);
+			const float s = std::min(g.height / std::max((kind.flameTop - kind.flameBase) * kind.sizeUnits.z, 1.0f), detection.widthCap * width / flameWidth) * sizeScale;
+			const int tiles = wantLine ? std::clamp(static_cast<int>(std::round(length / std::max(0.9f * flameWidth * s, 1.0f))), 1, std::max(detection.maxTiles, 1)) : 1;
+			const float step = length / static_cast<float>(tiles);
+			for (int t = 0; t < tiles; t++) {
+				const uint32_t h = (key * 2654435761u) ^ (static_cast<uint32_t>(t + 1) * 40503u);
+				const float st = tiles > 1 ? s * (0.85f + 0.15f * static_cast<float>(h % 1000u) / 1000.0f) : s;  // each copy its own height
+				Draw d = base;
+				RE::NiPoint3 c = centre;
+				if (tiles > 1)
+					(alongX ? c.x : c.y) += (static_cast<float>(t) + 0.5f) * step - 0.5f * length;
+				d.size = { kind.sizeUnits.x * st, kind.sizeUnits.y * st, kind.sizeUnits.z * st };
+				d.bottom = { c.x, c.y, g.base - kind.flameBase * d.size.z + kind.originUnits.z * st };
+				d.yaw = static_cast<float>((h >> 8) % 628u) * 0.01f;  // copies turned apart: no two show the same side
+				if (t > 0) {
+					d.phase = base.phase + 7.3f * static_cast<float>(t);
+					d.gain = 0.85f + 0.25f * static_cast<float>((h / 1000u) % 1000u) / 1000.0f;
+				}
+				u.draws.push_back(d);
+			}
 		} else {
 			// line pieces end to end along the fuel's long axis, each the fuel's width across, the original flame's height
 			const float s = width / std::max(kind.refWidth, 1.0f) * sizeScale;
