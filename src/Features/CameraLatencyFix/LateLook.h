@@ -21,10 +21,10 @@
 namespace CameraLatency::LateLook
 {
 	/**
-	* @brief The largest game-driven turn the presentation blend spreads over a main pass (radians). A capture that turns further by
-	* itself starts a new run and is drawn at once.
+	* @brief The largest game-driven turn the presentation blend spreads over a main pass (radians, heading and elevation together). A
+	* capture that turns further by itself starts a new run and is drawn at once.
 	*/
-	inline constexpr float kMaxGameYawBlend = 0.2f;
+	inline constexpr float kMaxGameTurnBlend = 0.2f;
 
 	/** @brief Why a snapshot carries no correction. */
 	enum class LookLock : std::uint8_t
@@ -56,13 +56,14 @@ namespace CameraLatency::LateLook
 		float maxCorrection = 0.0f;                             // radians, for yaw and pitch each
 		bool autoDisable = true;
 		std::array<float, 3> pivot{};
-		// The heading's game-driven part: the turn the look input did not supply (the game turning the player, the chase camera).
-		// Summed over the captures of one run, so the presentation blend can spread it over a main pass while look input stays
-		// immediate. Filled while the camera follows look input, whatever the late look setting. Run 0: unknown at this capture.
-		std::uint64_t gameYawRun = 0;
-		double gameYaw = 0.0;                 // radians, summed since the run started
-		double gameYawStep = 0.0;             // this capture's part: gameYaw minus the previous capture's
-		std::uint64_t gameYawPrevious = 0;    // the previous capture's snapshot id when it is in this run, else 0
+		// The game-driven turn: the heading and elevation change the look input did not supply (the game turning the player, the
+		// chase camera, a scripted angle). Summed over the captures of one run, so the presentation blend can spread it over a main
+		// pass while look input stays immediate. Filled while the camera follows look input, whatever the late look setting. Run 0:
+		// unknown at this capture.
+		std::uint64_t gameTurnRun = 0;
+		std::array<double, 2> gameTurn{};      // radians of heading and elevation, summed since the run started
+		std::array<double, 2> gameTurnStep{};  // this capture's part: gameTurn minus the previous capture's
+		std::uint64_t gameTurnPrevious = 0;    // the previous capture's snapshot id when it is in this run, else 0
 
 		bool operator==(const LookCamera&) const = default;
 	};
@@ -92,6 +93,12 @@ namespace CameraLatency::LateLook
 	void ApplyTestLook(std::int32_t a_x, std::int32_t a_y);
 
 	/**
+	* @brief a_rotation turned by a_elevation radians about its own right axis, then by a_yaw radians about world up (positive turns
+	* right and up). The camera's heading and elevation change by exactly those amounts while it has no roll.
+	*/
+	RE::NiMatrix3 Turn(const RE::NiMatrix3& a_rotation, float a_yaw, float a_elevation);
+
+	/**
 	* @brief The drawn main camera for this render: a_view (a_snapshot's main camera, placed by the presentation blend) turned by the
 	* unconsumed input. Third person orbits a_pivot when given (the blended pivot, which goes with a_view's blended position), else the
 	* block's. Returns false (a_out untouched) when there is nothing to correct. Render owner, once a render frame.
@@ -100,8 +107,9 @@ namespace CameraLatency::LateLook
 		const RE::NiPoint3* a_pivot = nullptr);
 
 	/**
-	* @brief The angle the game half's portal walk widens its frustum by (radians): late look's limit while it is on, at least the
-	* game-driven turn the presentation blend may draw behind the snapshot while that runs, 0 otherwise. Game thread.
+	* @brief The angle the game half's culls widen their frustum by on every side (radians): late look's limit while it is on, at least
+	* the game-driven turn (heading and elevation) the presentation blend may draw behind the snapshot while that runs, 0 otherwise.
+	* Game thread.
 	*/
 	float GuardAngle();
 

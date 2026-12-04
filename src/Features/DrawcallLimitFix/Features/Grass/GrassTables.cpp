@@ -24,6 +24,7 @@
 #include "Features/DrawcallLimitFix/Features/Grass/Diagnostics/GrassEvents.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/PresentationClock.h"
 
 #include "GrassShared/GrassFrame.h"
 
@@ -113,10 +114,14 @@ namespace DCLF::Features::Grass
 			return gameSlot ? FrameGlobals::Current().features[gameSlot.first + a_value] : 0.0f;
 		}
 
-		// The shader multiplies this by the shape's wave period. The timer scaled to 1/600 of a turn as the engine does.
+		// The shader multiplies this by the shape's wave period. The timer scaled to 1/600 of a turn as the engine does, at the render's
+		// game time (PresentationClock::AtGameTime): it moves every render between the tickets' timers. Render owner.
 		float WindTimeBase()
 		{
-			return Taken(kWindTimer) * (1.0f / 600.0f) * 6.28318f;
+			static Snapshot::Presented<double, Snapshot::ClockTraits> timer;
+			const double ticket = Taken(kWindTimer);
+			const double presented = Snapshot::PresentationClock::AtGameTime(timer, FrameGlobals::Current().gameTime, ticket);
+			return static_cast<float>(presented) * (1.0f / 600.0f) * 6.28318f;
 		}
 
 		// The direction lives in each bucket row.
@@ -486,7 +491,7 @@ namespace DCLF::Features::Grass
 			row.frame = DCLF::RefOf(a_sealed.Of(*a_tables.frame));
 			row.visible = DCLF::RefOf(a_sealed.Of(*a_tables.visible));
 			SampleWind(row.windVector);
-			// A repeated render's time is its ticket's, so it draws the wind still. New tables start without motion.
+			// Each render's time is its own game time's, and the previous is what the last render drew. New tables start without motion.
 			if (const auto last = std::exchange(a_tables.timeFrame, a_frame); last != a_frame) {
 				const float now = WindTimeBase();
 				a_tables.prevTimeBase = last == ~0u ? now : a_tables.timeBase;

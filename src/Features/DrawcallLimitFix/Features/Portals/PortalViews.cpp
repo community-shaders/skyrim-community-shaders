@@ -1014,8 +1014,9 @@ namespace DCLF
 		camera.camera = cam;
 		const auto& world = *reinterpret_cast<const RE::NiTransform*>(cam + kCameraRotation);
 		auto frustum = *reinterpret_cast<const RE::NiFrustum*>(cam + kCameraFrustum);
-		// Camera Latency Fix's late look turns the drawn view up to its guard angle ahead of this camera: the walk takes a frustum that
-		// much wider, so rooms at the edge of a turned view have their programs. A turn about the eye keeps the portals' planes valid.
+		// Camera Latency Fix's late look turns the drawn view up to its guard angle ahead of this camera, and the presentation blend
+		// draws the game-driven heading and elevation up to it behind: the walk takes a frustum that much wider on every side, so rooms
+		// at the edge of a turned view have their programs. A turn about the eye keeps the portals' planes valid.
 		if (const float guard = CameraLatency::LateLook::GuardAngle(); guard > 0.0f && !frustum.bOrtho) {
 			ShadowCameras::WidenFrustum(frustum, guard);
 		}

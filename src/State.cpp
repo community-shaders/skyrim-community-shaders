@@ -474,7 +474,7 @@ bool State::ShouldResetHistory() const
 float State::Timer() const
 {
 	const auto& snapshot = Snapshot::Current();
-	return snapshot ? static_cast<float>(snapshot->gameTime) : 0.0f;
+	return snapshot ? static_cast<float>(Snapshot::PresentationClock::GameTime(*snapshot)) : 0.0f;
 }
 
 void State::Setup()

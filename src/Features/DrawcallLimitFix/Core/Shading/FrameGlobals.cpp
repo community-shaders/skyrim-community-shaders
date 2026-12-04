@@ -300,6 +300,8 @@ namespace DCLF
 		const Snapshot::EngineReads::CaptureScope captureScope;
 		auto g = std::make_shared<FrameGlobals>();
 		g->loading = Scene::FrameView::IsLoadingScreenUp();
+		if (const auto& building = Snapshot::Building())
+			g->gameTime = building->gameTime;
 		g->interior = Util::IsInterior();
 		g->decalBias = { 0u, DecalDepthBiasMode(1), DecalDepthBiasMode(2), DecalDepthBiasMode(3) };
 		g->specularStart = iniSpecularStart.Get();

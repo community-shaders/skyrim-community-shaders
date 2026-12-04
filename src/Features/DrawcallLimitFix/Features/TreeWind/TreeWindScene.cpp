@@ -13,6 +13,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
 
 #include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
@@ -75,15 +76,27 @@ namespace DCLF::Features::TreeWind
 			std::memcpy(a_out, &frame, sizeof(frame));
 		}
 
-		/** @brief The tree clock inputs as the frame's ticket took them. A repeated snapshot's render steps no time: the clocks move once per update. */
-		TreeWindFrame SampleTreeWindFrame()
+		/**
+		* @brief The tree clock inputs as the frame's ticket took them, with the step to the render's game time: the tickets' frame seconds
+		* summed and taken at the render's game time (PresentationClock::AtGameTime), less what the last frame stepped to. So the clocks
+		* move every render, sum to the game's seconds, and never pass the newest ticket.
+		*/
+		TreeWindFrame SampleTreeWindFrame(TreeWindScene& a_scene)
 		{
 			TreeWindFrame frame;
 			if (!frameSlot)
 				return frame;
-			std::memcpy(&frame, &FrameGlobals::Current().features[frameSlot.first], sizeof(frame));
-			if (Snapshot::Render().repeat)
-				frame.deltaTime = 0.0f;
+			const auto& globals = FrameGlobals::Current();
+			std::memcpy(&frame, &globals.features[frameSlot.first], sizeof(frame));
+			if (globals.gameTime != a_scene.summedTicket) {
+				a_scene.summedTicket = globals.gameTime;
+				a_scene.summedSeconds += frame.deltaTime;
+			}
+			const double seconds = Snapshot::PresentationClock::AtGameTime(a_scene.clockSeconds, globals.gameTime, a_scene.summedSeconds);
+			const double step = a_scene.haveDrawnSeconds ? seconds - a_scene.drawnSeconds : frame.deltaTime;
+			frame.deltaTime = static_cast<float>((std::max)(step, 0.0));
+			a_scene.drawnSeconds = (std::max)(seconds, a_scene.drawnSeconds);
+			a_scene.haveDrawnSeconds = true;
 			return frame;
 		}
 
@@ -155,7 +168,7 @@ namespace DCLF::Features::TreeWind
 				a_scene.previousTreeInputs = a_scene.treeInputs;
 				a_scene.previousTreesContentEpoch = a_scene.frameTreesContentEpoch;
 				a_scene.treeFrame = a_frame;
-				a_scene.treeInputs = SampleTreeWindFrame();
+				a_scene.treeInputs = SampleTreeWindFrame(a_scene);
 			}
 			if (a_frameRow && a_scene.treeFrameBuffer) {
 				const TreeWindFrameRow row{ a_scene.treeCount, static_cast<std::uint32_t>(Scene::FrameView::Get().RenderSerial() & 1), a_scene.treeFrame, SeedsIndex(), a_scene.treeInputs, {} };

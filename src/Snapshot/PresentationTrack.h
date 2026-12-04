@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Snapshot/PresentationClock.h"
+#include "Snapshot/Presented.h"
 
 #include <cstdint>
 #include <span>
@@ -10,8 +11,8 @@ namespace Snapshot
 {
 	/**
 	* @brief Keyed values blended to presentation time on the render side (presentation interpolation, phase 4): Light Limit Fix's
-	* captured lights, Grass Collision's bodies. The rules are the rows' (DCLF FrameValues' BlendDrawn), so a light or a body and the
-	* row it rides on blend with the same pair and alpha:
+	* captured lights, Grass Collision's bodies. Each key is a Snapshot::Presented. The rules are the rows' (DCLF FrameValues'
+	* BlendDrawn), so a light or a body and the row it rides on blend with the same pair and alpha:
 	* - Each key holds up to three timed samples on its clock (Main or Lane). A same-time sample replaces the newest.
 	* - A render takes the pair whose start is at or before the clock's presentation time and lerps it element-wise by Frame::Alpha.
 	* - A point that moved more than 1024 units between two samples, a changed width or clock, or a time going back starts the key
@@ -59,18 +60,20 @@ namespace Snapshot
 		std::uint64_t TakeBlended() { return std::exchange(blended, 0); }
 
 	private:
+		/** @brief A key's values: element-wise lerp; a point (the first three floats of each stride) that moved more than 1024 units breaks. */
+		struct Traits
+		{
+			std::uint32_t stride = 3;
+			static void Lerp(const std::vector<float>& a_a, const std::vector<float>& a_b, float a_t, std::vector<float>& a_out);
+			bool Discontinuous(const std::vector<float>& a_a, const std::vector<float>& a_b) const;
+		};
 		struct Entry
 		{
 			Clock clock = Clock::Main;
-			std::uint8_t count = 0;  // samples held, oldest first
 			std::uint32_t width = 0;
-			std::uint64_t fed = 0;   // the sample set that last fed it
-			double time[3]{};
-			std::vector<float> values;  // three samples of width floats
-
-			float* Sample(std::size_t a_index) { return values.data() + a_index * width; }
+			std::uint64_t fed = 0;  // the sample set that last fed it
+			Presented<std::vector<float>, Traits> samples;
 		};
-		void Drop(Entry& a_entry, std::size_t a_first);
 
 		ankerl::unordered_dense::map<std::uint64_t, Entry> entries;
 		PresentationClock::Frame frame{};
@@ -78,5 +81,6 @@ namespace Snapshot
 		std::uint64_t lastSet = 0, sets = 0;
 		bool feeding = false;
 		std::uint64_t blended = 0;
+		std::vector<float> scratch;
 	};
 }
