@@ -234,8 +234,10 @@ struct VolumetricFire : Feature
 		std::string kind;          // the fire kind drawn (by name)
 		bool suppress = false;     // draw nothing: another reference on the same spot draws this fire
 		std::vector<TableVolume> volumes;
-		LookLayer look[2];   // the translated look: the main flame card and the second card (the haze / glow under it)
-		int lookLayers = 0;  // 0 = no look (only a baked kind can draw it)
+		bool defaultFire = false;  // "fire": "defaultfire" - the Default Fire (baked) instead of its own flame translated
+		bool measure = false;      // placed in game from its own flame card (torches), not from volumes here
+		LookLayer look[2];         // the translated look: the main flame card and the second card (the haze / glow under it)
+		int lookLayers = 0;        // 0 = no look (only a baked kind can draw it)
 	};
 
 	// the detection data (Data/Shaders/VolumetricFire/Detection.ini, optional): new fire meshes need no per-mod patch

@@ -565,6 +565,9 @@ void VolumetricFire::LoadTable()
 		}
 		row.kind = a_j.value("kind", std::string{});
 		row.suppress = a_j.value("suppress", false);
+		row.measure = a_j.value("measure", false);
+		// which fire draws it, one word: "translated" (its own flame, the default) or "defaultfire" (the Default Fire)
+		row.defaultFire = Lower(a_j.value("fire", std::string{ "translated" })) == "defaultfire";
 		if (auto vols = a_j.find("volumes"); vols != a_j.end() && vols->is_array()) {
 			for (auto& v : *vols) {
 				TableVolume tv;
@@ -659,49 +662,74 @@ const VolumetricFire::TableRow* VolumetricFire::FindRow(RE::TESObjectREFR* a_ref
 	return nullptr;
 }
 
-// a table row's volumes through the reference's own transform (its 3D root's world: placement, turn and scale)
-void VolumetricFire::PlaceRow(Tracked& a_fire, const TableRow& a_row, RE::NiAVObject* a_root)
+// the row's fire: "translated" (the default) = its own flame card(s), found on this 3D by their texture (the material holds
+// the textures the volume samples); a layer whose card is not on this 3D (a patched mesh) is left out, the main one missing
+// = the Default Fire. Returns the translated kind (UINT32_MAX: none installed), a_fire.lookLayers 0 = the Default Fire
+uint32_t VolumetricFire::FindLook(Tracked& a_fire, const TableRow& a_row, RE::NiAVObject* a_root)
 {
-	const auto& xf = a_root->world;
-	const float yaw = std::atan2(xf.rotate.entry[1][0], xf.rotate.entry[0][0]);
 	a_fire.lookLayers = 0;
 	a_fire.lookShape[0] = a_fire.lookShape[1] = nullptr;
-	// the translated look: the row's own flame card(s), found on this 3D by their texture (the material holds the textures
-	// the volume samples); a layer whose card is not on this 3D (a patched mesh) is left out, the main one missing = the
-	// baked kind
 	uint32_t translatedKind = UINT32_MAX;
 	for (uint32_t k = 0; k < kinds.size() && translatedKind == UINT32_MAX; k++) {
 		if (kinds[k].translated)
 			translatedKind = k;
 	}
-	if (settings.Translated && translatedKind != UINT32_MAX && a_row.lookLayers > 0 && !a_fire.tooSmall) {
-		RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geom) {
-			auto prop = a_geom->GetGeometryRuntimeData().shaderProperty.get();
-			auto effect = prop ? netimmerse_cast<RE::BSEffectShaderProperty*>(prop) : nullptr;
-			auto material = effect ? static_cast<RE::BSEffectShaderMaterial*>(effect->GetMaterial()) : nullptr;
-			if (!material || material->sourceTexturePath.empty())
-				return RE::BSVisit::BSVisitControl::kContinue;
-			const std::string source = Lower(material->sourceTexturePath.c_str());
-			for (int i = 0; i < a_row.lookLayers; i++) {
-				const auto& want = a_row.look[i].texture;
-				if (!a_fire.lookShape[i] && (source == want || source.ends_with(want) || want.ends_with(source)))
-					a_fire.lookShape[i] = a_geom;
-			}
+	if (!settings.Translated || translatedKind == UINT32_MAX || a_row.lookLayers < 1 || a_row.defaultFire)
+		return translatedKind;
+	RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geom) {
+		auto prop = a_geom->GetGeometryRuntimeData().shaderProperty.get();
+		auto effect = prop ? netimmerse_cast<RE::BSEffectShaderProperty*>(prop) : nullptr;
+		auto material = effect ? static_cast<RE::BSEffectShaderMaterial*>(effect->GetMaterial()) : nullptr;
+		if (!material || material->sourceTexturePath.empty())
 			return RE::BSVisit::BSVisitControl::kContinue;
-		});
-		if (a_fire.lookShape[0]) {
-			a_fire.look[0] = a_row.look[0];
-			a_fire.lookLayers = 1;
-			if (a_row.lookLayers > 1 && a_fire.lookShape[1]) {
-				a_fire.look[1] = a_row.look[1];
-				a_fire.lookLayers = 2;
-			} else
-				a_fire.lookShape[1] = nullptr;
-		} else {
-			a_fire.lookShape[1] = nullptr;
-			logger::info("[VolumetricFire] '{}': its table look's card ('{}') is not on this mesh: the baked kind instead", a_root->name.c_str(), a_row.look[0].texture);
+		const std::string source = Lower(material->sourceTexturePath.c_str());
+		for (int i = 0; i < a_row.lookLayers; i++) {
+			const auto& want = a_row.look[i].texture;
+			if (!a_fire.lookShape[i] && (source == want || source.ends_with(want) || want.ends_with(source)))
+				a_fire.lookShape[i] = a_geom;
 		}
+		return RE::BSVisit::BSVisitControl::kContinue;
+	});
+	if (a_fire.lookShape[0]) {
+		a_fire.look[0] = a_row.look[0];
+		a_fire.lookLayers = 1;
+		if (a_row.lookLayers > 1 && a_fire.lookShape[1]) {
+			a_fire.look[1] = a_row.look[1];
+			a_fire.lookLayers = 2;
+		} else
+			a_fire.lookShape[1] = nullptr;
+	} else {
+		a_fire.lookShape[1] = nullptr;
+		logger::info("[VolumetricFire] '{}': its table look's card ('{}') is not on this mesh: the Default Fire instead", a_root->name.c_str(), a_row.look[0].texture);
 	}
+	return translatedKind;
+}
+
+// a "measure" row (torches): its volume measured from its card with the Default Fire's kind (MeasureVolumes); a translated
+// row turns each into the card's own flame - the kind's flame band is the flame's height, as wide as the card
+void VolumetricFire::TranslateMeasured(Tracked& a_fire, const TableRow& a_row, RE::NiAVObject* a_root)
+{
+	const uint32_t translatedKind = FindLook(a_fire, a_row, a_root);
+	if (a_fire.lookLayers < 1)
+		return;
+	for (auto& v : a_fire.volumes) {
+		if (v.kind >= kinds.size() || kinds[v.kind].translated)
+			continue;
+		const auto& kind = kinds[v.kind];
+		const float h = std::max((kind.flameTop - kind.flameBase) * v.size.z, 1.0f);
+		const float w = h * a_fire.look[0].aspect;
+		v.bottom.z += kind.flameBase * v.size.z;
+		v.size = { w, w, h };
+		v.kind = translatedKind;
+	}
+}
+
+// a table row's volumes through the reference's own transform (its 3D root's world: placement, turn and scale)
+void VolumetricFire::PlaceRow(Tracked& a_fire, const TableRow& a_row, RE::NiAVObject* a_root)
+{
+	const auto& xf = a_root->world;
+	const float yaw = std::atan2(xf.rotate.entry[1][0], xf.rotate.entry[0][0]);
+	const uint32_t translatedKind = FindLook(a_fire, a_row, a_root);
 	if (a_fire.lookLayers > 0) {
 		// the fire's own flame: the table's volumes as they are (the flames' bottom centre and height), as wide as the card at
 		// that height (at least the table's width)
@@ -718,7 +746,7 @@ void VolumetricFire::PlaceRow(Tracked& a_fire, const TableRow& a_row, RE::NiAVOb
 			v.gain = tv.gain;
 			a_fire.volumes.push_back(v);
 		}
-		a_fire.torch = false;
+		a_fire.torch = a_fire.tooSmall;
 		return;
 	}
 	uint32_t kindIndex = UINT32_MAX;
@@ -1210,10 +1238,19 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 	fire.volumes.clear();
 	fire.suppressed = false;
 	const TableRow* row = FindRow(a_ref, modelPath, fire.signature);
-	if (row) {
+	if (row && !row->measure) {
 		fire.suppressed = row->suppress;
 		if (!row->suppress)
 			PlaceRow(fire, *row, root);
+	} else if (row) {
+		// a "measure" row (torches): placed from its own card as before, drawn with the row's fire - the kind it names (the
+		// Default Fire's torch-sized copy) or its own flame translated
+		for (uint32_t k = 0; k < kinds.size(); k++) {
+			if (!kinds[k].translated && Lower(kinds[k].name) == Lower(row->kind) && kinds[k].isSmall == fire.tooSmall)
+				fire.kind = k;
+		}
+		MeasureVolumes(fire, a_id, a_ref);
+		TranslateMeasured(fire, *row, root);
 	} else {
 		MeasureVolumes(fire, a_id, a_ref);
 		if (untabled.insert(std::format("{}|{:08x}", modelPath, fire.signature)).second)
@@ -1232,7 +1269,7 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 		logger::info("[VolumetricFire] fire {:08X} base {:08X} '{}' model '{}' signature {:08x}: {} card(s) [{}]; bounds {:.0f} x {:.0f} x {:.0f} at ({:.0f}, {:.0f}, {:.0f}); gain {:.2f}; speed {:.2f}; other flame shapes hidden with them {}; {}; {} volume(s){}",
 			a_id, base->GetFormID(), base->GetName(), modelPath, fire.signature, fire.cards.size(), found,
 			fp.hi.x - fp.lo.x, fp.hi.y - fp.lo.y, fp.height, (fp.lo.x + fp.hi.x) * 0.5f, (fp.lo.y + fp.hi.y) * 0.5f, fp.lo.z, fire.gain, fire.speed, fire.extraFlames.size(),
-			row ? (row->suppress ? "table: suppressed (another reference draws it)" : "from the table") : "measured", fire.volumes.size(),
+			row ? (row->suppress ? "table: suppressed (another reference draws it)" : (row->measure ? "measured (table: measure)" : "from the table")) : "measured", fire.volumes.size(),
 			first ? std::format(", first {} {:.0f} x {:.0f} x {:.0f} at ({:.0f}, {:.0f}, {:.0f}) yaw {:.2f}", kinds[first->kind].name, first->size.x, first->size.y, first->size.z, first->bottom.x, first->bottom.y, first->bottom.z, first->yaw) : std::string{});
 	}
 	return true;
