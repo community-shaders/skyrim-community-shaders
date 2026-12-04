@@ -1,8 +1,9 @@
 """cs-test stage: a build into MO2 as the mod "CS AB <name>", mirrored (stale files deleted), with stage.json.
 
 From a worktree: build/<preset>/CommunityShaders.dll, .pdb and CommunityShadersCrashDump.exe into
-SKSE/Plugins, and package/Shaders plus every features/*/Shaders into Shaders. The rest of the mod (the
-AIO's meshes, interface files and so on) comes from a base AIO folder the first time.
+SKSE/Plugins, package/Shaders plus every features/*/Shaders into Shaders, and every features/*/SKSE (the
+default presets) into SKSE. The rest of the mod (the AIO's meshes, interface files and so on) comes from a
+base AIO folder the first time.
 From an AIO folder: the whole folder, as cs-ab.ps1 stage did (PDBs left out unless --pdb).
 """
 
@@ -119,6 +120,29 @@ def shader_files(worktree, log=print):
     return files
 
 
+def feature_skse_files(worktree):
+    """Each features/<Name>/SKSE (the default presets the AIO ships), as relative path under the mod -> source."""
+    files = {}
+    features = Path(worktree) / "features"
+    if features.exists():
+        for feature in sorted(p for p in features.iterdir() if p.is_dir()):
+            for rel, src in tree(feature / "SKSE").items():
+                files["SKSE/" + rel] = src
+    return files
+
+
+def copy_map(files, dest):
+    """Copies files (relative path -> source path) into dest where they differ, deleting nothing. Returns the count copied."""
+    copied = 0
+    for rel, src in files.items():
+        target = Path(dest) / rel
+        if not same(src, target):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, target)
+            copied += 1
+    return copied
+
+
 def pad(mod, count):
     # usvfs crashes the game when its file table grows while the game reads it, which a cold V1 shader cache
     # does. Empty files make MO2 grow the table before the game starts (cs-ab.ps1 -Pad).
@@ -163,6 +187,8 @@ def stage(paths, source, name, preset="Dev-Fast", base_aio=None, pad_count=0, pd
                 log(f"warning: no {build / file}")
         copied, deleted = mirror_map(shader_files(source, log), mod / "Shaders")
         manifest["shaders"] = {"copied": copied, "deleted": deleted}
+        # Without the default presets the game starts on other lighting features, and every reference shot differs.
+        manifest["feature_files"] = {"copied": copy_map(feature_skse_files(source), mod)}
         manifest["preset"] = preset
         manifest["git"] = {
             "cs": git_info(source),
