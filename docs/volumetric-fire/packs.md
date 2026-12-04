@@ -1,0 +1,303 @@
+# Volumetric Fire packs
+
+Volumetric Fire ships as a renderer only. What it draws comes from a **fire pack**: a folder of data installed like any
+other mod, under `Data\Shaders\VolumetricFire\`. With no pack installed, the feature does nothing and costs nothing: it
+scans no references, listens to no events and allocates no targets.
+
+A pack can contain:
+
+| File                                         | What it is                                                                      | Required                         |
+| -------------------------------------------- | ------------------------------------------------------------------------------- | -------------------------------- |
+| `<Kind>\<Kind>.json` (+ `frame_000.dds` ...) | a **fire kind**: a baked, looping 3D fire, or the translated kind               | at least one kind                |
+| `FireMeshes.json`                            | the **mesh table**: where each fire mesh's volumes go and which fire draws them | no (unlisted fires are measured) |
+| `Detection.ini`                              | which effect shapes count as flames                                             | no (built-in rules)              |
+
+Several packs can be installed; MO2 (or the Data folder) decides which file wins. `FireMeshes.json` and `Detection.ini`
+are single files: a pack that adds meshes to another pack ships the merged file (the validator below reports what it
+read).
+
+Check a pack before you publish it:
+
+```
+python tools/validate-volumetric-fire-pack.py "path\to\MyPack\Shaders\VolumetricFire"
+```
+
+It reports every problem the game would log (and the game never crashes on them: a bad row, kind or key is logged once in
+`CommunityShaders.log` with `[VolumetricFire]` and skipped, the rest of the pack still loads). A minimal working pack is in
+[`example-pack/`](./example-pack/).
+
+## How a fire is drawn
+
+1. A reference's 3D loads. Its effect-shader shapes are checked against the detection rules; if it has flame cards it is
+   a fire (actors, weapons and magic are never fires).
+2. Its row is looked up in `FireMeshes.json` (see _Matching_). The row gives the volumes in the mesh's own space; the
+   reference's transform (position, turn, scale) places them once. A fire with no row is measured from its flame cards.
+3. Each frame the nearest fires within **Max Distance** (torches: **Torch Distance**) are drawn, up to **Max Fires**,
+   **Max Volumes** and **Max Torches**. A drawn fire keeps its place until another is clearly nearer for a while, so
+   nothing swaps while you stand or walk. Their flame cards are hidden while the volume draws; every other fire keeps its
+   mesh flames.
+4. A volume is ray-marched against the scene depth (half resolution by default) and blended into the HDR scene before
+   post-processing.
+
+## Fire kinds
+
+A kind is a folder `Data\Shaders\VolumetricFire\<Kind>\` holding `<Kind>.json`. Kinds are read once at start, in folder
+name order. A kind's frames are loaded on a worker thread the first time a fire of that kind is in range, and released
+after about ten seconds with none in range (the debug section of the feature shows what is resident).
+
+### Baked kind
+
+A looping simulation: `frames` BC1 3D textures `frame_000.dds`, `frame_001.dds` ..., each with mips. Channels:
+`r` = temperature (0..1 of the gradient), `g` = sqrt(flames / flamePeak), `b` = sqrt(smoke density / densityPeak). The
+shader blends neighbouring frames, so a loop of 60-120 frames at 30 fps is smooth.
+
+| Key                            | Default       | Meaning                                                                                                  |
+| ------------------------------ | ------------- | -------------------------------------------------------------------------------------------------------- |
+| `format`                       | 1             | **must be 2** (BC1 frames, blended); anything else is skipped with a warning                             |
+| `frames`                       | -             | frame count (1..4096); `frame_000.dds` must exist                                                        |
+| `fps`                          | 60            | playback rate (1..240)                                                                                   |
+| `resolution`                   | [64,64,128]   | voxels x, y, z                                                                                           |
+| `voxelCm`                      | 1             | the source voxel size in cm: the look's per-cm values are per source cm                                  |
+| `sizeUnits`                    | [220,220,370] | the box at scale 1 (game units)                                                                          |
+| `originUnits`                  | [0,0,0]       | the box's bottom-centre offset from the anchor at scale 1                                                |
+| `flameBase`, `flameTop`        | 0, 0.45       | where the visible flames sit in the box (0..1 of its height): rows size this band                        |
+| `flamePeak`, `densityPeak`     | 1             | the values the channels were normalised by                                                               |
+| `small`                        | false         | a torch-sized kind: its own distance and budget, marched at Low                                          |
+| `refFlameHeight`               | 33            | small kinds: the visible flame height at scale 1 (for measured torches)                                  |
+| `line`                         | false         | a piece of a line of fire, tiled along long hearths                                                      |
+| `refWidth`                     | 40            | line kinds: the flames' width at scale 1                                                                 |
+| `refFlameRadius`, `anchorDrop` | 50, 0.8       | measured fires: the card bound radius that maps to scale 1, and how far below the cards the flames start |
+| `plainLook`                    | false         | draw the kind with its own math only: no top fade, cool tint, hot core or card tint                      |
+| `look`                         |               | the shading, below                                                                                       |
+
+`look` (all optional, numbers; the defaults suit a campfire):
+
+| Key                                                  | Default             | Meaning                                                                                                                             |
+| ---------------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `Gradient`                                           | dark red -> orange  | up to 16 stops `[t, r, g, b]`, t 0..1 of temperature, colour in sRGB 0..255                                                         |
+| `Emission`                                           | 1.5                 | the flames' light                                                                                                                   |
+| `Intensity`                                          | 1.0                 | a further gain (times the user's **Intensity**)                                                                                     |
+| `FlameGain`                                          | 1.1                 | scales the flame channel before shaping                                                                                             |
+| `ShapePow`                                           | 2.2                 | emission = flames ^ ShapePow: higher = thinner, sharper tongues                                                                     |
+| `RemapRamp`, `GradEnd`                               | 1, 1                | temperature ^ RemapRamp x GradEnd picks the gradient colour                                                                         |
+| `SharpFlames`, `SharpTemp`, `SharpSmoke`, `SharpMip` | 2, 0, 1.5, 2        | detail sharpening against a coarser mip (SharpMip mips up, 0..8)                                                                    |
+| `FlameAbsorb`                                        | 0                   | how much the flames hide what is behind them (times **Flame Opacity**)                                                              |
+| `CoolAbsorb`, `CoolLo`, `CoolHi`                     | 0, 0.05, 0.35       | extra absorption in the cooler flame (temperature below CoolLo..CoolHi): dark tongues against a bright sky (times **Dark Shading**) |
+| `SmokeAbsorb`, `SmokeAlbedo`, `SmokeAmbient`         | 0.35, 0.25, 0.3     | the smoke: density, how much light it scatters, its ambient light                                                                   |
+| `SmokeClear`                                         | 2                   | thins the smoke where the flames are                                                                                                |
+| `ScatterGain`, `ScatterColour`, `ScatterMip`         | 6, [1,0.42,0.12], 4 | the flames lighting the smoke: strength, colour (linear), blur mip (0..8)                                                           |
+| `ShadowDensity`, `ShadowSteps`, `ShadowVox`          | 1, 3, 12            | the smoke's self-shadow: strength, taps (0..8), tap spacing in voxels                                                               |
+| `Yellow`, `YellowLo`, `YellowHi`                     | 0.6, 0.2, 0.45      | lifts green toward yellow in the hot band YellowLo..YellowHi                                                                        |
+| `CoreKnee`                                           | 3                   | soft compression of the brightest light                                                                                             |
+
+`StepVox` and `MaxSteps` are set by the **Quality** setting and ignored in a pack.
+
+More `look` keys (all optional; leaving one out leaves the kind exactly as baked, at no cost):
+
+| Key                                 | Default                        | Meaning                                                                                                                                                                                                                          |
+| ----------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Highlight`                         | the user's **Highlight Limit** | this kind's highlight roll-off: the brightest channel is compressed softly toward it, and the more a pixel is compressed the more it is graded toward white (orange, yellow, then a little white; never a clip). 0 = no roll-off |
+| `Softness`                          | 0                              | 0..1: thin edges and tips fade out softly (the sharpening eases off where the flame is thin, and the emission's shaping power eases toward 1 up the box) instead of ending as cut-out tongues                                    |
+| `Colour`                            | `gradient`                     | colour by temperature: `gradient` (the `Gradient` ramp) or `blackbody` (Planck's hue at the voxel's temperature; the brightness stays the flames')                                                                               |
+| `BlackbodyKelvin`                   | [800, 2400]                    | `blackbody`: the Kelvin at temperature 0 and 1 of the temperature channel                                                                                                                                                        |
+| `GradientShare`                     | 0                              | `blackbody`: how much of the gradient's colour is kept (0..1)                                                                                                                                                                    |
+| `Turbulence`                        | 0                              | tip motion: how far (in voxels, 0..16) animated noise displaces the flames; 0 = none                                                                                                                                             |
+| `TurbulenceScale`                   | 8                              | the noise's cell size in voxels (larger = broader swirls)                                                                                                                                                                        |
+| `TurbulenceSpeed`                   | 0.6                            | noise cells per second it rises (no velocity channel), or the flow's speed along the velocity                                                                                                                                    |
+| `TurbulenceStart`, `TurbulenceFull` | 0.25, 0.7                      | the box heights (0..1) where it starts and where it is full: it acts on the tips, not the base                                                                                                                                   |
+| `TurbulenceOctave`                  | false                          | a second, finer noise octave (about 1.6x the cost of the turbulence)                                                                                                                                                             |
+| `FlowPeriod`                        | 1.5                            | seconds: with a velocity channel the detail is carried along the velocity in two phases half a period apart, crossfaded, so it flows with the fire and never stretches or jumps                                                  |
+| `FuelGlow`                          | 0                              | unburnt fuel (the aux channel's alpha) glows where it is hot                                                                                                                                                                     |
+| `ColourMix`                         | 1                              | how much a colour channel replaces the gradient colour                                                                                                                                                                           |
+
+### Optional channels (EmberGen's other grids)
+
+A baked kind can carry more than the three channels in `frame_###.dds`. Each is a 3D DDS per frame, the same count as the
+frames, in the kind's folder; any format and resolution DirectXTex loads (BC1 / BC7 / RGBA8; a quarter of the main
+resolution is plenty for velocity). Declare it in the kind's json; a declared channel whose files are missing is dropped
+with a warning and the fire still draws.
+
+| Files            | Declared by                                | Channels                                                                                                              | Used for                                                                             |
+| ---------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `aux_###.dds`    | `"aux": true`, `"velocityMax": <voxels/s>` | rgb = velocity x, y, z (0.5 = still, 0 / 1 = -/+ `velocityMax` voxels of the main volume per second), a = fuel (0..1) | the tip turbulence follows the fire's motion; `FuelGlow`                             |
+| `colour_###.dds` | `"colour": true`                           | rgb = colour                                                                                                          | EmberGen's coloured smoke, or any RGB emission grid, over the gradient (`ColourMix`) |
+
+What EmberGen's VDB export writes and where it goes:
+
+| EmberGen grid                                         | Pack                 | Notes                                                                                                                      |
+| ----------------------------------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Density (smoke)                                       | `frame` b            | sqrt(density / densityPeak)                                                                                                |
+| Flames                                                | `frame` g            | sqrt(flames / flamePeak); the flames' emission and shape                                                                   |
+| Temperature                                           | `frame` r            | remapped 0..1 between the bake's low and high temperature; picks the gradient colour or the blackbody Kelvin               |
+| Velocity                                              | `aux` rgb            | tick **Velocity** in the Export VDB node's channels (not on by default)                                                    |
+| Fuel                                                  | `aux` a              | tick **Fuel**                                                                                                              |
+| Coloured smoke (simulation mode)                      | `colour` rgb         | in that mode EmberGen writes red, green and blue in the Temperature, Fuel and Flames grids: bake those three into `colour` |
+| Shading: gradients, colour ramps, blackbody, emission | the kind's `look`    | EmberGen keeps shading out of the VDB; copy its gradient stops into `Gradient`, or use `Colour: blackbody`                 |
+| Volume Processing (sharpen, post modulation)          | baked into the grids | as EmberGen exported them                                                                                                  |
+
+Turbulence and simulation detail that EmberGen bakes (vorticity, its turbulence and noise nodes) are already in the grids;
+the renderer's `Turbulence` adds motion at draw time on top, mostly at the tips. Its cost is a noise lookup and one more
+volume sample per step in the tip band only (two lookups with a velocity channel); measure it with the feature's profiler
+pass `VolumetricFire`.
+
+The data pack's `tools/bake_volume.py` (frames), `tools/pack_dds.py` and `tools/bake_aux.py` (the aux channel; it can
+also estimate a velocity from the flames when an export has no velocity grid) produce these files.
+
+### Translated kind
+
+A kind whose json has `"translated": true` has no frames. A fire whose row has a `look` (below) is drawn as **its own
+flame card made volumetric**: the card's texture and palette, which the game already has loaded, are extruded toward the
+camera inside a round, tapering envelope, so each fire keeps its own flame (vanilla, or any texture mod's).
+
+```json
+{
+    "translated": true,
+    "look": { "Emission": 2.2, "Absorb": 1.6, "CoolAbsorb": 2.0, "Taper": 0.65, "SecondLayer": 0.3 }
+}
+```
+
+| Key           | Default | Meaning                                                                                 |
+| ------------- | ------- | --------------------------------------------------------------------------------------- |
+| `Emission`    | 2.2     | the light (times the user's **Intensity** / 0.19)                                       |
+| `Absorb`      | 1.6     | how much the flame hides what is behind it (times **Flame Opacity**)                    |
+| `CoolAbsorb`  | 2.0     | extra absorption where the palette is dark (times **Flame Opacity** x **Dark Shading**) |
+| `Taper`       | 0.65    | how much narrower the envelope is at the top (0..0.9)                                   |
+| `SecondLayer` | 0.3     | the weight of a row's second card (a haze or glow layer)                                |
+
+The user's **Each Fire's Own Flame** setting turns the translated kind off; every fire then uses a baked kind.
+
+## FireMeshes.json
+
+```json
+{
+    "format": 1,
+    "meshes": {
+        "clutter\\woodfires\\campfire01burning.nif": [
+            { "fire": "defaultfire", "volumes": [{ "offset": [0, 0, 8], "size": [60, 60, 70] }] }
+        ]
+    },
+    "references": {
+        "Skyrim.esm|0dcc1f": { "suppress": true }
+    }
+}
+```
+
+- `format`: the table format, 1. A newer number is read for the keys this build knows, with a warning.
+- `meshes`: model path (as the base form names it, relative to `meshes\`, any case, `/` or `\`) -> a row or an array of
+  rows (variants of the mesh, told apart by `signature`).
+- `references`: `"Plugin.esp|formid"` (the FormID without its load-order byte) -> one row for that reference only. A
+  reference row wins over its mesh's rows.
+- Keys the reader does not know (`note`, `source`, `comment` ...) are ignored: use them for your own notes.
+
+### Matching
+
+For a reference, in order: its reference row; its mesh path's row whose `signature` matches the 3D's; its mesh path's row
+with no `signature`; for PGPatcher's copies (`_pgpatcher_dups\<n>\<path>`) the original path's rows; else no row (the
+fire is measured from its flame cards and logged once: `no FireMeshes.json row for '<path>' (signature xxxxxxxx)`, which
+is the line to copy into the table).
+
+`signature` is 8 hex digits: an FNV-1a hash of the sorted names of every geometry in the loaded 3D. A texture or mesh
+replacer that renames or adds shapes gets a new signature, so a row can be written for it alone; the game log prints each
+fire's signature.
+
+### A row
+
+| Key         | Default       | Meaning                                                                                                                                              |
+| ----------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `signature` | any           | the mesh variant (above)                                                                                                                             |
+| `fire`      | `translated`  | `translated`: the mesh's own flame from `look` (when the translated kind is installed and the card is on the mesh); `defaultfire`: a baked kind      |
+| `kind`      | first fitting | the baked kind by name (folder name): used for `defaultfire`, and when the translated look cannot draw                                               |
+| `volumes`   | []            | the volumes, below                                                                                                                                   |
+| `measure`   | false         | place the volume in game from the mesh's own flame card (torches: their card moves with the mesh variant); `kind` names the kind it is measured with |
+| `suppress`  | false         | draw nothing and hide this fire's flames while fires are drawn: another reference on the same spot draws it                                          |
+| `look`      | none          | the translated look, below                                                                                                                           |
+
+Volume (in the mesh's own space, before the reference's scale; up to 12 per row: a long hearth is several copies):
+
+| Key      | Default | Meaning                                                                                                                                                                             |
+| -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `offset` | [0,0,0] | the flames' bottom centre                                                                                                                                                           |
+| `size`   | -       | `[w, d, h]` of the visible flames; `h` > 0 required. A baked kind keeps its own proportions (h sizes its flame band); the translated look is `h` tall and `max(h x aspect, w)` wide |
+| `yaw`    | 0       | degrees about the mesh's z                                                                                                                                                          |
+| `gain`   | 1       | this volume's brightness (0..8)                                                                                                                                                     |
+| `phase`  | 0       | seconds into the loop: copies side by side should differ                                                                                                                            |
+
+A volume larger than 2048 units or with no height is skipped with a warning.
+
+### The translated look
+
+`look` describes the mesh's main flame card, read offline from the NIF (the data pack's `tools/translate_look.py` does
+it); `look.second` optionally describes a second card drawn into the same volume at `SecondLayer` weight.
+
+| Key            | Meaning                                                                                                                                                                                                                                                               |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tex`, `pal`   | the card's source texture and palette (greyscale-to-palette) texture paths, as the material names them; both required. The textures are found on the loaded mesh by these names; if the card is not there (another mod's mesh), the fire falls back to its baked kind |
+| `u`, `v`       | `[from, to]`: the texture window one card shows                                                                                                                                                                                                                       |
+| `period`       | seconds per loop of the V scroll (negative: the other way)                                                                                                                                                                                                            |
+| `alpha`, `red` | vertex alpha and red at 0, 1/3, 2/3 and 1 of the card's height                                                                                                                                                                                                        |
+| `aspect`       | the card's width over its height (0.2..3)                                                                                                                                                                                                                             |
+| `mult`         | the material's emissive multiple                                                                                                                                                                                                                                      |
+| `base`         | the material's base colour `[r, g, b, a]`: red picks the palette's colour row, alpha its alpha row                                                                                                                                                                    |
+| `source`       | `particles`: a 4 x 2 particle atlas played tile by tile                                                                                                                                                                                                               |
+
+The translated look suits fires drawn with **card** flames (a scrolling flame strip). Fires whose flames are **particle
+emitters** (many vanilla campfires) have no single card to extrude: give them `"fire": "defaultfire"`.
+
+## Detection.ini
+
+All keys optional; lists are comma separated, matched as lower-case substrings. Comments go on their own line (`;` at
+the start): text after a value is part of the value.
+
+```ini
+[Detection]
+; a shape with one of these in its source or palette texture is a flame card
+FlameTextures = fireatlas, gradflame
+; model paths never treated as fires
+Ignore = magic/, actors/, weapons/
+; the scroller rule: shape / parent names
+FlameNames = flame, fire
+; shapes never flames
+IgnoreNames = glow, coal, ember, smoke
+; haze, smoke and glow cards left as they are
+IgnoreTextures = vaportile, smoke, glow
+; torch-sized fires (their own budget)
+SmallFires = fireatlas06t, torch, candle, lantern, sconce
+; a palette-mapped effect card with a float controller and a flame name is a flame
+ScrollerRule = true
+; smaller fires count as torches
+MinFlameHeight = 40
+; a footprint this many times longer than wide is cut into copies ...
+TileRatio = 1.8
+; ... at most this many (1..12)
+MaxTiles = 6
+; a copy this much inside another fire's kept copies is not drawn (stacked references)
+CoverOverlap = 0.3
+; outline every drawn volume (for writing rows)
+DebugBoxes = false
+
+[Kinds]
+; model paths drawn with a line kind
+Hearth = fireplace, firepit, hearth
+HearthRatio = 1.4
+; a measured torch's flame height per card bound radius
+SmallHeightPerRadius = 0.85
+
+[Overrides]
+; texture substring = gain, speed
+fireatlas02 = 1.2, 0.8
+```
+
+## Writing rows
+
+1. Install the pack, set `DebugBoxes = true`, and look at the fire in game: each drawn volume's box is outlined.
+2. `CommunityShaders.log` lists each fire once: its model, signature, cards, bounds and the volumes drawn.
+3. Write or adjust the row, restart the game (the data is read at start), compare.
+
+## Limits
+
+- Fires on actors (carried torches, spells, enchantments) are not drawn: their 3D changes with every equip, and
+  actors are left to their own effects.
+- The renderer does not add or change lights: the game's own light references keep their flicker.
+- Not in VR yet (the pass draws one view).
+- Volumes are placed when a reference's 3D loads; a reference moved by script keeps its volume where it loaded until its
+  3D reloads.
