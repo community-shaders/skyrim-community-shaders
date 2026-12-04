@@ -3185,3 +3185,12 @@ pushes until the user is back.
      defect was not reproduced through the menu's widgets. Director merge 9d90b7d3a. Merge check (targeted): build, non-unity
      build, native-vulkan pp-dof (focus sharp, out-of-focus blurred; looked at), guest pp-settings, native-d3d12 quick;
      passed.
+410. **shadowpose: the player's bind-pose shadow not reproduced; slot audit added** ([shadowpose.md](shadowpose.md)). The
+     user saw the player's shadow snap to an unrotated A-pose in the autoload save. A rigid bind pose means an unskinned
+     draw, which in the graph modes happens only when the key slot's technique lacks SKINNED. Bad palettes give a collapse or
+     another pose, and the pre-407 stale shape gave stretched junk, so neither fits. Not reproduced in native Vulkan: 2,400
+     idle burst frames, 2,400 fight burst frames with Improved Camera on, and 18,000 fight frames with the new audit
+     (9.3 million skinned caster inputs: 0 unskinned slots, 0 past the table, 0 wrong layouts or geometries). Added
+     `CS_DCLF_SHADOW_SKIN_AUDIT` (`dclf.shadow_skin_audit`) and the `shadow-pose` config. The entry waits on the user's build
+     and a DCLF capture while it shows. Director merge ff9ee948a. Merge check (targeted): build, non-unity build,
+     native-vulkan quick with the audit on (passed; the audit reports every 600 frames, past a quick run).
