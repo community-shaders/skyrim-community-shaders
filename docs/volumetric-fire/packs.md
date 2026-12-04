@@ -240,6 +240,7 @@ fire's signature.
 | `patch`     | false         | a patch row: changes only the keys it sets on the row that wins (drop-ins and plugin messages default to `true`)                                     |
 | `anchor`    | `table`       | `table`: the volumes as written; `fuel`: placed on the logs found in the loaded 3D (see [Fuel anchor](#fuel-anchor))                                 |
 | `fuelNames` | Detection.ini | the fuel shape names for `anchor: fuel` (lower-case substrings), instead of `[Detection] FuelNames`                                                  |
+| `blend`     | 0.3           | `anchor: fuel`: the smooth union's width merging the copies into one fire (0..2; 0 = the densest copy)                                               |
 
 Volume (in the mesh's own space, before the reference's scale; up to 12 per row: a long hearth is several copies):
 
@@ -294,6 +295,7 @@ Data\Shaders\VolumetricFire\Packs\EmbersCampfires\Campfire\Campfire.json, frame_
 | `format`   | 1               | the table format; a newer number is read with a warning                                          |
 | `priority` | 0               | higher wins                                                                                      |
 | `anchor`   | `table`         | the default `anchor` for this pack's rows (`fuel`: [Fuel anchor](#fuel-anchor)); a row overrides |
+| `blend`    | 0.3             | the default `blend` for this pack's fuel-anchored rows; a row overrides                          |
 
 A pack with no manifest is named after its folder at priority 0. The files directly in `Data\Shaders\VolumetricFire\`
 (the single-pack layout) are the pack `(default)` at priority 0.
@@ -390,22 +392,32 @@ FuelNames`, by default `coal, log, burningwood, woodfire, ash`). Their vertices 
    wood: `log`, `wood`, `bark`, `branch`), and by shape: fewer than 12 vertices, thinner than 1 unit, shorter than 3
    radii, flat, or not cylinder-like (the spread of the surface's distance to the axis over 0.35 of the radius).
 3. Each log is fitted as a **cylinder**: its long axis, length, radius and fit error, and which end is raised.
-4. The **core** is the highest point where two logs cross (closer than 1.5 x their radii added); with no crossing, the
-   top of the logs above their middle.
-5. **Flames:** the tallest flame (the row's tallest volume, its proportions; without volumes, sized from the logs'
-   reach) stands at the core, rising from where the logs rest. Smaller flames go on each log 70 % of the way to its
-   raised end (a log longer than 1.6 core widths gets a second, lower one at 35 %), 0.45..0.7 of the core's height
-   (taller on steeper logs), skipped where the core already covers them. At most `MaxTiles` flames. The kind, look,
-   softness and caps are the row's.
+4. The **core** is the middle of the points where two logs cross (closer than 1.5 x their radii added), at the highest
+   crossing's height; with no crossing, the top of the logs above their middle.
+5. **One fire:** a **body** volume centred on the core, rising from where the logs rest, sized to the pile: as wide as
+   80 % of the logs' reach on both sides of the core (a baked kind keeps its proportions, so its height follows), at
+   least the row's tallest volume and at most 1.6 x it (without volumes: from the pile alone). **Licks** go on the logs
+   _inside_ the body, never at the log ends: on each log, the point furthest from the core whose lick still lies
+   within the body, 0.47..0.7 of the body's height (taller on steeper logs); a lick the body already covers or next to
+   another lick is left out. At most `MaxTiles` copies. The kind, look and softness are the row's.
+6. **Burning together:** a fuel-anchored fire's copies are marched as one (one box, the body's), at one point of the
+   loop, and merged by a **smooth union** of their flame and smoke density instead of taking the densest copy: where a
+   lick meets the body the density rises smoothly by up to a quarter of `blend`, so there is no seam between them. Set
+   the width with `"blend"` on the row or in the pack's manifest (flame density, 0..2, default 0.3; 0 = the densest
+   copy only).
 
 If no log fits, the row's own volumes are used. The log shows the result once per model
 (`fuel fit '<model>|<signature>|...': 2 fuel shape(s), 9 piece(s), 7 log(s) [length 86, radius 8.0, tilt 34 deg ...];
-core (...) where logs cross; not logs: ...`) and once per fire (`anchor fuel: 7 log(s) fitted, core at (...), 6 copies`).
+core (...) where logs cross; not logs: ...`) and once per fire (`anchor fuel: 7 log(s) fitted, core at (...) where logs cross; one body 91 wide x 104 tall + 3 lick(s) inside it, merged (blend 0.30)`).
 With `DebugBoxes = true`, each fitted log is drawn as a dotted line of small boxes along its axis with a larger box at
 its raised end, and the core as the largest box, beside the flame boxes.
 
 The data pack's `tools/fuel_fit.py` runs the same fit offline on a NIF and draws a picture of it (the mesh, the fitted
-cylinders, raised ends, core and flame boxes), to check a mesh before writing rows.
+cylinders, raised ends, core, the body and licks, and the merged flame envelope from above and from the side), to check
+a mesh before writing rows. With `--export-obj` it also writes the fitted logs (`<name>_logs.obj`) and the raw fuel
+shapes (`<name>_fuel.obj`) in metres, Z up, around the mesh's own origin, with a json giving the scale (70 units per
+metre) and the logs' bounds: import the logs into EmberGen as a mesh emitter to simulate one fire across the actual
+logs, bake it as a kind, and write its row with `anchor: table` from the json.
 
 ## Detection.ini
 

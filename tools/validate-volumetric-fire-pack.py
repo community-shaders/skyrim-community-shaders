@@ -195,6 +195,8 @@ def check_row(row, where, kinds):
         warn(f"{where}: gain {row['gain']!r} is not a number in 0..8: clamped / 1 used")
     if "cells" in row and not (isinstance(row["cells"], list) and all(isinstance(c, str) and c for c in row["cells"])):
         warn(f"{where}: cells is not a list of editor IDs: anywhere")
+    if "blend" in row and not (num(row["blend"]) and 0 <= row["blend"] <= 2):
+        warn(f"{where}: blend {row['blend']!r} is not a number in 0..2: clamped / the pack's default")
     anchor = row.get("anchor")
     if anchor is not None and str(anchor).lower() not in ("table", "fuel"):
         warn(f"{where}: anchor {anchor!r} unknown (table or fuel): the pack's default")
@@ -405,8 +407,11 @@ def main():
                 m = load_json(mp, f"Packs\\{d.name}\\manifest.json")
                 if m is not None:
                     for k, v in m.items():
-                        if k not in ("name", "version", "format", "priority", "anchor", "description", "author", "comment"):
+                        if k not in ("name", "version", "format", "priority", "anchor", "blend", "description", "author", "comment"):
                             warn(f"Packs\\{d.name}\\manifest.json: key {k!r} is not read")
+                        elif k == "blend" and not (num(v) and 0 <= v <= 2):
+                            warn(f"Packs\\{d.name}\\manifest.json: blend {v!r} is not a number in 0..2: clamped / 0.3")
+
                     if "name" in m and not (isinstance(m["name"], str) and m["name"]):
                         warn(f"Packs\\{d.name}\\manifest.json: name is not a string: the folder name")
                     else:
