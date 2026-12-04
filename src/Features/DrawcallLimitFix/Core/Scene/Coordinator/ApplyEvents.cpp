@@ -343,15 +343,43 @@ namespace DCLF::Scene
 	void Coordinator::RefreshBatchCategories(const BatchIndex& a_index)
 	{
 		DCLF_SCENE_PART(CategoryNodes, "CS.DCLF.Scene.CategoryNodes");
-		RefreshCategoryNodes(a_index.sawDetach);
-		// Hand the references back first, since the list may be a root's last holder and must never release on the pump.
+		// Only subtrees pended by earlier batches are retried: their mirror captures had a frame start to land. A walk below that pends
+		// a subtree waits for the next batch, or its retry would find it still unmirrored and drop it for good.
 		auto retry = std::exchange(pendingSubtrees, {});
+		RefreshCategoryNodes(a_index.sawDetach);
 		std::vector<std::pair<RE::NiAVObject*, SubtreeSource>> retryRoots;
 		retryRoots.reserve(retry.size());
 		for (const auto& root : retry)
 			retryRoots.emplace_back(root.get(), SubtreeSource::Retry);
-		HandBack(retry);
+		retriesUnmirrored.clear();
 		AddSubtrees(retryRoots);
+		// A root still unmirrored waits again within its frame window. The rest are handed back, since the list may be a root's last
+		// holder and must never release on the pump.
+		for (auto& root : retry) {
+			const void* key = root.get();
+			if (std::find(retriesUnmirrored.begin(), retriesUnmirrored.end(), key) == retriesUnmirrored.end()) {
+				subtreeRetries.erase(key);
+				HandBack(std::move(root));
+				continue;
+			}
+			// A walk in this batch pended it again.
+			if (std::find_if(pendingSubtrees.begin(), pendingSubtrees.end(), [&](const auto& a_pending) { return a_pending.get() == key; }) != pendingSubtrees.end()) {
+				HandBack(std::move(root));
+				continue;
+			}
+			const auto first = subtreeRetries.try_emplace(key, sceneFrame).first->second;
+			if (sceneFrame - first < kSubtreeRetryFrames) {
+				pendingSubtrees.push_back(std::move(root));
+				continue;
+			}
+			subtreeRetries.erase(key);
+			++subtreesDropped;
+			HandBack(std::move(root));
+		}
+		retry.clear();
+		// Keys only live while their root is pending, so a freed root's address never inherits a window.
+		if (pendingSubtrees.empty())
+			subtreeRetries.clear();
 		ApplyFadeNodeAnswers();
 	}
 

@@ -685,7 +685,7 @@ namespace DCLF::Scene
 					++subtreesDropped;
 				}
 			} else if (a_prep.unmirrored && a_prep.source == SubtreeSource::Retry) {
-				++subtreesDropped;
+				retriesUnmirrored.push_back(a_prep.root);
 			}
 			return;
 		}
