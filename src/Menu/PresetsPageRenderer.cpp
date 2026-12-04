@@ -148,14 +148,14 @@ namespace
 	void DrawDuplicateContents()
 	{
 		const auto& palette = globals::menu->GetTheme().StatusPalette;
-		const auto newId = Util::FileHelpers::SanitizeFileName(duplicateName);
-		const bool hidden = Util::PathHelpers::IsHiddenLibraryEntry(std::string_view(newId));
-		const bool taken = !newId.empty() && !Util::PathHelpers::GetUnifiedPackPaths(newId).empty();
-
 		if (ImGui::IsWindowAppearing())
 			ImGui::SetKeyboardFocusHere();
 		ImGui::SetNextItemWidth(-FLT_MIN);
 		const bool entered = ImGui::InputText("##DuplicateName", &duplicateName, ImGuiInputTextFlags_EnterReturnsTrue);
+
+		const auto newId = Util::FileHelpers::SanitizeFileName(duplicateName);
+		const bool hidden = Util::PathHelpers::IsHiddenLibraryEntry(std::string_view(newId));
+		const bool taken = !newId.empty() && !Util::PathHelpers::GetUnifiedPackPaths(newId).empty();
 		if (taken)
 			ImGui::TextColored(palette.Error, "%s", T("menu.presets.duplicate_taken", "A preset with this name already exists."));
 		else if (hidden)
@@ -1120,6 +1120,7 @@ void PresetsPageRenderer::Render()
 	EnsureDiscovered();
 	if (!duplicatedPackId.empty()) {
 		catalog.Discover();
+		searchBuffer.clear();
 		selectedPackId = std::exchange(duplicatedPackId, {});
 	}
 
