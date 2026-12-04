@@ -614,6 +614,26 @@ namespace
 		}
 		return diff;
 	}
+
+	/** @brief The parts of current at the settings shape names: objects key by key, anything else whole. */
+	json SelectSettings(const json& current, const json& shape)
+	{
+		json selected = json::object();
+		if (!current.is_object() || !shape.is_object())
+			return selected;
+		for (const auto& [key, value] : shape.items()) {
+			const auto found = current.find(key);
+			if (found == current.end())
+				continue;
+			if (value.is_object() && found->is_object()) {
+				if (auto nested = SelectSettings(*found, value); !nested.empty())
+					selected[key] = std::move(nested);
+			} else {
+				selected[key] = *found;
+			}
+		}
+		return selected;
+	}
 }
 
 void State::Load(bool a_allowReload)
@@ -662,6 +682,7 @@ void State::Load(bool a_allowReload)
 	featureBases.clear();
 	InvalidateEditsUnderBaselines();
 	userFeatureEdits.clear();
+	releasedFeatureEdits.clear();
 	for (auto* feature : Feature::GetFeatureList()) {
 		if (!feature->UsesMainSettings())
 			continue;
@@ -1067,6 +1088,7 @@ void State::Save()
 	if (Util::FileHelpers::WriteJsonAtomically(configPath, settings, 1, "config")) {
 		logger::info("Saving settings to {}", configPath);
 		userFeatureEdits = std::move(savedEdits);
+		releasedFeatureEdits.clear();
 		MarkSettingsSaved();
 	}
 }
@@ -1112,7 +1134,7 @@ std::unordered_map<std::string, json> State::KeepOnlyUserEdits(json& settings) c
 		// A feature that never loaded holds defaults, not the user's values, so its stored edits carry over.
 		if (feature->loaded) {
 			const auto current = settings.find(name);
-			edits[name] = current == settings.end() ? json::object() : DiffFromFeatureBase(name, *current);
+			edits[name] = current == settings.end() ? json::object() : FeatureEditsToSave(name, *current);
 		}
 		const auto found = edits.find(name);
 		if (found == edits.end() || found->second.empty())
@@ -1120,6 +1142,29 @@ std::unordered_map<std::string, json> State::KeepOnlyUserEdits(json& settings) c
 		else
 			settings[name] = found->second;
 	}
+	return edits;
+}
+
+json State::FeatureEditsToSave(const std::string& featureName, const json& current) const
+{
+	static const json empty = json::object();
+	const auto* found = GetFeatureBase(featureName);
+	const json& base = found ? *found : empty;
+	const auto stored = userFeatureEdits.find(featureName);
+	const json& storedEdits = stored != userFeatureEdits.end() ? stored->second : empty;
+	const auto released = releasedFeatureEdits.find(featureName);
+	if (released != releasedFeatureEdits.end() && released->second.is_boolean())
+		return DiffFromBase(current, base);
+
+	// A choice the user made stays theirs when it equals the base: the base moves when packs or their files change.
+	json saved = base;
+	Util::Settings::MergeSettings(saved, storedEdits);
+	json edits = DiffFromBase(current, saved);
+	Util::Settings::MergeSettings(edits, SelectSettings(current, storedEdits));
+	if (released != releasedFeatureEdits.end())
+		RemoveSharedSettings(edits, released->second);
+	// Whatever differs from the base is an edit, released or not.
+	Util::Settings::MergeSettings(edits, DiffFromBase(current, base));
 	return edits;
 }
 
@@ -1139,7 +1184,7 @@ void State::ReapplySettingsLayers()
 		json current;
 		feature->SaveSettings(current);
 		json layered = newBase;
-		Util::Settings::MergeSettings(layered, DiffFromBase(current, base));
+		Util::Settings::MergeSettings(layered, FeatureEditsToSave(feature->GetName(), current));
 		if (LoadLayeredSettings(feature, layered, current))
 			base = std::move(newBase);
 	}
@@ -1165,6 +1210,10 @@ std::vector<Feature*> State::FindEditsUnderPack(const std::string& packId)
 
 void State::DropEditsUnder(Feature* feature, const json& packData)
 {
+	// The next save drops these settings from the user's file too.
+	auto& released = releasedFeatureEdits[feature->GetName()];
+	if (!released.is_boolean())
+		Util::Settings::MergeSettings(released, packData);
 	const auto& base = featureBases[feature->GetName()];
 	json current;
 	feature->SaveSettings(current);
@@ -1275,6 +1324,8 @@ void State::ClearFeatureEditsUnderBaselines(Feature* feature)
 void State::RestoreFeatureLayers(Feature* feature)
 {
 	SceneSettingsManager::SceneLayerGuard sceneLayerGuard;
+	// The next save drops every edit to this feature from the user's file.
+	releasedFeatureEdits[feature->GetName()] = true;
 	// Defaults first, so settings a partial base leaves out still reset.
 	feature->RestoreDefaultSettings();
 	const auto base = featureBases.find(feature->GetName());
