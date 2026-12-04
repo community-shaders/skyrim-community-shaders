@@ -31,6 +31,12 @@ These fixes are merged. Each still needs the check named.
     the Wild Lands', and Oculory's LOD adds none). `CS_DCLF_TREE_LIST_ALL` stays off until a load order with such trees shows
     the comparison clean.
 
+-   **The player's shadow in a bind pose** (user, 12-04, `plans/shadowpose.md`). Periodically the player's shadow showed a
+    rigid, unrotated A-pose in the autoload save's guard fight, native Vulkan. Not reproduced on `77ec79fb5` (decision 407):
+    idle and fight bursts showed nothing, and the per-slot audit found no skinned caster drawn unskinned in 18,000 fight
+    frames. The pre-407 defect gives stretched junk, not a rigid pose. **Check (user):** which build it was seen on, and on a
+    build with 407, whether it repeats. If it does, take a DCLF capture while it shows and run with `dclf.shadow_skin_audit=true`.
+
 ## Fixed recently
 
 Confirmed in game; details in the decision named.

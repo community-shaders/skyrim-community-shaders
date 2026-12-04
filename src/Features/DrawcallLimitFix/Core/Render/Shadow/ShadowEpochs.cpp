@@ -542,6 +542,72 @@ namespace DCLF
 				return variant;
 			}
 
+			/**
+			 * @brief CS_DCLF_SHADOW_SKIN_AUDIT=1: checks every skinned caster's input against the key slot table the latch holds, as
+			 * BuildDraws and the pulled vertex stage read it. Logs a skinned caster whose slot names a technique without SKINNED (drawn
+			 * unskinned), a slot past the table (decoded by the bucket's layout), a slot whose vertex layout is not its geometry's, and
+			 * an input whose geometry is not its object's.
+			 */
+			void AuditSkinnedCasters(const ShadowCommit& a_commit)
+			{
+				static const bool on = ::Switches::On("CS_DCLF_SHADOW_SKIN_AUDIT");
+				if (!on)
+					return;
+				const auto& tables = Scene::FrameView::Get().GetTables();
+				const auto* slots = a_commit.target.slotLayouts.get();
+				struct Counts
+				{
+					std::uint64_t frames = 0, checked = 0, unskinned = 0, pastTable = 0, layout = 0, geometry = 0;
+					std::string first;
+				};
+				static Counts c;
+				++c.frames;
+				a_commit.payload.ForEachInput([&](const DrawInput& a_input) {
+					const std::uint32_t o = a_input.objectIndex & kObjectIndexMask;
+					if (!(a_input.flags & kObjectPaletteBlock) || a_input.view.shadowKey == ~0u || o >= tables.objects.size() || o >= tables.shadowTechnique.size())
+						return;
+					if (!(tables.shadowTechnique[o] & 0x4))
+						return;  // a particle member's block, not a skin
+					++c.checked;
+					const std::uint32_t key = a_input.view.shadowKey;
+					const char* what = nullptr;
+					std::uint64_t slotLayout = 0;
+					std::uint32_t slotTechnique = 0;
+					if (!slots || key >= slots->size()) {
+						++c.pastTable;
+						what = "slot past the table";
+					} else {
+						slotLayout = (*slots)[key].vertexLayout;
+						slotTechnique = (*slots)[key].technique;
+						const std::uint32_t g = tables.objects[o].geometryIndex;
+						const std::uint64_t geometryLayout = g < tables.geometries.size() ? VertexLayoutOf(tables.geometries[g].vertexDesc) : 0;
+						if (!(slotTechnique & 0x4)) {
+							++c.unskinned;
+							what = "slot technique not skinned";
+						} else if (geometryLayout && slotLayout != geometryLayout) {
+							++c.layout;
+							what = "slot layout not the geometry's";
+						} else if (a_input.geometryIndex != g) {
+							++c.geometry;
+							what = "input geometry not the object's";
+						}
+					}
+					if (!what)
+						return;
+					static std::uint32_t logged = 0;
+					if (logged++ < 40) {
+						const auto* geometry = o < tables.objectGeometry.size() ? tables.objectGeometry[o] : nullptr;
+						logger::warn("[DCLF] shadow skin audit: frame {} object {} '{}' < '{}': {} (key {} of {}, slot technique {:#x} layout {:#x}, object technique {:#x}, input geometry {} object geometry {})",
+							a_commit.frameNumber, o, geometry && geometry->name.c_str() ? geometry->name.c_str() : "?",
+							geometry && geometry->parent && geometry->parent->name.c_str() ? geometry->parent->name.c_str() : "?", what, key, slots ? slots->size() : 0,
+							slotTechnique, slotLayout, tables.shadowTechnique[o], a_input.geometryIndex, tables.objects[o].geometryIndex);
+					}
+				});
+				if (c.frames % 600 == 0)
+					logger::info("[DCLF] shadow skin audit: {} frames, {} skinned caster inputs checked: {} unskinned slots, {} past the table, {} layouts, {} geometries", c.frames,
+						c.checked, c.unskinned, c.pastTable, c.layout, c.geometry);
+			}
+
 			/** @brief Logs the shadow epoch once every 600 calls. */
 			void LogShadowEpoch(const ShadowCommit& a_commit)
 			{
@@ -700,6 +766,7 @@ namespace DCLF
 			{
 				DCLF_ZONE("CS.DCLF.ShadowInputs.Log");
 				Draws::LogShadowEpoch(commit);
+				Draws::AuditSkinnedCasters(commit);
 			}
 			TracyCZoneEnd(shadowViewsZone);
 			bodyMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - bodyStart).count();
