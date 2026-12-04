@@ -91,6 +91,14 @@ The fixes below are in the code. No recorded run has yet shown the check that co
 
 Each entry names the runs (`C:/Modding/CS-AB/runs`) and what they showed. Details in `plans/confirm.md`.
 
+-   **Graph modes: the player was not drawn after a long teleport (Bleak Falls Barrow's terrace).** Fixed 2026-12-03 (lead
+    bfbplayer, `plans/bfbplayer.md`). After `coc Riverwood` and a setpos to the barrow, DCLF tracked none of the player's
+    geometries, so no mode drew him (graph frames drop the engine's own draws). The move detached his root before the new
+    cell's category node existed; the new cell's walk then found the root unmirrored and pended it with a capture request, and
+    the retry ran in the same batch, still unmirrored, and dropped it for good. Retries now start with the next batch, and an
+    unmirrored retry waits again for up to 60 scene frames (the capture landed 9 batches later). New config `bfb-player`:
+    terrace shot without the player in guest before (`bp-a`), with him in guest, native-vulkan, native-d3d12 and d3d11 after
+    (`bp-fix`); `guest+clouds-water` draws him (`bp-fix`); guest, native and native-d3d12 quick unchanged (`bp-fix`).
 -   **Physical Sky's voxel clouds were unshadowed on the graph.** Fixed 2026-12-03 (lead pswx, `plans/pswx.md`, `b822918e5`).
     The voxel lighting cache was made only by D3D11's renderer, so guest and native drew the voxel cloud bright white with contour
     rings. The manager now makes the cache with its placements, and the clouds client rebuilds it when the adopted registration's
@@ -742,9 +750,6 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     middle and cirrus layers (`clouds-layers`, sky within 0.5), local cloud maps (`clouds-assets`), clouds in water
     (`clouds-water`); storms matched in `storm-tamriel` (haze). **Next:** a one-frame GPU snapshot of the shadow volume and the
     voxel lighting cache, guest against D3D11, at `clouds-assets`' `voxel` shot.
--   **Graph modes: the player is not drawn at Bleak Falls Barrow's terrace.** Same runs: D3D11 draws the player in both shots,
-    the graph modes do not, with the same player and camera positions in the place log. Riverwood and Whiterun draw him in every
-    mode. Not chased (pswx).
 -   **Guest's open water is about 4 brighter than D3D11 and native, with or without SSR** (lead ssrgap, `plans/ssrgap.md`).
     On `river-match` with Dynamic Cubemaps' SSR off: guest 131.2, D3D11 126.6, native Vulkan 123.9 (`sg-nossr`); with SSR on
     guest 128-132, D3D11 124.2-124.5, native 124-126. SSR's hit mask matches in all three modes since the mask depth fix, so this

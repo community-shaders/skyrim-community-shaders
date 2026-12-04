@@ -14,6 +14,11 @@ namespace DCLF::Scene
 			Retry,
 		};
 		std::vector<RE::NiPointer<RE::NiAVObject>> pendingSubtrees;
+		// A retried subtree still unmirrored waits for its capture again, for up to kSubtreeRetryFrames scene frames: the capture lands
+		// at a frame start after the request and reaches the coordinator one or more batches later.
+		static constexpr std::uint32_t kSubtreeRetryFrames = 60;
+		ankerl::unordered_dense::map<const void*, std::uint32_t> subtreeRetries;  // keys: the scene frame of a pending root's first retry
+		std::vector<const void*> retriesUnmirrored;  // this batch's retried roots still without a chain
 		std::vector<RE::BSGeometry*> validationSuspects;  // ValidateSlice's: keys, checked again only while tracked
 		std::uint64_t subtreesPended = 0, subtreesDropped = 0;  // since the last report: waiting for the mirror, and still without a chain after
 		std::uint64_t categoryChildrenMissing = 0;  // a new category node the capture listed no children of (should not happen)

@@ -1,0 +1,96 @@
+# The player after a long teleport: coc Riverwood, then setpos to Bleak Falls Barrow's terrace (clouds-water's spot) with tcl;
+# time stopped, AI off, clear weather. The player's 3D moves to a cell whose category node appears after the move, so DCLF
+# finds the player's subtree in the new cell's walk before the mirror has captured it again (the retry window, bfbplayer.md).
+# Shot "terrace": the player in front of the camera, drawn in every mode.
+# Compose it: d3d11+bfb-player, guest+bfb-player, native-vulkan+bfb-player, native-d3d12+bfb-player.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 100
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "console"
+arg = "player.setpos x 1875"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -47096"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z 8497"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x 15"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 270"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "terrace"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["terrace"]
