@@ -12,6 +12,10 @@
 /**
  * @brief Volumetric Fire: nearby fires drawn as ray-marched, animated 3D volumes instead of flat flame cards.
  *
+ * Where each volume goes is data: FireMeshes.json (with the fire data) has a row per fire mesh - the volumes in the mesh's
+ * own space - and the reference's own transform places them, once, when its 3D loads. A mesh with no row is measured from
+ * its flame cards, also once, and logged so a row can be added.
+ *
  * A fire kind is a baked, looping volume (one BC1 3D texture per frame: temperature, flames and smoke density; the shader
  * blends neighbouring frames) plus a json of its size, frame rate and look, under Data\Shaders\VolumetricFire\<Kind>\, a
  * separate data download: with none installed the feature does nothing. A kind's frames are loaded (on a worker thread)
@@ -140,6 +144,44 @@ struct VolumetricFire : Feature
 		float3 tint = { 1.0f, 1.0f, 1.0f };  // the cards' emissive hue, lightly
 		bool tooSmall = false;               // torch / candle sized: drawn with a small kind if one is installed
 		bool hidden = false;
+		uint32_t signature = 0;  // FNV-1a of the 3D's geometry names (sorted): which variant of a mesh path this is
+
+		// a volume of this fire, in world space: fixed when the 3D loads (references do not move), never measured again
+		struct Volume
+		{
+			RE::NiPoint3 bottom{};  // the box's bottom centre
+			float3 size{};          // the box (game units)
+			float yaw = 0.0f;
+			float phase = 0.0f;  // seconds into the loop
+			float gain = 1.0f;
+			uint32_t kind = 0;
+			bool fadeLo = false;  // a line piece's end: fades toward its y = 0 / y = 1 end
+			bool fadeHi = false;
+		};
+		std::vector<Volume> volumes;
+		RE::NiPoint3 centre{};    // the volumes' middle: the fire's distance
+		bool suppressed = false;  // its table row says another reference draws this fire: its flames are hidden, nothing drawn
+		bool torch = false;       // a torch: its own distance and budget
+	};
+
+	// FireMeshes.json: the volumes of a fire mesh in its own space (the reference's, before its scale) - the flames' bottom
+	// centre, their size (w, d, h: the kind is drawn at its own proportions, h its flame band's height), turn, brightness and
+	// point of the loop
+	struct TableVolume
+	{
+		float3 offset{};
+		float3 size{};
+		float yaw = 0.0f;  // degrees, about the mesh's z
+		float gain = 1.0f;
+		float phase = 0.0f;  // seconds
+	};
+	struct TableRow
+	{
+		bool anySignature = true;  // no signature given: any mesh at this path
+		uint32_t signature = 0;    // else the variant whose geometry names hash to this (vanilla, Embers XD, ...)
+		std::string kind;          // the fire kind drawn (by name)
+		bool suppress = false;     // draw nothing: another reference on the same spot draws this fire
+		std::vector<TableVolume> volumes;
 	};
 
 	// the detection data (Data/Shaders/VolumetricFire/Detection.ini, optional): new fire meshes need no per-mod patch
@@ -163,10 +205,12 @@ struct VolumetricFire : Feature
 	} detection;
 
 	std::vector<Kind> kinds;
-	std::unordered_map<RE::FormID, Tracked> tracked;     // by reference FormID
-	std::unordered_map<RE::FormID, bool> baseHasFlames;  // base form -> its 3D carries flame cards (found once per base)
-	std::unordered_set<RE::FormID> logged;               // references already written to the log
-	std::unordered_set<RE::FormID> drawLogged;           // references whose first draw (size, anchor) is logged
+	std::unordered_map<RE::FormID, Tracked> tracked;                  // by reference FormID
+	std::unordered_map<RE::FormID, bool> baseHasFlames;               // base form -> its 3D carries flame cards (found once per base)
+	std::unordered_set<RE::FormID> logged;                            // references already written to the log
+	std::unordered_map<std::string, std::vector<TableRow>> meshRows;  // model path -> its variants
+	std::unordered_map<std::string, TableRow> refRows;                // "plugin|local formid" -> one reference's own row
+	std::unordered_set<std::string> untabled;                         // meshes with no row, logged once each
 	uint32_t scanCountdown = 0;
 
 	// references to (re)check: queued when their 3D loads or unloads (the game's object-loaded event) and by one sweep of
@@ -213,5 +257,9 @@ private:
 	void UnhideAll();
 	void LoadDetection();
 	bool FindCards(RE::NiAVObject* a_root, Tracked& a_fire, std::string& a_found);
+	void LoadTable();
+	const TableRow* FindRow(RE::TESObjectREFR* a_ref, const std::string& a_model, uint32_t a_signature) const;
+	void PlaceRow(Tracked& a_fire, const TableRow& a_row, RE::NiAVObject* a_root);
+	void MeasureVolumes(Tracked& a_fire, RE::FormID a_id, RE::TESObjectREFR* a_ref);
 	std::unordered_set<std::string> effectsLogged;  // models whose effect shapes were listed (what is hidden and why)
 };

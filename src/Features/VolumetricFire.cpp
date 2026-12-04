@@ -39,8 +39,8 @@ namespace
 	constexpr float kStepVox[4] = { 2.0f, 1.25f, 0.9f, 0.6f };          // march step (voxels) per quality
 	constexpr float kMaxSteps[4] = { 128.0f, 256.0f, 320.0f, 512.0f };  // enough for the box's diagonal at that step: the flame tops are never cut off
 	constexpr float kMaxLod = 2.0f;                                     // the coarsest mip a far fire samples
-	constexpr float kFlameFootprint = 0.7f;                             // fires closer than this share of the box width share one volume
 	constexpr float kFlameShare = 0.45f;                                // the visible flames' share of the box height
+	constexpr float kDefaultSize = 0.8f;                                // Size's default: volumes are placed at it, the slider scales them
 	constexpr uint32_t kReleaseFrames = 600;                            // a kind no fire has wanted for this many frames (~10 s) is released
 
 	std::string Lower(std::string a_s)
@@ -216,6 +216,7 @@ void VolumetricFire::LoadKinds()
 	kinds.clear();
 	baseHasFlames.clear();
 	LoadDetection();
+	LoadTable();
 	kindsLoaded = true;
 	const std::filesystem::path root = "Data\\Shaders\\VolumetricFire";
 	std::error_code ec;
@@ -487,6 +488,231 @@ void VolumetricFire::LoadDetection()
 		detection.flameTextures.size(), detection.ignore.size(), detection.overrides.size(), detection.scrollerRule);
 }
 
+// FireMeshes.json: rows by mesh path (variants told apart by their geometry names) and by reference
+void VolumetricFire::LoadTable()
+{
+	meshRows.clear();
+	refRows.clear();
+	const std::filesystem::path path = "Data\\Shaders\\VolumetricFire\\FireMeshes.json";
+	std::ifstream file(path);
+	if (!file.good()) {
+		logger::info("[VolumetricFire] no FireMeshes.json: every fire is measured from its flame cards");
+		return;
+	}
+	json j = json::parse(file, nullptr, false, true);
+	if (j.is_discarded() || !j.is_object()) {
+		logger::warn("[VolumetricFire] FireMeshes.json unreadable: every fire is measured from its flame cards");
+		return;
+	}
+	auto readRow = [&](const json& a_j) {
+		TableRow row;
+		if (auto sig = a_j.find("signature"); sig != a_j.end() && sig->is_string()) {
+			row.signature = static_cast<uint32_t>(std::stoul(sig->get<std::string>(), nullptr, 16));
+			row.anySignature = false;
+		}
+		row.kind = a_j.value("kind", std::string{});
+		row.suppress = a_j.value("suppress", false);
+		if (auto vols = a_j.find("volumes"); vols != a_j.end() && vols->is_array()) {
+			for (auto& v : *vols) {
+				TableVolume tv;
+				tv.offset = Get3(v, "offset", tv.offset);
+				tv.size = Get3(v, "size", tv.size);
+				tv.yaw = Get(v, "yaw", tv.yaw);
+				tv.gain = Get(v, "gain", tv.gain);
+				tv.phase = Get(v, "phase", tv.phase);
+				if (tv.size.z > 0.0f)
+					row.volumes.push_back(tv);
+			}
+		}
+		return row;
+	};
+	size_t variants = 0;
+	if (auto meshes = j.find("meshes"); meshes != j.end() && meshes->is_object()) {
+		for (auto& [model, rows] : meshes->items()) {
+			auto& list = meshRows[Lower(model)];
+			for (auto& r : rows.is_array() ? rows : json::array({ rows })) {
+				list.push_back(readRow(r));
+				variants++;
+			}
+		}
+	}
+	if (auto refs = j.find("references"); refs != j.end() && refs->is_object()) {
+		for (auto& [key, r] : refs->items())
+			refRows[Lower(key)] = readRow(r);
+	}
+	logger::info("[VolumetricFire] FireMeshes.json: {} mesh(es), {} variant(s), {} reference row(s)", meshRows.size(), variants, refRows.size());
+}
+
+const VolumetricFire::TableRow* VolumetricFire::FindRow(RE::TESObjectREFR* a_ref, const std::string& a_model, uint32_t a_signature) const
+{
+	if (auto file = a_ref->GetFile(0); file && !refRows.empty()) {
+		const auto key = Lower(std::format("{}|{:06x}", file->GetFilename(), a_ref->GetLocalFormID()));
+		if (auto it = refRows.find(key); it != refRows.end())
+			return &it->second;
+	}
+	auto it = meshRows.find(a_model);
+	if (it == meshRows.end())
+		return nullptr;
+	for (auto& row : it->second) {
+		if (!row.anySignature && row.signature == a_signature)
+			return &row;
+	}
+	for (auto& row : it->second) {
+		if (row.anySignature)
+			return &row;
+	}
+	return nullptr;
+}
+
+// a table row's volumes through the reference's own transform (its 3D root's world: placement, turn and scale)
+void VolumetricFire::PlaceRow(Tracked& a_fire, const TableRow& a_row, RE::NiAVObject* a_root)
+{
+	uint32_t kindIndex = UINT32_MAX;
+	for (uint32_t k = 0; k < kinds.size() && kindIndex == UINT32_MAX; k++) {
+		if (Lower(kinds[k].name) == Lower(a_row.kind))
+			kindIndex = k;
+	}
+	for (uint32_t k = 0; k < kinds.size() && kindIndex == UINT32_MAX; k++) {
+		if (kinds[k].isSmall == a_fire.tooSmall)
+			kindIndex = k;
+	}
+	if (kindIndex == UINT32_MAX)
+		return;
+	const auto& kind = kinds[kindIndex];
+	const auto& xf = a_root->world;
+	const float yaw = std::atan2(xf.rotate.entry[1][0], xf.rotate.entry[0][0]);
+	const float band = std::max((kind.flameTop - kind.flameBase) * kind.sizeUnits.z, 1.0f);
+	for (auto& tv : a_row.volumes) {
+		const RE::NiPoint3 at = xf * RE::NiPoint3{ tv.offset.x, tv.offset.y, tv.offset.z };
+		const float s = tv.size.z * xf.scale / band;
+		Tracked::Volume v;
+		v.kind = kindIndex;
+		v.size = { kind.sizeUnits.x * s, kind.sizeUnits.y * s, kind.sizeUnits.z * s };
+		v.bottom = { at.x, at.y, at.z - kind.flameBase * v.size.z };
+		v.yaw = yaw + tv.yaw * 0.01745329f;
+		v.phase = a_fire.phase + tv.phase;
+		v.gain = tv.gain;
+		a_fire.volumes.push_back(v);
+	}
+	a_fire.torch = kind.isSmall;
+}
+
+// a mesh with no table row: its volumes measured from its flame cards' bounds (and the burning bed under them), once
+void VolumetricFire::MeasureVolumes(Tracked& a_fire, RE::FormID a_id, RE::TESObjectREFR* a_ref)
+{
+	if (a_fire.kind >= kinds.size())
+		return;
+	const auto fp = Measure(a_fire.cards, detection.tileRatio, detection.maxTiles);
+	const RE::NiPoint3 center = (fp.lo + fp.hi) * 0.5f;
+	const auto& kind = kinds[a_fire.kind];
+	a_fire.torch = kind.isSmall;
+	// the bed's centre and its highest shape's middle (spheres: the centre is the best height there is)
+	struct
+	{
+		bool valid = false;
+		RE::NiPoint3 center{};
+		float top = 0.0f;
+		float radius = 0.0f;  // the largest bed shape's bound: the flames are no wider than what burns
+	} bed;
+	{
+		float w = 0.0f;
+		for (auto& b : a_fire.bed) {
+			const auto& wb = b->worldBound;
+			if (wb.radius < 1.0f)
+				continue;
+			bed.center += wb.center * wb.radius;
+			w += wb.radius;
+			bed.top = bed.valid ? std::max(bed.top, wb.center.z) : wb.center.z;
+			bed.radius = std::max(bed.radius, wb.radius);
+			bed.valid = true;
+		}
+		if (w > 0.0f)
+			bed.center = bed.center / w;
+	}
+	if (kind.isSmall) {
+		// a torch: the flame's real height from its card (the card's bound is its diagonal, inflated), anchored at the
+		// flame's foot, one volume
+		float cardRadius = 0.0f;
+		RE::NiPoint3 cardCenter{};
+		for (auto& card : a_fire.cards) {
+			if (card->worldBound.radius > cardRadius) {
+				cardRadius = card->worldBound.radius;
+				cardCenter = card->worldBound.center;
+			}
+		}
+		const float flameHeight = std::max(cardRadius * detection.smallHeightPerRadius, 1.0f);
+		const float scale = flameHeight / std::max(kind.refFlameHeight, 1.0f);
+		Tracked::Volume v;
+		v.kind = a_fire.kind;
+		v.size = { kind.sizeUnits.x * scale, kind.sizeUnits.y * scale, kind.sizeUnits.z * scale };
+		v.bottom = { cardCenter.x, cardCenter.y, cardCenter.z - kind.anchorDrop * flameHeight + kind.originUnits.z * scale };
+		v.yaw = a_ref->GetAngleZ();
+		v.phase = a_fire.phase;
+		a_fire.volumes.push_back(v);
+		return;
+	}
+	// a long footprint (a hearth, a pit) is cut into tiles along its length, each a fire of the footprint's width with its
+	// own point of the loop, so neighbours do not flicker in sync
+	float radius = std::max(0.5f * (fp.tiles > 1 || kind.line ? fp.width : fp.length), 1.0f);
+	// big vanilla cards: no wider than the wood, and no wider than the largest flame card itself (a card's bound is its
+	// half-diagonal, so its half-width is the bound over sqrt 2) - a flat coal base's bound can be wider than the fire
+	float cardRadius = 0.0f;
+	for (auto& card : a_fire.cards)
+		cardRadius = std::max(cardRadius, card->worldBound.radius);
+	if (bed.valid && !kind.line && fp.tiles == 1) {
+		radius = std::min(radius, std::max(bed.radius, 8.0f));
+		if (cardRadius > 1.0f)
+			radius = std::min(radius, std::max(cardRadius * 0.7071f, 8.0f));
+	}
+	float scale = radius / std::max(kind.refFlameRadius, 1.0f) * kDefaultSize;
+	int tiles = fp.tiles;
+	float lineYaw = 0.0f;
+	float length = fp.length;
+	if (kind.line) {
+		// a line kind: the burning area only - the cards' bound is inflated by their spheres, so it is narrowed (60 %) and
+		// its ends inset (15 % each); pieces laid end to end along the length (the kind's Y along the long axis)
+		length = 0.7f * fp.length;
+		scale = std::max(0.6f * fp.width, 1.0f) / std::max(kind.refWidth, 1.0f) * kDefaultSize;
+		tiles = std::clamp(static_cast<int>(std::round(length / std::max(kind.sizeUnits.y * scale * 0.85f, 1.0f))), 1, std::max(detection.maxTiles, 1));
+		lineYaw = fp.alongX ? -1.5707963f : 0.0f;
+	}
+	// the visible flames no taller than the cards' own bound (a hearth's flames fill about half its box, a campfire's 45 %;
+	// the bound is a sphere's, so a hearth takes 75 % of it)
+	scale = std::min(scale, (kind.line ? 0.75f : 1.0f) * fp.height / std::max((kind.line ? 0.5f : kFlameShare) * kind.sizeUnits.z, 1.0f));
+	const float step = length / static_cast<float>(tiles);  // tiles sit a footprint width apart; the jitter leaves gaps
+	for (int t = 0; t < tiles; t++) {
+		RE::NiPoint3 c = center;
+		if (tiles > 1)
+			(fp.alongX ? c.x : c.y) += (static_cast<float>(t) + 0.5f) * step - 0.5f * length;
+		// each tile its own height (0.8 .. 1.05): a row of fires is not one even sheet
+		const uint32_t h = (a_id * 2654435761u) ^ (static_cast<uint32_t>(t + 1) * 40503u);
+		const float tileScale = scale * (0.8f + 0.25f * static_cast<float>(h % 1000u) / 1000.0f);
+		Tracked::Volume v;
+		v.kind = a_fire.kind;
+		v.size = { kind.sizeUnits.x * tileScale, kind.sizeUnits.y * tileScale, kind.sizeUnits.z * tileScale };
+		v.bottom = { c.x + kind.originUnits.x * tileScale, c.y + kind.originUnits.y * tileScale, c.z - kind.anchorDrop * radius + kind.originUnits.z * tileScale };
+		if (bed.valid) {
+			// vanilla meshes: big cards or particle emitters put the bound's centre high - the flames start in the wood
+			if (a_fire.particleCards && tiles == 1) {
+				v.bottom.x = bed.center.x + kind.originUnits.x * tileScale;
+				v.bottom.y = bed.center.y + kind.originUnits.y * tileScale;
+			}
+			v.bottom.z = std::min(v.bottom.z, bed.top + kind.originUnits.z * tileScale);
+		}
+		v.yaw = kind.line ? lineYaw + (t % 2 ? 3.14159265f : 0.0f) : a_ref->GetAngleZ() + 1.7f * static_cast<float>(t);
+		v.phase = a_fire.phase + 7.3f * static_cast<float>(t);
+		v.gain = 0.85f + 0.25f * static_cast<float>((h / 1000u) % 1000u) / 1000.0f;
+		// a line's two end pieces fade out toward their outer end; a piece turned round (odd t) has its outer end at the
+		// other side of its box
+		if (kind.line) {
+			const bool first = t == 0, last = t == tiles - 1, flipped = (t % 2) != 0;
+			v.fadeLo = (first && !flipped) || (last && flipped);
+			v.fadeHi = (last && !flipped) || (first && flipped);
+		}
+		a_fire.volumes.push_back(v);
+	}
+}
+
 // the flame cards of one reference's 3D: effect-shader geometry whose source or palette texture is a known flame texture,
 // or (the scroller rule) a palette-mapped effect card driven by a float controller whose name says flame / fire. The
 // mapping data comes off them: emissive gain, scroll speed, tint
@@ -498,8 +724,10 @@ bool VolumetricFire::FindCards(RE::NiAVObject* a_root, Tracked& a_fire, std::str
 	a_fire.bed.clear();
 	a_fire.extraFlames.clear();
 	a_fire.particleCards = false;
-	std::string effects;  // every effect shape and what was decided for it (logged once per model)
+	std::string effects;                     // every effect shape and what was decided for it (logged once per model)
+	std::vector<std::string> geometryNames;  // every geometry's name: the mesh variant's signature
 	RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geom) {
+		geometryNames.push_back(Lower(a_geom->name.c_str()));
 		{
 			// the bed: logs and coal shapes (any shader) - not flames, smoke, glow, heat haze or the stones
 			const std::string n = Lower(a_geom->name.c_str());
@@ -576,6 +804,13 @@ bool VolumetricFire::FindCards(RE::NiAVObject* a_root, Tracked& a_fire, std::str
 			a_found += std::format("{}'{}' {} ({}){}", a_found.empty() ? "" : ", ", a_geom->name.c_str(), source.empty() ? palette : source, how, "");
 		return RE::BSVisit::BSVisitControl::kContinue;
 	});
+	std::sort(geometryNames.begin(), geometryNames.end());
+	uint32_t hash = 2166136261u;
+	for (size_t i = 0; i < geometryNames.size(); i++) {
+		for (const char ch : (i ? "|" : "") + geometryNames[i])
+			hash = (hash ^ static_cast<uint8_t>(ch)) * 16777619u;
+	}
+	a_fire.signature = hash;
 	// only fires are logged (every loaded mesh passes through here)
 	if (const std::string model = a_root ? a_root->name.c_str() : ""; !a_fire.cards.empty() && effectsLogged.insert(model).second)
 		logger::info("[VolumetricFire] effect shapes of '{}': {} card(s), {} other flame shape(s) hidden with them; {}", model, a_fire.cards.size(), a_fire.extraFlames.size(), effects);
@@ -625,7 +860,6 @@ void VolumetricFire::GameReset()
 	UnhideAll();
 	tracked.clear();
 	logged.clear();
-	drawLogged.clear();
 	scanCountdown = 0;
 	work.clear();
 	retry.clear();
@@ -763,11 +997,33 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 	}
 	if (!kindFound && fire.tooSmall)
 		fire.kind = UINT32_MAX;  // no small kind installed: keeps its cards
+	// where it burns: its table row through its own transform, else measured from its cards - either way once, here
+	fire.volumes.clear();
+	fire.suppressed = false;
+	const TableRow* row = FindRow(a_ref, modelPath, fire.signature);
+	if (row) {
+		fire.suppressed = row->suppress;
+		if (!row->suppress)
+			PlaceRow(fire, *row, root);
+	} else {
+		MeasureVolumes(fire, a_id, a_ref);
+		if (untabled.insert(std::format("{}|{:08x}", modelPath, fire.signature)).second)
+			logger::info("[VolumetricFire] no FireMeshes.json row for '{}' (signature {:08x}): measured from its flame cards", modelPath, fire.signature);
+	}
+	fire.centre = (fp.lo + fp.hi) * 0.5f;
+	if (!fire.volumes.empty()) {
+		fire.centre = {};
+		for (auto& v : fire.volumes)
+			fire.centre += RE::NiPoint3{ v.bottom.x, v.bottom.y, v.bottom.z + 0.5f * v.size.z };
+		fire.centre = fire.centre / static_cast<float>(fire.volumes.size());
+	}
 	if (logged.insert(a_id).second) {
-		logger::info("[VolumetricFire] fire {:08X} base {:08X} '{}' model '{}': {} card(s) [{}]; bounds {:.0f} x {:.0f} x {:.0f} at ({:.0f}, {:.0f}, {:.0f}); tiles {}; gain {:.2f}; speed {:.2f}; other flame shapes hidden with them {}; bed {}{}; {}",
-			a_id, base->GetFormID(), base->GetName(), modelPath, fire.cards.size(), found,
-			fp.hi.x - fp.lo.x, fp.hi.y - fp.lo.y, fp.height, (fp.lo.x + fp.hi.x) * 0.5f, (fp.lo.y + fp.hi.y) * 0.5f, fp.lo.z, fp.tiles, fire.gain, fire.speed, fire.extraFlames.size(), fire.bed.size(), fire.particleCards ? ", particle flames" : "",
-			fire.kind >= kinds.size() ? std::string("torch-sized, no small kind - keeps its cards") : "drawn as " + kinds[fire.kind].name);
+		const auto* first = fire.volumes.empty() ? nullptr : &fire.volumes.front();
+		logger::info("[VolumetricFire] fire {:08X} base {:08X} '{}' model '{}' signature {:08x}: {} card(s) [{}]; bounds {:.0f} x {:.0f} x {:.0f} at ({:.0f}, {:.0f}, {:.0f}); gain {:.2f}; speed {:.2f}; other flame shapes hidden with them {}; {}; {} volume(s){}",
+			a_id, base->GetFormID(), base->GetName(), modelPath, fire.signature, fire.cards.size(), found,
+			fp.hi.x - fp.lo.x, fp.hi.y - fp.lo.y, fp.height, (fp.lo.x + fp.hi.x) * 0.5f, (fp.lo.y + fp.hi.y) * 0.5f, fp.lo.z, fire.gain, fire.speed, fire.extraFlames.size(),
+			row ? (row->suppress ? "table: suppressed (another reference draws it)" : "from the table") : "measured", fire.volumes.size(),
+			first ? std::format(", first {} {:.0f} x {:.0f} x {:.0f} at ({:.0f}, {:.0f}, {:.0f}) yaw {:.2f}", kinds[first->kind].name, first->size.x, first->size.y, first->size.z, first->bottom.x, first->bottom.y, first->bottom.z, first->yaw) : std::string{});
 	}
 	return true;
 }
@@ -889,8 +1145,8 @@ void VolumetricFire::DrawFires()
 		float3 size;
 		float yaw;
 		float phase;
-		float gain;            // this fire / tile's own brightness (0.85 .. 1.1): a row of fires is not one even band
-		bool isSmall = false;  // a torch: its own budget, not merged with neighbours
+		float gain;            // this volume's own brightness: copies along a hearth are not one even band
+		bool isSmall = false;  // a torch: its own budget
 		bool fadeLo = false;   // a line's end piece: fade toward its y = 0 / y = 1 end
 		bool fadeHi = false;
 		uint32_t kind = 0;  // what is drawn: the kind and the look read off the cards
@@ -898,186 +1154,7 @@ void VolumetricFire::DrawFires()
 		float fireGain = 1.0f;
 		float3 tint = { 1.0f, 1.0f, 1.0f };
 	};
-	auto lookOf = [](Draw& d, const Tracked& f) {
-		d.kind = f.kind;
-		d.speed = f.speed;
-		d.fireGain = f.gain;
-		d.tint = f.tint;
-	};
-	std::vector<Draw> draws;
-	for (auto& [id, fire] : tracked) {
-		auto ref = fire.ref.get();
-		if (!ref || !fire.root || ref->Get3D() != fire.root || fire.kind >= kinds.size()) {
-			SetCardsHidden(fire, false);
-			continue;
-		}
-		// far off (every loaded fire is tracked): skipped before its cards are measured
-		if (ref->GetPosition().GetDistance(eye) > std::max(settings.MaxDistance, settings.SmallDistance) + 2000.0f) {
-			SetCardsHidden(fire, false);
-			continue;
-		}
-		const auto fp = Measure(fire.cards, detection.tileRatio, detection.maxTiles);
-		const RE::NiPoint3 center = (fp.lo + fp.hi) * 0.5f;
-		const auto& kind = kinds[fire.kind];
-		// the bed's centre and its highest shape's middle (spheres: the centre is the best height there is)
-		struct
-		{
-			bool valid = false;
-			RE::NiPoint3 center{};
-			float top = 0.0f;
-			float radius = 0.0f;  // the largest bed shape's bound: the flames are no wider than what burns
-		} bed;
-		{
-			float w = 0.0f;
-			for (auto& b : fire.bed) {
-				const auto& wb = b->worldBound;
-				if (wb.radius < 1.0f)
-					continue;
-				bed.center += wb.center * wb.radius;
-				w += wb.radius;
-				bed.top = bed.valid ? std::max(bed.top, wb.center.z) : wb.center.z;
-				bed.radius = std::max(bed.radius, wb.radius);
-				bed.valid = true;
-			}
-			if (w > 0.0f)
-				bed.center = bed.center / w;
-		}
-		if (center.GetDistance(eye) > (kind.isSmall ? settings.SmallDistance : settings.MaxDistance)) {
-			SetCardsHidden(fire, false);
-			continue;
-		}
-		if (kind.isSmall) {
-			// a torch: the flame's real height from its card (the card's bound is its diagonal, inflated), anchored at the
-			// flame's foot, one volume, no tiles
-			float cardRadius = 0.0f;
-			RE::NiPoint3 cardCenter{};
-			for (auto& card : fire.cards) {
-				if (card->worldBound.radius > cardRadius) {
-					cardRadius = card->worldBound.radius;
-					cardCenter = card->worldBound.center;
-				}
-			}
-			const float flameHeight = std::max(cardRadius * detection.smallHeightPerRadius, 1.0f);
-			const float scale = flameHeight / std::max(kind.refFlameHeight, 1.0f) * settings.SizeScale / 0.8f;
-			Draw d;
-			d.fire = &fire;
-			lookOf(d, fire);
-			d.distance = cardCenter.GetDistance(eye);
-			d.size = { kind.sizeUnits.x * scale, kind.sizeUnits.y * scale, kind.sizeUnits.z * scale };
-			d.bottom = { cardCenter.x, cardCenter.y, cardCenter.z - kind.anchorDrop * flameHeight + kind.originUnits.z * scale };
-			d.yaw = ref->GetAngleZ();
-			d.phase = fire.phase;
-			d.gain = 1.0f;
-			d.isSmall = true;
-			draws.push_back(d);
-			continue;
-		}
-		// a long footprint (a hearth, a pit) is cut into tiles along its length, each a fire of the footprint's width with its
-		// own point of the loop, so neighbours do not flicker in sync
-		float radius = std::max(0.5f * (fp.tiles > 1 || kind.line ? fp.width : fp.length), 1.0f);
-		// big vanilla cards: no wider than the wood, and no wider than the largest flame card itself (a card's bound is its
-		// half-diagonal, so its half-width is the bound over sqrt 2) - a flat coal base's bound can be wider than the fire
-		float cardRadius = 0.0f;
-		for (auto& card : fire.cards)
-			cardRadius = std::max(cardRadius, card->worldBound.radius);
-		if (bed.valid && !kind.line && fp.tiles == 1) {
-			radius = std::min(radius, std::max(bed.radius, 8.0f));
-			if (cardRadius > 1.0f)
-				radius = std::min(radius, std::max(cardRadius * 0.7071f, 8.0f));
-		}
-		float scale = radius / std::max(kind.refFlameRadius, 1.0f) * settings.SizeScale;
-		int tiles = fp.tiles;
-		float lineYaw = 0.0f;
-		float length = fp.length;
-		if (kind.line) {
-			// a line kind: the burning area only - the cards' bound is inflated by their spheres, so it is narrowed (60 %) and
-			// its ends inset (15 % each); pieces laid end to end along the length (the kind's Y along the long axis)
-			length = 0.7f * fp.length;
-			scale = std::max(0.6f * fp.width, 1.0f) / std::max(kind.refWidth, 1.0f) * settings.SizeScale;
-			tiles = std::clamp(static_cast<int>(std::round(length / std::max(kind.sizeUnits.y * scale * 0.85f, 1.0f))), 1, std::max(detection.maxTiles, 1));
-			lineYaw = fp.alongX ? -1.5707963f : 0.0f;
-		}
-		// the visible flames no taller than the cards' own bound (a hearth's flames fill about half its box, a campfire's 45 %;
-		// the bound is a sphere's, so a hearth takes 75 % of it)
-		scale = std::min(scale, (kind.line ? 0.75f : 1.0f) * fp.height / std::max((kind.line ? 0.5f : kFlameShare) * kind.sizeUnits.z, 1.0f));
-		const float step = length / static_cast<float>(tiles);  // tiles sit a footprint width apart; the jitter leaves gaps
-		for (int t = 0; t < tiles; t++) {
-			RE::NiPoint3 c = center;
-			const float offset = (static_cast<float>(t) + 0.5f) * step - 0.5f * length;
-			if (tiles > 1)
-				(fp.alongX ? c.x : c.y) += offset;
-			// each fire and tile its own height (0.8 .. 1.05): a row of fires is not one even sheet
-			const uint32_t h = (id * 2654435761u) ^ (static_cast<uint32_t>(t + 1) * 40503u);
-			const float tileScale = scale * (0.8f + 0.25f * static_cast<float>(h % 1000u) / 1000.0f);
-			Draw d;
-			d.fire = &fire;
-			lookOf(d, fire);
-			d.distance = c.GetDistance(eye);
-			d.size = { kind.sizeUnits.x * tileScale, kind.sizeUnits.y * tileScale, kind.sizeUnits.z * tileScale };
-			d.bottom = { c.x + kind.originUnits.x * tileScale, c.y + kind.originUnits.y * tileScale, c.z - kind.anchorDrop * radius + kind.originUnits.z * tileScale };
-			if (bed.valid) {
-				// vanilla meshes: big cards or particle emitters put the bound's centre high - the flames start in the wood
-				if (fire.particleCards && tiles == 1) {
-					d.bottom.x = bed.center.x + kind.originUnits.x * tileScale;
-					d.bottom.y = bed.center.y + kind.originUnits.y * tileScale;
-				}
-				d.bottom.z = std::min(d.bottom.z, bed.top + kind.originUnits.z * tileScale);
-			}
-			d.yaw = kind.line ? lineYaw + (t % 2 ? 3.14159265f : 0.0f) : ref->GetAngleZ() + 1.7f * static_cast<float>(t);
-			d.phase = fire.phase + 7.3f * static_cast<float>(t);
-			d.gain = 0.85f + 0.25f * static_cast<float>((h / 1000u) % 1000u) / 1000.0f;
-			// a line's two end pieces fade out toward their outer end (no full-height tongues leaning out at the ends); a piece
-			// turned round (odd t) has its outer end at the other side of its box
-			if (kind.line) {
-				const bool first = t == 0, last = t == tiles - 1;
-				const bool flipped = (t % 2) != 0;
-				d.fadeLo = (first && !flipped) || (last && flipped);
-				d.fadeHi = (last && !flipped) || (first && flipped);
-			}
-			if (t == 0 && drawLogged.insert(id).second)
-				logger::info("[VolumetricFire] draw {:08X}: tiles {}; radius {:.0f} (bed {} r {:.0f} top {:.0f}; card r {:.0f}); fp {:.0f} x {:.0f} x {:.0f}; scale {:.3f}; size {:.0f} x {:.0f} x {:.0f}; bottom ({:.0f}, {:.0f}, {:.0f}); center z {:.0f}",
-					id, tiles, radius, bed.valid ? fire.bed.size() : 0, bed.radius, bed.top, cardRadius, fp.width, fp.length, fp.height, scale, d.size.x, d.size.y, d.size.z, d.bottom.x, d.bottom.y, d.bottom.z, center.z);
-			draws.push_back(d);
-		}
-	}
-	// fires stacked on one spot (a long fire pit is several overlapping Embers fires) share one volume: a fire whose anchor
-	// lies inside an already kept fire's flame footprint is not drawn again, but its cards are still hidden (the neighbour
-	// covers it) - otherwise the overlapping volumes add up to an over-bright blob. Which one survives must not depend on
-	// the camera (nearest-first made the volume flip between two fires' places as the view turned): the lowest first, so
-	// the fire that sits in the logs wins over one stacked above them (a fire placed higher on the pile otherwise floats
-	// over it), then the largest, ties by position; only then the survivors are ranked by distance for the fire limits
-	std::sort(draws.begin(), draws.end(), [](const Draw& a, const Draw& b) {
-		const float az = std::floor(a.bottom.z), bz = std::floor(b.bottom.z);  // whole units: a strict weak order
-		if (az != bz)
-			return az < bz;
-		if (a.size.x != b.size.x)
-			return a.size.x > b.size.x;
-		if (a.bottom.x != b.bottom.x)
-			return a.bottom.x < b.bottom.x;
-		return a.bottom.y < b.bottom.y;
-	});
-	std::vector<Draw> survivors;
-	std::vector<Tracked*> covered;
-	for (auto& d : draws) {
-		bool overlaps = false;
-		if (!d.isSmall) {
-			for (auto& k : survivors) {
-				if (k.fire == d.fire || k.isSmall)
-					continue;
-				const float dx = d.bottom.x - k.bottom.x, dy = d.bottom.y - k.bottom.y;
-				const float r = 0.5f * kFlameFootprint * std::min(d.size.x, k.size.x);
-				if (dx * dx + dy * dy < r * r) {
-					overlaps = true;
-					break;
-				}
-			}
-		}
-		if (overlaps)
-			covered.push_back(d.fire);
-		else
-			survivors.push_back(d);
-	}
-	// what competes for the fire limits: each fire as a whole (all its pieces, its flames hidden or shown together)
+	// what competes for the fire limits: each fire as a whole (all its volumes, its flames hidden or shown together)
 	struct Unit
 	{
 		float distance = 0.0f;
@@ -1086,9 +1163,50 @@ void VolumetricFire::DrawFires()
 		std::vector<Tracked*> fires;
 	};
 	std::vector<Unit> units;
-	units.reserve(survivors.size());
-	for (auto& d : survivors)
-		units.push_back({ d.distance, d.isSmall, { d }, { d.fire } });
+	std::vector<Tracked*> suppressed;  // fires another reference draws: their flames hidden while fires are drawn
+	const float sizeScale = settings.SizeScale / kDefaultSize;
+	for (auto& [id, fire] : tracked) {
+		if (!Alive(fire)) {
+			SetCardsHidden(fire, false);
+			continue;
+		}
+		const float distance = fire.centre.GetDistance(eye);
+		if (fire.suppressed) {
+			if (distance <= settings.MaxDistance)
+				suppressed.push_back(&fire);
+			else
+				SetCardsHidden(fire, false);
+			continue;
+		}
+		if (fire.volumes.empty() || distance > (fire.torch ? settings.SmallDistance : settings.MaxDistance)) {
+			SetCardsHidden(fire, false);
+			continue;
+		}
+		Unit u;
+		u.distance = distance;
+		u.isSmall = fire.torch;
+		u.fires.push_back(&fire);
+		for (auto& v : fire.volumes) {
+			Draw d;
+			d.fire = &fire;
+			d.distance = distance;
+			d.bottom = v.bottom;
+			d.size = { v.size.x * sizeScale, v.size.y * sizeScale, v.size.z * sizeScale };
+			d.yaw = v.yaw;
+			d.phase = v.phase;
+			d.gain = v.gain;
+			d.isSmall = fire.torch;
+			d.fadeLo = v.fadeLo;
+			d.fadeHi = v.fadeHi;
+			d.kind = v.kind;
+			d.speed = fire.speed;
+			d.fireGain = fire.gain;
+			d.tint = fire.tint;
+			u.draws.push_back(d);
+		}
+		units.push_back(std::move(u));
+	}
+	std::vector<Draw> draws;
 	// nearest first; ties by the first fire's FormID-ordered position, so the choice does not depend on map order
 	std::stable_sort(units.begin(), units.end(), [](const Unit& a, const Unit& b) { return a.distance < b.distance; });
 	draws.clear();
@@ -1108,8 +1226,8 @@ void VolumetricFire::DrawFires()
 				SetCardsHidden(*f, false);
 		}
 	}
-	for (auto* f : covered)
-		SetCardsHidden(*f, settings.HideFlameCards && !draws.empty());
+	for (auto* f : suppressed)
+		SetCardsHidden(*f, settings.HideFlameCards && largeKept > 0);
 	ReleaseKinds(true);
 	if (draws.empty())
 		return;
