@@ -3,6 +3,7 @@
 
 #include "ORGScreenSpaceShadows.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Fatal.h"
 
 #include "Features/ScreenSpaceShadows.h"
 #include "Features/TerrainBlending.h"
@@ -198,19 +199,16 @@ namespace
 
 		void Revision(std::vector<std::uint64_t>& a_out) const
 		{
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(program.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(latch.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(gate.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(depth.resource.Key()));
+			FrameAnchors::RevisionOf(a_out, program.get(), latch.get(), gate.get(), depth.resource.Key());
 			a_out.push_back(std::hash<std::string_view>{}(depth.published));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(output.get()));
+			FrameAnchors::RevisionOf(a_out, output.get());
 		}
 
 		RaymarchFrame Prepare(const RaymarchBindings&, const org::PassPrepareContext&) const { return { program, latch, gate, sampler }; }
 
 		static void Record(const RaymarchBindings& a_bindings, const RaymarchFrame& a_frame, org::PassRecordContext& a_recording)
 		{
-			if (!a_frame.program || !a_frame.latch || !a_frame.gate)
+			if (!a_frame.program)
 				return;
 			const org::RunRef run = a_recording.Run();
 			RaymarchBlock block{ a_recording.Index(a_bindings.depth), a_recording.Index(a_bindings.output), a_frame.sampler, {} };
@@ -266,7 +264,7 @@ namespace
 			RaymarchLatchData data{};
 			for (std::uint32_t i = 0; i < dispatches.count; ++i)
 				data.constants[i] = dispatches.constants[i];
-			a_fixed->latch->WriteValue(RenderGraphRuntime::Get().Host()->CurrentRun(), 0, data);
+			a_fixed->latch->WriteValue(RenderGraph::RunGate::Current(), 0, data);
 			for (std::uint32_t i = 0; i < dispatches.count; ++i)
 				a_fixed->gate->OpenDispatch(i, dispatches.groups[i][0], dispatches.groups[i][1], dispatches.groups[i][2]);
 		};
@@ -300,15 +298,15 @@ void ORGScreenSpaceShadows::Setup(const D3D11_TEXTURE2D_DESC& a_desc)
 		auto fixed = std::make_shared<Fixed>();
 		// Point, border white, since beyond the screen is far depth with no shadow.
 		fixed->sampler = ShaderBindings::Sampler(ShaderBindings::SamplerPreset::PointBorderWhite);
-		// The engine reads it through D3D11, so exported and never aliased. Declared on the display size (decision 6a): a new size
+		// The engine reads it through D3D11, so exported and never aliased. Declared on the display size: a new size
 		// is a new version, adopted with a frame revision, with no graph build.
 		fixed->output = DeclareTexture2D(std::string(kTextureName), DisplaySized(a_desc),
 			GraphResources::Options{ .lifetime = GraphResources::Lifetime::Persistent, .d3d11 = GraphResources::Export::SRV });
-		fixed->latch = std::make_shared<org::LatchBlock>("cs.screen-space-shadows.latch", static_cast<std::uint32_t>(sizeof(RaymarchLatchData)));
+		fixed->latch = RenderGraph::MakeLatch("cs.screen-space-shadows.latch", static_cast<std::uint32_t>(sizeof(RaymarchLatchData)));
 		// One entry per dispatch of Bend's list, plus the clear.
 		fixed->gate = RenderGraph::RunGate::Create("cs.screen-space-shadows.dispatches", kMaxDispatches + 1);
-		if (!fixed->sampler || !fixed->output->SRV() || !fixed->output->Versioned())
-			Fatal("its sampler or its texture's view or versions could not be made");
+		if (!fixed->sampler || !fixed->output->SRV())
+			Fatal("its sampler or its texture's view could not be made");
 		auto made = std::make_unique<Impl>();
 		if (!PrepassCopy())
 			Fatal("the z-prepass copy has no slot");
@@ -334,8 +332,7 @@ void ORGScreenSpaceShadows::Setup(const D3D11_TEXTURE2D_DESC& a_desc)
 			},
 			[shared](const Shape& a_shape, FrameAnchors::ClientDesc& a_client) { return MakeClient(shared, a_shape, a_client); });
 		// DCLF's colour passes read it by name, ordered after the raymarch. Published once: readers follow its versions.
-		if (!PublishedResources::Publish(*fixed->output))
-			Fatal("the shadow texture could not be published");
+		PublishedResources::Publish(*fixed->output);
 		made->fixed = shared;
 		impl = std::move(made);
 		logger::info("[ORG] Screen Space Shadows runs on the render graph ({}x{}, {} samples, depth from {}); its texture, program and client follow "

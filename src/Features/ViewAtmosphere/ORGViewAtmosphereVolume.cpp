@@ -190,7 +190,7 @@ void ORGViewAtmosphereVolume::Setup(const AtlasDeclaration& a_atlas)
 	state->shadowSampler = ShaderBindings::CreateSamplerFromD3D11(ViewAtmosphere::SamplerDesc(true));
 	if (!state->linearSampler || !state->shadowSampler)
 		Impl::Fatal("the shared volume's samplers could not be made");
-	state->latch = std::make_shared<org::LatchBlock>("cs.view-atmosphere.volume.latch", static_cast<std::uint32_t>(sizeof(LatchData)));
+	state->latch = RenderGraph::MakeLatch("cs.view-atmosphere.volume.latch", static_cast<std::uint32_t>(sizeof(LatchData)));
 	state->gate = RenderGraph::RunGate::Create("cs.view-atmosphere.volume.gate", kEntries);
 
 	D3D11_BUFFER_DESC bufferDesc{};

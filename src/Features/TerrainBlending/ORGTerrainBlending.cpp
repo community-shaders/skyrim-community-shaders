@@ -194,8 +194,6 @@ namespace
 		std::uint32_t a_height)
 	{
 		std::shared_ptr<RenderGraph::RunGate> gate = RenderGraph::RunGate::Create(kClearClientId, 1);
-		if (!gate)
-			return false;
 		a_client.id = kClearClientId;
 		a_client.passes.push_back({ .name = kClearClientId,
 			.anchor = FrameAnchors::Anchor::EarlyPrepass,
@@ -244,22 +242,14 @@ namespace
 	{
 		// Gated so the anchor can run in a frame phase.
 		std::shared_ptr<RenderGraph::RunGate> gate = RenderGraph::RunGate::Create(kClientId, 1);
-		if (!gate) {
-			logger::error("[ORG] Terrain Blending: its run gate could not be created");
-			return false;
-		}
 		RenderGraph::AnchorPasses::Builder builder(FrameAnchors::Anchor::DepthDone, kClientId, 0, {}, gate);
 		builder.Add(RenderGraph::AnchorPasses::Dispatch{ .name = "depth-blend",
 			.program = a_impl->program.Get(),
 			.bindings = { Bind::Uav(*a_impl->blendedDepth), Bind::Uav(*a_impl->blendedDepth16), Bind::Uav(*a_impl->mask), Bind::Srv(a_inputs.mainDepth),
 				Bind::Srv(a_inputs.terrainDepth) },
 			.gate = 0u });
-		if (builder.Failed()) {
-			logger::error("[ORG] Terrain Blending: {}", builder.Failure());
-			return false;
-		}
 		a_client.id = kClientId;
-		a_client.passes = builder.Take();
+		a_client.passes = builder.TakeOrFatal("Terrain Blending");
 		a_client.registerResources = [current = a_impl](org::RenderGraph& a_graph) {
 			for (const auto& [id, texture] : current->Outputs())
 				texture->Register(a_graph);
@@ -269,7 +259,7 @@ namespace
 		// viewport are never read. The counts are per run, so a new size needs no new registration.
 		a_client.commit = [gate, current = a_impl](const FrameAnchors::Point&) {
 			const auto extent = RenderGraph::Frame::Revision::Adopted().Extent(current->blendedDepth);
-			gate->OpenDispatch(0, (extent[0] + kGroupSize - 1) / kGroupSize, (extent[1] + kGroupSize - 1) / kGroupSize, 1);
+			gate->OpenDispatch(0, Util::DivideRoundUp(extent[0], kGroupSize), Util::DivideRoundUp(extent[1], kGroupSize), 1);
 		};
 		logger::info("[ORG] Terrain Blending: the depth blend's client for the next revision");
 		return true;
@@ -316,8 +306,7 @@ bool ORGTerrainBlending::MakeTerrainDepth(RE::BSGraphics::DepthStencilData& a_ta
 		Fatal(fmt::format("the graph's terrain depth has views in formats {}/{}, the main depth's are {}/{}", static_cast<int>(srvDesc.Format),
 			static_cast<int>(dsvDesc.Format), static_cast<int>(a_srvFormat), static_cast<int>(a_dsvFormat)));
 	// Published so every graph that declares it gets one resource.
-	if (!PublishedResources::Publish(*texture))
-		Fatal("the terrain depth could not be published");
+	PublishedResources::Publish(*texture);
 	if (!DeclareTerrainDepthClear(graph, desc.Width, desc.Height))
 		Fatal("the terrain depth's clear could not be put on the EarlyPrepass anchor");
 	// One reference each, as D3D11's Create calls leave.
@@ -388,10 +377,8 @@ bool ORGTerrainBlending::Setup()
 			Fatal("its textures could not be created");
 	}
 	// Published once, for the session. Readers are ordered after the blend and follow the versions.
-	for (const auto& [id, texture] : next->Outputs()) {
-		if (!PublishedResources::Publish(id, *texture))
-			Fatal("its textures could not be published");
-	}
+	for (const auto& [id, texture] : next->Outputs())
+		PublishedResources::Publish(id, *texture);
 	// The client follows the observed inputs, whatever Enabled is, so a switch of Enabled never leaves a frame without it. Only a
 	// frame with the adopted Enabled on runs the anchor. Setup's build point observes the inputs, so the setup build holds it.
 	const std::weak_ptr<Impl> weak = next;

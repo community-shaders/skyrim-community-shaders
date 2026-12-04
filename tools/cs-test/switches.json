@@ -846,16 +846,6 @@
 			"description": "comma-separated feature short names disabled at boot (write [features] instead)"
 		},
 		{
-			"name": "CS_EDITOR",
-			"key": "",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "other",
-			"family": "cs",
-			"description": ""
-		},
-		{
 			"name": "CS_ENABLE_FEATURES",
 			"key": "",
 			"type": "string",

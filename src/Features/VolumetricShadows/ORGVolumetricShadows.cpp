@@ -61,7 +61,7 @@ namespace
 	std::pair<std::uint32_t, std::uint32_t> BlurGroups(std::uint32_t a_mip, bool a_horizontal)
 	{
 		const std::uint32_t size = kCopySize >> a_mip;
-		const std::uint32_t lines = (size + kBlurGroup - 1) / kBlurGroup;
+		const std::uint32_t lines = Util::DivideRoundUp(size, kBlurGroup);
 		return { a_horizontal ? lines : size, a_horizontal ? size : lines };
 	}
 
@@ -159,10 +159,7 @@ namespace
 
 		void Revision(std::vector<std::uint64_t>& a_out) const
 		{
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(program.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(cascades.Key()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(volumetric.Key()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(output.get()));
+			FrameAnchors::RevisionOf(a_out, program.get(), cascades.Key(), volumetric.Key(), output.get());
 		}
 
 		DispatchFrame Prepare(const DownsampleBindings&, const org::PassPrepareContext&) const
@@ -176,8 +173,7 @@ namespace
 				return;
 			const DownsampleBlock block{ a_recording.Index(a_bindings.cascades), a_recording.Index(a_bindings.volumetric),
 				a_recording.Index(a_bindings.output), a_frame.sampler };
-			if (a_frame.gate)
-				a_frame.gate->Dispatch(a_recording, *a_frame.program, ShaderBindings::Data(block), a_frame.entry);
+			a_frame.gate->Dispatch(a_recording, *a_frame.program, ShaderBindings::Data(block), a_frame.entry);
 		}
 
 	private:
@@ -212,9 +208,7 @@ namespace
 
 		void Revision(std::vector<std::uint64_t>& a_out) const
 		{
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(program.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(input.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(output.get()));
+			FrameAnchors::RevisionOf(a_out, program.get(), input.get(), output.get());
 		}
 
 		DispatchFrame Prepare(const BlurBindings&, const org::PassPrepareContext&) const
@@ -227,8 +221,7 @@ namespace
 			if (!a_frame.program)
 				return;
 			const BlurBlock block{ a_recording.Index(a_bindings.input), a_recording.Index(a_bindings.output) };
-			if (a_frame.gate)
-				a_frame.gate->Dispatch(a_recording, *a_frame.program, ShaderBindings::Data(block), a_frame.entry);
+			a_frame.gate->Dispatch(a_recording, *a_frame.program, ShaderBindings::Data(block), a_frame.entry);
 		}
 
 	private:
@@ -374,8 +367,7 @@ void ORGVolumetricShadows::Setup()
 		},
 		[resources](const CascadeInputs& a_inputs, FrameAnchors::ClientDesc& a_client) { return MakeClient(resources, a_inputs, a_client); });
 	// DCLF's colour passes read it by name, ordered after the blurs. Published once, for the session.
-	if (!PublishedResources::Publish(*resources->shadowCopy))
-		Fatal("the shared shadow map could not be published");
+	PublishedResources::Publish(*resources->shadowCopy);
 	impl = std::move(state);
 	logger::info("[ORG] Volumetric Shadows runs on the render graph at EarlyPrepass (shared map aliasable {}, temporary aliasable {}); its client "
 				 "follows the frame revisions",

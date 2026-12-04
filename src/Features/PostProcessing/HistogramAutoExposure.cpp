@@ -5,6 +5,7 @@
 #include "Features/LinearLighting.h"
 #include "Features/PostProcessing.h"
 #include "I18n/I18n.h"
+#include "Menu/MenuIcons.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "Util.h"

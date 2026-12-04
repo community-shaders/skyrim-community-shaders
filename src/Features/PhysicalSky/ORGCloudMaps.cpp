@@ -3,6 +3,7 @@
 
 #include "Features/PhysicalSky/ORGCloudMaps.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Fatal.h"
 
 ORGCloudMaps::ORGCloudMaps() = default;
 ORGCloudMaps::~ORGCloudMaps() = default;
@@ -539,7 +540,7 @@ void ORGCloudMaps::Setup(const PhysicalSky& a_feature)
 			registration->steps[step->name] = placed;
 		}
 		registration->gate = RenderGraph::RunGate::Create(std::format("{}.gate", kClientId), (std::max)(entries, 1u));
-		registration->latch = std::make_shared<org::LatchBlock>(std::format("{}.latch", kClientId), (std::max)(bytes, 16u));
+		registration->latch = RenderGraph::MakeLatch(std::format("{}.latch", kClientId), (std::max)(bytes, 16u));
 
 		namespace AnchorPasses = RenderGraph::AnchorPasses;
 		// Every step stays below the cloud renderer's order.

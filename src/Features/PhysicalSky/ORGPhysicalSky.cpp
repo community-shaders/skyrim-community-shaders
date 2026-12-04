@@ -3,6 +3,7 @@
 
 #include "Features/PhysicalSky/ORGPhysicalSky.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Fatal.h"
 
 #include "Buffer.h"
 #include "Deferred.h"
@@ -238,8 +239,7 @@ namespace
 	template <class Twin>
 	void PublishTwin(const Twin& a_twin, Lut a_lut)
 	{
-		if (!PublishedResources::Publish(IdOf(a_lut), a_twin))
-			RenderGraph::Fatal(ORGPhysicalSky::kName, fmt::format("{} could not be published", IdOf(a_lut)));
+		PublishedResources::Publish(IdOf(a_lut), a_twin);
 	}
 
 	/** @brief The D3D11 sampler's description, for the graph's twin of it. */
@@ -301,7 +301,7 @@ struct ORGPhysicalSky::Impl
 				gate->OpenDispatch(i, groups[0], groups[1], groups[2]);
 			}
 		if (diskPhase) {
-			latch->Write(RenderGraphRuntime::Get().Host()->CurrentRun(), 0, std::as_bytes(std::span(*diskPhase)));
+			latch->Write(RenderGraph::RunGate::Current(), 0, std::as_bytes(std::span(*diskPhase)));
 			gate->OpenDispatch(kDiskPhaseEntry, (PhysicalSky::kDiskPhaseLutSize + 63u) / 64u, 3, 1);
 			diskPhase.reset();
 		}
@@ -313,7 +313,7 @@ struct ORGPhysicalSky::Impl
 			prepassGate->OpenDispatch(kSkyTailEntry, (PhysicalSky::kSvLutW + 7u) >> 3, (PhysicalSky::kSvLutH + 7u) >> 3, 1);
 		if (!shadow)
 			return;
-		prepassLatch->WriteValue(RenderGraphRuntime::Get().Host()->CurrentRun(), 0, *shadow);
+		prepassLatch->WriteValue(RenderGraph::RunGate::Current(), 0, *shadow);
 		prepassGate->OpenDispatch(shadowEntry, shadowGroups[0], shadowGroups[1], 1);
 		shadow.reset();
 	}
@@ -373,13 +373,9 @@ struct ORGPhysicalSky::Impl
 			bindings.insert(bindings.end(), samplerBinds.begin(), samplerBinds.end());
 			builder.Add(AnchorPasses::Dispatch{ .name = names[i], .program = lutPrograms[i].Get(), .bindings = std::move(bindings), .gate = i });
 		}
-		if (builder.Failed()) {
-			logger::error("[ORG] Physical Sky: the LUT passes: {}", builder.Failure());
-			return false;
-		}
 		a_client.id = kLutsClientId;
 		a_client.sharedConstants = builder.ReadsSharedConstants();
-		a_client.passes = builder.Take();
+		a_client.passes = builder.TakeOrFatal("Physical Sky");
 		a_client.gates = { gate };
 		a_client.registerResources = [](org::RenderGraph& a_graph) {
 			for (std::size_t i = 0; i < kLutCount; ++i)
@@ -427,13 +423,9 @@ struct ORGPhysicalSky::Impl
 				a_inputs.clouds ? Bind::Published(ORGVolumetricClouds::kCloudShadowMeanId) : null,
 				transport ? Bind::Published(ORGViewAtmosphereReflection::kSkySHId) : null },
 			.gate = kSkyTailEntry });
-		if (builder.Failed()) {
-			logger::error("[ORG] Physical Sky: the AP shadow's passes: {}", builder.Failure());
-			return false;
-		}
 		a_client.id = kPrepassClientId;
 		a_client.sharedConstants = builder.ReadsSharedConstants();
-		a_client.passes = builder.Take();
+		a_client.passes = builder.TakeOrFatal("Physical Sky");
 		a_client.gates = { prepassGate };
 		a_client.registerResources = [](org::RenderGraph& a_graph) {
 			ApShadowTwin()->Register(a_graph);
@@ -469,13 +461,9 @@ struct ORGPhysicalSky::Impl
 			a_inputs.clouds ? Bind::Published(ORGVolumetricClouds::kLightningChannelsId) : null, Bind::Handle(samplers[1].Index()) };
 		AnchorPasses::Builder builder(FrameAnchors::Anchor::DeferredComposite, kCompositeClientId, kCompositeOrder, {}, compositeGate);
 		builder.Add(AnchorPasses::Dispatch{ .name = "apply", .program = applyAp.Get(), .bindings = std::move(bindings), .gate = 0 });
-		if (builder.Failed()) {
-			logger::error("[ORG] Physical Sky: the aerial perspective's pass: {}", builder.Failure());
-			return false;
-		}
 		a_client.id = kCompositeClientId;
 		a_client.sharedConstants = builder.ReadsSharedConstants();
-		a_client.passes = builder.Take();
+		a_client.passes = builder.TakeOrFatal("Physical Sky");
 		a_client.gates = { compositeGate };
 		a_client.active = [state = a_self] { return state->compositeFrame == RenderGraph::FrameClock::BeginFrame(); };
 		a_client.commit = [state = a_self](const FrameAnchors::Point&) { state->CommitComposite(); };
@@ -635,8 +623,7 @@ Texture2D* ORGPhysicalSky::MakeSkyTail(const D3D11_TEXTURE2D_DESC& a_desc)
 	auto texture = std::make_unique<GraphResources::Texture2D>(PhysSkyTwinDesc(a_desc), std::string(kSkyTailId), options);
 	if (!texture->D3D11() || !texture->SRV() || !texture->UAV())
 		Fatal(fmt::format("{} could not be made on the render graph", kSkyTailId));
-	if (!PublishedResources::Publish(kSkyTailId, *texture))
-		Fatal(fmt::format("{} could not be published", kSkyTailId));
+	PublishedResources::Publish(kSkyTailId, *texture);
 	twin = std::move(texture);
 	return PhysSkyWrap(*twin, kSkyTailId.data());
 }
@@ -659,8 +646,7 @@ Texture2D* ORGPhysicalSky::MakeApShadow(const D3D11_TEXTURE2D_DESC& a_desc)
 	if (!declared->D3D11() || !declared->SRV() || !declared->UAV())
 		Fatal(fmt::format("{} could not be made on the render graph", kApShadowId));
 	// Published once, for the session. Readers follow the versions.
-	if (!PublishedResources::Publish(kApShadowId, *declared))
-		Fatal(fmt::format("{} could not be published", kApShadowId));
+	PublishedResources::Publish(kApShadowId, *declared);
 	twin = std::move(declared);
 	return PhysSkyWrap(*twin, kApShadowId.data());
 }
@@ -682,7 +668,7 @@ void ORGPhysicalSky::Setup(const PhysicalSky& a_feature)
 	next->diskPhaseProgram = RenderGraph::Programs::Queue("PhysicalSky", ComputeProgram::Desc{ .source = kDiskPhaseShader, .constantWords = kDiskPhaseWords });
 	next->samplers = { SamplerOf(a_feature.sampTr.get()), SamplerOf(a_feature.sampSv.get()), SamplerOf(a_feature.sampNoise.get()) };
 	next->gate = RenderGraph::RunGate::Create("cs.physical-sky.luts.gate", kLutEntries);
-	next->latch = std::make_shared<org::LatchBlock>("cs.physical-sky.luts.latch", kDiskPhaseBytes);
+	next->latch = RenderGraph::MakeLatch("cs.physical-sky.luts.latch", kDiskPhaseBytes);
 	const bool samplers = std::ranges::all_of(next->samplers, [](const auto& a_sampler) { return static_cast<bool>(a_sampler); });
 	if (!samplers)
 		Fatal("the LUT samplers could not be made");
@@ -698,7 +684,7 @@ void ORGPhysicalSky::Setup(const PhysicalSky& a_feature)
 		ComputeProgram::Desc{ .source = kLutShader, .constantWords = kSkyTailWords, .defines = { { L"LUTGEN", L"2" }, { L"SKY_TAIL", L"" } } });
 	next->prepassGate = RenderGraph::RunGate::Create("cs.physical-sky.gate", kPrepassEntries);
 	next->compositeGate = RenderGraph::RunGate::Create("cs.physical-sky.composite.gate", 1);
-	next->prepassLatch = std::make_shared<org::LatchBlock>("cs.physical-sky.latch", static_cast<std::uint32_t>(sizeof(ShadowLatch)));
+	next->prepassLatch = RenderGraph::MakeLatch("cs.physical-sky.latch", static_cast<std::uint32_t>(sizeof(ShadowLatch)));
 	impl = next;
 	// Every client follows the frame revisions from the first one on.
 	next->DeclareClients(next);

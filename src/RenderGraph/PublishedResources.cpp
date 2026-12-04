@@ -328,22 +328,16 @@ namespace PublishedResources
 			return true;
 		}
 
-		bool PublishAs(std::string_view a_id, const GraphResources::Resource& a_resource, std::optional<org::SRVViewType> a_view)
+		void PublishAs(std::string_view a_id, const GraphResources::Resource& a_resource, std::optional<org::SRVViewType> a_view)
 		{
-			if (!RenderGraphRuntime::Get().Host() || !RenderGraphRuntime::Get().IsActive()) {
-				logger::warn("[ORG] {} not published as '{}': the render graph is not active", a_resource.Name(), a_id);
-				return false;
-			}
-			if (!a_resource || a_id.empty()) {
-				logger::error("[ORG] {} not published as '{}': it has no graph resource or no id", a_resource.Name(), a_id);
-				return false;
-			}
-			if (a_resource.Aliasable()) {
-				logger::error("[ORG] {} not published as '{}': the graph may alias it (a transient, not exported), so another epoch would read nothing",
-					a_resource.Name(), a_id);
-				return false;
-			}
-			return PublishEntry(a_id,
+			if (!RenderGraphRuntime::Get().Host() || !RenderGraphRuntime::Get().IsActive())
+				RenderGraph::Fatal("published resources", fmt::format("{} not published as '{}': the render graph is not active", a_resource.Name(), a_id));
+			if (!a_resource || a_id.empty())
+				RenderGraph::Fatal("published resources", fmt::format("{} not published as '{}': it has no graph resource or no id", a_resource.Name(), a_id));
+			if (a_resource.Aliasable())
+				RenderGraph::Fatal("published resources", fmt::format("{} not published as '{}': the graph may alias it (a transient, not exported), so another epoch would read nothing",
+					a_resource.Name(), a_id));
+			PublishEntry(a_id,
 				{ .name = a_resource.Name(), .resource = a_resource.Graph(), .srv = a_resource.SRV(), .twin = &a_resource, .alive = a_resource.Alive(), .slot = a_resource.Versioned(),
 					.bufferSlot = a_resource.BufferVersions() },
 				a_view);
@@ -369,24 +363,24 @@ namespace PublishedResources
 		}
 	}
 
-	bool Publish(std::string_view a_id, const GraphResources::Resource& a_resource)
+	void Publish(std::string_view a_id, const GraphResources::Resource& a_resource)
 	{
-		return PublishAs(a_id, a_resource, std::nullopt);
+		PublishAs(a_id, a_resource, std::nullopt);
 	}
 
-	bool Publish(std::string_view a_id, const GraphResources::Texture2D& a_texture)
+	void Publish(std::string_view a_id, const GraphResources::Texture2D& a_texture)
 	{
-		return PublishAs(a_id, a_texture, WholeView(a_texture.Desc()));
+		PublishAs(a_id, a_texture, WholeView(a_texture.Desc()));
 	}
 
-	bool Publish(const GraphResources::Resource& a_resource)
+	void Publish(const GraphResources::Resource& a_resource)
 	{
-		return Publish(a_resource.Name(), a_resource);
+		Publish(a_resource.Name(), a_resource);
 	}
 
-	bool Publish(const GraphResources::Texture2D& a_texture)
+	void Publish(const GraphResources::Texture2D& a_texture)
 	{
-		return Publish(a_texture.Name(), a_texture);
+		Publish(a_texture.Name(), a_texture);
 	}
 
 	bool PublishImport(std::string_view a_id, const FrameAnchors::Texture& a_import, const ID3D11ShaderResourceView* a_srv)

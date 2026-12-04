@@ -11,6 +11,7 @@
 #include "Features/LinearLighting.h"
 #include "Features/PostProcessing/ColorGrading.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Engine/Targets/EngineTargetSet.h"
 #include "RenderGraph/Engine/TonemapAnchor.h"
 #include "Globals.h"
@@ -908,12 +909,8 @@ struct ORGPostProcessing::Impl
 		}
 		const auto& programSet = *a_key.programs;
 		auto next = std::make_shared<ORGPostChain::BuildState>();
-		next->latch = std::make_shared<org::LatchBlock>("cs.pp.latch", ORGPostChain::kLatchBytes);
+		next->latch = RenderGraph::MakeLatch("cs.pp.latch", ORGPostChain::kLatchBytes);
 		next->gate = RenderGraph::RunGate::Create("cs.pp.gate", ORGPostChain::kGateEntries);
-		if (!next->gate) {
-			a_failure = "the chain's run gate could not be made";
-			return nullptr;
-		}
 		next->passes = std::make_unique<RenderGraph::AnchorPasses::Builder>(FrameAnchors::Anchor::Tonemap, ORGPostChain::kClientId, ORGPostChain::kOrderBase,
 			next->latch, next->gate);
 		next->main = main;
@@ -1033,7 +1030,7 @@ struct ORGPostProcessing::Impl
 			return;
 		auto& pp = globals::features::postProcessing;
 		const auto& gate = *a_build.state->gate;
-		const ORGPostChain::CommitContext commit(*a_build.state->latch, RenderGraphRuntime::Get().Host()->CurrentRun(), gate, dynamicSize);
+		const ORGPostChain::CommitContext commit(*a_build.state->latch, RenderGraph::RunGate::Current(), gate, dynamicSize);
 		gate.OpenDraw(ORGPostChain::kDrawEntry);
 		for (const auto& [groups, entry] : a_build.state->fixed)
 			gate.OpenDispatch(entry, groups[0], groups[1], groups[2]);

@@ -3,6 +3,7 @@
 
 #include "ORGUpscaling.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Fatal.h"
 #include "Snapshot/EngineReads.h"
 
 #include "Features/HDRDisplay/ORGHDRDisplay.h"
@@ -313,7 +314,7 @@ namespace
 		}
 
 		// The recording depends only on what the pass was made with.
-		void Revision(std::vector<std::uint64_t>& a_out) const { a_out.push_back(reinterpret_cast<std::uintptr_t>(spec.get())); }
+		void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::RevisionOf(a_out, spec.get()); }
 
 		DepthFrame Prepare(const DepthBindings&, const org::PassPrepareContext&) const { return { spec }; }
 
@@ -657,13 +658,8 @@ namespace
 				.viewport = { .width = inputs.width / 2, .height = inputs.height / 2 },
 				.gate = kDepthEntry });
 		}
-		if (builder.Failed()) {
-			logger::error("[ORG] Upscaling: {}", builder.Failure());
-			return false;
-		}
-
 		const std::weak_ptr<Impl> weak = a_impl;
-		for (auto& pass : builder.Take())
+		for (auto& pass : builder.TakeOrFatal("Upscaling"))
 			a_client.passes.push_back(std::move(pass));
 		// The depth upscale's own pass reads the shared constants too.
 		a_client.sharedConstants = depth;
@@ -676,7 +672,7 @@ namespace
 			const auto impl = weak.lock();
 			if (!impl)
 				return;
-			const auto run = RenderGraphRuntime::Get().Host()->CurrentRun();
+			const auto run = RenderGraph::RunGate::Current();
 			impl->latch->WriteValue(run, 0, impl->jitter);
 			impl->evaluateShared->runs.Store(run, (impl->queued & kEvaluate) ? impl->evaluate : nullptr);
 			// The evaluate is in the post stage's build only while its keyed build for an SDK upscaler has switched in.
@@ -710,12 +706,7 @@ namespace
 			.target = SlotOf(impl.hudless[index]),
 			.viewport = { .width = a_key.display.width, .height = a_key.display.height },
 			.gate = 0 });
-		if (builder.Failed()) {
-			logger::error("[ORG] Upscaling: {}", builder.Failure());
-			return false;
-		}
-
-		a_client.passes = builder.Take();
+		a_client.passes = builder.TakeOrFatal("Upscaling");
 		a_client.gates = { impl.hudlessGate };
 		const std::weak_ptr<Impl> weak = a_impl;
 		a_client.registerResources = [weak, index](org::RenderGraph& a_graph) {
@@ -748,7 +739,7 @@ namespace
 			ExistsWhen(DependsOn(Vars::UpscaleMethod(), settings.frameGeneration), [](const Inputs& a_in) {
 				return SdkMethod(a_in.Get(Vars::UpscaleMethod())) || a_in.Get(globals::features::upscaling.settings.frameGeneration);
 			}));
-		if (!a_impl->upscaled->D3D11() || !a_impl->upscaled->UAV() || !a_impl->upscaled->Versioned())
+		if (!a_impl->upscaled->D3D11() || !a_impl->upscaled->UAV())
 			RenderGraph::Fatal(ORGUpscaling::kName, "the upscaled texture has no D3D11 export");
 		for (std::uint32_t i = 0; i < kHudlessFormats.size(); ++i) {
 			const D3D11_TEXTURE2D_DESC hudlessDesc{ .Width = 1,
@@ -765,7 +756,7 @@ namespace
 				GraphResources::Options{ .lifetime = GraphResources::Lifetime::Persistent, .d3d11 = GraphResources::Export::SRV | GraphResources::Export::RTV },
 				ExistsWhen(DependsOn(Vars::HdrEnabled(), Vars::PresenterFormat(), settings.frameGeneration),
 					[i](const Inputs& a_in) { return HudlessIndexIn(a_in) == i; }));
-			if (!a_impl->hudless[i]->D3D11() || !a_impl->hudless[i]->Versioned())
+			if (!a_impl->hudless[i]->D3D11())
 				RenderGraph::Fatal(ORGUpscaling::kName, fmt::format("the hudless texture for format {} has no D3D11 export", static_cast<int>(kHudlessFormats[i])));
 		}
 	}
@@ -798,7 +789,7 @@ namespace
 			const auto impl = weak.lock();
 			if (!impl)
 				return;
-			impl->inputsShared->runs.Store(RenderGraphRuntime::Get().Host()->CurrentRun(), impl->inputsWork);
+			impl->inputsShared->runs.Store(RenderGraph::RunGate::Current(), impl->inputsWork);
 		};
 		// The third tap of the UI stage's frame generation step, after the clean scene's and the hudless copy's.
 		client.repeats = true;
@@ -905,7 +896,7 @@ void ORGUpscaling::Setup()
 		auto next = std::make_shared<Impl>();
 		// The D3D11 path's Deferred::LinearSampler.
 		next->linearSampler = ShaderBindings::Sampler(ShaderBindings::SamplerPreset::LinearClamp);
-		next->latch = std::make_shared<org::LatchBlock>("cs.upscaling.jitter", static_cast<std::uint32_t>(sizeof(Upscaling::JitterCB)));
+		next->latch = RenderGraph::MakeLatch("cs.upscaling.jitter", static_cast<std::uint32_t>(sizeof(Upscaling::JitterCB)));
 		next->upscaleGate = RenderGraph::RunGate::Create("cs.upscaling.gate", kUpscaleEntries);
 		next->hudlessGate = RenderGraph::RunGate::Create("cs.upscaling.hudless.gate");
 		// The post stage holds the upscaler's evaluate, and the UI stage frame generation's inputs.

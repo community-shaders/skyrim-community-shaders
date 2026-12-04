@@ -503,7 +503,8 @@ bool Streamline::Initialize()
 																					 !dlssRequested ? "CS_STREAMLINE_DLSS=0" :
 																									  "CS_STREAMLINE_REFLEX=0");
 	if (reflexRequested)
-		logger::info("[Streamline] Reflex, PCL and DLSS-G loaded (CS_STREAMLINE_REFLEX=0 leaves them out)");
+		logger::info("[Streamline] Reflex and PCL loaded{} (CS_STREAMLINE_REFLEX=0 leaves them out)",
+			std::ranges::find(featuresToLoad, sl::kFeatureDLSS_G) != featuresToLoad.end() ? ", and DLSS-G" : "");
 	else
 		logger::warn("[Streamline] CS_STREAMLINE_REFLEX=0: no Reflex, PCL or DLSS-G; FSR-FG would hold 32 frames of input copies in VRAM");
 

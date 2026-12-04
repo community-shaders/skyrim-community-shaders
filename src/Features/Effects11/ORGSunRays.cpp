@@ -1,6 +1,7 @@
 #include "ORGSunRays.h"
 #include "Snapshot/EngineReads.h"
 
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Switches.h"
 #include <winrt/base.h>
 
@@ -251,7 +252,7 @@ namespace
 			return b;
 		}
 
-		void Revision(std::vector<std::uint64_t>& a_out) const { a_out.push_back(reinterpret_cast<std::uintptr_t>(state.get())); }
+		void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::RevisionOf(a_out, state.get()); }
 
 		RaysFrame Prepare(const RaymarchBindings&, const org::PassPrepareContext&) const { return { state }; }
 
@@ -305,7 +306,7 @@ namespace
 			return b;
 		}
 
-		void Revision(std::vector<std::uint64_t>& a_out) const { a_out.push_back(reinterpret_cast<std::uintptr_t>(state.get())); }
+		void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::RevisionOf(a_out, state.get()); }
 
 		RaysFrame Prepare(const ApplyBindings&, const org::PassPrepareContext&) const { return { state }; }
 
@@ -372,7 +373,7 @@ namespace
 
 		void Revision(std::vector<std::uint64_t>& a_out) const
 		{
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(state.get()));
+			FrameAnchors::RevisionOf(a_out, state.get());
 			a_out.push_back(pass);
 		}
 
@@ -586,11 +587,11 @@ namespace
 	std::array<std::uint32_t, 3> BlurGroups(const ORGSunRays::Sizes& a_sizes, bool a_horizontal)
 	{
 		if (a_horizontal)
-			return { (a_sizes.halfWidth + kBlurGroupPixels - 1) / kBlurGroupPixels, a_sizes.halfHeight, 1 };
-		return { a_sizes.halfWidth, (a_sizes.halfHeight + kBlurGroupPixels - 1) / kBlurGroupPixels, 1 };
+			return { Util::DivideRoundUp(a_sizes.halfWidth, kBlurGroupPixels), a_sizes.halfHeight, 1 };
+		return { a_sizes.halfWidth, Util::DivideRoundUp(a_sizes.halfHeight, kBlurGroupPixels), 1 };
 	}
 
-	/** @brief What the last frame that wanted rays found. Not variables yet: the client's key reads it from the revision. */
+	/** @brief What the last frame that wanted rays found. Not frame variables: the client's key reads it from the revision. */
 	struct RaysSeen
 	{
 		Source depth, shadowHeights, cloudShadows;
@@ -671,7 +672,7 @@ struct ORGSunRays::Impl
 			pass.invScreenWidth = 1.0f / (std::max)(static_cast<float>(sizes.width), 1.0f);
 		}
 		const auto& gate = *a_state->fixed->gate;
-		a_state->fixed->latch->WriteValue(RenderGraphRuntime::Get().Host()->CurrentRun(), 0, data);
+		a_state->fixed->latch->WriteValue(RenderGraph::RunGate::Current(), 0, data);
 		if (volumetric) {
 			const auto h = BlurGroups(sizes, true);
 			const auto v = BlurGroups(sizes, false);
@@ -820,14 +821,14 @@ void ORGSunRays::Setup()
 	auto& effects11 = globals::features::effects11;
 	auto state = std::make_unique<Impl>();
 	auto fixed = std::make_shared<Fixed>();
-	fixed->latch = std::make_shared<org::LatchBlock>("cs.e11-rays.latch", static_cast<std::uint32_t>(sizeof(LatchData)));
+	fixed->latch = RenderGraph::MakeLatch("cs.e11-rays.latch", static_cast<std::uint32_t>(sizeof(LatchData)));
 	fixed->gate = RenderGraph::RunGate::Create("cs.e11-rays.gate", kGateEntries);
 	// As Deferred::linearSampler.
 	fixed->linearSampler = ShaderBindings::Sampler(ShaderBindings::SamplerPreset::LinearClamp);
 	if (!fixed->linearSampler)
 		Fatal("the sampler could not be made");
 
-	// Written and read within the frame. Declared textures keep their own memory, so Persistent. Declared on the display size and the toggles (decision 6a): a new size,
+	// Written and read within the frame. Declared textures keep their own memory, so Persistent. Declared on the display size and the toggles: a new size,
 	// or an effect turned on or off, is a new version of the same slot, with no build.
 	{
 		const GraphResources::Options own{ .lifetime = GraphResources::Lifetime::Persistent };

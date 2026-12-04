@@ -399,8 +399,7 @@ void DeclareChainSteps()
 			});
 	// Published once, so DCLF's graphs read it by id. A new level count is a new version of each slot and publishes nothing.
 	for (const auto& target : chain.adapt)
-		if (!PublishedResources::Publish(*target.texture))
-			RenderGraph::Fatal("ImageSpace", "the adapted luminance pair could not be published");
+		PublishedResources::Publish(*target.texture);
 	// The ratios are no dependency: the VL composite's render-size viewport is latched at each draw.
 	const auto dependencies = Frame::DependsOn(Frame::Vars::DisplaySize(), Frame::Vars::HdrOutputTarget(), Frame::Vars::EngineImageSpace());
 	chain.group.Declare(kChainParts, dependencies, [](const Frame::Inputs& a_in) { return ChainKeyOf(a_in); },

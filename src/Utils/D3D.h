@@ -99,6 +99,13 @@ namespace Util
 	 */
 	void SetResourceNameIfUnnamed(ID3D11DeviceChild* a_resource, std::string_view a_name);
 
+	/** @brief a_value / a_divisor rounded up: the groups a dispatch needs to cover a_value threads. */
+	template <class T, class U>
+	constexpr auto DivideRoundUp(T a_value, U a_divisor)
+	{
+		return (a_value + a_divisor - 1) / a_divisor;
+	}
+
 
 	/**
 	 * @brief Enables D3D11 multithread protection and holds the immediate context's lock for the scope.

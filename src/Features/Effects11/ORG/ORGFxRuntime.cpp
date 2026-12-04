@@ -4,6 +4,7 @@
 #include "ORGFxRuntime.h"
 #include "Snapshot/EngineReads.h"
 
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Switches.h"
 #include <winrt/base.h>
 
@@ -493,9 +494,7 @@ namespace
 
 		void Revision(std::vector<std::uint64_t>& a_out) const
 		{
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(spec.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(spec->program.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(latch.get()));
+			FrameAnchors::RevisionOf(a_out, spec.get(), spec->program.get(), latch.get());
 		}
 
 		DrawFrame Prepare(const DrawBindings&, const org::PassPrepareContext&) const { return { spec, latch }; }
@@ -1154,7 +1153,7 @@ struct ORGFxRuntime::Impl
 		std::uint32_t Region(std::uint32_t a_bytes)
 		{
 			const std::uint32_t offset = frame->latchBytes;
-			frame->latchBytes += (std::max)((a_bytes + kRegionAlignment - 1) / kRegionAlignment * kRegionAlignment, kRegionAlignment);
+			frame->latchBytes += (std::max)(Util::DivideRoundUp(a_bytes, kRegionAlignment) * kRegionAlignment, kRegionAlignment);
 			return offset;
 		}
 
@@ -1542,7 +1541,7 @@ struct ORGFxRuntime::Impl
 			// A listing needs only the programs.
 			if (listing)
 				return frame;
-			frame->latch = std::make_shared<org::LatchBlock>("cs.effects11.latch", (std::max)(frame->latchBytes, kRegionAlignment));
+			frame->latch = RenderGraph::MakeLatch("cs.effects11.latch", (std::max)(frame->latchBytes, kRegionAlignment));
 			return frame;
 		}
 
@@ -1956,7 +1955,7 @@ struct ORGFxRuntime::Impl
 			for (const auto& value : e.values)
 				value.variable->GetRawValue(image.data() + value.offset, 0, value.size);
 		}
-		const org::RunRef run = RenderGraphRuntime::Get().Host()->CurrentRun();
+		const org::RunRef run = RenderGraph::RunGate::Current();
 		const auto& latch = *a_shape.latch;
 		const std::uint32_t frameCount = manager.frameCount;
 		for (const auto& write : a_shape.writes) {

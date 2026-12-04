@@ -7,6 +7,7 @@
 #include "Features/ScreenSpaceGI.h"
 #include "Globals.h"
 #include "RenderGraph/AnchorPasses.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/Observed.h"
@@ -550,13 +551,8 @@ struct ORGScreenSpaceGI::Impl
 			if (!config.blur)
 				builder.Add(AnchorPasses::CopyOf("keep-accumulation", *state->accumScratch, *state->accum, a_shape.size.width, a_shape.size.height));
 		}
-		if (builder.Failed()) {
-			logger::error("[ORG] Screen Space GI: {}", builder.Failure());
-			return false;
-		}
-
 		a_client.id = kClientId;
-		a_client.passes = builder.Take();
+		a_client.passes = builder.TakeOrFatal("Screen Space GI");
 		a_client.sharedConstants = builder.ReadsSharedConstants();
 		a_client.gates = { fixed->gate };
 		a_client.registerResources = Registrar(state);
@@ -585,7 +581,7 @@ struct ORGScreenSpaceGI::Impl
 		const auto extent = adopted.Extent(fixed->accum);
 		const float2 texDim{ static_cast<float>(extent[0]), static_cast<float>(extent[1]) };
 		const auto constants = feature.BuildConstants(texDim);
-		fixed->latch->WriteValue(RenderGraphRuntime::Get().Host()->CurrentRun(), 0, constants);
+		fixed->latch->WriteValue(RenderGraph::RunGate::Current(), 0, constants);
 		// The dynamic render size, never past the bound textures.
 		const auto dynamic = RenderGraph::Frame::Vars::DynamicArea();
 		const std::array<uint, 2> full{ (std::min)(static_cast<uint>(dynamic.x), static_cast<uint>(extent[0])),
@@ -595,7 +591,7 @@ struct ORGScreenSpaceGI::Impl
 		const std::array<uint, 2> internal{ full[0] >> shift, full[1] >> shift };
 		const auto open = [&](Step a_step, const std::array<uint, 2>& a_size, uint a_tile) {
 			if (UsesStep(a_state.shape.config, a_step))
-				fixed->gate->OpenDispatch(a_step, (a_size[0] + a_tile - 1) / a_tile, (a_size[1] + a_tile - 1) / a_tile);
+				fixed->gate->OpenDispatch(a_step, Util::DivideRoundUp(a_size[0], a_tile), Util::DivideRoundUp(a_size[1], a_tile));
 		};
 		open(kPrefilterDepths, full, 16);
 		open(kRadianceDisocc, internal, 8);
@@ -622,7 +618,7 @@ bool ORGScreenSpaceGI::Setup(const D3D11_TEXTURE2D_DESC& a_main)
 		auto fixed = std::make_shared<Fixed>();
 		fixed->pointSampler = ShaderBindings::Sampler(ShaderBindings::SamplerPreset::PointClamp);
 		fixed->linearSampler = ShaderBindings::Sampler(ShaderBindings::SamplerPreset::LinearClamp);
-		fixed->latch = std::make_shared<org::LatchBlock>("cs.ssgi.latch", static_cast<std::uint32_t>(sizeof(ScreenSpaceGI::SSGICB)));
+		fixed->latch = RenderGraph::MakeLatch("cs.ssgi.latch", static_cast<std::uint32_t>(sizeof(ScreenSpaceGI::SSGICB)));
 		fixed->gate = RenderGraph::RunGate::Create("cs.ssgi.gate", kSteps);
 
 		// History, declared on the display size and the settings that make each exist (one texel while it does not). Every
@@ -708,8 +704,7 @@ bool ORGScreenSpaceGI::Setup(const D3D11_TEXTURE2D_DESC& a_main)
 			[self](const Shape& a_shape, FrameAnchors::ClientDesc& a_client) { return self->MakeClient(a_shape, a_client); });
 		// The composite reads them by id, ordered after the chain. Published once: readers follow their versions.
 		for (std::uint32_t i = 0; i < kOutputs; ++i)
-			if (!PublishedResources::Publish(kOutputInfo[i].id, *fixed->outputs[i]))
-				Fatal("the composite's inputs could not be published");
+			PublishedResources::Publish(kOutputInfo[i].id, *fixed->outputs[i]);
 		impl = std::move(next);
 		const auto config = Config::For(Frame::Inputs(nullptr));
 		logger::info("[ORG] Screen Space GI runs on the render graph ({}x{}, {}, resolution mode {}, blur {}); its textures, programs and client "

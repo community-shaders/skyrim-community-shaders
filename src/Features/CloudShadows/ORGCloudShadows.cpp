@@ -3,6 +3,7 @@
 
 #include "Features/CloudShadows/ORGCloudShadows.h"
 
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "RenderGraph/Switches.h"
 
@@ -114,7 +115,7 @@ namespace
 		// The recording depends only on what the pass was made with.
 		void Revision(std::vector<std::uint64_t>& a_out) const
 		{
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(impl.get()));
+			FrameAnchors::RevisionOf(a_out, impl.get());
 		}
 
 		CopyFrame Prepare(const CopyBindings&, const org::PassPrepareContext&) const { return { impl }; }
@@ -165,7 +166,7 @@ namespace
 			for (std::uint32_t mip = 0; mip < a_impl.mips; ++mip) {
 				const std::uint32_t width = (std::max)(a_impl.width >> mip, 1u);
 				const std::uint32_t height = (std::max)(a_impl.height >> mip, 1u);
-				a_impl.gate->OpenDispatch(a_impl.Entry(face, mip), (width + kGroupSize - 1) / kGroupSize, (height + kGroupSize - 1) / kGroupSize, 1);
+				a_impl.gate->OpenDispatch(a_impl.Entry(face, mip), Util::DivideRoundUp(width, kGroupSize), Util::DivideRoundUp(height, kGroupSize), 1);
 			}
 		}
 	}
@@ -208,8 +209,7 @@ Texture2D* ORGCloudShadows::MakeLayer(int a_layer, const D3D11_TEXTURE2D_DESC& a
 	if (!texture->D3D11() || !std::dynamic_pointer_cast<org::ExternalTextureResource>(texture->Graph()))
 		Fatal(fmt::format("{} could not be made on the render graph", a_name));
 	// Published so every graph that declares it gets one resource.
-	if (!PublishedResources::Publish(*texture))
-		Fatal(fmt::format("{} could not be published", a_name));
+	PublishedResources::Publish(*texture);
 	// The twin keeps the image, the wrapper keeps the D3D11 texture and its own SRV. A failed view is fatal there.
 	GraphResources::WrapperViews views;
 	views.srv = a_srvDesc;
@@ -308,8 +308,7 @@ bool ORGCloudShadows::Setup()
 			return true;
 		});
 	// DCLF's colour passes read it by name, ordered after the copy.
-	if (!PublishedResources::Publish(*next->occlusion))
-		Fatal("the occlusion cubemap could not be published");
+	PublishedResources::Publish(*next->occlusion);
 	impl = next;
 	logger::info("[ORG] Cloud Shadows: the occlusion copy runs on the render graph ({}x{}, {} mips); its client follows the frame revisions", desc.Width,
 		desc.Height, desc.MipLevels);
@@ -485,7 +484,7 @@ namespace
 
 		void Revision(std::vector<std::uint64_t>& a_out) const
 		{
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(ops.get()));
+			FrameAnchors::RevisionOf(a_out, ops.get());
 			a_out.push_back(scatter);
 			a_out.push_back(base);
 			a_out.push_back(sets);
@@ -561,11 +560,11 @@ namespace
 			a_ops.slotsUsed = slots;
 			a_ops.slotsFrame = RenderGraph::Frame::Driver::Current().frame;
 		}
-		const auto run = RenderGraphRuntime::Get().Host()->CurrentRun();
+		const auto run = RenderGraph::RunGate::Current();
 		a_ops.latch->Write(run, set * kLatchBytes, std::as_bytes(std::span(gatherRow)));
 		a_ops.latch->Write(run, set * kLatchBytes + kScatterRow, std::as_bytes(std::span(scatterRow)));
-		const std::uint32_t groupsX = (a_ops.width + kGroupSize - 1) / kGroupSize;
-		const std::uint32_t groupsY = (a_ops.height + kGroupSize - 1) / kGroupSize;
+		const std::uint32_t groupsX = Util::DivideRoundUp(a_ops.width, kGroupSize);
+		const std::uint32_t groupsY = Util::DivideRoundUp(a_ops.height, kGroupSize);
 		const std::uint32_t base = (LayerSlot(a_anchor) * a_ops.instances + set) * kLayerEntries;
 		if (gatherCount)
 			a_ops.gate->OpenDispatch(base, groupsX, groupsY, gatherCount);
@@ -597,7 +596,7 @@ void ORGCloudShadows::SetupLayerOps()
 	// One entry set per reflection face: the start stage holds the faces' sky.
 	next->instances = kFaces;
 	next->gate = RenderGraph::RunGate::Create("CloudShadows::LayerOpsGate", static_cast<std::uint32_t>(kLayerAnchors.size()) * next->instances * kLayerEntries);
-	next->latch = std::make_shared<org::LatchBlock>(std::string(kLayersClientId) + ".latch", next->instances * kLatchBytes);
+	next->latch = RenderGraph::MakeLatch(std::string(kLayersClientId) + ".latch", next->instances * kLatchBytes);
 	// Every run writes the slots it reads.
 	const D3D11_TEXTURE2D_DESC scratchDesc{ .Width = layerDesc.Width,
 		.Height = layerDesc.Height,

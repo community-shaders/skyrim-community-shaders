@@ -132,7 +132,7 @@ bool ORGGlintsNoise::MakeClient(const std::shared_ptr<Impl>& a_impl, FrameAnchor
 	// Active until a run whose commit opened the fill was submitted.
 	client.active = [fill] { return fill->Pending(); };
 	client.commit = [a_impl, fill](const FrameAnchors::Point&) {
-		constexpr std::uint32_t groups = (kNoiseSize + kGroupSize - 1) / kGroupSize;
+		constexpr std::uint32_t groups = Util::DivideRoundUp(kNoiseSize, kGroupSize);
 		fill->Open(*a_impl->gate, kFillEntry, groups, groups);
 	};
 	client.executed = [a_impl, fill](const FrameAnchors::Point&) {
@@ -170,8 +170,7 @@ void ORGGlintsNoise::Setup()
 		Fatal(fmt::format("the {}x{} noise texture could not be created", kNoiseSize, kNoiseSize));
 
 	// DCLF's colour passes read it by name, ordered after the fill.
-	if (!PublishedResources::Publish(*next->noise))
-		Fatal("the noise texture could not be published");
+	PublishedResources::Publish(*next->noise);
 	impl = std::move(next);
 	// The fill registers when the next revision starts, inside the frame's adoption point.
 	DeclareClient();

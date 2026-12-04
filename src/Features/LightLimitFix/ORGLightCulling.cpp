@@ -5,6 +5,7 @@
 
 #include "Globals.h"
 #include "RenderGraph/ComputeProgram.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/GraphResources.h"
@@ -381,8 +382,8 @@ namespace
 			if (!ClustersOf(capacity))
 				return;
 			resources.gate->OpenDispatch(kBuildEntry, (ClustersOf(capacity) + 63) / 64);
-			resources.gate->OpenDispatch(kCullEntry, (capacity[0] + kCullGroupX - 1) / kCullGroupX, (capacity[1] + kCullGroupY - 1) / kCullGroupY,
-				(capacity[2] + kCullGroupZ - 1) / kCullGroupZ);
+			resources.gate->OpenDispatch(kCullEntry, Util::DivideRoundUp(capacity[0], kCullGroupX), Util::DivideRoundUp(capacity[1], kCullGroupY),
+				Util::DivideRoundUp(capacity[2], kCullGroupZ));
 		};
 		a_client.gates = { a_resources->gate };
 	}
@@ -471,7 +472,7 @@ bool ORGLightCulling::Setup(const std::array<uint32_t, 3>& a_clusterCapacity, ui
 		resources->firstGrid = GridFor(a_clusterCapacity, Frame::Inputs(nullptr).Get(Frame::Vars::DisplaySize()));
 		resources->lightBytes = a_maxLights * a_lightStride;
 		resources->lights = CreateStructured(a_maxLights, a_lightStride, false, true, kLightsId);
-		resources->latch = std::make_shared<org::LatchBlock>("cs.llf.latch", kLatchLightsOffset + a_maxLights * a_lightStride);
+		resources->latch = RenderGraph::MakeLatch("cs.llf.latch", kLatchLightsOffset + a_maxLights * a_lightStride);
 		resources->stagedLights.assign(resources->lightBytes, std::byte{ 0 });
 		resources->clusters = DeclareClusterBuffer(a_clusterCapacity, 1, sizeof(float) * 8, false, kClustersName);
 		resources->lightIndexCounter = CreateStructured(1, sizeof(uint32_t), true, false, kLightIndexCounterName);
@@ -489,9 +490,9 @@ bool ORGLightCulling::Setup(const std::array<uint32_t, 3>& a_clusterCapacity, ui
 				return true;
 			});
 		// Other epochs read them by id, ordered after the culling. The declared two are published as their slots.
-		if (!PublishedResources::Publish(kLightsId, *resources->lights) || !PublishedResources::Publish(kLightIndexListId, *resources->lightIndexList) ||
-			!PublishedResources::Publish(kLightGridId, *resources->lightGrid))
-			Fatal("its buffers could not be published");
+		PublishedResources::Publish(kLightsId, *resources->lights);
+		PublishedResources::Publish(kLightIndexListId, *resources->lightIndexList);
+		PublishedResources::Publish(kLightGridId, *resources->lightGrid);
 		impl = std::move(state);
 		const auto& grid = resources->firstGrid;
 		logger::info("[ORG] Light culling runs on the render graph at the Prepass anchor ({} clusters, grid at most {}x{}x{}; the buffers follow the display size)", ClustersOf(grid),

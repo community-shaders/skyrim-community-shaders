@@ -351,47 +351,6 @@ namespace
 		return s_twins;
 	}
 
-	/**
-	* @brief Which engine depth target a view is, or UINT32_MAX. A field handle is identified by the target set. The view Deferred
-	* captured may be DXVK's own object, which the set cannot identify, so it is compared by what the fields wrap.
-	*/
-	std::uint32_t CloudEngineDepthOf(ID3D11ShaderResourceView* a_view)
-	{
-		namespace Tripwire = RenderGraph::Engine::Tripwire;
-		namespace Targets = RenderGraph::Engine::Targets;
-		if (!a_view)
-			return UINT32_MAX;
-		if (Tripwire::IsHandle(a_view)) {
-			const auto target = Targets::Identify(static_cast<const ID3D11View*>(a_view));
-			return target && target->kind == Targets::Kind::Depth ? target->index : UINT32_MAX;
-		}
-		winrt::com_ptr<ID3D11Resource> resource;
-		a_view->GetResource(resource.put());
-		if (!resource)
-			return UINT32_MAX;
-		const auto& depthStencils = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer)->GetDepthStencilData().depthStencils;
-		for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kTOTAL); ++i)
-			if (depthStencils[i].texture && Tripwire::Unwrap(depthStencils[i].texture) == Tripwire::Unwrap(static_cast<ID3D11Texture2D*>(resource.get())))
-				return i;
-		return UINT32_MAX;
-	}
-
-	/** @brief A directional shadow map view that is no engine target, imported as its own. */
-	FrameAnchors::Texture CloudImportShadowMap(ID3D11ShaderResourceView* a_view)
-	{
-		if (!a_view)
-			return nullptr;
-		winrt::com_ptr<ID3D11Resource> resource;
-		a_view->GetResource(resource.put());
-		auto texture = resource.try_as<ID3D11Texture2D>();
-		if (!texture)
-			return nullptr;
-		RE::BSGraphics::DepthStencilData target{};
-		target.texture = texture.get();
-		target.depthSRV = a_view;
-		return FrameAnchors::ImportTexture("cs.physical-sky.clouds.directional-shadow-map", { .depth = &target });
-	}
-
 	/** @brief What a registration is made from. A change registers the client again. */
 	struct CloudRegistrationKey
 	{
@@ -426,7 +385,7 @@ namespace
 			if (shadowDepth != UINT32_MAX)
 				resolved.shadowMap = FrameAnchors::EngineTexture(FrameAnchors::Depth(shadowDepth));
 			else if (shadowOther)
-				resolved.shadowMap = CloudImportShadowMap(shadowOther.get());
+				resolved.shadowMap = FrameAnchors::ImportDepthView("cs.physical-sky.clouds.directional-shadow-map", shadowOther.get());
 			return resolved;
 		}
 	};
@@ -557,7 +516,7 @@ struct ORGVolumetricClouds::Impl
 			return;
 		}
 		auto& frame = *pending;
-		const auto run = RenderGraphRuntime::Get().Host()->CurrentRun();
+		const auto run = RenderGraph::RunGate::Current();
 		const org::RunReadback::Stamp stamp{ .value = readback->Commit(run) };
 		Put(frame, kStampOffset, stamp);
 		latch->Write(run, 0, std::span<const std::byte>(frame.latch));
@@ -607,7 +566,7 @@ struct ORGVolumetricClouds::Impl
 		samplerTr = sky.SamplerIndex(ORGPhysicalSky::Sampler::Transmittance, &samplerTrOwner);
 		samplerSv = sky.SamplerIndex(ORGPhysicalSky::Sampler::SkyView, &samplerSvOwner);
 		if (samplerTr == ORGPhysicalSky::kNoSampler || samplerSv == ORGPhysicalSky::kNoSampler) {
-			logger::error("[ORG] Physical Sky clouds: the LUTs are not on the render graph (no samplers); no clouds");
+			logger::error("[ORG] Physical Sky clouds: the LUTs are not on the render graph (no samplers)");
 			return false;
 		}
 		return true;
@@ -697,11 +656,8 @@ bool ORGVolumetricClouds::Impl::Make(const PhysicalSky& a_feature, const CloudCl
 	const auto groundReflection = FrameAnchors::EngineTexture(FrameAnchors::Cubemap(RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS));
 	if (!depth || !groundReflection)
 		builder.Fail("the depth copy or the reflection cubemap cannot be imported");
-	if (builder.Failed()) {
-		logger::error("[ORG] Physical Sky clouds: {}; no clouds", builder.Failure());
-		return false;
-	}
-
+	if (builder.Failed())
+		RenderGraph::Fatal("Physical Sky clouds", builder.Failure());
 	// The push block: the shared handles, the table, then the latches in Volumetrics.cs.hlsl's order.
 	const auto push = [](std::uint32_t a_dispatchRect) {
 		return std::vector<Bind>{ Bind::Shared(), Bind::Table(), Bind::Latch(kCloudOffset), Bind::Latch(a_dispatchRect), Bind::Latch(kAmbientOffset),
@@ -1083,13 +1039,9 @@ bool ORGVolumetricClouds::Impl::Make(const PhysicalSky& a_feature, const CloudCl
 	copy2D("history.cube-aux", cubeAux, cubeHistoryAux, kHistories, f.texVolCubeAux);
 	copy2D("history.lightning-cube", lightningCubeMask, lightningCubeHistory, kHistories, f.texLightningCubeMask);
 
-	if (builder.Failed()) {
-		logger::error("[ORG] Physical Sky clouds: {}; no clouds", builder.Failure());
-		return false;
-	}
 	a_client.id = kCloudsClientId;
 	a_client.sharedConstants = builder.ReadsSharedConstants();
-	a_client.passes = builder.Take();
+	a_client.passes = builder.TakeOrFatal("Physical Sky clouds");
 	a_client.gates = { gate };
 	a_client.registerResources = [state = a_self](org::RenderGraph& a_graph) {
 		for (const auto& [_, twin] : Twins().textures2D)
@@ -1168,8 +1120,8 @@ Texture2D* ORGVolumetricClouds::MakeTexture2D(const D3D11_TEXTURE2D_DESC& a_desc
 	if (!texture->D3D11() || !texture->SRV() || (GraphResources::Has(exports, GraphResources::Export::UAV) && !texture->UAV()) ||
 		(GraphResources::Has(exports, GraphResources::Export::RTV) && !texture->RTV()))
 		Fatal(fmt::format("{} could not be made on the render graph", name));
-	if (!a_publishedId.empty() && !PublishedResources::Publish(a_publishedId, *texture))
-		Fatal(fmt::format("{} could not be published", a_publishedId));
+	if (!a_publishedId.empty())
+		PublishedResources::Publish(a_publishedId, *texture);
 	// The twin keeps the image, the wrapper the D3D11 texture and its views.
 	auto& twins = Twins();
 	return CloudKeep(twins.textures2D, twins.wrappers2D, std::move(texture), a_name);
@@ -1188,8 +1140,8 @@ Texture3D* ORGVolumetricClouds::MakeTexture3D(const D3D11_TEXTURE3D_DESC& a_desc
 	auto texture = std::make_unique<GraphResources::Texture3D>(desc, name, options);
 	if (!texture->D3D11() || !texture->SRV() || ((desc.BindFlags & D3D11_BIND_UNORDERED_ACCESS) && !texture->UAV()))
 		Fatal(fmt::format("{} could not be made on the render graph", name));
-	if (!a_publishedId.empty() && !PublishedResources::Publish(a_publishedId, *texture))
-		Fatal(fmt::format("{} could not be published", a_publishedId));
+	if (!a_publishedId.empty())
+		PublishedResources::Publish(a_publishedId, *texture);
 	auto& twins = Twins();
 	return CloudKeep(twins.textures3D, twins.wrappers3D, std::move(texture), a_name);
 }
@@ -1229,7 +1181,7 @@ void ORGVolumetricClouds::Setup(const PhysicalSky& a_feature)
 	boundary.raster = { .cull = rhi::CullMode::None, .frontCCW = true };
 	next->boundary = RenderGraph::Programs::Queue("VolumetricClouds", std::move(boundary));
 	next->gate = RenderGraph::RunGate::Create("cs.physical-sky.clouds.gate", kEntryCount);
-	next->latch = std::make_shared<org::LatchBlock>("cs.physical-sky.clouds.latch", kLatchBytes);
+	next->latch = RenderGraph::MakeLatch("cs.physical-sky.clouds.latch", kLatchBytes);
 	next->readback = org::RunReadback::Create("PhysicalSky::LightningCandidates", { SkyLightning::kCandidates * static_cast<std::uint32_t>(sizeof(float4)) },
 		RenderGraph::FatalHandler(kName));
 	D3D11_BUFFER_DESC candidates{};
@@ -1315,8 +1267,8 @@ Texture2D* ORGVolumetricClouds::MakeScreenTarget(const D3D11_TEXTURE2D_DESC& a_d
 	if (!declared->D3D11() || !declared->SRV() || !declared->UAV())
 		Fatal(fmt::format("{} could not be made on the render graph", name));
 	// Published once, for the session. Readers follow the versions.
-	if (!a_publishedId.empty() && !PublishedResources::Publish(a_publishedId, *declared))
-		Fatal(fmt::format("{} could not be published", a_publishedId));
+	if (!a_publishedId.empty())
+		PublishedResources::Publish(a_publishedId, *declared);
 	// The wrapper follows the bound version: RetargetWrappers re-points it at each adoption.
 	auto wrapper = GraphResources::MakeWrapper(declared, a_name);
 	auto* object = wrapper.Get();
@@ -1397,7 +1349,7 @@ void ORGVolumetricClouds::Stage(PhysicalSky& a_feature, const Frame& a_frame)
 		const bool hasLight = globals::deferred && globals::deferred->GetDirectionalShadowLightData(light.light);
 		light.lightCount = hasLight ? 1u : 0u;
 		if (auto* shadowMap = globals::deferred ? globals::deferred->GetDirectionalShadowMap() : nullptr; shadowMap) {
-			seen.shadowDepth = CloudEngineDepthOf(shadowMap);
+			seen.shadowDepth = FrameAnchors::EngineDepthOf(shadowMap);
 			if (seen.shadowDepth == UINT32_MAX)
 				seen.shadowOther.copy_from(shadowMap);
 		}

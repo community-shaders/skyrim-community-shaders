@@ -114,17 +114,16 @@ namespace
 
 		void Revision(std::vector<std::uint64_t>& a_out) const
 		{
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(program.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(source.resource.Key()));
+			FrameAnchors::RevisionOf(a_out, program.get(), source.resource.Key());
 			a_out.push_back(std::hash<std::string_view>{}(source.published));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(target.get()));
+			FrameAnchors::RevisionOf(a_out, target.get());
 		}
 
 		ProjectFrame Prepare(const ProjectBindings&, const org::PassPrepareContext&) const { return { program, sampler, gate, entry }; }
 
 		static void Record(const ProjectBindings& a_bindings, const ProjectFrame& a_frame, org::PassRecordContext& a_recording)
 		{
-			if (!a_frame.program || !a_frame.gate)
+			if (!a_frame.program)
 				return;
 			const DiffuseIBLBlock block{ a_recording.Index(a_bindings.source), a_recording.Index(a_bindings.target), a_frame.sampler };
 			a_frame.gate->Dispatch(a_recording, *a_frame.program, ShaderBindings::Data(block), a_frame.entry);
@@ -219,8 +218,8 @@ bool ORGIBL::Setup()
 	if (!state->sampler || !state->env->SRV() || !state->sky->SRV())
 		Fatal("its sampler or the SH textures' D3D11 views could not be made");
 	// DCLF's colour passes read them by name, ordered after the projection. Published once, for the session.
-	if (!PublishedResources::Publish(*state->env) || !PublishedResources::Publish(*state->sky))
-		Fatal("the SH textures could not be published");
+	PublishedResources::Publish(*state->env);
+	PublishedResources::Publish(*state->sky);
 	// The client follows the reflection cubemap and the DALC mode from the first revision. Dynamic Cubemaps publishes its
 	// cubemap at its own setup, before the first revision starts, for the session, so its being loaded says the id exists.
 	using namespace RenderGraph::Frame;

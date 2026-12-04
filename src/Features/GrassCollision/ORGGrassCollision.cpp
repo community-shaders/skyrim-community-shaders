@@ -11,6 +11,7 @@
 #include "Globals.h"
 #include "GrassShared/GrassFrame.h"
 #include "RenderGraph/ComputeProgram.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/GraphResources.h"
@@ -93,9 +94,7 @@ namespace
 
 		void Revision(std::vector<std::uint64_t>& a_out) const
 		{
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(latch.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(boxes.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(instances.get()));
+			FrameAnchors::RevisionOf(a_out, latch.get(), boxes.get(), instances.get());
 		}
 
 		CopyFrame Prepare(const CopyBindings&, const org::PassPrepareContext&) const { return { latch, layout, gate }; }
@@ -158,17 +157,14 @@ namespace
 
 		void Revision(std::vector<std::uint64_t>& a_out) const
 		{
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(program.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(latch.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(gate.get()));
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(collision.get()));
+			FrameAnchors::RevisionOf(a_out, program.get(), latch.get(), gate.get(), collision.get());
 		}
 
 		UpdateFrame Prepare(const UpdateBindings&, const org::PassPrepareContext&) const { return { program, latch, gate }; }
 
 		static void Record(const UpdateBindings& a_bindings, const UpdateFrame& a_frame, org::PassRecordContext& a_recording)
 		{
-			if (!a_frame.program || !a_frame.latch || !a_frame.gate)
+			if (!a_frame.program)
 				return;
 			const CollisionUpdateBlock block{ a_recording.Index(a_bindings.boxes), a_recording.Index(a_bindings.instances),
 				a_recording.Index(a_bindings.collision), ShaderBindings::LatchOf(*a_frame.latch, a_recording.Run()) };
@@ -229,11 +225,7 @@ bool ORGGrassCollision::Setup(const Limits& a_limits)
 	resources->width = a_limits.texture.Width;
 	resources->height = a_limits.texture.Height;
 	resources->program = RenderGraph::Programs::Queue("GrassCollision", ComputeProgram::Desc{ .source = kShader, .constantWords = ShaderBindings::Words<CollisionUpdateBlock>() });
-	try {
-		resources->latch = std::make_shared<org::LatchBlock>("GrassCollision::Latch", layout.slotBytes);
-	} catch (const std::exception& e) {
-		logger::error("[ORG] Grass Collision: the latch block could not be made ({})", e.what());
-	}
+	resources->latch = RenderGraph::MakeLatch("GrassCollision::Latch", layout.slotBytes);
 	resources->gate = RenderGraph::RunGate::Create("GrassCollision::Gate");
 	// Written by the copy before the update reads them every frame, so transient.
 	resources->boxes = std::make_unique<GraphResources::StructuredBuffer>(StructuredDesc(a_limits.maxBoxes, a_limits.boxStride), a_limits.maxBoxes,
@@ -301,8 +293,7 @@ bool ORGGrassCollision::Setup(const Limits& a_limits)
 			return true;
 		});
 	// DCLF's grass draws read it by name, ordered after the update.
-	if (!PublishedResources::Publish(*resources->collision))
-		Fatal("the collision texture could not be published");
+	PublishedResources::Publish(*resources->collision);
 	logger::info("[ORG] Grass Collision: the collision update runs on the render graph (EarlyPrepass anchor, {}x{}, {} latch bytes a run)",
 		resources->width, resources->height, layout.slotBytes);
 	return true;

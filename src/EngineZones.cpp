@@ -41,8 +41,8 @@ namespace EngineZones
 		{
 			Render,   // an engine render function itself: work CS must port
 			Helper,   // bookkeeping, setup and helpers around it
-			Producer,       // game-side work the frame's data comes from; counts as render until CS owns what it draws (decision 16)
-			MenuScene,      // a menu's UI3DSceneManager::Render: a producer once CS draws that menu's scene natively (decision 16)
+			Producer,       // game-side work the frame's data comes from; counts as render until CS owns what it draws
+			MenuScene,      // a menu's UI3DSceneManager::Render: a producer once CS draws that menu's scene natively
 			WaterProducer,  // a render call inside TESWaterSystem::Update that native records on the game thread (Native/WaterEffects.h)
 			Update          // a part of the game update the stall probe times (StallProbe.h); not a render call
 		};

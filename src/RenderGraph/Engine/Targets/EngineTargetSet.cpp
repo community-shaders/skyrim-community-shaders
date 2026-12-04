@@ -1650,8 +1650,7 @@ namespace RenderGraph::Engine::Targets
 			if (!a_twin)
 				RenderGraph::Fatal("engine targets", fmt::format("{} could not be declared", a_name));
 			// Published at setup, so no reader's first ask publishes it inside a frame.
-			if (!PublishedResources::Publish(a_name, *a_twin))
-				RenderGraph::Fatal("engine targets", fmt::format("{} could not be published", a_name));
+			PublishedResources::Publish(a_name, *a_twin);
 		}
 
 		/**

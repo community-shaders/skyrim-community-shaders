@@ -19,6 +19,7 @@
 #include "Features/ViewAtmosphere/ORGViewAtmosphereVolume.h"
 #include "Globals.h"
 #include "RenderGraph/AnchorPasses.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/Engine/Targets/EngineTargetSet.h"
 #include "RenderGraph/Frame/Declare.h"
@@ -105,7 +106,7 @@ namespace
 
 		void Revision(std::vector<std::uint64_t>& a_out) const
 		{
-			a_out.push_back(reinterpret_cast<std::uintptr_t>(latch.get()));
+			FrameAnchors::RevisionOf(a_out, latch.get());
 			a_out.push_back((static_cast<std::uint64_t>(offset) << 32) | bytes);
 		}
 
@@ -319,8 +320,9 @@ struct ORGViewAtmosphere::Impl
 		// The shared volume's source pair has the atlas's shape and existence.
 		volume.Setup({ dependencies, AtlasDesc, exists() });
 		// Published once, for the session. Readers follow the versions.
-		if (!PublishedResources::Publish(*luminance) || !PublishedResources::Publish(*transmittance) || !PublishedResources::Publish(*parameters))
-			Fatal("the medium could not be published");
+		PublishedResources::Publish(*luminance);
+		PublishedResources::Publish(*transmittance);
+		PublishedResources::Publish(*parameters);
 	}
 
 	/** @brief The medium's registration for a key: the parameters copy, and the shared volume's passes while it is on. */
@@ -337,13 +339,9 @@ struct ORGViewAtmosphere::Impl
 			});
 			volume.AddPasses(*a_key.volume, volumeBuilder, *luminance, *transmittance, *parameters);
 		}
-		if (builder.Failed() || volumeBuilder.Failed()) {
-			logger::error("[ORG] Atmosphere and Fog: the medium's passes: {}", builder.Failed() ? builder.Failure() : volumeBuilder.Failure());
-			return false;
-		}
 		a_client.id = kMediumClientId;
-		a_client.passes = builder.Take();
-		for (auto& pass : volumeBuilder.Take())
+		a_client.passes = builder.TakeOrFatal("Atmosphere and Fog");
+		for (auto& pass : volumeBuilder.TakeOrFatal("Atmosphere and Fog"))
 			a_client.passes.push_back(std::move(pass));
 		a_client.sharedConstants = volumeBuilder.ReadsSharedConstants();
 		a_client.gates = { volume.Gate() };
@@ -509,13 +507,9 @@ struct ORGViewAtmosphere::Impl
 				inputs.clouds ? Bind::Published(ORGVolumetricClouds::kVolTrId) : Bind::Srv(*noCloud), cloud(ORGVolumetricClouds::kVolLumId),
 				cloud(ORGVolumetricClouds::kLightningChannelsId) },
 			.gate = 0u });
-		if (builder.Failed()) {
-			logger::error("[ORG] Atmosphere and Fog: the post-water composite's pass: {}", builder.Failure());
-			return false;
-		}
 		const bool shared = builder.ReadsSharedConstants();
 		a_client.id = kCompositeClientId;
-		a_client.passes = builder.Take();
+		a_client.passes = builder.TakeOrFatal("Atmosphere and Fog");
 		a_client.commit = [this](const FrameAnchors::Point&) {
 			if (pendingRun)
 				gate->OpenDispatch(0, pendingRun->groupsX, pendingRun->groupsY, 1);
@@ -645,7 +639,7 @@ void ORGViewAtmosphere::Setup()
 	auto state = std::make_unique<Impl>();
 	// ViewAtmosphere's linear clamp sampler.
 	state->sampler = ShaderBindings::Sampler(ShaderBindings::SamplerPreset::LinearClamp);
-	state->latch = std::make_shared<org::LatchBlock>("cs.view-atmosphere.latch", kParametersBytes);
+	state->latch = RenderGraph::MakeLatch("cs.view-atmosphere.latch", kParametersBytes);
 	state->gate = RenderGraph::RunGate::Create("cs.view-atmosphere.composite.gate", 1);
 	if (!state->sampler)
 		Fatal("the sampler could not be made");

@@ -20,6 +20,7 @@
 #include "Features/ViewAtmosphere/ORGViewAtmosphere.h"
 #include "Globals.h"
 #include "RenderGraph/AnchorPasses.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/Observed.h"
@@ -158,7 +159,7 @@ namespace
 			return { a_builder.CopyDestination(buffer) };
 		}
 
-		void Revision(std::vector<std::uint64_t>& a_out) const { a_out.push_back(reinterpret_cast<std::uintptr_t>(latch.get())); }
+		void Revision(std::vector<std::uint64_t>& a_out) const { FrameAnchors::RevisionOf(a_out, latch.get()); }
 
 		ParametersFrame Prepare(const ParametersBindings&, const org::PassPrepareContext&) const { return { latch }; }
 
@@ -240,9 +241,10 @@ struct ORGViewAtmosphereReflection::Impl
 		if (!*parameters || !luminance || !*luminance || !transmittance || !*transmittance || !skySH || !*skySH || !luminanceHistory || !*luminanceHistory ||
 			!transmittanceHistory || !*transmittanceHistory)
 			Fatal("the reflection medium's resources could not be made");
-		if (!PublishedResources::Publish(*luminance) || !PublishedResources::Publish(*transmittance) || !PublishedResources::Publish(*parameters) ||
-			!PublishedResources::Publish(*skySH))
-			Fatal("the reflection medium could not be published");
+		PublishedResources::Publish(*luminance);
+		PublishedResources::Publish(*transmittance);
+		PublishedResources::Publish(*parameters);
+		PublishedResources::Publish(*skySH);
 	}
 
 	/** @brief What the passes can read now. */
@@ -364,13 +366,9 @@ struct ORGViewAtmosphereReflection::Impl
 		};
 		keep("luminance-history", *luminance, *luminanceHistory);
 		keep("transmittance-history", *transmittance, *transmittanceHistory);
-		if (builder.Failed()) {
-			logger::error("[ORG] Atmosphere and Fog: the reflection medium's passes: {}", builder.Failure());
-			return false;
-		}
 		a_client.id = kClientId;
 		a_client.sharedConstants = builder.ReadsSharedConstants();
-		a_client.passes = builder.Take();
+		a_client.passes = builder.TakeOrFatal("Atmosphere and Fog");
 		a_client.gates = { gate };
 		a_client.registerResources = [state = a_self](org::RenderGraph& a_graph) {
 			state->luminance->Register(a_graph);
@@ -451,7 +449,7 @@ void ORGViewAtmosphereReflection::Setup()
 	if (!state->sampler)
 		Fatal("the reflection sampler could not be made");
 	state->gate = RenderGraph::RunGate::Create("cs.view-atmosphere.reflection.gate", kEntries);
-	state->latch = std::make_shared<org::LatchBlock>("cs.view-atmosphere.reflection.latch", kParametersBytes);
+	state->latch = RenderGraph::MakeLatch("cs.view-atmosphere.reflection.latch", kParametersBytes);
 	// Before the first frame, since DCLF's faces read the ids from their first frame on.
 	state->MakeOutputs();
 	impl = state;
