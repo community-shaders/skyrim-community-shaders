@@ -1,6 +1,6 @@
 # Double frame pacing (re.md): SSE Display Tweaks' FramerateLimit at 100 fps, CS's own frame rate unlocked, no vsync. Display Tweaks
-# waits for its limit inside Renderer::End, after the frame is recorded and before the Present; CS_PACING_EXTERNAL_LIMIT=0 leaves
-# it there, the default hands the limit to Reflex, which sleeps before the frame. A still stretch and a steady turn, with the stall
+# would wait for its limit inside Renderer::End, after the frame is recorded and before the Present; native hands the limit to
+# Reflex, which sleeps before the frame. A still stretch and a steady turn, with the stall
 # probe (native: stall-renders.csv's r.reflex and r.end per render), every present (presents.csv, tools/cs-test/pacing.py) and the
 # driver's Reflex report (the [Reflex] report lines). Compose it with a mode: native-vulkan+pacing-limit, guest+pacing-limit.
 extends = ["base"]

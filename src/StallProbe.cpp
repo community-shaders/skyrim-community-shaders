@@ -826,7 +826,7 @@ namespace StallProbe
 				hop.root = third->world.translate;
 			if (const auto* bone = s.bone.load(std::memory_order_acquire))
 				hop.bone = bone->world.translate;
-			// Not beside the lane tail's Havok step (CS_HAVOK_SPLIT=async): the read would wait for it. The column keeps its last value.
+			// Not beside the lane tail's Havok step (async Havok): the read would wait for it. The column keeps its last value.
 			if (const auto* controller = player->GetCharController(); controller && Simulation::Physics::QuietBegin()) {
 				RE::hkVector4 position;
 				controller->GetPosition(position, false);

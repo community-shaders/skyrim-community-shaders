@@ -1518,28 +1518,35 @@ namespace RenderGraph::Engine::Native
 			 * allocation each. The record's handle keeps the allocation alive and does not destroy the resource itself. ORG frees an
 			 * allocation's range at once, so the handle's last reference parks it until the GPU finishes the work made up to the frame's
 			 * end, as BasicRHI's deferred deletion does for a committed buffer. Otherwise a buffer made meanwhile could take the range while
-			 * frames in flight still read it. False when the allocator cannot place it; the caller then makes a committed buffer.
+			 * frames in flight still read it. False for a buffer it does not place, and when the allocator cannot place it (logged once);
+			 * the caller then makes a committed buffer.
 			 */
 			bool MakePlacedBuffer(NativeResource& a_record, const rhi::ResourceDesc& a_desc)
 			{
 				constexpr uint64_t kPlacedBufferMaxBytes = 1ull << 20;
-				static const bool placedOff = Switches::Off("CS_NATIVE_PLACED_BUFFERS");
 				// Only engine buffers made with contents. A placed range is not zeroed as a new device allocation is, and a buffer made
 				// empty can be drawn before the engine fills it (it would flicker at interior loads).
-				if (placedOff || !a_record.initialData || a_desc.heapType == rhi::HeapType::Readback || a_desc.buffer.sizeBytes > kPlacedBufferMaxBytes)
+				if (!a_record.initialData || a_desc.heapType == rhi::HeapType::Readback || a_desc.buffer.sizeBytes > kPlacedBufferMaxBytes)
 					return false;
 				rhi::ma::AllocationDesc allocation{};
 				allocation.heapType = a_desc.heapType;
 				allocation.owner = "Native engine buffers";
 				std::shared_ptr<org::memory::AllocatedResource> placed;
-				if (org::memory::CreateAllocatedResource(a_desc, allocation, placed) != rhi::Result::Ok || !placed)
+				const auto refused = [&](const char* a_why) {
+					static std::atomic<bool> logged{ false };
+					if (!logged.exchange(true))
+						logger::warn("[ORG native] engine buffer '{}' ({} bytes) is not placed: {}; it and later refusals get committed buffers", a_record.name,
+							a_desc.buffer.sizeBytes, a_why);
 					return false;
+				};
+				if (org::memory::CreateAllocatedResource(a_desc, allocation, placed) != rhi::Result::Ok || !placed)
+					return refused("the allocator could not place it");
 				rhi::Resource resource = placed->Resource();
 				auto* allocated = placed.get();
 				std::shared_ptr<void> keep(allocated, [placed = std::move(placed)](void*) mutable { RenderGraphRuntime::Get().ReleaseAtFrameEnd(std::move(placed)); });
 				rhi::ResourcePtr handle(Rhi(), resource, nullptr, std::move(keep));
 				if (!DescribeBuffer(a_record, handle.Get()))
-					return false;
+					return refused("its placed range has no address");
 				a_record.resource = std::move(handle);
 				return true;
 			}

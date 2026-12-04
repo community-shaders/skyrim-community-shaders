@@ -1932,7 +1932,7 @@ bool RenderGraphRuntime::Initialize()
 			(void)(*state->device)->OpenPipelineCache(path.c_str());
 	}
 	// CS_SUBMIT_TRACE=<file> turns on BasicRHI's submission trace before any list is recorded, so every kept list is named.
-	if (char path[8]{}; GetEnvironmentVariableA("CS_SUBMIT_TRACE", path, sizeof(path)))
+	if (Switches::IsSet("CS_SUBMIT_TRACE"))
 		rhi::submittrace::Enable(true);
 	if ((*state->device)->CreateTimeline(state->nativeTimelines, 0, "CS native timeline lookup") != rhi::Result::Ok || !state->nativeTimelines)
 		return disable("BasicRHI could not create a timeline on DXVK's Vulkan device");

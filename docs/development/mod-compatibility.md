@@ -136,8 +136,8 @@ These mod checks are spread across CS today. The batch leads move the ones their
   - `src/Simulation/Lane.cpp` (`Free()`): the free publication's read windows for CBPC (`cbp.dll`) and HDT-SMP (`hdtSMP64.dll`).
   - `src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp`: the same two, logged at install.
   - `src/Simulation/Physics.cpp` (data loaded): the Havok async block list is `Compat::HavokAsyncBlock()` (PLANCK;
-    SmoothCam, True Directional Movement and Precision left it, see the render and actors findings and `src/Compat/Precision.cpp`). `cs.havok_async_block` /
-    `CS_HAVOK_ASYNC_BLOCK` still replaces it with DLL names. While one is loaded, async acts as queue.
+    SmoothCam, True Directional Movement and Precision left it, see the render and actors findings and `src/Compat/Precision.cpp`). While one is loaded,
+    async acts as queue.
   - `src/Simulation/PhysicsCost.cpp`: Improved Camera for the lease wait.
 - Moved (render batch), now `Compat::IsLoaded`: Improved Camera in `src/Simulation/PhysicsCost.cpp` and in DCLF's
   `Integrations/ImprovedCamera/`, EVLaS in `src/Features/SkySync.cpp`, K747's LOD wind in `src/Features/TreeWind.cpp`, SSE

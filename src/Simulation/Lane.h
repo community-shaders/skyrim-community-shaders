@@ -93,7 +93,7 @@ namespace Simulation::Lane
 	void JoinTail();
 
 	/**
-	* @brief The Havok step proper of a tail step (CS_HAVOK_SPLIT=async) begins or ends, on its thread. The Cell animations job's
+	* @brief The Havok step proper of a tail step (async) begins or ends, on its thread. The Cell animations job's
 	* writer span lets the read window open while the step runs, since the step writes only Havok state, which CS's capture does not
 	* read live (havokasync.md); it takes the span back at the step's end.
 	*/
@@ -101,7 +101,7 @@ namespace Simulation::Lane
 	void StepProperEnds() noexcept;
 
 	/**
-	* @brief A tail thread of an async step (CS_HAVOK_SPLIT=async): a_call(a_arg) runs at the join on the main thread instead, right
+	* @brief A tail thread of an async step: a_call(a_arg) runs at the join on the main thread instead, right
 	* after the player's Ragdoll post physics, with the lane step's time and as a job thread would run it. One slot; a later call
 	* replaces an earlier one that has not run. False on any other thread or step: the caller runs the work itself.
 	*/
@@ -137,8 +137,7 @@ namespace Simulation::Lane
 	/**
 	* @brief Main thread, in guest and d3d11, right before the swap chain's present, which blocks for the GPU or the display: releases
 	* the frame jobs that wait for the present (stage event 9: list 7 and list 6's end), so they run during that wait instead of after
-	* it, where the main thread would wait for them at the frame-job wait. Only in a pass whose frame jobs run. CS_PRESENT_RELEASE=0 leaves
-	* stage 9 to the engine, after the present.
+	* it, where the main thread would wait for them at the frame-job wait. Only in a pass whose frame jobs run.
 	*/
 	void BeforePresent();
 

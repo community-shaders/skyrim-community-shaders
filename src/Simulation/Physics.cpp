@@ -7,6 +7,7 @@
 #include "Compat/Precision.h"
 
 #include "RenderGraph/Engine/MainTick.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/Switches.h"
 #include "Scheduling/EngineJobs.h"
 #include "Simulation/Lane.h"
@@ -41,27 +42,10 @@ namespace Simulation::Physics
 			for (auto most = a_max.load(std::memory_order_relaxed); a_value > most && !a_max.compare_exchange_weak(most, a_value);) {}
 		}
 
-		Split ReadSplit()
-		{
-			// Unset is async, the default. Async still acts as queue on
-			// fewer than 8 CPUs or while a mod on Compat::HavokAsyncBlock() is loaded.
-			const auto value = Switches::Value("CS_HAVOK_SPLIT");
-			if (value.empty() || value == "async")
-				return Split::Async;
-			if (value == "off")
-				return Split::Off;
-			if (value == "observe")
-				return Split::Observe;
-			if (value == "queue")
-				return Split::Queue;
-			logger::warn("[Physics] CS_HAVOK_SPLIT={} is not off, observe, queue or async; off", value);
-			return Split::Off;
-		}
-
 		bool g_installed = false;
-		bool g_probes = false;  // S0's probes: observe, or queue with CS_HAVOK_PROBES=1
-		bool g_queue = false;
-		bool g_asyncSwitch = false;            // CS_HAVOK_SPLIT=async and its hooks are in
+		bool g_probes = false;                 // CS_HAVOK_PROBES=1
+		bool g_queue = false;                  // the input set: the hooks are in
+		bool g_asyncSwitch = false;            // the step may run in the tail: the hooks are in
 		std::atomic<bool> g_asyncOn{ false };  // and no unchecked Havok plugin is loaded (kDataLoaded)
 		DWORD g_mainThread = 0;
 
@@ -400,7 +384,6 @@ namespace Simulation::Physics
 		// or the next pass is a lane pass, which joins first) lets the step start.
 		std::atomic<std::uint64_t> g_tickEnds{ 0 }, g_tickEndNs{ 0 };
 		constexpr std::uint64_t kIdleAfterTickNs = 500'000;
-		bool g_gateNow = false;  // CS_HAVOK_ASYNC_GATE=now: the step starts as soon as no player phase runs
 
 		void WakeWorld() noexcept
 		{
@@ -1186,12 +1169,6 @@ namespace Simulation::Physics
 		}
 	}
 
-	Split GetSplit() noexcept
-	{
-		static const Split split = ReadSplit();
-		return split;
-	}
-
 	bool StepRunning() noexcept
 	{
 		return g_installed && Beside();
@@ -1204,8 +1181,7 @@ namespace Simulation::Physics
 
 	bool QueueOn() noexcept
 	{
-		const auto split = GetSplit();
-		return split == Split::Queue || split == Split::Async;
+		return g_queue;
 	}
 
 	bool AsyncOn() noexcept
@@ -1262,7 +1238,7 @@ namespace Simulation::Physics
 			// Idle: the main thread sleeps in the update-rate cap, or a tick ended after the release and no player phase began for a while.
 			const bool idle = (s & kWorldIdle) ||
 			                  (g_tickEnds.load(std::memory_order_acquire) != ticks && NowNs() - g_tickEndNs.load(std::memory_order_relaxed) > kIdleAfterTickNs);
-			const bool due = (s & kWorldJoining) || g_gateNow || g_frontEnds.load(std::memory_order_acquire) != ends || idle || cut;
+			const bool due = (s & kWorldJoining) || g_frontEnds.load(std::memory_order_acquire) != ends || idle || cut;
 			if (due && !(s & kWorldFront)) {
 				joined = (s & kWorldJoining) != 0;
 				idled = idle && !joined && g_frontEnds.load(std::memory_order_relaxed) == ends;
@@ -1354,23 +1330,22 @@ namespace Simulation::Physics
 	namespace
 	{
 		/**
-		 * @brief Gives a decoupled lane step its whole time in the Havok step, whatever CS_HAVOK_SPLIT is.
+		 * @brief Gives a decoupled lane step its whole time in the Havok step.
 		 *
 		 * Why it exists: Havok splits each step into at most uMaxNumPhysicsStepsPerUpdate psi steps, each no longer than the step
 		 * size. SSE Display Tweaks sets that size (fMaxTime) from the main passes' frame time. A decoupled lane step covers several
 		 * main passes, so its time is longer than the cap allows: Havok drops the rest into the carry, and the main-only passes'
 		 * own SetFrameDelta calls spend it. Physics then ran 20-25% slow (10 s of lane time advanced the world 7.5-8 s; havokq.md).
 		 * The lane step takes its whole time in the same number of psi steps, as the engine would at the lane's rate, with each
-		 * psi step at most 1/30 s. On by default; CS_HAVOK_KEEP_STEP_TIME=0 restores the engine's cap.
+		 * psi step at most 1/30 s.
 		 */
 		void KeepLaneStepTime() noexcept
 		{
-			static const bool s_on = Switches::Value("CS_HAVOK_KEEP_STEP_TIME") != "0";
 			static const bool s_supported = [] {
 				const auto version = REL::Module::get().version();
 				return !REL::Module::IsVR() && (version == REL::Version(1, 6, 1170, 0) || version == REL::Version(1, 5, 97, 0));
 			}();
-			if (!s_on || !s_supported)
+			if (!s_supported)
 				return;
 			static auto* const frameDelta = reinterpret_cast<float*>(REL::RelocationID(512261, 389089).address());
 			static auto* const stepSize = reinterpret_cast<float*>(REL::RelocationID(512263, 389091).address());
@@ -1423,21 +1398,19 @@ namespace Simulation::Physics
 
 	void Install()
 	{
-		const auto split = GetSplit();
-		if ((split == Split::Off && !PhysicsCost::TimingWanted()) || REL::Module::IsVR())
+		if (REL::Module::IsVR())
 			return;
 		const auto version = REL::Module::get().version();
 		if (version != REL::Version(1, 6, 1170, 0) && version != REL::Version(1, 5, 97, 0)) {
-			logger::info("[Physics] runtime {} is not AE 1.6.1170 or SE 1.5.97: CS_HAVOK_SPLIT and the Havok cost switches are ignored", version.string());
+			logger::info("[Physics] runtime {} is not AE 1.6.1170 or SE 1.5.97: the Havok split is not installed", version.string());
 			return;
 		}
 		// The step's cost pieces (S3): before the lane, so the lease's tick wait runs before the lane's Player3D.
 		PhysicsCost::Install();
 		g_mainThread = ::GetCurrentThreadId();
-		g_asyncSwitch = split == Split::Async;
-		g_gateNow = Switches::EqualsNoCase("CS_HAVOK_ASYNC_GATE", "now");
-		g_queue = QueueOn();
-		g_probes = split == Split::Observe || Switches::On("CS_HAVOK_PROBES");
+		g_asyncSwitch = true;
+		g_queue = true;
+		g_probes = Switches::On("CS_HAVOK_PROBES");
 		g_frameDelta = reinterpret_cast<float*>(REL::RelocationID(512261, 389089).address());
 		g_stepSize = reinterpret_cast<float*>(REL::RelocationID(512263, 389091).address());
 		g_carry = reinterpret_cast<float*>(REL::RelocationID(525047, 411517).address());
@@ -1470,12 +1443,8 @@ namespace Simulation::Physics
 			REL::Relocation<std::uintptr_t> bodyT{ RE::VTABLE_bhkRigidBodyT[0] };
 			SetPositionAndRotation<1>::func = bodyT.write_vfunc(0x37, SetPositionAndRotation<1>::thunk);
 		}
-		if (!ok) {
-			// The detours that did go in pass through; the input set must not run on a partial set of hooks.
-			logger::error("[Physics] a Havok hook could not be installed; CS_HAVOK_SPLIT runs as observe without the input set");
-			g_queue = false;
-			g_asyncSwitch = false;
-		}
+		if (!ok)
+			RenderGraph::Fatal("Havok split", "a Havok hook could not be installed");
 		// Before the lane's sync point (Physics installs first): the lane pass's release and the pass's kind are still this pass's.
 		RenderGraph::Engine::MainTick::AddFirst("the Havok split's tick front", [] {
 			AtLaneRelease();
@@ -1492,13 +1461,9 @@ namespace Simulation::Physics
 				Dump("at exit");
 		});
 		g_installed = true;
-		logger::info("[Physics] CS_HAVOK_SPLIT={}: {}{}", split == Split::Off ? "off (timings only)" : split == Split::Observe ? "observe" :
-																								   split == Split::Queue       ? "queue" :
-																																 "async",
-			g_queue ? "keyframed drives and the lane step's time go through the input set" : "probes only", g_probes && g_queue ? ", with S0's probes" : "");
-		if (g_asyncSwitch)
-			logger::info("[Physics] async: a decoupled overlapped lane step runs its Havok step in the tail, started after the next player phase ({})",
-				g_gateNow ? "CS_HAVOK_ASYNC_GATE=now: as soon as no player phase runs" : "default");
+		logger::info("[Physics] Havok split: keyframed drives and the lane step's time go through the input set{}; a decoupled overlapped lane step runs "
+					 "its Havok step in the tail, started after the next player phase",
+			g_probes ? ", with the probes" : "");
 	}
 
 	void OnDataLoaded()
@@ -1517,23 +1482,11 @@ namespace Simulation::Physics
 		PhysicsCost::OnDataLoaded();
 		if (g_asyncSwitch) {
 			// U-H3: plugins that use the Havok world from their own threads or hooks and were not checked against a step beside the
-			// main passes. While one is loaded, async acts as queue. The default list comes from the Compat registry;
-			// CS_HAVOK_ASYNC_BLOCK replaces it (';'-separated DLL names, "none" for none).
-			const std::string list(Switches::Value("CS_HAVOK_ASYNC_BLOCK"));
+			// main passes (the Compat registry's list). While one is loaded, async acts as queue.
 			std::string loaded;
-			if (list.empty()) {
-				for (const auto mod : Compat::HavokAsyncBlock()) {
-					if (Compat::IsLoaded(mod))
-						loaded += (loaded.empty() ? "" : ", ") + std::string(Compat::Name(mod));
-				}
-			} else if (list != "none") {
-				for (std::size_t at = 0; at < list.size();) {
-					const auto end = (std::min)(list.find(';', at), list.size());
-					const auto name = list.substr(at, end - at);
-					if (!name.empty() && ::GetModuleHandleA(name.c_str()))
-						loaded += (loaded.empty() ? "" : ", ") + name;
-					at = end + 1;
-				}
+			for (const auto mod : Compat::HavokAsyncBlock()) {
+				if (Compat::IsLoaded(mod))
+					loaded += (loaded.empty() ? "" : ", ") + std::string(Compat::Name(mod));
 			}
 			// Precision runs beside the step only through its compat hooks (Compat/Precision.h); without them async acts as queue.
 			if (Compat::IsLoaded(Compat::Mod::Precision) && !Compat::Precision::InstallAsync())

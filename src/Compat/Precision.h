@@ -1,6 +1,6 @@
 #pragma once
 
-// Precision (Precision.dll, 2.0.6) under CS_HAVOK_SPLIT=async (havokasync.md, precision.md). Two of its hooks would run beside the
+// Precision (Precision.dll, 2.0.6) under the Havok split's async step (havokasync.md, precision.md). Two of its hooks would run beside the
 // tail's Havok step or beside the main thread's player phase:
 // - Its main update (its call in Main::Update, SE 35565 +0x748 / AE 36564 +0xC26) runs its pending hits (the game's hit code, ragdoll
 //   impulses, constraint walks), adds and removes attack bodies under the world lock, and clears the hits its contact listener

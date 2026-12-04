@@ -834,8 +834,7 @@ namespace Snapshot
 
 	void SealBeforePresent()
 	{
-		static const bool on = !Switches::Off("CS_PRESENT_RELEASE");
-		if (!on || !g_sealAtPresent || g_sealedAtPresent || !t_inGameUpdate || !::FrameAnchors::IsMainThread())
+		if (!g_sealAtPresent || g_sealedAtPresent || !t_inGameUpdate || !::FrameAnchors::IsMainThread())
 			return;
 		g_sealedAtPresent = true;
 		const auto renders = std::exchange(g_sealAtPresent, 0u);
@@ -920,7 +919,7 @@ namespace Snapshot
 			// Relative due time in 100 ns units.
 			LARGE_INTEGER due{};
 			due.QuadPart = -(std::max<LONGLONG>)(1, std::chrono::duration_cast<std::chrono::nanoseconds>(next - now).count() / 100);
-			// The lane tail's Havok step may start while the main thread sleeps here (CS_HAVOK_SPLIT=async).
+			// The lane tail's Havok step may start while the main thread sleeps here (async Havok).
 			Simulation::Physics::IdleBegin();
 			const bool waited = ::SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) && ::WaitForSingleObject(timer, INFINITE) == WAIT_OBJECT_0;
 			Simulation::Physics::IdleEnd();

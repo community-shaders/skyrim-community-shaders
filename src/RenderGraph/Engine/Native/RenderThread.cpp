@@ -103,8 +103,8 @@ namespace RenderGraph::Engine::Native::RenderThread
 		* Present through the swap chain (CS's Present hook), the frame flag Begin set, the frame timer's end. Left out: bLockFramerate's
 		* busy-wait and the Present call site, which SSE Display Tweaks replaces with its own busy-waiting limiter. Both would wait after
 		* the record, on top of Reflex's sleep before the frame, which holds their limit instead (ExternalLimits). The timer calls and the
-		* flag are read from End's own code, checked byte by byte; false (End runs as it is) without Reflex, with CS_PACING_EXTERNAL_LIMIT=0,
-		* or when End's code is not the engine's. Render thread.
+		* flag are read from End's own code, checked byte by byte at the first call (fatal when it is not the engine's). False (End runs
+		* as it is) without Reflex. Render thread.
 		*/
 		bool EndWithoutWaits(RE::BSGraphics::Renderer* a_renderer)
 		{
@@ -116,8 +116,6 @@ namespace RenderGraph::Engine::Native::RenderThread
 			};
 			static const Body s_body = [] {
 				Body body;
-				if (Switches::Value("CS_PACING_EXTERNAL_LIMIT") == "0")
-					return body;
 				const auto end = REL::RelocationID(75461, 77246).address();
 				const auto rel32 = [](std::uintptr_t a_at) {
 					std::int32_t value = 0;
@@ -129,10 +127,8 @@ namespace RenderGraph::Engine::Native::RenderThread
 				const std::uintptr_t start = 0x9, flag = REL::Relocate(0x5B, 0xC6), tail = REL::Relocate(0x66, 0xD1);
 				const bool ok = bytes[0x4] == 0xB9 && bytes[start] == 0xE8 && bytes[flag] == 0xC6 && bytes[flag + 1] == 0x05 && bytes[flag + 6] == 0x00 &&
 				                bytes[flag - 5] == 0xB9 && bytes[tail] == 0xE9;
-				if (!ok) {
-					logger::warn("[ORG native] Renderer::End's code is not the engine's; it runs with its waits");
-					return body;
-				}
+				if (!ok)
+					::RenderGraph::Fatal("native pacing", fmt::format("Renderer::End's code at {:#x} is not the engine's (another plugin patched it)", end));
 				body.timerStart = reinterpret_cast<void (*)(std::int32_t)>(end + start + 5 + rel32(end + start + 1));
 				body.timerEnd = reinterpret_cast<void (*)(std::int32_t)>(end + tail + 5 + rel32(end + tail + 1));
 				body.frameFlag = reinterpret_cast<std::uint8_t*>(end + flag + 7 + rel32(end + flag + 2));
