@@ -551,6 +551,18 @@ float3 SampleCloudAmbientRadiance()
 						(RCP_PI / 0.4886025119));
 }
 
+/** @brief True when Atmosphere and Fog's post-water composite puts the air in front of the clouds, so the cloud passes leave it out. */
+bool CloudAirFromViewAtmosphere()
+{
+#if defined(CS_ORG_BINDLESS)
+	// The graph's cloud programs do not bind the view medium, so ViewAtmosphere::Enabled() is always false in them.
+	// The composite runs in every frame where PostWaterComposite is on, as D3D11's Enabled() requires.
+	return SharedData::PostWaterComposite != 0u;
+#else
+	return ViewAtmosphere::Enabled();
+#endif
+}
+
 float4 SampleCloudAerialPerspective(float3 viewDir, float distance, float shadow)
 {
 	const SharedData::PhysSkyData data = SharedData::physSkyData;
@@ -1718,7 +1730,7 @@ VolumetricCloudResult RenderVolumetricCloudRay(float3 direction, float3 eye, flo
 		result.stormMotion *= (1.0 - result.transmittance.x) / weightSum;
 		result.motionMetadata = float2(saturate(cirrusWeight / weightSum), saturate(heightSum / weightSum));
 #	ifdef CLOUD_AP_SHADOW
-		if (!ViewAtmosphere::Enabled()) {
+		if (!CloudAirFromViewAtmosphere()) {
 			// Foreground air must not inherit visibility averaged through the scene behind the cloud.
 			if (SharedData::physSkyData.apLumMix > 0.0)
 				apShadow = AtmosphereShadow::TraceShadow(direction, result.cloud_depth, jitter.x);

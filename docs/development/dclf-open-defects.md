@@ -71,15 +71,6 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 -   **Native Vulkan: Physical Lens's ghosts and starburst lose the device on the RX 6600.** Seen in `cs.pp.physical-lens.request-plans`
     with frame generation off (step 6's lead, `native-vulkan+fg-fx`, 2026-11-19). The lens image mapping and Camera FX are fine.
     **Next:** reproduce with `DXVK_DEBUG=hang` and the RGD crash flow on Vulkan only.
--   **Physical Sky's dense clouds are 8-16 brighter on the graph (guest and native alike).** In `clouds-assets` (synthetic assets,
-    2026-12-03, `plans/pswx.md`) the voxel cloud reads D3D11 154.6 against 171.2 / 171.4 / 171.0 and the local cloud deck 168.7
-    against 176.1 / 176.2 / 177.0 (guest, native-vulkan, native-d3d12, `psw-d`); open sky and thin clouds match. The graph deck
-    has less dark self-shadow. Cascade shadows, multiple scattering and ambient off do not close it (multiple scattering off widens
-    the deck's gap to 14), so it is the single-scattered sunlight through dense cloud. The rest of Physical Sky's paths now have
-    graph configs and match: lightning (`clouds-lightning`, a seeded strike at the same place in every mode, flash within 1-3),
-    middle and cirrus layers (`clouds-layers`, sky within 0.5), local cloud maps (`clouds-assets`), clouds in water
-    (`clouds-water`); storms matched in `storm-tamriel` (haze). **Next:** a one-frame GPU snapshot of the shadow volume and the
-    voxel lighting cache, guest against D3D11, at `clouds-assets`' `voxel` shot.
 -   **Guest's open water is about 4 brighter than D3D11 and native, with or without SSR** (lead ssrgap, `plans/ssrgap.md`).
     On `river-match` with Dynamic Cubemaps' SSR off: guest 131.2, D3D11 126.6, native Vulkan 123.9 (`sg-nossr`); with SSR on
     guest 128-132, D3D11 124.2-124.5, native 124-126. SSR's hit mask matches in all three modes since the mask depth fix, so this

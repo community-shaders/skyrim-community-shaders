@@ -170,7 +170,7 @@ float4 LightningChannel(float3 direction, float sceneDistance, float footprint, 
 	                                                        SharedData::GetScreenDepth(deviceDepth) / max(abs(mul(FrameBuffer::CameraView, float4(ray, 0)).z), 1e-6);
 	const float footprint = 2.0 / max(abs(FrameBuffer::CameraProj[1][1]) * info.activeFrameDim.y, 1.0);
 	float4 channel = LightningChannel(ray, sceneDistance, footprint, SharedData::physSkyData.lightningColorIntensity.w);
-	if (!ViewAtmosphere::Enabled() && channel.a > 0.0)
+	if (!CloudAirFromViewAtmosphere() && channel.a > 0.0)
 		channel.rgb *= SampleCloudAerialPerspective(ray, DecodeCloudDepth(channel.a), 0.0).a;
 	RWLightningChannels[pixel] = float4(min(channel.rgb, 65504.0), channel.a);
 }

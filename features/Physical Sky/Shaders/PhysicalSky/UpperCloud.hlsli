@@ -290,7 +290,7 @@ VolumetricCloudResult RenderUpperCloudRay(float3 direction, float3 eye, float sc
 		result.cloud_depth = depthSum / weightSum;
 		result.stormMotion *= (1.0 - result.transmittance.x) / weightSum;
 		result.motionMetadata.x = saturate(cirrusWeight / weightSum);
-		if (!ViewAtmosphere::Enabled()) {
+		if (!CloudAirFromViewAtmosphere()) {
 			const float4 air = SampleCloudAerialPerspective(direction, result.cloud_depth, 0.0);
 			result.lum = result.lum * air.a + air.rgb * (1.0 - result.transmittance);
 		}

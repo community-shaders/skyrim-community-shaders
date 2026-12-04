@@ -133,7 +133,7 @@ void StoreVoxelCloudSample(uint2 tid, float4 voxelColor, float voxelDepth)
 						          CloudAmbientTransport::ViewSource(position, context.ndf.height_fraction, density, ambientSky, ambientGround);
 					}
 					// Native NVDF integrates aerial perspective at each occupied step.
-					if (!ViewAtmosphere::Enabled()) {
+					if (!CloudAirFromViewAtmosphere()) {
 						const float4 air = SampleCloudAerialPerspective(direction, distance, 0.0);
 						source = source * air.a + air.rgb * opacity;
 					}
