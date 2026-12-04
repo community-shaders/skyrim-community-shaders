@@ -65,7 +65,7 @@ namespace
 		return { (*it)[0].get<float>(), (*it)[1].get<float>(), (*it)[2].get<float>() };
 	}
 
-	// one frame: a BC7 3D texture with its mips
+	// one frame: a BC1 3D texture with its mips
 	winrt::com_ptr<ID3D11ShaderResourceView> LoadVolume(const std::filesystem::path& a_path)
 	{
 		DirectX::ScratchImage image;
@@ -259,6 +259,10 @@ void VolumetricFire::LoadKinds()
 			if (k.gradient.size() < 2)
 				k.gradient = { { 0.0f, 0.06f, 0.01f, 0.0f }, { 1.0f, 1.0f, 0.45f, 0.1f } };
 
+			if (const int format = j.value("format", 1); format != 2) {
+				logger::warn("[VolumetricFire] {}: data format {} is not supported (2 = BC1 frames, blended): update the fire data", name, format);
+				continue;
+			}
 			const int frames = j.value("frames", 0);
 			for (int i = 0; i < frames; i++) {
 				auto srv = LoadVolume(dir.path() / std::format("frame_{:03d}.dds", i));
@@ -277,15 +281,7 @@ void VolumetricFire::LoadKinds()
 			for (auto& srv : k.frames) {
 				winrt::com_ptr<ID3D11Resource> res;
 				srv->GetResource(res.put());
-				D3D11_TEXTURE3D_DESC td{};
-				if (auto tex = res.try_as<ID3D11Texture3D>()) {
-					tex->GetDesc(&td);
-					// BC7: 1 byte per voxel; every mip level counted
-					for (UINT m = 0; m < td.MipLevels; m++) {
-						const size_t w = std::max<UINT>(td.Width >> m, 1), hgt = std::max<UINT>(td.Height >> m, 1), dep = std::max<UINT>(td.Depth >> m, 1);
-						bytes += ((w + 3) / 4) * ((hgt + 3) / 4) * 16 * dep;
-					}
-				}
+				bytes += Util::ResourceBytes(res.get());
 			}
 			totalBytes += bytes;
 			logger::info("[VolumetricFire] kind {}: {} frames at {} fps, {:.1f} MB of video memory; flames {:.2f}..{:.2f} of the box height", name, k.frames.size(), k.fps, bytes / 1048576.0, k.flameBase, k.flameTop);
@@ -1825,8 +1821,12 @@ void VolumetricFire::DrawFires()
 		if (d.kind >= kinds.size() || kinds[d.kind].frames.empty())
 			continue;
 		const auto& kind = kinds[d.kind];
-		const double t = clockSeconds * d.speed + d.phase;
-		const uint32_t frame = static_cast<uint32_t>(t * kind.fps) % static_cast<uint32_t>(kind.frames.size());
+		// the two frames either side of this moment and the blend between them (the data keeps every other simulated frame)
+		const double t = (clockSeconds * d.speed + d.phase) * kind.fps;
+		const uint32_t count = static_cast<uint32_t>(kind.frames.size());
+		const uint32_t frame = static_cast<uint32_t>(t) % count;
+		const uint32_t next = (frame + 1) % count;
+		const float blend = static_cast<float>(t - std::floor(t));
 
 		FireCB data{};
 		const float c = std::cos(d.yaw), s = std::sin(d.yaw);
@@ -1852,7 +1852,7 @@ void VolumetricFire::DrawFires()
 		data.P[1].x = kind.flamePeak;
 		for (size_t i = 0; i < kind.gradient.size(); i++)
 			data.Grad[i] = kind.gradient[i];
-		data.Misc = { static_cast<float>(kind.gradient.size()), static_cast<float>(frame), 0.0f, static_cast<float>(globals::state->frameCount % 64u) };
+		data.Misc = { static_cast<float>(kind.gradient.size()), blend, 0.0f, static_cast<float>(globals::state->frameCount % 64u) };
 		fireCB->Update(data);
 
 		// the box's screen rectangle (the whole screen when a corner is behind the camera)
@@ -1861,8 +1861,8 @@ void VolumetricFire::DrawFires()
 			continue;  // off screen
 		context->RSSetScissorRects(1, &rect);
 
-		ID3D11ShaderResourceView* srvs[2]{ depthSRV, kind.frames[frame].get() };
-		context->PSSetShaderResources(0, 2, srvs);
+		ID3D11ShaderResourceView* srvs[3]{ depthSRV, kind.frames[frame].get(), kind.frames[next].get() };
+		context->PSSetShaderResources(0, 3, srvs);
 		context->Draw(3, 0);
 		drawnLastFrame++;
 	}
@@ -1872,8 +1872,8 @@ void VolumetricFire::DrawFires()
 	// the fuel probe's outline boxes (fuel green / orange / red, the computed volume cyan): edges only, seen through the scene
 	if (!probeBoxes.empty()) {
 		globals::profiler->BeginPass("VolumetricFire::Probe");
-		ID3D11ShaderResourceView* depthOnly[2]{ depthSRV, nullptr };
-		context->PSSetShaderResources(0, 2, depthOnly);
+		ID3D11ShaderResourceView* depthOnly[3]{ depthSRV, nullptr, nullptr };
+		context->PSSetShaderResources(0, 3, depthOnly);
 		for (auto& b : probeBoxes) {
 			const float3 size{ std::max(b.hi.x - b.lo.x, 1.0f), std::max(b.hi.y - b.lo.y, 1.0f), std::max(b.hi.z - b.lo.z, 1.0f) };
 			FireCB data{};
@@ -1893,8 +1893,8 @@ void VolumetricFire::DrawFires()
 		globals::profiler->EndPass();
 	}
 
-	ID3D11ShaderResourceView* nullSRVs[2]{};
-	context->PSSetShaderResources(0, 2, nullSRVs);
+	ID3D11ShaderResourceView* nullSRVs[3]{};
+	context->PSSetShaderResources(0, 3, nullSRVs);
 
 	backup.Restore(context);
 	backup.Release();

@@ -2,8 +2,9 @@
 // Written for Community Shaders from published volume-rendering techniques: front-to-back emission-absorption
 // integration, unsharp masking against a coarser mip, mip-blurred in-scattering and a short shadow march.
 //
-// The volume (one frame, BC7 3D texture with mips, uvw = x, y, z-up over the fire's box):
-//   r = sqrt(flames / flamePeak), g = temperature remapped to 0..1 of the colour gradient, b = sqrt(density / densityPeak)
+// The volume (two neighbouring frames of the loop, blended; BC1 3D textures with mips, uvw = x, y, z-up over the fire's box):
+//   r = temperature remapped to 0..1 of the colour gradient, g = sqrt(flames / flamePeak), b = sqrt(density / densityPeak)
+//   (the flames in green, BC1's 6-bit channel)
 // Output: rgb = the fire's radiance along the pixel's ray, a = the smoke's transmittance (the scene behind is multiplied by it)
 
 #include "Common/FrameBuffer.hlsli"
@@ -26,11 +27,12 @@ cbuffer FireCB : register(b0)
 	float4 P8;         // x highlight limit (0 = none), yzw the cards' tint
 	float4 P9;         // x top fade start (box height 0..1), y smoke scale (indoors less), z/w fade at the y=0 / y=1 end
 	float4 Grad[16];   // t, linear rgb
-	float4 Misc;       // x gradient stops, y frame, z 1 = the fuel probe's outline box (P8.yzw its colour), w noise frame
+	float4 Misc;       // x gradient stops, y blend toward the next frame, z 1 = the fuel probe's outline box (P8.yzw its colour), w noise frame
 };
 
 Texture2D<float> DepthTexture : register(t0);
 Texture3D<float4> Volume : register(t1);
+Texture3D<float4> VolumeNext : register(t2);
 SamplerState VolumeSampler : register(s0);
 
 struct VS_OUTPUT
@@ -65,12 +67,20 @@ float Sharpen(float v, float vBlur, float amount)
 	return max(0.0, v + amount * (v - vBlur));
 }
 
+// the shape: this frame blended toward the next
 float4 Fetch(float3 uvw, float mip)
+{
+	return lerp(Volume.SampleLevel(VolumeSampler, uvw, mip), VolumeNext.SampleLevel(VolumeSampler, uvw, mip), Misc.y);
+}
+
+// the smoke's lighting taps (coarse mips, already blurred): one frame is enough
+float4 FetchLight(float3 uvw, float mip)
 {
 	return Volume.SampleLevel(VolumeSampler, uvw, mip);
 }
 
-float Flames(float4 s) { return s.r * s.r * P1.x; }
+float Temperature(float4 s) { return s.r; }
+float Flames(float4 s) { return s.g * s.g * P1.x; }
 float Smoke(float4 s) { return s.b * s.b * P6.z; }
 
 float3 Unproject(float2 ndc, float depth)
@@ -146,7 +156,7 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 	{
 		const float3 uvw = Ou + Du * t;
 		const float4 s0 = Fetch(uvw, 0);
-		if (s0.r + s0.b < 0.004)  // empty air
+		if (s0.g + s0.b < 0.004)  // empty air
 		{
 			t += dt;
 			continue;
@@ -159,7 +169,7 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 
 		// flames: emission coloured by the temperature through the gradient
 		const float fl = Sharpen(Flames(s0) * P0.x, Flames(s1) * P0.x, P2.x);
-		const float tk = Sharpen(s0.g, s1.g, P2.y);
+		const float tk = Sharpen(Temperature(s0), Temperature(s1), P2.y);
 		const float u = pow(saturate(tk), P1.z) * P1.w;
 		// a lick's hotter inside turns yellow, its cooler edge stays orange; CoreKnee compresses the brightest emission
 		float3 col = FireGradient(u);
@@ -180,10 +190,10 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 		const float tr = exp(-sigma * dtCm);
 		float3 ls = 0;
 		if (d * P3.x > 1e-5) {
-			const float flB = Flames(Fetch(uvw, P4.y)) * P0.x;
+			const float flB = Flames(FetchLight(uvw, P4.y)) * P0.x;
 			float occ = 0;
 			[loop] for (float k = 1.0; k <= P4.w; k += 1.0)
-				occ += Smoke(Fetch(saturate(uvw + downUVW * P5.w * k), 1));
+				occ += Smoke(FetchLight(saturate(uvw + downUVW * P5.w * k), 1));
 			const float shadow = exp(-P4.z * P3.x * occ * shadowStepCm);
 			ls = P3.y * (P3.z + P5.rgb * flB * P4.x * shadow);
 		}

@@ -10,7 +10,7 @@
 /**
  * @brief Volumetric Fire: nearby fires drawn as ray-marched, animated 3D volumes instead of flat flame cards.
  *
- * A fire kind is a baked, looping volume (one BC7 3D texture per frame: flames, temperature and smoke density) plus a json
+ * A fire kind is a baked, looping volume (one BC1 3D texture per frame, neighbouring frames blended) plus a json
  * of its size, frame rate and look, under Data\Shaders\VolumetricFire\<Kind>\. Each frame the loaded references whose
  * model matches a kind are found near the camera; their flame cards (effect-shader geometry with the kind's flame texture)
  * are hidden while the volume draws in their place, and shown again beyond the draw distance, so distant fires keep the
@@ -99,7 +99,7 @@ struct VolumetricFire : Feature
 		float4 Screen;     // xy dynamic-resolution size, zw 1 / that
 		float4 P[10];      // P8: x highlight limit, yzw tint; P9: x top fade start, y smoke scale, z/w fade at the y=0 / y=1 end
 		float4 Grad[16];
-		float4 Misc;  // x gradient stops, y frame index (debug), z show bounds, w noise frame
+		float4 Misc;  // x gradient stops, y blend toward the next frame, z show bounds, w noise frame
 	};
 	STATIC_ASSERT_ALIGNAS_16(FireCB);
 
