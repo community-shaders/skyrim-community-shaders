@@ -3205,3 +3205,9 @@ pushes until the user is back.
      lag each step; blending third-person pitch is a user call (12-02 kept rotation immediate). Left: RunLensFlares places
      flares with the snapshot camera (same mismatch class, unchecked). New config water-pitch. Director merge 9b2653365.
      Merge check (targeted): build, non-unity build, native-vulkan river-match (reflections present; looked at); passed.
+412. **Native lens flares and SSAO's camera use the drawn camera** (director). Following 411: RunLensFlares placed flares
+     with the snapshot's main camera and RenderSSAO's CurrentCamera (SSAO frustum, the SAO/fog composite's eye) read it
+     too, while the world was drawn with Snapshot::FrameCamera::View() (presentation blend, late look). Both read the frame
+     camera now; guest and D3D11 are unchanged (View() is the snapshot camera there). No measured defect; same class as
+     411. Director merge f650f1e60. Merge check (targeted): build, non-unity build, native-vulkan sun-glare (sun, glare and eave
+     shots normal; looked at), guest quick; passed.
