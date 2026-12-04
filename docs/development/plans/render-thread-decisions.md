@@ -3234,3 +3234,29 @@ pushes until the user is back.
      within every changed pair (9/139 Presents with interpolation off), wind moves every render. Merge 5c2fcbc5b, plus a
      C4459 fix in TextureTransformsPool. Merge check (targeted): build, non-unity build, native-vulkan pres-interp (first
      person shot looked at), native-d3d12 quick, guest quick; passed.
+415. **List-lifetime checks: the D3D12 kept-list hang is not a list-lifetime defect** (lead listlife). Step 0 of the
+     rerecsurvey design. BasicRHI (dd2110f) and ORG (fbaf0b7, 3bd071b) check, under org.list_lifetime, that no D3D12 list is
+     submitted again before its last submission's first fence is reached, none is submitted twice in one submission, and no
+     allocator is reset while one of its lists is pending; ORG checks kept inline lists against their batch's last signal.
+     Temporary switches org.d3d12_keep_lists and org.kept_list_delay_us. clouds-layers with keeps on: 3 of 17 hung (the
+     glare's ExecuteIndirect), 0 lifetime events in any run (about 65k kept resubmissions checked per run); keeps off 6/6;
+     keeps on plus a 30 us spin per kept resubmission 16/16. Decision 413's workaround stays. Merge 6f87d1f6e.
+416. **Render-graph cleanup, batches 1-4** (lead cleanup-rg; surveys and user calls 2026-12-04). Dead and write-only code
+     (FrameDriver/PostChain census, Recipe/Revision fields, PoseBack), comments without history, ScheduleWindow title
+     through T(). Removed switches and their paths: CS_NATIVE_PLACED_BUFFERS, CS_PACING_EXTERNAL_LIMIT, CS_PRESENT_RELEASE,
+     CS_SIM_LANE_STEP/OVERLAP/OVERLAP_DEBUG, CS_SIM_PLUGIN_WINDOW, CS_HAVOK_KEEP_STEP_TIME/LEASE/SPLIT/ASYNC_GATE/ASYNC_BLOCK/
+     THREADS/POOL/RAGDOLL_FANOUT; the Havok split is always installed. Draw-tap polarity split (CS_ORG_ENGINE_DRAW_TAP,
+     CS_ORG_ENGINE_CENSUS_TAP). Shared helpers (DxgiFormats.h, Align, AtomicStats, Runtime, Util::Fnv1a with the correct
+     offset). Engine code checks stop the game at startup with the port and address (CodeCheck.h): Lane no longer falls
+     back to lockstep. Fixed: StealthLights stats race, an unchecked effect index, jitter stored twice. Deferred: Mode.h,
+     ImageSpace's foreign-hook engine-path family (user call), ORG's truncated FNV. Merge 0bd579fad.
+417. **Feature cleanup, batches A, G, H, C, B** (lead cleanup-feat). [FGTEST] lines only in test runs; CS_FSRFG_QDEPTH
+     replaced by a constant; dead functions, headers, gpu_noise_lib.hlsl and unset defines removed; Util::Button; unnamed
+     resources named. Removed CS_REFLEX_RENDER_SIM/PRESENT_ON_SUBMIT/SLEEP, CS_PP_FUSION, CS_ORG_SSGI_DEBUG,
+     CS_ORG_VIEW_ATMOSPHERE_DEBUG. No SEH in Streamline or DXVKInterop (user: crash with a dump); no 5 s target retries;
+     no per-frame catch(...) or recompiles. Shared port helpers: MakeLatch, Builder::TakeOrFatal, fatal
+     PublishedResources::Publish, RevisionOf, EngineDepthOf, ImportDepthView, DivideRoundUp. Comments without history.
+     Deferred: CS_NATIVE_D3D11 and CS_ORG_FOG_DEBUG (read in DCLF), the DoF focus difference between paths. Merge 15a72809a;
+     switches.json regenerated (24a3d41a1).
+     Merge check for 415-417 (targeted): build, non-unity build, guest quick, native-vulkan quick and pp-dof, native-d3d12
+     quick (after a boot run warmed the shader edits); passed, shots looked at.
