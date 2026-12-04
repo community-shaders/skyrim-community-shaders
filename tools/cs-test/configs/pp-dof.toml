@@ -1,0 +1,138 @@
+# Post Processing's Depth of Field (ppdof.md): a shot without it, then with it at its defaults (auto focus on the screen
+# centre), then with a wide aperture so the focus band is easy to see. The in-focus centre stays sharp; only nearer and
+# farther depths blur. Compose it, d3d11+pp-dof (the reference), native-vulkan+pp-dof, guest+pp-dof, native-d3d12+pp-dof.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[features]
+PostProcessing = true
+
+# The chain runs only in Post Processing mode. The test profile saves "Vanilla", which bypasses it.
+[saved_settings.General]
+"Post Processing Mode" = "PostProcessing"
+
+# A pinned scene, so the shots compare with references: god mode, AI off (the save is a guard fight), time
+# stopped at 13:00, the weather locked (SkyrimClear).
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+# The save's guard may have opened the Health Low tutorial before god mode, which pauses the game and keeps the steps below
+# from moving the player: health back up, the tutorial closed.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# The player put back where the save has it (Save95's player location), facing one way: the fight moves and turns the
+# player before AI goes off.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "dof-off"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "PostProcessing.DepthofField.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "dof-on"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "setting"
+arg = "PostProcessing.DepthofField.FNumber=1.4"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "dof-wide"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["dof-off", "dof-on", "dof-wide"]

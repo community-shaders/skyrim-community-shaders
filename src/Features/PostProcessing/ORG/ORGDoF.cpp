@@ -22,6 +22,9 @@ namespace ORGPostChain
 	{
 		constexpr const char* kShader = "PostProcessing/DoF/dof.cs.hlsl";
 		// As DoF::SetupResources: CoC in R16F, tiles in RGBA16F, focus distance in R32F.
+		// The setup colour and the near layer carry near coverage in alpha, so they are RGBA16F too.
+		// A scene format such as R11G11B10F drops alpha and reads 1, and the near layer then covers every pixel.
+		constexpr DXGI_FORMAT kLayerFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 		constexpr DXGI_FORMAT kCoCFormat = DXGI_FORMAT_R16_FLOAT;
 		constexpr DXGI_FORMAT kTileFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 		constexpr DXGI_FORMAT kFocusFormat = DXGI_FORMAT_R32_FLOAT;
@@ -199,10 +202,10 @@ namespace ORGPostChain
 				const Image input = a_builder.Current();
 				const Image output = image("Output", colorFormat, width, height);
 				const Image coc = image("FullCoC", kCoCFormat, width, height);
-				const Image setupColor = image("SetupColor", colorFormat, halfWidth, halfHeight);
+				const Image setupColor = image("SetupColor", kLayerFormat, halfWidth, halfHeight);
 				const Image setupCoC = image("SetupCoC", kCoCFormat, halfWidth, halfHeight);
 				const Image farLayer = image("FarLayer", colorFormat, halfWidth, halfHeight);
-				const Image nearLayer = image("NearLayer", colorFormat, halfWidth, halfHeight);
+				const Image nearLayer = image("NearLayer", kLayerFormat, halfWidth, halfHeight);
 				const Image farFiltered = image("FarFiltered", colorFormat, halfWidth, halfHeight);
 				const Image cocTile = image("CoCTile", kTileFormat, tileWidth, tileHeight);
 				const Image cocTileTemporary = image("CoCTileTemporary", kTileFormat, tileWidth, tileHeight);

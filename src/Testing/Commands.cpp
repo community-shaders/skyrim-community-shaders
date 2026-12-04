@@ -1154,6 +1154,37 @@ namespace Testing
 			RegisterCommand("weather", Weather);
 			RegisterCommand("feature", SetFeature);
 			RegisterCommand("setting", SetSetting);
+			// "settings": "save" writes the user config as the menu's Save does, "load" reads it back as Restore Saved Settings does,
+			// "show=<ShortName>" logs the feature's settings JSON.
+			RegisterCommand("settings", [](const std::string& a_arg, std::string& a_error) {
+				auto* state = globals::state;
+				if (!state) {
+					a_error = "no state";
+					return false;
+				}
+				if (a_arg == "save") {
+					state->Save();
+				} else if (a_arg == "load") {
+					state->Load();
+				} else if (a_arg.starts_with("show=")) {
+					const auto name = a_arg.substr(5);
+					const auto& list = Feature::GetFeatureList();
+					const auto found = std::ranges::find_if(list, [&](Feature* a_feature) { return a_feature && a_feature->GetShortName() == name; });
+					if (found == list.end()) {
+						a_error = fmt::format("no feature '{}'", name);
+						return false;
+					}
+					json settings;
+					(*found)->SaveSettings(settings);
+					logger::info("[TEST] settings show {} = {}", name, settings.dump());
+					return true;
+				} else {
+					a_error = fmt::format("'{}' is not save, load or show=<feature>", a_arg);
+					return false;
+				}
+				logger::info("[TEST] settings {}", a_arg);
+				return true;
+			});
 			// "timestep": the game timer's fixed step in milliseconds (BSTimer's clamp, what iFPSClamp sets), 0 for the wall clock. With a
 			// fixed step every update advances the same game time, so runs at different render rates reach the same game time per frame.
 			RegisterCommand("timestep", [](const std::string& a_arg, std::string& a_error) {
