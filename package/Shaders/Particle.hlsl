@@ -21,6 +21,8 @@ namespace Raindrop
 	// Exposure a drop is streaked over at a MotionStretch of 1: the streak follows the rain's measured motion, so drops
 	// slow down with game time, lengthen in gusts and keep their length at any frame rate
 	static const float ShutterTime = 1.0 / 120.0;
+	// Streak at which motion blur leaves the opacity unchanged: a 9 m/s drop over the default stretch of 2
+	static const float ReferenceStreak = 9.0 * ShutterTime * 2.0 / GAME_UNIT_TO_M;
 }
 #endif
 
@@ -50,7 +52,7 @@ struct VS_OUTPUT
 	float4 PrecipitationOcclusionTexCoord: TEXCOORD1;
 #endif
 #if defined(ENVCUBE) && defined(RAIN) && defined(RAIN_REFRACTION)
-	float3 RaindropData: TEXCOORD2;  // xy: raindrop texture UV, z: coverage left after widening to the minimum size
+	float3 RaindropData: TEXCOORD2;  // xy: raindrop texture UV, z: coverage left after widening to the minimum size and spreading over the streak
 #endif
 };
 
@@ -135,7 +137,11 @@ VS_OUTPUT main(VS_INPUT input)
 		float motionLength = length(motionPixels);
 		float dropArea = Math::PI * radius * radius + 2.0 * radius * motionLength;
 		float rasterArea = Math::PI * rasterRadius * rasterRadius + 2.0 * rasterRadius * motionLength;
-		vsout.RaindropData.z = saturate(dropArea / max(rasterArea, EPSILON_DIVISION));
+		// Motion blur spreads a drop's coverage over its streak: a drop of radius r sweeping D in one exposure averages
+		// pi r^2 / (pi r^2 + 2 r D). Taken relative to the reference streak, longer streaks (faster drops, gusts, stretch)
+		// thin out and shorter ones firm up, so each drop leaves the same coverage whatever its streak length.
+		float exposure = (Math::PI * Raindrop::Radius + 2.0 * Raindrop::ReferenceStreak) / (Math::PI * Raindrop::Radius + 2.0 * length(motion));
+		vsout.RaindropData.z = saturate(dropArea / max(rasterArea, EPSILON_DIVISION)) * exposure;
 
 		vsout.Position = dropPosition;
 		vsout.Position.xy += corner * radiusClip * rasterScale;
