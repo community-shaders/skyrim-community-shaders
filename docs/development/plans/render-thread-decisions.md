@@ -3172,3 +3172,16 @@ pushes until the user is back.
      match d3d11. New config grass-run. Left: `DclfOwned` is written by both threads (cross-thread feature state). Director
      merge 080a098a2. Merge check (targeted): build, non-unity build, native-vulkan grass-run (grass ahead stands; looked
      at), guest quick; passed.
+409. **ppdof: graph DoF keeps near coverage; saves keep the user's choices** ([ppdof.md](ppdof.md)). Post Processing's
+     DoF blurred the whole screen on the graph: ORGDoF made the setup-colour and near-layer images in kMAIN_COPY's
+     R11G11B10F, so the near layer's alpha coverage read 1 and the combiner took the half-resolution blur everywhere. Both
+     are RGBA16F, as D3D11's since #3171; pp-dof sharpness matches d3d11 in native Vulkan, D3D12 and guest (wagon 2729 on
+     native against 2704 on d3d11; 58 before). Settings: State::Save wrote only differences from the feature's base, and
+     both default packs set DoF off, so a DoF-off choice was never written and came back when the base changed (a build
+     without the Presets folder). State::FeatureEditsToSave keeps what differs from the base, what changed since the last
+     save or load, and what the user's file already holds; Restore Defaults and dropped pack edits release theirs at the
+     next save. New cs-test step `settings` (save, load, restore=, show=) and configs pp-dof, pp-settings,
+     pp-settings-boot, pp-settings-restore. Left: a kept value equal to the base shows no "edited" badge; the settings
+     defect was not reproduced through the menu's widgets. Director merge 9d90b7d3a. Merge check (targeted): build, non-unity
+     build, native-vulkan pp-dof (focus sharp, out-of-focus blurred; looked at), guest pp-settings, native-d3d12 quick;
+     passed.
