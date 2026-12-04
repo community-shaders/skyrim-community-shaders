@@ -22,7 +22,9 @@ plan's closing summary then reported 0, so the epoch's summary hash flipped on e
 for the whole session.
 
 The fix: a candidate the version knows and declined to place (`versionDeclined`) no longer counts as uncovered, since no
-newer version would place it either. With placement off, `uncoveredCount` never runs, so nothing changes there.
+newer version would place it either. With placement off, `uncoveredCount` never runs, so nothing changes there. Measured with placement on (`native-vulkan+placement-resize`): 1,280 versions and 1,211 forced re-placements in `pr-on1`, against
+31 versions and 59 re-placements after the fix (`churn`), all of them during the first load. The shots and bursts are clean.
+Placement off, quick runs pass in all three graph modes and the shots look right (`*-quick-fin`).
 
 ## The corruption: cause (open gap in ORG)
 
