@@ -26,6 +26,7 @@ cbuffer FireCB : register(b0)
 	float4 P7;         // Yellow, CoreKnee, YellowLo, YellowHi
 	float4 P8;         // x highlight limit (0 = none), yzw the cards' tint
 	float4 P9;         // x top fade start (box height 0..1), y smoke scale (indoors less), z/w fade at the y=0 / y=1 end
+	float4 P10;        // CoolAbsorb, CoolLo, CoolHi, the coarsest mip a far fire samples
 	float4 Grad[16];   // t, linear rgb
 	float4 Misc;       // x gradient stops, y blend toward the next frame, z 1 = the fuel probe's outline box (P8.yzw its colour), w noise frame
 };
@@ -147,6 +148,9 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 	const float dtCm = dt * VolRes.w;               // ... in the source's cm (the look's per-cm values)
 	const float3 downUVW = float3(0, 0, -1.0 / VolRes.z);
 	const float shadowStepCm = P5.w * VolRes.w * BoxSize.z / VolRes.z;
+	// level of detail: where a voxel is smaller than the pixel it lands in, a coarser mip (a far fire stays clean, not shimmering)
+	const float pixelUnits = 2.0 * Screen.w / max(abs(FrameBuffer::CameraProjUnjittered[1][1]), 1e-4);  // a pixel's size 1 unit away
+	const float lod = clamp(log2(max(tIn, 1.0) * pixelUnits * VolRes.z / BoxSize.z), 0.0, P10.w);
 
 	float T = 1.0;
 	float3 L = 0;
@@ -155,13 +159,13 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 	[loop] for (int i = 0; i < maxSteps && t < tOut; ++i)
 	{
 		const float3 uvw = Ou + Du * t;
-		const float4 s0 = Fetch(uvw, 0);
+		const float4 s0 = Fetch(uvw, lod);
 		if (s0.g + s0.b < 0.004)  // empty air
 		{
 			t += dt;
 			continue;
 		}
-		const float4 s1 = Fetch(uvw, P2.w);
+		const float4 s1 = Fetch(uvw, lod + P2.w);
 		// the cooler top of the flames and the smoke above them fade out toward the box top (no translucent curtain)
 		float topFade = 1.0 - smoothstep(P9.x, 1.0, uvw.z);
 		// a line's end piece fades toward its outer end
@@ -186,7 +190,10 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 
 		// smoke: absorbs; lit by the flames' light scattered over a radius (shadowed toward the flames below) and a little ambient
 		const float d = Sharpen(Smoke(s0), Smoke(s1), P2.z) * rcp(1.0 + P6.w * fl) * P9.y * topFade;
-		const float sigma = d * P3.x + fl * P3.w;
+		// the flame itself absorbs (FlameAbsorb, per cm at flame 1), its cool parts more (dark shading: the remapped temperature
+		// under CoolLo .. CoolHi): it is no longer see-through, and the hot parts stand out against a bright scene
+		const float coolAbsorb = 1.0 - smoothstep(P10.y, max(P10.y + 1e-3, P10.z), u);
+		const float sigma = d * P3.x + fl * (P3.w + P10.x * coolAbsorb) * topFade;
 		const float tr = exp(-sigma * dtCm);
 		float3 ls = 0;
 		if (d * P3.x > 1e-5) {

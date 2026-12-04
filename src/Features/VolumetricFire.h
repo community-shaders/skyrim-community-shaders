@@ -57,7 +57,7 @@ struct VolumetricFire : Feature
 	{
 		bool Enabled = true;
 		float MaxDistance = 2500.0f;    // game units: fires beyond this keep their mesh flames
-		int Quality = 1;                // 0 low, 1 medium, 2 high: the march step
+		int Quality = 1;                // 0 low, 1 medium, 2 high, 3 ultra: the march step and the step limit
 		int MaxFires = 16;              // the nearest fires drawn
 		float Intensity = 0.19f;        // emission gain (all kinds): the fire's light about vanilla's at the same view
 		float CoreBoost = 1.5f;         // extra emission in the hottest, lowest part of the flames (the hot core); 0 = none
@@ -68,6 +68,8 @@ struct VolumetricFire : Feature
 		float IndoorSmoke = 0.35f;      // the smoke's density indoors (a hall fills with a red curtain otherwise)
 		float TopFade = 0.55f;          // the box height (0..1) where the flames and smoke start fading out
 		bool HideFlameCards = true;     // hide the replaced flame cards while the volume draws
+		float FlameOpacity = 1.0f;      // the kinds' flame absorption (FlameAbsorb, CoolAbsorb) scaled: 0 = see-through flames
+		float DarkShading = 1.0f;       // the cool flame's extra absorption (CoolAbsorb) scaled: darker tongues against a bright scene
 	} settings;
 
 	// one fire kind: its look from Data\Shaders\VolumetricFire\<Kind>\<Kind>.json (read at start), its frames loaded on demand
@@ -97,9 +99,10 @@ struct VolumetricFire : Feature
 		float flameTop = -1.0f;  // < 0 = the old shares (kFlameShare round, 0.5 line)
 		float3 resolution = { 64.0f, 64.0f, 128.0f };
 		float flamePeak = 1.0f, densityPeak = 1.0f;
-		float voxelCm = 1.0f;          // the source voxel (cm): the look's per-cm values
-		std::vector<float4> gradient;  // t, linear rgb
-		float4 p[8]{};                 // the look, packed as the shader's P0..P7
+		float voxelCm = 1.0f;               // the source voxel (cm): the look's per-cm values
+		std::vector<float4> gradient;       // t, linear rgb
+		float4 p[8]{};                      // the look, packed as the shader's P0..P7
+		float3 cool{ 0.0f, 0.05f, 0.35f };  // CoolAbsorb (per cm at flame 1), CoolLo, CoolHi: the dark shading
 	};
 
 	struct alignas(16) FireCB
@@ -108,7 +111,8 @@ struct VolumetricFire : Feature
 		float4 BoxSize;    // xyz size (game units), w = yaw sin
 		float4 VolRes;     // xyz voxels, w = source cm per game unit (at this fire's scale)
 		float4 Screen;     // xy dynamic-resolution size, zw 1 / that
-		float4 P[10];      // P8: x highlight limit, yzw tint; P9: x top fade start, y smoke scale, z/w fade at the y=0 / y=1 end
+		float4 P[11];      // P8: x highlight limit, yzw tint; P9: x top fade start, y smoke scale, z/w fade at the y=0 / y=1 end;
+						   // P10: CoolAbsorb, CoolLo, CoolHi, coarsest mip
 		float4 Grad[16];
 		float4 Misc;  // x gradient stops, y blend toward the next frame, z show bounds, w noise frame
 	};

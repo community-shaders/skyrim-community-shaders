@@ -27,17 +27,21 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	TopFade,
 	MaxSmallFires,
 	SmallDistance,
-	HideFlameCards)
+	HideFlameCards,
+	FlameOpacity,
+	DarkShading)
 
 namespace
 {
 	constexpr int kMaxFiresLimit = 32;
-	constexpr uint32_t kScanInterval = 15;                  // frames between checks of the tracked fires
-	constexpr std::chrono::microseconds kScanBudget{ 30 };  // the reference queue's time per frame
-	constexpr float kStepVox[3] = { 2.0f, 1.25f, 0.9f };
-	constexpr float kFlameFootprint = 0.7f;   // fires closer than this share of the box width share one volume
-	constexpr float kFlameShare = 0.45f;      // the visible flames' share of the box height
-	constexpr uint32_t kReleaseFrames = 600;  // a kind no fire has wanted for this many frames (~10 s) is released
+	constexpr uint32_t kScanInterval = 15;                              // frames between checks of the tracked fires
+	constexpr std::chrono::microseconds kScanBudget{ 30 };              // the reference queue's time per frame
+	constexpr float kStepVox[4] = { 2.0f, 1.25f, 0.9f, 0.6f };          // march step (voxels) per quality
+	constexpr float kMaxSteps[4] = { 128.0f, 256.0f, 320.0f, 512.0f };  // enough for the box's diagonal at that step: the flame tops are never cut off
+	constexpr float kMaxLod = 2.0f;                                     // the coarsest mip a far fire samples
+	constexpr float kFlameFootprint = 0.7f;                             // fires closer than this share of the box width share one volume
+	constexpr float kFlameShare = 0.45f;                                // the visible flames' share of the box height
+	constexpr uint32_t kReleaseFrames = 600;                            // a kind no fire has wanted for this many frames (~10 s) is released
 
 	std::string Lower(std::string a_s)
 	{
@@ -93,7 +97,9 @@ void VolumetricFire::LoadSettings(json& o_json)
 	settings = o_json;
 	settings.MaxFires = std::clamp(settings.MaxFires, 1, kMaxFiresLimit);
 	settings.MaxSmallFires = std::clamp(settings.MaxSmallFires, 0, 64);
-	settings.Quality = std::clamp(settings.Quality, 0, 2);
+	settings.Quality = std::clamp(settings.Quality, 0, 3);
+	settings.FlameOpacity = std::clamp(settings.FlameOpacity, 0.0f, 3.0f);
+	settings.DarkShading = std::clamp(settings.DarkShading, 0.0f, 3.0f);
 }
 
 void VolumetricFire::SaveSettings(json& o_json)
@@ -107,8 +113,8 @@ void VolumetricFire::DrawSettings()
 	ImGui::SliderFloat(T(TKEY("max_distance"), "Max Distance"), &settings.MaxDistance, 500.0f, 8000.0f, "%.0f units");
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::Text("%s", T(TKEY("max_distance_tip"), "Fires farther than this keep their mesh flames."));
-	const char* qualities[] = { "Low", "Medium", "High" };
-	ImGui::SliderInt(T(TKEY("quality"), "Quality"), &settings.Quality, 0, 2, qualities[std::clamp(settings.Quality, 0, 2)]);
+	const char* qualities[] = { T(TKEY("quality_low"), "Low"), T(TKEY("quality_medium"), "Medium"), T(TKEY("quality_high"), "High"), T(TKEY("quality_ultra"), "Ultra") };
+	ImGui::SliderInt(T(TKEY("quality"), "Quality"), &settings.Quality, 0, 3, qualities[std::clamp(settings.Quality, 0, 3)]);
 	ImGui::SliderInt(T(TKEY("max_fires"), "Max Fires"), &settings.MaxFires, 1, kMaxFiresLimit);
 	ImGui::SliderInt(T(TKEY("max_small_fires"), "Max Torches"), &settings.MaxSmallFires, 0, 64);
 	ImGui::SliderFloat(T(TKEY("small_distance"), "Torch Distance"), &settings.SmallDistance, 200.0f, 4000.0f, "%.0f units");
@@ -122,6 +128,12 @@ void VolumetricFire::DrawSettings()
 	ImGui::SliderFloat(T(TKEY("size"), "Size"), &settings.SizeScale, 0.25f, 3.0f, "%.2f");
 	ImGui::SliderFloat(T(TKEY("indoor_smoke"), "Indoor Smoke"), &settings.IndoorSmoke, 0.0f, 1.0f, "%.2f");
 	ImGui::SliderFloat(T(TKEY("top_fade"), "Top Fade"), &settings.TopFade, 0.2f, 1.0f, "%.2f");
+	ImGui::SliderFloat(T(TKEY("flame_opacity"), "Flame Opacity"), &settings.FlameOpacity, 0.0f, 3.0f, "%.2f");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("flame_opacity_tip"), "How much the flames hide what is behind them. 0 = see-through, as additive flames."));
+	ImGui::SliderFloat(T(TKEY("dark_shading"), "Dark Shading"), &settings.DarkShading, 0.0f, 3.0f, "%.2f");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("dark_shading_tip"), "The cooler flame tongues darken what is behind them, so the hot core stands out in daylight. 0 = off."));
 	ImGui::Checkbox(T(TKEY("hide_cards"), "Hide Mesh Flames Where Drawn"), &settings.HideFlameCards);
 	if (!settings.Enabled || !settings.HideFlameCards)
 		UnhideAll();
@@ -256,6 +268,7 @@ void VolumetricFire::LoadKinds()
 			k.p[5] = { scatter.x, scatter.y, scatter.z, Get(look, "ShadowVox", 12.0f) };
 			k.p[6] = { Get(look, "StepVox", 1.25f), Get(look, "MaxSteps", 256.0f), k.flamePeak, Get(look, "SmokeClear", 2.0f) };
 			k.p[7] = { Get(look, "Yellow", 0.6f), Get(look, "CoreKnee", 3.0f), Get(look, "YellowLo", 0.2f), Get(look, "YellowHi", 0.45f) };
+			k.cool = { Get(look, "CoolAbsorb", 0.0f), Get(look, "CoolLo", 0.05f), Get(look, "CoolHi", 0.35f) };
 			if (k.gradient.size() < 2)
 				k.gradient = { { 0.0f, 0.06f, 0.01f, 0.0f }, { 1.0f, 1.0f, 0.45f, 0.1f } };
 
@@ -1903,13 +1916,17 @@ void VolumetricFire::DrawFires()
 		for (int i = 0; i < 8; i++)
 			data.P[i] = kind.p[i];
 		data.P[0].w *= settings.Intensity * d.fireGain * d.gain;
+		data.P[3].w *= settings.FlameOpacity;
+		data.P[10] = { kind.cool.x * settings.FlameOpacity * settings.DarkShading, kind.cool.y, kind.cool.z, kMaxLod };
 		data.P[1].y = std::max(settings.CoreBoost, 0.0f);  // the hot core
 		// the cards' emissive hue, a quarter of the way: a blue or green fire mod reads as such, a white one changes nothing
 		const float3 tint{ 0.75f + 0.25f * d.tint.x, 0.75f + 0.25f * d.tint.y, 0.75f + 0.25f * d.tint.z };
 		data.P[8] = { settings.Highlight, tint.x, tint.y, tint.z };
 		data.P[9] = { settings.TopFade, Util::IsInterior() ? settings.IndoorSmoke : 1.0f, d.fadeLo ? 1.0f : 0.0f, d.fadeHi ? 1.0f : 0.0f };
 		// torches march at the low step and without the smoke shadow taps: dozens of sconces stay cheap
-		data.P[6].x = kStepVox[d.isSmall ? 0 : std::clamp(settings.Quality, 0, 2)];
+		const int quality = d.isSmall ? 0 : std::clamp(settings.Quality, 0, 3);
+		data.P[6].x = kStepVox[quality];
+		data.P[6].y = kMaxSteps[quality];
 		if (d.isSmall)
 			data.P[4].w = 0.0f;
 		data.P[6].z = kind.densityPeak;
