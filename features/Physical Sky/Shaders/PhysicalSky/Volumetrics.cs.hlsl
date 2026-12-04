@@ -1324,6 +1324,7 @@ VolumetricCloudResult RenderVolumetricCloudRay(float3 direction, float3 eye, flo
 		float reflectionEnd = begin;
 		float2 stormPiece = 0.0;
 		float2 voxelPiece = 0.0;
+		float emptyRun = 0.0;
 		[loop] while (distance < end && max(transmittance, ambientEnabled ? ambientTransmittance : 0.0) > stopTransmission)
 		{
 #ifdef CLOUD_REFLECTION
@@ -1428,7 +1429,14 @@ VolumetricCloudResult RenderVolumetricCloudRay(float3 direction, float3 eye, flo
 			const float extinction = sampleCloudDensity(pos, layer, 0.0, viewDistance, minimumMip, densityContext);
 #	endif
 			const float depthDistance = distance;
-			distance += step * (densityContext.ndf.dimension_profile > 0.05 || voxelRay ? 1.0 : 2.0);
+			// Count this sample first, so a sample with density never advances on a stretched step.
+			emptyRun = extinction <= 0.0 ? emptyRun + 1.0 : 0.0;
+			// Each earlier empty sample in a row stretches the step by half, up to 3x. Voxel rays keep
+			// their step, which already ends at the next voxel, weather or storm boundary. Storm rays
+			// keep it too: storm pieces are looked up outside weather, so a stretched step leaving a
+			// weather segment could cross a short storm piece unseen.
+			const float stretch = voxelRay || stormRay ? 1.0 : 1.0 + clamp(emptyRun - 1.0, 0.0, 4.0) * 0.5;
+			distance += step * (densityContext.ndf.dimension_profile > 0.05 || voxelRay ? 1.0 : 2.0) * stretch;
 			if (angularFootprint > 0.0 && !localRay && !stormRay)
 				distance = min(distance, marchEnd);
 #endif
