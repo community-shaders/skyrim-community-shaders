@@ -1450,6 +1450,16 @@
 			"description": ""
 		},
 		{
+			"name": "CS_ORG_KEPT_LIST_DELAY_US",
+			"key": "org.kept_list_delay_us",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "other",
+			"family": "org",
+			"description": "<us>: spin this long at each kept inline list submitted again (temporary, list lifetime diagnosis)"
+		},
+		{
 			"name": "CS_ORG_MISMATCH_FATAL",
 			"key": "org.mismatch_fatal",
 			"type": "string",
