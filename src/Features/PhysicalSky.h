@@ -416,6 +416,22 @@ struct PhysicalSky final : public Feature
 	eastl::unique_ptr<Texture3D> texShadowVolume = nullptr;  // cloud shadow volume 3D
 	eastl::unique_ptr<Texture3D> texShadowVolumeRaw = nullptr;
 	eastl::unique_ptr<Texture3D> texShadowVolumeHistory = nullptr;  // previous frame's texShadowVolume, swapped each shadow pass
+
+	/// Inputs the last shadow-volume march was built from. If any differs, texShadowVolumeRaw holds
+	/// voxels for another place or direction and the next frame must march instead of reusing it.
+	struct ShadowVolumeKey
+	{
+		int64_t cellX = INT64_MIN;  ///< CloudShadowVolume::GridCenter's cell index: the camera snapped to whole voxels
+		int64_t cellY = INT64_MIN;
+		uint32_t axis = UINT32_MAX;  ///< March axis: the sun direction's dominant component in voxel units
+		float bottom = 0.f;
+		float top = 0.f;
+		float range = 0.f;
+		ID3D11ComputeShader* shader = nullptr;  ///< Identity only: which march variant wrote the grid
+		bool operator==(const ShadowVolumeKey&) const = default;
+	};
+	ShadowVolumeKey shadowVolumeKey{};
+	bool shadowVolumeMarchedLastFrame = false;
 	eastl::unique_ptr<Texture2D> texCloudShadowMean = nullptr;
 
 	// ImGui::Image cannot sample a cubemap or a volume texture, so those are shown
