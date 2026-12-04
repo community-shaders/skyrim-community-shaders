@@ -3343,3 +3343,14 @@ pushes until the user is back.
      first load). New config placement-resize. Not the D3D12 kept-list hang. Left: 512 MB placed against a 101 MB need with
      placement on (stale holders). Merge 1dc081b8a. Merge check (targeted): build, non-unity build, native-vulkan,
      native-d3d12, guest quick; passed.
+425. **Cleanup 3: one texture shape and maker, shared port and shader code** (lead cleanup3). RenderGraph/TextureShape.h is
+     the single texture description (graph description, BasicRHI image and D3D11 wrap built from it); MakeExport is the one
+     path for every exported version (ExportTexture, MakeExportedTexture, CreateExportedTexture, CreateNativeOwnedTexture,
+     PrepareNativeOwned gone); a guest twin's first D3D11 wrap now holds its graph texture like later versions.
+     Deferred::LatchDirectionalShadow replaces five copies; six single gated-dispatch passes use AnchorPasses::Dispatch;
+     height fog and Volumetric Lighting use Builder::Add. Shared shader headers DirectionalShadowLightData, OrgSceneDraw
+     (+Bindings) and Random::Rand4DPCG32 (FXC identical for 10 shaders, DXC SPIR-V/DXIL identical in 30 cases);
+     check-dual-target-shaders.py in the shader-validation CI job (4 of 148 push-block shaders; a per-shader define
+     manifest is next). FrameCamera::WorldToScreen, the depth table from DxgiFormats, FollowJumps/ModuleAt/OwnModule/InModule
+     in CodeCheck.h (ImageSpace and DCLF HookSites), EngineZones on Util::Runtime. Lead: 13 runs across three modes and the
+     touched features. Merge 3886975ec. Merge check (compile-only, user: refactors are compile-checked): build, non-unity build.
