@@ -1,0 +1,94 @@
+# Settings survive Save and Restore Saved Settings (ppdof.md): with the CS menu open, Post Processing's effect list and a
+# Depth of Field value changed as the menu's widgets change them (cs-ui setting), saved (settings save, the menu's Save),
+# read back (settings load, Restore Saved Settings) and logged (settings show=<feature>), then the menu closed and logged
+# again. pp-settings-boot checks a restart with the saved file. Compose it, native-vulkan+pp-settings.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[features]
+PostProcessing = true
+
+[saved_settings.General]
+"Post Processing Mode" = "PostProcessing"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "cs-menu"
+arg = "open"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "settings"
+arg = "show=PostProcessing"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "cs-ui"
+arg = "setting PostProcessing.DepthofField.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "cs-ui"
+arg = "setting PostProcessing.Vignette.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "cs-ui"
+arg = "setting PostProcessing.DepthofField.FNumber=2.5"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "settings"
+arg = "save"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "cs-ui"
+arg = "setting PostProcessing.DepthofField.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "settings"
+arg = "save"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "settings"
+arg = "load"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "settings"
+arg = "show=PostProcessing"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "cs-menu"
+arg = "close"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "settings"
+arg = "show=PostProcessing"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"

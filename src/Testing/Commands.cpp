@@ -18,6 +18,7 @@
 #include "Profiler.h"
 #include "RenderGraph/Engine/Bink/Bink.h"
 #include "RenderGraph/Frame/Recipe.h"
+#include "SaveManager.h"
 #include "ShaderCache.h"
 #include "Simulation/Lane.h"
 #include "Simulation/Physics.h"
@@ -1154,6 +1155,42 @@ namespace Testing
 			RegisterCommand("weather", Weather);
 			RegisterCommand("feature", SetFeature);
 			RegisterCommand("setting", SetSetting);
+			// "settings", inside the next ImGui frame as the menu's buttons act: "save" writes the user config as the menu's Save
+			// does, "load" reads it back as Restore Saved Settings does, "restore=<ShortName>" is the feature's Restore Defaults,
+			// "show=<ShortName>" logs the feature's settings JSON.
+			RegisterCommand("settings", [](const std::string& a_arg, std::string& a_error) {
+				Feature* feature = nullptr;
+				const auto equals = a_arg.find('=');
+				const auto verb = a_arg.substr(0, equals);
+				if (equals != std::string::npos && (verb == "show" || verb == "restore")) {
+					const auto& list = Feature::GetFeatureList();
+					const auto found = std::ranges::find_if(list, [name = a_arg.substr(equals + 1)](Feature* a_feature) { return a_feature && a_feature->GetShortName() == name; });
+					if (found == list.end()) {
+						a_error = fmt::format("no feature '{}'", a_arg.substr(equals + 1));
+						return false;
+					}
+					feature = *found;
+				} else if (a_arg != "save" && a_arg != "load") {
+					a_error = fmt::format("'{}' is not save, load, restore=<feature> or show=<feature>", a_arg);
+					return false;
+				}
+				Menu::GetSingleton()->PostUiTask([a_arg, verb, feature] {
+					if (verb == "show") {
+						json settings;
+						feature->SaveSettings(settings);
+						logger::info("[TEST] settings show {} = {}", feature->GetShortName(), settings.dump());
+						return;
+					}
+					if (verb == "restore")
+						globals::state->RestoreFeatureLayers(feature);
+					else if (a_arg == "save")
+						SaveManager::SaveAll();
+					else
+						globals::state->Load();
+					logger::info("[TEST] settings {}", a_arg);
+				});
+				return true;
+			});
 			// "timestep": the game timer's fixed step in milliseconds (BSTimer's clamp, what iFPSClamp sets), 0 for the wall clock. With a
 			// fixed step every update advances the same game time, so runs at different render rates reach the same game time per frame.
 			RegisterCommand("timestep", [](const std::string& a_arg, std::string& a_error) {

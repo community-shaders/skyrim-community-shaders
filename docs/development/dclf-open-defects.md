@@ -35,6 +35,8 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Post Processing's DoF blurred the whole screen on the graph (its near layer had no alpha), and a saved choice equal to the
+    Baseline pack's value was not written, so it came back when the base changed: decision 409, `plans/ppdof.md`.
 -   Grass bending several paces ahead of a running player on the graph (DCLF's grass drew with a collision frame's values up to
     tens of frames old): decision 408, `plans/grasscol.md`.
 -   A far-cascade slab of false shadow in some view directions (a new shadow key slot kept the old shape, so an Argonian head read

@@ -1,0 +1,50 @@
+# Restore Defaults hands a feature's saved choices back to the layers (ppdof.md): a saved file that keeps Depth of Field off
+# (equal to the Baseline pack's value) and Vignette off, Post Processing's Restore Defaults (settings restore), a save,
+# and the feature logged. The saved file must hold no Post Processing section after it.
+# Compose it, native-vulkan+pp-settings-restore.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[features]
+PostProcessing = true
+
+[saved_settings.General]
+"Post Processing Mode" = "PostProcessing"
+
+[saved_settings."Post Processing"]
+"Depth of Field" = { enabled = false, settings = { FNumber = 2.5 } }
+Vignette = { enabled = false }
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "cs-menu"
+arg = "open"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "settings"
+arg = "restore=PostProcessing"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "settings"
+arg = "save"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "settings"
+arg = "show=PostProcessing"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"

@@ -730,6 +730,9 @@ private:
 	/// Per feature: the edits SettingsUser.json holds, kept for features that are not loaded so a save
 	/// carries them over untouched.
 	std::unordered_map<std::string, nlohmann::json> userFeatureEdits;
+	/// Per feature: edits the user handed back to the layers since the last save or load (RestoreFeatureLayers,
+	/// DropEditsUnder). True for the whole feature, else an object naming the settings. The next save drops them.
+	std::unordered_map<std::string, nlohmann::json> releasedFeatureEdits;
 
 	/** @brief Defaults with the enabled Baseline packs applied, for one feature. */
 	nlohmann::json BuildFeatureBase(Feature* feature);
@@ -737,6 +740,11 @@ private:
 	nlohmann::json DiffFromFeatureBase(const std::string& featureName, const nlohmann::json& current) const;
 	/** @brief Strips a config to user edits; returns them for Save to commit. */
 	std::unordered_map<std::string, nlohmann::json> KeepOnlyUserEdits(nlohmann::json& settings) const;
+	/**
+	 * @brief A loaded feature's edits to save: what differs from its base, what changed since the last save or load, and the
+	 *        settings the user's file already holds, each at its current value, less the edits handed back to the layers.
+	 */
+	nlohmann::json FeatureEditsToSave(const std::string& featureName, const nlohmann::json& current) const;
 
 	/** @brief Writes the sections that are not feature settings; the caller holds m_mutex. */
 	void SaveCoreToJson(nlohmann::json& settings);
