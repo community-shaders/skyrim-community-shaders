@@ -38,7 +38,7 @@ public:
 	{
 		bool Enable = false;
 		float MotionStretch = 2.0f;
-		float MotionTransparency = 0.91f;
+		float MotionTransparency = 0.0f;
 	} settings;
 
 	/** @brief Feature buffer data, matching RainRefractionSettings in SharedData.hlsli; Enable is cleared when the raindrop texture or blend state is missing. */
