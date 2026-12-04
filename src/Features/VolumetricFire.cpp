@@ -33,7 +33,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	DarkShading,
 	MaxVolumes,
 	HalfResolution,
-	Translated)
+	Translated,
+	FuelLayout)
 
 namespace
 {
@@ -185,6 +186,7 @@ void VolumetricFire::Sanitize()
 	s.FlameOpacity = Clamped(s.FlameOpacity, 0.0f, 3.0f, d.FlameOpacity);
 	s.DarkShading = Clamped(s.DarkShading, 0.0f, 3.0f, d.DarkShading);
 	s.MaxVolumes = std::clamp(s.MaxVolumes, 1, 64);
+	s.FuelLayout = std::clamp(s.FuelLayout, 0, 1);
 }
 
 void VolumetricFire::SaveSettings(json& o_json)
@@ -235,6 +237,14 @@ void VolumetricFire::DrawSettings()
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::Text("%s", T(TKEY("dark_shading_tip"), "The cooler flame tongues darken what is behind them, so the hot core stands out in daylight. 0 = off."));
 	ImGui::Checkbox(T(TKEY("hide_cards"), "Hide Mesh Flames Where Drawn"), &settings.HideFlameCards);
+	if (ImGui::TreeNode(T(TKEY("debug"), "Debug"))) {
+		// switched at once: DrawFires sees the change and places the fuel-anchored fires again (no restart)
+		const char* layouts[] = { T(TKEY("fuel_layout_blended"), "Blended"), T(TKEY("fuel_layout_logends"), "Log Ends") };
+		ImGui::SliderInt(T(TKEY("fuel_layout"), "Fuel Layout"), &settings.FuelLayout, 0, 1, layouts[std::clamp(settings.FuelLayout, 0, 1)]);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::Text("%s", T(TKEY("fuel_layout_tip"), "Debug, for comparing: how a fuel-anchored fire (\"anchor\": \"fuel\") is laid out. Blended (the default): one fire over the pile. Log Ends: the earlier layout, flames toward the raised log ends, each drawn alone."));
+		ImGui::TreePop();
+	}
 	if (!settings.Enabled || !settings.HideFlameCards)
 		UnhideAll();
 }
@@ -1622,6 +1632,63 @@ const VolumetricFire::FuelFit& VolumetricFire::FitFuel(const std::string& a_key,
 	return fuelFits.emplace(a_key, std::move(fit)).first->second;
 }
 
+// the debug layout FuelLayout = LogEnds (the round 8b placement, e50682a05, kept to compare against the one-fire layout in
+// one session): the tallest flame (the row's tallest volume) at the core, smaller ones along each log's upper surface
+// toward its raised end (a long log gets a second, lower one), each marched in its own box at its own point of the loop -
+// no body, no smooth union. The core is today's (the middle of the crossings), so only the layout differs
+bool VolumetricFire::FuelRowLogEnds(const TableRow& a_row, const FuelFit& a_fit, float a_minZ, float a_meanRadius, float a_reach, TableRow& a_out, std::string& a_note)
+{
+	float3 core{};
+	for (auto& tv : a_row.volumes) {
+		if (tv.size.z > core.z)
+			core = tv.size;
+	}
+	if (core.z <= 0.0f) {
+		const float w = std::clamp(a_reach, 8.0f, 80.0f);
+		core = { w, w, 1.3f * w };
+	}
+	a_out = a_row;
+	a_out.volumes.clear();
+	TableVolume centre;
+	const float bottom = std::min(a_minZ + 0.5f * a_meanRadius, a_fit.apex.z);
+	centre.offset = { a_fit.apex.x, a_fit.apex.y, bottom };
+	centre.size = core;
+	a_out.volumes.push_back(centre);
+	// along the logs: 70 % of the way to the raised end, on the upper surface; a log longer than 1.6 core widths gets a
+	// second one at 35 %, lower; a spot the core already covers is skipped
+	std::vector<TableVolume> sides;
+	const float coreWidth = std::max(core.x, core.y);
+	for (auto& l : a_fit.logs) {
+		const RE::NiPoint3 d = l.high - l.low;
+		const float length = d.Length();
+		const float rise = std::clamp(d.z / std::max(length, 1e-3f), 0.0f, 1.0f);
+		const int count = length > 1.6f * coreWidth ? 2 : 1;
+		for (int i = 0; i < count; i++) {
+			const float t = i == 0 ? 0.7f : 0.35f;
+			const RE::NiPoint3 p = l.low + d * t;
+			if (RE::NiPoint3{ p.x - a_fit.apex.x, p.y - a_fit.apex.y, 0.0f }.Length() < 0.35f * coreWidth)
+				continue;
+			TableVolume tv;
+			const float h = std::min(core.z * (0.45f + 0.25f * rise) * (i == 0 ? 1.0f : 0.7f), 0.7f * core.z);
+			const float w = std::clamp(2.4f * l.radius, 4.0f, 0.7f * coreWidth);
+			tv.offset = { p.x, p.y, p.z };
+			tv.size = { w, w, std::max(h, w) };
+			sides.push_back(tv);
+		}
+	}
+	std::sort(sides.begin(), sides.end(), [](const TableVolume& a, const TableVolume& b) { return a.size.z > b.size.z; });
+	for (auto& tv : sides) {
+		if (a_out.volumes.size() >= static_cast<size_t>(std::min(detection.maxTiles, kMaxCopies)))
+			break;
+		a_out.volumes.push_back(tv);
+	}
+	for (size_t i = 0; i < a_out.volumes.size(); i++)
+		a_out.volumes[i].phase = 7.3f * static_cast<float>(i);
+	a_note = std::format("anchor fuel (debug layout LogEnds): {} log(s) fitted, core at ({:.0f}, {:.0f}, {:.0f}) {}; {} cop{}, the core flame and flames toward the raised log ends, each drawn alone",
+		a_fit.logs.size(), a_fit.apex.x, a_fit.apex.y, a_fit.apex.z, a_fit.crossed ? "where logs cross" : "(no crossing)", a_out.volumes.size(), a_out.volumes.size() == 1 ? "y" : "ies");
+	return true;
+}
+
 // "anchor": "fuel": the row's copies placed from the fitted logs as ONE fire: a body volume sized to the whole pile (its
 // footprint around the core where the logs cross, at least the row's tallest volume, at most 1.6 x it), rising from where
 // the logs rest; smaller licks on the logs INSIDE that body (never at the log ends), on the raised logs taller. The copies
@@ -1658,6 +1725,16 @@ bool VolumetricFire::FuelRow(const TableRow& a_row, RE::NiAVObject* a_root, cons
 		reach = std::max(reach, RE::NiPoint3{ l.high.x - fit.apex.x, l.high.y - fit.apex.y, 0.0f }.Length());
 		reach = std::max(reach, RE::NiPoint3{ l.low.x - fit.apex.x, l.low.y - fit.apex.y, 0.0f }.Length());
 	}
+	// the debug view: each log's axis as a dotted line and a larger mark at its raised end, the core larger still (world)
+	const auto& xf = a_root->world;
+	for (auto& l : fit.logs) {
+		for (int k = 0; k <= 6; k++)
+			a_fire.fuelMarks.emplace_back(xf * (l.low + (l.high - l.low) * (static_cast<float>(k) / 6.0f)), 1.5f * xf.scale);
+		a_fire.fuelMarks.emplace_back(xf * l.high, 5.0f * xf.scale);
+	}
+	a_fire.fuelMarks.emplace_back(xf * fit.apex, 8.0f * xf.scale);
+	if (settings.FuelLayout == kFuelLayoutLogEnds)
+		return FuelRowLogEnds(a_row, fit, minZ, meanRadius, reach, a_out, a_note);
 	// the body: as wide as 80 % of the pile's reach on both sides of the core (the log ends burn least)
 	const float footprint = 1.6f * reach;
 	float bodyH = footprint / widthPerHeight;
@@ -1710,14 +1787,6 @@ bool VolumetricFire::FuelRow(const TableRow& a_row, RE::NiAVObject* a_root, cons
 		tv.phase = 0.0f;  // one point of the loop for every copy: they flicker together
 	a_fire.merged = true;
 	a_fire.blend = a_row.blend;
-	// the debug view: each log's axis as a dotted line and a larger mark at its raised end, the core larger still (world)
-	const auto& xf = a_root->world;
-	for (auto& l : fit.logs) {
-		for (int k = 0; k <= 6; k++)
-			a_fire.fuelMarks.emplace_back(xf * (l.low + (l.high - l.low) * (static_cast<float>(k) / 6.0f)), 1.5f * xf.scale);
-		a_fire.fuelMarks.emplace_back(xf * l.high, 5.0f * xf.scale);
-	}
-	a_fire.fuelMarks.emplace_back(xf * fit.apex, 8.0f * xf.scale);
 	a_note = std::format("anchor fuel: {} log(s) fitted, core at ({:.0f}, {:.0f}, {:.0f}) {}; one body {:.0f} wide x {:.0f} tall + {} lick(s) inside it, merged (blend {:.2f})", fit.logs.size(), fit.apex.x, fit.apex.y, fit.apex.z, fit.crossed ? "where logs cross" : "(no crossing)", bodyW, bodyH, a_out.volumes.size() - 1, a_row.blend);
 	return true;
 }
@@ -2337,7 +2406,8 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 		std::lock_guard tableGuard(tableLock);
 		found_row = FindRow(a_ref, modelPath, fire.signature, from);
 	}
-	if (found_row && found_row->anchorFuel && !found_row->suppress) {
+	fire.fuelAnchored = found_row && found_row->anchorFuel && !found_row->suppress;
+	if (fire.fuelAnchored) {
 		TableRow onFuel;
 		if (FuelRow(*found_row, root, std::format("{}|{:08x}", modelPath, fire.signature), fire, onFuel, anchorNote))
 			found_row = std::move(onFuel), found_row->measure = false;
@@ -2753,6 +2823,22 @@ void VolumetricFire::DrawFires()
 	Sanitize();
 
 	clockSeconds += globals::game::deltaTime ? static_cast<double>(*globals::game::deltaTime) : 1.0 / 60.0;
+
+	// the debug FuelLayout changed (the menu, a settings load or DevBench's set): every fuel-anchored fire placed again now
+	if (settings.FuelLayout != appliedFuelLayout) {
+		appliedFuelLayout = settings.FuelLayout;
+		int count = 0;
+		for (auto& [id, fire] : tracked) {
+			if (!fire.fuelAnchored)
+				continue;
+			SetCardsHidden(fire, false);
+			fire.stale = true;  // Classify places it again (the log fit is cached: no vertex read)
+			logged.erase(id);   // and logs its new placement
+			work.push_back(id);
+			count++;
+		}
+		logger::info("[VolumetricFire] Fuel Layout (debug) {}: {} fuel-anchored fire(s) placed again", appliedFuelLayout == kFuelLayoutLogEnds ? "Log Ends" : "Blended", count);
+	}
 
 	frameIndex++;
 	globals::profiler->BeginPass("VolumetricFire::Scan");
