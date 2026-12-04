@@ -3,15 +3,19 @@
 #include "Buffer.h"
 #include "Feature.h"
 
+#include <atomic>
 #include <deque>
+#include <future>
 #include <mutex>
 #include <unordered_set>
 
 /**
  * @brief Volumetric Fire: nearby fires drawn as ray-marched, animated 3D volumes instead of flat flame cards.
  *
- * A fire kind is a baked, looping volume (one BC1 3D texture per frame, neighbouring frames blended) plus a json
- * of its size, frame rate and look, under Data\Shaders\VolumetricFire\<Kind>\. Each frame the loaded references whose
+ * A fire kind is a baked, looping volume (one BC1 3D texture per frame: temperature, flames and smoke density; the shader
+ * blends neighbouring frames) plus a json of its size, frame rate and look, under Data\Shaders\VolumetricFire\<Kind>\, a
+ * separate data download: with none installed the feature does nothing. A kind's frames are loaded (on a worker thread)
+ * when a fire of that kind is in range and released when none has been for a while. Each frame the loaded references whose
  * model matches a kind are found near the camera; their flame cards (effect-shader geometry with the kind's flame texture)
  * are hidden while the volume draws in their place, and shown again beyond the draw distance, so distant fires keep the
  * mesh's own flames. The volumes are marched after the deferred composite, against the scene depth, and blended into the
@@ -66,11 +70,18 @@ struct VolumetricFire : Feature
 		bool HideFlameCards = true;     // hide the replaced flame cards while the volume draws
 	} settings;
 
-	// one fire kind: its frames and look, from Data\Shaders\VolumetricFire\<Kind>\<Kind>.json
+	// one fire kind: its look from Data\Shaders\VolumetricFire\<Kind>\<Kind>.json (read at start), its frames loaded on demand
 	struct Kind
 	{
+		using Frames = std::vector<winrt::com_ptr<ID3D11ShaderResourceView>>;
 		std::string name;
-		std::vector<winrt::com_ptr<ID3D11ShaderResourceView>> frames;
+		std::filesystem::path dir;
+		int frameCount = 0;           // frames in the data (frame_000.dds ...)
+		Frames frames;                // resident frames: empty until a fire of this kind is in range
+		std::future<Frames> pending;  // the worker loading them
+		bool failed = false;          // a load failed: not retried until the kinds are read again
+		uint32_t lastWanted = 0;      // frameIndex when a fire of this kind last wanted to draw
+		size_t bytes = 0;             // video memory of the resident frames
 		float fps = 60.0f;
 		float3 sizeUnits = { 220.0f, 220.0f, 370.0f };  // box size at scale 1 (game units)
 		float3 originUnits = { 0.0f, 0.0f, 0.0f };      // box bottom-centre offset from the anchor (game units, at scale 1)
@@ -208,11 +219,12 @@ struct VolumetricFire : Feature
 	uint32_t frameIndex = 0;
 	bool needSweep = true;
 	std::unordered_map<RE::FormID, uint8_t> noRootTries;  // loaded without its 3D yet (AE sends the event earlier): tried again
-	RE::TESObjectCELL* lastCell = nullptr;
-	uint32_t idleSweepFrames = 0;  // a quiet re-sweep now and then: fires placed during play send no usable event on AE                  // compared only, never dereferenced: an interior <-> exterior change sweeps
+	RE::TESObjectCELL* lastCell = nullptr;                // compared only, never dereferenced: an interior <-> exterior change sweeps
+	uint32_t idleSweepFrames = 0;                         // a quiet re-sweep now and then: fires placed during play send no usable event on AE
 	double clockSeconds = 0.0;
 	int drawnLastFrame = 0;
 	bool kindsLoaded = false;
+	std::atomic<bool> listening = false;  // the object-loaded event is queued only while fires can draw (enabled, kinds installed)
 
 	eastl::unique_ptr<ConstantBuffer> fireCB = nullptr;
 	winrt::com_ptr<ID3D11VertexShader> fireVS = nullptr;
@@ -224,6 +236,8 @@ struct VolumetricFire : Feature
 
 private:
 	void LoadKinds();
+	bool KindReady(uint32_t a_kind);  // the kind's frames resident (true), or their load started / still running (false)
+	void ReleaseKinds(bool a_idleOnly);
 	void CompileShaders();
 	void ScanFires();
 	void Sweep();

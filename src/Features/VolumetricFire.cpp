@@ -35,8 +35,9 @@ namespace
 	constexpr uint32_t kScanInterval = 15;                  // frames between checks of the tracked fires
 	constexpr std::chrono::microseconds kScanBudget{ 30 };  // the reference queue's time per frame
 	constexpr float kStepVox[3] = { 2.0f, 1.25f, 0.9f };
-	constexpr float kFlameFootprint = 0.7f;  // fires closer than this share of the box width share one volume
-	constexpr float kFlameShare = 0.45f;     // the visible flames' share of the box height
+	constexpr float kFlameFootprint = 0.7f;   // fires closer than this share of the box width share one volume
+	constexpr float kFlameShare = 0.45f;      // the visible flames' share of the box height
+	constexpr uint32_t kReleaseFrames = 600;  // a kind no fire has wanted for this many frames (~10 s) is released
 
 	std::string Lower(std::string a_s)
 	{
@@ -128,9 +129,9 @@ void VolumetricFire::DrawSettings()
 
 void VolumetricFire::DrawDebugSection()
 {
-	ImGui::Text(T(TKEY("kinds_loaded"), "Kinds loaded: %d"), static_cast<int>(kinds.size()));
+	ImGui::Text(T(TKEY("kinds_installed"), "Kinds installed: %d"), static_cast<int>(kinds.size()));
 	for (auto& k : kinds)
-		ImGui::BulletText(T(TKEY("kind_frames"), "%s: %d frames at %.0f fps"), k.name.c_str(), static_cast<int>(k.frames.size()), k.fps);
+		ImGui::BulletText(T(TKEY("kind_status"), "%s: %d frames at %.0f fps, %.1f MB resident"), k.name.c_str(), k.frameCount, k.fps, k.frames.empty() ? 0.0 : k.bytes / 1048576.0);
 	ImGui::Text(T(TKEY("fires_tracked"), "Fires tracked: %d, drawn last frame: %d"), static_cast<int>(tracked.size()), drawnLastFrame);
 	ImGui::Text(T(TKEY("groups"), "Fuel groups last frame: %d"), static_cast<int>(groupsLastFrame));
 }
@@ -204,7 +205,6 @@ void VolumetricFire::LoadKinds()
 	kinds.clear();
 	baseHasFlames.clear();
 	LoadDetection();
-	size_t totalBytes = 0;
 	kindsLoaded = true;
 	const std::filesystem::path root = "Data\\Shaders\\VolumetricFire";
 	std::error_code ec;
@@ -263,34 +263,88 @@ void VolumetricFire::LoadKinds()
 				logger::warn("[VolumetricFire] {}: data format {} is not supported (2 = BC1 frames, blended): update the fire data", name, format);
 				continue;
 			}
-			const int frames = j.value("frames", 0);
-			for (int i = 0; i < frames; i++) {
-				auto srv = LoadVolume(dir.path() / std::format("frame_{:03d}.dds", i));
-				if (!srv) {
-					logger::warn("[VolumetricFire] {}: frame {} missing or not a 3D texture", name, i);
-					break;
-				}
-				Util::SetResourceName(srv.get(), "VolumetricFire::%s frame %d", name.c_str(), i);
-				k.frames.push_back(std::move(srv));
-			}
-			if (k.frames.empty()) {
+			k.dir = dir.path();
+			k.frameCount = j.value("frames", 0);
+			if (k.frameCount <= 0 || !std::filesystem::exists(k.dir / "frame_000.dds", ec)) {
 				logger::warn("[VolumetricFire] {}: no frames, skipped", name);
 				continue;
 			}
-			size_t bytes = 0;
-			for (auto& srv : k.frames) {
-				winrt::com_ptr<ID3D11Resource> res;
-				srv->GetResource(res.put());
-				bytes += Util::ResourceBytes(res.get());
-			}
-			totalBytes += bytes;
-			logger::info("[VolumetricFire] kind {}: {} frames at {} fps, {:.1f} MB of video memory; flames {:.2f}..{:.2f} of the box height", name, k.frames.size(), k.fps, bytes / 1048576.0, k.flameBase, k.flameTop);
+			logger::info("[VolumetricFire] kind {}: {} frames at {} fps, loaded while a fire of this kind is in range; flames {:.2f}..{:.2f} of the box height", name, k.frameCount, k.fps, k.flameBase, k.flameTop);
 			kinds.push_back(std::move(k));
 		} catch (const std::exception& e) {
 			logger::error("[VolumetricFire] {}: {}", jsonPath.string(), e.what());
 		}
 	}
-	logger::info("[VolumetricFire] {} kind(s) loaded, {:.1f} MB of video memory in all (loaded once, shared by every fire)", kinds.size(), totalBytes / 1048576.0);
+	logger::info("[VolumetricFire] {} kind(s) installed", kinds.size());
+}
+
+namespace
+{
+	// a kind's frames, read and created on a worker thread (the device is free-threaded); empty = a frame failed
+	VolumetricFire::Kind::Frames LoadFrames(std::filesystem::path a_dir, int a_count, std::string a_name)
+	{
+		VolumetricFire::Kind::Frames frames;
+		frames.reserve(a_count);
+		for (int i = 0; i < a_count; i++) {
+			auto srv = LoadVolume(a_dir / std::format("frame_{:03d}.dds", i));
+			if (!srv) {
+				logger::warn("[VolumetricFire] {}: frame {} missing or not a 3D texture", a_name, i);
+				return {};
+			}
+			Util::SetResourceName(srv.get(), "VolumetricFire::%s frame %d", a_name.c_str(), i);
+			frames.push_back(std::move(srv));
+		}
+		return frames;
+	}
+}
+
+bool VolumetricFire::KindReady(uint32_t a_kind)
+{
+	if (a_kind >= kinds.size())
+		return false;
+	auto& k = kinds[a_kind];
+	k.lastWanted = frameIndex;
+	if (!k.frames.empty())
+		return true;
+	if (!k.pending.valid()) {
+		if (!k.failed)
+			k.pending = std::async(std::launch::async, LoadFrames, k.dir, k.frameCount, k.name);
+		return false;
+	}
+	if (k.pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+		return false;
+	k.frames = k.pending.get();
+	if (k.frames.empty()) {
+		k.failed = true;
+		return false;
+	}
+	k.bytes = 0;
+	for (auto& srv : k.frames) {
+		winrt::com_ptr<ID3D11Resource> res;
+		srv->GetResource(res.put());
+		k.bytes += Util::ResourceBytes(res.get());
+	}
+	size_t resident = 0;
+	for (auto& o : kinds)
+		resident += o.frames.empty() ? 0 : o.bytes;
+	logger::info("[VolumetricFire] kind {} loaded: {} frames, {:.1f} MB of video memory ({:.1f} MB resident in all)", k.name, k.frames.size(), k.bytes / 1048576.0, resident / 1048576.0);
+	return true;
+}
+
+// a kind no fire has wanted for kReleaseFrames (every kind when a_idleOnly is false) gives its video memory back
+void VolumetricFire::ReleaseKinds(bool a_idleOnly)
+{
+	for (auto& k : kinds) {
+		if (a_idleOnly && frameIndex - k.lastWanted < kReleaseFrames)
+			continue;
+		if (k.pending.valid() && k.pending.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+			k.pending.get();  // a finished load nobody wants any more
+		if (k.frames.empty())
+			continue;
+		logger::info("[VolumetricFire] kind {} released ({:.1f} MB)", k.name, k.bytes / 1048576.0);
+		k.frames.clear();
+		k.bytes = 0;
+	}
 }
 
 namespace
@@ -581,7 +635,7 @@ void VolumetricFire::GameReset()
 // a reference whose 3D loaded or unloaded: checked on the render thread, a slice per frame
 RE::BSEventNotifyControl VolumetricFire::LoadSink::ProcessEvent(const RE::TESObjectLoadedEvent* a_event, RE::BSTEventSource<RE::TESObjectLoadedEvent>*)
 {
-	if (a_event && owner) {
+	if (a_event && owner && owner->listening) {
 		std::lock_guard lock(owner->incomingLock);
 		owner->incoming.push_back(a_event->formID);
 	}
@@ -1393,17 +1447,22 @@ void VolumetricFire::DrawFires()
 		work.clear();
 		retry.clear();
 		needSweep = true;
+		listening = false;
+		ReleaseKinds(false);
 		return;
 	}
 	if (!kindsLoaded)
 		LoadKinds();
 	if (kinds.empty() || !fireCB || !fireVS || !firePS) {
+		// no fire data installed: nothing is scanned, queued or drawn
+		listening = false;
 		if (!tracked.empty()) {
 			UnhideAll();
 			tracked.clear();
 		}
 		return;
 	}
+	listening = true;
 	if (globals::state->IsFullScreenMenuOpen())
 		return;
 
@@ -1744,7 +1803,11 @@ void VolumetricFire::DrawFires()
 	draws.clear();
 	int smallKept = 0, largeKept = 0;
 	for (auto& u : units) {
-		if (u.isSmall ? smallKept < settings.MaxSmallFires : largeKept < settings.MaxFires) {
+		// a kind whose frames are not resident yet (its load is running) keeps the mesh flames until they are
+		bool draw = u.isSmall ? smallKept < settings.MaxSmallFires : largeKept < settings.MaxFires;
+		for (size_t i = 0; draw && i < u.draws.size(); i++)
+			draw = KindReady(u.draws[i].kind);
+		if (draw) {
 			draws.insert(draws.end(), u.draws.begin(), u.draws.end());
 			(u.isSmall ? smallKept : largeKept)++;
 			for (auto* f : u.fires)
@@ -1756,6 +1819,7 @@ void VolumetricFire::DrawFires()
 	}
 	for (auto* f : covered)
 		SetCardsHidden(*f, settings.HideFlameCards && !draws.empty());
+	ReleaseKinds(true);
 	if (draws.empty() && probeBoxes.empty())
 		return;
 
