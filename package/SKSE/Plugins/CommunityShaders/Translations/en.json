@@ -4498,7 +4498,6 @@
     "feature.volumetric_fire.fires_tracked": "Fires tracked: %d, drawn last frame: %d",
     "feature.volumetric_fire.flame_opacity": "Flame Opacity",
     "feature.volumetric_fire.flame_opacity_tip": "How much the flames hide what is behind them. 0 = see-through, as additive flames.",
-    "feature.volumetric_fire.groups": "Fuel groups last frame: %d",
     "feature.volumetric_fire.hide_cards": "Hide Mesh Flames Where Drawn",
     "feature.volumetric_fire.highlight": "Highlight Limit",
     "feature.volumetric_fire.highlight_tip": "The brightest the fire gets; lower keeps the flame cores yellow instead of white. 0 = no limit.",
