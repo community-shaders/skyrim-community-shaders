@@ -318,10 +318,12 @@ namespace NativePost
 		const float radius = s.ssrRay[0];
 		in.ray = { radius, s.ssrRay[1], s.ssrRay[2], 1.0f / radius };
 		// The ray march's row 1: the camera data's view matrix (+0x30, row vectors) applied to the point (AE 0x1414d54b0). Native: the
-		// snapshot camera's view, which SetCameraData builds the same way (native makes no SetCameraData call for the world camera).
+		// drawn camera's view (the snapshot's camera placed by the presentation blend and turned by late look), built the same way as
+		// SetCameraData's. The ray march takes this row as the water's up direction in view space and reads depth and projection from
+		// the same drawn camera's frame block, so the snapshot's own view would tilt every reflection by late look's pitch.
 		std::array<float, 16> view{};
 		if (::RenderGraph::Engine::Native::Active()) {
-			view = MainCamera().view;
+			view = Snapshot::FrameCamera::View().view;
 		} else {
 			const auto data = w.cameraData(RE::BSGraphics::State::GetSingleton(), a_camera, false);
 			if (data < 0x10000)
