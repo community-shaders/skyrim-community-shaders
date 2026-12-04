@@ -3,8 +3,8 @@
 #include <vulkan/vulkan.h>
 
 // Sits on the driver's vkAllocateMemory, the one place that sees allocations made inside Streamline, DLSS and FidelityFX: they pass DXVK
-// by. Lab switches only: with none set nothing is hooked, since each hooked allocation walks the stack to name its caller.
-// CS_VK_CLIENT_PRIORITY=<priority> gives the other clients' video memory that residency priority; CS_VK_PRIORITY and CS_VK_SPILL set or
+// by. By default it gives the other clients' video memory top residency priority (CS_VK_CLIENT_PRIORITY replaces it, 0 turns it
+// off); that path only classifies the caller's module, which it remembers per module. CS_VK_PRIORITY and CS_VK_SPILL set or
 // spill a module's memory; CS_VK_DRIVER_TRACE=1 logs, every five seconds, the real present rate and the device memory each module holds,
 // as the driver sees them.
 namespace VkDriverTrace

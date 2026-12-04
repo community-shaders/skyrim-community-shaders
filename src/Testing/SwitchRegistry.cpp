@@ -182,7 +182,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_TEST_UNFOCUSED", .type = Bool, .kind = Test, .description = "1: the game window counts as unfocused whatever has the foreground, as when the player tabbed out (the tabout config)" },
 			{ .name = "CS_TEX_CENSUS", .type = Bool },
 			{ .name = "CS_UPSCALE_UNFOCUSED", .type = Bool },
-			{ .name = "CS_VK_CLIENT_PRIORITY", .kind = Diagnostic, .description = "<priority>: hooks the driver's vkAllocateMemory and gives video memory other clients allocate (DLSS, DLSS-G, FidelityFX, Streamline) that residency priority; unset or 0: no hook" },
+			{ .name = "CS_VK_CLIENT_PRIORITY", .kind = Diagnostic, .description = "<priority>: the residency priority of video memory other clients allocate (DLSS, DLSS-G, FidelityFX, Streamline); default 1, 0 leaves it alone and hooks nothing" },
 			{ .name = "CS_VK_DRIVER_TRACE", .kind = Diagnostic, .description = "1: hooks the driver's memory calls and logs, every five seconds, the present rate and the device memory each module holds (walks the stack on every allocation)" },
 			{ .name = "CS_VK_PRIORITY" },
 			{ .name = "CS_VK_SPILL" },
