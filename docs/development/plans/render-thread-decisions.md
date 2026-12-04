@@ -3211,3 +3211,14 @@ pushes until the user is back.
      camera now; guest and D3D11 are unchanged (View() is the snapshot camera there). No measured defect; same class as
      411. Director merge f650f1e60. Merge check (targeted): build, non-unity build, native-vulkan sun-glare (sun, glare and eave
      shots normal; looked at), guest quick; passed.
+413. **Native D3D12 hangs and TDRs: D3D12 records late batches each submission** (lead d3d12hang). The 12-03 clouds-sky
+     stall and clouds-layers 0x887A0006 were one defect: GPU work that never finished, 1-3 s after a settings change, a
+     load or an SSGI reset, in the sun glare's ExecuteIndirect or Atmosphere and Fog's composite dispatch (DRED). Inline
+     late batches keyed by their skip answers kept their command list and submitted it again; on D3D12 a kept list
+     submitted after resources were replaced hangs the GPU. ORG c6f0e4b sets OwnedRecordingList::keepsList false on
+     D3D12 queues (about 1.3 ms more submit-thread time in clouds-layers, frames paced); Vulkan and guest keep lists.
+     Telemetry: ORG 532fa0a (retired-run latch reads), BasicRHI 63fc7a0 (stuck submissions' indirect commands with
+     BASICRHI_DX12_SUBMIT_LOG=1). Lead: clouds-layers 16/16 (base 3/18 failed), clouds-sky 4/4, tour 1/1. Root invariant
+     open (which resource a kept list reaches); the one dclf build-draws hang after a load may be separate. Merge
+     cac53839a. Merge check (targeted): build, non-unity build, native-d3d12 and native-vulkan clouds-layers, guest quick;
+     passed, shots looked at.
