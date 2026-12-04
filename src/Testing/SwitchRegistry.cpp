@@ -34,6 +34,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "BASICRHI_DX12_SUBMIT_LOG", .description = "1: each D3D12 queue's last 64 submissions in the stall report" },
 			{ .name = "BASICRHI_DX12_TEST_NO_DEPTH" },
 			{ .name = "BASICRHI_HEAP_BIND_REPEAT" },
+			{ .name = "BASICRHI_KEPT_LIST_CHECK", .key = "org.kept_list_check", .type = Int, .defaultValue = "0", .description = "1: in a D3D12 stall or lost-device report, log what the stuck submission's kept lists bake in that changed since they were recorded (resources freed or placed over, slots written again); also BASICRHI_DX12_SUBMIT_LOG=1k" },
 			{ .name = "BASICRHI_LIST_LIFETIME", .key = "org.list_lifetime", .type = Int, .defaultValue = "0", .description = "1: log a command list submitted again, or its allocator reset, before its last submission completed (D3D12, and ORG inline late lists); 2: also end the process" },
 			{ .name = "BASICRHI_MEMORY_DUMP" },
 			{ .name = "BASICRHI_PAD_LISTS" },

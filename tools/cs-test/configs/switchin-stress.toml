@@ -1,0 +1,372 @@
+# Stress for the D3D12 kept-list hang (plans/switchin.md): clouds-layers' scene, then settings toggled again and again so that
+# some epochs' graphs are rebuilt and switched in while the others keep their lists. Compose it: native-d3d12+<this file>.
+extends = ["base"]
+
+[run]
+timeout_s = 600
+
+[features]
+PhysicalSky = true
+
+[[steps]]
+at = "world-ready"
+frames = 200
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "0010A245"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "setting"
+arg = "PhysicalSky.enableVolumetricClouds=true"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.setangle x -40"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "layers"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=1"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=0"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.EnableBlur=false"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.EnableBlur=true"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "PostProcessing.DepthofField.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "PostProcessing.DepthofField.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=1"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=0"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.EnableBlur=false"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.EnableBlur=true"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "PostProcessing.DepthofField.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "PostProcessing.DepthofField.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=1"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=0"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.EnableBlur=false"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.EnableBlur=true"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "PostProcessing.DepthofField.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "PostProcessing.DepthofField.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=1"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=0"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.EnableBlur=false"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.EnableBlur=true"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "PostProcessing.DepthofField.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "PostProcessing.DepthofField.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=1"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=0"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.EnableBlur=false"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.EnableBlur=true"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "PostProcessing.DepthofField.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "PostProcessing.DepthofField.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=1"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=0"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.EnableBlur=false"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.EnableBlur=true"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "PostProcessing.DepthofField.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "PostProcessing.DepthofField.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=1"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=0"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.EnableBlur=false"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.EnableBlur=true"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "PostProcessing.DepthofField.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "PostProcessing.DepthofField.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=1"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.ResolutionMode=0"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.EnableBlur=false"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "ScreenSpaceGI.EnableBlur=true"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "PostProcessing.DepthofField.enabled=true"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "setting"
+arg = "PostProcessing.DepthofField.enabled=false"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["layers", "end"]
