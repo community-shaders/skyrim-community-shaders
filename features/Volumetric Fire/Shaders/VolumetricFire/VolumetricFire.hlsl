@@ -189,7 +189,7 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 			}
 		}
 		if (best < 0) {
-			t += dt;
+			t += 2.0 * dt;  // empty air: a longer step (most of a box above the flames is air)
 			continue;
 		}
 		const float dtCm = dt * CopyC[best].x;  // the step in the source's cm (the look's per-cm values)
@@ -201,8 +201,10 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 
 		// the box's faces: whatever reaches them (the smoke above a plain-look fire, which has no top fade) fades out over the
 		// last few voxels instead of being cut off - a hard-edged rectangle in the smoke otherwise
+		// (wider at a coarser mip: its texels spread the smoke toward the faces - a far or half-resolution fire's edge showed)
 		const float2 side = min(uvw.xy, 1.0 - uvw.xy);
-		const float edge = smoothstep(0.0, 0.06, side.x) * smoothstep(0.0, 0.06, side.y) * smoothstep(0.0, 0.15, 1.0 - uvw.z);
+		const float3 texel = 1.5 * exp2(lod) / VolRes.xyz;
+		const float edge = smoothstep(0.0, 0.08 + texel.x, side.x) * smoothstep(0.0, 0.08 + texel.y, side.y) * smoothstep(0.0, 0.3 + texel.z, 1.0 - uvw.z);
 
 		// flames: emission coloured by the temperature through the gradient
 		const float fl = Sharpen(Flames(s0) * P0.x, Flames(s1) * P0.x, P2.x) * edge;
