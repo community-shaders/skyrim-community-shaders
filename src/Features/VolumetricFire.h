@@ -74,6 +74,10 @@ struct VolumetricFire : Feature
 		bool HideFlameCards = true;     // hide the replaced flame cards while the volume draws
 		float FlameOpacity = 1.0f;      // the kinds' flame absorption (FlameAbsorb, CoolAbsorb) scaled: 0 = see-through flames
 		float DarkShading = 1.0f;       // the cool flame's extra absorption (CoolAbsorb) scaled: darker tongues against a bright scene
+		// the scene's budget (fires, not torches): volumes drawn, and the screen they cover (in screens, at Medium's step; a
+		// finer quality counts more) - the nearest fires first, the rest keep their mesh flames
+		int MaxVolumes = 12;
+		float MaxCover = 1.2f;
 	} settings;
 
 	// one fire kind: its look from Data\Shaders\VolumetricFire\<Kind>\<Kind>.json (read at start), its frames loaded on demand
@@ -160,6 +164,9 @@ struct VolumetricFire : Feature
 			uint32_t kind = 0;
 			bool fadeLo = false;  // a line piece's end: fades toward its y = 0 / y = 1 end
 			bool fadeHi = false;
+			// another fire's volume already covers this spot (stacked references: Embers XD places several on one pit) - not
+			// drawn; decided when a fire's 3D loads or goes, the lower FormID kept
+			bool covered = false;
 		};
 		std::vector<Volume> volumes;
 		RE::NiPoint3 centre{};    // the volumes' middle: the fire's distance
@@ -205,12 +212,14 @@ struct VolumetricFire : Feature
 		float hearthRatio = 1.4f;                                                        // or a footprint this many times longer than tall
 		float smallHeightPerRadius = 0.85f;                                              // a single torch card's bound is its diagonal: the flame is this x its radius
 		bool debugBoxes = false;                                                         // outline every drawn volume (a debug view)
+		float coverOverlap = 0.5f;                                                       // a volume this much inside another fire's is not drawn
 	} detection;
 
 	std::vector<Kind> kinds;
 	std::unordered_map<RE::FormID, Tracked> tracked;                  // by reference FormID
 	std::unordered_map<RE::FormID, bool> baseHasFlames;               // base form -> its 3D carries flame cards (found once per base)
 	std::unordered_set<RE::FormID> logged;                            // references already written to the log
+	std::unordered_set<int> coveredLogged;                            // covered-volume counts already written to the log
 	std::unordered_map<std::string, std::vector<TableRow>> meshRows;  // model path -> its variants
 	std::unordered_map<std::string, TableRow> refRows;                // "plugin|local formid" -> one reference's own row
 	std::unordered_set<std::string> untabled;                         // meshes with no row, logged once each
@@ -254,6 +263,8 @@ private:
 	void ScanFires();
 	void Sweep();
 	void CheckTracked();
+	void ResolveCover();  // which volumes another fire's already cover (stacked references): when the tracked set changes
+	bool coverDirty = false;
 	bool Classify(RE::FormID a_id, int& a_newBases);
 	void SetCardsHidden(Tracked& a_fire, bool a_hidden);
 	static bool Alive(const Tracked& a_fire);
