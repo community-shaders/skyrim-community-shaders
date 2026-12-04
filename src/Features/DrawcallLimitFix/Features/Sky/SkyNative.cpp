@@ -16,6 +16,7 @@
 #include "Features/DrawcallLimitFix/Features/Sky/SkyNative.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
+#include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
 
 #include "RenderGraph/Engine/Pipeline/Descriptions.h"
@@ -338,6 +339,7 @@ namespace DCLF::Features::Sky::Native
 			ID3D11ShaderResourceView* defaultView = nullptr;     // t0 of SunOcclude and Stars without a base texture
 			ID3D11ShaderResourceView* whiteView = nullptr;       // t0 of the others without one
 			ID3D11ShaderResourceView* noiseView = nullptr;       // t2, the noise gradient
+			double gameTime = 0.0;                               // a ticket's: its snapshot's game seconds (FrameSnapshot::gameTime)
 
 			/** @brief Reads them now. */
 			static SkyGlobals Take()
@@ -1276,10 +1278,35 @@ namespace DCLF::Features::Sky::Native
 			return static_cast<const RootObjects*>(TicketPartOf(TicketPart::SkyRoot));
 		}
 
+		/**
+		* @brief The ticket's sky globals with the cloud layers' texture offsets at the render's game time (PresentationClock::AtGameTime):
+		* the clouds scroll every render between the tickets' offsets, never past the newest. Render owner (the sky's draws are built
+		* there); made once a render.
+		*/
 		const SkyGlobals* TicketGlobals()
 		{
 			const auto* root = TicketRoot();
-			return root ? &root->globals : nullptr;
+			if (!root)
+				return nullptr;
+			struct Presenting
+			{
+				std::array<Snapshot::Presented<float, Snapshot::WrappedTraits>, 2 * kCloudLayers> offsets;
+				SkyGlobals globals;
+				const RootObjects* root = nullptr;
+				std::uint64_t snapshot = 0;
+				double gameTime = -1.0;
+			};
+			static Presenting presenting;
+			const auto& frame = Snapshot::PresentationClock::Current();
+			if (presenting.root != root || presenting.snapshot != frame.snapshot || presenting.gameTime != frame.gameTime) {
+				presenting.root = root;
+				presenting.snapshot = frame.snapshot;
+				presenting.gameTime = frame.gameTime;
+				presenting.globals = root->globals;
+				for (std::size_t i = 0; i < presenting.offsets.size(); ++i)
+					presenting.globals.cloudOffsets[i] = Snapshot::PresentationClock::AtGameTime(presenting.offsets[i], root->globals.gameTime, root->globals.cloudOffsets[i]);
+			}
+			return &presenting.globals;
 		}
 
 		/**
@@ -1348,6 +1375,8 @@ namespace DCLF::Features::Sky::Native
 		{
 			auto out = std::make_shared<RootObjects>();
 			out->globals = SkyGlobals::Take();
+			if (const auto& building = Snapshot::Building())
+				out->globals.gameTime = building->gameTime;
 			out->sun = TakeSunPass(SunQueryGeometryNow());
 			if (const auto* node = BillboardAbove(SunQueryGeometryNow(), out->sunRelative)) {
 				out->sunBillboard = static_cast<std::int32_t>(out->billboards.size());

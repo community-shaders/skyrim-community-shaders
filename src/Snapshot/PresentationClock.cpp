@@ -2,6 +2,8 @@
 
 #include "Snapshot/PresentationClock.h"
 
+#include "Snapshot/Presented.h"
+
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Switches.h"
 #include "Simulation/Lane.h"
@@ -96,6 +98,9 @@ namespace Snapshot::PresentationClock
 			std::uint64_t mainId = 0, laneId = 0;
 			bool inactive = true;
 			float cameraAlpha = 1.0f;
+			// Game time on the main clock: each adopted snapshot's game seconds and its previous snapshot's, by capture time.
+			Presented<double, ClockTraits, 4> gameClock;
+			std::uint64_t gameClockId = 0;  // the newest snapshot id fed to it
 			std::atomic<std::uint64_t> resets{ 0 };
 			// Copies for other threads.
 			std::array<std::atomic<double>, kClocks> periodMs{}, marginMs{}, delayMs{};
@@ -260,6 +265,10 @@ namespace Snapshot::PresentationClock
 			main.Reset();
 			lane.Reset();
 			frame.active = false;
+			state.gameClock.Clear();
+			state.gameClockId = 0;
+			frame.snapshot = a_snapshot.id;
+			frame.gameTime = a_snapshot.gameTime;
 			// A break's own snapshot is the first sample after it.
 			if (enabled && world) {
 				state.mainId = a_snapshot.id;
@@ -296,12 +305,31 @@ namespace Snapshot::PresentationClock
 			if (source.have && frame.present[c] > source.newest)
 				++source.lateRenders;
 		}
+		// Game time: the previous snapshot's game seconds (less this one's step) at its capture, then this one's.
+		auto& clock = state.gameClock;
+		if (const auto& previous = a_snapshot.previousCamera; previous.valid && previous.timeNs && previous.id > state.gameClockId)
+			clock.Push(MainTime(previous), a_snapshot.gameTime - a_snapshot.gameDelta);
+		if (a_snapshot.id > state.gameClockId && a_snapshot.camera.timeNs) {
+			clock.Push(MainTime(a_snapshot), a_snapshot.gameTime);
+			state.gameClockId = a_snapshot.id;
+		}
+		const double before = frame.snapshot ? frame.gameTime : 0.0;
+		double gameTime = a_snapshot.gameTime;
+		clock.Evaluate(frame.present[static_cast<std::size_t>(Clock::Main)], frame.active, gameTime);
+		frame.snapshot = a_snapshot.id;
+		frame.gameTime = (std::max)(gameTime, (std::min)(before, a_snapshot.gameTime));
 		Publish(state);
 	}
 
 	const Frame& Current()
 	{
 		return Get().frame;
+	}
+
+	double GameTime(const FrameSnapshot& a_snapshot)
+	{
+		const auto& frame = Get().frame;
+		return frame.snapshot == a_snapshot.id ? frame.gameTime : a_snapshot.gameTime;
 	}
 
 	void NoteCameraAlpha(float a_alpha)

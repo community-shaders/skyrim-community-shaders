@@ -119,8 +119,8 @@ public:
 	static void WriteCsEngineState(float a_gameStep);
 
 	/**
-	 * @brief The shaders' Timer: game seconds of the adopted snapshot (Snapshot::FrameSnapshot::gameTime), stopped while paused.
-	 * It moves once per new snapshot, so a repeated snapshot renders the same time and a dropped one loses none.
+	 * @brief The shaders' Timer: game seconds at the render's presentation time (Snapshot::PresentationClock::GameTime), stopped while
+	 * paused. It moves every render between the adopted snapshots' game times, never past the newest, so a dropped snapshot loses none.
 	 */
 	float Timer() const;
 

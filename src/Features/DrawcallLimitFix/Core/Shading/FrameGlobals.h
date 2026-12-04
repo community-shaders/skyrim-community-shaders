@@ -65,6 +65,7 @@ namespace DCLF
 	{
 		bool loading = false;
 		bool interior = false;
+		double gameTime = 0.0;  // the snapshot being built's game seconds (FrameSnapshot::gameTime): time-driven values present by it
 		std::array<std::uint32_t, 4> decalBias{};  // per decal group, 0 unused
 		// [LightingShader] specular and envmap LOD fade thresholds.
 		float specularStart = 0.09f, specularEnd = 0.10f, envmapStart = 0.09f, envmapEnd = 0.10f;

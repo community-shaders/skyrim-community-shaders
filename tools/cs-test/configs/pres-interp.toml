@@ -1,0 +1,1075 @@
+# Presentation interpolation (plans/presinterp.md): the autoloaded save's place at 13:00, time stopped, AI off. A still burst first
+# (grass and tree wind move on every Present). In third person and
+# then in first person with a sword drawn: a game-driven pitch sweep (player.setangle x in half-degree steps two frames apart), a
+# game-driven yaw sweep (setangle z), then an input-driven turn through the input thread ("mouse rate", which late look sees), a
+# 60-frame burst in each and a "mark" before each. With the stall probe on, stall-renders.csv has each Present's drawn yaw and pitch:
+# game-driven pitch and yaw move on every Present, and input-driven look moves on every Present with late look on and steps with
+# the snapshots with it off. Compose it with a cap so native repeats snapshots: native-vulkan+<this file>+cap30+camfix
+# --set cs.stall_probe=true.
+extends = ["base"]
+
+[game]
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[run]
+timeout_s = 300
+
+[expect]
+reach = "world-ready"
+shots = ["still", "t-end", "f-end"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "still"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "still:60"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "still"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x -8"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "mark"
+arg = "t-pitch"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "t-pitch:60"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -8"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -7.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -7"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -6.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -6"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -5.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -4.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -4"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -3.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -3"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -2.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -2"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -1.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -1"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -0.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 0.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 1"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 1.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 2"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 2.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 3"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 3.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 4"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 4.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 5.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 6"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 6.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 7"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 7.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 8"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mark"
+arg = "t-yaw"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "t-yaw:60"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 200.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 201"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 201.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 202"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 202.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 203"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 203.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 204"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 204.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 205"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 205.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 206"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 206.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 207"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 207.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 208"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 208.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 209"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 209.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 210"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 210.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 211"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 211.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 212"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 212.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 213"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 213.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 214"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 214.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 215"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 215.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 216"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mark"
+arg = "t-look"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:60,20"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "burst"
+arg = "t-look:60"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:0,0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "t-end"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.additem 00012EB7 1"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.equipitem 00012EB7"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "draw"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x -8"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "mark"
+arg = "f-pitch"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "f-pitch:60"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -8"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -7.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -7"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -6.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -6"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -5.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -4.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -4"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -3.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -3"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -2.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -2"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -1.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -1"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x -0.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 0.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 1"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 1.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 2"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 2.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 3"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 3.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 4"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 4.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 5.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 6"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 6.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 7"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 7.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle x 8"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mark"
+arg = "f-yaw"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "f-yaw:60"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 200.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 201"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 201.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 202"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 202.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 203"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 203.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 204"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 204.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 205"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 205.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 206"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 206.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 207"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 207.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 208"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 208.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 209"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 209.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 210"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 210.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 211"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 211.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 212"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 212.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 213"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 213.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 214"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 214.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 215"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 215.5"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "player.setangle z 216"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mark"
+arg = "f-look"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:60,20"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "burst"
+arg = "f-look:60"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:0,0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "f-end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+arg = ""

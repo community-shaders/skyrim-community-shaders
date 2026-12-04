@@ -2,6 +2,7 @@
 
 #include "Simulation/Publication.h"
 #include "Snapshot/FrameSnapshot.h"
+#include "Snapshot/Presented.h"
 
 #include <array>
 #include <cstdint>
@@ -66,6 +67,8 @@ namespace Snapshot::PresentationClock
 		std::array<double, kClocks> present{};  // the presentation time on each clock
 		std::array<double, kClocks> newest{};   // each clock's newest sample time
 		std::array<double, kClocks> previous{}; // the sample before it (equal to newest with one sample)
+		std::uint64_t snapshot = 0;             // the adopted snapshot's id
+		double gameTime = 0.0;                  // game seconds at the presentation time on the main clock (GameTime)
 
 		/**
 		* @brief Alpha for a sample pair on a_clock: 0 at a_from, 1 at a_to, clamped. A late a_to (the next sample has not arrived)
@@ -91,6 +94,29 @@ namespace Snapshot::PresentationClock
 
 	/** @brief This render's values (BeginRender's). Render owner. */
 	const Frame& Current();
+
+	/**
+	* @brief Game time at this render's presentation time: the snapshots' game seconds (FrameSnapshot::gameTime) lerped on the main clock
+	* between the snapshots around it, never past a_snapshot's. It never runs back within an epoch. a_snapshot's own game time when the
+	* frame is inactive (paused, a break, Motion Interpolation off) or BeginRender did not take a_snapshot. Render owner.
+	*/
+	double GameTime(const FrameSnapshot& a_snapshot);
+
+	/**
+	* @brief A time-driven value (a wind timer, a texture scroll) at this render's game time: a_value is its value in the frame's ticket,
+	* taken at game time a_ticketTime (the ticket's snapshot's FrameSnapshot::gameTime). a_track holds the tickets' values on the game-time
+	* axis, so the value moves every render between them and never passes the newest. The newest when the frame is inactive. Render
+	* owner.
+	*/
+	template <class T, class Traits, std::size_t N>
+	T AtGameTime(Presented<T, Traits, N>& a_track, double a_ticketTime, const T& a_value)
+	{
+		a_track.Push(a_ticketTime, a_value);
+		const auto& frame = Current();
+		T out = a_value;
+		a_track.Evaluate(frame.gameTime, frame.active, out);
+		return out;
+	}
 
 	/** @brief The alpha the camera's position blend used this render (1 without a blend), for the measurement columns. Render owner. */
 	void NoteCameraAlpha(float a_alpha);

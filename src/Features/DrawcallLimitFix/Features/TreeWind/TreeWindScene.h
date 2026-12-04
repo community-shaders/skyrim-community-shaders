@@ -6,6 +6,7 @@
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWind.h"
 
 #include "RenderGraph/ComputeProgram.h"
+#include "Snapshot/Presented.h"
 #include <ORGModuleServices/GrowableBufferTypes.h>
 #include <Resources/Buffers/Buffer.h>
 
@@ -44,6 +45,11 @@ namespace DCLF::Features::TreeWind
 		TreeWindFrame previousTreeInputs{};
 		std::uint64_t previousTreesContentEpoch = ~0ull;  // the tree rows that frame's pass read
 		std::uint64_t frameTreesContentEpoch = ~0ull;     // this frame's
+		// The tree clocks' seconds: the tickets' frame seconds summed (at each ticket's game time), the ticket last summed, and the
+		// seconds the last frame's pass advanced the clocks to. Each frame steps the clocks to the render's game time (SampleTreeWindFrame).
+		Snapshot::Presented<double, Snapshot::ClockTraits> clockSeconds;
+		double summedSeconds = 0.0, summedTicket = -1.0, drawnSeconds = 0.0;
+		bool haveDrawnSeconds = false;
 		std::shared_ptr<const ComputeProgram> treeWind;
 	};
 
