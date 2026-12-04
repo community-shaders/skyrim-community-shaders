@@ -89,6 +89,7 @@ Each compares a live path with a reference built from scratch and flags every mi
 | `CS_DCLF_PROFILE` | `1`: scene-phase timings in the report. The profile perturbs what it measures. |
 | `CS_DCLF_SHADER_DEBUG` | Default on (off in the release profile, where `1` turns it on): SPIR-V with debug info, and the HLSL sources copied beside the log. `0`: without. It inflates the depth pipeline groups. |
 | `CS_DCLF_SHADER_SOURCE_DIR` | Where `CS_DCLF_SHADER_DEBUG` copies the HLSL sources. |
+| `CS_DCLF_SHADOW_SKIN_AUDIT` | `1`: every shadow epoch checks each skinned caster input against the key slot table its latch holds, as the pulled vertex stage reads it. It logs `[DCLF] shadow skin audit` warnings for a slot whose technique lacks SKINNED (drawn unskinned), a slot past the table (decoded by the bucket's layout), a slot layout other than the geometry's, or an input geometry other than the object's, plus totals every 600 frames. |
 | `CS_DCLF_RELEASE_GUARD` | `1`: the engine objects' last releases on DCLF's threads (the scene lane, the pool), counted and named by class (`NiRefObject::DeleteThis` patched). |
 | `CS_DCLF_TREE_LOD_TINT` | `1`: DCLF's tree LOD colour draws write solid magenta, so screen captures find its pixels. |
 | `CS_DCLF_TREE_LOD_STAGES` | `1`: each stage of the main tree LOD draws stamps the frame; frames a stage missed are logged. |
