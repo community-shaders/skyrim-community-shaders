@@ -177,18 +177,19 @@ float3 Blackbody(
 	return b / max(b.r, max(b.g, b.b));
 }
 
-// the highlight roll-off: the brightest channel compressed softly toward the limit (the hue kept below it, never clipped),
-// and the more a pixel is compressed the more it is graded toward white - an orange core goes orange, yellow, then a
-// little white, the way a hot flame does, instead of every core clipping to white or staying flat orange
-float3 Rolloff(float3 L, float limit)
+// the highlight roll-off: the brightest channel compressed softly toward the limit (the hue kept below it, never clipped).
+// a_white > 0: the more a pixel is compressed the more it is graded toward white - a baked fire's orange core goes orange,
+// yellow, then a little white, instead of every core clipping to white or staying flat orange. The translated look passes
+// 0: its colour is the card's own palette, and grading it lifted the blue with the green - a thin flame (a brazier, the
+// kitchen hearth) turned a pale salmon haze against the fire-lit wall behind it
+float3 Rolloff(float3 L, float limit, float a_white)
 {
 	const float m = max(L.r, max(L.g, L.b));
 	if (limit <= 0.0 || m <= 1e-6)
 		return L;
 	const float k = limit * (1.0 - exp(-m / limit)) / m;  // 1 for dim light, toward limit / m for bright
 	const float3 graded = L * k;
-	const float white = 0.3 * (1.0 - k);
-	return lerp(graded, max(graded.r, max(graded.g, graded.b)), white);
+	return lerp(graded, max(graded.r, max(graded.g, graded.b)), a_white * (1.0 - k));
 }
 
 float Temperature(float4 s) { return s.r; }
@@ -385,7 +386,7 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 	L *= P0.w * P8.yzw;
 	// the brightest channel softly limited to the highlight, the others scaled with it: the hue survives the tone curve, so a
 	// dense core stays yellow and the tongues orange instead of all clipping to white
-	L = Rolloff(L, P8.x);
+	L = Rolloff(L, P8.x, 0.3);
 	return float4(L, T);
 }
 
@@ -506,7 +507,8 @@ float4 TranslatedPS(VS_OUTPUT input) : SV_Target0
 		}
 		t += dt;
 	}
-	L = Rolloff(L, Grad[0].z);
+	L = Rolloff(L, Grad[0].z, 0.0);
+
 	return float4(L, T);
 }
 
