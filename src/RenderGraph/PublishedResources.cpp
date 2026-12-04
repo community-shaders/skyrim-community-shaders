@@ -140,13 +140,16 @@ namespace PublishedResources
 			return t_latest;
 		}
 
-		/** @brief Logs once when called off the owning thread, since the entries are not locked. A loading screen's thread may own them. */
+		/**
+		* @brief The entries are not locked, so only the thread that owns rendering uses them (a loading screen's thread may own it).
+		* Fatal in graph mode on another thread. With the graph off the first user owns them, and another is logged once.
+		*/
 		void CheckThread()
 		{
 			if (RenderGraph::Engine::GraphMode()) {
-				static std::atomic<bool> s_offOwner{ false };
-				if (!FrameAnchors::IsRenderOwner() && !s_offOwner.exchange(true, std::memory_order_relaxed))
-					logger::critical("[ORG] PublishedResources used on thread {}, not the render owner: its entries are not locked", ::GetCurrentThreadId());
+				if (!FrameAnchors::IsRenderOwner())
+					RenderGraph::Fatal("published resources", fmt::format("used on thread {}, which does not own rendering: the entries are not locked",
+						::GetCurrentThreadId()));
 				return;
 			}
 			static std::atomic<DWORD> s_owner{ 0 };

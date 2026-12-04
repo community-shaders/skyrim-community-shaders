@@ -439,6 +439,27 @@ namespace RenderGraph::Frame::Revision
 			return a_revision && ((a_revision->sourceMembers >> a_source) & 1u);
 		}
 
+		/**
+		* @brief The graph host. Fragments with builds, reshapes and staged builds exist only while the graph runs, so a missing host
+		* is fatal. a_what names the caller.
+		*/
+		org::GraphHost& RequireHost(std::string_view a_what)
+		{
+			auto* host = RenderGraphRuntime::Get().Host();
+			if (!host)
+				RenderGraph::Fatal("frame revision", fmt::format("{}: the graph host is gone", a_what));
+			return *host;
+		}
+
+		/** @brief The host's build manager, which exists with the host. Fatal without it. */
+		RenderGraph::BuildManager& RequireBuilds(std::string_view a_what)
+		{
+			auto* manager = RenderGraphRuntime::Get().Builds();
+			if (!manager)
+				RenderGraph::Fatal("frame revision", fmt::format("{}: the build manager is gone", a_what));
+			return *manager;
+		}
+
 		/** @brief Hands a fragment that is not adopted back to its source, and counts it. Render thread. */
 		void DropFragment(Coordinator& a_coordinator, SourceState& a_state, Fragment a_fragment, FragmentDrop a_why, std::string_view a_text,
 			std::span<const std::uint32_t> a_epochs = {})
@@ -487,11 +508,7 @@ namespace RenderGraph::Frame::Revision
 			a_staged.clear();
 			if (a_fragment.builds.empty())
 				return true;
-			auto* host = RenderGraphRuntime::Get().Host();
-			if (!host) {
-				a_why = "the graph host is gone";
-				return false;
-			}
+			auto* host = &RequireHost("a fragment's builds");
 			for (const auto& [epoch, generation] : a_fragment.builds) {
 				const std::uint64_t attached = host->BuildGeneration(epoch);
 				if (generation == attached)
@@ -511,9 +528,9 @@ namespace RenderGraph::Frame::Revision
 		/** @brief The epochs whose attached or staged graph declares a slot a_revision gives a new slice count. Render thread. */
 		std::vector<std::uint32_t> ReshapeClosure(const PreparedRevision& a_revision)
 		{
-			auto* host = RenderGraphRuntime::Get().Host();
-			if (!host || a_revision.reshapes.empty())
+			if (a_revision.reshapes.empty())
 				return {};
+			auto* host = &RequireHost("a revision's reshapes");
 			std::vector<const org::IVersionedResource*> slots;
 			for (const auto& [slot, slices] : a_revision.reshapes)
 				slots.push_back(slot.get());
@@ -542,9 +559,9 @@ namespace RenderGraph::Frame::Revision
 		*/
 		bool FragmentOnReshapeBuilds(const PreparedRevision& a_revision, const Fragment& a_fragment)
 		{
-			auto* host = RenderGraphRuntime::Get().Host();
-			if (!host)
+			if (a_fragment.builds.empty())
 				return true;
+			auto* host = &RequireHost("a fragment's reshape builds");
 			for (const auto& [epoch, build] : a_fragment.builds) {
 				if (std::ranges::find(a_revision.reshapeEpochs, epoch) == a_revision.reshapeEpochs.end())
 					continue;
@@ -571,8 +588,7 @@ namespace RenderGraph::Frame::Revision
 				return true;
 			const Boundary::Caller caller("fragment source");
 			// A refusal goes to the source, which stops the game. Nothing of the revision was adopted yet.
-			auto* manager = RenderGraphRuntime::Get().Builds();
-			if (const auto refused = manager ? manager->AttachStaged(staged) : std::string("the build manager is gone"); !refused.empty()) {
+			if (const auto refused = RequireBuilds("a fragment's staged builds").AttachStaged(staged); !refused.empty()) {
 				DropFragment(a_coordinator, a_state, std::move(a_fragment), FragmentDrop::Refused, refused, staged);
 				return false;
 			}
@@ -1193,8 +1209,7 @@ namespace RenderGraph::Frame::Revision
 			// The staged builds attach as one. A refusal is fatal: no frame may run a half-adopted revision.
 			if (attaching) {
 				const Boundary::Caller caller("revision");
-				auto* manager = RenderGraphRuntime::Get().Builds();
-				if (const auto refused = manager ? manager->AttachStaged(attaching->epochs) : std::string("the build manager is gone"); !refused.empty()) {
+				if (const auto refused = RequireBuilds("a revision's staged builds").AttachStaged(attaching->epochs); !refused.empty()) {
 					std::string epochs;
 					for (const auto epoch : attaching->epochs)
 						epochs += fmt::format("{}{}", epochs.empty() ? "" : ", ", EpochText(epoch));
@@ -1330,9 +1345,9 @@ namespace RenderGraph::Frame::Revision
 		/** @brief Whether every build a_fragment's recordings are of pins pipeline generation a_generation or a newer one. */
 		bool FragmentPinned(const Fragment& a_fragment, std::uint64_t a_generation)
 		{
-			auto* host = RenderGraphRuntime::Get().Host();
-			if (!host)
+			if (a_fragment.builds.empty())
 				return true;
+			auto* host = &RequireHost("a fragment's pipeline pins");
 			for (const auto& [epoch, build] : a_fragment.builds) {
 				// An epoch with no graph binds no pipeline, as EveryEpochAt skips it.
 				if (!host->Graph(epoch))
@@ -1704,7 +1719,7 @@ namespace RenderGraph::Frame::Revision
 		std::shared_ptr<const void> a_payload)
 	{
 		if (!a_buffer)
-			return;
+			RenderGraph::Fatal("frame revision", "a buffer was published without its slot");
 		auto& coordinator = GetCoordinator();
 		const auto frame = FrameClock::BeginFrame();
 		const std::lock_guard lock(coordinator.bufferMutex);

@@ -8,6 +8,7 @@
 #include "HangWatchdog.h"
 #include "RenderGraph/Engine/Constants/EngineConstants.h"
 #include "RenderGraph/Engine/Engine.h"
+#include "RenderGraph/Mode.h"
 #include "RenderGraph/Engine/Flush/Flush.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
 #include "RenderGraph/Engine/Pipeline/EngineHooks.h"
@@ -1673,7 +1674,7 @@ namespace Hooks
 
 		logger::info("Hooking BSGraphics::Renderer::InitD3D");
 		stl::write_thunk_call<BSGraphics_Renderer_Init_InitD3D>(REL::RelocationID(75595, 77226).address() + REL::Relocate(0x50, 0x2BC));
-		if (RenderGraph::Engine::Tripwire::GuestRequested()) {
+		if (RenderGraph::Mode::Guest()) {
 			logger::info("Hooking the end of BSGraphics::Renderer::Init (engine handles after the guest device)");
 			stl::write_thunk_call<BSGraphics_Renderer_Init_StateSetup>(REL::RelocationID(75445, 77226).address() + REL::Relocate(0x310, 0x9C3));
 		}

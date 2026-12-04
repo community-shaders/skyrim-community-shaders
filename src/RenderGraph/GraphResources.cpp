@@ -62,11 +62,29 @@ namespace GraphResources
 		*  to ReleaseAfterD3D11. */
 		ExportedTexture ExportTexture(const ExportDesc& a_desc, const std::string& a_name);
 
-		/** @brief In graph mode a texture that could not be made is fatal, since nothing draws in its place. Its log line says why. */
-		void RequireMade(const Resource& a_resource, const std::string& a_name)
+		/**
+		* @brief A resource that could not be made. Graph mode has nothing to draw in its place, so it stops the game there. With the
+		* graph off (CS_ORG=0) the error is logged and the caller keeps an empty resource.
+		*/
+		void Refuse(const std::string& a_name, std::string_view a_why)
 		{
-			if (!a_resource && RenderGraph::Engine::GraphMode())
-				RenderGraph::Fatal("graph resources", fmt::format("{} could not be made", a_name));
+			if (RenderGraph::Engine::GraphMode())
+				RenderGraph::Fatal("graph resources", fmt::format("{} could not be made: {}", a_name, a_why));
+			logger::error("[ORG] {}: not created: {}", a_name, a_why);
+		}
+
+		/**
+		* @brief Whether the graph runs to make a_name in. Graph mode makes its resources after the runtime started, so a resource asked
+		* for before it is fatal there. With the graph off it is logged and false.
+		*/
+		bool GraphRuns(const std::string& a_name)
+		{
+			if (RenderGraphRuntime::Get().IsActive())
+				return true;
+			if (RenderGraph::Engine::GraphMode())
+				RenderGraph::Fatal("graph resources", fmt::format("{} was asked for while the render graph does not run", a_name));
+			logger::warn("[ORG] {}: not created, the render graph is not active", a_name);
+			return false;
 		}
 
 		struct Shape
@@ -239,19 +257,17 @@ namespace GraphResources
 
 		Created CreateTexture(const Shape& a_shape, const std::string& a_name, const Options& a_options, bool a_nativeOwned = false)
 		{
-			if (!RenderGraphRuntime::Get().IsActive()) {
-				logger::warn("[ORG] {}: not created, the render graph is not active", a_name);
+			if (!GraphRuns(a_name))
 				return {};
-			}
 			if (a_shape.usage != D3D11_USAGE_DEFAULT || a_shape.cpuAccess || (a_shape.miscFlags & ~UINT(D3D11_RESOURCE_MISC_TEXTURECUBE)) ||
 				rhi::helpers::ToRHI(FormatsOf(a_shape).image) == rhi::Format::Unknown) {
-				logger::error("[ORG] {}: not created: graph textures are DEFAULT usage, without CPU access, typed, and only cube misc flags", a_name);
+				Refuse(a_name, "graph textures are DEFAULT usage, without CPU access, typed, and only cube misc flags");
 				return {};
 			}
 			if (IsDepth(a_shape) && (Is3D(a_shape) || a_shape.depthOrArraySize > kMaxDepthSlices || a_shape.samples > 1 || a_shape.miscFlags ||
 										(a_shape.bindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_UNORDERED_ACCESS)))) {
-				logger::error("[ORG] {}: not created: a graph depth texture is a 2D texture or array of up to {} slices with one sample, without RTVs or UAVs",
-					a_name, kMaxDepthSlices);
+				Refuse(a_name, fmt::format("a graph depth texture is a 2D texture or array of up to {} slices with one sample, without RTVs or UAVs",
+					kMaxDepthSlices));
 				return {};
 			}
 			try {
@@ -262,7 +278,7 @@ namespace GraphResources
 					return CreateNativeOwnedTexture(a_shape, a_name, a_options.lifetime == Lifetime::Transient);
 				return CreateExportedTexture(a_shape, a_name);
 			} catch (const std::exception& e) {
-				logger::error("[ORG] {}: not created: {}", a_name, e.what());
+				Refuse(a_name, e.what());
 				return {};
 			}
 		}
@@ -328,14 +344,16 @@ namespace GraphResources
 				a_buffer.Materialize();
 		}
 
-		bool CheckBufferDesc(const D3D11_BUFFER_DESC& a_desc, const std::string& a_name)
+		bool CheckBufferDesc(const D3D11_BUFFER_DESC& a_desc, const std::string& a_name, Export a_export)
 		{
-			if (!RenderGraphRuntime::Get().IsActive()) {
-				logger::warn("[ORG] {}: not created, the render graph is not active", a_name);
+			if (!GraphRuns(a_name))
+				return false;
+			if (a_desc.Usage != D3D11_USAGE_DEFAULT || a_desc.CPUAccessFlags || !a_desc.ByteWidth) {
+				Refuse(a_name, "graph buffers are DEFAULT usage, without CPU access, and not empty");
 				return false;
 			}
-			if (a_desc.Usage != D3D11_USAGE_DEFAULT || a_desc.CPUAccessFlags || !a_desc.ByteWidth) {
-				logger::error("[ORG] {}: not created: graph buffers are DEFAULT usage, without CPU access, and not empty", a_name);
+			if (Has(a_export, Export::RTV)) {
+				Refuse(a_name, "graph buffers take no render target views");
 				return false;
 			}
 			return true;
@@ -350,21 +368,25 @@ namespace GraphResources
 
 	namespace
 	{
-		/** @brief Hands a texture's first contents to the graph's upload service (see Texture2D::Upload). False, logged, on failure. */
+		/**
+		* @brief Hands a texture's first contents to the graph's upload service (see Texture2D::Upload). Fatal in graph mode when it
+		* cannot; false and logged with the graph off.
+		*/
 		bool UploadTexture(const std::shared_ptr<org::Resource>& a_texture, const std::string& a_name, DXGI_FORMAT a_format, UINT a_width,
 			UINT a_height, UINT a_depth, UINT a_mips, UINT a_arraySize, std::span<const SubresourceData> a_subresources)
 		{
+			const auto refuse = [&](std::string_view a_why) {
+				if (RenderGraph::Engine::GraphMode())
+					RenderGraph::Fatal("graph resources", fmt::format("{}'s contents could not be uploaded: {}", a_name, a_why));
+				logger::error("[ORG] {}: not uploaded: {}", a_name, a_why);
+				return false;
+			};
 			auto* host = RenderGraphRuntime::Get().Host();
-			if (!a_texture || a_subresources.empty() || !host) {
-				logger::warn("[ORG] {}: not uploaded: {}", a_name,
-					!a_texture ? "the texture was not created" : a_subresources.empty() ? "no contents" : "the render graph is not running");
-				return false;
-			}
+			if (!a_texture || a_subresources.empty() || !host)
+				return refuse(!a_texture ? "the texture was not created" : a_subresources.empty() ? "no contents" : "the render graph is not running");
 			const auto& uploads = host->GetRuntime().Uploads();
-			if (!uploads) {
-				logger::error("[ORG] {}: not uploaded: the graph has no upload service", a_name);
-				return false;
-			}
+			if (!uploads)
+				return refuse("the graph has no upload service");
 			std::vector<rhi::helpers::SubresourceData> sources;
 			sources.reserve(a_subresources.size());
 			for (const auto& subresource : a_subresources)
@@ -373,8 +395,7 @@ namespace GraphResources
 				uploads->UploadTextureSubresources(org::runtime::UploadTarget::FromShared(a_texture), rhi::helpers::ToRHI(a_format), a_width, a_height,
 					a_depth, a_mips, a_arraySize, sources.data(), static_cast<std::uint32_t>(sources.size()), __FILE__, __LINE__);
 			} catch (const std::exception& e) {
-				logger::error("[ORG] {}: not uploaded: {}", a_name, e.what());
-				return false;
+				return refuse(e.what());
 			}
 			return true;
 		}
@@ -602,18 +623,16 @@ namespace GraphResources
 		ExportedTexture ExportTexture(const ExportDesc& a_desc, const std::string& a_name)
 		{
 			auto& runtime = RenderGraphRuntime::Get();
-			if (!runtime.IsActive()) {
-				logger::warn("[ORG] {}: not exported, the render graph is not running", a_name);
+			if (!GraphRuns(a_name))
 				return {};
-			}
 			rhi::ResourcePtr wrapped;
 			try {
 				return MakeExportedTexture(a_desc, a_name, RenderGraph::Engine::Native::WrapFlags::None, "GraphResources::ExportTexture", wrapped);
 			} catch (const std::exception& e) {
-				logger::error("[ORG] {}: not exported: {}", a_name, e.what());
 				// DXVK's stream may still initialize the image, so it goes once D3D11 is past this point.
 				if (wrapped)
 					runtime.ReleaseAfterD3D11(std::make_shared<rhi::ResourcePtr>(std::move(wrapped)));
+				Refuse(a_name, fmt::format("its export failed: {}", e.what()));
 				return {};
 			}
 		}
@@ -663,46 +682,42 @@ namespace GraphResources
 		return transients.names.contains(a_name);
 	}
 
-	bool Resource::AdoptSlot(std::shared_ptr<org::VersionedTexture> a_previous, bool a_sameShape)
+	void Resource::AdoptSlot(std::shared_ptr<org::VersionedTexture> a_join)
 	{
-		const bool joined = JoinSlot(std::move(a_previous), a_sameShape);
+		JoinSlot(std::move(a_join));
 		// An import of the export returns the slot, which passes follow across versions.
 		if (slot && graph)
 			RenderGraph::ImageRegistry::SetSlot(graph.get(), slot);
-		return joined;
 	}
 
-	bool Resource::JoinSlot(std::shared_ptr<org::VersionedTexture> a_previous, bool a_sameShape)
+	void Resource::JoinSlot(std::shared_ptr<org::VersionedTexture> a_join)
 	{
 		slot.reset();
 		auto image = std::dynamic_pointer_cast<org::GloballyIndexedResource>(graph);
 		if (!options.versioned || Aliasable() || !image)
-			return false;
+			return;
+		const auto fail = [&](std::string_view a_why) {
+			RenderGraph::Fatal("graph resources", fmt::format("{} could not {} its slot: {}", name, a_join ? "join" : "make", a_why));
+		};
 		try {
-			// A version may change the slice count only through a revision that switches in graphs built for it (ORG array-size
-			// versions). A join publishes at once, so another slice count is a new slot.
-			const auto previous = a_previous ? a_previous->CurrentResource() : nullptr;
-			const bool sameSlices = previous && previous->GetArraySize() == image->GetArraySize();
-			if (a_previous && a_sameShape && !sameSlices)
-				throw std::invalid_argument(fmt::format("{} slices, not the slot's {}", image->GetArraySize(), previous ? previous->GetArraySize() : 0u));
-			if (a_previous && a_sameShape) {
-				const RenderGraph::Frame::Boundary::Caller caller("twin");
-				a_previous->PublishImage(std::move(image));
-				slot = std::move(a_previous);
-				// Tickets prepared before resolved the old version, so they are prepared again.
-				if (auto* host = RenderGraphRuntime::Get().Host())
-					host->NoteNewVersions();
-				return true;
+			if (!a_join) {
+				slot = org::VersionedTexture::CreateImage(std::move(image));
+				return;
 			}
-			slot = org::VersionedTexture::CreateImage(std::move(image));
+			// A version may change the slice count only through a revision that switches in graphs built for it (ORG array-size
+			// versions). A join publishes at once, so it keeps the slot's slice count.
+			const auto previous = a_join->CurrentResource();
+			if (!previous || previous->GetArraySize() != image->GetArraySize())
+				fail(fmt::format("{} slices, not the slot's {}", image->GetArraySize(), previous ? previous->GetArraySize() : 0u));
+			const RenderGraph::Frame::Boundary::Caller caller("twin");
+			a_join->PublishImage(std::move(image));
+			slot = std::move(a_join);
 		} catch (const std::exception& e) {
-			// A different shape class needs a new slot, which passes declare again after a build.
-			logger::warn("[ORG] {}: not a new version ({}); a new slot instead", name, e.what());
-			slot = org::VersionedTexture::CreateImage(std::dynamic_pointer_cast<org::GloballyIndexedResource>(graph));
+			fail(e.what());
 		}
-		if (a_previous)
-			logger::info("[ORG] {}: another shape class; a new slot, built again", name);
-		return false;
+		// Tickets prepared before resolved the old version, so they are prepared again.
+		if (auto* host = RenderGraphRuntime::Get().Host())
+			host->NoteNewVersions();
 	}
 
 	void Resource::Register(org::RenderGraph& a_graph) const
@@ -1271,16 +1286,10 @@ namespace GraphResources
 		// A joined slot's image belongs to native's swap chain, which presents it.
 		if (join)
 			options.nativeOwned = false;
-		Create();
-		RequireMade(*this, name);
-		if (!join) {
-			AdoptSlot(nullptr, false);
-			return;
-		}
-		if (!options.versioned)
+		if (join && !options.versioned)
 			RenderGraph::Fatal("graph resources", fmt::format("{} joins a slot but is not versioned", name));
-		if (!AdoptSlot(join, true) || slot != join)
-			RenderGraph::Fatal("graph resources", fmt::format("{} could not join its slot: another shape class (see the warning above)", name));
+		Create();
+		AdoptSlot(std::move(join));
 	}
 
 	void Texture2D::Create()
@@ -1295,8 +1304,8 @@ namespace GraphResources
 		const auto formats = FormatsOf(shape);
 		const Formats* depth = IsDepth(shape) ? &formats : nullptr;
 		if (d3d11 && (!d3d11.try_as<ID3D11Texture2D>() || !CreateTextureViews(d3d11.get(), options.d3d11, srv, uav, rtv, dsv, depth))) {
-			logger::error("[ORG] {}: D3D11 refused a view of the exported texture", name);
 			Reset();
+			Refuse(name, "D3D11 refused a view of the exported texture");
 			return;
 		}
 		NameViews();
@@ -1313,8 +1322,7 @@ namespace GraphResources
 		Resource(std::move(a_name), a_options), desc(a_desc)
 	{
 		Create();
-		RequireMade(*this, name);
-		AdoptSlot(nullptr, false);
+		AdoptSlot(nullptr);
 	}
 
 	void Texture3D::Create()
@@ -1322,7 +1330,7 @@ namespace GraphResources
 		const Shape shape{ D3D11_RESOURCE_DIMENSION_TEXTURE3D, desc.Width, desc.Height, desc.Depth, desc.MipLevels, desc.Format, 1u,
 			desc.BindFlags, desc.MiscFlags, desc.Usage, desc.CPUAccessFlags };
 		if (Has(options.d3d11, Export::RTV) || (desc.BindFlags & D3D11_BIND_RENDER_TARGET)) {
-			logger::error("[ORG] {}: not created: graph 3D textures take no render targets", name);
+			Refuse(name, "graph 3D textures take no render targets");
 			return;
 		}
 		nativeOwned = DecideNativeOwned(options, shape, name);
@@ -1331,8 +1339,8 @@ namespace GraphResources
 		d3d11 = std::move(created.d3d11);
 		exportLayout = created.layout;
 		if (d3d11 && (!d3d11.try_as<ID3D11Texture3D>() || !CreateTextureViews(d3d11.get(), options.d3d11, srv, uav, rtv, dsv))) {
-			logger::error("[ORG] {}: D3D11 refused a view of the exported texture", name);
 			Reset();
+			Refuse(name, "D3D11 refused a view of the exported texture");
 			return;
 		}
 		NameViews();
@@ -1346,8 +1354,12 @@ namespace GraphResources
 	StructuredBuffer::StructuredBuffer(const D3D11_BUFFER_DESC& a_desc, UINT a_count, std::string a_name, Options a_options) :
 		Resource(std::move(a_name), a_options), count(a_count), stride(a_desc.StructureByteStride), bindFlags(a_desc.BindFlags)
 	{
-		if (!CheckBufferDesc(a_desc, name) || !a_count || !a_desc.StructureByteStride || Has(options.d3d11, Export::RTV))
+		if (!CheckBufferDesc(a_desc, name, options.d3d11))
 			return;
+		if (!a_count || !a_desc.StructureByteStride) {
+			Refuse(name, fmt::format("a structured buffer needs elements and a stride ({} of {} bytes)", a_count, a_desc.StructureByteStride));
+			return;
+		}
 		const bool unordered = (a_desc.BindFlags & D3D11_BIND_UNORDERED_ACCESS) != 0;
 		try {
 			auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(a_count, a_desc.StructureByteStride, unordered);
@@ -1357,13 +1369,9 @@ namespace GraphResources
 				const bool viewed = Export(*buffer, a_count, wrapped, srv, uav);
 				d3d11 = std::move(wrapped);
 				graph = buffer;
-				if (!d3d11) {
+				if (!d3d11 || !viewed) {
 					Reset();
-					return;
-				}
-				if (!viewed) {
-					logger::error("[ORG] {}: D3D11 refused a view of the exported buffer", name);
-					Reset();
+					Refuse(name, !d3d11 ? "D3D11 did not wrap the buffer" : "D3D11 refused a view of the exported buffer");
 					return;
 				}
 				NameViews();
@@ -1374,8 +1382,8 @@ namespace GraphResources
 			if (options.versioned && !Aliasable())
 				bufferSlot = org::VersionedBuffer::Create(std::move(buffer));
 		} catch (const std::exception& e) {
-			logger::error("[ORG] {}: not created: {}", name, e.what());
 			Reset();
+			Refuse(name, e.what());
 		}
 	}
 
@@ -1442,7 +1450,7 @@ namespace GraphResources
 	Buffer::Buffer(const D3D11_BUFFER_DESC& a_desc, std::string a_name, Options a_options) :
 		Resource(std::move(a_name), a_options)
 	{
-		if (!CheckBufferDesc(a_desc, name) || Has(options.d3d11, Export::RTV))
+		if (!CheckBufferDesc(a_desc, name, options.d3d11))
 			return;
 		const bool unordered = (a_desc.BindFlags & D3D11_BIND_UNORDERED_ACCESS) != 0;
 		try {
@@ -1453,14 +1461,16 @@ namespace GraphResources
 				wrapDesc.BindFlags &= D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 				d3d11.copy_from(RenderGraphRuntime::Get().WrapBuffer(*buffer, wrapDesc).get());
 				graph = std::move(buffer);
-				if (!d3d11)
+				if (!d3d11) {
 					Reset();
+					Refuse(name, "D3D11 did not wrap the buffer");
+				}
 				return;
 			}
 			graph = std::move(buffer);
 		} catch (const std::exception& e) {
-			logger::error("[ORG] {}: not created: {}", name, e.what());
 			Reset();
+			Refuse(name, e.what());
 		}
 	}
 

@@ -13,8 +13,6 @@
  */
 namespace RenderGraph::Engine::Tripwire
 {
-	bool GuestRequested();
-
 	/** @brief Puts the guest handles in the engine's pointers, right after InitD3D and before any other thread renders. Once. */
 	void InstallGuestDevice();
 

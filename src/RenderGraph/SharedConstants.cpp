@@ -7,6 +7,7 @@
 #include "Snapshot/FrameCamera.h"
 
 #include "Globals.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/Switches.h"
 #include "State.h"
@@ -53,7 +54,6 @@ namespace SharedConstants
 		struct Store
 		{
 			std::shared_ptr<const Buffers> buffers;
-			bool failed = false;
 			// What the last Commit wrote, for CheckAfterRun.
 			std::array<std::vector<std::byte>, kBlocks> committed;
 			bool committedThisRun = false;
@@ -143,8 +143,6 @@ namespace SharedConstants
 
 			static void Record(const UploadBindings& a_bindings, const UploadFrame& a_frame, org::PassRecordContext& a_recording)
 			{
-				if (!a_frame.buffers)
-					return;
 				const auto region = a_frame.buffers->latches[a_frame.point]->At(a_recording.Run());
 				const auto source = region.buffer->GetAPIResource().GetHandle();
 				for (std::uint32_t i = 0; i < kBlocks; ++i)
@@ -202,19 +200,16 @@ namespace SharedConstants
 			a_recording.Index(a_bindings.permutation) };
 	}
 
-	bool Ensure()
+	void Make()
 	{
 		auto& state = Shared();
 		if (state.buffers)
-			return true;
-		if (state.failed)
-			return false;
-		auto* host = RenderGraphRuntime::Get().Host();
+			RenderGraph::Fatal("shared constants", "made twice");
 		auto* cs = globals::state;
-		if (!host || !RenderGraphRuntime::Get().IsActive() || !cs || !cs->featureDataBytes) {
-			logger::error("[ORG] Shared constants: not made at setup (render graph inactive, or FeatureData not sized)");
-			return false;
-		}
+		if (!RenderGraphRuntime::Get().Host() || !RenderGraphRuntime::Get().IsActive())
+			RenderGraph::Fatal("shared constants", "the render graph does not run at setup");
+		if (!cs || !cs->featureDataBytes)
+			RenderGraph::Fatal("shared constants", "FeatureData was not sized before the render graph's setup (State::SetupResources)");
 		try {
 			auto buffers = std::make_shared<Buffers>();
 			buffers->bytes = { static_cast<std::uint32_t>(sizeof(globals::game::frameBufferCached.data)),
@@ -241,11 +236,8 @@ namespace SharedConstants
 			logger::info("[ORG] Shared constants for graph passes: FrameBuffer {} B, SharedData {} B, FeatureData {} B, Permutation {} B",
 				state.buffers->bytes[kFrameBuffer], state.buffers->bytes[kSharedData], state.buffers->bytes[kFeatureData],
 				state.buffers->bytes[kPermutation]);
-			return true;
 		} catch (const std::exception& e) {
-			logger::error("[ORG] Shared constants could not be created: {}", e.what());
-			state.failed = true;
-			return false;
+			RenderGraph::Fatal("shared constants", fmt::format("the buffers could not be made: {}", e.what()));
 		}
 	}
 
@@ -257,25 +249,18 @@ namespace SharedConstants
 	void Register(org::RenderGraph& a_graph)
 	{
 		const auto& buffers = Shared().buffers;
-		if (!buffers)
-			return;
 		for (std::uint32_t i = 0; i < kBlocks; ++i)
 			a_graph.RegisterResource(org::ResourceIdentifier(kNames[i]), buffers->buffers[i]);
 	}
 
 	std::shared_ptr<org::RenderPass> MakeUploadPass(std::uint32_t a_point)
 	{
-		const auto& buffers = Shared().buffers;
-		if (!buffers || a_point >= kUploadPoints)
-			return nullptr;
-		return std::static_pointer_cast<org::RenderPass>(std::make_shared<UploadPass>(buffers, a_point));
+		return std::static_pointer_cast<org::RenderPass>(std::make_shared<UploadPass>(Shared().buffers, a_point));
 	}
 
 	void Commit(RenderGraph::Frame::SegmentId a_segment, std::uint32_t a_point)
 	{
 		auto& state = Shared();
-		if (!state.buffers || a_point >= kUploadPoints)
-			return;
 		const auto& buffers = *state.buffers;
 		// This run's own region, which nothing else reads.
 		const auto run = RenderGraphRuntime::Get().Host()->CurrentRun();

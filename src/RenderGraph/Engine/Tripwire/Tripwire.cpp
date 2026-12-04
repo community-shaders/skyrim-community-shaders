@@ -6,6 +6,7 @@
 
 #include "Globals.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Pipeline/StateConversion.h"
 #include "RenderGraph/Fatal.h"
 #include "Utils/Switches.h"
 #include "Utils/D3D.h"
@@ -23,6 +24,7 @@
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace RenderGraph::Engine::Tripwire
 {
@@ -1167,8 +1169,8 @@ namespace RenderGraph::Engine::Tripwire
 		}
 
 		/**
-		 * @name State descriptions stored as D3D11 stores them. Readers convert every target and face, so ignored parts must hold
-		 * defaults rather than the zeros the engine leaves.
+		 * @name State descriptions stored as D3D11 stores them. Readers convert every target and face, so parts the state ignores hold
+		 * D3D11's defaults rather than the zeros the engine leaves. A value the state uses is checked by Valid* first, as D3D11 does.
 		 */
 		/** @{ */
 		D3D11_BLEND_DESC NormalizedBlend(D3D11_BLEND_DESC a_desc)
@@ -1203,26 +1205,33 @@ namespace RenderGraph::Engine::Tripwire
 			return a_desc;
 		}
 
-		D3D11_RASTERIZER_DESC NormalizedRasterizer(D3D11_RASTERIZER_DESC a_desc)
-		{
-			if (!a_desc.FillMode)
-				a_desc.FillMode = D3D11_FILL_SOLID;
-			if (!a_desc.CullMode)
-				a_desc.CullMode = D3D11_CULL_BACK;
-			return a_desc;
-		}
-
 		D3D11_SAMPLER_DESC NormalizedSampler(D3D11_SAMPLER_DESC a_desc)
 		{
-			for (auto* address : { &a_desc.AddressU, &a_desc.AddressV, &a_desc.AddressW })
-				if (!*address)
-					*address = D3D11_TEXTURE_ADDRESS_CLAMP;
-			if (!a_desc.ComparisonFunc)
+			// D3D11_FILTER bits: comparison reduction 0x80. Other filters ignore the comparison function.
+			if ((static_cast<std::uint32_t>(a_desc.Filter) & 0x180) != 0x80 && !a_desc.ComparisonFunc)
 				a_desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
-			a_desc.MaxAnisotropy = (std::clamp)(a_desc.MaxAnisotropy, 1u, 16u);
+			a_desc.MaxAnisotropy = (std::max)(a_desc.MaxAnisotropy, 1u);
 			return a_desc;
 		}
 		/** @} */
+
+		/**
+		 * @brief D3D11's refusal of a state description: E_INVALIDARG and no object, as D3D11 gives the engine. Logged once per kind
+		 * and cause, since the engine does not report it.
+		 */
+		HRESULT RefuseState(const char* a_kind, const std::string& a_error, void** a_out)
+		{
+			static std::mutex lock;
+			static std::unordered_set<std::string> logged;
+			{
+				const std::lock_guard guard(lock);
+				if (logged.insert(fmt::format("{}: {}", a_kind, a_error)).second)
+					logger::error("[ORG native] the engine's {} was refused as D3D11 refuses it: {} is not a D3D11 value", a_kind, a_error);
+			}
+			if (a_out)
+				*a_out = nullptr;
+			return E_INVALIDARG;
+		}
 
 		std::span<const std::uint8_t> Bytes(const void* a_data, SIZE_T a_length)
 		{
@@ -1453,6 +1462,8 @@ namespace RenderGraph::Engine::Tripwire
 	{
 		TW_DEVICE_SITE(CreateDepthStencilState);
 		if (twNative && a_out && a_desc) {
+			if (std::string error; !::RenderGraph::Engine::Pipeline::ValidDepthStencil(*a_desc, error))
+				return RefuseState("depth stencil state", error, reinterpret_cast<void**>(a_out));
 			*a_out = ::RenderGraph::Engine::Tripwire::CreateDepthStencilState(NormalizedDepthStencil(*a_desc), NativeOptions("DepthStencilState")).detach();
 			return S_OK;
 		}
@@ -1463,7 +1474,9 @@ namespace RenderGraph::Engine::Tripwire
 	{
 		TW_DEVICE_SITE(CreateRasterizerState);
 		if (twNative && a_out && a_desc) {
-			*a_out = ::RenderGraph::Engine::Tripwire::CreateRasterizerState(NormalizedRasterizer(*a_desc), NativeOptions("RasterizerState")).detach();
+			if (std::string error; !::RenderGraph::Engine::Pipeline::ValidRasterizer(*a_desc, error))
+				return RefuseState("rasterizer state", error, reinterpret_cast<void**>(a_out));
+			*a_out = ::RenderGraph::Engine::Tripwire::CreateRasterizerState(*a_desc, NativeOptions("RasterizerState")).detach();
 			return S_OK;
 		}
 		TW_FORWARD_OR_FAIL(CreateRasterizerState, a_out, a_desc, a_out);
@@ -1473,6 +1486,8 @@ namespace RenderGraph::Engine::Tripwire
 	{
 		TW_DEVICE_SITE(CreateSamplerState);
 		if (twNative && a_out && a_desc) {
+			if (std::string error; !::RenderGraph::Engine::Pipeline::ValidSampler(*a_desc, error))
+				return RefuseState("sampler state", error, reinterpret_cast<void**>(a_out));
 			*a_out = ::RenderGraph::Engine::Tripwire::CreateSamplerState(NormalizedSampler(*a_desc), NativeOptions("SamplerState")).detach();
 			return S_OK;
 		}

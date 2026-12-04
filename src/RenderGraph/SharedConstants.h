@@ -42,10 +42,10 @@ namespace SharedConstants
 	Handles Index(const org::RecordingContext& a_recording, const Bindings& a_bindings);
 
 	/**
-	* @brief Setup, once (Engine::Setup), after the runtime initialized and CS sized FeatureData (State::SetupResources). Creates the
-	* buffers and the latch. False and logged when they cannot be made; their clients then fail to register.
+	* @brief Setup, once (Engine::Setup), after the runtime started and CS sized FeatureData (State::SetupResources). Makes the
+	* buffers and the latch blocks. Fatal when they cannot be made: graph passes read them, and graph mode has no path without them.
 	*/
-	bool Ensure();
+	void Make();
 
 	bool Ready();
 
@@ -56,7 +56,7 @@ namespace SharedConstants
 	inline constexpr std::uint32_t kUploadPoints = 21;
 
 	/**
-	 * @brief A pass that copies upload point a_point's latch region into the four buffers. Null for a point out of range.
+	 * @brief A pass that copies upload point a_point's latch region into the four buffers.
 	 * A declared segment has one before each step whose clients read the buffers, so each step reads the values its tap saw.
 	 */
 	std::shared_ptr<org::RenderPass> MakeUploadPass(std::uint32_t a_point = 0);

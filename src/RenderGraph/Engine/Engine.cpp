@@ -54,9 +54,8 @@ namespace RenderGraph::Engine
 	void Setup()
 	{
 		// The shared constants, before any client that reads them registers. CS sized FeatureData in State::SetupResources.
-		// Without them those clients fail to register.
 		if (RenderGraphRuntime::Get().IsActive())
-			(void)::SharedConstants::Ensure();
+			::SharedConstants::Make();
 		// Before any feature reads the targets: every engine target becomes a declared texture.
 		Targets::DeclareSet();
 		// Before any client adds a depth copy. Built with the setup batch.

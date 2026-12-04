@@ -3,6 +3,8 @@
 
 #include "RenderGraph/ShaderBindings.h"
 
+#include "RenderGraph/Engine/Pipeline/StateConversion.h"
+#include "RenderGraph/Fatal.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
 #include <OpenRenderGraph/GraphHost.h>
@@ -52,8 +54,10 @@ namespace ShaderBindings
 				return rhi::AddressMode::Border;
 			case D3D11_TEXTURE_ADDRESS_MIRROR_ONCE:
 				return rhi::AddressMode::MirrorOnce;
-			default:
+			case D3D11_TEXTURE_ADDRESS_CLAMP:
 				return rhi::AddressMode::Clamp;
+			default:
+				RenderGraph::Fatal("shader bindings", fmt::format("sampler address mode {} is not a D3D11 value", static_cast<int>(a_mode)));
 			}
 		};
 		rhi::SamplerDesc desc{};
@@ -68,8 +72,7 @@ namespace ShaderBindings
 		case 0x80:
 			desc.compareEnable = true;
 			desc.reduction = rhi::ReductionMode::Comparison;
-			// D3D11_COMPARISON_NEVER is 1 and rhi::CompareOp::Never is 0, in the same order.
-			desc.compareOp = static_cast<rhi::CompareOp>(std::clamp<int>(a_desc.ComparisonFunc, 1, 8) - 1);
+			desc.compareOp = RenderGraph::Engine::Pipeline::CompareFromD3D11(a_desc.ComparisonFunc);
 			break;
 		case 0x100:
 			desc.reduction = rhi::ReductionMode::Min;
@@ -105,18 +108,15 @@ namespace ShaderBindings
 	{
 		std::shared_ptr<org::runtime::IDescriptorService> retained;
 		auto* service = Service(retained);
-		if (!service) {
-			logger::warn("[ORG] A sampler was asked for without a descriptor service (no graph host)");
-			return {};
-		}
+		if (!service)
+			RenderGraph::Fatal("shader bindings", "a sampler was asked for without a descriptor service (the graph host does not run)");
 		try {
 			auto binding = service->CreateOwnedSampler(RenderGraphRuntime::Get().DeviceOwner(), a_desc);
 			if (!binding)
-				logger::error("[ORG] The backend could not create a sampler");
+				RenderGraph::Fatal("shader bindings", "the backend could not create a sampler");
 			return binding;
 		} catch (const std::exception& e) {
-			logger::error("[ORG] The backend could not create a sampler: {}", e.what());
-			return {};
+			RenderGraph::Fatal("shader bindings", fmt::format("the backend could not create a sampler: {}", e.what()));
 		}
 	}
 
@@ -131,10 +131,6 @@ namespace ShaderBindings
 		static auto* const cache = new std::array<CachedSampler, static_cast<std::size_t>(SamplerPreset::kCount)>();
 		static std::mutex cacheLock;
 		const auto index = static_cast<std::size_t>(a_preset);
-		if (index >= cache->size()) {
-			logger::error("[ORG] A sampler was asked for with an unknown preset {}", index);
-			return {};
-		}
 		const auto device = RenderGraphRuntime::Get().DeviceOwner();
 		if (!device)
 			return CreateSampler(SamplerDescOf(a_preset));
@@ -152,18 +148,15 @@ namespace ShaderBindings
 	{
 		std::shared_ptr<org::runtime::IDescriptorService> retained;
 		auto* service = Service(retained);
-		if (!service) {
-			logger::warn("[ORG] A shader resource view was asked for without a descriptor service (no graph host)");
-			return {};
-		}
+		if (!service)
+			RenderGraph::Fatal("shader bindings", "a shader resource view was asked for without a descriptor service (the graph host does not run)");
 		try {
 			auto binding = service->CreateOwnedShaderResourceView(RenderGraphRuntime::Get().DeviceOwner(), a_resource, std::move(a_owner), a_desc);
 			if (!binding)
-				logger::error("[ORG] The backend could not create a shader resource view");
+				RenderGraph::Fatal("shader bindings", "the backend could not create a shader resource view");
 			return binding;
 		} catch (const std::exception& e) {
-			logger::error("[ORG] The backend could not create a shader resource view: {}", e.what());
-			return {};
+			RenderGraph::Fatal("shader bindings", fmt::format("the backend could not create a shader resource view: {}", e.what()));
 		}
 	}
 }

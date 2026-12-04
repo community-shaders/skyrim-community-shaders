@@ -26,6 +26,7 @@
 #include "RenderGraph/GraphResources.h"
 #include "RenderGraph/DxvkImageImport.h"
 #include "RenderGraph/Engine/Engine.h"
+#include "RenderGraph/Mode.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Targets/EngineTargets.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
@@ -229,17 +230,6 @@ namespace
 		return epochs;
 	}
 
-	bool EnvDisabled()
-	{
-		return Switches::Off("CS_ORG");
-	}
-
-	// CS_ORG=features enables the interop device features without the graph, to separate their side effects.
-	bool EnvFeaturesOnly()
-	{
-		return Switches::Equals("CS_ORG", "features");
-	}
-
 	/**
 	* @brief A graph fault in graph mode ends the game. The engine's draws are withheld there and nothing else draws the frame.
 	* Outside graph mode (CS_ORG=0 or features, native D3D11, VR) the graph stays off and the game runs on D3D11.
@@ -292,9 +282,7 @@ namespace
 		const std::unique_ptr<AdoptedCommands> commands(static_cast<AdoptedCommands*>(a_user));
 		*commands->wrapper = rhi::vulkan::AdoptCommandBuffer(commands->device, a_commandBuffer, rhi::QueueKind::Graphics);
 		if (!*commands->wrapper) {
-			static std::atomic_flag logged;
-			if (!logged.test_and_set())
-				logger::error("[ORG] DXVK's command buffer could not be adopted; a client's commands are left out (logged once)");
+			FaultIsFatal("DXVK's command buffer could not be adopted for a client's commands");
 			return;
 		}
 		auto list = commands->wrapper->Get();
@@ -891,7 +879,6 @@ struct RenderGraphRuntime::Impl
 		std::vector<VkSemaphoreSubmitInfo> signals;
 	};
 	bool batching = false;
-	std::atomic<uint64_t> offThreadSubmits = 0;
 	std::vector<PendingSubmit> pendingSubmits;  // [0, pendingCount) in use; capacity kept across epochs
 	std::size_t pendingCount = 0;
 	std::vector<VkSubmitInfo2> pendingInfos;
@@ -1252,26 +1239,20 @@ struct RenderGraphRuntime::Impl
 	{
 		std::unique_ptr<StreamSegment> segment(static_cast<StreamSegment*>(a_user));
 		ZoneScopedN("CS.ORG.StreamSegment");
-		// Later segments run only after a failed one, so they are left undone too.
+		// DXVK records the segments in order, so another index here means an earlier one did not run.
 		if (segment->execution->ExecutedSegments() != segment->index) {
-			static std::atomic_flag logged;
-			if (!logged.test_and_set())
-				logger::error("[ORG] an in-stream epoch's segment ran out of order: it and the ones after it draw nothing");
+			FaultIsFatal(fmt::format("an in-stream epoch's segment {} ran after {} executed segments", segment->index, segment->execution->ExecutedSegments()));
 			return;
 		}
 		auto adopted = rhi::vulkan::AdoptCommandBuffer(segment->device, a_commandBuffer, rhi::QueueKind::Graphics);
 		if (!adopted) {
-			static std::atomic_flag logged;
-			if (!logged.test_and_set())
-				logger::error("[ORG] DXVK's command buffer could not be adopted: an in-stream epoch's segment draws nothing");
+			FaultIsFatal("DXVK's command buffer could not be adopted for an in-stream epoch's segment");
 			return;
 		}
 		try {
 			segment->execution->Execute(segment->index, adopted.Get());
 		} catch (const std::exception& e) {
-			static std::atomic_flag logged;
-			if (!logged.test_and_set())
-				logger::error("[ORG] an in-stream epoch's segment failed: {}", e.what());
+			FaultIsFatal(fmt::format("an in-stream epoch's segment failed ({})", e.what()));
 		}
 	}
 	// Render thread: opens an epoch's stream state, which the epoch's tickets carry. Returns the one it replaces.
@@ -1321,11 +1302,8 @@ struct RenderGraphRuntime::Impl
 			ZoneScopedN("CS.ORG.DeferredEpoch.WaitFinished");
 			finished = execution->WaitFinished();
 		}
-		if (!finished) {
-			static std::atomic_flag logged;
-			if (!logged.test_and_set())
-				logger::error("[ORG] {}: the submission thread failed this epoch's tickets; its segments are signalled unexecuted", epoch->label);
-		}
+		if (!finished)
+			FaultIsFatal(fmt::format("{}: the submission thread failed this epoch's tickets", epoch->label));
 		const bool execute = epoch->execute && finished;
 		// DXVK's CS thread is one thread: the scratch is reused across epochs.
 		thread_local std::vector<VkSemaphoreSubmitInfo> waits, signals;
@@ -1385,11 +1363,8 @@ struct RenderGraphRuntime::Impl
 						signals.push_back(point(converted.semaphore, converted.value));
 				}
 			}
-			if (!resolved) {
-				static std::atomic_flag logged;
-				if (!logged.test_and_set())
-					logger::error("[ORG] {}: a segment's signal is not on one of the host's timelines; it is left out", epoch->label);
-			}
+			if (!resolved)
+				FaultIsFatal(fmt::format("{}: a segment's signal is not on one of the host's timelines", epoch->label));
 			if (!execute || !resolved) {
 				(void)record(&NoCommands, nullptr, false, split, "segment signalled unexecuted");
 			} else if (epoch->recorded) {
@@ -1454,9 +1429,8 @@ struct RenderGraphRuntime::Impl
 	{
 		if (!externalOpen)
 			return;
-		static std::atomic_flag logged;
-		if (!logged.test_and_set())
-			logger::error("[ORG] {}: an external epoch was not emitted; its segments are signalled unexecuted at the next epoch", externalLabel);
+		// Every ExecuteExternalEpoch is followed by its EmitExternalEpoch before the next epoch.
+		FaultIsFatal(fmt::format("{}: an external epoch was not emitted before the next epoch", externalLabel));
 		RecordStreamEvent("external left open", externalLabel);
 		if (!CloseExternal(false, nullptr))
 			logger::error("[ORG] {}: DXVK rejected the epoch's commands", externalLabel);
@@ -1607,18 +1581,11 @@ struct RenderGraphRuntime::Impl
 			return VK_SUCCESS;
 		}
 
-		// Another thread. Let DXVK's stream reach the queue first to keep order, then submit under DXVK's queue lock.
-		// With async epochs only the render thread should submit, so this is counted.
-		if (self->offThreadSubmits.fetch_add(1, std::memory_order_relaxed) == 0)
-			logger::warn("[ORG] A graph submission came from a thread other than the render thread while epochs are async");
-		if (!self->WaitForStreamSubmissions(std::chrono::seconds(10))) {
-			logger::error("[ORG] Timed out waiting for queued render graph submissions");
-			return VK_TIMEOUT;
-		}
-		self->interop->LockSubmissionQueue();
-		const VkResult result = self->queueSubmit2(a_queue, 1, &a_submit, VK_NULL_HANDLE);
-		self->interop->ReleaseSubmissionQueue();
-		return result;
+		// Graphics work goes into DXVK's stream in its order, so only the thread that owns the stream submits it. From another thread
+		// it would either jump ahead of the stream or wait for it.
+		FaultIsFatal(fmt::format("a graphics-queue submission came from thread {}, not the render thread {}", ::GetCurrentThreadId(),
+			self->streamThread.load(std::memory_order_relaxed)));
+		return VK_ERROR_UNKNOWN;
 	}
 
 	static void OnDxvkTeardown(void*, VkDevice)
@@ -1636,7 +1603,8 @@ RenderGraphRuntime& RenderGraphRuntime::Get()
 
 void RenderGraphRuntime::RequestDeviceFeatures(HMODULE a_dxvkD3D11)
 {
-	if (EnvDisabled())
+	// CS_ORG=features requests the interop device features without the graph, to separate their side effects.
+	if (!RenderGraph::Mode::Graph() && !RenderGraph::Mode::OrgFeaturesOnly())
 		return;
 	// The shared table resolves the same module.
 	static_cast<void>(a_dxvkD3D11);
@@ -1708,18 +1676,11 @@ bool RenderGraphRuntime::Initialize()
 		return false;
 	};
 
-	if (EnvDisabled())
-		return disable("CS_ORG=0");
-	if (EnvFeaturesOnly())
-		return disable("CS_ORG=features (device features requested, graph not created)");
+	if (!RenderGraph::Mode::Graph())
+		return disable(fmt::format("the graphics mode is {}", RenderGraph::Mode::Name(RenderGraph::Mode::Current())));
 	// The frame's epochs come from Drawcall Limit Fix's schedule. The runtime has no orders of its own.
 	if (!frameConfigured)
 		return disable("Drawcall Limit Fix did not configure the frame's epochs (it did not install: CS_DCLF=0 or an unsupported game)");
-	// CS_ORG_NATIVE_BACKEND=d3d12 without native mode or a D3D12 build is an error, never a silent Vulkan fallback.
-	if (auto backendError = RenderGraph::Backend::RequestError(); !backendError.empty()) {
-		logger::critical("[ORG] {}", backendError);
-		return disable(std::move(backendError));
-	}
 	// CS_ORG_NATIVE=1 uses native mode's device and no DXVK. Epochs submit straight to its queues, with no stream or queue boundaries.
 	const bool native = RenderGraph::Engine::Native::Active();
 	if (!native && !DxvkLoader::IsLoaded())
@@ -2666,10 +2627,15 @@ void RenderGraphRuntime::WaitFramePace()
 	wait.semaphoreCount = 1;
 	wait.pSemaphores = &state.framePace;
 	wait.pValues = &target;
-	// Bounded so a lost signal cannot hang the game. The next frame waits again.
-	if (state.waitSemaphores(state.vkDevice, &wait, 0) != VK_TIMEOUT)
+	// The signal is on the queue, so the wait ends when the GPU gets there. A device that stops is a device loss here, and a
+	// GPU that never gets there stops the presents, which the hang watchdog reports.
+	VkResult waited = state.waitSemaphores(state.vkDevice, &wait, 0);
+	if (waited == VK_SUCCESS)
 		return;
-	(void)state.waitSemaphores(state.vkDevice, &wait, 250'000'000ull);
+	if (waited == VK_TIMEOUT)
+		waited = state.waitSemaphores(state.vkDevice, &wait, UINT64_MAX);
+	if (waited != VK_SUCCESS)
+		FaultIsFatal(fmt::format("the frame pace wait failed (VkResult {})", static_cast<int>(waited)));
 	++state.framePaceWaits;
 	state.framePaceWaited += static_cast<uint64_t>(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count());
 	if (state.framePaceWaits % 3000 == 0)
@@ -3297,15 +3263,9 @@ bool RenderGraphRuntime::EmitExternalCommands(void (*a_record)(void* a_user, VkC
 	if (!impl || !a_record)
 		return false;
 	// Native mode takes no Vulkan command buffers. EmitCommands records BasicRHI commands, and epoch work records inline at execution.
-	if (impl->native) {
-		static std::atomic_flag logged;
-		if (!logged.test_and_set())
-			logger::error(
-				"[ORG] native: EmitExternalCommands ('{}') takes Vulkan command buffers, which native mode has none of; use EmitCommands "
-				"(logged once)",
-				a_label ? a_label : "");
-		return false;
-	}
+	if (impl->native)
+		RenderGraph::Fatal("the render graph in native mode",
+			fmt::format("EmitExternalCommands ('{}') takes Vulkan command buffers, which native mode has none of; use EmitCommands", a_label ? a_label : ""));
 	// Stages whose commit point this is commit first.
 	FrameAnchors::BeforeGpuWork("external commands");
 	// DXVK copies the semaphores at the call: one scratch per calling thread (the render thread), reused.
@@ -3371,9 +3331,7 @@ bool RenderGraphRuntime::EmitCommands(void (*a_record)(void* a_user, rhi::Comman
 	for (const auto& point : std::span(a_signals, a_signalCount))
 		points.push_back(NativeTimelinePoint(point));
 	if (std::ranges::any_of(points, [](const ExternalCommandsWait& a_point) { return a_point.semaphore == nullptr; })) {
-		static std::atomic_flag logged;
-		if (!logged.test_and_set())
-			logger::error("[ORG] EmitCommands ('{}'): a wait or signal is not on one of the host's timelines; nothing emitted (logged once)", a_label ? a_label : "");
+		FaultIsFatal(fmt::format("EmitCommands ('{}'): a wait or signal is not on one of the host's timelines", a_label ? a_label : ""));
 		return false;
 	}
 	const std::span<const ExternalCommandsWait> waits(points.data(), a_waitCount), signals(points.data() + a_waitCount, a_signalCount);
