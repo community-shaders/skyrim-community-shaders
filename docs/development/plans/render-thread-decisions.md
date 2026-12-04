@@ -3115,3 +3115,9 @@ pushes until the user is back.
      (kSubtreeRetryFrames), then dropped and counted (back after 9 batches, 35 ms, in the test). New config bfb-player. Director
      merge a6fa50bca (defects-doc conflict: dropped the fixed entries). Merge check (targeted): build, non-unity build,
      native-vulkan and guest bfb-player (player drawn; looked at), native-vulkan stall-walk; passed.
+403. **defectdoc: the open defects list cleaned up (user request)** ([dclf-open-defects.md](../dclf-open-defects.md)). 925 ->
+     353 lines, about 93 -> 40 entries. Fixed entries are one line each with their decision number; five "built, not
+     confirmed" entries keep their open check; about 40 entries were removed with a one-line reason each in "Removed in the
+     2026-12-03 cleanup" (October crashes and hangs with no repeat, checks whose switches or tags are gone, D3D11-only items,
+     cold compiles after a settings change, the LLF local-shadow section that no longer holds); parity flags consolidated into
+     one "re-baseline the parity suite" entry. Docs only. Director merge 705935b49.
