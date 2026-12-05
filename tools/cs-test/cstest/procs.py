@@ -19,6 +19,8 @@ if IS_WINDOWS:
     _kernel32.OpenProcess.restype = wintypes.HANDLE
     _kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
     _kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    _kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    _kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
     _kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
     _kernel32.SetThreadExecutionState.restype = wintypes.DWORD
     _kernel32.SetThreadExecutionState.argtypes = (wintypes.DWORD,)
@@ -50,6 +52,8 @@ if IS_WINDOWS:
 
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 PROCESS_SET_INFORMATION = 0x0200
+SYNCHRONIZE = 0x00100000
+WAIT_TIMEOUT = 0x102
 ABOVE_NORMAL_PRIORITY_CLASS = 0x8000
 STILL_ACTIVE = 259
 WM_CLOSE = 0x0010
@@ -90,10 +94,18 @@ def image_of(pid):
 
 
 def alive(pid):
+    """Whether the process has not finished ending. A process that was told to end (TerminateProcess) already reports its exit
+    code while it is still torn down and still holds its files; it counts as alive until its process object is signaled."""
     if not pid:
         return False
     if not IS_WINDOWS:
         return False
+    handle = _kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, False, int(pid))
+    if handle:
+        try:
+            return _kernel32.WaitForSingleObject(handle, 0) == WAIT_TIMEOUT
+        finally:
+            _kernel32.CloseHandle(handle)
     handle = _kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
     if not handle:
         return False
@@ -322,9 +334,9 @@ def all_pids():
 
 
 def pids_of(exe):
-    """PIDs of running processes started from this exact file (a lab slot's SkyrimSE.exe)."""
+    """PIDs of processes started from this exact file (a lab slot's SkyrimSE.exe) that have not finished ending (alive)."""
     want = str(Path(exe)).lower()
-    return [pid for pid in all_pids() if (image_path(pid) or "").lower() == want]
+    return [pid for pid in all_pids() if (image_path(pid) or "").lower() == want and alive(pid)]
 
 
 _job = None

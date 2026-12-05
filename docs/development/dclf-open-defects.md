@@ -52,6 +52,8 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Lab runs compiled shaders again ("artifact invalid"): the cache merge skipped a pack the game still held open: decision TBD
+    (plans/cachefix.md).
 -   Skipping hook sites (DCLF exact-target calls, slots and detours, native StealthLights, SideEffects, RenderScene, WaterEffects,
     FaceTint, EngineJobs) stopped the game or left DCLF off on another plugin's hook: decision TBD (plans/chainhooks.md, chain2).
 -   IED's and Simple Dual Sheath's epilogue writes to actor 3D raced the lane tail with no read window; plugin hooks skipped with

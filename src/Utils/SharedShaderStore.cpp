@@ -67,10 +67,10 @@ namespace Util
 				logger::warn("Another game instance owns the shader cache: this one uses it but will not save its index");
 			if (persistent) {
 				const auto info = created->IndexInfo();
-				logger::info("Shader store opened: {} variants, {} artifacts, {} MB stored ({} MB before compression), {} packs, {} MB on disk, {} recovered, {} evicted, "
-							 "{} packs compacted ({} MB copied, {} MB freed). Index {:.1f} ms, packs {:.1f} ms, compaction {:.1f} ms.",
+				logger::info("Shader store opened: {} variants, {} artifacts, {} MB stored ({} MB before compression), {} packs, {} MB on disk, {} recovered, {} lost, "
+							 "{} orphan variants removed, {} evicted, {} packs compacted ({} MB copied, {} MB freed). Index {:.1f} ms, packs {:.1f} ms, compaction {:.1f} ms.",
 					info.variants, info.artifactsAtStart, info.storedBytes >> 20, info.rawBytes >> 20, info.packsAtStart, info.packBytesAtStart >> 20,
-					info.recoveredAtStart, info.artifactsEvicted, info.packsCompacted, info.compactedBytes >> 20, info.reclaimedBytes >> 20,
+					info.recoveredAtStart, info.droppedAtStart, info.orphanVariantsAtStart, info.artifactsEvicted, info.packsCompacted, info.compactedBytes >> 20, info.reclaimedBytes >> 20,
 					info.indexLoadMicroseconds / 1000.0, info.packScanMicroseconds / 1000.0, info.compactMicroseconds / 1000.0);
 				if (info.overCapBytes)
 					logger::warn("Shader store is {} MB over its size limit, because recent starts used all of it. Raise the limit in Advanced settings if you switch between builds or feature sets.", info.overCapBytes >> 20);
