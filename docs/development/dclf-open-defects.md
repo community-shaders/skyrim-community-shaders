@@ -13,6 +13,10 @@ wait on shader compiles after a settings change, which the cache design intends.
 
 These fixes are merged. Each still needs the check named.
 
+-   **Simulation lane on AE 1.7.104** (decision TBD, `plans/lane17104.md`). Sites, struct offsets, job lists and the rewritten
+    garbage job were compared in code only. **Check:** a 1.7.104 native run: `[Lane] installed` and `[Lane] tail:` lines, no gate
+    line, no fatal.
+
 -   **Native sun glare at the eave** (decision 379, `plans/sunglare.md`). Native and guest draw the sun and its glare, and
     graph occlusion counts are real. **Check:** `sun-glare`'s eave shot (partial occlusion); native's glare is a little dimmer
     there than D3D11's.
