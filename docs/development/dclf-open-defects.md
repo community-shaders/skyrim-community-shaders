@@ -243,7 +243,18 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
     attached graph. Not memory, barriers (sync scope, or a global barrier at every list), the copy queue, frees (3 s graveyard of
     resources and heaps), descriptor or view-ref reuse (3 s quarantine), retired graphs, timelines destroyed while waited on,
     stable-run latch writes, the arena's lanes, or undeclared D3D11-view reads (each A/B'd). DRED gives nothing on AMD. Vulkan
-    never does it. Details: `plans/crash6600.md`, `plans/d3d12rm.md`.
+    never does it. Lead d3d12rm2: running each command list alone with a CPU wait after it passes 3 of 3 runs. A 4 ms sleep
+    before each submission, or a CPU wait after each submission, helps in part. Several other changes still lose the device:
+    - one call per list without a wait;
+    - cross-queue serialization;
+    - simultaneous-access textures;
+    - zeroed heaps;
+    - 2 s holds on every descriptor manager release;
+    - first-use barriers that wait for everything;
+    - leased or stable runs' LatchBlock writes after the submit (none happen).
+
+    So it is a race with the GPU running close behind the CPU. The likeliest cause left is a host write the GPU reaches first,
+    outside LatchBlock. Details: `plans/crash6600.md`, `plans/d3d12rm.md`, `plans/d3d12rm2.md`.
 -   **RX 6600: native Vulkan device loss at the world's first frame after a mixed cold precompile, a read at 0x10000b000**
     (`plans/vkloss.md`, run `1205-052835-...-d3d12val-vk1`). The address is the descriptor-buffer range's bottom + 1408 x 32:
     a zero set-0 offset. The rebuilt sl.fsr.dll is ruled out, and the CPU-side unbound-heaps check never fired. Likely
