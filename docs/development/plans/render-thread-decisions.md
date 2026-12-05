@@ -3354,3 +3354,17 @@ pushes until the user is back.
      manifest is next). FrameCamera::WorldToScreen, the depth table from DxgiFormats, FollowJumps/ModuleAt/OwnModule/InModule
      in CodeCheck.h (ImageSpace and DCLF HookSites), EngineZones on Util::Runtime. Lead: 13 runs across three modes and the
      touched features. Merge 3886975ec. Merge check (compile-only, user: refactors are compile-checked): build, non-unity build.
+426. **ImageSpace restructure** (lead imagespace; cleanrg survey batch 8). The order-dependent .inl chain is split into
+     translation units with headers (Core, NativeSteps, Draws, Hooks, Steps and the World/Chain/Start/Menu step groups,
+     NativePost with LensFlares/Screenshots/NativeWorld/NativeStart). StepKeys.h has one encoder per step variant and
+     HdrStepOf is the one HDR key for the world chain and menu scenes (MenuHdrKey gone). StepSource is the one place native
+     and captured steps differ, with ArmedStep clearing every per-step switch. BuildChainSteps and BuildWorldSteps are
+     named Add steps plus Register. No behaviour change (pass counts unchanged; one native-vulkan quick smoke run). The
+     engine-path fallback for families another mod hooks is unchanged. Merge e05201c92.
+427. **Scene walks investigated; camera helpers into FrameCamera** (lead scenewalks; user: the lane can be absent on AE
+     1.7.104 or with plugins hooking Main::Update, and native must keep working there). S7's roots can come from an SWF call
+     hook on the animated-reference test (AE 19384 / SE 18972) without the lane; S6 and the stealth NPC sum need per-actor
+     values. User chose option a (actor records published without the lane), deferred until after the next test release;
+     plans/scenewalks.md. Moved: StoreTransposed (FrameCamera, DCLF ShadowCameras, precipitation occlusion), EyesOf, a raw
+     WorldToScreen (DCLF SunCamera's copy removed), kJumpDistance. D3D12 handle types: plan only. Merge 2f5712beb.
+     Merge check for 426-427 (compile-only, user: refactors are compile-checked): build, non-unity build.
