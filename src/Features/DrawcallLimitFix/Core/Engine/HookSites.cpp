@@ -34,11 +34,7 @@ namespace DCLF::HookSites
 		using ::RenderGraph::Engine::CodeCheck::ModuleAt;
 
 		// In the game's .text, so an engine function and not another module's hook.
-		bool InGame(std::uintptr_t a_address)
-		{
-			const auto text = REL::Module::get().segment(REL::Segment::textx);
-			return a_address >= text.address() && a_address < text.address() + text.size();
-		}
+		bool InGame(std::uintptr_t a_address) { return ::RenderGraph::Engine::CodeCheck::InGameCode(a_address); }
 
 		// Community Shaders' own code. Its hooks are not another plugin's.
 		bool Own(std::uintptr_t a_address)
@@ -429,18 +425,7 @@ namespace DCLF::HookSites
 		return ::RenderGraph::Engine::CodeCheck::FollowJumps(a_address);
 	}
 
-	std::string ModuleOf(std::uintptr_t a_address)
-	{
-		a_address = Resolve(a_address);
-		HMODULE module = ModuleAt(a_address);
-		char path[MAX_PATH]{};
-		if (module && GetModuleFileNameA(module, path, MAX_PATH)) {
-			const std::string_view name(path);
-			const auto cut = name.find_last_of("\\/");
-			return std::string(cut == std::string_view::npos ? name : name.substr(cut + 1));
-		}
-		return fmt::format("{:#x} (no module)", a_address);
-	}
+	std::string ModuleOf(std::uintptr_t a_address) { return ::RenderGraph::Engine::CodeCheck::ModuleName(a_address); }
 
 	std::string BranchTargetModule(std::uintptr_t a_site) { return ModuleOf(BranchTarget(a_site)); }
 }

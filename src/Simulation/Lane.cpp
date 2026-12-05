@@ -122,10 +122,16 @@ namespace Simulation::Lane
 			return REL::Module::IsAE() ? REL::ID(a_aeFn).address() + a_aeOff : REL::ID(a_seFn).address() + a_seOff;
 		}
 
-		/** @brief Fatal unless the byte at a_site is a_op (CodeCheck's policy). */
+		/**
+		* @brief A lane site's check before its thunk goes in. A call may go to the engine or to another plugin's hook, which the thunk
+		* calls through (CodeCheck::RequireChainedCall). A jump's thunk takes whatever target it holds.
+		*/
 		void Opcode(std::uintptr_t a_site, std::uint8_t a_op, const char* a_name)
 		{
-			RenderGraph::Engine::CodeCheck::RequireOpcode("simulation lane", a_name, a_site, a_op);
+			if (a_op == 0xE8)
+				RenderGraph::Engine::CodeCheck::RequireChainedCall("simulation lane", a_name, a_site);
+			else
+				RenderGraph::Engine::CodeCheck::RequireOpcode("simulation lane", a_name, a_site, a_op);
 		}
 
 		void LogWindow()
@@ -661,7 +667,23 @@ namespace Simulation::Lane
 				return c;
 			}
 
-			/** @brief Finds every read and checks the counts (fatal on a mismatch), then patches. Plugin load, main thread. */
+			/**
+			* @brief Another plugin's patch in a function whose reads differ in count: a jump from its entry, or a call or jump inside the
+			* scanned range, to another module's code. 0 when there is none, which makes the difference a real mismatch.
+			*/
+			std::uintptr_t ForeignPatch(std::uintptr_t a_start, std::uint32_t a_limit)
+			{
+				namespace Check = RenderGraph::Engine::CodeCheck;
+				if (Check::StartsWithHook(a_start) && !Check::InModule(Check::FollowJumps(a_start), Check::OwnModule()))
+					return a_start;
+				return Check::ForeignBranchIn(a_start, a_start + a_limit);
+			}
+
+			/**
+			* @brief Finds every read and checks the counts, then patches. A count that differs where another plugin patched the function
+			* leaves the tail unoverlapped (a frame-delta read) or turns async off (a time read of the async step); without such a patch it
+			* is fatal. Plugin load, main thread.
+			*/
 			bool PatchReads(const void* a_delta, const void* a_anim, const void* a_havok, const void* a_step, const void* a_stepSize)
 			{
 				struct Found
@@ -688,11 +710,19 @@ namespace Simulation::Lane
 							++count;
 							off += length - 1;
 						}
-					if (count != site.expected)
-						RenderGraph::Fatal("simulation lane", fmt::format("function {} at {:#x} has {} reads of its frame-delta global, not {}; another plugin may have patched it",
-																  REL::Module::IsAE() ? site.ae : site.se, RenderGraph::Engine::CodeCheck::Offset(start), count, site.expected));
+					if (count != site.expected) {
+						const auto id = REL::Module::IsAE() ? site.ae : site.se;
+						if (const auto patch = ForeignPatch(start, site.limit)) {
+							logger::warn("[Lane] tail: function {} has {} reads of its frame-delta global, not {}: {} patched it at +{:#x}; the lane step is joined inside the lane pass",
+								id, count, site.expected, RenderGraph::Engine::CodeCheck::ModuleName(patch == start ? start : RenderGraph::Engine::CodeCheck::BranchTarget(patch)), patch - start);
+							return false;
+						}
+						RenderGraph::Fatal("simulation lane", fmt::format("function {} at {:#x} has {} reads of its frame-delta global, not {}, and no plugin's hook is in it; this is not the engine's code",
+																  id, RenderGraph::Engine::CodeCheck::Offset(start), count, site.expected));
+					}
 				}
 				if (g_async) {
+					const auto before = found.size();
 					for (const auto& site : kAsyncReadSites) {
 						const auto start = REL::RelocationID(site.se, site.ae).address();
 						const auto limit = REL::Module::IsAE() ? site.limitAe : site.limitSe;
@@ -705,10 +735,20 @@ namespace Simulation::Lane
 								++count;
 								off += length - 1;
 							}
-						if (count != expected)
-							RenderGraph::Fatal("simulation lane", fmt::format("function {} at {:#x} has {} reads of its time global, not {}; another plugin may have patched it",
-																	  REL::Module::IsAE() ? site.ae : site.se, RenderGraph::Engine::CodeCheck::Offset(start), count, expected));
+						if (count != expected) {
+							const auto id = REL::Module::IsAE() ? site.ae : site.se;
+							if (const auto patch = ForeignPatch(start, limit)) {
+								logger::warn("[Lane] tail: function {} has {} reads of its time global, not {}: {} patched it at +{:#x}; async acts as queue", id, count, expected,
+									RenderGraph::Engine::CodeCheck::ModuleName(patch == start ? start : RenderGraph::Engine::CodeCheck::BranchTarget(patch)), patch - start);
+								g_async = false;
+								break;
+							}
+							RenderGraph::Fatal("simulation lane", fmt::format("function {} at {:#x} has {} reads of its time global, not {}, and no plugin's hook is in it; this is not the engine's code",
+																	  id, RenderGraph::Engine::CodeCheck::Offset(start), count, expected));
+						}
 					}
+					if (!g_async)
+						found.resize(before);
 				}
 				static SKSE::Trampoline trampoline("CS simulation lane tail");
 				trampoline.create(found.size() * 96);
@@ -1519,35 +1559,47 @@ namespace Simulation::Lane
 					logger::info("[Lane] tail: not native; the lane step is joined inside the lane pass (the engine's render reads what lists 5-7 write)");
 					return false;
 				}
-				// The Havok world's frame delta: SetFrameDelta (SE 76017 / AE 77850) starts movaps xmm3,xmm0; xorps xmm2,xmm2; movss [rip+d],xmm3.
+				namespace Check = RenderGraph::Engine::CodeCheck;
+				// The Havok world's frame delta: the global SetFrameDelta (SE 76017 / AE 77850) stores first. Its code starts movaps xmm3,xmm0;
+				// xorps xmm2,xmm2; movss [rip+d],xmm3. A plugin's detour there moved those bytes, so the tail is not overlapped.
 				const auto setFrameDelta = REL::RelocationID(76017, 77850).address();
 				static constexpr std::uint8_t kHead[] = { 0x0F, 0x28, 0xD8, 0x0F, 0x57, 0xD2, 0xF3, 0x0F, 0x11, 0x1D };
-				RenderGraph::Engine::CodeCheck::RequireBytes("simulation lane", "bhkWorld::SetFrameDelta", setFrameDelta, kHead);
+				if (std::memcmp(reinterpret_cast<const void*>(setFrameDelta), kHead, sizeof(kHead)) != 0 && Check::StartsWithHook(setFrameDelta)) {
+					logger::warn("[Lane] tail: bhkWorld::SetFrameDelta is hooked by {}; the lane step is joined inside the lane pass", Check::ModuleName(setFrameDelta));
+					return false;
+				}
+				Check::RequireBytes("simulation lane", "bhkWorld::SetFrameDelta", setFrameDelta, kHead);
 				g_havokFrameDelta = reinterpret_cast<float*>(setFrameDelta + 14 + *reinterpret_cast<const std::int32_t*>(setFrameDelta + 10));
-				// Every call site first.
+				// Every call site first. Each thunk calls whatever its call held: the engine's function or another plugin's hook.
 				const auto at = [](int a_seFn, std::ptrdiff_t a_seOff, int a_aeFn, std::ptrdiff_t a_aeOff) { return At(a_seFn, a_seOff, a_aeFn, a_aeOff); };
 				const auto reset = a_mainUpdate + REL::Relocate(0x1E, 0x3E);
 				const auto uiGate = a_mainUpdate + REL::Relocate(0x5BA, 0xA7A);
 				const auto nrsLists = at(38133, 0x177, 39089, 0x18F);
 				const auto nrsPostAi = at(38133, 0x1C5, 39089, 0x1DD);
 				const auto housekeeping = a_mainUpdate + REL::Relocate(0x44E, 0x7F6);
-				namespace Check = RenderGraph::Engine::CodeCheck;
-				Check::RequireCall("simulation lane", "Main::Update's stage reset", reset, REL::RelocationID(68163, 69510).address());
-				Check::RequireCall("simulation lane", "Main::Update's UI gate", uiGate, REL::RelocationID(34551, 35406).address());
-				Check::RequireCall("simulation lane", "Non render-safe AI's lists", nrsLists, REL::RelocationID(40370, 41384).address());
-				Check::RequireCall("simulation lane", "Non render-safe AI's post AI", nrsPostAi, REL::RelocationID(35586, 36592).address());
-				Check::RequireOpcode("simulation lane", "Main::Update's housekeeping", housekeeping, 0xE8);
+				Check::RequireChainedCall("simulation lane", "Main::Update's stage reset", reset, REL::RelocationID(68163, 69510).address());
+				Check::RequireChainedCall("simulation lane", "Main::Update's UI gate", uiGate, REL::RelocationID(34551, 35406).address());
+				Check::RequireChainedCall("simulation lane", "Non render-safe AI's lists", nrsLists, REL::RelocationID(40370, 41384).address());
+				Check::RequireChainedCall("simulation lane", "Non render-safe AI's post AI", nrsPostAi, REL::RelocationID(35586, 36592).address());
+				Check::RequireChainedCall("simulation lane", "Main::Update's housekeeping", housekeeping, REL::RelocationID(35568, 36567).address());
 				// Async (havokasync.md) needs Main::Update's TexcoordOffset flip (SE +0x210 / AE +0x227, `xor dword [rip+d], 1` under the
 				// unpaused test) to be CS's: the tail's controllers pick the buffer to write from the index, beside the passes that flip it.
+				// A plugin's patch over it keeps the flip the engine's, and async acts as queue.
 				g_async = Physics::QueueOn();
 				const auto flip = a_mainUpdate + REL::Relocate(0x210, 0x227);
 				if (g_async) {
 					const auto* b = reinterpret_cast<const std::uint8_t*>(flip);
 					const auto target = flip + 7 + *reinterpret_cast<const std::int32_t*>(flip + 2);
 					if (b[0] != 0x83 || b[1] != 0x35 || b[6] != 0x01 ||
-						target != reinterpret_cast<std::uintptr_t>(&RE::BSShaderManager::State::GetSingleton().textureTransformCurrentBuffer))
-						RenderGraph::Fatal("simulation lane", fmt::format("Main::Update's texture transform flip at {:#x} is not the engine's code; another plugin may have patched it",
-																  RenderGraph::Engine::CodeCheck::Offset(flip)));
+						target != reinterpret_cast<std::uintptr_t>(&RE::BSShaderManager::State::GetSingleton().textureTransformCurrentBuffer)) {
+						if (const auto patch = Check::ForeignBranchIn(flip - 4, flip + 7)) {
+							logger::warn("[Lane] tail: Main::Update's texture transform flip at {:#x} is patched by {}; async acts as queue", Check::Offset(flip),
+								Check::ModuleName(Check::BranchTarget(patch)));
+							g_async = false;
+						} else
+							RenderGraph::Fatal("simulation lane", fmt::format("Main::Update's texture transform flip at {:#x} is not the engine's code and no plugin's hook covers it",
+																	  Check::Offset(flip)));
+					}
 				}
 				// The step time is SetFrameDelta's other store, just below the frame delta (AE 0x14202c688 / 0x14202c68c, SE 0x141e083a8 / ac),
 				// and the psi-step size just above it (AE 0x14202c690, SE 0x141e083b0).
@@ -1557,7 +1609,8 @@ namespace Simulation::Lane
 				stl::write_thunk_call<UiPumpGate>(uiGate);
 				stl::write_thunk_call<NrsProcessLists>(nrsLists);
 				stl::write_thunk_call<NrsPostAi>(nrsPostAi);
-				g_housekeepingCase = FindHousekeepingCase(housekeeping + 5 + *reinterpret_cast<const std::int32_t*>(housekeeping + 1));
+				// The engine's round robin, which a plugin's hook at the call site calls on to.
+				g_housekeepingCase = FindHousekeepingCase(REL::RelocationID(35568, 36567).address());
 				if (!g_housekeepingCase)
 					logger::warn("[Lane] tail: the housekeeping round robin's case counter was not found; its FaceGen case runs beside the tail");
 				stl::write_thunk_call<Housekeeping>(housekeeping);
@@ -2105,6 +2158,52 @@ namespace Simulation::Lane
 		return g_npcGeneration;
 	}
 
+#if !defined(CS_RELEASE_PROFILE)
+	/**
+	* @brief CS_TEST_CHAIN_HOOK=1: a stand-in for another plugin's call-site hooks, written before the lane's own. It hooks Main::Update's
+	* stage reset (a tail site, native) and its temp effects call (a lane site, every mode) and counts its calls; the lane's thunks
+	* must call through it. Test builds only.
+	*/
+	namespace ChainTest
+	{
+		std::atomic<std::uint64_t> g_resets{ 0 }, g_tempEffects{ 0 };
+
+		struct StageReset
+		{
+			static void thunk(void* a_stages)
+			{
+				g_resets.fetch_add(1, std::memory_order_relaxed);
+				func(a_stages);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		struct TempEffects
+		{
+			static void thunk(void* a_this, float a_delta)
+			{
+				g_tempEffects.fetch_add(1, std::memory_order_relaxed);
+				func(a_this, a_delta);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		void Install()
+		{
+			if (!Switches::On("CS_TEST_CHAIN_HOOK"))
+				return;
+			const auto mainUpdate = REL::RelocationID(35565, 36564).address();
+			stl::write_thunk_call<StageReset>(mainUpdate + REL::Relocate(0x1E, 0x3E));
+			stl::write_thunk_call<TempEffects>(mainUpdate + REL::Relocate(0x53C, 0x8E6));
+			logger::info("[Lane] chain test: test hooks on Main::Update's stage reset and temp effects calls, before the lane's");
+			::Testing::RegisterExitReport([] {
+				logger::info("[Lane] chain test: the stage reset hook ran {} times, the temp effects hook {} times; lane totals: {} passes, {} lane steps, {} main-only",
+					g_resets.load(), g_tempEffects.load(), g_totalPasses.load(), g_totalLane.load(), g_totalMainOnly.load());
+			});
+		}
+	}
+#endif
+
 	void Install()
 	{
 		g_delta = reinterpret_cast<float*>(REL::RelocationID(523660, 410199).address());
@@ -2117,6 +2216,9 @@ namespace Simulation::Lane
 			logger::info("[Lane] runtime {} is not AE 1.6.1170 or SE 1.5.97: the lane stays in lockstep", REL::Module::get().version().string());
 			return;
 		}
+#if !defined(CS_RELEASE_PROFILE)
+		ChainTest::Install();
+#endif
 
 		struct Site
 		{
