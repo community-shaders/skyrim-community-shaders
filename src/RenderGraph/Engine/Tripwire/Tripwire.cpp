@@ -717,7 +717,16 @@ namespace RenderGraph::Engine::Tripwire
 		{
 			const auto forward = [&](auto* a_object) { return a_object->SetPrivateData(a_guid, a_size, a_data); };
 			if (IsDebugName(a_guid)) {
-				a_core.SetName(a_data ? std::string(static_cast<const char*>(a_data), strnlen(static_cast<const char*>(a_data), a_size)) : std::string());
+				std::string name = a_data ? std::string(static_cast<const char*>(a_data), strnlen(static_cast<const char*>(a_data), a_size)) : std::string();
+				// A native texture gets the name too, so memory dumps and captures name what made it. Views share their texture's
+				// owner, so only a texture's own name is passed on.
+				const bool texture = a_core.kind == Kind::Texture1D || a_core.kind == Kind::Texture2D || a_core.kind == Kind::Texture3D;
+				if (texture && !a_core.Wrapped() && !name.empty()) {
+					const auto* services = Detail::nativeServices.load(std::memory_order_acquire);
+					if (const auto owner = a_core.Owner(); owner && services && services->nameResource)
+						services->nameResource(owner.get(), name);
+				}
+				a_core.SetName(std::move(name));
 				if (a_core.Wrapped())
 					OnWrapped(a_core, forward);
 				return S_OK;

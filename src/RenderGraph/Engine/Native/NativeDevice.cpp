@@ -479,6 +479,7 @@ namespace RenderGraph::Engine::Native
 		services.createTexture2D = &CreateTexture2D;
 		services.createTexture3D = &CreateTexture3D;
 		services.createBuffer = &CreateBuffer;
+		services.nameResource = &NameResource;
 		services.queryDxgiDevice = &QueryDxgiDevice;
 		services.present = &SwapChainPresent;
 		services.getBuffer = &SwapChainGetBuffer;

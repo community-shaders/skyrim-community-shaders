@@ -880,6 +880,7 @@ namespace RenderGraph::Engine::Native
 		HRESULT CreateTexture2D(const D3D11_TEXTURE2D_DESC& a_desc, const D3D11_SUBRESOURCE_DATA* a_data, ID3D11Texture2D** a_out);
 		HRESULT CreateTexture3D(const D3D11_TEXTURE3D_DESC& a_desc, const D3D11_SUBRESOURCE_DATA* a_data, ID3D11Texture3D** a_out);
 		HRESULT CreateBuffer(const D3D11_BUFFER_DESC& a_desc, const D3D11_SUBRESOURCE_DATA* a_data, ID3D11Buffer** a_out);
+		void NameResource(const void* a_owner, const std::string& a_name);
 
 		// Defined in NativeDeviceContext.cpp.
 		HRESULT CheckFormatSupport(DXGI_FORMAT a_format, UINT* a_support);
