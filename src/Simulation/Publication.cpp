@@ -35,7 +35,7 @@ namespace Simulation::Publication
 			return mode;
 		}
 
-		// Cleared at install when the lane cannot seal steps (AE 1.7.104, or Main::Update's sites patched by another plugin).
+		// Cleared at install when the lane cannot seal steps (an unchecked runtime, or Main::Update's sites patched by another plugin).
 		std::atomic<bool> g_usable{ true };
 
 		std::array<Hooks, kFamilies> g_hooks{};

@@ -95,7 +95,7 @@ namespace Snapshot::CopyGroup
 
 		/**
 		* @brief The gate: the engine's later writers wait for the update's group (native: stages 5-9 at its end; guest: stage 5 held), and the
-		* update's end joins it. Only where the simulation publication does not run (the lane is not installed: AE 1.7.104, or Main::Update's
+		* update's end joins it. Only where the simulation publication does not run (the lane is not installed: an unchecked runtime, or Main::Update's
 		* sites patched by another plugin), since there the members read the engine. With the publication the members read it instead.
 		*/
 		bool Gated()

@@ -4,6 +4,7 @@
 #include "Simulation/Lane.h"
 #include "Simulation/Physics.h"
 #include "Testing/Testing.h"
+#include "Utils/VersionedRelocation.h"
 
 #include <atomic>
 
@@ -76,7 +77,7 @@ namespace Compat::Precision
 	{
 		if (!Compat::IsLoaded(Mod::Precision))
 			return true;
-		const auto update = REL::RelocationID(35565, 36564).address() + REL::Relocate(0x748, 0xC26);
+		const auto update = REL::RelocationID(35565, 36564).address() + Util::VersionedRelocation::Select(0x748, 0xC26, 0xC38);
 		const auto hitJobs = REL::RelocationID(38112, 39068).address() + REL::Relocate(0x104, 0xFC);
 		if (!PluginCall(update) || !PluginCall(hitJobs)) {
 			logger::warn("[Compat] Precision: its calls in Main::Update and the Ragdoll post physics job are not where 2.0.6 puts them; async acts as queue");

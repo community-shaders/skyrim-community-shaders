@@ -18,6 +18,7 @@
 #include "Utils/FrameTiming.h"
 #include "Utils/AtomicStats.h"
 #include "Utils/Runtime.h"
+#include "Utils/VersionedRelocation.h"
 
 #include <algorithm>
 #include <array>
@@ -116,10 +117,16 @@ namespace Simulation::Lane
 			return reinterpret_cast<T>(REL::RelocationID(a_se, a_ae).address());
 		}
 
-		/** @brief A call or jump site: SE function id and offset, AE function id and offset. */
+		/** @brief A call or jump site: SE function id and offset, AE function id and offset (the same on AE 1.6.1170 and 1.7.104). */
 		std::uintptr_t At(int a_seFn, std::ptrdiff_t a_seOff, int a_aeFn, std::ptrdiff_t a_aeOff)
 		{
 			return REL::Module::IsAE() ? REL::ID(a_aeFn).address() + a_aeOff : REL::ID(a_seFn).address() + a_seOff;
+		}
+
+		/** @brief A site in Main::Update (SE 35565, AE 36564) by its SE, AE 1.6.1170 and AE 1.7.104 offsets (lane17104.md). */
+		std::uintptr_t InMainUpdate(std::ptrdiff_t a_se, std::ptrdiff_t a_ae, std::ptrdiff_t a_ae17)
+		{
+			return REL::RelocationID(35565, 36564).address() + Util::VersionedRelocation::Select(a_se, a_ae, a_ae17);
 		}
 
 		/**
@@ -274,7 +281,7 @@ namespace Simulation::Lane
 		// waits for the writers in flight. The tail's reads of the frame-delta globals go to the lane step's copies.
 		namespace Tail
 		{
-			bool g_available = false;                  // the hooks are in (native, AE 1.6.1170 or SE 1.5.97)
+			bool g_available = false;                  // the hooks are in (native)
 			std::atomic<bool> g_step{ false };         // the running lane step is overlapped: the job stubs defer, list 4's end waits
 			std::atomic<bool> g_outstanding{ false };  // lists 5-7 run beside the main thread
 			std::atomic<std::uint32_t> g_list4Done{ 0 }, g_headDone{ 0 };
@@ -479,8 +486,8 @@ namespace Simulation::Lane
 			enum class WindowSite : std::uint32_t
 			{
 				Entry,        // Main::Update's entry to its stage reset: CBPC's bone writes
-				TempEffects,  // the temp effects call (AE +0x8E6) to the capture: HDT-SMP's bone writes at +0x9DC come before the capture
-				Epilogue      // Main::Update's last call (AE +0xC37) to its return: IED's and SDS's actor 3D writes at the epilogue (AE +0xC3C)
+				TempEffects,  // the temp effects call (AE +0x8E6, 1.7.104 +0x8F8) to the capture: HDT-SMP's bone writes at +0x9DC come before the capture
+				Epilogue      // Main::Update's last call (AE +0xC37, 1.7.104 +0xC49) to its return: IED's and SDS's actor 3D writes at the epilogue (+0xC3C, +0xC4E)
 			};
 			constexpr const char* kSiteNames[] = { "entry", "temp effects", "epilogue" };
 
@@ -968,6 +975,11 @@ namespace Simulation::Lane
 			* @brief A job of lists 5-7 that does not run beside the main thread in an overlapped step: the head jobs (Garbage, Ref movement,
 			* Havok reset) ran on the main thread at list 4's end, Poll controls is the main thread's every pass, and the rest wait for the
 			* join. Host threads.
+			*
+			* Some jobs set the calling thread's render-unsafe bit (TLS +0x688) in the engine's mask around their body, then put it back as
+			* it was: Post process and IO on every runtime, and Garbage on AE 1.7.104. On the main thread that is the main thread's bit.
+			* Only the main thread clears that bit (native: the seal's SideEffects::AfterGroup, before the frame-job wait), so the put-back
+			* never races a clear. While such a job runs, other threads queue their scene changes, as beside a job thread in vanilla.
 			*/
 			template <Job J>
 			struct JobStub
@@ -1143,15 +1155,18 @@ namespace Simulation::Lane
 				return *reinterpret_cast<const std::uint32_t*>(reinterpret_cast<std::uintptr_t>(manager) + REL::Relocate(0x3C0, 0x408)) != 0;
 			}
 
-			/** @brief The player's queued move (queuedTargetLoc.isValid) or go-to-jail flag, which ProcessQueuedMove acts on. */
+			/**
+			* @brief The player's queued move (queuedTargetLoc.isValid) or go-to-jail flag, which ProcessQueuedMove (AE 40438)
+			* acts on. PlayerCharacter grew by 8 bytes before them on AE 1.7.104.
+			*/
 			bool MoveQueued()
 			{
 				const auto* player = RE::PlayerCharacter::GetSingleton();
 				if (!player)
 					return false;
 				const auto base = reinterpret_cast<std::uintptr_t>(player);
-				return *reinterpret_cast<const std::uint8_t*>(base + REL::Relocate(0x682, 0x68A)) != 0 ||
-				       (*reinterpret_cast<const std::uint8_t*>(base + REL::Relocate(0xBDC, 0xBE4)) & 0x40) != 0;
+				return *reinterpret_cast<const std::uint8_t*>(base + Util::VersionedRelocation::Select(0x682, 0x68A, 0x692)) != 0 ||
+				       (*reinterpret_cast<const std::uint8_t*>(base + Util::VersionedRelocation::Select(0xBDC, 0xBE4, 0xBEC)) & 0x40) != 0;
 			}
 
 			/**
@@ -1639,16 +1654,16 @@ namespace Simulation::Lane
 				// Every call site first. Each thunk calls whatever its call held: the engine's function or another plugin's hook.
 				const auto at = [](int a_seFn, std::ptrdiff_t a_seOff, int a_aeFn, std::ptrdiff_t a_aeOff) { return At(a_seFn, a_seOff, a_aeFn, a_aeOff); };
 				const auto reset = a_mainUpdate + REL::Relocate(0x1E, 0x3E);
-				const auto uiGate = a_mainUpdate + REL::Relocate(0x5BA, 0xA7A);
+				const auto uiGate = InMainUpdate(0x5BA, 0xA7A, 0xA8C);
 				const auto nrsLists = at(38133, 0x177, 39089, 0x18F);
 				const auto nrsPostAi = at(38133, 0x1C5, 39089, 0x1DD);
-				const auto housekeeping = a_mainUpdate + REL::Relocate(0x44E, 0x7F6);
+				const auto housekeeping = InMainUpdate(0x44E, 0x7F6, 0x808);
 				Check::RequireChainedCall("simulation lane", "Main::Update's stage reset", reset, REL::RelocationID(68163, 69510).address());
 				Check::RequireChainedCall("simulation lane", "Main::Update's UI gate", uiGate, REL::RelocationID(34551, 35406).address());
 				Check::RequireChainedCall("simulation lane", "Non render-safe AI's lists", nrsLists, REL::RelocationID(40370, 41384).address());
 				Check::RequireChainedCall("simulation lane", "Non render-safe AI's post AI", nrsPostAi, REL::RelocationID(35586, 36592).address());
 				Check::RequireChainedCall("simulation lane", "Main::Update's housekeeping", housekeeping, REL::RelocationID(35568, 36567).address());
-				const auto lastCall = a_mainUpdate + REL::Relocate(0x754, 0xC37);
+				const auto lastCall = InMainUpdate(0x754, 0xC37, 0xC49);
 				Check::RequireChainedCall("simulation lane", "Main::Update's last call", lastCall, REL::RelocationID(100571, 107306).address());
 				// Async (havokasync.md) needs Main::Update's TexcoordOffset flip (SE +0x210 / AE +0x227, `xor dword [rip+d], 1` under the
 				// unpaused test) to be CS's: the tail's controllers pick the buffer to write from the index, beside the passes that flip it.
@@ -2264,7 +2279,7 @@ namespace Simulation::Lane
 				return;
 			const auto mainUpdate = REL::RelocationID(35565, 36564).address();
 			stl::write_thunk_call<StageReset>(mainUpdate + REL::Relocate(0x1E, 0x3E));
-			stl::write_thunk_call<TempEffects>(mainUpdate + REL::Relocate(0x53C, 0x8E6));
+			stl::write_thunk_call<TempEffects>(InMainUpdate(0x53C, 0x8E6, 0x8F8));
 			logger::info("[Lane] chain test: test hooks on Main::Update's stage reset and temp effects calls, before the lane's");
 			::Testing::RegisterExitReport([] {
 				logger::info("[Lane] chain test: the stage reset hook ran {} times, the temp effects hook {} times; lane totals: {} passes, {} lane steps, {} main-only",
@@ -2282,12 +2297,9 @@ namespace Simulation::Lane
 		g_complex = reinterpret_cast<std::uint32_t*>(REL::RelocationID(516932, 403438).address());
 		SetMode(GetMode());
 		SetRate(GetRate());
-		// AE 1.7.104 is not checked: its garbage job (39077) takes the render-unsafe stage bit itself, which the lane's calls of it
-		// were not written for (docs/development/plans/rt17104.md).
-		if (!Util::Runtime::In(Util::Runtime::kSeAe)) {
-			logger::info("[Lane] runtime {} is not {}: the lane stays in lockstep", REL::Module::get().version().string(), Util::Runtime::Names(Util::Runtime::kSeAe));
+		// The sites, struct offsets and job lists were compared on every runtime (docs/development/plans/lane17104.md for AE 1.7.104).
+		if (!Util::Runtime::Gate("simulation lane", Util::Runtime::kAll))
 			return;
-		}
 #if !defined(CS_RELEASE_PROFILE)
 		ChainTest::Install();
 #endif
@@ -2300,31 +2312,31 @@ namespace Simulation::Lane
 		};
 		const bool ae = REL::Module::IsAE();
 		// Main::Update: SE 35565, AE 36564 (rw-b5.md, section 2, the call-site table).
-		const auto mu = [](std::ptrdiff_t a_se, std::ptrdiff_t a_ae) { return At(35565, a_se, 36564, a_ae); };
-		const Site clear{ mu(0x281, 0x29A), 0xE8, "the dynamic lists' clear" };
-		const Site start{ mu(0x286, 0x29F), 0xE8, "StartFrameJobs" };
-		const Site player{ mu(0x28E, 0x2A7), 0xE8, "Main::UpdatePlayer" };
-		const Site trees{ mu(0x2BB, 0x2D6), 0xE8, "BSTreeManager" };
-		const Site w1{ mu(0x2CC, 0x2E7), 0xE8, "WaitForJobTask(0, 0x18)" };
-		const Site projectiles{ mu(0x2D8, 0x2F3), 0xE8, "the projectile update" };
-		const Site hazards{ mu(0x2E4, 0x2FF), 0xE8, "the hazards' update" };
-		const Site casters{ mu(0x2F0, 0x30B), 0xE8, "the magic casters' update" };
-		const Site imageSpace{ mu(0x31A, 0x325), 0xE8, "the ImageSpace block" };
-		const Site splatter{ mu(0x3EF, 0x72D), 0xE8, "the screen splatter" };
-		const Site interfaceEffects{ mu(0x403, 0x741), 0xE8, "the interface effects" };
-		const Site grid{ mu(0x47B, 0x825), 0xE8, "the grid update" };
-		const Site tempEffects{ mu(0x53C, 0x8E6), 0xE8, "the temp effects" };
-		const Site finishProjectiles{ mu(0x548, 0x8F2), 0xE8, "the pending projectiles" };
-		const Site tempNodes{ mu(0x554, 0x8FE), 0xE8, "the temp-node root update" };
-		const Site timeManager{ mu(0x5E3, 0xAA8), 0xE8, "UpdateTimeManager" };
+		const auto mu = [](std::ptrdiff_t a_se, std::ptrdiff_t a_ae, std::ptrdiff_t a_ae17) { return InMainUpdate(a_se, a_ae, a_ae17); };
+		const Site clear{ mu(0x281, 0x29A, 0x29A), 0xE8, "the dynamic lists' clear" };
+		const Site start{ mu(0x286, 0x29F, 0x29F), 0xE8, "StartFrameJobs" };
+		const Site player{ mu(0x28E, 0x2A7, 0x2A7), 0xE8, "Main::UpdatePlayer" };
+		const Site trees{ mu(0x2BB, 0x2D6, 0x2E9), 0xE8, "BSTreeManager" };
+		const Site w1{ mu(0x2CC, 0x2E7, 0x2FA), 0xE8, "WaitForJobTask(0, 0x18)" };
+		const Site projectiles{ mu(0x2D8, 0x2F3, 0x306), 0xE8, "the projectile update" };
+		const Site hazards{ mu(0x2E4, 0x2FF, 0x312), 0xE8, "the hazards' update" };
+		const Site casters{ mu(0x2F0, 0x30B, 0x31E), 0xE8, "the magic casters' update" };
+		const Site imageSpace{ mu(0x31A, 0x325, 0x338), 0xE8, "the ImageSpace block" };
+		const Site splatter{ mu(0x3EF, 0x72D, 0x73F), 0xE8, "the screen splatter" };
+		const Site interfaceEffects{ mu(0x403, 0x741, 0x753), 0xE8, "the interface effects" };
+		const Site grid{ mu(0x47B, 0x825, 0x837), 0xE8, "the grid update" };
+		const Site tempEffects{ mu(0x53C, 0x8E6, 0x8F8), 0xE8, "the temp effects" };
+		const Site finishProjectiles{ mu(0x548, 0x8F2, 0x904), 0xE8, "the pending projectiles" };
+		const Site tempNodes{ mu(0x554, 0x8FE, 0x910), 0xE8, "the temp-node root update" };
+		const Site timeManager{ mu(0x5E3, 0xAA8, 0xABA), 0xE8, "UpdateTimeManager" };
 		// The process-list group: one call on SE (35569), six on AE.
 		const std::array<Site, 6> lists{ {
-			{ ae ? mu(0, 0x7B2) : mu(0x446, 0), 0xE8, "the process-list group" },
-			{ ae ? mu(0, 0x7BE) : 0, 0xE8, "ProcessQueuedLevelChecks" },
-			{ ae ? mu(0, 0x7CA) : 0, 0xE8, "the process lists' move queue" },
-			{ ae ? mu(0, 0x7D6) : 0, 0xE8, "the package locations queue" },
-			{ ae ? mu(0, 0x7E2) : 0, 0xE8, "the anim position queue" },
-			{ ae ? mu(0, 0x7EE) : 0, 0xE8, "the sync position queue" },
+			{ ae ? mu(0, 0x7B2, 0x7C4) : mu(0x446, 0, 0), 0xE8, "the process-list group" },
+			{ ae ? mu(0, 0x7BE, 0x7D0) : 0, 0xE8, "ProcessQueuedLevelChecks" },
+			{ ae ? mu(0, 0x7CA, 0x7DC) : 0, 0xE8, "the process lists' move queue" },
+			{ ae ? mu(0, 0x7D6, 0x7E8) : 0, 0xE8, "the package locations queue" },
+			{ ae ? mu(0, 0x7E2, 0x7F4) : 0, 0xE8, "the anim position queue" },
+			{ ae ? mu(0, 0x7EE, 0x800) : 0, 0xE8, "the sync position queue" },
 		} };
 		// The player's parts in the frame jobs.
 		const Site playerAnim{ At(38099, 0x1B, 39055, 0x1B), 0xE9, "the Player animation job's tail call" };

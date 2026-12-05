@@ -18,8 +18,8 @@
 * compare each read with the newest record, counting mismatches; with no lock left, those live reads race the lane's writers). Neither
 * holds the engine's writers: the stages are released at the capture's end, no read window opens but the physics plugins' (U1), there is
 * no update-end join and no guest stage-5 hold; the copy group's structure walks run at the lane's sync point
-* (CopyGroup::SubmitStructure), and the scene family seeds its records at in-world attaches. Where the lane is not installed (AE 1.7.104,
-* or Main::Update's sites patched by another plugin) no step is sealed: the mode is Off, readers read the engine, and the copy group's
+* (CopyGroup::SubmitStructure), and the scene family seeds its records at in-world attaches. Where the lane is not installed (an unchecked
+* runtime, or Main::Update's sites patched by another plugin) no step is sealed: the mode is Off, readers read the engine, and the copy group's
 * gate holds the engine's later writers instead (Snapshot/CopyGroup.h).
 *
 * A family's interface (for the leads of families B and C):
