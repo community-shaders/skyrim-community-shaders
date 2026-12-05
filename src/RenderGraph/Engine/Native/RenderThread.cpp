@@ -20,6 +20,7 @@
 
 #include "Globals.h"
 #include "Utils/FrameTiming.h"
+#include "Utils/Runtime.h"
 #include "Utils/VersionedRelocation.h"
 
 #include <array>
@@ -562,7 +563,7 @@ namespace RenderGraph::Engine::Native::RenderThread
 
 	void InstallHooks()
 	{
-		if (REL::Module::IsVR() || !Native::Requested())
+		if (REL::Module::IsVR() || !Native::Requested() || !Util::Runtime::Gate("native render thread", Util::Runtime::kAll))
 			return;
 		stl::detour_thunk<DrawFrame>(REL::RelocationID(35556, 36555));
 		stl::detour_thunk<SetActive>(REL::RelocationID(35598, 36606));

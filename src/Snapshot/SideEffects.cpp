@@ -25,6 +25,8 @@
 #include "RenderGraph/Engine/Native/WorldPass.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Engine/CodeCheck.h"
+#include "Utils/Runtime.h"
+#include "Utils/VersionedRelocation.h"
 
 #include <ORGModuleServices/Cpu/SphereCull.h>
 
@@ -143,7 +145,8 @@ namespace Snapshot::SideEffects
 		* waits for it around Main::RenderWaterEffects, runs Main::FirstPersonCulling after the shadow caster selection, and clears the
 		* scene lists in jobs around Main::RenderWorld. Native draws nothing from the lists or the first-person cull, and the culls'
 		* game-visible effects are produced here (S7, S8) and by DCLF, so Main::Draw jumps over all of it. The list accumulation jobs
-		* are not queued either (NativeCasters.cpp). Offsets are the same on SE and AE up to the last one.
+		* are not queued either (NativeCasters.cpp). Offsets are the same on SE and AE up to the last one. AE 1.7.104 matches AE up to the
+		* first-person cull and has 0x12 more bytes after its call, so the blocks from the clears on are later there.
 		*/
 		void SkipListCulls()
 		{
@@ -154,15 +157,16 @@ namespace Snapshot::SideEffects
 			// Main::FirstPersonCulling(main, firstPerson) and its argument setup.
 			JumpOver("Main::Draw's first-person cull", draw + 0x1EB, { 0x41, 0x0F, 0xB6, 0xD6 }, draw + 0x1F7);
 			// The ClearLists job list's creation, its jobs and Begin. R15D is the function's zero register, set inside the block.
-			const auto clear = draw + 0x3CB;
+			const auto clear = draw + Util::VersionedRelocation::Select(0x3CB, 0x3CB, 0x3E9);
 			RequireBytes("Main::Draw's scene list clears", clear, { 0x48, 0x8B, 0x05 });
-			const auto clearEnd = draw + 0x519;
+			const auto clearEnd = draw + Util::VersionedRelocation::Select(0x519, 0x519, 0x539);
 			std::uint8_t skip[8]{ 0x45, 0x31, 0xFF, 0xE9 };  // xor r15d, r15d; jmp rel32
 			const auto relative = static_cast<std::int32_t>(static_cast<std::intptr_t>(clearEnd) - static_cast<std::intptr_t>(clear + sizeof(skip)));
 			std::memcpy(skip + 4, &relative, sizeof(relative));
 			REL::safe_write(clear, skip, sizeof(skip));
 			// The ClearLists Finish after Main::RenderWorld.
-			JumpOver("Main::Draw's scene list clears' Finish", draw + REL::Relocate(0x836, 0x846), { 0x48, 0x8B, 0x0D }, draw + REL::Relocate(0x842, 0x852));
+			JumpOver("Main::Draw's scene list clears' Finish", draw + Util::VersionedRelocation::Select(0x836, 0x846, 0x863), { 0x48, 0x8B, 0x0D },
+				draw + Util::VersionedRelocation::Select(0x842, 0x852, 0x86F));
 		}
 
 		/** @brief SetJobTaskEvent (SE 68165, AE 69514). Inside the render half, stages 5 to 9 are left to AfterGroup. */
@@ -780,7 +784,7 @@ namespace Snapshot::SideEffects
 
 	void InstallHooks()
 	{
-		if (REL::Module::IsVR() || !RenderGraph::Engine::Native::Requested())
+		if (REL::Module::IsVR() || !RenderGraph::Engine::Native::Requested() || !Util::Runtime::Gate("snapshot side effects", Util::Runtime::kAll))
 			return;
 		// S1: the stage signals inside the render half.
 		stl::detour_thunk<SetStageEvent>(REL::RelocationID(68165, 69514));
@@ -791,7 +795,7 @@ namespace Snapshot::SideEffects
 		RequireBytes("Renderer::End's frame counter increment", increment, { 0xFF, 0x05 });
 		REL::safe_fill(increment, 0x90, 6);
 		// S4: Main::Draw's clear of the render-unsafe bit.
-		const auto maskClear = REL::RelocationID(35560, 36559).address() + REL::Relocate(0xA01, 0xA0F);
+		const auto maskClear = REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0xA01, 0xA0F, 0xA2C);
 		RequireCall("Main::Draw's render-unsafe clear", maskClear, REL::RelocationID(38080, 39034).address());
 		stl::write_thunk_call<SkipRenderUnsafeClear>(maskClear);
 		// S5: Main::Draw's tail counts only while the flag is clear; `jne` over the count becomes `jmp`.
@@ -805,9 +809,11 @@ namespace Snapshot::SideEffects
 		// S7/S8 and DCLF produce what the main camera's list culls wrote, so they do not run.
 		SkipListCulls();
 		// Main::Draw's VL block (gVolumetricLightingEnabled: SetCameraData, the VL descriptor, VolumetricLighting::Render): CS computes the
-		// VL render's constants from the snapshot in its RenderPostProcess driver (ORGVolumetricLighting::RenderNative). Same offsets on SE and AE.
+		// VL render's constants from the snapshot in its RenderPostProcess driver (ORGVolumetricLighting::RenderNative). SE and AE share offsets;
+		// AE 1.7.104's are 0x1E later.
 		const auto draw = REL::RelocationID(35560, 36559).address();
-		JumpOver("Main::Draw's volumetric lighting render", draw + 0x2F1, { 0x80, 0x3D }, draw + 0x33A);
+		JumpOver("Main::Draw's volumetric lighting render", draw + Util::VersionedRelocation::Select(0x2F1, 0x2F1, 0x30F), { 0x80, 0x3D },
+			draw + Util::VersionedRelocation::Select(0x33A, 0x33A, 0x358));
 		// The post-render list's sky, shared particle and grass jobs run on the main thread after the frame-job wait.
 		DeferJob<kSkyJob>(REL::RelocationID(38131, 39087));
 		DeferJob<kSharedParticlesJob>(REL::RelocationID(38140, 39097));

@@ -28,6 +28,7 @@
 #include "Simulation/Physics.h"
 #include "Simulation/Publication.h"
 #include "Utils/AtomicStats.h"
+#include "Utils/VersionedRelocation.h"
 
 #include <algorithm>
 #include <atomic>
@@ -618,7 +619,7 @@ namespace Snapshot
 	{
 		if (REL::Module::IsVR())
 			return;
-		stl::write_thunk_call<MainUpdate_DrawFrame>(REL::RelocationID(35565, 36564).address() + REL::Relocate(0x5D2, 0xA97));
+		stl::write_thunk_call<MainUpdate_DrawFrame>(REL::RelocationID(35565, 36564).address() + Util::VersionedRelocation::Select(0x5D2, 0xA97, 0xAA9));
 		// The update's copy group is joined before any other main-tick callback. Gated (no simulation publication, CopyGroup.h), in an update
 		// with frame jobs it ended before the lists that wait for it, and in one without it can still read the player's rows and particles,
 		// which the AddFirst callbacks write (the player's 3D update, the shared particle job). With the publication nothing waits here.

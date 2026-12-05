@@ -154,8 +154,11 @@ namespace Scheduling::EngineJobs
 		InitThreadsFn g_initThreads = nullptr;
 		bool g_installed = false;
 
-		/** @brief Whether this runtime's job sites are known (AE 1.6.1170 and SE 1.5.97, not VR): Install takes the job lists over there. */
-		bool Supported() { return Util::Runtime::Checked(); }
+		/**
+		* @brief Whether this runtime's job sites are known (SE 1.5.97, AE 1.6.1170 and AE 1.7.104, not VR): Install takes the job lists
+		* over there. AE 1.7.104's job functions, sites and checked bytes are AE 1.6.1170's.
+		*/
+		bool Supported() { return Util::Runtime::In(Util::Runtime::kAll); }
 
 		// The render-safe barrier. The serving lists are resolved once at kDataLoaded: list 1 counts the frame-job updates, list 4's
 		// entries before "Wait For Shadow Culling" make the barrier. Only the serving thread begins them.
@@ -842,8 +845,8 @@ namespace Scheduling::EngineJobs
 	{
 		if (!Supported()) {
 			if (!REL::Module::IsVR())
-				logger::info("[EngineJobs] the job sites are checked for AE 1.6.1170 and SE 1.5.97 only; this runtime is {}, so Skyrim's JobThreads run its job lists",
-					REL::Module::get().version().string());
+				logger::info("[EngineJobs] the job sites are checked for {} only; this runtime is {}, so Skyrim's JobThreads run its job lists",
+					Util::Runtime::Names(Util::Runtime::kAll), REL::Module::get().version().string());
 			return;
 		}
 		const bool se = !REL::Module::IsAE();

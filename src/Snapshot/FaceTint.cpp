@@ -8,6 +8,8 @@
 #include "RenderGraph/FrameClock.h"
 #include "Snapshot/Publication.h"
 #include "RenderGraph/Engine/CodeCheck.h"
+#include "Utils/Runtime.h"
+#include "Utils/VersionedRelocation.h"
 
 #include <atomic>
 #include <cstddef>
@@ -162,10 +164,11 @@ namespace Snapshot::FaceTint
 
 	void InstallHooks()
 	{
-		if (REL::Module::IsVR() || !RenderGraph::Engine::Native::Requested())
+		if (REL::Module::IsVR() || !RenderGraph::Engine::Native::Requested() || !Util::Runtime::Gate("face tint", Util::Runtime::kAll))
 			return;
 		RemoveCall("Main::DrawFrame's FaceGen::UpdatePending", REL::RelocationID(35556, 36555).address() + REL::Relocate(0x15D, 0x162));
-		RemoveCall("the loading loop's FaceGen::UpdatePending", REL::RelocationID(38085, 39039).address() + 0x19F);
+		RemoveCall("the loading loop's FaceGen::UpdatePending",
+			REL::RelocationID(38085, 39039).address() + Util::VersionedRelocation::Select(0x19F, 0x19F, 0x1A5));
 		Snapshot::RegisterCapture(&CaptureBlock);
 		installed = true;
 		logger::info("[Snapshot] face tint bakes: the queue is drained in the capture and drawn by CS at world frames; the engine's UpdatePending calls are off (native)");

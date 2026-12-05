@@ -10,31 +10,14 @@
 #include <intrin.h>
 #include <memory>
 
+#include "Utils/Runtime.h"
+
 namespace DCLF::Engine
 {
-	/** @brief The game versions DCLF's addresses are checked against. Any other gets no address at all. */
-	enum class Runtime
-	{
-		Unsupported,
-		Se1597,   // SE 1.5.97
-		Ae1170,   // AE 1.6.1170
-		Ae17104,  // AE 1.7.104
-	};
+	/** @brief The game versions DCLF's addresses are checked against (Util::Runtime). Any other gets no address at all. */
+	using Runtime = Util::Runtime::Game;
 
-	inline Runtime Running()
-	{
-		static const Runtime running = [] {
-			const auto version = REL::Module::get().version();
-			if (version == SKSE::RUNTIME_SSE_1_5_97)
-				return Runtime::Se1597;
-			if (version == SKSE::RUNTIME_SSE_1_6_1170)
-				return Runtime::Ae1170;
-			if (version == REL::Version(1, 7, 104, 0))
-				return Runtime::Ae17104;
-			return Runtime::Unsupported;
-		}();
-		return running;
-	}
+	inline Runtime Running() { return Util::Runtime::Running(); }
 
 	inline bool Supported() { return Running() != Runtime::Unsupported; }
 

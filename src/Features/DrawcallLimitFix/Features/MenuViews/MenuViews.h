@@ -14,12 +14,12 @@ namespace DCLF::Features::MenuViews
 {
 	namespace Address
 	{
-		// UI3DSceneManager::Render's colour SubmitAccumulator (SE 51855 +0x658, AE 52727 +0x659).
-		inline constexpr Engine::Offset kMenu3DSubmit{ { 52727, 0x659 }, { 51855, 0x658 } };
-		// Its depth pass with keepDepth: StartAccumulating (SE 51855 +0x43A, AE 52727 +0x435).
-		inline constexpr Engine::Offset kMenu3DDepthSubmit{ { 52727, 0x435 }, { 51855, 0x43A } };
-		// Its call that renders the loading screen model's shadow lights, scheme 4 only (SE 51855 +0x2B7, AE 52727 +0x2AD).
-		inline constexpr Engine::Offset kMenu3DShadowRender{ { 52727, 0x2AD }, { 51855, 0x2B7 } };
+		// UI3DSceneManager::Render's colour SubmitAccumulator (SE 51855 +0x658, AE 52727 +0x659, AE 1.7.104 +0x66E).
+		inline constexpr Engine::Offset kMenu3DSubmit{ { 52727, 0x659 }, { 51855, 0x658 }, { 52727, 0x66E } };
+		// Its depth pass with keepDepth: StartAccumulating (SE 51855 +0x43A, AE 52727 +0x435, AE 1.7.104 +0x450).
+		inline constexpr Engine::Offset kMenu3DDepthSubmit{ { 52727, 0x435 }, { 51855, 0x43A }, { 52727, 0x450 } };
+		// Its call that renders the loading screen model's shadow lights, scheme 4 only (SE 51855 +0x2B7, AE 52727 +0x2AD, AE 1.7.104 +0x2B8).
+		inline constexpr Engine::Offset kMenu3DShadowRender{ { 52727, 0x2AD }, { 51855, 0x2B7 }, { 52727, 0x2B8 } };
 		// LocalMapRenderer::Render's first SubmitAccumulator: land and objects into kLOCAL_MAP_SWAP (SE 16094 +0x340, AE 16335 +0x342).
 		inline constexpr Engine::Offset kLocalMapSubmit{ { 16335, 0x342 }, { 16094, 0x340 } };
 		// Its second, after SetRenderMode(0x13): the water pass (SE 16094 +0x430, AE 16335 +0x433).

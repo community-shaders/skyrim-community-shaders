@@ -2282,8 +2282,10 @@ namespace Simulation::Lane
 		g_complex = reinterpret_cast<std::uint32_t*>(REL::RelocationID(516932, 403438).address());
 		SetMode(GetMode());
 		SetRate(GetRate());
-		if (!Util::Runtime::Checked()) {
-			logger::info("[Lane] runtime {} is not AE 1.6.1170 or SE 1.5.97: the lane stays in lockstep", REL::Module::get().version().string());
+		// AE 1.7.104 is not checked: its garbage job (39077) takes the render-unsafe stage bit itself, which the lane's calls of it
+		// were not written for (docs/development/plans/rt17104.md).
+		if (!Util::Runtime::In(Util::Runtime::kSeAe)) {
+			logger::info("[Lane] runtime {} is not {}: the lane stays in lockstep", REL::Module::get().version().string(), Util::Runtime::Names(Util::Runtime::kSeAe));
 			return;
 		}
 #if !defined(CS_RELEASE_PROFILE)
