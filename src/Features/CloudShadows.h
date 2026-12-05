@@ -96,8 +96,16 @@ public:
 	static constexpr uint32_t kCaptureFacesPerFrame = 2;
 	static constexpr uint32_t kCaptureFramesPerCube = 6 / kCaptureFacesPerFrame;
 
-	/** @brief The occlusion is bound at t25 only while this reports it current. */
+	/** @brief The occlusion is bound at t25 only while this reports it current, on the CaptureFrame clock. */
 	CloudCaptureWindow captureWindow{ .framesPerCube = kCaptureFramesPerCube };
+
+	/**
+	 * @brief The capture window's clock: render frames that adopted a new snapshot. A repeated render draws no faces, so it is
+	 * not a gap. Render thread.
+	 */
+	uint32_t CaptureFrame();
+	/** @brief Whether the occlusion holds a full cube of the current sky (captureWindow on the CaptureFrame clock). Render thread. */
+	bool OcclusionCurrent() { return captureWindow.IsCurrent(CaptureFrame()); }
 	/** @brief Set when a face of the layer chain was written since the occlusion was last copied for binding. */
 	bool occlusionChanged = true;
 
@@ -107,6 +115,8 @@ public:
 private:
 	Util::FrameChecker frameChecker;
 	Util::FrameChecker frame_checker[6];
+	uint32_t captureFrame = 0;
+	uint64_t captureFrameRender = UINT64_MAX;
 
 	/** @brief Face a_face of layer a_layer cleared: queued for a_point's anchor, else (point D3D11, or outside graph mode) on D3D11 after what is queued. */
 	void ClearLayerFace(int a_layer, int a_face, LayerOpPoint a_point);

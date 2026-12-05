@@ -15,12 +15,13 @@ namespace DCLF::Integrations::CloudShadows
 	namespace
 	{
 		// The view ReflectionsPrepass binds at t25, a persistent copy of the last cloud layer.
-		// Only on a frame whose water reflection ran that prepass with the full sky and a climate. Otherwise the captured view.
+		// Only on a frame whose water reflection ran that prepass with the full sky and a climate, and while the capture window is current.
+		// Otherwise the captured view, which BindOcclusion leaves null while the window is not current.
 		// On the ORG path the view is the published cubemap's export, so commits read it ordered after its copy.
 		bool Bound()
 		{
-			const auto& cloudShadows = globals::features::cloudShadows;
-			if (!cloudShadows.loaded || !globals::state->activeReflections || !cloudShadows.OcclusionSRV())
+			auto& cloudShadows = globals::features::cloudShadows;
+			if (!cloudShadows.loaded || !globals::state->activeReflections || !cloudShadows.OcclusionSRV() || !cloudShadows.OcclusionCurrent())
 				return false;
 			// The sky's mode and climate as the update's capture took them.
 			const auto& snapshot = Snapshot::Current();
