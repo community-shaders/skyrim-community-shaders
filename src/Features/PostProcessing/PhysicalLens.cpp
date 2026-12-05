@@ -276,6 +276,18 @@ void PhysicalLens::SetupResources()
 	cachedPreset = -1;
 	lastFocusFrame = ~0u;
 	focusPending.fill(false);
+	SetupGhostWaveResources();
+	SetupDiffractionResources();
+	SetupGhostTracingResources();
+	SetupGhostTargets();
+	SetupPipelineStates();
+	resourcesReady = true;
+	if (!shadersRequested)
+		CompileShaders();
+}
+
+void PhysicalLens::SetupGhostWaveResources()
+{
 	D3D11_TEXTURE2D_DESC edgeDesc{};
 	edgeDesc.Width = edgeDesc.Height = PhysicalLensGhostWave::Size;
 	edgeDesc.ArraySize = edgeDesc.SampleDesc.Count = 1;
@@ -299,6 +311,10 @@ void PhysicalLens::SetupResources()
 	ghostMaterial->CreateSRV(edgeSRV);
 	ghostMaterial->CreateUAV(edgeUAV);
 	ghostWaveParameters = std::make_unique<ConstantBuffer>(ConstantBufferDesc<PhysicalLensGhostWave::Parameters>(), "PhysicalLens::GhostWaveParameters");
+}
+
+void PhysicalLens::SetupDiffractionResources()
+{
 	cameraReady = cameraValid = false;
 	waveReady = waveValid = false;
 	planningValid = false;
@@ -392,7 +408,10 @@ void PhysicalLens::SetupResources()
 	DX::ThrowIfFailed(globals::d3d::device->CreateShaderResourceView(waveDispatch.get(), &dispatchRead, waveDispatchSRV.put()));
 	Util::SetResourceName(waveDispatchSRV.get(), "PhysicalLens::DiffractionDispatch SRV");
 	waveRadiance.reset();
+}
 
+void PhysicalLens::SetupGhostTracingResources()
+{
 	parameters = std::make_unique<ConstantBuffer>(ConstantBufferDesc<Parameters>(), "PhysicalLens::Parameters");
 	candidates = std::make_unique<StructuredBuffer>(StructuredBufferDesc<std::array<float, 8>>(uint64_t(CandidateCount), true, false), CandidateCount, "PhysicalLens::Candidates");
 	candidates->CreateUAV();
@@ -463,6 +482,10 @@ void PhysicalLens::SetupResources()
 	Util::SetResourceName(planArguments.get(), "PhysicalLens::PlanningDispatch");
 	DX::ThrowIfFailed(globals::d3d::device->CreateUnorderedAccessView(planArguments.get(), &argView, planArgumentsUAV.put()));
 	Util::SetResourceName(planArgumentsUAV.get(), "PhysicalLens::PlanningDispatch UAV");
+}
+
+void PhysicalLens::SetupGhostTargets()
+{
 	D3D11_TEXTURE2D_DESC desc{};
 	CS_ENGINE_READ(Renderer, Other, globals::game::renderer)->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN_COPY].texture->GetDesc(&desc);
 	desc.Width = std::max(1u, (desc.Width + 1) / 2);
@@ -534,6 +557,10 @@ void PhysicalLens::SetupResources()
 			constants->Update(std::array<unsigned, 4>{ band, level + 1, 0, 0 });
 		}
 	}
+}
+
+void PhysicalLens::SetupPipelineStates()
+{
 	auto* device = globals::d3d::device;
 	D3D11_BLEND_DESC blend{};
 	auto& target = blend.RenderTarget[0];
@@ -555,9 +582,6 @@ void PhysicalLens::SetupResources()
 	sample.MaxLOD = D3D11_FLOAT32_MAX;
 	DX::ThrowIfFailed(device->CreateSamplerState(&sample, sampler.put()));
 	Util::SetResourceName(sampler.get(), "PhysicalLens::Sampler");
-	resourcesReady = true;
-	if (!shadersRequested)
-		CompileShaders();
 }
 
 PhysicalLensImaging::GPUParameters PhysicalLens::OpticalParameters() const

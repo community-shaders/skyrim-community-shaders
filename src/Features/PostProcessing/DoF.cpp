@@ -807,6 +807,40 @@ const std::array<BokehResources::ShapeSample, BokehResources::GATHER_SAMPLE_COUN
 	return proceduralSamples;
 }
 
+/** @brief The D3D11 path's per-frame state that Draw's passes share: the views they bind, the dispatch sizes and the frame's choices. */
+struct DoF::DrawPass
+{
+	State* state = nullptr;
+	ID3D11DeviceContext* context = nullptr;
+	const TextureInfo& input;
+	ID3D11ShaderResourceView* depthSRV = nullptr;
+	Texture2D* texOutput = nullptr;
+	bool needPostSmoothing = false;
+	bool useAdaptiveGather = false;
+	size_t gatherQuality = 0;
+	uint bokehMode = 0;
+	ID3D11ShaderResourceView* customShapeSRV = nullptr;
+	ID3D11ShaderResourceView* bokehSampleSRV = nullptr;
+	uint dispatchWidth = 0;
+	uint dispatchHeight = 0;
+	uint dispatchWidthBlur = 0;
+	uint dispatchHeightBlur = 0;
+	uint dispatchWidthTile = 0;
+	uint dispatchHeightTile = 0;
+	std::array<ID3D11ShaderResourceView*, 20> srvs = {};
+	std::array<ID3D11UnorderedAccessView*, 4> uavs = {};
+
+	/** @brief Clears every bound compute view. */
+	void ResetViews()
+	{
+		srvs.fill(nullptr);
+		uavs.fill(nullptr);
+
+		context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
+		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
+	}
+};
+
 void DoF::Draw(TextureInfo& inout_tex)
 {
 	if (!owner)
@@ -864,17 +898,8 @@ void DoF::Draw(TextureInfo& inout_tex)
 
 	dofCB->Update(frame.constants);
 
-	std::array<ID3D11ShaderResourceView*, 20> srvs = {};
-	std::array<ID3D11UnorderedAccessView*, 4> uavs = {};
 	std::array<ID3D11SamplerState*, 1> samplers = { linearSampler.get() };
 	auto cb = dofCB->CB();
-	auto resetViews = [&]() {
-		srvs.fill(nullptr);
-		uavs.fill(nullptr);
-
-		context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
-		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-	};
 
 	context->CSSetConstantBuffers(1, 1, &cb);
 	context->CSSetSamplers(0, (uint)samplers.size(), samplers.data());
@@ -884,6 +909,42 @@ void DoF::Draw(TextureInfo& inout_tex)
 	uint dispatchHeightBlur = (halfResY + 7) >> 3;
 	uint dispatchWidthTile = (tileDimX + 7) >> 3;
 	uint dispatchHeightTile = (tileDimY + 7) >> 3;
+	DrawPass pass{ .state = state, .context = context, .input = inout_tex, .depthSRV = depthSRV, .texOutput = texOutput,
+		.needPostSmoothing = needPostSmoothing, .useAdaptiveGather = useAdaptiveGather, .gatherQuality = gatherQuality, .bokehMode = bokehMode,
+		.customShapeSRV = customShapeSRV, .bokehSampleSRV = bokehSampleSRV, .dispatchWidth = dispatchWidth, .dispatchHeight = dispatchHeight,
+		.dispatchWidthBlur = dispatchWidthBlur, .dispatchHeightBlur = dispatchHeightBlur, .dispatchWidthTile = dispatchWidthTile,
+		.dispatchHeightTile = dispatchHeightTile };
+
+	DrawUpdateFocus(pass);
+	DrawCalculateCoC(pass);
+	DrawDownsample(pass);
+	DrawGatherReduce(pass);
+	DrawCoCTiles(pass);
+	DrawGather(pass);
+	DrawGatherPostfilter(pass);
+	DrawCombiner(pass);
+	DrawPostSmoothing(pass);
+
+	samplers.fill(nullptr);
+	cb = nullptr;
+
+	context->CSSetConstantBuffers(1, 1, &cb);
+	context->CSSetSamplers(0, (uint)samplers.size(), samplers.data());
+	context->CSSetShader(nullptr, nullptr, 0);
+
+	inout_tex = { texOutput->resource.get(), texOutput->srv.get() };
+	state->EndPerfEvent();
+}
+
+void DoF::DrawUpdateFocus(DrawPass& a_pass)
+{
+	auto state = a_pass.state;
+	auto context = a_pass.context;
+	const auto& inout_tex = a_pass.input;
+	auto* depthSRV = a_pass.depthSRV;
+	auto& srvs = a_pass.srvs;
+	auto& uavs = a_pass.uavs;
+	const auto resetViews = [&a_pass]() { a_pass.ResetViews(); };
 
 	// Update Focus
 	{
@@ -902,6 +963,19 @@ void DoF::Draw(TextureInfo& inout_tex)
 	resetViews();
 	context->CopyResource(texPreFocus->resource.get(), texFocus->resource.get());
 	focusFrame = state->frameCount;
+}
+
+void DoF::DrawCalculateCoC(DrawPass& a_pass)
+{
+	auto state = a_pass.state;
+	auto context = a_pass.context;
+	const auto& inout_tex = a_pass.input;
+	auto* depthSRV = a_pass.depthSRV;
+	const uint dispatchWidth = a_pass.dispatchWidth;
+	const uint dispatchHeight = a_pass.dispatchHeight;
+	auto& srvs = a_pass.srvs;
+	auto& uavs = a_pass.uavs;
+	const auto resetViews = [&a_pass]() { a_pass.ResetViews(); };
 
 	// Calculate CoC
 	{
@@ -922,6 +996,19 @@ void DoF::Draw(TextureInfo& inout_tex)
 	}
 
 	resetViews();
+}
+
+void DoF::DrawDownsample(DrawPass& a_pass)
+{
+	auto state = a_pass.state;
+	auto context = a_pass.context;
+	const auto& inout_tex = a_pass.input;
+	const bool useAdaptiveGather = a_pass.useAdaptiveGather;
+	const uint dispatchWidthBlur = a_pass.dispatchWidthBlur;
+	const uint dispatchHeightBlur = a_pass.dispatchHeightBlur;
+	auto& srvs = a_pass.srvs;
+	auto& uavs = a_pass.uavs;
+	const auto resetViews = [&a_pass]() { a_pass.ResetViews(); };
 
 	// Half res downsample of colour + CoC (bilateral). Everything the gather kernels read is half res
 	// from here on.
@@ -943,6 +1030,16 @@ void DoF::Draw(TextureInfo& inout_tex)
 		state->EndPerfEvent();
 		globals::profiler->EndPass();
 	}
+}
+
+void DoF::DrawGatherReduce(DrawPass& a_pass)
+{
+	auto state = a_pass.state;
+	auto context = a_pass.context;
+	const bool useAdaptiveGather = a_pass.useAdaptiveGather;
+	auto& srvs = a_pass.srvs;
+	auto& uavs = a_pass.uavs;
+	const auto resetViews = [&a_pass]() { a_pass.ResetViews(); };
 
 	// CoC-aware color pyramid for the fixed gather. Each tap can cover a footprint comparable to
 	// the spacing between samples instead of always reading a single half-resolution texel.
@@ -966,6 +1063,17 @@ void DoF::Draw(TextureInfo& inout_tex)
 		state->EndPerfEvent();
 		globals::profiler->EndPass();
 	}
+}
+
+void DoF::DrawCoCTiles(DrawPass& a_pass)
+{
+	auto state = a_pass.state;
+	auto context = a_pass.context;
+	const uint dispatchWidthTile = a_pass.dispatchWidthTile;
+	const uint dispatchHeightTile = a_pass.dispatchHeightTile;
+	auto& srvs = a_pass.srvs;
+	auto& uavs = a_pass.uavs;
+	const auto resetViews = [&a_pass]() { a_pass.ResetViews(); };
 
 	// CoC tile flatten + separable min/max/reach propagation, at 1/16 of full resolution.
 	{
@@ -1006,6 +1114,22 @@ void DoF::Draw(TextureInfo& inout_tex)
 		state->EndPerfEvent();
 		globals::profiler->EndPass();
 	}
+}
+
+void DoF::DrawGather(DrawPass& a_pass)
+{
+	auto state = a_pass.state;
+	auto context = a_pass.context;
+	const bool useAdaptiveGather = a_pass.useAdaptiveGather;
+	const size_t gatherQuality = a_pass.gatherQuality;
+	const uint bokehMode = a_pass.bokehMode;
+	ID3D11ShaderResourceView* customShapeSRV = a_pass.customShapeSRV;
+	ID3D11ShaderResourceView* bokehSampleSRV = a_pass.bokehSampleSRV;
+	const uint dispatchWidthBlur = a_pass.dispatchWidthBlur;
+	const uint dispatchHeightBlur = a_pass.dispatchHeightBlur;
+	auto& srvs = a_pass.srvs;
+	auto& uavs = a_pass.uavs;
+	const auto resetViews = [&a_pass]() { a_pass.ResetViews(); };
 
 	// Gather
 	{
@@ -1085,6 +1209,17 @@ void DoF::Draw(TextureInfo& inout_tex)
 		state->EndPerfEvent();
 		globals::profiler->EndPass();
 	}
+}
+
+void DoF::DrawGatherPostfilter(DrawPass& a_pass)
+{
+	auto state = a_pass.state;
+	auto context = a_pass.context;
+	const uint dispatchWidthBlur = a_pass.dispatchWidthBlur;
+	const uint dispatchHeightBlur = a_pass.dispatchHeightBlur;
+	auto& srvs = a_pass.srvs;
+	auto& uavs = a_pass.uavs;
+	const auto resetViews = [&a_pass]() { a_pass.ResetViews(); };
 
 	// Component-wise median removes isolated gather noise without rounding off the aperture as the
 	// old tent blur did. Apply it to both convolution layers; setup color is dead after near gather
@@ -1107,6 +1242,20 @@ void DoF::Draw(TextureInfo& inout_tex)
 		state->EndPerfEvent();
 		globals::profiler->EndPass();
 	}
+}
+
+void DoF::DrawCombiner(DrawPass& a_pass)
+{
+	auto state = a_pass.state;
+	auto context = a_pass.context;
+	const auto& inout_tex = a_pass.input;
+	auto* texOutput = a_pass.texOutput;
+	const bool needPostSmoothing = a_pass.needPostSmoothing;
+	const uint dispatchWidth = a_pass.dispatchWidth;
+	const uint dispatchHeight = a_pass.dispatchHeight;
+	auto& srvs = a_pass.srvs;
+	auto& uavs = a_pass.uavs;
+	const auto resetViews = [&a_pass]() { a_pass.ResetViews(); };
 
 	// Combiner
 	{
@@ -1128,6 +1277,19 @@ void DoF::Draw(TextureInfo& inout_tex)
 		state->EndPerfEvent();
 		globals::profiler->EndPass();
 	}
+}
+
+void DoF::DrawPostSmoothing(DrawPass& a_pass)
+{
+	auto state = a_pass.state;
+	auto context = a_pass.context;
+	auto* texOutput = a_pass.texOutput;
+	const bool needPostSmoothing = a_pass.needPostSmoothing;
+	const uint dispatchWidth = a_pass.dispatchWidth;
+	const uint dispatchHeight = a_pass.dispatchHeight;
+	auto& srvs = a_pass.srvs;
+	auto& uavs = a_pass.uavs;
+	const auto resetViews = [&a_pass]() { a_pass.ResetViews(); };
 
 	// Post Smoothing only touches out of focus highlights; when it's disabled the combiner
 	// already wrote straight into the output above, saving two full res passes.
@@ -1161,14 +1323,4 @@ void DoF::Draw(TextureInfo& inout_tex)
 		state->EndPerfEvent();
 		globals::profiler->EndPass();
 	}
-
-	samplers.fill(nullptr);
-	cb = nullptr;
-
-	context->CSSetConstantBuffers(1, 1, &cb);
-	context->CSSetSamplers(0, (uint)samplers.size(), samplers.data());
-	context->CSSetShader(nullptr, nullptr, 0);
-
-	inout_tex = { texOutput->resource.get(), texOutput->srv.get() };
-	state->EndPerfEvent();
 }

@@ -265,6 +265,10 @@ private:
 
 
 	void BeginRenderFrame();
+	/** @brief Render thread, at the frame's start: applies a test run's pending upscale method and frame generation switches. */
+	void ApplyTestRequests();
+	/** @brief Render thread, in test runs: counts frames and logs the per-second [FGTEST] line and its stall lines. */
+	void LogFrameGenTestStats();
 	/** @brief Plain D3D11: the upscaled texture at the display size, made once on first need and kept. The graph declares its own. */
 	void CreateUpscaledTexture();
 	/**
