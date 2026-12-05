@@ -214,10 +214,14 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
 
 -   **Native D3D12 on the RX 6600 loses the device (0x887A0007) 0.1-0.7 s after many staged builds attach, with the default
     build (kept lists off).** Every `native-d3d12+window-resize` here (about 70 frames after the resize), and sweep6600's coc and
-    Journal Menu=hide runs. Needs Physical Sky's volumetric clouds: all of Physical Sky off, or the clouds turned off, passes. Not
-    memory, barrier sync scope, the uploader's copy queue, premature deletes, the arena's same-lane bytes, or undeclared D3D11-view
-    reads (each A/B'd). DRED gives nothing on AMD; the new D3D12 crash markers show no list in flight. Vulkan never does it.
-    Details and the bisect: `plans/crash6600.md`.
+    Journal Menu=hide runs. Needs Physical Sky's volumetric clouds: all of Physical Sky off, or the clouds turned off, passes.
+    Reworked crash markers (lead d3d12rm): ORG's queues run until about 1 ms before the reset, no submission of ours is stuck for
+    long, and the work in flight is always cloud work or a reader of the clouds' outputs (main opaque, sky faces' clouds, the shadow
+    view, Skylighting's probes, the clouds' shadow-volume history and ambient SH), most often the first submission of a newly
+    attached graph. Not memory, barriers (sync scope, or a global barrier at every list), the copy queue, frees (3 s graveyard of
+    resources and heaps), descriptor or view-ref reuse (3 s quarantine), retired graphs, timelines destroyed while waited on,
+    stable-run latch writes, the arena's lanes, or undeclared D3D11-view reads (each A/B'd). DRED gives nothing on AMD. Vulkan
+    never does it. Details: `plans/crash6600.md`, `plans/d3d12rm.md`.
 -   **RX 6600: guest device fault at the first world load, a read 0x5000 past the sampler heap's end** (`plans/sweep6600.md`,
     run `1205-025123-...-guest3`). Once, right after a cold precompile, with engine draws falling through to the engine just
     before it. **Next:** lead guestfault: cross-device Vulkan pipeline binaries (guest loading native-built binaries) are the likely cause.
