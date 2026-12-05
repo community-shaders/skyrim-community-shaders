@@ -1085,9 +1085,6 @@ void Upscaling::PostDisplay()
 	CS_ENGINE_READ(Renderer, Other, globals::game::renderer)->UpdateViewPort(0, 0, 1);
 	UpdateCameraData();
 	Snapshot::FrameCamera::OnFullResolution();
-
-	// Native's UI point gets its full-resolution shared data here, not from the menu interface hook.
-	globals::state->UpdateSharedData(false);
 }
 
 bool Upscaling::IsUpscalingActive() const
