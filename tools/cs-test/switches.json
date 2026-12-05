@@ -1812,6 +1812,16 @@
 			"description": ""
 		},
 		{
+			"name": "CS_TEST_CHAIN_HOOK",
+			"key": "cs.test_chain_hook",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "test",
+			"family": "cs",
+			"description": "1: test hooks on Main::Update's stage reset and temp effects calls, written before the simulation lane's, which must call through them; their call counts in the exit report (not in Release)"
+		},
+		{
 			"name": "CS_TEST_CRASH",
 			"key": "",
 			"type": "string",
