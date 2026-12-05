@@ -232,6 +232,16 @@
 			"description": ""
 		},
 		{
+			"name": "BASICRHI_UNBOUND_HEAPS_CHECK",
+			"key": "org.unbound_heaps_check",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "other",
+			"family": "basicrhi",
+			"description": "1: Vulkan descriptor-buffer model: log a draw or dispatch on a list with no descriptor heaps set since it began, an ExecuteCommands or generated commands (the first 16, with the pass)"
+		},
+		{
 			"name": "BASICRHI_VK_BINDING",
 			"key": "",
 			"type": "string",

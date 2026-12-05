@@ -53,6 +53,8 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Native Vulkan: a promoted exempt texture (the main menu's) left in TRANSFER_DST after context writes while DCLF's raw view
+    reads it as shader-read; a second submission moves it back; decision TBD (plans/vkloss.md).
 -   Native D3D12 validation errors: FSR wrote its output as a UAV in COMMON, render targets zero-filled on the copy queue stayed
     uninitialized (id 1422), and a promoted exempt texture was read in COPY_DEST by DCLF's raw view; decision 441
     (plans/d3d12val.md).
@@ -222,6 +224,12 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
 -   **AMD: guest and native evict each other's Vulkan pipeline binaries** (`plans/sweep6600.md`): the shared file is capped at
     256 MB, below the two modes' working sets together. Cap raised to 1 GiB (decision 442); lead guestfault keys binaries per device. The cold step
     itself is fixed (precompile, below).
+
+-   **RX 6600: native Vulkan device loss at the world's first frame after a mixed cold precompile, a read at 0x10000b000**
+    (`plans/vkloss.md`, run `1205-052835-...-d3d12val-vk1`). The address is the descriptor-buffer range's bottom + 1408 x 32:
+    a zero set-0 offset. The rebuilt sl.fsr.dll is ruled out, and the CPU-side unbound-heaps check never fired. Likely
+    the pipeline binaries shared across the native and guest devices (guestfault's key fix). **Next:** on a repeat, run with
+    `org.unbound_heaps_check=1`.
 
 -   **Native Vulkan device loss at the first world frame: a GPU write to a page no live buffer holds.** Once, 2026-12-02, run
     `1202-092143-snapevent3-native-vulkan-crowd-anim-ca-free2` (`held-frame`, frame 769, before any lane step).
