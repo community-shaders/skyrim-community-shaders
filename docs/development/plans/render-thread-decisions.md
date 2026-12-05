@@ -3629,3 +3629,10 @@ pushes until the user is back.
      order: one list per ExecuteCommandLists with queue waits and no CPU wait still loses it, so d3d12rm2's passing variant
      works by holding the CPU back. Next: detect in-place CPU writes to mapped memory in flight, and find which CPU wait
      matters. No workaround is shipped. Merge f7dab1b21.
+
+453. **Native D3D12 RX 6600 resize loss: a CPU-thread race around DCLF's attach** (lead d3d12rm4; docs only). Every loss
+     comes 11-90 ms after DCLF's epochs attach together and AdoptPendingMain adopts its main resources. Holding the graphics
+     submit thread 2 ms after each list passes even with the GPU 5-40 ms behind; holding the GPU alone, or holding only
+     DCLF's lists, does not. So it is not an in-place host write. Ruled out: allocator reuse in flight, live shader-visible
+     descriptor rewrites, stale slots (null-filled), aliasing, debug-layer findings. Next: order DCLF main-resource producers
+     (HZB, signatures, initial uploads, descriptors) before the staged graph's first submission. Merge 53a007b3e.
