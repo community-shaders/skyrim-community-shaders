@@ -57,13 +57,13 @@ namespace RenderGraph
 		{
 			if (!HomeLayoutOf(a_image.layout))
 				return {};
-			// In D3D12 native mode the description carries the ID3D12Resource where the VkImage goes.
+			// In D3D12 native mode the description carries the ID3D12Resource where the VkImage goes. The import wraps that same
+			// object, which its maker already named, so it is not renamed: debug-layer messages and captures name the texture
+			// itself, not its last importer.
 			if (Backend::IsD3D12()) {
 				rhi::ResourcePtr resource;
 				if (rhi::dx12::import_resource(a_device, reinterpret_cast<ID3D12Resource*>(a_image.image), resource) != rhi::Result::Ok)
 					return {};
-				if (a_name)
-					resource->SetName(a_name);
 				return resource;
 			}
 			rhi::vulkan::ImportedImageDesc import{};
