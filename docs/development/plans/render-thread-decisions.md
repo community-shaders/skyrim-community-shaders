@@ -3392,3 +3392,15 @@ pushes until the user is back.
      target are still fatal on a hook. external-mod-requirements.md: what IED and SDS would change to remove the window (run
      their epilogue work from a CS callback or a CS writer span, report hidden and transform stores through SWF). Merge
      48c27b202. Merge check (compile-only): build, non-unity build.
+430. **Native mode supports AE 1.7.104; ports gated per runtime** (lead rt17104; user: support 1.7.104). Util::Runtime has
+     Game, runtime sets, In() and Gate(port, set): on an unchecked runtime a port logs one line and stays off (Checked()
+     removed; DCLF's runtime enum is Util::Runtime::Game). Gated on SE 1.5.97, AE 1.6.1170 and AE 1.7.104: SideEffects,
+     FaceTint, StealthLights, RenderThread, RenderScene, WaterEffects, the native window-resize hook. 1.7.104 offsets
+     (VersionedRelocation::Select / DCLF ae17): Main::Draw's clears, their Finish, the VL block, the render-unsafe clear;
+     the loading loop's UpdatePending; Main::Update's DrawFrame call; RenderPlayerView points; DCLF MenuViews, kMenuMasks and
+     the blood splatter call; BSGraphics::State's jitter table and early-Z flag. EngineJobs, Physics and EngineZones include
+     1.7.104 (64 moved EngineZones sites); the lane stays SE and AE 1.6.1170 (1.7.104 rewrote the garbage job; struct reads
+     unchecked). Found by comparing the unpacked executables with 1.7.104's Address Library (scripts in
+     _notes/rt17104-tools); not run on 1.7.104. Left: raw struct offsets with no per-runtime value (ImageSpaceManager,
+     PlayerCharacter). Lead: native-vulkan quick on 1.6.1170 unchanged. Merge 4a2cd4a67 (blood splatter: epiwindow's
+     RequireSkippingCall with rt17104's ScreenSplatterSite). Merge check (compile-only): build, non-unity build.
