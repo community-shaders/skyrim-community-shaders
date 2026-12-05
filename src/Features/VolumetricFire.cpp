@@ -40,6 +40,8 @@ namespace
 {
 	constexpr int kMaxFiresLimit = 32;
 	constexpr uint32_t kScanInterval = 15;                              // frames between checks of the tracked fires
+	constexpr uint32_t kNoRootInterval = 3;                             // frames between looks at a reference loaded without its 3D ...
+	constexpr uint8_t kNoRootTries = 120;                               // ... this many times (about 6 s at 60 fps)
 	constexpr std::chrono::microseconds kScanBudget{ 30 };              // the reference queue's time per frame
 	constexpr float kStepVox[4] = { 2.0f, 1.25f, 0.9f, 0.6f };          // march step (voxels) per quality
 	constexpr float kMaxSteps[4] = { 128.0f, 256.0f, 320.0f, 512.0f };  // enough for the box's diagonal at that step: the flame tops are never cut off
@@ -2307,11 +2309,13 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 	auto base = a_ref->GetBaseObject();
 	auto root = a_ref->Get3D();
 	if (base && !root && existing == tracked.end() && a_ref->GetParentCell() && a_ref->GetParentCell()->IsAttached()) {
-		// its load event came before its 3D was attached (seen on AE 1.6.1170): looked at again a few times, then left
+		// its load event came before its 3D was attached (seen on AE 1.6.1170; a placed or enabled reference's model loads
+		// in the background): looked at again every few frames for a few seconds, then left to the sweep. (It was tried
+		// at a growing interval six times, ~5 s, then waited for the idle sweep - the ~10 s a new fire took to draw)
 		auto& tries = noRootTries[a_id];
-		if (tries < 6) {
+		if (tries < kNoRootTries) {
 			tries++;
-			retry.emplace_back(a_id, frameIndex + kScanInterval * tries);
+			retry.emplace_back(a_id, frameIndex + kNoRootInterval);
 		}
 		return true;
 	}
@@ -2364,7 +2368,7 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 	if (fp.hi.z - fp.lo.z < 2.0f || fp.hi.x - fp.lo.x < 2.0f) {
 		// the 3D is attached but not placed yet (bounds still empty): sizing it now would mis-classify it - try again
 		tracked.erase(a_id);
-		retry.emplace_back(a_id, frameIndex + kScanInterval);
+		retry.emplace_back(a_id, frameIndex + kNoRootInterval);
 		return true;
 	}
 	auto modelForm = base->As<RE::TESModel>();
@@ -2478,10 +2482,16 @@ void VolumetricFire::CheckTracked()
 			++it;
 		}
 	}
+}
+
+// the deferred references whose time has come: at the FRONT of the queue (a sweep's thousands of references are behind
+// them), checked every frame
+void VolumetricFire::RetryDue()
+{
 	std::erase_if(retry, [&](const auto& a_entry) {
 		if (static_cast<int32_t>(frameIndex - a_entry.second) < 0)
 			return false;
-		work.push_back(a_entry.first);
+		work.push_front(a_entry.first);
 		return true;
 	});
 }
@@ -2499,7 +2509,9 @@ void VolumetricFire::ScanFires()
 				it->second.hidden = false;
 			}
 		}
-		work.insert(work.end(), incoming.begin(), incoming.end());
+		// a fire just loaded, enabled or placed goes first: behind a sweep's queue (every reference of the loaded cells,
+		// worked off at kScanBudget a frame) it waited seconds, showing its mesh flames
+		work.insert(work.begin(), incoming.begin(), incoming.end());
 		incoming.clear();
 	}
 
@@ -2540,6 +2552,7 @@ void VolumetricFire::ScanFires()
 		Sweep();
 		idleSweepFrames = 0;
 	}
+	RetryDue();
 	if (scanCountdown == 0) {
 		CheckTracked();
 		scanCountdown = kScanInterval;

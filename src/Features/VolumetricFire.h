@@ -83,6 +83,7 @@ struct VolumetricFire : Feature
 		// the scene's budget (fires, not torches): volumes drawn, and the screen they cover (in screens, at Medium's step; a
 		// finer quality counts more) - the nearest fires first, the rest keep their mesh flames
 		int MaxVolumes = 32;
+
 		bool HalfResolution = true;  // march at half resolution, then a depth-aware upsample onto the scene
 		// draw each fire's OWN flame as a volume (its cards' texture, palette, colour ramps and scroll, from FireMeshes.json)
 		// instead of a baked fire kind; needs the Translated kind (Translated\Translated.json) in the fire data
@@ -430,6 +431,7 @@ private:
 	void ScanFires();
 	void Sweep();
 	void CheckTracked();
+	void RetryDue();
 	void ResolveCover();  // which volumes another fire's already cover (stacked references): when the tracked set changes
 	bool coverDirty = false;
 	bool Classify(RE::FormID a_id, int& a_newBases);
