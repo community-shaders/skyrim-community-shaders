@@ -601,8 +601,12 @@ namespace SharedData
 		float FallPhase;
 		float4 TextureBounds;
 		float2 TextureRadiusScale;
-		float2 pad1;
+		float RainVisibility;
+		float ShellVisibility;
 		float4 DropVelocity;
+		float RainRate;
+		float ShellDensity;
+		float2 pad1;
 	};
 
 	struct ProceduralSunSettings
