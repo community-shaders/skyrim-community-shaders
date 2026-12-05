@@ -366,3 +366,7 @@ target of frame placement (engine targets, about 91 MB, old plan section 3).
 - Compaction in the world: only when a frame revision happens anyway (a staged build, a resize); never on its own.
 - The placement checks (stale placement id at submission, bytes reused across versions, replaced heaps still alive): fatal in
   test builds only; Release logs and carries on.
+- Per-graph adoption: removed; every placement change goes through the atomic frame revision, and a layout change takes
+  effect once every member (DCLF included) has recorded against it.
+- The arena path's staged switch-ins follow the same rule (nothing moves in place, switch atomically).
+- Implementation: after the next test release.
