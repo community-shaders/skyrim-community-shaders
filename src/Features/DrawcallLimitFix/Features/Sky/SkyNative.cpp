@@ -415,10 +415,11 @@ namespace DCLF::Features::Sky::Native
 				auto* const rss = world && frameCamera ? nullptr : &CS_ENGINE_READ(ShadowState, RecordTime, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
 				if (frameCamera) {
 					// Native: the frame camera, with the render side's last drawn camera as the previous one. The sun's query is unjittered.
-					const auto& frame = (a_inputs.view == View::Sun ? Snapshot::FrameCamera::Post() : Snapshot::FrameCamera::Main()).data;
-					posAdjust = { frame.CameraPosAdjust.x, frame.CameraPosAdjust.y, frame.CameraPosAdjust.z };
-					previousPosAdjust = { frame.CameraPreviousPosAdjust.x, frame.CameraPreviousPosAdjust.y, frame.CameraPreviousPosAdjust.z };
-					viewProj = Snapshot::FrameCamera::RowMajor(&frame.CameraViewProj);
+					const auto& block = a_inputs.view == View::Sun ? Snapshot::FrameCamera::Post() : Snapshot::FrameCamera::Main();
+					const auto eyes = Snapshot::FrameCamera::EyesOf(block);
+					posAdjust = eyes.eye;
+					previousPosAdjust = eyes.previous;
+					viewProj = Snapshot::FrameCamera::RowMajor(&block.data.CameraViewProj);
 					if (const auto& snapshot = Snapshot::Current()) {
 						const auto& camera = snapshot->cameras.Current(Snapshot::ViewId::Main);
 						anchored = camera.valid;

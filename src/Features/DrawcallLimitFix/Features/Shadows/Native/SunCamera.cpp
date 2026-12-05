@@ -14,6 +14,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/SunCamera.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
 
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
@@ -225,27 +226,6 @@ namespace DCLF::Features::Shadows::Native::SunCameraImpl
 		port.right = a_right;
 		port.top = a_top;
 		port.bottom = a_bottom;
-	}
-
-	/** @brief NiCamera::WorldPtToScreen (AE 0x140d2c5b0). Leaves a_out untouched and returns false when w is within a_epsilon. */
-	bool WorldToScreen(const RE::NiCamera& a_camera, const RE::NiPoint3& a_point, RE::NiPoint3& a_out, float a_epsilon)
-	{
-		const auto& m = a_camera.GetRuntimeData().worldToCam;
-		const auto& port = Fields(a_camera.GetRuntimeData2().port);
-		const float w = std::fabs(((a_point.x * m[3][0] + a_point.y * m[3][1]) + a_point.z * m[3][2]) + m[3][3]);
-		if (!(w > a_epsilon))
-			return false;
-		const float inverse = 1.0f / w;
-		float x = ((a_point.y * m[0][1] + a_point.x * m[0][0]) + a_point.z * m[0][2]) + m[0][3];
-		float y = ((m[1][1] * a_point.y + m[1][0] * a_point.x) + m[1][2] * a_point.z) + m[1][3];
-		x = inverse * x;
-		y = inverse * y;
-		x = ((port.right - port.left) * kHalf) * x;
-		y = ((port.top - port.bottom) * kHalf) * y;
-		a_out.x = (port.right + port.left) * kHalf + x;
-		a_out.y = (port.top + port.bottom) * kHalf + y;
-		a_out.z = (((m[2][1] * a_point.y + m[2][0] * a_point.x) + m[2][2] * a_point.z) + m[2][3]) * inverse;
-		return true;
 	}
 
 	/** @brief NiPlane from a normal and a point on it (AE 0x140d32a60). */
@@ -586,7 +566,7 @@ namespace DCLF::Features::Shadows::Native::SunCameraImpl
 	{
 		for (std::uint32_t k = 0; k < kHullPoints; ++k) {
 			const RE::NiPoint3 point{ a_origin.x + a_corners[k].x, a_origin.y + a_corners[k].y, a_origin.z + a_corners[k].z };
-			WorldToScreen(a_camera, point, a_screen[k], kProjectEpsilon);
+			Snapshot::FrameCamera::WorldToScreen(a_camera.GetRuntimeData().worldToCam, a_camera.GetRuntimeData2().port, point, a_screen[k], kProjectEpsilon);
 			a_points[k] = { Trunc(Ceil(a_screen[k].x)), Trunc(Ceil(a_screen[k].y)) };
 		}
 	}

@@ -122,11 +122,7 @@ namespace Snapshot::FrameCamera
 	void WriteCamera(const std::array<float, 16>& a_view, const std::array<float, 16>& a_proj, const std::array<float, 16>& a_viewProj, const RE::NiPoint3& a_eye,
 		std::array<float, 2> a_jitter, const Previous* a_previous, float* a_out)
 	{
-		auto transposed = [&](std::uint32_t a_register, const std::array<float, 16>& a_m) {
-			for (std::uint32_t row = 0; row < 4; ++row)
-				for (std::uint32_t c = 0; c < 4; ++c)
-					a_out[a_register * 4 + row * 4 + c] = a_m[c * 4 + row];
-		};
+		auto transposed = [&](std::uint32_t a_register, const std::array<float, 16>& a_m) { StoreTransposed(a_m, a_out + a_register * 4); };
 		auto proj = a_proj;
 		auto viewProj = a_viewProj;
 		if (a_jitter[0] != 0.0f || a_jitter[1] != 0.0f) {
@@ -180,7 +176,7 @@ namespace Snapshot::FrameCamera
 	namespace
 	{
 		// A pair further apart than this is a jump the events missed: the newest is drawn.
-		constexpr float kMaxBlendDistance = 1024.0f;
+		constexpr float kMaxBlendDistance = kJumpDistance;
 
 		RE::NiPoint3 Lerp(const RE::NiPoint3& a_a, const RE::NiPoint3& a_b, float a_t)
 		{
@@ -545,16 +541,35 @@ namespace Snapshot::FrameCamera
 		return Render().jitter;
 	}
 
+	void StoreTransposed(const std::array<float, 16>& a_m, float* a_out)
+	{
+		for (std::uint32_t row = 0; row < 4; ++row)
+			for (std::uint32_t c = 0; c < 4; ++c)
+				a_out[row * 4 + c] = a_m[c * 4 + row];
+	}
+
+	Eyes EyesOf(const globals::FrameBufferCache& a_block)
+	{
+		const auto& data = a_block.data;
+		return { { data.CameraPosAdjust.x, data.CameraPosAdjust.y, data.CameraPosAdjust.z },
+			{ data.CameraPreviousPosAdjust.x, data.CameraPreviousPosAdjust.y, data.CameraPreviousPosAdjust.z } };
+	}
+
 	bool WorldToScreen(const CameraView& a_view, const RE::NiPoint3& a_point, RE::NiPoint3& a_out, float a_epsilon)
 	{
-		const auto& m = a_view.worldToCam;
+		return WorldToScreen(a_view.worldToCam, a_view.port, a_point, a_out, a_epsilon);
+	}
+
+	bool WorldToScreen(const float (&a_worldToCam)[4][4], const RE::NiRect<float>& a_port, const RE::NiPoint3& a_point, RE::NiPoint3& a_out, float a_epsilon)
+	{
+		const auto& m = a_worldToCam;
 		const float w = std::fabs(a_point.x * m[3][0] + a_point.y * m[3][1] + a_point.z * m[3][2] + m[3][3]);
 		if (!(a_epsilon < w))
 			return false;
 		const float inverse = 1.0f / w;
 		// NiRect's fields are protected: left, right, top, bottom.
 		std::array<float, 4> port;
-		std::memcpy(port.data(), &a_view.port, sizeof(port));
+		std::memcpy(port.data(), &a_port, sizeof(port));
 		float x = a_point.y * m[0][1] + a_point.x * m[0][0] + a_point.z * m[0][2] + m[0][3];
 		float y = m[1][1] * a_point.y + m[1][0] * a_point.x + m[1][2] * a_point.z + m[1][3];
 		x = inverse * x;
