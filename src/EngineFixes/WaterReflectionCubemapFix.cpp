@@ -2,6 +2,7 @@
 #include "Snapshot/EngineReads.h"
 
 #include "Globals.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "State.h"
 
@@ -71,16 +72,15 @@ void WaterReflectionCubemapFix::ClearCubemap()
 		context->ClearRenderTargetView(RenderGraph::Engine::Tripwire::Unwrap(rtv), clear);
 }
 
-void WaterReflectionCubemapFix::RenderExteriorCubemap()
+void WaterReflectionCubemapFix::RenderExteriorCubemap(bool a_mapOpen)
 {
 	// Dynamic Cubemaps and IBL read the cubemap every frame outdoors, but the engine renders it only for dynamic-cubemap water
-	const auto sky = globals::game::sky;
-	const auto state = globals::state;
-	if (!sky || sky->mode.get() != RE::Sky::Mode::kFull || state->isMapMenuOpen || lastCubemapFrame == state->frameCount)
+	const auto sky = CS_ENGINE_READ(Sky, CapturePoint, globals::game::sky);
+	if (!installed || !sky || sky->mode.get() != RE::Sky::Mode::kFull || a_mapOpen)
 		return;
 
-	const auto player = RE::PlayerCharacter::GetSingleton();
-	const auto waterSystem = RE::TESWaterSystem::GetSingleton();
+	const auto player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton());
+	const auto waterSystem = CS_ENGINE_READ(Water, CapturePoint, RE::TESWaterSystem::GetSingleton());
 	if (!player || !player->GetParentCell() || !waterSystem)
 		return;
 
@@ -99,7 +99,9 @@ void WaterReflectionCubemapFix::Main_RenderWaterEffects::thunk()
 	if (SceneChanged())
 		ClearCubemap();
 	func();
-	RenderExteriorCubemap();
+	// Graph modes take their own route: native updates it in its water capture
+	if (!RenderGraph::Engine::GraphMode() && lastCubemapFrame != globals::state->frameCount)
+		RenderExteriorCubemap(globals::state->isMapMenuOpen);
 }
 
 void WaterReflectionCubemapFix::BSWaterShader_SetupGeometry::thunk(RE::BSShader* shader, RE::BSRenderPass* pass, uint32_t renderFlags)

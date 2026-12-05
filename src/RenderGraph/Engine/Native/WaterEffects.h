@@ -25,7 +25,8 @@ namespace RE
 *   the culler setup, DrawWorld's player data). The capture runs it on world snapshots, before the main camera is captured. Main::Draw's
 *   call of it is CS's point (DCLF's frame start), which calls no engine function in native.
 * - Main::RenderWaterEffects (SE 35561, AE 36560) is not called by Main::Draw in native. The capture runs its game half: the early-out
-*   resets (S20), TESWaterSystem::Update (game logic) and the flow-map ring (S16). Inside the update, TESWaterReflections::Update runs
+*   resets (S20), TESWaterSystem::Update (game logic), the flow-map ring (S16)
+*   and, when the update recorded no face, CS's exterior reflection (Water Reflection Cubemap Fix). Inside the update, TESWaterReflections::Update runs
 *   with its face render recorded instead of drawn, TESWaterSystem::RenderDisplacement is ported (its CPU part and the displacement
 *   effect's), the underwater mask's quad is made and recorded instead of drawn, and the water visibility test is a frustum test against
 *   the snapshot camera (no engine cull).
