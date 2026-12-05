@@ -1423,7 +1423,7 @@
     "feature.grass_optimizations.far_lod_pixel_size": "Bildpunktsstorlek för avlägsen LOD",
     "feature.grass_optimizations.far_lod_pixel_size_tooltip": "Instanser vars radie på skärmen är mindre än detta byts mot _LOD1.nif-meshen. Värden över bildpunktsstorleken för mellan-LOD begränsas till den eftersom det avlägsna bandet alltid är längst bort av de två.",
     "feature.grass_optimizations.full_detail_pixel_size": "Bildpunktsstorlek för full detaljnivå",
-    "feature.grass_optimizations.full_detail_pixel_size_tooltip": "Instanser med större radie på skärmen än detta renderas med full densitet. Under värdet ökar gallringen över hela INI-avståndet för gräs. Ett kortare renderingsavstånd för gräs avbryter denna övergång tidigare utan att ändra densiteten närmare spelaren. Minsta bildpunktsstorlek är fortfarande en hård gräns. Ett högre värde förbättrar prestandan genom att ta bort närmare gräs.",
+    "feature.grass_optimizations.full_detail_pixel_size_tooltip": "Instanser vars radie på skärmen är minst lika stor som detta värde renderas med full densitet. För mindre instanser minskar densiteten mot Minsta densitet ju mindre de är på skärmen. Ett högre värde gör att gallringen börjar närmare spelaren.",
     "feature.grass_optimizations.invisible_fade_cull": "Bortgallring vid osynlig uttoning",
     "feature.grass_optimizations.invisible_fade_cull_tooltip": "Hoppa över ritning av gräs vars genomskinlighet är lägre än detta tröskelvärde. Gräs med uttoningsvärdet noll är helt osynligt och tas därför bort tidigt av prestandaskäl.",
     "feature.grass_optimizations.key_feature_1": "Samlar gräsritningar per form i en instansierad indirekt rita-operation per grästyp",
