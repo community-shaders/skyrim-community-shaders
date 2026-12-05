@@ -150,6 +150,7 @@ namespace Scheduling::EngineJobs
 		using InitThreadsFn = void (*)(void*, std::uint32_t, std::uint32_t);
 		SubmitFn g_submit = nullptr;
 		RunFn g_run = nullptr;
+		RunFn g_runInline = nullptr;  // what Submit's inline call held: RunJobsInternal, or another plugin's hook on that call
 		ListFn g_clear = nullptr;
 		InitThreadsFn g_initThreads = nullptr;
 		bool g_installed = false;
@@ -352,7 +353,7 @@ namespace Scheduling::EngineJobs
 			t_ran = 0;
 			++t_depth;
 			// No batch limit: the engine's limit only interleaves the lists one JobThread holds.
-			const auto status = g_run(a_list, 0, a_state, 0);
+			const auto status = (a_site == kInline ? g_runInline : g_run)(a_list, 0, a_state, 0);
 			--t_depth;
 			const auto ran = t_ran;
 			t_ran = outer;
@@ -751,16 +752,40 @@ namespace Scheduling::EngineJobs
 				NameOf(*scene), wait, NameOf(*frame));
 		}
 
-		/** @brief Fatal unless a_site is a call or jump (a_opcode) to a_target. */
-		void RequireBranch(std::string_view a_what, std::uintptr_t a_site, std::uint8_t a_opcode, std::uintptr_t a_target)
+		/**
+		* @brief Where the call or jump (a_opcode) at a_site goes: a_engine, or another plugin's hook, which CS's replacement calls in its
+		* place (logged). Fatal otherwise.
+		*/
+		std::uintptr_t ChainedTarget(std::string_view a_what, std::uintptr_t a_site, std::uint8_t a_opcode, std::uintptr_t a_engine)
 		{
-			RenderGraph::Engine::CodeCheck::RequireBranch("engine jobs", a_what, a_site, a_opcode, a_target);
+			namespace CodeCheck = RenderGraph::Engine::CodeCheck;
+			CodeCheck::RequireOpcode("engine jobs", a_what, a_site, a_opcode);
+			const auto target = CodeCheck::BranchTarget(a_site);
+			if (target == a_engine || CodeCheck::FollowJumps(target) == a_engine)
+				return target;
+			if (CodeCheck::InGameCode(target) || !CodeCheck::IsHook(target))
+				CodeCheck::RequireBranch("engine jobs", a_what, a_site, a_opcode, a_engine);
+			logger::info("[EngineJobs] {} at {:#x} is hooked by {}; CS calls through it", a_what, CodeCheck::Offset(a_site), CodeCheck::ModuleName(target));
+			return target;
 		}
 
-		/** @brief Fatal unless a_site holds a_bytes. */
-		void RequireBytes(std::string_view a_what, std::uintptr_t a_site, std::span<const std::uint8_t> a_bytes)
+		/** @brief A call CS's replacement never makes: a_engine, or another plugin's hook, which then does not run (logged). */
+		void RequireReplacedCall(std::string_view a_what, std::uintptr_t a_site, std::uintptr_t a_engine, std::string_view a_effect)
 		{
-			RenderGraph::Engine::CodeCheck::RequireBytes("engine jobs", a_what, a_site, a_bytes);
+			RenderGraph::Engine::CodeCheck::RequireSkippingCall("engine jobs", a_what, a_site, a_engine, "always (the job lists run as tasks)", a_effect);
+		}
+
+		/**
+		* @brief A function CS replaces whole. Its entry must hold a_bytes, or another plugin's hook, which then does not run (logged).
+		* Returns whether the entry holds the engine's bytes.
+		*/
+		bool RequireReplacedEntry(std::string_view a_what, std::uintptr_t a_function, std::span<const std::uint8_t> a_bytes)
+		{
+			namespace CodeCheck = RenderGraph::Engine::CodeCheck;
+			if (CodeCheck::NoteSkippedEntry("engine jobs", a_what, a_function, "always (CS replaces the function)"))
+				return false;
+			CodeCheck::RequireBytes("engine jobs", a_what, a_function, a_bytes);
+			return true;
 		}
 
 		/** @brief Called by the job stub after each entry RunJobsInternal ran. Any thread. */
@@ -874,28 +899,36 @@ namespace Scheduling::EngineJobs
 		const auto jobCall = runJobs + REL::Relocate(0xC0, 0xC7);
 		// Main's init: mov r8d,[iMaxJobThreads]; xor edx,edx; xor ecx,ecx; call JobThread init.
 		const auto initCall = REL::RelocationID(35548, 36547).address() + REL::Relocate(0x642, 0x9B2);
-		RequireBranch("JobList::Begin's first jump to Submit", beginJumpA, 0xE9, submit);
-		RequireBranch("JobList::Begin's second jump to Submit", beginJumpB, 0xE9, submit);
-		RequireBranch("Submit's inline RunJobsInternal call", submitRun, 0xE8, runJobs);
-		RequireBranch("Submit's NotifyJobThreadForBegin call", submitNotify, 0xE8, notify);
-		RequireBranch("the worker loop's RunJobsInternal call", workerRun, 0xE8, runJobs);
+		// Begin's jumps, Submit's inline run and the JobThread init are called through by CS's replacements, so another plugin's hook on them
+		// still runs. Submit's dispatch and the JobThreads' runs are never made, and Wait and CallClear are replaced whole: a hook there does
+		// not run (logged once each).
+		const auto submitA = ChainedTarget("JobList::Begin's first jump to Submit", beginJumpA, 0xE9, submit);
+		const auto submitB = ChainedTarget("JobList::Begin's second jump to Submit", beginJumpB, 0xE9, submit);
+		if (submitA != submitB)
+			Fail(fmt::format("JobList::Begin's two jumps to Submit go to different code ({} and {}); CS calls one Submit for both",
+				RenderGraph::Engine::CodeCheck::ModuleName(submitA), RenderGraph::Engine::CodeCheck::ModuleName(submitB)));
+		const auto runInline = ChainedTarget("Submit's inline RunJobsInternal call", submitRun, 0xE8, runJobs);
+		RequireReplacedCall("Submit's NotifyJobThreadForBegin call", submitNotify, notify, "does not run (CS dispatches the list as tasks)");
+		RequireReplacedCall("the worker loop's RunJobsInternal call", workerRun, runJobs, "does not run (no list reaches the JobThreads)");
 		if (threadRun)
-			RequireBranch("JobThread::ThreadProc's RunJobsInternal call", threadRun, 0xE8, runJobs);
-		RequireBranch("Main's init's JobThread init call", initCall, 0xE8, initThreads);
+			RequireReplacedCall("JobThread::ThreadProc's RunJobsInternal call", threadRun, runJobs, "does not run (no list reaches the JobThreads)");
+		const auto initTarget = ChainedTarget("Main's init's JobThread init call", initCall, 0xE8, initThreads);
 		// push rbx; sub rsp,0x20; cmp dword [rcx+0x10],0
-		RequireBytes("JobList's Wait", wait, std::array<std::uint8_t, 10>{ 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x83, 0x79, 0x10, 0x00 });
+		RequireReplacedEntry("JobList's Wait", wait, std::array<std::uint8_t, 10>{ 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x83, 0x79, 0x10, 0x00 });
 		// mov rcx,[rcx]; test rcx,rcx; jnz Clear; ret
-		RequireBytes("JobList::CallClear", callClear, std::array<std::uint8_t, 8>{ 0x48, 0x8B, 0x09, 0x48, 0x85, 0xC9, 0x0F, 0x85 });
-		if (callClear + 12 + *reinterpret_cast<const std::int32_t*>(callClear + 8) != clear || *reinterpret_cast<const std::uint8_t*>(callClear + 12) != 0xC3)
+		if (RequireReplacedEntry("JobList::CallClear", callClear, std::array<std::uint8_t, 8>{ 0x48, 0x8B, 0x09, 0x48, 0x85, 0xC9, 0x0F, 0x85 }) &&
+			(callClear + 12 + *reinterpret_cast<const std::int32_t*>(callClear + 8) != clear || *reinterpret_cast<const std::uint8_t*>(callClear + 12) != 0xC3))
 			Fail("JobList::CallClear does not jump to Clear (another mod patched it)");
-		// mov edx,[rbx+0x10]; mov rax,[rdi]; add rdx,rdx; mov rcx,[rax+rdx*8+8]; call [rax+rdx*8]
+		// mov edx,[rbx+0x10]; mov rax,[rdi]; add rdx,rdx; mov rcx,[rax+rdx*8+8]; call [rax+rdx*8]. An indirect call through the job's
+		// own pointer, rewritten inline, so it needs the engine's bytes: no call target to chain through.
 		static constexpr std::array<std::uint8_t, 17> kJobCall = { 0x8B, 0x53, 0x10, 0x48, 0x8B, 0x07, 0x48, 0x03, 0xD2, 0x48, 0x8B, 0x4C, 0xD0, 0x08, 0xFF, 0x14, 0xD0 };
-		RequireBytes("RunJobsInternal's job call", jobCall, kJobCall);
+		RenderGraph::Engine::CodeCheck::RequireBytes("engine jobs", "RunJobsInternal's job call", jobCall, kJobCall);
 
-		g_submit = reinterpret_cast<SubmitFn>(submit);
+		g_submit = reinterpret_cast<SubmitFn>(submitA);
 		g_run = reinterpret_cast<RunFn>(runJobs);
+		g_runInline = reinterpret_cast<RunFn>(runInline);
 		g_clear = reinterpret_cast<ListFn>(clear);
-		g_initThreads = reinterpret_cast<InitThreadsFn>(initThreads);
+		g_initThreads = reinterpret_cast<InitThreadsFn>(initTarget);
 		std::ignore = trampoline.write_branch<5>(beginJumpA, &Begin);
 		std::ignore = trampoline.write_branch<5>(beginJumpB, &Begin);
 		std::ignore = trampoline.write_call<5>(submitRun, &RunInline);

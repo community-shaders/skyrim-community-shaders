@@ -11,7 +11,8 @@
 
 /**
 * @brief Checks of the engine code a port patches or reads, before it patches. A call-site thunk that calls on takes another
-* plugin's hook at its site (RequireChainedCall) and logs it. Otherwise, when the bytes are not the engine's (another plugin
+* plugin's hook at its site (RequireChainedCall) and logs it. A thunk that skips its call takes the hook too and skips it with the
+* call, logged once per site (RequireSkippingCall, NoteSkippedHook). Otherwise, when the bytes are not the engine's (another plugin
 * patched them, or the runtime differs), the game stops at startup with a message that names the port, what it checked and the
 * address relative to the module. A port that can do without a patch another plugin's hook covers says so where it checks.
 */
@@ -191,6 +192,19 @@ namespace RenderGraph::Engine::CodeCheck
 	}
 
 	/**
+	* @brief Logs another module's hook that CS's hook at a_site skips, once per site: a_target is where the site leads (a call's or
+	* jump's target, a vtable slot, a function entry). CS skips it a_when, so the hook a_effect. Returns whether a_target is a hook.
+	*/
+	inline bool NoteSkippedTarget(std::string_view a_port, std::string_view a_what, std::uintptr_t a_site, std::uintptr_t a_target, std::string_view a_when,
+		std::string_view a_effect)
+	{
+		if (InGameCode(a_target) || !IsHook(a_target))
+			return false;
+		logger::warn("[{}] {} at {:#x} is hooked by {}; CS skips that call {}, so the hook {}", a_port, a_what, Offset(a_site), ModuleName(a_target), a_when, a_effect);
+		return true;
+	}
+
+	/**
 	* @brief For a call-site thunk that skips its call on some passes. When the call or jump at a_site goes to another module's hook,
 	* CS's thunk wraps that hook, so the skip skips the hook too. Logs it, naming the module and the site: CS skips the call a_when,
 	* so the hook a_effect. Call it once per site, where the thunk is written. Returns whether a hook is there.
@@ -200,10 +214,51 @@ namespace RenderGraph::Engine::CodeCheck
 		const auto op = *reinterpret_cast<const std::uint8_t*>(a_site);
 		if (op != 0xE8 && op != 0xE9)
 			return false;
+		return NoteSkippedTarget(a_port, a_what, a_site, BranchTarget(a_site), a_when, a_effect);
+	}
+
+	/**
+	* @brief A call-site thunk that skips its call a_when (or replaces it always). Fatal unless a_site is a rel32 CALL to a_engine, or to
+	* another module's hook, which the skip skips too: that is logged once, with the module. A call to some other engine function, or to
+	* code in no module, is a real mismatch. Returns whether the call goes to a hook. A thunk that calls on calls through the hook.
+	*/
+	inline bool RequireSkippingCall(std::string_view a_port, std::string_view a_what, std::uintptr_t a_site, std::uintptr_t a_engine, std::string_view a_when,
+		std::string_view a_effect = "does not run then")
+	{
+		RequireOpcode(a_port, a_what, a_site, 0xE8);
 		const auto target = BranchTarget(a_site);
-		if (InGameCode(target) || !IsHook(target))
+		if (target == a_engine || FollowJumps(target) == a_engine)
 			return false;
-		logger::warn("[{}] {} at {:#x} is hooked by {}; CS skips that call {}, so the hook {}", a_port, a_what, Offset(a_site), ModuleName(target), a_when, a_effect);
+		if (NoteSkippedTarget(a_port, a_what, a_site, target, a_when, a_effect))
+			return true;
+		::RenderGraph::Fatal(a_port, fmt::format("{} at {:#x} calls {} instead of the engine's {:#x}; this is not the engine's code and not a plugin's hook", a_what,
+										 Offset(a_site), InGameCode(target) ? fmt::format("{:#x}", Offset(target)) : ModuleName(target), Offset(a_engine)));
+	}
+
+	/**
+	* @brief For a patch that jumps over engine code in [a_begin, a_end): logs each call or jump in it that goes to another module's
+	* hook, once at install. CS skips that code a_when, so those hooks do not run then. Returns how many it found.
+	*/
+	inline std::size_t NoteSkippedBranchesIn(std::string_view a_port, std::string_view a_what, std::uintptr_t a_begin, std::uintptr_t a_end, std::string_view a_when)
+	{
+		std::size_t found = 0;
+		for (auto at = ForeignBranchIn(a_begin, a_end); at; at = ForeignBranchIn(at + 5, a_end)) {
+			logger::warn("[{}] {} at {:#x} holds a hook by {} at {:#x}; CS jumps over that code {}, so the hook does not run then", a_port, a_what, Offset(a_begin),
+				ModuleName(BranchTarget(at)), Offset(at), a_when);
+			++found;
+		}
+		return found;
+	}
+
+	/**
+	* @brief A function entry CS's detour or replacement takes. When it already jumps to another module's hook, logs that CS skips the
+	* hook a_when (a Detours detour relocates the jump, so the hook still runs whenever CS calls on). Returns whether a hook is there.
+	*/
+	inline bool NoteSkippedEntry(std::string_view a_port, std::string_view a_what, std::uintptr_t a_function, std::string_view a_when)
+	{
+		if (!StartsWithHook(a_function))
+			return false;
+		logger::warn("[{}] {} at {:#x} is hooked by {}; CS skips that hook {}", a_port, a_what, Offset(a_function), ModuleName(a_function), a_when);
 		return true;
 	}
 

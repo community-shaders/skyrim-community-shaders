@@ -180,14 +180,8 @@ void DrawcallLimitFix::PostPostLoad()
 		RenderGraph::Engine::Native::RequireDclf(unavailableReason);
 		return;
 	}
-	for (auto missing : { DCLF::PassCapture::SitesMissing() })
-		if (!missing.empty()) {
-			unavailableReason = fmt::format("{} DCLF hooks are not the engine's code (another plugin patched them first)", missing);
-			logger::warn("[DCLF] {}; the game renders natively", unavailableReason);
-			RenderGraph::Engine::Native::RequireDclf(unavailableReason);
-			return;
-		}
-	// Every other site DCLF's hooks write. A chained hook needs a CALL there, and one that skips or replaces the engine's code needs the engine's own bytes.
+	// Every site DCLF's hooks write. A chained hook needs a CALL there (a skipping one the engine's target or another plugin's hook), and an
+	// inline patch needs the engine's own bytes.
 	// A conflict leaves the game native rather than half hooked.
 	Hooks::Preflight();
 	DCLF::Extensions::PreflightFeatures(DCLF::Features::List());
@@ -664,10 +658,10 @@ void DrawcallLimitFix::Hooks::Preflight()
 	DCLF::HookSites::RequireCall("Main::RenderDepth's world-drawn call", WorldDrawnSite());
 	DCLF::HookSites::RequireSkippingCall("Main::Draw's first call", ScenePhaseSite(), "while native owns the water effects");
 	DCLF::HookSites::RequireCall("Main::Update's first call", REL::Offset(DCLF::Engine::Address::kUpdateEntryCall).address());
-	// Not chained. On frames DCLF drew the mask the engine's call is skipped, and any hook another plugin put there with it.
-	// Skylighting, which drives the mask itself, takes the call instead.
+	// On frames DCLF drew the mask the engine's call is skipped, and any hook another plugin put there with it. Skylighting, which
+	// drives the mask itself, takes the call instead.
 	if (!globals::features::skylighting.loaded)
-		DCLF::HookSites::RequireCallTo("Main::Draw's precipitation mask call", PrecipitationMaskSite());
+		DCLF::HookSites::RequireSkippingCall("Main::Draw's precipitation mask call", PrecipitationMaskSite(), "on frames DCLF drew the mask");
 	DCLF::PassCapture::Preflight();
 	DCLF::PrimaryCull::Preflight();
 }

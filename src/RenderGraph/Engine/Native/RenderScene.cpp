@@ -11,6 +11,7 @@
 #include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPerson.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 #include "Features/LightLimitFix.h"
+#include "RenderGraph/Engine/CodeCheck.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpaceBlock.h"
 #include "RenderGraph/Engine/Native/EngineAccess.h"
 #include "RenderGraph/Engine/Native/Native.h"
@@ -433,7 +434,8 @@ namespace RenderGraph::Engine::Native::Scene
 		if (REL::Module::IsVR() || !Native::Requested() || !Util::Runtime::Gate("native frame skeleton", Util::Runtime::kAll))
 			return;
 		const auto site = REL::RelocationID(35556, 36555).address() + REL::Relocate(0x2DC, 0x4C8);
-		Access::RequireCall("Main::DrawFrame's world call of Main::RenderScene", site, REL::RelocationID(35559, 36558).address(), "native frame skeleton");
+		CodeCheck::RequireSkippingCall("native frame skeleton", "Main::DrawFrame's world call of Main::RenderScene", site, REL::RelocationID(35559, 36558).address(),
+			"while native renders");
 		stl::write_thunk_call<DrawFrame_RenderScene>(site);
 		installed = true;
 		logger::info("[ORG native] frame skeleton: Main::DrawFrame's world branch runs CS's driver; Main::RenderScene and Main::RenderPlayerView are not entered");

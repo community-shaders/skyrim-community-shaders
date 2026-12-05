@@ -1079,22 +1079,15 @@ namespace DCLF
 
 	void PassCapture::Preflight()
 	{
-		// Not chained, since a withheld pass skips what the call or slot holds. So each must still be the engine's own.
-		HookSites::RequireSlot("BSBatchRenderer::RegisterPass", REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSBatchRenderer[0] }.address(), 0x2);
+		// A withheld pass skips what the call or slot holds, and another plugin's hook there with it (logged once per site).
+		constexpr std::string_view kWithheld = "for passes DCLF withholds";
+		HookSites::RequireSkippingSlot("BSBatchRenderer::RegisterPass", REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSBatchRenderer[0] }.address(), 0x2, kWithheld);
 		const auto group = REL::Offset(kInsertGroup).address();
-		HookSites::RequireCallTo("the shadow registration's volumetric group insertion", REL::Offset(kVolumetricGroupCall).address(), group);
+		HookSites::RequireSkippingCall("the shadow registration's volumetric group insertion", REL::Offset(kVolumetricGroupCall).address(), kWithheld, group);
 		for (const auto& site : kDirectGroupCalls)
-			HookSites::RequireCallTo("the shadow registration's direct group insertions", REL::Offset(site).address(), group);
-	}
-
-	std::string PassCapture::SitesMissing()
-	{
+			HookSites::RequireSkippingCall("the shadow registration's direct group insertions", REL::Offset(site).address(), kWithheld, group);
 		for (const auto& [site, callee] : kMainGroupSites)
-			if (!Engine::CallsTo(REL::Offset(site).address(), REL::Offset(callee).address())) {
-				logger::warn("[DCLF] pass capture: the call at {:#x} is not the engine's group insertion", 0x140000000 + site);
-				return "the main registration's group insertions";
-			}
-		return {};
+			HookSites::RequireSkippingCall("the main registration's group insertions", REL::Offset(site).address(), kWithheld, REL::Offset(callee).address());
 	}
 
 	void PassCapture::Install()
@@ -1106,9 +1099,6 @@ namespace DCLF
 		stl::write_thunk_call<DirectGroupHook<11>>(REL::Offset(kDirectGroupCalls[0]).address());
 		stl::write_thunk_call<DirectGroupHook<7>>(REL::Offset(kDirectGroupCalls[1]).address());
 		stl::write_thunk_call<DirectGroupHook<3>>(REL::Offset(kDirectGroupCalls[2]).address());
-		// SitesMissing checked every site against its callee before any hook was written.
-		if (!SitesMissing().empty())
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the main registration's group insertions changed after their sites were checked");
 		InstallMainGroup<MainGroupHook<3>>(0);
 		InstallMainGroup<MainGroupHook<4>>(1);
 		InstallMainGroup<MainGroupHook<5>>(2);

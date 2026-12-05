@@ -316,17 +316,12 @@ namespace Snapshot::CopyGroup
 		};
 
 		/**
-		* @brief BSThreadStagesManager's global, from WaitForJobTask (SE 68167, AE 69516): mov rax,[rip+manager]; mov r8d,ecx;
-		* mov rcx,[rax+8]; mov rcx,[rcx+r8*8]; test rcx,rcx. Fatal unless those are its bytes.
+		* @brief BSThreadStagesManager's global (SE 516849, AE 403108, the same id on AE 1.7.104): the pointer WaitForJobTask (SE 68167,
+		* AE 69516) reads first.
 		*/
 		std::uintptr_t FindStagesManager()
 		{
-			const auto wait = REL::RelocationID(68167, 69516).address();
-			static constexpr std::uint8_t kHead[] = { 0x48, 0x8B, 0x05 };
-			static constexpr std::uint8_t kTail[] = { 0x44, 0x8B, 0xC1, 0x48, 0x8B, 0x48, 0x08, 0x4A, 0x8B, 0x0C, 0xC1, 0x48, 0x85, 0xC9 };
-			::RenderGraph::Engine::CodeCheck::RequireBytes("copy group", "WaitForJobTask's head", wait, kHead);
-			::RenderGraph::Engine::CodeCheck::RequireBytes("copy group", "WaitForJobTask's stage lookup", wait + 7, kTail);
-			return wait + 7 + *reinterpret_cast<const std::int32_t*>(wait + 3);
+			return REL::RelocationID(516849, 403108).address();
 		}
 
 		/** @brief The barrier's callback, on the host thread that ran list 4's last entry before its shadow-culling wait. */
@@ -394,12 +389,10 @@ namespace Snapshot::CopyGroup
 		// Gated, native's side effects signal stages 5-9 at the group's end (SideEffects, which detours SetJobTaskEvent there), and guest's
 		// engine raises stage 5 itself inside Main::Draw, held until the group ends. Ungated, both come at the seal and guest holds nothing.
 		if (Gated() && !RenderGraph::Engine::Native::Requested()) {
-			// mov edx,[rip+tlsIndex]; mov rax,gs:[0x58]: the bytes the detour replaces, on SE and AE.
+			// A detour, so another plugin's hook on SetJobTaskEvent is called through, except for a held stage 5: the group's end signals
+			// that stage itself.
 			const auto site = REL::RelocationID(68165, 69514).address();
-			static constexpr std::uint8_t kHead[] = { 0x8B, 0x15 };
-			static constexpr std::uint8_t kTls[] = { 0x65, 0x48, 0x8B, 0x04, 0x25, 0x58, 0x00, 0x00, 0x00 };
-			::RenderGraph::Engine::CodeCheck::RequireBytes("copy group", "SetJobTaskEvent's head", site, kHead);
-			::RenderGraph::Engine::CodeCheck::RequireBytes("copy group", "SetJobTaskEvent's TLS read", site + 6, kTls);
+			::RenderGraph::Engine::CodeCheck::NoteSkippedEntry("copy group", "SetJobTaskEvent", site, "for stage 5 while the copy group holds it");
 			stl::detour_thunk<GuestStageEvent>(site);
 			if (!GuestStageEvent::func.address())
 				::RenderGraph::Fatal("copy group", "SetJobTaskEvent could not be detoured");

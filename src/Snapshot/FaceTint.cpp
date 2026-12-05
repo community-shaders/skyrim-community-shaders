@@ -152,11 +152,21 @@ namespace Snapshot::FaceTint
 			a_builder.Set(block);
 		}
 
-		/** @brief Turns a CALL to the engine's UpdatePending into a five-byte NOP, after checking it is the engine's own call. */
+		/** @brief In place of a call of FaceGen::UpdatePending (SE 26455, AE 27041): nothing. The capture drains its queue instead. */
+		struct SkipUpdatePending
+		{
+			static void thunk() {}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		/**
+		* @brief Points a call of the engine's UpdatePending at SkipUpdatePending. Another plugin's hook on the call is skipped with it, which
+		* is logged; any other call there is fatal.
+		*/
 		void RemoveCall(const char* a_what, std::uintptr_t a_site)
 		{
-			RenderGraph::Engine::CodeCheck::RequireCall("face tint", a_what, a_site, REL::RelocationID(26455, 27041).address());
-			REL::safe_write(a_site, REL::NOP5, sizeof(REL::NOP5));
+			RenderGraph::Engine::CodeCheck::RequireSkippingCall("face tint", a_what, a_site, REL::RelocationID(26455, 27041).address(), "in native mode");
+			stl::write_thunk_call<SkipUpdatePending>(a_site);
 		}
 	}
 

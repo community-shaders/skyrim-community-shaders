@@ -1819,7 +1819,7 @@
 			"choices": [],
 			"kind": "test",
 			"family": "cs",
-			"description": "1: test hooks on Main::Update's stage reset and temp effects calls, written before the simulation lane's, which must call through them; their call counts in the exit report (not in Release)"
+			"description": "1: test hooks written before CS's own, which must call through or skip them: Main::Update's stage reset and temp effects calls (simulation lane), the fade update call, BSBatchRenderer::RegisterPass's slot, BSFadeNode::OnVisible's entry (DCLF), Main::DrawFrame's RenderScene call (native), the JobThread init and Submit's dispatch calls (engine jobs); their call counts in the exit report (not in Release)"
 		},
 		{
 			"name": "CS_TEST_CRASH",
