@@ -3622,3 +3622,10 @@ pushes until the user is back.
      release timing, first-use barriers, LatchBlock writes after submission, list lifetimes. Next: check other host writes
      (upload pages, FrameArena pointers, DCLF CPU-pipeline buffers, packed buffers) after their submission begins. No
      workaround is shipped. Merge 0ab7d8b11.
+
+452. **Native D3D12 RX 6600 device loss: host-writer leads ruled out** (lead d3d12rm3; docs only). Not reuse of upload memory
+     before its fence (holding UploadRing, FrameArena, UploadInstance and copy pages 1.5 s still loses the device), not native
+     objects freed early (3 s graveyard), not pass statistics, texture streaming or DCLF CPU-pipeline buffers, and not GPU list
+     order: one list per ExecuteCommandLists with queue waits and no CPU wait still loses it, so d3d12rm2's passing variant
+     works by holding the CPU back. Next: detect in-place CPU writes to mapped memory in flight, and find which CPU wait
+     matters. No workaround is shipped. Merge f7dab1b21.
