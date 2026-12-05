@@ -3508,3 +3508,15 @@ pushes until the user is back.
      before: hold released at 5.9 s, 976 requests queued, grey world; after: hold waited 12.4 s and settled, full scene; two cold
      pipeline runs textured. Left: base windows still build in push order rather than by demand. Merge 32458b948. Merge check
      (compile-only): build, non-unity build.
+440. **Cold DCLF pipeline step behind the main menu; RX 6600 mode sweep** (leads precompile, sweep6600). Sweep (plans/sweep6600.md):
+     native Vulkan and d3d11 pass every config and match by eye (FSR-FG included); native D3D12 loses the device at state changes
+     (3 of 3; lead crash6600); guest faulted past the sampler heap at its first load (lead guestfault); DLSS falls back to FSR and
+     DLSS-G is absent cleanly on AMD; the hidden system D3D11 mode hangs at the first loading screen (not chased). Precompile
+     (plans/precompile.md): the build pump ran on the 4-wide Preparation pool (about 4.2 builds in flight), the cache saved only
+     after 5 s with no new pipeline, XSEPlugin held the main menu for the whole step, and boot exited at shaders-ready. Now
+     stages and play builds stay on 4 Preparation runners while background runners use the scheduler's Background class (6 of 8
+     workers at the menu and loading screens, 2 in play); the menu no longer waits and a load holds its world until the step ends
+     (unless skipped, decision 383); the cache saves every 30 s while pipelines arrive; milestone pipelines-ready, which boot now
+     waits for. RX 6600: native Vulkan cold 277 to 160 s with the menu at 51 s; guest 733 to 596 s, menu at 56 s; an interrupted
+     start kept 3689 entries. Left: guest pays about 3.5x native per pipeline; cold D3D12 unmeasured (AMD's driver cache warm).
+     Merge 79d4917f8. Merge check: build, non-unity build, cs-test unit tests.
