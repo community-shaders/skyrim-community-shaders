@@ -53,6 +53,9 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   RX 6600 guest device fault (a read past the sampler heap, Cloud Shadows' occlusion copy) and guest/native binary eviction: the
+    Vulkan pipeline cache and binary files were shared by DXVK's and native's devices, which build incompatible pipelines; now
+    one set of files per device configuration; decision TBD (plans/guestfault.md).
 -   Native Vulkan: a promoted exempt texture (the main menu's) left in TRANSFER_DST after context writes while DCLF's raw view
     reads it as shader-read; a second submission moves it back; decision TBD (plans/vkloss.md).
 -   Native D3D12 validation errors: FSR wrote its output as a UAV in COMMON, render targets zero-filled on the copy queue stayed
@@ -218,13 +221,6 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
     memory, barrier sync scope, the uploader's copy queue, premature deletes, the arena's same-lane bytes, or undeclared D3D11-view
     reads (each A/B'd). DRED gives nothing on AMD; the new D3D12 crash markers show no list in flight. Vulkan never does it.
     Details and the bisect: `plans/crash6600.md`.
--   **RX 6600: guest device fault at the first world load, a read 0x5000 past the sampler heap's end** (`plans/sweep6600.md`,
-    run `1205-025123-...-guest3`). Once, right after a cold precompile, with engine draws falling through to the engine just
-    before it. **Next:** lead guestfault: cross-device Vulkan pipeline binaries (guest loading native-built binaries) are the likely cause.
--   **AMD: guest and native evict each other's Vulkan pipeline binaries** (`plans/sweep6600.md`): the shared file is capped at
-    256 MB, below the two modes' working sets together. Cap raised to 1 GiB (decision 442); lead guestfault keys binaries per device. The cold step
-    itself is fixed (precompile, below).
-
 -   **RX 6600: native Vulkan device loss at the world's first frame after a mixed cold precompile, a read at 0x10000b000**
     (`plans/vkloss.md`, run `1205-052835-...-d3d12val-vk1`). The address is the descriptor-buffer range's bottom + 1408 x 32:
     a zero set-0 offset. The rebuilt sl.fsr.dll is ruled out, and the CPU-side unbound-heaps check never fired. Likely
