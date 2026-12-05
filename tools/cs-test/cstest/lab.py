@@ -561,9 +561,9 @@ def prepare_cache(lab, slot, stage, cold, log=print):
 
 
 def merge_cache(lab, slot, clean, log=print):
-    """After a run: the slot's cache becomes its stage's shared one, if the run ended cleanly and no other run on the stage put
-    its cache back since this one started. A killed game may have left a pipeline cache half written, so its slot starts from
-    the shared one next time."""
+    """After a run: the slot's cache becomes its stage's shared one, unless the caller says it can't be kept (clean false: a
+    private cache, or a game still running) or another run on the stage put its cache back since this one started. A slot
+    whose cache is not kept starts from the shared one next time."""
     held_state = slot.state()
     held = held_state.get("cache")
     stage = held_state.get("cache_stage")

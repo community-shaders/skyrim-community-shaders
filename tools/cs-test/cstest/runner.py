@@ -585,14 +585,12 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
             watch.presents.finish()
             watch.presents = None
         if launched:
-            # A game that reported its outcome ends itself with TerminateProcess, and its teardown can outlast EXIT_WAIT_S. Its
-            # cache files are written to survive that (the store's index has two copies, packs recover a torn tail, pipeline
-            # caches are renamed into place), so only a game the harness stopped mid-run leaves a cache that is not kept.
-            ended_itself = final is not None and final.by == "game"
-            # A private cache is never kept: the slot starts from the shared one again next time.
+            # The cache files are written to survive a stopped game (the store's index has two copies, packs recover a torn tail,
+            # pipeline caches are renamed into place and merge_cache leaves out .tmp files), so what a run compiled is kept however
+            # it ended, also when the harness stopped it in the middle of compiling: the next run picks up from there. Only a game
+            # still running (its files may still be written) or a private cache keeps nothing.
             private = harness["shader_cache"] == "private"
-            lab_mod.merge_cache(lab, slot, clean=not private and final is not None and final.outcome != "interrupted" and (not killed or ended_itself),
-                                log=log)
+            lab_mod.merge_cache(lab, slot, clean=not private and not procs.pids_of(slot.exe), log=log)
         if active:
             active.unlink(missing_ok=True)
         claim.release()
