@@ -3655,3 +3655,13 @@ pushes until the user is back.
      64th new peak and warns once at 1024. Vulkan unchanged. window-resize 5/5, coc/journal, native Vulkan and guest quick
      pass; non-local memory 2.4 GB to 1.6 GB on resize runs; clouds-on perf-taa no regression. The kept-list hang worked
      around in decision 413 may share this cause. ORG 548b78b. Merge a72cb6670.
+
+456. **D3D12 kept-list hang still happens on the 5080; workaround stays** (lead keptlist). With kept lists on: 1 hang in 48
+     native-d3d12 clouds-layers runs, 0 in 3 stress, 0 in 11 attach-loop runs (283 joint attaches of epochs 13 and 14). The
+     hang came 150 ms after those epochs attached: submission #13907 (SSGI water blend, Atmosphere composite) never finished
+     though its only wait was satisfied, so it is a GPU-side non-completion, not a fence wait; the device was not removed.
+     Decision 413's workaround stays (removal patch kept outside git). Kept lists block their shared allocator's reset
+     (checked in code). Diagnostics (BasicRHI 95a6061): the D3D12 stall report dumps crash markers, and org.kept_list_check
+     notes render-thread recordings again (it had noted nothing since decision 438). Not investigated: two attach-loop runs
+     with the check on crashed during a coc load (call to 0 on a TBB worker, near PassCapture::ViewCovered /
+     TextureFeedback::ReadNewest). Merge 5d515b10c.
