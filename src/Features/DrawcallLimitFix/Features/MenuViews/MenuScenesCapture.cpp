@@ -80,6 +80,17 @@ namespace DCLF::Features::MenuViews::Scenes
 			return capture;
 		}
 
+		/** @brief A texture still streaming in (pending, or its full window not loaded yet). The draw is left out; a later render takes it. */
+		constexpr const char* kStreaming = "a texture it samples is still streaming in";
+
+		/** @brief Why a texture slot could not be filled: kStreaming while it streams in, else a refusal. Fills a_detail. */
+		const char* TextureFailure(ID3D11ShaderResourceView* a_view, std::uint32_t a_slot, GpuTextures::ResolveFailure a_failure, std::string& a_detail)
+		{
+			a_detail = GpuTextures::DescribeFailure(a_view, a_slot, a_failure);
+			const bool streaming = a_failure == GpuTextures::ResolveFailure::Pending || a_failure == GpuTextures::ResolveFailure::StreamedWindow;
+			return streaming ? kStreaming : "a texture it samples could not be imported";
+		}
+
 		/** @brief Whether a Utility vertex descriptor is one of UTILITY_ORG_SCENE's techniques. */
 		bool SceneTechnique(std::uint32_t a_descriptor)
 		{
@@ -120,6 +131,15 @@ namespace DCLF::Features::MenuViews::Scenes
 			a_capture.failed = true;
 			Refusals().Report(std::format("a {} draw: {}", NameOf(a_capture.view), a_reason), a_detail);
 			FlushLatched(a_capture);
+		}
+
+		/** @brief Counts a draw left out while a texture streams in. The first of each view is logged. */
+		void LeaveOut(const Capture& a_capture, std::string_view a_detail)
+		{
+			static std::array<std::uint64_t, static_cast<std::size_t>(View::Count)> s_leftOut{};
+			auto& count = s_leftOut[static_cast<std::size_t>(a_capture.view)];
+			if (count++ == 0)
+				logger::info("[DCLF] menu scenes: a {} draw is left out while a texture streams in ({}); later ones are not logged", NameOf(a_capture.view), a_detail);
 		}
 
 		/** @brief Maps the draw's colour targets to the view's imports. Returns null when mapped, else why not. */
@@ -255,10 +275,8 @@ namespace DCLF::Features::MenuViews::Scenes
 						a_detail = std::format("t{} holds '{}': {}", t, id, Family::ReasonOf(result));
 						return "a slot holds a published texture its client does not read";
 					}
-				} else if (slot != Family::SlotResult::Ok) {
-					a_detail = GpuTextures::DescribeFailure(view, t, failure);
-					return "a texture it samples could not be imported";
-				}
+				} else if (slot != Family::SlotResult::Ok)
+					return TextureFailure(view, t, failure, a_detail);
 				constants.samplers[t] = read ? Family::SlotSampler(rss.PSTextureAddressMode[t].underlying(), rss.PSTextureFilterMode[t].underlying(), owners) :
 				                               Family::SlotSampler(0, 0, owners);
 				if (constants.samplers[t] == GpuTextures::kInvalid)
@@ -392,10 +410,8 @@ namespace DCLF::Features::MenuViews::Scenes
 						a_detail = std::format("t{} holds '{}': {}", t, id, Family::ReasonOf(result));
 						return "a slot holds a published texture its client does not read";
 					}
-				} else if (slot != Family::SlotResult::Ok) {
-					a_detail = GpuTextures::DescribeFailure(view, t, failure);
-					return "a texture it samples could not be imported";
-				}
+				} else if (slot != Family::SlotResult::Ok)
+					return TextureFailure(view, t, failure, a_detail);
 				constants.samplers[t] = Family::SlotSampler(rss.PSTextureAddressMode[t].underlying(), rss.PSTextureFilterMode[t].underlying(), owners);
 				if (constants.samplers[t] == GpuTextures::kInvalid)
 					return "its sampler modes have no graph sampler";
@@ -499,10 +515,8 @@ namespace DCLF::Features::MenuViews::Scenes
 						a_detail = std::format("t{} holds '{}': {}", t, id, Family::ReasonOf(result));
 						return "a slot holds a published texture its client does not read";
 					}
-				} else if (slot != Family::SlotResult::Ok) {
-					a_detail = GpuTextures::DescribeFailure(view, t, failure);
-					return "a texture it samples could not be imported";
-				}
+				} else if (slot != Family::SlotResult::Ok)
+					return TextureFailure(view, t, failure, a_detail);
 				constants.samplers[t] = read ? Family::SlotSampler(rss.PSTextureAddressMode[t].underlying(), rss.PSTextureFilterMode[t].underlying(), owners) :
 				                               Family::SlotSampler(0, 0, owners);
 				if (constants.samplers[t] == GpuTextures::kInvalid)
@@ -617,8 +631,13 @@ namespace DCLF::Features::MenuViews::Scenes
 				return false;
 			std::string detail;
 			if (const char* reason = TryLatchDraw(capture, a_shape, a_start, a_triangles, detail)) {
-				Refuse(capture, reason, detail);
-				return false;
+				if (reason != kStreaming) {
+					Refuse(capture, reason, detail);
+					return false;
+				}
+				// A draw whose texture streams in is left out of this render, as the native menu scenes and the engine draw families
+				// leave it. The rest of the batch stays latched: handing it to the engine would drop it in a graph frame.
+				LeaveOut(capture, detail);
 			}
 			Engine::ApplyPendingState();
 			return true;
