@@ -1,12 +1,17 @@
 #include "WaterReflectionCubemapFix.h"
 #include "Snapshot/EngineReads.h"
 
+#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
+#include "Features/DrawcallLimitFix/Features/Reflection/ReflectionFaces.h"
 #include "Globals.h"
+#include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "State.h"
 
 namespace
 {
+	namespace ReflectionFaces = DCLF::Features::Reflection::ReflectionFaces;
+
 	/** @brief Builds a dynamic cubemap reflection the way TESWaterReflections' constructor builds an exterior water's, with no water material. */
 	RE::TESWaterReflections* CreateDynamicReflections()
 	{
@@ -31,7 +36,10 @@ void WaterReflectionCubemapFix::Install()
 	installed = true;
 	stl::detour_thunk<Main_RenderWaterEffects>(REL::RelocationID(35561, 36560));
 	stl::write_vfunc<0x6, BSWaterShader_SetupGeometry>(RE::VTABLE_BSWaterShader[0]);
-	stl::write_vfunc<0x35, BSCubeMapCamera_RenderCubemap>(RE::VTABLE_BSCubeMapCamera[0]);
+	// Graph modes take "a face rendered" from DCLF's face render. CS_DCLF=0 leaves the engine's, so it keeps this hook.
+	faceHook = !RenderGraph::Engine::GraphMode() || !DCLF::SwitchOnUnlessZero(DCLF::Switch::Dclf);
+	if (faceHook)
+		stl::write_vfunc<0x35, BSCubeMapCamera_RenderCubemap>(RE::VTABLE_BSCubeMapCamera[0]);
 }
 
 bool WaterReflectionCubemapFix::SceneChanged()
@@ -71,16 +79,15 @@ void WaterReflectionCubemapFix::ClearCubemap()
 		context->ClearRenderTargetView(RenderGraph::Engine::Tripwire::Unwrap(rtv), clear);
 }
 
-void WaterReflectionCubemapFix::RenderExteriorCubemap()
+void WaterReflectionCubemapFix::RenderExteriorCubemap(bool a_mapOpen)
 {
 	// Dynamic Cubemaps and IBL read the cubemap every frame outdoors, but the engine renders it only for dynamic-cubemap water
-	const auto sky = globals::game::sky;
-	const auto state = globals::state;
-	if (!sky || sky->mode.get() != RE::Sky::Mode::kFull || state->isMapMenuOpen || lastCubemapFrame == state->frameCount)
+	const auto sky = CS_ENGINE_READ(Sky, CapturePoint, globals::game::sky);
+	if (!installed || !sky || sky->mode.get() != RE::Sky::Mode::kFull || a_mapOpen)
 		return;
 
-	const auto player = RE::PlayerCharacter::GetSingleton();
-	const auto waterSystem = RE::TESWaterSystem::GetSingleton();
+	const auto player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton());
+	const auto waterSystem = CS_ENGINE_READ(Water, CapturePoint, RE::TESWaterSystem::GetSingleton());
 	if (!player || !player->GetParentCell() || !waterSystem)
 		return;
 
@@ -91,15 +98,29 @@ void WaterReflectionCubemapFix::RenderExteriorCubemap()
 
 	// TESWaterSystem::Update holds this lock while it updates the water's own reflections
 	RE::BSSpinLockGuard guard(waterSystem->lock);
-	exteriorReflections->UpdateActor();
+	// DCLF's update leaves out the roots it draws, as at the water's call
+	if (ReflectionFaces::Installed())
+		ReflectionFaces::UpdateReflection(exteriorReflections);
+	else
+		exteriorReflections->UpdateActor();
 }
 
 void WaterReflectionCubemapFix::Main_RenderWaterEffects::thunk()
 {
 	if (SceneChanged())
 		ClearCubemap();
+	// Native never calls this, its water capture updates the exterior reflection
+	if (ReflectionFaces::Installed()) {
+		const auto faces = ReflectionFaces::FacesRendered();
+		func();
+		if (ReflectionFaces::FacesRendered() == faces)
+			RenderExteriorCubemap(globals::state->isMapMenuOpen);
+		return;
+	}
 	func();
-	RenderExteriorCubemap();
+	// Without DCLF's face render or this fix's face hook nothing tells whether a face rendered, so the update is left out
+	if (faceHook && lastCubemapFrame != globals::state->frameCount)
+		RenderExteriorCubemap(globals::state->isMapMenuOpen);
 }
 
 void WaterReflectionCubemapFix::BSWaterShader_SetupGeometry::thunk(RE::BSShader* shader, RE::BSRenderPass* pass, uint32_t renderFlags)
