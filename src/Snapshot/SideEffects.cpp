@@ -96,7 +96,7 @@ namespace Snapshot::SideEffects
 
 		std::uint32_t& FrameCounter()
 		{
-			// gFrameCounter, BSGraphics::State+0x4C.
+			// gFrameCounter (BSGraphics::State+0x4C, AE 1.7.104 +0x54).
 			static REL::Relocation<std::uint32_t*> counter{ REL::RelocationID(525008, 411489) };
 			return *counter;
 		}
