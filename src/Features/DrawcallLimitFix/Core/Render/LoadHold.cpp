@@ -13,6 +13,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Publication.h"
+#include "RenderGraph/Engine/CodeCheck.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Frame/FrameDriver.h"
 #include "Snapshot/Publication.h"
@@ -672,11 +673,25 @@ namespace DCLF::LoadHold
 	{
 		const auto coordinator = REL::RelocationID(13214, 13363).address();
 		const auto start = coordinator + 0x11A, close = coordinator + 0x211, mistFade = coordinator + 0x2E5, mistHide = coordinator + 0x3C0;
-		if (!Engine::CallsTo(start, REL::RelocationID(34552, 35407).address()) || !Engine::CallsTo(close, REL::RelocationID(13530, 13631).address()) ||
-			!Engine::CallsTo(mistFade, REL::RelocationID(51456, 52317).address()) || !Engine::CallsTo(mistHide, REL::RelocationID(80077, 82180).address())) {
+		// Each thunk calls on, the close and the Mist Menu's ends later while a hold keeps them, so another plugin's hook there is called
+		// through. A call to any other game function means this runtime's code differs.
+		const auto chains = [](std::uintptr_t a_site, std::uintptr_t a_engine, const char* a_what) {
+			namespace CodeCheck = ::RenderGraph::Engine::CodeCheck;
+			if (CodeCheck::IsCallTo(a_site, a_engine))
+				return true;
+			if (*reinterpret_cast<const std::uint8_t*>(a_site) != 0xE8 || !CodeCheck::IsHook(CodeCheck::BranchTarget(a_site)))
+				return false;
+			logger::info("[DCLF] load hold: {} is hooked by {}; DCLF's thunk calls through it (a hold delays it to the hold's end)", a_what,
+				CodeCheck::ModuleName(CodeCheck::BranchTarget(a_site)));
+			return true;
+		};
+		if (!chains(start, REL::RelocationID(34552, 35407).address(), "the loading screen's start") ||
+			!chains(close, REL::RelocationID(13530, 13631).address(), "the loading menu's close") ||
+			!chains(mistFade, REL::RelocationID(51456, 52317).address(), "the Mist Menu's fade-out") ||
+			!chains(mistHide, REL::RelocationID(80077, 82180).address(), "the Mist Menu's hide")) {
 			logger::warn(
-				"[DCLF] load hold: the load coordinator's calls are not the engine's (another plugin's patch, or this runtime's code differs); "
-				"loads are not held, and their objects show as they join");
+				"[DCLF] load hold: the load coordinator's calls are not the engine's (this runtime's code differs); loads are not held, and their "
+				"objects show as they join");
 			return;
 		}
 		stl::write_thunk_call<LoadingScreenStart>(start);

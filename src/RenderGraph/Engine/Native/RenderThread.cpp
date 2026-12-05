@@ -6,6 +6,7 @@
 
 #include "Features/DrawcallLimitFix.h"
 #include "Features/Upscaling/Streamline.h"
+#include "RenderGraph/Engine/CodeCheck.h"
 #include "RenderGraph/Engine/Native/EngineAccess.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Scaleform/Scaleform.h"
@@ -103,9 +104,10 @@ namespace RenderGraph::Engine::Native::RenderThread
 		* @brief Renderer::End's body (SE 75461 / AE 77246) without its waits, while Reflex paces renders: the frame timer's start, the
 		* Present through the swap chain (CS's Present hook), the frame flag Begin set, the frame timer's end. Left out: bLockFramerate's
 		* busy-wait and the Present call site, which SSE Display Tweaks replaces with its own busy-waiting limiter. Both would wait after
-		* the record, on top of Reflex's sleep before the frame, which holds their limit instead (ExternalLimits). The timer calls and the
-		* flag are read from End's own code, checked byte by byte at the first call (fatal when it is not the engine's). False (End runs
-		* as it is) without Reflex. Render thread.
+		* the record, on top of Reflex's sleep before the frame, which holds their limit instead (ExternalLimits). The timer functions
+		* (SE 101780 / 101779, AE 109135 / 109134) and the frame flag (Bodies::InFrame's global) are taken by Address Library id. Another
+		* plugin's hook on End's entry or inside its body does not run then, which is logged at the first call. False (End runs as it
+		* is) without Reflex. Render thread.
 		*/
 		bool EndWithoutWaits(RE::BSGraphics::Renderer* a_renderer)
 		{
@@ -118,21 +120,13 @@ namespace RenderGraph::Engine::Native::RenderThread
 			static const Body s_body = [] {
 				Body body;
 				const auto end = REL::RelocationID(75461, 77246).address();
-				const auto rel32 = [](std::uintptr_t a_at) {
-					std::int32_t value = 0;
-					std::memcpy(&value, reinterpret_cast<const void*>(a_at), sizeof(value));
-					return value;
-				};
-				const auto* bytes = reinterpret_cast<const std::uint8_t*>(end);
-				// mov ecx, 1; call timer start
-				const std::uintptr_t start = 0x9, flag = REL::Relocate(0x5B, 0xC6), tail = REL::Relocate(0x66, 0xD1);
-				const bool ok = bytes[0x4] == 0xB9 && bytes[start] == 0xE8 && bytes[flag] == 0xC6 && bytes[flag + 1] == 0x05 && bytes[flag + 6] == 0x00 &&
-				                bytes[flag - 5] == 0xB9 && bytes[tail] == 0xE9;
-				if (!ok)
-					::RenderGraph::Fatal("native pacing", fmt::format("Renderer::End's code at {:#x} is not the engine's (another plugin patched it)", end));
-				body.timerStart = reinterpret_cast<void (*)(std::int32_t)>(end + start + 5 + rel32(end + start + 1));
-				body.timerEnd = reinterpret_cast<void (*)(std::int32_t)>(end + tail + 5 + rel32(end + tail + 1));
-				body.frameFlag = reinterpret_cast<std::uint8_t*>(end + flag + 7 + rel32(end + flag + 2));
+				constexpr std::string_view kWhen = "while Reflex paces renders";
+				CodeCheck::NoteSkippedEntry("native pacing", "Renderer::End", end, kWhen);
+				// The body ends with its tail jump to the timer's end: SE +0x66, AE +0xD1.
+				CodeCheck::NoteSkippedBranchesIn("native pacing", "Renderer::End's body", end, end + REL::Relocate(0x6B, 0xD6), kWhen);
+				body.timerStart = reinterpret_cast<void (*)(std::int32_t)>(REL::RelocationID(101780, 109135).address());
+				body.timerEnd = reinterpret_cast<void (*)(std::int32_t)>(REL::RelocationID(101779, 109134).address());
+				body.frameFlag = &Global<std::uint8_t>(525009, 411490);
 				return body;
 			}();
 			if (!s_body.timerStart || !Streamline::GetSingleton()->IsReflexSupported() || !globals::d3d::swapChain)

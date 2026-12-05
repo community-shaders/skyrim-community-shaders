@@ -118,10 +118,13 @@ namespace Snapshot::SideEffects
 			return flags.load(std::memory_order_relaxed);
 		}
 
-		/** @brief Fatal unless a_site is a CALL rel32 to a_target: the patches below assume the engine's own code. */
-		void RequireCall(const char* a_what, std::uintptr_t a_site, std::uintptr_t a_target)
+		/**
+		* @brief A call whose thunk skips it (a_when): the engine's a_target, or another plugin's hook, which is skipped with it (logged
+		* once). Fatal otherwise.
+		*/
+		void RequireSkippingCall(const char* a_what, std::uintptr_t a_site, std::uintptr_t a_target, std::string_view a_when)
 		{
-			RenderGraph::Engine::CodeCheck::RequireCall("snapshot side effects", a_what, a_site, a_target);
+			RenderGraph::Engine::CodeCheck::RequireSkippingCall("snapshot side effects", a_what, a_site, a_target, a_when);
 		}
 
 		void RequireBytes(const char* a_what, std::uintptr_t a_site, std::initializer_list<std::uint8_t> a_bytes)
@@ -129,10 +132,14 @@ namespace Snapshot::SideEffects
 			RenderGraph::Engine::CodeCheck::RequireBytes("snapshot side effects", a_what, a_site, a_bytes);
 		}
 
-		/** @brief A short jump from a_from to a_to over engine code, after checking the bytes it replaces. */
+		/**
+		* @brief A short jump from a_from to a_to over engine code, after checking the bytes it replaces. Another plugin's hook inside the
+		* jumped-over code does not run then, which is logged.
+		*/
 		void JumpOver(const char* a_what, std::uintptr_t a_from, std::initializer_list<std::uint8_t> a_bytes, std::uintptr_t a_to)
 		{
 			RequireBytes(a_what, a_from, a_bytes);
+			RenderGraph::Engine::CodeCheck::NoteSkippedBranchesIn("snapshot side effects", a_what, a_from, a_to, "in native mode");
 			const auto distance = static_cast<std::intptr_t>(a_to) - static_cast<std::intptr_t>(a_from + 2);
 			if (distance < 0 || distance > 0x7F)
 				RenderGraph::Fatal("snapshot side effects", fmt::format("{}: no short jump reaches {:#x} from {:#x}", a_what, a_to, a_from));
@@ -160,6 +167,7 @@ namespace Snapshot::SideEffects
 			const auto clear = draw + Util::VersionedRelocation::Select(0x3CB, 0x3CB, 0x3E9);
 			RequireBytes("Main::Draw's scene list clears", clear, { 0x48, 0x8B, 0x05 });
 			const auto clearEnd = draw + Util::VersionedRelocation::Select(0x519, 0x519, 0x539);
+			RenderGraph::Engine::CodeCheck::NoteSkippedBranchesIn("snapshot side effects", "Main::Draw's scene list clears", clear, clearEnd, "in native mode");
 			std::uint8_t skip[8]{ 0x45, 0x31, 0xFF, 0xE9 };  // xor r15d, r15d; jmp rel32
 			const auto relative = static_cast<std::int32_t>(static_cast<std::intptr_t>(clearEnd) - static_cast<std::intptr_t>(clear + sizeof(skip)));
 			std::memcpy(skip + 4, &relative, sizeof(relative));
@@ -796,7 +804,7 @@ namespace Snapshot::SideEffects
 		REL::safe_fill(increment, 0x90, 6);
 		// S4: Main::Draw's clear of the render-unsafe bit.
 		const auto maskClear = REL::RelocationID(35560, 36559).address() + Util::VersionedRelocation::Select(0xA01, 0xA0F, 0xA2C);
-		RequireCall("Main::Draw's render-unsafe clear", maskClear, REL::RelocationID(38080, 39034).address());
+		RequireSkippingCall("Main::Draw's render-unsafe clear", maskClear, REL::RelocationID(38080, 39034).address(), "in native mode");
 		stl::write_thunk_call<SkipRenderUnsafeClear>(maskClear);
 		// S5: Main::Draw's tail counts only while the flag is clear; `jne` over the count becomes `jmp`.
 		const auto fadeCount = REL::RelocationID(100425, 107143).address() + 0x3D;
@@ -804,7 +812,7 @@ namespace Snapshot::SideEffects
 		REL::safe_write(fadeCount, std::uint8_t{ 0xEB });
 		// S6: the high actor culler in Main::Draw's camera setup.
 		const auto culler = REL::RelocationID(35562, 36561).address() + REL::Relocate(0x148, 0x11B);
-		RequireCall("Main::Draw's high actor culler", culler, REL::RelocationID(39263, 40336).address());
+		RequireSkippingCall("Main::Draw's high actor culler", culler, REL::RelocationID(39263, 40336).address(), "after its first run (native)");
 		stl::write_thunk_call<SkipHighActorCuller>(culler);
 		// S7/S8 and DCLF produce what the main camera's list culls wrote, so they do not run.
 		SkipListCulls();

@@ -667,17 +667,20 @@ namespace DCLF::Features::Shadows::Sun
 	void SunAccumulation::Preflight()
 	{
 		const auto base = REL::Module::get().base();
+		// The full-frustum and cascade thunks always call on; the registrations and the two slots skip excluded or claimed entries.
 		if (REL::Module::IsSE())
-			HookSites::RequireJumpTo("the sun's full-frustum cull", base + kFullFrustumCallSite, base + kFullFrustumCull);
+			HookSites::RequireChainedJump("the sun's full-frustum cull", base + kFullFrustumCallSite, base + kFullFrustumCull);
 		else
-			HookSites::RequireCallTo("the sun's full-frustum cull", base + kFullFrustumCallSite, base + kFullFrustumCull);
-		HookSites::RequireCallTo("the sun registration's first call", base + kRegisterCallSites[0], base + kRegister);
-		HookSites::RequireCallTo("the sun registration's second call", base + kRegisterCallSites[1], base + kRegister);
-		HookSites::RequireCallTo("the sun's per-cascade accumulation", base + kCascadeCallSite, base + kCascade);
+			HookSites::RequireChainedCall("the sun's full-frustum cull", base + kFullFrustumCallSite, base + kFullFrustumCull);
+		constexpr std::string_view kClaimed = "for cascade casters DCLF claims";
+		HookSites::RequireSkippingCall("the sun registration's first call", base + kRegisterCallSites[0], kClaimed, base + kRegister);
+		HookSites::RequireSkippingCall("the sun registration's second call", base + kRegisterCallSites[1], kClaimed, base + kRegister);
+		HookSites::RequireChainedCall("the sun's per-cascade accumulation", base + kCascadeCallSite, base + kCascade);
 		HookSites::RequireCall("Main::Draw's light mask clear", base + kMaskClearCallSite);
-		HookSites::RequireSlot("BSGeometryListCullingProcess::AppendNonAccum", REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSGeometryListCullingProcess[0] }.address(), 0x19,
-			base + kAppendNonAccum);
-		HookSites::RequireSlot("BSCullingProcess::Process1", REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSCullingProcess[0] }.address(), 0x16);
+		HookSites::RequireSkippingSlot("BSGeometryListCullingProcess::AppendNonAccum", REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSGeometryListCullingProcess[0] }.address(), 0x19,
+			"for entries DCLF's sun exclusion vetoes", base + kAppendNonAccum);
+		HookSites::RequireSkippingSlot("BSCullingProcess::Process1", REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSCullingProcess[0] }.address(), 0x16,
+			"for entries DCLF's sun exclusion removed");
 	}
 
 	SunAccumulation::Stats SunAccumulation::TakeStats()

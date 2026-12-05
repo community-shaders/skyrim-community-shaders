@@ -225,12 +225,14 @@ namespace DCLF::Features::Fades
 	void PreflightWriters()
 	{
 		const auto base = REL::Module::get().base();
-		HookSites::RequireCallTo("the animation job's fade update", base + kAnimatedFadeCallSite, base + Engine::Address::kFadeUpdate);
+		// Each hook calls on for roots DCLF does not write, so another plugin's hook is skipped only for DCLF-written roots.
+		constexpr std::string_view kWritten = "for roots DCLF writes";
+		HookSites::RequireSkippingCall("the animation job's fade update", base + kAnimatedFadeCallSite, kWritten, base + Engine::Address::kFadeUpdate);
 		HookSites::RequireKnown("the fade OnVisibles", Address::kFadeOnVisible.Known() && Address::kLeafOnVisible.Known() && Engine::Address::kTreeOnVisible.Known());
 		if (Address::kFadeOnVisible.Known() && Address::kLeafOnVisible.Known() && Engine::Address::kTreeOnVisible.Known()) {
-			HookSites::RequireEntry("BSFadeNode::OnVisible", base + Address::kFadeOnVisible);
-			HookSites::RequireEntry("BSLeafAnimNode::OnVisible", base + Address::kLeafOnVisible);
-			HookSites::RequireEntry("BSTreeNode::OnVisible", base + Engine::Address::kTreeOnVisible);
+			HookSites::RequireSkippingEntry("BSFadeNode::OnVisible", base + Address::kFadeOnVisible, kWritten);
+			HookSites::RequireSkippingEntry("BSLeafAnimNode::OnVisible", base + Address::kLeafOnVisible, kWritten);
+			HookSites::RequireSkippingEntry("BSTreeNode::OnVisible", base + Engine::Address::kTreeOnVisible, kWritten);
 		}
 	}
 

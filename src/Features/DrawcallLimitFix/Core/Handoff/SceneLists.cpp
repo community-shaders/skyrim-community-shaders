@@ -767,12 +767,13 @@ namespace DCLF
 
 	void PrimaryCull::PreflightSceneLists()
 	{
-		// Not chained. The object root call is replaced inline, and a kept list skips ClearList's original. The build and cull detours chain.
+		// The object root call is a virtual call replaced inline, so it needs the engine's bytes. A kept list skips ClearList's original,
+		// and another plugin's detour there with it. The build and cull detours chain.
 		const auto base = REL::Module::get().base();
 		HookSites::RequireBytes("the scene lists' object root call", base + kObjectRootAsNode, kObjectRootAsNodeBytes);
 		HookSites::RequireKnown("the scene lists' build, clear and cull functions", kBuildSceneLists.Known() && kClearList.Known() && kCullList.Known());
 		if (kClearList.Known())
-			HookSites::RequireEntry("the scene lists' ClearList", base + kClearList);
+			HookSites::RequireSkippingEntry("the scene lists' ClearList", base + kClearList, "for lists DCLF keeps");
 	}
 
 	void PrimaryCull::InstallSceneLists()

@@ -82,11 +82,14 @@ namespace DCLF
 			return false;
 		}
 
-		/** @brief The engine's Process1, verified at install. */
+		// What Process1's slot held before DCLF's hook: the engine's function, or another plugin's hook that calls on to it.
+		std::uintptr_t heldProcess1 = 0;
+
+		/** @brief The engine's cull of one object: what the slot held, so another plugin's hook there runs too. */
 		void EngineProcess1(RE::NiCullingProcess* a_process, RE::NiAVObject* a_object, std::int32_t a_arg)
 		{
 			using Fn = void (*)(RE::NiCullingProcess*, RE::NiAVObject*, std::int32_t);
-			reinterpret_cast<Fn>(REL::Module::get().base() + kProcess1)(a_process, a_object, a_arg);
+			reinterpret_cast<Fn>(heldProcess1 ? heldProcess1 : REL::Module::get().base() + kProcess1)(a_process, a_object, a_arg);
 		}
 
 	}
@@ -1182,8 +1185,8 @@ namespace DCLF
 		HookSites::RequireCall("the primary cull's call after the full-frustum cull", base + kAfterFullFrustumCallSite);
 		HookSites::RequireCall("the primary cull's scene list jobs' Finish call", base + kListJobsFinishCallSite);
 		const auto vtable = REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSGeometryListCullingProcess[0] }.address();
-		HookSites::RequireSlot("BSGeometryListCullingProcess::Process1", vtable, 0x16, base + kProcess1);
-		HookSites::RequireSlot("BSGeometryListCullingProcess::AppendVirtual", vtable, 0x18);
+		HookSites::RequireSkippingSlot("BSGeometryListCullingProcess::Process1", vtable, 0x16, "for objects DCLF culls itself", base + kProcess1);
+		HookSites::RequireSkippingSlot("BSGeometryListCullingProcess::AppendVirtual", vtable, 0x18, "for geometry DCLF owns");
 		PreflightSceneLists();
 	}
 
@@ -1201,7 +1204,7 @@ namespace DCLF
 																						   "the root states' hooks (Features/Fades) are not installed");
 			return;
 		}
-		// Chained onto whatever the calls hold. Process1's slot must be the engine's.
+		// Chained onto whatever the calls and slots hold.
 		if (!CallsTo(afterFullFrustum, base + kAfterFullFrustum))
 			logger::info("[DCLF] primary cull: the call after the full-frustum cull is hooked by {}; DCLF's thunk chains onto it", HookSites::BranchTargetModule(afterFullFrustum));
 		if (!CallsTo(finish, base + Engine::Address::kListJobsFinish))
@@ -1209,6 +1212,7 @@ namespace DCLF
 		stl::write_thunk_call<Hooks::AfterFullFrustum>(afterFullFrustum);
 		stl::write_thunk_call<Hooks::ListJobsFinish>(finish);
 		stl::write_vfunc<0x16, Hooks::Process1>(RE::VTABLE_BSGeometryListCullingProcess[0]);
+		heldProcess1 = Hooks::Process1::func.address();
 		stl::write_vfunc<0x18, Hooks::AppendVirtual>(RE::VTABLE_BSGeometryListCullingProcess[0]);
 		InstallSceneLists();
 		Extensions::NoteStandInInstalled();

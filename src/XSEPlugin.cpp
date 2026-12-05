@@ -28,6 +28,7 @@
 #include "CrashDump.h"
 #include "HangWatchdog.h"
 #include "Scheduling/EngineJobs.h"
+#include "Testing/ChainHookTest.h"
 #include "Simulation/Lane.h"
 #include "Simulation/Physics.h"
 #include "Simulation/Publication.h"
@@ -347,6 +348,8 @@ bool Load()
 		// RenderDoc patches the D3D imports, so load it before capturing the IAT originals.
 		globals::features::renderDoc.Load();
 		Hooks::InstallEarlyHooks();
+		// Test builds: stand-ins for other plugins' hooks, written before CS's own (CS_TEST_CHAIN_HOOK).
+		Testing::ChainHookTest::Install();
 		// Before Main's init makes the JobThreads, so every job list is counted from its first Begin.
 		Scheduling::EngineJobs::Install();
 		// The Havok split. Before the lane: the lane reads whether it is installed.

@@ -160,3 +160,73 @@ Items 1 and 2 were decided on 2026-12-04 and done in [epiwindow.md](epiwindow.md
    hook alone? (The engine call is behind it, so calling through is not possible without running the engine's work.)
 3. **SSE Display Tweaks' dynamic fMaxTime** sizes the Havok cap for the display rate, not the lane step.
 4. **1.7.104 in native**: needs the executable and per-site offsets, or a runtime gate that refuses native mode there.
+
+## chain2: every chainable site converted
+
+Lead chain2, 2026-12-04, base acb0a7206 (decision 430), branch feat/chainable-skip-sites. User's call: anything that can be made
+chainable should be.
+
+**Mechanisms.**
+- `CodeCheck::RequireSkippingCall(port, what, site, engine, when, effect)`: a call-site thunk that skips its call on some path (or
+  replaces it always). The call must go to the engine's function or to another module's hook. A hook is logged once
+  (`[port] <what> at <offset> is hooked by <module>; CS skips that call <when>, so the hook <effect>`) and the thunk calls through
+  it whenever it calls on. Anything else is fatal, as before.
+- `CodeCheck::NoteSkippedTarget` (the shared log line), `NoteSkippedEntry` (a hook on a function entry CS detours or replaces) and
+  `NoteSkippedBranchesIn` (hooks inside engine code a patch jumps over).
+- DCLF `HookSites`: `RequireSkippingCall` and `RequireSkippingJump` take the engine's target, `RequireSkippingSlot` (vtable slots
+  written with write_vfunc, which call the old slot on), `RequireSkippingEntry` (Detours detours; Detours relocates a jump it finds at
+  the entry, so it calls on through the hook), `RequireChainedCall` and `RequireChainedJump` (thunks that always call on, with the
+  engine's target as an offset check). `RequireCallTo`, `RequireJumpTo`, `RequireSlot` and `RequireEntry` are gone, with
+  `PassCapture::SitesMissing`.
+- A call to another engine function, or to code in no module, is still a conflict: that is a wrong offset or a changed runtime.
+
+**Converted sites.**
+
+| Port | Sites | Now |
+|---|---|---|
+| DCLF PassCapture | RegisterPass slot; shadow registration's volumetric and 3 direct group insertions; the main registration's 16 group insertions (were a separate exact check that left DCLF off) | skipping, "for passes DCLF withholds" |
+| DCLF PrimaryCull | Process1 and AppendVirtual slots | skipping. The stand-in's "engine culls it" paths call what the slot held, so a plugin's hook runs there too |
+| DCLF SceneLists | ClearList entry | skipping entry, "for lists DCLF keeps" |
+| DCLF Fades | the animation job's fade update call; BSFadeNode, BSLeafAnimNode, BSTreeNode OnVisible entries | skipping, "for roots DCLF writes" |
+| DCLF RoomVisibility | the three IsRoomVisible calls | skipping, "while DCLF runs". One thunk type per site (they shared one `func`, so a hook at one site would have been called from all three) |
+| DCLF ReflectionFaces | the three LOD add-root calls | skipping |
+| DCLF LocalLightCull | the two Accumulate slots, the parabolic Process1 slot | skipping |
+| DCLF SunAccumulation | the two registration calls, AppendNonAccum and Process1 slots | skipping |
+| DCLF SunAccumulation | the full-frustum cull (SE jump, AE call), the cascade call | chained (their thunks always call on) |
+| DCLF | Main::Draw's precipitation mask call | skipping, "on frames DCLF drew the mask" |
+| DCLF LoadHold | the load coordinator's four calls (an exact check that left the hold off) | chained; a hold delays the close and the Mist Menu's ends to the hold's end, hook included |
+| StealthLights | the shadow light pick, player and NPC light sums | skipping (replaced), "in native mode" |
+| SideEffects | Main::Draw's render-unsafe clear; the high actor culler | skipping |
+| SideEffects | the jumped-over blocks (scene list build and its Finish, first-person cull, list clears and their Finish, VL block) | byte check kept at the jump; hooks inside the block logged |
+| FaceTint | Main::DrawFrame's and the loading loop's UpdatePending calls | NOP5 became a no-op call thunk: skipping |
+| RenderScene | Main::DrawFrame's world call | skipping, "while native renders" |
+| WaterEffects | Main::Draw's RenderWaterEffects call | the 2-byte jump over the argument and call became a no-op call thunk: skipping |
+| WaterEffects | the reflection update's two clear colour calls | NOP5 became a no-op thunk: skipping |
+| WaterEffects | the water test, RenderDisplacement, the underwater mask render | skipping (replaced) |
+| WaterEffects | CreateTriShape | by Address Library id (SE 75659, AE 77465, also in 1.7.104's library) instead of reading the mask render's call; a hook on that call is logged as skipped (the render does not run) |
+| RenderThread | Renderer::End's timer functions and frame flag | by id (SE 101780/101779, AE 109135/109134; the flag is InFrame's 525009/411490) instead of reading End's code (that read was fatal on a hooked entry). A hook on End's entry or inside its body is logged as skipped while Reflex paces |
+| CopyGroup | BSThreadStagesManager's global | by id (SE 516849, AE 403108, same in 1.7.104) instead of parsing WaitForJobTask |
+| CopyGroup | SetJobTaskEvent's guest detour | byte check dropped (a detour chains); a hook there is logged as skipped for a held stage 5 |
+| EngineJobs | Begin's two jumps to Submit, Submit's inline RunJobsInternal call, Main init's JobThread init call | chained: CS's replacements call what the site held (`g_submit`, `g_runInline`, `g_initThreads`). Begin's two jumps must agree |
+| EngineJobs | Submit's dispatch call, the worker loop's and SE ThreadProc's RunJobsInternal calls | skipping (never made) |
+| EngineJobs | JobList's Wait and CallClear entries | replaced whole: a hook at the entry is logged as skipped; the engine's bytes otherwise |
+
+The ids were read from the unpacked SE, AE 1.6.1170 and AE 1.7.104 executables and their Address Libraries
+(`_notes/rt17104-tools/xmap.py`). No site offset changed, so decision 430's per-runtime gates and Select offsets stand.
+
+**Still fatal (not chainable).**
+
+| Site | Why |
+|---|---|
+| DCLF SceneLists' object root call (`call [rax+0x18]`), TreeWalk's update pass call | indirect virtual calls rewritten inline (write_call<6>). The slot is shared with every other caller, so there is no site target to chain through |
+| WaterEffects: TESWaterReflections::Update's face render (`call [rax+0x1A8]`) | same: an indirect virtual call |
+| Skeleton: the clear and copy calls in ApplyState, SetDirtyStates, ClearDepthStencil, RenderDepth, FinishAccumulating | indirect calls into the D3D11 context, rewritten inline. A plugin hooks those through the context's vtable, which these do not touch |
+| EngineJobs: RunJobsInternal's job call | a 17-byte inline rewrite of the indirect job call; no target |
+| SideEffects: Renderer::End's frame counter `inc` (NOP6), the fade count's `jne` | single instructions inside a function; nothing to chain at. A plugin's patch there is a jump over unknown code |
+| SideEffects / native JumpOver blocks | the 2-byte jump needs the engine's bytes at its start (a plugin's jump there leads to unknown code). Hooks inside the blocks are only logged |
+| Lane `PatchReads`, SetFrameDelta's head, the texture flip | unchanged from 428: inline rewrites, with the fallback where another module's patch explains it |
+| RenderThread: Renderer::Begin's jitter call | must be a call (CS calls its target, a hook included); fatal only when it is not a call at all |
+
+DCLF's portal walk patch (native) and the feature patches outside the graph (Unified Water, Interior Sun, Volumetric Lighting,
+Grass Optimizations, Upscaling's NOP) are not checked by CodeCheck or HookSites and were not in scope. The CS_TEST_CHAIN_HOOK
+hooks are in src/Testing/ChainHookTest.cpp (the lane's two stay in Lane.cpp, untouched).

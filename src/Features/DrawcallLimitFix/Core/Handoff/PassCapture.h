@@ -134,9 +134,7 @@ namespace DCLF
 		static PassCapture& Get();
 
 		void Install();
-		/** @brief The patch sites Install needs that another plugin changed, or empty. Writes nothing. */
-		static std::string SitesMissing();
-		/** @brief Checks the sites Install writes. The hooks do not chain, so these must be the engine's own. */
+		/** @brief Checks the sites Install writes. Each hook calls on unless it withholds the pass, so another plugin's hook is taken. */
 		static void Preflight();
 		bool Installed() const { return installed; }
 		/** @brief Marks a menu scene's render on this thread. Its registrations go to no view DCLF draws, so a load's hold withholds none. */

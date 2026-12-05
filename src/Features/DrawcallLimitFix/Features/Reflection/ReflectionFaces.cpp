@@ -323,7 +323,7 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		HookSites::RequireCall("the water reflection's face orientation call", base + kOrientCall);
 		HookSites::RequireCall("the water reflection's update call", base + kUpdateCall);
 		for (const auto& site : kAddRootCalls)
-			HookSites::RequireCallTo("the water reflection's LOD add-root calls", base + site, base + kAddRoot);
+			HookSites::RequireSkippingCall("the water reflection's LOD add-root calls", base + site, "for roots DCLF draws", base + kAddRoot);
 	}
 
 	void Install()

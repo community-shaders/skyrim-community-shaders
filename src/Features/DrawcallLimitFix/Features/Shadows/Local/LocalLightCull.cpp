@@ -708,10 +708,12 @@ namespace DCLF::Features::Shadows::Local::LocalLightCull
 	void Preflight()
 	{
 		const auto base = REL::Module::get().base();
-		HookSites::RequireSlot("BSShadowParabolicLight::Accumulate", REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSShadowParabolicLight[0] }.address(), 0x9);
-		HookSites::RequireSlot("BSShadowFrustumLight::Accumulate", REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSShadowFrustumLight[0] }.address(), 0x9);
-		HookSites::RequireSlot("BSParabolicCullingProcess::Process1", REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSParabolicCullingProcess[0] }.address(), 0x16,
-			base + kParabolicProcess1);
+		HookSites::RequireSkippingSlot("BSShadowParabolicLight::Accumulate", REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSShadowParabolicLight[0] }.address(), 0x9,
+			"for point lights DCLF draws");
+		HookSites::RequireSkippingSlot("BSShadowFrustumLight::Accumulate", REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSShadowFrustumLight[0] }.address(), 0x9,
+			"for spot lights DCLF draws");
+		HookSites::RequireSkippingSlot("BSParabolicCullingProcess::Process1", REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSParabolicCullingProcess[0] }.address(), 0x16,
+			"for entries DCLF excludes from point light culls", base + kParabolicProcess1);
 	}
 
 	void Install()

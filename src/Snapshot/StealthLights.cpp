@@ -242,9 +242,10 @@ namespace Snapshot::StealthLights
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		void RequireCall(const char* a_what, std::uintptr_t a_site, std::uintptr_t a_target)
+		/** @brief A call CS's thunk replaces: the engine's a_target, or another plugin's hook, which then never runs (logged once). */
+		void RequireReplacedCall(const char* a_what, std::uintptr_t a_site, std::uintptr_t a_target)
 		{
-			RenderGraph::Engine::CodeCheck::RequireCall("stealth lights", a_what, a_site, a_target);
+			RenderGraph::Engine::CodeCheck::RequireSkippingCall("stealth lights", a_what, a_site, a_target, "in native mode", "does not run there");
 		}
 	}
 
@@ -259,9 +260,9 @@ namespace Snapshot::StealthLights
 		const auto npc = calculate + REL::Relocate(0x247, 0x25C);
 		// LosLocation calls on, so another plugin's hook there is called through.
 		RenderGraph::Engine::CodeCheck::RequireChainedCall("stealth lights", "CalculateLightValue's LOS location call", los, REL::RelocationID(36755, 37771).address());
-		RequireCall("CalculateLightValue's shadow light pick", maskPick, REL::RelocationID(41661, 42744).address());
-		RequireCall("CalculateLightValue's player light sum", player, REL::RelocationID(99725, 106362).address());
-		RequireCall("CalculateLightValue's NPC light sum", npc, REL::RelocationID(100989, 107776).address());
+		RequireReplacedCall("CalculateLightValue's shadow light pick", maskPick, REL::RelocationID(41661, 42744).address());
+		RequireReplacedCall("CalculateLightValue's player light sum", player, REL::RelocationID(99725, 106362).address());
+		RequireReplacedCall("CalculateLightValue's NPC light sum", npc, REL::RelocationID(100989, 107776).address());
 		stl::write_thunk_call<LosLocation>(los);
 		stl::write_thunk_call<SkipEngineMaskPick>(maskPick);
 		stl::write_thunk_call<PlayerSum>(player);

@@ -5,6 +5,7 @@
 #include "EngineFixes/WaterReflectionCubemapFix.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Features/Reflection/ReflectionFaces.h"
+#include "RenderGraph/Engine/CodeCheck.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
 #include "RenderGraph/Engine/Native/EngineAccess.h"
 #include "RenderGraph/Engine/Native/Native.h"
@@ -30,6 +31,17 @@ namespace RenderGraph::Engine::Native::WaterEffects
 	{
 		using Access::Field;
 		using Access::Global;
+
+		constexpr std::string_view kArea = "native water effects";
+
+		/**
+		* @brief A call CS's thunk replaces: the engine's a_target, or another plugin's hook, which then does not run (logged once).
+		* Fatal otherwise.
+		*/
+		void RequireReplacedCall(const char* a_what, std::uintptr_t a_site, std::uintptr_t a_target)
+		{
+			CodeCheck::RequireSkippingCall(kArea, a_what, a_site, a_target, "in native mode");
+		}
 
 		/** @brief Fatal unless a_site holds a_bytes: the patches below assume the engine's own code. */
 		void RequireBytes(const char* a_what, std::uintptr_t a_site, std::initializer_list<std::uint8_t> a_bytes)
@@ -463,14 +475,19 @@ namespace RenderGraph::Engine::Native::WaterEffects
 			}
 		}
 
-		/** @brief Main::Draw's call of Main::RenderWaterEffects (SE 35560, AE 36559 +0x172) and its argument (+0x16F) are jumped over. */
+		/** @brief In place of an engine call the capture or the render side does instead: nothing. */
+		struct SkipCall
+		{
+			static void thunk() {}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		/** @brief Main::Draw's call of Main::RenderWaterEffects (SE 35560, AE 36559 +0x172) does nothing. */
 		void SkipEngineCall()
 		{
-			const auto at = REL::RelocationID(35560, 36559).address() + 0x16F;
-			RequireBytes("Main::Draw's call of Main::RenderWaterEffects", at, { 0x49, 0x8B, 0xCC, 0xE8 });
-			Access::RequireCall("Main::Draw's call of Main::RenderWaterEffects", at + 3, REL::RelocationID(35561, 36560).address(), "native water effects");
-			constexpr std::uint8_t kJump[2]{ 0xEB, 0x06 };
-			REL::safe_write(at, kJump, sizeof(kJump));
+			const auto at = REL::RelocationID(35560, 36559).address() + 0x172;
+			RequireReplacedCall("Main::Draw's call of Main::RenderWaterEffects", at, REL::RelocationID(35561, 36560).address());
+			stl::write_thunk_call<SkipCall>(at);
 		}
 
 		/** @brief TESWaterReflections::Update (SE 31373, AE 32160) records its faces and leaves the renderer's clear colour alone. */
@@ -481,8 +498,8 @@ namespace RenderGraph::Engine::Native::WaterEffects
 			RequireBytes("TESWaterReflections::Update's face render call", face, { 0xFF, 0x90, 0xA8, 0x01, 0x00, 0x00 });
 			SKSE::GetTrampoline().write_call<6>(face, reinterpret_cast<std::uintptr_t>(&RecordFace));
 			for (const auto& [offset, id] : { std::pair{ REL::Relocate(0x339, 0x32D), REL::RelocationID(75463, 77249) }, std::pair{ REL::Relocate(0x4D5, 0x493), REL::RelocationID(75464, 77250) } }) {
-				Access::RequireCall("TESWaterReflections::Update's clear colour call", update + offset, id.address(), "native water effects");
-				REL::safe_fill(update + offset, 0x90, 5);
+				RequireReplacedCall("TESWaterReflections::Update's clear colour call", update + offset, id.address());
+				stl::write_thunk_call<SkipCall>(update + offset);
 			}
 		}
 	}
@@ -494,21 +511,19 @@ namespace RenderGraph::Engine::Native::WaterEffects
 		SkipEngineCall();
 		const auto update = WaterUpdateId().address();
 		const auto test = update + REL::Relocate(0x592, 0x8D3);
-		Access::RequireCall("TESWaterSystem::Update's water test", test, REL::RelocationID(31398, 32189).address(), "native water effects");
+		RequireReplacedCall("TESWaterSystem::Update's water test", test, REL::RelocationID(31398, 32189).address());
 		stl::write_thunk_call<WaterVisible>(test);
 		const auto displacement = update + REL::Relocate(0xA2D, 0xE04);
-		Access::RequireCall("TESWaterSystem::Update's RenderDisplacement call", displacement, REL::RelocationID(31385, 32176).address(), "native water effects");
+		RequireReplacedCall("TESWaterSystem::Update's RenderDisplacement call", displacement, REL::RelocationID(31385, 32176).address());
 		stl::write_thunk_call<RenderDisplacement>(displacement);
 		{
-			// The mask render's own CreateTriShape call (SE +0x22B, AE +0x22C) names the function the quad is made with.
+			// The quad is made with BSGraphics::Utility::CreateTriShape (SE 75659, AE 77465), as the mask render does.
+			UnderwaterMaskRender::createTriShape = reinterpret_cast<decltype(UnderwaterMaskRender::createTriShape)>(REL::RelocationID(75659, 77465).address());
 			const auto render = REL::RelocationID(100555, 107290).address();
-			const auto create = render + REL::Relocate(0x22B, 0x22C);
-			RequireBytes("the underwater mask render's CreateTriShape call", create, { 0xE8 });
-			std::int32_t relative = 0;
-			std::memcpy(&relative, reinterpret_cast<const void*>(create + 1), sizeof(relative));
-			UnderwaterMaskRender::createTriShape = reinterpret_cast<decltype(UnderwaterMaskRender::createTriShape)>(create + 5 + relative);
 			const auto mask = REL::RelocationID(31417, 32225).address() + REL::Relocate(0x5CB, 0x56E);
-			Access::RequireCall("TESWaterSystem::RenderUnderwaterMask's mask render", mask, render, "native water effects");
+			RequireReplacedCall("TESWaterSystem::RenderUnderwaterMask's mask render", mask, render);
+			// The render does not run, so neither does another plugin's hook on its own CreateTriShape call (SE +0x22B, AE +0x22C).
+			CodeCheck::NoteSkippedHook(kArea, "the underwater mask render's CreateTriShape call", render + REL::Relocate(0x22B, 0x22C), "in native mode", "does not run then");
 			stl::write_thunk_call<UnderwaterMaskRender>(mask);
 		}
 		PatchReflectionUpdate();
