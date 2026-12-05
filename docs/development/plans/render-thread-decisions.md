@@ -3368,3 +3368,16 @@ pushes until the user is back.
      plans/scenewalks.md. Moved: StoreTransposed (FrameCamera, DCLF ShadowCameras, precipitation occlusion), EyesOf, a raw
      WorldToScreen (DCLF SunCamera's copy removed), kJumpDistance. D3D12 handle types: plan only. Merge 2f5712beb.
      Merge check for 426-427 (compile-only, user: refactors are compile-checked): build, non-unity build.
+428. **Chainable Main::Update hooks** (lead chainhooks; user: CS must coexist with plugins hooking Main::Update and support
+     AE 1.7.104). CodeCheck::RequireChainedCall: a call site whose call leads into another loaded module is a hook, logged
+     with the module, and CS's thunk calls through it; only a call to another engine function or to no module stays fatal.
+     Applied to every lane call site in Main::Update and the frame jobs, including the five tail sites fatal since 416;
+     housekeeping's case counter is read from the engine's round robin. Byte patches fall back only when another module's
+     patch explains the mismatch (SetFrameDelta's entry or a moved frame-delta read: tail not overlapped; an async step's
+     time read or the texture flip: async acts as queue), fatal otherwise. StealthLights' LOS call chained; DCLF HookSites
+     on the shared ModuleName/InGameCode helpers. CS_TEST_CHAIN_HOOK (Test, out of Release) writes counting hooks before the
+     lane. Survey: no surveyed mod patches the five tail sites; the CBPC/HDT-SMP read windows still exist (416 removed only
+     the opt-out switch); IED and SDS write actor 3D at Main::Update's epilogue beside the tail (user: add a read window);
+     early-loading plugins' hooks on skipped lane sites skip too (user: log once per site); native ports are not gated for
+     AE 1.7.104 (user: add its offsets). Lead: native-vulkan and guest quick with the test hook, CBPC, HDT-SMP, IED, SDS,
+     TDM, OAR, Precision. Merge 663aaaa40. Merge check (compile-only): build, non-unity build.
