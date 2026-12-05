@@ -254,7 +254,10 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
     - leased or stable runs' LatchBlock writes after the submit (none happen).
 
     So it is a race with the GPU running close behind the CPU. The likeliest cause left is a host write the GPU reaches first,
-    outside LatchBlock. Details: `plans/crash6600.md`, `plans/d3d12rm.md`, `plans/d3d12rm2.md`.
+    outside LatchBlock. Lead d3d12rm3: not reuse of upload memory (ring, arena, upload pages held 1.5 s: lost sooner), not
+    early-freed native objects, and not GPU ordering: each list alone on the GPU, with no CPU wait, still loses the device. So
+    the CPU must be held back; the likeliest writer left is an in-place write to mapped memory in use. Details:
+    `plans/crash6600.md`, `plans/d3d12rm.md`, `plans/d3d12rm2.md`, `plans/d3d12rm3.md`.
 -   **RX 6600: native Vulkan device loss at the world's first frame after a mixed cold precompile, a read at 0x10000b000**
     (`plans/vkloss.md`, run `1205-052835-...-d3d12val-vk1`). The address is the descriptor-buffer range's bottom + 1408 x 32:
     a zero set-0 offset. The rebuilt sl.fsr.dll is ruled out, and the CPU-side unbound-heaps check never fired. Likely
