@@ -109,7 +109,7 @@ namespace DCLF::Features::Shadows::Engine
 	void PreflightCasterHooks()
 	{
 		const auto base = REL::Module::get().base();
-		HookSites::RequireCall("Main::Draw's shadow caster lights call", base + Address::kCastersCallSite);
+		HookSites::RequireSkippingCall("Main::Draw's shadow caster lights call", base + Address::kCastersCallSite, "in native mode");
 		HookSites::RequireCall("the shadow lights' selection's sun keep call", base + Address::kKeepSunCallSite);
 		HookSites::RequireCall("the shadow lights' selection's light keep call", base + Address::kKeepLightCallSite);
 	}

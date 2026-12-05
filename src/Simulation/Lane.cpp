@@ -269,8 +269,9 @@ namespace Simulation::Lane
 		// thread instead, at list 4's end (Garbage, Ref movement, Havok reset: their place in the lists) or at the join (Non render-safe
 		// AI's ProcessLists and PostAIJobUpdate calls, Post process, Face morphing, Sky, Shared particles, Update grass, Post reset). The
 		// input is polled on the main thread every pass. CS reads the simulation publication, not the tail's writes. The tail's
-		// writers (the NPC world pass, particles, animated objects) wait only while a physics plugin's read window is open (CBPC and
-		// HDT-SMP write the bones the world pass reads and writes, U1), and the window waits for the writers in flight. The tail's reads of the frame-delta globals go to the lane step's copies.
+		// writers (the NPC world pass, particles, animated objects) wait only while a plugin's read window is open (CBPC and HDT-SMP
+		// write the bones the world pass reads and writes, U1; IED and SDS write actor nodes at Main::Update's epilogue), and the window
+		// waits for the writers in flight. The tail's reads of the frame-delta globals go to the lane step's copies.
 		namespace Tail
 		{
 			bool g_available = false;                  // the hooks are in (native, AE 1.6.1170 or SE 1.5.97)
@@ -281,6 +282,7 @@ namespace Simulation::Lane
 			bool g_resetSkipped = false;                 // main thread: this pass did not reset the stage events
 			float g_laneGame = 0.0f, g_laneReal = 0.0f;  // the overlapped step's time, for the join's work and its message
 			std::uint32_t g_entryWindow = 0;             // main thread: the window open after Main::Update's entry (its id), closed at the stage reset
+			std::uint32_t g_epilogueWindow = 0;          // main thread: the window open before Main::Update's epilogue (its id), closed at its return
 			std::atomic<bool> g_reading{ false };        // the window is open and its writers in flight have ended: nothing may write
 			// The watch on scene writes (with the writer publish observe mode's node pass hooks): node passes on other threads while reading.
 			std::atomic<std::uint64_t> g_npcRootWrites{ 0 }, g_nodeWrites{ 0 }, g_npcRootWritesBeside{ 0 };
@@ -316,6 +318,7 @@ namespace Simulation::Lane
 			constexpr std::uint32_t kIdMask = kOpen | kNumberMask;
 			std::atomic<std::uint32_t> g_gate{ 0 };
 			std::uint32_t g_nextNumber = 0;                   // main thread: the last window's number
+			std::atomic<std::uint32_t> g_openSite{ 0 };       // the open window's site (WindowSite), stored before it opens
 			thread_local std::uint32_t t_writerDepth = 0;
 			thread_local bool t_counted = false;
 			// Runs on the writer's thread once its outermost writer span ends, after the read window may open (AfterWriter).
@@ -348,6 +351,8 @@ namespace Simulation::Lane
 				std::atomic<std::uint64_t> writers{ 0 }, writerWaits{ 0 }, writerWaitNs{ 0 }, uiPumps{ 0 }, mountedJoins{ 0 };
 				// Writers that entered while a window was open: must stay 0.
 				std::atomic<std::uint64_t> windowBreaches{ 0 };
+				// By window site (WindowSite): windows opened, the main thread's waits for the writers in flight, writers that waited for a window.
+				std::array<std::atomic<std::uint64_t>, 3> siteWindows{}, siteWaits{}, siteWaitNs{}, siteWriterWaits{}, siteWriterWaitNs{};
 				// The tail's last writer's end, after the lane pass released it, summed over steps (how long the tail ran beside main passes).
 				std::atomic<std::uint64_t> tailNs{ 0 }, tailMaxNs{ 0 };
 				// Async: steps, head jobs at a tick or a join and their delay after list 4's end, the step proper's writer span taken back.
@@ -424,11 +429,14 @@ namespace Simulation::Lane
 					if (t_writerDepth++ != 0 || !g_outstanding.load(std::memory_order_acquire) || OnMainThread())
 						return;
 					std::uint64_t start = 0;
+					std::uint32_t site = 0;
 					for (auto s = g_gate.load(std::memory_order_acquire);;) {
 						if (s & kOpen) {
 							if (!start) {
 								start = Util::SteadyNowNs();
+								site = g_openSite.load(std::memory_order_relaxed);
 								g_stats.writerWaits.fetch_add(1, std::memory_order_relaxed);
+								g_stats.siteWriterWaits[site].fetch_add(1, std::memory_order_relaxed);
 							}
 							g_gate.wait(s, std::memory_order_acquire);
 							s = g_gate.load(std::memory_order_acquire);
@@ -437,8 +445,11 @@ namespace Simulation::Lane
 						if (g_gate.compare_exchange_weak(s, s + 1, std::memory_order_acq_rel, std::memory_order_acquire))
 							break;
 					}
-					if (start)
-						g_stats.writerWaitNs.fetch_add(Util::SteadyNowNs() - start, std::memory_order_relaxed);
+					if (start) {
+						const auto waited = Util::SteadyNowNs() - start;
+						g_stats.writerWaitNs.fetch_add(waited, std::memory_order_relaxed);
+						g_stats.siteWriterWaitNs[site].fetch_add(waited, std::memory_order_relaxed);
+					}
 					g_stats.writers.fetch_add(1, std::memory_order_relaxed);
 					t_counted = true;
 				}
@@ -461,17 +472,23 @@ namespace Simulation::Lane
 				WriterScope& operator=(const WriterScope&) = delete;
 			};
 
-			/** @brief Where the main thread opens a read window: only the physics plugins' (U1, snapsim-design.md section 9). */
-			enum class WindowSite
+			/**
+			* @brief Where the main thread opens a read window: only where another plugin writes engine state the tail reads (U1,
+			* snapsim-design.md section 9; chainhooks.md).
+			*/
+			enum class WindowSite : std::uint32_t
 			{
-				Entry,       // Main::Update's entry to its stage reset: CBPC's bone writes
-				TempEffects  // the temp effects call (AE +0x8E6) to the capture: HDT-SMP's bone writes at +0x9DC come before the capture
+				Entry,        // Main::Update's entry to its stage reset: CBPC's bone writes
+				TempEffects,  // the temp effects call (AE +0x8E6) to the capture: HDT-SMP's bone writes at +0x9DC come before the capture
+				Epilogue      // Main::Update's last call (AE +0xC37) to its return: IED's and SDS's actor 3D writes at the epilogue (AE +0xC3C)
 			};
+			constexpr const char* kSiteNames[] = { "entry", "temp effects", "epilogue" };
 
-			// The physics plugins' windows, while one is loaded. Without them CBPC's and HDT-SMP's bone writes would race the capture.
+			// The plugins' windows, while one is loaded. Without them CBPC's and HDT-SMP's bone writes would race the capture, and IED's and
+			// SDS's node writes would race the tail's world pass.
 			struct PluginWindows
 			{
-				bool cbpc = false, smp = false;
+				bool cbpc = false, smp = false, epilogue = false;
 			};
 			const PluginWindows& Plugins()
 			{
@@ -479,22 +496,32 @@ namespace Simulation::Lane
 					PluginWindows out;
 					out.cbpc = Compat::IsLoaded(Compat::Mod::Cbpc);
 					out.smp = Compat::IsLoaded(Compat::Mod::HdtSmp);
-					logger::info("[Lane] read windows: {}{}{}", out.cbpc || out.smp ? "" : "none", out.cbpc ? "CBPC's at Main::Update's entry" : "",
-						out.smp ? fmt::format("{}HDT-SMP's from the temp effects call to the capture", out.cbpc ? "; " : "") : std::string{});
+					const bool ied = Compat::IsLoaded(Compat::Mod::ImmersiveEquipmentDisplays), sds = Compat::IsLoaded(Compat::Mod::SimpleDualSheath);
+					out.epilogue = ied || sds;
+					std::string list;
+					const auto add = [&](bool a_on, std::string_view a_text) {
+						if (a_on)
+							list += fmt::format("{}{}", list.empty() ? "" : "; ", a_text);
+					};
+					add(out.cbpc, "CBPC's at Main::Update's entry");
+					add(out.smp, "HDT-SMP's from the temp effects call to the capture");
+					add(out.epilogue, fmt::format("{}'s at Main::Update's epilogue", ied && sds ? "Immersive Equipment Displays' and Simple Dual Sheath" : ied ? "Immersive Equipment Displays" : "Simple Dual Sheath"));
+					logger::info("[Lane] read windows: {}", list.empty() ? "none" : list);
 					return out;
 				}();
 				return windows;
 			}
 
 			/**
-			* @brief Main thread: a physics plugin's read window opens; it waits for the writers in flight. Nothing opens while no tail runs or
-			* the site's plugin is not loaded. Returns the id of the window open on return (this one, or one already open), or 0.
+			* @brief Main thread: a plugin's read window opens; it waits for the writers in flight. Nothing opens while no tail runs or the
+			* site's plugin is not loaded. Returns the id of the window open on return (this one, or one already open), or 0.
 			*/
 			std::uint32_t OpenWindow(WindowSite a_site)
 			{
 				if (!g_outstanding.load(std::memory_order_acquire) || !OnMainThread())
 					return 0;
-				if (const auto& plugins = Plugins(); a_site == WindowSite::Entry ? !plugins.cbpc : !plugins.smp)
+				const auto& plugins = Plugins();
+				if (a_site == WindowSite::Entry ? !plugins.cbpc : a_site == WindowSite::TempEffects ? !plugins.smp : !plugins.epilogue)
 					return 0;
 				auto s = g_gate.load(std::memory_order_acquire);
 				if (s & kOpen)
@@ -503,16 +530,20 @@ namespace Simulation::Lane
 				if (!g_nextNumber)
 					g_nextNumber = kNumberOne;
 				const std::uint32_t id = kOpen | g_nextNumber;
+				const auto site = static_cast<std::uint32_t>(a_site);
+				g_openSite.store(site, std::memory_order_relaxed);
 				// Only the main thread opens, so the window is still closed here; writers may come and go.
 				while (!g_gate.compare_exchange_weak(s, (s & kCountMask) | id, std::memory_order_acq_rel, std::memory_order_acquire)) {}
 				s = (s & kCountMask) | id;
 				g_stats.windows.fetch_add(1, std::memory_order_relaxed);
+				g_stats.siteWindows[site].fetch_add(1, std::memory_order_relaxed);
 				if (!(s & kCountMask)) {
 					g_reading.store(true, std::memory_order_release);
 					return id;
 				}
 				const auto start = Util::SteadyNowNs();
 				g_stats.windowWaits.fetch_add(1, std::memory_order_relaxed);
+				g_stats.siteWaits[site].fetch_add(1, std::memory_order_relaxed);
 				// The last writer's end notifies while the window is open; a close of this window (CloseWindow) notifies too.
 				while ((s & kIdMask) == id && (s & kCountMask)) {
 					g_gate.wait(s, std::memory_order_acquire);
@@ -520,6 +551,7 @@ namespace Simulation::Lane
 				}
 				const auto waited = Util::SteadyNowNs() - start;
 				g_stats.windowWaitNs.fetch_add(waited, std::memory_order_relaxed);
+				g_stats.siteWaitNs[site].fetch_add(waited, std::memory_order_relaxed);
 				Util::AtomicMax(g_stats.windowWaitMaxNs, waited);
 				if ((s & kIdMask) != id)
 					return 0;
@@ -1401,6 +1433,24 @@ namespace Simulation::Lane
 						RunHead(false);
 					g_entryWindow = OpenWindow(WindowSite::Entry);
 					func(a_main);
+					// The epilogue's window ends with Main::Update: IED's and SDS's epilogue hooks are done.
+					if (const auto id = std::exchange(g_epilogueWindow, 0u))
+						CloseWindow(id);
+				}
+				static inline REL::Relocation<decltype(thunk)> func;
+			};
+
+			/**
+			* @brief Main::Update's last call (SE 35565 +0x754 / AE 36564 +0xC37): the epilogue's read window opens after it. IED and SDS
+			* jump from the epilogue (SE +0x759 / AE +0xC3C) to code that writes actor 3D (display, sheath and weapon nodes), after the
+			* capture and beside a running tail: the tail's writers wait until Main::Update returns.
+			*/
+			struct LastCall
+			{
+				static void thunk(void* a_this)
+				{
+					func(a_this);
+					g_epilogueWindow = OpenWindow(WindowSite::Epilogue);
 				}
 				static inline REL::Relocation<decltype(thunk)> func;
 			};
@@ -1509,6 +1559,22 @@ namespace Simulation::Lane
 				return out;
 			}
 
+			/** @brief The read windows by site, for the sites that opened one. */
+			std::string SiteWindows()
+			{
+				const auto& s = g_stats;
+				std::string out;
+				for (std::size_t i = 0; i < std::size(kSiteNames); ++i) {
+					const auto windows = s.siteWindows[i].load();
+					if (!windows)
+						continue;
+					out += fmt::format("{}{} {} (the main thread waited for writers {} times, {:.3f} ms in all; writers waited {} times, {:.3f} ms in all)",
+						out.empty() ? "; read windows by site: " : ", ", kSiteNames[i], windows, s.siteWaits[i].load(), s.siteWaitNs[i].load() / 1e6,
+						s.siteWriterWaits[i].load(), s.siteWriterWaitNs[i].load() / 1e6);
+				}
+				return out;
+			}
+
 			std::string StatsLine()
 			{
 				const auto& s = g_stats;
@@ -1537,7 +1603,7 @@ namespace Simulation::Lane
 									  s.joinList4Waits.load(), s.joinList4Ns.load() / 1e6, s.stepPauses.load(), s.stepResumeWaits.load(), s.stepResumeNs.load() / 1e6,
 									  s.playerRagdolls.load(), s.flipsAtJoin.load()) :
 								  std::string{}) +
-				       fmt::format("; FaceGen housekeeping put off {}, run at the join {}", s.faceGenDeferred.load(), s.faceGenAtJoin.load()) + WriteCallers();
+				       fmt::format("; FaceGen housekeeping put off {}, run at the join {}", s.faceGenDeferred.load(), s.faceGenAtJoin.load()) + SiteWindows() + WriteCallers();
 			}
 
 			/** @brief Plugin load, after the lane's sites were checked: the job and call-site hooks and the read patches. False leaves the lane multiplexed. */
@@ -1582,6 +1648,8 @@ namespace Simulation::Lane
 				Check::RequireChainedCall("simulation lane", "Non render-safe AI's lists", nrsLists, REL::RelocationID(40370, 41384).address());
 				Check::RequireChainedCall("simulation lane", "Non render-safe AI's post AI", nrsPostAi, REL::RelocationID(35586, 36592).address());
 				Check::RequireChainedCall("simulation lane", "Main::Update's housekeeping", housekeeping, REL::RelocationID(35568, 36567).address());
+				const auto lastCall = a_mainUpdate + REL::Relocate(0x754, 0xC37);
+				Check::RequireChainedCall("simulation lane", "Main::Update's last call", lastCall, REL::RelocationID(100571, 107306).address());
 				// Async (havokasync.md) needs Main::Update's TexcoordOffset flip (SE +0x210 / AE +0x227, `xor dword [rip+d], 1` under the
 				// unpaused test) to be CS's: the tail's controllers pick the buffer to write from the index, beside the passes that flip it.
 				// A plugin's patch over it keeps the flip the engine's, and async acts as queue.
@@ -1614,6 +1682,8 @@ namespace Simulation::Lane
 				if (!g_housekeepingCase)
 					logger::warn("[Lane] tail: the housekeeping round robin's case counter was not found; its FaceGen case runs beside the tail");
 				stl::write_thunk_call<Housekeeping>(housekeeping);
+				// Installed before the plugins are known; the window opens only while IED or SDS is loaded.
+				stl::write_thunk_call<LastCall>(lastCall);
 				bool ok = true;
 				const auto detour = [&]<class T>(T*, REL::RelocationID a_id) {
 					stl::detour_thunk<T>(a_id);
@@ -2268,6 +2338,17 @@ namespace Simulation::Lane
 		for (const auto& site : lists)
 			if (site.at)
 				Opcode(site.at, site.op, site.name);
+		// A plugin that loaded before CS and hooked a site CS skips sits inside the thunk's call, so it is skipped too.
+		namespace Check = RenderGraph::Engine::CodeCheck;
+		for (const auto& site : { clear, start, trees, w1, projectiles, hazards, casters, imageSpace, splatter, interfaceEffects, grid, tempEffects, finishProjectiles, tempNodes })
+			Check::NoteSkippedHook("simulation lane", site.name, site.at, "on main-only passes", "runs at the simulation rate rather than every pass");
+		for (const auto& site : lists)
+			if (site.at)
+				Check::NoteSkippedHook("simulation lane", site.name, site.at, "on main-only passes", "runs at the simulation rate rather than every pass");
+		// Decoupled, the main thread runs the player's parts by calling the engine's functions directly.
+		for (const auto& site : { playerAnim, playerMove, player3D, playerEquips })
+			Check::NoteSkippedHook("simulation lane", site.name, site.at, "in the frame jobs while decoupled, where the main thread calls the engine's function instead",
+				"runs only in lockstep");
 
 		stl::write_thunk_call<ClearLists>(clear.at);
 		stl::write_thunk_call<LaneCall<0>>(start.at);

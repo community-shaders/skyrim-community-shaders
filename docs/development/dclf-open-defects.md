@@ -48,6 +48,8 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   IED's and Simple Dual Sheath's epilogue writes to actor 3D raced the lane tail with no read window; plugin hooks skipped with
+    CS's skipped calls went unlogged: decision TBD (plans/epiwindow.md).
 -   Native presentation interpolation, round 2: late look never learned its pitch gain from slow input (under one count of y an
     update), so input pitch stepped at the update rate; the water normal scroll and reflection timer held on repeats: decision 423,
     `plans/presinterp2.md`. Left: FrameValues onto `Presented` costs a third more blend time (not merged).

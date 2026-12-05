@@ -103,7 +103,7 @@ namespace DCLF::Features::FirstPerson
 	{
 		HookSites::RequireCall("RenderDepth's first-person draw", REL::Offset(Address::kDepthFirstPersonDraw).address());
 		HookSites::RequireCall("Main::RenderFirstPersonView's accumulator render", REL::Offset(Address::kFirstPersonViewDraw).address());
-		HookSites::RequireCall("Main::RenderPlayerView's call of Main::ClearMasks", ClearMasksSite());
+		HookSites::RequireSkippingCall("Main::RenderPlayerView's call of Main::ClearMasks", ClearMasksSite(), "in native mode");
 	}
 
 	void InstallHooks(Api::InstallContext& a_context)

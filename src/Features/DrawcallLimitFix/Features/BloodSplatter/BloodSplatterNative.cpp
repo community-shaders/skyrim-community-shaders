@@ -372,10 +372,10 @@ namespace DCLF::Features::BloodSplatter
 	{
 		if (!Enabled())
 			return;
-		HookSites::RequireCall("Main::Draw's call of RenderScreenSplatter", REL::RelocationID(35560, 36559).address() + REL::Relocate(0xA6A, 0xA73));
+		HookSites::RequireSkippingCall("Main::Draw's call of RenderScreenSplatter", REL::RelocationID(35560, 36559).address() + REL::Relocate(0xA6A, 0xA73), "in the render graph modes");
 		const auto world = REL::RelocationID(100424, 107142).address();
-		HookSites::RequireCall("Main::RenderWorld's screen splatter cull", world + REL::Relocate(0x3D2, 0x3FE));
-		HookSites::RequireCall("Main::RenderWorld's screen splatter submit", world + REL::Relocate(0x3E4, 0x410));
+		HookSites::RequireSkippingCall("Main::RenderWorld's screen splatter cull", world + REL::Relocate(0x3D2, 0x3FE), "in the render graph modes");
+		HookSites::RequireSkippingCall("Main::RenderWorld's screen splatter submit", world + REL::Relocate(0x3E4, 0x410), "in the render graph modes");
 	}
 
 	void InstallHooks()

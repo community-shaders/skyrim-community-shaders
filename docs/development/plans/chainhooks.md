@@ -147,6 +147,9 @@ fires for them. The real coexistence gap is timing: IED's and SDS's epilogue wri
 
 ## Open, for a user decision
 
+Items 1 and 2 were decided on 2026-12-04 and done in [epiwindow.md](epiwindow.md).
+
+
 1. **IED and SDS epilogue writes** (Main::Update +0xC3C) to actor 3D beside the tail's world pass. Options:
    - a read window at the epilogue while either is loaded, like CBPC's (costs main-thread waits at high NPC counts);
    - an unoverlapped tail while either is loaded (the step joins inside the lane pass);

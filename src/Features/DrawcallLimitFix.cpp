@@ -657,11 +657,12 @@ namespace
 
 void DrawcallLimitFix::Hooks::Preflight()
 {
-	// Chained, so another plugin's target, such as Terrain Blending's or ShadowBoost's, runs before or around DCLF's thunk.
+	// Chained, so another plugin's target, such as Terrain Blending's or ShadowBoost's, runs before or around DCLF's thunk. The depth
+	// pass and the first call are skipped on native paths, and a hook there with them.
 	// DCLF cannot run without any of these: the depth pass and its commit point, the frame's start, and Main::Update's entry.
-	DCLF::HookSites::RequireCall("Main::Draw's depth pass call", DepthPassSite());
+	DCLF::HookSites::RequireSkippingCall("Main::Draw's depth pass call", DepthPassSite(), "in native mode");
 	DCLF::HookSites::RequireCall("Main::RenderDepth's world-drawn call", WorldDrawnSite());
-	DCLF::HookSites::RequireCall("Main::Draw's first call", ScenePhaseSite());
+	DCLF::HookSites::RequireSkippingCall("Main::Draw's first call", ScenePhaseSite(), "while native owns the water effects");
 	DCLF::HookSites::RequireCall("Main::Update's first call", REL::Offset(DCLF::Engine::Address::kUpdateEntryCall).address());
 	// Not chained. On frames DCLF drew the mask the engine's call is skipped, and any hook another plugin put there with it.
 	// Skylighting, which drives the mask itself, takes the call instead.
