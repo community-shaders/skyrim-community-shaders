@@ -9,6 +9,7 @@
 #include "I18n/I18n.h"
 #include "Menu.h"
 #include "ShaderCache.h"
+#include "SkySync.h"
 #include "State.h"
 #include "Utils/D3D.h"
 #include "Utils/Game.h"
@@ -20,7 +21,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	MotionTransparency,
 	Layers,
 	RainRate,
-	RainVisibility,
+	RainVisibilityDay,
+	RainVisibilityNight,
 	DropDensity,
 	ShellVisibility,
 	ShellDensity)
@@ -126,9 +128,13 @@ void RainRefraction::DrawSettings()
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("rain_rate_tooltip"), "How hard it rains: 1 mm/h is drizzle, 25 mm/h heavy rain, 50 mm/h and up a downpour.\nSets the drop sizes and how many drops fall. Scene settings can give each weather its own rate."));
 	}
-	ImGui::SliderFloat(T(TKEY("rain_visibility"), "Rain Visibility"), &settings.RainVisibility, kMinVisibility, kMaxVisibility, "%.1f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+	ImGui::SliderFloat(T(TKEY("rain_visibility_day"), "Rain Visibility (Day)"), &settings.RainVisibilityDay, kMinVisibility, kMaxRainVisibility, "%.1f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("rain_visibility_tooltip"), "How visible each nearby drop is. 1 is physical: a drop covers so little of each pixel it crosses that it barely shows."));
+		ImGui::Text("%s", T(TKEY("rain_visibility_day_tooltip"), "How visible each nearby drop is while the sun is up. 1 is physical: a drop covers so little of each pixel it crosses that it barely shows.\nDaylight needs more than night, since drops show far less against a lit backdrop."));
+	}
+	ImGui::SliderFloat(T(TKEY("rain_visibility_night"), "Rain Visibility (Night)"), &settings.RainVisibilityNight, kMinVisibility, kMaxRainVisibility, "%.1f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("rain_visibility_night_tooltip"), "How visible each nearby drop is while the sun is down. Dawn and dusk blend between the two as the sun crosses the horizon."));
 	}
 	ImGui::SliderInt(T(TKEY("drop_density"), "Drop Density"), &settings.DropDensity, 1, kMaxDropDensity, "%d", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -165,7 +171,8 @@ void RainRefraction::LoadSettings(json& o_json)
 		return std::isfinite(a_value) ? std::clamp(a_value, a_min, a_max) : a_default;
 	};
 	settings.RainRate = clampOr(settings.RainRate, kMinRainRate, kMaxRainRate, defaults.RainRate);
-	settings.RainVisibility = clampOr(settings.RainVisibility, kMinVisibility, kMaxVisibility, defaults.RainVisibility);
+	settings.RainVisibilityDay = clampOr(settings.RainVisibilityDay, kMinVisibility, kMaxRainVisibility, defaults.RainVisibilityDay);
+	settings.RainVisibilityNight = clampOr(settings.RainVisibilityNight, kMinVisibility, kMaxRainVisibility, defaults.RainVisibilityNight);
 	settings.ShellVisibility = clampOr(settings.ShellVisibility, kMinVisibility, kMaxVisibility, defaults.ShellVisibility);
 	settings.ShellDensity = clampOr(settings.ShellDensity, kMinShellDensity, kMaxShellDensity, defaults.ShellDensity);
 	settings.DropDensity = std::clamp(settings.DropDensity, 1, kMaxDropDensity);
@@ -242,6 +249,17 @@ ID3D11ShaderResourceView* RainRefraction::GetRaindropSRV() const
 	return defaultRaindrops.srv.get();
 }
 
+float RainRefraction::GetRainVisibility() const
+{
+	// The sun's direction, not its visibility: an overcast storm at noon is still day. Without a sky (interiors) it reads as day.
+	float sunHeight = kDaySunHeight;
+	if (const auto sky = globals::game::sky; sky && sky->sun)
+		sunHeight = globals::features::skySync.GetCelestialDirection(sky, SkySync::Caster::Sun).z;
+	const float t = std::clamp((sunHeight - kNightSunHeight) / (kDaySunHeight - kNightSunHeight), 0.0f, 1.0f);
+	const float day = t * t * (3.0f - 2.0f * t);
+	return settings.RainVisibilityNight * std::pow(settings.RainVisibilityDay / settings.RainVisibilityNight, day);
+}
+
 RainRefraction::PerFrame RainRefraction::GetCommonBufferData()
 {
 	// Effects 11 resolves its active state and time of day on first use each frame
@@ -257,7 +275,7 @@ RainRefraction::PerFrame RainRefraction::GetCommonBufferData()
 		.Enable = settings.Enable,
 		.MotionStretch = settings.MotionStretch,
 		.MotionTransparency = settings.MotionTransparency,
-		.RainVisibility = settings.RainVisibility,
+		.RainVisibility = GetRainVisibility(),
 		.ShellVisibility = settings.ShellVisibility,
 		.RainRate = settings.RainRate,
 		.ShellDensity = settings.ShellDensity
