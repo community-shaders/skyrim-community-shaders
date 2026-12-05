@@ -51,6 +51,8 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		RootsOwned rootsOwned = nullptr;
 		std::uint32_t skipRoots = 0;
 		RootStats rootStats;
+		bool installed = false;
+		std::uint64_t facesRendered = 0;
 
 		/** @brief Since the last report. */
 		struct FaceStats
@@ -132,29 +134,36 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 			return view;
 		}
 
-		/** @brief TESWaterReflections::Update (0x140520570). Decides which roots DCLF draws before its add-roots. */
+		/** @brief Runs a_update, a TESWaterReflections::Update of a_reflection, with the LOD and tree roots DCLF draws left out. */
+		template <class Fn>
+		void WithOwnedRoots(const void* a_reflection, Fn&& a_update)
+		{
+			// Native runs the update on the game thread and records its faces (Native/WaterEffects.h). The roots DCLF draws are decided
+			// when the faces are drawn.
+			if (::RenderGraph::Engine::Native::WaterEffects::Owns()) {
+				a_update();
+				return;
+			}
+			// Flags at +0x10: bit 12 drops the LOD roots, bit 4 adds silhouettes (mode 0x1B). Without bit 12 and bReflectSky (0x1420104e8)
+			// the sky is suppressed (0x19). Only mode 0 is plain.
+			const auto flags = *reinterpret_cast<const std::uint16_t*>(static_cast<const std::byte*>(a_reflection) + 0x10);
+			static const REL::Relocation<const bool*> reflectSky{ REL::Offset(Address::kReflectSky) };
+			const bool silhouettes = (flags >> 4) & 1;
+			const bool noSky = !((flags >> 12) & 1) && !*reflectSky.get();
+			skipRoots = rootsOwned ? rootsOwned(!silhouettes && !noSky) : 0u;
+			++rootStats.updates;
+			rootStats.lodSkipped += (skipRoots & kLodRoots) ? 1u : 0u;
+			rootStats.treeSkipped += (skipRoots & kTreeRoot) ? 1u : 0u;
+			a_update();
+			skipRoots = 0;
+		}
+
+		/** @brief TESWaterReflections::Update (0x140520570) at TESWaterSystem::Update's call. Decides which roots DCLF draws before its add-roots. */
 		struct Update
 		{
 			static void thunk(void* a_reflection)
 			{
-				// Native runs the update on the game thread and records its faces (Native/WaterEffects.h); the roots DCLF draws are decided
-				// when the faces are drawn.
-				if (::RenderGraph::Engine::Native::WaterEffects::Owns()) {
-					func(a_reflection);
-					return;
-				}
-				// Flags at +0x10: bit 12 drops the LOD roots, bit 4 adds silhouettes (mode 0x1B). Without bit 12 and bReflectSky (0x1420104e8)
-				// the sky is suppressed (0x19). Only mode 0 is plain.
-				const auto flags = *reinterpret_cast<const std::uint16_t*>(static_cast<const std::byte*>(a_reflection) + 0x10);
-				static const REL::Relocation<const bool*> reflectSky{ REL::Offset(Address::kReflectSky) };
-				const bool silhouettes = (flags >> 4) & 1;
-				const bool noSky = !((flags >> 12) & 1) && !*reflectSky.get();
-				skipRoots = rootsOwned ? rootsOwned(!silhouettes && !noSky) : 0u;
-				++rootStats.updates;
-				rootStats.lodSkipped += (skipRoots & kLodRoots) ? 1u : 0u;
-				rootStats.treeSkipped += (skipRoots & kTreeRoot) ? 1u : 0u;
-				func(a_reflection);
-				skipRoots = 0;
+				WithOwnedRoots(a_reflection, [&] { func(a_reflection); });
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -264,6 +273,7 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		{
 			static void thunk(RE::NiCamera* a_camera, std::uint32_t a_faces, bool a_silhouettes, bool a_clearRoots, bool a_noSky)
 			{
+				++facesRendered;
 				// Only mode 0's registrations reach PassCapture's hooks (FUN_1414b2330), so only then can a member's passes be withheld.
 				const bool plainMode = !a_silhouettes && !a_noSky;
 				// A plain face whose LOD roots are all DCLF's holds only the sky, which the sky family computes, so the engine's render
@@ -342,6 +352,7 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		stl::write_thunk_call<AddLodRoot<kLodRoots, 0>>(base + kAddRootCalls[0]);
 		stl::write_thunk_call<AddLodRoot<kLodRoots, 1>>(base + kAddRootCalls[1]);
 		stl::write_thunk_call<AddLodRoot<kTreeRoot, 2>>(base + kAddRootCalls[2]);
+		installed = true;
 		logger::info("[DCLF] reflection face hooks installed: the update, its LOD add-roots, the face render (vfunc 0x35) and its orientation");
 	}
 
@@ -350,6 +361,13 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 	bool Plain() { return plain; }
 	void SetFaceOriented(FaceOriented a_callback) { faceOriented = a_callback; }
 	void SetRootsOwned(RootsOwned a_callback) { rootsOwned = a_callback; }
+	bool Installed() { return installed; }
+	std::uint64_t FacesRendered() { return facesRendered; }
+
+	void UpdateReflection(RE::TESWaterReflections* a_reflection)
+	{
+		WithOwnedRoots(a_reflection, [&] { a_reflection->UpdateActor(); });
+	}
 
 	void ReleaseRoots(RE::NiCamera* a_camera)
 	{

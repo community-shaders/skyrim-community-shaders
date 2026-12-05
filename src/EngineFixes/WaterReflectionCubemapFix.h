@@ -22,7 +22,9 @@ private:
 
 	/** @brief CS's own dynamic reflection, built like an exterior water's; it lives for the session. */
 	static inline RE::TESWaterReflections* exteriorReflections = nullptr;
-	/** @brief Frame in which a reflection cubemap face last rendered. */
+	/** @brief Whether this fix hooks the face render: without the graph, or with CS_DCLF=0. */
+	static inline bool faceHook = false;
+	/** @brief Frame in which a reflection cubemap face last rendered, with faceHook. */
 	static inline uint lastCubemapFrame = UINT32_MAX;
 
 	struct Main_RenderWaterEffects

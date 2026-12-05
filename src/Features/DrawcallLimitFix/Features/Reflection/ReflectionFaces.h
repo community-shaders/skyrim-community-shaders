@@ -1,6 +1,6 @@
 #pragma once
 
-// The water reflection's engine hooks. Render thread. Included by the feature's sources only.
+// The water reflection's engine hooks. Render thread. Included by the feature's sources, native water and the cubemap fix.
 
 #include "Features/DrawcallLimitFix/Api/Views.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
@@ -12,6 +12,7 @@
 namespace RE
 {
 	class NiCamera;
+	class TESWaterReflections;
 }
 
 namespace RenderGraph::Engine::Native::WaterEffects
@@ -48,6 +49,13 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 	 */
 	using FaceOriented = void (*)(const ShadowCameras::Camera& a_camera, std::uint32_t a_face);
 	void SetFaceOriented(FaceOriented a_callback);
+
+	/** @brief Whether Install wrote the hooks. Any thread after DCLF's install. */
+	bool Installed();
+	/** @brief Face render calls (BSCubeMapCamera vfunc 0x35) since load. Guest only, native records its faces. Render thread. */
+	std::uint64_t FacesRendered();
+	/** @brief TESWaterReflections::Update of a reflection CS owns, with the roots DCLF draws left out as at the water's call. */
+	void UpdateReflection(RE::TESWaterReflections* a_reflection);
 
 	/** @brief The cube camera's LOD roots (BSCubeMapCamera +0x188), released after an update's last face as the face render does. */
 	void ReleaseRoots(RE::NiCamera* a_camera);
