@@ -114,3 +114,11 @@ DxvkImageImport, and ImageRegistry keys: 24 sites use the struct. Plan:
    description (they import through BasicRHI, which knows the backend).
 3. ImageRegistry keyed by the neutral handle. Native D3D12 then never carries Vulkan layouts or formats.
 Risk: every native resource path in both backends; needs native-vulkan and native-d3d12 runs of the resource-heavy configs.
+
+## Decision (user, 2026-12-04)
+
+Option a: the actor family publishes its records even when the simulation lane is absent (AE 1.7.104, or a plugin hooking
+Main::Update), and S6 and the stealth NPC sum read them; S7 uses the SWF call hook on the animated-reference test (patch kept
+outside git at `org-port-worktrees/_notes/swf-animated-ref-test.patch`). Deferred until after the next test release. Known
+cost: the copy group's release (S7/S8, the main thread's bit, the counter, stages 5-9) measured 17-20 us an update in rw-a5;
+S6 and the stealth sum are unmeasured. Measure all three in a crowded scene when the work resumes.
