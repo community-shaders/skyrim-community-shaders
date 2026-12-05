@@ -542,15 +542,31 @@ void CloudFrameStager::StageShadowVolume()
 		                            c.stormCount == 0u  ? (serialColumns ? kShadowColumns : kShadowWeather) :
 		                            volcanic            ? kShadowVolcanic :
 		                                                  kShadowVolume;
+		std::array<std::uint32_t, 3> groups{};
 		if (serialColumns) {
 			const std::uint32_t columnsY = horizontal ? D : H;
-			state.Open(frame, entry, (W + 7u) / 8u, (columnsY + 7u) / 8u);
+			groups = { (W + 7u) / 8u, (columnsY + 7u) / 8u, 1u };
 		} else if (horizontal) {
-			state.Open(frame, entry, W, D);
+			groups = { W, D, 1u };
 		} else {
 			constexpr std::uint32_t columnsPerGroup = W / D;
-			state.Open(frame, entry, W / columnsPerGroup, H);
+			groups = { W / columnsPerGroup, H, 1u };
 		}
+		// Commit opens the march at half rate. A new place, direction, range or variant marches at once.
+		const float cellSize = shadowRangeGu / W;  // Mirrors CloudShadowVolume::GridCenter (W == H)
+		static_assert(W == H);
+		frame.shadowMarch.emplace(entry, groups);
+		frame.shadowKey = {
+			.cellX = static_cast<std::int64_t>(std::floor(a_frame.camera.x / cellSize)),
+			.cellY = static_cast<std::int64_t>(std::floor(a_frame.camera.y / cellSize)),
+			// Same x, then y, then z tie-break as renderShadowColumns and renderShadowVolume.
+			.axis = std::abs(ray.x) == largest ? 0u : (std::abs(ray.y) == largest ? 1u : 2u),
+			.bottom = c.shadowVolumeBottom,
+			.top = c.shadowVolumeTop,
+			.range = shadowRangeGu,
+			.entry = entry,
+		};
+		frame.shadowRebuild = !f.volMainHistoryValid;
 		state.Open(frame, kShadowHistoryCopy, 1);
 		state.Open(frame, kShadowResample, (W + 7u) / 8u, (H + 7u) / 8u, (D + 3u) / 4u);
 		const std::uint32_t mean = a_frame.voxelActive ? kShadowMeanVoxel : (c.stormCount == 0u ? kShadowMeanWeather : (volcanic ? kShadowMeanVolcanic : kShadowMean));
