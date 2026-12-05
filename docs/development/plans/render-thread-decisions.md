@@ -3498,3 +3498,13 @@ pushes until the user is back.
      21.9 ms, 47.4 to 45.3 fps (decision 413 still re-records everything; D3D12 kept lists would recover it). Lead: native-vulkan
      quick, sun-glare, menu-ui, clouds-water pass (one cold-stage grey world not repeated in six runs). Branches feat/submit-work
      pushed (ORG, ORGModuleServices). Merge 0dcd60afe. Merge check (compile-only): build, non-unity build.
+439. **Grey world after a load with slow window builds** (lead greyworld). The texture import lane ran on the blocking lane
+     (Executor::Streaming: two lowest-priority threads in push order) with the texture window builds, so after a load a request
+     whose base window was ready waited behind hundreds of window builds; its material stayed withheld, the load hold saw no
+     finished material for 5 s, released, and the world drew grey. It needs slow window reads (cold file cache, pipeline compiles
+     taking the CPU), so it came and went. Fix (5cfa444c1): the import lane runs on the preparation pool (serialized drain, at most
+     one worker); the load hold counts finished base windows as progress (TextureStreaming::BaseWindowsBuilt), as it does pipeline
+     builds; its "texture requests not answered" line shows the import lane's state. Lead: with CS_DCLF_TEX_STREAM_DELAY_MS=20,
+     before: hold released at 5.9 s, 976 requests queued, grey world; after: hold waited 12.4 s and settled, full scene; two cold
+     pipeline runs textured. Left: base windows still build in push order rather than by demand. Merge 32458b948. Merge check
+     (compile-only): build, non-unity build.
