@@ -133,9 +133,9 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     other resources. Native D3D11 handles follow only at the seal. Eye adaptation spreads the garbage frame. The version churn
     that made it frequent (10-78 versions a second, from "uncovered" multi-epoch candidates the version declines to place) is
     fixed (decision 424). Today the grid change does not reproduce it in 5 runs, since moves now come only at heap growth.
-    **Next (user, 2026-12-04: its own design pass):** an atomic in-world switch (one frame revision over every epoch), or a
-    reuse-aware alias planner that locks resources used by pre-recorded commands to their previous layout and aliases new
-    resources around them. `ORG_FRAME_PLACEMENT` and the non-placement transient paths stay until then.
+    **Next:** the design is in `plans/placement-design.md` (lead placedesign): every placement change adopted atomically as a
+    frame revision input, with a planner that keeps unchanged entries in place; it waits on the user's answers there.
+    `ORG_FRAME_PLACEMENT` and the non-placement transient paths stay until it lands.
 -   **Subsurface Scattering has no face rect on the graph: its passes run over the whole render area.** Upstream #3276 (sync
     batch 18) runs the SSS passes only over a padded screen rect around the faces drawn this frame. D3D11 builds the rect in
     the `BSLightingShader_SetupSkin` hook: each facegen pass adds its geometry's world bound to `SubsurfaceScattering::skinBounds`,
