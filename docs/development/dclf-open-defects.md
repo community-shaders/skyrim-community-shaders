@@ -210,14 +210,17 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 
 Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pick-up-on-a-repeat.
 
--   **RX 6600: native D3D12 loses the device at state changes** (`plans/sweep6600.md`, lead crash6600). 0x887A0007, DRED with
-    no page fault and no breadcrumbs. 3 of 3 runs on 2026-12-05: after a window resize, at a coc with FSR-FG on, and after the
-    journal closed. **Next:** crash6600's repro (DRED, stall report, `org.kept_list_check`; no RGD on D3D12).
+-   **Native D3D12 on the RX 6600 loses the device (0x887A0007) 0.1-0.7 s after many staged builds attach, with the default
+    build (kept lists off).** Every `native-d3d12+window-resize` here (about 70 frames after the resize), and sweep6600's coc and
+    Journal Menu=hide runs. Needs Physical Sky's volumetric clouds: all of Physical Sky off, or the clouds turned off, passes. Not
+    memory, barrier sync scope, the uploader's copy queue, premature deletes, the arena's same-lane bytes, or undeclared D3D11-view
+    reads (each A/B'd). DRED gives nothing on AMD; the new D3D12 crash markers show no list in flight. Vulkan never does it.
+    Details and the bisect: `plans/crash6600.md`.
 -   **RX 6600: guest device fault at the first world load, a read 0x5000 past the sampler heap's end** (`plans/sweep6600.md`,
     run `1205-025123-...-guest3`). Once, right after a cold precompile, with engine draws falling through to the engine just
-    before it. **Next:** check the descriptor index on a repeat (crash6600).
+    before it. **Next:** lead guestfault: cross-device Vulkan pipeline binaries (guest loading native-built binaries) are the likely cause.
 -   **AMD: guest and native evict each other's Vulkan pipeline binaries** (`plans/sweep6600.md`): the shared file is capped at
-    256 MB, below the two modes' working sets together. **Next:** crash6600's 1 GiB cap (`fix/rx6600-crashes`). The cold step
+    256 MB, below the two modes' working sets together. Cap raised to 1 GiB (decision 442); lead guestfault keys binaries per device. The cold step
     itself is fixed (precompile, below).
 
 -   **Native Vulkan device loss at the first world frame: a GPU write to a page no live buffer holds.** Once, 2026-12-02, run
