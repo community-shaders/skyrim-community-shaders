@@ -3381,3 +3381,14 @@ pushes until the user is back.
      early-loading plugins' hooks on skipped lane sites skip too (user: log once per site); native ports are not gated for
      AE 1.7.104 (user: add its offsets). Lead: native-vulkan and guest quick with the test hook, CBPC, HDT-SMP, IED, SDS,
      TDM, OAR, Precision. Merge 663aaaa40. Merge check (compile-only): build, non-unity build.
+429. **IED/SDS epilogue read window; skipped plugin hooks logged** (lead epiwindow; user calls 2026-12-04). Immersive
+     Equipment Displays and Simple Dual Sheath write actor 3D from Main::Update's epilogue (AE +0xC3C, SE +0x759), after the
+     capture and beside a running tail. WindowSite::Epilogue: Tail::LastCall hooks Main::Update's last call (AE +0xC37, SE
+     +0x754, RequireChainedCall), calls on, then opens the window; the entry detour closes it at Main::Update's return. Only
+     while either DLL is loaded and a tail runs (native-vulkan with both: 93 windows, 0 writers inside; about 0.5 ms of main
+     wait an update in that scene against about 0.05 ms for CBPC's). CodeCheck::NoteSkippedHook logs once per site, with
+     the module, a plugin hook inside a lane site skipped on main-only passes, the frame jobs' player parts (lockstep only)
+     and DCLF's chained native skip sites (HookSites::RequireSkippingCall). Skip sites that require the engine's exact
+     target are still fatal on a hook. external-mod-requirements.md: what IED and SDS would change to remove the window (run
+     their epilogue work from a CS callback or a CS writer span, report hidden and transform stores through SWF). Merge
+     48c27b202. Merge check (compile-only): build, non-unity build.
