@@ -589,8 +589,11 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
             # pipeline caches are renamed into place and merge_cache leaves out .tmp files), so what a run compiled is kept however
             # it ended, also when the harness stopped it in the middle of compiling: the next run picks up from there. Only a game
             # still running (its files may still be written) or a private cache keeps nothing.
+            # A stopped game reports its exit code while it is still torn down with its files open, so wait until it is gone.
             private = harness["shader_cache"] == "private"
-            lab_mod.merge_cache(lab, slot, clean=not private and not procs.pids_of(slot.exe), log=log)
+            ending = procs.pids_of(slot.exe)
+            gone = not ending or procs.wait_gone(ending, 60)
+            lab_mod.merge_cache(lab, slot, clean=not private and gone, log=log)
         if active:
             active.unlink(missing_ok=True)
         claim.release()

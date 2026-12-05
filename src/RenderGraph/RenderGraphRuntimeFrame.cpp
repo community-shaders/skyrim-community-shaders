@@ -1,0 +1,363 @@
+// RenderGraphRuntime's frame boundaries: frame pacing, Renderer::Begin, the seal after a present, the submission thread's
+// queue, and owners released once D3D11's or the graph's work is done.
+// volk must precede every Vulkan header in this translation unit.
+#include <rhi_interop_vulkan.h>
+
+#include "RenderGraphRuntimeInternal.h"
+
+std::shared_ptr<rhi::TimelinePtr> RenderGraphRuntime::FrameWaitTimeline() const
+{
+	return IsActive() ? impl->frameWaitTimeline : nullptr;
+}
+
+std::shared_ptr<const void> RenderGraphRuntime::DeviceOwner() const
+{
+	return IsActive() ? impl->device : std::shared_ptr<const void>{};
+}
+
+void RenderGraphRuntime::SignalFramePace(bool a_active)
+{
+	// The frame's end on the render thread. Shader hot reload's owner point, and where finished D3D11 releases are freed.
+	ServicePipelineReload();
+	ServiceD3D11Releases();
+	RenderGraph::Engine::Tripwire::ServiceRetired();
+	// Epoch failures go to their owners at the next adoption point (Frame::Driver::OnBegin), not here.
+	if (!IsActive() || !impl->framePace || !a_active)
+		return;
+	auto& state = *impl;
+	// In D3D11 stream order, after every command of the frame: the GPU signals it once the frame's work is done.
+	const VkSemaphoreSubmitInfo signal{ VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, nullptr, state.framePace, state.framePaceValue + 1,
+		VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0 };
+	DxvkOrgInteropSubmission submission{};
+	submission.version = DXVK_ORG_INTEROP_VERSION;
+	submission.signalCount = 1;
+	submission.signals = &signal;
+	submission.onSubmitted = &Impl::OnStreamSubmitted;
+	submission.user = impl.get();
+	submission.label = "CS ORG: frame pace";
+	state.streamEnqueued.fetch_add(1, std::memory_order_acq_rel);
+	if (FAILED(state.enqueueSubmission(globals::d3d::device, &submission))) {
+		state.streamEnqueued.fetch_sub(1, std::memory_order_acq_rel);
+		return;
+	}
+	++state.framePaceValue;
+	state.framePaceSignalled = true;
+}
+
+void RenderGraphRuntime::OnRendererBegin()
+{
+	const auto frame = RenderGraph::FrameClock::clock.Begin();
+	if (FrameAnchors::IsRenderOwner())
+		Get().NoteFrameBegin(frame);
+}
+
+void RenderGraphRuntime::NoteGpuCompleted(std::uint64_t a_frame)
+{
+	RenderGraph::FrameClock::clock.NoteGpuCompleted(a_frame);
+}
+
+namespace
+{
+	/**
+	 * @brief Times the kept recordings per pass while the profiler has a consumer (the performance overlay, DevBench, a test).
+	 * Every native stage and most guest epochs are kept recordings, and those record timestamps only in that mode, so
+	 * without it the overlay listed no render graph pass. Back to the startup mode once the profiler has been idle a while.
+	 * Each switch rebuilds the graphs.
+	 */
+	template <class State>
+	void FollowProfilerTimestamps(State& a_state)
+	{
+		if (!a_state.host || a_state.timestampModeForced || !globals::profiler)
+			return;
+		constexpr std::uint32_t kIdleFrames = 300;
+		if (globals::profiler->IsActive()) {
+			a_state.profilerIdleFrames = 0;
+			if (!a_state.profilerTimestamps) {
+				a_state.profilerTimestamps = true;
+				a_state.host->SetRecordingTimestampMode(org::RenderGraph::RecordingTimestampMode::Passes);
+				logger::info("[ORG] the profiler is in use: the kept recordings record a timestamp per pass");
+			}
+			return;
+		}
+		if (a_state.profilerTimestamps && ++a_state.profilerIdleFrames > kIdleFrames) {
+			a_state.profilerTimestamps = false;
+			a_state.host->SetRecordingTimestampMode(a_state.startupTimestampMode);
+			logger::info("[ORG] the profiler is idle: the kept recordings' timestamps go back to the startup mode");
+		}
+	}
+}
+
+void RenderGraphRuntime::NoteFrameBegin(std::uint64_t a_frame)
+{
+	if (!impl)
+		return;
+	auto& state = *impl;
+	// The deleter takes the frame's posts in one pass.
+	if (state.orgRuntime)
+		state.orgRuntime->WakeDeleter();
+	RenderGraph::PipelineCache::Tick(state.device);
+	FollowProfilerTimestamps(state);
+	const auto completed = RenderGraph::FrameClock::GpuCompleted();
+	if (!completed)
+		return;
+	const auto ahead = a_frame > completed ? a_frame - completed : 0;
+	++state.aheadCounts[(std::min<std::uint64_t>)(ahead, state.aheadCounts.size() - 1)];
+	state.aheadPeak = (std::max)(state.aheadPeak, ahead);
+	state.aheadPeakSession = (std::max)(state.aheadPeakSession, ahead);
+	if (++state.aheadFrames < 600)
+		return;
+	std::string counts;
+	for (std::size_t i = 0; i < state.aheadCounts.size(); ++i)
+		if (state.aheadCounts[i])
+			counts += fmt::format("{}{}{}: {}", counts.empty() ? "" : ", ", i, i + 1 == state.aheadCounts.size() ? "+" : "", state.aheadCounts[i]);
+	logger::info("[ORG] pacing: Begin ahead of the GPU's last completed epoch, last {} frames: peak {} frames (session {}), by distance {}; published copies "
+				 "per frame slot {}",
+		state.aheadFrames, state.aheadPeak, state.aheadPeakSession, counts, kGameFramesInFlight);
+	state.aheadCounts.fill(0);
+	state.aheadPeak = 0;
+	state.aheadFrames = 0;
+}
+
+namespace
+{
+	/**
+	* @brief CS_ORG_DEFRAG=1 in native mode: at loading screens, ORG compacts its device-local memory (GraphHost::DefragmentAtIdle).
+	* Each loading frame runs a few passes after the frame's seal. The campaign ends with the loading screen. Render owner.
+	*/
+	void DefragmentAtLoadingScreens(org::GraphHost& a_host)
+	{
+		static const bool enabled = Switches::On("CS_ORG_DEFRAG");
+		if (!enabled)
+			return;
+		static bool wasLoading = false;
+		const bool loading = RenderGraph::Frame::Driver::Current().kind == RenderGraph::Frame::Kind::Loading;
+		if (!loading) {
+			if (std::exchange(wasLoading, false))
+				a_host.EndDefragmentation();
+			return;
+		}
+		wasLoading = true;
+		// ORG's defaults: Full passes of up to 512 MB, at most 4 passes and 40 ms a frame. Buffers move too: a buffer view ref
+		// keeps its slot, and the holders of device addresses follow the journal (Relocation::FollowBufferMoves).
+		org::relocation::DefragmentBudget budget{};
+		budget.moveBuffers = true;
+		// Per-frame buffers have their own blocks, so the shared blocks' slack is low (about 11-13 %, 120-140 MB).
+		// Start above 10 % (and ORG's 64 MB).
+		budget.minSlackFraction = 0.10;
+		(void)a_host.DefragmentAtIdle(budget);
+	}
+}
+
+void RenderGraphRuntime::SealPresented()
+{
+	// Before the seal.
+	FrameAnchors::BeforeGpuWork("the frame's end");
+	// What a site latches from here on goes to the next present.
+	RenderGraph::FrameClock::clock.SealPresent();
+	if (impl && impl->host) {
+		impl->host->SealSubmitted();
+		// The holders of moved buffers' device addresses follow the commit before anything is made for the next frame.
+		RenderGraph::Relocation::FollowBufferMoves();
+	}
+	// Native mode, after the seal's relocation commit: compaction at loading screens, then the native records follow what moved.
+	if (impl && impl->host && impl->native && FrameAnchors::IsRenderOwner()) {
+		DefragmentAtLoadingScreens(*impl->host);
+		RenderGraph::Engine::Native::FollowRelocations();
+	}
+	// Every stage committed and the present sent the frame's work on, so this release is outside every stage window.
+	if (impl) {
+		auto released = std::make_shared<std::vector<std::shared_ptr<const void>>>();
+		{
+			const std::lock_guard lock(impl->frameEndLock);
+			released->swap(impl->frameEndReleases);
+		}
+		if (!released->empty())
+			ReleaseAfterD3D11(std::move(released));
+	}
+	// Native mode: logs the host's runs in flight every 600 presents, so a run that never retires shows early.
+	if (impl && impl->native && impl->host) {
+		static std::uint64_t s_presents = 0;
+		// Once: what DCLF's frame values need (FrameValues::Available), the frame-wait timeline and a streaming queue of the uploader's own.
+		if (s_presents == 0) {
+			const auto uploads = impl->host->RetainUploads();
+			logger::info("[ORG native] frame values: frame-wait timeline {}, the uploader's own streaming queue {}", impl->frameWaitTimeline != nullptr,
+				uploads && uploads->HasDedicatedStreamingQueue());
+		}
+		if (++s_presents % 600 == 0)
+			logger::info("[ORG native] host state after {} presents: {}", s_presents, impl->host->DescribeAsyncState());
+	}
+	// The build point for frames DCLF does not run. Render owner only, since a loading screen's thread presents too.
+	// DCLF's finished builds are staged here like at any poll. They attach with a snapshot at a Begin.
+	if (impl && impl->builds && IsActive() && FrameAnchors::IsRenderOwner()) {
+		if (buildPoints == buildPointsAtSeal)
+			++buildPoints;
+		(void)GuardedBuild([&] { return impl->builds->Poll("frame end"); });
+		buildPointsAtSeal = buildPoints;
+		impl->builds->NoteFrameEnd();
+	}
+}
+
+void RenderGraphRuntime::DrainSubmissions(const char* a_why, bool a_anyThread)
+{
+	if (!impl || !impl->host || !impl->host->SubmissionThreadOn())
+		return;
+	if (!a_anyThread && !FrameAnchors::IsRenderOwner())
+		return;
+	impl->host->DrainSubmissions(a_why);
+}
+
+bool RenderGraphRuntime::QueuesPresent() const
+{
+	return QueuesSubmissions();
+}
+
+bool RenderGraphRuntime::QueuesSubmissions() const
+{
+	return impl && impl->host && impl->host->SubmissionThreadOn() && FrameAnchors::IsRenderOwner();
+}
+
+void RenderGraphRuntime::QueueOnSubmitThread(std::function<void()> a_closure)
+{
+	if (!impl || !impl->host) {
+		a_closure();
+		return;
+	}
+	impl->host->EnqueueOnSubmitThread(std::move(a_closure));
+}
+
+void RenderGraphRuntime::WaitBeforePresent(std::function<void()> a_wait)
+{
+	if (!impl || !impl->host) {
+		a_wait();
+		return;
+	}
+	impl->presentWaits.push_back(std::move(a_wait));
+}
+
+std::vector<std::function<void()>> RenderGraphRuntime::TakePresentWaits()
+{
+	return impl ? std::exchange(impl->presentWaits, {}) : std::vector<std::function<void()>>{};
+}
+
+void RenderGraphRuntime::MoveOwnerThread()
+{
+	// ExecuteEpoch takes the calling thread as DXVK's stream thread at each epoch. The host's owner-thread checks and the upload
+	// service follow the new owner.
+	if (impl && impl->host) {
+		impl->host->SetOwnerThread();
+		if (auto* uploads = impl->host->Uploads())
+			uploads->SetOwnerThread();
+	}
+}
+
+void RenderGraphRuntime::WaitFramePace()
+{
+	if (!impl || !std::exchange(impl->framePaceSignalled, false) || !IsActive())
+		return;
+	auto& state = *impl;
+	// Its signal was enqueued before the present, which flushed it to the queue.
+	const uint64_t lag = state.frameLatency - 1;
+	if (state.framePaceValue <= lag)
+		return;
+	const uint64_t target = state.framePaceValue - lag;
+	ZoneScopedN("CS.ORG.FramePace");
+	const auto start = std::chrono::steady_clock::now();
+	VkSemaphoreWaitInfo wait{ VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO };
+	wait.semaphoreCount = 1;
+	wait.pSemaphores = &state.framePace;
+	wait.pValues = &target;
+	// The signal is on the queue, so the wait ends when the GPU gets there. A device that stops is a device loss here, and a
+	// GPU that never gets there stops the presents, which the hang watchdog reports.
+	VkResult waited = state.waitSemaphores(state.vkDevice, &wait, 0);
+	if (waited == VK_SUCCESS)
+		return;
+	if (waited == VK_TIMEOUT)
+		waited = state.waitSemaphores(state.vkDevice, &wait, UINT64_MAX);
+	if (waited != VK_SUCCESS)
+		FaultIsFatal(fmt::format("the frame pace wait failed (VkResult {})", static_cast<int>(waited)));
+	++state.framePaceWaits;
+	state.framePaceWaited += static_cast<uint64_t>(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count());
+	if (state.framePaceWaits % 3000 == 0)
+		logger::info("[ORG] frame pacing: {} waits so far, {:.2f} ms average", state.framePaceWaits,
+			static_cast<double>(state.framePaceWaited) / 1000.0 / static_cast<double>(state.framePaceWaits));
+}
+
+namespace
+{
+	/** @brief An event query ended at this point of D3D11's stream; null, logged once, when D3D11 cannot make one. */
+	winrt::com_ptr<ID3D11Query> IssueReleaseQuery()
+	{
+		D3D11_QUERY_DESC desc{ D3D11_QUERY_EVENT, 0 };
+		winrt::com_ptr<ID3D11Query> query;
+		if (FAILED(globals::d3d::device->CreateQuery(&desc, query.put()))) {
+			static std::atomic_flag logged;
+			if (!logged.test_and_set())
+				logger::warn("[ORG] a release query could not be made; the release waits for a later frame's");
+			return nullptr;
+		}
+		globals::d3d::context->End(query.get());
+		return query;
+	}
+}
+
+void RenderGraphRuntime::ReleaseAtFrameEnd(std::shared_ptr<const void> a_owner)
+{
+	if (!a_owner || !impl)
+		return;
+	const std::lock_guard lock(impl->frameEndLock);
+	impl->frameEndReleases.push_back(std::move(a_owner));
+}
+
+void RenderGraphRuntime::ReleaseAfterD3D11(std::shared_ptr<const void> a_owner)
+{
+	if (!a_owner)
+		return;
+	if (!impl)
+		return;  // shut down: DXVK's device is gone or going, and nothing of the graph's runs any more
+	if (impl->native) {
+		impl->nativeReleases.push_back({ impl->host ? impl->host->SubmissionsMade() : 0, RenderGraph::Engine::Native::GraphicsProgress(), std::move(a_owner) });
+		ServiceD3D11Releases();
+		return;
+	}
+	// Parked without a query when D3D11 cannot make one now. A later frame issues it, which is still after the release in the stream.
+	impl->d3d11Releases.push_back({ IssueReleaseQuery(), std::move(a_owner) });
+	ServiceD3D11Releases();
+}
+
+void RenderGraphRuntime::ServiceD3D11Releases()
+{
+	if (!impl)
+		return;
+	if (impl->native) {
+		const std::uint64_t retired = impl->retiredSubmissions.load(std::memory_order_acquire);
+		const std::size_t before = impl->nativeReleases.size();
+		while (!impl->nativeReleases.empty() && impl->nativeReleases.front().submissions <= retired) {
+			auto& queue = impl->nativeReleases.front().queue;
+			if (queue.timeline && queue.submitted && queue.timeline.GetCompletedValue() < queue.submitted)
+				break;
+			impl->nativeReleases.pop_front();
+		}
+		if (impl->nativeReleases.empty() || impl->nativeReleases.size() != before)
+			impl->nativeHeadWaits = 0;
+		else if (++impl->nativeHeadWaits % 2000 == 0) {
+			auto& head = impl->nativeReleases.front();
+			logger::warn("[ORG] native releases: the head has waited {} services; {} queued; it needs submission {} (retired {}) and queue value {} (completed {})",
+				impl->nativeHeadWaits, impl->nativeReleases.size(), head.submissions, retired, head.queue.submitted,
+				head.queue.timeline ? head.queue.timeline.GetCompletedValue() : 0);
+		}
+		return;
+	}
+	auto& releases = impl->d3d11Releases;
+	// Owners parked without a query get one now, in order: each covers its release and everything issued since.
+	for (auto& release : releases) {
+		if (release.query)
+			continue;
+		release.query = IssueReleaseQuery();
+		if (!release.query)
+			break;
+	}
+	// In stream order: once one is pending (or still parked), every later one is too.
+	while (!releases.empty() && releases.front().query &&
+		   globals::d3d::context->GetData(releases.front().query.get(), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK)
+		releases.pop_front();
+}
