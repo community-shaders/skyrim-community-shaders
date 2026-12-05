@@ -13,7 +13,7 @@ wait on shader compiles after a settings change, which the cache design intends.
 
 These fixes are merged. Each still needs the check named.
 
--   **Simulation lane on AE 1.7.104** (decision TBD, `plans/lane17104.md`). Sites, struct offsets, job lists and the rewritten
+-   **Simulation lane on AE 1.7.104** (decision 431, `plans/lane17104.md`). Sites, struct offsets, job lists and the rewritten
     garbage job were compared in code only. **Check:** a 1.7.104 native run: `[Lane] installed` and `[Lane] tail:` lines, no gate
     line, no fatal.
 
@@ -53,14 +53,14 @@ These fixes are merged. Each still needs the check named.
 Confirmed in game; details in the decision named.
 
 -   A grey world after a load whose window builds backed up (first cold launch, slow disk): texture imports queued behind the
-    window builds on the blocking lane; decision TBD (plans/greyworld.md).
+    window builds on the blocking lane; decision 439 (plans/greyworld.md).
 -   The sun's occlusion batch was recorded again on the submission thread each frame (a record key never repeated); it keeps its
-    list now: decision TBD (plans/recinline.md).
+    list now: decision 437 (plans/recinline.md).
 
--   Lab runs compiled shaders again ("artifact invalid"): the cache merge skipped a pack the game still held open: decision TBD
+-   Lab runs compiled shaders again ("artifact invalid"): the cache merge skipped a pack the game still held open: decision 435
     (plans/cachefix.md).
 -   Skipping hook sites (DCLF exact-target calls, slots and detours, native StealthLights, SideEffects, RenderScene, WaterEffects,
-    FaceTint, EngineJobs) stopped the game or left DCLF off on another plugin's hook: decision TBD (plans/chainhooks.md, chain2).
+    FaceTint, EngineJobs) stopped the game or left DCLF off on another plugin's hook: decision 433 (plans/chainhooks.md, chain2).
 -   IED's and Simple Dual Sheath's epilogue writes to actor 3D raced the lane tail with no read window; plugin hooks skipped with
     CS's skipped calls went unlogged: decision 429 (plans/epiwindow.md).
 -   Native presentation interpolation, round 2: late look never learned its pitch gain from slow input (under one count of y an
