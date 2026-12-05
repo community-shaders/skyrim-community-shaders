@@ -247,6 +247,7 @@ Each capability: who needs it, what ORG's contributor ABI already gives, what is
 | Improved Camera's lease while a step runs | `src/Simulation/PhysicsCost.cpp` | safe-point world edits for its bumpers (10) |
 | Improved Camera's late poses | DCLF `Integrations/ImprovedCamera/`, `Api/LatePoses.h` | view masks (12) |
 | CBPC and HDT-SMP read windows | `src/Simulation/Lane.cpp` (`Plugins()`) | a bone-writer phase or bone reports (11) |
+| IED and Simple Dual Sheath epilogue read window | `src/Simulation/Lane.cpp` (`Tail::LastCall`, `Plugins()`) | an actor-writer phase for their task pools, or a writer span around them (11; external-mod-requirements.md) |
 | RaceMenu partition watch and morphed-partition copy | DCLF `SkinPartitionWatch.cpp`, `SceneCapture.cpp` | skee's SWF reports and its buffer change (9; external-mod-requirements.md) |
 | SSE Display Tweaks' limits | `src/Features/Upscaling/ExternalLimits.cpp` | frame-pacing state from the present callback (6) |
 | EVLaS, tree LOD wind, Splashes of Storms, Moon and Stars, Flat Map Markers checks | their features | not plugin-API matters: each is a feature integration that stays |

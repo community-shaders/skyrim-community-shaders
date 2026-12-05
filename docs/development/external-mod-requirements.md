@@ -215,6 +215,42 @@ Simple Dual Sheath. Its node-override transforms are written from its worker thr
 engine's actor update; reporting them with `NotifyWritten(node, SWF_FIELD_TRANSFORM)` would keep the simulation publication's
 actor records exact (`cs.sim_snapshot` read and free).
 
+## IED and Simple Dual Sheath: the epilogue read window
+
+Both mods share SlavicPotato's common code, and both jump from `Main::Update`'s epilogue (SE 35565 +0x759 / AE 36564 +0xC3C, an
+8-byte branch over `lea r11, [rsp+...]`) into code that runs their queued main-thread work (chainhooks.md, survey 2). That work
+writes actor 3D directly:
+- IED attaches and detaches display models on actor skeletons, moves and shows its nodes, and applies its node overrides;
+- Simple Dual Sheath moves the left-hand weapon and scabbard between the `SHIELD` node and its sheath nodes, and shows them.
+
+**Why it races.** With CS's simulation lane decoupled, the lane step's tail (lists 5 to 7) keeps running on worker threads after
+`Main::Update` returns, beside the main passes that follow. The tail's NPC world pass reads and writes the same skeletons: their
+local and world transforms, and their child lists. The epilogue comes after CS's capture and after the frame-job wait, so these
+writes land beside the running tail. Nothing in the engine orders them.
+
+**CS's workaround** (`src/Simulation/Lane.cpp`, `Tail::LastCall`, `Plugins()`; detection through `src/Compat`): while
+`ImmersiveEquipmentDisplays.dll` or `SimpleDualSheath.dll` is loaded, a read window opens after `Main::Update`'s last call
+(SE +0x754 / AE +0xC37). It closes when `Main::Update` returns. The tail's writers wait while it is open, and the window waits for
+the writers already running. Without a tail, nothing opens. This costs main-thread waits at high NPC counts, on every update that
+has a tail beside it, whether or not the mods have tasks queued.
+
+**Needed** (any one removes the window):
+- **Preferred: run the tasks from a callback CS runs.** The mod registers its task pool's drain with CS (an actor-writer phase,
+  like the bone-writer phase in [cs-plugins-api.md](cs-plugins-api.md) capability 11). CS runs it at the lane's join or sync
+  point, where no world pass runs. The mod keeps its own hook as the fallback when CS is not loaded. This needs an API CS does not
+  export yet.
+- **Or take a writer span around the drain.** CS would export a call that holds the tail's world pass off while the mod's tasks
+  run (the window, scoped to the work instead of to every update). That also needs an export CS does not have yet, and it only
+  costs a wait when tasks are queued.
+- **And in both cases, report the writes through SWF.** Attaches and detaches already send SWF's structure events through the
+  engine's attach paths. The direct stores do not: `Write(SWF_WRITE_HIDDEN, node, hidden)` in place of `SetVisible`
+  (see the two sections above), and `NotifyWritten(node, SWF_FIELD_TRANSFORM)` after each transform store on an attached node.
+  Report on the thread that makes the store. A task queued from a worker thread is still drained on the main thread, so the
+  report comes from the main thread.
+
+Reporting alone does not remove the window: SWF events tell DCLF and the publication what changed, but they do not order the
+mods' stores against the engine's world pass.
+
 ## CBPC and HDT-SMP
 
 Both write NPC physics bones (hair, cloth, breasts, capes) on the main thread: CBPC at `Main::Update`'s entry, HDT-SMP from the
