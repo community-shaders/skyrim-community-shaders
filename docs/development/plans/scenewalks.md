@@ -3,7 +3,7 @@
 Base c57bf9c4a (decision 425). Source: org-port-worktrees/_notes/survey-cleanrg.md batch 10 (10.1, 10.2, 10.3, 10.5).
 User decision (2026-12-04): investigation only for the scene walks. CS must coexist with plugins that hook Main::Update and must
 support AE 1.7.104, where the simulation lane (and its actor records) is absent, and native must not go fatal there. A first
-implementation was reverted; its SWF part is kept as a patch outside git (lead scratchpad, `swf-animated-ref-test.patch`).
+implementation was reverted; its SWF part is kept as a patch outside git (`org-port-worktrees/_notes/swf-animated-ref-test.patch`).
 
 ## The walks
 
