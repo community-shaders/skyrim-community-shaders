@@ -31,7 +31,7 @@ namespace FrameAnchors
 * @brief Cloud Shadows' occlusion copy and layer operations on the render graph, in graph mode.
 *
 * Each cloud layer drawn into a reflection face also writes its occlusion into one of 32 layer cubemaps. At the first
-* reflections prepass of a frame the last layer is copied into the occlusion cubemap every reader samples. A copy has no
+* reflections prepass of a frame a changed last layer is copied into the occlusion cubemap every reader samples. A copy has no
 * indirect form, so this is a gated compute copy and the recording stays the same.
 * The clears and copies of layer faces between draws are queued as layer operations and run at the next anchor as a gather
 * pass then a scatter pass. Before any D3D11 use of the layers, whatever is queued is done on D3D11 first.
@@ -65,9 +65,10 @@ public:
 
 	/**
 	* @brief The ReflectionsPrepass anchor runs it right after the features' reflection prepasses.
+	* @param a_copy Whether the anchor's next run copies. True for a changed occlusion while Cloud Shadows' capture window is current.
 	* @return False outside graph mode, where the copy is on D3D11. In graph mode true, or fatal before setup.
 	*/
-	bool QueueOcclusionCopy();
+	bool QueueOcclusionCopy(bool a_copy);
 
 	/** @brief t25 and t26. Null when inactive. */
 	ID3D11ShaderResourceView* OcclusionSRV() const;
