@@ -261,8 +261,13 @@ Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pi
     the hold loses the device. Detectors for allocator reuse, live visible-descriptor rewrites, slots read before their first
     write, and the debug layer find nothing; turning aliasing off does not help. The loss always comes 11-90 ms after DCLF's
     epochs 0, 1, 5, 8, 9 attach together with its main-resource adoption. The cause left is a race between CPU threads: a
-    graphics list submitted before a producer (likely DCLF's main resources on the build executor) has finished. Details:
-    `plans/crash6600.md`, `plans/d3d12rm.md`, `plans/d3d12rm2.md`, `plans/d3d12rm3.md`, `plans/d3d12rm4.md`.
+    graphics list submitted before a producer (likely DCLF's main resources on the build executor) has finished. Lead
+    d3d12rm5 timed every CPU-side producer, release and submission with a crash-safe ring. Not an early release of DCLF's
+    previous main resources, not allocator reuse, not copy-queue order. Not descriptor slot reuse either: with a 6 s slot hold,
+    no slot near the loss was reused, and the device was still lost 178 ms after the attach. rm4's hold also held the native
+    texture-upload threads, which submit to graphics every 5-30 ms. The next step is to time upload-buffer writes, or to hold
+    those threads alone. Details: `plans/crash6600.md`, `plans/d3d12rm.md`, `plans/d3d12rm2.md`, `plans/d3d12rm3.md`,
+    `plans/d3d12rm4.md`, `plans/d3d12rm5.md`.
 -   **RX 6600: native Vulkan device loss at the world's first frame after a mixed cold precompile, a read at 0x10000b000**
     (`plans/vkloss.md`, run `1205-052835-...-d3d12val-vk1`). The address is the descriptor-buffer range's bottom + 1408 x 32:
     a zero set-0 offset. The rebuilt sl.fsr.dll is ruled out, and the CPU-side unbound-heaps check never fired. Likely
