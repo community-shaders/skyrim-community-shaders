@@ -53,6 +53,10 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Native D3D12 on the RX 6600 lost the device (0x887A0007) after the window resize, with no TDR: the AMD driver removes it
+    near 2048 command allocators holding command memory, and ORG gave each D3D12 list its own (about 1700 lists with the
+    clouds on). D3D12 lists now share allocators, 16 to a shard, peak 256; window-resize passes 5 of 5. Decision TBD
+    (`plans/d3d12rm6.md`).
 -   Guest's cold pipeline step cost 3.5x native's under `DXVK_DEBUG=hang`: capture names made every pipeline's stages unique;
     661 s -> 164 s, decision TBD (plans/guestpso.md).
 -   Guest dropped the loading screen model's draws at the first load: a menu-scene draw whose texture was still streaming in
@@ -234,40 +238,6 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 
 Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pick-up-on-a-repeat.
 
--   **Native D3D12 on the RX 6600 loses the device (0x887A0007) 0.1-0.7 s after many staged builds attach, with the default
-    build (kept lists off).** Every `native-d3d12+window-resize` here (about 70 frames after the resize), and sweep6600's coc and
-    Journal Menu=hide runs. Needs Physical Sky's volumetric clouds: all of Physical Sky off, or the clouds turned off, passes.
-    Reworked crash markers (lead d3d12rm): ORG's queues run until about 1 ms before the reset, no submission of ours is stuck for
-    long, and the work in flight is always cloud work or a reader of the clouds' outputs (main opaque, sky faces' clouds, the shadow
-    view, Skylighting's probes, the clouds' shadow-volume history and ambient SH), most often the first submission of a newly
-    attached graph. Not memory, barriers (sync scope, or a global barrier at every list), the copy queue, frees (3 s graveyard of
-    resources and heaps), descriptor or view-ref reuse (3 s quarantine), retired graphs, timelines destroyed while waited on,
-    stable-run latch writes, the arena's lanes, or undeclared D3D11-view reads (each A/B'd). DRED gives nothing on AMD. Vulkan
-    never does it. Lead d3d12rm2: running each command list alone with a CPU wait after it passes 3 of 3 runs. A 4 ms sleep
-    before each submission, or a CPU wait after each submission, helps in part. Several other changes still lose the device:
-    - one call per list without a wait;
-    - cross-queue serialization;
-    - simultaneous-access textures;
-    - zeroed heaps;
-    - 2 s holds on every descriptor manager release;
-    - first-use barriers that wait for everything;
-    - leased or stable runs' LatchBlock writes after the submit (none happen).
-
-    So it is a race with the GPU running close behind the CPU. The likeliest cause left is a host write the GPU reaches first,
-    outside LatchBlock. Lead d3d12rm3: not reuse of upload memory (ring, arena, upload pages held 1.5 s: lost sooner), not
-    early-freed native objects, and not GPU ordering: each list alone on the GPU, with no CPU wait, still loses the device. So
-    the CPU must be held back. Lead d3d12rm4: it is not an in-place write either. Holding only the graphics submit thread
-    2 ms after each list passes without any GPU wait, and still passes with the GPU held 5 or 40 ms behind. A GPU delay without
-    the hold loses the device. Detectors for allocator reuse, live visible-descriptor rewrites, slots read before their first
-    write, and the debug layer find nothing; turning aliasing off does not help. The loss always comes 11-90 ms after DCLF's
-    epochs 0, 1, 5, 8, 9 attach together with its main-resource adoption. The cause left is a race between CPU threads: a
-    graphics list submitted before a producer (likely DCLF's main resources on the build executor) has finished. Lead
-    d3d12rm5 timed every CPU-side producer, release and submission with a crash-safe ring. Not an early release of DCLF's
-    previous main resources, not allocator reuse, not copy-queue order. Not descriptor slot reuse either: with a 6 s slot hold,
-    no slot near the loss was reused, and the device was still lost 178 ms after the attach. rm4's hold also held the native
-    texture-upload threads, which submit to graphics every 5-30 ms. The next step is to time upload-buffer writes, or to hold
-    those threads alone. Details: `plans/crash6600.md`, `plans/d3d12rm.md`, `plans/d3d12rm2.md`, `plans/d3d12rm3.md`,
-    `plans/d3d12rm4.md`, `plans/d3d12rm5.md`.
 -   **RX 6600: native Vulkan device loss at the world's first frame after a mixed cold precompile, a read at 0x10000b000**
     (`plans/vkloss.md`, run `1205-052835-...-d3d12val-vk1`). The address is the descriptor-buffer range's bottom + 1408 x 32:
     a zero set-0 offset. The rebuilt sl.fsr.dll is ruled out, and the CPU-side unbound-heaps check never fired. Likely
