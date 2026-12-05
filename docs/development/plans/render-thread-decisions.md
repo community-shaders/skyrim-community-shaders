@@ -3614,3 +3614,11 @@ pushes until the user is back.
      loaded (BasicRHI 3d88a38). RX 6600 guest cold step 661 s to 164 s (native 160 s); binary file 297 MB to 172 MB.
      Robustness (Vulkan 1.4 pipelineRobustness on DXVK's device, 739 s) and GPL off (820 s) ruled out by measurement. Merge
      a41328408.
+
+451. **Native D3D12 RX 6600 device loss stays open** (lead d3d12rm2; docs only). native-d3d12+window-resize loses the device
+     10-120 ms after staged graphs attach, at a different graphics pass each time. Waiting for each command list on the CPU
+     passes 3 of 3 runs, and a CPU sleep before each submission sometimes helps, so it is a CPU/GPU race. Ruled out: GPU
+     ordering between lists, cross-queue order, texture layout and compression, uninitialized heaps, descriptor reuse and
+     release timing, first-use barriers, LatchBlock writes after submission, list lifetimes. Next: check other host writes
+     (upload pages, FrameArena pointers, DCLF CPU-pipeline buffers, packed buffers) after their submission begins. No
+     workaround is shipped. Merge 0ab7d8b11.
