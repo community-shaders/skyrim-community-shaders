@@ -180,8 +180,9 @@ void DCLF::Reports::Stats(std::uint32_t frame, FrameDriver::Counters& c)
 				a_kind.wait.p95, a_kind.wait.max, a_kind.run.p50, a_kind.run.p95, a_kind.run.max, a_kind.run.total);
 		};
 		if (pump.kinds[0].tasks || pump.kinds[1].tasks || pump.kinds[2].tasks)
-			logger::info("[DCLF] build pump ({} at once, at most {} queued): shader stages {}; pipeline builds {}; background builds {}", pump.width, pump.deepest,
-				kind(pump.kinds[0]), kind(pump.kinds[1]), kind(pump.kinds[2]));
+			logger::info("[DCLF] build pump ({} foreground and {} background at once, at most {} running and {} queued): shader stages {}; pipeline builds {}; "
+						 "background builds {}",
+				pump.width, pump.backgroundWidth, pump.peakRunning, pump.deepest, kind(pump.kinds[0]), kind(pump.kinds[1]), kind(pump.kinds[2]));
 		const auto& indirect = DCLF::DrawPipelines::Get().GetStats();
 		std::string familyLanes;
 		for (const auto& family : indirect.drawFamilies)

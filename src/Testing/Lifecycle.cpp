@@ -6,7 +6,9 @@
 #include "Testing/Internal.h"
 #include "Testing/SwitchRegistry.h"
 
+#include "Features/DrawcallLimitFix.h"
 #include "Globals.h"
+#include "RenderGraph/PipelineCache.h"
 #include "State.h"
 
 namespace Testing
@@ -160,6 +162,11 @@ namespace Testing
 			if (!inLoad)
 				loadTimerStart = now;
 		}
+		// DCLF's startup pipeline step has built its keys and the pipeline cache saved them: a warm-up run exits here. The step starts
+		// before the main menu opens and goes on behind it; with DCLF off it is never pending.
+		if (FindMilestone("main-menu") && !FindMilestone("pipelines-ready") && !globals::features::drawcallLimitFix.GetPipelinePrecompileProgress().pending &&
+			!RenderGraph::PipelineCache::SavePending())
+			RecordMilestone("pipelines-ready", a_frame);
 		// The game's own loading screen at startup comes before the main menu: it is not a load.
 		// Every load calls SetLoadingScreenActive; a coc nearby calls only its false half and shows no loading menu. A new call is a
 		// load, so the steps after it wait for its world-ready.
@@ -223,9 +230,16 @@ namespace Testing
 					reason = fmt::format("the shaders did not finish compiling in {:.0f} s ({} of {}); last milestone {}", run.config.compileTimeout, compile.done,
 						compile.total, LastMilestone(run));
 			}
-			// The load timer runs once the shaders are ready: a cold compile in the main menu is the compile phase's.
-			if (const auto* shadersReady = FindMilestone("shaders-ready"); reason.empty() && shadersReady && loadTimerStart >= 0.0 && LoadExpected(run.config)) {
-				const double since = (std::max)(loadTimerStart, shadersReady->t);
+			// DCLF's startup pipeline step builds behind the main menu, and the first load holds its world for it: the compile timeout
+			// covers it, from shaders-ready.
+			const auto* shadersReady = FindMilestone("shaders-ready");
+			const auto* pipelinesReady = FindMilestone("pipelines-ready");
+			if (reason.empty() && shadersReady && !pipelinesReady && FindMilestone("main-menu") && now - shadersReady->t > run.config.compileTimeout)
+				reason = fmt::format("DCLF's startup pipelines did not finish building {:.0f} s after the shaders were ready; last milestone {}", run.config.compileTimeout,
+					LastMilestone(run));
+			// The load timer runs once the shaders and the startup pipelines are ready: a cold compile in the main menu is the compile phase's.
+			if (reason.empty() && pipelinesReady && loadTimerStart >= 0.0 && LoadExpected(run.config)) {
+				const double since = (std::max)(loadTimerStart, pipelinesReady->t);
 				if (now - since > run.config.loadTimeout)
 					reason = fmt::format("the world was not ready {:.0f} s after {}; last milestone {}", run.config.loadTimeout, inLoad ? "the load started" : "the main menu",
 						LastMilestone(run));

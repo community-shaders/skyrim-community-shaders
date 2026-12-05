@@ -64,10 +64,20 @@ def test_crashed_when_the_process_ends_without_an_outcome():
 
 def test_never_loaded_stuck_at_the_main_menu():
     menu = status("main-menu")
+    menu = dict(menu, milestones=dict(menu["milestones"], **{"pipelines-ready": {"t": 10.4, "frame": 44}}))
     obs = [(1, None, True)] + [(t, dict(menu, updated=str(t)), True) for t in range(10, 200, 5)]
     t, final = feed(Watcher(CONTRACT, HARNESS), obs)
-    assert final.outcome == "never-loaded" and "main-menu" in final.reason
+    assert final.outcome == "never-loaded" and "pipelines-ready" in final.reason
     assert 120 < t - 10 <= 150  # the load timeout plus the harness's grace
+
+
+def test_startup_pipelines_use_the_compile_timeout():
+    # DCLF's startup pipeline step builds behind the main menu: no load timeout until pipelines-ready, the compile timeout from shaders-ready.
+    building = status("main-menu")
+    obs = [(1, None, True), (10, dict(building, updated="10"), True)] + [(t, dict(building, updated=str(t)), True) for t in range(15, 700, 5)]
+    t, final = feed(Watcher(CONTRACT, dict(HARNESS, timeout_s=2000)), obs)
+    assert final.outcome == "never-loaded" and "pipelines still building" in final.reason
+    assert 600 < t - 10 <= 640
 
 
 def test_compile_is_not_a_hang_while_it_progresses():

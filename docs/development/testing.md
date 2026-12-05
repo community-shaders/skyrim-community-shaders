@@ -52,8 +52,8 @@ DXVK_DEBUG = "hang"
 
 [timeouts]                    # seconds per phase (defaults shown)
 launch = 60                   # from launch to the first status file
-compile = 600                 # from data-loaded to shaders-ready
-load = 120                    # from main-menu or load-start to world-ready
+compile = 600                 # from data-loaded to shaders-ready, and again from shaders-ready to pipelines-ready
+load = 120                    # from pipelines-ready or load-start to world-ready
 step_wait = 60                # a step's wait, unless the step gives its own
 
 [[steps]]
@@ -105,7 +105,7 @@ The harness writes this file. All keys are present; empty means none.
 - **`dclf_ini`** values are served by `Util::SwitchFile` as though they were in `CommunityShaders-DCLF.ini`.
 - **`steps[].wait`** (optional) holds the step until a condition is true: `"settled"`, `"shaders"`, `"reload"`, `"signal:<n>"`. **`steps[].wait_s`** overrides `timeouts.step_wait`. A wait that times out fails the run.
 - **`steps[].await = "adopted"`** (optional) holds the step until the frame revision that holds the previous step's writes is adopted. Two Presents after the previous step ran, the game reads the change serial of the newest frame variables a Begin took (`Revision::Mark().takenVariables`). The step runs once the last adopted revision carried variables at least that new. `frames` counts first, and `wait` after it. A timeout (`wait_s`, else `timeouts.step_wait`) fails the run. Without frame revisions (plain D3D11) it holds at once. The log line is `[TEST] step N: await 'adopted' held at frame F: variables V adopted by revision R`. A build-only change (`org:rebuild`) changes no variable, so it holds at once: use `wait = "settled"` there.
-- **`game.save`**, when it names a save, is loaded from the main menu once the shaders are ready; a missing file fails the run ("save '<name>' not found"). **`game.cell`** is a coc once that save's world is ready. Both count as step boundaries, so a step at `world-ready` waits for the world after them. Load milestones count only after `main-menu`: the startup loading screen is not a load.
+- **`game.save`**, when it names a save, is loaded from the main menu once the shaders are ready; a missing file fails the run ("save '<name>' not found"). **`game.cell`** is a coc once that save's world is ready. Both count as step boundaries, so a step at `world-ready` waits for the world after them. Load milestones count only after `main-menu`: the startup loading screen is not a load. `pipelines-ready` comes once DCLF's startup pipeline step has built its keys and the pipeline cache saved them. The step runs behind the main menu, and the first load holds its world until it ends, so on a cold AMD driver `pipelines-ready` can come during that load. `boot` exits there, so a warm-up warms the pipeline cache too.
 - **Shots** are written to `<run_dir>\shots\<arg>.png`.
 - **Bursts** (`burst`, arg `<name>:<count>[:grid]`) capture that many consecutive rendered frames into `<run_dir>\bursts\<name>\`:
   `burst.json` (each frame's Present, render frame, snapshot and repeat flag, the skipped frames, the frame time before the burst),
@@ -148,6 +148,7 @@ The game rewrites this file about once a second and at every milestone and outco
     "data-loaded":    { "t": 6.1,  "frame": 0 },
     "shaders-ready":  { "t": 9.8,  "frame": 31 },
     "main-menu":      { "t": 10.2, "frame": 40 },
+    "pipelines-ready": { "t": 10.9, "frame": 52 },
     "load-start":     { "t": 12.0, "frame": 95 },
     "loading-screen": { "t": 12.1, "frame": 96 },
     "world-ready":    { "t": 31.5, "frame": 352 }

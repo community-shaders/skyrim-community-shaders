@@ -118,8 +118,15 @@ class Watcher:
             limit = timeouts.get("load", 120) + self.grace_s
             if t - (self.status_seen_at or 0) > limit:
                 return Final("never-loaded", f"no data-loaded within {timeouts.get('load', 120)} s; last milestone {last_milestone(status) or 'none'} (harness)", "harness")
-        if needed_index >= MILESTONES.index("load-start") and "world-ready" not in reached:
-            anchors = [self.seen[n] for n in ("main-menu", "load-start", "loading-screen") if n in self.seen and n in reached]
+        # The startup pipeline step builds behind the main menu, and the first load holds its world for it: the compile timeout
+        # covers it, from shaders-ready, and the load timer starts at pipelines-ready.
+        building = "main-menu" in reached and "pipelines-ready" not in reached
+        if building and "shaders-ready" in self.seen and needed_index >= MILESTONES.index("pipelines-ready"):
+            limit = timeouts.get("compile", 600) + self.grace_s
+            if t - self.seen["shaders-ready"] > limit:
+                return Final("never-loaded", f"DCLF's startup pipelines still building {timeouts.get('compile', 600)} s after shaders-ready; last milestone {last_milestone(status)} (harness)", "harness")
+        if needed_index >= MILESTONES.index("load-start") and "world-ready" not in reached and not building:
+            anchors = [self.seen[n] for n in ("main-menu", "pipelines-ready", "load-start", "loading-screen") if n in self.seen and n in reached]
             if anchors:
                 limit = timeouts.get("load", 120) + self.grace_s
                 if t - max(anchors) > limit:

@@ -17,8 +17,9 @@ namespace RenderGraph::PipelineCache
 	std::string PathFor(rhi::Backend a_backend);
 
 	/**
-	 * @brief Render thread, once a frame. Saves the cache on a thread of its own every few seconds while pipelines are added,
-	 * since the game is often ended without the device being destroyed, which would save it too. Logs the cache's state.
+	 * @brief Render thread, once a frame. Saves the cache on a thread of its own once pipelines stop coming for a few seconds,
+	 * and every 30 s during a burst that does not stop, since the game is often ended without the device being destroyed, which
+	 * would save it too. Each file is replaced whole, so an ended game leaves the last save. Logs the cache's state.
 	 */
 	void Tick(const std::shared_ptr<rhi::DevicePtr>& a_device);
 
@@ -27,6 +28,12 @@ namespace RenderGraph::PipelineCache
 	 * last save. A save in progress delays it to the Tick after.
 	 */
 	void RequestSave();
+
+	/**
+	 * @brief Any thread. Whether a save runs, or one RequestSave asked for has not started. False when the cache is off or no
+	 * device ticks it.
+	 */
+	bool SavePending();
 
 	/** @brief Before the device goes: waits up to two seconds for a save in progress, which holds the device. */
 	void WaitForSave();

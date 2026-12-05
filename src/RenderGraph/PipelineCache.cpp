@@ -17,14 +17,19 @@ namespace RenderGraph::PipelineCache
 		using Clock = std::chrono::steady_clock;
 		// Pipelines come in bursts after a load, so a save waits until a burst has gone quiet for this long.
 		constexpr auto kQuiet = std::chrono::seconds(5);
+		// A long burst still saves this often, so a game ended during a cold startup step keeps what it built. A cold AMD start
+		// builds for minutes with a pipeline every few hundred milliseconds, which never goes quiet.
+		constexpr auto kBurstSave = std::chrono::seconds(30);
 
 		std::atomic<bool> saving{ false };
 		std::atomic<bool> saveAsked{ false };  // RequestSave: the next tick saves without the quiet wait
+		std::atomic<bool> ticking{ false };    // a Tick found the cache on: it serves RequestSave
 		// Changes: pipelines the cache missed plus the pipeline binary store's changes (entries added or first used), the two
 		// things a save writes.
 		std::uint64_t savedChanges = 0;  // changes at the last save
 		std::uint64_t lastChanges = 0;   // changes at the last tick
 		Clock::time_point lastAdded{};
+		Clock::time_point firstUnsaved{};  // the first change after the last save; zero while nothing is unsaved
 		bool reported = false;
 
 		const char* LoadName(rhi::PipelineCacheLoadResult a_load)
@@ -74,6 +79,7 @@ namespace RenderGraph::PipelineCache
 		if ((*a_device)->GetPipelineCacheStats(stats) != rhi::Result::Ok || stats.load == rhi::PipelineCacheLoadResult::Off ||
 			stats.load == rhi::PipelineCacheLoadResult::Unsupported)
 			return;
+		ticking.store(true, std::memory_order_relaxed);
 		const auto now = Clock::now();
 		if (!reported) {
 			reported = true;
@@ -88,10 +94,13 @@ namespace RenderGraph::PipelineCache
 		}
 		const bool asked = saveAsked.load();
 		const std::uint64_t changes = Changes(stats);
+		if (changes != savedChanges && firstUnsaved == Clock::time_point{})
+			firstUnsaved = now;
+		const bool burstDue = firstUnsaved != Clock::time_point{} && now - firstUnsaved >= kBurstSave;
 		if (changes != lastChanges) {
 			lastChanges = changes;
 			lastAdded = now;
-			if (!asked)
+			if (!asked && !burstDue)
 				return;
 		}
 		if (changes == savedChanges) {
@@ -101,10 +110,11 @@ namespace RenderGraph::PipelineCache
 					DriverTime(stats));
 			return;
 		}
-		if ((!asked && now - lastAdded < kQuiet) || saving.exchange(true))
+		if ((!asked && !burstDue && now - lastAdded < kQuiet) || saving.exchange(true))
 			return;
 		saveAsked.store(false);
 		savedChanges = changes;
+		firstUnsaved = {};
 		// The driver's serialization and the file write: the blocking lane.
 		const bool posted = Frame::Detach(Frame::Executor::Streaming, "pipeline cache save", [device = a_device, hits = stats.hits, misses = stats.misses, unchanged = stats.unchangedSaves] {
 			const auto result = (*device)->SavePipelineCache();
@@ -130,6 +140,11 @@ namespace RenderGraph::PipelineCache
 	void RequestSave()
 	{
 		saveAsked.store(true);
+	}
+
+	bool SavePending()
+	{
+		return saving.load() || (saveAsked.load() && ticking.load(std::memory_order_relaxed));
 	}
 
 	void WaitForSave()

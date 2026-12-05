@@ -105,7 +105,7 @@ namespace DCLF::LoadHold
 			std::uint64_t withheld = 0;
 			bool heldThisFrame = false;
 			// Frames each condition was unmet, and the most objects that waited by reason.
-			std::uint32_t waitedPublication = 0, waitedObjects = 0, waitedClaims = 0, waitedFamilies = 0, waitedViews = 0, waitedUndrawn = 0;
+			std::uint32_t waitedPublication = 0, waitedObjects = 0, waitedClaims = 0, waitedFamilies = 0, waitedViews = 0, waitedUndrawn = 0, waitedPrecompile = 0;
 			std::uint32_t peakUndrawn = 0, undrawn = 0;
 			std::vector<std::string> undrawnSamples;  // the last frame's, logged at the release  // lit main-view passes the claims did not draw: the most, and this frame's
 			std::array<std::uint32_t, kSetWaitReasons> peakWaiting{};
@@ -209,9 +209,9 @@ namespace DCLF::LoadHold
 					peaks += fmt::format("{}{} {}", peaks.empty() ? "" : ", ", kSetWaitReasonNames[why], hold.peakWaiting[why]);
 			return fmt::format(
 				"the load's publication {} frames, waiting objects {} frames (at most: {}), claims changing {} frames, draw families {} frames, a view not "
-				"covered {} frames, passes the claims did not draw {} frames (at most {} a frame)",
+				"covered {} frames, passes the claims did not draw {} frames (at most {} a frame), the startup pipeline step {} frames",
 				hold.waitedPublication, hold.waitedObjects, peaks.empty() ? "none" : peaks, hold.waitedClaims, hold.waitedFamilies, hold.waitedViews,
-				hold.waitedUndrawn, hold.peakUndrawn);
+				hold.waitedUndrawn, hold.peakUndrawn, hold.waitedPrecompile);
 		}
 
 		/** @brief Render thread. Ends the hold. a_warn logs what still waits. */
@@ -279,13 +279,16 @@ namespace DCLF::LoadHold
 			hold.claims = claims.get();
 			hold.claimsFrame = claims ? claims->frame : 0u;
 			const std::uint32_t families = IndirectDraws::Get().DrawFamiliesWaiting();
-			a_waits = transient + families + (hold.heldThisFrame ? 1u : 0u) + hold.undrawn;
+			// The startup pipeline step still building: the world shows once every object it lists can draw.
+			const bool precompiling = DrawPipelines::Get().PrecompileHoldsLoads();
+			a_waits = transient + families + (hold.heldThisFrame ? 1u : 0u) + hold.undrawn + (precompiling ? 1u : 0u);
 			hold.waitedPublication += fresh ? 0u : 1u;
 			hold.waitedObjects += fresh && !objectsSettled ? 1u : 0u;
 			hold.waitedClaims += stable ? 0u : 1u;
 			hold.waitedFamilies += families ? 1u : 0u;
 			hold.waitedViews += hold.heldThisFrame ? 1u : 0u;
 			hold.waitedUndrawn += hold.undrawn ? 1u : 0u;
+			hold.waitedPrecompile += precompiling ? 1u : 0u;
 			hold.peakUndrawn = (std::max)(hold.peakUndrawn, hold.undrawn);
 			if (fresh)
 				for (std::size_t why = 0; why < kSetWaitReasons; ++why)
@@ -294,7 +297,7 @@ namespace DCLF::LoadHold
 			// The load's objects are not in the tables yet, so nothing counts as progress or stall.
 			if (!fresh)
 				a_waits = ~0u;
-			return fresh && objectsSettled && stable && !families && !hold.heldThisFrame && !hold.undrawn;
+			return fresh && objectsSettled && stable && !families && !hold.heldThisFrame && !hold.undrawn && !precompiling;
 		}
 	}
 

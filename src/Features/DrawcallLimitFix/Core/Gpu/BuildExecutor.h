@@ -20,9 +20,11 @@ namespace DCLF
 	inline constexpr std::size_t kBuildKinds = 3;
 
 	/**
-	 * @brief The executor shader compiles and pipeline builds run on. Tasks queue without bound and run on the preparation pool,
-	 * at most BuildWidth() at once, because a compile can block in DXC for seconds and the frame's jobs need the other workers.
-	 * Nothing waits for these tasks. A stale result is ignored by its generation.
+	 * @brief The executor shader compiles and pipeline builds run on. Tasks queue without bound. Stages and pipeline builds run
+	 * on the preparation pool, at most BuildWidth() at once, because a compile can block in DXC for seconds and the frame's jobs
+	 * need the other workers. Every kind also runs on the scheduler's Background jobs, as many at once as it allows (every
+	 * worker while no world frame renders, a quarter of them in play) less the frame-critical jobs' workers. Nothing waits for these tasks. A stale result is ignored
+	 * by its generation.
 	 */
 	std::function<bool(std::function<void()>)> BuildSubmitter(BuildKind a_kind = BuildKind::Pipeline);
 
@@ -59,18 +61,17 @@ namespace DCLF
 		};
 		std::array<Kind, kBuildKinds> kinds;
 		std::uint32_t deepest = 0;  // the most tasks queued at once
-		unsigned width = 0;
+		std::uint32_t peakRunning = 0;  // the most tasks running at once
+		unsigned width = 0;            // foreground runners allowed now
+		unsigned backgroundWidth = 0;  // background runners allowed now
 	};
 	BuildPumpStats TakeBuildPumpStats();
 
-	/** @brief How many builds run at once. Half the preparation workers, at least one. */
+	/** @brief How many foreground builds run at once. Half the preparation workers, at least one. */
 	unsigned BuildWidth();
 
-	/**
-	 * @brief Any thread. While set, the pump runs on every preparation worker instead of BuildWidth(). The startup pipeline step
-	 * sets it, since nothing else runs then, and clears it at its end.
-	 */
-	void SetBuildFullWidth(bool a_full);
+	/** @brief Any thread. The time every pump task ran so far, summed over the threads that ran them. */
+	std::uint64_t BuildPumpBusyNanoseconds();
 
 	/**
 	 * @brief Sets the pipeline lane's drain, run one pass at a time on the coordinator. Wakes coalesce, and a wake during a pass

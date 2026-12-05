@@ -21,7 +21,8 @@ These fixes are merged. Each still needs the check named.
     graph occlusion counts are real. **Check:** `sun-glare`'s eave shot (partial occlusion); native's glare is a little dimmer
     there than D3D11's.
 -   **Startup pipeline builds queue behind play's** (decision 383, `plans/guestload.md`). **Check:** a load with a cold
-    pipeline cache and no shader compile. The hold should end well before `pipeline precompile: done`, and that line's "moved
+    pipeline cache and no shader compile, with the skip key pressed (otherwise a load now waits for the whole step,
+    `plans/precompile.md`). The hold should end well before `pipeline precompile: done`, and that line's "moved
     ahead" count should be above 0. cs-test throws away a slot's shader cache when another run updated the shared one ("slot N's
     not kept"), so a cold combination can stay cold across runs.
 -   **Land seams after a neighbour's land loads** (decision 376, `plans/loadframes.md`). A rebuilt quad keeps its last
@@ -54,6 +55,8 @@ Confirmed in game; details in the decision named.
 
 -   A grey world after a load whose window builds backed up (first cold launch, slow disk): texture imports queued behind the
     window builds on the blocking lane; decision 439 (plans/greyworld.md).
+-   **AMD cold DCLF pipeline step held the main menu for minutes** (decision 440, `plans/precompile.md`): now behind the menu,
+    6 workers wide, saved every 30 s; native Vulkan cold 277 s -> 160 s with the menu at 51 s.
 -   The sun's occlusion batch was recorded again on the submission thread each frame (a record key never repeated); it keeps its
     list now: decision 437 (plans/recinline.md).
 
@@ -203,6 +206,16 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 ## Crashes and hangs
 
 Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pick-up-on-a-repeat.
+
+-   **RX 6600: native D3D12 loses the device at state changes** (`plans/sweep6600.md`, lead crash6600). 0x887A0007, DRED with
+    no page fault and no breadcrumbs. 3 of 3 runs on 2026-12-05: after a window resize, at a coc with FSR-FG on, and after the
+    journal closed. **Next:** crash6600's repro (DRED, stall report, `org.kept_list_check`; no RGD on D3D12).
+-   **RX 6600: guest device fault at the first world load, a read 0x5000 past the sampler heap's end** (`plans/sweep6600.md`,
+    run `1205-025123-...-guest3`). Once, right after a cold precompile, with engine draws falling through to the engine just
+    before it. **Next:** check the descriptor index on a repeat (crash6600).
+-   **AMD: guest and native evict each other's Vulkan pipeline binaries** (`plans/sweep6600.md`): the shared file is capped at
+    256 MB, below the two modes' working sets together. **Next:** crash6600's 1 GiB cap (`fix/rx6600-crashes`). The cold step
+    itself is fixed (precompile, below).
 
 -   **Native Vulkan device loss at the first world frame: a GPU write to a page no live buffer holds.** Once, 2026-12-02, run
     `1202-092143-snapevent3-native-vulkan-crowd-anim-ca-free2` (`held-frame`, frame 769, before any lane step).
