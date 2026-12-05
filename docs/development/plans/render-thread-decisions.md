@@ -3482,3 +3482,19 @@ pushes until the user is back.
      zones; upscaling SDK zones (ORG bbb9c25, BasicRHI a2e3742, branches diag/record-inline pushed). Proposed, awaiting the user:
      keep K lists per keyed batch, worker recording of per-frame batches, cheaper list begins, one pass per draw run, HUD out of
      the interface batch, binds past Streamline. Merge 36e31e0c7. Merge check (compile-only): build, non-unity build.
+438. **Late batches recorded on the render thread; the submission thread only submits** (lead submitwork; user: recording is
+     the render thread's job, the submit thread must not record inline). Late batches were recorded at execution only because
+     the mechanism came from guest mode (DXVK records at execution); everything they read is known when CommitTicket returns
+     (commit data, skip answers, record keys, the untouched resources from the ticket's publication and frame rebindings, an
+     idle list). ORG 549d213: RenderGraph::RecordPersistentTicketLate at the end of CommitTicket asks the skips once, finds
+     the untouched resources, keeps both in the segment and records each batch (RecordAhead); SubmitPersistentTicket uses the
+     kept values and Gather only submits; counters InlineRecordedAtSubmission and SubmitWhileRecordingLate stay 0. Keyed late
+     batches keep up to 6 lists (LRU, own allocation and retention). ORGModuleServices cb5f6f1: RasterProgram::PassRun keeps
+     one rendering pass across consecutive draws to the same targets (sky, blood splatter, shadow mask). Dropped: implicit list
+     reset in vkBeginCommandBuffer (about 54 us per start on the RX 6600 vs about 5 us explicit), bypassing Streamline's hooks
+     (manual-hook mode keeps per-thread state to restore binds after an evaluate), moving the HUD pass (at most 21 us).
+     RX 6600 Tracy: native Vulkan submission thread 3.19 to 1.24 ms a frame, render thread 3.46 to 3.78 ms (late recording 1.04 ms,
+     65 calls; key/skip/untouched churn 0.79 to 0.31 ms); native D3D12 submission thread 4.11 to 1.66 ms, render thread 18.4 to
+     21.9 ms, 47.4 to 45.3 fps (decision 413 still re-records everything; D3D12 kept lists would recover it). Lead: native-vulkan
+     quick, sun-glare, menu-ui, clouds-water pass (one cold-stage grey world not repeated in six runs). Branches feat/submit-work
+     pushed (ORG, ORGModuleServices). Merge 0dcd60afe. Merge check (compile-only): build, non-unity build.
