@@ -202,13 +202,8 @@ void VolumetricFire::SaveSettings(json& o_json)
 void VolumetricFire::DrawSettings()
 {
 	ImGui::Checkbox(T(TKEY("enable"), "Enable"), &settings.Enabled);
-	if (ImGui::Checkbox(T(TKEY("translated"), "Each Fire's Own Flame"), &settings.Translated)) {
-		// the volumes are placed when a fire's 3D loads: placed again for the other look
-		UnhideAll();
-		tracked.clear();
-		selectState.clear();
-		needSweep = true;
-	}
+	// switched at once: DrawFires sees the change and places every fire again for the other look
+	ImGui::Checkbox(T(TKEY("translated"), "Each Fire's Own Flame"), &settings.Translated);
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::Text("%s", T(TKEY("translated_tip"), "Draw each fire's own flame (its mesh's flame texture, colours and motion) as the volume. Off: a baked fire from the fire data is drawn for every fire."));
 	ImGui::SliderFloat(T(TKEY("max_distance"), "Max Distance"), &settings.MaxDistance, 500.0f, 8000.0f, "%.0f units");
@@ -2853,6 +2848,18 @@ void VolumetricFire::DrawFires()
 
 	clockSeconds += globals::game::deltaTime ? static_cast<double>(*globals::game::deltaTime) : 1.0 / 60.0;
 
+	// Each Fire's Own Flame changed (the menu, a settings load or DevBench's set): the volumes are placed when a fire's 3D
+	// loads, so every fire is placed again for the other look
+	if (settings.Translated != appliedTranslated) {
+		appliedTranslated = settings.Translated;
+		const size_t count = tracked.size();
+		UnhideAll();
+		tracked.clear();
+		selectState.clear();
+		logged.clear();
+		needSweep = true;
+		logger::info("[VolumetricFire] Each Fire's Own Flame {}: {} fire(s) placed again", appliedTranslated ? "on" : "off", count);
+	}
 	// the debug FuelLayout changed (the menu, a settings load or DevBench's set): every fuel-anchored fire placed again now
 	if (settings.FuelLayout != appliedFuelLayout) {
 		appliedFuelLayout = settings.FuelLayout;

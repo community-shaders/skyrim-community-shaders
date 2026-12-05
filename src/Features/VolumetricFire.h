@@ -478,6 +478,7 @@ private:
 	bool FuelRowLogEnds(const TableRow& a_row, const FuelFit& a_fit, float a_minZ, float a_meanRadius, float a_reach, TableRow& a_out, std::string& a_note);
 	static constexpr int kFuelLayoutLogEnds = 1;
 	int appliedFuelLayout = 0;                                    // the Fuel Layout the tracked fires were placed with
+	bool appliedTranslated = true;                                // the Each Fire's Own Flame the tracked fires were placed with
 	std::unordered_set<ID3D11ShaderResourceView*> textureLogged;  // card textures whose size and format were logged (spike log)
 
 	static void OnMessage(SKSE::MessagingInterface::Message* a_message);
