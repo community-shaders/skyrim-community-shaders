@@ -60,6 +60,8 @@ Confirmed in game; details in the decision named.
 -   RX 6600 guest device fault (a read past the sampler heap, Cloud Shadows' occlusion copy) and guest/native binary eviction: the
     Vulkan pipeline cache and binary files were shared by DXVK's and native's devices, which build incompatible pipelines; now
     one set of files per device configuration; decision 444 (plans/guestfault.md).
+-   Native window resizes left each replaced `Engine::kSAO_CAMERAZ` in video memory (+15.7 MiB a round): ORG's ExternalClient
+    publication cache held its allocation; decision 447 (plans/resizevram.md).
 -   Native Vulkan: a promoted exempt texture (the main menu's) left in TRANSFER_DST after context writes while DCLF's raw view
     reads it as shader-read; a second submission moves it back; decision 444 (plans/vkloss.md).
 -   Native D3D12 validation errors: FSR wrote its output as a UAV in COMMON, render targets zero-filled on the copy queue stayed
@@ -310,6 +312,10 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     Rgba8 storage format over an R16G16B16A16 view, inside the pinned `amd_fidelityfx_vk.dll` (check a newer runtime). And
     `kMAIN` was sampled in COLOR_ATTACHMENT_OPTIMAL for a few frames at the first graph build; resting layouts (2026-11-08)
     likely removed that window. **Next:** one `amdval.env` run to confirm.
+-   **RX 6600 native Vulkan: the process's video memory (OS counter) rises 100-170 MB per window resize round** while CS's and
+    ORG's allocations and the driver's own usage (VK_EXT_memory_budget) stay flat (`plans/resizevram.md`, run
+    `1205-074507-...-rv-trace`). Between the AMD driver and the kernel; command memory is part of it. **Next:** a Radeon Memory
+    Visualizer trace across a few resizes (`resize-vram` config).
 -   **BasicRHI's `frontCCW` under Vulkan.** `frontCCW` has D3D's meaning on both backends. SARP and BasicRenderer set it true
     for glTF content and have not been run under Vulkan since the mapping changed.
 

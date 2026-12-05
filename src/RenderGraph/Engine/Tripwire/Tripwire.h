@@ -269,6 +269,8 @@ namespace RenderGraph::Engine::Tripwire
 		HRESULT (*createTexture2D)(const D3D11_TEXTURE2D_DESC& a_desc, const D3D11_SUBRESOURCE_DATA* a_data, ID3D11Texture2D** a_out) = nullptr;
 		HRESULT (*createTexture3D)(const D3D11_TEXTURE3D_DESC& a_desc, const D3D11_SUBRESOURCE_DATA* a_data, ID3D11Texture3D** a_out) = nullptr;
 		HRESULT (*createBuffer)(const D3D11_BUFFER_DESC& a_desc, const D3D11_SUBRESOURCE_DATA* a_data, ID3D11Buffer** a_out) = nullptr;
+		/** @brief Told of a native texture handle's debug name, with the owner the handle keeps. */
+		void (*nameResource)(const void* a_owner, const std::string& a_name) = nullptr;
 		/** @} */
 		/** @brief The device's QueryInterface for IDXGIDevice1, which the engine sets frame latency through. */
 		HRESULT (*queryDxgiDevice)(REFIID a_riid, void** a_out) = nullptr;

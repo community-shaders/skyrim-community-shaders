@@ -1028,6 +1028,22 @@ namespace RenderGraph::Engine::Native
 			return MakeTextureHandle(request, a_desc, a_out, &Tripwire::CreateTexture3D);
 		}
 
+		void NameResource(const void* a_owner, const std::string& a_name)
+		{
+			// A graph-owned texture keeps its serial name until its first debug name. Features name a texture right after they
+			// make it, before any graph uses it, so the rename does not race a reader of the name.
+			std::shared_ptr<org::PixelBuffer> texture;
+			{
+				auto& registry = GetRegistry();
+				std::lock_guard guard(registry.lock);
+				if (!registry.live.contains(a_owner))
+					return;
+				texture = static_cast<const NativeResource*>(a_owner)->graphOwned;
+			}
+			if (texture && texture->GetName().starts_with("cs.native."))
+				texture->SetName(fmt::format("{} ({})", a_name, texture->GetName()));
+		}
+
 		HRESULT CreateBuffer(const D3D11_BUFFER_DESC& a_desc, const D3D11_SUBRESOURCE_DATA* a_data, ID3D11Buffer** a_out)
 		{
 			*a_out = nullptr;

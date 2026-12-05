@@ -1,0 +1,203 @@
+# Resize VRAM growth: seven window-resize rounds (1920x1080 -> 1280x720 -> 1920x1080), 300 frames at each size, so the
+# 300-present BasicRHI live memory reports (and BASICRHI_MEMORY_DUMP files) fall twice per round at the same phase. Diff the
+# reports round by round: what grows each round stays. Compose it: native-vulkan+resize-vram, native-d3d12+resize-vram.
+extends = ["base"]
+
+[run]
+exclusive = true             # VRAM numbers: no other game shares the GPU's memory
+timeout_s = 600
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "small0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 298
+do = "mark"
+arg = "large0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "small1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 298
+do = "mark"
+arg = "large1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "small2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 298
+do = "mark"
+arg = "large2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "small3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 298
+do = "mark"
+arg = "large3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "small4"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 298
+do = "mark"
+arg = "large4"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "small5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 298
+do = "mark"
+arg = "large5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "small6"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 298
+do = "mark"
+arg = "large6"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "end"]
