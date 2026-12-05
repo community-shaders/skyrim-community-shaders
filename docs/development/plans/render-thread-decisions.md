@@ -3439,3 +3439,11 @@ pushes until the user is back.
      CS_TEST_CHAIN_HOOK covers one site of each kind. Lead: native-vulkan and guest quick with the test hook. Merge d134645c2.
      Merge check: build, non-unity build, native-vulkan quick with cs.test_chain_hook (hooks chained and skipped, logged);
      passed. Also cs-test keeps the shader cache of a run the harness stopped (72cd0e8cb).
+434. **Render-graph file splits** (lead splitrg; cleanrg survey batch 9). NativeDevice (5.6k lines) is NativeDeviceInternal.h
+     plus device/queues, Resources, Context, Present, Interop and Presenter, with NativeState's members grouped into five base
+     part structs in their original order; FrameAnchors into Imports, Owner, Stages, Revision and Place; RenderGraphRuntime's
+     Initialize (482 lines) into nine named steps and Impl into an internal header, with Submit, Stream, Timing, Epochs, Frame,
+     Shaders and Resources files; EngineTargetSet into Shapes, Objects, Sizes, Detours and Declare; Revision into Fragments,
+     Prepare, Adopt and Memory; Lane into Sites, Tail, TailReads, Windows and Diagnostics; Physics into Hooks and Probes. Bodies
+     moved unchanged (line comparison), per-runtime offsets and checks unchanged, static initialization order unchanged. Merge
+     13a61b48b. Merge check (compile-only, no runs per the user): build, non-unity build.
