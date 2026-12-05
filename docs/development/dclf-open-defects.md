@@ -55,7 +55,7 @@ Confirmed in game; details in the decision named.
 
 -   Guest dropped the loading screen model's draws at the first load: a menu-scene draw whose texture was still streaming in
     refused the rest of its batch to the engine, which drops it in a graph frame. The guest capture now leaves only that draw
-    out, as native does (decision TBD, `plans/guestdraws.md`).
+    out, as native does (decision 446, `plans/guestdraws.md`).
 
 -   RX 6600 guest device fault (a read past the sampler heap, Cloud Shadows' occlusion copy) and guest/native binary eviction: the
     Vulkan pipeline cache and binary files were shared by DXVK's and native's devices, which build incompatible pipelines; now
