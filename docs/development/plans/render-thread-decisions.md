@@ -3597,3 +3597,13 @@ pushes until the user is back.
      ruled out: retired graphs submitting late, timelines destroyed while waited on, latch/gate writes, 3 s graveyards for memory
      and descriptors, a global barrier at every list begin. Continued by lead d3d12rm2 (cloud texture states and first-run reads
      after an attach). Merge dc05b5e2e. Merge check (compile-only): build, non-unity build; a trial Release build packaged.
+449. **Player head late after the first load: diagnosed, design call pending** (lead playerhead; docs only). About 20 game steps
+     after the first world frame a mod's Scaleform callback (through SKSE, in Main::Update's UI pass) runs Actor::DoReset3D, which
+     replaces the player's BSFaceGenNiNodeSkinned and geometries (native bakes the new head's tint too). DCLF's scene side
+     captures the attach and claims the five geometries at once, but frames adopt those claims 5-15 steps late: in the first ~40
+     steps after the hold releases, about nine frame-version sets (Skylighting's volume reset, SSGI targets, the Post Processing
+     chain at the first seen tonemap, ImageSpace composites, DCLF's buffers growing back) make every DCLF epoch record again, and
+     the snapshot builder waits 60-250 ms per snapshot for its revision's recordings. Frames keep the older publication meanwhile
+     (old head drawn, no visible gap; guest drops the new head's engine draws). No hold change (the mod decides the timing). User
+     to choose: let first-frame features switch in under the hold, or make DCLF's recordings depend only on the versions each epoch
+     reads. Diagnostic patch kept outside git (_notes/phdiag.patch). Merge e10967e6f.
