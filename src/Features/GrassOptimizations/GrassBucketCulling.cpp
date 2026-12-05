@@ -45,7 +45,6 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera, const CullView& v
 	params.edgeFadeEnabled = settings.EnableEdgeFade ? 1u : 0u;
 	params.edgeFadeFraction = std::clamp(settings.EdgeFadeFraction, 0.0f, 1.0f);
 
-
 	params.alphaParam1 = grassStartFadeDistance;
 	params.alphaParam2 = maxGrassDistance;
 	params.fadeNow = timeAccum;

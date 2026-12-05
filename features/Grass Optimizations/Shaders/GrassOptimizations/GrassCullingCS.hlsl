@@ -282,7 +282,8 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 	float distFade = 1.0 - saturate((length(clip.xyz) - AlphaParam1) / AlphaParam2);
 	const float spawnFade = saturate((FadeNow - group.FadeStart) * FadeInTimeRcp);
 
-	[branch] if (EdgeFadeEnabled != 0 && EdgeFadeFraction > 0.0) {
+	[branch] if (EdgeFadeEnabled != 0 && EdgeFadeFraction > 0.0)
+	{
 		const float cutoff = AlphaParam2 * abs(dScale);
 		const float fadeRange = cutoff * EdgeFadeFraction;
 		const float fadeStart = cutoff - fadeRange;
