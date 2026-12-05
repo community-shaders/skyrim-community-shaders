@@ -55,9 +55,9 @@ Confirmed in game; details in the decision named.
 
 -   RX 6600 guest device fault (a read past the sampler heap, Cloud Shadows' occlusion copy) and guest/native binary eviction: the
     Vulkan pipeline cache and binary files were shared by DXVK's and native's devices, which build incompatible pipelines; now
-    one set of files per device configuration; decision TBD (plans/guestfault.md).
+    one set of files per device configuration; decision 444 (plans/guestfault.md).
 -   Native Vulkan: a promoted exempt texture (the main menu's) left in TRANSFER_DST after context writes while DCLF's raw view
-    reads it as shader-read; a second submission moves it back; decision TBD (plans/vkloss.md).
+    reads it as shader-read; a second submission moves it back; decision 444 (plans/vkloss.md).
 -   Native D3D12 validation errors: FSR wrote its output as a UAV in COMMON, render targets zero-filled on the copy queue stayed
     uninitialized (id 1422), and a promoted exempt texture was read in COPY_DEST by DCLF's raw view; decision 441
     (plans/d3d12val.md).

@@ -3550,3 +3550,15 @@ pushes until the user is back.
      descriptor-buffer base + 1408*32) is not sl.fsr.dll (6 of 6 A/B runs passed) and fits the cross-device pipeline binaries
      (lead guestfault); rv1 was a TDR'd hang that has not repeated. BasicRHI branches merged inside the submodule as 6202168
      (rx6600-integration, pushed). Merge 3270c7b0d. Merge check (compile-only): build, non-unity build, switch schema.
+444. **Vulkan pipeline files per device configuration: guest fault and native loading-screen loss** (lead guestfault). Guest
+     (DXVK's VkDevice) and native Vulkan shared pipelines-vulkan.bin and its .binaries/.identifiers files; BasicRHI's binary key
+     hashes only binding-model parameters, identical for both, so each device loaded binaries the other built. AMD lays out push
+     constants and descriptor-buffer addresses differently per device: OcclusionCopyCS built fresh reads its UAV handle at push
+     offset 0x1c (native) and 0x24 (guest); the ISA RGD caught at the guest fault read 0x1c, so a native binary ran on DXVK's
+     device and took set 0 from the sampler buffer (sampler base + 32 x the UAV indices 1886-1891 = the fault page). Both guest
+     faults came on stages where native had run; a guest-only stage never faulted in 17 loads; vkloss's native loss (vk1) fits
+     the reverse. BasicRHI c50a6e7 (branch fix/vulkan-device-cache-files, pushed): deviceConfigurationHash (sorted enabled
+     extensions, core and 1.1-1.4 feature structs, chained sTypes) on create and adopt; d_openPipelineCache opens
+     <stem>.dev<hash><ext> with its binary and identifier stores; binary cap 512 MB per device file (replaces decision 442's 1 GiB
+     shared cap); also ends guest/native eviction. Lead: alternating native and guest runs on one stage, 19 world loads (17 guest)
+     with no fault, each device warm on its own files. Merge f7ed1574b. Merge check (compile-only): build, non-unity build.
