@@ -196,7 +196,7 @@ void CODBloom::CompileRasterShaders()
 	CompileRasterShadersAsync(L"Data\\Shaders\\PostProcessing\\CODBloom", {}, shaderInfos);
 }
 
-CODBloom::BloomCB CODBloom::Constants(int a_mip) const
+CODBloom::BloomCB CODBloom::Constants(int a_mip, int a_usedMips) const
 {
 	BloomCB data = {
 		.Threshold = exp2(settings.Threshold - 3.0f),
@@ -205,7 +205,7 @@ CODBloom::BloomCB CODBloom::Constants(int a_mip) const
 		.CurrentMipMult = 1.f
 	};
 	if (a_mip >= 1) {
-		if (a_mip == UsedMips() - 2)
+		if (a_mip == a_usedMips - 2)
 			data.UpsampleMult = settings.MipBlendFactor[a_mip];
 		data.CurrentMipMult = settings.MipBlendFactor[a_mip - 1];
 	}
@@ -235,8 +235,10 @@ void CODBloom::Draw(TextureInfo& inout_tex)
 
 	state->BeginPerfEvent("COD Bloom");
 
+	const int usedMips = UsedMips();
+
 	// update cb
-	BloomCB cbData = Constants(0);
+	BloomCB cbData = Constants(0, usedMips);
 	bloomCB->Update(cbData);
 
 	//////////////////////////////////////////////////////////////////////////////
@@ -269,8 +271,6 @@ void CODBloom::Draw(TextureInfo& inout_tex)
 		globals::profiler->EndPass();
 	}
 
-	const int usedMips = UsedMips();
-
 	// Downsample
 	globals::profiler->BeginPass("PostProcessing::CODBloom::Downsample");
 	pass.SetShaders(vs, downsampleFirstMipPS.get());
@@ -291,7 +291,7 @@ void CODBloom::Draw(TextureInfo& inout_tex)
 	globals::profiler->BeginPass("PostProcessing::CODBloom::Upsample");
 	pass.SetShaders(vs, upsamplePS.get());
 	for (int i = usedMips - 2; i >= 1; i--) {
-		cbData = Constants(i);
+		cbData = Constants(i, usedMips);
 		bloomCB->Update(cbData);
 
 		float blendFactor[4] = { cbData.CurrentMipMult, cbData.CurrentMipMult, cbData.CurrentMipMult, 0.f };
