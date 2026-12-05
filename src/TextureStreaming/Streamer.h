@@ -192,4 +192,7 @@ namespace TextureStreaming
 		float visiblePullback = 0.0f;
 	};
 	Stats GetStats();
+
+	/** @brief Any thread, lock-free. The base windows (each texture's first) built since the start. */
+	std::uint64_t BaseWindowsBuilt();
 }

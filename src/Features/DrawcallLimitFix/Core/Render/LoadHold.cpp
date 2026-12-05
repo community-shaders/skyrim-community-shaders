@@ -110,6 +110,7 @@ namespace DCLF::LoadHold
 			std::vector<std::string> undrawnSamples;  // the last frame's, logged at the release  // lit main-view passes the claims did not draw: the most, and this frame's
 			std::array<std::uint32_t, kSetWaitReasons> peakWaiting{};
 			std::uint64_t builds = 0;  // any finished build counts as progress
+			std::uint64_t baseWindows = 0;  // so does any finished base window
 			// Nearby actors the engine has not given 3D yet, at the hold's first world frame and at its release (~0u: not counted).
 			std::uint32_t actorsWithout3DFirst = ~0u, actorsWithout3DLast = ~0u;
 		};
@@ -579,6 +580,10 @@ namespace DCLF::LoadHold
 			std::uint64_t(pipelines.ready) + pipelines.failed + pipelines.shadowReady + pipelines.shadowFailed + programsDone;
 		const bool compiling = pipelines.buildsInFlight > 0 || std::uint64_t(programs.requested) + programs.shadowRequested > programsDone;
 		if (builds != std::exchange(hold.builds, builds))
+			hold.progress = std::chrono::steady_clock::now();
+		// A material waits for each of its textures' base windows, and a load posts hundreds of them, so a material's count stands
+		// still while they build. A slow disk takes seconds, so every finished base window counts as progress too.
+		if (const auto windows = TextureStreaming::BaseWindowsBuilt(); windows != std::exchange(hold.baseWindows, windows))
 			hold.progress = std::chrono::steady_clock::now();
 		if (waits == ~0u || waits < hold.best) {
 			hold.best = waits == ~0u ? hold.best : waits;

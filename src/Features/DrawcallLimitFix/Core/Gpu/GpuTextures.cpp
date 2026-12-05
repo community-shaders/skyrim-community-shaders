@@ -319,8 +319,11 @@ namespace DCLF
 		struct Importer
 		{
 			RenderGraph::Frame::EventQueue<Work, 1024> queue;
-			// The lane: one drain at a time on the blocking lane (imports read files when a base window is missing, and wait on DXVK's
-			// locks). Wakes coalesce. Never destroyed, as the drain may still be queued when the last owner goes.
+			// The lane: one drain at a time on the preparation pool. Not on the blocking lane: that is a short queue in push order, and
+			// at a load it holds hundreds of window builds that read files. A request whose base window is ready would wait behind all
+			// of them while its material stays withheld. An answer is short: a gated request finds its window made. Only a request
+			// whose window went away builds one here, and a guest import waits on DXVK's lock. Wakes coalesce. Never destroyed, as the
+			// drain may still be queued when the last owner goes.
 			org::async::SerializedTaskPump* lane = nullptr;
 			std::atomic<bool> stop{ false };
 			// Requests that came before a context was published. The drain's alone.
@@ -890,7 +893,7 @@ namespace DCLF
 		impl->samplerFailed.fill(false);
 		// Started up front so Request never races a lazy start.
 		impl->importer = std::make_shared<Impl::Importer>();
-		impl->importer->lane = &RenderGraph::Frame::MakeLane({ "DCLF texture import", RenderGraph::Frame::Executor::Streaming, org::async::TaskDispatch::Cpu },
+		impl->importer->lane = &RenderGraph::Frame::MakeLane({ "DCLF texture import", RenderGraph::Frame::Executor::Preparation, org::async::TaskDispatch::Cpu },
 			[state = impl->importer] { Impl::DrainImports(*state); });
 	}
 
@@ -1449,8 +1452,19 @@ namespace DCLF
 				window = std::format("; base ready {}, {}", TextureStreaming::BaseReady(waiting.view), SceneScheduler::Graph().DescribeTextureWindow(streamed));
 			listed += std::format("{}[{}] {} ({}) {} for {} ms{}", listed.empty() ? "" : "; ", serial, texture, SourceName(waiting.sourceTag), kStages[stage], ms, window);
 		}
-		return std::format("{} requests ({} waiting for a base window, {} queued, {} being imported); oldest: {}", importer.waiting.size(), byStage[0], byStage[1],
-			byStage[2], listed);
+		// Where the import lane stands, and the queues ahead of the requests: the lane's own pool for queued ones, and the streaming
+		// workers (the window builds) for those waiting for a base window.
+		const auto lane = importer.lane->GetStats();
+		const auto scheduler = ::RenderGraph::Frame::SharedExecutor().GetStatistics();
+		const auto jobs = [&](org::async::TaskClass a_class) {
+			const auto row = static_cast<std::size_t>(a_class.domain);
+			return std::format("{} queued, {} running", row < scheduler.queued.size() ? scheduler.queued[row] : 0, row < scheduler.active.size() ? scheduler.active[row] : 0);
+		};
+		return std::format("{} requests ({} waiting for a base window, {} queued, {} being imported); import lane: {}, context {}, epochs {} asked {} drained, "
+						   "{} passes; preparation jobs: {}; streaming jobs: {}; oldest: {}",
+			importer.waiting.size(), byStage[0], byStage[1], byStage[2], lane.runnerActive ? "scheduled or running" : "idle",
+			importer.published.load(std::memory_order_acquire) ? "published" : "not published", lane.requestedEpoch, lane.drainedEpoch, lane.drainPasses,
+			jobs(::RenderGraph::Frame::Executor::Preparation), jobs(::RenderGraph::Frame::Executor::Streaming), listed);
 	}
 
 	GpuTextures::Stats GpuTextures::GetStats() const
