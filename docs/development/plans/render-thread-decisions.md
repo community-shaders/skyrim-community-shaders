@@ -3570,3 +3570,19 @@ pushes until the user is back.
      unchanged; each device loads and saves only its own file; native and guest match d3d11 by eye and run level, about 7%
      behind d3d11 (42 vs 45.5 fps in the TAA window). New: guest drops 751 engine draws and 34 scene views fall through in the
      first 600 frames of the first world load only (lead guestdraws). Merge 435e39a07. Merge check (compile-only): build, non-unity build.
+446. **Guest menu-scene capture leaves a streaming draw out instead of refusing the batch** (lead guestdraws). The loading
+     screen's 3D model (MenuViews::Scenes::SceneBatch<MenuColour>, CommunityShaders.dll+0x3ad31f, and its shadow light through
+     BSShadowLight::RenderShadowmap on the serving thread) hit textures still streaming at the first load; one refused slot handed
+     the rest of the batch to the engine, which guest drops in a graph frame (282 draws). A slot failing as Pending or
+     StreamedWindow now leaves only that draw out, as native does (kStreaming); other reasons still refuse (c3e1a3a9f). The
+     600-frame engine-draw report adds a dropped-by-caller line (e79f5f62d, diagnostics only despite its feat label). Lead: guest
+     first loads with 0 loading-screen fall-throughs (3 runs), native unchanged. Left: 180-310 world draws dropped after the hold
+     (the player's head parts untracked ~15 steps, two untracked particle systems; lead playerhead). Merge 00b4bae57.
+447. **Native resize VRAM leak: stale ExternalClient publications** (lead resizevram). Each native window resize left the
+     replaced Engine::kSAO_CAMERAZ (11 MB at 1080p) in video memory: ORG's ExternalClient publication cache (up to 32 entries)
+     held its allocation through cached bindings, evicted only when it needed room. ORG cee3ca5 (branch fix/resize-vram, pushed):
+     a cached entry goes once a resource it was built from is gone or re-backed. CS 24a367133: native textures pass debug names
+     to ORG. Native Vulkan: BasicRHI heaps flat from round 2 to 7 (2394/2433 MiB; before 2369 to 2561 MiB, 14 copies of the
+     texture), flat with upscalers. Open: the OS counter still rises ~100-170 MB per round while the driver's own usage
+     (VK_EXT_memory_budget) stays within 90 MB: outside CS and ORG (an RMV trace is the next step). Merge 3441ac2fb.
+     Merge check for 446-447 (compile-only): build, non-unity build.
