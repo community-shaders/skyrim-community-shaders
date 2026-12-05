@@ -407,12 +407,19 @@ namespace
 			std::vector<RenderGraph::Engine::Native::ExternalImageInfo> infos;
 			std::shared_ptr<const void> views;
 			std::string why;
-			const bool described = RenderGraph::Engine::Native::DescribeForCommands(a_recording.Commands(), images, nativeList, infos, views, why);
+			const bool described = [&] {
+				ZoneScopedN("CS.Upscaling.DescribeForCommands");
+				return RenderGraph::Engine::Native::DescribeForCommands(a_recording.Commands(), images, nativeList, infos, views, why);
+			}();
 			if (views)
 				a_recording.Retain(std::move(views));
 			if (!described)
 				RenderGraph::Fatal(ORGUpscaling::kName, fmt::format("{} cannot be recorded ({})", work->label, why));
-			const bool evaluated = work->record(nativeList, infos);
+			// The SDK's evaluate, recorded into the native list.
+			const bool evaluated = [&] {
+				ZoneScopedN("CS.Upscaling.SdkEvaluate");
+				return work->record(nativeList, infos);
+			}();
 			// Streamline may bind its own descriptor heaps, so restore the frame's.
 			a_recording.RestoreDescriptorHeaps();
 			if (!evaluated) {
