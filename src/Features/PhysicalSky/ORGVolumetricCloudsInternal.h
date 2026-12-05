@@ -178,6 +178,7 @@ namespace ORGVolumetricCloudsDetail
 		LightningQuery,
 		LightningComposite,
 		LightningCubeComposite,
+		CubeUpper,
 		Count
 	};
 	inline constexpr auto kCloudProgramCount = static_cast<std::size_t>(CloudProgram::Count);
@@ -248,6 +249,7 @@ namespace ORGVolumetricCloudsDetail
 		kCubeVoxel,
 		kCubeVolcanic,
 		kCube,
+		kCubeUpper,  // after whichever trace ran
 		kCubeReproject,
 		kLightningCube,
 		kHistories,
@@ -379,6 +381,7 @@ struct ORGVolumetricClouds::Impl
 	org::OwnedDescriptorBinding tileable;
 	std::shared_ptr<org::RunReadback> readback;
 	std::unique_ptr<GraphResources::StructuredBuffer> candidates;
+	std::unique_ptr<GraphResources::StructuredBuffer> reflectionLower;  // the cube trace's low layer, read by the upper pass
 
 	// The null descriptor, for what D3D11 leaves unbound: it reads zero, as an unbound register does.
 	std::uint32_t nullIndex = DCLF::GpuTextures::kInvalid;
