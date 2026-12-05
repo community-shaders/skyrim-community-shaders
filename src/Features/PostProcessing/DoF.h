@@ -186,6 +186,27 @@ struct DoF : public PostProcessFeature
 	uint currentRef = 0;
 
 private:
+	/** @brief The D3D11 passes' shared per-frame state, defined in DoF.cpp. */
+	struct DrawPass;
+	/** @brief Updates the smoothed focus and keeps it for the next frame. */
+	void DrawUpdateFocus(DrawPass& a_pass);
+	/** @brief Computes the full-resolution circle of confusion. */
+	void DrawCalculateCoC(DrawPass& a_pass);
+	/** @brief Downsamples colour and CoC to half resolution. */
+	void DrawDownsample(DrawPass& a_pass);
+	/** @brief Builds the colour and CoC pyramid for the adaptive gather. */
+	void DrawGatherReduce(DrawPass& a_pass);
+	/** @brief Flattens CoC into tiles and dilates them. */
+	void DrawCoCTiles(DrawPass& a_pass);
+	/** @brief Runs the far and near blur or gather passes. */
+	void DrawGather(DrawPass& a_pass);
+	/** @brief Median-filters both blurred layers. */
+	void DrawGatherPostfilter(DrawPass& a_pass);
+	/** @brief Combines the sharp and blurred layers. */
+	void DrawCombiner(DrawPass& a_pass);
+	/** @brief Runs the two post smoothing passes when they are on. */
+	void DrawPostSmoothing(DrawPass& a_pass);
+
 	bool EnsurePostSmoothingTargets(const D3D11_TEXTURE2D_DESC& colorDesc);
 	// A failed creation turns the smoothing off for the session: it is not retried.
 	bool postSmoothingFailed = false;

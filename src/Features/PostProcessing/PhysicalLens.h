@@ -214,6 +214,16 @@ private:
 	PhysicalLensImaging::DiffractionParameters cachedWaveParameters{};
 	bool UpdateDiffraction(unsigned width, unsigned height);
 	void CompileShaders();
+	/** @brief SetupResources step: the ghost wave atlas, the pupil material and their constants. */
+	void SetupGhostWaveResources();
+	/** @brief SetupResources step: the chromatic mapping and the diffraction textures, buffers and dispatch arguments. */
+	void SetupDiffractionResources();
+	/** @brief SetupResources step: the candidate, source, path, ray and planning buffers and the indirect arguments. */
+	void SetupGhostTracingResources();
+	/** @brief SetupResources step: the half-resolution ghost targets, the blue-violet target and the area layers. */
+	void SetupGhostTargets();
+	/** @brief SetupResources step: the additive blend, two-sided rasterizer and border sampler states. */
+	void SetupPipelineStates();
 	// The lens model's ghost paths, uploaded by the D3D11 path when changed.
 	std::vector<PhysicalLensOptics::GhostPath> ghostPaths;
 	bool ghostPathsChanged = false;
