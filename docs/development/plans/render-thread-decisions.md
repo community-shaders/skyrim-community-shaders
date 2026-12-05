@@ -3665,3 +3665,15 @@ pushes until the user is back.
      notes render-thread recordings again (it had noted nothing since decision 438). Not investigated: two attach-loop runs
      with the check on crashed during a coc load (call to 0 on a TBB worker, near PassCapture::ViewCovered /
      TextureFeedback::ReadNewest). Merge 5d515b10c.
+
+457. **Startup stops with a clear message when required GPU features are missing** (lead featgate). BasicRHI
+     Device::MissingRequiredFeatures (device ABI 19) checks once and logs every item; CS calls it right after the native
+     device is created or the guest device adopted, and stops through RenderGraph::Fatal naming the mode, GPU, each missing
+     feature and the fallback (DXVK for native modes, system D3D11 for guest; menu or GraphicsAPI.ini [Override] Mode).
+     Required: native Vulkan 1.3, dynamicRendering, timelineSemaphore, a working binding model (buffer or sets); native D3D12
+     feature level 12_0 with Device10, enhanced barriers, SM 6.6, binding tier 3; guest a binding model; every mode int64
+     shader ops and depth clamp/clip-off (DCLF). Not required (fallbacks exist): sync2 on native, demote, drawIndirectCount,
+     mutable descriptors, descriptor buffer/heap models, push descriptors, maintenance5, DGC, pipeline binaries,
+     nullDescriptor, root signature 1.1, heap tier 2, GPU upload heap. Per-call guards that only covered required features
+     removed; guest no longer turns itself off without a binding model. Failure path tested with BASICRHI_VK_MAX_DESCRIPTORS.
+     BasicRHI c2ee59f. Merge ff1565468.
