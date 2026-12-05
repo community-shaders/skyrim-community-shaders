@@ -52,6 +52,9 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   The sun's occlusion batch was recorded again on the submission thread each frame (a record key never repeated); it keeps its
+    list now: decision TBD (plans/recinline.md).
+
 -   Lab runs compiled shaders again ("artifact invalid"): the cache merge skipped a pack the game still held open: decision TBD
     (plans/cachefix.md).
 -   Skipping hook sites (DCLF exact-target calls, slots and detours, native StealthLights, SideEffects, RenderScene, WaterEffects,
