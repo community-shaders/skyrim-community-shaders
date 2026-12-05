@@ -3533,3 +3533,20 @@ pushes until the user is back.
      GBV can't reach the world on the RX 6600 (AMD instruments every pipeline). Not fixed: id 1047 cross-queue writes on packed
      buffers (possibly disjoint ranges). A native-vulkan quick lost the device at the loading screen on that lead's stage (lead
      vkloss). The release AIO needs the rebuilt sl.fsr.dll. Merge c3f29cff9. Merge check (compile-only): build, non-unity build.
+442. **RX 6600 crash diagnostics; D3D12 state-change removal narrowed; pipeline-binary cap** (lead crash6600). Vulkan sun-glare
+     crash did not reproduce (sun-glare, glare-scene camera sweeps with Physical Sky off/on, clouds-layers, RGD armed). Native
+     D3D12 with the default build loses the device (0x887A0007) 0.1-0.7 s after many staged epoch graphs attach (every
+     window-resize, a coc, Journal Menu=hide); needs Physical Sky's volumetric clouds; not VRAM, upscalers, barrier scope, the
+     uploader's copy queue, premature frees, the arena's same-lane bytes, or D3D11-view imports (each A/B'd); DRED gives nothing on
+     AMD. Cause open, continued by lead d3d12rm. BasicRHI 4f341fb: Vulkan list slots keep their own marker names (the 8192 global
+     ring lost a kept list's names); pipeline-binary file cap 1 GiB (guest ~300 MB and native ~200 MB pruned each other, forcing
+     full rebuilds). BasicRHI 1edf1b3: D3D12 crash markers in hang mode (WriteBufferImmediate per list, dumped at removal) and a
+     live-memory line every 300 presents. Configs crash6600-glare/resize/resize-noclouds. Merge 3192839c3.
+443. **Native Vulkan: promoted exempt texture back to shader-read; unbound-heaps check** (lead vkloss). After a context write
+     leaves a promoted exempt texture (Native::Texture2D written by the main menu) outside shader-read on Vulkan, RunOp submits an
+     empty external-client batch that moves it back through the ledger (decision 441's Vulkan counterpart; DCLF's bindless reads
+     are declared by no pass, so a graph view alone wouldn't hold the layout). BasicRHI ca546af: org.unbound_heaps_check logs a
+     draw/dispatch with no descriptor heaps set (never fired in 15 native runs). The loading-screen loss (vk1, fault at AMD's
+     descriptor-buffer base + 1408*32) is not sl.fsr.dll (6 of 6 A/B runs passed) and fits the cross-device pipeline binaries
+     (lead guestfault); rv1 was a TDR'd hang that has not repeated. BasicRHI branches merged inside the submodule as 6202168
+     (rx6600-integration, pushed). Merge 3270c7b0d. Merge check (compile-only): build, non-unity build, switch schema.
