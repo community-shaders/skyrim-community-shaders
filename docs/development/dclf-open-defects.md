@@ -52,6 +52,9 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Native D3D12 validation errors: FSR wrote its output as a UAV in COMMON, render targets zero-filled on the copy queue stayed
+    uninitialized (id 1422), and a promoted exempt texture was read in COPY_DEST by DCLF's raw view; decision TBD
+    (plans/d3d12val.md).
 -   A grey world after a load whose window builds backed up (first cold launch, slow disk): texture imports queued behind the
     window builds on the blocking lane; decision 439 (plans/greyworld.md).
 -   The sun's occlusion batch was recorded again on the submission thread each frame (a record key never repeated); it keeps its
