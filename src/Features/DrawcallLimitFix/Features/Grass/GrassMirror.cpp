@@ -3,6 +3,7 @@
 #include "Features/DrawcallLimitFix/Features/Grass/GrassMirror.h"
 
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuResources.h"
+#include "Features/GrassLighting.h"
 
 #include "GrassShared/GrassFrame.h"
 #include "GrassShared/GrassMeshLibrary.h"
@@ -49,8 +50,7 @@ namespace DCLF::Features::Grass
 			std::copy_n(a_source.pbrParams3, 4, a_row.pbrParams3);
 			std::copy_n(a_source.pbrParams4, 4, a_row.pbrParams4);
 			a_row.fuzzRoughness = a_source.fuzzRoughness;
-			// Grass meshes are rooted at the model origin, so the bound's centre sits about halfway up.
-			const float canopy = a_source.boundCenter[2] > 1.0f ? 2.0f * a_source.boundCenter[2] : std::max(a_source.boundCenter[2] + a_source.modelRadius, 1.0f);
+			const float canopy = GrassLighting::GetCanopyHeight(a_source.boundCenter[2], a_source.modelRadius);
 			std::fill_n(a_row.canopyHeight, kTiers, canopy);
 		}
 	}
@@ -415,7 +415,7 @@ namespace DCLF::Features::Grass
 			row.flags &= ~(GrassInstances::kBucketTierOne | GrassInstances::kBucketTierTwo);
 			// As Grass Optimizations: the bound about the canopy's middle, grown to cover every LOD mesh drawn.
 			const auto& center = row.boundCenter;
-			row.occlusionRadius = row.modelRadius + std::hypot(center[0], center[1], center[2] - 0.5f * row.canopyHeight[0]);
+			row.occlusionRadius = row.modelRadius + std::hypot(center[0], center[1], center[2] - 0.5f * std::abs(row.canopyHeight[0]));
 			bool lodRange = false;
 			for (std::uint32_t tier = 0; tier < kTiers; ++tier) {
 				const auto it = bucket.meshes[tier] ? meshes.find(bucket.meshes[tier]) : meshes.end();

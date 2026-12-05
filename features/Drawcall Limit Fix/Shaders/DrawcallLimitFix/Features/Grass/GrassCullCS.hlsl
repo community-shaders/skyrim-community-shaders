@@ -240,7 +240,8 @@ void OcclusionSphere(uint4 a_raw0, uint4 a_raw1, float3 a_world, uint a_bucketBa
 	const float sizeVariance = f16tof32(a_raw1.z >> 16);
 	// The rotation's z column: rows (h4, h5, h6), (h8, h9, h10) and (h12, h7, h11).
 	const float3 up = float3(f16tof32(a_raw0.w & 0xFFFF), f16tof32(a_raw1.y & 0xFFFF), f16tof32(a_raw1.y >> 16));
-	const float canopyMid = 0.5 * asfloat(buckets.Load(a_bucketBase + 200 + a_tier * 4));
+	// A negative canopy height marks a flat mesh, so the magnitude places the sphere.
+	const float canopyMid = 0.5 * abs(asfloat(buckets.Load(a_bucketBase + 200 + a_tier * 4)));
 	a_centre = a_world + canopyMid * (1.0 + sizeVariance) * up;
 	a_radius = asfloat(buckets.Load(a_bucketBase + 216)) * max(1.0, abs(1.0 + sizeVariance)) * a_tightness;
 }
