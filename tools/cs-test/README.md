@@ -475,8 +475,7 @@ Each game runs from a lab slot, so several run at once (the idea comes from Ocul
   different sources compile different shaders, so they don't share one. Every slot has its own copy in `Data\ShaderCache`,
   because the shader store allows one writer per folder and each game rewrites its pipeline cache whole. A run starts from its
   stage's shared cache, and a run that ends cleanly puts its copy back, unless another run on the same stage did so after it
-  started (the log says "not kept"). A new stage's cache starts as a copy of `ShaderCache\` (the first shared cache, else MO2's
-  `overwrite\ShaderCache`). Lab slots set the shader store's limit to 16 GB (`LAB_SHADER_STORE_MB`), because one cache holds
+  started (the log says "not kept"). A new stage's cache starts as a copy of the stage cache a run put back last (stages are mostly built from the newest sources), else `ShaderCache\` (the first shared cache), else MO2's `overwrite\ShaderCache`. Lab slots set the shader store's limit to 16 GB (`LAB_SHADER_STORE_MB`), because one cache holds
   every graph mode's shaders; a config's `[saved_settings]` can set its own. `build.shader_cache = cold` empties the slot's
   copy and keeps nothing.
   `build.shader_cache = private` starts from the shared one and keeps nothing, so a run can make its shaders cold without

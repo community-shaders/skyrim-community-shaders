@@ -223,6 +223,20 @@ def test_stages_keep_separate_caches(fake):
     assert (a.cache / "v3" / "packs" / "00000001.pack").read_text() == "two"
 
 
+def test_a_new_stage_starts_from_the_newest_stage_cache(fake):
+    lab = lab_mod.Lab(fake)
+    a, b = lab.slot(0), lab.slot(1)
+    for slot in (a, b):
+        slot.data.mkdir(parents=True, exist_ok=True)
+    lab_mod.prepare_cache(lab, a, "s1", cold=False, log=lambda *_: None)
+    (a.cache / "v3" / "packs").mkdir()
+    (a.cache / "v3" / "packs" / "00000001.pack").write_text("newest")
+    lab_mod.merge_cache(lab, a, clean=True, log=lambda *_: None)
+    # s2 is new: its cache is a copy of s1's, which a run put back last, not of MO2's.
+    lab_mod.prepare_cache(lab, b, "s2", cold=False, log=lambda *_: None)
+    assert (b.cache / "v3" / "packs" / "00000001.pack").read_text() == "newest"
+
+
 def test_a_killed_or_cold_run_keeps_nothing(fake):
     lab = lab_mod.Lab(fake)
     slot = lab.slot(0)

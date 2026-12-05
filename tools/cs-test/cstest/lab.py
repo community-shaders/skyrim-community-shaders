@@ -508,8 +508,9 @@ def write_home(paths, slot, contract, prefs, plugins_off, set_ini_values, log=pr
 # pipeline cache whole, so two games never share a folder. Each slot has its own copy. Each stage has its own shared cache:
 # stages built from different sources compile different shaders, and one shared cache made their runs replace each other's
 # work. A stage's shared cache is the newest a run on that stage finished with: a run starts from it and, ending cleanly,
-# puts its copy back when no other run on the stage did so meanwhile. A new stage's cache starts as a copy of the first
-# shared cache (ShaderCache), so only its own changes compile.
+# puts its copy back when no other run on the stage did so meanwhile. A new stage's cache starts as a copy of the stage cache a
+# run put back last (stages are mostly built from the newest sources, so it holds the newest shaders), else the first shared
+# cache (ShaderCache), else MO2's; only the new stage's own changes compile.
 
 def cache_generation(lab, stage):
     _, state = lab.stage_cache(stage)
@@ -517,6 +518,14 @@ def cache_generation(lab, stage):
         return json.loads(state.read_text(encoding="utf-8"))["generation"]
     except (OSError, ValueError, KeyError):
         return 0
+
+
+def newest_stage_cache(lab, exclude):
+    """The stage cache a run put back last (its generation file is the newest), other than exclude's; None without one."""
+    states = [state for state in lab.caches.glob("*.json") if state.stem != exclude and (lab.caches / state.stem).is_dir()]
+    if not states:
+        return None
+    return lab.caches / max(states, key=lambda state: state.stat().st_mtime).stem
 
 
 def prepare_cache(lab, slot, stage, cold, log=print):
@@ -533,7 +542,7 @@ def prepare_cache(lab, slot, stage, cold, log=print):
     try:
         generation = cache_generation(lab, stage)
         if generation == 0:
-            seed = lab.cache if lab.cache.exists() else lab.paths.overwrite / "ShaderCache"
+            seed = newest_stage_cache(lab, stage) or (lab.cache if lab.cache.exists() else lab.paths.overwrite / "ShaderCache")
             log(f"Making stage {stage}'s shared shader cache from {seed}")
             started = time.monotonic()
             mirror(seed, shared, exclude=lambda _: False)
