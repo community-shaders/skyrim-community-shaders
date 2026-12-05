@@ -117,16 +117,21 @@ namespace Raindrop
 	}
 
 #if defined(PSHADER)
+	static const float GroundAlbedo = 0.2;  // Typical albedo of grass, soil and rock
+	static const float HorizonBlend = 0.1;  // Sine of the elevation over which the view through the drop turns from ground to sky
+
 	/**
 	 * @brief Light a drop passes on from behind it: a drop seen at a pixel or less averages its inverted ~165 degree view
-	 * around the view direction, which the weather's directional ambient light (the light the sky and ground give the
-	 * scene) carries, so under overcast the drops pick up the bright cloud deck above and the darker ground below.
+	 * around the view direction. Above the horizon that is the sky, whose light the weather's directional ambient carries;
+	 * below it the ground, which returns only its albedo's share of that light. Under overcast the drops pick up the bright
+	 * cloud deck above and the dark ground below, and at night the boosted ambient fill does not make them glow.
 	 * @param direction View direction from the camera through the drop.
 	 * @return Linear radiance.
 	 */
 	float3 SkyLight(float3 direction)
 	{
-		return ColorManagement::SceneToLinear(Color::Ambient(max(0.0, SharedData::GetAmbient(direction))));
+		const float sky = smoothstep(-HorizonBlend, HorizonBlend, direction.z);
+		return lerp(GroundAlbedo, 1.0, sky) * ColorManagement::SceneToLinear(Color::Ambient(max(0.0, SharedData::GetAmbient(direction))));
 	}
 #endif
 }
