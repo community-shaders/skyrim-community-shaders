@@ -202,6 +202,13 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 
 Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pick-up-on-a-repeat.
 
+-   **Native D3D12 on the RX 6600 loses the device (0x887A0007) 0.1-0.7 s after many staged builds attach, with the default
+    build (kept lists off).** Every `native-d3d12+window-resize` here (about 70 frames after the resize), and sweep6600's coc and
+    Journal Menu=hide runs. Needs Physical Sky's volumetric clouds: all of Physical Sky off, or the clouds turned off, passes. Not
+    memory, barrier sync scope, the uploader's copy queue, premature deletes, the arena's same-lane bytes, or undeclared D3D11-view
+    reads (each A/B'd). DRED gives nothing on AMD; the new D3D12 crash markers show no list in flight. Vulkan never does it.
+    Details and the bisect: `plans/crash6600.md`.
+
 -   **Native Vulkan device loss at the first world frame: a GPU write to a page no live buffer holds.** Once, 2026-12-02, run
     `1202-092143-snapevent3-native-vulkan-crowd-anim-ca-free2` (`held-frame`, frame 769, before any lane step).
     `VK_EXT_device_fault`: invalid write at `0x23f6dce000`, between two live owned buffers; no descriptor heap holds it. Last
