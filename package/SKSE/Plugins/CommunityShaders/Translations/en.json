@@ -4665,6 +4665,7 @@
     "feature.wetness_effects.rain_label_max": "Max (in Heavy Rain)",
     "feature.wetness_effects.rain_light": "Light Rain",
     "feature.wetness_effects.rain_moderate": "Moderate Rain",
+    "feature.wetness_effects.rain_none": "No Rain",
     "feature.wetness_effects.rain_system_state": "Rain System State",
     "feature.wetness_effects.rain_types_extreme": "Extreme: >15 mm/hr",
     "feature.wetness_effects.rain_types_header": "Meteorological rain types:",
