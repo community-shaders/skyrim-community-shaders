@@ -104,9 +104,11 @@ Confirmed in game; details in the decision named.
     submission): decision 413, `plans/d3d12hang.md`. Left: the cause. Not the list's lifetime (`plans/listlife.md`): no list is
     submitted again or reset while pending, and kept lists with a 30 us delay per resubmission did not hang either. Not host
     writes into latch or gate regions the GPU still reads (`plans/frameupload.md`: none in 21 runs, one of them a hang). Both
-    logged failures began just after the deferred+water and water stages' staged builds attached. On a6fd814e1 (RTX 5080, ~180
-    fps) it did not reproduce with keeps on (`plans/switchin.md`: 0 of 19 clouds-layers runs with light or no checks, 0 of 3 stress runs); paused, to resume on the
-    RX 6600 with `org.kept_list_check`.
+    logged failures began just after the deferred+water and water stages' staged builds attached. On f60112fc8 (RTX 5080) it
+    still reproduces with keeps on, rarely: 1 hang in 48 clouds-layers runs, none in 11 runs with 283 attaches of epochs 13 and
+    14 (`plans/keptlist.md`). The GPU runs a submission that never finishes; no fence wait blocks it and the device is not
+    removed. The workaround stays. A D3D12 stall report now logs the crash markers, and `org.kept_list_check` notes the render
+    thread's recordings again: the next hang with both on should name the list, the label and what changed under it.
 -   Post Processing's DoF blurred the whole screen on the graph (its near layer had no alpha), and a saved choice equal to the
     Baseline pack's value was not written, so it came back when the base changed: decision 409, `plans/ppdof.md`.
 -   Grass bending several paces ahead of a running player on the graph (DCLF's grass drew with a collision frame's values up to
