@@ -269,7 +269,8 @@ namespace RenderGraph::Engine::Native
 			std::vector<rhi::Resource> handles;
 			std::vector<Use> moved;
 			std::vector<NativeResource*> used, untracked;
-			std::vector<::RenderGraph::ExternalWork::Access> accesses;
+			std::vector<::RenderGraph::ExternalWork::Access> accesses, backToShaderRead;
+			std::vector<std::shared_ptr<const void>> backKeep;
 			handles.reserve(a_uses.size());
 			const auto note = [](std::vector<NativeResource*>& a_into, NativeResource* a_record) {
 				if (std::ranges::find(a_into, a_record) == a_into.end())
@@ -287,9 +288,16 @@ namespace RenderGraph::Engine::Native
 					// A copy leaves a tracked image in the layout its access names. Drawcall Limit Fix may read the image through a
 					// raw view made while it rested in shader-read (an exempt texture a write promoted), which no graph pass moves
 					// back. D3D12's Common layout takes copies and shader reads, so copies name it there and the raw view stays valid.
+					// No Vulkan layout takes both, so on Vulkan a second submission moves a promoted exempt texture back to shader-read.
 					const bool copy = use.layout == rhi::ResourceLayout::CopyDest || use.layout == rhi::ResourceLayout::CopySource;
 					const rhi::ResourceLayout layout = copy && OnD3D12() ? rhi::ResourceLayout::Common : use.layout;
 					accesses.push_back({ ledger.get(), RangeOf(*use.record, use.range), { use.access, layout, use.sync } });
+					if (!OnD3D12() && use.record->ownership == NativeResource::Ownership::Exempt && layout != rhi::ResourceLayout::ShaderResource &&
+						std::ranges::none_of(backToShaderRead, [&](const auto& a_access) { return a_access.resource == ledger.get(); })) {
+						backToShaderRead.push_back({ ledger.get(), RangeOf(*use.record, AllOf(*use.record)),
+							{ rhi::ResourceAccessType::ShaderResource, rhi::ResourceLayout::ShaderResource, rhi::ResourceSyncState::All } });
+						backKeep.push_back(ledger);
+					}
 					a_keep.push_back(std::move(ledger));
 					continue;
 				}
@@ -308,7 +316,19 @@ namespace RenderGraph::Engine::Native
 			work.accesses = accesses;
 			work.untracked = untracked;
 			work.used = used;
-			return g_device->immediate.Run(a_label, work, body, std::move(a_keep));
+			const uint64_t value = g_device->immediate.Run(a_label, work, body, std::move(a_keep));
+			if (!value || backToShaderRead.empty())
+				return value;
+			// No commands: the client's barriers move each image from where the operation left it.
+			static std::atomic_flag s_logged;
+			if (!s_logged.test_and_set())
+				logger::info("[ORG native] {}: a context write left a promoted exempt texture outside shader-read; a second submission moves it back "
+				             "for Drawcall Limit Fix's raw view (logged once)", a_label);
+			Immediate::Work back;
+			back.accesses = backToShaderRead;
+			back.used = used;
+			back.bindHeaps = false;
+			return g_device->immediate.Run(a_label + " (back to shader-read)", back, [](rhi::CommandList&, const Immediate::Descriptors&) {}, std::move(backKeep));
 		}
 
 		/** @brief A footprint extent, in whole blocks for block-compressed formats. */
