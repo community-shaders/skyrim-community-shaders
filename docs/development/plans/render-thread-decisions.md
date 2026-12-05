@@ -3460,3 +3460,11 @@ pushes until the user is back.
      reasons for artifact-invalid misses. Keep-on-stop (72cd0e8cb) stays. Lead: boot runs vulkan, vulkan, d3d12, vulkan, d3d12
      compiled 1, 0, 2,310 (stale d3d12 shaders), 0, 0, with 0 artifact invalid. Left: parallel runs on one stage keep only the
      first merge (a store import would fix it). Merge faf735306. Merge check: build, non-unity build, cs-test unit tests (191).
+436. **Feature file splits** (lead splitfeat; cleanfeat survey batch I). Streamline.cpp (2742 to 662 lines) into
+     StreamlineReflex, StreamlineUpscalers, StreamlineInterop, StreamlineFrameGen and StreamlineInternal.h; Upscaling.cpp into
+     UpscalingPacing, UpscalingTestHooks, UpscalingWindowState, UpscalingFrameGenInputs; PhysicalSky's UI into PhysicalSkyUI and
+     PhysicalSkyCloudsUI (scene settings catalog byte-identical); RenderVolumetricClouds (951 lines) into 16 steps in
+     VolumetricCloudsRender.cpp; ORGVolumetricClouds' Make into a pass builder; LightLimitFix's LocalShadows and ParticleLights
+     into their own files; DoF::Draw and PhysicalLens::SetupResources into named steps. Bodies moved unchanged (line comparison).
+     A loading-screen crash in the lead's one smoke run did not repeat: native-vulkan quick passed twice on its stage. Merge d9a4c31d0.
+     Merge check: build, non-unity build.
