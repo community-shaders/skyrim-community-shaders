@@ -38,6 +38,8 @@ public:
 	struct Settings
 	{
 		bool Enabled = true;
+		bool OverrideSkyNorth = false;
+		float SkyNorthAngle = 0.0f;
 		bool UseAlternateSunPath = false;
 		int32_t MoonLightSource = 0;
 		int32_t SunPath = 0;
@@ -225,6 +227,7 @@ private:
 	bool active = false;              // the last Update steered the light, so the colour hooks may apply its state
 	float sunAngle = 90.0f;
 	float currentSkyRotation = D3D11_FLOAT32_MAX;
+	float cellNorthRotation = 0.0f;
 	bool skyRotationApplied = false;  // survives the game-load cache reset until the root is restored
 	float lastGameHour = -1.0f;
 	bool immediateTransitionReady = false;
