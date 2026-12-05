@@ -185,14 +185,17 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     refraction key (test with `CS_DCLF_COLD_REFRACTION_MS`).
 -   **A new particle technique's first draw can be dropped for a frame** (decision 337). While its program builds, the draw
     goes to the engine, and graph frames drop engine draws. **Next:** hold the draw for the family instead of handing it back.
--   **Guest drops the player's late parts in the first frames after the first world load** (`plans/guestdraws.md`). After the
-    load hold settles, the player's head parts (`MaleHeadNord`, hair, mouth, eyes, `SkinnedDecal`) stay untracked by DCLF for
-    about 15 scene steps (`admission latency, the slowest`: "untracked ... not pending"), right after a second face tint
-    (`FaceTintUpdate`, guest only). The engine draws them (sun cascades through AE 70776/71150, the main views' decals) and
-    the guest context drops them: 180-310 draws in the first 600-frame window, then none. Two untracked particle systems
-    (`pFireballCore05`, `smoke08`) add 25-70 more through the grouped alphas. Native leaves the same parts undrawn without a
-    counter. No shot shows a gap. **Next:** find why the player's regenerated head reaches DCLF's event scene 15 steps late
-    (the hold exempts the player's parts, `PassCapture::WithholdMain`).
+-   **New objects wait 5-15 frames for a frame to adopt them right after a load's hold** (`plans/playerhead.md`,
+    `plans/guestdraws.md`). Seen as the player's head parts after the first load: about 20 game steps after the world's
+    first frame a mod's `Actor::DoReset3D` (AE 40255, through SKSE's Scaleform functions) makes a new `BSFaceGenNiNode`.
+    The attach reaches DCLF's event scene and the coordinator's claims in the same step. The frame adopts the publication
+    that holds them 5-15 steps later: in the first ~40 steps after the release ORG's frame versions change about 9 times
+    (Skylighting volumes, SSGI targets, the Post Processing chain, DCLF's buffers growing back), each makes DCLF's epochs
+    record again on ORG's host, and the snapshot builder waits 60-250 ms for each set ("lease behind"). Guest drops the new
+    head's engine draws in that window (180-310); the shots show no gap. The second face tint is the new head's, in both
+    modes. A reset inside the hold leaves nothing. The particles (`pFireballCore05`, `smoke08`) are not traced yet.
+    **Next (user decision):** let features switch in under the hold, or make DCLF's recordings depend only on the versions
+    each epoch reads. Waiting in the hold for the player's 3D is not a fix: the reset's timing belongs to the mod.
 -   **Objects still late after a load** (`CS_DCLF_STATS`, `[DCLF] admission latency` and `the slowest`). Two items left from
     the 2026-11-23 measurements: one untracked `Land` object stayed undrawn about 267 frames in the river route, and on native
     D3D12 the first shadow techniques' Utility stages came back from the disk cache after about 3 s. Pipeline lowering no
