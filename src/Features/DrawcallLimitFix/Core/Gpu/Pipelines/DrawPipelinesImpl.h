@@ -1137,6 +1137,7 @@ namespace DCLF
 			std::uint32_t otherTargets = 0;
 			std::string sources;
 			std::chrono::steady_clock::time_point startedAt;
+			std::uint64_t pumpBusyAtStart = 0;  // BuildPumpBusyNanoseconds() at the start, for builds at once on average
 
 			static std::array<std::uint32_t, kDrawFamilyLanes> MakeFamilyRecordedBits()
 			{

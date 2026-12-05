@@ -520,12 +520,19 @@ namespace DCLF
 		/**
 		 * @brief Main thread at kDataLoaded, after Community Shaders' startup compile and before any world frame. The startup pipeline
 		 * step: reads the key sources (PipelineKeySource.h), primes the inputs a frame would post, and queues every key on the pipeline
-		 * lane through the normal request paths. Builds run on the build pump at full width until the step ends. Once per session.
+		 * lane through the normal request paths. Its builds queue as background builds, on every worker while no world frame renders
+		 * and behind play's builds. Once per session.
 		 * Off with CS_DCLF_PIPELINE_PRECOMPILE=0.
 		 */
 		void StartPrecompile();
 		/** @brief Any thread. */
 		PrecompileProgress GetPrecompileProgress() const;
+		/**
+		 * @brief Any thread. Whether a load holds its world back for the startup pipeline step: while the step runs, unless the
+		 * player pressed the skip key (Community Shaders' background compilation). The main menu does not wait for the step, so a
+		 * cold first launch spends its menu time building, and the first world shows every object the step lists.
+		 */
+		bool PrecompileHoldsLoads() const;
 
 		/** @brief Lighting constant variable names by index, per stage. */
 		static std::span<const std::string_view> LightingVariableNames(bool a_pixel);

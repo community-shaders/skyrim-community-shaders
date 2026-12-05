@@ -23,16 +23,17 @@ namespace DCLF
 	{
 		using Clock = std::chrono::steady_clock;
 
-		// Set while the startup pipeline step runs, when nothing else needs the preparation workers.
-		std::atomic<bool> buildFullWidth{ false };
-
 		/**
-		 * @brief A lock-free, width-limited pump onto the preparation pool. A runner gives its slot back only once the count reads zero,
-		 * then looks once more, so a push that found every slot taken is never left without a runner.
+		 * @brief A lock-free, width-limited pump onto two runner pools. Foreground runners are Preparation jobs, at most BuildWidth()
+		 * at once, and take shader stages and pipeline builds. Background runners are Background jobs, at most the executor's
+		 * BackgroundLimit() at once, and take every kind, background builds last. The executor widens Background to every worker
+		 * while no world frame renders (the main menu and loading screens) and narrows it in play, so the startup pipeline step
+		 * builds on every worker at the menu and stays out of the frame's way once the world draws. A runner gives its slot back
+		 * only once its count reads zero, then looks once more, so a push that found every slot taken is never left without a runner.
 		 *
 		 * Shader stages run before queued pipeline builds. A stage is mostly a disk cache hit of a few milliseconds, and a pipeline
 		 * build can take a hundred. A stage behind a load's builds held its pipeline, and the objects drawn with it, for seconds.
-		 * Background builds run last: with a cold driver cache the startup pipeline step queues over a thousand builds of 50-100 ms,
+		 * Background builds run last: with a cold driver cache the startup pipeline step queues over a thousand builds of 50-300 ms,
 		 * and play's builds behind them held a load's objects for minutes.
 		 */
 		struct BuildPump
@@ -43,17 +44,28 @@ namespace DCLF
 				Task task;
 				Clock::time_point queued;
 			};
+			struct Pool
+			{
+				org::async::TaskClass job;
+				const char* name;
+				std::atomic<unsigned> runners{ 0 };
+			};
 
 			std::array<org::async::InboxQueue<Item>, kBuildKinds> tasks;  // BuildKind order: stages first; runners never spin on each other
-			// A pop may precede its push's count, so this can read below zero for a moment.
-			std::atomic<std::int64_t> queued{ 0 };
-			std::atomic<unsigned> runners{ 0 };
+			// Tasks queued: all kinds, and the foreground runners' (stages and pipeline builds). A pop may precede its push's count, so
+			// these can read below zero for a moment.
+			std::atomic<std::int64_t> queued{ 0 }, foregroundQueued{ 0 };
+			Pool foreground{ ::RenderGraph::Frame::Executor::Preparation, "DCLF builds" };
+			Pool background{ ::RenderGraph::Frame::Executor::Background, "DCLF background builds" };
+			// Tasks running now, the most at once since the last stats take, and the time all tasks ran (for builds at once on average).
+			std::atomic<unsigned> running{ 0 }, peakRunning{ 0 };
+			std::atomic<std::uint64_t> busyNanoseconds{ 0 };
 
-			/** @brief Runners allowed at once: BuildWidth(), or every preparation worker during the startup pipeline step. */
-			static unsigned Width()
+			unsigned Width(const Pool& a_pool) const
 			{
-				return buildFullWidth.load(std::memory_order_relaxed) ? (std::max)(1u, ::RenderGraph::Frame::SharedWorkers()) : BuildWidth();
+				return &a_pool == &foreground ? BuildWidth() : (std::max)(1u, ::RenderGraph::Frame::SharedExecutor().BackgroundLimit());
 			}
+			std::int64_t Queued(const Pool& a_pool) const { return (&a_pool == &foreground ? foregroundQueued : queued).load(); }
 
 			// CS_DCLF_STATS: each kind's queue waits and run times in ms, and the deepest queue, under statsLock.
 			std::mutex statsLock;
@@ -64,61 +76,74 @@ namespace DCLF
 			{
 				tasks[static_cast<std::size_t>(a_kind)].Push({ std::move(a_task), Clock::now() });
 				const std::int64_t depth = queued.fetch_add(1) + 1;
+				const bool foregroundKind = a_kind != BuildKind::Background;
+				if (foregroundKind)
+					foregroundQueued.fetch_add(1);
 				if (Diagnostics::Observe().stats) {
 					std::scoped_lock lock(statsLock);
 					deepest = (std::max)(deepest, depth);
 				}
-				if (TakeRunner())
-					Dispatch();
+				if (foregroundKind && TakeRunner(foreground))
+					Dispatch(foreground);
+				else if (TakeRunner(background))
+					Dispatch(background);
 				return true;
 			}
 
-			bool TakeRunner()
+			bool TakeRunner(Pool& a_pool)
 			{
-				for (unsigned running = runners.load(); running < Width();)
-					if (runners.compare_exchange_weak(running, running + 1))
+				for (unsigned count = a_pool.runners.load(); count < Width(a_pool);)
+					if (a_pool.runners.compare_exchange_weak(count, count + 1))
 						return true;
 				return false;
 			}
 
-			// Holds a runner slot.
-			void Dispatch()
+			// Holds a runner slot of a_pool.
+			void Dispatch(Pool& a_pool)
 			{
-				::RenderGraph::Frame::SharedExecutor().Dispatch(SceneScheduler::Scope(), ::RenderGraph::Frame::Executor::Preparation, org::async::TaskDispatch::Cpu, "DCLF builds",
-					[this](const org::async::TaskContext&) { Run(); });
+				::RenderGraph::Frame::SharedExecutor().Dispatch(SceneScheduler::Scope(), a_pool.job, org::async::TaskDispatch::Cpu, a_pool.name,
+					[this, pool = &a_pool](const org::async::TaskContext&) { Run(*pool); });
 			}
 
-			void Run()
+			void Run(Pool& a_pool)
 			{
 				Item item;
+				const std::size_t kinds = &a_pool == &foreground ? static_cast<std::size_t>(BuildKind::Background) : tasks.size();
 				std::size_t kind = 0;
-				while (kind < tasks.size() && !tasks[kind].TryPop(item))
+				while (kind < kinds && !tasks[kind].TryPop(item))
 					++kind;
-				if (kind < tasks.size()) {
+				if (kind < kinds) {
 					queued.fetch_sub(1);
+					if (kind != static_cast<std::size_t>(BuildKind::Background))
+						foregroundQueued.fetch_sub(1);
+					const unsigned now = running.fetch_add(1) + 1;
+					for (unsigned peak = peakRunning.load(); now > peak && !peakRunning.compare_exchange_weak(peak, now);) {
+					}
 					const auto start = Clock::now();
 					// ORG's tasks report failures through their artifacts. Nothing may stop the pump.
 					try {
 						item.task();
 					} catch (...) {
 					}
+					const auto end = Clock::now();
+					running.fetch_sub(1);
+					busyNanoseconds.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count()));
 					if (Diagnostics::Observe().stats) {
 						const auto ms = [](Clock::duration a_span) { return std::chrono::duration<float, std::milli>(a_span).count(); };
-						const auto end = Clock::now();
 						std::scoped_lock lock(statsLock);
 						waits[kind].push_back(ms(start - item.queued));
 						runs[kind].push_back(ms(end - start));
 					}
 				}
-				// A runner past the width, after the startup step narrowed it, gives its slot back. The others keep running.
-				if (queued.load() > 0 && runners.load() <= Width()) {
-					Dispatch();  // keeps the slot, behind whatever the pool queued meanwhile
+				// A runner past the width, after the executor narrowed Background, gives its slot back. The others keep running.
+				if (Queued(a_pool) > 0 && a_pool.runners.load() <= Width(a_pool)) {
+					Dispatch(a_pool);  // keeps the slot, behind whatever the pool queued meanwhile
 					return;
 				}
-				runners.fetch_sub(1);
+				a_pool.runners.fetch_sub(1);
 				// Catch a push that counted after the read above and found every slot taken.
-				if (queued.load() > 0 && TakeRunner())
-					Dispatch();
+				if (Queued(a_pool) > 0 && TakeRunner(a_pool))
+					Dispatch(a_pool);
 			}
 		};
 
@@ -187,9 +212,9 @@ namespace DCLF
 		return (std::max)(1u, ::RenderGraph::Frame::SharedWorkers() / 2);
 	}
 
-	void SetBuildFullWidth(bool a_full)
+	std::uint64_t BuildPumpBusyNanoseconds()
 	{
-		buildFullWidth.store(a_full, std::memory_order_relaxed);
+		return Pump().busyNanoseconds.load(std::memory_order_relaxed);
 	}
 
 	std::function<bool(std::function<void()>)> BuildSubmitter(BuildKind a_kind)
@@ -219,7 +244,9 @@ namespace DCLF
 			summarize(pump.runs[k], out.kinds[k].run);
 		}
 		out.deepest = static_cast<std::uint32_t>((std::max<std::int64_t>)(std::exchange(pump.deepest, 0), 0));
-		out.width = BuildPump::Width();
+		out.width = pump.Width(pump.foreground);
+		out.backgroundWidth = pump.Width(pump.background);
+		out.peakRunning = pump.peakRunning.exchange(0);
 		return out;
 	}
 

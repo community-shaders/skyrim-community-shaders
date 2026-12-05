@@ -14,7 +14,8 @@ from .sched import check_limits
 from .paths import CONFIG_DIR
 from .schema import ConfigError
 
-MILESTONES = ["plugin", "data-loaded", "shaders-ready", "main-menu", "load-start", "loading-screen", "held-frame", "world-ready"]
+# pipelines-ready: DCLF's startup pipeline step built and saved. It runs behind the main menu, and the first load waits for it.
+MILESTONES = ["plugin", "data-loaded", "shaders-ready", "main-menu", "pipelines-ready", "load-start", "loading-screen", "held-frame", "world-ready"]
 WAITS = ("settled", "shaders", "reload", "defines", "nvperf", "elapsed")
 DEFAULT_TIMEOUTS = {"launch": 60, "compile": 600, "load": 120, "step_wait": 60}
 

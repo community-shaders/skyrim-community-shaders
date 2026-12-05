@@ -511,9 +511,10 @@ void OverlayRenderer::RenderShaderCompilationStatus(const std::function<const ch
 		ImGui::ProgressBar(pipelinesPercent, ImVec2(0.0f, 0.0f), pipelinesOverlay.c_str());
 		// The shader compile's card above already names the skip key while it runs.
 		if (!compiling && !shaderCache->backgroundCompilation && shaderCache->menuLoaded) {
-			const auto skipPipelinesText = I18n::GetSingleton()->Format("overlay.dclf_pipelines_skip",
+			// The main menu does not wait for them; a load holds its world until they are built (DCLF's load hold).
+			const auto skipPipelinesText = I18n::GetSingleton()->Format("overlay.dclf_pipelines_skip_load",
 				{ { "key", keyIdToString(Menu::GetSingleton()->GetSettings().SkipCompilationKey) } },
-				"Press {key} to continue while the rest build in the background. Objects they draw appear when their pipeline is ready.");
+				"Loading a game waits for them. Press {key} to load without waiting: objects they draw appear when their pipeline is ready.");
 			ImGui::TextUnformatted(skipPipelinesText.c_str());
 		}
 	}

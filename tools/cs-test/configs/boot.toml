@@ -1,4 +1,6 @@
-# boot.env: just the boot, for a cold shader cache: exits once the shaders are ready.
+# boot.env: just the boot, for a cold shader cache: exits once the shaders are ready and DCLF's startup pipeline step has
+# built and saved its pipelines, so a warm-up warms the pipeline cache too (the step runs behind the main menu, and a cold AMD
+# driver takes minutes). The autoloaded save may start loading meanwhile; the run exits during that load's hold.
 # Cold: cs-test run boot --stage X --set build.shader_cache=cold
 extends = ["base"]
 
@@ -6,9 +8,9 @@ extends = ["base"]
 compile = 900
 
 [[steps]]
-at = "shaders-ready"
+at = "pipelines-ready"
 frames = 0
 do = "exit"
 
 [expect]
-reach = "shaders-ready"
+reach = "pipelines-ready"

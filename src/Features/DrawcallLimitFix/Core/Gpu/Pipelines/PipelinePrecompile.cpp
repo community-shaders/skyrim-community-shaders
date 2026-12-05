@@ -464,8 +464,6 @@ namespace DCLF
 		job->shadowInputs = input.utility && input.shadowFormat != DXGI_FORMAT_UNKNOWN && input.shadowStates;
 		p.total.store(queuedKeys, std::memory_order_relaxed);
 		p.pending.store(true, std::memory_order_release);
-		// Nothing else runs yet, so the builds take every preparation worker until the step ends.
-		SetBuildFullWidth(true);
 		impl->precompileSlot.Post(std::move(job));
 		WakePipelineLane();
 	}
@@ -479,6 +477,11 @@ namespace DCLF
 		progress.failed = p.failed.load(std::memory_order_relaxed);
 		progress.finished = p.built.load(std::memory_order_relaxed) + progress.failed + p.deferred.load(std::memory_order_relaxed);
 		return progress;
+	}
+
+	bool DrawPipelines::PrecompileHoldsLoads() const
+	{
+		return impl->precompile.pending.load(std::memory_order_acquire) && !SIE::ShaderCache::Instance().backgroundCompilation.load();
 	}
 
 	void DrawPipelines::Impl::TakePrecompileJob()
@@ -501,6 +504,7 @@ namespace DCLF
 		p.sources = std::move(job->sources);
 		p.otherTargets = job->otherTargets;
 		p.startedAt = job->started;
+		p.pumpBusyAtStart = BuildPumpBusyNanoseconds();
 		// The render thread reads each recorded state's live one at its first deferred pass, to check the recorded one against.
 		for (const auto& [bits, state] : job->states)
 			if (p.recordedStates.try_emplace(bits, state).second && l.statesAsked.insert(bits).second)
@@ -683,7 +687,6 @@ namespace DCLF
 		if (!p.main.empty() || !p.shadow.empty() || !p.forward.empty() || p.refraction || std::ranges::find(p.families, true) != p.families.end())
 			return;
 		p.active = false;
-		SetBuildFullWidth(false);
 		p.backgroundMain.clear();
 		p.backgroundShadow.clear();
 		p.playAskedMain.clear();
@@ -691,7 +694,9 @@ namespace DCLF
 		// The driver cache holds every pipeline built, so the next start reads them instead of compiling.
 		::RenderGraph::PipelineCache::RequestSave();
 		const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(PipelinePrecompileDetail::Clock::now() - p.startedAt).count();
-		logger::info("[DCLF] pipeline precompile: done in {} ms: {} keys ({}{}), {} built, {} failed{}, {} left for play, {} shader stages compiled for them, {} moved ahead when play asked for them", ms,
+		// The pump's busy time over the step's time: how many builds ran at once on average, play's included.
+		const double atOnce = ms > 0 ? static_cast<double>(BuildPumpBusyNanoseconds() - p.pumpBusyAtStart) / 1e6 / static_cast<double>(ms) : 0.0;
+		logger::info("[DCLF] pipeline precompile: done in {} ms ({:.1f} builds at once on average): {} keys ({}{}), {} built, {} failed{}, {} left for play, {} shader stages compiled for them, {} moved ahead when play asked for them", ms, atOnce,
 			p.total.load(std::memory_order_relaxed), p.sources, p.otherTargets ? fmt::format("; {} for other targets or features skipped", p.otherTargets) : std::string(),
 			p.built.load(std::memory_order_relaxed), p.failed.load(std::memory_order_relaxed),
 			p.expandedFailed ? fmt::format(" ({} of them expanded keys, now listed as unbuildable)", p.expandedFailed) : std::string(),
