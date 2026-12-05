@@ -55,10 +55,10 @@ Confirmed in game; details in the decision named.
 
 -   Native D3D12 on the RX 6600 lost the device (0x887A0007) after the window resize, with no TDR: the AMD driver removes it
     near 2048 command allocators holding command memory, and ORG gave each D3D12 list its own (about 1700 lists with the
-    clouds on). D3D12 lists now share allocators, 16 to a shard, peak 256; window-resize passes 5 of 5. Decision TBD
+    clouds on). D3D12 lists now share allocators, 16 to a shard, peak 256; window-resize passes 5 of 5. Decision 455
     (`plans/d3d12rm6.md`).
 -   Guest's cold pipeline step cost 3.5x native's under `DXVK_DEBUG=hang`: capture names made every pipeline's stages unique;
-    661 s -> 164 s, decision TBD (plans/guestpso.md).
+    661 s -> 164 s, decision 450 (plans/guestpso.md).
 -   Guest dropped the loading screen model's draws at the first load: a menu-scene draw whose texture was still streaming in
     refused the rest of its batch to the engine, which drops it in a graph frame. The guest capture now leaves only that draw
     out, as native does (decision 446, `plans/guestdraws.md`).

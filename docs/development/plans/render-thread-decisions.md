@@ -3644,3 +3644,14 @@ pushes until the user is back.
      the attach). The GPU runs 20-30 ms behind and dies about 2 ms into a varying graphics batch. d3d12rm4's curing hold also
      throttled the texture-upload threads, which submit initial-contents lists to the graphics queue. Next: bisect the hold
      per submitter and time upload-memory writes. Merge e624159af.
+
+455. **Native D3D12 RX 6600 resize loss fixed: the driver's command allocator limit** (lead d3d12rm6). AMD's D3D12 driver
+     removes the device (no TDR, nothing in DRED) once about 2048 command allocators hold command memory. ORG's
+     CommandListPool gave each D3D12 list its own allocator; with clouds on, kept per-slot recordings plus old and new graphs
+     at a resize attach reached about 1700 lists. Proof: empty command lists still lost the device; padding allocators with
+     a list each removed it at about 2030 live; 6000 allocators without lists, or 7100 lists on one allocator, were fine.
+     The pool now shares D3D12 allocators, up to 16 recordings each: the allocator resets at Begin only when its other lists
+     are idle, a full allocator that can't reset takes no more recordings. Live peak 256 (319 max); the log reports every
+     64th new peak and warns once at 1024. Vulkan unchanged. window-resize 5/5, coc/journal, native Vulkan and guest quick
+     pass; non-local memory 2.4 GB to 1.6 GB on resize runs; clouds-on perf-taa no regression. The kept-list hang worked
+     around in decision 413 may share this cause. ORG 548b78b. Merge a72cb6670.
