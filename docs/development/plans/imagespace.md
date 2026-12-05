@@ -56,7 +56,9 @@ Kept as is (user decision): a family another mod hooks stays on the engine path 
 - Opt (unity) build and link; every ImageSpace .cpp compiled alone in build\NoUnity after each step.
 - Merged org_integration (cleanup3: FrameCamera::WorldToScreen in LensFlares, CodeCheck's FollowJumps/InModule/OwnModule) before
   the split, so the split carries those changes.
-- Game runs: one native-vulkan+quick smoke run at the end (user direction: no shot comparisons for this refactor).
+- Game runs (user direction: one smoke run, no shot comparisons): native-vulkan+boot to warm the stage's shader cache, then
+  native-vulkan+quick passed; the shot looks right (tonemap, bloom, TAA, HUD), no tap errors, and the builds' pass counts match a
+  pre-refactor native-vulkan run (world 47 + 2, post chain 60 / 83 / 72, start 51, menus 41). Runs deleted; stage imagespace kept.
 
 ## Left
 
