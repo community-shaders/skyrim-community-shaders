@@ -108,3 +108,55 @@ not to fix here.
 - Guest's upscalers, sky, river, interior, resize and FG on the RX 6600 were not seen. Guest never reached a stable world: the
   cold precompile, then the device fault. Rerun after defect 2 (and with guest binaries kept, defect 3).
 - Native D3D12's sky, river and interior were not reached because of defect 1.
+
+## Sweep 2 (lead sweep2, 2026-12-05)
+
+Base f7ed1574b (decision 444: per-device Vulkan pipeline files), branch `test/rx6600-sweep2`, worktree wt-c, Opt build, stage
+`sweep2`. Hang markers on, every run exclusive and in the background. The stage's shader cache was seeded by hand from
+guestfault's (same sources plus 444, both device files warm) instead of the newest stage cache (resizevram's, which predates
+444 and has only the old shared files), so no run paid a cold precompile.
+
+### Fix: delete the old shared pipeline files
+
+After 444 the shared `pipelines-vulkan.bin`, `.bin.binaries` and `.bin.identifiers` stayed on disk unread (about 300 MB on
+AMD). BasicRHI `e399572` (CS `7fee79a5f`): `d_openPipelineCache` deletes exactly those three names beside the per-device files
+and logs each one (`removed the old shared file '...' (N bytes)`); a file another process holds open stays (warning) and the
+next start tries again. Seen in `sw2-nvk`: it removed the 297 MB `.binaries` and the `.identifiers`; the next runs found
+nothing to remove. The stage cache now holds only `pipelines-vulkan.dev194e143e173b3892.bin.binaries` (native, 172 MB) and
+`pipelines-vulkan.devc4dd7aef91b5b914.bin.binaries` (guest, 297 MB).
+
+### Runs
+
+| Run | Result | Precompile | Frame rate in the TAA window |
+| --- | --- | --- | --- |
+| `native-vulkan+sweep6600` (`sw2-nvk`) | passed, all 13 shots | warm: 1687 keys in 1.1 s, 0 built from scratch | 42 fps (23.7 ms); other leads' builds saturated the CPUs for 88 s of it |
+| `d3d11+sweep6600` (`sw2-d3d11`) | passed, all 13 shots | none; 258 s of D3D11 shader compiles (cold for this cache) | 45.5 fps (22.0 ms) |
+| `guest+sweep6600` (`sw2-guest`) | passed, all 13 shots | warm: 1687 keys in 0.9 s | 42.3 fps (23.6 ms) |
+| `guest+fg` (`sw2-guest-fg`) | passed, all 5 shots | warm | FSR-FG: 48 fps rendered, about 94 FSR-FG presents/s; CS menu, journal and the coc with FG on all fine |
+
+Guest now completes the whole sweep on the RX 6600: the upscalers (DLSS falls back to FSR as in every mode, FSR, XeSS, TAA),
+the walk, the journal, the CS menu, the resize to 1280x720 and back, Physical Sky's volumetric clouds toward the sun, the river
+and Dragonsreach. No device loss and no fault in either guest run, so the sweep-1 guest fault (defect 2) is gone with 444.
+Native Vulkan after decisions 438-444 shows no regression: same shots, no device loss, both device files stayed warm across the
+native-guest-native order (native loaded 4835 entries, guest 6745, neither evicted the other).
+
+Shots, by eye against d3d11: native Vulkan and guest match in every step (lighting, sky and sun disc, cloud cover, lens
+ghosts, water, interior). Differences are scene state only: NPC positions (a courtier in Dragonsreach), and the river shot's
+camera distance on native (the bench enters the frame), not rendering.
+
+Frame rates are about twice sweep 1's 20-22 fps for both Vulkan modes; sweep 1's samples came from runs with cold or evicted
+pipeline binaries, so the two sets are not comparable. Native and guest are level with each other and about 7% behind d3d11
+(native's sample was taken with the CPUs saturated by builds).
+
+### Found
+
+- Guest drops engine draws in the first seconds of the first world load (new entry in `dclf-open-defects.md`): 751 draws in
+  the first 600 world frames, 34 scene views fell through (CommunityShaders.dll+0x3ad31f on another thread, and the engine's ID
+  107604+0x16c), then none for the rest of the run. Same in `guest+fg`. Native drops none. No shot shows it. This is the
+  sweep-1 log pattern that came just before the old fault; it is unrelated to the fault.
+- Logs otherwise clean: native 3 errors (Grass Optimizations without ID3D11DeviceContext1, the ENB effect file, the terrain
+  format it cannot wrap: all known), d3d11 1.
+
+Kept runs: `1205-071243-sweep2-native-vulkan-sweep6600-sw2-nvk`, `1205-071623-sweep2-d3d11-sweep6600-sw2-d3d11`,
+`1205-072450-sweep2-guest-sweep6600-sw2-guest`, `1205-072845-sweep2-guest-fg-sw2-guest-fg`. Native D3D12 was not run (lead
+d3d12rm owns it).

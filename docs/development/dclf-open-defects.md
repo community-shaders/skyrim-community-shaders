@@ -181,6 +181,11 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     refraction key (test with `CS_DCLF_COLD_REFRACTION_MS`).
 -   **A new particle technique's first draw can be dropped for a frame** (decision 337). While its program builds, the draw
     goes to the engine, and graph frames drop engine draws. **Next:** hold the draw for the family instead of handing it back.
+-   **Guest drops engine draws in the first seconds of the first world load** (sweep 2, `plans/sweep6600.md`). On the RX 6600
+    `guest+sweep6600` dropped 751 engine draws in its first 600 world frames (34 scene views fell through: CommunityShaders.dll
+    +0x3ad31f on another thread 24 times, the engine's ID 107604+0x16c 10 times), all within about 6 s of the first load, then
+    none; later coc loads drop nothing. `guest+fg` shows the same. Native Vulkan drops none. No shot shows a gap. **Next:** name
+    the CS scene at +0x3ad31f and find what it waits on at the first load.
 -   **Objects still late after a load** (`CS_DCLF_STATS`, `[DCLF] admission latency` and `the slowest`). Two items left from
     the 2026-11-23 measurements: one untracked `Land` object stayed undrawn about 267 frames in the river route, and on native
     D3D12 the first shadow techniques' Utility stages came back from the disk cache after about 3 s. Pipeline lowering no
