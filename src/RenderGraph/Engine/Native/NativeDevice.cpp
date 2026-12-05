@@ -2,6 +2,7 @@
 // swap chain entry, the device handle's IDXGIDevice1, the queue lock, and the device's lifetime (g_device, Shutdown).
 
 #include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
+#include "RenderGraph/DeviceFeatures.h"
 
 namespace RenderGraph::Engine::Native
 {
@@ -407,8 +408,13 @@ namespace RenderGraph::Engine::Native
 		auto* state = new NativeState();
 		state->adapter.copy_from(a_adapter);
 		std::string reason;
-		if (!CreateBasicRhiDevice(a_adapter, state->device, reason))
-			Fail("the native device", reason);
+		if (!CreateBasicRhiDevice(a_adapter, state->device, reason)) {
+			DXGI_ADAPTER_DESC adapter{};
+			const bool described = a_adapter && SUCCEEDED(a_adapter->GetDesc(&adapter));
+			::RenderGraph::DeviceCreationFailed(described ? stl::utf16_to_utf8(adapter.Description).value_or("?") : std::string("?"), reason);
+		}
+		// Before anything is made on it: a device without a required feature stops the game here with a message.
+		::RenderGraph::RequireDeviceFeatures(state->Rhi());
 		state->validation = Switches::On("CS_ORG_NATIVE_VALIDATION");
 		if (state->validation)
 			logger::info("[ORG native] validation: VK_LAYER_KHRONOS_validation requested (BasicRHI warns above when the layer is missing); its warnings and "

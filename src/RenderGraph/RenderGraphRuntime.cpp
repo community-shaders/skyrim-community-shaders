@@ -4,6 +4,7 @@
 #include <rhi_interop_vulkan.h>
 
 #include "RenderGraphRuntimeInternal.h"
+#include "RenderGraph/DeviceFeatures.h"
 
 namespace
 {
@@ -289,6 +290,8 @@ bool RenderGraphRuntime::Initialize()
 			return false;
 		if (!AdoptGuestDevice(state, info, disable))
 			return false;
+		// Native mode checked its device when it made it.
+		RenderGraph::RequireDeviceFeatures(state->device->Get());
 	}
 	// CS_SUBMIT_TRACE=<file> turns on BasicRHI's submission trace before any list is recorded, so every kept list is named.
 	if (Switches::IsSet("CS_SUBMIT_TRACE"))
@@ -404,17 +407,14 @@ bool RenderGraphRuntime::ResolveGuestDevice(const DxvkExports& dxvk, std::unique
 	const bool onSets = !onBuffers && vk12 && vk12->descriptorBindingStorageImageUpdateAfterBind && vk12->descriptorBindingStorageBufferUpdateAfterBind &&
 	                    vk12->descriptorBindingUniformTexelBufferUpdateAfterBind && vk12->descriptorBindingStorageTexelBufferUpdateAfterBind &&
 	                    vk12->shaderStorageBufferArrayNonUniformIndexing && vk12->shaderStorageTexelBufferArrayNonUniformIndexing;
-	if (!onBuffers && !onSets) {
-		// The one cause seen in practice, named so the menu does not leave it to be guessed.
-		if (::GetModuleHandleW(L"renderdoc.dll"))
-			return disable("DXVK runs on legacy descriptor sets: RenderDoc is loaded, and its DXVK capture config turns off descriptor buffers, which the "
-						   "render graph needs. Turn off RenderDoc capture to use the render graph.");
-		return disable("DXVK granted neither descriptor buffers with mutable descriptors nor update-after-bind descriptor sets: it runs on a model "
-					   "BasicRHI cannot use on this device (see the binding model negotiation above and DXVK's 'Binding model' and 'Interop feature "
-					   "denied' log lines)");
-	}
-	logger::info("[ORG] Binding model: {}", onBuffers ? "descriptor buffer (VK_EXT_descriptor_buffer + VK_EXT_mutable_descriptor_type)" :
-	                                                    "update-after-bind descriptor sets beside DXVK's legacy sets");
+	// Without either, the required features check after adoption names what is missing. The one cause seen in practice is named
+	// here, since that check cannot see it.
+	if (!onBuffers && !onSets && ::GetModuleHandleW(L"renderdoc.dll"))
+		return disable("DXVK runs on legacy descriptor sets: RenderDoc is loaded, and its DXVK capture config turns off descriptor buffers, which the "
+					   "render graph needs. Turn off RenderDoc capture to use the render graph.");
+	if (onBuffers || onSets)
+		logger::info("[ORG] Binding model: {}", onBuffers ? "descriptor buffer (VK_EXT_descriptor_buffer + VK_EXT_mutable_descriptor_type)" :
+		                                                    "update-after-bind descriptor sets beside DXVK's legacy sets");
 	return true;
 }
 

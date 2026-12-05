@@ -151,10 +151,6 @@ namespace DCLF
 						 "themselves, and only plain indirect draws are recorded");
 		deviceGenerated = indirect.pipelineSets && indirect.indexBufferArguments && indirect.maxPipelineSetCount >= kMaxPipelines;
 		gpuDriven = indirect.countedDraws;
-		// A shadow view whose rasterizer state turns depth clipping off draws with depth clamped. A device without it can't run DCLF.
-		::FixedFunctionFeatureInfo fixedFunction{};
-		if (device.QueryFeatureInfo(&fixedFunction.header) != rhi::Result::Ok || !fixedFunction.depthClipDisable)
-			::RenderGraph::Fatal("Drawcall Limit Fix", "the device has no depth clamp (depthClipDisable), which the shadow views need");
 		if (!gpuDriven)
 			logger::warn("[DCLF] Counted indirect draws unavailable (drawIndirectCount): every cell draws CPU-driven");
 		else if (!deviceGenerated)

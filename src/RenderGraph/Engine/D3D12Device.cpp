@@ -105,8 +105,11 @@ namespace RenderGraph::Engine
 			}
 		}
 
-		/** @brief Empty when it has everything. */
-		std::string MissingFeatures(rhi::Device& a_device)
+		/**
+		 * @brief Logs the device and finds out whether vertex stages may read the draw's first instance. What the device must have is
+		 * RenderGraph::RequireDeviceFeatures' check.
+		 */
+		bool DescribeDevice(rhi::Device& a_device)
 		{
 			::AdapterFeatureInfo adapter{};
 			::ShaderFeatureInfo shader{};
@@ -114,23 +117,12 @@ namespace RenderGraph::Engine
 			adapter.header.pNext = &shader.header;
 			shader.header.pNext = &barriers.header;
 			if (a_device.QueryFeatureInfo(&adapter.header) != rhi::Result::Ok)
-				return "BasicRHI could not read the device's features";
+				return false;
 			logger::info("[ORG] D3D12 device: {} (vendor {:#06x}, device {:#06x}), {} MiB video memory, Shader Model {}, binding tier 3 {}, "
 						 "enhanced barriers {}, shader-visible heaps of {} resources and {} samplers",
 				adapter.name, adapter.vendorId, adapter.deviceId, adapter.dedicatedVideoMemory >> 20, ShaderModelName(shader.maxShaderModel),
 				shader.unboundedDescriptorTables ? "yes" : "no", barriers.enhancedBarriers ? "yes" : "no", shader.maxShaderVisibleResourceDescriptors,
 				shader.maxShaderVisibleSamplerDescriptors);
-			// CS's shaders index ResourceDescriptorHeap and SamplerDescriptorHeap directly.
-			if (shader.maxShaderModel < ::ShaderModel::SM_6_6)
-				return fmt::format("the device has Shader Model {}, and CS's shaders need 6.6 (ResourceDescriptorHeap)", ShaderModelName(shader.maxShaderModel));
-			if (!shader.unboundedDescriptorTables)
-				return "the device is below resource binding tier 3, which Shader Model 6.6's descriptor heap indexing needs";
-			// BasicRHI's D3D12 backend records every barrier as an enhanced barrier.
-			if (!barriers.enhancedBarriers)
-				return "the device has no enhanced barriers (update the GPU driver, or set CS_ORG_D3D12_SDK to load an Agility SDK)";
-			if (shader.maxShaderVisibleResourceDescriptors && shader.maxShaderVisibleResourceDescriptors < kResourceDescriptors)
-				return fmt::format("the device's shader-visible heap holds {} descriptors, and the render graph needs {}",
-					shader.maxShaderVisibleResourceDescriptors, kResourceDescriptors);
 			// Vertex stages read the draw's first instance (SV_StartInstanceLocation), so DCLF's indirect draws need no root constant for it.
 			// That needs the extended command info cap, not only Shader Model 6.8: a GTX 980 Ti has 6.8 without it, and every
 			// pipeline whose vertex stage reads it fails to create there.
@@ -143,7 +135,7 @@ namespace RenderGraph::Engine
 				                options21.ExtendedCommandInfoSupported;
 			}
 			::RenderGraph::Backend::SetD3D12StartInstance(startInstance);
-			return {};
+			return true;
 		}
 	}
 #endif
@@ -191,8 +183,8 @@ namespace RenderGraph::Engine
 		if (rhi::CreateD3D12Device(ci, *a_device, false) != rhi::Result::Ok || !*a_device)
 			return fail(factory ? "rhi::CreateD3D12Device failed with the Agility SDK device factory (see BasicRHI's log lines above)" :
 			                      "rhi::CreateD3D12Device failed on the system's D3D12 runtime (see BasicRHI's log lines above; CS_ORG_D3D12_SDK loads an Agility SDK)");
-		if (auto missing = MissingFeatures(a_device->Get()); !missing.empty())
-			return fail(std::move(missing));
+		if (!DescribeDevice(a_device->Get()))
+			return fail("BasicRHI could not read the device's features");
 		// CS_DCLF_CAPTURE dumps DCLF passes, which needs every view, sampler and pipeline recorded from the start.
 		if (Switches::IsSet("CS_DCLF_CAPTURE"))
 			rhi::dx12::EnableCaptureTables(a_device->Get());
