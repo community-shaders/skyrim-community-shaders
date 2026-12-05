@@ -66,9 +66,12 @@ struct VolumetricFire : Feature
 	struct Settings
 	{
 		bool Enabled = true;
-		float MaxDistance = 2500.0f;    // game units: fires beyond this keep their mesh flames
-		int Quality = 1;                // 0 low, 1 medium, 2 high, 3 ultra: the march step and the step limit
-		int MaxFires = 16;              // the nearest fires drawn
+		float MaxDistance = 2500.0f;  // game units: fires beyond this keep their mesh flames
+		int Quality = 1;              // 0 low, 1 medium, 2 high, 3 ultra: the march step and the step limit
+		// the nearest fires drawn. A hall's every fire fits (Dragonsreach with Embers XD: about 20 fires, 70 volumes): a
+		// budget that cut through it swapped fires 800-1800 units away between volume and mesh flames while walking.
+		// A far fire costs little (its march covers few pixels)
+		int MaxFires = 32;
 		float Intensity = 0.19f;        // emission gain (all kinds): the fire's light about vanilla's at the same view
 		float CoreBoost = 1.5f;         // extra emission in the hottest, lowest part of the flames (the hot core); 0 = none
 		float Highlight = 1.5f;         // the brightest a pixel of fire gets (max channel, soft): keeps the core yellow, not white
@@ -82,7 +85,7 @@ struct VolumetricFire : Feature
 		float DarkShading = 1.0f;       // the cool flame's extra absorption (CoolAbsorb) scaled: darker tongues against a bright scene
 		// the scene's budget (fires, not torches): volumes drawn, and the screen they cover (in screens, at Medium's step; a
 		// finer quality counts more) - the nearest fires first, the rest keep their mesh flames
-		int MaxVolumes = 32;
+		int MaxVolumes = 96;
 
 		bool HalfResolution = true;  // march at half resolution, then a depth-aware upsample onto the scene
 		// draw each fire's OWN flame as a volume (its cards' texture, palette, colour ramps and scroll, from FireMeshes.json)

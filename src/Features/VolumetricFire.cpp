@@ -39,6 +39,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 namespace
 {
 	constexpr int kMaxFiresLimit = 32;
+	constexpr int kMaxVolumesLimit = 128;
 	constexpr uint32_t kScanInterval = 15;                              // frames between checks of the tracked fires
 	constexpr uint32_t kNoRootInterval = 3;                             // frames between looks at a reference loaded without its 3D ...
 	constexpr uint8_t kNoRootTries = 120;                               // ... this many times (about 6 s at 60 fps)
@@ -187,7 +188,7 @@ void VolumetricFire::Sanitize()
 	s.TopFade = Clamped(s.TopFade, 0.2f, 1.0f, d.TopFade);
 	s.FlameOpacity = Clamped(s.FlameOpacity, 0.0f, 3.0f, d.FlameOpacity);
 	s.DarkShading = Clamped(s.DarkShading, 0.0f, 3.0f, d.DarkShading);
-	s.MaxVolumes = std::clamp(s.MaxVolumes, 1, 64);
+	s.MaxVolumes = std::clamp(s.MaxVolumes, 1, kMaxVolumesLimit);
 	s.FuelLayout = std::clamp(s.FuelLayout, 0, 1);
 }
 
@@ -214,7 +215,7 @@ void VolumetricFire::DrawSettings()
 	const char* qualities[] = { T(TKEY("quality_low"), "Low"), T(TKEY("quality_medium"), "Medium"), T(TKEY("quality_high"), "High"), T(TKEY("quality_ultra"), "Ultra") };
 	ImGui::SliderInt(T(TKEY("quality"), "Quality"), &settings.Quality, 0, 3, qualities[std::clamp(settings.Quality, 0, 3)]);
 	ImGui::SliderInt(T(TKEY("max_fires"), "Max Fires"), &settings.MaxFires, 1, kMaxFiresLimit);
-	ImGui::SliderInt(T(TKEY("max_volumes"), "Max Volumes"), &settings.MaxVolumes, 1, 64);
+	ImGui::SliderInt(T(TKEY("max_volumes"), "Max Volumes"), &settings.MaxVolumes, 1, kMaxVolumesLimit);
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::Text("%s", T(TKEY("max_volumes_tip"), "The flame volumes drawn at most (a fire has one to eight): the nearest fires that fit. A drawn fire keeps its place until another is clearly nearer; the rest keep their mesh flames."));
 	ImGui::Checkbox(T(TKEY("half_resolution"), "Half Resolution"), &settings.HalfResolution);
