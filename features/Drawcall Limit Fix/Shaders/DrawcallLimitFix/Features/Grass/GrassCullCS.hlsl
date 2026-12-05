@@ -56,7 +56,6 @@ static const uint kCountsOffset = 64;
 // DrawRow.
 static const uint kRowInstanceSlots = 56;
 static const uint kRowTimeBase = 80;
-static const uint kRowEye = 224;
 static const uint kRowCull = 256;
 
 static const float kPi = 3.1415926535897932;
@@ -332,7 +331,9 @@ uint Tier(Cull a_cull, float a_projPx, float a_dither, uint a_bucketFlags)
 	const float2 localXY = Halfs(raw0.x);
 	const float3 local = float3(localXY, f16tof32(raw0.y & 0xFFFF));
 	const float3 world = origin + local;
-	const float3 eye = asfloat(draw.Load3(kRowEye));
+	// The latch's eye, so distance and frustum use the same camera.
+	ByteAddressBuffer latch = ResourceDescriptorHeap[LatchIndex];
+	const float3 eye = LatchCullEye(latch, LatchOffset).xyz;
 	// Subtract the eye from the origin first, so the distance skips the absolute position's rounding.
 	const float3 dv = (origin - eye) + local;
 	const float distSq = dot(dv, dv);
@@ -354,8 +355,7 @@ uint Tier(Cull a_cull, float a_projPx, float a_dither, uint a_bucketFlags)
 	// Pixel size by camera depth, so it stays consistent across the view.
 	const float sizeVariance = f16tof32(raw1.z >> 16);
 	const float instanceRadius = asfloat(buckets.Load(bucketBase + 60)) * (1.0 + max(sizeVariance, 0.0));
-	ByteAddressBuffer latch = ResourceDescriptorHeap[LatchIndex];
-	const precise float3 worldRelative = world - LatchCullEye(latch, LatchOffset).xyz;
+	const precise float3 worldRelative = world - eye;
 	const float4 clip = mul(viewProj, float4(worldRelative, 1.0));
 	const float projPx = (instanceRadius * length(viewProj[3].xyz) / max(clip.w, 1e-4)) * cull.ProjScale;
 
