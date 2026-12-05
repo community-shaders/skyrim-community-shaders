@@ -1,0 +1,407 @@
+# Resize VRAM growth with the upscalers: six rounds of FSR, XeSS and TAA (240 frames each), then a resize to 1280x720 and back
+# (300 frames each), as crash6600-resize does three times. The BasicRHI memory reports fall every 300 presents; compare the ones
+# in the TAA part of each round. Compose it: native-vulkan+resize-vram-upscalers.
+extends = ["base"]
+
+[run]
+exclusive = true             # VRAM numbers: no other game shares the GPU's memory
+timeout_s = 900
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "upscale"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "fsr0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "xess"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "xess0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "taa0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "small0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "large0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "fsr1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "xess"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "xess1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "taa1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "small1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "large1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "fsr2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "xess"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "xess2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "taa2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "small2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "large2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "fsr3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "xess"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "xess3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "taa3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "small3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "large3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "fsr4"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "xess"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "xess4"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "taa4"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "small4"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "large4"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "fsr5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "xess"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "xess5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "taa5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "small5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "mark"
+arg = "large5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "end"]
