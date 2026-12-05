@@ -3562,3 +3562,11 @@ pushes until the user is back.
      <stem>.dev<hash><ext> with its binary and identifier stores; binary cap 512 MB per device file (replaces decision 442's 1 GiB
      shared cap); also ends guest/native eviction. Lead: alternating native and guest runs on one stage, 19 world loads (17 guest)
      with no fault, each device warm on its own files. Merge f7ed1574b. Merge check (compile-only): build, non-unity build.
+445. **Old shared Vulkan pipeline files deleted; RX 6600 sweep 2** (lead sweep2). When d_openPipelineCache opens the per-device
+     files (decision 444) it deletes exactly pipelines-vulkan.bin, .bin.binaries and .bin.identifiers in that folder, logs each,
+     and retries a held file at the next start (BasicRHI e399572, branch fix/vulkan-legacy-cache-files pushed); the lab stage
+     freed 297 MB. Sweep 2 (plans/sweep6600.md): guest passes the whole sweep with no fault (upscalers with DLSS falling back to
+     FSR, walk, journal, CS menu, resize, clouds, river, Dragonsreach; FSR-FG 48 fps rendered, ~94 presents/s); native Vulkan
+     unchanged; each device loads and saves only its own file; native and guest match d3d11 by eye and run level, about 7%
+     behind d3d11 (42 vs 45.5 fps in the TAA window). New: guest drops 751 engine draws and 34 scene views fall through in the
+     first 600 frames of the first world load only (lead guestdraws). Merge 435e39a07. Merge check (compile-only): build, non-unity build.
