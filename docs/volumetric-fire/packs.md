@@ -412,12 +412,6 @@ core (...) where logs cross; not logs: ...`) and once per fire (`anchor fuel: 7 
 With `DebugBoxes = true`, each fitted log is drawn as a dotted line of small boxes along its axis with a larger box at
 its raised end, and the core as the largest box, beside the flame boxes.
 
-Debug only: the feature's menu has **Debug > Fuel Layout** (setting `FuelLayout`, 0 = Blended, the default and the
-only layout meant for play; 1 = Log Ends). Log Ends is the earlier layout, kept for comparing: the core flame plus
-flames toward each log's raised end, each drawn on its own, with no body and no smooth union. A change takes effect at
-once (every fuel-anchored fire is placed again from its cached fit), from the menu or from anything that sets the
-feature's settings (DevBench `features set`).
-
 The data pack's `tools/fuel_fit.py` runs the same fit offline on a NIF and draws a picture of it (the mesh, the fitted
 cylinders, raised ends, core, the body and licks, and the merged flame envelope from above and from the side), to check
 a mesh before writing rows. With `--export-obj` it also writes the fitted logs (`<name>_logs.obj`) and the raw fuel

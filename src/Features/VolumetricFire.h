@@ -91,9 +91,6 @@ struct VolumetricFire : Feature
 		// draw each fire's OWN flame as a volume (its cards' texture, palette, colour ramps and scroll, from FireMeshes.json)
 		// instead of a baked fire kind; needs the Translated kind (Translated\Translated.json) in the fire data
 		bool Translated = true;
-		// debug, for comparing in one session: a fuel-anchored fire's layout, 0 Blended (one fire, the default) or 1 Log Ends
-		// (the round 8b layout: flames toward the raised log ends, each drawn alone); switched at run time
-		int FuelLayout = 0;
 		// debug, the kitchen spike bisect (set live): 0 off, 1 a translated fire's draw binds no card textures, 2 a translated
 		// fire is not drawn (its textures still looked up, its stamps kept)
 		int SpikeBisect = 0;
@@ -252,7 +249,6 @@ struct VolumetricFire : Feature
 		std::vector<std::pair<RE::NiPoint3, float>> fuelMarks;
 		// a fuel-anchored fire: its copies marched as one (one frame, one box) and merged by a smooth union of this width
 		bool merged = false;
-		bool fuelAnchored = false;  // placed from its fitted logs ("anchor": "fuel"): placed again when Fuel Layout changes
 		float blend = 0.0f;
 	};
 
@@ -475,9 +471,6 @@ private:
 	std::unordered_map<std::string, FuelFit> fuelFits;
 	const FuelFit& FitFuel(const std::string& a_key, RE::NiAVObject* a_root, const std::vector<std::string>& a_names);
 	bool FuelRow(const TableRow& a_row, RE::NiAVObject* a_root, const std::string& a_key, Tracked& a_fire, TableRow& a_out, std::string& a_note);
-	bool FuelRowLogEnds(const TableRow& a_row, const FuelFit& a_fit, float a_minZ, float a_meanRadius, float a_reach, TableRow& a_out, std::string& a_note);
-	static constexpr int kFuelLayoutLogEnds = 1;
-	int appliedFuelLayout = 0;                                    // the Fuel Layout the tracked fires were placed with
 	bool appliedTranslated = true;                                // the Each Fire's Own Flame the tracked fires were placed with
 	std::unordered_set<ID3D11ShaderResourceView*> textureLogged;  // card textures whose size and format were logged (spike log)
 
