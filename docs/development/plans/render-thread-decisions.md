@@ -3413,3 +3413,14 @@ pushes until the user is back.
      flag move by +8; Precision's Main::Update call is at +0xC38. Everything else the lane and Physics read is unchanged
      (plans/lane17104.md). Code comparison only (capstone; 1.7.104 was not in the Ghidra session). Lead: AE 1.6.1170
      native-vulkan quick unchanged. Merge 10015c5af. Merge check (compile-only): build, non-unity build.
+432. **Native struct offsets checked on AE 1.7.104; job-list globals by id; 1.7.104's second jitter pair** (lead struct17104).
+     Every raw struct offset in native code outside the lane matches on 1.7.104 (ImageSpaceManager and its helpers,
+     ImageSpaceEffect/BSImagespaceShader fields, RenderPlayerView's sky/TES/UI/water reads, Actor +0x27C, SideEffects,
+     FaceTint, BGSAutoWater, the VL descriptor, all of DCLF, RenderGraph engine code, Scaleform, Upscaling); PlayerCharacter
+     has no raw reads outside the lane; State's frame counter moved +0x4C to +0x54 but every reader uses id 411489. Fixed:
+     EngineJobs and EngineZones read the serving thread's job lists (and EngineZones the job-name table) at fixed 1.6.1170
+     addresses, wrong on 1.7.104 (and the table on SE); now Address Library ids 516843/403104 and 508691/380450. 1.7.104's
+     UpdateJitter also writes a second pair at State +0x4C/+0x50 while TAA is on; PostChain::JitterCopy names it on 1.7.104,
+     PostChain::UpdateJitter writes it, Upscaling writes its jitter there and restores it in PostDisplay (which draws read it
+     is unknown). Code comparison only. Lead: AE 1.6.1170 native-vulkan quick (EngineJobs found its lists by id). Merge ec8d006d7.
+     Merge check (compile-only): build, non-unity build.
