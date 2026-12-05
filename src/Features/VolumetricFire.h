@@ -94,6 +94,9 @@ struct VolumetricFire : Feature
 		// debug, for comparing in one session: a fuel-anchored fire's layout, 0 Blended (one fire, the default) or 1 Log Ends
 		// (the round 8b layout: flames toward the raised log ends, each drawn alone); switched at run time
 		int FuelLayout = 0;
+		// debug, the kitchen spike bisect (set live): 0 off, 1 a translated fire's draw binds no card textures, 2 a translated
+		// fire is not drawn (its textures still looked up, its stamps kept)
+		int SpikeBisect = 0;
 	} settings;
 
 	// one fire kind: its look from Data\Shaders\VolumetricFire\<Kind>\<Kind>.json (read at start), its frames loaded on demand
@@ -413,11 +416,13 @@ struct VolumetricFire : Feature
 		winrt::com_ptr<ID3D11Query> disjoint;
 		std::vector<winrt::com_ptr<ID3D11Query>> stamps;
 		std::vector<std::string> labels;  // what ran from each stamp to the next
+		std::vector<int64_t> cpu;         // the CPU clock (QueryPerformanceCounter) at each stamp: a CPU stall shows in both
 		std::string loading;              // the kinds whose frames were loading on the worker that frame
 		uint32_t used = 0, frame = 0;
 		bool issued = false;
 	};
 	static constexpr uint32_t kProbeFrames = 4;
+	static constexpr int kSpikeLineCap = 200;  // spike lines per session (the last one says so)
 	SpikeProbe probes[kProbeFrames];
 	uint32_t probeSlot = 0;
 	int spikeLines = 0;
@@ -472,7 +477,8 @@ private:
 	bool FuelRow(const TableRow& a_row, RE::NiAVObject* a_root, const std::string& a_key, Tracked& a_fire, TableRow& a_out, std::string& a_note);
 	bool FuelRowLogEnds(const TableRow& a_row, const FuelFit& a_fit, float a_minZ, float a_meanRadius, float a_reach, TableRow& a_out, std::string& a_note);
 	static constexpr int kFuelLayoutLogEnds = 1;
-	int appliedFuelLayout = 0;  // the Fuel Layout the tracked fires were placed with
+	int appliedFuelLayout = 0;                                    // the Fuel Layout the tracked fires were placed with
+	std::unordered_set<ID3D11ShaderResourceView*> textureLogged;  // card textures whose size and format were logged (spike log)
 
 	static void OnMessage(SKSE::MessagingInterface::Message* a_message);
 

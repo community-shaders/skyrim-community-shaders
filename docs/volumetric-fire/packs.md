@@ -457,7 +457,10 @@ CoverOverlap = 0.3
 ; outline every drawn volume (for writing rows), and a fuel anchor's fitted logs
 DebugBoxes = false
 ; ms: a frame whose fire pass takes longer is logged with its three longest steps (which fire, kind and screen area)
-; and the kinds loading then; 0 = off. GPU timestamps around every march, for finding a stutter
+; and the kinds loading then; 0 = off. GPU timestamps around every march, for finding a stutter; each step also
+; shows the CPU's time over it (as long as the GPU's: the CPU stalled there). At most 200 lines a session, the last
+; says so. The debug setting SpikeBisect (set live) narrows a translated fire's step: 1 = drawn without its card
+; textures, 2 = not drawn
 GpuSpikeLog = 0
 ; fuel shape names
  for "anchor": "fuel"

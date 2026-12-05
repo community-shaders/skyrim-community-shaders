@@ -34,7 +34,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	MaxVolumes,
 	HalfResolution,
 	Translated,
-	FuelLayout)
+	FuelLayout,
+	SpikeBisect)
 
 namespace
 {
@@ -190,6 +191,7 @@ void VolumetricFire::Sanitize()
 	s.DarkShading = Clamped(s.DarkShading, 0.0f, 3.0f, d.DarkShading);
 	s.MaxVolumes = std::clamp(s.MaxVolumes, 1, kMaxVolumesLimit);
 	s.FuelLayout = std::clamp(s.FuelLayout, 0, 1);
+	s.SpikeBisect = std::clamp(s.SpikeBisect, 0, 2);
 }
 
 void VolumetricFire::SaveSettings(json& o_json)
@@ -2738,17 +2740,26 @@ void VolumetricFire::ProbeBegin()
 					probeAnnounced = true;
 					logger::info("[VolumetricFire] GPU spike log on: a fire pass over {:.1f} ms is logged (first sample: {:.3f} ms over {} step(s))", detection.gpuSpikeLog, total, p.used - 1);
 				}
-				if (total > detection.gpuSpikeLog && spikeLines < 200) {
+				if (total > detection.gpuSpikeLog && spikeLines < kSpikeLineCap) {
 					spikeLines++;
+					// the CPU's time over the same step: as long as the GPU's = the CPU stalled there (a sync, a wait), the GPU
+					// only waited for its commands; near 0 = the GPU itself was busy (or waiting on another engine)
+					LARGE_INTEGER freq{};
+					QueryPerformanceFrequency(&freq);
+					auto cpuMs = [&](uint32_t a_i) {
+						return a_i + 1 < p.cpu.size() && freq.QuadPart ? static_cast<double>(p.cpu[a_i + 1] - p.cpu[a_i]) * 1000.0 / static_cast<double>(freq.QuadPart) : 0.0;
+					};
 					std::vector<uint32_t> order(p.used - 1);
 					std::iota(order.begin(), order.end(), 0u);
 					const size_t top = std::min<size_t>(3, order.size());
 					std::partial_sort(order.begin(), order.begin() + top, order.end(), [&](uint32_t a, uint32_t b) { return ms(a) > ms(b); });
 					std::string longest;
 					for (size_t i = 0; i < top; i++)
-						longest += std::format("{}{} {:.2f} ms", i ? "; " : "", p.labels[order[i]], ms(order[i]));
-					logger::info("[VolumetricFire] GPU spike: frame {} fire pass {:.2f} ms over {} step(s); longest: {}; kinds loading: {}", p.frame, total, p.used - 1, longest,
-						p.loading.empty() ? "none" : p.loading);
+						longest += std::format("{}{} {:.2f} ms (cpu {:.2f} ms)", i ? "; " : "", p.labels[order[i]], ms(order[i]), cpuMs(order[i]));
+					logger::info("[VolumetricFire] GPU spike: frame {} fire pass {:.2f} ms over {} step(s); longest: {}; kinds loading: {}; bisect {}", p.frame, total, p.used - 1, longest,
+						p.loading.empty() ? "none" : p.loading, settings.SpikeBisect);
+					if (spikeLines == kSpikeLineCap)
+						logger::info("[VolumetricFire] GPU spike log: {} lines, the cap - no further spike is logged until the game restarts", kSpikeLineCap);
 				}
 			}
 		}
@@ -2756,6 +2767,7 @@ void VolumetricFire::ProbeBegin()
 	p.issued = false;
 	p.used = 0;
 	p.labels.clear();
+	p.cpu.clear();
 	if (!p.disjoint) {
 		D3D11_QUERY_DESC desc{ D3D11_QUERY_TIMESTAMP_DISJOINT, 0 };
 		if (FAILED(globals::d3d::device->CreateQuery(&desc, p.disjoint.put())))
@@ -2786,6 +2798,9 @@ void VolumetricFire::ProbeStamp(std::string a_label)
 		p.stamps.push_back(std::move(query));
 	}
 	globals::d3d::context->End(p.stamps[p.used].get());
+	LARGE_INTEGER now{};
+	QueryPerformanceCounter(&now);
+	p.cpu.push_back(now.QuadPart);
 	p.labels.push_back(std::move(a_label));
 	p.used++;
 }
@@ -3245,14 +3260,31 @@ void VolumetricFire::DrawFires()
 			if (half)
 				rect = { rect.left / 2, rect.top / 2, (rect.right + 1) / 2, (rect.bottom + 1) / 2 };
 			context->RSSetScissorRects(1, &rect);
+			if (detection.gpuSpikeLog > 0.0f) {
+				// the spike log: each card texture's size and format, once
+				for (auto* srv : look) {
+					if (!srv || !textureLogged.insert(srv).second)
+						continue;
+					winrt::com_ptr<ID3D11Resource> res;
+					srv->GetResource(res.put());
+					D3D11_TEXTURE2D_DESC td{};
+					if (auto tex = res.try_as<ID3D11Texture2D>())
+						tex->GetDesc(&td);
+					logger::info("[VolumetricFire] fire {:08X}: card texture {:p} {}x{}, {} mip(s), format {}, usage {}, misc {:#x}", m.fireId, static_cast<void*>(srv), td.Width,
+						td.Height, td.MipLevels, static_cast<int>(td.Format), static_cast<int>(td.Usage), td.MiscFlags);
+				}
+			}
 			ProbeStamp(std::format("{:08X} translated {}x{}", m.fireId, rect.right - rect.left, rect.bottom - rect.top));
 			context->PSSetShader(translatedPS.get(), nullptr, 0);
 			ID3D11SamplerState* samplers[2]{ volumeSampler.get(), cardSampler.get() };
 			context->PSSetSamplers(0, 2, samplers);
 			context->PSSetShaderResources(0, 1, &depthSRV);
-			context->PSSetShaderResources(4, 4, look);
-			context->Draw(3, 0);
+			// the spike bisect: 1 the draw without the card textures (unbound: they read 0), 2 no draw
 			ID3D11ShaderResourceView* none[4]{};
+			context->PSSetShaderResources(4, 4, settings.SpikeBisect == 1 ? none : look);
+			if (settings.SpikeBisect != 2)
+				context->Draw(3, 0);
+			ProbeStamp(std::format("after {:08X}", m.fireId));
 			context->PSSetShaderResources(4, 4, none);
 			context->PSSetShader(firePS.get(), nullptr, 0);
 			drawnLastFrame++;
