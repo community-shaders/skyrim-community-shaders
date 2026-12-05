@@ -1,6 +1,7 @@
 #include "WorldCamera.h"
 
 #include "Globals.h"
+#include "Snapshot/EngineReads.h"
 
 namespace
 {
@@ -29,7 +30,7 @@ namespace
 	// Mirrors RE::BSGraphics::State::FindCameraDataCache, stepping by the full entry size.
 	CameraStateData* FindCameraDataCache(const RE::NiCamera* a_camera, bool a_useJitter)
 	{
-		auto& table = globals::game::graphicsState->GetRuntimeData().cameraDataCacheA;
+		auto& table = CS_ENGINE_READ(GraphicsState, CapturePoint, globals::game::graphicsState)->GetRuntimeData().cameraDataCacheA;
 		auto* entries = reinterpret_cast<CameraStateData*>(table.data());
 
 		for (std::uint32_t i = 0; i < table.size(); ++i) {
@@ -45,7 +46,7 @@ namespace Util
 {
 	bool GetWorldCameraData(WorldCameraData& a_out)
 	{
-		const auto* camera = RE::Main::WorldRootCamera();
+		const auto* camera = CS_ENGINE_READ(Camera, CapturePoint, RE::Main::WorldRootCamera());
 		if (!camera || !globals::game::graphicsState)
 			return false;
 
