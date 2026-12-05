@@ -11,12 +11,11 @@
 /**
 * @brief The engine's ImageSpace draws on the render graph, in graph mode (Engine::GraphMode).
 *
-* The engine's CPU side is unchanged. It picks the effects, binds targets and writes constants. At the engine's draw the draw is
-* withheld, the constants capture holds its bytes, and a CS pass that stands for the step draws through its run gate with CS's
-* HLSL for the effect. Dispatches work the same way at DispatchCSShader.
-*
-* Each engine effect step is a CS pass held by a CS stage (WorldSteps.inl, ChainSteps.inl, StartSteps.inl, MenuSteps.inl).
-* A draw with no pass is a mismatch. Effects whose vertex shader writes no SV_Position are taken with no pass.
+* Each engine effect step is a CS pass held by a CS stage (WorldSteps.cpp, ChainSteps.cpp, StartSteps.cpp, MenuSteps.cpp), which
+* draws through its run gate with CS's HLSL for the effect. A step's constants come from one of two places (StepSource.h): the
+* engine picks the effects, binds targets and writes constants, its draw or dispatch is withheld and the constants capture holds the
+* bytes; or a native step computes the rows from the game's values with no engine draw (NativeSteps, NativePost). A draw with no pass
+* is a mismatch. Effects whose vertex shader writes no SV_Position are taken with no pass.
 */
 struct ID3D11ShaderResourceView;
 
