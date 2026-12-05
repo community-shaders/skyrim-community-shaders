@@ -117,6 +117,11 @@ namespace RenderGraph::Engine::OcclusionQueries
 		*/
 		void Resolve(rhi::CommandList& a_commands, const org::RunRef& a_run, std::uint32_t a_begun, std::size_t a_declared, std::uint32_t a_first = 0,
 			std::uint32_t a_count = ~0u) const;
+		/**
+		* @brief Record time, any thread. Whether Resolve resolves the run's range: its chunk is made and its readback is among the a_declared.
+		* Otherwise Resolve marks the run unresolved, which only a recording does, so such a list must not be submitted again.
+		*/
+		bool Resolves(const org::RunRef& a_run, std::size_t a_declared) const;
 
 		/**
 		* @brief Render thread. Maps a_slots[i] to query a_first + i. A slot named by several queries answers their sum.

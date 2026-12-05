@@ -212,14 +212,16 @@ namespace DCLF::Features::Sky::SkyDraws
 			}
 
 			// The commands depend on the run through its draw list's structure (Run::Hash, the run's revision), the gates' answer and
-			// latch regions a kept recording's stable run pins. So a kept late batch keeps its list while the revision holds. The sun
-			// parts reset and resolve the run's queries, so they record every run (a key never repeated).
+			// latch regions a kept recording's stable run pins. So a kept late batch keeps its list while the revision holds.
+			// The sun parts also reset, count and resolve the run's queries. Those are indexed by the run's lease, which a stable run
+			// keeps, so the same commands serve each run. A run whose range Resolve leaves unresolved records every run (a key never
+			// repeated), because only a recording marks it unresolved.
 			static constexpr bool kRecordKeyedBySkip = true;
-			static std::uint64_t RecordKeyAtExecution(const Bindings&, const Frame& a_frame, const org::PassRecordContext& a_recording)
+			static std::uint64_t RecordKeyAtExecution(const Bindings& a_bindings, const Frame& a_frame, const org::PassRecordContext& a_recording)
 			{
 				if (!a_frame.client)
 					return 0;
-				if (IsSun(a_frame.part)) {
+				if (IsSun(a_frame.part) && (!a_frame.client->queries || !a_frame.client->queries->Resolves(a_recording.Run(), a_bindings.queryReadbacks))) {
 					static std::atomic<std::uint64_t> unique{ 0 };
 					return ~0ull - unique.fetch_add(1, std::memory_order_relaxed);
 				}

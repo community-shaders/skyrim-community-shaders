@@ -364,6 +364,11 @@ namespace RenderGraph::Engine::OcclusionQueries
 			a_commands.ResetQueries(pool, Index(a_run, a_first), count);
 	}
 
+	bool QueryRing::Resolves(const org::RunRef& a_run, std::size_t a_declared) const
+	{
+		return state->ChunkOf(a_run.lease) && State::ChunkIndex(a_run.lease) < a_declared;
+	}
+
 	void QueryRing::Resolve(rhi::CommandList& a_commands, const org::RunRef& a_run, std::uint32_t a_begun, std::size_t a_declared, std::uint32_t a_first,
 		std::uint32_t a_count) const
 	{
