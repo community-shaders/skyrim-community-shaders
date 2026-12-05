@@ -65,9 +65,15 @@ namespace RenderGraph::Frame::PostChain
 	/**
 	 * @brief The engine's jitter sequence, computed by CS: with TAA on, the next of the eight State table entries (State +0xC0 the
 	 * index, +0xC4 and +0xE4 the tables) scaled to the screen; else zero. Returns it. Outside native it also writes State +0x44 /
-	 * +0x48 and the index; native keeps it render-side (Snapshot::FrameCamera). Render thread.
+	 * +0x48 and the index (AE 1.7.104: also JitterCopy); native keeps it render-side (Snapshot::FrameCamera). Render thread.
 	 */
 	std::array<float, 2> UpdateJitter(RE::BSGraphics::State* a_state);
+
+	/**
+	 * @brief AE 1.7.104's second jitter pair, State +0x4C / +0x50, or null on other runtimes. The engine's UpdateJitter writes it
+	 * with +0x44 / +0x48 while TAA is on, and the ImageSpace geometry setup's caller (id 527784) passes it for one draw form.
+	 */
+	float* JitterCopy(RE::BSGraphics::State* a_state);
 
 	/** @brief Fills a_frame.post at Renderer::Begin. Render owner. */
 	void OnBegin(Description& a_frame);

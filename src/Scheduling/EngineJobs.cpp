@@ -721,12 +721,12 @@ namespace Scheduling::EngineJobs
 		}
 
 		/**
-		* @brief Finds the serving thread's seven lists (BSTArray of JobList*, AE 0x1431771b8, SE 0x142f26648) and list 4's shadow-culling
+		* @brief Finds the serving thread's seven lists (BSTArray of JobList*, SE 516843 / AE 403104) and list 4's shadow-culling
 		* wait. Fatal unless the array holds seven lists and list 4 has that wait exactly once, after at least one entry.
 		*/
 		void ResolveServingLists()
 		{
-			const auto at = REL::Module::get().base() + (REL::Module::IsAE() ? 0x31771B8 : 0x2F26648);
+			const auto at = REL::RelocationID(516843, 403104).address();
 			const auto* lists = *reinterpret_cast<const std::uintptr_t* const*>(at);
 			const auto count = *reinterpret_cast<const std::uint32_t*>(at + 0x10);
 			if (!lists || count != 7)

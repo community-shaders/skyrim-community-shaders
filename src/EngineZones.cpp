@@ -668,14 +668,14 @@ namespace EngineZones
 		std::array<bool, kCount> g_closesUpdate{};  // Main::Update's calls: their return closes the probe's update record
 		std::uint32_t g_timedSlots = 0;             // the stall probe slots numbered so far
 
-		// The serving thread's frame jobs (AE 1.6.1170). Each update JobListManager's serving thread runs its job lists in
+		// The serving thread's frame jobs. Each update JobListManager's serving thread runs its job lists in
 		// order. A list is an array of (function, argument) pairs that the job workers run in parallel between its barriers. The stall
 		// probe times each job by swapping its function for a timed thunk. The names come from the static table the lists were built
 		// from: (function, name) pairs, a list ending at "JobListEnd", the table at a null function.
 		namespace Jobs
 		{
-			constexpr std::uintptr_t kServingLists = 0x31771B8;  // BSTArray<JobList*>: data, capacity, size at +0x10
-			constexpr std::uintptr_t kTable = 0x2011920;
+			const REL::RelocationID kServingLists{ 516843, 403104 };  // BSTArray<JobList*>: data, capacity, size at +0x10
+			const REL::RelocationID kTable{ 508691, 380450 };
 			constexpr std::size_t kMax = 64;
 			using Fn = void (*)(void*, void*, void*, void*);
 			std::array<Fn, kMax> g_original{};
@@ -703,14 +703,14 @@ namespace EngineZones
 			/** @brief Swaps each listed job's function for its thunk, once the lists exist. Main thread, at an update's end: the jobs are idle. */
 			void Install()
 			{
-				const auto base = REL::Module::get().base();
-				const auto* lists = *reinterpret_cast<const std::uintptr_t* const*>(base + kServingLists);
-				const auto listCount = *reinterpret_cast<const std::uint32_t*>(base + kServingLists + 0x10);
+				const auto at = kServingLists.address();
+				const auto* lists = *reinterpret_cast<const std::uintptr_t* const*>(at);
+				const auto listCount = *reinterpret_cast<const std::uint32_t*>(at + 0x10);
 				if (!lists || !listCount)
 					return;
 				g_installed = true;
 				std::vector<std::pair<std::uintptr_t, const char*>> table;
-				for (auto* entry = reinterpret_cast<const std::uintptr_t*>(base + kTable); entry[0]; entry += 2)
+				for (auto* entry = reinterpret_cast<const std::uintptr_t*>(kTable.address()); entry[0]; entry += 2)
 					table.emplace_back(entry[0], reinterpret_cast<const char*>(entry[1]));
 				std::size_t thunks = 0;
 				std::uint32_t swapped = 0;

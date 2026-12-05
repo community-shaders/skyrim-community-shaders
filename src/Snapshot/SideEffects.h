@@ -14,7 +14,7 @@
 *
 * - S1: render stages 5 to 9 of the main thread's set are signalled at the update's copy group's seal, the capture's end (or at
 *   the group's end where it gates, Snapshot/CopyGroup.h), not inside the render half. "The group's end" below means that point.
-* - S2: gFrameCounter (State+0x4C) moves once per game update, at the group's end, not in Renderer::End.
+* - S2: gFrameCounter (State+0x4C, AE 1.7.104 +0x54) moves once per game update, at the group's end, not in Renderer::End.
 * - S4: the main thread's render-unsafe bit is cleared at the group's end, not after the world draw.
 * - S5: the fade enable globals come back on 20 world updates after a teleport, counted here, not in Main::Draw.
 * - S6: the actor pre-cull (kNotVisible, Actor+0x27C) is decided by a CPU frustum test here; the engine's culler is skipped.

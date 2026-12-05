@@ -1312,6 +1312,12 @@ float2 Upscaling::FrameResolutionRatio()
 	return upscaling.loaded ? float2{ upscaling.dynamicResolutionWidthRatio, upscaling.dynamicResolutionHeightRatio } : float2{ 1.0f, 1.0f };
 }
 
+namespace
+{
+	// AE 1.7.104's second jitter pair as ConfigureUpscaling found it, which PostDisplay puts back.
+	std::array<float, 2> g_jitterCopy{};
+}
+
 void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport, std::array<float, 2>& a_jitter)
 {
 	// The frame's method and quality: the adopted revision's, so the render size, the textures and the builds switch together.
@@ -1325,6 +1331,8 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport, std::array
 
 	projectionPosScaleX = a_viewport->projectionPosScaleX;
 	projectionPosScaleY = a_viewport->projectionPosScaleY;
+	if (const auto* copy = RenderGraph::Frame::PostChain::JitterCopy(a_viewport))
+		g_jitterCopy = { copy[0], copy[1] };
 
 	auto state = globals::state;
 	// The full display size: the adopted DisplaySize frame variable.
@@ -1389,6 +1397,10 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport, std::array
 	if (!Snapshot::FrameCamera::Owned()) {
 		a_viewport->projectionPosScaleX = a_jitter[0];
 		a_viewport->projectionPosScaleY = a_jitter[1];
+		if (auto* copy = RenderGraph::Frame::PostChain::JitterCopy(a_viewport)) {
+			copy[0] = a_jitter[0];
+			copy[1] = a_jitter[1];
+		}
 	}
 
 	auto& runtimeData = a_viewport->GetRuntimeData();
@@ -1538,6 +1550,10 @@ void Upscaling::PostDisplay()
 
 	viewport->projectionPosScaleX = projectionPosScaleX;
 	viewport->projectionPosScaleY = projectionPosScaleY;
+	if (auto* copy = RenderGraph::Frame::PostChain::JitterCopy(viewport)) {
+		copy[0] = g_jitterCopy[0];
+		copy[1] = g_jitterCopy[1];
+	}
 
 	auto& runtimeData = viewport->GetRuntimeData();
 

@@ -15,6 +15,7 @@
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "State.h"
+#include "Utils/Runtime.h"
 #include "Utils/VersionedRelocation.h"
 
 #include <algorithm>
@@ -249,12 +250,24 @@ namespace RenderGraph::Frame::PostChain
 			jitter = { (x + x - 1.0f) / width, (y + y - 1.0f) / height };
 		}
 		if (write) {
-			if (on)
+			if (on) {
 				*index = state.jitterIndex;
+				if (auto* copy = JitterCopy(a_state)) {
+					copy[0] = jitter[0];
+					copy[1] = jitter[1];
+				}
+			}
 			a_state->projectionPosScaleX = jitter[0];
 			a_state->projectionPosScaleY = jitter[1];
 		}
 		return jitter;
+	}
+
+	float* JitterCopy(RE::BSGraphics::State* a_state)
+	{
+		if (!a_state || Util::Runtime::Running() != Util::Runtime::Game::Ae17104)
+			return nullptr;
+		return reinterpret_cast<float*>(reinterpret_cast<std::byte*>(a_state) + 0x4C);
 	}
 
 	PostFields Read()
