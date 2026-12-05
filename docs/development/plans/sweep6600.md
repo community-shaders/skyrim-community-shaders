@@ -137,8 +137,8 @@ nothing to remove. The stage cache now holds only `pipelines-vulkan.dev194e143e1
 Guest now completes the whole sweep on the RX 6600: the upscalers (DLSS falls back to FSR as in every mode, FSR, XeSS, TAA),
 the walk, the journal, the CS menu, the resize to 1280x720 and back, Physical Sky's volumetric clouds toward the sun, the river
 and Dragonsreach. No device loss and no fault in either guest run, so the sweep-1 guest fault (defect 2) is gone with 444.
-Native Vulkan after decisions 438-444 shows no regression: same shots, no device loss, both device files stayed warm across the
-native-guest-native order (native loaded 4835 entries, guest 6745, neither evicted the other).
+Native Vulkan after decisions 438-444 shows no regression: same shots, no device loss, both device files stayed warm: each
+mode loaded and saved only its own file (native 4835 entries, guest 6745, 0 left out), so neither evicts the other.
 
 Shots, by eye against d3d11: native Vulkan and guest match in every step (lighting, sky and sun disc, cloud cover, lens
 ghosts, water, interior). Differences are scene state only: NPC positions (a courtier in Dragonsreach), and the river shot's
