@@ -18,6 +18,7 @@
 #include "RenderGraph/RunGate.h"
 #include "RenderGraph/ShaderBindings.h"
 #include "Snapshot/Publication.h"
+#include "State.h"
 #include "Utils/Game.h"
 #if defined(ORG_MODULE_SERVICES_HAS_DXC)
 #	include "RenderGraph/ProgramBuild.h"
@@ -351,6 +352,9 @@ namespace
 
 		// Aliasable, made for this registration.
 		Texture workingDepth, normal, radiance, radianceTemp, accumScratch, yBlurInput, coCgBlurInput;
+		// The mips the size holds, and one-texel targets for the prefilter writes past them, made only when that is under kMips.
+		std::uint32_t mips = kMips;
+		Texture workingDepthPad, normalPad, radiancePad;
 		// Read by the next frame's disocclusion pass.
 		const GraphResources::Texture2D *accum = nullptr, *prevGeo = nullptr, *ao = nullptr, *y = nullptr, *coCg = nullptr, *spec = nullptr;
 		// Written by the disocclusion pass and, below full resolution, by the upsample.
@@ -360,7 +364,7 @@ namespace
 
 		std::vector<const Texture*> Transients() const
 		{
-			return { &workingDepth, &normal, &radiance, &radianceTemp, &accumScratch, &yBlurInput, &coCgBlurInput };
+			return { &workingDepth, &normal, &radiance, &radianceTemp, &accumScratch, &yBlurInput, &coCgBlurInput, &workingDepthPad, &normalPad, &radiancePad };
 		}
 
 		/** @brief The published outputs the composite reads. */
@@ -374,11 +378,16 @@ namespace
 	Bind Srv(const GraphResources::Texture2D* a_texture) { return a_texture ? Bind::Srv(*a_texture) : Bind::Unused(); }
 	Bind Uav(const GraphResources::Texture2D* a_texture) { return a_texture ? Bind::Uav(*a_texture) : Bind::Unused(); }
 
-	std::vector<Bind> UavMips(const GraphResources::Texture2D* a_texture)
+	/** @brief The kMips prefilter outputs. Mips past a_mips write a_pad, whose writes are discarded out of bounds. */
+	std::vector<Bind> UavMips(const GraphResources::Texture2D* a_texture, const GraphResources::Texture2D* a_pad, std::uint32_t a_mips)
 	{
 		std::vector<Bind> mips;
-		for (std::uint32_t mip = 0; mip < kMips; ++mip)
-			mips.push_back(a_texture ? Bind::Uav(*a_texture, mip) : Bind::Unused());
+		for (std::uint32_t mip = 0; mip < kMips; ++mip) {
+			if (!a_texture)
+				mips.push_back(Bind::Unused());
+			else
+				mips.push_back(mip < a_mips ? Bind::Uav(*a_texture, mip) : Bind::Uav(*a_pad));
+		}
 		return mips;
 	}
 
@@ -396,7 +405,7 @@ namespace
 		switch (a_step) {
 		case kPrefilterDepths:
 			add({ Srv(in.depth) });
-			add(UavMips(s.workingDepth.get()));
+			add(UavMips(s.workingDepth.get(), s.workingDepthPad.get(), s.mips));
 			break;
 		case kRadianceDisocc:
 			// The scene depth masks the sky out of the radiance.
@@ -407,11 +416,11 @@ namespace
 			break;
 		case kPrefilterRadiance:
 			add({ Srv(s.radianceTemp.get()) });
-			add(UavMips(s.radiance.get()));
+			add(UavMips(s.radiance.get(), s.radiancePad.get(), s.mips));
 			break;
 		case kPrefilterNormal:
 			add({ Srv(in.normalRoughness) });
-			add(UavMips(s.normal.get()));
+			add(UavMips(s.normal.get(), s.normalPad.get(), s.mips));
 			break;
 		case kGi:
 			add({ Srv(s.workingDepth.get()), Srv(in.normalRoughness), Srv(s.radiance.get()), Srv(in.noise), Srv(s.accumScratch.get()),
@@ -463,6 +472,8 @@ struct ORGScreenSpaceGI::Impl
 	FrameAnchors::Texture noise;
 	// Deferred's forward colour target, once a world frame's StartDeferred captured it. The key reads it.
 	Frame::Observed<std::uint32_t> forwardMain{ "ScreenSpaceGI.ForwardMain" };
+	// The snapshot's map menu is open over a flat world map. SSGI is off while it is.
+	Frame::Observed<bool> flatWorldMap{ "ScreenSpaceGI.FlatWorldMap" };
 	// Set by the first Prepass.
 	bool frameReady = false;
 
@@ -473,7 +484,8 @@ struct ORGScreenSpaceGI::Impl
 		const auto config = Config::For(a_in);
 		// Off, or no inputs yet: no client (the anchors take none without passes), and the outputs read their zero birth.
 		const auto* seenMain = forwardMain.Get(a_in);
-		if (!config.enabled || !seenMain)
+		const auto* flatMap = flatWorldMap.Get(a_in);
+		if (!config.enabled || !seenMain || (flatMap && *flatMap))
 			return std::nullopt;
 		auto inputs = InputsWith(noise, *seenMain);
 		if (!inputs)
@@ -514,10 +526,19 @@ struct ORGScreenSpaceGI::Impl
 				state->specScratch = scratch[kSpecular].Get();
 			}
 			const auto& size = a_shape.size;
-			state->workingDepth = MakeTransient(DXGI_FORMAT_R16_FLOAT, kMips, "SSGI::WorkingDepth", size);
-			state->normal = MakeTransient(DXGI_FORMAT_R8G8_UNORM, kMips, "SSGI::Normal", size);
+			// A minimized window can shrink the display below kMips levels.
+			state->mips = Util::MipChainLength(size.width, size.height, kMips);
+			state->workingDepth = MakeTransient(DXGI_FORMAT_R16_FLOAT, state->mips, "SSGI::WorkingDepth", size);
+			state->normal = MakeTransient(DXGI_FORMAT_R8G8_UNORM, state->mips, "SSGI::Normal", size);
 			if (config.gi)
-				state->radiance = MakeTransient(DXGI_FORMAT_R11G11B10_FLOAT, kMips, "SSGI::Radiance", size);
+				state->radiance = MakeTransient(DXGI_FORMAT_R11G11B10_FLOAT, state->mips, "SSGI::Radiance", size);
+			if (state->mips < kMips) {
+				const Vars::Extent2D texel{ 1, 1 };
+				state->workingDepthPad = MakeTransient(DXGI_FORMAT_R16_FLOAT, 1, "SSGI::WorkingDepthPad", texel);
+				state->normalPad = MakeTransient(DXGI_FORMAT_R8G8_UNORM, 1, "SSGI::NormalPad", texel);
+				if (config.gi)
+					state->radiancePad = MakeTransient(DXGI_FORMAT_R11G11B10_FLOAT, 1, "SSGI::RadiancePad", texel);
+			}
 			state->radianceTemp = MakeTransient(DXGI_FORMAT_R11G11B10_FLOAT, 1, "SSGI::RadianceTemp", size);
 			state->accumScratch = MakeTransient(DXGI_FORMAT_R8_UNORM, 1, "SSGI::AccumFramesScratch", size);
 			if (config.blur) {
@@ -699,7 +720,7 @@ bool ORGScreenSpaceGI::Setup(const D3D11_TEXTURE2D_DESC& a_main)
 		auto* self = next.get();
 		next->client = Frame::DeclareClient<Shape>(kClientId,
 			DependsOn(Vars::DisplaySize(), s.Enabled, s.EnableGI, s.EnableExperimentalSpecularGI, s.ResolutionMode, s.EnableTemporalDenoiser, s.EnableBlur,
-				next->forwardMain.Var()),
+				next->forwardMain.Var(), next->flatWorldMap.Var()),
 			[self](const Frame::Inputs& a_in) { return self->KeyFor(a_in); },
 			[self](const Shape& a_shape, FrameAnchors::ClientDesc& a_client) { return self->MakeClient(a_shape, a_client); });
 		// The composite reads them by id, ordered after the chain. Published once: readers follow their versions.
@@ -723,7 +744,13 @@ void ORGScreenSpaceGI::Prepass()
 	// A loading screen or shader reload asked for a history reset: the next revision makes new versions of the history, born zero.
 	auto& feature = globals::features::screenSpaceGI;
 	// A camera cut or a load in the snapshots since the last render resets the history too (native).
-	if (feature.queuedResetHistory.exchange(false) || Snapshot::HistoryBreak())
+	bool reset = feature.queuedResetHistory.exchange(false) || Snapshot::HistoryBreak();
+	// Opening a flat world map turns SSGI off, and its reset makes the outputs zero, as the D3D11 path clears them.
+	const auto& snapshot = Snapshot::Current();
+	const bool flatMap = snapshot && snapshot->menus.map && globals::state->flatWorldMapLoaded;
+	if (impl->flatWorldMap.Observe(flatMap) && flatMap)
+		reset = true;
+	if (reset)
 		feature.historyResets = feature.historyResets.Get() + 1u;
 	// The engine's slots and the noise texture are stable for the session.
 	// Deferred names its forward target in StartDeferred; kFRAMEBUFFER (0) means no world frame captured one yet.
