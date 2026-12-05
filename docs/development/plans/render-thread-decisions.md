@@ -3404,3 +3404,12 @@ pushes until the user is back.
      _notes/rt17104-tools); not run on 1.7.104. Left: raw struct offsets with no per-runtime value (ImageSpaceManager,
      PlayerCharacter). Lead: native-vulkan quick on 1.6.1170 unchanged. Merge 4a2cd4a67 (blood splatter: epiwindow's
      RequireSkippingCall with rt17104's ScreenSplatterSite). Merge check (compile-only): build, non-unity build.
+431. **Simulation lane on AE 1.7.104** (lead lane17104; user: enable the lane on 1.7.104). The lane is gated on SE 1.5.97, AE
+     1.6.1170 and AE 1.7.104 (Util::Runtime::Gate kAll). 1.7.104's garbage job (AE 39077) wraps the same three calls with a set
+     and put-back of the calling thread's render-unsafe bit (TLS +0x688), as 1.6.1170's other jobs already do; the lane runs
+     or skips the whole function and only the main thread clears its own bit, so the ordering holds unchanged. Job lists
+     differ by one IO update sync barrier in list 4 (the join already runs VM render-safe then IO). Main::Update's sites from
+     +0x2D6 move by +0x12 (InMainUpdate(se, ae, ae17) via VersionedRelocation::Select); PlayerCharacter's queued move and jail
+     flag move by +8; Precision's Main::Update call is at +0xC38. Everything else the lane and Physics read is unchanged
+     (plans/lane17104.md). Code comparison only (capstone; 1.7.104 was not in the Ghidra session). Lead: AE 1.6.1170
+     native-vulkan quick unchanged. Merge 10015c5af. Merge check (compile-only): build, non-unity build.
