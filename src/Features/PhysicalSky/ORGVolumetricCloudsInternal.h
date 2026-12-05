@@ -178,6 +178,7 @@ namespace ORGVolumetricCloudsDetail
 		LightningQuery,
 		LightningComposite,
 		LightningCubeComposite,
+		CubeUpper,
 		Count
 	};
 	inline constexpr auto kCloudProgramCount = static_cast<std::size_t>(CloudProgram::Count);
@@ -248,6 +249,7 @@ namespace ORGVolumetricCloudsDetail
 		kCubeVoxel,
 		kCubeVolcanic,
 		kCube,
+		kCubeUpper,  // after whichever trace ran
 		kCubeReproject,
 		kLightningCube,
 		kHistories,
@@ -316,6 +318,23 @@ namespace ORGVolumetricCloudsDetail
 		}
 	};
 
+	/**
+	* @brief What the last shadow volume march was made from, as PhysicalSky::ShadowVolumeKey with the march's gate entry in place
+	* of its shader. A change means the kept raw volume is for another place or direction.
+	*/
+	struct ShadowVolumeKey
+	{
+		std::int64_t cellX = INT64_MIN;
+		std::int64_t cellY = INT64_MIN;
+		std::uint32_t axis = UINT32_MAX;
+		float bottom = 0.f;
+		float top = 0.f;
+		float range = 0.f;
+		std::uint32_t entry = UINT32_MAX;
+
+		bool operator==(const ShadowVolumeKey&) const = default;
+	};
+
 	/** @brief The client's key: what the last Stage found, and the screen targets' extent the copies bake in. */
 	struct CloudClientKey
 	{
@@ -379,6 +398,7 @@ struct ORGVolumetricClouds::Impl
 	org::OwnedDescriptorBinding tileable;
 	std::shared_ptr<org::RunReadback> readback;
 	std::unique_ptr<GraphResources::StructuredBuffer> candidates;
+	std::unique_ptr<GraphResources::StructuredBuffer> reflectionLower;  // the cube trace's low layer, read by the upper pass
 
 	// The null descriptor, for what D3D11 leaves unbound: it reads zero, as an unbound register does.
 	std::uint32_t nullIndex = DCLF::GpuTextures::kInvalid;
@@ -400,6 +420,10 @@ struct ORGVolumetricClouds::Impl
 		std::vector<std::pair<std::uint32_t, std::array<std::uint32_t, 3>>> dispatches;
 		bool boundary = false;
 		bool query = false;
+		// The shadow volume march. Commit opens it every other run, or whenever the key changed or the history restarted.
+		std::optional<std::pair<std::uint32_t, std::array<std::uint32_t, 3>>> shadowMarch;
+		ShadowVolumeKey shadowKey;
+		bool shadowRebuild = false;
 	};
 	std::optional<Pending> pending;
 	std::uint64_t pendingFrame = UINT64_MAX;  // the render frame (FrameClock) Stage staged pending for
@@ -413,6 +437,8 @@ struct ORGVolumetricClouds::Impl
 	std::uint64_t middleCommits = 0;          // the middle weather map's updates committed when the bounds were last asked for
 	std::uint64_t ndfCommits = 0;             // the same for the NDF maps and the noise LUTs the height bounds read
 	FrameAnchors::Texture voxelLightingTarget;  // the voxel lighting cache the adopted registration binds, when PlanLighting last ran
+	ShadowVolumeKey shadowKey;                  // what the raw shadow volume was last marched from
+	bool shadowMarchedLastRun = false;
 
 	void Open(Pending& a_pending, std::uint32_t a_entry, std::uint32_t a_x, std::uint32_t a_y = 1, std::uint32_t a_z = 1)
 	{
@@ -442,6 +468,16 @@ struct ORGVolumetricClouds::Impl
 		if (neutral) {
 			gate->OpenDispatch(kNeutral, 1);
 			neutralCommitted = true;
+		}
+		// Half-rate march. The resample blends the kept raw volume in slowly, so reusing it for one run is invisible.
+		if (frame.shadowMarch) {
+			const bool march = neutral || frame.shadowRebuild || frame.shadowKey != shadowKey || !shadowMarchedLastRun;
+			shadowMarchedLastRun = march;
+			if (march) {
+				const auto& [entry, groups] = *frame.shadowMarch;
+				gate->OpenDispatch(entry, groups[0], groups[1], groups[2]);
+				shadowKey = frame.shadowKey;
+			}
 		}
 		// The bound screen versions this run writes. OutputsWritten reads them once it was submitted.
 		const auto& adopted = RenderGraph::Frame::Revision::Adopted();

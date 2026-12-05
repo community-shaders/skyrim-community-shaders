@@ -51,6 +51,7 @@ namespace
 		decltype(Impl::samplerTr)& samplerTr = impl.samplerTr;
 		decltype(Impl::samplerSv)& samplerSv = impl.samplerSv;
 		decltype(Impl::candidates)& candidates = impl.candidates;
+		decltype(Impl::reflectionLower)& reflectionLower = impl.reflectionLower;
 		decltype(Impl::readback)& readback = impl.readback;
 		decltype(Impl::latch)& latch = impl.latch;
 
@@ -577,17 +578,20 @@ void CloudPassBuilder::DeclareReprojectionAndFilter(CloudTable& main)
 
 void CloudPassBuilder::DeclareCubemap(const CloudTable& main)
 {
-	// The cubemap: trace, reprojection from the cube histories, the lightning reflection.
+	// The cubemap: the low layer trace, the upper layers, reprojection from the cube histories, the lightning reflection.
 	{
 		CloudTable cube = main;
 		cube.Set(Slot::TexCloudBoundary, null);
 		cube.Set(Slot::TexCloudHeightBoundsTiles, Bind::Srv(heightTiles));
+		// Every variant writes the low layer to the buffer, then the upper pass reads it and writes the trace targets.
 		const auto trace = std::initializer_list<std::pair<Slot, Bind>>{ { Slot::RWTexCubeTr, Bind::UavArray(cubeTraceTr) },
 			{ Slot::RWTexCubeLum, Bind::UavArray(cubeTraceLum) }, { Slot::RWTexCubeAux, Bind::UavArray(cubeTraceAux) },
-			{ Slot::RWLightningCubeMask, Bind::UavArray(lightningCubeTrace) }, { Slot::RWCubeStormMotion, Bind::UavArray(cubeStormMotion) } };
+			{ Slot::RWLightningCubeMask, Bind::UavArray(lightningCubeTrace) }, { Slot::RWCubeStormMotion, Bind::UavArray(cubeStormMotion) },
+			{ Slot::RWCloudReflectionLower, Bind::Uav(*reflectionLower) } };
 		dispatch("cube.voxel", CloudProgram::CubeVoxel, kCubeVoxel, cube.With(trace));
 		dispatch("cube.volcanic", CloudProgram::CubeVolcanic, kCubeVolcanic, cube.With(trace));
 		dispatch("cube", CloudProgram::Cube, kCube, cube.With(trace));
+		dispatch("cube.upper", CloudProgram::CubeUpper, kCubeUpper, cube.With(trace));
 		CloudTable reproject = main;
 		reproject.Set(Slot::TexCloudBoundary, null);
 		reproject.Set(Slot::TexCubeHistoryTr, srvCube(cubeHistoryTr));
@@ -670,6 +674,8 @@ bool ORGVolumetricClouds::Impl::Make(const PhysicalSky& a_feature, const CloudCl
 			screen.twin->Register(a_graph);
 		if (state->candidates)
 			state->candidates->Register(a_graph);
+		if (state->reflectionLower)
+			state->reflectionLower->Register(a_graph);
 	};
 	a_client.active = [state = a_self] { return state->Active(); };
 	a_client.commit = [state = a_self](const FrameAnchors::Point&) { state->Commit(); };

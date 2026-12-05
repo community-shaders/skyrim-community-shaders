@@ -132,6 +132,7 @@ namespace
 			{ L"findLightningSource", { L"CLOUD_VOXELS" } },
 			{ L"compositeLightning", { L"CLOUD_VOXELS" } },
 			{ L"compositeLightningCube", { L"CLOUD_VOXELS" } },
+			{ L"renderCubemapUpper", { L"CLOUD_REFLECTION" } },
 		} };
 		return descs;
 	}
@@ -288,13 +289,22 @@ void ORGVolumetricClouds::Setup(const PhysicalSky& a_feature)
 	// Written by the query and read back on later runs, so it keeps its contents.
 	next->candidates = std::make_unique<GraphResources::StructuredBuffer>(candidates, SkyLightning::kCandidates, "PhysicalSky::LightningCandidates",
 		GraphResources::Options{ .lifetime = GraphResources::Lifetime::History });
+	// Written by the cube trace and read by the upper pass right after it, so transient.
+	constexpr UINT kCubeTraceTexels = (PhysicalSky::kVolCubeSize / 4u) * (PhysicalSky::kVolCubeSize / 4u) * 6u;
+	D3D11_BUFFER_DESC lower{};
+	lower.ByteWidth = kCubeTraceTexels * sizeof(PhysicalSky::CloudReflectionLayer);
+	lower.Usage = D3D11_USAGE_DEFAULT;
+	lower.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+	lower.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+	lower.StructureByteStride = sizeof(PhysicalSky::CloudReflectionLayer);
+	next->reflectionLower = std::make_unique<GraphResources::StructuredBuffer>(lower, kCubeTraceTexels, "PhysicalSky::CloudReflectionLower");
 	if (a_feature.sampTileable) {
 		D3D11_SAMPLER_DESC sampler{};
 		a_feature.sampTileable->GetDesc(&sampler);
 		next->tileable = ShaderBindings::CreateSamplerFromD3D11(sampler);
 	}
-	if (!next->readback || !*next->candidates || !next->tileable)
-		Fatal("the readback, candidates buffer or tileable sampler could not be made");
+	if (!next->readback || !*next->candidates || !*next->reflectionLower || !next->tileable)
+		Fatal("the readback, candidates buffer, reflection buffer or tileable sampler could not be made");
 	// On the sky's and the clouds' toggles and the display size, with the inputs the last Stage found.
 	using namespace RenderGraph::Frame;
 	const auto& settings = a_feature.settings;
@@ -532,15 +542,31 @@ void CloudFrameStager::StageShadowVolume()
 		                            c.stormCount == 0u  ? (serialColumns ? kShadowColumns : kShadowWeather) :
 		                            volcanic            ? kShadowVolcanic :
 		                                                  kShadowVolume;
+		std::array<std::uint32_t, 3> groups{};
 		if (serialColumns) {
 			const std::uint32_t columnsY = horizontal ? D : H;
-			state.Open(frame, entry, (W + 7u) / 8u, (columnsY + 7u) / 8u);
+			groups = { (W + 7u) / 8u, (columnsY + 7u) / 8u, 1u };
 		} else if (horizontal) {
-			state.Open(frame, entry, W, D);
+			groups = { W, D, 1u };
 		} else {
 			constexpr std::uint32_t columnsPerGroup = W / D;
-			state.Open(frame, entry, W / columnsPerGroup, H);
+			groups = { W / columnsPerGroup, H, 1u };
 		}
+		// Commit opens the march at half rate. A new place, direction, range or variant marches at once.
+		const float cellSize = shadowRangeGu / W;  // Mirrors CloudShadowVolume::GridCenter (W == H)
+		static_assert(W == H);
+		frame.shadowMarch.emplace(entry, groups);
+		frame.shadowKey = {
+			.cellX = static_cast<std::int64_t>(std::floor(a_frame.camera.x / cellSize)),
+			.cellY = static_cast<std::int64_t>(std::floor(a_frame.camera.y / cellSize)),
+			// Same x, then y, then z tie-break as renderShadowColumns and renderShadowVolume.
+			.axis = std::abs(ray.x) == largest ? 0u : (std::abs(ray.y) == largest ? 1u : 2u),
+			.bottom = c.shadowVolumeBottom,
+			.top = c.shadowVolumeTop,
+			.range = shadowRangeGu,
+			.entry = entry,
+		};
+		frame.shadowRebuild = !f.volMainHistoryValid;
 		state.Open(frame, kShadowHistoryCopy, 1);
 		state.Open(frame, kShadowResample, (W + 7u) / 8u, (H + 7u) / 8u, (D + 3u) / 4u);
 		const std::uint32_t mean = a_frame.voxelActive ? kShadowMeanVoxel : (c.stormCount == 0u ? kShadowMeanWeather : (volcanic ? kShadowMeanVolcanic : kShadowMean));
@@ -713,6 +739,7 @@ void CloudFrameStager::StageCompositeAndCube()
 	if (!mapMenu && f.cbData.lightningColorIntensity.w > 0.f)
 		state.Open(frame, kLightningComposite, (a_frame.renderW + 7u) / 8u, (a_frame.renderH + 7u) / 8u);
 	state.Open(frame, a_frame.voxelActive ? kCubeVoxel : (volcanic ? kCubeVolcanic : kCube), PhysicalSky::kVolCubeSize / 4u, PhysicalSky::kVolCubeSize / 4u, 6);
+	state.Open(frame, kCubeUpper, PhysicalSky::kVolCubeSize / 4u, PhysicalSky::kVolCubeSize / 4u, 6);
 	state.Open(frame, kCubeReproject, (PhysicalSky::kVolCubeSize + 7u) >> 3, (PhysicalSky::kVolCubeSize + 7u) >> 3, 6);
 	if (f.lightning.HasSource())
 		state.Open(frame, kLightningCube, (PhysicalSky::kVolCubeSize + 7u) / 8u, (PhysicalSky::kVolCubeSize + 7u) / 8u, 6);

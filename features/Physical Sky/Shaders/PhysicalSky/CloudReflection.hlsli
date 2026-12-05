@@ -19,7 +19,7 @@ struct CloudReflectionLayer
 	float2 lightning;
 	float transmission;
 };
-RWStructuredBuffer<CloudReflectionLayer> RWCloudReflectionLower : register(u4);
+ORG_HEADER_UAV(RWStructuredBuffer<CloudReflectionLayer>, RWCloudReflectionLower, 4)
 
 // Both layers use the same ordered reduction and shared-memory storage.
 // Direct and forward transport retain their own transmission coefficients.
