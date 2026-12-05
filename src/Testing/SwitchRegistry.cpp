@@ -40,6 +40,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "BASICRHI_PAD_LISTS" },
 			{ .name = "BASICRHI_RELEASE_COMMAND_MEMORY" },
 			{ .name = "BASICRHI_SPLIT_SUBMITS" },
+			{ .name = "BASICRHI_UNBOUND_HEAPS_CHECK", .key = "org.unbound_heaps_check", .type = Int, .defaultValue = "0", .description = "1: Vulkan descriptor-buffer model: log a draw or dispatch on a list with no descriptor heaps set since it began, an ExecuteCommands or generated commands (the first 16, with the pass)" },
 			{ .name = "BASICRHI_VK_BINDING" },
 			{ .name = "BASICRHI_VK_CRASH_MARKERS" },
 			{ .name = "BASICRHI_VK_DUMP_ISA" },
