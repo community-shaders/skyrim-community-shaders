@@ -3424,3 +3424,18 @@ pushes until the user is back.
      PostChain::UpdateJitter writes it, Upscaling writes its jitter there and restores it in PostDisplay (which draws read it
      is unknown). Code comparison only. Lead: AE 1.6.1170 native-vulkan quick (EngineJobs found its lists by id). Merge ec8d006d7.
      Merge check (compile-only): build, non-unity build.
+433. **Every chainable hook site chains or skips** (lead chain2; user: anything that can be made chainable should be).
+     CodeCheck::RequireSkippingCall: a thunk that skips (or always replaces) its call accepts the engine's function or another
+     plugin's hook, logs a hook once per site and calls through it whenever CS calls on; NoteSkippedTarget/Entry/BranchesIn log
+     hooks on replaced entries and inside jumped-over code. DCLF HookSites: RequireSkippingCall/Jump/Slot/Entry and
+     RequireChainedCall/Jump replace RequireCallTo/JumpTo/Slot/Entry. Converted: DCLF pass capture (slot and 20 group
+     insertions), primary cull slots, scene list clears, fades, room visibility (now one thunk per site; a shared func would
+     have called one site's hook from all three), reflection LOD roots, local and sun shadow culls, the precipitation mask,
+     load hold; native StealthLights, SideEffects, RenderScene, WaterEffects, FaceTint (NOPs and the RenderWaterEffects jump
+     became no-op call thunks); EngineJobs (Begin, inline run, JobThread init call through; dispatch and runs skip). Code reads
+     became Address Library ids (stage manager global, Renderer::End's timers and frame flag, CreateTriShape), checked on SE,
+     AE and AE 1.7.104. Still fatal (chainhooks.md): inline rewrites of indirect virtual/D3D calls, EngineJobs' job call,
+     SideEffects' frame counter inc and fade count jne, the first byte of jumped-over blocks, the lane patches from 428.
+     CS_TEST_CHAIN_HOOK covers one site of each kind. Lead: native-vulkan and guest quick with the test hook. Merge d134645c2.
+     Merge check: build, non-unity build, native-vulkan quick with cs.test_chain_hook (hooks chained and skipped, logged);
+     passed. Also cs-test keeps the shader cache of a run the harness stopped (72cd0e8cb).
