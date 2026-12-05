@@ -3607,3 +3607,10 @@ pushes until the user is back.
      (old head drawn, no visible gap; guest drops the new head's engine draws). No hold change (the mod decides the timing). User
      to choose: let first-frame features switch in under the hold, or make DCLF's recordings depend only on the versions each epoch
      reads. Diagnostic patch kept outside git (_notes/phdiag.patch). Merge e10967e6f.
+
+450. **Guest cold pipelines as fast as native on AMD** (lead guestpso). Guest's 3.5x cold pipeline cost came from capture
+     names under DXVK_DEBUG=hang: BasicRHI renamed every labelled stage whenever debug utils were on, so the binary store
+     shared no entries and the driver reused no compiled stages. Stages are now renamed only when Nsight or RenderDoc is
+     loaded (BasicRHI 3d88a38). RX 6600 guest cold step 661 s to 164 s (native 160 s); binary file 297 MB to 172 MB.
+     Robustness (Vulkan 1.4 pipelineRobustness on DXVK's device, 739 s) and GPL off (820 s) ruled out by measurement. Merge
+     a41328408.
