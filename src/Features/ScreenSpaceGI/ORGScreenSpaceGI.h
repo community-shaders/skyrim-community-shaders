@@ -15,7 +15,7 @@
 * are declared on the display size and the settings that make them exist, one texel while they do not; the programs on the
 * define settings; the client on the shape settings, with the transients made at each registration. The composite's inputs
 * are four published slots, exported to D3D11, which read zero while SSGI is off. A history reset is a gated clear the commit
-* opens: on a loading screen, a new version, or a new configuration or size.
+* opens: on a loading screen, a new version, a new configuration or size, or opening a flat world map (which turns SSGI off).
 * In graph mode any failure is fatal. Render thread throughout. Free of ORG/Vulkan includes.
 */
 class ORGScreenSpaceGI : public RenderGraph::Port<ORGScreenSpaceGI>
