@@ -13,6 +13,9 @@ ORG_HEADER_SRV(Texture2D<float4>, TexMediumCloudDepth, 41)
 #elif defined(DCLF_BINDLESS)
 // DCLF's pixel object rows hold t116, so its draws read the cloud depth at t105.
 Texture2D<float4> TexMediumCloudDepth : register(t105);
+#elif defined(CS_ORG_BINDLESS) && defined(ORG_HEADER_RESOURCES)
+// An ORG engine draw family reads it by the handle its includer declares (Common/PhysicalSkyOrgHandles.hlsli).
+ORG_HEADER_SRV(Texture2D<float4>, TexMediumCloudDepth, 116)
 #else
 Texture2D<float4> TexMediumCloudDepth : register(t116);
 #endif

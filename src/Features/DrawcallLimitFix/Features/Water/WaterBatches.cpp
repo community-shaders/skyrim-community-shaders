@@ -131,7 +131,7 @@ namespace DCLF::Features::Water
 				return result == Family::InputResult::Graph;
 			};
 			std::string why;
-			if (!Integrations::PhysicalSky::ResolveOrgHandles(a_run.physSky, a_run.owners, readPhysSky, why)) {
+			if (!Integrations::PhysicalSky::ResolveOrgHandles(a_run.physSky, a_run.owners, readPhysSky, why, false, true)) {
 				Refusals().Report(std::format("a {} batch", NameOf(a_view)), why);
 				return false;
 			}
