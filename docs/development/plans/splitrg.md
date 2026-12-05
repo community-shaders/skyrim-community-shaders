@@ -92,9 +92,9 @@ list. Pure refactor: no behaviour change.
 
 ## Evidence
 
-- Opt (unity) build and link: see the commit and report.
-- Every new and changed .cpp compiled alone in `build\NoUnity`: no warnings of their own.
-- One native-vulkan+quick smoke run at the end.
+- Opt (unity) build and link: clean.
+- All 40 new and changed .cpp compiled alone in `build\NoUnity`: no errors or warnings of their own.
+- No game run (user direction: compile check only).
 
 ## What is left
 
