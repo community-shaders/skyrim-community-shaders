@@ -69,7 +69,7 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 			FrameAnchors::Texture depth;
 			// Fixed at setup, so a new Publish needs no new client.
 			Family::PublishedInputs inputs;
-			// The draws each commit committed. The pass may record on the submission thread after the render thread published the next run.
+			// The draws each commit committed. The pass may record after the render thread published the next run (guest: in DXVK's stream).
 			::RenderGraph::RunSlots<Run> runs;
 			std::shared_ptr<const Run> committed;
 			std::uint64_t committedFrame = UINT64_MAX;

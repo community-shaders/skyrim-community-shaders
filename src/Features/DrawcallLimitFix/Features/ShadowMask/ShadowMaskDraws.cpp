@@ -163,13 +163,15 @@ namespace DCLF::Features::ShadowMask::ShadowMaskDraws
 				const auto shared = SharedConstants::Index(a_recording, a_bindings.shared);
 				const org::RunRef latchRun = a_recording.Run();
 				const RasterProgram::Colour colour{ .view = &a_bindings.target };
+				// Consecutive draws into the same target share one rendering pass.
+				RasterProgram::PassRun passes(a_recording);
 				for (std::uint32_t i = 0; i < runRef->draws.size(); ++i) {
 					const auto& draw = runRef->draws[i];
 					if (!draw.program)
 						continue;
 					const auto& program = *static_cast<const RasterProgram*>(draw.program.get());
 					const ShadowMaskBlock block{ shared, ShaderBindings::LatchOf(*c.latch, latchRun, i * kDrawStride) };
-					program.Draw(a_recording, { .colours = std::span<const RasterProgram::Colour>(&colour, 1),
+					program.Draw(passes, { .colours = std::span<const RasterProgram::Colour>(&colour, 1),
 												  .viewport = { .x = draw.viewport.rect[0], .y = draw.viewport.rect[1], .width = draw.viewport.rect[2], .height = draw.viewport.rect[3], .minDepth = draw.viewport.depthRange[0], .maxDepth = draw.viewport.depthRange[1] },
 												  .constants = ShaderBindings::Data(block),
 												  .debugName = "ShadowMask",
