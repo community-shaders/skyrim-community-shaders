@@ -63,8 +63,8 @@ public:
 		float RainVisibilityDay = 64.0f;   ///< Opacity gain on each near drop with the sun up; 1 is a drop's physical share of the pixels it crosses
 		float RainVisibilityNight = 9.0f;  ///< Opacity gain with the sun down, where a dark backdrop lets fainter drops show
 		int DropDensity = 8;               ///< Copies of the engine's rain volume drawn at kReferenceRainRate, the engine's own included
-		float ShellVisibility = 6.0f;      ///< Opacity gain on each streak in the rain shells; 1 is physical
-		float ShellDensity = 0.5f;         ///< Share of real rain's drop count the rain shells draw
+		float ShellVisibility = 4.5f;      ///< Opacity gain on each streak in the rain shells; 1 is physical
+		float ShellDensity = 0.35f;        ///< Share of real rain's drop count the rain shells draw
 	} settings;
 
 	/** @brief Feature buffer data, matching RainRefractionSettings in SharedData.hlsli; Enable is cleared when the raindrop texture or blend state is missing. */
@@ -133,7 +133,7 @@ private:
 	void EnsureLayerShaders();
 
 	// Rain shells. Mirrors RainLayers::ShellCount and RainLayers::Segments in RainRefraction/Layers.hlsl.
-	static constexpr UINT kLayerShellCount = 3;
+	static constexpr UINT kLayerShellCount = 2;
 	static constexpr UINT kLayerSegments = 64;
 	static constexpr UINT kLayerSceneDepthSlot = 4;  ///< Mirrors TexSceneDepth in RainRefraction/Layers.hlsl
 	winrt::com_ptr<ID3D11VertexShader> layersVS;
