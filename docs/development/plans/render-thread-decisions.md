@@ -3520,3 +3520,16 @@ pushes until the user is back.
      waits for. RX 6600: native Vulkan cold 277 to 160 s with the menu at 51 s; guest 733 to 596 s, menu at 56 s; an interrupted
      start kept 3689 entries. Left: guest pays about 3.5x native per pipeline; cold D3D12 unmeasured (AMD's driver cache warm).
      Merge 79d4917f8. Merge check: build, non-unity build, cs-test unit tests.
+441. **D3D12 validation-layer state errors fixed** (lead d3d12val; found in crash6600's debug-layer and GBV runs). (1) FSR's
+     accumulate wrote Upscaling::UpscaledTexture as a UAV in COMMON: the host tags images in COMMON but sl.fsr told FFX the output
+     was already a UAV and the inputs shader-read, so FFX's DX12 backend moved nothing; sl.fsr now passes FFX the state each tag
+     names (Streamline b142d46, branch fix/d3d12-validation pushed; Vulkan was correct). (2) id 1422: D3D12 render target and
+     depth textures outside alias heaps are committed in zeroed memory, needing no initialization (the copy queue can't clear;
+     ORG fedcd50, branch pushed). (3) An exempt DCLF import texture (Native::Texture2D) written by the main menu is promoted to
+     tracked and its ledger writes left it in COPY_DEST while DCLF's raw view expects shader-read: on D3D12 the native context's
+     copies of tracked images use COMMON; D3D12 imports keep the wrapped resource's name. Vulkan has the latent counterpart
+     (lead vkloss: DCLF rebuilds its view on promotion). Lead: debug layer + GBV main menu without error-level messages (base:
+     47 UpscaledTexture hits, 11 id-1422 hits plus the COPY_DEST read); debug layer in the world with FSR: 0 id 1422 (base 70).
+     GBV can't reach the world on the RX 6600 (AMD instruments every pipeline). Not fixed: id 1047 cross-queue writes on packed
+     buffers (possibly disjoint ranges). A native-vulkan quick lost the device at the loading screen on that lead's stage (lead
+     vkloss). The release AIO needs the rebuilt sl.fsr.dll. Merge c3f29cff9. Merge check (compile-only): build, non-unity build.
