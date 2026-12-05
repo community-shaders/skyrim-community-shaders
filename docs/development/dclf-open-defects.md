@@ -53,6 +53,8 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Guest's cold pipeline step cost 3.5x native's under `DXVK_DEBUG=hang`: capture names made every pipeline's stages unique;
+    661 s -> 164 s, decision TBD (plans/guestpso.md).
 -   Guest dropped the loading screen model's draws at the first load: a menu-scene draw whose texture was still streaming in
     refused the rest of its batch to the engine, which drops it in a graph frame. The guest capture now leaves only that draw
     out, as native does (decision 446, `plans/guestdraws.md`).
