@@ -20,6 +20,8 @@ struct DxvkOrgInteropResourceInfo;
 struct DxvkOrgInteropTrackedResource;
 struct DxvkOrgInteropRelocation;
 struct DxvkOrgInteropTextureWrap;
+struct DxvkOrgInteropDeviceInfo;
+struct DxvkExports;
 
 // The Vulkan handles EmitExternalCommands takes, declared as vulkan_core.h does on 64-bit targets (identical redeclarations),
 // so this header stays free of Vulkan includes.
@@ -401,6 +403,22 @@ private:
 	bool GuardedBuild(const std::function<bool()>& a_build);
 
 	struct Impl;
+	/**
+	* @brief Initialize's steps, called in this order. A step that returns false has called disable, which recorded why and
+	* reported it, and Initialize returns false. state is the Impl being built; Activate moves it into impl.
+	*/
+	bool DescribeNativeDevice(std::unique_ptr<Impl>& state, const std::function<bool(std::string)>& disable);
+	bool ResolveGuestDevice(const DxvkExports& dxvk, std::unique_ptr<Impl>& state, DxvkOrgInteropDeviceInfo& info,
+		const std::function<bool(std::string)>& disable);
+	bool AdoptGuestDevice(std::unique_ptr<Impl>& state, DxvkOrgInteropDeviceInfo& info, const std::function<bool(std::string)>& disable);
+	bool MakeGraphHost(std::unique_ptr<Impl>& state, const std::function<bool(std::string)>& disable);
+	void InstallHostCallbacks(std::unique_ptr<Impl>& state);
+	bool ConfigureAsyncEpochs(std::unique_ptr<Impl>& state, const std::function<bool(std::string)>& disable);
+	void MakeBuildManager(std::unique_ptr<Impl>& state);
+	void Activate(std::unique_ptr<Impl>& state, DxvkOrgInteropDeviceInfo& info, HMODULE d3d11);
+	/** @brief Only with ORG_MODULE_SERVICES_HAS_DXC. */
+	void StartShaderCompiler(HMODULE d3d11);
+
 	std::unique_ptr<Impl> impl;
 	std::string disabledReason = "not initialized";
 	std::string gpuTimingSummary;
