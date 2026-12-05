@@ -28,12 +28,6 @@ namespace DCLF
 		{
 			return std::uint64_t(1) << a_bit;
 		}
-
-		/** @brief The global GetRenderPasses_ShadowMapOrMask tests when kCastShadows is clear (0x142033498), as the frame captured it. */
-		std::uint8_t ShadowGlobal()
-		{
-			return FrameGlobals::Current().shadowGlobal;
-		}
 	}
 
 	const char* ShadowRejectName(ShadowReject a_reason)
@@ -69,10 +63,10 @@ namespace DCLF
 		const auto* lighting = SceneCapture::LeafView::Lighting(a_leaf.property);
 		if (!lighting || !a_leaf.geometry)
 			return ShadowReject::NotLighting;
-		return ShadowCasterReject(lighting->flags, a_leaf.Type(), a_leaf.AlphaBlending(), lighting->materialAlpha, ShadowGlobal());
+		return ShadowCasterReject(lighting->flags, a_leaf.Type(), a_leaf.AlphaBlending(), lighting->materialAlpha);
 	}
 
-	ShadowReject ShadowCasterReject(std::uint64_t a_flags, std::uint8_t a_type, bool a_blended, float a_materialAlpha, std::uint8_t a_shadowGlobal)
+	ShadowReject ShadowCasterReject(std::uint64_t a_flags, std::uint8_t a_type, bool a_blended, float a_materialAlpha)
 	{
 		if (IsLodObject(a_flags, a_type) || IsLodLand(a_flags, a_type))
 			return ShadowReject::Lod;
@@ -87,13 +81,9 @@ namespace DCLF
 			return ShadowReject::Refraction;
 		if (a_blended && !decalLike)
 			return ShadowReject::AlphaBlended;
-		// With kCastShadows clear, global 1 registers no pass, global 2 only the volumetric copy's, and global 0 casts as usual.
-		if (!(a_flags & Bit(9))) {
-			if (a_shadowGlobal == 1)
-				return ShadowReject::NoCastShadows;
-			if (a_shadowGlobal == 2)
-				return ShadowReject::VolumetricOnly;
-		}
+		// ShadowCasterFlagFix drops a non-caster from every shadow map, whatever the shadow global.
+		if (!(a_flags & Bit(9)))
+			return ShadowReject::NoCastShadows;
 		if (UtilityShaderDecl(a_flags) == 0)
 			return ShadowReject::DeclZero;
 		return ShadowReject::None;
@@ -116,6 +106,8 @@ namespace DCLF
 			return true;  // Refraction
 		if (blended && !decalLike)
 			return true;  // AlphaBlended
+		if (!(flags & Bit(9)))
+			return true;  // NoCastShadows
 		return UtilityShaderDecl(flags) == 0;
 	}
 
@@ -142,8 +134,7 @@ namespace DCLF
 	std::vector<std::uint32_t> AllShadowUtilityTechniques()
 	{
 		// One flag for each test in UtilityShaderDecl, ShadowUtilityTechnique and ShadowCasterReject. Where a test reads either of two
-		// flags, one stands for both. Keep this list in step with those functions. kCastShadows is left out: with shadow global 0 it
-		// changes nothing, and the other globals only reject.
+		// flags, one stands for both. Keep this list in step with those functions. kCastShadows is always set, since without it nothing casts.
 		constexpr std::uint64_t kLodLandscape = Bit(33);
 		constexpr std::uint64_t kTested[] = { 0x1000, 0x2, Bit(37), 0x4000'0000'0000ull, kLodLandscape, Bit(17), Bit(61), Bit(34), Bit(26), Bit(18), Bit(32),
 			0x4, 0x8000 };
@@ -153,7 +144,7 @@ namespace DCLF
 		constexpr std::uint8_t kSubIndexTriShape = static_cast<std::uint8_t>(RE::BSGeometry::Type::kSubIndexTriShape);
 		std::vector<std::uint32_t> techniques;
 		for (std::uint32_t combination = 0; combination < kCombinations; ++combination) {
-			std::uint64_t flags = 0;
+			std::uint64_t flags = Bit(9);
 			for (std::size_t i = 0; i < std::size(kTested); ++i)
 				if (combination & (1u << i))
 					flags |= kTested[i];
@@ -162,8 +153,8 @@ namespace DCLF
 				if ((flags & kLodLandscape) && type != kTriShape)
 					continue;
 				for (const bool blended : { false, true }) {
-					// A faded caster is rejected, so only full alpha casts. Shadow global 0 rejects nothing by itself.
-					const auto reject = ShadowCasterReject(flags, type, blended, 1.0f, 0);
+					// A faded caster is rejected, so only full alpha casts.
+					const auto reject = ShadowCasterReject(flags, type, blended, 1.0f);
 					if (reject != ShadowReject::None && reject != ShadowReject::VolumetricOnly)
 						continue;
 					for (const bool alphaTesting : { false, true })
