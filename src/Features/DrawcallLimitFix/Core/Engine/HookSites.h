@@ -18,6 +18,11 @@ namespace DCLF::HookSites
 
 	/** @brief A chained CALL rel32. Any call target is taken. */
 	void RequireCall(std::string_view a_name, std::uintptr_t a_site);
+	/**
+	 * @brief A chained CALL rel32 whose thunk skips the call a_when. Another module's hook there is skipped with it, which is logged
+	 * with the module's name.
+	 */
+	void RequireSkippingCall(std::string_view a_name, std::uintptr_t a_site, std::string_view a_when);
 	/** @brief A chained JMP rel32, likewise. */
 	void RequireJump(std::string_view a_name, std::uintptr_t a_site);
 	/** @brief A non-chaining hook on a CALL rel32. The call must still reach a_target, or with 0 any function in the game's image. */

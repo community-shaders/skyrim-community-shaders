@@ -190,6 +190,23 @@ namespace RenderGraph::Engine::CodeCheck
 										 a_engine ? fmt::format("{:#x}", Offset(a_engine)) : std::string("function")));
 	}
 
+	/**
+	* @brief For a call-site thunk that skips its call on some passes. When the call or jump at a_site goes to another module's hook,
+	* CS's thunk wraps that hook, so the skip skips the hook too. Logs it, naming the module and the site: CS skips the call a_when,
+	* so the hook a_effect. Call it once per site, where the thunk is written. Returns whether a hook is there.
+	*/
+	inline bool NoteSkippedHook(std::string_view a_port, std::string_view a_what, std::uintptr_t a_site, std::string_view a_when, std::string_view a_effect)
+	{
+		const auto op = *reinterpret_cast<const std::uint8_t*>(a_site);
+		if (op != 0xE8 && op != 0xE9)
+			return false;
+		const auto target = BranchTarget(a_site);
+		if (InGameCode(target) || !IsHook(target))
+			return false;
+		logger::warn("[{}] {} at {:#x} is hooked by {}; CS skips that call {}, so the hook {}", a_port, a_what, Offset(a_site), ModuleName(target), a_when, a_effect);
+		return true;
+	}
+
 	/** @brief Fatal unless a_site holds a_bytes. */
 	inline void RequireBytes(std::string_view a_port, std::string_view a_what, std::uintptr_t a_site, std::span<const std::uint8_t> a_bytes)
 	{

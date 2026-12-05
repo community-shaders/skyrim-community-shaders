@@ -353,6 +353,15 @@ namespace DCLF::HookSites
 			SiteConflict(a_name, a_site, std::move(why));
 	}
 
+	void RequireSkippingCall(std::string_view a_name, std::uintptr_t a_site, std::string_view a_when)
+	{
+		++Get().checked;
+		if (auto why = Branch(a_site, 0xE8); !why.empty())
+			SiteConflict(a_name, a_site, std::move(why));
+		else
+			::RenderGraph::Engine::CodeCheck::NoteSkippedHook("DCLF", a_name, a_site, a_when, "does not run then");
+	}
+
 	void RequireJump(std::string_view a_name, std::uintptr_t a_site)
 	{
 		++Get().checked;
