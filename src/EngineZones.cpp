@@ -409,6 +409,95 @@ namespace EngineZones
 			{ 0, 0x0, 0, 68617, 0x7B, 68655, Role::Update, "Input event dispatch (in BSInputDeviceManager::PollInputDevices)", true },
 		};
 		constexpr std::size_t kCount = std::size(kSites);
+
+		/**
+		* @brief The sites AE 1.7.104 moved: AE parent, AE offset, 1.7.104 offset. Every other site is at its AE offset there. Found by
+		* matching each AE call (its callee's Address Library id and the instructions around it) in the 1.7.104 executable.
+		*/
+		struct Moved
+		{
+			std::uint64_t aeParent;
+			std::uint32_t aeOffset;
+			std::uint32_t ae17Offset;
+		};
+		constexpr Moved kMovedOn17[] = {
+			{ 13288, 0x6FD, 0x6E4 },  // Cell loader flush (in the TES grid update)
+			{ 13288, 0x9A9, 0x85A },  // Load the whole grid (in the TES grid update)
+			{ 13288, 0x9C5, 0x876 },  // Attach the entering cells (in the TES grid update)
+			{ 13288, 0xA8E, 0x93E },  // Grass remove (in the TES grid update)
+			{ 13288, 0xB29, 0x9D9 },  // Grass add (in the TES grid update)
+			{ 13288, 0xC0F, 0xA9F },  // BGSTerrainManager::Update (in the TES grid update)
+			{ 13288, 0xE12, 0xCA0 },  // Loaded cells update AE 13428 (in the TES grid update)
+			{ 36559, 0x26A, 0x27C },  // AE 107123 (in Main::RenderPlayerView)
+			{ 36559, 0x2E7, 0x305 },  // BSGraphics::State::SetCameraData #1 (in Main::RenderPlayerView)
+			{ 36559, 0x2EC, 0x30A },  // Main::RenderShadowMaps (in Main::RenderPlayerView)
+			{ 36559, 0x30A, 0x328 },  // BSGraphics::State::SetCameraData #2 (in Main::RenderPlayerView)
+			{ 36559, 0x31D, 0x33B },  // AE 107121 (in Main::RenderPlayerView)
+			{ 36559, 0x325, 0x343 },  // VolumetricLighting::Descriptor (in Main::RenderPlayerView)
+			{ 36559, 0x335, 0x353 },  // VolumetricLighting::Render (in Main::RenderPlayerView)
+			{ 36559, 0x34F, 0x36D },  // AE 82074 (in Main::RenderPlayerView)
+			{ 36559, 0x361, 0x37F },  // Actor::GetMovementController #1 (in Main::RenderPlayerView)
+			{ 36559, 0x373, 0x391 },  // Actor::GetMovementController #2 (in Main::RenderPlayerView)
+			{ 36559, 0x395, 0x3B3 },  // Main::RenderDepth (in Main::RenderPlayerView)
+			{ 36559, 0x39C, 0x3BA },  // Main::RenderShadowMasks (in Main::RenderPlayerView)
+			{ 36559, 0x3A1, 0x3BF },  // Main::RenderPrecipitation (in Main::RenderPlayerView)
+			{ 36559, 0x3B6, 0x3D4 },  // BSGraphics::State::SetCameraData #3 (in Main::RenderPlayerView)
+			{ 36559, 0x3C6, 0x3E4 },  // AE 107018 (in Main::RenderPlayerView)
+			{ 36559, 0x645, 0x665 },  // AE 107131 (in Main::RenderPlayerView)
+			{ 36559, 0x6B4, 0x6D1 },  // AE 107177 #1 (in Main::RenderPlayerView)
+			{ 36559, 0x730, 0x74D },  // AE 107177 #2 (in Main::RenderPlayerView)
+			{ 36559, 0x84D, 0x86A },  // JobList::Finish #2 (in Main::RenderPlayerView)
+			{ 36559, 0x870, 0x88D },  // ShaderAccumulator::GroupFiveCount (in Main::RenderPlayerView)
+			{ 36559, 0x879, 0x896 },  // AE 107145 (in Main::RenderPlayerView)
+			{ 36559, 0x88C, 0x8A9 },  // ShaderAccumulator::ClearGroup #1 (in Main::RenderPlayerView)
+			{ 36559, 0x89D, 0x8BA },  // ShaderAccumulator::ClearGroup #2 (in Main::RenderPlayerView)
+			{ 36559, 0x9C2, 0x9DF },  // AE 107124 (in Main::RenderPlayerView)
+			{ 36559, 0xA0F, 0xA2C },  // AE 39034 (in Main::RenderPlayerView)
+			{ 36559, 0xA4C, 0xA69 },  // Main::RenderSaoCs (in Main::RenderPlayerView)
+			{ 36559, 0xA73, 0xA90 },  // AE 107147 (in Main::RenderPlayerView)
+			{ 36559, 0xA78, 0xA95 },  // AE 107143 (in Main::RenderPlayerView)
+			{ 36564, 0x2D6, 0x2E9 },  // BSTreeManager (in Main::Update)
+			{ 36564, 0x2E7, 0x2FA },  // WaitForJobTask #1 (in Main::Update)
+			{ 36564, 0x741, 0x753 },  // ProcessLists update (in Main::Update)
+			{ 36564, 0x7F6, 0x808 },  // Housekeeping round robin (in Main::Update)
+			{ 36564, 0x825, 0x837 },  // TES grid update (in Main::Update)
+			{ 36564, 0x84F, 0x861 },  // BGSDecalManager (in Main::Update)
+			{ 36564, 0x8B3, 0x8C5 },  // WaitForJobTask #2 (in Main::Update)
+			{ 36564, 0x8E6, 0x8F8 },  // ProcessLists late update (in Main::Update)
+			{ 36564, 0x8FE, 0x910 },  // TES late node update (in Main::Update)
+			{ 36564, 0x951, 0x963 },  // Scene cull setup (in Main::Update)
+			{ 36564, 0x9BF, 0x9D1 },  // Scene cull (in Main::Update)
+			{ 36564, 0xA97, 0xAA9 },  // Main::DrawFrame (in Main::Update)
+			{ 36564, 0xAAD, 0xABF },  // WaitForFrameJobs (in Main::Update)
+			{ 39039, 0x6E, 0x74 },  // AE 52624 (in ServingThread::RunLoadingScreen)
+			{ 39039, 0x91, 0x97 },  // Renderer::ApplyState #1 (in ServingThread::RunLoadingScreen)
+			{ 39039, 0xA2, 0xA8 },  // AE 82082 (in ServingThread::RunLoadingScreen)
+			{ 39039, 0xAE, 0xB4 },  // AE 82083 (in ServingThread::RunLoadingScreen)
+			{ 39039, 0xB3, 0xB9 },  // AE 52950 (in ServingThread::RunLoadingScreen)
+			{ 39039, 0xBB, 0xC1 },  // AE 52952 (in ServingThread::RunLoadingScreen)
+			{ 39039, 0xC8, 0xCE },  // Renderer::Lock (in ServingThread::RunLoadingScreen)
+			{ 39039, 0xEB, 0xF1 },  // Renderer::Begin (in ServingThread::RunLoadingScreen)
+			{ 39039, 0x144, 0x14A },  // AE 107177 (in ServingThread::RunLoadingScreen)
+			{ 39039, 0x18E, 0x194 },  // Renderer::ApplyState #2 (in ServingThread::RunLoadingScreen)
+			{ 39039, 0x19A, 0x1A0 },  // MenuManager::DrawInterface (in ServingThread::RunLoadingScreen)
+			{ 39039, 0x19F, 0x1A5 },  // FaceGen::UpdatePending (in ServingThread::RunLoadingScreen)
+			{ 39039, 0x1AE, 0x1B4 },  // Renderer::End (in ServingThread::RunLoadingScreen)
+			{ 39039, 0x1D8, 0x1DE },  // AE 90319 (in ServingThread::RunLoadingScreen)
+			{ 52727, 0x7A4, 0x7B9 },  // ImageSpaceManager::RenderEndOfFrameEffects (in UI3DSceneManager::Render)
+			{ 52727, 0x85C, 0x86F },  // ImageSpaceManager::RenderEffect (in UI3DSceneManager::Render)
+		};
+
+		/** @brief A site's offset in its AE parent on the running AE build. */
+		std::uint32_t AeOffset(const Site& a_site)
+		{
+			if (Util::Runtime::Running() != Util::Runtime::Game::Ae17104)
+				return a_site.aeOffset;
+			for (const auto& moved : kMovedOn17)
+				if (moved.aeParent == a_site.aeParent && moved.aeOffset == a_site.aeOffset)
+					return moved.ae17Offset;
+			return a_site.aeOffset;
+		}
+
 		constexpr std::uint8_t kWorld = static_cast<std::uint8_t>(RenderGraph::Frame::Kind::World);
 		constexpr std::uint8_t kLoading = static_cast<std::uint8_t>(RenderGraph::Frame::Kind::Loading);
 
@@ -817,8 +906,8 @@ namespace EngineZones
 		const bool allSites = zones || Reads::Logging();
 		if (!allSites && !probe)
 			return;
-		if (!Util::Runtime::Checked()) {
-			g_unsupported = "the call sites are for AE 1.6.1170 and SE 1.5.97 only";
+		if (!Util::Runtime::In(Util::Runtime::kAll)) {
+			g_unsupported = "the call sites are for SE 1.5.97, AE 1.6.1170 and AE 1.7.104 only";
 			logger::info("[EngineZones] {}; this runtime is {}", g_unsupported, REL::Module::get().version().string());
 			return;
 		}
@@ -853,7 +942,7 @@ namespace EngineZones
 				continue;
 			const auto parent = ae ? site.aeParent : site.seParent;
 			const auto callee = ae ? site.aeCallee : site.seCallee;
-			const auto offset = ae ? site.aeOffset : site.seOffset;
+			const auto offset = ae ? AeOffset(site) : site.seOffset;
 			if (!parent) {
 				++aeOnly;
 				continue;

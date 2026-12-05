@@ -15,6 +15,7 @@
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "State.h"
+#include "Utils/VersionedRelocation.h"
 
 #include <algorithm>
 #include <functional>
@@ -225,12 +226,12 @@ namespace RenderGraph::Frame::PostChain
 	{
 		// Native keeps the jitter render-side (Snapshot/FrameCamera.h) and leaves the engine's State unjittered.
 		const bool write = !Snapshot::FrameCamera::Owned();
-		// BSGraphics::State (AE 411479): the table index at +0xC0, x and y tables of eight at +0xC4 and +0xE4 (SE 8 bytes lower), the
-		// screen size at +0x24 / +0x28. The engine's UpdateJitter (AE 77518, SE 75709) reads the same.
+		// BSGraphics::State (AE 411479): the table index at +0xC0, x and y tables of eight at +0xC4 and +0xE4 (SE 8 bytes lower, AE 1.7.104
+		// 16 higher), the screen size at +0x24 / +0x28. The engine's UpdateJitter (AE 77518, SE 75709) reads the same.
 		auto& state = Get();
 		auto* base = reinterpret_cast<std::byte*>(a_state);
 		const auto at = [&](std::uintptr_t a_offset) { return reinterpret_cast<float*>(base + a_offset); };
-		const std::uintptr_t table = REL::Relocate(0xB8, 0xC0);
+		const std::uintptr_t table = Util::VersionedRelocation::Select<std::uintptr_t>(0xB8, 0xC0, 0xD0);
 		auto* index = reinterpret_cast<std::uint32_t*>(base + table);
 		// CS's own index from the first call on. The engine's starts it, so the sequence continues where the engine left it.
 		if (!std::exchange(state.jitterIndexRead, true))

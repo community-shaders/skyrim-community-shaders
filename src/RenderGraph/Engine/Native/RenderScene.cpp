@@ -22,6 +22,8 @@
 #include "Snapshot/Publication.h"
 #include "StallProbe.h"
 #include "Utils/Logging.h"
+#include "Utils/Runtime.h"
+#include "Utils/VersionedRelocation.h"
 
 #include "Globals.h"
 #include "State.h"
@@ -58,15 +60,15 @@ namespace RenderGraph::Engine::Native::Scene
 		};
 
 		/**
-		* @brief A call of Main::RenderPlayerView (SE offset, AE offset): the function its CALL leads to, past the engine-render detector's
+		* @brief A call of Main::RenderPlayerView (SE, AE and AE 1.7.104 offsets): the function its CALL leads to, past the engine-render detector's
 		* stub. Each is CS's hook chain in native, which enters no engine function. A point still leading to the engine's own function (a
 		* feature that did not hook it) is logged once: the engine's function then runs, as it did inside RenderPlayerView. A point marked
 		* PointTarget::Engine is meant to call the engine's function and is not logged.
 		*/
 		template <class F>
-		F Point(std::uint32_t a_se, std::uint32_t a_ae, const char* a_what, PointTarget a_expected = PointTarget::Hook)
+		F Point(std::uint32_t a_se, std::uint32_t a_ae, std::uint32_t a_ae17, const char* a_what, PointTarget a_expected = PointTarget::Hook)
 		{
-			const auto target = EngineZones::CallTarget(PlayerView() + REL::Relocate(a_se, a_ae));
+			const auto target = EngineZones::CallTarget(PlayerView() + Util::VersionedRelocation::Select(a_se, a_ae, a_ae17));
 			const auto text = REL::Module::get().segment(REL::Segment::textx);
 			if (a_expected == PointTarget::Hook && target >= text.address() && target < text.address() + text.size()) {
 				static Util::ReasonLog log("[ORG native] skeleton: a point of Main::RenderPlayerView is not hooked, so the engine's function runs");
@@ -251,7 +253,7 @@ namespace RenderGraph::Engine::Native::Scene
 			// skip in first person.
 			const auto sky = [&] {
 				const StallProbe::SlowScope slow("scene prepare: SetupSunAndSky (DCLF frame start)");
-				return Point<std::uintptr_t (*)(RE::Main*)>(0xD3, 0xD3, "SetupSunAndSky")(a_main);
+				return Point<std::uintptr_t (*)(RE::Main*)>(0xD3, 0xD3, 0xD3, "SetupSunAndSky")(a_main);
 			}();
 			if (t_routedGameHalf)
 				p.sceneTicket = globals::features::drawcallLimitFix.NativeGameTicket();
@@ -268,7 +270,7 @@ namespace RenderGraph::Engine::Native::Scene
 				Flags(skipped) |= kHidden;
 			{
 				const StallProbe::SlowScope slow("scene prepare: shadow casters");
-				Point<void (*)(RE::NiCamera*)>(0x1C4, 0x1C4, "CalculateAndDrawShadowCasterLights")(a_camera);
+				Point<void (*)(RE::NiCamera*)>(0x1C4, 0x1C4, 0x1C4, "CalculateAndDrawShadowCasterLights")(a_camera);
 			}
 			if (skipped && !skippedHidden)
 				Flags(skipped) &= ~kHidden;
@@ -366,32 +368,32 @@ namespace RenderGraph::Engine::Native::Scene
 			// The shadow maps, masks and lens flares draw from the game half's light set.
 			DCLF::Features::Shadows::Native::AdoptSet(a_frame.shadowLights);
 			// +0x2EC, the shadow maps.
-			Point<void (*)()>(0x2EC, 0x2EC, "RenderShadowMaps")();
+			Point<void (*)()>(0x2EC, 0x2EC, 0x30A, "RenderShadowMaps")();
 			// +0x395, +0x39C, +0x3A1: the depth pass, the masks, the precipitation.
-			Point<void (*)(bool, bool)>(0x395, 0x395, "RenderDepth")(a_frame.firstPerson, a_frame.controlDriven);
-			Point<void (*)(bool)>(0x39C, 0x39C, "RenderShadowMasks")(true);
-			Point<void (*)()>(0x3A1, 0x3A1, "RenderPrecipitation")();
+			Point<void (*)(bool, bool)>(0x395, 0x395, 0x3B3, "RenderDepth")(a_frame.firstPerson, a_frame.controlDriven);
+			Point<void (*)(bool)>(0x39C, 0x39C, 0x3BA, "RenderShadowMasks")(true);
+			Point<void (*)()>(0x3A1, 0x3A1, 0x3BF, "RenderPrecipitation")();
 			ClearWorldTargets(a_frame);
 			// +0x841, RenderWorld.
-			Point<void (*)(bool)>(0x831, 0x841, "RenderWorld")(a_frame.menuMode);
+			Point<void (*)(bool)>(0x831, 0x841, 0x85E, "RenderWorld")(a_frame.menuMode);
 			if (a_frame.firstPerson) {
 				// +0x8CE, Main::ClearMasks: DCLF's sun mask hook and the first-person hook (which makes no engine call in native).
-				Point<void (*)()>(0x8BE, 0x8CE, "ClearMasks")();
+				Point<void (*)()>(0x8BE, 0x8CE, 0x8EB, "ClearMasks")();
 				// +0x954, the first-person view.
-				Point<void (*)(bool, bool)>(0x944, 0x954, "RenderFirstPersonView")(a_frame.menuMode, a_frame.controlDriven);
+				Point<void (*)(bool, bool)>(0x944, 0x954, 0x971, "RenderFirstPersonView")(a_frame.menuMode, a_frame.controlDriven);
 			}
 			if (!a_frame.endOfFrame)
 				return;
 			// +0xA4C, the compute SAO: the engine's function, whose dispatches ImageSpace takes as steps.
 			if (a_frame.saoCompute)
-				Point<void (*)(void*, RE::NiCamera*)>(0xA3E, 0xA4C, "RenderSaoCs", PointTarget::Engine)(a_frame.saoHelper, a_camera);
+				Point<void (*)(void*, RE::NiCamera*)>(0xA3E, 0xA4C, 0xA69, "RenderSaoCs", PointTarget::Engine)(a_frame.saoHelper, a_camera);
 			// +0xA54, RenderWorldPostProcess: the post chain's detour runs CS's native body.
 			using PostProcess = void (*)(std::uint32_t);
 			static REL::Relocation<PostProcess> postProcess{ REL::RelocationID(100430, 107148) };
 			postProcess(a_target);
 			// +0xA73, the screen splatter.
 			if (a_frame.splatter)
-				Point<void (*)()>(0xA6A, 0xA73, "RenderScreenSplatter")();
+				Point<void (*)()>(0xA6A, 0xA73, 0xA90, "RenderScreenSplatter")();
 		}
 
 		/** @brief Main::RenderScene and Main::RenderPlayerView in native: see RenderScene.h. Main thread, inside Main::DrawFrame. */
@@ -428,7 +430,7 @@ namespace RenderGraph::Engine::Native::Scene
 
 	void InstallHooks()
 	{
-		if (REL::Module::IsVR() || !Native::Requested())
+		if (REL::Module::IsVR() || !Native::Requested() || !Util::Runtime::Gate("native frame skeleton", Util::Runtime::kAll))
 			return;
 		const auto site = REL::RelocationID(35556, 36555).address() + REL::Relocate(0x2DC, 0x4C8);
 		Access::RequireCall("Main::DrawFrame's world call of Main::RenderScene", site, REL::RelocationID(35559, 36558).address(), "native frame skeleton");

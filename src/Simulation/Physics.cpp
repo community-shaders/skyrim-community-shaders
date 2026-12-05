@@ -1350,7 +1350,7 @@ namespace Simulation::Physics
 		 */
 		void KeepLaneStepTime() noexcept
 		{
-			if (!Util::Runtime::Checked())
+			if (!Util::Runtime::In(Util::Runtime::kAll))
 				return;
 			static auto* const frameDelta = reinterpret_cast<float*>(REL::RelocationID(512261, 389089).address());
 			static auto* const stepSize = reinterpret_cast<float*>(REL::RelocationID(512263, 389091).address());
@@ -1403,8 +1403,9 @@ namespace Simulation::Physics
 
 	void Install()
 	{
-		if (!Util::Runtime::Checked()) {
-			logger::info("[Physics] runtime {} is not AE 1.6.1170 or SE 1.5.97: the Havok split is not installed", REL::Module::get().version().string());
+		// AE 1.7.104's detoured functions, their globals and the world lock's offset are AE 1.6.1170's.
+		if (!Util::Runtime::In(Util::Runtime::kAll)) {
+			logger::info("[Physics] runtime {} is not {}: the Havok split is not installed", REL::Module::get().version().string(), Util::Runtime::Names(Util::Runtime::kAll));
 			return;
 		}
 		// The step's cost pieces (S3): before the lane, so the lease's tick wait runs before the lane's Player3D.

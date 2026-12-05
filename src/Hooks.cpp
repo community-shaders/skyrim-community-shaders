@@ -25,6 +25,7 @@
 #include "Testing/Testing.h"
 #include "Utils/ExternalEmittance.h"
 #include "Utils/GameThread.h"
+#include "Utils/Runtime.h"
 #include "Utils/VersionedRelocation.h"
 #include <intrin.h>
 
@@ -1681,7 +1682,8 @@ namespace Hooks
 
 		logger::info("Hooking WndProcHandler");
 		stl::write_thunk_call<RegisterClassA_Hook, 6>(REL::VariantID(75591, 77226, 0xDC4B90).address() + REL::VariantOffset(0x8E, 0x15C, 0x99).offset());
-		if (!REL::Module::IsVR() && RenderGraph::Engine::Native::Requested()) {
+		// The call is at +0xA5 on AE 1.6.1170 and 1.7.104 (where the function it calls has a new Address Library id, 524254).
+		if (!REL::Module::IsVR() && RenderGraph::Engine::Native::Requested() && Util::Runtime::Gate("native window resize request", Util::Runtime::kAll)) {
 			logger::info("Hooking WindowProc's window resize request (native: a snapshot event)");
 			stl::write_thunk_call<WindowProc_RequestWindowResize>(REL::RelocationID(35635, 36649).address() + REL::Relocate(0xA1, 0xA5));
 		}

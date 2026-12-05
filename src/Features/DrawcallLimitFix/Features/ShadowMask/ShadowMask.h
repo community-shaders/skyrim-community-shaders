@@ -32,7 +32,7 @@ namespace DCLF::Features::ShadowMask
 		// Main::RenderShadowMasks (AE 107140, SE 100422) calls the world's shadow masks when a light casts.
 		inline constexpr Engine::Offset kWorldMasks{ { 107140, 0x7E }, { 100422, 0x90 } };
 		// UI3DSceneManager::Render (AE 52727, SE 51855) calls the menu scene's shadow masks.
-		inline constexpr Engine::Offset kMenuMasks{ { 52727, 0x461 }, { 51855, 0x466 } };
+		inline constexpr Engine::Offset kMenuMasks{ { 52727, 0x461 }, { 51855, 0x466 }, { 52727, 0x47C } };
 	}
 
 	enum class View : std::uint8_t
