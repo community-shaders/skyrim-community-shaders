@@ -1,0 +1,121 @@
+# crash6600: the sun-glare scene (Honningbrew Meadery at 16:00, clear, facing the sun), held for a camera sweep
+# (tools/cs-test/sweep.ps1 moves the mouse side to side once the world is ready). Provokes RX 6600 GPU losses around the sun
+# glare. Compose it by path with a mode: native-vulkan+<path>, native-d3d12+<path>. --set features.PhysicalSky=true for
+# Physical Sky's glare path.
+extends = ["base"]
+
+[game]
+# As first-person.toml: Improved Camera off in every mode, so first person draws the same player.
+mods_off = ["Skyrim Engine Telemetry", "ImprovedCameraSE"]
+
+[run]
+timeout_s = 600
+exclusive = true
+
+# Physical Sky's procedural sun replaces the vanilla disc and zeroes the glare (Sky.hlsl: the glare carries IsSun), so the vanilla
+# sun and glare are drawn with it off.
+[features]
+PhysicalSky = false
+
+# God mode and AI off (the save is a guard fight), time stopped at 16:00, the weather locked.
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+# tai alone leaves combat running: the save's guard keeps fighting. tcai stops it.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 16"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+# The save's guard may have opened the Health Low tutorial before god mode, which pauses the game.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# Save95's spot, facing the sun.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x -25"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 285"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "sun"
+
+[[steps]]
+at = "previous"
+frames = 5400
+do = "shot"
+arg = "end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["sun", "end"]

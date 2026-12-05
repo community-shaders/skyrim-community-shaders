@@ -1,0 +1,234 @@
+# crash6600: native D3D12 lost the device on the RX 6600 0.6 s after a window resize to 1280x720 (sweep6600, 0x887A0007),
+# after FSR and XeSS had run. Three rounds of FSR, XeSS and TAA, each followed by a resize to 1280x720 and back, for the VRAM
+# a resize and the upscalers take. Compose it by path with a mode: native-vulkan+<path>, guest+<path>, native-d3d12+<path>.
+extends = ["base"]
+
+[run]
+timeout_s = 600
+exclusive = true
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "upscale"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "fsr0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "xess"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "xess0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "taa0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "small0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "large0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "fsr1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "xess"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "xess1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "taa1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "small1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "large1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "fsr"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "fsr2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "xess"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "xess2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "upscale"
+arg = "taa"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "mark"
+arg = "taa2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1280x720"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "small2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = "1920x1080"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "large2"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
+shots = ["start", "small0", "large0", "small1", "large1", "small2", "large2"]
