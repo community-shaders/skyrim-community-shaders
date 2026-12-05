@@ -326,8 +326,9 @@ std::filesystem::path UnifiedPresetCatalog::GetActivePackRoot() const
 	return Util::PathHelpers::GetUnifiedPackPath(activePackId);
 }
 
-std::filesystem::path UnifiedPresetCatalog::ResolveActivePackPath(const std::filesystem::path& path) const
+std::filesystem::path UnifiedPresetCatalog::ResolveActivePackPath(std::string_view utf8Path) const
 {
+	const auto path = Util::PathHelpers::FromUtf8(utf8Path);
 	std::error_code ec;
 	if (path.empty() || path.is_absolute() || std::filesystem::exists(path, ec))
 		return path;
@@ -757,8 +758,11 @@ bool UnifiedPresetCatalog::ApplyPack(const std::string& id, bool saveEffects11Cu
 void UnifiedPresetCatalog::DisableActivePack()
 {
 	assert(!activePackId.empty());
-	if (const auto* pack = FindPack(activePackId); pack && pack->hasEffects11)
+	const auto* pack = FindPack(activePackId);
+	if (pack && pack->hasEffects11)
 		UsePackPipeline(PostProcessingMode::Mode::Vanilla);
+	if (RemoveBaseline(activePackId) && pack)
+		RevertBootToggles({ pack });
 	SetActivePackId("");
 	globals::features::sceneManager.ReloadOverwrites();
 	CSEditor::ReloadFormEdits();
@@ -952,6 +956,14 @@ void UnifiedPresetCatalog::RemoveReplaceableBaselines(const std::string& keepId)
 		removed.push_back(pack);
 	}
 
+	RevertBootToggles(removed);
+}
+
+void UnifiedPresetCatalog::RevertBootToggles(const std::vector<const PackInfo*>& removed) const
+{
+	if (removed.empty())
+		return;
+
 	// The highest-priority surviving pack that sets a toggle keeps owning it.
 	const auto survivingToggle = [this](const std::string& featureName) -> std::optional<bool> {
 		for (const auto& id : baselinePackIds | std::views::reverse) {
@@ -966,6 +978,8 @@ void UnifiedPresetCatalog::RemoveReplaceableBaselines(const std::string& keepId)
 	auto* state = globals::state;
 	bool bootTogglesChanged = false;
 	for (const auto* pack : removed) {
+		if (!pack)
+			continue;
 		for (const auto& [featureName, disabled] : pack->disableAtBoot) {
 			// A toggle changed since the pack set it is the user's to keep.
 			if (state->IsFeatureDisabled(featureName) != disabled)

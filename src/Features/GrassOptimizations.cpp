@@ -1,5 +1,6 @@
 #include "GrassOptimizations.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
 
 #include "GrassShared/GrassCapture.h"
 #include "GrassShared/GrassFrame.h"
@@ -12,6 +13,7 @@
 #include "TruePBR.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
 #include "Utils/VersionedRelocation.h"
+#include "Utils/WorldCamera.h"
 
 #define I18N_KEY_PREFIX "feature.grass_optimizations."
 
@@ -254,7 +256,7 @@ RE::NiDirectionalLight* GrassOptimizations::GetSunLight()
 	return sun ? skyrim_cast<RE::NiDirectionalLight*>(sun->light.get()) : nullptr;
 }
 
-void GrassOptimizations::UpdateGrass(const RE::NiCamera* cam)
+void GrassOptimizations::UpdateGrass(const RE::NiCamera* cam, const CullView& view)
 {
 	auto* ctx = globals::d3d::context;
 
@@ -303,7 +305,7 @@ void GrassOptimizations::UpdateGrass(const RE::NiCamera* cam)
 		return;
 	}
 
-	CullGrass(cam);
+	CullGrass(cam, view);
 }
 
 GrassOptimizations::GrassPassSetup GrassOptimizations::SetupGrassPass(RE::BSShader* shader, RE::BSRenderPass* pass)
@@ -555,12 +557,26 @@ void GrassOptimizations::Hooks::BSGrassShader_SetupGeometry::thunk(RE::BSShader*
 
 	auto& self = globals::features::grassOptimizations;
 
-	// Cull with main-camera PerFrame data so shadows cannot change occlusion or fades.
+	// Cull with main-camera PerFrame data so shadows cannot change occlusion or fades. When no PerFrame
+	// has matched the main camera for a few frames, cull from its camera-table entry instead.
 	const auto frame = CS_ENGINE_READ(GraphicsState, CapturePoint, globals::game::graphicsState)->frameCount;
 	if (self.lastFrame != frame) {
 		const auto* cam = CS_ENGINE_READ(Camera, CapturePoint, RE::Main::WorldRootCamera());
-		if (!cam || IsMainCameraPerFrame(cam->world.translate)) {
-			self.UpdateGrass(cam);
+		Util::WorldCameraData worldCamera{};
+		const bool hasWorldCamera = cam && Util::GetWorldCameraData(worldCamera);
+
+		// PerFrame receives the camera table's posAdjust, which can differ from the camera's world translation.
+		const bool mainCamera = !cam || IsMainCameraPerFrame(hasWorldCamera ? worldCamera.posAdjust : cam->world.translate);
+		if (mainCamera)
+			self.mainCameraFrame = frame;
+
+		if (mainCamera) {
+			const auto& frameBuffer = Snapshot::FrameCamera::Main();
+			const auto& posAdjust = frameBuffer.GetCameraPosAdjust();
+			self.UpdateGrass(cam, { { posAdjust.x, posAdjust.y, posAdjust.z }, frameBuffer.GetCameraViewProj() });
+			self.lastFrame = frame;
+		} else if (hasWorldCamera && frame - self.mainCameraFrame > 2) {
+			self.UpdateGrass(cam, { worldCamera.posAdjust, worldCamera.viewProj });
 			self.lastFrame = frame;
 		}
 	}

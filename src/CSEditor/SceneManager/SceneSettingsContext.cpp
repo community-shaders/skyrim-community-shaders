@@ -105,7 +105,7 @@ SceneSettingsManager::EffectiveContextEntries SceneSettingsManager::BuildEffecti
 
 std::string SceneSettingsManager::GetOverwriteModName(const SettingEntry& entry)
 {
-	const auto stem = std::filesystem::path(entry.sourceFilename).stem().string();
+	const auto stem = Util::PathHelpers::ToUtf8(Util::PathHelpers::FromUtf8(entry.sourceFilename).stem());
 	const auto lastUnderscore = stem.rfind('_');
 	return lastUnderscore == std::string::npos ? stem : stem.substr(0, lastUnderscore);
 }

@@ -334,7 +334,7 @@ namespace
 			if (Util::Button(disableLabel))
 				catalog.DisableActivePack();
 			Util::AddTooltip(T("menu.presets.disable_tooltip",
-				"Turns this preset off. Scene settings and form edits fall back to your own, and an Effects 11 preset switches to Vanilla."));
+				"Turns this preset off. Scene settings and form edits fall back to your own, its Baseline settings are removed, and an Effects 11 preset switches to Vanilla."));
 		}
 
 		if (packActive || baselineEnabled) {

@@ -33,7 +33,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	CurtainSize,
 	FringeColor,
 	BodyColor,
-	CrownColor)
+	CrownColor,
+	DisabledWorldspaces)
 
 namespace
 {
@@ -261,7 +262,21 @@ void ProceduralAurora::DrawSettings()
 			ImGui::SliderFloat(T(TKEY("great_storm_chance"), "Great Storm Chance"), &settings.GreatStormChance, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 			ImGui::SliderFloat(T(TKEY("color_variety"), "Random Preset Chance"), &settings.ColorVariety, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		}
+
+		if (ImGui::TreeNodeEx(T(TKEY("disabled_worldspaces"), "Disabled Worldspaces"), ImGuiTreeNodeFlags_None)) {
+			Util::TextUnformattedDisabled(T(TKEY("disabled_worldspaces_hint"), "No aurora here, so realms like Sovngarde keep their own sky."));
+
+			if (Util::WorldspaceListEditor(settings.DisabledWorldspaces))
+				realmListChanged = true;
+
+			ImGui::TreePop();
+		}
 	}
+}
+
+bool ProceduralAurora::IsWorldspaceDisabled(const RE::TESWorldSpace* worldspace) const
+{
+	return Util::IsWorldspaceListed(settings.DisabledWorldspaces, worldspace);
 }
 
 ProceduralAurora::CommonBufferData ProceduralAurora::GetCommonBufferData()
@@ -280,7 +295,7 @@ ProceduralAurora::CommonBufferData ProceduralAurora::GetCommonBufferData()
 
 ProceduralAurora::CommonBufferData ProceduralAurora::PackCommonBufferData()
 {
-	if (!IsActive()) {
+	if (!IsActive() || inOtherRealm.load(std::memory_order_relaxed)) {
 		auroraVisibility = 0.0f;
 		lastClockUpdate = {};
 		lastGameDays = -1.0;
@@ -376,7 +391,13 @@ void ProceduralAurora::Capture(Snapshot::Builder& a_builder)
 void ProceduralAurora::OnSkyUpdate(RE::Sky* a_sky)
 {
 	ZoneScoped;
-	const bool hideRibbons = IsActive();
+	const auto player = RE::PlayerCharacter::GetSingleton();
+	const auto worldspace = player ? player->GetWorldspace() : nullptr;
+	if (worldspace != lastWorldspace || realmListChanged.exchange(false)) {
+		lastWorldspace = worldspace;
+		inOtherRealm.store(IsWorldspaceDisabled(worldspace), std::memory_order_relaxed);
+	}
+	const bool hideRibbons = IsActive() && !inOtherRealm.load(std::memory_order_relaxed);
 	if (!hideRibbons && !ribbonsCulled)
 		return;
 
@@ -466,6 +487,7 @@ void ProceduralAurora::LoadSettings(json& o_json)
 	for (const auto& [color, fallback] : colors)
 		for (size_t i = 0; i < color->size(); ++i)
 			sanitize((*color)[i], (*fallback)[i], 0.0f, 1.0f);
+	realmListChanged = true;
 }
 
 void ProceduralAurora::SaveSettings(json& o_json)
@@ -476,6 +498,7 @@ void ProceduralAurora::SaveSettings(json& o_json)
 void ProceduralAurora::RestoreDefaultSettings()
 {
 	settings = {};
+	realmListChanged = true;
 }
 
 #undef I18N_KEY_PREFIX

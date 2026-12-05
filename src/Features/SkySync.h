@@ -126,6 +126,12 @@ public:
 	RE::NiPoint3 GetCelestialDirection(const RE::Sky* sky, Caster caster) const;
 
 	/**
+	 * @brief Gets the world-space direction Sky Sync computed for a sun or moon this frame, without GetCelestialDirection's fallbacks.
+	 * @return The direction, or zero when the body has none this frame (hidden, or Sky Sync inactive).
+	 */
+	RE::NiPoint3 GetComputedDirection(const RE::Sky* sky, Caster caster) const;
+
+	/**
 	 * @brief Moon selected by the "Moon light source" setting, when it is currently visible.
 	 * While Sky Sync steers the light at night, this is the moon the shadow fader is moving to, so moon rays follow the shadows.
 	 * @return Caster::Masser or Caster::Secunda, or Caster::Zenith when the chosen moon is hidden or faded out.
@@ -138,7 +144,7 @@ public:
 		Caster source;
 		Caster target;
 		float targetWeight;      // follows the swing's progress, 1 when settled
-		RE::NiPoint3 direction;  // sky-local, between the two bodies' real directions; zero when neither has one
+		RE::NiPoint3 direction;  // world space, between the two bodies' real directions; zero when neither has one
 		Caster discBody;         // the source for the first half of the swing, then the target
 		float discWeight;        // fades the disc out at the source and back in at the target, 1 when settled
 
@@ -146,7 +152,7 @@ public:
 	};
 
 	/** @brief Blend of the bodies the directional light comes from, for discs and transmittance that should follow the light rather than the shadow direction. */
-	DirectionalLightBlend GetDirectionalLightBlend() const;
+	DirectionalLightBlend GetDirectionalLightBlend(const RE::Sky* sky) const;
 
 	/**
 	* @brief Sky Sync's snapshot block: what its game-side update computed, for the frame. Sky Sync runs in Sky::Update on the
@@ -156,9 +162,10 @@ public:
 	{
 		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::SkySync;
 
-		std::array<RE::NiPoint3, 3> rawDirections{};  // sky-local, as rawDirections: sun, Masser, Secunda; zero when not computed
+		std::array<RE::NiPoint3, 3> rawDirections{};  // world space, as GetComputedDirection gives them: sun, Masser, Secunda; zero when not computed
 		std::array<RE::NiPoint3, 3> directions{};     // world-space, as GetCelestialDirection gives them: sun, Masser, Secunda
 		DirectionalLightBlend blend{};                // GetDirectionalLightBlend
+		bool active = false;                          // the last Update steered the light
 		bool operator==(const Block&) const = default;
 	};
 
@@ -268,7 +275,7 @@ private:
 	float twilightCap = 0.0f;
 	float moonNightWeight = 0.0f;
 	float lightNightWeight = 0.0f;
-	float flashWeight = 0.0f;  // lightning's share of this frame's directional light
+	bool directionalFlashActive = false;  // Sky::Update advances the flash timer after applying this frame's colors.
 	bool sunBelowHorizon = false;
 	ShadowFader shadowFader;
 

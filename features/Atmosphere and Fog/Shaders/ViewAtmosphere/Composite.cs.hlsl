@@ -56,6 +56,9 @@ VIEW_ATMOSPHERE_COMPOSITE_RESOURCES(ORG_RESOURCE)
 #ifdef EXP_HEIGHT_FOG
 #	include "ExponentialHeightFog/ExponentialHeightFog.hlsli"
 #endif
+#ifdef HORIZON_FIX
+#	include "Common/HorizonFix.hlsli"
+#endif
 #include "Common/ViewMedium.hlsli"
 
 [numthreads(8, 8, 1)] void main(uint2 pixel : SV_DispatchThreadID) {
@@ -66,9 +69,19 @@ VIEW_ATMOSPHERE_COMPOSITE_RESOURCES(ORG_RESOURCE)
 		return;
 	const float2 uv = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition((float2(pixel) + 0.5) / float2(size));
 	const float depth = TexMediumDepth[pixel];
+#ifdef HORIZON_FIX
+	const bool fullCloudRay = depth > HorizonFix::SkyDepthThreshold;
+#else
 	const bool fullCloudRay = depth >= 1.0 - 1e-6;
+#endif
 	float4 position = mul(FrameBuffer::CameraViewProjInverse, float4(uv * float2(2, -2) + float2(-1, 1), depth, 1));
 	position.xyz /= position.w;
+#ifdef HORIZON_FIX
+	if (fullCloudRay && !ViewAtmosphere::Enabled()) {
+		const float skyRayLength = length(position.xyz);
+		position.xyz *= max(skyRayLength, SharedData::horizonFixSettings.farWaterDistance) / max(skyRayLength, 1e-4);
+	}
+#endif
 	float4 color = MainRW[pixel];
 	color.rgb = PreExposure::Encode(ViewMedium::CompositeViewMedium(PreExposure::Decode(color.rgb), position.xyz, uv, SampColorSampler, fullCloudRay));
 	MainRW[pixel] = color;

@@ -243,6 +243,8 @@ namespace SIE
 	 */
 	constexpr int kHeavyPriorityThreshold = 500;
 
+	class ShaderCache;
+
 	class CompilationSet
 	{
 		friend class ShaderCache;

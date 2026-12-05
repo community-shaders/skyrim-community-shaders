@@ -1086,6 +1086,7 @@ void Upscaling::PostDisplay()
 	UpdateCameraData();
 	Snapshot::FrameCamera::OnFullResolution();
 
+	// Native's UI point gets its full-resolution shared data here, not from the menu interface hook.
 	globals::state->UpdateSharedData(false);
 }
 

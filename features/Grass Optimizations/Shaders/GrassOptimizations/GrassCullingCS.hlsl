@@ -302,7 +302,7 @@ uint CullInstance(uint idx, GrassInstance::CullGroup group, out float2 wind, out
 	// Occlusion uses the canopy sphere without frustum deformation padding.
 	[branch] if (HiZEnabled > 0.5)
 	{
-		const float canopyMid = 0.5 * (tier == 0 ? Bucket.CanopyHeights.x : (tier == 1 ? Bucket.CanopyHeights.y : Bucket.CanopyHeights.z));
+		const float canopyMid = 0.5 * abs(tier == 0 ? Bucket.CanopyHeights.x : (tier == 1 ? Bucket.CanopyHeights.y : Bucket.CanopyHeights.z));
 		const float3 canopyOffset = canopyMid * (1.0 + sizeVariance) * float3(data2.z, data3.z, data3.w);
 
 		const float3 occCenter = dv + canopyOffset;

@@ -124,6 +124,7 @@ void CloudShadows::CheckResourcesSide(int side, LayerOpPoint a_point)
 	ClearLayerFace(0, side, a_point);
 	globals::profiler->EndPass();
 	renderedLayersMask[side] = 0;
+	occlusionChanged = true;
 }
 
 void CloudShadows::PropagateToCompletion(int side, LayerOpPoint a_point)
@@ -158,6 +159,7 @@ void CloudShadows::PropagateToCompletion(int side, LayerOpPoint a_point)
 	if (fromLayer < kMaxCloudLayers - 1)
 		CopyLayerFace(kMaxCloudLayers - 1, fromLayer, side, a_point);
 	globals::profiler->EndPass();
+	occlusionChanged = true;
 }
 
 void CloudShadows::NoteGraphCloudLayer(int side, int layer)
@@ -170,6 +172,8 @@ void CloudShadows::NoteGraphCloudLayer(int side, int layer)
 	CheckResourcesSide(side, LayerOpPoint::SkyReflections);
 	ClearLayerFace(layer, side, LayerOpPoint::SkyReflections);
 	renderedLayersMask[side] |= (1u << layer);
+	captureWindow.Record(globals::state->frameCount);
+	occlusionChanged = true;
 }
 
 void CloudShadows::SkyShaderHacks()
@@ -250,6 +254,8 @@ void CloudShadows::SkyShaderHacks()
 		context->PSSetShaderResources(17, 1, &cubemapDepthSRV);
 
 		renderedLayersMask[side] |= (1u << layer);
+		captureWindow.Record(globals::state->frameCount);
+		occlusionChanged = true;
 	}
 }
 
@@ -327,6 +333,7 @@ void CloudShadows::ReflectionsPrepass()
 				for (int face = 0; face < 6; ++face)
 					ClearLayerFace(kMaxCloudLayers - 1, face, LayerOpPoint::ReflectionsPrepass);
 				occlusionClearedWithoutClouds = true;
+				occlusionChanged = true;
 			}
 		} else {
 			occlusionClearedWithoutClouds = false;
@@ -334,16 +341,25 @@ void CloudShadows::ReflectionsPrepass()
 
 		// On the ORG path the ReflectionsPrepass anchor, which follows, copies into the graph's cubemap. It refuses only
 		// outside graph mode.
-		if (!ORGCloudShadows::Get().QueueOcclusionCopy()) {
+		if (ORGCloudShadows::Get().QueueOcclusionCopy()) {
+			occlusionChanged = false;
+		} else if (std::exchange(occlusionChanged, false)) {
 			FlushQueuedLayerOps();
 			context->CopyResource(OcclusionCopy()->resource.get(), texCloudShadowLayers[kMaxCloudLayers - 1]->resource.get());
 		}
 		globals::profiler->EndPass();
 
-		ID3D11ShaderResourceView* srv = OcclusionSRV();
-		context->PSSetShaderResources(25, 1, &srv);
-		context->CSSetShaderResources(25, 1, &srv);
+		BindOcclusion();
 	}
+}
+
+void CloudShadows::BindOcclusion()
+{
+	// An occlusion older than one cube of captures belongs to another sky, and so do the faces not yet redrawn after a gap.
+	ID3D11ShaderResourceView* srv = captureWindow.IsCurrent(globals::state->frameCount) ? OcclusionSRV() : nullptr;
+	auto context = globals::d3d::context;
+	context->PSSetShaderResources(25, 1, &srv);
+	context->CSSetShaderResources(25, 1, &srv);
 }
 
 Texture2D* CloudShadows::OcclusionCopy()
@@ -383,6 +399,16 @@ void CloudShadows::EarlyPrepass()
 		previouslyRenderedSide = -1;
 	}
 	globalRenderedMask = 0;
+
+	// Draws outside the reflections pass read t25 too. The graph's copy runs only at the ReflectionsPrepass anchor.
+	if (!ORGCloudShadows::Get().IsActive() && captureWindow.IsCurrent(globals::state->frameCount) && std::exchange(occlusionChanged, false)) {
+		globals::profiler->BeginPass("CloudShadows::OcclusionCopy");
+		FlushQueuedLayerOps();
+		globals::d3d::context->CopyResource(OcclusionCopy()->resource.get(), texCloudShadowLayers[kMaxCloudLayers - 1]->resource.get());
+		globals::profiler->EndPass();
+	}
+
+	BindOcclusion();
 }
 
 void CloudShadows::SetupResources()

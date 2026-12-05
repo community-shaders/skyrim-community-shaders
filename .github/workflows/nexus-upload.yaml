@@ -132,6 +132,8 @@ jobs:
                   # bare semver is what users see in the UI.
                   RELEASE_VER="${RELEASE_TAG#v}"
                   ARGS+=( --release-version "$RELEASE_VER" )
+                  # Tooling from the dispatched ref so pipeline fixes reach re-uploads of older tags; data stays on the tag.
+                  git show "${GITHUB_SHA}:tools/feature_version_audit.py" > tools/feature_version_audit.py
                   python tools/feature_version_audit.py "${ARGS[@]}"
 
                   # Fetch the specific release by tag — avoids pagination issues with
@@ -140,6 +142,7 @@ jobs:
                     2>/dev/null > release.json || echo '{}' > release.json
                   python -c "
                   import json, os, re
+                  NEXUS_CHANGELOG_MAX = 65535
                   with open('release.json') as f:
                       release = json.load(f)
                   if not isinstance(release, dict):
@@ -159,7 +162,11 @@ jobs:
                       if row.get('nexus_mod_id'):
                           row['nexus_mod_id'] = str(row['nexus_mod_id']).strip().strip('\"')
                       if row.get('name') == 'core':
-                          row['changelog'] = body
+                          changelog = '\n\n'.join(part for part in (row.get('changelog'), body) if part)
+                          if len(changelog) > NEXUS_CHANGELOG_MAX:
+                              tail = '\n\n... Full release notes: ' + release.get('html_url', '')
+                              changelog = changelog[:NEXUS_CHANGELOG_MAX - len(tail)] + tail
+                          row['changelog'] = changelog
                   with open('nexus-matrix-raw.json', 'w') as f:
                       json.dump(data, f)
                   "
@@ -484,6 +491,52 @@ jobs:
                     echo "Version $VERSION already exists on Nexus for mod $MOD_ID — skipping upload."
                   fi
 
+            # The action creates the version before posting its changelog, so a failed post leaves it missing on rerun.
+            - name: Publish missing changelog for existing version
+              if: steps.version-check.outputs.should_upload == 'false' && matrix.changelog
+              env:
+                  UNIQUE_MOD_ID: ${{ matrix.unique_mod_id }}
+                  VERSION: ${{ matrix.mod_version || needs.prepare-nexus-matrix.outputs.version }}
+                  CHANGELOG: ${{ matrix.changelog }}
+                  API_KEY: ${{ secrets.UNEX_APIKEY }}
+              run: |
+                  python3 << 'PYEOF'
+                  import json, os, urllib.request
+
+                  PAGE_SIZE = 100  # API maximum
+                  mod_id, version = os.environ['UNIQUE_MOD_ID'], os.environ['VERSION']
+
+                  def changelogs(query='', body=None):
+                      req = urllib.request.Request(
+                          f'https://api.nexusmods.com/v3/mods/{mod_id}/changelogs{query}',
+                          data=json.dumps(body).encode() if body else None,
+                          headers={
+                              'apikey': os.environ['API_KEY'],
+                              'User-Agent': 'community-shaders-ci/1.0',
+                              'Accept': 'application/json',
+                              'Content-Type': 'application/json',
+                          })
+                      with urllib.request.urlopen(req, timeout=15) as resp:
+                          return json.load(resp)
+
+                  def has_changelog():
+                      page = 1
+                      while True:
+                          result = changelogs(f'?page={page}&page_size={PAGE_SIZE}')
+                          if any(entry['version'] == version and entry['entries'] for entry in result['data']):
+                              return True
+                          if page * PAGE_SIZE >= result['meta']['total_count']:
+                              return False
+                          page += 1
+
+                  # The endpoint only appends, so post only when this version has no entries yet.
+                  if has_changelog():
+                      print(f'Changelog for {version} is already on Nexus.')
+                  else:
+                      changelogs(body={'version': version, 'changelog': os.environ['CHANGELOG']})
+                      print(f'Published missing changelog for {version}.')
+                  PYEOF
+
             - name: Find artifact and build description
               if: steps.version-check.outputs.should_upload == 'true'
               id: prep
@@ -499,10 +552,8 @@ jobs:
                   fi
                   echo "file=$FILE" >> $GITHUB_OUTPUT
                   LINK="https://github.com/${REPO}/releases/tag/${RELEASE_TAG}"
-                  # file_description is multi-line (per-feature compatibility
-                  # bullets), so write it with the heredoc-delimiter form. A plain
-                  # 'description=...' breaks $GITHUB_OUTPUT on the embedded newlines
-                  # ("Error: Invalid format '• HDR 1.0.2'").
+                  # Heredoc-delimiter form keeps $GITHUB_OUTPUT safe if the description
+                  # carries newlines. Nexus rejects descriptions over 255 characters.
                   {
                     echo 'description<<NEXUS_DESC_EOF'
                     if [ -n "$FILE_DESC" ]; then
