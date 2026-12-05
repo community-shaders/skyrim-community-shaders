@@ -107,8 +107,12 @@ def excluded(rel_lower):
     return any(fnmatch.fnmatch(name, p) for p in EXCLUDE_NAMES)
 
 
-def scan(root, skip_top=()):
-    """Every file under root: lower-case relative path -> (relative path, full path, size, mtime in ns). Missing root: empty."""
+def scan(root, skip_top=(), exact=False):
+    """Every file under root: lower-case relative path -> (relative path, full path, size, mtime in ns). Missing root: empty.
+
+    By default the size and time come from the folder listing, which is fast. Windows updates a file's listing entry only when
+    its last handle closes, so a file still open in another process lists its old size and time. exact reads them from each
+    file instead, which is right however the file was last written."""
     out = {}
     root = Path(root)
     if not root.exists():
@@ -124,7 +128,7 @@ def scan(root, skip_top=()):
                         continue
                     stack.append((rel + "/", entry.path))
                 else:
-                    stat = entry.stat(follow_symlinks=False)
+                    stat = os.stat(entry.path, follow_symlinks=False) if exact else entry.stat(follow_symlinks=False)
                     out[rel.lower()] = (rel, entry.path, stat.st_size, stat.st_mtime_ns)
     return out
 
@@ -165,10 +169,14 @@ def replace(src, dst, mode):
         shutil.copy2(src, dst)
 
 
-def mirror(src_root, dst_root, exclude=excluded, log=print):
-    """Makes dst_root hold copies of src_root's files (only changed ones are copied). Returns (copied, deleted)."""
-    wanted = {k: v for k, v in scan(src_root).items() if not exclude(k)}
-    have = scan(dst_root)
+def mirror(src_root, dst_root, exclude=excluded, log=print, exact=False):
+    """Makes dst_root hold copies of src_root's files (only changed ones are copied). Returns (copied, deleted).
+
+    A file counts as unchanged when its size and time match. exact reads them from each file (see scan), as the shader cache
+    needs: a pack a game appended to can keep its old listing entry, and comparing listings then left the appended pack
+    behind while the index that points into it was copied."""
+    wanted = {k: v for k, v in scan(src_root, exact=exact).items() if not exclude(k)}
+    have = scan(dst_root, exact=exact)
     copied_n = deleted = 0
     for key, (_, path, _, _) in have.items():
         if key not in wanted:
@@ -545,14 +553,14 @@ def prepare_cache(lab, slot, stage, cold, log=print):
             seed = newest_stage_cache(lab, stage) or (lab.cache if lab.cache.exists() else lab.paths.overwrite / "ShaderCache")
             log(f"Making stage {stage}'s shared shader cache from {seed}")
             started = time.monotonic()
-            mirror(seed, shared, exclude=lambda _: False)
+            mirror(seed, shared, exclude=lambda _: False, exact=True)
             generation = 1
             locks.write_json(state, {"generation": generation})
             log(f"  {time.monotonic() - started:.1f} s")
         held = slot.state()
         if held.get("cache_stage") != stage or held.get("cache") != generation:
             started = time.monotonic()
-            copied_n, deleted = mirror(shared, slot.cache, exclude=lambda _: False)
+            copied_n, deleted = mirror(shared, slot.cache, exclude=lambda _: False, exact=True)
             slot.set_state(cache=generation, cache_stage=stage)
             log(f"Slot {slot.number}: shader cache from stage {stage}'s shared one (generation {generation}): {copied_n} files copied, "
                 f"{deleted} deleted, in {time.monotonic() - started:.1f} s")
@@ -584,7 +592,7 @@ def merge_cache(lab, slot, clean, log=print):
             return
         started = time.monotonic()
         # A .tmp file is a save the game did not finish (its pipeline caches write one and rename it into place).
-        copied_n, deleted = mirror(slot.cache, shared, exclude=lambda rel: rel.endswith(".tmp"))
+        copied_n, deleted = mirror(slot.cache, shared, exclude=lambda rel: rel.endswith(".tmp"), exact=True)
         if copied_n or deleted:
             generation += 1
             locks.write_json(state, {"generation": generation})

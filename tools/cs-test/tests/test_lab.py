@@ -237,6 +237,29 @@ def test_a_new_stage_starts_from_the_newest_stage_cache(fake):
     assert (b.cache / "v3" / "packs" / "00000001.pack").read_text() == "newest"
 
 
+def test_merge_copies_a_pack_appended_through_an_open_handle(fake):
+    lab = lab_mod.Lab(fake)
+    slot = lab.slot(0)
+    slot.data.mkdir(parents=True)
+    lab_mod.prepare_cache(lab, slot, "s1", cold=False, log=lambda *_: None)
+    pack = slot.cache / "v3" / "packs" / "00000001.pack"
+    pack.parent.mkdir()
+    pack.write_bytes(b"a" * 1000)
+    lab_mod.merge_cache(lab, slot, clean=True, log=lambda *_: None)
+    shared_pack = lab.stage_cache("s1")[0] / "v3" / "packs" / "00000001.pack"
+    assert shared_pack.read_bytes() == b"a" * 1000
+    # A game appends to the slot's copy and writes an index that points past the old end. Its pack handle is still open, so
+    # on Windows the folder listing still shows the copy's old size and time.
+    with open(pack, "r+b") as handle:
+        handle.seek(0, os.SEEK_END)
+        handle.write(b"b" * 5000)
+        handle.flush()
+        (slot.cache / "v3" / "index.a").write_text("points past 1000")
+        lab_mod.merge_cache(lab, slot, clean=True, log=lambda *_: None)
+    assert (lab.stage_cache("s1")[0] / "v3" / "index.a").read_text() == "points past 1000"
+    assert shared_pack.read_bytes() == b"a" * 1000 + b"b" * 5000
+
+
 def test_a_killed_or_cold_run_keeps_nothing(fake):
     lab = lab_mod.Lab(fake)
     slot = lab.slot(0)
