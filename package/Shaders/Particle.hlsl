@@ -16,31 +16,11 @@
 #if defined(ENVCUBE) && defined(RAIN) && defined(RAIN_REFRACTION)
 #	include "Common/Random.hlsli"
 
+#	include "RainRefraction/Raindrop.hlsli"
+
 namespace Raindrop
 {
 	static const float MinimumRadiusPixels = 1.0;  // Smaller drops widen to this and fade by the area they gained
-	// Exposure a drop is streaked over at a MotionStretch of 1: the streak follows the rain's measured motion, so drops
-	// slow down with game time, lengthen in gusts and keep their length at any frame rate
-	static const float ShutterTime = 1.0 / 120.0;
-	// Streak at which motion blur leaves the opacity unchanged: a 9 m/s drop over the default stretch of 2
-	static const float ReferenceStreak = 9.0 * ShutterTime * 2.0 / GAME_UNIT_TO_M;
-
-	// Drop sizes follow Marshall-Palmer, N(D) = N0 exp(-lambda D) with lambda = 4.1 R^-0.21 per mm at a rain rate R in
-	// mm/h: many small drops and few large ones. Truncated to the drops a raindrop billboard can show.
-	static const float RainRate = 25.0;  // Heavy rain
-	static const float DiameterRate = 4.1 * pow(RainRate, -0.21);
-	static const float MinimumDiameter = 0.5;
-	static const float MaximumDiameter = 5.0;
-	// The drop the engine's fall speed stands for: the one falling at the distribution's mean speed, so the rain
-	// keeps its mean speed
-	static const float ReferenceDiameter = 0.92;
-	static const float SpeedSteps = 8.0;  // Mirrors RainRefraction::kFallSpeedSteps
-
-	/** @brief Terminal fall speed in m/s of a drop of the given diameter in mm (Gunn-Kinzer fit, Atlas et al. 1973). */
-	float TerminalVelocity(float diameter)
-	{
-		return 9.65 - 10.3 * exp(-0.6 * diameter);
-	}
 
 	/** @brief A drop's size and fall speed relative to the reference drop. */
 	struct Variant
@@ -49,15 +29,13 @@ namespace Raindrop
 		float speedScale;  ///< A multiple of 1 / SpeedSteps, so its extra fall wraps with the fall phase
 	};
 
-	/** @brief Size and speed of the drop at seed, the position its four corners share. */
+	/** @brief Size and speed of the drop at seed, the position its four corners share: a drop one sees, drawn by cross-section. */
 	Variant GetVariant(float3 seed)
 	{
-		const float u = (Random::pcg3d(asuint(seed)).x >> 8) / 16777216.0;
-		const float span = 1.0 - exp(-DiameterRate * (MaximumDiameter - MinimumDiameter));
-		const float diameter = MinimumDiameter - log(1.0 - u * span) / DiameterRate;
+		const float diameter = SampleVisibleDiameter(asuint(seed), MinimumDiameter, MaximumDiameter);
 		Variant variant;
 		variant.radius = 0.5e-3 * diameter / GAME_UNIT_TO_M;
-		variant.speedScale = max(1.0, round(TerminalVelocity(diameter) / TerminalVelocity(ReferenceDiameter) * SpeedSteps)) / SpeedSteps;
+		variant.speedScale = SpeedScale(diameter);
 		return variant;
 	}
 }
@@ -77,6 +55,9 @@ struct VS_INPUT
 	int4
 #	endif
 		TexCoord1: TEXCOORD1;
+#	if defined(ENVCUBE) && defined(RAIN) && defined(RAIN_REFRACTION)
+	uint InstanceID: SV_InstanceID;
+#	endif
 };
 #endif
 
@@ -98,6 +79,14 @@ cbuffer PerTechnique : register(b0)
 {
 	float2 ScaleAdjust : packoffset(c0);
 };
+
+#	if defined(ENVCUBE) && defined(RAIN) && defined(RAIN_REFRACTION)
+// Bound by RainRefraction::DrawDropCopies only for its copies of the rain volume: the engine's own draw reads 0
+cbuffer RainCopy : register(b7)
+{
+	uint IsDropCopy;
+};
+#	endif
 
 cbuffer PerGeometry : register(b2)
 {
@@ -141,14 +130,26 @@ VS_OUTPUT main(VS_INPUT input)
 
 	float3 dropOffset = 0.0;
 #		if defined(RAIN) && defined(RAIN_REFRACTION)
-	const Raindrop::Variant variant = Raindrop::GetVariant(input.Position.xyz);
-	// Each drop falls at its own speed: on top of the rain's offset it travels its extra share of the rain's fall
+	// Copies of the volume stand for the drops the engine leaves out: each is shifted by its own fixed offset, so its
+	// drops fall elsewhere, with sizes of their own
+	if (SharedData::rainRefractionSettings.Enable && IsDropCopy)
+		dropOffset = ((Random::pcg3d(uint3(input.InstanceID + 1, 0x5241u, 0x494Eu)) >> 8) / 16777216.0) * fVars2.x;
+	const Raindrop::Variant variant = Raindrop::GetVariant(input.Position.xyz + dropOffset);
+	// Each drop falls at its own terminal velocity in place of the speed the weather moves its rain at: the engine's
+	// vertical offset is swapped for the drop's share of the reference drop's fall
 	if (SharedData::rainRefractionSettings.Enable)
-		dropOffset.z = (variant.speedScale - 1.0) * SharedData::rainRefractionSettings.FallPhase;
+		dropOffset.z += variant.speedScale * SharedData::rainRefractionSettings.FallPhase - fVars0.z;
 #		endif
 	float3 normalizedPosition = (fVars0.xyz + dropOffset + input.Position.xyz) / fVars2.xxx;
-	normalizedPosition = normalizedPosition >= -normalizedPosition ? frac(abs(normalizedPosition)) :
-	                                                                 -frac(abs(normalizedPosition));
+#		if defined(RAIN) && defined(RAIN_REFRACTION)
+	// The terminal fall runs negative, so positions wrap into the volume from either side: the engine's mirrored wrap
+	// below would put every negative position in the volume under the camera, hidden below the ground
+	if (SharedData::rainRefractionSettings.Enable)
+		normalizedPosition = frac(normalizedPosition);
+	else
+#		endif
+		normalizedPosition = normalizedPosition >= -normalizedPosition ? frac(abs(normalizedPosition)) :
+		                                                                 -frac(abs(normalizedPosition));
 
 	float4 msPosition;
 	msPosition.xyz = normalizedPosition * fVars2.xxx + (-(fVars2.x * 0.5).xxx + fVars1.xyz);
@@ -177,17 +178,13 @@ VS_OUTPUT main(VS_INPUT input)
 		float rasterScale = max(1.0, Raindrop::MinimumRadiusPixels / max(min(radiusPixels.x, radiusPixels.y), EPSILON_DIVISION));
 		float2 motionPixels = (leading.xy / max(abs(leading.w), EPSILON_DIVISION) - trailing.xy / max(abs(trailing.w), EPSILON_DIVISION)) * renderSize * 0.5;
 
-		// Fade by the ratio of the true drop's area to the widened one's, so sub-pixel drops keep their brightness
+		// Over one exposure the drop always covers its own area, spread over the streak it sweeps at the width the eye
+		// resolves; the streak is drawn at least a pixel wide with that coverage, scaled by Rain Visibility (1 = physical)
 		float radius = sqrt(radiusPixels.x * radiusPixels.y);
-		float rasterRadius = radius * rasterScale;
+		float eyeRadius = max(radius, 0.25 * Raindrop::EyeAcuity * abs(FrameBuffer::CameraProj[1][1]) * renderSize.y);
 		float motionLength = length(motionPixels);
-		float dropArea = Math::PI * radius * radius + 2.0 * radius * motionLength;
-		float rasterArea = Math::PI * rasterRadius * rasterRadius + 2.0 * rasterRadius * motionLength;
-		// Motion blur spreads a drop's coverage over its streak: a drop of radius r sweeping D in one exposure averages
-		// pi r^2 / (pi r^2 + 2 r D). Taken relative to the reference streak, longer streaks (faster drops, gusts, stretch)
-		// thin out and shorter ones firm up, so each drop leaves the same coverage whatever its streak length.
-		float exposure = (Math::PI * dropRadius + 2.0 * Raindrop::ReferenceStreak) / (Math::PI * dropRadius + 2.0 * length(motion));
-		vsout.RaindropData.z = saturate(dropArea / max(rasterArea, EPSILON_DIVISION)) * exposure;
+		float eyeArea = Math::PI * eyeRadius * eyeRadius + 2.0 * eyeRadius * motionLength;
+		vsout.RaindropData.z = saturate(SharedData::rainRefractionSettings.RainVisibility * Math::PI * radius * radius / max(eyeArea, EPSILON_DIVISION));
 
 		vsout.Position = dropPosition;
 		vsout.Position.xy += corner * radiusClip * rasterScale;
@@ -540,7 +537,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float3 refractDir = Raindrop::BallLensDirection(V, normalWS, ballTransmittance);
 
 		float3 reflectColor = ColorManagement::SceneToLinear(DynamicCubemaps::EnvReflectionsTexture.SampleLevel(SampSourceTexture, reflectDir, 0).xyz);
-		float3 refractColor = ColorManagement::SceneToLinear(DynamicCubemaps::EnvReflectionsTexture.SampleLevel(SampSourceTexture, refractDir, 0).xyz);
+		// The env cubemap's sky and ground do not follow the weather, so the view through the drop comes from the light
+		// the weather gives the scene
+		float3 refractColor = Raindrop::SkyLight(refractDir);
 
 		// The env cubemap only carries faint bounce light, so lights are shaded on the drop directly
 		ParticleSurface drop = { true, normalWS, V, refractDir };

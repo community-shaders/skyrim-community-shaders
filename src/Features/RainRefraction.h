@@ -33,12 +33,32 @@ public:
 	/** @brief Drops fall at multiples of 1 / kFallSpeedSteps of the rain's speed. Mirrors Raindrop::SpeedSteps in Particle.hlsl. */
 	static constexpr int kFallSpeedSteps = 8;
 
-	/** @brief User settings, used while Effects 11 is not active; mirrors the preset's [RAIN] Enable, MotionStretch and MotionTransparency. */
+	static constexpr float kMinVisibility = 1.0f;
+	static constexpr float kMaxVisibility = 32.0f;
+	static constexpr int kMaxDropDensity = 16;
+	static constexpr float kMinShellDensity = 0.05f;
+	static constexpr float kMaxShellDensity = 1.0f;
+	static constexpr float kMinRainRate = 0.5f;
+	static constexpr float kMaxRainRate = 100.0f;
+	/** @brief Rain rate in mm/h at which DropDensity copies are drawn: heavy rain. */
+	static constexpr float kReferenceRainRate = 25.0f;
+
+	/**
+	 * @brief User settings. Enable, MotionStretch and MotionTransparency mirror the Effects 11 preset's [RAIN] keys, which
+	 * replace them while Effects 11 is active; the rest have no preset counterpart and apply in both modes. Scene settings
+	 * can override any of them per weather, so storms and drizzle each get their own rain.
+	 */
 	struct Settings
 	{
 		bool Enable = false;
-		float MotionStretch = 2.0f;
+		float MotionStretch = 1.0f;
 		float MotionTransparency = 0.0f;
+		bool Layers = true;            ///< Draw the rain shells that fill in the drops the engine's rain volume lacks
+		float RainRate = 25.0f;        ///< mm/h; sets the drop sizes and how many drops the copies and shells draw
+		float RainVisibility = 8.0f;   ///< Opacity gain on each near drop; 1 is a drop's physical share of the pixels it crosses
+		int DropDensity = 8;           ///< Copies of the engine's rain volume drawn at kReferenceRainRate, the engine's own included
+		float ShellVisibility = 6.0f;  ///< Opacity gain on each streak in the rain shells; 1 is physical
+		float ShellDensity = 0.5f;     ///< Share of real rain's drop count the rain shells draw
 	} settings;
 
 	/** @brief Feature buffer data, matching RainRefractionSettings in SharedData.hlsli; Enable is cleared when the raindrop texture or blend state is missing. */
@@ -47,11 +67,15 @@ public:
 		uint Enable;
 		float MotionStretch;
 		float MotionTransparency;
-		float FallPhase;                     ///< The rain's vertical travel, wrapped over kFallSpeedSteps cubes
+		float FallPhase;                     ///< The reference drop's fall at its terminal velocity, wrapped over kFallSpeedSteps cubes
 		float4 TextureBounds{ 0, 0, 1, 1 };  ///< UV rectangle of the raindrop texture's alpha coverage
 		float2 TextureRadiusScale{ 1, 1 };   ///< Billboard half-extents per unit drop radius
+		float RainVisibility;
+		float ShellVisibility;
+		float4 DropVelocity{};  ///< xy: the engine's wind drift, z: the reference drop's terminal fall, in world units per real second; w: 1 once measured
+		float RainRate;         ///< mm/h
+		float ShellDensity;
 		float2 pad1{};
-		float4 DropVelocity{};  ///< xyz: measured rain motion in world units per real second; w: 1 once measured
 	};
 	STATIC_ASSERT_ALIGNAS_16(PerFrame);
 
@@ -86,12 +110,37 @@ public:
 	void ModifyParticle(RE::BSRenderPass* a_pass);
 	/** @brief Switches refractive rain passes to alpha blending. */
 	void ParticleShaderHacks();
+	/** @brief Redraws the engine's rain volume right after its own draw until the drop count matches DropDensity at the rain rate, each copy shifted by its own offset in the shader. */
+	void DrawDropCopies();
+	/** @brief Draws the rain shells right after the engine's rain draw, while its targets, depth and precipitation occlusion are still bound. */
+	void DrawRainLayers();
+	virtual void ClearShaderCache() override;
 
 private:
 	/** @brief Returns true when the current particle pass is rain and refractive rain is active this frame. */
 	bool IsRefractiveRainPass();
 	/** @brief Measures how far the engine moved the rain volume since the previous frame, per real second, from the emitter's offset. */
 	void MeasureDropVelocity(RE::BSRenderPass* a_pass);
+	/** @brief Compiles the rain shell shaders on first use; they stay null if compilation failed, which skips the shells. */
+	void EnsureLayerShaders();
+
+	// Rain shells. Mirrors RainLayers::ShellCount and RainLayers::Segments in RainRefraction/Layers.hlsl.
+	static constexpr UINT kLayerShellCount = 3;
+	static constexpr UINT kLayerSegments = 64;
+	static constexpr UINT kLayerSceneDepthSlot = 4;  ///< Mirrors TexSceneDepth in RainRefraction/Layers.hlsl
+	winrt::com_ptr<ID3D11VertexShader> layersVS;
+	winrt::com_ptr<ID3D11PixelShader> layersPS;
+	winrt::com_ptr<ID3D11RasterizerState> layersRasterizerState;
+	winrt::com_ptr<ID3D11DepthStencilState> layersDepthState;  ///< The rain's depth state with depth writes off
+	D3D11_DEPTH_STENCIL_DESC layersDepthDesc{};                ///< What layersDepthState was made from
+	bool layerShadersRequested = false;
+	Util::FrameChecker layersChecker;
+
+	// Drop copies. The engine's volume holds about 1000 drops in 18.5 m, thousands of times fewer than heavy rain has;
+	// each copy adds the volume again. Mirrors RainCopy in Particle.hlsl.
+	static constexpr UINT kDropCopySlot = 7;
+	winrt::com_ptr<ID3D11Buffer> dropCopyBuffer;  ///< Holds the copy flag; bound only during the copy draw, so the engine's draw reads 0
+	Util::FrameChecker dropCopiesChecker;
 
 	winrt::com_ptr<ID3D11BlendState> alphaBlendState;
 

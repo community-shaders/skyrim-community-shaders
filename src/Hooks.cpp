@@ -471,6 +471,20 @@ namespace PostProcessingExtensions
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
+
+	struct BSParticleShader_RestoreGeometry
+	{
+		static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
+		{
+			// Before the engine restores its state, while the rain draw's targets and occlusion map are still bound
+			if (globals::features::rainRefraction.loaded) {
+				globals::features::rainRefraction.DrawDropCopies();
+				globals::features::rainRefraction.DrawRainLayers();
+			}
+			func(This, Pass, RenderFlags);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
 }
 
 // DXGI rejects ResizeBuffers while any view of the back buffer is alive, leaving the old buffers in place.
@@ -1245,6 +1259,7 @@ namespace Hooks
 		stl::write_thunk_call<GrassExtensions::BSGrassShaderProperty_ctor>(REL::RelocationID(15214, 15383).address() + Util::VersionedRelocation::Select(0x45B, 0x4F5, 0x4FD));
 		stl::write_vfunc<0x6, GrassExtensions::BSGrassShader_SetupGeometry>(RE::VTABLE_BSGrassShader[0]);
 		stl::write_vfunc<0x6, PostProcessingExtensions::BSParticleShader_SetupGeometry>(RE::VTABLE_BSParticleShader[0]);
+		stl::write_vfunc<0x7, PostProcessingExtensions::BSParticleShader_RestoreGeometry>(RE::VTABLE_BSParticleShader[0]);
 
 		logger::info("Installing post-processing hooks");
 		stl::write_thunk_call<PostProcessingExtensions::Main_HDRTonemapBlendCinematic_Render>(REL::RelocationID(99023, 105674).address() + REL::Relocate(0x1EA, 0x178));

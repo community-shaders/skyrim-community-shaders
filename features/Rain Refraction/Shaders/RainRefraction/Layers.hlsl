@@ -1,0 +1,242 @@
+// Rain shells: camera-centred cylinders that carry the drops the engine's rain volume is too sparse to hold.
+// Drawn right after the rain draw, with its render targets, depth buffer and precipitation occlusion still bound.
+
+#include "Common/ColorManagement.hlsli"
+#include "Common/FrameBuffer.hlsli"
+#include "Common/Math.hlsli"
+#include "Common/PreExposure.hlsli"
+#include "Common/Random.hlsli"
+#include "Common/SharedData.hlsli"
+#include "RainRefraction/Raindrop.hlsli"
+
+namespace RainLayers
+{
+	static const uint ShellCount = 3;
+	static const uint Segments = 64;      // Sides of each cylinder
+	static const float HalfHeight = 3.0;  // In shell radii: covers views up to about 70 degrees above and below the horizon
+	// Each shell holds the drops between two of these distances in metres and draws them at their geometric mean. The
+	// near field, inside the first edge, is left to the engine's own drops.
+	static const float Edges[ShellCount + 1] = { 3.0, 7.0, 16.0, 40.0 };
+	// Drops are drawn in size classes, each falling at its own speed, so a class's streaks share one slant
+	static const uint ClassCount = 3;
+	static const float ClassEdges[ClassCount + 1] = { 0.5, 1.0, 2.0, 5.0 };
+	static const float ColumnPixels = 1.5;  // Width of a column of drops, in pixels
+	// Most streaks a pixel tests per class; drops beyond that are folded into the shell's mean coverage instead
+	static const float MaxOverlap = 3.0;
+	static const uint MaxCells = 8;
+
+	float ShellRadius(uint shell)
+	{
+		return sqrt(Edges[shell] * Edges[shell + 1]) / GAME_UNIT_TO_M;
+	}
+}
+
+struct VS_OUTPUT
+{
+	float4 Position: SV_POSITION0;
+	float3 CameraPosition: TEXCOORD0;  // Camera-relative world position on the cylinder
+	nointerpolation float4 Occlusion0: TEXCOORD1;
+	nointerpolation float4 Occlusion1: TEXCOORD2;
+	nointerpolation float4 Occlusion2: TEXCOORD3;
+	nointerpolation float4 Occlusion3: TEXCOORD4;
+	nointerpolation uint Shell: TEXCOORD5;
+	nointerpolation float CubeSize: TEXCOORD6;
+};
+
+#ifdef VSHADER
+// The rain draw's own geometry buffer, still bound: its rain-volume transforms map shell points into the precipitation
+// occlusion texture
+cbuffer PerGeometry : register(b2)
+{
+	row_major float4x4 WorldViewProj;
+	row_major float4x4 WorldView;
+	row_major float4x4 PrecipitationOcclusionWorldViewProj;
+	float4 fVars0;
+	float4 fVars1;
+	float4 fVars2;  // x: rain volume cube size
+}
+
+/** @brief Inverse of an affine transform used as mul(m, v). */
+float4x4 InverseAffine(float4x4 m)
+{
+	const float3 r0 = m[0].xyz, r1 = m[1].xyz, r2 = m[2].xyz;
+	const float3 c0 = cross(r1, r2), c1 = cross(r2, r0), c2 = cross(r0, r1);
+	const float3x3 inverse = transpose(float3x3(c0, c1, c2)) / dot(r0, c0);
+	const float3 translation = -mul(inverse, float3(m[0].w, m[1].w, m[2].w));
+	return float4x4(float4(inverse[0], translation.x), float4(inverse[1], translation.y), float4(inverse[2], translation.z), float4(0, 0, 0, 1));
+}
+
+VS_OUTPUT main(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
+{
+	static const uint2 Corners[6] = { uint2(0, 0), uint2(1, 0), uint2(0, 1), uint2(1, 0), uint2(1, 1), uint2(0, 1) };
+	// Far shells first, so the alpha blend runs back to front
+	const uint shell = RainLayers::ShellCount - 1 - instanceID;
+	const uint2 corner = Corners[vertexID % 6];
+	const float angle = (vertexID / 6 + corner.x) * Math::TAU / RainLayers::Segments;
+	// Drawn at the shell's inner edge, so the depth test keeps it wherever any of its drops lie in front of the scene
+	const float radius = RainLayers::Edges[shell] / GAME_UNIT_TO_M;
+	const float3 position = float3(cos(angle) * radius, sin(angle) * radius, (corner.y ? 1.0 : -1.0) * RainLayers::HalfHeight * RainLayers::ShellRadius(shell));
+
+	VS_OUTPUT vsout;
+	vsout.Position = mul(FrameBuffer::CameraViewProj, float4(position, 1.0));
+	vsout.CameraPosition = position;
+	// Camera-relative world -> rain volume model space -> occlusion texture
+	const float4x4 occlusion = mul(PrecipitationOcclusionWorldViewProj, mul(InverseAffine(WorldView), FrameBuffer::CameraView));
+	vsout.Occlusion0 = occlusion[0];
+	vsout.Occlusion1 = occlusion[1];
+	vsout.Occlusion2 = occlusion[2];
+	vsout.Occlusion3 = occlusion[3];
+	vsout.Shell = shell;
+	vsout.CubeSize = fVars2.x;
+	return vsout;
+}
+#endif
+
+#ifdef PSHADER
+SamplerState SampSourceTexture : register(s0);
+SamplerState SampUnderwaterMask : register(s3);
+Texture2D<float4> TexPrecipitationOcclusionTexture : register(t2);
+Texture2D<float4> TexUnderwaterMask : register(t3);
+Texture2D<float> TexSceneDepth : register(t4);  // The opaque scene's depth, bound by RainRefraction::DrawRainLayers
+
+cbuffer PerGeometry : register(b2)
+{
+	float ColorScale : packoffset(c0);
+	float3 TextureSize : packoffset(c1);
+};
+
+#	define LinearSampler SampSourceTexture
+#	define SampColorSampler SampSourceTexture
+#	if defined(PHYSICAL_SKY)
+#		include "PhysicalSky/Common.hlsli"
+#	endif
+#	if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
+#		if defined(EXP_HEIGHT_FOG)
+#			include "ExponentialHeightFog/ExponentialHeightFog.hlsli"
+#		endif
+#		include "Common/ViewMedium.hlsli"
+#	endif
+
+struct PS_OUTPUT
+{
+	float4 Color: SV_Target0;
+	float4 Normal: SV_Target1;
+};
+
+PS_OUTPUT main(VS_OUTPUT input)
+{
+	const uint shell = input.Shell;
+	const float radius = RainLayers::ShellRadius(shell);
+	const float thickness = RainLayers::Edges[shell + 1] - RainLayers::Edges[shell];  // m
+	const float3 direction = normalize(input.CameraPosition);
+	const float horizontal = length(direction.xy);
+	if (horizontal < 1e-3)
+		discard;
+	const float distance = radius / horizontal;
+	const float3 hit = direction * distance;
+
+	// Rain stops under cover and below water, exactly as for the engine's drops
+	float4 occlusionCoord = mul(float4x4(input.Occlusion0, input.Occlusion1, input.Occlusion2, input.Occlusion3), float4(hit, 1.0));
+	occlusionCoord.y = -occlusionCoord.y;
+	const float2 occlusionUV = (occlusionCoord.xy * 0.5 + 0.5) * TextureSize.x;
+	const float occlusion = -occlusionCoord.z + TexPrecipitationOcclusionTexture.Load(int3(occlusionUV, 0)).x;
+	const float underwater = TexUnderwaterMask.Sample(SampUnderwaterMask, TextureSize.yz * input.Position.xy).x;
+	if (occlusion - underwater < 0.0)
+		discard;
+
+	// Share of the shell's thickness in front of the scene: the drawn point lies on the inner edge, so the scene's
+	// distance along the ray scales from it by their view depths
+	const float sceneDepth = SharedData::GetScreenDepth(TexSceneDepth.Load(int3(input.Position.xy, 0)));
+	const float sceneDistance = RainLayers::Edges[shell] * sceneDepth / input.Position.w;  // m, horizontal
+	const float inFront = saturate((sceneDistance - RainLayers::Edges[shell]) / thickness);
+	if (inFront <= 0.0)
+		discard;
+
+	const float4 dropVelocity = SharedData::rainRefractionSettings.DropVelocity;  // game units per second
+	if (dropVelocity.w <= 0.0)
+		discard;
+	const float fallPhase = SharedData::rainRefractionSettings.FallPhase;
+	const float exposure = Raindrop::ShutterTime * SharedData::rainRefractionSettings.MotionStretch;
+
+	const float renderHeight = SharedData::BufferDim.y * FrameBuffer::DynamicResolutionParams1.y;
+	const float pixelAngle = 2.0 / (abs(FrameBuffer::CameraProj[1][1]) * renderHeight);
+	const float pixel = distance * pixelAngle;     // Pixel footprint at the hit, game units
+	const float pixelHeight = pixel / horizontal;  // The same pixel's span in height on the cylinder
+	// The same column count on every shell keeps columns about ColumnPixels wide; a whole number of them closes the cylinder
+	const float columnCount = max(1.0, round(Math::TAU / (RainLayers::ColumnPixels * pixelAngle)));
+	const float columnWidth = Math::TAU * radius / columnCount;
+	const float columnWidthM = columnWidth * GAME_UNIT_TO_M;
+
+	const float angle = atan2(hit.y, hit.x);
+	const float arc = angle * radius;
+	const float tangential = dot(dropVelocity.xy, float2(-sin(angle), cos(angle)));
+	const float worldHeight = hit.z + FrameBuffer::CameraPosAdjust.z;
+
+	// Shell Density thins the drops the shells hold; Shell Visibility scales each streak (1 = physical)
+	const float shellDensity = SharedData::rainRefractionSettings.ShellDensity;
+	const float shellVisibility = SharedData::rainRefractionSettings.ShellVisibility;
+	float transmittance = 1.0;
+	float meanCoverage = 0.0;
+	[unroll] for (uint c = 0; c < RainLayers::ClassCount; ++c)
+	{
+		const float minimum = RainLayers::ClassEdges[c], maximum = RainLayers::ClassEdges[c + 1];
+		const float speedScale = Raindrop::SpeedScale(Raindrop::MeanDiameter(minimum, maximum));
+		const float fall = dropVelocity.z * speedScale;
+		const float streakHeight = abs(fall) * exposure;
+		const float streakLength = length(float2(tangential, fall)) * exposure;
+		// Columns are sheared along this class's slant, so its drops stay in their column while they fall and drift
+		const float slope = tangential / (abs(fall) > 1e-3 ? fall : -1e-3);
+		const float u = arc - slope * hit.z;
+		// Height in the frame falling with this class; the fall phase wraps over whole rain volumes, which the cells divide
+		const float v = worldHeight - speedScale * fallPhase;
+
+		// Cell height at which each cell's one drop gives the class's density over this shell's thickness
+		const float trueCell = 1.0 / (shellDensity * Raindrop::NumberDensity(minimum, maximum) * thickness * columnWidthM);  // m
+		// Cells are kept tall enough that a pixel tests at most about MaxOverlap streaks: sized from the streak as drawn,
+		// or from the pixel's height when the streak is shorter, so neither outruns the cells the loop below walks over
+		const float budgetCell = max(streakHeight, radius * pixelAngle) * GAME_UNIT_TO_M / RainLayers::MaxOverlap;
+		const float cellsPerCube = max(1.0, round(input.CubeSize * GAME_UNIT_TO_M / max(trueCell, budgetCell)));
+		const float cell = input.CubeSize / cellsPerCube;
+		const float drawnShare = saturate(trueCell / (cell * GAME_UNIT_TO_M));
+		meanCoverage += (1.0 - drawnShare) * shellDensity * Raindrop::CrossSection(minimum, maximum) * thickness * inFront;
+
+		const float column = floor(u / columnWidth);
+		const uint columnIndex = uint(column - columnCount * floor(column / columnCount));
+		// Every streak reaching into the pixel's height, so streaks a pixel or shorter are filtered rather than sampled
+		const float lastCell = floor((v + 0.5 * pixelHeight) / cell);
+		const float firstCell = max(floor((v - 0.5 * pixelHeight - streakHeight) / cell), lastCell - (RainLayers::MaxCells - 1));
+		for (float j = lastCell; j >= firstCell; j -= 1.0) {
+			const uint cellIndex = uint(j - cellsPerCube * floor(j / cellsPerCube));
+			const float3 r = (Random::pcg3d(uint3(columnIndex, cellIndex, shell * RainLayers::ClassCount + c)) >> 8) / 16777216.0;
+			// The streak trails above the drop's current height; the share of the pixel's height it fills
+			const float bottom = (j + r.x) * cell;
+			const float overlapV = max(0.0, min(v + 0.5 * pixelHeight, bottom + streakHeight) - max(v - 0.5 * pixelHeight, bottom)) / pixelHeight;
+			if (overlapV <= 0.0)
+				continue;
+			const float dropRadius = 0.5e-3 * Raindrop::SampleDiameter(r.z, minimum, maximum) / GAME_UNIT_TO_M;
+			const float width = max(2.0 * dropRadius, pixel);
+			const float center = (column + r.y) * columnWidth;
+			const float overlap = max(0.0, min(u + 0.5 * pixel, center + 0.5 * width) - max(u - 0.5 * pixel, center - 0.5 * width)) / pixel;
+			// Coverage as the eye resolves it, drawn over the pixel the streak falls in
+			const float eyeWidth = max(2.0 * dropRadius, distance * Raindrop::EyeAcuity);
+			transmittance *= 1.0 - saturate(shellVisibility * Raindrop::StreakCoverage(dropRadius, streakLength, eyeWidth) * overlap * overlapV * inFront);
+		}
+	}
+	const float alpha = saturate(1.0 - transmittance * exp(-meanCoverage));
+
+	// A sub-pixel drop passes on the light from behind it, plus a faint reflection of the light around it
+	float3 color = ColorManagement::LinearToScene(Raindrop::SkyLight(direction) * Raindrop::MeanTransmittance + Raindrop::SkyLight(-direction) * Raindrop::MeanReflectance);
+#	if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
+	if (SharedData::PostWaterComposite) {
+		const float2 uv = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition(input.Position.xy * SharedData::BufferDim.zw);
+		const ViewAtmosphere::Medium medium = ViewMedium::SampleViewMedium(hit, uv, SampSourceTexture);
+		color = ColorManagement::SceneColor::ScaleAndAddLinear(color, medium.transmittance, medium.luminance);
+	}
+#	endif
+
+	PS_OUTPUT psout;
+	psout.Color = float4(PreExposure::Encode(color), alpha);
+	psout.Normal = float4(0, 1, 0, alpha);
+	return psout;
+}
+#endif
