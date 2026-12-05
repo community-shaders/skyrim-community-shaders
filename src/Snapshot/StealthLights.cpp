@@ -256,7 +256,8 @@ namespace Snapshot::StealthLights
 		const auto maskPick = calculate + REL::Relocate(0x161, 0x16B);
 		const auto player = calculate + REL::Relocate(0x1C9, 0x1D3);
 		const auto npc = calculate + REL::Relocate(0x247, 0x25C);
-		RequireCall("CalculateLightValue's LOS location call", los, REL::RelocationID(36755, 37771).address());
+		// LosLocation calls on, so another plugin's hook there is called through.
+		RenderGraph::Engine::CodeCheck::RequireChainedCall("stealth lights", "CalculateLightValue's LOS location call", los, REL::RelocationID(36755, 37771).address());
 		RequireCall("CalculateLightValue's shadow light pick", maskPick, REL::RelocationID(41661, 42744).address());
 		RequireCall("CalculateLightValue's player light sum", player, REL::RelocationID(99725, 106362).address());
 		RequireCall("CalculateLightValue's NPC light sum", npc, REL::RelocationID(100989, 107776).address());

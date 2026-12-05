@@ -176,6 +176,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_STREAMLINE_DLSS", .type = Bool },
 			{ .name = "CS_STREAMLINE_REFLEX", .description = "0: Streamline does not load Reflex, PCL or DLSS-G (for Nsight captures)" },
 			{ .name = "CS_SUBMIT_TRACE" },
+			{ .name = "CS_TEST_CHAIN_HOOK", .key = "cs.test_chain_hook", .type = Bool, .defaultValue = "0", .kind = Test, .description = "1: test hooks on Main::Update's stage reset and temp effects calls, written before the simulation lane's, which must call through them; their call counts in the exit report (not in Release)" },
 			{ .name = "CS_TEST_CRASH" },
 			{ .name = "CS_TEST_HANG" },
 			{ .name = "CS_TEST_LIST_SWITCHES", .description = "1: the game writes CommunityShaders-Switches.json (every switch) at kPostPostLoad and exits" },
