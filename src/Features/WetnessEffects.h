@@ -149,16 +149,6 @@ public:
 		});
 	}
 
-	// Constants and utilities for rain intensity calculations
-	static constexpr float MAX_RAIN_PARTICLE_DENSITY = 3.0f;
-
-	/**
-	 * @brief Extracts rain intensity from the active precipitation geometry and weather.
-	 * @param precipObject The precipitation particle geometry.
-	 * @param weather The current weather form.
-	 * @return Normalized rain intensity in the range [0, 1].
-	 */
-	static float GetRainIntensity(RE::NiPointer<RE::BSGeometry> precipObject, RE::TESWeather* weather);
 	/**
 	 * @brief Calculates the precipitation rate in mm/hr from raindrop shader parameters.
 	 * @param raindropChance Probability of a raindrop spawning per grid cell per interval.
@@ -193,13 +183,4 @@ private:
 
 	size_t rainTimer = 0;  // microseconds; size_t for precision
 	bool splashesOfStormsLoaded = false;
-
-	// Weather wetness calculation result for debug display
-	struct WeatherWetnessResult
-	{
-		float wetness = 0.0f;
-		float puddleWetness = 0.0f;
-	};
-
-	WeatherWetnessResult CalculateWeatherWetness(RE::TESWeather* weather, float weatherPct, bool isCurrentWeather) const;
 };

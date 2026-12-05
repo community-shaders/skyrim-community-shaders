@@ -601,6 +601,26 @@ namespace WetnessEffects
 		return sampleOffset;
 	}
 
+	/// Depth of the ramp over which standing water blends into the damp surface at its edges.
+	static const float kShallowPuddleDepth = 0.016;
+
+	/**
+	 * Applies a partial puddle fill to the puddle pattern.
+	 * Standing water forms where the puddle value exceeds threshold. Scaling the whole pattern by the fill keeps it
+	 * below threshold until the fill is close to 1, so instead the water level drops through the full pattern and
+	 * only its deepest parts hold water at low fill.
+	 * @param dampSurface Puddle value of the surface without standing water.
+	 * @param fullPuddle Puddle value at full fill.
+	 * @param fill Weather puddle fill, 0-1.
+	 * @param threshold Puddle value above which water stands (PuddleMinWetness).
+	 */
+	float ResolvePuddleFill(float dampSurface, float fullPuddle, float fill, float threshold)
+	{
+		float depth = (fullPuddle - threshold) * fill - kShallowPuddleDepth * (1.0 - fill);
+		float blend = saturate(depth / kShallowPuddleDepth);
+		return lerp(dampSurface, max(dampSurface, threshold + depth), blend);
+	}
+
 	SurfaceWetnessState GetSurfaceWetnessState(
 		float3 worldPosition,
 		float3 ripplePosition,
@@ -688,14 +708,23 @@ namespace WetnessEffects
 		float shoreWetness = shoreFactor * SharedData::wetnessEffectsSettings.MaxShoreWetness;
 		float wetness = max(shoreWetness, rainWetness);
 
-		float puddleWetness = enablePuddleEffects ? SharedData::wetnessEffectsSettings.PuddleWetness * minWetnessAngle : 0.0;
+		float puddleFill = SharedData::wetnessEffectsSettings.PuddleWetness;
+		float puddleWetness = enablePuddleEffects ? puddleFill * minWetnessAngle : 0.0;
 		float puddle = wetness;
 
 		if (enablePuddleEffects && (wetness > 0.0 || puddleWetness > 0.0)) {
 			float3 puddleCoords = (puddlePosition * 0.5 + 0.5) * 0.01 / SharedData::wetnessEffectsSettings.PuddleRadius;
 			puddle = Random::perlinNoise(puddleCoords) * 0.5 + 0.5;
 			puddle = puddle * ((minWetnessAngle / SharedData::wetnessEffectsSettings.PuddleMaxAngle) * SharedData::wetnessEffectsSettings.MaxPuddleWetness * 0.25) + 0.5;
-			puddle *= lerp(wetness, puddleWetness, saturate(puddle - 0.25));
+			float puddleShape = puddle;
+			float poolWeight = saturate(puddleShape - 0.25);
+			puddle *= lerp(wetness, puddleWetness, poolWeight);
+			if (puddleFill > 0.0) {
+				// The same surface with the weather fully wet and its puddles full
+				float fullRainWetness = rainWetnessOverride >= 0.0 ? rainWetness : max(minWetnessAngle * SharedData::wetnessEffectsSettings.MaxRainWetness, raindropInfo.w) + rainWetnessAdd;
+				float fullPuddle = puddleShape * lerp(max(shoreWetness, fullRainWetness), minWetnessAngle, poolWeight);
+				puddle = ResolvePuddleFill(puddle, fullPuddle, puddleFill, SharedData::wetnessEffectsSettings.PuddleMinWetness);
+			}
 		}
 
 		puddle *= saturate(wetnessOcclusion * 2.0) * nearFactor;
