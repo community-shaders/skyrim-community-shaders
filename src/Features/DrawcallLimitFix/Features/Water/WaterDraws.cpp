@@ -279,6 +279,9 @@ namespace DCLF::Features::Water::WaterDraws
 			a_inputs.Add(Family::RegisteredIdsAt(kHeaderRegisters));
 			a_inputs.Add(Family::RegisteredIdsAt(Integrations::PhysicalSky::kOrgTextureRegisters));
 			a_inputs.Add(Integrations::PhysicalSky::OrgMediumIds());
+			// The view medium's cloud depth, which HorizonFix's far water reads (Water.hlsl, ApplyFarWaterMedium).
+			constexpr std::array<std::uint32_t, 1> kCloudDepthRegister{ Integrations::PhysicalSky::kMediumCloudDepthRegister };
+			a_inputs.Add(Family::RegisteredIdsAt(kCloudDepthRegister));
 			for (const auto depth : { Depth::kPOST_ZPREPASS_COPY, Depth::kMAIN_COPY, Depth::kPRECIPITATION_OCCLUSION_MAP })
 				a_inputs.AddEngine(depth);
 			for (const auto colour : { Colour::kMAIN_COPY, Colour::kREFRACTION_NORMALS, Colour::kWATER_DISPLACEMENT, Colour::kWATER_DISPLACEMENT_SWAP,

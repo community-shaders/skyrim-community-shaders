@@ -1091,7 +1091,7 @@ float GetWaterDeltaLightDistributionFromCos(float3 normal, float3 viewDirection,
 #			include "PhysicalSky/Common.hlsli"
 #		endif
 
-#		if defined(HORIZON_FIX) && (defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)) && !defined(CS_ORG_BINDLESS)
+#		if defined(HORIZON_FIX) && (defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG))
 #			include "Common/ViewMedium.hlsli"
 
 /**
@@ -2180,7 +2180,7 @@ PS_OUTPUT main(PS_INPUT input)
 #						endif
 #					endif
 
-#					if defined(HORIZON_FIX) && (defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)) && !defined(CS_ORG_BINDLESS)
+#					if defined(HORIZON_FIX) && (defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG))
 	if (SharedData::PostWaterComposite && inWorld && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection))
 		finalColor = ApplyFarWaterMedium(finalColor, input.WPosition.xyz, input.HPosition.z, screenUV);
 #					endif

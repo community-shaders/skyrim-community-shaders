@@ -10,6 +10,7 @@
 #include "Features/DynamicCubemaps/ORGDynamicCubemaps.h"
 #include "Features/ExponentialHeightFog.h"
 #include "Features/ExponentialHeightFog/ORGExponentialHeightFog.h"
+#include "Features/HorizonFix.h"
 #include "Features/IBL.h"
 #include "Features/IBL/ORGIBL.h"
 #include "Features/PhysicalSky.h"
@@ -444,6 +445,9 @@ struct ORGViewAtmosphere::Impl
 			defines.emplace_back("IBL", "");
 		if (globals::features::dynamicCubemaps.loaded)
 			defines.emplace_back("DYNAMIC_CUBEMAPS", "");
+		// Far water past the far plane must not be composited as sky (Composite.cs.hlsl).
+		if (globals::features::horizonFix.loaded)
+			defines.emplace_back("HORIZON_FIX", "");
 		return { .source = kCompositeShader, .constantWords = kCompositeWords, .defines = RenderGraph::AnchorPasses::Defines(defines) };
 	}
 
