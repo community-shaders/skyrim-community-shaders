@@ -2452,7 +2452,7 @@
     "feature.physical_sky.moon_disc_match_light_hint": "Tint the visible moon with its Light Color. Off uses the weather's moon glare color instead. Brightness follows Lunar Illuminance either way.",
     "feature.physical_sky.moon_disk_angular_radius_tooltip": "Apparent angular radius of the moon. Scales the drawn moon and the size of the light source used for its lighting.",
     "feature.physical_sky.moon_illuminance": "Lunar Illuminance",
-    "feature.physical_sky.moon_illuminance_hint": "Full-moon illuminance on a surface perpendicular to the moon, before atmospheric extinction. Other phases scale it by how much of the moon texture is lit, and the visible disc is drawn to match. Scales all channels together, preserving the color.",
+    "feature.physical_sky.moon_illuminance_hint": "Full-moon illuminance on a surface perpendicular to the moon, before atmospheric extinction. Other phases scale it by how much of the moon texture is lit, and the visible disc is drawn to match. The light never drops below Sky Sync's New Moon Intensity. Scales all channels together, preserving the color.",
     "feature.physical_sky.moon_photometry": "%s: phase %.3f, full-moon texture luminance %.4f",
     "feature.physical_sky.multiplies_directional_lighting_applied_to_sky_statics": "Multiplies directional lighting applied to sky statics.",
     "feature.physical_sky.name": "Physical Sky",
