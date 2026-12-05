@@ -3447,3 +3447,16 @@ pushes until the user is back.
      Prepare, Adopt and Memory; Lane into Sites, Tail, TailReads, Windows and Diagnostics; Physics into Hooks and Probes. Bodies
      moved unchanged (line comparison), per-runtime offsets and checks unchanged, static initialization order unchanged. Merge
      13a61b48b. Merge check (compile-only, no runs per the user): build, non-unity build.
+435. **Lab shader recompiles: cache merge copied packs the dying game still held** (lead cachefix; user: every run recompiled).
+     An offline reader of the store found packs shorter than the index says (dir4 pack 664: index end 67,100,798, file
+     59,956,968; the next pack whole). lab.mirror judged changes from the folder listing (os.scandir), which Windows updates
+     only when a file's last handle closes, and procs.alive used GetExitCodeProcess, which reports an exit code while the game
+     is still torn down with its files open; so the merge copied the index and the new pack but not the pack the game had
+     appended to. The next start dropped those entries, compiled them into the same pack, and the next merge lost them
+     again ("artifact invalid" every run). cs-test (2ee7da0b6): cache mirrors stat each file (exact=True); alive() waits on the
+     process object and pids_of lists only live processes; the runner waits up to 60 s for the game to be gone before the
+     merge; a unit test reproduces the appended-pack case. ORGModuleServices 7ef38b1 (branch fix/shader-cache-invalid, pushed):
+     the store drops variant records whose artifact is gone at startup (29,820 removed once) and names lost artifacts and the
+     reasons for artifact-invalid misses. Keep-on-stop (72cd0e8cb) stays. Lead: boot runs vulkan, vulkan, d3d12, vulkan, d3d12
+     compiled 1, 0, 2,310 (stale d3d12 shaders), 0, 0, with 0 artifact invalid. Left: parallel runs on one stage keep only the
+     first merge (a store import would fix it). Merge faf735306. Merge check: build, non-unity build, cs-test unit tests (191).
