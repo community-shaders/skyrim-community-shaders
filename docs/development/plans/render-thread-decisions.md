@@ -3586,3 +3586,14 @@ pushes until the user is back.
      texture), flat with upscalers. Open: the OS counter still rises ~100-170 MB per round while the driver's own usage
      (VK_EXT_memory_budget) stays within 90 MB: outside CS and ORG (an RMV trace is the next step). Merge 3441ac2fb.
      Merge check for 446-447 (compile-only): build, non-unity build.
+448. **D3D12 crash markers per recording; the RX 6600 state-change removal is a sudden fault during cloud work** (lead d3d12rm).
+     crash6600's "no list in flight" came from the marker reading: a draw stalled after a label leaves began == finished, and one
+     slot per list mixed recordings when a list was reset or resubmitted while running. Now each recording has its own slot and
+     each submission records its sequence, queue and time; the removal report lists per queue the newest finished submission
+     and every unfinished recording with where it stopped; hang mode logs a timeline destroyed while a queue waits on it
+     (BasicRHI 3f58b45, merged with decisions 444-445 inside the submodule as b0b5cab, branch rx6600-integration pushed). The
+     removal is sudden (work submitted 1-8 ms earlier on every queue, no TDR event) and the work in flight is always the volumetric
+     clouds or a reader of their outputs, often the first submission of a newly attached graph's pre-recorded recording. Also
+     ruled out: retired graphs submitting late, timelines destroyed while waited on, latch/gate writes, 3 s graveyards for memory
+     and descriptors, a global barrier at every list begin. Continued by lead d3d12rm2 (cloud texture states and first-run reads
+     after an attach). Merge dc05b5e2e. Merge check (compile-only): build, non-unity build; a trial Release build packaged.
