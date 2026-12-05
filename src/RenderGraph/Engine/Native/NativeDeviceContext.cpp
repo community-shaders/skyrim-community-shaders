@@ -284,7 +284,12 @@ namespace RenderGraph::Engine::Native
 				auto ledger = LedgerResourceOf(*use.record);
 				if (ledger) {
 					handles.push_back(ledger->GetAPIResource());
-					accesses.push_back({ ledger.get(), RangeOf(*use.record, use.range), { use.access, use.layout, use.sync } });
+					// A copy leaves a tracked image in the layout its access names. Drawcall Limit Fix may read the image through a
+					// raw view made while it rested in shader-read (an exempt texture a write promoted), which no graph pass moves
+					// back. D3D12's Common layout takes copies and shader reads, so copies name it there and the raw view stays valid.
+					const bool copy = use.layout == rhi::ResourceLayout::CopyDest || use.layout == rhi::ResourceLayout::CopySource;
+					const rhi::ResourceLayout layout = copy && OnD3D12() ? rhi::ResourceLayout::Common : use.layout;
+					accesses.push_back({ ledger.get(), RangeOf(*use.record, use.range), { use.access, layout, use.sync } });
 					a_keep.push_back(std::move(ledger));
 					continue;
 				}
