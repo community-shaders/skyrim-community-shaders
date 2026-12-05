@@ -3636,3 +3636,11 @@ pushes until the user is back.
      DCLF's lists, does not. So it is not an in-place host write. Ruled out: allocator reuse in flight, live shader-visible
      descriptor rewrites, stale slots (null-filled), aliasing, debug-layer findings. Next: order DCLF main-resource producers
      (HZB, signatures, initial uploads, descriptors) before the staged graph's first submission. Merge 53a007b3e.
+
+454. **Native D3D12 RX 6600 resize loss: CPU timeline shows no late producer** (lead d3d12rm5; docs only). A crash-safe event
+     ring (creates/destroys, descriptor writes, list and allocator events, submits, waits, signals, per-queue fence polling,
+     ORG slots, graph attach, DCLF adoption) shows no early release of DCLF's previous main resources, no allocator reuse,
+     no copy-queue fence disorder, and no descriptor slot reuse (a 6 s freed-slot hold still loses the device, 178 ms after
+     the attach). The GPU runs 20-30 ms behind and dies about 2 ms into a varying graphics batch. d3d12rm4's curing hold also
+     throttled the texture-upload threads, which submit initial-contents lists to the graphics queue. Next: bisect the hold
+     per submitter and time upload-memory writes. Merge e624159af.
