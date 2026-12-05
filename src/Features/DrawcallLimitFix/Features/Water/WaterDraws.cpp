@@ -83,7 +83,7 @@ namespace DCLF::Features::Water::WaterDraws
 			FrameAnchors::Texture depth;
 			// Fixed at setup, so a new Publish needs no new client.
 			Family::PublishedInputs inputs;
-			// The run each commit drew. The pass may record on the submission thread after the render thread published the next run.
+			// The run each commit drew. The pass may record after the render thread published the next run (guest: in DXVK's stream).
 			::RenderGraph::RunSlots<Run> runs;
 			// The DCLF water draws each commit took (Run::cpuWater), by the same runs.
 			::RenderGraph::RunSlots<CpuWater> cpuRuns;

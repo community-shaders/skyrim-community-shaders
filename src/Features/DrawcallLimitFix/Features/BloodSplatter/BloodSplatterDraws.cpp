@@ -56,7 +56,7 @@ namespace DCLF::Features::BloodSplatter::BloodSplatterDraws
 			// Only this client's commit opens the gate, so another client's run of the shared anchor
 			// cannot redraw this client's older run.
 			std::shared_ptr<::RenderGraph::RunGate> gate;
-			// Keyed by run, because the pass may record on the submission thread after the render thread published the next run.
+			// Keyed by run, because the pass may record after the render thread published the next run (guest: in DXVK's stream).
 			::RenderGraph::RunSlots<Run> runs;
 			// The engine targets the flare's luminance may be (the HDR effect's last luminance levels).
 			Family::PublishedInputs inputs;
@@ -133,6 +133,8 @@ namespace DCLF::Features::BloodSplatter::BloodSplatterDraws
 					return;
 				const auto& c = *a_frame.client;
 				const org::RunRef latchRun = a_recording.Run();
+				// Consecutive draws into the same target share one rendering pass.
+				RasterProgram::PassRun passes(a_recording);
 				for (std::uint32_t i = 0; i < run->draws.size(); ++i) {
 					const auto& draw = run->draws[i];
 					if (!draw.program)
@@ -140,7 +142,7 @@ namespace DCLF::Features::BloodSplatter::BloodSplatterDraws
 					const auto& program = *static_cast<const RasterProgram*>(draw.program.get());
 					const BloodBlock block{ ShaderBindings::LatchOf(*c.latch, latchRun, i * kDrawStride) };
 					const RasterProgram::Colour colour{ .view = &a_bindings.target };
-					program.Draw(a_recording, { .colours = std::span<const RasterProgram::Colour>(&colour, 1),
+					program.Draw(passes, { .colours = std::span<const RasterProgram::Colour>(&colour, 1),
 												  .viewport = { .x = draw.viewport.rect[0], .y = draw.viewport.rect[1], .width = draw.viewport.rect[2], .height = draw.viewport.rect[3] },
 												  .constants = ShaderBindings::Data(block),
 												  .debugName = "BloodSplatter",

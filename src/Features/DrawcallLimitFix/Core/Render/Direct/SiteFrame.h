@@ -238,8 +238,8 @@ namespace DCLF::Direct::detail
 		SiteRun* pending = nullptr;  // the site the running epoch body opened
 		// A GPU-driven frame's forward run, on its way to its epoch's late pass.
 		std::atomic<SiteRun*> handedOff{ nullptr };
-		// Native. The late pass may record on the submission thread after the render thread opened the next site, so pending and
-		// handedOff may already name another run. Each commit stores its run by lease index for the late pass to take.
+		// The late pass records after its run's commit (native: at the commit's end; guest: in DXVK's stream, later), when the render
+		// thread may have opened the next site, so pending and handedOff may already name another run. Each commit stores its run by lease index for the late pass to take.
 		std::mutex siteRunsLock;
 		std::vector<std::pair<org::RunRef, SiteRun*>> siteRuns;
 		bool wasCpu = false;

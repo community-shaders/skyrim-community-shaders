@@ -1628,13 +1628,13 @@ namespace DCLF::Direct
 			auto* run = std::exchange(s.pending, nullptr);
 			if (!run)
 				return executed;
-			// With a submission thread the late pass may not have recorded yet. Only a synchronous submission can tell.
+			// Checked only for a host without a submission thread.
 			const auto* host = RenderGraphRuntime::Get().Host();
 			const bool recordedBySubmission = !host || !host->SubmissionThreadOn();
 			if (recordedBySubmission && executed && run->valid && !run->recordedDraws && !std::exchange(s.loggedNoLatePass, true))
 				logger::error("[DCLF] CPU pipeline: the {} site's epoch was submitted without recording its late pass (no draws pass in its graph): it draws nothing",
 					static_cast<std::uint32_t>(run->site));
-			// A submitted run's late pass may still be reading it on the submission thread.
+			// A submitted run's late pass may still read it (guest: in DXVK's stream).
 			if (!executed)
 				run->valid = false;
 			return executed;
@@ -1881,7 +1881,7 @@ namespace DCLF::Direct
 		}
 		slot->forwardRun = &forward;
 		// The water mask's and surface's sites, while the frame has water members. Each culls the water list on its own, since its
-		// epoch may record on the submission thread while the other's is still queued.
+		// epoch's late pass may record while the other's is still queued.
 		std::array<SiteRun*, 2> water{};
 		if (slot->ownsEpochs && !slot->set->List(ViewType::Water).empty())
 			for (std::uint32_t r = 0; r < water.size(); ++r) {

@@ -107,7 +107,7 @@ namespace DCLF::Features::Sky::SkyDraws
 			Family::Owners nullOwners;
 			// Fixed at setup, so a new Publish needs no new client.
 			Family::PublishedInputs inputs;
-			// The run each commit drew. Passes may record on the submission thread after the render thread published the next run.
+			// The run each commit drew. Passes may record after the render thread published the next run (guest: in DXVK's stream).
 			std::array<::RenderGraph::RunSlots<Run>, kFaceInstances> runs;
 			std::uint32_t instances = 1;  // kFaceInstances for the faces' client, else 1
 			// In a CS stage the first face draw clears the face and its depth, and the engine's clears are dropped.
@@ -271,6 +271,8 @@ namespace DCLF::Features::Sky::SkyDraws
 
 				// Clear as the engine does, depth 1 and stencil 0. The face colour clears to zero because the sky draws its background.
 				bool clearFirst = part == Part::FaceSky && c.clearsFace;
+				// Consecutive draws into the same targets share one rendering pass.
+				RasterProgram::PassRun passes(a_recording);
 				const auto draw = [&](const RasterProgram& a_program, std::uint32_t a_index, std::span<const RasterProgram::Colour> a_colours,
 									  rhi::QueryPoolHandle a_queries = {}, std::uint32_t a_query = 0) {
 					const auto& latched = run.draws[a_index];
@@ -283,7 +285,7 @@ namespace DCLF::Features::Sky::SkyDraws
 					std::copy(a_colours.begin(), a_colours.end(), colours.begin());
 					if (clears && !colours.empty())
 						colours[0].load = rhi::LoadOp::Clear;
-					return a_program.Draw(a_recording, { .colours = { colours.data(), a_colours.size() },
+					return a_program.Draw(passes, { .colours = { colours.data(), a_colours.size() },
 													.depth = a_bindings.hasDepth ? &depth : nullptr,
 													.viewport = { .x = latched.viewport.rect[0], .y = latched.viewport.rect[1], .width = latched.viewport.rect[2],
 														.height = latched.viewport.rect[3], .minDepth = latched.viewport.depthRange[0], .maxDepth = latched.viewport.depthRange[1] },
@@ -315,6 +317,7 @@ namespace DCLF::Features::Sky::SkyDraws
 							draw(*static_cast<const RasterProgram*>(latched.program.get()), i, { &colour, 1 }, queries.Pool(latchRun), queries.Index(latchRun, first + i)))
 							begun |= 1u << i;
 					}
+					passes.End();
 					queries.Resolve(commands, latchRun, begun, a_bindings.queryReadbacks, first, perInstance);
 					return;
 				}
