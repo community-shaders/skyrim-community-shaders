@@ -485,7 +485,7 @@ void PhysicalSky::SettingsCelestials()
 	const auto drawMoonIlluminance = [](float3& color) {
 		DrawIlluminanceControl(T(TKEY("moon_illuminance"), "Lunar Illuminance"), color, kMoonIlluminanceSpeed);
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted(T(TKEY("moon_illuminance_hint"), "Full-moon illuminance on a surface perpendicular to the moon, before atmospheric extinction. Other phases scale it by how much of the moon texture is lit, and the visible disc is drawn to match. Scales all channels together, preserving the color."));
+			ImGui::TextUnformatted(T(TKEY("moon_illuminance_hint"), "Full-moon illuminance on a surface perpendicular to the moon, before atmospheric extinction. Other phases scale it by how much of the moon texture is lit, and the visible disc is drawn to match. The light never drops below Sky Sync's New Moon Intensity. Scales all channels together, preserving the color."));
 	};
 
 	const auto moonDiskRadiusTip = [] {

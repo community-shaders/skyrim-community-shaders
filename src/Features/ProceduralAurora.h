@@ -88,14 +88,15 @@ public:
 	bool IsActive() const;
 
 	/**
-	* @brief Procedural Aurora's snapshot block: the vanilla aurora's fade OnSkyUpdate read, captured on the game thread. The day
-	* count and the pause come from the snapshot's core fields.
+	* @brief Procedural Aurora's snapshot block: what OnSkyUpdate read, captured on the game thread. The day count and the pause
+	* come from the snapshot's core fields.
 	*/
 	struct Block
 	{
 		static constexpr Snapshot::BlockId kId = Snapshot::BlockId::ProceduralAurora;
 
 		float vanillaVisibility = 0.0f;  // the ribbons' material alpha, 0 to 1
+		bool inOtherRealm = false;       // the player's worldspace is in DisabledWorldspaces
 		bool operator==(const Block&) const = default;
 	};
 
@@ -140,7 +141,10 @@ private:
 
 	/** @brief Copies a color preset into the settings. */
 	void ApplyPreset(int index);
+	/** @brief Game thread. Whether a_worldspace is in the game thread's copy of DisabledWorldspaces. */
 	bool IsWorldspaceDisabled(const RE::TESWorldSpace* worldspace) const;
+	/** @brief Any thread. Hands a copy of settings.DisabledWorldspaces to the game thread, through the game-thread queue. */
+	void PublishDisabledWorldspaces();
 
 	/** @brief Below this the aurora counts as off. */
 	static constexpr float kMinVisibility = 1.0f / 255.0f;
@@ -151,9 +155,11 @@ private:
 	double lastGameDays = -1.0;                    // day count last frame, to spot time jumps
 	std::atomic<float> vanillaVisibility{ 0.0f };  // vanilla fade read in OnSkyUpdate: the ribbons' material alpha, 0 to 1
 	bool ribbonsCulled = false;                    // whether OnSkyUpdate last culled the vanilla ribbons
-	std::atomic<bool> inOtherRealm{ false };       // the player's worldspace is in DisabledWorldspaces
-	std::atomic<bool> realmListChanged{ true };    // DisabledWorldspaces changed, so OnSkyUpdate checks it again
-	RE::TESWorldSpace* lastWorldspace = nullptr;   // worldspace OnSkyUpdate last checked
+	// Game thread. OnSkyUpdate writes them, Capture reads inOtherRealm.
+	std::vector<std::string> gameDisabledWorldspaces;  // the game thread's copy of settings.DisabledWorldspaces
+	bool inOtherRealm = false;                         // the player's worldspace is in gameDisabledWorldspaces
+	bool realmListChanged = true;                      // the copy changed, so OnSkyUpdate checks it again
+	RE::TESWorldSpace* lastWorldspace = nullptr;       // worldspace OnSkyUpdate last checked
 	float curtainCount = 0.0f;                     // curtains sent to the shader, eased toward the setting so they fade
 
 	// Animation clock, advanced on the CPU so speed changes never make the pattern jump

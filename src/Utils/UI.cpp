@@ -15,6 +15,7 @@
 #include "Menu/MenuIcons.h"
 #include "Menu/ThemeManager.h"
 #include "PerfUtils.h"
+#include "Snapshot/EngineReads.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "Utils/UIAnim.h"
@@ -240,7 +241,7 @@ namespace Util
 			return true;
 		}
 
-		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
 		const auto worldspace = player ? player->GetWorldspace() : nullptr;
 		const std::string editorID = worldspace && worldspace->GetFormEditorID() ? worldspace->GetFormEditorID() : "";
 		auto addGuard = DisableGuard(editorID.empty() || IsWorldspaceListed(a_list, worldspace));
