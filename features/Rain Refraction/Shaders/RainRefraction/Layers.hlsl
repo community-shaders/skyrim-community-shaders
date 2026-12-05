@@ -11,12 +11,13 @@
 
 namespace RainLayers
 {
-	static const uint ShellCount = 3;
+	static const uint ShellCount = 2;
 	static const uint Segments = 64;      // Sides of each cylinder
 	static const float HalfHeight = 3.0;  // In shell radii: covers views up to about 70 degrees above and below the horizon
 	// Each shell holds the drops between two of these distances in metres and draws them at their geometric mean. The
-	// near field, inside the first edge, is left to the engine's own drops.
-	static const float Edges[ShellCount + 1] = { 3.0, 7.0, 16.0, 40.0 };
+	// near field, inside the first edge, is left to the engine's drops and their copies, whose rain volume reaches about
+	// 9 m from the camera.
+	static const float Edges[ShellCount + 1] = { 7.0, 16.0, 40.0 };
 	// Drops are drawn in size classes, each falling at its own speed, so a class's streaks share one slant
 	static const uint ClassCount = 3;
 	static const float ClassEdges[ClassCount + 1] = { 0.5, 1.0, 2.0, 5.0 };
