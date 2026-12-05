@@ -98,6 +98,23 @@ namespace Snapshot::FrameCamera
 	/** @brief A per-frame block matrix (stored transposed) as the engine's row-major camera data holds it. */
 	std::array<float, 16> RowMajor(const void* a_blockMatrix);
 
+	/** @brief Stores a row-major 4x4 transposed, as per-frame blocks hold matrices (RowMajor's inverse). a_out holds 16 floats. */
+	void StoreTransposed(const std::array<float, 16>& a_m, float* a_out);
+
+	/** @brief A per-frame block's eye (CameraPosAdjust) and previous eye (CameraPreviousPosAdjust). */
+	struct Eyes
+	{
+		RE::NiPoint3 eye{};
+		RE::NiPoint3 previous{};
+	};
+	Eyes EyesOf(const globals::FrameBufferCache& a_block);
+
+	/**
+	* @brief A main camera move larger than this between two of its values is a jump (game units): a teleport the snapshot flags, or
+	* a pair the presentation blend does not blend.
+	*/
+	inline constexpr float kJumpDistance = 1024.0f;
+
 	/** @brief The render frame's jitter as BeginRender got it. Render owner. */
 	std::array<float, 2> Jitter();
 
@@ -106,4 +123,7 @@ namespace Snapshot::FrameCamera
 	* False, a_out untouched, when the point's w is within a_epsilon (the engine's tolerance is 1e-5). Any thread.
 	*/
 	bool WorldToScreen(const CameraView& a_view, const RE::NiPoint3& a_point, RE::NiPoint3& a_out, float a_epsilon);
+
+	/** @brief WorldToScreen with a camera's worldToCam and port as the engine holds them (NiCamera's, a shadow camera's). Any thread. */
+	bool WorldToScreen(const float (&a_worldToCam)[4][4], const RE::NiRect<float>& a_port, const RE::NiPoint3& a_point, RE::NiPoint3& a_out, float a_epsilon);
 }

@@ -4,6 +4,7 @@
 #include "Globals.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
 
 #include <cstring>
@@ -167,9 +168,7 @@ namespace Snapshot::PrecipitationOcclusion
 		rows[15] = 1.0f;
 		const auto product = DCLF::ShadowCameras::Multiply(rows, matrices.viewProj);
 		std::array<float, 16> transposed;
-		for (std::uint32_t row = 0; row < 4; ++row)
-			for (std::uint32_t c = 0; c < 4; ++c)
-				transposed[c * 4 + row] = product[row * 4 + c];
+		FrameCamera::StoreTransposed(product, transposed.data());
 		return transposed;
 	}
 

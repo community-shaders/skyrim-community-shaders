@@ -3,6 +3,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "Snapshot/FrameCamera.h"
 
 #include <algorithm>
 #include <bit>
@@ -299,11 +300,7 @@ namespace DCLF::ShadowCameras
 	{
 		std::memset(a_out, 0, kBlockBytes);
 		auto* block = reinterpret_cast<float*>(a_out);
-		auto transposed = [&](std::uint32_t a_register, const std::array<float, 16>& a_m) {
-			for (std::uint32_t row = 0; row < 4; ++row)
-				for (std::uint32_t c = 0; c < 4; ++c)
-					block[a_register * 4 + row * 4 + c] = a_m[c * 4 + row];
-		};
+		auto transposed = [&](std::uint32_t a_register, const std::array<float, 16>& a_m) { Snapshot::FrameCamera::StoreTransposed(a_m, block + a_register * 4); };
 		transposed(0, a_camera.view);
 		transposed(4, a_camera.proj);
 		transposed(8, a_camera.viewProj);

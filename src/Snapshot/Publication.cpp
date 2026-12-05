@@ -67,7 +67,7 @@ namespace Snapshot
 		// A turn larger than this in one update is a cut: cos(60 degrees).
 		constexpr float kCutTurnCos = 0.5f;
 		// A player move larger than this in one update without a loading screen is a teleport.
-		constexpr float kTeleportDistance = 1024.0f;
+		constexpr float kTeleportDistance = FrameCamera::kJumpDistance;
 		// The side effects log one line per this many game updates (native).
 		constexpr std::uint64_t kSideEffectLineUpdates = 600;
 
