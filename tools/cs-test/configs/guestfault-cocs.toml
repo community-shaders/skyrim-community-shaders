@@ -1,0 +1,141 @@
+# Lead guestfault: ten exterior loads in one run (coc between Riverwood and Whiterun), each held 120 frames. The guest device
+# fault (Cloud Shadows' occlusion copy reading past the sampler heap) came in the first frames after a load; every load here is
+# another chance. Compose it: guest+guestfault-cocs.
+extends = ["base"]
+
+[run]
+timeout_s = 600
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "console"
+arg = "coc Riverwood"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "exit"
+
+[expect]
+reach = "world-ready"

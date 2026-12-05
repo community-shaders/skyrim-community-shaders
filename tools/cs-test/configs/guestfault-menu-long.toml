@@ -1,0 +1,39 @@
+# Lead guestfault: about 10 minutes of main menu frames, then a load and a short look at the world. sweep6600's guest run lost
+# the device at the first world frame after 44000 frames of menus and loading screens; this checks whether the long menu phase
+# is the trigger. Compose it: guest+guestfault-menu-long.
+extends = ["menu-main-load"]
+
+[run]
+timeout_s = 1100
+
+[timeouts]
+load = 900
+
+[[steps]]
+at = "main-menu"
+frames = 36000
+do = "shot"
+arg = "main-menu"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "world"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
