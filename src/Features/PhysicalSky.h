@@ -756,6 +756,40 @@ struct PhysicalSky final : public Feature
 	void ResolveSkyReplacement();
 	VoxelCloudManager voxelCloudManager;
 	void RenderVolumetricClouds(VolumetricCloudPass a_pass);
+	// RenderVolumetricClouds steps, called in this order (VolumetricCloudsRender.cpp).
+	struct VolumetricCloudRenderState;
+	/// Resets the main history when the medium changes. @return False when the shaders or cloud inputs are missing.
+	bool BeginVolumetricClouds(VolumetricCloudPass a_pass, bool graph);
+	/// Works out the cloud light direction and the render size.
+	void ResolveVolumetricCloudFrame(VolumetricCloudRenderState& f);
+	/// Fills the cloud constants and updates storm lighting and motion. @return False when the render graph staged the frame.
+	bool FillVolumetricCloudConstants(VolumetricCloudPass a_pass, bool graph, VolumetricCloudRenderState& f);
+	/// Binds the constants, shared SRVs and samplers, and relights voxel clouds. @return False when the NDF is not ready.
+	bool BindVolumetricCloudInputs(VolumetricCloudPass a_pass, VolumetricCloudRenderState& f);
+	/// Computes the cloud ambient SH and the ambient lighting grid (main pass only).
+	void RenderVolumetricCloudAmbientSH(VolumetricCloudPass a_pass, VolumetricCloudRenderState& f);
+	/// Binds the local NDF and storm inputs and records the output SRVs.
+	void BindVolumetricCloudLocalInputs(VolumetricCloudRenderState& f);
+	/// Marches the shadow volume, resamples it, and computes the shadow mean.
+	void RenderVolumetricCloudShadowVolume(VolumetricCloudRenderState& f);
+	/// Builds the middle-layer bounds, the upper sun depth and the height bounds.
+	void RenderVolumetricCloudMainBounds(VolumetricCloudRenderState& f);
+	/// Steps one cascade of the ambient transport volume, or resets it when the grid is off.
+	void RenderVolumetricCloudAmbientTransport(VolumetricCloudRenderState& f);
+	/// Traces the main view at low resolution, reprojects it and filters it.
+	void RenderVolumetricCloudMainTrace(VolumetricCloudRenderState& f);
+	/// Traces the voxel clouds in their screen rectangle and merges the NDF trace.
+	void RenderVolumetricCloudVoxelTrace(VolumetricCloudRenderState& f, const Util::ScreenRect& voxelRect);
+	/// Traces the middle and cirrus layers over the low-cloud trace.
+	void RenderVolumetricCloudUpperTrace(VolumetricCloudRenderState& f);
+	/// Adds lightning to the filtered main view.
+	void CompositeVolumetricCloudLightning(VolumetricCloudRenderState& f);
+	/// Traces and reprojects the cloud cubemap, then adds lightning reflections.
+	void RenderVolumetricCloudCubemap(VolumetricCloudRenderState& f);
+	/// Stores this frame's camera, wind and size as the next frame's history.
+	void CommitVolumetricCloudHistory(VolumetricCloudRenderState& f);
+	/// Unbinds the compute inputs and binds the cloud outputs for later pixel shaders.
+	void UnbindVolumetricClouds(VolumetricCloudRenderState& f);
 	/// Rebuilds the low-cloud slab preview used by DrawCloudLayerProfile().
 	void RenderCloudCrossSection();
 	void GenerateSkyTail();
