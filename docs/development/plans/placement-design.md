@@ -357,3 +357,12 @@ target of frame placement (engine targets, about 91 MB, old plan section 3).
 7. The same switch rule for the arena path's staged switch-ins (the open question in `switchin.md`), if step 1 finds overlaps there?
 8. Approve the game runs for steps 0-2 (a placement-on `vram-loads` with `ORG_FRAME_PLACEMENT_LOG` for the real holder bytes,
    and stress runs), and who runs them.
+
+## User answers (2026-12-04)
+
+- Byte reuse at a layout change: extra memory, no wait. The new layout goes into bytes no old recording can reach (up to
+  about twice the transient memory for the two or three frames in flight after a change).
+- Shared declared transients: versioned, so they take part in placement and move as new versions.
+- Compaction in the world: only when a frame revision happens anyway (a staged build, a resize); never on its own.
+- The placement checks (stale placement id at submission, bytes reused across versions, replaced heaps still alive): fatal in
+  test builds only; Release logs and carries on.
