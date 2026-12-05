@@ -14,14 +14,16 @@
 #include "Utils/Switches.h"
 #include "State.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <intrin.h>
+#include <functional>
 #include <map>
 #include <mutex>
-#include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace RenderGraph::Engine::Flush
 {
@@ -322,6 +324,44 @@ namespace RenderGraph::Engine::Flush
 			return a_slot < kSlots && config.names[a_slot] ? config.names[a_slot] : "?";
 		}
 
+		/** @brief The dropped draws by draw site and the three game callers above it, counted per report window. */
+		struct DroppedCallers
+		{
+			struct Chain
+			{
+				std::string name;  // the site and its callers, as the first drop's log line names them
+				std::uint64_t window = 0;
+			};
+			std::mutex lock;
+			std::map<std::array<void*, 4>, Chain> byChain;
+		};
+
+		DroppedCallers& GetDroppedCallers()
+		{
+			static DroppedCallers s_callers;
+			return s_callers;
+		}
+
+		/** @brief The last window's dropped draws by caller chain, most first. Empty when none were dropped. Resets the window. */
+		std::string DroppedByCaller()
+		{
+			std::vector<std::pair<std::uint64_t, std::string>> rows;
+			{
+				auto& callers = GetDroppedCallers();
+				std::lock_guard guard(callers.lock);
+				for (auto& [key, chain] : callers.byChain) {
+					if (chain.window)
+						rows.emplace_back(chain.window, chain.name);
+					chain.window = 0;
+				}
+			}
+			std::ranges::sort(rows, std::greater{});
+			std::string out;
+			for (const auto& [count, name] : rows)
+				out += fmt::format("{}{} from {}", out.empty() ? "" : "; ", count, name);
+			return out;
+		}
+
 		/** @brief Closes the frame and logs the counts every kReportFrames frames. Main thread. */
 		void Tick()
 		{
@@ -332,6 +372,8 @@ namespace RenderGraph::Engine::Flush
 			counters.frames = 0;
 			logger::info("[ORG] engine draws: {} frames: {} engine draws and dispatches dropped in the draw functions, {} outside them", frames,
 				counters.dropped.exchange(0), counters.outside.exchange(0));
+			if (const auto byCaller = DroppedByCaller(); !byCaller.empty())
+				logger::info("[ORG] engine draws: {} frames: dropped by caller: {}", frames, byCaller);
 			ReportViews(frames);
 		}
 
@@ -372,11 +414,12 @@ namespace RenderGraph::Engine::Flush
 			};
 			DrawKey key;
 			Walk(a_caller, key);
-			static std::mutex s_lock;
-			static std::set<std::array<void*, 4>> s_seen;
+			auto& callers = GetDroppedCallers();
 			{
-				std::lock_guard guard(s_lock);
-				if (!s_seen.insert({ site, key.up[0], key.up[1], key.up[2] }).second) {
+				std::lock_guard guard(callers.lock);
+				auto [it, inserted] = callers.byChain.try_emplace({ site, key.up[0], key.up[1], key.up[2] });
+				++it->second.window;
+				if (!inserted) {
 					tapError();
 					return;
 				}
@@ -385,6 +428,10 @@ namespace RenderGraph::Engine::Flush
 			for (const void* frame : key.up)
 				if (frame)
 					chain += fmt::format(" <- {}", Tripwire::DescribeCaller(frame));
+			{
+				std::lock_guard guard(callers.lock);
+				callers.byChain[{ site, key.up[0], key.up[1], key.up[2] }].name = fmt::format("{}{}", FunctionName(site), chain);
+			}
 			if (key.viaCs)
 				chain += fmt::format(" (via CS {})", Tripwire::DescribeCaller(key.viaCs));
 			{
