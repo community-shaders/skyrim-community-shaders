@@ -3468,3 +3468,17 @@ pushes until the user is back.
      into their own files; DoF::Draw and PhysicalLens::SetupResources into named steps. Bodies moved unchanged (line comparison).
      A loading-screen crash in the lead's one smoke run did not repeat: native-vulkan quick passed twice on its stage. Merge d9a4c31d0.
      Merge check: build, non-unity build.
+437. **Inline late batches on the submission thread measured; sun occlusion batch keeps its list** (lead recinline; user report:
+     RecordInline up to 0.6 ms, RecordOwned.Record 0.2 ms on the submission thread). Native Vulkan (Opt, 143 fps): the
+     submission thread is busy about 3.5 ms a 7 ms frame, RecordInline 1.51 ms over 61 calls: per-frame unkeyed passes 0.89 ms
+     (DCLF forward.direct, upscaling evaluate, the 179-pass interface batch with the HUD's Scaleform pass, focus marks, blood
+     splatter, shadow mask, composite, Bink), skip churn 0.21 (ping-pong ImageSpace steps, cubemap faces), key churn 0.21 (sky
+     faces: Run::Hash includes the face), untouched churn 0.08; 46 kept batches about 1 us each. Native D3D12: all 60 re-record
+     (decision 413), 3.39 ms. Costs: each list begin about 11 us (reset 4.7, begin through Streamline's hook 4.5) plus end 3.5;
+     upscaling's SDK evaluate 143 of 165 us; forward.direct's 50 binds through Streamline's interposer; per-draw rendering passes
+     in RasterProgram::Draw (clouds BeginPass 64 us). The sun occlusion parts are keyed by revision (queries per lease;
+     QueryRing::Resolves re-records an unresolved run): 41 to 1 us a frame, sun-glare shots match. Kept instrumentation:
+     RecordInline zone text names the batch and reason; BasicRHI list reset/end/barrier/heap zones and D3D12 pass/bind/indirect
+     zones; upscaling SDK zones (ORG bbb9c25, BasicRHI a2e3742, branches diag/record-inline pushed). Proposed, awaiting the user:
+     keep K lists per keyed batch, worker recording of per-frame batches, cheaper list begins, one pass per draw run, HUD out of
+     the interface batch, binds past Streamline. Merge 36e31e0c7. Merge check (compile-only): build, non-unity build.
