@@ -136,4 +136,5 @@ On native D3D12 (rd1) all 60 calls record (keeps-off, decision 413): 3.39 ms a f
 ## Runs
 
 `recinline-warmvk`, `recinline-warmdx` (boot), `recinline-rv1` (device loss, kept), `rv2`, `rv3`, `rv4` (native-vulkan Tracy),
-`rd1` (native-d3d12 Tracy), `sun1` (native-vulkan sun-glare). The captures are in the session scratchpad and are not kept.
+`rd1` (native-d3d12 Tracy), `sun1` (native-vulkan sun-glare). Kept: `1204-235046-recinline-native-vulkan-recinline-rv1` and
+`1205-001920-recinline-native-vulkan-sun-glare-recinline-sun1`; the others and the captures are deleted.
