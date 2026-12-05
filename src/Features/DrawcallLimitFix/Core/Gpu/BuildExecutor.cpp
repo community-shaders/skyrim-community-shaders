@@ -26,7 +26,7 @@ namespace DCLF
 		/**
 		 * @brief A lock-free, width-limited pump onto two runner pools. Foreground runners are Preparation jobs, at most BuildWidth()
 		 * at once, and take shader stages and pipeline builds. Background runners are Background jobs, at most the executor's
-		 * BackgroundLimit() at once, and take every kind, background builds last. The executor widens Background to every worker
+		 * BackgroundLimit() at once less the frame-critical jobs' workers, and take every kind, background builds last. The executor widens Background to every worker
 		 * while no world frame renders (the main menu and loading screens) and narrows it in play, so the startup pipeline step
 		 * builds on every worker at the menu and stays out of the frame's way once the world draws. A runner gives its slot back
 		 * only once its count reads zero, then looks once more, so a push that found every slot taken is never left without a runner.
@@ -63,7 +63,14 @@ namespace DCLF
 
 			unsigned Width(const Pool& a_pool) const
 			{
-				return &a_pool == &foreground ? BuildWidth() : (std::max)(1u, ::RenderGraph::Frame::SharedExecutor().BackgroundLimit());
+				if (&a_pool == &foreground)
+					return BuildWidth();
+				// A worker moves to a frame-critical job only when its running job ends, and a build runs for hundreds of
+				// milliseconds. With every worker in a build, the frames under a load hold took up to a second each, so the
+				// frame-critical jobs' share of workers stays free.
+				auto& executor = ::RenderGraph::Frame::SharedExecutor();
+				const unsigned spare = executor.Workers() > executor.FrameJobs() ? executor.Workers() - executor.FrameJobs() : 1u;
+				return (std::max)(1u, (std::min)(executor.BackgroundLimit(), spare));
 			}
 			std::int64_t Queued(const Pool& a_pool) const { return (&a_pool == &foreground ? foregroundQueued : queued).load(); }
 
