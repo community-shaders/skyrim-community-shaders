@@ -640,6 +640,16 @@ namespace SharedData
 		float3 BodyDisplayColor;  // main curtain color in display space
 	};
 
+	struct AtmosphericOpticsSettings
+	{
+		float4 Crystals;  // x: ring, y: plates, z: columns, w: parhelic band, each 0..1
+		float4 Look;      // x: washout, y: plate wobble, z: strength (0 = off), w: sun halo brightness
+		float Time;
+		uint Enabled;
+		float2 MoonLight;  // x: Masser, y: Secunda, phase and fade
+		float4 Moons;      // x: droplet size in micrometres, y: corona strength, z: pillar brightness, w: moon halo brightness
+	};
+
 	cbuffer FeatureData : register(b6)
 	{
 		GrassLightingSettings grassLightingSettings;
@@ -667,6 +677,7 @@ namespace SharedData
 		ViewAtmosphereSettings viewAtmosphereSettings;
 		ProceduralSunSettings proceduralSunSettings;
 		ProceduralAuroraSettings proceduralAuroraSettings;
+		AtmosphericOpticsSettings atmosphericOpticsSettings;
 	};
 
 	Texture2D<float4> DepthTexture : register(t17);
