@@ -52,6 +52,8 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   A grey world after a load whose window builds backed up (first cold launch, slow disk): texture imports queued behind the
+    window builds on the blocking lane; decision TBD (plans/greyworld.md).
 -   The sun's occlusion batch was recorded again on the submission thread each frame (a record key never repeated); it keeps its
     list now: decision TBD (plans/recinline.md).
 

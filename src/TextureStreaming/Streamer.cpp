@@ -1343,6 +1343,11 @@ namespace TextureStreaming
 		g_forceTop.store(a_top, std::memory_order_relaxed);
 	}
 
+	std::uint64_t BaseWindowsBuilt()
+	{
+		return g_baseBuilds.load(std::memory_order_relaxed);
+	}
+
 	Stats GetStats()
 	{
 		Stats stats;
