@@ -230,3 +230,20 @@ The ids were read from the unpacked SE, AE 1.6.1170 and AE 1.7.104 executables a
 DCLF's portal walk patch (native) and the feature patches outside the graph (Unified Water, Interior Sun, Volumetric Lighting,
 Grass Optimizations, Upscaling's NOP) are not checked by CodeCheck or HookSites and were not in scope. The CS_TEST_CHAIN_HOOK
 hooks are in src/Testing/ChainHookTest.cpp (the lane's two stay in Lane.cpp, untouched).
+
+**Evidence (chain2).**
+- Build: build\Opt (warnings as errors). The 13 changed files that build in unity batches also compiled on their own; the others
+  build as single files in Opt.
+- Stage chain2, AE 1.6.1170, `cs.test_chain_hook=true`. The test hooks (src/Testing/ChainHookTest.cpp) stand in for a plugin that
+  loads before CS: the fade update call (DCLF skipping call with the engine's target), BSBatchRenderer::RegisterPass (skipping
+  slot), BSFadeNode::OnVisible (skipping detour entry), Main::DrawFrame's RenderScene call (CodeCheck skipping call), the JobThread
+  init call (EngineJobs chained) and Submit's dispatch call (EngineJobs replaced).
+- `1204-214944-chain2-native-vulkan-quick-c2-nvk`: passed, the shot looks right, no fatal. Each site logs its hook once (RenderScene,
+  RegisterPass, the fade update and OnVisible as skipped; the dispatch call as never run; the JobThread init as called through).
+  Exit report: fade update 62725 calls, RegisterPass 0 and OnVisible 0 (native does not run the engine's main culls), RenderScene 0
+  (native skips it), JobThread init 1, dispatch 0. The lane's own test hooks: stage reset 178, temp effects 110.
+- `1204-215040-chain2-guest-quick-c2-guest`: passed, the shot looks right. Same log lines (no RenderScene line: native's hook is not
+  installed). Exit report: fade update 69605, RegisterPass 6863, OnVisible 8958 (DCLF's slot and detour call on through the test
+  hooks), RenderScene 141, JobThread init 1, dispatch 0.
+- Not exercised: a real plugin at any converted site (none of the surveyed mods hooks them), SE 1.5.97 and AE 1.7.104 (ids checked
+  against their executables and libraries only).
