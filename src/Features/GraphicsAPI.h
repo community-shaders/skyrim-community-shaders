@@ -13,13 +13,17 @@
  * - DXVK Vulkan: DXVK translates the game's D3D11 to Vulkan, and the render graph shares DXVK's device. The default.
  * - Native Vulkan: no DXVK. The render graph makes its own Vulkan device and owns Present (CS_ORG_NATIVE=1).
  * - Native D3D12: as native Vulkan, on BasicRHI's D3D12 device (CS_ORG_NATIVE=1, CS_ORG_NATIVE_BACKEND=d3d12).
+ * - System D3D11: the system's D3D11 runtime, with no DXVK and no render graph (CS_NATIVE_D3D11=1). Legacy.
  *
  * Where the mode comes from, first match wins:
- * 1. The switches: CS_ORG_NATIVE (and CS_ORG_NATIVE_BACKEND) set by the user (environment, CommunityShaders.env or the switches file).
+ * 1. The switches: CS_ORG_NATIVE (and CS_ORG_NATIVE_BACKEND) or CS_NATIVE_D3D11 set by the user (environment, CommunityShaders.env or the switches file).
  * 2. A test run (CommunityShaders-Test.json): its own switches only, so the menu choice never changes what a test runs.
- * 3. The override in the feature's ini (Data\Shaders\Features\GraphicsAPI.ini, [Override] Mode = dxvk | vulkan | d3d12).
- * 4. The menu choice, saved in SettingsUser.json.
+ * 3. The override in the feature's ini (Data\Shaders\Features\GraphicsAPI.ini, [Override] Mode).
+ * 4. The menu choice, saved in SettingsUser.json ("Graphics API": { "Mode": ... }).
  * 5. DXVK Vulkan.
+ *
+ * The ini and the settings file take any capitalization of these names (see FromKey):
+ * dxvk, guest or legacy-compat (DXVK Vulkan); vulkan or vk; d3d12 or dx12; d3d11 or dx11.
  */
 struct GraphicsAPI : Feature
 {
@@ -28,6 +32,7 @@ struct GraphicsAPI : Feature
 		DXVK,
 		NativeVulkan,
 		NativeD3D12,
+		D3D11,
 		Count
 	};
 
@@ -55,10 +60,13 @@ struct GraphicsAPI : Feature
 	/** @brief What decided BootMode(). */
 	static Source BootSource();
 
-	/** @brief "dxvk", "vulkan" or "d3d12": the settings and ini spelling. */
+	/** @brief "dxvk", "vulkan", "d3d12" or "d3d11": the spelling the menu saves. */
 	static const char* Key(Mode a_mode);
 
-	/** @brief The mode a key names; Mode::Count when it names none. Ignores ASCII case. */
+	/**
+	 * @brief The mode a key names; Mode::Count when it names none. Ignores ASCII case and surrounding whitespace. Takes Key()'s
+	 * spellings and the aliases guest and legacy-compat (DXVK), vk, dx12 and dx11.
+	 */
 	static Mode FromKey(std::string_view a_key);
 
 	/** @brief Whether this build can run a_mode (native modes need the render graph; D3D12 needs its backend). */
