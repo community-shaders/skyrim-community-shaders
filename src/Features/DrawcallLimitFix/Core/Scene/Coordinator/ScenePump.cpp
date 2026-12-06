@@ -40,6 +40,10 @@ namespace DCLF
 		std::array<DeferredCount, static_cast<std::size_t>(SceneWake::Count)> scenePassDeferred{};
 		// The pump is closed for good, logged once.
 		std::atomic<bool> scenePumpFailed{ false };
+		// The pass running now, for a stall report: its thread (0 between passes) and GetTickCount64 at its start. The last pass's end too.
+		std::atomic<std::uint32_t> passThread{ 0 };
+		std::atomic<std::uint64_t> passStartTick{ 0 };
+		std::atomic<std::uint64_t> passEndTick{ 0 };
 		thread_local std::uint32_t wakeBatchDepth = 0;
 		thread_local std::uint32_t wakeBatched = 0;
 
@@ -149,9 +153,43 @@ namespace DCLF::Scene
 		return pump && !pump->IsIdle();
 	}
 
+	Coordinator::ScenePumpState Coordinator::DescribeScenePump() const
+	{
+		ScenePumpState state;
+		const auto now = GetTickCount64();
+		state.passThread = passThread.load(std::memory_order_acquire);
+		std::string pass = "none running";
+		if (state.passThread)
+			pass = std::format("running on thread {} for {:.1f} s", state.passThread, (now - passStartTick.load(std::memory_order_relaxed)) / 1000.0);
+		const auto ended = passEndTick.load(std::memory_order_relaxed);
+		std::string lane = "no lane";
+		if (const auto* pump = scenePump.load(std::memory_order_acquire)) {
+			const auto st = pump->GetStats();
+			lane = std::format("epochs requested {} drained {}, runner {}, idle {}, notifications {} ({} coalesced), drains {}, handoff retries {} resubmissions {}, "
+							   "delayed {} armed {}, rejected {}",
+				st.requestedEpoch, st.drainedEpoch, st.runnerActive ? "active" : "inactive", pump->IsIdle(), st.notifications, st.coalescedNotifications, st.drainPasses,
+				st.handoffRetries, st.handoffResubmissions, st.delayedRequests, st.delayedArmed, st.rejected);
+		}
+		state.text = std::format("scene pump: pass {}; last pass ended {}; queued wake reasons {:#x}, loading {}, failed {}; lane: {}", pass,
+			ended ? std::format("{:.1f} s ago", (now - ended) / 1000.0) : std::string("never"), scenePassReasons.load(std::memory_order_relaxed),
+			scenePassesLoading.load(std::memory_order_relaxed), scenePumpFailed.load(std::memory_order_relaxed), lane);
+		return state;
+	}
+
 	void Coordinator::ScenePass()
 	{
 		DCLF_ZONE("CS.DCLF.ScenePass");
+		passStartTick.store(GetTickCount64(), std::memory_order_relaxed);
+		passThread.store(GetCurrentThreadId(), std::memory_order_release);
+		// Cleared on every way out of the pass, a throw past the handler included.
+		struct PassEnd
+		{
+			~PassEnd()
+			{
+				passEndTick.store(GetTickCount64(), std::memory_order_relaxed);
+				passThread.store(0, std::memory_order_release);
+			}
+		} passEnd;
 		// Take the sources before anything else. This pairs with WakeScenePassBits' fence.
 		const std::uint32_t sources = scenePassReasons.exchange(0, std::memory_order_acq_rel);
 		std::atomic_thread_fence(std::memory_order_seq_cst);

@@ -1,0 +1,47 @@
+# A long tab-out with the world live: the game deactivated for three minutes (the "window inactive:<ms>" step, as in
+# deactivate.toml), then 45 s of active frames, longer than DCLF's 30 s scene pump check (DrawcallLimitFix.cpp's
+# WatchScenePump). Users saw "no scene pass has ended for 30 s" after resuming from a long pause or tab-out. A shot before
+# and after. Compose it with a mode: guest+deactivate-long, native-vulkan+deactivate-long.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "shot"
+arg = "before"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "mark"
+arg = "inactive"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "window"
+arg = "inactive:180000"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mark"
+arg = "active"
+
+[[steps]]
+at = "previous"
+frames = 2700
+do = "shot"
+arg = "after"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["before", "after"]

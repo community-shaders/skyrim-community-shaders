@@ -19,4 +19,11 @@ namespace HangWatchdog
 
 	/** @brief Render thread, every Present: the beat. */
 	void OnPresent();
+
+	/**
+	 * @brief Any thread: writes a hang report now, for a stall found elsewhere (a lane that stopped while frames go on). Logs a_why and
+	 * the render graph's state, then asks the helper for every thread's stack, a_thread's first (0 for none), and a minidump. Returns
+	 * once they are written or the helper gave up.
+	 */
+	void WriteReport(std::string_view a_why, std::uint32_t a_thread);
 }

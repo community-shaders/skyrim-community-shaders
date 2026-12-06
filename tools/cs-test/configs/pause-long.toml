@@ -1,0 +1,48 @@
+# A long pause in a freezing menu: the journal held open for five minutes (the frozen world frame kind), then 45 s of world
+# frames, longer than DCLF's 30 s scene pump check (DrawcallLimitFix.cpp's WatchScenePump). Users saw "no scene pass has ended
+# for 30 s" after resuming from a long pause. A shot before and after. Compose it with a mode: guest+pause-long,
+# native-vulkan+pause-long.
+extends = ["base"]
+
+[run]
+timeout_s = 600
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "before"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "menu"
+arg = "Journal Menu=show"
+
+[[steps]]
+at = "previous"
+wait = "elapsed"
+wait_s = 300
+do = "menu"
+arg = "Journal Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 2700
+do = "shot"
+arg = "after"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["before", "after"]

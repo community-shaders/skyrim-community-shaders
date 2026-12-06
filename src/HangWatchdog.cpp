@@ -149,17 +149,18 @@ namespace HangWatchdog
 				logger::info("[HANG] no register or stack value of the stuck thread points into a recently freed shader resource view");
 		}
 
-		void Report(std::uint64_t a_stalledMs)
+		/** @brief The report itself: the state logs, then every thread's stack and a minidump. a_thread (0 for none) is written first. */
+		void WriteFiles(std::string_view a_why, std::uint32_t a_thread)
 		{
 			const auto dir = logger::log_directory();
 			if (!dir)
 				return;
 			const auto base = *dir / ("CommunityShaders-Hang-" + Stamp());
 			const auto text = std::filesystem::path(base).concat(".txt"), dump = std::filesystem::path(base).concat(".dmp");
-			const auto thread = renderThread.load(std::memory_order_relaxed);
-			logger::critical("[HANG] the render thread (thread {}) has not presented for {:.1f} s; writing every thread's stack to {}", thread,
-				a_stalledMs / 1000.0, text.filename().string());
-			LogFreedViews(thread);
+			const auto thread = a_thread;
+			logger::critical("[HANG] {}; writing every thread's stack to {}", a_why, text.filename().string());
+			if (thread)
+				LogFreedViews(thread);
 			// The render graph host's runs in flight and what each waits for (read racily): a stall waiting on the GPU names its points.
 			if (auto* host = RenderGraphRuntime::Get().Host())
 				logger::critical("[HANG] render graph host state: {}", host->DescribeAsyncState());
@@ -197,6 +198,12 @@ namespace HangWatchdog
 				break;
 			}
 			spdlog::default_logger()->flush();
+		}
+
+		void Report(std::uint64_t a_stalledMs)
+		{
+			const auto thread = renderThread.load(std::memory_order_relaxed);
+			WriteFiles(fmt::format("the render thread (thread {}) has not presented for {:.1f} s", thread, a_stalledMs / 1000.0), thread);
 		}
 
 		void Watch()
@@ -307,5 +314,10 @@ namespace HangWatchdog
 			std::this_thread::sleep_for(std::chrono::milliseconds(thresholdMs + 10000));
 		}
 #endif
+	}
+
+	void WriteReport(std::string_view a_why, std::uint32_t a_thread)
+	{
+		WriteFiles(a_why, a_thread);
 	}
 }

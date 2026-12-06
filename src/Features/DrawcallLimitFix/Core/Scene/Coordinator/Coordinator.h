@@ -229,6 +229,14 @@ namespace DCLF
 		bool SceneTaskInFlight() const;
 		/** @brief The pump stopped for good and no scene pass runs again. */
 		bool ScenePumpFailed() const;
+		/** @brief The scene pump's state for a stall report: the running pass's thread (0 for none) and a line for the log. */
+		struct ScenePumpState
+		{
+			std::uint32_t passThread = 0;
+			std::string text;
+		};
+		/** @brief Any thread, read racily. The running pass, the last pass's end, the queued wake reasons and the lane's counters. */
+		ScenePumpState DescribeScenePump() const;
 		/** @brief Scene lane only. The fade census as JSON, from the registrations at Api::ReportPoint::CaptureCensus. */
 		json FadeCensus();
 		/** @brief Scene lane only. The sizes of the coordinator's growable containers, one line each. */
