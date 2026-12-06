@@ -425,14 +425,6 @@ struct VolumetricFire : Feature
 	static constexpr int kPickupLineCap = 200;        // pickup lines per session
 	int pickupLines = 0;
 	void LogPickup(RE::FormID a_id);
-	// TEMPORARY (pickup diagnosis): each queueing of a placed (FF) fire-mesh reference (cap kDebugQueueCap), and what the look at it
-	// decided whenever that changes (cap kDebugOutcomeCap)
-	static constexpr int kDebugQueueCap = 40;
-	static constexpr int kDebugOutcomeCap = 60;
-	int debugQueueLines = 0;
-	int debugOutcomeLines = 0;
-	std::unordered_map<RE::FormID, std::string> debugOutcome;  // the fire-mesh references being followed: their last outcome
-	void DebugOutcome(RE::FormID a_id, const char* a_outcome);
 	std::deque<RE::FormID> work;                         // references still to check
 	std::vector<std::pair<RE::FormID, uint32_t>> retry;  // 3D attached but not placed yet: checked again after a few frames
 	uint32_t frameIndex = 0;
