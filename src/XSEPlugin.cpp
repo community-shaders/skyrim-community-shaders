@@ -86,6 +86,12 @@ extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* a_s
 	// CommunityShaders.env, then the test configuration, before anything reads a switch.
 	Switches::ApplyEnvironmentFile();
 	Testing::LoadConfig();
+#ifdef CS_RELEASE_PROFILE
+	// Test builds turn crash diagnostics on unless something already set DXVK_DEBUG: device faults, GPU checkpoints and CS's
+	// crash markers name the GPU work that was running when a device is lost.
+	if (!Switches::IsSet("DXVK_DEBUG"))
+		Switches::Set("DXVK_DEBUG", "hang");
+#endif
 	// The graphics API (DXVK Vulkan, native Vulkan or native D3D12): sets CS_ORG_NATIVE and CS_ORG_NATIVE_BACKEND for it.
 	GraphicsAPI::ApplyAtBoot();
 	// Every mode question reads what this works out from those switches.

@@ -144,11 +144,11 @@
         },
         {
             "name": "Release",
-            "description": "The release profile: ALL's LTCG build with Aftermath, DevBench, NvPerf and SPIR-V debug info off, and Tracy on demand",
+            "description": "The release profile: ALL's LTCG build with DevBench, NvPerf and SPIR-V debug info off, Tracy on demand, and the test builds' crash diagnostics (Aftermath, DXVK_DEBUG=hang by default)",
             "inherits": "ALL",
             "cacheVariables": {
                 "CS_RELEASE_PROFILE": "ON",
-                "AFTERMATH": "OFF",
+                "AFTERMATH": "ON",
                 "DEVBENCH_BRIDGE": "OFF",
                 "NVPERF_SUPPORT": "OFF",
                 "TRACY_SUPPORT": "ON"
