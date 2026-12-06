@@ -2594,6 +2594,15 @@ void VolumetricFire::FireCheck()
 	if (!tes)
 		return;
 	const auto start = std::chrono::steady_clock::now();
+	// TEMPORARY (fire check cost diagnosis, r9e): how much of the frame's check this thread was running, the wait before the
+	// first reference, and the longest single step between references
+	ULONG64 cyclesStart = 0;
+	QueryThreadCycleTime(GetCurrentThread(), &cyclesStart);
+	const auto tscStart = __rdtsc();
+	std::chrono::steady_clock::time_point firstCall{};
+	auto lastCall = start;
+	double longestStepUs = 0.0;
+	uint32_t passedOver = 0;
 	auto consider = [&](RE::TESObjectREFR* a_ref) {
 		auto base = a_ref ? a_ref->GetBaseObject() : nullptr;
 		if (!base)
@@ -2622,6 +2631,13 @@ void VolumetricFire::FireCheck()
 		uint32_t index = 0;
 		bool finished = true;
 		a_cell->ForEachReference([&](RE::TESObjectREFR* a_ref) {
+			{
+				const auto now = std::chrono::steady_clock::now();
+				if (firstCall == std::chrono::steady_clock::time_point{})
+					firstCall = now;
+				longestStepUs = (std::max)(longestStepUs, std::chrono::duration<double, std::micro>(now - lastCall).count());
+				lastCall = now;
+			}
 			const uint32_t at = index++;
 			// the time is read every 4 references looked at, and every 64 passed over on the way to where the last frame stopped
 			const bool readTime = at < from ? (at & 63u) == 63u : (looked > 0 && (looked & 3u) == 0);
@@ -2630,8 +2646,10 @@ void VolumetricFire::FireCheck()
 				finished = false;
 				return RE::BSContainer::ForEachResult::kStop;
 			}
-			if (at < from)
+			if (at < from) {
+				passedOver++;
 				return RE::BSContainer::ForEachResult::kContinue;
+			}
 			if (looked >= kFireCheckRefsPerFrame) {
 				fireCheckRef = at;
 				finished = false;
@@ -2658,10 +2676,16 @@ void VolumetricFire::FireCheck()
 		}
 	}
 	const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
-	if (us > fireCheckMaxUs * 1.25 && us > 50.0 && fireCheckLines < 10) {
-		fireCheckMaxUs = us;
+	if (((us > fireCheckMaxUs * 1.25 && us > 50.0) || us > 200.0) && fireCheckLines < 40) {  // TEMPORARY (r9e): every frame over 200 us too
+		fireCheckMaxUs = (std::max)(fireCheckMaxUs, us);
 		fireCheckLines++;
-		logger::info("[VolumetricFire] fire check: {:.0f} us in one frame (the longest so far)", us);
+		ULONG64 cyclesEnd = 0;
+		QueryThreadCycleTime(GetCurrentThread(), &cyclesEnd);
+		const auto tscSpan = __rdtsc() - tscStart;
+		const double running = tscSpan ? 100.0 * static_cast<double>(cyclesEnd - cyclesStart) / static_cast<double>(tscSpan) : 0.0;
+		const double firstWaitUs = firstCall == std::chrono::steady_clock::time_point{} ? -1.0 : std::chrono::duration<double, std::micro>(firstCall - start).count();
+		logger::info("[VolumetricFire] fire check: {:.0f} us in one frame (the longest so far) - thread running {:.0f}% of it, {:.0f} us before the first reference, longest step {:.0f} us, {} looked at, {} passed over, {}",
+			us, running, firstWaitUs, longestStepUs, looked, passedOver, tes->interiorCell ? "interior" : "exterior");
 	}
 }
 
