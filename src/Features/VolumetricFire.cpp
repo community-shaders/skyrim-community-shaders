@@ -2599,6 +2599,9 @@ void VolumetricFire::FireCheck()
 	ULONG64 cyclesStart = 0;
 	QueryThreadCycleTime(GetCurrentThread(), &cyclesStart);
 	const auto tscStart = __rdtsc();
+	// the wall time before the first reference: the cell's reference lock is taken there, and a contended one puts this
+	// thread to sleep (BSSpinLock: Sleep(0), then Sleep(1)) - a cost the check asks for, which running time would not show
+	double firstWaitUs = -1.0;
 	auto consider = [&](RE::TESObjectREFR* a_ref) {
 		auto base = a_ref ? a_ref->GetBaseObject() : nullptr;
 		if (!base)
@@ -2627,6 +2630,8 @@ void VolumetricFire::FireCheck()
 		uint32_t index = 0;
 		bool finished = true;
 		a_cell->ForEachReference([&](RE::TESObjectREFR* a_ref) {
+			if (firstWaitUs < 0.0)
+				firstWaitUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
 			const uint32_t at = index++;
 			// the time is read every 4 references looked at, and every 64 passed over on the way to where the last frame stopped
 			const bool readTime = at < from ? (at & 63u) == 63u : (looked > 0 && (looked & 3u) == 0);
@@ -2667,10 +2672,17 @@ void VolumetricFire::FireCheck()
 	const auto tscSpan = __rdtsc() - tscStart;
 	const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
 	const double runningUs = tscSpan ? us * (std::min)(1.0, static_cast<double>(cyclesEnd - cyclesStart) / static_cast<double>(tscSpan)) : us;
+	const double waitUs = (std::max)(firstWaitUs, 0.0);
 	if (runningUs > fireCheckMaxUs * 1.25 && runningUs > 50.0 && fireCheckLines < 10) {
 		fireCheckMaxUs = runningUs;
 		fireCheckLines++;
-		logger::info("[VolumetricFire] fire check: {:.0f} us running in one frame (the longest so far; {:.0f} us on the clock)", runningUs, us);
+		logger::info("[VolumetricFire] fire check: {:.0f} us running in one frame (the longest so far; {:.0f} us on the clock, {:.0f} us before the first reference)", runningUs, us, waitUs);
+	}
+	// a long wait for the cell's lock, or a frame far past anything seen, is logged whenever it happens (not only as a new longest)
+	if ((waitUs > 200.0 || us > 500.0) && fireCheckFlagLines < 10) {
+		fireCheckFlagLines++;
+		logger::info("[VolumetricFire] fire check flag: {:.0f} us on the clock, {:.0f} us running, {:.0f} us before the first reference ({})",
+			us, runningUs, waitUs, tes->interiorCell ? "interior" : "exterior");
 	}
 }
 

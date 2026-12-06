@@ -404,6 +404,7 @@ struct VolumetricFire : Feature
 	std::unordered_map<RE::FormID, RE::NiAVObject*> checkSkip;  // looked at with this 3D and not a fire to draw: not queued again for it
 	double fireCheckMaxUs = 0.0;
 	int fireCheckLines = 0;
+	int fireCheckFlagLines = 0;
 	static const char* SourceName(Source a_source);
 	struct Incoming
 	{
