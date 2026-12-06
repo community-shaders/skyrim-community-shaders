@@ -146,32 +146,34 @@ CloudReflectionRay MakeCloudReflectionRay(uint3 pixel, uint3 dimensions, uint la
 		return;
 	const VolumetricCloudData info = VolumetricCloudBuffer[0];
 	const CloudReflectionRay ray = MakeCloudReflectionRay(pixel, dimensions, lane);
-	bool hasUpper = info.middleLayer.z > 0.0 || info.cirrusEnabled != 0u;
+	const bool upperEnabled = info.middleLayer.z > 0.0 || info.cirrusEnabled != 0u;
 	CloudReflectionLayer layer = (CloudReflectionLayer)0;
 	if (lane == 0u) {
 		layer = RWCloudReflectionLower[ray.layerIndex];
-		if (hasUpper) {
+		bool visible = false;
+		if (upperEnabled) {
 			const float first = UpperCloudFirstDistance(ray.eye, ray.direction, 0.0);
-			ReflectionUpperVisible = first < 1e30 && (layer.transmission > 0.0 || !UpperCloudOccluded(first, layer.metadata.x));
+			visible = first < 1e30 && (layer.transmission > 0.0 || !UpperCloudOccluded(first, layer.metadata.x));
 		}
+		ReflectionUpperVisible = visible ? 1u : 0u;
 	}
-	VolumetricCloudResult upper = (VolumetricCloudResult)0;
-	if (hasUpper) {
-		GroupMemoryBarrierWithGroupSync();
-		hasUpper = ReflectionUpperVisible != 0u;
-		if (hasUpper) {
-			VolumetricCloudResult segment = RenderUpperCloudRay(ray.direction, ray.eye, 0.0, ray.jitter.y, ray.footprint, ray.stratum);
-			TrimUpperCloudReflection(segment, lane);
-			ReduceCloudReflection(segment, lane);
-			if (lane == 0u)
-				upper = ResolveCloudReflection();
-		}
-	}
+	// Every group barrier stays outside branches, including the ones in the trim and the reduction. Native D3D12 on NVIDIA does
+	// not hold the group at a barrier under a branch on groupshared data: lanes then read slots the other wave has not written
+	// yet. Only the march is skipped when no upper layer is visible.
+	GroupMemoryBarrierWithGroupSync();
+	const bool hasUpper = ReflectionUpperVisible != 0u;
+	VolumetricCloudResult segment = (VolumetricCloudResult)0;
+	segment.transmittance = 1.0;
+	segment.rawTransmission = 1.0;
+	if (hasUpper)
+		segment = RenderUpperCloudRay(ray.direction, ray.eye, 0.0, ray.jitter.y, ray.footprint, ray.stratum);
+	TrimUpperCloudReflection(segment, lane);
+	ReduceCloudReflection(segment, lane);
 	if (lane != 0u)
 		return;
 
 	if (hasUpper)
-		CompositeUpperCloud(upper, layer.transmission, layer.color, layer.metadata, layer.motion, layer.lightning);
+		CompositeUpperCloud(ResolveCloudReflection(), layer.transmission, layer.color, layer.metadata, layer.motion, layer.lightning);
 	RWTexCubeTr[pixel] = layer.transmission;
 	RWTexCubeLum[pixel] = layer.color;
 	RWLightningCubeMask[pixel] = min(layer.lightning, 65504.0);
