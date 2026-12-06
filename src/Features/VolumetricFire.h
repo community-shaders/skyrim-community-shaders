@@ -376,11 +376,30 @@ struct VolumetricFire : Feature
 		static void thunk(RE::TESObjectREFR* a_ref, RE::NiAVObject* a_object, bool a_queue3DTasks);
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
+	// a reference's 3D load started (TESObjectREFR::Load3D): queued too, and looked at until its 3D is there (round 9 on
+	// AE: no fire was picked up through Set3D)
+	struct Load3DHook
+	{
+		static RE::NiAVObject* thunk(RE::TESObjectREFR* a_ref, bool a_backgroundLoading);
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
 	enum class Source : uint8_t
 	{
 		kEvent,
-		kAttach
+		kAttach,
+		kLoad,
+		kCheck
 	};
+	// the fire check: the loaded cells' references of a base known to burn and not tracked, a cell or two a frame (the whole
+	// scene within about a quarter of a second at 60 fps, whatever the game's events and calls did) - cheap: a base lookup
+	// per reference
+	void FireCheck();
+	void SkipCheck(RE::FormID a_id);
+	uint32_t fireCheckCursor = 0;
+	std::unordered_map<RE::FormID, RE::NiAVObject*> checkSkip;  // looked at with this 3D and not a fire to draw: not queued again for it
+	double fireCheckMaxUs = 0.0;
+	int fireCheckLines = 0;
+	static const char* SourceName(Source a_source);
 	struct Incoming
 	{
 		RE::FormID id;
@@ -400,6 +419,14 @@ struct VolumetricFire : Feature
 	static constexpr int kPickupLineCap = 200;        // pickup lines per session
 	int pickupLines = 0;
 	void LogPickup(RE::FormID a_id);
+	// TEMPORARY (pickup diagnosis): each queueing of a placed (FF) fire-mesh reference (cap kDebugQueueCap), and what the look at it
+	// decided whenever that changes (cap kDebugOutcomeCap)
+	static constexpr int kDebugQueueCap = 40;
+	static constexpr int kDebugOutcomeCap = 60;
+	int debugQueueLines = 0;
+	int debugOutcomeLines = 0;
+	std::unordered_map<RE::FormID, std::string> debugOutcome;  // the fire-mesh references being followed: their last outcome
+	void DebugOutcome(RE::FormID a_id, const char* a_outcome);
 	std::deque<RE::FormID> work;                         // references still to check
 	std::vector<std::pair<RE::FormID, uint32_t>> retry;  // 3D attached but not placed yet: checked again after a few frames
 	uint32_t frameIndex = 0;

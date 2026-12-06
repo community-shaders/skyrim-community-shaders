@@ -2176,6 +2176,8 @@ void VolumetricFire::GameReset()
 	retry.clear();
 	noRootTries.clear();
 	queuedAt.clear();
+	debugOutcome.clear();
+	checkSkip.clear();
 	lastCell = nullptr;
 	needSweep = true;
 }
@@ -2207,12 +2209,48 @@ void VolumetricFire::Set3DHook::thunk(RE::TESObjectREFR* a_ref, RE::NiAVObject* 
 		globals::features::volumetricFire.Queue(a_ref->GetFormID(), Source::kAttach);
 }
 
+RE::NiAVObject* VolumetricFire::Load3DHook::thunk(RE::TESObjectREFR* a_ref, bool a_backgroundLoading)
+{
+	auto result = func(a_ref, a_backgroundLoading);
+	if (a_ref)
+		globals::features::volumetricFire.Queue(a_ref->GetFormID(), Source::kLoad);
+	return result;
+}
+
 void VolumetricFire::PostPostLoad()
 {
 	if (REL::Module::IsVR())
 		return;
+	stl::write_vfunc<0x6A, Load3DHook>(RE::VTABLE_TESObjectREFR[0]);
 	stl::write_vfunc<0x6C, Set3DHook>(RE::VTABLE_TESObjectREFR[0]);
-	logger::info("[VolumetricFire] Installed the 3D attach hook");
+	logger::info("[VolumetricFire] Installed the 3D load and attach hooks");
+}
+
+const char* VolumetricFire::SourceName(Source a_source)
+{
+	switch (a_source) {
+	case Source::kAttach:
+		return "3D attached";
+	case Source::kLoad:
+		return "3D load";
+	case Source::kCheck:
+		return "fire check";
+	default:
+		return "load event";
+	}
+}
+
+// TEMPORARY (pickup diagnosis): a followed reference's outcome, logged when it changes
+void VolumetricFire::DebugOutcome(RE::FormID a_id, const char* a_outcome)
+{
+	auto it = debugOutcome.find(a_id);
+	if (it == debugOutcome.end() || it->second == a_outcome)
+		return;
+	it->second = a_outcome;
+	if (debugOutcomeLines >= kDebugOutcomeCap)
+		return;
+	debugOutcomeLines++;
+	logger::info("[VolumetricFire] debug: {:08X} looked at (frame {}): {}", a_id, frameIndex, a_outcome);
 }
 
 // once per fire that starts drawing (capped): what queued it and how long before - a new fire is timed from its attach
@@ -2223,10 +2261,12 @@ void VolumetricFire::LogPickup(RE::FormID a_id)
 		pickupLines++;
 		if (it == queuedAt.end())
 			logger::info("[VolumetricFire] fire {:08X} picked up by the sweep", a_id);
+		else if (it->second.source == Source::kCheck)
+			logger::info("[VolumetricFire] fire {:08X} picked up by the fire check", a_id);
 		else
 			logger::info("[VolumetricFire] fire {:08X} picked up {:.0f} ms ({} frame(s)) after its {}", a_id,
 				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - it->second.at).count(), frameIndex - it->second.frame,
-				it->second.source == Source::kAttach ? "3D attached" : "load event");
+				SourceName(it->second.source));
 		if (pickupLines == kPickupLineCap)
 			logger::info("[VolumetricFire] pickup log: {} lines, the cap - no further pickup is logged until the game restarts", kPickupLineCap);
 	}
@@ -2269,8 +2309,26 @@ void VolumetricFire::Sweep()
 bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 {
 	auto existing = tracked.find(a_id);
+	// not ready yet (no 3D, no cell, still disabled, no cards in its 3D yet): looked at again every few frames for a few
+	// seconds, never dropped to wait for the sweep. The tries start again whenever an event or a hook queues it
+	auto notReady = [&](const char* a_why) {
+		auto& tries = noRootTries[a_id];
+		if (tries < kNoRootTries) {
+			tries++;
+			retry.emplace_back(a_id, frameIndex + kNoRootInterval);
+			DebugOutcome(a_id, a_why);
+		} else {
+			noRootTries.erase(a_id);
+			queuedAt.erase(a_id);
+			SkipCheck(a_id);
+			DebugOutcome(a_id, "given up (not ready for 120 looks)");
+		}
+		return true;
+	};
 	auto drop = [&]() {
 		queuedAt.erase(a_id);
+		noRootTries.erase(a_id);
+		SkipCheck(a_id);
 		if (existing != tracked.end()) {
 			SetCardsHidden(existing->second, false);
 			tracked.erase(existing);
@@ -2279,28 +2337,45 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 		return true;
 	};
 	auto a_ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_id);
-	if (Gone(a_ref) || a_ref->Is(RE::FormType::ActorCharacter))
+	if (!a_ref || a_ref->Is(RE::FormType::ActorCharacter)) {
+		DebugOutcome(a_id, "no reference / an actor: dropped");
 		return drop();
-	auto base = a_ref->GetBaseObject();
-	auto root = a_ref->Get3D();
-	if (base && !root && existing == tracked.end() && a_ref->GetParentCell() && a_ref->GetParentCell()->IsAttached()) {
-		// its load event came before its 3D was attached (seen on AE 1.6.1170; a placed or enabled reference's model loads
-		// in the background): looked at again every few frames for a few seconds, then left to the sweep. (It was tried
-		// at a growing interval six times, ~5 s, then waited for the idle sweep - the ~10 s a new fire took to draw)
-		auto& tries = noRootTries[a_id];
-		if (tries < kNoRootTries) {
-			tries++;
-			retry.emplace_back(a_id, frameIndex + kNoRootInterval);
-		} else
-			queuedAt.erase(a_id);
-		return true;
 	}
-	if (!base || !root)
+	auto base = a_ref->GetBaseObject();
+	const auto knownBase = base ? baseHasFlames.find(base->GetFormID()) : baseHasFlames.end();
+	const bool fireBase = knownBase != baseHasFlames.end() && knownBase->second;
+	// queued by an event or a hook (not the sweep): it is on its way in
+	const bool queued = queuedAt.contains(a_id);
+	if (Gone(a_ref)) {
+		// a fire enabled again: its 3D can come before the disabled flag is cleared - its cards shown now, looked at again
+		const bool disabledOnly = !a_ref->IsDeleted() && !a_ref->IsMarkedForDeletion();
+		if (disabledOnly && queued && fireBase) {
+			if (existing != tracked.end()) {
+				SetCardsHidden(existing->second, false);
+				tracked.erase(existing);
+				coverDirty = true;
+			}
+			return notReady("disabled: looked at again");
+		}
+		DebugOutcome(a_id, "disabled or deleted: dropped");
 		return drop();
-	noRootTries.erase(a_id);
-	auto known = baseHasFlames.find(base->GetFormID());
-	if (known != baseHasFlames.end() && !known->second)
+	}
+	auto root = a_ref->Get3D();
+	auto cell = a_ref->GetParentCell();
+	if (base && !root && existing == tracked.end() && (!cell || cell->IsAttached())) {
+		// its load event or hook came before its 3D was attached (seen on AE 1.6.1170; a placed or enabled reference's model
+		// loads in the background), or before it was put in a cell
+		return notReady(cell ? "no 3D yet: looked at again" : "no cell yet: looked at again");
+	}
+	if (!base || !root) {
+		DebugOutcome(a_id, !base ? "no base: dropped" : "no 3D, cell detached: dropped");
 		return drop();
+	}
+	if (knownBase != baseHasFlames.end() && !knownBase->second) {
+		DebugOutcome(a_id, "base has no flame cards: dropped");
+		return drop();
+	}
+	auto known = knownBase;
 	if (known == baseHasFlames.end()) {
 		if (a_newBases >= 4)  // a first look at a base walks its 3D: a few per frame
 			return false;
@@ -2313,9 +2388,16 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 		}
 		Tracked probe;
 		std::string found;
-		baseHasFlames[base->GetFormID()] = FindCards(root, probe, found);
-		if (probe.cards.empty())
+		const bool hasCards = FindCards(root, probe, found);
+		// no geometry under the root at all (the signature of no names): its 3D is not built yet - nothing is decided for
+		// the base, which a first look would otherwise mark as no fire for the session
+		if (!hasCards && probe.signature == 2166136261u)
+			return notReady("no geometry in its 3D yet: looked at again");
+		baseHasFlames[base->GetFormID()] = hasCards;
+		if (probe.cards.empty()) {
+			DebugOutcome(a_id, "first look: no flame cards: dropped");
 			return drop();
+		}
 	}
 
 	const bool isNew = existing == tracked.end();
@@ -2323,6 +2405,8 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 	// the same 3D (and its shapes still in it): nothing to do; a load event or a failed shape check found it again
 	if (fire.root == root && !fire.stale && fire.base == base->GetFormID()) {
 		queuedAt.erase(a_id);
+		noRootTries.erase(a_id);
+		DebugOutcome(a_id, "already tracked with this 3D");
 		return true;
 	}
 	fire.stale = false;
@@ -2342,13 +2426,20 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 	const auto fp = Measure(fire.cards, detection.tileRatio, detection.maxTiles);
 	if (fire.cards.empty()) {
 		tracked.erase(a_id);
+		// a base known to burn whose 3D shows no cards yet: its 3D is not built yet
+		if (fireBase && queued)
+			return notReady("no flame cards in its 3D yet: looked at again");
 		queuedAt.erase(a_id);
+		noRootTries.erase(a_id);
+		checkSkip[a_id] = root;
+		DebugOutcome(a_id, "no flame cards: dropped");
 		return true;
 	}
 	if (fp.hi.z - fp.lo.z < 2.0f || fp.hi.x - fp.lo.x < 2.0f) {
 		// the 3D is attached but not placed yet (bounds still empty): sizing it now would mis-classify it - try again
 		tracked.erase(a_id);
 		retry.emplace_back(a_id, frameIndex + kNoRootInterval);
+		DebugOutcome(a_id, "bounds empty (not placed yet): looked at again");
 		return true;
 	}
 	auto modelForm = base->As<RE::TESModel>();
@@ -2439,6 +2530,10 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 		if (!from.empty() || !anchorNote.empty())
 			logger::info("[VolumetricFire] fire {:08X}: row from {}{}{}", a_id, from.empty() ? "patches only" : from, anchorNote.empty() ? "" : "; ", anchorNote);
 	}
+	noRootTries.erase(a_id);
+	checkSkip.erase(a_id);
+	DebugOutcome(a_id, isNew ? "tracked (drawn from now)" : "tracked again (new 3D)");
+	debugOutcome.erase(a_id);
 	if (isNew)
 		LogPickup(a_id);
 	else
@@ -2479,6 +2574,66 @@ void VolumetricFire::RetryDue()
 	});
 }
 
+// a reference of a base known to burn, looked at with its current 3D and not drawn: the fire check leaves it until its 3D changes
+void VolumetricFire::SkipCheck(RE::FormID a_id)
+{
+	auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_id);
+	auto root = ref ? ref->Get3D() : nullptr;
+	auto base = ref ? ref->GetBaseObject() : nullptr;
+	if (!root || !base || Gone(ref))  // a disabled fire is not skipped: enabled again, it may get the same 3D address
+		return;
+	if (auto known = baseHasFlames.find(base->GetFormID()); known != baseHasFlames.end() && known->second)
+		checkSkip[a_id] = root;
+}
+
+void VolumetricFire::FireCheck()
+{
+	auto tes = RE::TES::GetSingleton();
+	if (!tes)
+		return;
+	const auto start = std::chrono::steady_clock::now();
+	uint32_t index = 0;
+	uint32_t phase = UINT32_MAX;  // an interior: a quarter of its references a frame (by their place in the cell)
+	auto look = [&](RE::TESObjectREFR* a_ref) {
+		if (phase != UINT32_MAX && (index++ & 3u) != phase)
+			return RE::BSContainer::ForEachResult::kContinue;
+		auto base = a_ref ? a_ref->GetBaseObject() : nullptr;
+		if (!base)
+			return RE::BSContainer::ForEachResult::kContinue;
+		auto known = baseHasFlames.find(base->GetFormID());
+		if (known == baseHasFlames.end() || !known->second)
+			return RE::BSContainer::ForEachResult::kContinue;
+		const auto id = a_ref->GetFormID();
+		auto root = a_ref->Get3D();
+		if (!root || Gone(a_ref) || tracked.contains(id) || queuedAt.contains(id))
+			return RE::BSContainer::ForEachResult::kContinue;
+		if (auto skip = checkSkip.find(id); skip != checkSkip.end() && skip->second == root)
+			return RE::BSContainer::ForEachResult::kContinue;
+		queuedAt.try_emplace(id, Queued{ Source::kCheck, std::chrono::steady_clock::now(), frameIndex });
+		work.push_front(id);
+		return RE::BSContainer::ForEachResult::kContinue;
+	};
+	if (auto interior = tes->interiorCell) {
+		// one cell: all of it every 4 frames
+		phase = frameIndex & 3u;
+		interior->ForEachReference(look);
+	} else if (const auto length = tes->gridCells ? tes->gridCells->length : 0; length > 0) {
+		// two of the loaded grid's cells a frame
+		const uint32_t count = length * length;
+		for (int i = 0; i < 2; i++, fireCheckCursor++) {
+			const uint32_t slot = fireCheckCursor % count;
+			if (auto cell = tes->gridCells->GetCell(slot / length, slot % length); cell && cell->IsAttached())
+				cell->ForEachReference(look);
+		}
+	}
+	const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
+	if (us > fireCheckMaxUs * 1.25 && us > 50.0 && fireCheckLines < 10) {
+		fireCheckMaxUs = us;
+		fireCheckLines++;
+		logger::info("[VolumetricFire] fire check: {:.0f} us in one frame (the longest so far)", us);
+	}
+}
+
 // the queue worked off within a time budget per frame
 void VolumetricFire::ScanFires()
 {
@@ -2496,6 +2651,28 @@ void VolumetricFire::ScanFires()
 			if (queuedAt.size() >= 16384)
 				queuedAt.clear();
 			queuedAt.try_emplace(in.id, Queued{ in.source, in.at, frameIndex });
+			noRootTries.erase(in.id);  // queued again: its not-ready looks start again
+			// TEMPORARY (pickup diagnosis): a reference made during play (FF) of a fire mesh (a base known to burn, or 'fire' in
+			// its model) queued - the loaded cells' own fires would use up the cap at every load
+			if ((in.id >> 24) == 0xFF) {
+				auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(in.id);
+				auto base = ref ? ref->GetBaseObject() : nullptr;
+				auto model = base ? base->As<RE::TESModel>() : nullptr;
+				const auto knownBase = base ? baseHasFlames.find(base->GetFormID()) : baseHasFlames.end();
+				const bool fireMesh = (knownBase != baseHasFlames.end() && knownBase->second) ||
+				                      (model && model->GetModel() && Lower(model->GetModel()).find("fire") != std::string::npos);
+				if (fireMesh) {
+					debugOutcome.try_emplace(in.id);
+					if (debugQueueLines < kDebugQueueCap) {
+						debugQueueLines++;
+						auto cell = ref->GetParentCell();
+						logger::info("[VolumetricFire] debug: {:08X} base {:08X} queued by {} {:.0f} ms before frame {} (3D {}, cell {}, disabled {}, tracked {})", in.id, base->GetFormID(),
+							SourceName(in.source), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - in.at).count(), frameIndex,
+							ref->Get3D() ? "yes" : "no", cell ? (cell->IsAttached() ? "attached" : "detached") : "none", ref->IsDisabled() ? "yes" : "no",
+							tracked.contains(in.id) ? "yes" : "no");
+					}
+				}
+			}
 		}
 		// a fire just loaded, enabled or placed goes first: behind a sweep's queue (every reference of the loaded cells,
 		// worked off at kScanBudget a frame) it waited seconds, showing its mesh flames. A 3D just attached is looked at
@@ -2547,6 +2724,7 @@ void VolumetricFire::ScanFires()
 		idleSweepFrames = 0;
 	}
 	RetryDue();
+	FireCheck();
 	if (scanCountdown == 0) {
 		CheckTracked();
 		scanCountdown = kScanInterval;
