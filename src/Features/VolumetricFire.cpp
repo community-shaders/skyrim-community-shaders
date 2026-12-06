@@ -2175,6 +2175,7 @@ void VolumetricFire::GameReset()
 	work.clear();
 	retry.clear();
 	noRootTries.clear();
+	queuedAt.clear();
 	lastCell = nullptr;
 	needSweep = true;
 }
@@ -2182,11 +2183,55 @@ void VolumetricFire::GameReset()
 // a reference whose 3D loaded or unloaded: checked on the render thread, a slice per frame
 RE::BSEventNotifyControl VolumetricFire::LoadSink::ProcessEvent(const RE::TESObjectLoadedEvent* a_event, RE::BSTEventSource<RE::TESObjectLoadedEvent>*)
 {
-	if (a_event && owner && owner->listening) {
-		std::lock_guard lock(owner->incomingLock);
-		owner->incoming.push_back(a_event->formID);
-	}
+	if (a_event && owner)
+		owner->Queue(a_event->formID, Source::kEvent);
 	return RE::BSEventNotifyControl::kContinue;
+}
+
+// a reference queued for a look on the render thread (from the event or the 3D attach, any thread)
+void VolumetricFire::Queue(RE::FormID a_id, Source a_source)
+{
+	if (!listening)
+		return;
+	std::lock_guard lock(incomingLock);
+	incoming.push_back({ a_id, a_source, std::chrono::steady_clock::now() });
+}
+
+// the game sets a reference's 3D here when its model is attached - for a placed or enabled reference too, whose model loads
+// in the background (its object-loaded event came before the 3D or not at all, and it waited for the idle sweep). Actors
+// have their own vtables and are not seen
+void VolumetricFire::Set3DHook::thunk(RE::TESObjectREFR* a_ref, RE::NiAVObject* a_object, bool a_queue3DTasks)
+{
+	func(a_ref, a_object, a_queue3DTasks);
+	if (a_ref && a_object)
+		globals::features::volumetricFire.Queue(a_ref->GetFormID(), Source::kAttach);
+}
+
+void VolumetricFire::PostPostLoad()
+{
+	if (REL::Module::IsVR())
+		return;
+	stl::write_vfunc<0x6C, Set3DHook>(RE::VTABLE_TESObjectREFR[0]);
+	logger::info("[VolumetricFire] Installed the 3D attach hook");
+}
+
+// once per fire that starts drawing (capped): what queued it and how long before - a new fire is timed from its attach
+void VolumetricFire::LogPickup(RE::FormID a_id)
+{
+	auto it = queuedAt.find(a_id);
+	if (pickupLines < kPickupLineCap) {
+		pickupLines++;
+		if (it == queuedAt.end())
+			logger::info("[VolumetricFire] fire {:08X} picked up by the sweep", a_id);
+		else
+			logger::info("[VolumetricFire] fire {:08X} picked up {:.0f} ms ({} frame(s)) after its {}", a_id,
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - it->second.at).count(), frameIndex - it->second.frame,
+				it->second.source == Source::kAttach ? "3D attached" : "load event");
+		if (pickupLines == kPickupLineCap)
+			logger::info("[VolumetricFire] pickup log: {} lines, the cap - no further pickup is logged until the game restarts", kPickupLineCap);
+	}
+	if (it != queuedAt.end())
+		queuedAt.erase(it);
 }
 
 void VolumetricFire::DataLoaded()
@@ -2225,6 +2270,7 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 {
 	auto existing = tracked.find(a_id);
 	auto drop = [&]() {
+		queuedAt.erase(a_id);
 		if (existing != tracked.end()) {
 			SetCardsHidden(existing->second, false);
 			tracked.erase(existing);
@@ -2245,7 +2291,8 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 		if (tries < kNoRootTries) {
 			tries++;
 			retry.emplace_back(a_id, frameIndex + kNoRootInterval);
-		}
+		} else
+			queuedAt.erase(a_id);
 		return true;
 	}
 	if (!base || !root)
@@ -2271,10 +2318,13 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 			return drop();
 	}
 
+	const bool isNew = existing == tracked.end();
 	auto& fire = tracked[a_id];
 	// the same 3D (and its shapes still in it): nothing to do; a load event or a failed shape check found it again
-	if (fire.root == root && !fire.stale && fire.base == base->GetFormID())
+	if (fire.root == root && !fire.stale && fire.base == base->GetFormID()) {
+		queuedAt.erase(a_id);
 		return true;
+	}
 	fire.stale = false;
 	SetCardsHidden(fire, false);
 	fire.cards.clear();
@@ -2292,6 +2342,7 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 	const auto fp = Measure(fire.cards, detection.tileRatio, detection.maxTiles);
 	if (fire.cards.empty()) {
 		tracked.erase(a_id);
+		queuedAt.erase(a_id);
 		return true;
 	}
 	if (fp.hi.z - fp.lo.z < 2.0f || fp.hi.x - fp.lo.x < 2.0f) {
@@ -2388,6 +2439,10 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 		if (!from.empty() || !anchorNote.empty())
 			logger::info("[VolumetricFire] fire {:08X}: row from {}{}{}", a_id, from.empty() ? "patches only" : from, anchorNote.empty() ? "" : "; ", anchorNote);
 	}
+	if (isNew)
+		LogPickup(a_id);
+	else
+		queuedAt.erase(a_id);
 	return true;
 }
 
@@ -2431,15 +2486,26 @@ void VolumetricFire::ScanFires()
 		std::lock_guard lock(incomingLock);
 		// a load event for a fire already tracked: its 3D may be a new one at the old address - found again when its shapes
 		// are not in it (nothing to show again then: what it hid is gone)
-		for (const auto id : incoming) {
-			if (auto it = tracked.find(id); it != tracked.end() && !it->second.stale && !ShapesValid(it->second)) {
+		for (const auto& in : incoming) {
+			if (auto it = tracked.find(in.id); it != tracked.end() && !it->second.stale && !ShapesValid(it->second)) {
 				it->second.stale = true;
 				it->second.hidden = false;
 			}
+			// the first queueing is the one timed (an attach and an event for the same reference: the earlier). Entries
+			// left by references a cell change swept past are let go in bulk
+			if (queuedAt.size() >= 16384)
+				queuedAt.clear();
+			queuedAt.try_emplace(in.id, Queued{ in.source, in.at, frameIndex });
 		}
 		// a fire just loaded, enabled or placed goes first: behind a sweep's queue (every reference of the loaded cells,
-		// worked off at kScanBudget a frame) it waited seconds, showing its mesh flames
-		work.insert(work.begin(), incoming.begin(), incoming.end());
+		// worked off at kScanBudget a frame) it waited seconds, showing its mesh flames. A 3D just attached is looked at
+		// the next frame, after the game has placed it in the world (its bounds are empty until then)
+		for (auto it = incoming.rbegin(); it != incoming.rend(); ++it) {
+			if (it->source == Source::kAttach)
+				retry.emplace_back(it->id, frameIndex + 1);
+			else
+				work.push_front(it->id);
+		}
 		incoming.clear();
 	}
 
@@ -2755,6 +2821,7 @@ void VolumetricFire::DrawFires()
 		}
 		work.clear();
 		retry.clear();
+		queuedAt.clear();
 		needSweep = true;
 		listening = false;
 		ReleaseKinds(false);

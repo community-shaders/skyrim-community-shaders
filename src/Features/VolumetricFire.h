@@ -4,10 +4,12 @@
 #include "Feature.h"
 
 #include <atomic>
+#include <chrono>
 #include <deque>
 #include <future>
 #include <mutex>
 #include <optional>
+#include <unordered_map>
 #include <unordered_set>
 
 /**
@@ -59,6 +61,8 @@ struct VolumetricFire : Feature
 	virtual void ClearShaderCache() override;
 	virtual void GameReset() override;
 	virtual void DataLoaded() override;
+	/** @brief Installs the 3D-attach hook that queues a placed or enabled fire the frame its 3D is set. */
+	virtual void PostPostLoad() override;
 
 	/** @brief Finds the fires, hides their flame cards and draws their volumes; called after the deferred composite. */
 	void DrawFires();
@@ -365,8 +369,37 @@ struct VolumetricFire : Feature
 		VolumetricFire* owner = nullptr;
 		RE::BSEventNotifyControl ProcessEvent(const RE::TESObjectLoadedEvent* a_event, RE::BSTEventSource<RE::TESObjectLoadedEvent>*) override;
 	} loadSink;
+	// a reference's 3D attached (TESObjectREFR::Set3D): the first moment a placed or enabled fire can be looked at. The
+	// object-loaded event alone missed placed fires on AE (they waited for the idle sweep, 4-7 s)
+	struct Set3DHook
+	{
+		static void thunk(RE::TESObjectREFR* a_ref, RE::NiAVObject* a_object, bool a_queue3DTasks);
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+	enum class Source : uint8_t
+	{
+		kEvent,
+		kAttach
+	};
+	struct Incoming
+	{
+		RE::FormID id;
+		Source source;
+		std::chrono::steady_clock::time_point at;
+	};
+	void Queue(RE::FormID a_id, Source a_source);
 	std::mutex incomingLock;
-	std::vector<RE::FormID> incoming;                    // from the event (any thread), moved to work on the render thread
+	std::vector<Incoming> incoming;  // from the event or the 3D attach (any thread), moved to work on the render thread
+	struct Queued
+	{
+		Source source;
+		std::chrono::steady_clock::time_point at;
+		uint32_t frame;
+	};
+	std::unordered_map<RE::FormID, Queued> queuedAt;  // when an event or an attach queued a reference (the pickup line's timing)
+	static constexpr int kPickupLineCap = 200;        // pickup lines per session
+	int pickupLines = 0;
+	void LogPickup(RE::FormID a_id);
 	std::deque<RE::FormID> work;                         // references still to check
 	std::vector<std::pair<RE::FormID, uint32_t>> retry;  // 3D attached but not placed yet: checked again after a few frames
 	uint32_t frameIndex = 0;
