@@ -31,3 +31,9 @@
 [submodule "extern/SceneWriterFramework"]
 	path = extern/SceneWriterFramework
 	url = https://github.com/panthuncia/SSESceneWriterFramework
+[submodule "extern/tree-sitter-hlsl"]
+	path = extern/tree-sitter-hlsl
+	url = https://github.com/panthuncia/tree-sitter-hlsl.git
+[submodule "extern/tree-sitter"]
+	path = extern/tree-sitter
+	url = https://github.com/tree-sitter/tree-sitter.git

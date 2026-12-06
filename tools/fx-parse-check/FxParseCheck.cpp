@@ -10,7 +10,7 @@
 // With --dxc it also lowers every pass (FxLower.h) and compiles both wrappers with that dxc.exe, with the flags the runtime uses
 // (BasicRHI's SPIR-V ABI, -HV 2018). Sources go to --out (default: a folder in %TEMP%), so a failure can be read.
 //
-// Usage: fx-parse-check [-v] [--dxc <dxc.exe>] [--out <folder>] <preset folder or .fx file>...
+// Usage: fx-parse-check [-v] [--dxc <dxc.exe>] [--out <folder>] [--expect-rewrites <n>] <preset folder or .fx file>...
 //   A folder is scanned for *.fx (not recursively). -v lists every global, technique and pass.
 //   Exit code 0 when every readable file parsed (and, with --dxc, lowered and compiled) without errors, 1 otherwise.
 //
@@ -29,10 +29,12 @@
 
 #include "Features/Effects11/ORG/FxLower.h"
 #include "Features/Effects11/ORG/FxParser.h"
+#include "Features/Effects11/ORG/FxRewrite.h"
 #include "Features/Effects11/ORG/FxSourceText.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <format>
@@ -250,6 +252,7 @@ namespace
 		std::size_t lowered = 0;
 		std::size_t compiled = 0;
 		std::size_t compileFailures = 0;
+		std::size_t rewrites = 0;
 	};
 
 	struct Options
@@ -257,6 +260,7 @@ namespace
 		bool verbose = false;
 		std::filesystem::path dxc;
 		std::filesystem::path out;
+		int expectRewrites = -1;  // --expect-rewrites: fail unless the DXC rewrites over every file total this
 	};
 
 	/** @brief Runs a command line; its exit code, with its output in a_output. */
@@ -388,6 +392,15 @@ namespace
 		for (const auto& m : include.missing)
 			std::printf("   note: include '%s' not found (read as empty)\n", m.c_str());
 
+		// As ORGFxRuntime: the DXC rewrites run before the parse, and FXC's layout check below reads the rewritten text.
+		auto rewrite = OrgFx::RewriteForDxc(text);
+		text = std::move(rewrite.text);
+		a_totals.rewrites += rewrite.Count();
+		if (rewrite.Count() || !rewrite.diagnostics.empty())
+			std::printf("   DXC rewrites: %u local-class method(s), %u initializer(s)\n", rewrite.capturesRewritten, rewrite.initializersRewritten);
+		for (const auto& d : rewrite.diagnostics)
+			std::printf("     rewrite (line %u): %s\n", d.line, d.message.c_str());
+
 		const auto fx = OrgFx::Parse(text);
 		const auto layoutMismatches = CheckLayout(fx, text, name);
 		a_totals.layoutMismatches += layoutMismatches;
@@ -509,6 +522,10 @@ int main(int a_argc, char** a_argv)
 			options.verbose = true;
 			continue;
 		}
+		if (arg == "--expect-rewrites" && i + 1 < a_argc) {
+			options.expectRewrites = std::atoi(a_argv[++i]);
+			continue;
+		}
 		if ((arg == "--dxc" || arg == "--out") && i + 1 < a_argc) {
 			(arg == "--dxc" ? options.dxc : options.out) = a_argv[++i];
 			continue;
@@ -526,7 +543,7 @@ int main(int a_argc, char** a_argv)
 			files.push_back(path);
 	}
 	if (files.empty()) {
-		std::printf("usage: fx-parse-check [-v] [--dxc <dxc.exe>] [--out <folder>] <preset folder or .fx file>...\n");
+		std::printf("usage: fx-parse-check [-v] [--dxc <dxc.exe>] [--out <folder>] [--expect-rewrites <n>] <preset folder or .fx file>...\n");
 		return 2;
 	}
 	if (!options.dxc.empty() && options.out.empty())
@@ -540,5 +557,10 @@ int main(int a_argc, char** a_argv)
 	if (!options.dxc.empty())
 		std::printf("Lowering: %zu pass(es) lowered, %zu stage(s) compiled by DXC, %zu unique source(s) failed. Sources in %s\n", totals.lowered, totals.compiled, totals.compileFailures,
 			options.out.string().c_str());
+	std::printf("DXC rewrites: %zu\n", totals.rewrites);
+	if (options.expectRewrites >= 0 && totals.rewrites != static_cast<std::size_t>(options.expectRewrites)) {
+		std::printf("expected %d DXC rewrite(s), made %zu\n", options.expectRewrites, totals.rewrites);
+		return 1;
+	}
 	return totals.failed == 0 ? 0 : 1;
 }

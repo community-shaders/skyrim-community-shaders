@@ -428,6 +428,9 @@ include(cmake/RenderGraph.cmake)
 # The persistent shader cache.
 include("${CS_ORG_ROOT}/ORGModuleServices/cmake/ShaderStore.cmake")
 target_link_libraries(${PROJECT_NAME} PRIVATE ORGModuleServices::ShaderStore)
+# tree-sitter and its HLSL grammar, for Effects11's DXC rewrites of preset text (src/Features/Effects11/ORG/FxRewrite.cpp).
+include(cmake/TreeSitterHlsl.cmake)
+target_link_libraries(${PROJECT_NAME} PRIVATE cs_tree_sitter_hlsl)
 # https://gitlab.kitware.com/cmake/cmake/-/issues/24922#note_1371990
 if(MSVC_VERSION GREATER_EQUAL 1936 AND MSVC_IDE) # 17.6+
     # When using /std:c++latest, "Build ISO C++23 Standard Library Modules" defaults to "Yes".
@@ -973,6 +976,21 @@ set(_DXVK_LICENSE "${CMAKE_SOURCE_DIR}/extern/dxvk/LICENSE")
 set(_FFX_LICENSE "${CMAKE_SOURCE_DIR}/extern/Streamline/external/fidelityfx-sdk/LICENSE.txt")
 set(_XESS_LICENSE "${CMAKE_SOURCE_DIR}/extern/Streamline/external/xess/LICENSE.txt")
 set(_XESS_THIRD_PARTY_NOTICES "${CMAKE_SOURCE_DIR}/extern/Streamline/external/xess/third-party-programs.txt")
+# Linked into the plugin (cmake/TreeSitterHlsl.cmake), both MIT.
+set(_TREE_SITTER_LICENSE "${CMAKE_SOURCE_DIR}/extern/tree-sitter/LICENSE")
+set(_TREE_SITTER_HLSL_LICENSE "${CMAKE_SOURCE_DIR}/extern/tree-sitter-hlsl/LICENSE")
+install(
+    FILES "${_TREE_SITTER_LICENSE}"
+    DESTINATION SKSE/Plugins/CommunityShaders/bin
+    RENAME tree-sitter.license.txt
+    COMPONENT SKSE
+)
+install(
+    FILES "${_TREE_SITTER_HLSL_LICENSE}"
+    DESTINATION SKSE/Plugins/CommunityShaders/bin
+    RENAME tree-sitter-hlsl.license.txt
+    COMPONENT SKSE
+)
 install(
     FILES "${_DXVK_LICENSE}"
     DESTINATION SKSE/Plugins/CommunityShaders/bin
@@ -1092,6 +1110,8 @@ if(AUTO_PLUGIN_DEPLOYMENT OR AIO_ZIP_TO_DIST)
             fidelityfx.license.txt
             xess.license.txt
             xess.third-party-programs.txt
+            tree-sitter.license.txt
+            tree-sitter-hlsl.license.txt
     )
         file(APPEND "${_runtime_paths_file}" "SKSE/Plugins/CommunityShaders/bin/${_runtime_name}\n")
     endforeach()
@@ -1203,6 +1223,8 @@ if(AUTO_PLUGIN_DEPLOYMENT OR AIO_ZIP_TO_DIST)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_FFX_LICENSE}" "${_aio_runtime_dir}/fidelityfx.license.txt"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_XESS_LICENSE}" "${_aio_runtime_dir}/xess.license.txt"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_XESS_THIRD_PARTY_NOTICES}" "${_aio_runtime_dir}/xess.third-party-programs.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_TREE_SITTER_LICENSE}" "${_aio_runtime_dir}/tree-sitter.license.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_TREE_SITTER_HLSL_LICENSE}" "${_aio_runtime_dir}/tree-sitter-hlsl.license.txt"
     )
 
     # Remove CORE from AIO if it exists (keep rest intact)

@@ -15,6 +15,7 @@ add_executable(fx-parse-check
     "${_cs_root}/tools/fx-parse-check/FxParseCheck.cpp"
     "${_fx}/FxParser.cpp"
     "${_fx}/FxLower.cpp"
+    "${_fx}/FxRewrite.cpp"
     "${_fx}/FxSourceText.cpp")
 target_compile_features(fx-parse-check PRIVATE cxx_std_23)
 target_include_directories(fx-parse-check PRIVATE "${_cs_root}/src")
@@ -22,8 +23,10 @@ target_include_directories(fx-parse-check PRIVATE "${_cs_root}/src")
 if(MSVC)
     target_compile_options(fx-parse-check PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
 endif()
-target_link_libraries(fx-parse-check PRIVATE d3dcompiler dxguid)
+include("${_cs_root}/cmake/TreeSitterHlsl.cmake")
+target_link_libraries(fx-parse-check PRIVATE d3dcompiler dxguid cs_tree_sitter_hlsl)
 
 add_test(NAME FxParseCheck.constructs COMMAND fx-parse-check "${_cs_root}/tools/fx-parse-check/testdata/constructs.fx")
 add_test(NAME FxParseCheck.packing COMMAND fx-parse-check "${_cs_root}/tools/fx-parse-check/testdata/packing.fx")
 add_test(NAME FxParseCheck.many-resources COMMAND fx-parse-check "${_cs_root}/tools/fx-parse-check/testdata/many-resources.fx")
+add_test(NAME FxParseCheck.dxc-rewrites COMMAND fx-parse-check --expect-rewrites 3 "${_cs_root}/tools/fx-parse-check/testdata/dxc-rewrites.fx")

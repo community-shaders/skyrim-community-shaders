@@ -12,6 +12,7 @@
 
 #include "FxLower.h"
 #include "FxParser.h"
+#include "FxRewrite.h"
 
 #include "Features/Effects11.h"
 #include "Features/Effects11/EffectManager.h"
@@ -307,6 +308,7 @@ namespace
 	{
 		EffectBase* fx11 = nullptr;
 		winrt::com_ptr<ID3DX11Effect> compiled;
+		std::string text;  // FX11's preprocessed text after the DXC rewrites (FxRewrite.h): what desc and lowered are made from
 		bool built = false;
 		bool ok = false;
 		std::string reason;
@@ -920,9 +922,13 @@ struct ORGFxRuntime::Impl
 		auto* fx11 = e.fx11;
 		if (!fx11 || !fx11->IsCompiled() || !fx11->GetEffect())
 			return fail("FX11 did not compile it");
-		const auto& text = fx11->preprocessedSource;
-		if (text.empty())
+		if (fx11->preprocessedSource.empty())
 			return fail("no preprocessed text (an encrypted preset, or only FX11's raw-source fallback compiled it)");
+		auto rewrite = OrgFx::RewriteForDxc(fx11->preprocessedSource);
+		for (const auto& d : rewrite.diagnostics)
+			logger::info("[ORG] Effects11: {} line {}: {}", e.Name(), d.line, d.message);
+		e.text = std::move(rewrite.text);
+		const auto& text = e.text;
 
 		e.desc = OrgFx::Parse(text);
 		if (e.desc.Count(OrgFx::Severity::Error))

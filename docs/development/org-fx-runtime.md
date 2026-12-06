@@ -428,10 +428,19 @@ The 13 HexRim passes that DXC rejects come from two FXC-only constructs in the p
 - `enbeffectprepass.fx` (3 passes, not run by Effects11): assignment to a vector constructor,
   `float2(IncomingSnow, OutgoingSnow) = ...;`. DXC: "expression is not assignable".
 
-`ShaderPatches.json` patches the first: `func_t::run` takes `color` and `dni` as parameters. The same file's
+`OrgFx::RewriteForDxc` (`FxRewrite.h`) rewrites the first before the parse. It parses the preprocessed text with
+tree-sitter's HLSL grammar (`extern/tree-sitter-hlsl`, the one BasicRenderer uses, on the runtime in `extern/tree-sitter`,
+both built by `cmake/TreeSitterHlsl.cmake`). A local class's static methods that read the enclosing function's values get
+them as parameters, and every `Class::method(...)` call in the function passes them. The same file's
 `Texture2DAtlas::ctor` brace-initializes a class that holds a texture (`Texture2DAtlas r = {t, k};`), which DXC does not
-implement, so a second patch assigns the members. With both, NAT 3.1.1C's `enbeffect.fx` lowers and compiles in all 10
-passes. The second construct needs no action while prepass is not run.
+implement ("initializer for type unimplemented"), so the rewriter also turns such initializers into one assignment per
+member. Each rewrite stays on its lines and changes only code it fully understands; anything else is left with an Info
+note, and DXC's error then names it. With both, NAT 3.1.1C's `enbeffect.fx` lowers and compiles in all 10 passes with no
+preset text patch. `tools/fx-parse-check/testdata/dxc-rewrites.fx` covers both shapes and the cases left alone. The
+second construct (prepass) needs no action while prepass is not run.
+
+`ShaderPatches.json` stays for changes to what an effect computes (NAT's interior blend and bloom formula), which are
+not compatibility rewrites.
 
 ## 11. Extension API
 
