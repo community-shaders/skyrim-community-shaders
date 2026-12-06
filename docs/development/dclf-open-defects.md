@@ -109,6 +109,9 @@ Confirmed in game; details in the decision named.
     14 (`plans/keptlist.md`). The GPU runs a submission that never finishes; no fence wait blocks it and the device is not
     removed. The workaround stays. A D3D12 stall report now logs the crash markers, and `org.kept_list_check` notes the render
     thread's recordings again: the next hang with both on should name the list, the label and what changed under it.
+    `plans/keptlist2.md`: no hang in 74 more runs with keeps on: 3,200 forced joint attaches of epochs 13 and 14
+    (`org.rebuild-epochs`), half with alias placements moved (`org.alias-jitter`), 55 clouds-layers runs, 35 of them with the
+    CPUs saturated, and 15 on kl-c1's ORG. The notes list what may have differed in the run that hung and how to test each.
 -   Post Processing's DoF blurred the whole screen on the graph (its near layer had no alpha), and a saved choice equal to the
     Baseline pack's value was not written, so it came back when the base changed: decision 409, `plans/ppdof.md`.
 -   Grass bending several paces ahead of a running player on the graph (DCLF's grass drew with a collision frame's values up to
