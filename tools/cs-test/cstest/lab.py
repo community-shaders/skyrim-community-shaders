@@ -25,9 +25,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import locks, mo2, procs
-from .paths import GAME_EXE, LOG_FILE, STATUS_FILE, TEST_FILE
+from .paths import GAME_EXE, LOG_FILE, SKSE_FOLDER, SKYRIM, STATUS_FILE, TEST_FILE
 
-APP_ID = "489830"
 LOADER = "skse64_loader.exe"
 HELPER_NAME = "!CSTestLab.dll"
 HELPER_ERROR = "CSTestLab-error.txt"
@@ -63,16 +62,17 @@ class Entry:
 
 
 class Slot:
-    def __init__(self, lab, number):
+    def __init__(self, lab, number, kind=SKYRIM):
         self.number = number
+        self.kind = kind
         self.dir = Path(lab) / "slots" / str(number)
         self.game = self.dir / "game"
         self.data = self.game / "Data"
         self.home = self.dir / "home"
-        self.documents = self.home / "Documents" / "My Games" / "Skyrim Special Edition"
-        self.skse = self.documents / "SKSE"
-        self.saves = self.documents / "Saves"
-        self.local = self.home / "AppData" / "Local" / "Skyrim Special Edition"
+        self.documents = self.home / "Documents" / "My Games" / kind.folder
+        self.skse = self.home / "Documents" / "My Games" / SKSE_FOLDER / "SKSE"
+        self.saves = self.home / "Documents" / "My Games" / kind.saves
+        self.local = self.home / "AppData" / "Local" / kind.folder
         self.manifest = self.dir / "manifest.json"
         self.state_path = self.dir / "slot.json"
         self.exe = self.game / GAME_EXE
@@ -206,7 +206,7 @@ class Lab:
         self.locks = paths.locks
 
     def slot(self, number):
-        return Slot(self.root, number)
+        return Slot(self.root, number, self.paths.kind)
 
     def stage_cache(self, stage):
         """A stage's shared shader cache and the file that holds its generation."""
@@ -284,9 +284,10 @@ class Lab:
             raise LabError(f"no {LOADER} in {self.paths.game}")
         # Steam starts the installed game instead of this one without it.
         appid = self.root / "steam_appid.txt"
-        if not appid.exists() or appid.read_text(encoding="ascii") != APP_ID:
+        app_id = self.paths.kind.app_id
+        if not appid.exists() or appid.read_text(encoding="ascii") != app_id:
             appid.parent.mkdir(parents=True, exist_ok=True)
-            appid.write_text(APP_ID, encoding="ascii")
+            appid.write_text(app_id, encoding="ascii")
         stat = appid.stat()
         entries["steam_appid.txt"] = Entry("steam_appid.txt", str(appid), stat.st_size, stat.st_mtime_ns, "copy")
         return entries
@@ -484,20 +485,21 @@ def write_home(paths, slot, contract, prefs, plugins_off, set_ini_values, log=pr
     for folder in (slot.skse, slot.saves):
         empty_folder(folder)
     source = ini_folder(paths)
-    for name in ("Skyrim.ini", "SkyrimPrefs.ini", "SkyrimCustom.ini"):
+    prefix = slot.kind.ini_prefix
+    for name in (f"{prefix}.ini", f"{prefix}Prefs.ini", f"{prefix}Custom.ini"):
         src = source / name
         dst = slot.documents / name
         dst.unlink(missing_ok=True)
         if src.exists():
             shutil.copy2(src, dst)
-    skyrim = slot.documents / "Skyrim.ini"
+    skyrim = slot.documents / f"{prefix}.ini"
     if not skyrim.exists():
-        raise LabError(f"no Skyrim.ini in {source}")
+        raise LabError(f"no {prefix}.ini in {source}")
     # Several games run at once and none has the focus.
     skyrim.write_text(set_ini_values(skyrim.read_text(encoding="latin-1"), {"General": {"bAlwaysActive": True}}), encoding="latin-1", newline="\r\n")
-    target = slot.documents / "SkyrimPrefs.ini"
+    target = slot.documents / f"{prefix}Prefs.ini"
     if not target.exists():
-        raise LabError(f"no SkyrimPrefs.ini in {source}")
+        raise LabError(f"no {prefix}Prefs.ini in {source}")
     # The game loads plugins.txt's plugins only with bEnableFileSelection=1 in SkyrimPrefs.ini's [Launcher]. MO2 does not need
     # it, so the user's file may lack it.
     values = {"Launcher": {"bEnableFileSelection": True}}
@@ -506,10 +508,12 @@ def write_home(paths, slot, contract, prefs, plugins_off, set_ini_values, log=pr
     target.write_text(set_ini_values(target.read_text(encoding="latin-1"), values), encoding="latin-1", newline="\r\n")
     if prefs:
         log(f"Prefs INI: {', '.join(f'{s}.{k}' for s, keys in prefs.items() for k in keys)} written into the slot's SkyrimPrefs.ini")
-    save = pick_save(paths, contract["game"]["save"])
-    shutil.copy2(save, slot.saves / save.name)
-    if save.with_suffix(".skse").exists():
-        shutil.copy2(save.with_suffix(".skse"), slot.saves / save.with_suffix(".skse").name)
+    save = None
+    if contract["game"]["save"]:  # empty: game.save = "none"
+        save = pick_save(paths, contract["game"]["save"])
+        shutil.copy2(save, slot.saves / save.name)
+        if save.with_suffix(".skse").exists():
+            shutil.copy2(save.with_suffix(".skse"), slot.saves / save.with_suffix(".skse").name)
     slot.local.mkdir(parents=True, exist_ok=True)
     off = {p.lower() for p in plugins_off}
     lines = (paths.profile_dir / "plugins.txt").read_text(encoding="utf-8-sig").splitlines()
@@ -525,7 +529,7 @@ def write_home(paths, slot, contract, prefs, plugins_off, set_ini_values, log=pr
     (slot.home / HELPER_MARKER).unlink(missing_ok=True)
     (slot.data / "SKSE" / "Plugins" / HELPER_ERROR).unlink(missing_ok=True)
     (slot.skse / TEST_FILE).write_text(json.dumps(contract, indent=2), encoding="utf-8")
-    return save.stem
+    return save.stem if save else "(none)"
 
 
 # The shader cache. The store keeps one writer per folder (a named mutex from the folder's path), and every game rewrites its
@@ -753,8 +757,8 @@ def launch(slot, log=print, affinity=0):
 
     env = dict(os.environ)
     env["CS_TEST_LAB_HOME"] = str(slot.home)
-    env["SteamAppId"] = APP_ID
-    env["SteamGameId"] = APP_ID
+    env["SteamAppId"] = slot.kind.app_id
+    env["SteamGameId"] = slot.kind.app_id
     return procs.start_on_cpus([str(slot.game / LOADER)], affinity, cwd=str(slot.game), env=env, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL)
 

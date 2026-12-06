@@ -42,7 +42,7 @@ def test_slot_build_never_writes_through_a_link(fake):
     lab_mod.build_slot(lab, slot, lab.enabled_mods(), "CS AB p35", log=lambda *_: None)
     esm = slot.data / "Skyrim.esm"
     assert os.stat(esm).st_ino == os.stat(fake.game / "Data" / "Skyrim.esm").st_ino  # a hard link
-    assert (slot.game / "steam_appid.txt").read_text() == lab_mod.APP_ID
+    assert (slot.game / "steam_appid.txt").read_text() == lab_mod.SKYRIM.app_id
     assert not (slot.game / "capture.rdc").exists() and (slot.game / "dxvk.conf").exists()
     # A game writes a config: it is the slot's own copy, and the next build puts the mod's back.
     ini = slot.data / "SKSE" / "Plugins" / "Some.ini"

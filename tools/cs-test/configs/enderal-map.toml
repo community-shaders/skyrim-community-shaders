@@ -1,0 +1,35 @@
+# Enderal: open and close the map at the EnderalLab save (vyn -7 1). The cow stress run died silently at MapMenu=show.
+extends = ["base"]
+
+[run]
+timeout_s = 600
+
+[game]
+save = "EnderalLab"
+
+[env]
+CS_ORG_MISMATCH_FATAL = "0"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+do = "menu"
+arg = "MapMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 6
+do = "menu"
+arg = "MapMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "exit"
+
+[expect]
+reach = "world-ready"

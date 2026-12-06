@@ -45,6 +45,30 @@ def game_from_mo2(mo2):
     return Path(match.group(1).replace("\\\\", "\\"))
 
 
+@dataclass(frozen=True)
+class GameKind:
+    """The game MO2 manages: its My Games and local AppData folder name and its INI files' prefix. Enderal SE runs SkyrimSE.exe
+    with its own folder and INI names (its SkyrimRedirector plugin); SKSE and CommonLib plugins still log under Skyrim's folder."""
+
+    folder: str = "Skyrim Special Edition"
+    ini_prefix: str = "Skyrim"
+    app_id: str = "489830"
+    saves: str = "Skyrim Special Edition/Saves"  # under My Games: Enderal's INI sets sLocalSavePath=EnderalSaves\, under Skyrim's folder
+
+
+SKYRIM = GameKind()
+ENDERAL = GameKind("Enderal Special Edition", "Enderal", "976620", "Skyrim Special Edition/EnderalSaves")
+SKSE_FOLDER = "Skyrim Special Edition"  # where SKSE and CommonLib plugins write, for Enderal too
+
+
+def game_kind_from_mo2(mo2):
+    """ModOrganizer.ini's gameName: Enderal Special Edition, else Skyrim."""
+    ini = Path(mo2) / "ModOrganizer.ini"
+    text = ini.read_text(encoding="utf-8", errors="replace") if ini.exists() else ""
+    match = re.search(r"^gameName=(.*?)\s*$", text, re.MULTILINE)
+    return ENDERAL if match and "enderal" in match.group(1).lower() else SKYRIM
+
+
 @dataclass
 class Paths:
     root: Path  # C:\Modding\CS-AB: runs, stages, locks
@@ -55,6 +79,7 @@ class Paths:
     lab: Path = None  # D:\CSLab, on the game's volume
     helper: Path = field(default=HELPER_BUILD)
     refs_manifest: Path = field(default=REFS_MANIFEST)
+    kind: GameKind = field(default=SKYRIM)
 
     @property
     def modlist(self):
@@ -95,7 +120,11 @@ class Paths:
 
     @property
     def game_documents(self):
-        return self.documents / "My Games" / "Skyrim Special Edition"
+        return self.documents / "My Games" / self.kind.folder
+
+    @property
+    def skse_documents(self):
+        return self.documents / "My Games" / SKSE_FOLDER
 
 
 DEFAULT_MO2 = Path(r"C:\Modding\MO2")  # the AE instance; others (SE) key their reference shots apart (shotref.ref_key)
@@ -114,4 +143,5 @@ def default_paths():
         lab=Path(os.environ.get("CS_TEST_LAB", r"D:\CSLab")),
         helper=Path(os.environ.get("CS_TEST_LAB_HELPER", str(HELPER_BUILD))),
         refs_manifest=Path(os.environ.get("CS_TEST_REFS", str(REFS_MANIFEST))),
+        kind=game_kind_from_mo2(mo2),
     )

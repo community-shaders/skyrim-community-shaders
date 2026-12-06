@@ -1,0 +1,40 @@
+# Enderal SE bootstrap (CS_TEST_MO2="C:\Modding\MO2 Enderal"): no save; a coc from the main menu to the user's crash spot
+# (cow vyn -7 1), then a console save the later Enderal runs autoload.
+extends = ["base"]
+
+[run]
+timeout_s = 1500
+
+[timeouts]
+compile = 1200
+
+[game]
+save = "none"
+
+[[steps]]
+at = "pipelines-ready"
+frames = 120
+do = "console"
+arg = "cow vyn -7 1"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "shot"
+arg = "arrive"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "save EnderalLab"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
