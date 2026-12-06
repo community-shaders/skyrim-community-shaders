@@ -6,6 +6,7 @@
 
 #include "EffectManager.h"
 #include "Globals.h"
+#include "RenderGraph/Frame/Variables.h"
 #include "State.h"
 #include "Utils/D3D.h"
 
@@ -69,9 +70,15 @@ TextureManager::Texture* TextureManager::GetCommonTexture(const std::string& nam
 	for (const auto& spec : CommonTextureSpecs) {
 		if (spec.name != name)
 			continue;
-		const auto display = Util::DisplaySize();
-		const uint32_t width = spec.size ? spec.size : static_cast<uint32_t>(display.x);
-		const uint32_t height = spec.size ? spec.size : static_cast<uint32_t>(display.y);
+		// The written display size, not the adopted one: effects make these textures when they apply, which first happens in
+		// SetupResources, before any frame has adopted a revision (the adopted size is 0x0 until then).
+		const auto display = RenderGraph::Frame::Vars::Written(RenderGraph::Frame::Vars::DisplaySize());
+		if (!spec.size && (!display.width || !display.height)) {
+			logger::error("[EFFECTS11] {} follows the display size, which is not known yet; it is not made", name);
+			return nullptr;
+		}
+		const uint32_t width = spec.size ? spec.size : display.width;
+		const uint32_t height = spec.size ? spec.size : display.height;
 		return &commonTextureCache.emplace(name, CreateTexture(width, height, spec.format, "TextureManager::" + name)).first->second;
 	}
 	return nullptr;
