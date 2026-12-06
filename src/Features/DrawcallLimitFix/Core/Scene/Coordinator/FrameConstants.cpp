@@ -337,6 +337,7 @@ namespace DCLF::Scene
 			return;
 		auto& item = shadingNamed.emplace_back();
 		item.property.reset(property);
+		item.geometry.reset(tables.objectGeometry[a_slot]);
 		item.slot = a_slot;
 		item.pass = tables.pipelines[tables.objects[a_slot].pipelineIndex].passDescriptor;
 		item.member = a_member;
@@ -395,6 +396,7 @@ namespace DCLF::Scene
 				if (named.property) {
 					auto& item = shadingNamed.emplace_back();
 					item.property.reset(named.property);
+					item.geometry.reset(tables.objectGeometry[slot]);
 					item.slot = slot;
 					item.pass = named.pass;
 					item.member = named.member;

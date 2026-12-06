@@ -162,6 +162,30 @@ namespace DCLF
 					});
 				return true;
 			}
+			// "dclf:reset3d=<n>" rebuilds the 3D of the n nearest loaded actors other than the player (Actor::DoReset3D), so their old
+			// skeletons, skins and worn weapons are released while DCLF may still keep geometry from them. The lifetime-churn config
+			// uses it with CS_DCLF_LIFETIME_CHECK. On the main thread.
+			if (command.rfind("dclf:reset3d=", 0) == 0) {
+				const auto wanted = static_cast<std::uint32_t>(std::strtoul(command.c_str() + 13, nullptr, 10));
+				if (auto* tasks = SKSE::GetTaskInterface())
+					tasks->AddTask([wanted] {
+						auto* tes = CS_ENGINE_READ(TES, RecordTime, RE::TES::GetSingleton());
+						auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton());
+						if (!tes || !player)
+							return;
+						std::uint32_t reset = 0;
+						tes->ForEachReferenceInRange(player, 4096.0f, [&](RE::TESObjectREFR* a_reference) {
+							auto* actor = a_reference && a_reference != player ? a_reference->As<RE::Actor>() : nullptr;
+							if (!actor || !actor->Get3D())
+								return RE::BSContainer::ForEachResult::kContinue;
+							actor->DoReset3D(false);
+							logger::info("[DCLF] test command: reset 3D of actor {:08X}", actor->GetFormID());
+							++reset;
+							return reset < wanted ? RE::BSContainer::ForEachResult::kContinue : RE::BSContainer::ForEachResult::kStop;
+						});
+					});
+				return true;
+			}
 			// "dclf:script-fade=disable:<n>" disables the n nearest static references with a fade node through Papyrus Disable's
 			// implementation with a fade (SE 56037 / AE 56491); "dclf:script-fade=enable" enables them through Papyrus Enable's
 			// (SE 56038 / AE 56492), which resets the 3D's LOD type of 9 inline, and logs each root's type after it. On the main thread.

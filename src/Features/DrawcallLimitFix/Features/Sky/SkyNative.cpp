@@ -734,7 +734,7 @@ namespace DCLF::Features::Sky::Native
 			// SetupGeometry's and SetupTechnique's textures.
 			// A texture the property has, or the technique's fallback when it has none.
 			const auto& sky = a_frame.sky;
-			const auto baseOr = [&](ID3D11ShaderResourceView* a_fallback) { return a_object.hasBase ? a_object.baseView : a_fallback; };
+			const auto baseOr = [&](ID3D11ShaderResourceView* a_fallback) { return a_object.hasBase ? a_object.baseView.get() : a_fallback; };
 			std::array<ID3D11ShaderResourceView*, 3> textures{};
 			switch (a_technique) {
 			case 0:
@@ -743,14 +743,14 @@ namespace DCLF::Features::Sky::Native
 				break;
 			case 6:
 				if (a_object.fadeSecond)
-					textures[0] = a_object.hasBlend ? a_object.blendView : sky.whiteView;
+					textures[0] = a_object.hasBlend ? a_object.blendView.get() : sky.whiteView;
 				else
 					textures[0] = baseOr(sky.whiteView);
 				break;
 			default:
 				textures[0] = baseOr(sky.whiteView);
 				if (a_technique == 5)
-					textures[1] = a_object.hasBlend ? a_object.blendView : baseOr(nullptr);
+					textures[1] = a_object.hasBlend ? a_object.blendView.get() : baseOr(nullptr);
 				break;
 			}
 			textures[2] = sky.noiseView;
@@ -827,8 +827,8 @@ namespace DCLF::Features::Sky::Native
 		const void* blend = Field<const void*>(a_property, kBlendTexture);
 		out.hasBase = base != nullptr;
 		out.hasBlend = blend != nullptr;
-		out.baseView = ViewOf(base);
-		out.blendView = ViewOf(blend);
+		out.baseView.copy_from(ViewOf(base));
+		out.blendView.copy_from(ViewOf(blend));
 		std::memcpy(out.world.data(), static_cast<const std::byte*>(static_cast<const void*>(a_geometry)) + kWorld, sizeof(out.world));
 		std::memcpy(out.previousWorld.data(), static_cast<const std::byte*>(static_cast<const void*>(a_geometry)) + kPreviousWorld, sizeof(out.previousWorld));
 		out.triShape = a_geometry->GetType().get() == RE::BSGeometry::Type::kTriShape;
@@ -1225,8 +1225,9 @@ namespace DCLF::Features::Sky::Native
 			bool always = false;  // kAlwaysDraw: skips its own bound test
 			std::uint32_t end = 0;  // the index past its subtree
 			RE::NiBound bound;
-			RE::BSGeometry* geometry = nullptr;  // Pass: the draw's geometry and property, which guest reads when its draw is built
-			RE::BSShaderProperty* property = nullptr;
+			// Pass: the draw's geometry and property, which guest reads when its draw is built. Held, since that is after the capture.
+			RE::NiPointer<RE::BSGeometry> geometry;
+			RE::NiPointer<RE::BSShaderProperty> property;
 			PassObject pass;  // Pass: what native's draw reads
 			std::uint32_t passId = 0;
 			std::uint32_t sub = 0;
@@ -1361,8 +1362,8 @@ namespace DCLF::Features::Sky::Native
 			if (!passId)
 				return;
 			entry.kind = RootObject::Kind::Pass;
-			entry.geometry = geometry;
-			entry.property = property;
+			entry.geometry.reset(geometry);
+			entry.property.reset(property);
 			entry.pass = TakePass(geometry, property, Global<const RE::BSShader*>(Address::kSkyShader));
 			entry.passId = passId;
 			entry.sub = IsCloudPass(passId) ? 0u : SubGroupOf(geometry, property);
@@ -1428,7 +1429,7 @@ namespace DCLF::Features::Sky::Native
 						why = std::format("a sky-object effect is in view ({})", object.name);
 					break;
 				case RootObject::Kind::Pass:
-					passes.push_back({ object.geometry, object.property, &object.pass, object.passId, object.sub, object.billboard, &object.relative });
+					passes.push_back({ object.geometry.get(), object.property.get(), &object.pass, object.passId, object.sub, object.billboard, &object.relative });
 					break;
 				case RootObject::Kind::None:
 					break;

@@ -4,6 +4,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
 #include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Snapshot/EngineReads.h"
 
 #include "Features/DrawcallLimitFix/Core/Gpu/PlacementRows/BillboardRow.h"
@@ -700,7 +701,7 @@ namespace DCLF::SceneCapture
 		r.rtti = property.GetRTTI();
 		r.flags = a_property.flags.underlying();
 		r.material = a_material;
-		r.fadeNode = a_property.fadeNode;
+		r.fadeNode = Engine::Lifetime::FadeNodeKeyOf(&a_property).Raw();
 		r.controllers = property.GetControllers() != nullptr;
 		if (const auto* lighting = netimmerse_cast<const RE::BSLightingShaderProperty*>(&a_property)) {
 			r.lighting = true;
@@ -755,12 +756,8 @@ namespace DCLF::SceneCapture
 					a_pins->emplace_back(static_cast<RE::NiRefObject*>(const_cast<void*>(property)));
 		// Pin the property's fade node too, but only when it is on the geometry's chain. One off the chain is not known to be alive.
 		if (a_pins && g.property)
-			if (const auto* fadeNode = static_cast<const RE::BSShaderProperty*>(g.property)->fadeNode)
-				for (const RE::NiAVObject* at = a_geometry.parent; at; at = at->parent)
-					if (at == fadeNode) {
-						a_pins->emplace_back(const_cast<RE::NiAVObject*>(at));
-						break;
-					}
+			if (auto* fadeNode = Engine::Lifetime::FadeNodeOf(a_geometry, static_cast<const RE::BSShaderProperty*>(g.property)))
+				a_pins->emplace_back(fadeNode);
 		// A material shared by several leaves is pushed by each. The scene work keeps the newest.
 		// Another thread may swap the property's material and free the old one meanwhile, such as the loading thread's texture swaps.
 		// So a pinning capture takes the material's reference first, under the material database's lock, and reads it only while held.
@@ -792,9 +789,10 @@ namespace DCLF::SceneCapture
 		const auto& g = records.geometries.back();
 		const RE::NiAVObject* parent = a_geometry.parent;
 		const auto* property = static_cast<const RE::BSShaderProperty*>(g.property);
-		const RE::NiAVObject* fadeNode = property ? property->fadeNode : nullptr;
+		// Only a fade node on the geometry's chain is read: one off it may be freed.
+		const RE::NiAVObject* fadeNode = Engine::Lifetime::FadeNodeOf(a_geometry, property);
 		const auto* layer = static_cast<const RE::BSShaderProperty*>(g.Layer());
-		const RE::NiAVObject* layerFadeNode = layer ? layer->fadeNode : nullptr;
+		const RE::NiAVObject* layerFadeNode = Engine::Lifetime::FadeNodeOf(a_geometry, layer);
 		if (parent)
 			records.nodes.push_back(CaptureNode(*parent));
 		if (fadeNode)
@@ -907,13 +905,6 @@ namespace DCLF::SceneCapture
 		c.mainThreadNs = mainThreadNs.exchange(0, std::memory_order_relaxed);
 		c.outOfWorld = outOfWorld.exchange(0, std::memory_order_relaxed);
 		return c;
-	}
-
-	std::uint32_t LodRowOf(const RE::BSGeometry& a_geometry, const RE::BSShaderProperty* a_property)
-	{
-		if (!a_geometry.GetFlags().any(RE::NiAVObject::Flag::kMeshLOD) || !a_property || !a_property->fadeNode)
-			return 3;
-		return a_property->fadeNode->GetRuntimeData().unk152 & 0xF;
 	}
 
 	std::uint32_t LodRowOf(const LeafView& a_leaf, const PropertyRecord* a_property)

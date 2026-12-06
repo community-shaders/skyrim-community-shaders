@@ -3,6 +3,8 @@
 
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
+
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
@@ -414,7 +416,7 @@ namespace DCLF::ScenePublish
 		{
 			PropertyValues values;
 			values.flags = a_property.flags.underlying();
-			values.fadeNode = a_property.fadeNode;
+			values.fadeNode = Engine::Lifetime::FadeNodeKeyOf(&a_property).Raw();
 			if (const auto* lighting = netimmerse_cast<const RE::BSLightingShaderProperty*>(&a_property)) {
 				values.lighting = true;
 				if (const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(lighting->material))
@@ -522,8 +524,12 @@ namespace DCLF::ScenePublish
 			});
 		}
 
-		/** @brief Watches a_property and its fade node, read now. */
-		void WatchProperty(const RE::BSShaderProperty* a_property, std::uint64_t a_kept, bool a_world = false)
+		/**
+		* @brief Watches a_property and its fade node. The property is read now. The node is read only through Lifetime::FadeNodeOf, which
+		* gives it only while it is one of a_geometry's parents. Off the chain, a node already watched just takes the stamp. Otherwise it is
+		* left unwatched: the entry then misses a record, and its row is made at its sample.
+		*/
+		void WatchProperty(const RE::BSShaderProperty* a_property, const RE::NiAVObject& a_geometry, std::uint64_t a_kept, bool a_world = false)
 		{
 			if (!a_property)
 				return;
@@ -537,7 +543,12 @@ namespace DCLF::ScenePublish
 				a_values = values;
 				return true;
 			});
-			WatchNode(a_property->fadeNode, a_kept, a_world);
+			if (!values.fadeNode)
+				return;
+			if (const auto* fadeNode = Engine::Lifetime::FadeNodeOf(a_geometry, a_property))
+				WatchNode(fadeNode, a_kept, a_world);
+			else if (Nodes().Watched(values.fadeNode))
+				Nodes().Watch(values.fadeNode, a_kept);
 		}
 
 		void WatchAlpha(const RE::NiAlphaProperty* a_alpha, std::uint64_t a_kept, bool a_world = false)
@@ -576,7 +587,7 @@ namespace DCLF::ScenePublish
 					a_out.ordered = node;
 				if (node->AsFadeNode())
 					a_out.fadeNodes.emplace_back(node, kNotFound);
-				if (const auto* owner = node->GetUserData(); owner && !owned) {
+				if (const auto* owner = Engine::Lifetime::ReferenceOf(*node); owner && !owned) {
 					owned = true;
 					const auto type = owner->GetFormType();
 					a_out.mainOwned = owner == player || (type >= RE::FormType::ProjectileMissile && type <= RE::FormType::ProjectileBarrier);
@@ -1272,7 +1283,7 @@ namespace DCLF::ScenePublish
 		{
 			static const void* const player = RE::PlayerCharacter::GetSingleton();
 			for (std::uint32_t depth = 0; a_object && depth < 64; ++depth, a_object = a_object->parent)
-				if (const auto* owner = a_object->GetUserData()) {
+				if (const auto* owner = Engine::Lifetime::ReferenceOf(*a_object)) {
 					const auto type = owner->GetFormType();
 					return owner == player || (type >= RE::FormType::ProjectileMissile && type <= RE::FormType::ProjectileBarrier);
 				}
@@ -1353,7 +1364,7 @@ namespace DCLF::ScenePublish
 				g_boundKeys[key].push_back(Tagged(a_light));
 			for (const void* node : a_state.chain)
 				g_lightUnder[node].push_back(a_light);
-			const auto* owner = niLight->GetUserData();
+			const auto* owner = Engine::Lifetime::ReferenceOf(*niLight);
 			a_state.cell = owner ? owner->GetParentCell() : nullptr;
 		}
 
@@ -1615,8 +1626,8 @@ namespace DCLF::ScenePublish
 					a_values = { property, alpha, layer };
 					return true;
 				});
-				WatchProperty(property, version);
-				WatchProperty(layer, version);
+				WatchProperty(property, *geometry, version);
+				WatchProperty(layer, *geometry, version);
 				WatchAlpha(alpha, version);
 			});
 			// The structure: walks and ordinal passes here, then linked under the lock.
@@ -2115,10 +2126,10 @@ namespace DCLF::ScenePublish
 		if (const auto* property = std::get_if<SceneCapture::PropertyRecord>(&a_update.record)) {
 			if (!(fields & (PropertyField::kFlags | PropertyField::kFadeNode | PropertyField::kMaterial | PropertyField::kMaterialAlpha)))
 				return;
-			const void* fadeBefore = nullptr;
-			const bool watched = Properties().Write(property->key, seq, [&](PropertyValues& a_values) {
+			// The fade node is not read here. A property write reports whatever node the property names, and that one may be freed.
+			// OnPropertiesSetFadeNode watches a node the engine sets. Otherwise the entry misses a record, and its row is made at its sample.
+			Properties().Write(property->key, seq, [&](PropertyValues& a_values) {
 				const auto before = a_values;
-				fadeBefore = a_values.fadeNode;
 				if (fields & PropertyField::kFlags)
 					a_values.flags = property->flags;
 				if (fields & PropertyField::kFadeNode)
@@ -2127,11 +2138,6 @@ namespace DCLF::ScenePublish
 					a_values.materialAlpha = property->materialAlpha;
 				return std::memcmp(&before, &a_values, sizeof(before)) != 0;
 			});
-			// A new fade node is read now, on the writer's thread, where the property names it.
-			if (watched && (fields & PropertyField::kFadeNode) && property->fadeNode && property->fadeNode != fadeBefore && !Nodes().Watched(property->fadeNode)) {
-				g_stats.watchedLate.fetch_add(1, std::memory_order_relaxed);
-				WatchNode(static_cast<const RE::NiAVObject*>(property->fadeNode), 0, Properties().IsWorld(property->key));
-			}
 			return;
 		}
 		if (const auto* alpha = std::get_if<SceneCapture::AlphaRecord>(&a_update.record)) {
@@ -2171,7 +2177,7 @@ namespace DCLF::ScenePublish
 				if (a_alpha)
 					WatchAlpha(static_cast<const RE::NiAlphaProperty*>(a_key), 0, world);
 				else
-					WatchProperty(static_cast<const RE::BSShaderProperty*>(a_key), 0, world);
+					WatchProperty(static_cast<const RE::BSShaderProperty*>(a_key), *static_cast<const RE::NiAVObject*>(geometry->key), 0, world);
 			};
 			watch(geometry->property, false);
 			watch(layer, false);
@@ -2301,17 +2307,19 @@ namespace DCLF::ScenePublish
 					const auto* property = geometry->GetGeometryRuntimeData().shaderProperty.get();
 					if (!property)
 						continue;
-					const void* fadeNode = property->fadeNode;
+					const void* fadeNode = Engine::Lifetime::FadeNodeKeyOf(property).Raw();
 					const auto seq = NextSeq();
 					const bool watched = Properties().Write(property, seq, [&](PropertyValues& a_values) {
 						const bool changed = a_values.fadeNode != fadeNode;
 						a_values.fadeNode = fadeNode;
 						return changed;
 					});
-					if (watched && fadeNode && !Nodes().Watched(fadeNode)) {
-						g_stats.watchedLate.fetch_add(1, std::memory_order_relaxed);
-						WatchNode(static_cast<const RE::NiAVObject*>(fadeNode), 0, Properties().IsWorld(property));
-					}
+					// A geometry the engine skipped keeps its old fade node, which may be freed: only a node on its chain is read.
+					if (watched && fadeNode && !Nodes().Watched(fadeNode))
+						if (const auto* live = Engine::Lifetime::FadeNodeOf(*geometry, property)) {
+							g_stats.watchedLate.fetch_add(1, std::memory_order_relaxed);
+							WatchNode(live, 0, Properties().IsWorld(property));
+						}
 				} else if (auto* node = at->AsNode(); node && stack.size() < 4096)
 					for (const auto& child : Engine::Children(*node))
 						if (child)
@@ -2517,8 +2525,8 @@ namespace DCLF::ScenePublish
 					a_values = { property, alpha, layer };
 					return true;
 				});
-				WatchProperty(property, 0, true);
-				WatchProperty(layer, 0, true);
+				WatchProperty(property, *geometry, 0, true);
+				WatchProperty(layer, *geometry, 0, true);
 				WatchAlpha(alpha, 0, true);
 				WatchNode(ListedRootOf(*geometry), 0, true);
 				auto& at = walked.emplace_back();
@@ -2769,7 +2777,7 @@ namespace DCLF::ScenePublish
 			if (differs[f])
 				fields += fmt::format("{}{}", fields.empty() ? "" : ",", kFieldNames[f]);
 		const auto* property = a_geometry.GetGeometryRuntimeData().shaderProperty.get();
-		if (const auto* fadeNode = property ? property->fadeNode : nullptr) {
+		if (const auto* fadeNode = Engine::Lifetime::FadeNodeOf(a_geometry, property)) {
 			const auto* node = reinterpret_cast<const std::byte*>(fadeNode);
 			NodeValues kept;
 			const bool watched = Nodes().Get(fadeNode, kept);

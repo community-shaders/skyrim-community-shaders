@@ -389,10 +389,9 @@ namespace DCLF::SceneCapture
 
 	/**
 	 * @brief The skin-partition LOD row a pass draws with (NiSkinPartition::Unk_25, AE 140d43a10): LODMode.index + singleLevel * 4.
-	 * A kMeshLOD geometry uses its fade node's LOD level. Everything else uses level 3.
+	 * A kMeshLOD geometry uses its fade node's LOD level, from the records. Everything else uses level 3.
 	 */
-	std::uint32_t LodRowOf(const RE::BSGeometry& a_geometry, const RE::BSShaderProperty* a_property);
-	/** @brief LodRowOf from the records. */
 	std::uint32_t LodRowOf(const LeafView& a_leaf, const PropertyRecord* a_property);
+	/** @brief The row a built pass draws with. */
 	std::uint32_t LodRowOf(const RE::BSRenderPass& a_pass);
 }

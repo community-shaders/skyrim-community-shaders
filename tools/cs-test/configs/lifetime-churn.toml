@@ -1,0 +1,232 @@
+# Lifetime churn: engine objects released while DCLF may still keep geometry from them, with CS_DCLF_LIFETIME_CHECK on. The
+# check remembers every freed engine object (the NiRefObject::DeleteThis patch), and the "[DCLF] engine lifetimes" stats line
+# reports how often Engine::Lifetime refused a pointer and whether any refused pointer named a freed object. A refusal that
+# named a freed object is a use-after-free the accessors stopped. A crash here is one they missed.
+# The churn: bandits placed at the player and their 3D rebuilt over and over (dclf:reset3d, Actor::DoReset3D) while they fight,
+# player weapon swaps, a killall and more rebuilds of the corpses, then a coc into Dragonsreach (the exterior's cells unload) and
+# back. Compose it with a mode: guest+lifetime-churn, native-vulkan+lifetime-churn, native-d3d12+lifetime-churn.
+extends = ["base"]
+
+[dclf]
+stats = true
+
+[env]
+CS_DCLF_LIFETIME_CHECK = true
+
+[run]
+timeout_s = 420
+
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "player.additem 12eb7 1"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = "player.additem 13985 1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.placeatme 1bcd8 6"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "dclf:reset3d"
+arg = "6"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "placed"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "dclf:reset3d"
+arg = "6"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.equipitem 12eb7 0 right"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "reset0:20"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "dclf:reset3d"
+arg = "6"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.equipitem 13985 0 right"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "reset1:20"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "dclf:reset3d"
+arg = "6"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.equipitem 12eb7 0 right"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "reset2:20"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "dclf:reset3d"
+arg = "6"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.equipitem 13985 0 right"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "reset3:20"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "dclf:reset3d"
+arg = "6"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.equipitem 12eb7 0 right"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "reset4:20"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "fight"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "killall"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "dclf:reset3d"
+arg = "8"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "dclf:reset3d"
+arg = "8"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "corpses"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 200
+do = "dclf:reset3d"
+arg = "8"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "dclf:reset3d"
+arg = "8"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "interior"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "coc Whiterun"
+
+[[steps]]
+at = "world-ready"
+frames = 400
+do = "shot"
+arg = "back"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 20
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["placed", "fight", "corpses", "interior", "back"]
+no_log = ["STALE ENGINE POINTERS REFUSED"]

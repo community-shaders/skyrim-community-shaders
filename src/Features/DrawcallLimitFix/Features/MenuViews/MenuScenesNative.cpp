@@ -6,6 +6,7 @@
 #include <rhi_interop_vulkan.h>
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Core/Engine/SkinPalettes.h"
 #include "Features/DrawcallLimitFix/Core/Engine/SkinPartitions.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
@@ -438,7 +439,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 																									 a_in.eye,
 				&geometry.vs.floats[vsLayout.offset[kVSPreviousWorld]]);
 			BindlessShading shading{};
-			SampleShading(*property, a_out.pass, false, shading);
+			SampleShading(&a_geometry, *property, a_out.pass, false, shading);
 			for (std::uint32_t i = 0; i < 4; ++i)
 				if (shading.written & (1u << i))
 					geometry.ps.floats[psLayout.offset[kPSMaterialData] + i] = shading.shading.materialData[i];
@@ -841,7 +842,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				f.flags = property->flags.underlying();
 				f.data = property->effectData.get();
 				f.material = property->material != nullptr;
-				f.fadeBound = property->fadeNode ? &property->fadeNode->worldBound : nullptr;
+				auto* fadeNode = DCLF::Engine::Lifetime::FadeNodeOf(a_geometry, property);
+				f.fadeBound = fadeNode ? &fadeNode->worldBound : nullptr;
 				if (const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(property->material)) {
 					f.normalTexture = material->normalTexture.get();
 					f.diffuseTexture = material->diffuseTexture.get();
@@ -1143,7 +1145,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				// property, a blended one, or one whose fade times material alpha is below 1 (the constant at SE 0x1415232d8).
 				if ((flags & 0x8002) || blending)
 					return false;
-				const float fade = property->fadeNode ? property->fadeNode->GetRuntimeData().currentFade : 1.0f;
+				auto* fadeNode = DCLF::Engine::Lifetime::FadeNodeOf(a_geometry, property);
+				const float fade = fadeNode ? fadeNode->GetRuntimeData().currentFade : 1.0f;
 				if (fade * static_cast<const RE::BSLightingShaderMaterialBase*>(property->material)->materialAlpha < 1.0f)
 					return false;
 				technique = UtilityShaderDecl(flags) | (testing ? 0x80u : 0u) | static_cast<std::uint32_t>(SIE::ShaderCache::UtilityShaderFlags::RenderBaseTexture);

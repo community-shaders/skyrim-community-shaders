@@ -1,6 +1,7 @@
 // The render thread's Kick and the frame value producers it dispatches onto the preparation pool, one at a time.
 
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "RenderGraph/BufferRefs.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
@@ -108,9 +109,9 @@ namespace DCLF
 			}
 		}
 
-		void StoreFadeNode(const RE::BSShaderProperty* a_property, float (&a_out)[4])
+		void StoreFadeNode(const RE::NiAVObject& a_geometry, const RE::BSShaderProperty* a_property, float (&a_out)[4])
 		{
-			const auto node = LodFadeNodeOf(a_property);
+			const auto node = LodFadeNodeOf(a_geometry, a_property);
 			std::memcpy(a_out, node.data(), sizeof(a_out));
 		}
 
@@ -163,9 +164,10 @@ namespace DCLF
 			// A fading part (hint 9) draws with its root's parts as one group at the fade node's centre, last child first.
 			// This matches the engine (FUN_1414b2330). Sorting by each part's own bound drew a faded head as a dark mask over the hair.
 			const auto* property = data.shaderProperty.get();
-			const auto ancestors = AncestorsOf(a_geometry, property ? property->fadeNode : nullptr);
+			const auto* fadeNode = Engine::Lifetime::FadeNodeOf(a_geometry, property);
+			const auto ancestors = AncestorsOf(a_geometry, fadeNode);
 			const RE::NiNode* fading = nullptr;
-			if (ancestors.fadeNode && const_cast<RE::BSFadeNode*>(property->fadeNode)->GetRuntimeData().currentFade < 1.0f)
+			if (ancestors.fadeNode && const_cast<RE::BSFadeNode*>(fadeNode)->GetRuntimeData().currentFade < 1.0f)
 				fading = ancestors.fadeNode;
 			if (!blended && !fading)
 				return;
@@ -217,7 +219,7 @@ namespace DCLF
 		void SampleOtherHalf(const RE::BSGeometry& a_geometry, const RE::NiAVObject* a_listedRoot, const RE::BSShaderProperty* a_fadeProperty, BindlessPlacement& a_out)
 		{
 			StoreListedRoot(a_listedRoot, a_out.sunEntry);
-			StoreFadeNode(a_fadeProperty, a_out.lodFadeNode);
+			StoreFadeNode(a_geometry, a_fadeProperty, a_out.lodFadeNode);
 			StoreForwardSort(a_geometry, a_out.forwardSort);
 		}
 
@@ -339,7 +341,7 @@ namespace DCLF
 			const bool transform = FrameValues::SampleRow(geometry, a_item.listedRoot.get(), geometry.GetGeometryRuntimeData().shaderProperty.get(), a_row);
 			if (a_item.layerSlot != kNoObjectSlot) {
 				a_layer = a_row;
-				StoreFadeNode(LayerPropertyOf(geometry), a_layer.lodFadeNode);
+				StoreFadeNode(geometry, LayerPropertyOf(geometry), a_layer.lodFadeNode);
 			}
 			return transform;
 		}
@@ -361,7 +363,7 @@ namespace DCLF
 			SampleOtherHalf(geometry, a_item.listedRoot.get(), geometry.GetGeometryRuntimeData().shaderProperty.get(), a_row);
 			if (a_item.layerSlot != kNoObjectSlot) {
 				a_layer = a_row;
-				StoreFadeNode(LayerPropertyOf(geometry), a_layer.lodFadeNode);
+				StoreFadeNode(geometry, LayerPropertyOf(geometry), a_layer.lodFadeNode);
 			}
 			return a_previousTransform;
 		}
@@ -373,7 +375,7 @@ namespace DCLF
 			a_out.previousTransform = FrameValues::SampleRow(geometry, a_target.listedRoot, geometry.GetGeometryRuntimeData().shaderProperty.get(), a_out.row);
 			if (a_target.layer) {
 				a_out.layer = a_out.row;
-				StoreFadeNode(LayerPropertyOf(geometry), a_out.layer.lodFadeNode);
+				StoreFadeNode(geometry, LayerPropertyOf(geometry), a_out.layer.lodFadeNode);
 			}
 			const auto& previous = DrawnPreviousWorld(geometry);
 			a_out.drawnIsWorld = &previous == &geometry.world;
@@ -2553,6 +2555,11 @@ namespace DCLF
 		const float* lastCurrent = lastKnown ? a_out.paletteOut[at.current].v : nullptr;
 		// A palette from the record steps on its clock; one read live has none.
 		std::uint8_t clock = kNoClock;
+		// A skin the actor's record marks stale is from an earlier 3D: its bones may be freed, so neither the record nor the live
+		// update reads them. The block keeps its last rows.
+		if (a_published && a_published->bonesStale) {
+			return false;
+		}
 		if (a_published && a_record && a_published->paletteRows == item.boneRows) {
 			clock = RowClockOf(a_record->clock);
 			// Free: the record's palette is current, and previous is what the engine's update would have kept: the block's last
@@ -2608,10 +2615,10 @@ namespace DCLF
 					if (a_out.observeScene) {
 						BindlessPlacement live{};
 						std::memcpy(live.sunEntry, liveEntry, sizeof(liveEntry));
-						StoreFadeNode(dependent.geometry->GetGeometryRuntimeData().shaderProperty.get(), live.lodFadeNode);
+						StoreFadeNode(*dependent.geometry, dependent.geometry->GetGeometryRuntimeData().shaderProperty.get(), live.lodFadeNode);
 						float layerFade[4];
 						if (hasLayer)
-							StoreFadeNode(LayerPropertyOf(*dependent.geometry), layerFade);
+							StoreFadeNode(*dependent.geometry, LayerPropertyOf(*dependent.geometry), layerFade);
 						ScenePublish::Observe(a_out.sceneObserved, ScenePublish::Site::Root, *dependent.geometry, root.root.get(), live.sunEntry,
 							hasLayer ? layerFade : nullptr, a_out.mainOnly);
 					}
@@ -2621,7 +2628,7 @@ namespace DCLF
 						if (scene)
 							std::memcpy(fade, a_layer ? scene->layerFade : scene->half + 4, sizeof(fade));
 						else
-							StoreFadeNode(a_property, fade);
+							StoreFadeNode(*dependent.geometry, a_property, fade);
 						if (std::memcmp(row.sunEntry, entry, sizeof(row.sunEntry)) == 0 && std::memcmp(row.lodFadeNode, fade, sizeof(fade)) == 0)
 							return;
 						std::memcpy(row.sunEntry, entry, sizeof(row.sunEntry));
@@ -2724,7 +2731,7 @@ namespace DCLF
 					WriterPublish::NotePropertyRead();
 				if (observeProperties)
 					WriterPublish::ObserveProperty(*item.property.get(), observedProperties);
-				SampleShading(*item.property.get(), item.pass, item.member, row);
+				SampleShading(item.geometry.get(), *item.property.get(), item.pass, item.member, row);
 				// The shading fields come only from the captures below, not from SampleShading.
 				if (std::memcmp(&row, &out[item.slot], sizeof(row)) != 0) {
 					out[item.slot] = row;

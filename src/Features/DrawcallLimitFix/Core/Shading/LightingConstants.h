@@ -228,8 +228,9 @@ namespace DCLF
 	/**
 	 * @brief An object's shading from its property now, as SetupGeometry writes it for a_pass. Wetness is left as is.
 	 * With a_member, fades are DCLF's and stay out of alpha. Any thread in a copy group member. Port properties use SamplePortShading.
+	 * a_geometry is the property's geometry, so the derives get its fade node only while it is alive. Null gives them none.
 	 */
-	void SampleShading(const RE::BSShaderProperty& a_property, std::uint32_t a_pass, bool a_member, BindlessShading& a_out);
+	void SampleShading(const RE::BSGeometry* a_geometry, const RE::BSShaderProperty& a_property, std::uint32_t a_pass, bool a_member, BindlessShading& a_out);
 
 	/**
 	 * @brief The shading inputs the material controllers write (snapobj.md): a Lighting property's emissive multiplier and its material's

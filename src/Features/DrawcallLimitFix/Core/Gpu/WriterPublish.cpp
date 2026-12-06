@@ -3,6 +3,8 @@
 
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
+
 #include "Compat/Compat.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
@@ -622,7 +624,10 @@ namespace DCLF::WriterPublish
 							BindlessPlacement row;
 							geometry.previousTransform = g_transform(*target, row, geometry.moving, geometry.drawnIsWorld);
 							std::memcpy(geometry.transform, &row, sizeof(geometry.transform));
-							Palette(*target, *record, geometry, c, observe);
+							// A geometry kept from the actor's earlier 3D names bones in that 3D's freed skeleton: no palette for it.
+							geometry.bonesStale = target->GetGeometryRuntimeData().skinInstance && !Engine::Lifetime::SkinBonesReadable(*target, *a_actor);
+							if (!geometry.bonesStale)
+								Palette(*target, *record, geometry, c, observe);
 						}
 						if (surface) {
 							static const std::shared_ptr<const void> none;

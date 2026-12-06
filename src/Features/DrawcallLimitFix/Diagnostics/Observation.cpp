@@ -17,6 +17,7 @@ namespace DCLF::Diagnostics
 			o.passStats = SwitchEnabled(Switch::PassStats);
 			o.profile = SwitchEnabled(Switch::Profile);
 			o.releaseGuard = SwitchEnabled(Switch::ReleaseGuard);
+			o.lifetimeCheck = SwitchEnabled(Switch::LifetimeCheck);
 			return o;
 		}
 	}

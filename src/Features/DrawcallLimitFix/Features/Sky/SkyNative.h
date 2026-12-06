@@ -5,6 +5,9 @@
 
 #include "Features/DrawcallLimitFix/Features/Sky/Sky.h"
 
+#include <d3d11.h>
+#include <winrt/base.h>
+
 #include <string>
 #include <vector>
 
@@ -46,8 +49,9 @@ namespace DCLF::Features::Sky::Native
 		bool alphaTest = false;  // the geometry's alpha property tests
 		bool twoSided = false;   // the property's flag bit 36
 		bool hasBase = false, hasBlend = false;
-		ID3D11ShaderResourceView* baseView = nullptr;
-		ID3D11ShaderResourceView* blendView = nullptr;
+		// Held: a ticket's pass is drawn after the game half took it, and a weather change can release the property's texture by then.
+		winrt::com_ptr<ID3D11ShaderResourceView> baseView;
+		winrt::com_ptr<ID3D11ShaderResourceView> blendView;
 		std::array<float, 13> world{}, previousWorld{};  // NiTransforms
 		const Family::TriShape* shape = nullptr;         // the geometry's renderer data
 		std::uint32_t triangles = 0;

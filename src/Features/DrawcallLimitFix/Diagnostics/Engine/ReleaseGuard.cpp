@@ -2,6 +2,7 @@
 
 #include "ReleaseGuard.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
 #include "Snapshot/CopyGroup.h"
 #include "RenderGraph/Async/Lanes.h"
@@ -15,8 +16,12 @@ namespace DCLF
 {
 	void ReleaseGuard::Install()
 	{
-		if (installed || !Diagnostics::Observe().releaseGuard)
+		const auto& observe = Diagnostics::Observe();
+		if (installed || (!observe.releaseGuard && !observe.lifetimeCheck))
 			return;
+		counting = observe.releaseGuard;
+		if (observe.lifetimeCheck)
+			Engine::Lifetime::EnableCheck();
 		// DeleteThis is the same 16 bytes on SE 1.5.97 and AE 1.6.1170, if (this) this->vtable[0](this, 1).
 		// It is replaced whole by a 14-byte absolute jump to the same call with a count.
 		const std::uintptr_t at = REL::RelocationID(69177, 70538).address();
@@ -30,7 +35,10 @@ namespace DCLF
 		std::memcpy(jump.data() + 6, &target, sizeof(target));
 		REL::safe_write(at, jump.data(), jump.size());
 		installed = true;
-		logger::info("[DCLF] release guard (CS_DCLF_RELEASE_GUARD): the engine's last releases on DCLF's threads are counted (NiRefObject::DeleteThis)");
+		if (counting)
+			logger::info("[DCLF] release guard (CS_DCLF_RELEASE_GUARD): the engine's last releases on DCLF's threads are counted (NiRefObject::DeleteThis)");
+		if (observe.lifetimeCheck)
+			logger::info("[DCLF] lifetime check (CS_DCLF_LIFETIME_CHECK): freed engine objects are remembered (NiRefObject::DeleteThis), so Engine::Lifetime's refusals are reported as freed or alive");
 	}
 
 	void ReleaseGuard::DeleteThis(void* a_object)
@@ -38,8 +46,9 @@ namespace DCLF
 		if (!a_object)
 			return;
 		// Skyrim's job lists run on the scheduler's workers too; their releases are the engine's own.
-		if (Snapshot::CopyGroup::sceneWork || (::RenderGraph::Frame::OnExecutorThread() && !Scheduling::EngineJobs::InJob()))
+		if (counting && (Snapshot::CopyGroup::sceneWork || (::RenderGraph::Frame::OnExecutorThread() && !Scheduling::EngineJobs::InJob())))
 			Note(a_object);
+		Engine::Lifetime::NoteFreed(a_object);
 		// The scalar deleting destructor, vtable slot 0, called with 1 to delete.
 		using Destroy = void (*)(void*, std::uint32_t);
 		(*static_cast<Destroy* const*>(a_object))[0](a_object, 1);

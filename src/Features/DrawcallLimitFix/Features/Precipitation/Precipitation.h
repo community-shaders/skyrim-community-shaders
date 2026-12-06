@@ -16,6 +16,9 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Family/EngineDrawProgram.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
 
+#include <d3d11.h>
+#include <winrt/base.h>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -149,8 +152,9 @@ namespace DCLF::Features::Precipitation
 		std::uint16_t alphaFlags = 0;
 		bool blending = false;
 		bool sourceAlphaBlend = false;  // Linear Lighting's SourceAlphaBlend for the pass
-		ID3D11ShaderResourceView* textureView = nullptr;  // t0
-		ID3D11ShaderResourceView* paletteView = nullptr;  // t1
+		// Held: the draw is built after the game half took it, and the effect can release its textures by then.
+		winrt::com_ptr<ID3D11ShaderResourceView> textureView;  // t0
+		winrt::com_ptr<ID3D11ShaderResourceView> paletteView;  // t1
 	};
 
 	/** @brief Takes a_geometry's draw now (engine reads). False when it draws nothing. */

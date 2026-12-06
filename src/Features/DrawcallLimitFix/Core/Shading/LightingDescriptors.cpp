@@ -2,6 +2,7 @@
 // Pure functions of the records and FrameGlobals. The Sample* functions run on the render thread.
 
 #include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 
 #include "ShaderCache.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
@@ -183,11 +184,11 @@ namespace DCLF
 		return { a_centre[0], a_centre[1], a_centre[2], static_cast<float>(a_lodTypeByte & 0xF) + (held ? kLodFadeHeld : 0.0f) };
 	}
 
-	std::array<float, 4> LodFadeNodeOf(const RE::BSShaderProperty* a_property)
+	std::array<float, 4> LodFadeNodeOf(const RE::NiAVObject& a_geometry, const RE::BSShaderProperty* a_property)
 	{
-		if (!a_property || !a_property->fadeNode)
+		const auto* node = Engine::Lifetime::FadeNodeOf(a_geometry, a_property);
+		if (!node)
 			return { 0.0f, 0.0f, 0.0f, -1.0f };
-		const auto* node = a_property->fadeNode;
 		const auto& center = node->worldBound.center;
 		const float centre[3]{ center.x, center.y, center.z };
 		return LodFadeNodeRow(a_property->flags.underlying(), centre, Engine::At<std::uint8_t>(node, 0x153), node->GetFlags().any(RE::NiAVObject::Flag::kIgnoreFade));

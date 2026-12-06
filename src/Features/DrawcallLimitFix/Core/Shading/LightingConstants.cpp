@@ -1,6 +1,7 @@
 // LightingConstants.h's implementations: frame block merges, the frame samples, the object rows and constant-group packing.
 
 #include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Core/Shading/GeometryPort.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
@@ -453,7 +454,7 @@ namespace DCLF
 		return t_controlled && t_controlled->material == a_property.material ? t_controlled : nullptr;
 	}
 
-	void SampleShading(const RE::BSShaderProperty& a_base, std::uint32_t a_pass, bool a_member, BindlessShading& a_out)
+	void SampleShading(const RE::BSGeometry* a_geometry, const RE::BSShaderProperty& a_base, std::uint32_t a_pass, bool a_member, BindlessShading& a_out)
 	{
 		// A material port's property gets the port's shading row.
 		if (const std::uint8_t port = Extensions::PortOfRtti(a_base.GetRTTI())) {
@@ -496,7 +497,7 @@ namespace DCLF
 		a_out.padding = 0u;
 		// The feature block as its contribution derives it now. The rest is zero.
 		float block[Api::kShadingBlockWords]{};
-		Extensions::DeriveShading(a_property, block);
+		Extensions::DeriveShading(a_property, a_geometry ? Engine::Lifetime::FadeNodeOf(*a_geometry, &a_property) : nullptr, block);
 		const std::uint32_t words = Extensions::ShadingBlockRule().blockWords;
 		std::memcpy(a_out.featureBlock, block, words * sizeof(float));
 		std::fill(std::begin(a_out.featureBlock) + words, std::end(a_out.featureBlock), 0.0f);

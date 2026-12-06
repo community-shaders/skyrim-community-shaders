@@ -5,12 +5,12 @@
 
 namespace DCLF::Extensions
 {
-	void DeriveShading(const RE::BSShaderProperty& a_property, std::span<float, Api::kShadingBlockWords> a_block)
+	void DeriveShading(const RE::BSShaderProperty& a_property, const RE::BSFadeNode* a_fadeNode, std::span<float, Api::kShadingBlockWords> a_block)
 	{
 		const std::uint64_t flags = a_property.flags.underlying();
 		for (const auto& contribution : RegisteredShadingContributions())
 			if (flags & contribution.propertyFlags)
-				contribution.derive({ a_property, a_block });
+				contribution.derive({ a_property, a_fadeNode, a_block });
 	}
 
 	const ShadingBlock& ShadingBlockRule()

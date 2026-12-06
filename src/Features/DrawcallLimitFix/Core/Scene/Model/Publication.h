@@ -150,10 +150,14 @@ namespace DCLF
 		std::uint64_t walk = 0;          // the walk that made it
 	};
 
-	/** @brief A slot whose shading FrameValues samples at the next frame start. Holds its property so the sample never reads a freed one. */
+	/**
+	 * @brief A slot whose shading FrameValues samples at the next frame start. Holds its property so the sample never reads a freed one,
+	 * and its geometry so the sample can tell whether the property's fade node is alive (Lifetime::FadeNodeOf).
+	 */
 	struct ShadingItem
 	{
 		RE::NiPointer<RE::BSShaderProperty> property;  // a BSLightingShaderProperty (the layer's for a layer's slot), or an effect property
+		RE::NiPointer<RE::BSGeometry> geometry;        // the slot's geometry
 		std::uint32_t slot = kNoObjectSlot;
 		std::uint32_t pass = 0;   // its pipeline's pass descriptor
 		bool member = false;      // a resident record's (SampleShading's a_member)

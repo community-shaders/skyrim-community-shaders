@@ -2,6 +2,7 @@
 // actor-owned slot's shading row names its row. Captured on the render thread at the frame's start, through Skin's own resolve.
 
 #include "Features/DrawcallLimitFix/Integrations/AdvancedSkin/AdvancedSkin.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameValuePools.h"
@@ -300,9 +301,10 @@ namespace DCLF::Integrations::AdvancedSkin
 			if (!a_geometry || !WriterPublish::PublishesActorRecords())
 				return;
 			a_slot.keyed = RE::NiPointer(a_geometry);
-			// The nearest reference above the geometry names its owner.
+			// The nearest reference above the geometry names its owner. A detached node can outlive its reference, so only attached
+			// nodes are asked (ReferenceOf).
 			for (const RE::NiAVObject* at = a_geometry; at; at = at->parent)
-				if (const auto* owner = at->GetUserData()) {
+				if (const auto* owner = DCLF::Engine::Lifetime::ReferenceOf(*at)) {
 					if (owner->GetFormType() == RE::FormType::ActorCharacter)
 						a_slot.keyedActor = owner;
 					break;

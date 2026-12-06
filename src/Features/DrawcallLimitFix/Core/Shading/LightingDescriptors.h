@@ -174,9 +174,10 @@ namespace DCLF
 	inline constexpr std::uint32_t kLodFadeSsr = 1u << 6;       // the pass writes SSRParams.w, render flag 2 clear
 	/**
 	 * @brief The fade node's world bound centre, with the LOD type in w plus kLodFadeHeld when fades do not apply.
-	 * w < 0 means no fade node. kIgnoreFade nodes are skipped by BSFadeNode::OnVisible.
+	 * w < 0 means no fade node. kIgnoreFade nodes are skipped by BSFadeNode::OnVisible. a_property is a_geometry's shader property or
+	 * its layer's. The node is read only through Lifetime::FadeNodeOf: one off a_geometry's chain counts as none.
 	 */
-	std::array<float, 4> LodFadeNodeOf(const RE::BSShaderProperty* a_property);
+	std::array<float, 4> LodFadeNodeOf(const RE::NiAVObject& a_geometry, const RE::BSShaderProperty* a_property);
 	/** @brief LodFadeNodeOf from values: the property's flags, the fade node's centre, its LOD type byte (+0x153) and kIgnoreFade. */
 	std::array<float, 4> LodFadeNodeRow(std::uint64_t a_propertyFlags, const float* a_centre, std::uint8_t a_lodTypeByte, bool a_ignoreFade);
 	inline constexpr float kLodFadeHeld = 16.0f;

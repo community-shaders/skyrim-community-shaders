@@ -67,10 +67,12 @@ namespace DCLF::Features::Effects
 			if (!update.captured || !property)
 				return;
 			// Bytes a feature patches every frame belong to the frame, not the record, so a write confined to them captures nothing.
-			// A swapped material is always captured.
+			// A swapped material is always captured, and the old one is not read: the swap may have released it.
 			const auto& before = update.before;
-			const auto after = material ? EffectWrittenOf(material) : EffectWritten{};
 			const bool swapped = property->material != material;
+			if (swapped)
+				material = nullptr;
+			const auto after = material ? EffectWrittenOf(material) : EffectWritten{};
 			const bool moved = material && (Extensions::FrameVSVariablePatched() ?
 												   Extensions::DifferOutsideFrameSpans(kMaterialKindEffect, before.data(), after.data(), kEffectWrittenFirst, kEffectWrittenEnd) :
 												   std::memcmp(after.data(), before.data(), after.size()) != 0);

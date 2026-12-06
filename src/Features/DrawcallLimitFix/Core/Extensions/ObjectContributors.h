@@ -19,6 +19,7 @@
 
 namespace RE
 {
+	class BSFadeNode;
 	class BSShaderProperty;
 	class NiNode;
 	class TESObjectREFR;
@@ -26,11 +27,15 @@ namespace RE
 
 namespace DCLF::Api
 {
-	/** @brief What a shading contribution's derive gets: the sampled property and the zero-filled feature block to write. */
+	/**
+	 * @brief What a shading contribution's derive gets: the sampled property, its fade node, and the zero-filled feature block to write.
+	 * Read the fade node from fadeNode, never from property.fadeNode: the property's pointer can name a freed node.
+	 */
 	class ShadingDerivation
 	{
 	public:
 		const RE::BSShaderProperty& property;
+		const RE::BSFadeNode* fadeNode;  // the property's fade node while it is alive (Lifetime::FadeNodeOf), or null
 		std::span<float, kShadingBlockWords> block;
 	};
 
@@ -233,8 +238,11 @@ namespace DCLF::Extensions
 	/** @brief Any thread, after InstallFeatures. A null gather means none. */
 	const Api::UnheldRootsContribution& RegisteredUnheldRoots();
 
-	/** @brief Runs every shading contribution matching a_property's flags, in registration order, into a_block. */
-	void DeriveShading(const RE::BSShaderProperty& a_property, std::span<float, Api::kShadingBlockWords> a_block);
+	/**
+	 * @brief Runs every shading contribution matching a_property's flags, in registration order, into a_block. a_fadeNode is the
+	 * property's live fade node (Lifetime::FadeNodeOf), or null.
+	 */
+	void DeriveShading(const RE::BSShaderProperty& a_property, const RE::BSFadeNode* a_fadeNode, std::span<float, Api::kShadingBlockWords> a_block);
 	/** @brief The feature block's rule from the shading contribution that claims it. Empty when no feature does. */
 	struct ShadingBlock
 	{

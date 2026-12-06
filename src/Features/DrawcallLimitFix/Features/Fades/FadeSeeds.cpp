@@ -2,6 +2,7 @@
 // The render thread copies the node's bytes, and the producer turns the copy into a row. FadeStateCS and the builds read the rows.
 
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadesInternal.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeRoots.h"
@@ -73,7 +74,8 @@ namespace DCLF::Features::Fades
 			for (auto& seed : seeds) {
 				if (!seed.node)
 					continue;
-				if (const auto* reference = seed.node->GetUserData(); reference && reference->IsActor())
+				// A detached node can outlive its reference: ReferenceOf gives it only while the node is attached.
+				if (const auto* reference = DCLF::Engine::Lifetime::ReferenceOf(*seed.node); reference && reference->IsActor())
 					RecheckFadeAmount(seed.node.get());
 				auto& copy = unsentSeeds.emplace_back();
 				std::memcpy(copy.bytes.data(), seed.node.get(), FadeState::NodeBytes(FadeState::PlanOf(*seed.node)));

@@ -172,9 +172,13 @@ namespace DCLF::MaterialWrites
 				{
 					auto* material = reinterpret_cast<RE::BSShaderMaterial*>(a_scratch[1]);
 					const auto offset = std::size_t(FloatDestinations()[type]) * sizeof(float);
-					// A member's shading takes the material's alpha, so resample its dependents too.
-					if (property->material != material ||
-						std::memcmp(&a_scratch[2], reinterpret_cast<const std::byte*>(material) + offset, sizeof(std::uint32_t)) != 0) {
+					// A swap during the update may have released the old material, so it is not read: the property's current one,
+					// which the property keeps alive, is captured instead. A member's shading takes the material's alpha, so resample its
+					// dependents too.
+					if (property->material != material) {
+						NoteWritten(property->material);
+						ShadingQueue().Push(property);
+					} else if (std::memcmp(&a_scratch[2], reinterpret_cast<const std::byte*>(material) + offset, sizeof(std::uint32_t)) != 0) {
 						NoteWritten(material);
 						ShadingQueue().Push(property);
 					}
@@ -222,8 +226,10 @@ namespace DCLF::MaterialWrites
 			case kDestination:
 				{
 					auto* material = reinterpret_cast<RE::BSShaderMaterial*>(a_scratch[1]);
-					if (property->material != material ||
-						std::memcmp(&a_scratch[2], reinterpret_cast<const std::byte*>(material) + ColourDestinations()[type], kColour) != 0)
+					// As the float controller's: after a swap the current material is captured, never the old one.
+					if (property->material != material)
+						NoteWritten(property->material);
+					else if (std::memcmp(&a_scratch[2], reinterpret_cast<const std::byte*>(material) + ColourDestinations()[type], kColour) != 0)
 						NoteWritten(material);
 					break;
 				}

@@ -346,6 +346,9 @@ namespace DCLF::Reports
 				// Engine releases on DCLF's threads. Any is a defect.
 				if (const auto releases = ReleaseGuardLine(); !releases.empty())
 					logger::info("{}", releases);
+				// Stale engine pointers the lifetime accessors refused.
+				if (const auto lifetimes = LifetimeLine(); !lifetimes.empty())
+					logger::info("{}", lifetimes);
 				V::componentsReportLines(s, Api::ReportPoint::SceneCoordinatorGates, a_sceneFrame);
 			}
 			const std::uint64_t wholePasses = ps.passes - ps.eventsOnly;

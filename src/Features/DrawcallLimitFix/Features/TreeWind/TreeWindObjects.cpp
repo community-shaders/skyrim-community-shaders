@@ -78,7 +78,7 @@ namespace DCLF::Features::TreeWind
 		{
 			float* const treeParams = a_derivation.block.data() + kBlockTreeParams;
 			float* const windTimers = a_derivation.block.data() + kBlockWindTimers;
-			const void* node = AsTreeNode(a_derivation.property.fadeNode);
+			const void* node = AsTreeNode(a_derivation.fadeNode);
 
 			const auto& g = FrameGlobals::Current().features;
 			const std::uint32_t at = globalsSlot.first;

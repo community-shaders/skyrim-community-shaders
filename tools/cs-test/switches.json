@@ -1759,6 +1759,16 @@
 			"description": "1: data breakpoints on the frame-delta globals (and the Havok world's frame delta) count which threads read them while a lane step's jobs run beside or before the main thread's wait, for the exit report"
 		},
 		{
+			"name": "CS_SIM_LIST_WATCH",
+			"key": "cs.sim_list_watch",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "1, AE: data breakpoints on the timed-list sizes (LOADED_REF_DATA's first array) of 4 actors near the player, on every thread; each write counted by stack, thread kind, tail state and whether another thread was inside the animation job's list update (AE 20122) for the actor"
+		},
+		{
 			"name": "CS_SIM_SNAPSHOT",
 			"key": "cs.sim_snapshot",
 			"type": "enum",

@@ -1,6 +1,7 @@
 // The registration hooks, the withholding tests by view, the per-pass record the render thread drains, and the renderer sets.
 #include "Features/DrawcallLimitFix/Core/Handoff/PassCapture.h"
 #include "Snapshot/EngineReads.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 
 
 #include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
@@ -25,6 +26,16 @@
 
 namespace DCLF
 {
+	namespace
+	{
+		/** @brief The fade node's LOD byte (+0x153), or 0xFF without a live one. */
+		std::uint8_t FadeLodByte(const RE::BSGeometry& a_geometry, const RE::BSShaderProperty* a_property)
+		{
+			const auto* fadeNode = Engine::Lifetime::FadeNodeOf(a_geometry, a_property);
+			return fadeNode ? const_cast<RE::BSFadeNode*>(fadeNode)->GetRuntimeData().unk153 : std::uint8_t{ 0xFF };
+		}
+	}
+
 	namespace
 	{
 		// BSShaderProperty::EShaderPropertyFlag bits the engine's batch-group classifier reads.
@@ -118,7 +129,7 @@ namespace DCLF
 		auto* property = a_pass->geometry->GetGeometryRuntimeData().shaderProperty.get();
 		entries[slot] = Entry{ a_pass->geometry, a_pass, a_batch, a_technique,
 			SubPassOf(a_pass->geometry, property ? property->flags.underlying() : 0ull), a_pass->passEnum, a_withheld,
-			property && property->fadeNode ? property->fadeNode->GetRuntimeData().unk153 : std::uint8_t{ 0xFF }, static_cast<std::uint8_t>(a_pass->accumulationHint) };
+			FadeLodByte(*a_pass->geometry, property), static_cast<std::uint8_t>(a_pass->accumulationHint) };
 	}
 
 	std::span<const PassCapture::Entry> PassCapture::Drain()

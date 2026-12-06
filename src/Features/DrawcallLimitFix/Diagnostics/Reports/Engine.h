@@ -14,4 +14,6 @@ namespace DCLF::Reports
 
 	/** @brief Engine releases on DCLF's threads. Empty while not installed. */
 	std::string ReleaseGuardLine();
+	/** @brief What Engine::Lifetime's accessors refused since the last line, and, with CS_DCLF_LIFETIME_CHECK, how many named freed objects. */
+	std::string LifetimeLine();
 }

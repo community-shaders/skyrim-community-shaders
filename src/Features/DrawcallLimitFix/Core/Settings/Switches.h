@@ -41,6 +41,7 @@ namespace DCLF
 		StageDump,
 		TableStart,
 		ReleaseGuard,
+		LifetimeCheck,
 
 		Count
 	};

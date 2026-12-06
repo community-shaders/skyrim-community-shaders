@@ -2,6 +2,8 @@
 // the category capture and the mirror's capture requests. Render thread, since everything here reads or writes live engine state.
 
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+
+#include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "RenderGraph/Fatal.h"
 #include "Utils/Hash.h"
@@ -197,14 +199,15 @@ namespace DCLF::Scene
 				a_item -= 1;
 			}
 			if (a_item < a_job.fadeRequests.size()) {
-				// An in-world geometry whose property still names the node draws with it, so the node is alive. Otherwise the answer is none.
+				// The property naming the node does not keep it alive. Lifetime::FadeNodeOf gives it only on the in-world geometry's chain,
+				// where its parent owns it. Otherwise the answer is none.
 				auto& request = a_job.fadeRequests[a_item];
 				FadeNodeAnswer answer;
 				answer.geometry = request.geometry.get();
 				answer.fadeNode = request.fadeNode;
 				if (auto* geometry = request.geometry.get(); geometry && SceneCapture::InWorld(geometry))
-					if (auto* property = geometry->GetGeometryRuntimeData().shaderProperty.get(); property && property->fadeNode && property->fadeNode == request.fadeNode)
-						answer.node.reset(property->fadeNode);
+					if (auto* fadeNode = Engine::Lifetime::FadeNodeOf(*geometry, geometry->GetGeometryRuntimeData().shaderProperty.get()); fadeNode && fadeNode == request.fadeNode)
+						answer.node.reset(fadeNode);
 				channels.fadeNodeAnswers.Push(std::move(answer));
 				EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(request.geometry)));
 				if (a_item + 1 == a_job.fadeRequests.size())

@@ -169,6 +169,7 @@ namespace DCLF::WriterPublish
 		bool drawnIsWorld = false;                 // the draw's previous world is the current one (LOD)
 		std::uint32_t paletteAt = 0;               // the first palette row in ActorRecord::palette
 		std::uint32_t paletteRows = 0;             // 3 a bone; 0 without a skin
+		bool bonesStale = false;                   // a skin kept from the actor's earlier 3D: its bones may be freed, so read none
 		std::uint32_t bonesAt = 0;                 // observe: the first bone in ActorRecord::bones
 		std::uint32_t bones = 0;                   // observe: the bones captured
 		std::shared_ptr<const void> surface;       // the surface sampler's value (Advanced Skin's material inputs), or null

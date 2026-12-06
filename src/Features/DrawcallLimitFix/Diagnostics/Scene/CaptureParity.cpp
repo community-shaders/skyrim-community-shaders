@@ -64,7 +64,7 @@ namespace DCLF
 			const auto* geometry = a_object < a_tables.objectGeometry.size() ? a_tables.objectGeometry[a_object] : nullptr;
 			const RE::BSShaderProperty* fadeProperty = !geometry ? nullptr : a_tables.IsLayer(a_object) ? LayerPropertyOf(*geometry) :
 			                                                                                            geometry->GetGeometryRuntimeData().shaderProperty.get();
-			if (geometry && LodFadesApply(LodFadeNodeOf(fadeProperty))) {
+			if (geometry && LodFadesApply(LodFadeNodeOf(*geometry, fadeProperty))) {
 				if (a_pass & 0x200u) {
 					bits.pass |= 0x200u;
 					bits.pixel |= 0x200u;
@@ -322,7 +322,7 @@ namespace DCLF
 			return true;
 		BindlessShading shading = (*shadingRows)[a_objectIndex];
 		BindlessShading now = shading;
-		SampleShading(*property, tables.pipelines[object.pipelineIndex].passDescriptor, Scene::FrameView::Get().IsMember(static_cast<std::int32_t>(a_objectIndex)), now);
+		SampleShading(a_objectIndex < tables.objectGeometry.size() ? tables.objectGeometry[a_objectIndex] : nullptr, *property, tables.pipelines[object.pipelineIndex].passDescriptor, Scene::FrameView::Get().IsMember(static_cast<std::int32_t>(a_objectIndex)), now);
 		if (std::memcmp(&now, &shading, sizeof(now)) != 0) {
 			++shadingSinceStart;
 			shading = now;

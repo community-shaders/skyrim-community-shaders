@@ -331,7 +331,7 @@ namespace DCLF::Features::Precipitation
 			// t0 the texture, t1 the palette for the grayscale techniques; SetupGeometry's sampler modes.
 			for (std::uint32_t t = 0; t < kMaterialSlots; ++t) {
 				const bool read = SlotRead(a_particle.technique, t);
-				auto* view = read ? (t == 0 ? a_particle.textureView : a_particle.paletteView) : nullptr;
+				auto* view = read ? (t == 0 ? a_particle.textureView.get() : a_particle.paletteView.get()) : nullptr;
 				if (Family::SlotTexture(view, Kind::Texture2D, GpuTextures::Tag(GpuTextures::Source::FrameSlot, t), c.textures[t], a_owners) != Family::SlotResult::Ok)
 					return "a texture it samples could not be imported";
 				const auto modes = read ? kEffectParticleSamplers[t] : std::array<std::uint32_t, 2>{ 0, 0 };
@@ -412,8 +412,8 @@ namespace DCLF::Features::Precipitation
 			                         alpha->GetSrcBlendMode() == Function::kSrcAlpha &&
 			                         (alpha->GetDestBlendMode() == Function::kInvSrcAlpha || alpha->GetDestBlendMode() == Function::kOne);
 		}
-		a_out.textureView = ViewOf(Field<const void*>(property, 0x140));
-		a_out.paletteView = ViewOf(Field<const void*>(property, 0x148));
+		a_out.textureView.copy_from(ViewOf(Field<const void*>(property, 0x140)));
+		a_out.paletteView.copy_from(ViewOf(Field<const void*>(property, 0x148)));
 		// The quads, under the geometry's lock: UpdateDownwardPass writes them on the thread that updates the root.
 		auto& dynamic = const_cast<RE::BSDynamicTriShape*>(shape)->GetDynamicTrishapeRuntimeData();
 		RE::BSSpinLockGuard guard(dynamic.lock);
