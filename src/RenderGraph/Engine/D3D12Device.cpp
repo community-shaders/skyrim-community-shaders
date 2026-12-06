@@ -20,9 +20,8 @@ namespace RenderGraph::Engine
 #if defined(CS_ORG_HAS_D3D12)
 	namespace
 	{
-		// D3D12 refuses a shader-visible heap above 1,000,000 descriptors, and BasicRHI adds the buffer view refs' region past this.
-		// A full million is refused, and then every buffer view ref reads zero.
-		constexpr std::uint32_t kResourceDescriptors = 1'000'000 - rhi::BUFFER_VIEW_REF_SLOTS;
+		// D3D12 refuses a shader-visible heap above 1,000,000 descriptors. Buffer view ref pairs take slots of the same heap.
+		constexpr std::uint32_t kResourceDescriptors = 1'000'000;
 		constexpr std::uint32_t kSamplerDescriptors = 2048;
 
 		// From d3d12.h, spelled out so no GUID library is needed.

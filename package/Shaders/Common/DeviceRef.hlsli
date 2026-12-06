@@ -1,7 +1,7 @@
 #ifndef __DEVICE_REF_DEPENDENCY_HLSL__
 #define __DEVICE_REF_DEPENDENCY_HLSL__
 
-// Loads and stores through a buffer view ref (BasicRHI's Device::GetBufferViewRef, rhi_shader_abi.h BUFFER_VIEW_REF_*). The same
+// Loads and stores through a buffer view ref (BasicRHI's Device::GetBufferViewRef, rhi_shader_abi.h). The same
 // code on SPIR-V (Vulkan) and DXIL (D3D12): no buffer pointers.
 //
 // A ref is two words: x the heap slot of the buffer's raw SRV, y a byte offset into the buffer. The buffer's raw UAV is at slot

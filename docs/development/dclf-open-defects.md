@@ -142,6 +142,16 @@ Confirmed in game; details in the decision named.
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
 
+-   **Every engine mesh buffer takes its own buffer view ref pair.** In graph mode each static engine vertex or index buffer is
+    its own ORG buffer (`Engine/Buffers/EngineBuffers.cpp`), and its pair lives as long as the game keeps the buffer. Pairs now
+    take slots from ORG's 1,000,000-slot heap like any other descriptor (decision 460), so a large load order no longer runs into
+    a fixed pool. But descriptor use still grows with the number of loaded meshes, two slots per buffer. BasicRenderer avoids
+    this by suballocating geometry from a few large buffers (`PagePool`). **Next:** suballocate static engine geometry from a
+    few large ORG arena buffers, so a mesh's ref is the arena's slot plus an offset (`BufferRef` already carries the offset).
+    This needs guest D3D11 buffers over a sub-range of an arena (our DXVK fork's `WrapBuffer`), range frees when the game
+    releases a buffer, and a defragmenter rule for arenas. It loses per-mesh bounds (an overrun reads the next mesh, not a
+    null view) and the pair-level fault attribution.
+
 -   **A cold loading screen can lose its frame schedule.** With a cold shader store and a load that outlasts the intro movie, the
     UI stage's build after the targets are registered again is staged together with the post build, which compiles about 75
     ImageSpace programs one by one through `GetNow` at the graph's build ("Setup did not queue it"). That took 40 s in batch 16,

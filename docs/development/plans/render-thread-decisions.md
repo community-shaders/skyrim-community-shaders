@@ -3699,3 +3699,16 @@ pushes until the user is back.
      cloud-slide sighting did not reproduce (likely from a run that loaded the wrong save); D3D12's camera overshoots about
      40 px after a turn and settles by frame 18 (Vulkan: frame 7). Next attempt starts from the notes' "what may have
      differed" list. Merge 438638812.
+
+460. **Buffer view ref pairs take slots from ORG's heap; the fixed pool is gone** (user 2026-12-06: fix it fundamentally,
+     not by raising the limit; option 2 left open). A pair used to live in a reserved region past the client's capacity:
+     16,384 pairs, then 65,536 (BasicRHI 281ed4e), after a large load order in Whiterun ran out and 8,500 objects never got
+     geometry. Pairs already freed with their buffer, but in graph mode every static engine VB/IB is its own ORG buffer kept
+     as long as the game keeps it, so the count followed loaded meshes. Now the client sets its heap and a pair allocator
+     (`Device::SetBufferViewRefSlots`, device ABI 20). BasicRHI writes each pair straight into two slots that
+     `org::DescriptorHeap::AllocateDescriptorPair` hands out, and gives them back when the buffer is destroyed. Freed pairs are
+     reused as pairs, never split into single slots. D3D12 and Vulkan heaps hold the full 1,000,000 again. Still open
+     (`dclf-open-defects.md`): suballocating engine geometry from a few arenas, as BasicRenderer's `PagePool` does, so
+     descriptors stop growing with mesh count. Checked: Dev-Fast build; `native-vulkan+quick`, `native-d3d12-quick` and
+     `guest+quick` passed (a first Vulkan run failed its shot with the camera pitched up at the guard fight, with everything
+     drawn; the rerun passed). Not reproduced: the exhaustion itself, which needs the user's load order.
