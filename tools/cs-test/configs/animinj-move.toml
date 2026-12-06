@@ -1,0 +1,157 @@
+# Animation Injector with Locomotion Rework and Animation Motion Revolution (mod-compatibility.md): the player, fists drawn so
+# Locomotion Rework's own unarmed tree runs, runs on the game's auto-move (the `route` command) west, back east (a turn to the
+# opposite way, which sends AI_Turn_ForwardToBack and starts Locomotion Rework's pivot turn), and west again, with a punch
+# between the legs (`attack` sends the buttons through the input device manager, past Animation Injector's input hook). A
+# route that never reaches its point is a player who stopped answering movement: the run fails on the signal's wait. A shot
+# after each leg. Turn the mods on with game.mods_on; compose it with a mode: native-vulkan+animinj-move, guest+animinj-move.
+# The pinned place is stall-walk's, near Whiterun.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 22997"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -27309"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -1276"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 296"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "third"
+
+# Fists: nothing in the hands, then a punch draws them.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.unequipall"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "attack"
+arg = "right,0.2"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "route"
+arg = "1:21600,-26800"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 60
+do = "shot"
+arg = "west"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "attack"
+arg = "right,0.2"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "route"
+arg = "2:23000,-27300"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:2"
+wait_s = 60
+do = "shot"
+arg = "east"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "route"
+arg = "3:21600,-26800"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:3"
+wait_s = 60
+do = "shot"
+arg = "back"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "west", "east", "back"]
