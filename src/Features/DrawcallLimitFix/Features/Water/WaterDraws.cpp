@@ -1,5 +1,6 @@
 // The water family's render graph side. One client per view at the EngineDraws anchor, made once, draws a batch's latched draws in
-// engine order with the engine's stencil state and reference per draw.
+// engine order with the engine's stencil state and reference per draw. A frame with more draws than the registration holds
+// raises its capacity, and the next revision registers it again with room for them.
 // The clients are declared at setup and registered by the next frame revision (frame revision plan, 6.19).
 
 // volk must precede every Vulkan header in this translation unit.
@@ -18,8 +19,10 @@
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
 #include "Utils/Hash.h"
 #include "Utils/Logging.h"
+#include "Utils/Switches.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/Frame/Observed.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/FrameStaging.h"
 #include "RenderGraph/RasterProgram.h"
@@ -35,6 +38,7 @@
 #include <Resources/ExternalTextureResource.h>
 
 #include <algorithm>
+#include <charconv>
 #include <atomic>
 #include <cstddef>
 #include <cstring>
@@ -48,8 +52,25 @@ namespace DCLF::Features::Water::WaterDraws
 		constexpr const char* kShader = "Water.hlsl";
 		constexpr std::uint32_t kMaxDraws = 64;
 		// A declared segment commits all of a view's runs of a frame into one run, so one execution holds several runs' draws.
-		// Unified Water's distant water reached 301 at Riverwood's river (2026-11-20).
-		constexpr std::uint32_t kExecutionDraws = 8 * kMaxDraws;
+		// A registration holds this many to begin with (CS_DCLF_WATER_DRAWS). Unified Water's distant water reached 301 at Riverwood's river.
+		constexpr std::uint32_t kInitialExecutionDraws = 8 * kMaxDraws;
+		// A frame that commits more raises the client's capacity, and the next revision registers it with room for them. A water
+		// skirt mod's tiles reached about 890 a frame. Each draw's latch is 2752 bytes a run, so the capacity stops here.
+		constexpr std::uint32_t kMaxExecutionDraws = 64 * kMaxDraws;
+
+		/** @brief The capacity a registration starts with: kInitialExecutionDraws, or CS_DCLF_WATER_DRAWS (16 to kMaxExecutionDraws). */
+		std::uint32_t InitialExecutionDraws()
+		{
+			static const std::uint32_t initial = [] {
+				const auto text = ::Switches::Value("CS_DCLF_WATER_DRAWS");
+				std::uint32_t value = 0;
+				const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+				if (text.empty() || result.ec != std::errc{})
+					return kInitialExecutionDraws;
+				return std::clamp<std::uint32_t>(value, 16, kMaxExecutionDraws);
+			}();
+			return initial;
+		}
 		constexpr std::uint32_t kDrawStride = static_cast<std::uint32_t>(sizeof(DrawLatch));
 		constexpr std::size_t kViews = static_cast<std::size_t>(View::Count);
 
@@ -73,12 +94,25 @@ namespace DCLF::Features::Water::WaterDraws
 
 		const std::array<std::int32_t, 3>& TargetListOf(const Shape& a_shape) { return a_shape.view == View::Mask ? kMaskTargets : kSurfaceTargets; }
 
+		/**
+		 * @brief A registration's latch and gate, made for its capacity. Each registration owns its own, so a revision with a larger
+		 * capacity never resizes what an older recording still reads.
+		 */
+		struct Storage
+		{
+			std::uint32_t capacity = 0;  // the draws one execution holds
+			std::shared_ptr<org::LatchBlock> latch;
+			// Only this registration's commit opens the gate, so a run another client keeps draws nothing of this client's older run.
+			std::shared_ptr<::RenderGraph::RunGate> gate;
+		};
+
 		struct Client : Family::ClientState<Run>
 		{
 			Shape shape;
-			std::shared_ptr<org::LatchBlock> latch;
-			// Only this client's commit opens the gate, so a run another client keeps draws nothing of this client's older run.
-			std::shared_ptr<::RenderGraph::RunGate> gate;
+			// The draws a registration holds, raised by a commit that found too many. The key reads it, so a change registers again.
+			std::unique_ptr<::RenderGraph::Frame::Observed<std::uint32_t>> capacity;
+			std::uint32_t requested = 0;                       // the last capacity observed
+			bool overLimitLogged = false;                      // past kMaxExecutionDraws, logged once
 			std::array<FrameAnchors::Texture, 3> colours;
 			FrameAnchors::Texture depth;
 			// Fixed at setup, so a new Publish needs no new client.
@@ -90,6 +124,7 @@ namespace DCLF::Features::Water::WaterDraws
 			// The draws committed into the declared segment's run so far this frame.
 			std::shared_ptr<const Run> committed;
 			std::uint64_t committedFrame = UINT64_MAX;
+			std::size_t frameDraws = 0;  // every draw the frame's runs committed, those past the capacity too
 		};
 
 		struct Bindings
@@ -105,14 +140,15 @@ namespace DCLF::Features::Water::WaterDraws
 		{
 			std::shared_ptr<const Run> run;  // null when the pass records at execution: Record reads the client's run then
 			std::shared_ptr<const Client> client;
+			std::shared_ptr<const Storage> storage;
 		};
 
 		/** @brief Records a run's draws in engine order. */
 		class WaterPass final : public org::TypedRenderGraphPass<WaterPass, Frame, Bindings>
 		{
 		public:
-			WaterPass(std::shared_ptr<Client> a_client, bool a_atExecution) :
-				client(std::move(a_client)), atExecution(a_atExecution) {}
+			WaterPass(std::shared_ptr<Client> a_client, std::shared_ptr<const Storage> a_storage, bool a_atExecution) :
+				client(std::move(a_client)), storage(std::move(a_storage)), atExecution(a_atExecution) {}
 
 			Bindings Declare(org::PassBuilder& a_builder)
 			{
@@ -143,13 +179,13 @@ namespace DCLF::Features::Water::WaterDraws
 			Frame Prepare(const Bindings& a_bindings, const org::PassPrepareContext& a_preparation) const
 			{
 				Extensions::CheckDeclaredReads(a_bindings.inputs, a_preparation, client->id);
-				return { atExecution ? nullptr : client->Current(), client };
+				return { atExecution ? nullptr : client->Current(), client, storage };
 			}
 
 			/** @brief A run whose commit opened none of the gate entries records only the pass's barriers. */
 			static bool SkipsAtExecution(const Bindings&, const Frame& a_frame, const org::PassRecordContext& a_recording)
 			{
-				if (!a_frame.client)
+				if (!a_frame.client || !a_frame.storage)
 					return true;
 				if (a_frame.client->cpuRuns.Find(a_recording.Run()))
 					return false;
@@ -157,14 +193,14 @@ namespace DCLF::Features::Water::WaterDraws
 				if (!run)
 					return true;
 				for (std::uint32_t i = 0; i < run->draws.size(); ++i)
-					if (a_frame.client->gate->IsOpen(a_recording.Run(), i))
+					if (a_frame.storage->gate->IsOpen(a_recording.Run(), i))
 						return false;
 				return true;
 			}
 
 			static void Record(const Bindings& a_bindings, const Frame& a_frame, org::PassRecordContext& a_recording)
 			{
-				if (!a_frame.client)
+				if (!a_frame.client || !a_frame.storage)
 					return;
 				// DCLF's claimed water first, as the GPU-driven frame's epoch draws it before the engine's batch.
 				// Taken: its site run is drawn once, and its frame slot may retire after this run's submission.
@@ -174,11 +210,11 @@ namespace DCLF::Features::Water::WaterDraws
 				if (!runRef)
 					return;
 				const auto& run = *runRef;
-				const auto& c = *a_frame.client;
+				const auto& storage = *a_frame.storage;
 				const auto shared = SharedConstants::Index(a_recording, a_bindings.shared);
 				const auto& headers = run.headerIndices;
 				const org::RunRef latchRun = a_recording.Run();
-				for (std::uint32_t i = 0; i < run.draws.size(); ++i) {
+				for (std::uint32_t i = 0; i < run.draws.size() && i < storage.capacity; ++i) {
 					const auto& draw = run.draws[i];
 					if (!draw.program)
 						continue;
@@ -186,9 +222,9 @@ namespace DCLF::Features::Water::WaterDraws
 					const std::uint32_t offset = i * kDrawStride;
 					WaterBlock block{};
 					block.shared = shared;
-					block.draw = ShaderBindings::LatchOf(*c.latch, latchRun, offset);
-					block.strictLights = ShaderBindings::LatchOf(*c.latch, latchRun, offset + static_cast<std::uint32_t>(offsetof(DrawLatch, strictLights)));
-					block.directionalShadow = ShaderBindings::LatchOf(*c.latch, latchRun, offset + static_cast<std::uint32_t>(offsetof(DrawLatch, directionalShadow)));
+					block.draw = ShaderBindings::LatchOf(*storage.latch, latchRun, offset);
+					block.strictLights = ShaderBindings::LatchOf(*storage.latch, latchRun, offset + static_cast<std::uint32_t>(offsetof(DrawLatch, strictLights)));
+					block.directionalShadow = ShaderBindings::LatchOf(*storage.latch, latchRun, offset + static_cast<std::uint32_t>(offsetof(DrawLatch, directionalShadow)));
 					std::copy_n(headers.begin(), kHeadersBeforeShadow, block.headers.begin());
 					std::copy(headers.begin() + kHeadersBeforeShadow, headers.end(), block.lateHeaders.begin());
 
@@ -211,8 +247,8 @@ namespace DCLF::Features::Water::WaterDraws
 												  .constants = ShaderBindings::Data(block),
 												  .debugName = run.view == View::Mask ? "WaterMask" : "Water",
 												  .stencilReference = draw.stencilRef,
-												  .indirect = &c.gate->Latch(),
-												  .indirectOffset = c.gate->Offset(i) });
+												  .indirect = &storage.gate->Latch(),
+												  .indirectOffset = storage.gate->Offset(i) });
 				}
 			}
 
@@ -246,6 +282,7 @@ namespace DCLF::Features::Water::WaterDraws
 			}
 
 			std::shared_ptr<Client> client;
+			std::shared_ptr<const Storage> storage;
 			bool atExecution = false;  // FrameAnchors::RecordsAtExecution at the build
 		};
 
@@ -309,8 +346,9 @@ namespace DCLF::Features::Water::WaterDraws
 			auto client = std::make_shared<Client>();
 			client->shape = a_shape;
 			client->id = a_shape.view == View::Mask ? "cs.water.mask" : "cs.water.surface";
-			client->latch = std::make_shared<org::LatchBlock>(client->id + ".latch", kExecutionDraws * kDrawStride);
-			client->gate = ::RenderGraph::RunGate::Create(client->id + ".gate", kExecutionDraws);
+			client->capacity = std::make_unique<::RenderGraph::Frame::Observed<std::uint32_t>>("DCLF." + client->id + ".capacity");
+			client->requested = InitialExecutionDraws();
+			client->capacity->Observe(client->requested);
 			const auto& targets = TargetListOf(a_shape);
 			for (std::size_t i = 0; i < targets.size(); ++i) {
 				if (targets[i] < 0)
@@ -330,21 +368,59 @@ namespace DCLF::Features::Water::WaterDraws
 			return client;
 		}
 
-		/** @brief The registration of a_client. Its targets were imported at setup. */
-		bool MakeDesc(const std::shared_ptr<Client>& a_client, FrameAnchors::ClientDesc& a_desc)
+		/** @brief What a registration is made for: how many draws one execution holds. */
+		struct ClientKey
 		{
+			std::uint32_t capacity = 0;
+			bool operator==(const ClientKey&) const = default;
+		};
+
+		/** @brief The capacity that holds a_draws: the next power of two from the initial one, at most kMaxExecutionDraws. */
+		std::uint32_t CapacityFor(std::size_t a_draws)
+		{
+			std::uint32_t capacity = InitialExecutionDraws();
+			while (capacity < a_draws && capacity < kMaxExecutionDraws)
+				capacity *= 2;
+			return (std::min)(capacity, kMaxExecutionDraws);
+		}
+
+		/**
+		 * @brief Render thread, in a commit. A frame committed a_draws: raises the client's capacity so the next revision holds them.
+		 * Past kMaxExecutionDraws the rest stays undrawn, logged once.
+		 */
+		void RequestCapacity(Client& a_client, std::size_t a_draws)
+		{
+			const std::uint32_t wanted = CapacityFor(a_draws);
+			if (wanted > a_client.requested) {
+				logger::info("[DCLF] water: {} committed {} draws in one segment run; its capacity grows from {} to {} with the next revision",
+					a_client.id, a_draws, a_client.requested, wanted);
+				a_client.requested = wanted;
+				a_client.capacity->Observe(wanted);
+			}
+			if (a_draws > kMaxExecutionDraws && !std::exchange(a_client.overLimitLogged, true))
+				logger::error("[DCLF] water: {} committed {} draws in one segment run, more than the {} a registration holds; the rest are not drawn",
+					a_client.id, a_draws, kMaxExecutionDraws);
+		}
+
+		/** @brief The registration of a_client for a_key. Its targets were imported at setup. */
+		bool MakeDesc(const std::shared_ptr<Client>& a_client, const ClientKey& a_key, FrameAnchors::ClientDesc& a_desc)
+		{
+			auto storage = std::make_shared<Storage>();
+			storage->capacity = a_key.capacity;
+			storage->latch = std::make_shared<org::LatchBlock>(a_client->id + ".latch", a_key.capacity * kDrawStride);
+			storage->gate = ::RenderGraph::RunGate::Create(a_client->id + ".gate", a_key.capacity);
 			a_desc.id = a_client->id;
 			a_desc.sharedConstants = true;
-			a_desc.gates = { a_client->gate };
+			a_desc.gates = { storage->gate };
 			a_desc.passes.push_back({ .name = a_client->id + ".draws",
 				.anchor = FrameAnchors::Anchor::EngineDraws,
 				.order = a_client->shape.view == View::Mask ? 0 : 1,
 				.kind = FrameAnchors::PassKind::Render,
-				.make = [client = a_client]() -> std::shared_ptr<org::RenderPass> {
-					return std::make_shared<WaterPass>(client, FrameAnchors::RecordsAtExecution(FrameAnchors::Anchor::EngineDraws));
+				.make = [client = a_client, storage]() -> std::shared_ptr<org::RenderPass> {
+					return std::make_shared<WaterPass>(client, storage, FrameAnchors::RecordsAtExecution(FrameAnchors::Anchor::EngineDraws));
 				},
 				.atExecution = true });
-			a_desc.commit = [client = a_client](const FrameAnchors::Point&) {
+			a_desc.commit = [client = a_client, storage](const FrameAnchors::Point&) {
 				const auto run = client->Current();
 				auto* host = RenderGraphRuntime::Get().Host();
 				if (!host)
@@ -352,25 +428,45 @@ namespace DCLF::Features::Water::WaterDraws
 				const org::RunRef latchRun = host->CurrentRun();
 				// A batch longer than kMaxDraws is several runs in a frame. Later runs follow the draws committed before.
 				const auto frame = ::RenderGraph::Frame::Driver::Current().frame;
+				const std::uint32_t capacity = storage->capacity;
 				std::uint32_t first = 0;
+				std::uint32_t count = run ? static_cast<std::uint32_t>(run->draws.size()) : 0u;
 				if (run && FrameAnchors::TapInstance() > 0 && client->committedFrame == frame && client->committed) {
 					const auto& earlier = *client->committed;
-					if (earlier.headerIndices != run->headerIndices || earlier.draws.size() + run->draws.size() > kExecutionDraws) {
-						logger::error("[DCLF] water: a second {} run in one segment run {}; it draws nothing", client->id,
-							earlier.headerIndices != run->headerIndices ? std::string("reads other headers") :
-																		  fmt::format("has too many draws ({} after {}, {} at most)", run->draws.size(), earlier.draws.size(), kExecutionDraws));
+					if (earlier.headerIndices != run->headerIndices) {
+						logger::error("[DCLF] water: a second {} run in one segment run reads other headers; it draws nothing", client->id);
 						return;
 					}
+					// Every draw the frame committed counts toward the next capacity, those that do not fit too.
+					client->frameDraws += run->draws.size();
+					RequestCapacity(*client, client->frameDraws);
+					// The draws that fit this registration draw now; the rest wait for the revision that holds them.
+					first = static_cast<std::uint32_t>(earlier.draws.size());
+					count = (std::min)(count, capacity > first ? capacity - first : 0u);
+					if (count == 0)
+						return;
 					auto merged = std::make_shared<Run>();
 					merged->view = run->view;
 					merged->headerIndices = run->headerIndices;
 					merged->revision = run->revision;
 					merged->draws = earlier.draws;
-					merged->draws.insert(merged->draws.end(), run->draws.begin(), run->draws.end());
-					first = static_cast<std::uint32_t>(earlier.draws.size());
+					merged->draws.insert(merged->draws.end(), run->draws.begin(), run->draws.begin() + count);
 					client->committed = merged;
 				} else {
-					client->committed = run;
+					client->frameDraws = count;
+					// A capacity below kMaxDraws (CS_DCLF_WATER_DRAWS) can be smaller than one run.
+					if (count > capacity) {
+						RequestCapacity(*client, count);
+						auto fitted = std::make_shared<Run>();
+						fitted->view = run->view;
+						fitted->headerIndices = run->headerIndices;
+						fitted->revision = run->revision;
+						fitted->draws.assign(run->draws.begin(), run->draws.begin() + capacity);
+						count = capacity;
+						client->committed = fitted;
+					} else {
+						client->committed = run;
+					}
 				}
 				client->committedFrame = frame;
 				client->runs.Store(latchRun, client->committed);
@@ -378,11 +474,11 @@ namespace DCLF::Features::Water::WaterDraws
 					client->cpuRuns.Store(latchRun, std::make_shared<const CpuWater>(CpuWater{ run->cpuWater, client->shape.view == View::Mask ? 0u : 1u, run->cpuVariant }));
 				if (!run)
 					return;
-				for (std::uint32_t i = 0; i < run->draws.size(); ++i) {
+				for (std::uint32_t i = 0; i < count; ++i) {
 					const auto& draw = run->draws[i];
-					client->latch->WriteValue(latchRun, (first + i) * kDrawStride, draw.latch);
+					storage->latch->WriteValue(latchRun, (first + i) * kDrawStride, draw.latch);
 					if (draw.program)
-						client->gate->OpenDraw(first + i, draw.indexCount, 1);
+						storage->gate->OpenDraw(first + i, draw.indexCount, 1);
 				}
 			};
 			a_desc.repeats = true;
@@ -420,10 +516,14 @@ namespace DCLF::Features::Water::WaterDraws
 			auto client = MakeClient({ .view = view });
 			if (!client)
 				continue;
-			// The targets are the engine's, made once with its other targets, and imported above. Nothing changes the registration.
-			state.clients.Declare<Family::NoKey>(
-				static_cast<std::size_t>(view), client, RF::DependsOn(), [](const RF::Inputs&) -> std::optional<Family::NoKey> { return Family::NoKey{}; },
-				[client](const Family::NoKey&, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_desc); }, "the water stays the engine's");
+			// The targets are the engine's, made once with its other targets, and imported above. Only the capacity registers it again.
+			state.clients.Declare<ClientKey>(
+				static_cast<std::size_t>(view), client, RF::DependsOn(client->capacity->Var()),
+				[client](const RF::Inputs& a_in) -> std::optional<ClientKey> {
+					const auto* capacity = client->capacity->Get(a_in);
+					return ClientKey{ capacity ? *capacity : InitialExecutionDraws() };
+				},
+				[client](const ClientKey& a_key, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_key, a_desc); }, "the water stays the engine's");
 		}
 		return true;
 	}
