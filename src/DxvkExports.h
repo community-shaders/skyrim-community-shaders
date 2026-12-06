@@ -71,7 +71,8 @@ struct DxvkDestroyedView
 	X(StreamEnableViewFn, streamEnableView, dxvkStreamEnableView)                                                       \
 	X(StreamSetWindowFn, streamSetWindow, dxvkStreamSetWindow)                                                          \
 	X(StreamGetWindowFn, streamGetWindow, dxvkStreamGetWindow)                                                          \
-	X(StreamGetBindsFn, streamGetBinds, dxvkStreamGetBinds)
+	X(StreamGetBindsFn, streamGetBinds, dxvkStreamGetBinds)                                                             \
+	X(SetForeignObjectResolverFn, setForeignObjectResolver, dxvkSetForeignObjectResolver)
 
 /**
  * @brief DXVK's exports. The table is resolved on the first Get() after dxvk_d3d11.dll is loaded, and stays for the process.
@@ -100,6 +101,9 @@ struct DxvkExports
 	using StreamSetWindowFn = void(__stdcall*)(ID3D11ShaderResourceView*, ID3D11ShaderResourceView*);
 	using StreamGetWindowFn = ID3D11ShaderResourceView*(__stdcall*)(ID3D11ShaderResourceView*);
 	using StreamGetBindsFn = std::uint64_t(__stdcall*)(ID3D11ShaderResourceView*);
+	/** @brief Returns the DXVK object a foreign one passed to a DXVK context stands for, without a reference, or null. */
+	using ForeignObjectResolverFn = IUnknown*(__stdcall*)(IUnknown*);
+	using SetForeignObjectResolverFn = void(__stdcall*)(ForeignObjectResolverFn);
 
 #define CS_DXVK_EXPORT_FIELD(a_type, a_field, a_name) a_type a_field = nullptr;
 	CS_DXVK_EXPORTS(CS_DXVK_EXPORT_FIELD)

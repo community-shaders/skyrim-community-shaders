@@ -71,6 +71,7 @@ Load check: with CS off, the 2026-12-02 runs (`C:\Modding\CS-AB\runs\1202-0528*-
 | FLICK | 1.4.0 | FLICK NG 181603 1.4.0 | Compat - FLICK | - | loads | render |
 | Simple Wearable Lanterns | Remastered v1 | Simple Wearable Lanterns - Remastered-132196 | Compat - Simple Wearable Lanterns | QwibNewLanterns.esp | plugin loads | render |
 | DynDOLOD DLL | 2.45 (SKSE plugin for 1.6.1170) + scripts 2.82 | DynDOLOD DLL SE - SKSE64 Plugin - SSE 1.6.1170, DynDOLOD DLL SE - Scripts | Compat - DynDOLOD DLL | - | loads (idle: no DynDOLOD output installed) | render |
+| SkyLine | 1.5.1 | SkyLine 197611 1.5.1 | SkyLine (disabled; turned on by hand) | - | not run | render |
 | Immersive Equipment Displays | 1.7.4 | Immersive Equipment Displays for 1.6.629 and newer | Compat - Immersive Equipment Displays | - | loads (logs no FNIS_aa2.pex) | actors |
 | Simple Dual Sheath | 1.5.9 | Simple Dual Sheath for 1.6.629 and newer 50049 1.5.9 | Compat - Simple Dual Sheath | - | loads | actors |
 | Animated Armoury | 2.3 (DAR version) | Animated Armoury-35978-2-3 | Compat - Animated Armoury | NewArmoury.esp | plugin loads; DAR animations through OAR | actors |
@@ -255,6 +256,7 @@ substantial change).
 | FLICK | C3: missing from guest's shot, crashes native | native stops at device creation with a message naming FLICK | main's `cr-nvk`, `nv-flick`, `nv-imgui`, `r1-native-vulkan`, `r3-*`, `r4-*` |
 | Simple Wearable Lanterns | A expected (engine light on an armour) | see Lantern below | `r1-*` |
 | DynDOLOD DLL | A (idle) | loads; nothing to do without DynDOLOD output | `r1-*` |
+| SkyLine | A in guest (was C: guest crashed at the first loading frame) | not run | `1206-124437-nfg-guest-quick` (crash), `1206-125537-nfg-guest-quick` |
 
 **What each hooks** (source where open, the binaries otherwise; ids are SE / AE):
 
@@ -275,6 +277,16 @@ substantial change).
     `TESCamera::Update`.
   - Trails are engine geometry: a `BSTempEffectParticle` with a skinned NIF, bone locals written from its main update.
   - Debug draws go through a Present vtable hook, only with `bDebug`.
+- **SkyLine 1.5.1** (a startup loading bar):
+  - Hooks `Present` in a private copy of the game swap chain's vtable, and DXGI's own `Present` when a wrapper presents
+    another image. It draws with its own shaders on the immediate context of the swap chain's device, which is DXVK's own
+    context, not the engine's Tripwire context.
+  - Besides the back buffer it draws into "the game's UI layer": `renderTargets[kFRAMEBUFFER].RTV` from the renderer data,
+    when that is not the back buffer (HDR Display lays it over the frame). In graph mode that RTV is a Tripwire handle.
+  - DXVK cast the handle to its own view and crashed in `OMSetRenderTargets`. CS now registers a foreign object resolver
+    with DXVK (`dxvkSetForeignObjectResolver`, src/DxvkLoader.cpp): DXVK's context entry points pass any object whose vtable
+    is outside `dxvk_d3d11.dll` to `Tripwire::UnwrapObject`, and use the DXVK object it wraps, or null for a native handle.
+    `SkyrimSE_d3d11.log` lists the first eight objects resolved or dropped.
 - **TrueHUD, moreHUD, Compass Navigation Overhaul, Infinity UI, Better Third Person Selection:** Scaleform only, no D3D11.
   - TrueHUD and BTPS project world points with the engine's global world-to-camera matrix and viewport (519579 / 406126,
     519618 / 406160), from their menus' `AdvanceMovie`.

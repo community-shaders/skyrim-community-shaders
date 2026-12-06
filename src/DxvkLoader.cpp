@@ -3,6 +3,7 @@
 #include "DxvkExports.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Mode.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "Utils/Switches.h"
@@ -21,6 +22,12 @@ namespace DxvkLoader
 		bool g_loaded = false;
 		decltype(&D3D11CreateDeviceAndSwapChain) g_d3d11Create = nullptr;
 		decltype(&CreateDXGIFactory) g_createFactory = nullptr;
+
+		/** @brief DXVK's foreign object resolver: the DXVK object a Tripwire handle wraps, null for a native one. Any thread. */
+		IUnknown* __stdcall ResolveForeignObject(IUnknown* a_object)
+		{
+			return RenderGraph::Engine::Tripwire::UnwrapObject(a_object);
+		}
 
 		std::string ModuleNameAt(const void* a_address)
 		{
@@ -250,6 +257,12 @@ namespace DxvkLoader
 
 		// VRAM attribution's creation stacks are recorded as resources are created: before the device exists.
 		Vram::Debug::ConfigureDxvk(d3d11Mod);
+
+		// Graph mode puts Tripwire handles in the engine's tables. A mod that reads one there and passes it to DXVK's own
+		// context (from the swap chain's device, say) gets the DXVK object it wraps, or null for a native one.
+		if (RenderGraph::Engine::GraphMode() && exports.setForeignObjectResolver) {
+			exports.setForeignObjectResolver(&ResolveForeignObject);
+		}
 
 		// Frame generation enables synchronous present when it takes ownership.
 		if (exports.setSyncPresent)
