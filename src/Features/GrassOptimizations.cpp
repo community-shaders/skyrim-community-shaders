@@ -565,11 +565,11 @@ void GrassOptimizations::Hooks::BSGrassShader_SetupGeometry::thunk(RE::BSShader*
 	const auto frame = globals::game::graphicsState->frameCount;
 	if (self.lastFrame != frame) {
 		const auto* cam = RE::Main::WorldRootCamera();
-		
+
 		constexpr uint32_t mainDepthRenderFlags = 0x21;
 		const bool mainDepth = flags == mainDepthRenderFlags &&
 		                       globals::game::shadowState->GetRuntimeData().depthStencil == RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN;
-							   
+
 		const bool mainPass = mainDepth || globals::state->inWorld;
 		if (mainPass) {
 			// Use the camera selected for this draw with its matching PerFrame data.
@@ -580,7 +580,7 @@ void GrassOptimizations::Hooks::BSGrassShader_SetupGeometry::thunk(RE::BSShader*
 		Util::WorldCameraData worldCamera{};
 		const bool hasWorldCamera = !mainPass && cam && Util::GetWorldCameraData(worldCamera);
 		const bool usePerFrame = mainPass || !cam || IsMainCameraPerFrame(hasWorldCamera ? worldCamera.posAdjust : cam->world.translate);
-		
+
 		if (usePerFrame) {
 			self.mainCameraFrame = frame;
 			const auto& frameBuffer = globals::game::frameBufferCached;
