@@ -154,6 +154,7 @@ The shipped configs:
 | `shadow-pose` | the autoloaded save's guard fight at 13:00, third person, field of view 110 so the shadows stay in frame, eight 300-frame bursts (shadowpose.md): a body shadow that loses its skinned pose for a frame spikes in the kept frames; `--set dclf.shadow_skin_audit=true` audits each skinned caster's key slot; compose it, `native-vulkan+shadow-pose`, `guest+shadow-pose` |
 | `bfb-player` | the player after `coc Riverwood` and a setpos to Bleak Falls Barrow's terrace (tcl, time stopped, AI off): the move reaches a cell whose category node appears after it, so DCLF must retry the player's subtree until the mirror has it again (bfbplayer.md); the `terrace` shot shows the player in front of the camera; compose it, `guest+bfb-player`, `native-vulkan+bfb-player` |
 | `writers` | scene writers DCLF follows through SWF: a shader effect on the player (membrane) and invisibility (refraction) in third person, then removed; compose it, `d3d11+writers`, `guest+writers`, `native-vulkan+writers` |
+| `lifetime-churn` | Bandits' 3D rebuilt again and again (`dclf:reset3d`) while they fight, weapon swaps, a killall, and a coc out and back, with `CS_DCLF_LIFETIME_CHECK`; fails when the `[DCLF] engine lifetimes` line reports a refused pointer that named a freed object; compose it, `guest+lifetime-churn`, `native-vulkan+lifetime-churn` |
 | `script-fade` | Papyrus Disable with a fade, then Enable before the fade ends (`dclf:script-fade`), logging each root's LOD type; compose it, `guest+script-fade`, `native-vulkan+script-fade` |
 | `fp-body-ic` | Improved Camera on, first person, the camera pitched down at its body, held still and then turning, with three bursts (fp-race.md): the first-person subtree is synced on the game thread only (`no_log` on the off-thread line); its bursts show the plugin's hidden head and back weapons popping in for an update in native, a known defect; compose it last, `native-vulkan+fp-body-ic`, `guest+fp-body-ic` |
 | `land-cocs` | five rounds of Dragonsreach and a coc back out, then frustum and occlusion culling: wrong placement rows after cocs (the frame audit names them); native Vulkan |
@@ -167,6 +168,7 @@ The shipped configs:
 | `flicker`, `flicker-taa`, `flicker-dlss`, `flicker-none` | a 120-frame burst at the pinned save scene, with that upscale method; `native-flicker*` and `native-d3d12-flicker*` compose them with a mode |
 | `texpop` | the ground after a load (plans/texpop.md): a burst from world-ready and three more while texture windows upgrade, `dclf:tex-stats` before and after a settled shot (feedback reports, upgrades); compose it, `guest+texpop`, `native-vulkan+texpop`, `native-d3d12+texpop` (d3d11 has no DCLF) |
 | `loadframes` | one-frame defects after a load (plans/loadframes.md): two 150-frame bursts from world-ready, AI and combat off; the player's sheathed sword and arm draw another pose for one frame near snapshot 235-250 when two games load at once (start two runs together); compose it, `native-vulkan+loadframes`, `guest+loadframes` |
+| `flicker-watch` | an interactive flicker hunt (see Flicker watch): god mode at the autoloaded save, then a person plays while every frame is scored, until they close the game (`run.interactive`); compose it, `guest+flicker-watch --set dclf.parity=true` |
 | `river-flicker` | 120-frame bursts down at Riverwood's river and along it |
 | `river-match` | `river`'s two shots with the player held on the dock at z -153 by `tcl`: native sinks through the dock (vis-defects item 4), so plain `river` shots put native's camera 67 units lower and do not compare between modes; compose it, `d3d11+river-match`, `guest+river-match`, `native-vulkan+river-match` |
 | `dragonsreach-bursts` | Dragonsreach and eight 300-frame bursts, scored for one-frame breaks (F2, broken repeat renders); compose it, `native-vulkan+dragonsreach-bursts`, and with `--set dclf.cull=frustum` it breaks more often |
@@ -365,6 +367,32 @@ Bursts after loads (`docs/development/plans/post-corrupt.md`): cadence-drop-cell
 first-person-switch burst from `held-frame` (or `load-start` after a nearby coc, whose Presents are held) through world-ready; the
 save's load is burst after the pinned steps stop the guard fight, which flickers in every mode. Frames whose present a load hold
 keeps back are never on screen and are not taken. Plain D3D11 has no `held-frame`.
+
+### Flicker watch
+
+A `flicker-watch` step (`arg = "<name>[:<threshold>]"`, threshold 1-255, default 20) is a burst with no end, for interactive runs.
+From the next Present on it reads back every rendered frame until the game exits and scores each one on the screenshot worker as it
+arrives, against the frames just before it. A cell spikes when it was steady, moves away for one or two frames and comes back: the
+burst spike above, less the largest of how much the cell moved across the hold and in the frame before and after it, so continuous
+motion (foliage in the wind, a turning camera) scores nothing. A tile's spike is its cells' mean. A frame whose worst tile spikes over
+the threshold is an **event**:
+
+- a `[TEST] flicker watch <name>: event N: spike S held H frames at x .. y .., T tiles over ..` line in the log;
+- a line in `<run>/bursts/<name>/events.jsonl` (the spike, hold, worst tile, tiles over the threshold and over half of it, and the
+  frames' Presents, render frames, snapshots and repeats);
+- for the first 300 events at least 30 frames apart, PNGs of the frames involved in `e<number>/` (`before2-p<present>.png`,
+  `before-…`, `held-…`, `held2-…`, `after-…`, `after2-…`).
+
+Each capture records the drawn camera (eye and view rows). A spike over frames where the camera itself moved away and came back (a
+camera shake, a look back and forth), or moved more than 2 game units or about 20 pixels of turn in a frame, is no event: luma alone
+cannot tell it from flicker, so it is only counted. Stand still or move slowly where the flicker shows. Every 3600 frames
+the log gets a running count, with those camera spikes. Nothing else is kept, so a watch runs for as long as the game does. A change of capture
+source (the HUD, a menu's frame) starts the window again instead of scoring. The watch takes the Presents for good, so later shots and
+bursts never run. The run's summary lists each watch's worst events (`flicker.watch_lines`), `result.json` has them under
+`flicker_watch`, and `python tools/cs-test/cstest/flicker.py <run>` prints them again.
+
+`run.interactive = true` is for runs a person plays: once the world is ready, `run.timeout_s` and `run.stall_s` no longer end the run,
+and the game closing ends it as passed.
 
 ### Snapshot detectors
 

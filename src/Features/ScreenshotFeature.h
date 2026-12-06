@@ -75,6 +75,12 @@ struct ScreenshotFeature : public Feature
 	 * ScriptedCapturesPending until its files are written.
 	 */
 	void RequestBurst(std::filesystem::path a_directory, std::uint32_t a_count, bool a_png, std::uint64_t a_minSnapshot);  // not in Release builds
+	/**
+	 * @brief Any thread: a flicker watch (ScreenshotBurst's Watch) into a_directory: every rendered frame from the first Present whose
+	 * frame renders a_minSnapshot or newer until the game exits, scored as it arrives; a spike over a_threshold is an event. It takes
+	 * the Presents for good, so later scripted captures never run, and it does not count in ScriptedCapturesPending.
+	 */
+	void RequestWatch(std::filesystem::path a_directory, float a_threshold, std::uint64_t a_minSnapshot);  // not in Release builds
 	/** @brief Any thread: whether a RequestCapture capture is still to be saved (requested, read back or being encoded). */
 	bool ScriptedCapturesPending() const { return scriptedInFlight.load(std::memory_order_acquire) != 0; }
 	bool applyCropToScreenshot = true;
@@ -169,6 +175,8 @@ private:
 	void StepBurst();
 	/** @brief The lane's part of a burst: a frame's grid (and PNG), or the files at its end. */
 	void ProcessBurstEntry(PendingScreenshot& a_screenshot);
+	/** @brief The lane's part of a watch: a frame's grid, its score, and an event's PNGs and line. */
+	void ProcessWatchFrame(PendingScreenshot& a_screenshot);
 
 	/** @brief Polls in-flight staging copies without stalling and enqueues the finished ones for encoding. */
 	void ProcessPendingReadbacks();

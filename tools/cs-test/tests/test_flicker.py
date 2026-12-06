@@ -126,3 +126,27 @@ def test_a_held_wrong_state_is_unsettled_not_flicker(tmp_path):
     assert still_found["unsettled"]["max"] == 0.0
     assert [f for f in found["failures"] if "settled last frame" in f] == [f for f in found["failures"] if f.startswith("burst exit")]
     assert len(found["failures"]) == 1
+
+
+def test_config_checks_flicker_watch_steps():
+    with pytest.raises(ConfigError, match="flicker-watch takes"):
+        resolve("base", ['steps=[{at="world-ready", do="flicker-watch", arg="watch:0"}]'])
+    with pytest.raises(ConfigError, match="flicker-watch takes"):
+        resolve("base", ['steps=[{at="world-ready", do="flicker-watch", arg="a b"}]'])
+    contract, harness = resolve("guest+flicker-watch")
+    assert contract["steps"][-1] == {"at": "world-ready", "frames": 30, "do": "flicker-watch", "arg": "watch:20"} and harness["interactive"]
+
+
+def test_a_watch_lists_its_worst_events(tmp_path):
+    folder = tmp_path / "bursts" / "watch"
+    folder.mkdir(parents=True)
+    frames = [{"role": "before", "present": 10}, {"role": "held", "present": 11, "repeat": True}, {"role": "after", "present": 12}]
+    lines = [{"event": n, "spike": s, "hold": 1, "x": [0, 40], "y": [0, 40], "tiles_over": 1, "tiles_half": 2, "consecutive": True,
+              "saved": n == 1, "frames": frames} for n, s in ((1, 25.0), (2, 61.5), (3, 30.0))]
+    (folder / "events.jsonl").write_text("\n".join(json.dumps(line) for line in lines) + "\n", encoding="utf-8")
+    assert flicker.watches_in(tmp_path) == ["watch"]
+    found = flicker.watch_summary(folder)
+    assert found["events"] == 3 and found["saved"] == 1 and [e["event"] for e in found["worst"]] == [2, 3, 1]
+    assert flicker.watch_text({"watch": found}) == "watch watch: 3 events, worst spike 61.5 (event 2)"
+    text = "\n".join(flicker.watch_lines("watch", found))
+    assert "held 11 (repeat)" in text and "e0001" in text

@@ -26,8 +26,10 @@ FIXED = {
     # CPUs (a low-core simulation; 0: all).
     # run.presents: every present from the console PresentMon beside the run (presents.py, pacing.py), exclusive.
     # run.timing: a timing run. It takes the lab's timing hold for its length, so lab builds wait (holds.py).
+    # run.interactive: a person plays the run. Once the world is ready, run.timeout_s and run.stall_s no longer end it, and the
+    # game closing is its end (passed), not a crash.
     "run": {"timeout_s": int, "label": str, "stall_s": int, "exclusive": bool, "census": bool, "affinity": int, "presents": bool,
-            "timing": bool},
+            "timing": bool, "interactive": bool},
     # build.cs_off: the slot gets no staged build (no Community Shaders, no DXVK: the game's own D3D11). Steps, shots and the
     # status file are CS's, so the run only waits build.cs_off_s seconds after the lab helper's data-loaded, then ends the game
     # and keeps every SKSE log: a load check for other mods.
@@ -58,6 +60,8 @@ AWAITS = ("adopted",)
 CALL_ARG = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(=.*)?", re.DOTALL)
 # A burst step's arg: <name>:<count>[:grid].
 BURST_ARG = re.compile(r"[A-Za-z0-9_-]+:[0-9]+(:grid)?")
+# A flicker-watch step's arg: <name>[:<threshold>].
+WATCH_ARG = re.compile(r"[A-Za-z0-9_-]+(:[0-9]+(\.[0-9]+)?)?")
 GRAPH_FRAMES_FIELDS = ("min",)
 # Tables taken as they are. saved_settings goes into the saved settings file for one run, prefs_ini into the profile's
 # SkyrimPrefs.ini (harness part, not the contract).
@@ -264,6 +268,9 @@ def check_steps(steps):
             raise ConfigError(f"step {i + 1}: call takes <owner>.<name> or <owner>.<name>=<arg>, not {step.get('arg', '')!r}")
         if step["do"] == "burst" and not (BURST_ARG.fullmatch(step.get("arg", "")) and 3 <= int(step["arg"].split(":")[1]) <= 600):
             raise ConfigError(f"step {i + 1}: burst takes <name>:<count>[:grid] with a count of 3-600, not {step.get('arg', '')!r}")
+        if step["do"] == "flicker-watch" and not (WATCH_ARG.fullmatch(step.get("arg", ""))
+                                                  and 1 <= float((step["arg"].split(":") + ["20"])[1]) <= 255):
+            raise ConfigError(f"step {i + 1}: flicker-watch takes <name>[:<threshold>] with a threshold of 1-255, not {step.get('arg', '')!r}")
         normal = {"at": at, "frames": step.get("frames", 0), "do": step["do"], "arg": step.get("arg", "")}
         for optional in ("wait", "wait_s", "await"):
             if optional in step:
@@ -358,7 +365,8 @@ def flatten(merged, schema, name):
         "features_disabled": sorted(set(features_disabled)),
         "features_enabled": sorted(set(features_enabled)),
         "dclf_ini": dclf_ini,
-        "game": {"save": game.get("save", "autoload"), "cell": game.get("cell", "")},
+        # save = "none": no save; the steps start the game themselves (a console coc at main-menu).
+        "game": {"save": "" if game.get("save") == "none" else game.get("save", "autoload"), "cell": game.get("cell", "")},
         "timeouts": timeouts,
         "steps": steps,
         "expect": {"reach": expect.get("reach", ""), "shots": list(expect.get("shots", [])), "no_log": list(expect.get("no_log", [])),
@@ -412,6 +420,7 @@ def flatten(merged, schema, name):
         "prefs_ini": copy.deepcopy(merged.get("prefs_ini", {})),
         "timeout_s": run.get("timeout_s", 600),
         "stall_s": run.get("stall_s", 90),
+        "interactive": bool(run.get("interactive", False)),
         "label": run.get("label", ""),
         "shot_refs": list(expect.get("shot_refs", [])),
         "flicker": dict(expect.get("flicker", {})),

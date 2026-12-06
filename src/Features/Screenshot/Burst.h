@@ -2,21 +2,34 @@
 
 #include "Features/Screenshot/ORGScreenshot.h"
 
+#include <array>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace DirectX
 {
 	struct Image;
+	class ScratchImage;
 }
 
 /**
 * @brief A screenshot burst: captures of consecutive rendered frames for the test harness's flicker check (cs-test's `burst`
 * step). Each frame is reduced to a grid of cell lumas on the screenshot worker; PNGs are optional. The files go into one folder:
 * burst.json (the frames: Present, render frame, snapshot, repeat; the skipped frames; the frame times) and grid.bin.
+*
+* A watch (cs-test's `flicker-watch` step) is a burst with no end, for interactive runs: it reads back every rendered frame until
+* the game exits and scores each one on the worker as it arrives, against the frames just before it. A cell spikes when it was
+* steady, moves away for one or two frames and comes back: flicker.py's spike, less how much the cell moved in the frame before and
+* the frame after the hold, so continuous motion (foliage in the wind, a turning camera) scores nothing. A tile's spike is its cells'
+* mean. A frame whose
+* worst tile spikes over the threshold is an event: a log line, a line in events.jsonl and PNGs of the frames around it in
+* e<number>/. Nothing else is kept, so a watch runs for as long as the game does.
 */
 namespace ScreenshotBurst
 {
@@ -33,6 +46,56 @@ namespace ScreenshotBurst
 		ORGScreenshot::Frame frame;
 		double timeMs = 0.0;              // the capture's Present, from the burst's first
 		std::vector<std::uint16_t> grid;  // kCellsY rows of kCellsX cell lumas, times 256; empty when the frame was lost
+		std::uint32_t sourceChanges = 0;  // a watch: the source changes before this capture (the window starts again at a change)
+		std::array<float, 12> camera{};   // a watch: the drawn camera's eye (x, y, z) and view rows, at the capture
+	};
+
+	// A watch's tiles: 5x5 cells, 40x40 pixels at 1080p (flicker.py's TILE_X, TILE_Y).
+	constexpr std::uint32_t kTileCells = 5;
+	constexpr std::uint32_t kTilesX = (kCellsX + kTileCells - 1) / kTileCells;
+	constexpr std::uint32_t kTilesY = (kCellsY + kTileCells - 1) / kTileCells;
+	// The frames a watch keeps: a two-frame hold with two frames before and two after it.
+	constexpr std::size_t kWatchWindow = 6;
+
+	/** @brief A watch's frame in its window: the frame and the image a PNG is saved from when an event names it. */
+	struct WatchFrame
+	{
+		Frame frame;
+		std::shared_ptr<DirectX::ScratchImage> image;  // the cropped frame, kept for an event's PNG
+	};
+
+	/** @brief A watch's event: a frame whose worst tile spiked over the threshold. */
+	struct WatchEvent
+	{
+		std::uint64_t number = 0;
+		float spike = 0.0f;
+		std::uint32_t hold = 1;            // frames the change held before it came back
+		std::uint32_t tile = 0;            // the worst tile, row-major in kTilesX
+		std::uint32_t tilesOver = 0;       // tiles over the threshold
+		std::uint32_t tilesHalf = 0;       // tiles over half the threshold
+		std::vector<std::size_t> window;   // the window's frames involved, oldest first (indices into the window)
+		bool consecutive = true;           // the involved frames are consecutive Presents
+		float cameraMotion = 0.0f;         // the camera's largest move between two of the involved frames (CameraDistance)
+		bool save = true;                  // its PNGs are written (not when the watch already saved its limit or one just now)
+	};
+
+	/** @brief A watch's state, on the worker. */
+	struct Watch
+	{
+		float threshold = 20.0f;
+		std::uint32_t maxSaved = 300;    // events with PNGs; later events are logged and listed only
+		std::uint32_t quietFrames = 30;  // frames after a saved event before the next one is saved
+		std::deque<WatchFrame> window;
+		std::optional<std::array<float, kTilesX * kTilesY>> lastOne;  // the previous frame's one-frame spikes, per tile
+		std::uint64_t scored = 0;
+		std::uint64_t events = 0;
+		std::uint64_t cameraEvents = 0;  // spikes over the threshold while the camera moved away and back, not counted as events
+		std::uint64_t movingEvents = 0;  // spikes over the threshold while the camera moved fast, not counted as events
+		std::uint64_t saved = 0;
+		std::uint64_t lastSavedIndex = 0;
+		float worst = 0.0f;
+		std::uint64_t worstEvent = 0;
+		std::uint32_t sourceChanges = 0;
 	};
 
 	/** @brief A frame the burst did not capture, and why. */
@@ -49,6 +112,7 @@ namespace ScreenshotBurst
 		std::uint32_t count = 0;
 		bool png = true;
 		std::uint64_t minSnapshot = 0;
+		bool watch = false;  // no count: captures until the game exits, scored as they arrive (Watch)
 
 		// Render thread.
 		bool started = false;
@@ -61,12 +125,15 @@ namespace ScreenshotBurst
 		double startMs = 0.0;
 		double preFrameMs = 0.0;  // the median frame time of the frames before the burst
 		std::string source;
+		std::uint32_t sourceChanges = 0;  // a watch follows the source; a burst skips frames from another
 		std::vector<Skip> skipped;
+		std::uint64_t skippedTotal = 0;  // a watch lists only its first skips
 
 		// Worker.
 		std::mutex mutex;
 		std::vector<Frame> frames;
 		std::uint32_t width = 0, height = 0;
+		Watch watchState;
 	};
 
 	/** @brief The cell lumas (Rec. 601, 8-bit, times 256) of an 8-bit BGRX or RGBA image. Empty for other formats. */
@@ -74,6 +141,18 @@ namespace ScreenshotBurst
 
 	/** @brief Writes burst.json and grid.bin. Worker. */
 	void Write(Burst& a_burst);
+
+	/**
+	* @brief A watch's next frame, with a grid, on the worker: it joins the window and is scored. Returns the event it makes, if any.
+	* The caller saves the event's PNGs from the window (a_burst.watchState.window) and then calls RecordEvent.
+	*/
+	std::optional<WatchEvent> Observe(Burst& a_burst, WatchFrame&& a_frame);
+
+	/** @brief Where the PNG of an event's a_involved-th frame (in WatchEvent::window's order) goes. */
+	std::filesystem::path EventPng(const Burst& a_burst, const WatchEvent& a_event, std::size_t a_involved);
+
+	/** @brief Logs the event and appends it to events.jsonl, naming its PNGs when they were saved. Worker. */
+	void RecordEvent(Burst& a_burst, const WatchEvent& a_event);
 
 	/** @brief Milliseconds on a steady clock. */
 	double NowMs();

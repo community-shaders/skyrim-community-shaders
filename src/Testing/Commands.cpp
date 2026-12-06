@@ -763,6 +763,39 @@ namespace Testing
 		}
 
 		/**
+		* @brief "flicker-watch": `<name>[:<threshold>]`, a flicker watch into <run>/bursts/<name> (ScreenshotBurst's Watch): every rendered
+		* frame until the game exits, scored as it arrives; a tile spike over the threshold (default 20, 8-bit luma) logs an event, adds a
+		* line to events.jsonl and saves PNGs of the frames around it. For interactive runs: it takes the Presents for good.
+		*/
+		bool FlickerWatch(const std::string& a_arg, std::string& a_error)
+		{
+			const auto colon = a_arg.find(':');
+			const auto name = a_arg.substr(0, colon);
+			float threshold = 20.0f;
+			if (colon != std::string::npos) {
+				const auto text = a_arg.substr(colon + 1);
+				const auto [end, parsed] = std::from_chars(text.data(), text.data() + text.size(), threshold);
+				if (parsed != std::errc{} || end != text.data() + text.size() || !(threshold >= 1.0f && threshold <= 255.0f)) {
+					a_error = fmt::format("flicker-watch '{}': the threshold must be a number of 1-255", a_arg);
+					return false;
+				}
+			}
+			const bool nameOk = !name.empty() && std::ranges::all_of(name, [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_'; });
+			if (!nameOk) {
+				a_error = fmt::format("flicker-watch '{}': expected <name>[:<threshold>], a name of letters, digits, '-' and '_'", a_arg);
+				return false;
+			}
+			auto directory = RunDirectory();
+			directory = (directory.empty() ? logger::log_directory().value_or(std::filesystem::path{}) / "dclf-shots" : directory) / "bursts" / name;
+			std::error_code error;
+			std::filesystem::create_directories(directory, error);
+			const std::uint64_t minSnapshot = Snapshot::InGameUpdate() ? Snapshot::LastGameId() + 1 : 0;
+			globals::features::screenshotFeature.RequestWatch(directory, threshold, minSnapshot);
+			logger::info("[TEST] flicker watch {} asked at game snapshot {}, threshold {:.1f}", name, Snapshot::LastGameId(), threshold);
+			return true;
+		}
+
+		/**
 		* @brief "burst": `<name>:<count>[:grid]`, captures of count consecutive rendered frames into <run>/bursts/<name> (ScreenshotBurst):
 		* burst.json, grid.bin and a PNG of each frame (not with `grid`). The harness scores their frame-to-frame changes.
 		*/
@@ -1154,6 +1187,7 @@ namespace Testing
 				return true;
 			});
 			RegisterCommand("burst", Burst);
+			RegisterCommand("flicker-watch", FlickerWatch);
 			RegisterCommand("loadscreen", ForceLoadScreen);
 			RegisterCommand("loadscreens", LoadScreenCycle::Start);
 			RegisterCommand("window", Window);

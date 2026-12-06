@@ -333,8 +333,51 @@ def lines(name, found):
     return out
 
 
+def watches_in(run_dir):
+    """The flicker watches a run wrote (the game's flicker-watch step): their names, sorted. A watch with no event has no events.jsonl."""
+    folder = Path(run_dir) / "bursts"
+    if not folder.exists():
+        return []
+    return sorted(p.name for p in folder.iterdir() if p.is_dir() and not (p / "burst.json").exists())
+
+
+def watch_summary(watch_dir, worst=12):
+    """A watch's events (events.jsonl): how many, how many with PNGs, and the worst ones, strongest first."""
+    events = []
+    path = Path(watch_dir) / "events.jsonl"
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                try:
+                    events.append(json.loads(line))
+                except ValueError:
+                    continue
+    order = sorted(events, key=lambda e: -e.get("spike", 0.0))
+    return {"events": len(events), "saved": sum(1 for e in events if e.get("saved")), "worst": order[:worst]}
+
+
+def watch_lines(name, found):
+    """Lines for a person: a watch's event count and its worst events."""
+    out = [f"flicker watch {name}: {found['events']} events, {found['saved']} with PNGs"]
+    for e in found["worst"]:
+        frames = ", ".join(f"{f['role']} {f['present']}{' (repeat)' if f.get('repeat') else ''}" for f in e.get("frames", []))
+        where = f"e{e['event']:04}" if e.get("saved") else "no PNGs"
+        out.append(f"  event {e['event']}: spike {e['spike']:.1f} held {e['hold']} at x {e['x'][0]}-{e['x'][1]} y {e['y'][0]}-{e['y'][1]}, "
+                   f"{e['tiles_over']} tiles over, {e['tiles_half']} over half, camera motion {e.get('camera_motion', 0.0):.3f}; {frames}; {where}")
+    return out
+
+
+def watch_text(watches):
+    """The summary line's clause: one part per watch."""
+    parts = []
+    for name, found in watches.items():
+        top = found["worst"][0] if found["worst"] else None
+        parts.append(f"watch {name}: {found['events']} events" + (f", worst spike {top['spike']:.1f} (event {top['event']})" if top else ""))
+    return "; ".join(parts)
+
+
 def main(argv=None):
-    """python -m cstest.flicker <run dir or burst dir>...: prints each burst's measures."""
+    """python -m cstest.flicker <run dir, burst dir or watch dir>...: prints each burst's measures and each watch's worst events."""
     import sys
 
     for target in (argv if argv is not None else sys.argv[1:]):

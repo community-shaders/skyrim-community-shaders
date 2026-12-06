@@ -621,7 +621,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         profiled = profile_mod.finish(run_dir, harness["profile"], watch.profile, run_dir / LOG_FILE, log=log)
         watch.profile = None
     if harness.get("mods_on") or harness.get("cs_off"):
-        collected["mod_logs"] = collect.collect_mod_logs(slot.skse, run_dir, started, paths.game_documents / "SKSE" / "skse64.log",
+        collected["mod_logs"] = collect.collect_mod_logs(slot.skse, run_dir, started, paths.skse_documents / "SKSE" / "skse64.log",
                                                             slot.data / "SKSE" / "Plugins", log=log)
         log(f"Mod logs kept in {run_dir / 'skse'}: {len(collected['mod_logs'])}")
     status_copy = slot.skse / STATUS_FILE
@@ -633,6 +633,11 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
     bursts = flicker.check_run(contract, harness, run_dir) if final.outcome == "passed" and not harness.get("cs_off") else {"bursts": {}, "failures": []}
     for name, found in bursts["bursts"].items():
         for text_line in flicker.lines(name, found):
+            log(text_line)
+    # Flicker watches: whatever the outcome, since an interactive run may end any way.
+    watches = {name: flicker.watch_summary(run_dir / "bursts" / name) for name in flicker.watches_in(run_dir)}
+    for name, found in watches.items():
+        for text_line in flicker.watch_lines(name, found):
             log(text_line)
     cpu = watch.cpu.result() if watch.cpu else None
     sched = census_result(run_dir, harness, cpu, log) if watch.census else None
@@ -654,6 +659,8 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         line += f" ({collect.detectors_text(detected)})"
     if flicker.text(bursts):
         line += f" ({flicker.text(bursts)})"
+    if flicker.watch_text(watches):
+        line += f" ({flicker.watch_text(watches)})"
     if cpuload.text(cpu):
         line += f"; {cpuload.text(cpu)}"
     if sched_mod.text(sched):
@@ -678,6 +685,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         "graph_frames": collect.graph_frames(contract, collect.final_status(run_dir, status)),
         "shot_refs": refs,
         "flicker": bursts,
+        "flicker_watch": watches,
         "detectors": detected,
         "first_error": scan["first_error"] or (status or {}).get("last_error", ""),
         "fault": (status or {}).get("fault") or ({"address": fault} if fault else {}),

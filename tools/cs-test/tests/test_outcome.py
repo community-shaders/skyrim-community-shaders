@@ -123,3 +123,23 @@ def test_summary_line():
     assert frames_after(s) == 3
     line = summary_line("guest+quick", "", Final("passed", "", "game"), status("passed"), ["start"])
     assert line == "guest+quick: passed; shots: start"
+
+
+def test_interactive_run_ends_when_the_game_closes():
+    contract = dict(CONTRACT, steps=[{"at": "world-ready", "frames": 30, "do": "flicker-watch", "arg": "watch"}])
+    menu = status("main-menu")
+    world = dict(menu, phase="world", milestones={**menu["milestones"], "load-start": {"frame": 90}, "world-ready": {"frame": 100}})
+    harness = dict(HARNESS, timeout_s=50, stall_s=30, interactive=True)
+    # Past the timeout and with a status that stopped updating, the run goes on while the game runs.
+    obs = [(1, None, True)] + [(t, world, True) for t in range(5, 200, 5)]
+    assert feed(Watcher(contract, harness), obs) == (None, None)
+    t, final = feed(Watcher(contract, harness), obs + [(205, world, False)])
+    assert final.outcome == "passed" and "closed" in final.reason and t == 205
+
+
+def test_interactive_run_still_times_out_before_the_world():
+    menu = status("main-menu")
+    harness = dict(HARNESS, timeout_s=50, interactive=True)
+    contract = dict(CONTRACT, steps=[], expect={"reach": "", "shots": [], "no_log": []})
+    t, final = feed(Watcher(contract, harness), [(1, None, True)] + [(t, dict(menu, updated=str(t)), True) for t in range(5, 80, 5)])
+    assert final.outcome == "timeout"

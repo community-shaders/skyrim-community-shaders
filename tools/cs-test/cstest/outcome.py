@@ -86,7 +86,11 @@ class Watcher:
             if status.get("outcome"):
                 return Final(status["outcome"], status.get("reason", ""), "game")
 
-        if t > self.harness.get("timeout_s", 600):
+        # run.interactive: once the world is ready a person plays until they close the game.
+        playing = self.harness.get("interactive") and "world-ready" in ((status or {}).get("milestones") or {})
+        if playing and not game_running:
+            return Final("passed", f"the game was closed (run.interactive) at {self.where(status)}", "harness")
+        if t > self.harness.get("timeout_s", 600) and not playing:
             return Final("timeout", f"run.timeout_s {self.harness.get('timeout_s')} s ran out at {self.where(status)}", "harness")
         launch = timeouts.get("launch", 60)
         if not self.game_seen:
@@ -103,7 +107,7 @@ class Watcher:
             return None
 
         stall = self.harness.get("stall_s", 90)
-        if stall and t - self.last_update_at > stall:
+        if stall and not playing and t - self.last_update_at > stall:
             return Final("hang", f"the status file was not updated for {stall} s at {self.where(status)} (harness)", "harness")
 
         reached = status.get("milestones") or {}

@@ -1193,9 +1193,15 @@ bool ScreenshotFeature::CaptureInto(const std::shared_ptr<ScreenshotBurst::Burst
 		logger::error("Failed to acquire screenshot source texture ({}).", src.description);
 		return fail("no source");
 	}
-	// A burst keeps the source of its first frame: a frame from another (with or without the HUD) is skipped.
-	if (a_burst && a_burst->source != src.description)
-		return fail(fmt::format("source {}", src.description));
+	// A burst keeps the source of its first frame: a frame from another (with or without the HUD) is skipped. A watch follows the
+	// source and starts its window again.
+	if (a_burst && a_burst->source != src.description) {
+		if (!a_burst->watch)
+			return fail(fmt::format("source {}", src.description));
+		logger::info("[TEST] flicker watch {}: source {} (was {})", a_burst->directory.filename().string(), src.description, a_burst->source);
+		a_burst->source = src.description;
+		++a_burst->sourceChanges;
+	}
 	ID3D11Texture2D* sourceTexture = src.texture;
 
 	D3D11_TEXTURE2D_DESC srcDesc{};
@@ -1249,6 +1255,13 @@ bool ScreenshotFeature::CaptureInto(const std::shared_ptr<ScreenshotBurst::Burst
 		screenshot.burst = a_burst;
 		screenshot.burstFrame.index = a_burst->asked;
 		screenshot.burstFrame.timeMs = ScreenshotBurst::NowMs() - a_burst->startMs;
+		screenshot.burstFrame.sourceChanges = a_burst->sourceChanges;
+		if (a_burst->watch) {
+			const auto& camera = Snapshot::FrameCamera::Main();
+			const auto& eye = camera.GetCameraPosAdjust();
+			const auto& view = camera.GetCameraView();
+			screenshot.burstFrame.camera = { eye.x, eye.y, eye.z, view._11, view._12, view._13, view._21, view._22, view._23, view._31, view._32, view._33 };
+		}
 		// The render graph's commit sets the frame it copied; D3D11 copies this one.
 		screenshot.burstFrame.frame = { .present = globals::state->frameCount,
 			.renderFrame = render.frame,
@@ -1353,6 +1366,18 @@ void ScreenshotFeature::RequestBurst(std::filesystem::path a_directory, std::uin
 	scriptedInFlight.fetch_add(1, std::memory_order_acq_rel);
 }
 
+void ScreenshotFeature::RequestWatch(std::filesystem::path a_directory, float a_threshold, std::uint64_t a_minSnapshot)
+{
+	auto burst = std::make_shared<ScreenshotBurst::Burst>();
+	burst->directory = std::move(a_directory);
+	burst->png = false;
+	burst->watch = true;
+	burst->minSnapshot = a_minSnapshot;
+	burst->watchState.threshold = a_threshold;
+	std::lock_guard lock(requestedPathsMutex);
+	requestedPaths.push({ .path = burst->directory, .minSnapshot = a_minSnapshot, .burst = std::move(burst) });
+}
+
 void ScreenshotFeature::StepBurst()
 {
 	auto& burst = *activeBurst;
@@ -1365,7 +1390,7 @@ void ScreenshotFeature::StepBurst()
 		return;
 	// Every capture asked (a frame skipped for each that could not be taken, at most as many as the count): once each is handed to
 	// the lane, the lane writes the files after them. A capture the render graph lost is given up after 600 frames.
-	if (burst.asked == burst.count || burst.attempts >= 2 * burst.count) {
+	if (!burst.watch && (burst.asked == burst.count || burst.attempts >= 2 * burst.count)) {
 		if (burst.handed < burst.asked && ++burst.idle < 600)
 			return;
 		if (burst.handed < burst.asked)
@@ -1406,15 +1431,24 @@ void ScreenshotFeature::StepBurst()
 			std::ranges::nth_element(intervals, intervals.begin() + intervals.size() / 2);
 			burst.preFrameMs = intervals[intervals.size() / 2];
 		}
-		logger::info("[TEST] burst {}: {} frames from Present {} (snapshot {}, render frame {}), source {}, {:.2f} ms a frame before, {} frames waited for the readback ring",
-			burst.directory.filename().string(), burst.count, present, Snapshot::CurrentId(), Snapshot::Render().frame, burst.source, burst.preFrameMs, burst.waited);
+		if (burst.watch) {
+			logger::info("[TEST] flicker watch {}: every frame from Present {} (snapshot {}, render frame {}) until the game exits, source {}, threshold {:.1f}, {:.2f} ms a frame before",
+				burst.directory.filename().string(), present, Snapshot::CurrentId(), Snapshot::Render().frame, burst.source, burst.watchState.threshold, burst.preFrameMs);
+		} else {
+			logger::info("[TEST] burst {}: {} frames from Present {} (snapshot {}, render frame {}), source {}, {:.2f} ms a frame before, {} frames waited for the readback ring",
+				burst.directory.filename().string(), burst.count, present, Snapshot::CurrentId(), Snapshot::Render().frame, burst.source, burst.preFrameMs, burst.waited);
+		}
 	}
 	++burst.attempts;
 	std::string why;
-	if (CaptureInto(activeBurst, &why))
+	if (CaptureInto(activeBurst, &why)) {
 		++burst.asked;
-	else
-		burst.skipped.push_back({ present, std::move(why) });
+	} else {
+		++burst.skippedTotal;
+		// A watch lists its first skips only; it runs for as long as the game does.
+		if (!burst.watch || burst.skipped.size() < 1000)
+			burst.skipped.push_back({ present, std::move(why) });
+	}
 }
 
 void ScreenshotFeature::ProcessBurstEntry(PendingScreenshot& a_screenshot)
@@ -1427,6 +1461,10 @@ void ScreenshotFeature::ProcessBurstEntry(PendingScreenshot& a_screenshot)
 			logger::error("[TEST] burst {}: its files could not be written: {}", burst.directory.filename().string(), e.what());
 		}
 		scriptedInFlight.fetch_sub(1, std::memory_order_acq_rel);
+		return;
+	}
+	if (burst.watch) {
+		ProcessWatchFrame(a_screenshot);
 		return;
 	}
 	auto frame = std::move(a_screenshot.burstFrame);
@@ -1453,6 +1491,42 @@ void ScreenshotFeature::ProcessBurstEntry(PendingScreenshot& a_screenshot)
 	burst.width = a_screenshot.width;
 	burst.height = a_screenshot.height;
 	burst.frames.push_back(std::move(frame));
+}
+
+void ScreenshotFeature::ProcessWatchFrame(PendingScreenshot& a_screenshot)
+{
+	auto& burst = *a_screenshot.burst;
+	ScreenshotBurst::WatchFrame entry;
+	entry.frame = std::move(a_screenshot.burstFrame);
+	if (!a_screenshot.readback.data.empty()) {
+		const bool cropped = ORGScreenshot::Crop(a_screenshot.readback, a_screenshot.cropX, a_screenshot.cropY, a_screenshot.width, a_screenshot.height,
+			a_screenshot.format, a_screenshot.image);
+		a_screenshot.readback = {};
+		if (!cropped)
+			return;
+	}
+	{
+		DirectX::ScratchImage converted;
+		if (const auto* image = PrepareSdrImage(a_screenshot.image, converted))
+			entry.frame.grid = ScreenshotBurst::Grid(*image);
+	}
+	if (entry.frame.grid.empty())
+		return;
+	entry.image = std::make_shared<DirectX::ScratchImage>(std::move(a_screenshot.image));
+	burst.width = a_screenshot.width;
+	burst.height = a_screenshot.height;
+	const auto event = ScreenshotBurst::Observe(burst, std::move(entry));
+	if (!event)
+		return;
+	if (event->save) {
+		for (std::size_t i = 0; i < event->window.size(); ++i) {
+			const auto path = ScreenshotBurst::EventPng(burst, *event, i);
+			Util::FileHelpers::EnsureDirectoryExists(path.parent_path());
+			if (!SaveSdrScreenshot(*burst.watchState.window[event->window[i]].image, path, true))
+				logger::error("[TEST] flicker watch {}: {} could not be saved", burst.directory.filename().string(), path.filename().string());
+		}
+	}
+	ScreenshotBurst::RecordEvent(burst, *event);
 }
 #endif
 #undef I18N_KEY_PREFIX
