@@ -2594,6 +2594,11 @@ void VolumetricFire::FireCheck()
 	if (!tes)
 		return;
 	const auto start = std::chrono::steady_clock::now();
+	// the check's own cost is the time this thread ran in it: on a heavy list the thread is at times off the CPU for ~200 us
+	// inside the window (round 9e), which wall time would count as ours
+	ULONG64 cyclesStart = 0;
+	QueryThreadCycleTime(GetCurrentThread(), &cyclesStart);
+	const auto tscStart = __rdtsc();
 	auto consider = [&](RE::TESObjectREFR* a_ref) {
 		auto base = a_ref ? a_ref->GetBaseObject() : nullptr;
 		if (!base)
@@ -2657,11 +2662,15 @@ void VolumetricFire::FireCheck()
 			fireCheckCursor++;
 		}
 	}
+	ULONG64 cyclesEnd = 0;
+	QueryThreadCycleTime(GetCurrentThread(), &cyclesEnd);
+	const auto tscSpan = __rdtsc() - tscStart;
 	const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
-	if (us > fireCheckMaxUs * 1.25 && us > 50.0 && fireCheckLines < 10) {
-		fireCheckMaxUs = us;
+	const double runningUs = tscSpan ? us * (std::min)(1.0, static_cast<double>(cyclesEnd - cyclesStart) / static_cast<double>(tscSpan)) : us;
+	if (runningUs > fireCheckMaxUs * 1.25 && runningUs > 50.0 && fireCheckLines < 10) {
+		fireCheckMaxUs = runningUs;
 		fireCheckLines++;
-		logger::info("[VolumetricFire] fire check: {:.0f} us in one frame (the longest so far)", us);
+		logger::info("[VolumetricFire] fire check: {:.0f} us running in one frame (the longest so far; {:.0f} us on the clock)", runningUs, us);
 	}
 }
 
