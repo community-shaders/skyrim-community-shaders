@@ -460,9 +460,46 @@ namespace DCLF::SceneCapture
 	namespace
 	{
 		/**
+		 * @brief Whether a shape of the same actor carries RaceMenu's "SHAPEDATA" tag and draws from the same skin partition.
+		 * RaceMenu's overlays ("Body [Ovl0]" and the like) share the morphed shape's partition but carry no tag, and sit elsewhere in
+		 * the actor's 3D. The search climbs to the actor's root (its fade node) and walks below it.
+		 */
+		bool MorphedRelative(const RE::BSGeometry& a_geometry, const RE::NiSkinPartition& a_partition)
+		{
+			static const RE::BSFixedString marker{ "SHAPEDATA" };
+			RE::NiNode* root = a_geometry.parent;
+			for (std::uint32_t depth = 0; root && depth < 32 && !root->AsFadeNode() && root->parent; ++depth)
+				root = root->parent;
+			if (!root || !root->AsFadeNode())
+				return false;
+			constexpr std::uint32_t kMaxVisited = 4096;
+			std::uint32_t visited = 0;
+			std::vector<RE::NiAVObject*> stack{ root };
+			while (!stack.empty() && visited++ < kMaxVisited) {
+				auto* object = stack.back();
+				stack.pop_back();
+				if (auto* node = object->AsNode()) {
+					for (const auto& child : node->GetChildren())
+						if (child)
+							stack.push_back(child.get());
+				} else if (auto* geometry = object->AsGeometry(); geometry && geometry != &a_geometry) {
+					const auto* skin = geometry->GetGeometryRuntimeData().skinInstance.get();
+					if (skin && skin->skinPartition.get() == &a_partition && geometry->GetExtraData(marker))
+						return true;
+				}
+			}
+			static std::atomic<std::uint32_t> logged = 0;
+			if (logged.fetch_add(1, std::memory_order_relaxed) < 4)
+				logger::info("[DCLF] {}: a mappable skin partition {} with no RaceMenu-tagged shape of it under '{}'", a_geometry.name.c_str(),
+					static_cast<const void*>(&a_partition), root->name.c_str());
+			return false;
+		}
+
+		/**
 		 * @brief DCLF's DEFAULT-usage copy of a RaceMenu-morphed skin partition's vertices, or null.
 		 * RaceMenu's body morphs leave a partition on a DYNAMIC vertex buffer, which DXVK cannot import. Each morph writes a new partition
-		 * with its vertices in CPU data and tags the shape with "SHAPEDATA", so the vertices are fixed once stored and can be copied.
+		 * with its vertices in CPU data and tags the shape with "SHAPEDATA", so the vertices are fixed once stored and can be copied. Its
+		 * overlays share that partition untagged and draw from the same copy.
 		 */
 		ID3D11Buffer* MorphedPartitionCopy(const RE::BSGeometry& a_geometry, const RE::NiSkinPartition& a_partition, std::uint32_t a_index,
 			ID3D11Buffer* a_engine)
@@ -473,9 +510,6 @@ namespace DCLF::SceneCapture
 			D3D11_BUFFER_DESC desc{};
 			a_engine->GetDesc(&desc);
 			if (desc.Usage != D3D11_USAGE_DYNAMIC && !desc.CPUAccessFlags)
-				return nullptr;
-			static const RE::BSFixedString marker{ "SHAPEDATA" };
-			if (!const_cast<RE::BSGeometry&>(a_geometry).GetExtraData(marker))
 				return nullptr;
 			const std::uint32_t stride = (std::bit_cast<std::uint64_t>(shape->vertexDesc) & 0xFu) * 4u;
 			const std::uint64_t bytes = std::uint64_t(a_partition.vertexCount) * stride;
@@ -503,6 +537,10 @@ namespace DCLF::SceneCapture
 			std::scoped_lock guard(lock);
 			if (const auto it = copies.find(key); it != copies.end())
 				return it->second.get();
+			// A partition already copied was a tagged one, so its overlays reuse the copy without the search.
+			static const RE::BSFixedString marker{ "SHAPEDATA" };
+			if (!const_cast<RE::BSGeometry&>(a_geometry).GetExtraData(marker) && !MorphedRelative(a_geometry, a_partition))
+				return nullptr;
 			// Drop copies only the cache still holds before making a new one.
 			std::erase_if(copies, [](auto& a_entry) {
 				a_entry.second->AddRef();
