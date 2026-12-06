@@ -1152,7 +1152,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				technique = UtilityShaderDecl(flags) | static_cast<std::uint32_t>(SIE::ShaderCache::UtilityShaderFlags::LocalMapFogOfWar);
 			} else {
 				const auto type = static_cast<std::uint8_t>(a_geometry.GetType().underlying());
-				if (ShadowCasterReject(flags, type, blending, property->alpha, FrameGlobals::Current().shadowGlobal) != ShadowReject::None)
+				if (ShadowCasterReject(flags, type, blending, property->alpha) != ShadowReject::None)
 					return false;
 				technique = ShadowUtilityTechnique(flags, testing) | ShadowModeBits(a_view.renderMode);
 			}

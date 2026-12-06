@@ -594,6 +594,10 @@ void PhysicalSky::SetupVolumetricResources()
 	texLightningCubeHistory = createCube(kVolCubeSize, DXGI_FORMAT_R16G16_FLOAT, "PhysicalSky::LightningCubeHistory");
 	texLightningCubeLum = createCube(kVolCubeSize, DXGI_FORMAT_R16G16B16A16_FLOAT, "PhysicalSky::LightningCubeRadiance", ORGVolumetricClouds::kLightningReflectionId);
 	texVolCubeStormMotion = createCube(kVolCubeSize / 4u, DXGI_FORMAT_R16G16B16A16_FLOAT, "PhysicalSky::VolCubeStormMotion");
+	constexpr UINT kCubeTraceTexels = (kVolCubeSize / 4u) * (kVolCubeSize / 4u) * 6u;
+	cloudReflectionLower = eastl::make_unique<StructuredBuffer>(StructuredBufferDesc<CloudReflectionLayer>(kCubeTraceTexels, true, false),
+		kCubeTraceTexels, "PhysicalSky::CloudReflectionLower");
+	cloudReflectionLower->CreateUAV();
 	// In the graph modes the cloud client's first run clears them (ORGVolumetricClouds).
 	const bool graph = ORGVolumetricClouds::On();
 	if (!graph)
@@ -874,6 +878,7 @@ void PhysicalSky::CompileVolumetricShaders()
 		ShaderInfo{ &csCloudShadowMeanVolcanic, "Volumetrics.cs.hlsl", { { "VOLCANIC_STORMS_ONLY", "" } }, "buildCloudShadowMean" },
 		ShaderInfo{ &csCloudShadowMeanVoxel, "Volumetrics.cs.hlsl", { { "CLOUD_VOXELS", "" } }, "buildCloudShadowMean" },
 		ShaderInfo{ &csVolCubemap, "Volumetrics.cs.hlsl", { { "CLOUD_REFLECTION", "" } }, "renderCubemap" },
+		ShaderInfo{ &csVolCubemapUpper, "Volumetrics.cs.hlsl", { { "CLOUD_REFLECTION", "" } }, "renderCubemapUpper" },
 		ShaderInfo{ &csCloudCrossSection, "CloudCrossSection.cs.hlsl", {} },
 		ShaderInfo{ &csLightningQuery, "Volumetrics.cs.hlsl", { { "CLOUD_VOXELS", "" } }, "findLightningSource" },
 		ShaderInfo{ &csLightningComposite, "Volumetrics.cs.hlsl", { { "CLOUD_VOXELS", "" } }, "compositeLightning" },

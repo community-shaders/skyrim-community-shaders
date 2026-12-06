@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CloudCaptureWindow.h"
 #include "Features/CloudShadows/ORGCloudShadows.h"
 #include "Snapshot/FrameSnapshot.h"
 #include "Utils/Game.h"
@@ -91,12 +92,31 @@ public:
 
 	ID3D11BlendState* cloudShadowBlendState = nullptr;
 
+	/** @brief Faces the reflections camera captures per frame and frames per full cube. */
+	static constexpr uint32_t kCaptureFacesPerFrame = 2;
+	static constexpr uint32_t kCaptureFramesPerCube = 6 / kCaptureFacesPerFrame;
+
+	/** @brief The occlusion is bound at t25 only while this reports it current, on the CaptureFrame clock. */
+	CloudCaptureWindow captureWindow{ .framesPerCube = kCaptureFramesPerCube };
+
+	/**
+	 * @brief The capture window's clock: render frames that adopted a new snapshot. A repeated render draws no faces, so it is
+	 * not a gap. Render thread.
+	 */
+	uint32_t CaptureFrame();
+	/** @brief Whether the occlusion holds a full cube of the current sky (captureWindow on the CaptureFrame clock). Render thread. */
+	bool OcclusionCurrent() { return captureWindow.IsCurrent(CaptureFrame()); }
+	/** @brief Set when a face of the layer chain was written since the occlusion was last copied for binding. */
+	bool occlusionChanged = true;
+
 public:
 	using LayerOpPoint = ORGCloudShadows::LayerOpPoint;
 
 private:
 	Util::FrameChecker frameChecker;
 	Util::FrameChecker frame_checker[6];
+	uint32_t captureFrame = 0;
+	uint64_t captureFrameRender = UINT64_MAX;
 
 	/** @brief Face a_face of layer a_layer cleared: queued for a_point's anchor, else (point D3D11, or outside graph mode) on D3D11 after what is queued. */
 	void ClearLayerFace(int a_layer, int a_face, LayerOpPoint a_point);
@@ -104,6 +124,8 @@ private:
 	void CopyLayerFace(int a_to, int a_from, int a_face, LayerOpPoint a_point);
 	/** @brief Before a D3D11 use of the layers: what the graph has queued, done on D3D11 first. */
 	void FlushQueuedLayerOps();
+	/** @brief Binds the occlusion at t25 for pixel and compute shaders, or null when it is not current. */
+	void BindOcclusion();
 
 public:
 	/** @brief Creates cubemap textures, SRVs, RTVs, and blend state for cloud shadow rendering. */
@@ -144,9 +166,9 @@ public:
 	/** @brief The same from a sky object's type and its geometry, used only as a key (DCLF's native sky reads captured values). */
 	void ModifySky(std::uint32_t a_skyObjectType, const void* a_geometry, bool a_reflectionFace);
 
-	/** @brief Copies the cloud occlusion cubemap and binds it as a shader resource for the reflections prepass. */
+	/** @brief Copies the cloud occlusion cubemap and binds it for the reflections prepass while a capture is current. */
 	virtual void ReflectionsPrepass() override;
-	/** @brief Binds the cloud occlusion cubemap as a shader resource for the early prepass. */
+	/** @brief Completes the captured faces and binds the cloud occlusion for this frame's draws while a capture is current. */
 	virtual void EarlyPrepass() override;
 
 	/**

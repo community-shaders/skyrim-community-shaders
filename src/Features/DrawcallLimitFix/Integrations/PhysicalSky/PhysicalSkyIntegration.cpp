@@ -195,14 +195,41 @@ namespace DCLF::Integrations::PhysicalSky
 			}
 			return true;
 		}
+
+		/** @brief The view medium's cloud depth into medium[3], as DCLF's frame texture at t105 picks it. */
+		bool ResolveCloudDepth(OrgHandles& a_out, std::vector<std::shared_ptr<const void>>& a_owners, const ReadPublished& a_read, std::string& a_why)
+		{
+			const auto tag = GpuTextures::Tag(GpuTextures::Source::FamilyHeader, 4 + static_cast<std::uint32_t>(kOrgTextureRegisters.size()));
+			auto* view = static_cast<ID3D11ShaderResourceView*>(PhysSkyMediumCloudDepthView());
+			Family::Header header;
+			GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
+			if (Family::ResolveHeaderView(view, PhysSkyKind::Texture2D, tag, header, a_owners, &failure) != Family::HeaderResult::Ok) {
+				a_why = std::format("Physical Sky's t{} cannot be read: {}", kMediumCloudDepthRegister,
+					GpuTextures::DescribeFailure(view, kMediumCloudDepthRegister, failure));
+				return false;
+			}
+			a_out.medium[3] = header.index;
+			if (header.publishedId.empty())
+				return true;
+			std::string why;
+			if (!a_read(header.publishedId, a_out.medium[3], why)) {
+				a_why = std::format("Physical Sky's t{} holds '{}': {}", kMediumCloudDepthRegister, header.publishedId, why);
+				return false;
+			}
+			return true;
+		}
 	}
 
-	bool ResolveOrgHandles(OrgHandles& a_out, std::vector<std::shared_ptr<const void>>& a_owners, const ReadPublished& a_read, std::string& a_why, bool a_faces)
+	bool ResolveOrgHandles(OrgHandles& a_out, std::vector<std::shared_ptr<const void>>& a_owners, const ReadPublished& a_read, std::string& a_why, bool a_faces,
+		bool a_cloudDepth)
 	{
 		a_out = {};
+		// The medium is Atmosphere and Fog's, which height fog alone can run, so it is resolved without Physical Sky too.
+		if (!ResolveMedium(a_out, a_owners, a_read, a_why, a_faces))
+			return false;
 		if (!globals::features::physicalSky.loaded)
 			return true;
-		if (!ResolveMedium(a_out, a_owners, a_read, a_why, a_faces))
+		if (a_cloudDepth && !ResolveCloudDepth(a_out, a_owners, a_read, a_why))
 			return false;
 		for (std::size_t i = 0; i < kOrgTextureRegisters.size(); ++i) {
 			const std::uint32_t r = kOrgTextureRegisters[i];

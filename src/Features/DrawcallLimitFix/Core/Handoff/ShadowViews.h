@@ -38,9 +38,8 @@ namespace DCLF
 		// A decal (kDecal 26, kDynamicDecal 27) outside the one exception: kZBufferWrite (32), bit 18 and alpha blending.
 		// The sun's and spot lights' accumulators drop it in FUN_1414b2a60 before asking for a pass.
 		DecalNoZWrite,
-		NoCastShadows,  // kCastShadows clear while the shadow global demands it
-		// kCastShadows clear while the shadow global is 2. The engine gives it a pass only in the volumetric lighting copy, never the
-		// sun's cascades (batch group 15, hint 8). DCLF draws it in the copy's views alone.
+		NoCastShadows,  // kCastShadows clear. ShadowCasterFlagFix keeps it out of every shadow map
+		// A caster drawn only in the volumetric lighting copy. ShadowCasterReject no longer returns it, since ShadowCasterFlagFix drops non-casters.
 		VolumetricOnly,
 		// A DecalNoZWrite decal without bit 18. By FUN_1414b2a60 a paraboloid light would cast it, but it was never seen to.
 		// Features/Shadows/Local reports one if a scene ever registers it.
@@ -95,9 +94,9 @@ namespace DCLF
 	ShadowReject ShadowCasterReject(const SceneCapture::LeafView& a_leaf);
 	/**
 	 * @brief ShadowCasterReject from the inputs it reads: the Lighting property's flags, the geometry type, whether it alpha blends,
-	 * the material's alpha and the frame's shadow global. Never NotLighting.
+	 * and the material's alpha. Never NotLighting.
 	 */
-	ShadowReject ShadowCasterReject(std::uint64_t a_flags, std::uint8_t a_type, bool a_blended, float a_materialAlpha, std::uint8_t a_shadowGlobal);
+	ShadowReject ShadowCasterReject(std::uint64_t a_flags, std::uint8_t a_type, bool a_blended, float a_materialAlpha);
 	/**
 	 * @brief Whether a Lighting property's own flags give it no shadow pass in any view, whatever the frame.
 	 * Its entry can leave every shadow cull, since DCLF writes the activeLightMask bits it still needs.

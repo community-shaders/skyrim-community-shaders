@@ -9,7 +9,9 @@ struct PhysSkyOrgHandles
 {
 	uint4 Textures[4];  // t61, t62, t63, t64, t66, t67, t69, t106, t109, t110, t111, t112, t113, t114, t115, unused
 	uint4 Samplers;     // SampTr, SampSv, unused, unused
-	uint4 Medium;       // Atmosphere and Fog's luminance, transmittance and parameters (Common/ViewAtmosphere.hlsli), unused
+	// Atmosphere and Fog's luminance, transmittance and parameters (Common/ViewAtmosphere.hlsli), then the view medium's cloud depth
+	// (Common/ViewMedium.hlsli), which only the water family fills.
+	uint4 Medium;
 };
 
 #if defined(CS_ORG_BINDLESS)
@@ -37,7 +39,8 @@ struct PhysSkyOrgHandles
 		static uint OrgHandle_SampSv = H.Samplers.y;                   \
 		static uint OrgHandle_ViewAtmosphereLuminance = H.Medium.x;    \
 		static uint OrgHandle_ViewAtmosphereTransmittance = H.Medium.y; \
-		static uint OrgHandle_ViewAtmosphereData = H.Medium.z;
+		static uint OrgHandle_ViewAtmosphereData = H.Medium.z;         \
+		static uint OrgHandle_TexMediumCloudDepth = H.Medium.w;
 #endif
 
 #endif  // __PHYSICAL_SKY_ORG_HANDLES_DEPENDENCY_HLSL__

@@ -65,7 +65,7 @@ struct ORGCloudShadows::Impl
 	UINT height = 0;
 	UINT mips = 0;
 
-	// Render thread. Set by ReflectionsPrepass, cleared by the next commit.
+	// Render thread. Set by ReflectionsPrepass for a copy, cleared by the next commit.
 	bool pending = false;
 
 	std::uint32_t Entry(std::uint32_t a_face, std::uint32_t a_mip) const { return a_face * mips + a_mip; }
@@ -157,7 +157,7 @@ namespace
 		return s_client;
 	}
 
-	/** @brief Copies every face and mip on the run after the frame's first reflections prepass. */
+	/** @brief Copies every face and mip on the run after the frame's first reflections prepass, when it asked for a copy. */
 	void Commit(Impl& a_impl)
 	{
 		if (!std::exchange(a_impl.pending, false))
@@ -302,7 +302,7 @@ bool ORGCloudShadows::Setup()
 				.make = [next]() -> std::shared_ptr<org::RenderPass> { return std::make_shared<OcclusionCopyPass>(next); } });
 			a_client.registerResources = [next](org::RenderGraph& a_graph) { next->occlusion->Register(a_graph); };
 			a_client.commit = [next](const FrameAnchors::Point&) { Commit(*next); };
-			// The anchor runs at every cubemap render, but only the run after the frame's first reflections prepass copies, as on D3D11.
+			// The anchor runs at every cubemap render. Only the run after the frame's first reflections prepass copies, and only when it asked.
 			a_client.active = [next] { return next->pending; };
 			a_client.gates = { next->gate };
 			return true;
@@ -316,14 +316,14 @@ bool ORGCloudShadows::Setup()
 	return true;
 }
 
-bool ORGCloudShadows::QueueOcclusionCopy()
+bool ORGCloudShadows::QueueOcclusionCopy(bool a_copy)
 {
 	if (!IsActive()) {
 		if (On())
 			Fatal("an occlusion copy was asked for before setup");
 		return false;
 	}
-	impl->pending = true;
+	impl->pending = impl->pending || a_copy;
 	return true;
 }
 

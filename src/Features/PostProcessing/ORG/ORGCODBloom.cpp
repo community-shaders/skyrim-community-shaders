@@ -34,9 +34,9 @@ namespace ORGPostChain
 			void Commit(const CommitContext& a_commit, PostProcessFeature& a_feature) override
 			{
 				const auto& bloom = static_cast<CODBloom&>(a_feature);
-				a_commit.Write(constants[0], bloom.Constants(0));
+				a_commit.Write(constants[0], bloom.Constants(0, builtMips));
 				for (int i = builtMips - 2; i >= 1; --i)
-					a_commit.Write(constants[static_cast<std::size_t>(i)], bloom.Constants(i));
+					a_commit.Write(constants[static_cast<std::size_t>(i)], bloom.Constants(i, builtMips));
 			}
 
 			std::array<LatchRegion<CODBloom::BloomCB>, kMips> constants{};
@@ -84,12 +84,19 @@ namespace ORGPostChain
 				}
 				// Key's one word. Zero before the variable has a value (no graph) builds every mip.
 				const auto keyMips = a_key.empty() ? 0u : static_cast<std::uint32_t>(a_key[0]);
-				const int mips = keyMips >= 2 && keyMips <= kMips ? static_cast<int>(keyMips) : static_cast<int>(kMips);
+				// A minimized window shrinks kMAIN_COPY below kMips levels.
+				const auto& shape = a_builder.GetShape();
+				const auto chainMips = Util::MipChainLength(shape.width, shape.height, kMips);
+				if (chainMips < 2) {
+					a_builder.Fail("its target is too small for a mip chain");
+					return nullptr;
+				}
+				const int mips = static_cast<int>(std::min(keyMips >= 2 && keyMips <= kMips ? keyMips : kMips, chainMips));
 
-				// kMAIN_COPY's size and format, the whole mip chain.
-				const auto format = a_builder.GetShape().mainCopyFormat;
+				// kMAIN_COPY's size and format, the mips that size holds.
+				const auto format = shape.mainCopyFormat;
 				auto [threshold, downsampleFirst, downsample, upsample] = LoadPrograms(a_builder);
-				auto image = a_builder.CreateMipChain("PostProcessing::CODBloom::Bloom", format, D3D11_BIND_RENDER_TARGET, kMips);
+				auto image = a_builder.CreateMipChain("PostProcessing::CODBloom::Bloom", format, D3D11_BIND_RENDER_TARGET, chainMips);
 				if (a_builder.Failed())
 					return nullptr;
 

@@ -514,6 +514,7 @@ void PhysicalSky::SetupResources()
 		tex2dDesc.Height = kMsLutH;
 
 		makeLut2D(texMsLut, Lut::Multiscatter);
+		atmosphereLutCache.Invalidate();
 
 		tex2dDesc.Width = kSvLutW;
 		tex2dDesc.Height = kSvLutH;
@@ -630,6 +631,7 @@ void PhysicalSky::UpdateShaders()
 		shaders.Cancel();
 		baseShadersQueued = volumetricShadersQueued = false;
 		diskPhaseValid = false;
+		atmosphereLutCache.Invalidate();
 	}
 	shaders.Publish();
 	if (!baseShadersQueued) {
@@ -689,14 +691,14 @@ bool PhysicalSky::ShadersOK()
 	const bool d3d11Programs = graphClouds ||
 	                           (vsCloudBoundary && psCloudBoundary && csCloudHeightBounds && csCloudHeightBoundsReduce &&
 								   csVolMainView && csUpperView && csUpperSunDepth && csVolMainWithoutStorm && csVolMainSingleVolcanic && csStormTiles &&
-								   csVolCubeReproject && csVolShadowVolume && csVolShadowResample && csCloudShadowMean && csCloudShadowMeanVolcanic && csVolCubemap &&
+								   csVolCubeReproject && csVolShadowVolume && csVolShadowResample && csCloudShadowMean && csCloudShadowMeanVolcanic && csVolCubemap && csVolCubemapUpper &&
 								   csVolAmbientSH && csCloudAmbientReduce);
 	bool volumetricShadersOk = !VolumetricCloudsEnabled() ||
 	                           (d3d11Programs && ambientShadersOk && reconstructionShadersOk && texCloudBoundary && cloudBoundaryCB && cloudBoundaryIndices && cloudBoundaryBlend && cloudBoundaryRasterizer && cloudBoundaryDepth &&
 								   texCloudHeightBounds && texCloudHeightBoundsTiles && texCloudWeatherBounds && cloudAmbientVolumeCB &&
 								   // The graph declares the ambient transport volumes, which it makes at setup (EnsureCloudAmbientTransportResources).
 								   (!graphClouds || texCloudAmbientSweep) &&
-								   texShadowVolumeHistory &&
+								   texShadowVolumeHistory && cloudReflectionLower &&
 								   texUpperSunDepth && texStormTiles && texShadowVolumeRaw && texCloudShadowMean && texVolCloudAmbientSH && texCloudAmbientPartial &&
 								   texVolTr && texVolLum && texVolAux && texVolLowTr && texVolLowLum && texVolLowAux &&
 								   texVolFilteredTr && texVolFilteredLum && texVolFilteredAux &&
@@ -828,16 +830,19 @@ void PhysicalSky::Reset()
 
 	auto& linearLighting = globals::features::linearLighting;
 
+	// Sky Sync's results for this snapshot (its update runs game-side, in Sky::Update).
+	const auto* skyFrame = Snapshot::CurrentBlock<SkySync::Block>();
+	const SkySync::Block skyBlock = skyFrame ? *skyFrame : SkySync::Block{};
 	// What the sky needs besides its toggle, for Atmosphere and Fog's composite (RendersWhenEnabled).
 	const bool usable = loaded && !globals::features::effects11.OwnsFeature(E11Handoff::Feature::PhysicalSky) && ShadersOK() && skySync.loaded &&
-	                    skySync.settings.Enabled;
+	                    skySync.settings.Enabled && skyBlock.active;
 	bool allGood = IsActive() && usable;
 
 	// check worldspace
 	bool worldspaceEnabled = false;
 	bool inInterior = false;
-	// No sky before the first snapshot, as in the main and loading menus.
-	bool inMainLoadingMenu = !frame || snapshot->menus.main || snapshot->menus.loading;
+	// No sky before the first snapshot, as in the main and loading menus and on a flat world map.
+	bool menuArtOpen = !frame || snapshot->menus.main || snapshot->menus.loading || (snapshot->menus.map && globals::state->flatWorldMapLoaded);
 
 	std::map<std::string, WorldspaceInfo>::const_iterator worldspaceIt = settings.worldspaceWhitelist.end();
 	float zBottom = settings.fallbackZBottom;
@@ -849,7 +854,7 @@ void PhysicalSky::Reset()
 			zBottom = worldspaceIt->second.zBottom;
 	}
 	bool allowForcedInterior = inInterior && settings.forceEnableAllInteriorCells;
-	const bool here = (worldspaceEnabled || settings.enableAllExteriorCells || allowForcedInterior) && (!inInterior || allowForcedInterior) && !inMainLoadingMenu;
+	const bool here = (worldspaceEnabled || settings.enableAllExteriorCells || allowForcedInterior) && (!inInterior || allowForcedInterior) && !menuArtOpen;
 	allGood &= here;
 	rendersWhenEnabled = usable && here;
 
@@ -867,9 +872,7 @@ void PhysicalSky::Reset()
 	float2 dynres = Util::ConvertToDynamic(res);
 	dynres = { floor(dynres.x), floor(dynres.y) };
 
-	// Sky Sync's results for this snapshot (its update runs game-side, in Sky::Update).
-	const auto* skyFrame = Snapshot::CurrentBlock<SkySync::Block>();
-	const SkySync::Block skyBlock = skyFrame ? *skyFrame : SkySync::Block{};
+	// World-space directions, as Sky Sync's capture computed them.
 	auto sunDir = skyBlock.rawDirections[static_cast<int>(SkySync::Caster::Sun)];
 	auto masserDir = skyBlock.rawDirections[static_cast<int>(SkySync::Caster::Masser)];
 	auto secundaDir = skyBlock.rawDirections[static_cast<int>(SkySync::Caster::Secunda)];
@@ -892,6 +895,12 @@ void PhysicalSky::Reset()
 	// The moons' textures from the snapshot: the capture reads the sky, the measurement runs here.
 	for (std::size_t moon = 0; moon < moonPhotometry.size(); ++moon)
 		UpdateMoonPhotometry(moonPhotometry[moon], frame ? frame->moonBoundTexture[moon] : std::string{}, frame ? frame->moonFullTexture[moon] : std::string{}, linearLightingActive);
+	// Moonlight never drops below Sky Sync's New Moon Intensity, as the vanilla moonlight it replaces does.
+	// A moon with no direction this frame (hidden) lights nothing.
+	const float newMoonIntensity = skySync.settings.NewMoonIntensity.Adopted();
+	const float newMoonFloor = std::isfinite(newMoonIntensity) ? std::clamp(newMoonIntensity, 0.f, 1.f) : 0.f;
+	const float3 masserLight = sRGBToWorkingGamut(settings.masserColor) * std::max(moonPhotometry[0].phase, newMoonFloor);
+	const float3 secundaLight = sRGBToWorkingGamut(settings.secundaColor) * std::max(moonPhotometry[1].phase, newMoonFloor);
 
 	if (cbData.zBottom != zBottom)
 		cloudAmbientValid = false;
@@ -905,10 +914,10 @@ void PhysicalSky::Reset()
 		.trMix = settings.trMix,
 		.masserDir = { masserDir.x, masserDir.y, masserDir.z },
 		.apLumMix = settings.apLumMix,
-		.masserColor = sRGBToWorkingGamut(settings.masserColor) * moonPhotometry[0].phase,
+		.masserColor = masserDir.SqrLength() > 0.f ? masserLight : float3(0.f),
 		.apTrMix = settings.apTrMix,
 		.secundaDir = { secundaDir.x, secundaDir.y, secundaDir.z },
-		.secundaColor = sRGBToWorkingGamut(settings.secundaColor) * moonPhotometry[1].phase,
+		.secundaColor = secundaDir.SqrLength() > 0.f ? secundaLight : float3(0.f),
 		.enabled = allGood,
 		.vanillaMix = settings.vanillaMix,
 		.zBottom = zBottom,
@@ -962,10 +971,11 @@ void PhysicalSky::Reset()
 			color /= pbrCompensationMult;
 			return RE::NiColor(color.x, color.y, color.z);
 		};
+		// Sky Sync fades between bodies by their own visibility, so a hidden moon keeps its colour here
 		lightColors = std::array{
 			LightConvFn(cbData.sunlightColor),
-			LightConvFn(cbData.masserColor),
-			LightConvFn(cbData.secundaColor)
+			LightConvFn(masserLight),
+			LightConvFn(secundaLight)
 		};
 	}
 
@@ -1295,28 +1305,34 @@ void PhysicalSky::GenerateLuts()
 		/* ---- DISPATCH ---- */
 		context->CSSetSamplers(0, (int)samplers.size(), samplers.data());
 
-		// -> transmittance
-		uav = texTrLut->uav.get();
-		context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
-		context->CSSetShader(csTrLutGen.get(), nullptr, 0);
-		globals::profiler->BeginPass("PhysicalSky::TransmittanceLut");
-		context->Dispatch((kTrLutW + 7) >> 3, (kTrLutH + 7) >> 3, 1);
-		globals::profiler->EndPass();
+		if (atmosphereLutCache.Update(PhysicalSkyLut::MakeAtmosphereLutKey(cbData))) {
+			// Cached LUTs never self-heal, so bind the constants instead of relying on an earlier pass.
+			ID3D11Buffer* sharedBuffers[2]{ state->sharedDataCB->CB(), state->featureDataCB->CB() };
+			context->CSSetConstantBuffers(5, 2, sharedBuffers);
 
-		// -> multiscatter
-		uav = texMsLut->uav.get();
-		srvs.at(0) = texTrLut->srv.get();
-		context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
-		context->CSSetShaderResources(0, (int)srvs.size(), srvs.data());
-		context->CSSetShader(csMsLutGen.get(), nullptr, 0);
-		globals::profiler->BeginPass("PhysicalSky::MultiscatterLut");
-		// Each group integrates sixteen directions for four LUT texels.
-		context->Dispatch((kMsLutW + 1) >> 1, (kMsLutH + 1) >> 1, 1);
-		globals::profiler->EndPass();
+			// -> transmittance
+			uav = texTrLut->uav.get();
+			context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+			context->CSSetShader(csTrLutGen.get(), nullptr, 0);
+			globals::profiler->BeginPass("PhysicalSky::TransmittanceLut");
+			context->Dispatch((kTrLutW + 7) >> 3, (kTrLutH + 7) >> 3, 1);
+			globals::profiler->EndPass();
+
+			// -> multiscatter
+			uav = texMsLut->uav.get();
+			srvs.at(0) = texTrLut->srv.get();
+			context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+			context->CSSetShaderResources(0, (int)srvs.size(), srvs.data());
+			context->CSSetShader(csMsLutGen.get(), nullptr, 0);
+			globals::profiler->BeginPass("PhysicalSky::MultiscatterLut");
+			// Each group integrates sixteen directions for four LUT texels.
+			context->Dispatch((kMsLutW + 1) >> 1, (kMsLutH + 1) >> 1, 1);
+			globals::profiler->EndPass();
+		}
 
 		// -> sky-view
 		uav = texSvLut->uav.get();
-		srvs.at(1) = texMsLut->srv.get();
+		srvs = { texTrLut->srv.get(), texMsLut->srv.get() };
 		context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
 		context->CSSetShaderResources(0, (int)srvs.size(), srvs.data());
 		context->CSSetShader(csSvLutGen.get(), nullptr, 0);

@@ -138,4 +138,5 @@
 	X(RWLightningColor) \
 	X(RWLightningCubeColor) \
 	X(RWCloudShadowMean) \
-	X(TexShadowVolumeHistory)
+	X(TexShadowVolumeHistory) \
+	X(RWCloudReflectionLower)

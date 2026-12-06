@@ -415,7 +415,7 @@ static bool LoadEntryFromJson(const nlohmann::json& item, SceneSettingsManager::
 void SceneSettingsManager::LoadAllUserSettings()
 {
 	auto path = GetUserSettingsFilePath();
-	logger::info("[SceneSettings] Loading user settings from: {}", path.string());
+	logger::info("[SceneSettings] Loading user settings from: {}", Util::PathHelpers::ToUtf8(path));
 	for (auto type : { SceneType::InteriorOnly, SceneType::TimeOfDay })
 		EraseUserEntries(entries[type]);
 	unresolvedUserEntries[SceneType::InteriorOnly].clear();
@@ -435,7 +435,7 @@ void SceneSettingsManager::LoadAllUserSettings()
 		if (ec)
 			logger::error("[SceneSettings] Could not inspect SceneManager.json: {}", ec.message());
 		else
-			logger::info("[SceneSettings] SceneManager.json not found at {}", path.string());
+			logger::info("[SceneSettings] SceneManager.json not found at {}", Util::PathHelpers::ToUtf8(path));
 		return;
 	}
 

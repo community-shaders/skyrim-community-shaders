@@ -7,6 +7,7 @@
 #include "I18n/I18n.h"
 #include "RenderGraph/FrameClock.h"
 #include "State.h"
+#include "Utils/GameThread.h"
 
 #include <cmath>
 #include <numbers>
@@ -33,7 +34,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	CurtainSize,
 	FringeColor,
 	BodyColor,
-	CrownColor)
+	CrownColor,
+	DisabledWorldspaces)
 
 namespace
 {
@@ -261,7 +263,29 @@ void ProceduralAurora::DrawSettings()
 			ImGui::SliderFloat(T(TKEY("great_storm_chance"), "Great Storm Chance"), &settings.GreatStormChance, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 			ImGui::SliderFloat(T(TKEY("color_variety"), "Random Preset Chance"), &settings.ColorVariety, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		}
+
+		if (ImGui::TreeNodeEx(T(TKEY("disabled_worldspaces"), "Disabled Worldspaces"), ImGuiTreeNodeFlags_None)) {
+			Util::TextUnformattedDisabled(T(TKEY("disabled_worldspaces_hint"), "No aurora here, so realms like Sovngarde keep their own sky."));
+
+			if (Util::WorldspaceListEditor(settings.DisabledWorldspaces))
+				PublishDisabledWorldspaces();
+
+			ImGui::TreePop();
+		}
 	}
+}
+
+bool ProceduralAurora::IsWorldspaceDisabled(const RE::TESWorldSpace* worldspace) const
+{
+	return Util::IsWorldspaceListed(gameDisabledWorldspaces, worldspace);
+}
+
+void ProceduralAurora::PublishDisabledWorldspaces()
+{
+	GameThread::Post("Procedural Aurora's disabled worldspaces", [this, list = settings.DisabledWorldspaces]() mutable {
+		gameDisabledWorldspaces = std::move(list);
+		realmListChanged = true;
+	});
 }
 
 ProceduralAurora::CommonBufferData ProceduralAurora::GetCommonBufferData()
@@ -280,7 +304,8 @@ ProceduralAurora::CommonBufferData ProceduralAurora::GetCommonBufferData()
 
 ProceduralAurora::CommonBufferData ProceduralAurora::PackCommonBufferData()
 {
-	if (!IsActive()) {
+	const Block* frame = Snapshot::CurrentBlock<Block>();
+	if (!IsActive() || (frame && frame->inOtherRealm)) {
 		auroraVisibility = 0.0f;
 		lastClockUpdate = {};
 		lastGameDays = -1.0;
@@ -324,7 +349,6 @@ ProceduralAurora::CommonBufferData ProceduralAurora::PackCommonBufferData()
 	data.RayDetail = settings.RayDetail;
 	data.Softness = settings.Softness;
 	// Ease toward the vanilla visibility so the aurora never pops; snap on the first frame and after time jumps
-	const Block* frame = Snapshot::CurrentBlock<Block>();
 	float vanilla = frame ? frame->vanillaVisibility : 0.0f;
 	if (!std::isfinite(vanilla) || vanilla < kMinVisibility)
 		vanilla = 0.0f;
@@ -370,13 +394,19 @@ void ProceduralAurora::Capture(Snapshot::Builder& a_builder)
 	const auto& aurora = globals::features::proceduralAurora;
 	if (!aurora.loaded)
 		return;
-	a_builder.Set(Block{ .vanillaVisibility = aurora.vanillaVisibility.load(std::memory_order_relaxed) });
+	a_builder.Set(Block{ .vanillaVisibility = aurora.vanillaVisibility.load(std::memory_order_relaxed), .inOtherRealm = aurora.inOtherRealm });
 }
 
 void ProceduralAurora::OnSkyUpdate(RE::Sky* a_sky)
 {
 	ZoneScoped;
-	const bool hideRibbons = IsActive();
+	const auto player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton());
+	const auto worldspace = player ? player->GetWorldspace() : nullptr;
+	if (worldspace != lastWorldspace || std::exchange(realmListChanged, false)) {
+		lastWorldspace = worldspace;
+		inOtherRealm = IsWorldspaceDisabled(worldspace);
+	}
+	const bool hideRibbons = IsActive() && !inOtherRealm;
 	if (!hideRibbons && !ribbonsCulled)
 		return;
 
@@ -466,6 +496,7 @@ void ProceduralAurora::LoadSettings(json& o_json)
 	for (const auto& [color, fallback] : colors)
 		for (size_t i = 0; i < color->size(); ++i)
 			sanitize((*color)[i], (*fallback)[i], 0.0f, 1.0f);
+	PublishDisabledWorldspaces();
 }
 
 void ProceduralAurora::SaveSettings(json& o_json)
@@ -476,6 +507,7 @@ void ProceduralAurora::SaveSettings(json& o_json)
 void ProceduralAurora::RestoreDefaultSettings()
 {
 	settings = {};
+	PublishDisabledWorldspaces();
 }
 
 #undef I18N_KEY_PREFIX

@@ -48,6 +48,7 @@
 #include "CSEditor/SceneManager/WeatherTransition.h"
 #include "Features/DrawcallLimitFix.h"
 #include "Features/Effects11.h"
+#include "Features/GrassLighting.h"
 #include "Features/GrassOptimizations.h"
 #include "Features/HDRDisplay.h"
 #include "Features/InteriorSun.h"
@@ -405,9 +406,8 @@ namespace GrassExtensions
 			state->SetGrassFlags(shaderProperty && shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kEffectLighting),
 				shaderProperty && shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kMenuScreen));
 
-			// Grass meshes are rooted at the model origin, so the model bound's center sits about halfway up the mesh.
 			const auto& bound = pass->geometry->GetModelData().modelBound;
-			state->permutationData.GrassCanopyHeight = bound.center.z > 1.0f ? 2.0f * bound.center.z : std::max(bound.center.z + bound.radius, 1.0f);
+			state->permutationData.GrassCanopyHeight = GrassLighting::GetCanopyHeight(bound.center.z, bound.radius);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -1240,7 +1240,7 @@ namespace Hooks
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
-	// Disable scene TAA for the duration of the menu interface render, then restore it.
+	// Upload per-frame shared data, then disable scene TAA for the duration of the menu interface render.
 	struct MenuManagerDrawInterfaceStart
 	{
 		static void thunk(int64_t a1)
@@ -1249,6 +1249,7 @@ namespace Hooks
 			if (RenderGraph::Engine::Scaleform::OwnsUiPoint())
 				return func(a1);
 			const bool temporal = Util::GetTemporal();
+			globals::state->UpdateSharedData(false);
 			Util::SetTemporal(false);
 			func(a1);
 			Util::SetTemporal(temporal);

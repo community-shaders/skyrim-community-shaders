@@ -417,6 +417,9 @@
         "DLC01FalmerValley": {
             "zBottom": 3000.0
         },
+        "DLC1HunterHQWorld": {
+            "zBottom": -14500.0
+        },
         "DLC2SolstheimWorld": {
             "zBottom": 256.0
         },

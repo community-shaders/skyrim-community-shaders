@@ -162,6 +162,16 @@ namespace RenderGraph::Engine::Native::WaterEffects
 			}
 		}
 
+		/** @brief CS's exterior reflection when the water update recorded no face (Water Reflection Cubemap Fix). Its faces are recorded too. */
+		void UpdateExterior(Work& a_work, const Snapshot::FrameSnapshot& a_snapshot)
+		{
+			if (!a_work.faces.empty())
+				return;
+			building = &a_work;
+			WaterReflectionCubemapFix::RenderExteriorCubemap(a_snapshot.menus.map);
+			building = nullptr;
+		}
+
 		// TESWaterSystem::RenderDisplacement and ImageSpaceEffectWaterDisplacement's Render (SE 0x141303da0, AE 0x1414ef370).
 
 		/** @brief The ripple queue arrays: current and previous positions (TESWaterSystem::AddRipple appends; the effect drains). */
@@ -566,6 +576,7 @@ namespace RenderGraph::Engine::Native::WaterEffects
 		Counts().updates.fetch_add(1, std::memory_order_relaxed);
 		// The early-out: the map menu is closed and the water is off (flag bit 11) or the interior has no water.
 		if (!Global<bool>(508354, 379982)) {
+			UpdateExterior(work, a_snapshot);
 			Push(std::move(work));
 			return;
 		}
@@ -605,6 +616,7 @@ namespace RenderGraph::Engine::Native::WaterEffects
 			state[0x219] = previous;
 			DrainFlowRing(work);
 		}
+		UpdateExterior(work, a_snapshot);
 		Push(std::move(work));
 	}
 

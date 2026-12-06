@@ -142,42 +142,8 @@ void SkySync::DrawSettings()
 	if (ImGui::TreeNodeEx(T(TKEY("disabled_worldspaces"), "Disabled Worldspaces"), ImGuiTreeNodeFlags_None)) {
 		Util::TextUnformattedDisabled(T(TKEY("disabled_worldspaces_hint"), "Sky Sync leaves lighting to vanilla in these worldspaces."));
 
-		auto& worldspaces = settings.DisabledWorldspaces;
-		std::optional<size_t> removed;
-		if (ImGui::BeginTable("##DisabledWorldspaces", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
-			ImGui::TableSetupColumn(T(TKEY("worldspace_editor_id"), "Worldspace Editor ID"), ImGuiTableColumnFlags_WidthStretch);
-			ImGui::TableSetupColumn("##Remove", ImGuiTableColumnFlags_WidthFixed);
-			ImGui::TableHeadersRow();
-			for (size_t i = 0; i < worldspaces.size(); ++i) {
-				// By index, since a hand-edited list may hold duplicates
-				ImGui::PushID(static_cast<int>(i));
-				ImGui::TableNextRow();
-				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(worldspaces[i].c_str());
-				ImGui::TableNextColumn();
-				if (ImGui::SmallButton("X"))
-					removed = i;
-				Util::AddTooltip(T(TKEY("remove_worldspace_tooltip"), "Remove from the list"));
-				ImGui::PopID();
-			}
-			ImGui::EndTable();
-		}
-		if (removed) {
-			worldspaces.erase(worldspaces.begin() + *removed);
+		if (Util::WorldspaceListEditor(settings.DisabledWorldspaces))
 			PublishDisabledWorldspaces();
-		}
-
-		const auto player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
-		const auto worldspace = player ? player->GetWorldspace() : nullptr;
-		const std::string editorID = worldspace && worldspace->GetFormEditorID() ? worldspace->GetFormEditorID() : "";
-		{
-			auto addGuard = Util::DisableGuard(editorID.empty() || IsWorldspaceDisabled(worldspaces, worldspace));
-			const auto addLabel = I18n::GetSingleton()->Format(TKEY("add_current_worldspace"), { { "name", editorID.empty() ? std::string("-") : editorID } }, "Add Current Worldspace ({name})");
-			if (Util::Button(addLabel.c_str())) {
-				worldspaces.push_back(editorID);
-				PublishDisabledWorldspaces();
-			}
-		}
 
 		ImGui::TreePop();
 	}
@@ -265,10 +231,11 @@ void SkySync::Capture(Snapshot::Builder& a_builder)
 	const auto* sky = CS_ENGINE_READ(Sky, CapturePoint, globals::game::sky);
 	Block block{};
 	for (std::size_t i = 0; i < BodyCount; ++i) {
-		block.rawDirections[i] = skySync.rawDirections[i];
+		block.rawDirections[i] = skySync.GetComputedDirection(sky, static_cast<Caster>(i));
 		block.directions[i] = skySync.GetCelestialDirection(sky, static_cast<Caster>(i));
 	}
-	block.blend = skySync.GetDirectionalLightBlend();
+	block.blend = skySync.GetDirectionalLightBlend(sky);
+	block.active = skySync.active;
 	a_builder.Set(block);
 }
 
@@ -289,7 +256,7 @@ void SkySync::DisableOnConflict(std::string_view conflictName)
 void SkySync::OnSkyUpdateColors(RE::Sky* sky)
 {
 	if (!settings.Enabled.Adopted() || !active || !sky) {
-		flashWeight = 0.0f;
+		directionalFlashActive = false;
 		return;
 	}
 
@@ -298,8 +265,7 @@ void SkySync::OnSkyUpdateColors(RE::Sky* sky)
 	const float flash = GetDirectionalFlash(sky);
 	const RE::NiColor flashLight{ std::min(flash, dirLight.red), std::min(flash, dirLight.green), std::min(flash, dirLight.blue) };
 	dirLight = (dirLight - flashLight) * GetLightFactor(settings.DimSunlightUnderHorizon.Adopted()) + flashLight;
-	const float totalLight = dirLight.red + dirLight.green + dirLight.blue;
-	flashWeight = totalLight > 0.0f ? (flashLight.red + flashLight.green + flashLight.blue) / totalLight : 0.0f;
+	directionalFlashActive = flashLight.red > 0.0f || flashLight.green > 0.0f || flashLight.blue > 0.0f;
 
 	if (gVolumetricLighting)
 		gVolumetricLighting->intensity *= GetLightFactor(settings.DimVolumetricLighting.Adopted());
@@ -721,9 +687,7 @@ void SkySync::ResetSkyRotation(const RE::Sky* sky)
 
 bool SkySync::IsWorldspaceDisabled(const std::vector<std::string>& a_list, const RE::TESWorldSpace* worldspace)
 {
-	const char* editorID = worldspace ? worldspace->GetFormEditorID() : nullptr;
-	// Editor IDs are case-insensitive in the engine
-	return editorID && std::ranges::any_of(a_list, [editorID](const std::string& listed) { return !_stricmp(listed.c_str(), editorID); });
+	return Util::IsWorldspaceListed(a_list, worldspace);
 }
 
 std::pair<float, float> SkySync::GetSunHorizonHours(const RE::TESClimate::Timing& timing) const
@@ -787,20 +751,26 @@ void SkySync::ProcessMoon(const RE::Sky* sky, const Caster type, RE::NiPoint3 di
 	intensities[idx] = color.w * GetHorizonDim(GetHeightAboveHorizon(dirs[idx]));
 }
 
-RE::NiPoint3 SkySync::GetCelestialDirection(const RE::Sky* sky, const Caster caster) const
+RE::NiPoint3 SkySync::GetComputedDirection(const RE::Sky* sky, const Caster caster) const
 {
 	const auto idx = static_cast<size_t>(caster);
 	assert(idx < std::size(rawDirections));
+	const auto& dir = rawDirections[idx];
+	return sky && sky->root ? sky->root->world.rotate * dir : dir;
+}
+
+RE::NiPoint3 SkySync::GetCelestialDirection(const RE::Sky* sky, const Caster caster) const
+{
 	if (!sky || !sky->root)
 		return ZenithDirection;
 
-	RE::NiPoint3 dir = rawDirections[idx];
-	if (dir.SqrLength() > 0.0f)
-		dir = sky->root->world.rotate * dir;
-	else if (caster == Caster::Sun)  // SetSunPosition writes only the local translate, so the world one may be stale
-		dir = sky->sun && sky->sun->root ? sky->sun->root->world.translate - sky->root->world.translate : RE::NiPoint3{};
-	else
-		dir = Util::Moon::GetDirection(caster == Caster::Masser ? sky->masser : sky->secunda);
+	RE::NiPoint3 dir = GetComputedDirection(sky, caster);
+	if (dir.SqrLength() <= 0.0f) {
+		if (caster == Caster::Sun)  // SetSunPosition writes only the local translate, so the world one may be stale
+			dir = sky->sun && sky->sun->root ? sky->sun->root->world.translate - sky->root->world.translate : RE::NiPoint3{};
+		else
+			dir = Util::Moon::GetDirection(caster == Caster::Masser ? sky->masser : sky->secunda);
+	}
 
 	if (dir.Unitize() <= FLT_EPSILON)
 		return ZenithDirection;
@@ -842,13 +812,13 @@ SkySync::Caster SkySync::GetMoonLightCaster(const RE::Sky* sky) const
 	}
 }
 
-SkySync::DirectionalLightBlend SkySync::GetDirectionalLightBlend() const
+SkySync::DirectionalLightBlend SkySync::GetDirectionalLightBlend(const RE::Sky* sky) const
 {
 	const auto [source, target] = active ? GetLightBodies() : std::pair{ Caster::Sun, Caster::Sun };
 	assert(source != Caster::Zenith && target != Caster::Zenith);
 	const float targetWeight = active ? 1.0f - shadowFader.sourceShare : 1.0f;
 	// A hidden moon has no direction, so the blend leans entirely on the other body
-	RE::NiPoint3 direction = rawDirections[static_cast<size_t>(source)] * (1.0f - targetWeight) + rawDirections[static_cast<size_t>(target)] * targetWeight;
+	RE::NiPoint3 direction = GetComputedDirection(sky, source) * (1.0f - targetWeight) + GetComputedDirection(sky, target) * targetWeight;
 	direction.Unitize();
 	return { source, target, targetWeight, direction, targetWeight < 0.5f ? source : target, std::abs(2.0f * targetWeight - 1.0f) };
 }
@@ -977,13 +947,11 @@ void SkySync::ShadowFader::Update(const RE::Sky* sky, RE::NiPoint3 dirs[], float
 
 void SkySync::ShadowFader::SetLighting(const RE::Sky* sky, RE::NiPoint3 dir)
 {
-	// Steer towards the strike for as long as the flash outshines the caster
-	if (const float flashWeight = globals::features::skySync.flashWeight; flashWeight > 0.0f) {
-		dir = dir + (ZenithDirection - dir) * flashWeight;
-		if (dir.Unitize() <= FLT_EPSILON)
-			dir = ZenithDirection;
-	}
-	ClampDirection(dir);
+	// Lightning strikes from overhead: hold the light there for the whole visible flash, not just while it outshines the caster
+	if (globals::features::skySync.directionalFlashActive)
+		dir = ZenithDirection;
+	else
+		ClampDirection(dir);
 
 	RE::NiMatrix3& m = sky->sun->light->local.rotate;
 	m.entry[0][0] = -dir.x;

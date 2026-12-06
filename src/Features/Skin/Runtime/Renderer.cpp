@@ -41,6 +41,7 @@ void Skin::SetupResources()
 	RestoreSampler();
 	detailSampler = nullptr;
 	PerGeometryCB = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<PerGeometryData>(), "Skin::PerGeometryCB");
+	perGeometryUploaded = false;
 	const auto sampler = DetailSamplerDesc();
 	DX::ThrowIfFailed(globals::d3d::device->CreateSamplerState(&sampler, detailSampler.put()));
 	Util::SetResourceName(detailSampler.get(), "Skin::DetailSampler");
@@ -572,7 +573,11 @@ void Skin::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 		data.skinPerGeometry = { *material.previewWetness, 0, 0, 0 };
 	pendingViews = std::move(material.views);
 	lastGeometryData = data;
-	PerGeometryCB->Update(data);
+	if (!perGeometryUploaded || std::memcmp(&data, &uploadedPerGeometryData, sizeof(data)) != 0) {
+		PerGeometryCB->Update(data);
+		uploadedPerGeometryData = data;
+		perGeometryUploaded = true;
+	}
 	ID3D11Buffer* buffer = PerGeometryCB->CB();
 	globals::d3d::context->PSSetConstantBuffers(7, 1, &buffer);
 }

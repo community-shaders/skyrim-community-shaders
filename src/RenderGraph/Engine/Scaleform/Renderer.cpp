@@ -21,6 +21,7 @@
 #include "Snapshot/Publication.h"
 #include "Snapshot/Retire.h"
 #include "Snapshot/UiCommandStream.h"
+#include "State.h"
 #include "Utils/Game.h"
 
 #include <algorithm>
@@ -2778,6 +2779,8 @@ namespace RenderGraph::Engine::Scaleform
 					globals::features::screenshotFeature.SnapshotCleanScene();
 					hdr.SetUIBuffer();
 				}
+				// Mirrors MenuManagerDrawInterfaceStart, which native skips.
+				globals::state->UpdateSharedData(false);
 				temporal = Util::GetTemporal();
 				Util::SetTemporal(false);
 			}

@@ -265,6 +265,7 @@ struct ORGPhysicalSky::Impl
 
 	// Render thread. Set at the feature's EarlyPrepass, taken by the next commit.
 	bool luts = false;
+	bool atmosphereLuts = false;  // transmittance and multiscatter, only when their constants changed
 	std::optional<std::array<float, 12>> diskPhase;
 
 	// The AP shadow (cs.physical-sky) and the AP composite (cs.physical-sky.composite). Empty programs mean neither is on the graph.
@@ -295,11 +296,14 @@ struct ORGPhysicalSky::Impl
 
 	void Commit()
 	{
-		if (std::exchange(luts, false))
-			for (std::uint32_t i = 0; i < kLutGenEntries; ++i) {
+		if (std::exchange(luts, false)) {
+			// Transmittance and multiscatter keep their last contents while the atmosphere constants stay the same.
+			const auto first = std::exchange(atmosphereLuts, false) ? 0u : static_cast<std::uint32_t>(Lut::SkyView);
+			for (std::uint32_t i = first; i < kLutGenEntries; ++i) {
 				const auto groups = LutGroups(static_cast<Lut>(i));
 				gate->OpenDispatch(i, groups[0], groups[1], groups[2]);
 			}
+		}
 		if (diskPhase) {
 			latch->Write(RenderGraph::RunGate::Current(), 0, std::as_bytes(std::span(*diskPhase)));
 			gate->OpenDispatch(kDiskPhaseEntry, (PhysicalSky::kDiskPhaseLutSize + 63u) / 64u, 3, 1);
@@ -483,7 +487,9 @@ struct ORGPhysicalSky::Impl
 			[weak](const bool&, FrameAnchors::ClientDesc& a_client) {
 				const auto state = weak.lock();
 				return state && state->MakeLutClient(a_client, state);
-			});
+			},
+			// A new registration has not written the cached LUTs yet.
+			[](const bool&) { globals::features::physicalSky.atmosphereLutCache.Invalidate(); });
 		if (!shadowFull || !applyAp)
 			return;
 		// While the sky is on, with what the last Prepass found.
@@ -721,6 +727,9 @@ bool ORGPhysicalSky::GenerateLuts(PhysicalSky& a_feature)
 	if (!IsActive())
 		return false;
 	impl->luts = true;
+	// The cache is shared with D3D11's GenerateLuts, since both write the same textures.
+	if (a_feature.atmosphereLutCache.Update(PhysicalSkyLut::MakeAtmosphereLutKey(a_feature.cbData)))
+		impl->atmosphereLuts = true;
 	// As UpdateDiskPhaseLut: only when the constants change. Kept until a run takes it.
 	const auto parameters = a_feature.DiskPhaseParameters();
 	if (!a_feature.diskPhaseValid || parameters != a_feature.diskPhaseParameters) {

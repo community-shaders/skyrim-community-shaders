@@ -45,9 +45,9 @@ struct CODBloom : public PostProcessFeature
 
 	/**
 	 * @brief The constants of one pass, for both paths: the threshold pass's (a_mip 0; the downsamples read none), or the
-	 * upsample's that accumulates into mip a_mip (1 to UsedMips() - 2).
+	 * upsample's that accumulates into mip a_mip (1 to a_usedMips - 2). a_usedMips is the chain's run mip count.
 	 */
-	BloomCB Constants(int a_mip) const;
+	BloomCB Constants(int a_mip, int a_usedMips) const;
 
 	/** @brief The mips the chain runs: one fewer when the last mip's blend leaves the result unchanged. */
 	int UsedMips() const;
@@ -58,6 +58,7 @@ struct CODBloom : public PostProcessFeature
 	winrt::com_ptr<ID3D11SamplerState> colorSampler = nullptr;
 
 	std::unique_ptr<Texture2D> texBloom = nullptr;
+	uint mipCount = s_BloomMips;
 	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, s_BloomMips> texBloomMipSRVs = { nullptr };
 	std::array<winrt::com_ptr<ID3D11RenderTargetView>, s_BloomMips> texBloomMipRTVs = { nullptr };
 
