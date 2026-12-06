@@ -2218,7 +2218,7 @@ void PhysicalSky::Reset()
 	const auto discRadiance = [&](const float3& lightColor, float diskRadius, const MoonPhotometry& photometry, bool matchLight) {
 		if (GetWorkingLuminance(photometry.fullMean) <= 0.f)
 			return float4(0.f, 0.f, 0.f, kDiscModeVanilla);
-		const float3 phasedLight = lightColor * photometry.phase;
+		const float3 phasedLight = lightColor * std::max(photometry.phase, newMoonFloor);
 		const float currentLuminance = GetWorkingLuminance(photometry.currentMean);
 		const float lightLuminance = GetWorkingLuminance(phasedLight);
 		// A blank phase texture draws nothing to scale, and a dark light leaves nothing to draw
