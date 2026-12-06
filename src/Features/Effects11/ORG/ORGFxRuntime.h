@@ -4,7 +4,10 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace RenderGraph::Engine
 {
@@ -23,8 +26,10 @@ namespace RenderGraph::Engine
 * versions switch in together, and the render thread never compiles. The tonemap's targets and FX11's compiled effects are not
 * frame variables: Prepare observes them and invalidates both keys when they change.
 * FX11 stays the value store, and the commit copies its variables' bytes into one latch region per pass.
-* A plan or build that fails is fatal. FX11 never draws the chain in graph mode: a frame without a held plan (no stage holds the
-* chain, or it lags behind a revision) draws the game's own tonemap, logged. A reload after the plan runs the plan's last values.
+* A .fx file the graph cannot run (no text, as an encrypted one; a parse, lowering or DXC failure) is skipped: the chain runs
+* without it, or not at all without enbeffect.fx, and GraphSkips lists it. Any other plan or build failure is fatal.
+* FX11 never draws the chain in graph mode: a frame without a held plan (no stage holds the chain, or it lags behind a
+* revision) draws the game's own tonemap, logged. A reload after the plan runs the plan's last values.
 * Render thread, except the program builds. Free of ORG/Vulkan includes.
 */
 class ORGFxRuntime : public RenderGraph::Port<ORGFxRuntime>
@@ -43,6 +48,9 @@ public:
 
 	/** @brief When true Effects11 skips FX11. In graph mode (IsActive) FX11 never runs, whatever this says. */
 	bool RanThisFrame() const;
+
+	/** @brief The .fx files the render graph skips since the last reload, with why: file name, then reason. Any thread. */
+	std::vector<std::pair<std::string, std::string>> GraphSkips() const;
 	~ORGFxRuntime();
 
 	struct Impl;

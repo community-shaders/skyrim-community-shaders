@@ -848,13 +848,26 @@ namespace
 		std::unordered_map<std::string, std::shared_ptr<const ComputeProgram>> compute;
 	};
 
-	/** @brief Every program built this session, by generation and key, so a plan builds only what is new. Any thread. */
+	/**
+	* @brief Every program built this session, by generation and key, so a plan builds only what is new, and the .fx files whose
+	* passes did not build (file name to DXC's reason). Any thread.
+	*/
 	struct ProgramStore
 	{
 		std::mutex mutex;
 		std::unordered_map<std::string, std::shared_ptr<const RasterProgram>> raster;
 		std::unordered_map<std::string, std::shared_ptr<const ComputeProgram>> compute;
+		std::unordered_map<std::string, std::string> failedEffects;
 	};
+
+	/** @brief The .fx file a program key names ("fx|<file>|..."); empty for CS's own programs. */
+	std::string_view EffectOfKey(std::string_view a_key)
+	{
+		if (!a_key.starts_with("fx|"))
+			return {};
+		const auto end = a_key.find('|', 3);
+		return end == std::string_view::npos ? std::string_view{} : a_key.substr(3, end - 3);
+	}
 
 	/**
 	* @brief The client's key: the chain's shape as text, what the build plans from, and the plan's programs. Equal when the text
@@ -890,6 +903,12 @@ struct ORGFxRuntime::Impl
 	std::shared_ptr<Frame> heldFrame;
 	// The last plan and the shape text it was made for, so an equal text does not plan again.
 	std::optional<std::pair<std::string, FxPlanKey>> lastPlan;
+	// Why each .fx file does not run on the render graph, empty while it does: it has no text (encrypted), does not parse or lower,
+	// or a pass did not build. The chain runs without it; without enbeffect.fx no chain runs. Cleared by a reload. The editor
+	// reads it, so it is guarded.
+	mutable std::mutex skipLock;
+	std::array<std::string, kEffects> skipped;
+	std::array<std::string, kEffects> skippedNames;  // the file each reason is for
 	// Why a frame ran on FX11, each reason logged once.
 	// Why a frame drew no chain. FX11 never draws it in graph mode, so the game's own tonemap does.
 	Util::ReasonLog noChainFrames{ "[ORG] Effects11 draws no chain this frame" };
@@ -906,6 +925,30 @@ struct ORGFxRuntime::Impl
 	}();
 
 	FxEffect& EffectOf(Fx a_fx) { return effects[static_cast<std::size_t>(a_fx)]; }
+
+	/** @brief Whether a_fx is skipped. */
+	bool Skipped(Fx a_fx) const
+	{
+		const std::lock_guard lock(skipLock);
+		return !skipped[static_cast<std::size_t>(a_fx)].empty();
+	}
+
+	/** @brief Stops a_fx running on the render graph, logged once per reload. The chain plans without it from the next revision. */
+	void Skip(Fx a_fx, const std::string& a_reason)
+	{
+		const std::lock_guard lock(skipLock);
+		auto& reason = skipped[static_cast<std::size_t>(a_fx)];
+		if (!reason.empty())
+			return;
+		// BuildEffect's and FailEffect's reasons start with the file's name.
+		const auto name = EffectOf(a_fx).Name();
+		reason = a_reason.starts_with(name + ": ") ? a_reason.substr(name.size() + 2) : a_reason;
+		skippedNames[static_cast<std::size_t>(a_fx)] = name;
+		if (a_fx == Fx::Effect)
+			logger::warn("[ORG] Effects11: {} does not run on the render graph ({}); without it the preset does not run, and the game's own tonemap draws", name, reason);
+		else
+			logger::warn("[ORG] Effects11: {} does not run on the render graph ({}); the preset runs without it", name, reason);
+	}
 
 	/** @brief False, with the reason kept, on failure. */
 	bool BuildEffect(Fx a_fx)
@@ -1048,6 +1091,7 @@ struct ORGFxRuntime::Impl
 		}
 
 		std::string error;
+		int failedEffect = -1;  // the effect whose pass made error, when one did (FailEffect)
 
 		Res Tex(std::string_view a_name)
 		{
@@ -1081,11 +1125,13 @@ struct ORGFxRuntime::Impl
 				error = std::move(a_reason);
 		}
 
-		/** @brief The effect keeps the reason. A failed plan is fatal. */
+		/** @brief The effect keeps the reason, and failedEffect names it, so the plan is made again without that file. */
 		void FailEffect(FxEffect& a_effect, std::string a_reason)
 		{
 			a_effect.ok = false;
 			a_effect.reason = a_reason;
+			if (error.empty())
+				failedEffect = static_cast<int>(&a_effect - impl.effects.data());
 			Fail(std::move(a_reason));
 		}
 
@@ -1669,6 +1715,12 @@ struct ORGFxRuntime::Impl
 		if (seen->outputFormat == rhi::Format::Unknown)
 			Fatal("the tonemap output's format is not known");
 
+		// A file the graph cannot run is skipped (Skip): the rest of the chain has a fallback for each one but enbeffect.fx.
+		std::unordered_map<std::string, std::string> failedBuilds;
+		{
+			const std::lock_guard lock(store->mutex);
+			failedBuilds = store->failedEffects;
+		}
 		ChainInputs inputs{};
 		for (std::size_t i = 0; i < kEffects; ++i) {
 			const auto fx = static_cast<Fx>(i);
@@ -1678,9 +1730,16 @@ struct ORGFxRuntime::Impl
 			auto& effect = EffectOf(fx);
 			if (!effect.built)
 				BuildEffect(fx);
+			if (effect.ok)
+				if (const auto failed = failedBuilds.find(effect.Name()); failed != failedBuilds.end())
+					Skip(fx, failed->second);
 			if (!effect.ok)
-				Fatal(effect.reason);
+				Skip(fx, effect.reason);
+			if (Skipped(fx))
+				inputs.runs[i] = false;
 		}
+		if (!inputs.runs[static_cast<std::size_t>(Fx::Effect)])
+			return std::nullopt;
 
 		// The textures follow the display size, as TextureManager's follow the screen. So do the tonemap's targets and kMAIN.
 		const auto display = DisplayOf(a_in);
@@ -1725,21 +1784,29 @@ struct ORGFxRuntime::Impl
 	*/
 	FxPlanKey PlanFor(const RF::Inputs& a_in)
 	{
-		// Nothing may escape a revision's start, and an error is fatal.
+		// Nothing may escape a revision's start. A pass of one .fx file that cannot be lowered skips that file (Skip), and the chain
+		// is planned again without it; any other error is fatal.
 		try {
 			FxPlanKey plan{ .generation = ReloadsOf(a_in) };
 			RF::Vars::Extent2D display{};
-			const auto inputs = ChainInputsFor(a_in, display);
-			if (!inputs)
-				return plan;
-			auto text = ShapeKey(*inputs, display);
-			if (lastPlan && lastPlan->first == text && lastPlan->second.generation == plan.generation)
-				return lastPlan->second;
+			std::string text;
 			std::vector<PlannedProgram> listed;
-			Planner planner(*this, *inputs, display, nullptr, &listed);
-			planner.Build();
-			if (!planner.error.empty())
-				Fatal(fmt::format("the chain could not be planned: {}", planner.error));
+			for (std::size_t attempt = 0;; ++attempt) {
+				const auto inputs = ChainInputsFor(a_in, display);
+				if (!inputs)
+					return plan;
+				text = ShapeKey(*inputs, display);
+				if (lastPlan && lastPlan->first == text && lastPlan->second.generation == plan.generation)
+					return lastPlan->second;
+				listed.clear();
+				Planner planner(*this, *inputs, display, nullptr, &listed);
+				planner.Build();
+				if (planner.error.empty())
+					break;
+				if (planner.failedEffect < 0 || attempt >= kEffects)
+					Fatal(fmt::format("the chain could not be planned: {}", planner.error));
+				Skip(static_cast<Fx>(planner.failedEffect), planner.error);
+			}
 			for (const auto& program : listed)
 				plan.keys.push_back(program.key);
 			std::ranges::sort(plan.keys);
@@ -1751,7 +1818,11 @@ struct ORGFxRuntime::Impl
 		}
 	}
 
-	/** @brief The declared program's build, on the programs lane. Null, logged, when a program does not build: that is fatal. */
+	/**
+	* @brief The declared program's build, on the programs lane. A preset pass that does not build is left out and its file noted
+	* in a_store.failedEffects, so the chain runs without that file. Null, logged, when one of CS's own programs does not build:
+	* that is fatal.
+	*/
 	static std::shared_ptr<const FxPrograms> BuildPlan(ProgramStore& a_store, rhi::Device a_device, const FxPlanKey& a_plan)
 	{
 		auto built = std::make_shared<FxPrograms>();
@@ -1770,6 +1841,13 @@ struct ORGFxRuntime::Impl
 				if (!program) {
 					program = RasterProgram::Load(a_device, *raster);
 					if (!program) {
+						// A preset pass: its file stops running on the render graph and the chain plans again without it. CS's own: fatal.
+						if (const auto effect = EffectOfKey(planned.key); !effect.empty()) {
+							logger::error("[ORG] Effects11: {} did not build on the programs lane (the [ORG] error above has DXC's messages)", raster->pixelSource);
+							const std::lock_guard lock(a_store.mutex);
+							a_store.failedEffects.try_emplace(std::string(effect), fmt::format("{} did not compile for Vulkan (DXC's errors are in the log)", raster->pixelSource));
+							continue;
+						}
 						logger::critical("[ORG] Effects11: {} ({}) did not build on the programs lane (the [ORG] error above has DXC's messages)", raster->pixelSource,
 							planned.key);
 						return nullptr;
@@ -2014,6 +2092,13 @@ void ORGFxRuntime::Invalidate()
 		const std::lock_guard lock(impl->store->mutex);
 		impl->store->raster.clear();
 		impl->store->compute.clear();
+		impl->store->failedEffects.clear();
+	}
+	// The reloaded files get another try.
+	{
+		const std::lock_guard lock(impl->skipLock);
+		impl->skipped = {};
+		impl->skippedNames = {};
 	}
 	impl->lastPlan.reset();
 	impl->reloads.Observe(++impl->generation);
@@ -2076,5 +2161,17 @@ void ORGFxRuntime::Impl::PrepareFrame(const RenderGraph::Engine::TonemapTargets&
 bool ORGFxRuntime::RanThisFrame() const
 {
 	return impl && impl->ranFrame == globals::state->frameCount;
+}
+
+std::vector<std::pair<std::string, std::string>> ORGFxRuntime::GraphSkips() const
+{
+	std::vector<std::pair<std::string, std::string>> skips;
+	if (!impl)
+		return skips;
+	const std::lock_guard lock(impl->skipLock);
+	for (std::size_t i = 0; i < kEffects; ++i)
+		if (!impl->skipped[i].empty())
+			skips.emplace_back(impl->skippedNames[i], impl->skipped[i]);
+	return skips;
 }
 

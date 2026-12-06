@@ -322,7 +322,10 @@ Not supported yet (the frame stays on FX11, logged):
 
 - Geometry shaders (BasicRHI has no geometry stage) and UAVs (ORG has no owned null UAV view to stand in for FX11's
   unbound one).
-- Encrypted presets: only FX11 gets their compiled `fx_5_0` binary. See `parity/fx.md`.
+- Encrypted presets: only FX11 gets their compiled `fx_5_0` binary. In graph mode (guest or native) the runtime skips such a
+  file, as any file it cannot parse, lower or build: the chain runs without it, without `enbeffect.fx` no chain runs and
+  the game's tonemap draws, and the Effects11 editor's status lists the file and why (`ORGFxRuntime::GraphSkips`). A
+  reload tries the files again. See `parity/fx.md`.
 - A pass that reaches more than 28 textures and samplers.
 - The UI seam below: FX11 still holds the values, so FX11 must still compile every effect.
 - GPU timers per pass, and `Effects11::<effect> Pass <n>` profiler zones.
@@ -370,7 +373,7 @@ fx-parse-check [-v] [--dxc C:\VulkanSDK\<ver>\Bin\dxc.exe] [--out <folder>] <enb
 
 ## 7. Out of scope
 
-- Encrypted (`KIEFX`) presets: CS only sees the `fx_5_0` binary. They stay on FX11.
+- Encrypted (`KIEFX`) presets: CS only sees the `fx_5_0` binary. They run on FX11 with the graph off; the graph skips them.
 - Geometry, hull, domain and compute shaders in `.fx`, stream output, UAVs, `shared` variables and effect pools, dynamic
   shader linkage (`interface`), MSAA textures. Parsed and reported; an effect using geometry shaders or UAVs stays on
   FX11. A compute shader on a pass is ignored and a pass with hull or domain shaders is left out, as their draws do on D3D11.
