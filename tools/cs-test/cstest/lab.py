@@ -431,14 +431,30 @@ def saves_folder(paths):
     return paths.profile_dir / "saves" if profile_flag(paths, "LocalSaves") else paths.game_documents / "Saves"
 
 
+# The lab character's id, the second field of a save's name (Save96_00000000_0_..._Tamriel_...). A save of another character,
+# such as one the user made on a new game, starts the game somewhere else and can bring up a new game's prompts (Survival Mode).
+LAB_CHARACTER = "00000000"
+
+
+def save_character(path):
+    """The character id in a save's file name, or "" when the name has none."""
+    parts = path.stem.split("_")
+    return parts[1] if len(parts) > 2 else ""
+
+
 def pick_save(paths, save):
-    """The save a run loads: the newest one for "autoload" (what Start On Save picks), else the named one."""
+    """The save a run loads: for "autoload" the newest save of the lab character (LAB_CHARACTER), else the named one.
+    Only the picked save is copied into the slot, so the autoload mod there loads it whatever else is newer."""
     folder = saves_folder(paths)
     if save == "autoload":
         saves = sorted(folder.glob("*.ess"), key=lambda p: p.stat().st_mtime) if folder.exists() else []
-        if not saves:
-            raise LabError(f"no saves in {folder} for the autoload mod to load")
-        return saves[-1]
+        lab = [p for p in saves if save_character(p) == LAB_CHARACTER]
+        if not lab:
+            raise LabError(f"no saves of the lab character {LAB_CHARACTER} in {folder} for the autoload mod to load")
+        others = [p.name for p in saves if p.stat().st_mtime > lab[-1].stat().st_mtime and save_character(p) != LAB_CHARACTER]
+        if others:
+            log(f"autoload: {len(others)} newer save(s) of another character left out ({others[-1]}); loading {lab[-1].name}")
+        return lab[-1]
     path = folder / f"{save}.ess"
     if not path.exists():
         raise LabError(f"save '{save}' not found in {folder}")
