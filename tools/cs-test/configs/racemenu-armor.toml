@@ -1,0 +1,145 @@
+# Markynaz armor (Nexus 79753, MO2 mod "Markynaz Armor") with RaceMenu: the four pieces equipped on the player (the "equip"
+# step, by plugin and local id), a shot from behind in third person, then the race menu with a body morph (morph-player), the
+# gauntlets and boots taken off and put back (skee rebuilds the body and its overlays) with bursts, and the menu closed.
+# User report: hands and feet invisible on everything but D3D11; RaceMenu morph and overlay spikes after an equip.
+extends = ["base"]
+
+[run]
+timeout_s = 900
+
+[game]
+mods_on = ["Markynaz Armor"]
+
+[expect]
+reach = "world-ready"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "equip"
+arg = "1Markynaz.esl|801"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "equip"
+arg = "1Markynaz.esl|802"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "equip"
+arg = "1Markynaz.esl|800"
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "equip"
+arg = "1Markynaz.esl|803"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "armor-back"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "showracemenu"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "racemenu"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "morph-player"
+arg = "Breasts,1"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "racemenu-morph"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "equip"
+arg = "1Markynaz.esl|802|off"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "unequip-hands:40"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "equip"
+arg = "1Markynaz.esl|802"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "equip-hands:40"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "equip"
+arg = "1Markynaz.esl|800|off"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "unequip-feet:40"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "equip"
+arg = "1Markynaz.esl|800"
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "equip-feet:40"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "racemenu-after"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "menu"
+arg = "RaceSex Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "closed"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"

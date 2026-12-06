@@ -1396,6 +1396,101 @@ namespace Testing
 				});
 				return true;
 			});
+			// "equip": <plugin>|<local id>[|off], a plugin's item given to the player and equipped, or unequipped with off. The form is
+			// looked up by its plugin's name and its id inside it (hex), so a run needs no load order index.
+			RegisterCommand("equip", [](const std::string& a_arg, std::string& a_error) {
+				const auto bar = a_arg.find('|');
+				if (bar == std::string::npos) {
+					a_error = fmt::format("'{}' is not <plugin>|<local id>[|off]", a_arg);
+					return false;
+				}
+				const auto rest = a_arg.substr(bar + 1);
+				const auto bar2 = rest.find('|');
+				AddTask([plugin = a_arg.substr(0, bar), id = static_cast<RE::FormID>(std::strtoul(rest.c_str(), nullptr, 16)),
+							off = bar2 != std::string::npos && rest.substr(bar2 + 1) == "off"] {
+					auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+					auto* handler = RE::TESDataHandler::GetSingleton();
+					const auto* file = handler ? handler->LookupModByName(plugin) : nullptr;
+					// A light plugin's forms are FE, its light index, then the low 12 bits of the local id.
+					const RE::FormID formId = !file ? 0 :
+					                          file->compileIndex == 0xFE ? (0xFE000000u | (RE::FormID(file->smallFileCompileIndex) << 12) | (id & 0xFFFu)) :
+					                                                       ((RE::FormID(file->compileIndex) << 24) | (id & 0xFFFFFFu));
+					auto* object = formId ? RE::TESForm::LookupByID<RE::TESBoundObject>(formId) : nullptr;
+					if (!player || !object) {
+						logger::info("[TEST] equip: no item {:X} in {} ({})", id, plugin, file ? fmt::format("no bound object {:08X}", formId) : std::string("not loaded"));
+						return;
+					}
+					auto* equip = RE::ActorEquipManager::GetSingleton();
+					if (off) {
+						equip->UnequipObject(player, object);
+					} else {
+						if (player->GetItemCount(object) == 0)
+							player->AddObjectToContainer(object, nullptr, 1, nullptr);
+						equip->EquipObject(player, object);
+					}
+					logger::info("[TEST] equip: {} {:08X} ({} {:X})", off ? "unequipped" : "equipped", object->GetFormID(), plugin, id);
+				});
+				return true;
+			});
+			// "morph-player": <morph>[,<value>], a RaceMenu body morph on the player, through skee's Papyrus functions, as morph-female.
+			RegisterCommand("morph-player", [](const std::string& a_arg, std::string& a_error) {
+				char morph[64]{};
+				float value = 1.0f;
+				if (std::sscanf(a_arg.c_str(), "%63[^,],%f", morph, &value) < 1) {
+					a_error = fmt::format("'{}' is not <morph>[,<value>]", a_arg);
+					return false;
+				}
+				AddTask([morphName = std::string(morph), value] {
+					auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+					auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+					if (!player || !vm)
+						return;
+					RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> none;
+					RE::TESObjectREFR* reference = player;
+					const bool set = vm->DispatchStaticCall("NiOverride", "SetBodyMorph",
+						RE::MakeFunctionArguments(std::move(reference), RE::BSFixedString(morphName), RE::BSFixedString("DCLFTest"), float(value)), none);
+					reference = player;
+					const bool update = vm->DispatchStaticCall("NiOverride", "UpdateModelWeight", RE::MakeFunctionArguments(std::move(reference)), none);
+					logger::info("[TEST] morph-player: {} = {}: SetBodyMorph {}, UpdateModelWeight {}", morphName, value, set ? "queued" : "not found",
+						update ? "queued" : "not found");
+				});
+				return true;
+			});
+			// "overlay-player": <node>,<texture>[,<alpha>], a RaceMenu overlay painted on the player through skee's node overrides: the
+			// diffuse (key 9, index 0), white tint (key 7) and alpha (key 8) of an overlay shape such as "Body [Ovl0]", as the menu sets them.
+			RegisterCommand("overlay-player", [](const std::string& a_arg, std::string& a_error) {
+				char node[64]{};
+				char texture[260]{};
+				float alpha = 1.0f;
+				if (std::sscanf(a_arg.c_str(), "%63[^,],%259[^,],%f", node, texture, &alpha) < 2) {
+					a_error = fmt::format("'{}' is not <node>,<texture>[,<alpha>]", a_arg);
+					return false;
+				}
+				AddTask([nodeName = std::string(node), texturePath = std::string(texture), alpha] {
+					auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+					auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+					auto* base = player ? player->GetActorBase() : nullptr;
+					if (!player || !vm || !base)
+						return;
+					const bool female = base->GetSex() == RE::SEX::kFemale;
+					RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> none;
+					RE::TESObjectREFR* reference = player;
+					const bool tex = vm->DispatchStaticCall("NiOverride", "AddNodeOverrideString",
+						RE::MakeFunctionArguments(std::move(reference), bool(female), RE::BSFixedString(nodeName), std::int32_t(9), std::int32_t(0),
+							RE::BSFixedString(texturePath), true),
+						none);
+					reference = player;
+					vm->DispatchStaticCall("NiOverride", "AddNodeOverrideInt",
+						RE::MakeFunctionArguments(std::move(reference), bool(female), RE::BSFixedString(nodeName), std::int32_t(7), std::int32_t(-1), std::int32_t(0xFFFFFF), true),
+						none);
+					reference = player;
+					vm->DispatchStaticCall("NiOverride", "AddNodeOverrideFloat",
+						RE::MakeFunctionArguments(std::move(reference), bool(female), RE::BSFixedString(nodeName), std::int32_t(8), std::int32_t(-1), float(alpha), true),
+						none);
+					logger::info("[TEST] overlay-player: {} = {} (alpha {}): AddNodeOverrideString {}", nodeName, texturePath, alpha, tex ? "queued" : "not found");
+				});
+				return true;
+			});
 			// "npc-alpha": <n>,<alpha>, Actor::SetAlpha on the n-th nearest actor in the player's cell.
 			RegisterCommand("npc-alpha", [](const std::string& a_arg, std::string&) {
 				const auto index = static_cast<std::size_t>(std::strtoul(a_arg.c_str(), nullptr, 10));

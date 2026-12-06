@@ -1,0 +1,210 @@
+# RaceMenu (skee) body morphs and overlays on the bare player, for the reported spikes: CBBE 3BA morphs (morph-player), overlay
+# textures on "Body [Ovl0]" and "Hands [Ovl0]" (overlay-player), and an equip and unequip that make skee rebuild the hands with their
+# overlays, each with a burst from the frame it is asked. Then a morph inside the race menu.
+extends = ["base"]
+
+[run]
+timeout_s = 900
+
+[game]
+mods_on = ["Markynaz Armor"]
+
+[expect]
+reach = "world-ready"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = 'tai'
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = 'tcai'
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "pov"
+arg = 'third'
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = 'player.removeallitems'
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "strip:60"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = 'player.sexchange'
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = "sexchange:90"
+
+[[steps]]
+at = "previous"
+frames = 180
+do = "shot"
+arg = 'naked'
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "morph-player"
+arg = 'Breasts,1'
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = 'morph-on:60'
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "shot"
+arg = 'morph-on'
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "morph-player"
+arg = 'Breasts,0'
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = 'morph-off:60'
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "overlay-player"
+arg = 'Body [Ovl0],textures\actors\character\female\femalebody_1_msn.dds,1'
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = 'overlay-body:60'
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "overlay-player"
+arg = 'Hands [Ovl0],textures\actors\character\female\femalebody_1_msn.dds,1'
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = 'overlay-hands:60'
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "shot"
+arg = 'overlays'
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "morph-player"
+arg = 'Breasts,1'
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = 'morph-overlay:60'
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "equip"
+arg = '1Markynaz.esl|802'
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = 'equip-hands:60'
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "equip"
+arg = '1Markynaz.esl|802|off'
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = 'unequip-hands:60'
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "shot"
+arg = 'after-hands'
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "console"
+arg = 'showracemenu'
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = 'menu'
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "morph-player"
+arg = 'Breasts,0'
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "burst"
+arg = 'menu-morph:60'
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "shot"
+arg = 'menu-after'
+
+[[steps]]
+at = "previous"
+frames = 5
+do = "menu"
+arg = 'RaceSex Menu=hide'
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = 'closed'
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
