@@ -2594,38 +2594,61 @@ void VolumetricFire::FireCheck()
 	if (!tes)
 		return;
 	const auto start = std::chrono::steady_clock::now();
-	uint32_t index = 0;
-	uint32_t phase = UINT32_MAX;  // an interior: a quarter of its references a frame (by their place in the cell)
-	auto look = [&](RE::TESObjectREFR* a_ref) {
-		if (phase != UINT32_MAX && (index++ & 3u) != phase)
-			return RE::BSContainer::ForEachResult::kContinue;
+	auto consider = [&](RE::TESObjectREFR* a_ref) {
 		auto base = a_ref ? a_ref->GetBaseObject() : nullptr;
 		if (!base)
-			return RE::BSContainer::ForEachResult::kContinue;
+			return;
 		auto known = baseHasFlames.find(base->GetFormID());
 		if (known == baseHasFlames.end() || !known->second)
-			return RE::BSContainer::ForEachResult::kContinue;
+			return;
 		const auto id = a_ref->GetFormID();
 		auto root = a_ref->Get3D();
 		if (!root || Gone(a_ref) || tracked.contains(id) || queuedAt.contains(id))
-			return RE::BSContainer::ForEachResult::kContinue;
+			return;
 		if (auto skip = checkSkip.find(id); skip != checkSkip.end() && skip->second == root)
-			return RE::BSContainer::ForEachResult::kContinue;
+			return;
 		queuedAt.try_emplace(id, Queued{ Source::kCheck, std::chrono::steady_clock::now(), frameIndex });
 		work.push_front(id);
-		return RE::BSContainer::ForEachResult::kContinue;
+	};
+	// one cell's references from fireCheckRef on, until the frame's share (a reference count and a time budget) is used up:
+	// fireCheckRef is left where the next frame goes on (0 once the cell is done). Returns whether the cell was finished
+	uint32_t looked = 0;
+	auto walk = [&](RE::TESObjectCELL* a_cell) {
+		if (a_cell != fireCheckCell) {
+			fireCheckCell = a_cell;
+			fireCheckRef = 0;
+		}
+		const uint32_t from = fireCheckRef;
+		uint32_t index = 0;
+		bool finished = true;
+		a_cell->ForEachReference([&](RE::TESObjectREFR* a_ref) {
+			if (index++ < from)
+				return RE::BSContainer::ForEachResult::kContinue;
+			if (looked >= kFireCheckRefsPerFrame ||
+				(looked > 0 && (looked & 15u) == 0 &&
+					std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() > kFireCheckBudgetUs)) {
+				fireCheckRef = index - 1;
+				finished = false;
+				return RE::BSContainer::ForEachResult::kStop;
+			}
+			looked++;
+			consider(a_ref);
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+		if (finished)
+			fireCheckRef = 0;
+		return finished;
 	};
 	if (auto interior = tes->interiorCell) {
-		// one cell: all of it every 4 frames
-		phase = frameIndex & 3u;
-		interior->ForEachReference(look);
+		walk(interior);
 	} else if (const auto length = tes->gridCells ? tes->gridCells->length : 0; length > 0) {
-		// two of the loaded grid's cells a frame
+		// up to two of the loaded grid's cells a frame; a cell the frame's share ran out in is gone on with next frame
 		const uint32_t count = length * length;
-		for (int i = 0; i < 2; i++, fireCheckCursor++) {
+		for (int i = 0; i < 2; i++) {
 			const uint32_t slot = fireCheckCursor % count;
-			if (auto cell = tes->gridCells->GetCell(slot / length, slot % length); cell && cell->IsAttached())
-				cell->ForEachReference(look);
+			if (auto cell = tes->gridCells->GetCell(slot / length, slot % length); cell && cell->IsAttached() && !walk(cell))
+				break;
+			fireCheckCursor++;
 		}
 	}
 	const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
