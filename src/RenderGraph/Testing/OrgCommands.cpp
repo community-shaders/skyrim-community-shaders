@@ -14,6 +14,7 @@
 
 #	include <ORGModuleServices/PipelineRegistry.h>
 #	include <OpenRenderGraph/GraphHost.h>
+#	include <Render/RenderGraph/FrameAliasArena.h>
 #	include <Render/RenderGraph/RhiExecution.h>
 #	include <rhi.h>
 
@@ -127,6 +128,29 @@ namespace RenderGraph::TestSupport
 				else
 					wanted.ids.push_back(a_arg);
 				RenderGraph::Builds::Ask(std::move(wanted), fmt::format("test command org:refresh={}", a_arg));
+				return true;
+			});
+			// "<epoch>,<epoch>...": those epochs' graphs are built again, and attach together when staged in the same frame.
+			AddOrgCommand("rebuild-epochs", [](const std::string& a_arg, std::string& a_error) {
+				if (!RenderGraphRuntime::Get().Host()) {
+					a_error = "no render graph host to rebuild";
+					return false;
+				}
+				RenderGraph::Builds::Wanted wanted;
+				std::stringstream list(a_arg);
+				for (std::string epoch; std::getline(list, epoch, ',');)
+					if (!epoch.empty())
+						wanted.epochs.push_back(static_cast<std::uint32_t>(std::strtoul(epoch.c_str(), nullptr, 10)));
+				if (wanted.epochs.empty()) {
+					a_error = "rebuild-epochs needs epoch numbers";
+					return false;
+				}
+				RenderGraph::Builds::Ask(std::move(wanted), fmt::format("test command org:rebuild-epochs={}", a_arg));
+				return true;
+			});
+			// "1": frame alias reservations made from now on are shifted every other time (org::diagnostics::DiagnosticFrameAliasJitter).
+			AddOrgCommand("alias-jitter", [](const std::string& a_arg, std::string&) {
+				org::diagnostics::DiagnosticFrameAliasJitter().store(a_arg == "1", std::memory_order_relaxed);
 				return true;
 			});
 			// Shader hot reload, served at the next present. Plain reloads every live pipeline and keeps the unchanged ones.
