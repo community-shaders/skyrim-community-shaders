@@ -606,7 +606,12 @@ namespace SharedData
 		float4 DropVelocity;
 		float RainRate;
 		float ShellDensity;
-		float2 pad1;
+		float Storminess;
+		float pad1;
+		float4 Gust;       // xy: the air's drift with the wind in m; z: gust time in s; w: gust strength
+		float4 Wind;       // xy: direction the wind blows towards; z: speed in m/s; w: the gust at the camera
+		float4 GustPush;   // xy: the gusts' push on the drops so far, in world units; zw: its velocity in world units per second
+		float4 WindSwing;  // xy: the wind's mean direction, which a storm swings about; z: the swing's amplitude in radians; w: unused
 	};
 
 	struct ProceduralSunSettings

@@ -137,8 +137,11 @@ VS_OUTPUT main(VS_INPUT input)
 	const Raindrop::Variant variant = Raindrop::GetVariant(input.Position.xyz + dropOffset);
 	// Each drop falls at its own terminal velocity in place of the speed the weather moves its rain at: the engine's
 	// vertical offset is swapped for the drop's share of the reference drop's fall
-	if (SharedData::rainRefractionSettings.Enable)
+	if (SharedData::rainRefractionSettings.Enable) {
 		dropOffset.z += variant.speedScale * SharedData::rainRefractionSettings.FallPhase - fVars0.z;
+		// Gusts passing over the camera drive the drops sideways
+		dropOffset.xy += SharedData::rainRefractionSettings.GustPush.xy;
+	}
 #		endif
 	float3 normalizedPosition = (fVars0.xyz + dropOffset + input.Position.xyz) / fVars2.xxx;
 #		if defined(RAIN) && defined(RAIN_REFRACTION)
@@ -162,7 +165,7 @@ VS_OUTPUT main(VS_INPUT input)
 		float2 corner = sign(input.TexCoord1.xy);
 		// The engine's Velocity is a fixed streak vector; the measured motion replaces it once the feature has one
 		const float4 dropVelocity = SharedData::rainRefractionSettings.DropVelocity;
-		const float3 velocity = float3(dropVelocity.xy, dropVelocity.z * variant.speedScale);
+		const float3 velocity = float3(dropVelocity.xy + SharedData::rainRefractionSettings.GustPush.zw, dropVelocity.z * variant.speedScale);
 		float3 motion = dropVelocity.w > 0.0 ? velocity * Raindrop::ShutterTime * SharedData::rainRefractionSettings.MotionStretch :
 		                                       Velocity.xyz * abs(input.TexCoord1.y) * SharedData::rainRefractionSettings.MotionStretch;
 		// The streak trails the drop's current position
@@ -522,6 +525,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		                (SharedData::rainRefractionSettings.TextureBounds.zw - SharedData::rainRefractionSettings.TextureBounds.xy);
 		float2 edgeCoverage = saturate(min(dropUV, 1.0 - dropUV) / max(fwidth(dropUV), EPSILON_DIVISION));
 		alpha *= edgeCoverage.x * edgeCoverage.y;
+		// The gust passing over the camera bursts the near rain heavier, and eases it between gusts
+		alpha = saturate(alpha * clamp(Raindrop::Gust(posWS.xyz), 0.0, Raindrop::DropBurst));
 		if (alpha <= 0.0)
 			discard;
 
