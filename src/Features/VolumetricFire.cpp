@@ -53,7 +53,8 @@ namespace
 	constexpr uint16_t kSwitchFrames = 45;                              // frames wanting the other side before a fire changes over
 	constexpr float kCloseShare = 0.25f;                                // a box covering more of the screen is marched at a longer step ...
 	constexpr float kCloseStepMax = 2.5f;                               // ... up to this many times the step
-	constexpr uint32_t kReleaseFrames = 600;                            // a kind no fire has wanted for this many frames (~10 s) is released
+	constexpr uint32_t kReleaseFrames = 600;                            // a kind no fire has wanted for this many frames ...
+	constexpr std::chrono::seconds kReleaseSeconds{ 30 };               // ... and this long is released (a fire disabled for a while and enabled again finds it resident)
 	constexpr int kTableFormat = 1;                                     // the FireMeshes.json format this build reads
 
 	std::string Lower(std::string a_s)
@@ -543,6 +544,7 @@ bool VolumetricFire::KindReady(uint32_t a_kind)
 		return false;
 	auto& k = kinds[a_kind];
 	k.lastWanted = frameIndex;
+	k.lastWantedAt = std::chrono::steady_clock::now();
 	if (k.translated || !k.frames.empty())
 		return true;
 	if (!k.pending.valid()) {
@@ -582,7 +584,7 @@ bool VolumetricFire::KindReady(uint32_t a_kind)
 void VolumetricFire::ReleaseKinds(bool a_idleOnly)
 {
 	for (auto& k : kinds) {
-		if (a_idleOnly && frameIndex - k.lastWanted < kReleaseFrames)
+		if (a_idleOnly && (frameIndex - k.lastWanted < kReleaseFrames || std::chrono::steady_clock::now() - k.lastWantedAt < kReleaseSeconds))
 			continue;
 		if (k.pending.valid() && k.pending.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
 			k.pending.get();  // a finished load nobody wants any more
@@ -2926,7 +2928,7 @@ void VolumetricFire::ProbeBegin()
 					std::string longest;
 					for (size_t i = 0; i < top; i++)
 						longest += std::format("{}{} {:.2f} ms (cpu {:.2f} ms{})", i ? "; " : "", p.labels[order[i]], ms(order[i]), cpuMs(order[i]),
-							i ? std::string{} : (order[i] ? ", after " + p.labels[order[i] - 1] : std::string{ ", first step" }));
+							i ? std::string{} : (order[i] ? ", previous step: " + p.labels[order[i] - 1] : std::string{ ", the first step" }));
 					logger::info("[VolumetricFire] GPU spike: frame {} fire pass {:.2f} ms over {} step(s); longest: {}; kinds loading: {}; bisect {}", p.frame, total, p.used - 1, longest,
 						p.loading.empty() ? "none" : p.loading, settings.SpikeBisect);
 					if (spikeLines == kSpikeLineCap)

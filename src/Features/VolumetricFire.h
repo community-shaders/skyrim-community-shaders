@@ -109,11 +109,12 @@ struct VolumetricFire : Feature
 		int frameCount = 0;  // frames in the data (frame_000.dds ...)
 		int priority = 0;    // its pack's priority: a kind of the same name in a higher pack wins
 		std::string pack;
-		Frames frames;                // resident frames: empty until a fire of this kind is in range
-		std::future<Frames> pending;  // the worker loading them
-		bool failed = false;          // a load failed: not retried until the kinds are read again
-		uint32_t lastWanted = 0;      // frameIndex when a fire of this kind last wanted to draw
-		size_t bytes = 0;             // video memory of the resident frames
+		Frames frames;                                         // resident frames: empty until a fire of this kind is in range
+		std::future<Frames> pending;                           // the worker loading them
+		bool failed = false;                                   // a load failed: not retried until the kinds are read again
+		uint32_t lastWanted = 0;                               // frameIndex when a fire of this kind last wanted to draw
+		std::chrono::steady_clock::time_point lastWantedAt{};  // and when, in time: a kind stays resident kReleaseSeconds after
+		size_t bytes = 0;                                      // video memory of the resident frames
 		float fps = 60.0f;
 		float3 sizeUnits = { 220.0f, 220.0f, 370.0f };  // box size at scale 1 (game units)
 		float3 originUnits = { 0.0f, 0.0f, 0.0f };      // box bottom-centre offset from the anchor (game units, at scale 1)
