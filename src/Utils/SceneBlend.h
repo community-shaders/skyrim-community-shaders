@@ -8,6 +8,8 @@ struct SceneBlend
 {
 	nlohmann::json states = nlohmann::json::array();
 
+	bool operator==(const SceneBlend&) const = default;
+
 	static bool IsValid(const nlohmann::json& value)
 	{
 		if (!value.is_object() || value.size() != 1 || !value.contains("states") || !value["states"].is_array())

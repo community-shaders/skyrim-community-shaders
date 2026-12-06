@@ -2,6 +2,7 @@
 
 #include "Snapshot/FrameSnapshot.h"
 #include "Utils/AsyncShaderSet.h"
+#include "Utils/ChangeKey.h"
 #include "Utils/Setting.h"
 #include "Utils/TexturePreview.h"
 
@@ -679,8 +680,16 @@ struct PhysicalSky final : public Feature
 	CloudWindState volHistoryWind;
 	float4x4 volHistoryViewProj = {};
 	float3 volHistoryCamera = {};
-	std::vector<std::uint8_t> volCloudSettingsKey;  // CBOR
-	std::vector<std::uint8_t> volCloudHistoryKey;   // CBOR
+	// What the clouds' weather bounds depend on: the cloud map (less its local clouds), the noise switches, the layers, the
+	// storms, the march, the froxels, the planet and the world's bottom. A change refreshes the bounds and keeps history.
+	Util::ChangeKey<NdfType, TexNdfSettings, ProceduralNdfSettings, float, bool, bool, LowCloudSettings, MidCloudSettings,
+		CirrusSettings, CloudLightingSettings, uint64_t, float, float, bool, float, float>
+		volCloudSettingsKey;
+	// What cloud history depends on: the map's source and noise topology, the textures, the trace modes, the layer
+	// switches, the storms, the froxels, the planet, the world's bottom and the worldspace. A change drops history.
+	Util::ChangeKey<NdfType, TexNdfSettings, NdfNoiseTopology, uint64_t, bool, bool, bool, bool, bool, bool, uint32_t, bool,
+		uint64_t, bool, float, float, std::string>
+		volCloudHistoryKey;
 
 	// Static low-cloud cross-section shown on the Clouds page.
 	static constexpr uint32_t kCloudCrossSectionW = 512;

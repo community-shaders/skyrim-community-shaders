@@ -1162,30 +1162,16 @@ void PhysicalSky::Prepass()
 			if (cameraDx * cameraDx + cameraDy * cameraDy > 32.f * 32.f)
 				cloudCrossSectionDirty = true;
 
-			auto historyCloudMap = nlohmann::json(settings.cloudMap);
-			historyCloudMap.erase("localCloud");
-			// The keys are compared as CBOR: no text formatting of every float each frame, and a value's bits decide.
-			const auto cloudSettingsKey = nlohmann::json::to_cbor(nlohmann::json{
-				{ "map", historyCloudMap },
-				{ "skipShapeNoise", settings.cloudNoise.skipShapeNoise },
-				{ "useVoxelNoise", settings.cloudNoise.useVoxelNoise },
-				{ "low", settings.cloudLayer.low },
-				{ "middle", settings.cloudLayer.middle },
-				{ "cirrus", settings.cloudLayer.cirrus },
-				{ "lighting", settings.cloudLayer.lighting },
-				{ "stormRevision", cloudStormManager.Revision() },
-				{ "range", settings.rayMarchRange },
-				{ "step", settings.marchStepScale },
-				{ "froxel", globals::features::viewAtmosphere.IsPrepared() },
-				{ "planet", settings.planetRadius },
-				{ "bottom", cbData.zBottom }
-			});
-			cloudWeatherChanged = cloudSettingsKey != volCloudSettingsKey;
+			// Compared member by member with the last frame's copies: nothing is built or serialized unless a value changed.
+			const auto& map = settings.cloudMap;
+			cloudWeatherChanged = volCloudSettingsKey.Update(map.type, map.texture, map.procedural, map.localTexelSize,
+				settings.cloudNoise.skipShapeNoise, settings.cloudNoise.useVoxelNoise, settings.cloudLayer.low, settings.cloudLayer.middle,
+				settings.cloudLayer.cirrus, settings.cloudLayer.lighting, cloudStormManager.Revision(), settings.rayMarchRange,
+				settings.marchStepScale, globals::features::viewAtmosphere.IsPrepared(), settings.planetRadius, cbData.zBottom);
 			if (cloudWeatherChanged) {
 				// A continuous weather blend changes values every frame. Keep the
 				// accumulated image and transport solution, but refresh weather bounds.
 				cloudHeightBoundsDirty = true;
-				volCloudSettingsKey = cloudSettingsKey;
 				cloudCrossSectionDirty = true;
 			}
 			if (ndfManager.UpdateNdf(settings.cloudMap, ndfTexManager)) {
@@ -1199,35 +1185,15 @@ void PhysicalSky::Prepass()
 
 			// Resource/layer switches and reference-frame changes still invalidate
 			// history. Map regeneration and continuous appearance changes do not.
-			auto noiseTopology = nlohmann::json::array();
-			for (const auto& input : settings.cloudMap.procedural.noise) {
-				const auto& noise = input.parameters;
-				noiseTopology.push_back({ input.texturePath, noise.type, noise.seed,
-					noise.frequency, noise.octaves, noise.lacunarity, noise.repetitions });
-			}
 			const Block* worldFrame = Snapshot::CurrentBlock<Block>();
-			const auto historyKey = nlohmann::json::to_cbor(nlohmann::json{
-				{ "ndfSource", { settings.cloudMap.type, settings.cloudMap.texture } },
-				{ "noiseTopology", noiseTopology },
-				{ "textures", ndfTexManager.revision },
-				{ "skipShapeNoise", settings.cloudNoise.skipShapeNoise },
-				{ "useVoxelNoise", settings.cloudNoise.useVoxelNoise },
-				{ "cloudAmbientSHOnly", settings.cloudAmbientSHOnly },
-				{ "cloudHalfResTrace", settings.cloudHalfResTrace },
-				{ "cloudFastReconstruction", settings.cloudFastReconstruction },
-				{ "middleEnabled", settings.cloudLayer.middle.enabled },
-				{ "middleDetailMode", settings.cloudLayer.middle.detailMode },
-				{ "cirrusEnabled", settings.cloudLayer.cirrus.enabled },
-				{ "stormRevision", cloudStormManager.Revision() },
-				{ "froxel", globals::features::viewAtmosphere.IsPrepared() },
-				{ "planet", settings.planetRadius },
-				{ "bottom", cbData.zBottom },
-				{ "worldspace", worldFrame ? worldFrame->worldspace : std::string{} }
-			});
-			if (historyKey != volCloudHistoryKey) {
+			const std::string_view worldspace = worldFrame ? std::string_view(worldFrame->worldspace) : std::string_view{};
+			if (volCloudHistoryKey.Update(map.type, map.texture, map.procedural.noise, ndfTexManager.revision,
+					settings.cloudNoise.skipShapeNoise, settings.cloudNoise.useVoxelNoise, settings.cloudAmbientSHOnly,
+					settings.cloudHalfResTrace, settings.cloudFastReconstruction, settings.cloudLayer.middle.enabled,
+					settings.cloudLayer.middle.detailMode, settings.cloudLayer.cirrus.enabled, cloudStormManager.Revision(),
+					globals::features::viewAtmosphere.IsPrepared(), settings.planetRadius, cbData.zBottom, worldspace)) {
 				volMainHistoryValid = false;
 				cloudAmbientValid = false;
-				volCloudHistoryKey = historyKey;
 			}
 			if (cloudCrossSectionDirty)
 				RenderCloudCrossSection();

@@ -793,6 +793,11 @@ bool MidCloudMapManager::Update(const MidCloudSettings& settings, NdfTextureMana
 		valid = false;
 		return false;
 	}
+	// Compared with the last map's copies before the weather is parsed: an unchanged map parsed it, and asked for its
+	// textures, when it was made.
+	if (valid && key.Matches(settings.weather, settings.heightPower, settings.bands.displacement) && textureRevision == textures.revision &&
+		noiseRevision == ndf.GetWeatherNoiseRevision())
+		return false;
 	std::vector<std::pair<MidCloudWeatherState, float>> states;
 	for (const auto& endpoint : settings.weather.states) {
 		try {
@@ -804,13 +809,10 @@ bool MidCloudMapManager::Update(const MidCloudSettings& settings, NdfTextureMana
 			states.emplace_back(std::move(state), weight);
 		} catch (const nlohmann::json::exception&) {}
 	}
-	const auto nextKey = nlohmann::json{ settings.weather, settings.heightPower, settings.bands.displacement }.dump();
-	if (valid && key == nextKey && textureRevision == textures.revision && noiseRevision == ndf.GetWeatherNoiseRevision())
-		return false;
 	if (graph) {
 		if (!UpdateGraph(settings, textures, ndf, states))
 			return false;
-		key = nextKey;
+		key.Set(settings.weather, settings.heightPower, settings.bands.displacement);
 		textureRevision = textures.revision;
 		noiseRevision = ndf.GetWeatherNoiseRevision();
 		valid = true;
@@ -872,7 +874,7 @@ bool MidCloudMapManager::Update(const MidCloudSettings& settings, NdfTextureMana
 	context->CSSetSamplers(0, 1, &sampling);
 	context->CSSetShader(nullptr, nullptr, 0);
 	output.copy_from(previous);
-	key = nextKey;
+	key.Set(settings.weather, settings.heightPower, settings.bands.displacement);
 	textureRevision = textures.revision;
 	noiseRevision = ndf.GetWeatherNoiseRevision();
 	valid = true;
@@ -1030,6 +1032,14 @@ bool CirrusMapManager::Update(const CirrusSettings& settings, NdfTextureManager&
 		return false;
 	const std::string patternPath = "Data/Textures/PhysicalSky/cirrus.dds";
 	textures.EnsureLoaded(patternPath);
+	const float uvSize = settings.GetUvSize();
+	const auto weatherWind = ndf.GetWeatherOffset();
+	const float2 wind = { weatherWind.x / uvSize, weatherWind.y / uvSize };
+	// Compared with the last maps' copies before the weather is parsed: unchanged maps parsed it, and asked for its
+	// textures, when they were made.
+	if (generatedValid && generatedKey.Matches(settings.weather, uvSize) && generatedRevision == textures.revision &&
+		noiseRevision == ndf.GetRevision() && generatedWind.x == wind.x && generatedWind.y == wind.y)
+		return false;
 	std::vector<CirrusWeatherState> states;
 	std::vector<float> weights;
 	for (const auto& endpoint : settings.weather.states) {
@@ -1044,13 +1054,6 @@ bool CirrusMapManager::Update(const CirrusSettings& settings, NdfTextureManager&
 		} catch (const nlohmann::json::exception&) {
 		}
 	}
-	const float uvSize = settings.GetUvSize();
-	const auto key = nlohmann::json{ { "weather", settings.weather.states }, { "uvSize", uvSize } }.dump();
-	const auto weatherWind = ndf.GetWeatherOffset();
-	const float2 wind = { weatherWind.x / uvSize, weatherWind.y / uvSize };
-	if (generatedValid && generatedKey == key && generatedRevision == textures.revision && noiseRevision == ndf.GetRevision() &&
-		generatedWind.x == wind.x && generatedWind.y == wind.y)
-		return false;
 	const bool hadOutputs = bool(outputs);
 	outputs = {};
 	for (auto& resource : outputResources)
@@ -1073,7 +1076,7 @@ bool CirrusMapManager::Update(const CirrusSettings& settings, NdfTextureManager&
 		outputs = { texWeather[0]->srv.get(), patterns };
 		outputResources[0].copy_from(outputs.weather);
 		outputResources[1].copy_from(outputs.patterns);
-		generatedKey = key;
+		generatedKey.Set(settings.weather, uvSize);
 		generatedWind = wind;
 		generatedRevision = textures.revision;
 		noiseRevision = ndf.GetRevision();
@@ -1141,7 +1144,7 @@ bool CirrusMapManager::Update(const CirrusSettings& settings, NdfTextureManager&
 	outputs = { previous, patterns };
 	outputResources[0].copy_from(outputs.weather);
 	outputResources[1].copy_from(outputs.patterns);
-	generatedKey = key;
+	generatedKey.Set(settings.weather, uvSize);
 	generatedWind = wind;
 	generatedRevision = textures.revision;
 	noiseRevision = ndf.GetRevision();
