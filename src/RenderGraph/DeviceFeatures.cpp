@@ -17,7 +17,7 @@ namespace RenderGraph
 		{
 			switch (Mode::Current()) {
 			case Mode::Kind::NativeVulkan:
-				return T("feature.graphics_api.mode_vulkan", "Native Vulkan");
+				return T("feature.graphics_api.mode_vulkan", "Native Vulkan (experimental)");
 			case Mode::Kind::NativeD3D12:
 				return T("feature.graphics_api.mode_d3d12", "Native Direct3D 12 (experimental)");
 			default:
