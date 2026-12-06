@@ -1882,6 +1882,26 @@
 			"description": ""
 		},
 		{
+			"name": "CS_UPROF_STRICT",
+			"key": "",
+			"type": "bool",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "1: CS_UPROF_WINDOW's resume and pause wait until uProf has acted on them (slow)"
+		},
+		{
+			"name": "CS_UPROF_WINDOW",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "<zone>[,<zone>...]: AMD uProf samples only while one of these zones is open (BasicTelemetry scopes, UProfWindow::Scope); the collection must start paused. Not in Release"
+		},
+		{
 			"name": "CS_UPSCALE_UNFOCUSED",
 			"key": "",
 			"type": "bool",

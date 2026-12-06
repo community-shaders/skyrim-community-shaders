@@ -302,3 +302,20 @@ def test_god_mode_off_by_default(configs):
     assert [s["do"] for s in contract["steps"]] == ["shot"]
     contract, _ = r("base", configs, ['steps=[{at="world-ready", do="shot", arg="a"}]', "game.god_mode=true"])
     assert [s["arg"] for s in contract["steps"]] == ["tgm", "a"]
+
+
+def test_profile_window_sets_the_switch(configs):
+    (configs / "p.toml").write_text('[[steps]]\nat = "world-ready"\nframes = 60\ndo = "mark"\narg = "start"\n'
+                                    '[profile]\nuprof = "ibs"\nwindow = "CS.Native.RenderHalf"\nfocus = ["RecordTicketLate"]\n', encoding="utf-8")
+    contract, harness = r("p", configs)
+    assert contract["env"]["CS_UPROF_WINDOW"] == "CS.Native.RenderHalf"
+    assert harness["profile"]["window"] == "CS.Native.RenderHalf"
+    assert harness["profile"]["focus"] == ["RecordTicketLate"]
+    assert harness["exclusive"] and harness["timing"]
+
+
+def test_profile_window_needs_uprof(configs):
+    (configs / "p.toml").write_text('[[steps]]\nat = "world-ready"\nframes = 60\ndo = "mark"\narg = "start"\n'
+                                    '[profile]\ntracy = true\nwindow = "CS.Native.RenderHalf"\n', encoding="utf-8")
+    with pytest.raises(ConfigError, match="needs profile.uprof"):
+        r("p", configs)

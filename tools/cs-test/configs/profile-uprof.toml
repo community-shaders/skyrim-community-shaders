@@ -1,0 +1,8 @@
+# AMD uProf over 8 s of profile-scene, the render thread's functions (profile/uprof-render.txt). Timer sampling (tbp) by
+# default; --set profile.uprof=ibs for instruction-based sampling (needs the hypervisor off). --set
+# profile.window=CS.Native.RenderHalf samples only the native render thread's frame.
+extends = ["profile-scene"]
+
+[profile]
+uprof = "tbp"
+seconds = 8

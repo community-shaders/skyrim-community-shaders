@@ -183,6 +183,8 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_TEST_LIST_SWITCHES", .description = "1: the game writes CommunityShaders-Switches.json (every switch) at kPostPostLoad and exits" },
 			{ .name = "CS_TEST_UNFOCUSED", .type = Bool, .kind = Test, .description = "1: the game window counts as unfocused whatever has the foreground, as when the player tabbed out (the tabout config)" },
 			{ .name = "CS_TEX_CENSUS", .type = Bool },
+			{ .name = "CS_UPROF_STRICT", .type = Bool, .kind = Diagnostic, .description = "1: CS_UPROF_WINDOW's resume and pause wait until uProf has acted on them (slow)" },
+			{ .name = "CS_UPROF_WINDOW", .kind = Diagnostic, .description = "<zone>[,<zone>...]: AMD uProf samples only while one of these zones is open (BasicTelemetry scopes, UProfWindow::Scope); the collection must start paused. Not in Release" },
 			{ .name = "CS_UPSCALE_UNFOCUSED", .type = Bool },
 			{ .name = "CS_VK_CLIENT_PRIORITY", .kind = Diagnostic, .description = "<priority>: the residency priority of video memory other clients allocate (DLSS, DLSS-G, FidelityFX, Streamline); default 1, 0 leaves it alone and hooks nothing" },
 			{ .name = "CS_VK_DRIVER_TRACE", .kind = Diagnostic, .description = "1: hooks the driver's memory calls and logs, every five seconds, the present rate and the device memory each module holds (walks the stack on every allocation)" },

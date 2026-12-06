@@ -44,6 +44,13 @@ FIXED = {
                "sched": dict},
     # fg.presentmon: the game's presents per second from the PresentMon service, next to the [FGTEST] lines (presentmon.py).
     "fg": {"presentmon": bool},
+    # profile: CPU profiles of a window after the step "mark <profile.mark>", profile.seconds long, reduced to the render thread
+    # (profile.py). profile.tracy: a Tracy capture; profile.uprof: an AMD uProf collect config (tbp, hotspots, ibs, ...);
+    # profile.functions: rows in the uProf tables; profile.call_graph: uProf collects call stacks (FPO-aware) for inclusive times
+    # (default on); profile.window: zones (comma-separated) uProf samples only inside (CS_UPROF_WINDOW; the collection starts
+    # paused); profile.focus: function name substrings whose call subtrees the uProf report merges. Exclusive.
+    "profile": {"tracy": bool, "uprof": str, "mark": str, "seconds": int, "functions": int, "call_graph": bool, "window": str,
+                "focus": list},
 }
 STEP_FIELDS = {"at": str, "frames": int, "do": str, "arg": str, "wait": str, "wait_s": int, "await": str}
 AWAITS = ("adopted",)
@@ -367,6 +374,21 @@ def flatten(merged, schema, name):
     presentmon = bool(merged.get("fg", {}).get("presentmon", False))
     census = bool(run.get("census", False))
     presents = bool(run.get("presents", False))
+    profile = merged.get("profile", {})
+    profile = {"tracy": bool(profile.get("tracy", False)), "uprof": profile.get("uprof", ""), "mark": profile.get("mark", "start"),
+               "seconds": profile.get("seconds", 8), "functions": profile.get("functions", 60),
+               "call_graph": bool(profile.get("call_graph", True)), "window": profile.get("window", ""),
+               "focus": [str(f) for f in profile.get("focus", [])]}
+    profiling = profile["tracy"] or bool(profile["uprof"])
+    if profiling and not any(s.get("do") == "mark" and s.get("arg") == profile["mark"] for s in steps):
+        raise ConfigError(f"profile: no step 'mark {profile['mark']}' to start the window at")
+    if profile["window"]:
+        if not profile["uprof"]:
+            raise ConfigError("profile.window needs profile.uprof: it windows uProf's collection")
+        if "CS_UPROF_WINDOW" in contract["env"]:
+            raise ConfigError("CS_UPROF_WINDOW is set by profile.window and by [env]: keep one")
+        contract["env"]["CS_UPROF_WINDOW"] = profile["window"]
+        contract["env"] = dict(sorted(contract["env"].items()))
     harness = {
         "stage": build.get("stage", ""),
         "shader_cache": build.get("shader_cache", "warm"),
@@ -378,11 +400,12 @@ def flatten(merged, schema, name):
         "data_files": list(game.get("data_files", [])),
         "presentmon": presentmon,
         # A timing run (uncapped, PresentMon, the census) is exclusive too: other games would take GPU and CPU time from it.
-        "exclusive": bool(run.get("exclusive", False)) or uncapped or presentmon or census or presents,
+        "exclusive": bool(run.get("exclusive", False)) or uncapped or presentmon or census or presents or profiling,
         "census": census,
         "presents": presents,
         # The census and the presents list measure timing, so they are timing runs too.
-        "timing": bool(run.get("timing", False)) or census or presents,
+        "timing": bool(run.get("timing", False)) or census or presents or profiling,
+        "profile": profile if profiling else {},
         "affinity": run.get("affinity", 0),
         "autoload_off": autoload_mod if autoload_off else "",
         "saved_settings": copy.deepcopy(merged.get("saved_settings", {})),

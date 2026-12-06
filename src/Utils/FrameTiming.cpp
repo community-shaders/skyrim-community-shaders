@@ -67,6 +67,9 @@ namespace FrameTiming
 		s.ids[index].store(id, std::memory_order_relaxed);
 		// The old handle stays open: a role changes thread a few times a session at most (a restarted render thread).
 		s.handles[index].store(handle, std::memory_order_release);
+		// Profilers outside the game (cs-test's [profile] section) pick the thread out by this id.
+		static constexpr std::array<const char*, static_cast<std::size_t>(Thread::Count)> kNames{ "main", "render", "submit" };
+		logger::info("[FrameTiming] {} thread: {}", kNames[index], id);
 	}
 
 	bool SameThread(Thread a_a, Thread a_b)

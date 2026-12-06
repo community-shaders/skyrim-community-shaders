@@ -1,0 +1,42 @@
+# A still scene for CPU profiles: the autoloaded save outside Whiterun, god mode, time stopped, clear weather, uncapped. The
+# "start" mark comes 900 frames after world-ready, once streaming settles; the run exits 3000 frames later. Compose a profile
+# on it: profile-tracy, profile-uprof (they extend it), with a mode: native-vulkan+profile-tracy, guest+profile-uprof.
+extends = ["base"]
+
+[run]
+timeout_s = 600
+
+[game]
+uncapped = true
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "console"
+arg = "fw 81a"
+
+[[steps]]
+at = "previous"
+frames = 900
+do = "mark"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 3000
+do = "exit"
+
+[expect]
+reach = "world-ready"

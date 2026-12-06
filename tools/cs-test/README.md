@@ -162,6 +162,7 @@ The shipped configs:
 | `menu-console-journal` | the console opened and closed, then the journal; the exit bursts fail when the world after a menu is not its settled self (`max_unsettled`), the grey world of `plans/menuflash.md`; compose it with `native-vulkan` or `native-d3d12` |
 | `menu-main`, `menu-main-load`, `menu-loading`, `menu-loadscreens`, `menu-items`, `menu-lockpick`, `menu-book`, `menu-ui`, `map`, `map-local`, `facegen` | the other menus and frame kinds: the main menu, its load, every load screen model, inventory items, lockpicking, a book, the CS menu (`cs-ui-expect`), the world and local maps, RaceMenu's face |
 | `perf-taa`, `perf-dragonsreach` | frame-rate samples between `mark` steps (`start`, `end`); set `game.uncapped = true` for timing; read the `[Perf]` lines and the render thread's stats line; compose them with a mode |
+| `profile-tracy`, `profile-uprof` | CPU profiles of 8 s of `profile-scene` (the autoloaded save outside Whiterun, time stopped, uncapped), reduced to the render thread (see Profiling); compose them with a mode, `native-vulkan+profile-tracy` |
 | `flicker-scenes` | a 60-frame burst (see Bursts and flicker) in each pinned still scene: the autoloaded save (grass, trees, shadows), the sky above it, Riverwood's river down and along it (water), Whiterun (shadows) and Dragonsreach (an interior), with `expect.flicker` limits; compose it, `d3d11+flicker-scenes` (the reference), `guest+flicker-scenes`, `native-vulkan+flicker-scenes`, `native-vulkan+flicker-scenes+cap30`, and with `--set game.uncapped=true` |
 | `flicker`, `flicker-taa`, `flicker-dlss`, `flicker-none` | a 120-frame burst at the pinned save scene, with that upscale method; `native-flicker*` and `native-d3d12-flicker*` compose them with a mode |
 | `texpop` | the ground after a load (plans/texpop.md): a burst from world-ready and three more while texture windows upgrade, `dclf:tex-stats` before and after a settled shot (feedback reports, upgrades); compose it, `guest+texpop`, `native-vulkan+texpop`, `native-d3d12+texpop` (d3d11 has no DCLF) |
@@ -418,6 +419,30 @@ cadence shot is within the noise.
 PresentMon needs elevation). Each second goes to `presentmon.jsonl` in the run folder. `result.json`'s `presents` has the medians,
 and over the `[FGTEST]` seconds in which FSR-FG presented, PresentMon's presents per second and their ratio to the rendered rate
 (`fg_multiplier_median`).
+
+## Profiling
+
+`[profile]` runs CPU profilers over a window that starts when the step after `mark <profile.mark>` begins (default `start`) and
+lasts `profile.seconds` (default 8). A profiling run is exclusive and a timing run. Everything goes into `<run>\profile\`, and
+`result.json`'s `profile` has the numbers.
+
+- `profile.tracy = true`: a Tracy capture (`tracy-capture`, Tracy 0.15's tools from `CS_TEST_TRACY_DIR` or the usual folders).
+  `tracy-render.txt` ranks the render thread's zones by self and inclusive time a frame; `tracy-tree.txt` is its call tree.
+- `profile.uprof = "<config>"`: an AMD uProf collection of the game (`AMDuProfCLI collect --config <config> --pid`: `tbp` for
+  timer samples, `ibs` for instruction-based sampling, which needs the hypervisor off). Call stacks are collected through
+  frame-pointer-omitted code unless `profile.call_graph = false`. The session is translated to DuckDB databases and read by
+  `cstest/uprofdb.py` (`pip install duckdb`) into `uprof-render.txt`: the render thread's self and inclusive time a frame, an owner
+  rollup, its call tree, and for `ibs` each function's cycles an op, branch mispredicts and L1 data misses.
+- `profile.window = "<zone>[,<zone>...]"`: uProf samples only while one of these zones is open (`CS_UPROF_WINDOW`,
+  `src/Utils/UProfWindow.h`): the collection starts paused and CS resumes it through uProf's profile controller. The zones are
+  BasicTelemetry scopes (the render graph's `BT_ZONE_SCOPE`s) and `UProfWindow::Scope`s; `CS.Native.RenderHalf` is the native
+  render thread's frame. Resume and pause land a little late, so name zones that span a frame region. Needs a non-Release build
+  made where uProf is installed.
+- `profile.focus = ["<name>", ...]`: function name substrings; the report merges every call path through each into one subtree.
+- `profile.functions`: rows in the uProf tables (default 60).
+
+`python -m cstest.profile <run folder> [focus ...]` reduces a run's kept capture and session again, with other focuses;
+`python -m cstest.uprofdb <session folder> <thread id> [focus ...]` reads any uProf session.
 
 ## Schema
 

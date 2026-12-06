@@ -10,7 +10,7 @@ import signal
 import time
 from pathlib import Path
 
-from . import collect, cpuload, flicker, holds, lab as lab_mod, locks, mo2, presentmon, presents as presents_mod, procs, sched as sched_mod, shotref
+from . import collect, cpuload, flicker, holds, lab as lab_mod, locks, mo2, presentmon, presents as presents_mod, procs, profile as profile_mod, sched as sched_mod, shotref
 from .config import diff, resolve
 from .outcome import Final, Watcher, frames_after, read_status, summary_line
 from .paths import CONFIG_DIR, DATA_DIR, LOG_FILE, STATUS_FILE
@@ -91,6 +91,7 @@ def watch(slot, contract, harness, gate=None, background=True, log=print, clock=
     watch.cpu = cpuload.CpuLoad()
     watch.census = None
     watch.presents = None
+    watch.profile = profile_mod.Window(contract, harness["profile"], log) if harness.get("profile") else None
     status_path = slot.skse / STATUS_FILE
     start = clock()
     seen = set()
@@ -113,6 +114,8 @@ watch.cpu = None
 watch.census = None
 # run.presents' PresentMon for the run being watched (presents.py). It ends with the game.
 watch.presents = None
+# [profile]'s window for the run being watched (profile.py).
+watch.profile = None
 
 
 def _start_presentmon(contract, harness, games, log):
@@ -234,6 +237,13 @@ def _watch_loop(slot, contract, harness, log, clock, sleep, watcher, status_path
         if games and not focused and not background and procs.focus(games[0]):
             focused = True
         watch.cpu.sample(games[0] if games else None, (status or {}).get("phase") == "world")
+        if watch.profile:
+            try:
+                watch.profile.poll(status, games)
+            except profile_mod.ProfileError as error:
+                log(f"  profile: {error}")
+                watch.profile.errors.append(str(error))
+                watch.profile.started = True
         if status is not None and status.get("phase") != last_phase:
             last_phase = status.get("phase")
             log(f"  {t:6.1f} s  phase {last_phase}, frame {status.get('frame')}")
@@ -605,6 +615,11 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         return {"outcome": final.outcome, "reason": final.reason}
 
     collected = collect.collect(slot.skse, run_dir, started, game_dir=slot.game, log=log)
+    profiled = None
+    if watch.profile:
+        watch.profile.finish()
+        profiled = profile_mod.finish(run_dir, harness["profile"], watch.profile, run_dir / LOG_FILE, log=log)
+        watch.profile = None
     if harness.get("mods_on") or harness.get("cs_off"):
         collected["mod_logs"] = collect.collect_mod_logs(slot.skse, run_dir, started, paths.game_documents / "SKSE" / "skse64.log",
                                                             slot.data / "SKSE" / "Plugins", log=log)
@@ -674,6 +689,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         "presents": presents,
         "cpu_load": cpu,
         "sched": sched,
+        "profile": profiled,
         "summary": line,
     }
     (run_dir / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")

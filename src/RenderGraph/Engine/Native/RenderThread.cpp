@@ -21,6 +21,7 @@
 
 #include "Globals.h"
 #include "Utils/FrameTiming.h"
+#include "Utils/UProfWindow.h"
 #include "Utils/Runtime.h"
 #include "Utils/VersionedRelocation.h"
 
@@ -385,6 +386,7 @@ namespace RenderGraph::Engine::Native::RenderThread
 	void RenderHalf()
 	{
 		ZoneScopedN("CS.Native.RenderHalf");
+		const UProfWindow::Scope uprofWindow("CS.Native.RenderHalf");
 		const bool outer = std::exchange(t_routedRender, true);
 		auto* renderer = RE::BSGraphics::Renderer::GetSingleton();
 		using Lock = void (*)(RE::BSGraphics::Renderer*);

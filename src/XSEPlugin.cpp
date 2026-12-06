@@ -37,6 +37,7 @@
 #include "Scheduling/EngineThreads.h"
 #include "Testing/Testing.h"
 #include "Utils/Switches.h"
+#include "Utils/UProfWindow.h"
 
 #define DLLEXPORT __declspec(dllexport)
 
@@ -153,6 +154,8 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 			if (errors.empty()) {
 				// Tripwire handles: self-test and report only (CS_ORG_TRIPWIRE_SELFTEST, CS_ORG_TRIPWIRE_LOG); no engine hooks.
 				RenderGraph::Engine::Tripwire::Start();
+				// uProf profiling windows (CS_UPROF_WINDOW); nothing unless the switch names a zone.
+				UProfWindow::Install();
 				// The render graph's test commands (org:). Not in Release builds.
 				RenderGraph::TestSupport::Install();
 				Deferred::Hooks::Install();

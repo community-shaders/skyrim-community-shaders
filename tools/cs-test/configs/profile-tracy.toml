@@ -1,0 +1,6 @@
+# The render thread's Tracy zones over 8 s of profile-scene: inclusive and self time a frame (profile/tracy-render.txt).
+extends = ["profile-scene"]
+
+[profile]
+tracy = true
+seconds = 8
