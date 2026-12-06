@@ -103,8 +103,17 @@ namespace Vram
 	void TagGameRenderTargets(bool a_overwrite);
 
 	/**
-	 * @brief Writes the snapshot as JSON (rows, heaps, reconciliation) under a_directory, named a_fileName, or a stamped
-	 * CommunityShaders-VRAM-<ms>.json when a_fileName is empty. Returns the file, empty on failure.
+	 * @brief Writes the snapshot as JSON under a_directory, named a_fileName, or a stamped CommunityShaders-VRAM-<ms>.json when
+	 * a_fileName is empty. Returns the file, empty on failure. Render thread.
+	 *
+	 * Beside the rows, heaps and reconciliation it lists what keeps memory alive: every engine texture in graph mode with its age
+	 * and holder counts (joined to its ORG rows by uid, so a texture with retired backings shows more than one), a histogram of
+	 * those counts (the usual count is the mode's; the rest are held by something more), and the replaced graph versions that
+	 * something still holds. DXVK's rows come from its last completed snapshot: call RequestDxvkSnapshot and wait for
+	 * DxvkSnapshotSerial to move first for a current one.
 	 */
 	std::filesystem::path WriteJson(const std::filesystem::path& a_directory, std::string_view a_fileName = {});
+
+	/** @brief The process's device-local usage as the driver reports it, from the same heaps Current reads. 0 when unknown. Any thread. */
+	std::uint64_t DeviceLocalUsage();
 }

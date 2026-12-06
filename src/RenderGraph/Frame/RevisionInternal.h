@@ -338,6 +338,10 @@ namespace RenderGraph::Frame::Revision
 			// Render thread. The versions adoptions replaced, watched until their memory goes (ReleaseRetired logs it).
 			std::vector<ReplacedVersion> replaced;
 			std::uint64_t replacedReleased = 0, replacedReleasedBytes = 0;  // for the session
+			// The still-held versions for HeldReplacedVersions, published by ReleaseRetired; any thread reads them.
+			std::mutex heldMutex;
+			std::vector<HeldVersion> held;
+			std::uint64_t heldPublished = 0;  // the frame of the last publication
 			std::unique_ptr<org::async::RevisionAssembler> assembler = std::make_unique<org::async::RevisionAssembler>(kRevisionSlots);
 			std::uint64_t adoptedLines = 0;
 			// Mark's values, any thread.

@@ -29,6 +29,7 @@ namespace DCLF::Capture
 		std::uint32_t sceneLag = 0;       // frames since the last scene pass ended
 		std::uint32_t notReady = 0;       // epochs skipped so far in the report window
 		std::array<std::uint32_t, 4> queued{};  // the scene executor's queued jobs, by domain
+		std::uint32_t vramMB = 0;         // device-local usage as the driver reports it, read every 10th Present
 		bool loading = false;
 		bool running = false;             // DCLF ran this frame
 		bool cpuPipeline = false;
@@ -59,6 +60,12 @@ namespace DCLF::Capture
 
 		std::vector<FrameSample> frames;  // reserved at the start, nothing is added past capacity
 		std::uint64_t framesDropped = 0;
+		std::uint32_t vramMB = 0;  // the last device-local usage read
+
+		// vram.json waits for the DXVK snapshot it asked for, so its D3D11 rows are the label's moment and not an older one.
+		std::string vramLabel;  // empty when none is waiting
+		std::uint64_t vramSerial = 0;
+		std::chrono::steady_clock::time_point vramDeadline;
 
 		// The scene lane's sections, asked for at the start and the end, each acknowledged once written.
 		std::atomic<std::uint32_t> laneAsked{ 0 }, laneDone{ 0 };

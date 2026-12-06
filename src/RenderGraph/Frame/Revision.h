@@ -295,4 +295,19 @@ namespace RenderGraph::Frame::Revision
 
 	/** @brief Logs the "[ORG] frame revision:" census line for the window and resets it. */
 	void LogStats();
+
+	/** @brief A version an adoption replaced that something still holds. */
+	struct HeldVersion
+	{
+		std::string name;
+		std::uint64_t bytes = 0;       // about: mip 0 times the mips' share, 0 when the format has no texel size
+		std::uint64_t framesHeld = 0;  // frames since its adoption replaced it
+		long references = 0;           // its resource's holders; the count tells one missed holder from several
+	};
+
+	/**
+	* @brief The replaced versions still held, as the render thread last published them (about twice a second). A version normally
+	* goes within a few frames, once its revision, the recordings that bound it and the frames that ran it are gone. Any thread.
+	*/
+	std::vector<HeldVersion> HeldReplacedVersions();
 }

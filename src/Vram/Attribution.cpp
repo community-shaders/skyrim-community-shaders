@@ -76,6 +76,12 @@ namespace Vram
 		// The graph's own ("org.staged-uploads", "UploadManager page").
 		if (a_name.starts_with("org.") || a_name.starts_with("UploadManager"))
 			return "ORG/Internal";
+		// The engine's resources on the graph ("Engine::TriShape VB", "Engine::Skin bones"): by their kind, the name's first word.
+		if (constexpr std::string_view kEngine = "Engine::"; a_name.starts_with(kEngine)) {
+			const auto rest = a_name.substr(kEngine.size());
+			const auto kind = rest.substr(0, rest.find(' '));
+			return kind.empty() ? std::string("Game/Engine") : "Game/Engine/" + std::string(kind);
+		}
 		if (!a_name.starts_with("cs."))
 			return {};
 		const auto rest = a_name.substr(3);

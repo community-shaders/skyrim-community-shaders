@@ -46,6 +46,9 @@ namespace Vram
 	/** @brief Asks DXVK for a new snapshot of its live resources (taken on its CS thread; does not wait). */
 	void RequestDxvkSnapshot();
 
+	/** @brief The last completed snapshot's serial without copying its rows: it moves once a requested snapshot completes. 0 before the first or without DXVK. */
+	std::uint64_t DxvkSnapshotSerial();
+
 	/** @brief The last completed snapshot into a_rows; returns its serial, 0 before the first one or without DXVK. */
 	std::uint64_t ReadDxvkSnapshot(std::vector<DxvkMemoryResourceRow>& a_rows);
 

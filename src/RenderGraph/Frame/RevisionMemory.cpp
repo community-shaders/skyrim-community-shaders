@@ -65,6 +65,17 @@ namespace RenderGraph::Frame::Revision
 				logger::warn("[ORG] versions: {} ({:.1f} MB) is still held {} frames after an adoption replaced it ({} references)", version.name,
 					static_cast<double>(version.bytes) / (1024.0 * 1024.0), a_frame - version.replaced, version.resource.use_count());
 			}
+			// The VRAM dump's copy, about twice a second, and at once when the list empties.
+			constexpr std::uint64_t kPublishFrames = 30;
+			if (a_frame >= a_coordinator.heldPublished + kPublishFrames || (released && a_coordinator.replaced.empty())) {
+				std::vector<HeldVersion> published;
+				published.reserve(a_coordinator.replaced.size());
+				for (const auto& version : a_coordinator.replaced)
+					published.push_back({ version.name, version.bytes, a_frame - version.replaced, version.resource.use_count() });
+				const std::lock_guard lock(a_coordinator.heldMutex);
+				a_coordinator.held = std::move(published);
+				a_coordinator.heldPublished = a_frame;
+			}
 			if (!released)
 				return;
 			a_coordinator.replacedReleased += released;
@@ -73,5 +84,12 @@ namespace RenderGraph::Frame::Revision
 				released, static_cast<double>(bytes) / (1024.0 * 1024.0), a_frame, held, static_cast<double>(heldBytes) / (1024.0 * 1024.0),
 				a_coordinator.replacedReleased, static_cast<double>(a_coordinator.replacedReleasedBytes) / (1024.0 * 1024.0));
 		}
+	}
+
+	std::vector<HeldVersion> HeldReplacedVersions()
+	{
+		auto& coordinator = detail::GetCoordinator();
+		const std::lock_guard lock(coordinator.heldMutex);
+		return coordinator.held;
 	}
 }

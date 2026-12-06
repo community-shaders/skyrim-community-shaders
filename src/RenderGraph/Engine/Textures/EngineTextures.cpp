@@ -16,9 +16,11 @@
 #include "RenderGraph/RenderGraphRuntime.h"
 #include "RenderGraph/UndeclaredAccess.h"
 #include "Utils/D3D.h"
+#include "Vram/Debug.h"
 
 #include <OpenRenderGraph/GraphHost.h>
 #include <OpenRenderGraph/Runtime.h>
+#include <Render/MemoryIntrospectionAPI.h>
 #include <Render/Runtime/IUploadService.h>
 #include <Resources/ExternalTextureResource.h>
 #include <Resources/PixelBuffer.h>
@@ -98,6 +100,30 @@ namespace RenderGraph::Engine::Textures
 			return views;
 		}
 
+		/** @brief Every mip and slice in its format; 0 when DirectXTex cannot size it. */
+		std::uint64_t BytesOf(const CreateInfo& a_info)
+		{
+			std::uint64_t perSlice = 0;
+			for (UINT mip = 0; mip < a_info.MipCount(); ++mip) {
+				std::size_t row = 0, slice = 0;
+				if (FAILED(DirectX::ComputePitch(a_info.format, (std::max)(a_info.width >> mip, 1u), (std::max)(a_info.height >> mip, 1u), row, slice)))
+					return 0;
+				perSlice += static_cast<std::uint64_t>(slice) * (std::max)(a_info.Depth() >> mip, 1u);
+			}
+			return perSlice * a_info.Slices();
+		}
+
+		/** @brief The VRAM owner of a texture named "Engine::<path>": its folder's, as DXVK's texture-load hook files it. */
+		std::string OwnerOf(std::string_view a_name)
+		{
+			constexpr std::string_view kPrefix = "Engine::";
+			const auto path = a_name.starts_with(kPrefix) ? a_name.substr(kPrefix.size()) : a_name;
+			// Textures without a file ("Engine::Texture2D 256x256") are the engine's own.
+			if (path.starts_with("Texture"))
+				return "Game/Engine textures";
+			return Vram::Debug::GameTextureOwner(path);
+		}
+
 		/** @brief Null when it can. */
 		const char* Unsupported(const CreateInfo& a_info)
 		{
@@ -170,6 +196,7 @@ namespace RenderGraph::Engine::Textures
 			try {
 				graph = org::PixelBuffer::CreateShared(desc);
 				graph->SetName(a_info.name);
+				org::memory::SetResourceOwner(*graph, OwnerOf(a_info.name));
 			} catch (const std::exception&) {
 				return "ORG could not make the texture";
 			}
@@ -264,6 +291,8 @@ namespace RenderGraph::Engine::Textures
 		record->components[1] = info.image.components.g;
 		record->components[2] = info.image.components.b;
 		record->components[3] = info.image.components.a;
+		record->bytes = BytesOf(a_info);
+		record->created = std::chrono::steady_clock::now();
 
 		winrt::com_ptr<ID3D11ShaderResourceView> view;
 		if (FAILED(globals::d3d::device->CreateShaderResourceView(texture.get(), &a_info.srv, view.put()))) {
@@ -350,6 +379,35 @@ namespace RenderGraph::Engine::Textures
 		stats.left = g_left.load(std::memory_order_relaxed);
 		stats.failed = g_failed.load(std::memory_order_relaxed);
 		return stats;
+	}
+
+	std::vector<LiveTexture> Live()
+	{
+		std::vector<std::shared_ptr<const Texture>> held;
+		{
+			std::shared_lock lock(g_registryMutex);
+			held.reserve(g_registry.size());
+			for (const auto& [graph, weak] : g_registry)
+				if (auto texture = weak.lock())
+					held.push_back(std::move(texture));
+		}
+		// Out of the lock: a record this list held last is destroyed when held goes, and its destructor takes the lock.
+		const auto now = std::chrono::steady_clock::now();
+		std::vector<LiveTexture> out;
+		out.reserve(held.size());
+		for (const auto& texture : held) {
+			LiveTexture live;
+			live.name = texture->name;
+			live.resourceId = texture->graph ? texture->graph->GetGlobalResourceID() : 0;
+			live.bytes = texture->bytes;
+			live.ageSeconds = std::chrono::duration<double>(now - texture->created).count();
+			live.dimension = texture->dimension;
+			live.desc = texture->desc;
+			live.recordReferences = texture.use_count() - 1;  // without this list's own
+			live.graphReferences = texture->graph.use_count();
+			out.push_back(std::move(live));
+		}
+		return out;
 	}
 }
 

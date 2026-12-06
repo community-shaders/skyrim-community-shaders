@@ -1,9 +1,11 @@
 #pragma once
 
 #include <d3d11.h>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 #include <winrt/base.h>
 
 #include "RenderGraph/TextureShape.h"
@@ -47,6 +49,10 @@ namespace RenderGraph::Engine::Textures
 		D3D11_TEXTURE2D_DESC desc{};
 		/** @brief The swizzle DXVK's views apply, for views made beside them. */
 		std::int32_t components[4]{};
+		/** @brief Every mip and slice in its format, 0 when DirectXTex cannot size the format. */
+		std::uint64_t bytes = 0;
+		/** @brief When Create made it. */
+		std::chrono::steady_clock::time_point created{};
 	};
 
 	/** @brief A 2D (cubes included) or 3D texture, DEFAULT usage, with SRV and UAV bind flags and only the cube misc flag. */
@@ -85,4 +91,25 @@ namespace RenderGraph::Engine::Textures
 		std::uint64_t failed = 0;      // failed here and fell back to the engine
 	};
 	Stats GetStats();
+
+	/** @brief One live texture and what holds it, for the VRAM dump. */
+	struct LiveTexture
+	{
+		std::string name;
+		std::uint64_t resourceId = 0;  // the graph texture's global ID: the VRAM ledger's ORG rows carry it as their uid
+		std::uint64_t bytes = 0;
+		double ageSeconds = 0.0;
+		D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
+		D3D11_TEXTURE2D_DESC desc{};
+		/** @brief Holders of the record: the D3D11 texture's and view's tags, the handles, and any caller of Find that kept it. */
+		long recordReferences = 0;
+		/** @brief Holders of the graph texture: the record, the tags, the handles, and anything the graph or a feature still binds. */
+		long graphReferences = 0;
+	};
+
+	/**
+	* @brief Every texture still alive, with its holder counts. A texture the engine has let go of but something else still holds
+	* has more references than the usual count for its mode. Any thread; the last holder may release a texture on this thread.
+	*/
+	std::vector<LiveTexture> Live();
 }

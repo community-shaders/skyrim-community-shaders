@@ -6,7 +6,9 @@
 
 #include "Globals.h"
 #include "RenderGraph/DxvkOrgInterop.h"
+#include "RenderGraph/Engine/Textures/EngineTextures.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "RenderGraph/Frame/Revision.h"
 #include "Utils/D3D.h"
 #include "Vram/Attribution.h"
 #include "Vram/Debug.h"
@@ -24,8 +26,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <unordered_map>
 
@@ -220,6 +225,9 @@ namespace Vram
 					row.owner = "ORG/Alias pools";
 				else
 					row.owner = OwnerFromOrgName(record.resourceName);
+				// CS features name graph resources the D3D11 way too ("SSGI::Radiance").
+				if (row.owner.empty())
+					row.owner = OwnerFromD3DName(record.resourceName);
 				if (row.owner.empty()) {
 					row.owner = "Unattributed/ORG";
 					row.flags |= kRowUnattributed;
@@ -634,6 +642,82 @@ namespace Vram
 				json["records"][ClassName(static_cast<Class>(i))] = { { "count", stats.records[i] }, { "bytes", stats.recordBytes[i] } };
 			return json;
 		}
+
+		/**
+		 * @brief Every engine texture in graph mode, oldest first, with what holds it. Its ORG rows are joined by uid: more than one is
+		 * a retired backing still waiting for the GPU. The histogram counts textures by their holder counts. Most share the mode's
+		 * usual count, and the rest are held by something more (a feature's binding, a kept list, a retired handle).
+		 */
+		nlohmann::json EngineTexturesJson(const Snapshot& a_snapshot)
+		{
+			namespace Textures = RenderGraph::Engine::Textures;
+			nlohmann::json json;
+			const auto stats = Textures::GetStats();
+			json["active"] = Textures::Active();
+			json["stats"] = { { "created", stats.created }, { "live", stats.live }, { "handles", stats.handles }, { "leftToEngine", stats.left },
+				{ "failed", stats.failed } };
+
+			std::unordered_map<std::uint64_t, std::pair<std::uint32_t, std::uint64_t>> orgRows;
+			for (const auto& row : a_snapshot.rows)
+				if (row.source == "ORG" && row.uid) {
+					auto& [count, bytes] = orgRows[row.uid];
+					++count;
+					bytes += row.bytes;
+				}
+
+			auto live = Textures::Live();
+			std::ranges::sort(live, [](const auto& a, const auto& b) { return a.ageSeconds > b.ageSeconds; });
+			struct Bucket
+			{
+				std::uint32_t count = 0;
+				std::uint64_t bytes = 0;
+			};
+			std::map<std::pair<long, long>, Bucket> byReferences;
+			std::uint64_t totalBytes = 0;
+			json["textures"] = nlohmann::json::array();
+			for (const auto& texture : live) {
+				const auto rows = orgRows.find(texture.resourceId);
+				auto& bucket = byReferences[{ texture.recordReferences, texture.graphReferences }];
+				++bucket.count;
+				bucket.bytes += texture.bytes;
+				totalBytes += texture.bytes;
+				json["textures"].push_back({ { "name", texture.name }, { "uid", texture.resourceId }, { "bytes", texture.bytes },
+					{ "ageSeconds", std::round(texture.ageSeconds * 10.0) / 10.0 }, { "recordRefs", texture.recordReferences },
+					{ "graphRefs", texture.graphReferences }, { "orgRows", rows == orgRows.end() ? 0u : rows->second.first },
+					{ "orgBytes", rows == orgRows.end() ? 0ull : rows->second.second }, { "width", texture.desc.Width }, { "height", texture.desc.Height },
+					{ "depthOrArray", texture.desc.ArraySize }, { "mips", texture.desc.MipLevels }, { "format", static_cast<int>(texture.desc.Format) },
+					{ "is3D", texture.dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D },
+					{ "cube", (texture.desc.MiscFlags & D3D11_RESOURCE_MISC_TEXTURECUBE) != 0 } });
+			}
+			json["count"] = live.size();
+			json["bytes"] = totalBytes;
+			json["byReferences"] = nlohmann::json::array();
+			for (const auto& [refs, bucket] : byReferences)
+				json["byReferences"].push_back({ { "recordRefs", refs.first }, { "graphRefs", refs.second }, { "count", bucket.count }, { "bytes", bucket.bytes } });
+			return json;
+		}
+
+		/** @brief The replaced graph versions something still holds, longest held first. */
+		nlohmann::json HeldVersionsJson()
+		{
+			auto held = RenderGraph::Frame::Revision::HeldReplacedVersions();
+			std::ranges::sort(held, [](const auto& a, const auto& b) { return a.framesHeld > b.framesHeld; });
+			nlohmann::json json = nlohmann::json::array();
+			for (const auto& version : held)
+				json.push_back({ { "name", version.name }, { "bytes", version.bytes }, { "framesHeld", version.framesHeld }, { "references", version.references } });
+			return json;
+		}
+	}
+
+	std::uint64_t DeviceLocalUsage()
+	{
+		if (Org::Selected())
+			return Org::ReadHeaps().local.usage;
+		std::uint64_t usage = 0;
+		for (const auto& report : DxvkHeapReports())
+			if (report.heapFlags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+				usage += report.hasVkBudget ? report.vkUsage : report.dxvkAllocated;
+		return usage;
 	}
 
 	std::filesystem::path WriteJson(const std::filesystem::path& a_directory, std::string_view a_fileName)
@@ -650,6 +734,8 @@ namespace Vram
 			json["reconciliation"].push_back({ { "label", line.label }, { "bytes", line.bytes }, { "depth", line.depth },
 				{ "kind", static_cast<int>(line.kind) }, { "note", line.note } });
 		json["relocation"] = RelocationJson();
+		json["engineTextures"] = EngineTexturesJson(snapshot);
+		json["heldVersions"] = HeldVersionsJson();
 		for (const auto& row : snapshot.rows)
 			json["rows"].push_back({ { "name", row.name }, { "owner", row.owner }, { "type", row.type }, { "source", row.source },
 				{ "detail", row.detail }, { "callsite", row.callsite }, { "bytes", row.bytes }, { "uid", row.uid }, { "flags", row.flags }, { "deviceLocal", row.deviceLocal },

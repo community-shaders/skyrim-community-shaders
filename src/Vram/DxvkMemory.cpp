@@ -74,6 +74,16 @@ namespace Vram
 			e.requestSnapshot(globals::d3d::device);
 	}
 
+	std::uint64_t DxvkSnapshotSerial()
+	{
+		const auto& e = Get();
+		std::uint32_t count = 0;
+		std::uint64_t serial = 0;
+		if (!e.readSnapshot || !globals::d3d::device || FAILED(e.readSnapshot(globals::d3d::device, nullptr, 0, &count, &serial)))
+			return 0;
+		return serial;
+	}
+
 	std::uint64_t ReadDxvkSnapshot(std::vector<DxvkMemoryResourceRow>& a_rows)
 	{
 		a_rows.clear();

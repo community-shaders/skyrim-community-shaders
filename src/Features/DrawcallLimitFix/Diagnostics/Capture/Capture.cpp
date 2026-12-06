@@ -40,6 +40,7 @@
 #include "Utils/LogTee.h"
 #include "Utils/Notifications.h"
 #include "Utils/UI.h"
+#include "Vram/DxvkMemory.h"
 #include "Vram/VramLedger.h"
 
 #include <spdlog/sinks/basic_file_sink.h>
@@ -54,6 +55,8 @@ namespace DCLF::Capture
 	{
 		constexpr auto kMenuClosedDelay = std::chrono::seconds(2);
 		constexpr auto kFinishTimeout = std::chrono::seconds(3);
+		constexpr auto kVramTimeout = std::chrono::seconds(2);  // DXVK's snapshot normally comes a frame or two after the request
+		constexpr std::uint32_t kVramSampleFrames = 10;
 		constexpr std::size_t kMaxFrames = 8192;
 
 		std::atomic<Phase> phase{ Phase::Idle };
@@ -100,7 +103,52 @@ namespace DCLF::Capture
 			a_session.Note(std::string(a_section), written ? "ok" : "failed: could not write the file");
 		}
 
-		/** @brief Writes the start or end snapshot.txt and vram.json under a_label. Render thread. */
+		/** @brief Writes vram.json under the waiting label. a_stale: DXVK's snapshot did not come in time, so its rows are older. Render thread. */
+		void WriteVram(Session& a_session, bool a_stale)
+		{
+			const auto label = std::exchange(a_session.vramLabel, {});
+			const auto section = fmt::format("{}/vram", label);
+			try {
+				const auto written = Vram::WriteJson(a_session.dir / label, "vram.json");
+				if (written.empty())
+					a_session.Note(section, "failed: not written");
+				else
+					a_session.Note(section, a_stale ? "ok, but its D3D11 rows are from an older DXVK snapshot: the requested one did not complete in time" : "ok");
+			} catch (const std::exception& e) {
+				a_session.Note(section, fmt::format("failed: {}", e.what()));
+			}
+		}
+
+		/**
+		 * @brief Asks for vram.json under a_label. With DXVK it waits for a new DXVK snapshot (PollVram), since the last one may be
+		 * from long before, or never taken. Without DXVK every part is read at once. Render thread.
+		 */
+		void RequestVram(Session& a_session, std::string_view a_label)
+		{
+			if (!a_session.vramLabel.empty())
+				WriteVram(a_session, true);
+			a_session.vramLabel = a_label;
+			if (!Vram::DxvkAvailable()) {
+				WriteVram(a_session, false);
+				return;
+			}
+			a_session.vramSerial = Vram::DxvkSnapshotSerial();
+			a_session.vramDeadline = std::chrono::steady_clock::now() + kVramTimeout;
+			Vram::RequestDxvkSnapshot();
+		}
+
+		/** @brief Writes the waiting vram.json once DXVK's snapshot has come, or at its deadline. Render thread, every Present. */
+		void PollVram(Session& a_session)
+		{
+			if (a_session.vramLabel.empty())
+				return;
+			if (Vram::DxvkSnapshotSerial() != a_session.vramSerial)
+				WriteVram(a_session, false);
+			else if (std::chrono::steady_clock::now() > a_session.vramDeadline)
+				WriteVram(a_session, true);
+		}
+
+		/** @brief Writes the start or end snapshot.txt, and asks for vram.json, under a_label. Render thread. */
 		void WriteRenderSnapshot(Session& a_session, std::string_view a_label)
 		{
 			const auto dir = a_session.dir / a_label;
@@ -134,12 +182,7 @@ namespace DCLF::Capture
 			} else
 				text += "\nDCLF is not installed: no frame state.\n";
 			WriteText(a_session, dir / "snapshot.txt", text, fmt::format("{}/snapshot.txt", a_label));
-			try {
-				const auto written = Vram::WriteJson(dir);
-				a_session.Note(fmt::format("{}/vram", a_label), written.empty() ? "failed: not written" : "ok: " + written.filename().string());
-			} catch (const std::exception& e) {
-				a_session.Note(fmt::format("{}/vram", a_label), fmt::format("failed: {}", e.what()));
-			}
+			RequestVram(a_session, a_label);
 		}
 
 		/** @brief Asks the scene lane for its census sections under a_label. Render thread. */
@@ -338,6 +381,10 @@ namespace DCLF::Capture
 					f.queued[d] = static_cast<std::uint32_t>(stats.queued[d]);
 			} else
 				f.frame = presentCount;
+			// The driver's figure costs a driver call: every 10th Present, carried between.
+			if ((a_session.frames.size() + a_session.framesDropped) % kVramSampleFrames == 0)
+				a_session.vramMB = static_cast<std::uint32_t>(Vram::DeviceLocalUsage() >> 20);
+			f.vramMB = a_session.vramMB;
 			if (a_session.frames.size() < a_session.frames.capacity())
 				a_session.frames.push_back(f);
 			else
@@ -526,6 +573,7 @@ namespace DCLF::Capture
 			{
 				if (!session)
 					break;
+				PollVram(*session);
 				Sample(*session);
 				const auto elapsed = std::chrono::duration<float>(std::chrono::steady_clock::now() - session->start).count();
 				progress = std::min(1.0f, elapsed / session->seconds);
@@ -537,11 +585,16 @@ namespace DCLF::Capture
 			{
 				if (!session)
 					break;
+				PollVram(*session);
 				const bool laneDone = session->laneDone.load(std::memory_order_acquire) >= session->laneAsked.load(std::memory_order_acquire);
 				// The shadows section's last shot may still be on its way to its file.
 				const bool shotsDone = !session->shadows || !globals::features::screenshotFeature.ScriptedCapturesPending();
-				if ((laneDone && shotsDone && ++session->finishFrames >= 2) || std::chrono::steady_clock::now() > session->finishDeadline)
+				const bool vramDone = session->vramLabel.empty();
+				if ((laneDone && shotsDone && vramDone && ++session->finishFrames >= 2) || std::chrono::steady_clock::now() > session->finishDeadline) {
+					if (!vramDone)
+						WriteVram(*session, true);
 					Finish(session);
+				}
 				break;
 			}
 		default:

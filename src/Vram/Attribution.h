@@ -17,7 +17,8 @@ namespace Vram
 
 	/**
 	 * @brief "CS/<owner>" for a CS render-graph name ("cs.dclf.grass-instances" -> "CS/DrawcallLimitFix"), "ORG/Internal" for the
-	 * graph's own ("org.staged-uploads"); empty otherwise.
+	 * graph's own ("org.staged-uploads"), "Game/Engine/<kind>" for the engine's resources on the graph ("Engine::TriShape VB" ->
+	 * "Game/Engine/TriShape"); empty otherwise.
 	 */
 	std::string OwnerFromOrgName(std::string_view a_name);
 
