@@ -12,6 +12,7 @@
 #include "SkySync.h"
 #include "State.h"
 #include "Utils/D3D.h"
+#include "Utils/DebugSection.h"
 #include "Utils/Game.h"
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
@@ -20,12 +21,15 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	MotionStretch,
 	MotionTransparency,
 	Layers,
+	Gusts,
+	Curtains,
 	RainRate,
 	RainVisibilityDay,
 	RainVisibilityNight,
 	DropDensity,
 	ShellVisibility,
-	ShellDensity)
+	ShellDensity,
+	WindGusts)
 
 namespace
 {
@@ -126,7 +130,7 @@ void RainRefraction::DrawSettings()
 
 	ImGui::SliderFloat(T(TKEY("rain_rate"), "Rain Rate"), &settings.RainRate, kMinRainRate, kMaxRainRate, "%.1f mm/h", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("rain_rate_tooltip"), "How hard it rains: 1 mm/h is drizzle, 25 mm/h heavy rain, 50 mm/h and up a downpour.\nSets the drop sizes and how many drops fall. Scene settings can give each weather its own rate."));
+		ImGui::Text("%s", T(TKEY("rain_rate_tooltip"), "How hard it rains in the weather's ordinary rain: 1 mm/h is drizzle, 25 mm/h heavy rain, 50 mm/h and up a downpour.\nThe weather scales it by its precipitation density, so storms rain about twice as hard, and thunderstorms get bigger drops.\nSets the drop sizes and how many drops fall. Scene settings can give each weather its own rate."));
 	}
 	ImGui::SliderFloat(T(TKEY("rain_visibility_day"), "Rain Visibility (Day)"), &settings.RainVisibilityDay, kMinVisibility, kMaxRainVisibility, "%.1f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -139,6 +143,22 @@ void RainRefraction::DrawSettings()
 	ImGui::SliderInt(T(TKEY("drop_density"), "Drop Density"), &settings.DropDensity, 1, kMaxDropDensity, "%d", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("drop_density_tooltip"), "How many times the game's nearby drops are drawn in heavy rain; lighter rain draws fewer.\n1 keeps the game's own drop count. Each extra copy costs a little GPU time."));
+	}
+
+	ImGui::Checkbox(T(TKEY("gusts"), "Wind Gusts"), &settings.Gusts);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("gusts_tooltip"), "Gusts gather the rain into sheets: when one passes, the rain bursts heavier and is driven sideways,\nthen eases into a lull before returning to normal. Storms gust hard, steady rain barely at all. Costs some GPU time."));
+	}
+	{
+		const Util::DisableGuard disableGusts(!settings.Gusts);
+		ImGui::SliderFloat(T(TKEY("wind_gusts"), "Gust Strength"), &settings.WindGusts, 0.0f, kMaxWindGusts, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("wind_gusts_tooltip"), "How strongly the gusts gather and drive the rain. The weather's wind scales it."));
+		}
+		ImGui::Checkbox(T(TKEY("curtains"), "Rain Curtains (Intensive)"), &settings.Curtains);
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("curtains_tooltip"), "Curtains of rain that gusts sweep across the land in the distance, hanging from the clouds.\nStrongest in storms. Costs noticeable GPU time."));
+		}
 	}
 
 	ImGui::Checkbox(T(TKEY("layers"), "Rain Shells"), &settings.Layers);
@@ -156,6 +176,25 @@ void RainRefraction::DrawSettings()
 			ImGui::Text("%s", T(TKEY("shell_density_tooltip"), "Share of real rain's drops the rain shells draw. Lower is sparser and less grainy."));
 		}
 	}
+}
+
+void RainRefraction::DrawDebugSection()
+{
+	Util::DebugSection section;
+	if (!section)
+		return;
+	const WeatherRain weather = GetWeatherRain();
+	ImGui::Text(T(TKEY("debug_weather_density"), "Weather precipitation density: %.2f"), weather.density);
+	ImGui::Text(T(TKEY("debug_storminess"), "Storminess: %.2f"), weather.storm);
+	ImGui::Text(T(TKEY("debug_weather_wind"), "Weather wind: %.2f"), weather.wind);
+	ImGui::Text(T(TKEY("debug_gust_strength"), "Gust strength: %.2f"), perFrameCache.Gust.w);
+	ImGui::Text(T(TKEY("debug_wind_direction"), "Wind direction: %.0f deg"), std::atan2(perFrameCache.Wind.y, perFrameCache.Wind.x) * 57.2958f);
+	ImGui::Text(T(TKEY("debug_wind_speed"), "Wind speed: %.1f m/s"), perFrameCache.Wind.z);
+	ImGui::Text(T(TKEY("debug_camera_gust"), "Gust at camera: %.2f"), perFrameCache.Wind.w);
+	ImGui::Text(T(TKEY("debug_engine_drift"), "Engine rain drift: %.1f m/s"), std::sqrt(perFrameCache.DropVelocity.x * perFrameCache.DropVelocity.x + perFrameCache.DropVelocity.y * perFrameCache.DropVelocity.y) * Util::Units::GAME_UNIT_TO_M);
+	ImGui::Text(T(TKEY("debug_gust_push"), "Added drift: %.1f m/s"), std::sqrt(perFrameCache.GustPush.z * perFrameCache.GustPush.z + perFrameCache.GustPush.w * perFrameCache.GustPush.w) * Util::Units::GAME_UNIT_TO_M);
+	ImGui::Text(T(TKEY("debug_rain_rate"), "Rain rate: %.1f mm/h"), perFrameCache.RainRate);
+	ImGui::Text(T(TKEY("debug_rain_visibility"), "Rain visibility: %.1f"), perFrameCache.RainVisibility);
 }
 
 #undef I18N_KEY_PREFIX
@@ -176,6 +215,7 @@ void RainRefraction::LoadSettings(json& o_json)
 	settings.ShellVisibility = clampOr(settings.ShellVisibility, kMinVisibility, kMaxVisibility, defaults.ShellVisibility);
 	settings.ShellDensity = clampOr(settings.ShellDensity, kMinShellDensity, kMaxShellDensity, defaults.ShellDensity);
 	settings.DropDensity = std::clamp(settings.DropDensity, 1, kMaxDropDensity);
+	settings.WindGusts = clampOr(settings.WindGusts, 0.0f, kMaxWindGusts, defaults.WindGusts);
 }
 
 void RainRefraction::SaveSettings(json& o_json)
@@ -229,6 +269,15 @@ void RainRefraction::SetupResources()
 		return;
 	}
 	Util::SetResourceName(layersRasterizerState.get(), "RainRefraction::LayersRasterizerState");
+
+	D3D11_SAMPLER_DESC samplerDesc{};
+	samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+	samplerDesc.AddressU = samplerDesc.AddressV = samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+	samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
+	if (SUCCEEDED(globals::d3d::device->CreateSamplerState(&samplerDesc, curtainSampler.put())))
+		Util::SetResourceName(curtainSampler.get(), "RainRefraction::CurtainSampler");
+	else
+		logger::warn("[Rain Refraction] Failed to create the curtain sampler, rain curtains disabled");
 }
 
 void RainRefraction::LoadPresetRaindrops(const std::filesystem::path& a_presetPath)
@@ -260,6 +309,207 @@ float RainRefraction::GetRainVisibility() const
 	return settings.RainVisibilityNight * std::pow(settings.RainVisibilityDay / settings.RainVisibilityNight, day);
 }
 
+namespace
+{
+	/** @brief What one weather gives the rain; a weather without rain gives 0 density. */
+	RainRefraction::WeatherRain GetRainOf(RE::TESWeather* a_weather)
+	{
+		if (!a_weather || !a_weather->data.flags.any(RE::TESWeather::WeatherDataFlag::kRainy) || !a_weather->precipitationData)
+			return {};
+		const float density = a_weather->precipitationData->GetSettingValue(RE::BGSShaderParticleGeometryData::DataID::kParticleDensity).f;
+		return {
+			.density = std::isfinite(density) ? std::clamp(density, 0.0f, RainRefraction::kMaxWeatherDensity) : 1.0f,
+			// The frequency byte reads 255 for weathers without thunder and lightning
+			.storm = static_cast<std::uint8_t>(a_weather->data.thunderLightningFrequency) != 255 ? 1.0f : 0.0f,
+			.wind = a_weather->data.windSpeed / 255.0f
+		};
+	}
+}
+
+RainRefraction::WeatherRain RainRefraction::GetWeatherRain() const
+{
+	// Without a sky (interiors) the settings apply as they are
+	const auto sky = globals::game::sky;
+	if (!sky || !sky->currentWeather)
+		return { .density = 1.0f };
+	const WeatherRain current = GetRainOf(sky->currentWeather);
+	const float share = std::clamp(sky->currentWeatherPct, 0.0f, 1.0f);
+	if (share >= 1.0f || !sky->lastWeather)
+		return current;
+	const WeatherRain previous = GetRainOf(sky->lastWeather);
+	return { std::lerp(previous.density, current.density, share), std::lerp(previous.storm, current.storm, share), std::lerp(previous.wind, current.wind, share) };
+}
+
+RainRefraction::Wind RainRefraction::GetWind(float a_gustiness) const
+{
+	const auto sky = globals::game::sky;
+	if (!sky)
+		return {};
+	// Sky::windAngle is counter-clockwise from +X, the direction the engine moves rain and snow; Sky::windSpeed is the
+	// weather's 0-1 wind, blended through transitions. Storms swing it back and forth about it (StormSwing).
+	const float veer = kStormVeer * std::min(a_gustiness, 1.0f);
+	const float angle = sky->windAngle + veer * StormSwing(static_cast<float>(gustTime));
+	const float speed = std::isfinite(sky->windSpeed) ? std::max(sky->windSpeed, 0.0f) * kWindSpeedScale : 0.0f;
+	if (!std::isfinite(angle) || !std::isfinite(sky->windAngle))
+		return { .speed = speed };
+	return { .direction = { std::cos(angle), std::sin(angle) }, .speed = speed, .mean = { std::cos(sky->windAngle), std::sin(sky->windAngle) }, .veer = veer };
+}
+
+namespace
+{
+	// The gust field of RainRefraction/Raindrop.hlsli, read at the camera. Mirrors Raindrop's Gust* constants,
+	// GustRandom, GustNoise and GustSheets.
+	namespace GustField
+	{
+		constexpr float kCell = 300.0f;
+		constexpr float kChance = 0.65f;
+		constexpr float kLifetime = 60.0f;
+		constexpr float kMinLength = 120.0f;
+		constexpr float kMaxLength = 280.0f;
+		constexpr float kThickness = 25.0f;
+		constexpr float kSpread = 2.0f;
+		constexpr float kBow = 0.08f;
+		constexpr float kTipDepth = 0.3f;
+		constexpr float kWake = 0.15f;
+		constexpr float kWakeOffset = 2.0f;
+		constexpr float kWakeLength = 3.0f;
+		constexpr float kGathering = 3.5f;
+		constexpr float kBendScale = 600.0f;
+		constexpr float kBend = 80.0f;
+
+		/** @brief Random::pcg3d. */
+		std::array<std::uint32_t, 3> Pcg3d(std::uint32_t a_x, std::uint32_t a_y, std::uint32_t a_z)
+		{
+			std::uint32_t x = a_x * 1664525u + 1013904223u, y = a_y * 1664525u + 1013904223u, z = a_z * 1664525u + 1013904223u;
+			x += y * z;
+			y += z * x;
+			z += x * y;
+			x ^= x >> 16u;
+			y ^= y >> 16u;
+			z ^= z >> 16u;
+			x += y * z;
+			y += z * x;
+			z += x * y;
+			return { x, y, z };
+		}
+
+		std::array<float, 3> Random(std::uint32_t a_x, std::uint32_t a_y, std::uint32_t a_z)
+		{
+			const auto h = Pcg3d(a_x, a_y, a_z);
+			return { (h[0] >> 8) / 16777216.0f, (h[1] >> 8) / 16777216.0f, (h[2] >> 8) / 16777216.0f };
+		}
+
+		float Noise(float a_x, float a_y, float a_z, std::uint32_t a_seed)
+		{
+			const float lx = std::floor(a_x), ly = std::floor(a_y), lz = std::floor(a_z);
+			const auto fade = [](float f) { return f * f * (3.0f - 2.0f * f); };
+			const float ux = fade(a_x - lx), uy = fade(a_y - ly), uz = fade(a_z - lz);
+			float corners[8];
+			for (std::uint32_t k = 0; k < 8; ++k) {
+				const auto cx = static_cast<std::uint32_t>(static_cast<int>(lx) + static_cast<int>(k & 1));
+				const auto cy = static_cast<std::uint32_t>(static_cast<int>(ly) + static_cast<int>((k >> 1) & 1));
+				const auto cz = static_cast<std::uint32_t>(static_cast<int>(lz) + static_cast<int>((k >> 2) & 1));
+				corners[k] = (Pcg3d(cx ^ a_seed, cy ^ a_seed, cz ^ a_seed)[0] >> 8) / 8388608.0f - 1.0f;
+			}
+			const auto mix = [](float a, float b, float t) { return a + (b - a) * t; };
+			return mix(mix(mix(corners[0], corners[1], ux), mix(corners[2], corners[3], ux), uy),
+				mix(mix(corners[4], corners[5], ux), mix(corners[6], corners[7], ux), uy), uz);
+		}
+
+		/** @brief The rain the sheets gather and the rain their wakes have swept away; each sheet lies across the wind it formed in. */
+		std::array<float, 2> Sheets(float a_airX, float a_airY, const RainRefraction::Wind& a_wind, float a_time)
+		{
+			const int homeX = static_cast<int>(std::floor(a_airX / kCell)), homeY = static_cast<int>(std::floor(a_airY / kCell));
+			std::array<float, 2> sheets{};
+			for (int y = -1; y <= 1; ++y) {
+				for (int x = -1; x <= 1; ++x) {
+					const int squareX = homeX + x, squareY = homeY + y;
+					const auto seedX = static_cast<std::uint32_t>(squareX), seedY = static_cast<std::uint32_t>(squareY);
+					const float phase = Random(seedX, seedY, 0x51ED27u)[0];
+					const float cycle = a_time / kLifetime + phase;
+					const float life = cycle - std::floor(cycle);
+					const auto cycleSeed = static_cast<std::uint32_t>(static_cast<int>(std::floor(cycle)));
+					const auto draw = Random(seedX, seedY, cycleSeed);
+					const auto shape = Random(seedX, seedY, cycleSeed ^ 0x68E31DA4u);
+					if (draw[2] >= kChance)
+						continue;
+					const float turn = a_wind.veer * RainRefraction::StormSwing((std::floor(cycle) - phase) * kLifetime);
+					const float alongX = a_wind.mean.x * std::cos(turn) - a_wind.mean.y * std::sin(turn);
+					const float alongY = a_wind.mean.x * std::sin(turn) + a_wind.mean.y * std::cos(turn);
+					const float acrossX = -alongY, acrossY = alongX;
+					const float offsetX = a_airX - (static_cast<float>(squareX) + draw[0]) * kCell;
+					const float offsetY = a_airY - (static_cast<float>(squareY) + draw[1]) * kCell;
+					const float halfLength = kMinLength + (kMaxLength - kMinLength) * shape[0];
+					const float side = (offsetX * acrossX + offsetY * acrossY) / halfLength;
+					const float arc = std::clamp(1.0f - side * side, 0.0f, 1.0f);
+					const float depth = offsetX * alongX + offsetY * alongY - kBow * halfLength * arc;
+					const float sheetDepth = kThickness * (1.0f + kSpread * life) * (kTipDepth + (1.0f - kTipDepth) * arc);
+					const float thickness = sheetDepth * (depth > 0.0f ? 0.6f : 1.6f);
+					const float profile = std::exp(-depth * depth / (thickness * thickness));
+					const float wakeDistance = (depth + kWakeOffset * sheetDepth) / (kWakeLength * sheetDepth);
+					const float wake = std::exp(-wakeDistance * wakeDistance);
+					const float t = std::clamp((std::abs(side) - 0.5f) / 0.5f, 0.0f, 1.0f);
+					const float ends = 1.0f - t * t * (3.0f - 2.0f * t);
+					const float rise = std::clamp(life / 0.12f, 0.0f, 1.0f);
+					const float fall = std::clamp((life - 0.3f) / 0.7f, 0.0f, 1.0f);
+					const float envelope = rise * rise * (3.0f - 2.0f * rise) * (1.0f - fall * fall * (3.0f - 2.0f * fall)) / (1.0f + kSpread * life);
+					const float weight = (0.5f + 0.5f * shape[1]) * envelope * ends;
+					sheets[0] += weight * profile;
+					sheets[1] += weight * wake;
+				}
+			}
+			return sheets;
+		}
+	}
+}
+
+void RainRefraction::UpdateGusts(const Wind& a_wind, float a_gustiness)
+{
+	const float seconds = RE::BSTimer::GetSingleton()->delta;
+	if (!std::isfinite(seconds) || seconds <= 0.0f)
+		return;
+	// The air moves with the wind's velocity at each moment, so when the wind turns the sheets already out there turn
+	// with it instead of swinging around the world origin. Restarted now and then so the drift keeps its precision,
+	// which only shifts where gusts form.
+	gustDrift[0] += a_wind.direction.x * a_wind.speed * seconds;
+	gustDrift[1] += a_wind.direction.y * a_wind.speed * seconds;
+	gustTime += seconds;
+	if (std::abs(gustDrift[0]) > 1e5 || std::abs(gustDrift[1]) > 1e5 || gustTime > 1e5) {
+		gustDrift[0] = gustDrift[1] = 0.0;
+		gustTime = 0.0;
+	}
+
+	// The sheet over the camera, read as the shaders read it at the camera's own position
+	const auto& eye = globals::game::frameBufferCached.GetCameraPosAdjust();
+	float airX = eye.x * Util::Units::GAME_UNIT_TO_M - static_cast<float>(gustDrift[0]);
+	float airY = eye.y * Util::Units::GAME_UNIT_TO_M - static_cast<float>(gustDrift[1]);
+	const float time = static_cast<float>(gustTime);
+	const float bendZ = time / GustField::kLifetime * 0.5f;
+	const float bendX = GustField::Noise(airX / GustField::kBendScale, airY / GustField::kBendScale, bendZ, 0x2C9277B5u);
+	const float bendY = GustField::Noise(airX / GustField::kBendScale, airY / GustField::kBendScale, bendZ, 0x9E3779B9u);
+	airX += GustField::kBend * bendX;
+	airY += GustField::kBend * bendY;
+	const auto field = a_gustiness > 0.0f ? GustField::Sheets(airX, airY, a_wind, time) : std::array<float, 2>{};
+	const float sheets = field[0];
+	cameraGust = std::max(1.0f + a_gustiness * (field[0] * GustField::kGathering - field[1] * GustField::kWake), 0.0f);
+	if (!std::isfinite(cameraGust))
+		cameraGust = 1.0f;
+
+	// The drops drift with the wind: what the engine's drift lacks of kWindDriftShare of the wind, plus the sheet over the
+	// camera driving them harder. The push wraps over the rain volume, which the shaders' wrap hides.
+	const float engineDrift = dropVelocity.w > 0.0f ? std::sqrt(dropVelocity.x * dropVelocity.x + dropVelocity.y * dropVelocity.y) * Util::Units::GAME_UNIT_TO_M : 0.0f;
+	const float steadyDrift = std::max(kWindDriftShare * a_wind.speed - engineDrift, 0.0f);
+	if (std::isfinite(sheets))
+		pushedSheets += (std::min(sheets, 1.0f) - pushedSheets) * (1.0f - std::exp(-seconds / kGustPushResponse));
+	const float sheetDrift = kGustPushSpeed * a_gustiness * pushedSheets;
+	const float push = std::isfinite(steadyDrift + sheetDrift) ? (steadyDrift + sheetDrift) / Util::Units::GAME_UNIT_TO_M : 0.0f;
+	gustPushVelocity = { a_wind.direction.x * push, a_wind.direction.y * push };
+	if (rainCubeSize > 0.0f) {
+		gustPush[0] = std::fmod(gustPush[0] + gustPushVelocity.x * seconds, static_cast<double>(rainCubeSize));
+		gustPush[1] = std::fmod(gustPush[1] + gustPushVelocity.y * seconds, static_cast<double>(rainCubeSize));
+	}
+}
+
 RainRefraction::PerFrame RainRefraction::GetCommonBufferData()
 {
 	// Effects 11 resolves its active state and time of day on first use each frame
@@ -270,15 +520,28 @@ RainRefraction::PerFrame RainRefraction::GetCommonBufferData()
 	if (!perFrameCacheChecker.IsNewFrame())
 		return perFrameCache;
 
-	// Rain rate, visibility and density have no Effects 11 counterpart, so they come from the settings in both modes
+	// Rain rate, visibility and density have no Effects 11 counterpart, so they come from the settings in both modes. The
+	// weather drives the rain: its precipitation density scales the rate, so storms rain harder than overcast, and thunder
+	// and lightning switch the drop sizes to a thunderstorm's.
+	const WeatherRain weather = GetWeatherRain();
+	// Gusts grow with the weather's wind: barely any in steady rain, strong in storms
+	// Without Gusts the rain still drifts with the steady wind, which costs nothing
+	const float gustiness = !settings.Gusts ? 0.0f : settings.WindGusts * std::clamp((weather.wind - kCalmWind) / (kGustyWind - kCalmWind), 0.0f, 1.0f);
+	const Wind wind = GetWind(gustiness);
+	UpdateGusts(wind, gustiness);
 	PerFrame data{
 		.Enable = settings.Enable,
 		.MotionStretch = settings.MotionStretch,
 		.MotionTransparency = settings.MotionTransparency,
 		.RainVisibility = GetRainVisibility(),
 		.ShellVisibility = settings.ShellVisibility,
-		.RainRate = settings.RainRate,
-		.ShellDensity = settings.ShellDensity
+		.RainRate = std::clamp(settings.RainRate * weather.density, kMinRainRate, kMaxRainRate),
+		.ShellDensity = settings.ShellDensity,
+		.Storminess = weather.storm,
+		.Gust = float4{ static_cast<float>(gustDrift[0]), static_cast<float>(gustDrift[1]), static_cast<float>(gustTime), gustiness },
+		.Wind = float4{ wind.direction.x, wind.direction.y, wind.speed, cameraGust },
+		.GustPush = float4{ static_cast<float>(gustPush[0]), static_cast<float>(gustPush[1]), gustPushVelocity.x, gustPushVelocity.y },
+		.WindSwing = float4{ wind.mean.x, wind.mean.y, wind.veer, 0.0f }
 	};
 
 	if (IsManagedByENB()) {
@@ -322,6 +585,7 @@ void RainRefraction::MeasureDropVelocity(RE::BSRenderPass* a_pass)
 	const auto* cube = static_cast<const RE::BSParticleShaderCubeEmitter*>(emitter);
 	const RE::NiPoint3 offset = cube->compositeOffsetVector;
 	const float cubeSize = std::max(cube->cubeSize, 1.0f);
+	rainCubeSize = cubeSize;
 	// Drops fall at their terminal velocity whatever speed the weather moves its rain at: the reference drop falls at its
 	// Gunn-Kinzer speed over the game-time step, so the rain slows with Slow Time and kill cams. The wind still comes from
 	// the engine, whose offset drifts the rain sideways with it. Dividing by the wall-clock step streaks the rain over a
