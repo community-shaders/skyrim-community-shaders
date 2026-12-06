@@ -562,22 +562,30 @@ void GrassOptimizations::Hooks::BSGrassShader_SetupGeometry::thunk(RE::BSShader*
 {
 	auto& self = globals::features::grassOptimizations;
 
-	// Cull with main-camera PerFrame data so shadows cannot change occlusion or fades. When no PerFrame
-	// has matched the main camera for a few frames, cull from its camera-table entry instead.
 	const auto frame = globals::game::graphicsState->frameCount;
 	if (self.lastFrame != frame) {
 		const auto* cam = RE::Main::WorldRootCamera();
+
+		constexpr uint32_t mainDepthRenderFlags = 0x21;
+		const bool mainDepth = flags == mainDepthRenderFlags &&
+		                       globals::game::shadowState->GetRuntimeData().depthStencil == RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN;
+
+		const bool mainPass = mainDepth || globals::state->inWorld;
+		if (mainPass) {
+			// Use the camera selected for this draw with its matching PerFrame data.
+			if (const auto* accumulator = *globals::game::currentAccumulator.get(); accumulator && accumulator->camera)
+				cam = accumulator->camera;
+		}
+
 		Util::WorldCameraData worldCamera{};
-		const bool hasWorldCamera = cam && Util::GetWorldCameraData(worldCamera);
+		const bool hasWorldCamera = !mainPass && cam && Util::GetWorldCameraData(worldCamera);
+		const bool usePerFrame = mainPass || !cam || IsMainCameraPerFrame(hasWorldCamera ? worldCamera.posAdjust : cam->world.translate);
 
-		// PerFrame receives the camera table's posAdjust, which can differ from the camera's world translation.
-		const bool mainCamera = !cam || IsMainCameraPerFrame(hasWorldCamera ? worldCamera.posAdjust : cam->world.translate);
-		if (mainCamera)
+		if (usePerFrame) {
 			self.mainCameraFrame = frame;
-
-		if (mainCamera) {
 			const auto& frameBuffer = globals::game::frameBufferCached;
 			const auto& posAdjust = frameBuffer.GetCameraPosAdjust();
+
 			self.UpdateGrass(cam, { { posAdjust.x, posAdjust.y, posAdjust.z }, frameBuffer.GetCameraViewProj() });
 			self.lastFrame = frame;
 		} else if (hasWorldCamera && frame - self.mainCameraFrame > 2) {
