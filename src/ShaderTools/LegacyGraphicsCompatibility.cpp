@@ -401,21 +401,30 @@ namespace LegacyGraphicsCompatibility
 			bool written{};
 		};
 
+		/** @brief a_expected is the function the slot should hold, as an address (for ids AE 1.7 renumbered: VersionedRelocation::ResolveID). */
+		template <std::size_t Index, class Hook>
+		[[nodiscard]] VerifiedVFuncPatch MakeVFuncPatch(
+			REL::VariantID a_vtable,
+			std::uintptr_t a_expected,
+			const char* a_name)
+		{
+			REL::Relocation<std::uintptr_t> vtable{ a_vtable };
+			return {
+				vtable.address() + Index * sizeof(void*),
+				a_expected,
+				stl::unrestricted_cast<std::uintptr_t>(Hook::thunk),
+				a_name,
+				false,
+			};
+		}
+
 		template <std::size_t Index, class Hook>
 		[[nodiscard]] VerifiedVFuncPatch MakeVFuncPatch(
 			REL::VariantID a_vtable,
 			REL::RelocationID a_expected,
 			const char* a_name)
 		{
-			REL::Relocation<std::uintptr_t> vtable{ a_vtable };
-			REL::Relocation<std::uintptr_t> expected{ a_expected };
-			return {
-				vtable.address() + Index * sizeof(void*),
-				expected.address(),
-				stl::unrestricted_cast<std::uintptr_t>(Hook::thunk),
-				a_name,
-				false,
-			};
+			return MakeVFuncPatch<Index, Hook>(a_vtable, a_expected.address(), a_name);
 		}
 
 		[[nodiscard]] bool VerifyVFuncPatch(const VerifiedVFuncPatch& a_patch) noexcept
@@ -556,7 +565,7 @@ namespace LegacyGraphicsCompatibility
 					"FullScreenBlur::Setup"),
 				MakeVFuncPatch<0x1, FullScreenBlur_Render>(
 					RE::VTABLE_ImageSpaceEffectFullScreenBlur[0],
-					REL::RelocationID(101565, 108563),
+					Util::VersionedRelocation::ResolveID(101565, 108563, 527788),
 					"FullScreenBlur::Render"),
 				MakeVFuncPatch<0x7, FullScreenBlur_UpdateParams>(
 					RE::VTABLE_ImageSpaceEffectFullScreenBlur[0],

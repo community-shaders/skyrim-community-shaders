@@ -13,6 +13,7 @@
 // ulp-level difference only.
 
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/SunCamera.h"
+#include "Utils/VersionedRelocation.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
@@ -63,14 +64,14 @@ namespace DCLF::Features::Shadows::Native::SunCameraImpl
 	using CameraCtor = RE::NiCamera* (*)(void*);
 	using AccumulatorCtor = RE::BSShaderAccumulator* (*)(void*, std::uint32_t);
 
-	/** @brief The engine globals UpdateCamera reads, resolved once. Ids are (SE, AE). */
+	/** @brief The engine globals UpdateCamera reads, resolved once. Ids are (SE, AE), or (SE, AE, AE 1.7) where 1.7 renumbered one. */
 	struct EngineData
 	{
 		const float* viewShadowDistance;         // runtime clamp of the view's far distance (AE 0x1433dcfa8, SE 0x143283b7c)
 		const std::uint8_t* disableShadowJumps;  // bDisableShadowJumps:Display
 		const float* sunStaticTimeUpdateScale;   // fSunStaticTimeUpdateScale:Display
 		const RE::NiPoint3* sunUp;               // (0, 1, 0), the up reference of the sun's basis (AE 0x142029cb8, SE 0x141e062d8)
-		const std::uint32_t* resolution;         // the cascades' shadow map size (AE 0x14328cb54, SE 0x14302c7bc)
+		const std::uint32_t* resolution;         // the cascades' shadow map size (AE 0x14328cb54, AE 1.7.104 0x1433362d4, SE 0x14302c7bc)
 		const float* shadowDistance;             // fShadowDistance:Display
 		const float* firstSliceDistance;         // fFirstSliceDistance:Display
 		const float* splitOverlap;               // fSplitOverlap:Display
@@ -87,6 +88,13 @@ namespace DCLF::Features::Shadows::Native::SunCameraImpl
 		return reinterpret_cast<T>(REL::RelocationID(a_se, a_ae).address());
 	}
 
+	/** @brief For an id that AE 1.7.99 and later renumbered: (SE, AE 1.6, AE 1.7). */
+	template <class T>
+	T Resolve(std::uint64_t a_se, std::uint64_t a_ae, std::uint64_t a_ae1799)
+	{
+		return reinterpret_cast<T>(Util::VersionedRelocation::ResolveID(a_se, a_ae, a_ae1799));
+	}
+
 	const EngineData& Data()
 	{
 		static const EngineData data{
@@ -94,7 +102,7 @@ namespace DCLF::Features::Shadows::Native::SunCameraImpl
 			Resolve<const std::uint8_t*>(513807, 391866),
 			Resolve<const float*>(513801, 391857),
 			Resolve<const RE::NiPoint3*>(511963, 388555),
-			Resolve<const std::uint32_t*>(524993, 411474),
+			Resolve<const std::uint32_t*>(524993, 411474, 564435),
 			Resolve<const float*>(513793, 391845),
 			Resolve<const float*>(513795, 391848),
 			Resolve<const float*>(513805, 391863),
