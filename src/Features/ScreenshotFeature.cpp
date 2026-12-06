@@ -379,14 +379,23 @@ namespace
 				return src;
 			}
 		}
-		// CS_ORG_SHOT_PHYSSKY=apshadow (a diagnostic): the shot copies Physical Sky's aerial perspective shadow, as it is at the capture point.
+		// CS_ORG_SHOT_PHYSSKY (a diagnostic): the shot copies a Physical Sky texture as it is at the capture point. apshadow is the
+		// aerial perspective shadow. cubelum, cubetr, tracelum, tracetr and traceaux are face 0 of the cloud reflection cubes.
 		static const auto physSkyShot = Switches::Value("CS_ORG_SHOT_PHYSSKY");
-		if (physSkyShot == "apshadow" && globals::features::physicalSky.loaded && globals::features::physicalSky.texApShadow) {
-			auto* texture = globals::features::physicalSky.texApShadow.get();
+		auto& sky = globals::features::physicalSky;
+		Texture2D* physSkyTexture = physSkyShot == "apshadow" ? sky.texApShadow.get() :
+		                            physSkyShot == "cubelum"  ? sky.texVolCubeLum.get() :
+		                            physSkyShot == "cubetr"   ? sky.texVolCubeTr.get() :
+		                            physSkyShot == "tracelum" ? sky.texVolCubeTraceLum.get() :
+		                            physSkyShot == "tracetr"  ? sky.texVolCubeTraceTr.get() :
+		                            physSkyShot == "traceaux" ? sky.texVolCubeTraceAux.get() :
+		                                                        nullptr;
+		if (sky.loaded && physSkyTexture) {
+			auto* texture = physSkyTexture;
 			src.texture = texture->resource.get();
 			src.srv = texture->srv.get();
 			src.needsPreviewCache = true;
-			src.description = "Physical Sky's AP shadow (CS_ORG_SHOT_PHYSSKY)";
+			src.description = "a Physical Sky texture (CS_ORG_SHOT_PHYSSKY)";
 			src.importName = "screenshot.physsky";
 			return src;
 		}
@@ -1088,6 +1097,18 @@ void ScreenshotFeature::ProcessScreenshot(PendingScreenshot& a_screenshot)
 		}
 	}
 
+	// A small half-float Physical Sky shot is also logged as hex, one 4-digit half per channel, because its PNG clips the values.
+	if (static const auto physSkyRaw = Switches::Value("CS_ORG_SHOT_PHYSSKY"); !physSkyRaw.empty()) {
+		if (const auto* raw = screenshot.image.GetImage(0, 0, 0); raw && raw->format == DXGI_FORMAT_R16G16B16A16_FLOAT && raw->width <= 64) {
+			std::string text;
+			for (size_t y = 0; y < raw->height; ++y) {
+				const auto* row = reinterpret_cast<const uint16_t*>(raw->pixels + y * raw->rowPitch);
+				for (size_t i = 0; i < raw->width * 4; ++i)
+					text += std::format("{:04x}", row[i]);
+			}
+			logger::info("Screenshot: Physical Sky raw {}x{} RGBA16F: {}", raw->width, raw->height, text);
+		}
+	}
 	Util::FileHelpers::EnsureDirectoryExists(screenshot.outputPath.parent_path());
 
 	const bool saveOk = SaveScreenshotToDisk(
