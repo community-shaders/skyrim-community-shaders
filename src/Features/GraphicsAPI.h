@@ -10,17 +10,19 @@
 /**
  * @brief Graphics API: which API Community Shaders runs the game on. The choice takes effect at the next start.
  *
- * - DXVK Vulkan: DXVK translates the game's D3D11 to Vulkan, and the render graph shares DXVK's device. The default.
- * - Native Vulkan: no DXVK. The render graph makes its own Vulkan device and owns Present (CS_ORG_NATIVE=1).
+ * - DXVK Vulkan: DXVK translates the game's D3D11 to Vulkan, and the render graph shares DXVK's device. The default in Skyrim VR
+ *   and in test runs.
+ * - Native Vulkan: no DXVK. The render graph makes its own Vulkan device and owns Present (CS_ORG_NATIVE=1). The default.
  * - Native D3D12: as native Vulkan, on BasicRHI's D3D12 device (CS_ORG_NATIVE=1, CS_ORG_NATIVE_BACKEND=d3d12).
  * - System D3D11: the system's D3D11 runtime, with no DXVK and no render graph (CS_NATIVE_D3D11=1). Legacy.
  *
  * Where the mode comes from, first match wins:
  * 1. The switches: CS_ORG_NATIVE (and CS_ORG_NATIVE_BACKEND) or CS_NATIVE_D3D11 set by the user (environment, CommunityShaders.env or the switches file).
- * 2. A test run (CommunityShaders-Test.json): its own switches only, so the menu choice never changes what a test runs.
+ * 2. A test run (CommunityShaders-Test.json): its own switches only (DXVK Vulkan when they set none), so the menu choice never
+ *    changes what a test runs.
  * 3. The override in the feature's ini (Data\Shaders\Features\GraphicsAPI.ini, [Override] Mode).
  * 4. The menu choice, saved in SettingsUser.json ("Graphics API": { "Mode": ... }).
- * 5. DXVK Vulkan.
+ * 5. The default (DefaultMode): native Vulkan, or DXVK Vulkan in Skyrim VR, which native mode does not run.
  *
  * The ini and the settings file take any capitalization of these names (see FromKey):
  * dxvk, guest or legacy-compat (DXVK Vulkan); vulkan or vk; d3d12 or dx12; d3d11 or dx11.
@@ -85,6 +87,10 @@ struct GraphicsAPI : Feature
 	void SaveSettings(json& o_json) override;
 	void RestoreDefaultSettings() override;
 
-	// The menu's choice, applied at the next start.
-	Mode selected = Mode::DXVK;
+	/** @brief The mode a start with no choice runs: native Vulkan, or DXVK Vulkan in Skyrim VR (native mode does not run there). */
+	static Mode DefaultMode();
+
+	// The menu's choice, applied at the next start. LoadSettings and RestoreDefaultSettings set it to DefaultMode, which cannot run
+	// at static initialization (REL is not set up yet).
+	Mode selected = Mode::NativeVulkan;
 };

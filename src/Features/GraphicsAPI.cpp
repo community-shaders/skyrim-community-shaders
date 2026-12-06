@@ -21,7 +21,8 @@ namespace
 {
 	struct Boot
 	{
-		GraphicsAPI::Mode mode = GraphicsAPI::Mode::DXVK;
+		// ApplyAtBoot sets the mode: DefaultMode cannot run at static initialization (REL is not set up yet).
+		GraphicsAPI::Mode mode = GraphicsAPI::Mode::NativeVulkan;
 		GraphicsAPI::Source source = GraphicsAPI::Source::Default;
 	};
 
@@ -72,8 +73,8 @@ namespace
 
 	/**
 	 * @brief Writes the menu's choice into SettingsUser.json now, leaving every other entry as it is. The choice only matters at the
-	 * next start, so it must not wait for the menu's Save button: without that, a restart found no choice and ran on DXVK. DXVK is
-	 * the default and is written as no entry, as State::Save writes it.
+	 * next start, so it must not wait for the menu's Save button: without that, a restart found no choice and ran on the default.
+	 * Every choice is written, the default's too, so a later change of the default does not move a user who chose a mode.
 	 */
 	bool SaveChoice(GraphicsAPI::Mode a_mode)
 	{
@@ -92,12 +93,7 @@ namespace
 		auto& feature = settings["Graphics API"];
 		if (!feature.is_object())
 			feature = json::object();
-		if (a_mode == GraphicsAPI::Mode::DXVK)
-			feature.erase("Mode");
-		else
-			feature["Mode"] = GraphicsAPI::Key(a_mode);
-		if (feature.empty())
-			settings.erase("Graphics API");
+		feature["Mode"] = GraphicsAPI::Key(a_mode);
 		if (!Util::FileHelpers::WriteJsonAtomically(path, settings, 1, "config (Graphics API)"))
 			return false;
 		logger::info("[Graphics API] Saved {} for the next start in {}", GraphicsAPI::Key(a_mode), path.string());
@@ -185,6 +181,11 @@ GraphicsAPI::Mode GraphicsAPI::FromKey(std::string_view a_key)
 	return Mode::Count;
 }
 
+GraphicsAPI::Mode GraphicsAPI::DefaultMode()
+{
+	return REL::Module::IsVR() ? Mode::DXVK : Mode::NativeVulkan;
+}
+
 bool GraphicsAPI::Available(Mode a_mode)
 {
 	switch (a_mode) {
@@ -206,7 +207,7 @@ bool GraphicsAPI::Available(Mode a_mode)
 
 void GraphicsAPI::ApplyAtBoot()
 {
-	Boot boot;
+	Boot boot{ DefaultMode(), Source::Default };
 	if (const auto mode = FromSwitches(); mode != Mode::Count) {
 		// Set by the user or a test configuration: left exactly as it is.
 		boot = { mode, Source::Environment };
@@ -254,8 +255,8 @@ std::string GraphicsAPI::GetDisplayName()
 std::pair<std::string, std::vector<std::string>> GraphicsAPI::GetFeatureSummary()
 {
 	return { T(TKEY("description"), "Chooses the graphics API Community Shaders runs the game on. Takes effect after a restart."),
-		{ T(TKEY("key_feature_1"), "DXVK Vulkan: the game's Direct3D 11 translated to Vulkan (default)"),
-			T(TKEY("key_feature_2"), "Native Vulkan: no DXVK, the render graph owns the device (experimental)"),
+		{ T(TKEY("key_feature_1"), "DXVK Vulkan: the game's Direct3D 11 translated to Vulkan"),
+			T(TKEY("key_feature_2"), "Native Vulkan: no DXVK, the render graph owns the device (default)"),
 			T(TKEY("key_feature_3"), "Native Direct3D 12: as native Vulkan, on Direct3D 12 (experimental)"),
 			T(TKEY("key_feature_4"), "System Direct3D 11: the game's own Direct3D 11, no DXVK and no render graph (legacy)") } };
 }
@@ -265,7 +266,7 @@ void GraphicsAPI::DrawSettings()
 	const auto& theme = Menu::GetSingleton()->GetTheme();
 	const std::array<const char*, static_cast<size_t>(Mode::Count)> labels = {
 		T(TKEY("mode_dxvk"), "DXVK Vulkan"),
-		T(TKEY("mode_vulkan"), "Native Vulkan (experimental)"),
+		T(TKEY("mode_vulkan"), "Native Vulkan"),
 		T(TKEY("mode_d3d12"), "Native Direct3D 12 (experimental)"),
 		T(TKEY("mode_d3d11"), "System Direct3D 11 (legacy)"),
 	};
@@ -314,7 +315,7 @@ void GraphicsAPI::DrawSettings()
 
 void GraphicsAPI::LoadSettings(json& o_json)
 {
-	selected = Mode::DXVK;
+	selected = DefaultMode();
 	if (const auto found = o_json.find("Mode"); found != o_json.end() && found->is_string()) {
 		const auto mode = FromKey(found->get<std::string>());
 		if (mode != Mode::Count)
@@ -329,5 +330,5 @@ void GraphicsAPI::SaveSettings(json& o_json)
 
 void GraphicsAPI::RestoreDefaultSettings()
 {
-	selected = Mode::DXVK;
+	selected = DefaultMode();
 }

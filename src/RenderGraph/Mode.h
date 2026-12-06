@@ -10,7 +10,7 @@ namespace RenderGraph::Mode
 	{
 		SystemD3D11,   // CS_NATIVE_D3D11=1: the system's D3D11 runtime, no DXVK, no graph
 		Dxvk,          // DXVK without the graph: CS_ORG=0 or features, or VR
-		Guest,         // DXVK with the graph (the default)
+		Guest,         // DXVK with the graph (when no native switch is set; GraphicsAPI sets them for its default, native Vulkan)
 		NativeVulkan,  // CS_ORG_NATIVE=1: BasicRHI's Vulkan device, no DXVK
 		NativeD3D12,   // CS_ORG_NATIVE=1 with CS_ORG_NATIVE_BACKEND=d3d12
 	};
