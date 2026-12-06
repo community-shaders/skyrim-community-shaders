@@ -131,7 +131,6 @@ void Profiler::BeginFrame()
 
 	frameActive = true;
 	passOpen = false;
-	++framesSinceExternalMerge;
 	if (!d3d11Ranges) {
 		frameSkipped = false;
 		cpuSkipped.count = 0;
@@ -244,7 +243,7 @@ void Profiler::PushSkipSamples(const SkipMarks& a_marks, const std::function<boo
 	for (const auto& name : std::span(a_marks.names).first(a_marks.count)) {
 		auto it = knownTimerIndex.find(name);
 		// A render graph pass's samples arrive late and in bursts, so one still waiting means it ran.
-		if (it == knownTimerIndex.end() || a_ran(name) || pendingExternal.contains(name))
+		if (it == knownTimerIndex.end() || a_ran(name) || ExternalPending(name))
 			continue;
 		// lastSampleFrame stays, so a pass that is always skipped still retires.
 		auto& known = knownTimers[it->second];
@@ -253,12 +252,17 @@ void Profiler::PushSkipSamples(const SkipMarks& a_marks, const std::function<boo
 	}
 }
 
-void Profiler::AddExternalSample(std::string_view a_name, float a_gpuMs)
+bool Profiler::ExternalPending(const std::string& a_name) const
 {
-	// Nothing averages or clears the samples while timing is off.
+	return std::ranges::any_of(pendingExternal, [&](const auto& a_frame) { return a_frame.second.contains(a_name); });
+}
+
+void Profiler::AddExternalSample(std::string_view a_name, float a_gpuMs, uint64_t a_frame)
+{
+	// Nothing collects the samples while timing is off.
 	if (!initialized || !IsActive())
 		return;
-	pendingExternal[std::string(a_name)] += a_gpuMs;
+	pendingExternal[a_frame][std::string(a_name)] += a_gpuMs;
 }
 
 void Profiler::EndFrame()
@@ -277,22 +281,22 @@ void Profiler::EndFrame()
 	pendingSkipped.count = 0;
 	frameCounter.fetch_add(1, std::memory_order_relaxed);
 
-	if (!frameActive)
-		return;
-
-	frameActive = false;
-	passOpen = false;
-	if (!d3d11Ranges) {
-		// The frame's CPU times, for the next collection: one sample per frame, never a sum of frames.
-		closedCpuFrames.push_back(std::exchange(cpuFrame, {}));
-		closedCpuSkipped.push_back(cpuSkipped);
-		cpuSkipped.count = 0;
-		return;
+	if (frameActive) {
+		frameActive = false;
+		passOpen = false;
+		if (!d3d11Ranges) {
+			// The frame's CPU times, for the next collection: one sample per frame, never a sum of frames.
+			closedCpuFrames.push_back(std::exchange(cpuFrame, {}));
+			closedCpuSkipped.push_back(cpuSkipped);
+			cpuSkipped.count = 0;
+		} else if (!std::exchange(frameSkipped, false)) {
+			context->End(frames[writeFrame].disjoint.get());
+			writeFrame = (writeFrame + 1) % kFrameRing;
+		}
 	}
-	if (std::exchange(frameSkipped, false))
-		return;
-	context->End(frames[writeFrame].disjoint.get());
-	writeFrame = (writeFrame + 1) % kFrameRing;
+	// The next frame begins now, not at its first range: a frame without ranges (native mode runs some of CS's ranges every other
+	// frame) still collects the render graph's times and takes its skip marks.
+	BeginFrame();
 }
 
 bool Profiler::CollectFrame(FrameQueries& frame, std::unordered_map<std::string, std::pair<float, float>>& activeTimers)
@@ -331,13 +335,7 @@ bool Profiler::CollectFrame(FrameQueries& frame, std::unordered_map<std::string,
 		entry.first += ms;
 		entry.second += timer.cpuMs;
 
-		auto [it, inserted] = knownTimerIndex.try_emplace(timer.name, knownTimers.size());
-		if (inserted) {
-			KnownTimer kt;
-			kt.name = timer.name;
-			knownTimers.push_back(std::move(kt));
-		}
-		knownTimers[it->second].split.PushSample(timer.split ? 1.0f : 0.0f);
+		Known(timer.name).split.PushSample(timer.split ? 1.0f : 0.0f);
 	}
 
 	// A name timed several times in one frame is one sample: its frame total.
@@ -345,7 +343,7 @@ bool Profiler::CollectFrame(FrameQueries& frame, std::unordered_map<std::string,
 		auto& known = knownTimers[knownTimerIndex.at(name)];
 		known.gpu.PushSample(times.first);
 		known.cpu.PushSample(times.second);
-		known.lastSampleFrame = collectedFrames;
+		known.lastSampleFrame = frameCounter.load(std::memory_order_relaxed);
 	}
 	return true;
 }
@@ -362,15 +360,9 @@ bool Profiler::CollectCpuFrame(std::unordered_map<std::string, std::pair<float, 
 		if (i < closedCpuSkipped.size())
 			PushSkipSamples(closedCpuSkipped[i], [&](const std::string& a_name) { return frame.contains(a_name); });
 		for (const auto& [name, cpuMs] : frame) {
-			auto [it, inserted] = knownTimerIndex.try_emplace(name, knownTimers.size());
-			if (inserted) {
-				KnownTimer kt;
-				kt.name = name;
-				knownTimers.push_back(std::move(kt));
-			}
-			auto& known = knownTimers[it->second];
+			auto& known = Known(name);
 			known.cpu.PushSample(cpuMs);
-			known.lastSampleFrame = collectedFrames;
+			known.lastSampleFrame = frameCounter.load(std::memory_order_relaxed);
 			activeTimers[name] = { 0.0f, cpuMs };
 		}
 	}
@@ -379,9 +371,50 @@ bool Profiler::CollectCpuFrame(std::unordered_map<std::string, std::pair<float, 
 	return true;
 }
 
+Profiler::KnownTimer& Profiler::Known(const std::string& a_name)
+{
+	auto [it, inserted] = knownTimerIndex.try_emplace(a_name, knownTimers.size());
+	if (inserted) {
+		KnownTimer kt;
+		kt.name = a_name;
+		knownTimers.push_back(std::move(kt));
+	}
+	return knownTimers[it->second];
+}
+
+bool Profiler::CollectExternalFrames(std::unordered_map<std::string, std::pair<float, float>>& activeTimers)
+{
+	if (pendingExternal.empty())
+		return false;
+	// A render frame settles once samples of kExternalSettleFrames later frames arrived: the GPU finishes a queue's work in order,
+	// and the margin covers the sources finishing on their own schedules. The last frames before timing stops wait until it
+	// resumes. Should the frame number ever run backwards, frames above it would never settle, so past kMaxExternalFrames
+	// waiting frames the oldest settle regardless.
+	const uint64_t newest = pendingExternal.rbegin()->first;
+	bool collected = false;
+	while (!pendingExternal.empty()) {
+		const auto oldest = pendingExternal.begin();
+		if (oldest->first + kExternalSettleFrames > newest && pendingExternal.size() <= kMaxExternalFrames)
+			break;
+		// The settled frame's times are the current values; an earlier settled frame's give way to them.
+		activeTimers.clear();
+		for (const auto& [name, gpuMs] : oldest->second) {
+			auto& known = Known(name);
+			known.gpu.PushSample(gpuMs);
+			known.cpu.PushSample(0.0f);
+			known.lastSampleFrame = frameCounter.load(std::memory_order_relaxed);
+			activeTimers[name] = { gpuMs, 0.0f };
+		}
+		pendingExternal.erase(oldest);
+		collected = true;
+	}
+	return collected;
+}
+
 void Profiler::CollectResults()
 {
-	// The last collected frame's timers (GPU, CPU), for the results' current values.
+	// The last collected frame's timers (GPU, CPU), for the results' current values. The D3D11 ranges' frame and the external
+	// samples' frame are each one whole render frame, though not always the same one.
 	std::unordered_map<std::string, std::pair<float, float>> frameTimers;
 	bool collected = false;
 	if (d3d11Ranges) {
@@ -392,58 +425,30 @@ void Profiler::CollectResults()
 	} else {
 		collected = CollectCpuFrame(frameTimers);
 	}
-	if (!collected)
+	std::unordered_map<std::string, std::pair<float, float>> externalTimers;
+	const bool collectedExternal = CollectExternalFrames(externalTimers);
+	if (!collected && !collectedExternal)
 		return;
-
-	struct ActiveTimerData
-	{
-		float gpuMs = 0.0f;
-		float cpuMs = 0.0f;
-	};
-	std::unordered_map<std::string, ActiveTimerData> activeTimers;
-	float activeTotalMs = 0.0f;
-	float activeCpuTotalMs = 0.0f;
-	for (const auto& [name, times] : frameTimers) {
-		activeTimers[name] = { times.first, times.second };
-		activeTotalMs += times.first;
-		activeCpuTotalMs += times.second;
+	for (const auto& [name, times] : externalTimers) {
+		auto& entry = frameTimers[name];
+		entry.first += times.first;
+		entry.second += times.second;
 	}
-
-	// The render graph's passes: GPU time from its own timestamps, per frame over the frames since the last
-	// merge. Independent of the D3D11 disjoint flag, which says nothing about the graph's queries.
-	const float externalFrames = static_cast<float>(std::max(1u, framesSinceExternalMerge));
-	for (const auto& [name, gpuMs] : pendingExternal) {
-		const float ms = gpuMs / externalFrames;
-		activeTimers[name].gpuMs += ms;
-		activeTotalMs += ms;
-		auto [it, inserted] = knownTimerIndex.try_emplace(name, knownTimers.size());
-		if (inserted) {
-			KnownTimer kt;
-			kt.name = name;
-			knownTimers.push_back(std::move(kt));
-		}
-		auto& known = knownTimers[it->second];
-		known.gpu.PushSample(ms);
-		known.cpu.PushSample(0.0f);
-		known.lastSampleFrame = collectedFrames;
-	}
-	pendingExternal.clear();
-	framesSinceExternalMerge = 0;
 
 	RetireStaleTimers();
 
-	totalTimeMs = activeTotalMs;
-	cpuTotalTimeMs = activeCpuTotalMs;
-
+	// Each row's current value: its time in the last frame collected that ran it, else its last sample.
+	totalTimeMs = 0.0f;
+	cpuTotalTimeMs = 0.0f;
 	results.clear();
 	results.reserve(knownTimers.size());
 	for (const auto& known : knownTimers) {
 		TimerResult result;
 		result.name = known.name;
-		auto it = activeTimers.find(known.name);
-		if (it != activeTimers.end()) {
-			result.gpuTimeMs = it->second.gpuMs;
-			result.cpuTimeMs = it->second.cpuMs;
+		auto it = frameTimers.find(known.name);
+		if (it != frameTimers.end()) {
+			result.gpuTimeMs = it->second.first;
+			result.cpuTimeMs = it->second.second;
 		} else {
 			result.gpuTimeMs = known.gpu.lastMs;
 			result.cpuTimeMs = known.cpu.lastMs;
@@ -453,6 +458,8 @@ void Profiler::CollectResults()
 		result.historyBuffer = known.gpu.history;
 		result.historyHead = known.gpu.head;
 		result.historyCount = known.gpu.count;
+		totalTimeMs += result.gpuTimeMs;
+		cpuTotalTimeMs += result.cpuTimeMs;
 		results.push_back(std::move(result));
 	}
 
@@ -542,7 +549,7 @@ void Profiler::RetireStaleTimers()
 {
 	const size_t before = knownTimers.size();
 	std::erase_if(knownTimers, [this](const KnownTimer& known) {
-		return collectedFrames - known.lastSampleFrame >= kTimerRetireFrames;
+		return frameCounter.load(std::memory_order_relaxed) - known.lastSampleFrame >= kTimerRetireFrames;
 	});
 	if (knownTimers.size() != before)
 		RebuildTimerIndex();

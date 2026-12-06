@@ -3,6 +3,7 @@
 #include "DxvkExports.h"
 #include "Globals.h"
 #include "Profiler.h"
+#include "State.h"
 #include "VkDriverTrace.h"
 
 #include <algorithm>
@@ -524,6 +525,7 @@ bool DXVKInterop::CreateCommandResources(uint32_t a_framesInFlight)
 	pendingViewDeletes.assign(framesInFlight, {});
 	pendingResourceReleases.assign(framesInFlight, {});
 	slotTimingLabels.assign(framesInFlight, nullptr);
+	slotTimingFrames.assign(framesInFlight, 0);
 	CreateTimingPool();
 	logger::info("[DXVKInterop] Command ring created ({} frames in flight, queueFamily {})", framesInFlight, queueFamilyIndex);
 	return true;
@@ -578,6 +580,7 @@ void DXVKInterop::DestroyCommandResources()
 		timingPool = VK_NULL_HANDLE;
 	}
 	slotTimingLabels.clear();
+	slotTimingFrames.clear();
 	harvestedTimings.clear();
 
 	if (commandPool != VK_NULL_HANDLE) {
@@ -712,12 +715,12 @@ void DXVKInterop::HarvestSlotTiming(uint32_t a_slot)
 		return;
 	const double ms = static_cast<double>(ticks[1] - ticks[0]) * timestampPeriodNs * 1e-6;
 	if (harvestedTimings.size() < 256)
-		harvestedTimings.emplace_back(label, static_cast<float>(ms));
+		harvestedTimings.push_back({ label, static_cast<float>(ms), slotTimingFrames[a_slot] });
 }
 
 void DXVKInterop::PublishCommandTimings()
 {
-	std::vector<std::pair<const char*, float>> timings;
+	std::vector<HarvestedTiming> timings;
 	{
 		std::lock_guard lock(commandRingMutex);
 		if (device == VK_NULL_HANDLE || commandRingFaulted)
@@ -731,8 +734,8 @@ void DXVKInterop::PublishCommandTimings()
 	}
 	if (!globals::profiler)
 		return;
-	for (const auto& [label, ms] : timings)
-		globals::profiler->AddExternalSample(label, ms);
+	for (const auto& timing : timings)
+		globals::profiler->AddExternalSample(timing.label, timing.ms, timing.frame);
 }
 
 DXVKInterop::CommandTransaction DXVKInterop::BeginFrameCommandBuffer(const char* a_timingLabel)
@@ -785,6 +788,7 @@ DXVKInterop::CommandTransaction DXVKInterop::BeginFrameCommandBuffer(const char*
 			slotTimelineValues.push_back(0);
 			pendingViewDeletes.emplace_back();
 			slotTimingLabels.push_back(nullptr);
+			slotTimingFrames.push_back(0);
 			pendingResourceReleases.emplace_back();
 			next = framesInFlight;
 			++framesInFlight;
@@ -911,8 +915,10 @@ bool DXVKInterop::SubmitFrameCommandBuffer(CommandTransaction& a_transaction)
 	lastTimelineValue = value;
 	slotTimelineValues[slot] = value;
 	a_transaction.submitted = true;
-	if (a_transaction.timingLabel && slot < slotTimingLabels.size())
+	if (a_transaction.timingLabel && slot < slotTimingLabels.size()) {
 		slotTimingLabels[slot] = a_transaction.timingLabel;
+		slotTimingFrames[slot] = globals::state->frameCountAtomic.load(std::memory_order_relaxed);
+	}
 	return true;
 }
 

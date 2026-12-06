@@ -231,8 +231,16 @@ private:
 	double timestampPeriodNs = 0.0;
 	/// Label of the timed submission each slot still holds results for (nullptr: none).
 	std::vector<const char*> slotTimingLabels;
-	/// Harvested (label, milliseconds) pairs awaiting PublishCommandTimings.
-	std::vector<std::pair<const char*, float>> harvestedTimings;
+	/// The render frame (State::frameCount) each slot's timed submission was made in, for the profiler.
+	std::vector<uint64_t> slotTimingFrames;
+	/// A harvested timing awaiting PublishCommandTimings.
+	struct HarvestedTiming
+	{
+		const char* label;
+		float ms;
+		uint64_t frame;
+	};
+	std::vector<HarvestedTiming> harvestedTimings;
 
 	void CreateTimingPool();
 	void HarvestSlotTiming(uint32_t a_slot);

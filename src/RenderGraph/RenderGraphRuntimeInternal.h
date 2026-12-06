@@ -398,6 +398,8 @@ struct RenderGraphRuntime::Impl
 	std::array<std::atomic<std::uint64_t>, kSegmentRing> frameTimestampFrames{};
 	// Pacing measurement. Each host frame's begin frame (RenderGraph::FrameClock), and how far Begin ran ahead.
 	std::array<std::atomic<std::uint64_t>, kSegmentRing> frameGameFrames{};
+	// The render frame (State::frameCount) each host frame was submitted in: the profiler adds its pass times to that frame.
+	std::array<std::atomic<std::uint64_t>, kSegmentRing> frameRenderFrames{};
 	std::array<std::uint64_t, 10> aheadCounts{};
 	std::uint64_t aheadPeak = 0, aheadPeakSession = 0, aheadFrames = 0;
 	std::array<SegmentTime, kSegments> segmentTimes{};
@@ -429,6 +431,8 @@ struct RenderGraphRuntime::Impl
 		// While a timestamp trace collects: the frame the epoch ran in, and every range it timed (passes and barrier batches).
 		std::uint64_t timestampFrame = 0;
 		std::vector<GpuCounters::Timestamps::Range> ranges;
+		// The render frame the epoch was submitted in.
+		std::uint64_t renderFrame = 0;
 	};
 	std::vector<CompletedEpoch> hostPending;  // the host's thread only
 	std::atomic<std::shared_ptr<std::vector<CompletedEpoch>>> completedInbox;

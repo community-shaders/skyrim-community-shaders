@@ -4,6 +4,7 @@
 #include <rhi_interop_vulkan.h>
 
 #include "RenderGraphRuntimeInternal.h"
+#include "State.h"
 
 namespace
 {
@@ -25,7 +26,7 @@ void RenderGraphRuntime::Impl::Aggregate(CompletedEpoch& a_epoch)
 		if (!globals::profiler || a_ms < kProfilerMinPassMs)
 			return;
 		auto name = ProfilerName(epochSegment, a_pass);
-		globals::profiler->AddExternalSample(name, static_cast<float>(a_ms));
+		globals::profiler->AddExternalSample(name, static_cast<float>(a_ms), a_epoch.renderFrame);
 		reported.push_back(std::move(name));
 	};
 	for (const auto& completed : a_epoch.otherQueuePasses)
@@ -66,6 +67,7 @@ void RenderGraphRuntime::Impl::OnCompletedFrame(std::uint64_t a_frameNumber, con
 	// The frame clock's gpuCompleted: the begin frame of the epoch that completed.
 	RenderGraphRuntime::NoteGpuCompleted(frameGameFrames[a_frameNumber % kSegmentRing].load(std::memory_order_acquire));
 	CompletedEpoch epoch;
+	epoch.renderFrame = frameRenderFrames[a_frameNumber % kSegmentRing].load(std::memory_order_acquire);
 	ReadCompletedEpoch(a_frameNumber, a_stats, epoch);
 	hostPending.push_back(std::move(epoch));
 	std::shared_ptr<std::vector<CompletedEpoch>> expected;
@@ -248,6 +250,7 @@ void RenderGraphRuntime::Impl::MarkEpoch(std::uint64_t a_hostFrame, Segment a_se
 	frameTimestampFrames[a_hostFrame % kSegmentRing].store(timestampFrame, std::memory_order_release);
 	frameSegments[a_hostFrame % kSegmentRing].store(a_segment, std::memory_order_release);
 	frameGameFrames[a_hostFrame % kSegmentRing].store(RenderGraph::FrameClock::BeginFrame(), std::memory_order_release);
+	frameRenderFrames[a_hostFrame % kSegmentRing].store(globals::state->frameCountAtomic.load(std::memory_order_relaxed), std::memory_order_release);
 	if (timestampFrame)
 		GpuCounters::Timestamps::Submitted(timestampFrame);
 	GpuTimingSource::OnEpochSubmitted(a_hostFrame, SegmentLabel(a_segment));

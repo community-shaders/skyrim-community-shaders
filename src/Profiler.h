@@ -4,6 +4,7 @@
 #include <atomic>
 #include <d3d11.h>
 #include <functional>
+#include <map>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -134,7 +135,10 @@ public:
 		endPerfEvent = std::move(endCb);
 	}
 
-	/** @brief Begins a new profiling frame; collects results from the oldest in-flight frame. */
+	/**
+	 * @brief Begins a new profiling frame and collects what finished since the last one. EndFrame calls it for the next frame
+	 * while timing is active, so frames are contiguous and collection runs every frame, ranges or not.
+	 */
 	void BeginFrame();
 
 	/**
@@ -150,11 +154,11 @@ public:
 	 * @brief Records a zero sample for a pass skipped on purpose this frame, so its row reads 0 instead of its last cost.
 	 * @param name Pass identifier, as given to BeginPass or AddExternalSample. Ignored if that pass began this frame, has an
 	 * external sample waiting for the next collection, or has no row yet.
-	 * @note Needs an active profiler. A mark made before the frame's first BeginPass waits for it, and is dropped if no profiling frame begins before EndFrame. Zero samples do not keep a row alive, so a pass skipped for kTimerRetireFrames retires. Ignored on a frame that ran out of timers.
+	 * @note Needs an active profiler. A mark made while no profiling frame is open (before timing starts) waits for the next frame, and is dropped if none begins before EndFrame. Zero samples do not keep a row alive, so a pass skipped for kTimerRetireFrames retires. Ignored on a frame that ran out of timers.
 	 */
 	void MarkPassSkipped(std::string_view name);
 
-	/** @brief Ends the current profiling frame and advances the ring buffer write cursor. */
+	/** @brief Ends the current profiling frame, advances the ring buffer write cursor, and begins the next frame while timing is active. */
 	void EndFrame();
 
 	/**
@@ -177,10 +181,12 @@ public:
 	 * Streamline interop buffers' own timestamps. Work submitted outside DXVK's command lists must not also be
 	 * bracketed by a D3D11 timer, whose span would straddle the submission (see TimerResult::splitFraction).
 	 *
-	 * Samples accumulate until the next collected frame and are averaged over the frames that passed since the
-	 * last one, so a source that reports late or in bursts still yields a per-frame figure.
+	 * These timings are read back a frame or more late, several frames' at once or none in a frame. Each sample therefore names
+	 * the render frame its work was submitted in, and the samples of one render frame make one history sample, taken once
+	 * samples of kExternalSettleFrames later frames arrived. Times of one name within a frame add up.
+	 * @param a_frame The render frame (State::frameCount) the work was submitted in.
 	 */
-	void AddExternalSample(std::string_view a_name, float a_gpuMs);
+	void AddExternalSample(std::string_view a_name, float a_gpuMs, uint64_t a_frame);
 
 	/** @brief Whether the render graph times its passes on the GPU this session. Set once, when its runtime starts. */
 	void SetGraphGpuTimes(bool a_on) { graphGpuTimes = a_on; }
@@ -206,10 +212,10 @@ public:
 	 */
 	FrameStats GetFrameStats() const;
 
-	/** @brief Gets the total GPU time in milliseconds for the last collected frame. */
+	/** @brief Gets the sum of every pass's current GPU time (the values GetResults gives), in milliseconds. */
 	float GetTotalTimeMs() const { return totalTimeMs; }
 
-	/** @brief Gets the total CPU time in milliseconds for the last collected frame. */
+	/** @brief Gets the sum of every pass's current CPU time, in milliseconds. */
 	float GetCpuTotalTimeMs() const { return cpuTotalTimeMs; }
 
 	/** @brief Resets all timer history and results. */
@@ -312,10 +318,12 @@ private:
 		RollingHistory gpu;
 		RollingHistory cpu;
 		RollingHistory split;
-		uint64_t lastSampleFrame = 0;
+		uint64_t lastSampleFrame = 0;  // frameCounter at its last sample
 	};
-	std::unordered_map<std::string, float> pendingExternal;
-	uint32_t framesSinceExternalMerge = 0;
+	// External samples by the render frame they were submitted in, until that frame settles (AddExternalSample).
+	static constexpr uint64_t kExternalSettleFrames = 2;
+	static constexpr size_t kMaxExternalFrames = 16;
+	std::map<uint64_t, std::unordered_map<std::string, float>> pendingExternal;
 	std::vector<KnownTimer> knownTimers;
 	std::unordered_map<std::string, size_t> knownTimerIndex;
 	/** @brief Skip marks made before the frame's first BeginPass; they join that frame. */
@@ -330,6 +338,12 @@ private:
 	bool CollectCpuFrame(std::unordered_map<std::string, std::pair<float, float>>& activeTimers);
 	/** @brief Collects every frame the GPU has finished, oldest first, then rebuilds the results. */
 	void CollectResults();
+	/** @brief Pushes one history sample per name for each settled render frame of external samples; false when none settled. */
+	bool CollectExternalFrames(std::unordered_map<std::string, std::pair<float, float>>& activeTimers);
+	/** @brief Whether an external sample of this name waits for its frame to settle. */
+	bool ExternalPending(const std::string& a_name) const;
+	/** @brief The timer of this name, made on first use. */
+	KnownTimer& Known(const std::string& a_name);
 	/** @brief Reads one finished frame's queries into the timers' histories; false while the GPU is not done with it. */
 	bool CollectFrame(FrameQueries& frame, std::unordered_map<std::string, std::pair<float, float>>& activeTimers);
 
