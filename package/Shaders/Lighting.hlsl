@@ -1260,7 +1260,7 @@ static float4 CharacterLightParams = LightingDraw.PSMaterial[14];
 static uint PBRFlags = asuint(LightingDraw.PSMaterial[15].x);
 static float3 PBRParams1 = LightingDraw.PSMaterial[15].yzw;
 static float4 PBRParams2 = LightingDraw.PSMaterial[16];
-static float3 MaterialObjectRGBScale = LightingDraw.PSMaterial[17].xyz;
+static float4 MaterialObjectRGBScale = LightingDraw.PSMaterial[17];
 
 static float3 DirLightDirection = LightingDraw.PSGeometry[0].xyz;
 static float3 DirLightColor = LightingDraw.PSGeometry[1].xyz;
