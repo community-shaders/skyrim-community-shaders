@@ -391,7 +391,7 @@ struct VolumetricFire : Feature
 		kLoad,
 		kCheck
 	};
-	// the fire check: the loaded cells' references of a base known to burn and not tracked, at most 512 references and 150 us a
+	// the fire check: the loaded cells' references of a base known to burn and not tracked, at most 512 references and 120 us a
 	// frame, going on where the last frame stopped (the whole scene within a second or so at 60 fps, whatever the game's
 	// events and calls did) - cheap: a base lookup per reference
 	void FireCheck();
@@ -400,7 +400,7 @@ struct VolumetricFire : Feature
 	RE::TESObjectCELL* fireCheckCell = nullptr;  // the cell the check is part way through
 	uint32_t fireCheckRef = 0;                   // where in it the next frame goes on
 	static constexpr uint32_t kFireCheckRefsPerFrame = 512;  // references looked at in one frame at most
-	static constexpr double kFireCheckBudgetUs = 150.0;      // and the time they may take (the limit is 200 us)
+	static constexpr double kFireCheckBudgetUs = 120.0;      // and the time they may take (the limit is 200 us)
 	std::unordered_map<RE::FormID, RE::NiAVObject*> checkSkip;  // looked at with this 3D and not a fire to draw: not queued again for it
 	double fireCheckMaxUs = 0.0;
 	int fireCheckLines = 0;

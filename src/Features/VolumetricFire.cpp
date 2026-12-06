@@ -2622,12 +2622,18 @@ void VolumetricFire::FireCheck()
 		uint32_t index = 0;
 		bool finished = true;
 		a_cell->ForEachReference([&](RE::TESObjectREFR* a_ref) {
-			if (index++ < from)
+			const uint32_t at = index++;
+			// the time is read every 4 references looked at, and every 64 passed over on the way to where the last frame stopped
+			const bool readTime = at < from ? (at & 63u) == 63u : (looked > 0 && (looked & 3u) == 0);
+			if (readTime && std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() > kFireCheckBudgetUs) {
+				fireCheckRef = (std::max)(at, from);  // out of time while passing over: the next frame starts no earlier
+				finished = false;
+				return RE::BSContainer::ForEachResult::kStop;
+			}
+			if (at < from)
 				return RE::BSContainer::ForEachResult::kContinue;
-			if (looked >= kFireCheckRefsPerFrame ||
-				(looked > 0 && (looked & 15u) == 0 &&
-					std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() > kFireCheckBudgetUs)) {
-				fireCheckRef = index - 1;
+			if (looked >= kFireCheckRefsPerFrame) {
+				fireCheckRef = at;
 				finished = false;
 				return RE::BSContainer::ForEachResult::kStop;
 			}
