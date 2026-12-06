@@ -780,12 +780,16 @@ namespace RenderGraph::Engine::ImageSpace
 					Add(a_part, group, scope, E::ISDepthOfFieldBlurVCS, 0, std::move(v));
 				}
 				constexpr std::array<E::ImageSpaceEffectEnum, 4> kComposites{ E::ISDepthOfField, E::ISDepthOfFieldFogged, E::ISDistantBlur, E::ISDistantBlurFogged };
-				// The engine binds the view of kSAO_CAMERAZ_MIP_LEVEL_10, whatever mip that is. Below 1024 pixels wide the camera depth has no
-				// mip 10. If that target then has no view, the slot is empty and reads zero, and the engine's black texture stands in for it.
+				// t3 is the view of kSAO_CAMERAZ_MIP_LEVEL_10: mip 10 of the camera depth, one texel, which the dynamic depth of field reads as
+				// its focus distance. The camera depth is the engine's own target (it makes its mips), so that view is no field handle that
+				// InputOfView knows, and it is named by target and mip. Below 1024 pixels wide the camera depth has no mip 10 and the engine
+				// makes no view. The slot is then empty and reads zero, and the engine's black texture stands in for it.
 				const auto farDepth = [] {
+					constexpr auto kFocusMip = static_cast<std::uint32_t>(RE::RENDER_TARGET::kSAO_CAMERAZ_MIP_LEVEL_10 - RE::RENDER_TARGET::kSAO_CAMERAZ_MIP_LEVEL_0);
 					const auto& targets = globals::game::renderer->GetRuntimeData().renderTargets;
-					const auto name = InputOfView(targets[RE::RENDER_TARGET::kSAO_CAMERAZ_MIP_LEVEL_10].SRV);
-					return StepTexture::Engine(name >= 0 ? name : (kDefaultTextureInput | 0));
+					if (!targets[RE::RENDER_TARGET::kSAO_CAMERAZ_MIP_LEVEL_10].SRV)
+						return StepTexture::Engine(kDefaultTextureInput | 0);
+					return Engine(T::kSAO_CAMERAZ, kFocusMip);
 				}();
 				constexpr std::array<E::ImageSpaceEffectEnum, 2> kMaskedComposites{ E::ISDepthOfFieldMaskedFogged, E::ISDistantBlurMaskedFogged };
 				const auto composite = [&](E::ImageSpaceEffectEnum a_effect, bool a_masked) {

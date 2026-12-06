@@ -1,0 +1,38 @@
+# Enderal at the lab save (vyn -7 1): two shots once settled, for comparing modes (the distance blur, DoF).
+# CS_TEST_MO2="C:\Modding\MO2 Enderal" CS_TEST_LAB=D:\CSLab-Enderal CS_TEST_DOCUMENTS=D:\CSLab-Enderal\documents
+extends = ["base"]
+
+[run]
+timeout_s = 600
+
+[game]
+save = "EnderalLab"
+
+[env]
+CS_ORG_MISMATCH_FATAL = "0"
+
+[expect]
+reach = "world-ready"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "world-ready"
+frames = 600
+do = "shot"
+arg = "settled"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "settled2"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
