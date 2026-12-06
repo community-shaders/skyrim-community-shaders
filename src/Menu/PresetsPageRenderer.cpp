@@ -168,10 +168,12 @@ namespace
 		const bool clicked = Util::Button(T("menu.presets.duplicate_confirm", "Duplicate"));
 		ImGui::EndDisabled();
 		if (canDuplicate && (clicked || entered)) {
-			duplicatedPackId = UnifiedPresetCatalog::GetSingleton().DuplicatePack(duplicateSourceId, duplicateName);
-			duplicateFailed = duplicatedPackId.empty();
-			if (!duplicateFailed)
+			const auto newPackId = UnifiedPresetCatalog::GetSingleton().DuplicatePack(duplicateSourceId, duplicateName);
+			duplicateFailed = newPackId.empty();
+			if (!duplicateFailed) {
+				duplicatedPackId = newPackId;
 				ImGui::CloseCurrentPopup();
+			}
 		}
 		ImGui::SameLine();
 		if (Util::Button(T("ui.cancel", "Cancel")))
@@ -1121,6 +1123,8 @@ void PresetsPageRenderer::Render()
 	if (!duplicatedPackId.empty()) {
 		catalog.Discover();
 		searchBuffer.clear();
+		typeFilter.reset();
+		g_showThemes = false;
 		selectedPackId = std::exchange(duplicatedPackId, {});
 	}
 
