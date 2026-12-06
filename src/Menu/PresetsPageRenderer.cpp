@@ -1152,6 +1152,16 @@ void PresetsPageRenderer::Render()
 			ApplyPack(*pack);
 	}
 
+	DrawDuplicateModal();
+}
+
+void PresetsPageRenderer::RequestDuplicate(const UnifiedPresetCatalog::PackInfo& pack)
+{
+	RequestDuplicatePack(pack);
+}
+
+void PresetsPageRenderer::DrawDuplicateModal()
+{
 	if (duplicateModal.IsActive()) {
 		const auto title = std::format("{}{}", T("menu.presets.duplicate", "Duplicate Preset"), kDuplicatePopupId);
 		duplicateModal.Draw(title.c_str(), ImGui::GetFontSize() * kDuplicateModalWidthEm, DrawDuplicateContents);

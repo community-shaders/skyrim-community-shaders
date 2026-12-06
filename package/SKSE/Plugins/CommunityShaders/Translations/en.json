@@ -253,6 +253,7 @@
     "cs_editor.discard_unsaved_tooltip": "Puts every widget with unsaved changes back to its saved file. Undo (Ctrl+Z) brings the changes back.",
     "cs_editor.drag_colours_here": "Drag colours here to save as favourites.",
     "cs_editor.drag_to_favourites": "Drag a colour here to add to favourites",
+    "cs_editor.duplicate_preset_empty_tooltip": "No active preset to duplicate.",
     "cs_editor.e11_handoff": "Control with Community Shaders",
     "cs_editor.e11_handoff_tooltip": "Effects 11 replaces this feature. Turn on to drive it from its Community Shaders settings and scene layers instead. Remembered for the active preset, and written by Effects 11 exports.",
     "cs_editor.edit_current_cell_lighting": "Edit Current Cell Lighting",
