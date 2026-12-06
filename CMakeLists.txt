@@ -1099,7 +1099,7 @@ if(AUTO_PLUGIN_DEPLOYMENT OR AIO_ZIP_TO_DIST)
     # Every runtime PREPARE_AIO stages into bin (DXC and NvPerf too): the cleanup removes what is not listed, and the staging
     # then copies it again with a fresh timestamp each build, which changes the render graph's compiler fingerprint (the
     # DLL's write time) and so every ORG shader cache key.
-    foreach(_runtime_file IN LISTS _DXVK_RUNTIME_DLLS _SL_FORK_DLLS CS_DXC_RUNTIME_DLLS CS_NVPERF_DLL CS_GPA_DLLS)
+    foreach(_runtime_file IN LISTS _DXVK_RUNTIME_DLLS _SL_FORK_DLLS CS_DXC_RUNTIME_DLLS CS_NVPERF_DLL CS_GPA_DLLS AFTERMATH_RUNTIME_DLL)
         get_filename_component(_runtime_name "${_runtime_file}" NAME)
         file(APPEND "${_runtime_paths_file}" "SKSE/Plugins/CommunityShaders/bin/${_runtime_name}\n")
     endforeach()
@@ -1208,7 +1208,7 @@ if(AUTO_PLUGIN_DEPLOYMENT OR AIO_ZIP_TO_DIST)
             -Src "${DXVK_BUILD_DIR}"
             -Dst "${_aio_runtime_dir}"
     )
-    foreach(_dxc IN LISTS CS_DXC_RUNTIME_DLLS CS_NVPERF_DLL CS_GPA_DLLS)
+    foreach(_dxc IN LISTS CS_DXC_RUNTIME_DLLS CS_NVPERF_DLL CS_GPA_DLLS AFTERMATH_RUNTIME_DLL)
         list(APPEND _prepare_aio_cmds COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dxc}" "${_aio_runtime_dir}/")
     endforeach()
 
