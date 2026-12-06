@@ -10,9 +10,8 @@
 /**
  * @brief Graphics API: which API Community Shaders runs the game on. The choice takes effect at the next start.
  *
- * - DXVK Vulkan: DXVK translates the game's D3D11 to Vulkan, and the render graph shares DXVK's device. The default in Skyrim VR
- *   and in test runs.
- * - Native Vulkan: no DXVK. The render graph makes its own Vulkan device and owns Present (CS_ORG_NATIVE=1). The default.
+ * - DXVK Vulkan: DXVK translates the game's D3D11 to Vulkan, and the render graph shares DXVK's device. The default.
+ * - Native Vulkan: no DXVK. The render graph makes its own Vulkan device and owns Present (CS_ORG_NATIVE=1).
  * - Native D3D12: as native Vulkan, on BasicRHI's D3D12 device (CS_ORG_NATIVE=1, CS_ORG_NATIVE_BACKEND=d3d12).
  * - System D3D11: the system's D3D11 runtime, with no DXVK and no render graph (CS_NATIVE_D3D11=1). Legacy.
  *
@@ -22,7 +21,7 @@
  *    changes what a test runs.
  * 3. The override in the feature's ini (Data\Shaders\Features\GraphicsAPI.ini, [Override] Mode).
  * 4. The menu choice, saved in SettingsUser.json ("Graphics API": { "Mode": ... }).
- * 5. The default (DefaultMode): native Vulkan, or DXVK Vulkan in Skyrim VR, which native mode does not run.
+ * 5. The default (DefaultMode): DXVK Vulkan.
  *
  * The ini and the settings file take any capitalization of these names (see FromKey):
  * dxvk, guest or legacy-compat (DXVK Vulkan); vulkan or vk; d3d12 or dx12; d3d11 or dx11.
@@ -87,10 +86,9 @@ struct GraphicsAPI : Feature
 	void SaveSettings(json& o_json) override;
 	void RestoreDefaultSettings() override;
 
-	/** @brief The mode a start with no choice runs: native Vulkan, or DXVK Vulkan in Skyrim VR (native mode does not run there). */
+	/** @brief The mode a start with no choice runs: DXVK Vulkan. */
 	static Mode DefaultMode();
 
-	// The menu's choice, applied at the next start. LoadSettings and RestoreDefaultSettings set it to DefaultMode, which cannot run
-	// at static initialization (REL is not set up yet).
-	Mode selected = Mode::NativeVulkan;
+	// The menu's choice, applied at the next start.
+	Mode selected = Mode::DXVK;
 };
