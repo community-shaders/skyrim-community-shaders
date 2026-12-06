@@ -52,8 +52,9 @@ namespace DCLF::Eligibility
 					return Ineligible::SkinShape;
 				if (partitions > kMaxSkinPartitions)
 					return Ineligible::SkinShape;
-				// The engine indexes the dismember flags by partition, so a flag array of another length is not one it could have drawn from.
-				if (dismember && !g.shown.empty() && g.shown.size() != partitions)
+				// The engine reads dismember flag i for skin partition i. Extra flags go unread: many meshes (armour, hairlines, skinned
+				// decals) list a flag per body part but keep one skin partition. With fewer flags than partitions it would read past them.
+				if (dismember && !g.shown.empty() && g.shown.size() < partitions)
 					return Ineligible::SkinShape;
 				// Every partition draws with the first one's pipeline, so they must share its vertex layout. A LOD byte past 2 would index
 				// the next row of the engine's table.
