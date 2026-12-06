@@ -846,7 +846,13 @@ struct BSLightingShaderProperty_LoadBinary
 
 static bool IsPBRShaderProperty(const RE::BSShaderProperty* property)
 {
-	return property->material != nullptr && property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kVertexLighting) && (property->material->GetFeature() == RE::BSShaderMaterial::Feature::kDefault || property->material->GetFeature() == RE::BSShaderMaterial::Feature::kMultiTexLandLODBlend);
+	if (property->material == nullptr || !property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kVertexLighting)) {
+		return false;
+	}
+	// A plugin can swap a PBR property's material for a vanilla kDefault one and leave the flag set.
+	const auto feature = property->material->GetFeature();
+	return feature == RE::BSShaderMaterial::Feature::kMultiTexLandLODBlend ||
+	       (feature == RE::BSShaderMaterial::Feature::kDefault && BSLightingShaderMaterialPBR::IsPBR(property->material));
 }
 
 /** @brief Returns the values of a NiFloatsExtraData block, or an empty span when it is absent or malformed. */
@@ -1832,7 +1838,8 @@ struct TESBoundObject_Clone3D
 				RE::BSVisit::TraverseScenegraphGeometries(result, [pbrData, ref](RE::BSGeometry* geometry) {
 					if (auto* shaderProperty = static_cast<RE::BSShaderProperty*>(geometry->GetGeometryRuntimeData().shaderProperty.get())) {
 						if (shaderProperty->GetMaterialType() == RE::BSShaderMaterial::Type::kLighting &&
-							shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kVertexLighting)) {
+							shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kVertexLighting) &&
+							BSLightingShaderMaterialPBR::IsPBR(shaderProperty->material)) {
 							if (auto* material = static_cast<BSLightingShaderMaterialPBR*>(shaderProperty->material)) {
 								auto& ext = BSLightingShaderMaterialPBR::GetExtensions(material);
 								const auto prevOwnerRefID = ext.lastOwnerRefFormID;
