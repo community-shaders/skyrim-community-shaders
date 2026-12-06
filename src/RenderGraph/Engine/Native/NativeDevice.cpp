@@ -230,6 +230,10 @@ namespace RenderGraph::Engine::Native
 			// The graph binds through descriptor buffers, as on DXVK's device, or update-after-bind descriptor sets on devices without
 			// mutable descriptors (Pascal).
 			ci.vulkanBindingModels = rhi::vulkan::BindingModel_DescriptorBuffer | rhi::vulkan::BindingModel_DescriptorSets;
+			// A transfer family with one queue (the RX 9070 XT's) goes to ORG's uploader, and the graph's copies fold into the graphics
+			// queue, as on DXVK's device without a spare queue. DCLF's payload, view batches and frame values need the uploader's
+			// own queue; on the primary copy queue they wait for it forever and DCLF never draws.
+			ci.vulkanSpareSingleCopyQueue = true;
 			ci.vulkanCreateHooks = &hooks;
 			const auto pipelineCache = PipelineCache::PathFor(rhi::Backend::Vulkan);
 			ci.pipelineCachePath = pipelineCache.empty() ? nullptr : pipelineCache.c_str();

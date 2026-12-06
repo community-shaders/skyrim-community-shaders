@@ -51,6 +51,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "BASICRHI_VK_PIPELINE_BINARY", .description = "0: no pipeline binary store; the lowered binding models lower and compile every pipeline each run, through the pipeline cache. 1: the store on NVIDIA, where it is off by default (2 MiB of process memory per pipeline)" },
 			{ .name = "BASICRHI_VK_PIPELINE_CACHE_MAX_MB", .description = "Megabytes the Vulkan pipeline cache file may reach before a start skips reading it and rewrites it with that session's pipelines (default 1024; 0: no cap)" },
 			{ .name = "BASICRHI_VK_PIPELINE_ROBUSTNESS", .description = "core (default): the render graph's pipelines get core robustBufferAccess for buffers and none for images, as native Vulkan; off: none; device: the device's robustness (DXVK's robustness2 in guest)" },
+			{ .name = "BASICRHI_VK_SPARE_COPY_QUEUE", .description = "1: native Vulkan keeps the transfer family's queue 0 for ORG's uploader and folds the graph's copies into the graphics queue on any device, as it does where that family has one queue (the RX 9070 XT)" },
 			{ .name = "BASICRHI_VK_VALIDATE_LOWERING" },
 			{ .name = "BASICRHI_VK_VIEW_REF_POISON", .description = "1: a released buffer view ref pair covers an unbound address range that names it, so a stale ref faults there and the fault report names the pair" },
 			{ .name = "CS_AB_PROBE" },

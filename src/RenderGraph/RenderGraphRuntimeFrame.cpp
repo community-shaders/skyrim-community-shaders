@@ -180,8 +180,15 @@ void RenderGraphRuntime::SealPresented()
 		// Once: what DCLF's frame values need (FrameValues::Available), the frame-wait timeline and a streaming queue of the uploader's own.
 		if (s_presents == 0) {
 			const auto uploads = impl->host->RetainUploads();
-			logger::info("[ORG native] frame values: frame-wait timeline {}, the uploader's own streaming queue {}", impl->frameWaitTimeline != nullptr,
-				uploads && uploads->HasDedicatedStreamingQueue());
+			const bool dedicated = uploads && uploads->HasDedicatedStreamingQueue();
+			logger::info("[ORG native] frame values: frame-wait timeline {}, the uploader's own streaming queue {}", impl->frameWaitTimeline != nullptr, dedicated);
+			// DCLF's payload, view batches and frame values are built on the uploader's own queue. Without one DCLF never draws, and
+			// in native mode nothing else draws the world.
+			if (!dedicated || !impl->frameWaitTimeline) {
+				logger::error("[ORG native] the uploader has no queue of its own or there is no frame-wait timeline: Drawcall Limit Fix cannot draw, "
+							  "so the world stays empty. The device's queue families are in the CreateVulkanDevice lines above");
+				RenderGraph::Frame::Driver::RaiseViolationWarning("no upload queue for Drawcall Limit Fix");
+			}
 		}
 		if (++s_presents % 600 == 0)
 			logger::info("[ORG native] host state after {} presents: {}", s_presents, impl->host->DescribeAsyncState());

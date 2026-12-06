@@ -342,6 +342,16 @@
 			"description": "core (default): the render graph's pipelines get core robustBufferAccess for buffers and none for images, as native Vulkan; off: none; device: the device's robustness (DXVK's robustness2 in guest)"
 		},
 		{
+			"name": "BASICRHI_VK_SPARE_COPY_QUEUE",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "other",
+			"family": "basicrhi",
+			"description": "1: native Vulkan keeps the transfer family's queue 0 for ORG's uploader and folds the graph's copies into the graphics queue on any device, as it does where that family has one queue (the RX 9070 XT)"
+		},
+		{
 			"name": "BASICRHI_VK_VALIDATE_LOWERING",
 			"key": "",
 			"type": "string",
