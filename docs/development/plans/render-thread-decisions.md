@@ -3687,3 +3687,15 @@ pushes until the user is back.
      `CS_ORG_SHOT_PHYSSKY` gains the cloud cube textures and logs small half-float shots as hex. Not checked in game:
      HorizonFix sea horizon, Sovngarde aurora, minimize/restore, cube away from water, cloud shadows under interpolation.
      Merge a85ce35f6.
+
+459. **D3D12 kept-list hang not reproduced in 74 runs; workaround stays** (lead keptlist2, `plans/keptlist2.md`; user
+     2026-12-06: stop at about 100 runs without a repro). With keeps on: 3,200 forced attaches of epochs 13 and 14 alone
+     (new test command `org.rebuild-epochs`), half with alias placements moved 4 MB each time (`org.alias-jitter`, ORG
+     c5cdb4a), 55 clouds-layers runs (35 with the CPUs saturated by a burner, 15 on kl-c1's ORG 548b78b with
+     `org.d3d12_keep_lists`). No hang. kl-c1 itself had light CPU load and warm caches, so CPU load alone looks unlikely.
+     Ruled out in code: neighbour-dependent overlap setup in kept lists (first use starts from Undefined with sync All). The
+     stall report now reads back GPU-written indirect arguments (BasicRHI bbfdc5e, not yet exercised). cs-test autoloads
+     the lab character's newest save, so a user's new-game save no longer brings up the Survival Mode prompt. The user's
+     cloud-slide sighting did not reproduce (likely from a run that loaded the wrong save); D3D12's camera overshoots about
+     40 px after a turn and settles by frame 18 (Vulkan: frame 7). Next attempt starts from the notes' "what may have
+     differed" list. Merge 438638812.
