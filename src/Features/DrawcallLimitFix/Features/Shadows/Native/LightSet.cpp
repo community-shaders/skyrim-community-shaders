@@ -19,8 +19,8 @@ namespace DCLF::Features::Shadows::Native
 		{
 			// The shadow settings the masks read (AE, SE).
 			inline constexpr DCLF::Engine::Offset kSceneShadows{ { 390933 }, { 513204 } };     // bool: the scene's shadows are on
-			inline constexpr DCLF::Engine::Offset kFilterMode{ { 390942 }, { 513194 } };       // std::uint32_t: the shadow filter; 2 and 3 take the Poisson radius
-			inline constexpr DCLF::Engine::Offset kFilterBits{ { 390941 }, { 513193 } };       // std::uint32_t: the filter's descriptor bits; 0 samples t3
+			inline constexpr DCLF::Engine::Offset kFilterMode{ { 390942 }, { 513194 } };       // std::uint32_t: the shadow filter; 2 and 3 (AE 1.7: 2-4) take the Poisson radius
+			inline constexpr DCLF::Engine::Offset kFilterBits{ { 390941 }, { 513193 } };       // std::uint32_t: the filter's descriptor bits (AE 1.7: the filter's number, as kFilterMode); 0 samples t3
 			inline constexpr DCLF::Engine::Offset kPoissonRadius{ { 391759 }, { 513773 } };    // float
 			inline constexpr DCLF::Engine::Offset kMapResolution{ { 415268 }, { 528318 } };    // std::uint32_t
 			inline constexpr DCLF::Engine::Offset kFarParam{ { 415264 }, { 528316 } };         // float: ShadowLightParam.z for a light with +0x63 set

@@ -13,6 +13,7 @@
 #include "Snapshot/EngineReads.h"
 
 #include "Globals.h"
+#include "Utils/Runtime.h"
 #include "Utils/Switches.h"
 #include "RenderGraph/Engine/Pipeline/Descriptions.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
@@ -129,11 +130,22 @@ namespace DCLF::Features::ShadowMask::Native
 			return (bits | 0x2002u) + 0x2B;
 		}
 
-		/** @brief FUN_141522260: the pixel descriptor of a mask technique, with the filter's bits. */
+		/**
+		 * @brief FUN_141522260 (AE 109051): the pixel descriptor of a mask technique, with the filter's bits at 17-20. SE and
+		 * AE 1.6 read the filter global as a mask: bits 0-2 set bits 17-19. AE 1.7 reads it as a number: 1-4 set bit 17, 18,
+		 * 19 or 20, and any other value sets none.
+		 */
 		std::uint32_t PixelDescriptorOf(std::uint32_t a_raw, std::uint32_t a_filterBits)
 		{
 			const auto bits = a_filterBits;
-			std::uint32_t d = (a_raw & 0x1E00100u) | ((bits & 1) ? 0x22002u : 0x2002u);
+			std::uint32_t d = (a_raw & 0x1E00100u) | 0x2002u;
+			if (Util::Runtime::Running() == Util::Runtime::Game::Ae17104) {
+				if (bits - 1u < 4u)
+					d |= 0x20000u << (bits - 1u);
+				return d;
+			}
+			if (bits & 1)
+				d |= 0x20000u;
 			if (bits & 2)
 				d |= 0x40000u;
 			if (bits & 4)
@@ -353,7 +365,8 @@ namespace DCLF::Features::ShadowMask::Native
 			// FocusShadowFadeParam, one per focus target, for every technique.
 			for (std::uint32_t i = 0; i < a_frame.focusCount; ++i)
 				rows[kFocusFade][i] = a_frame.focusFade[i];
-			const bool poisson = a_frame.filterMode - 2u < 2u;
+			// FUN_1414fa160 (AE 107759) takes the Poisson radius for filters 2 and 3, and on AE 1.7 for 4 as well.
+			const bool poisson = a_frame.filterMode - 2u < (Util::Runtime::Running() == Util::Runtime::Game::Ae17104 ? 3u : 2u);
 			if (!(a_technique & 0x200000u)) {
 				rows[kEndSplits][0] = a_slice;
 				rows[kEndSplits][1] = kSplitCount;
