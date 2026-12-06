@@ -428,8 +428,10 @@ The 13 HexRim passes that DXC rejects come from two FXC-only constructs in the p
 - `enbeffectprepass.fx` (3 passes, not run by Effects11): assignment to a vector constructor,
   `float2(IncomingSnow, OutgoingSnow) = ...;`. DXC: "expression is not assignable".
 
-Both are fixable by preset text patches (`ShaderPatches.json` already patches preset text), or the effect stays on FX11.
-A runtime ships with the first; the second needs no action while prepass is not run.
+`ShaderPatches.json` patches the first: `func_t::run` takes `color` and `dni` as parameters. The same file's
+`Texture2DAtlas::ctor` brace-initializes a class that holds a texture (`Texture2DAtlas r = {t, k};`), which DXC does not
+implement, so a second patch assigns the members. With both, NAT 3.1.1C's `enbeffect.fx` lowers and compiles in all 10
+passes. The second construct needs no action while prepass is not run.
 
 ## 11. Extension API
 

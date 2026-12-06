@@ -9,6 +9,30 @@
             {
                 "find": "color.xyz = color + bloom - color * bloom;",
                 "replace": "color.xyz = color.xyz + bloom * max(0.0, 1.0 - color.xyz);"
+            },
+            {
+                "find": "static float3 run(Texture2D t)",
+                "replace": "static float3 run(Texture2D t, float3 color, int dni)"
+            },
+            {
+                "find": "Texture2DAtlas r = {t, k}; return r;",
+                "replace": "Texture2DAtlas r; r.tex = t; r.slice = k; return r;"
+            },
+            {
+                "find": "func_t::run(TextureLUT_NAT)",
+                "replace": "func_t::run(TextureLUT_NAT, color, dni)"
+            },
+            {
+                "find": "func_t::run(TextureLUT_natural)",
+                "replace": "func_t::run(TextureLUT_natural, color, dni)"
+            },
+            {
+                "find": "func_t::run(TextureLUT_atmospheric)",
+                "replace": "func_t::run(TextureLUT_atmospheric, color, dni)"
+            },
+            {
+                "find": "func_t::run(TextureLUT_nightEye)",
+                "replace": "func_t::run(TextureLUT_nightEye, color, dni)"
             }
         ]
     },
