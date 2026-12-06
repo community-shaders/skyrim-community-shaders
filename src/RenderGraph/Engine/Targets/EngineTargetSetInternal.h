@@ -170,6 +170,25 @@ namespace RenderGraph::Engine::Targets
 			std::uint32_t viewport[2]{};
 		};
 
+		/**
+		* @brief How the engine sizes one axis of a target, learned from its own set when another plugin sizes the target unlike the
+		* stock engine (HDLocalMap makes the local map full size): the screen's side shifted right by shift, or a fixed size.
+		*/
+		struct AxisRule
+		{
+			bool fixed = false;
+			std::uint32_t value = 0;  // the shift, or the fixed size
+
+			std::uint32_t For(std::uint32_t a_side) const { return fixed ? value : a_side >> value; }
+		};
+
+		/** @brief A learned size for one target; unset (the stock rule) when learned is false. */
+		struct SizeRule
+		{
+			bool learned = false;
+			AxisRule width, height;
+		};
+
 		struct SetState
 		{
 			std::array<ColourRecord, kColourSlots> colours;
@@ -188,6 +207,9 @@ namespace RenderGraph::Engine::Targets
 				std::uint32_t shadowMaskQuarter = 0;
 				std::uint32_t reflectionDivider = 0;
 				Extent2D screenshot{}, screenshotWide{};
+				// Targets the engine's set sizes unlike the stock rules, learned at DeclareSet (CheckSizes).
+				std::array<SizeRule, kColourSlots> colourRules{};
+				std::array<SizeRule, kDepthSlots> depthRules{};
 			} sizeSettings;
 		};
 
