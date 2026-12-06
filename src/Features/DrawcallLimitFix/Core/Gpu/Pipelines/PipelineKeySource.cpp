@@ -33,7 +33,7 @@ namespace DCLF
 		/** @brief The read-only copy a build ships beside the shader pack. */
 		std::filesystem::path ShippedPath()
 		{
-			return std::filesystem::path(L"Data/ShaderCache") / L"pack" / FileName();
+			return std::filesystem::path(L"Data/ShaderCache") / ::Util::kShippedCacheDirName / FileName();
 		}
 
 		/** @brief Reads a manifest into a_lines, skipping malformed lines and lines past a tag's cap. Returns the lines read and skipped. */

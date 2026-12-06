@@ -14,7 +14,7 @@ namespace Util
 		std::atomic<org::services::ShaderStore*> g_openedStore{ nullptr };
 
 		/**
-		 * @brief Deletes what the old cache left in Data/ShaderCache: everything except the store's own folder.
+		 * @brief Deletes what the old cache left in Data/ShaderCache: everything except the store's own folder and the shipped lists.
 		 * This can be thousands of files, so it runs on the blocking lane, and a later start finishes what an exit interrupted.
 		 */
 		void RemoveOldCacheFiles()
@@ -23,7 +23,7 @@ namespace Util
 				std::error_code ec;
 				uint64_t removed = 0, bytes = 0;
 				for (const auto& entry : std::filesystem::directory_iterator(L"Data/ShaderCache", ec)) {
-					if (entry.path().filename().wstring() == kShaderStoreDirName)
+					if (KeptShaderCacheEntry(entry.path().filename().wstring()))
 						continue;
 					// The size first, so the log says what the old layout took.
 					std::error_code sizeError;

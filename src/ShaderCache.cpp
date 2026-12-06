@@ -2608,7 +2608,8 @@ namespace SIE
 		Util::SharedShaderStore()->Clear();
 		std::error_code ec;
 		for (const auto& entry : std::filesystem::directory_iterator(L"Data/ShaderCache", ec)) {
-			if (entry.path().filename().wstring() == Util::kShaderStoreDirName)
+			// The shipped lists are the mod's files, not a cache.
+			if (Util::KeptShaderCacheEntry(entry.path().filename().wstring()))
 				continue;
 			std::error_code removeError;
 			std::filesystem::remove_all(entry.path(), removeError);

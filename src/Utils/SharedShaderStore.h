@@ -12,8 +12,15 @@ namespace org::services
 namespace Util
 {
 	/// Subdirectory of Data/ShaderCache holding the store. v3 is the pack-file layout. A start deletes every other
-	/// entry of Data/ShaderCache, so the v2 folder of loose artifact files goes once, and v3 is rebuilt.
+	/// entry of Data/ShaderCache except kShippedCacheDirName, so the v2 folder of loose artifact files goes once, and v3 is rebuilt.
 	inline constexpr std::wstring_view kShaderStoreDirName = L"v3";
+
+	/// Subdirectory of Data/ShaderCache with the read-only lists the package ships (DCLF's pipeline and engine draw program
+	/// manifests). The mod installs it, so neither the start's cleanup nor deleting the disk cache may touch it.
+	inline constexpr std::wstring_view kShippedCacheDirName = L"pack";
+
+	/// Whether a_name, an entry directly under Data/ShaderCache, is one the cache sweeps keep.
+	inline bool KeptShaderCacheEntry(std::wstring_view a_name) { return a_name == kShaderStoreDirName || a_name == kShippedCacheDirName; }
 
 	/// The store, opened on first use. Settings must be loaded by then: the disk cache setting decides whether it saves anything.
 	std::shared_ptr<org::services::ShaderStore> SharedShaderStore();

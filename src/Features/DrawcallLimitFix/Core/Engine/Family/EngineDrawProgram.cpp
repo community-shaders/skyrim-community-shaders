@@ -44,6 +44,11 @@ namespace DCLF::Family
 		{
 			return std::filesystem::path(L"Data/ShaderCache") / ::Util::kShaderStoreDirName / L"engine-draw-programs.txt";
 		}
+		/** @brief The read-only copy the package ships, read with the local one so a first run prebuilds the keys our runs drew. */
+		std::filesystem::path ShippedManifestPath()
+		{
+			return std::filesystem::path(L"Data/ShaderCache") / ::Util::kShippedCacheDirName / L"engine-draw-programs.txt";
+		}
 		// A line is the family's tag, a tab, then the key's words.
 		constexpr std::size_t kKeyWords = 6 + 4 + kBlendWords + kDepthStencilWords + kRasterWords;
 		// Cap the keys per family, so a broken file or a mod changing states every frame cannot make startup build without bound.
@@ -257,13 +262,22 @@ namespace DCLF::Family
 			}
 
 		private:
-			/** @brief Reads the manifest once, skipping malformed lines. */
+			/**
+			 * @brief Reads the local manifest and the shipped one once, skipping malformed lines. The shipped keys join the local
+			 * ones, so the next save lists them locally too.
+			 */
 			void LoadOnce()
 			{
 				if (loaded)
 					return;
 				loaded = true;
-				std::ifstream in{ ManifestPath() };
+				Read(ManifestPath(), "the manifest");
+				Read(ShippedManifestPath(), "the shipped manifest");
+			}
+
+			void Read(const std::filesystem::path& a_path, std::string_view a_label)
+			{
+				std::ifstream in{ a_path };
 				if (!in)
 					return;
 				std::string line;
@@ -290,10 +304,10 @@ namespace DCLF::Family
 						++skipped;
 						continue;
 					}
-					set.insert(*key);
-					++read;
+					// A key the local manifest listed already is not counted again.
+					read += set.insert(*key).second ? 1u : 0u;
 				}
-				logger::info("[DCLF] engine draw programs: the manifest lists {} keys{}", read, skipped ? std::format(" ({} malformed lines skipped)", skipped) : std::string());
+				logger::info("[DCLF] engine draw programs: {} lists {} new keys{}", a_label, read, skipped ? std::format(" ({} malformed lines skipped)", skipped) : std::string());
 			}
 
 			std::mutex mutex;
