@@ -36,7 +36,7 @@ BSLightingShaderMaterialPBR* BSLightingShaderMaterialPBR::Make()
 bool BSLightingShaderMaterialPBR::IsPBR(const RE::BSShaderMaterial* material)
 {
 	static const auto* vtable = [] {
-		const BSLightingShaderMaterialPBR probe;
+		const BSLightingShaderMaterialPBR probe{};
 		return *reinterpret_cast<const void* const*>(&probe);
 	}();
 	return material != nullptr && *reinterpret_cast<const void* const*>(material) == vtable;
