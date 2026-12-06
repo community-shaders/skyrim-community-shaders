@@ -3677,3 +3677,13 @@ pushes until the user is back.
      nullDescriptor, root signature 1.1, heap tier 2, GPU upload heap. Per-call guards that only covered required features
      removed; guest no longer turns itself off without a binding model. Failure path tested with BASICRHI_VK_MAX_DESCRIPTORS.
      BasicRHI c2ee59f. Merge ff1565468.
+
+458. **Upstream sync batch 19 merged** (#3293-#3369, `sync19.md`). Base merge 81c1f24b8 on `sync/vulkan-base`, integration
+     merge 651ad3d79, ports and mirrors in chunks C1-C7. User calls: #3166's exterior reflection cube is ported to both graph
+     modes, native first; #3320 takes upstream's removal from `PostDisplay` plus an upload at native's UI point. A native
+     D3D12-only defect from #3335's upper pass (red blobs on water, tinted ambient) was traced with cube readbacks:
+     `renderCubemapUpper`'s group barriers sat under a branch on groupshared data, and on native D3D12 (NVIDIA) they did not
+     hold the group, so its reduction read stale groupshared data. All barriers now run unconditionally (06ff28cf6).
+     `CS_ORG_SHOT_PHYSSKY` gains the cloud cube textures and logs small half-float shots as hex. Not checked in game:
+     HorizonFix sea horizon, Sovngarde aurora, minimize/restore, cube away from water, cloud shadows under interpolation.
+     Merge a85ce35f6.
