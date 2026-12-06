@@ -2744,9 +2744,11 @@ void VolumetricFire::ProbeBegin()
 					std::iota(order.begin(), order.end(), 0u);
 					const size_t top = std::min<size_t>(3, order.size());
 					std::partial_sort(order.begin(), order.begin() + top, order.end(), [&](uint32_t a, uint32_t b) { return ms(a) > ms(b); });
+					// the longest step also names the step before it: a stall that lands on the next stamp is attributed
 					std::string longest;
 					for (size_t i = 0; i < top; i++)
-						longest += std::format("{}{} {:.2f} ms (cpu {:.2f} ms)", i ? "; " : "", p.labels[order[i]], ms(order[i]), cpuMs(order[i]));
+						longest += std::format("{}{} {:.2f} ms (cpu {:.2f} ms{})", i ? "; " : "", p.labels[order[i]], ms(order[i]), cpuMs(order[i]),
+							i ? std::string{} : (order[i] ? ", after " + p.labels[order[i] - 1] : std::string{ ", first step" }));
 					logger::info("[VolumetricFire] GPU spike: frame {} fire pass {:.2f} ms over {} step(s); longest: {}; kinds loading: {}; bisect {}", p.frame, total, p.used - 1, longest,
 						p.loading.empty() ? "none" : p.loading, settings.SpikeBisect);
 					if (spikeLines == kSpikeLineCap)
