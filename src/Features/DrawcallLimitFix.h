@@ -46,6 +46,22 @@ struct DrawcallLimitFix : Feature
 	void StartPipelinePrecompile();
 	/** @brief Any thread. */
 	PipelinePrecompileProgress GetPipelinePrecompileProgress() const;
+
+	/** @brief Play's pipeline builds and shader stages (DCLF::GetForegroundBuildProgress), for the overlay. */
+	struct PlayPipelineProgress
+	{
+		bool active = false;  // builds queued or running
+		std::uint64_t total = 0;
+		std::uint64_t finished = 0;
+		double seconds = 0.0;  // since the batch started
+	};
+	/** @brief Any thread. Inactive when DCLF is not installed. */
+	PlayPipelineProgress GetPlayPipelineProgress() const;
+	/**
+	 * @brief Any thread. Whether the scheduler should give background work every worker for DCLF: a load hold keeps the world off
+	 * screen, or play's pipeline builds are queued.
+	 */
+	bool WantsWideBackground() const;
 	virtual void SetupResources() override;
 	/** @brief After every feature's SetupResources. Sets up the engine draw families. */
 	virtual void PostSetupResources() override;

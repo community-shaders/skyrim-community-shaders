@@ -63,6 +63,16 @@ namespace
 		ImGui::ProgressBar(percent, ImVec2(0.0f, 0.0f), progressOverlay.c_str());
 	}
 
+	/**
+	 * @brief Whether DCLF's play builds get a card: once a batch outlasts a moment, so a build or two in play does not flash it.
+	 * Frames a load hold keeps off screen are not presented, so the card shows at loading screens and in play.
+	 */
+	bool ShowPlayPipelines(const DrawcallLimitFix::PlayPipelineProgress& a_progress)
+	{
+		constexpr double kShowAfterSeconds = 0.5;
+		return a_progress.active && a_progress.total > 0 && a_progress.seconds >= kShowAfterSeconds;
+	}
+
 	constexpr ImGuiWindowFlags SKIP_WINDOW_FLAGS = ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove;
 	constexpr const char* MAIN_WINDOW_PREFIX = "Community Shaders";
 
@@ -367,6 +377,7 @@ bool OverlayRenderer::ShouldSkipRendering()
 
 	return !(shaderCache->IsCompiling() ||
 			 globals::features::drawcallLimitFix.GetPipelinePrecompileProgress().pending ||
+			 ShowPlayPipelines(globals::features::drawcallLimitFix.GetPlayPipelineProgress()) ||
 			 s_featureShadersPending ||
 			 Menu::GetSingleton()->IsOpen() ||
 			 Menu::GetSingleton()->openFade > 0.0f ||
@@ -456,7 +467,10 @@ void OverlayRenderer::RenderShaderCompilationStatus(const std::function<const ch
 	const bool compiling = shaderCache->IsCompiling() && totalShaders > 0;
 	// DCLF's startup pipeline step, after the shader compile.
 	const auto pipelines = globals::features::drawcallLimitFix.GetPipelinePrecompileProgress();
-	if (!compiling && !pipelines.pending && !s_featureShadersPending && !showFailures && !renderDocAvailable)
+	// DCLF's builds in play, once they outlast a moment. The startup step's card covers the menu's.
+	const auto playPipelines = globals::features::drawcallLimitFix.GetPlayPipelineProgress();
+	const bool showPlayPipelines = !pipelines.pending && ShowPlayPipelines(playPipelines);
+	if (!compiling && !pipelines.pending && !showPlayPipelines && !s_featureShadersPending && !showFailures && !renderDocAvailable)
 		return;
 
 	// Card accent: errors win, then the RenderDoc warning, else plain progress
@@ -517,6 +531,15 @@ void OverlayRenderer::RenderShaderCompilationStatus(const std::function<const ch
 				"Loading a game waits for them. Press {key} to load without waiting: objects they draw appear when their pipeline is ready.");
 			ImGui::TextUnformatted(skipPipelinesText.c_str());
 		}
+	}
+
+	if (showPlayPipelines) {
+		const auto playTitle = I18n::GetSingleton()->Format("overlay.dclf_play_pipelines",
+			{ { "done", std::to_string(playPipelines.finished) }, { "total", std::to_string(playPipelines.total) } },
+			"Compiling DCLF pipelines: {done} / {total}");
+		ImGui::TextUnformatted(playTitle.c_str());
+		DrawCompileProgressBar(playPipelines.finished, playPipelines.total);
+		ImGui::TextUnformatted(T("overlay.dclf_play_pipelines_note", "Objects that use them appear once their pipeline is built."));
 	}
 
 	if (s_featureShadersPending) {

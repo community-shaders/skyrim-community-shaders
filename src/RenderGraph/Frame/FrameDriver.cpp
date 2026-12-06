@@ -1,5 +1,6 @@
 #include "RenderGraph/Frame/FrameDriver.h"
 
+#include "Features/DrawcallLimitFix.h"
 #include "Features/Upscaling.h"
 #include "Globals.h"
 #include "State.h"
@@ -245,8 +246,10 @@ namespace RenderGraph::Frame::Driver
 		// The menu states the frame reads are the snapshot's.
 		const auto& adopted = *Snapshot::Current();
 		globals::state->AdoptMenus(adopted.menus);
-		// Background jobs may take every worker while no world frame renders (cpu-scheduling.md, Q-2).
-		SharedExecutor().SetBackgroundWide(!adopted.worldLoaded || adopted.menus.main || adopted.menus.loading);
+		// Background jobs may take every worker while no world frame renders (cpu-scheduling.md, Q-2), while Drawcall Limit Fix's
+		// load hold keeps the world off screen, and while its play pipeline builds are queued, which a load's objects wait for.
+		const bool dclfWide = globals::features::drawcallLimitFix.loaded && globals::features::drawcallLimitFix.WantsWideBackground();
+		SharedExecutor().SetBackgroundWide(!adopted.worldLoaded || adopted.menus.main || adopted.menus.loading || dclfWide);
 		// The description (PostChain) and the upscaler read the window state the frame starts with.
 		Upscaling::LatchWindowState();
 		OnBegin();

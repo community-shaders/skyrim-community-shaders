@@ -26,9 +26,11 @@ namespace DCLF
 		/**
 		 * @brief A lock-free, width-limited pump onto two runner pools. Foreground runners are Preparation jobs, at most BuildWidth()
 		 * at once, and take shader stages and pipeline builds. Background runners are Background jobs, at most the executor's
-		 * BackgroundLimit() at once less the frame-critical jobs' workers, and take every kind, background builds last. The executor widens Background to every worker
-		 * while no world frame renders (the main menu and loading screens) and narrows it in play, so the startup pipeline step
-		 * builds on every worker at the menu and stays out of the frame's way once the world draws. A runner gives its slot back
+		 * BackgroundLimit() at once less the frame-critical jobs' workers, and take every kind, background builds last. The executor
+		 * widens Background to every worker while no world frame renders (the main menu and loading screens), while a load hold keeps
+		 * the world off screen and while play's builds are queued, and narrows it otherwise. So the startup pipeline step builds on
+		 * every worker at the menu, play's builds take every spare worker until they are done, and the idle pump stays out of the
+		 * frame's way. A runner gives its slot back
 		 * only once its count reads zero, then looks once more, so a push that found every slot taken is never left without a runner.
 		 *
 		 * Shader stages run before queued pipeline builds. A stage is mostly a disk cache hit of a few milliseconds, and a pipeline
@@ -60,6 +62,10 @@ namespace DCLF
 			// Tasks running now, the most at once since the last stats take, and the time all tasks ran (for builds at once on average).
 			std::atomic<unsigned> running{ 0 }, peakRunning{ 0 };
 			std::atomic<std::uint64_t> busyNanoseconds{ 0 };
+			// Play's builds (every kind but Background): queued and finished so far, in flight, and the current batch's start.
+			std::atomic<std::uint64_t> foregroundSubmitted{ 0 }, foregroundFinished{ 0 }, batchBase{ 0 };
+			std::atomic<std::int64_t> foregroundInFlight{ 0 };
+			std::atomic<Clock::rep> batchStart{ 0 };
 
 			unsigned Width(const Pool& a_pool) const
 			{
@@ -84,8 +90,15 @@ namespace DCLF
 				tasks[static_cast<std::size_t>(a_kind)].Push({ std::move(a_task), Clock::now() });
 				const std::int64_t depth = queued.fetch_add(1) + 1;
 				const bool foregroundKind = a_kind != BuildKind::Background;
-				if (foregroundKind)
+				if (foregroundKind) {
 					foregroundQueued.fetch_add(1);
+					const std::uint64_t before = foregroundSubmitted.fetch_add(1);
+					// The first task with none in flight starts a batch: the progress counts from here.
+					if (foregroundInFlight.fetch_add(1) == 0) {
+						batchBase.store(before, std::memory_order_relaxed);
+						batchStart.store(Clock::now().time_since_epoch().count(), std::memory_order_relaxed);
+					}
+				}
 				if (Diagnostics::Observe().stats) {
 					std::scoped_lock lock(statsLock);
 					deepest = (std::max)(deepest, depth);
@@ -134,6 +147,10 @@ namespace DCLF
 					}
 					const auto end = Clock::now();
 					running.fetch_sub(1);
+					if (kind != static_cast<std::size_t>(BuildKind::Background)) {
+						foregroundFinished.fetch_add(1);
+						foregroundInFlight.fetch_sub(1);
+					}
 					busyNanoseconds.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count()));
 					if (Diagnostics::Observe().stats) {
 						const auto ms = [](Clock::duration a_span) { return std::chrono::duration<float, std::milli>(a_span).count(); };
@@ -222,6 +239,23 @@ namespace DCLF
 	std::uint64_t BuildPumpBusyNanoseconds()
 	{
 		return Pump().busyNanoseconds.load(std::memory_order_relaxed);
+	}
+
+	ForegroundBuildProgress GetForegroundBuildProgress()
+	{
+		auto& pump = Pump();
+		ForegroundBuildProgress progress;
+		progress.active = pump.foregroundInFlight.load(std::memory_order_relaxed) > 0;
+		if (!progress.active)
+			return progress;
+		const std::uint64_t base = pump.batchBase.load(std::memory_order_relaxed);
+		const std::uint64_t submitted = pump.foregroundSubmitted.load(std::memory_order_relaxed);
+		const std::uint64_t finished = pump.foregroundFinished.load(std::memory_order_relaxed);
+		progress.total = submitted > base ? submitted - base : 0;
+		progress.finished = (std::min)(finished > base ? finished - base : 0, progress.total);
+		const auto start = Clock::time_point(Clock::duration(pump.batchStart.load(std::memory_order_relaxed)));
+		progress.seconds = std::chrono::duration<double>(Clock::now() - start).count();
+		return progress;
 	}
 
 	std::function<bool(std::function<void()>)> BuildSubmitter(BuildKind a_kind)

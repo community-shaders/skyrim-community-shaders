@@ -21,6 +21,7 @@
 #include "Features/DrawcallLimitFix/Api/MaterialWrites.h"
 #include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/BuildExecutor.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameTicket.h"
 #include "Features/DrawcallLimitFix/Core/Engine/ShellState.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
@@ -124,6 +125,19 @@ DrawcallLimitFix::PipelinePrecompileProgress DrawcallLimitFix::GetPipelinePrecom
 		return {};
 	const auto progress = DCLF::DrawPipelines::Get().GetPrecompileProgress();
 	return { progress.pending, progress.total, progress.finished, progress.failed };
+}
+
+DrawcallLimitFix::PlayPipelineProgress DrawcallLimitFix::GetPlayPipelineProgress() const
+{
+	if (!installed)
+		return {};
+	const auto progress = DCLF::GetForegroundBuildProgress();
+	return { progress.active, progress.total, progress.finished, progress.seconds };
+}
+
+bool DrawcallLimitFix::WantsWideBackground() const
+{
+	return installed && (DCLF::LoadHold::PresentsHeld() || DCLF::GetForegroundBuildProgress().active);
 }
 
 namespace

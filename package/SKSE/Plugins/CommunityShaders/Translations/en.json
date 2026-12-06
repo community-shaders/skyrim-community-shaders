@@ -5826,6 +5826,8 @@
     "overlay.compiling_shaders_background": "Background Compiling Shaders: {stats}",
     "overlay.dclf_pipelines": "Building DCLF pipelines: {done} / {total}",
     "overlay.dclf_pipelines_skip_load": "Loading a game waits for them. Press {key} to load without waiting: objects they draw appear when their pipeline is ready.",
+    "overlay.dclf_play_pipelines": "Compiling DCLF pipelines: {done} / {total}",
+    "overlay.dclf_play_pipelines_note": "Objects that use them appear once their pipeline is built.",
     "overlay.effects_failed": "ERROR: {count} effect(s) failed to compile",
     "overlay.feature_shaders_pending": "Some effects (e.g. Physical Sky) stay inactive until this finishes.",
     "overlay.modified_features": "Features that may have modified shaders detected. Check Feature Issues in the Menu.",
