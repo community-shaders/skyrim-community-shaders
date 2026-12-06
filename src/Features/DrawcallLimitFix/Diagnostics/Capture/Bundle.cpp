@@ -138,7 +138,11 @@ namespace DCLF::Capture
 			return out;
 		}
 
-		/** @brief Zips a_dir with Windows' tar.exe, from Windows 10 1803. Returns empty on success, or why not. */
+		/**
+		 * @brief Zips a_dir with Windows' tar.exe, from Windows 10 1803. Returns empty on success, or why not.
+		 * The folder is archived by its name from its parent, so every entry is under "<capture name>/". Archived as "." from inside
+		 * it, every entry started with "./", and Windows' Explorer cannot open a zip whose root folder is named ".".
+		 */
 		std::string Zip(const std::filesystem::path& a_dir, const std::filesystem::path& a_zip)
 		{
 			wchar_t system[MAX_PATH]{};
@@ -146,7 +150,11 @@ namespace DCLF::Capture
 			const auto tar = std::filesystem::path(system) / L"tar.exe";
 			if (!std::filesystem::exists(tar))
 				return "tar.exe is not on this system";
-			std::wstring command = L"\"" + tar.wstring() + L"\" -a -c -f \"" + a_zip.wstring() + L"\" -C \"" + a_dir.wstring() + L"\" .";
+			auto dir = a_dir.lexically_normal();
+			if (!dir.has_filename())
+				dir = dir.parent_path();
+			std::wstring command = L"\"" + tar.wstring() + L"\" -a -c -f \"" + a_zip.wstring() + L"\" -C \"" + dir.parent_path().wstring() + L"\" \"" +
+			                       dir.filename().wstring() + L"\"";
 			STARTUPINFOW startup{ sizeof(startup) };
 			PROCESS_INFORMATION process{};
 			if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
