@@ -1,0 +1,588 @@
+# Enderal stress for the 20122 timed-list race (crash-2026-12-06-19-00-30): 40 Enderal cows (_00E_Cow 00015272) at the user's
+# crash spot (vyn -7 1, saved as EnderalLab by enderal-boot), uncapped so decoupled passes without a lane step run beside the
+# tail; menus opened and closed, and the player leaves the cell and comes back, six times. CS_SIM_LIST_WATCH reports the writers.
+# CS_TEST_MO2="C:\Modding\MO2 Enderal" CS_TEST_LAB=D:\CSLab-Enderal CS_TEST_DOCUMENTS=D:\CSLab-Enderal\documents
+extends = ["base"]
+
+[run]
+timeout_s = 1200
+exclusive = true
+
+[game]
+save = "EnderalLab"
+uncapped = true
+
+[saved_settings.Advanced]
+"Update Rate Cap" = 0
+
+[env]
+CS_ORG_MISMATCH_FATAL = "0"
+CS_SIM_LIST_WATCH = "1"
+
+[expect]
+reach = "world-ready"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "player.placeatme 15272 20"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "console"
+arg = "player.placeatme 15272 20"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "mark"
+arg = "cows"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 1
+do = "console"
+arg = "set timescale to 20"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "TweenMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "menu"
+arg = "TweenMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "InventoryMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "menu"
+arg = "InventoryMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "MapMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "menu"
+arg = "MapMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "Journal Menu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "menu"
+arg = "Journal Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "console"
+arg = "cow vyn -15 1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 20
+do = "console"
+arg = "cow vyn -7 1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 20
+do = "mark"
+arg = "back0"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "TweenMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "menu"
+arg = "TweenMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "InventoryMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "menu"
+arg = "InventoryMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "MapMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "menu"
+arg = "MapMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "Journal Menu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "menu"
+arg = "Journal Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "console"
+arg = "cow vyn -15 1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 20
+do = "console"
+arg = "cow vyn -7 1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 20
+do = "mark"
+arg = "back1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "TweenMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "menu"
+arg = "TweenMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "InventoryMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "menu"
+arg = "InventoryMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "MapMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "menu"
+arg = "MapMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "Journal Menu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "menu"
+arg = "Journal Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "console"
+arg = "cow vyn -15 1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 20
+do = "console"
+arg = "cow vyn -7 1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 20
+do = "mark"
+arg = "back2"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "TweenMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "menu"
+arg = "TweenMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "InventoryMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "menu"
+arg = "InventoryMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "MapMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "menu"
+arg = "MapMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "Journal Menu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "menu"
+arg = "Journal Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "console"
+arg = "cow vyn -15 1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 20
+do = "console"
+arg = "cow vyn -7 1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 20
+do = "mark"
+arg = "back3"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "TweenMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "menu"
+arg = "TweenMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "InventoryMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "menu"
+arg = "InventoryMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "MapMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "menu"
+arg = "MapMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "Journal Menu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "menu"
+arg = "Journal Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "console"
+arg = "cow vyn -15 1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 20
+do = "console"
+arg = "cow vyn -7 1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 20
+do = "mark"
+arg = "back4"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "TweenMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "menu"
+arg = "TweenMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "InventoryMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "menu"
+arg = "InventoryMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "MapMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 3
+do = "menu"
+arg = "MapMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "menu"
+arg = "Journal Menu=show"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 2
+do = "menu"
+arg = "Journal Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "console"
+arg = "cow vyn -15 1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 20
+do = "console"
+arg = "cow vyn -7 1"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 20
+do = "mark"
+arg = "back5"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 10
+do = "exit"

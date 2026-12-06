@@ -506,6 +506,7 @@ namespace Simulation::Lane
 	{
 		if (!g_available)
 			return;
+		ListWatch::Install();
 		g_watch.on = Switches::On("CS_SIM_LANE_WATCH");
 		if (g_watch.on)
 			::Testing::RegisterExitReport([] { logger::info("{}", DeltaWatchLines()); });

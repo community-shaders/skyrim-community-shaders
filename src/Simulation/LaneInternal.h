@@ -96,6 +96,12 @@ namespace Simulation::Lane
 		void ArmDeltaWatch();
 		std::string DeltaWatchLines();
 
+		/** @brief CS_SIM_LIST_WATCH=1: data breakpoints on actors' timed lists (LaneListWatch.cpp). At data loaded. */
+		namespace ListWatch
+		{
+			void Install();
+		}
+
 		// The overlapped tail (LaneTail.cpp, LaneTailReads.cpp, LaneWindows.cpp).
 		namespace Tail
 		{
