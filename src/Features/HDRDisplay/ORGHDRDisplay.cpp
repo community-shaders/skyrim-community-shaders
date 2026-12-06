@@ -10,6 +10,7 @@
 #include "Utils/Switches.h"
 
 #include "Globals.h"
+#include "State.h"
 #include "RenderGraph/AnchorPasses.h"
 #include "RenderGraph/Engine/UiTargets.h"
 #include "RenderGraph/Frame/SegmentId.h"
@@ -82,7 +83,10 @@ namespace
 	constexpr std::uint32_t kOutputEntry = 1;
 	constexpr std::uint32_t kCopyEntry = 2;
 	constexpr std::uint32_t kUiClearEntry = 3;
-	constexpr std::uint32_t kGateEntries = 4;
+	constexpr std::uint32_t kCleanEntry = 4;  // the clean composite, on frames with the menu open
+	constexpr std::uint32_t kGateEntries = 5;
+	// The latch holds the display composite's constants, then the clean composite's (the same with omitUI set).
+	constexpr std::uint32_t kCleanOffset = static_cast<std::uint32_t>(sizeof(HDRDisplay::HDRDataCB));
 
 	using ShaderBindings::Handle;
 
@@ -114,6 +118,7 @@ namespace
 	{
 		std::shared_ptr<const ComputeProgram> program;
 		FrameAnchors::Texture scene, ui, output;
+		FrameAnchors::Texture clean;  // the clean output; null means no clean composite pass
 		FrameAnchors::Texture backBuffer;  // kFRAMEBUFFER's slot; null means no copy pass
 		// Null means no scene clear pass, and PrepareMovieDraw clears on D3D11.
 		std::shared_ptr<const ComputeProgram> clearProgram;
@@ -132,7 +137,8 @@ namespace
 	}
 
 	/**
-	* @brief The movie scene clear, the composite, the back buffer copy, then the UI clear after the composite read it.
+	* @brief The movie scene clear, the composite, the clean composite, the back buffer copy, then the UI clear after both composites
+	* read it.
 	* Each pass runs only on runs whose commit opened its gate entry. Without the clear program the UI clear is ungated.
 	*/
 	RenderGraph::AnchorPasses::Builder MakePasses(const Inputs& a_in, std::shared_ptr<const org::LatchBlock> a_latch, std::shared_ptr<const RenderGraph::RunGate> a_gate)
@@ -148,6 +154,12 @@ namespace
 			.program = a_in.program,
 			.bindings = { Bind::Shared(), Bind::Srv(a_in.scene), Bind::Srv(a_in.ui), Bind::Uav(a_in.output), Bind::Latch(0) },
 			.gate = kOutputEntry });
+		// The shader skips the UI texture with omitUI set, but its binding still needs a handle.
+		if (a_in.clean)
+			builder.Add(RenderGraph::AnchorPasses::Dispatch{ .name = "clean-output",
+				.program = a_in.program,
+				.bindings = { Bind::Shared(), Bind::Srv(a_in.scene), Bind::Srv(a_in.ui), Bind::Uav(a_in.clean), Bind::Latch(kCleanOffset) },
+				.gate = kCleanEntry });
 		if (a_in.backBuffer)
 			builder.Add(RenderGraph::AnchorPasses::Copy{
 				.name = "back-buffer", .source = a_in.output, .target = a_in.backBuffer, .width = a_in.width, .height = a_in.height, .gate = kCopyEntry });
@@ -184,6 +196,9 @@ struct ORGHDRDisplay::Impl
 	RenderGraph::Frame::DeclaredClientOf<const Inputs> client;
 
 	HDRDisplay::HDRDataCB constants{};
+	// This frame's clean composite: its constants, and whether the commit opens its pass.
+	HDRDisplay::HDRDataCB cleanConstants{};
+	bool composeClean = false;
 	// Why a frame composed nothing, each reason logged once.
 	Util::ReasonLog lagReasons{ "[ORG] HDR Display" };
 };
@@ -209,6 +224,7 @@ namespace
 		inputs->output = TwinSlot(*hdr.outputTexture);
 		// Scaleform, Bink and the ImGui overlay draw into the same slot (Engine::UiTargets).
 		inputs->ui = TwinSlot(*hdr.uiTexture);
+		inputs->clean = ORGHDRDisplay::Get().Slot(ORGHDRDisplay::Texture::CleanOutput);
 		if (!inputs->scene || !inputs->output || !inputs->ui) {
 			logger::error("[ORG] HDR Display: the {} is not a graph texture", !inputs->ui ? "UI texture" : !inputs->scene ? "scene" : "output texture");
 			return nullptr;
@@ -240,8 +256,8 @@ namespace
 		a_client.passes = builder.TakeOrFatal("HDR Display");
 		a_client.gates = { a_state.gate };
 		// The newest registration's commit runs for the one the schedule holds (it taps by id), so the commit reads the adopted inputs.
-		logger::info("[ORG] HDR Display: the composite is registered for the next revision ({}x{}, back buffer copy {})", inputs->width, inputs->height,
-			inputs->backBuffer ? "on the graph" : "not on the graph");
+		logger::info("[ORG] HDR Display: the composite is registered for the next revision ({}x{}, back buffer copy {}, clean composite {})", inputs->width,
+			inputs->height, inputs->backBuffer ? "on the graph" : "not on the graph", inputs->clean ? "on the graph" : "none");
 		return inputs;
 	}
 }
@@ -253,7 +269,7 @@ bool ORGHDRDisplay::Setup()
 	// Hot reload swaps the pipeline in place (RenderGraphRuntime::RequestShaderReload), so the program is queued once.
 	auto state = std::make_unique<Impl>();
 	state->program = RenderGraph::Programs::Queue("HDRDisplay", ProgramDesc());
-	state->latch = RenderGraph::MakeLatch("cs.hdr.latch", static_cast<std::uint32_t>(sizeof(HDRDisplay::HDRDataCB)));
+	state->latch = RenderGraph::MakeLatch("cs.hdr.latch", static_cast<std::uint32_t>(2 * sizeof(HDRDisplay::HDRDataCB)));
 	state->gate = RenderGraph::RunGate::Create("cs.hdr.gate", kGateEntries);
 	state->clearProgram = RenderGraph::Programs::Queue("HDRDisplay",
 		ComputeProgram::Desc{ .source = kClearShader, .constantWords = ShaderBindings::Words<ClearBlock>(), .commonDefines = false });
@@ -292,6 +308,10 @@ bool ORGHDRDisplay::Setup()
 					current.gate->OpenDispatch(kSceneClearEntry, current.clearGroupsX, current.clearGroupsY, 1);
 				const auto& in = *held;
 				current.gate->OpenDispatch(kOutputEntry, in.groupsX, in.groupsY, 1);
+				if (current.composeClean && in.clean) {
+					current.latch->WriteValue(RenderGraph::RunGate::Current(), kCleanOffset, current.cleanConstants);
+					current.gate->OpenDispatch(kCleanEntry, in.groupsX, in.groupsY, 1);
+				}
 				if (in.backBuffer)
 					current.gate->OpenDraw(kCopyEntry);
 				if (in.uiClearProgram)
@@ -306,36 +326,45 @@ bool ORGHDRDisplay::Setup()
 	return true;
 }
 
+namespace
+{
+	/** @brief The twin for a_texture, declared on its first call. A later call (a rebuild) returns the same twin; another format is fatal. */
+	const RenderGraph::Frame::DeclaredTexture2D& DeclareTwin(ORGHDRDisplay::Texture a_texture, const D3D11_TEXTURE2D_DESC& a_desc, const char* a_name)
+	{
+		auto& twin = Declared().twins[static_cast<std::size_t>(a_texture)];
+		// Its id is published once, for the session.
+		if (twin) {
+			if (twin->Desc().Format != a_desc.Format)
+				RenderGraph::Fatal(ORGHDRDisplay::kName, fmt::format("{} was declared in format {} and is asked for in format {}; a declared texture keeps its format", a_name,
+					static_cast<int>(twin->Desc().Format), static_cast<int>(a_desc.Format)));
+			return twin;
+		}
+		// D3D11 writes and reads it too, so exported and never aliased. HDR Display makes its own views.
+		auto texture = RenderGraph::Frame::DeclareTexture2D(a_name, RenderGraph::Frame::DisplaySized(a_desc),
+			GraphResources::Options{ .lifetime = GraphResources::Lifetime::Persistent, .d3d11 = GraphResources::Export::SRV });
+		if (!texture->D3D11())
+			RenderGraph::Fatal(ORGHDRDisplay::kName, fmt::format("{} could not be declared on the render graph", a_name));
+		// The composite, Bink, Scaleform, Upscaling's hudless copy and the screenshot declare it in their graphs, by its slot.
+		PublishedResources::Publish(*texture);
+		const auto& desc = texture->Desc();
+		logger::info("[ORG] HDR Display: {} is a graph texture ({}x{}, DXGI format {}), declared on the display size", a_name, desc.Width, desc.Height,
+			static_cast<int>(desc.Format));
+		twin = std::move(texture);
+		return twin;
+	}
+}
+
 Texture2D* ORGHDRDisplay::MakeTexture(Texture a_texture, const D3D11_TEXTURE2D_DESC& a_desc, const char* a_name)
 {
-	if (a_texture >= Texture::Count || !On())
+	if (a_texture >= Texture::Count || a_texture == Texture::CleanOutput || !On())
 		return nullptr;
-	auto& declared = Declared();
-	const auto index = static_cast<std::size_t>(a_texture);
-	// A rebuild of HDR Display's resources wraps the twin it declared before: its id is published once, for the session.
-	if (const auto& kept = declared.twins[index]) {
-		if (kept->Desc().Format != a_desc.Format)
-			Fatal(fmt::format("{} was declared in format {} and is asked for in format {}; a declared texture keeps its format", a_name,
-				static_cast<int>(kept->Desc().Format), static_cast<int>(a_desc.Format)));
-		declared.wrapped[index] = kept->D3D11();
-		return HdrWrapTwin(kept, a_name);
-	}
-	// D3D11 writes and reads it too, so exported and never aliased. HDR Display makes its own views.
-	auto texture = RenderGraph::Frame::DeclareTexture2D(a_name, RenderGraph::Frame::DisplaySized(a_desc),
-		GraphResources::Options{ .lifetime = GraphResources::Lifetime::Persistent, .d3d11 = GraphResources::Export::SRV });
-	if (!texture->D3D11())
-		Fatal(fmt::format("{} could not be declared on the render graph", a_name));
-	// The composite, Bink, Scaleform and Upscaling's hudless copy declare it in their graphs, by its slot.
-	PublishedResources::Publish(*texture);
+	// The clean output has the output's shape and format, so it is declared with it. HDR Display does not wrap it.
+	if (a_texture == Texture::Output)
+		(void)DeclareTwin(Texture::CleanOutput, a_desc, "HDR::CleanOutput");
+	const auto& twin = DeclareTwin(a_texture, a_desc, a_name);
 	// The twin keeps the image, the wrapper keeps the D3D11 texture and its views.
-	auto* d3d11 = texture->D3D11();
-	auto* wrapper = HdrWrapTwin(texture, a_name);
-	const auto& desc = texture->Desc();
-	logger::info("[ORG] HDR Display: {} is a graph texture ({}x{}, DXGI format {}), declared on the display size", a_name, desc.Width, desc.Height,
-		static_cast<int>(desc.Format));
-	declared.twins[index] = std::move(texture);
-	declared.wrapped[index] = d3d11;
-	return wrapper;
+	Declared().wrapped[static_cast<std::size_t>(a_texture)] = twin->D3D11();
+	return HdrWrapTwin(twin, a_name);
 }
 
 ID3D11Texture2D* ORGHDRDisplay::NewExport(Texture a_texture, ID3D11Texture2D* a_current)
@@ -390,6 +419,8 @@ FrameAnchors::Texture ORGHDRDisplay::ImportOf(ID3D11Texture2D* a_texture) const
 	const auto& hdr = globals::features::hdrDisplay;
 	if (inputs.output && hdr.outputTexture && a_texture == hdr.outputTexture->resource.get())
 		return inputs.output;
+	if (const auto& clean = Declared().twins[static_cast<std::size_t>(Texture::CleanOutput)]; inputs.clean && clean && a_texture == clean->D3D11())
+		return inputs.clean;
 	return nullptr;
 }
 
@@ -410,7 +441,7 @@ bool ORGHDRDisplay::CanClearScene() const
 	return IsActive() && impl->clearProgram && hdr.hdrTexture && GraphOf(hdr.hdrTexture->resource.get());
 }
 
-ORGHDRDisplay::Composed ORGHDRDisplay::Compose(const HDRDisplay::HDRDataCB& a_constants, ID3D11Texture2D*, bool a_clearScene)
+ORGHDRDisplay::Composed ORGHDRDisplay::Compose(const HDRDisplay::HDRDataCB& a_constants, ID3D11Texture2D*, bool a_clearScene, bool a_clean)
 {
 	uiCleared = false;
 	if (!IsActive())
@@ -434,13 +465,25 @@ ORGHDRDisplay::Composed ORGHDRDisplay::Compose(const HDRDisplay::HDRDataCB& a_co
 		return Composed::Nothing;
 	}
 	state.constants = a_constants;
+	state.composeClean = a_clean && held->clean;
+	state.cleanConstants = a_constants;
+	state.cleanConstants.omitUI = 1.0f;
+	state.cleanConstants.previewSDR = 0.0f;
 	state.clearGroupsX = a_clearScene ? Util::DivideRoundUp(held->width, kClearGroupSize) : 0;
 	state.clearGroupsY = a_clearScene ? Util::DivideRoundUp(held->height, kClearGroupSize) : 0;
 	const auto ran = FrameAnchors::Run(FrameAnchors::Anchor::HDROutput);
 	state.clearGroupsX = state.clearGroupsY = 0;
+	if (state.composeClean)
+		cleanFrame = globals::state->frameCount;
+	state.composeClean = false;
 	if (!ran)
 		Fatal(fmt::format("the HDROutput anchor did not run its scheduled composite (status {})", static_cast<int>(ran.status)));
 	uiCleared = true;
 	return Composed::OutputAndBackBuffer;
 }
 
+ID3D11Texture2D* ORGHDRDisplay::CleanOutputThisFrame() const
+{
+	const auto& clean = Declared().twins[static_cast<std::size_t>(Texture::CleanOutput)];
+	return clean && cleanFrame == globals::state->frameCount ? clean->D3D11() : nullptr;
+}

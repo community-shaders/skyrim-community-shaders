@@ -18,7 +18,8 @@ namespace FrameAnchors
 * At the UI stage's HDROutput step, which only ApplyHDR taps: the composite, the copy into kFRAMEBUFFER's slot (the back buffer the
 * present copies into the swap chain), and the UI texture's clear.
 * A Bink frame's scene clear is a gated dispatch before the composite, since Bink draws into the UI texture and leaves the scene alone.
-* The UI redirect, the clean composite for screenshots and frame generation, and the no-shader fallback stay on D3D11.
+* While Community Shaders' menu is open, the step also composes the scene alone into the clean output, which a screenshot copies
+* so it shows no menu. The UI redirect, frame generation's clean composite and the no-shader fallback stay on D3D11.
 * The scene, output and UI textures are persistent published twins exported to D3D11, where HDR Display makes its views. They are
 * declared on DisplaySize, so a new display size is a new version of each, adopted with its frame revision.
 * The client is declared on DisplaySize, whatever the HDR state, and registered at setup's build. The back buffer is kFRAMEBUFFER's
@@ -40,6 +41,7 @@ public:
 		Scene,   // ISHDR's float output
 		Output,  // the composite, in the swap chain's format
 		Ui,      // the interface, drawn apart
+		CleanOutput,  // the scene alone, in the output's format: declared with Output, written while the menu is open
 		Count
 	};
 
@@ -82,8 +84,14 @@ public:
 	* copy going into kFRAMEBUFFER's slot, or Composed::Nothing while the stage lags. A composite that cannot run is fatal.
 	* @param a_backBuffer Not read: the back buffer is kFRAMEBUFFER's slot (Engine::UiTargets::BackBufferTexture).
 	* @param a_clearScene Clear the scene to black first, for a movie frame. With Composed::None the caller clears with D3D11.
+	* @param a_clean Also compose the scene without the UI into the clean output, for a screenshot taken with the menu open.
 	*/
-	Composed Compose(const HDRDisplay::HDRDataCB& a_constants, ID3D11Texture2D* a_backBuffer, bool a_clearScene = false);
+	Composed Compose(const HDRDisplay::HDRDataCB& a_constants, ID3D11Texture2D* a_backBuffer, bool a_clearScene = false, bool a_clean = false);
+	/**
+	* @brief The clean output's D3D11 texture when this frame's Compose wrote it, else null. A screenshot's source: ImportOf gives
+	* its graph import.
+	*/
+	ID3D11Texture2D* CleanOutputThisFrame() const;
 
 	/** @brief Commits the UI stage, so D3D11 work ApplyHDR does next follows the stage's work on the GPU. Render owner. */
 	void FollowWithD3D11();
@@ -109,4 +117,5 @@ private:
 
 	std::unique_ptr<Impl> impl;
 	bool uiCleared = false;
+	std::uint32_t cleanFrame = UINT32_MAX;  // the frame whose Compose wrote the clean output
 };

@@ -19,7 +19,7 @@ struct HDROutputConstants
 	float uiBrightness;
 	float isSceneLinear;
 	float isMainOrLoadingMenu;
-	float hdrPad1;
+	float omitUI;  ///< 1.0 = the scene alone, without UITex (a screenshot's clean composite)
 	float previewSDR;                ///< 1.0 = emit gamma 2.2 SDR (crop preview) instead of PQ HDR10
 	float applyAutoHDR;              ///< 1.0 = expand SDR tonemap (Effects11 or PP SDR+AutoHDR) into HDR
 };
@@ -44,7 +44,7 @@ HDR_OUTPUT_RESOURCES(ORG_RESOURCE)
 		return;
 
 	float4 scene = SceneTex[dispatchID.xy];
-	float4 ui = UITex[dispatchID.xy];
+	float4 ui = PerFrame.omitUI > 0.5 ? float4(0.0, 0.0, 0.0, 0.0) : UITex[dispatchID.xy];
 
 	bool hdrEnabled = PerFrame.enableHDR > 0.5;
 	bool isMainLoading = PerFrame.isMainOrLoadingMenu > 0.5;

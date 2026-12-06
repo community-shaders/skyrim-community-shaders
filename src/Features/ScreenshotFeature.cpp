@@ -11,6 +11,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/LoadHold.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Scene/FrameAudit.h"
 #include "Features/HDRDisplay.h"
+#include "Features/HDRDisplay/ORGHDRDisplay.h"
 #include "Features/PhysicalSky.h"
 #include "Features/Screenshot/Avif.h"
 #include "Features/Screenshot/ORGScreenshot.h"
@@ -293,7 +294,7 @@ namespace
 	}
 
 	// Picks the capture source:
-	//   HDR + CS menu open -> clean HDR composite (no UI, no menu blur).
+	//   HDR + CS menu open -> clean HDR composite (no UI, no menu blur): the graph's in graph modes, else D3D11's.
 	//   HDR / D3D12        -> swap-chain back buffer after ApplyHDR, plus separate FG UI.
 	//   otherwise          -> kFRAMEBUFFER (tonemapped UNORM).
 	// forCapture: post-blur screenshot uses the snapshot; pre-blur preview uses hdrTexture.
@@ -320,6 +321,15 @@ namespace
 		}
 
 		if (IsFlatHdrScreenshotCapture()) {
+			// Graph modes: the graph composed the scene alone this frame, since the menu is open (ORGHDRDisplay::Compose).
+			if (forCapture && Menu::GetSingleton()->IsOpen()) {
+				if (auto* clean = ORGHDRDisplay::Get().CleanOutputThisFrame()) {
+					src.texture = clean;
+					src.description = "HDR clean composite on the render graph (no UI, no menu blur)";
+					src.importName = "screenshot.hdr-clean";
+					return src;
+				}
+			}
 			// Recompose from the clean scene with no UI buffer.
 			auto& hdr = globals::features::hdrDisplay;
 			if (!hdr.hdrTexture || !hdr.outputTexture || !hdr.hdrDataCB || !hdr.GetHDROutputCS())

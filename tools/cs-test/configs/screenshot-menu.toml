@@ -1,0 +1,37 @@
+# Screenshots taken while Community Shaders' menu is open, as its button takes them (shot-ui, into the user's screenshot folder).
+# The capture should be the scene without the menu. Two captures, since the first may wait a frame for the clean scene.
+# Compose it: d3d11+screenshot-menu, guest+screenshot-menu, native-vulkan+screenshot-menu.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "cs-menu"
+arg = "open"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot-ui"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot-ui"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "cs-menu"
+arg = "close"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+
+[expect]
+reach = "world-ready"

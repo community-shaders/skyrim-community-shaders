@@ -1389,7 +1389,8 @@ void HDRDisplay::ApplyHDR()
 
 		// In graph mode the composite, and the copy when it can, run on the render graph. Else D3D11.
 		// Graph mode composes and copies on the graph, or, while the UI stage lags, nothing runs on D3D11 either.
-		if (ORGHDRDisplay::Get().Compose(BuildHDRData(), backBuffer.get(), clearScene) == ORGHDRDisplay::Composed::None) {
+		// With the menu open the graph also composes the scene alone, which a screenshot copies so it shows no menu.
+		if (ORGHDRDisplay::Get().Compose(BuildHDRData(), backBuffer.get(), clearScene, Menu::GetSingleton()->IsOpen()) == ORGHDRDisplay::Composed::None) {
 			// The D3D11 composite and copy below read what the UI stage draws, so the stage's work goes first.
 			ORGHDRDisplay::Get().FollowWithD3D11();
 			// The graph did not compose, so it did not clear the scene either.

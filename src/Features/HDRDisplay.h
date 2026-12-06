@@ -183,7 +183,7 @@ public:
 		float uiBrightness;              ///< HDR UI brightness multiplier
 		float isSceneLinear;             ///< 1.0 = Linear Lighting active, scene already linear
 		float isMainOrLoadingMenu;        ///< 1.0 = main menu/loading screen active
-		float pad1;
+		float omitUI;                    ///< 1.0 = the scene alone, without the UI texture (a screenshot's clean composite)
 		float previewSDR;                ///< 1.0 = emit gamma 2.2 SDR (crop preview) instead of PQ HDR10
 		float applyAutoHDR;              ///< 1.0 = expand SDR tonemap output (Effects11 or PP SDR tonemapper + AutoHDR) into HDR
 		float pad2;
