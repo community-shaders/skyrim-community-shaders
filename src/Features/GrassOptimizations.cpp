@@ -5,20 +5,19 @@
 #include "TruePBR.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
 #include "Utils/VersionedRelocation.h"
-#include "Utils/WorldCamera.h"
 
 #define I18N_KEY_PREFIX "feature.grass_optimizations."
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	GrassOptimizations::Settings,
-	MinPixelSize,
 	FullDetailPixelSize,
 	MinDensity,
 	MeshCostBias,
 	CostBiasStartDistance,
 	InvisibleFadeCull,
 	RenderDistanceOverride,
-	EdgeFadeStart,
+	EnableEdgeFade,
+	EdgeFadeFraction,
 	EnableOcclusionCulling,
 	OcclusionDepthBias,
 	OcclusionTightness,
@@ -48,41 +47,7 @@ void GrassOptimizations::RestoreDefaultSettings()
 
 void GrassOptimizations::DrawSettings()
 {
-	ImGui::SeparatorText(T(TKEY("culling"), "Culling & LOD"));
-
-	ImGui::SliderFloat(T(TKEY("full_detail_pixel_size"), "Full-Detail Pixel Size"), &settings.FullDetailPixelSize, 4.0f, 128.0f, "%.1f px");
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("full_detail_pixel_size_tooltip"),
-							  "Instances whose on-screen radius is at or above this render at full density. Below it, density decreases toward Minimum Density as instances get smaller on screen. Increasing this setting starts thinning closer grass."));
-	}
-
-	ImGui::SliderFloat(T(TKEY("min_pixel_size"), "Min Pixel Size"), &settings.MinPixelSize, 1.0f, 32.0f, "%.1f px");
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("min_pixel_size_tooltip"),
-							  "Individual grass instances that visibly take up less space on the screen than this are dropped entirely. Higher values improve performance by removing far-away grass instances sooner."));
-	}
-
-	Util::PercentageSlider(T(TKEY("min_density"), "Minimum Density"), &settings.MinDensity);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("min_density_tooltip"),
-							  "The lowest density targeted by thinning. Min Pixel Size and other culling tests can still remove instances."));
-	}
-
-	Util::PercentageSlider(T(TKEY("mesh_cost_bias"), "Mesh Cost Bias"), &settings.MeshCostBias);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("mesh_cost_bias_tooltip"),
-							  "Culls or removes grass meshes based on their complexity (performance impact). At 0, removal is identical between all grass types regardless of complexity. At 1, heavier and more complex meshes are culled 2-6x sooner than simple ones. Only applies beyond the Cost Bias Start Distance, so nearby grass is never thinned."));
-	}
-
-	ImGui::SliderFloat(T(TKEY("cost_bias_start_distance"), "Cost Bias Start Distance"), &settings.CostBiasStartDistance, 0.0f, 20000.0f, "%.0f");
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		std::vector<std::string> tooltipLines = {
-			T(TKEY("cost_bias_start_distance_tooltip"),
-				"Distance at which Mesh Cost Bias starts taking effect, ramping to full over the same distance again. Nearer than this, all grass types are treated identically no matter how complex. Zero applies the bias everywhere, including right in front of the player."),
-			Util::Units::FormatDistance(settings.CostBiasStartDistance)
-		};
-		Util::DrawMultiLineTooltip(tooltipLines);
-	}
+	ImGui::SeparatorText(T(TKEY("distance"), "Distance & Fade"));
 
 	ImGui::SliderFloat(T(TKEY("render_distance_override"), "Grass Render Distance"), &settings.RenderDistanceOverride, 0.0f, 100000.0f, "%.0f");
 	if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -90,39 +55,29 @@ void GrassOptimizations::DrawSettings()
 							  "Max grass render distance in units. 0 = use the game's INI cap (fGrassStartFadeDistance + fGrassFadeRange). Any grass beyond the vanilla range or this range will be removed."));
 	}
 
-	Util::PercentageSlider(T(TKEY("edge_fade_start"), "Edge Fade Start"), &settings.EdgeFadeStart);
+	ImGui::Checkbox(T(TKEY("edge_fade"), "Soften Grass Edge"), &settings.EnableEdgeFade);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		std::vector<std::string> tooltipLines = {
-			T(TKEY("edge_fade_start_tooltip"),
-				"Percent of the grass render distance at which grass starts fading out. The default of 0.85 fades over the last 15%. A lower value results in a longer, smoother fade out, while a value of 1.0 disables the fade and grass pops out at the render distance."),
-			Util::Units::FormatDistance(maxGrassDistance * settings.EdgeFadeStart)
-		};
-		Util::DrawMultiLineTooltip(tooltipLines);
-	}
-
-	ImGui::SliderFloat(T(TKEY("invisible_fade_cull"), "Invisible Fade Cull"), &settings.InvisibleFadeCull, 0.0f, 0.5f, "%.2f");
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("invisible_fade_cull_tooltip"),
-							  "Skip drawing grass whose transparency is below this threshold. Grass with a fade value of zero is completely invisible and thus is removed early for performance reasons."));
-	}
-
-	ImGui::SliderFloat(T(TKEY("simple_shading_px"), "Simple Shading Below"), &settings.SimpleShadingPixelSize, 0.0f, 32.0f, "%.1f px");
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("simple_shading_px_tooltip"),
-							  "Grass instances smaller than this size on screen will skip barely visible detail including contact shadows, specular highlights, and other complex grass visual elements. Zero disables this feature."));
-	}
-
-	ImGui::SliderFloat(T(TKEY("collision_distance"), "Collision Distance"), &settings.CollisionDistance, 0.0f, 8192.0f, "%.0f");
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		std::vector<std::string> tooltipLines = {
-			T(TKEY("collision_distance_tooltip"),
-				"Grass beyond this distance skips any collision detection. Zero disables collision on all grass. Requires the Grass Collision feature."),
-			Util::Units::FormatDistance(settings.CollisionDistance)
-		};
-		Util::DrawMultiLineTooltip(tooltipLines);
+		ImGui::Text("%s", T(TKEY("edge_fade_tooltip"),
+							  "Applies a vanilla-style grass fade near the Grass Optimizations render limit. Adjust its width in Advanced."));
 	}
 
 	ImGui::Spacing();
+	ImGui::SeparatorText(T(TKEY("density"), "Density"));
+
+	Util::PercentageSlider(T(TKEY("min_density"), "Minimum Density"), &settings.MinDensity);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("min_density_tooltip"),
+							  "The lowest density targeted by thinning."));
+	}
+
+	ImGui::Spacing();
+	ImGui::SeparatorText(T(TKEY("performance"), "Performance"));
+
+	Util::PercentageSlider(T(TKEY("mesh_cost_bias"), "Mesh Cost Bias"), &settings.MeshCostBias);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("mesh_cost_bias_tooltip"),
+							  "Higher values thin grass meshes with more triangles earlier and shorten their draw distance. At 0%, mesh cost has no effect."));
+	}
 
 	ImGui::Checkbox(T(TKEY("occlusion_culling"), "Occlusion Culling"), &settings.EnableOcclusionCulling);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -130,59 +85,118 @@ void GrassOptimizations::DrawSettings()
 							  "Skips grass hidden behind rocks, buildings and NPCs. Depending on how much grass is not visible, this may cost more than its benefits. If you see grass flickering when moving, try disabling this. Terrain such as hills is not treated as an occluder when Terrain Blending is enabled, which reduces the benefit."));
 	}
 
-	Util::PercentageSlider(T(TKEY("occlusion_bias"), "Occlusion Bias"), &settings.OcclusionDepthBias, 0.0f, 20.0f);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("occlusion_bias_tooltip"),
-							  "How far behind an occluder grass must sit before Occlusion Culling removes it, as a percentage of the occluder's distance from the camera, so it behaves the same near and far. Raise this if grass disappears around the edges of rocks and hills, lower it to reclaim more performance. Has no effect unless Occlusion Culling is enabled."));
-	}
-
-	ImGui::SliderFloat(T(TKEY("occlusion_tightness"), "Occlusion Tightness"), &settings.OcclusionTightness, 0.25f, 1.0f, "%.2f");
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("occlusion_tightness_tooltip"),
-							  "How small each grass instance is treated as when testing whether it is hidden. At 1.0 grass is culled only once its nearest point is hidden. Lower values shrink both its footprint and that test depth, culling more grass behind occluders for extra performance at the cost of more popping along the edges of rocks and hills. Only affects per-instance culling, never whole patches, and has no effect unless Occlusion Culling is enabled."));
-	}
-
-	ImGui::SeparatorText(T(TKEY("mesh_lod"), "Mesh LOD"));
-
 	ImGui::Checkbox(T(TKEY("enable_mesh_lod"), "Enable Mesh LOD"), &settings.EnableMeshLOD);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("enable_mesh_lod_tooltip"),
 							  "Improves performance by swapping distant grass instances for a simpler LOD mesh, in two bands. Requires an LOD .nif per grass type at meshes\\LOD\\Grass\\<source-mesh-name>_LOD0.nif, plus an optional _LOD1.nif for the far band. Grass with no LOD mesh keeps its full mesh."));
 	}
 
-	ImGui::BeginDisabled(!settings.EnableMeshLOD);
+	ImGui::Spacing();
+	if (ImGui::CollapsingHeader(T("menu.features.advanced", "Advanced"))) {
+		ImGui::Spacing();
+		ImGui::SeparatorText(T(TKEY("mesh_cost"), "Mesh Cost"));
 
-	ImGui::Checkbox(T(TKEY("enable_mid_lod"), "Enable Middle LOD"), &settings.EnableMidLOD);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("enable_mid_lod_tooltip"),
-							  "Swaps mid-distance grass to the _LOD0.nif mesh. With this off, grass stays on its full mesh until the far band takes over."));
+		ImGui::SliderFloat(T(TKEY("cost_bias_start_distance"), "Cost Bias Start Distance"), &settings.CostBiasStartDistance, 0.0f, 20000.0f, "%.0f");
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			std::vector<std::string> tooltipLines = {
+				T(TKEY("cost_bias_start_distance_tooltip"),
+					"The bias starts at this distance and reaches full strength at twice this distance. Set to 0 to apply it everywhere."),
+				Util::Units::FormatDistance(settings.CostBiasStartDistance)
+			};
+			Util::DrawMultiLineTooltip(tooltipLines);
+		}
+
+		ImGui::Spacing();
+		ImGui::SeparatorText(T(TKEY("culling"), "Culling"));
+
+		ImGui::BeginDisabled(!settings.EnableEdgeFade);
+		Util::PercentageSlider(T(TKEY("edge_fade_width"), "Edge Fade Width"), &settings.EdgeFadeFraction, 0.0f, 100.0f, "%.1f %%", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("edge_fade_width_tooltip"),
+								  "Percentage of the effective grass render distance covered by the edge fade. At 25%, the fade starts three quarters of the way to the render limit. At 0%, the edge fade is disabled."));
+		}
+		ImGui::EndDisabled();
+
+		ImGui::SliderFloat(T(TKEY("invisible_fade_cull"), "Invisible Fade Cull"), &settings.InvisibleFadeCull, 0.0f, 0.5f, "%.2f");
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("invisible_fade_cull_tooltip"),
+								  "Skip drawing grass whose transparency is below this threshold. Grass with a fade value of zero is completely invisible and thus is removed early for performance reasons."));
+		}
+
+		Util::PercentageSlider(T(TKEY("occlusion_bias"), "Occlusion Bias"), &settings.OcclusionDepthBias, 0.0f, 20.0f);
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("occlusion_bias_tooltip"),
+								  "How far behind an occluder grass must sit before Occlusion Culling removes it, as a percentage of the occluder's distance from the camera, so it behaves the same near and far. Raise this if grass disappears around the edges of rocks and hills, lower it to reclaim more performance. Has no effect unless Occlusion Culling is enabled."));
+		}
+
+		ImGui::SliderFloat(T(TKEY("occlusion_tightness"), "Occlusion Tightness"), &settings.OcclusionTightness, 0.25f, 1.0f, "%.2f");
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("occlusion_tightness_tooltip"),
+								  "How small each grass instance is treated as when testing whether it is hidden. At 1.0 grass is culled only once its nearest point is hidden. Lower values shrink both its footprint and that test depth, culling more grass behind occluders for extra performance at the cost of more popping along the edges of rocks and hills. Only affects per-instance culling, never whole patches, and has no effect unless Occlusion Culling is enabled."));
+		}
+
+		ImGui::Spacing();
+		ImGui::SeparatorText(T(TKEY("mesh_lod"), "Detail & LOD"));
+
+		ImGui::SliderFloat(T(TKEY("full_detail_pixel_size"), "Full-Detail Pixel Size"), &settings.FullDetailPixelSize, 4.0f, 128.0f, "%.1f px");
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("full_detail_pixel_size_tooltip"),
+								  "Instances whose on-screen radius is at or above this render at full density. Below it, density decreases toward Minimum Density as instances get smaller on screen. Increasing this setting starts thinning closer grass."));
+		}
+
+		ImGui::SliderFloat(T(TKEY("simple_shading_px"), "Simple Shading Below"), &settings.SimpleShadingPixelSize, 0.0f, 32.0f, "%.1f px");
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("simple_shading_px_tooltip"),
+								  "Grass instances smaller than this size on screen will skip barely visible detail including contact shadows, specular highlights, and other complex grass visual elements. Zero disables this feature."));
+		}
+
+		ImGui::BeginDisabled(!settings.EnableMeshLOD);
+
+		ImGui::Checkbox(T(TKEY("enable_mid_lod"), "Enable Middle LOD"), &settings.EnableMidLOD);
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("enable_mid_lod_tooltip"),
+								  "Swaps mid-distance grass to the _LOD0.nif mesh. With this off, grass stays on its full mesh until the far band takes over."));
+		}
+
+		ImGui::SliderFloat(T(TKEY("mid_lod_pixel_size"), "Middle LOD Pixel Size"), &settings.MidLODPixelSize, 1.0f, 64.0f, "%.1f px");
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("mid_lod_pixel_size_tooltip"),
+								  "Instances whose on-screen radius is below this but above the Far LOD Pixel Size swap to the _LOD0.nif mesh."));
+		}
+
+		ImGui::Checkbox(T(TKEY("enable_far_lod"), "Enable Far LOD"), &settings.EnableFarLOD);
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("enable_far_lod_tooltip"),
+								  "Swaps the most distant grass to the _LOD1.nif mesh. Grass types without that file reuse their _LOD0.nif, so the far band still gets its own brightness."));
+		}
+
+		ImGui::SliderFloat(T(TKEY("far_lod_pixel_size"), "Far LOD Pixel Size"), &settings.FarLODPixelSize, 1.0f, 64.0f, "%.1f px");
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("far_lod_pixel_size_tooltip"),
+								  "Instances whose on-screen radius is below this swap to the _LOD1.nif mesh. Values above the Middle LOD Pixel Size are clamped to it, since the far band is always the more distant of the two."));
+		}
+
+		ImGui::SliderFloat(T(TKEY("mesh_lod_band"), "Mesh LOD Transition Band"), &settings.MeshLODBandPixels, 0.0f, 16.0f, "%.1f px");
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("mesh_lod_band_tooltip"),
+								  "The range of on-screen sizes over which a random amount of meshes are swapped out before completely transitioning to the next LOD. Applies to both transitions. A wider range results in a smoother transition."));
+		}
+
+		ImGui::EndDisabled();
+
+		ImGui::Spacing();
+		ImGui::SeparatorText(T(TKEY("collision"), "Collision"));
+
+		ImGui::SliderFloat(T(TKEY("collision_distance"), "Collision Distance"), &settings.CollisionDistance, 0.0f, 8192.0f, "%.0f");
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			std::vector<std::string> tooltipLines = {
+				T(TKEY("collision_distance_tooltip"),
+					"Grass beyond this distance skips any collision detection. Zero disables collision on all grass. Requires the Grass Collision feature."),
+				Util::Units::FormatDistance(settings.CollisionDistance)
+			};
+			Util::DrawMultiLineTooltip(tooltipLines);
+		}
 	}
-
-	ImGui::SliderFloat(T(TKEY("mid_lod_pixel_size"), "Middle LOD Pixel Size"), &settings.MidLODPixelSize, 1.0f, 64.0f, "%.1f px");
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("mid_lod_pixel_size_tooltip"),
-							  "Instances whose on-screen radius is below this but above the Far LOD Pixel Size swap to the _LOD0.nif mesh."));
-	}
-
-	ImGui::Checkbox(T(TKEY("enable_far_lod"), "Enable Far LOD"), &settings.EnableFarLOD);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("enable_far_lod_tooltip"),
-							  "Swaps the most distant grass to the _LOD1.nif mesh. Grass types without that file reuse their _LOD0.nif, so the far band still gets its own brightness."));
-	}
-
-	ImGui::SliderFloat(T(TKEY("far_lod_pixel_size"), "Far LOD Pixel Size"), &settings.FarLODPixelSize, 1.0f, 64.0f, "%.1f px");
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("far_lod_pixel_size_tooltip"),
-							  "Instances whose on-screen radius is below this but above Min Pixel Size swap to the _LOD1.nif mesh. Values above the Middle LOD Pixel Size are clamped to it, since the far band is always the more distant of the two."));
-	}
-
-	ImGui::SliderFloat(T(TKEY("mesh_lod_band"), "Mesh LOD Transition Band"), &settings.MeshLODBandPixels, 0.0f, 16.0f, "%.1f px");
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("mesh_lod_band_tooltip"),
-							  "The range of on-screen sizes over which a random amount of meshes are swapped out before completely transitioning to the next LOD. Applies to both transitions. A wider range results in a smoother transition."));
-	}
-
-	ImGui::EndDisabled();
 }
 
 bool GrassOptimizations::HasShaderDefine(RE::BSShader::Type shaderType)
@@ -330,8 +344,8 @@ void GrassOptimizations::DrawBucket(GrassBucket& b)
 
 	auto& shadowState = globals::game::shadowState->GetRuntimeData();
 	static REL::Relocation<void (*)(uint32_t)> SetDirtyStates{ REL::RelocationID(75580, 77386) };
-	if (shadowState.topology != D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) {
-		shadowState.topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+	if (shadowState.topology != REX::W32::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) {
+		shadowState.topology = REX::W32::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 		shadowState.stateUpdateFlags.set(RE::BSGraphics::ShaderFlags::DIRTY_PRIMITIVE_TOPO);
 	}
 
@@ -543,7 +557,7 @@ void GrassOptimizations::Hooks::NiNode_OnVisible::thunk(RE::NiNode* This, RE::Ni
 		return;
 
 	// Prefer the main view, with a fallback when it stops visiting the grass root.
-	const auto frame = globals::game::graphicsState->frameCount;
+	const auto frame = globals::state->frameCount;
 	const bool mainView = process->camera && process->camera == RE::Main::WorldRootCamera();
 	if (mainView)
 		mainViewVisitFrame.store(frame, std::memory_order_relaxed);
@@ -562,27 +576,45 @@ void GrassOptimizations::Hooks::BSGrassShader_SetupGeometry::thunk(RE::BSShader*
 {
 	auto& self = globals::features::grassOptimizations;
 
-	// Cull with main-camera PerFrame data so shadows cannot change occlusion or fades. When no PerFrame
-	// has matched the main camera for a few frames, cull from its camera-table entry instead.
-	const auto frame = globals::game::graphicsState->frameCount;
+	auto* graphicsState = globals::game::graphicsState;
+	const auto frame = globals::state->frameCount;
 	if (self.lastFrame != frame) {
 		const auto* cam = RE::Main::WorldRootCamera();
-		Util::WorldCameraData worldCamera{};
-		const bool hasWorldCamera = cam && Util::GetWorldCameraData(worldCamera);
 
-		// PerFrame receives the camera table's posAdjust, which can differ from the camera's world translation.
-		const bool mainCamera = !cam || IsMainCameraPerFrame(hasWorldCamera ? worldCamera.posAdjust : cam->world.translate);
-		if (mainCamera)
+		constexpr uint32_t mainDepthRenderFlags = 0x21;
+		const bool mainDepth = flags == mainDepthRenderFlags &&
+		                       globals::game::shadowState->GetRuntimeData().depthStencil == RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN;
+
+		const bool mainPass = mainDepth || globals::state->inWorld;
+		if (mainPass) {
+			// Use the camera selected for this draw with its matching PerFrame data.
+			if (const auto* accumulator = *globals::game::currentAccumulator.get(); accumulator && accumulator->camera)
+				cam = accumulator->camera;
+		}
+
+		RE::BSGraphics::CameraStateData* worldCamera = nullptr;
+		if (!mainPass && cam) {
+			worldCamera = graphicsState->FindCameraDataCache(cam, true);
+			if (!worldCamera)
+				worldCamera = graphicsState->FindCameraDataCache(cam, false);
+		}
+
+		const auto* worldEye = worldCamera ? worldCamera->GetPosAdjust() : nullptr;
+		const bool usePerFrame = mainPass || !cam || IsMainCameraPerFrame(worldEye ? *worldEye : cam->world.translate);
+
+		if (usePerFrame) {
 			self.mainCameraFrame = frame;
-
-		if (mainCamera) {
 			const auto& frameBuffer = globals::game::frameBufferCached;
 			const auto& posAdjust = frameBuffer.GetCameraPosAdjust();
+
 			self.UpdateGrass(cam, { { posAdjust.x, posAdjust.y, posAdjust.z }, frameBuffer.GetCameraViewProj() });
 			self.lastFrame = frame;
-		} else if (hasWorldCamera && frame - self.mainCameraFrame > 2) {
-			self.UpdateGrass(cam, { worldCamera.posAdjust, worldCamera.viewProj });
-			self.lastFrame = frame;
+		} else if (worldEye && frame - self.mainCameraFrame > 2) {
+			if (const auto* view = worldCamera->GetViewData()) {
+				// PerFrame stores ViewData's view-projection matrix transposed.
+				self.UpdateGrass(cam, { *worldEye, view->viewProjMat.Transpose() });
+				self.lastFrame = frame;
+			}
 		}
 	}
 

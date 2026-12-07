@@ -107,7 +107,7 @@ void LocalExposure::SetupResources()
 	// Get screen dimensions from game render target
 	auto gameTexMainCopy = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN_COPY];
 	D3D11_TEXTURE2D_DESC mainDesc;
-	gameTexMainCopy.texture->GetDesc(&mainDesc);
+	REX::W32::AsReal(gameTexMainCopy.texture)->GetDesc(&mainDesc);
 
 	uint fullW = mainDesc.Width;
 	uint fullH = mainDesc.Height;
