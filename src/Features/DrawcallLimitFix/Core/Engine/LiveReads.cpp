@@ -15,7 +15,7 @@ namespace DCLF::Engine::LiveReads
 		constexpr std::size_t kLiveReadSites = static_cast<std::size_t>(Site::kCount);
 		constexpr std::array<const char*, kLiveReadSites> kLiveReadNames{ "keys", "ancestors", "under", "written owner", "index owner", "owned by player",
 			"listed root bound", "fade node", "forward sort", "transform", "moving", "skin partition", "skin palette", "shading",
-			"mirror requests", "switch catch-ups" };
+			"switch catch-ups" };
 
 		// Sharded by thread, so the sampling job's workers don't share a counter's cache line.
 		constexpr std::size_t kLiveReadShards = 8;

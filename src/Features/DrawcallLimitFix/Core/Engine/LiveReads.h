@@ -35,7 +35,6 @@ namespace DCLF::Engine::LiveReads
 		SkinPartition,     // FrameValues: the skin instance's partition
 		SkinPalette,       // FrameValues: a skin's bone palette, read with the engine's update
 		Shading,           // FrameValues: a property's shading, without the scene family's records
-		MirrorRequests,    // FrameRequests: captures of objects the mirror lacks
 		CatchUpSwitches,   // FrameRequests: switch catch-ups from the world root
 		kCount
 	};

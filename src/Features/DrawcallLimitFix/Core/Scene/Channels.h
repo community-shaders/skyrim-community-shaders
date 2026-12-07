@@ -145,7 +145,6 @@ namespace DCLF::Scene
 		org::async::PublicationLog<PublicationDeltas> publicationLog;  // every publication's deltas, walked by the frame's start
 		RenderGraph::Frame::EventQueue<PrimaryNote> primaryNotes;
 		// Tracked geometries the mirror held no record of, captured at the next frame start.
-		RenderGraph::Frame::EventQueue<RE::NiPointer<RE::NiAVObject>, 256> mirrorCaptureRequests;
 		RenderGraph::Frame::EventQueue<std::shared_ptr<SwitchCatchUp>, 64> switchCatchUps;
 		// Tells the render thread which category captures it may let go of.
 		std::atomic<std::uint64_t> categoryAppliedGeneration{ 0 };

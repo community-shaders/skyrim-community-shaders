@@ -202,12 +202,11 @@ namespace DCLF
 			PushChain(held.oldest, held.newest, 1u << static_cast<std::uint32_t>(SceneWake::Detach));
 	}
 
-	void SceneTracker::PushCaptured(Event* a_event, bool a_fillOnly)
+	void SceneTracker::PushCaptured(Event* a_event)
 	{
 		if (!a_event)
 			return;
 		a_event->mirrorOnly = true;
-		a_event->mirrorFill = a_fillOnly;
 		Push(a_event);
 	}
 

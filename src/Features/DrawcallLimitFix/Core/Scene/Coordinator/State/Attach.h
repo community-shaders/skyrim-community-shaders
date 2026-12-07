@@ -11,17 +11,11 @@ namespace DCLF::Scene
 		{
 			AttachEvent,
 			CategoryWalk,
-			Retry,
 		};
-		std::vector<RE::NiPointer<RE::NiAVObject>> pendingSubtrees;
-		// A retried subtree still unmirrored waits for its capture again, for up to kSubtreeRetryFrames scene frames: the capture lands
-		// at a frame start after the request and reaches the coordinator one or more batches later.
-		static constexpr std::uint32_t kSubtreeRetryFrames = 60;
-		ankerl::unordered_dense::map<const void*, std::uint32_t> subtreeRetries;  // keys: the scene frame of a pending root's first retry
-		std::vector<const void*> retriesUnmirrored;  // this batch's retried roots still without a chain
 		std::vector<RE::BSGeometry*> validationSuspects;  // ValidateSlice's: keys, checked again only while tracked
-		std::uint64_t subtreesPended = 0, subtreesDropped = 0;  // since the last report: waiting for the mirror, and still without a chain after
-		std::uint64_t categoryChildrenMissing = 0;  // a new category node the capture listed no children of (should not happen)
+		std::uint64_t subtreesUnmirrored = 0;       // since the last report: a category walk's subtrees with a record missing (Miss::Unmirrored)
+		std::uint64_t geometriesUnmirrored = 0;     // tracked geometries with no mirror record (Miss::Unmirrored)
+		std::uint64_t categoryChildrenMissing = 0;  // a new category node with no mirror record (Miss::Unmirrored)
 		// A prepare is pure over the batch's frozen mirror and runs on any thread. The merge runs in event order.
 		/** @brief Pure, since the mirror and batchPins are frozen while a batch's adds prepare. */
 		struct HeldKeys
@@ -76,7 +70,7 @@ namespace DCLF::Scene
 			double mirrorPrepareMs = 0.0, mirrorApplyMs = 0.0;
 			std::uint64_t geometryRounds = 0, geometryPooled = 0, geometries = 0, geometriesPooled = 0;
 			std::uint64_t categoriesLeft = 0, categoryMembersDropped = 0, rootsLeftScanned = 0;
-			static constexpr std::size_t kMirrorKinds = 6;
+			static constexpr std::size_t kMirrorKinds = 5;
 			std::array<std::uint64_t, kMirrorKinds> mirrorKindEvents{};
 			std::array<double, kMirrorKinds> mirrorKindMs{};
 			std::uint64_t replaysSkipped = 0, replaysWalked = 0, updatesKept = 0, updatesForgotten = 0;

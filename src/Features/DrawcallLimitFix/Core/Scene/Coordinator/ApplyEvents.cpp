@@ -326,43 +326,7 @@ namespace DCLF::Scene
 	void Coordinator::RefreshBatchCategories(const BatchIndex& a_index)
 	{
 		DCLF_SCENE_PART(CategoryNodes, "CS.DCLF.Scene.CategoryNodes");
-		// Only subtrees pended by earlier batches are retried: their mirror captures had a frame start to land. A walk below that pends
-		// a subtree waits for the next batch, or its retry would find it still unmirrored and drop it for good.
-		auto retry = std::exchange(pendingSubtrees, {});
 		RefreshCategoryNodes(a_index.sawDetach);
-		std::vector<std::pair<RE::NiAVObject*, SubtreeSource>> retryRoots;
-		retryRoots.reserve(retry.size());
-		for (const auto& root : retry)
-			retryRoots.emplace_back(root.get(), SubtreeSource::Retry);
-		retriesUnmirrored.clear();
-		AddSubtrees(retryRoots);
-		// A root still unmirrored waits again within its frame window. The rest are handed back, since the list may be a root's last
-		// holder and must never release on the pump.
-		for (auto& root : retry) {
-			const void* key = root.get();
-			if (std::find(retriesUnmirrored.begin(), retriesUnmirrored.end(), key) == retriesUnmirrored.end()) {
-				subtreeRetries.erase(key);
-				HandBack(std::move(root));
-				continue;
-			}
-			// A walk in this batch pended it again.
-			if (std::find_if(pendingSubtrees.begin(), pendingSubtrees.end(), [&](const auto& a_pending) { return a_pending.get() == key; }) != pendingSubtrees.end()) {
-				HandBack(std::move(root));
-				continue;
-			}
-			const auto first = subtreeRetries.try_emplace(key, sceneFrame).first->second;
-			if (sceneFrame - first < kSubtreeRetryFrames) {
-				pendingSubtrees.push_back(std::move(root));
-				continue;
-			}
-			subtreeRetries.erase(key);
-			++subtreesDropped;
-			HandBack(std::move(root));
-		}
-		retry.clear();
-		// Keys only live while their root is pending, so a freed root's address never inherits a window.
-		if (pendingSubtrees.empty())
-			subtreeRetries.clear();
 	}
 
 	void Coordinator::ApplyAttachDetach(const BatchIndex& a_index)
@@ -549,29 +513,10 @@ namespace DCLF::Scene
 	{
 		void ApplyMirrorAttach(SceneMirror& a_mirror, std::vector<SceneMirror::Prepared>& a_mirrorPreps, SceneTracker::Event& a_event, std::size_t& a_nextPrep)
 		{
-			if (a_event.captured && a_event.mirrorFill) {
-				const auto& captured = *a_event.captured;
-				SceneCapture::Records fill;
-				fill.sequence = captured.sequence;
-				for (const auto& n : captured.nodes)
-					if (!a_mirror.Node(n.key))
-						fill.nodes.push_back(n);
-				for (const auto& g : captured.geometries)
-					if (!a_mirror.Geometry(g.key))
-						fill.geometries.push_back(g);
-				for (const auto& p : captured.properties)
-					if (!a_mirror.Property(p.key))
-						fill.properties.push_back(p);
-				for (const auto& a : captured.alphas)
-					if (!a_mirror.Alpha(a.key))
-						fill.alphas.push_back(a);
-				if (!fill.nodes.empty() || !fill.geometries.empty() || !fill.properties.empty() || !fill.alphas.empty())
-					a_mirror.Apply(fill);
-			} else if (a_event.captured) {
+			if (a_event.captured) {
 				assert(a_nextPrep < a_mirrorPreps.size());
 				a_mirror.Apply(*a_event.captured, &a_mirrorPreps[a_nextPrep++]);
-			}
-			else if (a_event.node && a_mirror.Node(a_event.node.get()))
+			} else if (a_event.node && a_mirror.Node(a_event.node.get()))
 				// Its record is stale. The event holds the object, so its name is safe to read.
 				a_mirror.Evict(a_event.node.get(), fmt::format("'{}' {}", a_event.node->name.c_str() ? a_event.node->name.c_str() : "",
 													 const_cast<RE::NiAVObject*>(a_event.node.get())->GetRTTI() ? const_cast<RE::NiAVObject*>(a_event.node.get())->GetRTTI()->name : "?"));
@@ -662,10 +607,10 @@ namespace DCLF::Scene
 				} else if (event->type == SceneTracker::EventType::Updated && event->update.leaf) {
 					a_index.leaves.push_back(event->update.leaf.get());
 				}
-				enter(static_cast<std::size_t>(event->type == SceneTracker::EventType::Attached ? (event->captured ? (event->mirrorFill ? 1 : 0) : 2) :
-											   event->type == SceneTracker::EventType::Detached ? 3 :
-											   event->type == SceneTracker::EventType::Stacked  ? 4 :
-											                                                      5));
+				enter(static_cast<std::size_t>(event->type == SceneTracker::EventType::Attached ? (event->captured ? 0 : 1) :
+											   event->type == SceneTracker::EventType::Detached ? 2 :
+											   event->type == SceneTracker::EventType::Stacked  ? 3 :
+											                                                      4));
 				if (event->type == SceneTracker::EventType::Attached) {
 					ApplyMirrorAttach(mirror, mirrorPreps, *event, nextPrep);
 				} else if (event->type == SceneTracker::EventType::Detached) {
@@ -756,10 +701,8 @@ namespace DCLF::Scene
 					pinned.push_back(&captured.pins);
 					pins += captured.pins.size();
 				}
-				if (!event->mirrorFill) {
-					a_captures.push_back(&captured);
-					a_records += captured.nodes.size() + captured.geometries.size() + captured.properties.size() + captured.alphas.size();
-				}
+				a_captures.push_back(&captured);
+				a_records += captured.nodes.size() + captured.geometries.size() + captured.properties.size() + captured.alphas.size();
 			}
 			if (!event->pins.empty()) {
 				pinned.push_back(&event->pins);

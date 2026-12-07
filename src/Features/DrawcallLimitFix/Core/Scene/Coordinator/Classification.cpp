@@ -266,7 +266,7 @@ namespace DCLF::Scene
 			a.mirrorBatches, a.mirrorCaptures, a.mirrorPooled, a.mirrorRecords, a.mirrorPrepareMs, a.mirrorApplyMs, a.geometryRounds, a.geometryPooled, a.geometries,
 			a.geometriesPooled, a.categoriesLeft, a.categoryMembersDropped, a.rootsLeftScanned);
 		std::string kinds;
-		static constexpr std::array<const char*, AttachStats::kMirrorKinds> kKindNames{ "captures", "fills", "evictions", "detaches", "gates", "updates" };
+		static constexpr std::array<const char*, AttachStats::kMirrorKinds> kKindNames{ "captures", "evictions", "detaches", "gates", "updates" };
 		for (std::size_t k = 0; k < AttachStats::kMirrorKinds; ++k)
 			if (a.mirrorKindEvents[k])
 				kinds += fmt::format("{}{} {} {:.2f} ms", kinds.empty() ? "" : ", ", kKindNames[k], a.mirrorKindEvents[k], a.mirrorKindMs[k]);
@@ -515,9 +515,11 @@ namespace DCLF::Scene
 			List(categoryMembers, categoryMembersAt, static_cast<const RE::NiNode*>(a_categoryNode), a_geometry);
 		}
 		entry.categoryNode = a_categoryNode;
-		// No mirror record, so the render thread captures it at the next frame start.
-		if (!a_prep.mirrored)
-			channels.mirrorCaptureRequests.Push(RE::NiPointer<RE::NiAVObject>(a_geometry));
+		// Every tracked geometry came through an attach the mirror recorded. One without a record is a hook coverage gap.
+		if (!a_prep.mirrored) {
+			++geometriesUnmirrored;
+			Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Unmirrored, a_geometry);
+		}
 		entry.parentReason = a_parentReason;
 		// The sun entry's bound now includes this one, so its other dependents are evaluated again.
 		entry.candidateFrame = 0;
@@ -690,17 +692,10 @@ namespace DCLF::Scene
 		if (!a_prep.root)
 			return;
 		if (!a_prep.category) {
+			// A category walk's subtree with a record missing: the attach that made it had no hook (a coverage gap).
 			if (a_prep.unmirrored && a_prep.source == SubtreeSource::CategoryWalk) {
-				// A pin's copy, never a reference made from a key.
-				if (auto root = Pinned(static_cast<const RE::NiAVObject*>(a_prep.root))) {
-					++subtreesPended;
-					channels.mirrorCaptureRequests.Push(root);
-					pendingSubtrees.push_back(std::move(root));
-				} else {
-					++subtreesDropped;
-				}
-			} else if (a_prep.unmirrored && a_prep.source == SubtreeSource::Retry) {
-				retriesUnmirrored.push_back(a_prep.root);
+				++subtreesUnmirrored;
+				Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Unmirrored, a_prep.root);
 			}
 			return;
 		}

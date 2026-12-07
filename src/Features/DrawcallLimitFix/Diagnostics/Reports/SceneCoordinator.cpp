@@ -272,12 +272,12 @@ namespace DCLF::Reports
 									"world left to their world attach\n",
 					c.attaches, c.records, static_cast<double>(c.ns) / 1000.0, c.mainThread, static_cast<double>(c.mainThreadNs) / 1000.0, c.outOfWorld);
 			// The coordinator's half of the frame capture line.
-			if (auto &subtreesPended = V::subtreesPended(s), &subtreesDropped = V::subtreesDropped(s), &categoryChildrenMissing = V::categoryChildrenMissing(s);
-				subtreesPended || subtreesDropped || categoryChildrenMissing) {
-				text += fmt::format("[DCLF] subtrees (T6b1c, the coordinator's): {} waited for the mirror, {} dropped with no chain after; {} new category nodes without the "
-									"capture's children{}\n",
-					subtreesPended, subtreesDropped, categoryChildrenMissing, categoryChildrenMissing ? " <- CAPTURE" : " <- OK");
-				subtreesPended = subtreesDropped = categoryChildrenMissing = 0;
+			if (auto &subtreesUnmirrored = V::subtreesUnmirrored(s), &geometriesUnmirrored = V::geometriesUnmirrored(s), &categoryChildrenMissing = V::categoryChildrenMissing(s);
+				subtreesUnmirrored || geometriesUnmirrored || categoryChildrenMissing) {
+				text += fmt::format("[DCLF] unmirrored (T6b1c, the coordinator's): {} category walk subtrees with a record missing, {} tracked geometries with no "
+									"record, {} new category nodes with no record <- WRITE HOOK GAP\n",
+					subtreesUnmirrored, geometriesUnmirrored, categoryChildrenMissing);
+				subtreesUnmirrored = geometriesUnmirrored = categoryChildrenMissing = 0;
 			}
 			if (auto& t = delta; t.walks) {
 				const double n = t.walks;

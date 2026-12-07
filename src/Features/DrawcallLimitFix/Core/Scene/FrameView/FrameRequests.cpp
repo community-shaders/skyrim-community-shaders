@@ -411,12 +411,6 @@ namespace DCLF::Scene
 		}
 	}
 
-	namespace
-	{
-		// Free: a capture of the mirror's requests waits for the lane's sync point.
-		std::atomic<bool> g_mirrorRequestsQueued{ false };
-	}
-
 	void FrameView::ServeFrameRequests()
 	{
 		DCLF_ZONE("CS.DCLF.FrameRequests");
@@ -444,17 +438,6 @@ namespace DCLF::Scene
 			const bool detached = channels.categoryDetachSeen.exchange(false, std::memory_order_acq_rel);
 			const StallProbe::SlowScope slow("dclf: category capture", nullptr, 1000);
 			CaptureCategories(std::exchange(categoryCapturePending, false) || detached);
-			// Free: the captures walk subtrees the lane's writers may edit, so they wait for the lane's sync point.
-			if (Simulation::Publication::Free()) {
-				if (!channels.mirrorCaptureRequests.Empty() && !g_mirrorRequestsQueued.exchange(true, std::memory_order_acq_rel))
-					Snapshot::CopyGroup::SubmitStructure("mirror requests", [this] {
-						g_mirrorRequestsQueued.store(false, std::memory_order_release);
-						CaptureMirrorRequests();
-					});
-			} else {
-				const StallProbe::SlowScope mirrorSlow("dclf: mirror requests", nullptr, 1000);
-				CaptureMirrorRequests();
-			}
 			Diagnostics::Notify<Diagnostics::ScenePoint::MirrorProbePoint>();
 		}
 		// Native's game half leaves the draw families' mirrors to its renders (FrameDriver::BeginFrame): their commits read them.
@@ -589,39 +572,6 @@ namespace DCLF::Scene
 		categoryCapture = std::move(capture);
 		loadSinceCapture = false;
 		timed();
-	}
-
-	void FrameView::CaptureMirrorRequests()
-	{
-		// Objects the mirror lacks, such as references moved into multibounds without a hook. Read and pushed at once on the render
-		// thread (free: at the lane's sync point), since other threads attach and detach while the copy group runs.
-		std::vector<RE::NiPointer<RE::NiAVObject>> requests;
-		channels.mirrorCaptureRequests.Drain([&requests](RE::NiPointer<RE::NiAVObject>&& a_request) { requests.push_back(std::move(a_request)); });
-		if (requests.empty())
-			return;
-		DCLF_ZONE("CS.DCLF.Ingest.MirrorRequests");
-		Engine::LiveReads::Note(Engine::LiveReads::Site::MirrorRequests, static_cast<std::uint32_t>(requests.size()));
-		auto& tracker = SceneTracker::Get();
-		const SceneCapture::SequenceHold hold;  // until the captures' pushes
-		ankerl::unordered_dense::set<const RE::NiAVObject*> captured;
-		for (const auto& object : requests) {  // a geometry, or (AddSubtree) a subtree's root
-			if (!object)
-				continue;
-			bool covered = false;
-			for (const RE::NiAVObject* at = object.get(); at && !covered; at = at->parent)
-				covered = captured.contains(at);
-			if (covered)
-				continue;
-			captured.insert(object.get());
-			if (auto records = SceneCapture::CaptureAttached(*object)) {
-				categoryMirrorRecords += records->nodes.size();
-				++categoryMirrorCaptures;
-				auto* event = new SceneTracker::Event{};
-				event->type = SceneTracker::EventType::Attached;
-				event->captured = std::move(records);
-				tracker.PushCaptured(event, true);
-			}
-		}
 	}
 
 	void FrameView::PrepareAccumulatePhase()

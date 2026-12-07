@@ -43,8 +43,6 @@ namespace DCLF
 			std::vector<RE::NiPointer<RE::NiRefObject>> pins;
 			// The render thread's own captures at the frame's start, for the mirror alone. Ordered with the hooks' events so a capture never overwrites a newer write.
 			bool mirrorOnly = false;
-			// A mirror request's capture fills only missing records. The frame's start can catch an ancestor in a state the engine undoes within the frame, with no event.
-			bool mirrorFill = false;
 			// An unheld root leaving its owner's array. The category capture follows it with a diff, so it forces no full capture.
 			bool unheldExit = false;
 			// Push time (steady clock, ns) and frame, for latency reports.
@@ -82,7 +80,7 @@ namespace DCLF
 		 */
 		void PushUpdate(SceneCapture::Update&& a_update, std::vector<RE::NiPointer<RE::NiRefObject>>&& a_pins = {});
 		/** @brief Render thread. Pushes its own capture, marked mirror-only. The stack owns a_event from here. */
-		void PushCaptured(Event* a_event, bool a_fillOnly = false);
+		void PushCaptured(Event* a_event);
 		/** @brief A channel's event, on the pushing thread, applied after the attaches it pushed before. */
 		void PushStacked(std::uint32_t a_channel, std::uint64_t a_token, std::span<RE::NiAVObject* const> a_pinned, std::span<RE::NiAVObject* const> a_named,
 			bool a_wakes);
