@@ -1783,7 +1783,11 @@ uint32_t VolumetricFire::FindLook(Tracked& a_fire, const TableRow& a_row, RE::Ni
 			return RE::BSVisit::BSVisitControl::kContinue;
 		const std::string source = Lower(material->sourceTexturePath.c_str());
 		const std::string palette = Lower(material->greyscaleTexturePath.empty() ? "" : material->greyscaleTexturePath.c_str());
-		auto same = [](const std::string& a_have, const std::string& a_want) { return a_have == a_want || a_have.ends_with(a_want) || a_want.ends_with(a_have); };
+		// equal, or one path ends with the other at a folder boundary (fire.dds is textures\effects\fire.dds, not badfire.dds)
+		auto tail = [](const std::string& a_long, const std::string& a_short) {
+			return a_long.size() > a_short.size() && a_long.ends_with(a_short) && a_long[a_long.size() - a_short.size() - 1] == '\\';
+		};
+		auto same = [&](const std::string& a_have, const std::string& a_want) { return a_have == a_want || tail(a_have, a_want) || tail(a_want, a_have); };
 		for (int i = 0; i < a_row.lookLayers; i++) {
 			// the flame texture and (when the table names one) the palette: two shapes sharing a strip can differ in palette
 			const auto& want = a_row.look[i];
@@ -2587,8 +2591,8 @@ void VolumetricFire::CheckTracked()
 			// the 3D is the same address: its shapes must be too (else a new 3D at the old address - found again)
 			if (!it->second.stale && !ShapesValid(it->second)) {
 				it->second.stale = true;
-				it->second.hidden = false;  // the shapes it hid are not in this 3D: nothing to show again
-				it->second.culledByUs.clear();
+				// a shape it hid that is still in the 3D is shown again (a removed one is never touched)
+				SetCardsHidden(it->second, false);
 				work.push_back(it->first);
 			}
 			++it;
@@ -2651,42 +2655,36 @@ void VolumetricFire::FireCheck()
 		work.push_front(id);
 	};
 	// one cell's references from fireCheckRef on, until the frame's share (a reference count and a time budget) is used up:
-	// fireCheckRef is left where the next frame goes on (0 once the cell is done). Returns whether the cell was finished
+	// fireCheckRef is left where the next frame goes on (0 once the cell is done). Returns whether the cell was finished.
+	// The cell's reference IDs are copied once when a pass over it starts (one traversal under its lock, an ID per
+	// reference); the frames after go on through that copy, outside the lock, never passing over a prefix again
 	uint32_t looked = 0;
 	auto walk = [&](RE::TESObjectCELL* a_cell) {
-		if (a_cell != fireCheckCell) {
+		if (a_cell != fireCheckCell || fireCheckRef == 0) {
+			if (looked >= kFireCheckRefsPerFrame)  // the frame's share is used: the copy is taken next frame
+				return false;
 			fireCheckCell = a_cell;
 			fireCheckRef = 0;
-		}
-		const uint32_t from = fireCheckRef;
-		uint32_t index = 0;
-		bool finished = true;
-		a_cell->ForEachReference([&](RE::TESObjectREFR* a_ref) {
-			if (firstWaitUs < 0.0)
-				firstWaitUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
-			const uint32_t at = index++;
-			// the references the last frame already looked at are passed over without a stop (a pass-over is an increment): a
-			// frame that ran out of time in them would start from the same place again, and a slow frame each time would never
-			// get past them. The time is read every 4 references looked at, so every frame looks at 4 or more
-			if (at < from)
+			fireCheckIds.clear();
+			a_cell->ForEachReference([&](RE::TESObjectREFR* a_ref) {
+				if (firstWaitUs < 0.0)
+					firstWaitUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
+				if (a_ref)
+					fireCheckIds.push_back(a_ref->GetFormID());
 				return RE::BSContainer::ForEachResult::kContinue;
-			if (looked > 0 && (looked & 3u) == 0 && std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() > kFireCheckBudgetUs) {
-				fireCheckRef = at;
-				finished = false;
-				return RE::BSContainer::ForEachResult::kStop;
-			}
-			if (looked >= kFireCheckRefsPerFrame) {
-				fireCheckRef = at;
-				finished = false;
-				return RE::BSContainer::ForEachResult::kStop;
-			}
+			});
+		}
+		// the time is read every 4 references looked at, so every frame looks at 4 or more
+		while (fireCheckRef < fireCheckIds.size()) {
+			if (looked >= kFireCheckRefsPerFrame ||
+				(looked > 0 && (looked & 3u) == 0 && std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() > kFireCheckBudgetUs))
+				return false;
 			looked++;
-			consider(a_ref);
-			return RE::BSContainer::ForEachResult::kContinue;
-		});
-		if (finished)
-			fireCheckRef = 0;
-		return finished;
+			if (auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(fireCheckIds[fireCheckRef++]); ref && ref->GetParentCell() == a_cell)
+				consider(ref);
+		}
+		fireCheckRef = 0;
+		return true;
 	};
 	if (auto interior = tes->interiorCell) {
 		walk(interior);
@@ -2725,12 +2723,11 @@ void VolumetricFire::ScanFires()
 	{
 		std::lock_guard lock(incomingLock);
 		// a load event for a fire already tracked: its 3D may be a new one at the old address - found again when its shapes
-		// are not in it (nothing to show again then: what it hid is gone)
+		// are not in it (what it hid that is still there is shown again)
 		for (const auto& in : incoming) {
 			if (auto it = tracked.find(in.id); it != tracked.end() && !it->second.stale && !ShapesValid(it->second)) {
 				it->second.stale = true;
-				it->second.hidden = false;
-				it->second.culledByUs.clear();
+				SetCardsHidden(it->second, false);  // only shapes still in its 3D are shown again
 			}
 			// the first queueing is the one timed (an attach and an event for the same reference: the earlier). Entries
 			// left by references a cell change swept past are let go in bulk
@@ -2863,18 +2860,21 @@ void VolumetricFire::ResolveCover()
 		auto& fire = tracked[id];
 		std::string shares;
 		bool anyShare = false;
-		fire.coveredBy.clear();
 		for (auto& v : fire.volumes) {
 			// how much of this copy the kept copies of other fires cover together (two references' copies on one hearth
 			// interleave: none covers a copy alone, but together they do)
 			float coveredShare = 0.0f;
+			v.coverers.clear();
 			for (const auto& k : kept) {
 				if (k.id == id)
 					continue;
 				if (const float share = inside(v, *k.v); share > 0.0f) {
 					coveredShare += share;
-					if (std::find(fire.coveredBy.begin(), fire.coveredBy.end(), k.id) == fire.coveredBy.end())
-						fire.coveredBy.push_back(k.id);
+					auto at = std::find_if(v.coverers.begin(), v.coverers.end(), [&](const auto& c) { return c.first == k.id; });
+					if (at == v.coverers.end())
+						v.coverers.emplace_back(k.id, share);
+					else
+						at->second += share;
 				}
 			}
 			v.covered = coveredShare > 0.0f && coveredShare >= detection.coverOverlap;  // CoverOverlap 0: any overlap, never none
@@ -3253,7 +3253,8 @@ void VolumetricFire::DrawFires()
 	};
 	// a translated fire's textures, read off its own cards' materials (the game keeps them loaded with the mesh): t4..t7 = the
 	// main card's texture and palette, the second card's (the main card's again when it has none: weight 0, never sampled)
-	auto lookTextures = [](const Tracked& a_fire, ID3D11ShaderResourceView* a_out[4]) {
+	// a_second: whether the second card's own texture and palette are both there (it is drawn then)
+	auto lookTextures = [](const Tracked& a_fire, ID3D11ShaderResourceView* a_out[4], bool* a_second = nullptr) {
 		auto srv = [](const RE::NiPointer<RE::NiSourceTexture>& a_tex) -> ID3D11ShaderResourceView* {
 			return a_tex && a_tex->rendererTexture ? a_tex->rendererTexture->resourceView : nullptr;
 		};
@@ -3268,7 +3269,10 @@ void VolumetricFire::DrawFires()
 				a_out[2 * i + 1] = srv(material->greyscaleTexture);
 			}
 		}
-		if (!a_out[2] || !a_out[3])
+		const bool second = a_out[2] && a_out[3];
+		if (a_second)
+			*a_second = second;
+		if (!second)
 			a_out[2] = a_out[0], a_out[3] = a_out[1];
 		return a_out[0] && a_out[1];
 	};
@@ -3307,8 +3311,19 @@ void VolumetricFire::DrawFires()
 		// a covered fire: while a fire covering it draws; a table "suppress" fire (another reference draws it, unnamed):
 		// while a large fire draws
 		for (auto* f : suppressed) {
-			const bool drawnForIt = f->suppressed ? largeSubmitted :
-			                                        std::any_of(f->coveredBy.begin(), f->coveredBy.end(), [&](RE::FormID a_id) { return submitted.contains(a_id); });
+			// (covered: ResolveCover's rule - a copy covered from CoverOverlap, half or more of them the whole fire - counting only
+			// the fires that drew this frame)
+			auto coveredNow = [&](const Tracked& a_fire) {
+				size_t n = 0;
+				for (const auto& v : a_fire.volumes) {
+					float share = 0.0f;
+					for (const auto& [id, s] : v.coverers)
+						share += submitted.contains(id) ? s : 0.0f;
+					n += share > 0.0f && share >= detection.coverOverlap;
+				}
+				return n > 0 && 2 * n >= a_fire.volumes.size();
+			};
+			const bool drawnForIt = f->suppressed ? largeSubmitted : coveredNow(*f);
 			SetCardsHidden(*f, settings.HideFlameCards && drawnForIt);
 		}
 	} };
@@ -3481,14 +3496,15 @@ void VolumetricFire::DrawFires()
 			const auto& d0 = *m.copies.front();
 			const Tracked& f = *d0.fire;
 			ID3D11ShaderResourceView* look[4]{};
-			if (!translatedPS || f.lookLayers < 1 || !lookTextures(f, look))
+			bool hasSecond = false;
+			if (!translatedPS || f.lookLayers < 1 || !lookTextures(f, look, &hasSecond))
 				continue;
 			FireCB data{};
 			const float c0 = std::cos(d0.yaw), s0 = std::sin(d0.yaw);
 			data.BoxCenter = { d0.bottom.x - eye.x, d0.bottom.y - eye.y, d0.bottom.z - eye.z, c0 };
 			data.BoxSize = { d0.size.x, d0.size.y, d0.size.z, s0 };
 			data.Screen = { target.x, target.y, 1.0f / target.x, 1.0f / target.y };
-			const bool second = f.lookLayers > 1 && look[2] != look[0];
+			const bool second = f.lookLayers > 1 && hasSecond && f.lookShape[1] != f.lookShape[0];  // its own card
 			// a layer's values: P[slot] window, +1 alpha ramp, +2 red ramp, +3 loop position / mult / aspect / atlas, +4 base / weight
 			auto layer = [&](int a_i, int a_slot, float a_weight) {
 				const auto& lk = f.look[a_i];

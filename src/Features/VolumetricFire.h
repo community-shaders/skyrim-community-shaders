@@ -245,15 +245,15 @@ struct VolumetricFire : Feature
 			// another fire's volume already covers this spot (stacked references: Embers XD places several on one pit) - not
 			// drawn; decided when a fire's 3D loads or goes, the lower FormID kept
 			bool covered = false;
+			std::vector<std::pair<RE::FormID, float>> coverers;  // the other fires' kept copies over it: each fire's share of it
 			// the copy's share of brightness where its neighbours' flames overlap it (1 / (1 + the overlap)): a pit's copies
 			// do not add up to white, a single flame keeps its full strength; set with covered
 			float overlapGain = 1.0f;
 		};
 		std::vector<Volume> volumes;
-		RE::NiPoint3 centre{};              // the volumes' middle: the fire's distance
-		bool suppressed = false;            // its table row says another reference draws this fire: its flames are hidden, nothing drawn
-		std::vector<RE::FormID> coveredBy;  // the fires whose kept copies cover this one's (ResolveCover): its flames hidden only while one of them draws
-		bool torch = false;                 // a torch: its own distance and budget
+		RE::NiPoint3 centre{};    // the volumes' middle: the fire's distance
+		bool suppressed = false;  // its table row says another reference draws this fire: its flames are hidden, nothing drawn
+		bool torch = false;       // a torch: its own distance and budget
 		// the translated look (its table row's) and the shapes whose materials hold each layer's textures (observers, valid
 		// while Alive()); the second layer's shape (a heat-haze card) is hidden with the cards: it is part of the volume
 		LookLayer look[2];
@@ -408,6 +408,7 @@ struct VolumetricFire : Feature
 	uint32_t fireCheckCursor = 0;
 	RE::TESObjectCELL* fireCheckCell = nullptr;                 // the cell the check is part way through
 	uint32_t fireCheckRef = 0;                                  // where in it the next frame goes on
+	std::vector<RE::FormID> fireCheckIds;                       // the cell's reference IDs, copied when a pass over it starts
 	static constexpr uint32_t kFireCheckRefsPerFrame = 512;     // references looked at in one frame at most
 	static constexpr double kFireCheckBudgetUs = 120.0;         // and the time they may take (the limit is 200 us)
 	std::unordered_map<RE::FormID, RE::NiAVObject*> checkSkip;  // looked at with this 3D and not a fire to draw: not queued again for it

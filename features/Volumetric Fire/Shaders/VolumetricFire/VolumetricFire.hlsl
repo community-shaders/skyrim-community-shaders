@@ -275,11 +275,15 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 		float3 uvw = 0;
 		float4 s0 = 0;
 		int best = -1;
-		float bestPick = 0.004;  // below this: empty air
-		float bestDensity = 0.0;
+		float bestDensity = 0.004;  // below this: empty air
 		const float blend = Ext[4].y;
-		// FuelGlow: hot unburnt fuel draws with no flame or smoke in it, so it counts as something to sample here too
+		// FuelGlow: hot unburnt fuel draws with no flame or smoke in it - where no copy has flame or smoke, the hottest fuel
+		// copy is sampled instead (a flame copy always wins over it)
 		const bool fuelGlow = Ext[0].x > 0.5 && Ext[0].w > 0.0;
+		int fuelBest = -1;
+		float fuelPick = 0.004;
+		float3 fuelUVW = 0;
+		float4 fuelS0 = 0;
 		float merged = 0.0;  // the smooth union of the copies' densities here
 		[loop] for (int k = 0; k < copies; ++k)
 		{
@@ -290,16 +294,27 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 				continue;
 			const float4 sk0 = Fetch(u, lod);
 			const float density = sk0.g + sk0.b;
-			const float pick = fuelGlow ? density + AuxVolume.SampleLevel(VolumeSampler, u, lod).a * saturate(Temperature(sk0)) : density;
 			if (blend > 0.0 && density > 0.004)
 				merged = merged > 0.0 ? SmoothMax(merged, density, blend) : density;
-			if (pick > bestPick) {
-				bestPick = pick;
+			if (density > bestDensity) {
 				bestDensity = density;
 				best = k;
 				uvw = u;
 				s0 = sk0;
+			} else if (fuelGlow && best < 0) {
+				const float fuel = AuxVolume.SampleLevel(VolumeSampler, u, lod).a * saturate(Temperature(sk0));
+				if (fuel > fuelPick) {
+					fuelPick = fuel;
+					fuelBest = k;
+					fuelUVW = u;
+					fuelS0 = sk0;
+				}
 			}
+		}
+		if (best < 0 && fuelBest >= 0) {
+			best = fuelBest;
+			uvw = fuelUVW;
+			s0 = fuelS0;
 		}
 		if (best < 0) {
 			t += 3.0 * dt;  // empty air: a longer step (most of a box above the flames is air)

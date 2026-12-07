@@ -37,6 +37,12 @@ def num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
+def jbool(obj, key, default):
+    """the game's GetBool: a JSON true / false, anything else (a string, a number) is the default"""
+    v = obj.get(key) if isinstance(obj, dict) else None
+    return v if isinstance(v, bool) else default
+
+
 def nums(obj, key, n):
     v = obj.get(key) if isinstance(obj, dict) else None
     return isinstance(v, list) and len(v) >= n and all(num(x) for x in v[:n])
@@ -44,7 +50,11 @@ def nums(obj, key, n):
 
 def dds_info(path):
     """(is 3D, fourcc or dxgi format, width, height, depth, mips) of a DDS file, or None."""
-    data = path.read_bytes()[:148]
+    try:
+        with path.open("rb") as f:
+            data = f.read(148)
+    except OSError:
+        return None
     if len(data) < 128 or data[:4] != b"DDS ":
         return None
     height, width = struct.unpack_from("<II", data, 12)
@@ -132,9 +142,9 @@ def check_kind(d):
             err(f"kind {name}: {fp.name} is {info[2]} x {info[3]} x {info[4]}, frame_000 {first[2]} x {first[3]} x {first[4]}")
             break
     for flag, prefix in (("aux", "aux"), ("colour", "colour")):
-        if j.get(flag) or (flag == "colour" and j.get("color")):
+        if jbool(j, flag, jbool(j, "color", False) if flag == "colour" else False):
             have = [i for i in range(frames) if (d / f"{prefix}_{i:03d}.dds").exists()]
-            if not have:
+            if 0 not in have:  # the game checks frame 0 when the kinds are read
                 warn(f"kind {name}: '{flag}' declared but no {prefix}_000.dds: drawn without it")
             elif len(have) < frames:
                 err(f"kind {name}: {len(have)} of {frames} {prefix}_###.dds: the {flag} channel is dropped (the kind draws without it)")
@@ -144,7 +154,7 @@ def check_kind(d):
                     if not info or not info[0]:
                         err(f"kind {name}: {prefix}_{i:03d}.dds is not a 3D DDS texture: the {flag} channel is dropped (the kind draws without it)")
                         break
-    if j.get("aux") and not num(j.get("velocityMax")):
+    if jbool(j, "aux", False) and not num(j.get("velocityMax")):
         warn(f"kind {name}: aux without velocityMax: the velocity is not used (fuel only)")
     colour = str(look.get("Colour", look.get("Color", "gradient"))).lower()
     if colour not in ("gradient", "blackbody"):
@@ -190,7 +200,7 @@ def check_row(row, where, kinds, patch_default=False, anchor_default="table"):
         if not ok:
             err(f"{where}: signature {s!r} is not hex digits: row skipped")
             return False
-    patch = bool(row.get("patch", patch_default))
+    patch = jbool(row, "patch", patch_default)
     fire = str(row.get("fire", "translated")).lower()
     if fire not in ("translated", "defaultfire"):
         warn(f"{where}: fire {row.get('fire')!r} unknown (translated or defaultfire): translated")
@@ -218,12 +228,12 @@ def check_row(row, where, kinds, patch_default=False, anchor_default="table"):
     if len(vols) > 12:
         warn(f"{where}: {len(vols)} volumes: more than 12 copies of one fire cost a lot")
     for i, v in enumerate(vols):
-        if not nums(v, "size", 3) or v["size"][2] <= 0 or min(v["size"][:2]) < 0 or max(v["size"]) > 2048:
+        if not nums(v, "size", 3) or v["size"][2] <= 0 or min(v["size"][:2]) < 0 or max(v["size"][:3]) > 2048:
             err(f"{where}: volume {i}: size must be [w, d, h] with w, d >= 0, 0 < h and each <= 2048: skipped")
         for k in ("offset",):
             if isinstance(v, dict) and k in v and not nums(v, k, 3):
                 warn(f"{where}: volume {i}: {k} is not three numbers: [0, 0, 0]")
-            elif isinstance(v, dict) and k in v and any(abs(x) >= 100000 for x in v[k]):
+            elif isinstance(v, dict) and k in v and any(abs(x) >= 100000 for x in v[k][:3]):
                 err(f"{where}: volume {i}: {k} {v[k]} is 100000 or more units out: skipped")
         for k in ("yaw", "gain", "phase"):
             if isinstance(v, dict) and k in v and not num(v[k]):
@@ -275,13 +285,15 @@ def check_table(j, source, pack, priority, patch, anchor, kinds):
         if not check_row(row, f"{source} {where}", kinds, patch, anchor):
             return
         rows += 1
-        is_patch = bool(row.get("patch", patch)) if isinstance(row, dict) else patch
+        is_patch = jbool(row, "patch", patch)
         if str(row.get("anchor", anchor)).lower() == "fuel" and not row.get("volumes") and not is_patch:
             warn(f"{source} {where}: anchor fuel with no volumes: the core flame is sized from the logs, and a mesh with no log draws nothing")
         merged.setdefault((section, key), []).append((priority, pack, is_patch, source))
 
     def section_items(section):
-        value = j.get(section) or {}
+        if section not in j:
+            return []
+        value = j[section]
         if not isinstance(value, dict):
             err(f"{source}: {section} is not an object: skipped")
             return []
@@ -506,7 +518,7 @@ def main():
                 if j is None:
                     continue
                 stem = f.name[: f.name.lower().rfind("_vfire")]
-                name, priority, patch = j.get("name", stem), j.get("priority", 1000), j.get("patch", True)
+                name, priority, patch = j.get("name", stem), j.get("priority", 1000), jbool(j, "patch", True)
                 if not isinstance(name, str):
                     warn(f"{f.name}: name {name!r} is not a string: '{stem}' used")
                     name = stem
