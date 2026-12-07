@@ -90,7 +90,7 @@
   "liveRead": {
     "src/Features/DrawcallLimitFix/Core/Gpu/FrameValues.cpp": 13,
     "src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp": 1,
-    "src/Features/DrawcallLimitFix/Core/Scene/FrameView/FrameRequests.cpp": 3
+    "src/Features/DrawcallLimitFix/Core/Scene/FrameView/FrameRequests.cpp": 2
   },
   "keyCast": {
     "src/Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.cpp": 16,
@@ -116,7 +116,7 @@
     "src/Features/DrawcallLimitFix/Core/Scene/Coordinator/Internal.h": 1,
     "src/Features/DrawcallLimitFix/Core/Scene/Coordinator/Placements.cpp": 3,
     "src/Features/DrawcallLimitFix/Core/Scene/Coordinator/Walk.cpp": 6,
-    "src/Features/DrawcallLimitFix/Core/Scene/FrameView/FrameRequests.cpp": 3,
+    "src/Features/DrawcallLimitFix/Core/Scene/FrameView/FrameRequests.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h": 1,
     "src/Features/DrawcallLimitFix/Core/Scene/Model/SceneMirror.cpp": 2,

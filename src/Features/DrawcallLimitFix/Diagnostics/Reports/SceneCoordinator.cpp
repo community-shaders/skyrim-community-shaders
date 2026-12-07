@@ -250,8 +250,8 @@ namespace DCLF::Reports
 			text += MirrorReadLines(s);
 			if (auto& r = V::referenceStats(s); r.pins || r.live || r.refused || r.properties || r.propertiesRefused) {
 				text += fmt::format("[DCLF] references (T6b1c): {} pins in the batches' captures; {} references made from pins, {} from a live walk's pointers, {} refused (no pin); "
-									"{} tracked geometries' properties held anew, {} with no pin{}{}\n",
-					r.pins, r.pinned, r.live, r.refused, r.properties, r.propertiesRefused,
+									"{} tracked geometries' properties held anew, {} with no pin; {} pins kept under no category node{}{}\n",
+					r.pins, r.pinned, r.live, r.refused, r.properties, r.propertiesRefused, r.uncategorizedKept,
 					r.propertiesRefused ? " <- UNPINNED PROPERTY; first: " : "", r.firstPropertyRefused);
 				// The fade nodes the tree and fade-root owners are copied from.
 				if (r.fadeNodes || r.fadeNodesRefused || r.fadeRootsUnowned)

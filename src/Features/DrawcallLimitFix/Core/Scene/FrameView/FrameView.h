@@ -396,7 +396,7 @@ namespace DCLF::Scene
 		std::shared_ptr<const Tables> acceptedTables;
 		ProjectedTextures projectedTextures;
 		bool loadingPosted = false;  // render thread: the load's marker is posted
-		bool loadSinceCapture = false;  // render thread: a load came since the last category capture (the job before it is dropped)
+		bool loadSinceCapture = false;  // render thread: a load came since the last category capture (the next one is full)
 		std::vector<std::vector<std::shared_ptr<const void>>> frameComponentDeltas;
 		std::shared_ptr<const ScenePublication> installed;
 		// Render side (native): the installed frame its ticket carried, and its claims for FrameClaims from any thread.

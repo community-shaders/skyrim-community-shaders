@@ -163,7 +163,7 @@ namespace DCLF::Scene
 		for (const auto& [root, entry] : currentRoots)
 			alwaysRenderRoots.emplace(root, AlwaysRenderRoot{ entry.root, entry.category, entry.object });
 		std::erase_if(categoryFound, [&](const auto& a_entry) { return !categoryNodes.contains(const_cast<RE::NiNode*>(a_entry.first)); });
-		TrackAppearedCategories(*capture, added, addedRoots, cause);
+		TrackAppearedCategories(added, addedRoots, cause);
 	}
 
 	void Coordinator::DropRemovedCategories(const CategoryCapture& a_capture, bool a_removedRoot)
@@ -213,7 +213,7 @@ namespace DCLF::Scene
 			EraseTracked(geometry);
 	}
 
-	void Coordinator::TrackAppearedCategories(const CategoryCapture& a_capture, const std::vector<RE::NiNode*>& a_added,
+	void Coordinator::TrackAppearedCategories(const std::vector<RE::NiNode*>& a_added,
 		const std::vector<RE::NiAVObject*>& a_addedRoots, std::uint8_t a_cause)
 	{
 		const TrackSource previousSource = addSource;
@@ -221,13 +221,17 @@ namespace DCLF::Scene
 		std::vector<std::pair<RE::NiAVObject*, SubtreeSource>> walked;
 		for (auto* node : a_added) {
 			categoryFound[node] = { sceneFrame, a_cause };
-			const auto keys = a_capture.children.find(node);
-			if (keys == a_capture.children.end()) {
+			// Its children from its mirror record, written by the attaches that made them. Their references come from those attaches'
+			// pins, kept while they were under no category node (KeepUncategorizedPins).
+			const auto* record = mirror.Node(node);
+			if (!record) {
 				++categoryChildrenMissing;
+				Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Unmirrored, node);
 				continue;
 			}
-			for (const auto* child : keys->second)
-				walked.emplace_back(const_cast<RE::NiAVObject*>(child), SubtreeSource::CategoryWalk);
+			for (const void* child : record->children)
+				if (child)
+					walked.emplace_back(static_cast<RE::NiAVObject*>(const_cast<void*>(child)), SubtreeSource::CategoryWalk);  // lifetime-ok: a key, taken through a pin
 		}
 		for (const auto& [root, entry] : alwaysRenderRoots) {
 			if (std::find(a_added.begin(), a_added.end(), entry.category) != a_added.end())
@@ -235,7 +239,13 @@ namespace DCLF::Scene
 		}
 		for (auto* root : a_addedRoots)
 			walked.emplace_back(root, SubtreeSource::CategoryWalk);
+		for (const auto& [key, pin] : uncategorizedPins)
+			categoryWalkPins.insert_or_assign(key, pin.get());
+		categoryWalkOpen = true;
 		AddSubtrees(walked);
+		categoryWalkOpen = false;
+		categoryWalkPins.clear();
+		LetGoCategorizedPins();
 		addSource = previousSource;
 	}
 
@@ -441,6 +451,8 @@ namespace DCLF::Scene
 		if (!reference) {
 			// Nothing holds it, because it left or a pin is missing.
 			++referenceStats.refused;
+			if (mirror.Node(a_geometry))
+				Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Unpinned, a_geometry);
 			++MirrorReads().reads[static_cast<std::size_t>(MirrorRead::Reference)];
 			return;
 		}

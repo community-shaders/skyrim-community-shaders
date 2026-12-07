@@ -63,6 +63,10 @@ namespace DCLF
 		bool MaterialInUse(const void* a_material) const { return propertiesByMaterial.contains(a_material); }
 		/** @brief The materials whose last naming property went since the last call (detach, swap, eviction or Clear). */
 		std::vector<const void*> TakeMaterialsLetGo() { return std::exchange(materialsLetGo, {}); }
+		/** @brief The keys whose node, geometry, property or alpha record went since the last call. */
+		std::vector<const void*> TakeRecordsLetGo() { return std::exchange(recordsLetGo, {}); }
+		/** @brief Whether any record has a_key. */
+		bool Recorded(const void* a_key) const { return nodes.contains(a_key) || properties.contains(a_key) || alphas.contains(a_key); }
 		/** @brief Returns a copy, since an update may change the set. */
 		std::vector<const void*> GeometriesOfSkin(const void* a_skin) const;
 		struct Work
@@ -140,6 +144,7 @@ namespace DCLF
 		// A material's capture finds the properties that cache its alpha through this.
 		ankerl::unordered_dense::map<const void*, std::vector<const void*>> propertiesByMaterial;
 		std::vector<const void*> materialsLetGo;
+		std::vector<const void*> recordsLetGo;
 		void IndexMaterial(const void* a_property, const void* a_before, const void* a_after);
 		// The last two batches' updates, replayed onto captures numbered before them. Each entry links to the previous one of its key.
 		// A capture numbered at or after recentNewest replays nothing.

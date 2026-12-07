@@ -494,17 +494,23 @@ namespace DCLF
 		template <class T>
 		RE::NiPointer<T> Pinned(const T* a_key)
 		{
-			if (const auto it = batchPins.find(a_key); it != batchPins.end()) {
+			if (auto* pin = PinOf(a_key)) {
 				++referenceStats.pinned;
-				return RE::NiPointer<T>(static_cast<T*>(it->second));
+				return RE::NiPointer<T>(static_cast<T*>(pin));
 			}
 			return nullptr;
 		}
 		/** @brief Pure lookup, safe in a prepare. FromPin makes the reference. */
 		RE::NiRefObject* PinOf(const void* a_key) const
 		{
-			const auto it = a_key ? batchPins.find(a_key) : batchPins.end();
-			return it != batchPins.end() ? it->second : nullptr;
+			if (!a_key)
+				return nullptr;
+			if (const auto it = batchPins.find(a_key); it != batchPins.end())
+				return it->second;
+			if (!categoryWalkOpen)
+				return nullptr;
+			const auto kept = categoryWalkPins.find(a_key);
+			return kept != categoryWalkPins.end() ? kept->second : nullptr;
 		}
 		template <class T>
 		RE::NiPointer<T> FromPin(RE::NiRefObject* a_pin)
@@ -517,6 +523,8 @@ namespace DCLF
 		/** @brief The nearest ancestor of the contribution's classes, such as Light Limit Fix's room node. Null without one. */
 		const void* AncestorKeyOf(const void* a_object) const;
 		void ApplyMirrorEvents(const EventBatch& a_batch, BatchIndex& a_index);
+		void KeepUncategorizedPins(const EventBatch& a_batch);
+		void LetGoCategorizedPins();
 		void PinMirrorBatch(const EventBatch& a_batch, std::vector<const SceneCapture::Records*>& a_captures, std::size_t& a_records);
 		void CountMirrorWork();
 
@@ -532,7 +540,7 @@ namespace DCLF
 		/** @brief a_force is set when a batch saw a detach. */
 		void RefreshCategoryNodes(bool a_force = false);
 		void DropRemovedCategories(const CategoryCapture& a_capture, bool a_removedRoot);
-		void TrackAppearedCategories(const CategoryCapture& a_capture, const std::vector<RE::NiNode*>& a_added,
+		void TrackAppearedCategories(const std::vector<RE::NiNode*>& a_added,
 			const std::vector<RE::NiAVObject*>& a_addedRoots, std::uint8_t a_cause);
 		/** @brief Runs first in the pass, before the drains. */
 		void TakeCategoryCapture();

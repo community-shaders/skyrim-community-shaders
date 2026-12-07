@@ -35,7 +35,6 @@ namespace DCLF::Engine::LiveReads
 		SkinPartition,     // FrameValues: the skin instance's partition
 		SkinPalette,       // FrameValues: a skin's bone palette, read with the engine's update
 		Shading,           // FrameValues: a property's shading, without the scene family's records
-		FrameStartJob,     // FrameRequests: category subtrees, pins and fade node requests
 		MirrorRequests,    // FrameRequests: captures of objects the mirror lacks
 		CatchUpSwitches,   // FrameRequests: switch catch-ups from the world root
 		kCount
@@ -67,6 +66,8 @@ namespace DCLF::Engine::LiveReads
 		Palette,     // a skin's palette with no actor record and no placement palette of its size (ScenePublish::Placement::palette)
 		Shading,     // a property's shading inputs with no scene record (ScenePublish::ShadingOf)
 		Bound,       // a fade root's world bound with no node record (ScenePublish::BoundOf)
+		Unmirrored,  // a category node or a classified object with no mirror record (Coordinator)
+		Unpinned,    // a tracked geometry the coordinator found with no pin to take its reference from (Coordinator::AddGeometry)
 		FadeNode,    // a fade node on the geometry's mirror chain with no pin (Coordinator::AcquireFadeNode)
 		Material,    // a joined material with no capture from its hooks after the snapshot window (Coordinator::BindJoinMaterial)
 		kCount

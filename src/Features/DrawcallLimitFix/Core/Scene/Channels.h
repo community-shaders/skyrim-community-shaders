@@ -72,9 +72,8 @@ namespace DCLF::Scene
 			RE::NiAVObject* object = nullptr;
 		};
 		ankerl::unordered_dense::map<const RE::NiAVObject*, Root> roots;
-		ankerl::unordered_dense::map<const RE::NiNode*, std::vector<const RE::NiAVObject*>> children;
-		// Holds everything new under the capture until the batch that applied it is done. The coordinator reads them only at the
-		// capture's first application.
+		// Holds the unheld roots until the batch that applied the capture is done. The coordinator reads them only at the capture's first
+		// application.
 		mutable std::vector<RE::NiPointer<RE::NiRefObject>> pins;
 		// By view, a CategoryRoot view's root or null. It is both a category node and a root.
 		std::array<const RE::NiNode*, Extensions::kEngineViews> viewRoots{};

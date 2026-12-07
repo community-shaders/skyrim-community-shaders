@@ -135,91 +135,6 @@ namespace DCLF::Scene
 			bool entered = false;
 		};
 
-		/**
-		 * @brief The frame start's engine reads that push nothing onto the tracker's stack, run on DCLF's pool as a copy group member.
-		 *
-		 * The mirror's own captures stay on the render thread. Other threads attach and detach while the group runs, and a capture pushed
-		 * behind such an edit's event would be applied over it. Each item takes its own lease, so Close never waits on more than one item.
-		 */
-		struct FrameStartJob
-		{
-			// The render thread already holds it. The task writes only its children and pins, then posts it.
-			std::shared_ptr<CategoryCapture> capture;
-			std::vector<RE::NiNode*> pinNodes;        // category nodes new to the coordinator's set: children's keys and subtrees
-			std::vector<RE::NiAVObject*> pinRoots;    // roots new to it: subtrees
-
-			std::size_t next = 0;
-			std::atomic<bool> running{ false };
-
-			std::size_t CategoryItems() const { return capture ? pinNodes.size() + pinRoots.size() + 1 : 0; }
-			std::size_t Items() const { return CategoryItems(); }
-			bool Empty() const { return !Items(); }
-		};
-		std::unique_ptr<FrameStartJob> frameStartJob;  // render thread: the job in flight or being made, null when none
-
-		void RunFrameStartItem(FrameStartJob& a_job, std::size_t a_item)
-		{
-			Engine::LiveReads::Note(Engine::LiveReads::Site::FrameStartJob);
-			auto& channels = Channels::Get();
-			if (a_job.capture) {
-				auto& capture = *a_job.capture;
-				auto pinSubtree = [&](RE::NiAVObject* a_root) {
-					Engine::ForEachLive(a_root, [&](RE::NiAVObject& a_object, std::uint32_t) {
-						capture.pins.emplace_back(&a_object);
-						if (auto* geometry = a_object.AsGeometry()) {
-							const auto& data = geometry->GetGeometryRuntimeData();
-							for (RE::NiRefObject* property : { static_cast<RE::NiRefObject*>(data.shaderProperty.get()), static_cast<RE::NiRefObject*>(LayerPropertyOf(*geometry)),
-									 static_cast<RE::NiRefObject*>(data.alphaProperty.get()) })
-								if (property)
-									capture.pins.emplace_back(property);
-						}
-					});
-				};
-				if (a_item < a_job.pinNodes.size()) {
-					auto* node = a_job.pinNodes[a_item];
-					auto& keys = capture.children[node];
-					for (auto& child : Engine::Children(*node))
-						if (child) {
-							keys.push_back(child.get());
-							pinSubtree(child.get());
-						}
-					return;
-				}
-				a_item -= a_job.pinNodes.size();
-				if (a_item < a_job.pinRoots.size()) {
-					pinSubtree(a_job.pinRoots[a_item]);
-					return;
-				}
-				a_item -= a_job.pinRoots.size();
-				if (a_item == 0) {
-					// Posted latest-wins after the render thread's pushes for it, so the pass that takes it drains them too. A newer capture loses nothing.
-					channels.categoryPosted.Post(std::make_unique<std::shared_ptr<const CategoryCapture>>(a_job.capture));
-					WakeScenePass(SceneWake::Capture);
-					return;
-				}
-			}
-		}
-
-		/** @brief Runs every item, in the update's copy group. */
-		void RunFrameStartJob(FrameStartJob& a_job)
-		{
-			DCLF_ZONE("CS.DCLF.Ingest.FrameStartJob");
-			Snapshot::CopyGroup::Touch("FrameRequests::FrameStartJob");
-			for (const std::size_t items = a_job.Items(); a_job.next < items; ++a_job.next)
-				RunFrameStartItem(a_job, a_job.next);
-			a_job.running.store(false, std::memory_order_release);
-		}
-
-		/**
-		* @brief A job at the lane's sync point, where no lane writer runs. Without the simulation publication (the lane not installed) a copy
-		* group member: it starts at the group's start and ends before the engine's later writers.
-		*/
-		void DispatchFrameStartJob(FrameStartJob& a_job)
-		{
-			a_job.running.store(true, std::memory_order_release);
-			Snapshot::CopyGroup::SubmitStructure("frame-start captures", [job = &a_job] { RunFrameStartJob(*job); });
-		}
-
 		template <class Mix>
 		void MixViewRootInputs(Mix&& a_mix)
 		{
@@ -460,23 +375,6 @@ namespace DCLF::Scene
 					a_out.roots.try_emplace(root, entry);
 		}
 
-		/** @brief None applied makes everything new. */
-		void PlanCategoryPins(FrameStartJob& a_job, const CategoryCapture& a_capture, const std::deque<std::shared_ptr<const CategoryCapture>>& a_held,
-			std::uint64_t a_applied)
-		{
-			const CategoryCapture* base = nullptr;
-			for (const auto& held : a_held)
-				if (held->generation == a_applied)
-					base = held.get();
-			const bool all = !base;
-			for (auto* node : a_capture.nodes)
-				if (all || !base->nodes.contains(node))
-					a_job.pinNodes.push_back(node);
-			for (const auto& [root, entry] : a_capture.roots)
-				if (all || !base->roots.contains(root) || !base->nodes.contains(entry.category))
-					a_job.pinRoots.push_back(entry.object);
-		}
-
 		/**
 		 * @brief Pushes new parentless roots and detaches gone ones onto the tracker's stack, mirror-only. Each is read and pushed at once,
 		 * since other threads attach and detach while the copy group runs. A gone unheld root is not walked, since nothing holds it.
@@ -542,29 +440,10 @@ namespace DCLF::Scene
 				CatchUpSwitches({}, {});
 		}
 		{
-			// A job left unfinished when a load came between is dropped, since it names the old world.
-			if (frameStartJob && !frameStartJob->running.load(std::memory_order_acquire)) {
-				if (frameStartJob->next >= frameStartJob->Items())
-					frameStartJob.reset();
-				else if (loadSinceCapture)
-					frameStartJob.reset();  // an unposted capture's roots were pushed by the render thread; the forced capture follows them
-			}
-			if (frameStartJob) {
-				if (!frameStartJob->running.load(std::memory_order_acquire))
-					DispatchFrameStartJob(*frameStartJob);
-			} else {
-				frameStartJob = std::make_unique<FrameStartJob>();
-				// Forced after a detach, which can take a category node before the signature sees its cell go, or after a load.
-				const bool detached = channels.categoryDetachSeen.exchange(false, std::memory_order_acq_rel);
-				{
-					const StallProbe::SlowScope slow("dclf: category capture", nullptr, 1000);
-					CaptureCategories(std::exchange(categoryCapturePending, false) || detached);
-				}
-				if (frameStartJob->Empty())
-					frameStartJob.reset();
-				else
-					DispatchFrameStartJob(*frameStartJob);
-			}
+			// Forced after a detach, which can take a category node before the signature sees its cell go, or after a load.
+			const bool detached = channels.categoryDetachSeen.exchange(false, std::memory_order_acq_rel);
+			const StallProbe::SlowScope slow("dclf: category capture", nullptr, 1000);
+			CaptureCategories(std::exchange(categoryCapturePending, false) || detached);
 			// Free: the captures walk subtrees the lane's writers may edit, so they wait for the lane's sync point.
 			if (Simulation::Publication::Free()) {
 				if (!channels.mirrorCaptureRequests.Empty() && !g_mirrorRequestsQueued.exchange(true, std::memory_order_acq_rel))
@@ -573,7 +452,7 @@ namespace DCLF::Scene
 						CaptureMirrorRequests();
 					});
 			} else {
-				const StallProbe::SlowScope slow("dclf: mirror requests", nullptr, 1000);
+				const StallProbe::SlowScope mirrorSlow("dclf: mirror requests", nullptr, 1000);
 				CaptureMirrorRequests();
 			}
 			Diagnostics::Notify<Diagnostics::ScenePoint::MirrorProbePoint>();
@@ -701,10 +580,11 @@ namespace DCLF::Scene
 		for (auto* node : capture->nodes)
 			if (!capture->unheld.contains(node))
 				capture->held.emplace_back(node);
-		auto& job = *frameStartJob;
-		job.capture = capture;
-		PlanCategoryPins(job, *capture, categoryCapturesHeld, applied);
 		PushCategoryRoots(*capture, categoryCapture.get(), categoryMirrorRecords, categoryMirrorCaptures);
+		// Posted latest-wins after the roots' pushes, so the pass that takes it drains them too. A new category node's content comes from
+		// the mirror and its references from the attaches' pins the coordinator keeps (Coordinator::KeepRecentPins).
+		channels.categoryPosted.Post(std::make_unique<std::shared_ptr<const CategoryCapture>>(capture));
+		WakeScenePass(SceneWake::Capture);
 		categoryCapturesHeld.push_back(capture);
 		categoryCapture = std::move(capture);
 		loadSinceCapture = false;

@@ -24,15 +24,17 @@ namespace DCLF
 
 	void SceneMirror::Use(const void* a_property, const void* a_layer, const void* a_alpha, int a_delta)
 	{
-		auto adjust = [a_delta](auto& a_map, const void* a_key) {
+		auto adjust = [this, a_delta](auto& a_map, const void* a_key) {
 			if (!a_key)
 				return;
 			const auto it = a_map.find(a_key);
 			if (it == a_map.end())
 				return;
 			it->second.uses = static_cast<std::uint32_t>(static_cast<int>(it->second.uses) + a_delta);
-			if (!it->second.uses)
+			if (!it->second.uses) {
+				recordsLetGo.push_back(a_key);
 				a_map.erase(it);
+			}
 		};
 		for (const void* key : { a_property, a_layer })
 			if (const auto it = key ? properties.find(key) : properties.end(); it != properties.end() && static_cast<int>(it->second.uses) + a_delta == 0)
@@ -169,11 +171,14 @@ namespace DCLF
 		for (const auto& p : a_records.properties)
 			if (const auto it = properties.find(p.key); it != properties.end() && !it->second.uses) {
 				IndexMaterial(p.key, it->second.record.material, nullptr);
+				recordsLetGo.push_back(p.key);
 				properties.erase(it);
 			}
 		for (const auto& a : a_records.alphas)
-			if (const auto it = alphas.find(a.key); it != alphas.end() && !it->second.uses)
+			if (const auto it = alphas.find(a.key); it != alphas.end() && !it->second.uses) {
+				recordsLetGo.push_back(a.key);
 				alphas.erase(it);
+			}
 		for (std::size_t i = 0; i < a_records.nodes.size(); ++i)
 			take(nodes[a_records.nodes[i].key], a_records.nodes[i], a_prepared ? &a_prepared->nodes[i] : nullptr);
 		Diagnostics::Notify(Diagnostics::MirrorCaptureApplied{ a_records });
@@ -197,10 +202,12 @@ namespace DCLF
 					UnlinkSkin(it->second.skin, geometry);
 				geometries.erase(it);
 			}
-			nodes.erase(geometry);
+			if (nodes.erase(geometry))
+				recordsLetGo.push_back(geometry);
 		}
 		for (const void* node : a_nodes)
-			nodes.erase(node);
+			if (nodes.erase(node))
+				recordsLetGo.push_back(node);
 		Diagnostics::Notify(Diagnostics::MirrorDetached{ a_geometries, a_nodes });
 	}
 
@@ -435,6 +442,13 @@ namespace DCLF
 		properties.clear();
 		for (const auto& [material, keys] : propertiesByMaterial)
 			materialsLetGo.push_back(material);
+		for (const auto* map : { &nodes })
+			for (const auto& [key, record] : *map)
+				recordsLetGo.push_back(key);
+		for (const auto& [key, record] : properties)
+			recordsLetGo.push_back(key);
+		for (const auto& [key, record] : alphas)
+			recordsLetGo.push_back(key);
 		propertiesByMaterial.clear();
 		alphas.clear();
 		Diagnostics::Notify(Diagnostics::MirrorCleared{});

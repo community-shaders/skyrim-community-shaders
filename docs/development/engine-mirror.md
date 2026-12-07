@@ -44,7 +44,7 @@ Remaining sites, and why:
 
 - **Skin partition.** RaceMenu swaps a skin instance's partition pointer itself, with no engine writer to hook. Only partitions
   `SkinPartitionWatch` saw copied are checked, for a few seconds after the copy.
-- **Frame start job, switch catch-ups, mirror requests** (`Core/Scene/FrameView/FrameRequests.cpp`).
+- **Switch catch-ups, mirror requests** (`Core/Scene/FrameView/FrameRequests.cpp`).
   Structure jobs that run at the lane's sync point, where no lane writer runs.
 - **The sampler's live branches** (`FrameValues.cpp`): used only where there is no publication, such as on a runtime without
   the simulation lane, where the copy group's gate holds the engine instead.

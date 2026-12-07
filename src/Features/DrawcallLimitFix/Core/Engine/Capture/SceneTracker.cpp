@@ -230,8 +230,10 @@ namespace DCLF
 		event->node.reset(a_child);
 		CollectAncestors(a_child, event->ancestors);
 		event->captured = SceneCapture::CaptureAttached(*a_child);
-		// The child's parent now, or for a parentless root the node whose array took it.
-		NoteEdit(a_child, a_parent ? a_parent : a_child->parent, event->captured != nullptr, true);
+		// The child's parent now, or for a parentless root the node whose array took it. A category edit is counted after the push, so a
+		// category capture that sees it is taken after the event is on the stack, and the pass that applies the capture has the event.
+		bool categoryEdit = false;
+		NoteEdit(a_child, a_parent ? a_parent : a_child->parent, event->captured != nullptr, true, &categoryEdit);
 		if (const auto* root = watchedRoot.load(std::memory_order_acquire); root && a_child != root && Under(a_child, root))
 			SubtreeEvents().Push(SubtreeEvent{ a_child, SubtreeEvent::Kind::Attached });
 		// The held detach of this child goes with its attach, so the scene pass applies them together as a move.
@@ -253,11 +255,15 @@ namespace DCLF
 				}
 				event->next = detach.newest;
 				PushChain(detach.oldest, event, wakes);
+				if (categoryEdit)
+					CountCategoryEdit();
 				return;
 			}
 			PushChain(detach.oldest, detach.newest, 1u << static_cast<std::uint32_t>(SceneWake::Detach));
 		}
 		Push(event);
+		if (categoryEdit)
+			CountCategoryEdit();
 	}
 
 	void SceneTracker::PushDetached(RE::NiAVObject* a_child, const RE::NiAVObject* a_parent)
@@ -393,7 +399,12 @@ namespace DCLF
 		});
 	}
 
-	bool SceneTracker::NoteEdit(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, bool a_attached)
+	void SceneTracker::CountCategoryEdit()
+	{
+		categoryEdits.fetch_add(1, std::memory_order_release);
+	}
+
+	bool SceneTracker::NoteEdit(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_inWorld, bool a_attached, bool* a_categoryEdit)
 	{
 		// The simulation publication's scene family: the structure of what the edit moves, computed again on this thread.
 		ScenePublish::NoteStructure(a_child, a_parent, a_attached, a_inWorld);
@@ -406,8 +417,12 @@ namespace DCLF
 			const SetRead read;
 			if (const auto* set = categoryNodes.load(std::memory_order_seq_cst))
 				if (std::ranges::binary_search(*set, static_cast<const void*>(a_child)) ||
-					(!unheld && a_parent && std::ranges::binary_search(*set, static_cast<const void*>(a_parent))))
-					categoryEdits.fetch_add(1, std::memory_order_release);
+					(!unheld && a_parent && std::ranges::binary_search(*set, static_cast<const void*>(a_parent)))) {
+					if (a_categoryEdit)
+						*a_categoryEdit = true;
+					else
+						categoryEdits.fetch_add(1, std::memory_order_release);
+				}
 		}
 		// The copy group's captures assume nothing in the world is attached or detached while it runs. Count what breaks that.
 		if (a_inWorld && Snapshot::CopyGroup::Active()) {
