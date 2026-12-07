@@ -36,7 +36,12 @@ float ApproximateDirectOcculusion(float aoVisibility, float NdotL)
 float3 ReorientNormal(float3 u, float3 t, float3 s)
 {
 	// Build the shortest-arc quaternion
-	float4 q = float4(cross(s, t), dot(s, t) + 1) / sqrt(2 * (dot(s, t) + 1));
+	float d = dot(s, t);
+	float denom = 2.0 * (d + 1.0);
+	// s and t antiparallel: the shortest arc is undefined and the quaternion below is 0/0
+	if (denom <= EPSILON_DIVISION)
+		return u;
+	float4 q = float4(cross(s, t), d + 1.0) * rsqrt(denom);
 
 	// Rotate the normal
 	return u * (q.w * q.w - dot(q.xyz, q.xyz)) + 2 * q.xyz * dot(q.xyz, u) + 2 * q.w * cross(q.xyz, u);
@@ -48,7 +53,9 @@ float3 ReorientNormal(float3 n1, float3 n2)
 	n1 += float3(0, 0, 1);
 	n2 *= float3(-1, -1, 1);
 
-	return n1 * dot(n1, n2) / n1.z - n2;
+	// n1.z reaches zero when the base normal points straight back (z = -1)
+	float safeZ = abs(n1.z) < EPSILON_DIVISION ? (n1.z < 0.0 ? -EPSILON_DIVISION : EPSILON_DIVISION) : n1.z;
+	return n1 * dot(n1, n2) / safeZ - n2;
 }
 
 float3x3 ReconstructTBN(float3 worldPos, float3 worldNormal, float2 uv)
