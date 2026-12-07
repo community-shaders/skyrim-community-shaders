@@ -254,11 +254,11 @@ namespace DCLF::Reports
 					r.pins, r.pinned, r.live, r.refused, r.properties, r.propertiesRefused,
 					r.propertiesRefused ? " <- UNPINNED PROPERTY; first: " : "", r.firstPropertyRefused);
 				// The fade nodes the tree and fade-root owners are copied from.
-				if (r.fadeNodes || r.fadeNodesRefused || r.fadeRootsUnowned || r.fadeNodesAnswered || r.fadeNodesAnsweredNone)
-					text += fmt::format("[DCLF] fade node references (T6b3e): {} held anew from pins, {} with no pin ({} copied from a root owner, {} asked of the render "
-										"thread: {} answered, {} answered none), {} tree or fade roots left unlisted for want of one (until an answer){}{}{}\n",
-						r.fadeNodes, r.fadeNodesRefused, r.fadeNodesFromRoots, r.fadeNodesRequested, r.fadeNodesAnswered, r.fadeNodesAnsweredNone, r.fadeRootsUnowned,
-						r.fadeNodesRequested > r.fadeNodesAnswered + r.fadeNodesAnsweredNone || r.fadeNodesAnsweredNone ? " <- UNPINNED FADE NODE" : " <- OK",
+				if (r.fadeNodes || r.fadeNodesRefused || r.fadeRootsUnowned)
+					text += fmt::format("[DCLF] fade node references (T6b3e): {} held anew from pins, {} with no pin ({} copied from a root owner, {} off the geometry's "
+										"mirror chain, {} on it with no pin), {} tree or fade roots left unlisted for want of one (until a capture){}{}{}\n",
+						r.fadeNodes, r.fadeNodesRefused, r.fadeNodesFromRoots, r.fadeNodesOffChain, r.fadeNodesMissing, r.fadeRootsUnowned,
+						r.fadeNodesMissing ? " <- UNPINNED FADE NODE" : " <- OK",
 						r.fadeNodeFirst.empty() ? "" : "; first without a pin or a root owner: ", r.fadeNodeFirst);
 				r = {};
 			}

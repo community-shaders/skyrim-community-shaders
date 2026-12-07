@@ -951,7 +951,6 @@ namespace DCLF
 		void KeepResidentsAlive();
 		void NoteResidentTouched(std::uint32_t a_slot) { residentsTouched.push_back(a_slot); }
 
-		void ApplyFadeNodeAnswers();
 		void TakeCoordinatorInputs();
 		/** @brief The slot's fade node if it is a_node, else null. */
 		RE::NiPointer<RE::NiAVObject> HeldFadeNode(std::uint32_t a_slot, const void* a_node);

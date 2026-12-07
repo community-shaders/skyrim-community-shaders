@@ -37,7 +37,8 @@ namespace DCLF::Scene
 			std::uint64_t pins = 0, pinned = 0, live = 0, refused = 0;
 			std::uint64_t properties = 0, propertiesRefused = 0;  // a tracked geometry's properties held anew, and with no pin
 			std::uint64_t fadeNodes = 0, fadeNodesRefused = 0;   // their fade nodes held anew, and with no pin
-			std::uint64_t fadeNodesFromRoots = 0, fadeNodesRequested = 0, fadeNodesAnswered = 0, fadeNodesAnsweredNone = 0;
+			std::uint64_t fadeNodesFromRoots = 0;
+			std::uint64_t fadeNodesOffChain = 0, fadeNodesMissing = 0;  // with neither: off the geometry's mirror chain (none to hold), and on it (a pin missing)
 			std::uint32_t fadeNodeNamed = 0;
 			std::string fadeNodeFirst;
 			std::uint64_t fadeRootsUnowned = 0;                  // a fade root (or a component's node) left unlisted for want of its entry's reference

@@ -231,35 +231,6 @@ namespace DCLF::Scene
 		}
 	}
 
-	void Coordinator::ApplyFadeNodeAnswers()
-	{
-		auto& r = referenceStats;
-		channels.fadeNodeAnswers.Drain([&](FadeNodeAnswer&& a_answer) {
-			auto* geometry = const_cast<RE::BSGeometry*>(a_answer.geometry);
-			const auto it = tracked.find(geometry);
-			auto* entry = it != tracked.end() ? &it->second : nullptr;
-			if (entry && entry->fadeNodeRequested == a_answer.fadeNode)
-				entry->fadeNodeRequested = nullptr;
-			const auto* record = entry ? mirror.Geometry(geometry) : nullptr;
-			const auto* property = record && record->property ? mirror.Property(record->property) : nullptr;
-			if (!entry || !a_answer.node || !property || property->fadeNode != a_answer.fadeNode || entry->fadeNodeRef.get() == a_answer.fadeNode) {
-				r.fadeNodesAnsweredNone += a_answer.node ? 0 : 1;
-				HandBack(std::move(a_answer.node));
-				return;
-			}
-			++r.fadeNodesAnswered;
-			HandBack(std::move(entry->fadeNodeRef));
-			entry->fadeNodeRef = std::move(a_answer.node);
-			for (const std::uint32_t slot : { entry->slot, entry->layerSlot }) {
-				if (slot == kNoObjectSlot || slot >= tables.objects.size() || tables.objectGeometry[slot] != geometry)
-					continue;
-				ComponentsSlotWritten(slot);
-				if (IsResidentSlot(slot))
-					ComponentsResident(slot);
-			}
-		});
-	}
-
 	void Coordinator::ApplyEvents(std::shared_ptr<EventBatch> a_batch)
 	{
 		// Material captures first, since an attach names materials whose captures were pushed before it.
@@ -377,7 +348,6 @@ namespace DCLF::Scene
 		// Keys only live while their root is pending, so a freed root's address never inherits a window.
 		if (pendingSubtrees.empty())
 			subtreeRetries.clear();
-		ApplyFadeNodeAnswers();
 	}
 
 	void Coordinator::ApplyAttachDetach(const BatchIndex& a_index)

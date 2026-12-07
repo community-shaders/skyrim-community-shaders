@@ -84,22 +84,6 @@ namespace DCLF::Scene
 		ankerl::unordered_dense::set<const RE::NiAVObject*> unheld;
 	};
 
-	/**
-	 * @brief A fade node the coordinator holds no reference to, as when another instance's clone set it. The render thread checks the
-	 * property still names it, takes a reference and posts it back.
-	 */
-	struct FadeNodeRequest
-	{
-		RE::NiPointer<RE::BSGeometry> geometry;
-		const void* fadeNode = nullptr;
-	};
-	struct FadeNodeAnswer
-	{
-		const RE::BSGeometry* geometry = nullptr;  // a key
-		const void* fadeNode = nullptr;            // the requested key
-		RE::NiPointer<RE::NiAVObject> node;        // null: the property names another node now, or the geometry left the world
-	};
-
 	/** @brief Applied only where the slot still holds its key. */
 	struct PipelineConstantsPost
 	{
@@ -156,13 +140,11 @@ namespace DCLF::Scene
 		RenderGraph::Frame::EventQueue<std::unique_ptr<PipelineConstantsPost>, 256> pipelineConstantsPosted;
 		// While a load screen is up the passes run no live check.
 		std::atomic<bool> loadingSeen{ false };
-		RenderGraph::Frame::EventQueue<FadeNodeAnswer, 256> fadeNodeAnswers;
 		Retired<ScenePublication> retiredPublications;
 
 		// Coordinator -> render thread.
 		org::async::PublicationLog<PublicationDeltas> publicationLog;  // every publication's deltas, walked by the frame's start
 		RenderGraph::Frame::EventQueue<PrimaryNote> primaryNotes;
-		RenderGraph::Frame::EventQueue<FadeNodeRequest, 256> fadeNodeRequests;
 		// Tracked geometries the mirror held no record of, captured at the next frame start.
 		RenderGraph::Frame::EventQueue<RE::NiPointer<RE::NiAVObject>, 256> mirrorCaptureRequests;
 		RenderGraph::Frame::EventQueue<std::shared_ptr<SwitchCatchUp>, 64> switchCatchUps;

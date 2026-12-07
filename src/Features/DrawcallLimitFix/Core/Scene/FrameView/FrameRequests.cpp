@@ -147,13 +147,12 @@ namespace DCLF::Scene
 			std::shared_ptr<CategoryCapture> capture;
 			std::vector<RE::NiNode*> pinNodes;        // category nodes new to the coordinator's set: children's keys and subtrees
 			std::vector<RE::NiAVObject*> pinRoots;    // roots new to it: subtrees
-			std::vector<FadeNodeRequest> fadeRequests;
 
 			std::size_t next = 0;
 			std::atomic<bool> running{ false };
 
 			std::size_t CategoryItems() const { return capture ? pinNodes.size() + pinRoots.size() + 1 : 0; }
-			std::size_t Items() const { return CategoryItems() + fadeRequests.size(); }
+			std::size_t Items() const { return CategoryItems(); }
 			bool Empty() const { return !Items(); }
 		};
 		std::unique_ptr<FrameStartJob> frameStartJob;  // render thread: the job in flight or being made, null when none
@@ -198,22 +197,6 @@ namespace DCLF::Scene
 					WakeScenePass(SceneWake::Capture);
 					return;
 				}
-				a_item -= 1;
-			}
-			if (a_item < a_job.fadeRequests.size()) {
-				// The property naming the node does not keep it alive. Lifetime::FadeNodeOf gives it only on the in-world geometry's chain,
-				// where its parent owns it. Otherwise the answer is none.
-				auto& request = a_job.fadeRequests[a_item];
-				FadeNodeAnswer answer;
-				answer.geometry = request.geometry.get();
-				answer.fadeNode = request.fadeNode;
-				if (auto* geometry = request.geometry.get(); geometry && SceneCapture::InWorld(geometry))
-					if (auto* fadeNode = Engine::Lifetime::FadeNodeOf(*geometry, geometry->GetGeometryRuntimeData().shaderProperty.get()); fadeNode && fadeNode == request.fadeNode)
-						answer.node.reset(fadeNode);
-				channels.fadeNodeAnswers.Push(std::move(answer));
-				EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(request.geometry)));
-				if (a_item + 1 == a_job.fadeRequests.size())
-					WakeScenePass(SceneWake::Capture);
 			}
 		}
 
@@ -576,7 +559,6 @@ namespace DCLF::Scene
 					const StallProbe::SlowScope slow("dclf: category capture", nullptr, 1000);
 					CaptureCategories(std::exchange(categoryCapturePending, false) || detached);
 				}
-				ServeFadeNodeRequests();
 				if (frameStartJob->Empty())
 					frameStartJob.reset();
 				else
@@ -598,11 +580,6 @@ namespace DCLF::Scene
 		// Native's game half leaves the draw families' mirrors to its renders (FrameDriver::BeginFrame): their commits read them.
 		if (!t_gameHalf)
 			Extensions::ServeDrawFamilies(SceneStep());
-	}
-
-	void FrameView::ServeFadeNodeRequests()
-	{
-		channels.fadeNodeRequests.Drain([&](FadeNodeRequest&& a_request) { frameStartJob->fadeRequests.push_back(std::move(a_request)); });
 	}
 
 	void FrameView::CatchUpSwitches(std::span<RE::NiAVObject* const> a_attached, std::span<const SwitchEvent> a_switches)

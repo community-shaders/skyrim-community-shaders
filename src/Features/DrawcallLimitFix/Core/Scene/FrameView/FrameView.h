@@ -340,7 +340,6 @@ namespace DCLF::Scene
 		Channels& channels = Channels::Get();
 		void CaptureCategories(bool a_force);
 		void CaptureMirrorRequests();
-		void ServeFadeNodeRequests();
 		/** @brief Must run every frame to drain the fixed-capacity buffer. Only the observers read its contents. */
 		void DrainCapture();
 		void CaptureLightingShader();

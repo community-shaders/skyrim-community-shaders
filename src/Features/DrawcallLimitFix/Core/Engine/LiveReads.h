@@ -67,6 +67,7 @@ namespace DCLF::Engine::LiveReads
 		Palette,     // a skin's palette with no actor record and no placement palette of its size (ScenePublish::Placement::palette)
 		Shading,     // a property's shading inputs with no scene record (ScenePublish::ShadingOf)
 		Bound,       // a fade root's world bound with no node record (ScenePublish::BoundOf)
+		FadeNode,    // a fade node on the geometry's mirror chain with no pin (Coordinator::AcquireFadeNode)
 		Material,    // a joined material with no capture from its hooks after the snapshot window (Coordinator::BindJoinMaterial)
 		kCount
 	};

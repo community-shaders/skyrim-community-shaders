@@ -4,6 +4,7 @@
 #include "Internal.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/AncestorValues.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
@@ -402,24 +403,26 @@ namespace DCLF::Scene
 			++r.fadeNodesFromRoots;
 			return true;
 		}
+		// On the geometry's mirror chain, the attach that recorded the chain pinned the node: a missing pin is a coverage gap. Off it, the
+		// property names another instance's node and there is none to hold until a capture brings one.
+		const auto* geometry = a_entry.geometry.get();
+		bool ancestor = false;
+		for (const void* at = geometry ? mirror.Parent(geometry) : nullptr; at && !ancestor; at = mirror.Parent(at))
+			ancestor = at == a_node;
+		if (ancestor) {
+			++r.fadeNodesMissing;
+			Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::FadeNode, a_node);
+		} else {
+			++r.fadeNodesOffChain;
+		}
 		if (r.fadeNodeNamed < 4) {
 			++r.fadeNodeNamed;
-			const auto* geometry = a_entry.geometry.get();
 			const auto* leafRecord = geometry ? mirror.Node(geometry) : nullptr;
 			const auto* nodeRecord = mirror.Node(a_node);
-			bool ancestor = false;
-			for (const void* at = geometry ? mirror.Parent(geometry) : nullptr; at && !ancestor; at = mirror.Parent(at))
-				ancestor = at == a_node;
 			r.fadeNodeFirst += fmt::format("{}'{}' {}: fade node '{}' {} ({}{}), {} the geometry's mirror chain, wanted at {}, the batch {} pins", r.fadeNodeFirst.empty() ? "" : "; ",
 				leafRecord && leafRecord->name ? leafRecord->name : "", static_cast<const void*>(geometry), nodeRecord && nodeRecord->name ? nodeRecord->name : "", a_node,
 				!nodeRecord ? "no record" : (nodeRecord->kind & SceneCapture::kKindTree) ? "a tree node" : (nodeRecord->kind & SceneCapture::kKindFadeNode) ? "a fade node" : "another node",
 				nodeRecord && nodeRecord->userData ? ", a reference's" : "", ancestor ? "on" : "off", a_path, batchPins.empty() ? "had no" : fmt::format("had {}", batchPins.size()));
-		}
-		// Asked once per key.
-		if (a_entry.geometry && a_entry.fadeNodeRequested != a_node) {
-			a_entry.fadeNodeRequested = a_node;
-			channels.fadeNodeRequests.Push(FadeNodeRequest{ a_entry.geometry, a_node });
-			++r.fadeNodesRequested;
 		}
 		return false;
 	}

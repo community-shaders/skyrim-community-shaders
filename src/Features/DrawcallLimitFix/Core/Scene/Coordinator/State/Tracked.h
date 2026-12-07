@@ -85,7 +85,6 @@ namespace DCLF::Scene
 			RE::NiPointer<RE::NiNode> sourceRef;
 			// Fade-root owners are copied from this reference, never made from a key.
 			RE::NiPointer<RE::NiAVObject> fadeNodeRef;
-			const void* fadeNodeRequested = nullptr;  // the fade node key asked of the render thread (FadeNodeRequest), until answered
 			// Read by the commit as data.
 			std::uint8_t veto = 0;
 			// Separate from entryClass, since a face shape is both. Resolved once by the walk.
