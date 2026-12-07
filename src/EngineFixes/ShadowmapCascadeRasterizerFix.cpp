@@ -6,38 +6,36 @@ void ShadowmapRasterizerFix::Install()
 	stl::write_thunk_call<BSShadowDirectionalLight_RenderShadowmaps_RenderCascade>(REL::RelocationID(101495, 108489).address() + REL::Relocate(0xC6, 0xC6));
 
 	gRasterStates = reinterpret_cast<RasterStateArray*>(REL::RelocationID(524748, 411363).address());
-
-	numCascades = static_cast<uint>(Util::GetGameSettingValue<std::int32_t>("iNumSplits:Display", Settings.at("iNumSplits:Display")));
 }
 
-void ShadowmapRasterizerFix::BSShadowDirectionalLight_RenderShadowmaps_RenderCascade::thunk(RE::BSShadowDirectionalLight* light, void* arg1, void* arg2, uint32_t flags)
+void ShadowmapRasterizerFix::BSShadowDirectionalLight_RenderShadowmaps_RenderCascade::thunk(RE::BSShadowDirectionalLight* light, void* a_descriptor, void* arg2, uint32_t flags)
 {
-	static uint cascade = 0;
+	// The descriptor names the cascade being drawn, so a skipped cascade cannot shift the states of the rest
+	const auto index = static_cast<RE::BSShadowLight::ShadowmapDescriptor*>(a_descriptor)->shadowmapIndex;
+	const uint cascade = std::min<uint>(index, maxCascades - 1);
 
-	static bool initialized = false;
-	if (!initialized) {
-		//Backup
-		if (cascade == 0) {
-			std::memcpy(backupGameRasterStates, *gRasterStates, sizeof(RasterStateArray));
-			numCascades = std::min(numCascades, maxCascades);
-		}
-
-		//Clone
-		CloneRasterStates(gRasterStates, cascade);
-
-		initialized = cascade == numCascades - 1;
+	// Clone from the engine's own states, never from a table that already holds a cascade's bias
+	static bool backedUp = false;
+	if (!backedUp) {
+		std::memcpy(backupGameRasterStates, *gRasterStates, sizeof(RasterStateArray));
+		backedUp = true;
 	}
 
-	//Emplace
+	static bool cloned[maxCascades] = {};
+	if (!cloned[cascade]) {
+		CloneRasterStates(&backupGameRasterStates, cascade);
+		cloned[cascade] = true;
+	}
+
+	// The engine rebinds the raster state only when it is marked dirty; without the flag the
+	// previous cascade's (or the scene's) bias can stay bound
 	std::memcpy(*gRasterStates, shadowmapRasterStates[cascade], sizeof(RasterStateArray));
+	globals::game::stateUpdateFlags->set(RE::BSGraphics::DIRTY_RASTER_DEPTH_BIAS);
 
-	func(light, arg1, arg2, flags);
+	func(light, a_descriptor, arg2, flags);
 
-	//Restore
-	if (cascade == numCascades - 1)
-		std::memcpy(*gRasterStates, backupGameRasterStates, sizeof(RasterStateArray));
-
-	cascade = ++cascade < numCascades ? cascade : 0;
+	std::memcpy(*gRasterStates, backupGameRasterStates, sizeof(RasterStateArray));
+	globals::game::stateUpdateFlags->set(RE::BSGraphics::DIRTY_RASTER_DEPTH_BIAS);
 }
 
 void ShadowmapRasterizerFix::GetUpdatedRasterDesc(D3D11_RASTERIZER_DESC& outputDesc, ShadowMapRasterizerDescriptor shadowmapDesc)
