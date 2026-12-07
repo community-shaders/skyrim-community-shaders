@@ -34,6 +34,7 @@ namespace DCLF::Scene
 		std::vector<std::uint32_t> geometryEntry;
 		std::vector<std::int32_t> geometrySlot;
 		std::vector<std::uint8_t> primaryGeometry;
+		std::vector<std::shared_ptr<const EntryCutPlan>> plans;  // per entry
 		std::vector<std::uint32_t> geometryFree;
 		struct Pooled
 		{
@@ -83,9 +84,13 @@ namespace DCLF::Scene
 			std::erase_if(taken, [this](const RE::BSGeometry* a_geometry) { return geometryIndex.contains(a_geometry); });
 			return taken;
 		}
-		/** @brief a_dependents null means not a candidate. a_geometry(geometry) gives a new geometry's object slot and primary verdict. */
+		/**
+		 * @brief a_dependents null means not a candidate. a_geometry(geometry) gives a new geometry's object slot and primary verdict.
+		 * a_plan is the entry's primary-cut plan, if the table carries them.
+		 */
 		template <class Geometry>
-		void Set(const RE::NiAVObject* a_root, const std::vector<RE::BSGeometry*>* a_dependents, std::uint32_t& a_versions, Geometry&& a_geometry);
+		void Set(const RE::NiAVObject* a_root, const std::vector<RE::BSGeometry*>* a_dependents, std::uint32_t& a_versions, Geometry&& a_geometry,
+			std::shared_ptr<const EntryCutPlan> a_plan = {});
 		/** @brief Roots let go of are left in retiredRoots. */
 		std::shared_ptr<const EntrySpace> Publish(std::uint32_t& a_generation, std::uint64_t a_publication,
 			const std::function<RE::NiPointer<RE::NiAVObject>(const RE::NiAVObject*)>& a_ownedRoot);
@@ -111,7 +116,8 @@ namespace DCLF::Scene
 	};
 
 	template <class Geometry>
-	void EntrySpaceTable::Set(const RE::NiAVObject* a_root, const std::vector<RE::BSGeometry*>* a_dependents, std::uint32_t& a_versions, Geometry&& a_geometry)
+	void EntrySpaceTable::Set(const RE::NiAVObject* a_root, const std::vector<RE::BSGeometry*>* a_dependents, std::uint32_t& a_versions, Geometry&& a_geometry,
+		std::shared_ptr<const EntryCutPlan> a_plan)
 	{
 		const auto found = index.find(a_root);
 		if (!a_dependents && found == index.end())
@@ -127,6 +133,7 @@ namespace DCLF::Scene
 			nodes.push_back(nullptr);
 			version.push_back(0);
 			geometries.emplace_back();
+			plans.emplace_back();
 		}
 		// A geometry listed again at the same position keeps its index and map entry, so a rewrite moves none of them.
 		auto& list = geometries[e];
@@ -152,12 +159,14 @@ namespace DCLF::Scene
 		++entriesWritten;
 		if (!a_dependents) {
 			list.clear();
+			plans[e].reset();
 			index.erase(found);
 			nodes[e] = nullptr;
 			free.push_back(e);
 			return;
 		}
 		nodes[e] = a_root;
+		plans[e] = std::move(a_plan);
 		index.insert_or_assign(a_root, e);
 		auto& previous = setPrevious;
 		previous.swap(list);

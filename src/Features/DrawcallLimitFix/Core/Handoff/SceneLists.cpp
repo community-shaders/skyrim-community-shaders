@@ -159,7 +159,6 @@ namespace DCLF
 			return false;
 		}
 		// The cut brought up to the frame's candidates. Only entries that moved are planned again.
-		TakePlans();
 		if (const auto candidates = Scene::FrameView::Get().GetSunCandidates(); !candidates) {
 			++listStats.notCurrent;
 			return false;

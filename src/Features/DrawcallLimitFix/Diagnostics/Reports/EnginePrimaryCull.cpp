@@ -124,12 +124,12 @@ namespace DCLF::Reports
 		logger::info("[DCLF] primary exclusion: applied on {} of {} frames ({} without candidates, {} preconditions), {:.1f} entries planned again a frame as their candidates moved ({} pool gatherings); per frame {:.0f} eligible entries reached, "
 					 "{:.0f} stood in for ({:.0f} walked, {:.0f} of them in view), {:.1f} cross-fading LOD (stood in), {:.1f} not yet admitted ({:.1f} admitted); {:.0f} members in view, {:.1f} not bound yet (the engine's), "
 					 "{:.1f} bound but not in the set (the engine's), {:.1f} hidden;  {:.1f} owned geometries left out of the engine's registration; "
-					 "{:.0f} of the engine's members in view registered by it; switches: {:.1f} entries culled by the engine (stale child), {:.0f} members unselected, selection read from every switch on {} frames and from {} events' entries; render thread: prepare {:.3f} ms, after the jobs {:.3f} ms; plans on the pool: {} kicked, {} spliced, {} stale, {} refused a lease, {:.1f} entries waiting a frame",
+					 "{:.0f} of the engine's members in view registered by it; switches: {:.1f} entries culled by the engine (stale child), {:.0f} members unselected, selection read from every switch on {} frames and from {} events' entries; render thread: prepare {:.3f} ms, after the jobs {:.3f} ms; plans: {} spliced from the candidates, {} of them rejected for a node the mirror had no record of",
 			s.appliedFrames, s.frames, s.skippedStale, s.skippedPreconditions, double(s.entriesPlanned) / applied, s.compactions, s.seen / applied, s.skipped / applied, s.walked / applied, s.visibleEntries / applied,
 			s.notSettled / applied, s.notAdmitted / applied, s.admittedNow / applied, s.members / applied, s.unbound / applied,
 			s.undrawable / applied, s.hiddenSkipped / applied, s.excluded / applied,
 			s.engineMembers / applied, s.switchStale / applied, s.unselected / applied, s.liveAll, s.liveEntries, s.prepareTicks * toMs / applied, s.afterTicks * toMs / applied,
-			s.plansKicked, s.plansSpliced, s.plansStale, s.plansRefused, s.awaiting / applied);
+			s.plansSpliced, s.plansUnrecorded);
 		// The membership, registration and resident lines come from the coordinator's pass.
 		SceneListsLine();
 		CullsOffLine();

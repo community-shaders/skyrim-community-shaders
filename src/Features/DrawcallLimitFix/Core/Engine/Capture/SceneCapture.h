@@ -80,6 +80,7 @@ namespace DCLF::SceneCapture
 		const void* key = nullptr;
 		const void* parent = nullptr;
 		const void* rtti = nullptr;
+		std::uintptr_t onVisible = 0;  // the class's OnVisible (vtable slot 0x34), taken with rtti
 		std::uint16_t kind = 0;
 		std::uint32_t flags = 0;
 		const void* userData = nullptr;

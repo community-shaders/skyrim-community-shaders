@@ -186,8 +186,10 @@ namespace DCLF::SceneCapture
 	{
 		if (a_f & kParent)
 			parent = a_o.parent;
-		if (a_f & kRtti)
+		if (a_f & kRtti) {
 			rtti = a_o.rtti;
+			onVisible = a_o.onVisible;
+		}
 		if (a_f & kKind)
 			kind = a_o.kind;
 		if (a_f & kHidden)
@@ -405,6 +407,7 @@ namespace DCLF::SceneCapture
 		r.thread = ::GetCurrentThreadId();
 		r.parent = a_object.parent;
 		r.rtti = object.GetRTTI();
+		r.onVisible = (*reinterpret_cast<const std::uintptr_t* const*>(&a_object))[0x34];
 		r.flags = a_object.GetFlags().underlying();
 		r.name = a_object.name.c_str();
 		r.controllers = object.GetControllers() != nullptr;

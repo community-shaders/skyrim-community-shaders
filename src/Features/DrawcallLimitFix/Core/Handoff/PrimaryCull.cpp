@@ -240,92 +240,107 @@ namespace DCLF
 
 	namespace
 	{
-		const char* PlanNameOf(const RE::NiAVObject* a_object)
+		/** @brief A record's class name. RTTI objects are static data in their module, so reading one is not a read of the scene. */
+		const char* RttiName(const SceneCapture::NodeRecord& a_record)
 		{
-			const auto* rtti = a_object->GetRTTI();
+			const auto* rtti = static_cast<const RE::NiRTTI*>(a_record.rtti);  // lifetime-ok: static data
 			return rtti && rtti->name ? rtti->name : "no RTTI";
+		}
+
+		// PlanFromMirror's reason for a subtree the mirror does not hold whole.
+		constexpr const char* kUnrecorded = "a node without a mirror record";
+
+		bool RecordIs(const SceneCapture::NodeRecord& a_record, const char* a_name)
+		{
+			return std::strcmp(RttiName(a_record), a_name) == 0;
 		}
 	}
 
-	PrimaryCull::EntryPlan PrimaryCull::PlanEntry(const EntrySpace& a_candidates, const RE::NiAVObject* a_root, PlannedEntry& a_out) const
+	std::shared_ptr<const EntryCutPlan> PrimaryCull::PlanFromMirror(const SceneMirror& a_mirror, const RE::NiAVObject* a_root,
+		const std::function<std::pair<std::int32_t, std::uint8_t>(const RE::BSGeometry*)>& a_geometry) const
 	{
-		// Judge each node and geometry by its OnVisible slot, not its RTTI. A hidden static is left out. Any non-DCLF geometry makes the entry mixed.
+		if (!installed || !a_root)
+			return nullptr;
+		// Judge each node and geometry by its OnVisible slot, not its RTTI. A hidden static is left out. Any non-DCLF geometry makes the entry
+		// mixed. A node the mirror has no record of rejects the entry: the engine culls it until a structural event writes it again.
+		auto plan = std::make_shared<EntryCutPlan>();
+		auto& out = *plan;
 		std::vector<std::pair<const RE::NiSwitchNode*, std::int32_t>> path;
 		const char* rejected = nullptr;
-		const RE::BSGeometry* mixedBy = nullptr;
+		const SceneCapture::NodeRecord* mixedBy = nullptr;
 		std::uint32_t ours = 0, hidden = 0;
-		const auto visit = [&](const auto& a_self, const RE::NiAVObject* a_object, bool a_isRoot) -> void {
-			if (rejected || !a_object)
+		const auto visit = [&](const auto& a_self, const void* a_key, bool a_isRoot) -> void {
+			if (rejected || !a_key)
 				return;
-			const std::uintptr_t onVisible = (*reinterpret_cast<const std::uintptr_t* const*>(a_object))[0x34];
-			if (const auto* geometry = const_cast<RE::NiAVObject*>(a_object)->AsGeometry()) {
+			const auto* record = a_mirror.Node(a_key);
+			if (!record) {
+				rejected = kUnrecorded;
+				return;
+			}
+			const std::uintptr_t onVisible = record->onVisible;
+			if (record->kind & SceneCapture::kKindGeometry) {
 				const bool appends = onVisible == geometryOnVisible || onVisible == wideOnVisible.dynamic || onVisible == wideOnVisible.subIndex ||
 				                     onVisible == wideOnVisible.segmented;
 				if (!appends) {
-					rejected = PlanNameOf(a_object);
+					rejected = RttiName(*record);
 					return;
 				}
-				const auto it = a_candidates.geometries.find(geometry);
-				const std::uint8_t verdict = it != a_candidates.geometries.end() && it->second < a_candidates.primaryGeometry.size() ? a_candidates.primaryGeometry[it->second] : Eligibility::kPrimaryEngine;
+				const auto* geometry = static_cast<const RE::BSGeometry*>(a_key);  // lifetime-ok: a key, not followed
+				const auto [object, verdict] = a_geometry(geometry);
 				// A hidden static's geometry is neither. Unhiding it replans the entry.
 				if (verdict == Eligibility::kPrimaryHiddenStatic) {
 					++hidden;
 					return;
 				}
 				const bool mine = verdict == Eligibility::kPrimaryMember;
-				const auto begin = static_cast<std::uint32_t>(a_out.switchPaths.size());
-				a_out.switchPaths.insert(a_out.switchPaths.end(), path.begin(), path.end());
-				a_out.members.push_back({ geometry, !mine, begin, static_cast<std::uint32_t>(a_out.switchPaths.size()) });
-				a_out.memberObject.push_back(mine && it != a_candidates.geometries.end() && it->second < a_candidates.geometrySlot.size() ? a_candidates.geometrySlot[it->second] : -1);
+				const auto begin = static_cast<std::uint32_t>(out.switchPaths.size());
+				out.switchPaths.insert(out.switchPaths.end(), path.begin(), path.end());
+				out.members.push_back({ geometry, !mine, begin, static_cast<std::uint32_t>(out.switchPaths.size()), mine ? object : -1 });
 				ours += mine ? 1 : 0;
 				if (!mine && !mixedBy)
-					mixedBy = geometry;
+					mixedBy = record;
 				return;
 			}
-			auto* node = const_cast<RE::NiAVObject*>(a_object)->AsNode();
+			const bool node = (record->kind & SceneCapture::kKindNode) != 0;
 			if (node && !a_isRoot && onVisible == wideOnVisible.switchNode) {
-				const auto* switchNode = static_cast<const RE::NiSwitchNode*>(node);
-				a_out.switches.push_back(switchNode);
-				const auto& children = node->GetChildren();
-				for (std::uint16_t c = 0; c < children.free_idx(); ++c) {
+				const auto* switchNode = static_cast<const RE::NiSwitchNode*>(a_key);  // lifetime-ok: a key, not followed
+				out.switches.push_back(switchNode);
+				for (std::size_t c = 0; c < record->children.size(); ++c) {
 					path.emplace_back(switchNode, static_cast<std::int32_t>(c));
-					a_self(a_self, children[c].get(), false);
+					a_self(a_self, record->children[c], false);
 					path.pop_back();
 				}
 				return;
 			}
-			const bool fadeRoot = a_isRoot && (RttiIs(a_object, "BSFadeNode") || RttiIs(a_object, "BSLeafAnimNode") || RttiIs(a_object, "BSTreeNode"));
+			const bool fadeRoot = a_isRoot && (RecordIs(*record, "BSFadeNode") || RecordIs(*record, "BSLeafAnimNode") || RecordIs(*record, "BSTreeNode"));
 			const bool plain = onVisible == wideOnVisible.node || onVisible == wideOnVisible.engineNode || onVisible == wideOnVisible.multiBound ||
 			                   onVisible == wideOnVisible.billboard || onVisible == wideOnVisible.ordered;
 			if (!node || !(plain || fadeRoot)) {
-				rejected = PlanNameOf(a_object);
+				rejected = RttiName(*record);
 				return;
 			}
-			for (const auto& child : Engine::Children(*node))
-				a_self(a_self, child.get(), false);
+			for (const void* child : record->children)
+				a_self(a_self, child, false);
 		};
 		visit(visit, a_root, true);
-		return ConcludePlan(a_root, rejected, mixedBy, ours, hidden, a_out);
-	}
-
-	PrimaryCull::EntryPlan PrimaryCull::ConcludePlan(const RE::NiAVObject* a_root, const char* a_rejected, const RE::BSGeometry* a_mixedBy, std::uint32_t a_ours,
-		std::uint32_t a_hidden, PlannedEntry& a_out)
-	{
 		// Nothing of DCLF's makes it the engine's, unless it holds only hidden statics, which nobody draws until unhidden.
-		const bool empty = !a_ours && !(a_hidden && !a_mixedBy);
-		a_out.rejectReason = a_rejected ? a_rejected : empty ? "no DCLF geometry" : nullptr;
-		a_out.mixedBy = a_rejected || empty || !a_mixedBy ? std::string() :
-		                                                    fmt::format("'{}' ({})", a_mixedBy->name.c_str() ? a_mixedBy->name.c_str() : "", PlanNameOf(a_mixedBy));
-		if (a_rejected || empty) {
-			a_out.members.clear();
-			a_out.memberObject.clear();
-			a_out.switchPaths.clear();
-			a_out.switches.clear();
-			return EntryPlan::Rejected;
+		const bool empty = !ours && !(hidden && !mixedBy);
+		out.rejectReason = rejected ? rejected : empty ? "no DCLF geometry" : nullptr;
+		if (rejected || empty) {
+			out.members.clear();
+			out.switchPaths.clear();
+			out.switches.clear();
+			out.plan = static_cast<std::uint8_t>(EntryPlan::Rejected);
+			return plan;
 		}
-		return RttiIs(a_root, "BSFadeNode") ? EntryPlan::FadeRoot :
-		       RttiIs(a_root, "BSLeafAnimNode") ? EntryPlan::LeafRoot :
-		       RttiIs(a_root, "BSTreeNode") ? EntryPlan::TreeRoot : EntryPlan::Plain;
+		if (mixedBy)
+			out.mixedBy = fmt::format("{:p} ({})", mixedBy->key, RttiName(*mixedBy));
+		const auto* root = a_mirror.Node(a_root);
+		const auto kind = RecordIs(*root, "BSFadeNode") ? EntryPlan::FadeRoot :
+		                  RecordIs(*root, "BSLeafAnimNode") ? EntryPlan::LeafRoot :
+		                  RecordIs(*root, "BSTreeNode") ? EntryPlan::TreeRoot : EntryPlan::Plain;
+		out.plan = static_cast<std::uint8_t>(kind);
+		return plan;
 	}
 
 	void PrimaryCull::BeginFrameCamera()
@@ -390,7 +405,6 @@ namespace DCLF
 			return;
 		}
 		const std::int64_t start = Now();
-		TakePlans();
 		// Entries whose versions moved since the last snapshot are planned again. The rest stand.
 		const bool newSnapshot = cut.candidates != candidates;
 		std::vector<std::uint32_t> changedEntries;
@@ -417,9 +431,6 @@ namespace DCLF
 			liveStale = false;
 		}
 		cutStats.entriesPlanned += changedEntries.size();
-		// Resend entries refused a lease or queued by the list filter.
-		KickPlans();
-		cutStats.awaiting += cut.planQueue.size() + plansOutstanding;
 		standInLive = true;
 		for (const std::uint32_t e : std::exchange(walkRefresh, {}))
 			RefreshWalk(e);
@@ -459,7 +470,7 @@ namespace DCLF
 			}
 	}
 
-	void PrimaryCull::SyncCut(const std::shared_ptr<const EntrySpace>& a_candidates, std::span<const std::uint32_t> a_changed, bool a_inline)
+	void PrimaryCull::SyncCut(const std::shared_ptr<const EntrySpace>& a_candidates, std::span<const std::uint32_t> a_changed)
 	{
 		cut.candidates = a_candidates;
 		const auto& candidates = *a_candidates;
@@ -480,8 +491,6 @@ namespace DCLF
 		grow(cut.walk, std::uint8_t(0));
 		grow(cut.rejectReason, static_cast<const char*>(nullptr));
 		grow(cut.mixedBy, std::string());
-		grow(cut.awaiting, std::uint8_t(kPlanNone));
-		grow(cut.ticket, std::uint64_t(0));
 		for (const std::uint32_t e : a_changed) {
 			if (const auto* old = cut.roots[e]) {
 				if (const auto it = cut.eligible.find(old); it != cut.eligible.end() && it->second == e)
@@ -503,19 +512,14 @@ namespace DCLF
 			ownDirty.push_back(e);
 			const auto* root = e < capacity ? candidates.entryNodes[e] : nullptr;
 			cut.roots[e] = root;
-			// A plan in flight for the old entry is stale from here.
-			cut.ticket[e] = ++planTickets;
-			cut.awaiting[e] = kPlanNone;
 			if (!root)
 				continue;
-			if (!a_inline) {
-				cut.awaiting[e] = kPlanQueued;
-				cut.planQueue.push_back(e);
-				continue;
-			}
-			PlannedEntry planned;
-			planned.plan = PlanEntry(candidates, root, planned);
-			SplicePlan(e, planned);
+			// The coordinator planned the entry from its mirror as it wrote it (PlanFromMirror).
+			static const EntryCutPlan unplanned{ .plan = static_cast<std::uint8_t>(EntryPlan::Rejected), .rejectReason = "no plan" };
+			const auto* plan = e < candidates.entryPlans.size() ? candidates.entryPlans[e].get() : nullptr;
+			SplicePlan(e, plan ? *plan : unplanned);
+			++cutStats.plansSpliced;
+			cutStats.plansUnrecorded += plan && plan->rejectReason == kUnrecorded ? 1 : 0;
 		}
 		for (auto* column : { &cut.roots })
 			column->resize(capacity);
@@ -529,11 +533,8 @@ namespace DCLF
 		cut.walk.resize(capacity);
 		cut.rejectReason.resize(capacity);
 		cut.mixedBy.resize(capacity);
-		cut.awaiting.resize(capacity);
-		cut.ticket.resize(capacity);
 		std::erase_if(cut.pendingAdmission, [capacity](std::uint32_t a_e) { return a_e >= capacity; });
 		std::erase_if(walkRefresh, [capacity](std::uint32_t a_e) { return a_e >= capacity; });
-		std::erase_if(cut.planQueue, [&](std::uint32_t a_e) { return a_e >= capacity || cut.awaiting[a_e] != kPlanQueued; });
 		// Repack once garbage exceeds live members, so it costs one copy per member let go.
 		if (cutGarbage > cut.members.size() / 2)
 			CompactCut();
@@ -542,17 +543,15 @@ namespace DCLF
 			std::sort(ownDirty.begin(), ownDirty.end());
 			ownDirty.erase(std::unique(ownDirty.begin(), ownDirty.end()), ownDirty.end());
 		}
-		if (!a_inline)
-			KickPlans();
 	}
 
-	void PrimaryCull::SplicePlan(std::uint32_t a_e, PlannedEntry& a_planned)
+	void PrimaryCull::SplicePlan(std::uint32_t a_e, const EntryCutPlan& a_plan)
 	{
 		const std::uint32_t e = a_e;
 		const auto* root = cut.roots[e];
-		cut.plans[e] = a_planned.plan;
-		cut.rejectReason[e] = a_planned.rejectReason;
-		cut.mixedBy[e] = std::move(a_planned.mixedBy);
+		cut.plans[e] = static_cast<EntryPlan>(a_plan.plan);
+		cut.rejectReason[e] = a_plan.rejectReason;
+		cut.mixedBy[e] = a_plan.mixedBy;
 		cut.memberBegin[e] = cut.memberEnd[e] = static_cast<std::uint32_t>(cut.members.size());
 		cut.switchBegin[e] = cut.switchEnd[e] = static_cast<std::uint32_t>(cut.switches.size());
 		NoteFilterEntry(e);
@@ -560,17 +559,15 @@ namespace DCLF
 		if (cut.plans[e] == EntryPlan::Rejected)
 			return;
 		const auto pathBase = static_cast<std::uint32_t>(cut.switchPaths.size());
-		cut.switchPaths.insert(cut.switchPaths.end(), a_planned.switchPaths.begin(), a_planned.switchPaths.end());
-		for (auto member : a_planned.members) {
-			member.switchBegin += pathBase;
-			member.switchEnd += pathBase;
-			cut.members.push_back(member);
+		cut.switchPaths.insert(cut.switchPaths.end(), a_plan.switchPaths.begin(), a_plan.switchPaths.end());
+		cut.memberObject.resize(cut.memberBegin[e], -1);
+		for (const auto& member : a_plan.members) {
+			cut.members.push_back({ member.geometry, member.engine, member.switchBegin + pathBase, member.switchEnd + pathBase });
+			cut.memberObject.push_back(member.object);
 		}
-		cut.switches.insert(cut.switches.end(), a_planned.switches.begin(), a_planned.switches.end());
+		cut.switches.insert(cut.switches.end(), a_plan.switches.begin(), a_plan.switches.end());
 		cut.memberEnd[e] = static_cast<std::uint32_t>(cut.members.size());
 		cut.switchEnd[e] = static_cast<std::uint32_t>(cut.switches.size());
-		cut.memberObject.resize(cut.memberBegin[e], -1);
-		cut.memberObject.insert(cut.memberObject.end(), a_planned.memberObject.begin(), a_planned.memberObject.end());
 		cut.memberLive.resize(cut.members.size(), 1);
 		for (std::uint32_t m = cut.memberBegin[e]; m < cut.memberEnd[e]; ++m)
 			cut.mixed[e] |= cut.members[m].engine ? 1 : 0;
@@ -585,69 +582,6 @@ namespace DCLF
 			cut.pendingAdmission.push_back(e);
 		cut.walk[e] = 1;
 		walkRefresh.push_back(e);
-	}
-
-	void PrimaryCull::TakePlans()
-	{
-		plansReady.Drain([&](PlanBatch*&& a_batch) {
-			std::unique_ptr<PlanBatch> batch(a_batch);
-			plansOutstanding -= batch->entries.size();
-			for (auto& planned : batch->entries) {
-				const std::uint32_t e = planned.entry;
-				// The same ticket means the same root and an unchanged entry since the let-go.
-				if (e >= cut.ticket.size() || cut.ticket[e] != planned.ticket || cut.awaiting[e] != kPlanInFlight) {
-					++cutStats.plansStale;
-					continue;
-				}
-				if (!planned.planned) {
-					++cutStats.plansRefused;
-					cut.awaiting[e] = kPlanQueued;
-					cut.planQueue.push_back(e);
-					continue;
-				}
-				cut.awaiting[e] = kPlanNone;
-				SplicePlan(e, planned);
-				++cutStats.plansSpliced;
-			}
-			// The batch's snapshot is released here, on the render thread.
-		});
-	}
-
-	void PrimaryCull::KickPlans()
-	{
-		if (cut.planQueue.empty() || !cut.candidates)
-			return;
-		auto batch = std::make_unique<PlanBatch>();
-		batch->candidates = cut.candidates;
-		batch->retirement = Scene::FrameView::Get().InstalledRetirement();
-		batch->entries.reserve(cut.planQueue.size());
-		for (const std::uint32_t e : std::exchange(cut.planQueue, {})) {
-			if (e >= cut.awaiting.size() || cut.awaiting[e] != kPlanQueued)
-				continue;
-			cut.awaiting[e] = kPlanInFlight;
-			auto& planned = batch->entries.emplace_back();
-			planned.entry = e;
-			planned.ticket = cut.ticket[e];
-			planned.root = cut.roots[e];
-		}
-		if (batch->entries.empty())
-			return;
-		cutStats.plansKicked += batch->entries.size();
-		plansOutstanding += batch->entries.size();
-		// The subtree walks read engine memory: a job at the lane's sync point, or a copy group member without the simulation publication. The batch
-		// holds the installed publication's retirement node, which keeps the roots alive.
-		Snapshot::CopyGroup::SubmitStructure("CS.DCLF.CutPlans", [this, batch = batch.release()] {
-			DCLF_ZONE("CS.DCLF.CutPlans");
-			Snapshot::CopyGroup::Touch("PrimaryCull::CutPlans");
-			Engine::LiveReads::Note(Engine::LiveReads::Site::CutPlans, static_cast<std::uint32_t>(batch->entries.size()));
-			for (auto& planned : batch->entries) {
-				if (!EngineReleases::Alive(batch->candidates->publication))
-					continue;
-				planned.plan = PlanEntry(*batch->candidates, planned.root, planned);
-				planned.planned = true;
-			}
-			plansReady.Push(batch);
-		});
 	}
 
 	void PrimaryCull::CompactCut()

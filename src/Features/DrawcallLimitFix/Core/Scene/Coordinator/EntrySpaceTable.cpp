@@ -28,6 +28,7 @@ namespace DCLF::Scene
 			const std::vector<std::uint32_t>& geometryEntry;
 			const std::vector<std::int32_t>& geometrySlot;
 			const std::vector<std::uint8_t>& primaryGeometry;
+			const std::vector<std::shared_ptr<const EntryCutPlan>>& plans;
 		};
 
 		/**
@@ -43,6 +44,7 @@ namespace DCLF::Scene
 			s.entryNodes.resize(span, nullptr);
 			s.entryVersion.resize(span, 0);
 			s.entryGeometries.resize(span);
+			s.entryPlans.resize(span);
 			s.geometryNodes.resize(std::max(geometryCapacity, s.GeometryCapacity()), nullptr);
 			s.geometryEntry.resize(s.geometryNodes.size(), EntrySpace::kNone);
 			s.geometrySlot.resize(s.geometryNodes.size(), -1);
@@ -72,6 +74,7 @@ namespace DCLF::Scene
 			for (const std::uint32_t e : a_moved) {
 				s.entryVersion[e] = e < capacity ? a_rows.version[e] : 0u;
 				const auto* root = e < capacity ? a_rows.nodes[e] : nullptr;
+				s.entryPlans[e] = e < capacity ? a_rows.plans[e] : nullptr;
 				if (!root) {
 					s.entryGeometries[e].clear();
 					continue;
@@ -94,6 +97,7 @@ namespace DCLF::Scene
 			s.entryNodes.resize(capacity);
 			s.entryVersion.resize(capacity);
 			s.entryGeometries.resize(capacity);
+			s.entryPlans.resize(capacity);
 			s.geometryNodes.resize(geometryCapacity);
 			s.geometryEntry.resize(geometryCapacity);
 			s.geometrySlot.resize(geometryCapacity);
@@ -128,7 +132,7 @@ namespace DCLF::Scene
 			std::uint64_t kept = 0;
 			BringUp(a_spare,
 				CandidateRows{ a_source.entryNodes, a_source.entryVersion, a_source.entryGeometries, a_source.geometryNodes, a_source.geometryEntry, a_source.geometrySlot,
-					a_source.primaryGeometry },
+					a_source.primaryGeometry, a_source.entryPlans },
 				moved, kept);
 			a_state.log = a_source.changes ? a_source.changes->log : 0;
 			a_state.generation = a_source.generation;
@@ -151,6 +155,8 @@ namespace DCLF::Scene
 		std::fill(nodes.begin(), nodes.end(), nullptr);
 		for (auto& entry : geometries)
 			entry.clear();
+		for (auto& plan : plans)
+			plan.reset();
 		free.resize(nodes.size());
 		std::iota(free.rbegin(), free.rend(), 0u);
 		geometryIndex.clear();
@@ -214,7 +220,7 @@ namespace DCLF::Scene
 			++wholeCatchUps;
 		}
 		entriesCaughtUp += moved.size();
-		BringUp(s, CandidateRows{ nodes, version, geometries, geometryNodes, geometryEntry, geometrySlot, primaryGeometry }, moved, entriesKept);
+		BringUp(s, CandidateRows{ nodes, version, geometries, geometryNodes, geometryEntry, geometrySlot, primaryGeometry, plans }, moved, entriesKept);
 		if (owned.size() < capacity)
 			owned.resize(capacity);
 		for (const std::uint32_t e : moved) {

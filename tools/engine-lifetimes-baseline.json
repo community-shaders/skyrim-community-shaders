@@ -57,7 +57,7 @@
     "src/Features/DrawcallLimitFix/Core/Gpu/ScenePublish.cpp": 11,
     "src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp": 5,
     "src/Features/DrawcallLimitFix/Core/Handoff/PassCapture.cpp": 1,
-    "src/Features/DrawcallLimitFix/Core/Handoff/PrimaryCull.cpp": 2,
+    "src/Features/DrawcallLimitFix/Core/Handoff/PrimaryCull.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/LatePoses/LatePoseOverrides.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/Render/DrawFamilies/FamilyDecisions.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/Render/Readback/Visibility.cpp": 6,

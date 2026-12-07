@@ -39,7 +39,6 @@ namespace DCLF::Engine::LiveReads
 		MirrorRequests,    // FrameRequests: captures of objects the mirror lacks
 		CatchUpSwitches,   // FrameRequests: switch catch-ups from the world root
 		MaterialRequests,  // FrameRequests: material captures the joins asked for
-		CutPlans,          // PrimaryCull: the cut roots' subtree walks
 		kCount
 	};
 

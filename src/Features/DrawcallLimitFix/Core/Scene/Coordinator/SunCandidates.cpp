@@ -171,6 +171,11 @@ namespace DCLF::Scene
 
 	void Coordinator::UpdateSunCandidates(bool a_full)
 	{
+		// A written candidate's primary-cut plan, from the mirror. Structural events under an entry write it again (ApplyEvents).
+		const auto geometryOf = [this](const RE::BSGeometry* a_geometry) {
+			return std::pair{ FindObject(a_geometry), PrimaryVerdictOf(const_cast<RE::BSGeometry*>(a_geometry)) };
+		};
+		const auto planOf = [&](const RE::NiAVObject* a_root) { return PrimaryCull::Get().PlanFromMirror(mirror, a_root, geometryOf); };
 		bool changed = a_full;
 		if (a_full) {
 			sunTable.Reset(candidateVersions);
@@ -227,7 +232,9 @@ namespace DCLF::Scene
 				written = written || (candidate && sunEntriesForced.contains(root));
 				if (written) {
 					const auto dependents = candidate ? rootDependents.find(root) : rootDependents.end();
-					sunTable.Set(root, dependents != rootDependents.end() ? &dependents->second : nullptr, candidateVersions, [&](RE::BSGeometry* a_geometry) { return std::pair{ FindObject(a_geometry), PrimaryVerdictOf(a_geometry) }; });
+					const bool listed = dependents != rootDependents.end();
+					sunTable.Set(root, listed ? &dependents->second : nullptr, candidateVersions, [&](RE::BSGeometry* a_geometry) { return std::pair{ FindObject(a_geometry), PrimaryVerdictOf(a_geometry) }; },
+						listed ? planOf(root) : nullptr);
 				}
 			}
 			sunEntriesDirty.clear();
@@ -238,9 +245,11 @@ namespace DCLF::Scene
 				const auto it = tracked.find(const_cast<RE::BSGeometry*>(a_geometry));
 				return it != tracked.end() ? it->second.listedRoot : nullptr;
 			},
-			[this](const RE::NiAVObject* a_root) {
+			[&](const RE::NiAVObject* a_root) {
 				const auto dependents = rootDependents.find(a_root);
-				sunTable.Set(a_root, dependents != rootDependents.end() ? &dependents->second : nullptr, candidateVersions, [&](RE::BSGeometry* a_geometry) { return std::pair{ FindObject(a_geometry), PrimaryVerdictOf(a_geometry) }; });
+				const bool listed = dependents != rootDependents.end();
+				sunTable.Set(a_root, listed ? &dependents->second : nullptr, candidateVersions, [&](RE::BSGeometry* a_geometry) { return std::pair{ FindObject(a_geometry), PrimaryVerdictOf(a_geometry) }; },
+					listed ? planOf(a_root) : nullptr);
 			});
 		if (sunTable.changed || !sunCandidates)
 			sunCandidates = sunTable.Publish(sunCandidatesGeneration, publicationSequence + 1, [this](const RE::NiAVObject* a_root) { return OwnedRoot(a_root); });

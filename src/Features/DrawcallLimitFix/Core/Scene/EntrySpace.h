@@ -4,6 +4,8 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
@@ -12,6 +14,28 @@
 namespace DCLF
 {
 	struct EntrySpaceChanges;
+
+	/**
+	 * @brief An entry's primary-cut plan, made by the coordinator from its mirror's records when it writes the entry
+	 * (PrimaryCull::PlanFromMirror). PrimaryCull splices it into its cut.
+	 */
+	struct EntryCutPlan
+	{
+		/** @brief A geometry under the entry, either DCLF's or the engine's. */
+		struct Member
+		{
+			const RE::BSGeometry* geometry = nullptr;
+			bool engine = false;
+			std::uint32_t switchBegin = 0, switchEnd = 0;  // its range in switchPaths: the switches above it, each with the child on its path
+			std::int32_t object = -1;                      // DCLF's object slot, -1 for none
+		};
+		std::uint8_t plan = 0;  // a PrimaryCull::EntryPlan
+		std::vector<Member> members;
+		std::vector<std::pair<const RE::NiSwitchNode*, std::int32_t>> switchPaths;
+		std::vector<const RE::NiSwitchNode*> switches;
+		const char* rejectReason = nullptr;  // a static string
+		std::string mixedBy;                 // a mixed entry's first engine-drawn geometry, for the census
+	};
 
 	/**
 	 * @brief The entries DCLF could take out of the engine's culls. An entry is a candidate when every tracked geometry under it
@@ -40,6 +64,8 @@ namespace DCLF
 		std::vector<std::int32_t> geometrySlot;
 		// Per geometry, Eligibility::PrimaryVerdict.
 		std::vector<std::uint8_t> primaryGeometry;
+		// Per entry index, its primary-cut plan. The sun's candidates only; null elsewhere.
+		std::vector<std::shared_ptr<const EntryCutPlan>> entryPlans;
 		// Which indices moved since earlier generations. Null for a snapshot no table published.
 		std::shared_ptr<const EntrySpaceChanges> changes;
 

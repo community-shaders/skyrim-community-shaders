@@ -34,8 +34,10 @@ namespace DCLF::SceneCapture
 
 namespace DCLF
 {
+	struct EntryCutPlan;
 	struct EntrySpace;
 	struct FrameGlobals;
+	class SceneMirror;
 
 	/**
 	 * @brief Takes DCLF's objects out of the main camera's cull, and builds the scene lists without them.
@@ -115,11 +117,14 @@ namespace DCLF
 		std::uint32_t SampleMembershipWitness(const FrameGlobals& a_globals);
 		/** @brief Render thread, on install. A joined member's entry is checked for admission, a left member's entry is walked. */
 		void NoteSetChanges(const std::vector<const RE::BSGeometry*>& a_joined, const std::vector<const RE::BSGeometry*>& a_left);
+		/** @brief Brings the cut up to a_candidates. Changed entries are let go and take the plans the snapshot carries. */
+		void SyncCut(const std::shared_ptr<const EntrySpace>& a_candidates, std::span<const std::uint32_t> a_changed);
 		/**
-		 * @brief Brings the cut up to a_candidates. Changed entries are let go and planned again on DCLF's pool, or here when a_inline.
-		 * The engine culls them meanwhile.
+		 * @brief Coordinator thread, as it writes a sun candidate: the entry's plan from a walk of a_mirror's records under a_root.
+		 * a_geometry(geometry) gives a geometry's object slot and primary verdict. Null before Install. Reads no engine memory.
 		 */
-		void SyncCut(const std::shared_ptr<const EntrySpace>& a_candidates, std::span<const std::uint32_t> a_changed, bool a_inline = false);
+		std::shared_ptr<const EntryCutPlan> PlanFromMirror(const SceneMirror& a_mirror, const RE::NiAVObject* a_root,
+			const std::function<std::pair<std::int32_t, std::uint8_t>(const RE::BSGeometry*)>& a_geometry) const;
 		/** @brief Repacks the member and switch pools without the let-go ranges. */
 		void CompactCut();
 		std::size_t cutGarbage = 0;  // members of let-go ranges still in the pool
@@ -154,8 +159,8 @@ namespace DCLF
 			std::uint64_t unselected = 0;
 			std::uint64_t liveAll = 0;
 			std::uint64_t liveEntries = 0;
-			// Pool plans kicked, spliced, stale and refused, plus entries waiting summed over frames.
-			std::uint64_t plansKicked = 0, plansSpliced = 0, plansStale = 0, plansRefused = 0, awaiting = 0;
+			// Plans spliced into the cut, and those of them rejected for a node the mirror had no record of.
+			std::uint64_t plansSpliced = 0, plansUnrecorded = 0;
 			std::int64_t prepareTicks = 0, afterTicks = 0;
 		};
 		CutCounters TakeCutCounters() { return std::exchange(cutStats, {}); }
@@ -375,7 +380,7 @@ namespace DCLF
 		// Native: no engine cull runs and the engine-drawn parts are not drawn, so a mixed entry is stood in like a whole one.
 		bool mixedStoodIn = false;
 
-		/** @brief Per candidate entry, from the snapshot and a walk of its subtree. */
+		/** @brief Per candidate entry, from the snapshot's plan (PlanFromMirror). */
 		enum class EntryPlan : std::uint8_t
 		{
 			Plain,  // no node under it needs OnVisible
@@ -384,18 +389,8 @@ namespace DCLF
 			TreeRoot,  // a BSTreeNode: height test, leaf node update and LOD fix-up
 			Rejected,
 		};
-		struct PlannedEntry;
-		/** @brief Plans an entry from a walk of its subtree. Any thread. Reads nothing of the cut. */
-		EntryPlan PlanEntry(const EntrySpace& a_candidates, const RE::NiAVObject* a_root, PlannedEntry& a_out) const;
-		/** @brief PlanEntry's verdict from its walk's tallies. */
-		static EntryPlan ConcludePlan(const RE::NiAVObject* a_root, const char* a_rejected, const RE::BSGeometry* a_mixedBy, std::uint32_t a_ours,
-			std::uint32_t a_hidden, PlannedEntry& a_out);
-		/** @brief Render thread. Puts a pool-made plan into the cut. */
-		void SplicePlan(std::uint32_t a_e, PlannedEntry& a_planned);
-		/** @brief Render thread, before the cut is read. Splices in the pool's plans that are still current. */
-		void TakePlans();
-		/** @brief Render thread. Sends the queued entries to the pool as one task, a lease per entry. */
-		void KickPlans();
+		/** @brief Render thread. Puts a snapshot's plan into the cut. */
+		void SplicePlan(std::uint32_t a_e, const EntryCutPlan& a_plan);
 		std::uintptr_t geometryOnVisible = 0;  // vtable slot 0x34, read from BSTriShape's vtable
 		/**
 		 * @brief OnVisibles (slot 0x34) whose cull side effects DCLF makes itself or does not need, read from vtables at Install.
@@ -452,45 +447,10 @@ namespace DCLF
 			// A root whose members changed is admitted again only once the new ones are drawn.
 			ankerl::unordered_dense::map<const RE::NiAVObject*, std::uint64_t> admittedRoots;
 			std::vector<std::uint32_t> pendingAdmission;
-			// Per entry index, whether it waits for a pool plan. It counts as Rejected meanwhile, so the engine culls it.
-			std::vector<std::uint8_t> awaiting;
-			std::vector<std::uint64_t> ticket;
-			std::vector<std::uint32_t> planQueue;
 			std::array<const RE::NiCullingProcess*, 16> processes{};
 			std::uint32_t processCount = 0;
 		};
 		Cut cut;
-		enum : std::uint8_t
-		{
-			kPlanNone,
-			kPlanQueued,
-			kPlanInFlight,
-		};
-		/** @brief One entry's plan as the pool made it. */
-		struct PlannedEntry
-		{
-			std::uint32_t entry = 0;
-			std::uint64_t ticket = 0;
-			const RE::NiAVObject* root = nullptr;
-			bool planned = false;  // false if the lease was refused, so queued again
-			EntryPlan plan = EntryPlan::Rejected;
-			std::vector<Cut::Member> members;
-			std::vector<std::pair<const RE::NiSwitchNode*, std::int32_t>> switchPaths;
-			std::vector<const RE::NiSwitchNode*> switches;
-			std::vector<std::int32_t> memberObject;
-			const char* rejectReason = nullptr;
-			std::string mixedBy;
-		};
-		/** @brief A kick's plans and the snapshot they were made against, which keeps their roots alive. */
-		struct PlanBatch
-		{
-			std::shared_ptr<const EntrySpace> candidates;
-			std::shared_ptr<const void> retirement;  // keeps the roots alive until taken
-			std::vector<PlannedEntry> entries;
-		};
-		RenderGraph::Frame::EventQueue<PlanBatch*, 64> plansReady;
-		std::uint64_t planTickets = 0;  // never reused
-		std::size_t plansOutstanding = 0;
 		std::atomic<bool> frameLive{ false };  // set before the list jobs when the cut applies, cleared after them
 		bool gpuSunFrame = false;
 

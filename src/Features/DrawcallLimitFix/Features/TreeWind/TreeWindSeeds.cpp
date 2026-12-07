@@ -48,6 +48,8 @@ namespace DCLF::Features::TreeWind
 			std::memcpy(a_out.position, bytes + 0xA0, sizeof(a_out.position));
 			a_out.leafFrequency = SeedNodeFloat(node, 0x160);
 			a_out.timer = SeedNodeFloat(node, 0x164);
+			// The engine's SetupGeometry writes +0x168 on the render thread when it draws the tree itself. An aligned float under a held
+			// node: a read racing it gets the old value or the new.
 			a_out.previousTimer = SeedNodeFloat(node, 0x168);
 			a_out.amplitude = SeedNodeFloat(node, 0x15c);
 			// The manager advances a node only in its near loop, when its model (+0xF8, then +0x40) has bones (+0xB8). Other nodes keep their
