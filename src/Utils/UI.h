@@ -407,16 +407,19 @@ namespace Util
 		return g_activeDefaultsScopes > 0;
 	}
 
-	/** @brief While active, shows a default-constructed copy in place of the saved settings until the scope ends. */
+	/**
+	 * @brief While active, shows a default-constructed copy in place of the saved settings until the scope ends.
+	 * @param a_mutex Held during each swap, for settings that other threads read under it.
+	 */
 	template <class Settings>
 	class DefaultsWhileActive
 	{
 	public:
-		DefaultsWhileActive(Settings& a_settings, bool a_active) :
-			m_settings(a_settings), m_active(a_active)
+		DefaultsWhileActive(Settings& a_settings, bool a_active, std::mutex* a_mutex = nullptr) :
+			m_settings(a_settings), m_mutex(a_mutex), m_active(a_active)
 		{
 			if (m_active) {
-				std::swap(m_settings, m_saved);
+				Swap();
 				++g_activeDefaultsScopes;
 			}
 		}
@@ -424,7 +427,7 @@ namespace Util
 		{
 			if (m_active) {
 				--g_activeDefaultsScopes;
-				std::swap(m_settings, m_saved);
+				Swap();
 			}
 		}
 
@@ -432,8 +435,17 @@ namespace Util
 		DefaultsWhileActive& operator=(const DefaultsWhileActive&) = delete;
 
 	private:
+		void Swap()
+		{
+			std::unique_lock<std::mutex> lock;
+			if (m_mutex)
+				lock = std::unique_lock(*m_mutex);
+			std::swap(m_settings, m_saved);
+		}
+
 		Settings& m_settings;
 		Settings m_saved{};
+		std::mutex* m_mutex;
 		bool m_active;
 	};
 
