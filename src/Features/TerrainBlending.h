@@ -122,6 +122,13 @@ public:
 	void BlendPrepassDepths();
 
 	/**
+	 * @brief Runs the main depth pass with Terrain Blending's work around it: the blended depth named in the depth table, the terrain
+	 * depth reset, then the blend (the DepthDone anchor). Main::RenderDepth's hook calls it with the engine's function; native's
+	 * RenderDepth driver calls it with its own, since the call site's hooks do not reach the engine function there. Render thread.
+	 */
+	void AroundDepthPass(void (*a_render)(bool, bool), bool a1, bool a2);
+
+	/**
 	 * @brief The blended depth's view the depth table and D3D11 readers get (a_16bit: the R16 one): the graph texture's export on
 	 * the ORG path, else the D3D11 texture's. Null before either exists.
 	 */

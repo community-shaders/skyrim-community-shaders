@@ -13,6 +13,7 @@
 #include "Features/DrawcallLimitFix/Features/FirstPerson/FirstPerson.h"
 #include "Features/DrawcallLimitFix/Features/ShadowMask/ShadowMask.h"
 #include "Features/DrawcallLimitFix/Features/Sky/Sky.h"
+#include "Features/TerrainBlending.h"
 #include "RenderGraph/Engine/Native/EngineAccess.h"
 #include "RenderGraph/Engine/Native/RenderScene.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
@@ -27,30 +28,49 @@
 
 namespace RenderGraph::Engine::Native
 {
+	namespace
+	{
+		void DrawDepthPass(bool a_firstPerson, bool a_controlDriven);
+	}
+
 	void RenderDepth(bool a_firstPerson, bool a_controlDriven)
 	{
-		ZoneScopedN("CS.Native.RenderDepth");
-		globals::state->BeginPerfEvent("Depth");
-		const WorldPass::RenderDepthScope depthPass;
-		static Access::UntakenLog untaken("[ORG native] RenderDepth: the skeleton did not take the depth pass's clear or copy; it is not made");
-		// SetCurrentDepthStencilTarget(kMAIN, SRTM_CLEAR): the depth and stencil clear, which the Z-prepass epoch hosts.
-		untaken(Skeleton::ClearDepth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL), "the main depth's clear");
-		// StartAccumulating(world camera, depth accumulator, 0x21), ClearItemsList and RenderFirstPersonView_End are not called: nothing
-		// registers into the depth accumulator in native, so its pre-resolve draws nothing. Then DCLF's point after the world's depth draws.
-		globals::features::drawcallLimitFix.DepthPassDrawn();
-		// The focus targets' stencil marks (one StartAccumulating per focus target, stencil reference index + 1) come from DCLF's depth
-		// epoch, committed at the point above: its focus mark views redraw each target's members with stencil index + 1.
-		// The first-person block: its cull, camera and node shift and draw are not made (DCLF draws first person). Its draw point remains.
-		if (a_firstPerson) {
-			auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton());
-			if (auto* root = player ? player->Get3D(true) : nullptr; root && root->AsNode())
-				DCLF::Features::FirstPerson::DepthDrawPoint(a_controlDriven);
+		// Terrain Blending hooks the same call site as DCLF, whose hook calls this in the engine function's place, so its hook never
+		// runs here. Its work goes around the pass: without its blend, its blended depth (which features read as the scene's depth)
+		// keeps an old frame.
+		if (globals::features::terrainBlending.loaded)
+			globals::features::terrainBlending.AroundDepthPass(&DrawDepthPass, a_firstPerson, a_controlDriven);
+		else
+			DrawDepthPass(a_firstPerson, a_controlDriven);
+	}
+
+	namespace
+	{
+		void DrawDepthPass(bool a_firstPerson, bool a_controlDriven)
+		{
+			ZoneScopedN("CS.Native.RenderDepth");
+			globals::state->BeginPerfEvent("Depth");
+			const WorldPass::RenderDepthScope depthPass;
+			static Access::UntakenLog untaken("[ORG native] RenderDepth: the skeleton did not take the depth pass's clear or copy; it is not made");
+			// SetCurrentDepthStencilTarget(kMAIN, SRTM_CLEAR): the depth and stencil clear, which the Z-prepass epoch hosts.
+			untaken(Skeleton::ClearDepth(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL), "the main depth's clear");
+			// StartAccumulating(world camera, depth accumulator, 0x21), ClearItemsList and RenderFirstPersonView_End are not called: nothing
+			// registers into the depth accumulator in native, so its pre-resolve draws nothing. Then DCLF's point after the world's depth draws.
+			globals::features::drawcallLimitFix.DepthPassDrawn();
+			// The focus targets' stencil marks (one StartAccumulating per focus target, stencil reference index + 1) come from DCLF's depth
+			// epoch, committed at the point above: its focus mark views redraw each target's members with stencil index + 1.
+			// The first-person block: its cull, camera and node shift and draw are not made (DCLF draws first person). Its draw point remains.
+			if (a_firstPerson) {
+				auto* player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton());
+				if (auto* root = player ? player->Get3D(true) : nullptr; root && root->AsNode())
+					DCLF::Features::FirstPerson::DepthDrawPoint(a_controlDriven);
+			}
+			// CopyResource(kPOST_ZPREPASS_COPY, the main depth).
+			untaken(Skeleton::CopyDepthPassDepth(), "the depth copy");
+			// The shadow state RenderDepth leaves (the main depth bound, its viewport, no colour target, the depth and raster modes) is not
+			// written: nothing after reads it in native (the masks, the precipitation and RenderWorld set their own or read CS's frame).
+			globals::state->EndPerfEvent();
 		}
-		// CopyResource(kPOST_ZPREPASS_COPY, the main depth).
-		untaken(Skeleton::CopyDepthPassDepth(), "the depth copy");
-		// The shadow state RenderDepth leaves (the main depth bound, its viewport, no colour target, the depth and raster modes) is not
-		// written: nothing after reads it in native (the masks, the precipitation and RenderWorld set their own or read CS's frame).
-		globals::state->EndPerfEvent();
 	}
 
 	void RenderShadowMasks()

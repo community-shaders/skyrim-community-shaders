@@ -375,8 +375,17 @@ void TerrainBlending::ClearShaderCache()
 void TerrainBlending::Hooks::Main_RenderDepth::thunk(bool a1, bool a2)
 {
 	ZoneScopedS(8);
+	// Native's RenderDepth driver runs the work around its own depth pass.
+	if (RenderGraph::Engine::Native::Active()) {
+		func(a1, a2);
+		return;
+	}
+	globals::features::terrainBlending.AroundDepthPass(func.get(), a1, a2);
+}
 
-	auto& singleton = globals::features::terrainBlending;
+void TerrainBlending::AroundDepthPass(void (*a_render)(bool, bool), bool a1, bool a2)
+{
+	auto& singleton = *this;
 	auto shaderCache = globals::shaderCache;
 	auto renderer = CS_ENGINE_READ(Renderer, CapturePoint, globals::game::renderer);
 
@@ -404,7 +413,7 @@ void TerrainBlending::Hooks::Main_RenderDepth::thunk(bool a1, bool a2)
 
 		{
 			ZoneScopedN("Terrain Depth - Game Render");
-			func(a1, a2);
+			a_render(a1, a2);
 		}
 
 		singleton.renderDepth = false;
@@ -423,7 +432,7 @@ void TerrainBlending::Hooks::Main_RenderDepth::thunk(bool a1, bool a2)
 
 		{
 			ZoneScopedN("Terrain Depth - Game Render");
-			func(a1, a2);
+			a_render(a1, a2);
 		}
 	}
 }
