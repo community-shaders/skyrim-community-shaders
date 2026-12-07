@@ -356,6 +356,25 @@ namespace DCLF::SceneCapture
 	 */
 	std::uint64_t NextSequence();
 
+	/**
+	 * @brief Open from before a hook takes its numbers (a capture, a material's capture) until after it pushes its event, so
+	 * SequenceFloor stays at or below every number the hook takes. Nests on a thread.
+	 */
+	class SequenceHold
+	{
+	public:
+		SequenceHold() noexcept;
+		~SequenceHold();
+		SequenceHold(const SequenceHold&) = delete;
+		SequenceHold& operator=(const SequenceHold&) = delete;
+	};
+
+	/**
+	 * @brief Every capture or event numbered below it was pushed before this call: no SequenceHold open then held a lower number. A
+	 * reader that collects after the call has every such event. Any thread.
+	 */
+	std::uint64_t SequenceFloor();
+
 	NodeRecord CaptureNode(const RE::NiAVObject& a_object);
 	/** @brief Only a_fields of a node, for a hook's update. A fade field needs a BSFadeNode. */
 	NodeRecord CaptureNodeFields(const RE::NiAVObject& a_object, std::uint32_t a_fields);

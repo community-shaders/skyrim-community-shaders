@@ -538,14 +538,12 @@ namespace DCLF::Scene
 		auto materialIt = materialIndex.find(std::pair{ material, descriptors.pass });
 		if (materialIt == materialIndex.end()) {
 			a_timer.Add(BuildPart::Dedup);
-			// The capture comes from the material's hooks: an in-world attach, a swap or a write. Without one the join waits, native
-			// meanwhile. A wait past the snapshot window is a coverage gap.
+			// The capture comes from the material's hooks: an in-world attach, a swap or a write, each pushed before the event that names
+			// the material and drained before the batch's events. A join that finds none is a coverage gap. It waits, native meanwhile.
 			auto& ms = materialSnapshotStats;
 			const auto held = materialSnapshots.find(material);
 			if (held == materialSnapshots.end() || !held->second.held) {
-				const auto [wait, first] = materialWaiting.try_emplace(material, sceneFrame);
-				if (!first && wait->second != kMaterialMissNoted && sceneFrame - wait->second > kMaterialSnapshotFrames) {
-					wait->second = kMaterialMissNoted;
+				if (materialMissNoted.insert(material).second) {
 					++ms.missing;
 					Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Material, material);
 				}
@@ -554,7 +552,6 @@ namespace DCLF::Scene
 				derived.valid = false;
 				return false;
 			}
-			held->second.frame = sceneFrame;
 			const MaterialEvaluation* evaluation = nullptr;
 			std::optional<MaterialEvaluation> here;
 			if (const auto prepared = joinMaterialPrepared.find(std::pair{ material, descriptors.pass }); prepared != joinMaterialPrepared.end()) {

@@ -449,13 +449,15 @@ namespace DCLF::Scene
 			if (IsPre(a_event))
 				a_scratch[0] = reinterpret_cast<std::uintptr_t>(property->material);
 			else if (reinterpret_cast<std::uintptr_t>(property->material) != a_scratch[0]) {
+				// The new material's capture first, so it is drained before the update that names it is applied. The hold keeps it until
+				// that update is pushed.
+				const SceneCapture::SequenceHold hold;
+				if (netimmerse_cast<const RE::BSLightingShaderProperty*>(property) || Extensions::PortOn(Extensions::PortOfRtti(property->GetRTTI())))
+					MaterialPort::PushCaptureOf(*property, property->material);
 				ScenePublish::PublishShading(property);
 				PushProperty(property);
 				PushPropertyUpdate(property, SceneCapture::PropertyRecord::kMaterial | SceneCapture::PropertyRecord::kMaterialAlpha |
 												 SceneCapture::PropertyRecord::kMaterialOther);
-				// The new material's capture, taken here where the swap is written, so a join of it never asks for one.
-				if (netimmerse_cast<const RE::BSLightingShaderProperty*>(property) || Extensions::PortOn(Extensions::PortOfRtti(property->GetRTTI())))
-					MaterialPort::PushCaptureOf(*property, property->material);
 			}
 		}
 

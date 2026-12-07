@@ -485,6 +485,7 @@ namespace DCLF::Scene
 		{
 			const auto& currentRoots = a_capture.roots;
 			auto& tracker = SceneTracker::Get();
+			const SceneCapture::SequenceHold hold;  // until the captures' pushes
 			std::vector<const void*> roots;
 			roots.reserve(currentRoots.size());
 			for (const auto& [root, entry] : currentRoots)
@@ -721,6 +722,7 @@ namespace DCLF::Scene
 		DCLF_ZONE("CS.DCLF.Ingest.MirrorRequests");
 		Engine::LiveReads::Note(Engine::LiveReads::Site::MirrorRequests, static_cast<std::uint32_t>(requests.size()));
 		auto& tracker = SceneTracker::Get();
+		const SceneCapture::SequenceHold hold;  // until the captures' pushes
 		ankerl::unordered_dense::set<const RE::NiAVObject*> captured;
 		for (const auto& object : requests) {  // a geometry, or (AddSubtree) a subtree's root
 			if (!object)

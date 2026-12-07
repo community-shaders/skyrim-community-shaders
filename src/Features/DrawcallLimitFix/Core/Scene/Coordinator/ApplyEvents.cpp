@@ -64,6 +64,7 @@ namespace DCLF::Scene
 		auto batch = std::make_shared<EventBatch>();
 		// A throw hands the batch and its engine references to the render thread, never destroys it here.
 		BatchUnwindGuard unwindGuard(*this, batch);
+		batch->floor = SceneCapture::SequenceFloor();
 		// Their writers push the mirror update first, so it is always in this batch or an earlier one.
 		DrainChannels(Api::ChannelApply::BeforeStructural, batch->channelKeys);
 		// Only pointer moves here, in push order.
@@ -145,7 +146,9 @@ namespace DCLF::Scene
 		MaterialPort::captures.Drain([&](std::unique_ptr<MaterialPort::HeldSnapshot>&& a_held) {
 			++s.captured;
 			const RE::BSShaderMaterial* material = a_held->reference;
-			materialWaiting.erase(material);
+			materialMissNoted.erase(material);
+			if (!mirror.MaterialInUse(material))
+				materialsUnnamed.insert(material);
 			auto& entry = materialSnapshots[a_held->reference];
 			if (entry.held && entry.held->sequence > a_held->sequence) {
 				++s.stale;
@@ -181,7 +184,6 @@ namespace DCLF::Scene
 				HandBackHeld(std::move(entry.held));
 			}
 			entry.held = std::move(a_held);
-			entry.frame = sceneFrame;
 			if (change != MaterialPort::SnapshotChange::Fields) {
 				++s.deduped;
 				if (change == MaterialPort::SnapshotChange::Transforms) {
@@ -216,18 +218,29 @@ namespace DCLF::Scene
 				propertyChanged.push_back(key);
 				MaterialWrites::NoteShading(static_cast<const RE::BSShaderProperty*>(key));
 			}
-		// Once a frame, since a later pass of the same frame would find nothing older.
-		if (std::exchange(materialSnapshotsAgedFrame, sceneFrame) == sceneFrame)
-			return;
-		for (auto it = materialSnapshots.begin(); it != materialSnapshots.end();) {
-			// A material a mirror property names stays held, so a join of it never waits for a capture.
-			if (sceneFrame - it->second.frame > kMaterialSnapshotFrames && !mirror.MaterialInUse(it->first)) {
-				++s.aged;
-				HandBackHeld(std::move(it->second.held));
-				it = materialSnapshots.erase(it);
-			} else {
-				++it;
+	}
+
+	void Coordinator::LetGoUnnamedMaterials(std::uint64_t a_floor)
+	{
+		// A capture is held while a mirror property names its material. One no property names yet is kept until every event numbered
+		// before it is applied (a_floor), since such an event can name the material and bring an older capture.
+		auto& s = materialSnapshotStats;
+		for (const void* material : mirror.TakeMaterialsLetGo())
+			materialsUnnamed.insert(static_cast<const RE::BSShaderMaterial*>(material));  // lifetime-ok: a key
+		for (auto it = materialsUnnamed.begin(); it != materialsUnnamed.end();) {
+			const auto held = materialSnapshots.find(*it);
+			if (held == materialSnapshots.end() || mirror.MaterialInUse(*it)) {
+				it = materialsUnnamed.erase(it);
+				continue;
 			}
+			if (held->second.held && held->second.held->sequence >= a_floor) {
+				++it;
+				continue;
+			}
+			++s.aged;
+			HandBackHeld(std::move(held->second.held));
+			materialSnapshots.erase(held);
+			it = materialsUnnamed.erase(it);
 		}
 	}
 
@@ -280,6 +293,7 @@ namespace DCLF::Scene
 			unpublishedNs = batch->oldestNs;
 			unpublishedFrame = batch->oldestFrame;
 		}
+		LetGoUnnamedMaterials(batch->floor);
 		// Its events hold detached subtrees a published table may still name, so it is retired through the chain.
 		if (batch->head || !batch->switches.empty()) {
 			// Its events' references go to the batch's references, in their order, and each event becomes its own owner, so the retire

@@ -7,16 +7,15 @@ namespace DCLF::Scene
 {
 	struct CoordinatorMaterials
 	{
-		/** @brief The newest capture per material, let go after kMaterialSnapshotFrames unused frames once no mirror property names it. */
+		/** @brief The newest capture per material, held while a mirror property names it (LetGoUnnamedMaterials). */
 		struct HeldMaterial
 		{
 			std::unique_ptr<MaterialPort::HeldSnapshot> held;
-			std::uint32_t frame = 0;  // taken or used
 			bool listed = false;      // on materialsCaptured since the last RewriteCapturedMaterials (each material once)
 		};
-		static constexpr std::uint32_t kMaterialSnapshotFrames = 8;
 		ankerl::unordered_dense::map<const RE::BSShaderMaterial*, HeldMaterial> materialSnapshots;
-		std::uint32_t materialSnapshotsAgedFrame = ~0u;  // the frame the held snapshots were last aged (once a frame, not a pass)
+		// Held captures of materials no mirror property names, let go once every event numbered before them is applied.
+		ankerl::unordered_dense::set<const RE::BSShaderMaterial*> materialsUnnamed;
 		struct MaterialSnapshotStats
 		{
 			std::uint64_t captured = 0, replaced = 0, stale = 0, aged = 0, made = 0, uncovered = 0, missing = 0;
@@ -89,8 +88,7 @@ namespace DCLF::Scene
 						  appliedPooled = 0;
 		} materialRecordStats;
 		std::uint32_t materialReportWindow = ~0u;  // the report window (sceneFrame / Reports::Interval()) the material lines last printed in
-		// Joined materials with no capture yet, by the scene frame the first join waited (kMaterialMissNoted once counted as a miss).
-		ankerl::unordered_dense::map<const RE::BSShaderMaterial*, std::uint32_t> materialWaiting;
-		static constexpr std::uint32_t kMaterialMissNoted = ~0u;
+		// Joined materials found with no capture, each counted once as a miss until a capture arrives.
+		ankerl::unordered_dense::set<const RE::BSShaderMaterial*> materialMissNoted;
 	};
 }

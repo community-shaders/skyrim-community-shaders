@@ -128,9 +128,8 @@ namespace DCLF::Scene
 			if (dependents == materialDependents.end())
 				return;  // no slot holds it: a join makes its record from the capture
 			if (held == materialSnapshots.end() || !held->second.held)
-				return;  // let go: no slot has used it for kMaterialSnapshotFrames, and its next capture comes with its next write
+				return;  // let go: no mirror property names it, and the slot goes with its geometry
 			const auto& snapshot = held->second.held->snapshot;
-			held->second.frame = sceneFrame;
 			for (const std::uint32_t slot : dependents->second)
 				if (slot < tables.materials.size() && tables.materialSlots.Alive(slot) && tables.materialSlotKey[slot].first == a_material)
 					items.push_back({ a_material, &snapshot, slot });

@@ -740,6 +740,7 @@ namespace DCLF
 		void CheckObjectSlots(bool a_resolveBuffers);
 
 		void DrainMaterialCaptures();
+		void LetGoUnnamedMaterials(std::uint64_t a_floor);
 		/** @brief Released through the retire queue, on the main thread. */
 		void HandBackHeld(std::unique_ptr<MaterialPort::HeldSnapshot>&& a_held);
 		/**

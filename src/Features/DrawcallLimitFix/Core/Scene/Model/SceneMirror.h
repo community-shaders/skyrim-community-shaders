@@ -61,6 +61,8 @@ namespace DCLF
 		std::vector<const void*> PropertiesOfMaterial(const void* a_material) const;
 		/** @brief Whether a mirror property names a_material. */
 		bool MaterialInUse(const void* a_material) const { return propertiesByMaterial.contains(a_material); }
+		/** @brief The materials whose last naming property went since the last call (detach, swap, eviction or Clear). */
+		std::vector<const void*> TakeMaterialsLetGo() { return std::exchange(materialsLetGo, {}); }
 		/** @brief Returns a copy, since an update may change the set. */
 		std::vector<const void*> GeometriesOfSkin(const void* a_skin) const;
 		struct Work
@@ -137,6 +139,7 @@ namespace DCLF
 		void UnlinkSkin(const void* a_skin, const void* a_key);
 		// A material's capture finds the properties that cache its alpha through this.
 		ankerl::unordered_dense::map<const void*, std::vector<const void*>> propertiesByMaterial;
+		std::vector<const void*> materialsLetGo;
 		void IndexMaterial(const void* a_property, const void* a_before, const void* a_after);
 		// The last two batches' updates, replayed onto captures numbered before them. Each entry links to the previous one of its key.
 		// A capture numbered at or after recentNewest replays nothing.

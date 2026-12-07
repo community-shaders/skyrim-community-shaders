@@ -23,6 +23,7 @@
 #include <atomic>
 #include <bit>
 #include <mutex>
+#include <set>
 #include <unordered_map>
 #include <chrono>
 #include <cstring>
@@ -891,6 +892,65 @@ namespace DCLF::SceneCapture
 	std::uint64_t NextSequence()
 	{
 		return sequence.fetch_add(1, std::memory_order_acq_rel) + 1;
+	}
+
+	namespace
+	{
+		// By thread, the number its open SequenceHold started at, or 0. A thread past the slots uses the overflow set.
+		constexpr std::uint32_t kHoldSlots = 512;
+		std::array<std::atomic<std::uint64_t>, kHoldSlots> g_holds{};
+		std::atomic<std::uint32_t> g_holdSlotsUsed{ 0 };
+		std::mutex g_holdOverflowLock;
+		std::multiset<std::uint64_t> g_holdOverflow;
+		thread_local std::uint32_t t_holdSlot = ~0u;
+		thread_local std::uint32_t t_holdDepth = 0;
+		thread_local std::uint64_t t_holdValue = 0;
+	}
+
+	SequenceHold::SequenceHold() noexcept
+	{
+		if (t_holdDepth++)
+			return;
+		// The next number this thread can take. Stored before it takes one, so a floor read after the store sees it, and one read before
+		// it read the counter before any number the hook takes.
+		t_holdValue = sequence.load(std::memory_order_seq_cst) + 1;
+		if (t_holdSlot == ~0u) {
+			const std::uint32_t slot = g_holdSlotsUsed.fetch_add(1, std::memory_order_acq_rel);
+			t_holdSlot = slot < kHoldSlots ? slot : kHoldSlots;
+		}
+		if (t_holdSlot < kHoldSlots) {
+			g_holds[t_holdSlot].store(t_holdValue, std::memory_order_seq_cst);
+		} else {
+			std::scoped_lock lock(g_holdOverflowLock);
+			g_holdOverflow.insert(t_holdValue);
+		}
+	}
+
+	SequenceHold::~SequenceHold()
+	{
+		if (--t_holdDepth)
+			return;
+		if (t_holdSlot < kHoldSlots) {
+			g_holds[t_holdSlot].store(0, std::memory_order_seq_cst);
+		} else {
+			std::scoped_lock lock(g_holdOverflowLock);
+			g_holdOverflow.erase(g_holdOverflow.find(t_holdValue));
+		}
+	}
+
+	std::uint64_t SequenceFloor()
+	{
+		std::uint64_t floor = ~std::uint64_t{ 0 };
+		const std::uint32_t used = std::min(g_holdSlotsUsed.load(std::memory_order_acquire), kHoldSlots);
+		for (std::uint32_t i = 0; i < used; ++i)
+			if (const std::uint64_t held = g_holds[i].load(std::memory_order_seq_cst))
+				floor = std::min(floor, held);
+		{
+			std::scoped_lock lock(g_holdOverflowLock);
+			if (!g_holdOverflow.empty())
+				floor = std::min(floor, *g_holdOverflow.begin());
+		}
+		return std::min(floor, sequence.load(std::memory_order_seq_cst) + 1);
 	}
 
 	void SetMainThread(std::uint32_t a_thread)

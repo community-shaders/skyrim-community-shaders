@@ -59,6 +59,7 @@ namespace DCLF::Scene
 		if (!SceneCapture::InWorld(&a_geometry))
 			return;
 		using G = SceneCapture::GeometryRecord;
+		const SceneCapture::SequenceHold hold;
 		// A capture too, numbered at its start.
 		const auto sequence = SceneCapture::NextSequence();
 		SceneCapture::Update update{ G::kProperty | G::kAlpha | G::kLayer, SceneCapture::CaptureGeometry(a_geometry) };

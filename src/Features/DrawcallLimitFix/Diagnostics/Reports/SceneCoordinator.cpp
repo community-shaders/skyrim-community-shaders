@@ -182,7 +182,7 @@ namespace DCLF::Reports
 			V::componentsReportText(s, Api::ReportPoint::SceneCoordinatorMaterials, text);
 			if (auto& ms = V::materialSnapshotStats(s); ms.captured || ms.made || ms.missing) {
 				text += fmt::format("[DCLF] material captures (T6b2a: the scene work's records): {} captured ({} replacing an older one, {} older than the held one), {} "
-									"let go unused, {} held; {} records made by the scene work, {} uncovered, {} joined with none past the window{}\n",
+									"let go unused, {} held; {} records made by the scene work, {} uncovered, {} joined with none{}\n",
 					ms.captured, ms.replaced, ms.stale, ms.aged, V::materialSnapshots(s).size(), ms.made, ms.uncovered, ms.missing, ms.uncovered ? " <- MATERIAL PORT" : "");
 				if (ms.fieldsMoved) {
 					// The most-moved words as offset and count. The reference count at +0x8 is set aside.

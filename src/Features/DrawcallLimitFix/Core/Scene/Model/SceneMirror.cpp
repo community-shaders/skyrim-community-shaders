@@ -433,6 +433,8 @@ namespace DCLF
 		geometries.clear();
 		geometriesBySkin.clear();
 		properties.clear();
+		for (const auto& [material, keys] : propertiesByMaterial)
+			materialsLetGo.push_back(material);
 		propertiesByMaterial.clear();
 		alphas.clear();
 		Diagnostics::Notify(Diagnostics::MirrorCleared{});
@@ -469,8 +471,10 @@ namespace DCLF
 		if (a_before)
 			if (const auto it = propertiesByMaterial.find(a_before); it != propertiesByMaterial.end()) {
 				std::erase(it->second, a_property);
-				if (it->second.empty())
+				if (it->second.empty()) {
 					propertiesByMaterial.erase(it);
+					materialsLetGo.push_back(a_before);
+				}
 			}
 		if (a_after) {
 			auto& keys = propertiesByMaterial[a_after];

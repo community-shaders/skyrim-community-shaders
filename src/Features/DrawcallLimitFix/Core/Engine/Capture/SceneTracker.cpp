@@ -222,6 +222,8 @@ namespace DCLF
 	{
 		if (!a_child)
 			return;
+		// Until the push: the capture names materials whose captures it pushes on their own queue.
+		const SceneCapture::SequenceHold hold;
 		auto* event = new Event{};
 		event->type = EventType::Attached;
 		event->thread = static_cast<std::uint32_t>(::GetCurrentThreadId());
