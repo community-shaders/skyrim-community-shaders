@@ -1407,8 +1407,6 @@
     "feature.grass_optimizations.cost_bias_start_distance_tooltip": "Mesh Cost Bias'ın etkisini göstermeye başladığı mesafe, aynı mesafede tekrar tam etkiye ulaşır. Bu mesafeden daha yakın mesafelerde, ne kadar karmaşık olursa olsun tüm çim türleri aynı şekilde ele alınır. Sıfır değeri, oyuncunun hemen önü de dahil olmak üzere her yerde sapmayı uygular.",
     "feature.grass_optimizations.culling": "Budama ve LOD",
     "feature.grass_optimizations.description": "GPU tabanlı kırpma ve örnekleme etrafında çim oluşturma işlemini yeniden yazarak, binlerce motor çizim çağrısını birkaç dolaylı çizime indirgiyor ve gizli çimleri maliyet oluşturmadan önce ortadan kaldırıyor.",
-    "feature.grass_optimizations.edge_fade_start": "Kenar Solma Başlangıcı",
-    "feature.grass_optimizations.edge_fade_start_tooltip": "Çimlerin solmaya başladığı çim görüntüleme mesafesinin yüzdesi. Varsayılan 0,85 değeri, solmanın son %15'lik kısımda gerçekleşmesini sağlar. Daha düşük bir değer, daha uzun ve daha yumuşak bir solma sağlarken, 1,0 değeri solmayı devre dışı bırakır ve çimler görüntüleme mesafesinde belirginleşir.",
     "feature.grass_optimizations.enable_far_lod": "Uzak LOD'u Etkinleştir",
     "feature.grass_optimizations.enable_far_lod_tooltip": "En uzaktaki çimi _LOD1.nif ağına değiştirir. Bu dosyaya sahip olmayan çim türleri _LOD0.nif dosyasını yeniden kullanır, bu nedenle uzak bant yine de kendi parlaklığına sahip olur.",
     "feature.grass_optimizations.enable_mesh_lod": "Ağ Katmanı Seviyesini Etkinleştir",
@@ -1435,8 +1433,6 @@
     "feature.grass_optimizations.mid_lod_pixel_size_tooltip": "Ekrandaki yarıçapı bunun altında ancak Uzak LOD Piksel Boyutunun üzerinde olan örnekler _LOD0.nif ağına geçer.",
     "feature.grass_optimizations.min_density": "Minimum Yoğunluk",
     "feature.grass_optimizations.min_density_tooltip": "İnceltme işlemiyle hedeflenen en düşük yoğunluk. Minimum Piksel Boyutu ve diğer ayıklama testleri yine de örnekleri kaldırabilir.",
-    "feature.grass_optimizations.min_pixel_size": "Minimum Piksel Boyutu",
-    "feature.grass_optimizations.min_pixel_size_tooltip": "Ekranda gözle görülür şekilde bundan daha az yer kaplayan tek tek çim örnekleri tamamen kaldırılır. Daha yüksek değerler, uzaktaki çim örneklerini daha erken kaldırarak performansı artırır.",
     "feature.grass_optimizations.name": "Çim Optimizasyonları",
     "feature.grass_optimizations.occlusion_bias": "Tıkanma Önyargısı",
     "feature.grass_optimizations.occlusion_bias_tooltip": "Gizleme Kırpma işlemi, bir engelleyicinin kameradan uzaklığının yüzdesi olarak, çimin engelleyicinin ne kadar gerisinde kalması gerektiğini belirler; böylece yakın ve uzak mesafelerde aynı şekilde davranır. Kayaların ve tepelerin kenarlarında çim kayboluyorsa bu değeri yükseltin, daha fazla performans kazanmak için düşürün. Engelleme Kırpma etkinleştirilmediği sürece etkisi yoktur.",
@@ -5670,5 +5666,9 @@
     "ui.table_filter.search_in": "Ara",
     "ui.worldspace_list.add_current": "Mevcut Dünya Alanını Ekle ({name})",
     "ui.worldspace_list.editor_id": "Dünya Alanı Düzenleyici Kimliği",
-    "ui.worldspace_list.remove_tooltip": "Listeden kaldır"
+    "ui.worldspace_list.remove_tooltip": "Listeden kaldır",
+    "feature.grass_optimizations.edge_fade_start": "Kenar Solma Başlangıcı",
+    "feature.grass_optimizations.edge_fade_start_tooltip": "Çimlerin solmaya başladığı çim görüntüleme mesafesinin yüzdesi. Varsayılan 0,85 değeri, solmanın son %15'lik kısımda gerçekleşmesini sağlar. Daha düşük bir değer, daha uzun ve daha yumuşak bir solma sağlarken, 1,0 değeri solmayı devre dışı bırakır ve çimler görüntüleme mesafesinde belirginleşir.",
+    "feature.grass_optimizations.min_pixel_size": "Minimum Piksel Boyutu",
+    "feature.grass_optimizations.min_pixel_size_tooltip": "Ekranda gözle görülür şekilde bundan daha az yer kaplayan tek tek çim örnekleri tamamen kaldırılır. Daha yüksek değerler, uzaktaki çim örneklerini daha erken kaldırarak performansı artırır."
 }
