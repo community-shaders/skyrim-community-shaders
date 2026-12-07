@@ -543,8 +543,27 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 		float3 reflectColor = ColorManagement::SceneToLinear(DynamicCubemaps::EnvReflectionsTexture.SampleLevel(SampSourceTexture, reflectDir, 0).xyz);
 		// The env cubemap's sky and ground do not follow the weather, so the view through the drop comes from the light
-		// the weather gives the scene
+		// the weather gives the scene. The drop's flipped view holds the sky, kilometres off through the weather's haze,
+		// and the ground, as far off as a ray from eye height takes to reach it: steep rays meet the ground a few metres
+		// off with next to no haze between, the dark band that sets a drop apart from the sky behind it, while rays near
+		// the horizon meet it far off and take the haze's light, which is brightest toward the sun.
 		float3 refractColor = Raindrop::SkyLight(refractDir);
+#		if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
+		if (SharedData::PostWaterComposite && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld) &&
+			!(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection)) {
+			const ViewAtmosphere::Medium backdrop = ViewMedium::SampleViewMedium(posWS.xyz, uv, SampSourceTexture, true);
+			const float backdropDistance = ViewAtmosphere::Enabled() ? ViewAtmosphere::Data[0].grids[2].depth.y : length(posWS.xyz);
+			const float skyShare = smoothstep(-Raindrop::HorizonBlend, Raindrop::HorizonBlend, refractDir.z);
+			const float3 skyBehind = Raindrop::SkyLight(float3(0.0, 0.0, 1.0)) * backdrop.transmittance + backdrop.luminance;
+			// The haze is taken as even along the backdrop ray, so the ground ray keeps the backdrop's transmittance
+			// raised to its share of the backdrop's length and the matching share of its in-scattered light
+			const float groundShare = saturate(Raindrop::GroundViewHeight / (max(-refractDir.z, 0.01) * max(backdropDistance, 1.0)));
+			const float3 groundTransmittance = exp2(log2(max(backdrop.transmittance, 1e-4)) * groundShare);
+			const float3 groundHaze = saturate((1.0 - groundTransmittance) / max(1.0 - backdrop.transmittance, 1e-4));
+			const float3 groundBehind = Raindrop::SkyLight(float3(0.0, 0.0, -1.0)) * groundTransmittance + backdrop.luminance * groundHaze;
+			refractColor = lerp(groundBehind, skyBehind, skyShare);
+		}
+#		endif
 
 		// The env cubemap only carries faint bounce light, so lights are shaded on the drop directly
 		ParticleSurface drop = { true, normalWS, V, refractDir };

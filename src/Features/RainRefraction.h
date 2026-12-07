@@ -34,7 +34,8 @@ public:
 	static constexpr int kFallSpeedSteps = 8;
 
 	static constexpr float kMinVisibility = 1.0f;
-	static constexpr float kMaxVisibility = 32.0f;
+	/** @brief Past this the shells' streaks crowd into a flat grey sheet. */
+	static constexpr float kMaxShellVisibility = 6.0f;
 	/** @brief Daylight needs several times night's opacity for drops to show against a lit backdrop. */
 	static constexpr float kMaxRainVisibility = 256.0f;
 	/** @brief Sun heights (sine of its elevation) over which visibility blends from the night value to the day value: about -6 to +6 degrees. */
@@ -50,6 +51,11 @@ public:
 	/** @brief Highest precipitation density read from a weather's particle record; vanilla uses 1 for rain and 2 for storms. */
 	static constexpr float kMaxWeatherDensity = 10.0f;
 	static constexpr float kMaxWindGusts = 2.0f;
+	/** @brief Share of the gust field's squares whose sheet is a curtain at a Curtain Amount of 1. */
+	static constexpr float kCurtainChance = 0.25f;
+	static constexpr float kMinCurtainAmount = 0.25f;
+	/** @brief kCurtainChance times this reaches the gust field's own chance, Raindrop::GustChance: every sheet a curtain. */
+	static constexpr float kMaxCurtainAmount = 2.6f;
 	/** @brief Weather wind speeds, as the 0-1 share of the record's byte, over which gusts grow from none to full: vanilla overcast rain sits near the start, storms near the end. */
 	static constexpr float kCalmWind = 0.08f;
 	static constexpr float kGustyWind = 0.23f;
@@ -61,6 +67,10 @@ public:
 	static constexpr float kGustPushSpeed = 4.0f;
 	/** @brief Seconds the drops take to pick up or lose a gust's push: they are carried by the air, so they lean in and out of it rather than snapping with the sheet's edge. */
 	static constexpr float kGustPushResponse = 1.5f;
+	// Seconds over which the shells' slant follows the camera's speed, so starting and stopping swing it rather than jump it
+	static constexpr float kCameraVelocityResponse = 0.25f;
+	// m/s: a camera step faster than this is a teleport (fast travel, coc, a cut), which the rain does not count as motion
+	static constexpr float kMaxCameraSpeed = 50.0f;
 	/**
 	 * @brief Share of the wind's speed the rain drifts sideways at. Rain moves with the air, but the wind near the ground,
 	 * where the drops are seen, is slower than the weather's; where the engine's own drift falls short of this, the drops
@@ -85,9 +95,10 @@ public:
 		float RainVisibilityDay = 64.0f;   ///< Opacity gain on each near drop with the sun up; 1 is a drop's physical share of the pixels it crosses
 		float RainVisibilityNight = 9.0f;  ///< Opacity gain with the sun down, where a dark backdrop lets fainter drops show
 		int DropDensity = 8;               ///< Copies of the engine's rain volume drawn at kReferenceRainRate, the engine's own included
-		float ShellVisibility = 4.5f;      ///< Opacity gain on each streak in the rain shells; 1 is physical
+		float ShellVisibility = 4.5f;      ///< Daylight opacity gain on each streak in the rain shells; 1 is physical. Dims at night by the drops' night/day ratio, down to 1
 		float ShellDensity = 0.35f;        ///< Share of real rain's drop count the rain shells draw
 		float WindGusts = 1.0f;            ///< Strength of the gusts that gather the rain into sheets; the weather's wind scales it
+		float CurtainAmount = 1.0f;        ///< How many of the gusts' sheets show as curtains, relative to the default
 	} settings;
 
 	/** @brief What a weather gives the rain. */
@@ -134,11 +145,12 @@ public:
 		float RainRate;         ///< mm/h: the setting scaled by the weather's precipitation density
 		float ShellDensity;
 		float Storminess;  ///< 0 for steady rain, 1 for a thunderstorm's drop sizes; blended through weather transitions
-		float pad1{};
+		float CurtainChance;  ///< Share of the gust field's squares whose sheet is a curtain
 		float4 Gust{};       ///< xy: the air's drift with the wind in m, which carries the gusts; z: gust time in game seconds; w: gust strength
 		float4 Wind{};       ///< xy: the direction the wind blows towards; z: its speed in m/s; w: the gust at the camera, 1 being the rain's mean
 		float4 GustPush{};   ///< xy: the gusts' push on the drops so far, wrapped over the rain volume, in world units; zw: its velocity in world units per second
 		float4 WindSwing{};  ///< xy: the wind's mean direction, which a storm swings about; z: the swing's amplitude in radians; w: unused
+		float4 CameraVelocity{};  ///< xy: the camera's horizontal velocity, eased over kCameraVelocityResponse, in world units per real second; zw: unused
 	};
 	STATIC_ASSERT_ALIGNAS_16(PerFrame);
 
@@ -202,6 +214,8 @@ private:
 	float GetRainVisibility() const;
 	/** @brief Measures how far the engine moved the rain volume since the previous frame, per real second, from the emitter's offset. */
 	void MeasureDropVelocity(RE::BSRenderPass* a_pass);
+	/** @brief Eases cameraVelocity towards the camera's horizontal motion since last frame, skipping teleports. */
+	void MeasureCameraVelocity();
 	/** @brief Compiles the rain shell and curtain shaders on first use; each set stays null if compilation failed, which skips what it draws. */
 	void EnsureLayerShaders();
 	/**
@@ -250,10 +264,10 @@ private:
 	Util::FrameChecker perFrameCacheChecker;
 
 	// Rain motion: the emitter's offset last frame, and the smoothed velocity it gives; used by the next frame's buffer
-	RE::NiPoint3 lastCompositeOffset{};
+	RE::NiPoint3 lastDriftOffset{};
 	float4 dropVelocity{};
 	double fallPhase = 0.0;
-	bool hasLastCompositeOffset = false;
+	bool hasLastDriftOffset = false;
 	double gustDrift[2]{};      ///< The air's drift with the wind in m, which carries the gusts
 	double gustTime = 0.0;      ///< Game seconds over which gusts form and fade, and the storm wind swings
 	float cameraGust = 1.0;     ///< The gust at the camera, 1 being the rain's mean
@@ -262,4 +276,7 @@ private:
 	double gustPush[2]{};       ///< The push so far, wrapped over the rain volume, in world units
 	float rainCubeSize = 0.0f;  ///< The rain volume's size, in world units, once measured
 	Util::FrameChecker dropVelocityChecker;
+	float4 lastCameraPosition{};  ///< The camera position the shaders saw last frame
+	float2 cameraVelocity{};  ///< The camera's horizontal velocity, eased over kCameraVelocityResponse, in world units per real second
+	bool hasLastCameraPosition = false;
 };

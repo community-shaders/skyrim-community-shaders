@@ -29,7 +29,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	DropDensity,
 	ShellVisibility,
 	ShellDensity,
-	WindGusts)
+	WindGusts,
+	CurtainAmount)
 
 namespace
 {
@@ -159,6 +160,13 @@ void RainRefraction::DrawSettings()
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("curtains_tooltip"), "Curtains of rain that gusts sweep across the land in the distance, hanging from the clouds.\nStrongest in storms. Costs noticeable GPU time."));
 		}
+		{
+			const Util::DisableGuard disableCurtains(!settings.Curtains);
+			ImGui::SliderFloat(T(TKEY("curtain_amount"), "Curtain Amount"), &settings.CurtainAmount, kMinCurtainAmount, kMaxCurtainAmount, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+			if (auto _tt = Util::HoverTooltipWrapper()) {
+				ImGui::Text("%s", T(TKEY("curtain_amount_tooltip"), "How many of the gusts gather into curtains. 1 is the default; the highest makes every gust a curtain."));
+			}
+		}
 	}
 
 	ImGui::Checkbox(T(TKEY("layers"), "Rain Shells"), &settings.Layers);
@@ -167,9 +175,9 @@ void RainRefraction::DrawSettings()
 	}
 	{
 		const Util::DisableGuard disableShells(!settings.Layers);
-		ImGui::SliderFloat(T(TKEY("shell_visibility"), "Shell Visibility"), &settings.ShellVisibility, kMinVisibility, kMaxVisibility, "%.1f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+		ImGui::SliderFloat(T(TKEY("shell_visibility"), "Shell Visibility"), &settings.ShellVisibility, kMinVisibility, kMaxShellVisibility, "%.1f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("%s", T(TKEY("shell_visibility_tooltip"), "How visible each streak in the rain shells is. 1 is physical."));
+			ImGui::Text("%s", T(TKEY("shell_visibility_tooltip"), "How visible each streak in the rain shells is in daylight. 1 is physical.\nAt night the shells dim by the same share as the drops (Rain Visibility Night against Day), down to 1."));
 		}
 		ImGui::SliderFloat(T(TKEY("shell_density"), "Shell Density"), &settings.ShellDensity, kMinShellDensity, kMaxShellDensity, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -193,6 +201,7 @@ void RainRefraction::DrawDebugSection()
 	ImGui::Text(T(TKEY("debug_camera_gust"), "Gust at camera: %.2f"), perFrameCache.Wind.w);
 	ImGui::Text(T(TKEY("debug_engine_drift"), "Engine rain drift: %.1f m/s"), std::sqrt(perFrameCache.DropVelocity.x * perFrameCache.DropVelocity.x + perFrameCache.DropVelocity.y * perFrameCache.DropVelocity.y) * Util::Units::GAME_UNIT_TO_M);
 	ImGui::Text(T(TKEY("debug_gust_push"), "Added drift: %.1f m/s"), std::sqrt(perFrameCache.GustPush.z * perFrameCache.GustPush.z + perFrameCache.GustPush.w * perFrameCache.GustPush.w) * Util::Units::GAME_UNIT_TO_M);
+	ImGui::Text(T(TKEY("debug_camera_speed"), "Camera speed the shells see: %.1f m/s"), std::sqrt(perFrameCache.CameraVelocity.x * perFrameCache.CameraVelocity.x + perFrameCache.CameraVelocity.y * perFrameCache.CameraVelocity.y) * Util::Units::GAME_UNIT_TO_M);
 	ImGui::Text(T(TKEY("debug_rain_rate"), "Rain rate: %.1f mm/h"), perFrameCache.RainRate);
 	ImGui::Text(T(TKEY("debug_rain_visibility"), "Rain visibility: %.1f"), perFrameCache.RainVisibility);
 }
@@ -212,7 +221,8 @@ void RainRefraction::LoadSettings(json& o_json)
 	settings.RainRate = clampOr(settings.RainRate, kMinRainRate, kMaxRainRate, defaults.RainRate);
 	settings.RainVisibilityDay = clampOr(settings.RainVisibilityDay, kMinVisibility, kMaxRainVisibility, defaults.RainVisibilityDay);
 	settings.RainVisibilityNight = clampOr(settings.RainVisibilityNight, kMinVisibility, kMaxRainVisibility, defaults.RainVisibilityNight);
-	settings.ShellVisibility = clampOr(settings.ShellVisibility, kMinVisibility, kMaxVisibility, defaults.ShellVisibility);
+	settings.ShellVisibility = clampOr(settings.ShellVisibility, kMinVisibility, kMaxShellVisibility, defaults.ShellVisibility);
+	settings.CurtainAmount = clampOr(settings.CurtainAmount, kMinCurtainAmount, kMaxCurtainAmount, defaults.CurtainAmount);
 	settings.ShellDensity = clampOr(settings.ShellDensity, kMinShellDensity, kMaxShellDensity, defaults.ShellDensity);
 	settings.DropDensity = std::clamp(settings.DropDensity, 1, kMaxDropDensity);
 	settings.WindGusts = clampOr(settings.WindGusts, 0.0f, kMaxWindGusts, defaults.WindGusts);
@@ -529,19 +539,24 @@ RainRefraction::PerFrame RainRefraction::GetCommonBufferData()
 	const float gustiness = !settings.Gusts ? 0.0f : settings.WindGusts * std::clamp((weather.wind - kCalmWind) / (kGustyWind - kCalmWind), 0.0f, 1.0f);
 	const Wind wind = GetWind(gustiness);
 	UpdateGusts(wind, gustiness);
+	MeasureCameraVelocity();
+	const float rainVisibility = GetRainVisibility();
 	PerFrame data{
 		.Enable = settings.Enable,
 		.MotionStretch = settings.MotionStretch,
 		.MotionTransparency = settings.MotionTransparency,
-		.RainVisibility = GetRainVisibility(),
-		.ShellVisibility = settings.ShellVisibility,
+		.RainVisibility = rainVisibility,
+		// Shells dim with the drops from day to night, but never below physical: thinning the drops is Shell Density's job
+		.ShellVisibility = std::max(kMinVisibility, settings.ShellVisibility * rainVisibility / settings.RainVisibilityDay),
 		.RainRate = std::clamp(settings.RainRate * weather.density, kMinRainRate, kMaxRainRate),
 		.ShellDensity = settings.ShellDensity,
 		.Storminess = weather.storm,
+		.CurtainChance = kCurtainChance * settings.CurtainAmount,
 		.Gust = float4{ static_cast<float>(gustDrift[0]), static_cast<float>(gustDrift[1]), static_cast<float>(gustTime), gustiness },
 		.Wind = float4{ wind.direction.x, wind.direction.y, wind.speed, cameraGust },
 		.GustPush = float4{ static_cast<float>(gustPush[0]), static_cast<float>(gustPush[1]), gustPushVelocity.x, gustPushVelocity.y },
-		.WindSwing = float4{ wind.mean.x, wind.mean.y, wind.veer, 0.0f }
+		.WindSwing = float4{ wind.mean.x, wind.mean.y, wind.veer, 0.0f },
+		.CameraVelocity = float4{ cameraVelocity.x, cameraVelocity.y, 0.0f, 0.0f }
 	};
 
 	if (IsManagedByENB()) {
@@ -569,6 +584,25 @@ bool RainRefraction::IsRefractiveRainPass()
 	       perFrameCache.Enable;
 }
 
+void RainRefraction::MeasureCameraVelocity()
+{
+	// Runs once per frame from the buffer rebuild. The shells are drawn around the camera, so they take the drops' motion
+	// relative to it: the camera's own velocity, eased so the slant swings as the player starts and stops
+	const auto& position = globals::game::frameBufferCached.GetCameraPosAdjust();
+	const float seconds = RE::BSTimer::GetSingleton()->realTimeDelta;
+	if (hasLastCameraPosition && seconds > 0.0f) {
+		const float2 step{ (position.x - lastCameraPosition.x) / seconds, (position.y - lastCameraPosition.y) / seconds };
+		const float speed = std::sqrt(step.x * step.x + step.y * step.y) * Util::Units::GAME_UNIT_TO_M;
+		if (std::isfinite(speed) && speed <= kMaxCameraSpeed) {
+			const float blend = 1.0f - std::exp(-seconds / kCameraVelocityResponse);
+			cameraVelocity = { std::lerp(cameraVelocity.x, step.x, blend), std::lerp(cameraVelocity.y, step.y, blend) };
+		} else
+			cameraVelocity = {};
+	}
+	lastCameraPosition = position;
+	hasLastCameraPosition = std::isfinite(position.x) && std::isfinite(position.y);
+}
+
 void RainRefraction::MeasureDropVelocity(RE::BSRenderPass* a_pass)
 {
 	if (!dropVelocityChecker.IsNewFrame())
@@ -578,12 +612,14 @@ void RainRefraction::MeasureDropVelocity(RE::BSRenderPass* a_pass)
 	// Only the engine's rain emitter class, whose BSParticleShaderCubeEmitter layout the offset is read from
 	static const std::uintptr_t rainVtable = RE::VTABLE_BSParticleShaderRainEmitter[0].address();
 	if (!emitter || *reinterpret_cast<const std::uintptr_t*>(emitter) != rainVtable) {
-		hasLastCompositeOffset = false;
+		hasLastDriftOffset = false;
 		dropVelocity = {};
 		return;
 	}
 	const auto* cube = static_cast<const RE::BSParticleShaderCubeEmitter*>(emitter);
-	const RE::NiPoint3 offset = cube->compositeOffsetVector;
+	// The drift alone: the composite offset also carries the camera offset that holds the rain still in the world as
+	// the cube follows the player, which would count the player's own movement as wind
+	const RE::NiPoint3 offset = cube->offsetVector;
 	const float cubeSize = std::max(cube->cubeSize, 1.0f);
 	rainCubeSize = cubeSize;
 	// Drops fall at their terminal velocity whatever speed the weather moves its rain at: the reference drop falls at its
@@ -594,7 +630,7 @@ void RainRefraction::MeasureDropVelocity(RE::BSRenderPass* a_pass)
 	const auto* timer = RE::BSTimer::GetSingleton();
 	const float seconds = timer->realTimeDelta;
 	const float fall = -referenceFallSpeed * timer->delta;
-	if (hasLastCompositeOffset) {
+	if (hasLastDriftOffset) {
 		// The offset wraps over the cube, so the step is the shortest one modulo the cube size
 		const auto step = [cubeSize](float a_now, float a_last) {
 			const float d = std::fmod(a_now - a_last, cubeSize);
@@ -604,7 +640,7 @@ void RainRefraction::MeasureDropVelocity(RE::BSRenderPass* a_pass)
 				return d + cubeSize;
 			return d;
 		};
-		const float3 travelled{ step(offset.x, lastCompositeOffset.x), step(offset.y, lastCompositeOffset.y), fall };
+		const float3 travelled{ step(offset.x, lastDriftOffset.x), step(offset.y, lastDriftOffset.y), fall };
 		// Wrapped over kFallSpeedSteps cubes, so the extra fall of a drop at a speed step of 1 / kFallSpeedSteps is a
 		// whole number of cubes when it wraps, which the shader's wrap over the cube hides
 		if (std::isfinite(travelled.z))
@@ -617,8 +653,8 @@ void RainRefraction::MeasureDropVelocity(RE::BSRenderPass* a_pass)
 				std::lerp(dropVelocity.z, measured.z, blend), 1.0f };
 		}
 	}
-	lastCompositeOffset = offset;
-	hasLastCompositeOffset = true;
+	lastDriftOffset = offset;
+	hasLastDriftOffset = true;
 }
 
 void RainRefraction::ModifyParticle(RE::BSRenderPass* a_pass)
