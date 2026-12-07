@@ -44,7 +44,7 @@ drop-ins and the merge together. It reports every problem the game would log (an
 
 A kind is a folder `Data\Shaders\VolumetricFire\<Kind>\` holding `<Kind>.json`. Kinds are read once at start, in folder
 name order. A kind's frames are loaded on a worker thread the first time a fire of that kind is in range, and released
-after about ten seconds with none in range (the debug section of the feature shows what is resident).
+after 30 seconds (and at least 600 frames) with none in range (the debug section of the feature shows what is resident).
 
 ### Baked kind
 
