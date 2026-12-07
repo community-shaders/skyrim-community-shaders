@@ -2,6 +2,7 @@
 #include "GpuEventTimers.h"
 #include "RenderGraph/Engine/Constants/EngineConstants.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 
 #include "CSEditor/SceneManager/SceneManager.h"
@@ -353,6 +354,7 @@ namespace globals
 	{
 		static HRESULT thunk(ID3D11DeviceContext* This, ID3D11Resource* pResource, UINT Subresource, D3D11_MAP MapType, UINT MapFlags, D3D11_MAPPED_SUBRESOURCE* pMappedResource)
 		{
+			const RenderGraph::Engine::Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());  // another plugin's call is judged as its own
 			HRESULT hr = func(This, pResource, Subresource, MapType, MapFlags, pMappedResource);
 			if (hr == S_OK)
 				OnContextMap(pResource, MapType, pMappedResource);
@@ -370,6 +372,7 @@ namespace globals
 	{
 		static void thunk(ID3D11DeviceContext* This, ID3D11Resource* pResource, UINT Subresource)
 		{
+			const RenderGraph::Engine::Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());  // another plugin's call is judged as its own
 			OnContextUnmap(pResource);
 			func(This, pResource, Subresource);
 		}
@@ -382,6 +385,7 @@ namespace globals
 		static void thunk(ID3D11DeviceContext* This, ID3D11Resource* pDstResource, UINT DstSubresource, const D3D11_BOX* pDstBox, const void* pSrcData, UINT SrcRowPitch,
 			UINT SrcDepthPitch)
 		{
+			const RenderGraph::Engine::Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());  // another plugin's call is judged as its own
 			DrawcallLimitFix::OnUpdateSubresource(pDstResource, pDstBox, pSrcData);
 			RenderGraph::Engine::Constants::OnUpdateSubresource(pDstResource, pDstBox, pSrcData);
 			func(This, pDstResource, DstSubresource, pDstBox, pSrcData, SrcRowPitch, SrcDepthPitch);

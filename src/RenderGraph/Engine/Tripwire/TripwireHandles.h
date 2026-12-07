@@ -2,6 +2,7 @@
 
 // The tripwire handle classes. Only the tripwire's own sources include this. Ports use Tripwire.h.
 
+#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Engine/Tripwire/TripwireInterfaces.inl"
 
@@ -165,6 +166,9 @@ namespace RenderGraph::Engine::Tripwire
 		{
 			if (!a_object || !IsHandle(a_object))
 				return a_object;
+			// Another plugin's call (TW_TRIP_CONTEXT's site, without a core): the wrapped D3D11 object, null for a native handle.
+			if (!a_site.core)
+				return static_cast<T*>(WrappedObject(const_cast<IUnknown*>(static_cast<const IUnknown*>(a_object))));
 			NoteHandleArgument(a_site, a_object);
 			return Unwrap(a_object);
 		}
@@ -204,12 +208,23 @@ namespace RenderGraph::Engine::Tripwire
 		TW_STRIP Fail return ::RenderGraph::Engine::Tripwire::Detail::Failure<Ret>();                  \
 	}
 
-// The context forwards nothing it does not implement itself, in either mode. Its Args are never expanded.
-#define TW_TRIP_CONTEXT(Ret, Name, Params, Args, Fail)                                                 \
-	Ret STDMETHODCALLTYPE Name Params override                                                         \
-	{                                                                                                  \
-		core.Trip(static_cast<std::uint16_t>(Slot::Name), #Name, _ReturnAddress());                    \
-		TW_STRIP Fail return ::RenderGraph::Engine::Tripwire::Detail::Failure<Ret>();                  \
+// The context forwards nothing it does not implement itself to D3D11, in either mode. Another plugin's call goes to its thread's
+// deferred context (ForeignDraws), with handle arguments unwrapped (Args' TW_UNWRAP, null for a native handle); getters are not
+// forwarded.
+#define TW_TRIP_CONTEXT(Ret, Name, Params, Args, Fail)                                                                \
+	Ret STDMETHODCALLTYPE Name Params override                                                                        \
+	{                                                                                                                 \
+		void* const twCaller = _ReturnAddress();                                                                      \
+		if constexpr (::RenderGraph::Engine::Tripwire::ForeignDraws::Forwards(#Name)) {                               \
+			if (auto* const twForeign = ::RenderGraph::Engine::Tripwire::ForeignDraws::For(twCaller,                  \
+					::RenderGraph::Engine::Tripwire::ForeignDraws::Draws(#Name))) {                                   \
+				[[maybe_unused]] const ::RenderGraph::Engine::Tripwire::Detail::CallSite twSite{ nullptr,             \
+					static_cast<std::uint16_t>(Slot::Name), #Name, twCaller };                                        \
+				return twForeign->Name Args;                                                                          \
+			}                                                                                                         \
+		}                                                                                                             \
+		core.Trip(static_cast<std::uint16_t>(Slot::Name), #Name, twCaller);                                           \
+		TW_STRIP Fail return ::RenderGraph::Engine::Tripwire::Detail::Failure<Ret>();                                 \
 	}
 
 // Each entry is an override, so a missed slot leaves the class abstract and the factories' static_asserts catch it.

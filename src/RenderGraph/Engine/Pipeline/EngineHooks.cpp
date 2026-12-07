@@ -3,6 +3,7 @@
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Pipeline/Descriptions.h"
 
+#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 
 #include <algorithm>
@@ -23,6 +24,7 @@ namespace RenderGraph::Engine::Pipeline
 		{
 			static HRESULT STDMETHODCALLTYPE thunk(ID3D11Device* a_this, const D3D11_SAMPLER_DESC* a_desc, ID3D11SamplerState** a_out)
 			{
+				const Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());
 				if (!a_desc)
 					return func(a_this, a_desc, a_out);
 				// The caller's description is immutable, so copy it.
@@ -41,6 +43,8 @@ namespace RenderGraph::Engine::Pipeline
 		{
 			static HRESULT STDMETHODCALLTYPE thunk(ID3D11Device* a_this, const void* a_bytecode, SIZE_T a_size, ID3D11ClassLinkage* a_linkage, ID3D11VertexShader** a_out)
 			{
+				// The handle judges the plugin that called, not this detour (ForeignDraws).
+				const Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());
 				const HRESULT result = func(a_this, a_bytecode, a_size, a_linkage, a_out);
 				if (SUCCEEDED(result) && a_out && *a_out)
 					RecordShader(Stage::Vertex, *a_out, Bytes(a_bytecode, a_size));
@@ -53,6 +57,8 @@ namespace RenderGraph::Engine::Pipeline
 		{
 			static HRESULT STDMETHODCALLTYPE thunk(ID3D11Device* a_this, const void* a_bytecode, SIZE_T a_size, ID3D11ClassLinkage* a_linkage, ID3D11PixelShader** a_out)
 			{
+				// The handle judges the plugin that called, not this detour (ForeignDraws).
+				const Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());
 				const HRESULT result = func(a_this, a_bytecode, a_size, a_linkage, a_out);
 				if (SUCCEEDED(result) && a_out && *a_out)
 					RecordShader(Stage::Pixel, *a_out, Bytes(a_bytecode, a_size));
@@ -65,6 +71,8 @@ namespace RenderGraph::Engine::Pipeline
 		{
 			static HRESULT STDMETHODCALLTYPE thunk(ID3D11Device* a_this, const void* a_bytecode, SIZE_T a_size, ID3D11ClassLinkage* a_linkage, ID3D11ComputeShader** a_out)
 			{
+				// The handle judges the plugin that called, not this detour (ForeignDraws).
+				const Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());
 				const HRESULT result = func(a_this, a_bytecode, a_size, a_linkage, a_out);
 				if (SUCCEEDED(result) && a_out && *a_out)
 					RecordShader(Stage::Compute, *a_out, Bytes(a_bytecode, a_size));
@@ -78,6 +86,8 @@ namespace RenderGraph::Engine::Pipeline
 			static HRESULT STDMETHODCALLTYPE thunk(ID3D11Device* a_this, const D3D11_INPUT_ELEMENT_DESC* a_elements, UINT a_count, const void* a_bytecode, SIZE_T a_size,
 				ID3D11InputLayout** a_out)
 			{
+				// The handle judges the plugin that called, not this detour (ForeignDraws).
+				const Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());
 				const HRESULT result = func(a_this, a_elements, a_count, a_bytecode, a_size, a_out);
 				if (SUCCEEDED(result) && a_out && *a_out && a_elements)
 					RecordInputLayout(*a_out, std::span(a_elements, a_count));

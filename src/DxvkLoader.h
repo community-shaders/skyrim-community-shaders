@@ -23,6 +23,12 @@ namespace DxvkLoader
 	/** @brief Returns DXVK's D3D11CreateDeviceAndSwapChain export. */
 	decltype(&D3D11CreateDeviceAndSwapChain) GetD3D11CreateDeviceAndSwapChain();
 
+	/**
+	 * @brief Native Vulkan mode: loads DXVK for other plugins' D3D11 device (ForeignDraws' side device on the native device), with
+	 * the foreign object resolver set. The engine never sees it. dxvk_d3d11.dll, or null when it cannot load. Loads once; any thread.
+	 */
+	HMODULE LoadForForeignDraws();
+
 	/** @brief Returns DXVK's CreateDXGIFactory export. */
 	decltype(&CreateDXGIFactory) GetCreateDXGIFactory();
 }

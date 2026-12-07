@@ -12,6 +12,7 @@
 #include "RenderGraph/BufferRefs.h"
 
 #include "RenderGraph/Engine/Buffers/BufferBacking.h"
+#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "RenderGraph/Engine/Tripwire/GuestDevice.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/RenderGraphRuntime.h"
@@ -230,6 +231,8 @@ namespace RenderGraph::Engine::Buffers
 			static HRESULT STDMETHODCALLTYPE thunk(ID3D11Device* a_this, const D3D11_BUFFER_DESC* a_desc, const D3D11_SUBRESOURCE_DATA* a_data,
 				ID3D11Buffer** a_buffer)
 			{
+				// The handle judges the plugin that called, not this detour (ForeignDraws).
+				const Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());
 				const auto creator = creating;
 				if (creator != detail::Creator::kCount && a_buffer && a_desc && IsStaticGeometry(*a_desc, a_data)) {
 					if (auto made = MakeStatic(creator, *a_desc, a_data->pSysMem)) {

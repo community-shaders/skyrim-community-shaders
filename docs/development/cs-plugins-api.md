@@ -75,7 +75,7 @@ guest-only fix, 3 needs an API integration.
 | SmoothCam | arrow arc and 3D crosshair with its own D3D11 shaders in an `IDXGISwapChain::Present` vtable hook, on the bound RTV and DSV; camera node and `NiCamera` transforms written in its camera-state Update hooks | works | B3: draws fail on tripwire handles; run passes | an overlay pass after the world with scene depth and the camera, or world-space lines and a mesh | [mod-compatibility.md, SmoothCam](mod-compatibility.md#rendering-and-hud-batch-compat-render) |
 | Detection Meter | ImGui with `imgui_impl_dx11` on the game's device, set up at the engine's D3D init; draws in `HUDMenu::PostDisplay` | may be missing like FLICK's window (not shown in a run) | B3: ImGui set up, draws fail; never shown in a run | an ImGui draw-data hand-off after the UI; texture upload for its font atlas | same |
 | dMenu (+ imGui Icons) | ImGui, `imgui_impl_dx11`; draws at AE 77246 +0x9; keys from the device poll | works (not opened in a run) | B3: never opened | ImGui hand-off; input forwarding; icon textures | same |
-| FLICK | ImGui, `imgui_impl_dx11`; draws in HUDMenu and CursorMenu PostDisplay or its Present hook | C3: its window is missing from guest's shot | C3: crashes after its first ImGui draw; native now stops at device creation naming it (`src/Compat/Flick.cpp`) | ImGui hand-off; input forwarding; the guest UI target bound while foreign PostDisplay hooks run | same, "FLICK" |
+| FLICK | ImGui, `imgui_impl_dx11`; draws in HUDMenu and CursorMenu PostDisplay or its Present hook | A: works (ForeignDraws) | A: works on the side device, Vulkan and D3D12 (2026-12-07) | nothing; the ImGui hand-off would drop the side device's frame of lag | mod-compatibility.md, "ImGui overlays of other plugins" |
 | Precision | debug draws through a Present vtable hook (`bDebug`); trails are engine geometry (`BSTempEffectParticle`); own colliders and a contact listener in the ragdoll post-physics job, under the world lock | works | A for what was checked; debug draws would fail | world-space debug lines; Havok-world rules so it can leave the async block list | same; [plans/havok-design.md](plans/havok-design.md) U-H3 |
 | PLANCK (VR, not in the lab) | Havok bodies, contact listeners and ragdoll drives from its own jobs | - | - | Havok-world rules (on the block list today) | havok-design.md U-H3 |
 | Immersive Equipment Displays, Open Animation Replacer | ImGui windows on the engine's device (D3D11 creation, `Renderer::End`'s timer call); IED hides nodes with direct stores and writes node transforms from its workers | works | A as tested; windows not opened | ImGui hand-off; SWF `Write(SWF_WRITE_HIDDEN)` and `NotifyWritten(SWF_FIELD_TRANSFORM)` for IED | [mod-compatibility.md, actors](mod-compatibility.md#actors-animation-and-the-scene-graph-lead-compat-actors-2026-12-02); [external-mod-requirements.md, IED](external-mod-requirements.md#immersive-equipment-displays) |
@@ -241,7 +241,6 @@ Each capability: who needs it, what ORG's contributor ABI already gives, what is
 
 | Workaround | Where | Removed by |
 |---|---|---|
-| Native stops at device creation with FLICK loaded | `src/Compat/Flick.cpp` | FLICK using the ImGui hand-off (3) and input (8) when CS reports native (1). Until then, a stop or a way to make its ImGui inert |
 | Hidden-attach watch reporting `NotifyWritten(SWF_FIELD_HIDDEN)` | `src/Compat/SimpleDualSheath.cpp` | Simple Dual Sheath calling `Write(SWF_WRITE_HIDDEN)` (9) |
 | Havok async block list (Precision, PLANCK) | `Compat::HavokAsyncBlock()`, `src/Simulation/Physics.cpp` | the plugins declaring their world edits or using safe points (10) |
 | Improved Camera's lease while a step runs | `src/Simulation/PhysicsCost.cpp` | safe-point world edits for its bumpers (10) |
@@ -258,18 +257,17 @@ Each capability: who needs it, what ORG's contributor ABI already gives, what is
    plus ORG's contributor ABI and SWF as separate tables a plugin finds through it?
 2. **Adoption cost.** For ImGui plugins, ship a drop-in backend file (a plugin swaps `imgui_impl_dx11` for it), a C hand-off
    call, or both? Most consumers here are ImGui.
-3. **Guest.** Keep plugins' D3D11 paths in guest and use the API only in native, or route guest through the API too (FLICK's
-   window is already missing in guest)?
-4. **FLICK until it adopts the API.** Keep stopping native at device creation, or let native run with FLICK's ImGui made inert
-   if a way is found?
-5. **Overlay timing.** Where does the after-world overlay sit relative to TAA, the upscaler and tonemapping, and at which
+3. **Guest.** Keep plugins' D3D11 paths in guest and use the API only in native, or route guest through the API too? Since
+   2026-12-07 ImGui plugins draw unchanged in guest and native (ForeignDraws' side device), so the API is for what that cannot
+   do: no frame of lag, and access to engine textures.
+4. **Overlay timing.** Where does the after-world overlay sit relative to TAA, the upscaler and tonemapping, and at which
    resolution does its depth come?
-6. **Threads.** Plugin overlay data handed over on the game thread with the snapshot (replayed on repeats), or plugin callbacks
+5. **Threads.** Plugin overlay data handed over on the game thread with the snapshot (replayed on repeats), or plugin callbacks
    on the render thread (which must then read no engine state)?
-7. **Shaders.** Plugins ship HLSL that CS compiles for both backends, or bytecode for each?
-8. **Debug primitives.** Should CS own a line and mesh service, or leave it to plugins on the overlay pass?
-9. **Havok.** Safe-point callbacks for world edits, or written rules plus the block list?
-10. **Physics plugins.** Ask CBPC and HDT-SMP's authors for a bone-writer callback, or keep the windows?
-11. **Stability.** Which anchors and exports are a public promise across CS releases, and how are they versioned (ORG's
+6. **Shaders.** Plugins ship HLSL that CS compiles for both backends, or bytecode for each?
+7. **Debug primitives.** Should CS own a line and mesh service, or leave it to plugins on the overlay pass?
+8. **Havok.** Safe-point callbacks for world edits, or written rules plus the block list?
+9. **Physics plugins.** Ask CBPC and HDT-SMP's authors for a bone-writer callback, or keep the windows?
+10. **Stability.** Which anchors and exports are a public promise across CS releases, and how are they versioned (ORG's
     `structSize`/`apiVersion` scheme, SWF's ABI major and minor)?
-12. **Scope.** Is VR (PLANCK) in scope? Is the plain D3D11 mode (`CS_ORG=0`) expected to offer the API too?
+11. **Scope.** Is VR (PLANCK) in scope? Is the plain D3D11 mode (`CS_ORG=0`) expected to offer the API too?

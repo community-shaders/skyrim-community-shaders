@@ -1,0 +1,100 @@
+# ImGui menus of other plugins: Open Animation Replacer (its editor on Insert, set in the mod folder's OpenAnimationReplacer.ini)
+# and PGLite (its welcome text, its menu on F8). Both draw with imgui_impl_dx11 on the game's device and read their keys in the
+# input dispatch call of the device poll, so the keys are sent with "dikey", which goes through that call. Each menu gets a shot
+# while open, and a presented shot: in guest the back buffer at the present with the overlays composited, in native Vulkan the
+# overlay texture alone (its ordinary shot shows the overlays, which CS's ImGui frame draws).
+# Compose it with a mode: d3d11+compat-imgui, guest+compat-imgui, native-vulkan+compat-imgui.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[game]
+mods_on = ["Compat - Open Animation Replacer", "Compat - PGLite"]
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presentshot"
+arg = "start-presented"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "dikey"
+arg = "66"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "dikey"
+arg = "66,up"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "pglite"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presentshot"
+arg = "pglite-presented"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "dikey"
+arg = "66"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "dikey"
+arg = "66,up"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "dikey"
+arg = "210"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "dikey"
+arg = "210,up"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "oar"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presentshot"
+arg = "oar-presented"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "pglite", "oar"]   # the presented shots (-presented) are what the window shows, overlays included

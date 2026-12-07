@@ -51,6 +51,12 @@ namespace RenderGraph::Engine::Native::RenderThread
 	*/
 	bool Routes(const Snapshot::FrameSnapshot& a_snapshot);
 
+	/**
+	* @brief Whether the calling thread is inside GameFrame's call of another plugin's redirect of DrawFrame's interface call. The
+	* interface is recorded already, so DrawInterface returns at once (Scaleform's DrawInterface hook).
+	*/
+	bool InInterfaceRedirect();
+
 	/** @brief Game thread: CS's game frame in place of Main::DrawFrame, for a routed update. Returns its render half's payload. */
 	std::shared_ptr<const FramePayload> GameFrame(RE::Main* a_main, const Snapshot::FrameSnapshot& a_snapshot);
 

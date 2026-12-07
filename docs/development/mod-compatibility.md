@@ -68,14 +68,19 @@ Load check: with CS off, the 2026-12-02 runs (`C:\Modding\CS-AB\runs\1202-0528*-
 | dMenu | 1.2.1 | dMenu-97221-1-2-1 | Compat - dMenu | - | loads | render |
 | imGui Icons | 1.2.0 | imGui Icons-114790-1-2-0 | Compat - imGui Icons | - | files only | render |
 | Better Third Person Selection | 0.9.0 | Better Third Person Selection 64339 0.9.0 | Compat - Better Third Person Selection | BetterThirdPersonSelection.esp | loads (warns: no MCM settings file) | render |
-| FLICK | 1.4.0 | FLICK NG 181603 1.4.0 | Compat - FLICK | - | loads | render |
+| FLICK | 1.10.1 (1.4.0 in the render batch) | FLICK NG 181603 1.10.1 | Compat - FLICK | - | loads | render, imgui |
+| Feet of Skyrim | 6 (IK on FLICK) | Inverse Kinematics - Feet of Skyrim 184979 6 | Compat - Feet of Skyrim | - | not run with CS off | imgui |
+| SKSE Menu Framework | 3.24 | SKSE Menu Framework 120352 3.24 | Compat - SKSE Menu Framework | - | not run with CS off | imgui |
+| OBody NG | 5.3.1 | OBody NG 77016 5.3.1 | Compat - OBody NG | OBody.esp | not run with CS off | imgui |
+| Wheeler | 1.2 | Wheeler-97345-1-2 | Compat - Wheeler | - | not run with CS off | imgui |
 | Simple Wearable Lanterns | Remastered v1 | Simple Wearable Lanterns - Remastered-132196 | Compat - Simple Wearable Lanterns | QwibNewLanterns.esp | plugin loads | render |
 | DynDOLOD DLL | 2.45 (SKSE plugin for 1.6.1170) + scripts 2.82 | DynDOLOD DLL SE - SKSE64 Plugin - SSE 1.6.1170, DynDOLOD DLL SE - Scripts | Compat - DynDOLOD DLL | - | loads (idle: no DynDOLOD output installed) | render |
 | SkyLine | 1.5.1 | SkyLine 197611 1.5.1 | SkyLine (disabled; turned on by hand) | - | not run | render |
 | Immersive Equipment Displays | 1.7.4 | Immersive Equipment Displays for 1.6.629 and newer | Compat - Immersive Equipment Displays | - | loads (logs no FNIS_aa2.pex) | actors |
 | Simple Dual Sheath | 1.5.9 | Simple Dual Sheath for 1.6.629 and newer 50049 1.5.9 | Compat - Simple Dual Sheath | - | loads | actors |
 | Animated Armoury | 2.3 (DAR version) | Animated Armoury-35978-2-3 | Compat - Animated Armoury | NewArmoury.esp | plugin loads; DAR animations through OAR | actors |
-| Open Animation Replacer | 3.2.1 | Open Animation Replacer 92109 3.2.1 | Compat - Open Animation Replacer | - | loads | actors |
+| Open Animation Replacer | 3.2.1 | Open Animation Replacer 92109 3.2.1 | Compat - Open Animation Replacer | - | loads | actors, imgui |
+| PGLite | 2.5.0 | PGLite 195287 2.5.0 | Compat - PGLite | - | loads | imgui |
 | Animation Motion Revolution | 1.5.3 | Animation Motion Revolution-50258-1-5-3 | Compat - Animation Motion Revolution | - | loads | actors |
 | Animation Queue Fix | 1.0.2 | Animation Queue Fix 82395 1.0.2 | Compat - Animation Queue Fix | - | loads | actors |
 | True Directional Movement | 2.3.1 | True Directional Movement 51614 2.3.1 | Compat - True Directional Movement | TrueDirectionalMovement.esp | loads (optional APIs absent) | actors |
@@ -192,6 +197,79 @@ are unchanged.
 - Mods that draw with D3D11 or read the engine's camera matrices see the engine's newest camera, not the blended one.
 - Turning Motion Interpolation off (Advanced, Simulation Lane) draws every source at its newest sample again.
 
+## ImGui overlays of other plugins
+
+Config `compat-imgui` (Open Animation Replacer's editor on Insert, PGLite's welcome text and its menu on F8). Both draw with
+imgui_impl_dx11 on the engine's device and read their keys at the device poll's input dispatch (67315 / 68617 +0x7B), so the
+config presses them with `dikey`, which calls that dispatch. In guest, `presentshot` saves the back buffer at the present, which
+is what the window shows, and the ordinary `shot` reads the frame before the overlays. In native Vulkan, `shot` shows them (CS's
+ImGui frame draws them) and `presentshot` saves the overlay texture alone.
+
+- **Where they draw.** OAR (like dMenu) draws in its hook on Renderer::End's timer call (75461 / 77246 +0x9), on the render
+  thread. PGLite draws from the main thread, in its redirect of Main::DrawFrame's interface draw. OAR takes the device and
+  context in its hook on the device-creation call in Renderer::Init (77226 +0x275).
+- **Guest (works).** `Tripwire::ForeignDraws` (src/RenderGraph/Engine/Tripwire/ForeignDraws.h) sends any context call from
+  code outside CS and the game to a DXVK deferred context of the calling thread, with handles unwrapped, and keeps it out of
+  the engine's binds. Each list starts on CS's overlay target; an engine render target bound by the plugin becomes the overlay.
+  A thread's list ends at its frame boundary (its present, or the game update's end on the main thread). The present runs each
+  thread's latest list into the overlay and blends it over the back buffer after the frame copy (SDR, PQ at the UI's nits when
+  HDR is on, or scRGB). A main-thread menu stays on screen while the render thread presents faster than the game updates.
+  `CS_FOREIGN_DRAWS=0` turns it off.
+  - Guest wraps the device and context inside device creation (a detour on 75589 / 77396), so a plugin that reads them right
+    after that call, as OAR does, gets the handles. Wrapped later, OAR drew on DXVK's own context, under the frame copy.
+  - CS's detours on the handles' methods put CS's return address between the plugin and the handle. Each names the real caller
+    (`ForeignDraws::OuterCaller`): EngineConstants' constant-buffer and ClearState detours, EngineHooks' shader, input layout and
+    sampler creates, the CreateBuffer detours of EngineBuffers and Hooks.cpp, Globals' Map, Unmap and UpdateSubresource, the
+    texture census and HDR Display's OMSetBlendState. Without it a plugin's constant buffers were not forwarded and nothing drew.
+    A new CS detour on a handle method needs the same.
+- **Native (works on Vulkan and D3D12).** Plugins get a side D3D11 device on native's own device and graphics queue, one file
+  per backend under src/RenderGraph/Engine/Tripwire/ForeignDraws/ (`SideDevice.h`). No second GPU device and no cross-API
+  interop.
+  - Vulkan (`SideDeviceVulkan.cpp`): DXVK adopts native's VkDevice and graphics queue (`dxvkCreateDeviceOnVkDevice` in CS's DXVK
+    fork, `Native::DescribeDeviceForDxvk`), under native's queue lock. No native D3D11, so it works the same under Proton.
+  - D3D12 (`SideDeviceD3D12.cpp`): D3D11On12 on native's ID3D12Device and graphics queue (`Native::DescribeDeviceForD3D11On12`).
+    It ships with Windows; vkd3d-proton has none, so on Linux this needs native Vulkan. The file builds outside unity batches:
+    d3d11on12.h brings the Windows SDK's d3d12.h, which clashes with DirectX-Headers'.
+
+  The device handle sends a plugin's
+  creates there, and the context handle sends its binds and draws to ForeignDraws' deferred contexts on it. Its copies, updates,
+  maps and queries go to the side immediate context; one that names an engine handle is dropped. At native's present the lists
+  run into the overlay target, which is copied with straight alpha into one of three ring textures. Ring textures stay in the
+  state both sides use them in, so native reads them as they are: on Vulkan DXVK rests them in GENERAL (`ImportDxvkImage`); on
+  D3D12 native makes them with simultaneous access in the common state and D3D11On12 wraps them, acquired only around the
+  composite (`ImportD3D12Resource`). CS's ImGui frame draws the newest finished one
+  full-screen on its background draw list, a frame or two behind the plugins. A ring texture is reused once the GPU has finished
+  the frames that read it.
+  - Plugins cannot use the engine's objects: a native handle passed to the side device becomes null. A list that binds a null
+    shader, input layout or geometry buffer (objects a plugin made before the side device existed) is dropped rather than run.
+  - A routed native frame runs no Main::DrawFrame, so PGLite's redirect of its interface call never ran. Native's GameFrame
+    calls that redirect after the interface's record; Scaleform's DrawInterface hook returns at once inside it
+    (`RenderThread::InInterfaceRedirect`). Frames that draw the interface inline call it through the redirect too.
+  - A plugin that draws in a Present hook asks the swap chain for its back buffer and makes its own render target view. In
+    native, a foreign caller's `GetBuffer` gets the overlay target (`ForeignDraws::NativeBackBuffer`), so its view is one the
+    side device can bind. Before, FLICK passed native's back buffer to DXVK and crashed in `CreateRenderTargetView`.
+  - Native runs menus' PostDisplay on the main thread (Scaleform's DisplayMenus) and the swap chain's Present chain on the render
+    thread; the engine runs both on one thread. FLICK draws ImGui from both, whichever comes first each frame, and crashed in
+    ImGui's error recovery when they overlapped (one Vulkan run in three). Both call sites take one lock when the code they call
+    is another plugin's (`ForeignDraws::SerializeForeignHook`), so such hooks take turns.
+
+Config `compat-imgui2` (SKSE Menu Framework on F1, dMenu on Home, OBody NG on O, Wheeler held on CapsLock) and `compat-flick`
+(FLICK on F7, with Feet of Skyrim). All of them show in d3d11, native Vulkan and native D3D12, as their windows in the shots
+(2026-12-07: `1207-013247-nfg-native-vulkan-compat-imgui2`, `1207-014911-nfg-native-d3d12-compat-imgui2`, FLICK after the
+two-thread fix `1207-0155*-compat-flick-s1` and `1207-0156*-compat-flick-s2` on both backends, d3d11 references
+`1207-012716-*`, `1207-012940-*`). OAR and PGLite (`compat-imgui`) show in native D3D12 too
+(`1207-015153-nfg-native-d3d12-compat-imgui`). FLICK also shows in guest (`1207-013242-nfg-guest-compat-flick`); its window was
+missing from guest's shot in the render batch, before ForeignDraws. Where each draws:
+
+- **SKSE Menu Framework:** after MenuManager::DrawInterface, at both its calls (Main::DrawFrame 35556 / 36555 +0x3AB / +0x371,
+  and the loading screen's 38085 / 39039 +0x19A), on whatever target is bound. Native calls the DrawFrame site through its
+  redirect (above). It hosts other mods' windows in its own ImGui context: OBody NG draws only through it.
+- **dMenu and Wheeler:** Renderer::End's timer call (75461 / 77246 +0x9), like OAR, each with its own ImGui context.
+- **FLICK:** its HUDMenu and CursorMenu PostDisplay hooks or its Present hook, on its own view of the back buffer (above).
+- All of them read keys at the device poll's input dispatch (67315 / 68617 +0x7B), and take the device, context and swap chain
+  from the renderer after the engine's D3D init (75595 / 77226).
+- Detection Meter and SmoothCam's Present-hook draws were not rerun after ForeignDraws.
+
 ## Findings
 
 Each batch lead adds a section per mod: modes tested, category, cause, approach, and the decision-log line.
@@ -217,7 +295,7 @@ were the checks for writes CS does not see.
 | Immersive Equipment Displays | works everywhere (as tested) | Release3D, biped removal, weapon node creation, Load3D clones, armor update, lighting call sites, the behaviour graph update call sites (its own weapon graphs), D3D11 creation and Renderer::End's timer call (its ImGui window); a per-update task that updates actors on its own worker threads (node transforms, visibility) while the main thread waits | shots match d3d11 in every mode; alone it trips no monitor check; observe: 2 of 1.7M actor rows (a guard's `Shield:0` and `Symbol`, 1.4 and 2.1 units) moved after the actor job's publish, the only rows that differ from the run without the batch | its direct hidden stores are Simple Dual Sheath's gap, but none showed with its default configuration. Its window (Backspace) was not checked: its input hook does not see the harness's `key` event. It draws with ImGui on the engine's D3D11 device, as dMenu does (render batch). For `read`/`free`, its node-override writes need `NotifyWritten(SWF_FIELD_TRANSFORM)` (external-mod-requirements.md) |
 | Simple Dual Sheath | works everywhere with CS's workaround (fixed 2026-12-02, lead dclfvis) | the biped weapon attach (scabbard get, attach, detach, staff and shield nodes), `RemoveWeaponScabbard`, `SetEquipSlot`, shield hiding on sit, the left hand's graph variables; re-parents weapons from its own task on draw and sheathe | two swords sheathed: the left-hand sword on the right hip was in d3d11 and missing in guest and native (`ca-sds*` walk shots). The monitor flags a hidden change with no hook only with this mod (`ca-par-sds`); mirror parity names `'Weapon (00012EB7)': hidden` | the mod shows the weapon with a direct store, several updates after the engine attached it hidden. `src/Compat/SimpleDualSheath.cpp` watches each hidden attach until its bit changes and reports the show with `NotifyWritten(SWF_FIELD_HIDDEN)`, which DCLF takes as a hidden event. The earlier `Write` report fired nothing (the bit was already stored), and the next-tick check missed the late show. Mod side: `Write(SWF_WRITE_HIDDEN)` in place of `SetVisible` |
 | Animated Armoury (DAR version) | works everywhere (as tested) | no DLL: a plugin, meshes and DAR animations that OAR loads | loads; its weapons were not equipped, and its behaviour animations need Nemesis or Pandora | none |
-| Open Animation Replacer | works everywhere | clip generator, synchronized clip and behaviour graph vfuncs (on the engine's animation jobs), clip loading, the Havok heap size, Main::Update's nullsub call, input, D3D11 creation and Renderer::End's timer call (its ImGui editor) | no scene graph writes; shots and bursts match; observe shows no extra rows | none. Its editor window was not opened |
+| Open Animation Replacer | works everywhere | clip generator, synchronized clip and behaviour graph vfuncs (on the engine's animation jobs), clip loading, the Havok heap size, Main::Update's nullsub call, input, D3D11 creation and Renderer::End's timer call (its ImGui editor) | no scene graph writes; shots and bursts match; observe shows no extra rows | none. Its editor (Insert) shows in d3d11, guest and native (Vulkan and D3D12); see "ImGui overlays of other plugins" |
 | Animation Motion Revolution | works everywhere | clip generator activate and deactivate, motion and rotation data processing, `bhkCharacterStateOnGround::SimulateStatePhysics` (the character controller, in the movement jobs) | as above; no scene graph or render hooks | none |
 | Animation Queue Fix | works everywhere | one call in the animation file database's load (the queue update under its lock) | no scene, render or Havok use | none |
 | True Directional Movement | works everywhere | input, camera states and PlayerCamera, Character and PlayerCharacter Update, UpdateAnimation and ProcessTracking, rotation and head-track call sites, projectile vfuncs and init; Main::Update's nullsub call | shots and walk and fight bursts match. Its directional sets need Nemesis; target lock and bows were not exercised. `ca-async-nb` ran 4,729 Havok steps in the tail with the probes on: no TDM caller took the world lock beside a step (the only main-thread lock beside one was HDT-SMP's, 3 times) | none. **Removed from the Havok async block list:** its one world cast (projectile init, with target lock) takes the world's read lock, so it waits for a step; its controller writes (`acrobatics`, from Main::Update) and reads (`wantState`, `forwardVec`, `speedPct`) are fields the movement jobs use, not the step; its `hkpWorld::gravity` read is a constant |
@@ -253,7 +331,7 @@ substantial change).
 | moreHUD | A | labels and version line drawn | every `start` and `bow-aim` shot |
 | dMenu + imGui Icons | B3 | ImGui set up, never opened | `nv-dmenu` |
 | Better Third Person Selection | A | loads; Scaleform only | `r1-*`, `nv-rest` |
-| FLICK | C3: missing from guest's shot, crashes native | native stops at device creation with a message naming FLICK | main's `cr-nvk`, `nv-flick`, `nv-imgui`, `r1-native-vulkan`, `r3-*`, `r4-*` |
+| FLICK | A in guest and native since 2026-12-07 (was C3) | works on the side device ("ImGui overlays of other plugins") on Vulkan and D3D12 | main's `cr-nvk`, `nv-flick`, `nv-imgui`, `r1-native-vulkan`, `r3-*`, `r4-*` |
 | Simple Wearable Lanterns | A expected (engine light on an armour) | see Lantern below | `r1-*` |
 | DynDOLOD DLL | A (idle) | loads; nothing to do without DynDOLOD output | `r1-*` |
 | SkyLine | A in guest (was C: guest crashed at the first loading frame) | not run | `1206-124437-nfg-guest-quick` (crash), `1206-125537-nfg-guest-quick` |
@@ -336,14 +414,13 @@ substantial change).
 - Making its init fail does not help. FLICK's init (`Renderer::CreateD3DAndSwapChain`, from its PDB) bails when
   `IDXGISwapChain::GetDesc` fails, and its draws then stop. But its input hook still calls `ImGui::GetMousePos` with no ImGui
   context and crashes at the main menu (FUCK.dll+0x10AD17, `r3-native-vulkan`, `r3-native-d3d12`, both with that refusal).
-- What CS does, in `src/Compat/Flick.cpp`: with FLICK loaded, native mode stops at device creation with a message that names
-  FLICK and says to disable it for native, as it stops for anything else that still needs DXVK. It no longer crashes at a
-  random point (`r4-nv-flick`).
-- Guest: FLICK's menu opens (its cursor shows) but its window is missing from guest's `flick` shot. d3d11 shows it
+- Native ran it until 2026-12-07 only to stop at device creation with a message naming FLICK (`r4-nv-flick`). Since then the
+  side device runs it on both backends (FLICK 1.10.1), and the stop is gone.
+- Guest, before ForeignDraws: FLICK's menu opens (its cursor shows) but its window is missing from guest's `flick` shot. d3d11 shows it
   (`r3-d3d11`, `r3-guest`). FLICK draws in the menus' PostDisplay on whatever D3D11 target is bound. Guest's shot reads the
   graph's framebuffer slot, so whether the window reaches the screen in guest is not checked. If it does not, the guest fix
   (sub-category 2) is to bind the target guest composites as the UI while foreign PostDisplay hooks run.
-- To draw in native it needs the overlay API. It already hands out an ImGui context, so CS could draw its `ImDrawData`.
+- Since ForeignDraws it shows in guest and native (`compat-flick`).
 
 **Detection Meter and dMenu.**
 
@@ -415,3 +492,23 @@ default), MCM menus opened by hand.
 Bugs, MCM Helper, SkyUI, KID, SPID, SkyPatcher and MergeMapper work in d3d11, guest, native Vulkan and D3D12, and with
 sim_snapshot=read and havok_split=async; no CS change. Skyrim Souls RE 3.2.0 does not load on 1.6.1170 (its Main::Update hook
 is one byte off), so unpaused menus are untested."
+
+### .NET Script Framework (SE 1.5.97, 2026-12-07)
+
+.NET Script Framework v18 (loaded by the DLL Plugin Loader's `binkw64.dll`) writes all 24 of its event hooks at start-up,
+whether or not any .NET plugin subscribes (`InitializeEvents` in `NetScriptFramework.SkyrimSE/Events.h`). Each hook overwrites
+`replaceLength` bytes at a site with a jump to its stub, and runs the code it overwrote again only when `includeLength` says
+so. Two of them overwrote calls that CS patched:
+
+| NSF event | Site (SE) | What it overwrites | CS hook that was there | Now |
+| --- | --- | --- | --- | --- |
+| Frame | Main::Update (35565) +0x1E, 5 bytes | the stage reset call (68163) | DCLF's `Main_Update_Entry` and the lane's `Tail::StageReset`, call-site thunks. CS's check refused the jump (or, installed first, NSF's stub called into CS's trampoline) | both detour 68163 / AE 69510 itself. Main::Update is its only caller, so the timing is the same, and a plugin's hook on the call runs around CS's |
+| ShadowCullingBegin / End (AlwaysRun) | CalculateAndDrawShadowCasterLights (100414) +0x2CC 5 bytes, +0x2D1 0x12 bytes | the scene list jobs' start (67991), CalculateActiveShadowCasterLights (100419) and JobList::Finish (67992) at +0x2DD. NSF makes the three calls again from managed code | PrimaryCull's `ListJobsFinish` at +0x2DD: DCLF refused the site ("not a CALL rel32") and native stopped | PrimaryCull detours 100414 and runs `AfterListJobs` when it returns. After the wait the function only frees its locals, so nothing culls in between |
+
+NSF's other events (barter, detection, gold value, magic cost, XP, camera, ammo, headtracking and so on) touch no function
+CS hooks. `EngineZones` lists 100414 +0x2D1 as a zone, but only `CS_ENGINE_ZONES` and `CS_STALL_PROBE` runs install it.
+
+Test setup: `D:\Skyrim installations\1.5.97-nsf` is a hard-linked copy of the SE game folder with the loader's `binkw64.dll`
+(the game's own is `binkw64_.dll`). The MO2 mod `NetScriptFramework (compat test)` in the SE Dev instance holds `DLLPlugins`
+and `NetScriptFramework`; it is off in the profile and goes on per run with `game.mods_on`. Add
+`CS_TEST_GAME='D:\Skyrim installations\1.5.97-nsf'` to the SE variables.

@@ -36,6 +36,84 @@ namespace RenderGraph::Engine::Native
 		}
 
 		/**
+		 * @brief What the Vulkan device was made with, kept for DXVK to adopt it (DescribeDeviceForDxvk): the instance's and the
+		 * device's extensions, and a copy of the device's feature chain. Written once, at device creation.
+		 */
+		struct DxvkAdoptionRecord
+		{
+			std::vector<std::string> instanceExtensions;
+			std::vector<std::string> deviceExtensions;
+			std::vector<std::unique_ptr<std::byte[]>> structs;  // the feature structs, in chain order
+			VkPhysicalDeviceFeatures2 root{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+			bool recorded = false;
+		};
+		DxvkAdoptionRecord g_adoption;
+
+		/** @brief The size of the feature structs DXVK reads from a device's chain. 0 for others, which the copy leaves out. */
+		size_t FeatureStructSize(VkStructureType a_type)
+		{
+			switch (a_type) {
+			case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES:
+				return sizeof(VkPhysicalDeviceVulkan11Features);
+			case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES:
+				return sizeof(VkPhysicalDeviceVulkan12Features);
+			case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES:
+				return sizeof(VkPhysicalDeviceVulkan13Features);
+			case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT:
+				return sizeof(VkPhysicalDeviceRobustness2FeaturesEXT);
+			case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_ENABLE_FEATURES_EXT:
+				return sizeof(VkPhysicalDeviceDepthClipEnableFeaturesEXT);
+			case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT:
+				return sizeof(VkPhysicalDeviceCustomBorderColorFeaturesEXT);
+			case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT:
+				return sizeof(VkPhysicalDeviceExtendedDynamicState3FeaturesEXT);
+			case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LINE_RASTERIZATION_FEATURES_EXT:
+				return sizeof(VkPhysicalDeviceLineRasterizationFeaturesEXT);
+			case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT:
+				return sizeof(VkPhysicalDeviceTransformFeedbackFeaturesEXT);
+			case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT:
+				return sizeof(VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT);
+			case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR:
+				return sizeof(VkPhysicalDeviceMaintenance5FeaturesKHR);
+			case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT:
+				return sizeof(VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT);
+			case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT:
+				return sizeof(VkPhysicalDeviceMemoryPriorityFeaturesEXT);
+			default:
+				return 0;
+			}
+		}
+
+		/** @brief Records the device's extensions and copies its feature chain into g_adoption. */
+		void RecordForDxvk(const VkDeviceCreateInfo& a_info)
+		{
+			auto& record = g_adoption;
+			record.deviceExtensions.assign(a_info.ppEnabledExtensionNames, a_info.ppEnabledExtensionNames + a_info.enabledExtensionCount);
+			record.structs.clear();
+			record.root = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+			if (a_info.pEnabledFeatures)
+				record.root.features = *a_info.pEnabledFeatures;
+			void** link = &record.root.pNext;
+			for (auto* s = static_cast<const VkBaseInStructure*>(a_info.pNext); s; s = s->pNext) {
+				if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2) {
+					record.root.features = reinterpret_cast<const VkPhysicalDeviceFeatures2*>(s)->features;
+					continue;
+				}
+				const size_t size = FeatureStructSize(s->sType);
+				if (!size)
+					continue;
+				auto copy = std::make_unique<std::byte[]>(size);
+				std::memcpy(copy.get(), s, size);
+				auto* base = reinterpret_cast<VkBaseOutStructure*>(copy.get());
+				base->pNext = nullptr;
+				*link = base;
+				link = reinterpret_cast<void**>(&base->pNext);
+				record.structs.push_back(std::move(copy));
+			}
+			record.recorded = true;
+		}
+
+		/**
 		 * @brief Enables what DXVK's device enabled, since the ports were written against it. That is every supported core feature
 		 * except robustBufferAccess and sparse binding, plus null descriptors and the graph's requested Vulkan 1.2 features.
 		 */
@@ -44,8 +122,16 @@ namespace RenderGraph::Engine::Native
 			VkPhysicalDeviceFeatures core{};
 			VkPhysicalDeviceRobustness2FeaturesEXT robustness2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT };
 			VkPhysicalDeviceDeviceGeneratedCommandsFeaturesEXT generatedCommands{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEVICE_GENERATED_COMMANDS_FEATURES_EXT };
+			VkPhysicalDeviceDepthClipEnableFeaturesEXT depthClip{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_ENABLE_FEATURES_EXT };
 			std::vector<const char*> extensions;
 			std::string summary;
+
+			static bool OnInstance(void*, void* a_createInfo)
+			{
+				const auto* info = static_cast<const VkInstanceCreateInfo*>(a_createInfo);
+				g_adoption.instanceExtensions.assign(info->ppEnabledExtensionNames, info->ppEnabledExtensionNames + info->enabledExtensionCount);
+				return true;
+			}
 
 			static bool OnDevice(void* a_user, void* a_instance, void* a_physicalDevice, void* a_createInfo)
 			{
@@ -159,6 +245,21 @@ namespace RenderGraph::Engine::Native
 						generated = true;
 					}
 				}
+				// What other plugins' D3D11 device needs (ForeignDraws' side device, DXVK on this device): depth clip control and LOAD_OP_NONE.
+				if (!Switches::Off("CS_FOREIGN_DRAWS")) {
+					if (has(VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME) && !FindStruct(info->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_ENABLE_FEATURES_EXT)) {
+						self->depthClip.depthClipEnable = VK_TRUE;
+						self->depthClip.pNext = const_cast<void*>(info->pNext);
+						info->pNext = &self->depthClip;
+						addExtension(VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME);
+					}
+					if (has(VK_KHR_LOAD_STORE_OP_NONE_EXTENSION_NAME))
+						addExtension(VK_KHR_LOAD_STORE_OP_NONE_EXTENSION_NAME);
+					else if (has(VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME))
+						addExtension(VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME);
+				}
+				RecordForDxvk(*info);
+
 				self->summary = chain12 ? fmt::format("every supported core and Vulkan 1.1-1.3 feature, null descriptors {}, device-generated commands {}, memory model device scope {}, separate depth/stencil layouts {}, indirect count {}",
 											  nullDescriptor, generated, static_cast<bool>(chain12->vulkanMemoryModelDeviceScope), static_cast<bool>(chain12->separateDepthStencilLayouts),
 											  static_cast<bool>(chain12->drawIndirectCount)) :
@@ -215,7 +316,7 @@ namespace RenderGraph::Engine::Native
 				return true;
 			}
 			FeatureHook hook;
-			rhi::DeviceCreateInfo::VulkanCreateHooks hooks{ &hook, nullptr, &FeatureHook::OnDevice };
+			rhi::DeviceCreateInfo::VulkanCreateHooks hooks{ &hook, &FeatureHook::OnInstance, &FeatureHook::OnDevice };
 			rhi::DeviceCreateInfo ci{};
 			ci.backend = rhi::Backend::Vulkan;
 			ci.framesInFlight = RenderGraphRuntime::kGameFramesInFlight;
@@ -411,8 +512,6 @@ namespace RenderGraph::Engine::Native
 			Fail("a second device", "the game asked for a second D3D11 device; native mode makes one");
 		if (!a_desc || !a_swapChain || !a_device || !a_context)
 			Fail("the game's device creation", "D3D11CreateDeviceAndSwapChain was called without a swap chain, a device or a context");
-		if (const auto why = Compat::Flick::NativeBlocker(); !why.empty())
-			Fail("FLICK", why);
 
 		auto* state = new NativeState();
 		state->adapter.copy_from(a_adapter);
@@ -562,6 +661,57 @@ namespace RenderGraph::Engine::Native
 		a_info.graphicsQueue = rhi::vulkan::get_queue(g_device->graphics);
 		a_info.graphicsQueueFamily = rhi::vulkan::get_queue_family_index(g_device->graphics);
 		return a_info.getInstanceProcAddr && a_info.instance && a_info.physicalDevice && a_info.device && a_info.graphicsQueue;
+	}
+
+	bool DescribeDeviceForDxvk(DxvkOrgImportDeviceInfo& a_info, std::vector<const char*>& a_instanceExtensions, std::vector<const char*>& a_deviceExtensions)
+	{
+		if (!g_device || OnD3D12() || !g_adoption.recorded)
+			return false;
+		const auto device = g_device->Rhi();
+		a_instanceExtensions.clear();
+		for (const auto& name : g_adoption.instanceExtensions)
+			a_instanceExtensions.push_back(name.c_str());
+		a_deviceExtensions.clear();
+		for (const auto& name : g_adoption.deviceExtensions)
+			a_deviceExtensions.push_back(name.c_str());
+		a_info = {};
+		a_info.version = 1;
+		a_info.getInstanceProcAddr = LoaderProc();
+		a_info.instance = rhi::vulkan::get_instance(device);
+		a_info.instanceExtensionCount = static_cast<uint32_t>(a_instanceExtensions.size());
+		a_info.instanceExtensions = a_instanceExtensions.data();
+		a_info.physicalDevice = rhi::vulkan::get_physical_device(device);
+		a_info.device = rhi::vulkan::get_device(device);
+		a_info.queue = rhi::vulkan::get_queue(g_device->graphics);
+		a_info.queueFamily = rhi::vulkan::get_queue_family_index(g_device->graphics);
+		a_info.queueIndex = 0;
+		a_info.deviceExtensionCount = static_cast<uint32_t>(a_deviceExtensions.size());
+		a_info.deviceExtensions = a_deviceExtensions.data();
+		a_info.enabledFeatures = &g_adoption.root;
+		// DXVK takes the lock BasicRHI takes around every queue access.
+		a_info.lockQueue = [](void*, BOOL a_lock) {
+			if (a_lock)
+				g_queueLock.lock();
+			else
+				g_queueLock.unlock();
+		};
+		return a_info.getInstanceProcAddr && a_info.instance && a_info.physicalDevice && a_info.device && a_info.queue;
+	}
+
+	bool DescribeDeviceForD3D11On12(IUnknown*& a_device, IUnknown*& a_queue)
+	{
+		a_device = nullptr;
+		a_queue = nullptr;
+		if (!g_device || !OnD3D12())
+			return false;
+		rhi::D3D12DeviceInfo device{};
+		rhi::D3D12QueueInfo queue{};
+		if (!rhi::QueryNativeDevice(g_device->Rhi(), rhi::RHI_IID_D3D12_DEVICE, &device, sizeof(device)) ||
+			!rhi::QueryNativeQueue(g_device->graphics, rhi::RHI_IID_D3D12_QUEUE, &queue, sizeof(queue)))
+			return false;
+		a_device = static_cast<IUnknown*>(device.device);
+		a_queue = static_cast<IUnknown*>(queue.queue);
+		return a_device && a_queue;
 	}
 
 	HRESULT __stdcall RunOnGraphicsQueue(ID3D11Device*, void (*a_callback)(void*, VkQueue_T*), void* a_user)

@@ -1,0 +1,73 @@
+# FLICK NG (F7), with Feet of Skyrim, an IK mod built on it. FLICK draws in HUDMenu's and CursorMenu's PostDisplay or in its
+# Present hook. Keys go through the device poll's input dispatch ("dikey"), as in compat-imgui.
+# Compose it with a mode: d3d11+compat-flick, guest+compat-flick, native-vulkan+compat-flick.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[game]
+mods_on = ["Compat - FLICK", "Compat - Feet of Skyrim"]
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "dikey"
+arg = "65"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "dikey"
+arg = "65,up"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "flick"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presentshot"
+arg = "flick-presented"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "dikey"
+arg = "65"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "dikey"
+arg = "65,up"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "closed"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "flick", "closed"]

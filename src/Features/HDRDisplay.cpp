@@ -1,4 +1,5 @@
 #include "HDRDisplay.h"
+#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/Publication.h"
 
@@ -1082,7 +1083,12 @@ namespace
 			LARGE_INTEGER frequency, presentStart, presentEnd;
 			QueryPerformanceFrequency(&frequency);
 			QueryPerformanceCounter(&presentStart);
-			const HRESULT presentResult = func(swapChain, syncInterval, flags);
+			HRESULT presentResult;
+			{
+				// In native mode, a plugin's Present hook may also draw from its PostDisplay hooks, which run on the main thread.
+				const auto serial = RenderGraph::Engine::Tripwire::ForeignDraws::SerializeForeignHook(reinterpret_cast<const void*>(func.address()));
+				presentResult = func(swapChain, syncInterval, flags);
+			}
 			QueryPerformanceCounter(&presentEnd);
 			const float presentMs = static_cast<float>(static_cast<double>(presentEnd.QuadPart - presentStart.QuadPart) * 1000.0 / static_cast<double>(frequency.QuadPart));
 			auto& smoothPresentTimeMs = globals::state->smoothPresentTimeMs;
@@ -1099,6 +1105,11 @@ namespace
 	{
 		static void WINAPI thunk(ID3D11DeviceContext* This, ID3D11BlendState* pBlendState, const FLOAT BlendFactor[4], UINT SampleMask)
 		{
+			// Another plugin's bind keeps its own state and is judged as that plugin's (ForeignDraws).
+			const auto caller = _ReturnAddress();
+			const RenderGraph::Engine::Tripwire::ForeignDraws::OuterCaller outer(caller);
+			if (RenderGraph::Engine::Tripwire::ForeignDraws::IsForeign(caller))
+				return func(This, pBlendState, BlendFactor, SampleMask);
 			if (pBlendState) {
 				auto& hdr = globals::features::hdrDisplay;
 				const bool separateUICapture = hdr.loaded && hdr.uiTexture && hdr.IsHDREnabledForFrame();

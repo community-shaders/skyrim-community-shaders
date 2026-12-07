@@ -273,6 +273,37 @@ namespace DxvkLoader
 		return true;
 	}
 
+	HMODULE LoadForForeignDraws()
+	{
+		static const HMODULE s_module = [] () -> HMODULE {
+			const auto dir = GetRuntimeDir();
+			if (dir.empty()) {
+				logger::error("[DXVK] other plugins' device: the plugin directory is unknown, so DXVK is not loaded");
+				return nullptr;
+			}
+			if (const auto logDir = logger::log_directory())
+				::SetEnvironmentVariableW(L"DXVK_LOG_PATH", logDir->wstring().c_str());
+			const auto dxgiPath = (dir / L"dxvk_dxgi.dll").wstring();
+			const auto d3d11Path = (dir / L"dxvk_d3d11.dll").wstring();
+			// dxvk_d3d11.dll imports dxvk_dxgi.dll by base name.
+			if (!::LoadLibraryExW(dxgiPath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH)) {
+				logger::error("[DXVK] other plugins' device: dxvk_dxgi.dll did not load from '{}' (error {})", dir.string(), ::GetLastError());
+				return nullptr;
+			}
+			const HMODULE module = ::LoadLibraryExW(d3d11Path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+			if (!module) {
+				logger::error("[DXVK] other plugins' device: dxvk_d3d11.dll did not load from '{}' (error {})", dir.string(), ::GetLastError());
+				return nullptr;
+			}
+			// A plugin that passes an engine handle to the device's contexts gets null in its place (a native handle wraps nothing).
+			if (const auto resolver = reinterpret_cast<void(__stdcall*)(IUnknown* (__stdcall*)(IUnknown*))>(ResolveExport(module, "dxvkSetForeignObjectResolver")))
+				resolver(&ResolveForeignObject);
+			logger::info("[DXVK] loaded from '{}' for other plugins' D3D11 device on the native Vulkan device", dir.string());
+			return module;
+		}();
+		return s_module;
+	}
+
 	bool IsLoaded() { return g_loaded; }
 	decltype(&D3D11CreateDeviceAndSwapChain) GetD3D11CreateDeviceAndSwapChain() { return g_d3d11Create; }
 	decltype(&CreateDXGIFactory) GetCreateDXGIFactory() { return g_createFactory; }

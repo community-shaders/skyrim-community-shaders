@@ -4,7 +4,6 @@
 // submission path, and the functions one file defines for another. Only those files include it.
 
 #include "RenderGraph/Engine/Native/Native.h"
-#include "Compat/Flick.h"
 
 #include <mutex>
 #include <set>

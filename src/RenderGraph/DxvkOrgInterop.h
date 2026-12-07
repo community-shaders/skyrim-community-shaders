@@ -437,6 +437,31 @@ typedef HRESULT(__stdcall* PFN_dxvkReadSubmissionTrace)(ID3D11Device* pDevice, D
 	// One report per memory heap, up to capacity; *pCount is the heap count. Set each report's version.
 	typedef HRESULT(__stdcall* PFN_dxvkGetMemoryHeapReports)(ID3D11Device* pDevice, DxvkMemoryHeapReport* pReports, uint32_t capacity, uint32_t* pCount);
 
+	// A Vulkan device DXVK adopts for a D3D11 device of its own (dxvkCreateDeviceOnVkDevice). The client made the instance and the
+	// device and keeps them. DXVK submits to the one queue given and calls lockQueue around every access to it. enabledFeatures is
+	// the pNext chain the device was made with; DXVK uses only what it enables.
+	struct DxvkOrgImportDeviceInfo
+	{
+		uint32_t version;  // 1
+		PFN_vkGetInstanceProcAddr getInstanceProcAddr;
+		VkInstance instance;
+		uint32_t instanceExtensionCount;
+		const char* const* instanceExtensions;
+		VkPhysicalDevice physicalDevice;
+		VkDevice device;
+		VkQueue queue;
+		uint32_t queueFamily;
+		uint32_t queueIndex;
+		uint32_t deviceExtensionCount;
+		const char* const* deviceExtensions;
+		const VkPhysicalDeviceFeatures2* enabledFeatures;
+		void (*lockQueue)(void* user, BOOL lock);
+		void* user;
+	};
+	// A D3D11 device (feature level 11_1 at most) and its immediate context on the client's Vulkan device. It has no DXGI adapter.
+	typedef HRESULT(__stdcall* PFN_dxvkCreateDeviceOnVkDevice)(const DxvkOrgImportDeviceInfo* pInfo, ID3D11Device** ppDevice,
+		ID3D11DeviceContext** ppImmediateContext);
+
 // VRAM attribution's debug features: process-wide, for resources created afterwards (set before the device exists).
 #define DXVK_MEMORY_DEBUG_CREATION_STACKS (1u << 0)  // record each buffer's and image's creation stack
 	typedef void(__stdcall* PFN_dxvkConfigureMemoryDebug)(uint32_t flags);

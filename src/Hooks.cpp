@@ -15,6 +15,7 @@
 #include "RenderGraph/Engine/Skeleton/Skeleton.h"
 #include "RenderGraph/Engine/Targets/EngineTargets.h"
 #include "RenderGraph/Engine/Textures/EngineTextures.h"
+#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "RenderGraph/Engine/Tripwire/GuestDevice.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/GpuTimingSource.h"
@@ -666,6 +667,13 @@ struct IDXGISwapChain_Present
 			}
 			// kFRAMEBUFFER is a CS slot: guest copies its current version into DXVK's back buffer (lane P), native's present copies it.
 			presenter.CopyFrame(sc);
+			// Other plugins' overlays (ImGui menus drawn on the engine's context). Guest mode composites them over the copied frame.
+			// Native mode composes them into a texture that CS's ImGui frame draws from the next frame on.
+			if (RenderGraph::Mode::Guest())
+				RenderGraph::Engine::Tripwire::ForeignDraws::Composite(sc);
+			else if (RenderGraph::Engine::Native::Active())
+				RenderGraph::Engine::Tripwire::ForeignDraws::ComposeNative();
+			RenderGraph::Engine::Tripwire::ForeignDraws::ServePresentedShot(sc);
 			// Native mode's present is queued: the submission thread stamps it (FrameTiming). Elsewhere the call is the present, and
 			// its time blocked is the wait for the GPU or the display.
 			const bool stampsHere = !RenderGraph::Engine::Native::Active();
@@ -922,6 +930,8 @@ struct ID3D11Device_CreateBuffer
 {
 	static HRESULT STDMETHODCALLTYPE thunk(ID3D11Device* This, const D3D11_BUFFER_DESC* pDesc, const D3D11_SUBRESOURCE_DATA* pInitialData, ID3D11Buffer** ppBuffer)
 	{
+		// The handle judges the plugin that called, not this detour (ForeignDraws).
+		const RenderGraph::Engine::Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());
 		const HRESULT hr = func(This, pDesc, pInitialData, ppBuffer);
 		if (FAILED(hr) && ppBuffer)
 			*ppBuffer = nullptr;
@@ -1063,6 +1073,23 @@ struct BSInputDeviceManager_PollInputDevices
 
 namespace Hooks
 {
+	/**
+	 * @brief Device creation (SE 75589, AE 77396), detoured at its entry. Guest mode wraps the device and context as soon as they exist.
+	 *
+	 * ImGui plugins such as Open Animation Replacer hook the call to this function in Renderer::Init and read the device and
+	 * context right after it. A detour at the entry runs inside their hook, so they get the handles and their draws reach the
+	 * overlay. Wrapping later, at InitD3D, would leave them DXVK's own context, and their draws would land under the frame copy.
+	 */
+	struct BSGraphics_Renderer_CreateDeviceAndSwapChain
+	{
+		static void thunk()
+		{
+			func();
+			RenderGraph::Engine::Tripwire::InstallGuestDevice();
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
 	struct BSGraphics_Renderer_Init_InitD3D
 	{
 		static void thunk()
@@ -1678,6 +1705,8 @@ namespace Hooks
 		logger::info("Hooking BSGraphics::Renderer::InitD3D");
 		stl::write_thunk_call<BSGraphics_Renderer_Init_InitD3D>(REL::RelocationID(75595, 77226).address() + REL::Relocate(0x50, 0x2BC));
 		if (RenderGraph::Mode::Guest()) {
+			logger::info("Hooking BSGraphics::Renderer::CreateDeviceAndSwapChain (guest handles before plugins read the device)");
+			stl::detour_thunk<BSGraphics_Renderer_CreateDeviceAndSwapChain>(REL::RelocationID(75589, 77396));
 			logger::info("Hooking the end of BSGraphics::Renderer::Init (engine handles after the guest device)");
 			stl::write_thunk_call<BSGraphics_Renderer_Init_StateSetup>(REL::RelocationID(75445, 77226).address() + REL::Relocate(0x310, 0x9C3));
 		}
@@ -1724,6 +1753,8 @@ namespace Hooks
 
 		// The frame snapshot's publication point (and the cadence test mode): Main::Update's call of Main::DrawFrame.
 		Snapshot::InstallHooks();
+		// Other plugins' draws on the engine's context, in guest mode: the main thread's list ends at the update's end.
+		RenderGraph::Engine::Tripwire::ForeignDraws::Install();
 		// The queue the UI's engine and game writes go through, then the game view the menus read (scene settings use it without
 		// the CS Editor too).
 		GameThread::Install();

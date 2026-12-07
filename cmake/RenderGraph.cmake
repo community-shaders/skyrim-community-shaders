@@ -108,6 +108,9 @@ if(CS_ORG_D3D12)
     target_compile_definitions(${PROJECT_NAME} PRIVATE CS_ORG_HAS_D3D12=1)
     target_link_libraries(${PROJECT_NAME} PRIVATE d3d12 dxgi)
 endif()
+# D3D11On12's header brings the Windows SDK's d3d12.h, which clashes with DirectX-Headers' in a unity batch.
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/RenderGraph/Engine/Tripwire/ForeignDraws/SideDeviceD3D12.cpp
+    PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 # Debug info in the render-graph libraries, so hang and crash dumps name their frames and locals (they build without it).
 if(MSVC)
     foreach(_org_target IN ITEMS OpenRenderGraph BasicRHI)

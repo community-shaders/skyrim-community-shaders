@@ -90,6 +90,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_ENGINE_ZONES", .type = Bool, .kind = Diagnostic, .description = "1: the engine-render detector's call sites without its log (EngineZones.h): Tracy zones around the engine's render function calls in Tracy builds (AE 1.6.1170; SE 1.5.97 for sites with an SE match)" },
 			{ .name = "CS_FEATURE_GPU_ZONES", .type = Bool, .kind = Diagnostic, .description = "1: Tracy GPU zones on CS's D3D11 work and each feature's frame callbacks (a D3D11 query pair each, Tracy builds)" },
 			{ .name = "CS_FORCE_FSR_FG" },
+			{ .name = "CS_FOREIGN_DRAWS", .key = "cs.foreign_draws", .type = Bool, .defaultValue = "1", .kind = Feature, .description = "0: other plugins' draws on the engine's context (ImGui menus) are dropped in guest mode instead of composited over the frame at the present (RenderGraph/Engine/Tripwire/ForeignDraws.h)" },
 			{ .name = "CS_FRAME_LATENCY" },
 			{ .name = "CS_FXC_REQUEST_DUMP", .key = "cs.fxc_request_dump", .description = "<folder>: one line per FXC request in fxc-requests.jsonl there, to repeat the build outside the game" },
 			{ .name = "CS_GPA", .key = "cs.gpa", .type = Bool, .description = "1: GPUPerfAPI loads at startup (it must exist before the device)" },

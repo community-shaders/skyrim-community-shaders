@@ -16,6 +16,7 @@
 
 #include <winrt/base.h>
 
+struct DxvkOrgImportDeviceInfo;
 struct DxvkOrgInteropDeviceInfo;
 struct DxvkOrgInteropResourceInfo;
 struct VkQueue_T;
@@ -185,6 +186,19 @@ namespace RenderGraph::Engine::Native
 	/** @{ */
 	/** @brief The native Vulkan device as DXVK describes its own, without extension or feature lists. False on D3D12. */
 	bool DescribeVulkanDevice(DxvkOrgInteropDeviceInfo& a_info);
+
+	/**
+	 * @brief The native Vulkan device for DXVK to adopt (dxvkCreateDeviceOnVkDevice): handles, the graphics queue and its lock,
+	 * the enabled extensions and the feature chain the device was made with. The extension names live in the two vectors, which must
+	 * outlive the call that reads a_info. False on D3D12 or before the device exists.
+	 */
+	bool DescribeDeviceForDxvk(DxvkOrgImportDeviceInfo& a_info, std::vector<const char*>& a_instanceExtensions, std::vector<const char*>& a_deviceExtensions);
+
+	/**
+	 * @brief The native D3D12 device and graphics queue for D3D11On12 (other plugins' side device), as ID3D12Device and
+	 * ID3D12CommandQueue, not retained. False on Vulkan or before the device exists.
+	 */
+	bool DescribeDeviceForD3D11On12(IUnknown*& a_device, IUnknown*& a_queue);
 
 	/** @brief The adapter LUID as one 64-bit pattern, or 0. */
 	std::uint64_t AdapterLuid();

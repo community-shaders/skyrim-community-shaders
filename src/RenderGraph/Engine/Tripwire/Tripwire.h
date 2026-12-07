@@ -194,6 +194,9 @@ namespace RenderGraph::Engine::Tripwire
 	/** @brief The object a handle wraps without a reference. a_object itself when not a handle, null for a native handle. */
 	IUnknown* UnwrapObject(IUnknown* a_object);
 
+	/** @brief The D3D11 object a handle wraps without a reference: null for a native handle. a_object itself when not a handle. */
+	IUnknown* WrappedObject(IUnknown* a_object);
+
 	template <class T>
 	T* Unwrap(T* a_object)
 	{

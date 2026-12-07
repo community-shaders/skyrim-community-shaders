@@ -19,6 +19,7 @@
 #include "I18n/I18n.h"
 #include "Menu.h"
 #include "Menu/CursorLoader.h"
+#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "Menu/FontAtlasState.h"
 #include "Menu/ImGuiRenderer.h"
 #include "Menu/SettingsTabRenderer.h"
@@ -390,7 +391,8 @@ bool OverlayRenderer::ShouldSkipRendering()
 			 effectFailed ||
 			 globals::features::performanceOverlay.IsOverlayVisible() ||
 			 globals::features::performanceOverlay.settings.ShowWeatherPicker ||
-			 renderDoc->ShouldShowOverlay());
+			 renderDoc->ShouldShowOverlay() ||
+			 RenderGraph::Engine::Tripwire::ForeignDraws::HasNativeOverlay());
 }
 
 void OverlayRenderer::HandleFontReload(Menu& menu, float& cachedFontSize, float currentFontSize)
@@ -426,6 +428,8 @@ void OverlayRenderer::InitializeImGuiFrame(Menu& menu)
 	Util::UpdateImGuiInput(desc.OutputWindow, displayW, displayH);
 
 	ImGui::NewFrame();
+	// Native mode: other plugins' overlays, under CS's windows.
+	RenderGraph::Engine::Tripwire::ForeignDraws::DrawNativeOverlay();
 
 	// Detect display size change (cross-session via ini handler, mid-session via member)
 	const float2 currentDisplaySize{ displayW, displayH };

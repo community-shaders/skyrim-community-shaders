@@ -938,6 +938,10 @@ namespace RenderGraph::Engine::Tripwire
 
 	HRESULT STDMETHODCALLTYPE DeviceHandle::CreateTexture2D(const D3D11_TEXTURE2D_DESC* a_desc, const D3D11_SUBRESOURCE_DATA* a_data, ID3D11Texture2D** a_out)
 	{
+		// Native mode: another plugin's texture is made on its own device (ForeignDraws' side device).
+		if (NativeOf(core))
+			if (auto* const side = ForeignDraws::NativeDevice(_ReturnAddress()))
+				return side->CreateTexture2D(a_desc, a_data, a_out);
 		if (const auto hook = t_createTexture2D; hook && a_desc && a_out) {
 			// The hook runs with no scope set, so a texture it makes through a device handle is plain.
 			const ScopedCreateTexture2DHook none(nullptr);
@@ -1254,6 +1258,12 @@ namespace RenderGraph::Engine::Tripwire
 	void* const twCaller = _ReturnAddress();                                                                                     \
 	[[maybe_unused]] const Detail::CallSite twSite{ &core, static_cast<std::uint16_t>(Slot::Name), #Name, twCaller };           \
 	const NativeServices* const twNative = NativeOf(core)
+// Native mode: another plugin's creates go to its own D3D11 device (ForeignDraws' side device, DXVK on the native device), with
+// handle arguments unwrapped; the engine's resources unwrap to null there.
+#define TW_FOREIGN_DEVICE(Call)                                         \
+	if (twNative)                                                      \
+		if (auto* const twSide = ForeignDraws::NativeDevice(twCaller)) \
+			return twSide->Call
 #define TW_FORWARD_OR_FAIL(Name, Out, ...)                                         \
 	if (core.Enter(static_cast<std::uint16_t>(Slot::Name), #Name, twCaller))      \
 		return static_cast<ID3D11Device*>(core.Wrapped())->Name(__VA_ARGS__);        \
@@ -1271,6 +1281,7 @@ namespace RenderGraph::Engine::Tripwire
 	HRESULT STDMETHODCALLTYPE DeviceHandle::CreateBuffer(const D3D11_BUFFER_DESC* a_desc, const D3D11_SUBRESOURCE_DATA* a_data, ID3D11Buffer** a_out)
 	{
 		TW_DEVICE_SITE(CreateBuffer);
+		TW_FOREIGN_DEVICE(CreateBuffer(a_desc, a_data, a_out));
 		if (twNative && twNative->createBuffer && a_desc && a_out)
 			return twNative->createBuffer(*a_desc, a_data, a_out);
 		TW_FORWARD_OR_FAIL(CreateBuffer, a_out, a_desc, a_data, a_out);
@@ -1279,6 +1290,7 @@ namespace RenderGraph::Engine::Tripwire
 	HRESULT STDMETHODCALLTYPE DeviceHandle::CreateTexture1D(const D3D11_TEXTURE1D_DESC* a_desc, const D3D11_SUBRESOURCE_DATA* a_data, ID3D11Texture1D** a_out)
 	{
 		TW_DEVICE_SITE(CreateTexture1D);
+		TW_FOREIGN_DEVICE(CreateTexture1D(a_desc, a_data, a_out));
 		if (twNative && twNative->createTexture1D && a_desc && a_out)
 			return twNative->createTexture1D(*a_desc, a_data, a_out);
 		TW_FORWARD_OR_FAIL(CreateTexture1D, a_out, a_desc, a_data, a_out);
@@ -1287,6 +1299,7 @@ namespace RenderGraph::Engine::Tripwire
 	HRESULT STDMETHODCALLTYPE DeviceHandle::CreateTexture3D(const D3D11_TEXTURE3D_DESC* a_desc, const D3D11_SUBRESOURCE_DATA* a_data, ID3D11Texture3D** a_out)
 	{
 		TW_DEVICE_SITE(CreateTexture3D);
+		TW_FOREIGN_DEVICE(CreateTexture3D(a_desc, a_data, a_out));
 		if (twNative && twNative->createTexture3D && a_desc && a_out)
 			return twNative->createTexture3D(*a_desc, a_data, a_out);
 		TW_FORWARD_OR_FAIL(CreateTexture3D, a_out, a_desc, a_data, a_out);
@@ -1296,6 +1309,7 @@ namespace RenderGraph::Engine::Tripwire
 		ID3D11ShaderResourceView** a_out)
 	{
 		TW_DEVICE_SITE(CreateShaderResourceView);
+		TW_FOREIGN_DEVICE(CreateShaderResourceView(ForeignDraws::Plain(a_resource), a_desc, a_out));
 		if (twNative && IsHandle(a_resource))
 			return MakeNativeView(a_resource, a_desc, a_out, "SRV", [](ID3D11Resource* r, const D3D11_SHADER_RESOURCE_VIEW_DESC& d, Options&& o) {
 				return ::RenderGraph::Engine::Tripwire::CreateShaderResourceView(r, d, std::move(o));
@@ -1307,6 +1321,7 @@ namespace RenderGraph::Engine::Tripwire
 		ID3D11UnorderedAccessView** a_out)
 	{
 		TW_DEVICE_SITE(CreateUnorderedAccessView);
+		TW_FOREIGN_DEVICE(CreateUnorderedAccessView(ForeignDraws::Plain(a_resource), a_desc, a_out));
 		if (twNative && IsHandle(a_resource))
 			return MakeNativeView(a_resource, a_desc, a_out, "UAV", [](ID3D11Resource* r, const D3D11_UNORDERED_ACCESS_VIEW_DESC& d, Options&& o) {
 				return ::RenderGraph::Engine::Tripwire::CreateUnorderedAccessView(r, d, std::move(o));
@@ -1318,6 +1333,7 @@ namespace RenderGraph::Engine::Tripwire
 		ID3D11RenderTargetView** a_out)
 	{
 		TW_DEVICE_SITE(CreateRenderTargetView);
+		TW_FOREIGN_DEVICE(CreateRenderTargetView(ForeignDraws::Plain(a_resource), a_desc, a_out));
 		if (twNative && IsHandle(a_resource))
 			return MakeNativeView(a_resource, a_desc, a_out, "RTV", [](ID3D11Resource* r, const D3D11_RENDER_TARGET_VIEW_DESC& d, Options&& o) {
 				return ::RenderGraph::Engine::Tripwire::CreateRenderTargetView(r, d, std::move(o));
@@ -1329,6 +1345,7 @@ namespace RenderGraph::Engine::Tripwire
 		ID3D11DepthStencilView** a_out)
 	{
 		TW_DEVICE_SITE(CreateDepthStencilView);
+		TW_FOREIGN_DEVICE(CreateDepthStencilView(ForeignDraws::Plain(a_resource), a_desc, a_out));
 		if (twNative && IsHandle(a_resource))
 			return MakeNativeView(a_resource, a_desc, a_out, "DSV", [](ID3D11Resource* r, const D3D11_DEPTH_STENCIL_VIEW_DESC& d, Options&& o) {
 				return ::RenderGraph::Engine::Tripwire::CreateDepthStencilView(r, d, std::move(o));
@@ -1340,6 +1357,7 @@ namespace RenderGraph::Engine::Tripwire
 		SIZE_T a_length, ID3D11InputLayout** a_out)
 	{
 		TW_DEVICE_SITE(CreateInputLayout);
+		TW_FOREIGN_DEVICE(CreateInputLayout(a_elements, a_count, a_bytecode, a_length, a_out));
 		if (twNative && a_out && (a_elements || !a_count)) {
 			*a_out = ::RenderGraph::Engine::Tripwire::CreateInputLayout(std::span<const D3D11_INPUT_ELEMENT_DESC>(a_elements, a_count), Bytes(a_bytecode, a_length),
 				NativeOptions("InputLayout"))
@@ -1352,6 +1370,7 @@ namespace RenderGraph::Engine::Tripwire
 	HRESULT STDMETHODCALLTYPE DeviceHandle::CreateVertexShader(const void* a_bytecode, SIZE_T a_length, ID3D11ClassLinkage* a_linkage, ID3D11VertexShader** a_out)
 	{
 		TW_DEVICE_SITE(CreateVertexShader);
+		TW_FOREIGN_DEVICE(CreateVertexShader(a_bytecode, a_length, nullptr, a_out));
 		if (twNative && a_out && a_bytecode) {
 			*a_out = ::RenderGraph::Engine::Tripwire::CreateVertexShader(Bytes(a_bytecode, a_length), NativeOptions("VertexShader")).detach();
 			return S_OK;
@@ -1362,6 +1381,7 @@ namespace RenderGraph::Engine::Tripwire
 	HRESULT STDMETHODCALLTYPE DeviceHandle::CreatePixelShader(const void* a_bytecode, SIZE_T a_length, ID3D11ClassLinkage* a_linkage, ID3D11PixelShader** a_out)
 	{
 		TW_DEVICE_SITE(CreatePixelShader);
+		TW_FOREIGN_DEVICE(CreatePixelShader(a_bytecode, a_length, nullptr, a_out));
 		if (twNative && a_out && a_bytecode) {
 			*a_out = ::RenderGraph::Engine::Tripwire::CreatePixelShader(Bytes(a_bytecode, a_length), NativeOptions("PixelShader")).detach();
 			return S_OK;
@@ -1372,6 +1392,7 @@ namespace RenderGraph::Engine::Tripwire
 	HRESULT STDMETHODCALLTYPE DeviceHandle::CreateComputeShader(const void* a_bytecode, SIZE_T a_length, ID3D11ClassLinkage* a_linkage, ID3D11ComputeShader** a_out)
 	{
 		TW_DEVICE_SITE(CreateComputeShader);
+		TW_FOREIGN_DEVICE(CreateComputeShader(a_bytecode, a_length, nullptr, a_out));
 		if (twNative && a_out && a_bytecode) {
 			*a_out = ::RenderGraph::Engine::Tripwire::CreateComputeShader(Bytes(a_bytecode, a_length), NativeOptions("ComputeShader")).detach();
 			return S_OK;
@@ -1460,6 +1481,7 @@ namespace RenderGraph::Engine::Tripwire
 	HRESULT STDMETHODCALLTYPE DeviceHandle::CreateBlendState(const D3D11_BLEND_DESC* a_desc, ID3D11BlendState** a_out)
 	{
 		TW_DEVICE_SITE(CreateBlendState);
+		TW_FOREIGN_DEVICE(CreateBlendState(a_desc, a_out));
 		if (twNative && a_out && a_desc) {
 			*a_out = ::RenderGraph::Engine::Tripwire::CreateBlendState(NormalizedBlend(*a_desc), NativeOptions("BlendState")).detach();
 			return S_OK;
@@ -1470,6 +1492,7 @@ namespace RenderGraph::Engine::Tripwire
 	HRESULT STDMETHODCALLTYPE DeviceHandle::CreateDepthStencilState(const D3D11_DEPTH_STENCIL_DESC* a_desc, ID3D11DepthStencilState** a_out)
 	{
 		TW_DEVICE_SITE(CreateDepthStencilState);
+		TW_FOREIGN_DEVICE(CreateDepthStencilState(a_desc, a_out));
 		if (twNative && a_out && a_desc) {
 			if (std::string error; !::RenderGraph::Engine::Pipeline::ValidDepthStencil(*a_desc, error))
 				return RefuseState("depth stencil state", error, reinterpret_cast<void**>(a_out));
@@ -1482,6 +1505,7 @@ namespace RenderGraph::Engine::Tripwire
 	HRESULT STDMETHODCALLTYPE DeviceHandle::CreateRasterizerState(const D3D11_RASTERIZER_DESC* a_desc, ID3D11RasterizerState** a_out)
 	{
 		TW_DEVICE_SITE(CreateRasterizerState);
+		TW_FOREIGN_DEVICE(CreateRasterizerState(a_desc, a_out));
 		if (twNative && a_out && a_desc) {
 			if (std::string error; !::RenderGraph::Engine::Pipeline::ValidRasterizer(*a_desc, error))
 				return RefuseState("rasterizer state", error, reinterpret_cast<void**>(a_out));
@@ -1494,6 +1518,7 @@ namespace RenderGraph::Engine::Tripwire
 	HRESULT STDMETHODCALLTYPE DeviceHandle::CreateSamplerState(const D3D11_SAMPLER_DESC* a_desc, ID3D11SamplerState** a_out)
 	{
 		TW_DEVICE_SITE(CreateSamplerState);
+		TW_FOREIGN_DEVICE(CreateSamplerState(a_desc, a_out));
 		if (twNative && a_out && a_desc) {
 			if (std::string error; !::RenderGraph::Engine::Pipeline::ValidSampler(*a_desc, error))
 				return RefuseState("sampler state", error, reinterpret_cast<void**>(a_out));
@@ -1506,6 +1531,7 @@ namespace RenderGraph::Engine::Tripwire
 	HRESULT STDMETHODCALLTYPE DeviceHandle::CreateQuery(const D3D11_QUERY_DESC* a_desc, ID3D11Query** a_out)
 	{
 		TW_DEVICE_SITE(CreateQuery);
+		TW_FOREIGN_DEVICE(CreateQuery(a_desc, a_out));
 		if (twNative && a_out && a_desc) {
 			*a_out = ::RenderGraph::Engine::Tripwire::CreateQuery(*a_desc, NativeOptions("Query")).detach();
 			return S_OK;
@@ -1514,6 +1540,7 @@ namespace RenderGraph::Engine::Tripwire
 	}
 
 #undef TW_FORWARD_OR_FAIL
+#undef TW_FOREIGN_DEVICE
 
 	D3D_FEATURE_LEVEL STDMETHODCALLTYPE DeviceHandle::GetFeatureLevel()
 	{
@@ -1578,6 +1605,9 @@ namespace RenderGraph::Engine::Tripwire
 	HRESULT STDMETHODCALLTYPE SwapChainHandle::GetBuffer(UINT a_buffer, REFIID a_riid, void** a_out)
 	{
 		TW_SWAP_CHAIN_SITE(GetBuffer);
+		if (twNative)
+			if (const HRESULT twResult = ForeignDraws::NativeBackBuffer(twCaller, a_riid, a_out); twResult != E_NOINTERFACE)
+				return twResult;
 		if (twNative && twNative->getBuffer)
 			return twNative->getBuffer(a_buffer, a_riid, a_out);
 		if (core.Enter(twSlot, "GetBuffer", twCaller))
@@ -1680,6 +1710,26 @@ namespace RenderGraph::Engine::Tripwire
 		bool DropsUnbacked(const char* a_method, bool a_clear, std::initializer_list<const void*> a_objects);
 	}
 
+	// Another plugin's bind, in guest mode: forwarded to its thread's deferred context with handles unwrapped (ForeignDraws), and kept
+	// out of the engine's binds, which CS reads.
+#define TW_FOREIGN(Call)                                                       \
+	if (auto* const twForeign = ForeignDraws::For(_ReturnAddress(), false)) { \
+		[[maybe_unused]] ForeignDraws::Unwrapper twUnwrap;                      \
+		return twForeign->Call;                                                \
+	}
+
+	// Native mode: another plugin's work outside draws (copies, updates, maps, queries) on its own objects goes to the immediate
+	// context of its own device (ForeignDraws' side device). An engine handle among the objects drops the call, since that device
+	// cannot reach the engine's resources.
+#define TW_FOREIGN_IMMEDIATE(Drop, Call, ...)                                  \
+	if (twNative)                                                             \
+		if (auto* const twSide = ForeignDraws::NativeImmediate(twCaller)) {   \
+			if (ForeignDraws::AnyHandle({ __VA_ARGS__ })) {                   \
+				Drop;                                                         \
+			}                                                                 \
+			return twSide->Call;                                              \
+		}
+
 	// The work outside draws. A guest handle forwards it to DXVK's context; with nothing to forward to, it trips.
 #define TW_CONTEXT_SITE(Name)                                                                                                    \
 	void* const twCaller = _ReturnAddress();                                                                                     \
@@ -1709,6 +1759,9 @@ namespace RenderGraph::Engine::Tripwire
 		D3D11_MAPPED_SUBRESOURCE* a_out)
 	{
 		TW_CONTEXT_SITE(Map);
+		if (HRESULT twForeignResult = E_FAIL; ForeignDraws::Map(twCaller, a_resource, a_subresource, a_type, a_flags, a_out, twForeignResult))
+			return twForeignResult;
+		TW_FOREIGN_IMMEDIATE(Detail::Zero(a_out); return E_INVALIDARG, Map(a_resource, a_subresource, a_type, a_flags, a_out), a_resource);
 		if (DropsUnbacked("Map", false, { a_resource })) {
 			Detail::Zero(a_out);
 			return E_INVALIDARG;
@@ -1726,6 +1779,9 @@ namespace RenderGraph::Engine::Tripwire
 	void STDMETHODCALLTYPE DeviceContextHandle::Unmap(ID3D11Resource* a_resource, UINT a_subresource)
 	{
 		TW_CONTEXT_SITE(Unmap);
+		if (ForeignDraws::Unmap(a_resource, a_subresource))
+			return;
+		TW_FOREIGN_IMMEDIATE(return, Unmap(a_resource, a_subresource), a_resource);
 		if (DropsUnbacked("Unmap", false, { a_resource }))
 			return;
 		if (const auto* hooks = Detail::mapHooks.load(std::memory_order_acquire); hooks && hooks->unmap && (twNative || core.Wrapped()) &&
@@ -1740,6 +1796,7 @@ namespace RenderGraph::Engine::Tripwire
 		UINT a_rowPitch, UINT a_depthPitch)
 	{
 		TW_CONTEXT_SITE(UpdateSubresource);
+		TW_FOREIGN_IMMEDIATE(return, UpdateSubresource(a_resource, a_subresource, a_box, a_data, a_rowPitch, a_depthPitch), a_resource);
 		if (DropsUnbacked("UpdateSubresource", false, { a_resource }))
 			return;
 		if (twNative && twNative->updateSubresource)
@@ -1750,6 +1807,7 @@ namespace RenderGraph::Engine::Tripwire
 	void STDMETHODCALLTYPE DeviceContextHandle::CopyResource(ID3D11Resource* a_destination, ID3D11Resource* a_source)
 	{
 		TW_CONTEXT_SITE(CopyResource);
+		TW_FOREIGN_IMMEDIATE(return, CopyResource(a_destination, a_source), a_destination, a_source);
 		if (DropsUnbacked("CopyResource", false, { a_destination, a_source }))
 			return;
 		if (twNative && twNative->copyResource)
@@ -1763,6 +1821,8 @@ namespace RenderGraph::Engine::Tripwire
 		ID3D11Resource* a_source, UINT a_sourceSubresource, const D3D11_BOX* a_box)
 	{
 		TW_CONTEXT_SITE(CopySubresourceRegion);
+		TW_FOREIGN_IMMEDIATE(return, CopySubresourceRegion(a_destination, a_destinationSubresource, a_x, a_y, a_z, a_source, a_sourceSubresource, a_box),
+			a_destination, a_source);
 		if (DropsUnbacked("CopySubresourceRegion", false, { a_destination, a_source }))
 			return;
 		if (twNative && twNative->copySubresourceRegion)
@@ -1774,6 +1834,7 @@ namespace RenderGraph::Engine::Tripwire
 	void STDMETHODCALLTYPE DeviceContextHandle::GenerateMips(ID3D11ShaderResourceView* a_view)
 	{
 		TW_CONTEXT_SITE(GenerateMips);
+		TW_FOREIGN_IMMEDIATE(return, GenerateMips(a_view), a_view);
 		if (DropsUnbacked("GenerateMips", false, { a_view }))
 			return;
 		if (twNative && twNative->generateMips)
@@ -1784,6 +1845,11 @@ namespace RenderGraph::Engine::Tripwire
 	void STDMETHODCALLTYPE DeviceContextHandle::ClearRenderTargetView(ID3D11RenderTargetView* a_view, const FLOAT a_color[4])
 	{
 		TW_CONTEXT_SITE(ClearRenderTargetView);
+		if (auto* const twForeign = ForeignDraws::For(twCaller, false)) {
+			if (!IsHandle(a_view))
+				twForeign->ClearRenderTargetView(a_view, a_color);
+			return;
+		}
 		if (DropsUnbacked("ClearRenderTargetView", true, { a_view }))
 			return;
 		if (twNative && twNative->clearRenderTargetView)
@@ -1794,6 +1860,11 @@ namespace RenderGraph::Engine::Tripwire
 	void STDMETHODCALLTYPE DeviceContextHandle::ClearUnorderedAccessViewUint(ID3D11UnorderedAccessView* a_view, const UINT a_values[4])
 	{
 		TW_CONTEXT_SITE(ClearUnorderedAccessViewUint);
+		if (auto* const twForeign = ForeignDraws::For(twCaller, false)) {
+			if (!IsHandle(a_view))
+				twForeign->ClearUnorderedAccessViewUint(a_view, a_values);
+			return;
+		}
 		if (DropsUnbacked("ClearUnorderedAccessViewUint", true, { a_view }))
 			return;
 		if (twNative && twNative->clearUnorderedAccessViewUint)
@@ -1804,6 +1875,11 @@ namespace RenderGraph::Engine::Tripwire
 	void STDMETHODCALLTYPE DeviceContextHandle::ClearUnorderedAccessViewFloat(ID3D11UnorderedAccessView* a_view, const FLOAT a_values[4])
 	{
 		TW_CONTEXT_SITE(ClearUnorderedAccessViewFloat);
+		if (auto* const twForeign = ForeignDraws::For(twCaller, false)) {
+			if (!IsHandle(a_view))
+				twForeign->ClearUnorderedAccessViewFloat(a_view, a_values);
+			return;
+		}
 		if (DropsUnbacked("ClearUnorderedAccessViewFloat", true, { a_view }))
 			return;
 		if (twNative && twNative->clearUnorderedAccessViewFloat)
@@ -1814,6 +1890,11 @@ namespace RenderGraph::Engine::Tripwire
 	void STDMETHODCALLTYPE DeviceContextHandle::ClearDepthStencilView(ID3D11DepthStencilView* a_view, UINT a_flags, FLOAT a_depth, UINT8 a_stencil)
 	{
 		TW_CONTEXT_SITE(ClearDepthStencilView);
+		if (auto* const twForeign = ForeignDraws::For(twCaller, false)) {
+			if (!IsHandle(a_view))
+				twForeign->ClearDepthStencilView(a_view, a_flags, a_depth, a_stencil);
+			return;
+		}
 		if (DropsUnbacked("ClearDepthStencilView", true, { a_view }))
 			return;
 		if (twNative && twNative->clearDepthStencilView)
@@ -1824,6 +1905,7 @@ namespace RenderGraph::Engine::Tripwire
 	void STDMETHODCALLTYPE DeviceContextHandle::Begin(ID3D11Asynchronous* a_query)
 	{
 		TW_CONTEXT_SITE(Begin);
+		TW_FOREIGN_IMMEDIATE(return, Begin(a_query), a_query);
 		// Native mode does not measure intervals, so Begin records nothing.
 		if (twNative && twNative->end)
 			return;
@@ -1833,6 +1915,7 @@ namespace RenderGraph::Engine::Tripwire
 	void STDMETHODCALLTYPE DeviceContextHandle::End(ID3D11Asynchronous* a_query)
 	{
 		TW_CONTEXT_SITE(End);
+		TW_FOREIGN_IMMEDIATE(return, End(a_query), a_query);
 		if (twNative && twNative->end)
 			return twNative->end(a_query);
 		TW_CONTEXT_FORWARD(End, Detail::UnwrapAt(a_query, twSite));
@@ -1841,6 +1924,7 @@ namespace RenderGraph::Engine::Tripwire
 	HRESULT STDMETHODCALLTYPE DeviceContextHandle::GetData(ID3D11Asynchronous* a_query, void* a_data, UINT a_size, UINT a_flags)
 	{
 		TW_CONTEXT_SITE(GetData);
+		TW_FOREIGN_IMMEDIATE(Detail::ZeroBytes(a_data, a_size); return E_INVALIDARG, GetData(a_query, a_data, a_size, a_flags), a_query);
 		if (twNative && twNative->getData)
 			return twNative->getData(a_query, a_data, a_size, a_flags);
 		TW_CONTEXT_FORWARD(GetData, Detail::UnwrapAt(a_query, twSite), a_data, a_size, a_flags);
@@ -1850,6 +1934,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::VSSetShaderResources(UINT a_start, UINT a_count, ID3D11ShaderResourceView* const* a_items)
 	{
+		TW_FOREIGN(VSSetShaderResources(a_start, a_count, twUnwrap.Array(a_items, a_count)));
 		Store(bindings.vs.srvs, a_start, a_count, a_items);
 	}
 
@@ -1860,6 +1945,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::PSSetShaderResources(UINT a_start, UINT a_count, ID3D11ShaderResourceView* const* a_items)
 	{
+		TW_FOREIGN(PSSetShaderResources(a_start, a_count, twUnwrap.Array(a_items, a_count)));
 		Store(bindings.ps.srvs, a_start, a_count, a_items);
 	}
 
@@ -1870,6 +1956,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::CSSetShaderResources(UINT a_start, UINT a_count, ID3D11ShaderResourceView* const* a_items)
 	{
+		TW_FOREIGN(CSSetShaderResources(a_start, a_count, twUnwrap.Array(a_items, a_count)));
 		Store(bindings.cs.srvs, a_start, a_count, a_items);
 	}
 
@@ -1880,6 +1967,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::VSSetConstantBuffers(UINT a_start, UINT a_count, ID3D11Buffer* const* a_items)
 	{
+		TW_FOREIGN(VSSetConstantBuffers(a_start, a_count, twUnwrap.Array(a_items, a_count)));
 		Store(bindings.vs.cbs, a_start, a_count, a_items);
 	}
 
@@ -1890,6 +1978,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::PSSetConstantBuffers(UINT a_start, UINT a_count, ID3D11Buffer* const* a_items)
 	{
+		TW_FOREIGN(PSSetConstantBuffers(a_start, a_count, twUnwrap.Array(a_items, a_count)));
 		Store(bindings.ps.cbs, a_start, a_count, a_items);
 	}
 
@@ -1900,6 +1989,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::CSSetConstantBuffers(UINT a_start, UINT a_count, ID3D11Buffer* const* a_items)
 	{
+		TW_FOREIGN(CSSetConstantBuffers(a_start, a_count, twUnwrap.Array(a_items, a_count)));
 		Store(bindings.cs.cbs, a_start, a_count, a_items);
 	}
 
@@ -1910,6 +2000,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::VSSetSamplers(UINT a_start, UINT a_count, ID3D11SamplerState* const* a_items)
 	{
+		TW_FOREIGN(VSSetSamplers(a_start, a_count, twUnwrap.Array(a_items, a_count)));
 		Store(bindings.vs.samplers, a_start, a_count, a_items);
 	}
 
@@ -1920,6 +2011,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::PSSetSamplers(UINT a_start, UINT a_count, ID3D11SamplerState* const* a_items)
 	{
+		TW_FOREIGN(PSSetSamplers(a_start, a_count, twUnwrap.Array(a_items, a_count)));
 		Store(bindings.ps.samplers, a_start, a_count, a_items);
 	}
 
@@ -1930,6 +2022,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::CSSetSamplers(UINT a_start, UINT a_count, ID3D11SamplerState* const* a_items)
 	{
+		TW_FOREIGN(CSSetSamplers(a_start, a_count, twUnwrap.Array(a_items, a_count)));
 		Store(bindings.cs.samplers, a_start, a_count, a_items);
 	}
 
@@ -1938,8 +2031,9 @@ namespace RenderGraph::Engine::Tripwire
 		Load(bindings.cs.samplers, a_start, a_count, a_out);
 	}
 
-	void STDMETHODCALLTYPE DeviceContextHandle::VSSetShader(ID3D11VertexShader* a_shader, ID3D11ClassInstance* const*, UINT)
+	void STDMETHODCALLTYPE DeviceContextHandle::VSSetShader(ID3D11VertexShader* a_shader, ID3D11ClassInstance* const* a_instances, UINT a_instanceCount)
 	{
+		TW_FOREIGN(VSSetShader(ForeignDraws::Essential(a_shader), a_instances, a_instanceCount));
 		std::lock_guard guard(bindings.lock);
 		bindings.vsShader.copy_from(a_shader);
 	}
@@ -1957,8 +2051,9 @@ namespace RenderGraph::Engine::Tripwire
 			bindings.vsShader.copy_to(a_out);
 	}
 
-	void STDMETHODCALLTYPE DeviceContextHandle::PSSetShader(ID3D11PixelShader* a_shader, ID3D11ClassInstance* const*, UINT)
+	void STDMETHODCALLTYPE DeviceContextHandle::PSSetShader(ID3D11PixelShader* a_shader, ID3D11ClassInstance* const* a_instances, UINT a_instanceCount)
 	{
+		TW_FOREIGN(PSSetShader(ForeignDraws::Essential(a_shader), a_instances, a_instanceCount));
 		std::lock_guard guard(bindings.lock);
 		bindings.psShader.copy_from(a_shader);
 	}
@@ -1976,8 +2071,9 @@ namespace RenderGraph::Engine::Tripwire
 			bindings.psShader.copy_to(a_out);
 	}
 
-	void STDMETHODCALLTYPE DeviceContextHandle::CSSetShader(ID3D11ComputeShader* a_shader, ID3D11ClassInstance* const*, UINT)
+	void STDMETHODCALLTYPE DeviceContextHandle::CSSetShader(ID3D11ComputeShader* a_shader, ID3D11ClassInstance* const* a_instances, UINT a_instanceCount)
 	{
+		TW_FOREIGN(CSSetShader(ForeignDraws::Essential(a_shader), a_instances, a_instanceCount));
 		std::lock_guard guard(bindings.lock);
 		bindings.csShader.copy_from(a_shader);
 	}
@@ -1995,8 +2091,9 @@ namespace RenderGraph::Engine::Tripwire
 			bindings.csShader.copy_to(a_out);
 	}
 
-	void STDMETHODCALLTYPE DeviceContextHandle::GSSetShader(ID3D11GeometryShader* a_shader, ID3D11ClassInstance* const*, UINT)
+	void STDMETHODCALLTYPE DeviceContextHandle::GSSetShader(ID3D11GeometryShader* a_shader, ID3D11ClassInstance* const* a_instances, UINT a_instanceCount)
 	{
+		TW_FOREIGN(GSSetShader(ForeignDraws::Essential(a_shader), a_instances, a_instanceCount));
 		std::lock_guard guard(bindings.lock);
 		bindings.gsShader.copy_from(a_shader);
 	}
@@ -2014,8 +2111,9 @@ namespace RenderGraph::Engine::Tripwire
 			bindings.gsShader.copy_to(a_out);
 	}
 
-	void STDMETHODCALLTYPE DeviceContextHandle::HSSetShader(ID3D11HullShader* a_shader, ID3D11ClassInstance* const*, UINT)
+	void STDMETHODCALLTYPE DeviceContextHandle::HSSetShader(ID3D11HullShader* a_shader, ID3D11ClassInstance* const* a_instances, UINT a_instanceCount)
 	{
+		TW_FOREIGN(HSSetShader(ForeignDraws::Essential(a_shader), a_instances, a_instanceCount));
 		std::lock_guard guard(bindings.lock);
 		bindings.hsShader.copy_from(a_shader);
 	}
@@ -2033,8 +2131,9 @@ namespace RenderGraph::Engine::Tripwire
 			bindings.hsShader.copy_to(a_out);
 	}
 
-	void STDMETHODCALLTYPE DeviceContextHandle::DSSetShader(ID3D11DomainShader* a_shader, ID3D11ClassInstance* const*, UINT)
+	void STDMETHODCALLTYPE DeviceContextHandle::DSSetShader(ID3D11DomainShader* a_shader, ID3D11ClassInstance* const* a_instances, UINT a_instanceCount)
 	{
+		TW_FOREIGN(DSSetShader(ForeignDraws::Essential(a_shader), a_instances, a_instanceCount));
 		std::lock_guard guard(bindings.lock);
 		bindings.dsShader.copy_from(a_shader);
 	}
@@ -2052,8 +2151,9 @@ namespace RenderGraph::Engine::Tripwire
 			bindings.dsShader.copy_to(a_out);
 	}
 
-	void STDMETHODCALLTYPE DeviceContextHandle::CSSetUnorderedAccessViews(UINT a_start, UINT a_count, ID3D11UnorderedAccessView* const* a_views, const UINT*)
+	void STDMETHODCALLTYPE DeviceContextHandle::CSSetUnorderedAccessViews(UINT a_start, UINT a_count, ID3D11UnorderedAccessView* const* a_views, const UINT* a_initialCounts)
 	{
+		TW_FOREIGN(CSSetUnorderedAccessViews(a_start, a_count, twUnwrap.Array(a_views, a_count), a_initialCounts));
 		Store(bindings.csUavs, a_start, a_count, a_views);
 	}
 
@@ -2064,6 +2164,8 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::OMSetRenderTargets(UINT a_count, ID3D11RenderTargetView* const* a_views, ID3D11DepthStencilView* a_depth)
 	{
+		if (auto* const twForeign = ForeignDraws::For(_ReturnAddress(), false))
+			return ForeignDraws::SetRenderTargets(twForeign, a_count, a_views, a_depth);
 		// D3D11 unbinds every target past a_count.
 		std::lock_guard guard(bindings.lock);
 		for (UINT i = 0; i < bindings.rtvs.size(); ++i)
@@ -2084,6 +2186,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::OMSetBlendState(ID3D11BlendState* a_state, const FLOAT a_factor[4], UINT a_sampleMask)
 	{
+		TW_FOREIGN(OMSetBlendState(ForeignDraws::Plain(a_state), a_factor, a_sampleMask));
 		std::lock_guard guard(bindings.lock);
 		bindings.blend.copy_from(a_state);
 		for (int i = 0; i < 4; ++i)
@@ -2108,6 +2211,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::OMSetDepthStencilState(ID3D11DepthStencilState* a_state, UINT a_stencilRef)
 	{
+		TW_FOREIGN(OMSetDepthStencilState(ForeignDraws::Plain(a_state), a_stencilRef));
 		std::lock_guard guard(bindings.lock);
 		bindings.depthStencil.copy_from(a_state);
 		bindings.stencilRef = a_stencilRef;
@@ -2127,6 +2231,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::RSSetState(ID3D11RasterizerState* a_state)
 	{
+		TW_FOREIGN(RSSetState(ForeignDraws::Plain(a_state)));
 		std::lock_guard guard(bindings.lock);
 		bindings.rasterizer.copy_from(a_state);
 	}
@@ -2143,6 +2248,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::RSSetViewports(UINT a_count, const D3D11_VIEWPORT* a_viewports)
 	{
+		TW_FOREIGN(RSSetViewports(a_count, a_viewports));
 		std::lock_guard guard(bindings.lock);
 		bindings.viewportCount = a_viewports ? (std::min)(a_count, static_cast<UINT>(bindings.viewports.size())) : 0;
 		for (UINT i = 0; i < bindings.viewportCount; ++i)
@@ -2165,6 +2271,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::RSSetScissorRects(UINT a_count, const D3D11_RECT* a_rects)
 	{
+		TW_FOREIGN(RSSetScissorRects(a_count, a_rects));
 		std::lock_guard guard(bindings.lock);
 		bindings.scissorCount = a_rects ? (std::min)(a_count, static_cast<UINT>(bindings.scissors.size())) : 0;
 		for (UINT i = 0; i < bindings.scissorCount; ++i)
@@ -2187,6 +2294,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::IASetInputLayout(ID3D11InputLayout* a_layout)
 	{
+		TW_FOREIGN(IASetInputLayout(ForeignDraws::Essential(a_layout)));
 		std::lock_guard guard(bindings.lock);
 		bindings.inputLayout.copy_from(a_layout);
 	}
@@ -2203,6 +2311,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY a_topology)
 	{
+		TW_FOREIGN(IASetPrimitiveTopology(a_topology));
 		bindings.topology = a_topology;
 	}
 
@@ -2215,6 +2324,7 @@ namespace RenderGraph::Engine::Tripwire
 	void STDMETHODCALLTYPE DeviceContextHandle::IASetVertexBuffers(UINT a_start, UINT a_count, ID3D11Buffer* const* a_buffers, const UINT* a_strides,
 		const UINT* a_offsets)
 	{
+		TW_FOREIGN(IASetVertexBuffers(a_start, a_count, twUnwrap.Essentials(a_buffers, a_count), a_strides, a_offsets));
 		std::lock_guard guard(bindings.lock);
 		for (UINT i = 0; i < a_count && a_start + i < bindings.vertexBuffers.size(); ++i) {
 			bindings.vertexBuffers[a_start + i].copy_from(a_buffers ? a_buffers[i] : nullptr);
@@ -2238,6 +2348,7 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::IASetIndexBuffer(ID3D11Buffer* a_buffer, DXGI_FORMAT a_format, UINT a_offset)
 	{
+		TW_FOREIGN(IASetIndexBuffer(ForeignDraws::Essential(a_buffer), a_format, a_offset));
 		std::lock_guard guard(bindings.lock);
 		bindings.indexBuffer.copy_from(a_buffer);
 		bindings.indexFormat = a_format;
@@ -2260,6 +2371,8 @@ namespace RenderGraph::Engine::Tripwire
 
 	void STDMETHODCALLTYPE DeviceContextHandle::ClearState()
 	{
+		if (auto* const twForeign = ForeignDraws::For(_ReturnAddress(), false))
+			return ForeignDraws::ClearState(twForeign);
 		// Only the kept binds. DXVK's context holds CS's own state in guest mode.
 		bindings.Reset();
 	}
@@ -2307,12 +2420,15 @@ namespace RenderGraph::Engine::Tripwire
 	void STDMETHODCALLTYPE DeviceContextHandle::Flush()
 	{
 		TW_CONTEXT_SITE(Flush);
+		TW_FOREIGN_IMMEDIATE(return, Flush());
 		if (twNative)
 			return;
 		TW_CONTEXT_FORWARD(Flush);
 	}
 
 #undef TW_CONTEXT_FORWARD
+#undef TW_FOREIGN_IMMEDIATE
+#undef TW_FOREIGN
 #undef TW_CONTEXT_SITE
 
 	void STDMETHODCALLTYPE DeviceContextHandle::GetDevice(ID3D11Device** a_out)
@@ -2406,6 +2522,21 @@ namespace RenderGraph::Engine::Tripwire
 			return {};
 		auto* object = const_cast<IUnknown*>(static_cast<const IUnknown*>(a_object));
 		return static_cast<InputLayoutHandle*>(static_cast<ID3D11InputLayout*>(object))->elements;
+	}
+
+	IUnknown* WrappedObject(IUnknown* a_object)
+	{
+		const auto* core = Detail::CoreOf(a_object);
+		if (!core)
+			return a_object;
+		if (!core->Wrapped()) {
+			static std::array<std::atomic<bool>, kKinds> warned{};
+			if (!warned[static_cast<std::size_t>(core->kind)].exchange(true))
+				// Usually ImGui's restore of the binds it read back, which are the engine's (getters answer the engine's binds).
+				logger::info("[ORG] foreign draws: another plugin passed a native {} (\"{}\"), which its own device gets as null", InterfaceName(core->kind),
+					core->Name());
+		}
+		return core->Wrapped();
 	}
 
 	IUnknown* UnwrapObject(IUnknown* a_object)

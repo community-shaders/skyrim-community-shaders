@@ -13,6 +13,7 @@
 #include "RenderGraph/Engine/Constants/BufferContents.h"
 #include "RenderGraph/Engine/Flush/Flush.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "RenderGraph/Engine/Tripwire/GuestDevice.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/FrameAnchors.h"
@@ -30,6 +31,7 @@
 #include <cstring>
 #include <deque>
 #include <exception>
+#include <intrin.h>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -694,8 +696,14 @@ namespace RenderGraph::Engine::Constants
 		{
 			static void thunk(ID3D11DeviceContext* a_this, UINT a_start, UINT a_count, ID3D11Buffer* const* a_buffers)
 			{
-				func(a_this, a_start, a_count, a_buffers);
-				Tracker::Get().Bind(S, a_start, a_count, a_buffers, nullptr, nullptr);
+				// Native mode hooks the engine's context handle: another plugin's bind goes to its own list (ForeignDraws).
+				const void* const caller = _ReturnAddress();
+				{
+					const Tripwire::ForeignDraws::OuterCaller outer(caller);
+					func(a_this, a_start, a_count, a_buffers);
+				}
+				if (!Tripwire::ForeignDraws::IsForeign(caller))
+					Tracker::Get().Bind(S, a_start, a_count, a_buffers, nullptr, nullptr);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -706,8 +714,13 @@ namespace RenderGraph::Engine::Constants
 		{
 			static void thunk(ID3D11DeviceContext1* a_this, UINT a_start, UINT a_count, ID3D11Buffer* const* a_buffers, const UINT* a_first, const UINT* a_constants)
 			{
-				func(a_this, a_start, a_count, a_buffers, a_first, a_constants);
-				Tracker::Get().Bind(S, a_start, a_count, a_buffers, a_first, a_constants);
+				const void* const caller = _ReturnAddress();
+				{
+					const Tripwire::ForeignDraws::OuterCaller outer(caller);
+					func(a_this, a_start, a_count, a_buffers, a_first, a_constants);
+				}
+				if (!Tripwire::ForeignDraws::IsForeign(caller))
+					Tracker::Get().Bind(S, a_start, a_count, a_buffers, a_first, a_constants);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -717,8 +730,13 @@ namespace RenderGraph::Engine::Constants
 		{
 			static void thunk(ID3D11DeviceContext* a_this)
 			{
-				func(a_this);
-				Tracker::Get().Unbind();
+				const void* const caller = _ReturnAddress();
+				{
+					const Tripwire::ForeignDraws::OuterCaller outer(caller);
+					func(a_this);
+				}
+				if (!Tripwire::ForeignDraws::IsForeign(caller))
+					Tracker::Get().Unbind();
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -732,7 +750,14 @@ namespace RenderGraph::Engine::Constants
 		{
 			static void thunk(ID3D11DeviceContext* a_this, UINT a_start, UINT a_count, ID3D11Buffer* const* a_buffers)
 			{
-				func(a_this, a_start, a_count, a_buffers);
+				// Another plugin's bind goes to its own list (ForeignDraws) and is not an engine constant buffer.
+				const void* const caller = _ReturnAddress();
+				{
+					const Tripwire::ForeignDraws::OuterCaller outer(caller);
+					func(a_this, a_start, a_count, a_buffers);
+				}
+				if (Tripwire::ForeignDraws::IsForeign(caller))
+					return;
 				std::array<ID3D11Buffer*, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT> buffers{};
 				const UINT count = (std::min)(a_count, static_cast<UINT>(buffers.size()));
 				for (UINT i = 0; i < count; ++i)
@@ -747,8 +772,13 @@ namespace RenderGraph::Engine::Constants
 		{
 			static void thunk(ID3D11DeviceContext* a_this)
 			{
-				func(a_this);
-				Tracker::Get().Unbind();
+				const void* const caller = _ReturnAddress();
+				{
+					const Tripwire::ForeignDraws::OuterCaller outer(caller);
+					func(a_this);
+				}
+				if (!Tripwire::ForeignDraws::IsForeign(caller))
+					Tracker::Get().Unbind();
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};

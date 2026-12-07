@@ -22,6 +22,7 @@
 #include "Menu.h"
 #include "Profiler.h"
 #include "RenderGraph/Engine/Bink/Bink.h"
+#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "RenderGraph/Frame/Recipe.h"
 #include "SaveManager.h"
 #include "ShaderCache.h"
@@ -1872,6 +1873,53 @@ namespace Testing
 					if (event)
 						devices->SendEvent(&event);
 				});
+				return true;
+			});
+			// "dikey": <DirectInput scan code>[,up], a keyboard press (or with ",up" its release) sent through the input dispatch call in
+			// BSInputDeviceManager::PollInputDevices (SE 67315 / AE 68617 +0x7B). Plugins that read their keys there (ImGui menus such as
+			// Open Animation Replacer, PGLite and dMenu, and CS's own hook) see it, which "key" does not reach. The call is made through
+			// whatever the call site holds now, so every hook on it runs once more this frame.
+			RegisterCommand("dikey", [](const std::string& a_arg, std::string& a_error) {
+				unsigned code = 0;
+				char up[4]{};
+				const int read = std::sscanf(a_arg.c_str(), "%u,%3s", &code, up);
+				if (read < 1 || code == 0 || code > 0xFF || (read == 2 && std::string_view(up) != "up")) {
+					a_error = fmt::format("'{}' is not <scan code>[,up] with a scan code 1-255", a_arg);
+					return false;
+				}
+				AddTask([code, release = read == 2] {
+					auto* devices = RE::BSInputDeviceManager::GetSingleton();
+					if (!devices)
+						return;
+					const auto site = REL::RelocationID(67315, 68617).address() + 0x7B;
+					const auto* bytes = reinterpret_cast<const std::uint8_t*>(site);
+					if (bytes[0] != 0xE8) {
+						logger::warn("[TEST] dikey: the input dispatch call site holds {:#x}, not a call", bytes[0]);
+						return;
+					}
+					using Dispatch = void (*)(RE::BSTEventSource<RE::InputEvent*>*, RE::InputEvent* const*);
+					const auto target = reinterpret_cast<Dispatch>(site + 5 + *reinterpret_cast<const std::int32_t*>(bytes + 1));
+					// Left to the heap, as "key" leaves its events. A release carries a held time, as the engine's own does.
+					RE::InputEvent* event = RE::ButtonEvent::Create(RE::INPUT_DEVICE::kKeyboard, RE::BSFixedString(""), code, release ? 0.0f : 1.0f, release ? 0.1f : 0.0f);
+					if (!event)
+						return;
+					target(devices, &event);
+					logger::info("[TEST] dikey: scan code {:#x} {} sent through {:#x}", code, release ? "released" : "pressed", reinterpret_cast<std::uintptr_t>(target));
+				});
+				return true;
+			});
+			// "presentshot": <name>, the next present's back buffer saved as <run>/shots/<name>.png, after the frame copy and the other
+			// plugins' overlays (ForeignDraws), so a shot of what the window shows. "shot" captures before them.
+			RegisterCommand("presentshot", [](const std::string& a_arg, std::string& a_error) {
+				if (a_arg.empty()) {
+					a_error = "a presented shot needs a name";
+					return false;
+				}
+				auto directory = RunDirectory();
+				directory = directory.empty() ? logger::log_directory().value_or(std::filesystem::path{}) / "dclf-shots" : directory / "shots";
+				std::error_code error;
+				std::filesystem::create_directories(directory, error);
+				RenderGraph::Engine::Tripwire::ForeignDraws::RequestPresentedShot(directory / (a_arg + ".png"));
 				return true;
 			});
 			// "cursor": <x>,<y>, the menu cursor moved to that fraction of its bounds (MenuCursor::SetPosition, SE 80430 / AE 82542, which

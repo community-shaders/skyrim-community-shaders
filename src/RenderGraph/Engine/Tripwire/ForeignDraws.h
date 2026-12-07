@@ -1,0 +1,216 @@
+#pragma once
+
+#include <d3d11.h>
+#include <dxgi.h>
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <initializer_list>
+#include <memory>
+#include <mutex>
+#include <string_view>
+
+#include "RenderGraph/Engine/Tripwire/Tripwire.h"
+
+/**
+ * @brief Other plugins' draws on the engine's context, in guest mode (DXVK with the render graph) and native mode.
+ *
+ * The guest context keeps the engine's binds and drops its draws, since the graph draws the frame. Plugins that draw overlays on
+ * the engine's context (ImGui menus through imgui_impl_dx11: Open Animation Replacer, PGLite, dMenu, Detection Meter) would draw
+ * nothing. A call from code outside CS and the game goes to a DXVK deferred context of the calling thread instead, with handle
+ * arguments unwrapped, and stays out of the engine's binds. Each list starts with CS's overlay target bound, and a handle render
+ * target (the engine's) is replaced by it, so a plugin that draws on whatever is bound draws on the overlay. Plugins that take the
+ * device and context in a hook on device creation get the handles too: guest mode wraps them inside device creation (Hooks.cpp).
+ *
+ * A thread's list ends at its frame boundary: its present (the render thread, a loading screen's thread) or the game update's end
+ * (Snapshot::RegisterUpdateEnd, the main thread). Every present runs each thread's latest list into the cleared overlay, then
+ * composites the overlay over the back buffer after the frame copy. A list is run again on each present until its thread's next
+ * boundary, so a main-thread menu stays on screen while the render thread renders faster than the game updates. A run list goes
+ * at a boundary that recorded no draw, so a closed menu leaves the screen, and any list goes after a second without a boundary.
+ *
+ * The deferred context also captures a plugin's discard maps of its dynamic buffers, so the data a list draws with is the data the
+ * plugin wrote, however late the list runs. Copies, UpdateSubresource and other maps stay on DXVK's immediate context, as before.
+ *
+ * Native mode has no D3D11 device of its own, so other plugins get a side device on native's own device and graphics queue
+ * (ForeignDraws/SideDevice.h): DXVK on Vulkan, D3D11On12 on D3D12. Their creates on the engine's device go to it, their
+ * context calls go to deferred contexts as in guest mode, and their copies, updates, maps and queries go to its immediate context.
+ * A call that names one of the engine's handles there is dropped: the two devices share no D3D11 objects. At native's present the
+ * lists run into the overlay target, which is copied into one of three ring textures with straight alpha. Ring textures stay in
+ * the state both devices use them in (GENERAL on Vulkan, common on D3D12), so native reads them as they are. CS's ImGui frame
+ * draws the newest finished texture full-screen on its background draw list, so plugins' overlays show a frame or two late. A
+ * ring texture is reused only after the GPU finished the frames that read it.
+ *
+ * CS_FOREIGN_DRAWS=0 turns it off (the draws are dropped, as before).
+ */
+namespace RenderGraph::Engine::Tripwire::ForeignDraws
+{
+	/**
+	 * @brief CS code that calls a context handle's method on another caller's behalf (EngineConstants' detours on the handle's
+	 * methods, the device detours of EngineHooks, EngineBuffers and Hooks.cpp) names that caller for the call's duration, so For,
+	 * Map and the side device judge the real caller. A detour called by another CS detour keeps the caller that one named. The
+	 * calling thread only.
+	 */
+	struct OuterCaller
+	{
+		explicit OuterCaller(const void* a_caller) noexcept;
+		~OuterCaller();
+		OuterCaller(const OuterCaller&) = delete;
+		OuterCaller& operator=(const OuterCaller&) = delete;
+
+		const void* previous;
+	};
+
+	/** @brief Whether a call from a_caller is another plugin's that ForeignDraws records (guest mode, switch on). Any thread. */
+	bool IsForeign(const void* a_caller);
+
+	/**
+	 * @brief The deferred context a context call made from a_caller goes to, or null when the call is the engine's or CS's, outside
+	 * guest mode, or with the switch off. a_draws marks a draw or dispatch, which makes the thread's list worth running. Any thread.
+	 */
+	ID3D11DeviceContext* For(const void* a_caller, bool a_draws);
+
+	/** @brief A foreign OMSetRenderTargets on a_context: handle render targets become the overlay target, a handle depth view none. */
+	void SetRenderTargets(ID3D11DeviceContext* a_context, UINT a_count, ID3D11RenderTargetView* const* a_views, ID3D11DepthStencilView* a_depth);
+
+	/** @brief A foreign ClearState on a_context: cleared, then the overlay target bound again. */
+	void ClearState(ID3D11DeviceContext* a_context);
+
+	/**
+	 * @brief A Map from a_caller: true with a_result set when it went to the thread's deferred context (a foreign discard or
+	 * no-overwrite map of a plugin's own dynamic resource). False leaves the map to the guest context.
+	 */
+	bool Map(const void* a_caller, ID3D11Resource* a_resource, UINT a_subresource, D3D11_MAP a_type, UINT a_flags, D3D11_MAPPED_SUBRESOURCE* a_out,
+		HRESULT& a_result);
+
+	/** @brief An Unmap: true when it closed a map this thread made on its deferred context. */
+	bool Unmap(ID3D11Resource* a_resource, UINT a_subresource);
+
+	/** @brief The calling thread's frame boundary: its list ends and becomes the one presents run. */
+	void EndThreadFrame();
+
+	/**
+	 * @brief The present, on the presenting thread, after the frame copy into a_swapChain's back buffer: the calling thread's
+	 * boundary, then every thread's latest list into the overlay and the overlay over the back buffer. Nothing without a list.
+	 */
+	void Composite(IDXGISwapChain* a_swapChain);
+
+	/** @brief Test runner, any thread: the next present's back buffer after the composite saved as a PNG at a_path. */
+	void RequestPresentedShot(std::filesystem::path a_path);
+
+	/**
+	 * @brief The present, after Composite: serves a requested presented shot (a GPU wait, test runs only). Native mode saves
+	 * the newest overlay texture instead, which holds the plugins' overlays alone.
+	 */
+	void ServePresentedShot(IDXGISwapChain* a_swapChain);
+
+	/** @brief Native mode: the side device a device call from a_caller goes to, or null when the call is not another plugin's. */
+	ID3D11Device* NativeDevice(const void* a_caller);
+
+	/** @brief Native mode: the side immediate context a copy, update, map or query from a_caller goes to, or null. */
+	ID3D11DeviceContext* NativeImmediate(const void* a_caller);
+
+	/**
+	 * @brief Native mode: the swap chain's back buffer as another plugin sees it, the overlay target on the side device. A
+	 * plugin that draws in a Present hook makes its render target view from it. E_NOINTERFACE when the call is not another
+	 * plugin's.
+	 */
+	HRESULT NativeBackBuffer(const void* a_caller, REFIID a_riid, void** a_out);
+
+	/**
+	 * @brief Native mode: holds the lock that keeps other plugins' render hooks on one thread at a time, when a_target (the code
+	 * about to be called) is another plugin's. Native runs menus' PostDisplay on the main thread and the swap chain's Present
+	 * chain on the render thread; the engine runs both on one thread, and a plugin that draws ImGui from both (FLICK, whichever
+	 * comes first each frame) breaks when they overlap. Empty off native mode or for CS's and the game's code.
+	 */
+	std::unique_lock<std::recursive_mutex> SerializeForeignHook(const void* a_target);
+
+	/** @brief Whether any of a_objects is one of the engine's handles, which the side device cannot use. */
+	bool AnyHandle(std::initializer_list<const void*> a_objects);
+
+	/** @brief Native mode's present, render thread: the boundary, then the lists into a ring texture when they changed. */
+	void ComposeNative();
+
+	/** @brief Whether native mode has an overlay texture to show, so CS's ImGui frame is drawn for it. */
+	bool HasNativeOverlay();
+
+	/** @brief Inside CS's ImGui frame, render thread: the newest overlay texture full-screen on the background draw list. */
+	void DrawNativeOverlay();
+
+	/** @brief CS's ImGui resolver: the descriptor of a ring texture DrawNativeOverlay drew. False for any other texture. */
+	bool ResolveNativeOverlay(std::uint64_t a_texture, std::uint32_t& a_index, std::shared_ptr<const void>& a_owner);
+
+	/** @brief Registers the main thread's boundary at the game update's end. At load (PostPostLoad). */
+	void Install();
+
+	/** @brief Whether a context method forwards to the deferred context. Getters answer the engine's binds instead. */
+	constexpr bool Forwards(std::string_view a_name)
+	{
+		const bool getter = a_name.starts_with("Get") || (a_name.size() > 2 && a_name.substr(2).starts_with("Get"));
+		return !getter && a_name.find("PrivateData") == std::string_view::npos && a_name != "FinishCommandList";
+	}
+
+	/** @brief Whether a context method draws (or dispatches): a list with one is run. */
+	constexpr bool Draws(std::string_view a_name)
+	{
+		return a_name.starts_with("Draw") || a_name.starts_with("Dispatch") || a_name == "ExecuteCommandList";
+	}
+
+	/**
+	 * @brief An object as a foreign context or the side device takes it: a guest handle's DXVK object, and null for a native handle,
+	 * which has no D3D11 object below it.
+	 */
+	template <class T>
+	T* Plain(T* a_object)
+	{
+		if (!a_object || !IsHandle(a_object))
+			return a_object;
+		return static_cast<T*>(WrappedObject(const_cast<IUnknown*>(static_cast<const IUnknown*>(a_object))));
+	}
+
+	/** @brief Marks the calling thread's open list as unsafe to run: a shader, input layout or geometry buffer it binds is null. */
+	void PoisonList();
+
+	/**
+	 * @brief Plain for a shader, input layout or vertex or index buffer. One that becomes null (a native handle: an object the plugin
+	 * made on the engine's device before the side device took its creates) poisons the list, since its draws could hang the GPU.
+	 */
+	template <class T>
+	T* Essential(T* a_object)
+	{
+		T* const plain = Plain(a_object);
+		if (a_object && !plain)
+			PoisonList();
+		return plain;
+	}
+
+	/** @brief One array argument unwrapped into local storage, for the binds that take arrays of interfaces. */
+	struct Unwrapper
+	{
+		std::array<void*, 128> items{};
+
+		template <class T>
+		T* const* Array(T* const* a_items, UINT a_count)
+		{
+			if (!a_items)
+				return nullptr;
+			const UINT count = (std::min)(a_count, static_cast<UINT>(items.size()));
+			for (UINT i = 0; i < count; ++i)
+				items[i] = Plain(a_items[i]);
+			return reinterpret_cast<T* const*>(items.data());
+		}
+
+		/** @brief Array with Essential's check, for vertex buffers. */
+		template <class T>
+		T* const* Essentials(T* const* a_items, UINT a_count)
+		{
+			if (!a_items)
+				return nullptr;
+			const UINT count = (std::min)(a_count, static_cast<UINT>(items.size()));
+			for (UINT i = 0; i < count; ++i)
+				items[i] = Essential(a_items[i]);
+			return reinterpret_cast<T* const*>(items.data());
+		}
+	};
+}

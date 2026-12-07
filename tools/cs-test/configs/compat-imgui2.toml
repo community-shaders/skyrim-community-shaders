@@ -1,0 +1,163 @@
+# ImGui menus of more plugins: SKSE Menu Framework (F1; OBody NG adds its window to it), dMenu (Home) and Wheeler (held
+# CapsLock). Keys go through the device poll's input dispatch ("dikey"), as in compat-imgui. Each menu gets a shot while open and
+# a presented shot (see compat-imgui for what each shows per mode).
+# Compose it with a mode: d3d11+compat-imgui2, guest+compat-imgui2, native-vulkan+compat-imgui2.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[game]
+mods_on = ["Compat - SKSE Menu Framework", "Compat - OBody NG", "Compat - dMenu", "Compat - Wheeler"]
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "start"
+
+# SKSE Menu Framework: F1
+[[steps]]
+at = "previous"
+frames = 10
+do = "dikey"
+arg = "59"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "dikey"
+arg = "59,up"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "smf"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presentshot"
+arg = "smf-presented"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "dikey"
+arg = "59"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "dikey"
+arg = "59,up"
+
+# dMenu: Home
+[[steps]]
+at = "previous"
+frames = 30
+do = "dikey"
+arg = "199"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "dikey"
+arg = "199,up"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "dmenu"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presentshot"
+arg = "dmenu-presented"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "dikey"
+arg = "199"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "dikey"
+arg = "199,up"
+
+# OBody NG: O, with SKSE Menu Framework drawing its window (for the actor under the crosshair, else the player)
+[[steps]]
+at = "previous"
+frames = 30
+do = "dikey"
+arg = "24"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "dikey"
+arg = "24,up"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "obody"
+
+# O does not close OBody's window; Escape does.
+[[steps]]
+at = "previous"
+frames = 10
+do = "dikey"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "dikey"
+arg = "1,up"
+
+# Wheeler: hold CapsLock
+[[steps]]
+at = "previous"
+frames = 30
+do = "dikey"
+arg = "58"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "wheeler"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "presentshot"
+arg = "wheeler-presented"
+
+[[steps]]
+at = "previous"
+frames = 2
+do = "dikey"
+arg = "58,up"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "smf", "dmenu", "obody", "wheeler"]

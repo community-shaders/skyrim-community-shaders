@@ -8,6 +8,8 @@
 #include "Globals.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Native/RenderThread.h"
+#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "RenderGraph/Engine/Scaleform/Display.h"
 #include "RenderGraph/Engine/Scaleform/GRendererLayout.h"
 #include "RenderGraph/Engine/Scaleform/GfxTextures.h"
@@ -2808,6 +2810,9 @@ namespace RenderGraph::Engine::Scaleform
 			 */
 			static void thunk(void* a_manager)
 			{
+				// Another plugin's redirect of DrawFrame's interface call, called by native's game frame after the interface's record.
+				if (Native::RenderThread::InInterfaceRedirect())
+					return;
 				if (!NativeUi()) {
 					if (FrameAnchors::IsRenderOwner()) {
 						BookPreDisplay::RunDue();
@@ -3052,8 +3057,12 @@ namespace RenderGraph::Engine::Scaleform
 					while (first > 0 && !(static_cast<std::uint32_t>(stack[first]->menuFlags.underlying()) & 0x200u))
 						--first;
 					for (std::uint32_t i = first; i < stack.size(); ++i)
-						if (const auto& menu = stack[i])
+						if (const auto& menu = stack[i]) {
+							// A plugin's PostDisplay hook may also draw from its Present hook, which runs on the render thread here.
+							const auto* postDisplay = (*reinterpret_cast<void* const* const*>(menu.get()))[6];
+							const auto serial = Tripwire::ForeignDraws::SerializeForeignHook(postDisplay);
 							menu->PostDisplay();
+						}
 				}
 			}
 			unlock(movies);

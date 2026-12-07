@@ -1,4 +1,5 @@
 #include "Census.h"
+#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 
 #if !defined(CS_RELEASE_PROFILE)
 
@@ -184,6 +185,7 @@ namespace TextureStreaming::Census
 		{
 			static void thunk(ID3D11DeviceContext* a_context, UINT a_start, UINT a_count, ID3D11ShaderResourceView* const* a_views)
 			{
+				const RenderGraph::Engine::Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());  // another plugin's call is judged as its own
 				NoteBinds(a_count, a_views, _ReturnAddress());
 				func(a_context, a_start, a_count, a_views);
 			}
@@ -194,6 +196,7 @@ namespace TextureStreaming::Census
 		{
 			static void thunk(ID3D11DeviceContext* a_context, ID3D11Resource* a_dst, UINT a_dstSub, UINT a_x, UINT a_y, UINT a_z, ID3D11Resource* a_src, UINT a_srcSub, const D3D11_BOX* a_box)
 			{
+				const RenderGraph::Engine::Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());  // another plugin's call is judged as its own
 				NoteDirect(a_dst);
 				NoteDirect(a_src);
 				func(a_context, a_dst, a_dstSub, a_x, a_y, a_z, a_src, a_srcSub, a_box);
@@ -205,6 +208,7 @@ namespace TextureStreaming::Census
 		{
 			static void thunk(ID3D11DeviceContext* a_context, ID3D11Resource* a_dst, ID3D11Resource* a_src)
 			{
+				const RenderGraph::Engine::Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());  // another plugin's call is judged as its own
 				NoteDirect(a_dst);
 				NoteDirect(a_src);
 				func(a_context, a_dst, a_src);
@@ -216,6 +220,7 @@ namespace TextureStreaming::Census
 		{
 			static HRESULT thunk(ID3D11DeviceContext* a_context, ID3D11Resource* a_resource, UINT a_sub, D3D11_MAP a_type, UINT a_flags, D3D11_MAPPED_SUBRESOURCE* a_mapped)
 			{
+				const RenderGraph::Engine::Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());  // another plugin's call is judged as its own
 				NoteDirect(a_resource);
 				return func(a_context, a_resource, a_sub, a_type, a_flags, a_mapped);
 			}
@@ -226,6 +231,7 @@ namespace TextureStreaming::Census
 		{
 			static void thunk(ID3D11DeviceContext* a_context, ID3D11Resource* a_resource, UINT a_sub, const D3D11_BOX* a_box, const void* a_data, UINT a_row, UINT a_depth)
 			{
+				const RenderGraph::Engine::Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());  // another plugin's call is judged as its own
 				NoteDirect(a_resource);
 				func(a_context, a_resource, a_sub, a_box, a_data, a_row, a_depth);
 			}
@@ -236,6 +242,7 @@ namespace TextureStreaming::Census
 		{
 			static void thunk(ID3D11DeviceContext* a_context, ID3D11ShaderResourceView* a_view)
 			{
+				const RenderGraph::Engine::Tripwire::ForeignDraws::OuterCaller outer(_ReturnAddress());  // another plugin's call is judged as its own
 				winrt::com_ptr<ID3D11Resource> resource;
 				if (a_view) {
 					a_view->GetResource(resource.put());

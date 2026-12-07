@@ -1,0 +1,923 @@
+#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
+
+#include "Features/HDRDisplay.h"
+#include "Globals.h"
+#include "RenderGraph/Backend.h"
+#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Tripwire/ForeignDraws/SideDevice.h"
+#include "RenderGraph/Engine/Tripwire/GuestDevice.h"
+#include "RenderGraph/FrameClock.h"
+#include "RenderGraph/ImGuiBasicRHI.h"
+#include "RenderGraph/Mode.h"
+#include "RenderGraph/ShaderBindings.h"
+
+#include <imgui.h>
+#include <rhi_helpers.h>
+#include "Snapshot/Publication.h"
+#include "Utils/D3D.h"
+#include "Utils/Switches.h"
+
+#include <DirectXTex.h>
+#include <d3dcompiler.h>
+
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+namespace RenderGraph::Engine::Tripwire::ForeignDraws
+{
+	namespace
+	{
+		using Clock = std::chrono::steady_clock;
+
+		/** @brief A list not replaced by its thread's boundary for this long is dropped: the thread stopped reaching boundaries. */
+		constexpr auto kStaleList = std::chrono::seconds(1);
+
+		/** @brief One recording thread's deferred context and its latest finished list. */
+		struct ThreadRecord
+		{
+			// The owning thread only.
+			winrt::com_ptr<ID3D11DeviceContext> context;
+			bool touched = false;  // a call went into the open list
+			bool drew = false;     // a draw went into the open list
+			bool poisoned = false; // the open list binds a null shader, input layout or geometry buffer (PoisonList)
+			std::vector<std::pair<ID3D11Resource*, UINT>> maps;  // maps open on the deferred context
+			std::string firstCaller;
+
+			// Under lock: the owner sets them at its boundary, the presenting thread reads them.
+			std::mutex lock;
+			winrt::com_ptr<ID3D11CommandList> latest;
+			bool executed = false;
+			Clock::time_point boundary{};
+		};
+
+		/** @brief The overlay target every list draws on, and the composite's objects. */
+		struct Overlay
+		{
+			std::mutex lock;
+			winrt::com_ptr<ID3D11Texture2D> texture;
+			winrt::com_ptr<ID3D11RenderTargetView> rtv;
+			winrt::com_ptr<ID3D11ShaderResourceView> srv;
+			UINT width = 0, height = 0;
+		};
+
+		struct Composer
+		{
+			bool tried = false;
+			winrt::com_ptr<ID3D11VertexShader> vs;
+			winrt::com_ptr<ID3D11PixelShader> ps;
+			winrt::com_ptr<ID3D11BlendState> blend;
+			winrt::com_ptr<ID3D11DepthStencilState> depth;
+			winrt::com_ptr<ID3D11RasterizerState> raster;
+			winrt::com_ptr<ID3D11Buffer> constants;
+			winrt::com_ptr<ID3D11DeviceContext> context;  // the presenting thread's, for the composite's own list
+		};
+
+		struct State
+		{
+			std::mutex lock;
+			std::vector<std::shared_ptr<ThreadRecord>> threads;
+			Overlay overlay;
+			Composer composer;
+		};
+
+		State& GetState()
+		{
+			static State state;
+			return state;
+		}
+
+		thread_local std::shared_ptr<ThreadRecord> t_record;
+		thread_local const void* t_outerCaller = nullptr;
+
+		/** @brief The caller to judge: the outer caller a CS detour named, when the call comes from CS's code. */
+		const void* EffectiveCaller(const void* a_caller)
+		{
+			return t_outerCaller && IsOwnCode(a_caller) ? t_outerCaller : a_caller;
+		}
+
+		/**
+		 * @brief Native mode's D3D11 device for other plugins (SideDevice.h), made on first use for the native backend. Null when
+		 * it cannot be made, logged once. Any thread.
+		 */
+		SideDevice::Backend* Side()
+		{
+			static const std::unique_ptr<SideDevice::Backend> s_side = [] {
+				auto side = ::RenderGraph::Backend::IsD3D12() ? SideDevice::MakeD3D12() : SideDevice::MakeVulkan();
+				// Plugins' copies and updates reach the immediate context from their own threads, and the present uses it too.
+				if (winrt::com_ptr<ID3D10Multithread> multithread; side && SUCCEEDED(side->immediate->QueryInterface(IID_PPV_ARGS(multithread.put()))))
+					multithread->SetMultithreadProtected(TRUE);
+				return side;
+			}();
+			return s_side.get();
+		}
+
+		/** @brief Whether this is native mode, where the side device takes other plugins' D3D11 work. */
+		bool NativeSide()
+		{
+			return Native::Requested();
+		}
+
+		ID3D11Device* SideDeviceOrNull()
+		{
+			const auto* side = Side();
+			return side ? side->device.get() : nullptr;
+		}
+
+		ID3D11DeviceContext* SideImmediateOrNull()
+		{
+			const auto* side = Side();
+			return side ? side->immediate.get() : nullptr;
+		}
+
+		/** @brief The device lists and the overlay are made on: DXVK's own in guest mode, the side device in native mode. */
+		ID3D11Device* Device()
+		{
+			return ::RenderGraph::Mode::Guest() ? globals::d3d::device : SideDeviceOrNull();
+		}
+
+		/** @brief The immediate context lists run on. */
+		ID3D11DeviceContext* Immediate()
+		{
+			return ::RenderGraph::Mode::Guest() ? globals::d3d::context : SideImmediateOrNull();
+		}
+
+		bool Enabled()
+		{
+			// Settled once the guest context or the native device exists: no foreign call reaches a handle before it.
+			static std::atomic<int> s_enabled{ -1 };
+			const int known = s_enabled.load(std::memory_order_acquire);
+			if (known >= 0)
+				return known == 1;
+			if (!GuestContextInstalled() && !Native::Active())
+				return false;
+			bool on = false;
+			if (!Switches::Off("CS_FOREIGN_DRAWS")) {
+				if (::RenderGraph::Mode::Guest())
+					on = globals::d3d::device != nullptr;
+				else if (NativeSide())
+					on = Side() != nullptr;
+			}
+			s_enabled.store(on ? 1 : 0, std::memory_order_release);
+			logger::info("[ORG] foreign draws: {}", on ? "other plugins' draws on the engine's context go to deferred contexts and are composited at the present" :
+			                                              "off; other plugins' draws on the engine's context are dropped");
+			return on;
+		}
+
+		/** @brief The overlay at the swap chain's size, made or remade under the overlay lock. Null without a swap chain. */
+		bool EnsureOverlay(Overlay& a_overlay, UINT a_width, UINT a_height)
+		{
+			if (a_overlay.rtv && a_overlay.width == a_width && a_overlay.height == a_height)
+				return true;
+			if (!a_width || !a_height)
+				return false;
+			D3D11_TEXTURE2D_DESC desc{};
+			desc.Width = a_width;
+			desc.Height = a_height;
+			desc.MipLevels = 1;
+			desc.ArraySize = 1;
+			desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+			desc.SampleDesc.Count = 1;
+			desc.Usage = D3D11_USAGE_DEFAULT;
+			desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+			winrt::com_ptr<ID3D11Texture2D> texture;
+			winrt::com_ptr<ID3D11RenderTargetView> rtv;
+			winrt::com_ptr<ID3D11ShaderResourceView> srv;
+			if (FAILED(Device()->CreateTexture2D(&desc, nullptr, texture.put())) || FAILED(Device()->CreateRenderTargetView(texture.get(), nullptr, rtv.put())) ||
+				FAILED(Device()->CreateShaderResourceView(texture.get(), nullptr, srv.put()))) {
+				logger::warn("[ORG] foreign draws: the {}x{} overlay target could not be made", a_width, a_height);
+				return false;
+			}
+			Util::SetResourceName(texture.get(), "ForeignDraws::Overlay");
+			Util::SetResourceName(rtv.get(), "ForeignDraws::Overlay RTV");
+			Util::SetResourceName(srv.get(), "ForeignDraws::Overlay SRV");
+			a_overlay.texture = std::move(texture);
+			a_overlay.rtv = std::move(rtv);
+			a_overlay.srv = std::move(srv);
+			a_overlay.width = a_width;
+			a_overlay.height = a_height;
+			logger::info("[ORG] foreign draws: overlay target {}x{}", a_width, a_height);
+			return true;
+		}
+
+		/** @brief The overlay's render target view, made at the swap chain's size on first use. Null when it cannot be made. */
+		winrt::com_ptr<ID3D11RenderTargetView> OverlayTarget(D3D11_VIEWPORT& a_viewport)
+		{
+			auto& overlay = GetState().overlay;
+			std::lock_guard guard(overlay.lock);
+			if (!overlay.rtv && globals::d3d::swapChain) {
+				DXGI_SWAP_CHAIN_DESC desc{};
+				if (SUCCEEDED(globals::d3d::swapChain->GetDesc(&desc)))
+					EnsureOverlay(overlay, desc.BufferDesc.Width, desc.BufferDesc.Height);
+			}
+			a_viewport = { 0.0f, 0.0f, static_cast<float>(overlay.width), static_cast<float>(overlay.height), 0.0f, 1.0f };
+			return overlay.rtv;
+		}
+
+		/** @brief A list's start: the overlay as the render target, over its whole extent. */
+		void BindOverlay(ID3D11DeviceContext* a_context)
+		{
+			D3D11_VIEWPORT viewport{};
+			const auto rtv = OverlayTarget(viewport);
+			ID3D11RenderTargetView* views[] = { rtv.get() };
+			a_context->OMSetRenderTargets(1, views, nullptr);
+			a_context->RSSetViewports(1, &viewport);
+		}
+
+		ThreadRecord* Record()
+		{
+			if (t_record)
+				return t_record->context ? t_record.get() : nullptr;
+			auto record = std::make_shared<ThreadRecord>();
+			if (FAILED(Device()->CreateDeferredContext(0, record->context.put())) || !record->context) {
+				logger::warn("[ORG] foreign draws: thread {} has no deferred context; its draws are dropped", ::GetCurrentThreadId());
+				record->context = nullptr;
+			} else {
+				BindOverlay(record->context.get());
+				std::lock_guard guard(GetState().lock);
+				GetState().threads.push_back(record);
+			}
+			t_record = record;
+			return record->context ? record.get() : nullptr;
+		}
+
+		bool OwnDynamic(ID3D11Resource* a_resource)
+		{
+			if (!a_resource || IsHandle(a_resource))
+				return false;
+			D3D11_RESOURCE_DIMENSION dimension{};
+			a_resource->GetType(&dimension);
+			if (dimension == D3D11_RESOURCE_DIMENSION_BUFFER) {
+				D3D11_BUFFER_DESC desc{};
+				static_cast<ID3D11Buffer*>(a_resource)->GetDesc(&desc);
+				return desc.Usage == D3D11_USAGE_DYNAMIC;
+			}
+			if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D) {
+				D3D11_TEXTURE2D_DESC desc{};
+				static_cast<ID3D11Texture2D*>(a_resource)->GetDesc(&desc);
+				return desc.Usage == D3D11_USAGE_DYNAMIC;
+			}
+			return false;
+		}
+
+		bool EnsureComposer(Composer& a_composer)
+		{
+			if (a_composer.tried)
+				return a_composer.ps != nullptr;
+			a_composer.tried = true;
+			// The overlay holds premultiplied colour (ImGui's blend writes colour times alpha and alpha over cleared black). Mode 0: an
+			// SDR back buffer takes it as it is. Mode 1: HDR10, the sRGB colour linearised, scaled to the UI's nits, BT.709 to BT.2020,
+			// PQ encoded. Mode 2: scRGB, linear with 1.0 at 80 nits. Blended over the back buffer with ONE / INV_SRC_ALPHA. Mode 3: native
+			// mode's copy for CS's ImGui pass, straight alpha (colour divided by alpha), written without blending: ImGui's SRC_ALPHA /
+			// INV_SRC_ALPHA blend then gives back the premultiplied result.
+			static constexpr std::string_view kSource = R"(
+Texture2D<float4> Overlay : register(t0);
+cbuffer Constants : register(b0) { uint Mode; float Nits; float2 Padding; };
+float4 VSMain(uint id : SV_VertexID) : SV_Position
+{
+	float2 uv = float2((id << 1) & 2, id & 2);
+	return float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+}
+float3 SrgbToLinear(float3 c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
+float3 Pq(float3 nits)
+{
+	float3 y = pow(saturate(nits / 10000.0), 0.1593017578125);
+	return pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), 78.84375);
+}
+float4 PSMain(float4 pos : SV_Position) : SV_Target
+{
+	float4 c = Overlay.Load(int3(pos.xy, 0));
+	if (Mode == 0)
+		return c;
+	float a = c.a;
+	float3 straight = a > 0.0 ? c.rgb / a : 0.0;
+	if (Mode == 3)
+		return float4(saturate(straight), a);
+	float3 nits = SrgbToLinear(saturate(straight)) * Nits;
+	if (Mode == 1) {
+		const float3x3 toBt2020 = { 0.6274, 0.3293, 0.0433, 0.0691, 0.9195, 0.0114, 0.0164, 0.0880, 0.8956 };
+		return float4(Pq(mul(toBt2020, nits)) * a, a);
+	}
+	return float4(nits / 80.0 * a, a);
+}
+)";
+			winrt::com_ptr<ID3DBlob> vsBlob, psBlob, errors;
+			if (FAILED(D3DCompile(kSource.data(), kSource.size(), "ForeignDrawsComposite.hlsl", nullptr, nullptr, "VSMain", "vs_5_0", 0, 0, vsBlob.put(), errors.put())) ||
+				FAILED(D3DCompile(kSource.data(), kSource.size(), "ForeignDrawsComposite.hlsl", nullptr, nullptr, "PSMain", "ps_5_0", 0, 0, psBlob.put(), errors.put()))) {
+				logger::warn("[ORG] foreign draws: the composite shader did not compile ({}); other plugins' overlays are not shown",
+					errors ? std::string_view(static_cast<const char*>(errors->GetBufferPointer()), errors->GetBufferSize()) : std::string_view("no message"));
+				return false;
+			}
+			auto* device = Device();
+			D3D11_BLEND_DESC blend{};
+			blend.RenderTarget[0].BlendEnable = TRUE;
+			blend.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+			blend.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+			blend.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+			blend.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+			blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+			blend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+			blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+			D3D11_DEPTH_STENCIL_DESC depth{};
+			depth.DepthEnable = FALSE;
+			depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+			depth.DepthFunc = D3D11_COMPARISON_ALWAYS;
+			D3D11_RASTERIZER_DESC raster{};
+			raster.FillMode = D3D11_FILL_SOLID;
+			raster.CullMode = D3D11_CULL_NONE;
+			raster.DepthClipEnable = TRUE;
+			D3D11_BUFFER_DESC constants{};
+			constants.ByteWidth = 16;
+			constants.Usage = D3D11_USAGE_DEFAULT;
+			constants.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+			if (FAILED(device->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr, a_composer.vs.put())) ||
+				FAILED(device->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr, a_composer.ps.put())) ||
+				FAILED(device->CreateBlendState(&blend, a_composer.blend.put())) || FAILED(device->CreateDepthStencilState(&depth, a_composer.depth.put())) ||
+				FAILED(device->CreateRasterizerState(&raster, a_composer.raster.put())) || FAILED(device->CreateBuffer(&constants, nullptr, a_composer.constants.put())) ||
+				FAILED(device->CreateDeferredContext(0, a_composer.context.put()))) {
+				logger::warn("[ORG] foreign draws: the composite's objects could not be made; other plugins' overlays are not shown");
+				a_composer.ps = nullptr;
+				return false;
+			}
+			Util::SetResourceName(a_composer.vs.get(), "ForeignDraws::Composite VS");
+			Util::SetResourceName(a_composer.ps.get(), "ForeignDraws::Composite PS");
+			Util::SetResourceName(a_composer.blend.get(), "ForeignDraws::Composite Blend");
+			Util::SetResourceName(a_composer.depth.get(), "ForeignDraws::Composite Depth");
+			Util::SetResourceName(a_composer.raster.get(), "ForeignDraws::Composite Raster");
+			Util::SetResourceName(a_composer.constants.get(), "ForeignDraws::Composite Constants");
+			return true;
+		}
+	}
+
+	OuterCaller::OuterCaller(const void* a_caller) noexcept :
+		previous(t_outerCaller)
+	{
+		// Chained CS detours: an inner one is called by the outer one, so the caller the outer one named stays.
+		if (!previous || !IsOwnCode(a_caller))
+			t_outerCaller = a_caller;
+	}
+
+	OuterCaller::~OuterCaller() { t_outerCaller = previous; }
+
+	bool IsForeign(const void* a_caller)
+	{
+		a_caller = EffectiveCaller(a_caller);
+		return !IsGameCode(a_caller) && !IsOwnCode(a_caller) && Enabled();
+	}
+
+	ID3D11DeviceContext* For(const void* a_caller, bool a_draws)
+	{
+		a_caller = EffectiveCaller(a_caller);
+		if (IsGameCode(a_caller) || IsOwnCode(a_caller) || !Enabled())
+			return nullptr;
+		auto* record = Record();
+		if (!record)
+			return nullptr;
+		if (record->firstCaller.empty()) {
+			record->firstCaller = DescribeCaller(a_caller);
+			logger::info("[ORG] foreign draws: thread {} records {} on the engine's context into a deferred context", ::GetCurrentThreadId(), record->firstCaller);
+		}
+		record->touched = true;
+		record->drew |= a_draws;
+		return record->context.get();
+	}
+
+	void SetRenderTargets(ID3D11DeviceContext* a_context, UINT a_count, ID3D11RenderTargetView* const* a_views, ID3D11DepthStencilView* a_depth)
+	{
+		std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> views{};
+		const UINT count = (std::min)(a_count, static_cast<UINT>(views.size()));
+		D3D11_VIEWPORT viewport{};
+		winrt::com_ptr<ID3D11RenderTargetView> overlay;
+		for (UINT i = 0; i < count && a_views; ++i) {
+			if (a_views[i] && IsHandle(a_views[i])) {
+				if (!overlay)
+					overlay = OverlayTarget(viewport);
+				views[i] = overlay.get();
+			} else
+				views[i] = a_views[i];
+		}
+		a_context->OMSetRenderTargets(count, a_views ? views.data() : nullptr, a_depth && IsHandle(a_depth) ? nullptr : a_depth);
+	}
+
+	void ClearState(ID3D11DeviceContext* a_context)
+	{
+		a_context->ClearState();
+		BindOverlay(a_context);
+	}
+
+	bool Map(const void* a_caller, ID3D11Resource* a_resource, UINT a_subresource, D3D11_MAP a_type, UINT a_flags, D3D11_MAPPED_SUBRESOURCE* a_out,
+		HRESULT& a_result)
+	{
+		a_caller = EffectiveCaller(a_caller);
+		if (IsGameCode(a_caller) || IsOwnCode(a_caller) || !Enabled())
+			return false;
+		if ((a_type != D3D11_MAP_WRITE_DISCARD && a_type != D3D11_MAP_WRITE_NO_OVERWRITE) || !OwnDynamic(a_resource))
+			return false;
+		auto* record = Record();
+		if (!record)
+			return false;
+		a_result = record->context->Map(a_resource, a_subresource, a_type, a_flags, a_out);
+		if (SUCCEEDED(a_result)) {
+			record->touched = true;
+			record->maps.emplace_back(a_resource, a_subresource);
+		}
+		return true;
+	}
+
+	bool Unmap(ID3D11Resource* a_resource, UINT a_subresource)
+	{
+		auto* record = t_record.get();
+		if (!record || record->maps.empty())
+			return false;
+		const auto open = std::ranges::find(record->maps, std::pair{ a_resource, a_subresource });
+		if (open == record->maps.end())
+			return false;
+		record->maps.erase(open);
+		record->context->Unmap(a_resource, a_subresource);
+		return true;
+	}
+
+	void EndThreadFrame()
+	{
+		auto* record = t_record.get();
+		if (!record || !record->context)
+			return;
+		// A list cannot end with a map open; the thread's next boundary ends it.
+		if (!record->maps.empty())
+			return;
+		winrt::com_ptr<ID3D11CommandList> list;
+		if (record->touched) {
+			if (FAILED(record->context->FinishCommandList(FALSE, list.put())))
+				list = nullptr;
+			BindOverlay(record->context.get());
+		}
+		bool drew = record->drew && list;
+		if (record->poisoned && drew) {
+			static std::once_flag s_logged;
+			std::call_once(s_logged, [&] {
+				logger::warn("[ORG] foreign draws: {} draws with objects it made on the engine's device before the side device existed; its lists are dropped",
+					record->firstCaller);
+			});
+			drew = false;
+		}
+		record->touched = false;
+		record->drew = false;
+		record->poisoned = false;
+		std::lock_guard guard(record->lock);
+		record->boundary = Clock::now();
+		if (drew) {
+			record->latest = std::move(list);
+			record->executed = false;
+		} else if (record->executed)
+			record->latest = nullptr;
+	}
+
+	void Composite(IDXGISwapChain* a_swapChain)
+	{
+		if (!a_swapChain || !Enabled())
+			return;
+		EndThreadFrame();
+		auto& state = GetState();
+		std::vector<winrt::com_ptr<ID3D11CommandList>> lists;
+		{
+			const auto now = Clock::now();
+			std::lock_guard guard(state.lock);
+			for (auto& thread : state.threads) {
+				std::lock_guard threadGuard(thread->lock);
+				if (thread->latest && now - thread->boundary > kStaleList)
+					thread->latest = nullptr;
+				if (!thread->latest)
+					continue;
+				lists.push_back(thread->latest);
+				thread->executed = true;
+			}
+		}
+		if (lists.empty())
+			return;
+		winrt::com_ptr<ID3D11Texture2D> backBuffer;
+		if (FAILED(a_swapChain->GetBuffer(0, IID_PPV_ARGS(backBuffer.put()))) || !backBuffer)
+			return;
+		D3D11_TEXTURE2D_DESC desc{};
+		backBuffer->GetDesc(&desc);
+		auto& composer = state.composer;
+		if (!EnsureComposer(composer))
+			return;
+		winrt::com_ptr<ID3D11RenderTargetView> overlayRtv;
+		winrt::com_ptr<ID3D11ShaderResourceView> overlaySrv;
+		{
+			std::lock_guard guard(state.overlay.lock);
+			// Lists recorded before a resize drew on the old target; the composite reads the current one, so the frame after a resize
+			// shows no overlay.
+			if (!EnsureOverlay(state.overlay, desc.Width, desc.Height))
+				return;
+			overlayRtv = state.overlay.rtv;
+			overlaySrv = state.overlay.srv;
+		}
+		D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
+		rtvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+		// The swap chain is 10-bit in SDR too: HDR Display's frame state says whether it holds PQ.
+		const bool hdr = globals::features::hdrDisplay.IsHDREnabledForFrame();
+		std::uint32_t mode = 0;
+		switch (desc.Format) {
+		case DXGI_FORMAT_R10G10B10A2_UNORM:
+		case DXGI_FORMAT_R10G10B10A2_TYPELESS:
+			rtvDesc.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+			mode = hdr ? 1 : 0;
+			break;
+		case DXGI_FORMAT_R16G16B16A16_FLOAT:
+		case DXGI_FORMAT_R16G16B16A16_TYPELESS:
+			rtvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+			mode = 2;
+			break;
+		case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+			rtvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+			break;
+		case DXGI_FORMAT_B8G8R8A8_TYPELESS:
+			rtvDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+			break;
+		default:
+			rtvDesc.Format = desc.Format;
+			break;
+		}
+		// The back buffer's view lives for this present only, so no reference outlives a ResizeBuffers.
+		winrt::com_ptr<ID3D11RenderTargetView> backRtv;
+		if (FAILED(Device()->CreateRenderTargetView(backBuffer.get(), &rtvDesc, backRtv.put())))
+			return;
+		const auto& hdrSettings = globals::features::hdrDisplay.settings;
+		const struct
+		{
+			std::uint32_t mode;
+			float nits;
+			float padding[2];
+		} constants{ mode, static_cast<float>(hdrSettings.hdrPaperWhite) * hdrSettings.hdrUIBrightness, { 0.0f, 0.0f } };
+
+		auto* immediate = Immediate();
+		ScopedPerfEvent event("CS foreign draws");
+		static constexpr FLOAT kClear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		immediate->ClearRenderTargetView(overlayRtv.get(), kClear);
+		// Each list starts and ends with the default state; TRUE keeps CS's own state on DXVK's context around it.
+		for (auto& list : lists)
+			immediate->ExecuteCommandList(list.get(), TRUE);
+
+		auto* context = composer.context.get();
+		context->UpdateSubresource(composer.constants.get(), 0, nullptr, &constants, 0, 0);
+		ID3D11RenderTargetView* targets[] = { backRtv.get() };
+		context->OMSetRenderTargets(1, targets, nullptr);
+		const D3D11_VIEWPORT viewport{ 0.0f, 0.0f, static_cast<float>(desc.Width), static_cast<float>(desc.Height), 0.0f, 1.0f };
+		context->RSSetViewports(1, &viewport);
+		context->RSSetState(composer.raster.get());
+		context->OMSetBlendState(composer.blend.get(), nullptr, 0xffffffffu);
+		context->OMSetDepthStencilState(composer.depth.get(), 0);
+		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		context->VSSetShader(composer.vs.get(), nullptr, 0);
+		context->PSSetShader(composer.ps.get(), nullptr, 0);
+		ID3D11ShaderResourceView* views[] = { overlaySrv.get() };
+		context->PSSetShaderResources(0, 1, views);
+		ID3D11Buffer* buffers[] = { composer.constants.get() };
+		context->PSSetConstantBuffers(0, 1, buffers);
+		context->Draw(3, 0);
+		winrt::com_ptr<ID3D11CommandList> composite;
+		if (SUCCEEDED(context->FinishCommandList(FALSE, composite.put())))
+			immediate->ExecuteCommandList(composite.get(), TRUE);
+
+	}
+
+	namespace
+	{
+		/** @brief One texture of native mode's overlay ring: the side device writes it, CS's ImGui pass reads it. */
+		struct NativeSlot
+		{
+			std::shared_ptr<SideDevice::RingTexture> backing;  // its descriptor keeps it alive until the GPU is done with it
+			winrt::com_ptr<ID3D11RenderTargetView> rtv;
+			org::OwnedDescriptorBinding binding;
+			winrt::com_ptr<ID3D11Query> done;  // ends the side device's work on the texture
+			std::uint64_t shownFrame = 0;      // the last frame whose ImGui pass reads it
+			UINT width = 0, height = 0;
+		};
+
+		/**
+		 * @brief Native mode's overlay. The lists run into the shared overlay target, which is then copied into a ring texture. The
+		 * newest finished texture is the one CS's ImGui frame draws. Render thread only, under lock (Resolve may run elsewhere).
+		 */
+		struct NativeRing
+		{
+			std::mutex lock;
+			std::array<NativeSlot, 3> slots;
+			int newest = -1;   // the texture shown, or none
+			int pending = -1;  // the texture the side device is writing
+			std::vector<ID3D11CommandList*> composed;  // the lists the newest or pending texture holds, for change detection only
+			bool failed = false;                       // a ring texture could not be made: no overlay from then on
+		};
+
+		NativeRing& Ring()
+		{
+			static NativeRing s_ring;
+			return s_ring;
+		}
+
+		/** @brief The ImTextureID CS's ImGui frame draws a ring texture with. Resolve turns it back into the slot's descriptor. */
+		std::uint64_t SlotId(const NativeSlot& a_slot)
+		{
+			return reinterpret_cast<std::uintptr_t>(a_slot.backing ? a_slot.backing->texture.get() : nullptr);
+		}
+
+		/** @brief Makes a ring texture at a size, imported into native with a bindless view. Render thread. */
+		bool EnsureSlot(NativeSlot& a_slot, int a_index, UINT a_width, UINT a_height)
+		{
+			if (a_slot.backing && a_slot.width == a_width && a_slot.height == a_height)
+				return true;
+			// The old texture's descriptor keeps it alive until the frames that read it retire.
+			a_slot = {};
+			auto* side = Side();
+			const auto name = fmt::format("ForeignDraws::NativeOverlay{}", a_index);
+			auto backing = side->MakeRingTexture(name.c_str(), a_width, a_height);
+			D3D11_QUERY_DESC query{ D3D11_QUERY_EVENT, 0 };
+			if (!backing || FAILED(side->device->CreateRenderTargetView(backing->texture.get(), nullptr, a_slot.rtv.put())) ||
+				FAILED(side->device->CreateQuery(&query, a_slot.done.put()))) {
+				logger::warn("[ORG] foreign draws: native overlay texture {} ({}x{}) could not be made", a_index, a_width, a_height);
+				a_slot = {};
+				return false;
+			}
+			Util::SetResourceName(a_slot.rtv.get(), (name + " RTV").c_str());
+			rhi::SrvDesc srv{};
+			srv.dimension = rhi::SrvDim::Texture2D;
+			srv.formatOverride = rhi::helpers::ToRHI(DXGI_FORMAT_R8G8B8A8_UNORM);
+			srv.tex2D.mostDetailedMip = 0;
+			srv.tex2D.mipLevels = 1;
+			const rhi::Resource image = backing->image.Get();
+			a_slot.binding = ShaderBindings::CreateShaderResourceView(image, backing, srv);
+			a_slot.backing = std::move(backing);
+			a_slot.width = a_width;
+			a_slot.height = a_height;
+			return true;
+		}
+	}
+
+	ID3D11Device* NativeDevice(const void* a_caller)
+	{
+		return NativeSide() && IsForeign(a_caller) ? SideDeviceOrNull() : nullptr;
+	}
+
+	ID3D11DeviceContext* NativeImmediate(const void* a_caller)
+	{
+		return NativeSide() && IsForeign(a_caller) ? SideImmediateOrNull() : nullptr;
+	}
+
+	HRESULT NativeBackBuffer(const void* a_caller, REFIID a_riid, void** a_out)
+	{
+		if (!NativeDevice(a_caller))
+			return E_NOINTERFACE;
+		D3D11_VIEWPORT viewport{};
+		if (!OverlayTarget(viewport))
+			return E_FAIL;
+		winrt::com_ptr<ID3D11Texture2D> texture;
+		{
+			auto& overlay = GetState().overlay;
+			std::lock_guard guard(overlay.lock);
+			texture = overlay.texture;
+		}
+		static std::once_flag s_logged;
+		std::call_once(s_logged, [&] {
+			logger::info("[ORG] foreign draws: {} asked for the back buffer and gets the overlay target", DescribeCaller(a_caller));
+		});
+		return texture ? texture->QueryInterface(a_riid, a_out) : E_FAIL;
+	}
+
+	std::unique_lock<std::recursive_mutex> SerializeForeignHook(const void* a_target)
+	{
+		static std::recursive_mutex s_lock;
+		if (!NativeSide() || !a_target || !IsForeign(a_target))
+			return {};
+		static std::once_flag s_logged;
+		std::call_once(s_logged, [&] {
+			logger::info("[ORG] foreign draws: {} hooks menus' PostDisplay or Present, which native runs on two threads; its calls take turns",
+				DescribeCaller(a_target));
+		});
+		return std::unique_lock(s_lock);
+	}
+
+	void PoisonList()
+	{
+		if (auto* record = t_record.get())
+			record->poisoned = true;
+	}
+
+	bool AnyHandle(std::initializer_list<const void*> a_objects)
+	{
+		return std::ranges::any_of(a_objects, [](const void* a_object) { return a_object && IsHandle(a_object); });
+	}
+
+	void ComposeNative()
+	{
+		if (!NativeSide() || !Enabled())
+			return;
+		EndThreadFrame();
+		auto& state = GetState();
+		std::vector<winrt::com_ptr<ID3D11CommandList>> lists;
+		{
+			const auto now = Clock::now();
+			std::lock_guard guard(state.lock);
+			for (auto& thread : state.threads) {
+				std::lock_guard threadGuard(thread->lock);
+				if (thread->latest && now - thread->boundary > kStaleList)
+					thread->latest = nullptr;
+				if (!thread->latest)
+					continue;
+				lists.push_back(thread->latest);
+				thread->executed = true;
+			}
+		}
+		auto& ring = Ring();
+		std::lock_guard guard(ring.lock);
+		if (ring.failed)
+			return;
+		auto* side = Side();
+		auto* immediate = side->immediate.get();
+		// A finished texture becomes the one shown.
+		if (ring.pending >= 0) {
+			BOOL done = FALSE;
+			if (immediate->GetData(ring.slots[ring.pending].done.get(), &done, sizeof(done), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && done) {
+				const int finished = std::exchange(ring.pending, -1);
+				// The lists went away while it was written: nothing is shown.
+				if (!ring.composed.empty())
+					ring.newest = finished;
+			}
+		}
+		std::vector<ID3D11CommandList*> current;
+		current.reserve(lists.size());
+		for (const auto& list : lists)
+			current.push_back(list.get());
+		if (current == ring.composed)
+			return;
+		if (current.empty()) {
+			// Nothing to show; a texture still being written is dropped when it finishes.
+			ring.newest = -1;
+			ring.composed.clear();
+			return;
+		}
+		// One texture in flight at a time: the next present composes the newer lists.
+		if (ring.pending >= 0)
+			return;
+		const std::uint64_t completed = ::RenderGraph::FrameClock::GpuCompleted();
+		int target = -1;
+		for (int i = 0; i < static_cast<int>(ring.slots.size()); ++i)
+			if (i != ring.newest && completed >= ring.slots[i].shownFrame) {
+				target = i;
+				break;
+			}
+		if (target < 0)
+			return;
+		D3D11_VIEWPORT viewport{};
+		const auto overlayRtv = OverlayTarget(viewport);
+		winrt::com_ptr<ID3D11ShaderResourceView> overlaySrv;
+		{
+			std::lock_guard overlayGuard(state.overlay.lock);
+			overlaySrv = state.overlay.srv;
+		}
+		const UINT width = static_cast<UINT>(viewport.Width), height = static_cast<UINT>(viewport.Height);
+		auto& composer = state.composer;
+		if (!overlayRtv || !overlaySrv || !EnsureComposer(composer))
+			return;
+		if (!EnsureSlot(ring.slots[target], target, width, height)) {
+			ring.failed = true;
+			logger::warn("[ORG] foreign draws: other plugins' overlays are not shown in native mode from now on");
+			return;
+		}
+		auto& slot = ring.slots[target];
+
+		ScopedPerfEvent event("CS foreign draws");
+		static constexpr FLOAT kClear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		immediate->ClearRenderTargetView(overlayRtv.get(), kClear);
+		for (auto& list : lists)
+			immediate->ExecuteCommandList(list.get(), FALSE);
+
+		// Mode 3 with blending off: the ring texture gets straight alpha for ImGui's own blend.
+		static constexpr struct
+		{
+			std::uint32_t mode;
+			float nits;
+			float padding[2];
+		} kConstants{ 3, 0.0f, { 0.0f, 0.0f } };
+		auto* context = composer.context.get();
+		context->UpdateSubresource(composer.constants.get(), 0, nullptr, &kConstants, 0, 0);
+		side->BeginUse(*slot.backing);
+		ID3D11RenderTargetView* targets[] = { slot.rtv.get() };
+		context->OMSetRenderTargets(1, targets, nullptr);
+		const D3D11_VIEWPORT slotViewport{ 0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f };
+		context->RSSetViewports(1, &slotViewport);
+		context->RSSetState(composer.raster.get());
+		context->OMSetBlendState(nullptr, nullptr, 0xffffffffu);
+		context->OMSetDepthStencilState(composer.depth.get(), 0);
+		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		context->VSSetShader(composer.vs.get(), nullptr, 0);
+		context->PSSetShader(composer.ps.get(), nullptr, 0);
+		ID3D11ShaderResourceView* views[] = { overlaySrv.get() };
+		context->PSSetShaderResources(0, 1, views);
+		ID3D11Buffer* buffers[] = { composer.constants.get() };
+		context->PSSetConstantBuffers(0, 1, buffers);
+		context->Draw(3, 0);
+		winrt::com_ptr<ID3D11CommandList> copy;
+		if (SUCCEEDED(context->FinishCommandList(FALSE, copy.put())))
+			immediate->ExecuteCommandList(copy.get(), FALSE);
+		side->EndUse(*slot.backing);
+		immediate->End(slot.done.get());
+		immediate->Flush();
+		ring.pending = target;
+		static std::once_flag s_firstCompose;
+		std::call_once(s_firstCompose, [&] { logger::info("[ORG] foreign draws: the first native overlay texture ({}x{}), drawn by CS's ImGui frame", width, height); });
+		ring.composed = std::move(current);
+	}
+
+	bool HasNativeOverlay()
+	{
+		if (!NativeSide())
+			return false;
+		auto& ring = Ring();
+		std::lock_guard guard(ring.lock);
+		return ring.newest >= 0;
+	}
+
+	void DrawNativeOverlay()
+	{
+		if (!NativeSide())
+			return;
+		auto& ring = Ring();
+		std::lock_guard guard(ring.lock);
+		if (ring.newest < 0)
+			return;
+		// The D3D11 backend draws CS's first frames, before the graph's is installed, and cannot read the texture.
+		if (!ImGuiBasicRHI::Installed())
+			return;
+		auto& slot = ring.slots[ring.newest];
+		// The ImGui pass of the frame after the one beginning reads it at the latest (the overlay is drawn at its present).
+		slot.shownFrame = ::RenderGraph::FrameClock::BeginFrame() + 1;
+		ImGui::GetBackgroundDrawList()->AddImage(ImTextureRef(static_cast<ImTextureID>(SlotId(slot))), ImVec2(0.0f, 0.0f),
+			ImVec2(static_cast<float>(slot.width), static_cast<float>(slot.height)));
+	}
+
+	bool ResolveNativeOverlay(std::uint64_t a_texture, std::uint32_t& a_index, std::shared_ptr<const void>& a_owner)
+	{
+		if (!a_texture || !NativeSide())
+			return false;
+		auto& ring = Ring();
+		std::lock_guard guard(ring.lock);
+		for (const auto& slot : ring.slots)
+			if (slot.binding && SlotId(slot) == a_texture) {
+				a_index = slot.binding.Index();
+				a_owner = slot.binding.Owner();
+				return true;
+			}
+		return false;
+	}
+
+	namespace
+	{
+		std::mutex g_shotLock;
+		std::filesystem::path g_shotPath;
+	}
+
+	void RequestPresentedShot(std::filesystem::path a_path)
+	{
+		std::lock_guard guard(g_shotLock);
+		g_shotPath = std::move(a_path);
+	}
+
+	void ServePresentedShot(IDXGISwapChain* a_swapChain)
+	{
+		std::filesystem::path path;
+		{
+			std::lock_guard guard(g_shotLock);
+			if (g_shotPath.empty())
+				return;
+			path = std::exchange(g_shotPath, {});
+		}
+		winrt::com_ptr<ID3D11Texture2D> backBuffer;
+		DirectX::ScratchImage image;
+		HRESULT result = E_POINTER;
+		if (NativeSide()) {
+			// Native mode has no D3D11 back buffer: the newest overlay texture instead, the plugins' overlays alone (straight alpha).
+			auto& ring = Ring();
+			std::lock_guard guard(ring.lock);
+			if (auto* side = Side(); side && ring.newest >= 0 && ring.slots[ring.newest].backing) {
+				auto& texture = *ring.slots[ring.newest].backing;
+				side->BeginUse(texture);
+				result = DirectX::CaptureTexture(side->device.get(), side->immediate.get(), texture.texture.get(), image);
+				side->EndUse(texture);
+				side->immediate->Flush();
+			}
+		} else {
+			result = a_swapChain ? a_swapChain->GetBuffer(0, IID_PPV_ARGS(backBuffer.put())) : E_POINTER;
+			if (SUCCEEDED(result))
+				result = DirectX::CaptureTexture(globals::d3d::device, globals::d3d::context, backBuffer.get(), image);
+		}
+		if (SUCCEEDED(result))
+			result = DirectX::SaveToWICFile(*image.GetImage(0, 0, 0), DirectX::WIC_FLAGS_FORCE_SRGB, DirectX::GetWICCodec(DirectX::WIC_CODEC_PNG), path.c_str());
+		logger::info("[TEST] presented shot {}: {}", path.string(), SUCCEEDED(result) ? "saved" : fmt::format("failed ({:#x})", static_cast<std::uint32_t>(result)));
+	}
+
+	void Install()
+	{
+		Snapshot::RegisterUpdateEnd([](const Snapshot::FrameSnapshot&) { EndThreadFrame(); });
+	}
+}

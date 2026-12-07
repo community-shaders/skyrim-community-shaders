@@ -506,6 +506,16 @@
 			"description": "0: the player's parts Improved Camera hides after the shadow maps are not looked for; 1: they are looked for in first person without the plugin too"
 		},
 		{
+			"name": "CS_DCLF_LIFETIME_CHECK",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "1: freed engine objects' addresses remembered (NiRefObject::DeleteThis patched), so the pointers Engine::Lifetime refuses (off-chain fade nodes, stale skins) are reported as freed or alive, with examples"
+		},
+		{
 			"name": "CS_DCLF_PARITY",
 			"key": "dclf.parity",
 			"type": "bool",
@@ -934,6 +944,16 @@
 			"kind": "other",
 			"family": "cs",
 			"description": ""
+		},
+		{
+			"name": "CS_FOREIGN_DRAWS",
+			"key": "cs.foreign_draws",
+			"type": "bool",
+			"default": "1",
+			"choices": [],
+			"kind": "feature",
+			"family": "cs",
+			"description": "0: other plugins' draws on the engine's context (ImGui menus) are dropped in guest mode instead of composited over the frame at the present (RenderGraph/Engine/Tripwire/ForeignDraws.h)"
 		},
 		{
 			"name": "CS_FRAME_LATENCY",

@@ -9,6 +9,7 @@
 #include "RenderGraph/Engine/CodeCheck.h"
 #include "RenderGraph/Engine/Native/EngineAccess.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/Engine/Scaleform/Scaleform.h"
 #include "RenderGraph/Engine/Targets/EngineTargets.h"
 #include "RenderGraph/Fatal.h"
@@ -53,6 +54,20 @@ namespace RenderGraph::Engine::Native::RenderThread
 
 		thread_local bool t_routedRender = false;
 		thread_local bool t_renderThread = false;
+		thread_local bool t_interfaceRedirect = false;
+
+		/**
+		 * @brief The target of Main::DrawFrame's DrawInterface call (SE +0x3AB, AE +0x371), when another plugin redirected it (PGLite
+		 * draws its menu there). Null when the call goes to DrawInterface itself or is not a call.
+		 */
+		using DrawInterfaceCall = void (*)(RE::UI*);
+		DrawInterfaceCall InterfaceRedirect()
+		{
+			static const auto site = REL::RelocationID(35556, 36555).address() + REL::Relocate(0x3AB, 0x371);
+			static const auto drawInterface = REL::RelocationID(79947, 82084).address();
+			const auto target = Util::VersionedRelocation::GetCallTarget(site);
+			return target && target != drawInterface ? reinterpret_cast<DrawInterfaceCall>(target) : nullptr;
+		}
 
 		/** @brief The render thread and its park handshake. */
 		struct Thread
@@ -126,6 +141,18 @@ namespace RenderGraph::Engine::Native::RenderThread
 				// The body ends with its tail jump to the timer's end: SE +0x66, AE +0xD1.
 				CodeCheck::NoteSkippedBranchesIn("native pacing", "Renderer::End's body", end, end + REL::Relocate(0x6B, 0xD6), kWhen);
 				body.timerStart = reinterpret_cast<void (*)(std::int32_t)>(REL::RelocationID(101780, 109135).address());
+				// The timer's start is End's first call (+0x9 in both runtimes). Plugins hook that call to draw their ImGui frame before
+				// the present (Open Animation Replacer, dMenu), so it is called through whatever the call site holds now.
+				const auto* site = reinterpret_cast<const std::uint8_t*>(end + 0x9);
+				if (site[0] == 0xE8) {
+					const auto target = end + 0x9 + 5 + *reinterpret_cast<const std::int32_t*>(site + 1);
+					if (target != reinterpret_cast<std::uintptr_t>(body.timerStart)) {
+						logger::info("[ORG native] Renderer::End's timer call is hooked ({}); the body without waits calls it through the hook",
+							RenderGraph::Engine::Tripwire::DescribeCaller(reinterpret_cast<const void*>(target)));
+						body.timerStart = reinterpret_cast<void (*)(std::int32_t)>(target);
+					}
+				} else
+					logger::warn("[ORG native] Renderer::End+0x9 holds {:#x}, not the timer's call; a plugin's hook there does not run while Reflex paces", site[0]);
 				body.timerEnd = reinterpret_cast<void (*)(std::int32_t)>(REL::RelocationID(101779, 109134).address());
 				body.frameFlag = &Global<std::uint8_t>(525009, 411490);
 				return body;
@@ -305,6 +332,11 @@ namespace RenderGraph::Engine::Native::RenderThread
 		}
 	}
 
+	bool InInterfaceRedirect()
+	{
+		return t_interfaceRedirect;
+	}
+
 	bool Routes(const Snapshot::FrameSnapshot& a_snapshot)
 	{
 		if (!Native::Active() || !Scene::Owns())
@@ -359,6 +391,13 @@ namespace RenderGraph::Engine::Native::RenderThread
 		if (Scaleform::RecordsUiOnly(a_snapshot)) {
 			const StallProbe::SlowScope slow("game frame: interface record");
 			Scaleform::ProduceUi(ui);
+			// A routed frame runs no DrawFrame, so another plugin's redirect of its interface call (an ImGui menu drawn on the engine's
+			// context) is called here. The interface itself is recorded above: the redirect's own call of DrawInterface returns at once.
+			if (const auto redirect = InterfaceRedirect()) {
+				t_interfaceRedirect = true;
+				redirect(ui);
+				t_interfaceRedirect = false;
+			}
 		} else {
 			payload->interfaceInline = true;
 			g_stats.interfaceInline.fetch_add(1, std::memory_order_relaxed);
@@ -482,9 +521,11 @@ namespace RenderGraph::Engine::Native::RenderThread
 				renderEffect(RE::ImageSpaceManager::GetSingleton(), 0x22, payload->volumetricTarget, 0, 0);
 			}
 			if (payload->interfaceInline) {
+				// Through another plugin's redirect of DrawFrame's interface call, as DrawFrame would call it.
 				using DrawInterface = void (*)(RE::UI*);
 				static REL::Relocation<DrawInterface> drawInterface{ REL::RelocationID(79947, 82084) };
-				drawInterface(RE::UI::GetSingleton());
+				const auto redirect = InterfaceRedirect();
+				(redirect ? redirect : drawInterface.get())(RE::UI::GetSingleton());
 			} else
 				Scaleform::ReplaySnapshotUi(*snapshot);
 			part.emplace(StallProbe::RenderPart::End);

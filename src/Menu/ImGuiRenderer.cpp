@@ -16,6 +16,7 @@
 #include <imgui_impl_win32.h>
 
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
 #include "RenderGraph/Engine/UiTargets.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/KeptBindings.h"
@@ -74,6 +75,9 @@ namespace ImGuiRenderer
 			auto* view = reinterpret_cast<ID3D11ShaderResourceView*>(static_cast<std::uintptr_t>(a_texture));
 			if (!view)
 				return {};
+			// Native mode's overlay of other plugins: a texture of DXVK's side device, not one of the engine's.
+			if (ImGuiBasicRHI::Binding overlay; RenderGraph::Engine::Tripwire::ForeignDraws::ResolveNativeOverlay(a_texture, overlay.index, overlay.owner))
+				return overlay;
 			// An icon's ORG copy is one of the backend's exempt textures, read through its own views.
 			if (auto icon = Util::IconLoader::OrgBinding(view); icon.texture)
 				return icon;
