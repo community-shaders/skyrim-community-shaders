@@ -68,8 +68,10 @@ namespace DCLF::Scene
 				return;
 			if (IsPre(a_event))
 				std::memcpy(a_scratch, colour, sizeof(RE::NiColor));
-			else if (std::memcmp(a_scratch, colour, sizeof(RE::NiColor)) != 0)
+			else if (std::memcmp(a_scratch, colour, sizeof(RE::NiColor)) != 0) {
+				ScenePublish::PublishSkyColour(colour);
 				emittanceEvents.Push(colour);
+			}
 		}
 
 		// FUN_141480fc0 (object, &colour) points external emittance at a colour. The colour is a classification input, so this is a property event.
@@ -96,6 +98,7 @@ namespace DCLF::Scene
 			const auto port = static_cast<std::uint8_t>(a_scratch[3]);
 			const auto emissiveOf = port ? Extensions::MaterialPorts()[port].emissiveOf : nullptr;
 			if (property && property->emissiveColor != before) {
+				ScenePublish::PublishShading(property);
 				PushProperty(property);
 				PushPropertyUpdate(property, SceneCapture::PropertyRecord::kEmissive);
 			} else if (emissiveOf && emissiveOf(*shaderProperty) != before) {
@@ -362,9 +365,11 @@ namespace DCLF::Scene
 		// FUN_14147c1e0 sets one shader flag on every property under the object, inline rather than through SetFlags.
 		void OnPropertiesSetFlag(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
-			if (auto* geometry = GeometryArg(a_event, 0))
+			if (auto* geometry = GeometryArg(a_event, 0)) {
+				ScenePublish::PublishShading(geometry->GetGeometryRuntimeData().shaderProperty.get());
 				PushPropertyUpdate(geometry->GetGeometryRuntimeData().shaderProperty.get(),
 					SceneCapture::PropertyRecord::kFlags | SceneCapture::PropertyRecord::kMaterialOther);
+			}
 		}
 
 		// FUN_14147c690 sets the fade node (+0x60) of every shader property under the object.
@@ -399,8 +404,10 @@ namespace DCLF::Scene
 				return;
 			}
 			// The LOD fades and the alpha left on the property, which non-member records shade with.
-			if (Bits(property->specularLODFade) != a_scratch[0] || Bits(property->envmapLODFade) != a_scratch[1] || Bits(property->alpha) != a_scratch[2])
+			if (Bits(property->specularLODFade) != a_scratch[0] || Bits(property->envmapLODFade) != a_scratch[1] || Bits(property->alpha) != a_scratch[2]) {
+				ScenePublish::PublishShading(property);
 				lodFadeEvents.Push(property);
+			}
 			if (Bits(property->alpha) != a_scratch[2])
 				PushPropertyUpdate(property, SceneCapture::PropertyRecord::kAlphaValue);
 		}
@@ -412,6 +419,7 @@ namespace DCLF::Scene
 			if (IsPre(a_event))
 				a_scratch[0] = property->flags.underlying();
 			else if (property->flags.underlying() != a_scratch[0]) {
+				ScenePublish::PublishShading(property);
 				PushProperty(property);
 				// The glints follow kVertexLighting.
 				PushPropertyUpdate(property, SceneCapture::PropertyRecord::kFlags | SceneCapture::PropertyRecord::kMaterialOther);
@@ -425,6 +433,7 @@ namespace DCLF::Scene
 			if (IsPre(a_event))
 				a_scratch[0] = reinterpret_cast<std::uintptr_t>(property->material);
 			else if (reinterpret_cast<std::uintptr_t>(property->material) != a_scratch[0]) {
+				ScenePublish::PublishShading(property);
 				PushProperty(property);
 				PushPropertyUpdate(property, SceneCapture::PropertyRecord::kMaterial | SceneCapture::PropertyRecord::kMaterialAlpha |
 												 SceneCapture::PropertyRecord::kMaterialOther);
@@ -439,6 +448,7 @@ namespace DCLF::Scene
 			if (IsPre(a_event))
 				a_scratch[0] = Bits(material ? material->materialAlpha : 0.0f);
 			else if (material && Bits(material->materialAlpha) != a_scratch[0]) {
+				ScenePublish::PublishShading(property);
 				PushProperty(property);
 				PushPropertyUpdate(property, SceneCapture::PropertyRecord::kMaterialAlpha);
 			}
@@ -484,6 +494,7 @@ namespace DCLF::Scene
 				MaterialWrites::NoteWritten(a_property->material);
 				MaterialWrites::NoteShading(a_property);
 			}
+			ScenePublish::PublishShading(a_property);
 			PushProperty(a_property);
 			PushPropertyUpdate(a_property, (1u << SceneCapture::PropertyRecord::kFieldCount) - 1);
 		}

@@ -8,6 +8,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameValuePools.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/PaletteRows.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadingFields.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
@@ -2903,6 +2904,7 @@ namespace DCLF
 		const bool readProperties = WriterPublish::ReadObjects(simStep) != nullptr;
 		const bool observeProperties = Simulation::Publication::Observes(Simulation::Publication::Family::Objects);
 		const auto* observedProperties = observeProperties && simStep ? simStep->Table<WriterPublish::ObjectTable>() : nullptr;
+		const bool sceneRecords = Simulation::Publication::Reads(Simulation::Publication::Family::Scene);
 		::RenderGraph::Frame::SharedExecutor().ParallelFor("CS.DCLF.FrameValues.Shading", items.size(), kGrain, [&](std::size_t a_begin, std::size_t a_end) {
 			DCLF_ZONE("CS.DCLF.FrameValues.Shading");
 			FrameGlobals::Scope scope(a_job.globals);
@@ -2917,8 +2919,30 @@ namespace DCLF
 					WriterPublish::NotePropertyRead();
 				if (observeProperties)
 					WriterPublish::ObserveProperty(*item.property.get(), observedProperties);
-				Engine::LiveReads::Note(Engine::LiveReads::Site::Shading);
-				SampleShading(item.geometry.get(), *item.property.get(), item.pass, item.member, row);
+				const auto& property = *item.property.get();
+				if (sceneRecords && !Extensions::PortOfRtti(property.GetRTTI())) {
+					// Free: a Lighting property's row from the inputs its write hooks recorded. With none, the row keeps its last values
+					// and the miss is counted.
+					LightingShadingInputs inputs;
+					const auto state = ScenePublish::ShadingOf(&property, item.geometry.get(), inputs);
+					// Out of the world it draws nothing: the row keeps its values.
+					if (state == ScenePublish::ChainState::OutOfWorld)
+						continue;
+					if (state != ScenePublish::ChainState::Known) {
+						Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Shading, &property,
+							[&] { return Engine::LiveReads::Describe(item.geometry.get(), "shading item's geometry"); });
+						continue;
+					}
+					// A shading contribution's derive reads the property's fade node.
+					const bool derives = Extensions::DerivesShading(inputs.flags);
+					if (derives)
+						Engine::LiveReads::Note(Engine::LiveReads::Site::Shading);
+					const auto* fadeNode = derives && item.geometry ? Engine::Lifetime::FadeNodeOf(*item.geometry, &property) : nullptr;
+					SampleShadingFrom(inputs, property, fadeNode, item.pass, item.member, row);
+				} else {
+					Engine::LiveReads::Note(Engine::LiveReads::Site::Shading);
+					SampleShading(item.geometry.get(), property, item.pass, item.member, row);
+				}
 				// The shading fields come only from the captures below, not from SampleShading.
 				if (std::memcmp(&row, &out[item.slot], sizeof(row)) != 0) {
 					out[item.slot] = row;

@@ -7,6 +7,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MaterialWrites.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "RenderGraph/Async/EventQueue.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Observation.h"
@@ -44,6 +45,12 @@ namespace DCLF::MaterialWrites
 			// The scene pass drains this for the next frame's shading sample. It is per frame, so it wakes no pass.
 			static RenderGraph::Frame::EventQueue<const void*, 8192> queue;
 			return queue;
+		}
+		/** @brief In a write hook: a_property's shading inputs changed. Its scene record takes them before the sample is queued. */
+		void QueueShading(const RE::BSShaderProperty* a_property)
+		{
+			ScenePublish::PublishShading(a_property);
+			ShadingQueue().Push(a_property);
 		}
 		// The transform moves, for the kept shadow build.
 		RenderGraph::Frame::EventQueue<const RE::BSShaderMaterial*, 8192>& TransformMoves()
@@ -150,7 +157,7 @@ namespace DCLF::MaterialWrites
 			switch (a_scratch[0]) {
 			case kEmissive:
 				if (std::memcmp(&a_scratch[1], &property->emissiveMult, sizeof(property->emissiveMult)) != 0)
-					ShadingQueue().Push(property);
+					QueueShading(property);
 				break;
 			case kTransforms:
 				{
@@ -177,10 +184,10 @@ namespace DCLF::MaterialWrites
 					// dependents too.
 					if (property->material != material) {
 						NoteWritten(property->material);
-						ShadingQueue().Push(property);
+						QueueShading(property);
 					} else if (std::memcmp(&a_scratch[2], reinterpret_cast<const std::byte*>(material) + offset, sizeof(std::uint32_t)) != 0) {
 						NoteWritten(material);
-						ShadingQueue().Push(property);
+						QueueShading(property);
 					}
 					break;
 				}
@@ -188,7 +195,7 @@ namespace DCLF::MaterialWrites
 				if (type != 0xb && type <= 0x13) {
 					NoteTarget(controller);
 					if (property)
-						ShadingQueue().Push(property);
+						QueueShading(property);
 				}
 				break;
 			}
@@ -221,7 +228,7 @@ namespace DCLF::MaterialWrites
 			switch (a_scratch[0]) {
 			case kEmissive:
 				if (!property->emissiveColor || std::memcmp(&a_scratch[1], property->emissiveColor, kColour) != 0)
-					ShadingQueue().Push(property);
+					QueueShading(property);
 				break;
 			case kDestination:
 				{
@@ -340,7 +347,7 @@ namespace DCLF::MaterialWrites
 	void NoteShading(const RE::BSShaderProperty* a_property)
 	{
 		if (a_property)
-			ShadingQueue().Push(a_property);
+			QueueShading(a_property);
 	}
 
 	bool Drain(ankerl::unordered_dense::set<const RE::BSShaderMaterial*>& a_out)
@@ -386,6 +393,6 @@ namespace DCLF::Api
 
 	void NotePropertyShading(const RE::BSShaderProperty* a_property)
 	{
-		MaterialWrites::ShadingQueue().Push(a_property);
+		MaterialWrites::QueueShading(a_property);
 	}
 }

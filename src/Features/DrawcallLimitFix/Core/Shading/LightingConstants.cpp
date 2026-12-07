@@ -454,6 +454,30 @@ namespace DCLF
 		return t_controlled && t_controlled->material == a_property.material ? t_controlled : nullptr;
 	}
 
+	LightingShadingInputs ReadLightingShadingInputs(const RE::BSLightingShaderProperty& a_property)
+	{
+		LightingShadingInputs in;
+		in.read = true;
+		in.flags = a_property.flags.underlying();
+		in.envmapLODFade = a_property.envmapLODFade;
+		in.specularLODFade = a_property.specularLODFade;
+		in.alpha = a_property.alpha;
+		in.emissiveMult = a_property.emissiveMult;
+		if (const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(a_property.material)) {
+			in.hasMaterial = true;
+			in.materialAlpha = material->materialAlpha;
+			in.refractionPower = material->refractionPower;
+		}
+		if (const auto* colour = a_property.emissiveColor) {
+			in.hasEmissive = true;
+			in.emissiveKey = colour;
+			in.emissive[0] = colour->red;
+			in.emissive[1] = colour->green;
+			in.emissive[2] = colour->blue;
+		}
+		return in;
+	}
+
 	void SampleShading(const RE::BSGeometry* a_geometry, const RE::BSShaderProperty& a_base, std::uint32_t a_pass, bool a_member, BindlessShading& a_out)
 	{
 		// A material port's property gets the port's shading row.
@@ -461,31 +485,40 @@ namespace DCLF
 			Extensions::SamplePortShading(port, a_base, a_pass, a_member, a_out);
 			return;
 		}
-		const auto& a_property = static_cast<const RE::BSLightingShaderProperty&>(a_base);
+		const auto& property = static_cast<const RE::BSLightingShaderProperty&>(a_base);
+		auto inputs = ReadLightingShadingInputs(property);
+		// Free: the controllers' inputs come from the published record (ControlledShadingScope).
+		if (const auto* controlled = ControlledShadingFor(property)) {
+			inputs.materialAlpha = controlled->materialAlpha;
+			inputs.emissiveMult = controlled->emissiveMult;
+		}
+		SampleShadingFrom(inputs, property, a_geometry ? Engine::Lifetime::FadeNodeOf(*a_geometry, &property) : nullptr, a_pass, a_member, a_out);
+	}
+
+	void SampleShadingFrom(const LightingShadingInputs& a_inputs, const RE::BSShaderProperty& a_property, const RE::BSFadeNode* a_fadeNode,
+		std::uint32_t a_pass, bool a_member, BindlessShading& a_out)
+	{
+		using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
 		// Which components SetupGeometry writes depends on the pass.
-		const bool specular = (a_pass & 0x200u) != 0;              // the pass descriptor's Specular bit
+		const bool specular = (a_pass & 0x200u) != 0;  // the pass descriptor's Specular bit
 		// MaterialData.x is envmapLODFade at property +0x104, written for Envmap, MultilayerParallax and Eye (1414dd040).
 		const std::uint32_t technique = (a_pass >> 24) & 0x3f;
 		const bool envmap = technique == 1 || technique == 0xb || technique == 0x10;
 		auto& shading = a_out.shading;
 		// Refraction has no Lighting pass, but its draw reads MaterialData.x, the refraction LOD fade GetRenderPasses leaves at +0x104,
 		// and MaterialData.w, the material's refractionPower. Neither is in written, since no engine Lighting constant compares with them.
-		const bool refraction = a_property.flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kRefraction, RE::BSShaderProperty::EShaderPropertyFlag::kTempRefraction);
-		shading.materialData[0] = (envmap || refraction) ? a_property.envmapLODFade : 0.0f;
-		shading.materialData[1] = specular ? a_property.specularLODFade : 0.0f;
+		const bool refraction = (a_inputs.flags & (static_cast<std::uint64_t>(Flag::kRefraction) | static_cast<std::uint64_t>(Flag::kTempRefraction))) != 0;
+		shading.materialData[0] = (envmap || refraction) ? a_inputs.envmapLODFade : 0.0f;
+		shading.materialData[1] = specular ? a_inputs.specularLODFade : 0.0f;
 		// GetRenderPasses leaves materialAlpha times the fade node's currentFade, for whichever camera called it last.
 		// A member uses the material's alone, because the draw multiplies its root's fade in.
-		const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(a_property.material);
-		// Free: the controllers' inputs come from the published record (ControlledShadingScope).
-		const auto* controlled = ControlledShadingFor(a_property);
-		shading.materialData[2] = a_member && material ? (controlled ? controlled->materialAlpha : material->materialAlpha) : a_property.alpha;
-		shading.materialData[3] = refraction && material ? material->refractionPower : 0.0f;
-		const bool hasEmissive = a_property.emissiveColor != nullptr;
+		shading.materialData[2] = a_member && a_inputs.hasMaterial ? a_inputs.materialAlpha : a_inputs.alpha;
+		shading.materialData[3] = refraction && a_inputs.hasMaterial ? a_inputs.refractionPower : 0.0f;
+		const bool hasEmissive = a_inputs.hasEmissive;
 		a_out.written = (envmap ? 1u : 0u) | (specular ? 2u : 0u) | 4u | (hasEmissive ? 0x70u : 0u) | 0x80u;
-		float mult = controlled ? controlled->emissiveMult : a_property.emissiveMult;
-		const auto* emissive = a_property.emissiveColor;
+		float mult = a_inputs.emissiveMult;
 		for (std::size_t c = 0; c < 3; ++c)
-			shading.emitColor[c] = hasEmissive ? (&emissive->red)[c] : 0.0f;
+			shading.emitColor[c] = hasEmissive ? a_inputs.emissive[c] : 0.0f;
 		// Linear Lighting's LightingGeometryUpload: the colour in the working space, times its emissive multiplier too.
 		if (const auto* space = Integrations::LinearLighting::LiveWorkingSpace(); space && hasEmissive) {
 			Integrations::LinearLighting::ToWorking(*space, shading.emitColor);
@@ -493,11 +526,11 @@ namespace DCLF
 		}
 		for (float& c : shading.emitColor)
 			c *= mult;
-		shading.ssrSpecular = ((GeometryPort::kMainPassRenderFlags & 2) ? 0.0f : 1.0f) * (specular ? a_property.specularLODFade : 0.0f);
+		shading.ssrSpecular = ((GeometryPort::kMainPassRenderFlags & 2) ? 0.0f : 1.0f) * (specular ? a_inputs.specularLODFade : 0.0f);
 		a_out.padding = 0u;
 		// The feature block as its contribution derives it now. The rest is zero.
 		float block[Api::kShadingBlockWords]{};
-		Extensions::DeriveShading(a_property, a_geometry ? Engine::Lifetime::FadeNodeOf(*a_geometry, &a_property) : nullptr, block);
+		Extensions::DeriveShading(a_property, a_inputs.flags, a_fadeNode, block);
 		const std::uint32_t words = Extensions::ShadingBlockRule().blockWords;
 		std::memcpy(a_out.featureBlock, block, words * sizeof(float));
 		std::fill(std::begin(a_out.featureBlock) + words, std::end(a_out.featureBlock), 0.0f);

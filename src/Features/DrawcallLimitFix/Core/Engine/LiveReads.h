@@ -34,7 +34,7 @@ namespace DCLF::Engine::LiveReads
 		Moving,            // FrameValues: the drawn previous world against world, for a row with no record
 		SkinPartition,     // FrameValues: the skin instance's partition
 		SkinPalette,       // FrameValues: a skin's bone palette, read with the engine's update
-		Shading,           // FrameValues: a property's shading constants
+		Shading,           // FrameValues: a port property's shading, or a shading derive's fade node
 		GamePools,         // FrameValues: the game-side registered pools' samples
 		FrameStartJob,     // FrameRequests: category subtrees, pins and fade node requests
 		MirrorRequests,    // FrameRequests: captures of objects the mirror lacks
@@ -68,6 +68,7 @@ namespace DCLF::Engine::LiveReads
 		Placement,   // a listed geometry's transform half with no actor, object or placement record (ScenePublish::PlacementOf)
 		OtherHalf,   // a row's other half (sun entry, fade node, forward sort) with no scene record (ScenePublish::ComposeNow)
 		Palette,     // a skin's palette with no actor record and no placement palette of its size (ScenePublish::Placement::palette)
+		Shading,     // a Lighting property's shading inputs with no scene record (ScenePublish::ShadingOf)
 		kCount
 	};
 

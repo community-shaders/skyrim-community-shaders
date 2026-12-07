@@ -232,11 +232,38 @@ namespace DCLF
 	 */
 	void SampleShading(const RE::BSGeometry* a_geometry, const RE::BSShaderProperty& a_property, std::uint32_t a_pass, bool a_member, BindlessShading& a_out);
 
+	/** @brief What SampleShading reads of a Lighting property: its own values, its material's and its emissive colour's. */
+	struct LightingShadingInputs
+	{
+		std::uint64_t flags = 0;  // the property's shader flags
+		float envmapLODFade = 0.0f;
+		float specularLODFade = 0.0f;
+		float alpha = 1.0f;          // the alpha GetRenderPasses left, for whichever camera called it last
+		float materialAlpha = 1.0f;  // the material's
+		float refractionPower = 0.0f;
+		float emissiveMult = 0.0f;
+		float emissive[3]{};                // the emissive colour's value when read
+		const void* emissiveKey = nullptr;  // the colour the property points at: a key, never followed (Sky's colours change in place)
+		bool hasMaterial = false;
+		bool hasEmissive = false;
+		bool read = false;  // filled by ReadLightingShadingInputs
+	};
+
+	/** @brief a_property's shading inputs now. In a write hook, on the writer's thread. A Lighting property only. */
+	LightingShadingInputs ReadLightingShadingInputs(const RE::BSLightingShaderProperty& a_property);
+
+	/**
+	 * @brief SampleShading from recorded inputs: a Lighting property's row, with the derives given a_fadeNode (null: none). a_property is
+	 * passed to the derives only, as a key. Reads no engine memory itself.
+	 */
+	void SampleShadingFrom(const LightingShadingInputs& a_inputs, const RE::BSShaderProperty& a_property, const RE::BSFadeNode* a_fadeNode,
+		std::uint32_t a_pass, bool a_member, BindlessShading& a_out);
+
 	/**
 	 * @brief The shading inputs the material controllers write (snapobj.md): a Lighting property's emissive multiplier and its material's
 	 * alpha, or an effect property's material base alpha. The simulation publication's object family publishes them after each controller
-	 * update. The emissive colour is kept for observe mode's log only: properties point at shared colours that other writers change
-	 * (FUN_141480fc0 re-points them), so readers read it live.
+	 * update. The emissive colour is kept for observe mode's log only: the shading rows take it from the scene family's property record
+	 * (ScenePublish::ShadingOf), which follows Sky's colour writes too.
 	 */
 	struct ControlledShading
 	{

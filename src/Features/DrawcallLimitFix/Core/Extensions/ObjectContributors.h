@@ -239,10 +239,13 @@ namespace DCLF::Extensions
 	const Api::UnheldRootsContribution& RegisteredUnheldRoots();
 
 	/**
-	 * @brief Runs every shading contribution matching a_property's flags, in registration order, into a_block. a_fadeNode is the
-	 * property's live fade node (Lifetime::FadeNodeOf), or null.
+	 * @brief Runs every shading contribution matching a_flags (a_property's shader flags), in registration order, into a_block.
+	 * a_fadeNode is the property's live fade node (Lifetime::FadeNodeOf), or null.
 	 */
-	void DeriveShading(const RE::BSShaderProperty& a_property, const RE::BSFadeNode* a_fadeNode, std::span<float, Api::kShadingBlockWords> a_block);
+	void DeriveShading(const RE::BSShaderProperty& a_property, std::uint64_t a_flags, const RE::BSFadeNode* a_fadeNode,
+		std::span<float, Api::kShadingBlockWords> a_block);
+	/** @brief Whether a property with shader flags a_flags has a shading contribution, whose derive reads its fade node. */
+	bool DerivesShading(std::uint64_t a_flags);
 	/** @brief The feature block's rule from the shading contribution that claims it. Empty when no feature does. */
 	struct ShadingBlock
 	{

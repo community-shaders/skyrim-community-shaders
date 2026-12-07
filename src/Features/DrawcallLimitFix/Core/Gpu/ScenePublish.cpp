@@ -90,6 +90,9 @@ namespace DCLF::ScenePublish
 			const void* fadeNode = nullptr;
 			float materialAlpha = 1.0f;  // a Lighting property's material alpha
 			bool lighting = false;
+			// A Lighting property's shading inputs (FrameValues' shading rows), written by PublishShading without an order: each write
+			// reads them live under the record's lock.
+			LightingShadingInputs shading;
 		};
 		struct AlphaValues
 		{
@@ -150,6 +153,23 @@ namespace DCLF::ScenePublish
 			* @brief a_write(values) when the key is watched, under the record's lock and newest by definition: for a value a_write reads live
 			* itself, so two publishers of one value write in the order they read it.
 			*/
+			/**
+			* @brief a_write(values) when the key is watched and the world's, under the record's lock, with neither an order nor a compose
+			* mark: for values no compose reads, which a_write reads live itself. Only the world's: a record kept past its object may name
+			* an address the engine reuses for one it is still constructing.
+			*/
+			template <class F>
+			bool TouchWorld(const void* a_key, F&& a_write)
+			{
+				auto& shard = ShardOf(a_key);
+				const std::scoped_lock lock(shard.lock);
+				const auto it = shard.map.find(a_key);
+				if (it == shard.map.end() || !it->second.world)
+					return false;
+				a_write(it->second.values);
+				return true;
+			}
+
 			template <class F>
 			bool Refresh(const void* a_key, F&& a_write, bool a_fade = false)
 			{
@@ -599,7 +619,8 @@ namespace DCLF::ScenePublish
 			return values;
 		}
 
-		PropertyValues ReadProperty(const RE::BSShaderProperty& a_property)
+		/** @brief a_property's values now, its shading inputs only with a_world (an in-world attach or swap, on the writer's thread). */
+		PropertyValues ReadProperty(const RE::BSShaderProperty& a_property, bool a_world)
 		{
 			PropertyValues values;
 			values.flags = a_property.flags.underlying();
@@ -608,6 +629,8 @@ namespace DCLF::ScenePublish
 				values.lighting = true;
 				if (const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(lighting->material))
 					values.materialAlpha = material->materialAlpha;
+				if (a_world)
+					values.shading = ReadLightingShadingInputs(*lighting);
 			}
 			return values;
 		}
@@ -747,7 +770,7 @@ namespace DCLF::ScenePublish
 			if (a_world)
 				properties.SetWorld(a_property, true);
 			const auto seq = NextSeq();
-			const auto values = ReadProperty(*a_property);
+			const auto values = ReadProperty(*a_property, a_world);
 			properties.Write(a_property, seq, [&](PropertyValues& a_values) {
 				a_values = values;
 				return true;
@@ -2716,6 +2739,48 @@ namespace DCLF::ScenePublish
 		}
 		for (const void* light : lights)
 			RefreshLight(light);
+	}
+
+	namespace
+	{
+		// Sky's colours, which external emittance may point at (FUN_141480fc0). Sky::SetColor writes them in place. A few fixed addresses.
+		std::shared_mutex g_skyColourLock;
+		ankerl::unordered_dense::map<const void*, std::array<float, 3>> g_skyColours;
+	}
+
+	void PublishShading(const RE::BSShaderProperty* a_property)
+	{
+		if (!a_property || !Publishing())
+			return;
+		const auto* lighting = netimmerse_cast<const RE::BSLightingShaderProperty*>(a_property);
+		if (!lighting)
+			return;
+		const Engine::LiveReads::HookScope hook;
+		Properties().TouchWorld(a_property, [&](PropertyValues& a_values) { a_values.shading = ReadLightingShadingInputs(*lighting); });
+	}
+
+	void PublishSkyColour(const RE::NiColor* a_colour)
+	{
+		if (!a_colour)
+			return;
+		const std::unique_lock lock(g_skyColourLock);
+		g_skyColours[a_colour] = { a_colour->red, a_colour->green, a_colour->blue };
+	}
+
+	ChainState ShadingOf(const void* a_property, const void* a_geometry, LightingShadingInputs& a_out)
+	{
+		if (!a_property || !Publishing())
+			return ChainState::Unknown;
+		PropertyValues values;
+		if (!Properties().Get(a_property, values) || !values.lighting || !values.shading.read)
+			return a_geometry && Left(a_geometry) ? ChainState::OutOfWorld : ChainState::Unknown;
+		a_out = values.shading;
+		if (a_out.emissiveKey) {
+			const std::shared_lock lock(g_skyColourLock);
+			if (const auto it = g_skyColours.find(a_out.emissiveKey); it != g_skyColours.end())
+				std::copy(it->second.begin(), it->second.end(), a_out.emissive);
+		}
+		return ChainState::Known;
 	}
 
 	void NoteMaterialAlpha(const void* a_property, float a_alpha)

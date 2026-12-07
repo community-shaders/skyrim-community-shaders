@@ -43,7 +43,7 @@
   "emissiveColor": {
     "src/Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.cpp": 2,
-    "src/Features/DrawcallLimitFix/Core/Shading/LightingConstants.cpp": 3,
+    "src/Features/DrawcallLimitFix/Core/Shading/LightingConstants.cpp": 2,
     "src/Features/DrawcallLimitFix/Core/Shading/MaterialWrites.cpp": 3
   },
   "keyCast": {

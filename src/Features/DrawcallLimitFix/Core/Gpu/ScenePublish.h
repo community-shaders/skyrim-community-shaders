@@ -304,6 +304,23 @@ namespace DCLF::ScenePublish
 	ChainState PaletteOf(const void* a_geometry, std::shared_ptr<const std::vector<std::array<float, 4>>>& a_out);
 
 	/**
+	* @brief In a write hook, after a Lighting property's shading inputs changed (its LOD fades or alpha, flags, material, material
+	* alpha, emissive colour or multiplier): its record takes them now. Call before the change is queued, so a sample that the queue
+	* starts finds them. Nothing for a property the family doesn't watch.
+	*/
+	void PublishShading(const RE::BSShaderProperty* a_property);
+
+	/** @brief In Sky::SetColor's hook: a_colour, which emissive colours may point at, now holds its value. */
+	void PublishSkyColour(const RE::NiColor* a_colour);
+
+	/**
+	* @brief Any thread: a Lighting property's shading inputs, taken in its write hooks and at its in-world attach. A Sky colour it points
+	* at gives its newest value. Known; OutOfWorld when there are none and a_geometry (its geometry) left the world, so it draws nothing;
+	* or Unknown.
+	*/
+	ChainState ShadingOf(const void* a_property, const void* a_geometry, LightingShadingInputs& a_out);
+
+	/**
 	* @brief Any thread, at a child edit (DCLF's attach and detach events): a_child attached under a_parent (after the engine's attach) or
 	* detaching from it (before). In the world or out of it, the structure of the watched geometries it changes (their ordered node, the fade node on
 	* their chain, their ordinals) is computed again on this thread, with a detaching child left out.
