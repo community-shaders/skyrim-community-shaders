@@ -83,6 +83,9 @@ namespace DCLF::WriterPublish
 		bool layer = false;  // the mover has a layer row
 		bool rows = true;    // the actor family samples its row and palette; false for a surface only (a skin slot FrameValues does not list)
 		bool actor = false;  // set by Index: an actor reference owns the geometry (the actor family publishes it)
+		// The skin as the plan captured it, which the actor's publish compares with the skin it reads (null and 0 without a skin).
+		const void* skinPartition = nullptr;
+		std::uint32_t boneRows = 0;
 	};
 
 	/** @brief A mover's row as SampleItem makes it, and what the items' loop reads beside it. */
@@ -169,6 +172,8 @@ namespace DCLF::WriterPublish
 		bool drawnIsWorld = false;                 // the draw's previous world is the current one (LOD)
 		std::uint32_t paletteAt = 0;               // the first palette row in ActorRecord::palette
 		std::uint32_t paletteRows = 0;             // 3 a bone; 0 without a skin
+		const void* skinPartition = nullptr;       // the skin's partition when sampled, a key
+		bool skinUnplanned = false;                // the skin differs from the plan's, whose capture this publish asked for
 		bool bonesStale = false;                   // a skin kept from the actor's earlier 3D: its bones may be freed, so read none
 		std::uint32_t bonesAt = 0;                 // observe: the first bone in ActorRecord::bones
 		std::uint32_t bones = 0;                   // observe: the bones captured

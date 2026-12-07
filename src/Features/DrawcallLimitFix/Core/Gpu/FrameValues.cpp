@@ -1422,7 +1422,7 @@ namespace DCLF
 					}
 			}
 			if (kept.actor)
-				WriterPublish::Index({ &kept.actor, 1 }, { item.geometry.get(), item.listedRoot.get(), item.layerSlot != kNoObjectSlot });
+				WriterPublish::Index({ &kept.actor, 1 }, { item.geometry.get(), item.listedRoot.get(), item.layerSlot != kNoObjectSlot, true, false, item.skinPartition, item.boneRows });
 		}
 		if (writtenJobs % 16)
 			return;
@@ -1488,7 +1488,8 @@ namespace DCLF
 		for (const void* key : mover.keys)
 			keyIndex[key].movers.push_back(a_mover);
 		mover.keyed = true;
-		WriterPublish::Index(mover.keys, { mover.item.geometry.get(), mover.item.listedRoot.get(), mover.item.layerSlot != kNoObjectSlot });
+		WriterPublish::Index(mover.keys, { mover.item.geometry.get(), mover.item.listedRoot.get(), mover.item.layerSlot != kNoObjectSlot, true, false,
+			mover.item.skinPartition, mover.item.boneRows });
 	}
 
 	void FrameValues::Impl::UnkeyMover(std::uint32_t a_mover)
@@ -2740,6 +2741,10 @@ namespace DCLF
 		} else if (a_sceneRecords) {
 			// Free, out of the world: it draws nothing, so the block keeps its last rows.
 			if (placedState == ScenePublish::ChainState::OutOfWorld)
+				return false;
+			// The actor's publish saw its skin replaced outside the engine's writers and asked for its capture: the block keeps its last
+			// rows until the plan holds the new skin.
+			if (a_published && a_published->skinUnplanned)
 				return false;
 			// Free, no record: the block keeps its last rows and the miss is counted.
 			Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Palette, &geometry, [&] {

@@ -8,6 +8,7 @@
 
 #include "Compat/Compat.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
@@ -533,6 +534,7 @@ namespace DCLF::WriterPublish
 				if (!data || !skin->boneWorldTransforms || !data->GetBoneCount())
 					return false;
 				const std::uint32_t bones = data->GetBoneCount();
+				a_out.skinPartition = skin->skinPartition.get();
 				a_out.paletteAt = static_cast<std::uint32_t>(a_record.palette.size());
 				a_out.paletteRows = bones * kRowsPerBone;
 				a_record.palette.resize(a_record.palette.size() + a_out.paletteRows, std::array<float, 4>{});
@@ -574,6 +576,28 @@ namespace DCLF::WriterPublish
 				return a_actor == g_mainMount.load(std::memory_order_relaxed) ? Clock::Main : Clock::Lane;
 			}
 
+			std::atomic<std::uint64_t> g_skinsReplaced{ 0 };
+
+			/**
+			* @brief Captures a_target again when the skin read now differs from the one last known: the previous record's, else the
+			* plan's. RaceMenu's overlays take the body's skin instance by a plain store after the body attaches (skee's InstallOverlay),
+			* and its morphs store a new partition (NIOVTaskUpdateSkinPartition), with no engine writer. This publish reads the skin on
+			* the actor's writer thread, so it is where those stores are seen for a moving actor. Once per change: the next record knows it.
+			*/
+			void SkinReplaced(const RE::BSGeometry& a_target, ActorGeometry& a_now, const ActorGeometry* a_before, const void* a_plannedPartition,
+				std::uint32_t a_plannedRows)
+			{
+				// Until the plan holds the new skin, FrameValues keeps the block's last rows for it.
+				a_now.skinUnplanned = a_now.skinPartition != a_plannedPartition || a_now.paletteRows != a_plannedRows;
+				const void* knownPartition = a_before ? a_before->skinPartition : a_plannedPartition;
+				const std::uint32_t knownRows = a_before ? a_before->paletteRows : a_plannedRows;
+				if (a_now.skinPartition == knownPartition && a_now.paletteRows == knownRows)
+					return;
+				using G = SceneCapture::GeometryRecord;
+				Scene::PushGeometryUpdate(&a_target, G::kSkin | G::kRenderer);
+				g_skinsReplaced.fetch_add(1, std::memory_order_relaxed);
+			}
+
 			/**
 			* @brief a_actor's record: every geometry FrameValues draws of it (the move key index under the actor), sampled now. On the
 			* thread that just wrote it, after the write.
@@ -606,37 +630,46 @@ namespace DCLF::WriterPublish
 					if (it == index.end() || it->second.empty())
 						return;
 					// A geometry several sources keyed is sampled once, with rows if any source needs them.
-					thread_local std::vector<std::pair<const RE::BSGeometry*, bool>> t_targets;
+					struct Sampled
+					{
+						const RE::BSGeometry* geometry;
+						bool rows;
+						const void* skinPartition;
+						std::uint32_t boneRows;
+					};
+					thread_local std::vector<Sampled> t_targets;
 					t_targets.clear();
 					for (const auto& target : it->second)
 						if (target.geometry)
-							t_targets.emplace_back(target.geometry, target.rows);
-					std::ranges::sort(t_targets);
+							t_targets.push_back({ target.geometry, target.rows, target.skinPartition, target.boneRows });
+					std::ranges::sort(t_targets, {}, &Sampled::geometry);
 					std::size_t unique = 0;
 					for (std::size_t i = 0; i < t_targets.size(); ++i) {
-						if (unique && t_targets[unique - 1].first == t_targets[i].first)
-							t_targets[unique - 1].second = t_targets[unique - 1].second || t_targets[i].second;
+						if (unique && t_targets[unique - 1].geometry == t_targets[i].geometry)
+							t_targets[unique - 1].rows = t_targets[unique - 1].rows || t_targets[i].rows;
 						else
 							t_targets[unique++] = t_targets[i];
 					}
 					t_targets.resize(unique);
 					record->geometries.reserve(unique);
-					for (const auto& [target, rows] : t_targets) {
+					for (const auto& [target, rows, plannedPartition, plannedRows] : t_targets) {
 						auto& geometry = record->geometries.emplace_back();
 						geometry.geometry = target;
 						geometry.rows = rows;
+						const auto* before = previous ? previous->Find(target) : nullptr;
 						if (rows) {
 							BindlessPlacement row;
 							geometry.previousTransform = g_transform(*target, row, geometry.moving, geometry.drawnIsWorld);
 							std::memcpy(geometry.transform, &row, sizeof(geometry.transform));
 							// A geometry kept from the actor's earlier 3D names bones in that 3D's freed skeleton: no palette for it.
 							geometry.bonesStale = target->GetGeometryRuntimeData().skinInstance && !Engine::Lifetime::SkinBonesReadable(*target, *a_actor);
-							if (!geometry.bonesStale)
+							if (!geometry.bonesStale) {
 								Palette(*target, *record, geometry, c, observe);
+								SkinReplaced(*target, geometry, before, plannedPartition, plannedRows);
+							}
 						}
 						if (surface) {
 							static const std::shared_ptr<const void> none;
-							const auto* before = previous ? previous->Find(target) : nullptr;
 							geometry.surface = surface(*const_cast<RE::BSGeometry*>(target), before ? before->surface : none);
 						}
 					}
@@ -807,8 +840,8 @@ namespace DCLF::WriterPublish
 			{
 				const auto get = [](const std::atomic<std::uint64_t>& a_value) { return a_value.load(std::memory_order_relaxed); };
 				const bool observe = Simulation::Publication::Observes(Publication::Actors);
-				std::string out = fmt::format("{} takes, {} records merged, {} index rebuilds; dirty marks {} (other writers {}), republished {}", get(g_takes),
-					get(g_merged), get(g_indexRebuilds), get(g_dirtyMarks), get(g_dirtyForeign), get(g_republished));
+				std::string out = fmt::format("{} takes, {} records merged, {} index rebuilds; dirty marks {} (other writers {}), republished {}; skins replaced outside the engine's writers {}",
+					get(g_takes), get(g_merged), get(g_indexRebuilds), get(g_dirtyMarks), get(g_dirtyForeign), get(g_republished), get(g_skinsReplaced));
 				for (std::size_t s = 0; s < kSources; ++s) {
 					const auto& c = sourceCounts[s];
 					const auto records = get(c.records);
