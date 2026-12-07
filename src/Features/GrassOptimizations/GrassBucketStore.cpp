@@ -1,5 +1,7 @@
 #include "GrassBucketStore.h"
 
+#include "TruePBR/BSLightingShaderMaterialPBR.h"
+
 #include <numbers>
 #include <thread>
 
@@ -203,8 +205,8 @@ std::optional<PendingCapture> GrassBucketStore::CaptureMetadata(RE::BSMultiStrea
 	drawResources.indexBuffer.copy_from(reinterpret_cast<ID3D11Buffer*>(rendererData->indexBuffer));
 
 	drawResources.material.reset(material);
-	// TruePBR marks converted grass properties with kMenuScreen.
-	draw.pbrMaterial = grassProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kMenuScreen);
+	// TruePBR marks converted grass properties with kMenuScreen; the material may since have been swapped.
+	draw.pbrMaterial = grassProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kMenuScreen) && IsMaterialOfType<BSLightingShaderMaterialPBR>(material);
 	draw.sphereNormal = grassProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kEffectLighting);
 	drawResources.key.material = GrassMeshLibrary::CaptureMaterial(material, draw.pbrMaterial);
 	draw.uniformScale = grassProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kUniformScale);
