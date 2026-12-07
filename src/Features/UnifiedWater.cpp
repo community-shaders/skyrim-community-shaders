@@ -526,9 +526,9 @@ void UnifiedWater::PostPostLoad()
 	stl::write_thunk_call<TESWaterSystem_InitializeWater_SetWaterShaderMaterialParams>(REL::RelocationID(31388, 32179).address() + REL::Relocate(0x360, 0x3BC));
 	stl::write_vfunc<0x4, BSWaterShaderMaterial_ComputeCRC32>(RE::VTABLE_BSWaterShaderMaterial[0]);
 
-	stl::detour_thunk<BGSTerrainBlock_Attach>(REL::RelocationID(30934, 31737));
+	stl::detour_thunk<BGSTerrainChunk_Attach>(REL::RelocationID(30934, 31737));
 
-	stl::detour_thunk<BGSTerrainBlock_Detach>(REL::RelocationID(30936, 31739));
+	stl::detour_thunk<BGSTerrainChunk_Detach>(REL::RelocationID(30936, 31739));
 
 	stl::detour_thunk<TESWaterSystem_AddWater>(REL::RelocationID(31388, 32179));
 
@@ -690,7 +690,7 @@ void UnifiedWater::BGSTerrainNode_UpdateWaterMeshSubVisibility::thunk(const RE::
 	}
 }
 
-void UnifiedWater::BGSTerrainBlock_Attach::thunk(RE::BGSTerrainBlock* block)
+void UnifiedWater::BGSTerrainChunk_Attach::thunk(RE::BGSTerrainChunk* block)
 {
 	const auto waterSystem = RE::TESWaterSystem::GetSingleton();
 	const auto& singleton = globals::features::unifiedWater;
@@ -701,18 +701,18 @@ void UnifiedWater::BGSTerrainBlock_Attach::thunk(RE::BGSTerrainBlock* block)
 	// Keeps the backing RuntimeCache alive for as long as `built` holds pointers into it.
 	WaterCache::InstructionResult instructionResult;
 
-	if (singleton.IsWaterDataReady() && block && block->loaded && !block->attached && block->chunk && block->water) {
+	if (singleton.IsWaterDataReady() && block && block->doneLoading && !block->attached && block->chunk && block->waterNode) {
 		// Keep terrain water alive while moving it out of its owning node
-		water = RE::NiPointer<RE::BSMultiBoundNode>(block->water);
+		water = block->waterNode;
 		block->chunk->DetachChild2(water.get());
 		water->local.translate = block->chunk->local.translate;
 
 		RE::NiUpdateData updateData;
 		water->UpdateUpwardPass(updateData);
 
-		const auto node = block->node;
+		const auto node = block->terrainNode;
 		const auto lodLevel = node->GetLODLevel();
-		const auto worldSpace = block->node->manager->worldSpace;
+		const auto worldSpace = block->terrainNode->manager->worldSpace;
 
 		instructionResult = singleton.waterCache->GetInstructions(worldSpace, lodLevel, node->baseCellX, node->baseCellY);
 		const auto instructions = instructionResult.instructions;
@@ -832,24 +832,24 @@ void UnifiedWater::BGSTerrainBlock_Attach::thunk(RE::BGSTerrainBlock* block)
 		block->chunk->AttachChild(water.get(), true);
 		block->waterAttached = false;
 	} else {
-		block->water = nullptr;
+		block->waterNode = nullptr;
 		block->waterAttached = false;
 	}
 	waterSystem->Enable();
 }
 
-void UnifiedWater::BGSTerrainBlock_Detach::thunk(RE::BGSTerrainBlock* block)
+void UnifiedWater::BGSTerrainChunk_Detach::thunk(RE::BGSTerrainChunk* block)
 {
 	if (!block) {
 		return;
 	}
 
-	RE::NiPointer<RE::BSMultiBoundNode> water(block->water);
+	auto water = block->waterNode;
 	const bool wasWaterAttached = water && block->waterAttached;
 
 	// Hide UW-managed water from vanilla detach so it does not delete it
 	if (wasWaterAttached)
-		block->water = nullptr;
+		block->waterNode = nullptr;
 
 	func(block);
 
@@ -863,12 +863,12 @@ void UnifiedWater::BGSTerrainBlock_Detach::thunk(RE::BGSTerrainBlock* block)
 		if (auto waterLOD = globals::features::unifiedWater.gWaterLOD; waterLOD && *waterLOD)
 			(*waterLOD)->DetachChild(water.get());
 
-		// Park water under the detached chunk so block->water stays valid
+		// Park water under the detached chunk so block->waterNode stays valid
 		if (block->chunk) {
 			block->chunk->AttachChild(water.get(), true);
-			block->water = water.get();
+			block->waterNode = water;
 		} else {
-			block->water = nullptr;
+			block->waterNode = nullptr;
 		}
 
 		block->waterAttached = false;

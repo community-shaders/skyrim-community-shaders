@@ -276,7 +276,7 @@ void BSLightingShaderMaterialPBR::OnLoadTextureSet(std::uint64_t arg1, RE::BSTex
 	if (diffuseTexture == nullptr || diffuseTexture == stateData.defaultTextureNormalMap) {
 		BSLightingShaderMaterialBase::OnLoadTextureSet(arg1, inTextureSet);
 
-		auto* lock = &unk98;
+		auto* lock = reinterpret_cast<volatile long*>(&textureSetLock);
 		while (_InterlockedCompareExchange(lock, 1, 0)) {
 			Sleep(0);
 		}
@@ -327,9 +327,9 @@ void BSLightingShaderMaterialPBR::ClearTextures()
 	featuresTexture1.reset();
 }
 
-void BSLightingShaderMaterialPBR::ReceiveValuesFromRootMaterial(bool skinned, bool rimLighting, bool softLighting, bool backLighting, bool MSN)
+void BSLightingShaderMaterialPBR::ReceiveValuesFromRootMaterial(bool skinned, bool rimLighting, bool softLighting, bool backLighting, bool MSN, const char* rootName, const char* geometryName)
 {
-	BSLightingShaderMaterialBase::ReceiveValuesFromRootMaterial(skinned, rimLighting, softLighting, backLighting, MSN);
+	BSLightingShaderMaterialBase::ReceiveValuesFromRootMaterial(skinned, rimLighting, softLighting, backLighting, MSN, rootName, geometryName);
 	const auto& stateData = globals::game::graphicsState->GetRuntimeData();
 	if (rmaosTexture == nullptr) {
 		rmaosTexture = stateData.defaultTextureWhite;

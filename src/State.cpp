@@ -301,7 +301,7 @@ bool State::HandlePostProcessing(RE::RENDER_TARGET a_input, RE::RENDER_TARGET a_
 
 	auto renderer = globals::game::renderer;
 	auto& outputRT = renderer->GetRuntimeData().renderTargets[a_output];
-	globals::d3d::context->OMSetRenderTargets(1, &outputRT.RTV, nullptr);
+	globals::d3d::context->OMSetRenderTargets(1, REX::W32::AsReal(&outputRT.RTV), nullptr);
 
 	auto shadowState = globals::game::shadowState;
 	auto& stateData = shadowState->GetRuntimeData();
@@ -1338,7 +1338,7 @@ void State::SetupResources()
 
 	// Grab main texture to get resolution
 	D3D11_TEXTURE2D_DESC texDesc{};
-	renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture->GetDesc(&texDesc);
+	REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture)->GetDesc(&texDesc);
 
 	pPerf = nullptr;
 	globals::d3d::context->QueryInterface(__uuidof(ID3DUserDefinedAnnotation), pPerf.put_void());

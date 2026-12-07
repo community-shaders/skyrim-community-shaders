@@ -216,7 +216,7 @@ std::optional<PendingCapture> GrassBucketStore::CaptureMetadata(RE::BSMultiStrea
 	drawResources.key.triCount = shape->GetTrishapeRuntimeData().triangleCount;
 	draw.boundCenter = { bound.center.x, bound.center.y, bound.center.z };
 	draw.modelRadius = bound.radius;
-	draw.wavePeriod = grassProperty->wavePeriod;
+	draw.wavePeriod = grassProperty->GetGrassRuntimeData().wavePeriod;
 
 	capture.slice.origin = shape->world.translate;
 

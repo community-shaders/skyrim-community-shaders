@@ -5,7 +5,6 @@
 #include "TruePBR.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
 #include "Utils/VersionedRelocation.h"
-#include "Utils/WorldCamera.h"
 
 #define I18N_KEY_PREFIX "feature.grass_optimizations."
 
@@ -330,8 +329,8 @@ void GrassOptimizations::DrawBucket(GrassBucket& b)
 
 	auto& shadowState = globals::game::shadowState->GetRuntimeData();
 	static REL::Relocation<void (*)(uint32_t)> SetDirtyStates{ REL::RelocationID(75580, 77386) };
-	if (shadowState.topology != D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) {
-		shadowState.topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+	if (shadowState.topology != REX::W32::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) {
+		shadowState.topology = REX::W32::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 		shadowState.stateUpdateFlags.set(RE::BSGraphics::ShaderFlags::DIRTY_PRIMITIVE_TOPO);
 	}
 
@@ -543,7 +542,7 @@ void GrassOptimizations::Hooks::NiNode_OnVisible::thunk(RE::NiNode* This, RE::Ni
 		return;
 
 	// Prefer the main view, with a fallback when it stops visiting the grass root.
-	const auto frame = globals::game::graphicsState->frameCount;
+	const auto frame = globals::state->frameCount;
 	const bool mainView = process->camera && process->camera == RE::Main::WorldRootCamera();
 	if (mainView)
 		mainViewVisitFrame.store(frame, std::memory_order_relaxed);
@@ -562,7 +561,8 @@ void GrassOptimizations::Hooks::BSGrassShader_SetupGeometry::thunk(RE::BSShader*
 {
 	auto& self = globals::features::grassOptimizations;
 
-	const auto frame = globals::game::graphicsState->frameCount;
+	auto* graphicsState = globals::game::graphicsState;
+	const auto frame = globals::state->frameCount;
 	if (self.lastFrame != frame) {
 		const auto* cam = RE::Main::WorldRootCamera();
 
@@ -577,9 +577,15 @@ void GrassOptimizations::Hooks::BSGrassShader_SetupGeometry::thunk(RE::BSShader*
 				cam = accumulator->camera;
 		}
 
-		Util::WorldCameraData worldCamera{};
-		const bool hasWorldCamera = !mainPass && cam && Util::GetWorldCameraData(worldCamera);
-		const bool usePerFrame = mainPass || !cam || IsMainCameraPerFrame(hasWorldCamera ? worldCamera.posAdjust : cam->world.translate);
+		RE::BSGraphics::CameraStateData* worldCamera = nullptr;
+		if (!mainPass && cam) {
+			worldCamera = graphicsState->FindCameraDataCache(cam, true);
+			if (!worldCamera)
+				worldCamera = graphicsState->FindCameraDataCache(cam, false);
+		}
+
+		const auto* worldEye = worldCamera ? worldCamera->GetPosAdjust() : nullptr;
+		const bool usePerFrame = mainPass || !cam || IsMainCameraPerFrame(worldEye ? *worldEye : cam->world.translate);
 
 		if (usePerFrame) {
 			self.mainCameraFrame = frame;
@@ -588,9 +594,12 @@ void GrassOptimizations::Hooks::BSGrassShader_SetupGeometry::thunk(RE::BSShader*
 
 			self.UpdateGrass(cam, { { posAdjust.x, posAdjust.y, posAdjust.z }, frameBuffer.GetCameraViewProj() });
 			self.lastFrame = frame;
-		} else if (hasWorldCamera && frame - self.mainCameraFrame > 2) {
-			self.UpdateGrass(cam, { worldCamera.posAdjust, worldCamera.viewProj });
-			self.lastFrame = frame;
+		} else if (worldEye && frame - self.mainCameraFrame > 2) {
+			if (const auto* view = worldCamera->GetViewData()) {
+				// PerFrame stores ViewData's view-projection matrix transposed.
+				self.UpdateGrass(cam, { *worldEye, view->viewProjMat.Transpose() });
+				self.lastFrame = frame;
+			}
 		}
 	}
 

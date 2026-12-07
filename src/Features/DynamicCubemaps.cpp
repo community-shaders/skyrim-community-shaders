@@ -311,7 +311,7 @@ void DynamicCubemaps::UpdateCubemapCapture(bool a_reflections)
 	auto& depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
 	auto& main = renderer->GetRuntimeData().renderTargets[globals::deferred->forwardRenderTargets[0]];
 
-	ID3D11ShaderResourceView* srvs[2] = { depth.depthSRV, main.SRV };
+	ID3D11ShaderResourceView* srvs[2] = { REX::W32::AsReal(depth.depthSRV), REX::W32::AsReal(main.SRV) };
 	context->CSSetShaderResources(0, 2, srvs);
 
 	uint index = a_reflections ? 1 : 0;
@@ -403,7 +403,7 @@ void DynamicCubemaps::Inferrence(bool a_reflections)
 
 	ID3D11ShaderResourceView* srvs[3] = {
 		(a_reflections ? envCaptureReflectionsTexture : envCaptureTexture)->srv.get(),
-		cubemap.SRV,
+		REX::W32::AsReal(cubemap.SRV),
 		defaultCubemap
 	};
 	context->CSSetShaderResources(0, 3, srvs);
@@ -698,11 +698,11 @@ void DynamicCubemaps::SetupResources()
 
 	{
 		D3D11_TEXTURE2D_DESC texDesc;
-		cubemap.texture->GetDesc(&texDesc);
+		REX::W32::AsReal(cubemap.texture)->GetDesc(&texDesc);
 		assert(texDesc.Width == (1u << (MIPLEVELS - 1)));
 
 		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc;
-		cubemap.SRV->GetDesc(&srvDesc);
+		REX::W32::AsReal(cubemap.SRV)->GetDesc(&srvDesc);
 
 		texDesc.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
 
