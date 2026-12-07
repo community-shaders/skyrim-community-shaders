@@ -25,7 +25,8 @@ struct ID3D11Texture2D;
 * - Game half, in the capture: the queue is drained under its lock. Each job becomes a Bake (its masks, its rows, the head's
 *   own texture for the result) and is freed as the engine frees it. A bake stays in the block until the render side reports it
 *   done. UpdatePending gave the head a new texture; a bake fills the one the head has, because Drawcall Limit Fix keeps the
-*   view a face material named when it was captured.
+*   view a face material named when it was captured. A head without a usable texture (one another plugin made, say) is given a
+*   new one from CreateRenderTexture with a warning, and Drawcall Limit Fix captures again the player's materials that name it.
 * - Render half, at each world frame's start. The head's texture starts as zeros (the native device zeroes a texture made without
 *   contents, as D3D11 drivers and DXVK do). One bake at a time is drawn as the face tint step (ImageSpace::StageFaceTint). The next world frame copies
 *   kPLAYER_FACEGEN_TINT into the head's texture, once the step's stage has been submitted, and reports it done. No engine call.

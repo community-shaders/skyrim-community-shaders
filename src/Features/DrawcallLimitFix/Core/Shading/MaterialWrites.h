@@ -16,6 +16,12 @@ namespace DCLF::MaterialWrites
 	/** @brief Any thread, lock-free. A material's fields were written. */
 	void NoteWritten(const RE::BSShaderMaterial* a_material);
 
+	/**
+	 * @brief Any thread. Each head (a face tint's NiSourceTexture) was given a new renderer texture. A main-thread task captures again
+	 * the player's materials that name one, since their captured views still name the old texture. Does nothing before Install.
+	 */
+	void NoteFaceTintsReplaced(std::vector<RE::NiPointer<RE::NiSourceTexture>> a_heads);
+
 	/** @brief Any thread. A property's per-object shading moved, so its dependents are resampled. */
 	void NoteShading(const RE::BSShaderProperty* a_property);
 

@@ -1,5 +1,6 @@
 #include "Snapshot/FaceTint.h"
 
+#include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
@@ -15,6 +16,7 @@
 #include <cstddef>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -71,12 +73,50 @@ namespace Snapshot::FaceTint
 			RE::free(a_job);
 		}
 
+		/** @brief The head's texture (unwrapped) when it is a 2D texture of the tint target's size, RGBA8, one mip. Else null and why not. */
+		ID3D11Texture2D* UsableHeadTexture(const RE::NiSourceTexture& a_head, std::uint32_t a_width, std::uint32_t a_height, std::string& a_why)
+		{
+			const auto* data = a_head.rendererTexture;
+			if (!data) {
+				a_why = "it has no renderer texture";
+				return nullptr;
+			}
+			if (!data->texture) {
+				a_why = "its renderer texture has no D3D11 texture";
+				return nullptr;
+			}
+			auto* resource = Tripwire::Unwrap(data->texture);
+			if (!resource) {
+				a_why = "its D3D11 texture is a native handle with nothing to unwrap";
+				return nullptr;
+			}
+			D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
+			resource->GetType(&dimension);
+			if (dimension != D3D11_RESOURCE_DIMENSION_TEXTURE2D) {
+				a_why = fmt::format("its D3D11 texture is not 2D (dimension {})", static_cast<int>(dimension));
+				return nullptr;
+			}
+			auto* texture = static_cast<ID3D11Texture2D*>(resource);
+			D3D11_TEXTURE2D_DESC desc{};
+			texture->GetDesc(&desc);
+			if (desc.Width != a_width || desc.Height != a_height || desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM || desc.MipLevels != 1 || desc.ArraySize != 1) {
+				a_why = fmt::format("its texture is {}x{}, format {}, {} mips, {} layers", desc.Width, desc.Height, static_cast<int>(desc.Format), desc.MipLevels,
+					desc.ArraySize);
+				return nullptr;
+			}
+			return texture;
+		}
+
 		/**
 		* @brief A job's bake: its masks, its rows, and the head's own texture as the result. UpdatePending gave the head a new
 		* texture instead, but Drawcall Limit Fix keeps the view a material named when it was captured, so a new texture would
 		* never be drawn and the face would read the empty texture the head was made with.
+		*
+		* A head that PrepareHeadPartForShaders did not make (another plugin's, say) can lack a usable texture. It is given a new one
+		* from CreateRenderTexture, as PrepareHeadPartForShaders makes it, and is added to a_replaced so the materials naming it are
+		* captured again. Its old renderer texture is left alive, since a frame in flight may still bind it.
 		*/
-		std::shared_ptr<Bake> MakeBake(std::byte* a_job)
+		std::shared_ptr<Bake> MakeBake(std::byte* a_job, std::vector<RE::NiPointer<RE::NiSourceTexture>>& a_replaced)
 		{
 			auto* head = reinterpret_cast<RE::NiPointer<RE::NiSourceTexture>*>(a_job + kJobHead)->get();
 			// UpdatePending draws a job with no head and keeps nothing of it.
@@ -100,21 +140,25 @@ namespace Snapshot::FaceTint
 			// The manager is the object at this address (CommonLib's GetSingleton reads it as a pointer).
 			static REL::Relocation<const RE::BSGraphics::RenderTargetManager*> managerAt{ REL::RelocationID(524970, 411451) };
 			const auto& properties = managerAt->renderTargetData[RE::RENDER_TARGET::kPLAYER_FACEGEN_TINT];
-			auto* source = globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kPLAYER_FACEGEN_TINT].texture;
-			// PrepareHeadPartForShaders made the head's texture (CreateRenderTexture) at the tint size, RGBA8, as UpdatePending's copy makes it.
-			const auto* data = head->rendererTexture;
-			auto* resource = data && data->texture ? Tripwire::Unwrap(data->texture) : nullptr;
-			D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
-			if (resource)
-				resource->GetType(&dimension);
-			auto* destination = dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D ? static_cast<ID3D11Texture2D*>(resource) : nullptr;
-			D3D11_TEXTURE2D_DESC desc{};
-			if (destination)
-				destination->GetDesc(&desc);
-			if (!source || !destination || desc.Width != properties.width || desc.Height != properties.height || desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM ||
-				desc.MipLevels != 1 || desc.ArraySize != 1)
-				RenderGraph::Fatal("face tint", fmt::format("a head's tint texture ({}x{}, format {}, {} mips) is not kPLAYER_FACEGEN_TINT's {}x{} RGBA8, or one is missing",
-													desc.Width, desc.Height, static_cast<int>(desc.Format), desc.MipLevels, properties.width, properties.height));
+			auto* renderer = globals::game::renderer;
+			auto* source = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kPLAYER_FACEGEN_TINT].texture;
+			if (!source)
+				RenderGraph::Fatal("face tint", "kPLAYER_FACEGEN_TINT has no texture");
+			std::string why;
+			auto* destination = UsableHeadTexture(*head, properties.width, properties.height, why);
+			if (!destination) {
+				const std::string name = head->name.empty() ? std::string("(unnamed)") : std::string(head->name.c_str());
+				logger::warn("[Snapshot] face tint bake {}: the head '{}' ({}) has no usable tint texture: {}; it is given a new {}x{} one",
+					bake->serial, name, static_cast<const void*>(head), why, properties.width, properties.height);
+				auto* made = reinterpret_cast<RE::BSGraphics::Texture*>(renderer->CreateRenderTexture(properties.width, properties.height));
+				if (!made)
+					RenderGraph::Fatal("face tint", fmt::format("bake {}: CreateRenderTexture made no texture for the head '{}'", bake->serial, name));
+				head->rendererTexture = made;
+				a_replaced.emplace_back(head);
+				destination = UsableHeadTexture(*head, properties.width, properties.height, why);
+				if (!destination)
+					RenderGraph::Fatal("face tint", fmt::format("bake {}: the texture CreateRenderTexture made for the head '{}' is not usable: {}", bake->serial, name, why));
+			}
 			bake->destination.copy_from(destination);
 			bake->source.copy_from(Tripwire::Unwrap(source));
 			return bake;
@@ -133,11 +177,12 @@ namespace Snapshot::FaceTint
 			// The queue's lock is the one AE 27040 and UpdatePending take; the queue may be filled from loader threads.
 			static REL::Relocation<RE::BSSpinLock*> lock{ REL::RelocationID(515577, 401752) };
 			static REL::Relocation<RE::BSTArray<std::byte*>*> queue{ REL::RelocationID(515574, 401749) };
+			std::vector<RE::NiPointer<RE::NiSourceTexture>> replaced;
 			lock->Lock();
 			for (auto* job : *queue) {
 				if (!job)
 					continue;
-				if (auto bake = MakeBake(job)) {
+				if (auto bake = MakeBake(job, replaced)) {
 					logger::info("[Snapshot] face tint bake {} queued", bake->serial);
 					game.pending.push_back(std::move(bake));
 					stats.queued.fetch_add(1, std::memory_order_relaxed);
@@ -146,6 +191,7 @@ namespace Snapshot::FaceTint
 			}
 			queue->clear();
 			lock->Unlock();
+			DCLF::MaterialWrites::NoteFaceTintsReplaced(std::move(replaced));
 
 			Block block;
 			block.bakes.assign(game.pending.begin(), game.pending.end());

@@ -274,12 +274,13 @@ namespace DCLF::MaterialWrites
 			return found;
 		}
 
+		bool installed = false;  // set by Install; NoteFaceTintsReplaced does nothing before it
+
 		/**
 		 * @brief FaceGen::UpdatePending (SE 26455, AE 27041), guest only. It draws each queued face tint and gives the job's head a new
 		 * renderer texture with it, releasing the empty one the head was made with. The face material keeps its NiSourceTexture, so
-		 * no write hook sees the swap, and its captured view stays the empty texture. The heads are read before the call, and a task
-		 * on the main thread captures the player's materials that name them again (the loading loop calls it on another thread).
-		 * Native removes both calls and fills the head's own texture (Snapshot::FaceTint).
+		 * no write hook sees the swap, and its captured view stays the empty texture. The heads are read before the call and handed
+		 * to NoteFaceTintsReplaced. Native removes both calls and fills the head's own texture (Snapshot::FaceTint).
 		 */
 		struct FaceTintUpdate
 		{
@@ -287,16 +288,7 @@ namespace DCLF::MaterialWrites
 			{
 				auto heads = Snapshot::FaceTint::QueuedHeads();
 				func();
-				if (heads.empty())
-					return;
-				auto* tasks = SKSE::GetTaskInterface();
-				if (!tasks)
-					return;
-				tasks->AddTask([heads = std::move(heads)] {
-					auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
-					const std::uint32_t found = player ? NoteTexturesReplaced(player->Get3D1(false), heads) + NoteTexturesReplaced(player->Get3D1(true), heads) : 0;
-					logger::info("[DCLF] face tint: {} heads got new textures; {} of the player's materials captured again", heads.size(), found);
-				});
+				NoteFaceTintsReplaced(std::move(heads));
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -318,6 +310,22 @@ namespace DCLF::MaterialWrites
 			if (!FaceTintUpdate::func.address())
 				::RenderGraph::Fatal("Drawcall Limit Fix", "FaceGen::UpdatePending could not be hooked, so face materials would keep their empty tint textures");
 		}
+		installed = true;
+	}
+
+	void NoteFaceTintsReplaced(std::vector<RE::NiPointer<RE::NiSourceTexture>> a_heads)
+	{
+		if (!installed || a_heads.empty())
+			return;
+		auto* tasks = SKSE::GetTaskInterface();
+		if (!tasks)
+			return;
+		// A task on the main thread walks the player's 3D: the callers may run on the loading loop's thread or under the tint queue's lock.
+		tasks->AddTask([heads = std::move(a_heads)] {
+			auto* player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
+			const std::uint32_t found = player ? NoteTexturesReplaced(player->Get3D1(false), heads) + NoteTexturesReplaced(player->Get3D1(true), heads) : 0;
+			logger::info("[DCLF] face tint: {} heads got new textures; {} of the player's materials captured again", heads.size(), found);
+		});
 	}
 
 	void NoteWritten(const RE::BSShaderMaterial* a_material)
