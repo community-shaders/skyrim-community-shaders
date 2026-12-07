@@ -777,12 +777,10 @@ namespace DCLF::Scene
 	{
 		// SetRefraction changes every part of a reference at once. A part whose binding is ready waits while another part of the same
 		// reference still waits on its own, so the reference turns at once, as the engine draws it. Otherwise the skin under the armour
-		// shows until its pipelines build. A part held longer than kRefractionGroupHoldFrames turns alone.
-		constexpr std::uint32_t kRefractionGroupHoldFrames = 600;
+		// shows until its pipelines build. It waits only on what a build or a load will settle (StagedWaitSettles): a part that can
+		// never be ready does not hold the rest.
 		const auto refraction = [&](std::uint32_t a_p) { return a_p < tables.pipelines.size() && RasterRefraction(tables.pipelines[a_p].rasterFlags); };
 		if (!a_group || stagedBindings.empty() || (!refraction(a_pipeline) && !refraction(tables.objects[a_slot].pipelineIndex)))
-			return false;
-		if (const auto own = stagedBindings.find(a_slot); own != stagedBindings.end() && sceneFrame - own->second.since > kRefractionGroupHoldFrames)
 			return false;
 		for (const auto& [slot, staged] : stagedBindings) {
 			if (slot == a_slot || slot >= tables.objects.size() || !IsResidentSlot(slot) || (!refraction(staged.pipeline) && !refraction(tables.objects[slot].pipelineIndex)))
@@ -791,10 +789,37 @@ namespace DCLF::Scene
 			const auto entry = geometry ? tracked.find(const_cast<RE::BSGeometry*>(geometry)) : tracked.end();
 			if (entry == tracked.end() || entry->second.moveKey != a_group)
 				continue;
-			if (std::uint32_t why = 0; !MainReadyWith(slot, staged.pipeline, staged.material, why))
+			if (std::uint32_t why = 0; !MainReadyWith(slot, staged.pipeline, staged.material, why) && StagedWaitSettles(slot, staged.pipeline, why))
 				return true;
 		}
 		return false;
+	}
+
+	bool Coordinator::StagedWaitSettles(std::uint32_t a_slot, std::uint32_t a_pipeline, std::uint32_t a_why) const
+	{
+		// MainReadyWith's reasons. A pipeline (0, 9) or the refraction pipeline (11) settles when its build ends; the catalog marks a
+		// failed one for good. A material (1) settles when its textures are answered, a failed load with the null view. The shadow mask
+		// (2), samplers (3) and geometry buffers (4) are lookups the next publication fills. A decal's ordered slots (5) and the
+		// indirect draw's room (10) are limits no event promises to lift.
+		switch (a_why) {
+		case 0:
+		case 9:
+			{
+				if (a_slot < tables.objects.size() && (tables.objects[a_slot].flags & kObjectNoBindings))
+					return false;
+				const auto* entry = lookupsCatalog && a_pipeline < tables.pipelines.size() ? lookupsCatalog->Find(tables.pipelines[a_pipeline]) : nullptr;
+				return !entry || !entry->failed;
+			}
+		case 11:
+			return !lookupsCatalog || !lookupsCatalog->refraction.failed;
+		case 1:
+		case 2:
+		case 3:
+		case 4:
+			return true;
+		default:
+			return false;
+		}
 	}
 
 	bool Coordinator::RebindKeepsDrawing(std::uint32_t a_slot) const

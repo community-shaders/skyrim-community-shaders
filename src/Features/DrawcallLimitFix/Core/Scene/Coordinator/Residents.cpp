@@ -102,8 +102,7 @@ namespace DCLF::Scene
 		if (!fresh)
 			ReleaseStagedReferences(it->second);
 		// Referenced like a record's binding, or the sweep would free the slots before they are ready.
-		const std::uint32_t since = fresh ? sceneFrame : it->second.since;
-		it->second = { a_pipeline, a_material, tables.pipelineSlots.Generation(a_pipeline), tables.materialSlots.Generation(a_material), since };
+		it->second = { a_pipeline, a_material, tables.pipelineSlots.Generation(a_pipeline), tables.materialSlots.Generation(a_material) };
 		AddStagedReferences(it->second);
 		NoteResidentTouched(a_slot);
 	}

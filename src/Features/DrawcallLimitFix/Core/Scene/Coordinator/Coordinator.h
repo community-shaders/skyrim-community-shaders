@@ -934,6 +934,8 @@ namespace DCLF
 		void LeaveMainForRebind(std::uint32_t a_slot);
 		bool RebindKeepsDrawing(std::uint32_t a_slot) const;
 		bool RefractionGroupWaits(std::uint32_t a_slot, const void* a_group, std::uint32_t a_pipeline) const;
+		/** @brief Whether a staged binding not ready for reason a_why (MainReadyWith's) will be settled by a build or a load. */
+		bool StagedWaitSettles(std::uint32_t a_slot, std::uint32_t a_pipeline, std::uint32_t a_why) const;
 		void StageBinding(std::uint32_t a_slot, std::uint32_t a_pipeline, std::uint32_t a_material);
 		void UnstageBinding(std::uint32_t a_slot);
 		void AddStagedReferences(const StagedBinding& a_staged);
