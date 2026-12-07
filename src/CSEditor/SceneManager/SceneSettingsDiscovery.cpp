@@ -11,7 +11,7 @@
 #include "SceneSettingsLocationTargets.h"
 #include "SceneSettingsOverwrites.h"
 #include "Utils/FileSystem.h"
-#include "Utils/Format.h"
+#include "Utils/PathKey.h"
 
 #include <algorithm>
 #include <deque>
@@ -224,7 +224,7 @@ try {
 	constexpr std::string_view kPackFileDir = "files";
 	std::deque<SettingEntry> packedFileEntries;
 	std::map<std::filesystem::path, std::optional<std::string>> packedFileBySource;
-	std::set<std::string> usedFileDests;
+	std::set<std::wstring> usedFileDests;
 	bool fileCopyFailed = false;
 	size_t sceneFileCount = 0;
 	bool wroteAll = true;
@@ -269,11 +269,11 @@ try {
 			auto [it, inserted] = packedFileBySource.try_emplace(*source);
 			if (inserted) {
 				auto dest = std::filesystem::path(kPackFileDir) / source->filename();
-				for (int suffix = 2; usedFileDests.contains(Util::FixFilePath(Util::PathHelpers::ToGenericUtf8(dest))); ++suffix)
+				for (int suffix = 2; usedFileDests.contains(Util::FileSystemPathKey(dest)); ++suffix)
 					dest = std::filesystem::path(kPackFileDir) /
 					       Util::PathHelpers::FromUtf8(std::format("{}_{}{}", Util::PathHelpers::ToUtf8(source->stem()),
 							   suffix, Util::PathHelpers::ToUtf8(source->extension())));
-				usedFileDests.insert(Util::FixFilePath(Util::PathHelpers::ToGenericUtf8(dest)));
+				usedFileDests.insert(Util::FileSystemPathKey(dest));
 				it->second = copyPackFile(*source, dest);
 				fileCopyFailed |= !it->second;
 			}
@@ -294,7 +294,7 @@ try {
 			const auto relativeString = Util::PathHelpers::ToGenericUtf8(relative);
 			if (sourceError || rootError || relative.empty() || relativeString.starts_with(".."))
 				return;
-			usedFileDests.insert(Util::FixFilePath(relativeString));
+			usedFileDests.insert(Util::FileSystemPathKey(relative));
 			packedFileBySource.try_emplace(*source, relativeString);
 		};
 
