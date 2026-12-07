@@ -4,6 +4,7 @@
 #include "Snapshot/EngineReads.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/ShaderPrograms.h"
@@ -331,8 +332,13 @@ namespace DCLF::LoadHold
 					"frames with a draw family waiting; handed to the engine: {} passes of DCLF's classes (refused, or not bound yet); last {:.0f} ms",
 					after.pending, peaks.empty() ? "none" : peaks, after.baseMips, after.familyFrames, after.frames, after.kept, ms);
 			}
-			for (const void* accumulator : PassCapture::Get().TakeUncoveredAccumulators())
-				logger::info("[DCLF] handed to the engine: a shadow view DCLF does not cover, accumulator {}", ShadowViews::Get().DescribeAccumulator(accumulator));
+			// The registration's values are from when the passes registered; the light's state is read now, frames later.
+			for (const auto& uncovered : PassCapture::Get().TakeUncoveredAccumulators())
+				logger::info(
+					"[DCLF] handed to the engine: a shadow view DCLF did not cover when it registered: render mode {:#x}, {} passes of DCLF's classes in "
+					"scene frames {}-{}; now (scene frame {}): {}",
+					uncovered.renderMode, uncovered.passes, uncovered.firstFrame, uncovered.lastFrame, SceneClock::Step(),
+					ShadowViews::Get().DescribeAccumulator(uncovered.accumulator));
 			for (const auto& sample : PassCapture::Get().TakeKeptSamples(after.kept ? 12 : 0))
 				logger::info(
 					"[DCLF] handed to the engine: '{}' ({}{}{}), {} passes into {} ({}), shader {}; set phases {:#x}, waiting phases {:#x}", sample.name,

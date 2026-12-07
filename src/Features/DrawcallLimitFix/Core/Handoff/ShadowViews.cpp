@@ -251,7 +251,7 @@ namespace DCLF
 
 	void ShadowViews::CoverAdopted()
 	{
-		PassCapture::Get().ResetCoveredKept();
+		PassCapture::Get().ResetShadowKept();
 		(void)CoverFrom(0);
 		PublishRenderers();
 	}
@@ -265,7 +265,7 @@ namespace DCLF
 		if (gameSide)
 			return;
 		PublishRenderers();
-		PassCapture::Get().ResetCoveredKept();
+		PassCapture::Get().ResetShadowKept();
 	}
 
 	void ShadowViews::AddCaster(const RE::BSShadowLight* a_light, std::uint32_t a_firstSlot, std::uint32_t a_slots)
@@ -339,7 +339,16 @@ namespace DCLF
 			view.accumulator = accumulator;
 			auto* accumulatorData = accumulator ? accumulator->GetRuntimeData() : nullptr;
 			view.batch = accumulatorData ? accumulatorData->batchRenderer : nullptr;
-			view.renderMode = accumulatorData ? static_cast<std::uint32_t>(accumulatorData->renderMode) : 0u;
+			// The focus accumulation makes a focus descriptor's accumulator on first use, with render mode 0xE (AE FUN_1414f0b90 +0xDB), then
+			// registers into it at once. Such a view is listed with that mode, so it is covered before its first registration.
+			static constexpr std::uint32_t kFocusRenderMode = 0xE;
+			view.renderMode = accumulatorData ? static_cast<std::uint32_t>(accumulatorData->renderMode) : a_focus ? kFocusRenderMode : 0u;
+			if (a_focus && !accumulator) {
+				static std::atomic<bool> logged{ false };
+				if (!logged.exchange(true))
+					logger::info("[DCLF] shadow views: a focus view listed before the engine made its accumulator (focus descriptor {}), as render mode {:#x}",
+						a_index, kFocusRenderMode);
+			}
 			view.renderTarget = static_cast<std::uint32_t>(a_descriptor.renderTarget);
 			view.slice = a_descriptor.shadowmapIndex;
 			static_assert(sizeof(a_descriptor.port) == sizeof(Port));

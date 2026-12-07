@@ -190,12 +190,25 @@ namespace DCLF
 		std::vector<MapClass> TakeMapCensus();
 		/** @brief Render thread. Of the kept geometries under the LOD root, how many the frame's set now holds and how many wait. */
 		std::size_t MapKeptMembersNow(std::size_t& a_kept, std::size_t& a_waiting) const;
-		/** @brief Render thread, before the frame's shadow registrations. Forgets which covered views kept passes for the engine. */
-		void ResetCoveredKept();
-		/** @brief Render thread, once the shadow registrations are done. Whether a covered view's accumulator kept a pass for the engine. */
-		bool CoveredKept(const void* a_accumulator) const;
-		/** @brief Render thread. Accumulators of uncovered shadow views that kept passes went to, since the last call. */
-		std::vector<const void*> TakeUncoveredAccumulators();
+		/** @brief Render thread, before the frame's shadow registrations. Forgets which shadow accumulators kept passes for the engine. */
+		void ResetShadowKept();
+		/**
+		 * @brief Render thread, once the shadow registrations are done. Whether a shadow registration into a_accumulator kept a pass for
+		 * the engine, covered at that time or not. Such a light is drawn by the engine, whose Render also takes the passes out of its
+		 * batch renderer: a pass left in it outlives the frame and may be freed before the engine draws that accumulator again.
+		 */
+		bool ShadowKept(const void* a_accumulator) const;
+		/** @brief What a shadow registration into a view DCLF did not cover recorded about it, at registration time. */
+		struct UncoveredAccumulator
+		{
+			const void* accumulator = nullptr;
+			std::uint32_t renderMode = ~0u;  // the accumulator's render mode while registering
+			std::uint32_t firstFrame = 0;    // scene frames (SceneClock::Step) of its first and last kept pass
+			std::uint32_t lastFrame = 0;
+			std::uint32_t passes = 0;        // kept passes of DCLF's classes
+		};
+		/** @brief Render thread. The uncovered shadow views' accumulators that kept passes of DCLF's classes since the last call. */
+		std::vector<UncoveredAccumulator> TakeUncoveredAccumulators();
 		/** @brief Render thread. The samples of the load hold's undrawn passes since the last call, and clears them. */
 		std::vector<std::string> TakeHoldNobodySamples();
 
@@ -312,11 +325,13 @@ namespace DCLF
 		std::vector<std::string> holdNobodySamples;
 		ankerl::unordered_dense::set<const RE::BSGeometry*> holdNobodySeen;
 		mutable ankerl::unordered_dense::map<const RE::BSGeometry*, KeptSample> keptSamples;
-		mutable ankerl::unordered_dense::set<const void*> uncoveredAccumulators;  // under keptLock
-		// The covered views' accumulators that kept a pass this frame, under coveredKeptLock. Rare: a caster DCLF does not hold yet.
-		mutable std::mutex coveredKeptLock;
-		mutable std::vector<const void*> coveredKept;
-		mutable std::atomic<bool> anyCoveredKept{ false };
+		mutable ankerl::unordered_dense::map<const void*, UncoveredAccumulator> uncoveredAccumulators;  // under keptLock
+		// The shadow accumulators that kept a pass this frame, under shadowKeptLock. Each registering thread remembers the last one it
+		// added for this generation, so a run of kept passes into one accumulator takes the lock once.
+		mutable std::mutex shadowKeptLock;
+		mutable std::vector<const void*> shadowKept;
+		mutable std::atomic<bool> anyShadowKept{ false };
+		std::atomic<std::uint32_t> shadowKeptGeneration{ 0 };
 		// Under mapLock.
 		std::atomic<bool> mapCensus{ false };
 		mutable std::mutex mapLock;

@@ -51,7 +51,7 @@ namespace DCLF::Features::Shadows::Engine
 			NotDclf,        // the frame's shadow views are not DCLF's
 			NoAccumulator,  // a draw without an accumulator, camera or batch renderer
 			NotCovered,     // a view DCLF does not cover
-			Kept,           // a caster DCLF does not hold kept its passes for the engine
+			Kept,           // a registration kept passes for the engine
 			Capture,        // a view could not be captured natively
 			Count,
 		};
@@ -146,8 +146,8 @@ namespace DCLF::Features::Shadows::Engine
 				if (!view || (a_coverage && !view->covered))
 					return Fallback::NotCovered;
 				draw.mode = static_cast<std::uint32_t>(data->renderMode);
-				// A caster DCLF does not hold yet kept its passes for the engine.
-				if (capture.CoveredKept(accumulator) || !GroupsEmpty(*data->batchRenderer))
+				// A registration kept passes for the engine (a caster DCLF does not hold yet, or a view not covered when it registered).
+				if (capture.ShadowKept(accumulator) || !GroupsEmpty(*data->batchRenderer))
 					return Fallback::Kept;
 			}
 			return Fallback::None;

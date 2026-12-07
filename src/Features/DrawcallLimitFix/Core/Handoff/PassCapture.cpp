@@ -796,37 +796,49 @@ namespace DCLF
 		return std::exchange(holdNobodySamples, {});
 	}
 
-	void PassCapture::ResetCoveredKept()
+	void PassCapture::ResetShadowKept()
 	{
-		std::scoped_lock lock(coveredKeptLock);
-		coveredKept.clear();
-		anyCoveredKept.store(false, std::memory_order_release);
+		std::scoped_lock lock(shadowKeptLock);
+		shadowKept.clear();
+		anyShadowKept.store(false, std::memory_order_release);
+		shadowKeptGeneration.fetch_add(1, std::memory_order_acq_rel);
 	}
 
-	bool PassCapture::CoveredKept(const void* a_accumulator) const
+	bool PassCapture::ShadowKept(const void* a_accumulator) const
 	{
-		if (!anyCoveredKept.load(std::memory_order_acquire))
+		if (!anyShadowKept.load(std::memory_order_acquire))
 			return false;
-		std::scoped_lock lock(coveredKeptLock);
-		return std::find(coveredKept.begin(), coveredKept.end(), a_accumulator) != coveredKept.end();
+		std::scoped_lock lock(shadowKeptLock);
+		return std::find(shadowKept.begin(), shadowKept.end(), a_accumulator) != shadowKept.end();
 	}
 
-	std::vector<const void*> PassCapture::TakeUncoveredAccumulators()
+	std::vector<PassCapture::UncoveredAccumulator> PassCapture::TakeUncoveredAccumulators()
 	{
 		std::scoped_lock lock(keptLock);
-		std::vector<const void*> out(uncoveredAccumulators.begin(), uncoveredAccumulators.end());
+		std::vector<UncoveredAccumulator> out;
+		out.reserve(uncoveredAccumulators.size());
+		for (const auto& [accumulator, record] : uncoveredAccumulators)
+			out.push_back(record);
 		uncoveredAccumulators.clear();
 		return out;
 	}
 
 	void PassCapture::KeepForEngine(const RE::BSBatchRenderer* a_batch, const RE::BSRenderPass* a_pass) const
 	{
-		// A covered view keeps a pass only for a caster DCLF does not hold. The engine must then draw that light's maps.
-		if (std::uint32_t mode = 0; t_shadowRegistration && t_registrationAccumulator && ShadowModeOfBatch(a_batch, mode)) {
-			std::scoped_lock lock(coveredKeptLock);
-			if (std::find(coveredKept.begin(), coveredKept.end(), t_registrationAccumulator) == coveredKept.end())
-				coveredKept.push_back(t_registrationAccumulator);
-			anyCoveredKept.store(true, std::memory_order_release);
+		// A shadow view that kept a pass must be drawn by the engine, so its Render draws the pass and takes it out of the batch renderer.
+		// That holds for a view covered only later in the frame too (a focus accumulator the engine made during its registration).
+		if (t_shadowRegistration && t_registrationAccumulator) {
+			thread_local const void* t_lastKept = nullptr;
+			thread_local std::uint32_t t_lastKeptGeneration = ~0u;
+			const auto generation = shadowKeptGeneration.load(std::memory_order_acquire);
+			if (t_lastKept != t_registrationAccumulator || t_lastKeptGeneration != generation) {
+				std::scoped_lock lock(shadowKeptLock);
+				if (std::find(shadowKept.begin(), shadowKept.end(), t_registrationAccumulator) == shadowKept.end())
+					shadowKept.push_back(t_registrationAccumulator);
+				anyShadowKept.store(true, std::memory_order_release);
+				t_lastKept = t_registrationAccumulator;
+				t_lastKeptGeneration = generation;
+			}
 		}
 		// Counted outside loads, with a sample by geometry read while the engine registers it.
 		if (a_pass && a_pass->geometry && !t_menuScenes && DclfClass(a_pass)) {
@@ -838,6 +850,21 @@ namespace DCLF
 				mainNobodyFirst.compare_exchange_strong(none, a_pass->geometry, std::memory_order_relaxed);
 			}
 			std::scoped_lock lock(keptLock);
+			// A registration into a shadow view not covered at the time: what it was then, since the log describes the light later.
+			if (std::uint32_t mode = 0; t_shadowRegistration && t_registrationAccumulator && !ShadowModeOfBatch(a_batch, mode)) {
+				const auto found = uncoveredAccumulators.find(t_registrationAccumulator);
+				if (found != uncoveredAccumulators.end() || uncoveredAccumulators.size() < kKeptSamples) {
+					const std::uint32_t now = SceneClock::Step();
+					auto& record = found != uncoveredAccumulators.end() ? found->second : uncoveredAccumulators[t_registrationAccumulator];
+					if (!record.passes) {
+						record.accumulator = t_registrationAccumulator;
+						record.renderMode = t_registrationMode;
+						record.firstFrame = now;
+					}
+					record.lastFrame = now;
+					++record.passes;
+				}
+			}
 			auto it = keptSamples.find(a_pass->geometry);
 			if (it == keptSamples.end() && keptSamples.size() < kKeptSamples) {
 				KeptSample sample;
@@ -847,11 +874,9 @@ namespace DCLF
 				std::uint32_t mode = 0;
 				sample.renderMode = t_registrationMode;
 				sample.where = ShadowModeOfBatch(a_batch, mode)                         ? fmt::format("a covered shadow view (mode {})", mode) :
-				               t_shadowRegistration                                       ? std::string("a shadow view DCLF does not cover") :
+				               t_shadowRegistration                                       ? std::string("a shadow view DCLF did not cover when it registered") :
 				               IsMainRenderer(a_batch) || MainRendererNow(a_batch)        ? std::string("the main views") :
 				                                                                            std::string("another view");
-				if (t_shadowRegistration && t_registrationAccumulator && !ShadowModeOfBatch(a_batch, mode) && uncoveredAccumulators.size() < kKeptSamples)
-					uncoveredAccumulators.insert(t_registrationAccumulator);
 				if (sample.where == "another view") {
 					const auto& views = Extensions::Views();
 					for (std::uint32_t i = 0; i < views.ownRendererCount; ++i) {
