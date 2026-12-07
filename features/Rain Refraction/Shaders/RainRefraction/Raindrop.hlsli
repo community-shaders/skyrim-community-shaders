@@ -164,18 +164,23 @@ namespace Raindrop
 	static const float GustBendScale = 600.0;  // m over which a sheet bends
 	static const float GustBend = 80.0;        // m the bend shifts a sheet by at most
 	static const float GustLean = 0.4;         // m a storm's curtain leans per m of height, about 22 degrees
-	// A gust front's leading edge is where its air drives into the rain, so it stays cut; behind it the gathered rain falls
-	// out through churning air, so a curtain seen from afar frays into ragged streamers towards its trailing side
-	static const float ErosionWidth = 30.0;   // m across the broad tatters
-	static const float ErosionFine = 10.0;    // m across the fine ones
-	static const float ErosionHeight = 40.0;  // m the tatters run over in height
-	static const float ErosionShift = 1.0;    // Sheet depths the tatters push the trailing edge back and forth by
-	static const float ErosionTear = 1.5;     // How deep the gaps they tear through the tail run
+	// A curtain's body is smooth: the gust front's leading edge is where its air drives into the rain. Behind it the
+	// gathered rain falls out through churning air in threads, wisps hanging from the cloud and sliding down, each long in
+	// height, thin across the sheet, and breaking off at its own distance into the wake, as virga trails off a real shaft
+	static const float ThreadWidth = 16.0;    // m between the broad threads, across the sheet
+	static const float ThreadFine = 7.0;      // m between the fine ones
+	static const float ThreadLength = 220.0;  // m a thread runs down before it changes
+	static const float ThreadBreak = 90.0;    // m into the wake over which a thread breaks off
+	static const float ThreadFall = 4.0;      // m/s the wisps slide down
+	static const float WispReach = 2.0;       // Times its trailing depth the threads trail out to
 	static const float StormWind = 12.0;      // m/s at which curtains take their full lean
 	// Where a gust's downdraft meets the ground it spreads out ahead of the curtain, sweeping the curtain's foot forward
 	// in a soft hook, so a curtain bends like a J near the ground. The ground is taken at the camera's height.
 	static const float FootReach = 40.0;   // m the foot is swept forward by, against the straight lean above it
 	static const float FootHeight = 60.0;  // m over which the foot curves into the lean
+	// The outflow also spreads the curtain's rain along the ground: its foot widens into a skirt that rolls out ahead of it
+	static const float FootSpread = 1.5;   // Times its depth a curtain's foot widens by at the ground
+	static const float SkirtHeight = 25.0;  // m over which the skirt thins out above the ground, so the column above stays straight
 
 	/**
 	 * @brief Where a storm's wind is in its swing about its mean direction at a gust time, -1 to 1: two incommensurate
@@ -224,27 +229,6 @@ namespace Raindrop
 			lerp(lerp(corners[4], corners[5], u.x), lerp(corners[6], corners[7], u.x), u.y), u.z);
 	}
 
-	// Rain shafts hang from the cloud base in fibres: the rain is heavier in some columns than others, which streaks a
-	// curtain seen from afar from top to bottom. Their strength varies across a sheet's length and slowly over time.
-	static const float FibreWidth = 30.0;  // m between the broad fibres
-	static const float FibreFine = 9.0;    // m between the fine ones
-	static const float FibreFloor = 0.35;  // Share of a curtain's rain left between its fibres
-
-	/**
-	 * @brief Share of a curtain's rain the fibres hold at a point, FibreFloor to 1.
-	 * @param cameraRelative Camera-relative world position.
-	 */
-	float GustFibres(float3 cameraRelative)
-	{
-		const float4 gust = SharedData::rainRefractionSettings.Gust;
-		const float2 wind = MeanWind();
-		const float2 across = float2(-wind.y, wind.x);
-		const float position = dot((cameraRelative.xy + FrameBuffer::CameraPosAdjust.xy) * GAME_UNIT_TO_M - gust.xy, across);
-		const float time = gust.z * 0.02;
-		const float fibre = 0.65 * GustNoise(float3(position / FibreWidth, 0.0, time), 0x1B873593u) + 0.35 * GustNoise(float3(position / FibreFine, 7.0, time), 0xCC9E2D51u);
-		return lerp(FibreFloor, 1.0, saturate(0.5 + 0.8 * fibre));
-	}
-
 	/**
 	 * @brief The rain the sheets over a point gather (x) and the rain their wakes have swept away (y), both 0 away from them.
 	 * A sheet lies across the wind it formed in and keeps that heading as the storm's wind swings, as a gust front does;
@@ -252,11 +236,18 @@ namespace Raindrop
 	 * @param air Position in the air the wind has carried along, in m.
 	 * @param time Gust time in s.
 	 * @param chance Share of the squares that hold a sheet: GustChance, or less for only the strongest.
-	 * @param ragged The tatters at the point, -1 to 1, and how far they erode the trailing side, 0 for a clean sheet.
+	 * @param erosion How far the trailing side breaks into threads and the foot spreads, 0 for a clean sheet.
+	 * @param height m above the camera, taken as the ground.
+	 * @param blur m the sheets' depth is spread over, keeping the rain each holds: a reading that stands for a stretch of
+	 * air that long sees the sheet's mean over it rather than hitting or missing its core.
+	 * @param scale Times a gust's size across the land and its lifetime the sheets take: 1 for gusts, more for the rain of
+	 * whole storm cells. Heights stay as they are, set by the cloud and the ground.
 	 */
-	float2 GustSheets(float2 air, float time, float chance, float2 ragged)
+	float2 GustSheets(float2 air, float time, float chance, float erosion, float height, float blur = 0.0, float scale = 1.0)
 	{
-		const int2 home = int2(floor(air / GustCell));
+		const float cell = GustCell * scale;
+		const float lifetime = GustLifetime * scale;
+		const int2 home = int2(floor(air / cell));
 		float2 sheets = 0.0;
 		[unroll] for (int y = -1; y <= 1; ++y)
 		{
@@ -266,26 +257,47 @@ namespace Raindrop
 				const uint2 squareSeed = asuint(square);
 				// Each square runs its own lifetimes, out of step with its neighbours, and draws a new sheet every lifetime
 				const float phase = GustRandom(uint3(squareSeed, 0x51ED27u)).x;
-				const float cycle = time / GustLifetime + phase;
+				const float cycle = time / lifetime + phase;
 				const float life = frac(cycle);
 				const float3 draw = GustRandom(uint3(squareSeed, asuint(int(floor(cycle)))));
 				const float3 shape = GustRandom(uint3(squareSeed, asuint(int(floor(cycle))) ^ 0x68E31DA4u));
 				if (draw.z >= chance)
 					continue;
-				const float2 along = WindAt((floor(cycle) - phase) * GustLifetime);
+				const float2 along = WindAt((floor(cycle) - phase) * lifetime);
 				const float2 across = float2(-along.y, along.x);
-				const float2 offset = air - (float2(square) + draw.xy) * GustCell;
-				const float halfLength = lerp(GustMinLength, GustMaxLength, shape.x);
+				const float2 offset = air - (float2(square) + draw.xy) * cell;
+				const float halfLength = lerp(GustMinLength, GustMaxLength, shape.x) * scale;
 				const float side = dot(offset, across) / halfLength;  // Along the sheet: 0 at its middle, 1 at its tips
 				const float arc = saturate(1.0 - side * side);
 				const float depth = dot(offset, along) - GustBow * halfLength * arc;  // m downwind of the sheet's leading curve
 				// Sharp where it leads and trailing off behind; both widen as the sheet disperses and narrow towards the tips
-				const float sheetDepth = GustThickness * (1.0 + GustSpread * life) * lerp(GustTipDepth, 1.0, arc);
-				const float thickness = sheetDepth * (depth > 0.0 ? 0.6 : 1.6);
-				// Untouched at the leading edge, fraying more the further behind it
-				const float trail = depth < 0.0 ? ragged.y * saturate(-depth / thickness) : 0.0;
-				const float eroded = depth - ErosionShift * sheetDepth * ragged.x * trail;
-				const float profile = exp(-eroded * eroded / (thickness * thickness)) * lerp(1.0, saturate(1.0 + ErosionTear * ragged.x), trail);
+				const float sheetDepth = GustThickness * scale * (1.0 + GustSpread * life) * lerp(GustTipDepth, 1.0, arc);
+				// Near the ground the foot spreads, most of all ahead where the outflow rolls out, keeping the rain it holds
+				const float foot = erosion * FootSpread * exp(-max(height, 0.0) / SkirtHeight);
+				const float sharpThickness = sheetDepth * (depth > 0.0 ? 0.6 * (1.0 + 1.2 * foot) : 1.6 * (1.0 + foot));
+				const float footShare = 1.0 / (1.0 + 1.1 * foot);
+				// A Gaussian widened by the blur keeps its integral when its peak drops by the same ratio
+				const float thickness = sqrt(sharpThickness * sharpThickness + blur * blur);
+				float profile = exp(-depth * depth / (thickness * thickness)) * sharpThickness / thickness;
+				[branch] if (erosion > 0.0 && depth < 0.0)
+				{
+					// Behind the core the rain trails further out, drawn into threads that break off at their own distances
+					const float wispSharp = sharpThickness * WispReach;
+					const float wispThickness = sqrt(wispSharp * wispSharp + blur * blur);
+					const float wisp = exp(-depth * depth / (wispThickness * wispThickness)) * sharpThickness / wispThickness * WispReach;
+					// A reading that stands for more air than a break spans sees the breaks averaged
+					const float threadWidth = ThreadWidth * scale;
+					const float threadFine = ThreadFine * scale;
+					const float3 thread = float3(dot(offset, across) + 97.0 * shape.z * threadWidth, height + ThreadFall * time + 53.0 * shape.x * ThreadLength, -depth / max(ThreadBreak * scale, 1.5 * blur));
+					const float strands = 0.65 * GustNoise(float3(thread.x / threadWidth, thread.y / ThreadLength, thread.z), 0x85EBCA6Bu) +
+					                      0.35 * GustNoise(float3(thread.x / threadFine, thread.y / (0.5 * ThreadLength), 2.0 * thread.z), 0xC2B2AE35u);
+					// The core stays solid; the threads take over only in the outer part of the wake
+					const float behind = smoothstep(0.5, 1.4, -depth / sharpThickness);
+					profile = lerp(profile, wisp * smoothstep(-0.05, 0.3, strands), erosion * behind);
+				}
+				// Each point looks for sheets only in the squares around it, so a sheet's rain fades out before it reaches
+				// past them rather than being cut off along a square's edge
+				profile *= footShare * (1.0 - smoothstep(0.6, 1.0, abs(depth) / cell));
 				const float wakeDistance = (depth + GustWakeOffset * sheetDepth) / (GustWakeLength * sheetDepth);
 				const float wake = exp(-wakeDistance * wakeDistance);
 				const float ends = 1.0 - smoothstep(0.5, 1.0, abs(side));
@@ -301,9 +313,13 @@ namespace Raindrop
 	 * @brief How much the gusts gather or thin the rain at a point: 1 is the rain's mean, more inside a sheet, less between.
 	 * @param cameraRelative Camera-relative world position.
 	 * @param chance Share of the squares that hold a sheet: GustChance, or less for only the strongest.
-	 * @param erosion How far the trailing sides fray, 0 for clean sheets: only curtains seen from afar show it.
+	 * @param erosion How far the trailing sides break into threads and the feet spread, 0 for clean sheets: only curtains
+	 * seen from afar show it.
+	 * @param blur m of air the reading stands for, over which the sheets' depth is averaged (see GustSheets).
+	 * @param scale Size of the sheets relative to a gust's (see GustSheets): more reads the storm cells' rain, a field of
+	 * its own, laid out apart from the gusts'.
 	 */
-	float Gust(float3 cameraRelative, float chance = GustChance, float erosion = 0.0)
+	float Gust(float3 cameraRelative, float chance = GustChance, float erosion = 0.0, float blur = 0.0, float scale = 1.0)
 	{
 		const float4 gust = SharedData::rainRefractionSettings.Gust;
 		// Horizontal distance: a sheet shows side on across the land; overhead the eye looks up it end on, where it reads
@@ -319,18 +335,11 @@ namespace Raindrop
 		const float height = cameraRelative.z * GAME_UNIT_TO_M;
 		const float lean = (height * GustLean + FootReach * (exp(-max(height, 0.0) / FootHeight) - 1.0)) * saturate(wind.z / StormWind);
 		// The air the wind has carried along, so the sheets travel with it
-		float2 air = (cameraRelative.xy + FrameBuffer::CameraPosAdjust.xy) * GAME_UNIT_TO_M - gust.xy - MeanWind() * lean;
-		const float3 bendCell = float3(air / GustBendScale, gust.z / GustLifetime * 0.5);
-		air += GustBend * float2(GustNoise(bendCell, 0x2C9277B5u), GustNoise(bendCell, 0x9E3779B9u));
-		float ragged = 0.0;
-		[branch] if (erosion > 0.0)
-		{
-			const float3 tatter = float3(air, cameraRelative.z * GAME_UNIT_TO_M / ErosionHeight * ErosionWidth);
-			const float drift = gust.z * 0.05;
-			ragged = 0.65 * GustNoise(float3(tatter.xy / ErosionWidth, tatter.z / ErosionWidth + drift), 0x85EBCA6Bu) +
-			         0.35 * GustNoise(float3(tatter.xy / ErosionFine, tatter.z / ErosionFine + drift), 0xC2B2AE35u);
-		}
-		const float2 sheets = GustSheets(air, gust.z, chance, float2(ragged, erosion));
+		// A larger field is shifted well clear of the gusts' layout, so its sheets fall where the gusts' do not line up
+		float2 air = (cameraRelative.xy + FrameBuffer::CameraPosAdjust.xy) * GAME_UNIT_TO_M - gust.xy - MeanWind() * lean + (scale - 1.0) * 7919.0;
+		const float3 bendCell = float3(air / (GustBendScale * scale), gust.z / (GustLifetime * scale) * 0.5);
+		air += GustBend * scale * float2(GustNoise(bendCell, 0x2C9277B5u), GustNoise(bendCell, 0x9E3779B9u));
+		const float2 sheets = GustSheets(air, gust.z, chance, erosion, height, blur, scale);
 		const float gathered = max(1.0 + gust.w * (sheets.x * GustGathering - sheets.y * GustWake), 0.0);
 		return lerp(wind.w, gathered, shapes);
 	}
@@ -350,19 +359,23 @@ namespace Raindrop
 #if defined(PSHADER)
 	static const float GroundAlbedo = 0.2;  // Typical albedo of grass, soil and rock
 	static const float HorizonBlend = 0.1;  // Sine of the elevation over which the view through the drop turns from ground to sky
+	static const float GroundViewHeight = 128.0;  // Eye height over the ground the drop shows, in game units (about 1.8 m)
 
 	/**
 	 * @brief Light a drop passes on from behind it: a drop seen at a pixel or less averages its inverted ~165 degree view
-	 * around the view direction. Above the horizon that is the sky, whose light the weather's directional ambient carries;
-	 * below it the ground, which returns only its albedo's share of that light. Under overcast the drops pick up the bright
-	 * cloud deck above and the dark ground below, and at night the boosted ambient fill does not make them glow.
+	 * around the view direction. Above the horizon that is the sky, below it the ground, which returns only its albedo's
+	 * share of the sky's light. The sky's light is the weather's ambient averaged over all directions: its directional
+	 * part leans hard towards a low sun and would turn drops white looking towards it and black looking away, where the
+	 * sky behind them is as bright. At night the boosted ambient fill does not make them glow.
 	 * @param direction View direction from the camera through the drop.
 	 * @return Linear radiance.
 	 */
 	float3 SkyLight(float3 direction)
 	{
 		const float sky = smoothstep(-HorizonBlend, HorizonBlend, direction.z);
-		return lerp(GroundAlbedo, 1.0, sky) * ColorManagement::SceneToLinear(Color::Ambient(max(0.0, SharedData::GetAmbient(direction))));
+		// The ambient is first order, so opposite directions average to its mean over the sphere
+		const float3 ambient = 0.5 * (SharedData::GetAmbient(float3(0.0, 0.0, 1.0)) + SharedData::GetAmbient(float3(0.0, 0.0, -1.0)));
+		return lerp(GroundAlbedo, 1.0, sky) * ColorManagement::SceneToLinear(Color::Ambient(max(0.0, ambient)));
 	}
 #endif
 }
