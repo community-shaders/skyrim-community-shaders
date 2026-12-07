@@ -23,6 +23,7 @@
 #include <bit>
 #include <chrono>
 #include <cstring>
+#include <deque>
 #include <limits>
 #include <mutex>
 #include <shared_mutex>
@@ -315,8 +316,11 @@ namespace DCLF::ScenePublish
 			std::uint32_t orderedIndex = kNotFound;  // its ordinal under `ordered`
 			// The BSFadeNodes on its chain with its ordinal under each: its property's fade node sorts it when no ordered node does.
 			std::vector<std::pair<const void*, std::uint32_t>> fadeNodes;
-			std::vector<const void*> chain;  // its parents, nearest first
-			bool mainOwned = false;          // its reference is the player or a projectile (written on the main thread)
+			std::vector<const void*> chain;   // its parents, nearest first
+			std::vector<const void*> owners;  // the references on its chain, its own included, nearest first (keys)
+			RE::FormType ownerType = RE::FormType::None;  // the nearest reference's form type
+			RE::FormID ownerID = 0;                       // and its form ID
+			bool mainOwned = false;           // its reference is the player or a projectile (written on the main thread)
 			bool world = false;              // seeded at an in-world attach and not detached since: kept from a prune
 			std::uint64_t kept = 0;
 		};
@@ -368,12 +372,70 @@ namespace DCLF::ScenePublish
 		{
 			RE::NiPointer<RE::NiAVObject> node;  // held: a publish reads its bound
 			std::vector<const void*> keys;
+			const void* owner = nullptr;  // the nearest reference on its chain, its own included (a key)
+			RE::FormType ownerType = RE::FormType::None;
+			RE::FormID ownerID = 0;
 			std::uint64_t kept = 0;
 			bool world = false;  // seeded at an in-world attach and not detached since: kept from a prune
 		};
 		std::shared_mutex g_boundLock;
 		ankerl::unordered_dense::map<const void*, std::vector<const void*>> g_boundKeys;  // a writer's key -> the watched nodes it moves
 		ankerl::unordered_dense::map<const void*, BoundNode> g_boundNodes;
+
+		// ---- Objects that left the world: a kept item the sampling job's plans still name for a few frames after its detach ----
+
+		// The objects in-world detaches took out in the last kLeftKeptNs, until an in-world attach brings them back. Kept for a time, not a
+		// count: a coc unloads the whole exterior at once (about 100 000 objects), and the plans still name some of them after the load.
+		// Bounded, so an address the engine reuses long after is not taken for one that left.
+		constexpr std::uint64_t kLeftKeptNs = 60'000'000'000;
+		constexpr std::size_t kLeftMost = 1u << 20;
+		std::mutex g_leftLock;
+		/** @brief An object as it left the world: its nearest reference then, which still names its owner (an actor's parts after a reset). */
+		struct LeftObject
+		{
+			std::uint64_t time = 0;  // the detach
+			const void* owner = nullptr;
+			RE::FormType ownerType = RE::FormType::None;
+			RE::FormID ownerID = 0;
+		};
+		ankerl::unordered_dense::map<const void*, LeftObject> g_left;
+		std::deque<std::pair<std::uint64_t, const void*>> g_leftOrder;  // (detach time, object), oldest first
+		std::atomic<std::uint64_t> g_leftReads{ 0 };
+
+		void NoteLeft(const std::vector<std::pair<const void*, LeftObject>>& a_objects)
+		{
+			const auto now = NowNs();
+			const std::scoped_lock lock(g_leftLock);
+			for (auto [object, left] : a_objects) {
+				left.time = now;
+				g_left.insert_or_assign(object, left);
+				g_leftOrder.emplace_back(now, object);
+			}
+			// An entry whose object came back, or left again later, no longer names its marker.
+			while (!g_leftOrder.empty() && (g_leftOrder.size() > kLeftMost || now - g_leftOrder.front().first > kLeftKeptNs)) {
+				const auto [time, object] = g_leftOrder.front();
+				if (const auto it = g_left.find(object); it != g_left.end() && it->second.time == time)
+					g_left.erase(it);
+				g_leftOrder.pop_front();
+			}
+		}
+
+		void NoteBack(const void* a_object)
+		{
+			const std::scoped_lock lock(g_leftLock);
+			g_left.erase(a_object);
+		}
+
+		bool Left(const void* a_object, LeftObject* a_out = nullptr)
+		{
+			const std::scoped_lock lock(g_leftLock);
+			const auto it = g_left.find(a_object);
+			if (it == g_left.end())
+				return false;
+			if (a_out)
+				*a_out = it->second;
+			return true;
+		}
 
 		struct Counters
 		{
@@ -430,14 +492,22 @@ namespace DCLF::ScenePublish
 		* @brief The keys a writer publishes a_node's moves under: the node, every reference on its chain, or every node above it when there is
 		* none, and its nearest ordered node. Mirrors FrameValues' KeysOf, the move keys WriterPublish's index uses.
 		*/
-		void KeysOf(const RE::NiAVObject& a_node, std::vector<const void*>& a_out)
+		void KeysOf(const RE::NiAVObject& a_node, std::vector<const void*>& a_out, const void** a_owner = nullptr, RE::FormType* a_ownerType = nullptr,
+			RE::FormID* a_ownerID = nullptr)
 		{
 			static const REL::Relocation<const RE::NiRTTI*> orderedRtti{ RE::BSOrderedNode::Ni_RTTI };
 			a_out.clear();
 			a_out.push_back(&a_node);
 			bool reference = false;
 			for (const RE::NiAVObject* at = &a_node; at; at = at->parent)
-				if (const void* owner = at->GetUserData()) {
+				if (const auto* owner = at->GetUserData()) {  // lifetime-ok: in the event that names the node
+					if (!reference && a_owner) {
+						*a_owner = owner;
+						if (a_ownerType)
+							*a_ownerType = owner->GetFormType();
+						if (a_ownerID)
+							*a_ownerID = owner->GetFormID();
+					}
 					a_out.push_back(owner);
 					reference = true;
 				}
@@ -463,8 +533,10 @@ namespace DCLF::ScenePublish
 				return;
 			auto& nodes = Nodes();
 			const bool added = nodes.Watch(a_node, a_kept);
-			if (a_world)
+			if (a_world) {
 				nodes.SetWorld(a_node, true);
+				NoteBack(a_node);
+			}
 			{
 				std::shared_lock lock(g_boundLock);
 				if (const auto it = g_boundNodes.find(a_node); it != g_boundNodes.end() && it->second.kept >= a_kept && !added && (!a_world || it->second.world))
@@ -479,7 +551,10 @@ namespace DCLF::ScenePublish
 				return true;
 			});
 			std::vector<const void*> keys;
-			KeysOf(*a_node, keys);
+			const void* owner = nullptr;
+			RE::FormType ownerType = RE::FormType::None;
+			RE::FormID ownerID = 0;
+			KeysOf(*a_node, keys, &owner, &ownerType, &ownerID);
 			const std::unique_lock lock(g_boundLock);
 			auto [it, fresh] = g_boundNodes.try_emplace(a_node);
 			it->second.kept = (std::max)(it->second.kept, a_kept);
@@ -488,6 +563,9 @@ namespace DCLF::ScenePublish
 				return;
 			it->second.node.reset(const_cast<RE::NiAVObject*>(a_node));
 			it->second.keys = std::move(keys);
+			it->second.owner = owner;
+			it->second.ownerType = ownerType;
+			it->second.ownerID = ownerID;
 			for (const void* key : it->second.keys)
 				g_boundKeys[key].push_back(a_node);
 		}
@@ -501,12 +579,18 @@ namespace DCLF::ScenePublish
 					return;
 			}
 			std::vector<const void*> keys;
-			KeysOf(*a_node, keys);
+			const void* owner = nullptr;
+			RE::FormType ownerType = RE::FormType::None;
+			RE::FormID ownerID = 0;
+			KeysOf(*a_node, keys, &owner, &ownerType, &ownerID);
 			{
 				const std::unique_lock lock(g_boundLock);
 				const auto it = g_boundNodes.find(a_node);
 				if (it == g_boundNodes.end())
 					return;
+				it->second.owner = owner;
+				it->second.ownerType = ownerType;
+				it->second.ownerID = ownerID;
 				if (it->second.keys != keys) {
 					for (const void* key : it->second.keys)
 						Unlink(g_boundKeys, key, a_node);
@@ -575,24 +659,35 @@ namespace DCLF::ScenePublish
 			static const void* const player = RE::PlayerCharacter::GetSingleton();
 			a_out.chain.clear();
 			a_out.fadeNodes.clear();
+			a_out.owners.clear();
 			a_out.ordered = nullptr;
 			a_out.orderedIndex = kNotFound;
+			a_out.ownerType = RE::FormType::None;
+			a_out.ownerID = 0;
 			a_out.mainOwned = false;
-			bool owned = false;
 			// A detaching node ends the chain: what is above it is no longer the geometry's.
 			if (&a_geometry == a_detaching)
 				return;
+			const auto own = [&](const RE::NiAVObject& a_object) {
+				const auto* owner = Engine::Lifetime::ReferenceOf(a_object);
+				if (!owner)
+					return;
+				if (a_out.owners.empty()) {
+					a_out.ownerType = owner->GetFormType();
+					a_out.ownerID = owner->GetFormID();
+					const auto type = a_out.ownerType;
+					a_out.mainOwned = owner == player || (type >= RE::FormType::ProjectileMissile && type <= RE::FormType::ProjectileBarrier);
+				}
+				a_out.owners.push_back(owner);
+			};
+			own(a_geometry);
 			for (RE::NiAVObject* node = a_geometry.parent; node && a_out.chain.size() < Engine::kMaxParentDepth; node = node == a_detaching ? nullptr : node->parent) {
 				a_out.chain.push_back(node);
 				if (!a_out.ordered && node->GetRTTI() == orderedRtti.get())
 					a_out.ordered = node;
 				if (node->AsFadeNode())
 					a_out.fadeNodes.emplace_back(node, kNotFound);
-				if (const auto* owner = Engine::Lifetime::ReferenceOf(*node); owner && !owned) {
-					owned = true;
-					const auto type = owner->GetFormType();
-					a_out.mainOwned = owner == player || (type >= RE::FormType::ProjectileMissile && type <= RE::FormType::ProjectileBarrier);
-				}
+				own(*node);
 			}
 		}
 
@@ -1938,6 +2033,71 @@ namespace DCLF::ScenePublish
 		return composed;
 	}
 
+	ChainState ChainFactsOf(const void* a_object, ChainFacts& a_out)
+	{
+		if (!a_object || !Publishing())
+			return ChainState::Unknown;
+		{
+			const std::shared_lock lock(g_structureLock);
+			if (const auto it = g_structures.find(a_object); it != g_structures.end()) {
+				const auto& structure = it->second;
+				a_out.owner = structure.owners.empty() ? nullptr : structure.owners.front();
+				a_out.ownerType = structure.ownerType;
+				a_out.ownerID = structure.ownerID;
+				a_out.keys.clear();
+				a_out.keys.push_back(a_object);
+				a_out.keys.insert(a_out.keys.end(), structure.owners.begin(), structure.owners.end());
+				if (structure.owners.empty())
+					a_out.keys.insert(a_out.keys.end(), structure.chain.begin(), structure.chain.end());
+				if (structure.ordered)
+					a_out.keys.push_back(structure.ordered);
+				std::ranges::sort(a_out.keys);
+				a_out.keys.erase(std::ranges::unique(a_out.keys).begin(), a_out.keys.end());
+				return ChainState::Known;
+			}
+		}
+		{
+			const std::shared_lock lock(g_boundLock);
+			if (const auto it = g_boundNodes.find(a_object); it != g_boundNodes.end()) {
+				a_out.owner = it->second.owner;
+				a_out.ownerType = it->second.ownerType;
+				a_out.ownerID = it->second.ownerID;
+				a_out.keys = it->second.keys;
+				return ChainState::Known;
+			}
+		}
+		LeftObject left;
+		if (!Left(a_object, &left))
+			return ChainState::Unknown;
+		// Out of the world: it keeps the owner it left with, and answers to itself and that owner.
+		g_leftReads.fetch_add(1, std::memory_order_relaxed);
+		a_out.owner = left.owner;
+		a_out.ownerType = left.ownerType;
+		a_out.ownerID = left.ownerID;
+		a_out.keys.assign(1, a_object);
+		if (left.owner)
+			a_out.keys.push_back(left.owner);
+		return ChainState::OutOfWorld;
+	}
+
+	ChainState OnChainOf(const void* a_geometry, const void* a_node, bool& a_under)
+	{
+		a_under = false;
+		if (!a_geometry || !Publishing())
+			return ChainState::Unknown;
+		{
+			const std::shared_lock lock(g_structureLock);
+			if (const auto it = g_structures.find(a_geometry); it != g_structures.end()) {
+				a_under = a_geometry == a_node || std::ranges::find(it->second.chain, a_node) != it->second.chain.end();
+				return ChainState::Known;
+			}
+		}
+		if (!Left(a_geometry))
+			return ChainState::Unknown;
+		g_leftReads.fetch_add(1, std::memory_order_relaxed);
+		return ChainState::OutOfWorld;
+	}
+
 	void Keep(std::shared_ptr<const Kept> a_kept)
 	{
 		if (!a_kept)
@@ -2418,6 +2578,7 @@ namespace DCLF::ScenePublish
 			walked.reserve(geometries.size());
 			std::vector<const void*> sortNodes;
 			for (auto* geometry : geometries) {
+				NoteBack(geometry);
 				const auto& data = geometry->GetGeometryRuntimeData();
 				const auto* property = data.shaderProperty.get();
 				const auto* alpha = data.alphaProperty.get();
@@ -2483,9 +2644,22 @@ namespace DCLF::ScenePublish
 		void LeaveWorld(const RE::NiAVObject& a_root)
 		{
 			std::vector<const void*> geometries, nodes;
-			Engine::ForEachLive(&a_root, [&](RE::NiAVObject& a_object, std::uint32_t) {
+			// Each object's nearest reference as it leaves, top down: a depth-first walk visits a node's parent last at the depth above it.
+			std::vector<std::pair<const void*, LeftObject>> left;
+			std::vector<const RE::TESObjectREFR*> ownerAt;
+			const RE::TESObjectREFR* above = nullptr;
+			for (const RE::NiAVObject* at = a_root.parent; at && !above; at = at->parent)
+				above = Engine::Lifetime::ReferenceAtHook(*at);
+			Engine::ForEachLive(&a_root, [&](RE::NiAVObject& a_object, std::uint32_t a_depth) {
 				(a_object.AsGeometry() ? geometries : nodes).push_back(&a_object);
+				const auto* owner = Engine::Lifetime::ReferenceAtHook(a_object);
+				if (!owner)
+					owner = a_depth ? ownerAt[a_depth - 1] : above;
+				ownerAt.resize(a_depth + 1);
+				ownerAt[a_depth] = owner;
+				left.push_back({ &a_object, { 0, owner, owner ? owner->GetFormType() : RE::FormType::None, owner ? owner->GetFormID() : 0 } });
 			});
+			NoteLeft(left);
 			std::vector<const void*> properties;
 			for (const void* geometry : geometries) {
 				GeometryValues values;
@@ -2816,7 +2990,7 @@ namespace DCLF::ScenePublish
 		out += fmt::format("; lights: {} tracked, {} forgotten, {} swept, {} refreshed, {} keyed again, {} hidden updates, {} tables, {} in the last",
 			load(g_lights.tracked), load(g_lights.forgotten), load(g_lights.swept), load(g_lights.refreshed), load(g_lights.rekeyed), load(g_lights.hidden),
 			load(g_lights.tables), load(g_lights.sealed));
-		out += "; " + Engine::LiveReads::Line();
+		out += "; " + Engine::LiveReads::Line() + fmt::format(" ({} chain reads of objects out of the world)", g_leftReads.load(std::memory_order_relaxed));
 		out += fmt::format("; particles jobs {} ({} keys published at their end), {} watched root updates", g_particleJobs.load(std::memory_order_relaxed),
 			g_particleKeysPublished.load(std::memory_order_relaxed), g_rootUpdates.load(std::memory_order_relaxed));
 		out += fmt::format("; in-world attaches and detaches while an update's copy group ran: {} on the main thread, {} on others", load(g_groupEdits.main),

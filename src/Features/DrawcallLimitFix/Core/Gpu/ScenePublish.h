@@ -161,6 +161,33 @@ namespace DCLF::ScenePublish
 	*/
 	bool ComposeNow(const RE::BSGeometry& a_geometry, const void* a_listedRoot, bool a_layer, OtherHalf& a_out);
 
+	/** @brief An object's chain as its last in-world attach or edit left it: CS's copy, read with no engine access. */
+	struct ChainFacts
+	{
+		const void* owner = nullptr;                  // the nearest reference on the chain, the object's own included (a key)
+		RE::FormType ownerType = RE::FormType::None;  // its form type
+		RE::FormID ownerID = 0;                       // its form ID
+		std::vector<const void*> keys;                // the move keys its writers publish under: itself, the references on its chain (or
+		                                              // every node above it when there is none) and its nearest ordered node
+	};
+
+	/** @brief What the mirror knows of an object's chain. */
+	enum class ChainState : std::uint8_t
+	{
+		Known,       // its structure or bound record
+		OutOfWorld,  // an in-world detach took it out recently and nothing brought it back: its owner as it left, keyed by itself and it
+		Unknown      // never seeded: a write hook coverage gap (or the family does not publish)
+	};
+
+	/**
+	* @brief Any thread: a_object's chain facts, from its structure (a watched geometry) or its bound record (a watched node, such as a
+	* listed root). An object out of the world keeps the owner it left with.
+	*/
+	ChainState ChainFactsOf(const void* a_object, ChainFacts& a_out);
+
+	/** @brief Any thread: whether a_node is on watched geometry a_geometry's chain (a_under). An object out of the world is under nothing. */
+	ChainState OnChainOf(const void* a_geometry, const void* a_node, bool& a_under);
+
 	/** @brief The step's table when the family reads, else null. */
 	const SceneTable* Read(const Simulation::Publication::Step* a_step);
 	/** @brief The step's table when the family observes, else null. */

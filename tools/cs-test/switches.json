@@ -516,6 +516,16 @@
 			"description": "1: freed engine objects' addresses remembered (NiRefObject::DeleteThis patched), so the pointers Engine::Lifetime refuses (off-chain fade nodes, stale skins) are reported as freed or alive, with examples"
 		},
 		{
+			"name": "CS_DCLF_MIRROR_STRICT",
+			"key": "dclf.mirror_strict",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "1: a value the scene mirror should hold but does not (a write hook coverage gap) stops the game instead of being counted (cs-test sets it)"
+		},
+		{
 			"name": "CS_DCLF_PARITY",
 			"key": "dclf.parity",
 			"type": "bool",

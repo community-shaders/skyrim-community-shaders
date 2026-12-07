@@ -1937,10 +1937,23 @@ namespace DCLF::WriterPublish
 	{
 		if (!Indexing())
 			return 0;
-		if (a_target.geometry)
+		// The owner's form type and ID: from the scene family's chain facts when it publishes, else read live.
+		RE::FormID ownerID = 0;
+		bool actor = false;
+		if (a_target.geometry && ScenePublish::Publishing()) {
+			ScenePublish::ChainFacts facts;
+			if (ScenePublish::ChainFactsOf(a_target.geometry, facts) != ScenePublish::ChainState::Unknown) {
+				ownerID = facts.ownerID;
+				actor = facts.ownerType == RE::FormType::ActorCharacter;
+			} else
+				Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::ChainFacts, a_target.geometry,
+					[&] { return Engine::LiveReads::Describe(a_target.geometry, "writer index owner"); });
+		} else if (a_target.geometry) {
 			Engine::LiveReads::Note(Engine::LiveReads::Site::IndexOwner);
-		const auto* owner = a_target.geometry ? OwnerOf(a_target.geometry) : nullptr;
-		const bool actor = owner && owner->GetFormType() == RE::FormType::ActorCharacter;
+			const auto* reference = OwnerOf(a_target.geometry);
+			ownerID = reference ? reference->GetFormID() : 0;
+			actor = reference && reference->GetFormType() == RE::FormType::ActorCharacter;
+		}
 		std::uint64_t generation;
 		{
 			auto target = a_target;
@@ -1952,7 +1965,7 @@ namespace DCLF::WriterPublish
 		}
 		// An actor's geometry FrameValues starts drawing: the actor publishes it at the next sync point.
 		if (PublishesActors() && actor)
-			Actors::MarkDirty(owner->GetFormID(), false);
+			Actors::MarkDirty(ownerID, false);
 		return generation;
 	}
 

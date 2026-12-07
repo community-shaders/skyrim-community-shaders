@@ -313,9 +313,18 @@ namespace DCLF
 				a_points.pop_front();
 		}
 
-		/** @brief Whether a_node is on a_object's parent chain. Call inside a copy group member. a_node is never dereferenced. */
+		/**
+		 * @brief Whether a_node is on a_object's parent chain: from the scene family's structure when it publishes (a miss is counted and
+		 * answers no), else read live. a_node is never dereferenced.
+		 */
 		bool Under(const RE::NiAVObject& a_object, const void* a_node)
 		{
+			if (ScenePublish::Publishing()) {
+				bool under = false;
+				if (ScenePublish::OnChainOf(&a_object, a_node, under) == ScenePublish::ChainState::Unknown)
+					Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::OnChain, &a_object, [&] { return Engine::LiveReads::Describe(&a_object, "hidden body test"); });
+				return under;
+			}
 			Engine::LiveReads::Note(Engine::LiveReads::Site::Under);
 			for (const RE::NiAVObject* at = &a_object; at; at = at->parent)
 				if (at == a_node)
@@ -390,11 +399,22 @@ namespace DCLF
 		}
 
 		/**
-		 * @brief The move keys an object answers to: itself, every reference on its chain, or every node above it if there is none.
-		 * A superset of the scene pass's keys, so the producer samples whatever the light path would. Call inside a copy group member.
+		 * @brief The move keys an object answers to: itself, every reference on its chain, or every node above it if there is none, and its
+		 * nearest ordered node. A superset of the scene pass's keys, so the producer samples whatever the light path would. From the scene
+		 * family's chain facts when it publishes (a miss is counted and keys the object by itself), else read live.
 		 */
 		void KeysOf(const RE::NiAVObject& a_object, std::vector<const void*>& a_out)
 		{
+			if (ScenePublish::Publishing()) {
+				ScenePublish::ChainFacts facts;
+				if (ScenePublish::ChainFactsOf(&a_object, facts) != ScenePublish::ChainState::Unknown) {
+					a_out = std::move(facts.keys);
+					return;
+				}
+				Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::ChainFacts, &a_object, [&] { return Engine::LiveReads::Describe(&a_object, "move keys"); });
+				a_out.assign(1, &a_object);
+				return;
+			}
 			Engine::LiveReads::Note(Engine::LiveReads::Site::KeysOf);
 			a_out.clear();
 			a_out.push_back(&a_object);
@@ -824,7 +844,6 @@ namespace DCLF
 		std::vector<const void*> lastKeys;  // the gate is this frame or the last
 		// Keys due at the next producer, because their sample changed a row and must settle.
 		std::vector<const void*> owedKeys;
-		std::vector<RE::NiPointer<RE::NiAVObject>> owedNodes;
 		// The simulation lane's NPC generation of the last sampling job when it was a main-only pass's, else 0 (rw-b5b). Two main-only
 		// jobs of one generation have no lane step between them, so only the player can have changed.
 		std::uint64_t lastMainOnlyGeneration = 0;
@@ -1324,14 +1343,24 @@ namespace DCLF
 			kept.item = item;
 			// The scene family keeps written and settling items too, so their other half comes from records after the first.
 			keptChanged = true;
-			// The nearest reference above the geometry names its owner.
-			Engine::LiveReads::Note(Engine::LiveReads::Site::WrittenOwner);
-			for (const RE::NiAVObject* at = item.geometry.get(); at; at = at->parent)
-				if (const auto* owner = at->GetUserData()) {
-					if (owner->GetFormType() == RE::FormType::ActorCharacter)
-						kept.actor = owner;
-					break;
-				}
+			// The nearest reference above the geometry names its owner (a key: compared, never followed).
+			if (ScenePublish::Publishing()) {
+				ScenePublish::ChainFacts facts;
+				if (ScenePublish::ChainFactsOf(item.geometry.get(), facts) != ScenePublish::ChainState::Unknown) {
+					if (facts.ownerType == RE::FormType::ActorCharacter)
+						kept.actor = facts.owner;
+				} else
+					Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::ChainFacts, item.geometry.get(),
+						[&] { return Engine::LiveReads::Describe(item.geometry.get(), "written item's owner"); });
+			} else {
+				Engine::LiveReads::Note(Engine::LiveReads::Site::WrittenOwner);
+				for (const RE::NiAVObject* at = item.geometry.get(); at; at = at->parent)
+					if (const auto* owner = at->GetUserData()) {
+						if (owner->GetFormType() == RE::FormType::ActorCharacter)
+							kept.actor = owner;
+						break;
+					}
+			}
 			if (kept.actor)
 				WriterPublish::Index({ &kept.actor, 1 }, { item.geometry.get(), item.listedRoot.get(), item.layerSlot != kNoObjectSlot });
 		}
@@ -1644,6 +1673,13 @@ namespace DCLF
 	bool FrameValues::Impl::OwnedByPlayer(const RE::NiAVObject* a_object) const
 	{
 		static const void* const player = RE::PlayerCharacter::GetSingleton();
+		if (ScenePublish::Publishing()) {
+			ScenePublish::ChainFacts facts;
+			if (ScenePublish::ChainFactsOf(a_object, facts) != ScenePublish::ChainState::Unknown)
+				return facts.owner == player;
+			Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::ChainFacts, a_object, [&] { return Engine::LiveReads::Describe(a_object, "player ownership"); });
+			return false;
+		}
 		Engine::LiveReads::Note(Engine::LiveReads::Site::OwnedByPlayer);
 		for (std::uint32_t depth = 0; a_object && depth < 64; ++depth, a_object = a_object->parent)
 			if (const void* owner = a_object->GetUserData())
@@ -1677,19 +1713,8 @@ namespace DCLF
 			if (a_key != std::exchange(last, a_key))
 				drainedKeys.push_back(a_key);
 		});
-		moveNodes += FrameValueMoves::nodes.Drain([&](RE::NiPointer<RE::NiAVObject>&& a_node) { owedNodes.push_back(std::move(a_node)); });
-		Engine::LiveReads::Note(Engine::LiveReads::Site::OwedNodeOwner, static_cast<std::uint32_t>(owedNodes.size()));
-		for (auto& owed : owedNodes) {
-			const RE::NiAVObject* node = owed.get();
-			drainedKeys.push_back(node);
-			for (const RE::NiAVObject* at = node; at; at = at->parent)
-				if (const void* owner = at->GetUserData()) {
-					drainedKeys.push_back(owner);
-					break;
-				}
-			ReleaseLater(owed);
-		}
-		owedNodes.clear();
+		// The nodes Havok or a controller wrote pushed themselves and their owner as keys, named in the hook.
+		moveNodes += FrameValueMoves::nodePushes.exchange(0, std::memory_order_relaxed);
 		// Free: an actor with a record is due when its sealed record changes (below), not when its writers push keys: those name
 		// writes of a step not sealed yet.
 		const auto* readActors = WriterPublish::ReadActors(a_job.sim.get());

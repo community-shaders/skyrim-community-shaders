@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 /**
 * @brief The census of live engine reads on the scene path: reads of engine memory outside the engine's write hooks.
@@ -10,6 +11,11 @@
 * objects alive; everything downstream reads CS's records. Each site that still reads live outside a hook counts here by name, so the
 * mirror work can take each site to zero. A read inside a HookScope is on the writer's thread and is not counted.
 */
+namespace RE
+{
+	class NiAVObject;
+}
+
 namespace DCLF::Engine::LiveReads
 {
 	/** @brief A site that reads engine memory outside a write hook. */
@@ -21,7 +27,6 @@ namespace DCLF::Engine::LiveReads
 		WrittenOwner,      // FrameValues: a written item's owner (parent chain, user data)
 		IndexOwner,        // WriterPublish::Index: a target's owner (parent chain, user data)
 		OwnedByPlayer,     // FrameValues: the player's ownership of a due key (parent chain)
-		OwedNodeOwner,     // FrameValues: the reference above a node Havok wrote (parent chain)
 		ListedRootBound,   // FrameValues: a listed root's world bound
 		FadeNode,          // FrameValues: a property's fade node row (fade node, parent chain)
 		ForwardSort,       // FrameValues: alpha, material alpha, fade and ordinal for the forward sort
@@ -56,6 +61,45 @@ namespace DCLF::Engine::LiveReads
 	/** @brief One live read at a_site, unless inside a write hook. Any thread. */
 	void Note(Site a_site, std::uint32_t a_count = 1) noexcept;
 
-	/** @brief The census since the start: every site with its count, the sites at zero left out. */
+	/** @brief A value the mirror should hold for a downstream reader but does not: a gap in the write hooks' coverage. */
+	enum class Miss : std::uint8_t
+	{
+		ChainFacts,  // an object's owner and move keys (ScenePublish::ChainFactsOf)
+		OnChain,     // whether a node is on a geometry's chain (ScenePublish::OnChainOf)
+		kCount
+	};
+
+	/**
+	* @brief A miss at a_site for a_key (an address, never followed): counted, the first few logged. Under CS_DCLF_MIRROR_STRICT=1 (cs-test
+	* sets it) the game stops here, so a coverage gap fails the run. Any thread.
+	*/
+	void NoteMiss(Miss a_site, const void* a_key);
+
+	/** @brief Whether the next miss is logged or fatal: a caller then names its object (a diagnostic read) for NoteMissNamed. */
+	bool DescribesMiss(Miss a_site) noexcept;
+
+	/**
+	* @brief A diagnostic name for a held object at a miss: a_where, its name and class, its nearest reference, and its chain up to the
+	* root (whether that is the world root). Reads engine memory outside a hook: only for a logged or fatal miss.
+	*/
+	std::string Describe(const RE::NiAVObject* a_object, std::string_view a_where);
+
+	/** @brief NoteMiss, with a_what naming the object and where the miss was (from the caller, when DescribesMiss). */
+	void NoteMissNamed(Miss a_site, const void* a_key, std::string_view a_what);
+
+	/**
+	* @brief NoteMiss, naming the object with a_describe() only when the miss is logged or fatal. The description reads engine memory, so
+	* it is a diagnostic: only the first few misses, and the strict run's one, pay it.
+	*/
+	template <class F>
+	void NoteMiss(Miss a_site, const void* a_key, F&& a_describe)
+	{
+		if (DescribesMiss(a_site))
+			NoteMissNamed(a_site, a_key, a_describe());
+		else
+			NoteMiss(a_site, a_key);
+	}
+
+	/** @brief The census since the start: every site with its count, the sites at zero left out, then the mirror's misses. */
 	std::string Line();
 }
