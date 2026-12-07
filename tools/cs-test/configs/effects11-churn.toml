@@ -1,0 +1,133 @@
+# Effects11 settings changed every frame while a new FX plan builds, then the revision that carries them is adopted. A shader
+# cache clear starts a new generation, whose plan builds every program again; thirteen setting changes queue behind it, more
+# keys than a program declaration remembers, ending on a combination the old generation never built. Until the new revision
+# is adopted, each frame's Begin evaluates the FX client's key with the adopted (old) values. That key must come from the
+# values the old revision started with, not from live settings: given again from the settings it names a plan that was never
+# built, which was fatal ("program Effects11::FxChain has no build for this revision's values").
+# Compose it: native-d3d12+effects11-churn, native-vulkan+effects11-churn, guest+effects11-churn.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[game]
+data_files = ["fx-adapt"]
+
+[features]
+Effects11 = true
+
+[saved_settings.General]
+"Post Processing Mode" = "Effects11"
+
+[[steps]]
+at = "world-ready"
+frames = 120
+do = "shot"
+arg = "start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "clear-shader-cache"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableBloom=false"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableBloom=true"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableBloom=false"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableBloom=true"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableBloom=false"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableBloom=true"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableBloom=false"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableBloom=true"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableBloom=false"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableBloom=true"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableBloom=false"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableBloom=true"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableBloom=false"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableAdaptation=false"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 8
+do = "shot"
+arg = "churned"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "churned"]
