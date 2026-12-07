@@ -160,6 +160,7 @@ namespace RenderGraph::Frame
 			bool registered = false;
 			bool invalid = true;        // evaluated at the next revision: a new declaration
 			bool adoptPending = false;  // the registration's adopted call has not run yet
+			std::uint64_t registeredSerial = 0;  // the change serial of the values the registration was made for
 			// A client with a state (makeState). Its registrations' states by generation, oldest first, until the frames move past
 			// them, and the adopted registration's.
 			std::uint64_t generation = 0;
@@ -193,6 +194,9 @@ namespace RenderGraph::Frame
 			bool invalid = true;  // evaluate at the next revision start: a new declaration
 			// The newest keys the key function gave, newest last. For() and the adoption look keys up here.
 			std::deque<ProgramKeyAt> keys;
+			// The adopted values' key, kept past the remembered keys. Frames keep the adopted revision while a build runs, and the
+			// key function reads state outside the values, so the key it gives again can be one that is not built.
+			std::optional<ProgramKeyAt> adoptedKey;
 			ErasedProgram adopted;
 			std::shared_ptr<const void> adoptedValues;  // the snapshot adopted was looked up for
 		};
@@ -210,7 +214,7 @@ namespace RenderGraph::Frame
 			bool dirty = false;
 		};
 
-		/** @brief How many keys a program declaration remembers. Revisions in flight need only the last few. */
+		/** @brief How many keys a program declaration remembers. The revision being prepared needs the newest; the adopted values' key is kept apart. */
 		constexpr std::size_t kRememberedKeys = 8;
 
 		/** @brief Remembers the key a_values gave. Render thread. */
@@ -232,6 +236,8 @@ namespace RenderGraph::Frame
 				for (auto it = a_program.keys.rbegin(); it != a_program.keys.rend(); ++it)
 					if (it->serials == serials)
 						return it->key;
+				if (a_program.adoptedKey && a_program.adoptedKey->serials == serials)
+					return a_program.adoptedKey->key;
 			}
 			return a_program.functions.key(a_values);
 		}
@@ -444,6 +450,8 @@ namespace RenderGraph::Frame
 				RenderGraph::Fatal("frame declaration", fmt::format("client {} was refused by the frame anchors", a_client.id));
 			a_client.registered = true;
 			a_client.adoptPending = a_client.functions.adopted || a_client.functions.makeState;
+			const auto* values = DeclaredSnapshotOf(a_values.Snapshot());
+			a_client.registeredSerial = values ? values->Serial() : 0;
 			a_client.key = std::move(key);
 			logger::info("[ORG] frame declaration: client {} registered for the next revision", a_client.id);
 			return FrameAnchors::StageBuildNeed{ before | FrameAnchors::ClientSegments(a_client.id), FrameAnchors::ClientsSerial(),
@@ -1015,16 +1023,21 @@ namespace RenderGraph::Frame
 				if (const auto program = weak.lock(); program && program->adoptedValues.get() != adopted.get()) {
 					program->adoptedValues = adopted;
 					// A program declared after the adopted revision started may have no build of its values yet. It keeps the last.
-					if (const auto* found = FindProgram(*program, KeyAt(*program, inputs)))
+					auto key = KeyAt(*program, inputs);
+					if (const auto* found = FindProgram(*program, key)) {
 						program->adopted = *found;
+						program->adoptedKey = Detail::ProgramKeyAt{ program->dependencies.SerialsIn(*DeclaredSnapshotOf(adopted.get())), std::move(key) };
+					}
 				}
 			// A registration is the frame's once the adopted values give its key: the revision that carried them waited for its builds.
+			// The key is asked only of values as new as the registration's. Older ones cannot give it, and their programs may never have
+			// been built for the key function's state now: a program declared after them, or a plan that skips a file that did not build.
 			const Inputs values(adopted.get());
 			// Copied, since an adopted call may declare.
 			const auto clients = registry.clients;
 			for (const auto& weak : clients) {
 				const auto client = weak.lock();
-				if (!client || !client->adoptPending || !client->registered)
+				if (!client || !client->adoptPending || !client->registered || adopted->Serial() < client->registeredSerial)
 					continue;
 				const auto key = client->functions.key(values);
 				if (!key || !client->functions.equal(key.get(), client->key.get()))
