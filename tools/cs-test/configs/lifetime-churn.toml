@@ -1,7 +1,8 @@
 # Lifetime churn: engine objects released while DCLF may still keep geometry from them, with CS_DCLF_LIFETIME_CHECK on. The
 # check remembers every freed engine object (the NiRefObject::DeleteThis patch), and the "[DCLF] engine lifetimes" stats line
 # reports how often Engine::Lifetime refused a pointer and whether any refused pointer named a freed object. A refusal that
-# named a freed object is a use-after-free the accessors stopped. A crash here is one they missed.
+# named a freed object is a use-after-free the accessors stopped: expected for a frame or two after each rebuild, before the detach
+# reaches DCLF. The run fails when a freed object is still refused 10 s later (DCLF keeps it), and on a crash (a read they missed).
 # The churn: bandits placed at the player and their 3D rebuilt over and over (dclf:reset3d, Actor::DoReset3D) while they fight,
 # player weapon swaps, a killall and more rebuilds of the corpses, then a coc into Dragonsreach (the exterior's cells unload) and
 # back. Compose it with a mode: guest+lifetime-churn, native-vulkan+lifetime-churn, native-d3d12+lifetime-churn.
@@ -229,4 +230,4 @@ do = "exit"
 [expect]
 reach = "world-ready"
 shots = ["placed", "fight", "corpses", "interior", "back"]
-no_log = ["STALE ENGINE POINTERS REFUSED"]
+no_log = ["STALE ENGINE POINTERS KEPT"]

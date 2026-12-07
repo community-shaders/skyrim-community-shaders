@@ -5,7 +5,10 @@
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
 
+#include <chrono>
 #include <mutex>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace DCLF::Engine::Lifetime
@@ -34,9 +37,18 @@ namespace DCLF::Engine::Lifetime
 		std::string g_examples;
 		std::uint32_t g_exampleCount = 0;
 
+		// Geometries refused for a freed pointer since the last TakeCounts, and when each was first refused. A geometry refused again 10 s
+		// or more after its first refusal means DCLF keeps it stale, not just a frame or two between the engine's release and the detach
+		// reaching DCLF. Keyed by the geometry DCLF holds, which can't be reused while held: a freed address the engine hands to each new
+		// 3D's geometries (a rebuilt actor's shared bone) is not one stale object.
+		std::unordered_set<const void*> g_freedWindow;
+		std::unordered_map<const void*, std::chrono::steady_clock::time_point> g_freedFirst;
+		constexpr std::chrono::seconds kPersistent{ 10 };
+
 		void Example(const char* a_what, const RE::NiAVObject& a_geometry, const void* a_pointer)
 		{
 			const std::scoped_lock lock(g_examplesLock);
+			g_freedWindow.insert(&a_geometry);
 			if (g_exampleCount >= 8)
 				return;
 			++g_exampleCount;
@@ -133,6 +145,14 @@ namespace DCLF::Engine::Lifetime
 		const std::scoped_lock lock(g_examplesLock);
 		c.examples = std::exchange(g_examples, {});
 		g_exampleCount = 0;
+		const auto now = std::chrono::steady_clock::now();
+		std::erase_if(g_freedFirst, [&](const auto& a_entry) { return !g_freedWindow.contains(a_entry.first); });
+		for (const void* pointer : g_freedWindow) {
+			const auto [at, inserted] = g_freedFirst.try_emplace(pointer, now);
+			if (!inserted && now - at->second >= kPersistent)
+				++c.persistent;
+		}
+		g_freedWindow.clear();
 		return c;
 	}
 }

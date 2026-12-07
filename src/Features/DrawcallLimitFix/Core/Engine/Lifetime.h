@@ -111,9 +111,13 @@ namespace DCLF::Engine::Lifetime
 		std::uint64_t freedFadeNodes = 0;     // of those, ones that named a freed object
 		std::uint64_t unreadableSkins = 0;    // skinned geometries SkinBonesReadable refused
 		std::uint64_t freedSkins = 0;         // of those, ones whose first bone was a freed object
+		std::uint64_t persistent = 0;         // geometries refused for a freed pointer in this window and every window for 10 s or more
 		std::string examples;                 // the first refusals that named freed objects, with what named them
 	};
-	/** @brief The counts since the last call, then resets them. */
+	/**
+	 * @brief The counts since the last call, then resets them. A geometry counts as persistent when it was refused for a freed pointer
+	 * in each call's window for 10 s or more: DCLF kept it long after the release its detach should have followed.
+	 */
 	Counts TakeCounts();
 
 	/**
