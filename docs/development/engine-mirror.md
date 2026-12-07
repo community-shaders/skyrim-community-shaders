@@ -42,8 +42,8 @@ records should take its site to zero and delete it.
 
 Remaining sites, and why:
 
-- **Skin partition.** RaceMenu swaps a skin instance's partition pointer itself, with no engine writer to hook. Only partitions
-  `SkinPartitionWatch` saw copied are checked, for a few seconds after the copy.
+- **Skin partition.** RaceMenu swaps a skin instance's partition pointer itself, with no engine writer to hook. Only items holding
+  the source of a copy `SkinPartitionWatch` saw are checked, until a capture records the copy or the copy is freed.
 - **The sampler's live branches** (`FrameValues.cpp`): used only where there is no publication, such as on a runtime without
   the simulation lane, where the copy group's gate holds the engine instead.
 

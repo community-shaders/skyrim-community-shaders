@@ -2,6 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/SkinPartitionWatch.h"
 #include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
@@ -616,6 +617,7 @@ namespace DCLF::SceneCapture
 			r.skinRtti = const_cast<RE::NiSkinInstance*>(skin)->GetRTTI();
 			const auto* partition = skin->skinPartition.get();
 			r.skinPartition = partition;
+			SkinPartitionWatch::Captured(partition);
 			r.skinData = skin->skinData.get();
 			r.boneCount = skin->skinData ? skin->skinData->GetBoneCount() : 0u;
 			if (partition) {

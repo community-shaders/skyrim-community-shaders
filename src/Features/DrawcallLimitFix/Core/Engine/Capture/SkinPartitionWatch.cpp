@@ -3,53 +3,75 @@
 #include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
 
 #include <atomic>
-#include <chrono>
 #include <mutex>
 
 namespace DCLF::SkinPartitionWatch
 {
 	namespace
 	{
-		// skee stores the copy at once or at the next main loop tick, so a few frames would do. The margin covers a load's long frames.
-		constexpr auto kWatchFor = std::chrono::seconds(5);
-		// A slider drag makes many copies, so past this the oldest are dropped.
-		constexpr std::size_t kMaxWatched = 512;
-
 		struct Watched
 		{
-			const void* partition;
-			std::chrono::steady_clock::time_point until;
+			const void* copy;
+			// The partitions a plan may still hold for this copy's skin: the copy's source, and that source's own sources while it was
+			// a watched copy too.
+			std::vector<const void*> sources;
 		};
 		std::mutex mutex;
 		std::vector<Watched> watched;
 		std::atomic<std::uint32_t> watchedCount{ 0 };
 		std::atomic<std::uint64_t> copies{ 0 };
+		std::atomic<std::uint64_t> endedCaptured{ 0 };
+		std::atomic<std::uint64_t> endedFreed{ 0 };
 
-		void Note(const void* a_partition)
+		void Publish() { watchedCount.store(static_cast<std::uint32_t>(watched.size()), std::memory_order_relaxed); }
+
+		/** @brief Ends the watch on a_copy, if any. Under the lock. */
+		bool EndLocked(const void* a_copy)
 		{
-			const auto until = std::chrono::steady_clock::now() + kWatchFor;
+			const auto erased = std::erase_if(watched, [&](const Watched& a_entry) { return a_entry.copy == a_copy; });
+			if (erased)
+				Publish();
+			return erased != 0;
+		}
+
+		void Note(const void* a_source, const void* a_copy)
+		{
 			std::lock_guard lock(mutex);
 			copies.fetch_add(1, std::memory_order_relaxed);
-			for (auto& entry : watched)
-				if (entry.partition == a_partition) {
-					entry.until = until;
-					return;
-				}
-			if (watched.size() >= kMaxWatched)
-				watched.erase(watched.begin());
-			watched.push_back({ a_partition, until });
-			watchedCount.store(static_cast<std::uint32_t>(watched.size()), std::memory_order_relaxed);
+			Watched entry{ a_copy, { a_source } };
+			for (const auto& other : watched)
+				if (other.copy == a_source)
+					entry.sources.insert(entry.sources.end(), other.sources.begin(), other.sources.end());
+			// A new object at a freed copy's address: its watch ended with the free, so none is replaced here.
+			EndLocked(a_copy);
+			watched.push_back(std::move(entry));
+			Publish();
 		}
 
 		struct CreateDeepCopy
 		{
-			// Only the source is known here, the partition the plan holds. The copy is the caller's and is stored later.
+			// The source is the partition a plan holds. The copy, in a_out, is the caller's and is stored later.
 			static void thunk(RE::NiObject* a_this, RE::NiPointer<RE::NiObject>& a_out)
 			{
 				func(a_this, a_out);
 				static const REL::Relocation<const RE::NiRTTI*> partitionRtti{ RE::NiSkinPartition::Ni_RTTI };
-				if (a_this && a_this->GetRTTI() == partitionRtti.get())
-					Note(a_this);
+				if (a_this && a_out && a_this->GetRTTI() == partitionRtti.get())
+					Note(a_this, a_out.get());
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		struct Destroy
+		{
+			// The scalar deleting destructor. A watched copy freed before any capture recorded it was never stored, or was replaced.
+			static void* thunk(RE::NiSkinPartition* a_this, std::uint32_t a_flags)
+			{
+				if (Any()) {
+					std::lock_guard lock(mutex);
+					if (EndLocked(a_this))
+						endedFreed.fetch_add(1, std::memory_order_relaxed);
+				}
+				return func(a_this, a_flags);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -60,8 +82,9 @@ namespace DCLF::SkinPartitionWatch
 		// It chains, so no entry check.
 		stl::detour_thunk<CreateDeepCopy>(REL::RelocationID(68839, 70191));
 		HookSites::NoteDetour("NiObject::CreateDeepCopy (RaceMenu's skin partition copies)", CreateDeepCopy::func.address());
+		stl::write_vfunc<0x0, Destroy>(RE::VTABLE_NiSkinPartition[0]);
 		if (CreateDeepCopy::func.address())
-			logger::info("[DCLF] skin partition copies watched (NiObject::CreateDeepCopy): RaceMenu's morphs of still actors are drawn too");
+			logger::info("[DCLF] skin partition copies watched (NiObject::CreateDeepCopy, ~NiSkinPartition): RaceMenu's morphs of still actors are drawn too");
 	}
 
 	bool Any() { return watchedCount.load(std::memory_order_relaxed) != 0; }
@@ -69,16 +92,23 @@ namespace DCLF::SkinPartitionWatch
 	void Collect(std::vector<const void*>& a_out)
 	{
 		a_out.clear();
-		const auto now = std::chrono::steady_clock::now();
 		std::lock_guard lock(mutex);
-		std::erase_if(watched, [&](const Watched& a_entry) { return a_entry.until < now; });
-		watchedCount.store(static_cast<std::uint32_t>(watched.size()), std::memory_order_relaxed);
 		for (const auto& entry : watched)
-			a_out.push_back(entry.partition);
+			a_out.insert(a_out.end(), entry.sources.begin(), entry.sources.end());
+	}
+
+	void Captured(const void* a_partition)
+	{
+		if (!a_partition || !Any())
+			return;
+		std::lock_guard lock(mutex);
+		if (EndLocked(a_partition))
+			endedCaptured.fetch_add(1, std::memory_order_relaxed);
 	}
 
 	Counts GetCounts()
 	{
-		return { copies.load(std::memory_order_relaxed), watchedCount.load(std::memory_order_relaxed) };
+		return { copies.load(std::memory_order_relaxed), endedCaptured.load(std::memory_order_relaxed), endedFreed.load(std::memory_order_relaxed),
+			watchedCount.load(std::memory_order_relaxed) };
 	}
 }

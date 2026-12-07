@@ -178,7 +178,8 @@ namespace DCLF::Capture
 				section("render-thread growth", growth);
 				const auto skins = SkinPartitionWatch::GetCounts();
 				section("skin partition watch (RaceMenu's morph copies)",
-					{ fmt::format("copies since start {}, watched now {}", skins.copies, skins.watched) });
+					{ fmt::format("copies since start {} (watches ended by a capture of the copy {}, by its free {}), watched now {}", skins.copies, skins.captured,
+						skins.freed, skins.watched) });
 			} else
 				text += "\nDCLF is not installed: no frame state.\n";
 			WriteText(a_session, dir / "snapshot.txt", text, fmt::format("{}/snapshot.txt", a_label));

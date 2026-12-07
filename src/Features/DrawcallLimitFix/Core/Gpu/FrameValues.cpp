@@ -1880,7 +1880,8 @@ namespace DCLF
 			MarkRoot(r);
 		newMovers.clear();
 		newRoots.clear();
-		// RaceMenu may be replacing a skin partition. Every item holding it stays due for a few seconds so the palette sample sees the new one.
+		// RaceMenu may be replacing a skin partition. Every item holding a watched copy's source stays due until a capture records the copy
+		// or the copy is freed, so the palette sample sees the new one.
 		if (SkinPartitionWatch::Any()) {
 			SkinPartitionWatch::Collect(watchedList);
 			watchedPartitions.clear();
@@ -2643,8 +2644,8 @@ namespace DCLF
 		/**
 		 * @brief Captures a skin's geometry again when its skin instance holds a different partition than the plan.
 		 * RaceMenu body morphs swap NiSkinInstance::skinPartition directly with no engine writer, so no event names the change. Its
-		 * deep copy of the old partition is hooked (SkinPartitionWatch), so only an item holding a watched partition is read, and
-		 * only for the seconds after the copy. That read is counted.
+		 * deep copy of the old partition is hooked (SkinPartitionWatch), so only an item holding a watched copy's source is read, and
+		 * only until a capture records the copy or it is freed. That read is counted.
 		 */
 		void SkinPartitionMoved(const RE::BSGeometry& a_geometry, const void* a_planned)
 		{
