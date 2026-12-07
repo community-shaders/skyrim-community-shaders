@@ -66,6 +66,8 @@ namespace DCLF::Engine::LiveReads
 	{
 		ChainFacts,  // an object's owner and move keys (ScenePublish::ChainFactsOf)
 		OnChain,     // whether a node is on a geometry's chain (ScenePublish::OnChainOf)
+		Placement,   // a listed geometry's transform half with no actor, object or placement record (ScenePublish::PlacementOf)
+		OtherHalf,   // a row's other half (sun entry, fade node, forward sort) with no scene record (ScenePublish::ComposeNow)
 		kCount
 	};
 

@@ -1841,6 +1841,9 @@ namespace DCLF::WriterPublish
 				ScenePublish::PublishBounds(owner);
 			else if (object)
 				ScenePublish::PublishBounds(object);
+			// The update wrote the subtree's world transforms: the placements under it, whatever key they answer to.
+			if (object && !(owner && owner->GetFormType() == RE::FormType::ActorCharacter && owner->Get3D() == object))
+				ScenePublish::PublishPlacementsUnder(object);
 		}
 
 		/** NiAVObject::Update (SE 68900 / AE 70251) in CS_WRITER_OBSERVE: the census of who updates NPC roots, by return address. */

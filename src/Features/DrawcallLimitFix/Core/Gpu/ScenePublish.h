@@ -160,6 +160,8 @@ namespace DCLF::ScenePublish
 	* missing (or the records are not seeded at attaches).
 	*/
 	bool ComposeNow(const RE::BSGeometry& a_geometry, const void* a_listedRoot, bool a_layer, OtherHalf& a_out);
+	/** @brief For a logged miss: which of a_geometry's records ComposeNow lacks (its structure, geometry, listed root, property, fade node or alpha). */
+	std::string ExplainCompose(const void* a_geometry, const void* a_listedRoot);
 
 	/** @brief An object's chain as its last in-world attach or edit left it: CS's copy, read with no engine access. */
 	struct ChainFacts
@@ -258,9 +260,37 @@ namespace DCLF::ScenePublish
 
 	/**
 	* @brief Any thread, after a writer moved a_key (WriterPublish's actor and object publishes, on the writer's thread): the bounds of the
-	* watched nodes that answer to a_key (listed roots, fade and ordered nodes) are taken now.
+	* watched nodes that answer to a_key (listed roots, fade and ordered nodes) are taken now, and so are the placements of the in-world
+	* geometries whose move keys hold a_key.
 	*/
 	void PublishBounds(const void* a_key);
+
+	/**
+	* @brief Any thread, right after an update of a_node's subtree (NiAVObject::Update's POST, on the writer's thread): the placements of the
+	* watched geometries under a_node are taken now. An object attached under an actor (a held tool) moves with its update but answers to
+	* the actor's key only.
+	*/
+	void PublishPlacementsUnder(const void* a_node);
+
+	/** @brief An in-world geometry's transform half as its writers left it: what SampleListed reads with no actor or object record. */
+	struct Placement
+	{
+		float transform[28]{};           // BindlessPlacement's world, previousWorld and bound
+		bool previousTransform = false;  // false for a billboard leaf
+		bool moving = false;             // world differs from the previous world the draw uses
+		bool drawnIsWorld = false;       // the draw's previous world is the current one (LOD)
+	};
+
+	/** @brief Sets the transform half's sampler (FrameValues' SampleTransformPublished), once at its construction. */
+	using PlacementSampler = bool (*)(const RE::BSGeometry&, BindlessPlacement& a_row, bool& a_moving, bool& a_drawnIsWorld);
+	void SetPlacementSampler(PlacementSampler a_sample);
+
+	/**
+	* @brief Any thread: a_geometry's placement, taken in a write hook: seeded at its in-world attach and taken again whenever a writer
+	* publishes one of its move keys (PublishBounds). Read a second time with no publish between, it has settled: not moving, its previous
+	* world its world, as the engine's next update leaves it. Known, OutOfWorld (a detach took it out: it draws nothing), or Unknown.
+	*/
+	ChainState PlacementOf(const void* a_geometry, Placement& a_out);
 
 	/**
 	* @brief Any thread, at a child edit (DCLF's attach and detach events): a_child attached under a_parent (after the engine's attach) or

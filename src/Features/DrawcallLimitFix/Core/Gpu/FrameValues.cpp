@@ -332,6 +332,37 @@ namespace DCLF
 			return false;
 		}
 
+		/**
+		 * @brief The other half a row keeps when the scene family has no record of it: its last values (a_last, a_lastLayer), or for a new
+		 * row neutral ones: an unbounded sun entry, no fade node and no forward sort.
+		 */
+		void KeptOtherHalf(const BindlessPlacement* a_last, const BindlessPlacement* a_lastLayer, ScenePublish::OtherHalf& a_out)
+		{
+			if (a_last)
+				std::memcpy(a_out.half, a_last->sunEntry, sizeof(a_out.half));
+			else {
+				std::fill(std::begin(a_out.half), std::end(a_out.half), 0.0f);
+				a_out.half[3] = std::numeric_limits<float>::max();
+				a_out.half[7] = -1.0f;
+			}
+			if (a_lastLayer)
+				std::memcpy(a_out.layerFade, a_lastLayer->lodFadeNode, sizeof(a_out.layerFade));
+			else {
+				std::fill(std::begin(a_out.layerFade), std::end(a_out.layerFade), 0.0f);
+				a_out.layerFade[3] = -1.0f;
+			}
+		}
+
+		/** @brief A row with no scene record: a miss, unless a detach took its geometry out of the world (its plan names it a little longer). */
+		void NoteOtherHalfMissing(const RE::BSGeometry* a_geometry, const void* a_listedRoot, const char* a_where)
+		{
+			ScenePublish::ChainFacts facts;
+			if (ScenePublish::ChainFactsOf(a_geometry, facts) == ScenePublish::ChainState::OutOfWorld)
+				return;
+			Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::OtherHalf, a_geometry,
+				[&] { return Engine::LiveReads::Describe(a_geometry, a_where) + "; " + ScenePublish::ExplainCompose(a_geometry, a_listedRoot); });
+		}
+
 		/** @brief The row's other half from the scene family's record (free), and the layer's row from the row. */
 		void ApplyOtherHalf(const ScenePublish::OtherHalf& a_record, bool a_layer, BindlessPlacement& a_row, BindlessPlacement& a_layerRow)
 		{
@@ -382,6 +413,31 @@ namespace DCLF
 				StoreFadeNode(geometry, LayerPropertyOf(geometry), a_layer.lodFadeNode);
 			}
 			return a_previousTransform;
+		}
+
+		/**
+		 * @brief SampleItem for a class item whose rows its class writes (a particle system): the class places world, previous world and
+		 * bound from its own snapshot (FinishDeferred), so the transform half is never read. It starts from a_last, the slot's last row
+		 * (zeros for a new block, whose palette draws nothing until its first snapshot). The other half comes from the scene family's
+		 * record, or is read live without one.
+		 */
+		void SampleItemDeferred(const Plan::Item& a_item, const BindlessPlacement* a_last, BindlessPlacement& a_row, BindlessPlacement& a_layer,
+			const ScenePublish::OtherHalf* a_scene)
+		{
+			if (a_last)
+				a_row = *a_last;
+			else
+				a_row = {};
+			if (a_scene) {
+				ApplyOtherHalf(*a_scene, a_item.layerSlot != kNoObjectSlot, a_row, a_layer);
+				return;
+			}
+			const auto& geometry = *a_item.geometry;
+			SampleOtherHalf(geometry, a_item.listedRoot.get(), geometry.GetGeometryRuntimeData().shaderProperty.get(), a_row);
+			if (a_item.layerSlot != kNoObjectSlot) {
+				a_layer = a_row;
+				StoreFadeNode(geometry, LayerPropertyOf(geometry), a_layer.lodFadeNode);
+			}
 		}
 
 		/** @brief WriterPublish's sampler: what SampleListed reads of a mover, on the writer's thread. */
@@ -490,6 +546,7 @@ namespace DCLF
 			MakeRegistered();
 			WriterPublish::SetSampler(&SamplePublished);
 			WriterPublish::SetTransformSampler(&SampleTransformPublished);
+			ScenePublish::SetPlacementSampler(&SampleTransformPublished);
 		}
 
 		/** @brief A registered pool and its Pool, made with the built-in ones (the features' pools are all registered at install). */
@@ -2367,13 +2424,26 @@ namespace DCLF
 		const WriterPublish::ObjectRecord* object = !published && a_out.objects && !firstPerson && paletteClass == 0 ? a_out.objects->Find(item.geometry.get()) : nullptr;
 		// Free: the row's other half comes from the scene family's record (snapscene.md).
 		const ScenePublish::OtherHalf* scene = a_out.scene && !firstPerson ? a_out.scene->Find(item.geometry.get(), item.listedRoot.get()) : nullptr;
+		// Free: the transform half of a row no actor or object record carries.
+		ScenePublish::Placement placement;
+		std::optional<ScenePublish::ChainState> placementState;
 		// Free: a row the step has no entry for yet is composed from the records its attach seeded.
 		ScenePublish::OtherHalf composed;
-		if (!scene && a_out.scene && !firstPerson &&
+		// The scene family's records serve rows whether or not this job took a step (a job before the publication's first seal has none).
+		const bool sceneRecords = Simulation::Publication::Reads(Simulation::Publication::Family::Scene);
+		if (!scene && sceneRecords && !firstPerson &&
 			ScenePublish::ComposeNow(*item.geometry, item.listedRoot.get(), item.layerSlot != kNoObjectSlot, composed))
 			scene = &composed;
 		if (a_out.scene && !firstPerson)
 			ScenePublish::NoteRead(scene != nullptr, mover ? ScenePublish::ReadKind::Mover : ScenePublish::ReadKind::Written);
+		// Free, no record: the row keeps its last other half (a new row takes neutral values) and the miss is counted.
+		ScenePublish::OtherHalf keptHalf;
+		if (!scene && sceneRecords && !firstPerson) {
+			const bool lastLayer = continued && item.layerSlot != kNoObjectSlot && item.layerSlot < out.size();
+			KeptOtherHalf(continued ? &out[item.slot] : nullptr, lastLayer ? &out[item.layerSlot] : nullptr, keptHalf);
+			scene = &keptHalf;
+			NoteOtherHalfMissing(item.geometry.get(), item.listedRoot.get(), mover ? "mover's other half" : "written item's other half");
+		}
 		if (firstPerson)
 			row = out[item.slot];
 		else {
@@ -2386,6 +2456,20 @@ namespace DCLF
 			else if (object) {
 				previousTransform = SampleItemPublished(item, object->transform, object->previousTransform, row, layer, scene);
 				WriterPublish::NoteObjectRead();
+			} else if (classItem)
+				SampleItemDeferred(item, continued ? &out[item.slot] : nullptr, row, layer, scene);
+			else if (sceneRecords) {
+				// Free: the transform half from the scene family's placement, taken in the write hooks. With none, the row keeps its last
+				// transform (a new one stays empty and draws nothing) and the miss is counted.
+				placementState = ScenePublish::PlacementOf(item.geometry.get(), placement);
+				if (placementState == ScenePublish::ChainState::Known) {
+					previousTransform = SampleItemPublished(item, placement.transform, placement.previousTransform, row, layer, scene);
+				} else {
+					SampleItemDeferred(item, continued ? &out[item.slot] : nullptr, row, layer, scene);
+					if (placementState == ScenePublish::ChainState::Unknown)
+						Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Placement, item.geometry.get(),
+							[&] { return Engine::LiveReads::Describe(item.geometry.get(), mover ? "mover's placement" : "written item's placement"); });
+				}
 			} else
 				previousTransform = SampleItem(item, row, layer, scene);
 			// Observe mode: the live other half against the job's step.
@@ -2400,18 +2484,25 @@ namespace DCLF
 		// Native: the drawn rows take the previous transform the last render drew for the object, not the engine's previous update, so a
 		// repeated snapshot draws without motion and a render after skipped updates moves from what was really drawn. LOD keeps its current
 		// transform. The sampled row keeps the engine's, so settling works as in guest.
-		if (!published && !object)
+		// A class item's row is placed by its class, with no previous transform, so it has neither flag to read.
+		const bool readsLive = !published && !object && !firstPerson && !classItem && !placementState;
+		if (readsLive)
 			Engine::LiveReads::Note(Engine::LiveReads::Site::Moving);
+		const bool placed = placementState == ScenePublish::ChainState::Known;
 		const bool lodPrevious = published ? published->drawnIsWorld :
 		                         object    ? object->drawnIsWorld :
-		                                     &DrawnPreviousWorld(*item.geometry) == &item.geometry->world;
+		                         placed    ? placement.drawnIsWorld :
+		                         readsLive ? &DrawnPreviousWorld(*item.geometry) == &item.geometry->world :
+		                                     false;
 		const bool drawnPrevious = previousTransform && continued && a_out.native && !lodPrevious && !(GeometryPort::kMainPassRenderFlags & 0x10);
 		const auto mode = drawnPrevious ? kDrawnPrevious : kSampledPrevious;
 		// The record's clock times the row for the presentation blend. A row read live has none and draws its newest value.
 		const std::uint8_t clock = published && record ? RowClockOf(record->clock) : object ? RowClockOf(object->clock) : kNoClock;
 		const bool moving = published ? published->moving :
 		                    object    ? object->moving :
-		                                std::memcmp(&item.geometry->world, &DrawnPreviousWorld(*item.geometry), sizeof(RE::NiTransform)) != 0;
+		                    placed    ? placement.moving :
+		                    readsLive ? std::memcmp(&item.geometry->world, &DrawnPreviousWorld(*item.geometry), sizeof(RE::NiTransform)) != 0 :
+		                                false;
 		// Observe mode: the live row's transform half against the actor's or object's newest record, before the hidden root's radius.
 		if ((a_out.observe || a_out.observeObjects) && !firstPerson && paletteClass == 0) {
 			BindlessPlacement live;
@@ -2635,6 +2726,7 @@ namespace DCLF
 	void FrameValues::Impl::SampleRoots(const SampleOut& a_out, std::vector<std::vector<std::uint32_t>>& a_rootChanged)
 	{
 		auto& out = a_out.out;
+		const bool sceneRecords = Simulation::Publication::Reads(Simulation::Publication::Family::Scene);
 		::RenderGraph::Frame::SharedExecutor().ParallelFor("CS.DCLF.FrameValues.Roots", dueRoots.size(), 16, [&](std::size_t a_begin, std::size_t a_end) {
 			DCLF_ZONE("CS.DCLF.FrameValues.Roots");
 			for (std::size_t r = a_begin; r < a_end; ++r) {
@@ -2653,10 +2745,15 @@ namespace DCLF
 					const ScenePublish::OtherHalf* scene = a_out.scene ? a_out.scene->Find(dependent.geometry.get(), root.root.get()) : nullptr;
 					// Free: a dependent the step has no entry for yet is composed from the records its attach seeded.
 					ScenePublish::OtherHalf composed;
-					if (!scene && a_out.scene && ScenePublish::ComposeNow(*dependent.geometry, root.root.get(), dependent.layerSlot != kNoObjectSlot, composed))
+					if (!scene && sceneRecords && ScenePublish::ComposeNow(*dependent.geometry, root.root.get(), dependent.layerSlot != kNoObjectSlot, composed))
 						scene = &composed;
 					if (a_out.scene)
 						ScenePublish::NoteRead(scene != nullptr, ScenePublish::ReadKind::Root);
+					// Free, no record: the dependent's rows keep their values and the miss is counted.
+					if (!scene && sceneRecords && !a_out.observeScene) {
+						NoteOtherHalfMissing(dependent.geometry.get(), root.root.get(), "root dependent's other half");
+						continue;
+					}
 					if (!scene || a_out.observeScene)
 						readLive();
 					const float* entry = scene ? scene->half : liveEntry;

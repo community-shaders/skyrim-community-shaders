@@ -116,6 +116,7 @@ namespace DCLF::ScenePublish
 				std::uint64_t seq = 0;   // the newest write's order (0: none yet)
 				std::uint64_t kept = 0;  // the newest kept set that watched it
 				bool world = false;      // seeded at an in-world attach and not detached since: kept from a prune
+				std::uint32_t users = 0;  // in-world geometries that use it (a shared property or alpha): the world's while any does
 			};
 
 			/** @brief Makes the record exist. True when it is new. */
@@ -169,6 +170,35 @@ namespace DCLF::ScenePublish
 				const std::scoped_lock lock(shard.lock);
 				if (const auto it = shard.map.find(a_key); it != shard.map.end())
 					it->second.world = a_world;
+			}
+
+			/** @brief One more in-world geometry uses a_key (watched): it is the world's. */
+			void AddUser(const void* a_key)
+			{
+				if (!a_key)
+					return;
+				auto& shard = ShardOf(a_key);
+				const std::scoped_lock lock(shard.lock);
+				if (const auto it = shard.map.find(a_key); it != shard.map.end()) {
+					++it->second.users;
+					it->second.world = true;
+				}
+			}
+
+			/** @brief One in-world geometry less uses a_key. True when none does any more: it is no longer the world's. */
+			bool RemoveUser(const void* a_key)
+			{
+				if (!a_key)
+					return false;
+				auto& shard = ShardOf(a_key);
+				const std::scoped_lock lock(shard.lock);
+				const auto it = shard.map.find(a_key);
+				if (it == shard.map.end())
+					return false;
+				if (it->second.users && --it->second.users)
+					return false;
+				it->second.world = false;
+				return true;
 			}
 
 			/** @brief Drops a_key's record when no kept set watched it. True when it went. */
@@ -331,6 +361,66 @@ namespace DCLF::ScenePublish
 		ankerl::unordered_dense::map<const void*, ankerl::unordered_dense::set<const void*>> g_under;
 		ankerl::unordered_dense::map<const void*, std::vector<const void*>> g_sorted;  // ordered or fade node -> geometries with an ordinal under it
 		std::vector<const void*> g_structureDirty;
+		// move key -> watched geometries it names (StructureKeys), for the placements a writer's publish takes again. Under g_structureLock.
+		ankerl::unordered_dense::map<const void*, ankerl::unordered_dense::set<const void*>> g_placementKeys;
+
+		/** @brief The move keys a structure's writers publish under: the geometry, its references (or every node above it when it has none) and its ordered node. */
+		void StructureKeys(const void* a_geometry, const Structure& a_structure, std::vector<const void*>& a_out)
+		{
+			a_out.clear();
+			a_out.push_back(a_geometry);
+			a_out.insert(a_out.end(), a_structure.owners.begin(), a_structure.owners.end());
+			if (a_structure.owners.empty())
+				a_out.insert(a_out.end(), a_structure.chain.begin(), a_structure.chain.end());
+			if (a_structure.ordered)
+				a_out.push_back(a_structure.ordered);
+			std::ranges::sort(a_out);
+			a_out.erase(std::ranges::unique(a_out).begin(), a_out.end());
+		}
+
+		// ---- Placements: the in-world geometries' transform halves, taken in write hooks ----
+
+		struct PlacementEntry
+		{
+			Placement values;
+			bool read = false;  // read since its last take: a second read finds it settled
+		};
+		struct PlacementShard
+		{
+			std::mutex lock;
+			ankerl::unordered_dense::map<const void*, PlacementEntry> map;
+		};
+		std::array<PlacementShard, 32> g_placements;
+		std::atomic<PlacementSampler> g_placementSampler{ nullptr };
+		PlacementShard& PlacementShardOf(const void* a_geometry) { return g_placements[(reinterpret_cast<std::uintptr_t>(a_geometry) >> 5) % g_placements.size()]; }
+
+		/** @brief Takes a_geometry's placement now. In a write hook, with the geometry alive. a_seed makes the record; otherwise only a held one is taken. */
+		void TakePlacement(const RE::BSGeometry& a_geometry, bool a_seed)
+		{
+			const auto sample = g_placementSampler.load(std::memory_order_acquire);
+			if (!sample)
+				return;
+			auto& shard = PlacementShardOf(&a_geometry);
+			const std::scoped_lock lock(shard.lock);
+			auto it = shard.map.find(&a_geometry);
+			if (it == shard.map.end()) {
+				if (!a_seed)
+					return;
+				it = shard.map.try_emplace(&a_geometry).first;
+			}
+			BindlessPlacement row{};
+			auto& values = it->second.values;
+			values.previousTransform = sample(a_geometry, row, values.moving, values.drawnIsWorld);
+			std::memcpy(values.transform, &row, sizeof(values.transform));
+			it->second.read = false;
+		}
+
+		void DropPlacement(const void* a_geometry)
+		{
+			auto& shard = PlacementShardOf(a_geometry);
+			const std::scoped_lock lock(shard.lock);
+			shard.map.erase(a_geometry);
+		}
 
 		template <class Index>
 		void Unlink(Index& a_index, const void* a_node, const void* a_geometry)
@@ -347,6 +437,10 @@ namespace DCLF::ScenePublish
 
 		void UnlinkStructure(const void* a_geometry, const Structure& a_structure)
 		{
+			thread_local std::vector<const void*> t_keys;
+			StructureKeys(a_geometry, a_structure, t_keys);
+			for (const void* key : t_keys)
+				Unlink(g_placementKeys, key, a_geometry);
 			for (const void* node : a_structure.chain)
 				Unlink(g_under, node, a_geometry);
 			if (a_structure.ordered)
@@ -357,6 +451,10 @@ namespace DCLF::ScenePublish
 
 		void LinkStructure(const void* a_geometry, const Structure& a_structure)
 		{
+			thread_local std::vector<const void*> t_keys;
+			StructureKeys(a_geometry, a_structure, t_keys);
+			for (const void* key : t_keys)
+				g_placementKeys[key].insert(a_geometry);
 			for (const void* node : a_structure.chain)
 				g_under[node].insert(a_geometry);
 			if (a_structure.ordered)
@@ -450,6 +548,7 @@ namespace DCLF::ScenePublish
 			std::atomic<std::uint64_t> readRecord{ 0 }, readLive{ 0 };
 			// Free and observe: records seeded at in-world attaches, subtrees leaving the world, rows composed at their sample from them.
 			std::atomic<std::uint64_t> worldAttaches{ 0 }, worldGeometries{ 0 }, worldNs{ 0 }, worldMaxNs{ 0 }, worldLeaves{ 0 }, worldLeft{ 0 };
+			std::atomic<std::uint64_t> placementReads{ 0 };
 			std::atomic<std::uint64_t> composedNow{ 0 }, composedNowMissing{ 0 }, seedChecked{ 0 }, seedDiffer{ 0 }, setsFromRecords{ 0 }, keptUnseeded{ 0 };
 			std::array<std::atomic<std::uint64_t>, 3> readLiveBy{};  // by ReadKind
 			// Observe, by site and pass kind (lane pass, main-only pass).
@@ -1087,6 +1186,7 @@ namespace DCLF::ScenePublish
 				for (auto it = g_structures.begin(); it != g_structures.end();)
 					if (it->second.kept < a_version && !it->second.world && !a_live.contains(it->first)) {
 						UnlinkStructure(it->first, it->second);
+						DropPlacement(it->first);
 						EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(it->second.geometry)));
 						it = g_structures.erase(it);
 						++dropped;
@@ -2018,6 +2118,31 @@ namespace DCLF::ScenePublish
 			g_stats.setsFromRecords.fetch_add(1, std::memory_order_relaxed);
 	}
 
+	std::string ExplainCompose(const void* a_geometry, const void* a_listedRoot)
+	{
+		std::string out;
+		{
+			const std::shared_lock lock(g_structureLock);
+			const auto it = g_structures.find(a_geometry);
+			out += it == g_structures.end() ? "no structure" : fmt::format("structure (world {}, kept {})", it->second.world, it->second.kept);
+		}
+		GeometryValues geometry;
+		if (!Geometries().Get(a_geometry, geometry))
+			return out + ", no geometry record (watched " + (Geometries().Watched(a_geometry) ? "yes" : "no") + ")";
+		NodeValues root;
+		if (a_listedRoot && !Nodes().Get(a_listedRoot, root))
+			out += fmt::format(", no listed root record {:p}", a_listedRoot);
+		PropertyValues property;
+		if (geometry.property && !Properties().Get(geometry.property, property))
+			out += ", no property record";
+		else if (geometry.property && property.fadeNode && !Nodes().Get(property.fadeNode, root))  // lifetime-ok: CS's record, a key
+			out += fmt::format(", no fade node record {:p}", property.fadeNode);                     // lifetime-ok: CS's record, printed
+		AlphaValues alpha;
+		if (geometry.alpha && !Alphas().Get(geometry.alpha, alpha))
+			out += ", no alpha record";
+		return out;
+	}
+
 	bool ComposeNow(const RE::BSGeometry& a_geometry, const void* a_listedRoot, bool a_layer, OtherHalf& a_out)
 	{
 		if (!SeedsAtAttach())
@@ -2044,15 +2169,7 @@ namespace DCLF::ScenePublish
 				a_out.owner = structure.owners.empty() ? nullptr : structure.owners.front();
 				a_out.ownerType = structure.ownerType;
 				a_out.ownerID = structure.ownerID;
-				a_out.keys.clear();
-				a_out.keys.push_back(a_object);
-				a_out.keys.insert(a_out.keys.end(), structure.owners.begin(), structure.owners.end());
-				if (structure.owners.empty())
-					a_out.keys.insert(a_out.keys.end(), structure.chain.begin(), structure.chain.end());
-				if (structure.ordered)
-					a_out.keys.push_back(structure.ordered);
-				std::ranges::sort(a_out.keys);
-				a_out.keys.erase(std::ranges::unique(a_out.keys).begin(), a_out.keys.end());
+				StructureKeys(a_object, structure, a_out.keys);
 				return ChainState::Known;
 			}
 		}
@@ -2077,6 +2194,54 @@ namespace DCLF::ScenePublish
 		a_out.keys.assign(1, a_object);
 		if (left.owner)
 			a_out.keys.push_back(left.owner);
+		return ChainState::OutOfWorld;
+	}
+
+	void PublishPlacementsUnder(const void* a_node)
+	{
+		if (!a_node || !Publishing())
+			return;
+		const Engine::LiveReads::HookScope hook;
+		const std::shared_lock structures(g_structureLock);
+		const auto take = [&](const void* a_geometry) {
+			if (const auto at = g_structures.find(a_geometry); at != g_structures.end() && at->second.world && at->second.geometry)
+				TakePlacement(*at->second.geometry, false);
+		};
+		take(a_node);
+		if (const auto it = g_under.find(a_node); it != g_under.end())
+			for (const void* geometry : it->second)
+				take(geometry);
+	}
+
+	void SetPlacementSampler(PlacementSampler a_sample)
+	{
+		g_placementSampler.store(a_sample, std::memory_order_release);
+	}
+
+	ChainState PlacementOf(const void* a_geometry, Placement& a_out)
+	{
+		if (!a_geometry || !Publishing())
+			return ChainState::Unknown;
+		{
+			auto& shard = PlacementShardOf(a_geometry);
+			const std::scoped_lock lock(shard.lock);
+			if (const auto it = shard.map.find(a_geometry); it != shard.map.end()) {
+				auto& entry = it->second;
+				a_out = entry.values;
+				if (entry.read) {
+					// No writer moved it since the last read: the engine's next update copied world into its previous world.
+					a_out.moving = false;
+					if (a_out.previousTransform)
+						std::memcpy(a_out.transform + 12, a_out.transform, 12 * sizeof(float));
+				}
+				entry.read = true;
+				g_stats.placementReads.fetch_add(1, std::memory_order_relaxed);
+				return ChainState::Known;
+			}
+		}
+		if (!Left(a_geometry))
+			return ChainState::Unknown;
+		g_leftReads.fetch_add(1, std::memory_order_relaxed);
 		return ChainState::OutOfWorld;
 	}
 
@@ -2217,8 +2382,10 @@ namespace DCLF::ScenePublish
 			if (!(fields & (GeometryField::kProperty | GeometryField::kAlpha | GeometryField::kLayer)))
 				return;
 			const void* layer = geometry->Layer();
+			GeometryValues swappedOut;
 			const bool watched = Geometries().Write(geometry->key, seq, [&](GeometryValues& a_values) {
 				const GeometryValues before = a_values;
+				swappedOut = before;
 				if (fields & GeometryField::kProperty)
 					a_values.property = geometry->property;
 				if (fields & GeometryField::kAlpha)
@@ -2246,6 +2413,22 @@ namespace DCLF::ScenePublish
 			watch(geometry->property, false);
 			watch(layer, false);
 			watch(geometry->alpha, true);
+			// An in-world geometry's swap moves its use from the old property or alpha to the new one.
+			if (world) {
+				const auto move = [&](auto& a_records, const void* a_old, const void* a_new) {
+					if (a_old == a_new)
+						return;
+					a_records.AddUser(a_new);
+					if (a_records.RemoveUser(a_old))
+						a_records.DropUnkept(a_old);
+				};
+				if (fields & GeometryField::kProperty)
+					move(Properties(), swappedOut.property, geometry->property);
+				if (fields & GeometryField::kLayer)
+					move(Properties(), swappedOut.layer, layer);
+				if (fields & GeometryField::kAlpha)
+					move(Alphas(), swappedOut.alpha, geometry->alpha);
+			}
 		}
 	}
 
@@ -2510,6 +2693,15 @@ namespace DCLF::ScenePublish
 	{
 		if (!a_key || !Publishing())
 			return;
+		// A write hook: its reads are on the writer's thread.
+		const Engine::LiveReads::HookScope hook;
+		{
+			const std::shared_lock structures(g_structureLock);
+			if (const auto it = g_placementKeys.find(a_key); it != g_placementKeys.end())
+				for (const void* geometry : it->second)
+					if (const auto at = g_structures.find(geometry); at != g_structures.end() && at->second.world && at->second.geometry)
+						TakePlacement(*at->second.geometry, false);
+		}
 		std::shared_lock lock(g_boundLock);
 		const auto it = g_boundKeys.find(a_key);
 		if (it == g_boundKeys.end())
@@ -2584,6 +2776,7 @@ namespace DCLF::ScenePublish
 				const auto* alpha = data.alphaProperty.get();
 				const auto* layer = LayerPropertyOf(*geometry);
 				records.Watch(geometry, 0);
+				const bool wasWorld = records.IsWorld(geometry);
 				records.SetWorld(geometry, true);
 				const auto seq = NextSeq();
 				records.Write(geometry, seq, [&](GeometryValues& a_values) {
@@ -2593,6 +2786,12 @@ namespace DCLF::ScenePublish
 				WatchProperty(property, *geometry, 0, true);
 				WatchProperty(layer, *geometry, 0, true);
 				WatchAlpha(alpha, 0, true);
+				// Properties and alphas are shared between geometries (a model's copies): each stays the world's while one in-world geometry uses it.
+				if (!wasWorld) {
+					Properties().AddUser(property);
+					Properties().AddUser(layer);
+					Alphas().AddUser(alpha);
+				}
 				WatchNode(ListedRootOf(*geometry), 0, true);
 				auto& at = walked.emplace_back();
 				at.geometry = geometry;
@@ -2629,6 +2828,12 @@ namespace DCLF::ScenePublish
 				for (const auto& [node, nodeOrdinals] : ordinals)
 					ApplyOrdinals(node, nodeOrdinals);
 			}
+			{
+				// The attach is a write hook: the geometries' transform halves are taken now, and their writers' publishes take them again.
+				const Engine::LiveReads::HookScope hook;
+				for (const auto* geometry : geometries)
+					TakePlacement(*geometry, true);
+			}
 			Wake();
 			const auto ns = NowNs() - start;
 			g_stats.worldAttaches.fetch_add(1, std::memory_order_relaxed);
@@ -2660,21 +2865,20 @@ namespace DCLF::ScenePublish
 				left.push_back({ &a_object, { 0, owner, owner ? owner->GetFormType() : RE::FormType::None, owner ? owner->GetFormID() : 0 } });
 			});
 			NoteLeft(left);
-			std::vector<const void*> properties;
+			for (const void* geometry : geometries)
+				DropPlacement(geometry);
 			for (const void* geometry : geometries) {
 				GeometryValues values;
-				if (Geometries().Get(geometry, values))
-					for (const void* key : { values.property, values.layer, values.alpha })
-						if (key)
-							properties.push_back(key);
+				// A shared property or alpha goes only when no in-world geometry uses it any more.
+				if (Geometries().IsWorld(geometry) && Geometries().Get(geometry, values)) {
+					for (const void* key : { values.property, values.layer })
+						if (Properties().RemoveUser(key))
+							Properties().DropUnkept(key);
+					if (Alphas().RemoveUser(values.alpha))
+						Alphas().DropUnkept(values.alpha);
+				}
 				Geometries().SetWorld(geometry, false);
 				Geometries().DropUnkept(geometry);
-			}
-			for (const void* key : properties) {
-				Properties().SetWorld(key, false);
-				Properties().DropUnkept(key);
-				Alphas().SetWorld(key, false);
-				Alphas().DropUnkept(key);
 			}
 			std::vector<RE::NiPointer<RE::NiRefObject>> released;
 			{
@@ -2777,6 +2981,11 @@ namespace DCLF::ScenePublish
 			RekeyLightsUnder(a_child);
 		}
 		const bool seeds = SeedsAtAttach();
+		// BSParticleSystemManager's AttachChild sets no parent, so a master particle system it takes looks out of the world at its attach.
+		// It is drawn as the world's, and its detach from the manager is seen in the world (LeaveWorld), so its attach seeds like one.
+		static const REL::Relocation<const RE::NiRTTI*> managerRtti{ RE::BSParticleSystemManager::Ni_RTTI };
+		if (a_attached && !a_inWorld && a_parent && const_cast<RE::NiAVObject*>(a_parent)->GetRTTI() == managerRtti.get())
+			a_inWorld = true;
 		// A subtree leaving the world: its records may go at the next prune unless a kept set reads them.
 		if (seeds && !a_attached && a_inWorld)
 			LeaveWorld(*a_child);
@@ -2990,6 +3199,12 @@ namespace DCLF::ScenePublish
 		out += fmt::format("; lights: {} tracked, {} forgotten, {} swept, {} refreshed, {} keyed again, {} hidden updates, {} tables, {} in the last",
 			load(g_lights.tracked), load(g_lights.forgotten), load(g_lights.swept), load(g_lights.refreshed), load(g_lights.rekeyed), load(g_lights.hidden),
 			load(g_lights.tables), load(g_lights.sealed));
+		std::size_t placements = 0;
+		for (auto& shard : g_placements) {
+			const std::scoped_lock lock(shard.lock);
+			placements += shard.map.size();
+		}
+		out += fmt::format("; {} placements held, {} read", placements, g_stats.placementReads.load(std::memory_order_relaxed));
 		out += "; " + Engine::LiveReads::Line() + fmt::format(" ({} chain reads of objects out of the world)", g_leftReads.load(std::memory_order_relaxed));
 		out += fmt::format("; particles jobs {} ({} keys published at their end), {} watched root updates", g_particleJobs.load(std::memory_order_relaxed),
 			g_particleKeysPublished.load(std::memory_order_relaxed), g_rootUpdates.load(std::memory_order_relaxed));

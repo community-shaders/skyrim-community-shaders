@@ -28,7 +28,7 @@ namespace DCLF::Engine::LiveReads
 		std::array<LiveReadShard, kLiveReadShards> g_liveReadShards;
 
 		constexpr std::size_t kMissSites = static_cast<std::size_t>(Miss::kCount);
-		constexpr std::array<const char*, kMissSites> kMissNames{ "chain facts", "on chain" };
+		constexpr std::array<const char*, kMissSites> kMissNames{ "chain facts", "on chain", "placement", "other half" };
 		std::array<std::atomic<std::uint64_t>, kMissSites> g_misses{};
 
 		thread_local std::uint32_t t_liveReadHookDepth = 0;
