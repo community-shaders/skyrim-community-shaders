@@ -5,7 +5,6 @@
 #include "TruePBR.h"
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
 #include "Utils/VersionedRelocation.h"
-#include "Utils/WorldCamera.h"
 
 #define I18N_KEY_PREFIX "feature.grass_optimizations."
 
@@ -330,8 +329,8 @@ void GrassOptimizations::DrawBucket(GrassBucket& b)
 
 	auto& shadowState = globals::game::shadowState->GetRuntimeData();
 	static REL::Relocation<void (*)(uint32_t)> SetDirtyStates{ REL::RelocationID(75580, 77386) };
-	if (shadowState.topology != D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) {
-		shadowState.topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+	if (shadowState.topology != REX::W32::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) {
+		shadowState.topology = REX::W32::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 		shadowState.stateUpdateFlags.set(RE::BSGraphics::ShaderFlags::DIRTY_PRIMITIVE_TOPO);
 	}
 
@@ -543,7 +542,7 @@ void GrassOptimizations::Hooks::NiNode_OnVisible::thunk(RE::NiNode* This, RE::Ni
 		return;
 
 	// Prefer the main view, with a fallback when it stops visiting the grass root.
-	const auto frame = globals::game::graphicsState->frameCount;
+	const auto frame = globals::state->frameCount;
 	const bool mainView = process->camera && process->camera == RE::Main::WorldRootCamera();
 	if (mainView)
 		mainViewVisitFrame.store(frame, std::memory_order_relaxed);
@@ -562,27 +561,45 @@ void GrassOptimizations::Hooks::BSGrassShader_SetupGeometry::thunk(RE::BSShader*
 {
 	auto& self = globals::features::grassOptimizations;
 
-	// Cull with main-camera PerFrame data so shadows cannot change occlusion or fades. When no PerFrame
-	// has matched the main camera for a few frames, cull from its camera-table entry instead.
-	const auto frame = globals::game::graphicsState->frameCount;
+	auto* graphicsState = globals::game::graphicsState;
+	const auto frame = globals::state->frameCount;
 	if (self.lastFrame != frame) {
 		const auto* cam = RE::Main::WorldRootCamera();
-		Util::WorldCameraData worldCamera{};
-		const bool hasWorldCamera = cam && Util::GetWorldCameraData(worldCamera);
 
-		// PerFrame receives the camera table's posAdjust, which can differ from the camera's world translation.
-		const bool mainCamera = !cam || IsMainCameraPerFrame(hasWorldCamera ? worldCamera.posAdjust : cam->world.translate);
-		if (mainCamera)
+		constexpr uint32_t mainDepthRenderFlags = 0x21;
+		const bool mainDepth = flags == mainDepthRenderFlags &&
+		                       globals::game::shadowState->GetRuntimeData().depthStencil == RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN;
+
+		const bool mainPass = mainDepth || globals::state->inWorld;
+		if (mainPass) {
+			// Use the camera selected for this draw with its matching PerFrame data.
+			if (const auto* accumulator = *globals::game::currentAccumulator.get(); accumulator && accumulator->camera)
+				cam = accumulator->camera;
+		}
+
+		RE::BSGraphics::CameraStateData* worldCamera = nullptr;
+		if (!mainPass && cam) {
+			worldCamera = graphicsState->FindCameraDataCache(cam, true);
+			if (!worldCamera)
+				worldCamera = graphicsState->FindCameraDataCache(cam, false);
+		}
+
+		const auto* worldEye = worldCamera ? worldCamera->GetPosAdjust() : nullptr;
+		const bool usePerFrame = mainPass || !cam || IsMainCameraPerFrame(worldEye ? *worldEye : cam->world.translate);
+
+		if (usePerFrame) {
 			self.mainCameraFrame = frame;
-
-		if (mainCamera) {
 			const auto& frameBuffer = globals::game::frameBufferCached;
 			const auto& posAdjust = frameBuffer.GetCameraPosAdjust();
+
 			self.UpdateGrass(cam, { { posAdjust.x, posAdjust.y, posAdjust.z }, frameBuffer.GetCameraViewProj() });
 			self.lastFrame = frame;
-		} else if (hasWorldCamera && frame - self.mainCameraFrame > 2) {
-			self.UpdateGrass(cam, { worldCamera.posAdjust, worldCamera.viewProj });
-			self.lastFrame = frame;
+		} else if (worldEye && frame - self.mainCameraFrame > 2) {
+			if (const auto* view = worldCamera->GetViewData()) {
+				// PerFrame stores ViewData's view-projection matrix transposed.
+				self.UpdateGrass(cam, { *worldEye, view->viewProjMat.Transpose() });
+				self.lastFrame = frame;
+			}
 		}
 	}
 

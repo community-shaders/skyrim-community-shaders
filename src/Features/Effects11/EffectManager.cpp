@@ -30,14 +30,18 @@ namespace
 	/** @brief The target ImageSpaceEffectHDR::Render last wrote adapted luminance to, replaying its downsample walk. */
 	std::optional<RE::RENDER_TARGET> GetEngineAdaptedLuminanceTarget()
 	{
-		// CommonLib's GetSingleton() wrongly dereferences this global: the manager is stored inline, not behind a pointer
+		// The render target manager is stored inline at this relocation.
 		static REL::Relocation<RE::BSGraphics::RenderTargetManager*> renderTargetManager{ REL::RelocationID(524970, 411451) };
 		static REL::Relocation<int32_t*> luminanceSwap{ REL::RelocationID(528109, 415054) };
 		static const auto* multipleReferences = RE::GetINISetting("bUseMultipleLuminanceReferences:Display");
 
 		// Render walks down from kHDR_DOWNSAMPLE0 in quarter steps until it reaches finalSize
 		const uint32_t finalSize = multipleReferences && multipleReferences->GetBool() ? 2 : 1;
+#if defined(SKYRIM_CROSS_VR) || defined(ENABLE_SKYRIM_AE)
+		const auto& source = renderTargetManager->GetRenderTargetProperties(RE::RENDER_TARGETS::kHDR_DOWNSAMPLE0);
+#else
 		const auto& source = renderTargetManager->renderTargetData[RE::RENDER_TARGETS::kHDR_DOWNSAMPLE0];
+#endif
 		uint32_t width = source.width;
 		uint32_t height = source.height;
 		int32_t target = RE::RENDER_TARGETS::kHDR_DOWNSAMPLE0;
@@ -484,7 +488,7 @@ bool EffectManager::ExecuteEffects(RE::BSGraphics::RenderTargetData& a_input, RE
 	// Effects sample kMAIN as TextureOriginal, so mirror any other input into it
 	auto& textureOriginal = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 	if (&a_input != &textureOriginal && a_input.SRV && textureOriginal.RTV)
-		CopyToTarget(a_input.texture, a_input.SRV, textureOriginal.texture, textureOriginal.RTV);
+		CopyToTarget(REX::W32::AsReal(a_input.texture), REX::W32::AsReal(a_input.SRV), REX::W32::AsReal(textureOriginal.texture), REX::W32::AsReal(textureOriginal.RTV));
 
 	// Set our render state
 	context->RSSetState(rasterizerState.get());
@@ -499,7 +503,7 @@ bool EffectManager::ExecuteEffects(RE::BSGraphics::RenderTargetData& a_input, RE
 	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 
 	globals::profiler->BeginPass("Effects11::ColorCorrection");
-	ApplyColorCorrection(textureOriginal.UAV);
+	ApplyColorCorrection(REX::W32::AsReal(textureOriginal.UAV));
 	globals::profiler->EndPass();
 
 	auto& textureManager = TextureManager::GetSingleton();
@@ -507,7 +511,7 @@ bool EffectManager::ExecuteEffects(RE::BSGraphics::RenderTargetData& a_input, RE
 	ExecuteEffect(enbDepthOfField, ids.useDepthOfField);
 
 	if (WillEffectRun(enbBloom, ids.useBloom) || WillEffectRun(enbLens, ids.useLens) || WillEffectRun(enbAdaptation, ids.useAdaptation))
-		textureManager.UpdateDownsampledTexture(textureOriginal.SRV);
+		textureManager.UpdateDownsampledTexture(REX::W32::AsReal(textureOriginal.SRV));
 
 	ExecuteEffect(enbBloom, ids.useBloom);
 	ExecuteEffect(enbLens, ids.useLens);
@@ -523,7 +527,7 @@ bool EffectManager::ExecuteEffects(RE::BSGraphics::RenderTargetData& a_input, RE
 	bool wroteOutput = false;
 	if (textureSDRTemp && a_output.RTV) {
 		globals::profiler->BeginPass("Effects11::CopyToOutput");
-		wroteOutput = CopyTexture(textureSDRTemp->srv.get(), a_output.RTV);
+		wroteOutput = CopyTexture(textureSDRTemp->srv.get(), REX::W32::AsReal(a_output.RTV));
 		globals::profiler->EndPass();
 	}
 
@@ -1017,8 +1021,8 @@ void EffectManager::PublishAdaptedLuminance(ID3D11ShaderResourceView* a_adaptati
 	if (!luminance.RTV)
 		return;
 
-	if (!a_adaptation || !broadcastPixelShader || !CopyTexture(a_adaptation, luminance.RTV, false, broadcastPixelShader.get()))
-		globals::d3d::context->ClearRenderTargetView(luminance.RTV, kNeutralLuminance);
+	if (!a_adaptation || !broadcastPixelShader || !CopyTexture(a_adaptation, REX::W32::AsReal(luminance.RTV), false, broadcastPixelShader.get()))
+		globals::d3d::context->ClearRenderTargetView(REX::W32::AsReal(luminance.RTV), kNeutralLuminance);
 
 	// Same fields the engine sets when it acquires a render target into an ImageSpaceTexture
 	if (luminanceHistory->renderTarget != target) {
@@ -1036,7 +1040,7 @@ void EffectManager::UpdateCommonVariablesForEffect(Effect& effect)
 	auto renderer = globals::game::renderer;
 
 	effect.SetShaderResourceVariable("TextureDepth",
-		renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV);
+		REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV));
 
 	static const std::string renderTargets[] = {
 		"RenderTargetRGBA32", "RenderTargetRGBA64", "RenderTargetRGBA64F",

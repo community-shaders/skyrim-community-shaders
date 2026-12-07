@@ -40,7 +40,7 @@ bool GrassMeshLibrary::CreateDrawResources(GrassDrawResources& asset, RE::BSMult
 
 	auto* property = static_cast<RE::BSGrassShaderProperty*>(geometry.shaderProperty.get());
 	property->SetMaterial(asset.material.get(), false);
-	property->wavePeriod = asset.key.draw.wavePeriod;
+	property->GetGrassRuntimeData().wavePeriod = asset.key.draw.wavePeriod;
 
 	if (asset.key.draw.uniformScale)
 		property->flags.set(RE::BSShaderProperty::EShaderPropertyFlag::kUniformScale);
@@ -105,7 +105,7 @@ ID3D11ShaderResourceView* GrassMeshLibrary::GetTextureClassification(RE::NiSourc
 
 	auto& entry = found->second;
 	auto* rt = tex ? tex->rendererTexture : nullptr;
-	auto* resourceView = rt ? rt->resourceView : nullptr;
+	auto* resourceView = rt ? REX::W32::AsReal(rt->resourceView) : nullptr;
 	if (entry.normalLength && entry.resourceView == resourceView) {
 		return entry.normalLength->srv.get();
 	}
