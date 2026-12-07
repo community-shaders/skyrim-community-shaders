@@ -2759,6 +2759,18 @@ namespace DCLF::ScenePublish
 		Properties().TouchWorld(a_property, [&](PropertyValues& a_values) { a_values.shading = ReadLightingShadingInputs(*lighting); });
 	}
 
+	ChainState BoundOf(const void* a_node, float (&a_out)[4])
+	{
+		if (!a_node || !Publishing())
+			return ChainState::Unknown;
+		NodeValues values;
+		if (Nodes().Get(a_node, values) && values.bound[3] >= 0.0f) {
+			std::copy(std::begin(values.bound), std::end(values.bound), a_out);
+			return ChainState::Known;
+		}
+		return Left(a_node) ? ChainState::OutOfWorld : ChainState::Unknown;
+	}
+
 	void PublishSkyColour(const RE::NiColor* a_colour)
 	{
 		if (!a_colour)

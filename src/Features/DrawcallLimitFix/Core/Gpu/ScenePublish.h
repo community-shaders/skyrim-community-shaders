@@ -310,6 +310,12 @@ namespace DCLF::ScenePublish
 	*/
 	void PublishShading(const RE::BSShaderProperty* a_property);
 
+	/**
+	* @brief Any thread: a watched node's world bound (centre, radius), taken at its watch and at each writer's publish (PublishBounds).
+	* Known; OutOfWorld when there is none and the node left the world, so it draws nothing; or Unknown.
+	*/
+	ChainState BoundOf(const void* a_node, float (&a_out)[4]);
+
 	/** @brief In Sky::SetColor's hook: a_colour, which emissive colours may point at, now holds its value. */
 	void PublishSkyColour(const RE::NiColor* a_colour);
 

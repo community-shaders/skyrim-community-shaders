@@ -6,7 +6,10 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameValuePools.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
+#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "Simulation/Publication.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
@@ -69,17 +72,33 @@ namespace DCLF::Features::Fades
 			const std::size_t chunks = (roots + kGrain - 1) / kGrain;
 			if (boundChunkMarks.size() < chunks)
 				boundChunkMarks.resize(chunks);
+			// Free: the bounds come from the scene family's node records, taken by the writers' publishes.
+			const bool records = Simulation::Publication::Reads(Simulation::Publication::Family::Scene);
 			::RenderGraph::Frame::SharedExecutor().ParallelFor("CS.DCLF.FrameValues.FadeRootBounds", roots, kGrain, [&](std::size_t a_begin, std::size_t a_end) {
 				auto& marks = boundChunkMarks[a_begin / kGrain];
 				marks.clear();
 				for (std::size_t r = a_begin; r < a_end; ++r) {
 					FadeRootBound row{};
 					if (const auto* node = static_cast<const RE::NiAVObject*>(list.NodeOf(static_cast<std::uint32_t>(r)))) {
-						const auto& bound = node->worldBound;
-						row.centre[0] = bound.center.x;
-						row.centre[1] = bound.center.y;
-						row.centre[2] = bound.center.z;
-						row.radius = bound.radius;
+						if (records) {
+							float bound[4];
+							const auto state = ScenePublish::BoundOf(node, bound);
+							// Without a record the row keeps its values: out of the world it draws nothing; otherwise the miss is counted.
+							if (state != ScenePublish::ChainState::Known) {
+								if (state == ScenePublish::ChainState::Unknown)
+									Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Bound, node,
+										[&] { return Engine::LiveReads::Describe(node, "fade root"); });
+								continue;
+							}
+							std::copy(std::begin(bound), std::begin(bound) + 3, row.centre);
+							row.radius = bound[3];
+						} else {
+							const auto& bound = node->worldBound;
+							row.centre[0] = bound.center.x;
+							row.centre[1] = bound.center.y;
+							row.centre[2] = bound.center.z;
+							row.radius = bound.radius;
+						}
 						row.generation = list.rows[r].generation;
 					}
 					if (std::memcmp(&out[r], &row, sizeof(row)) != 0) {

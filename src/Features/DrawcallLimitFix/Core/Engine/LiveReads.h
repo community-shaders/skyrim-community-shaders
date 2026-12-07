@@ -69,6 +69,7 @@ namespace DCLF::Engine::LiveReads
 		OtherHalf,   // a row's other half (sun entry, fade node, forward sort) with no scene record (ScenePublish::ComposeNow)
 		Palette,     // a skin's palette with no actor record and no placement palette of its size (ScenePublish::Placement::palette)
 		Shading,     // a Lighting property's shading inputs with no scene record (ScenePublish::ShadingOf)
+		Bound,       // a fade root's world bound with no node record (ScenePublish::BoundOf)
 		kCount
 	};
 
