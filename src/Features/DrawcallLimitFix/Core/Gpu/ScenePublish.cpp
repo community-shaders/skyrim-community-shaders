@@ -378,7 +378,7 @@ namespace DCLF::ScenePublish
 		{
 			std::atomic<std::uint64_t> keptSets{ 0 }, entries{ 0 }, duplicates{ 0 }, keptNs{ 0 }, keptMaxNs{ 0 }, seeded{ 0 };
 			std::atomic<std::uint64_t> seals{ 0 }, sealNs{ 0 }, sealMaxNs{ 0 }, sealComposed{ 0 }, installs{ 0 }, installNs{ 0 }, installMaxNs{ 0 }, installComposed{ 0 }, sealLightsNs{ 0 }, sealDirtyNs{ 0 };
-			std::atomic<std::uint64_t> sealObserveNs{ 0 }, sealComposeNs{ 0 }, sealCopyNs{ 0 }, sealWaitNs{ 0 }, sealWaitMaxNs{ 0 }, sealInstalls{ 0 }, sealSeeds{ 0 }, sealSeedNs{ 0 }, takeWaitNs{ 0 }, takeWaitMaxNs{ 0 };
+			std::atomic<std::uint64_t> sealObserveNs{ 0 }, sealComposeNs{ 0 }, sealCopyNs{ 0 }, sealWaitNs{ 0 }, sealWaitMaxNs{ 0 }, sealInstalls{ 0 }, takeWaitNs{ 0 }, takeWaitMaxNs{ 0 };
 			std::atomic<std::uint64_t> composerPasses{ 0 }, composerNs{ 0 }, composerMaxNs{ 0 }, composerComposed{ 0 }, composerInstalls{ 0 }, composerInstallNs{ 0 };
 			std::atomic<std::uint64_t> tablesMade{ 0 }, changed{ 0 }, missing{ 0 }, pruned{ 0 };
 			std::atomic<std::uint64_t> mainEntries{ 0 }, takes{ 0 }, takeNs{ 0 }, takeComposed{ 0 }, mainTables{ 0 }, mainChanged{ 0 };
@@ -387,7 +387,7 @@ namespace DCLF::ScenePublish
 			std::atomic<std::uint64_t> readRecord{ 0 }, readLive{ 0 };
 			// Free and observe: records seeded at in-world attaches, subtrees leaving the world, rows composed at their sample from them.
 			std::atomic<std::uint64_t> worldAttaches{ 0 }, worldGeometries{ 0 }, worldNs{ 0 }, worldMaxNs{ 0 }, worldLeaves{ 0 }, worldLeft{ 0 };
-			std::atomic<std::uint64_t> composedNow{ 0 }, composedNowMissing{ 0 }, seedChecked{ 0 }, seedDiffer{ 0 }, setsFromRecords{ 0 }, sealSeedSkipped{ 0 };
+			std::atomic<std::uint64_t> composedNow{ 0 }, composedNowMissing{ 0 }, seedChecked{ 0 }, seedDiffer{ 0 }, setsFromRecords{ 0 }, keptUnseeded{ 0 };
 			std::array<std::atomic<std::uint64_t>, 3> readLiveBy{};  // by ReadKind
 			// Observe, by site and pass kind (lane pass, main-only pass).
 			std::array<std::array<std::atomic<std::uint64_t>, 2>, 2> checked{}, noRecord{}, mismatched{};
@@ -652,25 +652,21 @@ namespace DCLF::ScenePublish
 			Structure structure;
 		};
 
-		/** @brief Links a_walked and applies the ordinals under a_sortNodes (computed outside the lock). Returns the sort nodes' count. */
-		void LinkWalked(std::vector<Walked>& a_walked, const std::vector<std::pair<const void*, Ordinals>>& a_ordinals, std::uint64_t a_kept, bool a_replace)
+		/**
+		* @brief Links a_walked (an edit's walks, made outside the lock) in place of the structures they replace, their kept version and
+		* world mark carried, and applies the ordinals under the sort nodes.
+		*/
+		void LinkWalked(std::vector<Walked>& a_walked, const std::vector<std::pair<const void*, Ordinals>>& a_ordinals)
 		{
 			{
 				const std::unique_lock lock(g_structureLock);
 				for (auto& walked : a_walked) {
-					// A carried geometry whose structure a prune took meanwhile has no walk here: the next set seeds it.
-					if (!walked.structure.geometry && !g_structures.contains(walked.geometry))
-						continue;
 					auto [it, added] = g_structures.try_emplace(walked.geometry);
 					if (!added) {
-						it->second.kept = (std::max)(it->second.kept, a_kept);
-						if (!a_replace)
-							continue;
 						UnlinkStructure(walked.geometry, it->second);
 						walked.structure.kept = it->second.kept;
 						walked.structure.world |= it->second.world;
-					} else
-						walked.structure.kept = a_kept;
+					}
 					it->second = std::move(walked.structure);
 					LinkStructure(walked.geometry, it->second);
 					g_structureDirty.push_back(walked.geometry);
@@ -852,7 +848,7 @@ namespace DCLF::ScenePublish
 			static auto* slot = new std::atomic<std::shared_ptr<const Kept>>();
 			return *slot;
 		}
-		// The sampling job's last kept set: SeedKept seeds what it did not hold.
+		// The sampling job's last kept set: SeedKept adopts records for what it did not hold.
 		std::shared_ptr<const Kept>& SeededSet()
 		{
 			static auto* kept = new std::shared_ptr<const Kept>();
@@ -1234,7 +1230,7 @@ namespace DCLF::ScenePublish
 				current = state.kept;
 			}
 			std::size_t composedCount = 0;
-			if (kept && kept != current && !kept->seedAtSeal) {
+			if (kept && kept != current) {
 				Install(std::move(kept), keys, false);
 				g_stats.composerInstalls.fetch_add(1, std::memory_order_relaxed);
 			} else if (current && !keys.empty()) {
@@ -1582,103 +1578,6 @@ namespace DCLF::ScenePublish
 		}
 
 		/**
-		* @brief Seeds the records of a_kept's entries that a_previous did not hold (their properties, alpha, fade nodes, listed roots, structure
-		* and the keys their writers publish bounds under), read from the engine now. a_parallel spreads the walks over the workers. Returns
-		* the entries seeded.
-		*/
-		std::uint32_t Seed(const Kept& a_kept, const Kept* a_previous, bool a_parallel)
-		{
-			const auto version = a_kept.version;
-			std::uint32_t seeded = 0;
-			// The geometries new to the set, each once.
-			std::vector<const RE::BSGeometry*> fresh;
-			for (const auto& entry : a_kept.entries) {
-				if (!entry.geometry)
-					continue;
-				if (a_previous && a_previous->at.contains(EntryKey{ entry.geometry.get(), entry.listedRoot.get() }))
-					continue;
-				++seeded;
-				WatchNode(entry.listedRoot.get(), version);
-				fresh.push_back(entry.geometry.get());
-			}
-			std::ranges::sort(fresh);
-			fresh.erase(std::ranges::unique(fresh).begin(), fresh.end());
-			const auto forEach = [&](std::size_t a_count, auto&& a_run) {
-				if (a_parallel && a_count > 32)
-					RenderGraph::Frame::SharedExecutor().ParallelFor("CS.SimPub.Seed", a_count, 16, [&](std::size_t a_begin, std::size_t a_end) {
-						for (std::size_t i = a_begin; i < a_end; ++i)
-							a_run(i);
-					});
-				else
-					for (std::size_t i = 0; i < a_count; ++i)
-						a_run(i);
-			};
-			forEach(fresh.size(), [&](std::size_t i) {
-				const auto* geometry = fresh[i];
-				const auto& data = geometry->GetGeometryRuntimeData();
-				const auto* property = data.shaderProperty.get();
-				const auto* alpha = data.alphaProperty.get();
-				const auto* layer = LayerPropertyOf(*geometry);
-				auto& geometries = Geometries();
-				geometries.Watch(geometry, version);
-				const auto seq = NextSeq();
-				geometries.Write(geometry, seq, [&](GeometryValues& a_values) {
-					a_values = { property, alpha, layer };
-					return true;
-				});
-				WatchProperty(property, *geometry, version);
-				WatchProperty(layer, *geometry, version);
-				WatchAlpha(alpha, version);
-			});
-			// The structure: walks and ordinal passes here, then linked under the lock.
-			std::vector<Walked> walked;
-			{
-				const std::shared_lock lock(g_structureLock);
-				for (const auto* geometry : fresh)
-					if (!g_structures.contains(geometry))
-						walked.push_back({ geometry, {} });
-			}
-			forEach(walked.size(), [&](std::size_t i) {
-				auto& [geometry, structure] = walked[i];
-				structure.geometry.reset(const_cast<RE::BSGeometry*>(static_cast<const RE::BSGeometry*>(geometry)));
-				WalkChain(*structure.geometry, structure);
-				if (structure.ordered)
-					WatchNode(static_cast<const RE::NiAVObject*>(structure.ordered), version);
-			});
-			std::vector<const void*> sortNodes;
-			for (const auto& [geometry, structure] : walked) {
-				if (structure.ordered)
-					sortNodes.push_back(structure.ordered);
-				for (const auto& [node, index] : structure.fadeNodes)
-					sortNodes.push_back(node);
-			}
-			std::ranges::sort(sortNodes);
-			sortNodes.erase(std::ranges::unique(sortNodes).begin(), sortNodes.end());
-			std::vector<std::pair<const void*, Ordinals>> ordinals(sortNodes.size());
-			forEach(sortNodes.size(), [&](std::size_t i) {
-				ordinals[i].first = sortNodes[i];
-				OrdinalsUnder(*static_cast<const RE::NiNode*>(sortNodes[i]), nullptr, ordinals[i].second);
-			});
-			// Geometries carried from another set keep their structure; their records are stamped with this set.
-			for (const auto* geometry : fresh)
-				if (std::ranges::find(walked, static_cast<const void*>(geometry), &Walked::geometry) == walked.end())
-					walked.push_back({ geometry, {} });
-			LinkWalked(walked, ordinals, version, false);
-			return seeded;
-		}
-
-		/** @brief Free: the seal seeds a set the sampling job left unseeded. Main thread at the sync point, the workers helping. */
-		void SeedAtSeal(const std::shared_ptr<const Kept>& a_kept)
-		{
-			const auto start = NowNs();
-			auto& seeded = SeededSet();
-			g_stats.seeded.fetch_add(Seed(*a_kept, seeded.get(), true), std::memory_order_relaxed);
-			seeded = a_kept;
-			g_stats.sealSeeds.fetch_add(1, std::memory_order_relaxed);
-			g_stats.sealSeedNs.fetch_add(NowNs() - start, std::memory_order_relaxed);
-		}
-
-		/**
 		* @brief At a seal: the composer's work is finished here. The seal waits for a composer pass between its drain and its apply, then
 		* composes what changed since the composer's last drain (a new kept set the composer has not installed: every new entry) and copies
 		* the values into the step's table. Main thread, no engine reads.
@@ -1709,8 +1608,6 @@ namespace DCLF::ScenePublish
 			const auto* previous = current.get();
 			std::unique_lock lock(g_stateLock);
 			if (kept && kept != state.kept) {
-				if (kept->seedAtSeal)
-					SeedAtSeal(kept);
 				Install(std::move(kept), dirty, true);
 			} else if (state.kept) {
 				dirty.insert(dirty.end(), state.requeue.begin(), state.requeue.end());
@@ -1952,27 +1849,32 @@ namespace DCLF::ScenePublish
 	namespace
 	{
 		/**
-		* @brief Free: a_kept's new entries take the records their attach seeded, with no engine read. Each record is stamped with the set, so
-		* a detach leaves it to a prune. False when one has no record (attached before the switch, or its listed root not found at the attach).
+		* @brief a_kept's new entries take the records their attach seeded, with no engine read. Each record is stamped with the set, so a
+		* detach leaves it to a prune. An entry with a record missing (attached before the publication ran, or its listed root not found at
+		* the attach) takes none: its composition fails, so its row is read live at its sample, and the index's geometry key composes it
+		* again when an attach seeds it later. Returns the entries adopted; a_missing counts the rest.
 		*/
-		bool AdoptSeeded(const Kept& a_kept, const Kept* a_previous)
+		std::uint32_t AdoptSeeded(const Kept& a_kept, const Kept* a_previous, std::uint32_t& a_missing)
 		{
 			const auto version = a_kept.version;
+			a_missing = 0;
 			std::vector<const Entry*> fresh;
 			for (const auto& entry : a_kept.entries) {
 				if (!entry.geometry || (a_previous && a_previous->at.contains(EntryKey{ entry.geometry.get(), entry.listedRoot.get() })))
 					continue;
 				GeometryValues values;
 				if (!Geometries().Get(entry.geometry.get(), values) || (entry.listedRoot && !Nodes().Watched(entry.listedRoot.get())) ||
-					(values.property && !Properties().Watched(values.property)) || (values.alpha && !Alphas().Watched(values.alpha)))
-					return false;
+					(values.property && !Properties().Watched(values.property)) || (values.alpha && !Alphas().Watched(values.alpha))) {
+					++a_missing;
+					continue;
+				}
 				fresh.push_back(&entry);
 			}
 			{
 				const std::shared_lock lock(g_structureLock);
-				for (const auto* entry : fresh)
-					if (!g_structures.contains(entry->geometry.get()))
-						return false;
+				const auto before = fresh.size();
+				std::erase_if(fresh, [](const Entry* a_entry) { return !g_structures.contains(a_entry->geometry.get()); });
+				a_missing += static_cast<std::uint32_t>(before - fresh.size());
 			}
 			// Only the new entries are stamped: the carried ones were by an earlier set, and an installed set's index keeps them from a prune.
 			for (const auto* at : fresh) {
@@ -2003,7 +1905,7 @@ namespace DCLF::ScenePublish
 			for (const auto* entry : fresh)
 				if (const auto it = entry->listedRoot ? g_boundNodes.find(entry->listedRoot.get()) : g_boundNodes.end(); it != g_boundNodes.end())
 					it->second.kept = (std::max)(it->second.kept, version);
-			return true;
+			return static_cast<std::uint32_t>(fresh.size());
 		}
 	}
 
@@ -2011,10 +1913,12 @@ namespace DCLF::ScenePublish
 	{
 		if (!Publishing())
 			return;
-		// No copy group holds the engine's writers while this job runs. The records seeded at the attaches serve; a set with an entry they
-		// miss is seeded by the seal (at the sync point, lane jobs done).
-		a_kept.seedAtSeal = !AdoptSeeded(a_kept, SeededSet().get());
-		if (!a_kept.seedAtSeal)
+		// Nothing holds the engine's writers while this job runs, so it reads no engine: the new entries take the records seeded at their
+		// attaches, and nothing seeds the rest later.
+		std::uint32_t missing = 0;
+		a_kept.seeded = AdoptSeeded(a_kept, SeededSet().get(), missing);
+		g_stats.keptUnseeded.fetch_add(missing, std::memory_order_relaxed);
+		if (!missing)
 			g_stats.setsFromRecords.fetch_add(1, std::memory_order_relaxed);
 	}
 
@@ -2043,8 +1947,7 @@ namespace DCLF::ScenePublish
 		g_stats.seeded.fetch_add(a_kept->seeded, std::memory_order_relaxed);
 		g_stats.keptNs.fetch_add(a_kept->buildNs, std::memory_order_relaxed);
 		AddMax(g_stats.keptMaxNs, a_kept->buildNs);
-		if (!a_kept->seedAtSeal)
-			SeededSet() = a_kept;
+		SeededSet() = a_kept;
 		KeptSlot().store(std::move(a_kept), std::memory_order_release);
 		Wake();
 	}
@@ -2682,7 +2585,7 @@ namespace DCLF::ScenePublish
 				OrdinalsUnder(*static_cast<const RE::NiNode*>(sortNodes[i]), skip, ordinals[i].second);
 			}
 			g_stats.editOrdinals.fetch_add(sortNodes.size(), std::memory_order_relaxed);
-			LinkWalked(walked, ordinals, 0, true);
+			LinkWalked(walked, ordinals);
 			const auto ns = NowNs() - start;
 			g_stats.editNs.fetch_add(ns, std::memory_order_relaxed);
 			AddMax(g_stats.editMaxNs, ns);
@@ -2877,17 +2780,17 @@ namespace DCLF::ScenePublish
 		const auto mean = [](std::uint64_t a_ns, std::uint64_t a_count) { return a_count ? a_ns / 1000.0 / a_count : 0.0; };
 		const auto seals = load(g_stats.seals), keptSets = load(g_stats.keptSets), installs = load(g_stats.installs), takes = load(g_stats.takes);
 		const auto sealInstalls = load(g_stats.sealInstalls), composerInstalls = load(g_stats.composerInstalls), passes = load(g_stats.composerPasses);
-		std::string out = fmt::format("{} kept sets handed over ({:.1f} us mean, {:.1f} us max to make and seed; {} geometries in the last, {} kept twice, {} entries seeded), "
+		std::string out = fmt::format("{} kept sets handed over ({:.1f} us mean, {:.1f} us max to make and adopt records; {} geometries in the last, {} kept twice, {} entries from their attach's records, {} with a record missing (read live)), "
 									  "{} seals ({:.1f} us mean, {:.1f} us max on the main thread: {:.1f} us observing, {:.1f} us waiting for the composer ({:.1f} us max), {:.1f} us the lights, {:.1f} us the dirty keys, {:.1f} us composing, {:.1f} us the table; "
 									  "{} entries composed there), {} kept sets installed ({} at the seal, {:.1f} us mean, {:.1f} us max; {} by the composer, {:.1f} us mean; {} entries composed), "
-									  "{} seeded at the seal ({:.1f} us mean); composer: {} passes ({:.1f} us mean, {:.1f} us max), {} entries composed; {} tables made, {} keys changed, "
+									  "composer: {} passes ({:.1f} us mean, {:.1f} us max), {} entries composed; {} tables made, {} keys changed, "
 									  "{} compositions missing a record, {} records pruned",
-			keptSets, mean(load(g_stats.keptNs), keptSets), load(g_stats.keptMaxNs) / 1000.0, load(g_stats.entries), load(g_stats.duplicates), load(g_stats.seeded), seals,
+			keptSets, mean(load(g_stats.keptNs), keptSets), load(g_stats.keptMaxNs) / 1000.0, load(g_stats.entries), load(g_stats.duplicates), load(g_stats.seeded), load(g_stats.keptUnseeded), seals,
 			mean(load(g_stats.sealNs), seals), load(g_stats.sealMaxNs) / 1000.0, mean(load(g_stats.sealObserveNs), seals), mean(load(g_stats.sealWaitNs), seals),
 			load(g_stats.sealWaitMaxNs) / 1000.0, mean(load(g_stats.sealLightsNs), seals), mean(load(g_stats.sealDirtyNs), seals), mean(load(g_stats.sealComposeNs), seals), mean(load(g_stats.sealCopyNs), seals),
 			load(g_stats.sealComposed), installs, sealInstalls,
 			mean(load(g_stats.installNs), sealInstalls), load(g_stats.installMaxNs) / 1000.0, composerInstalls, mean(load(g_stats.composerInstallNs), composerInstalls),
-			load(g_stats.installComposed), load(g_stats.sealSeeds), mean(load(g_stats.sealSeedNs), load(g_stats.sealSeeds)), passes, mean(load(g_stats.composerNs), passes),
+			load(g_stats.installComposed), passes, mean(load(g_stats.composerNs), passes),
 			load(g_stats.composerMaxNs) / 1000.0, load(g_stats.composerComposed), load(g_stats.tablesMade), load(g_stats.changed), load(g_stats.missing),
 			load(g_stats.pruned));
 		out += fmt::format("; takes: {} ({:.1f} us mean, {:.2f} us waiting for the composer's apply ({:.1f} us max); {} entries composed again, the player's and projectiles' {}), "
@@ -2918,7 +2821,7 @@ namespace DCLF::ScenePublish
 			load(g_groupEdits.other));
 		if (SeedsAtAttach())
 			out += fmt::format("; seeded at in-world attaches: {} attaches ({} geometries, {:.1f} us mean, {:.1f} us max on the attaching thread), {} subtrees left the "
-							   "world ({} geometries); rows composed at their sample from them {} ({} missing a record); kept sets from them {}; observe: {} checked, {} differ",
+							   "world ({} geometries); rows composed at their sample from them {} ({} missing a record); kept sets with every new entry from them {}; observe: {} checked, {} differ",
 				load(g_stats.worldAttaches), load(g_stats.worldGeometries), mean(load(g_stats.worldNs), load(g_stats.worldAttaches)), load(g_stats.worldMaxNs) / 1000.0,
 				load(g_stats.worldLeaves), load(g_stats.worldLeft), load(g_stats.composedNow), load(g_stats.composedNowMissing), load(g_stats.setsFromRecords),
 				load(g_stats.seedChecked), load(g_stats.seedDiffer));

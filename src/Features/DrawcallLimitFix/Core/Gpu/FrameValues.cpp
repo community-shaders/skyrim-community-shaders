@@ -1610,7 +1610,7 @@ namespace DCLF
 		// Written and settling items that are not movers: listed in the last kWrittenKeepJobs jobs.
 		for (const auto& [geometry, written] : writtenItems)
 			add(written.item, written.item.listedRoot);
-		// The records of the geometries new to the set, read here inside the copy group member: the seal reads no engine memory.
+		// The geometries new to the set take the records their attach seeded: neither this job nor the seal reads engine memory for them.
 		ScenePublish::SeedKept(*kept);
 		kept->buildNs = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
 		ScenePublish::Keep(std::move(kept));

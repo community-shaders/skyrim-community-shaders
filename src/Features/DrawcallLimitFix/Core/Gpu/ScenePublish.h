@@ -36,12 +36,12 @@ namespace DCLF::SceneCapture
 *   fade node and material alpha, alpha flags and a geometry's properties come from the same updates. The structure (ordered node,
 *   the fade node on the chain, the ordinals) is computed on the editing thread at each in-world attach and detach (NoteStructure).
 * - **The kept set.** FrameValues' sampling job hands its kept geometries (movers and the roots' dependents, with their listed roots)
-*   to Keep whenever its plans change the set. Before it does, it seeds the records of the geometries new to the set (SeedKept): the
-*   sampling job reads the engine inside its copy group member, off the main thread.
-* - **Free: seeded at the attach.** Under free (and observe, which checks it) every in-world attach seeds the records and structure of the
-*   geometries it brings, on the attaching thread right after the engine's attach (NoteStructure), and an in-world detach lets them go. A new
-*   kept set takes them with no engine read (the seal seeds only a set with an entry they miss), and a row whose step has no entry yet is
-*   composed from them at its sample (ComposeNow).
+*   to Keep whenever its plans change the set. Before it does, the geometries new to the set take the records their attach seeded
+*   (SeedKept), with no engine read.
+* - **Seeded at the attach.** Every in-world attach seeds the records and structure of the geometries it brings, on the attaching thread
+*   right after the engine's attach (NoteStructure), and an in-world detach lets them go. Nothing else seeds: a kept entry with a record
+*   missing (attached before the publication ran) composes nothing and its row is read live, until an attach seeds it. A row whose step
+*   has no entry yet is composed from the records at its sample (ComposeNow).
 * - **The composer, off the main thread.** A changed record wakes a lane on the workers that composes the entries reading it again from
 *   the records, outside the state lock, and applies them under it (a burst of writes makes a pass every 0.1 ms at most; a wake is
 *   posted for the gap's end). A newer kept set is installed there too. Each composition is stamped when it starts, so an older one never
@@ -97,9 +97,8 @@ namespace DCLF::ScenePublish
 		ankerl::unordered_dense::map<EntryKey, std::uint32_t, EntryKeyHash> at;  // (geometry, listed root) -> its entry
 		std::uint64_t version = 0;
 		std::uint32_t duplicates = 0;  // a geometry kept twice under the same listed root: its first entry stands
-		std::uint64_t buildNs = 0;     // the sampling job's time to make it and seed its new geometries
-		std::uint32_t seeded = 0;      // entries new to this set, whose records the sampling job seeded
-		bool seedAtSeal = false;       // free: the seal seeds it (no copy group holds the engine's writers while the sampling job runs)
+		std::uint64_t buildNs = 0;     // the sampling job's time to make it and adopt its new entries' records
+		std::uint32_t seeded = 0;      // entries new to this set that took the records their attach seeded
 		Kept() = default;
 		Kept(const Kept&) = delete;
 		Kept& operator=(const Kept&) = delete;
@@ -148,8 +147,8 @@ namespace DCLF::ScenePublish
 	bool Publishing() noexcept;
 
 	/**
-	* @brief The sampling job, inside its copy group member, before Keep: seeds the records of a_kept's entries that the last kept set did
-	* not hold (their properties, alpha, fade nodes, listed roots, structure and the keys their writers publish bounds under).
+	* @brief The sampling job, before Keep: a_kept's entries that the last kept set did not hold take the records their in-world attach
+	* seeded (stamped with the set, so a prune keeps them). Reads no engine memory; an entry with a record missing takes none.
 	*/
 	void SeedKept(Kept& a_kept);
 	/** @brief The sampling job: FrameValues' kept set changed. */
