@@ -446,9 +446,14 @@ namespace DCLF::Features::Water::WaterScene
 			a_entry.haveScroll = true;
 		}
 
-		/** @brief Game half, right after this frame's capture: every live row, evaluated with this frame. */
+		/**
+		 * @brief Game half, right after this frame's capture: every live row, evaluated with this frame. The material's writer is
+		 * TESWaterSystem::Update (SWF_HOOK_WATER_NORMALS_UPDATE), on the main thread, which runs the kick too: the kick is the
+		 * material's write point. CaptureMaterials has just resolved each row's material through its kept geometry's property.
+		 */
 		Api::FrameValueInput KickMaterials(const Api::FrameValuePoolKick&)
 		{
+			const Engine::LiveReads::HookScope hook;
 			auto& state = Pool();
 			const auto count = static_cast<std::uint32_t>(state.rows.size());
 			auto input = std::make_shared<MaterialTableInput>();
@@ -456,7 +461,6 @@ namespace DCLF::Features::Water::WaterScene
 			if (state.haveFrame)
 				for (std::uint32_t r = 1; r < count; ++r)
 					if (const auto* material = static_cast<const RE::BSWaterShaderMaterial*>(state.rows[r].material)) {
-						Engine::LiveReads::Note(Engine::LiveReads::Site::GamePools);
 						const auto rows = Port::EvaluateMaterial(Port::BytesOf(*material), state.frame);
 						auto& [at, row] = input->rows.emplace_back(r, GpuRowOf(rows));
 						ScrollRate(state.rows[r], state.gameTime, rows, row);
