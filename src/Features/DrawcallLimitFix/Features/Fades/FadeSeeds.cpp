@@ -3,6 +3,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
+#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadesInternal.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeRoots.h"
@@ -21,24 +22,16 @@ namespace DCLF::Features::Fades
 {
 	namespace
 	{
-		// Engine references must be released on the main thread, never on a worker.
-		template <class T>
-		void ReleaseLater(RE::NiPointer<T>& a_reference)
-		{
-			if (a_reference)
-				EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(a_reference)));
-		}
-
 		/**
-		 * @brief A copy of the node's bytes taken before the frame's culls change it. StaticOf on the copy still reads the live
-		 * tree LOD switch, which no cull writes, so the node is held until the producer is done.
+		 * @brief A copy of the node's bytes taken before the frame's culls change it, with what the copy can't answer: whether its tree
+		 * LOD switch, a child it points at, selects past child 0. The producer reads only the copy.
 		 */
 		struct SeedCopy
 		{
 			alignas(16) std::array<std::byte, FadeState::kMaxNodeBytes> bytes{};
-			RE::NiPointer<RE::NiAVObject> node;
 			std::shared_ptr<const FrameGlobals> globals;  // for StaticOf's LOD scale
 			std::uint32_t row = 0, generation = 0;
+			bool treeLod = false;
 		};
 
 		/** @brief Copies taken since the last kick, in request order. */
@@ -46,12 +39,6 @@ namespace DCLF::Features::Fades
 		{
 			std::vector<SeedCopy> values;
 			std::uint32_t rows = 0;
-
-			~SeedInput()
-			{
-				for (auto& copy : values)
-					ReleaseLater(copy.node);
-			}
 		};
 
 		Api::FrameValuePoolId fadeSeedsPool;
@@ -67,9 +54,13 @@ namespace DCLF::Features::Fades
 		// For the diagnostic capture.
 		std::atomic<std::size_t> unsentSeedCount{ 0 };
 
-		// Game half, before this frame's culls update the nodes. FadeStateCS's first update is this frame's.
+		/**
+		 * Game half, before this frame's culls update the nodes. FadeStateCS's first update is this frame's. The fade state's write
+		 * point: the main thread's culls and fade updates write it, and none runs now, so the held nodes are read here.
+		 */
 		void FadeSeedsFrameStart(const Api::FrameValuePoolFrameStart& a_start)
 		{
+			const DCLF::Engine::LiveReads::HookScope hook;
 			auto seeds = Scene::FrameView::Get().TakeComponentSeeds(Scene::FadeRootComponentId());
 			for (auto& seed : seeds) {
 				if (!seed.node)
@@ -79,7 +70,7 @@ namespace DCLF::Features::Fades
 					RecheckFadeAmount(seed.node.get());
 				auto& copy = unsentSeeds.emplace_back();
 				std::memcpy(copy.bytes.data(), seed.node.get(), FadeState::NodeBytes(FadeState::PlanOf(*seed.node)));
-				copy.node = std::move(seed.node);
+				copy.treeLod = FadeState::TreeLodSelected(*seed.node);
 				copy.globals = a_start.globals;
 				copy.row = seed.row;
 				copy.generation = seed.generation;
@@ -118,12 +109,11 @@ namespace DCLF::Features::Fades
 				out.resize(rows, FadeRootStatic{});
 				fadeSeeds.MarkRange(first, rows - first);
 			}
-			// StaticOf reads the engine: the sampling job is a copy group member.
 			std::uint64_t seeded = 0;
 			if (input)
 				for (const auto& copy : input->values) {
 					FrameGlobals::Scope scope(copy.globals);
-					FadeRootStatic row = FadeState::StaticOf(*reinterpret_cast<const RE::NiAVObject*>(copy.bytes.data()));
+					FadeRootStatic row = FadeState::StaticOf(*reinterpret_cast<const RE::NiAVObject*>(copy.bytes.data()), copy.treeLod);
 					row.generation = copy.generation;
 					if (copy.row < out.size()) {
 						out[copy.row] = row;

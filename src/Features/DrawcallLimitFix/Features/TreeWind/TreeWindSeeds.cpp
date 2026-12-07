@@ -4,6 +4,7 @@
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWind.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameValuePools.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
@@ -74,9 +75,13 @@ namespace DCLF::Features::TreeWind
 		// The producers run one at a time in frame order.
 		KeptWholeArray<TreeStatic> seeds;
 
-		// Game half, every ticket's start: the seeds the installed publications asked for (the component's listings: FrameView).
+		/**
+		 * Game half, every ticket's start: the seeds the installed publications asked for (the component's listings: FrameView). The
+		 * trees' write point: the main thread's tree manager and culls write these fields, and none runs now, so the held nodes are read.
+		 */
 		void FrameStart(const Api::FrameValuePoolFrameStart& a_start)
 		{
+			const Engine::LiveReads::HookScope hook;
 			FrameGlobals::Scope scope(a_start.globals);
 			// Read here, not by the producer, because the near-list test reads a cull result that this frame's culls write.
 			for (const auto& seed : Scene::FrameView::Get().TakeComponentSeeds(ComponentId())) {

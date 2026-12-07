@@ -62,8 +62,11 @@ namespace DCLF
 		inline constexpr std::size_t kMaxNodeBytes = 0x1C0;
 		/** @brief The plan, chosen by which OnVisible the node's vtable points at. */
 		std::uint32_t PlanOf(const RE::NiAVObject& a_node);
-		/** @brief Generation and object are left 0. */
-		FadeRootStatic StaticOf(const RE::NiAVObject& a_node);
+		/**
+		 * @brief Generation and object are left 0. a_node may be a copy of the node's bytes: only its own bytes are read. a_treeLod is
+		 * TreeLodSelected of the live node, which follows a pointer out of the node.
+		 */
+		FadeRootStatic StaticOf(const RE::NiAVObject& a_node, bool a_treeLod);
 		/** @brief Whether a tree's LOD switch selects past child 0. */
 		bool TreeLodSelected(const RE::NiAVObject& a_node);
 	}

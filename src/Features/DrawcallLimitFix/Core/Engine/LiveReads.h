@@ -34,8 +34,8 @@ namespace DCLF::Engine::LiveReads
 		Moving,            // FrameValues: the drawn previous world against world, for a row with no record
 		SkinPartition,     // FrameValues: the skin instance's partition
 		SkinPalette,       // FrameValues: a skin's bone palette, read with the engine's update
-		Shading,           // FrameValues: a port property's shading, or a shading derive's fade node
-		GamePools,         // FrameValues: the game-side registered pools' samples
+		Shading,           // FrameValues: a material port property's shading
+		GamePools,         // a game-side pool's engine read: the water materials' kick
 		FrameStartJob,     // FrameRequests: category subtrees, pins and fade node requests
 		MirrorRequests,    // FrameRequests: captures of objects the mirror lacks
 		CatchUpSwitches,   // FrameRequests: switch catch-ups from the world root

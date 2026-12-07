@@ -14,6 +14,7 @@
 // (Features/Landscape/LandscapeSeams.cpp) are the models.
 
 #include "Features/DrawcallLimitFix/Features/Water/Scene/WaterScene.h"
+#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Commits.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
@@ -455,6 +456,7 @@ namespace DCLF::Features::Water::WaterScene
 			if (state.haveFrame)
 				for (std::uint32_t r = 1; r < count; ++r)
 					if (const auto* material = static_cast<const RE::BSWaterShaderMaterial*>(state.rows[r].material)) {
+						Engine::LiveReads::Note(Engine::LiveReads::Site::GamePools);
 						const auto rows = Port::EvaluateMaterial(Port::BytesOf(*material), state.frame);
 						auto& [at, row] = input->rows.emplace_back(r, GpuRowOf(rows));
 						ScrollRate(state.rows[r], state.gameTime, rows, row);

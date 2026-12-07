@@ -2041,7 +2041,6 @@ namespace DCLF
 		part.emplace(StallProbe::GroupPart::SampleRegistered, t_partSnapshot);
 		DCLF_ZONE_NAMED(sRegistered, "CS.DCLF.FV.S.Registered", true);
 		ForEachRegistered(a_job, Pools::GameSide, [](const Extensions::FrameValuePoolEntry& a_entry, Api::FrameValuePoolProducer& a_producer) {
-			Engine::LiveReads::Note(Engine::LiveReads::Site::GamePools);
 			a_entry.sample(a_producer);
 		});
 	}
@@ -2933,11 +2932,8 @@ namespace DCLF
 							[&] { return Engine::LiveReads::Describe(item.geometry.get(), "shading item's geometry"); });
 						continue;
 					}
-					// A shading contribution's derive reads the property's fade node.
-					const bool derives = Extensions::DerivesShading(inputs.flags);
-					if (derives)
-						Engine::LiveReads::Note(Engine::LiveReads::Site::Shading);
-					const auto* fadeNode = derives && item.geometry ? Engine::Lifetime::FadeNodeOf(*item.geometry, &property) : nullptr;
+					// A shading contribution's derive reads the copy of the fade node the main thread took (CaptureDeriveNodes).
+					const auto* fadeNode = item.fadeNodeCopy ? reinterpret_cast<const RE::BSFadeNode*>(item.fadeNodeCopy->data()) : nullptr;  // lifetime-ok: a CS-owned copy
 					SampleShadingFrom(inputs, property, fadeNode, item.pass, item.member, row);
 				} else {
 					Engine::LiveReads::Note(Engine::LiveReads::Site::Shading);
@@ -4049,6 +4045,27 @@ namespace DCLF
 			if (*it)
 				for (const auto& item : (*it)->written)
 					take(item);
+	}
+
+	void FrameValues::CaptureDeriveNodes(std::vector<ShadingItem>& a_shading)
+	{
+		const Engine::LiveReads::HookScope hook;
+		ankerl::unordered_dense::map<const void*, std::shared_ptr<const std::array<std::byte, kDeriveNodeBytes>>> copies;
+		for (auto& item : a_shading) {
+			auto* property = item.property.get();
+			if (!property || !item.geometry || Extensions::PortOfRtti(property->GetRTTI()) || !Extensions::DerivesShading(property->flags.underlying()))
+				continue;
+			const auto* fadeNode = Engine::Lifetime::FadeNodeOf(*item.geometry, property);
+			if (!fadeNode || fadeNode == Engine::EmptyFadeNode())
+				continue;
+			auto& copy = copies[fadeNode];
+			if (!copy) {
+				auto bytes = std::make_shared<std::array<std::byte, kDeriveNodeBytes>>();
+				std::memcpy(bytes->data(), fadeNode, kDeriveNodeBytes);
+				copy = std::move(bytes);
+			}
+			item.fadeNodeCopy = copy;
+		}
 	}
 
 	struct FrameValues::RootViews

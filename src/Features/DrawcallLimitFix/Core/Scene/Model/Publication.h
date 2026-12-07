@@ -150,6 +150,9 @@ namespace DCLF
 		std::uint64_t walk = 0;          // the walk that made it
 	};
 
+	// The bytes of a fade node a shading derive reads (BSTreeNode's wind fields end at +0x16C).
+	inline constexpr std::size_t kDeriveNodeBytes = 0x170;
+
 	/**
 	 * @brief A slot whose shading FrameValues samples at the next frame start. Holds its property so the sample never reads a freed one,
 	 * and its geometry so the sample can tell whether the property's fade node is alive (Lifetime::FadeNodeOf).
@@ -161,6 +164,9 @@ namespace DCLF
 		std::uint32_t slot = kNoObjectSlot;
 		std::uint32_t pass = 0;   // its pipeline's pass descriptor
 		bool member = false;      // a resident record's (SampleShading's a_member)
+		// A shading contribution's derive input: a copy of the property's fade node, taken on the main thread (FrameValues::
+		// CaptureDeriveNodes). Null when its flags have no contribution or it has no fade node.
+		std::shared_ptr<const std::array<std::byte, kDeriveNodeBytes>> fadeNodeCopy;
 	};
 
 	/** @brief A fade root or component node whose seed FrameValues samples in the frame that first draws its generation. Holds the node. */

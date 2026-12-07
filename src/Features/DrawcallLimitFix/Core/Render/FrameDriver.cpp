@@ -556,6 +556,7 @@ namespace DCLF
 			}
 			auto plans = view.TakePlacementPlans();
 			auto shading = view.TakeShadingItems();
+			FrameValues::CaptureDeriveNodes(shading);
 			// First person's rows and palettes must be taken before Main::Draw moves the skeleton into its root's space. Sampled whether
 			// or not this frame's render covers the root views: a render that draws them must find them.
 			bool rootViews = false;

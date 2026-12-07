@@ -91,6 +91,12 @@ namespace DCLF
 		 * ticket's sampling job with its one-shot inputs. Without a graph or dedicated upload queue the inputs wait for the next one.
 		 * Returns the newest sampling job's sequence, which the ticket's renders pass to Kick.
 		 */
+		/**
+		 * @brief Main thread, at the frame values' inputs, after the frame's tree and fade updates and before its draws: the write point of
+		 * the fade nodes the shading derives read. Copies the fade node of each Lighting item whose flags have a contribution into it,
+		 * so the sampling job reads no node.
+		 */
+		static void CaptureDeriveNodes(std::vector<ShadingItem>& a_shading);
 		std::uint64_t KickSample(std::vector<std::shared_ptr<const PlacementPlan>> a_plans, std::vector<ShadingItem> a_shading,
 			std::vector<ShadingFieldValue> a_fieldValues, std::shared_ptr<const FrameGlobals> a_globals, std::shared_ptr<RootViews> a_rootViews);
 		/**

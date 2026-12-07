@@ -270,11 +270,6 @@ namespace DCLF::FadeState
 			a_state.lastVisible = a_frame.counter;
 			return a_state.currentFade > 0.0f && !UnorderedEqual(amount, 0.0f);
 		}
-
-		std::uint32_t TreeLodBits(const RE::NiAVObject& a_node)
-		{
-			return TreeLodSelected(a_node) ? kFadeRootTreeLod : 0u;
-		}
 	}
 
 	void AnimatedUpdate(FadeNodeState& a_state, const FadeRootStatic& a_root, const float a_centre[3], const FadeFrame& a_frame, std::uint32_t a_updates)
@@ -491,7 +486,7 @@ namespace DCLF::FadeState
 		return lod && At<std::int32_t>(lod, 0x12C) > 0;
 	}
 
-	FadeRootStatic StaticOf(const RE::NiAVObject& a_node)
+	FadeRootStatic StaticOf(const RE::NiAVObject& a_node, bool a_treeLod)
 	{
 		using Logf = float (*)(float);
 		using Powf = float (*)(float, float);
@@ -505,7 +500,8 @@ namespace DCLF::FadeState
 		row.object = 0;
 		const std::uint8_t flags109 = At<std::uint8_t>(&a_node, 0x109);
 		const bool tree = a_node.GetRTTI() == reinterpret_cast<const RE::NiRTTI*>(base + kTreeRtti);
-		row.bits = PlanOf(a_node) | (std::uint32_t(flags109) << kFadeRootBitsShift) | TreeLodBits(a_node) | (tree ? kFadeRootTreeThresholds : 0u);
+		row.bits = PlanOf(a_node) | (std::uint32_t(flags109) << kFadeRootBitsShift) | (a_treeLod ? kFadeRootTreeLod : 0u) |
+		           (tree ? kFadeRootTreeThresholds : 0u);
 		const std::uint32_t objectFlags = At<std::uint32_t>(&a_node, 0xF4);
 		row.bits |= ((objectFlags & (1u << 11)) ? kFadeRootAlwaysDraw : 0u) | ((objectFlags & (1u << 12)) ? kFadeRootPreprocessed : 0u) |
 		            ((objectFlags & (1u << 20)) ? kFadeRootPreprocessHidden : 0u);
