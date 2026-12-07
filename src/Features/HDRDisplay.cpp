@@ -671,9 +671,9 @@ void HDRDisplay::SetupResources()
 	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
 	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
 
-	main.texture->GetDesc(&texDesc);
-	main.SRV->GetDesc(&srvDesc);
-	main.UAV->GetDesc(&uavDesc);
+	REX::W32::AsReal(main.texture)->GetDesc(&texDesc);
+	REX::W32::AsReal(main.SRV)->GetDesc(&srvDesc);
+	REX::W32::AsReal(main.UAV)->GetDesc(&uavDesc);
 
 	// Get the actual swap chain format for output texture
 	DXGI_FORMAT swapChainFormat = DXGI_FORMAT_R10G10B10A2_UNORM;  // HDR format
@@ -816,14 +816,14 @@ void HDRDisplay::RedirectFramebuffer()
 
 	auto& fb = globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kFRAMEBUFFER];
 
-	savedFramebufferTexture = fb.texture;
-	savedFramebufferSRV = fb.SRV;
-	savedFramebufferRTV = fb.RTV;
+	savedFramebufferTexture = REX::W32::AsReal(fb.texture);
+	savedFramebufferSRV = REX::W32::AsReal(fb.SRV);
+	savedFramebufferRTV = REX::W32::AsReal(fb.RTV);
 
 	// Redirect to hdrTexture (R16G16B16A16_FLOAT) so ISHDR can write values >1.0
-	fb.texture = reinterpret_cast<ID3D11Texture2D*>(hdrTexture->resource.get());
-	fb.SRV = hdrTexture->srv.get();
-	fb.RTV = hdrTexture->rtv.get();
+	fb.texture = REX::W32::CastTo<REX::W32::ID3D11Texture2D>(hdrTexture->resource.get());
+	fb.SRV = REX::W32::AsW32(hdrTexture->srv.get());
+	fb.RTV = REX::W32::AsW32(hdrTexture->rtv.get());
 
 	framebufferRedirected = true;
 }
@@ -835,9 +835,9 @@ void HDRDisplay::RestoreFramebuffer()
 
 	auto& fb = globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kFRAMEBUFFER];
 
-	fb.texture = savedFramebufferTexture;
-	fb.SRV = savedFramebufferSRV;
-	fb.RTV = savedFramebufferRTV;
+	fb.texture = REX::W32::AsW32(savedFramebufferTexture);
+	fb.SRV = REX::W32::AsW32(savedFramebufferSRV);
+	fb.RTV = REX::W32::AsW32(savedFramebufferRTV);
 
 	savedFramebufferTexture = nullptr;
 	savedFramebufferSRV = nullptr;
@@ -891,7 +891,7 @@ void HDRDisplay::SetUIBuffer()
 
 		ID3D11RenderTargetView* targetRTV = uiBufferMode.useUIBuffer ?
 		                                        upscaling.dx12SwapChain.uiBufferWrapped->rtv :
-		                                    uiBufferMode.useFallbackCopy ? fb.RTV :
+		                                    uiBufferMode.useFallbackCopy ? REX::W32::AsReal(fb.RTV) :
 		                                                                   upscaling.dx12SwapChain.swapChainBufferWrapped->rtv;
 
 		if (uiBufferMode.useUIBuffer) {
@@ -901,8 +901,8 @@ void HDRDisplay::SetUIBuffer()
 			globals::profiler->EndPass();
 		}
 
-		fb.RTV = targetRTV;
-		globals::d3d::context->OMSetRenderTargets(1, &fb.RTV, nullptr);
+		fb.RTV = REX::W32::AsW32(targetRTV);
+		globals::d3d::context->OMSetRenderTargets(1, REX::W32::AsReal(&fb.RTV), nullptr);
 		return;
 	}
 
@@ -918,7 +918,7 @@ void HDRDisplay::SetUIBuffer()
 		return;
 
 	if (!savedFramebufferRTV) {
-		savedFramebufferRTV = fb.RTV;
+		savedFramebufferRTV = REX::W32::AsReal(fb.RTV);
 	}
 
 	float clearColor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -926,8 +926,8 @@ void HDRDisplay::SetUIBuffer()
 	globals::d3d::context->ClearRenderTargetView(uiTexture->rtv.get(), clearColor);
 	globals::profiler->EndPass();
 
-	fb.RTV = uiTexture->rtv.get();
-	globals::d3d::context->OMSetRenderTargets(1, &fb.RTV, nullptr);
+	fb.RTV = REX::W32::AsW32(uiTexture->rtv.get());
+	globals::d3d::context->OMSetRenderTargets(1, REX::W32::AsReal(&fb.RTV), nullptr);
 }
 
 bool HDRDisplay::UsesDeferredPresentComposite() const
@@ -942,8 +942,8 @@ void HDRDisplay::SyncFramebufferUIRedirect()
 		return;
 
 	auto& fb = globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kFRAMEBUFFER];
-	fb.RTV = uiTexture->rtv.get();
-	globals::d3d::context->OMSetRenderTargets(1, &fb.RTV, nullptr);
+	fb.RTV = REX::W32::AsW32(uiTexture->rtv.get());
+	globals::d3d::context->OMSetRenderTargets(1, REX::W32::AsReal(&fb.RTV), nullptr);
 }
 
 namespace
@@ -1071,7 +1071,7 @@ void HDRDisplay::DrawImGuiForPresent(bool frameGenActive, bool hdrReady)
 {
 	if (frameGenActive) {
 		auto& data = globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kFRAMEBUFFER];
-		globals::d3d::context->OMSetRenderTargets(1, &data.RTV, nullptr);
+		globals::d3d::context->OMSetRenderTargets(1, REX::W32::AsReal(&data.RTV), nullptr);
 	} else if (hdrReady && uiTexture && uiTexture->rtv && uiTexture->resource) {
 		ID3D11RenderTargetView* uiRTV = uiTexture->rtv.get();
 		D3D11_TEXTURE2D_DESC texDesc{};
@@ -1089,7 +1089,7 @@ void HDRDisplay::DrawImGuiForPresent(bool frameGenActive, bool hdrReady)
 		}
 	} else {
 		auto& data = globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kFRAMEBUFFER];
-		globals::d3d::context->OMSetRenderTargets(1, &data.RTV, nullptr);
+		globals::d3d::context->OMSetRenderTargets(1, REX::W32::AsReal(&data.RTV), nullptr);
 	}
 }
 
@@ -1135,7 +1135,7 @@ HRESULT HDRDisplay::RunPresentChainWithHDR(
 			ClearUIBuffer();
 		}
 		auto& data = globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kFRAMEBUFFER];
-		globals::d3d::context->OMSetRenderTargets(1, &data.RTV, nullptr);
+		globals::d3d::context->OMSetRenderTargets(1, REX::W32::AsReal(&data.RTV), nullptr);
 	}
 
 	return presentChain(swapChain, syncInterval, flags);
@@ -1176,7 +1176,7 @@ void HDRDisplay::ClearUIBuffer()
 
 	if (savedFramebufferRTV) {
 		auto& data = globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kFRAMEBUFFER];
-		data.RTV = savedFramebufferRTV;
+		data.RTV = REX::W32::AsW32(savedFramebufferRTV);
 		savedFramebufferRTV = nullptr;
 	}
 }
@@ -1211,7 +1211,7 @@ void HDRDisplay::ApplyHDR()
 		// - SDR: kFRAMEBUFFER has the tonemapped 0-1 ISHDR output.
 		ID3D11ShaderResourceView* sceneSRV =
 			(settings.enableHDR && hdrTexture && hdrTexture->srv) ? hdrTexture->srv.get() :
-																	framebufferRT.SRV;
+																	REX::W32::AsReal(framebufferRT.SRV);
 
 		// Choose the correct UI buffer based on which path is active.
 		ID3D11ShaderResourceView* uiSRV = nullptr;
@@ -1227,12 +1227,12 @@ void HDRDisplay::ApplyHDR()
 			if (upscaling.d3d12SwapChainActive) {
 				// SetUIBuffer keeps non-FG fallback UI in kFRAMEBUFFER; FG keeps using
 				// uiBufferWrapped for FidelityFX UI composition.
-				context->CopyResource(upscaling.dx12SwapChain.swapChainBufferWrapped->resource11, framebufferRT.texture);
+				context->CopyResource(upscaling.dx12SwapChain.swapChainBufferWrapped->resource11, REX::W32::AsReal(framebufferRT.texture));
 			} else {
 				ID3D11Texture2D* backBuffer = nullptr;
 				HRESULT hr = globals::d3d::swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer));
 				if (SUCCEEDED(hr) && backBuffer) {
-					context->CopyResource(backBuffer, framebufferRT.texture);
+					context->CopyResource(backBuffer, REX::W32::AsReal(framebufferRT.texture));
 					backBuffer->Release();
 				}
 			}
@@ -1453,16 +1453,16 @@ void HDRDisplay::UpgradeLDRRenderTargets()
 			continue;
 
 		D3D11_TEXTURE2D_DESC origDesc{};
-		rt.texture->GetDesc(&origDesc);
+		REX::W32::AsReal(rt.texture)->GetDesc(&origDesc);
 
 		if (origDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT)
 			continue;
 
 		SavedRenderTarget saved;
-		saved.texture = rt.texture;
-		saved.RTV = rt.RTV;
-		saved.SRV = rt.SRV;
-		saved.UAV = rt.UAV;
+		saved.texture = REX::W32::AsReal(rt.texture);
+		saved.RTV = REX::W32::AsReal(rt.RTV);
+		saved.SRV = REX::W32::AsReal(rt.SRV);
+		saved.UAV = REX::W32::AsReal(rt.UAV);
 
 		D3D11_TEXTURE2D_DESC newDesc = origDesc;
 		newDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -1496,7 +1496,7 @@ void HDRDisplay::UpgradeLDRRenderTargets()
 		ID3D11UnorderedAccessView* newUAV = nullptr;
 		if (rt.UAV) {
 			D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
-			rt.UAV->GetDesc(&uavDesc);
+			REX::W32::AsReal(rt.UAV)->GetDesc(&uavDesc);
 			uavDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
 
 			if (FAILED(device->CreateUnorderedAccessView(newTexture, &uavDesc, &newUAV))) {
@@ -1507,10 +1507,10 @@ void HDRDisplay::UpgradeLDRRenderTargets()
 			}
 		}
 
-		rt.texture = newTexture;
-		rt.RTV = newRTV;
-		rt.SRV = newSRV;
-		rt.UAV = newUAV;
+		rt.texture = REX::W32::AsW32(newTexture);
+		rt.RTV = REX::W32::AsW32(newRTV);
+		rt.SRV = REX::W32::AsW32(newSRV);
+		rt.UAV = REX::W32::AsW32(newUAV);
 
 		savedLDRTargets.push_back({ targetId, saved });
 		logger::info("[HDR] Upgraded render target {} to R16G16B16A16_FLOAT (was format {})", static_cast<int>(targetId), static_cast<int>(origDesc.Format));
@@ -1533,10 +1533,10 @@ void HDRDisplay::RestoreLDRRenderTargets()
 		if (rt.UAV)
 			rt.UAV->Release();
 
-		rt.texture = saved.texture;
-		rt.RTV = saved.RTV;
-		rt.SRV = saved.SRV;
-		rt.UAV = saved.UAV;
+		rt.texture = REX::W32::AsW32(saved.texture);
+		rt.RTV = REX::W32::AsW32(saved.RTV);
+		rt.SRV = REX::W32::AsW32(saved.SRV);
+		rt.UAV = REX::W32::AsW32(saved.UAV);
 	}
 	savedLDRTargets.clear();
 }

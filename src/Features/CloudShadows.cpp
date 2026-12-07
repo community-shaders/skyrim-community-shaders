@@ -153,7 +153,7 @@ void CloudShadows::SkyShaderHacks()
 
 	int side = -1;
 	for (int i = 0; i < 6; ++i)
-		if (rtvs[0] == reflections.cubeSideRTV[i]) {
+		if (rtvs[0] == REX::W32::AsReal(reflections.cubeSideRTV[i])) {
 			side = i;
 			break;
 		}
@@ -194,7 +194,7 @@ void CloudShadows::SkyShaderHacks()
 		globals::game::stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_ALPHA_BLEND);
 
 		auto cubemapDepth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kCUBEMAP_REFLECTIONS];
-		context->PSSetShaderResources(17, 1, &cubemapDepth.depthSRV);
+		context->PSSetShaderResources(17, 1, REX::W32::AsReal(&cubemapDepth.depthSRV));
 
 		renderedLayersMask[side] |= (1u << layer);
 		captureWindow.Record(globals::state->frameCount);
@@ -321,8 +321,8 @@ void CloudShadows::SetupResources()
 		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
 		D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
 
-		reflections.texture->GetDesc(&texDesc);
-		reflections.SRV->GetDesc(&srvDesc);
+		REX::W32::AsReal(reflections.texture)->GetDesc(&texDesc);
+		REX::W32::AsReal(reflections.SRV)->GetDesc(&srvDesc);
 
 		texDesc.Format = srvDesc.Format = DXGI_FORMAT_R8_UNORM;
 		cubemapMipLevels = texDesc.MipLevels;
@@ -334,7 +334,7 @@ void CloudShadows::SetupResources()
 			texCloudShadowLayers[layer]->CreateSRV(srvDesc);
 
 			for (int face = 0; face < 6; ++face) {
-				reflections.cubeSideRTV[face]->GetDesc(&rtvDesc);
+				REX::W32::AsReal(reflections.cubeSideRTV[face])->GetDesc(&rtvDesc);
 				rtvDesc.Format = texDesc.Format;
 				DX::ThrowIfFailed(device->CreateRenderTargetView(texCloudShadowLayers[layer]->resource.get(), &rtvDesc, &cloudShadowLayerRTVs[layer][face]));
 				Util::SetResourceName(cloudShadowLayerRTVs[layer][face], "CloudShadows::Layer[%d] RTV[%d]", layer, face);
