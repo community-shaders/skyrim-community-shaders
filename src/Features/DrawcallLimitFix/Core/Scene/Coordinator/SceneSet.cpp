@@ -875,6 +875,7 @@ namespace DCLF::Scene
 		auto publication = std::make_shared<ScenePublication>();
 		publication->sequence = ++publicationSequence;
 		publication->commitFrame = publicationCommitFrame;
+		publication->passFrame = sceneFrame;
 		publication->togglesGeneration = publicationCommitToggles;
 		publication->toggles = publicationCommitToggleSet;
 		publication->tablesGeneration = tablesGeneration;

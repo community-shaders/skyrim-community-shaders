@@ -43,11 +43,11 @@ namespace DCLF::LoadHold
 			Releasing,  // close posted, menu open until the UI takes it
 		};
 
-		// The pass after the one that walked the load's cells joins the first frame's culls, so a publication two frames later has seen them.
-		// A load that changed nothing publishes nothing new, so after a few frames the installed one counts too.
+		// The pass after the one that walked the load's cells joins the first frame's culls, so a publication whose pass took the frame
+		// inputs two frames later has seen them, whether or not it committed anything. An ordering of frame inputs, not a wait: frame k's
+		// inputs are posted after frame k - 1's culls.
 		constexpr std::uint32_t kSettledFrames = 2;
 		constexpr std::uint32_t kJoinFrames = 2;
-		constexpr std::uint32_t kQuietFrames = 8;
 		// No progress for this long ends the hold and logs what still waits. A hold has no time cap: a cold shader cache can build for
 		// minutes after a feature change, and releasing the hold before the shadow epoch can record leaves it to the engine.
 		constexpr double kStallMs = 5000.0;
@@ -271,8 +271,7 @@ namespace DCLF::LoadHold
 		bool Settled(std::uint32_t& a_waits)
 		{
 			const auto* publication = Scene::FrameView::Get().InstalledPublication();
-			const bool fresh = publication && publication->built &&
-			                   (publication->commitFrame >= hold.firstFrame + kJoinFrames || hold.frames >= kQuietFrames);
+			const bool fresh = publication && publication->built && publication->passFrame >= hold.firstFrame + kJoinFrames;
 			const std::uint32_t transient = publication ? publication->TransientWaiting() : 0u;
 			const bool objectsSettled = publication && publication->settled;
 			const auto claims = PassCapture::Get().CurrentSet();
