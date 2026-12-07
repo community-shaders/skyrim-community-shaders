@@ -1426,7 +1426,10 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 			.range = shadowRangeGu,
 			.shader = shadowShader,
 		};
-		const bool rebuild = !volMainHistoryValid || key != shadowVolumeKey;
+		const float3 increment = ray_px_dir / dir_max_component;
+		const float3 drift = increment - shadowVolumeMarchIncrement;
+		const float maxDrift = std::max({ std::abs(drift.x), std::abs(drift.y), std::abs(drift.z) }) * kShadowVolW;
+		const bool rebuild = !volMainHistoryValid || key != shadowVolumeKey || maxDrift > kShadowVolumeMaxDriftVoxels;
 		const bool march = rebuild || !shadowVolumeMarchedLastFrame;
 		shadowVolumeMarchedLastFrame = march;
 
@@ -1443,6 +1446,7 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 				context->Dispatch(kShadowVolW / columnsPerGroup, kShadowVolH, 1);
 			}
 			shadowVolumeKey = key;
+			shadowVolumeMarchIncrement = increment;
 		}
 		ID3D11UnorderedAccessView* nullUav = nullptr;
 		context->CSSetUnorderedAccessViews(0, 1, &nullUav, nullptr);
