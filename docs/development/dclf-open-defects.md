@@ -347,6 +347,20 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 -   **BasicRHI's `frontCCW` under Vulkan.** `frontCCW` has D3D's meaning on both backends. SARP and BasicRenderer set it true
     for glTF content and have not been run under Vulkan since the mapping changed.
 
+## Timing windows
+
+DCLF fixes do not wait a number of frames or seconds; each wait ends on an event or an ordering. These are left.
+
+-   **A load's hold releases after two settled frames in a row** (`kSettledFrames` in `Core/Render/LoadHold.cpp`). A frame is
+    settled when the load's publication is fresh, no object waits on a transient reason, the claims are the same as last frame's,
+    and nothing else waits. The second frame is a debounce against claims that change once more. **Fix:** release on an event
+    instead: the scene pump reports that the coordinator has no pending work (no queued events, no scheduled writes, no deltas)
+    and that its newest publication and claims are installed. That needs a quiet-state signal from the pump
+    (`Coordinator::ScenePump`, `DeltasPending`). Every load's release depends on it, so check it with the load-heavy configs
+    (`native-vulkan+guestfault-cocs`, `guest+lane-tour`) and compare the hold lengths in the `load hold: ... settled` lines.
+    The 5 s and 30 s stall limits in the same file stay: they are a watchdog that releases a stuck hold and logs what still
+    waits, not a fix.
+
 ## Accepted differences
 
 These differences from the engine are known, measured and left as they are. Each entry names what would remove it.
