@@ -412,6 +412,21 @@ namespace DCLF::Scene
 				PushPropertyUpdate(property, SceneCapture::PropertyRecord::kAlphaValue);
 		}
 
+		// BSEffectShaderProperty::GetRenderPasses (slot 0x2A) stores the fade alpha inline, as a Lighting property's does.
+		void OnEffectRenderPasses(const SWF_EventHeader* a_event, std::uintptr_t* a_scratch, void*)
+		{
+			auto* property = Arg<RE::BSShaderProperty*>(a_event, 0);
+			if (IsPre(a_event)) {
+				a_scratch[0] = Bits(property->alpha);
+				return;
+			}
+			if (Bits(property->alpha) == a_scratch[0])
+				return;
+			ScenePublish::PublishShading(property);
+			lodFadeEvents.Push(property);
+			PushPropertyUpdate(property, SceneCapture::PropertyRecord::kAlphaValue);
+		}
+
 		// BSShaderProperty::SetFlags (0x14147bee0).
 		void OnPropertySetFlags(const SWF_EventHeader* a_event, std::uintptr_t* a_scratch, void*)
 		{
@@ -572,6 +587,7 @@ namespace DCLF::Scene
 			{ SWF_HOOK_PROPERTY_SET_MATERIAL, &OnPropertySetMaterial, kBoth },
 			{ SWF_HOOK_LIGHTING_SET_MATERIAL_ALPHA, &OnPropertySetMaterialAlpha, kBoth },
 			{ SWF_HOOK_LIGHTING_GET_RENDER_PASSES, &OnLodFadeRenderPasses, kBoth },
+			{ SWF_HOOK_EFFECT_GET_RENDER_PASSES, &OnEffectRenderPasses, kBoth },
 			{ SWF_HOOK_PROPERTIES_SET_FLAG, &OnPropertiesSetFlag, kPost },
 			{ SWF_HOOK_PROPERTIES_SET_FADE_NODE, &OnPropertiesSetFadeNode, kPost },
 			{ SWF_HOOK_PROPERTIES_PROJECTED_UV, &OnPropertiesProjectedUV, kPost },

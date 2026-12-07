@@ -90,7 +90,7 @@ namespace DCLF::ScenePublish
 			const void* fadeNode = nullptr;
 			float materialAlpha = 1.0f;  // a Lighting property's material alpha
 			bool lighting = false;
-			// A Lighting property's shading inputs (FrameValues' shading rows), written by PublishShading without an order: each write
+			// The property's shading inputs (FrameValues' shading rows), written by PublishShading without an order: each write
 			// reads them live under the record's lock.
 			LightingShadingInputs shading;
 		};
@@ -629,9 +629,9 @@ namespace DCLF::ScenePublish
 				values.lighting = true;
 				if (const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(lighting->material))
 					values.materialAlpha = material->materialAlpha;
-				if (a_world)
-					values.shading = ReadLightingShadingInputs(*lighting);
 			}
+			if (a_world)
+				values.shading = ReadShadingInputs(a_property);
 			return values;
 		}
 
@@ -2752,11 +2752,8 @@ namespace DCLF::ScenePublish
 	{
 		if (!a_property || !Publishing())
 			return;
-		const auto* lighting = netimmerse_cast<const RE::BSLightingShaderProperty*>(a_property);
-		if (!lighting)
-			return;
 		const Engine::LiveReads::HookScope hook;
-		Properties().TouchWorld(a_property, [&](PropertyValues& a_values) { a_values.shading = ReadLightingShadingInputs(*lighting); });
+		Properties().TouchWorld(a_property, [&](PropertyValues& a_values) { a_values.shading = ReadShadingInputs(*a_property); });
 	}
 
 	ChainState BoundOf(const void* a_node, float (&a_out)[4])
@@ -2784,7 +2781,7 @@ namespace DCLF::ScenePublish
 		if (!a_property || !Publishing())
 			return ChainState::Unknown;
 		PropertyValues values;
-		if (!Properties().Get(a_property, values) || !values.lighting || !values.shading.read)
+		if (!Properties().Get(a_property, values) || !values.shading.read)
 			return a_geometry && Left(a_geometry) ? ChainState::OutOfWorld : ChainState::Unknown;
 		a_out = values.shading;
 		if (a_out.emissiveKey) {

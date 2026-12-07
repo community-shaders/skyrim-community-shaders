@@ -454,27 +454,55 @@ namespace DCLF
 		return t_controlled && t_controlled->material == a_property.material ? t_controlled : nullptr;
 	}
 
-	LightingShadingInputs ReadLightingShadingInputs(const RE::BSLightingShaderProperty& a_property)
+	namespace
+	{
+		void ReadEffectInputs(const RE::BSEffectShaderProperty& a_property, LightingShadingInputs& a_in)
+		{
+			if (const auto* material = static_cast<const RE::BSEffectShaderMaterial*>(a_property.material)) {  // lifetime-ok: the property holds it
+				a_in.hasMaterial = true;
+				a_in.materialAlpha = material->baseColor.alpha;
+			}
+			// FUN_141480fc0 re-points emittanceColor as it does a Lighting property's emissiveColor.
+			if (const auto* colour = a_property.emittanceColor) {
+				a_in.hasEmissive = true;
+				a_in.emissiveKey = colour;
+				a_in.emissive[0] = colour->red;
+				a_in.emissive[1] = colour->green;
+				a_in.emissive[2] = colour->blue;
+			}
+		}
+
+		void ReadLightingInputs(const RE::BSLightingShaderProperty& a_property, LightingShadingInputs& a_in)
+		{
+			auto& in = a_in;
+			in.envmapLODFade = a_property.envmapLODFade;
+			in.specularLODFade = a_property.specularLODFade;
+			in.emissiveMult = a_property.emissiveMult;
+			if (const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(a_property.material)) {
+				in.hasMaterial = true;
+				in.materialAlpha = material->materialAlpha;
+				in.refractionPower = material->refractionPower;
+			}
+			if (const auto* colour = a_property.emissiveColor) {
+				in.hasEmissive = true;
+				in.emissiveKey = colour;
+				in.emissive[0] = colour->red;
+				in.emissive[1] = colour->green;
+				in.emissive[2] = colour->blue;
+			}
+		}
+	}
+
+	LightingShadingInputs ReadShadingInputs(const RE::BSShaderProperty& a_property)
 	{
 		LightingShadingInputs in;
 		in.read = true;
 		in.flags = a_property.flags.underlying();
-		in.envmapLODFade = a_property.envmapLODFade;
-		in.specularLODFade = a_property.specularLODFade;
 		in.alpha = a_property.alpha;
-		in.emissiveMult = a_property.emissiveMult;
-		if (const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(a_property.material)) {
-			in.hasMaterial = true;
-			in.materialAlpha = material->materialAlpha;
-			in.refractionPower = material->refractionPower;
-		}
-		if (const auto* colour = a_property.emissiveColor) {
-			in.hasEmissive = true;
-			in.emissiveKey = colour;
-			in.emissive[0] = colour->red;
-			in.emissive[1] = colour->green;
-			in.emissive[2] = colour->blue;
-		}
+		if (const auto* lighting = netimmerse_cast<const RE::BSLightingShaderProperty*>(&a_property))
+			ReadLightingInputs(*lighting, in);
+		else if (const auto* effect = netimmerse_cast<const RE::BSEffectShaderProperty*>(&a_property))
+			ReadEffectInputs(*effect, in);
 		return in;
 	}
 
@@ -486,7 +514,7 @@ namespace DCLF
 			return;
 		}
 		const auto& property = static_cast<const RE::BSLightingShaderProperty&>(a_base);
-		auto inputs = ReadLightingShadingInputs(property);
+		auto inputs = ReadShadingInputs(property);
 		// Free: the controllers' inputs come from the published record (ControlledShadingScope).
 		if (const auto* controlled = ControlledShadingFor(property)) {
 			inputs.materialAlpha = controlled->materialAlpha;

@@ -232,7 +232,10 @@ namespace DCLF
 	 */
 	void SampleShading(const RE::BSGeometry* a_geometry, const RE::BSShaderProperty& a_property, std::uint32_t a_pass, bool a_member, BindlessShading& a_out);
 
-	/** @brief What SampleShading reads of a Lighting property: its own values, its material's and its emissive colour's. */
+	/**
+	 * @brief What a property's shading row reads: its own values, its material's and its emissive colour's. A Lighting property fills
+	 * every field; an Effect property its flags, alpha, base colour alpha (materialAlpha) and emittance; any other its flags and alpha.
+	 */
 	struct LightingShadingInputs
 	{
 		std::uint64_t flags = 0;  // the property's shader flags
@@ -246,11 +249,11 @@ namespace DCLF
 		const void* emissiveKey = nullptr;  // the colour the property points at: a key, never followed (Sky's colours change in place)
 		bool hasMaterial = false;
 		bool hasEmissive = false;
-		bool read = false;  // filled by ReadLightingShadingInputs
+		bool read = false;  // filled by ReadShadingInputs
 	};
 
-	/** @brief a_property's shading inputs now. In a write hook, on the writer's thread. A Lighting property only. */
-	LightingShadingInputs ReadLightingShadingInputs(const RE::BSLightingShaderProperty& a_property);
+	/** @brief a_property's shading inputs now. In a write hook, on the writer's thread. */
+	LightingShadingInputs ReadShadingInputs(const RE::BSShaderProperty& a_property);
 
 	/**
 	 * @brief SampleShading from recorded inputs: a Lighting property's row, with the derives given a_fadeNode (null: none). a_property is

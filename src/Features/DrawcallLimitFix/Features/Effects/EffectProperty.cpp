@@ -31,21 +31,20 @@ namespace DCLF::Features::Effects
 	void SampleEffectShading(Api::MaterialPortShading& a_shading)
 	{
 		// As SetupGeometry (0x1414eab10) writes PropertyColor. Alpha is the material's base alpha times the fade node's currentFade.
-		const auto& effect = static_cast<const RE::BSEffectShaderProperty&>(a_shading.property);
-		const auto* material = static_cast<const RE::BSEffectShaderMaterial*>(effect.material);
+		// Free: the inputs are the property's record, taken in its write hooks; otherwise they are read here.
+		const auto inputs = a_shading.inputs ? *a_shading.inputs : ReadShadingInputs(a_shading.property);
 		auto& row = a_shading.out;
 		auto& shading = row.shading;
 		shading.materialData[0] = shading.materialData[1] = 0.0f;
-		// Free: the controllers' inputs come from the published record (ControlledShadingScope).
-		const auto* controlled = ControlledShadingFor(effect);
-		shading.materialData[2] = a_shading.member && material ? (controlled ? controlled->materialAlpha : material->baseColor.alpha) : effect.alpha;
+		// Free without records: the controllers' inputs come from the published record (ControlledShadingScope).
+		const auto* controlled = a_shading.inputs ? nullptr : ControlledShadingFor(a_shading.property);
+		shading.materialData[2] = a_shading.member && inputs.hasMaterial ? (controlled ? controlled->materialAlpha : inputs.materialAlpha) : inputs.alpha;
 		// 1 picks the cloud light, as FUN_1414fcf80 does for a kCloudLOD property. 0 picks the sun.
-		const bool cloudLight = effect.flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kCloudLOD);
+		const bool cloudLight = (inputs.flags & static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kCloudLOD)) != 0;
 		shading.materialData[3] = cloudLight ? 1.0f : 0.0f;
-		const auto* emittance = effect.emittanceColor;
-		shading.emitColor[0] = emittance ? emittance->red : 1.0f;
-		shading.emitColor[1] = emittance ? emittance->green : 1.0f;
-		shading.emitColor[2] = emittance ? emittance->blue : 1.0f;
+		shading.emitColor[0] = inputs.hasEmissive ? inputs.emissive[0] : 1.0f;
+		shading.emitColor[1] = inputs.hasEmissive ? inputs.emissive[1] : 1.0f;
+		shading.emitColor[2] = inputs.hasEmissive ? inputs.emissive[2] : 1.0f;
 		// Linear Lighting's EffectGeometryUpload converts it unless the pass maps greyscale to colour. The port draws no membrane.
 		if (const auto* space = Integrations::LinearLighting::LiveWorkingSpace(); space && !(a_shading.pass & EffectFlag::GrayscaleToColor))
 			Integrations::LinearLighting::ToWorking(*space, shading.emitColor);

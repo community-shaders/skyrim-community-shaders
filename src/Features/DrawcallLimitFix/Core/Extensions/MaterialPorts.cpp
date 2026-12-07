@@ -161,9 +161,10 @@ namespace DCLF::Extensions
 		return PortTable()[a_kind].evaluate(evaluation);
 	}
 
-	void SamplePortShading(std::uint8_t a_kind, const RE::BSShaderProperty& a_property, std::uint32_t a_pass, bool a_member, BindlessShading& a_out)
+	void SamplePortShading(std::uint8_t a_kind, const RE::BSShaderProperty& a_property, std::uint32_t a_pass, bool a_member, BindlessShading& a_out,
+		const LightingShadingInputs* a_inputs)
 	{
-		Api::MaterialPortShading shading{ a_property, a_pass, a_member, a_out };
+		Api::MaterialPortShading shading{ a_property, a_pass, a_member, a_out, a_inputs };
 		PortTable()[a_kind].shading(shading);
 	}
 }

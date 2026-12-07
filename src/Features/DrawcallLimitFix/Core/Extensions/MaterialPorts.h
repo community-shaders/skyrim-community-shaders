@@ -27,6 +27,7 @@ namespace DCLF
 	struct LightingDescriptors;
 	struct MaterialRecord;
 	struct BindlessShading;
+	struct LightingShadingInputs;
 	enum class Ineligible : std::uint8_t;
 	namespace SceneCapture
 	{
@@ -119,7 +120,11 @@ namespace DCLF::Api
 		void Read(std::size_t a_offset, void* a_out, std::size_t a_bytes) const;
 	};
 
-	/** @brief What a port's shading gets: the property, its pass descriptor and whether it is a member, plus the row to write. */
+	/**
+	 * @brief What a port's shading gets: the property, its pass descriptor and whether it is a member, plus the row to write. inputs are
+	 * the property's recorded shading inputs (ScenePublish::ShadingOf); null when the sampler reads the property live, in a copy group
+	 * member.
+	 */
 	class MaterialPortShading
 	{
 	public:
@@ -127,6 +132,7 @@ namespace DCLF::Api
 		std::uint32_t pass;
 		bool member;
 		BindlessShading& out;
+		const LightingShadingInputs* inputs = nullptr;
 	};
 }
 
@@ -259,5 +265,6 @@ namespace DCLF::Extensions
 	/** @brief Port a_kind's evaluation of a_snapshot. Returns false if not covered. */
 	bool EvaluatePort(std::uint8_t a_kind, const MaterialPort::MaterialSnapshot& a_snapshot, std::uint32_t a_passDescriptor, const MaterialPort::MaterialFrame& a_frame,
 		MaterialRecord& a_out);
-	void SamplePortShading(std::uint8_t a_kind, const RE::BSShaderProperty& a_property, std::uint32_t a_pass, bool a_member, BindlessShading& a_out);
+	void SamplePortShading(std::uint8_t a_kind, const RE::BSShaderProperty& a_property, std::uint32_t a_pass, bool a_member, BindlessShading& a_out,
+		const LightingShadingInputs* a_inputs = nullptr);
 }

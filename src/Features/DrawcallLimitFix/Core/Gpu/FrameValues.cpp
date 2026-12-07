@@ -2919,9 +2919,9 @@ namespace DCLF
 				if (observeProperties)
 					WriterPublish::ObserveProperty(*item.property.get(), observedProperties);
 				const auto& property = *item.property.get();
-				if (sceneRecords && !Extensions::PortOfRtti(property.GetRTTI())) {
-					// Free: a Lighting property's row from the inputs its write hooks recorded. With none, the row keeps its last values
-					// and the miss is counted.
+				if (sceneRecords) {
+					// Free: the row from the inputs the property's write hooks recorded. With none, the row keeps its last values and the
+					// miss is counted.
 					LightingShadingInputs inputs;
 					const auto state = ScenePublish::ShadingOf(&property, item.geometry.get(), inputs);
 					// Out of the world it draws nothing: the row keeps its values.
@@ -2932,9 +2932,13 @@ namespace DCLF
 							[&] { return Engine::LiveReads::Describe(item.geometry.get(), "shading item's geometry"); });
 						continue;
 					}
-					// A shading contribution's derive reads the copy of the fade node the main thread took (CaptureDeriveNodes).
-					const auto* fadeNode = item.fadeNodeCopy ? reinterpret_cast<const RE::BSFadeNode*>(item.fadeNodeCopy->data()) : nullptr;  // lifetime-ok: a CS-owned copy
-					SampleShadingFrom(inputs, property, fadeNode, item.pass, item.member, row);
+					if (const std::uint8_t port = Extensions::PortOfRtti(property.GetRTTI()))
+						Extensions::SamplePortShading(port, property, item.pass, item.member, row, &inputs);
+					else {
+						// A shading contribution's derive reads the copy of the fade node the main thread took (CaptureDeriveNodes).
+						const auto* fadeNode = item.fadeNodeCopy ? reinterpret_cast<const RE::BSFadeNode*>(item.fadeNodeCopy->data()) : nullptr;  // lifetime-ok: a CS-owned copy
+						SampleShadingFrom(inputs, property, fadeNode, item.pass, item.member, row);
+					}
 				} else {
 					Engine::LiveReads::Note(Engine::LiveReads::Site::Shading);
 					SampleShading(item.geometry.get(), property, item.pass, item.member, row);
