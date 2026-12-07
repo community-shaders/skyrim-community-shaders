@@ -348,8 +348,6 @@ void DynamicCubemaps::UpdateCubemapCapture(bool a_reflections)
 	ID3D11Buffer* buffer = updateCubemapCB->CB();
 	context->CSSetConstantBuffers(0, 1, &buffer);
 
-	context->CSSetSamplers(0, 1, &computeSampler);
-
 	context->CSSetShader(GetComputeShaderDetectLighting(), nullptr, 0);
 	globals::profiler->BeginPass(a_reflections ? "DynamicCubemaps::DetectLightingReflections" : "DynamicCubemaps::DetectLighting");
 	context->Dispatch(1, 1, 1);
@@ -375,9 +373,6 @@ void DynamicCubemaps::UpdateCubemapCapture(bool a_reflections)
 	context->CSSetConstantBuffers(0, 1, &buffer);
 
 	context->CSSetShader(nullptr, nullptr, 0);
-
-	ID3D11SamplerState* nullSampler = { nullptr };
-	context->CSSetSamplers(0, 1, &nullSampler);
 }
 
 /**

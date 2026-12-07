@@ -23,7 +23,6 @@ RWStructuredBuffer<CaptureLightingState> LightingState : register(u3);
 
 Texture2D<float> DepthTexture : register(t0);
 Texture2D<float4> ColorTexture : register(t1);
-SamplerState LinearSampler : register(s0);
 
 cbuffer UpdateData : register(b0)
 {
@@ -62,26 +61,25 @@ bool SampleCapture(uint3 texel, out float3 position, out float3 color, out float
 	if (viewDirection.z >= 0.0 || !all(isfinite(uv)) || FrameBuffer::IsOutsideFrame(uv))
 		return false;
 
-	float2 sampleUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(uv);
+	uint width, height;
+	DepthTexture.GetDimensions(width, height);
+	float2 renderSize = FrameBuffer::DynamicResolutionParams1.xy * float2(width, height);
+	// Filtered depth across an edge reconstructs a point on neither surface
+	int3 sampleTexel = int3(min(uv * renderSize, renderSize - 1.0), 0);
 #if defined(REFLECTIONS)
 	bool excludeSky = SharedData::PostWaterComposite != 0;
 #else
 	bool excludeSky = true;
 #endif
-	if (excludeSky) {
-		float4 depths = DepthTexture.GatherRed(LinearSampler, sampleUV);
-		if (any(depths >= 1.0))
-			return false;
-	}
-	float depth = DepthTexture.SampleLevel(LinearSampler, sampleUV, 0);
-	if (SharedData::GetScreenDepth(depth) <= 16.5)
+	float depth = DepthTexture.Load(sampleTexel);
+	if ((excludeSky && depth >= 1.0) || SharedData::GetScreenDepth(depth) <= 16.5)
 		return false;
 
 	float4 positionCS = mul(FrameBuffer::CameraViewProjInverse, float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), depth, 1.0));
 	position = positionCS.xyz / positionCS.w * 0.001;
 	// The capture and its amortized filtering retain physical units, independent
 	// of the exposure of the screen frame from which each sample was captured.
-	color = ColorManagement::SceneToLinear(PreExposure::Decode(ColorTexture.SampleLevel(LinearSampler, sampleUV, 0).rgb));
+	color = ColorManagement::SceneToLinear(PreExposure::Decode(ColorTexture.Load(sampleTexel).rgb));
 	if (!all(isfinite(position)) || !all(isfinite(color)))
 		return false;
 	color = clamp(color, 0.0, 65504.0);
