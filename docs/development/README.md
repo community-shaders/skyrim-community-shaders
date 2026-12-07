@@ -10,6 +10,7 @@
 - **[Render graph schedule](./render-graph-schedule.md)** - The persistent schedule inspector window and the `communityshaders.schedule` DevBench tool: batches per queue, barriers, cross-queue waits and their causes
 - **[DCLF architecture](./dclf-architecture.md)** - Drawcall Limit Fix's design: the frame by thread, the scene from engine events to GPU draws, ownership and withholding, shading, fades, object classes and views
 - **[DCLF layout](./dclf-layout.md)** - DCLF's code layout: the folders, the extension points, the view and schedule contracts, and the rules `tools/dclf-layout-check.py` enforces
+- **[Engine mirror rule](./engine-mirror.md)** - Engine memory is read only in its write hooks; downstream reads CS records. Where values come from, missing records and strict mode, the live-read census, adding a value, observe mode and the ratchet
 - **[DCLF validation](./dclf-validation.md)** - DCLF's switches, parity checks, diagnostics and probes, how to validate a change, crash triage, and the bugs parity found
 - **[DCLF open defects](./dclf-open-defects.md)** - Defects and failing parity checks under investigation, with their evidence
 - **[Mod compatibility](./mod-compatibility.md)** - Phase 5's mods per batch: install, load checks without CS, categories, and the `src/Compat` home

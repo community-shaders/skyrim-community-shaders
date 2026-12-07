@@ -1,0 +1,72 @@
+# The engine mirror rule
+
+DCLF reads engine memory only inside the engine's write hooks, on the writer's thread. Everything downstream (the frame
+values' sampling job, WriterPublish's indexing, the coordinator's plans) reads records CS owns. When the engine frees an
+object, the worst a reader can then see is a missing or old record, which is counted, never a crash.
+
+The rule exists because guards cannot make a read of an unowned pointer safe. A held geometry's parent, fade node, property,
+material or skin can be freed by the engine at any time outside its own writers. The crash that started this work followed a
+kept scabbard's parent chain to a freed fade node.
+
+## Where values come from
+
+- **Write hooks.** SceneWriterFramework (SWF, `extern/SceneWriterFramework`) hook families call CS on the writer's thread
+  before and after each engine write: attaches and detaches, moves, fades, switch indices, property and material writes,
+  controllers, render passes. Handlers live in `Core/Engine/Capture/SceneEvents.cpp`, `Core/Gpu/WriterPublish.cpp`,
+  `Core/Shading/MaterialWrites.cpp` and in features (`Features/Effects/EffectWrites.cpp`, `Features/Water/Scene/`).
+  A handler runs under `Engine::LiveReads::HookScope`, so its reads are not counted.
+- **Records.** `ScenePublish` keeps records by address: nodes (transform, bound, fade), properties (flags, fade node, shading
+  inputs), alphas, geometries, placements (with skin palettes), and each geometry's structure (its parent chain keys, ordered
+  node, fade nodes, owner). `WriterPublish` keeps the actor and object families, sealed per lane step. The coordinator's
+  `SceneMirror` holds the scene's node, geometry and property records, built from the same events.
+- **Write points on the main thread.** State the engine writes only on the main thread can be read on the main thread at the
+  frame's start or at the frame values' input point (`FrameDriver::BuildFrame`), where none of its writers runs. Those reads
+  also run under `HookScope`. Today: fade and tree seeds, first-person root views, the shading derives' fade-node copies, and
+  the water materials' kick.
+
+## When a record is missing
+
+The reader asks `ScenePublish` (`PlacementOf`, `ShadingOf`, `BoundOf`, `PaletteOf`, ...). The answer is `Known`, `OutOfWorld`
+(the object left the world: its row keeps its values and draws nothing) or `Unknown`. On `Unknown` the row keeps its last
+value, or a new row is not drawn until its record arrives, and the reader calls `Engine::LiveReads::NoteMiss` with its
+`Miss` kind. The run's exit line reports `mirror misses` by kind with examples.
+
+`--set dclf.mirror_strict=true` (`CS_DCLF_MIRROR_STRICT=1`) makes a miss fatal. Use it on every cs-test run of a change to
+the scene path: a miss is a write hook coverage gap.
+
+## The census
+
+`Engine::LiveReads::Note(site)` counts each remaining read outside a hook. The `[SimPub]` exit line prints
+`live engine reads outside write hooks: N (site counts)`. A site's count must not grow, and a change that moves values to
+records should take its site to zero and delete it.
+
+Remaining sites, and why:
+
+- **Skin partition.** RaceMenu swaps a skin instance's partition pointer itself, with no engine writer to hook. Only partitions
+  `SkinPartitionWatch` saw copied are checked, for a few seconds after the copy.
+- **Frame start job, switch catch-ups, material requests, mirror requests** (`Core/Scene/FrameView/FrameRequests.cpp`).
+  Structure jobs that run at the lane's sync point, where no lane writer runs.
+- **The sampler's live branches** (`FrameValues.cpp`): used only where there is no publication, such as on a runtime without
+  the simulation lane, where the copy group's gate holds the engine instead.
+
+## Adding a value
+
+1. Find the engine's writer. If SWF has no hook for it, add one to SWF as a hook family (`include/swf/swf.h`, the family plan
+   in `src/families/Calls.cpp`, `tests/abi_layout.cpp`, the CHANGELOG, an `SWF_ABI_MINOR` bump), not a CS-local detour.
+2. Subscribe to it, compare the value before and after, and on a change write the record and name the rows that read it.
+3. Read the record downstream. Handle `OutOfWorld`, and count `Unknown` with a `Miss` kind.
+4. Run `native-vulkan+guestfault-cocs` and `native-vulkan+quick` with `dclf.mirror_strict=true`, and check the census line.
+
+## Observe mode
+
+`cs.sim_snapshot=observe` makes the readers read the engine and compare each value with its record (the `[SimPub]`
+compare lines). Those reads are exactly what this rule forbids: they race the writers and can crash on a freed object. Observe
+therefore runs only with `--set cs.mirror_observe_live=true` (`CS_MIRROR_OBSERVE_LIVE=1`). Without it the run is free and
+logs why. Use it only to find writers that have no hook.
+
+## The ratchet
+
+`python tools/check-engine-lifetimes.py` (CI) counts, per file, raw reads of unowned engine pointers: fade nodes, user data,
+skin bones, emissive colours, key casts, parent chain walks and live-read census sites. A count may not grow past
+`tools/engine-lifetimes-baseline.json`. A safe line ends with `// lifetime-ok: <why the object is alive>`, for example a read
+inside the hook that passed the object. Lower the baseline with `--update` when a count drops.

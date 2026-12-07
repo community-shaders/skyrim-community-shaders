@@ -14,6 +14,11 @@ This check counts, per file, the lines that touch those fields directly, and the
 - end the line with `// lifetime-ok: <why the object is alive>` when the read is safe (for example inside the
   engine hook that passed the object, or on a mirror record whose field has the same name).
 
+Two more rules keep the mirror-only rule (docs/development/engine-mirror.md) from eroding: a parent chain walk
+(`->parent`), which outside a write hook can reach a freed node, and a new live-read census site
+(`LiveReads::Note(`), a value read from the engine instead of from a record. Both are legitimate inside hooks
+and on the lane-absent path, where the copy group's gate holds the engine.
+
 The names also match DCLF's own records (a mirror PropertyRecord has a fadeNode key too), which is why this
 is a ratchet over today's counts and not an outright ban. When a file's count drops, run with --update to
 lower the baseline, so the old allowance cannot be spent again.
@@ -57,6 +62,14 @@ RULES = {
     "emissiveColor": (
         re.compile(r"\bemissiveColor\b"),
         "a lighting property's emissive colour pointer: it can name another object's colour",
+    ),
+    "parent": (
+        re.compile(r"->parent\b"),
+        "a parent chain walk: the chain can name a freed node outside the write hook; read the mirror's chain (ScenePublish) instead",
+    ),
+    "liveRead": (
+        re.compile(r"\bLiveReads::Note\s*\("),
+        "a new live engine read site outside the write hooks: give the value a record written in its hook (docs/development/engine-mirror.md)",
     ),
     "keyCast": (
         re.compile(r"\b(?:static_cast|reinterpret_cast)\s*<\s*(?:const\s+)?RE::\w+\s*\*\s*>\s*\("),

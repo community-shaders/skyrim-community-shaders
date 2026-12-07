@@ -3712,3 +3712,26 @@ pushes until the user is back.
      descriptors stop growing with mesh count. Checked: Dev-Fast build; `native-vulkan+quick`, `native-d3d12-quick` and
      `guest+quick` passed (a first Vulkan run failed its shot with the camera pitched up at the guard fight, with everything
      drawn; the rerun passed). Not reproduced: the exhaustion itself, which needs the user's load order.
+
+## 2026-12-07: the engine mirror rule (user)
+
+461. **Engine memory is read only in its write hooks; downstream reads CS records** (user 2026-12-07, after a crash where a
+     kept scabbard's parent chain led to a freed fade node). Scope: the frame values' sampling path, WriterPublish and the
+     structure jobs; Light Limit Fix's LOD dimmer and the loading-screen model stay exceptions. A missing record keeps the
+     row's last value, holds back a new row, or uses neutral defaults, and is counted by kind; `dclf.mirror_strict` makes it
+     fatal in tests. Guide: [engine-mirror.md](../engine-mirror.md). Phases P0-P4 moved rows, palettes, shading and fade
+     bounds to records (2e3f3816f through 76084abbb): the Riverwood/Whiterun coc loop went from 2.96M live reads to 71.8k.
+
+462. **New writer hooks go into SceneWriterFramework** (user). The effect property's render passes became
+     `SWF_HOOK_EFFECT_GET_RENDER_PASSES` (SWF b8ab9f0, ABI minor 9), which records the fade alpha the call stores inline.
+     Main-thread state may be read at its main-thread write point (the frame's start, the frame values' input point) under
+     `HookScope`; the water material kick is one.
+
+463. **The primary cut is planned from the mirror** (director, 6d6e38663). The coordinator plans each sun candidate from its
+     `SceneMirror` records (each node's OnVisible slot is now recorded) as it writes the entry; the plan rides in the
+     `EntrySpace` snapshot. The pool's subtree walks, their copy group job and the plan queue are gone. Coc loop: 71.8k ->
+     11.0k live reads, none of the plans rejected for a missing record.
+
+464. **Observe's live compare needs `CS_MIRROR_OBSERVE_LIVE=1`** (user). Its readers read the engine outside the hooks and
+     can crash; without the switch `cs.sim_snapshot=observe` runs free and logs why. `check-engine-lifetimes.py` also counts
+     parent chain walks and live-read census sites, so neither can grow unnoticed.

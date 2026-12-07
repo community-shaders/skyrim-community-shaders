@@ -17,14 +17,25 @@ namespace Simulation::Publication
 	{
 		constexpr std::array<const char*, kFamilies> kFamilyNames{ "actors", "objects", "scene" };
 
-		/** @brief CS_SIM_SNAPSHOT: unset or free is free, observe is observe (readers compare live reads with the records); anything else is fatal. */
+		// Observe asked for without CS_MIRROR_OBSERVE_LIVE, so free runs instead (logged at install).
+		bool g_observeRefused = false;
+
+		/**
+		 * @brief CS_SIM_SNAPSHOT: unset or free is free, observe is observe (readers compare live reads with the records); anything else is
+		 * fatal. Observe's readers read engine memory outside its write hooks, racing the writers, so it can crash: it runs only with
+		 * CS_MIRROR_OBSERVE_LIVE=1, and is free otherwise.
+		 */
 		Mode Read()
 		{
 			const auto value = Switches::Value("CS_SIM_SNAPSHOT");
 			if (value.empty() || value == "free")
 				return Mode::Free;
-			if (value == "observe")
-				return Mode::Observe;
+			if (value == "observe") {
+				if (Switches::On("CS_MIRROR_OBSERVE_LIVE"))
+					return Mode::Observe;
+				g_observeRefused = true;
+				return Mode::Free;
+			}
 			RenderGraph::Fatal("simulation snapshot", fmt::format("CS_SIM_SNAPSHOT={} is not free or observe", value));
 			return Mode::Free;
 		}
@@ -172,6 +183,9 @@ namespace Simulation::Publication
 		}
 		::Testing::RegisterExitReport([] { logger::info("{}", StatsLine()); });
 		logger::info("[SimPub] simulation snapshot: {}", mode == Mode::Observe ? "observe" : "free");
+		if (g_observeRefused)
+			logger::warn("[SimPub] CS_SIM_SNAPSHOT=observe needs CS_MIRROR_OBSERVE_LIVE=1: its live compares read engine memory outside the write "
+						 "hooks and can crash. Running free");
 	}
 
 	std::string StatsLine()

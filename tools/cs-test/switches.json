@@ -1819,7 +1819,17 @@
 			],
 			"kind": "test",
 			"family": "cs",
-			"description": "free (default)|observe: the simulation publication (Simulation/Publication.h). free: engine writers publish what CS draws into per-lane-step records and CS's readers read them; observe, a diagnostic: the readers read the engine instead and compare each read with the newest record ([SimPub] lines), racing the lane's writers. Neither holds the engine; off and read were removed with the copy group's locks and are fatal. Not a mode: where the lane is not installed (AE 1.7.104, or Main::Update's sites patched by another plugin) there is no publication and the copy group's gate holds the engine instead, logged once at install"
+			"description": "free (default)|observe: the simulation publication (Simulation/Publication.h). free: engine writers publish what CS draws into per-lane-step records and CS's readers read them; observe, a diagnostic: the readers read the engine instead and compare each read with the newest record ([SimPub] lines), racing the lane's writers. Neither holds the engine; off and read were removed with the copy group's locks and are fatal. Not a mode: where the lane is not installed (AE 1.7.104, or Main::Update's sites patched by another plugin) there is no publication and the copy group's gate holds the engine instead, logged once at install. observe runs only with cs.mirror_observe_live; without it the run is free"
+		},
+		{
+			"name": "CS_MIRROR_OBSERVE_LIVE",
+			"key": "cs.mirror_observe_live",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "1: lets cs.sim_snapshot=observe run. Its readers read engine memory outside the write hooks to compare with the records, racing the writers, so it can crash on a freed object; a developer's tool only (docs/development/engine-mirror.md)"
 		},
 		{
 			"name": "CS_SL_VERBOSE",
