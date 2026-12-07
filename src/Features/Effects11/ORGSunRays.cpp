@@ -550,18 +550,20 @@ namespace
 	}
 
 	/**
-	* @brief The areas a revision's values give, as Effects11's Draw* calls compute them from kMAIN. The dynamic area reads the
-	* engine's ratio and lock at the revision's start, as Util::ConvertToDynamic does on D3D11 (Upscaling sets the lock).
+	* @brief The areas a revision's values give, as Effects11's Draw* calls compute them from kMAIN. The dynamic area is the display
+	* size times the revision's dynamic ratios (Upscaling writes them), as Util::ConvertToDynamic gives it where Effects11 draws on
+	* D3D11. The engine's own ratio is not read here: Upscaling's lock makes it the display size at the revision's start, and the
+	* passes then draw the whole target while the scene covers only the render area.
 	*/
 	ORGSunRays::Sizes SizesFor(const RF::Inputs& a_in)
 	{
 		const auto display = DisplayOf(a_in);
-		const float2 dynamic = Util::ConvertToDynamic(float2{ static_cast<float>(display.width), static_cast<float>(display.height) });
+		const auto ratios = a_in.Get(RF::Vars::DynamicRatios());
 		ORGSunRays::Sizes sizes;
 		sizes.halfTexWidth = (display.width + 1) / 2;
 		sizes.halfTexHeight = (display.height + 1) / 2;
-		sizes.width = static_cast<std::uint32_t>(dynamic.x);
-		sizes.height = static_cast<std::uint32_t>(dynamic.y);
+		sizes.width = static_cast<std::uint32_t>(static_cast<float>(display.width) * ratios.x);
+		sizes.height = static_cast<std::uint32_t>(static_cast<float>(display.height) * ratios.y);
 		sizes.halfWidth = (sizes.width + 1) / 2;
 		sizes.halfHeight = (sizes.height + 1) / 2;
 		return sizes;
