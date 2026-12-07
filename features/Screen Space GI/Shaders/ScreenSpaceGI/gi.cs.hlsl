@@ -65,25 +65,6 @@ float2 SpatioTemporalNoise(uint2 pixCoord, uint temporalIndex)  // without TAA, 
 	return srcNoise.Load(uint3(noiseCoord, 0));
 }
 
-// [Walter et al. 2007, "Microfacet models for refraction through rough surfaces"]
-float GetNormalDistributionFunctionGGX(float roughness, float NdotH)
-{
-	float a = roughness * roughness;
-	float a2 = a * a;
-	float d = max((NdotH * a2 - NdotH) * NdotH + 1, 1e-5);
-	return a2 / (Math::PI * d * d);
-}
-
-// [Heitz 2014, "Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs"]
-float GetVisibilityFunctionSmithJointApprox(float roughness, float NdotV, float NdotL)
-{
-	float a = roughness * roughness;
-	float visSmithV = NdotL * (NdotV * (1 - a) + a);
-	float visSmithL = NdotV * (NdotL * (1 - a) + a);
-	float vis = visSmithV + visSmithL;
-	return vis > 0 ? (0.5 / vis) : 0;
-}
-
 uint HorizonBitmask(float2 angleRange)
 {
 	uint2 bitsRange = uint2(round(angleRange.x * 32u), round((angleRange.y - angleRange.x) * 32u));
@@ -136,9 +117,6 @@ void CalculateGI(
 
 	const float3 pixCenterPos = ScreenToViewPosition(normalizedScreenPos, viewspaceZ);
 	const float3 viewVec = normalize(-pixCenterPos);
-#ifdef GI_SPECULAR
-	const float NoV = clamp(dot(viewVec, viewspaceNormal), 1e-5, 1);
-#endif
 
 	// flip foliage normal
 	if (dot(viewVec, pixCenterPos) > 0)
@@ -283,22 +261,14 @@ void CalculateGI(
 					frontBackMult = frontBackMult < 0 ? 0.0 : frontBackMult;  // backface
 
 					if (frontBackMult > 0.f) {
-						float3 sampleRadiance = srcRadiance.SampleLevel(samplerPointClamp, sampleUV * OUT_FRAME_SCALE, mipLevelRadiance).rgb * frontBackMult * giBoost * countbits(validBits);
-						sampleRadiance = max(sampleRadiance, 0);
+						float3 sampleRadiance = srcRadiance.SampleLevel(samplerPointClamp, sampleUV * OUT_FRAME_SCALE, mipLevelRadiance).rgb * frontBackMult * giBoost;
+						float3 diffuseRadiance = max(sampleRadiance * countbits(validBits), 0);
 
-						radianceSum += sampleRadiance;
-						radianceDirY += Color::RGBToYCoCg(sampleRadiance).r * sampleHorizonVec;
+						radianceSum += diffuseRadiance;
+						radianceDirY += Color::RGBToYCoCg(diffuseRadiance).r * sampleHorizonVec;
 
 #	ifdef GI_SPECULAR
-						// thank u Olivier!
-						float NoH = clamp(dot(viewspaceNormal, normalize(viewVec + sampleHorizonVec)), 1e-2, 1);
-						float NoL = clamp(dot(viewspaceNormal, sampleHorizonVec), 1e-2, 1);
-
-						float3 specularRadiance = sampleRadiance * countbits(overlappedBitsSpecular);
-						specularRadiance *= GetNormalDistributionFunctionGGX(roughness, NoH) * GetVisibilityFunctionSmithJointApprox(roughness, NoV, NoL);
-						specularRadiance = max(0, specularRadiance);
-
-						radianceSpecular += specularRadiance;
+						radianceSpecular += max(sampleRadiance * countbits(overlappedBitsSpecular), 0);
 #	endif
 					}
 				}
@@ -327,7 +297,6 @@ void CalculateGI(
 	visibility = lerp(saturate(visibility), 0, depthFade);
 
 #ifdef GI
-	// Specular adds one more 1 / 32 for its own bit count.
 	const float radianceScale = 4.0 * Math::PI * 0.03125 * rcpNumSlices;
 
 	float3 radianceDirWS = ViewToWorldVector(radianceDirY, FrameBuffer::CameraViewInverse);
@@ -339,7 +308,8 @@ void CalculateGI(
 	radianceCoCg = Color::RGBToYCoCg(radianceSum).gb * (radianceScale * GISaturation);
 
 #	ifdef GI_SPECULAR
-	radianceSpecular *= radianceScale * 0.03125;
+	// Same estimator as visibilitySpecular; reflectance applies the BRDF.
+	radianceSpecular *= 0.03125 * rcpNumSlices;
 	radianceSpecular = lerp(radianceSpecular, 0, depthFade);
 
 	visibilitySpecular *= rcpNumSlices;
