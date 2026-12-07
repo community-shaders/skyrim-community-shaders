@@ -60,7 +60,8 @@ Remaining sites, and why:
 `cs.sim_snapshot=observe` makes the readers read the engine and compare each value with its record (the `[SimPub]`
 compare lines). Those reads are exactly what this rule forbids: they race the writers and can crash on a freed object. Observe
 therefore runs only with `--set cs.mirror_observe_live=true` (`CS_MIRROR_OBSERVE_LIVE=1`). Without it the run is free and
-logs why. Use it only to find writers that have no hook.
+logs why. Use it only to find writers that have no hook. The same switch runs the shot audits (`AuditFrameRows`,
+`AuditFramePalettes`), which compare every drawn row and palette with the engine on the render thread.
 
 ## The ratchet
 

@@ -8,6 +8,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
 #include "TextureStreaming/Streamer.h"
+#include "Utils/Switches.h"
 
 #include <algorithm>
 #include <cmath>
@@ -135,8 +136,27 @@ namespace DCLF::Diagnostics
 		}
 	}
 
+	namespace
+	{
+		/**
+		 * @brief Whether the audits may compare with the engine now. They read every drawn object's engine memory on the render thread,
+		 * outside the write hooks, racing the writers like observe's live compares, so they share its switch.
+		 */
+		bool LiveCompare()
+		{
+			static const bool on = Switches::On("CS_MIRROR_OBSERVE_LIVE");
+			return on;
+		}
+	}
+
 	std::string AuditFrameRows()
 	{
+		if (!LiveCompare()) {
+			const auto p = FrameValues::Get().TakeCounters();
+			return fmt::format("audit: off (it reads the engine outside the write hooks: CS_MIRROR_OBSERVE_LIVE=1 runs it); producer since the last take: "
+							   "{} plans ({} resets, {} items), {} sampled, {} settled, {} failures",
+				p.plans, p.planResets, p.planItems, p.sampled, p.settled, p.failures);
+		}
 		const auto& tables = Scene::FrameView::Get().GetTables();
 		const auto* rows = FrameValues::Get().RowsIfDone();
 		AuditCounts c;
@@ -196,6 +216,8 @@ namespace DCLF::Diagnostics
 	}
 	std::string AuditFramePalettes()
 	{
+		if (!LiveCompare())
+			return "palettes: audit off (CS_MIRROR_OBSERVE_LIVE=1 runs it)";
 		const auto& tables = Scene::FrameView::Get().GetTables();
 		const auto* palettes = FrameValues::Get().PalettesIfDone();
 		if (!palettes)
