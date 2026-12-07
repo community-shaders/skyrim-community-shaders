@@ -1589,6 +1589,16 @@
 			"description": ""
 		},
 		{
+			"name": "CS_ORG_VK_RESOURCE_HEAP",
+			"key": "org.vk_resource_heap",
+			"type": "int",
+			"default": "0",
+			"choices": [],
+			"kind": "other",
+			"family": "org",
+			"description": "<n>: native Vulkan: the shader-visible resource heap holds at most n descriptors (at least 65535), as on Intel Arc under Mesa"
+		},
+		{
 			"name": "CS_ORG_VRAM_SOURCE",
 			"key": "org.vram_source",
 			"type": "string",

@@ -306,8 +306,13 @@ namespace DCLF::Family
 		auto& buffers = GpuResources::Frame();
 		auto vertices = buffers.Acquire(a_shape->vertexBuffer);
 		auto indices = buffers.Acquire(a_shape->indexBuffer);
-		if (!vertices || !indices || !vertices->buffer.ref || !indices->buffer.ref)
+		if (!vertices || !indices || !vertices->buffer.ref || !indices->buffer.ref) {
+			// A buffer without a ref imported but got no view ref pair: the shader-visible heap is full or the device has none.
+			const auto describe = [](const auto& a_lease) { return !a_lease ? "not imported" : a_lease->buffer.ref ? "ok" : "no view ref"; };
+			if (a_detail)
+				*a_detail = std::format("vertex buffer {}, index buffer {}", describe(vertices), describe(indices));
 			return GeometryResult::Buffers;
+		}
 		// The index stage loads the 4-byte word holding each index, so an odd range reads 2 bytes past the end. DXVK pads buffers to at
 		// least 4 bytes, so check to the last byte, not word. Cloud layers have odd index counts.
 		const std::uint32_t stride = static_cast<std::uint32_t>(a_shape->vertexDesc & 0xF) * 4;

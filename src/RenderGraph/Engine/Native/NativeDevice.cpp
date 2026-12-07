@@ -230,6 +230,11 @@ namespace RenderGraph::Engine::Native
 			// The graph binds through descriptor buffers, as on DXVK's device, or update-after-bind descriptor sets on devices without
 			// mutable descriptors (Pascal).
 			ci.vulkanBindingModels = rhi::vulkan::BindingModel_DescriptorBuffer | rhi::vulkan::BindingModel_DescriptorSets;
+			// CS_ORG_VK_RESOURCE_HEAP=<n> caps the resource heap at n descriptors, down to BasicRHI's minimum. It plays a device whose set
+			// layouts hold fewer descriptors than its limits say (65535 on Intel Arc under Mesa).
+			if (const auto cap = Switches::Number("CS_ORG_VK_RESOURCE_HEAP"); cap != 0)
+				ci.descriptorHeapCapacities.preferredResources = static_cast<uint32_t>(
+					std::clamp<std::uint64_t>(cap, ci.descriptorHeapCapacities.minResources, ci.descriptorHeapCapacities.preferredResources));
 			// A transfer family with one queue (the RX 9070 XT's) goes to ORG's uploader, and the graph's copies fold into the graphics
 			// queue, as on DXVK's device without a spare queue. DCLF's payload, view batches and frame values need the uploader's
 			// own queue; on the primary copy queue they wait for it forever and DCLF never draws.
