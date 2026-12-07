@@ -106,10 +106,11 @@ namespace DCLF::Scene
 
 
 	/** @brief Each reference is dropped on the render thread after the catch-ups. */
+	/** @brief The switches the render thread brings up to date at frame start (Coordinator::ListSwitchCatchUps). */
 	struct SwitchCatchUp
 	{
-		std::vector<RE::NiPointer<RE::NiAVObject>> attached;
-		std::vector<SwitchEvent> switches;
+		std::vector<RE::NiPointer<RE::NiAVObject>> listed;  // caught up if their selection is not current
+		std::vector<SwitchEvent> switches;                  // caught up if their index moved, or always when structural
 	};
 
 	struct AccumulateInputCounters
@@ -146,6 +147,7 @@ namespace DCLF::Scene
 		RenderGraph::Frame::EventQueue<PrimaryNote> primaryNotes;
 		// Tracked geometries the mirror held no record of, captured at the next frame start.
 		RenderGraph::Frame::EventQueue<std::shared_ptr<SwitchCatchUp>, 64> switchCatchUps;
+		std::atomic<bool> worldCatchUpWanted{ false };  // a load began: the next catch-up lists every switch in the world
 		// Tells the render thread which category captures it may let go of.
 		std::atomic<std::uint64_t> categoryAppliedGeneration{ 0 };
 		// The newest capture whose pins the coordinator is done with.

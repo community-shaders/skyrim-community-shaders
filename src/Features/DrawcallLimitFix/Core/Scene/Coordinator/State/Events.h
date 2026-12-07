@@ -19,6 +19,7 @@ namespace DCLF::Scene
 			bool structural = false;
 		};
 		std::vector<SwitchPending> switchPending;
+		std::vector<SwitchEvent> catchUpSwitches;  // this batch's switch index events, for ListSwitchCatchUps
 		ankerl::unordered_dense::map<const RE::NiAVObject*, std::uint32_t> switchPendingIndex;
 		// switchResync means PrimaryCull must read them all.
 		std::vector<const RE::NiAVObject*> switchesApplied;

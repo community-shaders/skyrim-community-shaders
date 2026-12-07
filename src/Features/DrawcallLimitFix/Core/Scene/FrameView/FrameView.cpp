@@ -438,7 +438,7 @@ namespace DCLF::Scene
 			// The first category capture after a load is forced, and the job from before it is not resumed since it names the torn-down world.
 			loadSinceCapture = true;
 			categoryCapturePending = true;
-			worldCatchUpPending = true;
+			channels.worldCatchUpWanted.store(true, std::memory_order_release);
 			switchResyncNext = true;
 		}
 		// The set does not survive a load. It names geometry from the cell being torn down.

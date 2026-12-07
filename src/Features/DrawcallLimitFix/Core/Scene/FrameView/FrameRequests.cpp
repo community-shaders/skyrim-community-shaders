@@ -423,15 +423,8 @@ namespace DCLF::Scene
 				if (a_request)
 					requests.push_back(std::move(a_request));
 			});
-			for (const auto& request : requests) {
-				attachedRoots.clear();
-				for (const auto& root : request->attached)
-					attachedRoots.push_back(root.get());
-				CatchUpSwitches(attachedRoots, request->switches);
-			}
-			attachedRoots.clear();
-			if (worldCatchUpPending)
-				CatchUpSwitches({}, {});
+			for (const auto& request : requests)
+				CatchUpSwitches(*request);
 		}
 		{
 			// Forced after a detach, which can take a category node before the signature sees its cell go, or after a load.
@@ -445,52 +438,29 @@ namespace DCLF::Scene
 			Extensions::ServeDrawFamilies(SceneStep());
 	}
 
-	void FrameView::CatchUpSwitches(std::span<RE::NiAVObject* const> a_attached, std::span<const SwitchEvent> a_switches)
+	void FrameView::CatchUpSwitches(const SwitchCatchUp& a_request)
 	{
-		const bool world = std::exchange(worldCatchUpPending, false);
-		if (!world && a_attached.empty() && a_switches.empty())
+		if (a_request.listed.empty() && a_request.switches.empty())
 			return;
 		DCLF_ZONE("CS.DCLF.Ingest.SwitchCatchUps");
-		Engine::LiveReads::Note(Engine::LiveReads::Site::CatchUpSwitches);
+		// The stood-in NiSwitchNode::OnVisible's write, on the cull's thread before the culls: its own writer, so it reads the held switch's
+		// state here. The coordinator listed the switches and judged them in the world from its mirror.
+		const Engine::LiveReads::HookScope hook;
 		const auto start = std::chrono::steady_clock::now();
-		const auto* root = static_cast<const RE::NiAVObject*>(CS_ENGINE_READ(Data, RecordTime, RE::Main::WorldRootNode()));
-		auto inWorld = [root](const RE::NiAVObject* a_object) {
-			for (std::uint32_t depth = 0; root && a_object && depth <= Engine::kMaxParentDepth; ++depth, a_object = a_object->parent)
-				if (a_object == root)
-					return true;
-			return false;
-		};
-		std::vector<RE::NiAVObject*> stack;
-		auto catchUpUnder = [&](RE::NiAVObject* a_from, std::atomic<std::uint64_t>& a_count) {
-			stack.assign(1, a_from);
-			std::uint64_t count = 0;
-			while (!stack.empty()) {
-				auto* object = stack.back();
-				stack.pop_back();
-				auto* node = object ? object->AsNode() : nullptr;
-				if (!node)
-					continue;
-				if (auto* switchNode = node->AsSwitchNode(); switchNode && CatchUpSwitch(*switchNode))
-					++count;
-				for (auto& child : Engine::Children(*node))
-					if (child)
-						stack.push_back(child.get());
-			}
-			a_count.fetch_add(count, std::memory_order_relaxed);
-		};
-		if (world && root)
-			catchUpUnder(const_cast<RE::NiAVObject*>(root), channels.catchUpsByAttach);
-		for (auto* attachedRoot : a_attached)
-			if (inWorld(attachedRoot))
-				catchUpUnder(attachedRoot, channels.catchUpsByAttach);
-		for (const auto& event : a_switches) {
+		std::uint64_t byAttach = 0, bySwitch = 0;
+		for (const auto& node : a_request.listed)
+			if (auto* switchNode = node ? node->AsSwitchNode() : nullptr; switchNode && CatchUpSwitch(*switchNode))
+				++byAttach;
+		for (const auto& event : a_request.switches) {
 			auto* node = event.node.get();
 			auto* switchNode = node ? node->AsSwitchNode() : nullptr;
-			if (!switchNode || !inWorld(node) || (!event.structural && SwitchIndexOf(node) == event.before))
+			if (!switchNode || (!event.structural && SwitchIndexOf(node) == event.before))
 				continue;
 			if (CatchUpSwitch(*switchNode))
-				channels.catchUpsBySwitch.fetch_add(1, std::memory_order_relaxed);
+				++bySwitch;
 		}
+		channels.catchUpsByAttach.fetch_add(byAttach, std::memory_order_relaxed);
+		channels.catchUpsBySwitch.fetch_add(bySwitch, std::memory_order_relaxed);
 		channels.catchUpNs.fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()),
 			std::memory_order_relaxed);
 	}

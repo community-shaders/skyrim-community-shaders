@@ -36,6 +36,8 @@ namespace DCLF::Scene
 		// attaches before its category nodes join the category set, so their walk takes its references from these. A pin goes when the
 		// mirror lets go of its record (a detach), or, for a node or geometry, once a category node above it is applied and walked.
 		ankerl::unordered_dense::map<const void*, RE::NiPointer<RE::NiRefObject>> uncategorizedPins;
+		// Every switch node in the world, held from its attach's pin until the mirror lets go of its record (ListSwitchCatchUps).
+		ankerl::unordered_dense::map<const void*, RE::NiPointer<RE::NiAVObject>> worldSwitches;
 		// Only the appearing categories' walk reads them (TrackAppearedCategories). Elsewhere a key from an older batch can name an object
 		// that has since moved, which only its own batch's pins rule out.
 		ankerl::unordered_dense::map<const void*, RE::NiRefObject*> categoryWalkPins;

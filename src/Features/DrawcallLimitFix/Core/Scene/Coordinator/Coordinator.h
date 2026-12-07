@@ -523,7 +523,8 @@ namespace DCLF
 		/** @brief The nearest ancestor of the contribution's classes, such as Light Limit Fix's room node. Null without one. */
 		const void* AncestorKeyOf(const void* a_object) const;
 		void ApplyMirrorEvents(const EventBatch& a_batch, BatchIndex& a_index);
-		void KeepUncategorizedPins(const EventBatch& a_batch);
+		void KeepUncategorizedPins(const EventBatch& a_batch, std::span<const void* const> a_letGo);
+		void ListSwitchCatchUps(const EventBatch& a_batch, std::span<const void* const> a_letGo);
 		void LetGoCategorizedPins();
 		void PinMirrorBatch(const EventBatch& a_batch, std::vector<const SceneCapture::Records*>& a_captures, std::size_t& a_records);
 		void CountMirrorWork();

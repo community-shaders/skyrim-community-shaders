@@ -75,23 +75,6 @@ namespace DCLF::Scene
 		switchEvents.Drain([&](SwitchEvent&& a_event) { batch->switches.push_back(std::move(a_event)); });
 		DrainChannels(Api::ChannelApply::AfterSwitches, batch->channelKeys);
 		// A detach forces the next category capture, since it can take a category node before the signature sees its cell go.
-		// Switch catch-ups are engine code that writes, so the render thread runs them at frame start.
-		std::shared_ptr<SwitchCatchUp> catchUp;
-		// On a throw its reference copies go to the render thread, never dropped here.
-		struct CatchUpUnwind
-		{
-			std::shared_ptr<SwitchCatchUp>& held;
-			int exceptions = std::uncaught_exceptions();
-			~CatchUpUnwind()
-			{
-				if (!held || std::uncaught_exceptions() <= exceptions)
-					return;
-				for (auto& node : held->attached)
-					EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(node)));
-				for (auto& event : held->switches)
-					EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(event.node)));
-			}
-		} catchUpUnwind{ catchUp };
 		std::uint32_t events = 0;
 		for (const auto* event = drained; event; event = event->next) {
 			++events;
@@ -103,21 +86,7 @@ namespace DCLF::Scene
 				continue;
 			if (event->type == SceneTracker::EventType::Detached && !event->unheldExit)
 				channels.categoryDetachSeen.store(true, std::memory_order_relaxed);
-			else if (event->type == SceneTracker::EventType::Attached && event->node) {
-				if (!catchUp)
-					catchUp = std::make_shared<SwitchCatchUp>();
-				catchUp->attached.push_back(event->node);
-			}
 		}
-		if (!batch->switches.empty()) {
-			if (!catchUp)
-				catchUp = std::make_shared<SwitchCatchUp>();
-			catchUp->switches.reserve(batch->switches.size());
-			for (const auto& event : batch->switches)
-				catchUp->switches.push_back(SwitchEvent{ event.node, event.before, event.structural });
-		}
-		if (catchUp)
-			channels.switchCatchUps.Push(std::move(catchUp));
 		events += static_cast<std::uint32_t>(batch->properties.size() + batch->nodes.size() + batch->switches.size() + ChannelKeyCount(batch->channelKeys));
 		pumpStats.passEvents.push_back(events);
 		return batch;
@@ -277,6 +246,7 @@ namespace DCLF::Scene
 		// Its index before the oldest event decides whether the selection changed.
 		for (auto& event : batch->switches) {
 			++delta.switchEvents;
+			catchUpSwitches.push_back(SwitchEvent{ event.node, event.before, event.structural });
 			const auto [at, inserted] = switchPendingIndex.try_emplace(event.node.get(), static_cast<std::uint32_t>(switchPending.size()));
 			if (inserted)
 				switchPending.push_back({ std::move(event.node), event.before, event.structural });
@@ -294,7 +264,11 @@ namespace DCLF::Scene
 			unpublishedFrame = batch->oldestFrame;
 		}
 		LetGoUnnamedMaterials(batch->floor);
-		KeepUncategorizedPins(*batch);
+		{
+			const auto letGo = mirror.TakeRecordsLetGo();
+			KeepUncategorizedPins(*batch, letGo);
+			ListSwitchCatchUps(*batch, letGo);
+		}
 		// Its events hold detached subtrees a published table may still name, so it is retired through the chain.
 		if (batch->head || !batch->switches.empty()) {
 			// Its events' references go to the batch's references, in their order, and each event becomes its own owner, so the retire
@@ -638,9 +612,51 @@ namespace DCLF::Scene
 		Diagnostics::Notify(Diagnostics::MirrorEventsApplied{ *this, std::span(a_batch.channelKeys).first(Extensions::RegisteredEngineChannels().size()) });
 	}
 
-	void Coordinator::KeepUncategorizedPins(const EventBatch& a_batch)
+	void Coordinator::ListSwitchCatchUps(const EventBatch& a_batch, std::span<const void* const> a_letGo)
 	{
-		for (const void* key : mirror.TakeRecordsLetGo())
+		// NiSwitchNode::OnVisible brings a newly selected child up to date on the cull's thread. DCLF's culls stand in for it, so the render
+		// thread does that write at frame start for the switches listed here: those an attach brought into the world, those whose index
+		// was written, and after a load every switch in the world. Their references come from the attaches' pins, held while the mirror
+		// records them.
+		for (const void* key : a_letGo)
+			if (const auto it = worldSwitches.find(key); it != worldSwitches.end()) {
+				HandBack(std::move(it->second));
+				worldSwitches.erase(it);
+			}
+		auto catchUp = std::make_shared<SwitchCatchUp>();
+		for (const auto* event = a_batch.head; event; event = event->next) {
+			if (event->type != SceneTracker::EventType::Attached || !event->captured)
+				continue;
+			for (const auto& record : event->captured->nodes) {
+				if (!(record.kind & SceneCapture::kKindSwitch) || !mirror.Node(record.key))
+					continue;
+				auto* pin = PinOf(record.key);
+				if (!pin) {
+					Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Unpinned, record.key);
+					continue;
+				}
+				const auto [it, inserted] = worldSwitches.try_emplace(record.key, RE::NiPointer<RE::NiAVObject>(static_cast<RE::NiAVObject*>(pin)));  // lifetime-ok: the attach's pin holds it
+				if (!event->mirrorOnly)
+					catchUp->listed.push_back(it->second);
+			}
+		}
+		// A switch that left the world has nothing to catch up.
+		for (auto& event : std::exchange(catchUpSwitches, {})) {
+			if (event.node && mirror.Node(event.node.get()))
+				catchUp->switches.push_back(std::move(event));
+			else
+				HandBack(std::move(event.node));
+		}
+		if (channels.worldCatchUpWanted.exchange(false, std::memory_order_acq_rel))
+			for (const auto& [key, node] : worldSwitches)
+				catchUp->listed.push_back(node);
+		if (!catchUp->listed.empty() || !catchUp->switches.empty())
+			channels.switchCatchUps.Push(std::move(catchUp));
+	}
+
+	void Coordinator::KeepUncategorizedPins(const EventBatch& a_batch, std::span<const void* const> a_letGo)
+	{
+		for (const void* key : a_letGo)
 			if (const auto it = uncategorizedPins.find(key); it != uncategorizedPins.end()) {
 				HandBack(std::move(it->second));
 				uncategorizedPins.erase(it);

@@ -141,8 +141,8 @@ namespace DCLF::Scene
 		 * Render thread only, since engine code writes the subtree's transforms.
 		 */
 		static bool CatchUpSwitch(RE::NiSwitchNode& a_switch);
-		/** @brief Render thread, before the culls. Skips subtrees a loader is still assembling. After a load, every switch in the world. */
-		void CatchUpSwitches(std::span<RE::NiAVObject* const> a_attached, std::span<const Scene::SwitchEvent> a_switches);
+		/** @brief Render thread, before the culls. The coordinator's listed switches, each caught up unless its selection is current. */
+		void CatchUpSwitches(const Scene::SwitchCatchUp& a_request);
 		/** @brief The switches are keys, never dereferenced. True when the caller must reread every switch. */
 		bool TakeSwitchChanges(std::vector<const RE::NiAVObject*>& a_out);
 		/**
@@ -374,9 +374,7 @@ namespace DCLF::Scene
 		std::shared_ptr<const FrameGlobals> frameGlobals;
 		std::uint64_t ancestorMapPostedGeneration = ~0ull;  // render thread: the ancestor map's generation last posted
 		// The first frame after a load catches up every switch and forces a category capture.
-		bool worldCatchUpPending = false;
 		bool categoryCapturePending = false;
-		std::vector<RE::NiAVObject*> attachedRoots;  // the ingestion's attached subtrees, for CatchUpSwitches (scratch)
 		std::shared_ptr<const EntrySpace> frameSunCandidates, frameLightCandidates;
 		std::uint64_t frameLightEntriesAppeared = 0;
 		std::uint32_t frameTablesGeneration = 0;  // GetTablesGeneration
