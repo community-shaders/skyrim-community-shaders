@@ -338,8 +338,8 @@ namespace Simulation::Lane
 #if !defined(CS_RELEASE_PROFILE)
 	/**
 	* @brief CS_TEST_CHAIN_HOOK=1: a stand-in for another plugin's call-site hooks, written before the lane's own. It hooks Main::Update's
-	* stage reset (a tail site, native) and its temp effects call (a lane site, every mode) and counts its calls; the lane's thunks
-	* must call through it. Test builds only.
+	* stage reset call (around the lane's detour on the reset function, as .NET Script Framework's frame event does) and its temp
+	* effects call (a lane site, every mode, which the lane's thunk must call through) and counts its calls. Test builds only.
 	*/
 	namespace ChainTest
 	{

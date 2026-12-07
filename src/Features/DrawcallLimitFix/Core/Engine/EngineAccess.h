@@ -154,7 +154,6 @@ namespace DCLF::Engine
 		inline constexpr Offset kDrawWorldEye{ { 415027 }, { 528082 } };  // Main::DrawWorld's camera position (float[3])
 		inline constexpr Offset kWorldSceneGraph{ { 415032 }, { 528087 } };  // the world scene graph; its camera at +0x128
 		inline constexpr Offset kSunOff{ { 415040 }, { 528095 } };  // bool: the sun does not draw (no full-frustum cull, no cascades)
-		inline constexpr Offset kListJobsFinish{ { 69353 }, { 67992 } };  // the scene list jobs' finish (the job list's wait)
 		inline constexpr Offset kFadeTypeDivisors{ { 390867 }, { 513143 } };  // float per LOD type (+0x153 & 0xF): the LOD factor's divisor
 		inline constexpr Offset kFadeLodUpdates{ { 390865 }, { 513141 } };  // byte: the fade LOD updates are on
 		inline constexpr Offset kFadesOn{ { 390866 }, { 513142 } };  // byte: BSFadeNode::OnVisible updates fades
@@ -195,8 +194,7 @@ namespace DCLF::Engine
 		// The feature's hook sites, each checked with CallsTo before it is patched.
 		inline constexpr Offset kGeometryGroupDraw{ { 107630, 0xfd }, {} };     // a geometry group's pass list draw (FUN_1414f19d0; SE: the loop is RenderPassImmediately<1>'s)
 		inline constexpr Offset kRenderPassImmediately{ { 107644 }, { 100854 } };  // what it calls: BSBatchRenderer::RenderPassImmediately
-		inline constexpr Offset kUpdateEntryCall{ { 36564, 0x3e }, { 35565, 0x1e } };         // Main::Update's first call
-		inline constexpr Offset kStagesReset{ { 69510 }, { 68163 } };             // what it calls
+		inline constexpr Offset kStagesReset{ { 69510 }, { 68163 } };             // Main::Update's first call's function (its only caller)
 		inline constexpr Offset kCellAnimationsCall{ { 39067, 0xa2 }, { 38111, 0xaa } };      // the cell animations job's update call (FUN_1406d29d0, FUN_140640300)
 		inline constexpr Offset kCellAnimationsUpdate{ { 13291 }, { 13151 } };    // what it calls: TES's animated references' update (TES, time)
 		inline constexpr Offset kAnimatedObjectsCall{ { 39100, 0x32 }, { 38143, 0x32 } };     // the "Animated cell object update" job's update call (FUN_1406d3770, FUN_140640fc0)

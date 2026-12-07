@@ -50,7 +50,7 @@ namespace DCLF
 		// Address Library ids.
 		constexpr Engine::Offset kAfterFullFrustumCallSite{ { 107132, 0x15a }, { 100414, 0x4b } };  // CalculateAndDrawShadowCasterLights -> FUN_1414a0840, after either branch
 		constexpr Engine::Offset kAfterFullFrustum{ { 106323 }, { 99689 } };
-		constexpr Engine::Offset kListJobsFinishCallSite{ { 107132, 0x3bd }, { 100414, 0x2dd } };  // -> JobList::Finish(scene list culling)
+		constexpr Engine::Offset kCalculateAndDrawShadowCasterLights{ { 107132 }, { 100414 } };  // runs the scene list jobs and waits for them
 		constexpr Engine::Offset kProcess1{ { 76553 }, { 74804 } };  // BSCullingProcess::Process1, vtable slot 0x16
 		constexpr std::size_t kAccumulatorDeferredShadow = 0x178;  // byte: the accumulator draws the deferred shadow mask
 		// The main camera, in the world scene graph at +0x128.
@@ -1162,18 +1162,20 @@ namespace DCLF
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		/** @brief The JobList::Finish of the scene list culling jobs. */
-		struct ListJobsFinish
+		/**
+		 * @brief CalculateAndDrawShadowCasterLights, detoured: the scene list jobs are done when it returns. It waits for them
+		 * (JobList::Finish, AE +0x3BD / SE +0x2DD), then only frees its locals, so this is the jobs' end without hooking the wait's
+		 * call. .NET Script Framework's shadow culling events overwrite that call and make it from their own code.
+		 */
+		struct ShadowCasterLights
 		{
-			static std::uint64_t thunk(std::uint64_t a_1, std::uint64_t a_2, std::uint64_t a_3, std::uint64_t a_4)
+			static void thunk(RE::NiCamera* a_camera)
 			{
-				std::uint64_t result;
 				{
-					DCLF_ZONE("CS.DCLF.ListJobsWait");
-					result = func(a_1, a_2, a_3, a_4);
+					DCLF_ZONE("CS.DCLF.ShadowCasterLights");
+					func(a_camera);
 				}
 				PrimaryCull::Get().AfterListJobs();
-				return result;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -1183,7 +1185,6 @@ namespace DCLF
 	{
 		const auto base = REL::Module::get().base();
 		HookSites::RequireCall("the primary cull's call after the full-frustum cull", base + kAfterFullFrustumCallSite);
-		HookSites::RequireCall("the primary cull's scene list jobs' Finish call", base + kListJobsFinishCallSite);
 		const auto vtable = REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSGeometryListCullingProcess[0] }.address();
 		HookSites::RequireSkippingSlot("BSGeometryListCullingProcess::Process1", vtable, 0x16, "for objects DCLF culls itself", base + kProcess1);
 		HookSites::RequireSkippingSlot("BSGeometryListCullingProcess::AppendVirtual", vtable, 0x18, "for geometry DCLF owns");
@@ -1196,7 +1197,6 @@ namespace DCLF
 			return;
 		const auto base = REL::Module::get().base();
 		const auto afterFullFrustum = base + kAfterFullFrustumCallSite;
-		const auto finish = base + kListJobsFinishCallSite;
 		// The main walk and root states hooks must be in, or nothing builds the programs or lists the stood-in roots.
 		// One missing means a failed install, and PostPostLoad fails at its end.
 		if (!Extensions::MainWalkInstalled() || !Extensions::RootStatesInstalled()) {
@@ -1207,10 +1207,9 @@ namespace DCLF
 		// Chained onto whatever the calls and slots hold.
 		if (!CallsTo(afterFullFrustum, base + kAfterFullFrustum))
 			logger::info("[DCLF] primary cull: the call after the full-frustum cull is hooked by {}; DCLF's thunk chains onto it", HookSites::BranchTargetModule(afterFullFrustum));
-		if (!CallsTo(finish, base + Engine::Address::kListJobsFinish))
-			logger::info("[DCLF] primary cull: the list jobs' Finish call is hooked by {}; DCLF's thunk chains onto it", HookSites::BranchTargetModule(finish));
 		stl::write_thunk_call<Hooks::AfterFullFrustum>(afterFullFrustum);
-		stl::write_thunk_call<Hooks::ListJobsFinish>(finish);
+		stl::detour_thunk<Hooks::ShadowCasterLights>(base + kCalculateAndDrawShadowCasterLights);
+		HookSites::NoteDetour("the primary cull's shadow caster lights detour", Hooks::ShadowCasterLights::func.address());
 		stl::write_vfunc<0x16, Hooks::Process1>(RE::VTABLE_BSGeometryListCullingProcess[0]);
 		heldProcess1 = Hooks::Process1::func.address();
 		stl::write_vfunc<0x18, Hooks::AppendVirtual>(RE::VTABLE_BSGeometryListCullingProcess[0]);
@@ -1248,6 +1247,6 @@ namespace DCLF
 			where(wideOnVisible.node), where(wideOnVisible.multiBound), where(wideOnVisible.switchNode), where(wideOnVisible.billboard), where(wideOnVisible.ordered),
 			where(geometryOnVisible), where(wideOnVisible.dynamic), where(wideOnVisible.subIndex), where(wideOnVisible.segmented));
 		installed = true;
-		logger::info("[DCLF] primary cull installed (the scene lists after the full-frustum cull, the list jobs' Finish)");
+		logger::info("[DCLF] primary cull installed (the scene lists after the full-frustum cull, the shadow caster lights' return)");
 	}
 }

@@ -252,8 +252,8 @@ staged only in the 256-byte chunks that differ. Pool and FrameValues uploads are
 
 ### Main::Update's entry
 
-All the main thread's engine writes happen at `Main::Update`'s entry (`PrimaryCull::AtUpdateEntry`, from the call at
-`Engine::kUpdateEntryCall`): the last frame's job cycle has been waited for and this one's has not started, so no list cull, cell
+All the main thread's engine writes happen at `Main::Update`'s entry (`PrimaryCull::AtUpdateEntry`, from a detour on
+`Engine::kStagesReset`, the function Main::Update's first call goes to): the last frame's job cycle has been waited for and this one's has not started, so no list cull, cell
 animation or animation job runs. In order:
 1.  `IndirectDraws::WriteAccumulated` (the `kAccumulated` bits, [below](#kaccumulated-from-visibility-events));
 2.  the stand-in observers' `updateEntry`: `RoomVisibility::SetLive`, then Features/Fades' fade writers last
@@ -1531,8 +1531,9 @@ culls are below ([The sun's cascades without DCLF's objects](#the-suns-cascades-
 ### The main camera's stand-in
 
 `PrimaryCull` (`Core/Handoff/PrimaryCull.{h,cpp}`; always on, no switch or toggle) takes DCLF's objects
-out of the main camera's cull. The engine's list jobs still run, and the render thread still waits at their `JobList::Finish`
-(`CS.DCLF.ListJobsWait`); DCLF stands in inside them.
+out of the main camera's cull. The engine's list jobs still run, and the render thread still waits at their `JobList::Finish`;
+DCLF stands in inside them. Their end is the return of `CalculateAndDrawShadowCasterLights`, which DCLF detours (zone
+`CS.DCLF.ShadowCasterLights`), not the wait's call, which .NET Script Framework overwrites.
 -   It hooks the list processes' `Process1` (vtable slot `0x16`, `0x140e28390`), filtered by process, on the job's thread. Entry 0
     of each list goes through `Process2` and stays the engine's.
 -   **Admission by readiness alone.** An eligible entry (`PlanOf`) is admitted once every DCLF member it shows is in the set

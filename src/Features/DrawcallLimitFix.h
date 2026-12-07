@@ -249,7 +249,8 @@ private:
 		};
 
 		/**
-		 * @brief Main::Update's first call (AE 0x140645ea0 +0x3E) on the main thread, before the frame's job lists start.
+		 * @brief Main::Update's first call (AE 0x140645ea0 +0x3E) on the main thread, before the frame's job lists start: a detour on
+		 * the function it calls (SE 68163 / AE 69510), its only caller, so plugins' hooks on the call stay outside it.
 		 * The one point every reader sees in the same frame, so the stood-in roots' kAccumulated writes and fade write-backs go here.
 		 */
 		struct Main_Update_Entry

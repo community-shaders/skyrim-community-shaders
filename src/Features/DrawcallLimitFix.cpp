@@ -19,6 +19,7 @@
 #include "RenderGraph/Engine/Native/RenderScene.h"
 #include "RenderGraph/Engine/Native/WaterEffects.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
+#include "RenderGraph/Fatal.h"
 #include "Features/DrawcallLimitFix/Api/MaterialWrites.h"
 #include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Engine/RenderThreadBudget.h"
@@ -676,7 +677,6 @@ void DrawcallLimitFix::Hooks::Preflight()
 	DCLF::HookSites::RequireSkippingCall("Main::Draw's depth pass call", DepthPassSite(), "in native mode");
 	DCLF::HookSites::RequireCall("Main::RenderDepth's world-drawn call", WorldDrawnSite());
 	DCLF::HookSites::RequireSkippingCall("Main::Draw's first call", ScenePhaseSite(), "while native owns the water effects");
-	DCLF::HookSites::RequireCall("Main::Update's first call", REL::Offset(DCLF::Engine::Address::kUpdateEntryCall).address());
 	// On frames DCLF drew the mask the engine's call is skipped, and any hook another plugin put there with it. Skylighting, which
 	// drives the mask itself, takes the call instead.
 	if (!globals::features::skylighting.loaded)
@@ -711,11 +711,13 @@ void DrawcallLimitFix::Hooks::Install()
 	}
 	stl::write_thunk_call<Main_Draw_Early>(ScenePhaseSite());
 	logger::info("[DCLF] scene phase hook installed on Main::Draw");
-	// The stood-in roots' kAccumulated, written at Main::Update's entry, chained so ShadowBoost's hook and the engine's run first.
+	// The stood-in roots' kAccumulated, written at Main::Update's entry. The hook is a detour on the function Main::Update's first
+	// call goes to, which has no other caller, so a plugin's hook on the call itself (ShadowBoost's, .NET Script Framework's frame
+	// event, which rewrites the call into a jump) stays outside it.
 	// Without this hook nothing takes the decoder's write lists, which stalls the retirement chain and keeps every released engine reference.
-	if (const auto site = REL::Offset(DCLF::Engine::Address::kUpdateEntryCall).address(); !DCLF::Engine::CallsTo(site, REL::Offset(DCLF::Engine::Address::kStagesReset).address()))
-		logger::info("[DCLF] Main::Update's first call is hooked by {}; DCLF's entry hook chains onto it", DCLF::HookSites::BranchTargetModule(site));
-	stl::write_thunk_call<Main_Update_Entry>(REL::Offset(DCLF::Engine::Address::kUpdateEntryCall).address());
+	stl::detour_thunk<Main_Update_Entry>(REL::Offset(DCLF::Engine::Address::kStagesReset).address());
+	if (!Main_Update_Entry::func.address())
+		RenderGraph::Fatal("Drawcall Limit Fix", "Main::Update's first call's function could not be detoured");
 	// The engine's precipitation mask, without Skylighting, which hooks the same call and drives the mask itself.
 	if (!globals::features::skylighting.loaded) {
 		stl::write_thunk_call<Main_Precipitation_RenderOcclusion>(PrecipitationMaskSite());

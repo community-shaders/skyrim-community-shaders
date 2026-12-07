@@ -275,7 +275,11 @@ namespace Simulation::Lane
 
 			void Join(JoinReason a_reason);
 
-			/** @brief Main::Update's stage event reset (SE 35565 +0x1E / AE 36564 +0x3E): kept from a tail that still waits on its events. */
+			/**
+			 * @brief Main::Update's stage event reset (its first call, SE 35565 +0x1E / AE 36564 +0x3E): kept from a tail that still waits
+			 * on its events. A detour on the reset function (SE 68163 / AE 69510), whose only caller that is, so a plugin's hook on the
+			 * call (.NET Script Framework's frame event rewrites it into a jump) runs around it every pass.
+			 */
 			struct StageReset
 			{
 				static void thunk(void* a_stages)

@@ -734,12 +734,10 @@ namespace Simulation::Lane
 				g_havokFrameDelta = reinterpret_cast<float*>(setFrameDelta + 14 + *reinterpret_cast<const std::int32_t*>(setFrameDelta + 10));
 				// Every call site first. Each thunk calls whatever its call held: the engine's function or another plugin's hook.
 				const auto at = [](int a_seFn, std::ptrdiff_t a_seOff, int a_aeFn, std::ptrdiff_t a_aeOff) { return At(a_seFn, a_seOff, a_aeFn, a_aeOff); };
-				const auto reset = a_mainUpdate + REL::Relocate(0x1E, 0x3E);
 				const auto uiGate = InMainUpdate(0x5BA, 0xA7A, 0xA8C);
 				const auto nrsLists = at(38133, 0x177, 39089, 0x18F);
 				const auto nrsPostAi = at(38133, 0x1C5, 39089, 0x1DD);
 				const auto housekeeping = InMainUpdate(0x44E, 0x7F6, 0x808);
-				Check::RequireChainedCall("simulation lane", "Main::Update's stage reset", reset, REL::RelocationID(68163, 69510).address());
 				Check::RequireChainedCall("simulation lane", "Main::Update's UI gate", uiGate, REL::RelocationID(34551, 35406).address());
 				Check::RequireChainedCall("simulation lane", "Non render-safe AI's lists", nrsLists, REL::RelocationID(40370, 41384).address());
 				Check::RequireChainedCall("simulation lane", "Non render-safe AI's post AI", nrsPostAi, REL::RelocationID(35586, 36592).address());
@@ -769,7 +767,6 @@ namespace Simulation::Lane
 				// and the psi-step size just above it (AE 0x14202c690, SE 0x141e083b0).
 				if (!PatchReads(g_delta, g_frameAnimTime, g_havokFrameDelta, g_havokFrameDelta - 1, g_havokFrameDelta + 1))
 					return false;
-				stl::write_thunk_call<StageReset>(reset);
 				stl::write_thunk_call<UiPumpGate>(uiGate);
 				stl::write_thunk_call<NrsProcessLists>(nrsLists);
 				stl::write_thunk_call<NrsPostAi>(nrsPostAi);
@@ -797,6 +794,7 @@ namespace Simulation::Lane
 				detour(static_cast<WriterJob<1>*>(nullptr), REL::RelocationID(38143, 39100));
 				detour(static_cast<ActorJob*>(nullptr), REL::RelocationID(40430, 41446));
 				detour(static_cast<MainUpdate*>(nullptr), REL::RelocationID(35565, 36564));
+				detour(static_cast<StageReset*>(nullptr), REL::RelocationID(68163, 69510));
 				if (!ok)
 					RenderGraph::Fatal("simulation lane", "a job of the overlapped tail could not be detoured after its call sites were patched");
 				if (g_async) {
