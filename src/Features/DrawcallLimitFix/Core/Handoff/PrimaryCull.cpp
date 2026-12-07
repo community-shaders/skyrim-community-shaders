@@ -9,6 +9,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/Coordinator/Coordinator.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
+#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
@@ -638,6 +639,7 @@ namespace DCLF
 		Snapshot::CopyGroup::SubmitStructure("CS.DCLF.CutPlans", [this, batch = batch.release()] {
 			DCLF_ZONE("CS.DCLF.CutPlans");
 			Snapshot::CopyGroup::Touch("PrimaryCull::CutPlans");
+			Engine::LiveReads::Note(Engine::LiveReads::Site::CutPlans, static_cast<std::uint32_t>(batch->entries.size()));
 			for (auto& planned : batch->entries) {
 				if (!EngineReleases::Alive(batch->candidates->publication))
 					continue;

@@ -4,6 +4,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
+#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "RenderGraph/Fatal.h"
 #include "Utils/Hash.h"
@@ -159,6 +160,7 @@ namespace DCLF::Scene
 
 		void RunFrameStartItem(FrameStartJob& a_job, std::size_t a_item)
 		{
+			Engine::LiveReads::Note(Engine::LiveReads::Site::FrameStartJob);
 			auto& channels = Channels::Get();
 			if (a_job.capture) {
 				auto& capture = *a_job.capture;
@@ -609,6 +611,7 @@ namespace DCLF::Scene
 		if (!world && a_attached.empty() && a_switches.empty())
 			return;
 		DCLF_ZONE("CS.DCLF.Ingest.SwitchCatchUps");
+		Engine::LiveReads::Note(Engine::LiveReads::Site::CatchUpSwitches);
 		const auto start = std::chrono::steady_clock::now();
 		const auto* root = static_cast<const RE::NiAVObject*>(CS_ENGINE_READ(Data, RecordTime, RE::Main::WorldRootNode()));
 		auto inWorld = [root](const RE::NiAVObject* a_object) {
@@ -739,6 +742,7 @@ namespace DCLF::Scene
 		if (requests.empty())
 			return;
 		DCLF_ZONE("CS.DCLF.Ingest.MirrorRequests");
+		Engine::LiveReads::Note(Engine::LiveReads::Site::MirrorRequests, static_cast<std::uint32_t>(requests.size()));
 		auto& tracker = SceneTracker::Get();
 		ankerl::unordered_dense::set<const RE::NiAVObject*> captured;
 		for (const auto& object : requests) {  // a geometry, or (AddSubtree) a subtree's root
@@ -794,6 +798,7 @@ namespace DCLF::Scene
 	{
 		channels.materialRequests.Drain([&](MaterialRequest&& a_request) {
 			CS_ENGINE_READ_MARK(Scene, RecordTime);
+			Engine::LiveReads::Note(Engine::LiveReads::Site::MaterialRequests);
 			// A property whose material changed since is stale, and the join asks again. The reference goes to the engine lane: a paused
 			// game's drain runs as a copy group member, off the main thread.
 			// The material is compared and referenced under the database's lock, since another thread may swap and free it.

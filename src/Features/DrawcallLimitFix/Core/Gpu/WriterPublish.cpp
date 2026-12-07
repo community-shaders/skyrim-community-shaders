@@ -4,6 +4,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
+#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 
 #include "Compat/Compat.h"
 
@@ -245,6 +246,8 @@ namespace DCLF::WriterPublish
 		{
 			if (!a_target.geometry || !g_sample)
 				return;
+			// A write hook: its reads are on the writer's thread.
+			const Engine::LiveReads::HookScope hook;
 			g_sample(a_target, t_sample);
 			const bool hasBones = a_bones && CaptureBones(*a_target.geometry, t_bones);
 			const auto seq = g_seq.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -579,6 +582,8 @@ namespace DCLF::WriterPublish
 			{
 				if (!a_actor || !g_transform)
 					return;
+				// A write hook: its reads are on the writer's thread.
+				const Engine::LiveReads::HookScope hook;
 				const auto start = std::chrono::steady_clock::now();
 				auto& c = sourceCounts[static_cast<std::size_t>(a_source)];
 				const bool observe = Simulation::Publication::Observes(Publication::Actors);
@@ -1050,6 +1055,8 @@ namespace DCLF::WriterPublish
 			{
 				if (!a_key || !Actors::g_transform)
 					return;
+				// A write hook: its reads are on the writer's thread.
+				const Engine::LiveReads::HookScope hook;
 				const auto start = std::chrono::steady_clock::now();
 				auto& c = sourceCounts[static_cast<std::size_t>(a_source)];
 				c.publishes.fetch_add(1, std::memory_order_relaxed);
@@ -1930,6 +1937,8 @@ namespace DCLF::WriterPublish
 	{
 		if (!Indexing())
 			return 0;
+		if (a_target.geometry)
+			Engine::LiveReads::Note(Engine::LiveReads::Site::IndexOwner);
 		const auto* owner = a_target.geometry ? OwnerOf(a_target.geometry) : nullptr;
 		const bool actor = owner && owner->GetFormType() == RE::FormType::ActorCharacter;
 		std::uint64_t generation;

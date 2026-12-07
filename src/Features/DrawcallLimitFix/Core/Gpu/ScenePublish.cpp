@@ -4,6 +4,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
+#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
@@ -2815,6 +2816,7 @@ namespace DCLF::ScenePublish
 		out += fmt::format("; lights: {} tracked, {} forgotten, {} swept, {} refreshed, {} keyed again, {} hidden updates, {} tables, {} in the last",
 			load(g_lights.tracked), load(g_lights.forgotten), load(g_lights.swept), load(g_lights.refreshed), load(g_lights.rekeyed), load(g_lights.hidden),
 			load(g_lights.tables), load(g_lights.sealed));
+		out += "; " + Engine::LiveReads::Line();
 		out += fmt::format("; particles jobs {} ({} keys published at their end), {} watched root updates", g_particleJobs.load(std::memory_order_relaxed),
 			g_particleKeysPublished.load(std::memory_order_relaxed), g_rootUpdates.load(std::memory_order_relaxed));
 		out += fmt::format("; in-world attaches and detaches while an update's copy group ran: {} on the main thread, {} on others", load(g_groupEdits.main),

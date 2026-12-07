@@ -2,6 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
+#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 #include "RenderGraph/BufferRefs.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
@@ -97,6 +98,7 @@ namespace DCLF
 		// A listed root's bound for the sun entry test, or an unbounded sphere.
 		void StoreListedRoot(const RE::NiAVObject* a_node, float (&a_out)[4])
 		{
+			Engine::LiveReads::Note(Engine::LiveReads::Site::ListedRootBound);
 			if (a_node && a_node->worldBound.radius >= 0.0f) {
 				const auto& bound = a_node->worldBound;
 				a_out[0] = bound.center.x;
@@ -111,6 +113,7 @@ namespace DCLF
 
 		void StoreFadeNode(const RE::NiAVObject& a_geometry, const RE::BSShaderProperty* a_property, float (&a_out)[4])
 		{
+			Engine::LiveReads::Note(Engine::LiveReads::Site::FadeNode);
 			const auto node = LodFadeNodeOf(a_geometry, a_property);
 			std::memcpy(a_out, node.data(), sizeof(a_out));
 		}
@@ -142,6 +145,7 @@ namespace DCLF
 		Ancestors AncestorsOf(const RE::NiAVObject& a_object, const void* a_fadeNode)
 		{
 			static const REL::Relocation<const RE::NiRTTI*> orderedRtti{ RE::BSOrderedNode::Ni_RTTI };
+			Engine::LiveReads::Note(Engine::LiveReads::Site::Ancestors);
 			Ancestors out;
 			for (auto* node = a_object.parent; node; node = node->parent) {
 				if (!out.ordered && node->GetRTTI() == orderedRtti.get())
@@ -155,6 +159,7 @@ namespace DCLF
 		void StoreForwardSort(const RE::BSGeometry& a_geometry, float (&a_out)[4])
 		{
 			a_out[0] = a_out[1] = a_out[2] = a_out[3] = 0.0f;
+			Engine::LiveReads::Note(Engine::LiveReads::Site::ForwardSort);
 			const auto& data = a_geometry.GetGeometryRuntimeData();
 			const auto* alpha = data.alphaProperty.get();
 			bool blended = alpha && (alpha->alphaFlags & 1);
@@ -201,6 +206,7 @@ namespace DCLF
 		/** @brief SampleRow's transform half: world, previousWorld and bound. False for a billboard leaf. */
 		bool SampleTransformHalf(const RE::BSGeometry& a_geometry, BindlessPlacement& a_out)
 		{
+			Engine::LiveReads::Note(Engine::LiveReads::Site::Transform);
 			StoreTransform(a_geometry.world, a_out.world);
 			// Render flag 0x10 means the previous transform is the current one (SetupGeometry).
 			if (GeometryPort::kMainPassRenderFlags & 0x10)
@@ -310,6 +316,7 @@ namespace DCLF
 		/** @brief Whether a_node is on a_object's parent chain. Call inside a copy group member. a_node is never dereferenced. */
 		bool Under(const RE::NiAVObject& a_object, const void* a_node)
 		{
+			Engine::LiveReads::Note(Engine::LiveReads::Site::Under);
 			for (const RE::NiAVObject* at = &a_object; at; at = at->parent)
 				if (at == a_node)
 					return true;
@@ -388,6 +395,7 @@ namespace DCLF
 		 */
 		void KeysOf(const RE::NiAVObject& a_object, std::vector<const void*>& a_out)
 		{
+			Engine::LiveReads::Note(Engine::LiveReads::Site::KeysOf);
 			a_out.clear();
 			a_out.push_back(&a_object);
 			bool reference = false;
@@ -1317,6 +1325,7 @@ namespace DCLF
 			// The scene family keeps written and settling items too, so their other half comes from records after the first.
 			keptChanged = true;
 			// The nearest reference above the geometry names its owner.
+			Engine::LiveReads::Note(Engine::LiveReads::Site::WrittenOwner);
 			for (const RE::NiAVObject* at = item.geometry.get(); at; at = at->parent)
 				if (const auto* owner = at->GetUserData()) {
 					if (owner->GetFormType() == RE::FormType::ActorCharacter)
@@ -1635,6 +1644,7 @@ namespace DCLF
 	bool FrameValues::Impl::OwnedByPlayer(const RE::NiAVObject* a_object) const
 	{
 		static const void* const player = RE::PlayerCharacter::GetSingleton();
+		Engine::LiveReads::Note(Engine::LiveReads::Site::OwnedByPlayer);
 		for (std::uint32_t depth = 0; a_object && depth < 64; ++depth, a_object = a_object->parent)
 			if (const void* owner = a_object->GetUserData())
 				return owner == player;
@@ -1668,6 +1678,7 @@ namespace DCLF
 				drainedKeys.push_back(a_key);
 		});
 		moveNodes += FrameValueMoves::nodes.Drain([&](RE::NiPointer<RE::NiAVObject>&& a_node) { owedNodes.push_back(std::move(a_node)); });
+		Engine::LiveReads::Note(Engine::LiveReads::Site::OwedNodeOwner, static_cast<std::uint32_t>(owedNodes.size()));
 		for (auto& owed : owedNodes) {
 			const RE::NiAVObject* node = owed.get();
 			drainedKeys.push_back(node);
@@ -1936,7 +1947,10 @@ namespace DCLF
 		SampleShadingRows(a_job, a_job.shadingSlots);
 		part.emplace(StallProbe::GroupPart::SampleRegistered, t_partSnapshot);
 		DCLF_ZONE_NAMED(sRegistered, "CS.DCLF.FV.S.Registered", true);
-		ForEachRegistered(a_job, Pools::GameSide, [](const Extensions::FrameValuePoolEntry& a_entry, Api::FrameValuePoolProducer& a_producer) { a_entry.sample(a_producer); });
+		ForEachRegistered(a_job, Pools::GameSide, [](const Extensions::FrameValuePoolEntry& a_entry, Api::FrameValuePoolProducer& a_producer) {
+			Engine::LiveReads::Note(Engine::LiveReads::Site::GamePools);
+			a_entry.sample(a_producer);
+		});
 	}
 
 	void FrameValues::Impl::TrackSphere(std::uint64_t a_seq, std::uint32_t a_slot, const BindlessPlacement& a_row)
@@ -2361,6 +2375,8 @@ namespace DCLF
 		// Native: the drawn rows take the previous transform the last render drew for the object, not the engine's previous update, so a
 		// repeated snapshot draws without motion and a render after skipped updates moves from what was really drawn. LOD keeps its current
 		// transform. The sampled row keeps the engine's, so settling works as in guest.
+		if (!published && !object)
+			Engine::LiveReads::Note(Engine::LiveReads::Site::Moving);
 		const bool lodPrevious = published ? published->drawnIsWorld :
 		                         object    ? object->drawnIsWorld :
 		                                     &DrawnPreviousWorld(*item.geometry) == &item.geometry->world;
@@ -2500,6 +2516,7 @@ namespace DCLF
 		 */
 		void SkinPartitionMoved(const RE::BSGeometry& a_geometry, const void* a_planned)
 		{
+			Engine::LiveReads::Note(Engine::LiveReads::Site::SkinPartition);
 			auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
 			// A racy read is fine here. It is an aligned pointer that is only compared.
 			if (!skin || !a_planned || skin->skinPartition.get() == a_planned)
@@ -2536,6 +2553,13 @@ namespace DCLF
 			if (skinLock)
 				REX::W32::LeaveCriticalSection(skinLock);
 		}
+
+		/** @brief A skin's palette read live with the engine's update (SkinPalettes::Sample), counted as a live read. */
+		bool SamplePaletteLive(const RE::BSGeometry& a_geometry, std::uint32_t a_rows, const float*& a_current, const float*& a_previous)
+		{
+			Engine::LiveReads::Note(Engine::LiveReads::Site::SkinPalette);
+			return DCLF::SkinPalettes::Sample(a_geometry, a_rows, a_current, a_previous);
+		}
 	}
 
 	bool FrameValues::Impl::SamplePalette(const Plan::Item& a_item, bool a_continued, const SampleOut& a_out, Changed& a_mine,
@@ -2566,7 +2590,7 @@ namespace DCLF
 			// current (once a frame, as the sampling job runs once a frame), or the current itself for a new block.
 			current = a_record->palette[a_published->paletteAt].data();
 			previous = lastCurrent ? lastCurrent : current;
-		} else if (!DCLF::SkinPalettes::Sample(geometry, item.boneRows, current, previous)) {
+		} else if (!SamplePaletteLive(geometry, item.boneRows, current, previous)) {
 			++a_mine.defects;
 			return false;
 		} else if (a_out.observe)
@@ -2731,6 +2755,7 @@ namespace DCLF
 					WriterPublish::NotePropertyRead();
 				if (observeProperties)
 					WriterPublish::ObserveProperty(*item.property.get(), observedProperties);
+				Engine::LiveReads::Note(Engine::LiveReads::Site::Shading);
 				SampleShading(item.geometry.get(), *item.property.get(), item.pass, item.member, row);
 				// The shading fields come only from the captures below, not from SampleShading.
 				if (std::memcmp(&row, &out[item.slot], sizeof(row)) != 0) {
@@ -3805,6 +3830,7 @@ namespace DCLF
 				taken.resize(a_item.slot + 1, 0);
 			if (std::exchange(taken[a_item.slot], 1))
 				return;
+			Engine::LiveReads::Note(Engine::LiveReads::Site::RootViews);
 			auto& sample = a_out.emplace_back();
 			sample.slot = a_item.slot;
 			sample.layerSlot = a_item.layerSlot;
@@ -3816,7 +3842,7 @@ namespace DCLF
 			SkinPartitionMoved(geometry, a_item.skinPartition);
 			const float* current = nullptr;
 			const float* previous = nullptr;
-			if (!DCLF::SkinPalettes::Sample(geometry, a_item.boneRows, current, previous))
+			if (!SamplePaletteLive(geometry, a_item.boneRows, current, previous))
 				return;
 			sample.boneOffset = a_item.boneOffset;
 			sample.boneRows = a_item.boneRows;
