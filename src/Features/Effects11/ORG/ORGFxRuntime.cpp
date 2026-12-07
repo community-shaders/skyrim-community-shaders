@@ -1843,12 +1843,12 @@ struct ORGFxRuntime::Impl
 					if (!program) {
 						// A preset pass: its file stops running on the render graph and the chain plans again without it. CS's own: fatal.
 						if (const auto effect = EffectOfKey(planned.key); !effect.empty()) {
-							logger::error("[ORG] Effects11: {} did not build on the programs lane (the [ORG] error above has DXC's messages)", raster->pixelSource);
+							logger::error("[ORG] Effects11: {} did not build on the programs lane (the [ORG] error above gives DXC's messages or the pipeline's failure)", raster->pixelSource);
 							const std::lock_guard lock(a_store.mutex);
-							a_store.failedEffects.try_emplace(std::string(effect), fmt::format("{} did not compile for Vulkan (DXC's errors are in the log)", raster->pixelSource));
+							a_store.failedEffects.try_emplace(std::string(effect), fmt::format("{} did not build (DXC's messages or the pipeline's failure are in the log)", raster->pixelSource));
 							continue;
 						}
-						logger::critical("[ORG] Effects11: {} ({}) did not build on the programs lane (the [ORG] error above has DXC's messages)", raster->pixelSource,
+						logger::critical("[ORG] Effects11: {} ({}) did not build on the programs lane (the [ORG] error above gives DXC's messages or the pipeline's failure)", raster->pixelSource,
 							planned.key);
 						return nullptr;
 					}

@@ -597,6 +597,7 @@ namespace OrgFx
 			Type type;
 			std::uint32_t location = 0;
 			std::string interpolation;
+			std::string semantic;
 		};
 		auto split = [](const std::string& a_semantic) {
 			auto end = a_semantic.size();
@@ -605,15 +606,19 @@ namespace OrgFx
 			const auto digits = a_semantic.substr(end);
 			return std::pair{ a_semantic.substr(0, end), digits.empty() ? 0u : static_cast<std::uint32_t>(std::stoul(digits)) };
 		};
+		// Both stages declare the same signature: the position first, then every vertex output in location order. Vulkan links the
+		// stages by location, but D3D12 links them by register, and DXC gives registers in declaration order. A vertex entry with
+		// out parameters before its returned struct, such as enblens.fx's VS_BloomPostPass, would otherwise not link.
 		std::vector<Varying> varyings;
 		std::uint32_t nextLocation = 0;
 		std::string vsParams = "uint OrgFxVertexId : SV_VertexID";
+		std::string vsPosition, vsVaryings;
 		std::string vsCopy;
 		for (std::size_t i = 0; i < vsOutputs.size(); ++i) {
 			const auto& o = vsOutputs[i];
 			const auto arraySuffix = o.arraySize ? std::format("[{}]", o.arraySize) : std::string{};
 			if ((o.semantic == "SV_POSITION0" || o.semantic == "POSITION0") && !o.arraySize) {
-				vsParams += std::format(", out float4 OrgFxOut{} : SV_Position", i);
+				vsPosition = std::format(", out float4 OrgFxOut{} : SV_Position", i);
 				vsCopy += std::format("\tOrgFxOut{} = {};\n", i, o.path);
 				continue;
 			}
@@ -623,12 +628,13 @@ namespace OrgFx
 				return fail(vsFn.line, std::format("vertex output '{}' is a matrix", o.path));
 			const auto [base, index] = split(o.semantic);
 			const std::uint32_t count = std::max(o.arraySize, 1u);
-			varyings.push_back({ base, index, count, o.type, nextLocation, o.interpolation });
-			vsParams += std::format(", [[vk::location({})]] out {}{}{} OrgFxOut{}{} : {}", nextLocation, o.interpolation, o.interpolation.empty() ? "" : " ", TypeText(o.type), i, arraySuffix,
+			varyings.push_back({ base, index, count, o.type, nextLocation, o.interpolation, o.semantic });
+			vsVaryings += std::format(", [[vk::location({})]] out {}{}{} OrgFxOut{}{} : {}", nextLocation, o.interpolation, o.interpolation.empty() ? "" : " ", TypeText(o.type), i, arraySuffix,
 				o.semantic);
 			vsCopy += std::format("\tOrgFxOut{} = {};\n", i, o.path);
 			nextLocation += count;
 		}
+		vsParams += vsPosition + vsVaryings;
 		wrappers += std::format("void {}({})\n{{\n", kVertexEntry, vsParams);
 		wrappers += "\tstatic const float2 OrgFxCorners[6] = { float2(-1, -1), float2(-1, 1), float2(1, -1), float2(1, -1), float2(-1, 1), float2(1, 1) };\n";
 		wrappers += "\tconst float2 OrgFxCorner = OrgFxCorners[OrgFxVertexId];\n";
@@ -643,6 +649,11 @@ namespace OrgFx
 		// Pixel wrapper
 		std::vector<Signal> psInputs;
 		std::string psLocals, psAssign, psParams = "float4 OrgFxFragCoord : SV_Position";
+		for (std::size_t v = 0; v < varyings.size(); ++v) {
+			const auto& varying = varyings[v];
+			psParams += std::format(", [[vk::location({})]] {}{}{} OrgFxVarying{}{} : {}", varying.location, varying.interpolation, varying.interpolation.empty() ? "" : " ",
+				TypeText(varying.type), v, varying.count > 1 ? std::format("[{}]", varying.count) : std::string{}, varying.semantic);
+		}
 		for (std::size_t i = 0; i < psFn.parameters.size(); ++i) {
 			const auto& p = psFn.parameters[i];
 			if (p.uniform)
@@ -689,20 +700,22 @@ namespace OrgFx
 				out.diagnostics.push_back({ Severity::Warning, psFn.line, std::format("pixel input '{}' ({}) is not written by '{}'; it reads zero", in.path, in.semantic, vsFn.name) });
 				continue;
 			}
-			const auto location = it->location + (index - it->index);
+			// The element of the declared vertex output that this input's first index names.
+			const auto varying = std::format("OrgFxVarying{}", it - varyings.begin());
+			const auto element = [&](std::uint32_t a_offset) {
+				return it->count > 1 ? std::format("{}[{}]", varying, index - it->index + a_offset) : varying;
+			};
 			if (in.arraySize) {
 				// An array takes the vertex output's element type; the elements must match it.
 				if (TypeText(in.type) != TypeText(it->type)) {
 					out.diagnostics.push_back({ Severity::Warning, psFn.line, std::format("pixel input array '{}' does not match '{}''s output type; it reads zero", in.path, vsFn.name) });
 					continue;
 				}
-				psParams += std::format(", [[vk::location({})]] {}{}{} OrgFxIn{}{} : {}", location, it->interpolation, it->interpolation.empty() ? "" : " ", TypeText(in.type), i, arraySuffix,
-					in.semantic);
-				psAssign += std::format("\t{} = OrgFxIn{};\n", in.path, i);
+				for (std::uint32_t e = 0; e < in.arraySize; ++e)
+					psAssign += std::format("\t{}[{}] = {};\n", in.path, e, element(e));
 				continue;
 			}
-			psParams += std::format(", [[vk::location({})]] {}{}{} OrgFxIn{} : {}", location, it->interpolation, it->interpolation.empty() ? "" : " ", TypeText(it->type), i, in.semantic);
-			psAssign += std::format("\t{} = {};\n", in.path, Convert(std::format("OrgFxIn{}", i), it->type, in.type));
+			psAssign += std::format("\t{} = {};\n", in.path, Convert(element(0), it->type, in.type));
 		}
 		const auto psCall = std::format("{}({})", psFn.name, callArguments(psFn, ps));
 		std::string returnType = "void", returnSemantic;
