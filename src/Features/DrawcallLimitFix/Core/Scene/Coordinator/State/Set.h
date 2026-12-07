@@ -65,10 +65,9 @@ namespace DCLF::Scene
 		PendingMap setPending;
 		PendingMap setPendingWhy;  // CS_DCLF_STATS only: each pending object's reason (SetSnapshot::pendingWhy)
 		bool setPendingDirty = true;
-		// A face shape waits pending for its head's snapshot, so the engine does not draw the head between two snapshots.
-		// After kStreamWaitFrames it is the engine's again.
-		static constexpr std::uint32_t kStreamWaitFrames = 120;
-		ankerl::unordered_dense::map<const RE::BSGeometry*, std::uint32_t> streamWaitingSince;
+		// A face shape waits pending for its head's snapshot, so the engine does not draw the head between two snapshots. It waits only
+		// while its component promised the snapshot (Resolution::Waiting); a refused one is the engine's until an event retries it.
+		ankerl::unordered_dense::set<const RE::BSGeometry*> streamWaiting;
 		bool setPendingChanged = false;
 		struct SlotDecision
 		{

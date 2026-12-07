@@ -645,13 +645,14 @@ namespace DCLF::Scene
 			}
 	}
 
-	bool Coordinator::ComponentsResolve(Api::EntryWrite& a_write, Api::EntryClass a_class)
+	Api::CoordinatorComponent::Resolution Coordinator::ComponentsResolve(Api::EntryWrite& a_write, Api::EntryClass a_class)
 	{
+		using Resolution = Api::CoordinatorComponent::Resolution;
 		const auto registered = Extensions::RegisteredCoordinatorComponents();
 		for (std::uint32_t c = 0; c < registered.size(); ++c)
 			if (registered[c].entryClass.follows == a_class)
-				return registered[c].entryClass.resolve && registered[c].entryClass.resolve({ tables, ComponentState(c), *this, c }, a_write);
-		return false;
+				return registered[c].entryClass.resolve ? registered[c].entryClass.resolve({ tables, ComponentState(c), *this, c }, a_write) : Resolution::Refused;
+		return Resolution::Refused;
 	}
 
 	void Coordinator::ComponentsStreamed(std::uint32_t a_slot, Api::EntryWrite& a_write, Api::EntryClass a_class)

@@ -80,8 +80,9 @@ namespace DCLF::Scene
 			// Resolved once by the walk.
 			Api::EntryClass entryClass = Api::EntryClass::None;
 			bool entryClassResolved = false;
-			// Its component's next event rewrites it.
+			// Its component's next event rewrites it. Refused: none is promised, so the engine draws it meanwhile.
 			bool streamWaiting = false;
+			bool streamRefused = false;
 			RE::NiPointer<RE::NiNode> sourceRef;
 			// Fade-root owners are copied from this reference, never made from a key.
 			RE::NiPointer<RE::NiAVObject> fadeNodeRef;

@@ -173,11 +173,20 @@ namespace DCLF::Api
 			void (*recycled)(const CoordinatorComponentContext& a_context, std::uint32_t a_first, std::uint32_t a_count) = nullptr;
 		};
 
+		/** @brief What resolve made of an entry's second vertex stream. */
+		enum class Resolution : std::uint8_t
+		{
+			Ready,    // filled: the record is written
+			Waiting,  // a publication of the component will come and rewrite it: withheld from the engine until then
+			Refused,  // none can come for now (no source, no room): the engine draws it; the component's events still retry it
+		};
+
 		/**
 		 * @brief Writes of the entry class this component follows. Only the following component's hooks are called.
 		 *
 		 * - takes: whether the class's objects are DCLF's. The hooks run either way.
-		 * - resolve: fills the entry's second vertex stream. Returning false makes the record wait for the component's next event.
+		 * - resolve: fills the entry's second vertex stream. Waiting promises a later event of the component; anything that cannot
+		 *   promise one is Refused, so no entry waits on a time limit.
 		 * - streamed: point the slot at the stream that resolve supplied.
 		 */
 		struct EntryClassHooks
@@ -185,7 +194,7 @@ namespace DCLF::Api
 			EntryClass follows = EntryClass::None;
 			bool takes = false;
 			void (*listed)(const CoordinatorComponentContext& a_context, const EntryWrite& a_write) = nullptr;
-			bool (*resolve)(const CoordinatorComponentContext& a_context, EntryWrite& a_write) = nullptr;
+			Resolution (*resolve)(const CoordinatorComponentContext& a_context, EntryWrite& a_write) = nullptr;
 			void (*streamed)(const CoordinatorComponentContext& a_context, std::uint32_t a_slot, EntryWrite& a_write) = nullptr;
 		};
 

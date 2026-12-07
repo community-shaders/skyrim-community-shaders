@@ -265,8 +265,9 @@ namespace DCLF::Features::Faces
 			listed = head;
 		}
 
-		bool Resolve(const Api::CoordinatorComponentContext& a_context, Api::EntryWrite& a_write)
+		Api::CoordinatorComponent::Resolution Resolve(const Api::CoordinatorComponentContext& a_context, Api::EntryWrite& a_write)
 		{
+			using Resolution = Api::CoordinatorComponent::Resolution;
 			FaceSnapshots::ShapeView face{};
 			if (auto* head = static_cast<RE::BSFaceGenNiNode*>(a_write.source)) {
 				const auto& mirror = a_context.Mirror();
@@ -293,7 +294,10 @@ namespace DCLF::Features::Faces
 			a_write.generation = face.generation;
 			a_write.owner = std::move(face.owner);
 			a_write.region = region;
-			return region != kNoFaceRegion;
+			// No region is room the stream rows lack now: refused, and retried at the head's next publication.
+			if (face.positions)
+				return region != kNoFaceRegion ? Resolution::Ready : Resolution::Refused;
+			return face.waiting ? Resolution::Waiting : Resolution::Refused;
 		}
 
 		void Streamed(const Api::CoordinatorComponentContext& a_context, std::uint32_t a_slot, Api::EntryWrite& a_write)

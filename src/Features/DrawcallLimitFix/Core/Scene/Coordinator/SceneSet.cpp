@@ -195,23 +195,23 @@ namespace DCLF::Scene
 	void Coordinator::RefreshPending()
 	{
 		// The hooks withhold waiting slots from the engine until they join. Made whole only when a waiting slot was decided.
-		if (!streamWaitingSince.empty())
+		if (!streamWaiting.empty())
 			setPendingDirty = true;
 		if (!std::exchange(setPendingDirty, false))
 			return;
 		PendingMap next, nextWhy;
 		const bool observe = Diagnostics::Observe().stats;
-		for (auto it = streamWaitingSince.begin(); it != streamWaitingSince.end();) {
-			const auto found = tracked.find(const_cast<RE::BSGeometry*>(it->first));
-			if (found == tracked.end() || !found->second.streamWaiting) {
-				it = streamWaitingSince.erase(it);
+		for (auto it = streamWaiting.begin(); it != streamWaiting.end();) {
+			const auto found = tracked.find(const_cast<RE::BSGeometry*>(*it));
+			if (found == tracked.end() || !found->second.streamWaiting || found->second.streamRefused) {
+				it = streamWaiting.erase(it);
 				continue;
 			}
-			if (sceneBuilt && sceneFrame - it->second <= kStreamWaitFrames)
+			if (sceneBuilt)
 				if (const std::uint8_t phases = static_cast<std::uint8_t>(kCoreSetPhases & setPhaseMask)) {
-					next.try_emplace(it->first, phases);
+					next.try_emplace(*it, phases);
 					if (observe)
-						nextWhy.try_emplace(it->first, kPendingComponentWhy);
+						nextWhy.try_emplace(*it, kPendingComponentWhy);
 				}
 			++it;
 		}

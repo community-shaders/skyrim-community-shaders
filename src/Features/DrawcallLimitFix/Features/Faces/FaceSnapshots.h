@@ -41,6 +41,9 @@ namespace DCLF::Features::Faces
 		/** @brief float4 per vertex. */
 		struct ShapeView
 		{
+			// Without positions: whether a capture will publish them (a morph job holds the head, or the shape's data is not set yet and
+			// the engine's morph or the stage join captures it), or none can (no head, no dynamic shape, no room in the table).
+			bool waiting = false;
 			const float* positions = nullptr;
 			std::uint32_t vertexCount = 0;
 			std::uint64_t generation = 0;  // unique across all heads

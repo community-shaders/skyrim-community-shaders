@@ -992,7 +992,7 @@ namespace DCLF
 		void ComponentsForgot(const RE::BSGeometry* a_geometry);
 		void ComponentRecycled(std::uint32_t a_component, std::uint32_t a_first, std::uint32_t a_count);
 		void ComponentsListed(RE::BSGeometry& a_geometry, const Tracked& a_tracked, Api::EntryClass a_class);
-		bool ComponentsResolve(Api::EntryWrite& a_write, Api::EntryClass a_class);
+		Api::CoordinatorComponent::Resolution ComponentsResolve(Api::EntryWrite& a_write, Api::EntryClass a_class);
 		void ComponentsStreamed(std::uint32_t a_slot, Api::EntryWrite& a_write, Api::EntryClass a_class);
 		void ComponentsChannelKeys(Api::ChannelApply a_apply, const EventBatch& a_batch);
 		void ComponentsChannelKeys(Api::ChannelApply a_apply);

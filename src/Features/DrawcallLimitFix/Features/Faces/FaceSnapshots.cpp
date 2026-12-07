@@ -349,7 +349,7 @@ namespace DCLF::Features::Faces
 				continue;
 			auto owner = record->storage.Acquire(record->readSlot);
 			const float* positions = owner->data() + shape.offset;
-			return { positions, shape.vertexCount, generation, std::move(owner) };
+			return { false, positions, shape.vertexCount, generation, std::move(owner) };
 		}
 		return {};
 	}
@@ -381,6 +381,7 @@ namespace DCLF::Features::Faces
 			}
 			d.inputs.clear();
 			if (!record || !d.Matches(*record, d.scratch)) {
+				// No dynamic shape under the head: nothing to capture.
 				if (d.scratch.empty()) {
 					if (record) {
 						std::erase(d.live, record);
@@ -402,6 +403,7 @@ namespace DCLF::Features::Faces
 					d.Retire(record);
 					++d.stats.rebuilt;
 				}
+				// A full table: no record, so no capture will come.
 				if (!d.Insert(a_head, rebuilt)) {
 					d.Free(rebuilt);
 					// Hand the scratch copies to the render thread too, so they are never the last release here.
@@ -429,15 +431,18 @@ namespace DCLF::Features::Faces
 				++d.stats.withoutSnapshot;
 		}
 		const auto generation = record->slotGeneration[record->readSlot];
-		if (generation == 0)
-			return {};
 		for (const auto& shape : record->shapes) {
 			if (shape.shape.get() != a_shape)
 				continue;
+			// The record holds the shape, so a capture will come: the morph job holding the head publishes, and a failed capture marks
+			// the record stale, which the walk rebuilds and captures again.
+			if (generation == 0)
+				return { .waiting = true };
 			auto owner = record->storage.Acquire(record->readSlot);
 			const float* positions = owner->data() + shape.offset;
-			return { positions, shape.vertexCount, generation, std::move(owner) };
+			return { false, positions, shape.vertexCount, generation, std::move(owner) };
 		}
+		// The shape is not one of the head's dynamic shapes: no capture names it.
 		return {};
 	}
 

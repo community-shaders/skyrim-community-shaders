@@ -401,15 +401,21 @@ namespace DCLF::Scene
 		const bool shadowOnly = r.shadowOnly;
 		// A face shape's positions come from its component. Without a snapshot it gets no record and waits for the component's publication.
 		Api::EntryWrite face{ *geometry, trackedEntry->sourceRef.get() };
-		trackedEntry->streamWaiting = r.entryTaken && !ComponentsResolve(face, trackedEntry->entryClass);
-		// Withheld from the engine while it waits, as a bound object waiting for its pipeline is.
-		if (trackedEntry->streamWaiting) {
-			if (streamWaitingSince.try_emplace(geometry, sceneFrame).second)
+		using Resolution = Api::CoordinatorComponent::Resolution;
+		const auto resolution = r.entryTaken ? ComponentsResolve(face, trackedEntry->entryClass) : Resolution::Ready;
+		trackedEntry->streamWaiting = resolution != Resolution::Ready;
+		trackedEntry->streamRefused = resolution == Resolution::Refused;
+		// Withheld from the engine while it waits, as a bound object waiting for its pipeline is. A refused one has no record and
+		// is not withheld, so the engine draws it until an event of its component retries it.
+		if (resolution == Resolution::Waiting) {
+			if (streamWaiting.insert(geometry).second)
 				setPendingDirty = true;
 			return false;
 		}
-		if (streamWaitingSince.erase(geometry))
+		if (streamWaiting.erase(geometry))
 			setPendingDirty = true;
+		if (resolution == Resolution::Refused)
+			return false;
 		const std::uint32_t geometrySlot = ResolveWriteGeometry(geometry, g, r, timer, a_bucket);
 		if (geometrySlot == Tables::kSlotFree)
 			return false;
