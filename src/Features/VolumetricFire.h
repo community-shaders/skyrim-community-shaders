@@ -397,10 +397,10 @@ struct VolumetricFire : Feature
 	void FireCheck();
 	void SkipCheck(RE::FormID a_id);
 	uint32_t fireCheckCursor = 0;
-	RE::TESObjectCELL* fireCheckCell = nullptr;  // the cell the check is part way through
-	uint32_t fireCheckRef = 0;                   // where in it the next frame goes on
-	static constexpr uint32_t kFireCheckRefsPerFrame = 512;  // references looked at in one frame at most
-	static constexpr double kFireCheckBudgetUs = 120.0;      // and the time they may take (the limit is 200 us)
+	RE::TESObjectCELL* fireCheckCell = nullptr;                 // the cell the check is part way through
+	uint32_t fireCheckRef = 0;                                  // where in it the next frame goes on
+	static constexpr uint32_t kFireCheckRefsPerFrame = 512;     // references looked at in one frame at most
+	static constexpr double kFireCheckBudgetUs = 120.0;         // and the time they may take (the limit is 200 us)
 	std::unordered_map<RE::FormID, RE::NiAVObject*> checkSkip;  // looked at with this 3D and not a fire to draw: not queued again for it
 	double fireCheckMaxUs = 0.0;
 	int fireCheckLines = 0;
