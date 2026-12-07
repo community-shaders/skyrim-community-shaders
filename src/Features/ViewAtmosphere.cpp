@@ -645,16 +645,16 @@ void ViewAtmosphere::CompositeAfterWater()
 	auto* lightningChannels = sky.texLightningChannels ? sky.texLightningChannels->srv.get() : nullptr;
 	context->CSSetShaderResources(113, 1, &lightningChannels);
 	std::array<ID3D11ShaderResourceView*, 2> depths = {
-		renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV,
+		REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV),
 		sky.texVolFilteredAux ? sky.texVolFilteredAux->srv.get() : nullptr
 	};
 	context->CSSetShaderResources(40, 2, depths.data());
 	std::array<ID3D11SamplerState*, 5> samplers = { linearSampler.get(), nullptr, nullptr, linearSampler.get(), linearSampler.get() };
 	context->CSSetSamplers(0, 5, samplers.data());
-	context->CSSetUnorderedAccessViews(0, 1, &main.UAV, nullptr);
+	context->CSSetUnorderedAccessViews(0, 1, REX::W32::AsReal(&main.UAV), nullptr);
 	context->CSSetShader(mediumCompositeCS.get(), nullptr, 0);
 	D3D11_TEXTURE2D_DESC desc;
-	main.texture->GetDesc(&desc);
+	REX::W32::AsReal(main.texture)->GetDesc(&desc);
 	const auto scale = globals::game::frameBufferCached.GetDynamicResolutionParams1();
 	const uint32_t width = static_cast<uint32_t>(std::clamp(desc.Width * scale.x, 1.f, float(desc.Width)));
 	const uint32_t height = static_cast<uint32_t>(std::clamp(desc.Height * scale.y, 1.f, float(desc.Height)));
@@ -692,9 +692,9 @@ std::pair<ID3D11ShaderResourceView*, ID3D11Buffer*> ViewAtmosphere::PrepareLocal
 		return {};
 
 	D3D11_TEXTURE2D_DESC textureDesc{};
-	depthStencil.texture->GetDesc(&textureDesc);
+	REX::W32::AsReal(depthStencil.texture)->GetDesc(&textureDesc);
 	D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{};
-	depthStencil.depthSRV->GetDesc(&viewDesc);
+	REX::W32::AsReal(depthStencil.depthSRV)->GetDesc(&viewDesc);
 	if (viewDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2DARRAY || textureDesc.Width != textureDesc.Height)
 		return {};
 	const uint32_t firstSlice = viewDesc.Texture2DArray.FirstArraySlice;
@@ -754,5 +754,5 @@ std::pair<ID3D11ShaderResourceView*, ID3D11Buffer*> ViewAtmosphere::PrepareLocal
 	if (!engineLocalShadowCB)
 		engineLocalShadowCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<decltype(shadows)>(), "ViewAtmosphere::EngineLocalShadows");
 	engineLocalShadowCB->Update(shadows);
-	return { depthStencil.depthSRV, engineLocalShadowCB->CB() };
+	return { REX::W32::AsReal(depthStencil.depthSRV), engineLocalShadowCB->CB() };
 }

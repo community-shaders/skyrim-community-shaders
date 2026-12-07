@@ -1,5 +1,6 @@
 #include "Features/GrassOptimizations.h"
 #include "Profiler.h"
+#include "State.h"
 
 void GrassOptimizations::CullGrass(const RE::NiCamera* camera, const CullView& view)
 {
@@ -92,7 +93,7 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera, const CullView& v
 
 	std::erase_if(visibleBuckets, [&](GrassBucket* bucket) {
 		auto* texture = bucket->drawResources.diffuseTexture.get();
-		auto* textureView = texture->rendererTexture->resourceView;
+		auto* textureView = REX::W32::AsReal(texture->rendererTexture->resourceView);
 
 		if (bucket->resolvedTextureView != textureView || !textureView) {
 			const bool pbr = bucket->drawResources.key.draw.pbrMaterial;
@@ -188,7 +189,7 @@ bool GrassOptimizations::IsMainCameraPerFrame(const RE::NiPoint3& eyePosition)
 
 bool GrassOptimizations::HasCurrentCull() const
 {
-	return lastFrame == globals::game::graphicsState->frameCount;
+	return lastFrame == globals::state->frameCount;
 }
 
 void GrassOptimizations::BuildFrustumSoA(FrustumSoA& out, const RE::NiFrustumPlanes& frustum)

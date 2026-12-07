@@ -152,7 +152,7 @@ void Border::Draw(TextureInfo& inout_tex)
 	};
 	borderCB->Update(data);
 
-	auto* depthSRV = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV;
+	auto* depthSRV = REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV);
 	if (!depthSRV) {
 		globals::profiler->EndPass();
 		return;
