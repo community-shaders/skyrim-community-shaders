@@ -5666,9 +5666,5 @@
     "ui.table_filter.search_in": "Ara",
     "ui.worldspace_list.add_current": "Mevcut Dünya Alanını Ekle ({name})",
     "ui.worldspace_list.editor_id": "Dünya Alanı Düzenleyici Kimliği",
-    "ui.worldspace_list.remove_tooltip": "Listeden kaldır",
-    "feature.grass_optimizations.edge_fade_start": "Kenar Solma Başlangıcı",
-    "feature.grass_optimizations.edge_fade_start_tooltip": "Çimlerin solmaya başladığı çim görüntüleme mesafesinin yüzdesi. Varsayılan 0,85 değeri, solmanın son %15'lik kısımda gerçekleşmesini sağlar. Daha düşük bir değer, daha uzun ve daha yumuşak bir solma sağlarken, 1,0 değeri solmayı devre dışı bırakır ve çimler görüntüleme mesafesinde belirginleşir.",
-    "feature.grass_optimizations.min_pixel_size": "Minimum Piksel Boyutu",
-    "feature.grass_optimizations.min_pixel_size_tooltip": "Ekranda gözle görülür şekilde bundan daha az yer kaplayan tek tek çim örnekleri tamamen kaldırılır. Daha yüksek değerler, uzaktaki çim örneklerini daha erken kaldırarak performansı artırır."
+    "ui.worldspace_list.remove_tooltip": "Listeden kaldır"
 }
