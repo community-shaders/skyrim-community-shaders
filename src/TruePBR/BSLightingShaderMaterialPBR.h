@@ -141,9 +141,6 @@ public:
 	 */
 	static BSLightingShaderMaterialPBR* Make();
 
-	/** @brief True when material is a BSLightingShaderMaterialPBR; GetFeature() alone cannot tell it from a vanilla kDefault material. */
-	static bool IsPBR(const RE::BSShaderMaterial* material);
-
 	/**
 	 * @brief Applies PBR texture set parameters (roughness, specular, subsurface, coat, fuzz, glint) to this material.
 	 * @param textureSetData The texture set configuration to apply.
