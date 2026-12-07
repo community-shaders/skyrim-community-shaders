@@ -10,6 +10,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValueMoves.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Hooks.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Scene/Events.h"
@@ -452,6 +453,9 @@ namespace DCLF::Scene
 				PushProperty(property);
 				PushPropertyUpdate(property, SceneCapture::PropertyRecord::kMaterial | SceneCapture::PropertyRecord::kMaterialAlpha |
 												 SceneCapture::PropertyRecord::kMaterialOther);
+				// The new material's capture, taken here where the swap is written, so a join of it never asks for one.
+				if (netimmerse_cast<const RE::BSLightingShaderProperty*>(property) || Extensions::PortOn(Extensions::PortOfRtti(property->GetRTTI())))
+					MaterialPort::PushCaptureOf(*property, property->material);
 			}
 		}
 

@@ -249,8 +249,7 @@ namespace DCLF
 		{
 			std::uint64_t joined = 0, failed = 0, rewritten = 0, released = 0, frames = 0, resident = 0;
 			std::uint64_t membershipQueued = 0;  // records BindByMembership handed a pass
-			std::uint64_t materialWaits = 0, materialsServed = 0;  // joins that waited for a material capture, captures the render thread served
-			std::uint64_t materialsStale = 0;  // requests whose property had another material at the serve (the swap's event not applied yet)
+			std::uint64_t materialWaits = 0;  // joins that waited for a material capture
 			std::uint64_t membershipKept = 0;    // members written again whose binding stands
 			std::uint64_t layerUnpaired = 0;     // a base or a layer that joined without the other, and left again
 			std::array<std::uint64_t, 4> failedBy{};  // (unused), no record, a frame verdict, material or extras

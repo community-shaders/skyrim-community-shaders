@@ -3,6 +3,7 @@
 
 #include "Internal.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
+#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/AncestorValues.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/LightVolumes.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
@@ -533,22 +534,20 @@ namespace DCLF::Scene
 		const std::uint32_t objectId = a_objectId;
 		const auto& descriptors = a_descriptors;
 		auto& derived = a_derived;
-		auto* property = a_result.property;
 		const auto* material = a_result.material;
 		auto materialIt = materialIndex.find(std::pair{ material, descriptors.pass });
 		if (materialIt == materialIndex.end()) {
 			a_timer.Add(BuildPart::Dedup);
-			// Without a capture the render thread is asked once and the join waits, native meanwhile.
+			// The capture comes from the material's hooks: an in-world attach, a swap or a write. Without one the join waits, native
+			// meanwhile. A wait past the snapshot window is a coverage gap.
 			auto& ms = materialSnapshotStats;
 			const auto held = materialSnapshots.find(material);
 			if (held == materialSnapshots.end() || !held->second.held) {
-				if (materialRequested.insert(material).second) {
-					MaterialRequest request;
-					request.property.reset(property);
-					request.material = material;
-					request.pass = descriptors.pass;
-					channels.materialRequests.Push(std::move(request));
-					++ms.requested;
+				const auto [wait, first] = materialWaiting.try_emplace(material, sceneFrame);
+				if (!first && wait->second != kMaterialMissNoted && sceneFrame - wait->second > kMaterialSnapshotFrames) {
+					wait->second = kMaterialMissNoted;
+					++ms.missing;
+					Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Material, material);
 				}
 				bindRetry.push_back(objectId);
 				++residentStats.materialWaits;

@@ -768,44 +768,7 @@ namespace DCLF::Scene
 	void FrameView::PrepareAccumulatePhase()
 	{
 		DCLF_ZONE("CS.DCLF.Accumulate.Prepare");
-		// No sceneBuilt test, since a scene pass may be running. The queue is empty when no join ran. Native serves them in the game half.
-		if (!::RenderGraph::Engine::Native::Active())
-			ServeMaterialRequests();
 		Diagnostics::Notify<Diagnostics::ScenePoint::AccumulatePrepared>();
-	}
-
-	namespace
-	{
-		// Free: a drain of the material requests waits for the lane's sync point.
-		std::atomic<bool> g_materialDrainQueued{ false };
-	}
-
-	void FrameView::ServeMaterialRequests()
-	{
-		// Free: the captures copy materials the lane's controllers write, so they are taken at the sync point, where no lane writer runs.
-		if (Simulation::Publication::Free()) {
-			if (!g_materialDrainQueued.exchange(true, std::memory_order_acq_rel))
-				Snapshot::CopyGroup::SubmitStructure("material requests", [this] {
-					g_materialDrainQueued.store(false, std::memory_order_release);
-					DrainMaterialRequests();
-				});
-			return;
-		}
-		DrainMaterialRequests();
-	}
-
-	void FrameView::DrainMaterialRequests()
-	{
-		channels.materialRequests.Drain([&](MaterialRequest&& a_request) {
-			CS_ENGINE_READ_MARK(Scene, RecordTime);
-			Engine::LiveReads::Note(Engine::LiveReads::Site::MaterialRequests);
-			// A property whose material changed since is stale, and the join asks again. The reference goes to the engine lane: a paused
-			// game's drain runs as a copy group member, off the main thread.
-			// The material is compared and referenced under the database's lock, since another thread may swap and free it.
-			const bool current = a_request.property && MaterialPort::PushCaptureOf(*a_request.property, a_request.material);
-			channels.materialRequestsAnswered.Push(MaterialAnswer{ a_request.material, current });
-			EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(a_request.property)));
-		});
 	}
 
 	void FrameView::PostAccumulateInputs()

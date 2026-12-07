@@ -145,6 +145,7 @@ namespace DCLF::Scene
 		MaterialPort::captures.Drain([&](std::unique_ptr<MaterialPort::HeldSnapshot>&& a_held) {
 			++s.captured;
 			const RE::BSShaderMaterial* material = a_held->reference;
+			materialWaiting.erase(material);
 			auto& entry = materialSnapshots[a_held->reference];
 			if (entry.held && entry.held->sequence > a_held->sequence) {
 				++s.stale;
@@ -215,16 +216,12 @@ namespace DCLF::Scene
 				propertyChanged.push_back(key);
 				MaterialWrites::NoteShading(static_cast<const RE::BSShaderProperty*>(key));
 			}
-		// A served capture was pushed before its answer, so the join may ask again.
-		channels.materialRequestsAnswered.Drain([&](MaterialAnswer&& a_answer) {
-			materialRequested.erase(a_answer.material);
-			++(a_answer.captured ? residentStats.materialsServed : residentStats.materialsStale);
-		});
 		// Once a frame, since a later pass of the same frame would find nothing older.
 		if (std::exchange(materialSnapshotsAgedFrame, sceneFrame) == sceneFrame)
 			return;
 		for (auto it = materialSnapshots.begin(); it != materialSnapshots.end();) {
-			if (sceneFrame - it->second.frame > kMaterialSnapshotFrames) {
+			// A material a mirror property names stays held, so a join of it never waits for a capture.
+			if (sceneFrame - it->second.frame > kMaterialSnapshotFrames && !mirror.MaterialInUse(it->first)) {
 				++s.aged;
 				HandBackHeld(std::move(it->second.held));
 				it = materialSnapshots.erase(it);

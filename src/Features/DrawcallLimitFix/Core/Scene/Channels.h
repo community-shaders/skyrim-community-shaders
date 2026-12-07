@@ -121,18 +121,6 @@ namespace DCLF::Scene
 		const void* key = nullptr;  // the hidden store's key, or the member's geometry (keys: nothing is dereferenced)
 	};
 
-	/** @brief A join's material with no capture held, for the render thread to capture at EarlyPrepass. */
-	struct MaterialRequest
-	{
-		RE::NiPointer<RE::BSShaderProperty> property;
-		const RE::BSShaderMaterial* material = nullptr;
-		std::uint32_t pass = 0;
-	};
-	struct MaterialAnswer
-	{
-		const RE::BSShaderMaterial* material = nullptr;
-		bool captured = false;  // false: the property held another material by then (the request stale)
-	};
 
 	/** @brief Each reference is dropped on the render thread after the catch-ups. */
 	struct SwitchCatchUp
@@ -168,14 +156,12 @@ namespace DCLF::Scene
 		RenderGraph::Frame::EventQueue<std::unique_ptr<PipelineConstantsPost>, 256> pipelineConstantsPosted;
 		// While a load screen is up the passes run no live check.
 		std::atomic<bool> loadingSeen{ false };
-		RenderGraph::Frame::EventQueue<MaterialAnswer> materialRequestsAnswered{ &WakeSceneMaterialAnswer };
 		RenderGraph::Frame::EventQueue<FadeNodeAnswer, 256> fadeNodeAnswers;
 		Retired<ScenePublication> retiredPublications;
 
 		// Coordinator -> render thread.
 		org::async::PublicationLog<PublicationDeltas> publicationLog;  // every publication's deltas, walked by the frame's start
 		RenderGraph::Frame::EventQueue<PrimaryNote> primaryNotes;
-		RenderGraph::Frame::EventQueue<MaterialRequest> materialRequests;
 		RenderGraph::Frame::EventQueue<FadeNodeRequest, 256> fadeNodeRequests;
 		// Tracked geometries the mirror held no record of, captured at the next frame start.
 		RenderGraph::Frame::EventQueue<RE::NiPointer<RE::NiAVObject>, 256> mirrorCaptureRequests;

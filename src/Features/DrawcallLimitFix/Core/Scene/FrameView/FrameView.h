@@ -274,13 +274,6 @@ namespace DCLF::Scene
 		void BeginFrame();
 		/** @brief Render thread, EarlyPrepass. Reads nothing of the coordinator's, since a scene pass may be running. */
 		void PrepareAccumulatePhase();
-		/**
-		 * @brief Answers every material request: reads each property's material and captures it. Native: the game half (DCLF's frame
-		 * start), so a request posted after it is answered at the next update. Guest: EarlyPrepass (PrepareAccumulatePhase).
-		 */
-		void ServeMaterialRequests();
-		/** @brief Captures and answers the scene's material requests now (ServeMaterialRequests, or free's sync point). */
-		void DrainMaterialRequests();
 		/** @brief Render thread, or any thread between commits. */
 		std::uint8_t SetPhasesOf(std::int32_t a_object) const
 		{

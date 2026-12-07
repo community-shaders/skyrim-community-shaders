@@ -22,7 +22,6 @@ namespace DCLF
 		AlphaUpdate,     // the tracker: an alpha property's values
 		PropertyEvent,   // a property's flags, material or controller (SceneEvents)
 		SwitchEvent,     // a switch's selection (the render thread's)
-		MaterialAnswer,  // a requested material captured and answered (ServeMaterialRequests)
 		TextureReply,    // a binding's texture answered (GpuTextures)
 		Catalog,         // the pipeline lane's new catalog
 		LoadDrain,       // a Present or frame start under a load screen (the queues drained once a call)
@@ -31,7 +30,7 @@ namespace DCLF
 		Count
 	};
 	inline constexpr std::array<const char*, static_cast<std::size_t>(SceneWake::Count)> kSceneWakeNames{ "frame input", "attach", "detach",
-		"hidden", "leaf swap", "property values", "alpha values", "property event", "switch", "material answer", "texture reply",
+		"hidden", "leaf swap", "property values", "alpha values", "property event", "switch", "texture reply",
 		"catalog", "load drain", "captures", "LOD gate" };
 
 	/**
@@ -41,7 +40,6 @@ namespace DCLF
 	void WakeScenePass(SceneWake a_source);
 	inline void WakeScenePropertyEvent() { WakeScenePass(SceneWake::PropertyEvent); }
 	inline void WakeSceneSwitchEvent() { WakeScenePass(SceneWake::SwitchEvent); }
-	inline void WakeSceneMaterialAnswer() { WakeScenePass(SceneWake::MaterialAnswer); }
 	inline void WakeSceneTextureReply() { WakeScenePass(SceneWake::TextureReply); }
 	/** @brief Render thread. Engine event wakes are held while a load screen is up. */
 	void SetScenePassLoading(bool a_loading);

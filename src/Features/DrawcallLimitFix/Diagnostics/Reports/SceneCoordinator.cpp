@@ -180,10 +180,10 @@ namespace DCLF::Reports
 				r = {};
 			}
 			V::componentsReportText(s, Api::ReportPoint::SceneCoordinatorMaterials, text);
-			if (auto& ms = V::materialSnapshotStats(s); ms.captured || ms.made || ms.requested) {
+			if (auto& ms = V::materialSnapshotStats(s); ms.captured || ms.made || ms.missing) {
 				text += fmt::format("[DCLF] material captures (T6b2a: the scene work's records): {} captured ({} replacing an older one, {} older than the held one), {} "
-									"let go unused, {} held; {} records made by the scene work, {} uncovered, {} asked of the render thread{}\n",
-					ms.captured, ms.replaced, ms.stale, ms.aged, V::materialSnapshots(s).size(), ms.made, ms.uncovered, ms.requested, ms.uncovered ? " <- MATERIAL PORT" : "");
+									"let go unused, {} held; {} records made by the scene work, {} uncovered, {} joined with none past the window{}\n",
+					ms.captured, ms.replaced, ms.stale, ms.aged, V::materialSnapshots(s).size(), ms.made, ms.uncovered, ms.missing, ms.uncovered ? " <- MATERIAL PORT" : "");
 				if (ms.fieldsMoved) {
 					// The most-moved words as offset and count. The reference count at +0x8 is set aside.
 					std::vector<std::pair<std::uint32_t, std::uint32_t>> words;
@@ -381,8 +381,8 @@ namespace DCLF::Reports
 			if (V::residentStats(s).frames) {
 				const auto r = s.TakeResidentStats();
 				const double rf = std::max<double>(static_cast<double>(r.frames), 1.0);
-				logger::info("[DCLF] scene membership: {:.0f} objects bound a frame ({} frames); {} records queued, {} joined, {} failed ({} the engine's pass, {} no record, {} a frame verdict, {} material or extras; {} waited for a material record, {} served, {} stale), {} rewritten ({} kept their binding), {} released, {} layers or bases unpaired",
-					r.resident / rf, r.frames, r.membershipQueued, r.joined, r.failed, r.failedBy[0], r.failedBy[1], r.failedBy[2], r.failedBy[3], r.materialWaits, r.materialsServed, r.materialsStale, r.rewritten, r.membershipKept, r.released,
+				logger::info("[DCLF] scene membership: {:.0f} objects bound a frame ({} frames); {} records queued, {} joined, {} failed ({} the engine's pass, {} no record, {} a frame verdict, {} material or extras; {} waited for a material record), {} rewritten ({} kept their binding), {} released, {} layers or bases unpaired",
+					r.resident / rf, r.frames, r.membershipQueued, r.joined, r.failed, r.failedBy[0], r.failedBy[1], r.failedBy[2], r.failedBy[3], r.materialWaits, r.rewritten, r.membershipKept, r.released,
 					r.layerUnpaired);
 			}
 			if (!FullStatistics()) {

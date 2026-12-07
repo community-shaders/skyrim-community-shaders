@@ -512,12 +512,6 @@ namespace DCLF
 				view.ServeFrameRequests();
 			counters.timing.eventsMs += MillisecondsSince(eventsStart);
 		}
-		// Native answers the scene's material requests here, on the game side (guest at EarlyPrepass).
-		if (RenderGraph::Engine::Native::Active()) {
-			DCLF_ZONE("CS.DCLF.BF.ServeMaterialRequests");
-			const StallProbe::SlowScope slow("dclf: material requests", nullptr, kPartUs);
-			view.ServeMaterialRequests();
-		}
 		TracyCZoneN(bfFamilies, "CS.DCLF.BF.SourcesAndFamilies", true);
 		{
 			DCLF_ZONE("CS.DCLF.BF.ShadowSourcesFrameStart");

@@ -59,6 +59,8 @@ namespace DCLF
 		std::pair<std::uint8_t, const void*> UpdateTaking(SceneCapture::Update& a_update);
 		/** @brief Returns a copy, since an update may change the set. */
 		std::vector<const void*> PropertiesOfMaterial(const void* a_material) const;
+		/** @brief Whether a mirror property names a_material. */
+		bool MaterialInUse(const void* a_material) const { return propertiesByMaterial.contains(a_material); }
 		/** @brief Returns a copy, since an update may change the set. */
 		std::vector<const void*> GeometriesOfSkin(const void* a_skin) const;
 		struct Work

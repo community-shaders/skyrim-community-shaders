@@ -38,7 +38,6 @@ namespace DCLF::Engine::LiveReads
 		FrameStartJob,     // FrameRequests: category subtrees, pins and fade node requests
 		MirrorRequests,    // FrameRequests: captures of objects the mirror lacks
 		CatchUpSwitches,   // FrameRequests: switch catch-ups from the world root
-		MaterialRequests,  // FrameRequests: material captures the joins asked for
 		kCount
 	};
 
@@ -68,6 +67,7 @@ namespace DCLF::Engine::LiveReads
 		Palette,     // a skin's palette with no actor record and no placement palette of its size (ScenePublish::Placement::palette)
 		Shading,     // a property's shading inputs with no scene record (ScenePublish::ShadingOf)
 		Bound,       // a fade root's world bound with no node record (ScenePublish::BoundOf)
+		Material,    // a joined material with no capture from its hooks after the snapshot window (Coordinator::BindJoinMaterial)
 		kCount
 	};
 
