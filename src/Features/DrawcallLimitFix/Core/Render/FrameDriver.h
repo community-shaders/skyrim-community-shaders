@@ -228,11 +228,6 @@ namespace DCLF
 		std::uint32_t occlusionWanted = 0;  // until AfterShadowMaps
 		std::uint32_t occlusionTaken = 0;   // the maps AfterShadowMaps asked the shadow epoch for, this frame
 		std::uint32_t occlusionDrawn = 0;
-		std::uint32_t occlusionEverDrawn = 0;  // an engine draw of one of these is a re-entry
-		// Per map, frames in a row the engine would have drawn it whole. A map DCLF never drew counts as a re-entry only
-		// for kOcclusionReentryFrames, so a map it cannot draw at all is not held forever.
-		std::array<std::uint32_t, 32> occlusionNeedStreak{};
-		static constexpr std::uint32_t kOcclusionReentryFrames = 300;
 		std::uint32_t captureFrame = ~0u;
 		std::shared_ptr<const FrameTicket> gameTicket;  // game side: the newest ticket made
 		std::shared_ptr<const FrameTicket> ticket;      // render side: the ticket the frame renders

@@ -82,6 +82,7 @@ namespace DCLF
 			// Null without draws or when a version's build failed. A snapshot without one draws nothing.
 			std::shared_ptr<const ScenePayload> payload;
 			org::async::RevisionAssembler::Lease revision;
+			std::uint64_t inputsGeneration = 0;  // the RevisionInputs it was made from
 			// Both main payloads were built for the main resources. Without them its frames have no claims.
 			bool drawsComplete = false;
 			// Its toggles are its publication's, which become the frame's once installed, so they are never stale.

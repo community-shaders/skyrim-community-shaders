@@ -180,6 +180,13 @@ namespace DCLF
 		if (same && previous.generation)
 			return;
 		next.generation = previous.generation + 1;
+		for (const auto& layout : next.occlusionLayouts) {
+			const auto it = std::ranges::find(postedOcclusion, layout.slot, [](const PostedOcclusion& a_posted) { return a_posted.layout.slot; });
+			if (it == postedOcclusion.end())
+				postedOcclusion.push_back({ layout, next.generation });
+			else if (!(it->layout == layout))
+				*it = { layout, next.generation };
+		}
 		postedInputs = next;
 		revisionInputsSlot.Post(std::make_unique<RevisionInputs>(std::move(next)));
 		(void)SnapshotPump();

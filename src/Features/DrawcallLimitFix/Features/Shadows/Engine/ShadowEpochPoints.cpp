@@ -36,6 +36,7 @@ namespace DCLF::Features::Shadows::Engine
 		}
 
 		bool OcclusionReady(std::uint32_t a_map) { return IndirectDraws::Get().OcclusionReady(a_map); }
+		bool OcclusionPending(std::uint32_t a_map) { return IndirectDraws::Get().OcclusionPending(a_map); }
 	}
 
 	void RegisterShadowEpochs(Api::InstallContext& a_context)
@@ -43,6 +44,6 @@ namespace DCLF::Features::Shadows::Engine
 		shadowMapsAfter = a_context.FindTrigger("shadow-maps.after");
 		a_context.RegisterShadowEpochs(
 			{ .beforeShadowCasters = &BeforeShadowCasters, .beforeShadowMaps = &BeforeShadowMaps, .afterShadowMaps = &AfterShadowMaps,
-				.occlusionReady = &OcclusionReady });
+				.occlusionReady = &OcclusionReady, .occlusionPending = &OcclusionPending });
 	}
 }

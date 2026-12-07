@@ -831,10 +831,6 @@ namespace DCLF
 		PassCapture::Get().SetOcclusionPhase(0);
 		const auto* epochs = Extensions::ShadowEpochs();
 		occlusionDrawn = epochs ? epochs->afterShadowMaps(wanted) : 0u;
-		occlusionEverDrawn |= occlusionDrawn;
-		for (std::uint32_t map = 0; map < occlusionNeedStreak.size(); ++map)
-			if (occlusionDrawn & (1u << map))
-				occlusionNeedStreak[map] = 0;
 	}
 
 	void FrameDriver::EarlyPrepass()
@@ -902,10 +898,11 @@ namespace DCLF
 		// A map DCLF should draw but the engine must render. Held during a load's hold, otherwise counted.
 		if (needed && a_map < Extensions::kOcclusionMaps && Extensions::OcclusionOn(a_map)) {
 			// A held map still renders at the engine's point but without the engine's cull, so it has no occluders until DCLF takes it.
-			// A map gets a new layout when it first draws (rain starts the precipitation map), and DCLF cannot draw it for a few
-			// frames: a re-entry holds those frames. A map DCLF never drew counts only for kOcclusionReentryFrames.
-			const std::uint32_t streak = ++occlusionNeedStreak[a_map];
-			if (!LoadHold::Active() && ((occlusionEverDrawn & (1u << a_map)) || streak <= kOcclusionReentryFrames))
+			// A map gets a new layout when it first draws (rain starts the precipitation map), and DCLF cannot draw it until a revision
+			// with that layout is installed: a re-entry holds those frames. It holds only while that work is in flight (occlusionPending),
+			// so a map DCLF cannot draw at all is the engine's at once.
+			const auto* epochs = Extensions::ShadowEpochs();
+			if (!LoadHold::Active() && epochs && epochs->occlusionPending(a_map))
 				LoadHold::BeginReentry("an occlusion map DCLF cannot draw this frame (its layout is new, or the graph rebuilds)", Snapshot::Current().get());
 			if (LoadHold::Active()) {
 				LoadHold::NoteHeld(LoadHold::View::Occlusion);

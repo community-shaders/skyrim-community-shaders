@@ -206,6 +206,42 @@ namespace DCLF
 		return true;
 	}
 
+	bool IndirectDraws::OcclusionPending(std::uint32_t a_view) const
+	{
+		// The first few maps judged not pending are logged with why: each is a map the engine renders at once.
+		const auto settled = [&](const char* a_why) {
+			static std::atomic<std::uint32_t> logged{ 0 };
+			if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+				logger::info("[DCLF] occlusion map {} not ready and nothing in flight makes it so ({}): the engine renders it", a_view, a_why);
+			return false;
+		};
+		const auto& engine = *impl->shadowEngine;
+		if (a_view >= kOcclusionViews || !Extensions::OcclusionOn(a_view))
+			return settled("off");
+		if (!engine.shadow || !engine.shadow->depth[OcclusionDepthTarget(a_view)])
+			return settled("no depth target");
+		if (!RenderGraphRuntime::Get().Host())
+			return settled("no graph host");
+		if (RenderGraphRuntime::Get().RebuildRequestedUnstaged())
+			return true;
+		std::optional<ShadowViewLayout> predicted;
+		for (const auto& layout : engine.PredictedOcclusion(true))
+			if (layout.slot == OcclusionSlot(a_view))
+				predicted = layout;
+		// The map's first frame: the engine renders it now, and the capture before its draw (IndirectDraws::OcclusionView) records the layout
+		// and posts it.
+		if (!predicted)
+			return true;
+		const auto& posted = impl->postedOcclusion;
+		const auto it = std::ranges::find(posted, predicted->slot, [](const auto& a_posted) { return a_posted.layout.slot; });
+		// The next inputs post it.
+		if (it == posted.end() || !(it->layout == *predicted))
+			return true;
+		if (impl->revisions.activeInputs < it->generation)
+			return true;
+		return settled("the installed revision saw its layout and has no shape for it");
+	}
+
 	namespace Draws
 	{
 		namespace

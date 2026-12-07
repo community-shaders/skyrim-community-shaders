@@ -43,6 +43,14 @@ namespace DCLF
 		/** @brief The newest RevisionInputs from the render thread, latest wins. Taken at each make's start. */
 		::RenderGraph::Frame::LatestSlot<RevisionInputs> revisionInputsSlot;
 		RevisionInputs postedInputs;  // what the render thread last posted
+		// Render thread: each occlusion layout as last posted and the inputs generation that first posted it. A revision made from
+		// that generation or later has seen it (OcclusionPending).
+		struct PostedOcclusion
+		{
+			ShadowViewLayout layout;
+			std::uint64_t generation = 0;
+		};
+		std::vector<PostedOcclusion> postedOcclusion;
 		/** @brief Shadow view slot requests, served at the build point before its build. */
 		::RenderGraph::Frame::LatestSlot<ShadowSlotsRequest> shadowSlotsSlot;
 		/**
@@ -80,6 +88,7 @@ namespace DCLF
 			std::atomic<std::uint32_t> failuresLogged = 0;
 			// The frame owns everything from here on.
 			org::async::RevisionAssembler::Lease active;
+			std::uint64_t activeInputs = 0;  // the inputs generation the active revision's snapshot was made from
 			std::uint64_t latchedMisses = 0;
 			// Per epoch since the last report. variants counts submissions of a recording other than the first.
 			std::array<std::uint64_t, kMaxEpochs> unrevised{}, latchClamped{}, submitted{}, variants{};

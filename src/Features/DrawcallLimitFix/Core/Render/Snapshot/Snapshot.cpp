@@ -655,6 +655,7 @@ namespace DCLF
 		b.drawsPosted = true;
 		snapshot->payload = b.payload;
 		snapshot->revision = std::move(a_revision);
+		snapshot->inputsGeneration = inputs.generation;
 		// Complete means both main payloads exist for the current main resources. Without that, frames make no claims.
 		bool complete = b.draws != nullptr && inputs.main != nullptr;
 		for (const std::size_t j : { kAsyncZPrepass, kAsyncColour })
@@ -802,6 +803,7 @@ namespace DCLF
 		}
 		TracyCZoneEnd(adoptVersions);
 		s.revisions.active = snapshot->revision;
+		s.revisions.activeInputs = snapshot->inputsGeneration;
 		s.adoptedSet = versions.get();
 		s.installedDraws = snapshot->draws;
 		if (s.installedPayload != snapshot->payload) {

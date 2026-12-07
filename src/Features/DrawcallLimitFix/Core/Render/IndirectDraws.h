@@ -428,6 +428,13 @@ namespace DCLF
 		 */
 		void OcclusionView(std::uint32_t a_view, const RE::NiTransform& a_world, const RE::NiFrustum& a_frustum, const std::array<float, 4>& a_port);
 		bool OcclusionReady(std::uint32_t a_view) const;
+		/**
+		 * @brief Render thread. Whether occlusion map a_view, not ready, will be: a graph rebuild is requested, its layout is not captured
+		 * or not posted yet (the capture at the engine's draw of it posts it), or the active revision was made before the inputs that
+		 * posted it. False when the producer has seen the layout and
+		 * the installed shape still lacks it, or the map cannot be drawn at all.
+		 */
+		bool OcclusionPending(std::uint32_t a_view) const;
 
 		const ShadowStats& GetShadowStats() const { return shadowStats; }
 		void ResetShadowStats() { shadowStats = {}; }
