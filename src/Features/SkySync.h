@@ -223,8 +223,9 @@ private:
 	RE::TESObjectCELL* currentCell = nullptr;
 	bool currentCellInterior = false;
 	RE::TESWorldSpace* currentCellWorldspace = nullptr;
-	bool worldspaceDisabled = false;  // currentCellWorldspace is in DisabledWorldspaces
-	bool active = false;              // the last Update steered the light, so the colour hooks may apply its state
+	std::atomic<bool> worldspaceDisabled{ false };  // currentCellWorldspace is in DisabledWorldspaces
+	mutable std::mutex worldspaceListMutex;         // settings.DisabledWorldspaces: edited on the render thread, read on the main thread
+	bool active = false;                            // the last Update steered the light, so the colour hooks may apply its state
 	float sunAngle = 90.0f;
 	float currentSkyRotation = D3D11_FLOAT32_MAX;
 	float cellNorthRotation = 0.0f;
