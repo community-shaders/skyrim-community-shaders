@@ -109,8 +109,15 @@ struct VolumetricFire : Feature
 		int frameCount = 0;  // frames in the data (frame_000.dds ...)
 		int priority = 0;    // its pack's priority: a kind of the same name in a higher pack wins
 		std::string pack;
+		// what the worker hands back: the frames and the optional channels it could load whole (a channel with a missing
+		// frame is dropped, the baked frames kept)
+		struct Loaded
+		{
+			Frames frames;
+			bool aux = false, colour = false;
+		};
 		Frames frames;                                         // resident frames: empty until a fire of this kind is in range
-		std::future<Frames> pending;                           // the worker loading them
+		std::future<Loaded> pending;                           // the worker loading them
 		bool failed = false;                                   // a load failed: not retried until the kinds are read again
 		uint32_t lastWanted = 0;                               // frameIndex when a fire of this kind last wanted to draw
 		std::chrono::steady_clock::time_point lastWantedAt{};  // and when, in time: a kind stays resident kReleaseSeconds after
@@ -218,6 +225,7 @@ struct VolumetricFire : Feature
 		float3 tint = { 1.0f, 1.0f, 1.0f };  // the cards' emissive hue, lightly
 		bool tooSmall = false;               // torch / candle sized: drawn with a small kind if one is installed
 		bool hidden = false;
+		std::vector<RE::NiAVObject*> culledByUs;  // the shapes the hide turned from shown to culled: only these are shown again
 		// its shapes are not in its 3D any more (a new 3D at the old address): never drawn or touched, found again
 		bool stale = false;
 		RE::FormID base = 0;     // the base it was classified with (Base Object Swapper may swap it: classified again)
@@ -242,9 +250,10 @@ struct VolumetricFire : Feature
 			float overlapGain = 1.0f;
 		};
 		std::vector<Volume> volumes;
-		RE::NiPoint3 centre{};    // the volumes' middle: the fire's distance
-		bool suppressed = false;  // its table row says another reference draws this fire: its flames are hidden, nothing drawn
-		bool torch = false;       // a torch: its own distance and budget
+		RE::NiPoint3 centre{};              // the volumes' middle: the fire's distance
+		bool suppressed = false;            // its table row says another reference draws this fire: its flames are hidden, nothing drawn
+		std::vector<RE::FormID> coveredBy;  // the fires whose kept copies cover this one's (ResolveCover): its flames hidden only while one of them draws
+		bool torch = false;                 // a torch: its own distance and budget
 		// the translated look (its table row's) and the shapes whose materials hold each layer's textures (observers, valid
 		// while Alive()); the second layer's shape (a heat-haze card) is hidden with the cards: it is part of the volume
 		LookLayer look[2];
@@ -300,7 +309,7 @@ struct VolumetricFire : Feature
 	struct Detection
 	{
 		std::vector<std::string> flameTextures = { "fireatlas", "gradflame" };                                // source / palette texture substrings
-		std::vector<std::string> ignore = { "magic/", "actors/", "weapons/" };                                // model substrings never treated as fire
+		std::vector<std::string> ignore = { "magic\\", "actors\\", "weapons\\" };                             // model substrings never treated as fire (separators as Lower writes them)
 		std::vector<std::string> flameNames = { "flame", "fire" };                                            // shape / parent names for the scroller rule
 		std::vector<std::string> ignoreNames = { "glow", "coal", "ember", "smoke" };                          // never flames, whatever the rule
 		std::vector<std::string> ignoreTextures = { "vaportile", "smoke", "glow" };                           // haze / smoke / glow cards stay as they are

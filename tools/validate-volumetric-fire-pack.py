@@ -74,6 +74,9 @@ def check_kind(d):
         err(f"kind {name}: {jp.name} is not a JSON object: skipped")
         return None
     look = j.get("look", {})
+    if not isinstance(look, dict):
+        warn(f"kind {name}: look is not an object: the defaults used")
+        look = {}
     if j.get("translated") is True:
         for k in ("Emission", "Absorb", "CoolAbsorb", "Taper", "SecondLayer"):
             if k in look and not num(look[k]):
@@ -90,6 +93,7 @@ def check_kind(d):
         return None
     if frames > 4096:
         warn(f"kind {name}: frames {frames} clamped to 4096")
+        frames = 4096
     for k in ("fps", "refFlameRadius", "refFlameHeight", "refWidth", "flameBase", "flameTop", "flamePeak", "densityPeak", "voxelCm", "anchorDrop"):
         if k in j and not num(j[k]):
             warn(f"kind {name}: {k} is not a number: default used")
@@ -133,11 +137,13 @@ def check_kind(d):
             if not have:
                 warn(f"kind {name}: '{flag}' declared but no {prefix}_000.dds: drawn without it")
             elif len(have) < frames:
-                err(f"kind {name}: {len(have)} of {frames} {prefix}_###.dds: the kind will not load")
+                err(f"kind {name}: {len(have)} of {frames} {prefix}_###.dds: the {flag} channel is dropped (the kind draws without it)")
             else:
-                info = dds_info(d / f"{prefix}_000.dds")
-                if not info or not info[0]:
-                    err(f"kind {name}: {prefix}_000.dds is not a 3D DDS texture: the kind will not load")
+                for i in have:
+                    info = dds_info(d / f"{prefix}_{i:03d}.dds")
+                    if not info or not info[0]:
+                        err(f"kind {name}: {prefix}_{i:03d}.dds is not a 3D DDS texture: the {flag} channel is dropped (the kind draws without it)")
+                        break
     if j.get("aux") and not num(j.get("velocityMax")):
         warn(f"kind {name}: aux without velocityMax: the velocity is not used (fuel only)")
     colour = str(look.get("Colour", look.get("Color", "gradient"))).lower()
@@ -170,8 +176,8 @@ def load_json(path, what):
     return j
 
 
-def check_row(row, where, kinds):
-    """False = the game skips the row"""
+def check_row(row, where, kinds, patch_default=False, anchor_default="table"):
+    """False = the game skips the row; the defaults are the table's (a drop-in's rows patch unless they say not to)"""
     if not isinstance(row, dict):
         err(f"{where}: a row is not an object: skipped")
         return False
@@ -184,7 +190,7 @@ def check_row(row, where, kinds):
         if not ok:
             err(f"{where}: signature {s!r} is not hex digits: row skipped")
             return False
-    patch = bool(row.get("patch", False))
+    patch = bool(row.get("patch", patch_default))
     fire = str(row.get("fire", "translated")).lower()
     if fire not in ("translated", "defaultfire"):
         warn(f"{where}: fire {row.get('fire')!r} unknown (translated or defaultfire): translated")
@@ -200,6 +206,9 @@ def check_row(row, where, kinds):
     anchor = row.get("anchor")
     if anchor is not None and str(anchor).lower() not in ("table", "fuel"):
         warn(f"{where}: anchor {anchor!r} unknown (table or fuel): the pack's default")
+        anchor = None
+    if anchor is None:
+        anchor = anchor_default
     if "fuelNames" in row and not (isinstance(row["fuelNames"], list) and all(isinstance(n, str) and n for n in row["fuelNames"])):
         warn(f"{where}: fuelNames is not a list of names: Detection.ini FuelNames used")
     vols = row.get("volumes", [])
@@ -209,11 +218,13 @@ def check_row(row, where, kinds):
     if len(vols) > 12:
         warn(f"{where}: {len(vols)} volumes: more than 12 copies of one fire cost a lot")
     for i, v in enumerate(vols):
-        if not nums(v, "size", 3) or v["size"][2] <= 0 or v["size"][2] > 2048:
-            err(f"{where}: volume {i}: size must be [w, d, h] with 0 < h <= 2048: skipped")
+        if not nums(v, "size", 3) or v["size"][2] <= 0 or min(v["size"][:2]) < 0 or max(v["size"]) > 2048:
+            err(f"{where}: volume {i}: size must be [w, d, h] with w, d >= 0, 0 < h and each <= 2048: skipped")
         for k in ("offset",):
             if isinstance(v, dict) and k in v and not nums(v, k, 3):
                 warn(f"{where}: volume {i}: {k} is not three numbers: [0, 0, 0]")
+            elif isinstance(v, dict) and k in v and any(abs(x) >= 100000 for x in v[k]):
+                err(f"{where}: volume {i}: {k} {v[k]} is 100000 or more units out: skipped")
         for k in ("yaw", "gain", "phase"):
             if isinstance(v, dict) and k in v and not num(v[k]):
                 warn(f"{where}: volume {i}: {k} is not a number: default used")
@@ -261,7 +272,7 @@ def check_table(j, source, pack, priority, patch, anchor, kinds):
 
     def add(section, key, row, where):
         nonlocal rows
-        if not check_row(row, f"{source} {where}", kinds):
+        if not check_row(row, f"{source} {where}", kinds, patch, anchor):
             return
         rows += 1
         is_patch = bool(row.get("patch", patch)) if isinstance(row, dict) else patch
@@ -269,7 +280,14 @@ def check_table(j, source, pack, priority, patch, anchor, kinds):
             warn(f"{source} {where}: anchor fuel with no volumes: the core flame is sized from the logs, and a mesh with no log draws nothing")
         merged.setdefault((section, key), []).append((priority, pack, is_patch, source))
 
-    for model, r in (j.get("meshes") or {}).items():
+    def section_items(section):
+        value = j.get(section) or {}
+        if not isinstance(value, dict):
+            err(f"{source}: {section} is not an object: skipped")
+            return []
+        return value.items()
+
+    for model, r in section_items("meshes"):
         if "/" in model and "\\" in model:
             warn(f"{source} mesh '{model}': mixes / and \\ (both work)")
         if model.lower().startswith("meshes"):
@@ -278,14 +296,14 @@ def check_table(j, source, pack, priority, patch, anchor, kinds):
             sig = row.get("signature", "*") if isinstance(row, dict) else "*"
             add("mesh", f"{model.lower().replace('/', chr(92))}|{str(sig).lower()}", row, f"mesh '{model}'")
     for section in ("references", "bases"):
-        for key, r in (j.get(section) or {}).items():
+        for key, r in section_items(section):
             fk = form_key(key)
             if not fk:
                 err(f"{source} {section} '{key}': not 'Plugin.esp|formid': skipped")
                 continue
             add(section, fk, r, f"{section[:-1]} '{key}'")
     for section in ("keywords", "editorids"):
-        for key, r in (j.get(section) or {}).items():
+        for key, r in section_items(section):
             add(section, key.lower(), r, f"{section[:-1]} '{key}'")
     for k in j:
         if k not in ("format", "meshes", "references", "bases", "keywords", "editorids", "name", "priority", "patch", "comment", "note"):
@@ -323,7 +341,8 @@ def ini_dropin(path):
             err(f"{path.name} line {n}: '{key}' is not '<mesh|ref|base|keyword|editorid>:<key>': skipped")
             continue
         if key.lower() in seen:
-            warn(f"{path.name} line {n}: '{key}' appears twice: both are read, the later one patches over the earlier")
+            warn(f"{path.name} line {n}: '{key}' appears again: the game reads the first row for a key, this one is ignored")
+            continue
         seen.add(key.lower())
         row, ok = {}, True
         for item in (x.strip() for x in value.split(",")):
@@ -452,6 +471,8 @@ def main():
                 warn(f"kind {k[1]}: in pack '{pack}' ({priority}) and '{other}' ({prio}): '{pack if wins else other}' is used")
                 if wins:
                     kind_owner[key] = (priority, pack)
+                    # the whole kind is replaced (a baked kind by a translated one too)
+                    kinds[:] = [k if n.lower() == key else (t, n) for t, n in kinds]
                 continue
             kind_owner[key] = (priority, pack)
             kinds.append(k)
@@ -484,7 +505,11 @@ def main():
                 j = load_json(f, f.name)
                 if j is None:
                     continue
-                name, priority, patch = j.get("name", f.name[: f.name.lower().rfind("_vfire")]), j.get("priority", 1000), j.get("patch", True)
+                stem = f.name[: f.name.lower().rfind("_vfire")]
+                name, priority, patch = j.get("name", stem), j.get("priority", 1000), j.get("patch", True)
+                if not isinstance(name, str):
+                    warn(f"{f.name}: name {name!r} is not a string: '{stem}' used")
+                    name = stem
                 if not isinstance(priority, int) or isinstance(priority, bool):
                     err(f"{f.name}: priority {priority!r} is not a whole number: 1000 used")
                     priority = 1000
@@ -497,10 +522,11 @@ def main():
     # the merge: per key, which full row wins and what patches it
     overlaps = []
     for (section, key), entries in sorted(merged.items()):
-        full = sorted((e for e in entries if not e[2]), key=lambda e: (e[0], e[1].lower()), reverse=True)
+        # the game's order: priority, then the pack name sorting last (case-sensitive, as it compares them)
+        full = sorted((e for e in entries if not e[2]), key=lambda e: (e[0], e[1]), reverse=True)
         patches = [e for e in entries if e[2]]
         for a, b in zip(full, full[1:]):
-            if a[0] == b[0] and a[1].lower() == b[1].lower():
+            if a[0] == b[0] and a[1] == b[1]:
                 warn(f"{section} '{key}': two full rows from '{a[1]}' at priority {a[0]} ({a[3]}, {b[3]}): the one read last is ignored")
         if len(full) > 1 or (full and patches):
             text = f"{section} '{key}': " + (f"'{full[0][1]}' ({full[0][0]})" if full else "no full row")

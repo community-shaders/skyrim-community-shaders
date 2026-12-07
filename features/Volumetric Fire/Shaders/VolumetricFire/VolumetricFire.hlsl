@@ -275,8 +275,11 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 		float3 uvw = 0;
 		float4 s0 = 0;
 		int best = -1;
-		float bestDensity = 0.004;  // below this: empty air
+		float bestPick = 0.004;  // below this: empty air
+		float bestDensity = 0.0;
 		const float blend = Ext[4].y;
+		// FuelGlow: hot unburnt fuel draws with no flame or smoke in it, so it counts as something to sample here too
+		const bool fuelGlow = Ext[0].x > 0.5 && Ext[0].w > 0.0;
 		float merged = 0.0;  // the smooth union of the copies' densities here
 		[loop] for (int k = 0; k < copies; ++k)
 		{
@@ -287,9 +290,11 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 				continue;
 			const float4 sk0 = Fetch(u, lod);
 			const float density = sk0.g + sk0.b;
+			const float pick = fuelGlow ? density + AuxVolume.SampleLevel(VolumeSampler, u, lod).a * saturate(Temperature(sk0)) : density;
 			if (blend > 0.0 && density > 0.004)
 				merged = merged > 0.0 ? SmoothMax(merged, density, blend) : density;
-			if (density > bestDensity) {
+			if (pick > bestPick) {
+				bestPick = pick;
 				bestDensity = density;
 				best = k;
 				uvw = u;
@@ -309,7 +314,7 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 			}
 		}
 		// the smooth union: the densest copy's flame and smoke raised to the merged density (never lowered)
-		const float unionScale = blend > 0.0 ? clamp(merged / bestDensity, 1.0, 1.0 + blend) : 1.0;
+		const float unionScale = blend > 0.0 ? clamp(merged / max(bestDensity, 1e-4), 1.0, 1.0 + blend) : 1.0;
 		s0.gb *= unionScale;
 		const float dtCm = dt * CopyC[best].x;  // the step in the source's cm (the look's per-cm values)
 		const float3 downUVW = float3(0, 0, -1.0 / VolRes.z);
@@ -341,9 +346,13 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 		// colour by temperature, physically: the blackbody hue at the voxel's temperature (the gradient's share kept by Ext1.w)
 		if (Ext[1].x > 0.5)
 			col = lerp(Blackbody(lerp(Ext[1].y, Ext[1].z, saturate(tk))), col, Ext[1].w);
-		// the simulation's own colour (an RGB grid), over the gradient
-		if (Ext[0].z > 0.0)
-			col = lerp(col, lerp(ColourVolume.SampleLevel(VolumeSampler, uvw, lod).rgb, ColourVolumeNext.SampleLevel(VolumeSampler, uvw, lod).rgb, Misc.y), Ext[0].z);
+		// the simulation's own colour (an RGB grid), over the gradient; it tints the smoke's lighting too (coloured smoke)
+		float3 smokeTint = 1.0;
+		if (Ext[0].z > 0.0) {
+			const float3 grid = lerp(ColourVolume.SampleLevel(VolumeSampler, uvw, lod).rgb, ColourVolumeNext.SampleLevel(VolumeSampler, uvw, lod).rgb, Misc.y);
+			col = lerp(col, grid, Ext[0].z);
+			smokeTint = lerp(1.0, grid, Ext[0].z);
+		}
 		// the cool end of the ramp (the tongues' tips, the wisps above) is a dark orange-brown, not a saturated red, and it
 		// fades out faster with height: above ~30 % of the box (the flames' upper half) the cool parts lose most of their light
 		const float cool = 1.0 - smoothstep(0.04, 0.22, u);
@@ -373,7 +382,7 @@ float4 MainPS(VS_OUTPUT input) : SV_Target0
 			[loop] for (float k = 1.0; k <= P4.w; k += 1.0)
 				occ += Smoke(FetchLight(saturate(uvw + downUVW * P5.w * k), 1));
 			const float shadow = exp(-P4.z * P3.x * occ * shadowStepCm);
-			ls = P3.y * (P3.z + P5.rgb * flB * P4.x * shadow);
+			ls = P3.y * (P3.z + P5.rgb * flB * P4.x * shadow) * smokeTint;
 		}
 		L += T * (ef * dtCm + ls * (1.0 - tr));
 		T *= tr;

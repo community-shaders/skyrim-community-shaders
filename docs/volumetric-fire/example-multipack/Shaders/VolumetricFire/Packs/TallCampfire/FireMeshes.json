@@ -5,7 +5,7 @@
             {
                 "fire": "defaultfire",
                 "kind": "Campfire",
-                "note": "test: one tall, narrow flame",
+                "note": "test: one flame three times larger (a baked kind keeps its proportions: h scales it)",
                 "volumes": [
                     {
                         "offset": [0, 0, 8],
@@ -17,7 +17,7 @@
             {
                 "fire": "defaultfire",
                 "kind": "Campfire",
-                "note": "test: one tall, narrow flame",
+                "note": "test: one flame three times larger (a baked kind keeps its proportions: h scales it)",
                 "volumes": [
                     {
                         "offset": [0, 0, 8],
@@ -29,7 +29,7 @@
             {
                 "fire": "defaultfire",
                 "kind": "Campfire",
-                "note": "test: one tall, narrow flame",
+                "note": "test: one flame three times larger (a baked kind keeps its proportions: h scales it)",
                 "volumes": [
                     {
                         "offset": [0, 0, 8],

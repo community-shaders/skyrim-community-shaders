@@ -32,7 +32,8 @@ drop-ins and the merge together. It reports every problem the game would log (an
 1. A reference's 3D loads. Its effect-shader shapes are checked against the detection rules; if it has flame cards it is
    a fire (actors, weapons and magic are never fires).
 2. Its row is looked up in `FireMeshes.json` (see _Matching_). The row gives the volumes in the mesh's own space; the
-   reference's transform (position, turn, scale) places them once. A fire with no row is measured from its flame cards.
+   reference's transform (position, turn, scale) places them once. A fire with no row is measured from its flame cards (with a baked kind:
+   when only the translated kind is installed, a fire with no row keeps its mesh flames).
 3. Each frame the nearest fires within **Max Distance** (torches: **Torch Distance**) are drawn, up to **Max Fires**,
    **Max Volumes** and **Max Torches**. A drawn fire keeps its place until another is clearly nearer for a while, so
    nothing swaps while you stand or walk. Their flame cards are hidden while the volume draws; every other fire keeps its
@@ -115,8 +116,8 @@ More `look` keys (all optional; leaving one out leaves the kind exactly as baked
 
 A baked kind can carry more than the three channels in `frame_###.dds`. Each is a 3D DDS per frame, the same count as the
 frames, in the kind's folder; any format and resolution DirectXTex loads (BC1 / BC7 / RGBA8; a quarter of the main
-resolution is plenty for velocity). Declare it in the kind's json; a declared channel whose files are missing is dropped
-with a warning and the fire still draws.
+resolution is plenty for velocity). Declare it in the kind's json; a declared channel with any of its files missing or not a 3D
+texture is dropped whole with a warning, and the fire still draws from its frames.
 
 | Files            | Declared by                                | Channels                                                                                                              | Used for                                                                             |
 | ---------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -165,7 +166,8 @@ camera inside a round, tapering envelope, so each fire keeps its own flame (vani
 | `Taper`       | 0.65    | how much narrower the envelope is at the top (0..0.9)                                   |
 | `SecondLayer` | 0.3     | the weight of a row's second card (a haze or glow layer)                                |
 
-The user's **Each Fire's Own Flame** setting turns the translated kind off; every fire then uses a baked kind.
+The user's **Each Fire's Own Flame** setting turns the translated kind off; every fire then uses a baked kind (with no
+baked kind installed, the fires keep their mesh flames).
 
 ## FireMeshes.json
 
@@ -210,7 +212,8 @@ For a reference, the most specific key that has a row wins, in this order:
 
 Within one key, the row with the highest priority wins (see [Several packs](#several-packs)). A row with `cells` only
 counts in those cells or worldspaces; when it does not apply, the next row or key is tried. With no row at all, the fire
-is measured from its flame cards and logged once: `no FireMeshes.json row for '<path>' (signature xxxxxxxx)`, which is
+is measured from its flame cards (this needs a baked kind installed; with only a translated kind it keeps its mesh
+flames) and logged once: `no FireMeshes.json row for '<path>' (signature xxxxxxxx)`, which is
 the line to copy into the table.
 
 The base object and model are read from the reference as the game has it **now**, when its 3D loads, not from the
@@ -315,10 +318,12 @@ and each fire once, with the pack whose row won and the rows it beat:
 ### Example: two packs over one campfire
 
 [`example-multipack/`](./example-multipack/) is this example, laid out as `Data`: `Packs\WideCampfire` (priority 10)
-rows `clutter\woodfires\campfire01burning.nif` with one low, wide volume; `Packs\TallCampfire` (priority 20) rows the
-same mesh with one tall, narrow volume. Every vanilla campfire is drawn tall and narrow; the log says
+rows `clutter\woodfires\campfire01burning.nif` with one volume 40 high; `Packs\TallCampfire` (priority 20) rows the
+same mesh with one volume 120 high. Both draw the baked `Campfire` kind, which keeps its own proportions (`h` scales the
+whole flame; `w` and `d` are not used), so every vanilla campfire is drawn three times larger, not narrower; the log says
 `row from pack 'Tall Campfire' (priority 20) over 'Wide Campfire' (10), '(default)' (0)`. Swap the two priorities and
-restart: the campfires are wide again. Fires only one pack rows are drawn from it either way. The folder also holds
+restart: the campfires are small again. Fires only one pack rows are drawn from it either way. Another shape, rather
+than another size, needs a kind baked in that shape. The folder also holds
 `Packs\FuelAnchor` (a fuel-anchored row for `campfire01landburning.nif`) and `ThroneBraziers_VFIRE.ini` (a drop-in that
 suppresses `effects\fxfirewithembers01_lite.nif`). Its rows name the kind `Campfire`, which another pack installs:
 validate it together with that pack (copy both into one `Data` folder) to see the merge report.

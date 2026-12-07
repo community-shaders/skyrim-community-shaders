@@ -254,6 +254,10 @@ void VolumetricFire::SetupResources()
 		logger::info("[VolumetricFire] not available in VR yet (single-view pass): fires keep their mesh flames");
 		return;
 	}
+	// the kinds first: with no fire data installed nothing is created on the GPU
+	LoadKinds();
+	if (kinds.empty())
+		return;
 	auto device = globals::d3d::device;
 
 	fireCB = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<FireCB>(), "VolumetricFire::FireCB");
@@ -302,7 +306,6 @@ void VolumetricFire::SetupResources()
 	Util::SetResourceName(depthState.get(), "VolumetricFire::DepthOff");
 
 	CompileShaders();
-	LoadKinds();
 }
 
 void VolumetricFire::ClearShaderCache()
@@ -311,7 +314,8 @@ void VolumetricFire::ClearShaderCache()
 	firePS = nullptr;
 	compositePS = nullptr;
 	translatedPS = nullptr;
-	CompileShaders();
+	if (fireCB)  // the resources exist (fire data installed, not VR)
+		CompileShaders();
 }
 
 void VolumetricFire::CompileShaders()
@@ -402,8 +406,11 @@ void VolumetricFire::LoadKinds()
 			k.refWidth = std::max(Get(j, "refWidth", k.refWidth), 1.0f);
 			k.flameBase = std::clamp(Get(j, "flameBase", k.flameBase), 0.0f, 0.9f);
 			k.flameTop = Get(j, "flameTop", k.flameTop);
-			if (k.flameTop <= k.flameBase + 0.05f)
-				k.flameTop = (k.line ? 0.5f : kFlameShare);
+			if (k.flameTop <= k.flameBase + 0.05f) {
+				// the old share, taken of the box above the flame base so the top stays above it (the old value at base 0)
+				const float share = k.line ? 0.5f : kFlameShare;
+				k.flameTop = k.flameBase + (1.0f - k.flameBase) * share;
+			}
 			k.flameTop = std::min(k.flameTop, 1.0f);
 			k.resolution = Get3(j, "resolution", k.resolution);
 			k.resolution = { std::clamp(k.resolution.x, 1.0f, 1024.0f), std::clamp(k.resolution.y, 1.0f, 1024.0f), std::clamp(k.resolution.z, 1.0f, 1024.0f) };
@@ -510,31 +517,39 @@ void VolumetricFire::LoadKinds()
 
 namespace
 {
-	// a kind's frames, read and created on a worker thread (the device is free-threaded); empty = a frame failed. The
-	// optional channels follow the frames: aux_### (velocity, fuel) then colour_###, each a_count long
-	VolumetricFire::Kind::Frames LoadFrames(std::filesystem::path a_dir, int a_count, std::string a_name, bool a_aux, bool a_colour)
+	// a kind's frames, read and created on a worker thread (the device is free-threaded); empty frames = a baked frame
+	// failed. The optional channels follow the frames: aux_### (velocity, fuel) then colour_###, each a_count long; an
+	// optional channel with a frame missing is dropped whole and the kind drawn without it
+	VolumetricFire::Kind::Loaded LoadFrames(std::filesystem::path a_dir, int a_count, std::string a_name, bool a_aux, bool a_colour)
 	{
-		VolumetricFire::Kind::Frames frames;
-		std::vector<const char*> sets{ "frame" };
-		if (a_aux)
-			sets.push_back("aux");
-		if (a_colour)
-			sets.push_back("colour");
-		frames.reserve(a_count * sets.size());
-		for (auto* set : sets) {
+		VolumetricFire::Kind::Loaded out;
+		auto& frames = out.frames;
+		frames.reserve(a_count * (1 + a_aux + a_colour));
+		// one set of a_count frames appended; false (and nothing appended) when a frame is missing
+		auto loadSet = [&](const char* a_set, bool a_optional) {
+			const size_t start = frames.size();
 			for (int i = 0; i < a_count; i++) {
 				if (stopping)
-					return {};
-				auto srv = LoadVolume(a_dir / std::format("{}_{:03d}.dds", set, i));
+					return false;
+				auto srv = LoadVolume(a_dir / std::format("{}_{:03d}.dds", a_set, i));
 				if (!srv) {
-					logger::warn("[VolumetricFire] {}: {}_{:03d}.dds missing or not a 3D texture: the kind is not drawn", a_name, set, i);
-					return {};
+					logger::warn("[VolumetricFire] {}: {}_{:03d}.dds missing or not a 3D texture: {}", a_name, a_set, i,
+						a_optional ? std::format("drawn without the {} channel", a_set) : std::string("the kind is not drawn"));
+					frames.resize(start);
+					return false;
 				}
-				Util::SetResourceName(srv.get(), "VolumetricFire::%s %s %d", a_name.c_str(), set, i);
+				Util::SetResourceName(srv.get(), "VolumetricFire::%s %s %d", a_name.c_str(), a_set, i);
 				frames.push_back(std::move(srv));
 			}
-		}
-		return frames;
+			return true;
+		};
+		if (!loadSet("frame", false))
+			return {};
+		out.aux = a_aux && loadSet("aux", true);
+		out.colour = a_colour && loadSet("colour", true);
+		if (stopping)
+			return {};
+		return out;
 	}
 }
 
@@ -551,18 +566,31 @@ bool VolumetricFire::KindReady(uint32_t a_kind)
 		if (!k.failed && !stopping) {
 			static const bool atExit = [] { return std::atexit([] { stopping = true; }) == 0; }();
 			(void)atExit;
-			k.pending = std::async(std::launch::async, LoadFrames, k.dir, k.frameCount, k.name, k.hasAux, k.hasColour);
+			try {
+				k.pending = std::async(std::launch::async, LoadFrames, k.dir, k.frameCount, k.name, k.hasAux, k.hasColour);
+			} catch (const std::exception& e) {
+				logger::error("[VolumetricFire] kind {}: the frame loader did not start ({}): fires of this kind keep their mesh flames", k.name, e.what());
+				k.failed = true;
+			}
 		}
 
 		return false;
 	}
 	if (k.pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
 		return false;
-	k.frames = k.pending.get();
-	if (k.frames.empty()) {
+	Kind::Loaded result;
+	try {
+		result = k.pending.get();
+	} catch (const std::exception& e) {
+		logger::error("[VolumetricFire] kind {}: loading the frames failed ({}): fires of this kind keep their mesh flames", k.name, e.what());
+	}
+	if (result.frames.empty()) {
 		k.failed = true;
 		return false;
 	}
+	k.frames = std::move(result.frames);
+	k.hasAux = result.aux;
+	k.hasColour = result.colour;
 	k.bytes = 0;
 	for (auto& srv : k.frames) {
 		winrt::com_ptr<ID3D11Resource> res;
@@ -586,8 +614,13 @@ void VolumetricFire::ReleaseKinds(bool a_idleOnly)
 	for (auto& k : kinds) {
 		if (a_idleOnly && (frameIndex - k.lastWanted < kReleaseFrames || std::chrono::steady_clock::now() - k.lastWantedAt < kReleaseSeconds))
 			continue;
-		if (k.pending.valid() && k.pending.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
-			k.pending.get();  // a finished load nobody wants any more
+		if (k.pending.valid() && k.pending.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+			try {
+				k.pending.get();  // a finished load nobody wants any more
+			} catch (const std::exception& e) {
+				logger::error("[VolumetricFire] kind {}: loading the frames failed ({})", k.name, e.what());
+			}
+		}
 		if (k.frames.empty())
 			continue;
 		logger::info("[VolumetricFire] kind {} released ({:.1f} MB)", k.name, k.bytes / 1048576.0);
@@ -766,6 +799,8 @@ namespace
 		kFieldLook = 32,
 		kFieldGain = 64,
 		kFieldAnchor = 128,
+		kFieldBlend = 256,
+		kFieldFuelNames = 512,
 	};
 
 	bool Better(const VolumetricFire::TableRow& a, const VolumetricFire::TableRow& b)
@@ -820,7 +855,7 @@ bool VolumetricFire::ReadRow(const json& a_j, const std::string& a_where, TableR
 		row.fields |= kFieldFire;
 	if (a_j.contains("gain"))
 		row.fields |= kFieldGain;
-	if (a_j.contains("anchor") || a_j.contains("fuelNames"))
+	if (a_j.contains("anchor"))
 		row.fields |= kFieldAnchor;
 	// "anchor": "table" (the volumes as written) or "fuel" (placed on the fuel shapes of the loaded 3D, once)
 	if (const std::string anchor = Lower(GetString(a_j, "anchor", row.anchorFuel ? "fuel" : "table")); anchor == "fuel" || anchor == "table")
@@ -828,6 +863,7 @@ bool VolumetricFire::ReadRow(const json& a_j, const std::string& a_where, TableR
 	else
 		logger::warn("[VolumetricFire] {}: anchor '{}' unknown (table or fuel): {}", a_where, anchor, row.anchorFuel ? "fuel" : "table");
 	if (auto names = a_j.find("fuelNames"); names != a_j.end() && names->is_array()) {
+		row.fields |= kFieldFuelNames;  // an empty list too: back to Detection.ini FuelNames
 		for (auto& n : *names) {
 			if (n.is_string() && !n.get<std::string>().empty())
 				row.fuelNames.push_back(Lower(n.get<std::string>()));
@@ -835,7 +871,7 @@ bool VolumetricFire::ReadRow(const json& a_j, const std::string& a_where, TableR
 	}
 	if (a_j.contains("blend")) {
 		row.blend = std::clamp(Get(a_j, "blend", row.blend), 0.0f, 2.0f);
-		row.fields |= kFieldAnchor;
+		row.fields |= kFieldBlend;
 	}
 	row.kind = GetString(a_j, "kind");
 	row.suppress = GetBool(a_j, "suppress", false);
@@ -1255,12 +1291,13 @@ std::optional<VolumetricFire::TableRow> VolumetricFire::FindRow(RE::TESObjectREF
 			row.measure = p->measure;
 		if (p->fields & kFieldGain)
 			row.gain *= p->gain;
-		if (p->fields & kFieldAnchor) {
+		// each of the three on its own: a patch that sets only "blend" keeps the winning row's anchor
+		if (p->fields & kFieldAnchor)
 			row.anchorFuel = p->anchorFuel;
+		if (p->fields & kFieldBlend)
 			row.blend = p->blend;
-			if (!p->fuelNames.empty())
-				row.fuelNames = p->fuelNames;
-		}
+		if (p->fields & kFieldFuelNames)
+			row.fuelNames = p->fuelNames;
 		if (p->fields & kFieldVolumes) {
 			row.volumes = p->volumes;
 			row.measure = false;
@@ -1745,9 +1782,12 @@ uint32_t VolumetricFire::FindLook(Tracked& a_fire, const TableRow& a_row, RE::Ni
 		if (!material || material->sourceTexturePath.empty())
 			return RE::BSVisit::BSVisitControl::kContinue;
 		const std::string source = Lower(material->sourceTexturePath.c_str());
+		const std::string palette = Lower(material->greyscaleTexturePath.empty() ? "" : material->greyscaleTexturePath.c_str());
+		auto same = [](const std::string& a_have, const std::string& a_want) { return a_have == a_want || a_have.ends_with(a_want) || a_want.ends_with(a_have); };
 		for (int i = 0; i < a_row.lookLayers; i++) {
-			const auto& want = a_row.look[i].texture;
-			if (!a_fire.lookShape[i] && (source == want || source.ends_with(want) || want.ends_with(source)))
+			// the flame texture and (when the table names one) the palette: two shapes sharing a strip can differ in palette
+			const auto& want = a_row.look[i];
+			if (!a_fire.lookShape[i] && same(source, want.texture) && (want.palette.empty() || (!palette.empty() && same(palette, want.palette))))
 				a_fire.lookShape[i] = a_geom;
 		}
 		return RE::BSVisit::BSVisitControl::kContinue;
@@ -2133,6 +2173,7 @@ void VolumetricFire::SetCardsHidden(Tracked& a_fire, bool a_hidden)
 	if (!Alive(a_fire)) {
 		// its 3D is gone (cell unloaded) or replaced: the old cards may already be freed - never touch them
 		a_fire.hidden = false;
+		a_fire.culledByUs.clear();
 		return;
 	}
 	// only shapes still in the live 3D are touched (a hide or show is rare: the walk is cheap here)
@@ -2142,9 +2183,23 @@ void VolumetricFire::SetCardsHidden(Tracked& a_fire, bool a_hidden)
 		return RE::BSVisit::BSVisitControl::kContinue;
 	});
 	std::sort(live.begin(), live.end());
+	if (!a_hidden) {
+		// shown again: only what the hide culled (a shape something else had culled stays culled)
+		for (auto* shape : a_fire.culledByUs) {
+			if (std::binary_search(live.begin(), live.end(), shape))
+				shape->SetAppCulled(false);
+		}
+		a_fire.culledByUs.clear();
+		a_fire.hidden = false;
+		return;
+	}
+	a_fire.culledByUs.clear();
 	auto cull = [&](RE::NiAVObject* a_shape) {
-		if (a_shape && std::binary_search(live.begin(), live.end(), a_shape))
-			a_shape->SetAppCulled(a_hidden);
+		if (a_shape && std::binary_search(live.begin(), live.end(), a_shape) && !a_shape->GetAppCulled() &&
+			std::find(a_fire.culledByUs.begin(), a_fire.culledByUs.end(), a_shape) == a_fire.culledByUs.end()) {
+			a_shape->SetAppCulled(true);
+			a_fire.culledByUs.push_back(a_shape);
+		}
 	};
 	for (auto& card : a_fire.cards)
 		cull(card);
@@ -2406,6 +2461,7 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 	const auto fp = Measure(fire.cards, detection.tileRatio, detection.maxTiles);
 	if (fire.cards.empty()) {
 		tracked.erase(a_id);
+		coverDirty = true;  // it may have covered another fire: that one is looked at again now, not when this one is
 		// a base known to burn whose 3D shows no cards yet: its 3D is not built yet
 		if (fireBase && queued)
 			return notReady("no flame cards in its 3D yet: looked at again");
@@ -2417,6 +2473,7 @@ bool VolumetricFire::Classify(RE::FormID a_id, int& a_newBases)
 	if (fp.hi.z - fp.lo.z < 2.0f || fp.hi.x - fp.lo.x < 2.0f) {
 		// the 3D is attached but not placed yet (bounds still empty): sizing it now would mis-classify it - try again
 		tracked.erase(a_id);
+		coverDirty = true;
 		retry.emplace_back(a_id, frameIndex + kNoRootInterval);
 		return true;
 	}
@@ -2531,6 +2588,7 @@ void VolumetricFire::CheckTracked()
 			if (!it->second.stale && !ShapesValid(it->second)) {
 				it->second.stale = true;
 				it->second.hidden = false;  // the shapes it hid are not in this 3D: nothing to show again
+				it->second.culledByUs.clear();
 				work.push_back(it->first);
 			}
 			++it;
@@ -2607,15 +2665,16 @@ void VolumetricFire::FireCheck()
 			if (firstWaitUs < 0.0)
 				firstWaitUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
 			const uint32_t at = index++;
-			// the time is read every 4 references looked at, and every 64 passed over on the way to where the last frame stopped
-			const bool readTime = at < from ? (at & 63u) == 63u : (looked > 0 && (looked & 3u) == 0);
-			if (readTime && std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() > kFireCheckBudgetUs) {
-				fireCheckRef = (std::max)(at, from);  // out of time while passing over: the next frame starts no earlier
+			// the references the last frame already looked at are passed over without a stop (a pass-over is an increment): a
+			// frame that ran out of time in them would start from the same place again, and a slow frame each time would never
+			// get past them. The time is read every 4 references looked at, so every frame looks at 4 or more
+			if (at < from)
+				return RE::BSContainer::ForEachResult::kContinue;
+			if (looked > 0 && (looked & 3u) == 0 && std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() > kFireCheckBudgetUs) {
+				fireCheckRef = at;
 				finished = false;
 				return RE::BSContainer::ForEachResult::kStop;
 			}
-			if (at < from)
-				return RE::BSContainer::ForEachResult::kContinue;
 			if (looked >= kFireCheckRefsPerFrame) {
 				fireCheckRef = at;
 				finished = false;
@@ -2671,6 +2730,7 @@ void VolumetricFire::ScanFires()
 			if (auto it = tracked.find(in.id); it != tracked.end() && !it->second.stale && !ShapesValid(it->second)) {
 				it->second.stale = true;
 				it->second.hidden = false;
+				it->second.culledByUs.clear();
 			}
 			// the first queueing is the one timed (an attach and an event for the same reference: the earlier). Entries
 			// left by references a cell change swept past are let go in bulk
@@ -2803,15 +2863,21 @@ void VolumetricFire::ResolveCover()
 		auto& fire = tracked[id];
 		std::string shares;
 		bool anyShare = false;
+		fire.coveredBy.clear();
 		for (auto& v : fire.volumes) {
 			// how much of this copy the kept copies of other fires cover together (two references' copies on one hearth
 			// interleave: none covers a copy alone, but together they do)
 			float coveredShare = 0.0f;
 			for (const auto& k : kept) {
-				if (k.id != id)
-					coveredShare += inside(v, *k.v);
+				if (k.id == id)
+					continue;
+				if (const float share = inside(v, *k.v); share > 0.0f) {
+					coveredShare += share;
+					if (std::find(fire.coveredBy.begin(), fire.coveredBy.end(), k.id) == fire.coveredBy.end())
+						fire.coveredBy.push_back(k.id);
+				}
 			}
-			v.covered = coveredShare >= detection.coverOverlap;
+			v.covered = coveredShare > 0.0f && coveredShare >= detection.coverOverlap;  // CoverOverlap 0: any overlap, never none
 			shares += std::format("{}{:.2f}", shares.empty() ? "" : " ", coveredShare);
 			anyShare = anyShare || coveredShare > 0.0f;
 		}
@@ -3218,7 +3284,34 @@ void VolumetricFire::DrawFires()
 	}
 	// ties by the first fire's FormID-ordered position, so the choice does not depend on map order
 	std::stable_sort(units.begin(), units.end(), [](const Unit& a, const Unit& b) { return a.rank < b.rank; });
-	int smallWanted = 0, largeWanted = 0, volumesWanted = 0, largeKept = 0;
+	int smallWanted = 0, largeWanted = 0, volumesWanted = 0;
+	// what is drawn this frame, counted on its own: a fire still drawn through its switch delay counts too, so a fresh fire
+	// taking the budget never makes the frame draw past Max Fires / Max Volumes (the retained fire yields instead)
+	int smallDrawn = 0, largeDrawn = 0, volumesDrawn = 0;
+	// the cards are hidden after the marches, only for fires whose march was submitted (a box off screen, or a march skipped,
+	// leaves the mesh flames); every return below goes through this
+	std::vector<const Unit*> admitted;
+	std::unordered_set<RE::FormID> submitted;
+	struct HideAfterDraw
+	{
+		std::function<void()> run;
+		~HideAfterDraw() { run(); }
+	} hideAfterDraw{ [&] {
+		bool largeSubmitted = false;
+		for (auto* u : admitted) {
+			const bool drew = std::any_of(u->draws.begin(), u->draws.end(), [&](const Draw& d) { return submitted.contains(d.fireId); });
+			largeSubmitted = largeSubmitted || (drew && !u->isSmall);
+			for (auto* f : u->fires)
+				SetCardsHidden(*f, settings.HideFlameCards && drew);
+		}
+		// a covered fire: while a fire covering it draws; a table "suppress" fire (another reference draws it, unnamed):
+		// while a large fire draws
+		for (auto* f : suppressed) {
+			const bool drawnForIt = f->suppressed ? largeSubmitted :
+			                                        std::any_of(f->coveredBy.begin(), f->coveredBy.end(), [&](RE::FormID a_id) { return submitted.contains(a_id); });
+			SetCardsHidden(*f, settings.HideFlameCards && drawnForIt);
+		}
+	} };
 	for (auto& u : units) {
 		const RE::FormID fid = u.draws.front().fireId;
 		const int n = static_cast<int>(u.draws.size());
@@ -3245,17 +3338,20 @@ void VolumetricFire::DrawFires()
 				st.drawn ? "drawn again" : "keeps its mesh flames", u.distance, n, volumesWanted, settings.MaxVolumes);
 		// a kind whose frames are not resident yet (its load is running) keeps the mesh flames until they are
 		// (a translated fire: while its own cards' textures are there to sample)
-		bool draw = st.drawn;
+		bool draw = st.drawn && (u.isSmall ? smallDrawn < settings.MaxSmallFires : (largeDrawn < settings.MaxFires && volumesDrawn + n <= settings.MaxVolumes));
 		for (size_t i = 0; draw && i < u.draws.size(); i++) {
 			ID3D11ShaderResourceView* look[4]{};
 			draw = KindReady(u.draws[i].kind) && (!kinds[u.draws[i].kind].translated || (translatedPS && lookTextures(*u.draws[i].fire, look)));
 		}
 		if (draw) {
 			draws.insert(draws.end(), u.draws.begin(), u.draws.end());
-			if (!u.isSmall)
-				largeKept++;
-			for (auto* f : u.fires)
-				SetCardsHidden(*f, settings.HideFlameCards);
+			admitted.push_back(&u);
+			if (u.isSmall)
+				smallDrawn++;
+			else {
+				largeDrawn++;
+				volumesDrawn += n;
+			}
 		} else {
 			for (auto* f : u.fires)
 				SetCardsHidden(*f, false);
@@ -3263,8 +3359,6 @@ void VolumetricFire::DrawFires()
 	}
 	// nearest first again (the far-to-near order below reverses it)
 	std::stable_sort(draws.begin(), draws.end(), [](const Draw& a, const Draw& b) { return a.distance < b.distance; });
-	for (auto* f : suppressed)
-		SetCardsHidden(*f, settings.HideFlameCards && largeKept > 0);
 	ReleaseKinds(true);
 	if (draws.empty())
 		return;
@@ -3288,7 +3382,8 @@ void VolumetricFire::DrawFires()
 	for (auto& d : draws) {                              // far to near
 		// a fuel-anchored fire: its copies (the body and the licks inside it) in one march - one box (the body's), one frame,
 		// merged by a smooth union - so they read as one fire burning together
-		if (d.merged) {
+		// (a translated kind's march draws one copy: its copies stay separate marches)
+		if (d.merged && d.kind < kinds.size() && !kinds[d.kind].translated) {
 			if (auto it = mergedMarch.find(d.fireId); it != mergedMarch.end() && marches[it->second].kind == d.kind && marches[it->second].copies.size() < static_cast<size_t>(kMaxCopies)) {
 				marches[it->second].copies.push_back(&d);
 				continue;
@@ -3448,7 +3543,8 @@ void VolumetricFire::DrawFires()
 						td.Height, td.MipLevels, static_cast<int>(td.Format), static_cast<int>(td.Usage), td.MiscFlags);
 				}
 			}
-			ProbeStamp(std::format("{:08X} translated {}x{}", m.fireId, rect.right - rect.left, rect.bottom - rect.top));
+			if (detection.gpuSpikeLog > 0.0f)  // the label only when a probe can use it
+				ProbeStamp(std::format("{:08X} translated {}x{}", m.fireId, rect.right - rect.left, rect.bottom - rect.top));
 			context->PSSetShader(translatedPS.get(), nullptr, 0);
 			ID3D11SamplerState* samplers[2]{ volumeSampler.get(), cardSampler.get() };
 			context->PSSetSamplers(0, 2, samplers);
@@ -3458,11 +3554,13 @@ void VolumetricFire::DrawFires()
 			context->PSSetShaderResources(4, 4, settings.SpikeBisect == 1 ? none : look);
 			if (settings.SpikeBisect != 2)
 				context->Draw(3, 0);
-			ProbeStamp(std::format("after {:08X}", m.fireId));
+			if (detection.gpuSpikeLog > 0.0f)  // the label only when a probe can use it
+				ProbeStamp(std::format("after {:08X}", m.fireId));
 			context->PSSetShaderResources(4, 4, none);
 			context->PSSetShader(firePS.get(), nullptr, 0);
 			drawnLastFrame++;
 			anyDrawn = true;
+			submitted.insert(m.fireId);
 			continue;
 		}
 		// the two frames either side of this moment and the blend between them (the data keeps every other simulated frame)
@@ -3560,8 +3658,9 @@ void VolumetricFire::DrawFires()
 			rect = { rect.left / 2, rect.top / 2, (rect.right + 1) / 2, (rect.bottom + 1) / 2 };
 		context->RSSetScissorRects(1, &rect);
 
-		ProbeStamp(std::format("{:08X} {} {} cop{} {}x{} {:.0f} steps", m.fireId, kind.name, m.copies.size(), m.copies.size() == 1 ? "y" : "ies", rect.right - rect.left,
-			rect.bottom - rect.top, data.P[6].y));
+		if (detection.gpuSpikeLog > 0.0f)  // the label only when a probe can use it
+			ProbeStamp(std::format("{:08X} {} {} cop{} {}x{} {:.0f} steps", m.fireId, kind.name, m.copies.size(), m.copies.size() == 1 ? "y" : "ies", rect.right - rect.left,
+				rect.bottom - rect.top, data.P[6].y));
 		ID3D11ShaderResourceView* srvs[3]{ depthSRV, kind.frames[frame].get(), kind.frames[next].get() };
 		context->PSSetShaderResources(0, 3, srvs);
 		// t8..t10: the optional channels (null when absent: the shader never samples them then)
@@ -3571,6 +3670,7 @@ void VolumetricFire::DrawFires()
 		context->PSSetShaderResources(8, 3, extra);
 		context->Draw(3, 0);
 
+		submitted.insert(m.fireId);
 		drawnLastFrame++;
 		anyDrawn = true;
 	}
@@ -3589,7 +3689,8 @@ void VolumetricFire::DrawFires()
 		FireCB data{};
 		data.Screen = { dyn.x, dyn.y, target.x, target.y };
 		fireCB->Update(data);
-		ProbeStamp(std::format("composite {}x{}", around.right - around.left, around.bottom - around.top));
+		if (detection.gpuSpikeLog > 0.0f)  // the label only when a probe can use it
+			ProbeStamp(std::format("composite {}x{}", around.right - around.left, around.bottom - around.top));
 		context->PSSetShader(compositePS.get(), nullptr, 0);
 		ID3D11ShaderResourceView* srvs[4]{ depthSRV, nullptr, nullptr, fireSRV.get() };
 		context->PSSetShaderResources(0, 4, srvs);
