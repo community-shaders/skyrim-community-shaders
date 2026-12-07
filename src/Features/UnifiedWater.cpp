@@ -554,13 +554,13 @@ namespace
 	// steal each other's Normals01/02/03. Fold texture-name hashes into CRC via this side channel —
 	// never stash them in normalTexture1 (that used to null the pointer and kill BLEND_NORMALS scroll).
 	thread_local uint32_t t_waterNormalTextureHash = 0;
-	thread_local bool t_hasWaterNormalTextureHash = false;
+	// Keyed to the material the hash was computed for, so another material's CRC on this thread cannot consume it.
+	thread_local const RE::BSWaterShaderMaterial* t_pendingHashMaterial = nullptr;
 }
 
 void UnifiedWater::TESWaterSystem_InitializeWater_SetWaterShaderMaterialParams::thunk(RE::TESWaterForm* form, RE::BSWaterShaderMaterial* material)
 {
-	t_hasWaterNormalTextureHash = false;
-	t_waterNormalTextureHash = 0;
+	t_pendingHashMaterial = nullptr;
 
 	func(form, material);
 
@@ -577,15 +577,14 @@ void UnifiedWater::TESWaterSystem_InitializeWater_SetWaterShaderMaterialParams::
 	addStrToHash(form->noiseTextures[2].textureName.c_str());
 	addStrToHash(form->noiseTextures[3].textureName.c_str());
 	t_waterNormalTextureHash = hash;
-	t_hasWaterNormalTextureHash = true;
+	t_pendingHashMaterial = material;
 }
 
 int32_t UnifiedWater::BSWaterShaderMaterial_ComputeCRC32::thunk(RE::BSWaterShaderMaterial* material, uint32_t srcHash)
 {
-	if (t_hasWaterNormalTextureHash) {
+	if (t_pendingHashMaterial == material) {
 		srcHash ^= t_waterNormalTextureHash + (srcHash << 6) + (srcHash >> 2);
-		t_hasWaterNormalTextureHash = false;
-		t_waterNormalTextureHash = 0;
+		t_pendingHashMaterial = nullptr;
 	}
 	return func(material, srcHash);
 }
