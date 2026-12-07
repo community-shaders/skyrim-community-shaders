@@ -5,6 +5,7 @@
 
 #include <ankerl/unordered_dense.h>
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -279,6 +280,9 @@ namespace DCLF::ScenePublish
 		bool previousTransform = false;  // false for a billboard leaf
 		bool moving = false;             // world differs from the previous world the draw uses
 		bool drawnIsWorld = false;       // the draw's previous world is the current one (LOD)
+		// A skin's palette rows (WriterPublish::SamplePaletteRows), for one no actor record carries (a book's pages, an NPC's written
+		// skins). Null without a skin.
+		std::shared_ptr<const std::vector<std::array<float, 4>>> palette;
 	};
 
 	/** @brief Sets the transform half's sampler (FrameValues' SampleTransformPublished), once at its construction. */
@@ -288,9 +292,16 @@ namespace DCLF::ScenePublish
 	/**
 	* @brief Any thread: a_geometry's placement, taken in a write hook: seeded at its in-world attach and taken again whenever a writer
 	* publishes one of its move keys (PublishBounds). Read a second time with no publish between, it has settled: not moving, its previous
-	* world its world, as the engine's next update leaves it. Known, OutOfWorld (a detach took it out: it draws nothing), or Unknown.
+	* world its world, as the engine's next update leaves it. A skin carries its palette, taken with it. Known, OutOfWorld
+	* (a detach took it out: it draws nothing), or Unknown.
 	*/
 	ChainState PlacementOf(const void* a_geometry, Placement& a_out);
+
+	/**
+	* @brief Any thread: a_geometry's placement palette (Placement::palette) into a_out, without reading its placement: null when its
+	* placement has none. Known, OutOfWorld (a detach took it out: it draws nothing), or Unknown, as PlacementOf.
+	*/
+	ChainState PaletteOf(const void* a_geometry, std::shared_ptr<const std::vector<std::array<float, 4>>>& a_out);
 
 	/**
 	* @brief Any thread, at a child edit (DCLF's attach and detach events): a_child attached under a_parent (after the engine's attach) or

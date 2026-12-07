@@ -2,6 +2,7 @@
 // ScenePublish.h and docs/development/plans/snapevent.md.
 
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
@@ -394,8 +395,20 @@ namespace DCLF::ScenePublish
 		std::atomic<PlacementSampler> g_placementSampler{ nullptr };
 		PlacementShard& PlacementShardOf(const void* a_geometry) { return g_placements[(reinterpret_cast<std::uintptr_t>(a_geometry) >> 5) % g_placements.size()]; }
 
-		/** @brief Takes a_geometry's placement now. In a write hook, with the geometry alive. a_seed makes the record; otherwise only a held one is taken. */
-		void TakePlacement(const RE::BSGeometry& a_geometry, bool a_seed)
+		/**
+		* @brief Whether a_structure's placement carries its skin's palette: every skin. An actor's record carries only the geometries
+		* FrameValues keyed as movers; its written skins read the placement's.
+		*/
+		bool CarriesPalette(const Structure& a_structure)
+		{
+			return a_structure.geometry && a_structure.geometry->GetGeometryRuntimeData().skinInstance;
+		}
+
+		/**
+		* @brief Takes a_geometry's placement now, and its palette when a_palette. In a write hook, with the geometry alive. a_seed makes the
+		* record; otherwise only a held one is taken.
+		*/
+		void TakePlacement(const RE::BSGeometry& a_geometry, bool a_seed, bool a_palette)
 		{
 			const auto sample = g_placementSampler.load(std::memory_order_acquire);
 			if (!sample)
@@ -412,6 +425,18 @@ namespace DCLF::ScenePublish
 			auto& values = it->second.values;
 			values.previousTransform = sample(a_geometry, row, values.moving, values.drawnIsWorld);
 			std::memcpy(values.transform, &row, sizeof(values.transform));
+			if (a_palette) {
+				// Readers copy the pointer under this shard's lock, so a palette only this entry holds is written in place.
+				std::shared_ptr<std::vector<std::array<float, 4>>> palette;
+				if (values.palette && values.palette.use_count() == 1)
+					palette = std::const_pointer_cast<std::vector<std::array<float, 4>>>(std::move(values.palette));
+				else
+					palette = std::make_shared<std::vector<std::array<float, 4>>>();
+				values.palette.reset();
+				if (WriterPublish::SamplePaletteRows(a_geometry, *palette))
+					values.palette = std::move(palette);
+			} else
+				values.palette.reset();
 			it->second.read = false;
 		}
 
@@ -2205,7 +2230,7 @@ namespace DCLF::ScenePublish
 		const std::shared_lock structures(g_structureLock);
 		const auto take = [&](const void* a_geometry) {
 			if (const auto at = g_structures.find(a_geometry); at != g_structures.end() && at->second.world && at->second.geometry)
-				TakePlacement(*at->second.geometry, false);
+				TakePlacement(*at->second.geometry, false, CarriesPalette(at->second));
 		};
 		take(a_node);
 		if (const auto it = g_under.find(a_node); it != g_under.end())
@@ -2243,6 +2268,22 @@ namespace DCLF::ScenePublish
 			return ChainState::Unknown;
 		g_leftReads.fetch_add(1, std::memory_order_relaxed);
 		return ChainState::OutOfWorld;
+	}
+
+	ChainState PaletteOf(const void* a_geometry, std::shared_ptr<const std::vector<std::array<float, 4>>>& a_out)
+	{
+		a_out.reset();
+		if (!a_geometry || !Publishing())
+			return ChainState::Unknown;
+		{
+			auto& shard = PlacementShardOf(a_geometry);
+			const std::scoped_lock lock(shard.lock);
+			if (const auto it = shard.map.find(a_geometry); it != shard.map.end()) {
+				a_out = it->second.values.palette;
+				return ChainState::Known;
+			}
+		}
+		return Left(a_geometry) ? ChainState::OutOfWorld : ChainState::Unknown;
 	}
 
 	ChainState OnChainOf(const void* a_geometry, const void* a_node, bool& a_under)
@@ -2700,7 +2741,7 @@ namespace DCLF::ScenePublish
 			if (const auto it = g_placementKeys.find(a_key); it != g_placementKeys.end())
 				for (const void* geometry : it->second)
 					if (const auto at = g_structures.find(geometry); at != g_structures.end() && at->second.world && at->second.geometry)
-						TakePlacement(*at->second.geometry, false);
+						TakePlacement(*at->second.geometry, false, CarriesPalette(at->second));
 		}
 		std::shared_lock lock(g_boundLock);
 		const auto it = g_boundKeys.find(a_key);
@@ -2831,8 +2872,11 @@ namespace DCLF::ScenePublish
 			{
 				// The attach is a write hook: the geometries' transform halves are taken now, and their writers' publishes take them again.
 				const Engine::LiveReads::HookScope hook;
-				for (const auto* geometry : geometries)
-					TakePlacement(*geometry, true);
+				const std::shared_lock structures(g_structureLock);
+				for (const auto* geometry : geometries) {
+					const auto at = g_structures.find(geometry);
+					TakePlacement(*geometry, true, at != g_structures.end() && CarriesPalette(at->second));
+				}
 			}
 			Wake();
 			const auto ns = NowNs() - start;

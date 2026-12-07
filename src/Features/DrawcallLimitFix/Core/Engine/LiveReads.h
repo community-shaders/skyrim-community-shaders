@@ -35,7 +35,6 @@ namespace DCLF::Engine::LiveReads
 		SkinPartition,     // FrameValues: the skin instance's partition
 		SkinPalette,       // FrameValues: a skin's bone palette, read with the engine's update
 		Shading,           // FrameValues: a property's shading constants
-		RootViews,         // FrameValues: the first-person root views (main thread)
 		GamePools,         // FrameValues: the game-side registered pools' samples
 		FrameStartJob,     // FrameRequests: category subtrees, pins and fade node requests
 		MirrorRequests,    // FrameRequests: captures of objects the mirror lacks
@@ -68,6 +67,7 @@ namespace DCLF::Engine::LiveReads
 		OnChain,     // whether a node is on a geometry's chain (ScenePublish::OnChainOf)
 		Placement,   // a listed geometry's transform half with no actor, object or placement record (ScenePublish::PlacementOf)
 		OtherHalf,   // a row's other half (sun entry, fade node, forward sort) with no scene record (ScenePublish::ComposeNow)
+		Palette,     // a skin's palette with no actor record and no placement palette of its size (ScenePublish::Placement::palette)
 		kCount
 	};
 

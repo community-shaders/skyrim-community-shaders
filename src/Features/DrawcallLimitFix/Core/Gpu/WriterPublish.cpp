@@ -2338,6 +2338,20 @@ namespace DCLF::WriterPublish
 		}
 	}
 
+	bool SamplePaletteRows(const RE::BSGeometry& a_geometry, std::vector<std::array<float, 4>>& a_out)
+	{
+		const auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
+		const auto* data = skin ? skin->skinData.get() : nullptr;
+		if (!data || !skin->boneWorldTransforms || !data->GetBoneCount())  // lifetime-ok: a write hook on a geometry in the world, bound to its attached skeleton
+			return false;
+		const std::uint32_t bones = data->GetBoneCount();
+		a_out.assign(std::size_t(bones) * Actors::kRowsPerBone, std::array<float, 4>{});
+		for (std::uint32_t i = 0; i < bones; ++i)
+			if (const auto* world = skin->boneWorldTransforms[i])  // lifetime-ok: as above
+				Actors::BoneRows(*world, data->GetBoneDataSkinToBone(i), a_out.data() + std::size_t(i) * Actors::kRowsPerBone);
+		return true;
+	}
+
 	void ObserveActorPalette(const RE::BSGeometry& a_geometry, std::uint32_t a_rows, const float* a_engineCurrent, const float* a_enginePrevious,
 		const float* a_lastCurrent)
 	{

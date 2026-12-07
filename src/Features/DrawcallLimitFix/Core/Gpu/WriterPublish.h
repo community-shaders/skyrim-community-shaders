@@ -303,6 +303,11 @@ namespace DCLF::WriterPublish
 	*/
 	void ObserveActorPalette(const RE::BSGeometry& a_geometry, std::uint32_t a_rows, const float* a_engineCurrent, const float* a_enginePrevious,
 		const float* a_lastCurrent);
+	/**
+	* @brief In a write hook, on the writer's thread, with a_geometry in the world: its skin palette from its bones' world transforms now (3 float4 rows a
+	* bone), into a_out. False without skin data or bones. The actor family samples its skins the same way.
+	*/
+	bool SamplePaletteRows(const RE::BSGeometry& a_geometry, std::vector<std::array<float, 4>>& a_out);
 	/** @brief The sampling job, free: a listed geometry's row came from a record; its palette did, or was read live (a size change). */
 	void NoteActorRead(bool a_skinned, bool a_paletteFromRecord);
 

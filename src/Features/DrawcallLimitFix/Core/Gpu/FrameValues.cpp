@@ -1057,6 +1057,8 @@ namespace DCLF
 			const ScenePublish::SceneTable* sceneObserved = nullptr;  // observe mode: the job's step
 			bool observeScene = false;
 			bool mainOnly = false;  // the job is a main-only pass's
+			// The skin partitions RaceMenu is copying (SkinPartitionWatch): only an item holding one checks its skin for a swap.
+			const ankerl::unordered_dense::set<const void*>* watched = nullptr;
 		};
 		/**
 		 * @brief Writes a skin's palette block if it changes: a_current and a_previous. Lists the block in a_blocks with its clock, natively
@@ -1105,7 +1107,7 @@ namespace DCLF
 		static void WriteDeferred(const Job& a_job, const PaletteRuns& a_runs, DeferredChunk& a_deferred);
 		static void FinishDeferred(const SampleOut& a_out, Changed& a_mine, DeferredChunk& a_deferred);
 		static bool SamplePalette(const Plan::Item& a_item, bool a_continued, const SampleOut& a_out, Changed& a_mine,
-			const WriterPublish::ActorGeometry* a_published, const WriterPublish::ActorRecord* a_record);
+			const WriterPublish::ActorGeometry* a_published, const WriterPublish::ActorRecord* a_record, bool a_sceneRecords);
 		void SampleRoots(const SampleOut& a_out, std::vector<std::vector<std::uint32_t>>& a_rootChanged);
 		void MarkSampled(const std::vector<Changed>& a_changed, const std::vector<std::vector<std::uint32_t>>& a_rootChanged, std::uint64_t& a_marked,
 			std::uint64_t& a_paletteMarked);
@@ -1744,6 +1746,11 @@ namespace DCLF
 		return false;
 	}
 
+	namespace
+	{
+		void ForgetPartitionCaptures();
+	}
+
 	void FrameValues::Impl::MarkDue(const Job& a_job)
 	{
 		DCLF_ZONE("CS.DCLF.FrameValues.Due");
@@ -1884,6 +1891,9 @@ namespace DCLF
 			for (std::uint32_t r = 0; r < keptRoots.size(); ++r)
 				if (keptRoots[r].live && std::ranges::any_of(keptRoots[r].dependents, watches))
 					MarkRoot(r);
+		} else if (!watchedPartitions.empty()) {
+			watchedPartitions.clear();
+			ForgetPartitionCaptures();
 		}
 		for (const auto m : everyFrameMovers)
 			MarkMover(m);
@@ -1976,7 +1986,7 @@ namespace DCLF
 		const SampleOut sampleOut{ out, paletteOut, rowPrevious, rowClock, Snapshot::FrameCamera::Owned(), hiddenRoot, WriterPublish::ReadActors(simStep),
 			observeActors && simStep ? simStep->Table<WriterPublish::ActorTable>() : nullptr, observeActors, WriterPublish::ReadObjects(simStep),
 			observeObjects && simStep ? simStep->Table<WriterPublish::ObjectTable>() : nullptr, observeObjects, ScenePublish::Read(simStep),
-			ScenePublish::Observed(simStep), observeScene, a_job.mainOnly };
+			ScenePublish::Observed(simStep), observeScene, a_job.mainOnly, &watchedPartitions };
 		std::uint64_t rootViewMarked = 0, rootViewPaletteMarked = 0;
 		ApplyRootViewSamples(a_job, sampleOut, rootViewMarked, rootViewPaletteMarked);
 		auto& changed = sampleChanged;
@@ -2541,7 +2551,7 @@ namespace DCLF
 		}
 		if (published)
 			WriterPublish::NoteActorRead(palette, palette && published->paletteRows == item.boneRows);
-		if (palette && SamplePalette(item, paletteContinued, a_out, a_mine, published, record))
+		if (palette && SamplePalette(item, paletteContinued, a_out, a_mine, published, record, sceneRecords))
 			changes = true;
 		// Keep sampling a mover until a sample changes nothing, so its previous world and palette settle after motion stops.
 		if (mover && changes)
@@ -2626,9 +2636,15 @@ namespace DCLF
 
 	namespace
 	{
+		std::mutex g_partitionLock;
+		// The partitions already captured again, by geometry. Emptied when no partition is watched, so it stays small.
+		ankerl::unordered_dense::map<const void*, const void*> g_partitionCaptured;
+
 		/**
 		 * @brief Captures a skin's geometry again when its skin instance holds a different partition than the plan.
-		 * RaceMenu body morphs swap NiSkinInstance::skinPartition directly with no engine writer, so no event names the change.
+		 * RaceMenu body morphs swap NiSkinInstance::skinPartition directly with no engine writer, so no event names the change. Its
+		 * deep copy of the old partition is hooked (SkinPartitionWatch), so only an item holding a watched partition is read, and
+		 * only for the seconds after the copy. That read is counted.
 		 */
 		void SkinPartitionMoved(const RE::BSGeometry& a_geometry, const void* a_planned)
 		{
@@ -2637,9 +2653,8 @@ namespace DCLF
 			// A racy read is fine here. It is an aligned pointer that is only compared.
 			if (!skin || !a_planned || skin->skinPartition.get() == a_planned)
 				return;
-			static std::mutex lock;
-			// Removed once the plan holds that partition, so this stays small.
-			static ankerl::unordered_dense::map<const void*, const void*> captured;
+			auto& lock = g_partitionLock;
+			auto& captured = g_partitionCaptured;
 			// Lock the skin's critical section as the writer does, so the old partition cannot be released mid-capture.
 			// It lives at NiSkinInstance+0x60 on SE and AE. VR's layout is unknown.
 			auto* skinLock = REL::Module::IsVR() ? nullptr : &Engine::At<REX::W32::CRITICAL_SECTION>(skin, 0x60);
@@ -2670,6 +2685,13 @@ namespace DCLF
 				REX::W32::LeaveCriticalSection(skinLock);
 		}
 
+		/** @brief Forgets the captures SkinPartitionMoved made, once no partition is watched. */
+		void ForgetPartitionCaptures()
+		{
+			std::scoped_lock guard(g_partitionLock);
+			g_partitionCaptured.clear();
+		}
+
 		/** @brief A skin's palette read live with the engine's update (SkinPalettes::Sample), counted as a live read. */
 		bool SamplePaletteLive(const RE::BSGeometry& a_geometry, std::uint32_t a_rows, const float*& a_current, const float*& a_previous)
 		{
@@ -2679,10 +2701,11 @@ namespace DCLF
 	}
 
 	bool FrameValues::Impl::SamplePalette(const Plan::Item& a_item, bool a_continued, const SampleOut& a_out, Changed& a_mine,
-		const WriterPublish::ActorGeometry* a_published, const WriterPublish::ActorRecord* a_record)
+		const WriterPublish::ActorGeometry* a_published, const WriterPublish::ActorRecord* a_record, bool a_sceneRecords)
 	{
 		const auto& item = a_item;
-		SkinPartitionMoved(*item.geometry, item.skinPartition);
+		if (item.skinPartition && a_out.watched && a_out.watched->contains(item.skinPartition))
+			SkinPartitionMoved(*item.geometry, item.skinPartition);
 		// The frame after motion stops, the update copies current to previous. That change keeps the skin due once more so motion vectors settle.
 		auto& geometry = *item.geometry;
 		const float* current = nullptr;
@@ -2695,6 +2718,7 @@ namespace DCLF
 		const float* lastCurrent = lastKnown ? a_out.paletteOut[at.current].v : nullptr;
 		// A palette from the record steps on its clock; one read live has none.
 		std::uint8_t clock = kNoClock;
+		std::shared_ptr<const std::vector<std::array<float, 4>>> placedPalette;
 		// A skin the actor's record marks stale is from an earlier 3D: its bones may be freed, so neither the record nor the live
 		// update reads them. The block keeps its last rows.
 		if (a_published && a_published->bonesStale) {
@@ -2706,6 +2730,22 @@ namespace DCLF
 			// current (once a frame, as the sampling job runs once a frame), or the current itself for a new block.
 			current = a_record->palette[a_published->paletteAt].data();
 			previous = lastCurrent ? lastCurrent : current;
+		} else if (const auto placedState = a_sceneRecords ? ScenePublish::PaletteOf(&geometry, placedPalette) : ScenePublish::ChainState::Unknown;
+				   placedPalette && placedPalette->size() == item.boneRows) {
+			// A skin no actor record carries: its palette from the placement its writers took, previous as for an actor's. The shared rows
+			// outlive this sample: WritePalette copies them below.
+			current = placedPalette->front().data();
+			previous = lastCurrent ? lastCurrent : current;
+		} else if (a_sceneRecords) {
+			// Free, out of the world: it draws nothing, so the block keeps its last rows.
+			if (placedState == ScenePublish::ChainState::OutOfWorld)
+				return false;
+			// Free, no record: the block keeps its last rows and the miss is counted.
+			Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Palette, &geometry, [&] {
+				return fmt::format("{} rows, actor record {} ({} rows), placement {}: {}", item.boneRows, a_record != nullptr, a_published ? a_published->paletteRows : 0u,
+					placedPalette ? placedPalette->size() : 0u, Engine::LiveReads::Describe(&geometry, "skin"));
+			});
+			return false;
 		} else if (!SamplePaletteLive(geometry, item.boneRows, current, previous)) {
 			++a_mine.defects;
 			return false;
@@ -3943,6 +3983,12 @@ namespace DCLF
 
 	void FrameValues::Impl::SampleRootViews(const std::vector<std::shared_ptr<const Plan>>& a_plans, const SetSnapshot& a_claims, std::vector<RootViewSample>& a_out)
 	{
+		// First person's write point: the main thread updates the first-person skeleton and nothing else writes it, so its rows and
+		// palettes are read here, on that thread, after its update and before Main::Draw moves the skeleton.
+		const Engine::LiveReads::HookScope hook;
+		std::vector<const void*> watched;
+		if (SkinPartitionWatch::Any())
+			SkinPartitionWatch::Collect(watched);
 		std::vector<std::uint8_t> taken;
 		const std::uint8_t rootPhases = Extensions::Views().rootPhases;
 		auto take = [&](const Plan::Item& a_item) {
@@ -3952,7 +3998,6 @@ namespace DCLF
 				taken.resize(a_item.slot + 1, 0);
 			if (std::exchange(taken[a_item.slot], 1))
 				return;
-			Engine::LiveReads::Note(Engine::LiveReads::Site::RootViews);
 			auto& sample = a_out.emplace_back();
 			sample.slot = a_item.slot;
 			sample.layerSlot = a_item.layerSlot;
@@ -3961,7 +4006,8 @@ namespace DCLF
 			if (!a_item.boneRows)
 				return;
 			auto& geometry = *a_item.geometry;
-			SkinPartitionMoved(geometry, a_item.skinPartition);
+			if (a_item.skinPartition && std::ranges::find(watched, a_item.skinPartition) != watched.end())
+				SkinPartitionMoved(geometry, a_item.skinPartition);
 			const float* current = nullptr;
 			const float* previous = nullptr;
 			if (!SamplePaletteLive(geometry, a_item.boneRows, current, previous))
