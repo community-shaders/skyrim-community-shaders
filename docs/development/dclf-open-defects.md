@@ -138,6 +138,16 @@ Confirmed in game; details in the decision named.
 -   Actor effects' particle glow and native world membranes: decision 337. The remainder is under "Graph-mode port gaps".
 -   Fade seeds, never-fading animated roots, and object LOD shapes without the LOD flags: decision 321.
 
+## Visual defects
+
+-   **Flicker in Riverwood in foggy weather** (user, 12-07, native Vulkan). Seen while `guestfault-cocs` loaded Riverwood with a
+    foggy weather, on the mirror-only round's build (`dbb985130` plus the material floor change). Not yet looked at: which
+    surfaces flicker and whether the weather is needed are unknown. The config does not lock the weather, so the fog was chance;
+    add a `do = "weather"` step with the fog weather's editor ID to repeat it. **Reproduce:**
+    `CS_TEST_BACKGROUND=1 python tools/cs-test/cs_test.py run native-vulkan+guestfault-cocs --stage nfg --set dclf.mirror_strict=true`.
+    **Next:** a run with the fog weather locked and bursts at each Riverwood load, then compare with plain D3D11 (`CS_ORG=0`) and
+    with DCLF off to find the layer.
+
 ## Graph-mode port gaps
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
