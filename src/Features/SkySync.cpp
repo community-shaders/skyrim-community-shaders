@@ -212,7 +212,8 @@ void SkySync::OnSkyUpdateColors(RE::Sky* sky)
 	dirLight = (dirLight - flashLight) * GetLightFactor(settings.DimSunlightUnderHorizon) + flashLight;
 	directionalFlashActive = flashLight.red > 0.0f || flashLight.green > 0.0f || flashLight.blue > 0.0f;
 
-	if (gVolumetricLighting)
+	// Only dim VL when fade toggle is enabled.
+	if (gVolumetricLighting && settings.DimVolumetricLighting)
 		gVolumetricLighting->intensity *= GetLightFactor(settings.DimVolumetricLighting);
 }
 
