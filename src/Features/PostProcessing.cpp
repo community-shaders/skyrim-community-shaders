@@ -999,6 +999,11 @@ bool PostProcessing::WantsTonemapOwnership(bool a_mainOrLoadingOpen) const
 {
 	if (globals::features::linearLighting.IsLinearLightingActive())
 		return !a_mainOrLoadingOpen;
+	// On the render graph the chain runs only at the world's post stage. The main menu's and loading screen's models tonemap after
+	// it, so no chain runs for them. ISHDR passes the scene through untonemapped while Post Processing owns the tonemap, so there the
+	// vanilla tonemap keeps it.
+	if (a_mainOrLoadingOpen && ORGPostProcessing::Get().IsActive())
+		return false;
 	return !bypass;
 }
 

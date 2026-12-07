@@ -1456,8 +1456,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			constexpr auto kVertexInputs = static_cast<std::uint32_t>(SIE::ShaderCache::LightingShaderFlags::VC) | static_cast<std::uint32_t>(SIE::ShaderCache::LightingShaderFlags::Skinned);
 			draw.key.descriptor = (r.pixel & ~kVertexInputs) | (r.vertex & kVertexInputs);
 			draw.key.defineStage = Family::DefineStage::Pixel;
-			// The local map's land keeps Linear Lighting's pipeline: kLOCAL_MAP_SWAP stores the shader's output as plain D3D11 has it.
-			if (a_run.view == View::LocalMap)
+			// The local map's land and the menu models keep Linear Lighting's pipeline, as plain D3D11 draws them (MenuScenesCapture.cpp).
+			if (a_run.view == View::LocalMap || a_run.view == View::MenuColour)
 				draw.key.variant = kLightingLinearVariant;
 			if (const char* why = MapColours(a_run.view, a_targets, kMaxColours, draw))
 				return why;
