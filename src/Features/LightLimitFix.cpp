@@ -1782,7 +1782,7 @@ void LightLimitFix::CopyLocalShadowMaps()
 	if (!depthStencil.texture || !depthStencil.depthSRV)
 		return;
 
-	EnsureLocalShadowResources(depthStencil.texture);
+	EnsureLocalShadowResources(REX::W32::AsReal(depthStencil.texture));
 	if (!localShadowCache || !localShadowBuffer || (!localShadowDirectCopy && (!localShadowCopyCS || !localShadowCopyCB)))
 		return;
 
@@ -1862,10 +1862,10 @@ void LightLimitFix::CopyLocalShadowMaps()
 		globals::profiler->BeginPass("LightLimitFix::LocalShadowCopy");
 		if (localShadowDirectCopy) {
 			context->CopySubresourceRegion(localShadowCache->resource.get(), D3D11CalcSubresource(0, static_cast<UINT>(caster->slice), 1), 0, 0, 0,
-				depthStencil.texture, D3D11CalcSubresource(0, engineSlice, localShadowEngineMipLevels), nullptr);
+				REX::W32::AsReal(depthStencil.texture), D3D11CalcSubresource(0, engineSlice, localShadowEngineMipLevels), nullptr);
 		} else {
 			if (!computeBound) {
-				ID3D11ShaderResourceView* srv = depthStencil.depthSRV;
+				ID3D11ShaderResourceView* srv = REX::W32::AsReal(depthStencil.depthSRV);
 				ID3D11UnorderedAccessView* uav = localShadowCache->uav.get();
 				ID3D11Buffer* buffer = localShadowCopyCB->CB();
 				context->CSSetShaderResources(0, 1, &srv);

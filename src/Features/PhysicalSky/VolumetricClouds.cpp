@@ -471,7 +471,7 @@ void PhysicalSky::SetupVolumetricResources()
 	auto& mainTex = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 
 	D3D11_TEXTURE2D_DESC mainDesc;
-	mainTex.texture->GetDesc(&mainDesc);
+	REX::W32::AsReal(mainTex.texture)->GetDesc(&mainDesc);
 
 	cloudAmbientVolumeCB = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<CloudAmbientVolumeCB>(), "PhysicalSky::CloudAmbientVolumeConstants");
 
@@ -709,7 +709,7 @@ bool PhysicalSky::EnsureVolumetricScreenResources()
 	}
 
 	D3D11_TEXTURE2D_DESC mainDesc;
-	globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture->GetDesc(&mainDesc);
+	REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].texture)->GetDesc(&mainDesc);
 	try {
 		for (const auto& target : kScreenTargets)
 			this->*target.texture = CreateCloudTexture(mainDesc.Width, mainDesc.Height, target.format, target.name);
@@ -1315,18 +1315,18 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 	if (ndfVoxelNoise)
 		context->CSSetShaderResources(76, 1, &ndfVoxelNoise);
 	std::array<ID3D11ShaderResourceView*, 12> srvs = {
-		texTrLut->srv.get(),                                                  // t1
-		texApLut->srv.get(),                                                  // t2
-		renderer->GetDepthStencilData().depthStencils[depthTarget].depthSRV,  // t3
-		baseShapeNoiseSrv.get(),                                              // t4 cloud shape noise
-		ndfTextures.height,                                                   // t5 NDF height
-		ndfTextures.modeling,                                                 // t6 NDF modeling
-		globals::deferred->GetDirectionalShadowMap(),                         // t7
-		texMsLut->srv.get(),                                                  // t8
-		renderCirrus ? cirrusTextures.weather : nullptr,                      // t9
-		renderCirrus ? cirrusTextures.patterns : nullptr,                     // t10
-		cloudProfileLutSrv.get(),                                             // t11 vertical profile
-		cloudAdjustmentLutSrv.get(),                                          // t12 profile expansion and noise warp
+		texTrLut->srv.get(),                                                                    // t1
+		texApLut->srv.get(),                                                                    // t2
+		REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[depthTarget].depthSRV),  // t3
+		baseShapeNoiseSrv.get(),                                                                // t4 cloud shape noise
+		ndfTextures.height,                                                                     // t5 NDF height
+		ndfTextures.modeling,                                                                   // t6 NDF modeling
+		globals::deferred->GetDirectionalShadowMap(),                                           // t7
+		texMsLut->srv.get(),                                                                    // t8
+		renderCirrus ? cirrusTextures.weather : nullptr,                                        // t9
+		renderCirrus ? cirrusTextures.patterns : nullptr,                                       // t10
+		cloudProfileLutSrv.get(),                                                               // t11 vertical profile
+		cloudAdjustmentLutSrv.get(),                                                            // t12 profile expansion and noise warp
 	};
 	ID3D11ShaderResourceView* ambientShSrv = texVolCloudAmbientSH ? texVolCloudAmbientSH->srv.get() : nullptr;
 	std::array<ID3D11SamplerState*, 3> samplers = { sampTileable.get(), sampTr.get(), sampSv.get() };
@@ -1337,7 +1337,7 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 		state->BeginPerfEvent("Volumetric Clouds: Ambient SH");
 		ID3D11ShaderResourceView* nullAmbientSrv = nullptr;
 		context->CSSetShaderResources(13, 1, &nullAmbientSrv);
-		auto* groundReflection = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].SRV;
+		auto* groundReflection = REX::W32::AsReal(renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].SRV);
 		context->CSSetShaderResources(39, 1, &groundReflection);
 		auto* partialOutput = texCloudAmbientPartial->uav.get();
 		context->CSSetShaderResources(1, (uint)srvs.size(), srvs.data());
