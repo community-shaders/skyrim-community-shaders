@@ -315,8 +315,10 @@ namespace DCLF::Direct::detail
 		*out = a_culled;
 		out->last = a_index + 1 == a_view.list->size();
 		out->hasRuns = false;
+		// A focus mark view's runs bind the mark pipelines (stencil write), as BeginList's FocusMark pass does for its direct draws.
+		const RecordPass pass = a_view.focusMark ? RecordPass::FocusMark : PassOf(a_view.type, a_view.depthPass);
 		if (DrawsIndirect(a_run, a_view))
-			if (const auto indices = WriteIndirectDraws(*out, *a_slot.set, a_view.type, a_view.depthPass, a_bindings, a_slot.indirect, a_arena)) {
+			if (const auto indices = WriteIndirectDraws(*out, *a_slot.set, a_view.type, pass, a_bindings, a_slot.indirect, a_arena)) {
 				std::atomic_ref<std::uint64_t>(a_slot.counters.indices[static_cast<std::size_t>(a_run.site)]).fetch_add(indices, std::memory_order_relaxed);
 				std::atomic_ref<std::uint64_t>(a_slot.counters.viewIndices[static_cast<std::size_t>(a_view.type)]).fetch_add(indices, std::memory_order_relaxed);
 			}
