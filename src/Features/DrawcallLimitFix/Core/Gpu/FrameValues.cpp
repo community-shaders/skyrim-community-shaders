@@ -699,6 +699,20 @@ namespace DCLF
 		std::uint64_t writtenJobs = 0;
 		static constexpr std::uint64_t kWrittenKeepJobs = 120;  // an item not listed for this many jobs leaves
 		void ClearWrittenItems();
+		// Written items that are not movers, by slot, with their move keys: a key that names one makes it due again, so a static moved
+		// in place (setpos, MoveTo, a Havok settle, 3D placed after its first sample) is sampled where it went. The newest plan's item
+		// for the slot is held until a plan releases the slot's owner.
+		struct WrittenSlot
+		{
+			Plan::Item item;
+			std::vector<const void*> keys;
+			bool due = false;
+		};
+		ankerl::unordered_dense::map<std::uint32_t, WrittenSlot> writtenSlots;
+		ankerl::unordered_dense::map<const void*, std::vector<std::uint32_t>> writtenKeys;
+		std::vector<std::uint32_t> dueWritten;  // listed by the next sampling job
+		void IndexWritten(const Plan::Item& a_item);
+		void UnindexWritten(std::uint32_t a_slot, std::uint64_t a_released);
 		std::vector<std::uint32_t> listedSlots, listedBlocks;
 		// How the drawn rows take a staged row's previous transform. Natively a written row's previous is what the last render drew.
 		enum RowPrevious : std::uint8_t
@@ -1426,6 +1440,7 @@ namespace DCLF
 		for (const auto& released : a_plan.slotsReleased) {
 			ReleaseOwner(rowOwners, released.at, released.generation);
 			sampledRetired.push_back({ released.at, 1, false });
+			UnindexWritten(released.at, released.generation);
 		}
 		for (const auto& released : a_plan.blocksReleased) {
 			ReleaseOwner(blockOwners, released.at, released.generation);
@@ -1549,6 +1564,45 @@ namespace DCLF
 			sampledRetired.push_back({ a_item.layerSlot, 1, false });
 		if (a_item.boneRows)
 			sampledRetired.push_back({ a_item.boneOffset, a_item.boneRows, true });
+	}
+
+	void FrameValues::Impl::IndexWritten(const Plan::Item& a_item)
+	{
+		if (!a_item.geometry || a_item.firstPerson || a_item.itemClass != Api::FrameValueItemClass::None || a_item.slot == kNoObjectSlot ||
+			Stale(rowOwners, a_item.slot, a_item.slotGeneration))
+			return;
+		auto [it, added] = writtenSlots.try_emplace(a_item.slot);
+		auto& written = it->second;
+		const bool sameOwner = !added && written.item.geometry.get() == a_item.geometry.get() && written.item.slotGeneration == a_item.slotGeneration;
+		ReleaseItem(written.item);
+		written.item = a_item;
+		// The same owner keeps its keys: a geometry's chain changes only with a new owner.
+		if (sameOwner)
+			return;
+		for (const void* key : written.keys)
+			if (const auto at = writtenKeys.find(key); at != writtenKeys.end()) {
+				EraseIndex(at->second, a_item.slot);
+				if (at->second.empty())
+					writtenKeys.erase(at);
+			}
+		KeysOf(*a_item.geometry, written.keys);
+		for (const void* key : written.keys)
+			writtenKeys[key].push_back(a_item.slot);
+	}
+
+	void FrameValues::Impl::UnindexWritten(std::uint32_t a_slot, std::uint64_t a_released)
+	{
+		const auto it = writtenSlots.find(a_slot);
+		if (it == writtenSlots.end() || (it->second.item.slotGeneration && it->second.item.slotGeneration > a_released))
+			return;
+		for (const void* key : it->second.keys)
+			if (const auto at = writtenKeys.find(key); at != writtenKeys.end()) {
+				EraseIndex(at->second, a_slot);
+				if (at->second.empty())
+					writtenKeys.erase(at);
+			}
+		ReleaseItem(it->second.item);
+		writtenSlots.erase(it);
 	}
 
 	void FrameValues::Impl::ClearWrittenItems()
@@ -1878,6 +1932,11 @@ namespace DCLF
 		dueRoots.clear();
 		ApplyPlans(a_job);
 		const auto markKey = [&](const void* a_key) {
+			// A written item the key names is sampled again (a non-mover moved in place).
+			if (const auto written = writtenKeys.find(a_key); written != writtenKeys.end())
+				for (const auto slot : written->second)
+					if (const auto at = writtenSlots.find(slot); at != writtenSlots.end() && !std::exchange(at->second.due, true))
+						dueWritten.push_back(slot);
 			const auto it = keyIndex.find(a_key);
 			if (it == keyIndex.end())
 				return;
@@ -2068,6 +2127,19 @@ namespace DCLF
 		for (auto it = a_job.written.rbegin(); it != a_job.written.rend(); ++it)
 			for (const auto& item : (*it)->written)
 				ListItem(item, true, false, slots, blocks, items);
+		// The plans' written items join the written index, oldest first so a slot holds its newest item.
+		for (const auto* plan : a_job.written)
+			for (const auto& item : plan->written)
+				IndexWritten(item);
+		// Written items a move key named: sampled again, and settled as written items are. A geometry that became a mover is sampled
+		// as one.
+		for (const auto slot : dueWritten)
+			if (const auto it = writtenSlots.find(slot); it != writtenSlots.end()) {
+				it->second.due = false;
+				if (!moverAt.contains(it->second.item.geometry.get()))
+					ListItem(it->second.item, true, false, slots, blocks, items);
+			}
+		dueWritten.clear();
 		// Carried settling items go last because a slot listed above is newer. They may hold the last engine references.
 		auto carried = std::move(settling);
 		settling.clear();
