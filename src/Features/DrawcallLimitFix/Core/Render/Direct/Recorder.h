@@ -119,6 +119,8 @@ namespace DCLF::Direct
 		// The frame's animated material rows, 0 for the installed rows.
 		std::uint64_t animatedRows = 0;
 		RenderGraph::BufferRef animatedRowsRef;
+		// The rows the frame's copy holds. A set's animated row at or past it draws the installed row.
+		std::uint32_t animatedRowsCount = 0;
 		// Terrain Blending's depth offset on every draw, for a terrain group 1 twin's recording.
 		bool offsetDepth = false;
 		// For each forward draw's sort key, as BuildDrawsCS's StageForwardKey makes it. Indexed by object.

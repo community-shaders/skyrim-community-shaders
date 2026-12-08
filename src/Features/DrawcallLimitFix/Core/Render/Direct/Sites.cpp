@@ -257,6 +257,7 @@ namespace DCLF::Direct::detail
 		if (const auto* latch = a_inputs.latch) {
 			b.animatedRows = std::uint64_t(latch->animatedRowsLo) | (std::uint64_t(latch->animatedRowsHi) << 32);
 			b.animatedRowsRef = latch->animatedRowsRef;
+			b.animatedRowsCount = latch->animatedRowsCount;
 		}
 		a_run.refractionBindings = b;
 		std::uint32_t push[kShadowPushWords]{};

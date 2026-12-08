@@ -93,6 +93,9 @@ namespace DCLF
 	inline constexpr std::uint32_t kDirectFlagDrawRecords = 4;
 	inline constexpr std::uint32_t kDirectDrawPushDrawRecords = kDirectDrawPushAnimatedRows + 2;
 	static_assert(kDirectDrawPushDrawRecords + 2 <= kDrawPushWords && kDirectDrawPushDrawRecords % 2 == 0);
+	// The rows the frame's copy of the animated rows holds, pushed with its ref. A row at or past it draws the installed row.
+	inline constexpr std::uint32_t kDirectDrawPushAnimatedRowCount = kDirectDrawPushDrawRecords + 2;
+	static_assert(kDirectDrawPushAnimatedRowCount < kDrawPushInstance);
 	/** @brief Where a DrawSequence's draw arguments start. The shadow views' plain indexed draws read them. */
 	inline constexpr std::uint32_t kSequenceDrawOffset = 116;
 	static_assert(offsetof(DrawSequence, indexCount) == kSequenceDrawOffset);
