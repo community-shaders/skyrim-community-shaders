@@ -152,17 +152,21 @@ namespace RenderGraph::Frame::PostChain
 			static void thunk(void* a_manager, std::uint64_t a_source, std::uint64_t a_final, std::uint64_t a_arg4, std::uint64_t a_arg5)
 			{
 				auto& state = Get();
+				// The engine passes the two render targets in the registers' low byte only; the bits above hold whatever the caller's
+				// earlier code left there (seen as target 0x10F900 for kFRAMEBUFFER), so only the low byte is a target.
+				const auto source = static_cast<std::int32_t>(static_cast<std::uint8_t>(a_source));
+				const auto final = static_cast<std::int32_t>(static_cast<std::uint8_t>(a_final));
 				const bool world = state.inChain && !state.endOfFrame && FrameAnchors::IsRenderOwner();
 				if (world) {
 					state.endOfFrame = true;
-					Engine::ImageSpace::OnEndOfFrame(true, static_cast<std::int32_t>(a_source), static_cast<std::int32_t>(a_final));
+					Engine::ImageSpace::OnEndOfFrame(true, source, final);
 				}
 				// A menu scene's call. Its draws are the menu composites' steps.
 				const bool menu = !world && !state.endOfFrame && FrameAnchors::IsRenderOwner();
 				if (menu)
-					Engine::ImageSpace::OnMenuEndOfFrame(true, static_cast<std::int32_t>(a_source), static_cast<std::int32_t>(a_final));
+					Engine::ImageSpace::OnMenuEndOfFrame(true, source, final);
 				if (world)
-					Engine::ImageSpace::WorldEndOfFrame(static_cast<std::int32_t>(a_source), static_cast<std::int32_t>(a_final),
+					Engine::ImageSpace::WorldEndOfFrame(source, final,
 						[&] { func(a_manager, a_source, a_final, a_arg4, a_arg5); });
 				else
 					func(a_manager, a_source, a_final, a_arg4, a_arg5);
