@@ -45,6 +45,7 @@ namespace Simulation::Lane
 		// Every flip of that buffer, in every mode: the controllers stamp their texcoord records with it (TextureFlips).
 		std::atomic<std::uint64_t> g_textureFlips{ 1 };
 		std::atomic<std::uint64_t> g_flipsUndone{ 0 };
+		void (*g_beforeCapture)() = nullptr;  // set at install (SetBeforeCapture)
 	}
 
 	namespace detail
@@ -417,7 +418,14 @@ namespace Simulation::Lane
 
 	void CaptureBegins()
 	{
+		if (g_beforeCapture)
+			g_beforeCapture();
 		Tail::CloseWindow();
+	}
+
+	void SetBeforeCapture(void (*a_callback)())
+	{
+		g_beforeCapture = a_callback;
 	}
 
 	void SetAfterWriter(void (*a_callback)())
