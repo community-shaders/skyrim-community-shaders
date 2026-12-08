@@ -750,14 +750,20 @@ VS_OUTPUT DCLFWaterPulledVertex(uint a_index, uint a_instance)
 VS_OUTPUT main(uint a_index: SV_VertexID, uint a_instance: SV_InstanceID DCLF_START_INSTANCE_INPUT)
 {
 	DCLF_ADD_START_INSTANCE(a_instance);
-	VS_OUTPUT vsout;
-	[loop] for (;;) {
+	VS_OUTPUT vsout = (VS_OUTPUT)0;
+	// At most a wave's lanes of passes: a lane the loop never reached (a miscompiled exit) takes its own draw, unkeyed, rather than
+	// loop until the device is lost.
+	bool done = false;
+	[loop] for (uint pass = 0; pass < 64; ++pass) {
 		const uint drawInstance = WaveReadLaneFirst(a_instance);
 		[branch] if (drawInstance == a_instance) {
 			vsout = DCLFWaterPulledVertex(a_index, drawInstance);
+			done = true;
 			break;
 		}
 	}
+	[branch] if (!done)
+		vsout = DCLFWaterPulledVertex(a_index, a_instance);
 	return vsout;
 }
 #		elif defined(DCLF_BINDLESS)
@@ -2232,14 +2238,20 @@ PS_OUTPUT DCLFWaterPulledPixel(PS_INPUT input, uint a_instance)
 
 PS_OUTPUT main(PS_INPUT input)
 {
-	PS_OUTPUT psout;
-	[loop] for (;;) {
+	PS_OUTPUT psout = (PS_OUTPUT)0;
+	// At most a wave's lanes of passes: a lane the loop never reached (a miscompiled exit) takes its own draw, unkeyed, rather than
+	// loop until the device is lost.
+	bool done = false;
+	[loop] for (uint pass = 0; pass < 64; ++pass) {
 		const uint drawInstance = WaveReadLaneFirst(input.DCLFDrawInstance);
 		[branch] if (drawInstance == input.DCLFDrawInstance) {
 			psout = DCLFWaterPulledPixel(input, drawInstance);
+			done = true;
 			break;
 		}
 	}
+	[branch] if (!done)
+		psout = DCLFWaterPulledPixel(input, input.DCLFDrawInstance);
 	return psout;
 }
 #			else
