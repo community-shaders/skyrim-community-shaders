@@ -5,6 +5,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
 
 #include "Compat/Compat.h"
 
@@ -1168,7 +1169,7 @@ namespace DCLF::WriterPublish
 					// The Dynamic node's pass: each child is a reference's 3D root (or an unowned node), and the pass just updated it.
 					if (a_keyKind == SWF_MOVED_KEY_NODE)
 						if (auto* node = const_cast<RE::NiAVObject*>(static_cast<const RE::NiAVObject*>(a_key))->AsNode())
-							for (const auto& child : node->GetChildren())
+							for (const auto& child : Engine::Children(*node))
 								if (const auto* object = child.get()) {
 									const void* owner = object->GetUserData();
 									PublishKey(owner ? owner : object, ObjectSource::DynamicPass);
@@ -2083,7 +2084,7 @@ namespace DCLF::WriterPublish
 			// The Dynamic node's pass: each child is a reference's 3D root (or an unowned node), and the pass just updated it.
 			if (a_keyKind == SWF_MOVED_KEY_NODE)
 				if (auto* node = const_cast<RE::NiAVObject*>(static_cast<const RE::NiAVObject*>(a_key))->AsNode())
-					for (const auto& child : node->GetChildren())
+					for (const auto& child : Engine::Children(*node))
 						if (const auto* object = child.get()) {
 							const void* owner = object->GetUserData();
 							PublishKey(owner ? owner : object, Writer::WorldPass);
