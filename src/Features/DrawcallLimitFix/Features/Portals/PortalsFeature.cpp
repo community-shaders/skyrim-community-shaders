@@ -198,6 +198,7 @@ namespace DCLF::Features::Portals
 			const auto& portals = PortalViews::Get();
 			for (std::size_t i = 0, count = a_roots.Count(); i < count; ++i)
 				a_roots.Put(i, portals.ProgramOf(static_cast<const RE::NiAVObject*>(a_roots.Root(i))));
+			PortalViews::Get().DumpJudgedRoots(a_roots);
 		}
 
 		void Install(Api::InstallContext& a_context)
