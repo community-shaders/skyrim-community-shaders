@@ -1,8 +1,8 @@
-#ifndef RAIN_REFRACTION_DROP_LIGHT_HLSLI
-#define RAIN_REFRACTION_DROP_LIGHT_HLSLI
+#ifndef REAL_RAIN_DROP_LIGHT_HLSLI
+#define REAL_RAIN_DROP_LIGHT_HLSLI
 
 // Light reaching the drops: the sky and ground behind them, and the scene's lights. Include after
-// RainRefraction/Raindrop.hlsli and, when PHYSICAL_SKY is defined, after PhysicalSky/Common.hlsli.
+// RealRain/Raindrop.hlsli and, when PHYSICAL_SKY is defined, after PhysicalSky/Common.hlsli.
 
 namespace Raindrop
 {
@@ -32,11 +32,11 @@ namespace Raindrop
 	 */
 	float3 WeatherSkyRadiance(float3 direction)
 	{
-		const float4 upper = SharedData::rainRefractionSettings.SkyUpper;
+		const float4 upper = SharedData::realRainSettings.SkyUpper;
 		if (upper.w <= 0.0)
 			return 0.0;
-		const float4 cloud = SharedData::rainRefractionSettings.CloudColor;
-		const float3 sky = lerp(SharedData::rainRefractionSettings.SkyHorizon.rgb, upper.rgb, smoothstep(0.0, 0.5, direction.z));
+		const float4 cloud = SharedData::realRainSettings.CloudColor;
+		const float3 sky = lerp(SharedData::realRainSettings.SkyHorizon.rgb, upper.rgb, smoothstep(0.0, 0.5, direction.z));
 		return ColorManagement::SceneToLinear(max(lerp(sky, cloud.rgb, cloud.w), 0.0));
 	}
 
@@ -104,10 +104,10 @@ namespace Raindrop
 	}
 
 	// The rain's light list: the brightest scene lights at the camera, picked each frame by
-	// RainRefraction::SelectRainLights from the engine's lights, so the drops are lit without Light Limit Fix
-	static const uint MaxLights = 8;  // Mirrors RainRefraction::kMaxRainLights
+	// RealRain::SelectRainLights from the engine's lights, so the drops are lit without Light Limit Fix
+	static const uint MaxLights = 8;  // Mirrors RealRain::kMaxRainLights
 	// Smallest falloff softening, game units^2 (~10 cm): keeps lights with no size from blowing up in drops passing
-	// through them. Mirrors RainRefraction::kMinLightSoftening
+	// through them. Mirrors RealRain::kMinLightSoftening
 	static const float MinLightDistanceSq = 49.0;
 	// Mirrors LightLimitFix::SCALED_UNITS_SQ (0.8 m^2 in game units), so the drops match its inverse-square lights
 	static const float ScaledUnitsSq = 0.8 * METRES_TO_UNITS * METRES_TO_UNITS;
@@ -123,8 +123,8 @@ namespace Raindrop
 	DropLightSource GetLight(uint index)
 	{
 		DropLightSource light;
-		const float4 position = SharedData::rainRefractionSettings.LightPosition[index];
-		const float4 color = SharedData::rainRefractionSettings.LightColor[index];
+		const float4 position = SharedData::realRainSettings.LightPosition[index];
+		const float4 color = SharedData::realRainSettings.LightColor[index];
 		light.position = position.xyz;
 		light.softening = position.w;
 		light.color = ColorManagement::SceneToLinear(color.rgb) * color.w;
@@ -174,7 +174,7 @@ namespace Raindrop
 			picked.index[n] = 0;
 			pickedWeight[n] = 0.0;
 		}
-		const uint count = min(SharedData::rainRefractionSettings.LightCount, MaxLights);
+		const uint count = min(SharedData::realRainSettings.LightCount, MaxLights);
 		if (t1 <= t0 || count == 0)
 			return 0.0;
 		float3 sum = 0.0;

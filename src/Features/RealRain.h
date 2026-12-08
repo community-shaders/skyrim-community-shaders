@@ -1,6 +1,6 @@
 #pragma once
 
-#include "RainRefraction/TextureFootprint.h"
+#include "RealRain/TextureFootprint.h"
 
 #include <winrt/base.h>
 
@@ -8,24 +8,25 @@
  * @brief Renders rain as refractive drops that reflect and refract the Dynamic Cubemaps environment.
  * While Effects 11 is active its preset owns the settings and supplies the raindrop texture.
  */
-struct RainRefraction : Feature
+struct RealRain : Feature
 {
 public:
 	virtual bool IsCore() const override { return true; }
 
-	virtual inline std::string GetName() override { return "Rain Refraction"; }
-	virtual std::string GetDisplayName() override { return T("feature.rain_refraction.name", "Rain Refraction"); }
-	virtual inline std::string GetShortName() override { return "RainRefraction"; }
-	virtual inline std::string_view GetShaderDefineName() override { return "RAIN_REFRACTION"; }
+	virtual inline std::string GetName() override { return "Real Rain"; }
+	virtual std::string GetDisplayName() override { return T("feature.real_rain.name", "Real Rain"); }
+	virtual inline std::string GetShortName() override { return "RealRain"; }
+	virtual LegacyNames GetLegacyNames() const override { return { "Rain Refraction", "RainRefraction" }; }
+	virtual inline std::string_view GetShaderDefineName() override { return "REAL_RAIN"; }
 	virtual std::string_view GetCategory() const override { return FeatureCategories::kSky; }
 	virtual bool HasShaderDefine(RE::BSShader::Type a_type) override { return a_type == RE::BSShader::Type::Particle; }
 
 	virtual std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{
-		return { T("feature.rain_refraction.description", "Renders rain as refractive drops that reflect and refract the surrounding environment."),
-			{ T("feature.rain_refraction.key_feature_1", "Raindrop normal map with Fresnel reflection and refraction from Dynamic Cubemaps"),
-				T("feature.rain_refraction.key_feature_2", "Adjustable motion stretch and transparency"),
-				T("feature.rain_refraction.key_feature_3", "Driven by the Effects 11 preset and its enbraindrops.png while Effects 11 is active") } };
+		return { T("feature.real_rain.description", "Renders rain as refractive drops that reflect and refract the surrounding environment."),
+			{ T("feature.real_rain.key_feature_1", "Raindrop normal map with Fresnel reflection and refraction from Dynamic Cubemaps"),
+				T("feature.real_rain.key_feature_2", "Adjustable motion stretch and transparency"),
+				T("feature.real_rain.key_feature_3", "Driven by the Effects 11 preset and its enbraindrops.png while Effects 11 is active") } };
 	}
 
 	static constexpr float kMinMotionStretch = 0.01f;
@@ -94,18 +95,18 @@ public:
 		bool Enable = false;
 		float MotionStretch = 1.0f;
 		float MotionTransparency = 0.0f;
-		bool Layers = true;                ///< Draw the rain shells, which hold the drops beyond the engine's rain volume
-		bool Gusts = false;                ///< Gather rain into sheets that sweep past; costs GPU time in the shells
-		bool Curtains = false;             ///< Distant rain curtains beyond the shells; needs Gusts. GPU intensive
-		float RainRate = 12.5f;            ///< mm/h at weather precipitation density 1; scaled by the weather's density
-		float RainVisibilityDay = 64.0f;   ///< Opacity gain on near drops by day; 1 is physical
-		float RainVisibilityNight = 9.0f;  ///< Opacity gain on near drops by night; lower, as a dark backdrop shows fainter drops
-		int DropDensity = 8;               ///< Rain volume copies at kReferenceRainRate, including the engine's own
-		float ShellVisibility = 4.5f;      ///< Opacity gain on shell streaks by day; 1 is physical. Scaled at night by the drops' night/day ratio, down to 1
-		float ShellDensity = 0.35f;        ///< Share of real rain's drop count the shells draw
-		float WindGusts = 1.0f;            ///< Gust strength; scaled by the weather's wind
-		float CurtainAmount = 1.0f;        ///< Number of curtains relative to the default
-		float CurtainStrength = 10.0f;     ///< Times the weather's rain a curtain's core holds
+		bool Layers = true;                 ///< Draw the rain shells, which hold the drops beyond the engine's rain volume
+		bool Gusts = false;                 ///< Gather rain into sheets that sweep past; costs GPU time in the shells
+		bool Curtains = false;              ///< Distant rain curtains beyond the shells; needs Gusts. GPU intensive
+		float RainRate = 12.5f;             ///< mm/h at weather precipitation density 1; scaled by the weather's density
+		float RainVisibilityDay = 64.0f;    ///< Opacity gain on near drops by day; 1 is physical
+		float RainVisibilityNight = 9.0f;   ///< Opacity gain on near drops by night; lower, as a dark backdrop shows fainter drops
+		int DropDensity = 8;                ///< Rain volume copies at kReferenceRainRate, including the engine's own
+		float ShellVisibility = 4.5f;       ///< Opacity gain on shell streaks by day; 1 is physical. Scaled at night by the drops' night/day ratio, down to 1
+		float ShellDensity = 0.35f;         ///< Share of real rain's drop count the shells draw
+		float WindGusts = 1.0f;             ///< Gust strength; scaled by the weather's wind
+		float CurtainAmount = 1.0f;         ///< Number of curtains relative to the default
+		float CurtainStrength = 10.0f;      ///< Times the weather's rain a curtain's core holds
 	} settings;
 
 	/** @brief The wind the rain moves with. GetWind() is the only place it's read, so a wind feature can replace its body. */
@@ -131,7 +132,7 @@ public:
 		float wind = 0.0f;     ///< Wind speed, 0-1
 	};
 
-	/** @brief Feature buffer. Mirrors RainRefractionSettings in SharedData.hlsli. Enable is cleared without a raindrop texture or blend state. */
+	/** @brief Feature buffer. Mirrors RealRainSettings in SharedData.hlsli. Enable is cleared without a raindrop texture or blend state. */
 	struct PerFrame
 	{
 		uint Enable;
@@ -168,7 +169,7 @@ public:
 	struct RaindropTexture
 	{
 		winrt::com_ptr<ID3D11ShaderResourceView> srv;
-		RainRefractionTexture::Footprint footprint;
+		RealRainTexture::Footprint footprint;
 		std::string status;  ///< Failure reason; empty when loaded
 	};
 

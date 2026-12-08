@@ -1,13 +1,13 @@
-#include "Features/RainRefraction.h"
+#include "Features/RealRain.h"
 
 #include "Features/ExponentialHeightFog.h"
 #include "Features/PhysicalSky.h"
 #include "State.h"
 #include "Utils/D3D.h"
 
-// Rain shells, kept apart from RainRefraction.cpp: PhysicalSky.h and the Effects 11 headers both declare a TextureManager
+// Rain shells, kept apart from RealRain.cpp: PhysicalSky.h and the Effects 11 headers both declare a TextureManager
 
-void RainRefraction::ClearShaderCache()
+void RealRain::ClearShaderCache()
 {
 	layersVS = nullptr;
 	layersPS = nullptr;
@@ -17,7 +17,7 @@ void RainRefraction::ClearShaderCache()
 	layerShadersRequested = false;
 }
 
-void RainRefraction::EnsureLayerShaders()
+void RealRain::EnsureLayerShaders()
 {
 	if (layerShadersRequested)
 		return;
@@ -28,18 +28,18 @@ void RainRefraction::EnsureLayerShaders()
 		defines.emplace_back("PHYSICAL_SKY", "");
 	if (globals::features::exponentialHeightFog.loaded)
 		defines.emplace_back("EXP_HEIGHT_FOG", "");
-	layersVS.attach(static_cast<ID3D11VertexShader*>(Util::CompileShader(L"Data\\Shaders\\RainRefraction\\Layers.hlsl", defines, "vs_5_0")));
-	layersPS.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(L"Data\\Shaders\\RainRefraction\\Layers.hlsl", defines, "ps_5_0")));
+	layersVS.attach(static_cast<ID3D11VertexShader*>(Util::CompileShader(L"Data\\Shaders\\RealRain\\Layers.hlsl", defines, "vs_5_0")));
+	layersPS.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(L"Data\\Shaders\\RealRain\\Layers.hlsl", defines, "ps_5_0")));
 	if (!layersVS || !layersPS) {
-		logger::warn("[Rain Refraction] Rain shell shaders failed to compile, rain shells disabled");
+		logger::warn("[Real Rain] Rain shell shaders failed to compile, rain shells disabled");
 		layersVS = nullptr;
 		layersPS = nullptr;
 	} else {
-		Util::SetResourceName(layersVS.get(), "RainRefraction::LayersVS");
-		Util::SetResourceName(layersPS.get(), "RainRefraction::LayersPS");
+		Util::SetResourceName(layersVS.get(), "RealRain::LayersVS");
+		Util::SetResourceName(layersPS.get(), "RealRain::LayersPS");
 	}
 
-	constexpr auto curtainsPath = L"Data\\Shaders\\RainRefraction\\Curtains.hlsl";
+	constexpr auto curtainsPath = L"Data\\Shaders\\RealRain\\Curtains.hlsl";
 	auto traceDefines = defines;
 	traceDefines.emplace_back("CURTAINS_TRACE", "");
 	auto compositeDefines = defines;
@@ -48,18 +48,18 @@ void RainRefraction::EnsureLayerShaders()
 	curtainsTracePS.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(curtainsPath, traceDefines, "ps_5_0")));
 	curtainsCompositePS.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(curtainsPath, compositeDefines, "ps_5_0")));
 	if (!curtainsVS || !curtainsTracePS || !curtainsCompositePS) {
-		logger::warn("[Rain Refraction] Rain curtain shaders failed to compile, rain curtains disabled");
+		logger::warn("[Real Rain] Rain curtain shaders failed to compile, rain curtains disabled");
 		curtainsVS = nullptr;
 		curtainsTracePS = nullptr;
 		curtainsCompositePS = nullptr;
 		return;
 	}
-	Util::SetResourceName(curtainsVS.get(), "RainRefraction::CurtainsVS");
-	Util::SetResourceName(curtainsTracePS.get(), "RainRefraction::CurtainsTracePS");
-	Util::SetResourceName(curtainsCompositePS.get(), "RainRefraction::CurtainsCompositePS");
+	Util::SetResourceName(curtainsVS.get(), "RealRain::CurtainsVS");
+	Util::SetResourceName(curtainsTracePS.get(), "RealRain::CurtainsTracePS");
+	Util::SetResourceName(curtainsCompositePS.get(), "RealRain::CurtainsCompositePS");
 }
 
-void RainRefraction::BindRainResources(RainResourceSlots& a_saved)
+void RealRain::BindRainResources(RainResourceSlots& a_saved)
 {
 	const auto view = [](const auto& a_resource) -> ID3D11ShaderResourceView* { return a_resource ? a_resource->srv.get() : nullptr; };
 	std::array<std::pair<UINT, ID3D11ShaderResourceView*>, std::tuple_size_v<RainResourceSlots>> bindings{};
@@ -90,7 +90,7 @@ void RainRefraction::BindRainResources(RainResourceSlots& a_saved)
 		a_saved[i] = { UINT_MAX, nullptr };
 }
 
-void RainRefraction::RestoreRainResources(RainResourceSlots& a_saved)
+void RealRain::RestoreRainResources(RainResourceSlots& a_saved)
 {
 	auto context = globals::d3d::context;
 	for (auto& [slot, saved] : a_saved) {
@@ -103,13 +103,13 @@ void RainRefraction::RestoreRainResources(RainResourceSlots& a_saved)
 	}
 }
 
-void RainRefraction::RestoreParticleResources()
+void RealRain::RestoreParticleResources()
 {
 	if (std::exchange(particleResourcesBound, false))
 		RestoreRainResources(particleResources);
 }
 
-void RainRefraction::DrawRainCurtains(ID3D11ShaderResourceView* a_sceneDepth)
+void RealRain::DrawRainCurtains(ID3D11ShaderResourceView* a_sceneDepth)
 {
 	// Valid again only once this frame's trace lands
 	bool historyValid = std::exchange(curtainHistoryValid, false);
@@ -145,12 +145,12 @@ void RainRefraction::DrawRainCurtains(ID3D11ShaderResourceView* a_sceneDepth)
 		desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
 		try {
 			for (auto& texture : curtainTextures) {
-				texture = std::make_unique<Texture2D>(desc, "RainRefraction::Curtains");
+				texture = std::make_unique<Texture2D>(desc, "RealRain::Curtains");
 				texture->CreateSRV(D3D11_SHADER_RESOURCE_VIEW_DESC{ .Format = desc.Format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D, .Texture2D = { .MostDetailedMip = 0, .MipLevels = 1 } });
 				texture->CreateRTV(D3D11_RENDER_TARGET_VIEW_DESC{ .Format = desc.Format, .ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D, .Texture2D = { .MipSlice = 0 } });
 			}
 		} catch (const std::exception& e) {
-			logger::warn("[Rain Refraction] Failed to create the curtain textures, rain curtains skipped: {}", e.what());
+			logger::warn("[Real Rain] Failed to create the curtain textures, rain curtains skipped: {}", e.what());
 			curtainTextures = {};
 			return;
 		}
@@ -176,7 +176,7 @@ void RainRefraction::DrawRainCurtains(ID3D11ShaderResourceView* a_sceneDepth)
 	winrt::com_ptr<ID3D11SamplerState> pixelSampler;
 	context->PSGetSamplers(kCurtainSamplerSlot, 1, pixelSampler.put());
 
-	globals::profiler->BeginPass("RainRefraction::Curtains");
+	globals::profiler->BeginPass("RealRain::Curtains");
 	// Trace at quarter resolution with no depth test; the shader reads depth itself
 	ID3D11RenderTargetView* tracedTarget = traced.rtv.get();
 	context->OMSetRenderTargets(1, &tracedTarget, nullptr);
@@ -216,7 +216,7 @@ void RainRefraction::DrawRainCurtains(ID3D11ShaderResourceView* a_sceneDepth)
 	context->OMSetBlendState(blendState.get(), blendFactor, sampleMask);
 }
 
-void RainRefraction::DrawRainLayers()
+void RealRain::DrawRainLayers()
 {
 	// The engine draws the rain volume once per frame
 	const bool curtains = settings.Curtains && perFrameCache.Gust.w > 0.0f;
@@ -289,7 +289,7 @@ void RainRefraction::DrawRainLayers()
 					buffer->Release();
 			return;
 		}
-		Util::SetResourceName(layersDepthState.get(), "RainRefraction::LayersDepthState");
+		Util::SetResourceName(layersDepthState.get(), "RealRain::LayersDepthState");
 		layersDepthDesc = depthDesc;
 	}
 
@@ -306,12 +306,12 @@ void RainRefraction::DrawRainLayers()
 	else
 		curtainHistoryValid = false;
 	if (drawShells) {
-		globals::profiler->BeginPass("RainRefraction::Layers");
+		globals::profiler->BeginPass("RealRain::Layers");
 		if (readOnlyDepthView)
 			context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targetViews.data(), readOnlyDepthView);
 		context->PSSetShaderResources(kLayerSceneDepthSlot, 1, &sceneDepth);
 		if (!motionHistoryBuffer) {
-			motionHistoryBuffer = std::make_unique<StructuredBuffer>(StructuredBufferDesc<float2>(uint64_t{ kMotionHistorySize + 1 }, false, true), kMotionHistorySize + 1, "RainRefraction::MotionHistory");
+			motionHistoryBuffer = std::make_unique<StructuredBuffer>(StructuredBufferDesc<float2>(uint64_t{ kMotionHistorySize + 1 }, false, true), kMotionHistorySize + 1, "RealRain::MotionHistory");
 			motionHistoryBuffer->CreateSRV();
 		}
 		motionHistoryBuffer->Update(motionHistoryUpload.data(), sizeof(motionHistoryUpload));

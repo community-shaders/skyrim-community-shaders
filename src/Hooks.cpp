@@ -26,7 +26,7 @@
 #include "Features/LightLimitFix.h"
 #include "Features/PostProcessing.h"
 #include "Features/ProceduralAurora.h"
-#include "Features/RainRefraction.h"
+#include "Features/RealRain.h"
 #include "Features/RemoteControl/FrameRecorder.h"
 #include "Features/RemoteControl/NvPerf.h"
 #include "Features/RenderDoc.h"
@@ -466,8 +466,8 @@ namespace PostProcessingExtensions
 		static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
 		{
 			func(This, Pass, RenderFlags);
-			if (globals::features::rainRefraction.loaded)
-				globals::features::rainRefraction.ModifyParticle(Pass);
+			if (globals::features::realRain.loaded)
+				globals::features::realRain.ModifyParticle(Pass);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -477,10 +477,10 @@ namespace PostProcessingExtensions
 		static void thunk(RE::BSShader* This, RE::BSRenderPass* Pass, uint32_t RenderFlags)
 		{
 			// Before the engine restores its state, while the rain draw's targets and occlusion map are still bound
-			if (globals::features::rainRefraction.loaded) {
-				globals::features::rainRefraction.DrawDropCopies();
-				globals::features::rainRefraction.DrawRainLayers();
-				globals::features::rainRefraction.RestoreParticleResources();
+			if (globals::features::realRain.loaded) {
+				globals::features::realRain.DrawDropCopies();
+				globals::features::realRain.DrawRainLayers();
+				globals::features::realRain.RestoreParticleResources();
 			}
 			func(This, Pass, RenderFlags);
 		}
