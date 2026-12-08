@@ -30,10 +30,11 @@ namespace DCLF::Features::ParticleShader
 		constexpr std::uint32_t kHeaderRows = kRowsPerUnit;  // one unit
 		constexpr std::uint32_t kRowsPerVertex = kVertexBytes / 16;
 
-		// Rounding to four sizes an octave keeps the slots few. The maximum only keeps a block's rows inside 32 bits.
+		// Rounding to four sizes an octave keeps the slots few. The maximum only keeps a block's rows inside 32 bits (a power of two, as
+		// pow2 rules need).
 		constexpr Api::PaletteRowsContribution::BlockRule kBlockRule{ .rowsPerUnit = kRowsPerUnit,
 			.minUnits = 2,
-			.maxUnits = std::numeric_limits<std::uint32_t>::max() / kRowsPerUnit,
+			.maxUnits = std::bit_floor(std::numeric_limits<std::uint32_t>::max() / kRowsPerUnit),
 			.pow2 = true,
 			.octaveSteps = 4 };
 
@@ -85,9 +86,11 @@ namespace DCLF::Features::ParticleShader
 
 		std::uint32_t PaletteUnits(const void* a_geometry)
 		{
-			// The allocation, not the vertex count: the engine grows it in the update and never shrinks it.
+			// The allocation, not the vertex count: the engine grows it in the update and never shrinks it. A geometry is captured when
+			// it attaches, before its first update allocates, so it gets a block for one quad: with a block the rows class follows it,
+			// and its writer asks for a bigger block once the allocation outgrows it.
 			const std::uint32_t quads = AllocatedQuads(*static_cast<const RE::BSGeometry*>(a_geometry));
-			return quads ? quads + 1 : 0u;
+			return std::max(quads, 1u) + 1;
 		}
 
 		/** @brief One block size's quad pattern: quad q's indices 4q + {0, 1, 2, 0, 2, 3}, and a vertex buffer the stages never read. */
