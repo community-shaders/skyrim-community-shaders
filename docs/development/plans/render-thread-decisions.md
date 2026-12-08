@@ -3853,3 +3853,19 @@ pushes until the user is back.
      data per LOD block, and the depth commit latches `FrameWind()` into the block's first rows. The pulled Lighting
      stages sway with `precise` maths so depth and colour agree; shadow stages are skipped since these shapes never
      cast (321). Not yet seen in game: the lab has no 3D tree LOD.
+
+## 2026-12-08: no fixed capacities
+
+483. **No hard draw or row limits** (user). A fixed capacity that drops or hands back work past it is a defect, even with
+     growth up to a ceiling. The effect-particle glows (`BSParticleShaderGeometry`) leave the precipitation family's
+     per-registration latch for the main scene's forward sort; rain and snow stay on that client, which grows without a
+     ceiling. A glow's palette block is sized from its allocation, and a grown allocation draws the old quads until the
+     bigger block is published: nothing is truncated. In progress on `feat/particle-shader`.
+484. **Frame values own no growable data** (user; fvgrowth, `38b2e1ae12`). Every growable row set, the built-in ones and
+     the registered `Api::FrameRowSet`s (renamed from `FrameValuePool`), is a scene-set buffer sized by `require` /
+     `postRows` and grown by the async growth batch. One version per buffer is written in place each frame by
+     `FrameValuesScatterCS` from staging, on the readers' queue, through a per-run latch; the GPU orders it after the
+     previous frame's reads, and only the scatter waits on the upload's host signal. Rows and shading fields past the
+     adopted version wait for the next revision. The water frame row is written per run through the depth commit's latched
+     uploads. Late-pose twins always exist. The moved buffers follow `CS_DCLF_SHRINK`. Removed: the leased pools,
+     `FitCapacity`/`kPoolGrowth` on this path, the overflow pools and `CS_DCLF_SCENE_COPIES`.
