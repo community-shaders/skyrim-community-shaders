@@ -7,6 +7,9 @@
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/EngineEvents.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
+#include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
+#include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShader.h"
 
 #include <algorithm>
 #include <bit>
@@ -61,6 +64,10 @@ namespace DCLF::Features::ParticleShader
 		std::atomic<std::uint32_t> blockQuads{ 0 };
 		std::uint32_t askedQuads = 0;  // the writer's
 		std::uint32_t listedRun = 0;
+		// The property state the material record was derived from, as the writer last saw it.
+		const void* seenProperty = nullptr;
+		std::uint32_t seenTechnique = 0;
+		std::array<const void*, 2> seenTextures{};
 	};
 
 	struct Snapshots::Table
@@ -161,6 +168,29 @@ namespace DCLF::Features::ParticleShader
 		}
 	}
 
+	void Snapshots::NoteProperty(const RE::BSGeometry& a_geometry, Record& a_record)
+	{
+		// TESEffectShader's update can switch the technique or the textures of a property already captured. The writer sees it here,
+		// after the update, so it recaptures the property record (the technique) and the port's snapshot (the textures). A new
+		// property is Core's own capture, from the attach or the property swap.
+		const auto* property = a_geometry.GetGeometryRuntimeData().shaderProperty.get();
+		if (!property)
+			return;
+		const auto* bytes = reinterpret_cast<const std::byte*>(property);
+		const std::uint32_t technique = TechniqueBitsOf(property);
+		const std::array<const void*, 2> textures{ *reinterpret_cast<const void* const*>(bytes + kSourceTexture),
+			*reinterpret_cast<const void* const*>(bytes + kGreyscaleTexture) };
+		const bool changed = a_record.seenProperty == property && (a_record.seenTechnique != technique || a_record.seenTextures != textures);
+		a_record.seenProperty = property;
+		a_record.seenTechnique = technique;
+		a_record.seenTextures = textures;
+		if (!changed)
+			return;
+		Scene::PushPropertyUpdate(property, SceneCapture::PropertyRecord::kMaterialOther);
+		MaterialPort::PushCaptureOf(*property);
+		recaptured.fetch_add(1, std::memory_order_relaxed);
+	}
+
 	void Snapshots::Capture(const RE::BSGeometry& a_geometry)
 	{
 		thunks.fetch_add(1, std::memory_order_relaxed);
@@ -185,6 +215,7 @@ namespace DCLF::Features::ParticleShader
 					Extensions::PushPaletteUnitsUpdate(&a_geometry);
 					grown.fetch_add(1, std::memory_order_relaxed);
 				}
+				NoteProperty(a_geometry, *record);
 				record->writing.store(false, std::memory_order_release);
 				captures.fetch_add(1, std::memory_order_relaxed);
 				for (std::uint32_t seen = peakQuads.load(std::memory_order_relaxed); quads > seen && !peakQuads.compare_exchange_weak(seen, quads);) {}
@@ -271,7 +302,7 @@ namespace DCLF::Features::ParticleShader
 	{
 		Counters c;
 		c.thunks = thunks.exchange(0), c.captures = captures.exchange(0), c.contended = contended.exchange(0), c.grown = grown.exchange(0);
-		c.unfit = unfit.exchange(0), c.withoutSnapshot = withoutSnapshot.exchange(0), c.taken = taken.exchange(0);
+		c.unfit = unfit.exchange(0), c.withoutSnapshot = withoutSnapshot.exchange(0), c.taken = taken.exchange(0), c.recaptured = recaptured.exchange(0);
 		c.published = published.exchange(0), c.pruned = pruned.exchange(0);
 		c.followed = followed.load(std::memory_order_relaxed);
 		c.peakQuads = peakQuads.exchange(0);

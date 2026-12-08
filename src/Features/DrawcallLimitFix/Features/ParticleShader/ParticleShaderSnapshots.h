@@ -75,7 +75,7 @@ namespace DCLF::Features::ParticleShader
 
 		struct Counters
 		{
-			std::uint64_t thunks = 0, captures = 0, contended = 0, grown = 0, unfit = 0, withoutSnapshot = 0, taken = 0;
+			std::uint64_t thunks = 0, captures = 0, contended = 0, grown = 0, unfit = 0, withoutSnapshot = 0, taken = 0, recaptured = 0;
 			std::uint64_t published = 0, pruned = 0;
 			std::uint32_t followed = 0, peakQuads = 0;
 		};
@@ -90,6 +90,8 @@ namespace DCLF::Features::ParticleShader
 
 		/** @brief Captures a_geometry after the engine wrote its quads. Any thread. */
 		void Capture(const RE::BSGeometry& a_geometry);
+		/** @brief Pushes a property recapture when its technique or textures changed. The record's writer only. */
+		void NoteProperty(const RE::BSGeometry& a_geometry, Record& a_record);
 		const Table* PinTable() const;
 
 		bool installed = false;
@@ -102,7 +104,7 @@ namespace DCLF::Features::ParticleShader
 		bool dirty = false;
 		std::uint32_t runs = 0;
 
-		std::atomic<std::uint64_t> thunks{ 0 }, captures{ 0 }, contended{ 0 }, grown{ 0 }, unfit{ 0 }, withoutSnapshot{ 0 }, taken{ 0 };
+		std::atomic<std::uint64_t> thunks{ 0 }, captures{ 0 }, contended{ 0 }, grown{ 0 }, unfit{ 0 }, withoutSnapshot{ 0 }, taken{ 0 }, recaptured{ 0 };
 		std::atomic<std::uint64_t> published{ 0 }, pruned{ 0 };
 		std::atomic<std::uint32_t> followed{ 0 }, peakQuads{ 0 };
 	};
