@@ -1200,7 +1200,12 @@ void FeatureListRenderer::RenderAutoHidePane(
 	const float pageInset = gutter + (collapsed ? std::floor(travel * drawer.progress) : 0.0f);
 	ImGui::SetCursorScreenPos(areaMin);
 	ImGui::Indent(pageInset);
+	// Under the pinned layout's table ID the page stays the same window, so it keeps its scroll and open sections
+	if (collapsed)
+		ImGui::PushOverrideID(ImGui::GetID("Menus Table"));
 	RenderRightColumn(menuList, selectedMenu, pendingFeatureSelection, hooks);
+	if (collapsed)
+		ImGui::PopID();
 	ImGui::Unindent(pageInset);
 
 	if (drawer.progress <= 0.0f) {
