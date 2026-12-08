@@ -11,6 +11,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuResources.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Features/Precipitation/Precipitation.h"
+#include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShader.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
 
@@ -129,7 +130,8 @@ namespace DCLF::Features::Precipitation
 		/** @brief The game half (TicketPart::EffectParticles). Native only. */
 		std::shared_ptr<const void> Capture()
 		{
-			if (!::RenderGraph::Engine::Native::Active())
+			// With CS_DCLF_PARTICLE_SHADER the glows are DCLF scene objects (Features/ParticleShader), drawn by the forward epoch.
+			if (!::RenderGraph::Engine::Native::Active() || ParticleShader::Enabled())
 				return nullptr;
 			CS_ENGINE_READ_MARK(Scene, CapturePoint);
 			auto* root = *reinterpret_cast<RE::NiNode* const*>(REL::Offset(ParticleAddress::kParticleRoot).address());
