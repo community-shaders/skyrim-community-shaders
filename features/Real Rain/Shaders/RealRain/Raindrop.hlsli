@@ -1,5 +1,5 @@
-#ifndef RAIN_REFRACTION_RAINDROP_HLSLI
-#define RAIN_REFRACTION_RAINDROP_HLSLI
+#ifndef REAL_RAIN_RAINDROP_HLSLI
+#define REAL_RAIN_RAINDROP_HLSLI
 
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
@@ -31,13 +31,13 @@ namespace Raindrop
 
 	float RainRate()
 	{
-		return max(SharedData::rainRefractionSettings.RainRate, 0.1);
+		return max(SharedData::realRainSettings.RainRate, 0.1);
 	}
 
 	/** @brief Lambda in 1/mm at the current rain rate, blended from steady to storm by storminess. */
 	float DiameterRate()
 	{
-		return lerp(SteadySlope, StormSlope, saturate(SharedData::rainRefractionSettings.Storminess)) * pow(RainRate(), -0.21);
+		return lerp(SteadySlope, StormSlope, saturate(SharedData::realRainSettings.Storminess)) * pow(RainRate(), -0.21);
 	}
 
 	/**
@@ -53,7 +53,7 @@ namespace Raindrop
 		return count * l / max(exp(-l * MinimumDiameter) - exp(-l * MaximumDiameter), 1e-6);
 	}
 	static const float ReferenceDiameter = 0.92;  // mm: the drop the engine's fall speed stands for (mean speed in heavy rain)
-	static const float SpeedSteps = 8.0;          // Mirrors RainRefraction::kFallSpeedSteps
+	static const float SpeedSteps = 8.0;          // Mirrors RealRain::kFallSpeedSteps
 
 	// Sphere-averaged Schlick terms for water: light a sub-pixel drop transmits (two interfaces) and reflects
 	static const float MeanTransmittance = 0.883;
@@ -123,7 +123,7 @@ namespace Raindrop
 
 	// Gusts gather rain into sheets that drift with the wind. Each sheet forms quickly as a sharp band across the wind, then
 	// spreads and fades. From afar a sheet shows as a shape; near the camera it's felt as the rain thickening and being
-	// pushed sideways, so close rain takes the gust at the camera instead. Mirrors RainRefraction's GustSheets on the CPU.
+	// pushed sideways, so close rain takes the gust at the camera instead. Mirrors RealRain's GustSheets on the CPU.
 	static const float GustCell = 300.0;       // m: grid square size; at most one sheet per square per lifetime
 	static const float GustChance = 0.65;      // Share of squares that form a sheet each lifetime
 	static const float GustLifetime = 60.0;    // s
@@ -176,7 +176,7 @@ namespace Raindrop
 
 	/**
 	 * @brief Storm wind swing at a gust time, -1 to 1. Two incommensurate 10-25 s periods so it never repeats.
-	 * Mirrors RainRefraction::StormSwing.
+	 * Mirrors RealRain::StormSwing.
 	 */
 	float StormSwing(float time)
 	{
@@ -186,7 +186,7 @@ namespace Raindrop
 	/** @brief Mean wind direction (unit), which the storm swings about. */
 	float2 MeanWind()
 	{
-		const float2 mean = SharedData::rainRefractionSettings.WindSwing.xy;
+		const float2 mean = SharedData::realRainSettings.WindSwing.xy;
 		return dot(mean, mean) > 1e-6 ? normalize(mean) : float2(1.0, 0.0);
 	}
 
@@ -195,7 +195,7 @@ namespace Raindrop
 	{
 		const float2 mean = MeanWind();
 		float s, c;
-		sincos(SharedData::rainRefractionSettings.WindSwing.z * StormSwing(time), s, c);
+		sincos(SharedData::realRainSettings.WindSwing.z * StormSwing(time), s, c);
 		return float2(mean.x * c - mean.y * s, mean.x * s + mean.y * c);
 	}
 
@@ -334,16 +334,16 @@ namespace Raindrop
 	float Gust(float3 cameraRelative, float chance = GustChance, float erosion = 0.0, float blur = 0.0, float scale = 1.0, float footprint = 0.0,
 		float2 rayDirection = 0.0)
 	{
-		const float4 gust = SharedData::rainRefractionSettings.Gust;
+		const float4 gust = SharedData::realRainSettings.Gust;
 		// By horizontal distance: overhead you look up a sheet end-on, so it only reads as rain thickening
 		const float shapes = smoothstep(GustNearDistance, GustFarDistance, length(cameraRelative.xy) * GAME_UNIT_TO_M);
 		if (gust.w <= 0.0)
 			return 1.0;
 		if (shapes <= 0.0)
-			return SharedData::rainRefractionSettings.Wind.w;
-		const float4 wind = SharedData::rainRefractionSettings.Wind;
+			return SharedData::realRainSettings.Wind.w;
+		const float4 wind = SharedData::realRainSettings.Wind;
 		// Lean follows the mean wind, so storm swings don't rotate curtain tops about their feet. Zero at camera height,
-		// where RainRefraction::UpdateGusts reads the gust
+		// where RealRain::UpdateGusts reads the gust
 		const float height = cameraRelative.z * GAME_UNIT_TO_M;
 		const float lean = (height * GustLean + FootReach * (exp(-max(height, 0.0) / FootHeight) - 1.0)) * saturate(wind.z / StormWind);
 		const float2 world = (cameraRelative.xy + FrameBuffer::CameraPosAdjust.xy) * GAME_UNIT_TO_M;

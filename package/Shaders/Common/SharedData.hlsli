@@ -593,7 +593,7 @@ namespace SharedData
 		float4 moonDiscRadiance[2];  // Masser, Secunda; w = 0: rgb is radiance per texture colour, 1: rgb is mean * solid angle / light Y for the glare tint, -1: vanilla
 	};
 
-	struct RainRefractionSettings
+	struct RealRainSettings
 	{
 		uint Enable;
 		float MotionStretch;
@@ -683,7 +683,7 @@ namespace SharedData
 		SkinData skinData;
 		HorizonFixSettings horizonFixSettings;
 		PhysSkyData physSkyData;
-		RainRefractionSettings rainRefractionSettings;
+		RealRainSettings realRainSettings;
 		ViewAtmosphereSettings viewAtmosphereSettings;
 		ProceduralSunSettings proceduralSunSettings;
 		ProceduralAuroraSettings proceduralAuroraSettings;

@@ -57,6 +57,15 @@ struct Feature
 	virtual std::string GetName() = 0;
 	virtual std::string GetShortName() = 0;
 	virtual std::string GetDisplayName() { return GetName(); }
+
+	/** @brief Names a renamed feature was saved under before, so a user's settings and boot toggle carry over. */
+	struct LegacyNames
+	{
+		std::string name;       ///< Former GetName(): the key of its settings in the user config
+		std::string shortName;  ///< Former GetShortName(): the key of its Disable at Boot toggle
+	};
+	/** @brief The feature's names before a rename; empty when it was never renamed. */
+	virtual LegacyNames GetLegacyNames() const { return {}; }
 	virtual std::string GetFeatureModLink() { return ""; }
 	virtual std::string_view GetShaderDefineName() { return ""; }
 

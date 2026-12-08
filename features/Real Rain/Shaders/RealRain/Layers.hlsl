@@ -7,7 +7,7 @@
 #include "Common/PreExposure.hlsli"
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
-#include "RainRefraction/Raindrop.hlsli"
+#include "RealRain/Raindrop.hlsli"
 
 namespace RainLayers
 {
@@ -142,7 +142,7 @@ cbuffer PerGeometry : register(b2)
 #		endif
 #		include "Common/ViewMedium.hlsli"
 #	endif
-#	include "RainRefraction/DropLight.hlsli"
+#	include "RealRain/DropLight.hlsli"
 
 /**
  * @brief The drops' horizontal travel relative to the camera over the last tau real seconds (xy), and its rate at that
@@ -152,7 +152,7 @@ float4 DriftSince(float tau, float2 predicted)
 {
 	if (tau <= 0.0)
 		return float4(predicted * tau, predicted);
-	const float4 history = SharedData::rainRefractionSettings.MotionHistory;
+	const float4 history = SharedData::realRainSettings.MotionHistory;
 	const float since = max(history.x, 1e-4);  // Real s from now to the newest sample
 	const float rate = max(history.y, 1e-3);
 	const float count = history.z;
@@ -228,11 +228,11 @@ PS_OUTPUT main(VS_OUTPUT input)
 	if (veilLength <= 0.0)
 		discard;
 
-	const float4 dropVelocity = SharedData::rainRefractionSettings.DropVelocity;  // game units per second
+	const float4 dropVelocity = SharedData::realRainSettings.DropVelocity;  // game units per second
 	if (dropVelocity.w <= 0.0)
 		discard;
-	const float fallPhase = SharedData::rainRefractionSettings.FallPhase;
-	const float exposure = Raindrop::ShutterTime * SharedData::rainRefractionSettings.MotionStretch;
+	const float fallPhase = SharedData::realRainSettings.FallPhase;
+	const float exposure = Raindrop::ShutterTime * SharedData::realRainSettings.MotionStretch;
 
 	const float renderHeight = SharedData::BufferDim.y * FrameBuffer::DynamicResolutionParams1.y;
 	const float pixelAngle = 2.0 / (abs(FrameBuffer::CameraProj[1][1]) * renderHeight);
@@ -244,10 +244,10 @@ PS_OUTPUT main(VS_OUTPUT input)
 
 	// Current drop motion relative to the camera: wind drift plus gust push, minus the eased camera velocity. Shapes the
 	// streaks and predicts the drops above the anchor height
-	const float2 drift = dropVelocity.xy + SharedData::rainRefractionSettings.GustPush.zw - SharedData::rainRefractionSettings.CameraVelocity.xy;
+	const float2 drift = dropVelocity.xy + SharedData::realRainSettings.GustPush.zw - SharedData::realRainSettings.CameraVelocity.xy;
 
-	const float shellDensity = SharedData::rainRefractionSettings.ShellDensity;        // Thins the drops
-	const float shellVisibility = SharedData::rainRefractionSettings.ShellVisibility;  // Scales each streak; 1 is physical
+	const float shellDensity = SharedData::realRainSettings.ShellDensity;        // Thins the drops
+	const float shellVisibility = SharedData::realRainSettings.ShellVisibility;  // Scales each streak; 1 is physical
 	// Every drop as an even haze, which replaces the streaks looking up
 	float hazeCoverage = 0.0;
 	[unroll] for (uint h = 0; h < RainLayers::ClassCount; ++h)

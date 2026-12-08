@@ -27,7 +27,7 @@
 #include "Features/PostProcessing.h"
 #include "Features/ProceduralAurora.h"
 #include "Features/ProceduralSun.h"
-#include "Features/RainRefraction.h"
+#include "Features/RealRain.h"
 #include "Features/ScreenSpaceGI.h"
 #include "Features/ScreenSpaceShadows.h"
 #include "Features/ScreenshotFeature.h"
@@ -279,7 +279,7 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::screenshotFeature,
 		&globals::features::linearLighting,
 		&globals::features::effects11,
-		&globals::features::rainRefraction,
+		&globals::features::realRain,
 		&globals::features::unifiedWater,
 		&globals::features::horizonFix,
 		&globals::features::treeWind,

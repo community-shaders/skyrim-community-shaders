@@ -1,5 +1,5 @@
 // Rain curtains: distant sheets of heavy rain, beyond the rain shells. Traced at quarter resolution (CURTAINS_TRACE),
-// then upsampled over the scene (CURTAINS_COMPOSITE). RainRefraction::DrawRainCurtains draws both right after the rain,
+// then upsampled over the scene (CURTAINS_COMPOSITE). RealRain::DrawRainCurtains draws both right after the rain,
 // while its targets and samplers are still bound.
 
 #include "Common/ColorManagement.hlsli"
@@ -8,7 +8,7 @@
 #include "Common/PreExposure.hlsli"
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
-#include "RainRefraction/Raindrop.hlsli"
+#include "RealRain/Raindrop.hlsli"
 
 namespace RainCurtains
 {
@@ -16,7 +16,7 @@ namespace RainCurtains
 	static const float Far = 6000.0;  // m, horizontal: trace end
 	static const uint Samples = 12;   // Readings per ray, spaced evenly in log distance
 	static const float Prefilter = 1.0;  // Spread per reading across sheets it crosses, as a share of its stretch, so sparse readings don't miss sheets
-	static const float Scale = 4.0;   // Full-res pixels per traced pixel, each way. Mirrors RainRefraction::kCurtainScale
+	static const float Scale = 4.0;   // Full-res pixels per traced pixel, each way. Mirrors RealRain::kCurtainScale
 	static const float Erosion = 1.0;  // How much a curtain's trailing edge breaks into threads
 	static const float FallbackCloudBase = 500.0;  // m above the camera, when there's no Physical Sky cloud to measure
 	static const float CloudFade = 0.8;         // Share of the cloud base height over which curtains fade into the cloud
@@ -85,7 +85,7 @@ cbuffer PerGeometry : register(b2)
 #		endif
 #		include "Common/ViewMedium.hlsli"
 #	endif
-#	include "RainRefraction/DropLight.hlsli"
+#	include "RealRain/DropLight.hlsli"
 
 /** @brief Camera-relative world position of the scene at a full-resolution pixel. */
 float3 ScenePosition(float2 pixel)
@@ -128,7 +128,7 @@ float2 main(VS_OUTPUT input) : SV_Target0
 	const float3 scene = ScenePosition(pixel);
 	const float3 direction = normalize(scene);
 	const float horizontal = length(direction.xy);
-	const float4 gust = SharedData::rainRefractionSettings.Gust;
+	const float4 gust = SharedData::realRainSettings.Gust;
 	if (horizontal < 1e-3 || gust.w <= 0.0 || direction.z >= RainCurtains::ZenithFadeEnd)
 		return 0.0;
 	const float sceneDistance = length(scene.xy) * GAME_UNIT_TO_M;  // m, horizontal
@@ -170,7 +170,7 @@ float2 main(VS_OUTPUT input) : SV_Target0
 			continue;
 		const float blur = RainCurtains::Prefilter * along * logSpan;
 		const float footprint = pixelAngle * along / horizontal;
-		const float chance = SharedData::rainRefractionSettings.CurtainChance;
+		const float chance = SharedData::realRainSettings.CurtainChance;
 		const float cellShare = smoothstep(RainCurtains::CellStart, RainCurtains::CellEnd, along);
 		float rain = 0.0;
 		[branch] if (cellShare < 1.0)
@@ -185,7 +185,7 @@ float2 main(VS_OUTPUT input) : SV_Target0
 	gathered *= 1.0 - smoothstep(RainCurtains::ZenithFadeStart, RainCurtains::ZenithFadeEnd, direction.z);
 	const float meanDistance = gathered > 0.0 ? gatheredDistance / gathered : RainCurtains::HistoryDistance;
 	// Opacity from the drops' summed cross-section
-	const float alpha = gathered > 0.0 ? saturate(1.0 - exp(-SharedData::rainRefractionSettings.CurtainStrength * Raindrop::CrossSection(Raindrop::MinimumDiameter, Raindrop::MaximumDiameter) * gathered)) : 0.0;
+	const float alpha = gathered > 0.0 ? saturate(1.0 - exp(-SharedData::realRainSettings.CurtainStrength * Raindrop::CrossSection(Raindrop::MinimumDiameter, Raindrop::MaximumDiameter) * gathered)) : 0.0;
 	float2 traced = float2(alpha, alpha * meanDistance);
 
 	// Blend with last frame, reprojected at the sheets' mean distance. Sheets drift slowly, so only camera motion is reprojected
@@ -225,8 +225,8 @@ float3 CloudBaseLight(float3 direction, float horizontalDistance, float cloudBas
 	}
 #		endif
 	// The vanilla cloud layers: one colour and cover for the whole sky
-	const float4 vanillaCloud = SharedData::rainRefractionSettings.CloudColor;
-	if (SharedData::rainRefractionSettings.SkyUpper.w > 0.0 && vanillaCloud.w > 0.0) {
+	const float4 vanillaCloud = SharedData::realRainSettings.CloudColor;
+	if (SharedData::realRainSettings.SkyUpper.w > 0.0 && vanillaCloud.w > 0.0) {
 		opacity = vanillaCloud.w;
 		return lerp(fallback, ColorManagement::SceneToLinear(max(vanillaCloud.rgb, 0.0)), smoothstep(0.0, RainCurtains::CloudOpacity, opacity));
 	}
