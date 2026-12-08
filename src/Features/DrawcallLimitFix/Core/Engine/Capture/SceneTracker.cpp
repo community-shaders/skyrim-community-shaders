@@ -10,6 +10,7 @@
 #include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/PrimaryCull.h"
+#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Core/Scene/SceneWake.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/FrameAnchors.h"
@@ -46,13 +47,6 @@ namespace DCLF
 		std::vector<HeldDetach> heldDetaches;
 		std::atomic<std::uint32_t> heldDetachCount{ 0 };
 		std::atomic<std::uint64_t> heldDetachesBeforeCapture{ 0 };  // TakeHeldDetachesBeforeCapture
-
-		// A load's detaches are not held, since no capture runs until it ends.
-		bool LoadingMenuOpen()
-		{
-			auto* ui = CS_ENGINE_READ(UI, Other, RE::UI::GetSingleton());
-			return ui && ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
-		}
 
 		/** @brief Takes a_child's held detach, if any. */
 		HeldDetach TakeHeldDetach(const RE::NiAVObject* a_child)
@@ -308,7 +302,8 @@ namespace DCLF
 		event->sequence = SceneCapture::NextSequence();
 		// The engine re-equips with a detach and attach of the same child, which no scene pass may split. So a plain detach waits for
 		// that attach or the game update's capture, pinned so no new object takes its address.
-		if (!t_move.child && !LoadingMenuOpen()) {
+		// A load's detaches are not held, since no capture runs until it ends.
+		if (!t_move.child && !Scene::FrameView::LoadingMenuOpen()) {
 			event->pins.emplace_back(a_child);
 			StampWoken(event);
 			std::scoped_lock lock(heldDetachLock);
