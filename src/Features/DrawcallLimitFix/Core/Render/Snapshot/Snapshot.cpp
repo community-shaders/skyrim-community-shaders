@@ -756,12 +756,15 @@ namespace DCLF
 		if (!impl || !impl->scene || !impl->adoptedSet)
 			return;
 		const auto& adopted = *impl->adoptedSet;
-		const auto& buffers = impl->scene->frameValues;
-		for (std::size_t b = 0; b < a_out.size() && b < buffers.size(); ++b) {
-			if (!buffers[b] || !adopted.UnitsOf(buffers[b]))
+		const auto& scene = *impl->scene;
+		// The built-in row sets, then the registered pools (FrameValues' buffer order).
+		for (std::size_t b = 0; b < a_out.size(); ++b) {
+			const std::size_t pool = b - scene.frameValues.size();
+			const Versioned* buffer = b < scene.frameValues.size() ? &scene.frameValues[b] : (pool < scene.framePools.size() ? &scene.framePools[pool] : nullptr);
+			if (!buffer || !*buffer || !adopted.UnitsOf(*buffer))
 				continue;
-			const auto& entry = adopted.Of(buffers[b]);
-			a_out[b] = { RefOf(entry), entry.srvIndex, entry.units, entry.serial };
+			const auto& entry = adopted.Of(*buffer);
+			a_out[b] = { RefOf(entry), entry.srvIndex, entry.units, entry.serial, entry.deviceAddress, entry.bytes };
 		}
 	}
 

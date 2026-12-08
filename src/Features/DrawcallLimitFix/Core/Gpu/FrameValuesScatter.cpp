@@ -45,7 +45,7 @@ namespace DCLF::FrameValuesScatter
 		};
 
 		/**
-		 * @brief Writes every frame value buffer. The graph orders it after the earlier frames' reads of those versions and before
+		 * @brief Writes every frame value buffer but the GPU-written pools'. The graph orders it after the earlier frames' reads of those versions and before
 		 * this frame's, since every reader declares them (FrameValues::DeclareReads).
 		 */
 		class ScatterPass final : public org::TypedRenderGraphPass<ScatterPass, Prepared, Bindings>
@@ -58,9 +58,12 @@ namespace DCLF::FrameValuesScatter
 			{
 				a_builder.PreferQueue(org::QueueKind::Graphics);
 				const std::span<const org::UavView> noViews{};
-				for (const auto& buffer : buffers)
-					if (buffer)
-						(void)a_builder.UnorderedAccess(*buffer, noViews);
+				for (std::size_t b = 0; b < buffers.size(); ++b)
+					if (buffers[b] && FrameValues::Scattered(b))
+						(void)a_builder.UnorderedAccess(*buffers[b], noViews);
+				// Its batch waits for the upload job's signal. Every reader of the buffers follows it through the graph.
+				if (const auto wait = FrameValues::Get().FrameWaitBuffer())
+					(void)a_builder.ShaderResource(*wait, std::span<const org::SrvView>{});
 				return {};
 			}
 
@@ -87,7 +90,7 @@ namespace DCLF::FrameValuesScatter
 	std::shared_ptr<org::RenderPass> MakePass(const Api::PassContext&)
 	{
 		auto buffers = FrameValues::Get().Buffers();
-		if (!buffers[0])
+		if (buffers.empty() || !buffers[0])
 			return nullptr;
 		return std::make_shared<ScatterPass>(std::move(buffers), kProgram.Get(), FrameValues::Get().ScatterLatch());
 	}

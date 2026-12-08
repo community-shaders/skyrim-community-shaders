@@ -597,8 +597,11 @@ bool RenderGraphRuntime::MakeGraphHost(std::unique_ptr<Impl>& state, const std::
 		// render thread waits only when the previous present is still queued.
 		desc.queuedSeals = true;
 		// Uploads are recorded on the compute queue when that queue uses them first. A pass must declare every upload it reads.
-		// DCLF's per-frame publications are read through late-bound buffers for this. An undeclared read once hung the RX 6600.
+		// An undeclared read once hung the RX 6600.
 		desc.queueScopedUploads = true;
+		// Only the frame values' scatter waits for their CPU signal (FrameValues::FrameWaitBuffer). Their readers follow the scatter
+		// through the buffers they declare.
+		desc.scopedFrameWait = true;
 		// Stale alias placements are rebuilt off the render thread by the build manager, like other rebuilds.
 		desc.reportStaleAliasPlacements = true;
 		// The segments in frame order, from DCLF's schedule.

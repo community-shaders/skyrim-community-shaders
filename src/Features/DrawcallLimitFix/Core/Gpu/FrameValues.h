@@ -50,7 +50,8 @@ namespace DCLF
 		Count
 	};
 	inline constexpr std::size_t kFrameValueBuffers = static_cast<std::size_t>(FrameValueBuffer::Count);
-	using FrameValueBuffers = std::array<std::shared_ptr<org::VersionedBuffer>, kFrameValueBuffers>;
+	/** @brief The built-in buffers (FrameValueBuffer order), then a buffer per registered pool (by registration). */
+	using FrameValueBuffers = std::vector<std::shared_ptr<org::VersionedBuffer>>;
 
 	/** @brief One frame value buffer's version in the adopted set: what Kick reads and the upload job writes. */
 	struct FrameValueTarget
@@ -59,8 +60,11 @@ namespace DCLF
 		std::uint32_t srvIndex = 0;  // the shaders read through it
 		std::uint64_t units = 0;     // rows the version holds
 		std::uint64_t serial = 0;    // the version's, unique per process
+		std::uint64_t address = 0;   // its device address
+		std::uint64_t bytes = 0;
 	};
-	using FrameValueTargets = std::array<FrameValueTarget, kFrameValueBuffers>;
+	/** @brief In FrameValueBuffers order. */
+	using FrameValueTargets = std::vector<FrameValueTarget>;
 	struct BindlessShading;
 	namespace LatePoses
 	{
@@ -81,14 +85,14 @@ namespace DCLF
 	 * and runs the game-side pools' samples. The render half kicks an upload job per render: it applies the staged tickets up to its own
 	 * to the rows it sends (never a later ticket's, which the game half may sample meanwhile), natively blends the moving rows and palettes
 	 * to the render's presentation time (a render draws its ticket's row set, with values blended to presentation time), fills the render's CPU slot (forward
-	 * sort rows, live spheres), runs the per-render pools, and uploads the changed rows on the dedicated upload queue. It then signals
-	 * the frame-wait timeline, always, even after a failure. The GPU waits for that signal and the render thread never does. Nothing
-	 * the render half kicks takes an engine-read lease.
+	 * sort rows, live spheres), runs the per-render pools, and stages the changed rows for the scatter. It then signals the frame-wait
+	 * timeline from the CPU, always, even after a failure. Only the scatter's batches wait for that signal on the GPU, and the render
+	 * thread never does. Nothing the render half kicks takes an engine-read lease.
 	 *
-	 * The built-in row sets are buffers of the scene's set (FrameValueBuffer), one version each, written in place. The upload job
-	 * stages the rows the version lacks, and the scatter pass (FrameValuesScatter.cpp) copies them in at the start of the frame's
-	 * first DCLF epoch. The graph orders that write after the earlier frames' reads. Rows past the version wait for a bigger one.
-	 * Feature-registered pools live in pooled backings, bound to the frame's last submission, and run after the built-in row sets.
+	 * The built-in row sets and the registered pools are buffers of the scene's set (FrameValueBuffers), one version each, written
+	 * in place. The upload job stages the rows each version lacks, and the scatter pass (FrameValuesScatter.cpp) copies them in at
+	 * the start of the frame's first DCLF epoch. The graph orders that write after the earlier frames' reads. Rows past a version
+	 * wait for a bigger one. A GPU-written pool's pass writes its version itself.
 	 */
 	class FrameValues
 	{
@@ -115,7 +119,7 @@ namespace DCLF
 
 		/**
 		 * @brief Game half, once per ticket (rendered or not). Runs the pools' frame starts and the game-side pools' kicks, and kicks the
-		 * ticket's sampling job with its one-shot inputs. Without a graph or dedicated upload queue the inputs wait for the next one.
+		 * ticket's sampling job with its one-shot inputs. Without a graph or frame wait timeline the inputs wait for the next one.
 		 * Returns the newest sampling job's sequence, which the ticket's renders pass to Kick.
 		 */
 		/**
@@ -127,15 +131,15 @@ namespace DCLF
 		std::uint64_t KickSample(std::vector<std::shared_ptr<const PlacementPlan>> a_plans, std::vector<ShadingItem> a_shading,
 			std::vector<ShadingFieldValue> a_fieldValues, std::shared_ptr<const FrameGlobals> a_globals, std::shared_ptr<RootViews> a_rootViews);
 		/**
-		 * @brief Render thread, at the scene's start, each render. Leases the render's backings, kicks its upload job after every sampling
+		 * @brief Render thread, at the scene's start, each render. Takes the adopted versions, kicks its upload job after every sampling
 		 * job kicked before it, and sets the host's frame wait to its sequence number. The upload sends the rows of the tickets sampled up
 		 * to a_ticketSample (the render's ticket's KickSample result), never a later ticket's. Returns false when there is no graph or
-		 * dedicated upload queue. The frame then waits for nothing.
+		 * frame wait timeline. The frame then waits for nothing.
 		 */
 		bool Kick(std::shared_ptr<const FrameGlobals> a_globals, std::uint64_t a_ticketSample);
-		/** @brief Render thread, before Kick. Kick also leases late-pose placement and palette backings, filled by the same producer. */
+		/** @brief Render thread, before Kick. The frame's upload also writes the late twins (FrameValueBuffer::PlacementsLate, PalettesLate). */
 		void SetLatePoses(std::shared_ptr<const LatePoses::FramePlan> a_plan);
-		/** @brief Render thread, at the depth commit. Draws from here read the late backings. The shadow epoch keeps the first ones. */
+		/** @brief Render thread, at the depth commit. Draws from here read the late twins. The shadow epoch keeps the base buffers. */
 		void UseLatePoses();
 		/**
 		 * @brief Game half of the frame start, before Main::Draw moves the skeleton into its root's space (FUN_1414cb020). Applies
@@ -171,9 +175,12 @@ namespace DCLF
 			float farthest = 0.0f;
 		};
 		static FirstPersonPaletteStats TakeFirstPersonPaletteStats();
-		/** @brief Render thread, before Present. Waits until the last producer's signal is on the copy queue. See the .cpp for why. */
-		void WaitSignalSubmitted();
-		/** @brief Render thread, after the frame's last submission. Binds the frame's backings to it. */
+		/**
+		 * @brief Any thread, in the scatter's declaration. A late-bound buffer whose declaring batches wait for the frame wait
+		 * (LateReady::FrameWait with GraphHost::Desc::scopedFrameWait). Only the scatter declares it.
+		 */
+		std::shared_ptr<org::VersionedBuffer> FrameWaitBuffer();
+		/** @brief Render thread, after the frame's last submission. Lets the render's row views and field owners go. */
 		void EndFrame();
 		/**
 		 * @brief Render thread, after Kick. The timeline point the frame's GPU work must wait for, or 0 without a producer.
@@ -202,20 +209,22 @@ namespace DCLF
 		std::uint32_t PalettesIndex() const { return paletteIndex; }
 		/** @brief Render thread. The shading buffer's descriptor for the current frame, 0 before the first. */
 		std::uint32_t ShadingIndex() const { return shadingIndex; }
-		/** @brief Render thread. A registered pool's backing descriptor this frame, 0 when there is none. */
+		/** @brief Render thread. A registered pool's version's descriptor this frame, 0 when there is none. */
 		std::uint32_t PoolIndex(Api::FrameValuePoolId a_pool) const;
-		/** @brief Render thread. The device address of that backing, 0 for pools without one. */
+		/** @brief Render thread. The device address of that version, 0 when there is none. */
 		std::uint64_t PoolAddress(Api::FrameValuePoolId a_pool) const;
-		/** @brief Render thread. The buffer view ref shaders use for that backing. Writers must declare it with DeclarePoolWrite. */
+		/** @brief Render thread. The buffer view ref shaders use for that version. Writers must declare it with DeclarePoolWrite. */
 		RenderGraph::BufferRef PoolRef(Api::FrameValuePoolId a_pool) const;
-		/** @brief Render thread. That backing's size in bytes. */
+		/** @brief Render thread. That version's size in bytes. */
 		std::uint64_t PoolBytes(Api::FrameValuePoolId a_pool) const;
-		/** @brief Diagnostics, render thread. That backing, held by the frame until EndFrame. */
-		std::shared_ptr<const org::services::Backing> PoolBacking(Api::FrameValuePoolId a_pool) const;
-		/** @brief Render thread, once the scene's set is made. The buffers the built-in row sets are written into. */
+		/** @brief Render thread. The rows that version holds. */
+		std::uint64_t PoolRows(Api::FrameValuePoolId a_pool) const;
+		/** @brief Render thread, once the scene's set is made. The buffers the row sets and pools are written into. */
 		void SetBuffers(FrameValueBuffers a_buffers);
-		/** @brief Any thread, in a pass's declaration. Those buffers, null before the scene's set is made. */
+		/** @brief Any thread, in a pass's declaration. Those buffers, empty before the scene's set is made. */
 		FrameValueBuffers Buffers() const;
+		/** @brief Any thread. Whether the scatter writes buffer a_buffer of Buffers (every one but a GPU-written pool's). */
+		static bool Scattered(std::size_t a_buffer);
 		/** @brief The scatter pass's latch: one word per run, the header's view (0: nothing to copy). Made on first use. */
 		std::shared_ptr<const org::LatchBlock> ScatterLatch();
 		/**
@@ -223,7 +232,7 @@ namespace DCLF
 		 * opens the scatter in its run. Later commits leave theirs closed.
 		 */
 		void LatchScatter(const org::RunRef& a_run);
-		/** @brief Render thread. Whether Kick can make values now, which needs a graph host with a dedicated upload queue. */
+		/** @brief Render thread. Whether Kick can make values now, which needs a graph host with a frame wait timeline. */
 		bool Available() const;
 		/** @brief Diagnostics, render thread. Whether the frame's producer is done, optionally waiting for it. */
 		bool ProducerDone(bool a_wait = false) const;
@@ -264,6 +273,8 @@ namespace DCLF
 			// renders stopped while tickets piled up), and uploads that held a later ticket's staged rows back. Still entries dropped
 			// because their palette block was retired or placed again in another shape.
 			std::uint64_t stillRows = 0, stillBlocks = 0, staleBlocks = 0, aheadUploads = 0, heldBack = 0;
+			// Field values that waited for a pool row past the frame's version, and rows past their buffer's version, summed over uploads.
+			std::uint64_t fieldsHeld = 0, rowsPastVersion = 0;
 			// Native, the presentation blend: rows and palette blocks drawn blended (summed over uploads), entries made, discontinuities
 			// that drew a newest sample unblended, and the blend step's time.
 			std::uint64_t blendRows = 0, blendBlocks = 0, blendMade = 0, blendBreaks = 0, blendUs = 0;

@@ -120,8 +120,10 @@ namespace DCLF::Features::Fades
 
 	void RegisterRootBounds(Api::InstallContext& a_context)
 	{
+		// A bound per listed root.
 		boundsPool = a_context.RegisterFrameValuePool({ .name = "fade-root-bounds", .stride = sizeof(FadeRootBound), .kick = &BoundsKick, .sample = &BoundsSample,
-			.send = &BoundsSend });
+			.send = &BoundsSend,
+			.require = [](const Api::FrameValuePoolRequirements& a_requirements) -> std::uint64_t { return Extensions::RootListOf(a_requirements.tables).Size(); } });
 	}
 
 	std::uint32_t RootBoundsIndex()

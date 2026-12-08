@@ -150,8 +150,6 @@ namespace DCLF::Features::Fades
 			kickedRows = static_cast<std::uint32_t>(a_kick.objectSlots);
 			return { nullptr, a_kick.objectSlots };
 		}
-		void PixelRowsSample(Api::FrameValuePoolProducer&) {}
-		void PixelRowsSend(Api::FrameValuePoolProducer&) {}
 
 		void SelectPixelRowsBinding(Api::FrameBindingSelect& a_select)
 		{
@@ -164,7 +162,8 @@ namespace DCLF::Features::Fades
 			const auto& values = FrameValues::Get();
 			const std::uint64_t address = values.PoolAddress(pixelRowsPool);
 			const RenderGraph::BufferRef ref = values.PoolRef(pixelRowsPool);
-			return { address, ref, ref ? kickedRows : 0u };
+			// The version holds at least the object slots the frame's tables have, which the rows the kick saw may pass.
+			return { address, ref, ref ? static_cast<std::uint32_t>(std::min<std::uint64_t>(kickedRows, values.PoolRows(pixelRowsPool))) : 0u };
 		}
 
 		const SetupPrograms::Compute kPixelRowsProgram{ "DCLF object rows",
@@ -186,9 +185,9 @@ namespace DCLF::Features::Fades
 		pixelRowsPool = a_context.RegisterFrameValuePool({ .name = "pixel-rows", .stride = Draws::kPixelObjectRowBytes, .deviceAddress = true,
 			.unorderedAccess = true,  // without it, a buffer view ref's UAV is a null view on D3D12
 			.perRender = true,        // the render's object rows, read on the render thread
+			.gpuWritten = true,
 			.kick = &PixelRowsKick,
-			.sample = &PixelRowsSample,
-			.send = &PixelRowsSend });
+			.require = [](const Api::FrameValuePoolRequirements& a_requirements) -> std::uint64_t { return a_requirements.objectRows; } });
 		a_context.RegisterFrameBinding({ .name = "object rows SRV", .textureRegister = kPixelObjectsRegister, .select = &SelectPixelRowsBinding });
 		a_context.RegisterPass({ .key = "fades.pixel-rows", .passName = "cs.dclf.z.pixel-rows", .make = &MakePixelRows, .setup = &PixelRowsSetup,
 			.frameRows = &PixelFrameRows, .cpuPipeline = true });

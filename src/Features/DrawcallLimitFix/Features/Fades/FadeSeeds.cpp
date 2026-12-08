@@ -132,8 +132,10 @@ namespace DCLF::Features::Fades
 
 	void RegisterSeeds(Api::InstallContext& a_context)
 	{
+		// Two seed rows per listed root: a seed's row is 2 * root + odd.
 		fadeSeedsPool = a_context.RegisterFrameValuePool({ .name = "fade-seeds", .stride = sizeof(FadeRootStatic), .frameStart = &FadeSeedsFrameStart,
-			.kick = &FadeSeedsKick, .sample = &FadeSeedsSample, .send = &FadeSeedsSend });
+			.kick = &FadeSeedsKick, .sample = &FadeSeedsSample, .send = &FadeSeedsSend,
+			.require = [](const Api::FrameValuePoolRequirements& a_requirements) -> std::uint64_t { return 2ull * Extensions::RootListOf(a_requirements.tables).Size(); } });
 	}
 
 	std::uint32_t SeedsIndex()

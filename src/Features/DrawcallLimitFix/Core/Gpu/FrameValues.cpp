@@ -268,54 +268,6 @@ namespace DCLF
 		using Plan = PlacementPlan;
 		using PaletteRow = FrameValues::PaletteRow;
 
-		using FrameLeases = std::array<org::services::BackingLease, FrameValues::kBuiltInPools>;
-
-		// GPU points of the frames that bound backings, oldest first. Uploads into a reused copy wait for these.
-		using BoundPoints = std::deque<std::pair<std::uint64_t, org::GraphHost::GpuPoint>>;
-
-		// Bind a frame's backings to its last submission so none is reused before that frame completes on the GPU.
-		/**
-		 * @brief Whether a producer the frame's work waits for may wait on a_point on the GPU: each value is reached or within the last
-		 * present's sealed point. Unlike Retirement::Sealed, a seal or point still queued on the submission thread is not safe.
-		 */
-		bool SafeProducerWait(const org::GraphHost::GpuPoint& a_point)
-		{
-			if (a_point.points.empty())
-				return true;
-			const auto sealed = ::RenderGraph::Frame::Retirement::SealedGpuPoint();
-			if (!sealed.Passed() || !a_point.Passed())
-				return false;
-			for (const auto& [timeline, value] : a_point.Resolve()) {
-				if (!timeline || !*timeline || (*timeline)->GetCompletedValue() >= value)
-					continue;
-				const auto known = std::ranges::find_if(sealed.points, [&](const auto& a_entry) { return a_entry.first.get() == timeline.get(); });
-				if (known == sealed.points.end() || known->second < value)
-					return false;
-			}
-			return true;
-		}
-
-		void BindFrameLeases(std::vector<org::services::BackingLease>& a_registered, BoundPoints& a_points)
-		{
-			const auto point = ::RenderGraph::Frame::Retirement::SubmittedPoint();
-			bool bound = false;
-			const auto bind = [&](org::services::BackingLease& a_lease) {
-				if (a_lease) {
-					a_lease.Bind(point);
-					a_lease.Reset();
-					bound = true;
-				}
-			};
-			for (auto& lease : a_registered)
-				bind(lease);
-			const auto* host = RenderGraphRuntime::Get().Host();
-			if (bound && host && point && (a_points.empty() || a_points.back().first < point))
-				a_points.emplace_back(point, ::RenderGraph::Frame::Retirement::SubmittedGpuPoint());
-			const auto completed = ::RenderGraph::Frame::Retirement::Clock()->Completed();
-			while (a_points.size() > 1 && a_points[1].first <= completed)
-				a_points.pop_front();
-		}
-
 		/**
 		 * @brief Whether a_node is on a_object's parent chain: from the scene family's structure when it publishes (a miss is counted and
 		 * answers no), else read live. a_node is never dereferenced.
@@ -550,13 +502,11 @@ namespace DCLF
 			ScenePublish::SetPlacementSampler(&SampleTransformPublished);
 		}
 
-		/** @brief A registered pool and its Pool, made with the built-in ones (the features' pools are all registered at install). */
+		/** @brief A registered pool, made with the built-in ones (the features' pools are all registered at install). */
 		struct Registered
 		{
 			const Extensions::FrameValuePoolEntry* entry = nullptr;
-			Pool pool;
-			// The rows its backing must hold: a game-side pool's kicks raise it in the game half, the render reads it at its lease.
-			std::atomic<std::uint64_t> needed{ 0 };
+			Pool pool;  // counters only: the scene set holds its version
 			std::optional<std::uint64_t> sampleFloor;  // chain: the floor a game-side sample opens its build at
 		};
 
@@ -568,7 +518,6 @@ namespace DCLF
 			std::shared_ptr<const LatePoses::FramePlan> plan;
 			bool active = false;  // the kicked job writes the late twins, and UseLatePoses switches to them
 		} late;
-		BoundPoints boundPoints;
 		// The scene set's buffers, set once the set is made. Read by pass declarations on any thread.
 		mutable std::mutex setBuffersLock;
 		FrameValueBuffers setBuffers;
@@ -585,7 +534,8 @@ namespace DCLF
 			std::uint64_t serial = 0, epoch = 0;
 			bool valid = false;
 		};
-		std::array<Filled, kFrameValueBuffers> confirmed, pending;
+		// By FrameValueBuffers index: the built-in buffers, then the registered pools.
+		std::vector<Filled> confirmed, pending;
 		bool lastUploadLate = false;
 		// Chain. The shading field owners the version's rows name, confirmed like the rows.
 		std::shared_ptr<const std::vector<std::shared_ptr<const void>>> confirmedOwners, pendingOwners;
@@ -614,39 +564,22 @@ namespace DCLF
 		// Producer-owned: references follow the CPU rows. The version keeps the last confirmed upload's (confirmedOwners).
 		std::unordered_map<std::uint64_t, std::shared_ptr<const void>> fieldOwners;
 		std::vector<ShadingFieldValue> pendingFieldValues;
+		// Chain. Field values that name a pool row (Api::ShadingFieldContribution::rowsOf), by slot * kShadingRowFields + field, until
+		// the frame's version of the pool holds the row. Meanwhile the upload sends the field's earlier bytes instead (HoldFields).
+		struct HeldField
+		{
+			std::uint32_t pool = 0, row = 0;
+			std::array<float, Api::kShadingFieldValueFloats> previous{};
+			bool sent = false;  // an upload sent previous, so the value goes out again once it is released
+		};
+		std::unordered_map<std::uint64_t, HeldField> heldFields;
 
 		std::unique_ptr<Registered[]> registered;
 		std::size_t registeredCount = 0;
-		std::vector<org::services::BackingLease> registeredFrameLeases;
+		// Render thread: each pool's version's descriptor this frame.
 		std::vector<std::uint32_t> registeredIndex;
-		// Made once, on whichever thread first needs them. A pass's declaration may run on the graph host's thread.
-		std::vector<std::shared_ptr<org::VersionedBuffer>> lateBuffers;
+		// A writer pass's ref latch per pool, set by PoolRef. Made with the pools, before any declaration.
 		std::vector<std::shared_ptr<RenderGraph::RefLatch>> poolRefLatches;
-		std::once_flag lateBuffersMade;
-
-		const std::vector<std::shared_ptr<org::VersionedBuffer>>& LateBuffers()
-		{
-			std::call_once(lateBuffersMade, [this] {
-				const auto count = kBuiltInPools + Extensions::RegisteredPools().size();
-				for (std::size_t i = 0; i < count; ++i) {
-					auto standIn = org::Buffer::CreateUnmaterializedStructuredBuffer(1, 4, false);
-					standIn->SetName(fmt::format("cs.dclf.frame-values.{}.stand-in", i));
-					standIn->Materialize();
-					lateBuffers.push_back(org::VersionedBuffer::CreateLateBound(std::move(standIn), org::VersionedBuffer::LateReady::FrameWait));
-				}
-				for (std::size_t i = kBuiltInPools; i < count; ++i)
-					poolRefLatches.push_back(std::make_shared<RenderGraph::RefLatch>());
-			});
-			return lateBuffers;
-		}
-
-		/** @brief Publish a lease's backing as a row set's version. The version holds no owner, or the backing could never return to its pool. */
-		void PublishFrameVersion(std::size_t a_set, const org::services::BackingLease& a_lease)
-		{
-			const auto& buffers = LateBuffers();
-			if (a_set < buffers.size() && a_lease && a_lease->buffer)
-				buffers[a_set]->PublishLate(a_lease->buffer);
-		}
 		std::shared_ptr<const Plan> plan;
 		std::uint64_t planSerial = 0;
 		ankerl::unordered_dense::map<const void*, Plan::Item> rootViewMovers;
@@ -878,6 +811,8 @@ namespace DCLF
 			std::vector<std::pair<std::uint32_t, std::uint32_t>> movingBlocks, drawnMovingBlocks;
 		} drawn;
 		std::atomic<std::uint64_t> stillRows{ 0 }, stillBlocks{ 0 }, staleBlocks{ 0 }, aheadUploads{ 0 }, heldBack{ 0 };
+		// Uploads: field values held for a pool row past the frame's version, and rows past their version, summed over uploads.
+		std::atomic<std::uint64_t> fieldsHeld{ 0 }, rowsPastVersion{ 0 };
 		void DrawStill();
 
 		// The presentation blend (presentation-interpolation.md section 4). Native, with Motion Interpolation on. Chain owned.
@@ -995,9 +930,9 @@ namespace DCLF
 		std::vector<const void*> watchedList;
 		ankerl::unordered_dense::set<const void*> watchedPartitions;
 		std::atomic<std::uint64_t> done{ 0 };
-		// The newest producer's signal. The render thread reads it once done reaches the frame's sequence.
-		std::shared_ptr<org::TrackedUploadTicket> signal;
-		std::uint64_t presentWaitSeq = 0;
+		// The scatter's declaration of the frame wait, made on first use.
+		std::shared_ptr<org::VersionedBuffer> frameWaitBuffer;
+		std::once_flag frameWaitBufferMade;
 		std::atomic<std::uint64_t> sampledSeq{ 0 };
 		void MarkSampled(std::uint64_t a_seq) { sampledSeq.store(a_seq, std::memory_order_release); }
 
@@ -1052,17 +987,13 @@ namespace DCLF
 			FrameValueTargets targets;
 			RenderGraph::Staging header;
 			bool lastScattered = false;
-			// The GPU point registered pools' uploads wait for when a leased backing is still bound by a frame in flight. Empty means none.
-			org::GraphHost::GpuPoint writeAfter;
 			struct RegisteredPart
 			{
 				std::shared_ptr<const void> input;
-				org::services::BackingLease lease;
 				std::optional<std::uint64_t> oldestContentEpoch;
 			};
 			std::vector<RegisteredPart> registered;
 			std::shared_ptr<rhi::TimelinePtr> timeline;
-			std::shared_ptr<org::runtime::IUploadService> uploads;
 			std::vector<RootViewSample> rootViewSamples;
 			// By class index - 1.
 			std::array<Api::PaletteRowsInput, Api::kPaletteRowsClasses> paletteInputs{};
@@ -1203,13 +1134,6 @@ namespace DCLF
 		static void FrameStartRegistered(const std::shared_ptr<const FrameGlobals>& a_globals, bool a_perRender);
 		void ApplyRootViewPlans(const std::vector<std::shared_ptr<const Plan>>& a_plans);
 		void QueuePlans(std::vector<std::shared_ptr<const Plan>>& a_plans);
-		void LeaseBackings(Job& a_job);
-		void ReusedCopyPoint(std::uint64_t a_writeAfter, Job& a_job);
-		/** @brief The GPU point a reused backing bound at clock point a_writeAfter waits for (empty when it is reusable now). */
-		org::GraphHost::GpuPoint BoundGpuPoint(std::uint64_t a_writeAfter) const;
-		// Returns the GPU point the lease's copy is still bound to, or 0 if reusable now.
-		std::uint64_t LeasePool(Pool& a_pool, std::string_view a_name, std::uint32_t a_stride, org::services::BackingFlags a_flags, std::uint64_t a_needed, org::services::BackingLease& a_frameLease,
-			org::services::BackingLease& a_jobLease, std::optional<std::uint64_t>& a_oldestContentEpoch, bool a_fresh = false);
 		void MakeRegistered();
 		void KickRegistered(Job& a_job, const FrameGlobals* a_globals, bool a_perRender);
 		void SampleRootViews(const std::vector<std::shared_ptr<const Plan>>& a_plans, const SetSnapshot& a_claims, std::vector<RootViewSample>& a_out);
@@ -1253,15 +1177,19 @@ namespace DCLF
 		template <class Call>
 		void ForEachRegistered(const Job& a_job, Pools a_pools, Call&& a_call);
 		void Upload(const Job& a_job);
-		void SendRows(const org::services::BackingLease& a_lease, Pool& a_pool, std::string_view a_name, const Job& a_job, std::size_t a_count,
-			std::uint64_t a_contentEpoch, const void* a_view, Api::FrameValuePoolProducer::EmitRowsFn a_emit);
+		/** @brief The shading overrides of the held fields whose rows the job's versions lack. Releases the others. Drawn builds open. */
+		void HoldFields(const Job& a_job, std::vector<org::StreamingUploadRange>& a_overrides);
+		/** @brief A registered pool's send: Gather for a_pool's version, through the pool's emit. */
+		void GatherPool(const Job& a_job, std::size_t a_pool, std::uint64_t a_contentEpoch, const void* a_view, Api::FrameValuePoolProducer::EmitRowsFn a_emit);
+		/** @brief The oldest content a_buffer's version holds, or nullopt when it is written whole next. */
+		std::optional<std::uint64_t> HeldEpoch(const Job& a_job, std::size_t a_buffer) const;
 		/**
 		 * @brief The rows a_buffer's version lacks, as scatter pieces: changed since the confirmed upload, or every row on a new version.
 		 * Nothing past the version's units. a_overrides are sorted, disjoint ranges sent instead of the rows there.
 		 */
 		template <class T>
 		void Gather(const Job& a_job, FrameValueBuffer a_buffer, const KeptWholeArray<T>& a_rows, std::span<const org::StreamingUploadRange> a_overrides = {});
-		std::uint32_t gathered = 0;  // chain: the buffers the running upload gathered, by bit
+		std::uint64_t gathered = 0;  // chain: the buffers the running upload gathered, by bit
 		/** @brief Copies the pieces into staging and fills the job's scatter header. The gathered buffers' sends become pending. */
 		void WriteScatter(const Job& a_job);
 		/** @brief The journals' floors for the drawn arrays: the oldest content a version holds. nullopt keeps nothing. */
@@ -1358,7 +1286,7 @@ namespace DCLF
 		WaitTurn(a_job.chain);
 		// It reads only sampled rows and render-side state, never the engine.
 		// The last upload's sends are in the versions only if an epoch took its scatter. Otherwise they are sent again.
-		for (std::size_t b = 0; b < kFrameValueBuffers; ++b) {
+		for (std::size_t b = 0; b < pending.size(); ++b) {
 			if (a_job.lastScattered && pending[b].valid)
 				confirmed[b] = pending[b];
 			pending[b].valid = false;
@@ -1373,8 +1301,9 @@ namespace DCLF
 		const bool lateCounted = a_job.latePlan || lastUploadLate;
 		lastUploadLate = a_job.latePlan != nullptr;
 		drawnFloors = DrawnFloors(a_job, lateCounted);
+		// A pool's journal keeps what its version lacks. The game-side samples until the next upload open at the same floor.
 		for (std::size_t i = 0; i < a_job.registered.size(); ++i)
-			registered[i].sampleFloor = a_job.registered[i].oldestContentEpoch;
+			registered[i].sampleFloor = a_job.registered[i].oldestContentEpoch = HeldEpoch(a_job, kFrameValueBuffers + i);
 		const auto start = std::chrono::steady_clock::now();
 		try {
 			// Each upload opens its own builds of the drawn rows, so what it applies and marks is a new content epoch every version is sent.
@@ -1405,21 +1334,14 @@ namespace DCLF
 			}
 			if (a_job.latePlan)
 				BuildLateRows(a_job);
-			// Uploads into reused copies wait on the GPU, not here. Resolve waits for the submission thread to pass the point.
-			const auto resolveStart = std::chrono::steady_clock::now();
-			const auto writeAfter = a_job.writeAfter.Resolve();
-			NoteLongWait(resolveStart, "the upload's wait in its chain turn for the submission thread to pass its write-after point", a_job.seq);
-			if (!writeAfter.empty() && !a_job.uploads->QueueStreamingWait(writeAfter))
-				throw std::runtime_error("the dedicated uploader cannot wait for the frame its copies were bound to");
 			Upload(a_job);
 			uploadUs += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
 		} catch (const std::exception& e) {
 			if (failures++ == 0)
 				logger::error("[DCLF] frame values {} failed: {}; the frame draws the rows its buffers held", a_job.seq, e.what());
 		}
-		// Always signal. Every batch of the frame waits for it. A failed job's header still says nothing to copy.
-		signal = a_job.uploads ? a_job.uploads->QueueStreamingSignal(a_job.timeline, a_job.seq) : nullptr;
-		if (!signal)
+		// Always signal, from the CPU: the frame's scatters wait for it. A failed job's header still says nothing to copy.
+		if (!a_job.timeline || !*a_job.timeline || (*a_job.timeline)->HostSignal(a_job.seq) != rhi::Result::Ok)
 			::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("frame values {} could not signal the frame's wait; the GPU would wait for it forever", a_job.seq));
 		const auto total = std::exchange(pendingSampleUs, 0) +
 		                   static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
@@ -3099,6 +3021,15 @@ namespace DCLF
 			{ offsetof(BindlessShading, skinMaterial), sizeof(BindlessShading::skinMaterial) },
 			{ offsetof(BindlessShading, waterMaterial), sizeof(BindlessShading::waterMaterial) },
 		} };
+
+		/** @brief a_field's registration, or null. */
+		const Extensions::ShadingFieldEntry* FieldEntryOf(Api::ShadingRowField a_field)
+		{
+			for (const auto& entry : Extensions::ShadingFields())
+				if (entry.contribution.field == a_field)
+					return &entry;
+			return nullptr;
+		}
 		static_assert(sizeof(BindlessShading::skinPerGeometry) <= sizeof(ShadingFieldValue::value));
 	}
 
@@ -3193,6 +3124,14 @@ namespace DCLF
 			auto* fieldBytes = reinterpret_cast<std::byte*>(&out[slot]) + range.offset;
 			if (std::memcmp(fieldBytes, value.data(), range.bytes) == 0)
 				continue;
+			// A value naming a pool row keeps the bytes it replaces until a version holds the row. A newer value keeps the oldest.
+			if (const auto* entry = FieldEntryOf(field); entry && entry->contribution.rowsOf) {
+				auto [held, made] = heldFields.try_emplace(std::uint64_t(slot) * Extensions::kShadingRowFields + static_cast<std::size_t>(field));
+				if (made)
+					std::memcpy(held->second.previous.data(), fieldBytes, range.bytes);
+				held->second.pool = entry->contribution.rowsOf.index;
+				held->second.row = std::bit_cast<std::uint32_t>(value[entry->contribution.rowWord]);
+			}
 			std::memcpy(fieldBytes, value.data(), range.bytes);
 			shading.Mark(slot);
 			++wetMarked;
@@ -3231,43 +3170,44 @@ namespace DCLF
 		}
 	}
 
-	void FrameValues::Impl::SendRows(const org::services::BackingLease& a_lease, Pool& a_pool, std::string_view a_name, const Job& a_job, std::size_t a_count,
-		std::uint64_t a_contentEpoch, const void* a_view, Api::FrameValuePoolProducer::EmitRowsFn a_emit)
+	std::optional<std::uint64_t> FrameValues::Impl::HeldEpoch(const Job& a_job, std::size_t a_buffer) const
 	{
-		auto& backing = *a_lease;
-		if (a_count > backing.capacityClass)
-			throw std::runtime_error(fmt::format("its {} backing holds {} rows of {}", a_name, backing.capacityClass, a_count));
-		// One batched upload per backing. Nothing writes the rows meanwhile, so the runs can point into them.
-		auto& ranges = uploadRanges;
+		const auto& held = confirmed[a_buffer];
+		if (!held.valid || !a_job.targets[a_buffer].serial || held.serial != a_job.targets[a_buffer].serial)
+			return std::nullopt;
+		return held.epoch;
+	}
+
+	void FrameValues::Impl::GatherPool(const Job& a_job, std::size_t a_pool, std::uint64_t a_contentEpoch, const void* a_view, Api::FrameValuePoolProducer::EmitRowsFn a_emit)
+	{
+		const std::size_t b = kFrameValueBuffers + a_pool;
+		const auto& target = a_job.targets[b];
+		if (!target.ref || !target.units || !a_job.header)
+			return;
+		// A version the confirmed upload did not fill is written whole. The emit stops at the version's rows; the rest wait for a bigger one.
+		const std::uint64_t from = HeldEpoch(a_job, b).value_or(0);
+		auto& ranges = gatherRanges;
 		ranges.clear();
-		std::uint64_t sentBytes = 0;
+		auto put = [&](const void* a_data, std::size_t a_bytes, std::size_t a_offset) { ranges.push_back({ a_data, a_bytes, a_offset }); };
+		using Put = decltype(put);
+		const Api::FrameValuePoolProducer::RowSink sink{ &put, [](void* a_owner, const void* a_data, std::size_t a_bytes, std::size_t a_offset) {
+															(*static_cast<Put*>(a_owner))(a_data, a_bytes, a_offset);
+														} };
+		const Api::FrameValuePoolProducer::SendTarget sendTarget{ target.address, target.units, nullptr };
 		{
 			DCLF_ZONE("CS.DCLF.FrameValues.Send.Emit");
-			auto put = [&](const void* a_data, std::size_t a_bytes, std::size_t a_offset) {
-				ranges.push_back({ a_data, a_bytes, a_offset });
-				sentBytes += a_bytes;
-			};
-			using Put = decltype(put);
-			const Api::FrameValuePoolProducer::RowSink sink{ &put, [](void* a_owner, const void* a_data, std::size_t a_bytes, std::size_t a_offset) {
-																(*static_cast<Put*>(a_owner))(a_data, a_bytes, a_offset);
-															} };
-			const Api::FrameValuePoolProducer::SendTarget target{ backing.address, backing.capacityClass, &a_lease };
-			a_emit(a_view, backing.contentEpoch.load(std::memory_order_acquire), target, sink);
+			a_emit(a_view, from, sendTarget, sink);
 		}
-		if (!ranges.empty()) {
-			DCLF_ZONE("CS.DCLF.FrameValues.Send.Queue");
-			auto ticket = a_job.uploads->QueueTrackedStreamingUploadRanges(ranges,
-				org::WorkerOwnedDestination{ backing.buffer, org::WorkerOwnedDestination::Ownership::PooledBackingLease });
-			if (!ticket || ticket->state.load(std::memory_order_acquire) == org::TrackedUploadTicketState::Cancelled)
-				throw std::runtime_error("the dedicated uploader refused its rows");
+		auto& pool = registered[a_pool].pool;
+		for (const auto& range : ranges) {
+			scatterPieces.push_back({ static_cast<std::uint32_t>(b), range.data, range.size, range.dstOffset });
+			pool.bytes += range.size;
+			bytes += range.size;
 		}
-		const std::uint64_t sent = ranges.size();
-		backing.contentEpoch.store(a_contentEpoch, std::memory_order_release);
-		a_pool.newestContentEpoch.store(a_contentEpoch, std::memory_order_release);
-		a_pool.runs += sent;
-		a_pool.bytes += sentBytes;
-		runs += sent;
-		bytes += sentBytes;
+		pool.runs += ranges.size();
+		runs += ranges.size();
+		pending[b] = { target.serial, a_contentEpoch, false };
+		gathered |= std::uint64_t(1) << b;
 	}
 
 	// Emitted from the rows themselves. No producer writes them until the scatter's staging holds them.
@@ -3281,6 +3221,8 @@ namespace DCLF
 		// A version the confirmed upload did not fill, a new one after a growth or shrink, is written whole.
 		const auto& held = confirmed[b];
 		const std::uint64_t from = held.valid && held.serial == target.serial ? held.epoch : 0;
+		if (a_rows.Size() > target.units)
+			rowsPastVersion += a_rows.Size() - target.units;
 		auto& ranges = gatherRanges;
 		ranges.clear();
 		a_rows.Emit(from, [&](const void* a_data, std::size_t a_bytes, std::size_t a_offset) { ranges.push_back({ a_data, a_bytes, a_offset }); },
@@ -3296,7 +3238,7 @@ namespace DCLF
 		pool.runs += ranges.size();
 		runs += ranges.size();
 		pending[b] = { target.serial, a_rows.ContentEpoch(), false };
-		gathered |= 1u << b;
+		gathered |= std::uint64_t(1) << b;
 	}
 
 	std::array<std::optional<std::uint64_t>, FrameValues::kBuiltInPools> FrameValues::Impl::DrawnFloors(const Job& a_job, bool a_lateCounted) const
@@ -3353,8 +3295,8 @@ namespace DCLF
 			std::atomic_thread_fence(std::memory_order_release);
 			header->chunks = static_cast<std::uint32_t>(chunks);
 		}
-		for (std::size_t b = 0; b < kFrameValueBuffers; ++b)
-			if (gathered & (1u << b))
+		for (std::size_t b = 0; b < pending.size(); ++b)
+			if (gathered & (std::uint64_t(1) << b))
 				pending[b].valid = true;
 	}
 
@@ -4047,6 +3989,31 @@ namespace DCLF
 		lateDirtyPalettes.clear();
 	}
 
+	void FrameValues::Impl::HoldFields(const Job& a_job, std::vector<org::StreamingUploadRange>& a_overrides)
+	{
+		const std::uint64_t shadingUnits = a_job.targets[static_cast<std::size_t>(FrameValueBuffer::Shading)].units;
+		for (auto it = heldFields.begin(); it != heldFields.end();) {
+			auto& held = it->second;
+			const std::size_t b = kFrameValueBuffers + held.pool;
+			const std::uint64_t slot = it->first / Extensions::kShadingRowFields;
+			if (b < a_job.targets.size() && held.row < a_job.targets[b].units) {
+				// The version holds the row now, so the value goes out, again if an earlier upload sent the held bytes.
+				if (held.sent && slot < drawn.shading.Size())
+					drawn.shading.Mark(static_cast<std::size_t>(slot));
+				it = heldFields.erase(it);
+				continue;
+			}
+			++fieldsHeld;
+			const auto& range = kShadingFieldRanges[it->first % Extensions::kShadingRowFields];
+			if (slot < drawn.shading.Size() && slot < shadingUnits) {
+				a_overrides.push_back({ held.previous.data(), range.bytes, static_cast<std::size_t>(slot) * sizeof(BindlessShading) + range.offset });
+				held.sent = true;
+			}
+			++it;
+		}
+		std::ranges::sort(a_overrides, {}, &org::StreamingUploadRange::dstOffset);
+	}
+
 	template <class Call>
 	void FrameValues::Impl::ForEachRegistered(const Job& a_job, Pools a_pools, Call&& a_call)
 	{
@@ -4058,17 +4025,24 @@ namespace DCLF
 		const auto send = [](void* a_owner, std::size_t a_pool, std::size_t a_count, std::uint64_t a_contentEpoch, const void* a_view,
 							  Api::FrameValuePoolProducer::EmitRowsFn a_emit) {
 			auto& [impl, job] = *static_cast<Owner*>(a_owner);
-			impl.SendRows(job.registered[a_pool].lease, impl.registered[a_pool].pool, impl.registered[a_pool].entry->name, job, a_count, a_contentEpoch, a_view, a_emit);
+			if (const std::size_t b = kFrameValueBuffers + a_pool; b < job.targets.size() && a_count > job.targets[b].units)
+				impl.rowsPastVersion += a_count - job.targets[b].units;
+			impl.GatherPool(job, a_pool, a_contentEpoch, a_view, a_emit);
 		};
 		for (std::size_t i = 0; i < a_job.registered.size(); ++i) {
 			const bool perRender = registered[i].entry->perRender;
 			if ((a_pools == Pools::GameSide && perRender) || (a_pools == Pools::RenderSide && !perRender))
+				continue;
+			// A GPU-written pool has no sample or send.
+			if (registered[i].entry->gpuWritten)
 				continue;
 			const auto& part = a_job.registered[i];
 			Api::FrameValuePoolProducer producer;
 			producer.seq = a_job.seq;
 			producer.globals = a_job.globals.get();
 			producer.input = &part.input;
+			if (a_job.upload && kFrameValueBuffers + i < a_job.targets.size())
+				producer.rows = a_job.targets[kFrameValueBuffers + i].units;
 			producer.oldestContentEpoch = part.oldestContentEpoch;
 			producer.kickedSeq = a_job.upload ? &kickedSeq : &sampleKicked;
 			producer.send = send;
@@ -4123,21 +4097,24 @@ namespace DCLF
 		}
 		{
 			DCLF_ZONE("CS.DCLF.FrameValues.Send.shading");
+			auto& overrides = overrideRanges;
+			overrides.clear();
+			HoldFields(a_job, overrides);
 			auto owners = std::make_shared<ResourceOwners>();
 			owners->reserve(fieldOwners.size());
 			for (const auto& [key, owner] : fieldOwners)
 				owners->push_back(owner);
 			a_job.fieldResources->push_back(owners);
-			Gather(a_job, FrameValueBuffer::Shading, drawn.shading);
+			Gather(a_job, FrameValueBuffer::Shading, drawn.shading, overrides);
 			pendingOwners = std::move(owners);
 		}
-		WriteScatter(a_job);
 		// Tracy zone names are static, so the pool's name goes in the zone text.
 		ForEachRegistered(a_job, Pools::All, [](const Extensions::FrameValuePoolEntry& a_entry, Api::FrameValuePoolProducer& a_producer) {
 			DCLF_ZONE("CS.DCLF.FrameValues.Send.Registered");
 			ZoneText(a_entry.name.data(), a_entry.name.size());
 			a_entry.send(a_producer);
 		});
+		WriteScatter(a_job);
 	}
 
 	FrameValues::FrameValues() :
@@ -4212,114 +4189,20 @@ namespace DCLF
 			}
 	}
 
-	void FrameValues::Impl::LeaseBackings(Job& a_job)
-	{
-		// Each lease, so the ones bound to work the job may not wait for can be leased again fresh.
-		const auto leaseAll = [&](bool a_freshIfBound, std::uint64_t a_completed) {
-			std::uint64_t writeAfter = 0;
-			const auto lease = [&](Pool& a_pool, std::string_view a_name, std::uint32_t a_stride, org::services::BackingFlags a_flags, std::uint64_t a_needed,
-								   org::services::BackingLease& a_frameLease, org::services::BackingLease& a_jobLease, std::optional<std::uint64_t>& a_floor) {
-				// A second pass leases again only what the first left bound to unfinished work.
-				if (a_freshIfBound && !(a_jobLease && a_jobLease->safeAt.load(std::memory_order_acquire) > a_completed))
-					return;
-				writeAfter = std::max(writeAfter, LeasePool(a_pool, a_name, a_stride, a_flags, a_needed, a_frameLease, a_jobLease, a_floor, a_freshIfBound));
-			};
-			for (std::size_t i = 0; i < a_job.registered.size(); ++i) {
-				auto& entry = registered[i];
-				auto& part = a_job.registered[i];
-				lease(entry.pool, entry.entry->name, entry.entry->stride, { .unorderedAccess = entry.entry->unorderedAccess, .deviceAddress = entry.entry->deviceAddress },
-					entry.needed.load(std::memory_order_acquire),
-					registeredFrameLeases[i], part.lease, part.oldestContentEpoch);
-			}
-			return writeAfter;
-		};
-		const auto completed = ::RenderGraph::Frame::Retirement::Clock()->Completed();
-		std::uint64_t writeAfter = leaseAll(false, completed);
-		// The frame's own work waits for this job's signal, so the copy may wait only for work the last present sealed. A capped pool's
-		// bound backing can be bound to a point past that: a bind at the frame's start takes everything submitted so far, the frame's
-		// early epochs with it. Waiting for those deadlocks the graphics and copy queues, so such backings are leased again fresh.
-		if (writeAfter > completed && !SafeProducerWait(BoundGpuPoint(writeAfter))) {
-			if (std::uint64_t replaced = leaseAll(true, completed); replaced > completed)
-				logger::error("[DCLF] frame values {}: a fresh backing is still bound to unfinished work (clock {})", a_job.seq, replaced);
-			// Logged at the 1st, 10th, 100th... job: how often it happens is the overflow pools' memory cost.
-			static std::uint64_t freshJobs = 0;
-			if (const auto count = ++freshJobs; count == 1 || count == 10 || count == 100 || count == 1000 || count % 10000 == 0)
-				logger::info("[DCLF] frame values {}: a reused copy was bound to work the last present did not seal; it took fresh backings instead "
-							 "({} jobs so far)",
-					a_job.seq, count);
-			writeAfter = 0;
-		}
-		ReusedCopyPoint(writeAfter, a_job);
-	}
-
-	org::GraphHost::GpuPoint FrameValues::Impl::BoundGpuPoint(std::uint64_t a_writeAfter) const
-	{
-		if (a_writeAfter <= ::RenderGraph::Frame::Retirement::Clock()->Completed())
-			return {};
-		const auto at = std::ranges::find_if(boundPoints, [&](const auto& a_point) { return a_point.first >= a_writeAfter; });
-		return at != boundPoints.end() ? at->second : ::RenderGraph::Frame::Retirement::SubmittedGpuPoint();
-	}
-
-	void FrameValues::Impl::ReusedCopyPoint(std::uint64_t a_writeAfter, Job& a_job)
-	{
-		const auto writeAfter = a_writeAfter;
-		// Points rise per queue, so the latest one covers the others.
-		if (writeAfter > ::RenderGraph::Frame::Retirement::Clock()->Completed()) {
-			a_job.writeAfter = BoundGpuPoint(writeAfter);
-			reusedInFlight.fetch_add(1, std::memory_order_relaxed);
-			// Waiting for this frame's own work could hold the uploader, and the signal behind it, until the present.
-			if (static bool logged = false; !logged && !::RenderGraph::Frame::Retirement::Sealed(a_job.writeAfter)) {
-				logged = true;
-				logger::error("[DCLF] frame values {}: a reused copy's uploads wait for work the last present did not seal; the uploader may hold "
-							  "the frame's signal until the frame presents",
-					a_job.seq);
-			}
-		}
-	}
-
-	std::uint64_t FrameValues::Impl::LeasePool(Pool& a_pool, std::string_view a_name, std::uint32_t a_stride, org::services::BackingFlags a_flags, std::uint64_t a_needed, org::services::BackingLease& a_frameLease,
-		org::services::BackingLease& a_jobLease, std::optional<std::uint64_t>& a_oldestContentEpoch, bool a_fresh)
-	{
-		// Shrink only after the asks stay much smaller for a while. A fresh backing is written whole.
-		org::services::FitCapacity(a_pool.capacity, a_pool.window, std::max<std::uint64_t>(a_needed, 1), kPoolGrowth, PooledBackings::Shrink());
-		if (a_pool.backingName.empty())
-			a_pool.backingName = fmt::format("cs.dclf.frame-values.{}", a_name);
-		if (a_fresh && !a_pool.overflow)
-			a_pool.overflow = org::services::BackingPool::Create(PooledBackings::PerFrameHooks(), ::RenderGraph::Frame::Retirement::Clock(),
-				{ .name = a_pool.backingName + ".fresh", .maxPerClass = 0, .spareFree = 1, .reuseBound = false });
-		auto& from = a_fresh ? *a_pool.overflow : *a_pool.pool;
-		org::services::BackingPool::AcquireInfo info;
-		auto lease = from.Acquire({ .capacityClass = a_pool.capacity, .stride = a_stride, .flags = a_flags, .name = a_pool.backingName },
-			a_pool.newestContentEpoch.load(std::memory_order_acquire), &info);
-		if (!lease)
-			::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("the frame values' {} pool returned no backing{}", a_name, info.error.empty() ? std::string() : ": " + info.error));
-		++a_pool.acquires;
-		if (a_fresh)
-			a_pool.overflowAcquires.fetch_add(1, std::memory_order_relaxed);
-		if (info.allocated)
-			++a_pool.made;
-		// The journal keeps changes back to the oldest content either pool holds.
-		a_oldestContentEpoch = a_pool.pool->OldestContentEpoch();
-		if (a_pool.overflow)
-			if (const auto overflow = a_pool.overflow->OldestContentEpoch())
-				a_oldestContentEpoch = a_oldestContentEpoch ? std::min(*a_oldestContentEpoch, *overflow) : *overflow;
-		a_pool.floor.store(a_oldestContentEpoch.value_or(0), std::memory_order_relaxed);
-		a_frameLease = lease;
-		a_jobLease = std::move(lease);
-		return info.writeAfter;
-	}
-
 	void FrameValues::Impl::MakeRegistered()
 	{
 		const auto entries = Extensions::RegisteredPools();
 		registered = std::make_unique<Registered[]>(entries.size());
 		for (std::size_t i = 0; i < entries.size(); ++i) {
 			registered[i].entry = &entries[i];
-			registered[i].pool.pool = MakePool(entries[i].name);
+			poolRefLatches.push_back(std::make_shared<RenderGraph::RefLatch>());
 		}
-		registeredFrameLeases.resize(entries.size());
 		registeredIndex.assign(entries.size(), 0u);
 		registeredCount = entries.size();
+		confirmed.assign(kFrameValueBuffers + entries.size(), {});
+		pending.assign(kFrameValueBuffers + entries.size(), {});
+		if (confirmed.size() > 64)
+			::RenderGraph::Fatal("Drawcall Limit Fix", "more frame-value pools than the upload job's gathered mask holds");
 	}
 
 	void FrameValues::Impl::KickRegistered(Job& a_job, const FrameGlobals* a_globals, bool a_perRender)
@@ -4332,14 +4215,7 @@ namespace DCLF
 		for (std::size_t i = 0; i < count; ++i) {
 			if (registered[i].entry->perRender != a_perRender)
 				continue;
-			auto input = registered[i].entry->kick(kick);
-			a_job.registered[i].input = std::move(input.input);
-			// A game-side pool's sampling jobs may outnumber the uploads, so its backing holds the most any of them asked for.
-			auto& needed = registered[i].needed;
-			if (a_perRender)
-				needed.store(input.rows, std::memory_order_release);
-			else
-				for (auto held = needed.load(std::memory_order_relaxed); input.rows > held && !needed.compare_exchange_weak(held, input.rows, std::memory_order_acq_rel);) {}
+			a_job.registered[i].input = registered[i].entry->kick(kick).input;
 		}
 	}
 
@@ -4630,8 +4506,6 @@ namespace DCLF
 		auto& s = *impl;
 		s.kicked = false;
 		TracyCZoneN(kBind, "CS.DCLF.FV.K.BindAndRetire", true);
-		// EndFrame did not come, so bind the backings to what was submitted so far.
-		BindFrameLeases(s.registeredFrameLeases, s.boundPoints);
 		s.RetireFieldOwners();
 		// Whether an epoch took the last kick's scatter, which tells its upload's successor what the versions hold.
 		const bool lastScattered = s.scatterHeader && s.scatterTaken;
@@ -4641,17 +4515,17 @@ namespace DCLF
 		TracyCZoneEnd(kBind);
 		auto* host = RenderGraphRuntime::Get().Host();
 		auto timeline = RenderGraphRuntime::Get().FrameWaitTimeline();
-		auto uploads = host ? host->RetainUploads() : nullptr;
-		if (!host || !timeline || !uploads || !uploads->HasDedicatedStreamingQueue()) {
+		if (!host || !timeline) {
 			if (host)
 				host->SetFrameWaitValue(0);
 			// With no backing leased, no index can name a backing the pool may release. The versions are the set's.
 			s.late.plan = nullptr;
 			frameIndex = paletteIndex = shadingIndex = 0;
 			std::fill(s.registeredIndex.begin(), s.registeredIndex.end(), 0u);
+			s.targets.clear();
 			if (!s.unavailableLogged && s.seq) {
 				s.unavailableLogged = true;
-				logger::error("[DCLF] frame values unavailable ({}): DCLF's draws have no placements", !host ? "no render graph" : "no dedicated upload queue");
+				logger::error("[DCLF] frame values unavailable ({}): DCLF's draws have no placements", !host ? "no render graph" : "no frame wait timeline");
 			}
 			return false;
 		}
@@ -4681,17 +4555,18 @@ namespace DCLF
 		job.forwardRows = std::exchange(forwardRows, nullptr);
 		job.lastScattered = lastScattered;
 		// The adopted set's versions, which the frame's draws read and the job writes. Adoption came at the frame's Begin.
-		s.targets = {};
+		s.targets.assign(kFrameValueBuffers + s.registeredCount, {});
 		IndirectDraws::Get().AdoptedFrameValues(s.targets);
 		job.targets = s.targets;
 		// The scatter header: the targets now, the staging and chunk count once the job has them. Zero chunks copy nothing.
 		{
 			using namespace FrameValuesScatter;
-			auto header = ::RenderGraph::AcquireStaging("frame values scatter header", sizeof(Header));
-			Header written{};
-			for (std::size_t b = 0; b < kFrameValueBuffers; ++b)
-				written.targets[b] = s.targets[b].ref;
+			auto header = ::RenderGraph::AcquireStaging("frame values scatter header", HeaderBytes(s.targets.size()));
+			const Header written{ .targets = static_cast<std::uint32_t>(s.targets.size()) };
 			std::memcpy(header->mapped, &written, sizeof(written));
+			auto* refs = reinterpret_cast<RenderGraph::BufferRef*>(header->mapped + sizeof(Header));
+			for (std::size_t b = 0; b < s.targets.size(); ++b)
+				refs[b] = s.targets[b].ref;
 			job.fieldResources->push_back(header);
 			job.header = s.scatterHeader = std::move(header);
 		}
@@ -4699,9 +4574,7 @@ namespace DCLF
 		TracyCZoneN(kReg, "CS.DCLF.FV.K.KickRegistered", true);
 		s.KickRegistered(job, a_globals.get(), true);
 		TracyCZoneEnd(kReg);
-		TracyCZoneN(kLease, "CS.DCLF.FV.K.LeaseBackings", true);
-		// The floor, the oldest content in circulation, is what the journals keep.
-		s.LeaseBackings(job);
+		TracyCZoneN(kLease, "CS.DCLF.FV.K.LatePoses", true);
 		// The late twins are always in the set. A frame with a plan writes them and draws from them after the depth commit.
 		s.late.active = s.late.plan && s.targets[static_cast<std::size_t>(FrameValueBuffer::PlacementsLate)].srvIndex &&
 		                s.targets[static_cast<std::size_t>(FrameValueBuffer::PalettesLate)].srvIndex;
@@ -4709,15 +4582,12 @@ namespace DCLF
 		s.late.plan = nullptr;
 		TracyCZoneEnd(kLease);
 		job.timeline = std::move(timeline);
-		job.uploads = std::move(uploads);
 		DCLF_ZONE("CS.DCLF.FV.K.Dispatch");
 		frameIndex = s.targets[static_cast<std::size_t>(FrameValueBuffer::Placements)].srvIndex;
 		paletteIndex = s.targets[static_cast<std::size_t>(FrameValueBuffer::Palettes)].srvIndex;
 		shadingIndex = s.targets[static_cast<std::size_t>(FrameValueBuffer::Shading)].srvIndex;
 		for (std::size_t i = 0; i < s.registeredIndex.size(); ++i)
-			s.registeredIndex[i] = s.registeredFrameLeases[i]->srvIndex;
-		for (std::size_t i = 0; i < s.registeredFrameLeases.size(); ++i)
-			s.PublishFrameVersion(kBuiltInPools + i, s.registeredFrameLeases[i]);
+			s.registeredIndex[i] = s.targets[kFrameValueBuffers + i].srvIndex;
 		// Batches submitted from here wait for the frame's values. The upload job always signals.
 		host->SetFrameWaitValue(seq);
 		s.kicked = true;
@@ -4726,8 +4596,6 @@ namespace DCLF
 						 upload->chain = a_chain;
 						 if (!::RenderGraph::Frame::SharedExecutor().DispatchFrameCritical(SceneScheduler::Scope(), "frame values", [&s, upload](const auto&) {
 								 s.RunUpload(*upload);
-								 for (auto& part : upload->registered)
-									 part.lease = org::services::BackingLease{};
 							 }))
 							 ::RenderGraph::Fatal("Drawcall Limit Fix", "the frame values' producer was refused by DCLF's executor");
 					 } });
@@ -4786,29 +4654,27 @@ namespace DCLF
 
 	void FrameValues::DeclarePoolWrite(org::RenderPassBuilder& a_builder, Api::FrameValuePoolId a_pool, std::uint32_t a_sets, RenderGraph::DeclaredRefs& a_out)
 	{
-		const auto& buffers = impl->LateBuffers();
-		const std::size_t set = a_pool ? kBuiltInPools + a_pool.index : ~std::size_t(0);
+		const auto buffers = Buffers();
+		const std::size_t set = a_pool ? kFrameValueBuffers + a_pool.index : ~std::size_t(0);
 		// A pass declares a buffer for one access, so the written pool is not also declared read.
 		DeclareReadsExcept(a_builder, a_sets, set);
-		if (set >= buffers.size())
+		if (set >= buffers.size() || !buffers[set] || a_pool.index >= impl->poolRefLatches.size())
 			return;
-		RenderGraph::DeclareLateRef(a_builder, buffers[set], RenderGraph::RefAccess::Write, fmt::format("frame value pool {}", a_pool.index),
+		RenderGraph::DeclareRef(a_builder, *buffers[set], RenderGraph::RefAccess::Write, fmt::format("frame value pool {}", a_pool.index),
 			impl->poolRefLatches[a_pool.index], a_out);
 	}
 
 	void FrameValues::DeclareReadsExcept(org::RenderPassBuilder& a_builder, std::uint32_t a_sets, std::size_t a_skip)
 	{
-		const auto& buffers = impl->LateBuffers();
-		const auto declare = [&](std::size_t a_set) {
-			if (a_set < buffers.size() && a_set != a_skip)
-				a_builder.ShaderResource(*buffers[a_set]);
-		};
-		// The built-in row sets are the scene set's buffers, with the late twins a pass may read after the depth commit.
+		// The scene set's buffers, with the late twins a pass may read after the depth commit.
 		const auto set = Buffers();
-		const auto declareSet = [&](FrameValueBuffer a_buffer) {
-			if (const auto& buffer = set[static_cast<std::size_t>(a_buffer)])
-				a_builder.ShaderResource(*buffer);
+		if (set.empty())
+			return;
+		const auto declare = [&](std::size_t a_set) {
+			if (a_set < set.size() && a_set != a_skip && set[a_set])
+				a_builder.ShaderResource(*set[a_set]);
 		};
+		const auto declareSet = [&](FrameValueBuffer a_buffer) { declare(static_cast<std::size_t>(a_buffer)); };
 		if (a_sets & kReadPlacements) {
 			declareSet(FrameValueBuffer::Placements);
 			declareSet(FrameValueBuffer::PlacementsLate);
@@ -4820,7 +4686,7 @@ namespace DCLF
 		if (a_sets & kReadShading)
 			declareSet(FrameValueBuffer::Shading);
 		if (a_sets & kReadPools)
-			for (std::size_t i = kBuiltInPools; i < buffers.size(); ++i)
+			for (std::size_t i = kFrameValueBuffers; i < set.size(); ++i)
 				declare(i);
 	}
 
@@ -4834,60 +4700,21 @@ namespace DCLF
 		return { (*timeline)->GetHandle(), value };
 	}
 
-	namespace
-	{
-		/** @brief Blocks until a_ticket has left the upload queue. */
-		void WaitTicketLeftQueue(org::TrackedUploadTicket& a_ticket)
-		{
-			const auto pending = [&] {
-				const auto state = a_ticket.state.load(std::memory_order_acquire);
-				return state == org::TrackedUploadTicketState::Queued || state == org::TrackedUploadTicketState::Claimed;
-			};
-			if (!pending())
-				return;
-			auto changes = std::make_shared<std::atomic<std::uint32_t>>(0u);
-			a_ticket.SetChangeCallback([changes] {
-				changes->fetch_add(1, std::memory_order_release);
-				changes->notify_all();
-			});
-			for (auto seen = changes->load(std::memory_order_acquire); pending(); seen = changes->load(std::memory_order_acquire))
-				changes->wait(seen, std::memory_order_acquire);
-		}
-	}
-
-	void FrameValues::WaitSignalSubmitted()
+	std::shared_ptr<org::VersionedBuffer> FrameValues::FrameWaitBuffer()
 	{
 		auto& s = *impl;
-		if (!s.kicked)
-			return;
-		// The copy queue signal must be submitted before the present. A present can block on the frame's GPU work while holding the
-		// submission lock the upload queue needs, and that work waits for the signal.
-		{
-			DCLF_ZONE("CS.DCLF.FrameValues.SignalSubmitted");
-			for (auto done = s.done.load(std::memory_order_acquire); done < s.seq; done = s.done.load(std::memory_order_acquire))
-				s.done.wait(done, std::memory_order_acquire);
-			const auto ticket = s.signal;
-			if (!ticket || s.presentWaitSeq == s.seq)
-				return;
-			const auto state = ticket->state.load(std::memory_order_acquire);
-			if (state != org::TrackedUploadTicketState::Queued && state != org::TrackedUploadTicketState::Claimed)
-				return;
-			// With a queued native present, the submission thread waits for the signal before presenting. The copy batch only waits for
-			// sealed points, which are already queued, so it cannot need the present.
-			const bool queuedPresent = RenderGraph::Engine::Native::Active() && RenderGraphRuntime::Get().QueuesPresent() &&
-			                           !globals::features::upscaling.IsFrameGenerationActive() && !LoadHold::PresentsHeld();
-			if (queuedPresent) {
-				s.presentWaitSeq = s.seq;
-				RenderGraphRuntime::Get().WaitBeforePresent([ticket] {
-					DCLF_ZONE("CS.DCLF.FrameValues.PresentWaitsSignal");
-					WaitTicketLeftQueue(*ticket);
-				});
-				return;
-			}
-			// The copy batch may wait for graph work still in DXVK's stream. Flush it first or the wait never ends.
-			RenderGraphRuntime::Get().FlushPendingStreamWork();
-			WaitTicketLeftQueue(*ticket);
-		}
+		std::call_once(s.frameWaitBufferMade, [&s] {
+			const auto make = [](const char* a_name) {
+				auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(1, 4, false);
+				buffer->SetName(a_name);
+				buffer->Materialize();
+				return buffer;
+			};
+			// The stand-in is what declarations resolve to. The one version it ever has is never read.
+			s.frameWaitBuffer = org::VersionedBuffer::CreateLateBound(make("cs.dclf.frame-values.wait.stand-in"), org::VersionedBuffer::LateReady::FrameWait);
+			(void)s.frameWaitBuffer->PublishLate(make("cs.dclf.frame-values.wait"));
+		});
+		return s.frameWaitBuffer;
 	}
 
 	void FrameValues::EndFrame()
@@ -4895,7 +4722,6 @@ namespace DCLF
 		auto& s = *impl;
 		if (!s.kicked)
 			return;
-		WaitSignalSubmitted();
 		s.kicked = false;
 		// The render is done reading its rows. A job still running keeps them; the next one replaces them after the next Kick.
 		if (s.done.load(std::memory_order_acquire) >= s.seq) {
@@ -4904,7 +4730,6 @@ namespace DCLF
 			s.renderShading.reset();
 			s.renderNewest.reset();
 		}
-		BindFrameLeases(s.registeredFrameLeases, s.boundPoints);
 		s.RetireFieldOwners();
 	}
 
@@ -5025,6 +4850,8 @@ namespace DCLF
 		c.staleBlocks = s.staleBlocks.exchange(0);
 		c.aheadUploads = s.aheadUploads.exchange(0);
 		c.heldBack = s.heldBack.exchange(0);
+		c.fieldsHeld = s.fieldsHeld.exchange(0);
+		c.rowsPastVersion = s.rowsPastVersion.exchange(0);
 		c.blendRows = s.blendRows.exchange(0);
 		c.blendBlocks = s.blendBlocks.exchange(0);
 		c.blendMade = s.blendMade.exchange(0);
@@ -5039,45 +4866,54 @@ namespace DCLF
 		return a_pool.index < indices.size() ? indices[a_pool.index] : 0u;
 	}
 
+	namespace
+	{
+		/** @brief The kicked frame's version of a_pool. Kick sets the targets before it kicks the pools, which may read them. */
+		const FrameValueTarget* PoolTarget(const FrameValueTargets& a_targets, Api::FrameValuePoolId a_pool)
+		{
+			const std::size_t b = kFrameValueBuffers + a_pool.index;
+			return a_pool && b < a_targets.size() && a_targets[b].ref ? &a_targets[b] : nullptr;
+		}
+	}
+
 	std::uint64_t FrameValues::PoolAddress(Api::FrameValuePoolId a_pool) const
 	{
-		const auto backing = PoolBacking(a_pool);
-		return backing ? backing->address : 0;
+		const auto* target = PoolTarget(impl->targets, a_pool);
+		return target ? target->address : 0;
 	}
 
 	RenderGraph::BufferRef FrameValues::PoolRef(Api::FrameValuePoolId a_pool) const
 	{
-		const auto backing = PoolBacking(a_pool);
-		auto* host = RenderGraphRuntime::Get().Host();
-		if (!backing || !backing->buffer || !host)
+		const auto* target = PoolTarget(impl->targets, a_pool);
+		if (!target)
 			return {};
-		// Not a raw ref, so the graph tracks the pool's writers and readers.
-		const RenderGraph::BufferRef ref = RenderGraph::MakeBufferRef(host->Device(), backing->buffer->GetAPIResource().GetHandle(), 0, std::source_location::current());
-		(void)impl->LateBuffers();  // makes the latches
+		// The writer's declaration checks this ref against the version it bound.
 		if (a_pool.index < impl->poolRefLatches.size())
-			impl->poolRefLatches[a_pool.index]->Set(ref);
-		return ref;
+			impl->poolRefLatches[a_pool.index]->Set(target->ref);
+		return target->ref;
 	}
 
 	std::uint64_t FrameValues::PoolBytes(Api::FrameValuePoolId a_pool) const
 	{
-		const auto backing = PoolBacking(a_pool);
-		return backing ? backing->byteCapacity : 0;
+		const auto* target = PoolTarget(impl->targets, a_pool);
+		return target ? target->bytes : 0;
 	}
 
-	std::shared_ptr<const org::services::Backing> FrameValues::PoolBacking(Api::FrameValuePoolId a_pool) const
+	std::uint64_t FrameValues::PoolRows(Api::FrameValuePoolId a_pool) const
 	{
-		const auto& s = *impl;
-		if (!s.kicked || a_pool.index >= s.registeredFrameLeases.size())
-			return nullptr;
-		return s.registeredFrameLeases[a_pool.index].Get();
+		const auto* target = PoolTarget(impl->targets, a_pool);
+		return target ? target->units : 0;
+	}
+
+	bool FrameValues::Scattered(std::size_t a_buffer)
+	{
+		const auto pools = Extensions::RegisteredPools();
+		return a_buffer < kFrameValueBuffers || (a_buffer - kFrameValueBuffers < pools.size() && !pools[a_buffer - kFrameValueBuffers].gpuWritten);
 	}
 
 	bool FrameValues::Available() const
 	{
-		auto* host = RenderGraphRuntime::Get().Host();
-		auto uploads = host ? host->RetainUploads() : nullptr;
-		return host && RenderGraphRuntime::Get().FrameWaitTimeline() && uploads && uploads->HasDedicatedStreamingQueue();
+		return RenderGraphRuntime::Get().Host() && RenderGraphRuntime::Get().FrameWaitTimeline();
 	}
 
 	std::vector<FrameValues::PoolStats> FrameValues::TakePoolStats()

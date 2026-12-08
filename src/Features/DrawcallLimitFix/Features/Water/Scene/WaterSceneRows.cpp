@@ -193,7 +193,12 @@ namespace DCLF::Features::Water::WaterScene
 		{
 			Draws::Versioned rows;
 			org::services::FilledContents<> filled;  // WaterRows::contentEpoch of the version last uploaded
+			// The frame row (WaterFrameRow), one version that never grows. The depth commit latches it, so each run reads its own.
+			Draws::Versioned frame;
 		};
+
+		/** @brief Render thread, in a depth commit. The frame row the run's water draws read. Defined with the frame inputs below. */
+		WaterFrameRow CurrentFrameRow();
 
 		const WaterRows* AdoptedRowsOf(const SceneTables& a_tables) { return a_tables.families.Columns<WaterRows>(rowFamily); }
 
@@ -203,13 +208,24 @@ namespace DCLF::Features::Water::WaterScene
 			const std::uint32_t rows = a_setup.smallStart ? 4u : kInitialWaterRows;
 			scene->rows = Draws::MakeVersioned(a_setup.StructuredBuffer(rows, sizeof(WaterObjectRow), "cs.dclf.water-rows"),
 				{ .extent = { 0, sizeof(WaterObjectRow), sizeof(WaterObjectRow) } });
+			scene->frame = Draws::MakeVersioned(a_setup.StructuredBuffer(1, sizeof(WaterFrameRow), "cs.dclf.water-frame"),
+				{ .extent = { 0, sizeof(WaterFrameRow), sizeof(WaterFrameRow) } });
 			return scene;
 		}
 
 		void RegisterRowsGraph(const Api::SceneResourcesGraph& a_graph)
 		{
-			if (const auto& scene = a_graph.State<WaterRowsScene>(); scene.rows)
+			const auto& scene = a_graph.State<WaterRowsScene>();
+			if (scene.rows)
 				Draws::Register(a_graph.graph, org::ResourceIdentifier("cs.dclf.water-rows"), scene.rows);
+			if (scene.frame)
+				Draws::Register(a_graph.graph, org::ResourceIdentifier("cs.dclf.water-frame"), scene.frame);
+		}
+
+		void LatchedFrame(Api::SceneResourcesLatch& a_latch)
+		{
+			if (const auto& scene = a_latch.State<WaterRowsScene>(); scene.frame)
+				a_latch.Latch(scene.frame, sizeof(WaterFrameRow));
 		}
 
 		void RequireRows(const Api::SceneResourcesRequirements& a_requirements)
@@ -233,6 +249,10 @@ namespace DCLF::Features::Water::WaterScene
 		void CommitRows(const Api::CommitContext& a_commit)
 		{
 			auto* scene = RowsSceneOf(a_commit.scene);
+			if (scene && scene->frame && a_commit.kind == Api::CommitKind::Depth && a_commit.latched) {
+				const WaterFrameRow frame = CurrentFrameRow();
+				(*a_commit.latched)(scene->frame, &frame, sizeof(frame), 0);
+			}
 			const auto* rows = AdoptedRowsOf(a_commit.tables);
 			if (!scene || !scene->rows || !rows)
 				return;
@@ -397,7 +417,7 @@ namespace DCLF::Features::Water::WaterScene
 				ResolveSlot(state, a_capture, state.members[i]);
 		}
 
-		Api::FrameValuePoolId materialPool, framePool;  // install
+		Api::FrameValuePoolId materialPool;  // install
 
 		struct MaterialTableInput
 		{
@@ -421,7 +441,6 @@ namespace DCLF::Features::Water::WaterScene
 
 		// The producers run one at a time in frame order.
 		KeptWholeArray<WaterMaterialRow> producedMaterials;
-		KeptWholeArray<WaterFrameRow> producedFrame;
 
 		// A longer gap between two kicks (a load, a long pause) gives no scroll rate: the render then draws the capture's scroll.
 		constexpr double kMaxScrollGap = 0.5;
@@ -451,11 +470,15 @@ namespace DCLF::Features::Water::WaterScene
 		 * TESWaterSystem::Update (SWF_HOOK_WATER_NORMALS_UPDATE), on the main thread, which runs the kick too: the kick is the
 		 * material's write point. CaptureMaterials has just resolved each row's material through its kept geometry's property.
 		 */
+		// Game half: the material rows made so far, posted to the revisions on the render thread. The rows only grow.
+		std::atomic<std::uint32_t> materialRows{ 0 };
+
 		Api::FrameValueInput KickMaterials(const Api::FrameValuePoolKick&)
 		{
 			const Engine::LiveReads::HookScope hook;
 			auto& state = Pool();
 			const auto count = static_cast<std::uint32_t>(state.rows.size());
+			materialRows.store(count, std::memory_order_release);
 			auto input = std::make_shared<MaterialTableInput>();
 			input->count = count;
 			if (state.haveFrame)
@@ -543,43 +566,24 @@ namespace DCLF::Features::Water::WaterScene
 		}
 
 		/**
-		 * @brief Native: each render's upload, on the render thread. Guest: the game half, with the material rows' inputs.
-		 * Natively the scroll is taken at the render's game time (PresentationClock::Frame::gameTime), which lies between the ticket's
-		 * previous capture and its own, so the material rows' scroll rate times the gap lerps the last two captures' scrolls.
+		 * @brief Native: from the frame camera's capture, at the render's game time (PresentationClock::Frame::gameTime), which lies
+		 * between the ticket's previous capture and its own, so the material rows' scroll rate times the gap lerps the last two
+		 * captures' scrolls. Guest: from the frame state the material capture took.
 		 */
-		Api::FrameValueInput KickFrame(const Api::FrameValuePoolKick&)
+		WaterFrameRow CurrentFrameRow()
 		{
 			if (Snapshot::FrameCamera::Owned()) {
 				const double toPresent = Snapshot::PresentationClock::Current().gameTime - FrameGlobals::Current().gameTime;
-				return { std::make_shared<const WaterFrameRow>(FrameRowOf(Port::CaptureFrame(nullptr), static_cast<float>(std::clamp(toPresent, -kMaxScrollGap, 0.0)))), 1 };
+				return FrameRowOf(Port::CaptureFrame(nullptr), static_cast<float>(std::clamp(toPresent, -kMaxScrollGap, 0.0)));
 			}
 			const auto& state = Pool();
-			return { std::make_shared<const WaterFrameRow>(state.haveFrame ? FrameRowOf(state.frame, 0.0f) : WaterFrameRow{}), 1 };
-		}
-
-		void SampleFrame(Api::FrameValuePoolProducer& a_producer)
-		{
-			a_producer.BeginBuild(producedFrame);
-			auto& rows = producedFrame.Mutable();
-			if (rows.empty()) {
-				rows.resize(1, WaterFrameRow{});
-				producedFrame.MarkRange(0, 1);
-			}
-			if (const auto* input = a_producer.Input<WaterFrameRow>(); input && std::memcmp(&rows[0], input, sizeof(WaterFrameRow)) != 0) {
-				rows[0] = *input;
-				producedFrame.Mark(0);
-			}
-		}
-
-		void SendFrame(Api::FrameValuePoolProducer& a_producer)
-		{
-			a_producer.Send(producedFrame);
+			return state.haveFrame ? FrameRowOf(state.frame, 0.0f) : WaterFrameRow{};
 		}
 
 		void SelectFrame(Api::FrameBindingSelect& a_select)
 		{
-			if (a_select.renderThread)
-				a_select.index = FrameValues::Get().PoolIndex(framePool);
+			if (const auto* scene = RowsSceneOf(a_select.scene); scene && scene->frame)
+				a_select.buffer = &scene->frame;
 		}
 	}
 
@@ -594,15 +598,17 @@ namespace DCLF::Features::Water::WaterScene
 		rowFamily = a_context.RegisterTableFamily({ .name = "water rows", .make = &MakeRows, .assign = &AssignRows, .same = &SameRows, .clear = &ClearRows,
 			.recycle = &RecycleRow, .recordWord = kWaterRecordWord, .rows = &RowCount });
 		component = a_context.RegisterCoordinatorComponent({ .name = "water-rows", .make = &MakeRowsComponent, .residency = { .resident = &ListWater, .left = &UnlistWater } });
-		rowsScene = a_context.RegisterSceneResources({ .name = "water-rows", .setup = &SetupRowsScene, .registerGraph = &RegisterRowsGraph, .require = &RequireRows, .fit = &FitRows });
+		rowsScene = a_context.RegisterSceneResources(
+			{ .name = "water-rows", .setup = &SetupRowsScene, .registerGraph = &RegisterRowsGraph, .require = &RequireRows, .fit = &FitRows, .latched = &LatchedFrame });
 		a_context.RegisterCommitHook({ .name = "water-rows", .commit = &CommitRows });
 		a_context.RegisterFrameBinding({ .name = "water object rows SRV", .textureRegister = Indirect::kObjectRowsRegister, .select = &SelectRows });
-		framePool = a_context.RegisterFrameValuePool(
-			{ .name = "water-frame", .stride = sizeof(WaterFrameRow), .perRender = Snapshot::FrameCamera::Owned(), .kick = &KickFrame, .sample = &SampleFrame, .send = &SendFrame });
 		materialPool = a_context.RegisterFrameValuePool(
-			{ .name = "water-materials", .stride = sizeof(WaterMaterialRow), .kick = &KickMaterials, .sample = &SampleMaterials, .send = &SendMaterials });
+			{ .name = "water-materials", .stride = sizeof(WaterMaterialRow), .kick = &KickMaterials, .sample = &SampleMaterials, .send = &SendMaterials,
+				.require = [](const Api::FrameValuePoolRequirements& a_requirements) -> std::uint64_t { return a_requirements.posted; },
+				.postRows = [] { return materialRows.load(std::memory_order_acquire); } });
 		a_context.RegisterFrameBinding({ .name = "water frame row SRV", .textureRegister = kFrameRowRegister, .select = &SelectFrame });
 		a_context.RegisterFrameBinding({ .name = "water materials SRV", .textureRegister = kMaterialPoolRegister, .select = &SelectMaterials });
-		a_context.RegisterShadingField({ .name = "water material", .field = Api::ShadingRowField::WaterMaterial, .capture = &CaptureMaterials });
+		a_context.RegisterShadingField(
+			{ .name = "water material", .field = Api::ShadingRowField::WaterMaterial, .capture = &CaptureMaterials, .rowsOf = materialPool, .rowWord = 0 });
 	}
 }

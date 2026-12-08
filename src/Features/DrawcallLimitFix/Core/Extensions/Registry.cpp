@@ -525,10 +525,11 @@ namespace DCLF::Extensions
 
 			Api::FrameValuePoolId RegisterFrameValuePool(const Api::FrameValuePool& a_pool) override
 			{
-				if (a_pool.name.empty() || !a_pool.stride || !a_pool.kick || !a_pool.sample || !a_pool.send)
+				// A GPU-written pool has no sample or send. Every pool says how many rows its version holds.
+				if (a_pool.name.empty() || !a_pool.stride || !a_pool.kick || !a_pool.require || (!a_pool.gpuWritten && (!a_pool.sample || !a_pool.send)))
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered an incomplete frame-value pool", feature));
-				lists.pools.push_back(
-					{ std::string(a_pool.name), a_pool.stride, a_pool.deviceAddress, a_pool.unorderedAccess, a_pool.perRender, a_pool.frameStart, a_pool.kick, a_pool.sample, a_pool.send });
+				lists.pools.push_back({ std::string(a_pool.name), a_pool.stride, a_pool.perRender, a_pool.gpuWritten, a_pool.frameStart, a_pool.kick, a_pool.sample,
+					a_pool.send, a_pool.require, a_pool.postRows });
 				return { static_cast<std::uint32_t>(lists.pools.size() - 1) };
 			}
 
@@ -1063,7 +1064,8 @@ namespace DCLF::Extensions
 			Api::ShadingFieldId RegisterShadingField(const Api::ShadingFieldContribution& a_field) override
 			{
 				if (a_field.field >= Api::ShadingRowField::Count || a_field.name.empty() || !a_field.capture ||
-					(a_field.members != Api::EntryClass::None && !a_field.membership) || a_field.members >= Api::EntryClass::Count)
+					(a_field.members != Api::EntryClass::None && !a_field.membership) || a_field.members >= Api::EntryClass::Count ||
+					a_field.rowWord >= Api::kShadingFieldValueFloats || (a_field.rowsOf && a_field.rowsOf.index >= lists.pools.size()))
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered an incomplete shading field", feature));
 				if (std::exchange(lists.shadingFieldTaken[static_cast<std::size_t>(a_field.field)], true))
 					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} contributes shading field {} ({}), which another registration has", feature,

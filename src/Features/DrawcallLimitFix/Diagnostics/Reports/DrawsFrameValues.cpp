@@ -31,6 +31,9 @@ namespace DCLF::Reports
 		if (c.stillRows || c.stillBlocks || c.staleBlocks || c.aheadUploads || c.heldBack)
 			line += fmt::format("; {} rows and {} palette blocks drawn still (repeats), {} still entries of retired blocks dropped, {} uploads sent a later ticket's rows, {} held a later ticket's back",
 				c.stillRows, c.stillBlocks, c.staleBlocks, c.aheadUploads, c.heldBack);
+		// Growth: rows waiting for a bigger version of their buffer, and shading field values waiting for a pool row.
+		if (c.rowsPastVersion || c.fieldsHeld)
+			line += fmt::format("; held back past the versions: {} rows, {} field values (summed over uploads)", c.rowsPastVersion, c.fieldsHeld);
 		if (c.blendRows || c.blendBlocks || c.blendMade)
 			line += fmt::format("; presentation blend: {:.1f} rows and {:.1f} palette blocks a frame, {} entries made, {} discontinuities, {:.0f} us a frame",
 				c.blendRows / n, c.blendBlocks / n, c.blendMade, c.blendBreaks, c.blendUs / n);

@@ -35,8 +35,23 @@ namespace DCLF::Features::TextureTransforms
 		Api::FrameValuePoolId pool;
 		Api::FrameValuePoolId copyPool;
 		bool copyAvailable = false;
-		// The animated rows the kicked frame's copy holds: its list's, which TextureTransformsCS copies. The backing can be larger.
+		// The animated rows the kicked frame's copy holds: its list's, which TextureTransformsCS copies. The version can be larger.
 		std::uint64_t copyRows = 0;
+		// Render thread: the installed list's rows in each pool, posted to the revisions. The list is built after its set seals, so
+		// the set grows for it a revision later; until then the frame's versions may be too small for it (ListFits).
+		std::uint32_t TransformRows(const TextureTransformList* a_list)
+		{
+			return static_cast<std::uint32_t>((a_list ? a_list->entries.size() + a_list->animatedSlots.size() : 0u) + 1u);
+		}
+		std::uint32_t AnimatedRows(const TextureTransformList* a_list) { return static_cast<std::uint32_t>(a_list ? a_list->animatedSlots.size() : 0u); }
+		/**
+		 * @brief Whether a_list fits versions of a_rows and a_copyRows rows. TextureTransformsCS trusts the header's counts and the draws
+		 * the animated rows' count, so a list that does not fit patches nothing: the draws read their installed rows until the set grows.
+		 */
+		bool ListFits(const TextureTransformList* a_list, std::uint64_t a_rows, std::uint64_t a_copyRows)
+		{
+			return TransformRows(a_list) <= a_rows && AnimatedRows(a_list) <= a_copyRows;
+		}
 
 		/** @brief An entry's read: its material and which values it reads. */
 		struct ValueKey
@@ -177,32 +192,32 @@ namespace DCLF::Features::TextureTransforms
 			std::shared_ptr<const TextureTransformList> list;
 			Snapshot::PresentationClock::Frame present;
 			bool blend = false;
+			bool fits = false;  // ListFits for the frame's versions
 		};
 
 		/** @brief Render thread, with each upload: the list the render's payload installed. */
 		Api::FrameValueInput Kick(const Api::FrameValuePoolKick&)
 		{
 			DCLF_ZONE("CS.DCLF.FV.Kick.TextureTransforms");
-			const std::uint64_t rows = (installed ? installed->entries.size() + installed->animatedSlots.size() : 0u) + 1u;
 			auto input = std::make_shared<KickInput>();
 			input->list = installed;
+			// The frame's versions are adopted before Kick, so the upload's sample sees the same ones.
+			input->fits = ListFits(installed.get(), FrameValues::Get().PoolRows(pool), FrameValues::Get().PoolRows(copyPool));
 			// The render's presentation clocks begin at the frame camera's take.
 			if (Snapshot::PresentationClock::Available() && Snapshot::FrameCamera::Owned()) {
 				(void)Snapshot::FrameCamera::View();
 				input->present = Snapshot::PresentationClock::Current();
 				input->blend = input->present.active;
 			}
-			return { std::shared_ptr<const void>(std::move(input)), rows };
+			return { std::shared_ptr<const void>(std::move(input)) };
 		}
 
 		// Nothing is sampled or sent. TextureTransformsCS writes every row the render's draws point at before any of them reads it.
 		Api::FrameValueInput KickCopy(const Api::FrameValuePoolKick&)
 		{
-			copyRows = installed ? installed->animatedSlots.size() : 0u;
-			return { installed, copyRows };
+			copyRows = ListFits(installed.get(), FrameValues::Get().PoolRows(pool), FrameValues::Get().PoolRows(copyPool)) ? AnimatedRows(installed.get()) : 0u;
+			return { installed };
 		}
-		void SampleCopy(Api::FrameValuePoolProducer&) {}
-		void SendCopy(Api::FrameValuePoolProducer&) {}
 
 		/** @brief The render's upload: its list's rows from the game half's newest values. Reads no engine memory. */
 		void Sample(Api::FrameValuePoolProducer& a_producer)
@@ -211,7 +226,7 @@ namespace DCLF::Features::TextureTransforms
 			a_producer.BeginBuild(transforms);
 			auto& out = transforms.Mutable();
 			const auto* input = a_producer.Input<KickInput>();
-			const auto* list = input ? input->list.get() : nullptr;
+			const auto* list = input && input->fits ? input->list.get() : nullptr;
 			const std::size_t count = list ? list->entries.size() : 0;
 			const std::size_t animated = list ? list->animatedSlots.size() : 0;
 			if (out.size() < count + animated + 1) {
@@ -333,15 +348,16 @@ namespace DCLF::Features::TextureTransforms
 			.frameStart = &FrameStart,
 			.kick = &Kick,
 			.sample = &Sample,
-			.send = &Send });
+			.send = &Send,
+			.require = [](const Api::FrameValuePoolRequirements& a_requirements) -> std::uint64_t { return a_requirements.posted; },
+			.postRows = [] { return TransformRows(installed.get()); } });
 		copyPool = a_context.RegisterFrameValuePool({ .name = "animated-material-rows",
 			.stride = kMaterialRowBytes,
-			.deviceAddress = true,
-			.unorderedAccess = true,
 			.perRender = true,
+			.gpuWritten = true,
 			.kick = &KickCopy,
-			.sample = &SampleCopy,
-			.send = &SendCopy });
+			.require = [](const Api::FrameValuePoolRequirements& a_requirements) -> std::uint64_t { return a_requirements.posted; },
+			.postRows = [] { return AnimatedRows(installed.get()); } });
 	}
 
 	// Installs the main material rows that carry TexcoordOffset, before Kick. Render thread.
@@ -369,8 +385,8 @@ namespace DCLF::Features::TextureTransforms
 		if (!copyAvailable || !RowsIndex())
 			return {};
 		const auto& values = FrameValues::Get();
-		// The rows TextureTransformsCS writes this frame. Rows past them are in the backing but hold no copy.
-		const std::uint64_t rows = std::min(copyRows, values.PoolBytes(copyPool) / kMaterialRowBytes);
+		// The rows TextureTransformsCS writes this frame (none when the list does not fit). Rows past them hold no copy.
+		const std::uint64_t rows = std::min(copyRows, values.PoolRows(copyPool));
 		return { values.PoolAddress(copyPool), values.PoolRef(copyPool), static_cast<std::uint32_t>(rows) };
 	}
 

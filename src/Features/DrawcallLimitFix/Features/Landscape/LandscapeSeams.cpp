@@ -393,9 +393,13 @@ namespace DCLF::Features::Landscape
 		KeptWholeArray<QuadData> producedQuads;
 
 		// Game half, at the sampling kick, after this frame's capture: every row made since the last kick.
+		// Game half: the quad rows made so far, posted to the revisions on the render thread. The table only grows.
+		std::atomic<std::uint32_t> quadRows{ 0 };
+
 		Api::FrameValueInput KickQuads(const Api::FrameValuePoolKick&)
 		{
 			const auto count = static_cast<std::uint32_t>(table.rows.size());
+			quadRows.store(count, std::memory_order_release);
 			if (!table.unsent.empty())
 				return { std::make_shared<const QuadTableInput>(QuadTableInput{ std::exchange(table.unsent, {}), count }), count };
 			if (!idleTable || idleTable->count != count)
@@ -438,8 +442,12 @@ namespace DCLF::Features::Landscape
 	void InstallSeams(Api::InstallContext& a_context)
 	{
 		quadPool = a_context.RegisterFrameValuePool(
-			{ .name = "landscape-seam-quads", .stride = sizeof(QuadData), .kick = &KickQuads, .sample = &SampleQuads, .send = &SendQuads });
+			{ .name = "landscape-seam-quads", .stride = sizeof(QuadData), .kick = &KickQuads, .sample = &SampleQuads, .send = &SendQuads,
+				.require = [](const Api::FrameValuePoolRequirements& a_requirements) -> std::uint64_t { return a_requirements.posted; },
+				.postRows = [] { return quadRows.load(std::memory_order_acquire); } });
 		a_context.RegisterFrameBinding({ .name = "landscape seam quads SRV", .textureRegister = kSeamQuadsRegister, .select = &SelectQuadTable });
-		a_context.RegisterShadingField({ .name = "landscape seams", .field = Api::ShadingRowField::LandscapeSeams, .capture = &CaptureSeams });
+		// Word kDataSlot names the quad row.
+		a_context.RegisterShadingField(
+			{ .name = "landscape seams", .field = Api::ShadingRowField::LandscapeSeams, .capture = &CaptureSeams, .rowsOf = quadPool, .rowWord = static_cast<std::uint32_t>(kDataSlot) });
 	}
 }

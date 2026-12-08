@@ -587,10 +587,14 @@ namespace DCLF::Integrations::AdvancedSkin
 		KeptWholeArray<MaterialRow> producedRows;
 
 		// Game half, at the sampling kick, after this frame's capture: every row made since the last kick.
+		// Game half: the material rows made so far, posted to the revisions on the render thread. The rows only grow.
+		std::atomic<std::uint32_t> materialRows{ 0 };
+
 		Api::FrameValueInput KickMaterials(const Api::FrameValuePoolKick&)
 		{
 			DCLF_ZONE("CS.DCLF.FV.Kick.SkinMaterials");
 			auto& state = SkinMaterialState();
+			materialRows.store(static_cast<std::uint32_t>(state.rows), std::memory_order_release);
 			if (!state.unsent.empty())
 				return { std::make_shared<const MaterialTableInput>(MaterialTableInput{ std::exchange(state.unsent, {}), state.rows }), state.rows };
 			if (!idleTable || idleTable->count != state.rows)
@@ -633,12 +637,14 @@ namespace DCLF::Integrations::AdvancedSkin
 	void InstallMaterials(Api::InstallContext& a_context)
 	{
 		materialPool = a_context.RegisterFrameValuePool(
-			{ .name = "skin-materials", .stride = sizeof(MaterialRow), .kick = &KickMaterials, .sample = &SampleMaterials, .send = &SendMaterials });
+			{ .name = "skin-materials", .stride = sizeof(MaterialRow), .kick = &KickMaterials, .sample = &SampleMaterials, .send = &SendMaterials,
+				.require = [](const Api::FrameValuePoolRequirements& a_requirements) -> std::uint64_t { return a_requirements.posted; },
+				.postRows = [] { return materialRows.load(std::memory_order_acquire); } });
 		a_context.RegisterFrameBinding({ .name = "skin materials SRV", .textureRegister = kMaterialTableRegister, .select = &SelectMaterialTable });
 		// Actor-owned surfaces only, by decision. A skin surface no actor owns keeps row 0 (skin off), unlike Skin's D3D11 path, which
 		// gives it a material by its texture.
 		a_context.RegisterShadingField({ .name = "skin material", .field = Api::ShadingRowField::SkinMaterial, .members = Api::EntryClass::ActorOwned,
-			.membership = &MaterialMembership, .capture = &CaptureMaterials });
+			.membership = &MaterialMembership, .capture = &CaptureMaterials, .rowsOf = materialPool, .rowWord = 0 });
 		// SkinPerGeometry (b7), bound per draw. DCLF's draws take it from the shading row and the material table instead.
 		a_context.DeclarePerDrawBuffer({ .name = "SkinPerGeometry", .stage = Api::ShaderStage::Pixel, .constantRegister = kSkinPerGeometryRegister });
 		if (Simulation::Publication::Publishes(Simulation::Publication::Family::Actors))

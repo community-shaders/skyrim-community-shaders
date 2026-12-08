@@ -196,7 +196,7 @@ Elsewhere:
   nothing from this change.
 
 Features to change: Fades (bounds, seeds, CPU states, pixel rows), TextureTransforms (both pools), TreeWind seeds, Landscape seams,
-Water (materials, and frame per open question 2), AdvancedSkin materials, and the shading-field registrations of seams, water and
+Water (materials, and frame per decision 2), AdvancedSkin materials, and the shading-field registrations of seams, water and
 skin (`rowsOf`). Particles, and pshader's class, need no change.
 
 ## 5. Ordering and waits
@@ -346,3 +346,63 @@ The user approved this plan (def8135ed3) and answered the open questions:
 5. **Shrinking:** the moved buffers follow `CS_DCLF_SHRINK`.
 6. **(Main) Overlap with pshader:** pshader's palette rows class needs no change. A new frame-value pool from pshader waits for
    Phase 3's `require`/`group`.
+
+## Implementation notes (2026-12-08)
+
+**Phase 1.** BasicRHI `Timeline::HostSignal` (D3D12 `ID3D12Fence::Signal`, Vulkan `vkSignalSemaphore`), both raising
+`lastSubmittedSignalValue`. Submodule branch `fvgrowth`.
+
+**Phase 2.** The five built-in buffers (placements, palettes, shading, and the two late twins) are scene-set buffers.
+- `RequireSceneTables` sizes them: the object group, and `2 * BoneCapacity` for the palettes pair.
+- The upload job gathers what each version lacks into a `FrameArena` region: a chunk table, then the rows.
+- `FrameValuesScatterCS` copies them in. It runs first in the shadow and main depth schedules.
+- The scatter finds its header through a 16-byte per-run latch. `LatchScatter` writes it right before the first submitting commit
+  after Kick, so other runs read zero and copy nothing.
+- An upload confirms the previous upload's epochs only when Kick saw that upload's header taken by a submit. A frame that no epoch
+  scattered is sent again.
+
+**Deviation:** the frame wait stayed on the copy-queue signal in Phase 2, because the registered pools still uploaded there. The
+host signal and the scoped frame wait came with Phase 3.
+
+**Phase 3.** The pools moved to the set, with the following Api and behaviour.
+
+`require`, `postRows` and `gpuWritten`:
+- Every pool registers `require`, which returns the rows its version must hold. It reads the revision's tables, or `posted`: the
+  pool's `postRows`, which the render thread posts with the revision inputs (`RevisionInputs::poolRows`). Seams, water materials,
+  skin materials and both texture-transform pools post a count.
+- **Deviation:** `group` was not added. A pool whose `require` returns the same count as another buffer seals with it anyway.
+- `gpuWritten` pools (pixel rows, animated material rows) have no sample or send, and the scatter does not declare them.
+- `FrameValuePoolProducer::rows` is the version's rows during the upload. Sends clip at it.
+
+Texture transforms:
+- Their list is built after the seal, so the set grows for a new list a revision later (`postRows` from the installed list).
+- Until then the list does not fit, and the frame patches nothing: the header says 0 entries and the animated-row count is 0, so
+  the draws read their installed rows.
+- This is a one-or-two-frame lag in animated texture transforms during a growth, never an out-of-bounds read.
+
+Field holds:
+- A shading field registers `rowsOf` and `rowWord`.
+- While the frame's version of that pool lacks the row, the upload sends the field's earlier bytes instead, as an override of the
+  shading gather. Once the row is in, the slot is sent again.
+- The report counts held field values and rows past their version. Both are non-zero during growth and zero after it.
+
+water-frame:
+- It is a one-row buffer in water's scene resources.
+- The depth commit writes it through `LatchedUploads` (`SceneResources::latched`), so the latched copies give each run its own row.
+- The shader still reads it through t59, unchanged.
+- **Deviation:** this uses DCLF's latched copies, whose per-run region is an ORG latch block, rather than a raw `LatchBlock` that
+  would need a second record word for the offset.
+
+Frame wait:
+- The upload job signals the frame-wait timeline from the CPU (`HostSignal`). `GraphHost::Desc::scopedFrameWait` is on.
+- Only the scatter declares the late-bound `FrameWaitBuffer`, so only its batches wait. Every reader follows the scatter through
+  the buffers it declares.
+- `WaitSignalSubmitted` and its call before Present are gone, because the job takes no queue lock.
+
+**Deviation:** the leasing path (`LeaseBackings`, `LeasePool`, `BindFrameLeases`, `SendRows`, the late-bound stand-ins) went in
+Phase 3 rather than Phase 4, because nothing called it once the pools had moved.
+
+**Perf (build\Opt, one sample per version, background runs).** perf-taa on all three modes hit the same cap of about 121 fps for
+the base (1da599c658) and Phase 2. Native Vulkan was 121.5 vs 121.2, D3D12 about 125 vs 128, guest about 118 vs 119. So no
+regression above the cap, and no finer measurement. The frame-values line on native Vulkan with small tables reads 1560 µs
+sampling and 1270 µs sending, about 1.8 MB a frame, in the first-load burst.

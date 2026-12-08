@@ -37,13 +37,14 @@ namespace DCLF::Extensions
 	{
 		std::string name;
 		std::uint32_t stride = 0;
-		bool deviceAddress = false;
-		bool unorderedAccess = false;
 		bool perRender = false;
+		bool gpuWritten = false;
 		decltype(Api::FrameValuePool::frameStart) frameStart = nullptr;
 		decltype(Api::FrameValuePool::kick) kick = nullptr;
 		decltype(Api::FrameValuePool::sample) sample = nullptr;
 		decltype(Api::FrameValuePool::send) send = nullptr;
+		decltype(Api::FrameValuePool::require) require = nullptr;
+		decltype(Api::FrameValuePool::postRows) postRows = nullptr;
 	};
 	/** @brief A registered payload product. */
 	struct PayloadProductEntry

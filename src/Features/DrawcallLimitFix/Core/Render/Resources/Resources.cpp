@@ -863,8 +863,13 @@ namespace DCLF
 			fv[std::size_t(FrameValueBuffer::Shading)] = make(objects, sizeof(BindlessShading), "cs.dclf.frame-values.shading");
 			fv[std::size_t(FrameValueBuffer::PlacementsLate)] = make(objects, sizeof(BindlessPlacement), "cs.dclf.frame-values.placements.late");
 			fv[std::size_t(FrameValueBuffer::PalettesLate)] = make(paletteRows, sizeof(FrameValues::PaletteRow), "cs.dclf.frame-values.palettes.late");
-			FrameValueBuffers set;
-			std::ranges::copy(fv, set.begin());
+			// The registered pools start small: require sizes them at the first seal.
+			const auto pools = Extensions::RegisteredPools();
+			buffers->framePools.clear();
+			for (const auto& pool : pools)
+				buffers->framePools.push_back(make(smallStart ? 4u : 64u, pool.stride, fmt::format("cs.dclf.frame-values.{}", pool.name).c_str()));
+			FrameValueBuffers set(fv.begin(), fv.end());
+			set.insert(set.end(), buffers->framePools.begin(), buffers->framePools.end());
 			FrameValues::Get().SetBuffers(std::move(set));
 		}
 		// Pass setups run after every table, since a pass may take its feature's scene resources. A null state keeps a pass out of the graph.

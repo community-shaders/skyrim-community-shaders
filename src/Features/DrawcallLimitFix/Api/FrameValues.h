@@ -16,6 +16,7 @@ namespace DCLF::Api
 	class FrameValuePoolFrameStart;
 	class FrameValuePoolKick;
 	class FrameValuePoolProducer;
+	class FrameValuePoolRequirements;
 
 	/** @brief A registered pool. FrameValues::PoolIndex finds the frame's backing by this id. */
 	struct FrameValuePoolId
@@ -29,13 +30,19 @@ namespace DCLF::Api
 	{
 		// Released on DCLF's pool, so it must hold no engine reference. Kick runs every frame, so pass a pointer you already hold.
 		std::shared_ptr<const void> input;
-		// The backing holds at least this many rows. It grows with headroom and never shrinks.
+		// Unused: the pool's require sizes its buffer.
 		std::uint64_t rows = 0;
 	};
 
 	/**
 	 * @brief A frame-value pool. The feature journals its rows, and each frame only the missing runs are sent.
+	 * Its rows live in a buffer of the scene's set, one version at a time, which the frame values' scatter writes in place.
 	 *
+	 * - require: snapshot builder, per revision. The rows the pool's version must hold for the revision's tables. A set seals only
+	 *   once it holds them. It may read only the tables and the posted rows, because a revision whose inputs did not change is kept
+	 *   without calling it. Rows past the frame's version are not sent until a version holds them.
+	 * - postRows: render thread, each frame. A count the pool's rows follow that the tables do not hold, such as a capture's
+	 *   high-water mark. A change makes a new revision, whose require reads it.
 	 * - frameStart: the game half, once per ticket, before it is known whether the ticket has a sampling job.
 	 *   Read frame-start engine state here and drain the frame's queued requests. A perRender pool's runs after the ticket's sampling
 	 *   job is dispatched, so that job may already run beside it.
@@ -48,18 +55,21 @@ namespace DCLF::Api
 	 */
 	struct FrameValuePool
 	{
-		std::string_view name;    // backing pool name is cs.dclf.frame-values.<name>
+		std::string_view name;    // the buffer is cs.dclf.frame-values.<name>
 		std::uint32_t stride = 0;  // bytes per row
-		// The backings report their device address, for rows or passes that use it.
+		// Unused: every version has a device address and an unordered access view.
 		bool deviceAddress = false;
-		// The GPU writes to the rows. D3D12 needs this, or the UAV is a null view and every store is dropped.
 		bool unorderedAccess = false;
 		// Kicked and sampled with each render's upload, from render-side state (the render's view batches, its placement rows).
 		bool perRender = false;
+		// A pass writes every row each frame (FrameValues::DeclarePoolWrite). The pool has no sample or send, and the scatter skips it.
+		bool gpuWritten = false;
 		void (*frameStart)(const FrameValuePoolFrameStart& a_start) = nullptr;
 		FrameValueInput (*kick)(const FrameValuePoolKick& a_kick) = nullptr;
 		void (*sample)(FrameValuePoolProducer& a_producer) = nullptr;
 		void (*send)(FrameValuePoolProducer& a_producer) = nullptr;
+		std::uint64_t (*require)(const FrameValuePoolRequirements& a_requirements) = nullptr;
+		std::uint32_t (*postRows)() = nullptr;
 	};
 
 	// Defined in Core/Extensions/PaletteRows.h.

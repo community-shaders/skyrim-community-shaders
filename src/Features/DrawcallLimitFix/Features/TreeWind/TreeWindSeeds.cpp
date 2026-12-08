@@ -2,10 +2,12 @@
 // Read on the render thread at frame start, sent by FrameValues' producer, and read by TreeWindCS through the depth commit's frame row.
 
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWind.h"
+#include "Features/DrawcallLimitFix/Features/TreeWind/TreeWindTables.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameValuePools.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/TableFamilies.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
@@ -140,8 +142,12 @@ namespace DCLF::Features::TreeWind
 
 	void RegisterSeeds(Api::InstallContext& a_context)
 	{
+		// Two seed rows per tree: a seed's row is 2 * tree + odd.
 		pool = a_context.RegisterFrameValuePool({ .name = "tree-seeds", .stride = sizeof(TreeStatic), .frameStart = &FrameStart, .kick = &Kick, .sample = &Sample,
-			.send = &Send });
+			.send = &Send,
+			.require = [](const Api::FrameValuePoolRequirements& a_requirements) -> std::uint64_t {
+				return 2ull * Extensions::TableFamilyRows(a_requirements.tables.families, TreeFamilyId());
+			} });
 	}
 
 	std::uint32_t SeedsIndex()

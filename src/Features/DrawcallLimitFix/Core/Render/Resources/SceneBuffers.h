@@ -50,6 +50,8 @@ namespace DCLF::Draws
 		ContentOwners content;
 		// The frame values' built-in row sets (FrameValueBuffer order), written in place each frame by the frame values' scatter.
 		std::array<Versioned, 5> frameValues;
+		// The registered frame-value pools' rows, by registration.
+		std::vector<Versioned> framePools;
 	};
 
 	/** @brief The root states' family in a_tables, or null. Its objectRow gives each object's root slot. */
