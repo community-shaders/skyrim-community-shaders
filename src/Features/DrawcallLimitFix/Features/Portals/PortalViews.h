@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <string>
 #include <thread>
@@ -23,6 +24,11 @@ namespace RE
 
 namespace DCLF
 {
+	namespace Api
+	{
+		class RootProgramsJudge;
+	}
+
 	/**
 	 * @brief A port of the engine's portal and occluder walk for the main camera (FUN_1401a43c0, Traverse FUN_1414a41e0).
 	 * Builds one compound-frustum program per visible room and one for unbound space, using DCLF's own copy of the shape scratch.
@@ -91,6 +97,11 @@ namespace DCLF
 		std::uint64_t ProgramsVersion() const;
 		/** @brief Notes that a room's, portal shared node's or multibound node's child changed. Any thread. */
 		void NoteStructure(const RE::NiNode* a_parent);
+		/**
+		 * @brief CS_DCLF_PORTAL_DUMP: after a dump, the first full judge logs a sample of the roots with their chains, the program
+		 * ProgramOf gave each, and how the engine's culls would reach each root (Diagnostics/PortalDump.cpp). The judge's thread.
+		 */
+		void DumpJudgedRoots(const Api::RootProgramsJudge& a_roots);
 
 		/**
 		 * @brief The keys Main::IsRoomVisible (0x140649f20) answers for the main view: walked rooms and held portal shared nodes.
@@ -267,6 +278,17 @@ namespace DCLF
 		void DumpHeader(const RE::NiPoint3& a_nearPoint, float a_near, float a_pad);
 		/** @brief Writes the dump: occluder states, every program against the engine's map, program 1's stream. At AfterBuild. */
 		void DumpFinish();
+		/** @brief What a dump hands the next full judge: its frame and the engine's scene list entries at the walk. */
+		struct RootDumpInput
+		{
+			std::uint32_t frame = ~0u;
+			bool listsRead = false;
+			ankerl::unordered_dense::set<const void*> listEntries;
+		};
+		std::mutex rootDumpLock;
+		std::shared_ptr<const RootDumpInput> rootDumpInput;  // set by DumpFinish, taken by DumpJudgedRoots
+		/** @brief Logs the engine's scene list entries by the room above each, and fills a_input's entry set. At DumpFinish. */
+		void DumpSceneLists(RootDumpInput& a_input);
 		/** @brief "room i" (its index in the graph's list), or "unbound". */
 		std::string RoomLabel(const void* a_room) const;
 		/** @brief Adds a line to the dump being taken. */
