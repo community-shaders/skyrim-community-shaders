@@ -93,6 +93,7 @@ Each compares a live path with a reference built from scratch and flags every mi
 | `CS_DCLF_RELEASE_GUARD` | `1`: the engine objects' last releases on DCLF's threads (the scene lane, the pool), counted and named by class (`NiRefObject::DeleteThis` patched). |
 | `CS_DCLF_TREE_LOD_TINT` | `1`: DCLF's tree LOD colour draws write solid magenta, so screen captures find its pixels. |
 | `CS_DCLF_TREE_LOD_STAGES` | `1`: each stage of the main tree LOD draws stamps the frame; frames a stage missed are logged. |
+| `CS_DCLF_PORTAL_DUMP` | `1`: every 300 walks of a graph with rooms, the main camera's walk as `[DCLF] portal dump` lines: the rooms holding the near point, each walk, each portal crossed or refused and why, each occluder's state (DCLF's and the engine's), every program against the engine's visibility map (guest and d3d11), and the stream, records and plane sets of program 1 and the start rooms. |
 | `CS_DCLF_PORTAL_TRACE` | `1`: inline portal batches write each query's decision trace. |
 | `CS_DCLF_PORTAL_UNIFORM_SCAN` | `1`: portal batches are evaluated with the diagnostic uniform instruction scan. |
 | `CS_DCLF_SITE_STATS` | `1`: pipeline statistics per CPU pipeline site, logged periodically (`[DCLF] site stats on`). Read from the environment only. |

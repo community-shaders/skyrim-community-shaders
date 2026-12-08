@@ -611,6 +611,16 @@
 			"description": "1: the compatibility monitor starts on (the menu switches it live): engine state other plugins change with no hook DCLF sees, by reference and plugin"
 		},
 		{
+			"name": "CS_DCLF_PORTAL_DUMP",
+			"key": "",
+			"type": "string",
+			"default": "",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "1: log the main camera's portal walk every 300 walks with rooms: start rooms, portals, occluders, programs"
+		},
+		{
 			"name": "CS_DCLF_PORTAL_TRACE",
 			"key": "",
 			"type": "string",
