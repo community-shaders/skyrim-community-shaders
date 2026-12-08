@@ -117,6 +117,9 @@ namespace DCLF
 			bool firstPerson = false;
 			// A palette rows class's block is filled by the class's registration every frame, as for a particle system's quads.
 			Api::FrameValueItemClass itemClass = Api::FrameValueItemClass::None;
+			// The owner generations of its slot, its layer's slot and its palette block (SceneTables::slotGeneration, boneGeneration).
+			// FrameValues continues a row or block only for the same owner, and drops an item whose owner a plan released.
+			std::uint64_t slotGeneration = 0, layerGeneration = 0, blockGeneration = 0;
 		};
 		/** @brief An item as compared. Raw pointers, never dereferenced. */
 		struct Key
@@ -127,11 +130,13 @@ namespace DCLF
 			bool firstPerson = false;
 			Api::FrameValueItemClass itemClass = Api::FrameValueItemClass::None;
 			const void* skinPartition = nullptr;  // a new one plans the item again, so the producer compares against it
+			// A new owner of the same slot or block plans the item again.
+			std::uint64_t slotGeneration = 0, layerGeneration = 0, blockGeneration = 0;
 			bool operator==(const Key&) const = default;
 			static Key Of(const Item& a_item)
 			{
 				return { a_item.geometry.get(), a_item.slot, a_item.layerSlot, a_item.boneOffset, a_item.boneRows, a_item.listedRoot.get(), a_item.firstPerson,
-					a_item.itemClass, a_item.skinPartition };
+					a_item.itemClass, a_item.skinPartition, a_item.slotGeneration, a_item.layerGeneration, a_item.blockGeneration };
 			}
 		};
 		struct Root
@@ -139,7 +144,10 @@ namespace DCLF
 			RE::NiPointer<RE::NiAVObject> root;
 			std::vector<Item> dependents;  // joined or changed (by geometry); their sun entry is the root's bound (listedRoot unused)
 		};
-		// Applied in this order: what left, then what joined or changed.
+		// Applied in this order: the owners released, what left, then what joined or changed.
+		// The slots (ResetObject) and palette blocks (FreeBones) released since the last plan, with their owners' generations. No row or
+		// block continues across them, and an item naming one is stale.
+		std::vector<SceneTables::ReleasedOwner> slotsReleased, blocksReleased;
 		std::vector<const void*> moversLeft;                             // by geometry
 		std::vector<const void*> rootsLeft;                              // by node, with every dependent
 		std::vector<std::pair<const void*, const void*>> dependentsLeft;  // (root node, geometry) of a root that stays

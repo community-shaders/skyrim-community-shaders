@@ -204,6 +204,24 @@ namespace DCLF
 		/** @brief Keeps the slot's own block when the size is the same. Returns its first row. */
 		std::uint32_t PlaceBones(std::uint32_t a_slot, std::uint32_t a_rows);
 		void FreeBones(std::uint32_t a_slot);
+		// Owner generations. A slot's is new at every ResetObject and for a new slot, so each occupant of a slot has its own. A palette
+		// block's is new at every PlaceBones that places a block. FrameValues keys row and block continuity on them, so a recycled slot
+		// or block never continues its last owner's rows. They come from ownerSerial, which no Clear resets, so none repeats. The
+		// coordinator's alone: a publication's stay empty.
+		std::vector<std::uint64_t> slotGeneration;  // parallel to objects
+		std::vector<std::uint64_t> boneGeneration;  // parallel to objects: its block's, 0 without one
+		std::uint64_t ownerSerial = 0;
+		std::uint64_t SlotGeneration(std::uint32_t a_slot) const { return a_slot < slotGeneration.size() ? slotGeneration[a_slot] : 0; }
+		std::uint64_t BoneGeneration(std::uint32_t a_slot) const { return a_slot < boneGeneration.size() ? boneGeneration[a_slot] : 0; }
+		/** @brief An owner a release ended: a slot (ResetObject) or a palette block (FreeBones), with its generation. */
+		struct ReleasedOwner
+		{
+			std::uint32_t at = 0;    // the slot, or the block's first row
+			std::uint32_t rows = 0;  // a block's rows, 0 for a slot
+			std::uint64_t generation = 0;
+		};
+		// Released since the coordinator's last placement plan, which carries them to FrameValues and clears them.
+		std::vector<ReleasedOwner> releasedSlots, releasedBlocks;
 		// Per-object extras, filled at Prepass and sent to the extras buffer (t126). A block persists while the object's patch holds it.
 		std::vector<float> extraRows;
 		std::vector<std::uint32_t> extraOffset;  // parallel to objects
@@ -465,7 +483,7 @@ namespace DCLF
 		// The retirement chain node is held by publications, not tables. A reader that keeps only tables keeps no slot from reuse.
 		std::uint64_t publishedSequence = 0;  // the scene publication it was published with (the retirement report's held snapshots)
 		void GrowObjects(std::size_t a_count);
-		/** @brief Returns a slot to the free state, but not to the free list. */
+		/** @brief Returns a slot to the free state, but not to the free list. Releases its owner and its block's. */
 		void ResetObject(std::uint32_t a_slot);
 
 		void ClearFrame();

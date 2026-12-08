@@ -14,6 +14,7 @@ namespace DCLF
 		// A draw's object word carries the index below its local shadow lights (kObjectIndexMask).
 		if (a_count > std::size_t(kObjectIndexMask) + 1)
 			::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} object slots do not fit a draw's object word ({} at most)", a_count, kObjectIndexMask + 1u));
+		const std::size_t first = objects.size();
 		objects.resize(a_count, FreeObjectRecord());
 		objectGeometry.resize(a_count, nullptr);
 		objectIdentity.resize(a_count, 0);
@@ -24,6 +25,11 @@ namespace DCLF
 		draws.resize(a_count, DrawSequence{});
 		boneOffset.resize(a_count, 0);
 		boneRows.resize(a_count, 0);
+		// A new slot's first occupant has a generation of its own.
+		slotGeneration.resize(a_count, 0);
+		for (std::size_t slot = first; slot < a_count; ++slot)
+			slotGeneration[slot] = ++ownerSerial;
+		boneGeneration.resize(a_count, 0);
 		extraOffset.resize(a_count, kNoExtraRows);
 		shadowTechnique.resize(a_count, 0);
 		shadowReject.resize(a_count, 0);
@@ -131,6 +137,7 @@ namespace DCLF
 		}
 		boneOffset[a_slot] = offset;
 		boneRows[a_slot] = a_rows;
+		boneGeneration[a_slot] = ++ownerSerial;
 		return offset;
 	}
 
@@ -162,10 +169,13 @@ namespace DCLF
 	{
 		if (a_slot >= boneRows.size())
 			return;
-		if (boneRows[a_slot])
+		if (boneRows[a_slot]) {
 			Retire(kRetiredBones, boneOffset[a_slot], boneRows[a_slot]);
+			releasedBlocks.push_back({ boneOffset[a_slot], boneRows[a_slot], boneGeneration[a_slot] });
+		}
 		boneOffset[a_slot] = 0;
 		boneRows[a_slot] = 0;
+		boneGeneration[a_slot] = 0;
 	}
 
 	void SceneTables::ResetObject(std::uint32_t a_slot)
@@ -183,6 +193,9 @@ namespace DCLF
 		}
 		objectIdentity[a_slot] = 0;
 		objectGroup[a_slot] = 0;
+		// The slot's next occupant is a new owner.
+		releasedSlots.push_back({ a_slot, 0, slotGeneration[a_slot] });
+		slotGeneration[a_slot] = ++ownerSerial;
 		ancestorValue[a_slot] = ObjectAncestorValue{};
 		skinPartitions[a_slot] = 0;
 		skinLodPartitions[a_slot] = 0;
@@ -260,6 +273,13 @@ namespace DCLF
 
 	void SceneTables::Clear()
 	{
+		// Every owner goes with the slots. The released lists and ownerSerial outlive the clear.
+		for (std::uint32_t slot = 0; slot < objects.size(); ++slot) {
+			if (slot < boneRows.size() && boneRows[slot])
+				releasedBlocks.push_back({ boneOffset[slot], boneRows[slot], BoneGeneration(slot) });
+			if (objectGeometry[slot])
+				releasedSlots.push_back({ slot, 0, SlotGeneration(slot) });
+		}
 		ClearClassMembers();
 		auto clear = [](auto& a_column, auto&&...) { a_column.clear(); };
 		GeometryColumns(clear);
@@ -300,6 +320,8 @@ namespace DCLF
 		rangeCount = {};
 		boneOffset.clear();
 		boneRows.clear();
+		slotGeneration.clear();
+		boneGeneration.clear();
 		boneFree.clear();
 		boneTop = 0;
 		boneCapacity = 0;

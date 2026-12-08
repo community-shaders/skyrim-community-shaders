@@ -125,9 +125,12 @@ namespace DCLF::Scene
 		const std::uint32_t slot = a_tracked.slot;
 		PlannedKey key{ a_geometry, slot, slot < tables.layerOf.size() ? tables.layerOf[slot] : kNoObjectSlot, 0, 0, a_tracked.entryRoot,
 			ViewRootEntry(a_tracked.categoryNode), Api::FrameValueItemClass::None };
+		key.slotGeneration = tables.SlotGeneration(slot);
+		key.layerGeneration = key.layerSlot != kNoObjectSlot ? tables.SlotGeneration(key.layerSlot) : 0;
 		if (slot < tables.boneRows.size() && (tables.objects[slot].flags & kObjectPaletteBlock) && tables.boneRows[slot]) {
 			key.boneOffset = tables.boneOffset[slot];
 			key.boneRows = tables.boneRows[slot];
+			key.blockGeneration = tables.BoneGeneration(slot);
 			// A palette rows member's block holds its class's rows, such as a particle system's quads, not a skin's palette.
 			if (const auto* record = mirror.Geometry(a_geometry)) {
 				key.itemClass = Extensions::PlannedItemClass(true, record->type, record->skin != nullptr);
@@ -151,6 +154,9 @@ namespace DCLF::Scene
 		item.boneRows = key.boneRows;
 		item.itemClass = key.itemClass;
 		item.skinPartition = key.skinPartition;
+		item.slotGeneration = key.slotGeneration;
+		item.layerGeneration = key.layerGeneration;
+		item.blockGeneration = key.blockGeneration;
 		return item;
 	}
 
@@ -241,7 +247,10 @@ namespace DCLF::Scene
 		if (it == tracked.end() || it->second.listedRoot != a_root || it->second.slot == kNoObjectSlot || it->second.slot >= tables.objects.size())
 			return std::nullopt;
 		const std::uint32_t layer = it->second.layerSlot != kNoObjectSlot && tables.IsLayer(it->second.layerSlot) ? it->second.layerSlot : kNoObjectSlot;
-		return PlannedKey{ a_geometry, it->second.slot, layer };
+		PlannedKey key{ a_geometry, it->second.slot, layer };
+		key.slotGeneration = tables.SlotGeneration(key.slot);
+		key.layerGeneration = layer != kNoObjectSlot ? tables.SlotGeneration(layer) : 0;
+		return key;
 	}
 
 	void Coordinator::AddPlannedSlots(const PlannedKey& a_key, const PlannedOwner& a_owner)
@@ -330,6 +339,8 @@ namespace DCLF::Scene
 			item.geometry = tracked.find(static_cast<RE::BSGeometry*>(const_cast<void*>(a_key.object)))->second.geometry;
 			item.slot = a_key.slot;
 			item.layerSlot = a_key.layerSlot;
+			item.slotGeneration = a_key.slotGeneration;
+			item.layerGeneration = a_key.layerGeneration;
 			return item;
 		};
 		for (const auto* root : placementRootsTouched) {
@@ -405,6 +416,8 @@ namespace DCLF::Scene
 		const auto objectSlots = static_cast<std::uint32_t>(tables.objects.size());
 		const std::uint32_t boneCapacity = tables.BoneCapacity();
 		const bool sized = objectSlots != plannedObjectSlots || boneCapacity != plannedBoneCapacity;
+		// Owners a release ended go to FrameValues with the next plan, even one that changes nothing else.
+		const bool released = !tables.releasedSlots.empty() || !tables.releasedBlocks.empty();
 		const bool reset = placementDirty;
 		const bool touched = reset || !placementMoversTouched.empty() || !placementRootsTouched.empty() || !placementDependentsTouched.empty();
 		auto none = [&](bool a_compared) {
@@ -413,7 +426,7 @@ namespace DCLF::Scene
 			g.perFrameWithoutPlan += perFrameWalked ? 1u : 0u;
 			ReportPlacementDeltas();
 		};
-		if (!written && !sized && !touched) {
+		if (!written && !sized && !touched && !released) {
 			none(false);
 			return;
 		}
@@ -426,10 +439,14 @@ namespace DCLF::Scene
 		plannedViewRoots = viewRoots;
 		const bool changed = plan.reset || plan.movers.size() + plan.roots.size() != joinedBefore || !plan.moversLeft.empty() || !plan.rootsLeft.empty() ||
 		                     !plan.dependentsLeft.empty();
-		if (!changed && !written && !sized) {
+		if (!changed && !written && !sized && !released) {
 			none(true);
 			return;
 		}
+		plan.slotsReleased.insert(plan.slotsReleased.end(), tables.releasedSlots.begin(), tables.releasedSlots.end());
+		plan.blocksReleased.insert(plan.blocksReleased.end(), tables.releasedBlocks.begin(), tables.releasedBlocks.end());
+		tables.releasedSlots.clear();
+		tables.releasedBlocks.clear();
 		plannedObjectSlots = objectSlots;
 		plannedBoneCapacity = boneCapacity;
 		++g.plans;
