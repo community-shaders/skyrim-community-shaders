@@ -260,6 +260,16 @@ so the race is between the plugin and the engine, not CS.
 loaded, a narrow read window covers those two spots, so the tail's world-pass writers wait while the plugin writes
 (always on while one is loaded; the user kept the windows on 2026-12-02). It costs waits on the main thread at high NPC counts.
 
+**HDT-SMP's bones in the actor records** (`WriterPublish.cpp`, `Actors::PublishPhysicsActors`): HDT-SMP writes after the
+actor's world pass has published its record, and reports nothing, so the record would hold the world pass's bones. While
+`hdtSMP64.dll` is loaded, each actor publish notes whether any of the actor's drawn skins sits under HDT-SMP's marker (the
+`HDT Skinned Mesh Physics Object` string data its armor, hair and cloth models carry, on the geometry or a node up to the actor's
+root). At the capture, before HDT-SMP's read window closes (`Lane::SetBeforeCapture`), those actors publish again on the main
+thread, so the capture's take holds HDT-SMP's bones. Other actors pay nothing. CBPC needs no such publish: it writes at
+`Main::Update`'s entry, before the world pass. Not covered: skins HDT-SMP drives only through its default body config
+(`defaultBBPs.xml`, matched by mesh name), which carry no marker. Reporting the driven roots with
+`NotifyWritten(root, SWF_FIELD_TRANSFORM)` (below) would cover every case.
+
 **Needed** (either removes the window):
 - **Preferred: write the bones from a callback CS runs.** The plugin registers its bone update with CS (a bone-writer phase,
   [cs-plugins-api.md](cs-plugins-api.md) capability 11). CS runs it at the lane's join or sync point, where no world pass for

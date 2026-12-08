@@ -15,6 +15,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
 #include "RenderGraph/Fatal.h"
 
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <mutex>
@@ -49,7 +50,9 @@ namespace DCLF::Features::Fades
 		if (!fades || !fades->fadeWriteBack)
 			return;
 		auto& writeBack = *fades->fadeWriteBack;
-		// No cull or animation runs now, so every reader of the node sees these stores this frame.
+		// The main pass's cull and animation run after this, so they see these stores this frame. The overlapped lane's tail
+		// (lists 5-7) may still run its animation jobs beside it: they read these fields but skip their stores on these roots
+		// (the writer hooks), so every field is stored whole and a tail reader sees the old value or the new one.
 		std::unique_ptr<FadeWriteBack::Stores> stores{ writeBack.ready.exchange(nullptr, std::memory_order_acq_rel) };
 		if (!stores)
 			return;
@@ -75,13 +78,13 @@ namespace DCLF::Features::Fades
 			std::atomic_ref<std::uint32_t> flags(*reinterpret_cast<std::uint32_t*>(node + 0xF4));
 			flags.fetch_and(~kFadeFlagMask, std::memory_order_relaxed);
 			flags.fetch_or(store.flags, std::memory_order_relaxed);
-			*reinterpret_cast<float*>(node + 0x130) = store.fade;
-			// Only the LOD step and OnVisible otherwise write these, and neither runs now.
+			std::atomic_ref<float>(*reinterpret_cast<float*>(node + 0x130)).store(store.fade, std::memory_order_relaxed);
+			// Only the LOD step and OnVisible otherwise write these, and both skip DCLF-written roots.
 			std::uint32_t fields = SceneCapture::NodeRecord::kFadeCurrent;
 			if (store.lod) {
-				*reinterpret_cast<float*>(node + 0x14C) = store.blend;
-				*reinterpret_cast<std::uint8_t*>(node + 0x152) = static_cast<std::uint8_t>(store.levels);
-				*reinterpret_cast<std::uint8_t*>(node + 0x153) = static_cast<std::uint8_t>(store.levels >> 8);
+				std::atomic_ref<float>(*reinterpret_cast<float*>(node + 0x14C)).store(store.blend, std::memory_order_relaxed);
+				// The two level bytes (+0x152, +0x153) in one store, so no reader sees one level new and the other old.
+				std::atomic_ref<std::uint16_t>(*reinterpret_cast<std::uint16_t*>(node + 0x152)).store(static_cast<std::uint16_t>(store.levels), std::memory_order_relaxed);
 				fields |= SceneCapture::NodeRecord::kFadeLevel;
 			}
 			// Keeps the mirror current. This is a plain update, not a fade event.

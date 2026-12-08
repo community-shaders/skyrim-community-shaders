@@ -89,6 +89,12 @@ namespace Simulation::Lane
 	*/
 	bool TailOutstanding() noexcept;
 
+	/**
+	* @brief How many tails have been joined. A reader that a running tail may still use stays alive until this moves past the
+	* value seen while TailOutstanding() held. Any thread.
+	*/
+	std::uint64_t TailJoins() noexcept;
+
 	/** @brief Main thread: joins the last lane step's tail now, if it runs (engine code about to run: a test command). No-op elsewhere. */
 	void JoinTail();
 
@@ -107,8 +113,17 @@ namespace Simulation::Lane
 	*/
 	bool DeferAfterRagdolls(void (*a_call)(void*), void* a_arg) noexcept;
 
-	/** @brief Main thread, at the snapshot's capture: HDT-SMP's read window (from the temp effects call) ends. No-op while none is open. */
+	/**
+	* @brief Main thread, at the snapshot's capture: runs the before-capture callback (SetBeforeCapture), then HDT-SMP's read window
+	* (from the temp effects call) ends. The window part is a no-op while none is open.
+	*/
 	void CaptureBegins();
+
+	/**
+	* @brief At install: a_callback runs on the main thread at the capture, before HDT-SMP's read window closes, in every mode. HDT-SMP's
+	* bone writes are done there and the tail's writers still wait, so it may read what HDT-SMP wrote. One slot.
+	*/
+	void SetBeforeCapture(void (*a_callback)());
 
 	/**
 	* @brief At install: a_callback runs on a tail writer's thread when its outermost writer span ends (the actor world pass job,

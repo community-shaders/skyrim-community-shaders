@@ -169,7 +169,7 @@ namespace DCLF::LoadHold
 			return ::RenderGraph::Engine::Native::Active() ? s_actorsWithout3D.load(std::memory_order_relaxed) : ActorsWithout3D();
 		}
 
-		/** @brief Main thread. Starts a hold. True when the menu's close is kept. */
+		/** @brief Main thread, under HoldLock (the render side reads and writes hold). Starts a hold. True when the menu's close is kept. */
 		bool Begin()
 		{
 			const bool menu = Scene::FrameView::LoadingMenuOpen();
@@ -183,7 +183,7 @@ namespace DCLF::LoadHold
 			return menu;
 		}
 
-		/** @brief Main thread. A load inside a hold ends it, since the new load posts its own close. */
+		/** @brief Main thread, under HoldLock. A load inside a hold ends it, since the new load posts its own close. */
 		void OnLoadBegin()
 		{
 			// The new load shows the Mist Menu again, so drop the last one's kept end.
@@ -685,9 +685,11 @@ namespace DCLF::LoadHold
 		{
 			static void thunk(RE::UIMessageQueue* a_queue, const RE::BSFixedString& a_menu, RE::UI_MESSAGE_TYPE a_type, RE::IUIMessageData* a_data)
 			{
-				if (a_type == RE::UI_MESSAGE_TYPE::kHide && a_menu.c_str() && std::string_view(a_menu.c_str()) == RE::LoadingMenu::MENU_NAME && LoadedWorld() &&
-					Begin())
-					return;
+				if (a_type == RE::UI_MESSAGE_TYPE::kHide && a_menu.c_str() && std::string_view(a_menu.c_str()) == RE::LoadingMenu::MENU_NAME && LoadedWorld()) {
+					const std::lock_guard lock(HoldLock());
+					if (Begin())
+						return;
+				}
 				func(a_queue, a_menu, a_type, a_data);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;

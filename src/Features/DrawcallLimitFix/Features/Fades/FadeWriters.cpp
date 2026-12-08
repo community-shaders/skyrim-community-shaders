@@ -17,6 +17,7 @@
 #include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "RenderGraph/Async/EventQueue.h"
+#include "Simulation/Lane.h"
 
 #include <algorithm>
 #include <atomic>
@@ -64,9 +65,19 @@ namespace DCLF::Features::Fades
 		RenderGraph::Frame::EventQueue<AnimatedFadeInputs, 64> animatedUnpublished;  // inputs seen before the claimer published, compared at drain
 		std::uint64_t batchSerial = 0;                                               // game thread
 		std::atomic<std::uint64_t> takenSerial{ 0 };                                 // render side: the newest batch a render took
-		// Immutable tables published at Main::Update's entry and held until the next entry, when no OnVisible or gate runs.
+		// Immutable tables published at Main::Update's entry. The main pass's readers (its cull and frame jobs) end before the next
+		// entry. The overlapped lane's tail (lists 5-7 on job threads) runs across it and may still read the tables it loaded, so
+		// tables replaced while a tail runs are kept until that tail is joined (retiredTables).
 		std::atomic<const void*> fadeWriterTables{ nullptr };
-		std::shared_ptr<const void> fadeWriterTablesHeld;
+		std::shared_ptr<const void> fadeWriterTablesHeld;  // main thread
+		/** @brief Replaced tables a running tail may still read. Freed once Simulation::Lane::TailJoins() moves past joins. */
+		struct RetiredTables
+		{
+			std::shared_ptr<const void> tables;
+			std::uint64_t joins = 0;
+		};
+		std::vector<RetiredTables> retiredTables;           // main thread
+		std::atomic<std::size_t> writerRoots{ 0 };          // the published tables' root count, for the counts on any thread
 		std::atomic<std::uint64_t> onVisibleFadeSkipped{ 0 };
 		std::atomic<std::uint64_t> gateFadeSkipped{ 0 };
 
@@ -76,11 +87,21 @@ namespace DCLF::Features::Fades
 			return static_cast<const SceneTables*>(a_tables)->families.Columns<Scene::FadeRootTables>(Scene::FadeRootFamilyId());
 		}
 
+		/** @brief Main thread, at Main::Update's entry. No tail starts before this returns: tails start in the lane step, later in the update. */
 		void PublishWriterTables()
 		{
-			// Safe to release the old tables here because the last job cycle has finished, so nothing still reads them.
 			std::shared_ptr<const void> tables = Scene::FrameView::Get().AcceptedTables();
+			const auto* roots = tables ? RootsOf(tables.get()) : nullptr;
+			writerRoots.store(roots ? roots->fadeRootIndex.size() : 0, std::memory_order_relaxed);
+			// A tail that starts later in this update loads the new tables.
 			fadeWriterTables.store(tables.get(), std::memory_order_release);
+			const bool tail = Simulation::Lane::TailOutstanding();
+			const std::uint64_t joins = Simulation::Lane::TailJoins();
+			// A tail outstanding when an entry was retired has been joined once the count moved, or once no tail runs.
+			std::erase_if(retiredTables, [&](const RetiredTables& a_retired) { return !tail || a_retired.joins != joins; });
+			// The main pass's readers have ended. Only a running tail can still hold the old tables.
+			if (tail && fadeWriterTablesHeld && fadeWriterTablesHeld != tables)
+				retiredTables.push_back({ std::move(fadeWriterTablesHeld), joins });
 			fadeWriterTablesHeld = std::move(tables);
 		}
 
@@ -263,9 +284,7 @@ namespace DCLF::Features::Fades
 		FadeWriterCounts c;
 		c.onVisibleSkipped = onVisibleFadeSkipped.exchange(0, std::memory_order_relaxed);
 		c.gateSkipped = gateFadeSkipped.exchange(0, std::memory_order_relaxed);
-		if (const auto* tables = fadeWriterTables.load(std::memory_order_acquire))
-			if (const auto* roots = RootsOf(tables))
-				c.roots = roots->fadeRootIndex.size();
+		c.roots = writerRoots.load(std::memory_order_relaxed);
 		return c;
 	}
 
@@ -274,9 +293,7 @@ namespace DCLF::Features::Fades
 		FadeWriterCounts c;
 		c.onVisibleSkipped = onVisibleFadeSkipped.load(std::memory_order_relaxed);
 		c.gateSkipped = gateFadeSkipped.load(std::memory_order_relaxed);
-		if (const auto* tables = fadeWriterTables.load(std::memory_order_acquire))
-			if (const auto* roots = RootsOf(tables))
-				c.roots = roots->fadeRootIndex.size();
+		c.roots = writerRoots.load(std::memory_order_relaxed);
 		return c;
 	}
 

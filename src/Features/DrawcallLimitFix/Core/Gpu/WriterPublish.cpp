@@ -451,6 +451,36 @@ namespace DCLF::WriterPublish
 				it->second = it->second || a_foreign;
 			}
 
+			// HDT-SMP writes its physics bones' world transforms from Main::Update's temp effects call (AE +0x8E6), after the actor's
+			// world pass published it and with no SWF report. Actors with a skin under its marker publish again at the capture, after those
+			// writes (PublishPhysicsActors). Filled by Publish, by form id.
+			std::mutex physicsLock;
+			ankerl::unordered_dense::set<RE::FormID> physicsActors;
+			std::atomic<std::uint64_t> g_physicsPublished{ 0 };
+
+			/** @brief Whether HDT-SMP is loaded. Asked first in game, after every plugin loaded. */
+			bool SmpLoaded()
+			{
+				static const bool loaded = Compat::IsLoaded(Compat::Mod::HdtSmp);
+				return loaded;
+			}
+
+			/**
+			* @brief Whether HDT-SMP drives a_geometry's bones: a node from the geometry up to the actor's root carries its marker (the
+			* "HDT Skinned Mesh Physics Object" string its armor, hair and cloth models hold). On the writer's thread.
+			*/
+			bool PhysicsDriven(const RE::BSGeometry& a_geometry, const RE::TESObjectREFR& a_actor)
+			{
+				static const RE::BSFixedString kMarker("HDT Skinned Mesh Physics Object");
+				for (const RE::NiAVObject* node = &a_geometry; node; node = node->parent) {
+					if (node->GetExtraData(kMarker))
+						return true;
+					if (node->GetUserData() == &a_actor)
+						break;
+				}
+				return false;
+			}
+
 			bool IsDirty(RE::FormID a_form)
 			{
 				std::scoped_lock guard(dirtyLock);
@@ -622,6 +652,8 @@ namespace DCLF::WriterPublish
 				if (previous && previous->formID != record->formID)
 					previous.reset();
 				const auto surface = g_surface.load(std::memory_order_acquire);
+				const bool smp = SmpLoaded();
+				bool physics = false;
 				// The scene family's watched nodes under the actor (its root, fade and ordered nodes): their bounds, now.
 				ScenePublish::PublishBounds(a_actor);
 				{
@@ -667,6 +699,7 @@ namespace DCLF::WriterPublish
 							if (!geometry.bonesStale) {
 								Palette(*target, *record, geometry, c, observe);
 								SkinReplaced(*target, geometry, before, plannedPartition, plannedRows);
+								physics = physics || (smp && target->GetGeometryRuntimeData().skinInstance && PhysicsDriven(*target, *a_actor));
 							}
 						}
 						if (surface) {
@@ -674,6 +707,13 @@ namespace DCLF::WriterPublish
 							geometry.surface = surface(*const_cast<RE::BSGeometry*>(target), before ? before->surface : none);
 						}
 					}
+				}
+				if (smp) {
+					std::scoped_lock guard(physicsLock);
+					if (physics)
+						physicsActors.insert(record->formID);
+					else
+						physicsActors.erase(record->formID);
 				}
 				Vitals(*a_actor, record->vitals);
 				if (const auto bodies = g_bodies.load(std::memory_order_acquire); bodies)
@@ -837,12 +877,46 @@ namespace DCLF::WriterPublish
 				}
 			}
 
+			/**
+			* @brief Main thread, at the capture before HDT-SMP's read window closes (Lane::SetBeforeCapture): the actors whose skins it
+			* drives publish again, so the records hold its bones and not the world pass's. Their records are the main thread's, merged
+			* at this capture's take.
+			*/
+			void PublishPhysicsActors()
+			{
+				if (!SmpLoaded())
+					return;
+				thread_local std::vector<RE::FormID> t_forms;
+				{
+					std::scoped_lock guard(physicsLock);
+					t_forms.assign(physicsActors.begin(), physicsActors.end());
+				}
+				for (const RE::FormID form : t_forms) {
+					auto* actor = RE::TESForm::LookupByID<RE::Actor>(form);
+					if (!actor || !actor->Is3DLoaded()) {
+						std::scoped_lock guard(physicsLock);
+						physicsActors.erase(form);
+						continue;
+					}
+					Publish(actor, ActorSource::Republish);
+					g_physicsPublished.fetch_add(1, std::memory_order_relaxed);
+				}
+			}
+
 			std::string Stats()
 			{
 				const auto get = [](const std::atomic<std::uint64_t>& a_value) { return a_value.load(std::memory_order_relaxed); };
 				const bool observe = Simulation::Publication::Observes(Publication::Actors);
 				std::string out = fmt::format("{} takes, {} records merged, {} index rebuilds; dirty marks {} (other writers {}), republished {}; skins replaced outside the engine's writers {}",
 					get(g_takes), get(g_merged), get(g_indexRebuilds), get(g_dirtyMarks), get(g_dirtyForeign), get(g_republished), get(g_skinsReplaced));
+				if (SmpLoaded()) {
+					std::size_t actors = 0;
+					{
+						std::scoped_lock guard(physicsLock);
+						actors = physicsActors.size();
+					}
+					out += fmt::format("; HDT-SMP: {} actors with driven skins, republished at the capture {}", actors, get(g_physicsPublished));
+				}
 				for (std::size_t s = 0; s < kSources; ++s) {
 					const auto& c = sourceCounts[s];
 					const auto records = get(c.records);
@@ -2266,12 +2340,13 @@ namespace DCLF::WriterPublish
 		Simulation::Publication::RegisterFamily(Family::Actors, { .take = &Actors::Take, .beforeSeal = &Actors::BeforeSeal, .stats = &Actors::Stats });
 		stl::detour_thunk<Actors::ActorBody>(REL::RelocationID(40367, 41381));
 		Simulation::Lane::SetAfterWriter(&Actors::PublishAfterWriter);
+		Simulation::Lane::SetBeforeCapture(&Actors::PublishPhysicsActors);
 		stl::detour_thunk<Actors::PlayerUpdate3D>(REL::RelocationID(39446, 40522));
 		// Root updates by other callers publish through SWF_HOOK_OBJECT_UPDATE (SubscribeObjectWriters).
 		if (!Actors::ActorBody::func.address() || !Actors::PlayerUpdate3D::func.address())
 			SKSE::stl::report_and_fail("simulation snapshot: the actor family's writers could not be detoured");
-		logger::info("[SimPub] actors: publishing at the per-actor world pass job (SE 40367 / AE 41381), the player's 3D update (SE 39446 / AE 40522) "
-					 "and the sync point's republish");
+		logger::info("[SimPub] actors: publishing at the per-actor world pass job (SE 40367 / AE 41381), the player's 3D update (SE 39446 / AE 40522), "
+					 "the sync point's republish, and with HDT-SMP the capture's republish of the actors whose skins it drives");
 	}
 
 	const ActorTable* ReadActors(const Simulation::Publication::Step* a_step)

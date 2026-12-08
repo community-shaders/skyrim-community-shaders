@@ -108,6 +108,7 @@ namespace Simulation::Lane
 			extern bool g_available;
 			extern std::atomic<bool> g_step;
 			extern std::atomic<bool> g_outstanding;
+			extern std::atomic<std::uint64_t> g_joins;  // tails joined, stepped after g_outstanding clears
 			extern void* g_stages;
 			extern bool g_resetSkipped;
 			extern float g_laneGame, g_laneReal;
