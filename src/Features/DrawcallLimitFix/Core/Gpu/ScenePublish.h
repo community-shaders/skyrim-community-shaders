@@ -179,7 +179,8 @@ namespace DCLF::ScenePublish
 	{
 		Known,       // its structure or bound record
 		OutOfWorld,  // an in-world detach took it out recently and nothing brought it back: its owner as it left, keyed by itself and it
-		Unknown      // never seeded: a write hook coverage gap (or the family does not publish)
+		Unknown,     // never seeded: a write hook coverage gap (or the family does not publish)
+		Pending      // a placement seeded at its attach before the engine's world update wrote its place: none yet (PlacementOf, PaletteOf)
 	};
 
 	/**
@@ -293,13 +294,14 @@ namespace DCLF::ScenePublish
 	* @brief Any thread: a_geometry's placement, taken in a write hook: seeded at its in-world attach and taken again whenever a writer
 	* publishes one of its move keys (PublishBounds). Read a second time with no publish between, it has settled: not moving, its previous
 	* world its world, as the engine's next update leaves it. A skin carries its palette, taken with it. Known, OutOfWorld
-	* (a detach took it out: it draws nothing), or Unknown.
+	* (a detach took it out: it draws nothing), Pending (seeded before the world update wrote its place: the next take in a write hook
+	* makes it Known), or Unknown.
 	*/
 	ChainState PlacementOf(const void* a_geometry, Placement& a_out);
 
 	/**
 	* @brief Any thread: a_geometry's placement palette (Placement::palette) into a_out, without reading its placement: null when its
-	* placement has none. Known, OutOfWorld (a detach took it out: it draws nothing), or Unknown, as PlacementOf.
+	* placement has none. Known, OutOfWorld (a detach took it out: it draws nothing), Pending or Unknown, as PlacementOf.
 	*/
 	ChainState PaletteOf(const void* a_geometry, std::shared_ptr<const std::vector<std::array<float, 4>>>& a_out);
 

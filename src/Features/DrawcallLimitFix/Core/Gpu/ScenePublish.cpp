@@ -23,6 +23,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <deque>
 #include <limits>
@@ -405,6 +406,9 @@ namespace DCLF::ScenePublish
 		{
 			Placement values;
 			bool read = false;  // read since its last take: a second read finds it settled
+			// The take holds the place the engine's world update wrote. A seed taken before that update (SeedAttached) does not: it
+			// is Pending until a write hook takes it again.
+			bool worldUpdated = true;
 		};
 		struct PlacementShard
 		{
@@ -426,9 +430,10 @@ namespace DCLF::ScenePublish
 
 		/**
 		* @brief Takes a_geometry's placement now, and its palette when a_palette. In a write hook, with the geometry alive. a_seed makes the
-		* record; otherwise only a held one is taken.
+		* record; otherwise only a held one is taken. a_worldUpdated: the engine's world update has written the place (false only for a
+		* seed taken before it).
 		*/
-		void TakePlacement(const RE::BSGeometry& a_geometry, bool a_seed, bool a_palette)
+		void TakePlacement(const RE::BSGeometry& a_geometry, bool a_seed, bool a_palette, bool a_worldUpdated = true)
 		{
 			const auto sample = g_placementSampler.load(std::memory_order_acquire);
 			if (!sample)
@@ -458,6 +463,7 @@ namespace DCLF::ScenePublish
 			} else
 				values.palette.reset();
 			it->second.read = false;
+			it->second.worldUpdated = a_worldUpdated;
 		}
 
 		void DropPlacement(const void* a_geometry)
@@ -594,6 +600,8 @@ namespace DCLF::ScenePublish
 			// Free and observe: records seeded at in-world attaches, subtrees leaving the world, rows composed at their sample from them.
 			std::atomic<std::uint64_t> worldAttaches{ 0 }, worldGeometries{ 0 }, worldNs{ 0 }, worldMaxNs{ 0 }, worldLeaves{ 0 }, worldLeft{ 0 };
 			std::atomic<std::uint64_t> placementReads{ 0 };
+			// Seeds taken before the world update wrote their place, and reads that found one still Pending.
+			std::atomic<std::uint64_t> seedsBeforeUpdate{ 0 }, placementPending{ 0 };
 			std::atomic<std::uint64_t> composedNow{ 0 }, composedNowMissing{ 0 }, seedChecked{ 0 }, seedDiffer{ 0 }, setsFromRecords{ 0 }, keptUnseeded{ 0 };
 			std::array<std::atomic<std::uint64_t>, 3> readLiveBy{};  // by ReadKind
 			// Observe, by site and pass kind (lane pass, main-only pass).
@@ -2275,6 +2283,12 @@ namespace DCLF::ScenePublish
 			const std::scoped_lock lock(shard.lock);
 			if (const auto it = shard.map.find(a_geometry); it != shard.map.end()) {
 				auto& entry = it->second;
+				// Seeded before the world update: its transform is the one it was loaded with (identity at the origin) or an earlier
+				// place, so nothing is drawn from it.
+				if (!entry.worldUpdated) {
+					g_stats.placementPending.fetch_add(1, std::memory_order_relaxed);
+					return ChainState::Pending;
+				}
 				a_out = entry.values;
 				if (entry.read) {
 					// No writer moved it since the last read: the engine's next update copied world into its previous world.
@@ -2302,6 +2316,9 @@ namespace DCLF::ScenePublish
 			auto& shard = PlacementShardOf(a_geometry);
 			const std::scoped_lock lock(shard.lock);
 			if (const auto it = shard.map.find(a_geometry); it != shard.map.end()) {
+				// Its bones were read before the world update too.
+				if (!it->second.worldUpdated)
+					return ChainState::Pending;
 				a_out = it->second.values.palette;
 				return ChainState::Known;
 			}
@@ -2865,6 +2882,46 @@ namespace DCLF::ScenePublish
 			return nullptr;
 		}
 
+		/** @brief Whether a_world is a_parent's world times a_local, up to the float error of the engine's multiply. */
+		bool ComposedWorld(const RE::NiTransform& a_parent, const RE::NiTransform& a_local, const RE::NiTransform& a_world)
+		{
+			const RE::NiTransform composed = a_parent * a_local;
+			// Far looser than the multiply's rounding, far tighter than the gap to a stale world.
+			constexpr float kRotate = 1e-3f;
+			if (std::abs(composed.scale - a_world.scale) > kRotate * (std::max)(1.0f, std::abs(composed.scale)))
+				return false;
+			for (int i = 0; i < 3; ++i)
+				for (int j = 0; j < 3; ++j)
+					if (std::abs(composed.rotate.entry[i][j] - a_world.rotate.entry[i][j]) > kRotate)
+						return false;
+			const float t[3]{ composed.translate.x - a_world.translate.x, composed.translate.y - a_world.translate.y, composed.translate.z - a_world.translate.z };
+			const float reach = (std::max)({ std::abs(composed.translate.x), std::abs(composed.translate.y), std::abs(composed.translate.z) });
+			const float limit = 0.05f + 1e-5f * reach;
+			return std::abs(t[0]) <= limit && std::abs(t[1]) <= limit && std::abs(t[2]) <= limit;
+		}
+
+		/**
+		* @brief Whether the engine's world update has written a_object's place: its world is its parent's world times its local at every
+		* node from it up to a_top, the attached root, whose parent is in the world. A subtree attached before its update still holds the
+		* worlds it was loaded with (identity at the origin) or an earlier place. A billboard node turns its world to the camera, so its
+		* own world is not compared. a_memo holds the answers of one attach by node. In the attach hook.
+		*/
+		bool WorldUpdated(const RE::NiAVObject& a_object, const RE::NiAVObject& a_top, ankerl::unordered_dense::map<const RE::NiAVObject*, bool>& a_memo)
+		{
+			static const REL::Relocation<const RE::NiRTTI*> billboard{ RE::NiBillboardNode::Ni_RTTI };
+			if (const auto it = a_memo.find(&a_object); it != a_memo.end())
+				return it->second;
+			bool updated = true;
+			if (const auto* parent = a_object.parent) {
+				if (const_cast<RE::NiAVObject&>(a_object).GetRTTI() != billboard.get())
+					updated = ComposedWorld(parent->world, a_object.local, a_object.world);
+				if (updated && &a_object != &a_top)
+					updated = WorldUpdated(*parent, a_top, a_memo);
+			}
+			a_memo.insert_or_assign(&a_object, updated);
+			return updated;
+		}
+
 		/**
 		* @brief An in-world attach, on the attaching thread right after the engine's attach: every geometry under a_root gets its records
 		* (geometry, properties, alpha, fade node, listed root) and its structure, read now, marked as the world's. The records then follow the
@@ -2945,11 +3002,17 @@ namespace DCLF::ScenePublish
 			}
 			{
 				// The attach is a write hook: the geometries' transform halves are taken now, and their writers' publishes take them again.
+				// A geometry the world update has not placed yet is Pending until the update's hook (NiAVObject::Update's POST,
+				// PublishPlacementsUnder) or a writer's publish takes it again.
 				const Engine::LiveReads::HookScope hook;
 				const std::shared_lock structures(g_structureLock);
+				ankerl::unordered_dense::map<const RE::NiAVObject*, bool> updated;
 				for (const auto* geometry : geometries) {
 					const auto at = g_structures.find(geometry);
-					TakePlacement(*geometry, true, at != g_structures.end() && CarriesPalette(at->second));
+					const bool worldUpdated = WorldUpdated(*geometry, a_root, updated);
+					if (!worldUpdated)
+						g_stats.seedsBeforeUpdate.fetch_add(1, std::memory_order_relaxed);
+					TakePlacement(*geometry, true, at != g_structures.end() && CarriesPalette(at->second), worldUpdated);
 				}
 			}
 			Wake();
@@ -3317,12 +3380,15 @@ namespace DCLF::ScenePublish
 		out += fmt::format("; lights: {} tracked, {} forgotten, {} swept, {} refreshed, {} keyed again, {} hidden updates, {} tables, {} in the last",
 			load(g_lights.tracked), load(g_lights.forgotten), load(g_lights.swept), load(g_lights.refreshed), load(g_lights.rekeyed), load(g_lights.hidden),
 			load(g_lights.tables), load(g_lights.sealed));
-		std::size_t placements = 0;
+		std::size_t placements = 0, pending = 0;
 		for (auto& shard : g_placements) {
 			const std::scoped_lock lock(shard.lock);
 			placements += shard.map.size();
+			for (const auto& [geometry, entry] : shard.map)
+				pending += entry.worldUpdated ? 0u : 1u;
 		}
-		out += fmt::format("; {} placements held, {} read", placements, g_stats.placementReads.load(std::memory_order_relaxed));
+		out += fmt::format("; {} placements held ({} pending the world update; {} seeded before it, {} pending reads), {} read", placements, pending,
+			load(g_stats.seedsBeforeUpdate), load(g_stats.placementPending), g_stats.placementReads.load(std::memory_order_relaxed));
 		out += "; " + Engine::LiveReads::Line() + fmt::format(" ({} chain reads of objects out of the world)", g_leftReads.load(std::memory_order_relaxed));
 		out += fmt::format("; particles jobs {} ({} keys published at their end), {} watched root updates", g_particleJobs.load(std::memory_order_relaxed),
 			g_particleKeysPublished.load(std::memory_order_relaxed), g_rootUpdates.load(std::memory_order_relaxed));
