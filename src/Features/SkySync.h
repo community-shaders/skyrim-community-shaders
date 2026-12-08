@@ -223,8 +223,10 @@ private:
 	RE::TESObjectCELL* currentCell = nullptr;
 	bool currentCellInterior = false;
 	RE::TESWorldSpace* currentCellWorldspace = nullptr;
-	bool worldspaceDisabled = false;  // currentCellWorldspace is in DisabledWorldspaces
-	bool active = false;              // the last Update steered the light, so the colour hooks may apply its state
+	bool worldspaceDisabled = false;                  // currentCellWorldspace is in DisabledWorldspaces
+	mutable std::mutex worldspaceListMutex;           // settings.DisabledWorldspaces: edited on the render thread, read on the main thread
+	std::atomic<bool> worldspaceListChanged{ true };  // DisabledWorldspaces changed, so Update checks it again
+	bool active = false;                              // the last Update steered the light, so the colour hooks may apply its state
 	float sunAngle = 90.0f;
 	float currentSkyRotation = D3D11_FLOAT32_MAX;
 	float cellNorthRotation = 0.0f;
@@ -290,9 +292,6 @@ private:
 
 	/** @brief Whether the worldspace's editor ID is in the disabled list. */
 	bool IsWorldspaceDisabled(const RE::TESWorldSpace* worldspace) const;
-
-	/** @brief Re-evaluates worldspaceDisabled; call whenever the current worldspace or the disabled list changes. */
-	void UpdateWorldspaceDisabled() { worldspaceDisabled = IsWorldspaceDisabled(currentCellWorldspace); }
 
 	/** @brief Hours at which the active sun path crosses the horizon, as { sunrise, sunset }. */
 	std::pair<float, float> GetSunHorizonHours(const RE::TESClimate::Timing& timing) const;
