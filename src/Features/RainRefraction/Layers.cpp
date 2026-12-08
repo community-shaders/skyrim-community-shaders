@@ -59,6 +59,56 @@ void RainRefraction::EnsureLayerShaders()
 	Util::SetResourceName(curtainsCompositePS.get(), "RainRefraction::CurtainsCompositePS");
 }
 
+void RainRefraction::BindRainResources(RainResourceSlots& a_saved)
+{
+	const auto view = [](const auto& a_resource) -> ID3D11ShaderResourceView* { return a_resource ? a_resource->srv.get() : nullptr; };
+	std::array<std::pair<UINT, ID3D11ShaderResourceView*>, std::tuple_size_v<RainResourceSlots>> bindings{};
+	size_t count = 0;
+	// Registers from PhysicalSky/Common.hlsli
+	if (auto& sky = globals::features::physicalSky; sky.IsRendering()) {
+		for (const auto& binding : std::initializer_list<std::pair<UINT, ID3D11ShaderResourceView*>>{
+				 { 61, view(sky.texTrLut) },
+				 { 62, view(sky.texSvLut) },
+				 { 63, view(sky.texApLut) },
+				 { 64, view(sky.texApShadow) },
+				 { 66, view(sky.texSkyTail) },
+				 { 67, view(sky.texVolCubeAux) },  // Cloud cubemap depth
+				 { 109, view(sky.texLightningCubeLum) },
+				 { 113, view(sky.texLightningChannels) },
+				 { 114, view(sky.texVolCubeTr) },
+				 { 115, view(sky.texVolCubeLum) } })
+			bindings[count++] = binding;
+	}
+
+	auto context = globals::d3d::context;
+	for (size_t i = 0; i < count; ++i) {
+		a_saved[i].first = bindings[i].first;
+		context->PSGetShaderResources(bindings[i].first, 1, a_saved[i].second.put());
+		context->PSSetShaderResources(bindings[i].first, 1, &bindings[i].second);
+	}
+	for (size_t i = count; i < a_saved.size(); ++i)
+		a_saved[i] = { UINT_MAX, nullptr };
+}
+
+void RainRefraction::RestoreRainResources(RainResourceSlots& a_saved)
+{
+	auto context = globals::d3d::context;
+	for (auto& [slot, saved] : a_saved) {
+		if (slot == UINT_MAX)
+			continue;
+		ID3D11ShaderResourceView* restored = saved.get();
+		context->PSSetShaderResources(slot, 1, &restored);
+		slot = UINT_MAX;
+		saved = nullptr;
+	}
+}
+
+void RainRefraction::RestoreParticleResources()
+{
+	if (std::exchange(particleResourcesBound, false))
+		RestoreRainResources(particleResources);
+}
+
 void RainRefraction::DrawRainCurtains(ID3D11ShaderResourceView* a_sceneDepth)
 {
 	// Valid again only once this frame's trace lands
@@ -108,12 +158,12 @@ void RainRefraction::DrawRainCurtains(ID3D11ShaderResourceView* a_sceneDepth)
 	}
 	auto& traced = *curtainTextures[curtainCurrent];
 	auto& history = *curtainTextures[curtainCurrent ^ 1u];
-	// Stale or never-drawn history would fade in as a ghost, so the trace blends with nothing instead
+	// No history blend when it's stale or missing, or it would fade in as a ghost
 	const float clear[4]{};
 	if (!historyValid)
 		context->ClearRenderTargetView(history.rtv.get(), clear);
 
-	// Everything the curtains change, so the engine's cached state stays true once they are drawn
+	// Saves everything the curtains change, so the engine's cached state stays valid
 	UINT viewportCount = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
 	std::array<D3D11_VIEWPORT, D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE> viewports{};
 	context->RSGetViewports(&viewportCount, viewports.data());
@@ -127,7 +177,7 @@ void RainRefraction::DrawRainCurtains(ID3D11ShaderResourceView* a_sceneDepth)
 	context->PSGetSamplers(kCurtainSamplerSlot, 1, pixelSampler.put());
 
 	globals::profiler->BeginPass("RainRefraction::Curtains");
-	// Trace at a quarter of the resolution, untested against depth: the shader reads the depth itself
+	// Trace at quarter resolution with no depth test; the shader reads depth itself
 	ID3D11RenderTargetView* tracedTarget = traced.rtv.get();
 	context->OMSetRenderTargets(1, &tracedTarget, nullptr);
 	const D3D11_VIEWPORT tracedViewport{ 0.0f, 0.0f, static_cast<float>(traced.desc.Width), static_cast<float>(traced.desc.Height), 0.0f, 1.0f };
@@ -154,7 +204,7 @@ void RainRefraction::DrawRainCurtains(ID3D11ShaderResourceView* a_sceneDepth)
 	curtainCurrent ^= 1u;
 	curtainHistoryValid = true;
 
-	// The traced texture leaves the shader slot before the targets return
+	// Unbind the traced texture before restoring the targets
 	context->PSSetShaderResources(kLayerSceneDepthSlot, 2, pixelResources.data());
 	for (auto* resource : pixelResources)
 		if (resource)
@@ -179,7 +229,7 @@ void RainRefraction::DrawRainLayers()
 		return;
 
 	auto context = globals::d3d::context;
-	// Everything the shells change, so the engine's cached state stays true once they are drawn
+	// Saves everything the shells change, so the engine's cached state stays valid
 	winrt::com_ptr<ID3D11InputLayout> inputLayout;
 	D3D11_PRIMITIVE_TOPOLOGY topology{};
 	winrt::com_ptr<ID3D11VertexShader> vertexShader;
@@ -202,26 +252,26 @@ void RainRefraction::DrawRainLayers()
 	context->OMGetBlendState(blendState.put(), blendFactor, &sampleMask);
 	context->PSGetConstantBuffers(5, 2, pixelBuffers.data());
 	context->PSGetShaderResources(kLayerSceneDepthSlot, 1, pixelResource.put());
+	winrt::com_ptr<ID3D11ShaderResourceView> historyResource;
+	context->PSGetShaderResources(kLayerHistorySlot, 1, historyResource.put());
 	context->OMGetDepthStencilState(depthState.put(), &stencilRef);
 	std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> targetViews{};
 	context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targetViews.data(), depthView.put());
 	for (size_t i = 0; i < targetViews.size(); ++i)
 		renderTargets[i].attach(targetViews[i]);
 
-	// Each shell keeps only the drops in front of the scene, so it reads the depth it is tested against. The rain is
-	// tested against the main depth, which holds the water surface; the pre-water copy would count drops down to the lake
-	// bed, switching the shell on at full strength where the water passes its inner edge. A read-only view of the main
-	// depth lets it be tested against and read in one draw; any other depth falls back to the opaque scene's copy.
+	// The shells read the depth they're tested against: the main depth, which includes water (the pre-water copy would
+	// count drops down to the lake bed). A read-only view lets one draw test and read it; any other depth falls back to
+	// the opaque scene's copy
 	const auto& depthStencils = globals::game::renderer->GetDepthStencilData().depthStencils;
 	const auto& mainDepth = depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 	ID3D11DepthStencilView* readOnlyDepthView = nullptr;
 	for (size_t i = 0; depthView && mainDepth.depthSRV && i < std::size(mainDepth.views); ++i)
-		if (mainDepth.views[i] == depthView.get())
-			readOnlyDepthView = mainDepth.readOnlyViews[i];
-	ID3D11ShaderResourceView* sceneDepth = readOnlyDepthView ? mainDepth.depthSRV : depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY].depthSRV;
+		if (REX::W32::AsReal(mainDepth.views[i]) == depthView.get())
+			readOnlyDepthView = REX::W32::AsReal(mainDepth.readOnlyViews[i]);
+	ID3D11ShaderResourceView* sceneDepth = REX::W32::AsReal(readOnlyDepthView ? mainDepth.depthSRV : depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY].depthSRV);
 
-	// The shells are transparent: they keep the rain's depth test but never write depth, or every later draw this
-	// frame, the rain's own drops included, would fall behind the nearest shell
+	// Depth test without writes, or every later draw (the rain's own drops included) would fall behind the nearest shell
 	D3D11_DEPTH_STENCIL_DESC depthDesc{};
 	if (depthState) {
 		depthState->GetDesc(&depthDesc);
@@ -248,7 +298,9 @@ void RainRefraction::DrawRainLayers()
 	context->IASetInputLayout(nullptr);
 	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 	context->RSSetState(layersRasterizerState.get());
-	// The curtains lie beyond the shells, so they go first and the alpha blend runs back to front
+	RainResourceSlots rainResources;
+	BindRainResources(rainResources);
+	// Curtains first: they're behind the shells
 	if (drawCurtains)
 		DrawRainCurtains(sceneDepth);
 	else
@@ -258,6 +310,13 @@ void RainRefraction::DrawRainLayers()
 		if (readOnlyDepthView)
 			context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targetViews.data(), readOnlyDepthView);
 		context->PSSetShaderResources(kLayerSceneDepthSlot, 1, &sceneDepth);
+		if (!motionHistoryBuffer) {
+			motionHistoryBuffer = std::make_unique<StructuredBuffer>(StructuredBufferDesc<float2>(uint64_t{ kMotionHistorySize + 1 }, false, true), kMotionHistorySize + 1, "RainRefraction::MotionHistory");
+			motionHistoryBuffer->CreateSRV();
+		}
+		motionHistoryBuffer->Update(motionHistoryUpload.data(), sizeof(motionHistoryUpload));
+		ID3D11ShaderResourceView* history = motionHistoryBuffer->SRV();
+		context->PSSetShaderResources(kLayerHistorySlot, 1, &history);
 		context->VSSetShader(layersVS.get(), nullptr, 0);
 		context->PSSetShader(layersPS.get(), nullptr, 0);
 		context->OMSetDepthStencilState(layersDepthState.get(), stencilRef);
@@ -267,9 +326,12 @@ void RainRefraction::DrawRainLayers()
 		globals::profiler->EndPass();
 	}
 
-	// The depth goes back to the shader slot before the writable view returns, so it is never bound both ways
+	RestoreRainResources(rainResources);
+	// Unbind the depth SRV before restoring the writable view, so it's never bound both ways
 	ID3D11ShaderResourceView* restoredResource = pixelResource.get();
 	context->PSSetShaderResources(kLayerSceneDepthSlot, 1, &restoredResource);
+	ID3D11ShaderResourceView* restoredHistory = historyResource.get();
+	context->PSSetShaderResources(kLayerHistorySlot, 1, &restoredHistory);
 	if (readOnlyDepthView)
 		context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targetViews.data(), depthView.get());
 	context->IASetInputLayout(inputLayout.get());

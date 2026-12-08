@@ -480,6 +480,7 @@ namespace PostProcessingExtensions
 			if (globals::features::rainRefraction.loaded) {
 				globals::features::rainRefraction.DrawDropCopies();
 				globals::features::rainRefraction.DrawRainLayers();
+				globals::features::rainRefraction.RestoreParticleResources();
 			}
 			func(This, Pass, RenderFlags);
 		}
