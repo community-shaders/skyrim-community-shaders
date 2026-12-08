@@ -263,7 +263,8 @@ namespace DCLF
 		void NoteWalkRead() const;
 		std::atomic<std::thread::id> walkThread{};  // Build's thread
 		std::shared_ptr<const Portals::RoomIndex> roomIndex;                 // room -> index, for the walk's contexts
-		std::uint64_t graphVersion = 0;                                      // bumped with every new graph
+		std::vector<const void*> roomList;                                   // the graph's rooms roomIndex was built from, in order
+		std::uint64_t graphVersion = 0;                                      // bumped with every new graph or room list
 		std::atomic<std::uint64_t> structure{ 0 };                           // NoteStructure
 		Portals::ContextHold mainContext;
 		std::uint64_t contextGeneration = 0;
