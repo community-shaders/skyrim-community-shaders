@@ -41,6 +41,7 @@ namespace DCLF::SceneCapture
 		constexpr std::uint8_t kFade109FrameBits = 0x60;
 
 		std::atomic<std::uint64_t> attaches{ 0 }, records{ 0 }, ns{ 0 }, mainThreadCaptures{ 0 }, mainThreadNs{ 0 }, outOfWorld{ 0 };
+		std::atomic<std::uint64_t> materialsFreed{ 0 }, materialsUncounted{ 0 };  // Counters
 		std::atomic<std::uint32_t> mainThread{ 0 };
 		std::atomic<std::uint64_t> sequence{ 0 };
 
@@ -663,7 +664,7 @@ namespace DCLF::SceneCapture
 		return CaptureProperty(a_property, a_property.material);
 	}
 
-	PropertyRecord CaptureProperty(const RE::BSShaderProperty& a_property, const RE::BSShaderMaterial* a_material)
+	PropertyRecord CaptureProperty(const RE::BSShaderProperty& a_property, const RE::BSShaderMaterial* a_material, bool a_readMaterial)
 	{
 		Snapshot::CopyGroup::Touch("SceneCapture::CaptureProperty");
 		auto& property = const_cast<RE::BSShaderProperty&>(a_property);
@@ -684,7 +685,7 @@ namespace DCLF::SceneCapture
 			const auto& params = lighting->projectedUVParams;
 			const auto& colour = lighting->projectedUVColor;
 			r.projected = { params.red, params.green, params.blue, params.alpha, colour.red, colour.green, colour.blue, colour.alpha };
-			if (const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(a_material)) {
+			if (const auto* material = a_readMaterial ? static_cast<const RE::BSLightingShaderMaterialBase*>(a_material) : nullptr) {
 				r.materialAlpha = material->materialAlpha;
 				const auto* texture = material->diffuseTexture ? material->diffuseTexture->rendererTexture : nullptr;
 				r.diffuseView = texture ? texture->resourceView : nullptr;
@@ -742,8 +743,13 @@ namespace DCLF::SceneCapture
 				a_out.properties.push_back(CaptureProperty(property));
 				return;
 			}
+			// Only a referenced material is read. A freed one is not recorded at all; one with count zero is recorded as a key.
 			const auto taken = MaterialPort::TakeMaterial(property);
-			a_out.properties.push_back(CaptureProperty(property, taken.material));
+			if (taken.freed)
+				materialsFreed.fetch_add(1, std::memory_order_relaxed);
+			else if (taken.material && !taken.referenced)
+				materialsUncounted.fetch_add(1, std::memory_order_relaxed);
+			a_out.properties.push_back(CaptureProperty(property, taken.freed ? nullptr : taken.material, taken.referenced));
 			if (taken.referenced)
 				MaterialPort::PushHeldCapture(taken.material);
 		};
@@ -938,6 +944,8 @@ namespace DCLF::SceneCapture
 		c.mainThread = mainThreadCaptures.exchange(0, std::memory_order_relaxed);
 		c.mainThreadNs = mainThreadNs.exchange(0, std::memory_order_relaxed);
 		c.outOfWorld = outOfWorld.exchange(0, std::memory_order_relaxed);
+		c.materialsFreed = materialsFreed.exchange(0, std::memory_order_relaxed);
+		c.materialsUncounted = materialsUncounted.exchange(0, std::memory_order_relaxed);
 		return c;
 	}
 

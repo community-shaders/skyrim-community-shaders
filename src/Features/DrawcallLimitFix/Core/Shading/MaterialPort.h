@@ -109,12 +109,15 @@ namespace DCLF
 		{
 			RE::BSShaderMaterial* material = nullptr;
 			bool referenced = false;
+			// The material's vtable lies outside every module, so it was freed: no count was taken and nothing may read it.
+			bool freed = false;
 		};
 		/**
 		 * @brief Any thread where a_property is alive. Reads its material and takes a reference under the material database's lock.
 		 * SetMaterial stores the new material before it releases the old one, and the release decrements and deletes under that lock,
-		 * so a material read there is alive until the reference is taken. Takes none when the material is not a_expected (if given) or
-		 * its count is zero (still being built). A referenced material goes to PushHeldCapture.
+		 * so a material read there is alive until the reference is taken. Takes none when the material is not a_expected (if given),
+		 * its count is zero (still being built) or its vtable shows it freed (checked before the count is touched). A referenced
+		 * material goes to PushHeldCapture. Only a referenced material may be read.
 		 */
 		TakenMaterial TakeMaterial(const RE::BSShaderProperty& a_property, const RE::BSShaderMaterial* a_expected = nullptr);
 		/** @brief Pushes the snapshot of a material referenced by TakeMaterial. The reference moves to the capture. */

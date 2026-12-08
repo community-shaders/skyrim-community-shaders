@@ -267,10 +267,11 @@ namespace DCLF::Reports
 					l.missing, l.rescheduled);
 				l = {};
 			}
-			if (const auto c = SceneCapture::TakeCounters(); c.attaches || c.outOfWorld)
+			if (const auto c = SceneCapture::TakeCounters(); c.attaches || c.outOfWorld || c.materialsFreed || c.materialsUncounted)
 				text += fmt::format("[DCLF] scene capture (6e F3): {} attaches in the world captured ({} records, {:.1f} us in all; {} on the main thread, {:.1f} us), {} out of the "
-									"world left to their world attach\n",
-					c.attaches, c.records, static_cast<double>(c.ns) / 1000.0, c.mainThread, static_cast<double>(c.mainThreadNs) / 1000.0, c.outOfWorld);
+									"world left to their world attach; materials not read: {} freed{}, {} with count zero\n",
+					c.attaches, c.records, static_cast<double>(c.ns) / 1000.0, c.mainThread, static_cast<double>(c.mainThreadNs) / 1000.0, c.outOfWorld, c.materialsFreed,
+					c.materialsFreed ? " <- FREED MATERIAL" : "", c.materialsUncounted);
 			// The coordinator's half of the frame capture line.
 			if (auto &subtreesUnmirrored = V::subtreesUnmirrored(s), &geometriesUnmirrored = V::geometriesUnmirrored(s), &categoryChildrenMissing = V::categoryChildrenMissing(s);
 				subtreesUnmirrored || geometriesUnmirrored || categoryChildrenMissing) {

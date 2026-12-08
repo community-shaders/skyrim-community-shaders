@@ -380,8 +380,11 @@ namespace DCLF::SceneCapture
 	NodeRecord CaptureNodeFields(const RE::NiAVObject& a_object, std::uint32_t a_fields);
 	GeometryRecord CaptureGeometry(const RE::BSGeometry& a_geometry);
 	PropertyRecord CaptureProperty(const RE::BSShaderProperty& a_property);
-	/** @brief The property's record with a_material as its material, which the caller keeps alive (MaterialPort::TakeMaterial). */
-	PropertyRecord CaptureProperty(const RE::BSShaderProperty& a_property, const RE::BSShaderMaterial* a_material);
+	/**
+	 * @brief The property's record with a_material as its material, which the caller keeps alive (MaterialPort::TakeMaterial). With
+	 * a_readMaterial false the material is recorded as a key and never read, for a material no reference was taken on.
+	 */
+	PropertyRecord CaptureProperty(const RE::BSShaderProperty& a_property, const RE::BSShaderMaterial* a_material, bool a_readMaterial = true);
 	AlphaRecord CaptureAlpha(const RE::NiAlphaProperty& a_alpha);
 	/** @brief The geometry's records into a_out. With a_pins its properties are held there. */
 	void CaptureLeaf(const RE::BSGeometry& a_geometry, Records& a_out, std::vector<RE::NiPointer<RE::NiRefObject>>* a_pins = nullptr);
@@ -400,6 +403,8 @@ namespace DCLF::SceneCapture
 	struct Counters
 	{
 		std::uint64_t attaches = 0, records = 0, ns = 0, mainThread = 0, mainThreadNs = 0, outOfWorld = 0;
+		// Pinning captures whose property named a material with no reference taken: freed (vtable outside every module), or count zero.
+		std::uint64_t materialsFreed = 0, materialsUncounted = 0;
 	};
 	Counters TakeCounters();
 	void NoteCapture(std::uint64_t a_records, std::uint64_t a_ns);
