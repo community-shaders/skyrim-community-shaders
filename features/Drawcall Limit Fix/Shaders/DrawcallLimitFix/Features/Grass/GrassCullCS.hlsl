@@ -4,7 +4,7 @@
 // Optimizations' tests, write the instance's frame values for the vertex stage, then test last frame's HZB. Occluded instances
 // go on the retest list. Visible ones are appended to their bucket tier's range, draw slot bucket * 3 + tier.
 // Phase 2 retests each list entry against the rebuilt HZB and appends survivors after phase 1's draws.
-// The depth commit zeroes the header. GrassArgsCS's colour mode zeroes the counts after reading them.
+// The depth commit zeroes the header and the counts.
 #include "DrawcallLimitFix/CullEye.hlsli"
 #include "ORGModuleServices/HzbTest.hlsli"
 
@@ -246,6 +246,7 @@ void OcclusionSphere(uint4 a_raw0, uint4 a_raw1, float3 a_world, uint a_bucketBa
 }
 
 // Counts the draw and writes the visible entry. Tiers 0 and 1 grow up from their base, tier 2 down from the end it shares with tier 1.
+// Nothing is stored past the bucket's range capacity, and GrassArgsCS clamps the count to it.
 void Append(RWByteAddressBuffer a_draws, uint a_index, uint a_bucket, uint a_tier, uint a_counter)
 {
 	ByteAddressBuffer buckets = ResourceDescriptorHeap[BucketsIndex];
@@ -253,8 +254,11 @@ void Append(RWByteAddressBuffer a_draws, uint a_index, uint a_bucket, uint a_tie
 	const uint slot = a_bucket * kTiers + a_tier;
 	uint at, scratch;
 	a_draws.InterlockedAdd(kCountsOffset + slot * 4, 1u, at);
+	const uint bucketBase = a_bucket * kBucketRowBytes;
+	if (at >= buckets.Load(bucketBase + 28))
+		return;
 	a_draws.InterlockedAdd(a_counter, 1u, scratch);
-	const uint base = buckets.Load(a_bucket * kBucketRowBytes + 16 + a_tier * 4);
+	const uint base = buckets.Load(bucketBase + 16 + a_tier * 4);
 	visible.Store((a_tier == 2 ? base - 1 - at : base + at) * 4, a_index);
 }
 

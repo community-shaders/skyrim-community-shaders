@@ -78,7 +78,7 @@ namespace DCLF::Features::Grass
 		// the same render sends the same pair.
 		float timeBase = 0.0f, prevTimeBase = 0.0f;
 		std::uint32_t timeFrame = ~0u;
-		bool countsZeroed = false, owned = false;
+		bool owned = false;
 		bool smallStart = false;  // CS_DCLF_TABLE_START=small: the tables start and stay small (no floors in Require)
 		std::uint32_t bindingGeneration = ~0u;
 		std::uint64_t relocationCursor = 0;  // GpuTextures::RelocatedViews

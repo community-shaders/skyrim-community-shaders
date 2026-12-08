@@ -1,5 +1,5 @@
 // Grass's compute passes. The cull and draw-argument passes run before each depth phase's draw. The colour arguments pass runs after
-// both phases and zeroes the counts for the next frame. A readback pass copies the draws header for diagnostics.
+// both phases. The depth commit zeroes the counts. A readback pass copies the draws header for diagnostics.
 
 // Main/Resources.h first. volk must precede every Vulkan header in the translation unit.
 #include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
@@ -138,8 +138,7 @@ namespace DCLF::Draws
 	};
 
 	/**
-	 * @brief Packs one draw per non-empty draw slot into the indirect arguments. Mode 3, the colour pass, also zeroes the slot's
-	 * counts for the next frame.
+	 * @brief Packs one draw per non-empty draw slot into the indirect arguments.
 	 */
 	class GrassArgsPass final : public org::TypedRenderGraphPass<GrassArgsPass, GrassArgsPrepared, GrassArgsBindings>
 	{
@@ -319,7 +318,6 @@ namespace DCLF::Features::Grass
 			return std::make_shared<Draws::GrassArgsPass>(a_context.State<GrassTables>(), kArgsPhaseTwo);
 		}
 
-		// Always runs, because it zeroes the counts the next frame's cull appends to.
 		std::shared_ptr<org::RenderPass> MakeArgsColour(const Api::PassContext& a_context)
 		{
 			if (a_context.Interior())
