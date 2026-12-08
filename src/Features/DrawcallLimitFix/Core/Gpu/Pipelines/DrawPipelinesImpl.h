@@ -133,10 +133,10 @@ namespace DCLF
 
 		// Register classes as shifted by the SPIR-V builds, set 0.
 		inline constexpr std::uint32_t kRecordAddressBinding = kDrawPushBinding;
-		// The vertex stage may declare t121 to t127. t125 is pixel-only but inside the run.
+		// The vertex stage may declare t99 to t127. The pixel-only registers inside the run are mapped too.
 		inline constexpr std::uint32_t kObjectBufferBinding = kBindingShiftT + kObjectBufferRegister;
-		inline constexpr std::uint32_t kVertexTextureBinding = kBindingShiftT + kShadingBufferRegister;
-		inline constexpr std::uint32_t kVertexTextureCount = kObjectBufferRegister - kShadingBufferRegister + 1;
+		inline constexpr std::uint32_t kVertexTextureBinding = kBindingShiftT + kVertexTextureFirst;
+		inline constexpr std::uint32_t kVertexTextureCount = kObjectBufferRegister - kVertexTextureFirst + 1;
 		inline constexpr std::uint32_t kDescriptorHeapBindings = 1000000;  // DXC's ResourceDescriptorHeap bindings
 
 		inline bool InRange(std::uint32_t a_binding, std::uint32_t a_first, std::uint32_t a_count)
