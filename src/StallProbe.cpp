@@ -834,7 +834,8 @@ namespace StallProbe
 				controller->GetPosition(position, false);
 				Simulation::Physics::QuietEnd();
 				const float scale = RE::bhkWorld::GetWorldScaleInverse();
-				hop.controller = { position.quad.m128_f32[0] * scale, position.quad.m128_f32[1] * scale, position.quad.m128_f32[2] * scale };
+				const float* quad = reinterpret_cast<const float*>(&position.quad);  // m128_f32 is MSVC-only
+				hop.controller = { quad[0] * scale, quad[1] * scale, quad[2] * scale };
 			} else if (at > 0)
 				hop.controller = s.hops[at - 1].controller;
 		}

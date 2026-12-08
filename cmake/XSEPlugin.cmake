@@ -20,7 +20,7 @@ configure_file(
 )
 
 configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/version.rc.in
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/Version.rc.in
     ${CMAKE_CURRENT_BINARY_DIR}/cmake/version.rc
     @ONLY
 )
@@ -41,7 +41,12 @@ if(NOT DEFINED CACHE{CMAKE_INTERPROCEDURAL_OPTIMIZATION})
 endif()
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_DEBUG OFF)
 
-set(COMMONLIB_PREBUILT ON CACHE BOOL "Use prebuilt CommonLibSSE" FORCE)
+# Published CommonLib archives contain MSVC LTCG objects, which LLD cannot link.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    set(COMMONLIB_PREBUILT OFF CACHE BOOL "Use prebuilt CommonLibSSE" FORCE)
+else()
+    set(COMMONLIB_PREBUILT ON CACHE BOOL "Use prebuilt CommonLibSSE" FORCE)
+endif()
 set(COMMONLIB_PREBUILT_MULTICONFIG
     ON
     CACHE BOOL
@@ -232,3 +237,12 @@ target_link_libraries(
 	PUBLIC
 	CommonLibSSE::CommonLibSSE
 )
+
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    # clang-cl ignores some MSVC conformance flags and diagnoses Windows header casing.
+    target_compile_options(${PROJECT_NAME} PRIVATE
+        -Wno-unused-command-line-argument
+        -Wno-nonportable-include-path
+        -Wno-nonportable-system-include-path
+    )
+endif()

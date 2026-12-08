@@ -8,7 +8,7 @@ vcpkg_from_github(
 )
 
 # Install codes
-set(CLIBUTIL_SOURCE ${SOURCE_PATH}/include/ClibUtil)
-file(INSTALL ${CLIBUTIL_SOURCE} DESTINATION ${CURRENT_PACKAGES_DIR}/include)
+set(CLIBUTIL_SOURCE ${SOURCE_PATH}/include/CLIBUtil)
+file(INSTALL ${CLIBUTIL_SOURCE} DESTINATION ${CURRENT_PACKAGES_DIR}/include RENAME ClibUtil)
 
 vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENSE")

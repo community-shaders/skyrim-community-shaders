@@ -283,7 +283,7 @@ namespace DCLF
 		{
 			float window = 0, track = 0, wrap = 0, view = 0;
 		};
-		static inline thread_local ImportSteps t_importSteps;
+		static thread_local ImportSteps t_importSteps;  // defined after Impl: Clang needs its member initializers complete
 		/** @brief Adds the scope's time to a step of t_importSteps. */
 		struct StepTimer
 		{
@@ -899,6 +899,7 @@ namespace DCLF
 			importer->Notify();
 		}
 	};
+	thread_local GpuTextures::Impl::ImportSteps GpuTextures::Impl::t_importSteps;
 
 	GpuTextures::GpuTextures() :
 		impl(std::make_unique<Impl>())

@@ -8,6 +8,7 @@
 #include "Features/DrawcallLimitFix/Api/DrawFamilies.h"
 #include "Features/DrawcallLimitFix/Core/Settings/Toggles.h"
 
+#include <Render/ResourceUseDeclaration.h>
 #include <rhi.h>
 
 #include <array>
@@ -27,7 +28,6 @@ namespace org
 {
 	class Buffer;
 	class RenderPassBuilder;
-	struct ResourceBindingToken;
 }
 
 namespace DCLF
