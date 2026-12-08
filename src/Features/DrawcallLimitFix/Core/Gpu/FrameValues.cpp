@@ -979,7 +979,7 @@ namespace DCLF
 
 		// Since the last report.
 		std::atomic<std::uint64_t> frames{ 0 }, sampled{ 0 }, rowsChanged{ 0 }, skins{ 0 }, paletteRowsChanged{ 0 }, shadingSampled{ 0 }, shadingChanged{ 0 },
-			wetnessChanged{ 0 }, defects{ 0 }, runs{ 0 }, bytes{ 0 }, failures{ 0 }, settled{ 0 }, seeded{ 0 };
+			wetnessChanged{ 0 }, defects{ 0 }, unplannedSkins{ 0 }, runs{ 0 }, bytes{ 0 }, failures{ 0 }, settled{ 0 }, seeded{ 0 };
 		std::atomic<std::uint64_t> movers{ 0 }, moversDue{ 0 }, roots{ 0 }, rootsDue{ 0 }, moveKeys{ 0 }, moveNodes{ 0 }, npcSettlesSkipped{ 0 };
 		std::atomic<std::uint64_t> sampleUs{ 0 }, uploadUs{ 0 }, maxTotalUs{ 0 };
 		std::atomic<std::uint64_t> reusedInFlight{ 0 };
@@ -1078,7 +1078,7 @@ namespace DCLF
 			std::vector<StagedBlock> blocks;
 			// Rows and palette blocks with no good sample this time: their next good one starts anew.
 			std::vector<std::uint32_t> unsampledSlots, unsampledBlocks;
-			std::uint64_t skins = 0, defects = 0;
+			std::uint64_t skins = 0, defects = 0, unplannedSkins = 0;
 			void Clear()
 			{
 				slots.clear();
@@ -1088,7 +1088,7 @@ namespace DCLF
 				blocks.clear();
 				unsampledSlots.clear();
 				unsampledBlocks.clear();
-				skins = defects = 0;
+				skins = defects = unplannedSkins = 0;
 			}
 		};
 		// Producer scratch kept across frames so nothing allocates per frame once grown.
@@ -2898,11 +2898,15 @@ namespace DCLF
 		std::uint8_t clock = kNoClock;
 		std::shared_ptr<const std::vector<std::array<float, 4>>> placedPalette;
 		// The actor's record publishes no palette for a skin whose bones it could not read (one from an earlier 3D, or one with an unbound
-		// bone), and none that fits the block for a skin its publish saw replaced outside the engine's writers (its capture is asked for:
-		// the same bone count can hold a new bone order). Neither the record nor the live update is read then: the block keeps its
-		// owner's last rows, or a new owner's draws nothing, until the plan holds the skin.
-		if (a_published && (a_published->bonesStale || a_published->skinUnplanned))
+		// bone). Neither the record nor the live update is read then: the block keeps its owner's last rows, or a new owner's draws
+		// nothing.
+		if (a_published && a_published->bonesStale)
 			return UnsampledPalette(item, a_own, a_out, a_mine);
+		// A skin its publish saw replaced outside the engine's writers (its capture is asked for) still takes the record's palette when the
+		// row count fits the block. Holding the last rows instead froze the skin in place while the body moved, for as long as the plan
+		// held the older skin. Counted.
+		if (a_published && a_published->skinUnplanned && a_record && a_published->paletteRows == item.boneRows)
+			++a_mine.unplannedSkins;
 		if (a_published && a_record && a_published->paletteRows == item.boneRows) {
 			clock = RowClockOf(a_record->clock);
 			// Free: the record's palette is current, and previous is what the engine's update would have kept: the block's last
@@ -3032,6 +3036,7 @@ namespace DCLF
 			}
 			skins += chunk.skins;
 			defects += chunk.defects;
+			unplannedSkins += chunk.unplannedSkins;
 			sampledBlocks.insert(sampledBlocks.end(), chunk.blocks.begin(), chunk.blocks.end());
 			for (const auto slot : chunk.unsampledSlots)
 				if (slot < rowOwners.size())
@@ -4827,6 +4832,7 @@ namespace DCLF
 		c.uploadUs = s.uploadUs.exchange(0);
 		c.maxTotalUs = s.maxTotalUs.exchange(0);
 		c.defects = s.defects.exchange(0);
+		c.unplannedSkins = s.unplannedSkins.exchange(0);
 		c.failures = s.failures.exchange(0);
 		c.plans = s.plansApplied.exchange(0);
 		c.planResets = s.planResets.exchange(0);
