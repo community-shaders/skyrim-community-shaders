@@ -406,3 +406,21 @@ Phase 3 rather than Phase 4, because nothing called it once the pools had moved.
 the base (1da599c658) and Phase 2. Native Vulkan was 121.5 vs 121.2, D3D12 about 125 vs 128, guest about 118 vs 119. So no
 regression above the cap, and no finer measurement. The frame-values line on native Vulkan with small tables reads 1560 µs
 sampling and 1270 µs sending, about 1.8 MB a frame, in the first-load burst.
+
+**Phase 4.** Deleted the `Pool` struct (now per-buffer `Sent` counters), `MakePool`, `kPoolGrowth`, `FrameValueInput::rows`,
+`deviceAddress`/`unorderedAccess`, `SendTarget::lease`, `reusedInFlight`, `PooledBackings::SceneCopies` and
+`CS_DCLF_SCENE_COPIES`. The D6 pools line is now one line of runs and bytes per buffer (`TakeBufferStats`).
+- **Deviation:** `neededRows` became one `shadingSlots` count, because the pixel-rows kick (perRender) still needs the object
+  slots the frame's shading rows hold.
+- **Deviation:** `PerFrameHooks` stays: PayloadVersions and ViewBatches use it.
+- **Name:** `FrameValuePool` is `FrameRowSet` (`Api::FrameRows` already names a pass's rows), with `FrameValues::RowSet*`
+  accessors and `Core/Extensions/FrameRowSets.*`.
+- `switches.json` lost its `CS_DCLF_SCENE_COPIES` entry by hand. No run dump was collected to confirm it with `check-schema`.
+
+**Phase 5 / validation.** All on build\Opt, stage `fvgrowth2`:
+- P3: 13 configs over three modes (quick, small-table growth with eager shrink, land-cocs, river on native and guest,
+  compat-actors, d3d12 stall-run and focus-shadow). All passed. Growth held rows and fields only while the set grew.
+- P4: compile check, plus one native-vulkan quick run.
+- **Perf:** background perf-taa runs are capped near 121 fps on every build, including the base, so they cannot separate the
+  builds. No regression was visible at that cap (native-vulkan 121.5 base vs 121.2; d3d12 ~125 vs ~128; guest ~118 vs ~119).
+  A foreground GPU-bound measurement is still owed.
