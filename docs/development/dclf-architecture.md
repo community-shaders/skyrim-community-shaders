@@ -2191,8 +2191,8 @@ Core keeps the ranges, the `kRasterForward` bits, `ForwardSortCS`, the shared ep
 -   **The ordering contract.** DCLF's blended objects draw after the water, effect groups 10/11/12/7 and everything opaque, sorted
     back to front among themselves, and before every blended pass the engine still draws. Exact against additive engine passes in
     front; wrong by an engine pass's contribution where it lies behind a DCLF surface. Not after the engine's, because an alpha-over
-    DCLF surface would then cover an effect in front of it. DCLF owns blended Lighting, the Effect port's meshes, particles and
-    billboards.
+    DCLF surface would then cover an effect in front of it. DCLF owns blended Lighting, the Effect port's meshes, particles, particle
+    shader geometry and billboards. Particle shader lanes draw after the others ("Particle shader geometry").
 -   **The forward family on the CPU (always).** There is one forward
     pipeline: the CPU pipeline's. CPU mode routes every view through it, and the GPU-driven graph routes only the forward family: blended
     draws, refraction and first person's forward part. Why: a GPU sort can only sort within a pipeline, because a draw's pipeline is fixed
@@ -2356,6 +2356,34 @@ Effect-shaded `NiParticleSystem`s are drawn in the forward sort (Features/Partic
     SceneWriterFramework, and a hook on the manager's update that pushes the detach before it clears an idle master's slot. The
     category capture runs inside the contribution's gate, so no removal falls between a master's listing and its capture. Blood
     impact sprays are masters fed by the impact effect's emitters.
+
+### Particle shader geometry
+
+A shader effect's glow on an actor (Detect Life's particles, a fire hit's flames) is its `TESEffectShader`'s particle shader
+geometry: `BSParticleShaderGeometry` (type 11) with a `BSParticleShaderProperty`. These are main-scene members drawn by the forward
+epoch (Features/ParticleShader: feature, port, programs, rows, snapshots, census).
+-   **Class.** `ObjectClass::ParticleShader` with a category root: the node every effect geometry hangs under (AE 400800, SE 514640),
+    which the shared particles job updates (AE 17341). Type 11 is a ported geometry type whose palette block holds the geometry
+    (`GeometryTypeContribution::paletteUnits`: the allocated quads plus a header unit, at least one quad).
+-   **Port** (material port kind 3, rule `propertySnapshot`): the property is the material. Its snapshot is the technique (greyscale
+    colour and alpha bits), the source texture and the greyscale palette, with `SetupGeometry`'s samplers. A property with an emitter
+    (`+0x190`, rain and snow) is not taken.
+-   **Writer side.** A thunk after `UpdateDownwardPass` (vtable slot 0x2C, AE 107058), which writes the quads, copies a followed
+    geometry's quads, the property bytes `+0x30..+0x190` and its world into a triple-buffered record, as Particles' writer does.
+    It also keeps Core's capture current. Core captures the property at attach, before `TESEffectShader`'s first update sets its
+    textures, technique and blend flags, so the writer pushes a property and alpha recapture the first time it sees them and when
+    they change. A geometry attached before its property is set has no property in Core's capture and is never followed, so the
+    writer pushes a leaf update for it; a leaf update whose property differs from the cached verdict's reschedules it.
+-   **Rows.** The palette rows class writes a 12-row header (`SetupGeometry`'s fVars0-4, Color1-3, Velocity, Acceleration, Wind, then
+    ScaleAdjust and the quad count) and the quads, three rows a vertex. ScaleAdjust and VParams are frame globals (`particle-shader`).
+-   **Draw.** `ProgramFamily::ParticleShader` (raster bit 19) builds Particle.hlsl's `DCLF_BINDLESS` build: techniques 0-3, no vertex
+    stream, vertices pulled from the block, one 16-bit quad-pattern index buffer per capacity bucket (so at most 16384 quads a
+    geometry). Keys are forward, two-sided, with the alpha property's blend mode and depth flags.
+-   **Order.** Particle shader lanes draw last in the forward epoch (`kLaneForwardLast`), as the engine draws them last among its
+    grouped alphas.
+-   **Rain and snow** stay with the precipitation family (Features/Precipitation): `DrawTriShape`'s ENVCUBE draws latched and drawn
+    at the EngineDraws anchor with Particle.hlsl's ORG build, which builds only the ENVCUBE techniques. Its stage run starts at
+    `CS_DCLF_PRECIPITATION_DRAWS` draws and doubles, with no maximum, when a frame has more.
 
 ### Billboards and aligned particles
 

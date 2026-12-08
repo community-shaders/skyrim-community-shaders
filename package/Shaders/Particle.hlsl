@@ -1,9 +1,21 @@
 // SPDX-License-Identifier: MIT AND (LicenseRef-GPL-3.0-with-Modding-Exception WITH GPL-3.0-linking-source-exception)
 // Original code Copyright (c) 2022 Ilya Perapechka (MIT), modifications GPL-3.0 with Modding Exception (see EXCEPTIONS.md)
 
-#if defined(CS_ORG_BINDLESS)
+// The ORG build is the precipitation family's: the ENVCUBE techniques (rain, snow). Drawcall Limit Fix's builds (DCLF_BINDLESS,
+// Features/ParticleShader) take the Particle techniques: a shader effect's particle shader geometry.
+#if defined(CS_ORG_BINDLESS) && !defined(DCLF_BINDLESS)
+#	define PARTICLE_ORG
+#endif
+#if defined(PARTICLE_ORG) && !defined(ENVCUBE)
+#	error "the ORG build is only the ENVCUBE techniques (4, 5)"
+#endif
+#if defined(DCLF_BINDLESS) && defined(ENVCUBE)
+#	error "Drawcall Limit Fix builds only the Particle techniques (0-3)"
+#endif
+
+#if defined(PARTICLE_ORG)
 // The ORG build (Drawcall Limit Fix's precipitation family, Features/DrawcallLimitFix/Features/Precipitation): the ENVCUBE techniques
-// (rain, snow) and the Particle techniques (a shader effect's particle shader geometry) drawn by the graph in the engine's place.
+// (rain, snow) drawn by the graph in the engine's place.
 // One push block serves both stages, laid out as Water.hlsl's (the same headers and the same latches): a draw's engine constants
 // (VS PerTechnique and PerGeometry, PS PerGeometry), its descriptors, its textures' and samplers' heap indices and its geometry are
 // one latch region; Light Limit Fix's strict lights (PS b3) and the directional shadow record (t98) follow it. The shared constants and
@@ -20,7 +32,7 @@
 struct ParticleOrgDraw
 {
 	float4 VSTechnique[1];  // VS b0: ScaleAdjust
-	float4 VSGeometry[23];  // VS b2: WorldViewProj, WorldView, PrecipitationOcclusionWorldViewProj (ENVCUBE), fVars0-4, Color1-3, Velocity, Acceleration, Wind
+	float4 VSGeometry[23];  // VS b2: WorldViewProj, WorldView, PrecipitationOcclusionWorldViewProj, fVars0-4, Color1-3, Velocity, Acceleration, Wind
 	float4 PSGeometry[2];   // PS b2: ColorScale, TextureSize
 	// What the vertex stage reads of CS's shared constants, copied here: DXC 1.9's SPIR-V for a vertex stage that pulls its vertices
 	// (raw buffer loads) and reads a shared view (a static ConstantBuffer) fails validation.
@@ -71,6 +83,9 @@ PARTICLE_ORG_RESOURCES(ORG_RESOURCE)
 #include "Common/FrameBuffer.hlsli"
 #include "Common/Game.hlsli"
 #include "Common/SharedData.hlsli"
+#if defined(DCLF_BINDLESS)
+#	include "Common/DCLFObjects.hlsli"
+#endif
 #if defined(PHYSICAL_SKY) && defined(RAIN)
 #	include "PhysicalSky/Lightning.hlsli"
 #endif
@@ -115,21 +130,20 @@ struct VS_OUTPUT
 #if defined(ENVCUBE) && defined(RAIN) && defined(RAIN_REFRACTION)
 	float3 RaindropData: TEXCOORD2;  // xy: raindrop texture UV, z: coverage left after widening to the minimum size
 #endif
+#if defined(DCLF_PULLED)
+	nointerpolation uint DCLFDrawInstance: TEXCOORD15;
+#endif
 };
 
 #ifdef VSHADER
-#	if defined(CS_ORG_BINDLESS)
+#	if defined(PARTICLE_ORG)
 static float2 ScaleAdjust = ParticleDraw.VSTechnique[0].xy;
 static float4x4 WorldViewProj = float4x4(ParticleDraw.VSGeometry[0], ParticleDraw.VSGeometry[1], ParticleDraw.VSGeometry[2], ParticleDraw.VSGeometry[3]);
 static float4x4 WorldView = float4x4(ParticleDraw.VSGeometry[4], ParticleDraw.VSGeometry[5], ParticleDraw.VSGeometry[6], ParticleDraw.VSGeometry[7]);
-#		if defined(ENVCUBE)
 static float4x4 PrecipitationOcclusionWorldViewProj =
 	float4x4(ParticleDraw.VSGeometry[8], ParticleDraw.VSGeometry[9], ParticleDraw.VSGeometry[10], ParticleDraw.VSGeometry[11]);
-// The rows after the matrices: four further down with ENVCUBE's occlusion matrix.
-#			define PARTICLE_ORG_ROW(N) ParticleDraw.VSGeometry[(N) + 12]
-#		else
-#			define PARTICLE_ORG_ROW(N) ParticleDraw.VSGeometry[(N) + 8]
-#		endif
+// The rows after the three matrices.
+#		define PARTICLE_ORG_ROW(N) ParticleDraw.VSGeometry[(N) + 12]
 static float4 fVars0 = PARTICLE_ORG_ROW(0);
 static float4 fVars1 = PARTICLE_ORG_ROW(1);
 static float4 fVars2 = PARTICLE_ORG_ROW(2);
@@ -157,6 +171,62 @@ static SharedData::RainRefractionSettings ParticleRainRefraction = ParticleOrgRa
 static float4 ParticleBufferDim = ParticleDraw.BufferDim;
 static float2 ParticleProjectionScale = ParticleDraw.Projection.xy;
 static float2 ParticleDynamicResolution = ParticleDraw.Projection.zw;
+#	elif defined(DCLF_BINDLESS)
+// Drawcall Limit Fix's draws (Features/ParticleShader). The geometry's palette block holds what SetupGeometry and SetupTechnique write
+// (ParticleShaderRows.cpp): rows 0-10 fVars0-Wind, row 11 ScaleAdjust.xy and the quad count (asuint w), then the quads' vertices.
+// WorldViewProj is the frame's ViewProj times the placement's world made relative to the eye, as SetupGeometry builds it.
+#		if defined(__hlsl_dx_compiler) && !defined(__spirv__)
+// DXIL refuses two blocks at one register, and FrameBuffer's PerFrame is b12 too (Effect.hlsl's VS_PerFrame).
+cbuffer VS_PerFrame : register(b12, space1)
+#		else
+cbuffer VS_PerFrame : register(b12)
+#		endif
+{
+	row_major float4x4 ScreenProj : packoffset(c0);
+	row_major float4x4 ViewProj : packoffset(c8);
+	float3 BonesPivot : packoffset(c40);
+	float3 PreviousBonesPivot : packoffset(c41);
+};
+
+static float2 ScaleAdjust;
+static row_major float4x4 WorldViewProj;
+static float4 fVars0;
+static float4 fVars1;
+static float4 fVars2;
+static float4 fVars3;
+static float4 fVars4;
+static float4 Color1;
+static float4 Color2;
+static float4 Color3;
+static float4 Velocity;
+static float4 Acceleration;
+static float4 Wind;
+static uint ParticleBlock;  // the block's first row in DCLFPalettes
+static uint ParticleQuads;  // the snapshot's quads: vertices past them degenerate
+
+/** @brief The draw's constants from its object's block and placement. Called first by each main. */
+void ParticleHeaderStatics()
+{
+	ParticleBlock = DCLFObjects[DCLFObjectIndex].DCLFBoneOffset;
+	fVars0 = DCLFPalettes[ParticleBlock + 0];
+	fVars1 = DCLFPalettes[ParticleBlock + 1];
+	fVars2 = DCLFPalettes[ParticleBlock + 2];
+	fVars3 = DCLFPalettes[ParticleBlock + 3];
+	fVars4 = DCLFPalettes[ParticleBlock + 4];
+	Color1 = DCLFPalettes[ParticleBlock + 5];
+	Color2 = DCLFPalettes[ParticleBlock + 6];
+	Color3 = DCLFPalettes[ParticleBlock + 7];
+	Velocity = DCLFPalettes[ParticleBlock + 8];
+	Acceleration = DCLFPalettes[ParticleBlock + 9];
+	Wind = DCLFPalettes[ParticleBlock + 10];
+	const float4 frame = DCLFPalettes[ParticleBlock + 11];
+	ScaleAdjust = frame.xy;
+	ParticleQuads = asuint(frame.w);
+	const DCLFPlacement placement = DCLFPlacements[DCLFObjectIndex];
+	const row_major float4x4 world = float4x4(placement.World[0] - float4(0, 0, 0, BonesPivot.x), placement.World[1] - float4(0, 0, 0, BonesPivot.y),
+		placement.World[2] - float4(0, 0, 0, BonesPivot.z), float4(0, 0, 0, 1));
+	WorldViewProj = mul(ViewProj, world);
+}
 #	else
 #		define ParticleProjectionScale float2(FrameBuffer::CameraProj[0][0], FrameBuffer::CameraProj[1][1])
 #		define ParticleDynamicResolution FrameBuffer::DynamicResolutionParams1.xy
@@ -167,24 +237,37 @@ cbuffer PerTechnique : register(b0)
 	float2 ScaleAdjust : packoffset(c0);
 };
 
+// Packed explicitly: Drawcall Limit Fix's pulled-source rewrite reads every line of these blocks, in any branch.
 cbuffer PerGeometry : register(b2)
 {
-	row_major float4x4 WorldViewProj;  // 0
-	row_major float4x4 WorldView;      // 4
+	row_major float4x4 WorldViewProj : packoffset(c0);
+	row_major float4x4 WorldView : packoffset(c4);
 #	if defined(ENVCUBE)
-	row_major float4x4 PrecipitationOcclusionWorldViewProj;  // 8, 16
+	row_major float4x4 PrecipitationOcclusionWorldViewProj : packoffset(c8);
+	float4 fVars0 : packoffset(c12);
+	float4 fVars1 : packoffset(c13);
+	float4 fVars2 : packoffset(c14);
+	float4 fVars3 : packoffset(c15);
+	float4 fVars4 : packoffset(c16);
+	float4 Color1 : packoffset(c17);
+	float4 Color2 : packoffset(c18);
+	float4 Color3 : packoffset(c19);
+	float4 Velocity : packoffset(c20);
+	float4 Acceleration : packoffset(c21);
+	float4 Wind : packoffset(c22);
+#	else
+	float4 fVars0 : packoffset(c8);
+	float4 fVars1 : packoffset(c9);
+	float4 fVars2 : packoffset(c10);
+	float4 fVars3 : packoffset(c11);
+	float4 fVars4 : packoffset(c12);
+	float4 Color1 : packoffset(c13);
+	float4 Color2 : packoffset(c14);
+	float4 Color3 : packoffset(c15);
+	float4 Velocity : packoffset(c16);
+	float4 Acceleration : packoffset(c17);
+	float4 Wind : packoffset(c18);
 #	endif
-	float4 fVars0;        // 8, 16 ENVCUBE 12, 20
-	float4 fVars1;        // 9, 17 ENVCUBE 13, 21
-	float4 fVars2;        // 10, 18 ENVCUBE 14, 22
-	float4 fVars3;        // 11, 19 ENVCUBE 15, 23
-	float4 fVars4;        // 12, 20 ENVCUBE 16, 24
-	float4 Color1;        // 13, 21 ENVCUBE 17, 25
-	float4 Color2;        // 14, 22 ENVCUBE 18, 26
-	float4 Color3;        // 15, 23 ENVCUBE 19, 27
-	float4 Velocity;      // 16, 24 ENVCUBE 20, 28
-	float4 Acceleration;  // 17, 25 ENVCUBE 21, 29
-	float4 Wind;          // 18, 26 ENVCUBE 22, 30
 }
 #	endif
 
@@ -196,7 +279,7 @@ float2x2 GetRotationMatrix(float angle)
 	return float2x2(float2(cosine, -sine), float2(sine, cosine));
 }
 
-#	if defined(CS_ORG_BINDLESS)
+#	if defined(PARTICLE_ORG) || defined(DCLF_BINDLESS)
 VS_OUTPUT ParticleVertex(VS_INPUT input)
 #	else
 VS_OUTPUT main(VS_INPUT input)
@@ -337,14 +420,7 @@ VS_OUTPUT main(VS_INPUT input)
 		colorTmp1 = 0;
 		colorTmp2 = fVars1.x;
 	}
-#		if defined(CS_ORG_BINDLESS)
-	// The ORG program takes the pixel descriptor's defines, so the vertex technique (ParticlesGryColor 1, ParticlesGryColorAlpha 3) is read.
-	const uint vertexTechnique = ParticleDraw.Descriptors.x;
-	if (vertexTechnique != 1 && vertexTechnique != 3) {
-		color1.rgb = ColorManagement::SRGBToWorking(color1.rgb);
-		color2.rgb = ColorManagement::SRGBToWorking(color2.rgb);
-	}
-#		elif !defined(GRAYSCALE_TO_COLOR)
+#		if !defined(GRAYSCALE_TO_COLOR)
 	color1.rgb = ColorManagement::SRGBToWorking(color1.rgb);
 	color2.rgb = ColorManagement::SRGBToWorking(color2.rgb);
 #		endif
@@ -363,7 +439,7 @@ VS_OUTPUT main(VS_INPUT input)
 	return vsout;
 }
 
-#	if defined(CS_ORG_BINDLESS)
+#	if defined(PARTICLE_ORG)
 #		define DCLF_PULLED_VERTICES
 #		include "Common/DCLFVertexPull.hlsli"
 
@@ -375,7 +451,6 @@ VS_INPUT ParticlePullVertex(uint a_vertexID)
 	const uint index = (indexNumber & 1) ? (indexWord >> 16) : (indexWord & 0xFFFF);
 
 	VS_INPUT input = (VS_INPUT)0;
-#			if defined(ENVCUBE)
 	DCLFDrawVertexLayout = ParticleDraw.VertexLayout;
 	DCLFStream first = { ParticleDraw.VertexAddress, ParticleDraw.VertexStride };
 	DCLFStream second = { DeviceRef(0, 0), 0u };
@@ -384,16 +459,6 @@ VS_INPUT ParticlePullVertex(uint a_vertexID)
 	// TEXCOORD0 is R16G16 (the input assembler gives z 0 and w 1), TEXCOORD1 R16G16B16A16 (VertexInput.cpp, BuildVertexElements).
 	input.TexCoord0 = float4(DCLFPullHalf2(1, first, second), 0, 1);
 	input.TexCoord1 = DCLFPullHalf4(2, first, second);
-#			else
-	// DrawParticleShaderTriShape's input layout (Precipitation.h, kEffectParticleStride): POSITION and NORMAL R32G32B32A32_FLOAT,
-	// TEXCOORD0 R32G32B32_FLOAT (w 1), TEXCOORD1 R8G8B8A8_SINT.
-	const DeviceRef vertex = DeviceRefAdd(ParticleDraw.VertexAddress, index * ParticleDraw.VertexStride);
-	input.Position = asfloat(DeviceLoad(uint4, vertex));
-	input.Normal = asfloat(DeviceLoad(uint4, DeviceRefAdd(vertex, 16)));
-	input.TexCoord0 = float4(asfloat(DeviceLoad(uint3, DeviceRefAdd(vertex, 32))), 1);
-	const int packed = asint(DeviceLoad(uint, DeviceRefAdd(vertex, 44)));
-	input.TexCoord1 = int4((packed << 24) >> 24, (packed << 16) >> 24, (packed << 8) >> 24, packed >> 24);
-#			endif
 	return input;
 }
 
@@ -401,6 +466,66 @@ VS_OUTPUT main(uint a_vertexID: SV_VertexID)
 {
 	return ParticleVertex(ParticlePullVertex(a_vertexID));
 }
+#	elif defined(DCLF_BINDLESS)
+/**
+ * @brief The block's vertex a_vertex, as the engine's quad writer left it (three rows: POSITION, NORMAL, TEXCOORD0.xyz and TEXCOORD1
+ * as R8G8B8A8_SINT in w), shaded by the engine's stage. The draw's indices are DCLF's quad pattern (ParticleShaderRows.cpp), so the
+ * vertex is the index. A vertex past the snapshot's quads gives w = 0: its triangles are dropped.
+ */
+VS_OUTPUT DCLFParticleVertex(uint a_vertex)
+{
+	ParticleHeaderStatics();
+	[branch] if ((a_vertex >> 2) >= ParticleQuads)
+	{
+		return (VS_OUTPUT)0;
+	}
+	const uint row = ParticleBlock + 12 + a_vertex * 3;
+	VS_INPUT input;
+	input.Position = DCLFPalettes[row];
+	input.Normal = DCLFPalettes[row + 1];
+	const float4 third = DCLFPalettes[row + 2];
+	input.TexCoord0 = float4(third.xyz, 1);
+	const int packed = asint(third.w);
+	input.TexCoord1 = int4((packed << 24) >> 24, (packed << 16) >> 24, (packed << 8) >> 24, packed >> 24);
+	return ParticleVertex(input);
+}
+
+#		if defined(DCLF_PULLED)
+// Drawcall Limit Fix's plain draws (Effect.hlsl's pulled vertex): the draw's object word comes from its sequence.
+VS_OUTPUT DCLFPulledVertex(uint a_vertex, uint a_instance)
+{
+	const DeviceRef sequence = DCLFDrawSequence(a_instance);
+	const uint4 rows = DCLFSequenceRows(sequence);
+	DCLFObjectWord = DCLFSequenceObjectWord(sequence);
+	DCLFPipelineRowAddress = rows.xy;
+	DCLFMaterialRowAddress = rows.zw;
+	VS_OUTPUT vsout = DCLFParticleVertex(a_vertex);
+	vsout.DCLFDrawInstance = a_instance;
+	return vsout;
+}
+
+// Keyed on a wave-uniform instance (Effect.hlsl's pulled main): the draw's lookups are scalar.
+VS_OUTPUT main(uint a_vertex : SV_VertexID, uint a_instance : SV_InstanceID DCLF_START_INSTANCE_INPUT)
+{
+	DCLF_ADD_START_INSTANCE(a_instance);
+	VS_OUTPUT vsout = (VS_OUTPUT)0;
+	// At most a wave's lanes of passes; the exit is one unsigned compare (AGENTS.md: an `||` of equalities miscompiles on AMD RDNA2).
+	[loop] for (uint pass = 0; pass < 64; ++pass) {
+		const uint drawInstance = WaveReadLaneFirst(a_instance);
+		[branch] if (min(drawInstance ^ a_instance, 63u - pass) == 0u) {
+			const bool last = pass == 63u;
+			vsout = DCLFPulledVertex(a_vertex, last ? a_instance : drawInstance);
+			break;
+		}
+	}
+	return vsout;
+}
+#		else
+VS_OUTPUT main(uint a_vertex : SV_VertexID)
+{
+	return DCLFParticleVertex(a_vertex);
+}
+#		endif
 #	endif
 #endif
 
@@ -418,7 +543,7 @@ struct PS_OUTPUT
 #		include "LightLimitFix/LightLimitFix.hlsli"
 #	endif
 
-#	if defined(CS_ORG_BINDLESS)
+#	if defined(PARTICLE_ORG)
 static SamplerState SampSourceTexture = SamplerDescriptorHeap[ParticleDraw.Samplers.x];
 #		if defined(GRAYSCALE_TO_COLOR) || defined(GRAYSCALE_TO_ALPHA)
 static SamplerState SampGrayscaleTexture = SamplerDescriptorHeap[ParticleDraw.Samplers.y];
@@ -479,7 +604,7 @@ cbuffer PerGeometry : register(b2)
 #		include "IBL/IBL.hlsli"
 #	endif
 
-#	if defined(CS_ORG_BINDLESS)
+#	if defined(PARTICLE_ORG)
 /** @brief The draw's permutation block (Permutation.hlsli, DCLF_PULLED_ROWS), set by main before anything reads it. */
 void ParticleOrgPermutation()
 {
@@ -591,7 +716,7 @@ void AddPointLighting(float3 positionWS, ParticleSurface surface, inout float3 l
 #	endif
 }
 
-#	if defined(CS_ORG_BINDLESS)
+#	if defined(PARTICLE_ORG) || defined(DCLF_PULLED)
 PS_OUTPUT ParticlePixel(PS_INPUT input, bool frontFace)
 #	else
 PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
@@ -736,11 +861,50 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	psout.Color.rgb = PreExposure::EncodeScene(psout.Color.rgb);
 	return psout;
 }
-#	if defined(CS_ORG_BINDLESS)
+#	if defined(PARTICLE_ORG)
 PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 {
 	ParticleOrgPermutation();
 	return ParticlePixel(input, frontFace);
+}
+#	elif defined(DCLF_PULLED)
+// The view's bits (Effect.hlsl's DCLFFrameLighting): x holds kDCLFViewReflection on a reflection face.
+cbuffer DCLFFrameLighting : register(b13)
+{
+	uint4 DCLFViewBits : packoffset(c14);
+};
+
+// The draw's rows and permutation block, as its vertex stage's (Effect.hlsl's DCLFPulledPixel). The textures come from its material row.
+PS_OUTPUT DCLFPulledPixel(PS_INPUT input, bool frontFace, uint a_instance)
+{
+	const DeviceRef sequence = DCLFDrawSequence(a_instance);
+	const uint4 rows = DCLFSequenceRows(sequence);
+	DCLFObjectWord = DCLFSequenceObjectWord(sequence);
+	DCLFPipelineRowAddress = rows.xy;
+	DCLFMaterialRowAddress = rows.zw;
+	Permutation::VertexShaderDescriptor = DCLFPermutationVertexDescriptor();
+	Permutation::PixelShaderDescriptor = DCLFPermutationPixelDescriptor();
+	Permutation::ExtraShaderDescriptor = DCLFRowUint(DCLFPipelineRowAddress, kDCLFPermutationBlock + 8);
+	Permutation::ExtraFeatureDescriptor = DCLFRowUint(DCLFPipelineRowAddress, kDCLFPermutationBlock + 12);
+	Permutation::EffectRadius = DCLFRowFloat(DCLFPipelineRowAddress, kDCLFPermutationBlock + 16);
+	if (DCLFViewBits.x & kDCLFViewReflection)
+		Permutation::ExtraShaderDescriptor |= Permutation::ExtraFlags::InReflection;
+	return ParticlePixel(input, frontFace);
+}
+
+// Keyed on a wave-uniform instance (Effect.hlsl's pulled pixel main).
+PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
+{
+	PS_OUTPUT psout = (PS_OUTPUT)0;
+	[loop] for (uint pass = 0; pass < 64; ++pass) {
+		const uint drawInstance = WaveReadLaneFirst(input.DCLFDrawInstance);
+		[branch] if (min(drawInstance ^ input.DCLFDrawInstance, 63u - pass) == 0u) {
+			const bool last = pass == 63u;
+			psout = DCLFPulledPixel(input, frontFace, last ? input.DCLFDrawInstance : drawInstance);
+			break;
+		}
+	}
+	return psout;
 }
 #	endif
 #endif

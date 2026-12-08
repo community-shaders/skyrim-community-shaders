@@ -1,5 +1,5 @@
-// Engine-side hooks for the precipitation family. DrawTriShape latches an ENVCUBE draw, and DrawParticleShaderTriShape an effect
-// particles draw, and each runs the anchor's pass for it at once, at its place in the grouped alphas. Render thread.
+// Engine-side hooks for the precipitation family. DrawTriShape latches an ENVCUBE draw and runs the anchor's pass for it at once,
+// at its place in the grouped alphas. Render thread.
 // A draw the family cannot take reaches the engine with nobody vouching for it. Its reason is logged once.
 
 // volk must precede every Vulkan header in this translation unit.
@@ -15,7 +15,6 @@
 
 #include "Deferred.h"
 #include "Features/RainRefraction.h"
-#include "RenderGraph/Engine/Buffers/EngineBuffers.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/Pipeline/Descriptions.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
@@ -239,7 +238,7 @@ namespace DCLF::Features::Precipitation
 
 			// An empty slot reads zero, as on D3D11. A slot the techniques never sample gets a null view and the first sampler.
 			for (std::uint32_t t = 0; t < kMaterialSlots; ++t) {
-				const bool read = SlotRead(state->currentPixelDescriptor, t);
+				const bool read = SlotRead(t);
 				auto* view = read ? Unwrap(rss.PSTexture[t]) : nullptr;
 				GpuTextures::ResolveFailure failure = GpuTextures::ResolveFailure::None;
 				const auto slot = Family::SlotTexture(view, Kind::Texture2D, GpuTextures::Tag(GpuTextures::Source::FrameSlot, t), constants.textures[t], owners, &failure);
@@ -278,12 +277,12 @@ namespace DCLF::Features::Precipitation
 			return nullptr;
 		}
 
-		/** @brief Whether the family takes a BSParticleShader draw now whose technique a_technique accepts. */
-		bool CanTakeParticleDraw(bool (*a_technique)(std::uint32_t))
+		/** @brief Whether the family takes a BSParticleShader draw of an ENVCUBE technique now. */
+		bool CanTakeDraw()
 		{
 			const auto* state = globals::state;
 			if (!state || !state->currentShader || state->currentShader->shaderType.get() != RE::BSShader::Type::Particle ||
-				!a_technique(state->currentPixelDescriptor))
+				!PrecipitationTechnique(state->currentPixelDescriptor))
 				return false;
 			if (!FrameAnchors::IsRenderOwner() || !PrecipitationDraws::Available())
 				return false;
@@ -307,7 +306,7 @@ namespace DCLF::Features::Precipitation
 		/** @brief Latches an ENVCUBE BSParticleShader draw and has the anchor's pass draw it now. */
 		bool TakeDraw(const Family::TriShape* a_shape, std::uint32_t a_start, std::uint32_t a_triangles)
 		{
-			if (!CanTakeParticleDraw(&PrecipitationTechnique))
+			if (!CanTakeDraw())
 				return false;
 			return LatchAndSubmit([&](const Pipeline::EngineDrawState& a_engine, Family::Geometry& a_out, Family::Owners& a_owners, std::string& a_detail) -> const char* {
 				const auto* vs = CS_ENGINE_READ(ShadowState, CapturePoint, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData().currentVertexShader;
@@ -315,178 +314,6 @@ namespace DCLF::Features::Precipitation
 				return result == Family::GeometryResult::Ok ? nullptr : Family::ReasonOf(result);
 			});
 		}
-
-		namespace Address
-		{
-			// BSGraphics::Renderer::MapDynamicBuffer(renderer, bytes, &offset): a range of the dynamic ring's current buffer.
-			inline constexpr Engine::Offset kMapDynamicBuffer{ { 77271 }, { 75484 } };
-			// The renderer's 16-bit quad index list, which DrawParticleShaderTriShape draws with (AE 0x143286a40).
-			inline constexpr Engine::Offset kQuadIndexBuffer{ { 411353 }, { 524734 } };
-		}
-
-		/**
-		 * @brief Copies a_count effect particle vertices into the dynamic ring as DrawParticleShaderTriShape does, and latches them
-		 * with the renderer's quad index list. Returns null when latched, else why not.
-		 */
-		const char* LatchEffectParticles(const void* a_vertices, std::uint32_t a_count, Family::Geometry& a_out, Family::Owners& a_owners, std::string& a_detail)
-		{
-			if (!a_vertices || a_count < 4)
-				return "no vertices";
-			auto* indexBuffer = *reinterpret_cast<ID3D11Buffer* const*>(REL::Offset(Address::kQuadIndexBuffer).address());
-			if (!indexBuffer)
-				return "the renderer has no quad index list";
-			auto& buffers = GpuResources::Frame();
-			auto indices = buffers.Acquire(indexBuffer);
-			if (!indices || !indices->buffer.ref)
-				return "the quad index list could not be read";
-			const std::uint32_t indexCount = (a_count >> 2) * 6;
-			if (std::uint64_t(indexCount) * 2 > indices->buffer.size) {
-				a_detail = std::format("{} vertices ({} indices) past the {}-byte quad index list", a_count, indexCount, indices->buffer.size);
-				return "more quads than the quad index list holds";
-			}
-			// The ring's current buffer, as the engine binds it after the map below.
-			auto* const* ring = reinterpret_cast<ID3D11Buffer* const*>(REL::Offset(Family::Address::kDynamicRing).address());
-			const auto& current = *reinterpret_cast<const std::uint32_t*>(REL::Offset(Family::Address::kDynamicRingCurrent).address());
-			// The graph's ring keeps its chunks mapped, so the copy needs no Unmap. A D3D11 ring would.
-			if (current >= 3 || !::RenderGraph::Engine::Buffers::Owns(ring[current]))
-				return "the dynamic ring is not the graph's";
-			// The engine's own copy (MapDynamicBuffer, then memcpy), as DrawParticleShaderTriShape makes it.
-			using Map = void* (*)(void*, std::uint32_t, std::uint32_t*);
-			static REL::Relocation<Map> map{ REL::Offset(Address::kMapDynamicBuffer) };
-			const std::uint32_t bytes = a_count * kEffectParticleStride;
-			std::uint32_t offset = 0;
-			void* data = map(globals::game::renderer, bytes, &offset);
-			if (!data)
-				return "the dynamic ring could not be mapped";
-			std::memcpy(data, a_vertices, bytes);
-			ID3D11Buffer* stream = current < 3 ? ring[current] : nullptr;
-			if (!stream)
-				return "the dynamic ring has no current buffer";
-			auto vertices = buffers.Acquire(stream);
-			if (!vertices || !vertices->buffer.ref)
-				return "the dynamic ring could not be read";
-			if (std::uint64_t(offset) + bytes > vertices->buffer.size) {
-				a_detail = std::format("{} bytes at offset {} of a {}-byte ring buffer", bytes, offset, vertices->buffer.size);
-				return "the vertices are past the ring buffer";
-			}
-			a_out.vertexRef = vertices->buffer.ref + offset;
-			a_out.indexRef = indices->buffer.ref;
-			a_out.layout = 0;
-			a_out.stride = kEffectParticleStride;
-			a_out.firstIndex = 0;
-			a_out.indexCount = indexCount;
-			a_owners.push_back(std::move(vertices->owner));
-			a_owners.push_back(std::move(indices->owner));
-			return nullptr;
-		}
-
-		/**
-		 * @brief Whether the draw goes into kMAIN with its depth, as the world's grouped alphas' do. Other renders (menu scenes, cube
-		 * faces, reflections) are left to the engine before the family's stage is asked, so they make no tap error.
-		 */
-		bool IntoMain()
-		{
-			const auto& rss = CS_ENGINE_READ(ShadowState, CapturePoint, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
-			const auto main = static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN);
-			return rss.cubeMapRenderTarget == static_cast<std::uint32_t>(-1) && rss.depthStencil == main &&
-			       static_cast<std::int32_t>(rss.renderTargets[0]) == kTargets[0];
-		}
-
-		/** @brief CS_DCLF_EFFECT_PARTICLES_OBSERVE: the geometry of the particle shader's last SetupGeometry. Render thread. */
-		bool g_observe = false;
-		const RE::BSGeometry* g_setupGeometry = nullptr;
-
-		void OnParticleSetup(RE::BSRenderPass* a_pass)
-		{
-			g_setupGeometry = a_pass ? a_pass->geometry : nullptr;
-		}
-
-		/**
-		 * @brief Guest, under CS_DCLF_EFFECT_PARTICLES_OBSERVE: compares the constants native computes for the draw's geometry with the
-		 * ones the engine bound, and logs the engine's state for the draw. Each distinct line is logged once.
-		 */
-		void Observe()
-		{
-			static Util::ReasonLog log("[DCLF] precipitation: effect particles observe", spdlog::level::info);
-			const auto* geometry = std::exchange(g_setupGeometry, nullptr);
-			EffectParticle particle;
-			if (!geometry || !TakeEffectParticle(*geometry, particle)) {
-				log.Report("the draw's geometry was not taken");
-				return;
-			}
-			const auto use = Family::CaptureConstants();
-			if (!use.Valid())
-				return;
-			DrawConstants engine{};
-			Family::CopyRows(use, Stage::Vertex, 0, engine.vsTechnique, kVSTechniqueRows);
-			Family::CopyRows(use, Stage::Vertex, 2, engine.vsGeometry, kVSGeometryRows);
-			Family::CopyRows(use, Stage::Pixel, 2, engine.psGeometry, kPSGeometryRows);
-			auto& rss = CS_ENGINE_READ(ShadowState, CapturePoint, RE::BSGraphics::RendererShadowState::GetSingleton())->GetRuntimeData();
-			const auto posAdjust = rss.posAdjust.getEye();
-			const float adjust[3]{ posAdjust.x, posAdjust.y, posAdjust.z };
-			const auto camera = rss.cameraData.getEye();
-			float viewProj[16];
-			std::memcpy(viewProj, &camera.viewProjMat, sizeof(viewProj));
-			float scaleAdjust[2]{};
-			float vParams = 0.0f;
-			EffectParticleGlobals(scaleAdjust, vParams);
-			DrawConstants mine{};
-			ComputeEffectParticleRows(particle, scaleAdjust, vParams, adjust, viewProj, mine);
-			// The components SetupTechnique and SetupGeometry write for the Particle techniques, a mask a row.
-			constexpr std::array<std::uint8_t, 19> kWritten{ 0xF, 0xF, 0xF, 0xF, 0, 0, 0, 0, 0xF, 0x7, 0xF, 0xF, 0x3, 0xF, 0xF, 0xF, 0x7, 0x7, 0xF };
-			float worst = 0.0f;
-			std::uint32_t worstRow = 0;
-			const auto compare = [&](const float* a_engine, const float* a_mine, std::uint32_t a_mask, std::uint32_t a_row) {
-				for (std::uint32_t i = 0; i < 4; ++i) {
-					if (!(a_mask & (1u << i)))
-						continue;
-					const float scale = (std::max)(1.0f, std::abs(a_engine[i]));
-					const float difference = std::abs(a_engine[i] - a_mine[i]) / scale;
-					if (difference > worst) {
-						worst = difference;
-						worstRow = a_row;
-					}
-				}
-			};
-			compare(engine.vsTechnique[0], mine.vsTechnique[0], 0xF, 100);
-			for (std::uint32_t row = 0; row < kWritten.size(); ++row)
-				compare(engine.vsGeometry[row], mine.vsGeometry[row], kWritten[row], row);
-			compare(engine.psGeometry[0], mine.psGeometry[0], 0x1, 200);
-			const auto state = Pipeline::EngineDrawState::Latch();
-			log.Report(std::format("technique {} (taken {}), blend {} (alpha flags {:#x}, blending {}, native {}), a2c {}, write {}, extra {}, depth {} (native {}), "
-								   "stencil {}, cull {}, fill {}, bias {}, scissor {}, t0 address {} filter {}, t1 address {} filter {}, targets {} {} {}, descriptors {:#x} {:#x} {:#x}",
-							   globals::state->currentPixelDescriptor, particle.technique, state.blendMode, particle.alphaFlags, particle.blending,
-							   particle.blending ? EffectParticleBlendMode(particle.alphaFlags) : 0u, state.alphaToCoverage, state.writeMode, state.blendExtra, state.depthMode,
-							   particle.depthMode, state.stencilMode, state.cull, state.fill, state.depthBias, state.scissor, rss.PSTextureAddressMode[0].underlying(),
-							   rss.PSTextureFilterMode[0].underlying(), rss.PSTextureAddressMode[1].underlying(), rss.PSTextureFilterMode[1].underlying(),
-							   static_cast<std::int32_t>(rss.renderTargets[0]), static_cast<std::int32_t>(rss.renderTargets[1]), static_cast<std::int32_t>(rss.renderTargets[2]),
-							   globals::state->permutationData.VertexShaderDescriptor, globals::state->permutationData.PixelShaderDescriptor,
-							   globals::state->permutationData.ExtraShaderDescriptor));
-			static std::uint32_t draws = 0;
-			if (draws++ % 600 == 0)
-				logger::info("[DCLF] precipitation: effect particles observe: the native constants' worst relative difference {:.6f} (row {}; 100 ScaleAdjust, 200 ColorScale)",
-					worst, worstRow);
-		}
-
-		/**
-		 * @brief BSGraphics::Renderer::DrawParticleShaderTriShape (SE 75490, AE 77277): an effect's particle shader geometry, a_count
-		 * vertices of kEffectParticleStride bytes drawn as quads. The family takes the Particle techniques' draws, else the engine draws.
-		 */
-		struct DrawParticleShaderTriShape
-		{
-			static void thunk(void* a_renderer, const void* a_vertices, std::uint32_t a_count)
-			{
-				if (g_observe)
-					Observe();
-				if (IntoMain() && CanTakeParticleDraw(&EffectParticleTechnique) &&
-					LatchAndSubmit([&](const Pipeline::EngineDrawState&, Family::Geometry& a_out, Family::Owners& a_owners, std::string& a_detail) {
-						return LatchEffectParticles(a_vertices, a_count, a_out, a_owners, a_detail);
-					}))
-					return;
-				func(a_renderer, a_vertices, a_count);
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
 	}
 
 	void PreflightHooks()
@@ -496,18 +323,13 @@ namespace DCLF::Features::Precipitation
 		HookSites::RequireKnown("DrawTriShape (the precipitation's draw)", Family::Address::kDrawTriShape.Known());
 	}
 
-	void InstallHooks(bool a_observe)
+	void InstallHooks()
 	{
 		if (!Family::AddDrawTaker("precipitation", &TakeDraw)) {
 			logger::warn("[DCLF] precipitation: this runtime has no address for DrawTriShape; the precipitation stays the engine's");
 			return;
 		}
-		stl::detour_thunk<DrawParticleShaderTriShape>(REL::RelocationID(75490, 77277));
-		if (a_observe && Family::WatchSetupGeometry<RE::BSShader::Type::Particle>(RE::VTABLE_BSParticleShader[0], &OnParticleSetup))
-			g_observe = true;
-		HookSites::NoteDetour("BSGraphics::Renderer::DrawParticleShaderTriShape (the effect particles)", DrawParticleShaderTriShape::func.address());
 		Family::AddSetup("precipitation", [] { return PrecipitationDraws::Setup(); });
-		RegisterEffectParticlesCapture();
 		logger::info("[DCLF] precipitation: hooks installed (the engine draw families' DrawTriShape taker)");
 	}
 }

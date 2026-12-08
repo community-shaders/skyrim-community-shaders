@@ -364,10 +364,15 @@ namespace DCLF
 				if (precompile.expandedMain.contains(key))
 					return;
 				l.counters.failed.fetch_add(1, std::memory_order_relaxed);
-				if (const auto family = KeyFamily(key.rasterFlags); family != Api::ProgramFamily::Count)
+				const auto family = KeyFamily(key.rasterFlags);
+				const bool member = family != Api::ProgramFamily::Count;
+				if (member)
 					l.programFamilyCounters[static_cast<std::size_t>(family)].failed.fetch_add(1, std::memory_order_relaxed);
-				if (l.loggedFailures++ < kMaxLoggedFailures)
-					logger::warn("[DCLF] Indirect pipeline VS {:08X} PS {:08X} layout {:016X} failed: {}", key.vertexDescriptor, key.pixelDescriptor, key.vertexLayout, artifact.error);
+				auto& logged = member ? l.familyLoggedFailures[static_cast<std::size_t>(family)] : l.loggedFailures;
+				if (logged++ < kMaxLoggedFailures)
+					logger::warn("[DCLF] Indirect pipeline {} VS {:08X} PS {:08X} layout {:016X} failed: {}",
+						member ? std::string_view(Extensions::ProgramFamilyOf(family).name) : std::string_view("Lighting"), key.vertexDescriptor, key.pixelDescriptor,
+						key.vertexLayout, artifact.error);
 				return;
 			}
 			const auto* built = static_cast<const Built*>(artifact.payload.get());

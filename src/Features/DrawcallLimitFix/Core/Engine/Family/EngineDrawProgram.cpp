@@ -557,12 +557,25 @@ namespace DCLF::Family
 			return;
 		}
 		const auto keys = Manifest::Get().Of(impl->tag);
-		std::size_t queued = 0, refused = 0;
+		std::size_t queued = 0, refused = 0, dropped = 0;
+		// A manifest written by an older build can list a descriptor the family no longer builds: neither stage asks for it now.
+		const auto stillBuilt = [&](std::uint32_t a_descriptor) {
+			if (!impl->source.stagesOf)
+				return true;
+			std::vector<StageRequest> requests;
+			impl->source.stagesOf(true, a_descriptor, requests);
+			impl->source.stagesOf(false, a_descriptor, requests);
+			return std::ranges::any_of(requests, [&](const StageRequest& a_request) { return a_request.descriptor == a_descriptor; });
+		};
 		for (const auto& key : keys) {
 			{
 				std::scoped_lock lock(impl->mutex);
 				if (impl->entries.contains(key))
 					continue;
+			}
+			if (!stillBuilt(key.descriptor)) {
+				++dropped;
+				continue;
 			}
 			std::string why;
 			auto slot = impl->Queue(key, why);
@@ -570,8 +583,9 @@ namespace DCLF::Family
 			std::scoped_lock lock(impl->mutex);
 			impl->entries.emplace(key, std::move(slot));
 		}
-		logger::info("[DCLF] {}: {} programs from the manifest queued on the program service{}", impl->family, queued,
-			refused ? std::format(" ({} listed keys have no ORG form)", refused) : std::string());
+		logger::info("[DCLF] {}: {} programs from the manifest queued on the program service{}{}", impl->family, queued,
+			refused ? std::format(" ({} listed keys have no ORG form)", refused) : std::string(),
+			dropped ? std::format(" ({} listed keys are descriptors the family no longer builds)", dropped) : std::string());
 	}
 
 	void PrecompileStages(const RE::BSShader& a_shader, bool a_pixel, std::uint32_t a_descriptor)

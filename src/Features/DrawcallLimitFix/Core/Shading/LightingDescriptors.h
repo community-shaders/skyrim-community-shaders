@@ -99,6 +99,8 @@ namespace DCLF
 		bool forward = false;
 		std::uint32_t forwardBlendMode = 0;
 		bool forwardDepthTest = false, forwardDepthWrite = false;
+		// The key draws both faces whatever the property's kTwoSided, for a port whose quads always face the camera.
+		bool twoSided = false;
 		// A first-person effect decal drawn forward, with its decal group.
 		std::uint32_t forwardDecalGroup = 0;
 		// Drawn as GetRenderPasses' Utility RENDER_NORMAL pass, with the FALLOFF (bit 16) and CLAMP (bit 13) variants.

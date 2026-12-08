@@ -23,14 +23,13 @@ namespace DCLF::MaterialPort
 		Snapshot::CopyGroup::Touch("MaterialPort::Capture");
 		a_out.key = &a_material;
 		a_out.vtable = *reinterpret_cast<const void* const*>(&a_material);
-		a_out.feature = static_cast<std::uint32_t>(a_material.GetFeature());
 		// A material contributor's class counts as Lighting's, with the contributor's size and texture fields.
 		a_out.materialClass = Extensions::MaterialClassOf(a_out.vtable);
 		// A material port's class, with the port's size and texture fields.
 		a_out.port = a_out.materialClass ? std::uint8_t(0) : Extensions::PortOfVtable(a_out.vtable);
 		const auto& port = Extensions::MaterialPorts()[a_out.port];
-		if (a_out.port)
-			a_out.feature = 0;  // no Lighting material feature
+		// A port has no Lighting material feature. A property-snapshot port's object is a property, whose vtable has no GetFeature.
+		a_out.feature = a_out.port ? 0u : static_cast<std::uint32_t>(a_material.GetFeature());
 		a_out.size = a_out.materialClass ? Extensions::MaterialClassBytes(a_out.materialClass, a_material) : a_out.port ? port.materialBytes : VanillaClassSize(a_material);
 		a_out.textureCount = 0;
 		if (!a_out.size || a_out.size > kMaxMaterialBytes)
@@ -147,6 +146,16 @@ namespace DCLF::MaterialPort
 		static auto* lock = reinterpret_cast<RE::BSSpinLock*>(REL::Offset(Engine::Address::kMaterialDatabaseLock).address());
 		TakenMaterial taken;
 		const void* vtable = nullptr;
+		// A property-snapshot port's key is the property: the caller holds it alive, and the database lock guards only materials.
+		if (static const bool any = Extensions::AnyPortSnapshotsProperty(); any) {
+			auto& property = const_cast<RE::BSShaderProperty&>(a_property);
+			if (Extensions::PortSnapshotsProperty(Extensions::PortOfRtti(property.GetRTTI()))) {
+				taken.material = reinterpret_cast<RE::BSShaderMaterial*>(&property);
+				if (!a_expected || taken.material == a_expected)
+					taken.referenced = TakeCount(taken.material);
+				return taken;
+			}
+		}
 		{
 			RE::BSSpinLockGuard guard(*lock);
 			taken.material = a_property.material;

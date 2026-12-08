@@ -7,7 +7,6 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "RenderGraph/Engine/Buffers/EngineBuffers.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Family/FamilyClient.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
@@ -49,7 +48,7 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 	{
 		constexpr const char* kShader = "Particle.hlsl";
 		constexpr const char* kClientId = "cs.precipitation";
-		/** @brief The capacity a registration starts with: kInitialRunDraws, or CS_DCLF_PRECIPITATION_DRAWS (1 to kMaxRunDraws). */
+		/** @brief The capacity a registration starts with: kInitialRunDraws, or CS_DCLF_PRECIPITATION_DRAWS (1 or more). */
 		std::uint32_t InitialRunDraws()
 		{
 			static const std::uint32_t initial = [] {
@@ -58,7 +57,7 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 				const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
 				if (text.empty() || result.ec != std::errc{})
 					return kInitialRunDraws;
-				return std::clamp<std::uint32_t>(value, 1, kMaxRunDraws);
+				return (std::max)(value, std::uint32_t{ 1 });
 			}();
 			return initial;
 		}
@@ -91,8 +90,7 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 		{
 			// The draws a registration holds, raised by a frame that had more. The key reads it, so a change registers again.
 			std::unique_ptr<::RenderGraph::Frame::Observed<std::uint32_t>> capacity;
-			std::uint32_t requested = 0;   // the last capacity observed
-			bool overLimitLogged = false;  // past kMaxRunDraws, logged once
+			std::uint32_t requested = 0;  // the last capacity observed
 			// Null where a second target could not be imported.
 			std::array<FrameAnchors::Texture, kTargets.size()> colours;
 			FrameAnchors::Texture depth;
@@ -143,8 +141,6 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 				}
 				bindings.depth = a_builder.DepthReadWrite(c.depth).View();
 				bindings.inputs = client->inputs.Declare(a_builder);
-				// An effect particles draw pulls its vertices from the engine's dynamic ring.
-				::RenderGraph::Engine::Buffers::DeclareRingRead(a_builder);
 				return bindings;
 			}
 
@@ -232,10 +228,10 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 			bool atExecution = false;  // FrameAnchors::RecordsAtExecution at the build
 		};
 
-		/** @brief The ENVCUBE and Particle pixel descriptors are programs. Both stages take their defines. */
+		/** @brief The ENVCUBE pixel descriptors are programs. Both stages take their defines. */
 		void StagesOf(bool a_pixel, std::uint32_t a_descriptor, std::vector<Family::StageRequest>& a_out)
 		{
-			if (a_pixel && (PrecipitationTechnique(a_descriptor) || EffectParticleTechnique(a_descriptor)))
+			if (a_pixel && PrecipitationTechnique(a_descriptor))
 				a_out.push_back({ .descriptor = a_descriptor, .stage = Family::DefineStage::Pixel });
 		}
 
@@ -276,19 +272,16 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 			bool operator==(const ClientKey&) const = default;
 		};
 
-		/** @brief The capacity that holds a_draws: the next power of two from the initial one, at most kMaxRunDraws. */
+		/** @brief The capacity that holds a_draws: the initial one doubled until it does. */
 		std::uint32_t CapacityFor(std::size_t a_draws)
 		{
-			std::uint32_t capacity = InitialRunDraws();
-			while (capacity < a_draws && capacity < kMaxRunDraws)
+			std::uint64_t capacity = InitialRunDraws();
+			while (capacity < a_draws)
 				capacity *= 2;
-			return (std::min)(capacity, kMaxRunDraws);
+			return static_cast<std::uint32_t>((std::min<std::uint64_t>)(capacity, UINT32_MAX));
 		}
 
-		/**
-		 * @brief Render thread. A frame had a_draws: raises the client's capacity so the next revision holds them. Past kMaxRunDraws
-		 * the rest stays the engine's (guest) or undrawn (native), logged once.
-		 */
+		/** @brief Render thread. A frame had a_draws: raises the client's capacity so the next revision holds them. */
 		void RequestCapacity(Client& a_client, std::size_t a_draws)
 		{
 			const std::uint32_t wanted = CapacityFor(a_draws);
@@ -298,9 +291,6 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 				a_client.requested = wanted;
 				a_client.capacity->Observe(wanted);
 			}
-			if (a_draws > kMaxRunDraws && !std::exchange(a_client.overLimitLogged, true))
-				logger::error("[DCLF] precipitation: a frame had {} draws, more than the {} a registration holds; the rest are not drawn by the graph", a_draws,
-					kMaxRunDraws);
 		}
 
 		/** @brief The registration of a_client for a_key. Its targets were imported at setup. */
@@ -355,7 +345,7 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 					client->committed = merged;
 				} else {
 					client->frameDraws = count;
-					// Native submits the frame's effect particles as one run, which can hold more than the registration.
+					// A frame's first run can hold more draws than the registration: what fits draws now.
 					if (count > capacity) {
 						RequestCapacity(*client, count);
 						auto fitted = std::make_shared<Run>();

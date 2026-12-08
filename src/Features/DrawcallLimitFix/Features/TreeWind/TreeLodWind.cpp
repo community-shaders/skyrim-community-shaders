@@ -585,7 +585,7 @@ namespace DCLF::Features::TreeWind
 		}
 
 		// The wind rows, copied into the adopted version by the depth epoch's first pass.
-		void Latched(Api::SceneResourcesLatch& a_latch)
+		void LodLatched(Api::SceneResourcesLatch& a_latch)
 		{
 			if (const auto& scene = a_latch.State<LodWindScene>(); scene.rows)
 				a_latch.Latch(scene.rows, sizeof(::TreeWind::WindCB));
@@ -800,7 +800,7 @@ namespace DCLF::Features::TreeWind
 			.slots = { .released = &ReleaseSlot },
 			.residency = { .resident = &ListShape, .left = &UnlistShape } });
 		lodSceneId = a_context.RegisterSceneResources(
-			{ .name = "tree-lod-wind", .setup = &LodSetup, .registerGraph = &LodRegisterGraph, .require = &LodRequire, .fit = &LodFit, .latched = &Latched });
+			{ .name = "tree-lod-wind", .setup = &LodSetup, .registerGraph = &LodRegisterGraph, .require = &LodRequire, .fit = &LodFit, .latched = &LodLatched });
 		a_context.RegisterCommitHook({ .name = "tree-lod-wind", .commit = &LodCommit });
 		a_context.RegisterFrameBinding({ .name = "tree LOD wind SRV", .textureRegister = kLodWindRegister, .select = &Select });
 	}

@@ -1014,7 +1014,7 @@ namespace DCLF::Scene
 		const auto& descriptors = r.descriptors;
 		const Api::LightingJoinView view{ a_property, r.leaf, r.leaf.geometry->extraValue, r.leaf.node->facts, a_property.contributorBits };
 		using PropertyFlag = RE::BSShaderProperty::EShaderPropertyFlag;
-		const bool twoSided = (a_property.flags & static_cast<std::uint64_t>(PropertyFlag::kTwoSided)) != 0;
+		const bool twoSided = (a_property.flags & static_cast<std::uint64_t>(PropertyFlag::kTwoSided)) != 0 || descriptors.twoSided;
 		// A layer's draws apply no alpha property.
 		const auto* alpha = a_layer ? nullptr : r.leaf.alpha;
 		const bool alphaTest = alpha && (alpha->flags & (1u << 9));  // GetAlphaTesting

@@ -73,11 +73,15 @@ namespace DCLF::Api
 	class PaletteRowsRun;
 	class PaletteRowsChunk;
 
-	/** @brief A class of FrameValues items. ParticleSystem is a skinless particle system whose block holds its quads. */
+	/**
+	 * @brief A class of FrameValues items. ParticleSystem is a skinless particle system whose block holds its quads.
+	 * EffectParticles is a shader effect's particle shader geometry, whose block holds its header and vertices.
+	 */
 	enum class FrameValueItemClass : std::uint8_t
 	{
 		None,
 		ParticleSystem,
+		EffectParticles,
 		Count,
 	};
 	inline constexpr std::size_t kPaletteRowsClasses = static_cast<std::size_t>(FrameValueItemClass::Count) - 1;  // None has none

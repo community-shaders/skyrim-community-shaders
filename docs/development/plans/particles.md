@@ -1,5 +1,9 @@
 # particles: actor effects' particle glow in graph modes, and the native effect capture (phase 2, R-D3)
 
+**Replaced** by [particleshader.md](particleshader.md) (2026-12-08): the particle shader geometry is now a DCLF scene object drawn by
+the forward epoch. The guest detour of `DrawParticleShaderTriShape`, `EffectParticles.cpp` and `TicketPart::EffectParticles`
+described below were deleted, and the precipitation family draws only the rain and snow again. The engine facts below still hold.
+
 Lead particles, 2026-12-01, branch `fix/effect-particles` from `org_integration` b97f9e915; continued by lead particles2 after the
 12:48 PC reset (a hardware or power reset, not this code). Item from
 [dclf-open-defects.md](../dclf-open-defects.md): "Actor shader effects lose their particle glow in graph modes". Follows

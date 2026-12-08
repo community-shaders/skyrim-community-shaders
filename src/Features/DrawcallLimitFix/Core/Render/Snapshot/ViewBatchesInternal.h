@@ -5,6 +5,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
 #include "Features/DrawcallLimitFix/Core/Render/Snapshot/ViewBatches.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MainRanges.h"
+#include "Features/DrawcallLimitFix/Core/Scene/Model/Tables.h"
 #include "RenderGraph/BufferRefs.h"
 
 #include <ORGModuleServices/Async/InboxQueue.h>
@@ -319,7 +320,7 @@ namespace DCLF::Draws::detail
 	{
 	public:
 		ListBuilder(const ViewBatchInputs& a_in, const RowBases& a_rows, SequenceSink& a_sink, Scratch& a_scratch) :
-			rows(a_rows), sinkTarget(&a_sink), lanes(&a_scratch.lanes), forwardOnly(a_in.forwardOnly)
+			rows(a_rows), sinkTarget(&a_sink), lanes(&a_scratch.lanes), forwardOnly(a_in.forwardOnly), tables(a_in.tables)
 		{
 			if (a_in.catalog)
 				zGroups = GetIndirectState(*a_in.catalog).zGroups;
@@ -455,6 +456,8 @@ namespace DCLF::Draws::detail
 			lane.k1 = a_k1;
 			lane.bucketKey = a_input.pipelineIndex;
 			lane.pipelineSlot = a_input.recordIndex >> kRowPipelineShift;
+			if (tables && lane.pipelineSlot < tables->pipelines.size() && (tables->pipelines[lane.pipelineSlot].rasterFlags & kRasterParticleShader))
+				lane.flags |= Direct::kLaneForwardLast;
 			return lane;
 		}
 		// A cull-only candidate has no sequences and sorts after every drawn lane.
@@ -479,6 +482,7 @@ namespace DCLF::Draws::detail
 		bool forwardOnly = false;
 		std::vector<std::uint8_t> actorRoots;  // by fade root, forward-only sets only
 		std::vector<std::uint32_t> zGroups;
+		const SceneTables* tables = nullptr;
 		std::uint32_t reflectionBit = 0, firstPersonBit = 0;
 		std::array<std::uint32_t, kOcclusionViews> occlusionBits{};
 		std::array<ViewType, kOcclusionViews> occlusionView{};

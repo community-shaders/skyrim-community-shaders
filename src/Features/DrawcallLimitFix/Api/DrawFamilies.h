@@ -133,6 +133,8 @@ namespace DCLF::Api
 		Effect,
 		// The water port's keys: key bit 18, spare bits 21-23, stage-key bit 39, program-id bit 62. Drawn by the deferred ranges.
 		Water,
+		// The particle shader port's keys: key bit 19, spare bits 21-23, stage-key bit 49, program-id bit 61. Drawn by the forward epoch.
+		ParticleShader,
 		Count,
 	};
 

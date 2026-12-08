@@ -13,6 +13,12 @@ wait on shader compiles after a settings change, which the cache design intends.
 
 These fixes are merged. Each still needs the check named.
 
+-   **Effect particles as DCLF scene objects** (`plans/particleshader.md`). Detect Life's particles and a fire hit's flames are
+    main-scene members drawn by the forward epoch in every graph mode. Checked in `membranes` (fire shot) in guest, native-vulkan
+    and native-d3d12. **Check:** the forward pipelines' second target for write mode 1 against the engine's (the TAA mask): a
+    flame over the water shows no trail. Also an SE 1.5.97 run: the writer's vtable slot 0x2C and the root's address are
+    unchecked there.
+
 -   **Simulation lane on AE 1.7.104** (decision 431, `plans/lane17104.md`). Sites, struct offsets, job lists and the rewritten
     garbage job were compared in code only. **Check:** a 1.7.104 native run: `[Lane] installed` and `[Lane] tail:` lines, no gate
     line, no fatal.
@@ -224,8 +230,10 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 -   **A cold refraction toggle waits for Lighting pipelines it never draws** (decision 385). A reference's parts switch to
     refraction together, but a cold toggle still waits for the keys' Lighting pipelines. **Next:** stop requiring them for a
     refraction key (test with `CS_DCLF_COLD_REFRACTION_MS`).
--   **A new particle technique's first draw can be dropped for a frame** (decision 337). While its program builds, the draw
-    goes to the engine, and graph frames drop engine draws. **Next:** hold the draw for the family instead of handing it back.
+-   **A shader effect's glow shows late the first time a key is used** (`plans/particleshader.md`). A particle shader geometry
+    joins once its pipeline is built. A depth-tested key not in the pipeline manifest yet was built on demand, about 0.85 s
+    after the effect started (`membranes`, native-vulkan). Guest draws nothing for it meanwhile: the engine's pass is withheld
+    from the join on. **Next:** check the key is in the manifest after one run, so the second run joins at once.
 -   **New objects wait 5-15 frames for a frame to adopt them right after a load's hold** (`plans/playerhead.md`,
     `plans/guestdraws.md`). Seen as the player's head parts after the first load: about 20 game steps after the world's
     first frame a mod's `Actor::DoReset3D` (AE 40255, through SKSE's Scaleform functions) makes a new `BSFaceGenNiNode`.
