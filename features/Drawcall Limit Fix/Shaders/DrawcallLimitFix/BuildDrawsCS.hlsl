@@ -129,6 +129,18 @@ FadeNodeState SeedState(uint a_root, FadeRootStatic a_row)
 	return a_row.Initial;
 }
 
+// A root's fade state. Without a state binding, or with another generation's state, FadeStateCS has not written it, so the seed.
+FadeNodeState RootState(uint a_root, FadeRootStatic a_row)
+{
+	if (FadeStatesIndex != 0) {
+		StructuredBuffer<FadeNodeState> fadeStates = ResourceDescriptorHeap[FadeStatesIndex];
+		const FadeNodeState state = fadeStates[a_root];
+		if (state.Generation == a_row.Generation)
+			return state;
+	}
+	return SeedState(a_root, a_row);
+}
+
 // Whether a fade root slot is not fully faded in. ~0u means no root.
 bool RootFading(uint a_root)
 {
@@ -136,9 +148,7 @@ bool RootFading(uint a_root)
 		return false;
 	StructuredBuffer<FadeRootStatic> fadeRoots = ResourceDescriptorHeap[FadeRootsIndex];
 	const FadeRootStatic row = fadeRoots[a_root];
-	StructuredBuffer<FadeNodeState> fadeStates = ResourceDescriptorHeap[FadeStatesIndex];
-	const FadeNodeState state = fadeStates[a_root];
-	return (state.Generation == row.Generation ? state.CurrentFade : SeedState(a_root, row).CurrentFade) < 1.0;
+	return RootState(a_root, row).CurrentFade < 1.0;
 }
 
 // A LOD skin's partitions at its root's level (+0x152 & 0xF), as GetRenderPasses gives every view's pass.
@@ -171,10 +181,7 @@ bool FadedOutOfOcclusion(uint a_root)
 		return false;
 	StructuredBuffer<FadeRootStatic> fadeRoots = ResourceDescriptorHeap[FadeRootsIndex];
 	const FadeRootStatic row = fadeRoots[a_root];
-	StructuredBuffer<FadeNodeState> fadeStates = ResourceDescriptorHeap[FadeStatesIndex];
-	FadeNodeState state = fadeStates[a_root];
-	if (state.Generation != row.Generation)
-		state = SeedState(a_root, row);
+	const FadeNodeState state = RootState(a_root, row);
 	if ((state.Flags & kFadeFlagSettled) != 0 && row.FadeAmount == 1.0 && state.CurrentFade == 1.0)
 		return false;
 	return !(state.CurrentFade > 0.0) || row.FadeAmount == 0.0;
@@ -972,7 +979,8 @@ bool StampFrustum(ByteAddressBuffer a_inputs, uint a_inputOffset, uint a_flags, 
 	// Under a fade root, use FadeStateCS's previous OnVisible verdict, as the engine's cull decides whether to recurse.
 	const uint fadeRoot = a_inputs.Load(a_inputOffset + 48);
 	bool serviced = false;
-	if (fadeRoot != 0xFFFFFFFFu && FadeRootsIndex != 0) {
+	// Without a state binding there is no verdict, so the distance test below decides.
+	if (fadeRoot != 0xFFFFFFFFu && min(FadeRootsIndex, FadeStatesIndex) != 0) {
 		StructuredBuffer<FadeRootStatic> fadeRoots = ResourceDescriptorHeap[FadeRootsIndex];
 		const FadeRootStatic rootRow = fadeRoots[fadeRoot];
 		StructuredBuffer<FadeNodeState> fadeStates = ResourceDescriptorHeap[FadeStatesIndex];
