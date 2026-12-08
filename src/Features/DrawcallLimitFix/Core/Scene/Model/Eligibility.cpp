@@ -122,8 +122,9 @@ namespace DCLF::Eligibility
 			}
 		}
 		if (type != RE::BSGeometry::Type::kTriShape && !multiIndex && !flaggedShape) {
-			// A particle geometry with a material port's property is that port's to classify. It has no renderer data, its vertices come from ParticleSnapshots.
-			if (ParticleGeometryType(g.type) && Extensions::GeometryTypeOn(g.type)) {
+			// A particle geometry with a material port's property is that port's to classify. It has no renderer data, its vertices come from
+			// its palette block: ParticleSnapshots, or a type that sizes its own block (GeometryTypeContribution::paletteUnits).
+			if ((ParticleGeometryType(g.type) || Extensions::GeometryTypeContributionOf(g.type).paletteUnits) && Extensions::GeometryTypeOn(g.type)) {
 				const auto* port = SceneCapture::LeafView::Port(a_leaf.property);
 				if (!port || !Extensions::PortTakesParticles(port->port))
 					return Ineligible::NotLightingShader;
