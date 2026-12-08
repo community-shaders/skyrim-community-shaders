@@ -28,9 +28,9 @@ namespace DCLF::Reports
 			line += fmt::format("; {:.1f} skin palettes a frame taken while the plan held an older skin", c.unplannedSkins / n);
 		if (c.npcSettlesSkipped)
 			line += fmt::format("; {:.1f} NPC settling re-samples skipped a frame between lane steps", c.npcSettlesSkipped / n);
-		if (c.stillRows || c.stillBlocks || c.aheadUploads || c.heldBack)
-			line += fmt::format("; {} rows and {} palette blocks drawn still (repeats), {} uploads sent a later ticket's rows, {} held a later ticket's back",
-				c.stillRows, c.stillBlocks, c.aheadUploads, c.heldBack);
+		if (c.stillRows || c.stillBlocks || c.staleBlocks || c.aheadUploads || c.heldBack)
+			line += fmt::format("; {} rows and {} palette blocks drawn still (repeats), {} still entries of retired blocks dropped, {} uploads sent a later ticket's rows, {} held a later ticket's back",
+				c.stillRows, c.stillBlocks, c.staleBlocks, c.aheadUploads, c.heldBack);
 		if (c.blendRows || c.blendBlocks || c.blendMade)
 			line += fmt::format("; presentation blend: {:.1f} rows and {:.1f} palette blocks a frame, {} entries made, {} discontinuities, {:.0f} us a frame",
 				c.blendRows / n, c.blendBlocks / n, c.blendMade, c.blendBreaks, c.blendUs / n);

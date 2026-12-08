@@ -294,7 +294,7 @@ namespace DCLF::Integrations::AdvancedSkin
 			if (a_slot.keyed.get() == a_geometry && a_slot.keyedGeneration == generation)
 				return;
 			if (a_slot.keyedActor && a_slot.keyedGeneration == generation)
-				WriterPublish::Unindex({ &a_slot.keyedActor, 1 }, a_slot.keyed.get());
+				WriterPublish::Unindex({ &a_slot.keyedActor, 1 }, a_slot.keyed.get(), false);
 			a_slot.keyedGeneration = 0;
 			a_slot.keyed.reset();
 			a_slot.keyedActor = nullptr;

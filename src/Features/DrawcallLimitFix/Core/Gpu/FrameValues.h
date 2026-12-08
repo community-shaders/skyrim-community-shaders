@@ -223,8 +223,9 @@ namespace DCLF
 			std::uint64_t reusedInFlight = 0;
 			std::uint64_t plans = 0, planResets = 0, planItems = 0;
 			// Native: rows and palette blocks a repeated render drew still. Uploads that sent a later ticket's rows than their own (0 unless
-			// renders stopped while tickets piled up), and uploads that held a later ticket's staged rows back.
-			std::uint64_t stillRows = 0, stillBlocks = 0, aheadUploads = 0, heldBack = 0;
+			// renders stopped while tickets piled up), and uploads that held a later ticket's staged rows back. Still entries dropped
+			// because their palette block was retired or placed again in another shape.
+			std::uint64_t stillRows = 0, stillBlocks = 0, staleBlocks = 0, aheadUploads = 0, heldBack = 0;
 			// Native, the presentation blend: rows and palette blocks drawn blended (summed over uploads), entries made, discontinuities
 			// that drew a newest sample unblended, and the blend step's time.
 			std::uint64_t blendRows = 0, blendBlocks = 0, blendMade = 0, blendBreaks = 0, blendUs = 0;

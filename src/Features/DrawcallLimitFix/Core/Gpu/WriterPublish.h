@@ -110,8 +110,11 @@ namespace DCLF::WriterPublish
 
 	/** @brief The frame values chain: a keyed mover's keys and target. Returns the index generation the keys are in (0 when not indexing). */
 	std::uint64_t Index(std::span<const void* const> a_keys, const Target& a_target);
-	/** @brief The frame values chain, before the mover lets its references go. Its record goes too. */
-	void Unindex(std::span<const void* const> a_keys, const RE::BSGeometry* a_geometry);
+	/**
+	* @brief Before a source lets its references go: one target of a_geometry under each key, the one with a_rows when there are
+	* several. Once no source keys the geometry, its records go too and the actor and object families drop it at their next seal.
+	*/
+	void Unindex(std::span<const void* const> a_keys, const RE::BSGeometry* a_geometry, bool a_rows = true);
 	/** @brief The frame values chain, when it drops every kept mover. */
 	void Clear();
 	/** @brief Steps at every Clear: keys indexed under an older generation are gone. Any thread. */
