@@ -14,7 +14,7 @@ namespace DCLF::Engine::LiveReads
 	{
 		constexpr std::size_t kLiveReadSites = static_cast<std::size_t>(Site::kCount);
 		constexpr std::array<const char*, kLiveReadSites> kLiveReadNames{ "keys", "ancestors", "under", "written owner", "index owner", "owned by player",
-			"listed root bound", "fade node", "forward sort", "transform", "moving", "skin palette", "shading" };
+			"listed root bound", "fade node", "forward sort", "transform", "moving", "skin palette", "shading", "portal chain" };
 
 		// Sharded by thread, so the sampling job's workers don't share a counter's cache line.
 		constexpr std::size_t kLiveReadShards = 8;
@@ -27,7 +27,7 @@ namespace DCLF::Engine::LiveReads
 		std::array<LiveReadShard, kLiveReadShards> g_liveReadShards;
 
 		constexpr std::size_t kMissSites = static_cast<std::size_t>(Miss::kCount);
-		constexpr std::array<const char*, kMissSites> kMissNames{ "chain facts", "on chain", "placement", "other half", "palette", "shading", "bound", "unmirrored", "unpinned", "fade node", "material" };
+		constexpr std::array<const char*, kMissSites> kMissNames{ "chain facts", "on chain", "placement", "other half", "palette", "shading", "bound", "unmirrored", "unpinned", "fade node", "material", "portal chain" };
 		std::array<std::atomic<std::uint64_t>, kMissSites> g_misses{};
 
 		thread_local std::uint32_t t_liveReadHookDepth = 0;

@@ -192,6 +192,35 @@ namespace DCLF::ScenePublish
 	/** @brief Any thread: whether a_node is on watched geometry a_geometry's chain (a_under). An object out of the world is under nothing. */
 	ChainState OnChainOf(const void* a_geometry, const void* a_node, bool& a_under);
 
+	/** @brief A node on an object's chain that the portal culls act on, read on the editing thread at its attach or edit. */
+	struct GateNode
+	{
+		enum class Kind : std::uint8_t
+		{
+			Room,       // BSMultiBoundRoom
+			Shared,     // BSPortalSharedNode
+			MultiBound  // BSMultiBoundNode (the exact class)
+		};
+		const void* node = nullptr;     // a key, never followed
+		Kind kind = Kind::Room;
+		std::uint8_t cullingMode = 0;   // a room's or multibound node's BSCPCullingType
+		bool shape = false;             // a multibound node with a multibound shape and without kAlwaysDraw
+	};
+
+	/** @brief An object's chain as the portal culls see it, as its last in-world attach or edit left it: CS's copy, read with no engine access. */
+	struct GateFacts
+	{
+		std::vector<const void*> chain;  // the object, then its parents, nearest first, up to the top (cut at Engine::kMaxParentDepth parents)
+		std::vector<GateNode> gates;     // the rooms, portal shared nodes and multibound nodes on chain, nearest first
+	};
+
+	/**
+	* @brief Any thread: a_object's chain and gates, from its structure (a geometry) or from the structure of a geometry under it (a node, such as
+	* a fade root). Known; OutOfWorld when a detach took it out (the chain is a_object alone, with no gates); or Unknown (no geometry under it
+	* was seeded, or the family does not publish).
+	*/
+	ChainState GateFactsOf(const void* a_object, GateFacts& a_out);
+
 	/** @brief The step's table when the family reads, else null. */
 	const SceneTable* Read(const Simulation::Publication::Step* a_step);
 	/** @brief The step's table when the family observes, else null. */
@@ -331,7 +360,8 @@ namespace DCLF::ScenePublish
 	/**
 	* @brief Any thread, at a child edit (DCLF's attach and detach events): a_child attached under a_parent (after the engine's attach) or
 	* detaching from it (before). In the world or out of it, the structure of the watched geometries it changes (their ordered node, the fade node on
-	* their chain, their ordinals) is computed again on this thread, with a detaching child left out.
+	* their chain, their ordinals, the portal gates on it) is computed again on this thread, with a detaching child left out. Then the main
+	* cull input's structure note runs again for a_parent, so a judge that read the old gates during this edit judges again.
 	*/
 	void NoteStructure(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_attached, bool a_inWorld);
 
