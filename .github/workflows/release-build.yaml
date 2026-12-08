@@ -159,6 +159,8 @@ jobs:
                       exit 1
                     fi
                   fi
+                  # Web-edited bodies come back CRLF, which defeats the anchored heading/separator matches below.
+                  sed -i 's/\r$//' auto-release-notes.md
 
                   # Build verification is written by the signed build only.
                   sections=()
