@@ -1,0 +1,36 @@
+# The weapon flicker a couple of seconds after a load: on the autoloaded save with AI on, three 200-frame bursts from
+# world-ready, so the frames cover several seconds after the load. Held weapons (the player's, guards', spawned bandits')
+# draw wrong for one frame. Compose it, native-vulkan+loadflicker.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "burst"
+arg = "a:200"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "b:200"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "c:200"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+
+[expect.flicker]
+keep_pngs = true

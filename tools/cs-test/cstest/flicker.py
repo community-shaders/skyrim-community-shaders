@@ -32,7 +32,7 @@ SPIKE = 6.0  # a tile spike over this (8-bit luma) is a flicker event
 WORST = 8  # tiles listed in the result
 SETTLE = 20.0  # a tile this far (8-bit luma) from the burst's last frame is unsettled
 UNSETTLED_FRAME = 0.05  # a frame with more than this share of unsettled tiles counts as an unsettled frame
-EXPECT_FIELDS = {"max_spike": (int, float), "max_tiles": int, "min_frames": int, "max_unsettled": (int, float)}
+EXPECT_FIELDS = {"max_spike": (int, float), "max_tiles": int, "min_frames": int, "max_unsettled": (int, float), "keep_pngs": bool}
 
 
 def bursts_in(run_dir):
@@ -234,6 +234,10 @@ def _check_limits(limits, where):
         if key not in EXPECT_FIELDS:
             return f"unknown key '{where}.{key}' (known: {', '.join(EXPECT_FIELDS)})"
         want = EXPECT_FIELDS[key]
+        if want is bool:
+            if not isinstance(value, bool):
+                return f"{where}.{key} takes true or false, not {value!r}"
+            continue
         if isinstance(value, bool) or not isinstance(value, want) or value < 0:
             return f"{where}.{key} takes a number of at least 0, not {value!r}"
     return ""
@@ -281,7 +285,8 @@ def check_run(contract, harness, run_dir):
         except (OSError, ValueError, KeyError) as error:
             result["failures"].append(f"burst {name} unreadable: {error}")
             continue
-        found["pngs_kept"] = prune_pngs(Path(run_dir) / "bursts" / name, found)
+        if not limits.get("keep_pngs"):
+            found["pngs_kept"] = prune_pngs(Path(run_dir) / "bursts" / name, found)
         result["bursts"][name] = found
         if "min_frames" in limits and found["frames"] < limits["min_frames"]:
             result["failures"].append(f"burst {name}: {found['frames']} frames, at least {limits['min_frames']} expected")

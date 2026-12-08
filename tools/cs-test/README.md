@@ -175,6 +175,7 @@ The shipped configs:
 | `flicker`, `flicker-taa`, `flicker-dlss`, `flicker-none` | a 120-frame burst at the pinned save scene, with that upscale method; `native-flicker*` and `native-d3d12-flicker*` compose them with a mode |
 | `texpop` | the ground after a load (plans/texpop.md): a burst from world-ready and three more while texture windows upgrade, `dclf:tex-stats` before and after a settled shot (feedback reports, upgrades); compose it, `guest+texpop`, `native-vulkan+texpop`, `native-d3d12+texpop` (d3d11 has no DCLF) |
 | `loadframes` | one-frame defects after a load (plans/loadframes.md): two 150-frame bursts from world-ready, AI and combat off; the player's sheathed sword and arm draw another pose for one frame near snapshot 235-250 when two games load at once (start two runs together); compose it, `native-vulkan+loadframes`, `guest+loadframes` |
+| `loadflicker` | held weapons drawn wrong for one frame a couple of seconds after a load (the player's, guards', spawned bandits'): three 200-frame bursts from world-ready on the autoloaded save with AI on, every PNG kept; compose it, `native-vulkan+loadflicker` |
 | `flicker-watch` | an interactive flicker hunt (see Flicker watch): god mode at the autoloaded save, then a person plays while every frame is scored, until they close the game (`run.interactive`); compose it, `guest+flicker-watch --set dclf.parity=true` |
 | `river-flicker` | 120-frame bursts down at Riverwood's river and along it |
 | `river-match` | `river`'s two shots with the player held on the dock at z -153 by `tcl`: native sinks through the dock (vis-defects item 4), so plain `river` shots put native's camera 67 units lower and do not compare between modes; compose it, `d3d11+river-match`, `guest+river-match`, `native-vulkan+river-match` |
@@ -346,7 +347,8 @@ max_spike = 35          # optional: one burst's own limits, over the shared ones
   fresh renders are told apart. The screenshot worker reduces it to a 240x135 grid of cell lumas (8x8 pixels at 1080p) and saves a
   PNG unless the arg ends in `grid`.
 - `<run>/bursts/<name>/` holds `burst.json` (frames, skipped frames, the median frame time before the burst), `grid.bin` and the PNGs.
-  The harness keeps the first frame's PNG and those around the three worst tiles' spikes, and deletes the rest.
+  The harness keeps the first frame's PNG and those around the three worst tiles' spikes, and deletes the rest. `keep_pngs = true`
+  in `[expect.flicker]` (or one burst's table) keeps them all, for looking through frames by eye.
 - The step after a burst waits until its files are written (as after a shot).
 
 `cstest/flicker.py` scores each burst in 40x40 pixel tiles (48x27 at 1080p), in 8-bit luma:
