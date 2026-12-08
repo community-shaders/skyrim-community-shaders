@@ -7,6 +7,7 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/AlwaysRender.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
@@ -3181,14 +3182,36 @@ namespace DCLF::ScenePublish
 		static const REL::Relocation<const RE::NiRTTI*> managerRtti{ RE::BSParticleSystemManager::Ni_RTTI };
 		if (a_attached && !a_inWorld && a_parent && const_cast<RE::NiAVObject*>(a_parent)->GetRTTI() == managerRtti.get())
 			a_inWorld = true;
-		// A subtree leaving the world: its records may go at the next prune unless a kept set reads them.
-		if (seeds && !a_attached && a_inWorld)
+		// A subtree leaving the world: its records may go at the next prune unless a kept set reads them. A child in a portal graph's
+		// always-render list stays in the world without a parent: the engine draws it from the list.
+		if (seeds && !a_attached && a_inWorld && !AlwaysRender::Listed(a_child))
 			LeaveWorld(*a_child);
 		// Out of the world too: a reference's 3D leaves the world whole, then its subtree is taken apart outside it.
 		Restructure(a_child, a_parent, a_attached);
 		// A subtree entering the world: its records are seeded here, on the attaching thread, so a geometry's first sample reads no engine.
 		if (seeds && a_attached && a_inWorld)
 			SeedAttached(*a_child);
+	}
+
+	void NoteAlwaysRender(const RE::NiAVObject& a_root, bool a_listed)
+	{
+		// A root with a parent joins and leaves the world by its child edits: a cell's category nodes, which the list also holds, or a
+		// reference whose detach from its room is still queued (NoteStructure keeps it in the world at that detach).
+		if (!SeedsAtAttach() || a_root.parent)  // lifetime-ok: in the list writer's event, which holds the root
+			return;
+		if (!a_listed) {
+			LeaveWorld(a_root);
+			return;
+		}
+		// Its detach from the room noted every object under it as gone from the world.
+		std::vector<const void*> objects;
+		Engine::ForEachLive(&a_root, [&](RE::NiAVObject& a_object, std::uint32_t) { objects.push_back(&a_object); });
+		{
+			const std::scoped_lock lock(g_leftLock);
+			for (const void* object : objects)
+				g_left.erase(object);
+		}
+		SeedAttached(a_root);
 	}
 
 	namespace

@@ -337,6 +337,51 @@ namespace DCLF::PortalModel
 	}
 
 
+	/**
+	 * @brief One side of a portal for SharedFrustum. A room side: its program in the visibility map, null when the walk did not
+	 * reach it. An unbound side (a null room): unbound space's program, never null, and whether the walk reached unbound space.
+	 */
+	struct SharedSide
+	{
+		const Program* program = nullptr;
+		bool unbound = false;
+		bool visibleUnbound = false;
+	};
+
+	/**
+	 * @brief BuildSharedCompoundFrustum (AE 0x1414a4a70): the frustum BSPortalSharedNode::OnVisible tests the shared node's children
+	 * against. It is the OR of the portal's two rooms' programs, each taken when its room is in the map and has operators. When a
+	 * side is in view with no operators (a room, or unbound space reached), the frustum is left empty and unfinalized: the view test
+	 * alone. An unbound side adds no operators: the engine takes it only when its program has none.
+	 */
+	inline void SharedFrustum(Program& a_out, const SharedSide& a_entrance, const SharedSide& a_exit, const std::array<float, 3>& a_eye)
+	{
+		const auto in = [](const SharedSide& a_side) { return a_side.unbound ? a_side.visibleUnbound : a_side.program != nullptr; };
+		const auto use = [&](const SharedSide& a_side) {
+			if (!a_side.program)
+				return false;
+			return a_side.unbound ? a_side.program->freeOp == 0 : in(a_side) && a_side.program->freeOp != 0;
+		};
+		const bool useEntrance = use(a_entrance), useExit = use(a_exit);
+		Reset(a_out, a_eye);
+		const auto open = [&](const SharedSide& a_side) { return in(a_side) && a_side.program && a_side.program->freeOp == 0; };
+		if (open(a_entrance) || open(a_exit))
+			return;
+		if (useEntrance && useExit) {
+			Emit(a_out, kOr);
+			Merge(a_out, *a_entrance.program);
+			Merge(a_out, *a_exit.program);
+			Emit(a_out, kClose);
+		} else if (useEntrance) {
+			Merge(a_out, *a_entrance.program);
+		} else if (useExit) {
+			Merge(a_out, *a_exit.program);
+		}
+		CompactEmptyGroups(a_out);
+		Finalize(a_out);
+	}
+
+
 	/** @brief One directory entry's source: a program (null when not reached), its room's cull mode, and whether it is a room's. */
 	struct EncodeEntry
 	{

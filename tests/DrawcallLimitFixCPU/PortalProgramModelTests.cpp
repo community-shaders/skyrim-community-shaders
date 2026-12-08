@@ -226,6 +226,52 @@ namespace
 		std::printf("model composition: %llu queries\n", static_cast<unsigned long long>(checked));
 	}
 
+	// BuildSharedCompoundFrustum: a shared node's frustum is the OR of its portal's rooms' programs that are in the map with operators,
+	// the view test alone when a side in view has none, and an unbound side adds nothing.
+	void SharedFrustums()
+	{
+		std::mt19937 rng(0x5A4E);
+		std::uint64_t checked = 0;
+		for (std::uint32_t t = 0; t < 200; ++t) {
+			const auto a = RandomRoot(rng, kAnd);
+			const auto b = RandomRoot(rng, rng() % 2 ? kAnd : kOr);
+			Program pa, pb, empty, unbound;
+			Reset(pa, {});
+			Reset(pb, {});
+			Reset(empty, {});
+			Reset(unbound, {});
+			EmitTree(pa, *a);
+			EmitTree(pb, *b);
+			EmitTree(unbound, *b);
+			Finalize(pa);
+			Finalize(pb);
+			Finalize(empty);
+			Finalize(unbound);
+			Program both, onlyA, viewOnly, withUnbound, unseenUnbound, neither;
+			SharedFrustum(both, { &pa }, { &pb }, {});
+			SharedFrustum(onlyA, { &pa }, { nullptr }, {});
+			SharedFrustum(viewOnly, { &pa }, { &empty }, {});
+			SharedFrustum(withUnbound, { &pa }, { &unbound, true, true }, {});
+			SharedFrustum(unseenUnbound, { &pb }, { &unbound, true, false }, {});
+			SharedFrustum(neither, { nullptr }, { nullptr }, {});
+			assert(viewOnly.freeOp == 0 && !viewOnly.finalized);
+			assert(neither.freeOp == 0);
+			for (std::uint32_t q = 0; q < 100; ++q) {
+				float c[3], r;
+				RandomQuery(rng, c, r);
+				const bool inA = EvalTree(*a, c, r), inB = EvalTree(*b, c, r);
+				assert(Encoded(both, c, r) == ((inA || inB) ? 1 : 0));
+				assert(Encoded(onlyA, c, r) == (inA ? 1 : 0));
+				assert(Encoded(viewOnly, c, r) == 1);
+				assert(Encoded(withUnbound, c, r) == (inA ? 1 : 0));
+				assert(Encoded(unseenUnbound, c, r) == (inB ? 1 : 0));
+				assert(Encoded(neither, c, r) == 1);
+				checked += 6;
+			}
+		}
+		std::printf("model shared frustums: %llu queries\n", static_cast<unsigned long long>(checked));
+	}
+
 	// The node rules ahead of the program, on a program that rejects everything: the verdicts PortalTestAt makes without it.
 	void NodeRules()
 	{
@@ -272,6 +318,7 @@ int main()
 {
 	Trees();
 	Composition();
+	SharedFrustums();
 	NodeRules();
 	std::printf("PortalProgramModelTests passed\n");
 	return 0;

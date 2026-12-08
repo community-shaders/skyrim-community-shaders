@@ -335,6 +335,14 @@ namespace DCLF::ScenePublish
 	*/
 	void NoteStructure(const RE::NiAVObject* a_child, const RE::NiAVObject* a_parent, bool a_attached, bool a_inWorld);
 
+	/**
+	* @brief Any thread, at a portal graph's always-render list write (AlwaysRender, on the writer's thread): a_root entered the lists
+	* (a_listed) or left the last of them. A parentless root's entry seeds its subtree as an in-world attach does, so its bound record and
+	* its keys exist and its writers' publishes refresh them, and its exit takes it out of the world. A root with a parent follows its child
+	* edits.
+	*/
+	void NoteAlwaysRender(const RE::NiAVObject& a_root, bool a_listed);
+
 	/** @brief Any thread: an in-world attach or detach while an update's copy group ran (the members' live structure reads could see it). */
 	void NoteGroupEdit(bool a_mainThread) noexcept;
 

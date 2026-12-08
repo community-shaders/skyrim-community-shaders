@@ -1,6 +1,7 @@
 // The NiNode child edits and the event stack they and the hooks push onto.
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/AlwaysRender.h"
 #include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
@@ -128,6 +129,8 @@ namespace DCLF
 			::RenderGraph::Fatal("Drawcall Limit Fix", "the scene writer framework refused the child-edit subscriptions after reporting them installed");
 		installed = true;
 		logger::info("[DCLF] Scene tracking subscribed to SceneWriterFramework's child edits");
+		// The parentless roots the portal graphs draw join and leave the world through their list, not a child edit.
+		AlwaysRender::Install();
 	}
 
 	void SceneTracker::Push(Event* a_event)

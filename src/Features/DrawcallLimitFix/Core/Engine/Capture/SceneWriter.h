@@ -9,11 +9,13 @@ namespace DCLF::SceneWriter
 {
 	/**
 	 * @brief The capabilities DCLF cannot run without, since the mirror follows these writers by event alone. Moves and hidden bits
-	 * are optional, at the cost of per-frame placement and verdicts.
+	 * are optional, at the cost of per-frame placement and verdicts. Cell placement calls serve only a diagnostic, so they are
+	 * optional too. The always-render lists' writers put a portal graph's parentless roots in the world (AlwaysRender).
 	 */
 	inline constexpr SWF_Caps kRequiredCaps = SWF_CAP_SWITCH_INDEX | SWF_CAP_FADE_RESET | SWF_CAP_STRUCTURE | SWF_CAP_SWITCH_STRUCTURAL |
 	                                          SWF_CAP_FADE_CALLS | SWF_CAP_NODE_CALLS | SWF_CAP_PROPERTY_CALLS | SWF_CAP_GEOMETRY_CALLS |
-	                                          SWF_CAP_MATERIAL_CALLS | SWF_CAP_ACTOR_CALLS | SWF_CAP_DECAL_CALLS | SWF_CAP_EFFECT_CALLS;
+	                                          SWF_CAP_MATERIAL_CALLS | SWF_CAP_ACTOR_CALLS | SWF_CAP_DECAL_CALLS | SWF_CAP_EFFECT_CALLS |
+	                                          SWF_CAP_ALWAYS_RENDER;
 
 	/** @brief CS's kPostLoad, when DCLF will install. The newest SWF copy in the process patches the engine. */
 	void Elect();

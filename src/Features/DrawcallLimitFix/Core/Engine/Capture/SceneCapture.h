@@ -386,7 +386,7 @@ namespace DCLF::SceneCapture
 	/** @brief The geometry's records into a_out. With a_pins its properties are held there. */
 	void CaptureLeaf(const RE::BSGeometry& a_geometry, Records& a_out, std::vector<RE::NiPointer<RE::NiRefObject>>* a_pins = nullptr);
 
-	/** @brief Whether a_object reaches Main::WorldRootNode by its parent chain. */
+	/** @brief Whether a_object reaches Main::WorldRootNode by its parent chain, or its top is in a portal graph's always-render list. */
 	bool InWorld(const RE::NiAVObject* a_object);
 	/**
 	 * @brief The parentless roots InWorld also counts as in the world. Written on the render thread and read lock-free by the hooks

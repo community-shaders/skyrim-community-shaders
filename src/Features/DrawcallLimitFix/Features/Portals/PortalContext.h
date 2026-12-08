@@ -29,6 +29,12 @@ namespace DCLF::Portals
 		std::vector<std::uint32_t> programs;
 		// The walk's graph rooms (PortalViews::ProgramOf), null without a graph.
 		std::shared_ptr<const RoomIndex> rooms;
+		// The main walk's portal shared nodes, each to its program (after the rooms' programs). Null in a light's context.
+		std::shared_ptr<const RoomIndex> sharedPrograms;
+		// The main walk's graph's always-render children (BSPortalGraph +0x58), parentless roots ShadowSceneNode::OnVisible culls after
+		// the rooms, and their program (the last). Null in a light's context.
+		std::shared_ptr<const ankerl::unordered_dense::set<const void*>> alwaysRender;
+		std::uint32_t alwaysRenderProgram = UINT32_MAX;
 		// The crossed portals' shared nodes, which its visibility map holds with an empty frustum (Traverse, 0x1414a4804). Identities only, never dereferenced.
 		std::vector<const void*> sharedNodes;
 	};

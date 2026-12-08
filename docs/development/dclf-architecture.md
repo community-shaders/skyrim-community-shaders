@@ -425,7 +425,9 @@ engine writers ──events──▶ mirror ──scene pass──▶ tables ─
 Everything under attached cells' Static, Dynamic, MultiBound and Actor category nodes, plus:
 -   **the portal graphs' parentless roots.** An interior portal graph's `alwaysRenderChildren` (`+0x58`) roots have no parent.
     `RefreshCategoryNodes` files each one under its graph's shared portal node (`alwaysRenderRoots`), and `FindCategoryNode`
-    returns that node for anything whose walk up ends at such a root;
+    returns that node for anything whose walk up ends at such a root. The list's writers report each root that enters or leaves it
+    (SWF's always-render family, `AlwaysRender`): an entry seeds the root's records as an in-world attach does, and the root counts
+    as in the world (`SceneCapture::InWorld`) while it is listed;
 -   **`TES::lodLandRoot`**, listed as a category root while either LOD class is on (`Api::ObjectClassContribution::categoryRoot`,
     `RootListing`);
 -   **the first-person root** (`player->Get3D(true)` when it is not the third-person root), a parentless category root filed
@@ -628,7 +630,7 @@ How it runs:
 -   The provider checks every site before it writes any of them: store bytes, call-site bytes, and each vtable's RTTI name. A family
     whose sites another plugin changed is not installed, and its capability bit stays clear.
 -   `PostPostLoad` requires `SceneWriter::kRequiredCaps`: every family except the movers, the hidden stores, the LOD segment calls,
-    the tree LOD calls and the tree animation calls. Without them DCLF stays off and the game renders natively. The optional ones
+    the tree LOD calls, the tree animation calls and the cell placement calls. Without them DCLF stays off and the game renders natively. The optional ones
     degrade as before: without moves every mover is placed (`moveEventsInstalled`); without hidden events every verdict is taken
     (`Scene::hiddenEventsInstalled`); object LOD and tree LOD stay native; owned trees stay on the animation list.
 -   SWF dispatches events synchronously on the writing thread, so DCLF's handlers push the same mirror updates its own hooks pushed.

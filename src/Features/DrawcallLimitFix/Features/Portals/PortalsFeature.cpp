@@ -209,7 +209,7 @@ namespace DCLF::Features::Portals
 			a_context.RegisterSwitch({ .name = "CS_DCLF_PORTAL_TRACE", .kind = Api::SwitchKind::Diagnostic,
 				.description = "Portal batches write each query's decision trace" });
 			a_context.RegisterSwitch({ .name = "CS_DCLF_PORTAL_DUMP", .kind = Api::SwitchKind::Diagnostic,
-				.description = "1: log the main camera's portal walk every 300 walks with rooms: start rooms, portals, occluders, programs" });
+				.description = "1: log the main camera's portal walk every 300 walks with rooms: start rooms, portals, occluders, programs; 2: also one line per root with its room, and one line per room placement of a reference in an interior with rooms" });
 			a_context.RegisterMainCullInput({ .name = "portals",
 				.noProgram = kPortalNoProgram,
 				.unboundVisible = &UnboundVisible,
@@ -222,6 +222,7 @@ namespace DCLF::Features::Portals
 			RegisterPrograms(a_context);
 			a_context.RegisterStandInObserver({ .updateEntry = &RoomVisibility::SetLive });
 			RoomVisibility::Install();
+			InstallRoomPlacementTrace();
 		}
 	}
 

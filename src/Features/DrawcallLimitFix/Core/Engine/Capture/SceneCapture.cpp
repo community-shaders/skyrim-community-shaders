@@ -1,6 +1,7 @@
 // The record captures on the capturing thread, the drawn-roots set and the counters.
 
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/AlwaysRender.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SkinPartitionWatch.h"
 #include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
@@ -812,9 +813,11 @@ namespace DCLF::SceneCapture
 				return true;
 			top = a_object;
 		}
-		// A portal graph's parentless root.
+		// A portal graph's parentless root: listed by the always-render writers' events, or by the render thread's capture.
 		if (!top || top->parent)
 			return false;
+		if (AlwaysRender::Listed(top))
+			return true;
 		const SceneTracker::SetRead read;
 		const auto* roots = drawnRoots.load(std::memory_order_seq_cst);
 		return roots && std::ranges::binary_search(*roots, static_cast<const void*>(top));

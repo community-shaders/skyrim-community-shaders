@@ -27,6 +27,8 @@ namespace DCLF::PortalShapes
 	// BSMultiBoundRoom: the portal and occluder lists (head; count at +0x10); BSPortalGraph: its occluders, portals, rooms.
 	constexpr std::size_t kRoomPortals = 0x138, kRoomOccluders = 0x150;
 	constexpr std::size_t kGraphOccluders = 0x10, kGraphPortals = 0x28, kGraphRooms = 0x40, kGraphRoomCount = 0x50;
+	// BSPortalGraph's always-render children: a BSTArray of NiPointer<NiAVObject> (data, count at +0x68; FUN_140e15220, FUN_140e15240).
+	constexpr std::size_t kGraphAlwaysRender = 0x58, kGraphAlwaysRenderCount = 0x68;
 	constexpr std::size_t kListCount = 0x10;     // a list's count, from its head field
 	constexpr std::size_t kListNodeItem = 0x10;  // a list node: {next, prev, item}
 	constexpr std::size_t kCameraRotation = 0x7C, kCameraEye = 0xA0, kCameraWorldToCam = 0x110, kCameraFrustum = 0x150,

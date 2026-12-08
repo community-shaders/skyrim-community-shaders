@@ -9,7 +9,8 @@ namespace DCLF
 	/**
 	 * @brief The main camera's portal programs for FadeStateCS's and BuildDrawsCS's view tests, uploaded with the depth commit.
 	 * Layout: view planes (kPortalSetBytes), a header, one directory entry per program, 16-byte operator records in forward
-	 * topological order, then the plane sets. Program 0 is unbound space, program 1 + i is room i.
+	 * topological order, then the plane sets. Program 0 is unbound space, program 1 + i is room i. The main camera's then has one
+	 * per portal shared node (PortalViews::IndexGraph's order) and a last one for the portal graph's always-render children.
 	 */
 	inline constexpr std::uint32_t kPortalSetBytes = 112;
 	inline constexpr std::uint32_t kPortalHeaderBytes = kPortalSetBytes + 16;

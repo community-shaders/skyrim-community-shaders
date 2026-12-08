@@ -1,6 +1,6 @@
 // CS_DCLF_PORTAL_DUMP: the main camera's walk written out, with the engine's own walk beside it. Render thread, in Build.
 // Every line starts "[DCLF] portal dump <frame>:". The walk's lines come first, in the order the walk ran. Then the occluders,
-// every program against the engine's visibility map, and the stream, records and plane sets of program 1 and the start rooms.
+// every program against the engine's visibility map, and the stream, records and plane sets of every reached program.
 // The engine's map and the shapes' engine state are this update's only while the engine's walk runs (guest, d3d11).
 // Then the engine's scene list entries by the room above each. The first full judge after the dump logs a sample of the roots
 // ("portal dump <frame>: root ..."): each root's program and why, its chain to the top, and how the engine's list culls would reach it.
@@ -211,7 +211,8 @@ namespace DCLF
 
 	bool PortalViews::DumpWanted(std::uint32_t a_roomCount)
 	{
-		static const bool enabled = RegisteredSwitchValue("CS_DCLF_PORTAL_DUMP") == "1";
+		static const auto value = RegisteredSwitchValue("CS_DCLF_PORTAL_DUMP");
+		static const bool enabled = value == "1" || value == "2";
 		if (!enabled || a_roomCount == 0 || dump.builds++ % kDumpPeriod != 0)
 			return false;
 		dump.lines.clear();
@@ -334,6 +335,20 @@ namespace DCLF
 		}
 		Note("program 0 = unbound: {} ops {} sets{}, reached {}; {}", frame.unbound.freeOp, frame.unbound.freePlane, frame.unbound.skipView ? ", skipView" : "",
 			frame.visibleUnbound, entry ? DumpCompare(frame.unbound, DumpReadEngine(entry + kDumpEntryUnbound)) + fmt::format(", reached {}", At<std::uint8_t>(entry, kDumpEntryVisibleUnbound) != 0) : std::string("no comparison"));
+		// The shared nodes' frustums. The engine builds them in Main::Draw, after this walk, so there is no comparison.
+		for (std::size_t k = 0; k < sharedNodes.size() && k < frame.shared.size(); ++k) {
+			const auto& shared = sharedNodes[k];
+			const auto& p = frame.shared[k];
+			const auto number = 1 + roomList.size() + k;
+			if (!frame.sharedReached[k]) {
+				Note("program {} = shared node {} ({} and {}): not culled into", number, shared.node, RoomLabel(shared.rooms[0]), RoomLabel(shared.rooms[1]));
+				continue;
+			}
+			Note("program {} = shared node {} ({} and {}): {} ops {} sets{}; stream: {}", number, shared.node, RoomLabel(shared.rooms[0]), RoomLabel(shared.rooms[1]),
+				p.freeOp, p.freePlane, p.finalized ? "" : " (the view test alone)", DumpTokens(p.ops.data(), std::min<std::uint32_t>(p.freeOp, static_cast<std::uint32_t>(p.ops.size()))));
+		}
+		Note("program {} = the always-render children: {}", 1 + roomList.size() + sharedNodes.size(),
+			frame.accumulated.empty() ? "unbound space's (no popped room)" : "the view test alone");
 		if (entry) {
 			for (const auto& slot : engineSlots)
 				if (programNumber(slot.key) > 0 && FindRoom(slot.key) < 0)
@@ -346,12 +361,15 @@ namespace DCLF
 				At<const void*>(entry, kDumpEntryCameraRoom) ? RoomLabel(At<const void*>(entry, kDumpEntryCameraRoom)) : std::string("none"));
 		}
 
-		// Program 1 and each start room: the stream, the records the GPU and the CPU run ("op N" in a verdict is a record), the sets.
+		// Every room, program 1 and the start rooms first: the stream, the records the GPU and the CPU run ("op N" in a verdict is a record), the sets.
 		std::vector<const void*> decode;
 		if (!roomList.empty() && roomList[0])
 			decode.push_back(roomList[0]);
 		for (const void* room : dump.startRooms)
 			if (std::find(decode.begin(), decode.end(), room) == decode.end())
+				decode.push_back(room);
+		for (const void* room : roomList)
+			if (room && std::find(decode.begin(), decode.end(), room) == decode.end())
 				decode.push_back(room);
 		for (const void* room : decode) {
 			const auto number = programNumber(room);
@@ -462,7 +480,8 @@ namespace DCLF
 
 	void PortalViews::DumpJudgedRoots(const Api::RootProgramsJudge& a_roots)
 	{
-		static const bool enabled = RegisteredSwitchValue("CS_DCLF_PORTAL_DUMP") == "1";
+		static const auto value = RegisteredSwitchValue("CS_DCLF_PORTAL_DUMP");
+		static const bool enabled = value == "1" || value == "2";
 		// Only a full judge (every root slot asked about) sees every root.
 		if (!enabled || a_roots.roots.size() != a_roots.nodes.size() || a_roots.Count() == 0)
 			return;
@@ -488,6 +507,19 @@ namespace DCLF
 					return it->second;
 			return -1;
 		};
+		// A portal shared node's program, else -1.
+		const auto* contextShared = context ? context->sharedPrograms.get() : nullptr;
+		const auto sharedOf = [&](const void* a_node) -> std::int64_t {
+			if (contextShared)
+				if (const auto it = contextShared->find(a_node); it != contextShared->end())
+					return it->second;
+			return -1;
+		};
+		// Whether the chain ends (no parent, not cut) at an always-render child, as ProgramOf finds it.
+		const auto alwaysRenderTop = [&](const std::vector<const RE::NiAVObject*>& a_chain) {
+			return context && context->alwaysRender && !a_chain.empty() && a_chain.size() < kDumpMaxDepth && context->alwaysRender->contains(a_chain.back());
+		};
+		const bool everyRoot = value == "2";
 		VisibleSetHold visible;
 		std::vector<std::string> lines;
 		std::map<std::uint32_t, std::uint32_t> totals, logged;  // roots per program, and logged per program
@@ -499,6 +531,25 @@ namespace DCLF
 			unreachedRoots += unreached ? 1 : 0;
 			++totals[program];
 			auto& seen = logged[program];
+			if (everyRoot) {
+				// CS_DCLF_PORTAL_DUMP=2: one short line per root, so two runs can be compared root by root.
+				float listed[4]{};
+				ScenePublish::BoundOf(root, listed);
+				std::int64_t room = -1;
+				const RE::NiAVObject* shared = nullptr;
+				const auto rootChain = DumpChain(root);
+				for (const auto* node : rootChain) {
+					if ((room = roomOf(node)) >= 0)
+						break;
+					if (sharedOf(node) >= 0) {
+						shared = node;
+						break;
+					}
+				}
+				const std::string under = shared ? fmt::format(", shared node {}", fmt::ptr(shared)) : room < 0 && alwaysRenderTop(rootChain) ? std::string(", always-render") : std::string();
+				lines.push_back(fmt::format("every root: '{}' ({:.0f} {:.0f} {:.0f}) r {:.0f}: room {}{}, program {}", root->name.c_str(), listed[0], listed[1], listed[2],
+					listed[3], room, under, program == kPortalNoProgram ? std::string("none") : std::to_string(program)));
+			}
 			if (unreached ? unreachedLogged >= 20 : seen >= 3)
 				continue;
 			++seen;
@@ -512,16 +563,29 @@ namespace DCLF
 			const auto chain = DumpChain(root);
 			std::size_t roomDepth = chain.size();
 			for (std::size_t d = 0; d < chain.size(); ++d)
-				if (roomOf(chain[d]) >= 0) {
+				if (roomOf(chain[d]) >= 0 || sharedOf(chain[d]) >= 0) {
 					roomDepth = d;
 					break;
 				}
 			std::string why;
 			if (program == kPortalNoProgram)
 				why = "no rooms index";
-			else if (roomDepth < chain.size())
+			else if (roomDepth < chain.size() && roomOf(chain[roomDepth]) < 0) {
+				// A portal shared node: its frustum is the OR of its portal's rooms' programs, culled into once a popped room has the portal.
+				const void* portal = static_cast<const RE::BSPortalSharedNode*>(chain[roomDepth])->portal;  // lifetime-ok: a node on a chain the dump walks
+				const auto sideText = [&](std::size_t a_offset) {
+					const void* room = portal ? At<const void*>(portal, a_offset) : nullptr;
+					return !portal ? std::string("?") : room ? fmt::format("room {}", roomOf(room)) : std::string("unbound");
+				};
+				why = fmt::format("nearest portal shared node {} at depth {} (portal {}: {} and {}), {}{}", fmt::ptr(chain[roomDepth]), roomDepth, portal,
+					sideText(kPortalRoomA), sideText(kPortalRoomB),
+					reached(program) ? "culled into" : "NOT culled into (no popped room has its portal)",
+					reached(program) ? fmt::format(", {} ops", entryWord(program, 1)) : std::string());
+			} else if (roomDepth < chain.size())
 				why = fmt::format("nearest room ancestor room {} at depth {}, cull mode {}, {}", roomOf(chain[roomDepth]), roomDepth, entryWord(program, 6),
 					reached(program) ? "reached" : "NOT reached");
+			else if (alwaysRenderTop(chain))
+				why = fmt::format("an always-render child of the portal graph with no parent, culled after the rooms ({} ops)", entryWord(program, 1));
 			else
 				why = fmt::format("no room ancestor (unbound space){}", chain.size() >= kDumpMaxDepth ? ", chain cut" : "");
 			lines.push_back(fmt::format("root {} of {} {:08X} ({}): bound ({:.0f} {:.0f} {:.0f}) r {:.0f}{}; program {}: {}{}", DumpNodeText(root, DumpKindOf(root)),
@@ -583,7 +647,9 @@ namespace DCLF
 								verdict = fmt::format("skipped: [{}] shared node not in the map, mode {}", d, mode);
 								break;
 							}
-							frustum = fmt::format("shared node [{}]'s ({})", d, visible ? (in ? "in the map" : "not in the map") : "no visible set");
+							const auto sharedProgram = sharedOf(node);
+							frustum = fmt::format("shared node [{}]'s ({}{})", d, visible ? (in ? "in the map" : "not in the map") : "no visible set",
+								sharedProgram >= 0 ? fmt::format(", program {}", sharedProgram) : std::string());
 							break;
 						}
 					case DumpKind::kMultiBound:
@@ -606,7 +672,7 @@ namespace DCLF
 		for (const auto& [program, n] : totals)
 			counts += fmt::format("{}{} {}{}", counts.empty() ? "" : ", ", program == kPortalNoProgram ? std::string("none") : std::to_string(program), n,
 				program != kPortalNoProgram && !reached(program) ? " (not reached)" : "");
-		logger::info("[DCLF] portal dump {}: roots at the judge (context frame {}): {} roots, {} under an unreached room; roots by program: {}; lists {}", input->frame,
+		logger::info("[DCLF] portal dump {}: roots at the judge (context frame {}): {} roots, {} under an unreached room or shared node; roots by program: {}; lists {}", input->frame,
 			context ? context->frame : ~0u, a_roots.Count(), unreachedRoots, counts.empty() ? std::string("none") : counts, input->listsRead ? "read" : "absent");
 		for (const auto& line : lines)
 			logger::info("[DCLF] portal dump {}: {}", input->frame, line);

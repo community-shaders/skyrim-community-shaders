@@ -32,6 +32,7 @@ namespace DCLF
 	/**
 	 * @brief A port of the engine's portal and occluder walk for the main camera (FUN_1401a43c0, Traverse FUN_1414a41e0).
 	 * Builds one compound-frustum program per visible room and one for unbound space, using DCLF's own copy of the shape scratch.
+	 * The main walk also builds each portal shared node's (BuildShared) and numbers them after the rooms'.
 	 * It writes no engine object and reads nothing the engine's culls wrote. Render thread, right after Main::Update's walk.
 	 */
 	class PortalViews
@@ -52,6 +53,10 @@ namespace DCLF
 			std::vector<Program> rooms;            // by roomKeys
 			std::vector<const void*> accumulated;  // rooms the walk popped (multiBoundRoomAccumList), in order
 			const void* cameraRoom = nullptr;      // first room holding the camera's near-plane centre
+			// The main walk's portal shared nodes, by sharedNodes' order: each one's frustum, and whether the engine culls into it
+			// (a portal of a popped room). Empty in a light's walk.
+			std::vector<Program> shared;
+			std::vector<std::uint8_t> sharedReached;
 		};
 
 		static PortalViews& Get();
@@ -68,8 +73,11 @@ namespace DCLF
 		bool VisibleUnbound() const { return visibleUnbound.load(std::memory_order_acquire); }
 		/** @brief a_room's program this frame, or null when the room was not reached. */
 		const Program* RoomProgram(const void* a_room) const;
-		/** @brief Encodes this frame's programs as FadeStateCS and BuildDraws read them (PortalPrograms.h). */
-		void Encode(std::vector<std::uint32_t>& a_words) const;
+		/**
+		 * @brief Encodes this frame's programs as FadeStateCS and BuildDraws read them (PortalPrograms.h). a_main adds the main walk's
+		 * shared node programs and the always-render program after the rooms'.
+		 */
+		void Encode(std::vector<std::uint32_t>& a_words, bool a_main) const;
 		/** @brief Owned main-view context, independent of mutable walk scratch. Render thread. */
 		Portals::ContextHold MainContext() const
 		{
@@ -89,7 +97,10 @@ namespace DCLF
 		const Portals::Context* FrameContext() const;
 		/** @brief FrameContext's programs, empty without one. */
 		std::span<const std::uint32_t> FramePrograms() const;
-		/** @brief The program a node is culled through: 1 + its nearest room's index, 0 for unbound space. FrameContext's rooms. */
+		/**
+		 * @brief The program a node is culled through, from its nearest room or portal shared node: 1 + a room's index, a shared node's
+		 * own program, the always-render program for a parentless always-render child, else 0 for unbound space. FrameContext's.
+		 */
 		std::uint32_t ProgramOf(const RE::NiAVObject* a_node) const;
 		/** @brief A walked room's program (1 + its room index), else kPortalNoProgram. FrameContext's rooms. */
 		std::uint32_t ProgramOfRoom(const void* a_room) const;
@@ -220,6 +231,14 @@ namespace DCLF
 		};
 
 		void Walk(const void* a_graph, const void* a_startRoom, bool a_isFirst);
+		/**
+		 * @brief Brings the shared node and always-render indexes up to the graph's portals and always-render list. A change bumps
+		 * graphVersion, since the programs' numbers or ProgramOf's answers move. a_roomsChanged: the room index was just rebuilt (and
+		 * graphVersion bumped). Render thread, in Build.
+		 */
+		void IndexGraph(const void* a_graph, bool a_roomsChanged);
+		/** @brief The shared nodes' frustums, as DrawWorld_BuildSceneLists builds them for the popped rooms' portals. After the walks. */
+		void BuildShared();
 		void BuildRoom(const void* a_room, std::uint32_t a_parent, bool a_parentUnbound, const void* a_portal, const void* a_startRoom);
 		void BuildUnbound(std::uint32_t a_parent, bool a_parentUnbound, const void* a_portal, const void* a_graph);
 		Program& ProgramAt(std::uint32_t a_index, bool a_unbound) { return a_unbound ? frame.unbound : frame.rooms[a_index]; }
@@ -317,6 +336,17 @@ namespace DCLF
 		std::atomic<std::thread::id> walkThread{};  // Build's thread
 		std::shared_ptr<const Portals::RoomIndex> roomIndex;                 // room -> index, for the walk's contexts
 		std::vector<const void*> roomList;                                   // the graph's rooms roomIndex was built from, in order
+		/** @brief A portal shared node, with the rooms of the first portal found with it (null: unbound space). */
+		struct SharedNode
+		{
+			const void* node = nullptr;
+			std::array<const void*, 2> rooms{};
+			bool operator==(const SharedNode&) const = default;
+		};
+		std::vector<SharedNode> sharedNodes;                                 // the graph's portals' shared nodes: graph portals, then each room's
+		std::shared_ptr<const Portals::RoomIndex> sharedPrograms;            // shared node -> program, for the walk's contexts
+		std::vector<const void*> alwaysRenderList;                           // the graph's always-render children alwaysRender was built from
+		std::shared_ptr<const ankerl::unordered_dense::set<const void*>> alwaysRender;
 		std::uint64_t graphVersion = 0;                                      // bumped with every new graph or room list
 		std::atomic<std::uint64_t> structure{ 0 };                           // NoteStructure
 		Portals::ContextHold mainContext;

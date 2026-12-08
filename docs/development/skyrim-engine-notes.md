@@ -1486,6 +1486,43 @@ Reverse engineered 2026-10-09 (Ghidra, AE); DCLF's port is `Engine/PortalViews` 
     frustum for its children; a room not in the map is not culled into at all (unless the cull mode is 1 or 3).
     `ShadowSceneNode::OnVisible` and `BSPortalSharedNode::OnVisible` build and use the portals' shared-node frustums
     during the jobs.
+-   **Portal shared nodes** (2026-12-08, AE 1.6.1170). A reference placed with its bound touching one portal hangs under that
+    portal's `BSPortalSharedNode` (`portal +0x128`, one per portal, all named 'Portal Shared Geometry'); one touching two or more
+    goes to the graph's pending list (`+0x78`), which `FUN_140e15490` moves into `alwaysRenderChildren` (`+0x58`), parentless.
+    -   *Which shared nodes are culled into.* `DrawWorld_BuildSceneLists` (`0x14064c3e0`) and `ShadowSceneNode::OnVisible`
+        (`0x1414a05c0`, `0x1414a0720`) go through every portal of each room on `multiBoundRoomAccumList`, once per shared node
+        (`FUN_140e290f0`, the process's seen set). Without unbound space in view (and outside cull modes 1 and 3),
+        `ShadowSceneNode::OnVisible` culls only those rooms, their shared nodes and its children from index 4; otherwise it
+        walks all its children first, with `graph +0x70` hidden. A shared node whose portal no popped room has is never culled
+        into (*unverified*: that the unbound-visible branch's child walk cannot reach a per-portal node).
+    -   *The frustum.* `BuildSharedCompoundFrustum` (`0x1414a4a70`, ID 106379; SE ID 99735, `0x1412bd240`) resets the
+        map entry (or a new one) with the camera, then: the OR of the entrance's and exit's room frustums, each taken when the
+        room is in the map with operators (`freeOp`, `+0xBC`, nonzero). When either side is in view with no operators (a room in
+        the map, or unbound space with `visibleUnboundSpace`), it stops there: empty and unfinalized, the view test alone. An
+        unbound side (a null room) adds no operators: it is "taken" only when unbound space's frustum is empty. Then
+        `FUN_140e33b90` and `Finalize`. `AddVisibilityToMap` stores it under the shared node.
+    -   *The cull.* `BSPortalSharedNode::OnVisible` (`0x140e24740`, ID 76448; SE ID 74713, `0x140d4cfe0`) looks itself up
+        in the map; with no entry it culls nothing unless the process's cull mode is 1 or 3. It installs the frustum
+        (finalizing it), culls its children with the process's cull mode unchanged (no mode of its own), and restores the
+        previous frustum.
+    -   *Always-render children* are culled last by `ShadowSceneNode::OnVisible` (`0x1414a0790`), each one not hidden before.
+        By then the process's frustum (`+0x301A0`) is null once any popped room was visited (`0x1414a0629`, `0x1414a0760`):
+        the view test alone. With no popped room it is still unbound space's copy.
+    -   Shadow lights' list builds (`FUN_1414a6400` at `0x1414a6d4a`, `FUN_1414a7150` at `0x1414a7af1`) call
+        `BuildSharedCompoundFrustum` too, for their own entry, when they are given a scene list.
+    -   DCLF mirrors this in `PortalViews::BuildShared` and `PortalModel::SharedFrustum`: each shared node and the
+        always-render children get their own programs after the rooms'.
+    -   *The list's writers* (all `BSPortalGraph`, list `+0x58`, count `+0x68`; the queues are BSTArrays too, under the lock at
+        `0x1432846c0`). The commit (AE ID 76141, `0x140e15490`; SE ID 74417, `0x140d3eac0`) moves `+0x78` into the list, skipping
+        objects already there, and takes `+0x90`'s objects out of it (clearing their `kHidden`). Main::Update's job (`0x14064889f`)
+        and a ShadowSceneNode function (ID 106336, `0x1414a2150`) call it on `ShadowSceneNode +0x228`. SE's commit calls the add for
+        each queued object; AE inlines it. The add (AE 76139, `0x140e152b0`; SE 74415) and the remove (AE 76140, `0x140e153d0`;
+        SE 74416) change the list at once, without the lock: the cell attach's category nodes (`FUN_1402b7620`), the cell detach
+        (ID 19130) and ShadowSceneNode's removal (ID 106339). `~BSPortalGraph` (AE 76126, `0x140e147d0`; SE 74402) releases what is
+        left. The queues' writers are the queue add (AE 76133, `0x140e14f10`; SE 74409: into `+0x78`, out of `+0x90`) and the queue
+        removal (AE 76134, `0x140e15040`; SE 74410: the reverse). `AttachRef3DToRoom` queues the add and then detaches the 3D from
+        its parent, at once or through the task queue (ID 19415), so the commit can run before that detach. When it places a 3D with
+        no parent it queues the removal first. SWF's always-render family hooks the four list writers.
 -   **State on the shapes** the walk reads and writes: corners (recomputed when dirty), each quad's edge-clipped flags
     (`+0xF0..+0xF3`: whichever test ran last, across frames), the per-frame state, a box's silhouette sets. Frustums
     from the static pool (`0x143284d00`, 32 slots) are not reset when taken: a portal's shared-node entry can hold stale

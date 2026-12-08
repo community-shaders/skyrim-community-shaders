@@ -180,6 +180,80 @@ namespace DCLF
 		return static_cast<std::uint32_t>(frame.rooms.size() - 1);
 	}
 
+	void PortalViews::IndexGraph(const void* a_graph, bool a_roomsChanged)
+	{
+		// Each portal's shared node once: the graph's portals, then each room's in the graph's room order. Their programs follow the
+		// rooms', then one for the always-render children.
+		std::vector<SharedNode> nodes;
+		nodes.reserve(sharedNodes.size());
+		const auto add = [&](const void* a_portal) {
+			const void* node = a_portal ? At<const void*>(a_portal, kPortalShared) : nullptr;
+			if (node && std::none_of(nodes.begin(), nodes.end(), [&](const SharedNode& a_known) { return a_known.node == node; }))
+				nodes.push_back({ node, { At<const void*>(a_portal, kPortalRoomA), At<const void*>(a_portal, kPortalRoomB) } });
+		};
+		ForList(a_graph, kGraphPortals, add);
+		for (const void* room : roomList)
+			if (room)
+				ForList(room, kRoomPortals, add);
+		bool changed = a_roomsChanged;
+		if (a_roomsChanged || !sharedPrograms || nodes != sharedNodes) {
+			auto programs = std::make_shared<Portals::RoomIndex>();
+			const auto base = 1 + static_cast<std::uint32_t>(roomList.size());
+			for (std::size_t k = 0; k < nodes.size(); ++k)
+				programs->emplace(nodes[k].node, base + static_cast<std::uint32_t>(k));
+			changed = changed || nodes.size() != sharedNodes.size();
+			for (std::size_t k = 0; !changed && k < nodes.size(); ++k)
+				changed = nodes[k].node != sharedNodes[k].node;
+			sharedPrograms = std::move(programs);
+			sharedNodes = std::move(nodes);
+		}
+		// The always-render list grows as the graph's pending list (+0x78) moves into it (FUN_140e15490), when a reference touches two
+		// or more portals as it is placed.
+		const auto* children = At<const void* const*>(a_graph, kGraphAlwaysRender);
+		const std::uint32_t count = children ? At<std::uint32_t>(a_graph, kGraphAlwaysRenderCount) : 0;
+		if (!alwaysRender || alwaysRenderList.size() != count || (count && !std::equal(alwaysRenderList.begin(), alwaysRenderList.end(), children))) {
+			alwaysRenderList.assign(children, children + count);
+			auto set = std::make_shared<ankerl::unordered_dense::set<const void*>>();
+			for (const void* child : alwaysRenderList)
+				if (child)
+					set->insert(child);
+			alwaysRender = std::move(set);
+			changed = true;
+		}
+		// The rooms' rebuild has bumped it already.
+		if (changed && !a_roomsChanged)
+			++graphVersion;
+	}
+
+	void PortalViews::BuildShared()
+	{
+		// DrawWorld_BuildSceneLists (AE 0x14064c3e0) and ShadowSceneNode::OnVisible (0x1414a05c0) go through every portal of each popped
+		// room. The first time a shared node comes up, BuildSharedCompoundFrustum (0x1414a4a70) puts its frustum in the visibility map, and
+		// BSPortalSharedNode::OnVisible (0x140e24740) culls the node's children through it in the process's cull mode. A shared node that
+		// no popped room has a portal to is never culled into, so its children are not drawn.
+		frame.shared.resize(sharedNodes.size());
+		frame.sharedReached.assign(sharedNodes.size(), 0);
+		if (!sharedPrograms)
+			return;
+		const auto base = 1 + static_cast<std::uint32_t>(roomList.size());
+		const auto side = [&](const void* a_room) {
+			return a_room ? PortalModel::SharedSide{ RoomProgram(a_room) } : PortalModel::SharedSide{ &frame.unbound, true, frame.visibleUnbound };
+		};
+		for (const void* room : frame.accumulated)
+			ForList(room, kRoomPortals, [&](const void* a_portal) {
+				const void* node = a_portal ? At<const void*>(a_portal, kPortalShared) : nullptr;
+				const auto it = node ? sharedPrograms->find(node) : sharedPrograms->end();
+				if (it == sharedPrograms->end() || it->second < base || it->second - base >= frame.shared.size())
+					return;
+				const std::uint32_t k = it->second - base;
+				if (frame.sharedReached[k])
+					return;
+				frame.sharedReached[k] = 1;
+				PortalModel::SharedFrustum(frame.shared[k], side(At<const void*>(a_portal, kPortalRoomA)), side(At<const void*>(a_portal, kPortalRoomB)),
+					{ camera.eye.x, camera.eye.y, camera.eye.z });
+			});
+	}
+
 
 	void PortalViews::Reset(Program& a_program) const
 	{
@@ -1065,6 +1139,7 @@ namespace DCLF
 			edgeFlags.clear();
 			edgeGraph = graph;
 		}
+		bool roomsChanged = false;
 		{
 			// Encode numbers the programs by the graph's room order now, and ProgramOf answers from roomIndex, so the two must come from
 			// the same list. A cell attach or detach adds and removes rooms without a new graph: rebuild whenever the list changes.
@@ -1072,6 +1147,7 @@ namespace DCLF
 			const std::uint32_t count = graphRooms ? At<std::uint32_t>(graph, kGraphRoomCount) : 0;
 			const bool same = roomList.size() == count && (count == 0 || std::equal(roomList.begin(), roomList.end(), graphRooms));
 			if (newGraph || !roomIndex || !same) {
+				roomsChanged = true;
 				if (!newGraph && roomIndex) {
 					// The old list's rooms that left it or now sit at another index: their roots were culled through another room's program.
 					std::uint32_t moved = 0, removed = 0;
@@ -1100,6 +1176,7 @@ namespace DCLF
 				roomList.assign(graphRooms, graphRooms + count);
 			}
 		}
+		IndexGraph(graph, roomsChanged);
 		frame.roomKeys.clear();
 		frame.rooms.clear();
 		frame.accumulated.clear();
@@ -1190,6 +1267,7 @@ namespace DCLF
 		frame.cameraRoom = first;
 		// CalculateAndDrawShadowCasterLights finalizes unbound space's before the lists take their copies.
 		Finalize(frame.unbound);
+		BuildShared();
 		frame.valid = true;
 		visibleUnbound.store(frame.visibleUnbound, std::memory_order_release);
 	}
@@ -1316,7 +1394,7 @@ namespace DCLF
 		context->walkPlane = sphere.plane;
 		context->bothSides = sphere.bothSides;
 		context->strict = true;
-		Encode(context->programs);
+		Encode(context->programs, false);
 		context->sharedNodes.assign(crossed.begin(), crossed.end());
 		// A strict point process starts in mode 4, not the main list process's mode 0.
 		if (context->programs[kPortalSetBytes / 4])
@@ -1357,19 +1435,32 @@ namespace DCLF
 		return false;
 	}
 
-	void PortalViews::Encode(std::vector<std::uint32_t>& a_words) const
+	void PortalViews::Encode(std::vector<std::uint32_t>& a_words, bool a_main) const
 	{
 		const auto* graph = frame.valid ? frame.graph : nullptr;
 		const auto* graphRooms = graph ? At<const void* const*>(graph, kGraphRooms) : nullptr;
 		const std::uint32_t roomCount = graphRooms ? At<std::uint32_t>(graph, kGraphRoomCount) : 0;
-		const std::uint32_t count = graph ? 1 + roomCount : 0;
+		// The main walk's extra programs follow the rooms', numbered as IndexGraph numbered them from the same room list.
+		const bool extras = graph && a_main && roomCount == roomList.size() && frame.shared.size() == sharedNodes.size();
+		const std::uint32_t sharedCount = extras ? static_cast<std::uint32_t>(sharedNodes.size()) : 0u;
+		const std::uint32_t count = graph ? 1 + roomCount + (extras ? sharedCount + 1 : 0u) : 0;
 		// Unbound space, then each room with its own cull mode, which BSMultiBoundRoom::OnVisible gives its children's process.
 		std::vector<PortalModel::EncodeEntry> entries(count);
-		for (std::uint32_t p = 0; p < count; ++p) {
+		for (std::uint32_t p = 0; p < 1 + roomCount && p < count; ++p) {
 			const void* room = p ? graphRooms[p - 1] : nullptr;
 			entries[p].program = p ? (room ? RoomProgram(room) : nullptr) : &frame.unbound;
 			entries[p].cullMode = room ? static_cast<std::uint32_t>(static_cast<const RE::BSMultiBoundNode*>(room)->GetRuntimeData().cullingMode) : 0u;
 			entries[p].room = p != 0;
+		}
+		if (extras) {
+			// Each shared node's frustum, when a popped room has its portal. BSPortalSharedNode::OnVisible leaves the process's cull mode.
+			for (std::uint32_t k = 0; k < sharedCount; ++k)
+				entries[1 + roomCount + k].program = frame.sharedReached[k] ? &frame.shared[k] : nullptr;
+			// The always-render children: ShadowSceneNode::OnVisible culls them last, with the list process's frustum cleared once it has
+			// gone through a popped room (0x1414a0629, 0x1414a0760), else with unbound space's still in place.
+			static const Program kViewOnly{};
+			auto& last = entries[count - 1];
+			last.program = frame.accumulated.empty() ? &frame.unbound : &kViewOnly;
 		}
 		// Encode runs from Build's exit guard and inside the light walk's swapped state, so it must not throw.
 		PortalModel::Encode(camera.view, entries, a_words, [](const PortalModel::EncodeError& a_error) {
@@ -1392,7 +1483,7 @@ namespace DCLF
 			a_why = "zero radius";
 			break;
 		case Reason::kNotReached:
-			a_why = fmt::format("room {} not reached", verdict.detail);
+			a_why = fmt::format("program {} not reached", a_program);
 			break;
 		case Reason::kCullMode2:
 			a_why = "cull mode 2";
@@ -1455,9 +1546,19 @@ namespace DCLF
 		const auto* rooms = context ? context->rooms.get() : nullptr;
 		if (!rooms)
 			return kPortalNoProgram;
-		for (const auto* node = a_node; node; node = node->parent)
+		// The nearest room or portal shared node decides: each installs its own frustum for its children.
+		const auto* shared = context->sharedPrograms.get();
+		const RE::NiAVObject* top = nullptr;
+		for (const auto* node = a_node; node; node = node->parent) {
 			if (const auto it = rooms->find(node); it != rooms->end())
 				return 1 + it->second;
+			if (shared)
+				if (const auto it = shared->find(node); it != shared->end())
+					return it->second;
+			top = node;
+		}
+		if (top && context->alwaysRender && context->alwaysRender->contains(top))
+			return context->alwaysRenderProgram;
 		return 0;
 	}
 
@@ -1515,11 +1616,14 @@ namespace DCLF
 	void PortalViews::AfterBuild()
 	{
 		auto context = std::make_shared<Portals::Context>();
-		Encode(context->programs);
+		Encode(context->programs, true);
 		context->frame = frame.sceneFrame;
 		context->generation = ++contextGeneration;
 		context->roomsGeneration = graphVersion;
 		context->rooms = roomIndex;
+		context->sharedPrograms = sharedPrograms;
+		context->alwaysRender = alwaysRender;
+		context->alwaysRenderProgram = 1 + static_cast<std::uint32_t>(roomList.size() + sharedNodes.size());
 		mainContext = std::move(context);
 		if (dump.active) {
 			DumpFinish();
