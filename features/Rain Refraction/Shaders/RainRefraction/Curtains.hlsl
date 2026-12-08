@@ -1,7 +1,6 @@
-// Rain curtains: the rain the gusts gather into sheets, out across the land beyond the rain shells, so curtains of rain
-// sweep across valleys. They are wide and soft, so they are traced at a quarter of the resolution (CURTAINS_TRACE) and
-// composited over the scene (CURTAINS_COMPOSITE), both as full-screen triangles drawn by RainRefraction::DrawRainCurtains
-// right after the rain draw, while its targets and samplers are still bound.
+// Rain curtains: distant sheets of heavy rain, beyond the rain shells. Traced at quarter resolution (CURTAINS_TRACE),
+// then upsampled over the scene (CURTAINS_COMPOSITE). RainRefraction::DrawRainCurtains draws both right after the rain,
+// while its targets and samplers are still bound.
 
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
@@ -13,49 +12,36 @@
 
 namespace RainCurtains
 {
-	static const float Near = 40.0;   // m, horizontal: where the rain shells end. Mirrors RainLayers::Edges
-	static const float Far = 6000.0;  // m, horizontal: far enough that the air in front tints them as it does the clouds
-	static const uint Samples = 12;   // Gust readings along each ray, even in log distance
-	// Each reading sees the sheets spread over this share of the stretch it stands for, so even spacing sums a sheet's
-	// rain whether a reading lands in its core or beside it
-	static const float Prefilter = 1.0;
-	static const float Scale = 4.0;   // Full-resolution pixels per traced pixel, each way. Mirrors RainRefraction::kCurtainScale
-	// A sheet holds the rain its gust swept out of a few hundred metres of air into a band a few dozen thick, so it is a
-	// shaft of rain many times heavier than the weather's
-	static const float Gathering = 10.0;  // Times the weather's rain a sheet's core holds
-	// Only the strongest gusts gather a curtain that shows from afar, a share of the sheets felt close by that Curtain
-	// Amount sets (RainRefractionSettings::CurtainChance, a subset of Raindrop::GustChance)
-	static const float Erosion = 1.0;  // How far a curtain's trailing side breaks into threads and its foot spreads
-	// Rain falls out of the cloud base, so a curtain thins as it rises into the cloud and its light turns to the cloud's;
-	// looking steeply up, one looks up a curtain end on into the cloud, where it shows no shape, so they also fade towards
-	// the zenith
-	static const float FallbackCloudBase = 500.0;  // m above the camera, where Physical Sky has no cloud overhead to measure
-	static const float CloudFade = 0.8;         // Share of the height below the cloud base over which a curtain melts into it
-	static const float ZenithFadeStart = 0.45;  // Sine of the elevation at which the curtains start fading
-	static const float ZenithFadeEnd = 0.8;     // ... and are gone
-	// Close by one stands inside the rain a sheet gathers rather than looking at it, so curtains build up with distance
-	static const float NearFade = 600.0;  // m, horizontal: where a sheet shows at full strength
-	// From afar one sees no single gust but a whole storm cell's rain: a veil kilometres wide, soft-edged and darkest in
-	// its core. The gusts' sheets give way to a field of sheets this many times their size over the stretch below, each
-	// reading taking one field or the other except within it.
-	static const float CellScale = 8.0;      // Times a gust sheet's size and lifetime a cell's rain takes: 2-4.5 km long, 200 m deep
-	static const float CellStart = 1200.0;   // m, horizontal: where the cells' rain starts taking over from the gusts'
-	static const float CellEnd = 2500.0;     // m, horizontal: where only the cells' rain is left
-	static const float CellStrength = 0.3;   // Rain a cell's sheet gathers against a gust's, which spreads it over a sheet many times deeper
-	// A curtain hangs in the shadow of the storm cloud that feeds it, so the light in it is dimmer and greyer than the open
-	// sky's. The haze in front of it is the open air's, so near curtains stand as grey columns and far ones fade into it.
-	static const float ShaftShade = 0.7;  // Share of its cloud's light a curtain's rain scatters
-	static const float CloudOpacity = 0.3;  // Cloud opacity from which its own colour is trusted over the sky's
-	static const float CloudCover = 0.6;    // Opacity of the cloud above from which a curtain shows in full; rain falls only from cloud
-	static const float AmbientCap = 1.25;   // Times the sky's light the cloud's light may reach in a curtain
-	// Each traced frame is blended into the last, reprojected, so the per-pixel jitter of the readings averages out. Only
-	// coverage and distance carry over; the light is worked out fresh each frame, so Physical Sky's lightning lights the
-	// curtains on the frame it strikes and leaves them with it
+	static const float Near = 200.0;  // m, horizontal: trace start, where the outer shell ends. Mirrors RainLayers::Edges
+	static const float Far = 6000.0;  // m, horizontal: trace end
+	static const uint Samples = 12;   // Readings per ray, spaced evenly in log distance
+	static const float Prefilter = 1.0;  // Spread per reading across sheets it crosses, as a share of its stretch, so sparse readings don't miss sheets
+	static const float Scale = 4.0;   // Full-res pixels per traced pixel, each way. Mirrors RainRefraction::kCurtainScale
+	static const float Erosion = 1.0;  // How much a curtain's trailing edge breaks into threads
+	static const float FallbackCloudBase = 500.0;  // m above the camera, when there's no Physical Sky cloud to measure
+	static const float CloudFade = 0.8;         // Share of the cloud base height over which curtains fade into the cloud
+	// sin(elevation): looking up you see into the cloud base, where a curtain has dissolved; fading early also keeps near
+	// curtains from arching over the view
+	static const float ZenithFadeStart = 0.25;
+	static const float ZenithFadeEnd = 0.55;
+	static const float NearFade = 800.0;  // m, horizontal: full strength from here. Up close you're inside the rain, not looking at it
+	static const float TopVariation = 0.3;  // Curtain tops vary by this share of the cloud base height
+	static const float TopScale = 800.0;    // m size of the top height variation
+	static const float TopTime = 120.0;     // s for the top heights to change
+	// Far away, a whole storm cell's rain replaces single gusts: a larger, softer sheet field
+	static const float CellScale = 8.0;     // Cell size and lifetime, in gust sheets
+	static const float CellStart = 1200.0;  // m, horizontal: cells start replacing gusts
+	static const float CellEnd = 2500.0;    // m, horizontal: cells only
+	static const float CellStrength = 0.3;  // A cell's rain against a gust's; it's spread over a much deeper sheet
+	static const float ShaftShade = 0.7;    // Curtains hang in their cloud's shadow, so they get this share of its light
+	static const float CloudOpacity = 0.3;  // Cloud opacity above which the cloud's colour is used instead of the sky's
+	static const float CloudCover = 0.6;    // Cloud opacity above which curtains show in full; rain only falls from cloud
+	static const float AmbientCap = 1.25;   // Max curtain brightness, in multiples of the sky's light
+	// Each frame blends into the reprojected last one, averaging out noise. Only coverage and distance carry over; light is
+	// computed fresh, so lightning shows on the frame it strikes
 	static const float HistoryWeight = 0.9;
-	static const float HistoryDistance = 200.0;  // m: where a ray with no sheet on it reprojects from
-	// How sharply the composite turns down a traced pixel whose depth differs from its own: at 8 a tenth's difference
-	// in distance keeps about half the weight, a doubling almost none
-	static const float DepthSharpness = 8.0;
+	static const float HistoryDistance = 200.0;  // m: reprojection distance for rays with no sheet
+	static const float DepthSharpness = 8.0;     // Upsampling depth falloff: 10% depth difference keeps ~half the weight
 }
 
 struct VS_OUTPUT
@@ -76,10 +62,10 @@ VS_OUTPUT main(uint vertexID : SV_VertexID)
 #ifdef PSHADER
 SamplerState SampSourceTexture : register(s0);
 SamplerState SampUnderwaterMask : register(s3);
-SamplerState SampCurtains : register(s4);  // Linear clamp; bound by RainRefraction::DrawRainCurtains for both passes
+SamplerState SampCurtains : register(s4);  // Linear clamp
 Texture2D<float4> TexUnderwaterMask : register(t3);
-Texture2D<float> TexSceneDepth : register(t4);  // The depth the rain is tested against; bound by RainRefraction::DrawRainCurtains
-Texture2D<float2> TexCurtains : register(t5);   // The traced curtains, coverage and coverage-weighted distance: last frame's for the trace, this frame's for the composite
+Texture2D<float> TexSceneDepth : register(t4);
+Texture2D<float2> TexCurtains : register(t5);  // x: coverage, y: coverage * distance. Trace reads last frame's, composite this frame's
 
 cbuffer PerGeometry : register(b2)
 {
@@ -89,16 +75,17 @@ cbuffer PerGeometry : register(b2)
 
 #	define LinearSampler SampSourceTexture
 #	define SampColorSampler SampSourceTexture
-#	if defined(PHYSICAL_SKY)
-#		include "PhysicalSky/Common.hlsli"
-#		include "PhysicalSky/Lightning.hlsli"
-#	endif
 #	if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
+#		if defined(PHYSICAL_SKY)
+#			include "PhysicalSky/Common.hlsli"
+#			include "PhysicalSky/Lightning.hlsli"
+#		endif
 #		if defined(EXP_HEIGHT_FOG)
 #			include "ExponentialHeightFog/ExponentialHeightFog.hlsli"
 #		endif
 #		include "Common/ViewMedium.hlsli"
 #	endif
+#	include "RainRefraction/DropLight.hlsli"
 
 /** @brief Camera-relative world position of the scene at a full-resolution pixel. */
 float3 ScenePosition(float2 pixel)
@@ -117,11 +104,8 @@ float CappedDistance(float3 position)
 }
 
 /**
- * @brief Height above the camera, in m, of the cloud the rain falls from: where Physical Sky's clouds are straight
- * overhead, read from its cloud cubemap's depth, else a typical base. That depth is the cloud's density-weighted
- * distance, a little inside it, so the curtains melt into the cloud rather than stopping under it. Under a gap there is
- * no cloud to measure, so it eases to the typical base; kept a little above the camera so a camera up in the cloud
- * still divides by a sensible height.
+ * @brief Height of the cloud base above the camera, in m. Read from Physical Sky's cloud cubemap depth straight up, which
+ * lies a little inside the cloud, so curtains fade into it. Eases to FallbackCloudBase under thin cloud.
  */
 float CloudBaseHeight()
 {
@@ -148,22 +132,26 @@ float2 main(VS_OUTPUT input) : SV_Target0
 	if (horizontal < 1e-3 || gust.w <= 0.0 || direction.z >= RainCurtains::ZenithFadeEnd)
 		return 0.0;
 	const float sceneDistance = length(scene.xy) * GAME_UNIT_TO_M;  // m, horizontal
-	// The sky is drawn at the far plane, which turns with the camera: a ray through it runs the curtains' full reach,
-	// so looking up or down never moves the readings along it
+	// Sky pixels sit on the far plane, which turns with the camera. Trace them to Far so pitching doesn't move the readings
 	const bool sky = TexSceneDepth.Load(int3(pixel, 0)) >= 1.0 - 1e-6;
 	const float farEnd = sky ? RainCurtains::Far : min(isfinite(sceneDistance) ? sceneDistance : RainCurtains::Far, RainCurtains::Far);
 	if (farEnd <= RainCurtains::Near)
 		return 0.0;
 	const float metresToRay = 1.0 / (horizontal * GAME_UNIT_TO_M);  // Scales direction to the point at a horizontal distance in m
 
-	// The rain the sheets gather beyond the rain's mean, summed through the stretch of the ray in front of the scene.
-	// Readings are spaced evenly in log distance, closer together near the camera where a sheet spans more of the view;
-	// each stands for a stretch as long as its distance times the log step.
+	// Sum the sheets' extra rain along the ray up to the scene. Each reading covers a stretch of along * logSpan
 	const float logSpan = log(farEnd / RainCurtains::Near) / RainCurtains::Samples;
-	// Each reading sees the sheets prefiltered over the stretch it stands for, so evenly spaced readings sum a sheet's
-	// rain the same wherever they fall and need no jitter: any would only show as grain
-	const float jitter = 0.5;
+	const float jitter = 0.5;  // Fixed: the prefilter already makes readings position-independent, and jitter only adds grain
 	const float cloudBase = CloudBaseHeight();
+	// The steady rain between the shells and each reading hides it: m^2 of drops per m^3 is the light lost per m of ray.
+	// With a view medium the composite applies its fog in front of the curtain, and in rain that fog is the rain's haze
+	float extinction = Raindrop::CrossSection(Raindrop::MinimumDiameter, Raindrop::MaximumDiameter) / horizontal;
+#	if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
+	if (ViewAtmosphere::Enabled())
+		extinction = 0.0;
+#	endif
+	// Width of a traced pixel per m of ray, for fading threads finer than it
+	const float pixelAngle = 2.0 * RainCurtains::Scale / (abs(FrameBuffer::CameraProj[1][1]) * SharedData::BufferDim.y);
 	float gathered = 0.0;
 	float gatheredDistance = 0.0;
 	[loop] for (uint i = 0; i < RainCurtains::Samples; ++i)
@@ -171,28 +159,36 @@ float2 main(VS_OUTPUT input) : SV_Target0
 		const float along = RainCurtains::Near * exp((i + jitter) * logSpan);
 		const float3 position = direction * (along * metresToRay);
 		const float height = position.z * GAME_UNIT_TO_M;
-		const float belowCloud = smoothstep(0.0, 1.0, saturate((cloudBase - height) / (RainCurtains::CloudFade * cloudBase)));
-		if (belowCloud <= 0.0)
+		// Each curtain's top dissolves at its own height, so the tops don't trace one flat ceiling
+		const float3 topCell = float3((position.xy + FrameBuffer::CameraPosAdjust.xy) * GAME_UNIT_TO_M / RainCurtains::TopScale, gust.z / RainCurtains::TopTime);
+		const float top = cloudBase * (1.0 + RainCurtains::TopVariation * Raindrop::GustNoise(topCell, 0x3C6EF372u));
+		const float belowCloud = smoothstep(0.0, 1.0, saturate((top - height) / (RainCurtains::CloudFade * top)));
+		// Readings only climb, so none past the highest top can be below cloud
+		if (height >= cloudBase * (1.0 + RainCurtains::TopVariation))
 			break;
+		if (belowCloud <= 0.0)
+			continue;
 		const float blur = RainCurtains::Prefilter * along * logSpan;
+		const float footprint = pixelAngle * along / horizontal;
 		const float chance = SharedData::rainRefractionSettings.CurtainChance;
 		const float cellShare = smoothstep(RainCurtains::CellStart, RainCurtains::CellEnd, along);
 		float rain = 0.0;
 		[branch] if (cellShare < 1.0)
-			rain += (1.0 - cellShare) * max(Raindrop::Gust(position, chance, RainCurtains::Erosion, blur) - 1.0, 0.0);
+			rain += (1.0 - cellShare) * max(Raindrop::Gust(position, chance, RainCurtains::Erosion, blur, 1.0, footprint, direction.xy) - 1.0, 0.0);
 		[branch] if (cellShare > 0.0)
-			rain += cellShare * RainCurtains::CellStrength * max(Raindrop::Gust(position, chance, RainCurtains::Erosion, blur, RainCurtains::CellScale) - 1.0, 0.0);
-		const float sheet = rain * belowCloud * smoothstep(RainCurtains::Near, RainCurtains::NearFade, along) * along * logSpan;
+			rain += cellShare * RainCurtains::CellStrength * max(Raindrop::Gust(position, chance, RainCurtains::Erosion, blur, RainCurtains::CellScale, footprint, direction.xy) - 1.0, 0.0);
+		const float inFront = exp(-extinction * (along - RainCurtains::Near));
+		const float sheet = rain * belowCloud * inFront * smoothstep(RainCurtains::Near, RainCurtains::NearFade, along) * along * logSpan;
 		gathered += sheet;
 		gatheredDistance += sheet * along;
 	}
 	gathered *= 1.0 - smoothstep(RainCurtains::ZenithFadeStart, RainCurtains::ZenithFadeEnd, direction.z);
 	const float meanDistance = gathered > 0.0 ? gatheredDistance / gathered : RainCurtains::HistoryDistance;
-	// The light the gathered rain blocks, by the drops' summed cross-section through the sheets
-	const float alpha = gathered > 0.0 ? saturate(1.0 - exp(-RainCurtains::Gathering * Raindrop::CrossSection(Raindrop::MinimumDiameter, Raindrop::MaximumDiameter) * gathered)) : 0.0;
+	// Opacity from the drops' summed cross-section
+	const float alpha = gathered > 0.0 ? saturate(1.0 - exp(-SharedData::rainRefractionSettings.CurtainStrength * Raindrop::CrossSection(Raindrop::MinimumDiameter, Raindrop::MaximumDiameter) * gathered)) : 0.0;
 	float2 traced = float2(alpha, alpha * meanDistance);
 
-	// Last frame's curtains where this pixel's sheets were then. They drift slowly, so the camera's motion is all that moves them
+	// Blend with last frame, reprojected at the sheets' mean distance. Sheets drift slowly, so only camera motion is reprojected
 	const float3 position = direction * (meanDistance * metresToRay);
 	const float4 clip = mul(FrameBuffer::CameraPreviousViewProjUnjittered, float4(position + FrameBuffer::CameraPosAdjust.xyz - FrameBuffer::CameraPreviousPosAdjust.xyz, 1.0));
 	const float2 previousUV = clip.xy / max(clip.w, 1e-6) * float2(0.5, -0.5) + 0.5;
@@ -207,14 +203,13 @@ float2 main(VS_OUTPUT input) : SV_Target0
 
 #	if defined(CURTAINS_COMPOSITE)
 /**
- * @brief Linear light of the cloud base over a curtain: Physical Sky's volumetric cloud where it is thick enough to show its
- * own colour, read from its cubemap in the direction of the cloud base straight above the curtain, so the colour stays
- * the same wherever the camera looks; else the given light.
+ * @brief Linear light of the cloud base above a curtain. Reads Physical Sky's cloud cubemap towards the point on the cloud
+ * base straight above the curtain, so the colour doesn't change with where the camera looks.
  * @param direction View direction to the curtain.
- * @param horizontalDistance m from the camera to the curtain's rain, horizontally.
+ * @param horizontalDistance m from the camera to the curtain, horizontally.
  * @param cloudBase m from the camera up to the cloud base.
  * @param fallback Light used where the cloud is thin or not volumetric.
- * @param opacity Out: opacity of the cloud over the curtain, 1 without Physical Sky's clouds to read it from.
+ * @param opacity Out: opacity of the cloud above the curtain: Physical Sky's, else the vanilla cloud layers' cover, else 1.
  */
 float3 CloudBaseLight(float3 direction, float horizontalDistance, float cloudBase, float3 fallback, out float opacity)
 {
@@ -224,11 +219,17 @@ float3 CloudBaseLight(float3 direction, float horizontalDistance, float cloudBas
 		const float2 across = direction.xy / max(length(direction.xy), 1e-6) * horizontalDistance;
 		const float3 toBase = normalize(float3(across, cloudBase));
 		opacity = 1.0 - PhysSky::TexVolCubeTr.SampleLevel(SampSourceTexture, toBase, 0);
-		// The in-scattered light is weighted by coverage, so dividing by it leaves the cloud's own colour
+		// Luminance is premultiplied by coverage; dividing leaves the cloud's own colour
 		const float3 cloud = PhysSky::TexVolCubeLum.SampleLevel(SampSourceTexture, toBase, 0).rgb / max(opacity, 1e-3);
 		return lerp(fallback, cloud, smoothstep(0.0, RainCurtains::CloudOpacity, opacity));
 	}
 #		endif
+	// The vanilla cloud layers: one colour and cover for the whole sky
+	const float4 vanillaCloud = SharedData::rainRefractionSettings.CloudColor;
+	if (SharedData::rainRefractionSettings.SkyUpper.w > 0.0 && vanillaCloud.w > 0.0) {
+		opacity = vanillaCloud.w;
+		return lerp(fallback, ColorManagement::SceneToLinear(max(vanillaCloud.rgb, 0.0)), smoothstep(0.0, RainCurtains::CloudOpacity, opacity));
+	}
 	return fallback;
 }
 struct PS_OUTPUT
@@ -239,7 +240,7 @@ struct PS_OUTPUT
 
 PS_OUTPUT main(VS_OUTPUT input)
 {
-	// Scenery nearer than the curtains begin hides them outright, so the soft traced edge never spills over it
+	// Scenery in front of the trace start hides curtains outright, so the soft traced edge never spills over it
 	const float3 scene = ScenePosition(input.Position.xy);
 	if (length(scene.xy) * GAME_UNIT_TO_M <= RainCurtains::Near)
 		discard;
@@ -247,9 +248,8 @@ PS_OUTPUT main(VS_OUTPUT input)
 		discard;
 	float2 tracedSize;
 	TexCurtains.GetDimensions(tracedSize.x, tracedSize.y);
-	// Depth-aware upsampling: the traced pixels in a 3x3 block around this one count by a tent 1.5 traced pixels wide,
-	// soft enough that sharp fronts and threads show no steps, and by how near the depth each was traced at lies to this
-	// pixel's, so across a silhouette a pixel takes the curtain only from traced pixels on its own side
+	// Depth-aware upsample: 3x3 traced pixels, weighted by a 1.5-pixel tent and by how close each one's depth is to this
+	// pixel's, so curtains don't bleed across silhouettes
 	const float2 traced = input.Position.xy / RainCurtains::Scale - 0.5;
 	const int2 base = int2(round(traced));
 	const float ownDistance = CappedDistance(scene);
@@ -260,7 +260,7 @@ PS_OUTPUT main(VS_OUTPUT input)
 		const int2 corner = int2(tap % 3u, tap / 3u) - 1;
 		const int2 texel = clamp(base + corner, 0, int2(tracedSize) - 1);
 		const float2 bilinear = max(1.5 - abs(float2(base + corner) - traced), 0.0);
-		// The full-resolution pixel the trace read its depth at, as CURTAINS_TRACE does
+		// Depth at the full-res pixel the trace read, as in CURTAINS_TRACE
 		const float tapDistance = CappedDistance(ScenePosition(min((texel + 0.5) * RainCurtains::Scale, SharedData::BufferDim.xy - 1.0)));
 		const float weight = bilinear.x * bilinear.y * (exp(-RainCurtains::DepthSharpness * abs(log(tapDistance / ownDistance))) + 1e-3);
 		curtains += weight * TexCurtains.Load(int3(texel, 0));
@@ -273,35 +273,29 @@ PS_OUTPUT main(VS_OUTPUT input)
 		discard;
 	const float3 direction = normalize(scene);
 
-	// The rain falls out of the cloud over it and hangs in its shadow, so the shaft takes that cloud's colour, dimmed: a
-	// sub-pixel drop passes on the light from behind it, plus a faint reflection of the light around it
-	const float3 sky = Raindrop::SkyLight(direction) * Raindrop::MeanTransmittance + Raindrop::SkyLight(-direction) * Raindrop::MeanReflectance;
+	// Drop light as for the shells (transmitted from behind plus a little reflected), replaced by the cloud's colour under thick cloud
+	const float3 sky = Raindrop::BackgroundLight(direction, SampSourceTexture) * Raindrop::MeanTransmittance + Raindrop::BackgroundLight(-direction, SampSourceTexture) * Raindrop::MeanReflectance;
 	const float cloudBase = CloudBaseHeight();
 	float cloudOpacity;
 	float3 cloud = CloudBaseLight(direction, meanDistance, cloudBase, sky, cloudOpacity);
-	// Rain falls only out of cloud, so under thin cloud or a gap the curtain thins away instead of standing against the sky
+	// No curtain under thin cloud or a gap
 	alpha *= smoothstep(0.0, RainCurtains::CloudCover, cloudOpacity);
-	// Lit by the same light as the scene around it, the shaft never outshines it: at night a moonlit cloud's colour
-	// would otherwise make it glow against the dark haze
+	// Cap at the scene's ambient, or a moonlit cloud's colour makes curtains glow at night
 	const float cloudLuminance = Color::RGBToLuminance(cloud);
 	const float ambientLuminance = RainCurtains::AmbientCap * Color::RGBToLuminance(Raindrop::SkyLight(float3(0.0, 0.0, 1.0)));
 	cloud *= min(1.0, ambientLuminance / max(cloudLuminance, 1e-6));
 #		if defined(PHYSICAL_SKY)
-	// A bolt lights the rain itself, so its light comes after the cap: at night a curtain shows only in the flash. The
-	// rain scatters it like a matte surface, the bolt's illuminance over pi, and nearer bolts light it more
+	// Lightning, added after the cap so curtains show in the flash at night. Lit like a matte surface: illuminance / pi
 	const float3 curtainPosition = direction * (meanDistance / max(length(direction.xy) * GAME_UNIT_TO_M, 1e-6)) + FrameBuffer::CameraPosAdjust.xyz;
 	cloud += Lightning::Incident(curtainPosition) * (1.0 / Math::PI);
 #		endif
-	// Rising into the cloud, its light turns to the cloud's own, so what is left of a curtain up there melts into the
-	// cloud rather than banding across it
+	// Near the cloud base the shade lifts to the cloud's own light, so the top blends into the cloud instead of banding
 	const float height = direction.z * meanDistance / max(length(direction.xy), 1e-6);  // m above the camera
 	const float intoCloud = smoothstep(cloudBase * (1.0 - RainCurtains::CloudFade), cloudBase, height);
 	float3 color = ColorManagement::LinearToScene(cloud * lerp(RainCurtains::ShaftShade, 1.0, intoCloud));
 #		if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
-	// Seen through the open haze in front of it, at the sheets' mean distance. Rising into the cloud, the haze reaches out
-	// to where the sky's own ends, so the top takes the haze the clouds behind it do. Only the air's: the screen's clouds,
-	// laid over the sky but not over terrain, would bury a curtain against the sky and leave it bare in front of the
-	// hills, cutting it along every ridge line
+	// Haze in front of the curtain. Near the top it extends to the sky's reach so the top matches the clouds behind it.
+	// Air only: the screen-space clouds cover the sky but not terrain, which would cut curtains along ridge lines
 	if (SharedData::PostWaterComposite) {
 		const float2 uv = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition(input.Position.xy * SharedData::BufferDim.zw);
 		const float curtainReach = meanDistance / max(length(direction.xy) * GAME_UNIT_TO_M, 1e-6);  // game units along the ray
