@@ -3810,3 +3810,12 @@ pushes until the user is back.
      the GPU culled them as zero-radius roots. The room placement itself (`AttachRef3DToMultiBoundOrPortalGraph`) is an
      optional capability (`cell-placement-calls`) used only by `CS_DCLF_PORTAL_DUMP=2`'s placement trace, so a plugin
      that patched it first cannot stop DCLF.
+478. **The diagnostic capture carries the portal dump.** The capture zip gets `portals.txt` (walk, roots and room
+     placements), so a user's capture explains a portal hole without a debug build. The placement trace keeps its last
+     8192 placements in a ring that subscribes whenever `cell-placement-calls` is present, not only under
+     `CS_DCLF_PORTAL_DUMP=2`; this replaces the "used only by" in 477.
+479. **Native menu scenes follow the engine's blend and decal rules.** `StateOf` takes both blend factors through
+     `AlphaBlendModeOf`, so multiply blends (the orc loading screen's body blood) no longer draw as plain alpha with
+     white edges. Effect-shader decals go in the decal groups (2 unblended, 3 blended with depth bias, 10 or 11 with
+     the closest point), ahead of lighting decals, so the axe-blade blood draws. Checked with `loadscreen-orc` in
+     native Vulkan and D3D12 against guest.
