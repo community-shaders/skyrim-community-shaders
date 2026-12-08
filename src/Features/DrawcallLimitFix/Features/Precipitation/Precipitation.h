@@ -53,8 +53,6 @@ namespace DCLF::Features::Precipitation
 	 * more raises the client's capacity for the next revision (PrecipitationDraws.cpp).
 	 */
 	inline constexpr std::uint32_t kInitialRunDraws = 32;
-	/** @brief The most a frame's stage run holds. Each draw's latch is about 2.2 KB a run, so the capacity stops here. */
-	inline constexpr std::uint32_t kMaxRunDraws = 16 * kInitialRunDraws;
 
 	/** @brief The rows of each engine constant group the latch takes: VS b0 (ScaleAdjust), VS b2 (ENVCUBE's 23), PS b2 (2). */
 	inline constexpr std::uint32_t kVSTechniqueRows = 1, kVSGeometryRows = 23, kPSGeometryRows = 2;

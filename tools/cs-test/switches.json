@@ -638,7 +638,7 @@
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "dclf",
-			"description": "the draws the precipitation client's registration holds to begin with (1 to 512); a frame with more raises it for the next revision, and guest leaves the rest of that frame to the engine. Small: the growth runs with any rain, snow or shader effect particles"
+			"description": "the draws the precipitation client's registration holds to begin with (1 or more); a frame with more raises it for the next revision, and guest leaves the rest of that frame to the engine. Small: the growth runs with any rain or snow"
 		},
 		{
 			"name": "CS_DCLF_PROFILE",
