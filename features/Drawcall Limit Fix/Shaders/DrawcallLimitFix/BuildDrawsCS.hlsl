@@ -1117,6 +1117,68 @@ DrawInputWords LoadInputWords(ByteAddressBuffer a_inputs, uint a_draw)
 	return loaded;
 }
 
+// The checks that drop an input in this view before its culling. False drops it. a_objectWord gains the sun miss and local shadow bits.
+bool InputKept(DrawInputWords a_words, uint a_keyWord, uint a_drawKey, uint a_phase, inout uint a_objectWord)
+{
+	const uint4 input = a_words.words[0];
+	// A focus view casts only its target's members.
+	if (FocusRoot != 0 && a_words.words[3].x != FocusRoot - 1)
+		return false;
+	// A focus-only caster, a hidden actor part, is the focus views' alone.
+	if (FocusRoot == 0 && (input.w & kObjectFocusOnly) == kObjectFocusOnly)
+		return false;
+	const uint objectIndex = a_words.words[2].x;
+	// A row its ticket hides (LightingConstants.h's kHiddenBoundRadius): every view leaves it out.
+	if (ObjectRow(objectIndex, kObjectBoundRow).w < 0.0)
+		return false;
+	if (a_drawKey == 0xFFFFFFFFu)
+		return false;  // no key in the view's family
+	// kObjectSunMiss when a sun-test pass meets no cascade. Counted for every such input to compare with the CPU.
+	if ((SunState & kSunTestOn) != 0 && (input.w & kObjectSunTest) != 0) {
+		uint sunScratch;
+		RWByteAddressBuffer sunCount = ResourceDescriptorHeap[CountIndex];
+		sunCount.InterlockedAdd(kCountSunTested, 1, sunScratch);
+		const float4 sunBound = ObjectRow(objectIndex, kObjectBoundRow);
+		if (!InSunCascades(sunBound.xyz, sunBound.w + CullMargin)) {
+			a_objectWord |= kObjectSunMiss;
+			sunCount.InterlockedAdd(kCountSunMissed, 1, sunScratch);
+		}
+	}
+	if (LocalShadowOffset != 0) {
+		const float4 bound = ObjectRow(objectIndex, kObjectBoundRow);
+		a_objectWord |= (LocalShadowMask(bound.xyz, bound.w + CullMargin, (input.w & kObjectLandscapeLights) != 0, objectIndex) & 0xFu) << kObjectLocalShadowShift;
+	}
+	RWByteAddressBuffer count = ResourceDescriptorHeap[CountIndex];
+	uint scratch;
+	// A shadow view draws one caster class, and the mode's inputs hold both.
+	const bool volumetricCaster = (input.w & kObjectVolumetricOnly) != 0;
+	if ((CastersOnly() && volumetricCaster) || (VolumetricOnly() && !volumetricCaster))
+		return false;
+	if (a_phase == kPhaseSingle)
+		count.InterlockedAdd(kCountCasterClass, 1, scratch);
+	// The sun entry rule.
+	if (SunEntry() && OutsideSunEntry(ObjectRow(objectIndex, kObjectSunEntryRow))) {
+		count.InterlockedAdd(kCountSunEntryOut, 1, scratch);
+		return false;
+	}
+	if (MinRadius() && ObjectRow(objectIndex, kObjectBoundRow).w <= 32.0) {
+		count.InterlockedAdd(kCountMinRadius, 1, scratch);
+		return false;
+	}
+	// A sun view's contribution test. The CPU folds the projection scale into MinCasterRadius.
+	if (MinTexels() && ObjectRow(objectIndex, kObjectBoundRow).w < MinCasterRadius) {
+		count.InterlockedAdd(kCountBelowTexels, 1, scratch);
+		return false;
+	}
+	// The engine casts no fading caster, so skip one under a fading or faded-out root.
+	if (a_phase == kPhaseSingle && FadeRootsIndex != 0 &&
+		(FadeOnVisible() ? FadedOutOfOcclusion(a_words.words[3].x) : RootFading(a_words.words[3].x))) {
+		count.InterlockedAdd(kCountRootFading, 1, scratch);
+		return false;
+	}
+	return true;
+}
+
 // One input's culling and draws for the loaded view.
 void BuildInput(uint draw, DrawInputWords a_words)
 {
@@ -1128,88 +1190,39 @@ void BuildInput(uint draw, DrawInputWords a_words)
 
 	const uint inputOffset = draw * kInputStride;
 	const uint4 input = a_words.words[0];  // pipeline index, record index, geometry index, flags
-	// A focus view casts only its target's members.
-	if (FocusRoot != 0 && a_words.words[3].x != FocusRoot - 1)
-		return;
-	// A focus-only caster, a hidden actor part, is the focus views' alone.
-	if (FocusRoot == 0 && (input.w & kObjectFocusOnly) == kObjectFocusOnly)
-		return;
 	const uint objectIndex = a_words.words[2].x;
-	// A row its ticket hides (LightingConstants.h's kHiddenBoundRadius): every view leaves it out.
-	if (ObjectRow(objectIndex, kObjectBoundRow).w < 0.0)
-		return;
 	// A shadow view's key and rows words are its family's key and the shadow row.
 	const uint keyWord = KeyWord();
 	const uint drawKey = keyWord != 0 ? a_words.words[1][keyWord] : input.x;
 	const uint rowsWord = keyWord != 0 ? a_words.words[3].y : input.y;
-	if (drawKey == 0xFFFFFFFFu)
-		return;  // no key in the view's family
-	// The object word, with kObjectSunMiss when a sun-test pass meets no cascade. Counted for every such input to compare with the CPU.
-	uint objectWord = objectIndex;
-	if ((SunState & kSunTestOn) != 0 && (input.w & kObjectSunTest) != 0) {
-		uint sunScratch;
-		RWByteAddressBuffer sunCount = ResourceDescriptorHeap[CountIndex];
-		sunCount.InterlockedAdd(kCountSunTested, 1, sunScratch);
-		const float4 sunBound = ObjectRow(objectIndex, kObjectBoundRow);
-		if (!InSunCascades(sunBound.xyz, sunBound.w + CullMargin)) {
-			objectWord |= kObjectSunMiss;
-			sunCount.InterlockedAdd(kCountSunMissed, 1, sunScratch);
-		}
-	}
-	if (LocalShadowOffset != 0) {
-		const float4 bound = ObjectRow(objectIndex, kObjectBoundRow);
-		objectWord |= (LocalShadowMask(bound.xyz, bound.w + CullMargin, (input.w & kObjectLandscapeLights) != 0, objectIndex) & 0xFu) << kObjectLocalShadowShift;
-	}
 	// The drawable bit is the main family's. A shadow view draws every input its bits select.
 	const bool drawable = keyWord != 0 || (input.w & kInputDrawable) != 0;
 	uint scratch;
 	const uint phase = CullPhase();
-
-	// A shadow view draws one caster class, and the mode's inputs hold both.
-	const bool volumetricCaster = (input.w & kObjectVolumetricOnly) != 0;
-	if ((CastersOnly() && volumetricCaster) || (VolumetricOnly() && !volumetricCaster))
+	uint objectWord = objectIndex;
+	const bool kept = InputKept(a_words, keyWord, drawKey, phase, objectWord);
+	// Each decal writes its slot in every class sub-range of its group. Its own class gets the real sequence, others a zero-count filler.
+	// A dropped decal writes fillers only. So no stale slot is ever executed, and decals keep the engine's order within each class.
+	const uint decalGroup = keyWord == 0 && (input.w & kObjectDecal) ? (input.w >> kObjectDecalGroupShift) & 3 : 0;
+	if (!kept && decalGroup == 0)
 		return;
-	if (phase == kPhaseSingle)
-		count.InterlockedAdd(kCountCasterClass, 1, scratch);
-	// The sun entry rule.
-	if (SunEntry() && OutsideSunEntry(ObjectRow(objectIndex, kObjectSunEntryRow))) {
-		count.InterlockedAdd(kCountSunEntryOut, 1, scratch);
-		return;
-	}
-	if (MinRadius() && ObjectRow(objectIndex, kObjectBoundRow).w <= 32.0) {
-		count.InterlockedAdd(kCountMinRadius, 1, scratch);
-		return;
-	}
-	// A sun view's contribution test. The CPU folds the projection scale into MinCasterRadius.
-	if (MinTexels() && ObjectRow(objectIndex, kObjectBoundRow).w < MinCasterRadius) {
-		count.InterlockedAdd(kCountBelowTexels, 1, scratch);
-		return;
-	}
-	// The engine casts no fading caster, so skip one under a fading or faded-out root.
-	if (phase == kPhaseSingle && FadeRootsIndex != 0 &&
-		(FadeOnVisible() ? FadedOutOfOcclusion(a_words.words[3].x) : RootFading(a_words.words[3].x))) {
-		count.InterlockedAdd(kCountRootFading, 1, scratch);
-		return;
-	}
 
 	// Tally for the CPU's terrain near check.
-	if (phase == kPhaseOne && TerrainNear.w > 0.0 && TerrainGroup(input.w) == 1) {
+	if (kept && phase == kPhaseOne && TerrainNear.w > 0.0 && TerrainGroup(input.w) == 1) {
 		count.InterlockedAdd(kCountTerrainNearTested, 1, scratch);
 		if (TerrainNearOf(ObjectRow(objectIndex, kObjectBoundRow)))
 			count.InterlockedAdd(kCountTerrainNear, 1, scratch);
 	}
 
-	// Each decal writes its slot in every class sub-range of its group. Its own class gets the real sequence, others a zero-count filler.
-	// So no stale slot is ever executed, and decals keep the engine's order within each class.
-	const uint decalGroup = keyWord == 0 && (input.w & kObjectDecal) ? (input.w >> kObjectDecalGroupShift) & 3 : 0;
 	if (decalGroup != 0) {
 		if (phase != kPhaseColour && phase != kPhaseSingle)
 			return;  // the depth segment never submits one
 		const uint decalOrdinal = a_words.words[2].y;
 		if (decalOrdinal >= DecalStride)
 			return;  // never, the range holds every ordinal of the group
-		bool culled = !drawable;
-		if (drawable && CullMode() != 0) {
+		const bool decalDrawable = kept && drawable;
+		bool culled = !decalDrawable;
+		if (decalDrawable && CullMode() != 0) {
 			count.InterlockedAdd(kCountDecalsTested, 1, scratch);
 			const float4 bound = ObjectRow(objectIndex, kObjectBoundRow);
 			culled = Culled(bound.xyz, bound.w) || (CullMode() >= 2 && Occluded(bound.xyz, bound.w));
@@ -1219,10 +1232,10 @@ void BuildInput(uint draw, DrawInputWords a_words)
 		// A drawable decal whose class has no sub-range in its group writes only fillers, and is counted.
 		const uint classes = ClassCount();
 		uint decalClass = 0, decalIndex = 0;
-		bool decalPlanned = drawable && SetClassOf(input.x, decalClass, decalIndex);
+		bool decalPlanned = decalDrawable && SetClassOf(input.x, decalClass, decalIndex);
 		if (decalPlanned)
 			decalPlanned = decalClass < classes && ClassRange(min(decalClass, classes - 1), decalGroup).y != 0;
-		if (drawable && !decalPlanned)
+		if (decalDrawable && !decalPlanned)
 			count.InterlockedAdd(kCountClassUnplanned, 1, scratch);
 		const uint4 rows = RowsOf(input.y);
 		const uint decalStreamIndex = a_words.words[2].w;
@@ -1236,7 +1249,7 @@ void BuildInput(uint draw, DrawInputWords a_words)
 		const bool decalBuckets = PlainBuckets(kDecalSection) != 0;
 		uint decalBucket = 0, decalCountWord = 0;
 		uint2 decalBucketRange = uint2(0, 0);
-		if (decalBuckets && drawable) {
+		if (decalBuckets && decalDrawable) {
 			if (!PlainBucketOf(kDecalSection, input.x, decalBucket, decalBucketRange, decalCountWord)) {
 				if (decalPlanned)
 					count.InterlockedAdd(kCountClassUnplanned, 1, scratch);
@@ -1289,8 +1302,8 @@ void BuildInput(uint draw, DrawInputWords a_words)
 			if (decalGeometry != kNoPartition)
 				decalGeometry = geometries.Load(geometryOffset + 36);  // GeometryDraw::nextPartition
 		}
-		// A decal is never drawn in depth, and drawn in colour unless culled.
-		if (phase == kPhaseColour)
+		// A decal is never drawn in depth, and drawn in colour unless culled. A dropped one publishes nothing.
+		if (phase == kPhaseColour && kept)
 			visibility.Store(objectIndex * 4, (VisibilityStamp << kVisibilityStampShift) | (culled ? kVisibilityRejectedFinal : (kVisibilityVisible | kVisibilityColourDrawn)));
 		return;
 	}
