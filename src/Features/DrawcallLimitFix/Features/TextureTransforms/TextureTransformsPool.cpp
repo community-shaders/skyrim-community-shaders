@@ -35,6 +35,8 @@ namespace DCLF::Features::TextureTransforms
 		Api::FrameValuePoolId pool;
 		Api::FrameValuePoolId copyPool;
 		bool copyAvailable = false;
+		// The animated rows the kicked frame's copy holds: its list's, which TextureTransformsCS copies. The backing can be larger.
+		std::uint64_t copyRows = 0;
 
 		/** @brief An entry's read: its material and which values it reads. */
 		struct ValueKey
@@ -196,7 +198,8 @@ namespace DCLF::Features::TextureTransforms
 		// Nothing is sampled or sent. TextureTransformsCS writes every row the render's draws point at before any of them reads it.
 		Api::FrameValueInput KickCopy(const Api::FrameValuePoolKick&)
 		{
-			return { installed, installed ? installed->animatedSlots.size() : 0u };
+			copyRows = installed ? installed->animatedSlots.size() : 0u;
+			return { installed, copyRows };
 		}
 		void SampleCopy(Api::FrameValuePoolProducer&) {}
 		void SendCopy(Api::FrameValuePoolProducer&) {}
@@ -366,7 +369,9 @@ namespace DCLF::Features::TextureTransforms
 		if (!copyAvailable || !RowsIndex())
 			return {};
 		const auto& values = FrameValues::Get();
-		return { values.PoolAddress(copyPool), values.PoolRef(copyPool), static_cast<std::uint32_t>(values.PoolBytes(copyPool) / kMaterialRowBytes) };
+		// The rows TextureTransformsCS writes this frame. Rows past them are in the backing but hold no copy.
+		const std::uint64_t rows = std::min(copyRows, values.PoolBytes(copyPool) / kMaterialRowBytes);
+		return { values.PoolAddress(copyPool), values.PoolRef(copyPool), static_cast<std::uint32_t>(rows) };
 	}
 
 	Api::FrameValuePoolId CopyPool()

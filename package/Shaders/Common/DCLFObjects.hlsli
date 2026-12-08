@@ -96,6 +96,7 @@ cbuffer DCLFPushData : register(b190)
 	uint4 DCLFRowBases : packoffset(c2);      // kDirectFlagRelativeRows: the rows' bases' refs (xy: the pipeline rows', zw: the material rows')
 	uint2 DCLFAnimatedRows : packoffset(c3.x);  // kDirectFlagRelativeRows: the frame's copy of the animated material rows' ref (null: none)
 	uint2 DCLFDrawRecords : packoffset(c3.z);   // kDirectFlagDrawRecords: the frame's draw buffer's ref
+	uint DCLFAnimatedRowCount : packoffset(c4.x);  // kDirectFlagRelativeRows: the rows DCLFAnimatedRows holds
 #		if !defined(__spirv__) && !defined(DCLF_START_INSTANCE)
 	// D3D12: SV_InstanceID does not count the draw's first instance. The plain draws' command signature writes the draw's instance
 	// into this word per draw instead (DrawPipelines, kDrawPushInstance; BuildDrawsCS stores it before the draw's arguments).
@@ -202,12 +203,12 @@ uint4 DCLFSequenceRows(DeviceRef a_sequence)
 		const DeviceRef pipelineRow = DeviceRefAdd(DCLFRowBases.xy, rows.x);
 		DeviceRef materialRow = DeviceRefAdd(DCLFRowBases.zw, rows.z);
 		// A row a frame patch writes (its header's animatedRow, MaterialRowHeader word 0 at byte 768) is drawn from its row of the
-		// frame's copy, as BuildDrawsCS's MaterialRowAddress points the GPU path's draws (kMaterialRowBytes 1024 a row).
-		if (!DeviceRefIsNull(DCLFAnimatedRows)) {
-			const uint animatedRow = DeviceLoad(uint, DeviceRefAdd(materialRow, 768), 4);
-			if (animatedRow != 0xFFFFFFFFu)
-				materialRow = DeviceRefAdd(DCLFAnimatedRows, animatedRow * 1024);
-		}
+		// frame's copy, as BuildDrawsCS's MaterialRowAddress points the GPU path's draws (kMaterialRowBytes 1024 a row). A row past
+		// the copy's count has no copy this frame and draws the installed row. The no-row value 0xFFFFFFFF is past every count, and a
+		// null copy pushes count 0, so one unsigned compare covers all three.
+		const uint animatedRow = DeviceLoad(uint, DeviceRefAdd(materialRow, 768), 4);
+		if (animatedRow < DCLFAnimatedRowCount)
+			materialRow = DeviceRefAdd(DCLFAnimatedRows, animatedRow * 1024);
 		return uint4(pipelineRow, materialRow);
 	}
 	return uint4(DCLFRefFromBacking(kDCLFBackingPipelineRows, rows.xy), DCLFMaterialRowRef(rows.zw));

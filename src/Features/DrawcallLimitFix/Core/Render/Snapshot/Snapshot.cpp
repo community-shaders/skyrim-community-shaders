@@ -202,6 +202,10 @@ namespace DCLF
 		{
 			if (!a_posted.publication || !a_posted.revision || !a_work.publication)
 				return false;
+			// After a buffer move the posted revision names the old addresses, and frames refuse it (AddressesCurrent). Only a make
+			// seals the new ones.
+			if (Draws::SceneBufferSet::Get().AddressesMoved())
+				return false;
 			const auto& next = *a_work.publication;
 			const auto& prior = *a_posted.publication;
 			if (next.tables != prior.tables || next.lookups != prior.lookups || next.catalog != prior.catalog || next.claims != prior.claims ||
@@ -549,8 +553,9 @@ namespace DCLF
 					continue;
 				}
 				if (b.stage == Stage::Idle) {
-					// Remake the snapshot only when the frame's inputs moved.
-					if (!snapshotInputsMoved.exchange(false, std::memory_order_acq_rel)) {
+					// Remake the snapshot only when the frame's inputs or the set's buffers moved. The move listener only wakes the
+					// builder, and a revision sealed before the move covers nothing.
+					if (!snapshotInputsMoved.exchange(false, std::memory_order_acq_rel) && !Draws::SceneBufferSet::Get().AddressesMoved()) {
 						++b.idlePasses;
 						return;
 					}

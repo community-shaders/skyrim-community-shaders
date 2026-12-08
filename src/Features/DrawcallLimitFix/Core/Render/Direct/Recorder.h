@@ -119,6 +119,8 @@ namespace DCLF::Direct
 		// The frame's animated material rows, 0 for the installed rows.
 		std::uint64_t animatedRows = 0;
 		RenderGraph::BufferRef animatedRowsRef;
+		// The rows the frame's copy holds. A set's animated row at or past it draws the installed row.
+		std::uint32_t animatedRowsCount = 0;
 		// Terrain Blending's depth offset on every draw, for a terrain group 1 twin's recording.
 		bool offsetDepth = false;
 		// For each forward draw's sort key, as BuildDrawsCS's StageForwardKey makes it. Indexed by object.
@@ -174,9 +176,10 @@ namespace DCLF::Direct
 
 	/**
 	 * @brief Cull job, Indirect mode. Writes a_batch's draws and runs into a_buffer. Draws that do not fit are not written, and the
-	 * recorder draws those lanes directly. Returns the indices written.
+	 * recorder draws those lanes directly. a_pass is the pass BeginList takes for the view (FocusMark for a mark view), so the runs
+	 * bind its pipelines. Returns the indices written.
 	 */
-	std::uint64_t WriteIndirectDraws(CulledBatch& a_batch, const ViewBatchSet& a_set, ViewType a_view, bool a_depthPass, const RecordBindings& a_bindings, const IndirectBuffer& a_buffer, CullArena& a_arena);
+	std::uint64_t WriteIndirectDraws(CulledBatch& a_batch, const ViewBatchSet& a_set, ViewType a_view, RecordPass a_pass, const RecordBindings& a_bindings, const IndirectBuffer& a_buffer, CullArena& a_arena);
 
 	/** @brief Records a_batch's draws in lane order. Main colour leaves out the terrain group lanes. Cull-only lanes draw nothing. */
 	void RecordBatch(RecordContext& a_context, const CulledBatch& a_batch);

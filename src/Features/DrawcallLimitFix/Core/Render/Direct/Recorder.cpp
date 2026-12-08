@@ -81,6 +81,7 @@ namespace DCLF::Direct
 				std::uint32_t animated[2]{};
 				Split(animated, bindings.animatedRowsRef);
 				list.PushConstants(rhi::ShaderStage::AllGraphics, 0, kDrawPushBinding, kDirectDrawPushAnimatedRows, 2, animated);
+				list.PushConstants(rhi::ShaderStage::AllGraphics, 0, kDrawPushBinding, kDirectDrawPushAnimatedRowCount, 1, &bindings.animatedRowsCount);
 			}
 		}
 
@@ -217,8 +218,9 @@ namespace DCLF::Direct
 				DrawSequence s = *source;
 				s.pipelineRowAddress += set.pipelineRowsBase;
 				const std::uint64_t row = s.materialRowAddress / kMaterialRowBytes;
+				// A row past the copy's count has no copy this frame, so it draws the installed row. ~0u (no animated row) is past every count.
 				const std::uint32_t animated = bindings.animatedRows && row < set.animatedRowOf.size() ? set.animatedRowOf[row] : ~0u;
-				s.materialRowAddress = animated != ~0u ? bindings.animatedRows + std::uint64_t(animated) * kMaterialRowBytes : s.materialRowAddress + set.materialRowsBase;
+				s.materialRowAddress = animated < bindings.animatedRowsCount ? bindings.animatedRows + std::uint64_t(animated) * kMaterialRowBytes : s.materialRowAddress + set.materialRowsBase;
 				s.objectIndex = a_objectWord;
 				SetSequenceBlocks(s);
 				std::uint32_t pushed[kDrawPushArgumentWords];
@@ -456,14 +458,14 @@ namespace DCLF::Direct
 		return true;
 	}
 
-	std::uint64_t WriteIndirectDraws(CulledBatch& a_batch, const ViewBatchSet& a_set, ViewType a_view, bool a_depthPass, const RecordBindings& a_bindings, const IndirectBuffer& a_buffer, CullArena& a_arena)
+	std::uint64_t WriteIndirectDraws(CulledBatch& a_batch, const ViewBatchSet& a_set, ViewType a_view, RecordPass a_pass, const RecordBindings& a_bindings, const IndirectBuffer& a_buffer, CullArena& a_arena)
 	{
 		a_batch.hasRuns = false;
 		std::uint64_t indices = 0;
 		if (!a_batch.batch || !a_batch.count)
 			return indices;
 		const ViewBatch& batch = *a_batch.batch;
-		const RecordPass pass = PassOf(a_view, a_depthPass);
+		const RecordPass pass = a_pass;
 		// Main colour draws the terrain groups apart, in the second pass.
 		const bool parts = a_view == ViewType::Main && pass == RecordPass::Colour;
 		const auto partOf = [&](std::uint32_t a_lane) -> std::uint32_t {
