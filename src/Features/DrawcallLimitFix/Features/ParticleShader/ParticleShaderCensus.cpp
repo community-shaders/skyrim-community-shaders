@@ -41,9 +41,9 @@ namespace DCLF::Features::ParticleShader
 		{
 			const auto s = Snapshots::Get().TakeCounters();
 			logger::info("[DCLF] particle shader census: {} attached, {} detached: {} children, {} particle shader geometries; snapshots since: {} thunk calls, "
-						 "{} captures ({} contended), {} followed, peak {} quads, {} taken, {} without a snapshot, {} too big for their block, {} growths asked, {} property recaptures",
+						 "{} captures ({} contended), {} followed, peak {} quads, {} taken, {} without a snapshot, {} too big for their block, {} growths asked, {} property recaptures, {} leaf recaptures",
 				a_attaches, a_detaches, a_census.children.size(), a_census.geometries.size(), s.thunks, s.captures, s.contended, s.followed, s.peakQuads, s.taken,
-				s.withoutSnapshot, s.unfit, s.grown, s.recaptured);
+				s.withoutSnapshot, s.unfit, s.grown, s.recaptured, s.leafRecaptured);
 		}
 
 		CensusState& Census()
@@ -122,8 +122,8 @@ namespace DCLF::Features::ParticleShader
 			census.attaches = census.detaches = 0;
 			const auto s = Snapshots::Get().TakeCounters();
 			logger::info("[DCLF] particle shader snapshots: {} thunk calls, {} captures ({} contended), {} followed, peak {} quads; {} taken, {} without a "
-						 "snapshot, {} too big for their block, {} block growths asked, {} property recaptures; {} tables published, {} records pruned",
-				s.thunks, s.captures, s.contended, s.followed, s.peakQuads, s.taken, s.withoutSnapshot, s.unfit, s.grown, s.recaptured, s.published, s.pruned);
+						 "snapshot, {} too big for their block, {} block growths asked, {} property recaptures, {} leaf recaptures; {} tables published, {} records pruned",
+				s.thunks, s.captures, s.contended, s.followed, s.peakQuads, s.taken, s.withoutSnapshot, s.unfit, s.grown, s.recaptured, s.leafRecaptured, s.published, s.pruned);
 		}
 	}
 

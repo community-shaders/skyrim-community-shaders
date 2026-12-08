@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -76,7 +77,7 @@ namespace DCLF::Features::ParticleShader
 		struct Counters
 		{
 			std::uint64_t thunks = 0, captures = 0, contended = 0, grown = 0, unfit = 0, withoutSnapshot = 0, taken = 0, recaptured = 0;
-			std::uint64_t published = 0, pruned = 0;
+			std::uint64_t published = 0, pruned = 0, leafRecaptured = 0;
 			std::uint32_t followed = 0, peakQuads = 0;
 		};
 		Counters TakeCounters();
@@ -92,6 +93,8 @@ namespace DCLF::Features::ParticleShader
 		void Capture(const RE::BSGeometry& a_geometry);
 		/** @brief Pushes a property recapture when its technique or textures changed. The record's writer only. */
 		void NoteProperty(const RE::BSGeometry& a_geometry, Record& a_record);
+		/** @brief Pushes a leaf recapture when a geometry no record follows has a property it has not pushed. Any thread. */
+		void NoteUnfollowed(const RE::BSGeometry& a_geometry);
 		const Table* PinTable() const;
 
 		bool installed = false;
@@ -103,9 +106,19 @@ namespace DCLF::Features::ParticleShader
 		std::vector<std::unique_ptr<Record>> retired;
 		bool dirty = false;
 		std::uint32_t runs = 0;
+		std::atomic<std::uint32_t> runClock{ 0 };  // runs, for the writers
+
+		/** @brief A geometry no record follows: the property its last leaf recapture pushed, and the run the writer last saw it in. */
+		struct Unfollowed
+		{
+			const void* property = nullptr;
+			std::uint32_t run = 0;
+		};
+		std::mutex unfollowedLock;
+		std::unordered_map<const void*, Unfollowed> unfollowed;
 
 		std::atomic<std::uint64_t> thunks{ 0 }, captures{ 0 }, contended{ 0 }, grown{ 0 }, unfit{ 0 }, withoutSnapshot{ 0 }, taken{ 0 }, recaptured{ 0 };
-		std::atomic<std::uint64_t> published{ 0 }, pruned{ 0 };
+		std::atomic<std::uint64_t> published{ 0 }, pruned{ 0 }, leafRecaptured{ 0 };
 		std::atomic<std::uint32_t> followed{ 0 }, peakQuads{ 0 };
 	};
 }

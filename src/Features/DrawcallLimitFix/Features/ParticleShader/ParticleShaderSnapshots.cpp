@@ -204,6 +204,27 @@ namespace DCLF::Features::ParticleShader
 		recaptured.fetch_add(1, std::memory_order_relaxed);
 	}
 
+	void Snapshots::NoteUnfollowed(const RE::BSGeometry& a_geometry)
+	{
+		// The engine attaches an effect's particle shader geometry before it sets the geometry's shader property, and sets it with no
+		// event Core captures. Core's capture then holds no property, and the geometry stays ineligible, so no record follows it.
+		// The writer sees the property here and pushes the geometry again, as a property swap is pushed. Rain and snow (a property with
+		// an emitter) stay with the precipitation family.
+		const auto* property = a_geometry.GetGeometryRuntimeData().shaderProperty.get();
+		if (!property || *reinterpret_cast<const void* const*>(reinterpret_cast<const std::byte*>(property) + kEmitter))
+			return;
+		{
+			std::scoped_lock lock(unfollowedLock);
+			auto& entry = unfollowed[&a_geometry];
+			entry.run = runClock.load(std::memory_order_relaxed);
+			if (entry.property == property)
+				return;
+			entry.property = property;
+		}
+		Scene::PushLeafUpdate(a_geometry);
+		leafRecaptured.fetch_add(1, std::memory_order_relaxed);
+	}
+
 	void Snapshots::Capture(const RE::BSGeometry& a_geometry)
 	{
 		thunks.fetch_add(1, std::memory_order_relaxed);
@@ -233,6 +254,8 @@ namespace DCLF::Features::ParticleShader
 				captures.fetch_add(1, std::memory_order_relaxed);
 				for (std::uint32_t seen = peakQuads.load(std::memory_order_relaxed); quads > seen && !peakQuads.compare_exchange_weak(seen, quads);) {}
 			}
+		} else {
+			NoteUnfollowed(a_geometry);
 		}
 		writersInside.fetch_sub(1, std::memory_order_seq_cst);
 	}
@@ -309,6 +332,12 @@ namespace DCLF::Features::ParticleShader
 		}
 		followed.store(static_cast<std::uint32_t>(records.size()), std::memory_order_relaxed);
 		runs = run;
+		runClock.store(run, std::memory_order_relaxed);
+		// A geometry the writer has not seen for as long as a record lasts unlisted was detached or is followed now.
+		{
+			std::scoped_lock lock(unfollowedLock);
+			std::erase_if(unfollowed, [&](const auto& a_entry) { return run - a_entry.second.run > kPruneRuns; });
+		}
 	}
 
 	Snapshots::Counters Snapshots::TakeCounters()
@@ -316,7 +345,7 @@ namespace DCLF::Features::ParticleShader
 		Counters c;
 		c.thunks = thunks.exchange(0), c.captures = captures.exchange(0), c.contended = contended.exchange(0), c.grown = grown.exchange(0);
 		c.unfit = unfit.exchange(0), c.withoutSnapshot = withoutSnapshot.exchange(0), c.taken = taken.exchange(0), c.recaptured = recaptured.exchange(0);
-		c.published = published.exchange(0), c.pruned = pruned.exchange(0);
+		c.published = published.exchange(0), c.pruned = pruned.exchange(0), c.leafRecaptured = leafRecaptured.exchange(0);
 		c.followed = followed.load(std::memory_order_relaxed);
 		c.peakQuads = peakQuads.exchange(0);
 		return c;
