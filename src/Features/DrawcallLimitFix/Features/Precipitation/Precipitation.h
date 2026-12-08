@@ -68,8 +68,13 @@ namespace DCLF::Features::Precipitation
 	/** @brief Rain Refraction's raindrop normals (Particle.hlsl's t80), which CS binds for refractive rain. */
 	inline constexpr std::uint32_t kRaindropRegister = 80;
 
-	/** @brief The draws one stage run holds: the rain or snow, and an effect particles draw per shader effect on screen. */
-	inline constexpr std::uint32_t kMaxRunDraws = 32;
+	/**
+	 * @brief The draws a frame's stage run holds to begin with (CS_DCLF_PRECIPITATION_DRAWS): the rain or snow, and an effect particles
+	 * draw per shader effect on screen. A frame with more raises the client's capacity for the next revision (PrecipitationDraws.cpp).
+	 */
+	inline constexpr std::uint32_t kInitialRunDraws = 32;
+	/** @brief The most a frame's stage run holds. Each draw's latch is about 2.2 KB a run, so the capacity stops here. */
+	inline constexpr std::uint32_t kMaxRunDraws = 16 * kInitialRunDraws;
 
 	/** @brief The rows of each engine constant group the latch takes: VS b0 (ScaleAdjust), VS b2 (ENVCUBE's 23), PS b2 (2). */
 	inline constexpr std::uint32_t kVSTechniqueRows = 1, kVSGeometryRows = 23, kPSGeometryRows = 2;
@@ -115,7 +120,8 @@ namespace DCLF::Features::Precipitation
 		std::uint32_t stencilRef = 0;
 		std::uint32_t indexCount = 0;
 		Family::Viewport viewport;
-		DrawLatch latch{};
+		// Shared, so a commit's merge of the frame's earlier draws copies no latches. Written only before the draw is submitted.
+		std::shared_ptr<DrawLatch> latch = std::make_shared<DrawLatch>();
 	};
 
 	/** @brief A draw's run. Particle.hlsl's push block uses the water's header layout. */

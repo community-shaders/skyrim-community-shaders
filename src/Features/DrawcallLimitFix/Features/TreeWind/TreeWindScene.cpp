@@ -63,7 +63,9 @@ namespace DCLF::Features::TreeWind
 				frame.windSpeed = *reinterpret_cast<const float*>(manager + 0x78);
 				frame.maxDistance2 = *reinterpret_cast<const float*>(manager + 0x80);
 			}
-			frame.windMagnitude = *reinterpret_cast<const float*>(*reinterpret_cast<const std::uintptr_t*>(treeWindSource.address()) + 0x304);
+			// The scene node is made at renderer init. Before that the wind stays 0.
+			if (const auto source = *reinterpret_cast<const std::uintptr_t*>(treeWindSource.address()))
+				frame.windMagnitude = *reinterpret_cast<const float*>(source + 0x304);
 			frame.fadeStart = GlobalFloat(treeWindFadeStart);
 			frame.fadeEnd = GlobalFloat(treeWindFadeEnd);
 			frame.timerScale = GlobalFloat(treeWindTimerScale);
