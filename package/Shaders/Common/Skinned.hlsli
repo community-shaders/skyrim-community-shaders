@@ -55,8 +55,15 @@ namespace Skinned
 	// The rows are the engine's palette as it is, in absolute world space; the pivot (the drawing camera's
 	// posAdjust) comes off each bone before the blend, as GetBoneTransformMatrix does, and as the CPU used to
 	// do when it packed the rows eye-relative.
-	float3x4 GetBoneTransformMatrixBindless(uint base, int4 boneIndices, float3 pivot, float4 boneWeights)
+	// A bone index reads three rows, so it stays within the object's rows (DCLFBoneRows): a vertex never reads another block's rows.
+	int4 BoneIndicesWithin(int4 boneIndices, uint rows)
 	{
+		return clamp(boneIndices, 0, max(int(rows) - 3, 0));
+	}
+
+	float3x4 GetBoneTransformMatrixBindless(uint base, uint rows, int4 boneIndices, float3 pivot, float4 boneWeights)
+	{
+		boneIndices = BoneIndicesWithin(boneIndices, rows);
 		precise float3x4 pivotMatrix = transpose(float4x3(0.0.xxx, 0.0.xxx, 0.0.xxx, pivot));
 		precise float3x4 boneMatrix1 = float3x4(DCLFPalettes[base + boneIndices.x], DCLFPalettes[base + boneIndices.x + 1], DCLFPalettes[base + boneIndices.x + 2]) - pivotMatrix;
 		precise float3x4 boneMatrix2 = float3x4(DCLFPalettes[base + boneIndices.y], DCLFPalettes[base + boneIndices.y + 1], DCLFPalettes[base + boneIndices.y + 2]) - pivotMatrix;
@@ -65,8 +72,9 @@ namespace Skinned
 		return boneMatrix1 * boneWeights.x + boneMatrix2 * boneWeights.y + boneMatrix3 * boneWeights.z + boneMatrix4 * boneWeights.w;
 	}
 
-	float3x3 GetBoneRSMatrixBindless(uint base, int4 boneIndices, float4 boneWeights)
+	float3x3 GetBoneRSMatrixBindless(uint base, uint rows, int4 boneIndices, float4 boneWeights)
 	{
+		boneIndices = BoneIndicesWithin(boneIndices, rows);
 		float3x3 result;
 		for (int rowIndex = 0; rowIndex < 3; ++rowIndex) {
 			result[rowIndex] = boneWeights.xxx * DCLFPalettes[base + boneIndices.x + rowIndex].xyz +
