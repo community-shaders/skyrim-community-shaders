@@ -283,6 +283,50 @@ namespace DCLF::MaterialWrites
 
 		bool installed = false;  // set by Install; NoteFaceTintsReplaced does nothing before it
 
+		/** @brief Texture objects captured with no renderer view, by identity. Each is let go when its load hook runs. */
+		struct LoadWatch
+		{
+			std::mutex lock;
+			ankerl::unordered_dense::set<const void*> textures;
+			std::atomic<std::uint32_t> count{ 0 };  // textures.size(), read without the lock
+		};
+		LoadWatch& Watched()
+		{
+			static LoadWatch watch;
+			return watch;
+		}
+
+		/**
+		 * @brief BSShaderResourceManager vfunc 0xd0 (SE 101532, AE 108531), LoadTexture(NiSourceTexture*): makes the renderer texture
+		 * and stores it at the texture's +0x48, so it is the writer of the view a texture field resolves to. Engine Fixes replaces
+		 * the slot with its own loader at plugin load; this wraps whichever is there. Extra register arguments pass through.
+		 */
+		struct LoadTexture
+		{
+			static std::uintptr_t thunk(void* a_manager, void* a_texture, std::uintptr_t a_r8, std::uintptr_t a_r9)
+			{
+				const auto result = func(a_manager, a_texture, a_r8, a_r9);
+				auto& watch = Watched();
+				if (!a_texture || !watch.count.load(std::memory_order_acquire))
+					return result;
+				bool watched = false;
+				{
+					std::scoped_lock lock(watch.lock);
+					watched = watch.textures.erase(a_texture) != 0;
+					watch.count.store(static_cast<std::uint32_t>(watch.textures.size()), std::memory_order_release);
+				}
+				if (watched) {
+					// The writer's thread, right after the store: the texture is alive and its view is the one the engine binds from now on.
+					TextureLoaded loaded;
+					loaded.texture = a_texture;
+					loaded.view.copy_from(MaterialPort::ViewOf(a_texture));
+					textureLoads.Push(std::move(loaded));
+				}
+				return result;
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 		/**
 		 * @brief FaceGen::UpdatePending (SE 26455, AE 27041), guest only. It draws each queued face tint and gives the job's head a new
 		 * renderer texture with it, releasing the empty one the head was made with. The face material keeps its NiSourceTexture, so
@@ -317,7 +361,19 @@ namespace DCLF::MaterialWrites
 			if (!FaceTintUpdate::func.address())
 				::RenderGraph::Fatal("Drawcall Limit Fix", "FaceGen::UpdatePending could not be hooked, so face materials would keep their empty tint textures");
 		}
+		// After every plugin's load, so Engine Fixes' loader, if present, is the slot this wraps.
+		stl::write_vfunc<0x1A, LoadTexture>(RE::VTABLE_BSShaderResourceManager[0]);
 		installed = true;
+	}
+
+	void WatchTextureLoad(const void* a_texture)
+	{
+		if (!a_texture)
+			return;
+		auto& watch = Watched();
+		std::scoped_lock lock(watch.lock);
+		watch.textures.insert(a_texture);
+		watch.count.store(static_cast<std::uint32_t>(watch.textures.size()), std::memory_order_release);
 	}
 
 	void NoteFaceTintsReplaced(std::vector<RE::NiPointer<RE::NiSourceTexture>> a_heads)

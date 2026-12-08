@@ -4,6 +4,7 @@
 #include "Features/DrawcallLimitFix/Core/Shading/MaterialPort.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Materials.h"
+#include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
 
 #include "Snapshot/CopyGroup.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
@@ -101,8 +102,13 @@ namespace DCLF::MaterialPort
 		held->reference = a_referenced;
 		held->sequence = SceneCapture::NextSequence();
 		Capture(*a_referenced, held->snapshot);  // uncovered, so the scene work keeps it native by its reason
-		for (std::uint32_t i = 0; i < held->snapshot.textureCount; ++i)
-			held->views[i].copy_from(held->snapshot.textures[i].view);
+		for (std::uint32_t i = 0; i < held->snapshot.textureCount; ++i) {
+			const auto& field = held->snapshot.textures[i];
+			held->views[i].copy_from(field.view);
+			// A texture with no renderer texture yet: its load gives the held capture its view (MaterialWrites::textureLoads).
+			if (!field.view)
+				MaterialWrites::WatchTextureLoad(held->snapshot.At<const void*>(field.offset));
+		}
 		captures.Push(std::move(held));
 	}
 

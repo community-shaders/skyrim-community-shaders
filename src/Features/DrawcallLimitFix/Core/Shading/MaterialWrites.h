@@ -8,6 +8,10 @@
 
 #include <ankerl/unordered_dense.h>
 
+#include "RenderGraph/Async/EventQueue.h"
+
+struct ID3D11ShaderResourceView;
+
 namespace DCLF::MaterialWrites
 {
 	/** @brief Installs the write hooks on Lighting's controllers and material vtables. */
@@ -21,6 +25,20 @@ namespace DCLF::MaterialWrites
 	 * the player's materials that name one, since their captured views still name the old texture. Does nothing before Install.
 	 */
 	void NoteFaceTintsReplaced(std::vector<RE::NiPointer<RE::NiSourceTexture>> a_heads);
+
+	/** @brief A watched texture object's renderer view, read in the load hook once the engine stored it. Null if the load failed. */
+	struct TextureLoaded
+	{
+		const void* texture = nullptr;  // the NiSourceTexture, an identity
+		winrt::com_ptr<ID3D11ShaderResourceView> view;
+	};
+	/** @brief The watched textures' loads, for the scene work, which gives each held capture that names one its view. */
+	inline RenderGraph::Frame::EventQueue<TextureLoaded, 1024> textureLoads;
+	/**
+	 * @brief Any thread. A capture found a_texture (an NiSourceTexture) in a texture field with no renderer view. The next time the
+	 * engine stores its renderer texture (BSShaderResourceManager::LoadTexture), its view is pushed on textureLoads.
+	 */
+	void WatchTextureLoad(const void* a_texture);
 
 	/** @brief Any thread. A property's per-object shading moved, so its dependents are resampled. */
 	void NoteShading(const RE::BSShaderProperty* a_property);
