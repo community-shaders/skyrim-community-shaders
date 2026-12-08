@@ -481,16 +481,6 @@
 			"description": "off|frustum|occlusion (default): GPU culling, the live toggle's seed"
 		},
 		{
-			"name": "CS_DCLF_EFFECT_PARTICLES_OBSERVE",
-			"key": "",
-			"type": "bool",
-			"default": "0",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "dclf",
-			"description": "1: in guest, compares the effect particles' constants native computes with the engine's, and logs each draw's engine state once"
-		},
-		{
 			"name": "CS_DCLF_PARTICLE_SHADER",
 			"key": "",
 			"type": "bool",

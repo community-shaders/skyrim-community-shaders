@@ -7,7 +7,6 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "RenderGraph/Engine/Buffers/EngineBuffers.h"
 #include "RenderGraph/Engine/Engine.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Family/FamilyClient.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
@@ -143,8 +142,6 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 				}
 				bindings.depth = a_builder.DepthReadWrite(c.depth).View();
 				bindings.inputs = client->inputs.Declare(a_builder);
-				// An effect particles draw pulls its vertices from the engine's dynamic ring.
-				::RenderGraph::Engine::Buffers::DeclareRingRead(a_builder);
 				return bindings;
 			}
 
@@ -232,10 +229,10 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 			bool atExecution = false;  // FrameAnchors::RecordsAtExecution at the build
 		};
 
-		/** @brief The ENVCUBE and Particle pixel descriptors are programs. Both stages take their defines. */
+		/** @brief The ENVCUBE pixel descriptors are programs. Both stages take their defines. */
 		void StagesOf(bool a_pixel, std::uint32_t a_descriptor, std::vector<Family::StageRequest>& a_out)
 		{
-			if (a_pixel && (PrecipitationTechnique(a_descriptor) || EffectParticleTechnique(a_descriptor)))
+			if (a_pixel && PrecipitationTechnique(a_descriptor))
 				a_out.push_back({ .descriptor = a_descriptor, .stage = Family::DefineStage::Pixel });
 		}
 
@@ -355,7 +352,7 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 					client->committed = merged;
 				} else {
 					client->frameDraws = count;
-					// Native submits the frame's effect particles as one run, which can hold more than the registration.
+					// A frame's first run can hold more draws than the registration: what fits draws now.
 					if (count > capacity) {
 						RequestCapacity(*client, count);
 						auto fitted = std::make_shared<Run>();

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MIT AND (LicenseRef-GPL-3.0-with-Modding-Exception WITH GPL-3.0-linking-source-exception)
 // Original code Copyright (c) 2022 Ilya Perapechka (MIT), modifications GPL-3.0 with Modding Exception (see EXCEPTIONS.md)
 
-// The ORG build is the precipitation family's. Drawcall Limit Fix's builds (DCLF_BINDLESS, Features/ParticleShader) take the Particle
-// techniques only: rain and snow stay with the precipitation family.
+// The ORG build is the precipitation family's: the ENVCUBE techniques (rain, snow). Drawcall Limit Fix's builds (DCLF_BINDLESS,
+// Features/ParticleShader) take the Particle techniques: a shader effect's particle shader geometry.
 #if defined(CS_ORG_BINDLESS) && !defined(DCLF_BINDLESS)
 #	define PARTICLE_ORG
+#endif
+#if defined(PARTICLE_ORG) && !defined(ENVCUBE)
+#	error "the ORG build is only the ENVCUBE techniques (4, 5)"
 #endif
 #if defined(DCLF_BINDLESS) && defined(ENVCUBE)
 #	error "Drawcall Limit Fix builds only the Particle techniques (0-3)"
@@ -12,7 +15,7 @@
 
 #if defined(PARTICLE_ORG)
 // The ORG build (Drawcall Limit Fix's precipitation family, Features/DrawcallLimitFix/Features/Precipitation): the ENVCUBE techniques
-// (rain, snow) and the Particle techniques (a shader effect's particle shader geometry) drawn by the graph in the engine's place.
+// (rain, snow) drawn by the graph in the engine's place.
 // One push block serves both stages, laid out as Water.hlsl's (the same headers and the same latches): a draw's engine constants
 // (VS PerTechnique and PerGeometry, PS PerGeometry), its descriptors, its textures' and samplers' heap indices and its geometry are
 // one latch region; Light Limit Fix's strict lights (PS b3) and the directional shadow record (t98) follow it. The shared constants and
@@ -29,7 +32,7 @@
 struct ParticleOrgDraw
 {
 	float4 VSTechnique[1];  // VS b0: ScaleAdjust
-	float4 VSGeometry[23];  // VS b2: WorldViewProj, WorldView, PrecipitationOcclusionWorldViewProj (ENVCUBE), fVars0-4, Color1-3, Velocity, Acceleration, Wind
+	float4 VSGeometry[23];  // VS b2: WorldViewProj, WorldView, PrecipitationOcclusionWorldViewProj, fVars0-4, Color1-3, Velocity, Acceleration, Wind
 	float4 PSGeometry[2];   // PS b2: ColorScale, TextureSize
 	// What the vertex stage reads of CS's shared constants, copied here: DXC 1.9's SPIR-V for a vertex stage that pulls its vertices
 	// (raw buffer loads) and reads a shared view (a static ConstantBuffer) fails validation.
@@ -137,14 +140,10 @@ struct VS_OUTPUT
 static float2 ScaleAdjust = ParticleDraw.VSTechnique[0].xy;
 static float4x4 WorldViewProj = float4x4(ParticleDraw.VSGeometry[0], ParticleDraw.VSGeometry[1], ParticleDraw.VSGeometry[2], ParticleDraw.VSGeometry[3]);
 static float4x4 WorldView = float4x4(ParticleDraw.VSGeometry[4], ParticleDraw.VSGeometry[5], ParticleDraw.VSGeometry[6], ParticleDraw.VSGeometry[7]);
-#		if defined(ENVCUBE)
 static float4x4 PrecipitationOcclusionWorldViewProj =
 	float4x4(ParticleDraw.VSGeometry[8], ParticleDraw.VSGeometry[9], ParticleDraw.VSGeometry[10], ParticleDraw.VSGeometry[11]);
-// The rows after the matrices: four further down with ENVCUBE's occlusion matrix.
-#			define PARTICLE_ORG_ROW(N) ParticleDraw.VSGeometry[(N) + 12]
-#		else
-#			define PARTICLE_ORG_ROW(N) ParticleDraw.VSGeometry[(N) + 8]
-#		endif
+// The rows after the three matrices.
+#		define PARTICLE_ORG_ROW(N) ParticleDraw.VSGeometry[(N) + 12]
 static float4 fVars0 = PARTICLE_ORG_ROW(0);
 static float4 fVars1 = PARTICLE_ORG_ROW(1);
 static float4 fVars2 = PARTICLE_ORG_ROW(2);
@@ -421,14 +420,7 @@ VS_OUTPUT main(VS_INPUT input)
 		colorTmp1 = 0;
 		colorTmp2 = fVars1.x;
 	}
-#		if defined(PARTICLE_ORG)
-	// The ORG program takes the pixel descriptor's defines, so the vertex technique (ParticlesGryColor 1, ParticlesGryColorAlpha 3) is read.
-	const uint vertexTechnique = ParticleDraw.Descriptors.x;
-	if (vertexTechnique != 1 && vertexTechnique != 3) {
-		color1.rgb = ColorManagement::SRGBToWorking(color1.rgb);
-		color2.rgb = ColorManagement::SRGBToWorking(color2.rgb);
-	}
-#		elif !defined(GRAYSCALE_TO_COLOR)
+#		if !defined(GRAYSCALE_TO_COLOR)
 	color1.rgb = ColorManagement::SRGBToWorking(color1.rgb);
 	color2.rgb = ColorManagement::SRGBToWorking(color2.rgb);
 #		endif
@@ -459,7 +451,6 @@ VS_INPUT ParticlePullVertex(uint a_vertexID)
 	const uint index = (indexNumber & 1) ? (indexWord >> 16) : (indexWord & 0xFFFF);
 
 	VS_INPUT input = (VS_INPUT)0;
-#			if defined(ENVCUBE)
 	DCLFDrawVertexLayout = ParticleDraw.VertexLayout;
 	DCLFStream first = { ParticleDraw.VertexAddress, ParticleDraw.VertexStride };
 	DCLFStream second = { DeviceRef(0, 0), 0u };
@@ -468,16 +459,6 @@ VS_INPUT ParticlePullVertex(uint a_vertexID)
 	// TEXCOORD0 is R16G16 (the input assembler gives z 0 and w 1), TEXCOORD1 R16G16B16A16 (VertexInput.cpp, BuildVertexElements).
 	input.TexCoord0 = float4(DCLFPullHalf2(1, first, second), 0, 1);
 	input.TexCoord1 = DCLFPullHalf4(2, first, second);
-#			else
-	// DrawParticleShaderTriShape's input layout (Precipitation.h, kEffectParticleStride): POSITION and NORMAL R32G32B32A32_FLOAT,
-	// TEXCOORD0 R32G32B32_FLOAT (w 1), TEXCOORD1 R8G8B8A8_SINT.
-	const DeviceRef vertex = DeviceRefAdd(ParticleDraw.VertexAddress, index * ParticleDraw.VertexStride);
-	input.Position = asfloat(DeviceLoad(uint4, vertex));
-	input.Normal = asfloat(DeviceLoad(uint4, DeviceRefAdd(vertex, 16)));
-	input.TexCoord0 = float4(asfloat(DeviceLoad(uint3, DeviceRefAdd(vertex, 32))), 1);
-	const int packed = asint(DeviceLoad(uint, DeviceRefAdd(vertex, 44)));
-	input.TexCoord1 = int4((packed << 24) >> 24, (packed << 16) >> 24, (packed << 8) >> 24, packed >> 24);
-#			endif
 	return input;
 }
 
