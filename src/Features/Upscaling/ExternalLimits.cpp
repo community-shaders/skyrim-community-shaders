@@ -12,8 +12,12 @@ namespace ExternalLimits
 {
 	namespace
 	{
-		// Renderer::End's wait: 16.3934 ms since the last Present returned (SE 75461 / AE 77246).
-		constexpr double kEngineLockFps = 1000.0 / 16.3934;
+		// Renderer::End's wait: 16.3934 ms from the moment the last Present returned to the next Present call (SE 75461 / AE 77246).
+		constexpr double kEngineLockMs = 16.3934;
+		constexpr double kEngineLockFps = 1000.0 / kEngineLockMs;
+
+		// CS holds the engine lock's interval at the present (WaitAtPresent): bLockFramerate was on and Reflex cannot pace.
+		std::atomic<bool> g_csHoldsLock{ false };
 
 		/** @brief [Render] FramerateLimit in a_file, or a_fallback when the file or the key is missing or not a number. */
 		double DisplayTweaksLimitIn(const std::filesystem::path& a_file, double a_fallback)
@@ -69,16 +73,58 @@ namespace ExternalLimits
 	double RenderedFrameRateLimit()
 	{
 		static Limits s_limits = Read();
-		// Reflex paces from its first frame on: Renderer::End's busy-wait would only sit between the record and the Present.
+		// Either way the engine's busy-wait goes: with Reflex it would only sit between the record and the Present, without it it
+		// leaves the Present hook's work out of its interval.
 		if (s_limits.lock) {
-			auto* streamline = Streamline::GetSingleton();
-			if (streamline->IsReflexSupported()) {
-				s_limits.lock->data.b = false;
-				s_limits.lock = nullptr;
+			s_limits.lock->data.b = false;
+			s_limits.lock = nullptr;
+			if (Streamline::GetSingleton()->IsReflexSupported())
 				logger::info("[Pacing] bLockFramerate turned off: Reflex holds its {:.1f} fps", s_limits.rendered);
+			else {
+				g_csHoldsLock.store(true, std::memory_order_release);
+				logger::info("[Pacing] bLockFramerate turned off: CS holds its {:.1f} fps at the present", s_limits.rendered);
 			}
 		}
+		// Reflex reported later: it holds the limit from here on.
+		if (g_csHoldsLock.load(std::memory_order_relaxed) && Streamline::GetSingleton()->IsReflexSupported()) {
+			g_csHoldsLock.store(false, std::memory_order_release);
+			logger::info("[Pacing] Reflex holds the engine lock's {:.1f} fps from here on", s_limits.rendered);
+		}
 		return s_limits.rendered;
+	}
+
+	std::chrono::steady_clock::duration WaitAtPresent()
+	{
+		using clock = std::chrono::steady_clock;
+		static clock::time_point s_next{};
+		if (!g_csHoldsLock.load(std::memory_order_acquire)) {
+			s_next = {};
+			return {};
+		}
+		constexpr auto kPeriod = std::chrono::duration_cast<clock::duration>(std::chrono::duration<double, std::milli>(kEngineLockMs));
+		const auto start = clock::now();
+		if (s_next == clock::time_point{} || start >= s_next) {
+			s_next = start + kPeriod;
+			return {};
+		}
+		ZoneScopedN("CS.Present.EngineLock");
+		// The timer sleeps to within a millisecond of the deadline (its wake-up may be late by about that much, more under Wine), and
+		// a spin covers the rest, as the engine's own wait spins for all of it.
+		constexpr auto kSpin = std::chrono::milliseconds(1);
+		if (s_next - start > kSpin) {
+			static const HANDLE timer = ::CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+			if (timer) {
+				LARGE_INTEGER due{};  // relative, in 100 ns units
+				due.QuadPart = -(std::max<LONGLONG>)(1, std::chrono::duration_cast<std::chrono::nanoseconds>(s_next - kSpin - start).count() / 100);
+				if (::SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE))
+					::WaitForSingleObject(timer, INFINITE);
+			}
+		}
+		while (clock::now() < s_next)
+			YieldProcessor();
+		// The next interval starts at this one's deadline, so a late wake-up does not lengthen the average period.
+		s_next += kPeriod;
+		return clock::now() - start;
 	}
 
 	double Tighter(double a_limit, double a_other)
