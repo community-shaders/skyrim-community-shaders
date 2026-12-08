@@ -3790,3 +3790,11 @@ pushes until the user is back.
      registry entry replaced by a synchronous import is superseded. Shadow material slots follow their diffuse and hold
      its view. Textures captured with no renderer view are watched, and `BSShaderResourceManager::LoadTexture` (vtable
      0xd0) pushes their view to the held captures.
+474. **Bounded draw loops keep one call site.** The 64-pass bound on the pulled Water, Effect, shadow and refraction
+     loops called the stage again after the loop for lanes it never served; NVIDIA's D3D12 compiler made the forward
+     pass 5.9 ms against 0.27 ms on Vulkan. On the last pass every waiting lane takes its own draw inside the one call,
+     so the bound stays and D3D12 matches Vulkan in perf-taa (8.0 against 7.7 ms of graph ranges).
+475. **The portal room index follows the graph's room list.** PortalViews rebuilt its room index only on a new graph
+     pointer while `Encode` numbers programs by the graph's current room order; it now rebuilds, and bumps the rooms
+     generation, whenever the room list changes. This did not fix the Dragonsreach throne-side holes, which are still
+     being diagnosed (`CS_DCLF_PORTAL_DUMP`).
