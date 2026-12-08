@@ -168,23 +168,37 @@ jobs:
                     if [ -f "$section" ]; then sections+=("$section"); fi
                   done
                   if [ ${#sections[@]} -gt 0 ]; then
-                    # Strip any prior generated sections so re-runs don't
-                    # duplicate them. Find the first generated heading and
-                    # drop everything from the preceding "---" separator
-                    # onward.
-                    generated_line=$(grep -nxE '# (Build Verification|Feature Version Audit)' auto-release-notes.md | head -1 | cut -d: -f1 || true)
-                    if [ -n "${generated_line:-}" ]; then
-                      sep_line=$(awk -v target="$generated_line" 'NR < target && /^---$/ { last = NR } END { print last }' auto-release-notes.md)
-                      if [ -n "${sep_line:-}" ]; then
-                        head -n $((sep_line - 1)) auto-release-notes.md > auto-release-notes.tmp
-                        mv auto-release-notes.tmp auto-release-notes.md
+                    # Markers bound the generated block so re-runs replace it in place, keeping maintainer text around it.
+                    start_marker='<!-- generated-sections:start -->'
+                    end_marker='<!-- generated-sections:end -->'
+                    {
+                      echo "$start_marker"
+                      echo -e "\n---\n"
+                      for section in "${sections[@]}"; do
+                        cat "$section"
+                        echo
+                      done
+                      echo "$end_marker"
+                    } > generated-sections.md
+                    if grep -qxF "$start_marker" auto-release-notes.md && grep -qxF "$end_marker" auto-release-notes.md; then
+                      awk -v start="$start_marker" -v end="$end_marker" -v block=generated-sections.md '
+                        $0 == start { while ((getline line < block) > 0) print line; skip = 1; next }
+                        skip { if ($0 == end) skip = 0; next }
+                        { print }' auto-release-notes.md > auto-release-notes.tmp
+                      mv auto-release-notes.tmp auto-release-notes.md
+                    else
+                      # Unmarked legacy body: drop from the "---" preceding the first generated heading onward.
+                      generated_line=$(grep -nxE '# (Build Verification|Feature Version Audit)' auto-release-notes.md | head -1 | cut -d: -f1 || true)
+                      if [ -n "${generated_line:-}" ]; then
+                        sep_line=$(awk -v target="$generated_line" 'NR < target && /^---$/ { last = NR } END { print last }' auto-release-notes.md)
+                        if [ -n "${sep_line:-}" ]; then
+                          head -n $((sep_line - 1)) auto-release-notes.md > auto-release-notes.tmp
+                          mv auto-release-notes.tmp auto-release-notes.md
+                        fi
                       fi
-                    fi
-                    echo -e "\n---\n\n" >> auto-release-notes.md
-                    for section in "${sections[@]}"; do
-                      cat "$section" >> auto-release-notes.md
                       echo >> auto-release-notes.md
-                    done
+                      cat generated-sections.md >> auto-release-notes.md
+                    fi
                   fi
                   echo "body_file=auto-release-notes.md" >> $GITHUB_OUTPUT
                   echo "release_tag=$RELEASE_TAG" >> $GITHUB_OUTPUT
