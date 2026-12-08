@@ -100,10 +100,10 @@ public:
 		bool Curtains = false;              ///< Distant rain curtains beyond the shells; needs Gusts. GPU intensive
 		float RainRate = 12.5f;             ///< mm/h at weather precipitation density 1; scaled by the weather's density
 		float RainVisibilityDay = 64.0f;    ///< Opacity gain on near drops by day; 1 is physical
-		float RainVisibilityNight = 9.0f;   ///< Opacity gain on near drops by night; lower, as a dark backdrop shows fainter drops
+		float RainVisibilityNight = 32.0f;  ///< Opacity gain on near drops by night; lower, as a dark backdrop shows fainter drops
 		int DropDensity = 8;                ///< Rain volume copies at kReferenceRainRate, including the engine's own
-		float ShellVisibility = 4.5f;       ///< Opacity gain on shell streaks by day; 1 is physical. Scaled at night by the drops' night/day ratio, down to 1
-		float ShellDensity = 0.35f;         ///< Share of real rain's drop count the shells draw
+		float ShellVisibility = 5.0f;       ///< Opacity gain on shell streaks by day; 1 is physical. Scaled at night by the drops' night/day ratio, down to 1
+		float ShellDensity = 0.5f;          ///< Share of real rain's drop count the shells draw
 		float WindGusts = 1.0f;             ///< Gust strength; scaled by the weather's wind
 		float CurtainAmount = 1.0f;         ///< Number of curtains relative to the default
 		float CurtainStrength = 10.0f;      ///< Times the weather's rain a curtain's core holds
