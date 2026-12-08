@@ -9,6 +9,9 @@
 #include "Features/DrawcallLimitFix/Core/Engine/ShellState.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuResources.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
+#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "Features/DrawcallLimitFix/Core/Scene/Model/SceneSet.h"
+#include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShader.h"
 #include "Features/DrawcallLimitFix/Features/Precipitation/Precipitation.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
@@ -27,6 +30,7 @@
 #include <rhi_helpers.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -392,13 +396,37 @@ namespace DCLF::Features::Precipitation
 			       static_cast<std::int32_t>(rss.renderTargets[0]) == kTargets[0];
 		}
 
-		/** @brief CS_DCLF_EFFECT_PARTICLES_OBSERVE: the geometry of the particle shader's last SetupGeometry. Render thread. */
+		/**
+		 * @brief The geometry of the particle shader's last SetupGeometry, watched for CS_DCLF_EFFECT_PARTICLES_OBSERVE and for the
+		 * particle shader port's withholding check. Render thread.
+		 */
 		bool g_observe = false;
+		bool g_portWatch = false;
 		const RE::BSGeometry* g_setupGeometry = nullptr;
 
 		void OnParticleSetup(RE::BSRenderPass* a_pass)
 		{
 			g_setupGeometry = a_pass ? a_pass->geometry : nullptr;
+		}
+
+		/**
+		 * @brief With the particle shader port on: a draw of a geometry the frame's claims hold for the main views (a member, or one
+		 * waiting to join) means its pass was not withheld, so the engine draws it as well as DCLF. Logged once per geometry name, and
+		 * the count at each power of two.
+		 */
+		void NoteUnwithheld()
+		{
+			const auto* geometry = g_setupGeometry;
+			if (!geometry)
+				return;
+			const auto claims = Scene::FrameView::Get().FrameClaims();
+			if (!claims || !(claims->WithheldPhasesOf(geometry) & kSetMain))
+				return;
+			static Util::ReasonLog log("[DCLF] particle shader: the engine drew a geometry DCLF draws (its pass was not withheld)", spdlog::level::warn);
+			log.Report(geometry->name.c_str() ? geometry->name.c_str() : "(unnamed)");
+			static std::uint64_t draws = 0;
+			if (std::has_single_bit(++draws))
+				logger::warn("[DCLF] particle shader: {} engine draws of geometries DCLF draws", draws);
 		}
 
 		/**
@@ -476,6 +504,8 @@ namespace DCLF::Features::Precipitation
 		{
 			static void thunk(void* a_renderer, const void* a_vertices, std::uint32_t a_count)
 			{
+				if (g_portWatch)
+					NoteUnwithheld();
 				if (g_observe)
 					Observe();
 				if (IntoMain() && CanTakeParticleDraw(&EffectParticleTechnique) &&
@@ -503,8 +533,10 @@ namespace DCLF::Features::Precipitation
 			return;
 		}
 		stl::detour_thunk<DrawParticleShaderTriShape>(REL::RelocationID(75490, 77277));
-		if (a_observe && Family::WatchSetupGeometry<RE::BSShader::Type::Particle>(RE::VTABLE_BSParticleShader[0], &OnParticleSetup))
-			g_observe = true;
+		if ((a_observe || ParticleShader::Enabled()) && Family::WatchSetupGeometry<RE::BSShader::Type::Particle>(RE::VTABLE_BSParticleShader[0], &OnParticleSetup)) {
+			g_observe = a_observe;
+			g_portWatch = ParticleShader::Enabled();
+		}
 		HookSites::NoteDetour("BSGraphics::Renderer::DrawParticleShaderTriShape (the effect particles)", DrawParticleShaderTriShape::func.address());
 		Family::AddSetup("precipitation", [] { return PrecipitationDraws::Setup(); });
 		RegisterEffectParticlesCapture();
