@@ -130,7 +130,7 @@ namespace DCLF::Portals
 		using ScenePublish::GateNode;
 		a_out.clear();
 		thread_local ScenePublish::GateFacts facts;
-		if (!GateFactsOf(a_object, facts))
+		if (!Portals::GateFactsOf(a_object, facts))
 			return;
 		for (const auto& gate : facts.gates)
 			switch (gate.kind) {
