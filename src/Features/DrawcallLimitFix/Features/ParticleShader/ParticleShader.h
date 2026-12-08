@@ -6,6 +6,7 @@
 // - ParticleShaderFeature.cpp: the switch, ObjectClass::ParticleShader and its category root.
 // - ParticleShaderCensus.cpp: the root's tracked geometry and Core's verdicts, and the report line.
 // - ParticleShaderPort.cpp: the material port, kind 3, whose snapshot is the property itself.
+// - ParticleShaderPrograms.cpp: the program family, built from Particle.hlsl.
 // Included by the feature's sources only.
 
 #include "Features/DrawcallLimitFix/Api/Feature.h"
@@ -48,4 +49,6 @@ namespace DCLF::Features::ParticleShader
 	void RegisterCensus(Api::InstallContext& a_context);
 	/** @brief The material port. After the object class. */
 	void RegisterPort(Api::InstallContext& a_context);
+	/** @brief The program family. After the port. */
+	void RegisterPrograms(Api::InstallContext& a_context);
 }
