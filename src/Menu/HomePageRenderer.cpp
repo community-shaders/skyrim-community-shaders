@@ -31,6 +31,7 @@
 #include "Menu/MenuLinks.h"
 #include "Menu/MenuShortcuts.h"
 #include "Menu/PresetsPageRenderer.h"
+#include "Menu/SettingsTabRenderer.h"
 #include "Menu/ShaderCacheStatusWidget.h"
 #include "Menu/ThemeManager.h"
 #include "Presets/UnifiedPresetCatalog.h"
@@ -779,6 +780,13 @@ void HomePageRenderer::RenderFirstTimeSetupDialog()
 	ImGui::SetCursorPosY(ImGui::GetCursorPosY() - DIALOG_LINE_TIGHTEN * uiScale);
 	centerText(versionLine2);
 	ImGui::Text("%s", versionLine2);
+
+	ImGui::Spacing();
+
+	// Language first, so the rest of the dialog is read in the chosen language
+	ImGui::SetNextItemWidth(LANGUAGE_COMBO_WIDTH * uiScale);
+	centerWidth(LANGUAGE_COMBO_WIDTH * uiScale);
+	SettingsTabRenderer::RenderLanguageCombo("##SetupLanguage");
 
 	ImGui::Spacing();
 

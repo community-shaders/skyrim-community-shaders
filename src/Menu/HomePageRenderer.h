@@ -23,6 +23,7 @@ public:
 	// First-time setup dialog layout (1080p baseline, scaled by GetUIScale)
 	static constexpr float DIALOG_MIN_WIDTH = 390.0f;
 	static constexpr float DIALOG_MAX_WIDTH = 470.0f;
+	static constexpr float LANGUAGE_COMBO_WIDTH = 200.0f;
 	static constexpr float DIALOG_CORNER_ROUNDING = 6.0f;
 	static constexpr float DIALOG_LINE_TIGHTEN = 3.0f;
 
