@@ -99,6 +99,8 @@ namespace DCLF::Direct
 		kLaneCullOnly = 1u << 11,
 		// Only a focus view takes it.
 		kLaneFocusOnly = 1u << 12,
+		// A particle shader key (ProgramFamily::ParticleShader): the engine's grouped alphas, drawn after the other forward draws.
+		kLaneForwardLast = 1u << 13,
 	};
 
 	/**
