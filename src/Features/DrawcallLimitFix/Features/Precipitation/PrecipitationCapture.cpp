@@ -183,7 +183,7 @@ namespace DCLF::Features::Precipitation
 			draw.key.descriptor = state->modifiedPixelDescriptor;
 			draw.key.defineStage = Family::DefineStage::Pixel;
 
-			auto& constants = draw.latch.constants;
+			auto& constants = draw.latch->constants;
 			const auto use = Family::CaptureConstants();
 			if (!use.Valid())
 				return "the engine constants capture is not active";
@@ -192,11 +192,11 @@ namespace DCLF::Features::Precipitation
 			Family::CopyRows(use, Stage::Vertex, 0, constants.vsTechnique, kVSTechniqueRows);
 			Family::CopyRows(use, Stage::Vertex, 2, constants.vsGeometry, kVSGeometryRows);
 			Family::CopyRows(use, Stage::Pixel, 2, constants.psGeometry, kPSGeometryRows);
-			Family::CopyConstants(use, Stage::Pixel, kStrictLightSlot, draw.latch.strictLights);
+			Family::CopyConstants(use, Stage::Pixel, kStrictLightSlot, draw.latch->strictLights);
 			auto& directionalShadow = DirectionalShadow();
 			if (globals::deferred)
 				globals::deferred->GetDirectionalShadowLightData(directionalShadow);
-			std::memcpy(draw.latch.directionalShadow, &directionalShadow, Water::kDirectionalShadowBytes);
+			std::memcpy(draw.latch->directionalShadow, &directionalShadow, Water::kDirectionalShadowBytes);
 			const auto& frame = Snapshot::FrameCamera::Main().data;
 			constants.projection[0] = frame.CameraProj.m[0][0];
 			constants.projection[1] = frame.CameraProj.m[1][1];

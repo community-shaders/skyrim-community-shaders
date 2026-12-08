@@ -641,6 +641,16 @@
 			"description": "Evaluate portal batches with the diagnostic uniform instruction scan"
 		},
 		{
+			"name": "CS_DCLF_PRECIPITATION_DRAWS",
+			"key": "",
+			"type": "int",
+			"default": "32",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "the draws the precipitation client's registration holds to begin with (1 to 512); a frame with more raises it for the next revision, and guest leaves the rest of that frame to the engine. Small: the growth runs with any rain, snow or shader effect particles"
+		},
+		{
 			"name": "CS_DCLF_PROFILE",
 			"key": "",
 			"type": "bool",

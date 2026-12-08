@@ -293,14 +293,14 @@ namespace DCLF::Features::Precipitation
 			a_draw.key.descriptor = a_particle.technique;
 			a_draw.key.defineStage = Family::DefineStage::Pixel;
 
-			auto& c = a_draw.latch.constants;
+			auto& c = a_draw.latch->constants;
 			ComputeEffectParticleRows(a_particle, a_globals.scaleAdjust, a_globals.vParams, a_frame.posAdjust, a_frame.viewProj, c);
-			std::memcpy(a_draw.latch.strictLights, a_frame.strictLights.data(), a_frame.strictLights.size());
+			std::memcpy(a_draw.latch->strictLights, a_frame.strictLights.data(), a_frame.strictLights.size());
 			Deferred::DirectionalShadowLightData shadow{};
 			if (globals::deferred)
 				globals::deferred->GetDirectionalShadowLightData(shadow);
 			static_assert(sizeof(shadow) == Water::kDirectionalShadowBytes, "t98's record");
-			std::memcpy(a_draw.latch.directionalShadow, &shadow, Water::kDirectionalShadowBytes);
+			std::memcpy(a_draw.latch->directionalShadow, &shadow, Water::kDirectionalShadowBytes);
 			const auto& frame = Snapshot::FrameCamera::Main().data;
 			c.projection[0] = frame.CameraProj.m[0][0];
 			c.projection[1] = frame.CameraProj.m[1][1];

@@ -1,6 +1,7 @@
 // The precipitation family's render graph side. One client at the EngineDraws anchor draws each latched draw as its own run.
 // The client is the sun stage's first step. Each draw of a frame is a tap appended to the earlier ones, and the pass records them
-// all at execution.
+// all at execution. A frame with more draws than the registration holds raises its capacity, and the next revision registers it again
+// with room for them. Until then guest leaves the frame's later draws to the engine.
 // The client is declared at setup and registered by the next frame revision (frame revision plan, 6.19).
 
 // volk must precede every Vulkan header in this translation unit.
@@ -16,6 +17,7 @@
 #include "RenderGraph/Engine/Constants/EngineConstants.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/Frame/FrameDriver.h"
+#include "RenderGraph/Frame/Observed.h"
 #include "RenderGraph/FrameAnchors.h"
 #include "RenderGraph/FrameStaging.h"
 #include "RenderGraph/RasterProgram.h"
@@ -25,6 +27,7 @@
 #include "RenderGraph/SharedConstants.h"
 #include "Utils/Hash.h"
 #include "Utils/Logging.h"
+#include "Utils/Switches.h"
 
 #include <OpenRenderGraph/GraphHost.h>
 #include <Render/LatchBlock.h>
@@ -34,6 +37,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <cstddef>
 #include <cstring>
 #include <format>
@@ -45,7 +49,19 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 	{
 		constexpr const char* kShader = "Particle.hlsl";
 		constexpr const char* kClientId = "cs.precipitation";
-		constexpr std::uint32_t kMaxDraws = kMaxRunDraws;
+		/** @brief The capacity a registration starts with: kInitialRunDraws, or CS_DCLF_PRECIPITATION_DRAWS (1 to kMaxRunDraws). */
+		std::uint32_t InitialRunDraws()
+		{
+			static const std::uint32_t initial = [] {
+				const auto text = ::Switches::Value("CS_DCLF_PRECIPITATION_DRAWS");
+				std::uint32_t value = 0;
+				const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+				if (text.empty() || result.ec != std::errc{})
+					return kInitialRunDraws;
+				return std::clamp<std::uint32_t>(value, 1, kMaxRunDraws);
+			}();
+			return initial;
+		}
 		constexpr std::uint32_t kDrawStride = static_cast<std::uint32_t>(sizeof(DrawLatch));
 
 		/** @brief Particle.hlsl's push block (PARTICLE_ORG_RESOURCES), laid out as Water.hlsl's. */
@@ -59,11 +75,24 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 		};
 		static_assert(sizeof(ParticleBlock) == 112, "Particle.hlsl's push block is 112 bytes");
 
+		/**
+		 * @brief A registration's latch and gate, made for its capacity. Each registration owns its own, so a revision with a larger
+		 * capacity never resizes what an older recording still reads.
+		 */
+		struct Storage
+		{
+			std::uint32_t capacity = 0;  // the draws a frame's stage run holds
+			std::shared_ptr<org::LatchBlock> latch;
+			// Only this registration's commit opens the gate, so a run another client keeps draws nothing of this client's older run.
+			std::shared_ptr<::RenderGraph::RunGate> gate;
+		};
+
 		struct Client : Family::ClientState<Run>
 		{
-			std::shared_ptr<org::LatchBlock> latch;
-			// Only this client's commit opens the gate, so a run another client keeps draws nothing of this client's older run.
-			std::shared_ptr<::RenderGraph::RunGate> gate;
+			// The draws a registration holds, raised by a frame that had more. The key reads it, so a change registers again.
+			std::unique_ptr<::RenderGraph::Frame::Observed<std::uint32_t>> capacity;
+			std::uint32_t requested = 0;   // the last capacity observed
+			bool overLimitLogged = false;  // past kMaxRunDraws, logged once
 			// Null where a second target could not be imported.
 			std::array<FrameAnchors::Texture, kTargets.size()> colours;
 			FrameAnchors::Texture depth;
@@ -73,6 +102,9 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 			::RenderGraph::RunSlots<Run> runs;
 			std::shared_ptr<const Run> committed;
 			std::uint64_t committedFrame = UINT64_MAX;
+			std::uint32_t committedCapacity = 0;  // the capacity of the registration whose commit made committed
+			std::size_t frameDraws = 0;           // every draw the frame had, those past the capacity too
+			std::uint64_t refusedFull = 0;        // draws left to the engine because the frame's run was full
 		};
 
 		struct Bindings
@@ -88,14 +120,15 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 		{
 			std::shared_ptr<const Run> run;  // null when the pass records at execution: Record reads the client's run then
 			std::shared_ptr<const Client> client;
+			std::shared_ptr<const Storage> storage;
 		};
 
 		/** @brief Records a run's draws in engine order. */
 		class PrecipitationPass final : public org::TypedRenderGraphPass<PrecipitationPass, Frame, Bindings>
 		{
 		public:
-			PrecipitationPass(std::shared_ptr<Client> a_client, bool a_atExecution) :
-				client(std::move(a_client)), atExecution(a_atExecution) {}
+			PrecipitationPass(std::shared_ptr<Client> a_client, std::shared_ptr<const Storage> a_storage, bool a_atExecution) :
+				client(std::move(a_client)), storage(std::move(a_storage)), atExecution(a_atExecution) {}
 
 			Bindings Declare(org::PassBuilder& a_builder)
 			{
@@ -127,36 +160,36 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 			Frame Prepare(const Bindings& a_bindings, const org::PassPrepareContext& a_preparation) const
 			{
 				Extensions::CheckDeclaredReads(a_bindings.inputs, a_preparation, kClientId);
-				return { atExecution ? nullptr : client->Current(), client };
+				return { atExecution ? nullptr : client->Current(), client, storage };
 			}
 
 			/** @brief A run whose commits opened none of the gate entries records only the pass's barriers. */
 			static bool SkipsAtExecution(const Bindings&, const Frame& a_frame, const org::PassRecordContext& a_recording)
 			{
-				if (!a_frame.client)
+				if (!a_frame.client || !a_frame.storage)
 					return true;
 				const auto run = a_frame.run ? a_frame.run : a_frame.client->runs.Find(a_recording.Run());
 				if (!run)
 					return true;
 				for (std::uint32_t i = 0; i < run->draws.size(); ++i)
-					if (a_frame.client->gate->IsOpen(a_recording.Run(), i))
+					if (a_frame.storage->gate->IsOpen(a_recording.Run(), i))
 						return false;
 				return true;
 			}
 
 			static void Record(const Bindings& a_bindings, const Frame& a_frame, org::PassRecordContext& a_recording)
 			{
-				if (!a_frame.client)
+				if (!a_frame.client || !a_frame.storage)
 					return;
 				const auto runRef = a_frame.run ? a_frame.run : a_frame.client->runs.Find(a_recording.Run());
 				if (!runRef)
 					return;
 				const auto& run = *runRef;
-				const auto& c = *a_frame.client;
+				const auto& storage = *a_frame.storage;
 				const auto shared = SharedConstants::Index(a_recording, a_bindings.shared);
 				const auto& headers = run.headerIndices;
 				const org::RunRef latchRun = a_recording.Run();
-				for (std::uint32_t i = 0; i < run.draws.size(); ++i) {
+				for (std::uint32_t i = 0; i < run.draws.size() && i < storage.capacity; ++i) {
 					const auto& draw = run.draws[i];
 					if (!draw.program)
 						continue;
@@ -164,9 +197,9 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 					const std::uint32_t offset = i * kDrawStride;
 					ParticleBlock block{};
 					block.shared = shared;
-					block.draw = ShaderBindings::LatchOf(*c.latch, latchRun, offset);
-					block.strictLights = ShaderBindings::LatchOf(*c.latch, latchRun, offset + static_cast<std::uint32_t>(offsetof(DrawLatch, strictLights)));
-					block.directionalShadow = ShaderBindings::LatchOf(*c.latch, latchRun, offset + static_cast<std::uint32_t>(offsetof(DrawLatch, directionalShadow)));
+					block.draw = ShaderBindings::LatchOf(*storage.latch, latchRun, offset);
+					block.strictLights = ShaderBindings::LatchOf(*storage.latch, latchRun, offset + static_cast<std::uint32_t>(offsetof(DrawLatch, strictLights)));
+					block.directionalShadow = ShaderBindings::LatchOf(*storage.latch, latchRun, offset + static_cast<std::uint32_t>(offsetof(DrawLatch, directionalShadow)));
 					std::copy_n(headers.begin(), Water::kHeadersBeforeShadow, block.headers.begin());
 					std::copy(headers.begin() + Water::kHeadersBeforeShadow, headers.end(), block.lateHeaders.begin());
 
@@ -188,13 +221,14 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 												  .constants = ShaderBindings::Data(block),
 												  .debugName = "Precipitation",
 												  .stencilReference = draw.stencilRef,
-												  .indirect = &c.gate->Latch(),
-												  .indirectOffset = c.gate->Offset(i) });
+												  .indirect = &storage.gate->Latch(),
+												  .indirectOffset = storage.gate->Offset(i) });
 				}
 			}
 
 		private:
 			std::shared_ptr<Client> client;
+			std::shared_ptr<const Storage> storage;
 			bool atExecution = false;  // FrameAnchors::RecordsAtExecution at the build
 		};
 
@@ -235,21 +269,59 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 			a_inputs.AddEngine(Colour::kUNDERWATER_MASK);
 		}
 
-		/** @brief The registration of a_client. Its targets were imported at setup. */
-		bool MakeDesc(const std::shared_ptr<Client>& a_client, FrameAnchors::ClientDesc& a_desc)
+		/** @brief What a registration is made for: how many draws a frame's stage run holds. */
+		struct ClientKey
 		{
+			std::uint32_t capacity = 0;
+			bool operator==(const ClientKey&) const = default;
+		};
+
+		/** @brief The capacity that holds a_draws: the next power of two from the initial one, at most kMaxRunDraws. */
+		std::uint32_t CapacityFor(std::size_t a_draws)
+		{
+			std::uint32_t capacity = InitialRunDraws();
+			while (capacity < a_draws && capacity < kMaxRunDraws)
+				capacity *= 2;
+			return (std::min)(capacity, kMaxRunDraws);
+		}
+
+		/**
+		 * @brief Render thread. A frame had a_draws: raises the client's capacity so the next revision holds them. Past kMaxRunDraws
+		 * the rest stays the engine's (guest) or undrawn (native), logged once.
+		 */
+		void RequestCapacity(Client& a_client, std::size_t a_draws)
+		{
+			const std::uint32_t wanted = CapacityFor(a_draws);
+			if (wanted > a_client.requested) {
+				logger::info("[DCLF] precipitation: a frame had {} draws; the client's capacity grows from {} to {} with the next revision", a_draws,
+					a_client.requested, wanted);
+				a_client.requested = wanted;
+				a_client.capacity->Observe(wanted);
+			}
+			if (a_draws > kMaxRunDraws && !std::exchange(a_client.overLimitLogged, true))
+				logger::error("[DCLF] precipitation: a frame had {} draws, more than the {} a registration holds; the rest are not drawn by the graph", a_draws,
+					kMaxRunDraws);
+		}
+
+		/** @brief The registration of a_client for a_key. Its targets were imported at setup. */
+		bool MakeDesc(const std::shared_ptr<Client>& a_client, const ClientKey& a_key, FrameAnchors::ClientDesc& a_desc)
+		{
+			auto storage = std::make_shared<Storage>();
+			storage->capacity = a_key.capacity;
+			storage->latch = std::make_shared<org::LatchBlock>(std::string(kClientId) + ".latch", a_key.capacity * kDrawStride);
+			storage->gate = ::RenderGraph::RunGate::Create(std::string(kClientId) + ".gate", a_key.capacity);
 			a_desc.id = kClientId;
 			a_desc.sharedConstants = true;
-			a_desc.gates = { a_client->gate };
+			a_desc.gates = { storage->gate };
 			a_desc.passes.push_back({ .name = std::string(kClientId) + ".draws",
 				.anchor = FrameAnchors::Anchor::EngineDraws,
 				.order = 3,
 				.kind = FrameAnchors::PassKind::Render,
-				.make = [client = a_client]() -> std::shared_ptr<org::RenderPass> {
-					return std::make_shared<PrecipitationPass>(client, FrameAnchors::RecordsAtExecution(FrameAnchors::Anchor::EngineDraws));
+				.make = [client = a_client, storage]() -> std::shared_ptr<org::RenderPass> {
+					return std::make_shared<PrecipitationPass>(client, storage, FrameAnchors::RecordsAtExecution(FrameAnchors::Anchor::EngineDraws));
 				},
 				.atExecution = true });
-			a_desc.commit = [client = a_client](const FrameAnchors::Point&) {
+			a_desc.commit = [client = a_client, storage](const FrameAnchors::Point&) {
 				const auto run = client->Current();
 				auto* host = RenderGraphRuntime::Get().Host();
 				if (!host)
@@ -257,33 +329,55 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 				const org::RunRef latchRun = host->CurrentRun();
 				// Each draw is a run, so a later draw this frame follows the ones committed before, and the pass records them all.
 				const auto frame = ::RenderGraph::Frame::Driver::Current().frame;
+				const std::uint32_t capacity = storage->capacity;
 				std::uint32_t first = 0;
+				std::uint32_t count = run ? static_cast<std::uint32_t>(run->draws.size()) : 0u;
 				if (run && FrameAnchors::TapInstance() > 0 && client->committedFrame == frame && client->committed) {
 					const auto& earlier = *client->committed;
-					if (earlier.headerIndices != run->headerIndices || earlier.draws.size() + run->draws.size() > kMaxDraws) {
-						logger::error("[DCLF] precipitation: a draw in one stage run {}; it draws nothing",
-							earlier.headerIndices != run->headerIndices ? "reads other headers than the frame's earlier ones" : "is past the draws a run holds");
+					if (earlier.headerIndices != run->headerIndices) {
+						logger::error("[DCLF] precipitation: a draw in one stage run reads other headers than the frame's earlier ones; it draws nothing");
 						return;
 					}
+					// Every draw the frame had counts toward the next capacity, those that do not fit too.
+					client->frameDraws += run->draws.size();
+					RequestCapacity(*client, client->frameDraws);
+					// The draws that fit this registration draw now; the rest wait for the revision that holds them.
+					first = static_cast<std::uint32_t>(earlier.draws.size());
+					count = (std::min)(count, capacity > first ? capacity - first : 0u);
+					if (count == 0)
+						return;
 					auto merged = std::make_shared<Run>();
 					merged->headerIndices = run->headerIndices;
 					merged->revision = run->revision;
-					merged->draws = earlier.draws;
-					merged->draws.insert(merged->draws.end(), run->draws.begin(), run->draws.end());
-					first = static_cast<std::uint32_t>(earlier.draws.size());
+					merged->draws.reserve(first + count);
+					merged->draws.assign(earlier.draws.begin(), earlier.draws.end());
+					merged->draws.insert(merged->draws.end(), run->draws.begin(), run->draws.begin() + count);
 					client->committed = merged;
 				} else {
-					client->committed = run;
+					client->frameDraws = count;
+					// Native submits the frame's effect particles as one run, which can hold more than the registration.
+					if (count > capacity) {
+						RequestCapacity(*client, count);
+						auto fitted = std::make_shared<Run>();
+						fitted->headerIndices = run->headerIndices;
+						fitted->revision = run->revision;
+						fitted->draws.assign(run->draws.begin(), run->draws.begin() + capacity);
+						count = capacity;
+						client->committed = fitted;
+					} else {
+						client->committed = run;
+					}
 				}
 				client->committedFrame = frame;
+				client->committedCapacity = capacity;
 				client->runs.Store(latchRun, client->committed);
 				if (!run)
 					return;
-				for (std::uint32_t i = 0; i < run->draws.size(); ++i) {
+				for (std::uint32_t i = 0; i < count; ++i) {
 					const auto& draw = run->draws[i];
-					client->latch->WriteValue(latchRun, (first + i) * kDrawStride, draw.latch);
+					storage->latch->WriteValue(latchRun, (first + i) * kDrawStride, *draw.latch);
 					if (draw.program)
-						client->gate->OpenDraw(first + i, draw.indexCount, 1);
+						storage->gate->OpenDraw(first + i, draw.indexCount, 1);
 				}
 			};
 			a_desc.repeats = true;
@@ -318,8 +412,9 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 		}
 		auto client = std::make_shared<Client>();
 		client->id = kClientId;
-		client->latch = std::make_shared<org::LatchBlock>(std::string(kClientId) + ".latch", kMaxDraws * kDrawStride);
-		client->gate = ::RenderGraph::RunGate::Create(std::string(kClientId) + ".gate", kMaxDraws);
+		client->capacity = std::make_unique<::RenderGraph::Frame::Observed<std::uint32_t>>(std::string("DCLF.") + kClientId + ".capacity");
+		client->requested = InitialRunDraws();
+		client->capacity->Observe(client->requested);
 		for (std::size_t i = 0; i < kTargets.size(); ++i) {
 			client->colours[i] = FrameAnchors::EngineTexture(FrameAnchors::Colour(static_cast<std::uint32_t>(kTargets[i])));
 			if (!client->colours[i] && i == 0) {
@@ -334,17 +429,33 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 		}
 		ListInputs(client->inputs);
 		namespace RF = ::RenderGraph::Frame;
-		// The targets are the engine's, made once with its other targets, and imported above. Nothing changes the registration.
-		state.clients.Declare<Family::NoKey>(
-			0, client, RF::DependsOn(), [](const RF::Inputs&) -> std::optional<Family::NoKey> { return Family::NoKey{}; },
-			[client](const Family::NoKey&, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_desc); }, "the precipitation stays the engine's");
+		// The targets are the engine's, made once with its other targets, and imported above. Only the capacity registers it again.
+		state.clients.Declare<ClientKey>(
+			0, client, RF::DependsOn(client->capacity->Var()),
+			[client](const RF::Inputs& a_in) -> std::optional<ClientKey> {
+				const auto* capacity = client->capacity->Get(a_in);
+				return ClientKey{ capacity ? *capacity : InitialRunDraws() };
+			},
+			[client](const ClientKey& a_key, FrameAnchors::ClientDesc& a_desc) { return MakeDesc(client, a_key, a_desc); }, "the precipitation stays the engine's");
 		return true;
 	}
 
 	bool CanTake()
 	{
 		// Until a revision registers the client, the engine draws the batch.
-		return GetState().clients.CanTake(0, static_cast<std::uint32_t>(::RenderGraph::Frame::SegmentId::Sun));
+		auto& state = GetState();
+		if (!state.clients.CanTake(0, static_cast<std::uint32_t>(::RenderGraph::Frame::SegmentId::Sun)))
+			return false;
+		// A frame whose run is full leaves the rest to the engine, and counts them toward the next registration's capacity.
+		auto& client = *state.clients.At(0);
+		if (client.committed && client.committedFrame == ::RenderGraph::Frame::Driver::Current().frame &&
+			client.committed->draws.size() >= client.committedCapacity) {
+			++client.frameDraws;
+			++client.refusedFull;
+			RequestCapacity(client, client.frameDraws);
+			return false;
+		}
+		return true;
 	}
 
 	Family::InputResult ReadPublished(std::string_view a_id, std::uint32_t& a_index)
@@ -373,7 +484,9 @@ namespace DCLF::Features::Precipitation::PrecipitationDraws
 		const auto& state = GetState();
 		if (!Enabled())
 			return "off (not graph mode)";
-		return fmt::format("{} runs ({} drawn), {} draws, {} programs", state.clients.Runs(), state.clients.Executed(), state.clients.Draws(), state.programs.Built());
+		const auto& client = state.clients.At(0);
+		return fmt::format("{} runs ({} drawn), {} draws, {} programs, capacity {}, {} left to the engine by a full run", state.clients.Runs(), state.clients.Executed(),
+			state.clients.Draws(), state.programs.Built(), client ? client->requested : 0u, client ? client->refusedFull : 0u);
 	}
 }
 
