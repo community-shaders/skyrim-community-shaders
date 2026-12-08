@@ -3772,3 +3772,21 @@ pushes until the user is back.
      and Effect stages run at most 64 passes, then use the lane's own instance. Grass counts are reset by the depth
      commit's upload and appends stop at the bucket's capacity. Pulled material texture and sampler indices are
      `NonUniformResourceIndex`; device refs stay assumed uniform on D3D12.
+471. **Rows and palette blocks have owner generations.** Every slot occupancy and placed palette block takes a generation
+     from `SceneTables::ownerSerial`; plans carry the slots and blocks released since the last plan, and items carry their
+     generations. FrameValues continues a row or block only for the same geometry and generation after a good last sample
+     with no leave since. A new owner starts from an explicit reset: previous equals current, the row is staged even when
+     equal, its blend entries are erased (by overlap for blocks), and a block with no good first sample is zeroed. Releases
+     and a first-person item's leave retire its blend entries. Focus-only shadow casters record (mayRecord), placements
+     seeded before the world update read as `Pending` until a write hook takes them, a palette with a null bone is not
+     published, and written items a move key names are sampled again (the written index).
+472. **A replaced skin keeps following its record; the writer index compares every plan.** Holding an unplanned skin's
+     last rows froze armor in place while the body moved, so the record's palette is taken when its row count fits the
+     block (counted in the frame values line). The publish merged a geometry's index targets by sort order, and a skin
+     material slot's target (no plan) made about 9 skins a frame look replaced for good; a target with a plan now wins the
+     merge, a second differing plan is kept, and either one plans the skin.
+473. **Material bindings switch a whole material at once.** A resolved material waiting on any new view keeps its full
+     previous binding, with the answers so far held, until every view is answered; a pending answer asks again. A
+     registry entry replaced by a synchronous import is superseded. Shadow material slots follow their diffuse and hold
+     its view. Textures captured with no renderer view are watched, and `BSShaderResourceManager::LoadTexture` (vtable
+     0xd0) pushes their view to the held captures.
