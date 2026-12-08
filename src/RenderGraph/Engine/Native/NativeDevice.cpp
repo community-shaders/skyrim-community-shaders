@@ -302,6 +302,8 @@ namespace RenderGraph::Engine::Native
 				options.debug = Switches::On("CS_ORG_NATIVE_VALIDATION");
 				// Crash markers (DRED) follow DXVK's hang mode.
 				options.crashMarkers = Switches::Equals("DXVK_DEBUG", "hang");
+				// Pass names for RGP through AMD's driver extension. The AMD GPU capture's profile mode sets the switch.
+				options.debugLabels = Switches::On("CS_ORG_NATIVE_DEBUG_LABELS");
 				options.framesInFlight = RenderGraphRuntime::kGameFramesInFlight;
 				DXGI_ADAPTER_DESC adapter{};
 				if (a_adapter && SUCCEEDED(a_adapter->GetDesc(&adapter)))

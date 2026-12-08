@@ -142,7 +142,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_ORG_MISMATCH_FATAL", .key = "org.mismatch_fatal", .description = "0: a frame anchor mismatch is not fatal (it is in every build but the Release profile)" },
 			{ .name = "CS_ORG_NATIVE", .key = "org.native", .type = Bool, .defaultValue = "0", .description = "true: native mode, no DXVK; BasicRHI's device and ORG present (render-graph.md, \"Native mode\")" },
 			{ .name = "CS_ORG_NATIVE_BACKEND", .key = "org.backend", .type = Enum, .defaultValue = "vulkan", .choices = "vulkan|d3d12", .description = "native mode's backend; d3d12 needs org.native" },
-			{ .name = "CS_ORG_NATIVE_DEBUG_LABELS", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: native Vulkan: debug labels and object names without the validation layer, for profilers (RGP, Nsight); the AMD GPU capture's profile mode sets it" },
+			{ .name = "CS_ORG_NATIVE_DEBUG_LABELS", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: native mode: debug labels and object names without the validation layer, for profilers (RGP, Nsight); on D3D12 also AMD's marker extension; the AMD GPU capture's profile mode sets it" },
 			{ .name = "CS_ORG_NATIVE_SYNC_PRESENT", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: native: each present waits for the GPU to go idle, which tells a cross-frame memory reuse race from a GPU ordering bug" },
 			{ .name = "CS_ORG_NATIVE_VALIDATION", .key = "org.validation", .type = Bool, .defaultValue = "0", .description = "true: BasicRHI's API validation in native mode (Vulkan layers or the D3D12 debug layer)" },
 			{ .name = "CS_ORG_OCCLUSION_QUERY_LOG", .type = Bool, .defaultValue = "0" },

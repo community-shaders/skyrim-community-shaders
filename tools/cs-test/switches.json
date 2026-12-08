@@ -1481,7 +1481,7 @@
 			"choices": [],
 			"kind": "diagnostic",
 			"family": "org",
-			"description": "1: native Vulkan: debug labels and object names without the validation layer, for profilers (RGP, Nsight); the AMD GPU capture's profile mode sets it"
+			"description": "1: native mode: debug labels and object names without the validation layer, for profilers (RGP, Nsight); on D3D12 also AMD's marker extension; the AMD GPU capture's profile mode sets it"
 		},
 		{
 			"name": "CS_ORG_NATIVE_SYNC_PRESENT",

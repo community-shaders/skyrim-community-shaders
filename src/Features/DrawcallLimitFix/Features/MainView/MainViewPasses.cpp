@@ -309,9 +309,21 @@ namespace DCLF::Draws
 			const auto sequences = a_pass.sequences;
 			auto* stats = a_pass.stats;
 			const std::uint32_t statsSlot = a_pass.statsSlot;
-			// The recording's own sub-range timestamps need no Vulkan command buffer, so D3D12 records them too.
-			auto subRange = [&](const char* a_name) { return GpuCounters::PushCommandBufferRange(a_nvCommands, a_name); };
-			auto endSubRange = [&](bool a_pushed) { GpuCounters::PopCommandBufferRange(a_nvCommands, a_pushed); };
+			// The recording's own sub-range timestamps need no Vulkan command buffer, so D3D12 records them too. Each range is also a
+			// debug label, so a profiler that reads labels (RGP, Nsight) names the colour pass's parts and each draw family. The
+			// label costs nothing when labels are off.
+			const bool labels = commands.SupportsDebugLabels();
+			auto subRange = [&](const char* a_name) {
+				static constexpr float kMint[4] = { 0.1f, 0.74f, 0.61f, 1.0f };
+				if (labels)
+					commands.vt->beginDebugLabel(&commands, kMint, a_name);
+				return GpuCounters::PushCommandBufferRange(a_nvCommands, a_name);
+			};
+			auto endSubRange = [&](bool a_pushed) {
+				GpuCounters::PopCommandBufferRange(a_nvCommands, a_pushed);
+				if (labels)
+					commands.vt->endDebugLabel(&commands);
+			};
 			auto plainDraws = [&](auto&& a_buckets) {
 				commands.BindLayout(frame.indirect.zLayout);
 				commands.PushConstants(rhi::ShaderStage::AllGraphics, 0, kFramePushBinding, 0, kFramePushWords, a_prepared.framePushWords.data());

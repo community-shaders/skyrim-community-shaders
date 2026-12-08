@@ -18,6 +18,8 @@ namespace RenderGraph::Engine
 		bool debug = false;
 		// DRED breadcrumbs and page-fault reports, logged on device removal.
 		bool crashMarkers = false;
+		// Debug labels also go to AMD's driver extension, where RGP reads pass names.
+		bool debugLabels = false;
 		std::uint32_t framesInFlight = 3;
 		// The adapter's LUID as one 64-bit pattern. 0 lets BasicRHI choose.
 		std::uint64_t adapterLuid = 0;

@@ -775,6 +775,10 @@ namespace DCLF::Capture::Radeon
 
 	void DrawControls()
 	{
+		// Players without an AMD card never see it, unless it is already on, so it can be turned off.
+		static const Vendor vendor = DisplayVendor();
+		if (vendor == Vendor::Other && g_selected == Mode::Off && g_session == Mode::Off)
+			return;
 		const std::array<const char*, static_cast<std::size_t>(Mode::Count)> labels = {
 			T(TKEY("mode_off"), "Off"),
 			T(TKEY("mode_profile"), "Profile (RGP)"),
@@ -794,7 +798,8 @@ namespace DCLF::Capture::Radeon
 			ImGui::TextUnformatted(T(TKEY("tooltip"),
 				"Runs AMD's Radeon Developer Panel tool beside the game, for AMD graphics cards only, and adds its file to the diagnostic "
 				"capture. Applies at the next launch.\n"
-				"Profile: an RGP profile of one frame in the middle of the capture. The game stops for a moment while it is taken.\n"
+				"Profile: an RGP profile of one frame in the middle of the capture, with each pass named. The game stops for a moment while "
+				"it is taken, and the zip grows by about 100 MB.\n"
 				"Memory trace: an RMV trace of every GPU allocation since the game started, written at the capture's end. It can be "
 				"hundreds of MB.\n"
 				"Crash dump: an RGD dump and its summaries when the GPU crashes or hangs. The GPU runs somewhat slower with it on."));
