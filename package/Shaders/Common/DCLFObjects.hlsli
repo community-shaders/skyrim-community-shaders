@@ -32,6 +32,8 @@ struct DCLFObjectRecord
 	uint DCLFLodFades;
 	// Tree animation (technique 12). Per object: under DCLF_BINDLESS the PerGeometry buffer is one
 	// block for the whole pipeline, and a tree's wind amplitude and clock are its own.
+	// The record's own words here carry table families' references instead: xy a water object's row (Water.hlsl), z an object
+	// LOD tree shape's block in the tree LOD wind buffer (DCLFTreeLodWindStartOf).
 	float4 DCLFTreeParams;
 	float4 DCLFWindTimers;  // xy used; zw the tree slot and its listing's generation (DCLFTreeWind)
 	// Skinning: this object's bone palette rows in DCLFPalettes (three float4 rows a bone, current palette
@@ -339,6 +341,13 @@ bool DCLFTreeWindEntry(uint a_object, out uint a_entry)
 	const uint slot = asuint(joined.z);
 	a_entry = slot == kDCLFNodelessTree ? 0u : slot + 1u;
 	return asuint(joined.w) != 0u && asuint(DCLFTreeWind[a_entry * 3u + 2u].x) == asuint(joined.w);
+}
+
+// Tree Wind's object LOD tree shapes (Features/TreeWind/TreeLodWind.cpp, kLodRecordWord): the record's word 6 is the shape's header
+// row in the tree LOD wind buffer (Lighting.hlsl, DCLFTreeLodWind at t99), 0 for every other object.
+uint DCLFTreeLodWindStartOf(uint a_object)
+{
+	return asuint(DCLFObjects[a_object].DCLFTreeParams.z);
 }
 
 float4 DCLFTreeParamsOf(uint a_object)

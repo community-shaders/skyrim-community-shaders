@@ -440,11 +440,45 @@ float2 GetTreeShiftVector(float4 position, float4 color)
 }
 #	endif  // TREE_ANIM
 
-// Tree Wind binds its wind block and vertex data only for the engine's draws, so Drawcall Limit Fix's and ORG's draws build without it.
+// Tree Wind binds its wind block (b3) and vertex data (t120) only for the engine's draws. Drawcall Limit Fix's draws read both from
+// the tree LOD wind buffer at t99 instead (Features/TreeWind/TreeLodWind.cpp), for the objects whose record names a block there.
+// ORG's own Lighting build has neither.
 #	if defined(TREE_WIND) && defined(VC) && !defined(TREE_ANIM) && !defined(LOD) && !defined(LODLANDSCAPE) && !defined(LANDSCAPE) && !defined(SKINNED) && !defined(EYE) && \
-		!defined(DCLF_PULLED) && !defined(DCLF_PULLED_VERTICES) && !defined(LIGHTING_ORG)
+		!defined(LIGHTING_ORG)
 #		define TREE_WIND_VS
+#		if defined(DCLF_PULLED) || defined(DCLF_PULLED_VERTICES)
+#			define TREE_WIND_ROWS
+// The tree LOD wind buffer: the frame's TreeWindCB in rows 0-4, latched by the depth commit, so the Z-prepass and the colour pass
+// read the same frame's wind. Then one block per object LOD tree shape: a header row whose x is the shape's vertex count once its
+// bend data is in (0 before, and the shape stays still), then the bend data, two vertices a row, four halves each (TreeShapes.h).
+StructuredBuffer<uint4> DCLFTreeLodWind : register(t99);
+// The drawn shape's header row (the object record's word 6), and the vertex's index in its geometry. Set before the wind is read.
+static uint DCLFTreeLodStart;
+static uint DCLFVertexIndex;
+float4 DCLFTreeLodBendData(uint a_vertex)
+{
+	const uint4 row = DCLFTreeLodWind[DCLFTreeLodStart + 1 + (a_vertex >> 1)];
+	const uint2 halves = (a_vertex & 1) ? row.zw : row.xy;
+	return float4(f16tof32(halves.x), f16tof32(halves.x >> 16), f16tof32(halves.y), f16tof32(halves.y >> 16));
+}
+#			define TREE_WIND_VERTEX_DATA(a_vertex) DCLFTreeLodBendData(a_vertex)
+#		endif
 #		include "TreeWind/TreeWind.hlsli"
+#		if defined(TREE_WIND_ROWS)
+// Whether a_vertex of a_object sways: the object is a tree shape whose bend data is in, and the wind is on. Fills the wind block first.
+bool DCLFTreeLodWindOf(uint a_object, uint a_vertex)
+{
+	DCLFTreeLodStart = DCLFTreeLodWindStartOf(a_object);
+	if (DCLFTreeLodStart == 0)
+		return false;
+	TreeWind::Wind = asfloat(DCLFTreeLodWind[0]);
+	TreeWind::Params = asfloat(DCLFTreeLodWind[1]);
+	TreeWind::Shape = asfloat(DCLFTreeLodWind[2]);
+	TreeWind::Detail = asfloat(DCLFTreeLodWind[3]);
+	TreeWind::Gusts = asfloat(DCLFTreeLodWind[4]);
+	return TreeWind::IsEnabled() && a_vertex < DCLFTreeLodWind[DCLFTreeLodStart].x;
+}
+#		endif
 #	endif
 
 #	if defined(DCLF_PULLED) || defined(DCLF_PULLED_VERTICES) || defined(LIGHTING_ORG)
@@ -480,8 +514,13 @@ VS_OUTPUT main(VS_INPUT input)
 #	endif
 
 #	if defined(TREE_WIND_VS)
+#		if defined(TREE_WIND_ROWS)
+	const uint vertexID = DCLFVertexIndex;
+	if (DCLFTreeLodWindOf(DCLFObjectIndex, vertexID)) {
+#		else
 	if (TreeWind::IsEnabled()) {
-		float nearScale = TreeWind::GetNearScale(World, input.Position.xyz);
+#		endif
+		precise float nearScale = TreeWind::GetNearScale(World, input.Position.xyz);
 		inputPosition.xy += TreeWind::GetOffset(input.Position.xyz, TreeWind::Wind.x, vertexID, nearScale);
 		previousInputPosition.xy += TreeWind::GetOffset(input.Position.xyz, TreeWind::Wind.y, vertexID, nearScale);
 	}
@@ -708,6 +747,9 @@ VS_OUTPUT DCLFPulledVertex(uint index, uint a_instance)
 	const VS_INPUT input = DCLFPulledInput(index, first, second);
 
 	DCLFVertexObjectStatics();
+#		if defined(TREE_WIND_ROWS)
+	DCLFVertexIndex = index;
+#		endif
 	VS_OUTPUT vsout = DCLFShade(input);
 	// T7c1: Terrain Blending's depth offset (Utility.hlsl, OFFSET_DEPTH) for a near terrain block's draw into the main depth, pushed per
 	// call in the word a shadow view's vertex layout takes (DrawPipelines.h, kZDrawPushOffsetDepth): 0 for every other Z-prepass call.
@@ -760,6 +802,9 @@ VS_OUTPUT main(uint index : SV_VertexID)
 	first.stride = DCLFVertexStride;
 	second.address = DCLFStreamBuffer.xy;
 	second.stride = DCLFStreamStride;
+#		if defined(TREE_WIND_ROWS)
+	DCLFVertexIndex = index;
+#		endif
 	return DCLFShade(DCLFPulledInput(index, first, second));
 }
 #	elif defined(LIGHTING_ORG)

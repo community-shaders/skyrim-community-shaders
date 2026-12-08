@@ -3,11 +3,12 @@
 
 // Wind sway for tree LOD. The Tree Wind feature binds the wind buffer for every Lighting and Utility
 // draw, with Params.z set only while it draws a DynDOLOD tree LOD shape, and for every standard tree LOD
-// (DistantTree) draw.
+// (DistantTree) draw. Drawcall Limit Fix's draws define TREE_WIND_ROWS and fill the block themselves; its
+// Lighting draws also define TREE_WIND_VERTEX_DATA, which reads an object LOD tree shape's bend data.
 namespace TreeWind
 {
 #if defined(TREE_WIND_ROWS)
-	// Drawcall Limit Fix binds no b3: its draws fill these from their draw row before any use.
+	// Drawcall Limit Fix binds no b3: its draws fill these from their draw row or the tree LOD wind buffer before any use.
 	static float4 Wind;
 	static float4 Params;
 	static float4 Shape;
@@ -50,29 +51,33 @@ namespace TreeWind
 	}
 
 	// Gentler sway in the LOD band next to the loaded trees, full sway from the ramp end outwards
+	// precise: Drawcall Limit Fix's depth and colour builds must compute the same scale to the bit
 	float GetNearScale(float3x4 world, float3 positionMS)
 	{
 		precise float3 positionWS = mul(world, float4(positionMS, 1.0));
 		precise float dist = length(positionWS);
-		return lerp(Detail.z, 1.0, saturate((dist - Params.y) / max(Detail.w - Params.y, 1.0)));
+		precise float result = lerp(Detail.z, 1.0, saturate((dist - Params.y) / max(Detail.w - Params.y, 1.0)));
+		return result;
 	}
 
 #if defined(TREE_WIND_VERTEX_DATA)
+	// precise throughout: Drawcall Limit Fix's depth and colour builds must compute the same offset to the bit
 	float2 GetOffset(float3 positionMS, float phase, uint vertexID, float nearScale)
 	{
-		float4 data = TREE_WIND_VERTEX_DATA(vertexID);
-		float bend = Shape.y > 0.5 ? pow(saturate(data.x), max(Shape.x, 0.05)) : 1.0;
-		float scale = bend * data.z * nearScale;
-		float2 offset = Sway(positionMS, phase + data.y * Shape.w) * scale;
+		precise float4 data = TREE_WIND_VERTEX_DATA(vertexID);
+		precise float bend = Shape.y > 0.5 ? pow(saturate(data.x), max(Shape.x, 0.05)) : 1.0;
+		precise float scale = bend * data.z * nearScale;
+		precise float2 offset = Sway(positionMS, phase + data.y * Shape.w) * scale;
 
 		// A rare, short, strong gust per tree
-		float gustPulse = pow(saturate(sin(phase * 0.23 + data.y * 37.0 + dot(positionMS.xy, float2(0.00031, 0.00027)))), max(Gusts.y, 1.0));
+		precise float gustPulse = pow(saturate(sin(phase * 0.23 + data.y * 37.0 + dot(positionMS.xy, float2(0.00031, 0.00027)))), max(Gusts.y, 1.0));
 		offset *= 1.0 + Gusts.x * gustPulse;
 
 		// Branch-tip flutter on a share of the trees, with its own fast timing per vertex
-		float h = frac(vertexID * 0.61803399) * 6.2831853;
-		float flutter = (frac(data.y * 7.31) < Detail.x) ? sin(phase * Detail.y + h) * Params.x * Shape.z * saturate(data.w) * scale : 0.0;
-		return offset + float2(sin(h), cos(h)) * flutter;
+		precise float h = frac(vertexID * 0.61803399) * 6.2831853;
+		precise float flutter = (frac(data.y * 7.31) < Detail.x) ? sin(phase * Detail.y + h) * Params.x * Shape.z * saturate(data.w) * scale : 0.0;
+		precise float2 result = offset + float2(sin(h), cos(h)) * flutter;
+		return result;
 	}
 #endif
 
