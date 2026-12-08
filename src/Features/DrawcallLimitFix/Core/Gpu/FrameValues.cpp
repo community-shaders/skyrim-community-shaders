@@ -2122,8 +2122,8 @@ namespace DCLF
 			for (const auto& item : (*it)->written)
 				ListItem(item, true, false, slots, blocks, items);
 		// The plans' written items join the written index, oldest first so a slot holds its newest item.
-		for (const auto* plan : a_job.written)
-			for (const auto& item : plan->written)
+		for (const auto* writtenPlan : a_job.written)
+			for (const auto& item : writtenPlan->written)
 				IndexWritten(item);
 		// Written items a move key named: sampled again, and settled as written items are. A geometry that became a mover is sampled
 		// as one.
@@ -2426,7 +2426,7 @@ namespace DCLF
 		auto& out = a_out.out;
 		auto& paletteOut = a_out.paletteOut;
 		std::vector<std::pair<std::uint32_t, std::uint32_t>> paletteRuns;
-		Changed unsampled;
+		Changed unsampledChange;
 		for (const auto& sample : a_job.rootViewSamples) {
 			if (sample.slot >= out.size())
 				continue;
@@ -2480,10 +2480,10 @@ namespace DCLF
 				Plan::Item item;
 				item.boneOffset = sample.boneOffset;
 				item.boneRows = sample.boneRows;
-				unsampled.Clear();
-				written = UnsampledPalette(item, block.own, a_out, unsampled);
+				unsampledChange.Clear();
+				written = UnsampledPalette(item, block.own, a_out, unsampledChange);
 				blockOwners[sample.boneOffset].continues = false;
-				sampledBlocks.insert(sampledBlocks.end(), unsampled.blocks.begin(), unsampled.blocks.end());
+				sampledBlocks.insert(sampledBlocks.end(), unsampledChange.blocks.begin(), unsampledChange.blocks.end());
 			} else {
 				// A new owner's first palette has no motion either.
 				const auto* previous = block.continued ? sample.previous.data() : sample.current.data();
