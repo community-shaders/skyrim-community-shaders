@@ -3860,7 +3860,7 @@ pushes until the user is back.
      growth up to a ceiling. The effect-particle glows (`BSParticleShaderGeometry`) leave the precipitation family's
      per-registration latch for the main scene's forward sort; rain and snow stay on that client, which grows without a
      ceiling. A glow's palette block is sized from its allocation, and a grown allocation draws the old quads until the
-     bigger block is published: nothing is truncated. In progress on `feat/particle-shader`.
+     bigger block is published: nothing is truncated. Done in 485.
 484. **Frame values own no growable data** (user; fvgrowth, `38b2e1ae12`). Every growable row set, the built-in ones and
      the registered `Api::FrameRowSet`s (renamed from `FrameValuePool`), is a scene-set buffer sized by `require` /
      `postRows` and grown by the async growth batch. One version per buffer is written in place each frame by
@@ -3869,3 +3869,14 @@ pushes until the user is back.
      adopted version wait for the next revision. The water frame row is written per run through the depth commit's latched
      uploads. Late-pose twins always exist. The moved buffers follow `CS_DCLF_SHRINK`. Removed: the leased pools,
      `FitCapacity`/`kPoolGrowth` on this path, the overflow pools and `CS_DCLF_SCENE_COPIES`.
+485. **Effect-particle glows draw in the main scene** (user 483; leads pshader 1-3, merged `0e51ad4155`).
+     `BSParticleShaderGeometry` (type 11) is the `ParticleShader` object class under the effect root (AE 400800, SE 514640):
+     a writer thunk on its vtable slot 0x2C snapshots quads and property values, a palette rows class carries them, the
+     material port snapshots the property itself (`MaterialPortRules::propertySnapshot`, released through the engine lane),
+     and the `ParticleShader` program family draws them with `Particle.hlsl`'s DCLF build last in the forward sort, as the
+     engine's grouped alphas do. Each block's quad pattern is its own 16-bit index buffer; the engine's quad writer stops at
+     0x3FFF quads, which one pattern holds (a static assert). The old path (`EffectParticles.cpp`, the precipitation detour
+     and latch) and `CS_DCLF_PARTICLE_SHADER` are gone; the precipitation run doubles with no maximum. The vertex
+     frame-record range starts at t99 (the t99 tree-LOD read had left about 12,000 objects waiting on pipelines that never
+     built), and prebuild skips manifest keys a family no longer builds. A glow's first use builds its pipeline on demand
+     and shows late once (dclf-open-defects.md).
