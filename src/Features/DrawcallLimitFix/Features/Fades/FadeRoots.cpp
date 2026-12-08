@@ -254,6 +254,9 @@ namespace DCLF::Scene
 				return;
 			family.NoteWrite();
 			UnlistFadeRoot(a_context, a_slot);
+			// The slot's root changes here, to another root or to none. The main and shadow inputs keep the root's row, so they are
+			// taken again; the table diff has no fade root column.
+			a_context.tables.NoteChange(a_slot, kChangeBindings);
 			if (!node)
 				return;
 			auto [it, inserted] = roots.fadeRootIndex.try_emplace(node, 0u);
@@ -262,8 +265,6 @@ namespace DCLF::Scene
 			++roots.fadeRootRefs[it->second];
 			a_context.State<FadeRootState>().members.Add(it->second, a_slot);
 			family.objectRow[a_slot] = it->second;
-			// Shadow inputs read the slot's root.
-			a_context.tables.NoteChange(a_slot, kChangeBindings);
 		}
 
 		void MarkFadeRootOwned(const LiveRoots& a_live, const void* a_node, bool a_owned, bool a_standIn)
