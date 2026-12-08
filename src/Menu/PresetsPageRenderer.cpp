@@ -152,6 +152,8 @@ namespace
 			ImGui::SetKeyboardFocusHere();
 		ImGui::SetNextItemWidth(-FLT_MIN);
 		const bool entered = ImGui::InputText("##DuplicateName", &duplicateName, ImGuiInputTextFlags_EnterReturnsTrue);
+		if ((ImGui::IsItemActive() || ImGui::IsItemDeactivated()) && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+			globals::menu->ConsumeEscape();
 
 		const auto newId = Util::FileHelpers::SanitizeFileName(duplicateName);
 		const bool hidden = Util::PathHelpers::IsHiddenLibraryEntry(std::string_view(newId));
