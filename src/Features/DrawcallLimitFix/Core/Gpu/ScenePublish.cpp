@@ -10,8 +10,10 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/AlwaysRender.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneWriter.h"
+#include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/CullInputs.h"
 #include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
 #include "Globals.h"
 #include "RenderGraph/Async/Lanes.h"
@@ -361,7 +363,16 @@ namespace DCLF::ScenePublish
 
 		constexpr std::uint32_t kNotFound = 0xFFFFFFFEu;
 
-		/** @brief A watched geometry's place in the scene: what its forward sort needs. */
+		/** @brief A portal gate on a structure's chain (GateNode), by its place in the chain. */
+		struct GateAt
+		{
+			std::uint16_t at = 0;  // its index in Structure::chain
+			GateNode::Kind kind = GateNode::Kind::Room;
+			std::uint8_t cullingMode = 0;
+			bool shape = false;
+		};
+
+		/** @brief A watched geometry's place in the scene: what its forward sort and the portal culls (GateFactsOf) need. */
 		struct Structure
 		{
 			RE::NiPointer<RE::BSGeometry> geometry;  // held: an edit's walk reads it
@@ -370,6 +381,7 @@ namespace DCLF::ScenePublish
 			// The BSFadeNodes on its chain with its ordinal under each: its property's fade node sorts it when no ordered node does.
 			std::vector<std::pair<const void*, std::uint32_t>> fadeNodes;
 			std::vector<const void*> chain;   // its parents, nearest first
+			std::vector<GateAt> gates;        // the rooms, portal shared nodes and multibound nodes in chain, nearest first
 			std::vector<const void*> owners;  // the references on its chain, its own included, nearest first (keys)
 			RE::FormType ownerType = RE::FormType::None;  // the nearest reference's form type
 			RE::FormID ownerID = 0;                       // and its form ID
@@ -615,6 +627,8 @@ namespace DCLF::ScenePublish
 			// Free and observe: records seeded at in-world attaches, subtrees leaving the world, rows composed at their sample from them.
 			std::atomic<std::uint64_t> worldAttaches{ 0 }, worldGeometries{ 0 }, worldNs{ 0 }, worldMaxNs{ 0 }, worldLeaves{ 0 }, worldLeft{ 0 };
 			std::atomic<std::uint64_t> placementReads{ 0 };
+			// GateFactsOf answers: a geometry's own structure, or a node's from a geometry under it.
+			std::atomic<std::uint64_t> gateGeometries{ 0 }, gateNodes{ 0 };
 			// Seeds taken before the world update wrote their place, and reads that found one still Pending.
 			std::atomic<std::uint64_t> seedsBeforeUpdate{ 0 }, placementPending{ 0 };
 			std::atomic<std::uint64_t> composedNow{ 0 }, composedNowMissing{ 0 }, seedChecked{ 0 }, seedDiffer{ 0 }, setsFromRecords{ 0 }, keptUnseeded{ 0 };
@@ -822,12 +836,39 @@ namespace DCLF::ScenePublish
 			});
 		}
 
-		/** @brief a_geometry's chain: its parents, its nearest ordered node, the fade nodes on it, and whether the main thread writes it. */
+		/**
+		* @brief a_node's part in the portal culls, if any, as the engine's OnVisible of its exact class acts: a room, a portal shared node, or
+		* a multibound node with its cull mode and whether its shape is tested. On the editing thread.
+		*/
+		void NoteGate(const RE::NiAVObject& a_node, std::size_t a_at, std::vector<GateAt>& a_out)
+		{
+			static const std::uintptr_t room = RE::VTABLE_BSMultiBoundRoom[0].address();
+			static const std::uintptr_t shared = RE::VTABLE_BSPortalSharedNode[0].address();
+			static const std::uintptr_t multiBound = RE::VTABLE_BSMultiBoundNode[0].address();
+			constexpr std::uint32_t kAlwaysDraw = 1u << 11;
+			const auto at = static_cast<std::uint16_t>(a_at);
+			if (Engine::VtableIs(&a_node, shared)) {
+				a_out.push_back({ at, GateNode::Kind::Shared });
+				return;
+			}
+			const bool isRoom = Engine::VtableIs(&a_node, room);
+			if (!isRoom && !Engine::VtableIs(&a_node, multiBound))
+				return;
+			const auto& data = static_cast<const RE::BSMultiBoundNode&>(a_node).GetRuntimeData();
+			a_out.push_back({ at, isRoom ? GateNode::Kind::Room : GateNode::Kind::MultiBound, static_cast<std::uint8_t>(data.cullingMode),
+				!isRoom && data.multiBound && !(Engine::FlagsOf(&a_node) & kAlwaysDraw) });
+		}
+
+		/**
+		* @brief a_geometry's chain: its parents, its nearest ordered node, the fade nodes and portal gates on it, and whether the main thread
+		* writes it.
+		*/
 		void WalkChain(const RE::BSGeometry& a_geometry, Structure& a_out, const void* a_detaching = nullptr)
 		{
 			static const REL::Relocation<const RE::NiRTTI*> orderedRtti{ RE::BSOrderedNode::Ni_RTTI };
 			static const void* const player = RE::PlayerCharacter::GetSingleton();
 			a_out.chain.clear();
+			a_out.gates.clear();
 			a_out.fadeNodes.clear();
 			a_out.owners.clear();
 			a_out.ordered = nullptr;
@@ -853,6 +894,7 @@ namespace DCLF::ScenePublish
 			own(a_geometry);
 			for (RE::NiAVObject* node = a_geometry.parent; node && a_out.chain.size() < Engine::kMaxParentDepth; node = node == a_detaching ? nullptr : node->parent) {
 				a_out.chain.push_back(node);
+				NoteGate(*node, a_out.chain.size() - 1, a_out.gates);
 				if (!a_out.ordered && node->GetRTTI() == orderedRtti.get())
 					a_out.ordered = node;
 				if (node->AsFadeNode())
@@ -2359,6 +2401,44 @@ namespace DCLF::ScenePublish
 		return ChainState::OutOfWorld;
 	}
 
+	ChainState GateFactsOf(const void* a_object, GateFacts& a_out)
+	{
+		a_out.chain.clear();
+		a_out.gates.clear();
+		if (!a_object || !Publishing())
+			return ChainState::Unknown;
+		{
+			// a_structure's chain from a_from on, with a_object at a_from (a geometry's own chain starts above it).
+			const auto take = [&](const Structure& a_structure, std::size_t a_from) {
+				a_out.chain.insert(a_out.chain.end(), a_structure.chain.begin() + static_cast<std::ptrdiff_t>(a_from), a_structure.chain.end());
+				for (const auto& gate : a_structure.gates)
+					if (gate.at >= a_from)
+						a_out.gates.push_back({ a_structure.chain[gate.at], gate.kind, gate.cullingMode, gate.shape });
+			};
+			const std::shared_lock lock(g_structureLock);
+			if (const auto it = g_structures.find(a_object); it != g_structures.end()) {
+				a_out.chain.push_back(a_object);
+				take(it->second, 0);
+				g_stats.gateGeometries.fetch_add(1, std::memory_order_relaxed);
+				return ChainState::Known;
+			}
+			// A node: the watched geometries under it share its chain above it, since an edit above it walks them all again.
+			if (const auto under = g_under.find(a_object); under != g_under.end())
+				for (const void* geometry : under->second)
+					if (const auto it = g_structures.find(geometry); it != g_structures.end())
+						if (const auto at = std::ranges::find(it->second.chain, a_object); at != it->second.chain.end()) {
+							take(it->second, static_cast<std::size_t>(at - it->second.chain.begin()));
+							g_stats.gateNodes.fetch_add(1, std::memory_order_relaxed);
+							return ChainState::Known;
+						}
+		}
+		if (!Left(a_object))
+			return ChainState::Unknown;
+		g_leftReads.fetch_add(1, std::memory_order_relaxed);
+		a_out.chain.assign(1, a_object);
+		return ChainState::OutOfWorld;
+	}
+
 	void Keep(std::shared_ptr<const Kept> a_kept)
 	{
 		if (!a_kept)
@@ -3191,6 +3271,10 @@ namespace DCLF::ScenePublish
 		// A subtree entering the world: its records are seeded here, on the attaching thread, so a geometry's first sample reads no engine.
 		if (seeds && a_attached && a_inWorld)
 			SeedAttached(*a_child);
+		// The primary cull noted this edit's structure before the walks above changed the gates the portal judge reads (GateFactsOf). Noted
+		// again now, so a judge that read the old gates in between judges again.
+		if (const auto* input = a_parent ? Extensions::MainCullInput() : nullptr; input && input->contribution.structure)
+			input->contribution.structure(a_parent);
 	}
 
 	void NoteAlwaysRender(const RE::NiAVObject& a_root, bool a_listed)
@@ -3427,6 +3511,7 @@ namespace DCLF::ScenePublish
 		out += fmt::format("; {} placements held ({} pending the world update; {} seeded before it, {} pending reads), {} read", placements, pending,
 			load(g_stats.seedsBeforeUpdate), load(g_stats.placementPending), g_stats.placementReads.load(std::memory_order_relaxed));
 		out += "; " + Engine::LiveReads::Line() + fmt::format(" ({} chain reads of objects out of the world)", g_leftReads.load(std::memory_order_relaxed));
+		out += fmt::format("; portal gate chains from records: {} of geometries, {} of nodes", load(g_stats.gateGeometries), load(g_stats.gateNodes));
 		out += fmt::format("; particles jobs {} ({} keys published at their end), {} watched root updates", g_particleJobs.load(std::memory_order_relaxed),
 			g_particleKeysPublished.load(std::memory_order_relaxed), g_rootUpdates.load(std::memory_order_relaxed));
 		out += fmt::format("; in-world attaches and detaches while an update's copy group ran: {} on the main thread, {} on others", load(g_groupEdits.main),

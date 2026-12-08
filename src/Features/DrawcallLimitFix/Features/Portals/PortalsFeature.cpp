@@ -192,12 +192,12 @@ namespace DCLF::Features::Portals
 			return PortalViews::Get().ProgramsVersion();
 		}
 
-		/** @brief Each asked root's program: its room's (ProgramOf), in Core's order. */
+		/** @brief Each asked root's program: its room's (ProgramOf, from the scene family's records), in Core's order. */
 		void Judge(Api::RootProgramsJudge& a_roots)
 		{
 			const auto& portals = PortalViews::Get();
 			for (std::size_t i = 0, count = a_roots.Count(); i < count; ++i)
-				a_roots.Put(i, portals.ProgramOf(static_cast<const RE::NiAVObject*>(a_roots.Root(i))));
+				a_roots.Put(i, portals.ProgramOf(a_roots.Root(i)));
 			PortalViews::Get().DumpJudgedRoots(a_roots);
 		}
 

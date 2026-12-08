@@ -34,6 +34,7 @@ namespace DCLF::Engine::LiveReads
 		Moving,            // FrameValues: the drawn previous world against world, for a row with no record
 		SkinPalette,       // FrameValues: a skin's bone palette, read with the engine's update
 		Shading,           // FrameValues: a property's shading, without the scene family's records
+		PortalChain,       // Portals: a fade root's or geometry's portal gates (parent chain), without the scene family's records
 		kCount
 	};
 
@@ -67,6 +68,7 @@ namespace DCLF::Engine::LiveReads
 		Unpinned,    // a tracked geometry the coordinator found with no pin to take its reference from (Coordinator::AddGeometry)
 		FadeNode,    // a fade node on the geometry's mirror chain with no pin (Coordinator::AcquireFadeNode)
 		Material,    // a joined material with no capture from its hooks after the snapshot window (Coordinator::BindJoinMaterial)
+		PortalChain, // a fade root's or geometry's portal gates for the portal judge or a strict light (ScenePublish::GateFactsOf)
 		kCount
 	};
 

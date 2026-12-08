@@ -3,8 +3,12 @@
 #include "Features/DrawcallLimitFix/Features/Portals/StrictGates.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
+#include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalBytecode.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
+#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/FrameAnchors.h"
 
 #include <algorithm>
 #include <cstring>
@@ -79,28 +83,70 @@ namespace DCLF::Portals
 		return false;
 	}
 
-	void ChainOf(const RE::NiAVObject* a_object, GateChain& a_out)
+	bool GateFactsOf(const void* a_object, ScenePublish::GateFacts& a_out)
 	{
-		a_out.clear();
+		using ScenePublish::ChainState;
+		using ScenePublish::GateNode;
+		a_out.chain.clear();
+		a_out.gates.clear();
+		if (!a_object)
+			return false;
+		if (ScenePublish::Publishing()) {
+			if (ScenePublish::GateFactsOf(a_object, a_out) != ChainState::Unknown)
+				return true;
+			// The callers hold a_object (a listed fade root, or a table's geometry); only a logged or fatal miss names it.
+			Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::PortalChain, a_object, [&] {
+				return Engine::LiveReads::Describe(static_cast<const RE::NiAVObject*>(a_object), "portal chain");  // lifetime-ok: held by the caller, a diagnostic at a logged miss
+			});
+			return false;
+		}
+		// The lane-absent path keeps no records. Native's render half runs beside the game thread's next update, which can free the chain.
+		if (::RenderGraph::Engine::Native::Active() && !Scene::FrameView::InGameHalf() && ::FrameAnchors::IsRenderOwner()) {
+			Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::PortalChain, a_object);
+			return false;
+		}
+		Engine::LiveReads::Note(Engine::LiveReads::Site::PortalChain);  // lifetime-ok: the lane-absent path, off native's render half
 		static const std::uintptr_t room = REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSMultiBoundRoom[0] }.address();
 		static const std::uintptr_t shared = REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSPortalSharedNode[0] }.address();
 		static const std::uintptr_t multiBound = REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSMultiBoundNode[0] }.address();
-		std::uint32_t depth = 0;
-		for (const auto* node = a_object; node && depth < kMaxDepth; node = node->parent, ++depth) {
+		const auto* node = static_cast<const RE::NiAVObject*>(a_object);  // lifetime-ok: the lane-absent path, off native's render half
+		for (std::uint32_t depth = 0; node && depth < kMaxDepth; node = node->parent, ++depth) {  // lifetime-ok: the lane-absent path, off native's render half
+			a_out.chain.push_back(node);
 			const auto vtable = *reinterpret_cast<const std::uintptr_t*>(node);
-			if (vtable == room) {
-				const auto& data = static_cast<const RE::BSMultiBoundNode*>(node)->GetRuntimeData();
-				a_out.push_back({ GateLink::kRoom, node, PortalViews::Get().ProgramOfRoom(node), static_cast<std::uint32_t>(data.cullingMode) });
-			} else if (vtable == shared) {
-				a_out.push_back({ GateLink::kShared, node });
-			} else if (vtable == multiBound) {
-				const auto& data = static_cast<const RE::BSMultiBoundNode*>(node)->GetRuntimeData();
-				if (data.cullingMode == RE::BSCullingProcess::BSCPCullingType::kAllPass)
-					a_out.push_back({ GateLink::kAllPass, node });
-				else if (data.multiBound && !(Engine::FlagsOf(node) & kAlwaysDraw))
-					a_out.push_back({ GateLink::kShape, node });
+			if (vtable == shared)
+				a_out.gates.push_back({ node, GateNode::Kind::Shared });
+			else if (vtable == room || vtable == multiBound) {
+				const auto& data = static_cast<const RE::BSMultiBoundNode*>(node)->GetRuntimeData();  // lifetime-ok: the lane-absent path, off native's render half
+				const bool isRoom = vtable == room;
+				a_out.gates.push_back({ node, isRoom ? GateNode::Kind::Room : GateNode::Kind::MultiBound, static_cast<std::uint8_t>(data.cullingMode),
+					!isRoom && data.multiBound && !(Engine::FlagsOf(node) & kAlwaysDraw) });
 			}
 		}
+		return true;
+	}
+
+	void ChainOf(const void* a_object, GateChain& a_out)
+	{
+		using ScenePublish::GateNode;
+		a_out.clear();
+		thread_local ScenePublish::GateFacts facts;
+		if (!GateFactsOf(a_object, facts))
+			return;
+		for (const auto& gate : facts.gates)
+			switch (gate.kind) {
+			case GateNode::Kind::Room:
+				a_out.push_back({ GateLink::kRoom, gate.node, PortalViews::Get().ProgramOfRoom(gate.node), gate.cullingMode });
+				break;
+			case GateNode::Kind::Shared:
+				a_out.push_back({ GateLink::kShared, gate.node });
+				break;
+			case GateNode::Kind::MultiBound:
+				if (gate.cullingMode == static_cast<std::uint8_t>(RE::BSCullingProcess::BSCPCullingType::kAllPass))
+					a_out.push_back({ GateLink::kAllPass, gate.node });
+				else if (gate.shape)
+					a_out.push_back({ GateLink::kShape, gate.node });
+				break;
+			}
 		std::reverse(a_out.begin(), a_out.end());
 	}
 

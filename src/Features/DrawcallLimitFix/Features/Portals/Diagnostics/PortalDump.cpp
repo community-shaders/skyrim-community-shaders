@@ -7,6 +7,9 @@
 // Then the engine's scene list entries by the room above each. The first full judge after the dump writes a sample of the roots
 // ("root ..."): each root's program and why, its chain to the top, and how the engine's list culls would reach it. With
 // CS_DCLF_PORTAL_DUMP=2, and always for a capture, it also writes one line per root ("every root: ...").
+// The chains come from the scene family's records (ScenePublish::GateFactsOf), as the judge's do: the judge runs on native's render
+// thread beside the game thread's next update, which can free any node above a root. A chain node is named by its address and gate
+// kind; only the root and a scene list entry, which are held, are read themselves. The cull replay tests the root's hidden bit only.
 
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalCapture.h"
@@ -20,6 +23,7 @@
 #include "Features/DrawcallLimitFix/Features/Portals/PortalPrograms.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalShapes.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Portals.h"
+#include "Features/DrawcallLimitFix/Features/Portals/StrictGates.h"
 
 #include <algorithm>
 #include <cmath>
@@ -125,7 +129,7 @@ namespace DCLF
 		/** @brief A BSMultiBoundNode's (or room's) cullingMode, the process mode its OnVisible gives its children. */
 		std::uint32_t DumpCullMode(const RE::NiAVObject* a_node)
 		{
-			return static_cast<std::uint32_t>(static_cast<const RE::BSMultiBoundNode*>(a_node)->GetRuntimeData().cullingMode);  // lifetime-ok: a node on a chain the dump walks
+			return static_cast<std::uint32_t>(static_cast<const RE::BSMultiBoundNode*>(a_node)->GetRuntimeData().cullingMode);  // lifetime-ok: a root or scene list entry, both held
 		}
 
 		const char* DumpModeName(std::uint32_t a_mode)
@@ -150,15 +154,48 @@ namespace DCLF
 			return out;
 		}
 
-		constexpr std::uint32_t kDumpMaxDepth = 48;
-
-		/** @brief A node's chain, itself first, up to the top. */
-		std::vector<const RE::NiAVObject*> DumpChain(const RE::NiAVObject* a_node)
+		/** @brief A node's chain and gates, itself first, from the records the judge reads. An empty chain: no record, which the judge has counted already. */
+		ScenePublish::GateFacts DumpFacts(const void* a_node)
 		{
-			std::vector<const RE::NiAVObject*> chain;
-			for (const auto* node = a_node; node && chain.size() < kDumpMaxDepth; node = node->parent)  // lifetime-ok: CS_DCLF_PORTAL_DUMP only; ProgramOf's walk of the same chain
-				chain.push_back(node);
-			return chain;
+			ScenePublish::GateFacts facts;
+			if (ScenePublish::Publishing())
+				ScenePublish::GateFactsOf(a_node, facts);
+			else
+				Portals::GateFactsOf(a_node, facts);
+			return facts;
+		}
+
+		/** @brief The gate record of a chain node, or null for a node the portal culls pass through. */
+		const ScenePublish::GateNode* DumpGate(const ScenePublish::GateFacts& a_facts, const void* a_node)
+		{
+			const auto it = std::ranges::find(a_facts.gates, a_node, &ScenePublish::GateNode::node);
+			return it != a_facts.gates.end() ? &*it : nullptr;
+		}
+
+		DumpKind DumpKindOf(const ScenePublish::GateNode* a_gate)
+		{
+			using Kind = ScenePublish::GateNode::Kind;
+			return !a_gate ? DumpKind::kOther : a_gate->kind == Kind::Room ? DumpKind::kRoom : a_gate->kind == Kind::Shared ? DumpKind::kShared : DumpKind::kMultiBound;
+		}
+
+		/** @brief A chain node from its record: "0x... room cull mode 0 (normal)", "0x... portal shared node", "0x... multibound ...". */
+		std::string DumpLinkText(const void* a_node, const ScenePublish::GateNode* a_gate)
+		{
+			std::string out = fmt::format("{}", a_node);
+			switch (DumpKindOf(a_gate)) {
+			case DumpKind::kRoom:
+				out += fmt::format(" room, cull mode {} ({})", a_gate->cullingMode, DumpModeName(a_gate->cullingMode));
+				break;
+			case DumpKind::kShared:
+				out += " portal shared node";
+				break;
+			case DumpKind::kMultiBound:
+				out += fmt::format(" multibound, cull mode {} ({}){}", a_gate->cullingMode, DumpModeName(a_gate->cullingMode), a_gate->shape ? ", shape" : "");
+				break;
+			case DumpKind::kOther:
+				break;
+			}
+			return out;
 		}
 
 		/** @brief An engine BSCompoundFrustum's counts and arrays. */
@@ -467,7 +504,8 @@ namespace DCLF
 			// The room above the entry, as ProgramOf finds it (the entry itself included).
 			const void* room = nullptr;
 			std::uint32_t depth = 0;
-			for (const auto* node : DumpChain(a_entry)) {
+			const auto entryChain = DumpFacts(a_entry).chain;
+			for (const void* node : entryChain) {
 				if (roomIndex && roomIndex->contains(node)) {
 					room = node;
 					break;
@@ -538,13 +576,23 @@ namespace DCLF
 			return -1;
 		};
 		// Whether the chain ends (no parent, not cut) at an always-render child, as ProgramOf finds it.
-		const auto alwaysRenderTop = [&](const std::vector<const RE::NiAVObject*>& a_chain) {
-			return context && context->alwaysRender && !a_chain.empty() && a_chain.size() < kDumpMaxDepth && context->alwaysRender->contains(a_chain.back());
+		const auto alwaysRenderTop = [&](const std::vector<const void*>& a_chain) {
+			return context && context->alwaysRender && !a_chain.empty() && context->alwaysRender->contains(a_chain.back());
 		};
 		// The log's every-root lines follow the switch. The capture's always has them.
 		const bool logEvery = input->log && value == "2";
 		const bool everyRoot = logEvery || input->capture;
 		VisibleSetHold visible;
+		// A portal shared node's two rooms, from the walk's graph keys.
+		const auto sidesOf = [&](const void* a_shared) -> std::string {
+			if (!visible || !visible->graph)
+				return "rooms unknown";
+			const auto it = visible->graph->shared.find(a_shared);
+			if (it == visible->graph->shared.end())
+				return "rooms unknown";
+			const auto side = [&](const void* a_room) { return a_room ? fmt::format("room {}", roomOf(a_room)) : std::string("unbound"); };
+			return fmt::format("{} and {}", side(it->second[0]), side(it->second[1]));
+		};
 		std::vector<std::string> lines, every;
 		std::map<std::uint32_t, std::uint32_t> totals, logged;  // roots per program, and logged per program
 		std::uint32_t unreachedLogged = 0, unreachedRoots = 0;
@@ -560,9 +608,9 @@ namespace DCLF
 				float listed[4]{};
 				ScenePublish::BoundOf(root, listed);
 				std::int64_t room = -1;
-				const RE::NiAVObject* shared = nullptr;
-				const auto rootChain = DumpChain(root);
-				for (const auto* node : rootChain) {
+				const void* shared = nullptr;
+				const auto rootChain = DumpFacts(root).chain;
+				for (const void* node : rootChain) {
 					if ((room = roomOf(node)) >= 0)
 						break;
 					if (sharedOf(node) >= 0) {
@@ -570,7 +618,10 @@ namespace DCLF
 						break;
 					}
 				}
-				const std::string under = shared ? fmt::format(", shared node {}", fmt::ptr(shared)) : room < 0 && alwaysRenderTop(rootChain) ? std::string(", always-render") : std::string();
+				const std::string under = rootChain.empty() ? std::string(", no chain record") :
+				                          shared            ? fmt::format(", shared node {}", shared) :
+				                          room < 0 && alwaysRenderTop(rootChain) ? std::string(", always-render") :
+				                                                                   std::string();
 				every.push_back(fmt::format("every root: '{}' ({:.0f} {:.0f} {:.0f}) r {:.0f}: room {}{}, program {}", root->name.c_str(), listed[0], listed[1], listed[2],
 					listed[3], room, under, program == kPortalNoProgram ? std::string("none") : std::to_string(program)));
 			}
@@ -584,7 +635,8 @@ namespace DCLF
 			const auto factsState = ScenePublish::ChainFactsOf(root, facts);
 			float bound[4]{};
 			const auto boundState = ScenePublish::BoundOf(root, bound);
-			const auto chain = DumpChain(root);
+			const auto gates = DumpFacts(root);
+			const auto& chain = gates.chain;
 			std::size_t roomDepth = chain.size();
 			for (std::size_t d = 0; d < chain.size(); ++d)
 				if (roomOf(chain[d]) >= 0 || sharedOf(chain[d]) >= 0) {
@@ -593,16 +645,10 @@ namespace DCLF
 				}
 			std::string why;
 			if (program == kPortalNoProgram)
-				why = "no rooms index";
+				why = chain.empty() ? "no chain record" : "no rooms index";
 			else if (roomDepth < chain.size() && roomOf(chain[roomDepth]) < 0) {
 				// A portal shared node: its frustum is the OR of its portal's rooms' programs, culled into once a popped room has the portal.
-				const void* portal = static_cast<const RE::BSPortalSharedNode*>(chain[roomDepth])->portal;  // lifetime-ok: a node on a chain the dump walks
-				const auto sideText = [&](std::size_t a_offset) {
-					const void* room = portal ? At<const void*>(portal, a_offset) : nullptr;
-					return !portal ? std::string("?") : room ? fmt::format("room {}", roomOf(room)) : std::string("unbound");
-				};
-				why = fmt::format("nearest portal shared node {} at depth {} (portal {}: {} and {}), {}{}", fmt::ptr(chain[roomDepth]), roomDepth, portal,
-					sideText(kPortalRoomA), sideText(kPortalRoomB),
+				why = fmt::format("nearest portal shared node {} at depth {} ({}), {}{}", chain[roomDepth], roomDepth, sidesOf(chain[roomDepth]),
 					reached(program) ? "culled into" : "NOT culled into (no popped room has its portal)",
 					reached(program) ? fmt::format(", {} ops", entryWord(program, 1)) : std::string());
 			} else if (roomDepth < chain.size())
@@ -611,7 +657,7 @@ namespace DCLF
 			else if (alwaysRenderTop(chain))
 				why = fmt::format("an always-render child of the portal graph with no parent, culled after the rooms ({} ops)", entryWord(program, 1));
 			else
-				why = fmt::format("no room ancestor (unbound space){}", chain.size() >= kDumpMaxDepth ? ", chain cut" : "");
+				why = "no room ancestor (unbound space)";
 			lines.push_back(fmt::format("root {} of {} {:08X} ({}): bound ({:.0f} {:.0f} {:.0f}) r {:.0f}{}; program {}: {}{}", DumpNodeText(root, DumpKindOf(root)),
 				facts.ownerType == RE::FormType::None ? std::string("no owner") : fmt::format("type {}", static_cast<std::uint32_t>(facts.ownerType)), facts.ownerID,
 				factsState == ScenePublish::ChainState::Known ? "known" : factsState == ScenePublish::ChainState::OutOfWorld ? "out of world" : "no record", bound[0],
@@ -621,11 +667,12 @@ namespace DCLF
 			// The chain, the root first.
 			std::string text;
 			for (std::size_t d = 1; d < chain.size(); ++d) {
-				const DumpKind kind = DumpKindOf(chain[d]);
-				text += fmt::format("{}[{}] {}{}{}", text.empty() ? "" : "; ", d, DumpNodeText(chain[d], kind), roomOf(chain[d]) >= 0 ? fmt::format(" = room {}", roomOf(chain[d])) : std::string(),
+				text += fmt::format("{}[{}] {}{}{}", text.empty() ? "" : "; ", d, DumpLinkText(chain[d], DumpGate(gates, chain[d])),
+					roomOf(chain[d]) >= 0 ? fmt::format(" = room {}", roomOf(chain[d])) : std::string(),
 					input->listEntries.contains(chain[d]) ? " <- list entry" : "");
 			}
-			lines.push_back(fmt::format("  chain{}: {}", input->listEntries.contains(root) ? " (the root is a list entry)" : "", text.empty() ? std::string("no parent") : text));
+			lines.push_back(fmt::format("  chain{}: {}", input->listEntries.contains(root) ? " (the root is a list entry)" : "",
+				chain.empty() ? std::string("no record") : text.empty() ? std::string("no parent") : text));
 
 			// How the engine's list cull reaches the root from each list entry on its chain (outermost first), or from the top with none.
 			// BSMultiBoundRoom::OnVisible skips a room with no frustum outside modes 1 and 3; a room whose own mode is not 1 or 3 installs
@@ -643,12 +690,14 @@ namespace DCLF
 				std::string frustum = "unbound space's (the list process's)";
 				std::string verdict;
 				for (std::size_t d = start + 1; d-- > 0 && verdict.empty();) {
-					const auto* node = chain[d];
-					if (Engine::IsHidden(node)) {
+					const void* node = chain[d];
+					const auto* gate = DumpGate(gates, node);
+					// The root is held. The records keep no hidden bit for the nodes above it.
+					if (d == 0 && Engine::IsHidden(root)) {
 						verdict = fmt::format("culled: [{}] hidden", d);
 						break;
 					}
-					switch (DumpKindOf(node)) {
+					switch (DumpKindOf(gate)) {
 					case DumpKind::kRoom:
 						{
 							const auto index = roomOf(node);
@@ -657,7 +706,7 @@ namespace DCLF
 								verdict = fmt::format("skipped: [{}] room {} not in the map, mode {}", d, index, mode);
 								break;
 							}
-							const std::uint32_t roomMode = DumpCullMode(node);
+							const std::uint32_t roomMode = gate->cullingMode;
 							if (roomMode != 1 && roomMode != 3)
 								frustum = in ? fmt::format("room {}'s (program {})", index, index + 1) : fmt::format("none (room {} not in the map)", index);
 							if (mode != 3 && mode != 4)
@@ -677,7 +726,7 @@ namespace DCLF
 							break;
 						}
 					case DumpKind::kMultiBound:
-						if (DumpCullMode(node) == 1 && mode != 3)
+						if (gate->cullingMode == 1 && mode != 3)
 							mode = 1;
 						break;
 					case DumpKind::kOther:

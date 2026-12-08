@@ -100,8 +100,9 @@ namespace DCLF
 		/**
 		 * @brief The program a node is culled through, from its nearest room or portal shared node: 1 + a room's index, a shared node's
 		 * own program, the always-render program for a parentless always-render child, else 0 for unbound space. FrameContext's.
+		 * The chain comes from the scene family's records (Portals::GateFactsOf), so any thread; a node with no record has no program.
 		 */
-		std::uint32_t ProgramOf(const RE::NiAVObject* a_node) const;
+		std::uint32_t ProgramOf(const void* a_node) const;
 		/** @brief A walked room's program (1 + its room index), else kPortalNoProgram. FrameContext's rooms. */
 		std::uint32_t ProgramOfRoom(const void* a_room) const;
 		/** @brief Changes whenever ProgramOf's answers may have changed. */

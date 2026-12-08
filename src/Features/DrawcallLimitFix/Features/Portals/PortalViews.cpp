@@ -18,6 +18,7 @@
 #include "Features/DrawcallLimitFix/Features/Portals/PortalPrograms.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalShapes.h"
 #include "Features/DrawcallLimitFix/Features/Portals/RoomVisibility.h"
+#include "Features/DrawcallLimitFix/Features/Portals/StrictGates.h"
 
 #include "Features/DrawcallLimitFix/Features/Portals/Portals.h"
 #include <Tracy/Tracy.hpp>
@@ -1540,24 +1541,26 @@ namespace DCLF
 		return structure.load(std::memory_order_relaxed) * 0x9E3779B97F4A7C15ull ^ (context ? context->roomsGeneration : 0u);
 	}
 
-	std::uint32_t PortalViews::ProgramOf(const RE::NiAVObject* a_node) const
+	std::uint32_t PortalViews::ProgramOf(const void* a_node) const
 	{
 		const auto* context = FrameContext();
 		const auto* rooms = context ? context->rooms.get() : nullptr;
 		if (!rooms)
 			return kPortalNoProgram;
+		// The node's chain from the scene family's records (Portals::GateFactsOf). A miss is counted and judges nothing: no program.
+		thread_local ScenePublish::GateFacts facts;
+		if (!Portals::GateFactsOf(a_node, facts) || facts.chain.empty())
+			return kPortalNoProgram;
 		// The nearest room or portal shared node decides: each installs its own frustum for its children.
 		const auto* shared = context->sharedPrograms.get();
-		const RE::NiAVObject* top = nullptr;
-		for (const auto* node = a_node; node; node = node->parent) {
+		for (const void* node : facts.chain) {
 			if (const auto it = rooms->find(node); it != rooms->end())
 				return 1 + it->second;
 			if (shared)
 				if (const auto it = shared->find(node); it != shared->end())
 					return it->second;
-			top = node;
 		}
-		if (top && context->alwaysRender && context->alwaysRender->contains(top))
+		if (context->alwaysRender && context->alwaysRender->contains(facts.chain.back()))
 			return context->alwaysRenderProgram;
 		return 0;
 	}
