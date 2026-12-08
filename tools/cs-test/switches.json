@@ -491,6 +491,16 @@
 			"description": "1: in guest, compares the effect particles' constants native computes with the engine's, and logs each draw's engine state once"
 		},
 		{
+			"name": "CS_DCLF_PARTICLE_SHADER",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "feature",
+			"family": "dclf",
+			"description": "1: shader effects' particle shader geometry (Detect Life, a fire hit's glow) are DCLF scene objects"
+		},
+		{
 			"name": "CS_DCLF_EFFECT_RIGID_SKINS",
 			"key": "",
 			"type": "bool",

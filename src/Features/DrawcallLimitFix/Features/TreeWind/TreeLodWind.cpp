@@ -126,7 +126,7 @@ namespace DCLF::Features::TreeWind
 
 		Api::TableFamilyId lodFamily;           // install
 		Api::CoordinatorComponentId component;  // install
-		Api::SceneResourcesId sceneId;          // install
+		Api::SceneResourcesId lodSceneId;          // install
 
 		struct ListedShape
 		{
@@ -546,7 +546,7 @@ namespace DCLF::Features::TreeWind
 
 		constexpr std::uint32_t kInitialRows = 1u << 16;
 
-		std::shared_ptr<void> Setup(const Api::SceneResourcesSetup& a_setup)
+		std::shared_ptr<void> LodSetup(const Api::SceneResourcesSetup& a_setup)
 		{
 			using org::services::GrowableContents;
 			auto scene = std::make_shared<LodWindScene>();
@@ -557,7 +557,7 @@ namespace DCLF::Features::TreeWind
 			return scene;
 		}
 
-		void RegisterGraph(const Api::SceneResourcesGraph& a_graph)
+		void LodRegisterGraph(const Api::SceneResourcesGraph& a_graph)
 		{
 			if (const auto& scene = a_graph.State<LodWindScene>(); scene.rows)
 				Draws::Register(a_graph.graph, org::ResourceIdentifier("cs.dclf.tree-lod-wind"), scene.rows);
@@ -565,7 +565,7 @@ namespace DCLF::Features::TreeWind
 
 		const LodWindColumns* ColumnsOf(const SceneTables& a_tables) { return a_tables.families.Columns<LodWindColumns>(lodFamily); }
 
-		void Require(const Api::SceneResourcesRequirements& a_requirements)
+		void LodRequire(const Api::SceneResourcesRequirements& a_requirements)
 		{
 			const auto& scene = a_requirements.State<LodWindScene>();
 			const auto* columns = ColumnsOf(a_requirements.tables);
@@ -573,7 +573,7 @@ namespace DCLF::Features::TreeWind
 				Draws::UnitGroup{}.Add(scene.rows).Require(a_requirements.build, columns ? columns->end : kLodWindRows);
 		}
 
-		void Fit(Api::SceneResourcesFit& a_fit)
+		void LodFit(Api::SceneResourcesFit& a_fit)
 		{
 			const auto& scene = a_fit.State<LodWindScene>();
 			if (scene.rows)
@@ -581,23 +581,23 @@ namespace DCLF::Features::TreeWind
 		}
 
 		// The wind rows, copied into the adopted version by the depth epoch's first pass.
-		void Latched(Api::SceneResourcesLatch& a_latch)
+		void LodLatched(Api::SceneResourcesLatch& a_latch)
 		{
 			if (const auto& scene = a_latch.State<LodWindScene>(); scene.rows)
 				a_latch.Latch(scene.rows, sizeof(::TreeWind::WindCB));
 		}
 
-		LodWindScene* SceneOf(const Draws::SceneBuffers& a_scene) { return Extensions::SceneResourcesOf<LodWindScene>(a_scene, sceneId); }
+		LodWindScene* LodSceneOf(const Draws::SceneBuffers& a_scene) { return Extensions::SceneResourcesOf<LodWindScene>(a_scene, lodSceneId); }
 
 		/**
 		 * @brief Every main commit: follows the adopted shapes, takes and posts builds, and sends what the adopted version lacks.
 		 * The depth commit also latches the frame's wind, set in TreeWind::Reset like the engine draws' b3.
 		 */
-		void Commit(const Api::CommitContext& a_commit)
+		void LodCommit(const Api::CommitContext& a_commit)
 		{
 			if (a_commit.kind == Api::CommitKind::Shadow)
 				return;
-			auto* scene = SceneOf(a_commit.scene);
+			auto* scene = LodSceneOf(a_commit.scene);
 			if (!scene || !scene->rows)
 				return;
 			const auto& treeWind = globals::features::treeWind;
@@ -687,7 +687,7 @@ namespace DCLF::Features::TreeWind
 
 		void Select(Api::FrameBindingSelect& a_select)
 		{
-			if (const auto* scene = SceneOf(a_select.scene); scene && scene->rows)
+			if (const auto* scene = LodSceneOf(a_select.scene); scene && scene->rows)
 				a_select.buffer = &scene->rows;
 		}
 
@@ -795,9 +795,9 @@ namespace DCLF::Features::TreeWind
 			.make = &MakeComponent,
 			.slots = { .released = &ReleaseSlot },
 			.residency = { .resident = &ListShape, .left = &UnlistShape } });
-		sceneId = a_context.RegisterSceneResources(
-			{ .name = "tree-lod-wind", .setup = &Setup, .registerGraph = &RegisterGraph, .require = &Require, .fit = &Fit, .latched = &Latched });
-		a_context.RegisterCommitHook({ .name = "tree-lod-wind", .commit = &Commit });
+		lodSceneId = a_context.RegisterSceneResources(
+			{ .name = "tree-lod-wind", .setup = &LodSetup, .registerGraph = &LodRegisterGraph, .require = &LodRequire, .fit = &LodFit, .latched = &LodLatched });
+		a_context.RegisterCommitHook({ .name = "tree-lod-wind", .commit = &LodCommit });
 		a_context.RegisterFrameBinding({ .name = "tree LOD wind SRV", .textureRegister = kLodWindRegister, .select = &Select });
 	}
 }

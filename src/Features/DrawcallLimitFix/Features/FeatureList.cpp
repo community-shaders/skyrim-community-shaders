@@ -20,6 +20,7 @@
 #include "Features/DrawcallLimitFix/Features/Lod/Lod.h"
 #include "Features/DrawcallLimitFix/Features/MainView/MainView.h"
 #include "Features/DrawcallLimitFix/Features/OcclusionMaps/OcclusionMaps.h"
+#include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShader.h"
 #include "Features/DrawcallLimitFix/Features/Particles/Particles.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Portals.h"
 #include "Features/DrawcallLimitFix/Features/Precipitation/Precipitation.h"
@@ -97,6 +98,7 @@ namespace DCLF::Features
 			DecalOcclusion::Feature(),
 			MenuViews::Feature(),
 			Water::Feature(),
+			ParticleShader::Feature(),
 			BloodSplatter::Feature(),
 			Precipitation::Feature(),
 			ShadowMask::Feature(),
