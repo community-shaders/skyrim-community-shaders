@@ -246,6 +246,37 @@ namespace DCLF
 		void AfterBuild();
 		void PublishVisible();
 
+		/**
+		 * @brief CS_DCLF_PORTAL_DUMP=1: the main walk written out once every 300 walks of a graph with rooms. Lines are kept while
+		 * Build walks, then logged with the programs and the engine's map at AfterBuild (Diagnostics/PortalDump.cpp).
+		 */
+		struct Dump
+		{
+			bool active = false;
+			std::uint32_t walks = 0;   // walks so far in this Build
+			std::uint64_t builds = 0;  // Builds with rooms, for the period
+			std::vector<std::string> lines;
+			std::vector<const void*> startRooms;  // rooms holding the near point, in graph order
+			ankerl::unordered_dense::map<const void*, std::uint32_t> startStates;  // the states once the graph planes were judged
+			const char* viewHow = "";                                               // how the last WithinFrustumDistFirst decided
+		};
+		Dump dump;
+		/** @brief Whether this Build takes a dump. Call once a Build, after the room list is read. */
+		bool DumpWanted(std::uint32_t a_roomCount);
+		/** @brief The dump's first line: the camera and the walk's inputs. */
+		void DumpHeader(const RE::NiPoint3& a_nearPoint, float a_near, float a_pad);
+		/** @brief Writes the dump: occluder states, every program against the engine's map, program 1's stream. At AfterBuild. */
+		void DumpFinish();
+		/** @brief "room i" (its index in the graph's list), or "unbound". */
+		std::string RoomLabel(const void* a_room) const;
+		/** @brief Adds a line to the dump being taken. */
+		template <class... A>
+		void Note(fmt::format_string<A...> a_format, A&&... a_args)
+		{
+			if (dump.active)
+				dump.lines.push_back(fmt::format(a_format, std::forward<A>(a_args)...));
+		}
+
 		Frame frame;
 		Camera camera;
 		// DCLF's copies of the engine's shape scratch. States are 0 untested, 1 accepted, 2 rejected, and FUN_1401a4a00 resets them

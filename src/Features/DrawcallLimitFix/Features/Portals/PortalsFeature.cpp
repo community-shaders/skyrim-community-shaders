@@ -207,6 +207,8 @@ namespace DCLF::Features::Portals
 				.description = "1: native keeps the engine's main camera walk and its world bound refreshes" });
 			a_context.RegisterSwitch({ .name = "CS_DCLF_PORTAL_TRACE", .kind = Api::SwitchKind::Diagnostic,
 				.description = "Portal batches write each query's decision trace" });
+			a_context.RegisterSwitch({ .name = "CS_DCLF_PORTAL_DUMP", .kind = Api::SwitchKind::Diagnostic,
+				.description = "1: log the main camera's portal walk every 300 walks with rooms: start rooms, portals, occluders, programs" });
 			a_context.RegisterMainCullInput({ .name = "portals",
 				.noProgram = kPortalNoProgram,
 				.unboundVisible = &UnboundVisible,
@@ -220,6 +222,11 @@ namespace DCLF::Features::Portals
 			a_context.RegisterStandInObserver({ .updateEntry = &RoomVisibility::SetLive });
 			RoomVisibility::Install();
 		}
+	}
+
+	bool EngineWalkKept()
+	{
+		return !EngineWalk::skip.load(std::memory_order_relaxed);
 	}
 
 	Api::Feature Feature()

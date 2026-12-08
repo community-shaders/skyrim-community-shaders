@@ -18,4 +18,7 @@ namespace DCLF::Features::Portals
 
 	// Self-scheduled every 300 published VisibleSets.
 	void RoomVisibilityLines();
+
+	/** @brief Whether the engine's main camera walk runs (guest, d3d11), so its visibility map is this update's. */
+	bool EngineWalkKept();
 }
