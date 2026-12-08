@@ -1297,6 +1297,10 @@ namespace DCLF::Scene
 			a_column(a_left.geometryLastUsed, a_right.geometryLastUsed);
 			a_column(a_left.objectFree, a_right.objectFree);
 			a_column(a_left.boneFree, a_right.boneFree);
+			a_column(a_left.slotGeneration, a_right.slotGeneration);
+			a_column(a_left.boneGeneration, a_right.boneGeneration);
+			a_column(a_left.releasedSlots, a_right.releasedSlots);
+			a_column(a_left.releasedBlocks, a_right.releasedBlocks);
 			a_column(a_left.extraFree, a_right.extraFree);
 			a_column(a_left.streamRowFree, a_right.streamRowFree);
 			a_column(a_left.streamRowsReleased, a_right.streamRowsReleased);

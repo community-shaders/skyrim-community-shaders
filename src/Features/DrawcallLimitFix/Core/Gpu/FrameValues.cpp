@@ -699,8 +699,21 @@ namespace DCLF
 		std::uint64_t writtenJobs = 0;
 		static constexpr std::uint64_t kWrittenKeepJobs = 120;  // an item not listed for this many jobs leaves
 		void ClearWrittenItems();
+		// Written items that are not movers, by slot, with their move keys: a key that names one makes it due again, so a static moved
+		// in place (setpos, MoveTo, a Havok settle, 3D placed after its first sample) is sampled where it went. The newest plan's item
+		// for the slot is held until a plan releases the slot's owner.
+		struct WrittenSlot
+		{
+			Plan::Item item;
+			std::vector<const void*> keys;
+			bool due = false;
+		};
+		ankerl::unordered_dense::map<std::uint32_t, WrittenSlot> writtenSlots;
+		ankerl::unordered_dense::map<const void*, std::vector<std::uint32_t>> writtenKeys;
+		std::vector<std::uint32_t> dueWritten;  // listed by the next sampling job
+		void IndexWritten(const Plan::Item& a_item);
+		void UnindexWritten(std::uint32_t a_slot, std::uint64_t a_released);
 		std::vector<std::uint32_t> listedSlots, listedBlocks;
-		std::vector<const void*> rowOwner, blockOwner;
 		// How the drawn rows take a staged row's previous transform. Natively a written row's previous is what the last render drew.
 		enum RowPrevious : std::uint8_t
 		{
@@ -758,6 +771,40 @@ namespace DCLF
 			BlendCamera camera;
 			bool haveCamera = false;
 		};
+		/**
+		 * @brief Who a slot's row or a palette block's rows belong to, by slot or by block offset. A row or block continues only for the
+		 * same geometry and owner generation (Plan::Item's): a new owner starts from an explicit reset, with its previous value its current
+		 * and no blend entry, and a new block draws nothing until its first good sample. A plan's release ends an owner, so an item that
+		 * carries the released generation (or an older one) is stale.
+		 */
+		struct Owner
+		{
+			const void* geometry = nullptr;  // whose samples the rows hold; null for none
+			std::uint64_t generation = 0;    // that owner's generation
+			std::uint64_t released = 0;      // the newest generation a plan released here
+			bool continues = false;          // its last sample was good and it did not leave the kept set since
+		};
+		std::vector<Owner> rowOwners, blockOwners;  // chain owned
+		static bool Stale(const std::vector<Owner>& a_owners, std::uint32_t a_at, std::uint64_t a_generation)
+		{
+			return a_generation && a_at < a_owners.size() && a_generation <= a_owners[a_at].released;
+		}
+		/** @brief What taking a slot or block for an item found: whether the rows there are its own, and whether they continue its last good sample. */
+		struct Claim
+		{
+			bool own = false, continued = false;
+		};
+		static Claim ClaimOwner(std::vector<Owner>& a_owners, std::uint32_t a_at, const void* a_geometry, std::uint64_t a_generation);
+		static void ReleaseOwner(std::vector<Owner>& a_owners, std::uint32_t a_at, std::uint64_t a_generation);
+		/** @brief a_item left the kept set: its rows and block, while still its own, start anew at its next sample. */
+		void Leave(const Plan::Item& a_item);
+		/** @brief Blend entries the drawn rows end before a ticket's writes: a slot's, or every block entry overlapping a block's rows. */
+		struct Retired
+		{
+			std::uint32_t first = 0, rows = 0;
+			bool block = false;
+		};
+		std::vector<Retired> sampledRetired;     // the running job's
 		std::vector<StagedBlock> sampledBlocks;  // the running job's
 		std::vector<std::pair<std::uint64_t, std::shared_ptr<const void>>> sampledFieldOwners;  // the running job's, null erases
 		/**
@@ -777,6 +824,7 @@ namespace DCLF
 			std::vector<PaletteRow> paletteData;
 			std::vector<BindlessShading> shadingData;
 			std::vector<StagedBlock> blocks;
+			std::vector<Retired> retired;  // applied before the ticket's rows
 			std::vector<std::pair<std::uint64_t, std::shared_ptr<const void>>> fieldOwners;
 		};
 		std::deque<Staged> staged;
@@ -784,6 +832,8 @@ namespace DCLF
 		static constexpr std::size_t kMaxStaged = 8;
 		void StageSampled(std::uint64_t a_seq, const SampleTimes& a_times);
 		void ApplyStaged(std::uint64_t a_through);
+		/** @brief Erases the block blend entries whose rows overlap [a_offset, a_offset + a_rows). */
+		void EraseBlockBlends(std::uint32_t a_offset, std::uint32_t a_rows);
 		void ApplyOne(const Staged& a_staged, bool a_native);
 		void OpenDrawnBuilds(const std::array<std::optional<std::uint64_t>, kBuiltInPools>& a_floors);
 		// The rows uploads send: the staged tickets applied in order, never past the uploading render's ticket. Natively every previous
@@ -938,9 +988,11 @@ namespace DCLF
 		struct RootViewSample
 		{
 			std::uint32_t slot = kNoObjectSlot, layerSlot = kNoObjectSlot, boneOffset = 0, boneRows = 0;
+			std::uint64_t slotGeneration = 0, layerGeneration = 0, blockGeneration = 0;  // the item's owner generations
 			const void* geometry = nullptr;
 			bool previousTransform = false;  // the row's PreviousWorld is a transform, not a billboard's base
 			BindlessPlacement row{}, layer{};
+			// The palette, boneRows rows each when sampled. Empty when the live sample failed.
 			std::vector<PaletteRow> current, previous;
 		};
 
@@ -1006,8 +1058,10 @@ namespace DCLF
 			bool palette;
 			bool settles = false;
 			bool mover = false;  // due again next frame when its sample changed something
-			bool continued = false;  // the slot's row was last sampled for the same geometry
+			bool continued = false;         // the slot's row continues its owner's last good sample
 			bool paletteContinued = false;  // the palette block too
+			bool own = false;               // the slot's row holds its owner's samples (it may have left and returned since)
+			bool paletteOwn = false;        // the palette block too
 		};
 		void KeyWrittenItems(const std::vector<Listed>& a_items);
 		static constexpr std::size_t kSampleGrain = 64;
@@ -1022,6 +1076,8 @@ namespace DCLF
 			std::vector<const Plan::Item*> settling;
 			std::vector<const void*> owed;
 			std::vector<StagedBlock> blocks;
+			// Rows and palette blocks with no good sample this time: their next good one starts anew.
+			std::vector<std::uint32_t> unsampledSlots, unsampledBlocks;
 			std::uint64_t skins = 0, defects = 0;
 			void Clear()
 			{
@@ -1030,6 +1086,8 @@ namespace DCLF
 				settling.clear();
 				owed.clear();
 				blocks.clear();
+				unsampledSlots.clear();
+				unsampledBlocks.clear();
 				skins = defects = 0;
 			}
 		};
@@ -1107,8 +1165,13 @@ namespace DCLF
 		static Deferred& Defer(const Listed& a_listed, std::uint32_t a_class, const Api::PaletteRowsItem& a_classItem, ItemScratch& a_scratch);
 		static void WriteDeferred(const Job& a_job, const PaletteRuns& a_runs, DeferredChunk& a_deferred);
 		static void FinishDeferred(const SampleOut& a_out, Changed& a_mine, DeferredChunk& a_deferred);
-		static bool SamplePalette(const Plan::Item& a_item, bool a_continued, const SampleOut& a_out, Changed& a_mine,
+		static bool SamplePalette(const Plan::Item& a_item, bool a_continued, bool a_own, const SampleOut& a_out, Changed& a_mine,
 			const WriterPublish::ActorGeometry* a_published, const WriterPublish::ActorRecord* a_record, bool a_sceneRecords);
+		/**
+		 * @brief A palette block with no good sample this time: its next good one starts anew. A block that is not a_own's yet (a new
+		 * owner) is zeroed so it draws nothing, as a new row does, rather than its last owner's rows. Returns whether it wrote.
+		 */
+		static bool UnsampledPalette(const Plan::Item& a_item, bool a_own, const SampleOut& a_out, Changed& a_mine);
 		void SampleRoots(const SampleOut& a_out, std::vector<std::vector<std::uint32_t>>& a_rootChanged);
 		void MarkSampled(const std::vector<Changed>& a_changed, const std::vector<std::vector<std::uint32_t>>& a_rootChanged, std::uint64_t& a_marked,
 			std::uint64_t& a_paletteMarked);
@@ -1373,6 +1436,16 @@ namespace DCLF
 			++planResets;
 			ClearKept();
 		}
+		// The owners released first: an item that names one is stale from here, and the rows and blocks end their blend entries.
+		for (const auto& released : a_plan.slotsReleased) {
+			ReleaseOwner(rowOwners, released.at, released.generation);
+			sampledRetired.push_back({ released.at, 1, false });
+			UnindexWritten(released.at, released.generation);
+		}
+		for (const auto& released : a_plan.blocksReleased) {
+			ReleaseOwner(blockOwners, released.at, released.generation);
+			sampledRetired.push_back({ released.at, released.rows, true });
+		}
 		planItems += a_plan.moversLeft.size() + a_plan.rootsLeft.size() + a_plan.dependentsLeft.size() + a_plan.movers.size() + a_plan.roots.size();
 		for (const void* geometry : a_plan.moversLeft)
 			RemoveMover(geometry);
@@ -1435,10 +1508,101 @@ namespace DCLF
 			// Each source removes its own target: a geometry that became a mover keeps the mover's.
 			if (kept.actor)
 				WriterPublish::Unindex({ &kept.actor, 1 }, kept.item.geometry.get());
+			if (!moverAt.contains(it->first))
+				Leave(kept.item);
 			ReleaseItem(kept.item);
 			it = writtenItems.erase(it);
 			keptChanged = true;
 		}
+	}
+
+	FrameValues::Impl::Claim FrameValues::Impl::ClaimOwner(std::vector<Owner>& a_owners, std::uint32_t a_at, const void* a_geometry, std::uint64_t a_generation)
+	{
+		if (a_owners.size() <= a_at)
+			a_owners.resize(std::size_t(a_at) + 1);
+		auto& owner = a_owners[a_at];
+		Claim claim;
+		claim.own = owner.geometry == a_geometry && owner.generation == a_generation;
+		claim.continued = claim.own && owner.continues;
+		owner.geometry = a_geometry;
+		owner.generation = a_generation;
+		// A sample that fails clears it again (MarkSampled).
+		owner.continues = true;
+		return claim;
+	}
+
+	void FrameValues::Impl::ReleaseOwner(std::vector<Owner>& a_owners, std::uint32_t a_at, std::uint64_t a_generation)
+	{
+		if (a_owners.size() <= a_at)
+			a_owners.resize(std::size_t(a_at) + 1);
+		auto& owner = a_owners[a_at];
+		owner.released = (std::max)(owner.released, a_generation);
+		if (owner.generation <= owner.released) {
+			owner.geometry = nullptr;
+			owner.continues = false;
+		}
+	}
+
+	void FrameValues::Impl::Leave(const Plan::Item& a_item)
+	{
+		const void* geometry = a_item.geometry.get();
+		const auto end = [&](std::vector<Owner>& a_owners, std::uint32_t a_at, std::uint64_t a_generation) {
+			if (a_at < a_owners.size() && a_owners[a_at].geometry == geometry && a_owners[a_at].generation == a_generation)
+				a_owners[a_at].continues = false;
+		};
+		end(rowOwners, a_item.slot, a_item.slotGeneration);
+		if (a_item.layerSlot != kNoObjectSlot)
+			end(rowOwners, a_item.layerSlot, a_item.layerGeneration);
+		if (a_item.boneRows)
+			end(blockOwners, a_item.boneOffset, a_item.blockGeneration);
+		// Other entries end by themselves once drawn still. A first-person member's never do (the drawn camera places it every render),
+		// so they end with it.
+		if (!a_item.firstPerson)
+			return;
+		sampledRetired.push_back({ a_item.slot, 1, false });
+		if (a_item.layerSlot != kNoObjectSlot)
+			sampledRetired.push_back({ a_item.layerSlot, 1, false });
+		if (a_item.boneRows)
+			sampledRetired.push_back({ a_item.boneOffset, a_item.boneRows, true });
+	}
+
+	void FrameValues::Impl::IndexWritten(const Plan::Item& a_item)
+	{
+		if (!a_item.geometry || a_item.firstPerson || a_item.itemClass != Api::FrameValueItemClass::None || a_item.slot == kNoObjectSlot ||
+			Stale(rowOwners, a_item.slot, a_item.slotGeneration))
+			return;
+		auto [it, added] = writtenSlots.try_emplace(a_item.slot);
+		auto& written = it->second;
+		const bool sameOwner = !added && written.item.geometry.get() == a_item.geometry.get() && written.item.slotGeneration == a_item.slotGeneration;
+		ReleaseItem(written.item);
+		written.item = a_item;
+		// The same owner keeps its keys: a geometry's chain changes only with a new owner.
+		if (sameOwner)
+			return;
+		for (const void* key : written.keys)
+			if (const auto at = writtenKeys.find(key); at != writtenKeys.end()) {
+				EraseIndex(at->second, a_item.slot);
+				if (at->second.empty())
+					writtenKeys.erase(at);
+			}
+		KeysOf(*a_item.geometry, written.keys);
+		for (const void* key : written.keys)
+			writtenKeys[key].push_back(a_item.slot);
+	}
+
+	void FrameValues::Impl::UnindexWritten(std::uint32_t a_slot, std::uint64_t a_released)
+	{
+		const auto it = writtenSlots.find(a_slot);
+		if (it == writtenSlots.end() || (it->second.item.slotGeneration && it->second.item.slotGeneration > a_released))
+			return;
+		for (const void* key : it->second.keys)
+			if (const auto at = writtenKeys.find(key); at != writtenKeys.end()) {
+				EraseIndex(at->second, a_slot);
+				if (at->second.empty())
+					writtenKeys.erase(at);
+			}
+		ReleaseItem(it->second.item);
+		writtenSlots.erase(it);
 	}
 
 	void FrameValues::Impl::ClearWrittenItems()
@@ -1452,8 +1616,11 @@ namespace DCLF
 	{
 		WriterPublish::Clear();
 		ClearWrittenItems();
-		for (auto& mover : keptMovers)
+		for (auto& mover : keptMovers) {
+			if (mover.live)
+				Leave(mover.item);
 			ReleaseItem(mover.item);
+		}
 		for (auto& root : keptRoots) {
 			ReleaseLater(root.root);
 			for (auto& dependent : root.dependents)
@@ -1568,6 +1735,7 @@ namespace DCLF
 		moverAt.erase(it);
 		UnkeyMover(m);
 		auto& mover = keptMovers[m];
+		Leave(mover.item);
 		ReleaseItem(mover.item);
 		mover.item = {};
 		mover.live = false;
@@ -1759,6 +1927,11 @@ namespace DCLF
 		dueRoots.clear();
 		ApplyPlans(a_job);
 		const auto markKey = [&](const void* a_key) {
+			// A written item the key names is sampled again (a non-mover moved in place).
+			if (const auto written = writtenKeys.find(a_key); written != writtenKeys.end())
+				for (const auto slot : written->second)
+					if (const auto at = writtenSlots.find(slot); at != writtenSlots.end() && !std::exchange(at->second.due, true))
+						dueWritten.push_back(slot);
 			const auto it = keyIndex.find(a_key);
 			if (it == keyIndex.end())
 				return;
@@ -1928,8 +2101,6 @@ namespace DCLF
 			rowPrevious.resize(out.size(), kKeepPrevious);
 		if (rowClock.size() < out.size())
 			rowClock.resize(out.size(), kNoClock);
-		if (blockOwner.size() < paletteOut.size() / 2)
-			blockOwner.resize(paletteOut.size() / 2, nullptr);
 		TracyCZoneEnd(sBegin);
 		MarkDue(a_job);
 		HandKeptSet();
@@ -1950,6 +2121,19 @@ namespace DCLF
 		for (auto it = a_job.written.rbegin(); it != a_job.written.rend(); ++it)
 			for (const auto& item : (*it)->written)
 				ListItem(item, true, false, slots, blocks, items);
+		// The plans' written items join the written index, oldest first so a slot holds its newest item.
+		for (const auto* plan : a_job.written)
+			for (const auto& item : plan->written)
+				IndexWritten(item);
+		// Written items a move key named: sampled again, and settled as written items are. A geometry that became a mover is sampled
+		// as one.
+		for (const auto slot : dueWritten)
+			if (const auto it = writtenSlots.find(slot); it != writtenSlots.end()) {
+				it->second.due = false;
+				if (!moverAt.contains(it->second.item.geometry.get()))
+					ListItem(it->second.item, true, false, slots, blocks, items);
+			}
+		dueWritten.clear();
 		// Carried settling items go last because a slot listed above is newer. They may hold the last engine references.
 		auto carried = std::move(settling);
 		settling.clear();
@@ -2064,8 +2248,9 @@ namespace DCLF
 			table->sphere.resize(a_out.size());
 			for (std::size_t i = 0; i < a_out.size(); ++i)
 				std::memcpy(table->sphere[i].data(), a_out[i].bound, sizeof(a_out[i].bound));
-			table->owner.assign(rowOwner.begin(), rowOwner.begin() + std::min(rowOwner.size(), a_out.size()));
 			table->owner.resize(a_out.size(), nullptr);
+			for (std::size_t i = 0; i < std::min(rowOwners.size(), a_out.size()); ++i)
+				table->owner[i] = rowOwners[i].geometry;
 			streamSpheresSlot.Post(std::move(table));
 		}
 		if (!spheresWanted.exchange(false, std::memory_order_acq_rel))
@@ -2077,8 +2262,9 @@ namespace DCLF
 		table->sphere.resize(slots);
 		for (std::size_t i = 0; i < slots; ++i)
 			std::memcpy(table->sphere[i].data(), a_out[i].bound, sizeof(a_out[i].bound));
-		table->owner.assign(rowOwner.begin(), rowOwner.begin() + std::min(rowOwner.size(), slots));
 		table->owner.resize(slots, nullptr);
+		for (std::size_t i = 0; i < std::min(rowOwners.size(), slots); ++i)
+			table->owner[i] = rowOwners[i].geometry;
 		// Moving slots take the live column every frame.
 		table->moving.assign(slots, 0);
 		for (std::size_t i = 0; i < std::min(slots, sphereSeq.size()); ++i)
@@ -2196,33 +2382,34 @@ namespace DCLF
 		}
 		if ((a_item.firstPerson && a_item.itemClass == Api::FrameValueItemClass::None) || a_item.slot >= a_rows || !a_item.geometry || listed[a_item.slot])
 			return;
-		// An old write or settling item can outlive its skin while the palette block is reused by another actor.
-		// Validate against the applied plans first, since different block starts can still overlap a recycled allocation.
-		if (a_settles && a_item.boneRows && a_item.itemClass == Api::FrameValueItemClass::None) {
-			const auto owner = moverAt.find(a_item.geometry.get());
-			if (owner == moverAt.end())
+		// An item of an older plan, or a carried settling item, may name a slot or palette block a later plan released. Its owner left,
+		// and the rows may be another object's now: a recycled block can start anywhere inside the old one.
+		const bool layer = a_item.layerSlot != kNoObjectSlot && a_item.layerSlot < a_rows;
+		if (Stale(rowOwners, a_item.slot, a_item.slotGeneration) || (layer && Stale(rowOwners, a_item.layerSlot, a_item.layerGeneration)) ||
+			(a_item.boneRows && Stale(blockOwners, a_item.boneOffset, a_item.blockGeneration)))
+			return;
+		// A kept mover's skin is sampled as the newest plan keys it: a written or settling item of it with another key is older.
+		if (a_settles && a_item.boneRows && a_item.itemClass == Api::FrameValueItemClass::None)
+			if (const auto owner = moverAt.find(a_item.geometry.get()); owner != moverAt.end() && Plan::Key::Of(keptMovers[owner->second].item) != Plan::Key::Of(a_item))
 				return;
-			const auto& current = keptMovers[owner->second].item;
-			if (Plan::Key::Of(current) != Plan::Key::Of(a_item))
-				return;
-		}
 		listed[a_item.slot] = 1;
 		listedSlots.push_back(a_item.slot);
-		if (rowOwner.size() <= a_item.slot)
-			rowOwner.resize(std::size_t(a_item.slot) + 1, nullptr);
-		const bool continued = rowOwner[a_item.slot] == a_item.geometry.get();
-		rowOwner[a_item.slot] = a_item.geometry.get();
+		auto row = ClaimOwner(rowOwners, a_item.slot, a_item.geometry.get(), a_item.slotGeneration);
+		if (layer) {
+			const auto layerRow = ClaimOwner(rowOwners, a_item.layerSlot, a_item.geometry.get(), a_item.layerGeneration);
+			row.own = row.own && layerRow.own;
+			row.continued = row.continued && layerRow.continued;
+		}
 		const bool palette = a_item.boneRows && std::size_t(a_item.boneOffset) + a_item.boneRows <= a_blocks && !blockListed[a_item.boneOffset];
-		bool paletteContinued = false;
+		Claim block;
 		if (palette) {
 			blockListed[a_item.boneOffset] = 1;
 			listedBlocks.push_back(a_item.boneOffset);
-			paletteContinued = blockOwner[a_item.boneOffset] == a_item.geometry.get();
-			blockOwner[a_item.boneOffset] = a_item.geometry.get();
+			block = ClaimOwner(blockOwners, a_item.boneOffset, a_item.geometry.get(), a_item.blockGeneration);
 		}
 		if (!palette && a_item.boneRows)
 			PoseWatch::OnItem(a_item.geometry.get(), PoseWatch::ItemStep::NoPalette);
-		a_items.push_back({ &a_item, palette, a_settles, a_mover, continued, paletteContinued });
+		a_items.push_back({ &a_item, palette, a_settles, a_mover, row.continued, block.continued, row.own, block.own });
 	}
 
 	// A root writes its dependents' sun entry and fade node after their rows, so resample it when any was sampled.
@@ -2239,40 +2426,70 @@ namespace DCLF
 		auto& out = a_out.out;
 		auto& paletteOut = a_out.paletteOut;
 		std::vector<std::pair<std::uint32_t, std::uint32_t>> paletteRuns;
+		Changed unsampled;
 		for (const auto& sample : a_job.rootViewSamples) {
 			if (sample.slot >= out.size())
 				continue;
+			// As ListItem: a sample taken before a plan released its slot or block is stale.
+			const bool hasLayer = sample.layerSlot != kNoObjectSlot && sample.layerSlot < out.size();
+			if (Stale(rowOwners, sample.slot, sample.slotGeneration) || (hasLayer && Stale(rowOwners, sample.layerSlot, sample.layerGeneration)) ||
+				(sample.boneRows && Stale(blockOwners, sample.boneOffset, sample.blockGeneration)))
+				continue;
 			BindlessPlacement row = sample.row, layer = sample.layer;
-			if (rowOwner.size() <= sample.slot)
-				rowOwner.resize(std::size_t(sample.slot) + 1, nullptr);
-			const bool continued = std::exchange(rowOwner[sample.slot], sample.geometry) == sample.geometry;
+			auto claim = ClaimOwner(rowOwners, sample.slot, sample.geometry, sample.slotGeneration);
+			if (hasLayer) {
+				const auto layerClaim = ClaimOwner(rowOwners, sample.layerSlot, sample.geometry, sample.layerGeneration);
+				claim.own = claim.own && layerClaim.own;
+				claim.continued = claim.continued && layerClaim.continued;
+			}
+			// A new owner's first sample has no motion: its previous transform is its current one.
+			if (!claim.continued && sample.previousTransform) {
+				std::memcpy(row.previousWorld, row.world, sizeof(row.world));
+				std::memcpy(layer.previousWorld, layer.world, sizeof(layer.world));
+			}
 			// As SampleListed: natively the drawn rows take the previous transform from what the last render drew.
-			const bool drawnPrevious = a_out.native && continued && sample.previousTransform && !(GeometryPort::kMainPassRenderFlags & 0x10);
+			const bool drawnPrevious = a_out.native && claim.continued && sample.previousTransform && !(GeometryPort::kMainPassRenderFlags & 0x10);
 			const auto mode = drawnPrevious ? kDrawnPrevious : kSampledPrevious;
 			// The first-person skeleton steps with the main passes and blends in the first-person camera's space.
 			constexpr std::uint8_t clock = kMainClock | kFirstPersonRow;
-			if (std::memcmp(&out[sample.slot], &row, sizeof(row)) != 0) {
+			// A new owner's row is staged even when equal, so the drawn rows start it anew.
+			if (!claim.own || std::memcmp(&out[sample.slot], &row, sizeof(row)) != 0) {
 				out[sample.slot] = row;
 				a_out.rowPrevious[sample.slot] = mode;
 				a_out.rowClock[sample.slot] = clock;
 				rows.Mark(sample.slot);
 				++a_marked;
 			}
-			if (sample.layerSlot != kNoObjectSlot && sample.layerSlot < out.size() && std::memcmp(&out[sample.layerSlot], &layer, sizeof(layer)) != 0) {
+			if (hasLayer && (!claim.own || std::memcmp(&out[sample.layerSlot], &layer, sizeof(layer)) != 0)) {
 				out[sample.layerSlot] = layer;
 				a_out.rowPrevious[sample.layerSlot] = mode;
 				a_out.rowClock[sample.layerSlot] = clock;
 				rows.Mark(sample.layerSlot);
 				++a_marked;
 			}
-			if (!sample.boneRows || sample.current.size() != sample.boneRows || sample.previous.size() != sample.boneRows)
+			if (!sample.boneRows)
 				continue;
 			const auto at = PaletteRowsOf(sample.boneOffset, sample.boneRows);
 			if (std::size_t(at.previous) + sample.boneRows > paletteOut.size() || std::size_t(at.current) + sample.boneRows > paletteOut.size())
 				continue;
-			const bool paletteContinued = std::exchange(blockOwner[sample.boneOffset], sample.geometry) == sample.geometry;
+			const auto block = ClaimOwner(blockOwners, sample.boneOffset, sample.geometry, sample.blockGeneration);
 			paletteRuns.clear();
-			if (WritePalette(a_out, sample.boneOffset, sample.boneRows, paletteContinued, clock, sample.current.data(), sample.previous.data(), sampledBlocks, paletteRuns)) {
+			bool written = false;
+			if (sample.current.size() != sample.boneRows || sample.previous.size() != sample.boneRows) {
+				// The live sample failed: as SamplePalette's.
+				Plan::Item item;
+				item.boneOffset = sample.boneOffset;
+				item.boneRows = sample.boneRows;
+				unsampled.Clear();
+				written = UnsampledPalette(item, block.own, a_out, unsampled);
+				blockOwners[sample.boneOffset].continues = false;
+				sampledBlocks.insert(sampledBlocks.end(), unsampled.blocks.begin(), unsampled.blocks.end());
+			} else {
+				// A new owner's first palette has no motion either.
+				const auto* previous = block.continued ? sample.previous.data() : sample.current.data();
+				written = WritePalette(a_out, sample.boneOffset, sample.boneRows, block.continued, clock, sample.current.data(), previous, sampledBlocks, paletteRuns);
+			}
+			if (written) {
 				palettes.MarkRange(at.current, 2 * sample.boneRows);
 				a_paletteMarked += 2 * sample.boneRows;
 			}
@@ -2410,7 +2627,7 @@ namespace DCLF
 		auto& out = a_out.out;
 		auto& row = a_scratch.row;
 		auto& layer = a_scratch.layer;
-		const auto& [itemPointer, palette, settles, mover, continued, paletteContinued] = a_listed;
+		const auto& [itemPointer, palette, settles, mover, continued, paletteContinued, own, paletteOwn] = a_listed;
 		const auto& item = *itemPointer;
 		const auto paletteClass = static_cast<std::uint32_t>(item.itemClass);
 		const bool deferred = palette && paletteClass != 0 && paletteClass <= a_runs.size() && a_runs[paletteClass - 1].entry;
@@ -2442,11 +2659,11 @@ namespace DCLF
 			scene = &composed;
 		if (a_out.scene && !firstPerson)
 			ScenePublish::NoteRead(scene != nullptr, mover ? ScenePublish::ReadKind::Mover : ScenePublish::ReadKind::Written);
-		// Free, no record: the row keeps its last other half (a new row takes neutral values) and the miss is counted.
+		// Free, no record: the row keeps its last other half (a new owner's row takes neutral values) and the miss is counted.
 		ScenePublish::OtherHalf keptHalf;
 		if (!scene && sceneRecords && !firstPerson) {
-			const bool lastLayer = continued && item.layerSlot != kNoObjectSlot && item.layerSlot < out.size();
-			KeptOtherHalf(continued ? &out[item.slot] : nullptr, lastLayer ? &out[item.layerSlot] : nullptr, keptHalf);
+			const bool lastLayer = own && item.layerSlot != kNoObjectSlot && item.layerSlot < out.size();
+			KeptOtherHalf(own ? &out[item.slot] : nullptr, lastLayer ? &out[item.layerSlot] : nullptr, keptHalf);
 			scene = &keptHalf;
 			NoteOtherHalfMissing(item.geometry.get(), item.listedRoot.get(), mover ? "mover's other half" : "written item's other half");
 		}
@@ -2463,15 +2680,17 @@ namespace DCLF
 				previousTransform = SampleItemPublished(item, object->transform, object->previousTransform, row, layer, scene);
 				WriterPublish::NoteObjectRead();
 			} else if (classItem)
-				SampleItemDeferred(item, continued ? &out[item.slot] : nullptr, row, layer, scene);
+				SampleItemDeferred(item, own ? &out[item.slot] : nullptr, row, layer, scene);
 			else if (sceneRecords) {
-				// Free: the transform half from the scene family's placement, taken in the write hooks. With none, the row keeps its last
-				// transform (a new one stays empty and draws nothing) and the miss is counted.
+				// Free: the transform half from the scene family's placement, taken in the write hooks. With none, the row keeps its owner's
+				// last transform (a new owner's stays empty and draws nothing) and its next good sample starts anew. A placement the world
+				// update has not written yet (Pending) is not a miss; with none at all the miss is counted.
 				placementState = ScenePublish::PlacementOf(item.geometry.get(), placement);
 				if (placementState == ScenePublish::ChainState::Known) {
 					previousTransform = SampleItemPublished(item, placement.transform, placement.previousTransform, row, layer, scene);
 				} else {
-					SampleItemDeferred(item, continued ? &out[item.slot] : nullptr, row, layer, scene);
+					SampleItemDeferred(item, own ? &out[item.slot] : nullptr, row, layer, scene);
+					a_mine.unsampledSlots.push_back(item.slot);
 					if (placementState == ScenePublish::ChainState::Unknown)
 						Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Placement, item.geometry.get(),
 							[&] { return Engine::LiveReads::Describe(item.geometry.get(), mover ? "mover's placement" : "written item's placement"); });
@@ -2486,6 +2705,12 @@ namespace DCLF
 			}
 			if (a_out.hiddenRoot && Under(*item.geometry, a_out.hiddenRoot))
 				row.bound[3] = layer.bound[3] = kHiddenBoundRadius;
+			// A new owner's first sample has no motion: its previous transform is its current one, not the engine's previous (the origin
+			// for fresh 3D) nor the slot's last owner's.
+			if (!continued && previousTransform) {
+				std::memcpy(row.previousWorld, row.world, sizeof(row.world));
+				std::memcpy(layer.previousWorld, layer.world, sizeof(layer.world));
+			}
 		}
 		// Native: the drawn rows take the previous transform the last render drew for the object, not the engine's previous update, so a
 		// repeated snapshot draws without motion and a render after skipped updates moves from what was really drawn. LOD keeps its current
@@ -2525,14 +2750,15 @@ namespace DCLF
 		if (waiting) {
 			waiting->row = row;
 			waiting->slotsAt = a_mine.slots.size();
-		} else if (std::memcmp(&out[item.slot], &row, sizeof(row)) != 0) {
+		} else if (!own || std::memcmp(&out[item.slot], &row, sizeof(row)) != 0) {
+			// A new owner's row is staged even when equal, so the drawn rows start it anew.
 			out[item.slot] = row;
 			a_out.rowPrevious[item.slot] = mode;
 			a_out.rowClock[item.slot] = firstPerson ? kNoClock : clock;
 			a_mine.slots.push_back(item.slot);
 			changes = true;
 		}
-		if (!firstPerson && item.layerSlot != kNoObjectSlot && item.layerSlot < out.size() && std::memcmp(&out[item.layerSlot], &layer, sizeof(layer)) != 0) {
+		if (!firstPerson && item.layerSlot != kNoObjectSlot && item.layerSlot < out.size() && (!own || std::memcmp(&out[item.layerSlot], &layer, sizeof(layer)) != 0)) {
 			out[item.layerSlot] = layer;
 			a_out.rowPrevious[item.layerSlot] = mode;
 			a_out.rowClock[item.layerSlot] = clock;
@@ -2547,7 +2773,7 @@ namespace DCLF
 		}
 		if (published)
 			WriterPublish::NoteActorRead(palette, palette && published->paletteRows == item.boneRows);
-		if (palette && SamplePalette(item, paletteContinued, a_out, a_mine, published, record, sceneRecords))
+		if (palette && SamplePalette(item, paletteContinued, paletteOwn, a_out, a_mine, published, record, sceneRecords))
 			changes = true;
 		// Keep sampling a mover until a sample changes nothing, so its previous world and palette settle after motion stops.
 		if (mover && changes)
@@ -2640,7 +2866,18 @@ namespace DCLF
 		}
 	}
 
-	bool FrameValues::Impl::SamplePalette(const Plan::Item& a_item, bool a_continued, const SampleOut& a_out, Changed& a_mine,
+	bool FrameValues::Impl::UnsampledPalette(const Plan::Item& a_item, bool a_own, const SampleOut& a_out, Changed& a_mine)
+	{
+		a_mine.unsampledBlocks.push_back(a_item.boneOffset);
+		if (a_own)
+			return false;
+		thread_local std::vector<PaletteRow> t_zeros;
+		if (t_zeros.size() < a_item.boneRows)
+			t_zeros.resize(a_item.boneRows, PaletteRow{});
+		return WritePalette(a_out, a_item.boneOffset, a_item.boneRows, false, kNoClock, t_zeros.data(), t_zeros.data(), a_mine.blocks, a_mine.paletteRuns);
+	}
+
+	bool FrameValues::Impl::SamplePalette(const Plan::Item& a_item, bool a_continued, bool a_own, const SampleOut& a_out, Changed& a_mine,
 		const WriterPublish::ActorGeometry* a_published, const WriterPublish::ActorRecord* a_record, bool a_sceneRecords)
 	{
 		const auto& item = a_item;
@@ -2660,11 +2897,12 @@ namespace DCLF
 		// A palette from the record steps on its clock; one read live has none.
 		std::uint8_t clock = kNoClock;
 		std::shared_ptr<const std::vector<std::array<float, 4>>> placedPalette;
-		// A skin the actor's record marks stale is from an earlier 3D: its bones may be freed, so neither the record nor the live
-		// update reads them. The block keeps its last rows.
-		if (a_published && a_published->bonesStale) {
-			return false;
-		}
+		// The actor's record publishes no palette for a skin whose bones it could not read (one from an earlier 3D, or one with an unbound
+		// bone), and none that fits the block for a skin its publish saw replaced outside the engine's writers (its capture is asked for:
+		// the same bone count can hold a new bone order). Neither the record nor the live update is read then: the block keeps its
+		// owner's last rows, or a new owner's draws nothing, until the plan holds the skin.
+		if (a_published && (a_published->bonesStale || a_published->skinUnplanned))
+			return UnsampledPalette(item, a_own, a_out, a_mine);
 		if (a_published && a_record && a_published->paletteRows == item.boneRows) {
 			clock = RowClockOf(a_record->clock);
 			// Free: the record's palette is current, and previous is what the engine's update would have kept: the block's last
@@ -2678,24 +2916,23 @@ namespace DCLF
 			current = placedPalette->front().data();
 			previous = lastCurrent ? lastCurrent : current;
 		} else if (a_sceneRecords) {
-			// Free, out of the world: it draws nothing, so the block keeps its last rows.
-			if (placedState == ScenePublish::ChainState::OutOfWorld)
-				return false;
-			// The actor's publish saw its skin replaced outside the engine's writers and asked for its capture: the block keeps its last
-			// rows until the plan holds the new skin.
-			if (a_published && a_published->skinUnplanned)
-				return false;
-			// Free, no record: the block keeps its last rows and the miss is counted.
+			// Free, out of the world (it draws nothing), or placed before the world update wrote its bones: no palette yet.
+			if (placedState == ScenePublish::ChainState::OutOfWorld || placedState == ScenePublish::ChainState::Pending)
+				return UnsampledPalette(item, a_own, a_out, a_mine);
+			// Free, no record: the miss is counted.
 			Engine::LiveReads::NoteMiss(Engine::LiveReads::Miss::Palette, &geometry, [&] {
 				return fmt::format("{} rows, actor record {} ({} rows), placement {}: {}", item.boneRows, a_record != nullptr, a_published ? a_published->paletteRows : 0u,
 					placedPalette ? placedPalette->size() : 0u, Engine::LiveReads::Describe(&geometry, "skin"));
 			});
-			return false;
+			return UnsampledPalette(item, a_own, a_out, a_mine);
 		} else if (!SamplePaletteLive(geometry, item.boneRows, current, previous)) {
 			++a_mine.defects;
-			return false;
+			return UnsampledPalette(item, a_own, a_out, a_mine);
 		} else if (a_out.observe)
 			WriterPublish::ObserveActorPalette(geometry, item.boneRows, current, previous, lastCurrent);
+		// A new owner's first palette has no motion: its previous half is its current one.
+		if (!a_continued)
+			previous = current;
 		const auto updated = parts ? StallProbe::ClockNs() : 0;
 		++a_mine.skins;
 		PoseWatch::OnPaletteSampled(geometry, current, item.boneRows);
@@ -2724,7 +2961,9 @@ namespace DCLF
 						StoreListedRoot(root.root.get(), liveEntry);
 				};
 				for (const auto& dependent : root.dependents) {
-					if (dependent.firstPerson || dependent.slot >= out.size() || !dependent.geometry)
+					// A dependent whose slot a plan released is stale: the slot may be another object's now.
+					if (dependent.firstPerson || dependent.slot >= out.size() || !dependent.geometry || Stale(rowOwners, dependent.slot, dependent.slotGeneration) ||
+						(dependent.layerSlot != kNoObjectSlot && Stale(rowOwners, dependent.layerSlot, dependent.layerGeneration)))
 						continue;
 					// Free: the sun entry and fade nodes come from the scene family's record.
 					const ScenePublish::OtherHalf* scene = a_out.scene ? a_out.scene->Find(dependent.geometry.get(), root.root.get()) : nullptr;
@@ -2794,6 +3033,12 @@ namespace DCLF
 			skins += chunk.skins;
 			defects += chunk.defects;
 			sampledBlocks.insert(sampledBlocks.end(), chunk.blocks.begin(), chunk.blocks.end());
+			for (const auto slot : chunk.unsampledSlots)
+				if (slot < rowOwners.size())
+					rowOwners[slot].continues = false;
+			for (const auto offset : chunk.unsampledBlocks)
+				if (offset < blockOwners.size())
+					blockOwners[offset].continues = false;
 		}
 		for (std::size_t r = 0; r < dueRoots.size(); ++r) {
 			for (const auto slot : a_rootChanged[r])
@@ -3072,6 +3317,7 @@ namespace DCLF
 					rowClock[slot] = kNoClock;
 			}
 		next.blocks = std::exchange(sampledBlocks, {});
+		next.retired = std::exchange(sampledRetired, {});
 		next.fieldOwners = std::exchange(sampledFieldOwners, {});
 	}
 
@@ -3106,6 +3352,13 @@ namespace DCLF
 		if (drawn.blockSerial.size() < drawn.palettes.Size() / 2)
 			drawn.blockSerial.resize(drawn.palettes.Size() / 2, 0);
 		const auto notDrawnSince = [&](std::uint64_t a_serial) { return a_serial > drawn.uploaded; };
+		// Owners that left end their blend entries before the ticket's own writes, which may start a new owner's.
+		for (const auto& retired : a_staged.retired) {
+			if (retired.block)
+				EraseBlockBlends(retired.first, retired.rows);
+			else if (!rowBlends.empty())
+				rowBlends.erase(retired.first);
+		}
 		// The upload after this one sends these rows' spheres.
 		const std::uint64_t sphereUpload = done.load(std::memory_order_acquire) + 1;
 		// The presentation blend's clocks: this ticket's sample times, and the time before each (a still value holds until then).
@@ -3201,9 +3454,9 @@ namespace DCLF
 			if (block.offset < drawn.blockSerial.size())
 				drawn.blockSerial[block.offset] = a_staged.seq;
 			if (!a_native || !block.drawnPrevious || std::size_t(at.previous) + block.rows > heldPalettes) {
-				// A new skin in the block, or one whose previous half is sampled: its newest value from here.
-				if (!blockBlends.empty())
-					blockBlends.erase(block.offset);
+				// A new skin in the block, or one whose previous half is sampled: its newest value from here. A recycled block can start
+				// inside an older one's rows, so every entry it overlaps ends.
+				EraseBlockBlends(block.offset, block.rows);
 				continue;
 			}
 			auto& out = drawn.palettes.Mutable();
@@ -3227,6 +3480,20 @@ namespace DCLF
 				fieldOwners.erase(key);
 		}
 		drawn.applied = a_staged.seq;
+	}
+
+	void FrameValues::Impl::EraseBlockBlends(std::uint32_t a_offset, std::uint32_t a_rows)
+	{
+		if (blockBlends.empty())
+			return;
+		const std::uint64_t end = std::uint64_t(a_offset) + a_rows;
+		for (auto it = blockBlends.begin(); it != blockBlends.end();) {
+			const std::uint64_t entryEnd = std::uint64_t(it->first) + it->second.width / 4;
+			if (it->first < end && a_offset < entryEnd)
+				it = blockBlends.erase(it);
+			else
+				++it;
+		}
 	}
 
 	// Native, once per render: what the last render drew moving and no ticket applied since is drawn still now, so a repeated snapshot
@@ -3970,10 +4237,15 @@ namespace DCLF
 			auto& sample = a_out.emplace_back();
 			sample.slot = a_item.slot;
 			sample.layerSlot = a_item.layerSlot;
+			sample.slotGeneration = a_item.slotGeneration;
+			sample.layerGeneration = a_item.layerGeneration;
 			sample.geometry = a_item.geometry.get();
 			sample.previousTransform = SampleItem(a_item, sample.row, sample.layer);
 			if (!a_item.boneRows)
 				return;
+			sample.boneOffset = a_item.boneOffset;
+			sample.boneRows = a_item.boneRows;
+			sample.blockGeneration = a_item.blockGeneration;
 			auto& geometry = *a_item.geometry;
 			if (a_item.skinPartition && std::ranges::find(watched, a_item.skinPartition) != watched.end())
 				SkinPartitionWatch::NoteHolder(&geometry, a_item.skinPartition);
@@ -3981,8 +4253,6 @@ namespace DCLF
 			const float* previous = nullptr;
 			if (!SamplePaletteLive(geometry, a_item.boneRows, current, previous))
 				return;
-			sample.boneOffset = a_item.boneOffset;
-			sample.boneRows = a_item.boneRows;
 			const auto* currentRows = reinterpret_cast<const PaletteRow*>(current);
 			const auto* previousRows = reinterpret_cast<const PaletteRow*>(previous);
 			sample.current.assign(currentRows, currentRows + a_item.boneRows);
