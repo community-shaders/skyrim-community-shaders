@@ -1,0 +1,58 @@
+# The Wood Elf archer loading screen (dclf-open-defects.md: pieces of the head missing): its model forced for every load, then
+# shots through the loading screen and a second load (coc) for another look. Compose it: native-vulkan+loadscreen-woodelf,
+# guest+loadscreen-woodelf, d3d11+loadscreen-woodelf.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "data-loaded"
+frames = 0
+do = "loadscreen"
+arg = "woodelf"
+
+[[steps]]
+at = "loading-screen"
+frames = 30
+do = "shot"
+arg = "load1-a"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "load1-b"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "load1-c"
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "loading-screen"
+frames = 30
+do = "shot"
+arg = "load2-a"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "load2-b"
+
+[[steps]]
+at = "world-ready"
+frames = 30
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["load1-a", "load1-b", "load1-c", "load2-a", "load2-b"]

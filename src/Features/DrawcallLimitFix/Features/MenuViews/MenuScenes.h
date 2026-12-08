@@ -348,6 +348,7 @@ namespace DCLF::Features::MenuViews::Scenes
 			Snapshot::FrameCamera::Previous previous;
 			bool havePrevious = false;
 			bool shadowMaps = false;  // the render renders shadow maps (scheme 4 with a depth pass): shadow lights add their descriptor bits
+			bool closestPoint = false;  // the colour accumulator sorts by closest point (SortsByClosestPoint), which moves the blended groups' bias mode
 			// The local map's draws (SampleLocalMapInputs): no previous camera (FrameBuffer c16-c19 and c41 zero, PreviousWorld from a zero
 			// eye), the sun as the only light, and the land's descriptor bits as the engine's local map passes carry them.
 			bool localMap = false;
@@ -455,8 +456,8 @@ namespace DCLF::Features::MenuViews::Scenes
 			bool membrane = false;
 		};
 		/**
-		 * @brief A menu root's visible passes in draw order: the batches' in scene order, the membrane group, then the blended list sorted
-		 * far to near.
+		 * @brief A menu root's visible passes in draw order: the batches' in scene order, the opaque decals, the blended decals (each decal
+		 * group in reverse scene order), the membrane group, then the blended list sorted far to near.
 		 */
 		void SceneGeometry(RE::NiAVObject* a_root, const RE::NiCamera& a_camera, bool a_closestPoint, std::vector<ScenePass>& a_out);
 		/** @brief Whether the menu's colour accumulator sorts its blended list by each bound's closest point. */

@@ -3735,3 +3735,9 @@ pushes until the user is back.
 464. **Observe's live compare needs `CS_MIRROR_OBSERVE_LIVE=1`** (user). Its readers read the engine outside the hooks and
      can crash; without the switch `cs.sim_snapshot=observe` runs free and logs why. `check-engine-lifetimes.py` also counts
      parent chain walks and live-read census sites, so neither can grow unnoticed.
+
+465. **Native menu scenes draw decals in the engine's decal groups.** A Lighting decal (hint 2 or 3) draws after every plain
+     batch, opaque decals then blended ones, each group in reverse scene order; a blended decal tests depth without writing it,
+     bias mode 10 (11 with the closest point sort), write mode 11, as guest's engine draws showed for the Wood Elf loading
+     model. Before, decals drew in scene order and wrote depth, so a face's paint, brows and hairline that came before the face
+     hid it (`loadscreen-woodelf`). Blended Lighting draws into kMAIN also write mode 11, as the engine's eyes do.

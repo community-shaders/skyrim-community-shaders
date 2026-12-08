@@ -287,6 +287,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		                           nullptr;
 		auto in = SampleSceneInputs(a_manager.shadowSceneNode, a_camera, a_previous, override ? &override[6] : nullptr);
 		in.shadowMaps = a_shadowMaps;
+		in.closestPoint = SortsByClosestPoint(a_manager);
 		in.shadowDimmers = ShadowLightDimmers(a_manager, a_camera);
 		return in;
 	}
@@ -1103,6 +1104,24 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			}
 			return blending && !(property && property->flags.any(Flag::kDecal, Flag::kDynamicDecal));
 		}
+
+		/**
+		 * @brief A Lighting decal's group as GetRenderPasses gives it (DCLF's world rule, PrimaryCull): 2 for an opaque decal (hint 2), 3 for
+		 * a blended one (hint 3: material alpha below one or the alpha property blending), 0 for anything else. A refracting property is
+		 * one Utility pass instead. The engine draws both groups after every plain batch: a face's paint, brows and hairline over the face.
+		 */
+		std::uint32_t DecalGroup(const RE::BSGeometry& a_geometry)
+		{
+			const auto* property = netimmerse_cast<const RE::BSLightingShaderProperty*>(a_geometry.GetGeometryRuntimeData().shaderProperty.get());
+			if (!property || !property->material)
+				return 0;
+			const std::uint64_t flags = property->flags.underlying();
+			if ((flags & 0x8004ull) || !(flags & 0xc000000ull))
+				return 0;
+			const auto* alpha = a_geometry.GetGeometryRuntimeData().alphaProperty.get();
+			const bool blending = alpha && alpha->GetAlphaBlending();
+			return blending || static_cast<const RE::BSLightingShaderMaterialBase*>(property->material)->materialAlpha < 1.0f ? 3u : 2u;
+		}
 	}
 
 	void UtilityFrameRows(const RE::NiCamera& a_camera, float (*a_out)[4])
@@ -1250,7 +1269,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			const bool test = a_property.flags.any(Flag::kZBufferTest), write = a_property.flags.any(Flag::kZBufferWrite);
 			state.depth = a_effect ? (test ? (write ? 3u : 1u) : 0u) : 3u;
 			state.cull = a_property.flags.any(Flag::kTwoSided) ? 0u : 1u;
-			state.write = a_effect ? 11u : (a_target == kFramebufferTarget ? 12u : 1u);
+			// A blended Lighting draw into kMAIN writes the first target alone (mode 11), as the engine's do (the eyes and the blended decals).
+			state.write = a_effect ? 11u : a_target == kFramebufferTarget ? 12u : state.blend ? 11u : 1u;
 			return state;
 		}
 
@@ -1463,6 +1483,12 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				return why;
 			const auto* property = a_geometry.GetGeometryRuntimeData().shaderProperty.get();
 			auto state = StateOf(a_geometry, *property, false, a_targets[0]);
+			// A blended decal (hint 3) draws in the membrane group's state (FUN_1414b3d50): depth tested, not written, bias mode 10, one
+			// more with the closest point sort. Checked against the engine's draws of a loading model's face paint, brows and hairline.
+			if (a_run.view == View::MenuColour && DecalGroup(a_geometry) == 3) {
+				state.depth = 1;
+				state.depthBias = a_in.closestPoint ? 11u : 10u;
+			}
 			// The local map's draws test no stencil (its render leaves stencil mode 0).
 			if (a_run.view == View::LocalMap)
 				state.stencil = 0;
@@ -1838,18 +1864,26 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		std::vector<const RE::NiNode*> groupNodes;
 		Walk(a_root, a_camera, planes, -1, visible, groupNodes);
 
-		// The batches first, in registration (scene) order, then the membrane group (FinishAccumulating's FUN_1414b3d50, before the
-		// blended list).
+		// The batches first, in registration (scene) order, then the decal groups, then the membrane group (FinishAccumulating's
+		// FUN_1414b3d50, before the blended list).
 		std::vector<RE::BSGeometry*> list;
 		std::vector<std::vector<RE::BSGeometry*>> groups(groupNodes.size());
+		std::array<std::vector<RE::BSGeometry*>, 2> decals;  // the opaque and the blended decal groups
 		for (const auto& v : visible) {
-			if (!BlendedList(*v.geometry))
+			if (const auto group = DecalGroup(*v.geometry))
+				decals[group - 2].push_back(v.geometry);
+			else if (!BlendedList(*v.geometry))
 				a_out.push_back({ v.geometry, false });
 			else if (v.group >= 0)
 				groups[static_cast<std::size_t>(v.group)].push_back(v.geometry);
 			else
 				list.push_back(v.geometry);
 		}
+		// The decal groups after every batch, opaque then blended, each in reverse scene order (the engine draws a decal chain in
+		// reverse registration order). A decal drawn before its host writes or tests depth with no host there yet.
+		for (auto& group : decals)
+			for (auto it = group.rbegin(); it != group.rend(); ++it)
+				a_out.push_back({ *it, false });
 		for (const auto& v : visible)
 			if (MembranePassOf(*v.geometry))
 				a_out.push_back({ v.geometry, true });
