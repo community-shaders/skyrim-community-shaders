@@ -1823,7 +1823,8 @@ float ShadowExtinction(float lowExtinction, NDFInfo ndf, float middleExtinction)
 	const bool is_valid = is_valid_x || is_valid_y || is_valid_z;
 
 	const float3 thread_uv = raw_thread_uv - floor(raw_thread_uv);  // wraparound
-	const uint3 thread_px_coord = thread_uv * dims;
+	// raw - floor(raw) can round to 1.0 for a tiny negative raw, so the texel is clamped inside the volume.
+	const uint3 thread_px_coord = min(uint3(thread_uv * dims), dims - 1u);
 
 	float density = 0.0;
 	float localExtinction = 0.0;
@@ -1913,7 +1914,8 @@ float ShadowExtinction(float lowExtinction, NDFInfo ndf, float middleExtinction)
 	{
 		const float3 rawUv = startUv + step * uvIncrement;
 		const float3 uv = rawUv - floor(rawUv);
-		const uint3 pixel = uv * dims;
+		// rawUv - floor(rawUv) can round to 1.0 for a tiny negative rawUv, so the texel is clamped inside the volume.
+		const uint3 pixel = min(uint3(uv * dims), dims - 1u);
 		const uint3 wrap = asuint(int3(floor(rawUv))) & 255u;
 		const uint segment = wrap.x | (wrap.y << 8u) | (wrap.z << 16u);
 		// Crossing a side of the finite volume starts a new light column.
