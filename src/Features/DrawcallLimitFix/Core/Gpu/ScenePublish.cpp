@@ -425,8 +425,23 @@ namespace DCLF::ScenePublish
 		}
 
 		/**
+		* @brief Whether a_geometry's skin bones may be read: when a reference owns its chain, only while the geometry is under that
+		* reference's current 3D (Engine::Lifetime::SkinBonesReadable, as Actors::Publish checks). In a write hook, where the chain is
+		* stable and its reference alive.
+		*/
+		bool PaletteReadable(const RE::BSGeometry& a_geometry)
+		{
+			const RE::TESObjectREFR* owner = Engine::Lifetime::ReferenceOf(a_geometry);
+			std::uint32_t depth = 0;
+			for (const RE::NiAVObject* node = a_geometry.parent; !owner && node && depth < Engine::kMaxParentDepth; node = node->parent, ++depth)
+				owner = Engine::Lifetime::ReferenceOf(*node);
+			return !owner || Engine::Lifetime::SkinBonesReadable(a_geometry, *owner);
+		}
+
+		/**
 		* @brief Takes a_geometry's placement now, and its palette when a_palette. In a write hook, with the geometry alive. a_seed makes the
-		* record; otherwise only a held one is taken.
+		* record; otherwise only a held one is taken. A skin kept from its reference's earlier 3D names bones in that 3D's freed skeleton:
+		* it gets no palette.
 		*/
 		void TakePlacement(const RE::BSGeometry& a_geometry, bool a_seed, bool a_palette)
 		{
@@ -445,7 +460,7 @@ namespace DCLF::ScenePublish
 			auto& values = it->second.values;
 			values.previousTransform = sample(a_geometry, row, values.moving, values.drawnIsWorld);
 			std::memcpy(values.transform, &row, sizeof(values.transform));
-			if (a_palette) {
+			if (a_palette && PaletteReadable(a_geometry)) {
 				// Readers copy the pointer under this shard's lock, so a palette only this entry holds is written in place.
 				std::shared_ptr<std::vector<std::array<float, 4>>> palette;
 				if (values.palette && values.palette.use_count() == 1)
