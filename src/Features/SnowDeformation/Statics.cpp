@@ -582,17 +582,25 @@ void SnowDeformation::SetProjectedSnowBit(RE::BSLightingShader* a_shader, RE::BS
 			bindSnowSet = true;
 		}
 	}
-	if (bindSnowSet) {
-		auto* context = globals::d3d::context;
-		ID3D11ShaderResourceView* albedoSRV = shellSnowDiffuseSRV.get();
-		ID3D11ShaderResourceView* normalSRV = shellSnowNormalSRV.get();
-		ID3D11ShaderResourceView* waterSRV = waterFineTexture ? waterFineTexture->srv.get() : nullptr;
-		ID3D11ShaderResourceView* rmaosSRV = shellSnowRmaosSRV.get();
-		context->PSSetShaderResources(kHorizonSnowAlbedoSlot, 1, &albedoSRV);
-		context->PSSetShaderResources(kHorizonSnowNormalSlot, 1, &normalSRV);
-		context->PSSetShaderResources(kWaterWindowSlot, 1, &waterSRV);
-		context->PSSetShaderResources(kHorizonSnowRmaosSlot, 1, &rmaosSRV);
-	}
+	if (bindSnowSet)
+		BindSnowSet();
+}
+
+void SnowDeformation::BindSnowSet()
+{
+	const uint32_t frame = globals::state->frameCount;
+	if (snowSetBoundFrame == frame)
+		return;
+	auto* context = globals::d3d::context;
+	ID3D11ShaderResourceView* albedoSRV = shellSnowDiffuseSRV.get();
+	ID3D11ShaderResourceView* normalSRV = shellSnowNormalSRV.get();
+	ID3D11ShaderResourceView* waterSRV = waterFineTexture ? waterFineTexture->srv.get() : nullptr;
+	ID3D11ShaderResourceView* rmaosSRV = shellSnowRmaosSRV.get();
+	context->PSSetShaderResources(kHorizonSnowAlbedoSlot, 1, &albedoSRV);
+	context->PSSetShaderResources(kHorizonSnowNormalSlot, 1, &normalSRV);
+	context->PSSetShaderResources(kWaterWindowSlot, 1, &waterSRV);
+	context->PSSetShaderResources(kHorizonSnowRmaosSlot, 1, &rmaosSRV);
+	snowSetBoundFrame = frame;
 }
 
 void SnowDeformation::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
@@ -1604,6 +1612,7 @@ void SnowDeformation::RenderWaterCapture()
 	globals::profiler->BeginPass("SnowDeformation::Ground - Field Bakes");
 	ID3D11ShaderResourceView* nullWaterSRV = nullptr;
 	context->PSSetShaderResources(kWaterWindowSlot, 1, &nullWaterSRV);
+	snowSetBoundFrame = UINT32_MAX;
 	context->OMSetBlendState(heightMaxBlendState.get(), nullptr, 0xFFFFFFFF);
 	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 	context->VSSetShader(waterCaptureVS.get(), nullptr, 0);

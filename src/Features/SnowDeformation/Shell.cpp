@@ -1387,6 +1387,7 @@ void SnowDeformation::DrawShell()
 	context->PSSetShaderResources(kTerrainWetSlot, 1, nullSRVs);
 	ID3D11ShaderResourceView* nullShadowSRVs[4] = { nullptr, nullptr, nullptr, nullptr };
 	context->PSSetShaderResources(20, 4, nullShadowSRVs);
+	snowSetBoundFrame = UINT32_MAX;
 	ID3D11ShaderResourceView* restoreShellSRVs[9];
 	for (uint i = 0; i < 9; i++)
 		restoreShellSRVs[i] = prevShellSRVs[i].get();
