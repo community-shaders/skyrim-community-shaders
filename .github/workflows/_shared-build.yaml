@@ -115,6 +115,14 @@ jobs:
                   $actual = $signer.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256).ToLowerInvariant()
                   if ($actual -ne $pin) { Write-Error "$dll signer $actual does not match pinned $pin" -ErrorAction Stop }
                   Write-Host "Signed by pinned certificate $pin"
+                  # Release notes section, so support can match the DLL hash a user's log reports
+                  $hash = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLowerInvariant()
+                  @(
+                    "# Build Verification", "",
+                    "- ``CommunityShaders.dll`` SHA-256: ``$hash``",
+                    "- Signing certificate SHA-256: ``$pin``", "",
+                    "An unmodified install logs this DLL hash and ``signature Official`` in ``CommunityShaders.log``."
+                  ) | Set-Content dist/build-verification.md
 
             - name: Extract version from CMake
               id: get_version

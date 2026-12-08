@@ -160,21 +160,29 @@ jobs:
                     fi
                   fi
 
-                  if [ -f feature-version-audit-latest.md ]; then
-                    # Strip any prior audit section so re-runs don't duplicate
-                    # it. Find the first "# Feature Version Audit" heading and
+                  # Build verification is written by the signed build only.
+                  sections=()
+                  for section in dist/build-verification.md feature-version-audit-latest.md; do
+                    if [ -f "$section" ]; then sections+=("$section"); fi
+                  done
+                  if [ ${#sections[@]} -gt 0 ]; then
+                    # Strip any prior generated sections so re-runs don't
+                    # duplicate them. Find the first generated heading and
                     # drop everything from the preceding "---" separator
                     # onward.
-                    audit_line=$(grep -nx '# Feature Version Audit' auto-release-notes.md | head -1 | cut -d: -f1 || true)
-                    if [ -n "${audit_line:-}" ]; then
-                      sep_line=$(awk -v target="$audit_line" 'NR < target && /^---$/ { last = NR } END { print last }' auto-release-notes.md)
+                    generated_line=$(grep -nxE '# (Build Verification|Feature Version Audit)' auto-release-notes.md | head -1 | cut -d: -f1 || true)
+                    if [ -n "${generated_line:-}" ]; then
+                      sep_line=$(awk -v target="$generated_line" 'NR < target && /^---$/ { last = NR } END { print last }' auto-release-notes.md)
                       if [ -n "${sep_line:-}" ]; then
                         head -n $((sep_line - 1)) auto-release-notes.md > auto-release-notes.tmp
                         mv auto-release-notes.tmp auto-release-notes.md
                       fi
                     fi
                     echo -e "\n---\n\n" >> auto-release-notes.md
-                    cat feature-version-audit-latest.md >> auto-release-notes.md
+                    for section in "${sections[@]}"; do
+                      cat "$section" >> auto-release-notes.md
+                      echo >> auto-release-notes.md
+                    done
                   fi
                   echo "body_file=auto-release-notes.md" >> $GITHUB_OUTPUT
                   echo "release_tag=$RELEASE_TAG" >> $GITHUB_OUTPUT
