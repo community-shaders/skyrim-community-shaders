@@ -38,9 +38,11 @@ namespace DCLF::Features::ParticleShader
 			.pow2 = true,
 			.octaveSteps = 4 };
 
-		// Core's draws take 16-bit indices, so a quad pattern names at most this many quads. The engine's own quad index list holds
-		// 0x800 (Particles' ParticleSnapshots), so no glow the engine can draw comes near it.
+		// Core's draws take 16-bit indices, so a quad pattern names at most this many quads.
 		constexpr std::uint32_t kIndexedQuads = 0x10000 / 4;
+		// The most quads the engine gives a glow: the quad writer (AE 107058, SE 100342) grows the allocation up to this and no further.
+		constexpr std::uint32_t kEngineMaxQuads = 0x3FFF;
+		static_assert(kEngineMaxQuads <= kIndexedQuads, "a glow the engine can make must fit one quad pattern");
 
 		namespace Address
 		{
@@ -109,9 +111,14 @@ namespace DCLF::Features::ParticleShader
 			if (pattern)
 				return pattern->indices ? pattern.get() : nullptr;
 			pattern = std::make_unique<QuadPattern>();
-			pattern->quads = std::min(a_units - 1, kIndexedQuads);
-			if (a_units - 1 > kIndexedQuads)
-				logger::warn("[DCLF] particle shader: a block of {} quads draws its first {}: Core's draws take 16-bit indices", a_units - 1, kIndexedQuads);
+			// Past the engine's maximum, a block cannot come from the engine's quad writer. Its record waits for a geometry slot
+			// and nothing is drawn cut short.
+			if (a_units - 1 > kIndexedQuads) {
+				logger::error("[DCLF] particle shader: a block of {} quads is past what 16-bit indices name ({}); the engine makes at most {}",
+					a_units - 1, kIndexedQuads, kEngineMaxQuads);
+				return nullptr;
+			}
+			pattern->quads = a_units - 1;
 			std::vector<std::uint16_t> indices(std::size_t(pattern->quads) * 6);
 			for (std::uint32_t q = 0; q < pattern->quads; ++q) {
 				const auto base = static_cast<std::uint16_t>(q * 4);
