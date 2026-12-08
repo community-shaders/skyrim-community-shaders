@@ -49,6 +49,18 @@ These fixes are merged. Each still needs the check named.
     frames. The pre-407 defect gives stretched junk, not a rigid pose. **Check (user):** which build it was seen on, and on a
     build with 407, whether it repeats. If it does, take a DCLF capture while it shows and run with `dclf.shadow_skin_audit=true`.
 
+-   **Tree Wind sways object-LOD trees in DCLF** (`Features/TreeWind/TreeLodWind.cpp`). DynDOLOD's 3D tree LOD shapes are
+    DCLF's since decision 321, and DCLF's Lighting stages compiled Tree Wind out. Now the LOD capture copies each tree shape's
+    positions and indices (`CaptureLodShape`, classified by `TreeShapes::Classify`); a table family gives each resident one a
+    block in the tree LOD wind buffer (t99), named by record word 6 (`DCLFTreeParams.z`); a background lane builds the bend
+    data with `TreeShapes::BuildBendData` per LOD block, trunks before crowns; and the depth commit latches
+    `TreeWind::FrameWind()` into the buffer's first rows, so depth and colour read one frame's wind. The pulled and pulled-vertex
+    Lighting stages sway a vertex only when its record names a block whose data is in, with `precise` maths in both. The shapes
+    never cast, so Utility is unchanged. **Check:** a native Vulkan and a guest run at a DynDOLOD 3D tree LOD view (an exterior
+    with object LOD past the loaded cells, windy weather forced): the `tree LOD wind` line shows shapes listed and "with bend
+    data" above 0, with no sends deferred once the buffer grows, and a short burst shows the distant crowns moving like
+    D3D11's. A depth/colour mismatch would show as speckled or z-fighting crowns. Tree Wind off: the crowns stay still.
+
 ## Fixed recently
 
 Confirmed in game; details in the decision named.
@@ -250,10 +262,6 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     empty culls. Nearly all of it is the engine registering those casters into each light. In normal play no caster was
     engine-only there. **Next:** find which shapes are engine-only in users' load orders (the log's `'...' stays the engine's
     (<reason>, ...)` lines and `skin shape left to the engine`, `Eligibility::EngineCasterReason`), and fix each reason.
--   **Tree Wind does not sway object-LOD trees in DCLF.** The shapes are DCLF's since decision 321. Decided design: a Tree Wind
-    buffer read by device reference from record words 4-5, with bend data built by background jobs (`dclf-tree-wind-object-lod.md`).
-    **Improvement target:** that design copies vertices and computes bend data on the CPU; revisit it (for example, derive the
-    bend weights on the GPU from data DCLF already uploads) before building the copy path.
 
 ## Crashes and hangs
 

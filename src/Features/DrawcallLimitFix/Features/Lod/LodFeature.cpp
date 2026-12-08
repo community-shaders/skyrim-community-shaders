@@ -5,6 +5,7 @@
 #include "Features/DrawcallLimitFix/Features/Lod/LodGates.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodSegmentEvents.h"
 #include "Features/DrawcallLimitFix/Features/Lod/LodSegments.h"
+#include "Features/DrawcallLimitFix/Features/TreeWind/TreeLodWind.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ObjectContributors.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Registry.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
@@ -36,9 +37,11 @@ namespace DCLF::Features::Lod
 		}
 
 		// Runs in a copy group member.
+		// Tree Wind copies DynDOLOD's tree shapes here too, while the capture holds the shape.
 		void CaptureDrawnRanges(const void* a_geometry, std::vector<Api::EntryRange>& a_out)
 		{
 			LodSegments::DrawnRanges(a_geometry, a_out);
+			TreeWind::CaptureLodShape(a_geometry);
 		}
 
 		// A view's faces can draw the LOD roots in the engine's place only while swaps are gated. Without gates, newly shown

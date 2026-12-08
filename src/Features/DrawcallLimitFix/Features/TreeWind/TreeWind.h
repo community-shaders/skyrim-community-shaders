@@ -9,8 +9,11 @@
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"  // the texture registers, the record flags
 
+#include "Features/DrawcallLimitFix/Features/TreeWind/TreeLodWind.h"
+
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace DCLF::Features::TreeWind
@@ -130,4 +133,8 @@ namespace DCLF::Features::TreeWind
 	void RegisterPass(Api::InstallContext& a_context);
 	void RegisterAnimation(Api::InstallContext& a_context);
 	void RegisterReport(Api::InstallContext& a_context);
+	/** @brief Tree Wind for the object LOD tree shapes: their family, scene buffer at t99, commits and builds (TreeLodWind.cpp). */
+	void RegisterLodWind(Api::InstallContext& a_context);
+	/** @brief The tree LOD wind report line. */
+	std::string LodWindLine();
 }
