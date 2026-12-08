@@ -1110,21 +1110,46 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		}
 
 		/**
-		 * @brief A Lighting decal's group as GetRenderPasses gives it (DCLF's world rule, PrimaryCull): 2 for an opaque decal (hint 2), 3 for
-		 * a blended one (hint 3: material alpha below one or the alpha property blending), 0 for anything else. A refracting property is
-		 * one Utility pass instead. The engine draws both groups after every plain batch: a face's paint, brows and hairline over the face.
+		 * @brief A decal's group as GetRenderPasses gives it: 2 for an opaque decal (hint 2), 3 for a blended one (hint 3), 0 for anything
+		 * else. The engine draws both groups after every plain batch: a face's paint, brows and hairline over the face, a blade's blood
+		 * over the blade. A Lighting decal (DCLF's world rule, PrimaryCull) is blended when its material alpha is below one or the alpha
+		 * property blends; a refracting one is one Utility pass instead. An Effect decal (AE 0x1414bd890) is blended when the alpha property
+		 * blends, nothing else counts; kTempRefraction with kDynamicDecal makes no pass.
 		 */
 		std::uint32_t DecalGroup(const RE::BSGeometry& a_geometry)
 		{
-			const auto* property = netimmerse_cast<const RE::BSLightingShaderProperty*>(a_geometry.GetGeometryRuntimeData().shaderProperty.get());
+			const auto* shaderProperty = a_geometry.GetGeometryRuntimeData().shaderProperty.get();
+			const auto* alpha = a_geometry.GetGeometryRuntimeData().alphaProperty.get();
+			const bool blending = alpha && alpha->GetAlphaBlending();
+			if (netimmerse_cast<const RE::BSEffectShaderProperty*>(shaderProperty)) {
+				using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
+				const auto& flags = shaderProperty->flags;
+				if (!flags.any(Flag::kDecal, Flag::kDynamicDecal) || flags.all(Flag::kTempRefraction, Flag::kDynamicDecal))
+					return 0;
+				return blending ? 3u : 2u;
+			}
+			const auto* property = netimmerse_cast<const RE::BSLightingShaderProperty*>(shaderProperty);
 			if (!property || !property->material)
 				return 0;
 			const std::uint64_t flags = property->flags.underlying();
 			if ((flags & 0x8004ull) || !(flags & 0xc000000ull))
 				return 0;
-			const auto* alpha = a_geometry.GetGeometryRuntimeData().alphaProperty.get();
-			const bool blending = alpha && alpha->GetAlphaBlending();
 			return blending || static_cast<const RE::BSLightingShaderMaterialBase*>(property->material)->materialAlpha < 1.0f ? 3u : 2u;
+		}
+
+		/**
+		 * @brief An Effect decal's states in its group's function. SetupGeometry keeps the group's depth mode for a decal pass: the opaque
+		 * group (FUN_1414b3bb0) tests and writes depth; the blended group (FUN_1414b3d50) tests only, with bias mode 10, or 11 with the
+		 * closest point sort. The blended group's render flag 4 applies the alpha property's blend and test.
+		 */
+		void EffectDecalState(std::uint32_t a_group, bool a_closestPoint, DrawState& a_state)
+		{
+			if (a_group == 2)
+				a_state.depth = 3;
+			else if (a_group == 3) {
+				a_state.depth = 1;
+				a_state.depthBias = a_closestPoint ? 11u : 10u;
+			}
 		}
 	}
 
@@ -1900,10 +1925,17 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				list.push_back(v.geometry);
 		}
 		// The decal groups after every batch, opaque then blended, each in reverse scene order (the engine draws a decal chain in
-		// reverse registration order). A decal drawn before its host writes or tests depth with no host there yet.
-		for (auto& group : decals)
-			for (auto it = group.rbegin(); it != group.rend(); ++it)
-				a_out.push_back({ *it, false });
+		// reverse registration order). A decal drawn before its host writes or tests depth with no host there yet. Within a group the
+		// buckets go by pass enum, so its Effect decals (0x4000002C +) precede its Lighting ones (0x4800002D +).
+		const auto isEffect = [](const RE::BSGeometry* a_geometry) {
+			return netimmerse_cast<const RE::BSEffectShaderProperty*>(a_geometry->GetGeometryRuntimeData().shaderProperty.get()) != nullptr;
+		};
+		for (auto& group : decals) {
+			std::ranges::reverse(group);
+			std::ranges::stable_partition(group, isEffect);
+			for (auto* geometry : group)
+				a_out.push_back({ geometry, false });
+		}
 		for (const auto& v : visible)
 			if (MembranePassOf(*v.geometry))
 				a_out.push_back({ v.geometry, true });
@@ -2276,8 +2308,10 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				                                                         AddLighting(in, *geometry, targets, *run, frame, detail);
 			else if (netimmerse_cast<const RE::BSEffectShaderProperty*>(property)) {
 				EffectResult result;
+				auto state = StateOf(*geometry, *property, true, targets[0]);
+				EffectDecalState(DecalGroup(*geometry), closestPoint, state);
 				why = ComputeEffect(in, *geometry, result, detail) ?
-				          AddEffect(in, *geometry, result, StateOf(*geometry, *property, true, targets[0]), targets, *run, frame, detail) :
+				          AddEffect(in, *geometry, result, state, targets, *run, frame, detail) :
 				      detail.starts_with("no shader") ? kBuilding :
 				                                        "its Effect constants could not be computed";
 			} else
