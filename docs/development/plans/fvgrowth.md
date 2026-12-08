@@ -1,6 +1,6 @@
 # fvgrowth: growable data out of the frame values (plan, 2026-12-08)
 
-Lead `fvgrowth`, branch `refactor/frame-values-growth`, base `913f0bb18e`. Stage 1: plan only, for the user's review. No code yet.
+Lead `fvgrowth`, branch `refactor/frame-values-growth`, base `913f0bb18e`. Approved by the user 2026-12-08 (section 8).
 
 ## The ask
 
@@ -113,7 +113,7 @@ copies.
 `placements.late` and `palettes.late` become set buffers in a unit group with their bases, so one requirement sizes both. The scatter
 writes the frame's runs into both, and the late plan's rows into the late twin only. The rows a plan wrote last frame are marked
 changed by the next build (today's rule), so the twin goes back to the base values. `UseLatePoses` points the epochs after the depth
-commit at the twins' indices. The shadow epoch keeps the bases. The extra memory is about 7 MB at the measured scene. Open question
+commit at the twins' indices. The shadow epoch keeps the bases. The extra memory is about 7 MB at the measured scene. Decision
 3 asks whether the twins exist always or only once a late plan has been seen.
 
 ### Per row set
@@ -133,7 +133,7 @@ commit at the twins' indices. The shadow epoch keeps the bases. The extra memory
 | landscape-seam-quads | set | the feature's posted high-water (`table.rows.size()`) | its own | Fresh | upload job |
 | water-materials | set | posted high-water (`Pool().rows.size()`) | its own | Fresh | upload job |
 | skin-materials | set | posted high-water (`state.rows`) | its own | Fresh | upload job |
-| water-frame | **stays: fixed, one row** | none | - | - | Open question 2: a per-run latch region (fixed bytes, ORG `LatchBlock` PerRun) instead of a pool |
+| water-frame | **leaves the pools: a per-run latch region** (fixed bytes, ORG `LatchBlock` PerRun) | none | - | - | Decision 2 |
 
 **Posted high-water.** A feature whose rows come from game-half captures publishes an atomic monotonic count. The pool's `require`
 callback reads it on the builder. When the producer holds a row past the adopted version, it wakes the builder
@@ -238,7 +238,7 @@ skin (`rowsOf`). Particles, and pshader's class, need no change.
   device addresses (pixel-rows `frameRows`, animated rows) read them from the adopted set (`AddressesCurrent`).
 - **Hot path.** The scatter costs GPU time on the readers' queue: 1.2 MB is about 50 µs at PCIe 4.0 x16 and about 100-200 µs on
   the RX 6600 (x8). crowd-anim's 2.35 MB doubles that. The copy-queue overlap goes away.
-- **If Phase 0 fails** (no safe cross-frame order or host signal), the fallback is option A in open question 1.
+- **If Phase 0 fails** (no safe cross-frame order or host signal), stop and report to main (decision 1 rules out option A without the user).
 
 **Perf: before and after, one sample per version**
 
@@ -282,29 +282,22 @@ skin (`rowsOf`). Particles, and pshader's class, need no change.
    added. `Kick` stops leasing the built-ins. Registered pools stay on the old path for this commit.
    - Tests: growth configs on three modes, the late poses configs, and perf.
 3. **Api and feature pools.** Add `require` / `group` / `gpuWritten` / `rowsOf`, move the ten growable pools, and hold back
-   field values. water-frame goes as open question 2 decides.
+   field values. water-frame moves to a per-run latch region (decision 2).
    - Tests: field cross-reference configs, growth configs, quick on three modes.
 4. **Delete.** Remove the leasing path, pools, overflow, `FitCapacity` use, `neededRows`, `needed`, `FrameValueInput::rows`,
    `PerFrameHooks`, `SceneCopies`, the switch and the reports. Compile check only.
 5. **Docs and measurement.** Update dclf-architecture.md (FrameValues, pooled versions, the scene's set) and the plugins API doc.
    Run the perf configs, write the results here, and update dclf-open-defects.md.
 
-## 8. Open questions for the user
+## 8. Decisions (user, 2026-12-08)
 
-1. **(User) The design: one version written in place by a GPU scatter (recommended), or copies per version?**
-   - Recommended: one version, with the copy queue no longer used for frame values. About 45 MB less VRAM. The scatter adds GPU
-     time on the readers' queue (about 0.05-0.2 ms).
-   - Option A keeps the copy-queue uploads. Each version gets N copies, all made by the growth batch. A frame may reuse only a copy
-     whose frame completed. A frame that finds none must not allocate (it would be a growth path again) and must not wait on the
-     GPU (the deadlock), so A needs a proof that N copies always suffice. That proof is N >= 2 x (frames in flight + 1) with late
-     poses, which holds only if Kick is always behind the host's slot wait.
-2. **(User) water-frame**, the only fixed-size row: move it to a per-run latch region, so the frame-value pool mechanism goes
-   entirely? Or keep a fixed-size frame-values block type for it and future fixed rows?
-3. **(User) Late-pose twins:** always present (+about 7 MB), or made only once a late plan is seen? With the second choice, the first
-   hide after the twins are made shows unhidden for the frames the growth takes.
-4. **(User) Name:** keep `FrameValuePool` for the registration, or rename it (for example `FrameRows`) now that it owns no backing?
-   Renaming touches ten registrations and the docs.
-5. **(User) Shrinking:** the moved buffers take the scene set's shrink policy (`CS_DCLF_SHRINK`). Placements and palettes stay
-   effectively grow-only, because their tables are grow-only. Is that fine?
-6. **(Main) Overlap with pshader:** pshader's palette rows class needs no change. If pshader adds a frame-value pool too, it should
-   wait for Phase 3's `require`/`group`.
+The user approved this plan (def8135ed3) and answered the open questions:
+
+1. **Design:** one version, written in place by the GPU scatter. No copies per version. The copy queue is no longer used for frame
+   values.
+2. **water-frame:** moves to a per-run latch region. The frame-value pool mechanism goes entirely.
+3. **Late-pose twins:** always present.
+4. **Name:** rename `FrameValuePool` (for example `FrameRows`), in the deletion phase (Phase 4).
+5. **Shrinking:** the moved buffers follow `CS_DCLF_SHRINK`.
+6. **(Main) Overlap with pshader:** pshader's palette rows class needs no change. A new frame-value pool from pshader waits for
+   Phase 3's `require`/`group`.
