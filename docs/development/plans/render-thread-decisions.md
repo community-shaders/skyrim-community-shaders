@@ -3819,3 +3819,37 @@ pushes until the user is back.
      white edges. Effect-shader decals go in the decal groups (2 unblended, 3 blended with depth bias, 10 or 11 with
      the closest point), ahead of lighting decals, so the axe-blade blood draws. Checked with `loadscreen-orc` in
      native Vulkan and D3D12 against guest.
+480. **Bug hunt round 2: spot fixes.** Nine read-only reviews; each fix re-read its path first.
+     - Scene: detach events carry a sequence taken at the hook, the mirror keeps records captured after a detach, and a
+       root's held detach is pushed before the render thread's capture of that root. The attach capture checks a
+       material's vtable under the database lock before it takes a count, and reads material fields only once the
+       reference is taken.
+     - Tables: retired or reshaped palette blocks drop their DrawStill entries, and forced applies dedupe the moving
+       lists. WriterPublish counts targets per geometry and records an actor or object removal only when the last
+       source leaves (confirmed: about 4,000 removals per teleport loop used to drop live actor geometries); the
+       removal order is read under the index lock after the erase. `ListFadeRoot` logs a bindings change on every root
+       row change, unlist-only included.
+     - GPU: the pulled waterfall exits (474) and BuildDrawsCS's view, focus and decal-phase exits are single unsigned
+       compares or bit tests (the RDNA2 miscompile shape). Animated material rows are bounded by the rows
+       TextureTransformsCS copies, on the CPU direct path and in the relative-row shaders (direct-draw word 16).
+       Indirect runs take the pass their view records in, so CPU-pipeline focus marks bind the mark pipelines. After a
+       buffer move the snapshot builder never passes a publication through.
+     - Features: the precipitation and effect-particle client grows from 32 to 512 draws per registration, and guest
+       leaves a full frame's rest to the engine. Tree wind's capture checks the ShadowSceneNode for null.
+     - Off-main menu state comes from `Util::MenuState` (flags written by a MenuOpenCloseEvent sink, seeded on the main
+       thread); `UI::IsMenuOpen` is called only on the main thread.
+     - Rejected: the null show veto (the default veto is never null); the Mist Menu end off the main thread (refuted in
+       round 1). Open: fade states and tree clocks restart when their buffers grow (needs a carry-forward contents mode
+       in ORGModuleServices); shading rows have no owner generation (needs a decision on a new owner's missed read).
+481. **Portal judging and strict light gates read chains from records.** `PortalViews::ProgramOf`, `Portals::ChainOf`
+     and the portal dump walked live parent chains on native's render thread. `WalkChain` now records each geometry's
+     rooms, portal shared nodes and multibound nodes at attach and edit, a node is answered through a geometry under
+     it, and a missing record is a `PortalChain` miss (no program, open gate). Dragonsreach under strict: about 27,000
+     chains from records, no misses; the dump's room per root matches the live walk's apart from five table items the
+     live walk had left without a room.
+482. **Tree wind sways object-LOD trees under DCLF.** CS Tree Wind never touched near (TreeAnim) trees, which DCLF ports;
+     what stood still under DCLF were DynDOLOD's 3D LOD trees. The LOD capture copies classified tree shapes, a table
+     family gives each resident shape a block in a t99 buffer named by record word 6, a background lane builds the bend
+     data per LOD block, and the depth commit latches `FrameWind()` into the block's first rows. The pulled Lighting
+     stages sway with `precise` maths so depth and colour agree; shadow stages are skipped since these shapes never
+     cast (321). Not yet seen in game: the lab has no 3D tree LOD.

@@ -243,6 +243,16 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     longer costs a warm start (module identifiers, `plans/psocache.md`). **Next:** re-measure both on the river route; the
     D3D12 item may be gone with decision 366.
 
+-   **Fade states and tree clocks restart when their buffers grow.** `fadeStates` (`FadeResources.cpp`) and `treeClocks`
+    (`TreeWindScene.cpp`) carry state from frame to frame, but a grown version starts empty (`GrowableBufferSet` fills new
+    versions only from CPU uploads), so every fade or LOD cross-fade jumps to its seed and every tree's wind phase resets when
+    the root or tree capacity grows. **Next:** a carry-forward contents mode in ORGModuleServices that copies the predecessor's
+    rows on the GPU when the new version is first named; FadeStateCS and TreeWindCS keep their generation checks.
+
+-   **Shading rows have no owner generation.** A reused object slot keeps the previous owner's shading row when the new owner's
+    shading read misses or the object is out of the world. **Next:** decide what a new owner shows on a missed read (zeroing
+    `BindlessShading` changes alpha and fade), then add a per-row generation.
+
 ## Lighting and light coverage
 
 -   **Statics have no room for 1-3 frames after an interior load (`light data parity MISMATCH`, `DCLF room -1`).** DCLF copies
