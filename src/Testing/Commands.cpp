@@ -873,6 +873,20 @@ namespace Testing
 				done = ::PostMessageW(window, WM_ENTERSIZEMOVE, 0, 0);
 			} else if (a_arg == "minimize" || a_arg == "restore") {
 				done = ::PostMessageW(window, WM_SYSCOMMAND, a_arg == "minimize" ? SC_MINIMIZE : SC_RESTORE, 0);
+			} else if (a_arg.starts_with("minimize:")) {
+				// Minimized for the time, then restored from a thread: the steps count game updates, which may stop while minimized,
+				// so a later restore step might never run.
+				unsigned ms = 0;
+				if (std::sscanf(a_arg.c_str(), "minimize:%u", &ms) != 1 || !ms) {
+					a_error = fmt::format("'{}' is not minimize:<ms>", a_arg);
+					return false;
+				}
+				done = ::PostMessageW(window, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+				std::thread([window, ms] {
+					::Sleep(ms);
+					const bool back = ::PostMessageW(window, WM_SYSCOMMAND, SC_RESTORE, 0);
+					logger::info("[TEST] window restored after {} ms minimized: {}", ms, back ? "sent" : "failed");
+				}).detach();
 			} else if (a_arg.starts_with("inactive:")) {
 				// A tab-out as the engine sees it, in a run that keeps bAlwaysActive on: bAlwaysActive off, WM_ACTIVATE inactive and no
 				// active window for the game, so Main::SetActive(false) pauses the timer and the message loop skips Main::Update; after
@@ -915,7 +929,7 @@ namespace Testing
 				::AdjustWindowRectEx(&rect, static_cast<DWORD>(::GetWindowLongPtrW(window, GWL_STYLE)), FALSE, static_cast<DWORD>(::GetWindowLongPtrW(window, GWL_EXSTYLE)));
 				done = ::SetWindowPos(window, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
 			} else {
-				a_error = fmt::format("'{}' is not minimize, restore, background, foreground, inactive:<ms>, <W>x<H> or drag:<W>x<H>:<frames>", a_arg);
+				a_error = fmt::format("'{}' is not minimize, minimize:<ms>, restore, background, foreground, inactive:<ms>, <W>x<H> or drag:<W>x<H>:<frames>", a_arg);
 				return false;
 			}
 			logger::info("[TEST] window {}: {}", a_arg, done ? "sent" : "failed");
