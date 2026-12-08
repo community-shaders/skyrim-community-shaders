@@ -823,6 +823,10 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			std::uint8_t alphaThreshold = 0;
 			std::uint32_t partitions = ~0u;  // DrawnPartitions' mask; ~0u reads the geometry's
 			const std::byte* bones = nullptr;  // the palettes in BoneRows' layout; null samples the geometry's
+			// The game half's buffers: the renderer data's at 0 for a shape with its own, else each partition's at its index.
+			const Family::TriShape* const* shapes = nullptr;
+			const std::uint32_t* triangles = nullptr;
+			std::uint32_t shapeCount = 0;
 			bool AlphaTesting() const { return alpha && (alphaFlags & (1u << 9)); }
 			bool AlphaBlending() const { return alpha && (alphaFlags & 1u); }
 			RE::NiAlphaProperty::AlphaFunction Source() const { return static_cast<RE::NiAlphaProperty::AlphaFunction>((alphaFlags >> 1) & 0xF); }
@@ -1250,6 +1254,8 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		constexpr const char* kNoBuffers = "no renderer buffers";
 		/** @brief A texture still streaming in (pending, or its full window not loaded yet): a later render takes it. */
 		constexpr const char* kStreaming = "a texture it samples is still streaming in";
+		/** @brief A copied skinned membrane whose palettes the game half could not copy (more bones than the palettes hold). */
+		constexpr const char* kUncopiedSkin = "a skinned membrane whose palettes the game half could not copy";
 
 		/**
 		 * @brief The draw's states as the engine's batch leaves them: the alpha property's blend (FUN_14150bc80) and test, the depth flags,
@@ -1330,7 +1336,9 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 		/**
 		 * @brief The draw's geometry by device address, and its index count. A skinned shape without renderer data draws partition
 		 * a_partition (DrawnPartitions); ~0u takes its first drawn one. A skin whose palette update makes no matrices (a first-person hand
-		 * on a loading model) is left out.
+		 * on a loading model) is left out. A copied membrane (a_facts) reads only the game half's buffers and palettes. A menu scene's draw
+		 * reads its geometry: Render runs right after the root's update on the same thread, under the manager's lock, so the palette
+		 * update and the partitions are read where the scene is written, as the engine's own render reads them.
 		 */
 		const char* AddGeometry(const RE::BSGeometry& a_geometry, std::uint64_t a_vertexDesc, Run& a_run, Draw& a_draw, RenderGraph::BufferRef& a_vertexRef,
 			RenderGraph::BufferRef& a_indexRef, std::uint32_t* a_layout, std::uint32_t& a_stride, std::uint32_t& a_firstIndex, std::string& a_detail,
@@ -1340,14 +1348,20 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 				return "not a BSTriShape";
 			const auto* shape = reinterpret_cast<const Family::TriShape*>(a_geometry.GetGeometryRuntimeData().rendererData);
 			auto triangles = static_cast<std::uint32_t>(static_cast<const RE::BSTriShape&>(a_geometry).GetTrishapeRuntimeData().triangleCount);
-			if (const auto mask = DrawnPartitions(a_geometry, a_facts)) {
+			if (a_facts) {
+				const auto mask = a_facts->partitions;
+				if (mask && !a_facts->bones)
+					return kUncopiedSkin;
+				const auto index = !mask ? 0u : a_partition == ~0u ? static_cast<std::uint32_t>(std::countr_zero(mask)) : a_partition;
+				if (index >= a_facts->shapeCount)
+					return kNoBuffers;
+				shape = a_facts->shapes[index];
+				triangles = a_facts->triangles[index];
+			} else if (const auto mask = DrawnPartitions(a_geometry, a_facts)) {
 				auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
-				// The game half's copy took the palettes; a live draw updates them now.
-				if (!a_facts || !a_facts->bones) {
-					SkinPalettes::Update(skin, a_geometry.world);
-					if (!skin->numMatrices || !skin->boneMatrices)
-						return kNoBuffers;
-				}
+				SkinPalettes::Update(skin, a_geometry.world);
+				if (!skin->numMatrices || !skin->boneMatrices)
+					return kNoBuffers;
 				const auto index = a_partition == ~0u ? static_cast<std::uint32_t>(std::countr_zero(mask)) : a_partition;
 				const auto& partition = skin->skinPartition->partitions[index];
 				shape = reinterpret_cast<const Family::TriShape*>(partition.buffData);
@@ -1444,7 +1458,11 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			std::array<std::byte, kBonesBytes> bones;
 			if (a_facts && a_facts->bones)
 				std::memcpy(bones.data(), a_facts->bones, kBonesBytes);
-			else if (!BoneRows(a_geometry, bones)) {
+			else if (a_facts) {
+				// A copied membrane never reads its skin here: the render half does not own it.
+				a_detail = "no palettes in the game half's copy";
+				return kUncopiedSkin;
+			} else if (!BoneRows(a_geometry, bones)) {
 				const auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
 				a_detail = skin ? std::format("{} matrices ({} rows fit), palettes {} and {}", skin->numMatrices, kPaletteRows, skin->boneMatrices != nullptr,
 									  skin->prevBoneMatrices != nullptr) :
@@ -2370,7 +2388,12 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			std::uint16_t alphaFlags = 0;
 			std::uint8_t alphaThreshold = 0;
 			std::uint32_t partitions = 0;
-			std::vector<std::byte> bones;  // BoneRows' layout; empty for a shape without skin
+			std::vector<std::byte> bones;  // BoneRows' layout; empty for a shape without skin or when the copy failed
+			// The buffers AddGeometry draws (MembraneFacts::shapes), and the partition that owns them, held so RaceMenu's swap cannot free
+			// them before the render half draws.
+			RE::NiPointer<RE::NiSkinPartition> partition;
+			std::vector<const Family::TriShape*> shapes;
+			std::vector<std::uint32_t> triangles;
 		};
 
 		/** @brief A game update's world membranes (TicketPart::WorldMembranes). */
@@ -2400,6 +2423,9 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			f.alphaThreshold = a_copy.alphaThreshold;
 			f.partitions = a_copy.partitions;
 			f.bones = a_copy.bones.empty() ? nullptr : a_copy.bones.data();
+			f.shapes = a_copy.shapes.data();
+			f.triangles = a_copy.triangles.data();
+			f.shapeCount = static_cast<std::uint32_t>(a_copy.shapes.size());
 			return f;
 		}
 
@@ -2430,7 +2456,22 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			a_out.alphaFlags = live.alphaFlags;
 			a_out.alphaThreshold = live.alphaThreshold;
 			a_out.partitions = DrawnPartitions(a_geometry);
-			// A skinned membrane's palettes, updated now (SkinPalettes::Update is idempotent per frame on any thread).
+			// The buffers the render half draws: each partition's for a shape that draws partitions, else its own renderer data.
+			if (a_out.partitions) {
+				auto* partition = runtime.skinInstance->skinPartition.get();
+				a_out.partition.reset(partition);
+				a_out.shapes.resize(partition->numPartitions, nullptr);
+				a_out.triangles.resize(partition->numPartitions, 0);
+				for (std::uint32_t i = 0; i < partition->numPartitions; ++i) {
+					a_out.shapes[i] = reinterpret_cast<const Family::TriShape*>(partition->partitions[i].buffData);
+					a_out.triangles[i] = partition->partitions[i].triangles;
+				}
+			} else if (a_geometry.GetType().get() == RE::BSGeometry::Type::kTriShape) {
+				a_out.shapes.push_back(reinterpret_cast<const Family::TriShape*>(runtime.rendererData));
+				a_out.triangles.push_back(static_cast<const RE::BSTriShape&>(a_geometry).GetTrishapeRuntimeData().triangleCount);
+			}
+			// A skinned membrane's palettes, updated now (SkinPalettes::Update is idempotent per frame on any thread). Without them the
+			// render half leaves the membrane out (kUncopiedSkin).
 			if (runtime.skinInstance) {
 				a_out.bones.resize(kBonesBytes);
 				if (!BoneRows(a_geometry, std::span<std::byte, kBonesBytes>(a_out.bones.data(), kBonesBytes)))
