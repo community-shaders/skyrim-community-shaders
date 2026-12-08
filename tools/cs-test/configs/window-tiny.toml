@@ -1,0 +1,94 @@
+# The window client resized to 1280x2, 2x720 and back to 1920x1080, a shot after each: one-row and one-column targets, and the
+# ImageSpace shape raised with the engine targets (decision 467). Compose it: guest+window-tiny, native-vulkan+window-tiny,
+# native-d3d12+window-tiny.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "shot"
+arg = 'start'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = '1280x2'
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = 'wide-flat'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = '1920x1080'
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = 'back-0'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = '2x720'
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = 'tall-thin'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = '1920x1080'
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = 'back-1'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = '1280x2'
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = 'wide-flat-2'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = '1920x1080'
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = 'back-2'
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "wide-flat", "back-0", "tall-thin", "back-1", "wide-flat-2", "back-2"]

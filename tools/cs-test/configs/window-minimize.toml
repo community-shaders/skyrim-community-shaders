@@ -1,0 +1,80 @@
+# The window minimized for 2 s and restored by the game itself (the `window minimize:<ms>` step), twice, with shots before and
+# after: native presents and swap chain resizes wait while the window is iconic (decision 467). Compose it: guest+window-minimize,
+# native-vulkan+window-minimize.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "menu"
+arg = 'Tutorial Menu=hide'
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = 'start'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = 'minimize:2000'
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "console"
+arg = 'player.placeatme 1bcd8 2'
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "mark"
+arg = 'after-minimize-0'
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = 'restored-0'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "window"
+arg = 'minimize:2000'
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "console"
+arg = 'player.placeatme 1bcd8 2'
+
+[[steps]]
+at = "previous"
+frames = 0
+do = "mark"
+arg = 'after-minimize-1'
+wait = "elapsed"
+wait_s = 4
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = 'restored-1'
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["start", "restored-0", "restored-1"]

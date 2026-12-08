@@ -3745,3 +3745,30 @@ pushes until the user is back.
      on the way to the main menu, with no world loaded; a hold there waited for world frames that only a save load brings.
      A save with a missing plugin asks first in a message box, which opens only once the loading menu is gone, so the game
      locked. The close hook now checks the player has a parent cell before it starts a hold (`missing-plugin`).
+467. **Engine targets raise the ImageSpace shape with their own.** At a native resize and at a later engine target set,
+     `ImageSpace::OnTargetsResized` raises the ImageSpace shape together with the target shapes, so no revision pairs new
+     engine-owned targets with stale SAO or luminance level counts (a 2x720 window named mip 10 of a 10-mip kSAO_CAMERAZ).
+     Screen-following target extents are at least 1 on each axis, and every target set's depth slice count is checked.
+     A native present and swap chain resize wait while the window is iconic or has an empty client area; the pending
+     recreate runs on the restore (minimizing made a 0x0 swap chain). `window-minimize`, `window-tiny`.
+468. **Skin partition stores have a main-thread owner.** RaceMenu replaces `NiSkinInstance::skinPartition` and relinks skin
+     instances only on the main thread, with no engine writer to hook. FrameValues' sampling job no longer reads skins: it
+     names the items holding a watched copy's source (`SkinPartitionWatch::NoteHolder`), and the main thread reads those
+     skins at the frame values' input point (`CheckHolders`, under HookScope) and captures them again. A partition counts as
+     RaceMenu-morphed when it is a live deep copy or its shape is tagged `SHAPEDATA`, so the actor-wide walk is gone. Native
+     world membranes draw only from the game half's copy (buffers, triangle counts, held partition, palettes); a copy
+     without palettes is refused and counted. Native menu scenes keep their reads in `Render`, which runs the scene's update
+     under the manager's lock on the same thread, so it is the scene's writer.
+469. **The update entry is not a quiescent point under the decoupled lane.** Fade writer tables replaced while the lane
+     tail runs are kept until `Lane::TailJoins()` moves; the fade stores the tail reads are atomic stores. The load hold
+     starts under its lock. GpuTextures' registry, cleanup and null caches are set up with atomics, so any resolving thread
+     may make them. With HDT-SMP loaded, actors with a skin under its marker publish again at the capture, before its
+     window closes (`Lane::SetBeforeCapture`); bodies driven only by BBP configs remain uncovered.
+470. **GPU reads are bounded where data can name past a table.** A decal input dropped before its culling writes zero-count
+     fillers in its fixed slots, and shadow-only records with a decal ordinal push a blank, so no slot keeps an older
+     frame's draw. A missing fade-state binding means "not yet written" (the seed state; the frustum stamp uses its
+     distance test). Animated material rows are bounded by the frame's copy count, plain bucket lookups by the set and
+     bucket counts, bone indices by the object's block, shadow volume texels by the volume. Waterfall loops in the Water
+     and Effect stages run at most 64 passes, then use the lane's own instance. Grass counts are reset by the depth
+     commit's upload and appends stop at the bucket's capacity. Pulled material texture and sampler indices are
+     `NonUniformResourceIndex`; device refs stay assumed uniform on D3D12.
