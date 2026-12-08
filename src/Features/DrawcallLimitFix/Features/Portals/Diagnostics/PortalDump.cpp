@@ -207,6 +207,9 @@ namespace DCLF
 				std::string flags = "-";
 				if (f != edgeFlags.end())
 					flags = fmt::format("{}{}{}{}", f->second[0], f->second[1], f->second[2], f->second[3]);
+				// A box's bound shape caches a cull result at +0x10 (0 stale, 1 in, 2 out), which the engine's culls write.
+				if (const void* bound = plane ? nullptr : At<const void*>(occluder, kBoxBound))
+					flags += fmt::format(", bound shape {} cache {}", bound, At<std::uint32_t>(bound, 0x10));
 				Note("occluder {} {} of {}: at ({:.0f} {:.0f} {:.0f}) half {:.0f}x{:.0f}{}; DCLF's state {} -> {}, flags {}; the engine's state {}, flags {}{}{}{}",
 					occluder, plane ? "plane" : "box", owners[occluder], At<float>(occluder, kShapeCentre), At<float>(occluder, kShapeCentre + 4),
 					At<float>(occluder, kShapeCentre + 8), At<float>(occluder, kShapeHalfX), At<float>(occluder, kShapeHalfY),
