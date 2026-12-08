@@ -333,7 +333,7 @@ namespace DCLF::Api
 		bool turnedByBillboards = false;      // TurnedEffectShapes leaves belong to this port
 		bool particleGeometry = false;        // particle geometry leaves with this property belong to this port
 		// The port's "material" is the property itself: Core snapshots, keys and holds the property (materialVtable is the
-		// property's vtable), takes no material database lock and releases it with NiRefObject's DecRefCount.
+		// property's vtable), takes no material database lock and lets go of it through the engine lane (EngineReleases).
 		bool propertySnapshot = false;
 	};
 

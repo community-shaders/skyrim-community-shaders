@@ -524,8 +524,12 @@ namespace DCLF::Scene
 		if (a_material)
 			InterlockedIncrement(reinterpret_cast<volatile LONG*>(reinterpret_cast<std::byte*>(a_material) + 0x8));
 		// A property-snapshot port's key is a property (MaterialPortRules::propertySnapshot): an NiRefObject, not a database material.
+		// Its last release runs the engine's destructor, so the count goes to the engine lane, which lets go of it on the main thread.
+		// The NiPointer takes its own count first, so dropping the held one here never reaches zero.
 		if (material && Extensions::PortSnapshotsProperty(Extensions::PortOfVtable(*reinterpret_cast<const void* const*>(material)))) {
-			reinterpret_cast<RE::NiRefObject*>(material)->DecRefCount();
+			RE::NiPointer<RE::NiRefObject> property(reinterpret_cast<RE::NiRefObject*>(material));
+			property->DecRefCount();
+			EngineReleases::Push(std::move(property));
 		} else if (material) {
 			using Release = void(void*, RE::BSShaderMaterial*);
 			static REL::Relocation<Release*> release{ REL::Offset(Engine::Address::kMaterialRelease) };
