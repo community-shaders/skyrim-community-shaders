@@ -40,6 +40,7 @@ namespace DCLF::Features::ParticleShader
 			RegisterPort(a_context);
 			RegisterPrograms(a_context);
 			Snapshots::Get().Install(a_context);
+			RegisterRows(a_context);
 			RegisterCensus(a_context);
 			logger::info("[DCLF] particle shader: on: the shader effects' particle root is tracked");
 		}

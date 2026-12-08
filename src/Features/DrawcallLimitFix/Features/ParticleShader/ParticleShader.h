@@ -7,6 +7,7 @@
 // - ParticleShaderCensus.cpp: the root's tracked geometry and Core's verdicts, and the report line.
 // - ParticleShaderPort.cpp: the material port, kind 3, whose snapshot is the property itself.
 // - ParticleShaderPrograms.cpp: the program family, built from Particle.hlsl.
+// - ParticleShaderRows.cpp: geometry type 11, its palette rows class (header and quads from the snapshots) and the frame's globals.
 // Included by the feature's sources only.
 
 #include "Features/DrawcallLimitFix/Api/Feature.h"
@@ -21,6 +22,9 @@ namespace RE
 namespace DCLF::Features::ParticleShader
 {
 	Api::Feature Feature();
+
+	/** @brief BSParticleShaderGeometry's geometry type. */
+	inline constexpr std::uint8_t kGeometryType = 11;
 
 	/** @brief The port's material kind. Kinds go out in registration order: Effects 1, Water 2, then this. */
 	inline constexpr std::uint8_t kMaterialKindParticleShader = 3;
@@ -51,4 +55,6 @@ namespace DCLF::Features::ParticleShader
 	void RegisterPort(Api::InstallContext& a_context);
 	/** @brief The program family. After the port. */
 	void RegisterPrograms(Api::InstallContext& a_context);
+	/** @brief The geometry type, its palette rows class and the frame globals the rows read. */
+	void RegisterRows(Api::InstallContext& a_context);
 }
