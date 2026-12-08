@@ -45,6 +45,7 @@ namespace Simulation::Lane
 			bool g_available = false;                  // the hooks are in (native)
 			std::atomic<bool> g_step{ false };         // the running lane step is overlapped: the job stubs defer, list 4's end waits
 			std::atomic<bool> g_outstanding{ false };  // lists 5-7 run beside the main thread
+			std::atomic<std::uint64_t> g_joins{ 0 };      // tails joined (TailJoins)
 			void* g_stages = nullptr;                    // BSThreadStagesManager, from the reset call
 			bool g_resetSkipped = false;                 // main thread: this pass did not reset the stage events
 			float g_laneGame = 0.0f, g_laneReal = 0.0f;  // the overlapped step's time, for the join's work and its message
@@ -437,6 +438,7 @@ namespace Simulation::Lane
 				}
 				CloseWindow();
 				g_outstanding.store(false, std::memory_order_release);
+				g_joins.fetch_add(1, std::memory_order_release);
 				g_step.store(false, std::memory_order_release);
 				g_list4Done.store(0, std::memory_order_relaxed);
 				g_headDone.store(0, std::memory_order_relaxed);

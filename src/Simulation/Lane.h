@@ -89,6 +89,12 @@ namespace Simulation::Lane
 	*/
 	bool TailOutstanding() noexcept;
 
+	/**
+	* @brief How many tails have been joined. A reader that a running tail may still use stays alive until this moves past the
+	* value seen while TailOutstanding() held. Any thread.
+	*/
+	std::uint64_t TailJoins() noexcept;
+
 	/** @brief Main thread: joins the last lane step's tail now, if it runs (engine code about to run: a test command). No-op elsewhere. */
 	void JoinTail();
 
