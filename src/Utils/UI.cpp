@@ -49,7 +49,15 @@
 #include <mutex>
 #include <numbers>
 #include <sstream>
+#if defined(__clang__) && defined(_MSC_VER)
+#	pragma push_macro("__cpuid")
+#	undef __cpuid
+#	define __cpuid(regs, leaf) __cpuidex(regs, leaf, 0)
+#endif
 #include <stb_image.h>
+#if defined(__clang__) && defined(_MSC_VER)
+#	pragma pop_macro("__cpuid")
+#endif
 #include <string>
 #include <string_view>
 #include <unordered_map>

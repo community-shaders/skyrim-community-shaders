@@ -530,7 +530,7 @@ namespace Testing
 				Phase phase = Phase::Idle;
 			};
 			static constexpr float kDrawSeconds = 1.5f;
-			static inline State state;
+			static State state;  // defined after the class: Clang needs State's member initializers complete
 
 			/** @brief One mouse button event for the hand's attack (the left button is the left hand's), on the main thread. */
 			static void Send(bool a_left, float a_value, float a_held)
@@ -547,6 +547,7 @@ namespace Testing
 				});
 			}
 		};
+		Cast::State Cast::state;
 
 		/** @brief "<frames>:<amount>": a move or turn spread over that many frames. */
 		bool ParseMotion(const std::string& a_arg, Motion& a_motion, std::string& a_error)
@@ -686,7 +687,7 @@ namespace Testing
 				// TESLoadScreen's rotation in degrees, as LoadingMenu's pick turns it into radians (AE 0x14033af60, the exe's 0x3C8EFA35).
 				constexpr float kRadians = std::bit_cast<float>(0x3C8EFA35u);
 				const float rotation[3]{ a_nif.rotationConstraints[0] * kRadians, a_nif.rotationConstraints[1] * kRadians, a_nif.rotationConstraints[2] * kRadians };
-				const char* cameraPath = a_nif.cameraPath.GetModel();
+				const char* cameraPath = a_nif.cameraPath.model.c_str();  // TESModel::GetModel's body; Clang devirtualizes the call to a symbol CommonLib does not define
 				using Setup = void (*)(const RE::TESModel*, float, const float*, const float*, const char*, float, float);
 				static const REL::Relocation<Setup> setup{ RELOCATION_ID(51454, 52313) };
 				setup(model, a_nif.initialScale, rotation, a_nif.initialTranslationOffset, cameraPath ? cameraPath : "", static_cast<float>(a_nif.rotationOffsetConstraints[0]),

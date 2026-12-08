@@ -557,6 +557,10 @@ struct IDXGISwapChain_Present
 	*/
 	static HRESULT RenderFrameEnd(IDXGISwapChain* This, UINT SyncInterval, UINT Flags)
 	{
+		// The engine lock's 1/61 s, held here from one Present to the next while bLockFramerate is CS's to hold (no Reflex), so the
+		// work below counts toward the interval. The engine's own wait ended where this one sits.
+		if (const auto waited = ExternalLimits::WaitAtPresent(); waited.count() > 0)
+			FrameTiming::AddWaitMs(std::chrono::duration<double, std::milli>(waited).count());
 		// Nsight Perf passes span one frame's rendering: ended before the overlay and Present, begun after.
 		GpuCounters::OnPresentBegin();
 		// A feature or the engine writing a target field is fatal in graph modes.

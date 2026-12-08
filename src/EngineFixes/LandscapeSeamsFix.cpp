@@ -366,12 +366,12 @@ std::shared_ptr<LandscapeSeamsFix::Resources> LandscapeSeamsFix::CreateResources
 	auto& truePBR = globals::features::truePBR;
 
 	QuadData data{};
-	data.Origin = { static_cast<float>(a_healed.key.x) * QuadSize, static_cast<float>(a_healed.key.y) * QuadSize };
+	data.Origin = float2{ static_cast<float>(a_healed.key.x) * QuadSize, static_cast<float>(a_healed.key.y) * QuadSize };
 	data.Flags = FlagValid;
 	data.ExtraCount = a_healed.extraCount;
 
 	for (uint32_t extra = 0; extra < MaxExtraLayers; ++extra) {
-		data.PBRParams[extra] = { 1.0f, 1.0f, 0.04f, 0.0f };
+		data.PBRParams[extra] = float4{ 1.0f, 1.0f, 0.04f, 0.0f };
 	}
 
 	for (uint32_t extra = 0; extra < a_healed.extraCount; ++extra) {
@@ -391,8 +391,8 @@ std::shared_ptr<LandscapeSeamsFix::Resources> LandscapeSeamsFix::CreateResources
 				data.Flags |= FlagPbr << extra;
 				if (pbrData->glintParameters.enabled)
 					data.Flags |= FlagGlint << extra;
-				data.PBRParams[extra] = { pbrData->roughnessScale, pbrData->displacementScale, pbrData->specularLevel, 0.0f };
-				data.GlintParams[extra] = {
+				data.PBRParams[extra] = float4{ pbrData->roughnessScale, pbrData->displacementScale, pbrData->specularLevel, 0.0f };
+				data.GlintParams[extra] = float4{
 					pbrData->glintParameters.screenSpaceScale,
 					40.0f - pbrData->glintParameters.logMicrofacetDensity,
 					pbrData->glintParameters.microfacetRoughness,

@@ -9,9 +9,6 @@
 #include "Globals.h"
 #include "Utils/Switches.h"
 
-ORGIBL::ORGIBL() = default;
-ORGIBL::~ORGIBL() = default;
-
 #include "RenderGraph/ComputeProgram.h"
 #include "RenderGraph/Frame/Declare.h"
 #include "RenderGraph/FrameAnchors.h"
@@ -192,3 +189,6 @@ ID3D11ShaderResourceView* ORGIBL::SkySRV() const
 	return impl ? impl->sky->SRV() : nullptr;
 }
 
+// After Impl's definition: Clang instantiates unique_ptr<Impl>'s deleter where these are defined.
+ORGIBL::ORGIBL() = default;
+ORGIBL::~ORGIBL() = default;

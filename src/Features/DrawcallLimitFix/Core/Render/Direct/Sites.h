@@ -12,6 +12,7 @@
 
 #include "Features/DrawcallLimitFix/Api/Passes.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Direct.h"
+#include "Features/DrawcallLimitFix/Core/Render/Resources/GpuLayouts.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
 #include <rhi.h>
@@ -32,8 +33,6 @@ namespace org::services
 namespace DCLF::Draws
 {
 	struct BuildDrawsLatch;
-	struct GpuCascade;
-	struct GpuShadowVolume;
 	struct PassFrame;
 	struct Resources;
 }

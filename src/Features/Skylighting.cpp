@@ -327,7 +327,7 @@ Skylighting::SkylightingCB Skylighting::GetCommonBufferData(bool a_inWorld)
 		occlusionDistance * .5f / probeArrayDims[2]
 	};
 	auto cellID = eyePos / cellSize;
-	cellID = { round(cellID.x), round(cellID.y), round(cellID.z) };
+	cellID = float3{ round(cellID.x), round(cellID.y), round(cellID.z) };
 	auto cellOrigin = cellID * cellSize;
 	probeGridBottomZ = ProbeGridBottomZ(eyePos.z);
 	float3 cellIDDiff = prevCellID - cellID;
@@ -680,7 +680,7 @@ void Skylighting::BeginOcclusionFrame()
 		vPoint.x = sqrt(vPoint.x) * sin(settings.MaxZenith);
 		vPoint.y *= 6.28318530718f;
 
-		vPoint = { vPoint.x * cos(vPoint.y), vPoint.x * sin(vPoint.y) };
+		vPoint = float2{ vPoint.x * cos(vPoint.y), vPoint.x * sin(vPoint.y) };
 	}
 
 	occlusionDirection = -float3{ vPoint.x, vPoint.y, sqrt(1 - vPoint.LengthSquared()) };
