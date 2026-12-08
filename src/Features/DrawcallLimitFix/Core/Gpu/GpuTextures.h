@@ -149,7 +149,7 @@ namespace DCLF
 		Binding ResolveFollowingWindow(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag = ~0u, ResolveFailure* a_failure = nullptr,
 			std::source_location a_where = std::source_location::current());
 
-		/** @brief Render thread. A zero-reading binding of a_kind for an empty slot, or kInvalid if it could not be made. */
+		/** @brief Any thread that resolves. A zero-reading binding of a_kind for an empty slot, or kInvalid if it could not be made. */
 		Binding NullOf(ViewKind a_kind);
 
 		/** @brief Render thread. The 1x1 zero D3D11 view of a_kind that NullOf imports, or null for a buffer or when it could not be made. */
