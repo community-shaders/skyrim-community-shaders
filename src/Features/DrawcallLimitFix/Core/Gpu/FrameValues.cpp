@@ -834,6 +834,13 @@ namespace DCLF
 		void ApplyStaged(std::uint64_t a_through);
 		/** @brief Erases the block blend entries whose rows overlap [a_offset, a_offset + a_rows). */
 		void EraseBlockBlends(std::uint32_t a_offset, std::uint32_t a_rows);
+		/**
+		 * @brief Drops the moving-block entries whose rows overlap [a_offset, a_offset + a_rows).
+		 * @param a_keepSame keeps an entry naming exactly this block (a continued owner).
+		 */
+		void EraseMovingBlocks(std::uint32_t a_offset, std::uint32_t a_rows, bool a_keepSame);
+		/** @brief Sorts and dedupes the moving lists. Forced applies without uploads would grow them for the whole pause. */
+		void DedupeMoving();
 		void ApplyOne(const Staged& a_staged, bool a_native);
 		void OpenDrawnBuilds(const std::array<std::optional<std::uint64_t>, kBuiltInPools>& a_floors);
 		// The rows uploads send: the staged tickets applied in order, never past the uploading render's ticket. Natively every previous
@@ -853,7 +860,7 @@ namespace DCLF
 			std::vector<std::uint32_t> moving, drawnMoving;
 			std::vector<std::pair<std::uint32_t, std::uint32_t>> movingBlocks, drawnMovingBlocks;
 		} drawn;
-		std::atomic<std::uint64_t> stillRows{ 0 }, stillBlocks{ 0 }, aheadUploads{ 0 }, heldBack{ 0 };
+		std::atomic<std::uint64_t> stillRows{ 0 }, stillBlocks{ 0 }, staleBlocks{ 0 }, aheadUploads{ 0 }, heldBack{ 0 };
 		void DrawStill();
 
 		// The presentation blend (presentation-interpolation.md section 4). Native, with Motion Interpolation on. Chain owned.
@@ -1320,6 +1327,7 @@ namespace DCLF
 		if (staged.size() > kMaxStaged) {
 			OpenDrawnBuilds(drawnFloors);
 			ApplyStaged(staged[staged.size() - kMaxStaged - 1].seq);
+			DedupeMoving();
 		}
 		const auto us = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
 		sampleUs += us;
@@ -3358,10 +3366,13 @@ namespace DCLF
 			drawn.blockSerial.resize(drawn.palettes.Size() / 2, 0);
 		const auto notDrawnSince = [&](std::uint64_t a_serial) { return a_serial > drawn.uploaded; };
 		// Owners that left end their blend entries before the ticket's own writes, which may start a new owner's.
+		// A retired block's still entries end too: its rows may be placed again at another offset, and DrawStill would copy the old
+		// block's halves over the new layout.
 		for (const auto& retired : a_staged.retired) {
-			if (retired.block)
+			if (retired.block) {
 				EraseBlockBlends(retired.first, retired.rows);
-			else if (!rowBlends.empty())
+				EraseMovingBlocks(retired.first, retired.rows, false);
+			} else if (!rowBlends.empty())
 				rowBlends.erase(retired.first);
 		}
 		// The upload after this one sends these rows' spheres.
@@ -3460,8 +3471,9 @@ namespace DCLF
 				drawn.blockSerial[block.offset] = a_staged.seq;
 			if (!a_native || !block.drawnPrevious || std::size_t(at.previous) + block.rows > heldPalettes) {
 				// A new skin in the block, or one whose previous half is sampled: its newest value from here. A recycled block can start
-				// inside an older one's rows, so every entry it overlaps ends.
+				// inside an older one's rows, so every entry it overlaps ends, and every still entry of another block's shape.
 				EraseBlockBlends(block.offset, block.rows);
+				EraseMovingBlocks(block.offset, block.rows, true);
 				continue;
 			}
 			auto& out = drawn.palettes.Mutable();
@@ -3499,6 +3511,27 @@ namespace DCLF
 			else
 				++it;
 		}
+	}
+
+	void FrameValues::Impl::EraseMovingBlocks(std::uint32_t a_offset, std::uint32_t a_rows, bool a_keepSame)
+	{
+		const std::uint64_t end = std::uint64_t(a_offset) + a_rows;
+		const auto stale = [&](const std::pair<std::uint32_t, std::uint32_t>& a_entry) {
+			if (a_keepSame && a_entry.first == a_offset && a_entry.second == a_rows)
+				return false;
+			return a_entry.first < end && a_offset < std::uint64_t(a_entry.first) + a_entry.second;
+		};
+		const auto erased = std::erase_if(drawn.movingBlocks, stale) + std::erase_if(drawn.drawnMovingBlocks, stale);
+		if (erased)
+			staleBlocks.fetch_add(erased, std::memory_order_relaxed);
+	}
+
+	void FrameValues::Impl::DedupeMoving()
+	{
+		std::ranges::sort(drawn.moving);
+		drawn.moving.erase(std::unique(drawn.moving.begin(), drawn.moving.end()), drawn.moving.end());
+		std::ranges::sort(drawn.movingBlocks);
+		drawn.movingBlocks.erase(std::unique(drawn.movingBlocks.begin(), drawn.movingBlocks.end()), drawn.movingBlocks.end());
 	}
 
 	// Native, once per render: what the last render drew moving and no ticket applied since is drawn still now, so a repeated snapshot
@@ -4847,6 +4880,7 @@ namespace DCLF
 		c.reusedInFlight = s.reusedInFlight.exchange(0);
 		c.stillRows = s.stillRows.exchange(0);
 		c.stillBlocks = s.stillBlocks.exchange(0);
+		c.staleBlocks = s.staleBlocks.exchange(0);
 		c.aheadUploads = s.aheadUploads.exchange(0);
 		c.heldBack = s.heldBack.exchange(0);
 		c.blendRows = s.blendRows.exchange(0);
