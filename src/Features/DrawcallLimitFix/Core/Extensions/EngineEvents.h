@@ -78,6 +78,11 @@ namespace DCLF::Extensions
 	bool HiddenEventsLive();
 	/** @brief Reports a feature's own store to a ranged geometry's segments, after the store and in order with this thread's earlier pushes. */
 	void PushRangesUpdate(const RE::BSGeometry* a_geometry);
+	/**
+	 * @brief Reports that a palette geometry outgrew its block (GeometryTypeContribution::paletteUnits), so its record is captured
+	 * again and its block regrown. Any thread, in order with this thread's earlier pushes.
+	 */
+	void PushPaletteUnitsUpdate(const RE::BSGeometry* a_geometry);
 	/** @brief Most move writers the report counts, Core's and reserved. Grow it before reserving more. */
 	inline constexpr std::uint32_t kMoveWriterSlots = 10;
 	/**

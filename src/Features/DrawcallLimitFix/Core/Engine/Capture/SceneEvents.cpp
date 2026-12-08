@@ -737,6 +737,12 @@ namespace DCLF::Extensions
 		Scene::PushGeometryUpdate(a_geometry, SceneCapture::GeometryRecord::kRanges);
 	}
 
+	void PushPaletteUnitsUpdate(const RE::BSGeometry* a_geometry)
+	{
+		// The units are in the renderer field's particle inputs.
+		Scene::PushGeometryUpdate(a_geometry, SceneCapture::GeometryRecord::kRenderer);
+	}
+
 	namespace
 	{
 		// Copied, because Scene::moveWriterNames views them. Written on the main thread at PostPostLoad.

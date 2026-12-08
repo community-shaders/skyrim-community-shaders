@@ -79,6 +79,9 @@ namespace DCLF::Api
 	 * - entry: the entry class its objects get when under a parent of entry.parentKind.
 	 *   perFrame entries are classified every frame. holdsParent keeps the parent node alive as the entry's source.
 	 * - ranges: fills the index ranges to draw. Called on the capturing thread in a copy group member, once per record capture.
+	 * - paletteUnits: the palette block units the geometry needs, 0 for none. Called where ranges is. Without it, only a particle
+	 *   system has a block, sized by its capacity. A geometry that outgrows its block asks for a new capture with
+	 *   Extensions::PushPaletteUnitsUpdate.
 	 */
 	struct GeometryTypeContribution
 	{
@@ -98,6 +101,7 @@ namespace DCLF::Api
 		bool moves = false;
 		EntryRule entry;
 		void (*ranges)(const void* a_geometry, std::vector<EntryRange>& a_out) = nullptr;
+		std::uint32_t (*paletteUnits)(const void* a_geometry) = nullptr;
 	};
 
 	// ---- 2. Membership by a Core class.
@@ -159,6 +163,8 @@ namespace DCLF::Api
 		Grass,
 		// BSWaterShaderProperty objects, drawn by the water port.
 		Water,
+		// Particle shader geometry under the shader effects' particle root (BSParticleShaderProperty without an emitter).
+		ParticleShader,
 		Count,
 	};
 

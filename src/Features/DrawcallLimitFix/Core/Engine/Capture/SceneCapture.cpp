@@ -567,6 +567,7 @@ namespace DCLF::SceneCapture
 			r.vertexDesc = std::bit_cast<std::uint64_t>(data.vertexDesc);
 			auto& p = r.particles;
 			p.system = geometry.GetRTTI() == systemRtti.get();
+			p.palette = p.system;
 			if (p.system)
 				p.worldSpace = static_cast<const RE::NiParticleSystem&>(a_geometry).GetParticleSystemRuntimeData().isWorldspace;
 			if (const auto* particleData = static_cast<const RE::NiParticles&>(a_geometry).GetParticlesRuntimeData().particleData.get()) {
@@ -579,6 +580,11 @@ namespace DCLF::SceneCapture
 				p.capacity = d.maxNumVertices;
 				p.subtextures = d.subtextureOffsets ? d.subTextureOffsetsCount : 0u;
 			}
+		}
+		// A type whose contribution sizes its own palette block, such as particle shader geometry.
+		if (const auto units = Extensions::GeometryTypeContributionOf(r.type).paletteUnits) {
+			r.particles.capacity = units(&a_geometry);
+			r.particles.palette = r.particles.capacity > 0;
 		}
 		if (const auto* skin = data.skinInstance.get()) {
 			r.skin = skin;

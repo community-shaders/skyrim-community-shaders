@@ -191,7 +191,9 @@ namespace DCLF::SceneCapture
 			bool data = false;
 			bool aligned = false;  // velocity-aligned or speed-stretched quads
 			bool velocities = false;
-			std::uint16_t capacity = 0;
+			// Whether the geometry draws from a palette block: a particle system, or a type whose contribution gives it units.
+			bool palette = false;
+			std::uint32_t capacity = 0;  // the block's units: a particle system's most particles, or the contribution's units
 			std::uint32_t subtextures = 0;
 			bool operator==(const Particles&) const = default;
 		};

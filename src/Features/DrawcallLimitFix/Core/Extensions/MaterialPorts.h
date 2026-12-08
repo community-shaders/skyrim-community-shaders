@@ -139,7 +139,7 @@ namespace DCLF::Api
 namespace DCLF::Extensions
 {
 	/** @brief Number of material kinds: Lighting plus one per port. Grow it before registering more. */
-	inline constexpr std::uint8_t kMaterialKinds = 3;
+	inline constexpr std::uint8_t kMaterialKinds = 4;
 	/** @brief Most variables a stage's space may have. */
 	inline constexpr std::uint32_t kMaxStageVariables = 64;
 

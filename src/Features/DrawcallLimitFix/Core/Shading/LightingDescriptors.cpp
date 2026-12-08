@@ -500,6 +500,9 @@ namespace DCLF
 		if (itemClass == Api::FrameValueItemClass::None)
 			return itemClass;
 		const auto& p = a_leaf.geometry->particles;
+		// A type that sizes its own block has one when it gave units.
+		if (Extensions::GeometryTypeContributionOf(a_leaf.Type()).paletteUnits)
+			return p.palette ? itemClass : Api::FrameValueItemClass::None;
 		// Aligned quads with the velocities FUN_140e51320 reads for them.
 		return p.system && p.data && (!p.aligned || p.velocities) && p.capacity > 0 ? itemClass : Api::FrameValueItemClass::None;
 	}

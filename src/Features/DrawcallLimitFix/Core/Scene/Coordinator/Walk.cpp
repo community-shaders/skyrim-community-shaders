@@ -507,11 +507,11 @@ namespace DCLF::Scene
 			}
 		};
 		// The game can map a DYNAMIC or CPU-access buffer, which DXVK renames on every discard map, so it cannot be imported (cause 0).
-		// A particle system has no buffers of its own (cause 2).
+		// A palette geometry (a particle system) has no buffers of its own (cause 2).
 		const void* key = nullptr;
 		forEachBuffer([&](ID3D11Buffer* a_buffer) { key = key ? key : a_buffer; });
 		std::size_t cause = 2;
-		if (!a_record.particles.system && key) {
+		if (!a_record.particles.palette && key) {
 			// A freed buffer's address can be reused, so this cache is dropped whole when it grows.
 			if (unstableCauseOf.size() >= 4096)
 				unstableCauseOf.clear();
@@ -757,9 +757,9 @@ namespace DCLF::Scene
 	std::uint32_t Coordinator::ResolveGeometrySlot(const SceneCapture::GeometryRecord& a_geometry, const SceneCapture::GeometryRecord::Partition* a_partition,
 		PartTimer& a_timer)
 	{
-		// A particle system draws the renderer's own quads (FUN_1414f2ad0 type 1), vertices pulled from its palette block.
-		// One slot per capacity bucket, keyed by a DCLF address.
-		const auto itemClass = !a_partition && a_geometry.particles.system ? Extensions::GeometryTypeContributionOf(a_geometry.type).itemClass :
+		// A palette geometry draws its class's geometry slot, vertices pulled from its palette block: a particle system the renderer's
+		// own quads (FUN_1414f2ad0 type 1). One slot per capacity bucket, keyed by a DCLF address.
+		const auto itemClass = !a_partition && a_geometry.particles.palette ? Extensions::GeometryTypeContributionOf(a_geometry.type).itemClass :
 		                                                                     Api::FrameValueItemClass::None;
 		if (itemClass != Api::FrameValueItemClass::None) {
 			Api::PaletteGeometrySource palette;
