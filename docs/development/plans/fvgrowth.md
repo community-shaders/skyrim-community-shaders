@@ -289,6 +289,51 @@ skin (`rowsOf`). Particles, and pshader's class, need no change.
 5. **Docs and measurement.** Update dclf-architecture.md (FrameValues, pooled versions, the scene's set) and the plugins API doc.
    Run the perf configs, write the results here, and update dclf-open-defects.md.
 
+## P0 results (2026-12-08)
+
+None of the four unknowns breaks the design.
+
+1. **Cross-frame order is automatic.** One persistent sequencer serves every epoch graph. Its access ledger
+   (`BackingAccessAdmissionLedger::AppendIncomingWaits`, ORG `ExecutionState.cpp:1297-1314`) makes a write wait on every earlier
+   reader and writer of the backing on another queue, across frames. Its state ledger gives the entry barrier
+   (`ExecutionState.h:69-72`). Same-queue waits are left to queue order. `visibility`, `frustum`, `retests` and `fadeStates`
+   (written on async compute) already rely on this. Conditions:
+   - The scatter declares `UnorderedAccess` on the set's `Versioned` buffer.
+   - Every reader declares the `Versioned` buffer, not a late-bound stand-in. A stand-in puts only the stand-in in the ledger.
+   - No reader reaches the backing through a raw ref the graph does not see.
+2. **Guest order needs nothing extra.** The CPU pipeline's draw sites are ORG passes (`Direct/SitePasses.cpp:57-73`). They declare
+   the frame values' reads (today through `DeclareReadsExcept`), so they are in the ledger once they declare the set buffers.
+   Guest mode also puts full barriers around each in-stream epoch (`RenderGraphRuntime.cpp:579`).
+3. **The host signal is missing, and small to add.**
+   - BasicRHI has no CPU signal (`TimelineVTable`, `rhi.h:2772`). Phase 1 adds `hostSignal`:
+     - D3D12: `ID3D12Fence::Signal`.
+     - Vulkan: `vkSignalSemaphore`.
+     - Both raise `lastSubmittedSignalValue`, so hang reports stay right.
+   - D3D12's submitted-signal guard (`Dx12WaitForSubmittedSignals`, `rhi_dx12.cpp:7210`) skips any timeline no queue ever
+     signalled. The frame-wait timeline then only has host signals, so the guard does not spin on it. It must not CPU-wait for host
+     signals: that would block the submitting thread on the job.
+   - A GPU wait on a CPU-signalled fence is legal on D3D12. Vulkan timelines allow a wait before the signal.
+   - ORG needs no new API. `GraphHost::Desc::scopedFrameWait` already limits the frame wait to batches that declare the
+     `LateReady::FrameWait` stand-in. Only the scatter declares it.
+   - Every job must signal, including refused or failed jobs and teardown. A missing signal hangs the queue.
+   - The job must never wait on the render or submission thread, or a Present behind the scatter forms a cycle. Today's
+     `writeAfter.Resolve` does that wait. It goes with the copies.
+   - Vulkan memory model: host writes made after the submit are not covered by the submit's host domain operation. Upload memory is
+     host-coherent and read over the bus on the target GPUs. The validation run checks this (synchronization validation).
+4. **Staging: ORG's `FrameArena`** (`include/Render/FrameArena.h`):
+   - Any thread can acquire from it (it has a mutex).
+   - It is host-visible and persistently mapped. Each chunk has a ByteAddressBuffer SRV, so the scatter reads it directly.
+   - It grows and never waits. A freed region's chunk returns once the GPU passes the free's frontier.
+   - The job keeps the frame's regions until the frame retires.
+
+   `UploadInstance` pages have no views, so they are copy sources only.
+5. **Row rules.** Fade seed rows are `2*slot + odd` with the slot a fade root row (`Records.h:414`), so they stay below
+   `2 * FadeRootRows`. Tree seed rows are `2*t + odd` (`TreeWindTables.cpp:196`), so they stay below `2 * TreeRows`.
+6. **Texture transforms are sized after the seal.** The list product is built in `MainBuild::Finish`
+   (`MainBuild.cpp:1834-1848`), inside `RunAhead`. That runs after `MakeRevision` has sealed the set (`Snapshot.cpp:568`), so
+   `RequireSceneTables` cannot see it. One material slot can need several entries (`TextureTransformsList.cpp:47-61`). Phase 3
+   counts the entries and the animated slots before the seal, or makes the two buffers payload versions that the product requires.
+
 ## 8. Decisions (user, 2026-12-08)
 
 The user approved this plan (def8135ed3) and answered the open questions:
