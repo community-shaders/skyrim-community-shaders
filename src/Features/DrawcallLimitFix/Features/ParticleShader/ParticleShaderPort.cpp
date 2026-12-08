@@ -64,6 +64,9 @@ namespace DCLF::Features::ParticleShader
 			out.forwardBlendMode = a_derivation.leaf.AlphaBlending() ? AlphaBlendModeOf(*a_derivation.leaf.alpha) : 0u;
 			out.forwardDepthTest = (property.flags & Bit(Flag::kZBufferTest)) != 0;
 			out.forwardDepthWrite = (property.flags & Bit(Flag::kZBufferWrite)) != 0;
+			// The engine culls back faces (cull index 1), but its quads face the camera, so both faces draw the same. DCLF's quad pattern
+			// does not claim the engine's winding.
+			out.twoSided = true;
 			a_derivation.reason = Ineligible::None;
 		}
 
