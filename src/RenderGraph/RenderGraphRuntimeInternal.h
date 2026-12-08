@@ -411,6 +411,14 @@ struct RenderGraphRuntime::Impl
 	std::array<std::unordered_map<std::string, std::uint32_t>, kSegments> profiledPasses{};
 	std::uint32_t timedEpochs = 0;
 	std::uint32_t completedFrames = 0;  // callbacks, timed or not: tells "no readback" from "no timestamps"
+	std::atomic<double> msPerTick{ 0.0 };  // the last completed epoch's
+
+	// The diagnostic capture's timing (BeginCaptureTiming). captureTiming is read on the host's thread, the rest is the render thread's.
+	std::atomic<bool> captureTiming{ false };
+	std::uint64_t captureFromRenderFrame = 0;  // epochs submitted after this render frame count toward readiness
+	std::vector<bool> captureReadySegments;   // by segment: a timed epoch submitted after the switch has completed
+	std::vector<RenderGraphRuntime::CapturedEpoch> capturedEpochs;
+	static constexpr std::size_t kMaxCapturedEpochs = 1u << 16;  // between two takes; the rest are dropped
 
 	// One epoch's pass timings. With async epochs the host's thread reads them and hands batches to the render thread
 	// through completedInbox, publishing only once the previous batch was taken.
@@ -428,6 +436,8 @@ struct RenderGraphRuntime::Impl
 		std::vector<CompletedPass> passes;
 		// Passes on the compute queue: their ticks are that queue's, so they stay out of the graphics queue's exclusive times.
 		std::vector<CompletedPass> otherQueuePasses;
+		// While a capture times epochs: the ranges passes timed inside themselves, and the barrier batches, on the graphics queue.
+		std::vector<CompletedPass> subPasses, barriers;
 		// While a timestamp trace collects: the frame the epoch ran in, and every range it timed (passes and barrier batches).
 		std::uint64_t timestampFrame = 0;
 		std::vector<GpuCounters::Timestamps::Range> ranges;
@@ -438,6 +448,9 @@ struct RenderGraphRuntime::Impl
 	std::atomic<std::shared_ptr<std::vector<CompletedEpoch>>> completedInbox;
 
 	void Aggregate(CompletedEpoch& a_epoch);
+
+	// Render thread: keeps a_epoch for the diagnostic capture and notes its segment ready (BeginCaptureTiming).
+	void Capture(const CompletedEpoch& a_epoch);
 
 	// Render thread: the timings the host's thread has read back since the last call.
 	void TakeCompletedEpochs();

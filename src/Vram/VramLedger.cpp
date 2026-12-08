@@ -14,6 +14,7 @@
 #include "Vram/Debug.h"
 #include "Vram/DxvkMemory.h"
 #include "Vram/OrgMemory.h"
+#include "Vram/ProcessMemory.h"
 
 #include "RenderGraph/RenderGraphRuntime.h"
 
@@ -55,7 +56,8 @@ namespace Vram
 			std::uint64_t blockBytes = 0;
 			std::uint64_t allocationBytes = 0;
 			bool hasLedger = false;
-			std::uint64_t ledgerBytes = 0;  // device-local vkAllocateMemory, exact (BasicRHI's live ledger)
+			std::uint64_t ledgerBytes = 0;        // device-local vkAllocateMemory, exact (BasicRHI's live ledger)
+			std::uint64_t ledgerSystemBytes = 0;  // the same ledger's system memory
 		};
 
 		// This DLL's file name, lower case: frames in it are CS's.
@@ -159,6 +161,8 @@ namespace Vram
 					const bool deviceLocal = kind != static_cast<std::size_t>(LiveMemoryKind::System);
 					if (deviceLocal)
 						a_part.ledgerBytes += bytes;
+					else
+						a_part.ledgerSystemBytes += bytes;
 					Row row;
 					row.name = fmt::format("BasicRHI {} ({})", kSites[site], kKinds[kind]);
 					row.owner = "ORG/Device memory";
@@ -337,6 +341,8 @@ namespace Vram
 				heap.dxvkUsed = report.dxvkUsed;
 				heap.dxvkCache = report.cacheBytes;
 				heap.dxvkOrgRetired = report.orgRetiredBytes;
+				// AMD reports a device-local heap's usage as its budget at most: at the budget, the real usage cannot be read.
+				heap.usageAtBudget = heap.deviceLocal && report.hasVkBudget && report.vkBudget && report.vkUsage >= report.vkBudget;
 				heaps.push_back(heap);
 			}
 			return heaps;
@@ -513,6 +519,54 @@ namespace Vram
 			return lines;
 		}
 
+		// The same for the heaps that are not device-local: system memory the GPU reads (upload, readback and spilled memory).
+		std::vector<Line> ReconcileNonLocal(const Snapshot& a_snapshot, const OrgPart& a_org)
+		{
+			std::uint64_t usage = 0, allocated = 0;
+			bool anyHeap = false, atBudget = false;
+			for (const auto& heap : a_snapshot.heaps) {
+				if (heap.deviceLocal)
+					continue;
+				anyHeap = true;
+				atBudget = atBudget || heap.usage >= heap.budget;
+				usage += heap.usage;
+				allocated += heap.dxvkAllocated;
+			}
+			std::uint64_t dxvkRows = 0, orgRows = 0;
+			for (const auto& row : a_snapshot.rows) {
+				if (row.deviceLocal || (row.flags & kRowNotCounted))
+					continue;
+				(row.source == "ORG" ? orgRows : dxvkRows) += row.bytes;
+			}
+			std::vector<Line> lines;
+			if (!anyHeap)
+				return lines;
+			lines.push_back({ "System-memory heap usage (driver)", usage, Kind::Total, 0,
+				atBudget ? "at or past the driver's budget for system memory the GPU maps" :
+						   "VK_EXT_memory_budget's process-wide usage of the heaps that are not device-local" });
+			std::uint64_t accounted = 0;
+			if (a_snapshot.hasDxvk) {
+				accounted += allocated;
+				lines.push_back({ "DXVK allocated", allocated, Kind::Total, 1, "VkDeviceMemory in DXVK's chunks in these heaps" });
+				lines.push_back({ "D3D11 and DXVK resources", dxvkRows, Kind::Attributed, 2, "staging, dynamic and readback buffers, and resources DXVK placed here" });
+				lines.push_back({ "Free in chunks and caches", Clamp(Signed(allocated) - Signed(dxvkRows)), Kind::Residual, 2, {} });
+			}
+			if (a_org.hasLedger) {
+				accounted += a_org.ledgerSystemBytes;
+				lines.push_back({ "ORG allocated", a_org.ledgerSystemBytes, Kind::Total, 1, "every system-memory vkAllocateMemory BasicRHI made and has not freed" });
+				lines.push_back({ "ORG resources", orgRows, Kind::Attributed, 2, {} });
+				lines.push_back({ "Allocations not tracked", Clamp(Signed(a_org.ledgerSystemBytes) - Signed(orgRows)), Kind::Residual, 2, {} });
+			} else if (orgRows) {
+				accounted += orgRows;
+				lines.push_back({ "ORG resources", orgRows, Kind::Attributed, 1, "tracked resources (no live ledger)" });
+			}
+			const std::int64_t opaque = Signed(usage) - Signed(accounted);
+			lines.push_back({ "Not accounted by DXVK or ORG", Clamp(opaque), Kind::Opaque, 1,
+				opaque < 0 ? fmt::format("DXVK and ORG account for {:.1f} MB more than the driver reports", MiB(Clamp(-opaque))) :
+							 "the driver's own, other APIs in the process, memory spilled out of video memory" });
+			return lines;
+		}
+
 		Snapshot Build()
 		{
 			Snapshot snapshot;
@@ -551,6 +605,7 @@ namespace Vram
 					snapshot.heaps[row.heapIndex].attributed += row.bytes;
 
 			snapshot.reconciliation = Reconcile(snapshot, org);
+			snapshot.nonLocalReconciliation = ReconcileNonLocal(snapshot, org);
 			return snapshot;
 		}
 
@@ -713,8 +768,12 @@ namespace Vram
 	{
 		if (Org::Selected())
 			return Org::ReadHeaps().local.usage;
+		const auto reports = DxvkHeapReports();
+		// Plain D3D11 has no Vulkan heaps: the kernel's figure for this process.
+		if (reports.empty())
+			return ProcessMemory::ReadGpu().localUsage;
 		std::uint64_t usage = 0;
-		for (const auto& report : DxvkHeapReports())
+		for (const auto& report : reports)
 			if (report.heapFlags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
 				usage += report.hasVkBudget ? report.vkUsage : report.dxvkAllocated;
 		return usage;
@@ -733,6 +792,13 @@ namespace Vram
 		for (const auto& line : snapshot.reconciliation)
 			json["reconciliation"].push_back({ { "label", line.label }, { "bytes", line.bytes }, { "depth", line.depth },
 				{ "kind", static_cast<int>(line.kind) }, { "note", line.note } });
+		for (const auto& line : snapshot.nonLocalReconciliation)
+			json["nonLocalReconciliation"].push_back({ { "label", line.label }, { "bytes", line.bytes }, { "depth", line.depth },
+				{ "kind", static_cast<int>(line.kind) }, { "note", line.note } });
+		// The kernel's figures for this process, which do not depend on the API: compare them with the heaps' usage.
+		if (const auto gpu = ProcessMemory::ReadGpu(); gpu.valid)
+			json["kernel"] = { { "localUsage", gpu.localUsage }, { "localBudget", gpu.localBudget }, { "nonLocalUsage", gpu.nonLocalUsage },
+				{ "nonLocalBudget", gpu.nonLocalBudget } };
 		json["relocation"] = RelocationJson();
 		json["engineTextures"] = EngineTexturesJson(snapshot);
 		json["heldVersions"] = HeldVersionsJson();

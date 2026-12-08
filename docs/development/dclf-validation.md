@@ -350,7 +350,18 @@ The player's report of a problem (`Diagnostics/Capture/`). The menu's "Create di
 after the menu closes, so the menu is in neither the screenshot nor the timings. `capture[=<seconds>]` (a test step) starts it at the next
 Present. It records for the slider's time (10 s by default), then a worker writes `DCLF-Capture-<time>.zip` beside the log with
 Windows' `tar.exe`. If the zip fails, the folder is kept. It runs with DCLF off, not installed or unavailable too. The parts that
-need DCLF's scene work say "skipped" in the manifest.
+need DCLF's scene work say "skipped" in the manifest. Everything in it works in Release builds.
+
+Before the window starts, the capture turns on what it times:
+
+- The render graph times every pass of every epoch (`RenderGraphRuntime::BeginCaptureTiming`), as while the profiler is in use. The kept
+  recordings switch to a timestamp per pass, even when `CS_ORG_RECORDING_TIMESTAMPS` chose another mode, and the main colour pass's
+  sub-ranges (decal depth, main, its draw families, decals and their groups) are timed with them, in Release too.
+- The main passes record pipeline statistics (`PassStatsCapture`), as under `CS_DCLF_PASS_STATS`.
+
+Both re-record the kept recordings. So the window starts once an epoch timed per pass has completed (DCLF's main opaque epoch when
+DCLF draws). If none completes within 10 s the window starts anyway, and the manifest's `gpu timing` says so. Without the render
+graph (plain D3D11) the window starts at once and the GPU columns are empty.
 
 How it reuses the reports:
 
@@ -373,8 +384,15 @@ The bundle:
 | `loadorder.txt`, `location.json` | The plugins in order; the player's cell, worldspace and position (read on the main thread). |
 | `shadows/` | Native only. What the sun's shadows were made from: see [The capture's shadows folder](#the-captures-shadows-folder). |
 | `modules.txt` | Every loaded DLL with its file version. |
-| `start/`, `end/` | `snapshot.txt` (the menu's "This frame" lines, the scene executor's queues and `ParallelFor` waits, the integrations, the render-thread growth census), `fades.json` (the fade census), `scene-growth.txt` (the scene lane's growth census) and the VRAM attribution JSON. |
-| `frames.csv` | One row per Present: Present-to-Present ms, DCLF's render-thread µs in the last finished frame, the wait for a scene snapshot, frames since the last scene pass, epochs not ready, the executor's queues by domain, loading, running, CPU pipeline, interior. |
+| `start/`, `end/` | `snapshot.txt` (the menu's "This frame" lines, the scene executor's queues and `ParallelFor` waits, the integrations, the render-thread growth census), `fades.json` (the fade census), `scene-growth.txt` (the scene lane's growth census), `vram.json` (the VRAM attribution: rows, heaps, the device-local reconciliation and `nonLocalReconciliation` for the other heaps, and the kernel's figures under `kernel`), `memory.json` and `address-space.csv` (below). |
+| `memory.json` | In `start/` and `end/`. `summary` in MB answers "VRAM or RAM": `vramMB` (the kernel's count of this process's video memory), `sharedGpuMB` (system memory the GPU maps for it), `privateMB` (the commit charge), `workingSetMB`. Then the full figures: the process (`GetProcessMemoryInfo`), the machine (`GlobalMemoryStatusEx`: RAM, commit limit), `kernelGpu` (`D3DKMTQueryVideoMemoryInfo` for the game's adapter: local and non-local usage, budget, reservation), DXVK's Vulkan heaps (`usageAtBudget` where AMD clamps the usage at the budget), the graph device's two segment groups and BasicRHI's live ledger by site. |
+| `address-space.csv` | In `start/` and `end/`. A walk of the process's address space (`VirtualQuery`): committed bytes by type (private, mapped, image) and protection, images by module, and the 200 largest private and mapped allocations, each named by the module at its base when there is one. Written on a worker. |
+| `end/driver-memory.json` | BasicRHI's driver objects (pipelines, command pools and buffers, query pools) and, where the device was created with `BASICRHI_DEVICE_MEMORY_REPORT=1`, the driver's own memory by object type and heap. An adopted (DXVK) device has no report: the manifest says "skipped: adopted device". |
+| `end/live-memory.csv` | BasicRHI's live ledger, written once at the end: on Vulkan every `vkAllocateMemory` not freed (site, kind, name), on D3D12 the totals by site and kind. `live-memory.csv.resources.csv` lists every live resource with its memory. |
+| `frames.csv` | One row per Present: Present-to-Present ms, DCLF's render-thread µs in the last finished frame, the wait for a scene snapshot, frames since the last scene pass, epochs not ready, the executor's queues by domain, loading, running, CPU pipeline, interior. Every 10th Present: `vram_mb` (the driver's device-local usage; in plain D3D11 the kernel's), `budget_mb`, `non_local_mb`, `private_mb` and `working_set_mb`, carried between. Then the GPU columns of the epochs submitted under the row's `render_frame`: every epoch's span, each DCLF epoch's span, the main opaque passes' exclusive total, and its largest passes and sub-ranges by name. They are empty where nothing was timed. |
+| `gpu-passes.csv` | Every timed range of every epoch in the window: render frame, epoch, kind (`span`, `pass`, `sub`, `barrier`, `other-queue`), name, inclusive and exclusive ms. Ranges under a microsecond are left out. |
+| `gpu-summary.txt` | The window's GPU time per epoch, per frame: span with p50, p95 and max, the passes' exclusive total, then each pass, sub-range, barrier batch and other-queue pass. It covers exactly the window, unlike the report window in `snapshot.txt`. |
+| `pass-stats.csv` | The main passes' pipeline statistics (depth, depth phase two, colour, decals): input-assembler vertices and primitives, vertex and pixel shader invocations per run, averaged over every run's last results sampled every 10th Present. |
 | `telemetry/` | The BasicTelemetry phase `capture`: frames, scopes (the render graph's and DCLF's own zones), stalls of 2 ms or more, and `capture.threads.csv`, each DCLF zone's count, total and longest time on each thread, by name. `top_level_ns` adds up to a thread's DCLF time; the log line `DCLF zone time by thread` lists the busiest threads. |
 | `capture.log` | Every line logged during the capture, with the two flushed report windows. |
 | `compat.txt` | The compatibility monitor's report, when it is on. |
@@ -389,6 +407,13 @@ Reading a capture:
   little DCLF time is not DCLF's render thread. A growing `scene_lag_frames` or queues that stay full mean the scene work falls
   behind. In `environment.json`, check `graph.cpuPipeline`, any `observers` and `warning`. Then compare the two growth censuses for
   containers that grew during the window. `telemetry/capture.stalls.csv` names the scopes that were off the CPU.
+- **Memory.** `end/memory.json`'s `summary` says where the memory is. A `vramMB` at `vramBudgetMB` with a large `sharedGpuMB` is video
+  memory oversubscribed: the driver moved part of it to system memory, and passes that read it get slow. `vram.json`'s
+  reconciliations say who holds each heap's memory; `kernel` there is the same process figure the driver's heaps are compared with.
+  A large `privateMB` with a small `sharedGpuMB` is the process's own RAM: `address-space.csv` names the module or the allocation.
+- **Slow GPU passes.** `gpu-summary.txt` splits each epoch into passes; "CS DCLF: main opaque" holds the sky, decals, shadow mask,
+  culling and barrier batches as well as the draws. Its `sub` lines split the colour pass. `pass-stats.csv` says how much geometry and
+  how many pixels the main passes shaded. Compare `gpu_main_opaque_ms` in `frames.csv` with `non_local_mb` over the window.
 - **See-through actors.** `end/fades.json` lists every root whose fade is below 1, or whose node, mirror and row disagree. Each
   row has the actor's form ID and name, the three values, the root's bits and generation, the frame of DCLF's last store, and
   `lastWriter` (the path that last wrote its fade). `totals.refreshNoMirror` counts the fade refreshes dropped because the mirror

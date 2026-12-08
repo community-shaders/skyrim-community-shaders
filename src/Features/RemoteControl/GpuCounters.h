@@ -250,8 +250,10 @@ namespace GpuCounters
 	inline bool RangesActive() noexcept { return false; }
 	inline void PushRange(std::string_view) {}
 	inline void PopRange() {}
-	inline bool CommandBufferRangesActive() noexcept { return false; }
-	inline bool PushCommandBufferRange(void*, const char*) { return false; }
-	inline void PopCommandBufferRange(void*, bool) {}
+	// A kept recording's own sub-range timestamps (a pass timing parts of itself) need no counters backend: Release records
+	// them too, while the recordings time their passes (GpuCounters.cpp).
+	bool CommandBufferRangesActive() noexcept;
+	bool PushCommandBufferRange(void*, const char* a_name);
+	void PopCommandBufferRange(void*, bool a_pushed);
 }
 #endif

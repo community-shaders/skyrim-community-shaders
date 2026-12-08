@@ -2,6 +2,7 @@
 // and Bundle.cpp's worker writes the rest and zips it.
 
 #include "CaptureInternal.h"
+#include "RadeonPanel.h"
 #include "Snapshot/EngineReads.h"
 
 #include "Features/DrawcallLimitFix.h"
@@ -41,6 +42,7 @@
 #include "Utils/Notifications.h"
 #include "Utils/UI.h"
 #include "Vram/DxvkMemory.h"
+#include "Vram/ProcessMemory.h"
 #include "Vram/VramLedger.h"
 
 #include <spdlog/sinks/basic_file_sink.h>
@@ -58,6 +60,9 @@ namespace DCLF::Capture
 		constexpr auto kVramTimeout = std::chrono::seconds(2);  // DXVK's snapshot normally comes a frame or two after the request
 		constexpr std::uint32_t kVramSampleFrames = 10;
 		constexpr std::size_t kMaxFrames = 8192;
+		constexpr std::size_t kMaxEpochs = std::size_t(1) << 17;
+		// How long a capture waits for the GPU's first frame timed per pass. Past it the window starts without, and says so.
+		constexpr auto kPrimingTimeout = std::chrono::seconds(10);
 
 		std::atomic<Phase> phase{ Phase::Idle };
 		std::atomic<float> progress{ 0.0f };
@@ -86,6 +91,9 @@ namespace DCLF::Capture
 		std::atomic<bool> laneWanted{ false };
 
 		DrawcallLimitFix::CaptureInfo Dclf() { return globals::features::drawcallLimitFix.GetCaptureInfo(); }
+
+		/** @brief State::frameCount, the frame number the render graph files its epochs under. */
+		std::uint64_t RenderFrame() { return globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0; }
 
 		std::string Stamp(std::chrono::system_clock::time_point a_time)
 		{
@@ -183,7 +191,31 @@ namespace DCLF::Capture
 			} else
 				text += "\nDCLF is not installed: no frame state.\n";
 			WriteText(a_session, dir / "snapshot.txt", text, fmt::format("{}/snapshot.txt", a_label));
+			try {
+				WriteText(a_session, dir / "memory.json", MemoryJson(a_session.luidLow, a_session.luidHigh), fmt::format("{}/memory.json", a_label));
+			} catch (const std::exception& e) {
+				a_session.Note(fmt::format("{}/memory.json", a_label), fmt::format("failed: {}", e.what()));
+			}
 			RequestVram(a_session, a_label);
+		}
+
+		/** @brief Walks the address space for a_label's address-space.csv on a worker: a walk of every region takes too long for Present. Render thread. */
+		void WalkAddressSpace(const std::shared_ptr<Session>& a_session, std::string a_label)
+		{
+			a_session->jobsAsked.fetch_add(1, std::memory_order_acq_rel);
+			auto section = a_label + "/address-space.csv";
+			const bool posted = ::RenderGraph::Frame::Detach(::RenderGraph::Frame::Executor::Streaming, "DCLF capture address space", [a_session, a_label, section] {
+				try {
+					WriteText(*a_session, a_session->dir / a_label / "address-space.csv", AddressSpaceCsv(), section);
+				} catch (const std::exception& e) {
+					a_session->Note(section, fmt::format("failed: {}", e.what()));
+				}
+				a_session->jobsDone.fetch_add(1, std::memory_order_acq_rel);
+			});
+			if (!posted) {
+				a_session->Note(section, "failed: the scheduler refused the walk");
+				a_session->jobsDone.fetch_add(1, std::memory_order_acq_rel);
+			}
 		}
 
 		/** @brief Asks the scene lane for its census sections under a_label. Render thread. */
@@ -221,6 +253,11 @@ namespace DCLF::Capture
 			j["cs"] = { { "version", Plugin::VERSION.string() }, { "build", std::string(Plugin::BUILD_DESCRIBE) }, { "label", Util::GetBuildLabel() } };
 			j["game"] = { { "runtime", std::string(magic_enum::enum_name(REL::Module::GetRuntime())) }, { "version", REL::Module::get().version().string() } };
 			j["gpu"] = globals::state ? globals::state->adapterDescription : std::string{};
+			try {
+				j["device"] = DeviceJson();
+			} catch (const std::exception& e) {
+				j["device"] = fmt::format("failed: {}", e.what());
+			}
 			j["dxvk"] = { { "loaded", DxvkLoader::IsLoaded() }, { "nativeRequested", DxvkLoader::NativeModeRequested() } };
 			j["dclf"] = { { "installed", dclf.installed }, { "unavailableReason", dclf.unavailableReason } };
 			j["switches"] = SwitchSummary();
@@ -299,6 +336,46 @@ namespace DCLF::Capture
 			return info;
 		}
 
+		/**
+		 * @brief Starts the window: flushes the reports, writes the start sections and asks for the screenshot. The GPU's passes
+		 * are timed by now when the graph runs. Render thread.
+		 */
+		void StartWindow(const std::shared_ptr<Session>& a_session)
+		{
+			auto& s = *a_session;
+			const auto dclf = Dclf();
+			s.start = std::chrono::steady_clock::now();
+			s.startFrame = dclf.installed ? Scene::FrameView::Get().SceneStep() : presentCount;
+			s.startRenderFrame = RenderFrame();
+			logger::info("[DCLF] capture {}: started for {:.0f} s at frame {}; the next report window is the one before the capture", s.id, s.seconds, s.startFrame);
+			Reports::captureStatistics.store(true, std::memory_order_relaxed);
+			Reports::Flush();
+			Diagnostics::TelemetryPhase("capture", s.dir / "telemetry");
+			WriteRenderSnapshot(s, "start");
+			WalkAddressSpace(a_session, "start");
+			AskLane(a_session, "start");
+			globals::features::screenshotFeature.RequestCapture(s.dir / "screenshot.png");
+			// The shadows section: the sun trace's rows for the window and, once the screenshot is taken, its shot set (three shots of
+			// the shadow mask that show both sun cascades' maps and name a caster flattened across one; the lighting is wrong on the
+			// renders they take). Native only, where the world masks are CS's.
+			if (dclf.installed && ::RenderGraph::Engine::Native::Active()) {
+				Features::ShadowMask::BeginSunTrace(s.dir / "shadows");
+				s.shadows = true;
+			} else
+				s.Note("shadows", "skipped: native modes only (the sun trace runs from native's world masks)");
+			s.frames.reserve(kMaxFrames);
+			QueryPerformanceCounter(&lastPresent);
+			progress = 0.0f;
+			// The AMD GPU capture's start marker or profile timer.
+			Radeon::OnWindowStart(a_session);
+			phase = Phase::Recording;
+		}
+
+		/**
+		 * @brief Makes the session and its folder, and turns on what the window needs ahead of it: per-pass GPU timestamps and the
+		 * main passes' pipeline statistics. Both re-record the graph's kept recordings, so the window starts once an epoch timed
+		 * that way has completed (Priming). Without the graph it starts at once. Render thread.
+		 */
 		void Start()
 		{
 			const auto dclf = Dclf();
@@ -335,26 +412,43 @@ namespace DCLF::Capture
 			} catch (const std::exception& e) {
 				s->Note("capture.log", fmt::format("failed: {}", e.what()));
 			}
-			logger::info("[DCLF] capture {}: started for {:.0f} s at frame {}; the next report window is the one before the capture", s->id, s->seconds, s->startFrame);
-			Reports::captureStatistics.store(true, std::memory_order_relaxed);
-			Reports::Flush();
-			Diagnostics::TelemetryPhase("capture", s->dir / "telemetry");
-			WriteRenderSnapshot(*s, "start");
-			AskLane(s, "start");
-			globals::features::screenshotFeature.RequestCapture(s->dir / "screenshot.png");
-			// The shadows section: the sun trace's rows for the window and, once the screenshot is taken, its shot set (three shots of
-			// the shadow mask that show both sun cascades' maps and name a caster flattened across one; the lighting is wrong on the
-			// renders they take). Native only, where the world masks are CS's.
-			if (dclf.installed && ::RenderGraph::Engine::Native::Active()) {
-				Features::ShadowMask::BeginSunTrace(s->dir / "shadows");
-				s->shadows = true;
+			// The kernel's memory figures are read for the game's adapter.
+			if (!D3D11AdapterLuid(s->luidLow, s->luidHigh)) {
+				s->luidLow = 0;
+				s->luidHigh = 0;
+			}
+			if (dclf.installed && dclf.unavailableReason.empty()) {
+				PassStatsCapture::active.store(true, std::memory_order_relaxed);
+				s->passStats = true;
 			} else
-				s->Note("shadows", "skipped: native modes only (the sun trace runs from native's world masks)");
-			s->frames.reserve(kMaxFrames);
-			QueryPerformanceCounter(&lastPresent);
-			progress = 0.0f;
-			session = std::move(s);
-			phase = Phase::Recording;
+				s->Note("pass-stats.csv", "skipped: DCLF is not running its scene work this session");
+			session = s;
+			if (RenderGraphRuntime::Get().IsActive()) {
+				RenderGraphRuntime::Get().BeginCaptureTiming();
+				s->gpuTiming = true;
+				s->primingDeadline = std::chrono::steady_clock::now() + kPrimingTimeout;
+				logger::info("[DCLF] capture {}: waiting for the GPU's first frame timed per pass", s->id);
+				phase = Phase::Priming;
+				return;
+			}
+			s->Note("gpu timing", "skipped: no render graph (plain D3D11): frames.csv has no GPU columns");
+			StartWindow(s);
+		}
+
+		/** @brief Moves the epochs the graph timed since the last call into the session, the window's only. Render thread. */
+		void TakeEpochs(Session& a_session)
+		{
+			if (!a_session.gpuTiming)
+				return;
+			for (auto& epoch : RenderGraphRuntime::Get().TakeCapturedEpochs()) {
+				a_session.lastEpochRenderFrame = std::max(a_session.lastEpochRenderFrame, epoch.renderFrame);
+				if (epoch.renderFrame < a_session.startRenderFrame || (a_session.endRenderFrame && epoch.renderFrame > a_session.endRenderFrame))
+					continue;
+				if (a_session.epochs.size() < kMaxEpochs)
+					a_session.epochs.push_back(std::move(epoch));
+				else
+					++a_session.epochsDropped;
+			}
 		}
 
 		void Sample(Session& a_session)
@@ -382,10 +476,35 @@ namespace DCLF::Capture
 					f.queued[d] = static_cast<std::uint32_t>(stats.queued[d]);
 			} else
 				f.frame = presentCount;
-			// The driver's figure costs a driver call: every 10th Present, carried between.
-			if ((a_session.frames.size() + a_session.framesDropped) % kVramSampleFrames == 0)
+			f.renderFrame = RenderFrame();
+			// The driver's and the kernel's figures cost calls into them: every 10th Present, carried between. The pass statistics too.
+			if ((a_session.frames.size() + a_session.framesDropped) % kVramSampleFrames == 0) {
 				a_session.vramMB = static_cast<std::uint32_t>(Vram::DeviceLocalUsage() >> 20);
+				const auto gpu = Vram::ProcessMemory::ReadGpu(a_session.luidLow, a_session.luidHigh);
+				a_session.budgetMB = static_cast<std::uint32_t>(gpu.localBudget >> 20);
+				a_session.nonLocalMB = static_cast<std::uint32_t>(gpu.nonLocalUsage >> 20);
+				const auto process = Vram::ProcessMemory::ReadProcess();
+				a_session.privateMB = static_cast<std::uint32_t>(process.privateBytes >> 20);
+				a_session.workingSetMB = static_cast<std::uint32_t>(process.workingSet >> 20);
+				if (a_session.passStats) {
+					const auto stats = PassStatsCapture::Read();
+					if (stats.available) {
+						a_session.passStatsSum.available = true;
+						for (std::size_t kind = 0; kind < stats.sums.size(); ++kind) {
+							for (std::size_t field = 0; field < stats.sums[kind].size(); ++field)
+								a_session.passStatsSum.sums[kind][field] += stats.sums[kind][field];
+							a_session.passStatsSum.runs[kind] += stats.runs[kind];
+							a_session.passStatsSum.unresolved[kind] += stats.unresolved[kind];
+						}
+						++a_session.passStatsSamples;
+					}
+				}
+			}
 			f.vramMB = a_session.vramMB;
+			f.budgetMB = a_session.budgetMB;
+			f.nonLocalMB = a_session.nonLocalMB;
+			f.privateMB = a_session.privateMB;
+			f.workingSetMB = a_session.workingSetMB;
 			if (a_session.frames.size() < a_session.frames.capacity())
 				a_session.frames.push_back(f);
 			else
@@ -398,12 +517,19 @@ namespace DCLF::Capture
 			const auto dclf = Dclf();
 			s.end = std::chrono::steady_clock::now();
 			s.endFrame = dclf.installed ? Scene::FrameView::Get().SceneStep() : presentCount;
+			s.endRenderFrame = std::max(RenderFrame(), s.startRenderFrame);
+			// The statistics' last sample was the window's last tenth Present.
+			PassStatsCapture::active.store(false, std::memory_order_relaxed);
 			logger::info("[DCLF] capture {}: the window ended at frame {} after {} Presents; the next report window covers the capture", s.id, s.endFrame,
 				s.frames.size() + s.framesDropped);
 			Reports::Flush();
 			WriteRenderSnapshot(s, "end");
+			WalkAddressSpace(a_session, "end");
+			WriteDriverFiles(s, s.dir / "end");
 			AskLane(a_session, "end");
 			Diagnostics::TelemetryPhase("off");
+			// The AMD GPU capture's end marker and memory trace dump.
+			Radeon::OnWindowEnd(s);
 			if (s.shadows) {
 				// The sun trace's rows end here. A shot of its set still in flight is waited for before packaging.
 				Features::ShadowMask::EndSunTrace();
@@ -463,8 +589,17 @@ namespace DCLF::Capture
 					std::error_code ec;
 					s.Note(name, std::filesystem::exists(s.dir / name, ec) ? "ok" : "failed: the shot was not taken in the window");
 				}
-			// The flushed reports have run on both threads, so statistics go quiet again.
+			// The flushed reports have run on both threads, so statistics go quiet again. The window's epochs are in.
 			Reports::captureStatistics.store(false, std::memory_order_relaxed);
+			if (s.gpuTiming) {
+				TakeEpochs(s);
+				RenderGraphRuntime::Get().EndCaptureTiming();
+				if (s.lastEpochRenderFrame < s.endRenderFrame)
+					s.Note("gpu timing/last frames", fmt::format("timed out: the epochs of frames {} to {} had not completed", s.lastEpochRenderFrame + 1, s.endRenderFrame));
+			}
+			const auto jobsAsked = s.jobsAsked.load(std::memory_order_acquire), jobsDone = s.jobsDone.load(std::memory_order_acquire);
+			if (jobsDone < jobsAsked)
+				s.Note("address-space", fmt::format("timed out: {} of {} walks written before packaging", jobsDone, jobsAsked));
 			logger::info("[DCLF] capture {}: packaging {}", s.id, s.dir.string());
 			DetachTee(s);
 			phase = Phase::Packaging;
@@ -518,10 +653,13 @@ namespace DCLF::Capture
 			phase = Phase::Idle;
 			return;
 		}
-		if ((now != Phase::Recording && now != Phase::Finishing) || !session)
+		if ((now != Phase::Priming && now != Phase::Recording && now != Phase::Finishing) || !session)
 			return;
 		logger::info("[DCLF] capture {}: cancelled", session->id);
 		Reports::captureStatistics.store(false, std::memory_order_relaxed);
+		PassStatsCapture::active.store(false, std::memory_order_relaxed);
+		if (session->gpuTiming)
+			RenderGraphRuntime::Get().EndCaptureTiming();
 		if (now == Phase::Recording)
 			Diagnostics::TelemetryPhase("off");
 		if (session->shadows)
@@ -570,11 +708,33 @@ namespace DCLF::Capture
 					Start();
 				break;
 			}
+		case Phase::Priming:
+			{
+				if (!session)
+					break;
+				// Epochs from before the window are not the capture's.
+				(void)RenderGraphRuntime::Get().TakeCapturedEpochs();
+				auto& runtime = RenderGraphRuntime::Get();
+				const auto dclf = Dclf();
+				// DCLF's main opaque epoch when DCLF draws: its kept recording is the one the switch must have rebuilt.
+				const bool ready = dclf.installed && dclf.unavailableReason.empty() ? runtime.CaptureTimingReady(RenderGraphRuntime::Segment::MainOpaque) :
+				                                                                     runtime.CaptureTimingReady();
+				if (ready) {
+					session->Note("gpu timing", "ok");
+					StartWindow(session);
+				} else if (std::chrono::steady_clock::now() > session->primingDeadline) {
+					session->Note("gpu timing", fmt::format("failed: no epoch timed per pass completed within {} s of the request; the window started without one",
+													kPrimingTimeout.count()));
+					StartWindow(session);
+				}
+				break;
+			}
 		case Phase::Recording:
 			{
 				if (!session)
 					break;
 				PollVram(*session);
+				TakeEpochs(*session);
 				Sample(*session);
 				const auto elapsed = std::chrono::duration<float>(std::chrono::steady_clock::now() - session->start).count();
 				progress = std::min(1.0f, elapsed / session->seconds);
@@ -587,11 +747,16 @@ namespace DCLF::Capture
 				if (!session)
 					break;
 				PollVram(*session);
+				TakeEpochs(*session);
 				const bool laneDone = session->laneDone.load(std::memory_order_acquire) >= session->laneAsked.load(std::memory_order_acquire);
+				// The window's last frames' epochs complete a few frames after it, and the address space walks run on a worker.
+				const bool gpuDone = !session->gpuTiming || session->lastEpochRenderFrame >= session->endRenderFrame;
+				const bool jobsDone = session->jobsDone.load(std::memory_order_acquire) >= session->jobsAsked.load(std::memory_order_acquire);
 				// The shadows section's last shot may still be on its way to its file.
 				const bool shotsDone = !session->shadows || !globals::features::screenshotFeature.ScriptedCapturesPending();
 				const bool vramDone = session->vramLabel.empty();
-				if ((laneDone && shotsDone && vramDone && ++session->finishFrames >= 2) || std::chrono::steady_clock::now() > session->finishDeadline) {
+				if ((laneDone && shotsDone && vramDone && gpuDone && jobsDone && ++session->finishFrames >= 2) ||
+					std::chrono::steady_clock::now() > session->finishDeadline) {
 					if (!vramDone)
 						WriteVram(*session, true);
 					Finish(session);
@@ -654,6 +819,11 @@ namespace DCLF::Capture
 			if (Util::Button(T("common.cancel", "Cancel")))
 				Cancel();
 			break;
+		case Phase::Priming:
+			ImGui::TextWrapped("%s", T("feature.dclf.capture.priming", "Waiting for the GPU's timings: the capture starts with the next timed frame."));
+			if (Util::Button(T("common.cancel", "Cancel")))
+				Cancel();
+			break;
 		case Phase::Recording:
 			ImGui::ProgressBar(status.progress, ImVec2(ImGui::GetFontSize() * 16.0f, 0.0f), T("feature.dclf.capture.recording", "Recording"));
 			ImGui::SameLine();
@@ -672,5 +842,7 @@ namespace DCLF::Capture
 		}
 		if (!status.lastError.empty())
 			ImGui::TextWrapped("%s", status.lastError.c_str());
+		// The AMD GPU capture's setting and its tool's status.
+		Radeon::DrawControls();
 	}
 }

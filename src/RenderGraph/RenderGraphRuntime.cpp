@@ -164,11 +164,48 @@ namespace
 {
 	// Written once the device is described. Shader compiles read it on any thread.
 	std::atomic<std::uint32_t> adoptedVendorId{ 0 };
+
+	// The device's description for reports (Describe).
+	std::mutex describedDeviceMutex;
+	RenderGraphRuntime::DeviceDescription describedDevice;
+
+	void SetDescribedDevice(RenderGraphRuntime::DeviceDescription a_description)
+	{
+		std::lock_guard lock(describedDeviceMutex);
+		describedDevice = std::move(a_description);
+	}
+
+	/** @brief A Vulkan driver version as its vendor packs it: NVIDIA 10.8.8.6, the others Vulkan's packing. */
+	std::string VulkanDriverText(std::uint32_t a_vendor, std::uint32_t a_driver)
+	{
+		return a_vendor == 0x10DE ? fmt::format("{}.{:02}", a_driver >> 22, (a_driver >> 14) & 0xFF) :
+		                            fmt::format("{}.{}.{}", VK_API_VERSION_MAJOR(a_driver), VK_API_VERSION_MINOR(a_driver), VK_API_VERSION_PATCH(a_driver));
+	}
+
+	void DescribeVulkanDevice(const VkPhysicalDeviceProperties& a_properties, const char* a_backend)
+	{
+		RenderGraphRuntime::DeviceDescription description;
+		description.backend = a_backend;
+		description.name = a_properties.deviceName;
+		description.vendorId = a_properties.vendorID;
+		description.deviceId = a_properties.deviceID;
+		description.driverVersion = a_properties.driverVersion;
+		description.driver = VulkanDriverText(a_properties.vendorID, a_properties.driverVersion);
+		description.apiVersion = a_properties.apiVersion;
+		description.timestampPeriodNs = a_properties.limits.timestampPeriod;
+		SetDescribedDevice(std::move(description));
+	}
 }
 
 std::uint32_t RenderGraphRuntime::VendorId()
 {
 	return adoptedVendorId.load(std::memory_order_relaxed);
+}
+
+RenderGraphRuntime::DeviceDescription RenderGraphRuntime::Describe()
+{
+	std::lock_guard lock(describedDeviceMutex);
+	return describedDevice;
 }
 
 namespace RenderGraph::RuntimeDetail
@@ -331,6 +368,13 @@ bool RenderGraphRuntime::DescribeNativeDevice(std::unique_ptr<Impl>& state, cons
 		AdapterFeatureInfo adapter{};
 		if ((*state->device)->QueryFeatureInfo(&adapter.header) == rhi::Result::Ok) {
 			adoptedVendorId.store(adapter.vendorId, std::memory_order_relaxed);
+			DeviceDescription description;
+			description.backend = "d3d12 (native)";
+			description.name = adapter.name;
+			description.vendorId = adapter.vendorId;
+			description.deviceId = adapter.deviceId;
+			description.dedicatedVideoMemory = adapter.dedicatedVideoMemory;
+			SetDescribedDevice(std::move(description));
 			logger::info("[RenderGraph] D3D12 device (native mode): {} (vendor {:#06x}, device {:#06x})", adapter.name, adapter.vendorId, adapter.deviceId);
 		}
 	} else if (const auto getProperties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
@@ -338,6 +382,7 @@ bool RenderGraphRuntime::DescribeNativeDevice(std::unique_ptr<Impl>& state, cons
 		VkPhysicalDeviceProperties properties{};
 		getProperties(rhi::vulkan::get_physical_device(state->device->Get()), &properties);
 		adoptedVendorId.store(properties.vendorID, std::memory_order_relaxed);
+		DescribeVulkanDevice(properties, "vulkan (native)");
 		logger::info("[RenderGraph] Vulkan device (native mode): {} (vendor {:#06x}, device {:#06x}), Vulkan {}.{}.{}", properties.deviceName, properties.vendorID,
 			properties.deviceID, VK_API_VERSION_MAJOR(properties.apiVersion), VK_API_VERSION_MINOR(properties.apiVersion), VK_API_VERSION_PATCH(properties.apiVersion));
 	}
@@ -389,10 +434,8 @@ bool RenderGraphRuntime::ResolveGuestDevice(const DxvkExports& dxvk, std::unique
 		VkPhysicalDeviceProperties properties{};
 		getProperties(info.physicalDevice, &properties);
 		adoptedVendorId.store(properties.vendorID, std::memory_order_relaxed);
-		const auto driver = properties.driverVersion;
-		// NVIDIA packs its driver version 10.8.8.6; the others use Vulkan's packing.
-		const auto driverText = properties.vendorID == 0x10DE ? fmt::format("{}.{:02}", driver >> 22, (driver >> 14) & 0xFF) :
-		                                                        std::format("{}.{}.{}", VK_API_VERSION_MAJOR(driver), VK_API_VERSION_MINOR(driver), VK_API_VERSION_PATCH(driver));
+		DescribeVulkanDevice(properties, "vulkan (DXVK's device)");
+		const auto driverText = VulkanDriverText(properties.vendorID, properties.driverVersion);
 		logger::info("[RenderGraph] Vulkan device: {} (vendor {:#06x}, device {:#06x}), driver {}, Vulkan {}.{}.{}, {} extensions enabled", properties.deviceName,
 			properties.vendorID, properties.deviceID, driverText, VK_API_VERSION_MAJOR(properties.apiVersion), VK_API_VERSION_MINOR(properties.apiVersion),
 			VK_API_VERSION_PATCH(properties.apiVersion), info.enabledExtensionCount);

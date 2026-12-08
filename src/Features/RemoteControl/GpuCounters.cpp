@@ -877,4 +877,29 @@ namespace GpuCounters
 	}
 }
 
+#else  // CS_RELEASE_PROFILE
+
+#include "Features/RemoteControl/GpuCounters.h"
+
+#include <Render/Runtime/IStatisticsService.h>
+
+namespace GpuCounters
+{
+	bool CommandBufferRangesActive() noexcept
+	{
+		return org::runtime::RecordingSubRangesActive();
+	}
+
+	bool PushCommandBufferRange(void*, const char* a_name)
+	{
+		return org::runtime::BeginRecordingSubRange(a_name);
+	}
+
+	void PopCommandBufferRange(void*, bool a_pushed)
+	{
+		if (a_pushed)
+			org::runtime::EndRecordingSubRange();
+	}
+}
+
 #endif

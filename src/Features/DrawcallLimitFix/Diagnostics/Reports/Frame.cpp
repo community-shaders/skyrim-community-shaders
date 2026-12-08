@@ -159,9 +159,14 @@ void DCLF::Reports::Stats(std::uint32_t frame, FrameDriver::Counters& c)
 			logger::info("[DCLF] admission latency, the slowest: {}", slow);
 		}
 	}
-	// GPU time per segment, measured by the graph. The menu shows the latest window.
-	if (due)
-		RenderGraphRuntime::Get().ReportGpuTimings(Interval(), DCLF::Diagnostics::Observe().stats);
+	// GPU time per segment, measured by the graph. The menu shows the latest window. A flush ends a window early, so the
+	// window's own frame count divides it. Its detailed line is logged with full statistics (a diagnostic capture too).
+	if (due) {
+		static std::uint32_t s_gpuWindowStart = 0;
+		const std::uint32_t frames = frame > s_gpuWindowStart && frame - s_gpuWindowStart <= Interval() ? frame - s_gpuWindowStart : Interval();
+		s_gpuWindowStart = frame;
+		RenderGraphRuntime::Get().ReportGpuTimings(frames, FullStatistics());
+	}
 	if (due && !FullStatistics())
 		timing = {};
 	if (FullStatistics() && due) {

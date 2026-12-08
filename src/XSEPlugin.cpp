@@ -34,6 +34,7 @@
 #include "Simulation/Publication.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/WriterPublish.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Capture/RadeonPanel.h"
 #include "Scheduling/EngineThreads.h"
 #include "Testing/Testing.h"
 #include "Utils/Switches.h"
@@ -98,6 +99,8 @@ extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* a_s
 	RenderGraph::Mode::Resolve();
 	// The port switches native and guest mode turn on, before anything reads them.
 	RenderGraph::Engine::Native::ApplySwitches();
+	// The AMD GPU capture's tool listens before the device exists, and its profile mode sets the debug label switches.
+	DCLF::Capture::Radeon::Launch();
 	SKSE::Init(a_skse);
 	// SKSE::Init replaced the log with CommonLib's; its sinks go behind the fan-out sink, so a diagnostic capture can copy the lines
 	// it logs (Utils/LogTee.h).

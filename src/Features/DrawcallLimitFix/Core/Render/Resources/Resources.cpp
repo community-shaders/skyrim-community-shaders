@@ -256,7 +256,14 @@ namespace DCLF::Draws
 			}
 		}
 
-		/** @brief The pipeline statistics query pool and its per-range readbacks. None without the pool. */
+		/** @brief The pass statistics a diagnostic capture reads (PassStatsCapture::Read). */
+		std::mutex g_capturePassStatsMutex;
+		std::weak_ptr<PassStats> g_capturePassStats;
+
+		/**
+		 * @brief The pipeline statistics query pool and its per-range readbacks. None without the pool. Made in every session, so a
+		 * diagnostic capture can turn the statistics on; the passes record them only while PassStats::Active.
+		 */
 		void CreatePassStats(Resources& a_state, rhi::Device a_device)
 		{
 			auto passStats = std::make_shared<PassStats>();
@@ -268,15 +275,22 @@ namespace DCLF::Draws
 			                 rhi::PipelineStatBits::PS_PSInvocations;
 			desc.requireAllStats = true;
 			if (a_device.CreateQueryPool(desc, passStats->pool) != rhi::Result::Ok || !passStats->pool) {
-				logger::warn("[DCLF] pass statistics: no pipeline statistics query pool");
+				if (PassStats::Enabled())
+					logger::warn("[DCLF] pass statistics: no pipeline statistics query pool");
+				else
+					logger::info("[DCLF] pass statistics: no pipeline statistics query pool; diagnostic captures go without them");
 			} else {
 				for (std::uint32_t i = 0; i < slots; ++i) {
 					passStats->readback.push_back(org::Buffer::CreateShared(rhi::HeapType::Readback, std::uint64_t(PassStats::kKinds) * PassStats::kFields * sizeof(std::uint64_t)));
 					passStats->readback.back()->SetName("cs.dclf.pass-stats-readback");
 				}
 				passStats->written.resize(slots);
+				{
+					std::lock_guard lock(g_capturePassStatsMutex);
+					g_capturePassStats = passStats;
+				}
 				a_state.passStats = std::move(passStats);
-				logger::info("[DCLF] pass statistics on: {} run ranges", slots);
+				logger::info("[DCLF] pass statistics {}: {} run ranges", PassStats::Enabled() ? "on" : "ready for diagnostic captures", slots);
 			}
 		}
 
@@ -608,8 +622,7 @@ namespace DCLF
 		// Phase 1's retest list, one word per object slot.
 		a_state.retests = MakeVersioned(CreateWords(objects, true, "cs.dclf.retests"), { .extent = { 0, 4, 4 } });
 		a_state.retestDispatch = CreateWords(4, true, "cs.dclf.retest-dispatch");
-		if (PassStats::Enabled())
-			CreatePassStats(a_state, a_device);
+		CreatePassStats(a_state, a_device);
 		a_state.preprocessMain = PreprocessStates::Create(a_device, "the main segment");
 		a_state.buildDraws = std::move(buildDraws);
 		a_state.clearPortalQueries = std::move(clearPortalQueries);
@@ -1214,4 +1227,14 @@ namespace DCLF
 			info.image.arrayLayers, static_cast<int>(dsvDesc.Format));
 		return true;
 	}
+}
+
+DCLF::PassStatsCapture::Sample DCLF::PassStatsCapture::Read()
+{
+	std::shared_ptr<Draws::PassStats> stats;
+	{
+		std::lock_guard lock(Draws::g_capturePassStatsMutex);
+		stats = Draws::g_capturePassStats.lock();
+	}
+	return stats ? stats->ReadLatest() : Sample{};
 }

@@ -511,6 +511,8 @@ namespace DCLF::Draws
 		{
 			a_out.push_back(static_cast<std::uint64_t>(segment));
 			a_out.push_back(phaseTwo ? 1 : 0);
+			// The statistics queries are recorded into the pass, so turning them on or off records it again.
+			a_out.push_back(PassStats::Active() ? 1 : 0);
 			// Draw family pipelines live in the shape, which the revision does not see.
 			static const std::shared_ptr<const void> kNoPipelines;
 			for (std::size_t f = 0; f < Extensions::kDrawFamilies; ++f)
@@ -529,7 +531,7 @@ namespace DCLF::Draws
 				return prepared;
 			prepared.phaseTwo = phaseTwo;
 			prepared.zPrepass = depth;
-			prepared.stats = resources->passStats.get();
+			prepared.stats = PassStats::Active() ? resources->passStats.get() : nullptr;
 			if (!prepared.zPrepass)
 				prepared.preprocess = resources->preprocessMain.get();
 			prepared.framePushWords = MainFramePushWords(resources->frameConstantsAddress, resources->frameConstantsRef, resources->frameBlocks.get());

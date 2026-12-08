@@ -12,6 +12,7 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelinesRhi.h"
 #include "Features/DrawcallLimitFix/Core/Render/Payload/Latched.h"
+#include "Features/DrawcallLimitFix/Core/Render/Main/PassStatsCapture.h"
 #include "Features/DrawcallLimitFix/Core/Render/Payload/Versioned.h"
 #include "Features/DrawcallLimitFix/Core/Render/Resources/GpuLayouts.h"
 #include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBuffers.h"
@@ -317,8 +318,9 @@ namespace DCLF::Draws
 	std::shared_ptr<PassFrame> MakeMainShape(const MainShapeInputs& a_in);
 
 	/**
-	 * @brief CS_DCLF_PASS_STATS=1: the main draw passes' pipeline statistics per run lease index, read back when the index
-	 * records again. Up to kRanges indices get a range.
+	 * @brief The main draw passes' pipeline statistics per run lease index, recorded while Active (CS_DCLF_PASS_STATS=1, or a
+	 * diagnostic capture records). CS_DCLF_PASS_STATS logs them when an index records again; a capture reads every index's
+	 * last results (PassStatsCapture::Read). Up to kRanges indices get a range.
 	 */
 	struct PassStats
 	{
@@ -341,9 +343,53 @@ namespace DCLF::Draws
 		std::array<std::array<std::uint64_t, kFields>, kKinds> totals{};
 		std::array<std::uint32_t, kKinds> samples{};
 
+		/** @brief CS_DCLF_PASS_STATS: the statistics are on for the session and logged. */
 		static bool Enabled()
 		{
 			return Diagnostics::Observe().passStats;
+		}
+
+		/** @brief Whether the passes record their queries now. A change re-records the passes (their revision includes it). */
+		static bool Active()
+		{
+			return Enabled() || PassStatsCapture::active.load(std::memory_order_relaxed);
+		}
+
+		/** @brief Every range's last resolved results, summed per kind. */
+		PassStatsCapture::Sample ReadLatest()
+		{
+			PassStatsCapture::Sample sample;
+			sample.available = true;
+			const std::lock_guard lock(mutex);
+			for (std::size_t slot = 0; slot < readback.size() && slot < written.size(); ++slot) {
+				bool any = false;
+				for (std::uint32_t kind = 0; kind < kKinds; ++kind)
+					any = any || written[slot][kind];
+				if (!any)
+					continue;
+				auto resource = readback[slot]->GetAPIResource();
+				void* mapped = nullptr;
+				resource.Map(&mapped);
+				if (!mapped)
+					continue;
+				const auto* values = static_cast<const std::uint64_t*>(mapped);
+				for (std::uint32_t kind = 0; kind < kKinds; ++kind) {
+					if (!written[slot][kind])
+						continue;
+					// A range the GPU has not resolved yet can read as nearly 2^64, which would swamp the sums. No real pass counts
+					// 2^48 of anything, so such a run is skipped and counted.
+					const auto* run = values + std::size_t(kind) * kFields;
+					if (std::any_of(run, run + kFields, [](std::uint64_t a_value) { return a_value >= (1ull << 48); })) {
+						++sample.unresolved[kind];
+						continue;
+					}
+					for (std::uint32_t f = 0; f < kFields; ++f)
+						sample.sums[kind][f] += run[f];
+					++sample.runs[kind];
+				}
+				resource.Unmap(0, 0);
+			}
+			return sample;
 		}
 
 		/** @brief The run's range, given on first use. A leased run or one past kRanges gets UINT32_MAX and is not counted. */
@@ -378,7 +424,7 @@ namespace DCLF::Draws
 					resource.Unmap(0, 0);
 				}
 			}
-			if (a_kind == kColour && samples[kColour] >= Reports::Interval()) {
+			if (a_kind == kColour && samples[kColour] >= Reports::Interval() && Enabled()) {
 				Reports::PassStatsLine(totals, samples);
 				totals = {};
 				samples = {};

@@ -1,0 +1,27 @@
+# The menu's diagnostic capture (DCLF dump): one 5 s capture after world-ready, then exit once it has had time to package.
+# The zip is written to the log folder (DCLF-Capture-*.zip). Compose it: guest+dclf-dump, native-vulkan+dclf-dump. With
+# --set env.CS_AMD_GPU_CAPTURE=memory|profile|crash the Radeon Developer Panel CLI is started at load and its files join the zip.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "capture"
+arg = "5"
+
+[[steps]]
+at = "previous"
+frames = 2400
+do = "exit"
+
+[expect]
+reach = "world-ready"

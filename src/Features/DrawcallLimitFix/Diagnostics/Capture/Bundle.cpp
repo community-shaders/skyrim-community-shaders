@@ -1,6 +1,7 @@
 // The capture's worker side. Files the render thread left, the logs, the manifest, and the zip made with Windows' tar.exe.
 
 #include "CaptureInternal.h"
+#include "RadeonPanel.h"
 
 #include "Utils/Clipboard.h"
 #include "Utils/FileSystem.h"
@@ -9,6 +10,9 @@
 
 #include <algorithm>
 #include <fstream>
+#include <iterator>
+#include <map>
+#include <unordered_map>
 
 namespace DCLF::Capture
 {
@@ -128,13 +132,264 @@ namespace DCLF::Capture
 			return out;
 		}
 
-		std::string FramesCsv(const Session& a_session)
+		using CaptureSegment = RenderGraphRuntime::Segment;
+		using CapturePassKind = RenderGraphRuntime::CapturedPass::Kind;
+
+		// DCLF's epochs, with the names frames.csv's columns use.
+		constexpr std::pair<CaptureSegment, const char*> kCaptureDclfSegments[] = { { CaptureSegment::ZPrepass, "z_prepass" },
+			{ CaptureSegment::MainOpaque, "main_opaque" }, { CaptureSegment::ShadowView, "shadow_view" }, { CaptureSegment::SkyOcclusion, "sky_occlusion" },
+			{ CaptureSegment::Reflection, "reflection" }, { CaptureSegment::Forward, "forward" }, { CaptureSegment::FirstPersonDepth, "first_person_depth" },
+			{ CaptureSegment::FirstPerson, "first_person" }, { CaptureSegment::WaterMask, "water_mask" }, { CaptureSegment::WaterSurface, "water_surface" } };
+		constexpr std::size_t kCaptureDclfSegmentCount = std::size(kCaptureDclfSegments);
+		// frames.csv's main opaque pass and sub-range columns: the largest by time over the window.
+		constexpr std::size_t kCaptureTopPasses = 8;
+		constexpr std::size_t kCaptureTopSubRanges = 8;
+
+		const char* CaptureKindName(CapturePassKind a_kind)
+		{
+			switch (a_kind) {
+			case CapturePassKind::Pass:
+				return "pass";
+			case CapturePassKind::Sub:
+				return "sub";
+			case CapturePassKind::Barrier:
+				return "barrier";
+			default:
+				return "other-queue";
+			}
+		}
+
+		/** @brief a_name as a CSV column name: lower case, letters and digits, the rest '_'. */
+		std::string CaptureColumnName(std::string_view a_name)
+		{
+			std::string out;
+			for (const char c : a_name)
+				out.push_back(std::isalnum(static_cast<unsigned char>(c)) ? static_cast<char>(std::tolower(static_cast<unsigned char>(c))) : '_');
+			return out;
+		}
+
+		std::string CaptureCsvText(std::string a_text)
+		{
+			std::ranges::replace(a_text, ',', ';');
+			return a_text;
+		}
+
+		/** @brief Each render frame's GPU times, joined to frames.csv's rows by render frame. */
+		struct CaptureFrameGpu
+		{
+			std::array<double, kCaptureDclfSegmentCount> spans{};
+			double allSpans = 0.0;       // every epoch's span, the CS stages' too
+			double mainOpaqueBusy = 0.0;  // the main opaque passes' exclusive times
+			std::array<double, kCaptureTopPasses> topPasses{};
+			std::array<double, kCaptureTopSubRanges> subRanges{};
+		};
+
+		struct CaptureGpuTables
+		{
+			std::vector<std::string> topPasses, subRanges;
+			std::unordered_map<std::uint64_t, CaptureFrameGpu> byFrame;
+		};
+
+		/** @brief The names that take a_count columns: the largest a_totals, largest first. */
+		std::vector<std::string> CaptureLargest(const std::unordered_map<std::string, double>& a_totals, std::size_t a_count)
+		{
+			std::vector<std::pair<std::string, double>> sorted(a_totals.begin(), a_totals.end());
+			std::ranges::sort(sorted, [](const auto& a, const auto& b) { return a.second > b.second; });
+			std::vector<std::string> names;
+			for (std::size_t i = 0; i < sorted.size() && i < a_count; ++i)
+				names.push_back(sorted[i].first);
+			return names;
+		}
+
+		CaptureGpuTables BuildGpuTables(const Session& a_session)
+		{
+			CaptureGpuTables tables;
+			std::unordered_map<std::string, double> passTotals, subTotals;
+			for (const auto& epoch : a_session.epochs)
+				if (epoch.segment == CaptureSegment::MainOpaque)
+					for (const auto& pass : epoch.passes) {
+						if (pass.kind == CapturePassKind::Pass)
+							passTotals[pass.name] += pass.exclusiveMs;
+						else if (pass.kind == CapturePassKind::Sub)
+							subTotals[pass.name] += pass.inclusiveMs;
+					}
+			tables.topPasses = CaptureLargest(passTotals, kCaptureTopPasses);
+			tables.subRanges = CaptureLargest(subTotals, kCaptureTopSubRanges);
+			for (const auto& epoch : a_session.epochs) {
+				auto& frame = tables.byFrame[epoch.renderFrame];
+				frame.allSpans += epoch.spanMs;
+				for (std::size_t i = 0; i < kCaptureDclfSegmentCount; ++i)
+					if (kCaptureDclfSegments[i].first == epoch.segment)
+						frame.spans[i] += epoch.spanMs;
+				if (epoch.segment != CaptureSegment::MainOpaque)
+					continue;
+				for (const auto& pass : epoch.passes) {
+					if (pass.kind == CapturePassKind::Pass) {
+						frame.mainOpaqueBusy += pass.exclusiveMs;
+						for (std::size_t i = 0; i < tables.topPasses.size(); ++i)
+							if (tables.topPasses[i] == pass.name)
+								frame.topPasses[i] += pass.exclusiveMs;
+					} else if (pass.kind == CapturePassKind::Sub) {
+						for (std::size_t i = 0; i < tables.subRanges.size(); ++i)
+							if (tables.subRanges[i] == pass.name)
+								frame.subRanges[i] += pass.inclusiveMs;
+					}
+				}
+			}
+			return tables;
+		}
+
+		/**
+		 * @brief One row per Present. The memory columns are read every 10th Present and carried between. The GPU columns are the
+		 * epochs submitted under the row's render frame, empty where none was timed (plain D3D11, or before the GPU caught up).
+		 */
+		std::string FramesCsv(const Session& a_session, const CaptureGpuTables& a_gpu)
 		{
 			std::string out = "frame,present_ms,dclf_render_thread_us,scene_lag_frames,epochs_not_ready,queued_coordinator,queued_preparation,"
-							  "queued_scene,queued_streaming,loading,running,cpu_pipeline,interior,vram_mb\n";
-			for (const auto& f : a_session.frames)
-				out += fmt::format("{},{:.3f},{},{},{},{},{},{},{},{},{},{},{},{}\n", f.frame, f.presentMs, f.dclfUs, f.sceneLag, f.notReady, f.queued[0],
-					f.queued[1], f.queued[2], f.queued[3], f.loading ? 1 : 0, f.running ? 1 : 0, f.cpuPipeline ? 1 : 0, f.interior ? 1 : 0, f.vramMB);
+							  "queued_scene,queued_streaming,loading,running,cpu_pipeline,interior,vram_mb,budget_mb,non_local_mb,private_mb,working_set_mb,"
+							  "render_frame,gpu_all_epochs_ms";
+			for (const auto& [segment, name] : kCaptureDclfSegments)
+				out += fmt::format(",gpu_{}_ms", name);
+			out += ",gpu_main_opaque_busy_ms";
+			for (const auto& name : a_gpu.topPasses)
+				out += ",gpu_mo_" + CaptureColumnName(name) + "_ms";
+			for (const auto& name : a_gpu.subRanges)
+				out += ",gpu_mo_sub_" + CaptureColumnName(name) + "_ms";
+			out += '\n';
+			auto inserter = std::back_inserter(out);
+			for (const auto& f : a_session.frames) {
+				fmt::format_to(inserter, "{},{:.3f},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}", f.frame, f.presentMs, f.dclfUs, f.sceneLag, f.notReady,
+					f.queued[0], f.queued[1], f.queued[2], f.queued[3], f.loading ? 1 : 0, f.running ? 1 : 0, f.cpuPipeline ? 1 : 0, f.interior ? 1 : 0, f.vramMB,
+					f.budgetMB, f.nonLocalMB, f.privateMB, f.workingSetMB, f.renderFrame);
+				const auto gpu = a_gpu.byFrame.find(f.renderFrame);
+				if (gpu == a_gpu.byFrame.end()) {
+					out.append(2 + kCaptureDclfSegmentCount + a_gpu.topPasses.size() + a_gpu.subRanges.size(), ',');
+				} else {
+					const auto& g = gpu->second;
+					fmt::format_to(inserter, ",{:.4f}", g.allSpans);
+					for (const double span : g.spans)
+						fmt::format_to(inserter, ",{:.4f}", span);
+					fmt::format_to(inserter, ",{:.4f}", g.mainOpaqueBusy);
+					for (std::size_t i = 0; i < a_gpu.topPasses.size(); ++i)
+						fmt::format_to(inserter, ",{:.4f}", g.topPasses[i]);
+					for (std::size_t i = 0; i < a_gpu.subRanges.size(); ++i)
+						fmt::format_to(inserter, ",{:.4f}", g.subRanges[i]);
+				}
+				out += '\n';
+			}
+			return out;
+		}
+
+		/** @brief Every timed range of every epoch in the window, one row each. Ranges under a microsecond (passes with nothing to do) are left out. */
+		std::string GpuPassesCsv(const Session& a_session)
+		{
+			std::string out = "render_frame,segment,epoch,kind,pass,inclusive_ms,exclusive_ms\n";
+			auto inserter = std::back_inserter(out);
+			// An epoch's ordinal among its frame's epochs of the same segment (shadow views run several a frame).
+			std::map<std::pair<std::uint64_t, CaptureSegment>, std::uint32_t> ordinals;
+			for (const auto& epoch : a_session.epochs) {
+				const auto ordinal = ordinals[{ epoch.renderFrame, epoch.segment }]++;
+				const auto segment = CaptureCsvText(RenderGraphRuntime::SegmentName(epoch.segment));
+				fmt::format_to(inserter, "{},{},{},span,,{:.4f},{:.4f}\n", epoch.renderFrame, segment, ordinal, epoch.spanMs, epoch.spanMs);
+				for (const auto& pass : epoch.passes)
+					if (pass.inclusiveMs >= 0.001)
+						fmt::format_to(inserter, "{},{},{},{},{},{:.4f},{:.4f}\n", epoch.renderFrame, segment, ordinal, CaptureKindName(pass.kind),
+							CaptureCsvText(pass.name), pass.inclusiveMs, pass.kind == CapturePassKind::Pass ? pass.exclusiveMs : pass.inclusiveMs);
+			}
+			return out;
+		}
+
+		/** @brief The p-th percentile of a_values (sorted here). */
+		double CapturePercentile(std::vector<double>& a_values, std::size_t a_percent)
+		{
+			if (a_values.empty())
+				return 0.0;
+			std::ranges::sort(a_values);
+			return a_values[(std::min)(a_values.size() - 1, a_values.size() * a_percent / 100)];
+		}
+
+		/** @brief The window's GPU time per epoch kind and per pass: per frame means over the window's render frames. */
+		std::string GpuSummary(const Session& a_session)
+		{
+			const std::uint64_t frames = a_session.endRenderFrame >= a_session.startRenderFrame ? a_session.endRenderFrame - a_session.startRenderFrame + 1 : 1;
+			std::string out = fmt::format(
+				"DCLF capture GPU summary: render frames {} to {} ({} frames), {} timed epochs{}.\n"
+				"Times are ms from the render graph's timestamps. Per frame: the total over the window divided by its {} frames. A span runs from an\n"
+				"epoch's first pass's begin to its last pass's end on the graphics queue; exclusive time starts at the previous pass's end, so\n"
+				"overlapping passes are not counted twice. Sub-ranges are parts of a pass (inside its time); barriers are batches around passes.\n",
+				a_session.startRenderFrame, a_session.endRenderFrame, frames, a_session.epochs.size(),
+				a_session.epochsDropped ? fmt::format(" ({} more dropped past the capture's capacity)", a_session.epochsDropped) : std::string(), frames);
+			struct PassTotal
+			{
+				double inclusive = 0.0, exclusive = 0.0;
+				std::uint64_t count = 0;
+			};
+			struct SegmentTotal
+			{
+				std::uint64_t epochs = 0;
+				double span = 0.0;
+				std::unordered_map<std::uint64_t, double> frameSpans;
+				std::map<std::pair<CapturePassKind, std::string>, PassTotal> passes;
+			};
+			std::map<CaptureSegment, SegmentTotal> segments;
+			for (const auto& epoch : a_session.epochs) {
+				auto& segment = segments[epoch.segment];
+				++segment.epochs;
+				segment.span += epoch.spanMs;
+				segment.frameSpans[epoch.renderFrame] += epoch.spanMs;
+				for (const auto& pass : epoch.passes) {
+					auto& total = segment.passes[{ pass.kind, pass.name }];
+					total.inclusive += pass.inclusiveMs;
+					total.exclusive += pass.kind == CapturePassKind::Pass ? pass.exclusiveMs : pass.inclusiveMs;
+					++total.count;
+				}
+			}
+			std::vector<std::pair<CaptureSegment, const SegmentTotal*>> order;
+			for (const auto& [segment, total] : segments)
+				order.emplace_back(segment, &total);
+			std::ranges::sort(order, [](const auto& a, const auto& b) { return a.second->span > b.second->span; });
+			const double perFrame = 1.0 / double(frames);
+			for (const auto& [segment, total] : order) {
+				std::vector<double> spans;
+				spans.reserve(total->frameSpans.size());
+				for (const auto& [frame, span] : total->frameSpans)
+					spans.push_back(span);
+				const double longest = spans.empty() ? 0.0 : *std::ranges::max_element(spans);
+				out += fmt::format("\n{}: {:.3f} ms span per frame, {:.2f} epochs per frame; in the {} frames it ran: p50 {:.3f}, p95 {:.3f}, max {:.3f} ms\n",
+					RenderGraphRuntime::SegmentName(segment), total->span * perFrame, double(total->epochs) * perFrame, spans.size(), CapturePercentile(spans, 50),
+					CapturePercentile(spans, 95), longest);
+				std::vector<std::pair<std::pair<CapturePassKind, std::string>, PassTotal>> passes(total->passes.begin(), total->passes.end());
+				std::ranges::sort(passes, [](const auto& a, const auto& b) { return a.second.exclusive > b.second.exclusive; });
+				double busy = 0.0;
+				for (const auto& [key, pass] : passes)
+					if (key.first == CapturePassKind::Pass)
+						busy += pass.exclusive;
+				out += fmt::format("  in passes (exclusive): {:.3f} ms per frame\n", busy * perFrame);
+				for (const auto& [key, pass] : passes) {
+					if (pass.exclusive * perFrame < 0.001)
+						continue;
+					out += fmt::format("  {:<11} {:8.3f} excl {:8.3f} incl  {}\n", CaptureKindName(key.first), pass.exclusive * perFrame, pass.inclusive * perFrame, key.second);
+				}
+			}
+			if (segments.empty())
+				out += "\nNo timed epoch completed in the window.\n";
+			return out;
+		}
+
+		/** @brief The main passes' pipeline statistics: per pass kind, the mean of each run's last results over the window's samples. */
+		std::string PassStatsCsv(const Session& a_session)
+		{
+			std::string out = "pass,samples,runs,unresolved_runs";
+			for (const auto* field : PassStatsCapture::kFieldNames)
+				out += fmt::format(",{}_per_run", field);
+			out += '\n';
+			const auto& sum = a_session.passStatsSum;
+			for (std::size_t kind = 0; kind < PassStatsCapture::kKindNames.size(); ++kind) {
+				out += fmt::format("{},{},{},{}", PassStatsCapture::kKindNames[kind], a_session.passStatsSamples, sum.runs[kind], sum.unresolved[kind]);
+				for (std::size_t field = 0; field < PassStatsCapture::kFieldNames.size(); ++field)
+					out += sum.runs[kind] ? fmt::format(",{:.0f}", double(sum.sums[kind][field]) / double(sum.runs[kind])) : std::string(",");
+				out += '\n';
+			}
 			return out;
 		}
 
@@ -178,6 +433,10 @@ namespace DCLF::Capture
 			j["fromMenu"] = a_session.fromMenu;
 			j["startFrame"] = a_session.startFrame;
 			j["endFrame"] = a_session.endFrame;
+			j["renderFrames"] = { a_session.startRenderFrame, a_session.endRenderFrame };
+			j["gpuEpochs"] = a_session.epochs.size();
+			j["gpuEpochsDropped"] = a_session.epochsDropped;
+			j["passStatsSamples"] = a_session.passStatsSamples;
 			j["started"] = std::format("{:%Y-%m-%d %H:%M:%S} UTC", std::chrono::floor<std::chrono::seconds>(a_session.startWall));
 			j["windowSeconds"] = std::chrono::duration<double>(a_session.end - a_session.start).count();
 			j["frames"] = a_session.frames.size();
@@ -214,7 +473,21 @@ namespace DCLF::Capture
 	std::filesystem::path Package(Session& a_session, std::string& a_error)
 	{
 		auto& s = a_session;
-		Write(s, s.dir / "frames.csv", FramesCsv(s), "frames.csv");
+		const auto gpu = BuildGpuTables(s);
+		Write(s, s.dir / "frames.csv", FramesCsv(s, gpu), "frames.csv");
+		if (s.gpuTiming) {
+			Write(s, s.dir / "gpu-passes.csv", GpuPassesCsv(s), "gpu-passes.csv");
+			Write(s, s.dir / "gpu-summary.txt", GpuSummary(s), "gpu-summary.txt");
+		} else {
+			s.Note("gpu-passes.csv", "skipped: no render graph timings this session");
+			s.Note("gpu-summary.txt", "skipped: no render graph timings this session");
+		}
+		if (s.passStats) {
+			if (s.passStatsSum.available)
+				Write(s, s.dir / "pass-stats.csv", PassStatsCsv(s), "pass-stats.csv");
+			else
+				s.Note("pass-stats.csv", "skipped: no pipeline statistics query pool on this device");
+		}
 		Write(s, s.dir / "environment.json", Redact(s.environment), "environment.json");
 		Write(s, s.dir / "features.json", s.features, "features.json");
 		Write(s, s.dir / "settings.json", Redact(s.settings), "settings.json");
@@ -250,6 +523,8 @@ namespace DCLF::Capture
 		// The tee wrote capture.log, so redact it in place.
 		if (auto text = ReadClipped(s.dir / "capture.log", kLogHead * 64, 0))
 			Write(s, s.dir / "capture.log", Redact(std::move(*text)), "capture.log");
+		// The AMD GPU capture's profile, memory trace or crash dumps, and its tool's output.
+		Radeon::Package(s);
 
 		const auto zip = std::filesystem::path(s.dir).concat(".zip");
 		Write(s, s.dir / "manifest.json", Manifest(s, {}), "manifest.json");

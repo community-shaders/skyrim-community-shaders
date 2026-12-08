@@ -81,17 +81,37 @@ reference and plugin.
 ## The diagnostic capture
 
 When something looks wrong (slow frames, characters you can see through, objects in the wrong place), press "Create diagnostic
-capture" on DCLF's menu page while the problem is visible, then close the menu. Two seconds later DCLF records what it is doing
-for the time the slider sets (10 s by default), then writes `DCLF-Capture-<date>-<time>.zip` next to the log. Explorer opens
-with the file selected, and the file is on the clipboard, so you can paste it into a message.
+capture" on DCLF's menu page while the problem is visible, then close the menu. Two seconds later DCLF turns on its GPU timings,
+which can take a moment, and then records what it is doing for the time the slider sets (10 s by default). Then it writes
+`DCLF-Capture-<date>-<time>.zip` next to the log. Explorer opens with the file selected, and the file is on the clipboard, so you
+can paste it into a message.
 
-The zip holds DCLF's state at the start and the end, what it did during the recording, a screenshot, your logs, your
-Community Shaders settings, your load order and your SKSE plugins. Paths under your user folder are written as
-`%USERPROFILE%`.
+The zip holds DCLF's state at the start and the end, what it did during the recording, the time each GPU pass took, how much video
+memory and system memory the game used, a screenshot, your logs, your Community Shaders settings, your load order and your SKSE
+plugins. Paths under your user folder are written as `%USERPROFILE%`.
 
 For a shadow problem, take the capture outdoors while the wrong shadow is on screen and keep looking at it until the capture
 ends. Shortly after it starts the sunlight looks wrong for under a second: that is the capture photographing the sun's shadow
 maps, not a new problem.
+
+## AMD GPU capture
+
+On an AMD graphics card, the "AMD GPU capture" setting under the capture button adds a file from AMD's Radeon Developer Panel to
+the capture. Community Shaders starts AMD's tool (`CommunityShaders\bin\RadeonDeveloperPanel\RadeonDeveloperPanelCLI.exe`) in the
+background when the game starts, so a change applies at the next launch. Leave it Off unless the developer asks for one:
+
+- **Profile (RGP)**: one frame of GPU timings, taken in the middle of the capture. The game stops for a moment while it is
+  taken. Pass names show in DXVK Vulkan and native Vulkan; native Direct3D 12 shows none.
+- **Memory trace (RMV)**: every GPU memory allocation since the game started, written when the capture ends. It costs little
+  while the game runs, but the file grows with the session and can reach hundreds of MB. A file over 512 MB stays where it is
+  and the capture's `manifest.json` names it.
+- **Crash dump (RGD)**: when the GPU crashes or hangs, a dump and its summaries. The GPU runs somewhat slower with it on (on
+  native Direct3D 12 the slower, detailed analysis is left off). After a crash, start the game again and take a capture: it
+  includes this session's and the previous session's dumps.
+
+The tool's files go to `Documents\My Games\Skyrim Special Edition\SKSE\AmdGpuCapture\<date>-<time>\` (its output in
+`cli.log`); the four newest sessions are kept. The capture copies them into its `amd\` folder. The tool stops with the game.
+In crash mode it keeps running after a crash so it can finish the dump, and the next launch stops it.
 
 ## What to send
 

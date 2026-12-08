@@ -4,6 +4,9 @@
 
 #include "Capture.h"
 
+#include "Features/DrawcallLimitFix/Core/Render/Main/PassStatsCapture.h"
+#include "RenderGraph/RenderGraphRuntime.h"
+
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -29,7 +32,12 @@ namespace DCLF::Capture
 		std::uint32_t sceneLag = 0;       // frames since the last scene pass ended
 		std::uint32_t notReady = 0;       // epochs skipped so far in the report window
 		std::array<std::uint32_t, 4> queued{};  // the scene executor's queued jobs, by domain
+		std::uint64_t renderFrame = 0;    // State::frameCount at this Present: the GPU epochs submitted under it are this frame's
 		std::uint32_t vramMB = 0;         // device-local usage as the driver reports it, read every 10th Present
+		std::uint32_t budgetMB = 0;       // the kernel's video memory budget for this process, read with vramMB
+		std::uint32_t nonLocalMB = 0;     // the kernel's count of system memory the GPU maps for this process, read with vramMB
+		std::uint32_t privateMB = 0;      // the process's commit charge, read with vramMB
+		std::uint32_t workingSetMB = 0;   // the process's pages in RAM, read with vramMB
 		bool loading = false;
 		bool running = false;             // DCLF ran this frame
 		bool cpuPipeline = false;
@@ -55,6 +63,28 @@ namespace DCLF::Capture
 		std::chrono::system_clock::time_point startWall;
 		std::chrono::steady_clock::time_point start, end;
 		std::uint32_t startFrame = 0, endFrame = 0;
+		std::uint64_t startRenderFrame = 0, endRenderFrame = 0;  // State::frameCount at the window's first and last Present
+
+		// GPU timing: the render graph times every epoch's passes from the request on (RenderGraphRuntime::BeginCaptureTiming).
+		// The window starts once an epoch timed that way has completed (or at primingDeadline, noted as a failure).
+		bool gpuTiming = false;
+		std::chrono::steady_clock::time_point primingDeadline;
+		std::vector<RenderGraphRuntime::CapturedEpoch> epochs;  // completed during the window and the finish, nothing past capacity
+		std::uint64_t epochsDropped = 0;
+		std::uint64_t lastEpochRenderFrame = 0;  // the latest completed epoch's render frame: the finish waits for the window's last
+
+		// The main passes' pipeline statistics, sampled with vramMB while the window records.
+		bool passStats = false;
+		PassStatsCapture::Sample passStatsSum;
+		std::uint32_t passStatsSamples = 0;
+
+		// The adapter the kernel's figures are read for (the game's D3D11 device's), zero for the one used most.
+		std::uint32_t luidLow = 0;
+		std::int32_t luidHigh = 0;
+		std::uint32_t budgetMB = 0, nonLocalMB = 0, privateMB = 0, workingSetMB = 0;  // the last kernel and process read
+
+		// Jobs the capture posted to a worker (the address space walks), each acknowledged once written.
+		std::atomic<std::uint32_t> jobsAsked{ 0 }, jobsDone{ 0 };
 
 		std::shared_ptr<spdlog::sinks::sink> tee;
 
@@ -86,6 +116,24 @@ namespace DCLF::Capture
 			sections.emplace_back(std::move(a_section), std::move(a_state));
 		}
 	};
+
+	/** @brief The game's D3D11 device's adapter LUID. False without one. Render thread. */
+	bool D3D11AdapterLuid(std::uint32_t& a_low, std::int32_t& a_high);
+
+	/** @brief memory.json: the process's, the machine's and the GPU's memory now, from the kernel and every allocator that reports. Any thread. */
+	std::string MemoryJson(std::uint32_t a_luidLow, std::int32_t a_luidHigh);
+
+	/**
+	 * @brief address-space.csv: the process's committed virtual memory by type and protection, images by module, and the largest
+	 * private and mapped allocations. Any thread; a walk of every region, so a worker's.
+	 */
+	std::string AddressSpaceCsv();
+
+	/** @brief end/'s driver files: driver-memory.json and BasicRHI's live memory CSVs, each noted. Render thread. */
+	void WriteDriverFiles(Session& a_session, const std::filesystem::path& a_dir);
+
+	/** @brief environment.json's device part: the DXGI adapter, the graph device, the native backend and DCLF's draw path. Render thread. */
+	json DeviceJson();
 
 	/** @brief Writes the remaining files and zips the folder. Returns the zip's path, or the folder's when zipping failed. Worker thread. */
 	std::filesystem::path Package(Session& a_session, std::string& a_error);

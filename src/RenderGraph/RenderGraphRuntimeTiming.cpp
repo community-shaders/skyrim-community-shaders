@@ -15,6 +15,8 @@ namespace
 void RenderGraphRuntime::Impl::Aggregate(CompletedEpoch& a_epoch)
 {
 	++completedFrames;
+	if (captureTiming.load(std::memory_order_relaxed))
+		Capture(a_epoch);
 	if (a_epoch.timestampFrame)
 		GpuCounters::Timestamps::Completed(a_epoch.timestampFrame, std::move(a_epoch.ranges));
 	if (a_epoch.segment >= kSegments)
@@ -87,6 +89,8 @@ void RenderGraphRuntime::Impl::ReadCompletedEpoch(std::uint64_t a_frameNumber, c
 	// and the recordings kept across frames (their own queries, every queue, and their barrier batches).
 	const auto& timestamps = a_stats.GetCompletedTimestamps();
 	const double toMs = a_stats.GetGpuTicksToMilliseconds();
+	if (toMs > 0.0)
+		msPerTick.store(toMs, std::memory_order_relaxed);
 	// The first three host frames, three more while a timestamp trace collects, and one in every 8192 for the steady state.
 	static std::uint32_t described = 0;
 	if (described < 3 || (a_out.timestampFrame && described < 6) || a_frameNumber % 8192 == 0) {
@@ -142,7 +146,15 @@ void RenderGraphRuntime::Impl::ReadCompletedEpoch(std::uint64_t a_frameNumber, c
 		std::uint64_t end;
 	};
 	std::vector<Sample> samples;
+	const bool capture = captureTiming.load(std::memory_order_relaxed);
 	for (const auto& timestamp : timestamps) {
+		// A capture keeps the graphics queue's sub-ranges and barrier batches too.
+		if (capture && timestamp.queueKind == rhi::QueueKind::Graphics && timestamp.beginTick && timestamp.endTick >= timestamp.beginTick) {
+			if (timestamp.kind == org::runtime::TimestampRangeKind::Sub)
+				a_out.subPasses.push_back({ std::string(timestamp.name), timestamp.milliseconds, timestamp.milliseconds });
+			else if (timestamp.kind == org::runtime::TimestampRangeKind::Barrier)
+				a_out.barriers.push_back({ std::string(timestamp.name), timestamp.milliseconds, timestamp.milliseconds });
+		}
 		if (timestamp.kind != org::runtime::TimestampRangeKind::Pass || !timestamp.beginTick || timestamp.endTick < timestamp.beginTick)
 			continue;
 		if (timestamp.queueKind == rhi::QueueKind::Graphics)
@@ -289,6 +301,78 @@ void RenderGraphRuntime::ReportGpuTimings(std::uint32_t a_frames, bool a_log)
 	impl->timedEpochs = 0;
 	impl->completedFrames = 0;
 	gpuTimingSummary = std::move(summary);
+}
+
+void RenderGraphRuntime::Impl::Capture(const CompletedEpoch& a_epoch)
+{
+	if (a_epoch.timed && a_epoch.renderFrame > captureFromRenderFrame && a_epoch.segment < captureReadySegments.size())
+		captureReadySegments[a_epoch.segment] = true;
+	if (capturedEpochs.size() >= kMaxCapturedEpochs || (!a_epoch.timed && a_epoch.otherQueuePasses.empty()))
+		return;
+	CapturedEpoch captured;
+	captured.renderFrame = a_epoch.renderFrame;
+	captured.segment = a_epoch.segment < kSegments ? static_cast<Segment>(a_epoch.segment) : Segment::Count;
+	captured.spanMs = a_epoch.spanMs;
+	captured.timed = a_epoch.timed;
+	captured.passes.reserve(a_epoch.passes.size() + a_epoch.subPasses.size() + a_epoch.barriers.size() + a_epoch.otherQueuePasses.size());
+	const auto add = [&](const std::vector<CompletedPass>& a_passes, CapturedPass::Kind a_kind) {
+		for (const auto& pass : a_passes)
+			captured.passes.push_back({ pass.name, pass.inclusiveMs, pass.exclusiveMs, a_kind });
+	};
+	add(a_epoch.passes, CapturedPass::Kind::Pass);
+	add(a_epoch.subPasses, CapturedPass::Kind::Sub);
+	add(a_epoch.barriers, CapturedPass::Kind::Barrier);
+	add(a_epoch.otherQueuePasses, CapturedPass::Kind::OtherQueue);
+	capturedEpochs.push_back(std::move(captured));
+}
+
+void RenderGraphRuntime::BeginCaptureTiming()
+{
+	if (!impl)
+		return;
+	impl->captureReadySegments.assign(Impl::kSegments, false);
+	impl->capturedEpochs.clear();
+	impl->captureFromRenderFrame = globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0;
+	impl->captureTiming.store(true, std::memory_order_relaxed);
+	logger::info("[ORG] a diagnostic capture times every epoch's passes");
+}
+
+void RenderGraphRuntime::EndCaptureTiming()
+{
+	if (!impl || !impl->captureTiming.exchange(false, std::memory_order_relaxed))
+		return;
+	impl->capturedEpochs.clear();
+	impl->capturedEpochs.shrink_to_fit();
+	impl->captureReadySegments.clear();
+}
+
+bool RenderGraphRuntime::CaptureTimingReady(Segment a_segment) const
+{
+	const auto index = static_cast<std::size_t>(a_segment);
+	return impl && index < impl->captureReadySegments.size() && impl->captureReadySegments[index];
+}
+
+bool RenderGraphRuntime::CaptureTimingReady() const
+{
+	return impl && std::find(impl->captureReadySegments.begin(), impl->captureReadySegments.end(), true) != impl->captureReadySegments.end();
+}
+
+std::vector<RenderGraphRuntime::CapturedEpoch> RenderGraphRuntime::TakeCapturedEpochs()
+{
+	if (!impl || !impl->captureTiming.load(std::memory_order_relaxed))
+		return {};
+	impl->TakeCompletedEpochs();
+	return std::exchange(impl->capturedEpochs, {});
+}
+
+std::string RenderGraphRuntime::SegmentName(Segment a_segment)
+{
+	return a_segment < Segment::Count ? std::string(Impl::SegmentLabel(a_segment)) : std::string("(no segment)");
+}
+
+double RenderGraphRuntime::GpuMillisecondsPerTick() const
+{
+	return impl ? impl->msPerTick.load(std::memory_order_relaxed) : 0.0;
 }
 
 void RenderGraphRuntime::RequestTimestampDump(std::uint32_t a_epochs)

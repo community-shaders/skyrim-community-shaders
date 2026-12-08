@@ -321,6 +321,8 @@ namespace RenderGraph::Engine::Native
 			ci.backend = rhi::Backend::Vulkan;
 			ci.framesInFlight = RenderGraphRuntime::kGameFramesInFlight;
 			ci.enableDebug = Switches::On("CS_ORG_NATIVE_VALIDATION");
+			// Pass names for profilers without the validation layer. The AMD GPU capture's profile mode sets the switch.
+			ci.enableDebugLabels = Switches::On("CS_ORG_NATIVE_DEBUG_LABELS");
 			// Crash markers and detailed checkpoints follow DXVK's hang mode.
 			ci.enableCrashMarkers = Switches::Equals("DXVK_DEBUG", "hang");
 			// With crash markers on, every debug label sets an Aftermath checkpoint, so dumps name the pass.

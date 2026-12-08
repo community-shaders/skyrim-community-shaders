@@ -4,6 +4,7 @@
 
 #include "Snapshot/EngineReads.h"
 #include "Utils/Switches.h"
+#include "Vram/ProcessMemory.h"
 
 #include <Windows.h>
 #include <psapi.h>
@@ -36,27 +37,6 @@ namespace MemProbe
 
 	namespace detail
 	{
-		struct AdapterInfo
-		{
-			UINT handle;
-			LUID luid;
-			ULONG sources;
-			BOOL precisePresent;
-		};
-		struct EnumAdapters2
-		{
-			ULONG count;
-			AdapterInfo* adapters;
-		};
-		struct VideoMemoryInfo
-		{
-			HANDLE process;
-			UINT adapter;
-			UINT segmentGroup;
-			UINT64 budget, usage, reservation, available;
-			UINT physicalAdapter;
-		};
-
 		inline FILE*& File()
 		{
 			static FILE* file = nullptr;
@@ -72,39 +52,14 @@ namespace MemProbe
 	/** @brief This process' use of the adapter it uses most, and its own memory. */
 	inline Reading Read()
 	{
-		using namespace detail;
-		using EnumFn = LONG(APIENTRY*)(EnumAdapters2*);
-		using QueryFn = LONG(APIENTRY*)(VideoMemoryInfo*);
-		static const HMODULE gdi = LoadLibraryW(L"gdi32.dll");
-		static const auto enumerate = reinterpret_cast<EnumFn>(GetProcAddress(gdi, "D3DKMTEnumAdapters2"));
-		static const auto query = reinterpret_cast<QueryFn>(GetProcAddress(gdi, "D3DKMTQueryVideoMemoryInfo"));
-		static const std::vector<UINT> adapterHandles = [] {
-			AdapterInfo adapters[16]{};
-			EnumAdapters2 list{ 16, adapters };
-			std::vector<UINT> handles;
-			if (enumerate && query && enumerate(&list) == 0)
-				for (ULONG i = 0; i < list.count; ++i)
-					handles.push_back(adapters[i].handle);
-			return handles;
-		}();
 		Reading reading;
-		// The adapter this process uses most: a machine also has an integrated GPU and the software adapter.
-		for (const UINT adapter : adapterHandles) {
-			VideoMemoryInfo local{ GetCurrentProcess(), adapter, 0 };
-			if (query(&local) != 0 || local.usage <= reading.localUsage)
-				continue;
-			reading.localUsage = local.usage;
-			reading.localBudget = local.budget;
-			VideoMemoryInfo nonLocal{ GetCurrentProcess(), adapter, 1 };
-			if (query(&nonLocal) == 0)
-				reading.nonLocalUsage = nonLocal.usage;
-		}
-		PROCESS_MEMORY_COUNTERS_EX counters{};
-		counters.cb = sizeof(counters);
-		if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters))) {
-			reading.privateBytes = counters.PrivateUsage;
-			reading.workingSet = counters.WorkingSetSize;
-		}
+		const auto gpu = Vram::ProcessMemory::ReadGpu();
+		reading.localUsage = gpu.localUsage;
+		reading.localBudget = gpu.localBudget;
+		reading.nonLocalUsage = gpu.nonLocalUsage;
+		const auto process = Vram::ProcessMemory::ReadProcess();
+		reading.privateBytes = process.privateBytes;
+		reading.workingSet = process.workingSet;
 		return reading;
 	}
 

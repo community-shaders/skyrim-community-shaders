@@ -382,6 +382,21 @@
 			"description": ""
 		},
 		{
+			"name": "CS_AMD_GPU_CAPTURE",
+			"key": "",
+			"type": "enum",
+			"default": "off",
+			"choices": [
+				"off",
+				"profile",
+				"memory",
+				"crash"
+			],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "the AMD GPU capture's mode, over the menu's choice: Radeon Developer Panel's tool started at load for an RGP profile, RMV memory trace or RGD crash dump that the diagnostic capture adds to its zip (Diagnostics/Capture/RadeonPanel.h)"
+		},
+		{
 			"name": "CS_D3D12_SOURCE_DUMP",
 			"key": "",
 			"type": "string",
@@ -1146,6 +1161,16 @@
 			"description": "0: the engine builds each land quadrant four times per land attach again (Land Quad Build Fix off)"
 		},
 		{
+			"name": "CS_MIRROR_OBSERVE_LIVE",
+			"key": "cs.mirror_observe_live",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "cs",
+			"description": "1: lets cs.sim_snapshot=observe run, and the frame audits. Their readers read engine memory outside the write hooks to compare with the records, racing the writers, so it can crash on a freed object; a developer's tool only (docs/development/engine-mirror.md)"
+		},
+		{
 			"name": "CS_MOTION_INTERP",
 			"key": "cs.motion_interp",
 			"type": "bool",
@@ -1447,6 +1472,16 @@
 			"kind": "other",
 			"family": "org",
 			"description": "native mode's backend; d3d12 needs org.native"
+		},
+		{
+			"name": "CS_ORG_NATIVE_DEBUG_LABELS",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "org",
+			"description": "1: native Vulkan: debug labels and object names without the validation layer, for profilers (RGP, Nsight); the AMD GPU capture's profile mode sets it"
 		},
 		{
 			"name": "CS_ORG_NATIVE_SYNC_PRESENT",
@@ -1819,17 +1854,7 @@
 			],
 			"kind": "test",
 			"family": "cs",
-			"description": "free (default)|observe: the simulation publication (Simulation/Publication.h). free: engine writers publish what CS draws into per-lane-step records and CS's readers read them; observe, a diagnostic: the readers read the engine instead and compare each read with the newest record ([SimPub] lines), racing the lane's writers. Neither holds the engine; off and read were removed with the copy group's locks and are fatal. Not a mode: where the lane is not installed (AE 1.7.104, or Main::Update's sites patched by another plugin) there is no publication and the copy group's gate holds the engine instead, logged once at install. observe runs only with cs.mirror_observe_live; without it the run is free"
-		},
-		{
-			"name": "CS_MIRROR_OBSERVE_LIVE",
-			"key": "cs.mirror_observe_live",
-			"type": "bool",
-			"default": "0",
-			"choices": [],
-			"kind": "diagnostic",
-			"family": "cs",
-			"description": "1: lets cs.sim_snapshot=observe run. Its readers read engine memory outside the write hooks to compare with the records, racing the writers, so it can crash on a freed object; a developer's tool only (docs/development/engine-mirror.md)"
+			"description": "free (default)|observe: the simulation publication (Simulation/Publication.h). free: engine writers publish what CS draws into per-lane-step records and CS's readers read them; observe, a diagnostic: the readers read the engine instead and compare each read with the newest record ([SimPub] lines), racing the lane's writers. Neither holds the engine; off and read were removed with the copy group's locks and are fatal. Not a mode: where the lane is not installed (AE 1.7.104, or Main::Update's sites patched by another plugin) there is no publication and the copy group's gate holds the engine instead, logged once at install"
 		},
 		{
 			"name": "CS_SL_VERBOSE",

@@ -376,6 +376,71 @@ public:
 	/** @brief One line per segment from the last ReportGpuTimings, for the menu; empty before the first. */
 	const std::string& GpuTimingSummary() const { return gpuTimingSummary; }
 
+	/** @brief One timed range of a captured epoch (BeginCaptureTiming). */
+	struct CapturedPass
+	{
+		enum class Kind : std::uint8_t
+		{
+			Pass,        // a graph pass on the graphics queue
+			Sub,         // a range a pass timed inside itself (BeginRecordingSubRange), nested in its pass
+			Barrier,     // a barrier batch recorded around a pass
+			OtherQueue,  // a pass on the compute or copy queue: its ticks are that queue's
+		};
+		std::string name;
+		double inclusiveMs = 0.0;
+		double exclusiveMs = 0.0;  // Pass only: from the previous pass's end, so overlapping passes are not counted twice
+		Kind kind = Kind::Pass;
+	};
+	/** @brief One completed epoch's GPU times. */
+	struct CapturedEpoch
+	{
+		std::uint64_t renderFrame = 0;  // State::frameCount when the epoch was submitted
+		Segment segment = Segment::Count;
+		double spanMs = 0.0;  // the graphics queue's first pass begin to last pass end
+		bool timed = false;   // its graphics passes had timestamps
+		std::vector<CapturedPass> passes;
+	};
+
+	/**
+	 * @brief Render thread. Times every pass of every epoch from now on, as while the profiler is in use: the kept recordings
+	 * switch to a timestamp per pass (a graph rebuild), even when CS_ORG_RECORDING_TIMESTAMPS chose another mode. Completed
+	 * epochs collect for TakeCapturedEpochs until EndCaptureTiming.
+	 */
+	void BeginCaptureTiming();
+
+	/** @brief Render thread. Stops collecting. The kept recordings go back to their mode once the profiler is idle too. */
+	void EndCaptureTiming();
+
+	/** @brief Render thread. Whether an epoch of a_segment submitted after the timing switch has completed with pass timestamps. */
+	bool CaptureTimingReady(Segment a_segment) const;
+
+	/** @brief Render thread. Whether any epoch submitted after the timing switch has completed with pass timestamps. */
+	bool CaptureTimingReady() const;
+
+	/** @brief Render thread. The epochs completed since the last call while capture timing is on, in completion order. */
+	std::vector<CapturedEpoch> TakeCapturedEpochs();
+
+	/** @brief The name an epoch of a_segment goes by in GPU traces ("CS DCLF: main opaque"). Any thread. */
+	static std::string SegmentName(Segment a_segment);
+
+	/** @brief The graph device, for reports. Empty before a device was described. */
+	struct DeviceDescription
+	{
+		std::string backend;  // "vulkan (DXVK's device)", "vulkan (native)", "d3d12 (native)"; empty without the graph
+		std::string name;
+		std::uint32_t vendorId = 0, deviceId = 0;
+		std::uint32_t driverVersion = 0;  // as the API reports it
+		std::string driver;               // the driver version, decoded
+		std::uint32_t apiVersion = 0;
+		float timestampPeriodNs = 0.0f;  // Vulkan's limit: nanoseconds per timestamp tick
+		std::uint64_t dedicatedVideoMemory = 0;  // D3D12's adapter description; 0 on Vulkan
+	};
+	/** @brief The graph device's description. Any thread. */
+	static DeviceDescription Describe();
+
+	/** @brief Milliseconds per GPU timestamp tick of the last completed epoch, 0 before one. Any thread. */
+	double GpuMillisecondsPerTick() const;
+
 	~RenderGraphRuntime();
 
 private:

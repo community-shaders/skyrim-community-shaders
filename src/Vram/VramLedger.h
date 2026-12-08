@@ -81,6 +81,7 @@ namespace Vram
 		std::vector<Row> rows;
 		std::vector<Heap> heaps;
 		std::vector<Line> reconciliation;  // device-local heaps, from driver usage down to resources
+		std::vector<Line> nonLocalReconciliation;  // the other heaps (system memory the GPU maps), the same way
 		std::uint64_t dxvkSerial = 0;      // 0: no DXVK snapshot (native D3D11, or none completed yet)
 		bool hasDxvk = false;
 		bool hasOrg = false;
@@ -114,6 +115,9 @@ namespace Vram
 	 */
 	std::filesystem::path WriteJson(const std::filesystem::path& a_directory, std::string_view a_fileName = {});
 
-	/** @brief The process's device-local usage as the driver reports it, from the same heaps Current reads. 0 when unknown. Any thread. */
+	/**
+	 * @brief The process's device-local usage as the driver reports it, from the same heaps Current reads. Without Vulkan heaps
+	 * (plain D3D11) the kernel's figure for the adapter the process uses most. 0 when unknown. Any thread.
+	 */
 	std::uint64_t DeviceLocalUsage();
 }
