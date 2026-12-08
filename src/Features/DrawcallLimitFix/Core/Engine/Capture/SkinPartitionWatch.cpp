@@ -1,6 +1,12 @@
 #include "SkinPartitionWatch.h"
 
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.h"
+#include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
+#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
+#include "RenderGraph/FrameAnchors.h"
+
+#include <ankerl/unordered_dense.h>
 
 #include <atomic>
 #include <mutex>
@@ -22,6 +28,21 @@ namespace DCLF::SkinPartitionWatch
 		std::atomic<std::uint64_t> copies{ 0 };
 		std::atomic<std::uint64_t> endedCaptured{ 0 };
 		std::atomic<std::uint64_t> endedFreed{ 0 };
+		// Every live copy, until its destructor. Under the lock.
+		ankerl::unordered_dense::set<const void*> live;
+		std::atomic<std::uint32_t> liveCount{ 0 };
+
+		/** @brief A geometry the sampling job named, held for the main thread's check, and the partition its plan holds. */
+		struct Holder
+		{
+			RE::NiPointer<RE::BSGeometry> geometry;
+			const void* planned = nullptr;
+		};
+		std::mutex holderLock;
+		std::vector<Holder> holders;
+		// Main thread only: the partition each geometry was last captured again with. Emptied when no copy is watched.
+		ankerl::unordered_dense::map<const void*, const void*> recaptured;
+		std::atomic<std::uint64_t> holdersCaptured{ 0 };
 
 		void Publish() { watchedCount.store(static_cast<std::uint32_t>(watched.size()), std::memory_order_relaxed); }
 
@@ -46,6 +67,8 @@ namespace DCLF::SkinPartitionWatch
 			EndLocked(a_copy);
 			watched.push_back(std::move(entry));
 			Publish();
+			live.insert(a_copy);
+			liveCount.store(static_cast<std::uint32_t>(live.size()), std::memory_order_relaxed);
 		}
 
 		struct CreateDeepCopy
@@ -66,10 +89,12 @@ namespace DCLF::SkinPartitionWatch
 			// The scalar deleting destructor. A watched copy freed before any capture recorded it was never stored, or was replaced.
 			static void* thunk(RE::NiSkinPartition* a_this, std::uint32_t a_flags)
 			{
-				if (Any()) {
+				if (liveCount.load(std::memory_order_relaxed)) {
 					std::lock_guard lock(mutex);
 					if (EndLocked(a_this))
 						endedFreed.fetch_add(1, std::memory_order_relaxed);
+					if (live.erase(a_this))
+						liveCount.store(static_cast<std::uint32_t>(live.size()), std::memory_order_relaxed);
 				}
 				return func(a_this, a_flags);
 			}
@@ -95,6 +120,68 @@ namespace DCLF::SkinPartitionWatch
 		std::lock_guard lock(mutex);
 		for (const auto& entry : watched)
 			a_out.insert(a_out.end(), entry.sources.begin(), entry.sources.end());
+	}
+
+	bool IsCopy(const void* a_partition)
+	{
+		if (!a_partition || !liveCount.load(std::memory_order_relaxed))
+			return false;
+		std::lock_guard lock(mutex);
+		return live.contains(a_partition);
+	}
+
+	void NoteHolder(const RE::BSGeometry* a_geometry, const void* a_planned)
+	{
+		if (!a_geometry || !a_planned)
+			return;
+		std::lock_guard lock(holderLock);
+		for (auto& holder : holders)
+			if (holder.geometry.get() == a_geometry) {
+				holder.planned = a_planned;
+				return;
+			}
+		// The caller's item holds the geometry, so taking a reference here is safe on any thread.
+		holders.push_back({ RE::NiPointer<RE::BSGeometry>(const_cast<RE::BSGeometry*>(a_geometry)), a_planned });
+	}
+
+	void CheckHolders()
+	{
+		if (!::FrameAnchors::IsMainThread())
+			return;
+		std::vector<Holder> taken;
+		{
+			std::lock_guard lock(holderLock);
+			taken.swap(holders);
+		}
+		if (!Any())
+			recaptured.clear();
+		if (taken.empty())
+			return;
+		// skee's stores and the engine's skin writers run on this thread, so these reads are a write point's.
+		const Engine::LiveReads::HookScope hook;
+		for (auto& holder : taken) {
+			auto* geometry = holder.geometry.get();
+			const auto* skin = geometry->GetGeometryRuntimeData().skinInstance.get();
+			const void* now = skin ? skin->skinPartition.get() : nullptr;
+			if (!now || now == holder.planned) {
+				recaptured.erase(geometry);
+				continue;
+			}
+			// Once per new partition: the plan takes the new one a few frames later, and the job names the geometry until then.
+			auto [it, inserted] = recaptured.try_emplace(geometry, now);
+			if (!inserted && it->second == now)
+				continue;
+			it->second = now;
+			using G = SceneCapture::GeometryRecord;
+			Scene::PushGeometryUpdate(geometry, G::kSkin | G::kRenderer);
+			// A RaceMenu slider drag makes one per shape per step, so log only the first few.
+			if (holdersCaptured.fetch_add(1, std::memory_order_relaxed) < 8)
+				logger::info("[DCLF] skin partition of {} replaced outside the engine's writers ({:p} -> {:p}): captured again",
+					geometry->name.c_str(), holder.planned, now);
+		}
+		// The last reference to a geometry goes back through the engine lane, as every other DCLF reference does.
+		for (auto& holder : taken)
+			EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(holder.geometry)));
 	}
 
 	void Captured(const void* a_partition)

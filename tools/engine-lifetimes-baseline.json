@@ -45,7 +45,7 @@
     "src/Features/DrawcallLimitFix/Core/Shading/MaterialWrites.cpp": 3
   },
   "parent": {
-    "src/Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.cpp": 5,
+    "src/Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.cpp": 3,
     "src/Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.cpp": 4,
     "src/Features/DrawcallLimitFix/Core/Engine/LiveReads.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/Engine/Walkers.h": 1,
@@ -88,7 +88,7 @@
     "src/Features/DrawcallLimitFix/Integrations/LightLimitFix/Diagnostics/LightDataParity.cpp": 2
   },
   "liveRead": {
-    "src/Features/DrawcallLimitFix/Core/Gpu/FrameValues.cpp": 13,
+    "src/Features/DrawcallLimitFix/Core/Gpu/FrameValues.cpp": 12,
     "src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp": 1
   },
   "keyCast": {

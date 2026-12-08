@@ -21,8 +21,10 @@ kept scabbard's parent chain to a freed fade node.
   `SceneMirror` holds the scene's node, geometry and property records, built from the same events.
 - **Write points on the main thread.** State the engine writes only on the main thread can be read on the main thread at the
   frame's start or at the frame values' input point (`FrameDriver::BuildFrame`), where none of its writers runs. Those reads
-  also run under `HookScope`. Today: fade and tree seeds, first-person root views, the shading derives' fade-node copies, and
-  the water materials' kick.
+  also run under `HookScope`. Today: fade and tree seeds, first-person root views, the shading derives' fade-node copies, the
+  water materials' kick, and RaceMenu's skin partition stores (`SkinPartitionWatch::CheckHolders`: skee stores partitions only on
+  the main thread, with no engine writer to hook, so the sampling job names the items holding a watched copy's source and the
+  main thread reads their skins).
 
 ## When a record is missing
 
@@ -42,8 +44,6 @@ records should take its site to zero and delete it.
 
 Remaining sites, and why:
 
-- **Skin partition.** RaceMenu swaps a skin instance's partition pointer itself, with no engine writer to hook. Only items holding
-  the source of a copy `SkinPartitionWatch` saw are checked, until a capture records the copy or the copy is freed.
 - **The sampler's live branches** (`FrameValues.cpp`): used only where there is no publication, such as on a runtime without
   the simulation lane, where the copy group's gate holds the engine instead.
 

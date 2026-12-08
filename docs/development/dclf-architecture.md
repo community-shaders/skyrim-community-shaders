@@ -524,13 +524,15 @@ became events (60 s motion): p99.9 frame 63.4 to 30.0 ms; scene work evaluates 2
 skins, transforms. RaceMenu (skee64) is the known writer that does not report yet (what it would change:
 external-mod-requirements.md):
 -   **Body morphs** store a deep-copied skin partition, with new vertex buffers, into `NiSkinInstance::skinPartition`, and its overlay
-    relink stores a cloned skin instance into the geometry. FrameValues compares each sampled skin's partition with the mirror's
-    (`PlacementPlan::Item::skinPartition`, `SkinPartitionMoved`) and captures the geometry again: one pointer compare a skin it already
-    reads. Without it DCLF drew the old partition until the actor's 3D was attached again. FrameValues samples only skins that
-    move, so a detour on `NiObject::CreateDeepCopy` (`SkinPartitionWatch`) names each skin partition being copied, and for 5 s
-    after, every kept item holding it is due (`MarkDue`), moving or not: a still actor's morph is seen too. The new partition's buffers are DYNAMIC
-    (skee's `bBodyMorphRebind`), which DXVK cannot import; a partition RaceMenu morphed (its shape carries "SHAPEDATA") draws from a
-    DEFAULT copy of its CPU vertices instead (`MorphedPartitionCopy`, at the capture). RaceMenu writes every morph into a new partition,
+    relink stores a cloned skin instance into the geometry. A detour on `NiObject::CreateDeepCopy` (`SkinPartitionWatch`) names
+    each skin partition being copied, and until a capture records the copy or it is freed, every kept item holding its source is
+    due (`MarkDue`), moving or not: a still actor's morph is seen too. The sampling job only names those items
+    (`SkinPartitionWatch::NoteHolder`); the main thread, where skee stores, compares each one's partition with the plan's
+    (`PlacementPlan::Item::skinPartition`) at the frame values' input point (`CheckHolders`) and captures the geometry again.
+    Without it DCLF drew the old partition until the actor's 3D was attached again. A moving actor's publish (`WriterPublish`,
+    `SkinReplaced`) sees the store too. The new partition's buffers are DYNAMIC (skee's `bBodyMorphRebind`), which DXVK cannot
+    import; a partition RaceMenu morphed (a live deep copy, or its shape carries "SHAPEDATA") draws from a DEFAULT copy of its CPU
+    vertices instead (`MorphedPartitionCopy`, at the capture). RaceMenu writes every morph into a new partition,
     so a copy keyed by the partition never goes stale; a writer that maps a buffer in place stays native (`UnstableBuffer`).
 -   **Overlays** (body, hand, feet and face paint) copy their base's skin, so they share its partition, vertices and depth. They are
     blended decals (RaceMenu forces the decal flag), which DCLF's decal group 2 draws after the base. Two things kept them unseen:

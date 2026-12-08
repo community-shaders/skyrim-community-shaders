@@ -1748,11 +1748,6 @@ namespace DCLF
 		return false;
 	}
 
-	namespace
-	{
-		void ForgetPartitionCaptures();
-	}
-
 	void FrameValues::Impl::MarkDue(const Job& a_job)
 	{
 		DCLF_ZONE("CS.DCLF.FrameValues.Due");
@@ -1896,7 +1891,6 @@ namespace DCLF
 					MarkRoot(r);
 		} else if (!watchedPartitions.empty()) {
 			watchedPartitions.clear();
-			ForgetPartitionCaptures();
 		}
 		for (const auto m : everyFrameMovers)
 			MarkMover(m);
@@ -2638,62 +2632,6 @@ namespace DCLF
 
 	namespace
 	{
-		std::mutex g_partitionLock;
-		// The partitions already captured again, by geometry. Emptied when no partition is watched, so it stays small.
-		ankerl::unordered_dense::map<const void*, const void*> g_partitionCaptured;
-
-		/**
-		 * @brief Captures a skin's geometry again when its skin instance holds a different partition than the plan.
-		 * RaceMenu body morphs swap NiSkinInstance::skinPartition directly with no engine writer, so no event names the change. Its
-		 * deep copy of the old partition is hooked (SkinPartitionWatch), so only an item holding a watched copy's source is read, and
-		 * only until a capture records the copy or it is freed. That read is counted.
-		 */
-		void SkinPartitionMoved(const RE::BSGeometry& a_geometry, const void* a_planned)
-		{
-			Engine::LiveReads::Note(Engine::LiveReads::Site::SkinPartition);
-			auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
-			// A racy read is fine here. It is an aligned pointer that is only compared.
-			if (!skin || !a_planned || skin->skinPartition.get() == a_planned)
-				return;
-			auto& lock = g_partitionLock;
-			auto& captured = g_partitionCaptured;
-			// Lock the skin's critical section as the writer does, so the old partition cannot be released mid-capture.
-			// It lives at NiSkinInstance+0x60 on SE and AE. VR's layout is unknown.
-			auto* skinLock = REL::Module::IsVR() ? nullptr : &Engine::At<REX::W32::CRITICAL_SECTION>(skin, 0x60);
-			if (skinLock)
-				REX::W32::EnterCriticalSection(skinLock);
-			const void* now = skin->skinPartition.get();
-			bool capture = false;
-			{
-				std::scoped_lock guard(lock);
-				if (now == a_planned) {
-					captured.erase(&a_geometry);
-				} else {
-					auto [it, inserted] = captured.try_emplace(&a_geometry, now);
-					capture = inserted || it->second != now;
-					it->second = now;
-				}
-			}
-			if (capture) {
-				using G = SceneCapture::GeometryRecord;
-				Scene::PushGeometryUpdate(&a_geometry, G::kSkin | G::kRenderer);
-				// A RaceMenu slider drag makes one per shape per step, so log only the first few.
-				static std::atomic<std::uint32_t> logged{ 0 };
-				if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
-					logger::info("[DCLF] skin partition of {} replaced outside the engine's writers ({:p} -> {:p}): captured again",
-						a_geometry.name.c_str(), a_planned, now);
-			}
-			if (skinLock)
-				REX::W32::LeaveCriticalSection(skinLock);
-		}
-
-		/** @brief Forgets the captures SkinPartitionMoved made, once no partition is watched. */
-		void ForgetPartitionCaptures()
-		{
-			std::scoped_lock guard(g_partitionLock);
-			g_partitionCaptured.clear();
-		}
-
 		/** @brief A skin's palette read live with the engine's update (SkinPalettes::Sample), counted as a live read. */
 		bool SamplePaletteLive(const RE::BSGeometry& a_geometry, std::uint32_t a_rows, const float*& a_current, const float*& a_previous)
 		{
@@ -2706,8 +2644,9 @@ namespace DCLF
 		const WriterPublish::ActorGeometry* a_published, const WriterPublish::ActorRecord* a_record, bool a_sceneRecords)
 	{
 		const auto& item = a_item;
+		// RaceMenu may have stored a new partition. The main thread reads the skin (SkinPartitionWatch::CheckHolders); this job only names it.
 		if (item.skinPartition && a_out.watched && a_out.watched->contains(item.skinPartition))
-			SkinPartitionMoved(*item.geometry, item.skinPartition);
+			SkinPartitionWatch::NoteHolder(item.geometry.get(), item.skinPartition);
 		// The frame after motion stops, the update copies current to previous. That change keeps the skin due once more so motion vectors settle.
 		auto& geometry = *item.geometry;
 		const float* current = nullptr;
@@ -4037,7 +3976,7 @@ namespace DCLF
 				return;
 			auto& geometry = *a_item.geometry;
 			if (a_item.skinPartition && std::ranges::find(watched, a_item.skinPartition) != watched.end())
-				SkinPartitionMoved(geometry, a_item.skinPartition);
+				SkinPartitionWatch::NoteHolder(&geometry, a_item.skinPartition);
 			const float* current = nullptr;
 			const float* previous = nullptr;
 			if (!SamplePaletteLive(geometry, a_item.boneRows, current, previous))
@@ -4091,6 +4030,8 @@ namespace DCLF
 		auto views = std::make_shared<RootViews>();
 		if (a_claims)
 			s.SampleRootViews(a_plans, *a_claims, views->samples);
+		// The frame values' input point is a main-thread write point: the skins the sampling jobs named are read here.
+		SkinPartitionWatch::CheckHolders();
 		return views;
 	}
 
