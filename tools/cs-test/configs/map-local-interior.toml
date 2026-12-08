@@ -1,0 +1,70 @@
+# The local map in an interior (Dragonsreach), where the map menu opens on it: opened, a shot, closed, then opened again for a
+# second render and shot. With local map mods (HD Local Map, Local Map Upgrade, Infinity UI) on through game.mods_on it checks
+# their reported crashes. Compose it: native-vulkan+map-local-interior, guest+map-local-interior, d3d11+map-local-interior.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 300
+do = "menu"
+arg = "MapMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "localmap"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "menu"
+arg = "MapMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "menu"
+arg = "MapMenu=show"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "shot"
+arg = "localmap-again"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "menu"
+arg = "MapMenu=hide"
+
+[[steps]]
+at = "previous"
+frames = 100
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["localmap", "localmap-again"]

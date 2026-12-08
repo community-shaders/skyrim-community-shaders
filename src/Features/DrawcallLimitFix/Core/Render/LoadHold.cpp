@@ -669,12 +669,24 @@ namespace DCLF::LoadHold
 			}
 		}
 
+		/**
+		* @brief Main thread, in the coordinator. Whether the load put the player in a cell. The close at startup (to the main menu) has
+		* no world behind it: no world frame would ever end its hold, and the main menu's next step can need the loading menu gone (a
+		* save with missing plugins asks first in a message box, which waits for that close).
+		*/
+		bool LoadedWorld()
+		{
+			const auto* player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton());
+			return player && player->GetParentCell();
+		}
+
 		/** @brief The coordinator's close of the loading menu (+0x211, AddMessage("Loading Menu", kHide)), kept for a hold. */
 		struct LoadingMenuClose
 		{
 			static void thunk(RE::UIMessageQueue* a_queue, const RE::BSFixedString& a_menu, RE::UI_MESSAGE_TYPE a_type, RE::IUIMessageData* a_data)
 			{
-				if (a_type == RE::UI_MESSAGE_TYPE::kHide && a_menu.c_str() && std::string_view(a_menu.c_str()) == RE::LoadingMenu::MENU_NAME && Begin())
+				if (a_type == RE::UI_MESSAGE_TYPE::kHide && a_menu.c_str() && std::string_view(a_menu.c_str()) == RE::LoadingMenu::MENU_NAME && LoadedWorld() &&
+					Begin())
 					return;
 				func(a_queue, a_menu, a_type, a_data);
 			}

@@ -53,6 +53,9 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   All modes but D3D11: loading a save with a missing plugin locked the game at the main menu. The load hold kept the
+    startup close of the loading menu, which has no world behind it, and the game's "content not present" message box waits
+    for that close. The hold now keeps the close only when the load put the player in a cell; decision 466 (`missing-plugin`).
 -   Native: the Wood Elf loading model often lost the top of its face. The native menu scene drew the face's paint, brows and
     hairline (blended decals) in scene order, writing depth, so when they came before the face it failed its depth test. Decals
     now draw in the engine's decal groups; decision 465 (`loadscreen-woodelf`).

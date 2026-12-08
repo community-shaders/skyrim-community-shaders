@@ -3741,3 +3741,7 @@ pushes until the user is back.
      bias mode 10 (11 with the closest point sort), write mode 11, as guest's engine draws showed for the Wood Elf loading
      model. Before, decals drew in scene order and wrote depth, so a face's paint, brows and hairline that came before the face
      hid it (`loadscreen-woodelf`). Blended Lighting draws into kMAIN also write mode 11, as the engine's eyes do.
+466. **The load hold keeps only a world load's loading menu close.** The coordinator also closes the loading menu at startup,
+     on the way to the main menu, with no world loaded; a hold there waited for world frames that only a save load brings.
+     A save with a missing plugin asks first in a message box, which opens only once the loading menu is gone, so the game
+     locked. The close hook now checks the player has a parent cell before it starts a hold (`missing-plugin`).
