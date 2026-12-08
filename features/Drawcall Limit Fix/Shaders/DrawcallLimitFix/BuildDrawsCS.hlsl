@@ -678,8 +678,14 @@ uint PlainBuckets(uint a_section)
 }
 bool PlainBucketOf(uint a_section, uint a_set, out uint a_bucket, out uint2 a_range, out uint a_countWord)
 {
+	a_bucket = kNoPlainBucket;
+	a_range = uint2(0, 0);
+	a_countWord = 0;
 	ByteAddressBuffer latch = ResourceDescriptorHeap[LatchIndex];
 	const uint sets = latch.Load(ClassMapOffset);
+	// A set index past the map has no word, as in SetClassOf.
+	if (a_set >= sets)
+		return false;
 	// Skip the earlier sections and their buckets' count words.
 	uint section = ClassMapOffset + kClassHeaderBytes + sets * 4;
 	uint earlier = 0;
@@ -690,10 +696,10 @@ bool PlainBucketOf(uint a_section, uint a_set, out uint a_bucket, out uint2 a_ra
 		earlier += buckets;
 	}
 	a_bucket = latch.Load(section + a_set * 4);
-	a_range = uint2(0, 0);
-	a_countWord = ClassCount() * kClassRanges + earlier + a_bucket;
-	if (a_bucket == kNoPlainBucket)
+	// kNoPlainBucket is past every section's count, so one unsigned compare also drops a bucket the section does not have.
+	if (a_bucket >= latch.Load(ClassMapOffset + 4 * a_section))
 		return false;
+	a_countWord = ClassCount() * kClassRanges + earlier + a_bucket;
 	a_range = latch.Load2(section + (sets + 2 * a_bucket) * 4);
 	return true;
 }
