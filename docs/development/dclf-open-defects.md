@@ -157,6 +157,13 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     ImageSpace programs one by one through `GetNow` at the graph's build ("Setup did not queue it"). That took 40 s in batch 16,
     and frame 167 of the loading screen had a kMAIN clear with no place in the schedule. Warm stores do not show it.
     **Next:** address with the shader precompile overhaul (queue the programs at Setup and compile them in parallel).
+-   **A loading screen's actor model often loses pieces of its head.** User report (2026-12-07): on the Wood Elf archer loading
+    screen (probably `LoadScreenFemaleWoodElf.nif`), parts of the head are often missing. The mode was not noted. The loading-screen
+    model is read on the main thread at its write point (the mirror-only plan's known exception), so start from how its rows
+    and skin reach DCLF. **Repro:** needs that loading screen forced. The game picks one at random from the TESLoadScreen
+    records whose conditions pass, so a test needs either a hook on the loading menu's pick or a test plugin that leaves only
+    that record eligible. **Next:** find the TESLoadScreen record whose static uses that model (its form ID), add a cs-test step that forces it, then compare
+    native, guest and D3D11 shots of the loading screen.
 -   **Intermittent crash in DCLF's material capture during a load (guest).** `guest+resize` on build `2fcb06441` crashed at the
     loading screen (2026-11-19 12:12, `crash-2026-11-19-12-12-42.log`): the render thread executed `0x1ffff`, with
     `MaterialPort.cpp:68` (`Capture(*a_material, ...)`) under `SceneCapture.cpp:707` on the scanned stack. Two reruns passed. A
