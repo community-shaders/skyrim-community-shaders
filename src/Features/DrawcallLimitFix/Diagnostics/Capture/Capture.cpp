@@ -191,6 +191,9 @@ namespace DCLF::Capture
 			} else
 				text += "\nDCLF is not installed: no frame state.\n";
 			WriteText(a_session, dir / "snapshot.txt", text, fmt::format("{}/snapshot.txt", a_label));
+			// What the frame draws with, from CS's own copies: broken transforms, exploded skins, texture bindings that disagree with their imports.
+			if (dclf.installed)
+				WriteText(a_session, dir / "drawn-audit.txt", Diagnostics::AuditDrawnValues(), fmt::format("{}/drawn-audit.txt", a_label));
 			try {
 				WriteText(a_session, dir / "memory.json", MemoryJson(a_session.luidLow, a_session.luidHigh), fmt::format("{}/memory.json", a_label));
 			} catch (const std::exception& e) {
