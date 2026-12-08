@@ -9,6 +9,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 #include "Features/DrawcallLimitFix/Core/Shading/EngineShaders.h"
+#include "Features/DrawcallLimitFix/Core/Shading/MaterialWrites.h"
 
 #include "Features/DrawcallLimitFix/Core/Runtime/SceneScheduler.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Reports/Schedule.h"
@@ -107,6 +108,28 @@ namespace DCLF::Scene
 	{
 		// The pool evaluates each slot read-only, and the lane stores the changed ones in slot order.
 		auto& r = materialRecordStats;
+		// A texture captured before the engine stored its renderer texture has a view now. Each held capture naming it takes the view
+		// (and a reference on it), and its slots are evaluated again.
+		MaterialWrites::textureLoads.Drain([&](MaterialWrites::TextureLoaded&& a_loaded) {
+			if (!a_loaded.view)
+				return;  // the load failed: the null view the captures hold is the texture's
+			for (auto& [material, entry] : materialSnapshots) {
+				if (!entry.held)
+					continue;
+				auto& held = *entry.held;
+				bool named = false;
+				for (std::uint32_t i = 0; i < held.snapshot.textureCount; ++i) {
+					auto& field = held.snapshot.textures[i];
+					if (field.view || held.snapshot.At<const void*>(field.offset) != a_loaded.texture)
+						continue;
+					field.view = a_loaded.view.get();
+					held.views[i] = a_loaded.view;
+					named = true;
+				}
+				if (named)
+					materialRewritesPending.push_back(material);
+			}
+		});
 		std::vector<const RE::BSShaderMaterial*> materials = std::exchange(materialsCaptured, {});
 		const std::size_t captured = materials.size();
 		materials.insert(materials.end(), materialRewritesPending.begin(), materialRewritesPending.end());

@@ -51,8 +51,10 @@ namespace DCLF
 			std::uint64_t waitersDeduped = 0;  // a slot already waiting on a view, not listed again
 		};
 
-		// A slot whose new view is still requested keeps the previous view's binding meanwhile.
+		// A slot whose new views are still requested keeps its whole previous binding meanwhile.
 		std::vector<std::uint8_t> held;
+		// A held slot's answers so far, kept until it switches, so the cache does not let them go while the rest are asked.
+		ankerl::unordered_dense::map<std::uint32_t, std::vector<std::shared_ptr<const void>>> heldAnswers;
 		std::vector<std::uint32_t> changed;
 		std::vector<std::uint8_t> changedMark;
 		ankerl::unordered_dense::map<ID3D11ShaderResourceView*, std::vector<std::uint32_t>> inFlight;

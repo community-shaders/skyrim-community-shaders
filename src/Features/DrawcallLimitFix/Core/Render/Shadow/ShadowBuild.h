@@ -148,7 +148,8 @@ namespace DCLF::Draws
 		KeptArray<ShadowMaterialRow> rows;
 		ankerl::unordered_dense::map<const RE::BSShaderMaterial*, std::uint32_t> slotOf;
 		std::vector<const RE::BSShaderMaterial*> slotMaterial;
-		std::vector<ID3D11ShaderResourceView*> slotDiffuse;
+		// A reference on each slot's diffuse view, so the address the lookups are searched by names the same view while the slot does.
+		std::vector<winrt::com_ptr<ID3D11ShaderResourceView>> slotDiffuse;
 		std::vector<std::uint32_t> slotRefs;
 		std::vector<std::uint8_t> slotReady;
 		std::vector<std::shared_ptr<const void>> slotOwner;  // keeps the diffuse texture alive while the row names it
