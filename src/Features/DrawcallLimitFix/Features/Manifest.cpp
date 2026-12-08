@@ -68,6 +68,7 @@ namespace DCLF::Features
 			Water::WaterScene::kMaterialPoolRegister,
 			Water::WaterScene::kFrameRowRegister,
 			Water::Indirect::kObjectRowsRegister,
+			TreeWind::kLodWindRegister,
 		};
 
 		constexpr bool FrameBindingRegistersValid()
@@ -327,6 +328,7 @@ namespace DCLF::Features
 		constexpr std::uint32_t kRecordWords[] = {
 			TreeWind::kTreeRecordWord,
 			Water::WaterScene::kWaterRecordWord,
+			TreeWind::kLodRecordWord,
 		};
 		// Every ancestor value's record word. Within the record, none a family's or another's.
 		constexpr std::uint32_t kAncestorRecordWords[] = {
@@ -464,6 +466,8 @@ namespace DCLF::Features
 	static_assert(Water::WaterScene::kWaterRecordWord >= TreeWind::kRecordBlockWord &&
 	                  Water::WaterScene::kWaterRecordWord + 2 <= TreeWind::kRecordBlockWord + Api::kShadingBlockWords,
 		"the water row's record words are outside the record's feature block");
+	// The tree LOD wind reference is DCLFTreeParams.z, which DCLFTreeLodWindStartOf reads.
+	static_assert(TreeWind::kLodRecordWord == TreeWind::kRecordBlockWord + 2, "the tree LOD wind record word is not DCLFTreeParams.z");
 	// The main range slots are BuildDrawsCS's ranges: the decal groups' (count words 19, 20, 27) and the terrain groups' (28, 29).
 	static_assert(Draws::kMainRangeSlotCount == static_cast<std::uint32_t>(Api::MainRangeSlot::Count) && Draws::kDecalGroups == Api::kFixedMainRanges,
 		"Api::MainRangeSlot is not GpuLayouts.h's range slots");

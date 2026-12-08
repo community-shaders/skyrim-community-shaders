@@ -1,4 +1,4 @@
-// Tree wind's report line under CS_DCLF_STATS: the tree animation list and the tree list's loop.
+// Tree wind's report lines under CS_DCLF_STATS: the tree animation list and the tree list's loop, and the object LOD tree shapes' wind.
 
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWind.h"
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeAnimation.h"
@@ -31,6 +31,7 @@ namespace DCLF::Features::TreeWind
 		void Lines(std::uint32_t)
 		{
 			logger::info("{}", TreeAnimationLine());
+			logger::info("{}", LodWindLine());
 		}
 	}
 

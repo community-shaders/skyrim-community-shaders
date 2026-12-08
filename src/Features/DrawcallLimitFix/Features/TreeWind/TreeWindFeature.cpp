@@ -27,6 +27,7 @@ namespace DCLF::Features::TreeWind
 			RegisterScene(a_context);
 			RegisterPass(a_context);
 			RegisterAnimation(a_context);
+			RegisterLodWind(a_context);
 			RegisterReport(a_context);
 		}
 
