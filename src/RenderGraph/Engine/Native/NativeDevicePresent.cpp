@@ -247,6 +247,13 @@ namespace RenderGraph::Engine::Native
 			ZoneScopedN("CS.Native.ResizeSwapchain");
 			if (lost.load(std::memory_order_relaxed))
 				return;
+			// A minimized window's surface has no size: the resize waits for the restore, whose present recreates the swap chain.
+			if (!WindowDrawable()) {
+				swapBufferCount = a_count;
+				resizeRequested = true;
+				logger::info("[ORG native] the swap chain resize to {}x{} waits for the window to have a client area", a_width, a_height);
+				return;
+			}
 			WaitPresents();
 			if (lost.load(std::memory_order_relaxed))
 				return;
@@ -260,6 +267,12 @@ namespace RenderGraph::Engine::Native
 			// The resize remade the images, so a mode change reported before it is served.
 			resizeRequested = false;
 			logger::info("[ORG native] swap chain resized to {}x{} on the submission thread", swapWidth, swapHeight);
+		}
+
+		bool NativeState::WindowDrawable() const
+		{
+			RECT client{};
+			return !::IsIconic(window) && ::GetClientRect(window, &client) && client.right > client.left && client.bottom > client.top;
 		}
 
 		void NativeState::RecreateSwapchain()
@@ -440,6 +453,9 @@ namespace RenderGraph::Engine::Native
 		{
 			if (lost.load(std::memory_order_relaxed))
 				return S_OK;  // already reported, and the game's frame still ends
+			// A minimized window shows nothing. A pending recreate stays pending until the window has a client area again.
+			if (!WindowDrawable())
+				return S_OK;
 			if (std::exchange(resizeRequested, false))
 				RecreateSwapchain();
 			if (!backBuffer || !a_source.graph)

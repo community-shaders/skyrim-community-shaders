@@ -796,6 +796,12 @@ namespace RenderGraph::Engine::Native
 			 */
 			void RecreateSwapchain();
 
+			/**
+			 * @brief Whether the window has a client area a swap chain can match. A minimized window has none, and a Vulkan surface
+			 * then has a 0x0 extent no swap chain can be made at. Presents and swap chain resizes wait for it.
+			 */
+			bool WindowDrawable() const;
+
 			/** @brief Publishes what the swap chain is now. Under presentLock. */
 			void PublishPresentation(uint64_t a_serial, bool a_vsync);
 
