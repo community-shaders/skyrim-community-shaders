@@ -169,13 +169,14 @@ namespace DCLF
 
 	struct GpuTextures::Impl
 	{
-		/** @brief NullOf's binding per view kind and the generation it was resolved in. Render thread. */
+		/** @brief NullOf's binding per view kind and the generation it was resolved in. Immutable once stored. */
 		struct NullCache
 		{
 			Binding binding;
 			std::uint32_t generation = ~0u;
 		};
-		std::array<NullCache, 4> nullOf;
+		// NullOf runs on the render thread and on the families' preparation jobs, so each kind's cache is swapped whole.
+		std::array<std::atomic<std::shared_ptr<const NullCache>>, 4> nullOf;
 
 		struct Entry;
 		struct Registry
@@ -371,10 +372,23 @@ namespace DCLF
 			Pending,
 			Rejected
 		};
-		std::shared_ptr<Registry> registry;
+		// Resolve imports inline on any thread that resolves (the render thread, preparation jobs), so these two are swapped atomically.
+		std::atomic<std::shared_ptr<Registry>> registry;
 		std::shared_ptr<Counters> counters = std::make_shared<Counters>();
 		std::shared_ptr<Importer> importer;
-		std::weak_ptr<org::runtime::ResourceCleanupQueue> cleanup;
+		std::atomic<std::weak_ptr<org::runtime::ResourceCleanupQueue>> cleanup;
+
+		/** @brief Any thread. The registry, made in a_cleanup if there is none yet. Racing callers all get the one that was stored. */
+		std::shared_ptr<Registry> RegistryOrMake(org::runtime::ResourceCleanupQueue& a_cleanup)
+		{
+			auto current = registry.load(std::memory_order_acquire);
+			if (current)
+				return current;
+			std::shared_ptr<Registry> made = a_cleanup.Make<Registry>();
+			if (registry.compare_exchange_strong(current, made, std::memory_order_acq_rel, std::memory_order_acquire))
+				return made;
+			return current;
+		}
 		std::array<std::uint32_t, kAddressModes * kFilterModes> samplers{};
 		std::array<org::OwnedDescriptorBinding, kAddressModes * kFilterModes> samplerBindings{};
 		std::array<bool, kAddressModes * kFilterModes> samplerFailed{};
@@ -1001,7 +1015,7 @@ namespace DCLF
 			failure = ResolveFailure::StreamedWindow;
 			return { kInvalid, {} };
 		}
-		auto registry = impl->registry;
+		auto registry = impl->registry.load(std::memory_order_acquire);
 		if (registry) {
 			DCLF_ZONE("CS.DCLF.Texture.RegistryLookup");
 			Binding binding;
@@ -1028,9 +1042,9 @@ namespace DCLF
 		}
 		{
 			DCLF_ZONE("CS.DCLF.Texture.Import");
-			impl->cleanup = context.cleanup;
+			impl->cleanup.store(context.cleanup, std::memory_order_release);
 			if (!registry)
-				impl->registry = registry = context.cleanup->Make<Impl::Registry>();
+				registry = impl->RegistryOrMake(*context.cleanup);
 			auto entry = context.cleanup->Make<Impl::Entry>();
 			entry->view.copy_from(a_view);
 			entry->registry = registry;
@@ -1125,13 +1139,15 @@ namespace DCLF
 		if (a_kind == ViewKind::Buffer)
 			return { .index = NullBufferIndex(false) };
 		// The null views never change: an empty slot of every draw reuses the one binding until the device's generation moves.
+		// Two threads that miss together both resolve; either result is valid, and the last one stored stays.
 		auto& cached = impl->nullOf[static_cast<std::size_t>(a_kind)];
-		if (cached.binding.index != kInvalid && cached.generation == Generation() && !Superseded(cached.binding.owner.get()))
-			return cached.binding;
+		if (const auto hit = cached.load(std::memory_order_acquire);
+			hit && hit->binding.index != kInvalid && hit->generation == Generation() && !Superseded(hit->binding.owner.get()))
+			return hit->binding;
 		auto* view = NullView(a_kind);
 		auto binding = view ? ResolveBinding(view, Tag(Source::FamilyNull, static_cast<std::uint32_t>(a_kind))) : Binding{};
 		if (binding.index != kInvalid && !binding.pending)
-			cached = { binding, Generation() };
+			cached.store(std::make_shared<const Impl::NullCache>(Impl::NullCache{ binding, Generation() }), std::memory_order_release);
 		return binding;
 	}
 
@@ -1218,9 +1234,8 @@ namespace DCLF
 		// Must run before any material row is packed. A row is written once and names the feedback buffer.
 		if (TextureStreaming::Enabled() && !TextureStreaming::FullMode())
 			TextureFeedback::Ensure();
-		impl->cleanup = context.cleanup;
-		if (!impl->registry)
-			impl->registry = context.cleanup->Make<Impl::Registry>();
+		impl->cleanup.store(context.cleanup, std::memory_order_release);
+		const auto registry = impl->RegistryOrMake(*context.cleanup);
 		// The samplers read the engine's table, which is a render thread read. The scene work only takes these from Fixed.
 		FixedBindings fixed;
 		fixed.null = NullBinding();
@@ -1233,11 +1248,11 @@ namespace DCLF
 		const bool sameFixed = current && same(current->fixed->null, fixed.null) &&
 		                       std::equal(fixed.samplers.begin(), fixed.samplers.end(), current->fixed->samplers.begin(), same);
 		if (current && sameFixed && current->context.service == context.service && current->context.cleanup == context.cleanup &&
-			current->context.deviceOwner == context.deviceOwner && current->registry == impl->registry && current->counters == impl->counters)
+			current->context.deviceOwner == context.deviceOwner && current->registry == registry && current->counters == impl->counters)
 			return;
 		auto next = std::make_shared<Impl::Published>();
 		next->context = std::move(context);
-		next->registry = impl->registry;
+		next->registry = registry;
 		next->counters = impl->counters;
 		next->fixed = sameFixed ? current->fixed : std::make_shared<const FixedBindings>(std::move(fixed));
 		importer.published.store(std::move(next), std::memory_order_release);
@@ -1397,7 +1412,7 @@ namespace DCLF
 
 	std::string GpuTextures::DescribeSuperseded() const
 	{
-		const auto registry = impl->registry;
+		const auto registry = impl->registry.load(std::memory_order_acquire);
 		if (!registry)
 			return {};
 		std::map<std::uint32_t, std::uint32_t> counts;
@@ -1477,14 +1492,14 @@ namespace DCLF
 		result.importedAsync = counters.importedAsync.load(std::memory_order_relaxed);
 		result.requestsPending = impl->importer->requestsPending.load(std::memory_order_relaxed);
 		result.requestsAnswered = impl->importer->requestsAnswered.load(std::memory_order_relaxed);
-		if (const auto registry = impl->registry) {
+		if (const auto registry = impl->registry.load(std::memory_order_acquire)) {
 			result.cached = registry->liveCount.load(std::memory_order_relaxed);
 			result.superseded = registry->superseded.load(std::memory_order_relaxed);
 			result.pinned = registry->pinned.load(std::memory_order_relaxed);
 			std::scoped_lock lock(registry->mutex);
 			result.registrySlots = static_cast<std::uint32_t>(registry->entries.size());
 		}
-		if (const auto cleanup = impl->cleanup.lock())
+		if (const auto cleanup = impl->cleanup.load(std::memory_order_acquire).lock())
 			result.cleanupPending = cleanup->Pending();
 		return result;
 	}
@@ -1492,7 +1507,7 @@ namespace DCLF
 	void GpuTextures::Clear()
 	{
 		++generation;
-		impl->registry.reset();
+		impl->registry.store(nullptr, std::memory_order_release);
 		// Imports in flight settle into the old registry and counters, which their requests hold.
 		impl->counters = std::make_shared<Impl::Counters>();
 		impl->samplers.fill(kInvalid);
