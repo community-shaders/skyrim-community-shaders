@@ -19,7 +19,10 @@ namespace DCLF::Features::Portals
 	// Self-scheduled every 300 published VisibleSets.
 	void RoomVisibilityLines();
 
-	/** @brief At install, with CS_DCLF_PORTAL_DUMP=2: logs each room placement in an interior with rooms (Diagnostics/RoomPlacementTrace.cpp). */
+	/**
+	 * @brief At install, when SceneWriterFramework grants cell-placement-calls: keeps the last room placements in interiors with
+	 * rooms for the diagnostic capture, and with CS_DCLF_PORTAL_DUMP=2 logs each one (Diagnostics/RoomPlacementTrace.cpp).
+	 */
 	void InstallRoomPlacementTrace();
 
 	/** @brief Whether the engine's main camera walk runs (guest, d3d11), so its visibility map is this update's. */

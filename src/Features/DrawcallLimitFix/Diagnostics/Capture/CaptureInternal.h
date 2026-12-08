@@ -48,7 +48,8 @@ namespace DCLF::Capture
 	struct MainThreadInfo
 	{
 		std::string loadOrder;
-		std::string location;  // JSON text
+		std::string location;   // JSON text
+		std::uint32_t cell = 0;  // the player's cell's form ID, zero without one
 	};
 
 	/** @brief One capture, from its start to its zip. */
@@ -104,6 +105,8 @@ namespace DCLF::Capture
 
 		// The render thread's parts as JSON text, written before packaging.
 		std::string environment, features, settings;
+		// portals.txt's portal dump, taken at the finish, or why there is none (Features/Portals/Diagnostics/PortalCapture.h).
+		std::string portals, portalsAbsent;
 		std::shared_future<MainThreadInfo> mainThread;
 
 		// The manifest's note per section, "ok", "skipped: <why>" or "failed: <why>".

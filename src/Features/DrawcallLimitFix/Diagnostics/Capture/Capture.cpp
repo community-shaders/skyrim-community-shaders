@@ -23,6 +23,7 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Scene/FrameAudit.h"
 #include "Features/DrawcallLimitFix/Diagnostics/TelemetryProfile.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeCensus.h"
+#include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalCapture.h"
 #include "Features/DrawcallLimitFix/Features/ShadowMask/ShadowMask.h"
 #include "Features/DrawcallLimitFix/Integrations/AdvancedSkin/AdvancedSkin.h"
 #include "Features/DrawcallLimitFix/Integrations/IntegrationList.h"
@@ -329,9 +330,11 @@ namespace DCLF::Capture
 			if (auto* player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton())) {
 				const auto& position = player->GetPosition();
 				j["position"] = { position.x, position.y, position.z };
-				if (auto* cell = player->GetParentCell())
+				if (auto* cell = player->GetParentCell()) {
+					info.cell = cell->GetFormID();
 					j["cell"] = { { "formId", fmt::format("{:08X}", cell->GetFormID()) }, { "editorId", cell->GetFormEditorID() ? cell->GetFormEditorID() : "" },
 						{ "interior", cell->IsInteriorCell() } };
+				}
 				if (auto* world = player->GetWorldspace())
 					j["worldspace"] = { { "formId", fmt::format("{:08X}", world->GetFormID()) }, { "editorId", world->GetFormEditorID() ? world->GetFormEditorID() : "" } };
 			}
@@ -358,6 +361,8 @@ namespace DCLF::Capture
 			WalkAddressSpace(a_session, "start");
 			AskLane(a_session, "start");
 			globals::features::screenshotFeature.RequestCapture(s.dir / "screenshot.png");
+			// portals.txt: one portal dump, at the window's first walk of a portal graph with rooms.
+			Features::Portals::CaptureDump::Request(s.id);
 			// The shadows section: the sun trace's rows for the window and, once the screenshot is taken, its shot set (three shots of
 			// the shadow mask that show both sun cascades' maps and name a caster flattened across one; the lighting is wrong on the
 			// renders they take). Native only, where the world masks are CS's.
@@ -531,6 +536,8 @@ namespace DCLF::Capture
 			WriteDriverFiles(s, s.dir / "end");
 			AskLane(a_session, "end");
 			Diagnostics::TelemetryPhase("off");
+			// A portal dump no walk took by now is not taken. One taken waits for its roots in Finishing.
+			Features::Portals::CaptureDump::EndWindow();
 			// The AMD GPU capture's end marker and memory trace dump.
 			Radeon::OnWindowEnd(s);
 			if (s.shadows) {
@@ -592,6 +599,9 @@ namespace DCLF::Capture
 					std::error_code ec;
 					s.Note(name, std::filesystem::exists(s.dir / name, ec) ? "ok" : "failed: the shot was not taken in the window");
 				}
+			auto portals = Features::Portals::CaptureDump::Take(s.id);
+			s.portals = std::move(portals.text);
+			s.portalsAbsent = std::move(portals.absent);
 			// The flushed reports have run on both threads, so statistics go quiet again. The window's epochs are in.
 			Reports::captureStatistics.store(false, std::memory_order_relaxed);
 			if (s.gpuTiming) {
@@ -667,6 +677,7 @@ namespace DCLF::Capture
 			Diagnostics::TelemetryPhase("off");
 		if (session->shadows)
 			Features::ShadowMask::EndSunTrace();
+		Features::Portals::CaptureDump::Cancel();
 		DetachTee(*session);
 		std::error_code error;
 		std::filesystem::remove_all(session->dir, error);
@@ -758,7 +769,9 @@ namespace DCLF::Capture
 				// The shadows section's last shot may still be on its way to its file.
 				const bool shotsDone = !session->shadows || !globals::features::screenshotFeature.ScriptedCapturesPending();
 				const bool vramDone = session->vramLabel.empty();
-				if ((laneDone && shotsDone && vramDone && gpuDone && jobsDone && ++session->finishFrames >= 2) ||
+				// A portal dump taken in the window waits for the first full judge's roots.
+				const bool portalsDone = Features::Portals::CaptureDump::Settled();
+				if ((laneDone && shotsDone && vramDone && gpuDone && jobsDone && portalsDone && ++session->finishFrames >= 2) ||
 					std::chrono::steady_clock::now() > session->finishDeadline) {
 					if (!vramDone)
 						WriteVram(*session, true);

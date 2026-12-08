@@ -3,6 +3,7 @@
 #include "CaptureInternal.h"
 #include "RadeonPanel.h"
 
+#include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalCapture.h"
 #include "Utils/Clipboard.h"
 #include "Utils/FileSystem.h"
 
@@ -492,9 +493,11 @@ namespace DCLF::Capture
 		Write(s, s.dir / "features.json", s.features, "features.json");
 		Write(s, s.dir / "settings.json", Redact(s.settings), "settings.json");
 		Write(s, s.dir / "modules.txt", Modules(), "modules.txt");
+		std::uint32_t cell = 0;
 		if (s.mainThread.valid() && s.mainThread.wait_for(std::chrono::seconds(5)) == std::future_status::ready) {
 			try {
 				const auto info = s.mainThread.get();
+				cell = info.cell;
 				Write(s, s.dir / "loadorder.txt", info.loadOrder, "loadorder.txt");
 				Write(s, s.dir / "location.json", info.location, "location.json");
 			} catch (const std::exception& e) {
@@ -502,6 +505,13 @@ namespace DCLF::Capture
 			}
 		} else
 			s.Note("loadorder.txt", "skipped: the main thread did not answer within 5 s");
+		// The portal dump and the room placements of the player's cell. With neither, the file is left out.
+		if (!s.portals.empty() || Features::Portals::CaptureDump::HasPlacements(cell)) {
+			auto text = s.portals.empty() ? fmt::format("DCLF capture {}: no portal dump: {}.\n", s.id, s.portalsAbsent) : std::move(s.portals);
+			text += "\n[room placements]\n" + Features::Portals::CaptureDump::PlacementText(cell);
+			Write(s, s.dir / "portals.txt", text, "portals.txt");
+		} else
+			s.Note("portals.txt", "skipped: " + s.portalsAbsent);
 
 		// The logs beside CommunityShaders.log, DXVK's with its device fault dump, and the switch files.
 		if (const auto logDir = logger::log_directory()) {

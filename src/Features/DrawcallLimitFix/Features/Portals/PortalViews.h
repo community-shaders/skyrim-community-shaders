@@ -109,8 +109,9 @@ namespace DCLF
 		/** @brief Notes that a room's, portal shared node's or multibound node's child changed. Any thread. */
 		void NoteStructure(const RE::NiNode* a_parent);
 		/**
-		 * @brief CS_DCLF_PORTAL_DUMP: after a dump, the first full judge logs a sample of the roots with their chains, the program
-		 * ProgramOf gave each, and how the engine's culls would reach each root (Diagnostics/PortalDump.cpp). The judge's thread.
+		 * @brief After a dump, the first full judge writes a sample of the roots with their chains, the program ProgramOf gave each,
+		 * and how the engine's culls would reach each root (Diagnostics/PortalDump.cpp). CS_DCLF_PORTAL_DUMP's go to the log, the
+		 * capture's to portals.txt. The judge's thread.
 		 */
 		void DumpJudgedRoots(const Api::RootProgramsJudge& a_roots);
 
@@ -277,12 +278,16 @@ namespace DCLF
 		void PublishVisible();
 
 		/**
-		 * @brief CS_DCLF_PORTAL_DUMP=1: the main walk written out once every 300 walks of a graph with rooms. Lines are kept while
-		 * Build walks, then logged with the programs and the engine's map at AfterBuild (Diagnostics/PortalDump.cpp).
+		 * @brief The main walk written out: once every 300 walks of a graph with rooms under CS_DCLF_PORTAL_DUMP, and once for a
+		 * diagnostic capture (Diagnostics/PortalCapture.h). Lines are kept while Build walks, then written with the programs and the
+		 * engine's map at AfterBuild (Diagnostics/PortalDump.cpp).
 		 */
 		struct Dump
 		{
 			bool active = false;
+			bool log = false;          // the switch's dump: its lines go to the log
+			bool capture = false;      // the capture's dump: its lines go to portals.txt
+			std::uint32_t captureId = 0;
 			std::uint32_t walks = 0;   // walks so far in this Build
 			std::uint64_t builds = 0;  // Builds with rooms, for the period
 			std::vector<std::string> lines;
@@ -297,16 +302,19 @@ namespace DCLF
 		void DumpHeader(const RE::NiPoint3& a_nearPoint, float a_near, float a_pad);
 		/** @brief Writes the dump: occluder states, every program against the engine's map, program 1's stream. At AfterBuild. */
 		void DumpFinish();
-		/** @brief What a dump hands the next full judge: its frame and the engine's scene list entries at the walk. */
+		/** @brief What a dump hands the next full judge: its frame, where its lines go, and the engine's scene list entries at the walk. */
 		struct RootDumpInput
 		{
 			std::uint32_t frame = ~0u;
+			bool log = false;
+			bool capture = false;
+			std::uint32_t captureId = 0;
 			bool listsRead = false;
 			ankerl::unordered_dense::set<const void*> listEntries;
 		};
 		std::mutex rootDumpLock;
 		std::shared_ptr<const RootDumpInput> rootDumpInput;  // set by DumpFinish, taken by DumpJudgedRoots
-		/** @brief Logs the engine's scene list entries by the room above each, and fills a_input's entry set. At DumpFinish. */
+		/** @brief Writes the engine's scene list entries by the room above each, and fills a_input's entry set. At DumpFinish. */
 		void DumpSceneLists(RootDumpInput& a_input);
 		/** @brief "room i" (its index in the graph's list), or "unbound". */
 		std::string RoomLabel(const void* a_room) const;

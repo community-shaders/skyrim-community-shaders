@@ -178,6 +178,8 @@ SKSE_FILES = [
     (re.compile(r"^CommunityShaders-GpuCounters\.csv$"), "copy"),
     (re.compile(r"^CommunityShaders-DCLF-Compat-.*\.txt$"), "copy"),
     (re.compile(r"^CommunityShaders-Switches\.json$"), "copy"),
+    # The DCLF diagnostic capture's zip (the capture step, or a user's capture).
+    (re.compile(r"^DCLF-Capture-[\d-]+\.zip$"), "move"),
     # Crash Logger's report, and the lab helper's log.
     (re.compile(r"^crash-[\d-]+\.log$"), "copy"),
     (re.compile(r"^CSTestLab\.log$"), "copy"),

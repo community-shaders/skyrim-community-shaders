@@ -1,0 +1,40 @@
+# Dragonsreach's diagnostic capture: coc straight in, one shot toward the throne, then a 5 s capture whose zip holds
+# portals.txt (one portal dump with every root's line, and the cell's room placements). The zip is DCLF-Capture-*.zip in the
+# log folder. Compose it: guest+dragonsreach-capture, native-vulkan+dragonsreach-capture.
+extends = ["base"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "shot"
+arg = "dragonsreach"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "capture"
+arg = "5"
+
+[[steps]]
+at = "previous"
+frames = 2400
+do = "exit"
+
+[run]
+timeout_s = 420
+
+[expect]
+reach = "world-ready"
+shots = ["dragonsreach"]

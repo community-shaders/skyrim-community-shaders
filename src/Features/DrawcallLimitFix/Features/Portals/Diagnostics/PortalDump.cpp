@@ -1,11 +1,15 @@
-// CS_DCLF_PORTAL_DUMP: the main camera's walk written out, with the engine's own walk beside it. Render thread, in Build.
-// Every line starts "[DCLF] portal dump <frame>:". The walk's lines come first, in the order the walk ran. Then the occluders,
-// every program against the engine's visibility map, and the stream, records and plane sets of every reached program.
+// The portal dump: the main camera's walk written out, with the engine's own walk beside it. Render thread, in Build.
+// CS_DCLF_PORTAL_DUMP takes one every 300 walks with rooms and logs it, every line starting "[DCLF] portal dump <frame>:". A
+// diagnostic capture takes one in its window and keeps the same lines for portals.txt (PortalCapture.h).
+// The walk's lines come first, in the order the walk ran. Then the occluders, every program against the engine's visibility
+// map, and the stream, records and plane sets of every reached program.
 // The engine's map and the shapes' engine state are this update's only while the engine's walk runs (guest, d3d11).
-// Then the engine's scene list entries by the room above each. The first full judge after the dump logs a sample of the roots
-// ("portal dump <frame>: root ..."): each root's program and why, its chain to the top, and how the engine's list culls would reach it.
+// Then the engine's scene list entries by the room above each. The first full judge after the dump writes a sample of the roots
+// ("root ..."): each root's program and why, its chain to the top, and how the engine's list culls would reach it. With
+// CS_DCLF_PORTAL_DUMP=2, and always for a capture, it also writes one line per root ("every root: ...").
 
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
+#include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalCapture.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/CullInputs.h"
@@ -19,6 +23,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <string>
@@ -213,7 +218,11 @@ namespace DCLF
 	{
 		static const auto value = RegisteredSwitchValue("CS_DCLF_PORTAL_DUMP");
 		static const bool enabled = value == "1" || value == "2";
-		if (!enabled || a_roomCount == 0 || dump.builds++ % kDumpPeriod != 0)
+		if (a_roomCount == 0)
+			return false;
+		dump.log = enabled && dump.builds++ % kDumpPeriod == 0;
+		dump.capture = Features::Portals::CaptureDump::ClaimWalk(dump.captureId);
+		if (!dump.log && !dump.capture)
 			return false;
 		dump.lines.clear();
 		dump.walks = 0;
@@ -412,15 +421,29 @@ namespace DCLF
 		// The scene lists, then the roots at the next full judge: a new structure count makes the judge rejudge every root.
 		auto input = std::make_shared<RootDumpInput>();
 		input->frame = frame.sceneFrame;
+		input->log = dump.log;
+		input->capture = dump.capture;
+		input->captureId = dump.captureId;
 		DumpSceneLists(*input);
 		{
 			std::scoped_lock lock(rootDumpLock);
+			// A dump whose roots no judge has written yet hands its destinations to this one's.
+			if (rootDumpInput) {
+				input->log = input->log || rootDumpInput->log;
+				if (rootDumpInput->capture && !input->capture) {
+					input->capture = true;
+					input->captureId = rootDumpInput->captureId;
+				}
+			}
 			rootDumpInput = std::move(input);
 		}
 		structure.fetch_add(1, std::memory_order_relaxed);
 
-		for (const auto& line : dump.lines)
-			logger::info("[DCLF] portal dump {}: {}", frame.sceneFrame, line);
+		if (dump.log)
+			for (const auto& line : dump.lines)
+				logger::info("[DCLF] portal dump {}: {}", frame.sceneFrame, line);
+		if (dump.capture)
+			Features::Portals::CaptureDump::PutWalk(dump.captureId, frame.sceneFrame, std::move(dump.lines));
 		dump.lines.clear();
 	}
 
@@ -481,9 +504,8 @@ namespace DCLF
 	void PortalViews::DumpJudgedRoots(const Api::RootProgramsJudge& a_roots)
 	{
 		static const auto value = RegisteredSwitchValue("CS_DCLF_PORTAL_DUMP");
-		static const bool enabled = value == "1" || value == "2";
-		// Only a full judge (every root slot asked about) sees every root.
-		if (!enabled || a_roots.roots.size() != a_roots.nodes.size() || a_roots.Count() == 0)
+		// Only a full judge (every root slot asked about) sees every root. It takes the input only a dump leaves.
+		if (a_roots.roots.size() != a_roots.nodes.size() || a_roots.Count() == 0)
 			return;
 		std::shared_ptr<const RootDumpInput> input;
 		{
@@ -519,9 +541,11 @@ namespace DCLF
 		const auto alwaysRenderTop = [&](const std::vector<const RE::NiAVObject*>& a_chain) {
 			return context && context->alwaysRender && !a_chain.empty() && a_chain.size() < kDumpMaxDepth && context->alwaysRender->contains(a_chain.back());
 		};
-		const bool everyRoot = value == "2";
+		// The log's every-root lines follow the switch. The capture's always has them.
+		const bool logEvery = input->log && value == "2";
+		const bool everyRoot = logEvery || input->capture;
 		VisibleSetHold visible;
-		std::vector<std::string> lines;
+		std::vector<std::string> lines, every;
 		std::map<std::uint32_t, std::uint32_t> totals, logged;  // roots per program, and logged per program
 		std::uint32_t unreachedLogged = 0, unreachedRoots = 0;
 		for (std::size_t i = 0, n = a_roots.Count(); i < n; ++i) {
@@ -532,7 +556,7 @@ namespace DCLF
 			++totals[program];
 			auto& seen = logged[program];
 			if (everyRoot) {
-				// CS_DCLF_PORTAL_DUMP=2: one short line per root, so two runs can be compared root by root.
+				// One short line per root, so two runs can be compared root by root.
 				float listed[4]{};
 				ScenePublish::BoundOf(root, listed);
 				std::int64_t room = -1;
@@ -547,7 +571,7 @@ namespace DCLF
 					}
 				}
 				const std::string under = shared ? fmt::format(", shared node {}", fmt::ptr(shared)) : room < 0 && alwaysRenderTop(rootChain) ? std::string(", always-render") : std::string();
-				lines.push_back(fmt::format("every root: '{}' ({:.0f} {:.0f} {:.0f}) r {:.0f}: room {}{}, program {}", root->name.c_str(), listed[0], listed[1], listed[2],
+				every.push_back(fmt::format("every root: '{}' ({:.0f} {:.0f} {:.0f}) r {:.0f}: room {}{}, program {}", root->name.c_str(), listed[0], listed[1], listed[2],
 					listed[3], room, under, program == kPortalNoProgram ? std::string("none") : std::to_string(program)));
 			}
 			if (unreached ? unreachedLogged >= 20 : seen >= 3)
@@ -672,9 +696,24 @@ namespace DCLF
 		for (const auto& [program, n] : totals)
 			counts += fmt::format("{}{} {}{}", counts.empty() ? "" : ", ", program == kPortalNoProgram ? std::string("none") : std::to_string(program), n,
 				program != kPortalNoProgram && !reached(program) ? " (not reached)" : "");
-		logger::info("[DCLF] portal dump {}: roots at the judge (context frame {}): {} roots, {} under an unreached room or shared node; roots by program: {}; lists {}", input->frame,
+		auto summary = fmt::format("roots at the judge (context frame {}): {} roots, {} under an unreached room or shared node; roots by program: {}; lists {}",
 			context ? context->frame : ~0u, a_roots.Count(), unreachedRoots, counts.empty() ? std::string("none") : counts, input->listsRead ? "read" : "absent");
-		for (const auto& line : lines)
-			logger::info("[DCLF] portal dump {}: {}", input->frame, line);
+		// The summary, then every root, then the sample.
+		if (input->log) {
+			logger::info("[DCLF] portal dump {}: {}", input->frame, summary);
+			if (logEvery)
+				for (const auto& line : every)
+					logger::info("[DCLF] portal dump {}: {}", input->frame, line);
+			for (const auto& line : lines)
+				logger::info("[DCLF] portal dump {}: {}", input->frame, line);
+		}
+		if (input->capture) {
+			std::vector<std::string> captured;
+			captured.reserve(1 + every.size() + lines.size());
+			captured.push_back(std::move(summary));
+			std::ranges::move(every, std::back_inserter(captured));
+			std::ranges::move(lines, std::back_inserter(captured));
+			Features::Portals::CaptureDump::PutRoots(input->captureId, std::move(captured));
+		}
 	}
 }
