@@ -523,7 +523,10 @@ namespace DCLF::Scene
 		// property already has one, so it cannot be at zero here.
 		if (a_material)
 			InterlockedIncrement(reinterpret_cast<volatile LONG*>(reinterpret_cast<std::byte*>(a_material) + 0x8));
-		if (material) {
+		// A property-snapshot port's key is a property (MaterialPortRules::propertySnapshot): an NiRefObject, not a database material.
+		if (material && Extensions::PortSnapshotsProperty(Extensions::PortOfVtable(*reinterpret_cast<const void* const*>(material)))) {
+			reinterpret_cast<RE::NiRefObject*>(material)->DecRefCount();
+		} else if (material) {
 			using Release = void(void*, RE::BSShaderMaterial*);
 			static REL::Relocation<Release*> release{ REL::Offset(Engine::Address::kMaterialRelease) };
 			static REL::Relocation<void**> manager{ REL::Offset(Engine::Address::kMaterialManager) };

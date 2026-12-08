@@ -332,6 +332,9 @@ namespace DCLF::Api
 		bool emissiveAlwaysListed = false;    // emissive colour is listed whatever the property flags
 		bool turnedByBillboards = false;      // TurnedEffectShapes leaves belong to this port
 		bool particleGeometry = false;        // particle geometry leaves with this property belong to this port
+		// The port's "material" is the property itself: Core snapshots, keys and holds the property (materialVtable is the
+		// property's vtable), takes no material database lock and releases it with NiRefObject's DecRefCount.
+		bool propertySnapshot = false;
 	};
 
 	/** @brief Most frame variables a port may declare. A material row has this many places, so grow both together. */

@@ -211,6 +211,20 @@ namespace DCLF::Extensions
 				return kind;
 		return 0;
 	}
+	/** @brief Whether port a_kind snapshots its property in place of a material (MaterialPortRules::propertySnapshot). */
+	inline bool PortSnapshotsProperty(std::uint8_t a_kind)
+	{
+		return a_kind && a_kind < kMaterialKinds && MaterialPorts()[a_kind].rules.propertySnapshot;
+	}
+	/** @brief Whether any port snapshots its property. */
+	inline bool AnyPortSnapshotsProperty()
+	{
+		const auto& ports = MaterialPorts();
+		for (std::uint8_t kind = 1; kind < kMaterialKinds; ++kind)
+			if (ports[kind].rules.propertySnapshot)
+				return true;
+		return false;
+	}
 	/** @brief Whether port a_kind's objects are DCLF's. */
 	inline bool PortOn(std::uint8_t a_kind)
 	{
