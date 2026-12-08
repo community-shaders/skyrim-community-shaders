@@ -622,10 +622,13 @@ namespace DCLF::WriterPublish
 			* the actor's writer thread, so it is where those stores are seen for a moving actor. Once per change: the next record knows it.
 			*/
 			void SkinReplaced(const RE::BSGeometry& a_target, ActorGeometry& a_now, const ActorGeometry* a_before, const void* a_plannedPartition,
-				std::uint32_t a_plannedRows)
+				std::uint32_t a_plannedRows, const void* a_otherPartition, std::uint32_t a_otherRows)
 			{
-				// Until the plan holds the new skin, FrameValues keeps the block's last rows for it.
-				a_now.skinUnplanned = a_now.skinPartition != a_plannedPartition || a_now.paletteRows != a_plannedRows;
+				// Unplanned while no source's plan holds the skin read now. A mover and a written item of one geometry can carry plans of
+				// two captures.
+				const bool planned = (a_now.skinPartition == a_plannedPartition && a_now.paletteRows == a_plannedRows) ||
+				                     (a_otherPartition && a_now.skinPartition == a_otherPartition && a_now.paletteRows == a_otherRows);
+				a_now.skinUnplanned = !planned;
 				const void* knownPartition = a_before ? a_before->skinPartition : a_plannedPartition;
 				const std::uint32_t knownRows = a_before ? a_before->paletteRows : a_plannedRows;
 				if (a_now.skinPartition == knownPartition && a_now.paletteRows == knownRows)
@@ -668,13 +671,16 @@ namespace DCLF::WriterPublish
 					const auto it = index.find(a_actor);
 					if (it == index.end() || it->second.empty())
 						return;
-					// A geometry several sources keyed is sampled once, with rows if any source needs them.
+					// A geometry several sources keyed is sampled once, with rows if any source needs them. A source with no plan of the skin (a
+					// skin material slot) gives way to one with a plan, and a second differing plan is kept beside the first.
 					struct Sampled
 					{
 						const RE::BSGeometry* geometry;
 						bool rows;
 						const void* skinPartition;
 						std::uint32_t boneRows;
+						const void* otherPartition = nullptr;
+						std::uint32_t otherRows = 0;
 					};
 					thread_local std::vector<Sampled> t_targets;
 					t_targets.clear();
@@ -684,14 +690,25 @@ namespace DCLF::WriterPublish
 					std::ranges::sort(t_targets, {}, &Sampled::geometry);
 					std::size_t unique = 0;
 					for (std::size_t i = 0; i < t_targets.size(); ++i) {
-						if (unique && t_targets[unique - 1].geometry == t_targets[i].geometry)
-							t_targets[unique - 1].rows = t_targets[unique - 1].rows || t_targets[i].rows;
-						else
+						if (unique && t_targets[unique - 1].geometry == t_targets[i].geometry) {
+							auto& merged = t_targets[unique - 1];
+							const auto& next = t_targets[i];
+							merged.rows = merged.rows || next.rows;
+							if (!next.skinPartition || (next.skinPartition == merged.skinPartition && next.boneRows == merged.boneRows))
+								continue;
+							if (!merged.skinPartition) {
+								merged.skinPartition = next.skinPartition;
+								merged.boneRows = next.boneRows;
+							} else {
+								merged.otherPartition = next.skinPartition;
+								merged.otherRows = next.boneRows;
+							}
+						} else
 							t_targets[unique++] = t_targets[i];
 					}
 					t_targets.resize(unique);
 					record->geometries.reserve(unique);
-					for (const auto& [target, rows, plannedPartition, plannedRows] : t_targets) {
+					for (const auto& [target, rows, plannedPartition, plannedRows, otherPartition, otherRows] : t_targets) {
 						auto& geometry = record->geometries.emplace_back();
 						geometry.geometry = target;
 						geometry.rows = rows;
@@ -706,7 +723,7 @@ namespace DCLF::WriterPublish
 								// An unbound bone marks it stale too: its skin is read again by the next publish.
 								Palette(*target, *record, geometry, c, observe);
 								if (!geometry.bonesStale)
-									SkinReplaced(*target, geometry, before, plannedPartition, plannedRows);
+									SkinReplaced(*target, geometry, before, plannedPartition, plannedRows, otherPartition, otherRows);
 								physics = physics || (smp && target->GetGeometryRuntimeData().skinInstance && PhysicsDriven(*target, *a_actor));
 							}
 						}
