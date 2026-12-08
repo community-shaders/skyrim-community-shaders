@@ -134,7 +134,8 @@ namespace DCLF::Features::LocalLights
 			a_fit.fit.objects = std::min(a_fit.fit.objects, static_cast<std::uint32_t>(std::min<std::uint64_t>(units, UINT32_MAX)));
 		}
 
-		// An object takes its fade root's gate. An object without a root gets its own chain.
+		// An object takes its fade root's gate. An object without a root gets its own chain. Both chains come from the scene family's
+		// records (Portals::ChainOf), so the render thread reads no engine memory here.
 		void BuildColumn(Gates& a_gates, const SceneTables& a_tables)
 		{
 			if (a_gates.chains.size() > kMaxGates)
@@ -148,7 +149,7 @@ namespace DCLF::Features::LocalLights
 				a_gates.rootsBuilt = true;
 				a_gates.rootGate.assign(roots.nodes.size(), 0u);
 				for (std::size_t r = 0; r < roots.nodes.size(); ++r)
-					if (const auto* root = static_cast<const RE::NiAVObject*>(roots.nodes[r])) {
+					if (const void* root = roots.nodes[r]) {
 						Portals::ChainOf(root, chain);
 						a_gates.rootGate[r] = a_gates.Intern(chain);
 					}

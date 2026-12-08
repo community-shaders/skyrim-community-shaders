@@ -134,7 +134,7 @@ namespace DCLF::Features::Fades
 				a_roots.push_back(static_cast<std::uint32_t>(r));
 		}
 
-		/** @brief Each root's portal program. Rejudges only roots that can have changed. */
+		/** @brief Each root's portal program. Rejudges only roots that can have changed. The judge reads the scene family's records, not the engine. */
 		std::shared_ptr<const std::vector<std::uint32_t>> RootPrograms(const SceneTables& a_tables)
 		{
 			auto& m = programsMirror;

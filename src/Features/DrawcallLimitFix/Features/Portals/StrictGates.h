@@ -6,17 +6,13 @@
 // The CPU side serves the receivers' bits and the parity. The GPU side keeps a versioned gate per object and publishes each gate's
 // verdict per context each frame, which StrictGateRejects reads.
 
+#include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalContext.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalPrograms.h"
 
 #include <cstdint>
 #include <span>
 #include <vector>
-
-namespace RE
-{
-	class NiAVObject;
-}
 
 namespace DCLF::Portals
 {
@@ -55,10 +51,15 @@ namespace DCLF::Portals
 	using GateChain = std::vector<GateLink>;  // top-down
 
 	/**
-	 * @brief a_object's gating ancestors, itself included, top-down, at most 256 levels.
-	 * Render thread, or a cull's thread while the graph does not change.
+	 * @brief a_object's chain and portal gates, nearest first: from the scene family's records (ScenePublish::GateFactsOf), which its
+	 * attach and edit hooks wrote. Any thread; nothing reads the engine. A missing record is counted (LiveReads::Miss::PortalChain) and
+	 * gives false with no chain. Without the records (the lane-absent path) the chain is read live, except on native's render half, which
+	 * runs beside the game thread's next update: there it is counted the same way.
 	 */
-	void ChainOf(const RE::NiAVObject* a_object, GateChain& a_out);
+	bool GateFactsOf(const void* a_object, ScenePublish::GateFacts& a_out);
+
+	/** @brief a_object's gating ancestors, itself included, top-down, from GateFactsOf. Empty (open everywhere) for a miss. Any thread. */
+	void ChainOf(const void* a_object, GateChain& a_out);
 
 	/**
 	 * @brief What a strict light's cull does under a chain: closed, or untested, or tested against a room program's compound frustum.
