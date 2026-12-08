@@ -259,7 +259,8 @@ namespace DCLF::Scene
 	std::string Coordinator::TakeAttachLine()
 	{
 		auto& a = attachStats;
-		if (!a.mirrorBatches && !a.geometryRounds && !a.categoriesLeft && !a.mirrorKindEvents[5] && !a.structuralEvents)
+		const bool anyKind = std::ranges::any_of(a.mirrorKindEvents, [](std::uint64_t a_events) { return a_events != 0; });
+		if (!a.mirrorBatches && !a.geometryRounds && !a.categoriesLeft && !anyKind && !a.structuralEvents)
 			return {};
 		std::string line = fmt::format(
 			"[DCLF] attach burst (W8): mirror {} batches, {} captures prepared ({} batches on the pool), {} records, prepare {:.2f} ms, apply {:.2f} ms; subtree geometries "
