@@ -524,6 +524,8 @@ namespace DCLF::Scene
 		void OnWritten(const SWF_EventHeader* a_event, std::uintptr_t*, void*)
 		{
 			const auto& written = *reinterpret_cast<const SWF_WrittenEvent*>(a_event);
+			if (!written.object)
+				return;
 			const SWF_Fields fields = written.fields;
 			// A material is no NiObject, so tell it by its vtable, never by a virtual call.
 			const void* vtable = *static_cast<const void* const*>(written.object);
