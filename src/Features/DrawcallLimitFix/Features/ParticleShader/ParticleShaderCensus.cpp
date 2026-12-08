@@ -1,6 +1,7 @@
 // The particle shader census: what the mirror holds under the particle shader root, and Core's verdict on each geometry.
 // At the end of each walk the component reads the root's mirrored children, counts the attaches and detaches since the last walk,
-// and logs each geometry once. A report line, at the report schedule, counts them. Reads no engine memory.
+// and logs each geometry once. A walk that saw attaches or detaches logs the counts with the snapshot counters, and a report line,
+// at the report schedule, counts them too. Reads no engine memory.
 
 #include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShader.h"
 #include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShaderSnapshots.h"
@@ -33,8 +34,17 @@ namespace DCLF::Features::ParticleShader
 			std::unordered_map<const void*, std::uint8_t> geometries;  // type-11 children and Core's verdict (Ineligible, 0xFF untracked)
 			std::uint64_t attaches = 0, detaches = 0;  // since the last report
 			std::uint64_t peakChildren = 0;
-			std::uint32_t logged = 0;
+			std::unordered_set<const void*> logged;
 		};
+
+		void LogCounts(const CensusState& a_census, std::uint64_t a_attaches, std::uint64_t a_detaches)
+		{
+			const auto s = Snapshots::Get().TakeCounters();
+			logger::info("[DCLF] particle shader census: {} attached, {} detached: {} children, {} particle shader geometries; snapshots since: {} thunk calls, "
+						 "{} captures ({} contended), {} followed, peak {} quads, {} taken, {} without a snapshot, {} too big for their block, {} growths asked",
+				a_attaches, a_detaches, a_census.children.size(), a_census.geometries.size(), s.thunks, s.captures, s.contended, s.followed, s.peakQuads, s.taken,
+				s.withoutSnapshot, s.unfit, s.grown);
+		}
 
 		CensusState& Census()
 		{
@@ -59,10 +69,13 @@ namespace DCLF::Features::ParticleShader
 				for (const void* child : node->children)
 					if (child)
 						now.insert(child);
+			std::uint64_t attached = 0, detached = 0;
 			for (const void* child : now)
-				census.attaches += census.children.contains(child) ? 0u : 1u;
+				attached += census.children.contains(child) ? 0u : 1u;
 			for (const void* child : census.children)
-				census.detaches += now.contains(child) ? 0u : 1u;
+				detached += now.contains(child) ? 0u : 1u;
+			census.attaches += attached;
+			census.detaches += detached;
 			census.children = std::move(now);
 			census.peakChildren = std::max<std::uint64_t>(census.peakChildren, census.children.size());
 			census.geometries.clear();
@@ -73,13 +86,14 @@ namespace DCLF::Features::ParticleShader
 				const auto state = a_context.TrackedStateOf(child);
 				const std::uint8_t verdict = state.tracked ? state.reason : 0xFF;
 				census.geometries[child] = verdict;
-				if (census.logged < kMaxLogged) {
-					++census.logged;
+				if (census.logged.size() < kMaxLogged && census.logged.insert(child).second) {
 					logger::info("[DCLF] particle shader census: geometry {:x} under the root, vertices {}, palette units {}, {}",
 						reinterpret_cast<std::uintptr_t>(child), geometry->vertexCount, geometry->particles.capacity,
 						state.tracked ? fmt::format("tracked, verdict {}", verdict < kIneligibleNames.size() ? kIneligibleNames[verdict] : "?") : std::string("untracked"));
 				}
 			}
+			if (attached || detached)
+				LogCounts(census, attached, detached);
 		}
 
 		void Lines(std::uint32_t a_frame)
