@@ -32,18 +32,19 @@ namespace DCLF::Extensions
 	/** @brief Main thread, after InstallFeatures. Passed to RenderGraphRuntime::ConfigureFrame before the runtime initializes. */
 	const FrameOrders& ScheduledFrameOrders();
 
-	/** @brief A registered frame-value pool, with its name owned. */
-	struct FrameValuePoolEntry
+	/** @brief A registered frame row set, with its name owned. */
+	struct FrameRowSetEntry
 	{
 		std::string name;
 		std::uint32_t stride = 0;
-		bool deviceAddress = false;
-		bool unorderedAccess = false;
 		bool perRender = false;
-		decltype(Api::FrameValuePool::frameStart) frameStart = nullptr;
-		decltype(Api::FrameValuePool::kick) kick = nullptr;
-		decltype(Api::FrameValuePool::sample) sample = nullptr;
-		decltype(Api::FrameValuePool::send) send = nullptr;
+		bool gpuWritten = false;
+		decltype(Api::FrameRowSet::frameStart) frameStart = nullptr;
+		decltype(Api::FrameRowSet::kick) kick = nullptr;
+		decltype(Api::FrameRowSet::sample) sample = nullptr;
+		decltype(Api::FrameRowSet::send) send = nullptr;
+		decltype(Api::FrameRowSet::require) require = nullptr;
+		decltype(Api::FrameRowSet::postRows) postRows = nullptr;
 	};
 	/** @brief A registered payload product. */
 	struct PayloadProductEntry
@@ -177,7 +178,7 @@ namespace DCLF::Extensions
 	};
 
 	// Any thread, after InstallFeatures. Registrations in order, where an index is the extension's id.
-	std::span<const FrameValuePoolEntry> RegisteredPools();
+	std::span<const FrameRowSetEntry> RegisteredRowSets();
 	std::span<const PayloadProductEntry> RegisteredProducts();
 	std::span<const SceneResourcesEntry> RegisteredSceneResources();
 	std::span<const CommitHookEntry> RegisteredCommitHooks();

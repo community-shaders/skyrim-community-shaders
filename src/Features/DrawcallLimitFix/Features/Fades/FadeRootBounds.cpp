@@ -1,10 +1,10 @@
-// Fade root bounds, the "fade-root-bounds" frame-value pool. Each frame the producer reads every listed root node's world bound.
+// Fade root bounds, the "fade-root-bounds" frame row set. Each frame the producer reads every listed root node's world bound.
 // BSFadeNode::OnVisible tests the node's own bound, so FadeStateCS and the CPU stage test and measure a root with these rows.
 // A member's placement row is no substitute: a member the walk does not sample, such as a head part under a helmet, has none.
 
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameValuePools.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
@@ -32,28 +32,25 @@ namespace DCLF::Features::Fades
 			std::shared_ptr<const void> retirement;
 		};
 
-		Api::FrameValuePoolId boundsPool;
-		// Game half.
-		std::uint64_t boundRows = 0;
+		Api::FrameRowSetId boundsPool;
 		std::shared_ptr<const BoundsInput> idleBoundsInput = std::make_shared<BoundsInput>();
 		// Producer only, one at a time in frame order.
 		KeptWholeArray<FadeRootBound> rootBounds;
 		std::vector<std::vector<std::uint32_t>> boundChunkMarks;
 
-		Api::FrameValueInput BoundsKick(const Api::FrameValuePoolKick&)
+		Api::FrameValueInput BoundsKick(const Api::FrameRowSetKick&)
 		{
 			const auto& view = Scene::FrameView::Get();
 			auto tables = view.AcceptedTables();
 			if (!tables)
-				return { idleBoundsInput, boundRows };
+				return { idleBoundsInput };
 			auto input = std::make_shared<BoundsInput>();
-			boundRows = std::max<std::uint64_t>(boundRows, Extensions::RootListOf(*tables).Size());
 			input->tables = std::move(tables);
 			input->retirement = view.InstalledRetirement();
-			return { std::move(input), boundRows };
+			return { std::move(input) };
 		}
 
-		void BoundsSample(Api::FrameValuePoolProducer& a_producer)
+		void BoundsSample(Api::FrameRowSetProducer& a_producer)
 		{
 			const auto* input = a_producer.Input<BoundsInput>();
 			if (!input || !input->tables)
@@ -112,7 +109,7 @@ namespace DCLF::Features::Fades
 					rootBounds.Mark(r);
 		}
 
-		void BoundsSend(Api::FrameValuePoolProducer& a_producer)
+		void BoundsSend(Api::FrameRowSetProducer& a_producer)
 		{
 			a_producer.Send(rootBounds);
 		}
@@ -120,13 +117,15 @@ namespace DCLF::Features::Fades
 
 	void RegisterRootBounds(Api::InstallContext& a_context)
 	{
-		boundsPool = a_context.RegisterFrameValuePool({ .name = "fade-root-bounds", .stride = sizeof(FadeRootBound), .kick = &BoundsKick, .sample = &BoundsSample,
-			.send = &BoundsSend });
+		// A bound per listed root.
+		boundsPool = a_context.RegisterFrameRowSet({ .name = "fade-root-bounds", .stride = sizeof(FadeRootBound), .kick = &BoundsKick, .sample = &BoundsSample,
+			.send = &BoundsSend,
+			.require = [](const Api::FrameRowSetRequirements& a_requirements) -> std::uint64_t { return Extensions::RootListOf(a_requirements.tables).Size(); } });
 	}
 
 	std::uint32_t RootBoundsIndex()
 	{
-		return FrameValues::Get().PoolIndex(boundsPool);
+		return FrameValues::Get().RowSetIndex(boundsPool);
 	}
 
 	const std::vector<FadeRootBound>& ProducerRootBounds()

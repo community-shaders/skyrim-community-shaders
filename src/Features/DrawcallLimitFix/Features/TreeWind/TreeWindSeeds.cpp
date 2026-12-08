@@ -1,11 +1,13 @@
-// Tree wind's seeds: a frame-value pool of the listed trees' nodes as the frame's start had them, two rows per tree slot.
+// Tree wind's seeds: a frame row set of the listed trees' nodes as the frame's start had them, two rows per tree slot.
 // Read on the render thread at frame start, sent by FrameValues' producer, and read by TreeWindCS through the depth commit's frame row.
 
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWind.h"
+#include "Features/DrawcallLimitFix/Features/TreeWind/TreeWindTables.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameValuePools.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/TableFamilies.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
@@ -61,7 +63,7 @@ namespace DCLF::Features::TreeWind
 			a_out.modelAmplitude = a_out.animated ? *reinterpret_cast<const float*>(model + 0xB0) : 0.0f;
 		}
 
-		Api::FrameValuePoolId pool;  // install
+		Api::FrameRowSetId pool;  // install
 
 		struct SeedInput
 		{
@@ -81,7 +83,7 @@ namespace DCLF::Features::TreeWind
 		 * Game half, every ticket's start: the seeds the installed publications asked for (the component's listings: FrameView). The
 		 * trees' write point: the main thread's tree manager and culls write these fields, and none runs now, so the held nodes are read.
 		 */
-		void FrameStart(const Api::FrameValuePoolFrameStart& a_start)
+		void FrameStart(const Api::FrameRowSetFrameStart& a_start)
 		{
 			const Engine::LiveReads::HookScope hook;
 			FrameGlobals::Scope scope(a_start.globals);
@@ -99,17 +101,17 @@ namespace DCLF::Features::TreeWind
 		}
 
 		// Game half, at the sampling kick: every seed read since the last kick, for its sampling job.
-		Api::FrameValueInput Kick(const Api::FrameValuePoolKick&)
+		Api::FrameValueInput Kick(const Api::FrameRowSetKick&)
 		{
 			DCLF_ZONE("CS.DCLF.FV.Kick.TreeSeeds");
 			if (!unsent.empty())
-				return { std::make_shared<const SeedInput>(SeedInput{ std::exchange(unsent, {}), seedRows }), seedRows };
+				return { std::make_shared<const SeedInput>(SeedInput{ std::exchange(unsent, {}), seedRows }) };
 			if (!idle || idle->rows != seedRows)
 				idle = std::make_shared<const SeedInput>(SeedInput{ {}, seedRows });
-			return { idle, seedRows };
+			return { idle };
 		}
 
-		void Sample(Api::FrameValuePoolProducer& a_producer)
+		void Sample(Api::FrameRowSetProducer& a_producer)
 		{
 			a_producer.BeginBuild(seeds);
 			auto& trees = seeds.Mutable();
@@ -132,7 +134,7 @@ namespace DCLF::Features::TreeWind
 			a_producer.NoteSeeded(seeded);
 		}
 
-		void Send(Api::FrameValuePoolProducer& a_producer)
+		void Send(Api::FrameRowSetProducer& a_producer)
 		{
 			a_producer.Send(seeds);
 		}
@@ -140,12 +142,16 @@ namespace DCLF::Features::TreeWind
 
 	void RegisterSeeds(Api::InstallContext& a_context)
 	{
-		pool = a_context.RegisterFrameValuePool({ .name = "tree-seeds", .stride = sizeof(TreeStatic), .frameStart = &FrameStart, .kick = &Kick, .sample = &Sample,
-			.send = &Send });
+		// Two seed rows per tree: a seed's row is 2 * tree + odd.
+		pool = a_context.RegisterFrameRowSet({ .name = "tree-seeds", .stride = sizeof(TreeStatic), .frameStart = &FrameStart, .kick = &Kick, .sample = &Sample,
+			.send = &Send,
+			.require = [](const Api::FrameRowSetRequirements& a_requirements) -> std::uint64_t {
+				return 2ull * Extensions::TableFamilyRows(a_requirements.tables.families, TreeFamilyId());
+			} });
 	}
 
 	std::uint32_t SeedsIndex()
 	{
-		return Extensions::FrameValuePoolIndex(pool);
+		return Extensions::FrameRowSetIndex(pool);
 	}
 }

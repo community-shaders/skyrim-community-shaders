@@ -73,7 +73,7 @@ namespace DCLF::Draws
 			const std::span<const org::UavView> noViews{};
 			(void)a_builder.UnorderedAccess(*resources->sequences, noViews);
 			TextureTransformsBindings bindings;
-			FrameValues::Get().DeclarePoolWrite(a_builder, ::DCLF::Features::TextureTransforms::CopyPool(), FrameValues::kReadPools, bindings.copy);
+			FrameValues::Get().DeclareRowSetWrite(a_builder, ::DCLF::Features::TextureTransforms::CopyPool(), FrameValues::kReadRowSets, bindings.copy);
 			DeclarePayloadReads(a_builder);
 			return bindings;
 		}
@@ -150,7 +150,7 @@ namespace DCLF::Features::TextureTransforms
 
 	void RegisterPass(Api::InstallContext& a_context)
 	{
-		// The depth latch's stage word names the pool's rows. 0 means no producer this frame, and the shader writes nothing.
+		// The depth latch's stage word names the row set's rows. 0 means no producer this frame, and the shader writes nothing.
 		a_context.RegisterPass({ .key = "texture-transforms.apply", .passName = "cs.dclf.z.texture-transforms", .make = &MakePass, .setup = &Setup,
 			.latchWord = &RowsIndex, .animatedRows = &AnimatedRowsAddress, .cpuPipeline = true });
 	}

@@ -8,7 +8,7 @@
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
 
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameValuePools.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
@@ -70,7 +70,7 @@ namespace DCLF::Draws
 	{
 	public:
 		PixelRowsPass(std::shared_ptr<Resources> a_resources, std::shared_ptr<const ComputeProgram> a_program, RenderGraphRuntime::Segment a_segment,
-			Api::FrameValuePoolId a_pool, const GraphConditions& a_conditions) :
+			Api::FrameRowSetId a_pool, const GraphConditions& a_conditions) :
 			resources(std::move(a_resources)), program(std::move(a_program)), segment(a_segment), pool(a_pool),
 			outerBarriers(!a_conditions.cpuPipeline) {}
 
@@ -82,7 +82,7 @@ namespace DCLF::Draws
 			(void)a_builder.ShaderResource(resources->frameConstants, noReads);
 			(void)a_builder.UnorderedAccess(*resources->sequences, noViews);
 			PixelRowsBindings bindings;
-			FrameValues::Get().DeclarePoolWrite(a_builder, pool, FrameValues::kReadPlacements | FrameValues::kReadShading | FrameValues::kReadPools, bindings.rows);
+			FrameValues::Get().DeclareRowSetWrite(a_builder, pool, FrameValues::kReadPlacements | FrameValues::kReadShading | FrameValues::kReadRowSets, bindings.rows);
 			return bindings;
 		}
 
@@ -131,7 +131,7 @@ namespace DCLF::Draws
 		std::shared_ptr<Resources> resources;
 		std::shared_ptr<const ComputeProgram> program;
 		RenderGraphRuntime::Segment segment;
-		Api::FrameValuePoolId pool;
+		Api::FrameRowSetId pool;
 		bool outerBarriers = true;  // fixed at graph build
 	};
 }
@@ -140,31 +140,30 @@ namespace DCLF::Features::Fades
 {
 	namespace
 	{
-		Api::FrameValuePoolId pixelRowsPool;
+		Api::FrameRowSetId pixelRowsPool;
 		std::uint32_t kickedRows = 0;  // render thread
 
 		// Nothing is sampled or sent, because only the GPU writes these rows.
-		Api::FrameValueInput PixelRowsKick(const Api::FrameValuePoolKick& a_kick)
+		Api::FrameValueInput PixelRowsKick(const Api::FrameRowSetKick& a_kick)
 		{
 			DCLF_ZONE("CS.DCLF.FV.Kick.PixelRows");
 			kickedRows = static_cast<std::uint32_t>(a_kick.objectSlots);
-			return { nullptr, a_kick.objectSlots };
+			return {};
 		}
-		void PixelRowsSample(Api::FrameValuePoolProducer&) {}
-		void PixelRowsSend(Api::FrameValuePoolProducer&) {}
 
 		void SelectPixelRowsBinding(Api::FrameBindingSelect& a_select)
 		{
 			if (a_select.renderThread)
-				a_select.index = FrameValues::Get().PoolIndex(pixelRowsPool);
+				a_select.index = FrameValues::Get().RowSetIndex(pixelRowsPool);
 		}
 
 		Api::FrameRows PixelFrameRows()
 		{
 			const auto& values = FrameValues::Get();
-			const std::uint64_t address = values.PoolAddress(pixelRowsPool);
-			const RenderGraph::BufferRef ref = values.PoolRef(pixelRowsPool);
-			return { address, ref, ref ? kickedRows : 0u };
+			const std::uint64_t address = values.RowSetAddress(pixelRowsPool);
+			const RenderGraph::BufferRef ref = values.RowSetRef(pixelRowsPool);
+			// The version holds at least the object slots the frame's tables have, which the rows the kick saw may pass.
+			return { address, ref, ref ? static_cast<std::uint32_t>(std::min<std::uint64_t>(kickedRows, values.RowSetRows(pixelRowsPool))) : 0u };
 		}
 
 		const SetupPrograms::Compute kPixelRowsProgram{ "DCLF object rows",
@@ -183,12 +182,11 @@ namespace DCLF::Features::Fades
 
 	void RegisterPixelRows(Api::InstallContext& a_context)
 	{
-		pixelRowsPool = a_context.RegisterFrameValuePool({ .name = "pixel-rows", .stride = Draws::kPixelObjectRowBytes, .deviceAddress = true,
-			.unorderedAccess = true,  // without it, a buffer view ref's UAV is a null view on D3D12
+		pixelRowsPool = a_context.RegisterFrameRowSet({ .name = "pixel-rows", .stride = Draws::kPixelObjectRowBytes,
 			.perRender = true,        // the render's object rows, read on the render thread
+			.gpuWritten = true,
 			.kick = &PixelRowsKick,
-			.sample = &PixelRowsSample,
-			.send = &PixelRowsSend });
+			.require = [](const Api::FrameRowSetRequirements& a_requirements) -> std::uint64_t { return a_requirements.objectRows; } });
 		a_context.RegisterFrameBinding({ .name = "object rows SRV", .textureRegister = kPixelObjectsRegister, .select = &SelectPixelRowsBinding });
 		a_context.RegisterPass({ .key = "fades.pixel-rows", .passName = "cs.dclf.z.pixel-rows", .make = &MakePixelRows, .setup = &PixelRowsSetup,
 			.frameRows = &PixelFrameRows, .cpuPipeline = true });

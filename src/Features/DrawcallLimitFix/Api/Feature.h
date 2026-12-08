@@ -47,7 +47,7 @@ namespace DCLF::Api
 	class InstallContext
 	{
 	public:
-		virtual FrameValuePoolId RegisterFrameValuePool(const FrameValuePool& a_pool) = 0;
+		virtual FrameRowSetId RegisterFrameRowSet(const FrameRowSet& a_pool) = 0;
 		/** @brief Registers a pass that the frame schedule in Schedule/Frame.cpp names by key. */
 		virtual void RegisterPass(const PassDef& a_pass) = 0;
 		/** @brief Finds a schedule trigger that the feature's hook marks active around its DCLF work. */

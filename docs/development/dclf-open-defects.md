@@ -396,6 +396,17 @@ that frame's inputs wake, published during its render and adopted at the next `R
 load, objects the engine's cull first reaches after the hold take 3 to 10 steps. Adopting mid-frame would break the frame
 revision, so this stays. `[DCLF] admission latency` (`CS_DCLF_STATS`) measures it per object.
 
+### Frame row sets wait for a revision to grow
+
+A frame row set's buffer is a scene set registration (`plans/fvgrowth.md`), so rows past the frame's version wait for the
+revision whose set holds them, usually the next. Meanwhile:
+-   a shading field that names such a row (seams' quads, water and skin materials) keeps its earlier value (`HoldFields`);
+-   texture transforms whose list outgrew the version patch nothing, so their draws read the installed rows for one or two
+    frames.
+
+Never an out-of-bounds read. The frame values line counts both ("held back past the versions"); they are non-zero only while a
+set grows. Accepted: the alternative is copying each frame's rows into a bigger private buffer, which is what was removed.
+
 ### A root seen again is drawn for one frame with its old fade
 
 **What.** The engine updates a fade root only when its cull reaches it (`BSFadeNode::OnVisible`). A root seen again after
@@ -435,7 +446,7 @@ and every one was named by an event for the next frame. Capture parity counts th
 keeps the render thread out of the shading.
 
 **What would remove it.** Sampling the named slots again just before the colour epoch, on the pool, into the frame's shading
-backing. That puts a pool job back on the colour epoch's critical path.
+version. That puts a pool job back on the colour epoch's critical path.
 
 ### Tree LOD instances the engine leaves hidden after `allVisible`
 

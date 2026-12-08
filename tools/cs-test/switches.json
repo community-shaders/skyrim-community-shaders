@@ -681,16 +681,6 @@
 			"description": "1: the engine objects' last releases on DCLF's threads (the scene lane, the pool) counted and named by class (NiRefObject::DeleteThis patched)"
 		},
 		{
-			"name": "CS_DCLF_SCENE_COPIES",
-			"key": "",
-			"type": "string",
-			"default": "",
-			"choices": [],
-			"kind": "feature",
-			"family": "dclf",
-			"description": "the copies a frame's scene values keep per pool class (FrameValues' rows; default 3, 2 to the frames in flight): a frame's producer reuses the copy the oldest in-flight frame bound, its uploads waiting on the GPU for that frame"
-		},
-		{
 			"name": "CS_DCLF_SHADER_DEBUG",
 			"key": "",
 			"type": "string",

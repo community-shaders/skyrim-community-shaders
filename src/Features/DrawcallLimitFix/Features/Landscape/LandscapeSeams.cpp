@@ -4,7 +4,7 @@
 #include "EngineFixes/LandscapeSeamsFix.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameValuePools.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadingFields.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
@@ -380,7 +380,7 @@ namespace DCLF::Features::Landscape
 
 	namespace
 	{
-		Api::FrameValuePoolId quadPool;  // install
+		Api::FrameRowSetId quadPool;  // install
 
 		struct QuadTableInput
 		{
@@ -393,17 +393,21 @@ namespace DCLF::Features::Landscape
 		KeptWholeArray<QuadData> producedQuads;
 
 		// Game half, at the sampling kick, after this frame's capture: every row made since the last kick.
-		Api::FrameValueInput KickQuads(const Api::FrameValuePoolKick&)
+		// Game half: the quad rows made so far, posted to the revisions on the render thread. The table only grows.
+		std::atomic<std::uint32_t> quadRows{ 0 };
+
+		Api::FrameValueInput KickQuads(const Api::FrameRowSetKick&)
 		{
 			const auto count = static_cast<std::uint32_t>(table.rows.size());
+			quadRows.store(count, std::memory_order_release);
 			if (!table.unsent.empty())
-				return { std::make_shared<const QuadTableInput>(QuadTableInput{ std::exchange(table.unsent, {}), count }), count };
+				return { std::make_shared<const QuadTableInput>(QuadTableInput{ std::exchange(table.unsent, {}), count }) };
 			if (!idleTable || idleTable->count != count)
 				idleTable = std::make_shared<const QuadTableInput>(QuadTableInput{ {}, count });
-			return { idleTable, count };
+			return { idleTable };
 		}
 
-		void SampleQuads(Api::FrameValuePoolProducer& a_producer)
+		void SampleQuads(Api::FrameRowSetProducer& a_producer)
 		{
 			a_producer.BeginBuild(producedQuads);
 			auto& rows = producedQuads.Mutable();
@@ -423,7 +427,7 @@ namespace DCLF::Features::Landscape
 				}
 		}
 
-		void SendQuads(Api::FrameValuePoolProducer& a_producer)
+		void SendQuads(Api::FrameRowSetProducer& a_producer)
 		{
 			a_producer.Send(producedQuads);
 		}
@@ -431,15 +435,19 @@ namespace DCLF::Features::Landscape
 		void SelectQuadTable(Api::FrameBindingSelect& a_select)
 		{
 			if (a_select.renderThread)
-				a_select.index = FrameValues::Get().PoolIndex(quadPool);
+				a_select.index = FrameValues::Get().RowSetIndex(quadPool);
 		}
 	}
 
 	void InstallSeams(Api::InstallContext& a_context)
 	{
-		quadPool = a_context.RegisterFrameValuePool(
-			{ .name = "landscape-seam-quads", .stride = sizeof(QuadData), .kick = &KickQuads, .sample = &SampleQuads, .send = &SendQuads });
+		quadPool = a_context.RegisterFrameRowSet(
+			{ .name = "landscape-seam-quads", .stride = sizeof(QuadData), .kick = &KickQuads, .sample = &SampleQuads, .send = &SendQuads,
+				.require = [](const Api::FrameRowSetRequirements& a_requirements) -> std::uint64_t { return a_requirements.posted; },
+				.postRows = [] { return quadRows.load(std::memory_order_acquire); } });
 		a_context.RegisterFrameBinding({ .name = "landscape seam quads SRV", .textureRegister = kSeamQuadsRegister, .select = &SelectQuadTable });
-		a_context.RegisterShadingField({ .name = "landscape seams", .field = Api::ShadingRowField::LandscapeSeams, .capture = &CaptureSeams });
+		// Word kDataSlot names the quad row.
+		a_context.RegisterShadingField(
+			{ .name = "landscape seams", .field = Api::ShadingRowField::LandscapeSeams, .capture = &CaptureSeams, .rowsOf = quadPool, .rowWord = static_cast<std::uint32_t>(kDataSlot) });
 	}
 }

@@ -715,7 +715,6 @@ namespace DCLF
 	{
 		// Queue the frame signal before the present. EndFrame runs after the present and would ride the next frame's command list.
 		Direct::QueueFrameSignal();
-		FrameValues::Get().WaitSignalSubmitted();
 		// Native checks at the update's end, on the game side.
 		if (!RenderGraph::Engine::Native::Active())
 			LatePoses::CheckAtPresent();

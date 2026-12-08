@@ -3,6 +3,7 @@
 // Shading fields: a shading row field whose value belongs to an owner, such as an actor, rather than to the object's property.
 // It is captured once per owner at the frame's start and copied to the owner's members. Every other slot's field is zero.
 
+#include "Features/DrawcallLimitFix/Api/FrameValues.h"
 #include "Features/DrawcallLimitFix/Api/ObjectContributors.h"
 
 #include <array>
@@ -23,7 +24,7 @@ namespace DCLF::Api
 		SkinPerGeometry,  // Advanced Skin's SkinPerGeometry (PS b7), a float4
 		LandscapeSeams,   // per-quad weight, data and borrowed layer descriptors stored as index + 1, zero when inactive
 		SkinMaterial,     // Advanced Skin's material table row (a uint), zero for the disabled profile
-		WaterMaterial,    // the water material pool's row (a uint), zero for none (Features/Water/Scene)
+		WaterMaterial,    // the water material row set's row (a uint), zero for none (Features/Water/Scene)
 		Count,
 	};
 
@@ -70,6 +71,8 @@ namespace DCLF::Api
 	 * - members: None means the capture tracks geometry itself and clears its own retired slots.
 	 * - membership: render thread at the frame's start, once per publication with changes, in publication order.
 	 * - capture: render thread at the frame's start. A value stays until the next put, or until the slot leaves the class.
+	 * - rowsOf: the row set whose row the value names, as a uint in float rowWord of the value. The GPU does not check that row, so
+	 *   a value waits, and the slot keeps its earlier value, until the frame's version of the row set holds the row.
 	 */
 	struct ShadingFieldContribution
 	{
@@ -78,5 +81,7 @@ namespace DCLF::Api
 		EntryClass members = EntryClass::None;
 		void (*membership)(const ShadingFieldMembership& a_membership) = nullptr;
 		void (*capture)(ShadingFieldCapture& a_capture) = nullptr;
+		FrameRowSetId rowsOf;
+		std::uint32_t rowWord = 0;
 	};
 }

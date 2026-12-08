@@ -8,6 +8,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
 
@@ -87,7 +88,7 @@ namespace DCLF
 			       a_next.shadowCandidates == a_previous.shadowCandidates && a_next.occlusionLayouts == a_previous.occlusionLayouts &&
 			       a_next.shadowPlacements == a_previous.shadowPlacements && a_next.shadowActiveViews == a_previous.shadowActiveViews && a_next.mainKnown == a_previous.mainKnown && a_next.viewport == a_previous.viewport &&
 			       a_next.blockSizes == a_previous.blockSizes &&
-			       a_next.resourceInputs == a_previous.resourceInputs &&
+			       a_next.resourceInputs == a_previous.resourceInputs && a_next.poolRows == a_previous.poolRows &&
 			       a_next.shadowSlots == a_previous.shadowSlots && a_next.asyncEpochs == a_previous.asyncEpochs && a_next.cpuPipeline == a_previous.cpuPipeline &&
 			       a_next.build == a_previous.build && a_next.frameVersionsSerial == a_previous.frameVersionsSerial &&
 			       !a_next.uploads.owner_before(a_previous.uploads) && !a_previous.uploads.owner_before(a_next.uploads);
@@ -172,6 +173,7 @@ namespace DCLF
 				target ? (view.resources ? view.resources->height : 0u) : next.viewport[kColourShape].height, DepthRangeOf(slot.view) };
 		}
 		Extensions::PostSceneResourceInputs(next.resourceInputs);
+		Extensions::PostFrameRowSetRows(next.poolRows);
 		next.frameVersions = std::move(frameVersions.versions);
 		next.frameVersionsSerial = frameVersions.serial;
 		const auto& previous = postedInputs;

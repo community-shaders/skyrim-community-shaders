@@ -51,7 +51,7 @@ namespace DCLF::Draws
 			bindings.clocks = a_builder.UnorderedAccess(*scene->treeClocks).View();
 			for (std::uint32_t h = 0; h < 2; ++h)
 				bindings.wind[h] = a_builder.UnorderedAccess(*scene->treeWindRows[h]).View();
-			FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPools);
+			FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadRowSets);
 			return bindings;
 		}
 

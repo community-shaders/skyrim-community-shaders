@@ -1009,19 +1009,34 @@ take the parts by value.
 ### FrameValues
 
 FrameValues(N) are the values a frame's draws need to be its own (`Core/Gpu/FrameValues.h`): the placements, palettes and shading,
-made on the pool while the frame runs, uploaded on the dedicated upload queue into pooled backings, and waited for by the GPU. The
-scene tables hold none of them.
+made on the pool while the frame runs, and waited for by the GPU. The scene tables hold none of them, but the buffers that hold them
+are the scene set's.
 
--   **Pools.** Three built-in row sets (`kBuiltInPools`: placements, `BindlessPlacement`, 160 B; palettes, `float4` rows; shading,
-    `BindlessShading`, 96 B), then one pool per feature registration (`Api::FrameValuePool`: texture transforms, tree seeds,
-    Features/Fades' seeds last). `FrameValues::Kick` leases the frame's backings on the render thread; the producer catches each up
-    from its journal on the pool, without a GPU wait; `FrameValues::EndFrame` binds them.
+-   **Row sets.** Three built-in row sets (`kBuiltInPools`: placements, `BindlessPlacement`, 160 B; palettes, `float4` rows; shading,
+    `BindlessShading`, 96 B; placements and palettes each with a late twin), then one row set per feature registration
+    (`Api::FrameRowSet`: texture transforms, tree seeds, Features/Fades' seeds and others). Each is a buffer of the scene's set,
+    sized on the snapshot builder (`RequireSceneTables`; a registered row set's `require`, which reads the tables or the count its
+    `postRows` posted with the revision's inputs). A frame has one version of each, the adopted set's, written in place.
+-   **The scatter.** The upload job gathers what each version lacks (its journal since the version's confirmed epoch, all of it
+    for a new version) into a `FrameArena` region: a chunk table, then the rows. `FrameValuesScatterCS` copies them in, first in the
+    shadow and main depth schedules. Its header (the chunk count, the staging and one `BufferRef` per target) is found through a
+    16-byte per-run latch, which `LatchScatter` writes just before the first submitting commit after `Kick`, so every other run reads
+    zero and copies nothing. An upload's epochs are confirmed only when the next `Kick` sees its header taken by a submit; a frame
+    that no epoch scattered is sent again.
+-   **Growth.** Rows past a version's size wait for the revision that holds them; nothing is copied to a bigger buffer by
+    FrameValues. A shading field whose value names another row set's row (`ShadingFieldContribution::rowsOf`, `rowWord`) keeps its
+    earlier bytes while the frame's version lacks that row (`HoldFields`), so a draw never reads past a version. The frame values
+    report counts both ("held back past the versions").
+-   **GPU-written row sets** (`gpuWritten`: Fades' pixel rows, texture transforms' animated material rows) have no sample or send;
+    their pass declares the write (`FrameValues::DeclareRowSetWrite`) and rewrites every row it reads each frame.
 -   **The producer** applies the publication log's placement plans in order onto its kept set, samples movers and roots whose keys
     moved this frame or the last, a skin's palette after the engine's palette update (`FUN_140e4ff90`, per skin), and the slots
     named for shading; it settles a written slot by sampling again until its transforms agree.
--   **The GPU waits, the render thread never does.** The producer signals the host's frame-wait timeline to the frame's sequence
-    number after its uploads, always, also after a failure; every batch of the frame waits for it
-    (`GraphHost::SetFrameWaitValue`). A late producer costs GPU idle, never render-thread time.
+-   **The GPU waits, the render thread never does.** The upload job signals the host's frame-wait timeline to the frame's sequence
+    number from the CPU when its staging is written (`Timeline::HostSignal`), always, also after a failure. Only the scatter
+    declares the late-bound frame-wait buffer (`FrameValues::FrameWaitBuffer`, `GraphHost::Desc::scopedFrameWait`), so only its
+    batches wait; every reader follows the scatter through the access ledger, because it declares the buffers the scatter writes.
+    A late producer costs GPU idle, never render-thread time.
 -   **What the render thread samples itself** at `Kick`: the fade nodes' seeds (before the frame's culls update the nodes,
     [Fades on the GPU](#fades-on-the-gpu)), the tree seeds (the near-list test reads a cull result, `TreeStaticOfNode`), the
     claimed first-person rows and palettes (before `Main::Draw` moves the skeleton into its root's space,
@@ -1033,10 +1048,10 @@ scene tables hold none of them.
     roots for that sign: a node's world scale far below its parent's. At the next frame's start the search becomes a plain-data
     plan: a scale about each hidden node's world position (its hidden world scale over its world scale then), and the skin bones
     and rigid geometry under it. The frame's own producer applies it to the
-    rows it sampled and sends a second placement and palette backing, with the plan's rows spliced into the frame's runs (copies
-    of one batch must not overlap). The next build marks those rows changed, so the journal stays true for every backing. At the
-    depth commit, if every planned node is hidden now, `UseLatePoses` points the epochs from there at the second backings; the
-    shadow epoch keeps the first. No second producer, no extra signal and no wait. A hide shows one frame late; a hide that ends
+    rows it sampled and sends them to the placements' and palettes' late twins (set buffers that always exist), with the plan's
+    rows spliced into the frame's runs (copies of one batch must not overlap). The next build marks those rows changed, so the
+    journal stays true for both. At the depth commit, if every planned node is hidden now, `UseLatePoses` points the epochs from
+    there at the late twins; the shadow epoch keeps the plain rows. No second producer, no extra signal and no wait. A hide shows one frame late; a hide that ends
     does not. It stands in for an API that sets view masks on geometry.
 
 ### Texture transforms and frame variables
@@ -1046,33 +1061,33 @@ A material's `TexcoordOffset` (offset and scale) is not its record's: the record
 -   The feature's payload product (`Api::PayloadProduct`) lists, at the main build's `Finish`, every packed material row that
     carries one (`TextureTransformList`: the material, the row's byte offset, the component mask). The payload carries the list,
     and adoption installs it with the feature.
--   Each frame the feature's frame-value pool reads every entry's current buffer (`textureTransformBuffer`, the one the frame's
+-   Each frame the feature's frame row set reads every entry's current buffer (`textureTransformBuffer`, the one the frame's
     shaders read) under a lease, sending only the rows that moved, and its pass `texture-transforms.apply`
     (`cs.dclf.z.texture-transforms`, `TextureTransformsCS`), first in the Z-prepass epoch before anything of the frame draws,
     stores them into **the frame's copy** of the rows; the installed payload's material rows are never written (immutable
-    versions the frames in flight share). The pool's descriptor reaches the shader through the depth segment's
+    versions the frames in flight share). The row set's descriptor reaches the shader through the depth segment's
     `BuildDrawsLatch::stageWord` (the pass's `latchWord`).
 -   **Animated rows.** The main build gives every material row a frame patch may write (`MainRows::AnimatedRows::Animated`:
     `TexcoordOffset` or a declared frame variable placed) a dense index, `MaterialRowHeader::animatedRow` (header word 0; `~0u`
     none), at `Finish` (`AssignAnimatedRows`, over the rows the build wrote, in slot order): a row keeps its index while it stays
     animated, a freed index is the lowest one taken next, and the count is the highest held plus one. The list carries the
-    version's rows (`TextureTransformList::animatedSlots`), and the pool sends them after the entries (header `mask`: their count).
-    The feature's second pool, `animated-material-rows` (`kMaterialRowBytes` a row, `deviceAddress`, nothing sampled or sent),
-    gives each frame a backing of that many rows; its address is every main-rows latch's `animatedRows` (`PayloadLatch`, from
+    version's rows (`TextureTransformList::animatedSlots`), and the row set sends them after the entries (header `mask`: their count).
+    The feature's second row set, `animated-material-rows` (`kMaterialRowBytes` a row, GPU-written), holds that many rows once
+    the set grows for a new list (`postRows`; until then the list does not fit and the frame patches nothing); its address is every main-rows latch's `animatedRows` (`PayloadLatch`, from
     the pass's `Api::PassDef::animatedRows`; 0 without a producer or program, and in the shadow views' latches). The pass's
     first dispatch copies each animated row whole from the installed rows into the copy; after a barrier, its second stores
     the entries into their rows' copies. BuildDraws' `MaterialRowAddress` reads the installed row's `animatedRow` and points
     the draw (VS and PS b1) at `animatedRows + animatedRow * 1024` when it has one. Every animated row is copied and every
-    entry stored every frame, so the copy is the frame's whatever backing the pool handed it.
--   **Frame variables.** The same list, pool and pass carry a port's declared frame variables (`MaterialPortContribution::frameVariables`,
+    entry stored every frame, so the copy is the frame's own, written in place in the set's version.
+-   **Frame variables.** The same list, row set and pass carry a port's declared frame variables (`MaterialPortContribution::frameVariables`,
     `Api::MaterialFrameVariable`: the Effect port's `FalloffData` and `BaseColor`, which the effect controllers move every frame).
     The main build records where a row placed each (`MainRows::MaterialState::frameVariables`, `PlaceFrameVariables`); the list
     holds an entry per placed variable with its port's read for the row's pass (a source float, optionally times a scale float),
-    and the pool reads it from the live material.
+    and the row set reads it from the live material.
 
 ### Pooled versions and the retirement clock
 
-The payload's versions, the frame values' row sets and the scene set's growth all lease their backings from ORGModuleServices
+The payload's versions and the scene set's growth (the frame values' row sets among them) lease their backings from ORGModuleServices
 `BackingPool`s, tied to DCLF by `Core/Gpu/PooledBackings.{h,cpp}`. All of DCLF's growable buffers are pooled versions; the
 snapshot is the only source of them (no rings, no duplicate copies).
 
@@ -1080,33 +1095,19 @@ snapshot is the only source of them (no rings, no duplicate copies).
     completed-frame callback: the exact GPU completion of each host frame, not a frames-in-flight window. A frame binds what it
     read after its last submission (`SubmittedRetirementPoint()`); `BackingLease::Bind` keeps the latest point.
 -   **Reuse.** A backing is reused once the clock has reached its bound point and no lease holds it. The acquirer prefers the free
-    backing whose contents are nearest what it needs, so a catch-up is about one publication's delta. The other pools have no cap
+    backing whose contents are nearest what it needs, so a catch-up is about one publication's delta. Most pools have no cap
     and keep one warm spare per game frame in flight, less one (`PooledBackings::PerFrameSpares`). The trim floor counts free
     spares: older spares rotate in, and narrowing it to the leased and newest free would make every catch-up a whole re-send.
 -   **The payload's pools** keep at most `kGameFramesInFlight + 2` backings a class, without `reuseBound`: a build that finds
     none free suspends until the clock frees one (no frame waits for it; the newest ready snapshot keeps drawing).
--   **Scene copies.** FrameValues' pools keep a fixed number of copies a class (`CS_DCLF_SCENE_COPIES`, default 3;
-    `PooledBackings::SceneCopies`): `BackingPool::Config::maxPerClass` with `reuseBound`. At the cap a frame's producer takes the copy
-    the oldest in-flight frame bound (`AcquireInfo::writeAfter`), its descriptor known at `Kick` as before, and its uploads wait for
-    that frame on the GPU (`IUploadService::QueueStreamingWait`, the GPU point `BindFrameLeases` noted for the bound point): no
-    thread waits, and the frame's draws already wait for its values (the frame-wait timeline), so fewer copies bound how far the CPU
-    runs ahead instead of costing a copy of every row per frame in flight.
--   **Sealed points.** A producer whose signal later work of the same frame waits for may only wait for work the last present sent
-    on to the device: `SealedGpuPoint()`, the graph host's `SealedPoint` (taken after each present, `RenderGraphRuntime::SealPresented`)
+-   **Sealed points.** Work whose signal later work of the same frame waits for may only wait for work the last present sent on
+    to the device: `SealedGpuPoint()`, the graph host's `SealedPoint` (taken after each present, `RenderGraphRuntime::SealPresented`)
     and the CPU frames signalled before it. `SubmittedGpuPoint()` taken mid-frame also names the frame's own work, which may sit in
     DXVK's stream until the present: the CPU pipeline's site signals join DXVK's command list, and the GPU-driven epochs reach the
-    queue at DXVK's next flush. On a copy queue shared with the graph's copies the uploader holds such a wait on the CPU, the frame's
-    signal behind it, and `FrameValues::EndFrame` holds the present for that signal: a deadlock (a late producer that waited for
-    "everything submitted" at the depth commit hung so on both pipelines). On the CPU pipeline even a GPU wait cycles, since the depth
-    site's wait for the signal joins the same submission as the shadow site's work. So the frame's producers lease at `Kick`
-    (the late poses' backings too, `SetLatePoses`), when every bound point is from earlier frames. `ReusedCopyPoint` says once
-    when a wait is not sealed, and a shared-queue wait still pending after 0.5 s names each point against the seal.
-    What a frame puts in DXVK's stream must be queued before the present that sends it on: DCLF's `EndFrame` runs from
-    `State::Reset`, after the present, so the CPU pipeline's frame signal and the frame values' signal wait go in
-    `FrameDriver::BeforePresent` (the Present hook, before the frame pace). Queued after it, the frame signal rode the next frame's
-    command list, and that frame's producer, reusing a copy the frame bound, waited for its own frame's work: the first CPU frames
-    after a switch hung so. The uploader meets its waits on its own thread before it submits (`CopyQueueUploadService`), outside the
-    RHI's submission, whose device timeline lock every timeline query takes.
+    queue at DXVK's next flush. What a frame puts in DXVK's stream must be queued before the present that sends it on: DCLF's
+    `EndFrame` runs from `State::Reset`, after the present, so the CPU pipeline's frame signal goes in `FrameDriver::BeforePresent`
+    (the Present hook, before the frame pace). The frame values take no part in this: their signal is a host signal and their
+    upload job neither waits on the GPU nor submits.
 -   **Shrinking.** One policy gives memory back for every growable scene buffer (`PooledBackings::Shrink`, `CS_DCLF_SHRINK`;
     ORGModuleServices `ElasticCapacity.h`): a capacity the scene asked at most a quarter of for 5 s (and 2 asks) goes to its growth
     policy's fresh size for that window's peak, so it is at least half used and grows back only past the peak (no thrash). It
@@ -1115,7 +1116,6 @@ snapshot is the only source of them (no rings, no duplicate copies).
         of its own that does not hold the seal; its contents follow the registration, never a copy of the predecessor;
     -   the payload's parts and the CPU pipeline's sequences (`VersionedBufferBuildInput::shrink`; the window travels in the
         versions): a Replace into a smaller class, the predecessor copied only up to the new version's used bytes;
-    -   FrameValues' pools (`FitCapacity` on the pool's class; a fresh backing is written whole);
     -   the main layout's capacities (`MainLayoutWindows`: the slots' and Z buckets' ranges, refraction, the sequence ranges, the
         decal sub-ranges), so the sequences and sort buffers sized from them follow.
 
@@ -1124,7 +1124,7 @@ snapshot is the only source of them (no rings, no duplicate copies).
     `Coordinator::RecycleRetired`; the payload's pipeline rows and the layout's per-pipeline vectors follow it). Still grow-only:
     object slots (their top is not published), the bone palettes, latch and view layouts (KB), and the readback staging sets.
 -   **Release.** A released backing is destroyed on the graph host's resource cleanup lane (`PooledBackings::Retire`), never on
-    the thread that let it go (the render thread is the frame values' pools' acquirer). GPU resource destruction never runs on the
+    the thread that let it go. GPU resource destruction never runs on the
     render thread.
 -   **The readback staging is not pooled**: it is GPU-to-host and rewritten whole every frame, one host buffer per frame slot for
     each list capacity a sealed set names (`RunReadback::Grow`).

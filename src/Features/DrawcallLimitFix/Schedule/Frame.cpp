@@ -43,6 +43,7 @@ namespace DCLF::Schedule
 		//   The epoch is submitted before the engine copies kPOST_ZPREPASS_COPY, which the first-person colour epoch tests against.
 		// - The visibility events and the fade write-back go last, because ORG starts a graphics batch at the first pass that needs the compute queue.
 		constexpr std::string_view kMainDepth[] = {
+			"core.z.frame-values-scatter",
 			"core.z.latched-copies",
 			"texture-transforms.apply",
 			"fades.pixel-rows",
@@ -111,6 +112,7 @@ namespace DCLF::Schedule
 		// The maps are drawn here, not at the engine's occlusion point after RenderDepth, because Skylighting sets them up before the shadow maps
 		// and nothing reads a map before the Prepass. That saves an epoch per exterior frame.
 		constexpr std::string_view kShadow[] = {
+			"shadows.frame-values-scatter",
 			"shadows.latched-copies",
 			"shadows.index-pool",
 			"shadows.caster-rows",

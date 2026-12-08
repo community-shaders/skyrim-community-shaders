@@ -6,6 +6,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/NamedRefs.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
 #include "RenderGraph/BuildManager.h"
 #include "RenderGraph/Async/Lanes.h"
@@ -748,6 +749,23 @@ namespace DCLF
 	std::shared_ptr<const void> IndirectDraws::AdoptedPublication() const
 	{
 		return impl && impl->adoptedSnapshot ? impl->adoptedSnapshot->publication : nullptr;
+	}
+
+	void IndirectDraws::AdoptedFrameValues(std::span<FrameValueTarget> a_out) const
+	{
+		if (!impl || !impl->scene || !impl->adoptedSet)
+			return;
+		const auto& adopted = *impl->adoptedSet;
+		const auto& scene = *impl->scene;
+		// The built-in row sets, then the registered row sets (FrameValues' buffer order).
+		for (std::size_t b = 0; b < a_out.size(); ++b) {
+			const std::size_t pool = b - scene.frameValues.size();
+			const Versioned* buffer = b < scene.frameValues.size() ? &scene.frameValues[b] : (pool < scene.framePools.size() ? &scene.framePools[pool] : nullptr);
+			if (!buffer || !*buffer || !adopted.UnitsOf(*buffer))
+				continue;
+			const auto& entry = adopted.Of(*buffer);
+			a_out[b] = { RefOf(entry), entry.srvIndex, entry.units, entry.serial, entry.deviceAddress, entry.bytes };
+		}
 	}
 
 	std::shared_ptr<const void> IndirectDraws::PublicationOf(const std::shared_ptr<const void>& a_scene)

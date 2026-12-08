@@ -26,7 +26,7 @@ namespace DCLF::Api
 namespace DCLF::Features::TextureTransforms
 {
 	/**
-	 * @brief One row of the pool's texture transform buffer. Must match TextureTransformsCS.hlsl's TextureTransformRow.
+	 * @brief One row of the row set's texture transform buffer. Must match TextureTransformsCS.hlsl's TextureTransformRow.
 	 * Row 0 is the header with the entry count E and the animated row count A. Entries are rows 1..E, each stored at rowOffset
 	 * into the frame copy where mask bits are set. Animated rows follow, and the pass copies them whole before any entry is stored.
 	 */
@@ -79,12 +79,12 @@ namespace DCLF::Features::TextureTransforms
 	Api::Feature Feature();
 	void RegisterPool(Api::InstallContext& a_context);
 	void InstallList(std::shared_ptr<const void> a_list);
-	/** @brief The pool's backing the current frame reads, 0 before the first frame. Render thread. */
+	/** @brief The row set's backing the current frame reads, 0 before the first frame. Render thread. */
 	std::uint32_t RowsIndex();
 	/** @brief The frame copy of the animated material rows, or none without a producer or the pass's program. Render thread. */
 	Api::FrameRows AnimatedRowsAddress();
 	/** @brief The animated-material-rows pool, which the pass declares written. Any thread after install. */
-	Api::FrameValuePoolId CopyPool();
+	Api::FrameRowSetId CopyPool();
 	/** @brief Records whether the pass's program was made. Without it nothing writes the copy and no draw points at it. */
 	void SetCopyAvailable(bool a_available);
 	void RegisterProduct(Api::InstallContext& a_context);

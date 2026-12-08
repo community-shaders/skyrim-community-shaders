@@ -71,7 +71,7 @@ namespace DCLF::Draws
 				bindings.events = a_builder.UnorderedAccess(*scene.fadeEvents).View();
 				bindings.reported = a_builder.UnorderedAccess(*scene.fadeReported).View();
 			}
-			FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements | FrameValues::kReadPools);
+			FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements | FrameValues::kReadRowSets);
 			return bindings;
 		}
 

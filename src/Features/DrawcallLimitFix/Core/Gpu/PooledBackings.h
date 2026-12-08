@@ -42,12 +42,6 @@ namespace DCLF
 		std::uint32_t PerFrameSpares();
 
 		/**
-		 * @brief How many copies a per-frame pool keeps of a class (CS_DCLF_SCENE_COPIES, default 3, at least 2).
-		 * A producer reuses the copy the oldest in-flight frame bound, and its uploads wait on the GPU.
-		 */
-		std::uint32_t SceneCopies();
-
-		/**
 		 * @brief The shrink policy for every growable scene buffer (CS_DCLF_SHRINK). By default a buffer asked at most a quarter of its
 		 * capacity for 5 s shrinks. Off means grow-only and eager means at once.
 		 */
