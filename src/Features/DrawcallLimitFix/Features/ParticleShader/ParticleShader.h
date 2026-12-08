@@ -44,7 +44,7 @@ namespace DCLF::Features::ParticleShader
 	/** @brief The Particle technique (0-3) a live property selects. Any thread where the property is alive. */
 	std::uint32_t TechniqueBitsOf(const void* a_property);
 
-	/** @brief Whether the feature is on (CS_DCLF_PARTICLE_SHADER=1). Read at install. */
+	/** @brief Whether the feature is on (unless CS_DCLF_PARTICLE_SHADER=0). Read at install. */
 	bool Enabled();
 
 	/** @brief The root the render thread listed last, as a key. Never dereferenced. */

@@ -31,9 +31,10 @@ namespace DCLF::Features::ParticleShader
 
 		void Install(Api::InstallContext& a_context)
 		{
-			const auto on = a_context.RegisterSwitch({ .name = "CS_DCLF_PARTICLE_SHADER", .kind = Api::SwitchKind::Feature,
-				.description = "1: shader effects' particle shader geometry (Detect Life, a fire hit's glow) are DCLF scene objects" });
-			enabled = SwitchValue(on) == "1";
+			const auto on = a_context.RegisterSwitch({ .name = "CS_DCLF_PARTICLE_SHADER", .kind = Api::SwitchKind::Feature, .reduced = Api::SwitchReduced::Zero,
+				.description = "1 (default): shader effects' particle shader geometry (Detect Life, a fire hit's glow) are DCLF scene objects. "
+							   "0: the precipitation family draws them" });
+			enabled = SwitchValue(on) != "0";
 			if (!enabled)
 				return;
 			a_context.RegisterObjectClass({ .objectClass = Api::ObjectClass::ParticleShader, .categoryRoot = &EffectParticleRoot });

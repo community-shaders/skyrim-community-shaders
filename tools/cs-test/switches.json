@@ -494,11 +494,11 @@
 			"name": "CS_DCLF_PARTICLE_SHADER",
 			"key": "",
 			"type": "bool",
-			"default": "0",
+			"default": "",
 			"choices": [],
 			"kind": "feature",
 			"family": "dclf",
-			"description": "1: shader effects' particle shader geometry (Detect Life, a fire hit's glow) are DCLF scene objects"
+			"description": "1 (default): shader effects' particle shader geometry (Detect Life, a fire hit's glow) are DCLF scene objects. 0: the precipitation family draws them"
 		},
 		{
 			"name": "CS_DCLF_EFFECT_RIGID_SKINS",
