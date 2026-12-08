@@ -381,10 +381,38 @@ namespace DCLF::Scene
 			deltas.clear();
 	}
 
+	namespace
+	{
+		// The loading menu is on the UI's menu stack. Written by the menu's open and close events, read from any thread.
+		std::atomic<bool> loadingMenuShown{ false };
+
+		struct LoadingMenuSink final : RE::BSTEventSink<RE::MenuOpenCloseEvent>
+		{
+			RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
+			{
+				if (a_event && a_event->menuName == RE::LoadingMenu::MENU_NAME)
+					loadingMenuShown.store(a_event->opening, std::memory_order_release);
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+	}
+
+	void FrameView::WatchLoadingMenu()
+	{
+		static LoadingMenuSink sink;
+		static bool registered = false;
+		auto* ui = CS_ENGINE_READ(UI, Other, RE::UI::GetSingleton());
+		if (registered || !ui)
+			return;
+		registered = true;
+		ui->AddEventSink<RE::MenuOpenCloseEvent>(&sink);
+		// The main thread, before any load: the one live read, to start from the menu's state.
+		loadingMenuShown.store(ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME), std::memory_order_release);
+	}
+
 	bool FrameView::LoadingMenuOpen()
 	{
-		auto* ui = CS_ENGINE_READ(UI, Other, RE::UI::GetSingleton());
-		return ui && ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
+		return loadingMenuShown.load(std::memory_order_acquire);
 	}
 
 	bool FrameView::LoadingMenuIn(const Snapshot::FrameSnapshot* a_frame)

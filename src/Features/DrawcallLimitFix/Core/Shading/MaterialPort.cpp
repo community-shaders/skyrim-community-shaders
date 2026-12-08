@@ -69,7 +69,32 @@ namespace DCLF::MaterialPort
 			return ::VirtualQuery(a_vtable, &info, sizeof(info)) == sizeof(info) && info.State == MEM_COMMIT && info.Type == MEM_IMAGE;
 		}
 
-		/** @brief Takes one count at +0x8 unless it is zero, as for a material still being built. */
+		/**
+		 * @brief Whether a_material's vtable lies outside every module, which means it was freed. Checked before its count is touched, so
+		 * no count is ever written into freed memory. Each thread remembers its last good vtable, which skips the system call.
+		 */
+		bool Freed(const RE::BSShaderMaterial* a_material)
+		{
+			thread_local const void* t_good = nullptr;
+			const void* vtable = *reinterpret_cast<const void* const*>(a_material);
+			if (vtable == t_good)
+				return false;
+			if (!VtableInImage(vtable))
+				return true;
+			t_good = vtable;
+			return false;
+		}
+
+		/** @brief Logs the first few freed materials. Outside the material database's lock. */
+		void NoteFreed(const RE::BSShaderMaterial* a_material, const void* a_vtable)
+		{
+			if (foreignVtables.fetch_add(1, std::memory_order_relaxed) < 8)
+				logger::error("[DCLF] material capture: material {:p} has vtable {:p} outside any module (freed while a property still named it) on thread {}; "
+							  "no count taken, skipped",
+					static_cast<const void*>(a_material), a_vtable, ::GetCurrentThreadId());
+		}
+
+		/** @brief Takes one count at +0x8 unless it is zero, as for a material still being built. Call only on a material not Freed. */
 		bool TakeCount(RE::BSShaderMaterial* a_material)
 		{
 			auto* count = reinterpret_cast<volatile LONG*>(reinterpret_cast<std::byte*>(a_material) + 0x8);
@@ -88,16 +113,7 @@ namespace DCLF::MaterialPort
 	{
 		if (!a_referenced)
 			return;
-		// A vtable outside every module means the material was freed before its reference was taken. The count taken on the freed
-		// memory is left there, and the capture is skipped, so the scene work keeps whatever it held.
-		const void* vtable = *reinterpret_cast<const void* const*>(a_referenced);
-		if (!VtableInImage(vtable)) {
-			if (foreignVtables.fetch_add(1, std::memory_order_relaxed) < 8)
-				logger::error("[DCLF] material capture: material {:p} has vtable {:p} outside any module (freed before its reference was taken), count {} on thread {}; skipped",
-					static_cast<const void*>(a_referenced), vtable, *reinterpret_cast<const LONG*>(reinterpret_cast<const std::byte*>(a_referenced) + 0x8),
-					::GetCurrentThreadId());
-			return;
-		}
+		// The reference was taken only after the vtable check (TakeMaterial, PushCapture), so the material is alive here.
 		auto held = std::make_unique<HeldSnapshot>();
 		held->reference = a_referenced;
 		held->sequence = SceneCapture::NextSequence();
@@ -118,6 +134,10 @@ namespace DCLF::MaterialPort
 			return;
 		// Take a count only on an owned material. One still being built has count 0 and is captured later by its attach or a request.
 		auto* material = const_cast<RE::BSShaderMaterial*>(a_material);
+		if (Freed(material)) {
+			NoteFreed(material, *reinterpret_cast<const void* const*>(material));
+			return;
+		}
 		if (TakeCount(material))
 			PushHeldCapture(material);
 	}
@@ -126,10 +146,21 @@ namespace DCLF::MaterialPort
 	{
 		static auto* lock = reinterpret_cast<RE::BSSpinLock*>(REL::Offset(Engine::Address::kMaterialDatabaseLock).address());
 		TakenMaterial taken;
-		RE::BSSpinLockGuard guard(*lock);
-		taken.material = a_property.material;
-		if (taken.material && (!a_expected || taken.material == a_expected))
-			taken.referenced = TakeCount(taken.material);
+		const void* vtable = nullptr;
+		{
+			RE::BSSpinLockGuard guard(*lock);
+			taken.material = a_property.material;
+			if (taken.material && (!a_expected || taken.material == a_expected)) {
+				// A freed material is detected before its count is touched, never by writing to it.
+				taken.freed = Freed(taken.material);
+				if (taken.freed)
+					vtable = *reinterpret_cast<const void* const*>(taken.material);
+				else
+					taken.referenced = TakeCount(taken.material);
+			}
+		}
+		if (taken.freed)
+			NoteFreed(taken.material, vtable);
 		return taken;
 	}
 

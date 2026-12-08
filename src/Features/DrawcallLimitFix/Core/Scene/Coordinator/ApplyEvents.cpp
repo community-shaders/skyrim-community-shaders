@@ -590,9 +590,9 @@ namespace DCLF::Scene
 				} else if (event->type == SceneTracker::EventType::Detached) {
 					// Must run before the records go.
 					if (event->detachedRoot && !rootMarks.empty())
-						UnmarkDetached(event->detachedRoot, event->removedNodes);
+						UnmarkDetached(event->detachedRoot, event->removedNodes, event->sequence);
 					if (event->detachedRoot)
-						mirror.Detach(event->detachedRoot, event->removed, event->removedNodes);
+						attachStats.detachKeptNewer += mirror.Detach(event->detachedRoot, event->removed, event->removedNodes, event->sequence);
 				} else if (event->type == SceneTracker::EventType::Stacked) {
 					// Ordered after the attaches pushed before it, such as a LOD gate's incoming blocks.
 					ComponentsStacked(Api::EngineChannelId{ event->stackedChannel },

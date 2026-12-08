@@ -558,9 +558,12 @@ namespace DCLF::Scene
 			registered[c].events.detached({ tables, ComponentState(c), *this, c }, a_key, a_mark);
 	}
 
-	void Coordinator::UnmarkDetached(const void* a_root, std::span<const void* const> a_nodes)
+	void Coordinator::UnmarkDetached(const void* a_root, std::span<const void* const> a_nodes, std::uint64_t a_sequence)
 	{
 		auto leave = [&](const void* a_key) {
+			// A key a capture took after the detach is back in the world and keeps its mark.
+			if (mirror.CapturedAfter(a_key, a_sequence))
+				return;
 			const auto at = rootMarks.find(a_key);
 			if (at == rootMarks.end())
 				return;

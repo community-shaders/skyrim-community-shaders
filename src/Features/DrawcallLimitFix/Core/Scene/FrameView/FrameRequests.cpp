@@ -396,6 +396,7 @@ namespace DCLF::Scene
 						event->type = SceneTracker::EventType::Detached;
 						SceneTracker::CollectGeometry(entry.root.get(), event->removed, &event->removedNodes);
 						event->detachedRoot = root;
+						event->sequence = SceneCapture::NextSequence();
 						tracker.PushCaptured(event);
 					}
 			for (const auto& [root, entry] : currentRoots)
@@ -406,7 +407,7 @@ namespace DCLF::Scene
 						auto* event = new SceneTracker::Event{};
 						event->type = SceneTracker::EventType::Attached;
 						event->captured = std::move(records);
-						tracker.PushCaptured(event);
+						tracker.PushCaptured(event, root);
 					}
 		}
 	}

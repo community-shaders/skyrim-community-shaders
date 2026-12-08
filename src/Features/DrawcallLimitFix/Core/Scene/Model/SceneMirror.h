@@ -47,7 +47,14 @@ namespace DCLF
 		void Apply(const SceneCapture::Records& a_records, Prepared* a_prepared = nullptr);
 		/** @brief Parity only. None should be kept. */
 		std::size_t UnusedRecords() const;
-		void Detach(const void* a_root, std::span<RE::BSGeometry* const> a_geometries, std::span<const void* const> a_nodes);
+		/**
+		 * @brief Erases the records of a detached subtree. a_sequence is the detach's number (NextSequence at its hook), or 0 for an
+		 * unconditional erase. A record a capture took after the detach's hook stays: its object came back into the world, and a held
+		 * detach can arrive after that capture. Returns how many records stayed so.
+		 */
+		std::size_t Detach(const void* a_root, std::span<RE::BSGeometry* const> a_geometries, std::span<const void* const> a_nodes, std::uint64_t a_sequence = 0);
+		/** @brief Whether a capture numbered after a_sequence took a_key's record. False for a_sequence 0. */
+		bool CapturedAfter(const void* a_key, std::uint64_t a_sequence) const;
 		/**
 		 * @brief Drops a record whose object an event names attached out of the world. It left by no detach a hook saw, or its memory now
 		 * holds another object, so it and every record under it go.

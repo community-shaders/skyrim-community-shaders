@@ -109,6 +109,8 @@ void DrawcallLimitFix::DataLoaded()
 	// Patches another plugin rewrote after SWF's install, each logged with its module, kept for the menu.
 	DCLF::SceneWriter::CheckIntegrity();
 	DCLF::DeclaredTargets::InitShadows();
+	// Scene tracking asks whether a load shows from loader threads, which must not read the UI's menu map.
+	DCLF::Scene::FrameView::WatchLoadingMenu();
 }
 
 void DrawcallLimitFix::StartPipelinePrecompile()
