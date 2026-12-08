@@ -20,6 +20,7 @@
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "IconsTabler.h"
+#include "Integrity.h"
 #include "Menu.h"
 #include "Menu/AdvancedSettingsRenderer.h"
 #include "Menu/FeatureListRenderer.h"
@@ -387,22 +388,44 @@ namespace
 		}
 	}
 
+	/** @brief The first INTEGRITY_TOOLTIP_MAX_FILES paths one per line, then how many more there are. */
+	std::string ListPaths(const std::vector<std::string>& paths)
+	{
+		const size_t shown = std::min(paths.size(), Constants::INTEGRITY_TOOLTIP_MAX_FILES);
+		std::string text = paths | std::views::take(shown) | std::views::join_with('\n') | std::ranges::to<std::string>();
+		if (paths.size() > shown)
+			text += "\n" + I18n::GetSingleton()->Format("menu.home.integrity_more_files", { { "count", std::to_string(paths.size() - shown) } }, "and {count} more");
+		return text;
+	}
+
+	/** @brief Needs Attention entry for shaders that differ from the ones this DLL was built with. */
+	void RenderModifiedShadersEntry(const std::vector<std::string>& modifiedShaders)
+	{
+		IconLine(Util::Colors::GetError(), Icons::TI(MenuIcons::kIssues),
+			I18n::GetSingleton()->Format("menu.home.integrity_shaders", { { "count", std::to_string(modifiedShaders.size()) } }, "{count} shader files differ from this version").c_str());
+		std::string tooltip = T("menu.home.integrity_shaders_tooltip",
+			"Another mod overwrites these Community Shaders files, or they were edited. Reinstall Community Shaders or remove the mod that overwrites them.");
+		tooltip += "\n\n" + ListPaths(modifiedShaders);
+		Util::AddTooltip(tooltip.c_str());
+	}
+
 	/**
-	 * @brief Everything that needs a look: feature issues with their details and actions, the settings other features
-	 * constrain, and features waiting on a restart. A compact all-clear when there is none.
+	 * @brief Everything that needs a look: feature issues with their details and actions, integrity findings, the settings
+	 * other features constrain, and features waiting on a restart. A compact all-clear when there is none.
 	 */
 	void RenderAttentionCard()
 	{
 		const size_t issueCount = IssuesPageRenderer::GetFeatureIssueCount();
+		const size_t integrityCount = IssuesPageRenderer::GetIntegrityIssueCount();
 		const size_t constraintCount = IssuesPageRenderer::GetConstraintCount();
 		const auto restartPending = GetRestartPendingFeatures();
 		const bool unsaved = globals::state->HasUnsavedChanges();
-		const bool allClear = !unsaved && issueCount == 0 && constraintCount == 0 && restartPending.empty();
+		const bool allClear = !unsaved && issueCount == 0 && integrityCount == 0 && constraintCount == 0 && restartPending.empty();
 
 		const ImVec4 warning = Util::Colors::GetWarning();
 		const ImVec4 error = Util::Colors::GetError();
 		const ImVec4 unsavedColor = Util::Colors::GetUnsaved();
-		const ImVec4 border = issueCount > 0 ? error : (restartPending.empty() && constraintCount == 0 ? unsavedColor : warning);
+		const ImVec4 border = issueCount + integrityCount > 0 ? error : (restartPending.empty() && constraintCount == 0 ? unsavedColor : warning);
 		Card card("##HomeAttention", Icons::TI(MenuIcons::kIssues), T("menu.home.attention_title", "Needs Attention"),
 			allClear ? nullptr : &border);
 
@@ -424,6 +447,11 @@ namespace
 		if (unsaved) {
 			entryGap();
 			IconLine(unsavedColor, Icons::TI(MenuIcons::kSave), T("menu.home.unsaved_text", "You have unsaved changes."));
+		}
+
+		if (integrityCount > 0) {
+			entryGap();
+			RenderModifiedShadersEntry(Integrity::GetReport()->modifiedShaders);
 		}
 
 		// Feature issues: the rejected, obsolete or mismatched feature files and failed Baselines, with their actions
