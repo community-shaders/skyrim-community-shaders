@@ -3798,3 +3798,15 @@ pushes until the user is back.
      pointer while `Encode` numbers programs by the graph's current room order; it now rebuilds, and bumps the rooms
      generation, whenever the room list changes. This did not fix the Dragonsreach throne-side holes, which are still
      being diagnosed (`CS_DCLF_PORTAL_DUMP`).
+476. **Portal shared nodes and the always-render list get the engine's programs.** A reference that touches one portal
+     is placed under that portal's `BSPortalSharedNode`, one that touches two or more in the graph's always-render list
+     with no parent; load order decides which, so Dragonsreach lost different walls per run in native and guest. A
+     shared node's children take the OR of its two rooms' programs (`BuildSharedCompoundFrustum`); always-render roots
+     take a view-only program. Verified with `dragonsreach-portals`: 120 shared-node and 15 always-render roots, no sky
+     right of the throne in guest and three native runs.
+477. **The always-render list is an SWF writer family.** The graph's commit, direct add and remove and destructor are
+     hooked (SWF ABI 1.11, capability `always-render`, required by DCLF); entering roots are seeded as an in-world attach
+     does and leaving ones retired as `LeaveWorld` does. Before, the detach from their room dropped their records and
+     the GPU culled them as zero-radius roots. The room placement itself (`AttachRef3DToMultiBoundOrPortalGraph`) is an
+     optional capability (`cell-placement-calls`) used only by `CS_DCLF_PORTAL_DUMP=2`'s placement trace, so a plugin
+     that patched it first cannot stop DCLF.
