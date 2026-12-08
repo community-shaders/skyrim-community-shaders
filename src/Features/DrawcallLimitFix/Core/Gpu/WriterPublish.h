@@ -174,7 +174,7 @@ namespace DCLF::WriterPublish
 		std::uint32_t paletteRows = 0;             // 3 a bone; 0 without a skin
 		const void* skinPartition = nullptr;       // the skin's partition when sampled, a key
 		bool skinUnplanned = false;                // the skin differs from the plan's, whose capture this publish asked for
-		bool bonesStale = false;                   // a skin kept from the actor's earlier 3D: its bones may be freed, so read none
+		bool bonesStale = false;                   // no palette: a skin kept from the actor's earlier 3D (its bones may be freed), or one with an unbound bone
 		std::uint32_t bonesAt = 0;                 // observe: the first bone in ActorRecord::bones
 		std::uint32_t bones = 0;                   // observe: the bones captured
 		std::shared_ptr<const void> surface;       // the surface sampler's value (Advanced Skin's material inputs), or null
@@ -310,7 +310,8 @@ namespace DCLF::WriterPublish
 		const float* a_lastCurrent);
 	/**
 	* @brief In a write hook, on the writer's thread, with a_geometry in the world: its skin palette from its bones' world transforms
-	* now (3 float4 rows a bone), into a_out. False without skin data or bones. The actor family samples its skins the same way.
+	* now (3 float4 rows a bone), into a_out. False without skin data or bones, or with an unbound bone (a_out empty). The actor
+	* family samples its skins the same way.
 	*/
 	bool SamplePaletteRows(const RE::BSGeometry& a_geometry, std::vector<std::array<float, 4>>& a_out);
 	/** @brief The sampling job, free: a listed geometry's row came from a record; its palette did, or was read live (a size change). */

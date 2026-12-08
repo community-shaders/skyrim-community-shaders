@@ -526,7 +526,10 @@ namespace DCLF::WriterPublish
 			}
 #pragma float_control(pop)
 
-			/** @brief a_geometry's palette from its bones' world transforms now, into a_record. False without a skin. */
+			/**
+			* @brief a_geometry's palette from its bones' world transforms now, into a_record. False without a skin. A skin with an unbound
+			* bone publishes no palette: zero rows would draw its vertices at the origin. It is marked bonesStale and the null bone counted.
+			*/
 			bool Palette(const RE::BSGeometry& a_geometry, ActorRecord& a_record, ActorGeometry& a_out, SourceCounts& a_counts, bool a_bones)
 			{
 				const auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
@@ -534,22 +537,25 @@ namespace DCLF::WriterPublish
 				if (!data || !skin->boneWorldTransforms || !data->GetBoneCount())
 					return false;
 				const std::uint32_t bones = data->GetBoneCount();
+				for (std::uint32_t i = 0; i < bones; ++i) {
+					if (!skin->boneWorldTransforms[i]) {
+						a_counts.nullBones.fetch_add(1, std::memory_order_relaxed);
+						a_out.bonesStale = true;
+						return false;
+					}
+				}
 				a_out.skinPartition = skin->skinPartition.get();
 				a_out.paletteAt = static_cast<std::uint32_t>(a_record.palette.size());
 				a_out.paletteRows = bones * kRowsPerBone;
 				a_record.palette.resize(a_record.palette.size() + a_out.paletteRows, std::array<float, 4>{});
 				auto* rows = a_record.palette.data() + a_out.paletteAt;
-				for (std::uint32_t i = 0; i < bones; ++i) {
-					if (const auto* world = skin->boneWorldTransforms[i])
-						BoneRows(*world, data->GetBoneDataSkinToBone(i), rows + std::size_t(i) * kRowsPerBone);
-					else
-						a_counts.nullBones.fetch_add(1, std::memory_order_relaxed);
-				}
+				for (std::uint32_t i = 0; i < bones; ++i)
+					BoneRows(*skin->boneWorldTransforms[i], data->GetBoneDataSkinToBone(i), rows + std::size_t(i) * kRowsPerBone);
 				if (a_bones) {
 					a_out.bonesAt = static_cast<std::uint32_t>(a_record.bones.size());
 					a_out.bones = bones;
 					for (std::uint32_t i = 0; i < bones; ++i)
-						a_record.bones.push_back(skin->boneWorldTransforms[i] ? *skin->boneWorldTransforms[i] : RE::NiTransform{});
+						a_record.bones.push_back(*skin->boneWorldTransforms[i]);
 				}
 				return true;
 			}
@@ -664,8 +670,10 @@ namespace DCLF::WriterPublish
 							// A geometry kept from the actor's earlier 3D names bones in that 3D's freed skeleton: no palette for it.
 							geometry.bonesStale = target->GetGeometryRuntimeData().skinInstance && !Engine::Lifetime::SkinBonesReadable(*target, *a_actor);
 							if (!geometry.bonesStale) {
+								// An unbound bone marks it stale too: its skin is read again by the next publish.
 								Palette(*target, *record, geometry, c, observe);
-								SkinReplaced(*target, geometry, before, plannedPartition, plannedRows);
+								if (!geometry.bonesStale)
+									SkinReplaced(*target, geometry, before, plannedPartition, plannedRows);
 							}
 						}
 						if (surface) {
@@ -2378,10 +2386,16 @@ namespace DCLF::WriterPublish
 		if (!data || !skin->boneWorldTransforms || !data->GetBoneCount())  // lifetime-ok: a write hook on a geometry in the world, bound to its attached skeleton
 			return false;
 		const std::uint32_t bones = data->GetBoneCount();
+		// A skin with an unbound bone has no palette: zero rows would draw its vertices at the origin.
+		for (std::uint32_t i = 0; i < bones; ++i) {
+			if (!skin->boneWorldTransforms[i]) {  // lifetime-ok: as above
+				a_out.clear();
+				return false;
+			}
+		}
 		a_out.assign(std::size_t(bones) * Actors::kRowsPerBone, std::array<float, 4>{});
 		for (std::uint32_t i = 0; i < bones; ++i)
-			if (const auto* world = skin->boneWorldTransforms[i])  // lifetime-ok: as above
-				Actors::BoneRows(*world, data->GetBoneDataSkinToBone(i), a_out.data() + std::size_t(i) * Actors::kRowsPerBone);
+			Actors::BoneRows(*skin->boneWorldTransforms[i], data->GetBoneDataSkinToBone(i), a_out.data() + std::size_t(i) * Actors::kRowsPerBone);  // lifetime-ok: as above
 		return true;
 	}
 
