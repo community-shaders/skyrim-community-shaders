@@ -78,7 +78,11 @@ namespace DCLF::WriterPublish
 		// The index: move key -> the movers it names. The chain writes it, the writers read it.
 		std::shared_mutex indexLock;
 		ankerl::unordered_dense::map<const void*, std::vector<Target>> index;
+		// Per geometry, the targets index holds for it under all keys. A geometry leaves the families only when none is left.
+		ankerl::unordered_dense::map<const RE::BSGeometry*, std::uint32_t> keyedTargets;
 		std::uint64_t indexGeneration = 1;  // steps at every Clear, under indexLock
+		// Unindex calls whose geometry another source (a mover, a written item, a skin slot) still keys: no removal is pushed.
+		std::atomic<std::uint64_t> g_unindexKept{ 0 };
 
 		struct Record
 		{
@@ -487,11 +491,12 @@ namespace DCLF::WriterPublish
 				return dirty.contains(a_form);
 			}
 
-			void Removed(const RE::BSGeometry* a_geometry)
+			/** @brief a_geometry left the index at record order a_seq: the next seal drops it unless a newer record names it. */
+			void Removed(const RE::BSGeometry* a_geometry, std::uint64_t a_seq)
 			{
 				{
 					std::scoped_lock guard(g_pending.lock);
-					g_pending.removed.emplace_back(a_geometry, g_seq.load(std::memory_order_acquire));
+					g_pending.removed.emplace_back(a_geometry, a_seq);
 				}
 				auto& shard = LatestOf(a_geometry);
 				std::scoped_lock guard(shard.lock);
@@ -932,8 +937,9 @@ namespace DCLF::WriterPublish
 			{
 				const auto get = [](const std::atomic<std::uint64_t>& a_value) { return a_value.load(std::memory_order_relaxed); };
 				const bool observe = Simulation::Publication::Observes(Publication::Actors);
-				std::string out = fmt::format("{} takes, {} records merged, {} index rebuilds; dirty marks {} (other writers {}), republished {}; skins replaced outside the engine's writers {}",
-					get(g_takes), get(g_merged), get(g_indexRebuilds), get(g_dirtyMarks), get(g_dirtyForeign), get(g_republished), get(g_skinsReplaced));
+				std::string out = fmt::format("{} takes, {} records merged, {} index rebuilds; dirty marks {} (other writers {}), republished {}; skins replaced outside the engine's writers {}; "
+											  "removals skipped while another source keys the geometry {}",
+					get(g_takes), get(g_merged), get(g_indexRebuilds), get(g_dirtyMarks), get(g_dirtyForeign), get(g_republished), get(g_skinsReplaced), get(g_unindexKept));
 				if (SmpLoaded()) {
 					std::size_t actors = 0;
 					{
@@ -1721,11 +1727,12 @@ namespace DCLF::WriterPublish
 						::RenderGraph::Fatal("simulation snapshot", fmt::format("SceneWriterFramework refused the objects family's call hook {}", call.hook));
 			}
 
-			void Removed(const RE::BSGeometry* a_geometry)
+			/** @brief a_geometry left the index at record order a_seq: the next seal drops records not newer than that. */
+			void Removed(const RE::BSGeometry* a_geometry, std::uint64_t a_seq)
 			{
 				{
 					std::scoped_lock guard(g_pending.lock);
-					g_pending.removed.emplace_back(a_geometry, g_seq.load(std::memory_order_acquire));
+					g_pending.removed.emplace_back(a_geometry, a_seq);
 				}
 				auto& shard = LatestOf(a_geometry);
 				std::scoped_lock guard(shard.lock);
@@ -2097,6 +2104,8 @@ namespace DCLF::WriterPublish
 			std::unique_lock guard(indexLock);
 			for (const void* key : a_keys)
 				index[key].push_back(target);
+			if (target.geometry && !a_keys.empty())
+				keyedTargets[target.geometry] += static_cast<std::uint32_t>(a_keys.size());
 			generation = indexGeneration;
 		}
 		// An actor's geometry FrameValues starts drawing: the actor publishes it at the next sync point.
@@ -2105,25 +2114,51 @@ namespace DCLF::WriterPublish
 		return generation;
 	}
 
-	void Unindex(std::span<const void* const> a_keys, const RE::BSGeometry* a_geometry)
+	void Unindex(std::span<const void* const> a_keys, const RE::BSGeometry* a_geometry, bool a_rows)
 	{
 		if (!Indexing())
 			return;
-		if (PublishesActors())
-			Actors::Removed(a_geometry);
-		if (PublishesObjects())
-			Objects::Removed(a_geometry);
+		bool keyed = false;
+		std::uint64_t actorSeq = 0, objectSeq = 0;
 		{
 			std::unique_lock guard(indexLock);
+			std::uint32_t erased = 0;
 			for (const void* key : a_keys)
 				if (const auto it = index.find(key); it != index.end()) {
-					// One target: a geometry the index holds for several sources (a mover, a written item, a skin slot) keeps the others.
-					if (const auto at = std::ranges::find(it->second, a_geometry, &Target::geometry); at != it->second.end())
-						it->second.erase(at);
-					if (it->second.empty())
+					// One target, the leaving source's: a geometry the index holds for several sources (a mover, a written item, a skin
+					// slot) keeps the others. The rows flag tells a skin slot's surface-only target from a mover's.
+					auto& targets = it->second;
+					auto at = std::ranges::find_if(targets, [&](const Target& a_target) { return a_target.geometry == a_geometry && a_target.rows == a_rows; });
+					if (at == targets.end())
+						at = std::ranges::find(targets, a_geometry, &Target::geometry);
+					if (at != targets.end()) {
+						targets.erase(at);
+						++erased;
+					}
+					if (targets.empty())
 						index.erase(it);
 				}
+			if (const auto it = keyedTargets.find(a_geometry); it != keyedTargets.end()) {
+				it->second -= std::min(it->second, erased);
+				keyed = it->second != 0;
+				if (!keyed)
+					keyedTargets.erase(it);
+			}
+			// Read after the erase, under the lock. An object writer takes its order before it reads the index, so a record that saw
+			// the geometry is not newer than this removal.
+			actorSeq = Actors::g_seq.load(std::memory_order_acquire);
+			objectSeq = Objects::g_seq.load(std::memory_order_acquire);
 		}
+		// Another source still keys the geometry: its records stay. A removal now would drop it from the actor table's geometry index
+		// for good, because the actor's next records list the same geometries and the merge rebuilds the index only on a change.
+		if (keyed) {
+			g_unindexKept.fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
+		if (PublishesActors())
+			Actors::Removed(a_geometry, actorSeq);
+		if (PublishesObjects())
+			Objects::Removed(a_geometry, objectSeq);
 		auto& shard = ShardOf(a_geometry);
 		std::scoped_lock guard(shard.lock);
 		shard.records.erase(a_geometry);
@@ -2146,6 +2181,7 @@ namespace DCLF::WriterPublish
 		{
 			std::unique_lock guard(indexLock);
 			index.clear();
+			keyedTargets.clear();
 			++indexGeneration;
 		}
 		for (auto& shard : shards) {
