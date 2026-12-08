@@ -1,0 +1,34 @@
+# Dragonsreach's portal-edge walls: coc straight in, one shot toward the throne, exit after a portal dump
+# (CS_DCLF_PORTAL_DUMP writes one every 300 walks). Load order decides which walls the engine puts under a portal's shared
+# node or in the always-render list; the shot's area right of the throne shows sky when either is culled.
+extends = ["base"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "shot"
+arg = "dragonsreach"
+
+[[steps]]
+at = "previous"
+frames = 320
+do = "exit"
+
+[run]
+timeout_s = 240
+
+[expect]
+reach = "world-ready"
+shots = ["dragonsreach"]
