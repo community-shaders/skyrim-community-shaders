@@ -17,6 +17,8 @@
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
 
 #include "Features/DrawcallLimitFix/Core/Gpu/BuildExecutor.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
+#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/PooledBackings.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/SetupPrograms.h"
 
@@ -846,6 +848,24 @@ namespace DCLF
 				readback->armed.resize(readback->list->Regions());
 				buffers->visibilityReadback = std::move(readback);
 			}
+		}
+		// The frame values' row sets. The producer writes every version whole once, then in place, so a new one starts Fresh.
+		// They grow a quarter past the rows asked: palettes reach tens of MB.
+		{
+			constexpr auto kRowGrowth = org::services::GrowthPolicy::Headroom(25, 1024);
+			const std::uint32_t paletteRows = 2 * (smallStart ? 4096u : 65536u);
+			const auto make = [&](std::uint32_t a_rows, std::uint32_t a_stride, const char* a_name) {
+				return MakeVersioned(StructuredBuffer(a_rows, a_stride, a_name, true), { .extent = { 0, a_stride, a_stride }, .policy = kRowGrowth });
+			};
+			auto& fv = buffers->frameValues;
+			fv[std::size_t(FrameValueBuffer::Placements)] = make(objects, sizeof(BindlessPlacement), "cs.dclf.frame-values.placements");
+			fv[std::size_t(FrameValueBuffer::Palettes)] = make(paletteRows, sizeof(FrameValues::PaletteRow), "cs.dclf.frame-values.palettes");
+			fv[std::size_t(FrameValueBuffer::Shading)] = make(objects, sizeof(BindlessShading), "cs.dclf.frame-values.shading");
+			fv[std::size_t(FrameValueBuffer::PlacementsLate)] = make(objects, sizeof(BindlessPlacement), "cs.dclf.frame-values.placements.late");
+			fv[std::size_t(FrameValueBuffer::PalettesLate)] = make(paletteRows, sizeof(FrameValues::PaletteRow), "cs.dclf.frame-values.palettes.late");
+			FrameValueBuffers set;
+			std::ranges::copy(fv, set.begin());
+			FrameValues::Get().SetBuffers(std::move(set));
 		}
 		// Pass setups run after every table, since a pass may take its feature's scene resources. A null state keeps a pass out of the graph.
 		buffers->passStates = Draws::SetUpPassStates(a_device, *buffers);

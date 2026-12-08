@@ -48,6 +48,8 @@ namespace DCLF::Draws
 		std::array<std::atomic<std::shared_ptr<const FamilyPipelines>>, Extensions::kDrawFamilies> familyPipelines;
 		// Owners of the descriptors these tables' rows name. Executions hold them while the bytes are current.
 		ContentOwners content;
+		// The frame values' built-in row sets (FrameValueBuffer order), written in place each frame by the frame values' scatter.
+		std::array<Versioned, 5> frameValues;
 	};
 
 	/** @brief The root states' family in a_tables, or null. Its objectRow gives each object's root slot. */

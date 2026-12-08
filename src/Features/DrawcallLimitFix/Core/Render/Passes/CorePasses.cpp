@@ -10,6 +10,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Passes/DeferredRanges.h"
 #include "Features/DrawcallLimitFix/Core/Render/Passes/IndexPoolPass.h"
 #include "Features/DrawcallLimitFix/Core/Render/Passes/PassesInternal.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/FrameValuesScatter.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
 
 namespace DCLF::Draws
@@ -150,6 +151,9 @@ namespace DCLF::Draws
 		using DiagPoint = Diagnostics::MainGraphPasses::Point;
 
 		constexpr Api::PassDef kCorePasses[] = {
+			// The frame values' scatter, first in the shadow and depth epochs. The frame's first committed one copies.
+			{ .key = "shadows.frame-values-scatter", .passName = "cs.dclf.shadow.frame-values-scatter", .make = &FrameValuesScatter::MakePass, .cpuPipeline = true },
+			{ .key = "core.z.frame-values-scatter", .passName = "cs.dclf.z.frame-values-scatter", .make = &FrameValuesScatter::MakePass, .cpuPipeline = true },
 			// The main view's culling and copies.
 			{ .key = "core.z.latched-copies", .passName = "cs.dclf.z.latched-copies", .kind = PassKind::Copy, .make = &LatchedCopies, .cpuPipeline = true },
 			{ .key = "core.latched-copies", .passName = "cs.dclf.latched-copies", .kind = PassKind::Copy, .make = &LatchedCopies, .cpuPipeline = true },

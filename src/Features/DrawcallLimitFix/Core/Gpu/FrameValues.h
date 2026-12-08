@@ -20,6 +20,8 @@ namespace org
 {
 	class VersionedBuffer;
 	class RenderPassBuilder;
+	class LatchBlock;
+	struct RunRef;
 }
 
 namespace org::services
@@ -36,6 +38,29 @@ namespace DCLF
 {
 	struct FrameGlobals;
 	struct BindlessPlacement;
+
+	/** @brief The scene set's buffers the frame values write in place. The late twins hold the late poses' rows. */
+	enum class FrameValueBuffer : std::uint32_t
+	{
+		Placements,
+		Palettes,
+		Shading,
+		PlacementsLate,
+		PalettesLate,
+		Count
+	};
+	inline constexpr std::size_t kFrameValueBuffers = static_cast<std::size_t>(FrameValueBuffer::Count);
+	using FrameValueBuffers = std::array<std::shared_ptr<org::VersionedBuffer>, kFrameValueBuffers>;
+
+	/** @brief One frame value buffer's version in the adopted set: what Kick reads and the upload job writes. */
+	struct FrameValueTarget
+	{
+		RenderGraph::BufferRef ref;  // the scatter writes through it
+		std::uint32_t srvIndex = 0;  // the shaders read through it
+		std::uint64_t units = 0;     // rows the version holds
+		std::uint64_t serial = 0;    // the version's, unique per process
+	};
+	using FrameValueTargets = std::array<FrameValueTarget, kFrameValueBuffers>;
 	struct BindlessShading;
 	namespace LatePoses
 	{
@@ -60,8 +85,10 @@ namespace DCLF
 	 * the frame-wait timeline, always, even after a failure. The GPU waits for that signal and the render thread never does. Nothing
 	 * the render half kicks takes an engine-read lease.
 	 *
-	 * Each row set lives in pooled backings. A backing is bound to the frame's last submission, so no producer writes a backing a
-	 * frame in flight still reads. Feature-registered pools run after the built-in row sets at every step.
+	 * The built-in row sets are buffers of the scene's set (FrameValueBuffer), one version each, written in place. The upload job
+	 * stages the rows the version lacks, and the scatter pass (FrameValuesScatter.cpp) copies them in at the start of the frame's
+	 * first DCLF epoch. The graph orders that write after the earlier frames' reads. Rows past the version wait for a bigger one.
+	 * Feature-registered pools live in pooled backings, bound to the frame's last submission, and run after the built-in row sets.
 	 */
 	class FrameValues
 	{
@@ -185,6 +212,17 @@ namespace DCLF
 		std::uint64_t PoolBytes(Api::FrameValuePoolId a_pool) const;
 		/** @brief Diagnostics, render thread. That backing, held by the frame until EndFrame. */
 		std::shared_ptr<const org::services::Backing> PoolBacking(Api::FrameValuePoolId a_pool) const;
+		/** @brief Render thread, once the scene's set is made. The buffers the built-in row sets are written into. */
+		void SetBuffers(FrameValueBuffers a_buffers);
+		/** @brief Any thread, in a pass's declaration. Those buffers, null before the scene's set is made. */
+		FrameValueBuffers Buffers() const;
+		/** @brief The scatter pass's latch: one word per run, the header's view (0: nothing to copy). Made on first use. */
+		std::shared_ptr<const org::LatchBlock> ScatterLatch();
+		/**
+		 * @brief Render thread, in a commit of an epoch with a scatter pass, before it submits. The first such commit after a Kick
+		 * opens the scatter in its run. Later commits leave theirs closed.
+		 */
+		void LatchScatter(const org::RunRef& a_run);
 		/** @brief Render thread. Whether Kick can make values now, which needs a graph host with a dedicated upload queue. */
 		bool Available() const;
 		/** @brief Diagnostics, render thread. Whether the frame's producer is done, optionally waiting for it. */

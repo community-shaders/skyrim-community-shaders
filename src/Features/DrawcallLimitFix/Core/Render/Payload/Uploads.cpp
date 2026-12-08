@@ -776,6 +776,8 @@ namespace DCLF
 			if (a_revision.recordings && !a_revision.recordings->recordings.empty()) {
 				const auto& recordings = *a_revision.recordings;
 				const std::size_t variant = depthOnly && !poolCopies && recordings.Variants() > 1 ? 1 : 0;
+				if (depthOnly)
+					FrameValues::Get().LatchScatter(latchRun);
 				SubmitRevisionRecording(revisionEpoch, recordings, recordings.IndexOf(variant, hostedDrawn));
 			}
 			const Direct::MainCommitInputs site{ revisionShape, a_resources, &adopted, &latch, sunCascades, std::span(shadowVolumes.data(), shadowVolumesLatched), latchRun,
@@ -796,6 +798,9 @@ namespace DCLF
 			Direct::ColourCommitted(forwardSite);
 		const auto& recordings = *a_revision.recordings;
 		const std::size_t variant = depthOnly && !poolCopies && recordings.Variants() > 1 ? 1 : 0;
+		// The depth epoch's scatter copies the frame values when no shadow epoch did this frame.
+		if (depthOnly)
+			FrameValues::Get().LatchScatter(latchRun);
 		SubmitRevisionRecording(revisionEpoch, recordings, recordings.IndexOf(variant, hostedDrawn));
 		lap(6);
 		return true;

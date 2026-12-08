@@ -35,6 +35,7 @@ namespace DCLF
 		struct DrawsView;
 	}
 	struct Lookups;
+	struct FrameValueTarget;
 	struct LookupsResolveState;
 	struct FamilyPipelines;
 	struct FamilyRenderState;
@@ -209,6 +210,11 @@ namespace DCLF
 		void AfterSceneStep();
 		/** @brief Render thread. The adopted snapshot's ScenePublication, or null before the first. */
 		std::shared_ptr<const void> AdoptedPublication() const;
+		/**
+		 * @brief Render thread, after the frame's adoption. The adopted set's frame value buffers (FrameValueBuffer order), each left
+		 * empty when the set does not name it yet.
+		 */
+		void AdoptedFrameValues(std::span<FrameValueTarget> a_out) const;
 		/** @brief The publication a posted scene fragment's value carries. Any thread. */
 		static std::shared_ptr<const void> PublicationOf(const std::shared_ptr<const void>& a_scene);
 		/** @brief The serial of a posted scene fragment's value, 0 for none. Any thread. */

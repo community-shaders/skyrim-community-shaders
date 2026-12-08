@@ -6,6 +6,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/NamedRefs.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
 #include "RenderGraph/BuildManager.h"
 #include "RenderGraph/Async/Lanes.h"
@@ -748,6 +749,20 @@ namespace DCLF
 	std::shared_ptr<const void> IndirectDraws::AdoptedPublication() const
 	{
 		return impl && impl->adoptedSnapshot ? impl->adoptedSnapshot->publication : nullptr;
+	}
+
+	void IndirectDraws::AdoptedFrameValues(std::span<FrameValueTarget> a_out) const
+	{
+		if (!impl || !impl->scene || !impl->adoptedSet)
+			return;
+		const auto& adopted = *impl->adoptedSet;
+		const auto& buffers = impl->scene->frameValues;
+		for (std::size_t b = 0; b < a_out.size() && b < buffers.size(); ++b) {
+			if (!buffers[b] || !adopted.UnitsOf(buffers[b]))
+				continue;
+			const auto& entry = adopted.Of(buffers[b]);
+			a_out[b] = { RefOf(entry), entry.srvIndex, entry.units, entry.serial };
+		}
 	}
 
 	std::shared_ptr<const void> IndirectDraws::PublicationOf(const std::shared_ptr<const void>& a_scene)

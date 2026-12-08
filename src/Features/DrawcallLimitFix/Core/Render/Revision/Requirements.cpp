@@ -4,6 +4,7 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/DeferredRanges.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ProgramFamilies.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/SceneResources.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/PooledBackings.h"
 #include "RenderGraph/Fatal.h"
 
@@ -106,11 +107,18 @@ namespace DCLF
 		// Per-object buffers. The payload's own parts are held by the payload, not by this set.
 		UnitGroup objects;
 		objects.Add(s.visibilityObjectReported);
+		// The frame values' per-object rows. Their producer sends only rows below the adopted version and holds the rest back.
+		using FV = FrameValueBuffer;
+		objects.Add(s.frameValues[std::size_t(FV::Placements)]).Add(s.frameValues[std::size_t(FV::PlacementsLate)]).Add(s.frameValues[std::size_t(FV::Shading)]);
 		if (inputs.main)
 			objects.Add(inputs.main->visibility).Add(inputs.main->frustum).Add(inputs.main->retests);
 		if (inputs.shadow)
 			objects.Add(inputs.shadow->visibility).Add(inputs.shadow->casterFirsts);
 		objects.Require(a_build, a_tables.objects.size());
+		// The palettes: each bone block's current half, then its previous half (PaletteRowsOf).
+		UnitGroup palettes;
+		palettes.Add(s.frameValues[std::size_t(FV::Palettes)]).Add(s.frameValues[std::size_t(FV::PalettesLate)]);
+		palettes.Require(a_build, 2ull * a_tables.BoneCapacity());
 		Extensions::RequireSceneResources(a_build, a_tables, s.sceneResources, inputs.resourceInputs);
 		if (s.visibilityRootReported)
 			buffers.Require(a_build, s.visibilityRootReported, Extensions::TableFamilyRows(a_tables.families, Extensions::RootStatesFamily()));
