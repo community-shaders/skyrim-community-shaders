@@ -91,7 +91,7 @@ A feature's folder owns everything about that feature:
 - its engine hooks;
 - its coordinator state;
 - its table columns and records;
-- its frame-value pool;
+- its frame row sets;
 - its passes (and its shaders, in the shader tree's `Features/<X>/`);
 - its toggles;
 - its parity checks and report lines.
@@ -128,7 +128,7 @@ shading line), their text unchanged.
 
 | Contract | Header | What a feature gets |
 | --- | --- | --- |
-| Frame-value pool | `Api/FrameValues.h` | rows sampled every frame on DCLF's pool into a pooled backing the frame reads by descriptor (`Extensions::FrameValuePoolIndex`, `Core/Extensions/FrameValuePools.cpp`); its own frame-start reads (`frameStart`), the producer's view of the frame (`FrameValuePoolProducer`: the globals, the kick's input, the texture-transform buffer the frame's shaders read, `TextureTransformBuffer`), and the rows once the producer is done (`FrameValues::ProducerDone`) |
+| Frame row set | `Api/FrameValues.h` | rows sampled every frame on DCLF's pool into a buffer of the scene's set the frame reads by descriptor (`Extensions::FrameRowSetIndex`, `Core/Extensions/FrameRowSets.cpp`), sized by its `require` on the snapshot builder; its own frame-start reads (`frameStart`), the producer's view of the frame (`FrameRowSetProducer`: the globals, the kick's input, the texture-transform buffer the frame's shaders read, `TextureTransformBuffer`), and the rows once the producer is done (`FrameValues::ProducerDone`) |
 | Pass | `Api/Passes.h` (`Core/Extensions/PassContext.h`) | a graph pass the frame's schedule names by key (`InstallContext::RegisterPass`, `PassDef{key, passName, kind, queue, make, emit, setup, latchWord}`; "The schedule", below): its kind (`PassKind`) and queue (`PassQueue`: the graphics queue by default, `Compute`, or none asked), made at the graph's build from its epoch's resources (`PassContext`; `ShapeSegment()`, the segment of the shape it records against, the shared epoch's for an epoch that shares one), optionally with a state its `setup` makes with the scene's tables (none: not added) and the depth segment's latch word. A draw pass outside Core records with `Core/Render/Passes/DrawHelpers.h` (attachments, `DeclareFrameBuffers`, `RecordPreprocessedDraw`, the frame slots' addresses: `MainFramePushWords`, `MainShadowLayoutPush`, `LodFadeFrameAddress`) |
 | Trigger | `Api/Epochs.h` (`Core/Extensions/Triggers.h`) | the schedule's engine point its hook owns (`InstallContext::FindTrigger(id)`, at install: an id the schedule has not fails it), marked active around the hook's DCLF work with `Extensions::TriggerScope` ("The schedule", below): the epochs submitted there are checked against it |
 | Deferred range | `Api/DeferredRanges.h` (`Core/Extensions/DeferredRanges.h`, `Core/Render/Passes/DeferredRanges.h`) | objects of a `ProgramBuild::DeferredRanges` family culled in the colour segment into a Core slot (`DeferredRangeSlot`; `InstallContext::RegisterDeferredRange`, `DeferredRangeContribution{slot, name, family, draws, target}`) and drawn by buckets with their stencil references by the slot's pass key (`core.deferred-range0`, `core.deferred-range1`) in an epoch sharing `main.colour`'s shape, submitted with `Draws::SubmitDeferredEpoch` (dclf-architecture.md, "Deferred ranges") |
@@ -187,7 +187,7 @@ Main::RenderDepth thunk writes. DCLF's scene step is `Core/Engine/SceneClock.h`'
 `SceneClock::Set`; it holds in menus and loads): Features/Lod's gates stamp their frames with it.
 
 The headers in `Api/` name only standard and ORG types. The contexts their callbacks receive are opaque there. Core
-defines them in companions under `Core/Extensions/` (`FrameValuePools.h`, `PassContext.h`, `PayloadProducts.h`,
+defines them in companions under `Core/Extensions/` (`FrameRowSets.h`, `PassContext.h`, `PayloadProducts.h`,
 `SceneResources.h`, `Commits.h`, `FrameBindings.h`, `Reports.h`, `EngineEvents.h`, `TableFamilies.h`,
 `CoordinatorComponents.h`, `CullInputs.h`, `RootStates.h`, `ObjectContributors.h`, `ViewCommon.h`, `Views.h`, `ShadowViews.h`, `DrawFamilies.h`, `MainRanges.h`,
 `VertexStreams.h`, `PaletteRows.h`, `MaterialPorts.h`, `Materials.h`, `ProgramFamilies.h`, `MaterialWrites.h`, `NodeCaptures.h`, `ShadingFields.h`, `ClassifyInputs.h`, `LightVolumes.h`, `SunVolume.h`, `AncestorValues.h`, `DepthPyramid.h`; the shadow exclusion's build
