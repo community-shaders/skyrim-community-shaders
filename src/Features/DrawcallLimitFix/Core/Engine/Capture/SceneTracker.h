@@ -35,6 +35,8 @@ namespace DCLF
 			std::unique_ptr<SceneCapture::Records> captured;
 			const void* detachedRoot = nullptr;
 			std::vector<const void*> removedNodes;
+			// A detach's number (SceneCapture::NextSequence at its hook). The mirror keeps the records a capture took after it.
+			std::uint64_t sequence = 0;
 			// The node's ancestors at the hook, identities only. Sun candidates among them are planned again.
 			std::vector<const void*> ancestors;
 			SceneCapture::Update update;
@@ -79,8 +81,11 @@ namespace DCLF
 		 * @brief A hook's values, after its write. On the same stack as attaches and detaches, so a reused address never gets an earlier object's values.
 		 */
 		void PushUpdate(SceneCapture::Update&& a_update, std::vector<RE::NiPointer<RE::NiRefObject>>&& a_pins = {});
-		/** @brief Render thread. Pushes its own capture, marked mirror-only. The stack owns a_event from here. */
-		void PushCaptured(Event* a_event);
+		/**
+		 * @brief Render thread. Pushes its own capture, marked mirror-only. The stack owns a_event from here. a_root is the captured root
+		 * of an Attached capture: its held detach is pushed just before it.
+		 */
+		void PushCaptured(Event* a_event, const RE::NiAVObject* a_root = nullptr);
 		/** @brief A channel's event, on the pushing thread, applied after the attaches it pushed before. */
 		void PushStacked(std::uint32_t a_channel, std::uint64_t a_token, std::span<RE::NiAVObject* const> a_pinned, std::span<RE::NiAVObject* const> a_named,
 			bool a_wakes);
@@ -146,6 +151,8 @@ namespace DCLF
 			std::uint32_t firstThread = 0;
 		};
 		static WindowEdits TakeWindowEdits();
+		/** @brief Any thread. Held detaches PushCaptured pushed ahead of a capture of their root since the last call. */
+		static std::uint64_t TakeHeldDetachesBeforeCapture();
 
 	private:
 		void Push(Event* a_event);

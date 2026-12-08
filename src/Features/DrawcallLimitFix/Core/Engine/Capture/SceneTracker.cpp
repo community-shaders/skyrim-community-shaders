@@ -45,12 +45,28 @@ namespace DCLF
 		std::mutex heldDetachLock;
 		std::vector<HeldDetach> heldDetaches;
 		std::atomic<std::uint32_t> heldDetachCount{ 0 };
+		std::atomic<std::uint64_t> heldDetachesBeforeCapture{ 0 };  // TakeHeldDetachesBeforeCapture
 
 		// A load's detaches are not held, since no capture runs until it ends.
 		bool LoadingMenuOpen()
 		{
 			auto* ui = CS_ENGINE_READ(UI, Other, RE::UI::GetSingleton());
 			return ui && ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
+		}
+
+		/** @brief Takes a_child's held detach, if any. */
+		HeldDetach TakeHeldDetach(const RE::NiAVObject* a_child)
+		{
+			HeldDetach detach;
+			if (!heldDetachCount.load(std::memory_order_acquire))
+				return detach;
+			std::scoped_lock lock(heldDetachLock);
+			if (const auto held = std::ranges::find(heldDetaches, a_child, &HeldDetach::child); held != heldDetaches.end()) {
+				detach = *held;
+				heldDetaches.erase(held);
+				heldDetachCount.fetch_sub(1, std::memory_order_release);
+			}
+			return detach;
 		}
 
 		void StampWoken(SceneTracker::Event* a_event)
@@ -205,11 +221,17 @@ namespace DCLF
 			PushChain(held.oldest, held.newest, 1u << static_cast<std::uint32_t>(SceneWake::Detach));
 	}
 
-	void SceneTracker::PushCaptured(Event* a_event)
+	void SceneTracker::PushCaptured(Event* a_event, const RE::NiAVObject* a_root)
 	{
 		if (!a_event)
 			return;
 		a_event->mirrorOnly = true;
+		// A held detach of the root goes first, so the scene pass applies it before the capture, never after.
+		if (a_root && a_event->type == EventType::Attached)
+			if (const HeldDetach detach = TakeHeldDetach(a_root); detach.oldest) {
+				heldDetachesBeforeCapture.fetch_add(1, std::memory_order_relaxed);
+				PushChain(detach.oldest, detach.newest, 1u << static_cast<std::uint32_t>(SceneWake::Detach));
+			}
 		Push(a_event);
 	}
 
@@ -239,15 +261,7 @@ namespace DCLF
 		if (const auto* root = watchedRoot.load(std::memory_order_acquire); root && a_child != root && Under(a_child, root))
 			SubtreeEvents().Push(SubtreeEvent{ a_child, SubtreeEvent::Kind::Attached });
 		// The held detach of this child goes with its attach, so the scene pass applies them together as a move.
-		HeldDetach detach;
-		if (heldDetachCount.load(std::memory_order_acquire)) {
-			std::scoped_lock lock(heldDetachLock);
-			if (const auto held = std::ranges::find(heldDetaches, static_cast<const RE::NiAVObject*>(a_child), &HeldDetach::child); held != heldDetaches.end()) {
-				detach = *held;
-				heldDetaches.erase(held);
-				heldDetachCount.fetch_sub(1, std::memory_order_release);
-			}
-		}
+		const HeldDetach detach = TakeHeldDetach(a_child);
 		if (detach.oldest) {
 			if (!t_move.child) {
 				std::uint32_t wakes = 1u << static_cast<std::uint32_t>(SceneWake::Detach);
@@ -290,6 +304,8 @@ namespace DCLF
 			delete event;
 			return;
 		}
+		// Numbered at the hook, so a capture of the subtree back in the world outranks it however late a held detach is pushed.
+		event->sequence = SceneCapture::NextSequence();
 		// The engine re-equips with a detach and attach of the same child, which no scene pass may split. So a plain detach waits for
 		// that attach or the game update's capture, pinned so no new object takes its address.
 		if (!t_move.child && !LoadingMenuOpen()) {
@@ -512,6 +528,11 @@ namespace DCLF
 	std::uint64_t SceneTracker::UnheldEdits()
 	{
 		return unheldEdits.load(std::memory_order_acquire);
+	}
+
+	std::uint64_t SceneTracker::TakeHeldDetachesBeforeCapture()
+	{
+		return heldDetachesBeforeCapture.exchange(0, std::memory_order_relaxed);
 	}
 
 	SceneTracker::WindowEdits SceneTracker::TakeWindowEdits()

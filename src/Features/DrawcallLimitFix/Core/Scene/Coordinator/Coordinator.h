@@ -1011,7 +1011,7 @@ namespace DCLF
 		void ComponentsStacked(Api::EngineChannelId a_channel, const Api::Stacked& a_event);
 		void ComponentsDetached(const void* a_key, const Api::Mark& a_mark);
 		/** @brief Must run before the mirror's records for the detach go. */
-		void UnmarkDetached(const void* a_root, std::span<const void* const> a_nodes);
+		void UnmarkDetached(const void* a_root, std::span<const void* const> a_nodes, std::uint64_t a_sequence);
 		void ComponentsUnderMark(const RE::BSGeometry* a_geometry, const Api::Mark& a_mark);
 		void ComponentsSettle(bool a_live);
 		void ComponentsTake();

@@ -184,18 +184,43 @@ namespace DCLF
 		Diagnostics::Notify(Diagnostics::MirrorCaptureApplied{ a_records });
 	}
 
-	void SceneMirror::Detach(const void* a_root, std::span<RE::BSGeometry* const> a_geometries, std::span<const void* const> a_nodes)
+	bool SceneMirror::CapturedAfter(const void* a_key, std::uint64_t a_sequence) const
+	{
+		if (!a_sequence)
+			return false;
+		if (const auto it = geometries.find(a_key); it != geometries.end())
+			return it->second.sequence > a_sequence;
+		const auto it = nodes.find(a_key);
+		return it != nodes.end() && it->second.sequence > a_sequence;
+	}
+
+	std::size_t SceneMirror::Detach(const void* a_root, std::span<RE::BSGeometry* const> a_geometries, std::span<const void* const> a_nodes, std::uint64_t a_sequence)
 	{
 		++writes;
 		++detached;
-		if (const auto root = nodes.find(a_root); root != nodes.end())
+		std::size_t kept = 0;
+		// A root captured after the detach has its new parent in its record, so the parent's children stay.
+		if (const auto root = nodes.find(a_root); root != nodes.end() && !CapturedAfter(a_root, a_sequence))
 			if (const auto parent = nodes.find(root->second.parent); parent != nodes.end()) {
 				auto& children = parent->second.children;
 				std::replace(children.begin(), children.end(), a_root, static_cast<const void*>(nullptr));
 				while (!children.empty() && !children.back())
 					children.pop_back();
 			}
-		for (const auto* geometry : a_geometries) {
+		// The keys erased, copied only once a record stays, for the diagnostics.
+		std::vector<RE::BSGeometry*> erasedGeometries;
+		std::vector<const void*> erasedNodes;
+		bool filtered = false;
+		for (std::size_t i = 0; i < a_geometries.size(); ++i) {
+			auto* geometry = a_geometries[i];
+			if (CapturedAfter(geometry, a_sequence)) {
+				if (!std::exchange(filtered, true))
+					erasedGeometries.assign(a_geometries.begin(), a_geometries.begin() + i);
+				++kept;
+				continue;
+			}
+			if (filtered)
+				erasedGeometries.push_back(geometry);
 			if (const auto it = geometries.find(geometry); it != geometries.end()) {
 				Use(it->second.property, it->second.layerProperty, it->second.alpha, -1);
 				if (it->second.skin)
@@ -205,10 +230,24 @@ namespace DCLF
 			if (nodes.erase(geometry))
 				recordsLetGo.push_back(geometry);
 		}
-		for (const void* node : a_nodes)
+		const bool geometriesFiltered = filtered;
+		filtered = false;
+		for (std::size_t i = 0; i < a_nodes.size(); ++i) {
+			const void* node = a_nodes[i];
+			if (CapturedAfter(node, a_sequence)) {
+				if (!std::exchange(filtered, true))
+					erasedNodes.assign(a_nodes.begin(), a_nodes.begin() + i);
+				++kept;
+				continue;
+			}
+			if (filtered)
+				erasedNodes.push_back(node);
 			if (nodes.erase(node))
 				recordsLetGo.push_back(node);
-		Diagnostics::Notify(Diagnostics::MirrorDetached{ a_geometries, a_nodes });
+		}
+		Diagnostics::Notify(Diagnostics::MirrorDetached{ geometriesFiltered ? std::span<RE::BSGeometry* const>(erasedGeometries) : a_geometries,
+			filtered ? std::span<const void* const>(erasedNodes) : a_nodes });
+		return kept;
 	}
 
 	void SceneMirror::Evict(const void* a_key, std::string_view a_what)

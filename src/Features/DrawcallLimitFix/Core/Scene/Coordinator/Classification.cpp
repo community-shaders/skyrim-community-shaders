@@ -2,6 +2,7 @@
 // from the mirror by prepare then merge in event order, and the per-entry verdicts.
 
 #include "Internal.h"
+#include "Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
@@ -274,6 +275,9 @@ namespace DCLF::Scene
 			a.replaysWalked, a.updatesKept, a.updatesForgotten);
 		line += fmt::format("; attach/detach: {} events, sun ancestors {:.2f} ms, merges {:.2f} ms, detached geometries {} ({} erased) {:.2f} ms; leaf holds {} of {} keys {:.2f} ms",
 			a.structuralEvents, a.ancestorMs, a.mergeMs, a.detachedGeometries, a.detachedErased, a.detachMs, a.leafHolds, a.leafKeys, a.leafMs);
+		// Late detaches: records a detach left to a newer capture, and held detaches pushed ahead of a capture of their root.
+		if (const auto before = SceneTracker::TakeHeldDetachesBeforeCapture(); a.detachKeptNewer || before)
+			line += fmt::format("; detaches older than a capture: {} records kept, {} held detaches pushed before a capture of their root", a.detachKeptNewer, before);
 		a = {};
 		return line;
 	}
