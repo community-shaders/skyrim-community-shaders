@@ -135,6 +135,14 @@ namespace RenderGraph::Engine::ImageSpace
 		}
 	}
 
+	void OnTargetsResized()
+	{
+		// The hooks raise the shape only when RenderSSAO or the HDR effect next runs, after the revision with the new targets started.
+		// A build of that revision would pair the new kSAO_CAMERAZ with the old level count and name a mip it no longer has.
+		if (Usable())
+			RaiseShape("ImageSpace: the engine's targets were resized");
+	}
+
 	void OnMenuEndOfFrame(bool a_begin, std::int32_t a_source, std::int32_t a_final)
 	{
 		auto& menu = Menu();

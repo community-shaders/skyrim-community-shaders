@@ -6,6 +6,8 @@
 
 #include "RenderGraph/Engine/Targets/EngineTargetSetInternal.h"
 
+#include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
+
 namespace RenderGraph::Engine::Targets
 {
 	namespace
@@ -79,8 +81,10 @@ namespace RenderGraph::Engine::Targets
 						ColourName(a_target), a_properties->width, a_properties->height, a_properties->format.underlying(),
 						a_properties->supportUnorderedAccess, a_properties->copyable, record.props.format.underlying(), record.props.supportUnorderedAccess,
 						record.props.copyable);
-				record.props.width = a_properties->width;
-				record.props.height = a_properties->height;
+				// A side the engine divided to 0 (a client a few pixels tall) is 1: a declared target is made with CS's resources, which
+				// need a size. Native resizes size it the same way (SizesFor).
+				record.props.width = (std::max)(a_properties->width, 1u);
+				record.props.height = (std::max)(a_properties->height, 1u);
 				auto& data = ColourData(a_target);
 				const auto name = ColourName(a_target);
 				if (record.mode != Mode::MipView) {
@@ -270,6 +274,7 @@ namespace RenderGraph::Engine::Targets
 		WriteEngineSize(state.adoptedSize);
 		const Extent2D display{ state.wanted.width, state.wanted.height };
 		RaiseShapeVariables(BuildTable(display), display);
+		ImageSpace::OnTargetsResized();
 		logger::info("[ORG] engine target set: the engine made its targets again at {}x{}; the next revision brings them", display.width, display.height);
 	}
 

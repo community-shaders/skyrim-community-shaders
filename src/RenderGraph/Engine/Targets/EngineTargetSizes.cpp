@@ -8,6 +8,8 @@
 
 #include "RenderGraph/Engine/Targets/EngineTargetSetInternal.h"
 
+#include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
+
 namespace RenderGraph::Engine::Targets
 {
 	namespace detail
@@ -52,12 +54,23 @@ namespace RenderGraph::Engine::Targets
 		/** @brief How many binary digits a_value has: the engine's loop that counts doublings while they stay at or below it. */
 		std::uint32_t BitLength(std::uint32_t a_value) { return static_cast<std::uint32_t>(std::bit_width(a_value)); }
 
+		/**
+		* @brief A listed extent with each side at least 1. The engine's divisions give 0 on a side shorter than the divisor (a client
+		* 2 pixels tall makes the quarter targets 0 high), and a texture cannot be made with a 0 side.
+		*/
+		Extent2D AtLeastOne(std::uint32_t a_width, std::uint32_t a_height) { return { (std::max)(a_width, 1u), (std::max)(a_height, 1u) }; }
+
+		/**
+		* @brief a_screen is a client area, each side at least 1 (NoteWindowResize skips an empty one). Every listed extent has both sides
+		* at least 1, which the engine's own set gives at every size it can draw at: CheckSizes compares at sizes where no side divides
+		* to 0.
+		*/
 		ScreenSizes SizesFor(const Extent2D& a_screen, const SetState::SizeSettings& a_settings)
 		{
-			const std::uint32_t w = a_screen.width, h = a_screen.height;
+			const std::uint32_t w = (std::max)(a_screen.width, 1u), h = (std::max)(a_screen.height, 1u);
 			ScreenSizes sizes;
 			auto& c = sizes.colours;
-			const Extent2D full{ w, h }, half{ w >> 1, h >> 1 }, quarter{ w >> 2, h >> 2 };
+			const Extent2D full{ w, h }, half = AtLeastOne(w >> 1, h >> 1), quarter = AtLeastOne(w >> 2, h >> 2);
 			for (const auto i : { RT::kMAIN, RT::kMAIN_COPY, RT::kMAIN_ONLY_ALPHA, RT::kNORMAL_TAAMASK_SSRMASK, RT::kNORMAL_TAAMASK_SSRMASK_SWAP, RT::kMOTION_VECTOR,
 					 RT::kREFRACTION_NORMALS, RT::kMENUBG, RT::kGETHIT_BUFFER, RT::kGETHIT_BLURSWAP, RT::kIMAGESPACE_TEMP_COPY, RT::kIMAGESPACE_TEMP_COPY2,
 					 RT::kIMAGESPACE_VOLUMETRIC_LIGHTING, RT::kIMAGESPACE_VOLUMETRIC_LIGHTING_PREVIOUS, RT::kIMAGESPACE_VOLUMETRIC_LIGHTING_COPY, RT::kSAO,
@@ -74,16 +87,18 @@ namespace RenderGraph::Engine::Targets
 					 RT::kVOLUMETRIC_LIGHTING_BLUR_QUARTER_RES, RT::kIBLENSFLARES_LIGHTS_FILTER, RT::kIBLENSFLARES_DOWNSAMPLE_4X_4X_PING,
 					 RT::kIBLENSFLARES_DOWNSAMPLE_4X_4X_PONG })
 				c[i] = quarter;
-			c[RT::kSHADOW_MASK] = { a_settings.shadowMaskQuarter * w >> 2, a_settings.shadowMaskQuarter * h >> 2 };
-			const Extent2D reflection{ w / a_settings.reflectionDivider, h / a_settings.reflectionDivider };
+			// iShadowMaskQuarter 0 makes no shadow mask: the slot stays unlisted.
+			if (a_settings.shadowMaskQuarter)
+				c[RT::kSHADOW_MASK] = AtLeastOne(a_settings.shadowMaskQuarter * w >> 2, a_settings.shadowMaskQuarter * h >> 2);
+			const Extent2D reflection = AtLeastOne(w / a_settings.reflectionDivider, h / a_settings.reflectionDivider);
 			for (const auto i : { RT::kNORMAL_TAAMASK_SSRMASK_DOWNSAMPLED, RT::kSSR, RT::kSSR_RAW, RT::kSSR_BLURRED0 })
 				c[i] = reflection;
 			for (std::uint32_t i = RT::kIBLENSFLARES_DOWNSAMPLE_16X_4Y_PING; i <= RT::kIBLENSFLARES_DOWNSAMPLE_16X_4Y_BLUR_SWAP; ++i)
-				c[i] = { w >> 4, h >> 2 };
+				c[i] = AtLeastOne(w >> 4, h >> 2);
 			for (std::uint32_t i = RT::kIBLENSFLARES_DOWNSAMPLE_32X_4Y_PING; i <= RT::kIBLENSFLARES_DOWNSAMPLE_32X_4Y_BLUR_SWAP; ++i)
-				c[i] = { w >> 5, h >> 2 };
+				c[i] = AtLeastOne(w >> 5, h >> 2);
 			for (std::uint32_t i = RT::kIBLENSFLARES_DOWNSAMPLE_16X_16X_PING; i <= RT::kIBLENSFLARES_DOWNSAMPLE_16X_16X_SWAP; ++i)
-				c[i] = { w >> 4, h >> 4 };
+				c[i] = AtLeastOne(w >> 4, h >> 4);
 			for (std::uint32_t i = RT::kBOOK_TEXT_0; i <= RT::kBOOK_TEXT_3; ++i)
 				c[i] = { h, h };
 			// The save screenshot takes the wide INI size for a screen wider than 4:3.
@@ -115,10 +130,10 @@ namespace RenderGraph::Engine::Targets
 			// Sizes another plugin changed in the engine's set (CheckSizes learned them) replace the stock ones.
 			for (std::uint32_t i = 0; i < kColourSlots; ++i)
 				if (const auto& rule = a_settings.colourRules[i]; rule.learned)
-					c[i] = { rule.width.For(w), rule.height.For(h) };
+					c[i] = AtLeastOne(rule.width.For(w), rule.height.For(h));
 			for (std::uint32_t i = 0; i < kDepthSlots; ++i)
 				if (const auto& rule = a_settings.depthRules[i]; rule.learned)
-					sizes.depths[i] = { rule.width.For(w), rule.height.For(h) };
+					sizes.depths[i] = AtLeastOne(rule.width.For(w), rule.height.For(h));
 			return sizes;
 		}
 	}
@@ -415,6 +430,7 @@ namespace RenderGraph::Engine::Targets
 		REL::Relocation<std::uint32_t*>{ REL::RelocationID(528105, 415050) }.get()[0] = sizes.saoLevels;
 		state.wanted = { a_width, a_height, { a_width, a_height } };
 		RaiseShapeVariables(BuildTable(display), display);
+		ImageSpace::OnTargetsResized();
 		logger::info("[ORG] engine target set: native resize to {}x{}: shapes raised for the next revision, {} of the engine's own targets made again", a_width, a_height, remade);
 		return true;
 	}
