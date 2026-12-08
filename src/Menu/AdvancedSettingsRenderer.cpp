@@ -26,6 +26,7 @@
 #include "Util.h"
 #include "Utils/Format.h"
 #include "Utils/GameThread.h"
+#include "Utils/MenuState.h"
 #include "Utils/Switches.h"
 #include "Utils/DebugSection.h"
 #include "Utils/UI.h"
@@ -721,12 +722,15 @@ void AdvancedSettingsRenderer::RenderDeveloperSection()
 	}
 }
 
-/** @brief True while in a loaded game (not the main menu) with a menu open, the things the console needs. */
+/**
+ * @brief True while in a loaded game (not the main menu) with a menu open, the things the console needs. The ImGui frame may run off
+ * the main thread, so the main menu comes from the menu event flags, not the UI's menu map.
+ */
 static bool CanRunConsoleCommands()
 {
 	auto ui = CS_ENGINE_READ(UI, Other, RE::UI::GetSingleton());
 	auto player = CS_ENGINE_READ(Player, Other, RE::PlayerCharacter::GetSingleton());
-	return ui && !ui->menuStack.empty() && !ui->IsMenuOpen(RE::MainMenu::MENU_NAME) && player && player->GetParentCell();
+	return ui && !ui->menuStack.empty() && !Util::MenuState::Open(Util::MenuState::Menu::Main) && player && player->GetParentCell();
 }
 
 void AdvancedSettingsRenderer::RunTestConditions()

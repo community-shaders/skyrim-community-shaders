@@ -18,6 +18,7 @@ using json = nlohmann::json;
 
 #include "SharedData.h"
 #include "Snapshot/FrameSnapshot.h"
+#include "Utils/MenuState.h"
 #include <FeatureBuffer.h>
 
 #include <Hooks.h>
@@ -522,14 +523,16 @@ public:
 	 */
 	bool IsMainOrLoadingMenuOpen() const { return isMainMenuOpen || isLoadingMenuOpen; }
 	/**
-	 * @brief Checks whether the main menu or loading menu is open, querying the UI if provided.
-	 * @param ui Pointer to the UI manager; if non-null, performs live menu checks as a fallback.
+	 * @brief Checks whether the main menu or loading menu is open, from the cached flags and, when ui is given, the menu event flags.
+	 * Any thread: the event flags (Util::MenuState) catch a menu the cached flags have not caught up with, without reading the
+	 * UI's menu map.
+	 * @param ui Pointer to the UI manager; if non-null, also checks the menu event flags.
 	 * @returns true if the main menu or loading menu is open, false otherwise.
 	 */
 	bool IsMainOrLoadingMenuOpen(RE::UI* ui) const
 	{
 		return IsMainOrLoadingMenuOpen() ||
-		       (ui && (ui->IsMenuOpen(RE::MainMenu::MENU_NAME) || ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME)));
+		       (ui && (Util::MenuState::Open(Util::MenuState::Menu::Main) || Util::MenuState::Open(Util::MenuState::Menu::Loading)));
 	}
 	/** @brief Full-screen menus drawing their own art, which must not be graded by post-process effects. */
 	bool IsFullScreenMenuOpen() const { return IsMainOrLoadingMenuOpen() || isMapMenuOpen || isStatsMenuOpen; }
