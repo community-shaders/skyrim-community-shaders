@@ -174,16 +174,18 @@ namespace DCLF::Draws
 			bool MaterialRow(std::uint32_t a_slot)
 			{
 				const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(k.slotMaterial[a_slot]);
-				const auto textureIt = k.slotDiffuse[a_slot] ? lookups.shadowTextures.find(k.slotDiffuse[a_slot]) : lookups.shadowTextures.end();
+				auto* diffuse = k.slotDiffuse[a_slot].get();
+				const auto textureIt = diffuse ? lookups.shadowTextures.find(diffuse) : lookups.shadowTextures.end();
 				const bool ready = textureIt != lookups.shadowTextures.end() && textureIt->second != Lookups::kNone;
-				k.slotReady[a_slot] = ready ? 1 : 0;
+				// A slot whose diffuse changed keeps drawing its written row, whose owner holds the old texture, until the new one resolves.
+				k.slotReady[a_slot] = ready || k.slotOwner[a_slot] ? 1 : 0;
 				if (!ready)
 					return false;
 				ShadowMaterialRow row;
 				row.texcoord = ShadowTexcoord(*material, transformBuffer, in);
 				row.diffuse = textureIt->second;
 				WriteRow(a_slot, row);
-				const auto owner = lookups.shadowTextureOwners.find(k.slotDiffuse[a_slot]);
+				const auto owner = lookups.shadowTextureOwners.find(diffuse);
 				std::shared_ptr<const void> held = owner != lookups.shadowTextureOwners.end() ? owner->second : nullptr;
 				if (k.slotOwner[a_slot] != held) {
 					k.slotOwner[a_slot] = std::move(held);
@@ -200,7 +202,8 @@ namespace DCLF::Draws
 					k.rowDirty.push_back(a_slot);
 				}
 			}
-			// Returns 0 for the plain row, the material's slot (acquired if new), or kNoRecord.
+			// Returns 0 for the plain row, the material's slot (acquired if new), or kNoRecord. A material's slot follows its diffuse: a
+			// shared material whose texture changed names the new one, and its row is written again.
 			std::uint32_t RecordOf(std::uint32_t o)
 			{
 				const auto& object = tables.objects[o];
@@ -224,16 +227,19 @@ namespace DCLF::Draws
 					} else {
 						slot = static_cast<std::uint32_t>(k.slotMaterial.size());
 						k.slotMaterial.push_back(nullptr);
-						k.slotDiffuse.push_back(nullptr);
+						k.slotDiffuse.emplace_back();
 						k.slotRefs.push_back(0);
 						k.slotReady.push_back(0);
 						k.slotOwner.emplace_back();
 					}
 					it->second = slot;
 					k.slotMaterial[slot] = material;
-					k.slotDiffuse[slot] = tables.shadowDiffuse[o];
+					k.slotDiffuse[slot].copy_from(tables.shadowDiffuse[o]);
 					k.slotReady[slot] = 0;
 					MarkRow(slot);
+				} else if (k.slotDiffuse[it->second].get() != tables.shadowDiffuse[o]) {
+					k.slotDiffuse[it->second].copy_from(tables.shadowDiffuse[o]);
+					MarkRow(it->second);
 				}
 				return it->second;
 			}
@@ -604,7 +610,7 @@ namespace DCLF::Draws
 		a_out.movesValid.fill(!resync);
 		if (k.slotMaterial.empty()) {
 			k.slotMaterial.push_back(nullptr);  // slot 0 is the plain row
-			k.slotDiffuse.push_back(nullptr);
+			k.slotDiffuse.emplace_back();
 			k.slotRefs.push_back(0);
 			k.slotReady.push_back(1);
 			k.slotOwner.emplace_back();
