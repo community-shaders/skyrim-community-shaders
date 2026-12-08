@@ -139,6 +139,8 @@ namespace RenderGraph::Engine::Targets
 			TakeObject(record.depthSrv, record.main->SRV(), name + " SRV");
 			auto* texture = record.texture.object.get();
 			const UINT slices = record.texture.desc.ArraySize;
+			// The views fill fixed arrays: the version's own slice count is checked too, whichever set or shape made it.
+			CheckDepthSlices(a_index, slices);
 			const bool array = slices > 1;
 			for (UINT slice = 0; slice < slices; ++slice) {
 				D3D11_DEPTH_STENCIL_VIEW_DESC dsv{};

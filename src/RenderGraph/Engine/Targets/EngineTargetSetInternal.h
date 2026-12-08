@@ -408,6 +408,11 @@ namespace RenderGraph::Engine::Targets
 		// --- The create detours (EngineTargetDetours.cpp) and the declaration (EngineTargetDeclare.cpp) ---
 
 		std::string LaterSetTarget(const std::string& a_name);
+		/**
+		* @brief Fatal unless a depth target's slice count fits the record's view arrays (1 to kMaxDepthSlices). Every set checks it, the
+		* first one and each later one, since a later set can ask for another count.
+		*/
+		void CheckDepthSlices(std::uint32_t a_index, std::uint32_t a_slices);
 		void ReleaseEngineColour(RE::BSGraphics::RenderTargetData& a_data, bool a_viewsOnly);
 	}
 

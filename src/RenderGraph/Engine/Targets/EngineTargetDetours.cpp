@@ -29,6 +29,12 @@ namespace RenderGraph::Engine::Targets
 		{
 			return fmt::format("the engine made {} at a later set, which its first set did not make, so it has no declaration", a_name);
 		}
+
+		void CheckDepthSlices(std::uint32_t a_index, std::uint32_t a_slices)
+		{
+			if (a_slices == 0 || a_slices > kMaxDepthSlices)
+				RenderGraph::Fatal("engine targets", fmt::format("{} has {} slices; the set takes 1 to {}", DepthName(a_index), a_slices, kMaxDepthSlices));
+		}
 	}
 
 	namespace
@@ -122,6 +128,7 @@ namespace RenderGraph::Engine::Targets
 				}
 				if (!record.main)
 					RenderGraph::Fatal("engine targets", LaterSetTarget(DepthName(a_target)));
+				CheckDepthSlices(a_target, a_properties->arraySize);
 				record.props = *a_properties;
 				auto& data = DepthData(a_target);
 				const auto name = DepthName(a_target);

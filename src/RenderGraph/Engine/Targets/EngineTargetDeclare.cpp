@@ -349,8 +349,7 @@ namespace RenderGraph::Engine::Targets
 			auto& record = state.depths[i];
 			if (!record.known)
 				continue;
-			if (record.props.arraySize == 0 || record.props.arraySize > kMaxDepthSlices)
-				RenderGraph::Fatal("engine targets", fmt::format("{} has {} slices; the set takes 1 to {}", DepthName(i), record.props.arraySize, kMaxDepthSlices));
+			CheckDepthSlices(i, record.props.arraySize);
 			const auto name = DepthName(i);
 			record.main = Frame::DeclareTexture2D(
 				name, Frame::DependsOn(Frame::Vars::EngineTargetShapes()),
