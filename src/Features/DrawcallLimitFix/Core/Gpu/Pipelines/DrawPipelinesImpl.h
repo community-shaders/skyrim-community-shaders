@@ -933,6 +933,8 @@ namespace DCLF
 			ankerl::unordered_dense::map<std::uint64_t, std::vector<Key>> programWaiters;
 			std::vector<Key> blocked;
 			std::uint32_t loggedFailures = 0;
+			// Each program family logs its own failures, so Lighting's cannot use up the log for a family's.
+			std::array<std::uint32_t, Extensions::kProgramFamilies> familyLoggedFailures{};
 			FamilyCounters counters;
 
 			/** @brief At capacity, counting queued builds. */
