@@ -481,16 +481,6 @@
 			"description": "off|frustum|occlusion (default): GPU culling, the live toggle's seed"
 		},
 		{
-			"name": "CS_DCLF_PARTICLE_SHADER",
-			"key": "",
-			"type": "bool",
-			"default": "",
-			"choices": [],
-			"kind": "feature",
-			"family": "dclf",
-			"description": "1 (default): shader effects' particle shader geometry (Detect Life, a fire hit's glow) are DCLF scene objects. 0: the precipitation family draws them"
-		},
-		{
 			"name": "CS_DCLF_EFFECT_RIGID_SKINS",
 			"key": "",
 			"type": "bool",

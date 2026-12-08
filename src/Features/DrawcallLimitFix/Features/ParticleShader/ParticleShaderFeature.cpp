@@ -1,4 +1,4 @@
-// Particle shader geometry: the switch, the object class and the root its geometry hangs under.
+// Particle shader geometry: the object class and the root its geometry hangs under.
 //
 // Every TESEffectShader's particle shader geometry hangs under one NiNode (TESEffectShader AE 17325 attaches it there), which the
 // shared particles job updates (AE 17341). Its pointer is a global (AE 400800, SE 514640). The job detaches a dead geometry
@@ -7,7 +7,6 @@
 #include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShader.h"
 #include "Features/DrawcallLimitFix/Features/ParticleShader/ParticleShaderSnapshots.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include "Snapshot/EngineReads.h"
 
 #include <atomic>
@@ -18,7 +17,6 @@ namespace DCLF::Features::ParticleShader
 	{
 		constexpr Engine::Offset kParticleShaderRoot{ { 400800 }, { 514640 } };
 
-		bool enabled = false;  // install
 		std::atomic<const void*> listedRoot{ nullptr };
 
 		/** @brief Render thread, every frame and at each category capture. One read. */
@@ -31,12 +29,6 @@ namespace DCLF::Features::ParticleShader
 
 		void Install(Api::InstallContext& a_context)
 		{
-			const auto on = a_context.RegisterSwitch({ .name = "CS_DCLF_PARTICLE_SHADER", .kind = Api::SwitchKind::Feature, .reduced = Api::SwitchReduced::Zero,
-				.description = "1 (default): shader effects' particle shader geometry (Detect Life, a fire hit's glow) are DCLF scene objects. "
-							   "0: the precipitation family draws them" });
-			enabled = SwitchValue(on) != "0";
-			if (!enabled)
-				return;
 			a_context.RegisterObjectClass({ .objectClass = Api::ObjectClass::ParticleShader, .categoryRoot = &EffectParticleRoot });
 			RegisterPort(a_context);
 			RegisterPrograms(a_context);
@@ -45,11 +37,6 @@ namespace DCLF::Features::ParticleShader
 			RegisterCensus(a_context);
 			logger::info("[DCLF] particle shader: on: the shader effects' particle root is tracked");
 		}
-	}
-
-	bool Enabled()
-	{
-		return enabled;
 	}
 
 	const void* ListedRoot()
