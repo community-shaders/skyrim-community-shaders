@@ -114,6 +114,7 @@ namespace DCLF::Draws
 		a_latch.animatedRowsLo = static_cast<std::uint32_t>(animatedRows.address);
 		a_latch.animatedRowsHi = static_cast<std::uint32_t>(animatedRows.address >> 32);
 		a_latch.animatedRowsRef = animatedRows.ref;
+		a_latch.animatedRowsCount = animatedRows.address ? animatedRows.count : 0u;
 		// The frame's per-object rows, which their pass writes from this latch.
 		const auto frameRows = PassFrameRows();
 		a_latch.frameRowsRef = frameRows.ref;

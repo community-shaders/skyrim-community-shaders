@@ -492,7 +492,7 @@ VS_OUTPUT main(VS_INPUT input)
 
 #		if defined(DCLF_BINDLESS)
 	float3x4 previousWorldMatrix =
-		Skinned::GetBoneTransformMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFPreviousBoneOffset, actualIndices, PreviousBonesPivot, input.BoneWeights);
+		Skinned::GetBoneTransformMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFPreviousBoneOffset, DCLFObjects[DCLFObjectIndex].DCLFBoneRows, actualIndices, PreviousBonesPivot, input.BoneWeights);
 #		else
 	float3x4 previousWorldMatrix =
 		Skinned::GetBoneTransformMatrix(PreviousBones, actualIndices, PreviousBonesPivot, input.BoneWeights);
@@ -501,7 +501,7 @@ VS_OUTPUT main(VS_INPUT input)
 		float4(mul(inputPosition, transpose(previousWorldMatrix)), 1);
 
 #		if defined(DCLF_BINDLESS)
-	float3x4 worldMatrix = Skinned::GetBoneTransformMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFBoneOffset, actualIndices, BonesPivot, input.BoneWeights);
+	float3x4 worldMatrix = Skinned::GetBoneTransformMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFBoneOffset, DCLFObjects[DCLFObjectIndex].DCLFBoneRows, actualIndices, BonesPivot, input.BoneWeights);
 #		else
 	float3x4 worldMatrix = Skinned::GetBoneTransformMatrix(Bones, actualIndices, BonesPivot, input.BoneWeights);
 #		endif
@@ -551,7 +551,7 @@ VS_OUTPUT main(VS_INPUT input)
 
 #	if defined(SKINNED)
 #		if defined(DCLF_BINDLESS)
-	float3x3 boneRSMatrix = Skinned::GetBoneRSMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFBoneOffset, actualIndices, input.BoneWeights);
+	float3x3 boneRSMatrix = Skinned::GetBoneRSMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFBoneOffset, DCLFObjects[DCLFObjectIndex].DCLFBoneRows, actualIndices, input.BoneWeights);
 #		else
 	float3x3 boneRSMatrix = Skinned::GetBoneRSMatrix(Bones, actualIndices, input.BoneWeights);
 #		endif
@@ -733,9 +733,9 @@ struct DCLF_DEPTH_VS_OUTPUT
 #			define DCLF_PULLED_VS_OUTPUT VS_OUTPUT
 #		endif
 
-// The draw's lookups (its sequence, rows, statics, object and geometry) keyed on a wave-uniform instance, as the shadow views' stage
-// (Utility.hlsl): each pass of the loop takes the first active lane's draw and that draw's lanes, so everything DCLFPulledVertex reads
-// per draw is the draw's (scalar), not each lane's. One pass unless a wave mixes draws.
+// The draw's lookups (its sequence, rows, statics, object and geometry) by each lane's own instance, with no loop keying them on a
+// wave-uniform draw. A wave can hold lanes of several draws, so the material descriptors are indexed with NonUniformResourceIndex
+// (PulledSource.cpp, PulledTexture).
 DCLF_PULLED_VS_OUTPUT main(uint index : SV_VertexID, uint a_instance : SV_InstanceID DCLF_START_INSTANCE_INPUT)
 {
 	DCLF_ADD_START_INSTANCE(a_instance);
@@ -4424,10 +4424,10 @@ void DCLFPixelObjectStatics()
 #		endif
 }
 
-// Drawcall Limit Fix's plain draws (DCLF_PULLED): the draw's object word and rows are its sequence's, as its vertex stage read them.
-// Keyed on a wave-uniform instance as the vertex stage's main is, so the rows, the statics and every texture's and sampler's descriptor
-// index (the material row's, read where used) are the draw's. A quad's four lanes are one primitive's, so one draw's: they take the
-// same pass, helper lanes with them, and their derivatives hold.
+// Drawcall Limit Fix's plain draws (DCLF_PULLED): the draw's object word and rows are its sequence's, as its vertex stage read them,
+// by each lane's own instance. A wave can hold quads of several draws, so every texture's and sampler's descriptor index (the
+// material row's, read where used) is NonUniformResourceIndex (PulledSource.cpp). A quad's four lanes are one primitive's, so one
+// draw's, and their derivatives hold.
 #		if DCLF_WRITES_TEX_FEEDBACK
 [earlydepthstencil]
 #		endif

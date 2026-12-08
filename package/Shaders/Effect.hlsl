@@ -456,7 +456,7 @@ VS_OUTPUT main(VS_INPUT input)
 #		if defined(MOTIONVECTORS_NORMALS)
 #			if defined(DCLF_BINDLESS)
 	float3x4 previousBoneTransformMatrix =
-		Skinned::GetBoneTransformMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFPreviousBoneOffset, actualIndices, PreviousBonesPivot, input.BoneWeights);
+		Skinned::GetBoneTransformMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFPreviousBoneOffset, DCLFObjects[DCLFObjectIndex].DCLFBoneRows, actualIndices, PreviousBonesPivot, input.BoneWeights);
 #			else
 	float3x4 previousBoneTransformMatrix =
 		Skinned::GetBoneTransformMatrix(PreviousBones, actualIndices, PreviousBonesPivot, input.BoneWeights);
@@ -466,7 +466,7 @@ VS_OUTPUT main(VS_INPUT input)
 #		endif
 #		if defined(DCLF_BINDLESS)
 	float3x4 boneTransformMatrix =
-		Skinned::GetBoneTransformMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFBoneOffset, actualIndices, BonesPivot, input.BoneWeights);
+		Skinned::GetBoneTransformMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFBoneOffset, DCLFObjects[DCLFObjectIndex].DCLFBoneRows, actualIndices, BonesPivot, input.BoneWeights);
 #		else
 	float3x4 boneTransformMatrix =
 		Skinned::GetBoneTransformMatrix(Bones, actualIndices, BonesPivot, input.BoneWeights);
@@ -489,7 +489,7 @@ VS_OUTPUT main(VS_INPUT input)
 
 #	if defined(SKINNED)
 #		if defined(DCLF_BINDLESS)
-	float3x3 boneRSMatrix = Skinned::GetBoneRSMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFBoneOffset, actualIndices, input.BoneWeights);
+	float3x3 boneRSMatrix = Skinned::GetBoneRSMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFBoneOffset, DCLFObjects[DCLFObjectIndex].DCLFBoneRows, actualIndices, input.BoneWeights);
 #		else
 	float3x3 boneRSMatrix = Skinned::GetBoneRSMatrix(Bones, actualIndices, input.BoneWeights);
 #		endif  // DCLF_BINDLESS
@@ -746,14 +746,20 @@ VS_OUTPUT DCLFPulledVertex(uint index, uint a_instance)
 VS_OUTPUT main(uint index : SV_VertexID, uint a_instance : SV_InstanceID DCLF_START_INSTANCE_INPUT)
 {
 	DCLF_ADD_START_INSTANCE(a_instance);
-	VS_OUTPUT vsout;
-	[loop] for (;;) {
+	VS_OUTPUT vsout = (VS_OUTPUT)0;
+	// At most a wave's lanes of passes: a lane the loop never reached (a miscompiled exit) takes its own draw, unkeyed, rather than
+	// loop until the device is lost.
+	bool done = false;
+	[loop] for (uint pass = 0; pass < 64; ++pass) {
 		const uint drawInstance = WaveReadLaneFirst(a_instance);
 		[branch] if (drawInstance == a_instance) {
 			vsout = DCLFPulledVertex(index, drawInstance);
+			done = true;
 			break;
 		}
 	}
+	[branch] if (!done)
+		vsout = DCLFPulledVertex(index, a_instance);
 	return vsout;
 }
 #		elif defined(EFFECT_ORG)
@@ -1708,14 +1714,20 @@ PS_OUTPUT DCLFPulledPixel(PS_INPUT input, uint a_instance)
 // Keyed on a wave-uniform instance (Lighting.hlsl's pulled pixel main): a quad's lanes are one draw's, so they take one pass together.
 PS_OUTPUT main(PS_INPUT input)
 {
-	PS_OUTPUT psout;
-	[loop] for (;;) {
+	PS_OUTPUT psout = (PS_OUTPUT)0;
+	// At most a wave's lanes of passes: a lane the loop never reached (a miscompiled exit) takes its own draw, unkeyed, rather than
+	// loop until the device is lost.
+	bool done = false;
+	[loop] for (uint pass = 0; pass < 64; ++pass) {
 		const uint drawInstance = WaveReadLaneFirst(input.DCLFDrawInstance);
 		[branch] if (drawInstance == input.DCLFDrawInstance) {
 			psout = DCLFPulledPixel(input, drawInstance);
+			done = true;
 			break;
 		}
 	}
+	[branch] if (!done)
+		psout = DCLFPulledPixel(input, input.DCLFDrawInstance);
 	return psout;
 }
 #	endif  // DCLF_PULLED

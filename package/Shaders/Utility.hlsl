@@ -97,8 +97,7 @@ UTILITY_ORG_RESOURCES(ORG_RESOURCE)
 #	define DCLF_EMPTY_PIXEL
 #endif
 // A pulled shadow view's alpha test, the plain kind: the pixel stage only discards. So it takes its reference flat from the vertex stage,
-// reads the diffuse without a per-lane descriptor loop (a draw's lanes share it), does not take the upscaler's mip bias, and exports
-// nothing (the view has no colour target). Foliage overdraws these views many times, so each of these is many wave's memory waits.
+// does not take the upscaler's mip bias, and exports nothing (the view has no colour target). Foliage overdraws these views many times, so each of these is many wave's memory waits.
 #if defined(DCLF_PULLED) && defined(RENDER_SHADOWMAP) && defined(ALPHA_TEST) && !defined(ADDITIONAL_ALPHA_MASK) && !defined(GRAYSCALE_TO_ALPHA) && \
 	!defined(GRAYSCALE_MASK) && !defined(OPAQUE_EFFECT) && !defined(RENDER_SHADOWMASK_ANY) && !defined(DEBUG_SHADOWSPLIT) && !defined(DEBUG_COLOR)
 #	define DCLF_SHADOW_ALPHA
@@ -348,7 +347,7 @@ VS_OUTPUT main(VS_INPUT input)
 
 #			if defined(DCLF_BINDLESS)
 	// The rows are absolute: the pivot is this view's eye.
-	float3x4 worldMatrix = Skinned::GetBoneTransformMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFBoneOffset, boneIndices, FrameBuffer::CameraPosAdjust.xyz, input.BoneWeights);
+	float3x4 worldMatrix = Skinned::GetBoneTransformMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFBoneOffset, DCLFObjects[DCLFObjectIndex].DCLFBoneRows, boneIndices, FrameBuffer::CameraPosAdjust.xyz, input.BoneWeights);
 #			else
 	float3x4 worldMatrix = Skinned::GetBoneTransformMatrix(Bones, boneIndices, FrameBuffer::CameraPosAdjust.xyz, input.BoneWeights);
 #			endif
@@ -393,7 +392,7 @@ VS_OUTPUT main(VS_INPUT input)
 	float3 normalVS = float3(1, 1, 1);
 #			if defined(SKINNED)
 #				if defined(DCLF_BINDLESS)
-	float3x3 boneRSMatrix = Skinned::GetBoneRSMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFBoneOffset, boneIndices, input.BoneWeights);
+	float3x3 boneRSMatrix = Skinned::GetBoneRSMatrixBindless(DCLFObjects[DCLFObjectIndex].DCLFBoneOffset, DCLFObjects[DCLFObjectIndex].DCLFBoneRows, boneIndices, input.BoneWeights);
 #				else
 	float3x3 boneRSMatrix = Skinned::GetBoneRSMatrix(Bones, boneIndices, input.BoneWeights);
 #				endif
@@ -698,10 +697,10 @@ VS_OUTPUT DCLFRefractionVertex(uint index, uint a_instance)
 		precise int4 boneIndices = 765.01.xxxx * DCLFUnorm4(DeviceLoad(uint, DeviceRefAdd(skinning, 8)));
 		const uint boneOffset = DCLFObjects[object].DCLFBoneOffset;
 		// The rows are absolute: the pivot is the camera's posAdjust.
-		float3x4 worldMatrix = Skinned::GetBoneTransformMatrixBindless(boneOffset, boneIndices, FrameBuffer::CameraPosAdjust.xyz, boneWeights);
+		float3x4 worldMatrix = Skinned::GetBoneTransformMatrixBindless(boneOffset, DCLFObjects[object].DCLFBoneRows, boneIndices, FrameBuffer::CameraPosAdjust.xyz, boneWeights);
 		precise float4 positionWS = float4(mul(positionMS, transpose(worldMatrix)), 1);
 		positionCS = mul(FrameBuffer::CameraViewProj, positionWS);
-		const float3x3 boneRSMatrix = Skinned::GetBoneRSMatrixBindless(boneOffset, boneIndices, boneWeights);
+		const float3x3 boneRSMatrix = Skinned::GetBoneRSMatrixBindless(boneOffset, DCLFObjects[object].DCLFBoneRows, boneIndices, boneWeights);
 		normalMS = normalize(mul(normalMS, transpose(boneRSMatrix)));
 		normalVS = mul(FrameBuffer::CameraView, float4(normalMS, 0)).xyz;
 		if ((flags & kDCLFRefractionFalloff) != 0)
@@ -893,13 +892,10 @@ SamplerState SampGrayscaleSampler : register(s7);
 
 #	if defined(DCLF_PULLED)
 // A pulled draw's diffuse, by the descriptor its vertex stage passes (DCLFDraw.x): the draw has no binding record of its own.
+// A pixel wave can hold quads of several draws of one indirect call, so the index is not wave-uniform.
 Texture2D<float4> DCLFDiffuse(uint a_index)
 {
-#		if defined(DCLF_SHADOW_ALPHA)
-	return ResourceDescriptorHeap[a_index];
-#		else
 	return ResourceDescriptorHeap[NonUniformResourceIndex(a_index)];
-#		endif
 }
 #		define TexBaseSampler DCLFDiffuse(input.DCLFDraw.x)
 #	else

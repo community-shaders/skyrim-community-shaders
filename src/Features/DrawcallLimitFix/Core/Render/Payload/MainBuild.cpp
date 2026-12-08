@@ -1592,7 +1592,8 @@ namespace DCLF::Draws
 			const auto flags = o < tables.objects.size() ? tables.objects[o].flags : kObjectFree;
 			const bool inRegion = r.MainHolds(o);
 			const bool isCandidate = !(flags & kObjectFree) && (flags & (kObjectNoBindings | kObjectShadowOnly));
-			const bool loop = !inRegion && !(flags & (kObjectFree | kObjectShadowOnly));
+			// A shadow-only decal stays in the loop for its blank.
+			const bool loop = !inRegion && !(flags & kObjectFree) && (!(flags & kObjectShadowOnly) || ObjectDecalGroup(flags));
 			if (loop && r.loopIndex[o] == kNoRegion) {
 				r.loopIndex[o] = static_cast<std::uint32_t>(r.loopList.size());
 				r.loopList.push_back(o);
@@ -1662,6 +1663,11 @@ namespace DCLF::Draws
 		if (object.flags & kObjectFree)
 			return;
 		if (object.flags & kObjectShadowOnly) {
+			// A decal whose record turned shadow-only keeps its ordinal until the decal order drops it. Its blank keeps the slot a
+			// zero-count draw.
+			if (const std::uint32_t group = ObjectDecalGroup(object.flags);
+				group && o < tables.rangeOrdinal.size() && tables.rangeOrdinal[o] < decalCount[group - 1])
+				drawInputs.push_back(DecalBlank(o));
 			if (!region)
 				Skipped(Skip::CandidateOnly);
 			return;

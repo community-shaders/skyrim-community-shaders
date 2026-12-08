@@ -1,6 +1,7 @@
 // Drawcall Limit Fix. Grass draw arguments. One thread per draw slot, bucket * 3 + tier, packs the slot's DrawInstanced into one
 // of the draws buffer's arrays, counted for ExecuteIndirect. Empty slots pack nothing.
-// Mode 1 packs phase 1's depth draws, mode 2 phase 2's, and mode 3 the colour draws, then zeroes the counts for the next frame.
+// Mode 1 packs phase 1's depth draws, mode 2 phase 2's, and mode 3 the colour draws. The depth commit zeroes the counts.
+// A count is clamped to the bucket's range capacity, as GrassCullCS's Append stores nothing past it.
 // firstInstance is the start of the draw's visible range. D3D12's SV_InstanceID does not count from it, so each draw's arguments
 // follow a word with its first instance, which D3D12's signature writes into the push data.
 
@@ -53,19 +54,15 @@ void Pack(RWByteAddressBuffer a_draws, uint a_counter, uint a_array, uint a_vert
 		return;
 	const uint bucket = a_id / kTiers;
 	const uint tier = a_id % kTiers;
-	const uint count = draws.Load(kCountsOffset + a_id * 4);
-	if (Mode == 3) {
-		// Zeroed whatever the slot draws, so a slot the next frame no longer names keeps no stale count.
-		draws.Store(kCountsOffset + a_id * 4, 0u);
-		draws.Store(kPhaseOneCountsOffset + a_id * 4, 0u);
-	}
 	if (bucket >= draw.Load(kRowBucketSlots))
 		return;
 	ByteAddressBuffer buckets = ResourceDescriptorHeap[BucketsIndex];
 	const uint bucketBase = bucket * kBucketRowBytes;
 	const uint mesh = buckets.Load(bucketBase + tier * 4);
-	if (min(buckets.Load(bucketBase + 28), mesh ^ kNoMesh) == 0u)
+	const uint capacity = buckets.Load(bucketBase + 28);
+	if (min(capacity, mesh ^ kNoMesh) == 0u)
 		return;
+	const uint count = min(draws.Load(kCountsOffset + a_id * 4), capacity);
 	ByteAddressBuffer meshes = ResourceDescriptorHeap[MeshesIndex];
 	const uint vertices = meshes.Load(mesh * kMeshRowBytes + 24);
 	// Tiers 0 and 1 fill up from their base, tier 2 down from its own, as GrassCullCS's Append does.

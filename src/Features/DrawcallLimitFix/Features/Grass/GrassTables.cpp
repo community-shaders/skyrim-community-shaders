@@ -477,7 +477,8 @@ namespace DCLF::Features::Grass
 			return true;
 		}
 
-		// Counts are zeroed once here when grass becomes DCLF's. After that grass.args-colour zeroes them every frame.
+		// Every depth commit zeroes the header and both count arrays before the cull appends to them, so no pass that may not run
+		// owns the reset.
 		void WriteDrawRow(const Draws::NamedVersions& a_sealed, const Mirror& a_mirror, GrassTables& a_tables, Draws::LatchedUploads& a_uploads, bool a_draw,
 			std::uint32_t a_frame)
 		{
@@ -513,11 +514,8 @@ namespace DCLF::Features::Grass
 			a_tables.row = row;
 			const DrawsHeader header{};
 			a_uploads(a_tables.draws, &header, sizeof(header), 0);
-			if (!a_tables.countsZeroed) {
-				const std::vector<std::uint32_t> zero(2 * kMaxDrawSlots, 0u);
-				a_uploads(a_tables.draws, zero.data(), zero.size() * 4, kCountsOffset);
-				a_tables.countsZeroed = true;
-			}
+			static const std::vector<std::uint32_t> zeroCounts(2 * kMaxDrawSlots, 0u);
+			a_uploads(a_tables.draws, zeroCounts.data(), zeroCounts.size() * 4, kCountsOffset);
 			if (row.instanceSlots)
 				a_tables.ready.store(true, std::memory_order_release);
 		}
@@ -529,8 +527,6 @@ namespace DCLF::Features::Grass
 			a_tables.ready.store(false, std::memory_order_release);
 			if (!a_tables.cull || !a_tables.instances)
 				return;
-			if (a_owned && !a_tables.owned)
-				a_tables.countsZeroed = false;
 			a_tables.owned = a_owned;
 			const bool fits = Fits(a_sealed, a_mirror, a_tables);
 			if (fits) {
