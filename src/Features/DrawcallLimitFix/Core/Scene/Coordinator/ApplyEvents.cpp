@@ -2,6 +2,7 @@
 // it with the mirror first, and the retired batch goes back through the retirement chain.
 
 #include "Internal.h"
+#include "Features/DrawcallLimitFix/Core/Engine/LiveReads.h"
 #include "Features/DrawcallLimitFix/Core/Engine/SceneClock.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 
