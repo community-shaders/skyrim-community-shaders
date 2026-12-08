@@ -23,6 +23,7 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/SceneResources.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/TableFamilies.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/Pipelines/DrawPipelines.h"
 #include "Features/DrawcallLimitFix/Core/Render/Payload/Uploads.h"
 #include "Features/DrawcallLimitFix/Core/Render/Payload/Versioned.h"
 #include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBufferSet.h"
@@ -47,6 +48,9 @@
 
 namespace DCLF::Features::TreeWind
 {
+	// Lighting's vertex stages read the buffer, so it sits in the registers their layout maps.
+	static_assert(kLodWindRegister >= kVertexTextureFirst && kLodWindRegister < kTextureRegisters);
+
 	namespace
 	{
 		using TreeShapes::Kind;

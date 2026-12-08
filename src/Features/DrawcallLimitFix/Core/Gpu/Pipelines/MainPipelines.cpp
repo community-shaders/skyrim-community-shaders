@@ -173,7 +173,7 @@ namespace DCLF
 			}
 			mainRanges.push_back(FromFrameRecord(LayoutRange(kBindingShiftT + first, kTextureRegisters - first, pixelStage, index, offsetof(DrawBindings, textures) + 4 * std::size_t{ first })));
 			mainRanges.push_back(FromFrameRecord(LayoutRange(kVertexTextureBinding, kVertexTextureCount, rhi::ShaderStage::Vertex, index,
-				offsetof(DrawBindings, textures) + 4 * std::size_t{ kShadingBufferRegister })));
+				offsetof(DrawBindings, textures) + 4 * std::size_t{ kVertexTextureFirst })));
 			return mainRanges;
 		}
 	}

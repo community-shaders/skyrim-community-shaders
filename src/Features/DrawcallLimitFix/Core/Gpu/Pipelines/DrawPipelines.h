@@ -176,7 +176,7 @@ namespace DCLF
 	inline constexpr std::uint32_t kPlacementBufferRegister = kTextureRegisters - 5;
 	/** @brief t122, the frame's bone palettes, vertex stage. */
 	inline constexpr std::uint32_t kPaletteBufferRegister = kTextureRegisters - 6;
-	/** @brief t121, the objects' shading rows by slot, both stages. The lowest vertex-stage register. */
+	/** @brief t121, the objects' shading rows by slot, both stages. */
 	inline constexpr std::uint32_t kShadingBufferRegister = kTextureRegisters - 7;
 	/** @brief t120 and t119, fade states and fade root rows, pixel stage. Unbound reads generation 0, no fade. */
 	inline constexpr std::uint32_t kFadeStatesRegister = kTextureRegisters - 8;
@@ -188,6 +188,11 @@ namespace DCLF
 	inline constexpr std::uint32_t kFadeSeedsRegister = kTextureRegisters - 11;
 	/** @brief t116, the frame's per-object pixel rows, pixel stage. PixelRowsCS writes them first in the depth segment. */
 	inline constexpr std::uint32_t kPixelObjectsRegister = kTextureRegisters - 12;
+	/**
+	 * @brief t99, the lowest register a vertex stage reads: Tree Wind's object LOD wind buffer (Features/TreeWind/TreeLodWind.h).
+	 * The vertex stages map t99 to t127 from the frame record.
+	 */
+	inline constexpr std::uint32_t kVertexTextureFirst = 99;
 
 	/** @brief A buffer some device address points into. Stages turn it into a ref with DCLFRefFromBacking. */
 	struct RecordBacking

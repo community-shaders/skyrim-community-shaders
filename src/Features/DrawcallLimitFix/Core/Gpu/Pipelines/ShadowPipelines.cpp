@@ -86,7 +86,7 @@ namespace DCLF
 			shadowRanges.push_back(fromShadowFrameRecord(LayoutRange(kBindingShiftT + 1, kTextureRegisters - 1, pixelStage, index, offsetof(DrawBindings, textures) + 4)));
 			shadowRanges.push_back(fromShadowFrameRecord(LayoutRange(kBindingShiftS, kSamplerRegisters, pixelStage, index, offsetof(DrawBindings, samplers), true)));
 			shadowRanges.push_back(fromShadowFrameRecord(LayoutRange(kVertexTextureBinding, kVertexTextureCount, rhi::ShaderStage::Vertex, index,
-				offsetof(DrawBindings, textures) + 4 * std::size_t{ kShadingBufferRegister })));
+				offsetof(DrawBindings, textures) + 4 * std::size_t{ kVertexTextureFirst })));
 			return shadowRanges;
 		}
 	}
