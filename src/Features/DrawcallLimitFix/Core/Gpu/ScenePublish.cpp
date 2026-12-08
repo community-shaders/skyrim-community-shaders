@@ -450,7 +450,7 @@ namespace DCLF::ScenePublish
 		{
 			const RE::TESObjectREFR* owner = Engine::Lifetime::ReferenceOf(a_geometry);
 			std::uint32_t depth = 0;
-			for (const RE::NiAVObject* node = a_geometry.parent; !owner && node && depth < Engine::kMaxParentDepth; node = node->parent, ++depth)
+			for (const RE::NiAVObject* node = a_geometry.parent; !owner && node && depth < Engine::kMaxParentDepth; node = node->parent, ++depth)  // lifetime-ok: TakePlacement's callers are write hooks (HookScope) on a held in-world geometry
 				owner = Engine::Lifetime::ReferenceOf(*node);
 			return !owner || Engine::Lifetime::SkinBonesReadable(a_geometry, *owner);
 		}

@@ -33,7 +33,7 @@
     "src/Features/DrawcallLimitFix/Integrations/AdvancedSkin/SkinMaterials.cpp": 1
   },
   "bones": {
-    "src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp": 10,
+    "src/Features/DrawcallLimitFix/Core/Gpu/WriterPublish.cpp": 7,
     "src/Features/DrawcallLimitFix/Core/LatePoses/LatePoseOverrides.cpp": 2,
     "src/Features/DrawcallLimitFix/Diagnostics/Draws/SetParity.cpp": 2,
     "src/Features/DrawcallLimitFix/Diagnostics/Scene/FrameAudit.cpp": 1
@@ -92,7 +92,7 @@
   "keyCast": {
     "src/Features/DrawcallLimitFix/Core/Engine/Capture/SceneCapture.cpp": 16,
     "src/Features/DrawcallLimitFix/Core/Engine/Capture/SceneEvents.cpp": 15,
-    "src/Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.cpp": 9,
+    "src/Features/DrawcallLimitFix/Core/Engine/Capture/SceneTracker.cpp": 8,
     "src/Features/DrawcallLimitFix/Core/Engine/EngineAccess.h": 1,
     "src/Features/DrawcallLimitFix/Core/Gpu/FrameValues.cpp": 1,
     "src/Features/DrawcallLimitFix/Core/Gpu/Pipelines/MainPipelines.cpp": 2,

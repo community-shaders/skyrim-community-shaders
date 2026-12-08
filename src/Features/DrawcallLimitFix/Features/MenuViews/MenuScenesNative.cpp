@@ -1134,7 +1134,7 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			const std::uint64_t flags = property->flags.underlying();
 			if ((flags & 0x8004ull) || !(flags & 0xc000000ull))
 				return 0;
-			return blending || static_cast<const RE::BSLightingShaderMaterialBase*>(property->material)->materialAlpha < 1.0f ? 3u : 2u;
+			return blending || static_cast<const RE::BSLightingShaderMaterialBase*>(property->material)->materialAlpha < 1.0f ? 3u : 2u;  // lifetime-ok: the held property's own material, in the menu render the engine called
 		}
 
 		/**
