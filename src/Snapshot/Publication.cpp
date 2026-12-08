@@ -28,6 +28,7 @@
 #include "Simulation/Physics.h"
 #include "Simulation/Publication.h"
 #include "Utils/AtomicStats.h"
+#include "Utils/MenuState.h"
 #include "Utils/VersionedRelocation.h"
 
 #include <algorithm>
@@ -215,19 +216,26 @@ namespace Snapshot
 			return freezes(a_ui);
 		}
 
-		/** @brief The menu states. The freeze test walks the menu stack, so only the main thread asks it (a_freezeTest). */
-		MenuStates CaptureMenus(bool a_freezeTest)
+		/**
+		* @brief The menu states. The open menus come from Util::MenuState's flags on every thread: the loading-screen loop and the movie
+		* player capture off the main thread, where the UI's menu map must not be read. The freeze test walks the menu stack, so only
+		* the main thread asks it (a_mainThread). The first main-thread capture with a UI adds the flags' sink, if kDataLoaded has not.
+		*/
+		MenuStates CaptureMenus(bool a_mainThread)
 		{
 			MenuStates menus{};
 			auto* ui = CS_ENGINE_READ(UI, CapturePoint, RE::UI::GetSingleton());
 			if (!ui)
 				return menus;
-			menus.main = ui->IsMenuOpen(RE::MainMenu::MENU_NAME);
-			menus.loading = ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
-			menus.map = ui->IsMenuOpen(RE::MapMenu::MENU_NAME);
-			menus.stats = ui->IsMenuOpen(RE::StatsMenu::MENU_NAME);
-			menus.console = ui->IsMenuOpen(RE::Console::MENU_NAME);
-			menus.freezesBackground = a_freezeTest && FreezesBackground(ui);
+			if (a_mainThread)
+				Util::MenuState::Watch();
+			using Util::MenuState::Menu;
+			menus.main = Util::MenuState::Open(Menu::Main);
+			menus.loading = Util::MenuState::Open(Menu::Loading);
+			menus.map = Util::MenuState::Open(Menu::Map);
+			menus.stats = Util::MenuState::Open(Menu::Stats);
+			menus.console = Util::MenuState::Open(Menu::Console);
+			menus.freezesBackground = a_mainThread && FreezesBackground(ui);
 			menus.paused = ui->GameIsPaused();
 			menus.open = ui->menuStack.size();
 			return menus;
@@ -402,9 +410,11 @@ namespace Snapshot
 			const auto folded = stats.mostFolded.exchange(0);
 			logger::info(
 				"[Snapshot] {} (load epoch {}, snapshot {}, {}): {} published ({} frame-only: loading screen, movie or outside an update), {} adopted, "
-				"{} replaced unadopted (at most {} updates in one), {} render frames, {} repeats; blocks {} shared, {} new; capture {:.1f} us a game snapshot",
+				"{} replaced unadopted (at most {} updates in one), {} render frames, {} repeats; blocks {} shared, {} new; capture {:.1f} us a game snapshot; "
+				"{} menu reads before the menu flags were watched (total)",
 				a_why, a_snapshot.loadEpoch, a_snapshot.id, FrameKindName(a_snapshot.kind), published, frameOnly, adopted, replaced, folded, renders, repeats,
-				shared, made, published > frameOnly ? static_cast<double>(ns) / 1000.0 / static_cast<double>(published - frameOnly) : 0.0);
+				shared, made, published > frameOnly ? static_cast<double>(ns) / 1000.0 / static_cast<double>(published - frameOnly) : 0.0,
+				Util::MenuState::UnwatchedReads());
 			logger::info("{}", Retire::TakeStatsLine());
 		}
 
