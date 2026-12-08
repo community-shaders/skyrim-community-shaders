@@ -531,10 +531,13 @@ namespace DCLF::Scene
 			}
 			const auto [type, key] = a_mirror.UpdateTaking(a_event.update);
 			Diagnostics::Notify(Diagnostics::MirrorUpdateApplied{ type, key, a_event.update.fields });
-			// Entries named by a trait or skin input are classified again at the next delta walk, not polled every frame.
+			// Entries named by a trait or skin input are classified again at the next delta walk, not polled every frame. So is a geometry
+			// whose renderer field changed alone (Extensions::PushPaletteUnitsUpdate): its geometry slot and palette block come from its
+			// palette units, which only a full write reads.
 			if (key && type == 0 && (a_event.update.fields & (SceneCapture::NodeRecord::kControllers | SceneCapture::NodeRecord::kBody)))
 				a_mirrorMotionNodes.insert(key);
-			else if (key && type == 1 && (a_event.update.fields & (SceneCapture::GeometryRecord::kDismember | SceneCapture::GeometryRecord::kSkin)))
+			else if (key && type == 1 &&
+					 (a_event.update.fields & (SceneCapture::GeometryRecord::kDismember | SceneCapture::GeometryRecord::kSkin | SceneCapture::GeometryRecord::kRenderer)))
 				a_mirrorSkinGeometries.insert(key);
 			if (hidden)
 				a_batchHidden.push_back(hiddenEvent);
