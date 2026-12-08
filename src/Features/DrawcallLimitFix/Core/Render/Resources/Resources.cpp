@@ -863,8 +863,8 @@ namespace DCLF
 			fv[std::size_t(FrameValueBuffer::Shading)] = make(objects, sizeof(BindlessShading), "cs.dclf.frame-values.shading");
 			fv[std::size_t(FrameValueBuffer::PlacementsLate)] = make(objects, sizeof(BindlessPlacement), "cs.dclf.frame-values.placements.late");
 			fv[std::size_t(FrameValueBuffer::PalettesLate)] = make(paletteRows, sizeof(FrameValues::PaletteRow), "cs.dclf.frame-values.palettes.late");
-			// The registered pools start small: require sizes them at the first seal.
-			const auto pools = Extensions::RegisteredPools();
+			// The registered row sets start small: require sizes them at the first seal.
+			const auto pools = Extensions::RegisteredRowSets();
 			buffers->framePools.clear();
 			for (const auto& pool : pools)
 				buffers->framePools.push_back(make(smallStart ? 4u : 64u, pool.stride, fmt::format("cs.dclf.frame-values.{}", pool.name).c_str()));

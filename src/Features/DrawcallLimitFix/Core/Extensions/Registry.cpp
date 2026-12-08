@@ -53,7 +53,7 @@ namespace DCLF::Extensions
 		// Written only during InstallFeatures on the main thread, before DCLF's threads exist. Read-only after that.
 		struct Lists
 		{
-			std::vector<FrameValuePoolEntry> pools;
+			std::vector<FrameRowSetEntry> pools;
 			std::vector<PayloadProductEntry> products;
 			std::vector<SceneResourcesEntry> sceneResources;
 			std::uint32_t sceneResourceInputs = 0;
@@ -523,11 +523,11 @@ namespace DCLF::Extensions
 			explicit Context(Lists& a_lists) :
 				lists(a_lists) {}
 
-			Api::FrameValuePoolId RegisterFrameValuePool(const Api::FrameValuePool& a_pool) override
+			Api::FrameRowSetId RegisterFrameRowSet(const Api::FrameRowSet& a_pool) override
 			{
-				// A GPU-written pool has no sample or send. Every pool says how many rows its version holds.
+				// A GPU-written row set has no sample or send. Every row set says how many rows its version holds.
 				if (a_pool.name.empty() || !a_pool.stride || !a_pool.kick || !a_pool.require || (!a_pool.gpuWritten && (!a_pool.sample || !a_pool.send)))
-					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered an incomplete frame-value pool", feature));
+					::RenderGraph::Fatal("Drawcall Limit Fix", fmt::format("{} registered an incomplete frame row set", feature));
 				lists.pools.push_back({ std::string(a_pool.name), a_pool.stride, a_pool.perRender, a_pool.gpuWritten, a_pool.frameStart, a_pool.kick, a_pool.sample,
 					a_pool.send, a_pool.require, a_pool.postRows });
 				return { static_cast<std::uint32_t>(lists.pools.size() - 1) };
@@ -1244,7 +1244,7 @@ namespace DCLF::Extensions
 		Draws::ResolveSchedule(a_schedule);
 	}
 
-	std::span<const FrameValuePoolEntry> RegisteredPools() { return Registered().pools; }
+	std::span<const FrameRowSetEntry> RegisteredRowSets() { return Registered().pools; }
 	std::span<const PayloadProductEntry> RegisteredProducts() { return Registered().products; }
 	std::span<const SceneResourcesEntry> RegisteredSceneResources() { return Registered().sceneResources; }
 	std::span<const CommitHookEntry> RegisteredCommitHooks() { return Registered().commitHooks; }

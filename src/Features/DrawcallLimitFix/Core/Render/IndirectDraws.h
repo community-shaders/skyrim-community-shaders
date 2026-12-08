@@ -211,7 +211,7 @@ namespace DCLF
 		/** @brief Render thread. The adopted snapshot's ScenePublication, or null before the first. */
 		std::shared_ptr<const void> AdoptedPublication() const;
 		/**
-		 * @brief Render thread, after the frame's adoption. The adopted set's frame value buffers (FrameValueBuffer order, then the registered pools), each left
+		 * @brief Render thread, after the frame's adoption. The adopted set's frame value buffers (FrameValueBuffer order, then the registered row sets), each left
 		 * empty when the set does not name it yet.
 		 */
 		void AdoptedFrameValues(std::span<FrameValueTarget> a_out) const;

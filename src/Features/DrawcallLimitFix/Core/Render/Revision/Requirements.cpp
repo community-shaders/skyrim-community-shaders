@@ -2,7 +2,7 @@
 // A set is sealed only once it holds every requirement, so a shape made from it never indexes past a buffer.
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/DeferredRanges.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameValuePools.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ProgramFamilies.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/SceneResources.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
@@ -121,13 +121,13 @@ namespace DCLF
 		palettes.Add(s.frameValues[std::size_t(FV::Palettes)]).Add(s.frameValues[std::size_t(FV::PalettesLate)]);
 		palettes.Require(a_build, 2ull * a_tables.BoneCapacity());
 		Extensions::RequireSceneResources(a_build, a_tables, s.sceneResources, inputs.resourceInputs);
-		// The registered frame-value pools. Their producers send only rows below the adopted version.
+		// The registered frame row sets. Their producers send only rows below the adopted version.
 		{
-			const auto pools = Extensions::RegisteredPools();
+			const auto pools = Extensions::RegisteredRowSets();
 			for (std::size_t i = 0; i < pools.size() && i < s.framePools.size(); ++i) {
 				if (!s.framePools[i])
 					continue;
-				const Api::FrameValuePoolRequirements requirements{ a_tables, static_cast<std::uint32_t>(a_tables.objects.size()),
+				const Api::FrameRowSetRequirements requirements{ a_tables, static_cast<std::uint32_t>(a_tables.objects.size()),
 					i < inputs.poolRows.size() ? inputs.poolRows[i] : 0u };
 				buffers.Require(a_build, s.framePools[i], std::max<std::uint64_t>(pools[i].require(requirements), 1));
 			}

@@ -1,6 +1,6 @@
 #pragma once
 
-// Core's side of Api/FrameValues.h pools: what a pool's frame start, kick and producer get. Each object is valid for that call only.
+// Core's side of Api/FrameValues.h row sets: what a row set's frame start, kick and producer get. Each object is valid for that call only.
 
 #include "Features/DrawcallLimitFix/Api/FrameValues.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
@@ -18,40 +18,35 @@ namespace DCLF
 	struct SceneTables;
 }
 
-namespace org::services
-{
-	class BackingLease;
-}
-
 namespace DCLF::Api
 {
-	/** @brief What a pool's frame start gets. globals is null when none were captured. */
-	class FrameValuePoolFrameStart
+	/** @brief What a row set's frame start gets. globals is null when none were captured. */
+	class FrameRowSetFrameStart
 	{
 	public:
 		const std::shared_ptr<const FrameGlobals>& globals;
 	};
 
-	/** @brief What a pool's require gets on the snapshot builder. */
-	class FrameValuePoolRequirements
+	/** @brief What a row set's require gets on the snapshot builder. */
+	class FrameRowSetRequirements
 	{
 	public:
 		const SceneTables& tables;
 		std::uint32_t objectRows = 0;  // stable object-slot high-water mark
-		std::uint32_t posted = 0;      // the pool's postRows, 0 without one
+		std::uint32_t posted = 0;      // the row set's postRows, 0 without one
 	};
 
-	/** @brief What a pool's kick gets. */
-	class FrameValuePoolKick
+	/** @brief What a row set's kick gets. */
+	class FrameRowSetKick
 	{
 	public:
-		std::uint64_t seq = 0;                     // the job's: a ticket's sampling job, or a perRender pool's upload
+		std::uint64_t seq = 0;                     // the job's: a ticket's sampling job, or a perRender row set's upload
 		const FrameGlobals* globals = nullptr;     // null when none were captured
 		std::uint64_t objectSlots = 0;             // object slots the frame's shading rows hold
 	};
 
-	/** @brief What a pool's producer gets during sample and send, and the way its rows reach the frame's backing. */
-	class FrameValuePoolProducer
+	/** @brief What a row set's producer gets during sample and send, and the way its rows reach the frame's backing. */
+	class FrameRowSetProducer
 	{
 	public:
 		/** @brief Receives a row journal's runs since a_contentEpoch as (data, bytes, offset). */
@@ -66,21 +61,20 @@ namespace DCLF::Api
 		{
 			std::uint64_t address = 0;
 			std::uint64_t capacityUnits = 0;
-			const org::services::BackingLease* lease = nullptr;  // always null
 		};
 		using EmitRowsFn = void (*)(const void* a_view, std::uint64_t a_contentEpoch, const SendTarget& a_target, const RowSink& a_sink);
 		using SendRowsFn = void (*)(void* a_owner, std::size_t a_pool, std::size_t a_count, std::uint64_t a_contentEpoch, const void* a_view, EmitRowsFn a_emit);
 
-		std::uint64_t seq = 0;                       // the job's: a ticket's sampling job, or a perRender pool's upload
+		std::uint64_t seq = 0;                       // the job's: a ticket's sampling job, or a perRender row set's upload
 		const FrameGlobals* globals = nullptr;       // null when none were captured
-		const std::shared_ptr<const void>* input = nullptr;  // what the pool's kick handed over this frame
-		// In the upload job (a perRender pool's sample, every send): the rows the frame's version holds. Rows past it are not sent.
+		const std::shared_ptr<const void>* input = nullptr;  // what the row set's kick handed over this frame
+		// In the upload job (a perRender row set's sample, every send): the rows the frame's version holds. Rows past it are not sent.
 		// 0 in a game-side sample, and without a version.
 		std::uint64_t rows = 0;
 
 		/** @brief The texture-transform buffer index the frame's shaders read, as captured after Main::Update's flip. 0 without globals. */
 		std::uint32_t TextureTransformBuffer() const;
-		/** @brief The kick's input as the pool's type, or null. */
+		/** @brief The kick's input as the row set's type, or null. */
 		template <class T>
 		const T* Input() const
 		{
@@ -125,9 +119,9 @@ namespace DCLF::Api
 namespace DCLF::Extensions
 {
 	/** @brief Render thread, from one kick to the next. The descriptor of a_pool's version, or 0 without a producer. */
-	std::uint32_t FrameValuePoolIndex(Api::FrameValuePoolId a_pool);
+	std::uint32_t FrameRowSetIndex(Api::FrameRowSetId a_pool);
 	/** @brief Render thread, from one kick to the next. The rows a_pool's version holds, 0 without a producer. */
-	std::uint64_t FrameValuePoolRows(Api::FrameValuePoolId a_pool);
-	/** @brief Render thread. Every pool's postRows, by registration (0 without one). */
-	void PostFrameValuePoolRows(std::vector<std::uint32_t>& a_out);
+	std::uint64_t FrameRowSetRows(Api::FrameRowSetId a_pool);
+	/** @brief Render thread. Every row set's postRows, by registration (0 without one). */
+	void PostFrameRowSetRows(std::vector<std::uint32_t>& a_out);
 }

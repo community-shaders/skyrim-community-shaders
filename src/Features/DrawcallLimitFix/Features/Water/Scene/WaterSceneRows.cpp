@@ -3,10 +3,10 @@
 //   kWaterRecordWord as tree wind's slot is. Written on the scene lane from the property record, so only on events.
 //   Its GPU table is a scene resource read at t42 (Indirect::kObjectRowsRegister), as tree wind's tree rows are: the commits
 //   upload the adopted publication's rows whenever they changed, and the fit holds back an object whose row is past the table.
-// - the water material pool: a frame-value pool of one WaterMaterialRow per water material, read at t58. The WaterMaterial
+// - the water material pool: a frame row set of one WaterMaterialRow per water material, read at t58. The WaterMaterial
 //   shading field names each slot's row. Each row is Port::EvaluateMaterial with this frame's inputs, since fog, the water
 //   lighting and the timer move every frame, plus the normal scroll's rate, which the draw applies up to the render's game time.
-// - the frame row: a one-row frame-value pool read at t59, Port::TechniqueRows plus the frame inputs the shader needs.
+// - the frame row: a one-row frame row set read at t59, Port::TechniqueRows plus the frame inputs the shader needs.
 // The material rows' inputs are Port::CaptureGameFrame, taken by the game half in the shading field's capture. The frame row
 // holds the render's own values (the target size, the camera planes), so native makes it per render from Port::CaptureFrame on
 // the render thread. Guest renders on the game thread and keeps the game half's.
@@ -19,7 +19,7 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/Commits.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/CoordinatorComponents.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameValuePools.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/MaterialPorts.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/PassContext.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/SceneResources.h"
@@ -417,7 +417,7 @@ namespace DCLF::Features::Water::WaterScene
 				ResolveSlot(state, a_capture, state.members[i]);
 		}
 
-		Api::FrameValuePoolId materialPool;  // install
+		Api::FrameRowSetId materialPool;  // install
 
 		struct MaterialTableInput
 		{
@@ -473,7 +473,7 @@ namespace DCLF::Features::Water::WaterScene
 		// Game half: the material rows made so far, posted to the revisions on the render thread. The rows only grow.
 		std::atomic<std::uint32_t> materialRows{ 0 };
 
-		Api::FrameValueInput KickMaterials(const Api::FrameValuePoolKick&)
+		Api::FrameValueInput KickMaterials(const Api::FrameRowSetKick&)
 		{
 			const Engine::LiveReads::HookScope hook;
 			auto& state = Pool();
@@ -488,10 +488,10 @@ namespace DCLF::Features::Water::WaterScene
 						auto& [at, row] = input->rows.emplace_back(r, GpuRowOf(rows));
 						ScrollRate(state.rows[r], state.gameTime, rows, row);
 					}
-			return { std::move(input), count };
+			return { std::move(input) };
 		}
 
-		void SampleMaterials(Api::FrameValuePoolProducer& a_producer)
+		void SampleMaterials(Api::FrameRowSetProducer& a_producer)
 		{
 			a_producer.BeginBuild(producedMaterials);
 			auto& rows = producedMaterials.Mutable();
@@ -511,7 +511,7 @@ namespace DCLF::Features::Water::WaterScene
 				}
 		}
 
-		void SendMaterials(Api::FrameValuePoolProducer& a_producer)
+		void SendMaterials(Api::FrameRowSetProducer& a_producer)
 		{
 			a_producer.Send(producedMaterials);
 		}
@@ -519,7 +519,7 @@ namespace DCLF::Features::Water::WaterScene
 		void SelectMaterials(Api::FrameBindingSelect& a_select)
 		{
 			if (a_select.renderThread)
-				a_select.index = FrameValues::Get().PoolIndex(materialPool);
+				a_select.index = FrameValues::Get().RowSetIndex(materialPool);
 		}
 
 		std::array<float, 4> Float4(const Port::Row& a_row)
@@ -602,9 +602,9 @@ namespace DCLF::Features::Water::WaterScene
 			{ .name = "water-rows", .setup = &SetupRowsScene, .registerGraph = &RegisterRowsGraph, .require = &RequireRows, .fit = &FitRows, .latched = &LatchedFrame });
 		a_context.RegisterCommitHook({ .name = "water-rows", .commit = &CommitRows });
 		a_context.RegisterFrameBinding({ .name = "water object rows SRV", .textureRegister = Indirect::kObjectRowsRegister, .select = &SelectRows });
-		materialPool = a_context.RegisterFrameValuePool(
+		materialPool = a_context.RegisterFrameRowSet(
 			{ .name = "water-materials", .stride = sizeof(WaterMaterialRow), .kick = &KickMaterials, .sample = &SampleMaterials, .send = &SendMaterials,
-				.require = [](const Api::FrameValuePoolRequirements& a_requirements) -> std::uint64_t { return a_requirements.posted; },
+				.require = [](const Api::FrameRowSetRequirements& a_requirements) -> std::uint64_t { return a_requirements.posted; },
 				.postRows = [] { return materialRows.load(std::memory_order_acquire); } });
 		a_context.RegisterFrameBinding({ .name = "water frame row SRV", .textureRegister = kFrameRowRegister, .select = &SelectFrame });
 		a_context.RegisterFrameBinding({ .name = "water materials SRV", .textureRegister = kMaterialPoolRegister, .select = &SelectMaterials });

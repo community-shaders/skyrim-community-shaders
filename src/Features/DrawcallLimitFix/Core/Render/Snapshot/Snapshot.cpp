@@ -757,7 +757,7 @@ namespace DCLF
 			return;
 		const auto& adopted = *impl->adoptedSet;
 		const auto& scene = *impl->scene;
-		// The built-in row sets, then the registered pools (FrameValues' buffer order).
+		// The built-in row sets, then the registered row sets (FrameValues' buffer order).
 		for (std::size_t b = 0; b < a_out.size(); ++b) {
 			const std::size_t pool = b - scene.frameValues.size();
 			const Versioned* buffer = b < scene.frameValues.size() ? &scene.frameValues[b] : (pool < scene.framePools.size() ? &scene.framePools[pool] : nullptr);

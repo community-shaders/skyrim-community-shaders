@@ -1,4 +1,4 @@
-// Fade seeds, the "fade-seeds" frame-value pool. A seed is a root's node as it was at the start of the frame.
+// Fade seeds, the "fade-seeds" frame row set. A seed is a root's node as it was at the start of the frame.
 // The render thread copies the node's bytes, and the producer turns the copy into a row. FadeStateCS and the builds read the rows.
 
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
@@ -9,7 +9,7 @@
 #include "Features/DrawcallLimitFix/Features/Fades/FadeRoots.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeState.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameValuePools.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 #include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
@@ -41,7 +41,7 @@ namespace DCLF::Features::Fades
 			std::uint32_t rows = 0;
 		};
 
-		Api::FrameValuePoolId fadeSeedsPool;
+		Api::FrameRowSetId fadeSeedsPool;
 
 		// Game half. idleSeeds is reused while nothing is new, to avoid an allocation every frame.
 		std::vector<SeedCopy> unsentSeeds;
@@ -58,7 +58,7 @@ namespace DCLF::Features::Fades
 		 * Game half, before this frame's culls update the nodes. FadeStateCS's first update is this frame's. The fade state's write
 		 * point: the main thread's culls and fade updates write it, and none runs now, so the held nodes are read here.
 		 */
-		void FadeSeedsFrameStart(const Api::FrameValuePoolFrameStart& a_start)
+		void FadeSeedsFrameStart(const Api::FrameRowSetFrameStart& a_start)
 		{
 			const DCLF::Engine::LiveReads::HookScope hook;
 			auto seeds = Scene::FrameView::Get().TakeComponentSeeds(Scene::FadeRootComponentId());
@@ -79,7 +79,7 @@ namespace DCLF::Features::Fades
 			unsentSeedCount.store(unsentSeeds.size(), std::memory_order_relaxed);
 		}
 
-		Api::FrameValueInput FadeSeedsKick(const Api::FrameValuePoolKick&)
+		Api::FrameValueInput FadeSeedsKick(const Api::FrameRowSetKick&)
 		{
 			DCLF_ZONE("CS.DCLF.FV.Kick.FadeSeeds");
 			if (!unsentSeeds.empty()) {
@@ -87,17 +87,17 @@ namespace DCLF::Features::Fades
 				input->values = std::exchange(unsentSeeds, {});
 				unsentSeedCount.store(0, std::memory_order_relaxed);
 				input->rows = seedRows;
-				return { std::move(input), seedRows };
+				return { std::move(input) };
 			}
 			if (!idleSeeds || idleSeeds->rows != seedRows) {
 				auto input = std::make_shared<SeedInput>();
 				input->rows = seedRows;
 				idleSeeds = std::move(input);
 			}
-			return { idleSeeds, seedRows };
+			return { idleSeeds };
 		}
 
-		void FadeSeedsSample(Api::FrameValuePoolProducer& a_producer)
+		void FadeSeedsSample(Api::FrameRowSetProducer& a_producer)
 		{
 			DCLF_ZONE("CS.DCLF.FrameValues.FadeSeeds");
 			a_producer.BeginBuild(fadeSeeds);
@@ -124,7 +124,7 @@ namespace DCLF::Features::Fades
 			a_producer.NoteSeeded(seeded);
 		}
 
-		void FadeSeedsSend(Api::FrameValuePoolProducer& a_producer)
+		void FadeSeedsSend(Api::FrameRowSetProducer& a_producer)
 		{
 			a_producer.Send(fadeSeeds);
 		}
@@ -133,14 +133,14 @@ namespace DCLF::Features::Fades
 	void RegisterSeeds(Api::InstallContext& a_context)
 	{
 		// Two seed rows per listed root: a seed's row is 2 * root + odd.
-		fadeSeedsPool = a_context.RegisterFrameValuePool({ .name = "fade-seeds", .stride = sizeof(FadeRootStatic), .frameStart = &FadeSeedsFrameStart,
+		fadeSeedsPool = a_context.RegisterFrameRowSet({ .name = "fade-seeds", .stride = sizeof(FadeRootStatic), .frameStart = &FadeSeedsFrameStart,
 			.kick = &FadeSeedsKick, .sample = &FadeSeedsSample, .send = &FadeSeedsSend,
-			.require = [](const Api::FrameValuePoolRequirements& a_requirements) -> std::uint64_t { return 2ull * Extensions::RootListOf(a_requirements.tables).Size(); } });
+			.require = [](const Api::FrameRowSetRequirements& a_requirements) -> std::uint64_t { return 2ull * Extensions::RootListOf(a_requirements.tables).Size(); } });
 	}
 
 	std::uint32_t SeedsIndex()
 	{
-		return FrameValues::Get().PoolIndex(fadeSeedsPool);
+		return FrameValues::Get().RowSetIndex(fadeSeedsPool);
 	}
 
 	const std::vector<FadeRootStatic>& ProducerSeeds()

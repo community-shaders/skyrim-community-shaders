@@ -1,10 +1,10 @@
 #pragma once
 
-// Parts of the frame-value pool that its stats line shares. Included by TextureTransformsPool.cpp and the report only.
+// Parts of the frame row set that its stats line shares. Included by TextureTransformsPool.cpp and the report only.
 
 #include "Features/DrawcallLimitFix/Features/TextureTransforms/TextureTransforms.h"
 #include "Features/DrawcallLimitFix/Api/ObjectContributors.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameValuePools.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
 #include "Features/DrawcallLimitFix/Integrations/LinearLighting/LinearLighting.h"
 
 #include <cstddef>

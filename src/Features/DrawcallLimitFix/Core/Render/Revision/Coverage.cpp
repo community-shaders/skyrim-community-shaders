@@ -8,7 +8,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/ScheduleExecutor.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Render/Internal.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameValuePools.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Draws/Events.h"
 
@@ -173,7 +173,7 @@ namespace DCLF
 				target ? (view.resources ? view.resources->height : 0u) : next.viewport[kColourShape].height, DepthRangeOf(slot.view) };
 		}
 		Extensions::PostSceneResourceInputs(next.resourceInputs);
-		Extensions::PostFrameValuePoolRows(next.poolRows);
+		Extensions::PostFrameRowSetRows(next.poolRows);
 		next.frameVersions = std::move(frameVersions.versions);
 		next.frameVersionsSerial = frameVersions.serial;
 		const auto& previous = postedInputs;

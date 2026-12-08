@@ -68,16 +68,6 @@ namespace DCLF::PooledBackings
 		return org::services::PerFrameSpares(RenderGraphRuntime::kGameFramesInFlight);
 	}
 
-	std::uint32_t SceneCopies()
-	{
-		static const std::uint32_t copies = [] {
-			const auto& value = SwitchValue(Switch::SceneCopies);
-			const auto asked = value.empty() ? 3u : static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
-			return org::services::PerFrameCopies(asked, RenderGraphRuntime::kGameFramesInFlight);
-		}();
-		return copies;
-	}
-
 	const org::services::ShrinkPolicy& Shrink()
 	{
 		static const org::services::ShrinkPolicy policy = [] {

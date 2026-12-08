@@ -1,4 +1,4 @@
-// The CPU version of FadeStateCS, run as the "fade-states-cpu" frame-value pool.
+// The CPU version of FadeStateCS, run as the "fade-states-cpu" frame row set.
 // The kick gathers the frame's inputs on the render thread. The producer steps every root as FadeStateCS does,
 // reports milestones to the write-back, and publishes the frame's CullFrame. The send uploads the states.
 //
@@ -14,7 +14,7 @@
 #include "Features/DrawcallLimitFix/Features/Portals/PortalProgramsCpu.h"
 
 #include "Features/DrawcallLimitFix/Core/Extensions/CullInputs.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameValuePools.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/TableFamilies.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
@@ -45,7 +45,7 @@ namespace DCLF::Features::Fades
 {
 	namespace
 	{
-		Api::FrameValuePoolId cpuStatesPool;
+		Api::FrameRowSetId cpuStatesPool;
 		constexpr std::uint32_t kNoObject = ~0u;  // matches FadeStateCS's kNoObject
 
 		/** @brief What a frame's kick hands its producer. It holds no engine references. */
@@ -82,7 +82,6 @@ namespace DCLF::Features::Fades
 			std::vector<std::uint32_t> roots, asked, answers;  // kept to reuse the allocations
 		};
 		ProgramsMirror programsMirror;
-		std::uint64_t stateRows = 0;
 		std::shared_ptr<const CpuStageInput> idleInput = std::make_shared<CpuStageInput>();
 
 		// Producer only, one at a time. reported holds each root's last reported generation and milestone.
@@ -210,7 +209,7 @@ namespace DCLF::Features::Fades
 			return made;
 		}
 
-		Api::FrameValueInput CpuStatesKick(const Api::FrameValuePoolKick&)
+		Api::FrameValueInput CpuStatesKick(const Api::FrameRowSetKick&)
 		{
 			DCLF_ZONE("CS.DCLF.FV.Kick.FadeCpuStates");
 			TracyCZoneN(fadeArm, "CS.DCLF.FV.Kick.Fade.Arm", true);
@@ -220,7 +219,7 @@ namespace DCLF::Features::Fades
 			const auto* scene = IndirectDraws::Get().Scene();
 			TracyCZoneEnd(fadeArm);
 			if (!arm.set || !tables || !scene)
-				return { idleInput, stateRows };
+				return { idleInput };
 			auto input = std::make_shared<CpuStageInput>();
 			input->observer = arm.observer;
 			input->set = std::move(arm.set);
@@ -242,7 +241,6 @@ namespace DCLF::Features::Fades
 			std::copy_n(input->fadeEye.data(), 3, input->frame.eye);
 			input->frame.lodAdjust = input->fadeEye[3];
 			(void)FadeState::MainCameraFrustum(input->camera);
-			const auto list = Extensions::RootListOf(*tables);
 			TakeAnimated(*input);
 			{
 				DCLF_ZONE("CS.DCLF.FV.Kick.Fade.RootPrograms");
@@ -255,10 +253,7 @@ namespace DCLF::Features::Fades
 				input->programs.assign(words.begin(), words.end());
 			}
 			input->tables = std::move(tables);
-			// An observer sends nothing, so it needs no backing.
-			if (!input->observer)
-				stateRows = std::max<std::uint64_t>(stateRows, list.rows.size());
-			return { std::move(input), stateRows };
+			return { std::move(input) };
 		}
 
 		// ---- Sample (the producer) ----
@@ -485,7 +480,7 @@ namespace DCLF::Features::Fades
 			return frame;
 		}
 
-		void CpuStatesSample(Api::FrameValuePoolProducer& a_producer)
+		void CpuStatesSample(Api::FrameRowSetProducer& a_producer)
 		{
 			const auto* input = a_producer.Input<CpuStageInput>();
 			if (!input || !input->set || !input->tables) {
@@ -579,7 +574,7 @@ namespace DCLF::Features::Fades
 			Direct::PublishCullFrame(MakeCullFrame(*input, a_producer.seq, storage));
 		}
 
-		void CpuStatesSend(Api::FrameValuePoolProducer& a_producer)
+		void CpuStatesSend(Api::FrameRowSetProducer& a_producer)
 		{
 			a_producer.Send(cpuStates);
 		}
@@ -590,13 +585,13 @@ namespace DCLF::Features::Fades
 		// Must register after the seeds' pool, because its sample reads this producer's seeds.
 		// Per render: it steps the render's view batches against its placement rows.
 		// A state per listed root.
-		cpuStatesPool = a_context.RegisterFrameValuePool({ .name = "fade-states-cpu", .stride = sizeof(FadeNodeState), .perRender = true, .kick = &CpuStatesKick,
+		cpuStatesPool = a_context.RegisterFrameRowSet({ .name = "fade-states-cpu", .stride = sizeof(FadeNodeState), .perRender = true, .kick = &CpuStatesKick,
 			.sample = &CpuStatesSample, .send = &CpuStatesSend,
-			.require = [](const Api::FrameValuePoolRequirements& a_requirements) -> std::uint64_t { return Extensions::RootListOf(a_requirements.tables).Size(); } });
+			.require = [](const Api::FrameRowSetRequirements& a_requirements) -> std::uint64_t { return Extensions::RootListOf(a_requirements.tables).Size(); } });
 	}
 
 	std::uint32_t CpuStatesIndex()
 	{
-		return FrameValues::Get().PoolIndex(cpuStatesPool);
+		return FrameValues::Get().RowSetIndex(cpuStatesPool);
 	}
 }

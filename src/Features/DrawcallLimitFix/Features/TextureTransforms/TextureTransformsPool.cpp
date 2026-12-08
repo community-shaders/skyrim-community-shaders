@@ -1,4 +1,4 @@
-// The texture transforms' frame-value pools. The game half reads every installed entry's TexcoordOffset and frame variables at
+// The texture transforms' frame row set. The game half reads every installed entry's TexcoordOffset and frame variables at
 // each ticket's frame start. Each render's upload builds its rows from those values for the list its own payload installed, and sends
 // the rows that moved. A second pool is the render's copy of the animated rows, written only by the GPU.
 // The rows follow the render's list, never the newest: a repeated render keeps its ticket's payload while later tickets may install
@@ -32,8 +32,8 @@ namespace DCLF::Features::TextureTransforms
 		// The render thread's installed list. The game half reads it through gameList.
 		std::shared_ptr<const TextureTransformList> installed;
 		std::atomic<std::shared_ptr<const TextureTransformList>> gameList;
-		Api::FrameValuePoolId pool;
-		Api::FrameValuePoolId copyPool;
+		Api::FrameRowSetId pool;
+		Api::FrameRowSetId copyPool;
 		bool copyAvailable = false;
 		// The animated rows the kicked frame's copy holds: its list's, which TextureTransformsCS copies. The version can be larger.
 		std::uint64_t copyRows = 0;
@@ -118,7 +118,7 @@ namespace DCLF::Features::TextureTransforms
 		LastRead lastRead;
 
 		/** @brief Game half, at each ticket's frame start: the values of every entry the installed list names. */
-		void FrameStart(const Api::FrameValuePoolFrameStart& a_start)
+		void FrameStart(const Api::FrameRowSetFrameStart& a_start)
 		{
 			DCLF_ZONE("CS.DCLF.FV.FrameStart.TextureTransforms");
 			const auto list = gameList.load(std::memory_order_acquire);
@@ -196,13 +196,13 @@ namespace DCLF::Features::TextureTransforms
 		};
 
 		/** @brief Render thread, with each upload: the list the render's payload installed. */
-		Api::FrameValueInput Kick(const Api::FrameValuePoolKick&)
+		Api::FrameValueInput Kick(const Api::FrameRowSetKick&)
 		{
 			DCLF_ZONE("CS.DCLF.FV.Kick.TextureTransforms");
 			auto input = std::make_shared<KickInput>();
 			input->list = installed;
 			// The frame's versions are adopted before Kick, so the upload's sample sees the same ones.
-			input->fits = ListFits(installed.get(), FrameValues::Get().PoolRows(pool), FrameValues::Get().PoolRows(copyPool));
+			input->fits = ListFits(installed.get(), FrameValues::Get().RowSetRows(pool), FrameValues::Get().RowSetRows(copyPool));
 			// The render's presentation clocks begin at the frame camera's take.
 			if (Snapshot::PresentationClock::Available() && Snapshot::FrameCamera::Owned()) {
 				(void)Snapshot::FrameCamera::View();
@@ -213,14 +213,14 @@ namespace DCLF::Features::TextureTransforms
 		}
 
 		// Nothing is sampled or sent. TextureTransformsCS writes every row the render's draws point at before any of them reads it.
-		Api::FrameValueInput KickCopy(const Api::FrameValuePoolKick&)
+		Api::FrameValueInput KickCopy(const Api::FrameRowSetKick&)
 		{
-			copyRows = ListFits(installed.get(), FrameValues::Get().PoolRows(pool), FrameValues::Get().PoolRows(copyPool)) ? AnimatedRows(installed.get()) : 0u;
+			copyRows = ListFits(installed.get(), FrameValues::Get().RowSetRows(pool), FrameValues::Get().RowSetRows(copyPool)) ? AnimatedRows(installed.get()) : 0u;
 			return { installed };
 		}
 
 		/** @brief The render's upload: its list's rows from the game half's newest values. Reads no engine memory. */
-		void Sample(Api::FrameValuePoolProducer& a_producer)
+		void Sample(Api::FrameRowSetProducer& a_producer)
 		{
 			DCLF_ZONE("CS.DCLF.FrameValues.TextureTransforms");
 			a_producer.BeginBuild(transforms);
@@ -334,7 +334,7 @@ namespace DCLF::Features::TextureTransforms
 			Snapshot::PresentationClock::NoteHeld(Snapshot::PresentationClock::Held::TextureTransforms, lerped);
 		}
 
-		void Send(Api::FrameValuePoolProducer& a_producer)
+		void Send(Api::FrameRowSetProducer& a_producer)
 		{
 			a_producer.Send(transforms);
 		}
@@ -342,21 +342,21 @@ namespace DCLF::Features::TextureTransforms
 
 	void RegisterPool(Api::InstallContext& a_context)
 	{
-		pool = a_context.RegisterFrameValuePool({ .name = "texture-transforms",
+		pool = a_context.RegisterFrameRowSet({ .name = "texture-transforms",
 			.stride = sizeof(TextureTransformRow),
 			.perRender = true,
 			.frameStart = &FrameStart,
 			.kick = &Kick,
 			.sample = &Sample,
 			.send = &Send,
-			.require = [](const Api::FrameValuePoolRequirements& a_requirements) -> std::uint64_t { return a_requirements.posted; },
+			.require = [](const Api::FrameRowSetRequirements& a_requirements) -> std::uint64_t { return a_requirements.posted; },
 			.postRows = [] { return TransformRows(installed.get()); } });
-		copyPool = a_context.RegisterFrameValuePool({ .name = "animated-material-rows",
+		copyPool = a_context.RegisterFrameRowSet({ .name = "animated-material-rows",
 			.stride = kMaterialRowBytes,
 			.perRender = true,
 			.gpuWritten = true,
 			.kick = &KickCopy,
-			.require = [](const Api::FrameValuePoolRequirements& a_requirements) -> std::uint64_t { return a_requirements.posted; },
+			.require = [](const Api::FrameRowSetRequirements& a_requirements) -> std::uint64_t { return a_requirements.posted; },
 			.postRows = [] { return AnimatedRows(installed.get()); } });
 	}
 
@@ -376,7 +376,7 @@ namespace DCLF::Features::TextureTransforms
 
 	std::uint32_t RowsIndex()
 	{
-		return Extensions::FrameValuePoolIndex(pool);
+		return Extensions::FrameRowSetIndex(pool);
 	}
 
 	Api::FrameRows AnimatedRowsAddress()
@@ -386,11 +386,11 @@ namespace DCLF::Features::TextureTransforms
 			return {};
 		const auto& values = FrameValues::Get();
 		// The rows TextureTransformsCS writes this frame (none when the list does not fit). Rows past them hold no copy.
-		const std::uint64_t rows = std::min(copyRows, values.PoolRows(copyPool));
-		return { values.PoolAddress(copyPool), values.PoolRef(copyPool), static_cast<std::uint32_t>(rows) };
+		const std::uint64_t rows = std::min(copyRows, values.RowSetRows(copyPool));
+		return { values.RowSetAddress(copyPool), values.RowSetRef(copyPool), static_cast<std::uint32_t>(rows) };
 	}
 
-	Api::FrameValuePoolId CopyPool()
+	Api::FrameRowSetId CopyPool()
 	{
 		return copyPool;
 	}

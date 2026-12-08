@@ -1,11 +1,11 @@
-// Advanced Skin's per-geometry material for DCLF draws. A table of material rows is a frame-value pool read at t38, and each
+// Advanced Skin's per-geometry material for DCLF draws. A table of material rows is a frame row set read at t38, and each
 // actor-owned slot's shading row names its row. Captured on the render thread at the frame's start, through Skin's own resolve.
 
 #include "Features/DrawcallLimitFix/Integrations/AdvancedSkin/AdvancedSkin.h"
 #include "Features/DrawcallLimitFix/Core/Engine/Lifetime.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
-#include "Features/DrawcallLimitFix/Core/Extensions/FrameValuePools.h"
+#include "Features/DrawcallLimitFix/Core/Extensions/FrameRowSets.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadingFields.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
@@ -574,7 +574,7 @@ namespace DCLF::Integrations::AdvancedSkin
 			EvictMaterialViews(state);
 		}
 
-		Api::FrameValuePoolId materialPool;  // install
+		Api::FrameRowSetId materialPool;  // install
 
 		struct MaterialTableInput
 		{
@@ -590,19 +590,19 @@ namespace DCLF::Integrations::AdvancedSkin
 		// Game half: the material rows made so far, posted to the revisions on the render thread. The rows only grow.
 		std::atomic<std::uint32_t> materialRows{ 0 };
 
-		Api::FrameValueInput KickMaterials(const Api::FrameValuePoolKick&)
+		Api::FrameValueInput KickMaterials(const Api::FrameRowSetKick&)
 		{
 			DCLF_ZONE("CS.DCLF.FV.Kick.SkinMaterials");
 			auto& state = SkinMaterialState();
 			materialRows.store(static_cast<std::uint32_t>(state.rows), std::memory_order_release);
 			if (!state.unsent.empty())
-				return { std::make_shared<const MaterialTableInput>(MaterialTableInput{ std::exchange(state.unsent, {}), state.rows }), state.rows };
+				return { std::make_shared<const MaterialTableInput>(MaterialTableInput{ std::exchange(state.unsent, {}), state.rows }) };
 			if (!idleTable || idleTable->count != state.rows)
 				idleTable = std::make_shared<const MaterialTableInput>(MaterialTableInput{ {}, state.rows });
-			return { idleTable, state.rows };
+			return { idleTable };
 		}
 
-		void SampleMaterials(Api::FrameValuePoolProducer& a_producer)
+		void SampleMaterials(Api::FrameRowSetProducer& a_producer)
 		{
 			a_producer.BeginBuild(producedRows);
 			auto& rows = producedRows.Mutable();
@@ -622,7 +622,7 @@ namespace DCLF::Integrations::AdvancedSkin
 				}
 		}
 
-		void SendMaterials(Api::FrameValuePoolProducer& a_producer)
+		void SendMaterials(Api::FrameRowSetProducer& a_producer)
 		{
 			a_producer.Send(producedRows);
 		}
@@ -630,15 +630,15 @@ namespace DCLF::Integrations::AdvancedSkin
 		void SelectMaterialTable(Api::FrameBindingSelect& a_select)
 		{
 			if (a_select.renderThread)
-				a_select.index = FrameValues::Get().PoolIndex(materialPool);
+				a_select.index = FrameValues::Get().RowSetIndex(materialPool);
 		}
 	}
 
 	void InstallMaterials(Api::InstallContext& a_context)
 	{
-		materialPool = a_context.RegisterFrameValuePool(
+		materialPool = a_context.RegisterFrameRowSet(
 			{ .name = "skin-materials", .stride = sizeof(MaterialRow), .kick = &KickMaterials, .sample = &SampleMaterials, .send = &SendMaterials,
-				.require = [](const Api::FrameValuePoolRequirements& a_requirements) -> std::uint64_t { return a_requirements.posted; },
+				.require = [](const Api::FrameRowSetRequirements& a_requirements) -> std::uint64_t { return a_requirements.posted; },
 				.postRows = [] { return materialRows.load(std::memory_order_acquire); } });
 		a_context.RegisterFrameBinding({ .name = "skin materials SRV", .textureRegister = kMaterialTableRegister, .select = &SelectMaterialTable });
 		// Actor-owned surfaces only, by decision. A skin surface no actor owns keeps row 0 (skin off), unlike Skin's D3D11 path, which

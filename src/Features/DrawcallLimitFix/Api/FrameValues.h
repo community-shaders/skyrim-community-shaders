@@ -1,6 +1,6 @@
 #pragma once
 
-// Frame-value pools: rows a feature samples every frame on DCLF's pool and sends to a backing the GPU reads by descriptor.
+// Frame row sets: rows a feature samples every frame on DCLF's pool and sends to a scene-set buffer the GPU reads by descriptor.
 // Palette rows: a class of FrameValues items whose palette block a feature fills every frame, beside the skins' bone palettes.
 
 #include <algorithm>
@@ -12,63 +12,58 @@
 
 namespace DCLF::Api
 {
-	// Defined in Core/Extensions/FrameValuePools.h.
-	class FrameValuePoolFrameStart;
-	class FrameValuePoolKick;
-	class FrameValuePoolProducer;
-	class FrameValuePoolRequirements;
+	// Defined in Core/Extensions/FrameRowSets.h.
+	class FrameRowSetFrameStart;
+	class FrameRowSetKick;
+	class FrameRowSetProducer;
+	class FrameRowSetRequirements;
 
-	/** @brief A registered pool. FrameValues::PoolIndex finds the frame's backing by this id. */
-	struct FrameValuePoolId
+	/** @brief A registered row set. FrameValues::RowSetIndex finds the frame's version by this id. */
+	struct FrameRowSetId
 	{
 		std::uint32_t index = ~0u;
 		explicit operator bool() const { return index != ~0u; }
 	};
 
-	/** @brief What a pool's kick hands to the frame's producer. */
+	/** @brief What a row set's kick hands to the frame's producer. */
 	struct FrameValueInput
 	{
 		// Released on DCLF's pool, so it must hold no engine reference. Kick runs every frame, so pass a pointer you already hold.
 		std::shared_ptr<const void> input;
-		// Unused: the pool's require sizes its buffer.
-		std::uint64_t rows = 0;
 	};
 
 	/**
-	 * @brief A frame-value pool. The feature journals its rows, and each frame only the missing runs are sent.
+	 * @brief A frame row set. The feature journals its rows, and each frame only the missing runs are sent.
 	 * Its rows live in a buffer of the scene's set, one version at a time, which the frame values' scatter writes in place.
 	 *
-	 * - require: snapshot builder, per revision. The rows the pool's version must hold for the revision's tables. A set seals only
+	 * - require: snapshot builder, per revision. The rows the row set's version must hold for the revision's tables. A set seals only
 	 *   once it holds them. It may read only the tables and the posted rows, because a revision whose inputs did not change is kept
 	 *   without calling it. Rows past the frame's version are not sent until a version holds them.
-	 * - postRows: render thread, each frame. A count the pool's rows follow that the tables do not hold, such as a capture's
+	 * - postRows: render thread, each frame. A count the row set's rows follow that the tables do not hold, such as a capture's
 	 *   high-water mark. A change makes a new revision, whose require reads it.
 	 * - frameStart: the game half, once per ticket, before it is known whether the ticket has a sampling job.
-	 *   Read frame-start engine state here and drain the frame's queued requests. A perRender pool's runs after the ticket's sampling
+	 *   Read frame-start engine state here and drain the frame's queued requests. A perRender row set's runs after the ticket's sampling
 	 *   job is dispatched, so that job may already run beside it.
-	 * - kick: the game half with the ticket's sampling job (a perRender pool: the render thread with each upload job).
+	 * - kick: the game half with the ticket's sampling job (a perRender row set: the render thread with each upload job).
 	 * - sample: on DCLF's pool, in the ticket's sampling job (perRender: in the render's upload job). Jobs run one at a time in kick
 	 *   order, so state only they touch needs no lock. A game-side sampling job is a copy group member (Snapshot/CopyGroup.h), so
-	 *   it may read the engine; a perRender pool runs on the render side and never reads it.
-	 * - send: in each render's upload job, hands the rows to FrameValuePoolProducer::Send.
-	 * A throw from sample or send fails the frame's values. The frame then draws what its backings already held.
+	 *   it may read the engine; a perRender row set runs on the render side and never reads it.
+	 * - send: in each render's upload job, hands the rows to FrameRowSetProducer::Send.
+	 * A throw from sample or send fails the frame's values. The frame then draws what its versions already held.
 	 */
-	struct FrameValuePool
+	struct FrameRowSet
 	{
 		std::string_view name;    // the buffer is cs.dclf.frame-values.<name>
 		std::uint32_t stride = 0;  // bytes per row
-		// Unused: every version has a device address and an unordered access view.
-		bool deviceAddress = false;
-		bool unorderedAccess = false;
 		// Kicked and sampled with each render's upload, from render-side state (the render's view batches, its placement rows).
 		bool perRender = false;
-		// A pass writes every row each frame (FrameValues::DeclarePoolWrite). The pool has no sample or send, and the scatter skips it.
+		// A pass writes every row each frame (FrameValues::DeclareRowSetWrite). The row set has no sample or send, and the scatter skips it.
 		bool gpuWritten = false;
-		void (*frameStart)(const FrameValuePoolFrameStart& a_start) = nullptr;
-		FrameValueInput (*kick)(const FrameValuePoolKick& a_kick) = nullptr;
-		void (*sample)(FrameValuePoolProducer& a_producer) = nullptr;
-		void (*send)(FrameValuePoolProducer& a_producer) = nullptr;
-		std::uint64_t (*require)(const FrameValuePoolRequirements& a_requirements) = nullptr;
+		void (*frameStart)(const FrameRowSetFrameStart& a_start) = nullptr;
+		FrameValueInput (*kick)(const FrameRowSetKick& a_kick) = nullptr;
+		void (*sample)(FrameRowSetProducer& a_producer) = nullptr;
+		void (*send)(FrameRowSetProducer& a_producer) = nullptr;
+		std::uint64_t (*require)(const FrameRowSetRequirements& a_requirements) = nullptr;
 		std::uint32_t (*postRows)() = nullptr;
 	};
 

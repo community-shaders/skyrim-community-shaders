@@ -24,11 +24,6 @@ namespace org
 	struct RunRef;
 }
 
-namespace org::services
-{
-	struct Backing;
-}
-
 namespace RenderGraph
 {
 	struct DeclaredRefs;
@@ -50,7 +45,7 @@ namespace DCLF
 		Count
 	};
 	inline constexpr std::size_t kFrameValueBuffers = static_cast<std::size_t>(FrameValueBuffer::Count);
-	/** @brief The built-in buffers (FrameValueBuffer order), then a buffer per registered pool (by registration). */
+	/** @brief The built-in buffers (FrameValueBuffer order), then a buffer per registered row set (by registration). */
 	using FrameValueBuffers = std::vector<std::shared_ptr<org::VersionedBuffer>>;
 
 	/** @brief One frame value buffer's version in the adopted set: what Kick reads and the upload job writes. */
@@ -82,17 +77,17 @@ namespace DCLF
 	 *
 	 * Two kinds of job run on DCLF's pool, one after another in kick order (one chain). The game half kicks a sampling job per ticket:
 	 * it applies the new placement plans to the set it keeps, samples only what moved under engine-read leases, stages what it changed,
-	 * and runs the game-side pools' samples. The render half kicks an upload job per render: it applies the staged tickets up to its own
+	 * and runs the game-side row sets' samples. The render half kicks an upload job per render: it applies the staged tickets up to its own
 	 * to the rows it sends (never a later ticket's, which the game half may sample meanwhile), natively blends the moving rows and palettes
 	 * to the render's presentation time (a render draws its ticket's row set, with values blended to presentation time), fills the render's CPU slot (forward
-	 * sort rows, live spheres), runs the per-render pools, and stages the changed rows for the scatter. It then signals the frame-wait
+	 * sort rows, live spheres), runs the per-render row sets, and stages the changed rows for the scatter. It then signals the frame-wait
 	 * timeline from the CPU, always, even after a failure. Only the scatter's batches wait for that signal on the GPU, and the render
 	 * thread never does. Nothing the render half kicks takes an engine-read lease.
 	 *
-	 * The built-in row sets and the registered pools are buffers of the scene's set (FrameValueBuffers), one version each, written
+	 * The built-in row sets and the registered row sets are buffers of the scene's set (FrameValueBuffers), one version each, written
 	 * in place. The upload job stages the rows each version lacks, and the scatter pass (FrameValuesScatter.cpp) copies them in at
 	 * the start of the frame's first DCLF epoch. The graph orders that write after the earlier frames' reads. Rows past a version
-	 * wait for a bigger one. A GPU-written pool's pass writes its version itself.
+	 * wait for a bigger one. A GPU-written row set's pass writes its version itself.
 	 */
 	class FrameValues
 	{
@@ -118,7 +113,7 @@ namespace DCLF
 		static bool SampleSlot(const SceneTables& a_tables, std::uint32_t a_slot, BindlessPlacement& a_out);
 
 		/**
-		 * @brief Game half, once per ticket (rendered or not). Runs the pools' frame starts and the game-side pools' kicks, and kicks the
+		 * @brief Game half, once per ticket (rendered or not). Runs the row sets' frame starts and the game-side row sets' kicks, and kicks the
 		 * ticket's sampling job with its one-shot inputs. Without a graph or frame wait timeline the inputs wait for the next one.
 		 * Returns the newest sampling job's sequence, which the ticket's renders pass to Kick.
 		 */
@@ -193,37 +188,37 @@ namespace DCLF
 			kReadPlacements = 1u << 0,
 			kReadPalettes = 1u << 1,
 			kReadShading = 1u << 2,
-			kReadPools = 1u << 3,
-			kReadAll = kReadPlacements | kReadPalettes | kReadShading | kReadPools,
+			kReadRowSets = 1u << 3,
+			kReadAll = kReadPlacements | kReadPalettes | kReadShading | kReadRowSets,
 		};
 		/**
 		 * @brief Any thread, in a pass's declaration. Declares the frame's value buffers the pass reads.
 		 * With a scoped frame wait only declaring batches wait, so every pass that reads a row set must declare it.
 		 */
 		void DeclareReads(org::RenderPassBuilder& a_builder, std::uint32_t a_sets = kReadAll);
-		/** @brief Any thread, in a pass's declaration. Declares a registered pool written through PoolRef, checked again in Prepare. */
-		void DeclarePoolWrite(org::RenderPassBuilder& a_builder, Api::FrameValuePoolId a_pool, std::uint32_t a_sets, RenderGraph::DeclaredRefs& a_out);
+		/** @brief Any thread, in a pass's declaration. Declares a registered row set written through RowSetRef, checked again in Prepare. */
+		void DeclareRowSetWrite(org::RenderPassBuilder& a_builder, Api::FrameRowSetId a_pool, std::uint32_t a_sets, RenderGraph::DeclaredRefs& a_out);
 		/** @brief Render thread. The placement buffer's descriptor for the current frame, 0 before the first. */
 		std::uint32_t PlacementsIndex() const { return frameIndex; }
 		/** @brief Render thread. The palette buffer's descriptor for the current frame, 0 before the first. */
 		std::uint32_t PalettesIndex() const { return paletteIndex; }
 		/** @brief Render thread. The shading buffer's descriptor for the current frame, 0 before the first. */
 		std::uint32_t ShadingIndex() const { return shadingIndex; }
-		/** @brief Render thread. A registered pool's version's descriptor this frame, 0 when there is none. */
-		std::uint32_t PoolIndex(Api::FrameValuePoolId a_pool) const;
+		/** @brief Render thread. A registered row set's version's descriptor this frame, 0 when there is none. */
+		std::uint32_t RowSetIndex(Api::FrameRowSetId a_pool) const;
 		/** @brief Render thread. The device address of that version, 0 when there is none. */
-		std::uint64_t PoolAddress(Api::FrameValuePoolId a_pool) const;
-		/** @brief Render thread. The buffer view ref shaders use for that version. Writers must declare it with DeclarePoolWrite. */
-		RenderGraph::BufferRef PoolRef(Api::FrameValuePoolId a_pool) const;
+		std::uint64_t RowSetAddress(Api::FrameRowSetId a_pool) const;
+		/** @brief Render thread. The buffer view ref shaders use for that version. Writers must declare it with DeclareRowSetWrite. */
+		RenderGraph::BufferRef RowSetRef(Api::FrameRowSetId a_pool) const;
 		/** @brief Render thread. That version's size in bytes. */
-		std::uint64_t PoolBytes(Api::FrameValuePoolId a_pool) const;
+		std::uint64_t RowSetBytes(Api::FrameRowSetId a_pool) const;
 		/** @brief Render thread. The rows that version holds. */
-		std::uint64_t PoolRows(Api::FrameValuePoolId a_pool) const;
-		/** @brief Render thread, once the scene's set is made. The buffers the row sets and pools are written into. */
+		std::uint64_t RowSetRows(Api::FrameRowSetId a_pool) const;
+		/** @brief Render thread, once the scene's set is made. The buffers built-in and registered row sets are written into. */
 		void SetBuffers(FrameValueBuffers a_buffers);
 		/** @brief Any thread, in a pass's declaration. Those buffers, empty before the scene's set is made. */
 		FrameValueBuffers Buffers() const;
-		/** @brief Any thread. Whether the scatter writes buffer a_buffer of Buffers (every one but a GPU-written pool's). */
+		/** @brief Any thread. Whether the scatter writes buffer a_buffer of Buffers (every one but a GPU-written row set's). */
 		static bool Scattered(std::size_t a_buffer);
 		/** @brief The scatter pass's latch: one word per run, the header's view (0: nothing to copy). Made on first use. */
 		std::shared_ptr<const org::LatchBlock> ScatterLatch();
@@ -266,14 +261,12 @@ namespace DCLF
 			std::uint64_t npcSettlesSkipped = 0;
 			// Skin palettes taken from the actor's record while its publish saw the skin replaced and the plan held the older one.
 			std::uint64_t unplannedSkins = 0;
-			// Producers that reused a copy a frame in flight still bound. Their uploads waited for it on the GPU.
-			std::uint64_t reusedInFlight = 0;
 			std::uint64_t plans = 0, planResets = 0, planItems = 0;
 			// Native: rows and palette blocks a repeated render drew still. Uploads that sent a later ticket's rows than their own (0 unless
 			// renders stopped while tickets piled up), and uploads that held a later ticket's staged rows back. Still entries dropped
 			// because their palette block was retired or placed again in another shape.
 			std::uint64_t stillRows = 0, stillBlocks = 0, staleBlocks = 0, aheadUploads = 0, heldBack = 0;
-			// Field values that waited for a pool row past the frame's version, and rows past their buffer's version, summed over uploads.
+			// Field values that waited for a row set's row past the frame's version, and rows past their buffer's version, summed over uploads.
 			std::uint64_t fieldsHeld = 0, rowsPastVersion = 0;
 			// Native, the presentation blend: rows and palette blocks drawn blended (summed over uploads), entries made, discontinuities
 			// that drew a newest sample unblended, and the blend step's time.
@@ -281,19 +274,15 @@ namespace DCLF
 		};
 		/** @brief Takes and resets the counters. */
 		Counters TakeCounters();
-		/** @brief One row set's pool stats. */
-		struct PoolStats
+		/** @brief One buffer's gathered runs and bytes since the last take. */
+		struct BufferStats
 		{
 			const char* name = "";
-			std::uint64_t live = 0, leased = 0, free = 0, liveBytes = 0, allocated = 0, reused = 0, released = 0;
-			// Since the last take.
-			std::uint64_t acquires = 0, made = 0, runs = 0, bytes = 0;
-			// The oldest content any backing holds, 0 if none.
-			std::uint64_t floor = 0;
+			std::uint64_t runs = 0, bytes = 0;
 		};
 		static constexpr std::size_t kBuiltInPools = 3;  // placements, palettes, shading
-		/** @brief Any thread. Takes the pools' stats and resets the since-last-take counts. */
-		std::vector<PoolStats> TakePoolStats();
+		/** @brief Any thread. Takes the built-in and registered row sets' counts, and resets them. */
+		std::vector<BufferStats> TakeBufferStats();
 
 	private:
 		FrameValues();

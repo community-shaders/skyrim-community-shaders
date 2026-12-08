@@ -166,7 +166,7 @@ namespace DCLF::Draws
 				bindings.fadeRoots = a_builder.ShaderResource(*roots).View();
 			if (const auto& gates = Extensions::CullBindingBuffer(Api::CullBindingSlot::ObjectGates, *resources->scene))
 				bindings.objectGates = a_builder.ShaderResource(*gates).View();
-			FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements | FrameValues::kReadPools);
+			FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements | FrameValues::kReadRowSets);
 			Draws::DeclarePayloadReads(a_builder);
 			return bindings;
 		}

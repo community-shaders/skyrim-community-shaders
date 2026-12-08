@@ -42,7 +42,7 @@ namespace DCLF::Draws
 		std::array<ViewInputs, kViews> views;
 		// Feature scene resource sizes, such as TreeLod and Portals, that the scene tables also size by.
 		Extensions::SceneResourceInputs resourceInputs{};
-		// The frame-value pools' posted rows, by registration (Extensions::PostFrameValuePoolRows).
+		// The frame row sets' posted rows, by registration (Extensions::PostFrameRowSetRows).
 		std::vector<std::uint32_t> poolRows;
 		std::shared_ptr<const ShadowSlotBuffers> shadowSlots;
 		bool asyncEpochs = false;

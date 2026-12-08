@@ -69,7 +69,7 @@ namespace DCLF
 					bindings.poolFirsts = a_builder.ShaderResource(*main.scene->pool->firsts).View();
 					for (std::uint32_t f = 0; f < resources->traits->faces; ++f)
 						bindings.bucketCounts[f] = a_builder.UnorderedAccess(*resources->bucketCounts[f]).View();
-					FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements | FrameValues::kReadPools);
+					FrameValues::Get().DeclareReads(a_builder, FrameValues::kReadPlacements | FrameValues::kReadRowSets);
 					DeclarePayloadReads(a_builder);
 					return bindings;
 				}

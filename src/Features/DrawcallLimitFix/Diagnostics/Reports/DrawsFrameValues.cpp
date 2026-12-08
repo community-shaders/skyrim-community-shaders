@@ -4,7 +4,6 @@
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameData.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/FrameValues.h"
 #include "Features/DrawcallLimitFix/Core/LatePoses/LatePoseOverrides.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/PooledBackings.h"
 
 // Frame values and frame data report lines.
 
@@ -19,11 +18,10 @@ namespace DCLF::Reports
 		auto line = fmt::format("[DCLF] frame values: {} frames; a frame {:.0f} items sampled ({:.1f} written slots kept for their transforms to settle), {:.1f} fade roots seeded, {:.1f} rows changed, {:.0f} skins ({:.1f} palette rows changed), "
 								"{:.1f} shading items sampled ({:.1f} rows changed, {:.1f} wetness changed), "
 								"{:.1f} runs ({:.1f} KB) sent; {:.0f} us sampling, {:.0f} us sending, at most {} us; "
-								"{} palette size defects, {} failures; {} producers wrote a copy a frame in flight still bound ({} copies a class), "
-								"waiting for it on the GPU",
+								"{} palette size defects, {} failures",
 			c.frames, c.sampled / n, c.settled / n, c.seeded / n, c.rowsChanged / n, c.skins / n, c.paletteRowsChanged / n, c.shadingSampled / n, c.shadingChanged / n,
 			c.wetnessChanged / n, c.runs / n, c.bytes / n / 1024.0, c.sampleUs / n, c.uploadUs / n, c.maxTotalUs, c.defects,
-			c.failures, c.reusedInFlight, PooledBackings::SceneCopies());
+			c.failures);
 		if (c.unplannedSkins)
 			line += fmt::format("; {:.1f} skin palettes a frame taken while the plan held an older skin", c.unplannedSkins / n);
 		if (c.npcSettlesSkipped)
@@ -49,15 +47,11 @@ namespace DCLF::Reports
 			s.shadingChecks = s.shadingUnsampled = 0;
 			s.shadingFirst.clear();
 		}
-		// Row set pools, built-in then registered.
-		line += "\n[DCLF] frame values' pools (D6):";
-		const auto pools = FrameValues::Get().TakePoolStats();
-		for (std::size_t p = 0; p < pools.size(); ++p) {
-			const auto& pool = pools[p];
-			line += fmt::format("{} {} {:.2f} acquires, {:.1f} runs ({:.1f} KB) caught up a frame, {} made; {} live ({} leased, {} free, {:.1f} MB), floor {}", p ? ";" : "",
-				pool.name, pool.acquires / n, pool.runs / n, pool.bytes / n / 1024.0, pool.made, pool.live, pool.leased, pool.free, pool.liveBytes / (1024.0 * 1024.0),
-				pool.floor);
-		}
+		// What the upload gathered for each buffer, built-in row sets then registered row sets.
+		line += "\n[DCLF] frame values' buffers:";
+		const auto buffers = FrameValues::Get().TakeBufferStats();
+		for (std::size_t b = 0; b < buffers.size(); ++b)
+			line += fmt::format("{} {} {:.1f} runs ({:.1f} KB) a frame", b ? ";" : "", buffers[b].name, buffers[b].runs / n, buffers[b].bytes / n / 1024.0);
 		return line;
 	}
 

@@ -45,7 +45,7 @@ namespace DCLF::FrameValuesScatter
 		};
 
 		/**
-		 * @brief Writes every frame value buffer but the GPU-written pools'. The graph orders it after the earlier frames' reads of those versions and before
+		 * @brief Writes every frame value buffer but the GPU-written row sets'. The graph orders it after the earlier frames' reads of those versions and before
 		 * this frame's, since every reader declares them (FrameValues::DeclareReads).
 		 */
 		class ScatterPass final : public org::TypedRenderGraphPass<ScatterPass, Prepared, Bindings>
