@@ -35,8 +35,9 @@ namespace DCLF::Scene
 				waiting.insert(waiting.end(), it->second.begin(), it->second.end());
 				mb.inFlight.erase(it);
 			}
-			// The import was superseded by a move meanwhile, so the waiting slots ask again.
-			if (a_reply.view && GpuTextures::Superseded(a_reply.binding.owner.get())) {
+			// The import was superseded by a move meanwhile, or the answer names another import still in progress, so the waiting slots
+			// ask again. A pending answer kept here would hold its slots with no request left to wake them.
+			if (a_reply.binding.pending || (a_reply.view && GpuTextures::Superseded(a_reply.binding.owner.get()))) {
 				++mb.stats.superseded;
 				return;
 			}
@@ -80,50 +81,77 @@ namespace DCLF::Scene
 
 	struct Coordinator::MaterialTextureBinder
 	{
+		/** @brief One texture or feature slot whose binding changes. */
+		struct Change
+		{
+			std::uint32_t* index = nullptr;
+			ID3D11ShaderResourceView** seen = nullptr;
+			ID3D11ShaderResourceView* view = nullptr;
+			GpuTextures::Binding binding;
+			bool feature = false, clear = false;
+			std::uint32_t at = 0;
+		};
+
 		Coordinator& self;
 		std::uint32_t slot;
 		bool sameGeneration;
 		bool wasResolved;
 		const Lookups::MaterialOwners* owners;  // the owners held now (the entry's block, immutable)
-		bool& changed;
-		bool held = false, pending = false, ownersChanged = false;
-		Lookups::MaterialOwners next;  // the owners that change, sealed into a new block after
-		std::uint32_t texturesMoved = 0, featuresMoved = 0;
+		// Gathered first and applied together, so a material never draws a mix of its previous and new textures.
+		std::array<Change, kPixelTextureSlots + Extensions::kFeatureTextureSlots> changes{};
+		std::uint32_t count = 0;
+		bool pending = false;
+		bool holdable = true;  // every pending slot has a previous binding to keep drawing
+
+		const void* OwnerOf(bool a_feature, std::uint32_t a_at) const
+		{
+			return owners ? (a_feature ? owners->features[a_at] : owners->textures[a_at]).get() : nullptr;
+		}
 
 		void Bind(ID3D11ShaderResourceView* a_view, std::uint32_t a_sourceTag, std::uint32_t& a_index, bool a_feature, std::uint32_t a_at,
 			ID3D11ShaderResourceView*& a_seen)
 		{
-			const void* owner = owners ? (a_feature ? owners->features[a_at] : owners->textures[a_at]).get() : nullptr;
+			const void* owner = OwnerOf(a_feature, a_at);
 			// Asked anew if a move superseded its import, holding the old one meanwhile.
 			if (sameGeneration && a_seen == a_view && owner && a_index != Lookups::kNone && !(a_view && GpuTextures::Superseded(owner)))
 				return;
 			auto binding = self.MaterialViewBinding(a_view, a_sourceTag, slot);
-			if (binding.pending && wasResolved && owner && a_index != Lookups::kNone) {
-				held = true;
-				return;
+			if (binding.pending) {
+				pending = true;
+				holdable = holdable && owner && a_index != Lookups::kNone;
 			}
-			pending |= binding.pending;
-			const bool ownerChanged = owner != binding.owner.get();
-			changed |= ownerChanged || a_index != binding.index;
-			if (ownerChanged) {
-				ownersChanged = true;
-				(a_feature ? featuresMoved : texturesMoved) |= 1u << a_at;
-				(a_feature ? next.features[a_at] : next.textures[a_at]) = std::move(binding.owner);
-			}
-			a_index = binding.index;
-			a_seen = a_view;
+			changes[count++] = { &a_index, &a_seen, a_view, std::move(binding), a_feature, false, a_at };
 		}
 
 		void Clear(std::uint32_t& a_index, bool a_feature, std::uint32_t a_at, ID3D11ShaderResourceView*& a_seen)
 		{
-			const bool owner = owners && (a_feature ? owners->features[a_at] : owners->textures[a_at]);
-			changed |= a_index != Lookups::kNone || owner;
-			if (owner) {
-				ownersChanged = true;
-				(a_feature ? featuresMoved : texturesMoved) |= 1u << a_at;
+			if (a_index == Lookups::kNone && !OwnerOf(a_feature, a_at) && !a_seen)
+				return;
+			changes[count++] = { &a_index, &a_seen, nullptr, {}, a_feature, true, a_at };
+		}
+
+		/** @brief Whether the entry keeps its whole previous binding: a resolved material waiting on a view each of whose slots had one. */
+		bool Hold() const { return pending && holdable && wasResolved; }
+
+		/** @brief Writes every change into the entry. The owners that change go to a_next, marked in the moved masks. */
+		void Apply(bool& a_changed, bool& a_ownersChanged, Lookups::MaterialOwners& a_next, std::uint32_t& a_texturesMoved, std::uint32_t& a_featuresMoved)
+		{
+			for (std::uint32_t i = 0; i < count; ++i) {
+				auto& c = changes[i];
+				const void* owner = OwnerOf(c.feature, c.at);
+				auto& moved = c.feature ? a_featuresMoved : a_texturesMoved;
+				auto& nextOwner = c.feature ? a_next.features[c.at] : a_next.textures[c.at];
+				const std::uint32_t index = c.clear ? Lookups::kNone : c.binding.index;
+				const bool ownerChanged = owner != c.binding.owner.get();
+				a_changed |= ownerChanged || *c.index != index;
+				if (ownerChanged) {
+					a_ownersChanged = true;
+					moved |= 1u << c.at;
+					nextOwner = std::move(c.binding.owner);
+				}
+				*c.index = index;
+				*c.seen = c.view;
 			}
-			a_index = Lookups::kNone;
-			a_seen = nullptr;
 		}
 	};
 
@@ -196,9 +224,9 @@ namespace DCLF::Scene
 			changed = true;
 		}
 		const bool sameGeneration = entry.texturesGeneration == textureGeneration;
-		// A member joined because its material resolved, so the engine no longer draws it. Keep drawing with the previous view until the new one is answered.
+		// A member joined because its material resolved, so the engine no longer draws it. Keep drawing with the previous views until the new ones are answered.
 		const bool wasResolved = entry.resolved && sameGeneration;
-		MaterialTextureBinder binder{ *this, a_slot, sameGeneration, wasResolved, entry.bindingBlock.get(), changed };
+		MaterialTextureBinder binder{ *this, a_slot, sameGeneration, wasResolved, entry.bindingBlock.get() };
 		const std::uint32_t textureWritten = material.textureWritten & ~(MaterialSources::FrameCharacterLight(key.second) ? 1u << kCharacterLightTexture : 0u);
 		for (std::uint32_t t = 0; t < kPixelTextureSlots; ++t) {
 			if ((textureWritten >> t) & 1)
@@ -212,6 +240,22 @@ namespace DCLF::Scene
 			else
 				binder.Clear(entry.featureIndex[f], true, f, entry.featureViews[f]);
 		}
+		// The material draws its previous binding whole until every view it now names is answered, then switches all its slots at once.
+		// The answers so far are kept, or the cache would let them go while the rest are asked.
+		if (binder.Hold()) {
+			auto& kept = mb.heldAnswers[a_slot];
+			kept.clear();
+			for (std::uint32_t i = 0; i < binder.count; ++i)
+				if (binder.changes[i].binding.owner)
+					kept.push_back(binder.changes[i].binding.owner);
+			mb.held[a_slot] = 1;
+			return;
+		}
+		mb.heldAnswers.erase(a_slot);
+		bool ownersChanged = false;
+		Lookups::MaterialOwners next;  // the owners that change, sealed into a new block after
+		std::uint32_t texturesMoved = 0, featuresMoved = 0;
+		binder.Apply(changed, ownersChanged, next, texturesMoved, featuresMoved);
 		// Its draws stay the engine's until the answer resolves it.
 		const bool pending = binder.pending;
 		if (entry.resolved == pending) {
@@ -223,9 +267,9 @@ namespace DCLF::Scene
 		entry.written = material.textureWritten;  // the record's, so a character-light pass's is not resolved again every pass
 		entry.texturesGeneration = textureGeneration;
 		entry.recordVersion = tables.materialVersion[a_slot];
-		mb.held[a_slot] = binder.held ? 1 : 0;
-		if (binder.ownersChanged)
-			entry.bindingBlock = SealMaterialOwners(key.first, binder.owners, binder.next, binder.texturesMoved, binder.featuresMoved);
+		mb.held[a_slot] = 0;
+		if (ownersChanged)
+			entry.bindingBlock = SealMaterialOwners(key.first, binder.owners, next, texturesMoved, featuresMoved);
 		if (changed)
 			mb.MarkChanged(a_slot);
 	}
@@ -304,6 +348,7 @@ namespace DCLF::Scene
 		lookups.materials.Mutable(a_slot) = {};
 		if (a_slot < mb.held.size())
 			mb.held[a_slot] = 0;
+		mb.heldAnswers.erase(a_slot);
 		mb.MarkChanged(a_slot);
 		++mb.stats.retired;
 	}
@@ -312,6 +357,7 @@ namespace DCLF::Scene
 	{
 		auto& mb = materialBindings;
 		mb.held.clear();
+		mb.heldAnswers.clear();
 		mb.changed.clear();
 		mb.changedMark.clear();
 		mb.inFlight.clear();
