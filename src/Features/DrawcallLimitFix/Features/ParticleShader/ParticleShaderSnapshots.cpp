@@ -68,6 +68,8 @@ namespace DCLF::Features::ParticleShader
 		const void* seenProperty = nullptr;
 		std::uint32_t seenTechnique = 0;
 		std::array<const void*, 2> seenTextures{};
+		const void* seenAlpha = nullptr;
+		std::uint16_t seenAlphaFlags = 0;
 	};
 
 	struct Snapshots::Table
@@ -170,17 +172,28 @@ namespace DCLF::Features::ParticleShader
 
 	void Snapshots::NoteProperty(const RE::BSGeometry& a_geometry, Record& a_record)
 	{
-		// TESEffectShader's update can switch the technique or the textures of a property already captured. The writer sees it here,
-		// after the update, so it recaptures the property record (the technique) and the port's snapshot (the textures). A new
-		// property is Core's own capture, from the attach or the property swap.
-		const auto* property = a_geometry.GetGeometryRuntimeData().shaderProperty.get();
+		// Core captures a property at the attach or the property swap, before TESEffectShader's first update sets its textures,
+		// technique and alpha blend pair, and that update can switch them again later. The writer sees them here, after the update, so
+		// an alpha property it has not seen yet, or whose flags changed, recaptures the alpha record (the blend mode), and a property it
+		// has not seen yet, or one whose technique or textures changed, recaptures the property record (the technique) and the port's
+		// snapshot (the textures). The alpha goes first, so the derivation the property update asks for reads the new blend pair.
+		const auto& data = a_geometry.GetGeometryRuntimeData();
+		if (const auto* alpha = data.alphaProperty.get()) {
+			const std::uint16_t alphaFlags = alpha->alphaFlags;
+			if (a_record.seenAlpha != alpha || a_record.seenAlphaFlags != alphaFlags) {
+				a_record.seenAlpha = alpha;
+				a_record.seenAlphaFlags = alphaFlags;
+				Scene::PushAlphaUpdate(alpha, SceneCapture::AlphaRecord::kFlags);
+			}
+		}
+		const auto* property = data.shaderProperty.get();
 		if (!property)
 			return;
 		const auto* bytes = reinterpret_cast<const std::byte*>(property);
 		const std::uint32_t technique = TechniqueBitsOf(property);
 		const std::array<const void*, 2> textures{ *reinterpret_cast<const void* const*>(bytes + kSourceTexture),
 			*reinterpret_cast<const void* const*>(bytes + kGreyscaleTexture) };
-		const bool changed = a_record.seenProperty == property && (a_record.seenTechnique != technique || a_record.seenTextures != textures);
+		const bool changed = a_record.seenProperty != property || a_record.seenTechnique != technique || a_record.seenTextures != textures;
 		a_record.seenProperty = property;
 		a_record.seenTechnique = technique;
 		a_record.seenTextures = textures;
