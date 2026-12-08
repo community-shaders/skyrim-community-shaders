@@ -97,8 +97,7 @@ UTILITY_ORG_RESOURCES(ORG_RESOURCE)
 #	define DCLF_EMPTY_PIXEL
 #endif
 // A pulled shadow view's alpha test, the plain kind: the pixel stage only discards. So it takes its reference flat from the vertex stage,
-// reads the diffuse without a per-lane descriptor loop (a draw's lanes share it), does not take the upscaler's mip bias, and exports
-// nothing (the view has no colour target). Foliage overdraws these views many times, so each of these is many wave's memory waits.
+// does not take the upscaler's mip bias, and exports nothing (the view has no colour target). Foliage overdraws these views many times, so each of these is many wave's memory waits.
 #if defined(DCLF_PULLED) && defined(RENDER_SHADOWMAP) && defined(ALPHA_TEST) && !defined(ADDITIONAL_ALPHA_MASK) && !defined(GRAYSCALE_TO_ALPHA) && \
 	!defined(GRAYSCALE_MASK) && !defined(OPAQUE_EFFECT) && !defined(RENDER_SHADOWMASK_ANY) && !defined(DEBUG_SHADOWSPLIT) && !defined(DEBUG_COLOR)
 #	define DCLF_SHADOW_ALPHA
@@ -893,13 +892,10 @@ SamplerState SampGrayscaleSampler : register(s7);
 
 #	if defined(DCLF_PULLED)
 // A pulled draw's diffuse, by the descriptor its vertex stage passes (DCLFDraw.x): the draw has no binding record of its own.
+// A pixel wave can hold quads of several draws of one indirect call, so the index is not wave-uniform.
 Texture2D<float4> DCLFDiffuse(uint a_index)
 {
-#		if defined(DCLF_SHADOW_ALPHA)
-	return ResourceDescriptorHeap[a_index];
-#		else
 	return ResourceDescriptorHeap[NonUniformResourceIndex(a_index)];
-#		endif
 }
 #		define TexBaseSampler DCLFDiffuse(input.DCLFDraw.x)
 #	else
