@@ -118,8 +118,8 @@ void SkySync::DrawSettings()
 	if (ImGui::TreeNodeEx(T(TKEY("disabled_worldspaces"), "Disabled Worldspaces"), ImGuiTreeNodeFlags_None)) {
 		Util::TextUnformattedDisabled(T(TKEY("disabled_worldspaces_hint"), "Sky Sync leaves lighting to vanilla in these worldspaces."));
 
-		if (Util::WorldspaceListEditor(settings.DisabledWorldspaces))
-			UpdateWorldspaceDisabled();
+		if (Util::WorldspaceListEditor(settings.DisabledWorldspaces, worldspaceListMutex))
+			worldspaceListChanged = true;
 
 		ImGui::TreePop();
 	}
@@ -127,7 +127,10 @@ void SkySync::DrawSettings()
 
 void SkySync::LoadSettings(json& o_json)
 {
-	settings = o_json;
+	{
+		const std::scoped_lock lock(worldspaceListMutex);
+		settings = o_json;
+	}
 	settings.MoonLightSource = std::clamp(settings.MoonLightSource, static_cast<int32_t>(MoonLightSource::Brightest), static_cast<int32_t>(MoonLightSource::Secunda));
 	settings.SunPath = std::clamp(settings.SunPath, static_cast<int32_t>(SunPath::Southern), static_cast<int32_t>(SunPath::Custom));
 	settings.CustomAngle = std::clamp(settings.CustomAngle, -90.0f, 90.0f);
@@ -136,19 +139,23 @@ void SkySync::LoadSettings(json& o_json)
 	settings.HorizonFadeElevation = std::clamp(settings.HorizonFadeElevation, 0.0f, MaxHorizonFadeElevation);
 	settings.HorizonElevation = std::clamp(settings.HorizonElevation, MinHorizonElevation, 0.0f);
 	SetSunAngle();
-	UpdateWorldspaceDisabled();
+	worldspaceListChanged = true;
 }
 
 void SkySync::SaveSettings(json& o_json)
 {
+	const std::scoped_lock lock(worldspaceListMutex);
 	o_json = settings;
 }
 
 void SkySync::RestoreDefaultSettings()
 {
-	settings = {};
+	{
+		const std::scoped_lock lock(worldspaceListMutex);
+		settings = {};
+	}
 	SetSunAngle();
-	UpdateWorldspaceDisabled();
+	worldspaceListChanged = true;
 }
 
 void SkySync::PostPostLoad()
@@ -366,7 +373,8 @@ bool SkySync::Update(const RE::Sky* sky)
 	const auto cell = player->GetParentCell();
 	bool resetTransition = false;
 
-	if (cell != currentCell) {
+	const bool cellChanged = cell != currentCell;
+	if (cellChanged) {
 		const auto prevCell = currentCell;
 		const bool resetFaderForCellChange = cell && prevCell &&
 		                                     (cell->IsInteriorCell() != currentCellInterior ||
@@ -379,8 +387,9 @@ bool SkySync::Update(const RE::Sky* sky)
 			currentCell = nullptr;  // keep the cache in sync so a cell-less frame doesn't reset every frame
 		if (resetFaderForCellChange)
 			shadowFader.Reset();
-		UpdateWorldspaceDisabled();
 	}
+	if (cellChanged || worldspaceListChanged.exchange(false))
+		worldspaceDisabled = IsWorldspaceDisabled(currentCellWorldspace);
 
 	auto& physicalSky = globals::features::physicalSky;
 	bool physicalSkyInteriorOverride = physicalSky.IsActive() && physicalSky.settings.forceEnableAllInteriorCells;
@@ -624,6 +633,7 @@ void SkySync::ResetSkyRotation(const RE::Sky* sky)
 
 bool SkySync::IsWorldspaceDisabled(const RE::TESWorldSpace* worldspace) const
 {
+	const std::scoped_lock lock(worldspaceListMutex);
 	return Util::IsWorldspaceListed(settings.DisabledWorldspaces, worldspace);
 }
 
