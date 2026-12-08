@@ -379,13 +379,13 @@ namespace DCLF::Capture
 		/** @brief The main passes' pipeline statistics: per pass kind, the mean of each run's last results over the window's samples. */
 		std::string PassStatsCsv(const Session& a_session)
 		{
-			std::string out = "pass,samples,runs,unresolved_runs";
+			std::string out = "pass,samples,runs,ranges_not_run";
 			for (const auto* field : PassStatsCapture::kFieldNames)
 				out += fmt::format(",{}_per_run", field);
 			out += '\n';
 			const auto& sum = a_session.passStatsSum;
 			for (std::size_t kind = 0; kind < PassStatsCapture::kKindNames.size(); ++kind) {
-				out += fmt::format("{},{},{},{}", PassStatsCapture::kKindNames[kind], a_session.passStatsSamples, sum.runs[kind], sum.unresolved[kind]);
+				out += fmt::format("{},{},{},{}", PassStatsCapture::kKindNames[kind], a_session.passStatsSamples, sum.runs[kind], sum.notRun[kind]);
 				for (std::size_t field = 0; field < PassStatsCapture::kFieldNames.size(); ++field)
 					out += sum.runs[kind] ? fmt::format(",{:.0f}", double(sum.sums[kind][field]) / double(sum.runs[kind])) : std::string(",");
 				out += '\n';

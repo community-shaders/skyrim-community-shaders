@@ -334,6 +334,8 @@ namespace DCLF::Draws
 			kKinds
 		};
 		static constexpr std::uint32_t kFields = 4;  // IA vertices, IA primitives, VS invocations, PS invocations
+		// What a readback range holds until the GPU resolves into it: no counter reaches it.
+		static constexpr std::uint64_t kNotRun = ~0ull;
 		rhi::QueryPoolPtr pool;
 		std::vector<std::shared_ptr<org::Buffer>> readback;
 		std::vector<std::array<bool, kKinds>> written;
@@ -342,6 +344,28 @@ namespace DCLF::Draws
 		std::mutex mutex;
 		std::array<std::array<std::uint64_t, kFields>, kKinds> totals{};
 		std::array<std::uint32_t, kKinds> samples{};
+		// One query's result in the backend's own layout: Vulkan writes the 4 counters asked for, D3D12 all 11 of its struct.
+		std::uint32_t stride = kFields * sizeof(std::uint64_t);
+		std::array<std::uint32_t, kFields> offsets{ 0, 8, 16, 24 };
+
+		/** @brief The kind's counters in a mapped range, in kFields order. False while it holds the sentinel. */
+		bool Values(const void* a_mapped, Kind a_kind, std::array<std::uint64_t, kFields>& a_values) const
+		{
+			const auto* range = static_cast<const std::byte*>(a_mapped) + std::size_t(a_kind) * stride;
+			for (std::uint32_t f = 0; f < kFields; ++f) {
+				std::memcpy(&a_values[f], range + offsets[f], sizeof(std::uint64_t));
+				if (a_values[f] == kNotRun)
+					return false;
+			}
+			return true;
+		}
+		/** @brief Writes the sentinel over the kind's range, so a range the GPU does not resolve into again reads as not run. */
+		void MarkNotRun(void* a_mapped, Kind a_kind) const
+		{
+			auto* range = static_cast<std::byte*>(a_mapped) + std::size_t(a_kind) * stride;
+			for (std::uint32_t f = 0; f < kFields; ++f)
+				std::memcpy(range + offsets[f], &kNotRun, sizeof(std::uint64_t));
+		}
 
 		/** @brief CS_DCLF_PASS_STATS: the statistics are on for the session and logged. */
 		static bool Enabled()
@@ -372,20 +396,21 @@ namespace DCLF::Draws
 				resource.Map(&mapped);
 				if (!mapped)
 					continue;
-				const auto* values = static_cast<const std::uint64_t*>(mapped);
 				for (std::uint32_t kind = 0; kind < kKinds; ++kind) {
 					if (!written[slot][kind])
 						continue;
-					// A range the GPU has not resolved yet can read as nearly 2^64, which would swamp the sums. No real pass counts
-					// 2^48 of anything, so such a run is skipped and counted.
-					const auto* run = values + std::size_t(kind) * kFields;
-					if (std::any_of(run, run + kFields, [](std::uint64_t a_value) { return a_value >= (1ull << 48); })) {
-						++sample.unresolved[kind];
+					// A range is marked written when its resolve is recorded, but a kept recording may not run again (its run
+					// lease moved on). The range holds the sentinel until the GPU resolves into it, and gets it back after each
+					// read, so a range still holding it was not run since the last sample.
+					std::array<std::uint64_t, kFields> run{};
+					if (!Values(mapped, Kind(kind), run)) {
+						++sample.notRun[kind];
 						continue;
 					}
 					for (std::uint32_t f = 0; f < kFields; ++f)
 						sample.sums[kind][f] += run[f];
 					++sample.runs[kind];
+					MarkNotRun(mapped, Kind(kind));
 				}
 				resource.Unmap(0, 0);
 			}
@@ -417,10 +442,12 @@ namespace DCLF::Draws
 				void* mapped = nullptr;
 				resource.Map(&mapped);
 				if (mapped) {
-					const auto* values = static_cast<const std::uint64_t*>(mapped) + std::size_t(a_kind) * kFields;
-					for (std::uint32_t f = 0; f < kFields; ++f)
-						totals[a_kind][f] += values[f];
-					++samples[a_kind];
+					std::array<std::uint64_t, kFields> values{};
+					if (Values(mapped, a_kind, values)) {
+						for (std::uint32_t f = 0; f < kFields; ++f)
+							totals[a_kind][f] += values[f];
+						++samples[a_kind];
+					}
 					resource.Unmap(0, 0);
 				}
 			}
@@ -447,7 +474,7 @@ namespace DCLF::Draws
 			if (a_slot >= readback.size())
 				return;
 			a_commands.ResolveQueryData(pool->GetHandle(), a_slot * kKinds + a_kind, 1, readback[a_slot]->GetAPIResource().GetHandle(),
-				std::uint64_t(a_kind) * kFields * sizeof(std::uint64_t));
+				std::uint64_t(a_kind) * stride);
 			const std::lock_guard lock(mutex);
 			written[a_slot][a_kind] = true;
 		}

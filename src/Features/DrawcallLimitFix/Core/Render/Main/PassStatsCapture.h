@@ -24,7 +24,7 @@ namespace DCLF::PassStatsCapture
 		bool available = false;  // the query pool exists
 		std::array<std::array<std::uint64_t, 4>, 4> sums{};  // [kind][field]
 		std::array<std::uint32_t, 4> runs{};                // the runs summed, per kind
-		std::array<std::uint32_t, 4> unresolved{};          // the runs skipped because their results were not resolved yet
+		std::array<std::uint32_t, 4> notRun{};              // ranges the GPU has not run since the last sample (still the sentinel)
 	};
 
 	/** @brief Reads every run's last resolved results now. Any thread. Not available without the query pool. */

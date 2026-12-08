@@ -280,9 +280,31 @@ namespace DCLF::Draws
 				else
 					logger::info("[DCLF] pass statistics: no pipeline statistics query pool; diagnostic captures go without them");
 			} else {
+				// Each counter's place in a query's result follows the backend's own layout (as SiteStats reads it).
+				constexpr std::array<rhi::PipelineStatTypes, PassStats::kFields> kFieldTypes{ rhi::PipelineStatTypes::IAVertices,
+					rhi::PipelineStatTypes::IAPrimitives, rhi::PipelineStatTypes::VSInvocations, rhi::PipelineStatTypes::PSInvocations };
+				std::array<rhi::PipelineStatsFieldDesc, PassStats::kFields> fields{};
+				for (std::uint32_t f = 0; f < PassStats::kFields; ++f)
+					fields[f].field = kFieldTypes[f];
+				const auto layout = passStats->pool->GetPipelineStatsLayout(fields.data(), PassStats::kFields);
+				for (std::uint32_t i = 0; i < layout.fields.size; ++i)
+					for (std::uint32_t f = 0; f < PassStats::kFields; ++f)
+						if (layout.fields.data[i].field == kFieldTypes[f] && layout.fields.data[i].supported)
+							passStats->offsets[f] = layout.fields.data[i].byteOffset;
+				if (const auto elementSize = passStats->pool->GetQueryResultInfo().elementSize)
+					passStats->stride = elementSize;
+				const std::uint64_t rangeBytes = std::uint64_t(PassStats::kKinds) * passStats->stride;
 				for (std::uint32_t i = 0; i < slots; ++i) {
-					passStats->readback.push_back(org::Buffer::CreateShared(rhi::HeapType::Readback, std::uint64_t(PassStats::kKinds) * PassStats::kFields * sizeof(std::uint64_t)));
+					passStats->readback.push_back(org::Buffer::CreateShared(rhi::HeapType::Readback, rangeBytes));
 					passStats->readback.back()->SetName("cs.dclf.pass-stats-readback");
+					// The sentinel (every bit set) until the GPU first resolves into it (PassStats::ReadLatest).
+					auto resource = passStats->readback.back()->GetAPIResource();
+					void* mapped = nullptr;
+					resource.Map(&mapped);
+					if (mapped) {
+						std::memset(mapped, 0xFF, static_cast<std::size_t>(rangeBytes));
+						resource.Unmap(0, 0);
+					}
 				}
 				passStats->written.resize(slots);
 				{

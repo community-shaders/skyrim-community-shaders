@@ -494,7 +494,7 @@ namespace DCLF::Capture
 							for (std::size_t field = 0; field < stats.sums[kind].size(); ++field)
 								a_session.passStatsSum.sums[kind][field] += stats.sums[kind][field];
 							a_session.passStatsSum.runs[kind] += stats.runs[kind];
-							a_session.passStatsSum.unresolved[kind] += stats.unresolved[kind];
+							a_session.passStatsSum.notRun[kind] += stats.notRun[kind];
 						}
 						++a_session.passStatsSamples;
 					}
