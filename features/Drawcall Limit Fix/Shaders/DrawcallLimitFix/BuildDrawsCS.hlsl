@@ -824,8 +824,10 @@ uint2 MaterialRowAddress(uint a_materialSlot)
 	const uint2 copyRows = latch.Load2(LatchOffset + 348);
 	if ((copyRows.x | copyRows.y) == 0)
 		return installed;
+	// A row past the copy's count (BuildDrawsLatch::animatedRowsCount) has no copy this frame. The no-row value 0xFFFFFFFF is past
+	// every count, so one unsigned compare covers both.
 	const uint animatedRow = DeviceLoad(uint, DeviceRefAdd(MaterialRowsRef, a_materialSlot * MaterialRowStride + 768), 4);
-	if (animatedRow == 0xFFFFFFFFu)
+	if (animatedRow >= latch.Load(LatchOffset + 404))
 		return installed;
 	return AddressOf(copyRows.x, copyRows.y, animatedRow * 1024);  // kMaterialRowBytes
 }
