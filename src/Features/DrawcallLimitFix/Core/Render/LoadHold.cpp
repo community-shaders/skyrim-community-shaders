@@ -114,8 +114,15 @@ namespace DCLF::LoadHold
 			std::uint64_t baseWindows = 0;  // so does any finished base window
 			// Nearby actors the engine has not given 3D yet, at the hold's first world frame and at its release (~0u: not counted).
 			std::uint32_t actorsWithout3DFirst = ~0u, actorsWithout3DLast = ~0u;
+			// Frames that did not count, by the first reason, and the last status line's time (LogHoldStatus).
+			std::uint32_t skippedScene = 0, skippedSnapshot = 0, skippedRepeat = 0, skippedSub = 0, skippedEpoch = 0;
+			std::uint64_t lastEpochSeen = 0;
+			std::chrono::steady_clock::time_point lastStatus{};
 		};
 		Hold hold;
+
+		// Render thread. While a hold lasts, log what it waits on at most every kHoldStatusMs.
+		constexpr double kHoldStatusMs = 10000.0;
 
 		// Render thread. After a hold, log what is still withheld or handed to the engine at most every kAfterLogMs.
 		constexpr double kAfterLogMs = 10000.0;
@@ -509,6 +516,37 @@ namespace DCLF::LoadHold
 			fmt::format("DCLF: frame {}: {}", view.SceneStep(), a_why));
 	}
 
+	namespace
+	{
+		/**
+		 * @brief Render thread, while holding. Every kHoldStatusMs: the frames that counted and those skipped by reason, the last
+		 * frame's waits against the best, and how long since progress. a_waits is ~0u when the frame did not count or the tables
+		 * were not fresh.
+		 */
+		void LogHoldStatus(bool a_compiling, std::uint32_t a_waits)
+		{
+			const auto now = std::chrono::steady_clock::now();
+			if (hold.lastStatus != std::chrono::steady_clock::time_point{} &&
+				std::chrono::duration<double, std::milli>(now - hold.lastStatus).count() < kHoldStatusMs)
+				return;
+			const bool first = hold.lastStatus == std::chrono::steady_clock::time_point{};
+			hold.lastStatus = now;
+			if (first)
+				return;
+			logger::info(
+				"[DCLF] load hold: still held after {:.0f} ms: {} game updates counted; frames skipped: scene repeated {}, no snapshot {}, render "
+				"repeat {}, sub-step {}, other load epoch {} (hold's {}, last seen {}); waits {} (best {}), {:.0f} ms since progress{}; unmet: "
+				"publication {}, objects {}, claims {}, families {}, views {}, undrawn {}, precompile {}",
+				MillisecondsSince(hold.start), hold.frames, hold.skippedScene, hold.skippedSnapshot, hold.skippedRepeat, hold.skippedSub,
+				hold.skippedEpoch, hold.loadEpoch, hold.lastEpochSeen, a_waits == ~0u ? std::string("none") : std::to_string(a_waits),
+				hold.best == ~0u ? std::string("none") : std::to_string(hold.best), MillisecondsSince(hold.progress),
+				a_compiling ? ", compiling" : "", hold.waitedPublication, hold.waitedObjects, hold.waitedClaims, hold.waitedFamilies,
+				hold.waitedViews, hold.waitedUndrawn, hold.waitedPrecompile);
+		}
+
+		void LogHoldStatus(bool a_compiling) { LogHoldStatus(a_compiling, ~0u); }
+	}
+
 	void OnFrameStart()
 	{
 		const std::lock_guard lock(HoldLock());
@@ -563,8 +601,21 @@ namespace DCLF::LoadHold
 		// load epoch: the hold counts snapshots, not render frames, so it lasts the same game updates at any cadence.
 		const std::uint32_t scene = Scene::FrameView::Get().SceneStep();
 		const auto& snapshot = Snapshot::Current();
-		if (scene == 0 || scene == std::exchange(hold.lastScene, scene) || !snapshot || Snapshot::Render().repeat || snapshot->sub != 0 ||
-			snapshot->loadEpoch != hold.loadEpoch) {
+		const bool sceneSame = scene == 0 || scene == std::exchange(hold.lastScene, scene);
+		if (sceneSame || !snapshot || Snapshot::Render().repeat || snapshot->sub != 0 || snapshot->loadEpoch != hold.loadEpoch) {
+			if (sceneSame)
+				++hold.skippedScene;
+			else if (!snapshot)
+				++hold.skippedSnapshot;
+			else if (Snapshot::Render().repeat)
+				++hold.skippedRepeat;
+			else if (snapshot->sub != 0)
+				++hold.skippedSub;
+			else {
+				++hold.skippedEpoch;
+				hold.lastEpochSeen = snapshot->loadEpoch;
+			}
+			LogHoldStatus(false);
 			hold.heldThisFrame = false;
 			return;
 		}
@@ -604,6 +655,8 @@ namespace DCLF::LoadHold
 			Release("settled", false);
 		else if (MillisecondsSince(hold.progress) >= stallMs)
 			Release(compiling ? "no build finished" : "no progress", true);
+		else
+			LogHoldStatus(compiling, waits);
 		hold.heldThisFrame = false;
 	}
 
