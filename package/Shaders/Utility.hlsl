@@ -582,19 +582,17 @@ VS_OUTPUT main(uint index : SV_VertexID, uint a_instance : SV_InstanceID DCLF_ST
 {
 	DCLF_ADD_START_INSTANCE(a_instance);
 	VS_OUTPUT vsout = (VS_OUTPUT)0;
-	// At most a wave's lanes of passes: a lane the loop never reached (a miscompiled exit) takes its own draw, unkeyed, rather than
-	// loop until the device is lost.
-	bool done = false;
+	// At most a wave's lanes of passes: on the last, every lane still waiting takes its own draw, unkeyed, rather than loop until
+	// the device is lost (a miscompiled exit). One call site: a second inlined copy of the stage makes the pass many times slower
+	// on NVIDIA D3D12.
 	[loop] for (uint pass = 0; pass < 64; ++pass) {
 		const uint drawInstance = WaveReadLaneFirst(a_instance);
-		[branch] if (drawInstance == a_instance) {
-			vsout = DCLFShadowVertex(index, drawInstance);
-			done = true;
+		const bool last = pass == 63;
+		[branch] if (drawInstance == a_instance || last) {
+			vsout = DCLFShadowVertex(index, last ? a_instance : drawInstance);
 			break;
 		}
 	}
-	[branch] if (!done)
-		vsout = DCLFShadowVertex(index, a_instance);
 	return vsout;
 }
 #	elif defined(DCLF_REFRACTION)
@@ -730,19 +728,17 @@ VS_OUTPUT main(uint index : SV_VertexID, uint a_instance : SV_InstanceID DCLF_ST
 {
 	DCLF_ADD_START_INSTANCE(a_instance);
 	VS_OUTPUT vsout = (VS_OUTPUT)0;
-	// At most a wave's lanes of passes: a lane the loop never reached (a miscompiled exit) takes its own draw, unkeyed, rather than
-	// loop until the device is lost.
-	bool done = false;
+	// At most a wave's lanes of passes: on the last, every lane still waiting takes its own draw, unkeyed, rather than loop until
+	// the device is lost (a miscompiled exit). One call site: a second inlined copy of the stage makes the pass many times slower
+	// on NVIDIA D3D12.
 	[loop] for (uint pass = 0; pass < 64; ++pass) {
 		const uint drawInstance = WaveReadLaneFirst(a_instance);
-		[branch] if (drawInstance == a_instance) {
-			vsout = DCLFRefractionVertex(index, drawInstance);
-			done = true;
+		const bool last = pass == 63;
+		[branch] if (drawInstance == a_instance || last) {
+			vsout = DCLFRefractionVertex(index, last ? a_instance : drawInstance);
 			break;
 		}
 	}
-	[branch] if (!done)
-		vsout = DCLFRefractionVertex(index, a_instance);
 	return vsout;
 }
 #	endif

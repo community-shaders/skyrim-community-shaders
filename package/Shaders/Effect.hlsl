@@ -747,19 +747,17 @@ VS_OUTPUT main(uint index : SV_VertexID, uint a_instance : SV_InstanceID DCLF_ST
 {
 	DCLF_ADD_START_INSTANCE(a_instance);
 	VS_OUTPUT vsout = (VS_OUTPUT)0;
-	// At most a wave's lanes of passes: a lane the loop never reached (a miscompiled exit) takes its own draw, unkeyed, rather than
-	// loop until the device is lost.
-	bool done = false;
+	// At most a wave's lanes of passes: on the last, every lane still waiting takes its own draw, unkeyed, rather than loop until
+	// the device is lost (a miscompiled exit). One call site: a second inlined copy of the stage makes the pass many times slower
+	// on NVIDIA D3D12.
 	[loop] for (uint pass = 0; pass < 64; ++pass) {
 		const uint drawInstance = WaveReadLaneFirst(a_instance);
-		[branch] if (drawInstance == a_instance) {
-			vsout = DCLFPulledVertex(index, drawInstance);
-			done = true;
+		const bool last = pass == 63;
+		[branch] if (drawInstance == a_instance || last) {
+			vsout = DCLFPulledVertex(index, last ? a_instance : drawInstance);
 			break;
 		}
 	}
-	[branch] if (!done)
-		vsout = DCLFPulledVertex(index, a_instance);
 	return vsout;
 }
 #		elif defined(EFFECT_ORG)
@@ -1715,19 +1713,17 @@ PS_OUTPUT DCLFPulledPixel(PS_INPUT input, uint a_instance)
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout = (PS_OUTPUT)0;
-	// At most a wave's lanes of passes: a lane the loop never reached (a miscompiled exit) takes its own draw, unkeyed, rather than
-	// loop until the device is lost.
-	bool done = false;
+	// At most a wave's lanes of passes: on the last, every lane still waiting takes its own draw, unkeyed, rather than loop until
+	// the device is lost (a miscompiled exit). One call site: a second inlined copy of the stage makes the pass many times slower
+	// on NVIDIA D3D12.
 	[loop] for (uint pass = 0; pass < 64; ++pass) {
 		const uint drawInstance = WaveReadLaneFirst(input.DCLFDrawInstance);
-		[branch] if (drawInstance == input.DCLFDrawInstance) {
-			psout = DCLFPulledPixel(input, drawInstance);
-			done = true;
+		const bool last = pass == 63;
+		[branch] if (drawInstance == input.DCLFDrawInstance || last) {
+			psout = DCLFPulledPixel(input, last ? input.DCLFDrawInstance : drawInstance);
 			break;
 		}
 	}
-	[branch] if (!done)
-		psout = DCLFPulledPixel(input, input.DCLFDrawInstance);
 	return psout;
 }
 #	endif  // DCLF_PULLED
