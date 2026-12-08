@@ -1062,7 +1062,8 @@ static const uint kStampOnlyViews = (1u << 8) | (1u << 9) | (1u << 10) | (1u << 
 		return;
 	ByteAddressBuffer inputs = ResourceDescriptorHeap[InputsBuffer];
 	const uint inputOffset = draw * kInputStride;
-	if (ViewBits != 0 && (inputs.Load(inputOffset + 16) & (ViewBits | kStampOnlyViews)) == 0)
+	// No view bits keeps every input. One unsigned compare: an `&&` of inequalities around an exit miscompiles on AMD RDNA2.
+	if ((inputs.Load(inputOffset + 16) & (ViewBits | kStampOnlyViews)) < min(ViewBits, 1u))
 		return;
 	const uint objectIndex = inputs.Load(inputOffset + 32);
 	RWStructuredBuffer<PortalQuery> queries = ResourceDescriptorHeap[MemberQueriesIndex];
@@ -1137,8 +1138,9 @@ DrawInputWords LoadInputWords(ByteAddressBuffer a_inputs, uint a_draw)
 bool InputKept(DrawInputWords a_words, uint a_keyWord, uint a_drawKey, uint a_phase, inout uint a_objectWord)
 {
 	const uint4 input = a_words.words[0];
-	// A focus view casts only its target's members.
-	if (FocusRoot != 0 && a_words.words[3].x != FocusRoot - 1)
+	// A focus view casts only its target's members. One unsigned compare: an `&&` of inequalities around an exit miscompiles on
+	// AMD RDNA2.
+	if (min(FocusRoot, a_words.words[3].x ^ (FocusRoot - 1u)) != 0u)
 		return false;
 	// A focus-only caster, a hidden actor part, is the focus views' alone.
 	if (FocusRoot == 0 && (input.w & kObjectFocusOnly) == kObjectFocusOnly)
@@ -1231,8 +1233,9 @@ void BuildInput(uint draw, DrawInputWords a_words)
 	}
 
 	if (decalGroup != 0) {
-		if (phase != kPhaseColour && phase != kPhaseSingle)
-			return;  // the depth segment never submits one
+		// The depth segment never submits one. A bit test, not an `&&` of inequalities (AMD RDNA2 miscompiles that around an exit).
+		if (((1u << phase) & ((1u << kPhaseColour) | (1u << kPhaseSingle))) == 0u)
+			return;
 		const uint decalOrdinal = a_words.words[2].y;
 		if (decalOrdinal >= DecalStride)
 			return;  // never, the range holds every ordinal of the group
@@ -1722,7 +1725,8 @@ void BuildInput(uint draw, DrawInputWords a_words)
 	const uint inputOffset = draw * kInputStride;
 	// Test view types against the input's view mask before reading anything else.
 	const uint viewMask = inputs.Load(inputOffset + 16);
-	if (ViewBits != 0 && (viewMask & ViewBits) == 0) {
+	// No view bits keeps every input. One unsigned compare: an `&&` of inequalities around an exit miscompiles on AMD RDNA2.
+	if ((viewMask & ViewBits) < min(ViewBits, 1u)) {
 		if (FrustumIndex != 0 && CullPhase() == kPhaseOne && (viewMask & kStampOnlyViews) != 0) {
 			const uint stampObject = inputs.Load(inputOffset + 32);
 			if (CullMode() == 0 || !MainFrustumRejected(stampObject))
@@ -1770,7 +1774,8 @@ void LoadShadowView(ShadowBuildView a_view)
 		return;
 	ByteAddressBuffer inputs = ResourceDescriptorHeap[InputsBuffer];
 	// A shadow view stamps nothing, since it is single phase.
-	if (ViewBits != 0 && (inputs.Load(draw * kInputStride + 16) & ViewBits) == 0)
+	// No view bits keeps every input. One unsigned compare, as in the main entry.
+	if ((inputs.Load(draw * kInputStride + 16) & ViewBits) < min(ViewBits, 1u))
 		return;
 	BuildInput(draw, LoadInputWords(inputs, draw));
 }
