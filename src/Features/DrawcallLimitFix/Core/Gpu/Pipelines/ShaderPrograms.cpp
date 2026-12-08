@@ -401,9 +401,11 @@ namespace DCLF
 
 		// The attributes a pulled vertex stage reads, from its defines. Kept by hand to match DCLFPulledInput in Lighting.hlsl and
 		// Effect.hlsl, and WaterPulledInput in Water.hlsl, so change both together. Lighting.hlsl defines VC itself under TREE_ANIM or
-		// LANDSCAPE.
-		std::uint32_t VertexAttributesOf(std::span<const org::services::ShaderDefine> a_defines, bool a_lighting)
+		// LANDSCAPE. Particle.hlsl's DCLF build reads its vertices from the palette block, so it reads no stream.
+		std::uint32_t VertexAttributesOf(std::span<const org::services::ShaderDefine> a_defines, bool a_lighting, RE::BSShader::Type a_type)
 		{
+			if (a_type == RE::BSShader::Type::Particle)
+				return 0;
 			constexpr std::uint32_t kPosition = 1u << 0, kTexcoord0 = 1u << 1, kNormal = 1u << 3, kBinormal = 1u << 4, kColor = 1u << 5,
 									kSkinning = 1u << 6, kLandData = 1u << 7, kEyeData = 1u << 8;
 			auto has = [&](std::wstring_view a_name) { return std::ranges::any_of(a_defines, [&](const org::services::ShaderDefine& a_define) { return a_define.name == a_name; }); };
@@ -515,7 +517,7 @@ namespace DCLF
 			// execution set would otherwise have to share.
 			if (!a_pixel && !a_pulled && (a_sourceName == kSourcePath || a_family)) {
 				request.defines.push_back({ L"DCLF_PULLED_VERTICES", L"1" });
-				a_vertexAttributes = VertexAttributesOf(request.defines, a_sourceName == kSourcePath);
+				a_vertexAttributes = VertexAttributesOf(request.defines, a_sourceName == kSourcePath, a_lighting.shaderType.get());
 			}
 			// A define, so a run without streaming keeps the shaders and pipelines it had.
 			if (a_pixel && !a_depthOnly && a_sourceName == kSourcePath && TextureStreaming::Enabled() && !TextureStreaming::FullMode())
