@@ -32,7 +32,6 @@ namespace DCLF::Engine::LiveReads
 		ForwardSort,       // FrameValues: alpha, material alpha, fade and ordinal for the forward sort
 		Transform,         // FrameValues: world, drawn previous world, bound and billboard
 		Moving,            // FrameValues: the drawn previous world against world, for a row with no record
-		SkinPartition,     // FrameValues: the skin instance's partition
 		SkinPalette,       // FrameValues: a skin's bone palette, read with the engine's update
 		Shading,           // FrameValues: a property's shading, without the scene family's records
 		kCount

@@ -85,16 +85,14 @@ Face sculpting (`FaceMorphInterface.cpp`) replaces a head's partition the same w
 **Workarounds this removes:**
 
 - (1) removes the partition checks.
-  - The per-frame check (`SkinPartitionMoved` in `FrameValues.cpp`) compares each sampled skin's partition against the one DCLF
-    planned. Without it, a morph showed only after a cell change or reload.
-  - That check only sees skins that move. A morph applied to an actor that stands still (a corpse, a paralyzed or AI-disabled NPC,
-    a mannequin, a paused-menu preview) is caught by a detour on `NiObject::CreateDeepCopy` (`SkinPartitionWatch.cpp`). It names
-    each skin partition being copied, and for 5 s after, DCLF samples every skin holding that partition, moving or not. It is a
-    guess from the copy, not a report of the swap: a swap more than 5 s later is missed, and a copy for any other reason makes
-    a few needless samples.
+  - A detour on `NiObject::CreateDeepCopy` (`SkinPartitionWatch.cpp`) names each skin partition being copied. Until a capture
+    records the copy or the copy is freed, DCLF names every item holding its source, moving or not, and the main thread compares
+    each one's partition against the one DCLF planned (`SkinPartitionWatch::CheckHolders`). Without it, a morph showed only after
+    a cell change or reload. It is a guess from the copy, not a report of the swap: a copy for any other reason makes a few
+    needless checks.
 - (2) removes `MorphedPartitionCopy` (`SceneCapture.cpp`). DCLF builds its own copy of each morphed partition from the CPU-side
-  vertices, which costs a second copy of the vertex data in video memory. A mod that rewrites a dynamic buffer in place without
-  skee's `SHAPEDATA` marker is still drawn by the game.
+  vertices, which costs a second copy of the vertex data in video memory. It copies a partition that is a live deep copy or whose
+  shape carries skee's `SHAPEDATA` marker; a mod that rewrites any other dynamic buffer in place is still drawn by the game.
 
 ### Overlay relinking
 
