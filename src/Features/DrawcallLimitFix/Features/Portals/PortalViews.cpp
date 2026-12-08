@@ -990,18 +990,45 @@ namespace DCLF
 		if (!cam || !graph) {
 			return;
 		}
-		if (graph != edgeGraph) {
+		const bool newGraph = graph != edgeGraph;
+		if (newGraph) {
 			edgeFlags.clear();
 			edgeGraph = graph;
-			++graphVersion;
-			// A new map: render sides may still read the last one through their tickets' contexts.
-			auto rooms = std::make_shared<Portals::RoomIndex>();
+		}
+		{
+			// Encode numbers the programs by the graph's room order now, and ProgramOf answers from roomIndex, so the two must come from
+			// the same list. A cell attach or detach adds and removes rooms without a new graph: rebuild whenever the list changes.
 			const auto* graphRooms = At<const void* const*>(graph, kGraphRooms);
 			const std::uint32_t count = graphRooms ? At<std::uint32_t>(graph, kGraphRoomCount) : 0;
-			for (std::uint32_t i = 0; i < count; ++i)
-				if (graphRooms[i])
-					rooms->emplace(graphRooms[i], i);
-			roomIndex = std::move(rooms);
+			const bool same = roomList.size() == count && (count == 0 || std::equal(roomList.begin(), roomList.end(), graphRooms));
+			if (newGraph || !roomIndex || !same) {
+				if (!newGraph && roomIndex) {
+					// The old list's rooms that left it or now sit at another index: their roots were culled through another room's program.
+					std::uint32_t moved = 0, removed = 0;
+					for (std::size_t i = 0; i < roomList.size(); ++i) {
+						if (!roomList[i])
+							continue;
+						const auto* end = graphRooms + count;
+						const auto* it = graphRooms ? std::find(graphRooms, end, roomList[i]) : end;
+						if (it == end)
+							++removed;
+						else if (static_cast<std::size_t>(it - graphRooms) != i)
+							++moved;
+					}
+					static std::uint32_t changes = 0;  // render thread
+					if (++changes <= 16 || moved || removed)
+						logger::info("[DCLF] portals: graph {} rooms changed without a new graph ({} -> {}; {} moved, {} removed); room index rebuilt", graph,
+							roomList.size(), count, moved, removed);
+				}
+				++graphVersion;
+				// A new map: render sides may still read the last one through their tickets' contexts.
+				auto rooms = std::make_shared<Portals::RoomIndex>();
+				for (std::uint32_t i = 0; i < count; ++i)
+					if (graphRooms[i])
+						rooms->emplace(graphRooms[i], i);
+				roomIndex = std::move(rooms);
+				roomList.assign(graphRooms, graphRooms + count);
+			}
 		}
 		frame.roomKeys.clear();
 		frame.rooms.clear();
