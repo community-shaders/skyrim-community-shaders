@@ -1041,6 +1041,11 @@ namespace DCLF
 				// The import lane may have imported the view meanwhile. Both results are valid.
 				DCLF_ZONE("CS.DCLF.Texture.Import.Register");
 				std::scoped_lock lock(registry->mutex);
+				// The import lane's entry for the view leaves the registry here, so no window change could reach it any more. Its holders
+				// are told now and ask again, which finds this one.
+				if (const auto found = registry->entries.find(a_view); found != registry->entries.end())
+					if (const auto replaced = found->second.live.lock())
+						Impl::Supersede(*registry, *replaced);
 				entry->serial = ++registry->nextSerial;
 				auto& slot = registry->entries[a_view];
 				slot = {};
