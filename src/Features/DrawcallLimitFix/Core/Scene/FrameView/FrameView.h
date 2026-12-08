@@ -151,12 +151,10 @@ namespace DCLF::Scene
 		 */
 		static bool IsLoadingScreenUp();
 		/**
-		 * @brief The loading menu is open, held by a load's hold or not. Any thread: it reads a flag the menu's open and close events write,
-		 * never the UI's menu map, whose entries the UI's message processing replaces.
+		 * @brief The loading menu is open, held by a load's hold or not. Any thread: it reads Util::MenuState's flag, which the menu's
+		 * open and close events write, never the UI's menu map, whose entries the UI's message processing replaces.
 		 */
 		static bool LoadingMenuOpen();
-		/** @brief Main thread, once the UI exists (kDataLoaded). Starts the flag LoadingMenuOpen reads from the menu's current state. */
-		static void WatchLoadingMenu();
 		/** @brief The loading menu is open in a_frame (native) or the live UI (guest), held by a load's hold or not. */
 		static bool LoadingMenuIn(const Snapshot::FrameSnapshot* a_frame);
 		/**

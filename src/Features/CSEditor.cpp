@@ -14,6 +14,7 @@
 #include "Util.h"
 #include "Utils/Game.h"
 #include "Utils/GameThread.h"
+#include "Utils/MenuState.h"
 #include "Utils/UI.h"
 
 #include "CSEditor/EditorWindow.h"
@@ -328,12 +329,12 @@ void CSEditor::RenderWeatherDetailsWindow(bool* open, bool showSectionHeaders)
 
 	ImGui::SetNextWindowSize(ImVec2(600 * scale, 800 * scale), ImGuiCond_FirstUseEver);
 	if (Util::BeginWithRoundedClose("Weather Details##Popup", open, ImGuiWindowFlags_None)) {
-		// Enable interactive elements when a menu is open
+		// Enable interactive elements when a menu is open. The ImGui frame may run off the main thread, so the cursor menu comes from
+		// the menu event flags, not the UI's menu map.
 		auto shouldEnableInteractiveElements = []() -> bool {
 			if (Menu::GetSingleton()->ShouldSwallowInput())
 				return true;
-			auto* ui = CS_ENGINE_READ(UI, RecordTime, globals::game::ui);
-			return ui && ui->IsMenuOpen(RE::CursorMenu::MENU_NAME);
+			return Util::MenuState::Open(Util::MenuState::Menu::Cursor);
 		};
 
 		RenderCoreWeatherDetails(shouldEnableInteractiveElements(), showSectionHeaders);

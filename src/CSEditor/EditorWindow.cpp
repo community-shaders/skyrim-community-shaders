@@ -32,6 +32,7 @@
 #include "Utils/FileSystem.h"
 #include "Utils/Game.h"
 #include "Utils/GameThread.h"
+#include "Utils/MenuState.h"
 #include "Utils/Notifications.h"
 #include "Utils/UI.h"
 #include "Utils/UIAnim.h"
@@ -2588,16 +2589,14 @@ bool EditorWindow::IsOpeningBlocked()
 	if (!ui)
 		return false;
 
-	// Gameplay menus own the cursor and input; the editor opening on top of them leaves both stuck.
-	static constexpr std::array kBlockingMenus{
-		RE::MainMenu::MENU_NAME, RE::LoadingMenu::MENU_NAME, RE::MapMenu::MENU_NAME, RE::InventoryMenu::MENU_NAME,
-		RE::MagicMenu::MENU_NAME, RE::StatsMenu::MENU_NAME, RE::TweenMenu::MENU_NAME, RE::JournalMenu::MENU_NAME,
-		RE::ContainerMenu::MENU_NAME, RE::BarterMenu::MENU_NAME, RE::GiftMenu::MENU_NAME, RE::LockpickingMenu::MENU_NAME,
-		RE::BookMenu::MENU_NAME, RE::SleepWaitMenu::MENU_NAME, RE::LevelUpMenu::MENU_NAME, RE::Console::MENU_NAME,
-		RE::RaceSexMenu::MENU_NAME, RE::FavoritesMenu::MENU_NAME, RE::TrainingMenu::MENU_NAME, RE::CraftingMenu::MENU_NAME,
-		RE::DialogueMenu::MENU_NAME, RE::MessageBoxMenu::MENU_NAME
-	};
-	return std::ranges::any_of(kBlockingMenus, [ui](std::string_view name) { return ui->IsMenuOpen(name); });
+	// Gameplay menus own the cursor and input; the editor opening on top of them leaves both stuck. The ImGui frame may run off the
+	// main thread, so it reads the menu event flags, not the UI's menu map.
+	using Util::MenuState::Menu;
+	static constexpr std::array kBlockingMenus{ Menu::Main, Menu::Loading, Menu::Map, Menu::Inventory, Menu::Magic, Menu::Stats,
+		Menu::Tween, Menu::Journal, Menu::Container, Menu::Barter, Menu::Gift, Menu::Lockpicking, Menu::Book, Menu::SleepWait,
+		Menu::LevelUp, Menu::Console, Menu::RaceSex, Menu::Favorites, Menu::Training, Menu::Crafting, Menu::Dialogue,
+		Menu::MessageBoxMenu };
+	return std::ranges::any_of(kBlockingMenus, [](Menu a_menu) { return Util::MenuState::Open(a_menu); });
 }
 
 void EditorWindow::WarnOpeningBlocked()
