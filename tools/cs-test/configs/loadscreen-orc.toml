@@ -1,0 +1,34 @@
+# The male Orc loading screen (LoadScreenMaleOrc_1.nif): blood decals on the orc whose edges show white. Its model forced
+# for every load, shots through the first loading screen, exit at world-ready. Compose it: native-vulkan+loadscreen-orc,
+# guest+loadscreen-orc, d3d11+loadscreen-orc.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[[steps]]
+at = "data-loaded"
+frames = 0
+do = "loadscreen"
+arg = "LoadScreenMaleOrc_1"
+
+[[steps]]
+at = "loading-screen"
+frames = 30
+do = "shot"
+arg = "load-a"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "shot"
+arg = "load-b"
+
+[[steps]]
+at = "world-ready"
+frames = 1
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["load-a", "load-b"]

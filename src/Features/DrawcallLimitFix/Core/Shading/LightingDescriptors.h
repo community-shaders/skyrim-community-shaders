@@ -297,6 +297,9 @@ namespace DCLF
 	 */
 	std::uint32_t AlphaBlendModeOf(const SceneCapture::AlphaRecord& a_alpha);
 
+	/** @brief AlphaBlendModeOf for an NiAlphaProperty's flags. */
+	std::uint32_t AlphaBlendModeOf(std::uint16_t a_alphaFlags);
+
 	/** @brief Whether a geometry type is a particle type, kParticles or kStripParticles. */
 	inline constexpr bool ParticleGeometryType(std::uint8_t a_type) { return a_type == 1 || a_type == 2; }
 	/**

@@ -259,10 +259,15 @@ namespace DCLF
 
 	std::uint32_t AlphaBlendModeOf(const SceneCapture::AlphaRecord& a_alpha)
 	{
+		return AlphaBlendModeOf(a_alpha.flags);
+	}
+
+	std::uint32_t AlphaBlendModeOf(std::uint16_t a_alphaFlags)
+	{
 		// NiAlphaProperty::GetSrcBlendMode, GetDestBlendMode: the flags' bits 1-4 and 5-8.
 		using Function = RE::NiAlphaProperty::AlphaFunction;
-		const auto source = static_cast<Function>((a_alpha.flags >> 1) & 0xF);
-		const auto dest = static_cast<Function>((a_alpha.flags >> 5) & 0xF);
+		const auto source = static_cast<Function>((a_alphaFlags >> 1) & 0xF);
+		const auto dest = static_cast<Function>((a_alphaFlags >> 5) & 0xF);
 		if (source == Function::kSrcAlpha && dest == Function::kInvSrcAlpha)
 			return 1;
 		if ((source == Function::kSrcAlpha && dest == Function::kOne) || (source == Function::kOne && dest == Function::kOne) ||

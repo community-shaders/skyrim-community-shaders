@@ -1266,9 +1266,11 @@ namespace DCLF::Features::MenuViews::Scenes::Native
 			using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
 			DrawState state;
 			const auto* alpha = a_geometry.GetGeometryRuntimeData().alphaProperty.get();
+			// The engine's blend mode for the property's pair: blood decals multiply (Zero, SrcColor), so their white texels leave the skin
+			// as it is. A pair the alpha setup leaves as it finds it takes source-alpha blending.
 			if (alpha && alpha->GetAlphaBlending()) {
-				const auto destination = alpha->GetDestBlendMode();
-				state.blend = destination == RE::NiAlphaProperty::AlphaFunction::kOne ? 2u : 1u;
+				const auto mode = AlphaBlendModeOf(alpha->alphaFlags);
+				state.blend = mode ? mode : 1u;
 			}
 			if (alpha && alpha->GetAlphaTesting())
 				state.alphaRef = AlphaRefOf(*alpha);
