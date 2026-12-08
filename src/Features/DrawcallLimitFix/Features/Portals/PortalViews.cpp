@@ -1246,7 +1246,7 @@ namespace DCLF
 				if (rooms[i] && CallVirtual<bool>(rooms[i], 0x3F, &nearPoint))
 					dump.startRooms.push_back(rooms[i]);
 			for (const void* room : dump.startRooms)
-				Note("  near point in {} {} '{}'", RoomLabel(room), room, static_cast<const RE::NiAVObject*>(room)->name.c_str() ? static_cast<const RE::NiAVObject*>(room)->name.c_str() : "");
+				Note("  near point in {} {} '{}'", RoomLabel(room), room, static_cast<const RE::NiAVObject*>(room)->name.c_str() ? static_cast<const RE::NiAVObject*>(room)->name.c_str() : "");  // lifetime-ok: a room from the graph's room list this walk, which just answered QPointWithin
 			if (dump.startRooms.empty())
 				Note("  near point in no room: one walk from unbound space");
 		}

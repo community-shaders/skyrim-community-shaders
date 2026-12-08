@@ -476,10 +476,10 @@ namespace DCLF::WriterPublish
 			bool PhysicsDriven(const RE::BSGeometry& a_geometry, const RE::TESObjectREFR& a_actor)
 			{
 				static const RE::BSFixedString kMarker("HDT Skinned Mesh Physics Object");
-				for (const RE::NiAVObject* node = &a_geometry; node; node = node->parent) {
+				for (const RE::NiAVObject* node = &a_geometry; node; node = node->parent) {  // lifetime-ok: Publish's writer, after SkinBonesReadable put the geometry under a_actor's current 3D
 					if (node->GetExtraData(kMarker))
 						return true;
-					if (node->GetUserData() == &a_actor)
+					if (Engine::Lifetime::ReferenceOf(*node) == &a_actor)
 						break;
 				}
 				return false;
@@ -570,11 +570,11 @@ namespace DCLF::WriterPublish
 			{
 				const auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
 				const auto* data = skin ? skin->skinData.get() : nullptr;
-				if (!data || !skin->boneWorldTransforms || !data->GetBoneCount())
+				if (!data || !skin->boneWorldTransforms || !data->GetBoneCount())  // lifetime-ok: Publish checked SkinBonesReadable on the writer's thread
 					return false;
 				const std::uint32_t bones = data->GetBoneCount();
 				for (std::uint32_t i = 0; i < bones; ++i) {
-					if (!skin->boneWorldTransforms[i]) {
+					if (!skin->boneWorldTransforms[i]) {  // lifetime-ok: as above
 						a_counts.nullBones.fetch_add(1, std::memory_order_relaxed);
 						a_out.bonesStale = true;
 						return false;
@@ -586,12 +586,12 @@ namespace DCLF::WriterPublish
 				a_record.palette.resize(a_record.palette.size() + a_out.paletteRows, std::array<float, 4>{});
 				auto* rows = a_record.palette.data() + a_out.paletteAt;
 				for (std::uint32_t i = 0; i < bones; ++i)
-					BoneRows(*skin->boneWorldTransforms[i], data->GetBoneDataSkinToBone(i), rows + std::size_t(i) * kRowsPerBone);
+					BoneRows(*skin->boneWorldTransforms[i], data->GetBoneDataSkinToBone(i), rows + std::size_t(i) * kRowsPerBone);  // lifetime-ok: as above
 				if (a_bones) {
 					a_out.bonesAt = static_cast<std::uint32_t>(a_record.bones.size());
 					a_out.bones = bones;
 					for (std::uint32_t i = 0; i < bones; ++i)
-						a_record.bones.push_back(*skin->boneWorldTransforms[i]);
+						a_record.bones.push_back(*skin->boneWorldTransforms[i]);  // lifetime-ok: as above
 				}
 				return true;
 			}
