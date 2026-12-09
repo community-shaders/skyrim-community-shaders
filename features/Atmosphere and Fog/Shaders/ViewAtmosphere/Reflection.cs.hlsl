@@ -88,6 +88,18 @@ groupshared float3 SegmentL[128], SegmentT[128];
 groupshared float3 AngularRayleigh[2], AngularMie[2];
 groupshared float AngularFog[2];
 
+#	ifdef EXP_HEIGHT_FOG
+/** @brief Light that scatters in reflected fog: the celestial caster when Physical Sky owns the directional light, otherwise the scene's directional light, as surfaces receive it. */
+float3 FogLightDirection()
+{
+	if (SharedData::physSkyData.directionalLightEnabled)
+		return PhysSky::GetCloudShadowLightDirection();
+	const float3 direction = SharedData::DirLightDirection.xyz;
+	const float lengthSq = dot(direction, direction);
+	return lengthSq > 1e-6 ? direction * rsqrt(lengthSq) : PhysSky::GetCloudShadowLightDirection();
+}
+#	endif
+
 /** @brief Direction z at the top (x) and bottom (y) edges of a medium texel row. */
 float2 RowZBounds(uint row)
 {
@@ -120,7 +132,7 @@ void BuildAngularPhase(uint2 pixel, uint ray)
 			mie += weight * float3(PhysSky::SampleDiskPhase(cosine.x, 0u).z, PhysSky::SampleDiskPhase(cosine.y, 1u).z, PhysSky::SampleDiskPhase(cosine.z, 2u).z);
 #	ifdef EXP_HEIGHT_FOG
 			const float g = SharedData::exponentialHeightFogSettings.volumetricFogEnabled ? SharedData::exponentialHeightFogSettings.volumetricFogScatteringDistribution : SharedData::exponentialHeightFogSettings.directionalInscatteringAnisotropy;
-			fogPhase += weight * ExponentialHeightFog::HenyeyGreenstein(dot(direction, PhysSky::GetCloudShadowLightDirection()), g);
+			fogPhase += weight * ExponentialHeightFog::HenyeyGreenstein(dot(direction, FogLightDirection()), g);
 #	endif
 		}
 	}
@@ -216,11 +228,13 @@ float3 FogSource(float3 position, float3 direction, float visibility, float phas
 			ambient += skyColor * skyVisibility * fog.inscatteringTint.rgb * fog.inscatteringTint.a;
 		}
 	}
-	const float3 lightDirection = PhysSky::GetCloudShadowLightDirection();
-	const bool useSun = SharedData::physSkyData.volCloudUseSun != 0u;
+	const float3 lightDirection = FogLightDirection();
+	// Without directional ownership the scene keeps its own light, which surfaces receive without atmospheric attenuation
+	const bool celestial = SharedData::physSkyData.directionalLightEnabled != 0u;
+	const bool useSun = celestial && SharedData::physSkyData.volCloudUseSun != 0u;
 	const float3 lightColor = useSun ? SharedData::physSkyData.sunlightColor : SharedData::DirLightColor.xyz;
 	const float angularRadius = useSun ? SharedData::physSkyData.diskAngularRadius.x : SharedData::physSkyData.diskAngularRadius.w;
-	const float3 tr = PhysSky::SampleAtmosphereLightTr(PhysSky::TexTrLut, LinearSampler, PhysSky::GetMediumPlanetPosition(position), lightDirection, angularRadius);
+	const float3 tr = celestial ? PhysSky::SampleAtmosphereLightTr(PhysSky::TexTrLut, LinearSampler, PhysSky::GetMediumPlanetPosition(position), lightDirection, angularRadius) : 1.0.xxx;
 	const float fogTr = ExponentialHeightFog::EvaluateHeightFogLightTransmittance(position, FrameBuffer::CameraPosAdjust.xyz, lightDirection);
 	const float3 direct = Color::DirectionalLight(lightColor) * tr * fogTr * visibility * phase;
 	if (!volumetric)
