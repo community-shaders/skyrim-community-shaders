@@ -47,9 +47,9 @@ namespace RenderGraph::Engine::ImageSpace
 	WorldSteps& World();
 
 	/**
-	* @brief gFrameCounter (525008 / 411489). Its parity picks the frame's normals target and water history. Native: the snapshot's, which
-	* the water mask's normals target came from (EngineNormalsParity). The live counter moves with the game thread, so on every other
-	* snapshot the water blend read the normals target the mask did not write, and the river vanished for a frame.
+	* @brief gFrameCounter (525008 / 411489). Its parity picks the frame's water history, and the normals target while SSR runs
+	* (EngineNormalsParity). Native: the snapshot's, which the water mask's normals target came from. The live counter moves with the
+	* game thread, so on every other snapshot the water blend would read the normals target the mask did not write.
 	*/
 	std::uint32_t EngineFrameCounter();
 

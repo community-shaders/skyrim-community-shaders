@@ -1,0 +1,45 @@
+# SE 1.5.97 water flicker: the SEWater save in the SE lab (CSLab-SE) looks at water. Stand still at the save's view, score a
+# 120-frame burst (cstest/flicker.py), then exit. Compose it with a mode: native-vulkan+se-water-flicker, guest+se-water-flicker.
+extends = ["base"]
+
+[game]
+save = "SEWater"
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "burst"
+arg = "water:120"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+
+[expect.flicker]
+max_spike = 20
+max_tiles = 8

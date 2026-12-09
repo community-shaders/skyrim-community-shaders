@@ -56,11 +56,20 @@ namespace RenderGraph::Engine::ImageSpace
 	{
 		// The RenderWorld scopes (WorldSteps.cpp).
 
-		/** @brief A step that reads the normals target of a parity: the SSR mask's downsample, the ray march over the normals, the water blend's history. */
+		/** @brief A step that reads the normals target of a parity: the SSR mask's downsample, the ray march over the normals. */
 		constexpr std::uint16_t Parity(std::uint32_t a_parity) { return static_cast<std::uint16_t>(a_parity); }
 
 		/** @brief The SSR ray march over the downsampled mask, which only the raster downsample (divider 2 or 3) leaves as its input. */
 		inline constexpr std::uint16_t kRayMarchMask = 2;
+
+		/**
+		* @brief The water blend: the history it writes (the frame counter's parity) in bit 0, the normals parity in bit 1. The two
+		* differ: the normals swap only while SSR runs (GetImageSpaceRenderTarget_TAAMASK_SSRMASK_SWAP), the history every frame.
+		*/
+		constexpr std::uint16_t WaterBlend(std::uint32_t a_history, std::uint32_t a_normals)
+		{
+			return static_cast<std::uint16_t>((a_history & 1u) | ((a_normals & 1u) << 1));
+		}
 
 		/** @brief SAO's raw AO: the normals parity in bit 0, the history it writes in bit 1. */
 		constexpr std::uint16_t SaoRawAo(std::uint32_t a_normals, std::uint32_t a_history)

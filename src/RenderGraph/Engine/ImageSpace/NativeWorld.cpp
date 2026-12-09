@@ -439,7 +439,7 @@ namespace RenderGraph::Engine::ImageSpace
 				const auto* block = NativeBlock();
 				auto* ui = block ? nullptr : RE::UI::GetSingleton();
 				const bool menu = block ? block->inputs.menu : ui && ui->numPausesGame != 0;
-				auto step = WorldStep(WorldScope::WaterBlend, Effects::ISWaterBlend, Variant::Parity(EngineFrameCounter() & 1u), 1);
+				auto step = WorldStep(WorldScope::WaterBlend, Effects::ISWaterBlend, Variant::WaterBlend(EngineFrameCounter() & 1u, EngineNormalsParity()), 1);
 				SetId(step.rows, 0, nearPlane, farPlane, menu ? 1.0f : 0.0f, moved);
 				return step;
 			}

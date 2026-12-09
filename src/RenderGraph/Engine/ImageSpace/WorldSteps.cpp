@@ -291,21 +291,25 @@ namespace RenderGraph::Engine::ImageSpace
 				}
 			}
 
-			/** @brief The water blend of each history parity, the water client's. */
+			/** @brief The water blend of each history parity and normals parity, the water client's. */
 			void AddWaterBlend()
 			{
 				// The engine alternates kWATER_1 and kWATER_2 by frame counter. Odd parity writes kWATER_2 and reads kWATER_1.
 				// These stay engine targets because the skeleton's clears and the deferred path name them.
-				for (std::uint16_t h = 0; h < 2; ++h) {
-					StepDesc d{ .name = fmt::format("water.blend.h{}", h), .output = Engine(T::kMAIN), .output1 = Engine(h ? T::kWATER_2 : T::kWATER_1), .area = StepArea::Render };
-					d.inputs[0] = Engine(T::kRAW_WATER);
-					d.inputs[1] = Engine(h ? T::kWATER_1 : T::kWATER_2);
-					d.inputs[2] = Engine(T::kMOTION_VECTOR);
-					d.inputs[3] = mainDepth;
-					d.inputs[4] = Normals(h ? 0 : 1);
-					d.samplers[1] = { 0, 1 };
-					Add(WorldScope::WaterBlend, E::ISWaterBlend, Variant::Parity(h), std::move(d));
-				}
+				// The normals are the swap target's (GetImageSpaceRenderTarget_TAAMASK_SSRMASK_SWAP), which alternate with the frame
+				// counter only while SSR runs. Without SSR they stay kNORMAL_TAAMASK_SSRMASK, so the history alone cannot name them.
+				for (std::uint16_t h = 0; h < 2; ++h)
+					for (std::uint16_t n = 0; n < 2; ++n) {
+						StepDesc d{ .name = fmt::format("water.blend.h{}.n{}", h, n), .output = Engine(T::kMAIN), .output1 = Engine(h ? T::kWATER_2 : T::kWATER_1),
+							.area = StepArea::Render };
+						d.inputs[0] = Engine(T::kRAW_WATER);
+						d.inputs[1] = Engine(h ? T::kWATER_1 : T::kWATER_2);
+						d.inputs[2] = Engine(T::kMOTION_VECTOR);
+						d.inputs[3] = mainDepth;
+						d.inputs[4] = Normals(n);
+						d.samplers[1] = { 0, 1 };
+						Add(WorldScope::WaterBlend, E::ISWaterBlend, Variant::WaterBlend(h, n), std::move(d));
+					}
 			}
 
 			std::vector<WorldStep> steps;
@@ -659,7 +663,7 @@ namespace RenderGraph::Engine::ImageSpace
 			variant = Variant::kSaoCompositeCopy;
 			break;
 		case E::ISWaterBlend:
-			variant = Variant::Parity(EngineFrameCounter() & 1u);
+			variant = Variant::WaterBlend(EngineFrameCounter() & 1u, EngineNormalsParity());
 			break;
 		default:
 			break;
