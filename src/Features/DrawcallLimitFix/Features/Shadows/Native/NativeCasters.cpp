@@ -32,6 +32,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace DCLF::Features::Shadows::Native
@@ -39,6 +40,7 @@ namespace DCLF::Features::Shadows::Native
 	namespace
 	{
 		std::uint32_t keptThisFrame = 0;                  // game side, inside SelectCasters
+		std::vector<RE::BSShadowLight*> keptLocals;       // game side: the local lights KeepLocal kept this selection
 		std::vector<const RE::BSShadowLight*> drawnMaps;  // render side: the lights RenderShadowMaps drew this frame
 
 		template <class T>
@@ -233,9 +235,27 @@ namespace DCLF::Features::Shadows::Native
 		const std::uint32_t first = LightCount();
 		Keep(*node, &a_light, first, 1);
 		++keptThisFrame;
+		keptLocals.push_back(&a_light);
 		a_light.GetRuntimeData().maskIndex = MaskCounter()++;
 		ProjectLightRect(a_light, a_worldCamera, first);
 		AccumulateBookkeeping(a_light, LightCount(), a_kept);
+	}
+
+	void PlaceKeptLights(RE::ShadowSceneNode& a_node)
+	{
+		// CalculateActiveShadowCasterLights places each kept shadow light again every frame (ShadowSceneNode::UpdateLight, SE 99708,
+		// AE 106342, called at AE 0x1414cc7c9): PlaceShadowLight walks the portal graph from the light and rewrites its rooms (+0xD8),
+		// portals (+0xF0) and shared nodes (+0x108), and the rooms' light lists. Light Limit Fix's room flags read those lists, so
+		// without this a light keeps the rooms its add found, which depend on load order (a light added while the graph had no rooms
+		// is not placed at all). Engine writes: the game half only.
+		const auto lights = std::exchange(keptLocals, {});
+		if (!Scene::FrameView::InGameHalf())
+			return;
+		using UpdateLight = void (*)(RE::ShadowSceneNode*, RE::BSLight*);
+		static REL::Relocation<UpdateLight> updateLight{ REL::RelocationID(99708, 106342) };
+		for (auto* light : lights)
+			if (light)
+				updateLight(&a_node, light);
 	}
 
 	void SelectCasters()
@@ -258,7 +278,9 @@ namespace DCLF::Features::Shadows::Native
 		SelectSun(*node, *world, focusOn);
 		// Stage 5 is the game-side producer's (Snapshot/SideEffects.cpp).
 		AfterFullFrustum();
+		keptLocals.clear();
 		LightSelection::Get().SelectNative();
+		PlaceKeptLights(*node);
 		node->GetRuntimeData().firstPersonShadowMask = InsideMask();
 		PrimaryCull::Get().NoListJobs();
 		KeptLights() = keptThisFrame;
