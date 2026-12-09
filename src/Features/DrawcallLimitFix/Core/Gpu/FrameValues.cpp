@@ -4609,9 +4609,8 @@ namespace DCLF
 	{
 		auto& s = *impl;
 		if (!s.kicked || !s.scatterHeader || s.scatterTaken) {
-			// A run that skips the scatter must read a zero latch. A leased run's region starts zeroed, but a published copy's is
-			// kept for the block's life, so it still names the header of the last frame it took the scatter in. That header's chunk
-			// may hold other staging by now, which the shader would read as targets.
+			// A run that skips the scatter reads a zero latch. The block is cleared before each submission, so this write only
+			// makes the skip explicit. A header named here after its chunk took other staging would be read as targets.
 			if (const auto latch = ScatterLatch()) {
 				constexpr std::uint32_t kNone[2]{};
 				latch->Write(a_run, 0, std::as_bytes(std::span(kNone)));

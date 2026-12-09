@@ -434,6 +434,8 @@ namespace FrameAnchors
 			a_state.stagingRun[a_declared] = staging;
 			// A gate its client does not list reads closed too, unless a tap opens it.
 			org::LatchBlock::ZeroStableRun(staging.lease);
+			// A value a commit stored when its submission never came (a tap error, a lost build) would move onto a later frame's run.
+			RenderGraph::RunSlotsRegistry::DropAll(staging);
 			RenderGraph::RunGate::ClearOpenAll(staging);
 			ForEachStageGate(a_state, a_declared, *built, [&](const RenderGraph::RunGate& a_gate) { a_gate.Close(staging); });
 		}
