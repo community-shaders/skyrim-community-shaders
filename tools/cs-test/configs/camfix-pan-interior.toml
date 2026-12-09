@@ -1,0 +1,286 @@
+# Late look's fast pans inside Dragonsreach, a dense interior with a portal graph: coc in, then camfix-pan's slow and fast pans, flick
+# and swipes in first person, then third, with a shot 12 frames into each flick (a room the walk did not reach shows as missing walls
+# or sky at the view's leading edge). Under CS_DCLF_STATS the portal walk logs its cost and rooms every 300 walks ("[DCLF] portal
+# walk"). Read the drawn camera with tools/cs-test/panlook.py <run>. Compose it with a mode and Camera Latency Fix:
+# native-vulkan+camfix-pan-interior+camfix.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[env]
+CS_STALL_PROBE = "1"
+CS_DCLF_STATS = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mark"
+arg = "first-slow"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:1500"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "first-fast"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:6000"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "first-flick"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:15000"
+
+[[steps]]
+at = "previous"
+frames = 12
+do = "shot"
+arg = "first-flick"
+
+[[steps]]
+at = "previous"
+frames = 18
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "first-swipe"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:-8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:-8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:-8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "first-end"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mark"
+arg = "third-slow"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:1500"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "third-fast"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:6000"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "third-flick"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:15000"
+
+[[steps]]
+at = "previous"
+frames = 12
+do = "shot"
+arg = "third-flick"
+
+[[steps]]
+at = "previous"
+frames = 18
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "third-swipe"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:-8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:-8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:-8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "third-end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["first-flick", "third-flick"]
