@@ -1922,9 +1922,9 @@
 			"type": "string",
 			"default": "",
 			"choices": [],
-			"kind": "other",
+			"kind": "diagnostic",
 			"family": "cs",
-			"description": ""
+			"description": "<file>: BasicRHI's submission trace, with each submission's GPU begin and end, written to the file at every native present (RenderGraph/SubmitTraceFile.h)"
 		},
 		{
 			"name": "CS_TEST_CHAIN_HOOK",

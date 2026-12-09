@@ -2,6 +2,7 @@
 // methods, kFRAMEBUFFER's slot and back buffer, and the present itself (queued on the submission thread, paced, timed).
 
 #include "RenderGraph/Engine/Native/NativeDeviceInternal.h"
+#include "RenderGraph/SubmitTraceFile.h"
 
 namespace RenderGraph::Engine::Native
 {
@@ -572,6 +573,8 @@ namespace RenderGraph::Engine::Native
 				presented = swapchain->Present(vsync, sync);
 				presentCallStats.Add(std::chrono::steady_clock::now() - start);
 			}
+			// CS_SUBMIT_TRACE: the submissions since the last present, then this present's marker.
+			RenderGraph::SubmitTraceFile::Drain();
 			// The overlay's present interval and the submission thread's CPU time (FrameTiming).
 			FrameTiming::RegisterThread(FrameTiming::Thread::Submit);
 			FrameTiming::OnPresented();

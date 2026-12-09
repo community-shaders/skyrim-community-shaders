@@ -186,7 +186,7 @@ namespace Testing::SwitchRegistry
 			{ .name = "CS_STALL_PROBE", .key = "cs.stall_probe", .type = Bool, .defaultValue = "0", .kind = Diagnostic, .description = "1: the stall probe (StallProbe.h): each game update's parts (engine call sites in Main::Update, the grid update and its per-cell parts, and each serving-thread frame job, AE 1.6.1170 only; CS's capture, game frame, cap wait and main tick, with its steps of 4 ms or more) and each Present with the native render half's parts are timed, long update gaps and CS steps of 8 ms or more are logged, and stall-updates.csv and stall-renders.csv go to the run folder at exit (tools/cs-test/stall.py)" },
 			{ .name = "CS_STREAMLINE_DLSS", .type = Bool },
 			{ .name = "CS_STREAMLINE_REFLEX", .description = "0: Streamline does not load Reflex, PCL or DLSS-G (for Nsight captures)" },
-			{ .name = "CS_SUBMIT_TRACE" },
+			{ .name = "CS_SUBMIT_TRACE", .kind = Diagnostic, .description = "<file>: BasicRHI's submission trace, with each submission's GPU begin and end, written to the file at every native present (RenderGraph/SubmitTraceFile.h)" },
 			{ .name = "CS_TEST_CHAIN_HOOK", .key = "cs.test_chain_hook", .type = Bool, .defaultValue = "0", .kind = Test, .description = "1: test hooks written before CS's own, which must call through or skip them: Main::Update's stage reset and temp effects calls (simulation lane), the fade update call, BSBatchRenderer::RegisterPass's slot, BSFadeNode::OnVisible's entry (DCLF), Main::DrawFrame's RenderScene call (native), the JobThread init and Submit's dispatch calls (engine jobs); their call counts in the exit report (not in Release)" },
 			{ .name = "CS_TEST_CRASH" },
 			{ .name = "CS_TEST_HANG" },
