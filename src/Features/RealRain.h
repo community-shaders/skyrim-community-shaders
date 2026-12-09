@@ -6,12 +6,13 @@
 #include <winrt/base.h>
 
 /**
- * @brief Renders rain as refractive drops that reflect and refract the Dynamic Cubemaps environment.
- * While Effects 11 is active its preset owns the settings and supplies the raindrop texture.
+ * @brief Rain as real rain looks: refractive drops near the camera (the engine's rain volume, redrawn for density), rain
+ * shells that hold the streaks and haze of the drops beyond it, wind gusts that sweep sheets of rain past, and distant
+ * curtains hanging from thunderstorm clouds. While Effects 11 is active its preset owns the [RAIN] settings and supplies
+ * the raindrop texture.
  */
 struct RealRain : Feature
 {
-public:
 	virtual bool IsCore() const override { return true; }
 
 	virtual inline std::string GetName() override { return "Real Rain"; }
@@ -24,34 +25,39 @@ public:
 
 	virtual std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{
-		return { T("feature.real_rain.description", "Renders rain as refractive drops that reflect and refract the surrounding environment."),
-			{ T("feature.real_rain.key_feature_1", "Raindrop normal map with Fresnel reflection and refraction from Dynamic Cubemaps"),
-				T("feature.real_rain.key_feature_2", "Adjustable motion stretch and transparency"),
-				T("feature.real_rain.key_feature_3", "Driven by the Effects 11 preset and its enbraindrops.png while Effects 11 is active") } };
+		return { T("feature.real_rain.description", "Rain as real rain looks: refractive drops up close, the streaks and haze of the rain beyond them, gusts and storm curtains."),
+			{ T("feature.real_rain.key_feature_1", "Refractive drops sized and falling as real rain, with Fresnel reflections from Dynamic Cubemaps"),
+				T("feature.real_rain.key_feature_2", "Rain shells that fill the air with the streaks and grey veil of real rain"),
+				T("feature.real_rain.key_feature_3", "Wind gusts that sweep sheets of rain past, and rain curtains hanging from thunderstorm clouds"),
+				T("feature.real_rain.key_feature_4", "Driven by the Effects 11 preset and its enbraindrops.png while Effects 11 is active") } };
 	}
 
+	// Drops
 	static constexpr float kMinMotionStretch = 0.01f;
 	static constexpr float kMaxMotionStretch = 3.0f;
 	/** @brief Drop fall speeds are multiples of 1 / kFallSpeedSteps of the reference drop's. Mirrors Raindrop::SpeedSteps in Raindrop.hlsli. */
 	static constexpr int kFallSpeedSteps = 8;
-
 	static constexpr float kMinVisibility = 1.0f;
-	/** @brief Above this the shell streaks merge into a flat grey sheet. */
-	static constexpr float kMaxShellVisibility = 6.0f;
 	/** @brief High because daylight needs much more gain than night for drops to show against a bright backdrop. */
 	static constexpr float kMaxRainVisibility = 256.0f;
 	/** @brief Sun heights (sine of elevation) over which visibility blends from night to day: about -6 to +6 degrees. */
 	static constexpr float kNightSunHeight = -0.1f;
 	static constexpr float kDaySunHeight = 0.1f;
 	static constexpr int kMaxDropDensity = 16;
-	static constexpr float kMinShellDensity = 0.05f;
-	static constexpr float kMaxShellDensity = 1.0f;
 	static constexpr float kMinRainRate = 0.5f;
 	static constexpr float kMaxRainRate = 100.0f;
 	/** @brief Rain rate in mm/h (heavy rain) at which exactly DropDensity copies are drawn. */
 	static constexpr float kReferenceRainRate = 25.0f;
 	/** @brief Clamp for a weather's precipitation density; vanilla uses 1 for rain and 2 for storms. */
 	static constexpr float kMaxWeatherDensity = 10.0f;
+
+	// Shells
+	/** @brief Above this the shell streaks merge into a flat grey sheet. */
+	static constexpr float kMaxShellVisibility = 6.0f;
+	static constexpr float kMinShellDensity = 0.05f;
+	static constexpr float kMaxShellDensity = 1.0f;
+
+	// Gusts and curtains
 	static constexpr float kMaxWindGusts = 2.0f;
 	/** @brief Share of gust squares that hold a curtain, at Curtain Amount 1: a few distinct shafts in view. */
 	static constexpr float kCurtainChance = 0.08f;
@@ -63,11 +69,15 @@ public:
 	static constexpr float kMaxCurtainStrength = 60.0f;
 	/** @brief Weather wind (0-1) over which gusts ramp from none to full: vanilla rain sits near the start, storms near the end. */
 	static constexpr float kCalmWind = 0.08f;
+	static constexpr float kGustyWind = 0.23f;
+
+	// Lights
 	static constexpr uint kMaxRainLights = 8;           ///< Brightest lights at the camera that light the drops. Mirrors MaxLights in DropLight.hlsli
 	static constexpr float kMinLightSoftening = 49.0f;  ///< Game units^2 (~10 cm). Mirrors MinLightDistanceSq in DropLight.hlsli
-	static constexpr float kGustyWind = 0.23f;
 	static constexpr float kLightFadeTime = 0.3f;       ///< Real s a light takes to fade into or out of the list
 	static constexpr float kLightHysteresis = 1.25f;    ///< How many times a held light's rank another must beat to take its place
+
+	// Wind and motion
 	/** @brief m/s per unit of weather wind (0-1): vanilla rain is ~6 m/s, storms ~12. */
 	static constexpr float kWindSpeedScale = 60.0f;
 	/** @brief Max storm wind swing from the weather's direction, radians (50 degrees). */
@@ -99,9 +109,9 @@ public:
 		bool Enable = false;
 		float MotionStretch = 1.0f;
 		float MotionTransparency = 0.0f;
-		bool Layers = true;                 ///< Draw the rain shells, which hold the drops beyond the engine's rain volume
+		bool Layers = true;                 ///< Draw the rain shells, which hold the drops beyond the engine's rain volume. GPU intensive
 		bool Gusts = false;                 ///< Gather rain into sheets that sweep past; costs GPU time in the shells
-		bool Curtains = false;              ///< Distant rain curtains beyond the shells; needs Gusts. GPU intensive
+		bool Curtains = false;              ///< Distant rain curtains in thunderstorms; needs Gusts
 		float RainRate = 12.5f;             ///< mm/h at weather precipitation density 1; scaled by the weather's density
 		float RainVisibilityDay = 64.0f;    ///< Opacity gain on near drops by day; 1 is physical
 		float RainVisibilityNight = 32.0f;  ///< Opacity gain on near drops by night; lower, as a dark backdrop shows fainter drops
@@ -244,7 +254,7 @@ private:
 	 */
 	void SelectRainLights(PerFrame& a_data, const float4& a_eye);
 	/** @brief Fills the buffer's weather sky and vanilla cloud colours, the drops' background without Physical Sky. */
-	static void SetSkyColors(PerFrame& data);
+	static void SetSkyColors(PerFrame& a_data);
 	/** @brief World camera position from the last rain draw; the cached frame buffer's until the rain has drawn. */
 	const float4& GetRainCameraPosition() const;
 	/** @brief Integrates the drops' horizontal motion relative to the camera and records it in the motion history. */
@@ -269,7 +279,8 @@ private:
 	static void BindRainResources(RainResourceSlots& a_saved);
 	/** @brief Puts back the views BindRainResources saved, and clears a_saved. */
 	static void RestoreRainResources(RainResourceSlots& a_saved);
-	RainResourceSlots particleResources{};  ///< Saved around the engine's rain draw
+	static constexpr UINT kRaindropTextureSlot = 80;  ///< Mirrors TexRaindropNormals in Particle.hlsl
+	RainResourceSlots particleResources{};            ///< Saved around the engine's rain draw
 	bool particleResourcesBound = false;
 
 	// Rain shells, all drawn by one cone. Mirrors RainLayers::Segments in Layers.hlsl
@@ -319,8 +330,8 @@ private:
 	Util::FrameChecker layersChecker;
 
 	// Drop copies. The engine's volume holds ~1000 drops in 18.5 m, far fewer than heavy rain; each copy adds the volume
-	// again. Mirrors RainCopy in Particle.hlsl
-	static constexpr UINT kDropCopySlot = 7;
+	// again
+	static constexpr UINT kDropCopySlot = 7;      ///< Vertex constant buffer slot. Mirrors RainCopy in Particle.hlsl
 	winrt::com_ptr<ID3D11Buffer> dropCopyBuffer;  ///< Copy flag; bound only for the copy draw, so the engine's draw reads 0
 	Util::FrameChecker dropCopiesChecker;
 
@@ -337,7 +348,7 @@ private:
 	bool hasLastDriftOffset = false;
 	double gustDrift[2]{};      ///< Air drift with the wind, m; carries the gusts
 	double gustTime = 0.0;      ///< Gust clock, game s; also drives the storm swing
-	float cameraGust = 1.0;     ///< Gust at the camera, 1 = mean
+	float cameraGust = 1.0f;    ///< Gust at the camera, 1 = mean
 	float2 gustPushVelocity{};  ///< Sideways push on the drops, game units/s
 	float pushedSheets = 0.0f;  ///< Sheet over the camera, eased over kGustPushResponse
 	double gustPush[2]{};       ///< Push so far, wrapped over the rain volume, game units

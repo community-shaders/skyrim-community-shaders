@@ -12,19 +12,19 @@
 
 namespace RainCurtains
 {
-	static const float Near = 200.0;  // m, horizontal: trace start, where the outer shell ends. Mirrors RainLayers::Edges
-	static const float Far = 6000.0;  // m, horizontal: trace end
-	static const uint Samples = 12;   // Readings per ray, spaced evenly in log distance
-	static const float Prefilter = 1.0;  // Spread per reading across sheets it crosses, as a share of its stretch, so sparse readings don't miss sheets
-	static const float Scale = 4.0;   // Full-res pixels per traced pixel, each way. Mirrors RealRain::kCurtainScale
-	static const float Erosion = 1.0;  // How much a curtain's trailing edge breaks into threads
+	static const float Near = 200.0;               // m, horizontal: trace start. Curtains fade in up to NearFade, so nothing closer shows
+	static const float Far = 6000.0;               // m, horizontal: trace end
+	static const uint Samples = 12;                // Readings per ray, spaced evenly in log distance
+	static const float Prefilter = 1.0;            // Spread per reading across sheets it crosses, as a share of its stretch, so sparse readings don't miss sheets
+	static const float Scale = 4.0;                // Full-res pixels per traced pixel, each way. Mirrors RealRain::kCurtainScale
+	static const float Erosion = 1.0;              // How much a curtain's trailing edge breaks into threads
 	static const float FallbackCloudBase = 500.0;  // m above the camera, when there's no Physical Sky cloud to measure
-	static const float CloudFade = 0.8;         // Share of the cloud base height over which curtains fade into the cloud
+	static const float CloudFade = 0.8;            // Share of the cloud base height over which curtains fade into the cloud
 	// sin(elevation): looking up you see into the cloud base, where a curtain has dissolved; fading early also keeps near
 	// curtains from arching over the view
 	static const float ZenithFadeStart = 0.25;
 	static const float ZenithFadeEnd = 0.55;
-	static const float NearFade = 800.0;  // m, horizontal: full strength from here. Up close you're inside the rain, not looking at it
+	static const float NearFade = 800.0;    // m, horizontal: full strength from here. Up close you're inside the rain, not looking at it
 	static const float TopVariation = 0.3;  // Curtain tops vary by this share of the cloud base height
 	static const float TopScale = 800.0;    // m size of the top height variation
 	static const float TopTime = 120.0;     // s for the top heights to change
@@ -148,10 +148,10 @@ float2 main(VS_OUTPUT input) : SV_Target0
 	// The steady rain between the shells and each reading hides it: m^2 of drops per m^3 is the light lost per m of ray.
 	// With a view medium the composite applies its fog in front of the curtain, and in rain that fog is the rain's haze
 	float extinction = Raindrop::CrossSection(Raindrop::MinimumDiameter, Raindrop::MaximumDiameter) / horizontal;
-#	if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
+#		if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
 	if (ViewAtmosphere::Enabled())
 		extinction = 0.0;
-#	endif
+#		endif
 	// Width of a traced pixel per m of ray, for fading threads finer than it
 	const float pixelAngle = 2.0 * RainCurtains::Scale / (abs(FrameBuffer::CameraProj[1][1]) * SharedData::BufferDim.y);
 	float gathered = 0.0;
@@ -236,6 +236,7 @@ float3 CloudBaseLight(float3 direction, float horizontalDistance, float cloudBas
 	}
 	return fallback;
 }
+
 struct PS_OUTPUT
 {
 	float4 Color: SV_Target0;

@@ -159,7 +159,7 @@ void RealRain::DrawSettings()
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("wind_gusts_tooltip"), "How strongly the gusts gather and drive the rain. The weather's wind scales it."));
 		}
-		ImGui::Checkbox(T(TKEY("curtains"), "Rain Curtains (Intensive)"), &settings.Curtains);
+		ImGui::Checkbox(T(TKEY("curtains"), "Rain Curtains"), &settings.Curtains);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("curtains_tooltip"), "Curtains of rain that gusts sweep across the land in the distance, hanging from the clouds.\nOnly in thunderstorms' downpours."));
 		}
@@ -176,9 +176,9 @@ void RealRain::DrawSettings()
 		}
 	}
 
-	ImGui::Checkbox(T(TKEY("layers"), "Rain Shells"), &settings.Layers);
+	ImGui::Checkbox(T(TKEY("layers"), "Rain Shells (Intensive)"), &settings.Layers);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("layers_tooltip"), "Fills the air with the drops real rain holds, which the game's rain is far too sparse to show:\nfaint streaks nearby and a grey veil further out."));
+		ImGui::Text("%s", T(TKEY("layers_tooltip"), "Fills the air with the drops real rain holds, which the game's rain is far too sparse to show:\nfaint streaks nearby and a grey veil further out.\nCosts noticeable GPU time, most at high resolutions."));
 	}
 	{
 		const Util::DisableGuard disableShells(!settings.Layers);
@@ -199,18 +199,20 @@ void RealRain::DrawDebugSection()
 	if (!section)
 		return;
 	const WeatherRain weather = GetWeatherRain();
+	const PerFrame& data = perFrameCache;
+	const auto metresPerSecond = [](float a_x, float a_y) { return std::hypot(a_x, a_y) * Util::Units::GAME_UNIT_TO_M; };
 	ImGui::Text(T(TKEY("debug_weather_density"), "Weather precipitation density: %.2f"), weather.density);
 	ImGui::Text(T(TKEY("debug_storminess"), "Storminess: %.2f"), weather.storm);
 	ImGui::Text(T(TKEY("debug_weather_wind"), "Weather wind: %.2f"), weather.wind);
-	ImGui::Text(T(TKEY("debug_gust_strength"), "Gust strength: %.2f"), perFrameCache.Gust.w);
-	ImGui::Text(T(TKEY("debug_wind_direction"), "Wind direction: %.0f deg"), std::atan2(perFrameCache.Wind.y, perFrameCache.Wind.x) * 57.2958f);
-	ImGui::Text(T(TKEY("debug_wind_speed"), "Wind speed: %.1f m/s"), perFrameCache.Wind.z);
-	ImGui::Text(T(TKEY("debug_camera_gust"), "Gust at camera: %.2f"), perFrameCache.Wind.w);
-	ImGui::Text(T(TKEY("debug_engine_drift"), "Engine rain drift: %.1f m/s"), std::sqrt(perFrameCache.DropVelocity.x * perFrameCache.DropVelocity.x + perFrameCache.DropVelocity.y * perFrameCache.DropVelocity.y) * Util::Units::GAME_UNIT_TO_M);
-	ImGui::Text(T(TKEY("debug_gust_push"), "Added drift: %.1f m/s"), std::sqrt(perFrameCache.GustPush.z * perFrameCache.GustPush.z + perFrameCache.GustPush.w * perFrameCache.GustPush.w) * Util::Units::GAME_UNIT_TO_M);
-	ImGui::Text(T(TKEY("debug_camera_speed"), "Camera speed the shells see: %.1f m/s"), std::sqrt(perFrameCache.CameraVelocity.x * perFrameCache.CameraVelocity.x + perFrameCache.CameraVelocity.y * perFrameCache.CameraVelocity.y) * Util::Units::GAME_UNIT_TO_M);
-	ImGui::Text(T(TKEY("debug_rain_rate"), "Rain rate: %.1f mm/h"), perFrameCache.RainRate);
-	ImGui::Text(T(TKEY("debug_rain_visibility"), "Rain visibility: %.1f"), perFrameCache.RainVisibility);
+	ImGui::Text(T(TKEY("debug_gust_strength"), "Gust strength: %.2f"), data.Gust.w);
+	ImGui::Text(T(TKEY("debug_wind_direction"), "Wind direction: %.0f deg"), DirectX::XMConvertToDegrees(std::atan2(data.Wind.y, data.Wind.x)));
+	ImGui::Text(T(TKEY("debug_wind_speed"), "Wind speed: %.1f m/s"), data.Wind.z);
+	ImGui::Text(T(TKEY("debug_camera_gust"), "Gust at camera: %.2f"), data.Wind.w);
+	ImGui::Text(T(TKEY("debug_engine_drift"), "Engine rain drift: %.1f m/s"), metresPerSecond(data.DropVelocity.x, data.DropVelocity.y));
+	ImGui::Text(T(TKEY("debug_gust_push"), "Added drift: %.1f m/s"), metresPerSecond(data.GustPush.z, data.GustPush.w));
+	ImGui::Text(T(TKEY("debug_camera_speed"), "Camera speed the shells see: %.1f m/s"), metresPerSecond(data.CameraVelocity.x, data.CameraVelocity.y));
+	ImGui::Text(T(TKEY("debug_rain_rate"), "Rain rate: %.1f mm/h"), data.RainRate);
+	ImGui::Text(T(TKEY("debug_rain_visibility"), "Rain visibility: %.1f"), data.RainVisibility);
 }
 
 #undef I18N_KEY_PREFIX
@@ -218,13 +220,13 @@ void RealRain::DrawDebugSection()
 void RealRain::LoadSettings(json& o_json)
 {
 	settings = o_json;
-	settings.MotionStretch = std::clamp(settings.MotionStretch, kMinMotionStretch, kMaxMotionStretch);
-	settings.MotionTransparency = std::clamp(settings.MotionTransparency, 0.0f, 1.0f);
-	// Malformed values (NaN included) fall back to the default
+	// Out-of-range values are clamped; malformed ones (NaN included) fall back to the default
 	const Settings defaults{};
 	const auto clampOr = [](float a_value, float a_min, float a_max, float a_default) {
 		return std::isfinite(a_value) ? std::clamp(a_value, a_min, a_max) : a_default;
 	};
+	settings.MotionStretch = clampOr(settings.MotionStretch, kMinMotionStretch, kMaxMotionStretch, defaults.MotionStretch);
+	settings.MotionTransparency = clampOr(settings.MotionTransparency, 0.0f, 1.0f, defaults.MotionTransparency);
 	settings.RainRate = clampOr(settings.RainRate, kMinRainRate, kMaxRainRate, defaults.RainRate);
 	settings.RainVisibilityDay = clampOr(settings.RainVisibilityDay, kMinVisibility, kMaxRainVisibility, defaults.RainVisibilityDay);
 	settings.RainVisibilityNight = clampOr(settings.RainVisibilityNight, kMinVisibility, kMaxRainVisibility, defaults.RainVisibilityNight);
@@ -527,9 +529,8 @@ void RealRain::UpdateGusts(const Wind& a_wind, float a_gustiness)
 	const float bendY = GustField::Noise(airX / GustField::kBendScale, airY / GustField::kBendScale, bendZ, 0x9E3779B9u);
 	airX += GustField::kBend * bendX;
 	airY += GustField::kBend * bendY;
-	const auto field = a_gustiness > 0.0f ? GustField::Sheets(airX, airY, a_wind, time) : std::array<float, 2>{};
-	const float sheets = field[0];
-	cameraGust = std::max(1.0f + a_gustiness * (field[0] * GustField::kGathering - field[1] * GustField::kWake), 0.0f);
+	const auto [sheets, wake] = a_gustiness > 0.0f ? GustField::Sheets(airX, airY, a_wind, time) : std::array<float, 2>{};
+	cameraGust = std::max(1.0f + a_gustiness * (sheets * GustField::kGathering - wake * GustField::kWake), 0.0f);
 	if (!std::isfinite(cameraGust))
 		cameraGust = 1.0f;
 
@@ -608,19 +609,19 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 	return data;
 }
 
-void RealRain::SetSkyColors(PerFrame& data)
+void RealRain::SetSkyColors(PerFrame& a_data)
 {
-	data.SkyUpper = {};
-	data.SkyHorizon = {};
-	data.CloudColor = {};
+	a_data.SkyUpper = {};
+	a_data.SkyHorizon = {};
+	a_data.CloudColor = {};
 	const auto* sky = globals::game::sky;
 	if (!sky || sky->mode.get() != RE::Sky::Mode::kFull)
 		return;
 	const auto& linearLighting = globals::features::linearLighting;
 	const auto upper = linearLighting.SRGBToWorking(sky->skyColor[(uint)RE::TESWeather::ColorTypes::kSkyUpper]);
 	const auto horizon = linearLighting.SRGBToWorking(sky->skyColor[(uint)RE::TESWeather::ColorTypes::kHorizon]);
-	data.SkyUpper = { upper.red, upper.green, upper.blue, 1.0f };
-	data.SkyHorizon = { horizon.red, horizon.green, horizon.blue, 0.0f };
+	a_data.SkyUpper = { upper.red, upper.green, upper.blue, 1.0f };
+	a_data.SkyHorizon = { horizon.red, horizon.green, horizon.blue, 0.0f };
 
 	// The cloud layers the vanilla sky draws: colours averaged by layer opacity, and the sky share they cover together
 	const auto* clouds = sky->clouds;
@@ -643,7 +644,7 @@ void RealRain::SetSkyColors(PerFrame& data)
 	if (weight <= 0.0f)
 		return;
 	const auto cloud = linearLighting.SRGBToWorking(RE::NiColor{ sum.red / weight, sum.green / weight, sum.blue / weight });
-	data.CloudColor = { cloud.red, cloud.green, cloud.blue, 1.0f - clear };
+	a_data.CloudColor = { cloud.red, cloud.green, cloud.blue, 1.0f - clear };
 }
 
 void RealRain::SelectRainLights(PerFrame& a_data, const float4& a_eye)
@@ -908,7 +909,7 @@ void RealRain::ModifyParticle(RE::BSRenderPass* a_pass)
 		return;
 
 	ID3D11ShaderResourceView* srv = GetRaindropSRV();
-	context->PSSetShaderResources(80, 1, &srv);
+	context->PSSetShaderResources(kRaindropTextureSlot, 1, &srv);
 	// The drops light themselves from Physical Sky; restored after the draw by RestoreParticleResources
 	if (!particleResourcesBound) {
 		BindRainResources(particleResources);
