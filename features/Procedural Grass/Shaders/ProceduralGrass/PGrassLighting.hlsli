@@ -353,7 +353,7 @@ void GetDirectLightInputProcGrass(out DirectLightingOutput lightingOutput, Direc
 	PBR::FuzzLTC fuzzLTC = PBR::CreateFuzzLTC(V, fuzzNormal, fuzzNdotV, fuzzRoughness);
 	float3 fuzzReflection = fuzz.albedo * fuzz.color *
 	                        (PBR::FuzzLobe(L, fuzzLTC) +
-								transmissionAlbedo * PBR::FuzzLobeTransmitted(L, fuzzLTC));
+								transmissionAlbedo * PBR::FuzzLobeTransmitted(L, fuzzLTC, float2(0.0, 1.0)));
 
 	GetDiffuseLightInputProcGrass(lightingOutput, context, diffuseNdotL, reflectionAlbedo, transmissionAlbedo,
 		(1.0f - specularAlbedo) * fuzzThroughput);
