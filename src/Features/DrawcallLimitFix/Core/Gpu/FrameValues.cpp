@@ -1159,8 +1159,8 @@ namespace DCLF
 		void TrackSphere(std::uint64_t a_seq, std::uint32_t a_slot, const BindlessPlacement& a_row);
 		void PostSnapshotSpheres(const Job& a_job, const std::vector<BindlessPlacement>& a_out);
 		static void StoreLiveSpheres(const Job& a_job, const std::vector<BindlessPlacement>& a_out);
-		/** @brief The stall probe's presentation measurement: the watched bodies' positions as upload a_seq draws them. */
-		static void MeasureDrawnBodies(std::uint64_t a_seq, const std::vector<PaletteRow>& a_palettes);
+		/** @brief The stall probe's presentation measurement: the watched bodies' positions and headings as upload a_seq draws them. */
+		void MeasureDrawnBodies(std::uint64_t a_seq, const std::vector<PaletteRow>& a_palettes) const;
 		void StoreForwardRows(const Job& a_job, const std::vector<BindlessPlacement>& a_out);
 		// The forward rows the last producer filled, read by the render thread once done reaches forwardRowsSeq.
 		const std::vector<Direct::ForwardSortRow>* forwardRowsTarget = nullptr;
@@ -2280,27 +2280,42 @@ namespace DCLF
 		forwardRowsSeq = a_job.seq;
 	}
 
-	void FrameValues::Impl::MeasureDrawnBodies(std::uint64_t a_seq, const std::vector<PaletteRow>& a_palettes)
+	void FrameValues::Impl::MeasureDrawnBodies(std::uint64_t a_seq, const std::vector<PaletteRow>& a_palettes) const
 	{
 		// A skinned geometry's placement row does not follow its actor; its palette does. The body's position is the mean of its bones'
-		// skin translations (each bone's three rows hold the translation in w), from the block's current half.
+		// skin translations (each bone's three rows hold the translation in w), from the block's current half. Its heading is the yaw
+		// of the bones' summed model-forward column (column 1), drawn and in the block's newest blend sample.
 		constexpr auto kRows = static_cast<std::size_t>(StallProbe::WatchedRow::kCount);
 		std::array<RE::NiPoint3, kRows> at{};
+		std::array<float, kRows> heading{}, newestHeading{};
 		std::array<bool, kRows> have{};
+		const auto headingOf = [](const float* a_rows, std::uint32_t a_count) {
+			double x = 0.0, y = 0.0;
+			for (std::uint32_t b = 0; b + 3 <= a_count; b += 3) {
+				x += a_rows[(b + 0) * 4 + 1];
+				y += a_rows[(b + 1) * 4 + 1];
+			}
+			return static_cast<float>(std::atan2(x, y));
+		};
 		for (std::size_t k = 0; k < kRows; ++k) {
-			const auto [offset, rows] = StallProbe::WatchedBlock(static_cast<StallProbe::WatchedRow>(k));
-			const auto current = PaletteRowsOf(offset, rows).current;
-			if (rows < 3 || std::size_t(current) + rows > a_palettes.size())
+			const auto [offset, blockRows] = StallProbe::WatchedBlock(static_cast<StallProbe::WatchedRow>(k));
+			const auto current = PaletteRowsOf(offset, blockRows).current;
+			if (blockRows < 3 || std::size_t(current) + blockRows > a_palettes.size())
 				continue;
 			double sum[3]{};
-			for (std::uint32_t b = 0; b + 3 <= rows; b += 3)
+			for (std::uint32_t b = 0; b + 3 <= blockRows; b += 3)
 				for (std::uint32_t r = 0; r < 3; ++r)
 					sum[r] += a_palettes[current + b + r].v[3];
-			const double bones = rows / 3;
+			const double bones = blockRows / 3;
 			at[k] = { static_cast<float>(sum[0] / bones), static_cast<float>(sum[1] / bones), static_cast<float>(sum[2] / bones) };
+			static_assert(sizeof(PaletteRow) == 4 * sizeof(float));
+			heading[k] = headingOf(a_palettes[current].v, blockRows);
+			newestHeading[k] = heading[k];
+			if (const auto it = blockBlends.find(offset); it != blockBlends.end() && it->second.count && it->second.width == blockRows * 4)
+				newestHeading[k] = headingOf(it->second.Sample(it->second.count - 1), blockRows);
 			have[k] = true;
 		}
-		StallProbe::OnDrawnRows(a_seq, at, have);
+		StallProbe::OnDrawnRows(a_seq, at, heading, newestHeading, have);
 	}
 
 	void FrameValues::Impl::StoreLiveSpheres(const Job& a_job, const std::vector<BindlessPlacement>& a_out)

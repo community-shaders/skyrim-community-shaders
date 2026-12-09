@@ -91,6 +91,7 @@ namespace StallProbe
 		{
 			std::atomic<std::uint64_t> seq{ 0 };
 			std::array<RE::NiPoint3, kWatched> at{};
+			std::array<float, kWatched> heading{}, newestHeading{};
 			std::array<bool, kWatched> have{};
 		};
 		constexpr std::size_t kDrawnRows = 1 << 17;
@@ -294,7 +295,8 @@ namespace StallProbe
 				out << ",values_seq,alpha_main,alpha_lane,cam_x,cam_y,cam_z,player_x,player_y,player_z,npc_x,npc_y,npc_z";
 				for (const auto* name : kPointNames)
 					out << ',' << name << "_x," << name << "_y," << name << "_z";
-				out << '\n';
+				// The watched bodies' headings in radians, drawn and in their newest blend sample.
+				out << ",player_heading,player_heading_newest,npc_heading,npc_heading_newest\n";
 				const auto point = [&out](bool a_have, const RE::NiPoint3& a_at) {
 					if (a_have)
 						out << ',' << a_at.x << ',' << a_at.y << ',' << a_at.z;
@@ -324,6 +326,15 @@ namespace StallProbe
 						point(joined && rows.have[k], rows.at[k]);
 					for (std::size_t k = 0; k < r.points.size(); ++k)
 						point((r.havePoints >> k) & 1u, r.points[k]);
+					for (std::size_t k = 0; k < kWatched; ++k) {
+						const bool have = joined && rows.have[k];
+						out << ',';
+						if (have)
+							out << rows.heading[k];
+						out << ',';
+						if (have)
+							out << rows.newestHeading[k];
+					}
 					out << '\n';
 				}
 			}
@@ -723,12 +734,15 @@ namespace StallProbe
 		t_valuesSeq = a_seq;
 	}
 
-	void OnDrawnRows(std::uint64_t a_seq, const std::array<RE::NiPoint3, kWatched>& a_at, const std::array<bool, kWatched>& a_have) noexcept
+	void OnDrawnRows(std::uint64_t a_seq, const std::array<RE::NiPoint3, kWatched>& a_at, const std::array<float, kWatched>& a_heading,
+		const std::array<float, kWatched>& a_newestHeading, const std::array<bool, kWatched>& a_have) noexcept
 	{
 		auto& rows = g_state->drawnRows[a_seq % kDrawnRows];
 		rows.seq.store(0, std::memory_order_relaxed);
 		std::atomic_thread_fence(std::memory_order_release);
 		rows.at = a_at;
+		rows.heading = a_heading;
+		rows.newestHeading = a_newestHeading;
 		rows.have = a_have;
 		rows.seq.store(a_seq, std::memory_order_release);
 	}

@@ -209,10 +209,13 @@ namespace StallProbe
 	void OnValuesKick(std::uint64_t a_seq) noexcept;
 
 	/**
-	* @brief DCLF's upload job a_seq, once its drawn rows are final: the watched bodies' positions (a_have false for a body with no
-	* block). The report joins them to the render that kicked a_seq. Any thread.
+	* @brief DCLF's upload job a_seq, once its drawn rows are final: the watched bodies' positions, and their headings in radians as
+	* drawn and in their newest blend samples (a_have false for a body with no block). The report joins them to the render that
+	* kicked a_seq. Any thread.
 	*/
 	void OnDrawnRows(std::uint64_t a_seq, const std::array<RE::NiPoint3, static_cast<std::size_t>(WatchedRow::kCount)>& a_at,
+		const std::array<float, static_cast<std::size_t>(WatchedRow::kCount)>& a_heading,
+		const std::array<float, static_cast<std::size_t>(WatchedRow::kCount)>& a_newestHeading,
 		const std::array<bool, static_cast<std::size_t>(WatchedRow::kCount)>& a_have) noexcept;
 
 	/** @brief The "look" test command's step: a_counts mouse counts went into the poll now. Any thread. */
@@ -354,6 +357,7 @@ namespace StallProbe
 	inline std::pair<std::uint32_t, std::uint32_t> WatchedBlock(WatchedRow) noexcept { return {}; }
 	inline void OnValuesKick(std::uint64_t) noexcept {}
 	inline void OnDrawnRows(std::uint64_t, const std::array<RE::NiPoint3, static_cast<std::size_t>(WatchedRow::kCount)>&,
+		const std::array<float, static_cast<std::size_t>(WatchedRow::kCount)>&, const std::array<float, static_cast<std::size_t>(WatchedRow::kCount)>&,
 		const std::array<bool, static_cast<std::size_t>(WatchedRow::kCount)>&) noexcept {}
 	inline void OnLookStep(std::int32_t, std::int32_t) noexcept {}
 	inline void InstallLookHops() {}
