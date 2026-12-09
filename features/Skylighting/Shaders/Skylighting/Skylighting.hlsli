@@ -209,7 +209,7 @@ namespace Skylighting
 			bool inGrid = all(cellID >= 0) && all((uint3)cellID < ARRAY_DIM);
 			float triW = inGrid ? trilinearWeights.x * trilinearWeights.y * trilinearWeights.z : 0;
 
-			uint3 cellTexID = (cellID + SharedData::skylightingSettings.ArrayOrigin.xyz) % ARRAY_DIM;
+			uint3 cellTexID = (cellID + arrayOrigin) % ARRAY_DIM;
 
 			// https://handmade.network/p/75/monter/blog/p/7288-engine_work__global_illumination_with_irradiance_probes
 			// Hard tangent check: a wrapped weight lets probes across thin occluders (roofs) leak the probe grid in.
@@ -222,7 +222,7 @@ namespace Skylighting
 				[branch] if (SkylightingProbeCoverage[cellTexID] == COVERAGE_OPEN)
 				{
 					float3 cellCentreMS = (cellID + 0.5 - ARRAY_DIM / 2) * CELL_SIZE;
-					if (ZenithProject(cellCentreMS + SharedData::skylightingSettings.PosOffset.xyz).z < receiverOccluderDepth)
+					if (ZenithProject(cellCentreMS + positionOffset).z < receiverOccluderDepth)
 						tangentWeight = MIN_TANGENT_WEIGHT;
 				}
 			}
