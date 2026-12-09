@@ -73,7 +73,7 @@ namespace Raindrop
 		// The ring spans the facing half for a level view and closes to a full circle looking straight up or down
 		const float horizontal = length(direction.xy);
 		const float facing = horizontal > 1e-3 ? atan2(direction.y, direction.x) : 0.0;
-		const float spread = lerp(3.14159265, 0.5 * 3.14159265, horizontal);
+		const float spread = lerp(Math::PI, 0.5 * Math::PI, horizontal);
 		const float ringCosine = sqrt(1.0 - ViewRingSine * ViewRingSine);
 		float3 ring = 0.0;
 		[unroll] for (int k = 0; k < 4; ++k)
@@ -146,8 +146,8 @@ namespace Raindrop
 	float DropPhase(float cosTheta)
 	{
 		static const float g = ForwardLobe;
-		const float lobe = (1.0 - g * g) / (4.0 * 3.14159265 * pow(max(1.0 + g * g - 2.0 * g * cosTheta, 1e-4), 1.5));
-		return MeanReflectance / (4.0 * 3.14159265) + MeanTransmittance * lobe;
+		const float lobe = (1.0 - g * g) / (4.0 * Math::PI * pow(max(1.0 + g * g - 2.0 * g * cosTheta, 1e-4), 1.5));
+		return MeanReflectance / (4.0 * Math::PI) + MeanTransmittance * lobe;
 	}
 
 	// The rain's light list: the brightest scene lights at the camera, picked each frame by
@@ -263,7 +263,7 @@ namespace Raindrop
 			}
 		}
 		// A game light's colour times its attenuation is irradiance / pi, the radiance of a white diffuse surface
-		const float scale = 3.14159265 / (t1 - t0);
+		const float scale = Math::PI / (t1 - t0);
 		float3 drawn = 0.0;
 		[unroll] for (uint k = 0; k < MaxRayLights; ++k)
 		{
@@ -290,7 +290,7 @@ namespace Raindrop
 			const float distanceSq = dot(toLight, toLight);
 			sum += lights.share[n] * light.color * (DropAttenuation(light, distanceSq) * DropPhase(dot(toLight, direction) * rsqrt(max(distanceSq, 1e-6))));
 		}
-		return sum * 3.14159265;
+		return sum * Math::PI;
 	}
 }
 

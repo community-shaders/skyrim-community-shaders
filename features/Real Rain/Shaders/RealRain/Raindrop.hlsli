@@ -4,6 +4,7 @@
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/Game.hlsli"
+#include "Common/Math.hlsli"
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
 
@@ -105,9 +106,10 @@ namespace Raindrop
 	/** @brief Mean diameter in mm of the drops between minimum and maximum. */
 	float MeanDiameter(float minimum, float maximum)
 	{
+		const float rate = DiameterRate();
 		const float range = maximum - minimum;
-		const float tail = exp(-DiameterRate() * range);
-		return minimum + 1.0 / DiameterRate() - range * tail / (1.0 - tail);
+		const float tail = exp(-rate * range);
+		return minimum + 1.0 / rate - range * tail / (1.0 - tail);
 	}
 
 	/** @brief Fall speed relative to the reference drop, rounded to 1 / SpeedSteps so its extra fall wraps with the fall phase. */
@@ -119,7 +121,8 @@ namespace Raindrop
 	/** @brief Drops per m^3 with diameters between minimum and maximum. */
 	float NumberDensity(float minimum, float maximum)
 	{
-		return InterceptDensity() / DiameterRate() * (exp(-DiameterRate() * minimum) - exp(-DiameterRate() * maximum));
+		const float rate = DiameterRate();
+		return InterceptDensity() / rate * (exp(-rate * minimum) - exp(-rate * maximum));
 	}
 
 	/** @brief Summed cross-section in m^2 per m^3 of drops between minimum and maximum: the light one metre of rain blocks. */
@@ -129,19 +132,19 @@ namespace Raindrop
 		const float l = DiameterRate();
 		const float lower = exp(-l * minimum) * (minimum * minimum / l + 2.0 * minimum / (l * l) + 2.0 / (l * l * l));
 		const float upper = exp(-l * maximum) * (maximum * maximum / l + 2.0 * maximum / (l * l) + 2.0 / (l * l * l));
-		return InterceptDensity() * 0.25 * 3.14159265 * (lower - upper) * 1e-6;
+		return InterceptDensity() * 0.25 * Math::PI * (lower - upper) * 1e-6;
 	}
 
 	// Gusts gather rain into sheets that drift with the wind. Each sheet forms quickly as a sharp band across the wind, then
 	// spreads and fades. From afar a sheet shows as a shape; near the camera it's felt as the rain thickening and being
-	// pushed sideways, so close rain takes the gust at the camera instead. Mirrors RealRain's GustSheets on the CPU.
-	static const float GustCell = 300.0;       // m: grid square size; at most one sheet per square per lifetime
-	static const float GustChance = 0.65;      // Share of squares that form a sheet each lifetime
-	static const float GustLifetime = 60.0;    // s
-	static const float GustMinLength = 120.0;  // m, half length across the wind
-	static const float GustMaxLength = 280.0;  // m, half length; below GustCell so the 3x3 squares around a point hold every sheet over it
-	static const float GustThickness = 25.0;   // m, depth along the wind when it forms
-	static const float GustSpread = 2.0;       // Depth grows by this many times over the lifetime
+	// pushed sideways, so close rain takes the gust at the camera instead. Mirrored on the CPU by GustField in RealRain.cpp.
+	static const float GustCell = 300.0;         // m: grid square size; at most one sheet per square per lifetime
+	static const float GustChance = 0.65;        // Share of squares that form a sheet each lifetime
+	static const float GustLifetime = 60.0;      // s
+	static const float GustMinLength = 120.0;    // m, half length across the wind
+	static const float GustMaxLength = 280.0;    // m, half length; below GustCell so the 3x3 squares around a point hold every sheet over it
+	static const float GustThickness = 25.0;     // m, depth along the wind when it forms
+	static const float GustSpread = 2.0;         // Depth grows by this many times over the lifetime
 	static const float GustBow = 0.08;           // The middle leads the tips by this share of the half length
 	static const float GustTipDepth = 0.3;       // Depth at the tips, as a share of the middle's
 	static const float GustNearDistance = 10.0;  // m: closer than this, rain takes the gust at the camera
@@ -384,7 +387,7 @@ namespace Raindrop
 	 */
 	float StreakCoverage(float radius, float length, float width)
 	{
-		return 3.14159265 * radius * radius / max(width * (length + width), 1e-12);
+		return Math::PI * radius * radius / max(width * (length + width), 1e-12);
 	}
 
 #if defined(PSHADER)
