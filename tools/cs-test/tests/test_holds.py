@@ -133,7 +133,7 @@ def test_a_timing_run_takes_and_releases_a_hold(fake, game, monkeypatch):  # noq
     seen = []
     real_launch = game.launch
 
-    def launch(slot, log=print, affinity=0):
+    def launch(slot, log=print, affinity=0, env_extra=None):
         seen.append(holds.current(fake)["hold"])
         real_launch(slot, log, affinity)
 

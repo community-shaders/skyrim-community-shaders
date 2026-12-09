@@ -40,7 +40,7 @@ class FakeGame:
         self.stopped = []
         self.log_extra = ""  # more lines for the game's log
 
-    def launch(self, slot, log=print, affinity=0):
+    def launch(self, slot, log=print, affinity=0, env_extra=None):
         self.slot = slot
         self.affinity = affinity
         contract = json.loads((slot.skse / TEST_FILE).read_text())
@@ -384,7 +384,7 @@ def test_scheduler_sized_for_the_run_cpus(fake, game):
 def test_cs_off_run_has_no_staged_build_and_keeps_mod_logs(fake, game, monkeypatch):
     plain = game.launch
 
-    def launch(slot, log=print, affinity=0):
+    def launch(slot, log=print, affinity=0, env_extra=None):
         plain(slot, log, affinity)
         (slot.skse / "TrueHUD.log").write_text("TrueHUD loaded")
         (slot.skse / "Sub").mkdir(exist_ok=True)

@@ -103,7 +103,7 @@ class Watcher:
             return Final("crashed", f"the game ended without an outcome at {self.where(status)}", "harness")
         if status is None:
             if self.status_seen_at is None and t > launch:
-                return Final("never-launched", f"the game runs but wrote no status file within {launch} s (an old build, or the test config was not read)", "harness")
+                return Final("never-launched", f"the game runs but wrote no status file within {launch} s (an old build, a Release build, which has no test harness, or the test config was not read)", "harness")
             return None
 
         stall = self.harness.get("stall_s", 90)

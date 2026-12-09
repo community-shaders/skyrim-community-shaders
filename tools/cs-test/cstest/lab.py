@@ -750,12 +750,15 @@ def kill_orphans(slot, log=print, alive=procs.alive, pids_of=procs.pids_of, stop
     clear_owner(slot)
 
 
-def launch(slot, log=print, affinity=0):
+def launch(slot, log=print, affinity=0, env_extra=None):
     """Starts skse64_loader.exe in the slot, with the slot's home, on its first affinity CPUs (0: every CPU) from its start, so
-    the game it starts inherits the limit before any of its code runs. Returns the loader's process."""
+    the game it starts inherits the limit before any of its code runs. env_extra (the config's [env]) goes into the game's
+    environment too: a build without the test harness (Release) never reads the contract, and a variable read before the
+    plugin loads (the Vulkan loader's, a driver's) is only seen there. Returns the loader's process."""
     import subprocess
 
     env = dict(os.environ)
+    env.update({k: str(v) for k, v in (env_extra or {}).items()})
     env["CS_TEST_LAB_HOME"] = str(slot.home)
     env["SteamAppId"] = slot.kind.app_id
     env["SteamGameId"] = slot.kind.app_id

@@ -558,7 +558,7 @@ def run(paths, spec, sets=(), label=None, stage=None, dry_run=False, wait_lock=0
         started = time.time()
         launched = True
         log(f"{run_id}: launching slot {slot.number}")
-        lab_mod.launch(slot, log=log, affinity=harness.get("affinity", 0))
+        lab_mod.launch(slot, log=log, affinity=harness.get("affinity", 0), env_extra=contract.get("env"))
         procs.keep_display_awake(True)
         if not background:
             procs.nudge_mouse()

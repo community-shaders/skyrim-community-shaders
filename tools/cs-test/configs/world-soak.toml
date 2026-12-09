@@ -1,0 +1,20 @@
+# Load the autoloaded save and stay in the world for 40 s (2400 frames at 60), then exit. For faults that come some seconds
+# after the world appears. Compose it: native-vulkan+world-soak.
+extends = ["base"]
+
+[run]
+timeout_s = 300
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 2400
+do = "exit"
+
+[expect]
+reach = "world-ready"
