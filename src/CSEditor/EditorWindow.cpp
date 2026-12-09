@@ -1306,14 +1306,10 @@ void EditorWindow::RenderUI()
 
 			{
 				bool isActive = previewMode == PreviewMode::FreeCamera || previewMode == PreviewMode::FreeCameraLocked;
-				if (PlaceToggleIconButton("##FreeCamera", Icons::TI(ICON_TI_SCAN_EYE), isActive, freeCameraX, enabledColor)) {
-					if (isActive)
-						ExitPreviewMode();
-					else
-						EnterPreviewMode(PreviewMode::FreeCamera);
-				}
-				Util::AddTooltip(isActive ?
-									 T(TKEY("exit_free_camera"), "Exit Free Camera (right-click or Shift+End)") :
+				if (PlaceToggleIconButton("##FreeCamera", Icons::TI(ICON_TI_SCAN_EYE), isActive, freeCameraX, enabledColor))
+					EnterPreviewMode(PreviewMode::FreeCamera);
+				Util::AddTooltip(previewMode == PreviewMode::FreeCameraLocked ?
+									 T(TKEY("exit_free_camera"), "Resume Free Camera (Shift+End to exit)") :
 									 T(TKEY("free_camera_scroll"), "Free Camera (scroll to adjust speed)"));
 			}
 			{
@@ -2569,8 +2565,7 @@ void EditorWindow::EnterPreviewMode(PreviewMode mode)
 
 	// Re-enter flying from locked state via button click
 	if (mode == PreviewMode::FreeCamera && previewMode == PreviewMode::FreeCameraLocked) {
-		previewMode = PreviewMode::FreeCamera;
-		logger::info("Free camera unlocked (re-entered flying)");
+		ToggleFreeCameraLock();
 		return;
 	}
 
