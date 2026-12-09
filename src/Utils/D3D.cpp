@@ -47,38 +47,6 @@ namespace Util
 		return texture.release();
 	}
 
-	namespace
-	{
-		std::mutex multithreadScopeMutex;
-		int multithreadScopeHolders = 0;
-		BOOL multithreadScopePriorProtection = FALSE;
-	}
-
-	MultithreadScope::MultithreadScope(ID3D11DeviceContext* context)
-	{
-		if (!context || FAILED(context->QueryInterface(multithread.put()))) {
-			multithread = nullptr;
-			return;
-		}
-		{
-			std::lock_guard lock(multithreadScopeMutex);
-			const BOOL prior = multithread->SetMultithreadProtected(TRUE);
-			if (multithreadScopeHolders++ == 0)
-				multithreadScopePriorProtection = prior;
-		}
-		multithread->Enter();
-	}
-
-	MultithreadScope::~MultithreadScope()
-	{
-		if (!multithread)
-			return;
-		multithread->Leave();
-		std::lock_guard lock(multithreadScopeMutex);
-		if (--multithreadScopeHolders == 0)
-			multithread->SetMultithreadProtected(multithreadScopePriorProtection);
-	}
-
 	static_assert(MipChainLength(8, 8, 5) == 4);
 	static_assert(MipChainLength(1920, 1080, 5) == 5);
 	static_assert(MipChainLength(0, 0, 5) == 1);
