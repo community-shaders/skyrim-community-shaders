@@ -9,6 +9,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Features/BloodSplatter/BloodSplatter.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/HookSites.h"
@@ -23,6 +24,8 @@
 
 #include <rhi_helpers.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <format>
 
@@ -131,7 +134,8 @@ namespace DCLF::Features::BloodSplatter
 			std::memcpy(&propertyAlpha, reinterpret_cast<const std::byte*>(property) + kPropertyAlpha, sizeof(float));
 			draw.alpha = (property->alphaSource ? *property->alphaSource : 0.0f) * propertyAlpha * block->alphaScale;
 			if (draw.flare) {
-				draw.alpha *= block->flareAlphaScale * block->flareScale;
+				draw.alphaBeforeFlare = draw.alpha * block->flareAlphaScale;
+				draw.alpha = draw.alphaBeforeFlare * block->flareScale;
 				draw.hdrTarget = block->hdrTarget;
 				draw.views[2] = ViewOf(property->bloodTextures[RE::BSBloodSplatterShaderProperty::kFlareColor].get());
 				if (block->hdrTarget < 0 || block->hdrTarget >= RE::RENDER_TARGETS::kTOTAL) {
@@ -161,6 +165,18 @@ namespace DCLF::Features::BloodSplatter
 		static const REL::Relocation<FlareSetup> flareSetup{ REL::Offset(Address::kFlareSetup) };
 		flareSetup(camera);
 		Block block;
+		// The point the setup aimed at, from the same eye and forward: the render side projects it with its own camera.
+		{
+			// Its first argument is the world's ShadowSceneNode: it reads the sun light (+0x200) and the active lights (+0x130).
+			using FlarePoint = bool (*)(RE::ShadowSceneNode*, const RE::NiPoint3*, const RE::NiPoint3*, RE::NiPoint3*);
+			static const REL::Relocation<FlarePoint> flarePoint{ REL::Offset(Address::kFlarePoint) };
+			const auto& r = camera->world.rotate.entry;
+			const RE::NiPoint3 forward{ r[0][0], r[1][0], r[2][0] };
+			RE::NiPoint3 point;
+			auto* node = RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0];
+			block.hasFlarePoint = node && flarePoint(node, &camera->world.translate, &forward, &point);
+			block.flarePoint = { point.x, point.y, point.z };
+		}
 		block.lightLoc = Global<std::array<float, 4>>(Address::kLightLoc);
 		block.flareScale = Global<float>(Address::kFlareScale);
 		block.hdrTarget = Global<std::int32_t>(Address::kHdrTarget);
@@ -187,6 +203,29 @@ namespace DCLF::Features::BloodSplatter
 			return false;
 		}
 		a_out = block->draws;
+		// Native: the flare setup's screen part with the drawn camera (AE 0x1414c1e00 after its point): the scale is how much the
+		// camera faces the point, and LightLoc the point in the port, mapped to -1..1, or the setup's default when it does not project.
+		const auto& drawn = Snapshot::FrameCamera::View();
+		if (!block->hasFlarePoint || !Snapshot::FrameCamera::Owned() || !drawn.valid)
+			return true;
+		const auto unit = [](float a_x, float a_y, float a_z) {
+			const float length = std::sqrt(a_x * a_x + a_y * a_y + a_z * a_z);
+			return length > 1e-6f ? std::array<float, 3>{ a_x / length, a_y / length, a_z / length } : std::array<float, 3>{};
+		};
+		const auto& r = drawn.rotation.entry;
+		const auto& eye = drawn.position;
+		const RE::NiPoint3 point{ block->flarePoint[0], block->flarePoint[1], block->flarePoint[2] };
+		const auto forward = unit(r[0][0], r[1][0], r[2][0]);
+		const auto toPoint = unit(point.x - eye.x, point.y - eye.y, point.z - eye.z);
+		const float flareScale = forward[0] * toPoint[0] + forward[1] * toPoint[1] + forward[2] * toPoint[2];
+		std::array<float, 4> lightLoc{ 0.0f, 0.0f, 0.0f, 0.1f };
+		if (RE::NiPoint3 screen; Snapshot::FrameCamera::WorldToScreen(drawn, point, screen, 1e-5f))
+			lightLoc = { std::clamp(screen.x, 0.0f, 1.0f) * 2.0f - 1.0f, std::clamp(screen.y, 0.0f, 1.0f) * 2.0f - 1.0f, screen.z, 0.1f };
+		for (auto& draw : a_out) {
+			std::memcpy(draw.lightLoc, lightLoc.data(), sizeof(draw.lightLoc));
+			if (draw.flare)
+				draw.alpha = draw.alphaBeforeFlare * flareScale;
+		}
 		return true;
 	}
 }

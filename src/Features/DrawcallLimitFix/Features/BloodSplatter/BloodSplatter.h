@@ -26,6 +26,9 @@ namespace DCLF::Features::BloodSplatter
 	{
 		// Main::RenderWorld's light flare setup: LightLoc, the flare scale and the HDR target, from the world camera.
 		inline constexpr Engine::Offset kFlareSetup{ { 106979 }, { 100269 } };
+		// The point the flare setup aims at (FUN_1414a51a0): the eye plus the sun's direction or the near lights' blend, from the eye
+		// and the camera's forward.
+		inline constexpr Engine::Offset kFlarePoint{ { 106384 }, { 99740 } };
 		// What it writes, and what ScreenSplatter::Update writes, for SetupGeometry and SetupTechnique.
 		inline constexpr Engine::Offset kFlareScale{ { 414855 }, { 527908 } };
 		inline constexpr Engine::Offset kCtrl{ { 414856 }, { 527909 } };
@@ -87,6 +90,7 @@ namespace DCLF::Features::BloodSplatter
 		float lightLoc[4]{};
 		float ctrl = 0.0f;
 		float alpha = 0.0f;
+		float alphaBeforeFlare = 0.0f;  // a flare's alpha before the flare scale, which the render side takes from its camera
 		std::array<ID3D11ShaderResourceView*, 4> views{};  // unwrapped; null where the technique samples nothing
 		std::int32_t hdrTarget = 0;                        // the flare's t3 target
 		bool operator==(const DrawInputs&) const = default;
@@ -107,6 +111,9 @@ namespace DCLF::Features::BloodSplatter
 		float ctrl = 0.0f;                // VS Ctrl: fBloodSplatterFlareOffsetScale
 		float alphaScale = 0.0f;          // every draw's alpha factor
 		float flareAlphaScale = 0.0f;     // the flare's further alpha factor
+		// The world point the flare setup aimed at, when it found one. Native's render side projects it with the drawn camera.
+		std::array<float, 3> flarePoint{};
+		bool hasFlarePoint = false;
 		std::vector<DrawInputs> draws;    // RenderBatches' order: the flares, then the splatters
 		std::vector<Snapshot::EngineRef> geometries;  // the draws' geometries, held while a snapshot names them
 		std::string refused;                          // why the draws could not be taken, empty when they were
@@ -118,7 +125,8 @@ namespace DCLF::Features::BloodSplatter
 
 	/**
 	 * @brief Render thread. The draws Main::RenderScreenSplatter would make this frame, from the adopted snapshot's block, in
-	 * RenderBatches' order: the flares, then the splatters. False, with a_why, when the capture could not take them.
+	 * RenderBatches' order: the flares, then the splatters. False, with a_why, when the capture could not take them. Native: the
+	 * flare's screen position and scale come from the drawn camera (Snapshot::FrameCamera::View) and the block's flare point.
 	 */
 	bool CollectDraws(std::vector<DrawInputs>& a_out, std::string& a_why);
 
