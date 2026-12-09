@@ -75,9 +75,10 @@ namespace DCLF
 		const Program* RoomProgram(const void* a_room) const;
 		/**
 		 * @brief Encodes this frame's programs as FadeStateCS and BuildDraws read them (PortalPrograms.h). a_main adds the main walk's
-		 * shared node programs and the always-render program after the rooms'.
+		 * shared node programs and the always-render program after the rooms'. a_header is the view planes the words carry. a_viewFree:
+		 * the walk had no view test, so no room skips the view test (skipViewFrustum's unclipped portal is not known).
 		 */
-		void Encode(std::vector<std::uint32_t>& a_words, bool a_main) const;
+		void Encode(std::vector<std::uint32_t>& a_words, bool a_main, const PlaneSet& a_header, bool a_viewFree) const;
 		/** @brief Owned main-view context, independent of mutable walk scratch. Render thread. */
 		Portals::ContextHold MainContext() const
 		{
@@ -234,6 +235,16 @@ namespace DCLF
 
 		void Walk(const void* a_graph, const void* a_startRoom, bool a_isFirst);
 		/**
+		 * @brief FUN_1401a43c0's body: judges the graph's planes, walks from every room holding a_nearPoint (else unbound space),
+		 * finalizes unbound space's program and builds the shared nodes' frustums. Into frame, with camera.
+		 */
+		void WalkFrom(const void* a_graph, const RE::NiPoint3& a_nearPoint);
+		/**
+		 * @brief The render programs' walk: the game eye, no view test, its own frame, edge flags and occluder states. Encodes
+		 * programWords with the engine walk's view planes as the header; the render side replaces them with the drawn camera's.
+		 */
+		void WalkPrograms(const void* a_graph, const RE::NiPoint3& a_nearPoint);
+		/**
 		 * @brief Brings the shared node and always-render indexes up to the graph's portals and always-render list. A change bumps
 		 * graphVersion, since the programs' numbers or ProgramOf's answers move. a_roomsChanged: the room index was just rebuilt (and
 		 * graphVersion bumped). Render thread, in Build.
@@ -300,7 +311,7 @@ namespace DCLF
 		/** @brief Whether this Build takes a dump. Call once a Build, after the room list is read. */
 		bool DumpWanted(std::uint32_t a_roomCount);
 		/** @brief The dump's first line: the camera and the walk's inputs. */
-		void DumpHeader(const RE::NiPoint3& a_nearPoint, float a_near, float a_pad);
+		void DumpHeader(const RE::NiPoint3& a_nearPoint, float a_near);
 		/** @brief Writes the dump: occluder states, every program against the engine's map, program 1's stream. At AfterBuild. */
 		void DumpFinish();
 		/** @brief What a dump hands the next full judge: its frame, where its lines go, and the engine's scene list entries at the walk. */
@@ -345,10 +356,15 @@ namespace DCLF
 			std::uint32_t timelineRooms = 0, timelinePortals = 0, timelineOccluders = 0;
 		};
 		HistoryState history;
-		float walkPad = 0.0f;  // this Build's pad for the presentation blend's travel
 
-		Frame frame;
+		Frame frame;  // the engine walk's: the game camera's view, what the engine's own questions read
 		Camera camera;
+		// The render programs' walk (WalkPrograms), with its own persistent edge flags.
+		Frame programFrame;
+		ankerl::unordered_dense::map<const void*, Flags> programEdgeFlags;
+		ankerl::unordered_dense::set<const void*> programCrossed;
+		std::vector<std::uint32_t> programWords;
+		bool programsWalked = false;
 		// DCLF's copies of the engine's shape scratch. States are 0 untested, 1 accepted, 2 rejected, and FUN_1401a4a00 resets them
 		// before each walk. Edge flags persist across frames.
 		ankerl::unordered_dense::map<const void*, Flags> edgeFlags;
@@ -393,22 +409,20 @@ namespace DCLF
 		Reports::Window visibleReports;                          // RoomVisibility's line every 300 sets
 
 		/**
-		 * @brief The main walk's cost in interiors, logged every report window ("[DCLF] portal walk"): Build's time with the encode,
-		 * the rooms it reached, the program words and the widening it walked with. Render thread or game thread, Build's.
+		 * @brief The main walks' cost in interiors, logged every report window ("[DCLF] portal walk"): Build's time with both walks and
+		 * the encode, the rooms each reached and the program words. Render thread or game thread, Build's.
 		 */
 		struct WalkReport
 		{
 			std::uint32_t walks = 0;
 			double sumMs = 0.0, maxMs = 0.0;
-			std::uint64_t sumRooms = 0, sumWords = 0;
-			std::uint32_t maxRooms = 0, graphRooms = 0;
-			float minGuardDeg = 0.0f, maxGuardDeg = 0.0f;
+			std::uint64_t sumRooms = 0, sumProgramRooms = 0, sumWords = 0;
+			std::uint32_t maxRooms = 0, maxProgramRooms = 0, graphRooms = 0;
 			Reports::Window window;
-			/** @brief Adds one walk of a graph with rooms, and logs the window when it is due. */
-			void Add(double a_ms, std::uint32_t a_rooms, std::uint32_t a_graphRooms, std::size_t a_words, float a_guardDeg);
+			/** @brief Adds one Build of a graph with rooms, and logs the window when it is due. */
+			void Add(double a_ms, std::uint32_t a_rooms, std::uint32_t a_programRooms, std::uint32_t a_graphRooms, std::size_t a_words);
 		};
 		WalkReport walkReport;
-		float walkGuard = 0.0f;  // this Build's widening for late look and the presentation blend, radians
 
 		/** @brief BSParabolicCullingProcess's view test (TestBaseVisibility3, 0x14151a050) for a light's walk. */
 		struct Parabolic

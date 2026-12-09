@@ -190,15 +190,15 @@ candidates game-side, four picked against `View()` each render).
 
 ## Ordering and estimate
 
-| Step | What | Threads touched | Estimate |
-| --- | --- | --- | --- |
-| 1 | Fade CPU stage and DOF on `View()` | render | 0.5 day |
-| 2 | P1: view-free programs. The drawn planes in `PortalViewTest` and `PortalModel::Visible`, an omni program walk on the game side, the engine walk unwidened, `GuardAngle` out of the walk | game, render, GPU | 1.5 days |
-| 3 | Capture tool: record exteriors (unbound program, occluders), the walk's time without rooms, and a drawn-eye replay of portal culls | render | 1 day |
-| 4 | P2: graph snapshot, render-thread walk at the drawn eye, shape ports, parity of the render walk against the game walk at the game camera, the pad removed | game, render | 3-4 days |
-| 5 | Site 2: drawn-view feedback for the pre-cull and S7, `LookGuard` removed | render to game | 1 day |
-| 6 | Cleanup: delete `GuardAngle`, `ShadowCameras::WidenFrustum`'s callers, the Max Correction tooltip's "the game prepares culling" text; docs | all | 0.5 day |
-| 7 | The remaining table rows | game, render | 2 days |
+| Step | What | Threads touched | Estimate | Status |
+| --- | --- | --- | --- | --- |
+| 1 | Fade CPU stage and DOF on `View()` | render | 0.5 day | done |
+| 2 | P1: view-free programs. The drawn planes in `PortalViewTest` and `PortalModel::Visible`, an omni program walk on the game side, the engine walk unwidened, `GuardAngle` out of the walk | game, render, GPU | 1.5 days | done |
+| 3 | Capture tool: record exteriors (unbound program, occluders), the walk's time without rooms, and a drawn-eye replay of portal culls | render | 1 day | |
+| 4 | P2: graph snapshot, render-thread walk at the drawn eye, shape ports, parity of the render walk against the game walk at the game camera, the pad removed | game, render | 3-4 days | |
+| 5 | Site 2: drawn-view feedback for the pre-cull and S7, `LookGuard` removed | render to game | 1 day | |
+| 6 | Cleanup: delete `GuardAngle`, `ShadowCameras::WidenFrustum`'s callers, the Max Correction tooltip's "the game prepares culling" text; docs | all | 0.5 day | |
+| 7 | The remaining table rows | game, render | 2 days | |
 
 Steps 1 to 3 remove every late-look margin cull measured here. Step 4 removes the remaining eye margin, and with it the orbit's
 culls in third person. Validate each with the two capture pans (first and third person) and a Whiterun exterior pan. Pass: no
@@ -206,6 +206,8 @@ view-plane culls, and "not reached" only on rooms no portal chain reaches. With 
 accepts.
 
 ## Probe on the branch
+
+Step 2 removed the probe: the program walk now runs with no view test on every build.
 
 - `CS_DCLF_PROBE_PORTAL_OMNI=1` (`PortalViews::Build`): `camera.view` and `camera.relative` masks 0, guard and pad 0. Game logic
   that reads the walk (room visibility, `SharesRoom`) sees every reachable room while it is on, and fade roots with programs lose

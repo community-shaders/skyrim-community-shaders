@@ -4,6 +4,7 @@
 #include "DrawsState.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/CullInputs.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/RootStates.h"
+#include "Features/DrawcallLimitFix/Features/Portals/DrawnView.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Portals.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Cull.h"
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/GraphConditions.h"
@@ -634,6 +635,7 @@ namespace DCLF::Diagnostics
 			if (const auto* cull = Extensions::MainCullInput(); cull && cull->contribution.programWords) {
 				const auto words = cull->contribution.programWords();
 				snapshot.programWords.assign(words.begin(), words.end());
+				::DCLF::Portals::StampDrawnView(snapshot.programWords);
 			}
 			snapshot.bound.assign(objects, {});
 			for (std::size_t o = 0; o < objects; ++o) {
