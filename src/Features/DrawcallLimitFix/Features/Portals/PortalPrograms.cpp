@@ -6,6 +6,7 @@
 
 #include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
+#include "Features/DrawcallLimitFix/Features/Portals/DrawnView.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalBatch.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalPrograms.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
@@ -132,8 +133,8 @@ namespace DCLF::Features::Portals
 			return scene ? MakeBatchPass(resources, scene->members, a_context.segment) : nullptr;
 		}
 
-		/** @brief The capture's portal history: the frame's drawn camera, for the context its programs come from. */
-		void NoteView()
+		/** @brief The capture's portal history: the frame's drawn camera, for the context its programs come from, and the drawn walk it uploaded. */
+		void NoteView(std::shared_ptr<const ::DCLF::Portals::DrawnWalk> a_drawn)
 		{
 			const auto* context = PortalViews::Get().FrameContext();
 			const auto& view = ::Snapshot::FrameCamera::View();
@@ -147,23 +148,31 @@ namespace DCLF::Features::Portals
 			row.forward = { view.rotation.entry[0][0], view.rotation.entry[1][0], view.rotation.entry[2][0] };
 			row.frustum = view.frustum;
 			row.rotation = view.rotation;
+			row.drawn = std::move(a_drawn);
 			History::NoteView(row);
 		}
 
 		/** @brief Publishes the frame's encoding into a backing sized to it. An unchanged encoding keeps the last one. Render thread. */
 		std::shared_ptr<const Publication> Publish(ProgramsScene& a_scene, Draws::CommitUploads& a_uploads)
 		{
-			// The frame's walk, as the CPU path reads it: on native's render side its ticket's, since the game thread's next walk
-			// rewrites PortalViews' own. The root programs come from the same walk.
-			const auto encoded = PortalViews::Get().FramePrograms();
+			// Native: the frame's ticket's graph walked at the drawn camera. Guest: the game walk's words, at the camera it draws. The root
+			// programs come from the same context, so the rooms are numbered alike.
+			auto drawn = ::DCLF::Portals::DrawnPrograms();
+			std::vector<std::uint32_t> encoded;
+			if (drawn) {
+				encoded = drawn->words;
+			} else {
+				const auto frame = PortalViews::Get().FramePrograms();
+				encoded.assign(frame.begin(), frame.end());
+			}
 			if (History::Active())
-				NoteView();
+				NoteView(std::move(drawn));
 			if (encoded.size() < kPortalHeaderBytes / 4)
 				return nullptr;
-			if (a_scene.current && std::ranges::equal(a_scene.current->words, encoded))
+			if (a_scene.current && a_scene.current->words == encoded)
 				return a_scene.current;
 			auto publication = std::make_shared<Publication>();
-			publication->words.assign(encoded.begin(), encoded.end());
+			publication->words = encoded;
 			org::services::BackingPool::AcquireInfo acquired;
 			auto lease = std::make_shared<org::services::BackingLease>(a_scene.pool->Acquire(
 				{ .capacityClass = std::bit_ceil(std::max<std::uint64_t>(64, encoded.size())), .stride = 4, .name = "cs.dclf.portal-programs.encoding" },

@@ -170,10 +170,14 @@ namespace CinematicCamera
 
 		bool GetTargetLockEnabled();
 		bool GetInDialogue();
-		RE::NiPoint3 GetCameraPos();
+		/** @brief A reference's focus point: an actor's head, else its position. Game thread (the snapshot capture). */
 		RE::NiPoint3 GetReferenceFocusPosition(RE::TESObjectREFR* a_ref);
-		float GetDistanceToReference(RE::TESObjectREFR* a_ref);
-		bool GetReferenceFocusCoord(RE::TESObjectREFR* a_ref, float2& a_focusCoord);
+
+		/**
+		 * @brief A focus point as the render frame's drawn camera (Snapshot::FrameCamera::View()) sees it: its distance in game units,
+		 * and its screen coordinate when it is on screen. False, nothing written, without a drawn camera. Render owner.
+		 */
+		static bool DrawnFocus(const RE::NiPoint3& a_point, bool& a_projected, float2& a_coord, float& a_distance);
 
 		// Target selection with the existing priority: console pick (when
 		// allowed), TDM lock, dialogue speaker. Updates a_currentRef for UI.
@@ -185,20 +189,24 @@ namespace CinematicCamera
 			bool projected = false;  // target visible on screen -> autofocus at coord
 			float2 focusCoord = { 0.5f, 0.5f };
 			float distanceM = 10.0f;
+			bool hasPoint = false;  // point is the target's focus point
+			RE::NiPoint3 point{};
+
+			/** @brief This result measured from the drawn camera (DrawnFocus), when it has a point. Render owner. */
+			TargetFocusResult Drawn() const;
 
 			bool operator==(const TargetFocusResult&) const = default;
 		};
 
-		// Full resolution for the cinematic Target focus mode. When the target
-		// is lost, the last valid input is held; with no history the caller
-		// falls back to its manual distance.
+		// The cinematic Target focus mode's target point. When the target is
+		// lost, the last valid point is held; with no history the caller falls
+		// back to its manual distance. Distance and screen coordinate come from
+		// the drawn camera on the render side (Drawn). Game thread (the capture).
 		TargetFocusResult ResolveTarget(bool a_allowConsoleSelection, uint& a_currentRef);
 
 	private:
 		bool hasValidHistory = false;
-		bool historyProjected = false;
-		float2 historyCoord = { 0.5f, 0.5f };
-		float historyDistanceM = 10.0f;
+		RE::NiPoint3 historyPoint{};
 	};
 
 	struct Controller

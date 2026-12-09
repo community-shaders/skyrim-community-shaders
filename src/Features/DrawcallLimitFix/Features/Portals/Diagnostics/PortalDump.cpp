@@ -1,5 +1,5 @@
 // The portal dump: the main camera's walk written out, with the engine's own walk beside it. Render thread, in Build.
-// CS_DCLF_PORTAL_DUMP takes one every 300 walks with rooms and logs it, every line starting "[DCLF] portal dump <frame>:". A
+// CS_DCLF_PORTAL_DUMP takes one every 300 walks and logs it, every line starting "[DCLF] portal dump <frame>:". A
 // diagnostic capture takes one in its window and keeps the same lines for portals.txt (PortalCapture.h).
 // The walk's lines come first, in the order the walk ran. Then the occluders, every program against the engine's visibility
 // map, and the stream, records and plane sets of every reached program.
@@ -254,12 +254,10 @@ namespace DCLF
 		}
 	}
 
-	bool PortalViews::DumpWanted(std::uint32_t a_roomCount)
+	bool PortalViews::DumpWanted()
 	{
 		static const auto value = RegisteredSwitchValue("CS_DCLF_PORTAL_DUMP");
 		static const bool enabled = value == "1" || value == "2";
-		if (a_roomCount == 0)
-			return false;
 		dump.log = enabled && dump.builds++ % kDumpPeriod == 0;
 		dump.capture = Features::Portals::CaptureDump::ClaimWalk(dump.captureId);
 		if (!dump.log && !dump.capture)
@@ -281,16 +279,17 @@ namespace DCLF
 		return fmt::format("room {} (not in the graph's list)", a_room);
 	}
 
-	void PortalViews::DumpHeader(const RE::NiPoint3& a_nearPoint, float a_near, float a_pad)
+	void PortalViews::DumpHeader(const RE::NiPoint3& a_nearPoint, float a_near)
 	{
 		const auto* cam = camera.camera;
 		const auto forward = [&](std::uint32_t a_row) { return At<float>(cam, kCameraRotation + 4 * (3 * a_row)); };
 		const void* graph = frame.graph;
 		Note(
 			"graph {}: {} rooms, {} graph portals, {} graph occluders; eye ({:.1f} {:.1f} {:.1f}), forward ({:.3f} {:.3f} {:.3f}), near {:.2f}, near point "
-			"({:.1f} {:.1f} {:.1f}); view mask {:#x}, pad {:.1f}; engine walk {}",
+			"({:.1f} {:.1f} {:.1f}); view mask {:#x}; engine walk {}. This is the engine walk (the game camera's view); the render programs come from a "
+			"walk at the same eye with no view test",
 			graph, roomList.size(), ListCount(graph, kGraphPortals), ListCount(graph, kGraphOccluders), camera.eye.x, camera.eye.y, camera.eye.z, forward(0), forward(1),
-			forward(2), a_near, a_nearPoint.x, a_nearPoint.y, a_nearPoint.z, camera.view.mask, a_pad, Features::Portals::EngineWalkKept() ? "kept" : "skipped");
+			forward(2), a_near, a_nearPoint.x, a_nearPoint.y, a_nearPoint.z, camera.view.mask, Features::Portals::EngineWalkKept() ? "kept" : "skipped");
 	}
 
 	void PortalViews::DumpFinish()

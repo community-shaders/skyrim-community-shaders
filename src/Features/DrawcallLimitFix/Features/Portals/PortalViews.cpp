@@ -3,7 +3,6 @@
 // a comparison, so results match bit for bit.
 
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
-#include "Features/CameraLatencyFix/LateLook.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
@@ -19,7 +18,7 @@
 #include "Features/DrawcallLimitFix/Features/Portals/StrictGates.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/FrameAnchors.h"
-#include "Snapshot/PresentationClock.h"
+#include "Snapshot/FrameCamera.h"
 
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Portals.h"
@@ -244,8 +243,9 @@ namespace DCLF
 			return a_room ? PortalModel::SharedSide{ RoomProgram(a_room) } : PortalModel::SharedSide{ &frame.unbound, true, frame.visibleUnbound };
 		};
 		for (const void* room : frame.accumulated)
-			ForList(room, kRoomPortals, [&](const void* a_portal) {
-				const void* node = a_portal ? At<const void*>(a_portal, kPortalShared) : nullptr;
+			Each(room, kRoomPortals, [&](const void* a_portal) {
+				const auto* portal = a_portal ? Obj(a_portal) : nullptr;
+				const void* node = portal ? At<const void*>(portal, kPortalShared) : nullptr;
 				const auto it = node ? sharedPrograms->find(node) : sharedPrograms->end();
 				if (it == sharedPrograms->end() || it->second < base || it->second - base >= frame.shared.size())
 					return;
@@ -253,7 +253,7 @@ namespace DCLF
 				if (frame.sharedReached[k])
 					return;
 				frame.sharedReached[k] = 1;
-				PortalModel::SharedFrustum(frame.shared[k], side(At<const void*>(a_portal, kPortalRoomA)), side(At<const void*>(a_portal, kPortalRoomB)),
+				PortalModel::SharedFrustum(frame.shared[k], side(At<const void*>(portal, kPortalRoomA)), side(At<const void*>(portal, kPortalRoomB)),
 					{ camera.eye.x, camera.eye.y, camera.eye.z });
 			});
 	}
@@ -273,9 +273,10 @@ namespace DCLF
 		});
 	}
 
-	PortalViews::Quad PortalViews::Corners(const void* a_quad)
+	PortalViews::Quad PortalViews::Corners(const void* a_object) const
 	{
 		// BSPortal::sub (0x140e230c0): A = hx * column 0, B = hy * column 2.
+		const auto* a_quad = Obj(a_object);
 		const float cx = At<float>(a_quad, kShapeCentre), cy = At<float>(a_quad, kShapeCentre + 4), cz = At<float>(a_quad, kShapeCentre + 8);
 		const float hx = At<float>(a_quad, kShapeHalfX), hy = At<float>(a_quad, kShapeHalfY);
 		const float ax = hx * M(a_quad, 0, 0), ay = hx * M(a_quad, 1, 0), az = hx * M(a_quad, 2, 0);
@@ -338,7 +339,7 @@ namespace DCLF
 		// FUN_140e32a40: an occlusion plane, or with an accepted neighbour on the same side the linked pair.
 		const void* links[4];
 		for (std::size_t i = 0; i < 4; ++i)
-			links[i] = At<const void*>(a_plane, kPlaneLinks[i]);
+			links[i] = At<const void*>(Obj(a_plane), kPlaneLinks[i]);
 		const std::uint32_t type = (links[0] || links[2]) ? 2u : (links[1] || links[3]) ? 1u :
 		                                                                                  0u;
 		const void* neighbour = type == 1 ? (links[1] ? links[1] : links[3]) : (links[0] ? links[0] : links[2]);
@@ -411,7 +412,7 @@ namespace DCLF
 	{
 		// FUN_140e32920: an occluder of the start room's or unbound space's frustum, opening the AND on the first one used.
 		auto& state = states[a_occluder];
-		if (!IsPlane(a_occluder)) {
+		if (!Plane(a_occluder)) {
 			bool ok = false;
 			const std::uint32_t stateBefore = state;
 			const bool inView = state == 1 || (state == 0 && BoxInView(a_occluder));
@@ -456,7 +457,7 @@ namespace DCLF
 	{
 		// FUN_140e32860: an occluder of a room reached through a portal. A plane counts only once accepted this frame, and nothing in
 		// the walk accepts one, so only graph planes accepted at Build take part.
-		if (!IsPlane(a_occluder)) {
+		if (!Plane(a_occluder)) {
 			bool ok = false;
 			const std::uint32_t stateBefore = states[a_occluder];
 			const bool passed = !a_parent || TestShapeProgram(*a_parent, a_occluder);
@@ -625,15 +626,16 @@ namespace DCLF
 		const auto& n0 = a_planes.plane[0];
 		const float dN = ((n0[0] * a_eye.x + n0[1] * a_eye.y) + n0[2] * a_eye.z) - n0[3];
 		const auto inRect = [&]() {
-			const float rx = px - At<float>(a_quad, kShapeCentre), ry = py - At<float>(a_quad, kShapeCentre + 4), rz = pz - At<float>(a_quad, kShapeCentre + 8);
-			const float u = (rx * M(a_quad, 1, 0) + ry * M(a_quad, 1, 1)) + rz * M(a_quad, 1, 2);
-			const float v = (rx * M(a_quad, 2, 0) + ry * M(a_quad, 2, 1)) + rz * M(a_quad, 2, 2);
-			return std::abs(u) <= At<float>(a_quad, kShapeHalfX) && std::abs(v) <= At<float>(a_quad, kShapeHalfY);
+			const auto* q = Obj(a_quad);
+			const float rx = px - At<float>(q, kShapeCentre), ry = py - At<float>(q, kShapeCentre + 4), rz = pz - At<float>(q, kShapeCentre + 8);
+			const float u = (rx * M(q, 1, 0) + ry * M(q, 1, 1)) + rz * M(q, 1, 2);
+			const float v = (rx * M(q, 2, 0) + ry * M(q, 2, 1)) + rz * M(q, 2, 2);
+			return std::abs(u) <= At<float>(q, kShapeHalfX) && std::abs(v) <= At<float>(q, kShapeHalfY);
 		};
 		const float s = dP + dN;
 		if (-5.0f <= s && s < 5.0f && inRect()) {
 			dump.viewHow = "near its plane";
-			return RttiIs(a_quad, "BSPortal");
+			return IsPortal(a_quad);
 		}
 		bool visible = QuadVsSet(a_planes, c, edgeFlags[a_quad]);
 		dump.viewHow = visible ? "quad in view" : "quad outside";
@@ -654,7 +656,7 @@ namespace DCLF
 		for (std::size_t i = 0; i < 4; ++i)
 			relative[i] = { c[i].x - e.x, c[i].y - e.y, c[i].z - e.z };
 		const bool inView = QuadVsSet(camera.relative, relative, edgeFlags[a_plane]);
-		if (At<std::uint8_t>(a_plane, kPlaneTwoSided) != 0)
+		if (At<std::uint8_t>(Obj(a_plane), kPlaneTwoSided) != 0)
 			return inView;
 		const auto p = PlaneFromPoints(c[0].x, c[0].y, c[0].z, c[1].x, c[1].y, c[1].z, c[2].x, c[2].y, c[2].z);
 		return inView && Dist(p, e.x, e.y, e.z) < 0.0f;
@@ -685,7 +687,7 @@ namespace DCLF
 	bool PortalViews::TestShapeProgram(const Program& a_program, const void* a_box) const
 	{
 		// FUN_140e32400: the program run on a box's bound shape (its WithinFrustum, vfunc 0x29, and CompletelyWithinFrustum, 0x2A).
-		const void* shape = At<const void*>(a_box, kBoxBound);
+		const void* shape = At<const void*>(Obj(a_box), kBoxBound);
 		if (a_program.freeOp == 0 || !shape)
 			return true;
 		std::uint32_t i = a_program.firstOp;
@@ -697,7 +699,7 @@ namespace DCLF
 			if (IsTest(t) && i + 1 < a_program.ops.size()) {
 				const std::uint32_t s = a_program.ops[i + 1].word;
 				const PlaneSet set = s < a_program.sets.size() ? a_program.sets[s] : PlaneSet{};
-				result = t == kPortalTest ? CallVirtual<bool>(shape, 0x29, &set) : !CallVirtual<bool>(shape, 0x2A, &set);
+				result = t == kPortalTest ? ShapeWithin(shape, set, false) : !ShapeWithin(shape, set, true);
 			}
 			i = result ? a_program.ops[i].yes : a_program.ops[i].no;
 		}
@@ -707,11 +709,12 @@ namespace DCLF
 	bool PortalViews::BoxInView(const void* a_box) const
 	{
 		// FUN_140e21750: false with the camera inside, wholly outside a view plane, or with no overlap on the box's axes.
-		const void* shape = At<const void*>(a_box, kBoxBound);
+		const auto* box = Obj(a_box);
+		const void* shape = At<const void*>(box, kBoxBound);
 		const RE::NiPoint3 eye{ camera.eye.x, camera.eye.y, camera.eye.z };
-		if (shape && CallVirtual<bool>(shape, 0x2C, &eye))
+		if (shape && ShapeContains(shape, eye))
 			return false;
-		const auto k = BoxCorners(a_box);
+		const auto k = BoxCorners(box);
 		for (std::uint32_t p = 0; p < 6; ++p) {
 			if (!((camera.view.mask >> p) & 1))
 				continue;
@@ -725,7 +728,7 @@ namespace DCLF
 		const auto r = [&](std::uint32_t a_row, std::uint32_t a_column) { return At<float>(cam, kCameraRotation + 4 * (3 * a_row + a_column)); };
 		const float right = At<float>(cam, kCameraFrustum + 4), top = At<float>(cam, kCameraFrustum + 8);
 		const float distances[2]{ At<float>(cam, kCameraFrustum + 0x10), At<float>(cam, kCameraFrustum + 0x14) };
-		const V relative{ camera.eye.x - At<float>(a_box, kShapeCentre), camera.eye.y - At<float>(a_box, kShapeCentre + 4), camera.eye.z - At<float>(a_box, kShapeCentre + 8) };
+		const V relative{ camera.eye.x - At<float>(box, kShapeCentre), camera.eye.y - At<float>(box, kShapeCentre + 4), camera.eye.z - At<float>(box, kShapeCentre + 8) };
 		float lo[3]{ FLT_MAX, FLT_MAX, FLT_MAX }, hi[3]{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
 		for (const float d : distances)
 			for (const float su : { 1.0f, -1.0f })
@@ -734,13 +737,13 @@ namespace DCLF
 					for (std::uint32_t i = 0; i < 3; ++i)
 						(&p.x)[i] = ((r(i, 0) + right * r(i, 2) * sr) + top * r(i, 1) * su) * d + (&relative.x)[i];
 					for (std::uint32_t a = 0; a < 3; ++a) {
-						const float projected = (p.x * M(a_box, 0, a) + p.y * M(a_box, 1, a)) + p.z * M(a_box, 2, a);
+						const float projected = (p.x * M(box, 0, a) + p.y * M(box, 1, a)) + p.z * M(box, 2, a);
 						lo[a] = std::min(lo[a], projected);
 						hi[a] = std::max(hi[a], projected);
 					}
 				}
 		for (std::uint32_t a = 0; a < 3; ++a) {
-			const float e = At<float>(a_box, 0x48 + 4 * a);
+			const float e = At<float>(box, 0x48 + 4 * a);
 			if (e < lo[a] || hi[a] < -e)
 				return false;
 		}
@@ -752,7 +755,7 @@ namespace DCLF
 		// FUN_140e21090: cached while the box's state is set this frame. Else the silhouette planes from the projected corners' hull.
 		if (const auto it = states.find(a_box); it != states.end() && it->second != 0)
 			return it->second == 1;
-		const auto k = BoxCorners(a_box);
+		const auto k = BoxCorners(Obj(a_box));
 		const auto* cam = camera.camera;
 		const float* m = &At<float>(cam, kCameraWorldToCam);
 		const float vl = At<float>(cam, kCameraViewport), vr = At<float>(cam, kCameraViewport + 4), vt = At<float>(cam, kCameraViewport + 8),
@@ -822,7 +825,7 @@ namespace DCLF
 	{
 		// FUN_140e22220: the silhouette edges the camera-relative frustum clips taken off; valid when a back face meets it.
 		const auto& g = camera.relative;
-		const auto k = BoxCorners(a_box);
+		const auto k = BoxCorners(Obj(a_box));
 		std::array<V, 8> rel{};
 		for (std::uint32_t i = 0; i < 8; ++i)
 			rel[i] = Sub(k[i], { camera.eye.x, camera.eye.y, camera.eye.z });
@@ -900,9 +903,9 @@ namespace DCLF
 		Reset(frame.unbound);
 		std::deque<const void*> queue;
 		if (!a_startRoom) {
-			if (ListCount(a_graph, kGraphOccluders) != 0) {
+			if (Count(a_graph, kGraphOccluders) != 0) {
 				bool needOpen = true;
-				ForList(a_graph, kGraphOccluders, [&](const void* a_occluder) {
+				Each(a_graph, kGraphOccluders, [&](const void* a_occluder) {
 					if (a_occluder)
 						AddOccluderTop(frame.unbound, a_occluder, needOpen);
 				});
@@ -914,8 +917,8 @@ namespace DCLF
 			Program start;
 			Reset(start);
 			bool needOpen = true;
-			if (ListCount(a_startRoom, kRoomOccluders) != 0) {
-				ForList(a_startRoom, kRoomOccluders, [&](const void* a_occluder) {
+			if (Count(a_startRoom, kRoomOccluders) != 0) {
+				Each(a_startRoom, kRoomOccluders, [&](const void* a_occluder) {
 					if (a_occluder)
 						AddOccluderTop(start, a_occluder, needOpen);
 				});
@@ -952,14 +955,15 @@ namespace DCLF
 				Note("    pop {}: {} ops {} sets{}", RoomLabel(room), p.freeOp, p.freePlane, p.skipView ? ", skipView" : "");
 			}
 			const void* owner = unbound ? a_graph : room;
-			ForList(owner, unbound ? kGraphPortals : kRoomPortals, [&](const void* a_portal) {
+			Each(owner, unbound ? kGraphPortals : kRoomPortals, [&](const void* a_portal) {
 				if (!a_portal)
 					return;
-				const void* shared = At<const void*>(a_portal, kPortalShared);
+				const auto* portal = Obj(a_portal);
+				const void* shared = At<const void*>(portal, kPortalShared);
 				// The far side as the crossing below picks it, for the dump's lines.
 				const auto beyond = [&] {
-					const void* a = At<const void*>(a_portal, kPortalRoomA);
-					return RoomLabel(a == room ? At<const void*>(a_portal, kPortalRoomB) : a);
+					const void* a = At<const void*>(portal, kPortalRoomA);
+					return RoomLabel(a == room ? At<const void*>(portal, kPortalRoomB) : a);
 				};
 				if (crossed.contains(shared)) {
 					if (dump.active)
@@ -981,15 +985,15 @@ namespace DCLF
 						return;
 					}
 				}
-				const void* other = At<const void*>(a_portal, kPortalRoomA);
+				const void* other = At<const void*>(portal, kPortalRoomA);
 				if (other == room) {
-					other = At<const void*>(a_portal, kPortalRoomB);
+					other = At<const void*>(portal, kPortalRoomB);
 					if (other == room)
 						return;
 				}
 				if (dump.active) {
 					const auto& f = edgeFlags[a_portal];
-					const auto* g = reinterpret_cast<const std::uint8_t*>(a_portal) + 0xF0;
+					const auto* g = reinterpret_cast<const std::uint8_t*>(portal) + 0xF0;
 					Note("      portal {} (shared {}) to {}: view test passes ({}), program passes; edge flags {}{}{}{}, the engine's {}{}{}{}{}", a_portal, shared,
 						RoomLabel(other), dump.viewHow, f[0], f[1], f[2], f[3], g[0], g[1], g[2], g[3], other == a_startRoom ? "; the start room, not queued" : "");
 				}
@@ -1007,7 +1011,7 @@ namespace DCLF
 
 	void PortalViews::BuildRoom(const void* a_room, std::uint32_t a_parent, bool a_parentUnbound, const void* a_portal, [[maybe_unused]] const void* a_startRoom)
 	{
-		const std::uint32_t occluders = ListCount(a_room, kRoomOccluders);
+		const std::uint32_t occluders = Count(a_room, kRoomOccluders);
 		std::int32_t found = FindRoom(a_room);
 		if (found >= 0 && frame.rooms[found].freeOp != 0) {
 			// Reached again: another path ORed in, the parent whole (no operator limit, no masking).
@@ -1020,7 +1024,7 @@ namespace DCLF
 			if (f.freeOp != 0)
 				Merge(g, f);
 			AddPortal(g, a_portal);
-			ForList(a_room, kRoomOccluders, [&](const void* a_occluder) {
+			Each(a_room, kRoomOccluders, [&](const void* a_occluder) {
 				if (a_occluder)
 					AddOccluderRoom(g, a_occluder, &f);
 			});
@@ -1048,7 +1052,7 @@ namespace DCLF
 			Merge(g, temp);
 		}
 		AddPortal(g, a_portal);
-		ForList(a_room, kRoomOccluders, [&](const void* a_occluder) {
+		Each(a_room, kRoomOccluders, [&](const void* a_occluder) {
 			if (a_occluder)
 				AddOccluderRoom(g, a_occluder, parent);
 		});
@@ -1074,7 +1078,7 @@ namespace DCLF
 	{
 		auto& u = frame.unbound;
 		const Program& f = ProgramAt(a_parent, a_parentUnbound);
-		const std::uint32_t occluders = ListCount(a_graph, kGraphOccluders);
+		const std::uint32_t occluders = Count(a_graph, kGraphOccluders);
 		const bool andOpen = f.freeOp != 0 || occluders != 0;
 		if (u.freeOp == 0) {
 			if (andOpen)
@@ -1084,7 +1088,7 @@ namespace DCLF
 				Merge(u, temp);
 			}
 			AddPortal(u, a_portal);
-			ForList(a_graph, kGraphOccluders, [&](const void* a_occluder) {
+			Each(a_graph, kGraphOccluders, [&](const void* a_occluder) {
 				if (a_occluder)
 					AddOccluderRoom(u, a_occluder, &f);
 			});
@@ -1103,7 +1107,7 @@ namespace DCLF
 			if (f.freeOp != 0)
 				Merge(u, f);
 			AddPortal(u, a_portal);
-			ForList(a_graph, kGraphOccluders, [&](const void* a_occluder) {
+			Each(a_graph, kGraphOccluders, [&](const void* a_occluder) {
 				if (a_occluder)
 					AddOccluderRoom(u, a_occluder, &f);
 			});
@@ -1118,14 +1122,16 @@ namespace DCLF
 
 	void PortalViews::Build()
 	{
-		// FUN_1401a43c0: every room holding the camera's near-plane centre walked from (only the first as the first), else unbound space.
+		// FUN_1401a43c0 at the game camera, as the engine walks: its rooms answer the engine's questions (Main::IsRoomVisible,
+		// VisibleUnbound, SharesRoom, the shared nodes), and its programs are guest's. Native's render side walks the graph's copy
+		// again at the drawn camera (PortalViews::WalkCopy).
 		DCLF_ZONE("CS.DCLF.PortalViews");
 		walkThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
 		frame.valid = false;
 		frame.sceneFrame = Scene::FrameView::Get().SceneStep();
-		walkGuard = 0.0f;
-		walkPad = 0.0f;
-		// Times the walk and the encode of a graph with rooms. Declared first, so it ends after the encode.
+		graphCopy.reset();
+		copyMs = 0.0;
+		// Times the copy, the walk and the encode, rooms or none. Declared first, so it ends after the encode.
 		struct TimeOnExit
 		{
 			PortalViews& self;
@@ -1133,14 +1139,14 @@ namespace DCLF
 			~TimeOnExit()
 			{
 				const std::uint32_t graphRooms = static_cast<std::uint32_t>(self.roomList.size());
-				if (!self.frame.valid || graphRooms == 0)
+				if (!self.frame.valid)
 					return;
 				LARGE_INTEGER end{};
 				QueryPerformanceCounter(&end);
 				static const double msPerTick = Reports::MsPerTick();
 				const auto* context = self.mainContext.get();
-				self.walkReport.Add(static_cast<double>(end.QuadPart - start.QuadPart) * msPerTick, static_cast<std::uint32_t>(self.frame.roomKeys.size()), graphRooms,
-					context ? context->programs.size() : 0, self.walkGuard * (180.0f / std::numbers::pi_v<float>));
+				self.walkReport.Add(static_cast<double>(end.QuadPart - start.QuadPart) * msPerTick, self.copyMs, static_cast<std::uint32_t>(self.frame.roomKeys.size()),
+					graphRooms, context ? context->programs.size() : 0, self.graphCopy.get());
 			}
 		} timeOnExit{ *this };
 		QueryPerformanceCounter(&timeOnExit.start);
@@ -1208,21 +1214,37 @@ namespace DCLF
 		frame.rooms.clear();
 		frame.accumulated.clear();
 		frame.cameraRoom = nullptr;
-		dump.active = DumpWanted(static_cast<std::uint32_t>(roomList.size()));
+		dump.active = DumpWanted();
+		if (CopyWanted()) {
+			// Before the walk, which writes the edge flags the copy starts from.
+			LARGE_INTEGER copyStart{}, copyEnd{};
+			QueryPerformanceCounter(&copyStart);
+			std::vector<Portals::GraphCopy::Shared> shared;
+			shared.reserve(sharedNodes.size());
+			for (const auto& node : sharedNodes)
+				shared.push_back({ node.node, node.rooms });
+			graphCopy = Portals::GraphCopy::Take(graph, graphVersion, roomList, shared, edgeFlags);
+			QueryPerformanceCounter(&copyEnd);
+			static const double msPerTick = Reports::MsPerTick();
+			copyMs = static_cast<double>(copyEnd.QuadPart - copyStart.QuadPart) * msPerTick;
+		}
 		crossed.clear();
 		states.clear();  // FUN_1401a4a00, before the walk
 		boxes.clear();
+		const auto nearPoint = SetCamera(cam);
+		if (dump.active)
+			DumpHeader(nearPoint, At<float>(cam, kCameraFrustum + 0x10));
+		WalkFrom(graph, nearPoint);
+		frame.valid = true;
+		visibleUnbound.store(frame.visibleUnbound, std::memory_order_release);
+	}
+
+	RE::NiPoint3 PortalViews::SetCamera(const std::byte* a_camera)
+	{
 		// The process's planes (NiCullingProcess::SetFrustum through the camera) and FUN_140e16f70's camera-relative copy.
-		camera.camera = cam;
-		const auto& world = *reinterpret_cast<const RE::NiTransform*>(cam + kCameraRotation);
-		auto frustum = *reinterpret_cast<const RE::NiFrustum*>(cam + kCameraFrustum);
-		// Camera Latency Fix's late look turns the drawn view up to its guard angle ahead of this camera, and the presentation blend
-		// draws the game-driven heading and elevation up to it behind: the walk takes a frustum that much wider on every side, so rooms
-		// at the edge of a turned view have their programs. A turn about the eye keeps the portals' planes valid.
-		if (const float guard = CameraLatency::LateLook::GuardAngle(); guard > 0.0f && !frustum.bOrtho) {
-			ShadowCameras::WidenFrustum(frustum, guard);
-			walkGuard = guard;
-		}
+		camera.camera = a_camera;
+		const auto& world = *reinterpret_cast<const RE::NiTransform*>(a_camera + kCameraRotation);
+		const auto& frustum = *reinterpret_cast<const RE::NiFrustum*>(a_camera + kCameraFrustum);
 		camera.eye = { world.translate.x, world.translate.y, world.translate.z };
 		ShadowCameras::Planes planes;
 		ShadowCameras::FrustumPlanes(frustum, world, planes);
@@ -1230,24 +1252,6 @@ namespace DCLF
 		for (std::uint32_t p = 0; p < 6; ++p)
 			camera.view.plane[p] = planes.plane[p];
 		camera.view.mask = planes.mask;
-		// The presentation blend draws the camera up to one main pass behind this one (Snapshot/PresentationClock.h): every plane moves
-		// out by the camera's travel since the last walk, so rooms at the edge of that view have their programs too.
-		float pad = 0.0f;
-		{
-			static Vec3 lastEye{};
-			static bool haveLast = false;
-			constexpr float kMaxPad = 256.0f;
-			if (Snapshot::PresentationClock::Enabled() && haveLast) {
-				const float dx = camera.eye.x - lastEye.x, dy = camera.eye.y - lastEye.y, dz = camera.eye.z - lastEye.z;
-				const float travel = std::sqrt(dx * dx + dy * dy + dz * dz);
-				pad = travel <= kMaxPad ? travel : 0.0f;
-			}
-			lastEye = camera.eye;
-			haveLast = true;
-		}
-		walkPad = pad;
-		for (std::uint32_t p = 0; p < 6; ++p)
-			camera.view.plane[p][3] -= pad;
 		camera.relative = camera.view;
 		const auto& e = camera.eye;
 		for (std::uint32_t p = 0; p < 2; ++p)
@@ -1256,31 +1260,162 @@ namespace DCLF
 				camera.relative.plane[p][3] = n[3] - ((e.y * n[1] + n[0] * e.x) + e.z * n[2]);
 			}
 		for (std::uint32_t p = 2; p < 6; ++p)
-			camera.relative.plane[p][3] = -pad;
-		// Probe (investigate/renderview): a walk with no view test. Every room a portal chain from the eye reaches, in any direction, is
-		// walked, and the programs carry no view planes: the drawn view's own frustum test in the culls is the only view test.
-		static const bool omni = RegisteredSwitchValue("CS_DCLF_PROBE_PORTAL_OMNI") == "1";
-		if (omni) {
-			camera.view.mask = 0;
-			camera.relative.mask = 0;
-			walkGuard = 0.0f;
-			walkPad = 0.0f;
-		}
-		// Judge the graph's planes before the walk, as the actor culler does (FUN_1414a8ba0). A linked pair needs its neighbour accepted.
-		if (graph)
-			ForList(graph, kGraphOccluders, [&](const void* a_occluder) {
-				if (a_occluder && IsPlane(a_occluder))
-					states[a_occluder] = PlaneJudged(a_occluder) ? 1 : 2;
-			});
+			camera.relative.plane[p][3] = 0.0f;
 		const auto& r = world.rotate.entry;
-		const RE::NiPoint3 nearPoint{ frustum.fNear * r[0][0] + e.x, frustum.fNear * r[1][0] + e.y, frustum.fNear * r[2][0] + e.z };
-		const auto* rooms = At<const void* const*>(graph, kGraphRooms);
-		const std::uint32_t roomCount = rooms ? At<std::uint32_t>(graph, kGraphRoomCount) : 0;
+		return { frustum.fNear * r[0][0] + e.x, frustum.fNear * r[1][0] + e.y, frustum.fNear * r[2][0] + e.z };
+	}
+
+	std::unique_ptr<PortalViews> PortalViews::Walker()
+	{
+		return std::unique_ptr<PortalViews>(new PortalViews());
+	}
+
+	bool PortalViews::WalkCopy(const Portals::Context& a_context, const std::byte* a_camera, std::vector<std::uint32_t>& a_words)
+	{
+		DCLF_ZONE("CS.DCLF.PortalViews.WalkCopy");
+		const auto* graphCopyIn = a_context.graph.get();
+		if (!graphCopyIn || !graphCopyIn->graph || !a_context.sharedPrograms)
+			return false;
+		copy = graphCopyIn;
+		struct ClearCopy
+		{
+			PortalViews& self;
+			~ClearCopy() { self.copy = nullptr; }
+		} clearCopy{ *this };
+		// The numbering the context's rooms and shared nodes carry, from the same Build as the copy.
+		roomList = graphCopyIn->rooms;
+		sharedNodes.clear();
+		for (const auto& node : graphCopyIn->shared)
+			sharedNodes.push_back({ node.node, node.rooms });
+		sharedPrograms = a_context.sharedPrograms;
+		roomIndex = a_context.rooms;
+		edgeFlags.clear();
+		for (const auto& [shape, flags] : graphCopyIn->edgeFlags)
+			edgeFlags.emplace(shape, flags);
+		edgeGraph = graphCopyIn->graph;
+		frame.graph = graphCopyIn->graph;
+		frame.sceneFrame = a_context.frame;
+		frame.valid = false;
+		frame.roomKeys.clear();
+		frame.rooms.clear();
+		frame.accumulated.clear();
+		frame.cameraRoom = nullptr;
+		crossed.clear();
+		states.clear();
+		boxes.clear();
+		std::memcpy(walkCamera.data(), a_camera, walkCamera.size());
+		const auto nearPoint = SetCamera(walkCamera.data());
+		WalkFrom(graphCopyIn->graph, nearPoint);
+		frame.valid = true;
+		Encode(a_words, true, camera.view);
+		return true;
+	}
+
+	bool PortalViews::IsPortal(const void* a_plane) const
+	{
+		return copy ? copy->IsPortal(a_plane) : RttiIs(a_plane, "BSPortal");
+	}
+
+	bool PortalViews::RoomHolds(const void* a_room, const RE::NiPoint3& a_point) const
+	{
+		if (!copy)
+			return CallVirtual<bool>(a_room, 0x3F, &a_point);
+		const float point[3]{ a_point.x, a_point.y, a_point.z };
+		return copy->RoomHolds(a_room, point);
+	}
+
+	bool PortalViews::ShapeWithin(const void* a_shape, const PlaneSet& a_set, bool a_completely) const
+	{
+		if (!copy)
+			return CallVirtual<bool>(a_shape, a_completely ? 0x2A : 0x29, &a_set);
+		const auto kind = copy->BoundOf(a_shape);
+		const auto* bytes = copy->Bytes(a_shape);
+		return a_completely ? PortalShapes::Ports::CompletelyWithin(kind, bytes, a_set) : PortalShapes::Ports::Within(kind, bytes, a_set);
+	}
+
+	bool PortalViews::ShapeContains(const void* a_shape, const RE::NiPoint3& a_point) const
+	{
+		if (!copy)
+			return CallVirtual<bool>(a_shape, 0x2C, &a_point);
+		const float point[3]{ a_point.x, a_point.y, a_point.z };
+		return PortalShapes::Ports::Contains(copy->BoundOf(a_shape), copy->Bytes(a_shape), point);
+	}
+
+	bool PortalViews::CopyWanted()
+	{
+		// Native's render side walks the copy at the drawn camera; the parity check walks it at the game camera.
+		static const bool wanted = ::RenderGraph::Engine::Native::Requested() || ParityWanted();
+		return wanted;
+	}
+
+	bool PortalViews::ParityWanted()
+	{
+		static const bool wanted = RegisteredSwitchValue("CS_DCLF_PORTAL_PARITY") == "1";
+		return wanted;
+	}
+
+	void PortalViews::CheckCopyParity(const Portals::Context& a_context)
+	{
+		// The copy walk at the game camera must give the engine walk's words: the same graph, flags and camera, through the ports.
+		if (!ParityWanted() || !a_context.graph || !camera.camera)
+			return;
+		DCLF_ZONE("CS.DCLF.PortalViews.Parity");
+		static std::unique_ptr<PortalViews> walker = Walker();  // game thread
+		static std::vector<std::uint32_t> words;
+		static std::uint64_t checks = 0, differs = 0;
+		static float worstMatrix = 0.0f;
+		static Reports::Window window;
+		if (!walker->WalkCopy(a_context, camera.camera, words))
+			return;
+		++checks;
+		{
+			// The render walk builds its camera's worldToCam (FrameCamera::UpdateWorldToCam): against the game camera's own, relative.
+			::Snapshot::CameraView view;
+			const auto& world = *reinterpret_cast<const RE::NiTransform*>(camera.camera + kCameraRotation);
+			view.rotation = world.rotate;
+			view.position = world.translate;
+			view.frustum = *reinterpret_cast<const RE::NiFrustum*>(camera.camera + kCameraFrustum);
+			::Snapshot::FrameCamera::UpdateWorldToCam(view);
+			const float* engine = &At<float>(camera.camera, kCameraWorldToCam);
+			for (std::uint32_t i = 0; i < 16; ++i) {
+				const float a = engine[i], b = (&view.worldToCam[0][0])[i];
+				worstMatrix = std::max(worstMatrix, std::abs(a - b) / std::max(1.0f, std::abs(a)));
+			}
+		}
+		const bool same = words == a_context.programs;
+		if (!same) {
+			std::size_t at = 0;
+			while (at < words.size() && at < a_context.programs.size() && words[at] == a_context.programs[at])
+				++at;
+			if (std::has_single_bit(++differs))
+				logger::warn(
+					"[DCLF] portal copy parity: scene frame {}: the copy walk's words differ from the engine walk's at word {} ({} words against {}); "
+					"rooms {} against {}. Occurrences: {}",
+					a_context.frame, at, words.size(), a_context.programs.size(), walker->frame.roomKeys.size(), frame.roomKeys.size(), differs);
+		}
+		if (window.Tick()) {
+			logger::info("[DCLF] portal copy parity: {} checks, {} differ; copy misses {}; worldToCam rebuilt from the camera differs by {:.2e} at most (relative)",
+				checks, differs, Portals::GraphCopy::Misses(), worstMatrix);
+			checks = differs = 0;
+			worstMatrix = 0.0f;
+		}
+	}
+
+	void PortalViews::WalkFrom(const void* a_graph, const RE::NiPoint3& a_nearPoint)
+	{
+		// Judge the graph's planes before the walk, as the actor culler does (FUN_1414a8ba0). A linked pair needs its neighbour accepted.
+		Each(a_graph, kGraphOccluders, [&](const void* a_occluder) {
+			if (a_occluder && Plane(a_occluder))
+				states[a_occluder] = PlaneJudged(a_occluder) ? 1 : 2;
+		});
+		const auto* graph = Obj(a_graph);
+		const auto* roomArray = At<const void* const*>(graph, kGraphRooms);
+		const std::uint32_t roomCount = roomArray ? At<std::uint32_t>(graph, kGraphRoomCount) : 0;
+		const auto* rooms = roomArray ? reinterpret_cast<const void* const*>(Obj(roomArray)) : nullptr;
 		if (dump.active) {
-			DumpHeader(nearPoint, frustum.fNear, pad);
 			dump.startStates = states;
 			for (std::uint32_t i = 0; i < roomCount; ++i)
-				if (rooms[i] && CallVirtual<bool>(rooms[i], 0x3F, &nearPoint))
+				if (rooms[i] && RoomHolds(rooms[i], a_nearPoint))
 					dump.startRooms.push_back(rooms[i]);
 			for (const void* room : dump.startRooms)
 				Note("  near point in {} {} '{}'", RoomLabel(room), room, static_cast<const RE::NiAVObject*>(room)->name.c_str() ? static_cast<const RE::NiAVObject*>(room)->name.c_str() : "");  // lifetime-ok: a room from the graph's room list this walk, which just answered QPointWithin
@@ -1292,8 +1427,8 @@ namespace DCLF
 		for (std::uint32_t i = 0; i < roomCount; ++i) {
 			const void* room = rooms[i];
 			// BSMultiBoundRoom::QPointWithin (vfunc 0x3F): its multibound or a joined one holds the point.
-			if (room && CallVirtual<bool>(room, 0x3F, &nearPoint)) {
-				Walk(graph, room, isFirst);
+			if (room && RoomHolds(room, a_nearPoint)) {
+				Walk(a_graph, room, isFirst);
 				if (!first) {
 					first = room;
 					isFirst = false;
@@ -1301,13 +1436,11 @@ namespace DCLF
 			}
 		}
 		if (!first)
-			Walk(graph, nullptr, true);
+			Walk(a_graph, nullptr, true);
 		frame.cameraRoom = first;
 		// CalculateAndDrawShadowCasterLights finalizes unbound space's before the lists take their copies.
 		Finalize(frame.unbound);
 		BuildShared();
-		frame.valid = true;
-		visibleUnbound.store(frame.visibleUnbound, std::memory_order_release);
 	}
 
 	bool PortalViews::ParabolicVisible(const Parabolic& a_parabolic, const void* a_portal)
@@ -1431,7 +1564,7 @@ namespace DCLF
 		context->walkPlane = sphere.plane;
 		context->bothSides = sphere.bothSides;
 		context->strict = true;
-		Encode(context->programs, false);
+		Encode(context->programs, false, camera.view);
 		context->sharedNodes.assign(crossed.begin(), crossed.end());
 		// A strict point process starts in mode 4, not the main list process's mode 0.
 		if (context->programs[kPortalSetBytes / 4])
@@ -1472,11 +1605,12 @@ namespace DCLF
 		return false;
 	}
 
-	void PortalViews::Encode(std::vector<std::uint32_t>& a_words, bool a_main) const
+	void PortalViews::Encode(std::vector<std::uint32_t>& a_words, bool a_main, const PlaneSet& a_header) const
 	{
 		const auto* graph = frame.valid ? frame.graph : nullptr;
-		const auto* graphRooms = graph ? At<const void* const*>(graph, kGraphRooms) : nullptr;
-		const std::uint32_t roomCount = graphRooms ? At<std::uint32_t>(graph, kGraphRoomCount) : 0;
+		const auto* roomArray = graph ? At<const void* const*>(Obj(graph), kGraphRooms) : nullptr;
+		const std::uint32_t roomCount = roomArray ? At<std::uint32_t>(Obj(graph), kGraphRoomCount) : 0;
+		const auto* graphRooms = roomArray ? reinterpret_cast<const void* const*>(Obj(roomArray)) : nullptr;
 		// The main walk's extra programs follow the rooms', numbered as IndexGraph numbered them from the same room list.
 		const bool extras = graph && a_main && roomCount == roomList.size() && frame.shared.size() == sharedNodes.size();
 		const std::uint32_t sharedCount = extras ? static_cast<std::uint32_t>(sharedNodes.size()) : 0u;
@@ -1486,7 +1620,7 @@ namespace DCLF
 		for (std::uint32_t p = 0; p < 1 + roomCount && p < count; ++p) {
 			const void* room = p ? graphRooms[p - 1] : nullptr;
 			entries[p].program = p ? (room ? RoomProgram(room) : nullptr) : &frame.unbound;
-			entries[p].cullMode = room ? static_cast<std::uint32_t>(static_cast<const RE::BSMultiBoundNode*>(room)->GetRuntimeData().cullingMode) : 0u;
+			entries[p].cullMode = room ? static_cast<std::uint32_t>(reinterpret_cast<const RE::BSMultiBoundNode*>(Obj(room))->GetRuntimeData().cullingMode) : 0u;
 			entries[p].room = p != 0;
 		}
 		if (extras) {
@@ -1500,7 +1634,7 @@ namespace DCLF
 			last.program = frame.accumulated.empty() ? &frame.unbound : &kViewOnly;
 		}
 		// Encode runs from Build's exit guard and inside the light walk's swapped state, so it must not throw.
-		PortalModel::Encode(camera.view, entries, a_words, [](const PortalModel::EncodeError& a_error) {
+		PortalModel::Encode(a_header, entries, a_words, [](const PortalModel::EncodeError& a_error) {
 			static std::uint64_t rejected = 0;  // render thread
 			if (std::has_single_bit(++rejected))
 				logger::error("[DCLF][structural-gap] portal program {} not lowered ({}); accepting its bounds. Occurrences: {}", a_error.program, a_error.what, rejected);
@@ -1655,7 +1789,8 @@ namespace DCLF
 	void PortalViews::AfterBuild()
 	{
 		auto context = std::make_shared<Portals::Context>();
-		Encode(context->programs, true);
+		Encode(context->programs, true, camera.view);
+		context->graph = frame.valid ? graphCopy : nullptr;
 		context->frame = frame.sceneFrame;
 		context->generation = ++contextGeneration;
 		context->roomsGeneration = graphVersion;
@@ -1664,6 +1799,8 @@ namespace DCLF
 		context->alwaysRender = alwaysRender;
 		context->alwaysRenderProgram = 1 + static_cast<std::uint32_t>(roomList.size() + sharedNodes.size());
 		mainContext = std::move(context);
+		if (frame.valid)
+			CheckCopyParity(*mainContext);
 		if (Features::Portals::History::Active())
 			NoteHistory();
 		if (dump.active) {
@@ -1677,21 +1814,27 @@ namespace DCLF
 			Features::Portals::RoomVisibilityLines();
 	}
 
-	void PortalViews::WalkReport::Add(double a_ms, std::uint32_t a_rooms, std::uint32_t a_graphRooms, std::size_t a_words, float a_guardDeg)
+	void PortalViews::WalkReport::Add(double a_ms, double a_copyMs, std::uint32_t a_rooms, std::uint32_t a_graphRooms, std::size_t a_words, const Portals::GraphCopy* a_copy)
 	{
-		minGuardDeg = walks ? std::min(minGuardDeg, a_guardDeg) : a_guardDeg;
-		maxGuardDeg = walks ? std::max(maxGuardDeg, a_guardDeg) : a_guardDeg;
 		++walks;
 		sumMs += a_ms;
 		maxMs = std::max(maxMs, a_ms);
+		sumCopyMs += a_copyMs;
+		maxCopyMs = std::max(maxCopyMs, a_copyMs);
 		sumRooms += a_rooms;
 		maxRooms = std::max(maxRooms, a_rooms);
 		graphRooms = a_graphRooms;
 		sumWords += a_words;
+		if (a_copy) {
+			copyObjects = a_copy->Objects();
+			copyBytes = a_copy->Size();
+		}
 		if (!window.Tick())
 			return;
-		logger::info("[DCLF] portal walk: {} walks of {} rooms, widened {:.1f}-{:.1f} deg: {:.3f} ms mean, {:.3f} ms max; rooms reached {:.1f} mean, {} max; {:.0f} program words mean",
-			walks, graphRooms, minGuardDeg, maxGuardDeg, sumMs / walks, maxMs, static_cast<double>(sumRooms) / walks, maxRooms,
+		logger::info(
+			"[DCLF] portal walk: {} builds of {} rooms: {:.3f} ms mean, {:.3f} ms max, of which the graph copy {:.3f} ms mean, {:.3f} ms max ({} objects, {} bytes); "
+			"rooms reached {:.1f} mean, {} max; {:.0f} program words mean",
+			walks, graphRooms, sumMs / walks, maxMs, sumCopyMs / walks, maxCopyMs, copyObjects, copyBytes, static_cast<double>(sumRooms) / walks, maxRooms,
 			static_cast<double>(sumWords) / walks);
 		*this = WalkReport{ .window = window };
 	}

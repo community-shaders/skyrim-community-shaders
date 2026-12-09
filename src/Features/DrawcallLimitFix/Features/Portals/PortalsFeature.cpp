@@ -206,12 +206,12 @@ namespace DCLF::Features::Portals
 			a_context.RegisterSwitch({ .name = "CS_DCLF_PORTAL_UNIFORM_SCAN", .kind = Api::SwitchKind::Diagnostic, .description = "Evaluate portal batches with the diagnostic uniform instruction scan" });
 			a_context.RegisterSwitch({ .name = "CS_DCLF_ENGINE_WALK", .kind = Api::SwitchKind::Parity,
 				.description = "1: native keeps the engine's main camera walk and its world bound refreshes" });
-			a_context.RegisterSwitch({ .name = "CS_DCLF_PROBE_PORTAL_OMNI", .kind = Api::SwitchKind::Diagnostic,
-				.description = "Probe: 1 walks the main camera's portals with no view test and no view planes in the programs" });
+			a_context.RegisterSwitch({ .name = "CS_DCLF_PORTAL_PARITY", .kind = Api::SwitchKind::Parity,
+				.description = "1: walk the portal graph's copy at the game camera after each main walk and log where its words differ from the walk's" });
 			a_context.RegisterSwitch({ .name = "CS_DCLF_PORTAL_TRACE", .kind = Api::SwitchKind::Diagnostic,
 				.description = "Portal batches write each query's decision trace" });
 			a_context.RegisterSwitch({ .name = "CS_DCLF_PORTAL_DUMP", .kind = Api::SwitchKind::Diagnostic,
-				.description = "1: log the main camera's portal walk every 300 walks with rooms: start rooms, portals, occluders, programs; 2: also one line per root with its room, and one line per room placement of a reference in an interior with rooms. A diagnostic capture writes one dump with every root to its portals.txt whatever this is set to" });
+				.description = "1: log the main camera's portal walk every 300 walks: start rooms, portals, occluders, programs; 2: also one line per root with its room, and one line per room placement of a reference in an interior with rooms. A diagnostic capture writes one dump with every root to its portals.txt whatever this is set to" });
 			a_context.RegisterMainCullInput({ .name = "portals",
 				.noProgram = kPortalNoProgram,
 				.unboundVisible = &UnboundVisible,

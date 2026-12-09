@@ -409,6 +409,7 @@ namespace Snapshot::FrameCamera
 			a_view.view = matrices.view;
 			a_view.proj = matrices.proj;
 			a_view.viewProj = matrices.viewProj;
+			UpdateWorldToCam(a_view);
 			return true;
 		}
 
@@ -593,6 +594,40 @@ namespace Snapshot::FrameCamera
 		const auto& data = a_block.data;
 		return { { data.CameraPosAdjust.x, data.CameraPosAdjust.y, data.CameraPosAdjust.z },
 			{ data.CameraPreviousPosAdjust.x, data.CameraPreviousPosAdjust.y, data.CameraPreviousPosAdjust.z } };
+	}
+
+	void UpdateWorldToCam(CameraView& a_view)
+	{
+		// The rotation's columns are the camera's forward, up and right.
+		const auto& r = a_view.rotation.entry;
+		const auto& f = a_view.frustum;
+		const auto& e = a_view.position;
+		const float forward[3]{ r[0][0], r[1][0], r[2][0] }, up[3]{ r[0][1], r[1][1], r[2][1] }, right[3]{ r[0][2], r[1][2], r[2][2] };
+		const float width = 1.0f / (f.fRight - f.fLeft), height = 1.0f / (f.fTop - f.fBottom), range = 1.0f / (f.fFar - f.fNear);
+		// Each row as a combination of the axes, then a constant: x, y, depth and w of the point in camera space.
+		struct Row
+		{
+			float axis[3];  // weights of right, up, forward
+			float constant;
+		};
+		std::array<Row, 4> rows;
+		if (f.bOrtho) {
+			rows = { { { { 2.0f * width, 0.0f, 0.0f }, -(f.fRight + f.fLeft) * width }, { { 0.0f, 2.0f * height, 0.0f }, -(f.fTop + f.fBottom) * height },
+				{ { 0.0f, 0.0f, range }, -f.fNear * range }, { { 0.0f, 0.0f, 0.0f }, 1.0f } } };
+		} else {
+			rows = { { { { 2.0f * width, 0.0f, -(f.fRight + f.fLeft) * width }, 0.0f }, { { 0.0f, 2.0f * height, -(f.fTop + f.fBottom) * height }, 0.0f },
+				{ { 0.0f, 0.0f, f.fFar * range }, -f.fFar * f.fNear * range }, { { 0.0f, 0.0f, 1.0f }, 0.0f } } };
+		}
+		for (std::uint32_t i = 0; i < 4; ++i) {
+			const auto& row = rows[i];
+			float translation = row.constant;
+			for (std::uint32_t c = 0; c < 3; ++c) {
+				const float m = row.axis[0] * right[c] + row.axis[1] * up[c] + row.axis[2] * forward[c];
+				a_view.worldToCam[i][c] = m;
+				translation -= m * (&e.x)[c];
+			}
+			a_view.worldToCam[i][3] = translation;
+		}
 	}
 
 	bool WorldToScreen(const CameraView& a_view, const RE::NiPoint3& a_point, RE::NiPoint3& a_out, float a_epsilon)

@@ -3,6 +3,7 @@
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
 
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Features/DrawcallLimitFix/Features/Portals/DrawnView.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalProgramModel.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalPrograms.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
@@ -149,13 +150,13 @@ namespace DCLF::Features::Portals::History
 		{
 			std::string out =
 				"scene_frame,generation,graph,graph_version,graph_rooms,graph_portals,graph_occluders,engine_walk,eye_x,eye_y,eye_z,fwd_x,fwd_y,fwd_z,"
-				"guard_deg,pad,camera_room,unbound_reached,rooms_reached,popped,shared_reached,shared_nodes,program_words,reached\n";
+				"camera_room,unbound_reached,rooms_reached,popped,shared_reached,shared_nodes,program_words,reached\n";
 			auto it = std::back_inserter(out);
 			for (const auto& w : a_r.walks)
-				fmt::format_to(it, "{},{},{},{},{},{},{},{},{:.1f},{:.1f},{:.1f},{:.4f},{:.4f},{:.4f},{:.2f},{:.1f},{},{},{},{},{},{},{},{}\n", w.sceneFrame, w.generation,
+				fmt::format_to(it, "{},{},{},{},{},{},{},{},{:.1f},{:.1f},{:.1f},{:.4f},{:.4f},{:.4f},{},{},{},{},{},{},{},{}\n", w.sceneFrame, w.generation,
 					w.graph, w.graphVersion, w.graphRooms, w.graphPortals, w.graphOccluders, w.engineWalk ? "kept" : "skipped", w.eye[0], w.eye[1], w.eye[2], w.forward[0],
-					w.forward[1], w.forward[2], w.guardDeg, w.pad, w.cameraRoom, w.unbound ? 1 : 0, w.reached.size(), w.popped, w.sharedReached, w.sharedNodes,
-					w.programWords, RoomList(w.reached));
+					w.forward[1], w.forward[2], w.cameraRoom, w.unbound ? 1 : 0, w.reached.size(), w.popped, w.sharedReached, w.sharedNodes, w.programWords,
+					RoomList(w.reached));
 			return out;
 		}
 
@@ -163,7 +164,7 @@ namespace DCLF::Features::Portals::History
 		enum class Cull : std::uint8_t
 		{
 			Visible,
-			ViewPlane,   // the walk's (widened) view planes: the drawn view saw past them
+			ViewPlane,   // the programs' view planes: the drawn view saw past them
 			NotReached,  // its room's program was not reached by the walk
 			Program,     // its program's portal or occluder tests
 			Other,       // cull mode 2, a zero radius, no program
@@ -178,6 +179,8 @@ namespace DCLF::Features::Portals::History
 		struct RootTrack
 		{
 			std::uint32_t inView = 0, visible = 0, viewPlane = 0, notReached = 0, program = 0, other = 0;
+			// Frames where the game camera's walk (the context's words) and the drawn camera's disagree: the game's culls it, or the drawn's.
+			std::uint32_t gameOnly = 0, drawnOnly = 0;
 			std::vector<Run> runs;  // consecutive frames with the same answer, in the drawn view only
 			std::size_t runsLeftOut = 0;
 			bool flipped = false;  // visible in one frame and culled in another while in the drawn view
@@ -187,7 +190,7 @@ namespace DCLF::Features::Portals::History
 		{
 			bool evaluated = false;
 			const char* skipped = "";
-			std::uint32_t inView = 0, visible = 0, viewPlane = 0, notReached = 0, program = 0, other = 0;
+			std::uint32_t inView = 0, visible = 0, viewPlane = 0, notReached = 0, program = 0, other = 0, gameOnly = 0, drawnOnly = 0;
 		};
 
 		/** @brief Tests every root against each frame's programs and drawn view. Fills a_counts per view row and a_tracks per root. */
@@ -220,7 +223,10 @@ namespace DCLF::Features::Portals::History
 				world.translate = { view.eye[0], view.eye[1], view.eye[2] };
 				world.scale = 1.0f;
 				ShadowCameras::FrustumPlanes(view.frustum, world, drawn);
-				const std::span<const std::uint32_t> words(context->second->programs);
+				// The words the frame's upload carried: the drawn camera's walk in native, else the context's. The context's are the game
+				// camera's walk, the replay a drawn walk is checked against.
+				const std::span<const std::uint32_t> game(context->second->programs);
+				const std::span<const std::uint32_t> words = view.drawn ? std::span<const std::uint32_t>(view.drawn->words) : game;
 				for (std::size_t i = 0; i < a_r.roots.size(); ++i) {
 					const auto& root = a_r.roots[i];
 					const float centre[3] = { root.bound[0], root.bound[1], root.bound[2] };
@@ -271,6 +277,20 @@ namespace DCLF::Features::Portals::History
 						++track.other;
 						break;
 					}
+					if (view.drawn) {
+						int gameVerdict = -1;
+						try {
+							gameVerdict = PortalModel::Visible(game, root.program, centre, root.bound[3], root.flags).visible;
+						} catch (const std::exception&) {
+						}
+						if (verdict == 1 && gameVerdict == 0) {
+							++counts.gameOnly;
+							++track.gameOnly;
+						} else if (verdict == 0 && gameVerdict == 1) {
+							++counts.drawnOnly;
+							++track.drawnOnly;
+						}
+					}
 					if (verdict == 1)
 						why = "visible (" + why + ")";
 					else if (verdict == -1)
@@ -294,9 +314,9 @@ namespace DCLF::Features::Portals::History
 			for (const auto& w : a_r.walks)
 				walks[w.generation] = &w;
 			std::string out =
-				"render_frame,generation,context_frame,walk_scene_frame,drawn_eye_x,drawn_eye_y,drawn_eye_z,drawn_fwd_x,drawn_fwd_y,drawn_fwd_z,walk_guard_deg,"
-				"look_past_walk_deg,past_guard,eye_offset,camera_room,rooms_reached,roots_evaluated,roots_in_drawn_view,visible,culled_view_plane,culled_not_reached,"
-				"culled_program,culled_other\n";
+				"render_frame,generation,context_frame,walk_scene_frame,drawn_eye_x,drawn_eye_y,drawn_eye_z,drawn_fwd_x,drawn_fwd_y,drawn_fwd_z,"
+				"look_past_walk_deg,eye_offset,camera_room,rooms_reached,drawn_walk,drawn_rooms_reached,drawn_walk_ms,roots_evaluated,roots_in_drawn_view,visible,"
+				"culled_view_plane,culled_not_reached,culled_program,culled_other,culled_by_game_walk_only,culled_by_drawn_walk_only\n";
 			auto it = std::back_inserter(out);
 			for (std::size_t v = 0; v < a_r.views.size(); ++v) {
 				const auto& view = a_r.views[v];
@@ -306,15 +326,18 @@ namespace DCLF::Features::Portals::History
 				fmt::format_to(it, "{},{},{},{},{:.1f},{:.1f},{:.1f},{:.4f},{:.4f},{:.4f},", view.renderFrame, view.generation, view.contextFrame,
 					w ? std::to_string(w->sceneFrame) : std::string(), view.eye[0], view.eye[1], view.eye[2], view.forward[0], view.forward[1], view.forward[2]);
 				if (w)
-					fmt::format_to(it, "{:.2f},{:.2f},{},{:.1f},{},{},", w->guardDeg, delta, delta > w->guardDeg + 0.05f ? 1 : 0, Distance(w->eye, view.eye), w->cameraRoom,
-						w->reached.size());
+					fmt::format_to(it, "{:.2f},{:.1f},{},{},", delta, Distance(w->eye, view.eye), w->cameraRoom, w->reached.size());
 				else
-					out += ",,,,,,";
+					out += ",,,,";
+				if (view.drawn)
+					fmt::format_to(it, "1,{},{:.4f},", view.drawn->reached.size(), view.drawn->ms);
+				else
+					out += "0,,,";
 				const auto& c = a_counts[v];
 				if (c.evaluated)
-					fmt::format_to(it, "1,{},{},{},{},{},{}\n", c.inView, c.visible, c.viewPlane, c.notReached, c.program, c.other);
+					fmt::format_to(it, "1,{},{},{},{},{},{},{},{}\n", c.inView, c.visible, c.viewPlane, c.notReached, c.program, c.other, c.gameOnly, c.drawnOnly);
 				else
-					fmt::format_to(it, "0 ({}),,,,,,\n", c.skipped);
+					fmt::format_to(it, "0 ({}),,,,,,,,\n", c.skipped);
 			}
 			return out;
 		}
@@ -323,10 +346,10 @@ namespace DCLF::Features::Portals::History
 		{
 			std::string out = fmt::format(
 				"'{}' {:#x} ({:.0f} {:.0f} {:.0f}) r {:.0f}: room {}{}, program {}, flags {:#x}; in the drawn view {} frames: visible {}, "
-				"view plane {}, not reached {}, program {}, other {}",
+				"view plane {}, not reached {}, program {}, other {}; culled by the game walk only {}, by the drawn walk only {}",
 				a_root.name, a_root.node, a_root.bound[0], a_root.bound[1], a_root.bound[2], a_root.bound[3], a_root.room, a_root.under,
 				a_root.program == kPortalNoProgram ? std::string("none") : std::to_string(a_root.program), a_root.flags, a_track.inView, a_track.visible,
-				a_track.viewPlane, a_track.notReached, a_track.program, a_track.other);
+				a_track.viewPlane, a_track.notReached, a_track.program, a_track.other, a_track.gameOnly, a_track.drawnOnly);
 			for (const auto& run : a_track.runs)
 				out += fmt::format("\n    frames {}-{}: {}", run.first, run.last, run.why);
 			if (a_track.runsLeftOut)
@@ -348,11 +371,13 @@ namespace DCLF::Features::Portals::History
 				"DCLF capture {}: the dump's {} roots tested against each render frame's programs (the context its upload took) and its drawn camera.\n"
 				"A root counts in a frame when its scene record's bound meets the drawn camera's frustum. The test is PortalPrograms.hlsli's on the CPU\n"
 				"(PortalModel::Visible) with the root's program and node flags from the judge; bounds are the judge's, so a moving root's are its own then.\n"
-				"view plane N: the walk's view missed it while the drawn camera saw it (views.csv's look_past_walk_deg, eye_offset). Plane 0 is the near\n"
-				"plane, 1 the far, 2 to 5 the sides; the walk widens only the sides, by its guard, so a bound beside or just behind the eye can miss them.\n"
-				"not reached: its room's program was not reached by the walk. program: a portal or occluder test rejected it (op N: roots.txt's\n"
-				"program's records in portals.txt). A root in another room is culled by its portals rightly; the sections list what is never right\n"
-				"(view plane), and what changed between frames.\n"
+				"The frame's programs are native's walk at the drawn camera (views.csv's drawn_walk), else the context's, the game camera's walk.\n"
+				"view plane N: the programs' view planes missed it while the drawn camera saw it, which needs programs walked at another camera.\n"
+				"Plane 0 is the near plane, 1 the far, 2 to 5 the sides. not reached: its room's program was not reached by the walk. program: a portal\n"
+				"or occluder test rejected it (op N: roots.txt's program's records in portals.txt). A root in another room is culled by its portals\n"
+				"rightly; the sections list what is never right (view plane), what changed between frames, and the replay: the same roots against\n"
+				"the game camera's walk, where it and the drawn walk disagree. A cull the game walk makes and the drawn walk does not is one the game\n"
+				"eye made wrongly.\n"
 				"{} of {} render frames evaluated",
 				a_r.capture, a_r.roots.size(), evaluated, a_r.views.size());
 			for (const auto& [why, n] : skipped)
@@ -362,12 +387,16 @@ namespace DCLF::Features::Portals::History
 				out += "No roots: no full judge ran after the window's portal dump (portals.txt says why).\n";
 				return out;
 			}
-			std::vector<std::size_t> viewPlane, flipped;
+			std::vector<std::size_t> viewPlane, flipped, gameOnly, drawnOnly;
 			for (std::size_t i = 0; i < a_tracks.size(); ++i) {
 				if (a_tracks[i].viewPlane)
 					viewPlane.push_back(i);
 				if (a_tracks[i].flipped)
 					flipped.push_back(i);
+				if (a_tracks[i].gameOnly)
+					gameOnly.push_back(i);
+				if (a_tracks[i].drawnOnly)
+					drawnOnly.push_back(i);
 			}
 			const auto section = [&](std::string_view a_title, const std::vector<std::size_t>& a_roots) {
 				out += fmt::format("\n[{}: {} roots]\n", a_title, a_roots.size());
@@ -382,10 +411,12 @@ namespace DCLF::Features::Portals::History
 			};
 			section("culled by the walk's view planes while in the drawn view", viewPlane);
 			section("visible in some frames and culled in others while in the drawn view", flipped);
+			section("replay: culled by the game camera's walk, visible by the drawn camera's, while in the drawn view", gameOnly);
+			section("replay: culled by the drawn camera's walk, visible by the game camera's, while in the drawn view", drawnOnly);
 			// Per room: the roots in the drawn view, and how often its program culled them.
 			struct RoomTotal
 			{
-				std::uint32_t roots = 0, inView = 0, visible = 0, notReached = 0, program = 0, viewPlane = 0, other = 0;
+				std::uint32_t roots = 0, inView = 0, visible = 0, notReached = 0, program = 0, viewPlane = 0, other = 0, gameOnly = 0, drawnOnly = 0;
 			};
 			std::map<std::int64_t, RoomTotal> rooms;
 			for (std::size_t i = 0; i < a_tracks.size(); ++i) {
@@ -397,11 +428,13 @@ namespace DCLF::Features::Portals::History
 				t.program += a_tracks[i].program;
 				t.viewPlane += a_tracks[i].viewPlane;
 				t.other += a_tracks[i].other;
+				t.gameOnly += a_tracks[i].gameOnly;
+				t.drawnOnly += a_tracks[i].drawnOnly;
 			}
 			out += "\n[per room: root-frames in the drawn view, by answer]\n";
 			for (const auto& [room, t] : rooms)
-				out += fmt::format("room {}: {} roots; {} in view: visible {}, not reached {}, program {}, view plane {}, other {}\n", room, t.roots, t.inView, t.visible,
-					t.notReached, t.program, t.viewPlane, t.other);
+				out += fmt::format("room {}: {} roots; {} in view: visible {}, not reached {}, program {}, view plane {}, other {}; game walk only {}, drawn walk only {}\n",
+					room, t.roots, t.inView, t.visible, t.notReached, t.program, t.viewPlane, t.other, t.gameOnly, t.drawnOnly);
 			return out;
 		}
 
@@ -453,7 +486,7 @@ namespace DCLF::Features::Portals::History
 		{
 			std::string out = fmt::format("DCLF capture {}: the portal graph at the window's first walk and at each change in it, read by the walk's thread.\n", a_r.capture);
 			if (a_r.graphs.empty())
-				out += "No walk of a graph with rooms in the window.\n";
+				out += "No walk in the window.\n";
 			for (const auto& graph : a_r.graphs)
 				out += '\n' + graph;
 			if (a_r.graphsDropped)
@@ -490,11 +523,13 @@ namespace DCLF::Features::Portals::History
 			"Rooms are the graph's room indices (graph.txt), -1 for unbound space or a room not in the graph's list. A scene frame is the game\n"
 			"update's step, a render frame frames.csv's; a context's generation joins a walk to the render frames that drew with it.\n"
 			"\n"
-			"walks.csv         every main camera walk: its camera, widening (guard_deg) and pad, the rooms it reached, its program words.\n"
-			"views.csv         every render frame: the drawn camera against its walk's (look_past_walk_deg, past_guard: the late look turned\n"
-			"                  past the walk's widening; eye_offset), and the dump's roots in the drawn view by their programs' answer.\n"
-			"roots.txt         the roots culled by the walk's view planes while in the drawn view, the roots that flipped between visible and\n"
-			"                  culled while in it, with the frames and the reason, and the totals per room.\n"
+			"walks.csv         every main camera walk: the game camera, the rooms its walk reached, its program words.\n"
+			"views.csv         every render frame: the drawn camera against its context's walk (look_past_walk_deg, eye_offset), whether its\n"
+			"                  programs came from the walk at the drawn camera (drawn_walk) with its rooms and time, and the dump's roots in the\n"
+			"                  drawn view by their programs' answer, and where the game walk's words answer otherwise.\n"
+			"roots.txt         the roots culled by view planes while in the drawn view, the roots that flipped between visible and culled while\n"
+			"                  in it, the replay's disagreements between the game camera's walk and the drawn camera's, with the frames and the\n"
+			"                  reason, and the totals per room.\n"
 			"graph.txt         the graph's rooms (bound, multibound, cull mode, portals, occluders, lights, children outside the bound),\n"
 			"                  portals with their rooms and shared nodes, DCLF's indexes against the graph's lists, bound changes in the\n"
 			"                  window, and the session's timeline (when the graph, its rooms and portals, and each shadow light came).\n"

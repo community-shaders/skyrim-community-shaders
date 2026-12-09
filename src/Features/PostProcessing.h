@@ -176,6 +176,10 @@ struct PostProcessing : Feature
 			bool projected = false;  // it is on screen: focus at coord
 			float2 coord = { 0.5f, 0.5f };
 			float distance = 0.0f;  // game units from the camera
+			bool hasPoint = false;  // point is the reference's focus point
+			RE::NiPoint3 point{};
+			/** @brief This target measured from the drawn camera (FocusResolver::DrawnFocus), when it has a point. Render owner. */
+			Target Drawn() const;
 			bool operator==(const Target&) const = default;
 		};
 		CinematicCamera::FocusResolver::TargetFocusResult cameraTarget{};  // the Cinematic Camera's Target mode (holds a lost target)

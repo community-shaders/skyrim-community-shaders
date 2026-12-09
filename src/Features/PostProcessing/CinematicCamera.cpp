@@ -1,5 +1,6 @@
 #include "CinematicCamera.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
 
 #include "CSEditor/SceneManager/SceneWidgetInterceptor.h"
 #include "I18n/I18n.h"
@@ -73,36 +74,6 @@ namespace CinematicCamera
 		return topicManager->speaker || topicManager->lastSpeaker;
 	}
 
-	// Thanks Ershin!
-	RE::NiPoint3 FocusResolver::GetCameraPos()
-	{
-		auto player = CS_ENGINE_READ(Player, RecordTime, RE::PlayerCharacter::GetSingleton());
-		auto playerCamera = CS_ENGINE_READ(Camera, RecordTime, RE::PlayerCamera::GetSingleton());
-		RE::NiPoint3 ret;
-
-		if (playerCamera->currentState == playerCamera->GetRuntimeData().cameraStates[RE::CameraStates::kFirstPerson] ||
-			playerCamera->currentState == playerCamera->GetRuntimeData().cameraStates[RE::CameraStates::kThirdPerson] ||
-			playerCamera->currentState == playerCamera->GetRuntimeData().cameraStates[RE::CameraStates::kMount]) {
-			RE::NiNode* root = playerCamera->cameraRoot.get();
-			if (root) {
-				ret.x = root->world.translate.x;
-				ret.y = root->world.translate.y;
-				ret.z = root->world.translate.z;
-			}
-		} else if (playerCamera->IsInFreeCameraMode()) {
-			auto freeCameraState = static_cast<RE::FreeCameraState*>(playerCamera->currentState.get());
-			ret = freeCameraState->translation;
-		} else {
-			RE::NiPoint3 playerPos = player->GetLookingAtLocation();
-
-			ret.z = playerPos.z;
-			ret.x = player->GetPositionX();
-			ret.y = player->GetPositionY();
-		}
-
-		return ret;
-	}
-
 	RE::NiPoint3 FocusResolver::GetReferenceFocusPosition(RE::TESObjectREFR* a_ref)
 	{
 		RE::NiPoint3 targetPosition = a_ref->GetPosition();
@@ -114,31 +85,28 @@ namespace CinematicCamera
 		return targetPosition;
 	}
 
-	float FocusResolver::GetDistanceToReference(RE::TESObjectREFR* a_ref)
+	bool FocusResolver::DrawnFocus(const RE::NiPoint3& a_point, bool& a_projected, float2& a_coord, float& a_distance)
 	{
-		auto* camera = CS_ENGINE_READ(Camera, RecordTime, RE::Main::WorldRootCamera());
-		RE::NiPoint3 cameraPosition = camera ? camera->world.translate : GetCameraPos();
-		return cameraPosition.GetDistance(GetReferenceFocusPosition(a_ref));
+		const auto& view = Snapshot::FrameCamera::View();
+		if (!view.valid)
+			return false;
+		a_distance = view.position.GetDistance(a_point);
+		RE::NiPoint3 screen;
+		a_projected = Snapshot::FrameCamera::WorldToScreen(view, a_point, screen, 1e-5f) && std::isfinite(screen.x) && std::isfinite(screen.y) && screen.z > 0.0f &&
+		              screen.x >= 0.0f && screen.x <= 1.0f && screen.y >= 0.0f && screen.y <= 1.0f;
+		// The port's origin is bottom-left; texture UVs' is top-left.
+		if (a_projected)
+			a_coord = float2(screen.x, 1.0f - screen.y);
+		return true;
 	}
 
-	bool FocusResolver::GetReferenceFocusCoord(RE::TESObjectREFR* a_ref, float2& a_focusCoord)
+	FocusResolver::TargetFocusResult FocusResolver::TargetFocusResult::Drawn() const
 	{
-		auto* camera = CS_ENGINE_READ(Camera, RecordTime, RE::Main::WorldRootCamera());
-		if (!camera)
-			return false;
-
-		float screenX = 0.0f;
-		float screenY = 0.0f;
-		float screenZ = 0.0f;
-		if (!camera->WorldPtToScreenPt3(GetReferenceFocusPosition(a_ref), screenX, screenY, screenZ, 1e-5f) ||
-			!std::isfinite(screenX) || !std::isfinite(screenY) || screenZ <= 0.0f ||
-			screenX < 0.0f || screenX > 1.0f || screenY < 0.0f || screenY > 1.0f) {
-			return false;
-		}
-
-		// WorldPtToScreenPt3 uses a bottom-left origin; texture UVs use a top-left origin.
-		a_focusCoord = float2(screenX, 1.0f - screenY);
-		return true;
+		TargetFocusResult drawn = *this;
+		float distance = 0.0f;
+		if (hasPoint && DrawnFocus(point, drawn.projected, drawn.focusCoord, distance))
+			drawn.distanceM = Util::Units::GameUnitsToMeters(distance);
+		return drawn;
 	}
 
 	RE::TESObjectREFR* FocusResolver::FindTarget(bool a_allowConsoleSelection, uint& a_currentRef)
@@ -175,25 +143,22 @@ namespace CinematicCamera
 
 		RE::TESObjectREFR* target = FindTarget(a_allowConsoleSelection, a_currentRef);
 		if (!target) {
-			// Target lost: hold the last valid input.
+			// Target lost: hold the last valid point.
 			if (hasValidHistory) {
 				result.hasTarget = true;
-				result.projected = historyProjected;
-				result.focusCoord = historyCoord;
-				result.distanceM = historyDistanceM;
+				result.hasPoint = true;
+				result.point = historyPoint;
 			}
 			return result;
 		}
 
-		const float distanceGameUnits = GetDistanceToReference(target);
+		// Only the point: the render side measures it from the drawn camera (Drawn).
 		result.hasTarget = true;
-		result.distanceM = Util::Units::GameUnitsToMeters(distanceGameUnits);
-		result.projected = GetReferenceFocusCoord(target, result.focusCoord);
+		result.hasPoint = true;
+		result.point = GetReferenceFocusPosition(target);
 
 		hasValidHistory = true;
-		historyProjected = result.projected;
-		historyCoord = result.focusCoord;
-		historyDistanceM = result.distanceM;
+		historyPoint = result.point;
 		return result;
 	}
 

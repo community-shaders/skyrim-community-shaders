@@ -1082,6 +1082,14 @@ void PostProcessing::Prepass()
 		imageSpaceManager->gameISData = block->imageSpace;
 }
 
+PostProcessing::Block::Target PostProcessing::Block::Target::Drawn() const
+{
+	Target drawn = *this;
+	if (hasPoint)
+		CinematicCamera::FocusResolver::DrawnFocus(point, drawn.projected, drawn.coord, drawn.distance);
+	return drawn;
+}
+
 void PostProcessing::Capture(Snapshot::Builder& a_builder)
 {
 	auto& self = globals::features::postProcessing;
@@ -1119,9 +1127,8 @@ void PostProcessing::Capture(Snapshot::Builder& a_builder)
 	const bool console = !dof || dof->settings.consoleSelection.Adopted();
 	auto& resolver = self.cinematicCamera.focusResolver;
 	const auto resolve = [&](RE::TESObjectREFR* a_ref) {
-		Block::Target target{ .found = true, .distance = resolver.GetDistanceToReference(a_ref) };
-		target.projected = resolver.GetReferenceFocusCoord(a_ref, target.coord);
-		return target;
+		// Only the point: the render side measures it from the drawn camera (Target::Drawn).
+		return Block::Target{ .found = true, .hasPoint = true, .point = resolver.GetReferenceFocusPosition(a_ref) };
 	};
 	block.consoleRefSet = console;
 	if (block.cameraValid && block.camera.Mode == CinematicCamera::FocusMode::Target)

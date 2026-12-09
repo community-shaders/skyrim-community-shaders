@@ -239,7 +239,7 @@ namespace DCLF
 	{
 		namespace History = Features::Portals::History;
 		const void* graph = frame.valid ? frame.graph : nullptr;
-		if (!graph || roomList.empty() || !camera.camera)
+		if (!graph || !camera.camera)
 			return;
 		auto& h = history;
 		// The graph's description at the window's first walk and whenever its version or counts change.
@@ -281,8 +281,6 @@ namespace DCLF
 		row.eye = { camera.eye.x, camera.eye.y, camera.eye.z };
 		for (std::uint32_t r = 0; r < 3; ++r)
 			row.forward[r] = At<float>(camera.camera, kCameraRotation + 4 * (3 * r));
-		row.guardDeg = walkGuard * (180.0f / std::numbers::pi_v<float>);
-		row.pad = walkPad;
 		const auto indexOf = [&](const void* a_room) -> std::int32_t {
 			if (roomIndex)
 				if (const auto it = roomIndex->find(a_room); it != roomIndex->end())

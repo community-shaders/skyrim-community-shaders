@@ -14,7 +14,9 @@
 
 #include "Features/DrawcallLimitFix/Diagnostics/Reports/Schedule.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalContext.h"
+#include "Features/DrawcallLimitFix/Features/Portals/PortalGraph.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalProgramModel.h"
+#include "Features/DrawcallLimitFix/Features/Portals/PortalShapes.h"
 
 namespace RE
 {
@@ -63,6 +65,14 @@ namespace DCLF
 
 		/** @brief Builds this frame's programs. Render thread, after Main::Update's walk. */
 		void Build();
+		/** @brief A walker of graph copies (WalkCopy), with its own walk state. */
+		static std::unique_ptr<PortalViews> Walker();
+		/**
+		 * @brief The main walk on a_context's graph copy from a camera's bytes (an NiCamera's rotation, eye, world-to-camera, frustum and
+		 * viewport at their offsets), encoded in a_context's numbering with the camera's view planes as the header. It starts from the
+		 * edge flags the copy holds, so a walk depends only on the copy and the camera. False without a copy. A walker's, any thread.
+		 */
+		bool WalkCopy(const Portals::Context& a_context, const std::byte* a_camera, std::vector<std::uint32_t>& a_words);
 		/**
 		 * @brief Native's game half, when it takes its scene step: the main walk and its context carry that step. Build ran in
 		 * Main::Update before the step existed, and the light walks and the light context atlas compare against it.
@@ -75,9 +85,9 @@ namespace DCLF
 		const Program* RoomProgram(const void* a_room) const;
 		/**
 		 * @brief Encodes this frame's programs as FadeStateCS and BuildDraws read them (PortalPrograms.h). a_main adds the main walk's
-		 * shared node programs and the always-render program after the rooms'.
+		 * shared node programs and the always-render program after the rooms'. a_header is the view planes the words carry.
 		 */
-		void Encode(std::vector<std::uint32_t>& a_words, bool a_main) const;
+		void Encode(std::vector<std::uint32_t>& a_words, bool a_main, const PlaneSet& a_header) const;
 		/** @brief Owned main-view context, independent of mutable walk scratch. Render thread. */
 		Portals::ContextHold MainContext() const
 		{
@@ -233,6 +243,13 @@ namespace DCLF
 		};
 
 		void Walk(const void* a_graph, const void* a_startRoom, bool a_isFirst);
+		/** @brief The walk's camera from an NiCamera's bytes: its eye and planes. Returns the near plane's centre, where the walk starts. */
+		RE::NiPoint3 SetCamera(const std::byte* a_camera);
+		/**
+		 * @brief FUN_1401a43c0's body: judges the graph's planes, walks from every room holding a_nearPoint (else unbound space),
+		 * finalizes unbound space's program and builds the shared nodes' frustums. Into frame, with camera.
+		 */
+		void WalkFrom(const void* a_graph, const RE::NiPoint3& a_nearPoint);
 		/**
 		 * @brief Brings the shared node and always-render indexes up to the graph's portals and always-render list. A change bumps
 		 * graphVersion, since the programs' numbers or ProgramOf's answers move. a_roomsChanged: the room index was just rebuilt (and
@@ -260,7 +277,30 @@ namespace DCLF
 		void AddOccluderRoom(Program& a_program, const void* a_occluder, const Program* a_parent);
 		bool AddBox(Program& a_program, const void* a_box);
 		void AddPlane(Program& a_program, const void* a_plane);
-		static Quad Corners(const void* a_quad);
+		Quad Corners(const void* a_quad) const;
+
+		// The graph's reads: from the engine's objects, or from the copy a walker walks (WalkCopy).
+		const Portals::GraphCopy* copy = nullptr;
+		const std::byte* Obj(const void* a_object) const { return copy ? copy->Bytes(a_object) : static_cast<const std::byte*>(a_object); }
+		template <class F>
+		void Each(const void* a_owner, std::size_t a_head, F&& a_each) const
+		{
+			if (!copy) {
+				PortalShapes::ForList(a_owner, a_head, a_each);
+				return;
+			}
+			for (const void* item : copy->List(a_owner, a_head))
+				a_each(item);
+		}
+		std::uint32_t Count(const void* a_owner, std::size_t a_head) const { return PortalShapes::ListCount(Obj(a_owner), a_head); }
+		bool Plane(const void* a_occluder) const { return copy ? copy->IsPlane(a_occluder) : PortalShapes::IsPlane(a_occluder); }
+		bool IsPortal(const void* a_plane) const;
+		/** @brief BSMultiBoundRoom::QPointWithin (vfunc 0x3F). */
+		bool RoomHolds(const void* a_room, const RE::NiPoint3& a_point) const;
+		/** @brief A multibound shape's WithinFrustum (vfunc 0x29), or with a_completely its CompletelyWithinFrustum (0x2A). */
+		bool ShapeWithin(const void* a_shape, const PlaneSet& a_set, bool a_completely) const;
+		/** @brief A multibound shape's contains-point test (vfunc 0x2C). */
+		bool ShapeContains(const void* a_shape, const RE::NiPoint3& a_point) const;
 		static PlaneSet& Grow(Program& a_program, std::uint32_t a_index) { return PortalModel::Grow(a_program, a_index); }
 		PlaneSet PortalPlanes(const void* a_quad, const Vec3& a_eye);
 		bool TestQuadProgram(const Program& a_program, const void* a_quad);
@@ -279,7 +319,7 @@ namespace DCLF
 		void PublishVisible();
 
 		/**
-		 * @brief The main walk written out: once every 300 walks of a graph with rooms under CS_DCLF_PORTAL_DUMP, and once for a
+		 * @brief The main walk written out: once every 300 walks under CS_DCLF_PORTAL_DUMP, and once for a
 		 * diagnostic capture (Diagnostics/PortalCapture.h). Lines are kept while Build walks, then written with the programs and the
 		 * engine's map at AfterBuild (Diagnostics/PortalDump.cpp).
 		 */
@@ -290,17 +330,17 @@ namespace DCLF
 			bool capture = false;  // the capture's dump: its lines go to portals.txt
 			std::uint32_t captureId = 0;
 			std::uint32_t walks = 0;   // walks so far in this Build
-			std::uint64_t builds = 0;  // Builds with rooms, for the period
+			std::uint64_t builds = 0;  // Builds, for the period
 			std::vector<std::string> lines;
 			std::vector<const void*> startRooms;                                   // rooms holding the near point, in graph order
 			ankerl::unordered_dense::map<const void*, std::uint32_t> startStates;  // the states once the graph planes were judged
 			const char* viewHow = "";                                              // how the last WithinFrustumDistFirst decided
 		};
 		Dump dump;
-		/** @brief Whether this Build takes a dump. Call once a Build, after the room list is read. */
-		bool DumpWanted(std::uint32_t a_roomCount);
+		/** @brief Whether this Build takes a dump. Call once a Build. */
+		bool DumpWanted();
 		/** @brief The dump's first line: the camera and the walk's inputs. */
-		void DumpHeader(const RE::NiPoint3& a_nearPoint, float a_near, float a_pad);
+		void DumpHeader(const RE::NiPoint3& a_nearPoint, float a_near);
 		/** @brief Writes the dump: occluder states, every program against the engine's map, program 1's stream. At AfterBuild. */
 		void DumpFinish();
 		/** @brief What a dump hands the next full judge: its frame, where its lines go, and the engine's scene list entries at the walk. */
@@ -345,10 +385,17 @@ namespace DCLF
 			std::uint32_t timelineRooms = 0, timelinePortals = 0, timelineOccluders = 0;
 		};
 		HistoryState history;
-		float walkPad = 0.0f;  // this Build's pad for the presentation blend's travel
 
-		Frame frame;
+		Frame frame;  // the engine walk's: the game camera's view, what the engine's own questions read
 		Camera camera;
+		std::array<std::byte, 0x188> walkCamera{};            // a copy walk's camera bytes
+		std::shared_ptr<const Portals::GraphCopy> graphCopy;  // Build's copy of the graph, for its context
+		/** @brief Runs the copy walk at the game camera against Build's words under CS_DCLF_PORTAL_PARITY. Game thread, AfterBuild. */
+		void CheckCopyParity(const Portals::Context& a_context);
+		/** @brief Whether Build copies the graph: native, whose render side walks it, or the parity check. */
+		static bool CopyWanted();
+		/** @brief CS_DCLF_PORTAL_PARITY=1. */
+		static bool ParityWanted();
 		// DCLF's copies of the engine's shape scratch. States are 0 untested, 1 accepted, 2 rejected, and FUN_1401a4a00 resets them
 		// before each walk. Edge flags persist across frames.
 		ankerl::unordered_dense::map<const void*, Flags> edgeFlags;
@@ -393,22 +440,22 @@ namespace DCLF
 		Reports::Window visibleReports;                          // RoomVisibility's line every 300 sets
 
 		/**
-		 * @brief The main walk's cost in interiors, logged every report window ("[DCLF] portal walk"): Build's time with the encode,
-		 * the rooms it reached, the program words and the widening it walked with. Render thread or game thread, Build's.
+		 * @brief The main walk's cost, rooms or none, logged every report window ("[DCLF] portal walk"): Build's time with the graph copy,
+		 * the walk and the encode, the rooms it reached, the program words and the copy's size. Build's thread.
 		 */
 		struct WalkReport
 		{
 			std::uint32_t walks = 0;
-			double sumMs = 0.0, maxMs = 0.0;
+			double sumMs = 0.0, maxMs = 0.0, sumCopyMs = 0.0, maxCopyMs = 0.0;
 			std::uint64_t sumRooms = 0, sumWords = 0;
 			std::uint32_t maxRooms = 0, graphRooms = 0;
-			float minGuardDeg = 0.0f, maxGuardDeg = 0.0f;
+			std::size_t copyObjects = 0, copyBytes = 0;
 			Reports::Window window;
-			/** @brief Adds one walk of a graph with rooms, and logs the window when it is due. */
-			void Add(double a_ms, std::uint32_t a_rooms, std::uint32_t a_graphRooms, std::size_t a_words, float a_guardDeg);
+			/** @brief Adds one Build with a graph, and logs the window when it is due. */
+			void Add(double a_ms, double a_copyMs, std::uint32_t a_rooms, std::uint32_t a_graphRooms, std::size_t a_words, const Portals::GraphCopy* a_copy);
 		};
+		double copyMs = 0.0;  // this Build's graph copy
 		WalkReport walkReport;
-		float walkGuard = 0.0f;  // this Build's widening for late look and the presentation blend, radians
 
 		/** @brief BSParabolicCullingProcess's view test (TestBaseVisibility3, 0x14151a050) for a light's walk. */
 		struct Parabolic
