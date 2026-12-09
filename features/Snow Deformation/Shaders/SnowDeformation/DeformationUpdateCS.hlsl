@@ -91,7 +91,8 @@ groupshared uint gNonZero;
 float2 StoredDelta(float2 a, float2 b)
 {
 	float2 d = abs(a - b);
-	float2 tol = max(abs(a), abs(b)) * exp2(-11.0) + 1e-6;
+	// One fp16 ulp: the map store may round toward zero, so an unchanged texel can read back up to an ulp low.
+	float2 tol = max(abs(a), abs(b)) * exp2(-10.0) + 1e-6;
 	return max(d - tol, 0.0);
 }
 
