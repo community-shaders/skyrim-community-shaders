@@ -5,6 +5,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/Resources/Helpers.h"
 
 #include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
+#include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalBatch.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalPrograms.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
@@ -20,6 +21,8 @@
 #include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBufferSet.h"
 #include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBuffers.h"
 #include "RenderGraph/Async/Retirement.h"
+#include "Snapshot/FrameCamera.h"
+#include "State.h"
 
 #include <ORGModuleServices/BackingPool.h>
 #include <ORGModuleServices/GrowableBufferTypes.h>
@@ -129,12 +132,32 @@ namespace DCLF::Features::Portals
 			return scene ? MakeBatchPass(resources, scene->members, a_context.segment) : nullptr;
 		}
 
+		/** @brief The capture's portal history: the frame's drawn camera, for the context its programs come from. */
+		void NoteView()
+		{
+			const auto* context = PortalViews::Get().FrameContext();
+			const auto& view = ::Snapshot::FrameCamera::View();
+			if (!context || !view.valid)
+				return;
+			History::ViewRow row;
+			row.renderFrame = globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0;
+			row.generation = context->generation;
+			row.contextFrame = context->frame;
+			row.eye = { view.position.x, view.position.y, view.position.z };
+			row.forward = { view.rotation.entry[0][0], view.rotation.entry[1][0], view.rotation.entry[2][0] };
+			row.frustum = view.frustum;
+			row.rotation = view.rotation;
+			History::NoteView(row);
+		}
+
 		/** @brief Publishes the frame's encoding into a backing sized to it. An unchanged encoding keeps the last one. Render thread. */
 		std::shared_ptr<const Publication> Publish(ProgramsScene& a_scene, Draws::CommitUploads& a_uploads)
 		{
 			// The frame's walk, as the CPU path reads it: on native's render side its ticket's, since the game thread's next walk
 			// rewrites PortalViews' own. The root programs come from the same walk.
 			const auto encoded = PortalViews::Get().FramePrograms();
+			if (History::Active())
+				NoteView();
 			if (encoded.size() < kPortalHeaderBytes / 4)
 				return nullptr;
 			if (a_scene.current && std::ranges::equal(a_scene.current->words, encoded))

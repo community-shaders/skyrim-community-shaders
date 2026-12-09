@@ -24,9 +24,11 @@
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/RenderScene.h"
 #include "Snapshot/EngineReads.h"
+#include "State.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -51,7 +53,7 @@ namespace DCLF::Features::Shadows::Native
 
 		// The selection's globals (AE address).
 		std::uint32_t& LightCount() { return DCLF::Engine::Global<std::uint32_t>(DCLF::Engine::Address::kShadowLightCount); }
-		std::uint32_t& MaskCounter() { return Global<std::uint32_t>(528092, 415037); }              // 0x14338c908: the next mask index
+		std::uint32_t& MaskCounter() { return Global<std::uint32_t>(528092, 415037); }  // 0x14338c908: the next mask index
 		std::uint32_t& InsideMask() { return DCLF::Engine::Global<std::uint32_t>(DCLF::Engine::Address::kShadowInsideMask); }
 		std::uint8_t& FocusFound() { return Global<std::uint8_t>(528096, 415041); }                 // 0x14338c912
 		std::uint32_t& KeptLights() { return Global<std::uint32_t>(528090, 415035); }               // 0x14338c900: gLastFrameEnabledShadowCasterLightCount
@@ -253,9 +255,14 @@ namespace DCLF::Features::Shadows::Native
 			return;
 		using UpdateLight = void (*)(RE::ShadowSceneNode*, RE::BSLight*);
 		static REL::Relocation<UpdateLight> updateLight{ REL::RelocationID(99708, 106342) };
+		const bool history = Features::Portals::History::Active();
 		for (auto* light : lights)
-			if (light)
+			if (light) {
 				updateLight(&a_node, light);
+				// The capture's portal history: the rooms the placement left, beside the selection's row.
+				if (history)
+					Features::Portals::History::NotePlaced(light, Features::Portals::History::EngineRooms(light));
+			}
 	}
 
 	void SelectCasters()
@@ -361,6 +368,32 @@ namespace DCLF::Features::Shadows::Native
 		views.CoverAdopted();
 	}
 
+	/** @brief The capture's portal history: the render side's shadow lights this frame (PortalHistory.h's NoteShadowPicks). */
+	static void NoteShadowPicks(const LightSet& a_set)
+	{
+		// The capture's portal history. The game half picked these lights (LightSelection, lights.csv); the render side draws them all,
+		// so each is picked here with whether DCLF drew its maps. A render-side pick reports its own candidates and reasons instead.
+		std::vector<Features::Portals::History::ShadowPick> picks;
+		picks.reserve(a_set.lights.size());
+		for (const auto& light : a_set.lights) {
+			auto& pick = picks.emplace_back();
+			pick.light = light.light;
+			pick.kind = light.kind == LightKind::Directional ? "directional" : light.kind == LightKind::Parabolic ? "point" :
+			                                                                                                        "spot";
+			pick.picked = true;
+			pick.drawn = DrewMaps(light.light);
+			pick.maskIndex = light.maskIndex;
+			pick.reason = fmt::format("kept by the game half; maps verdict {}{}", light.verdict, light.hidden ? ", hidden" : "");
+			pick.position = light.position;
+			pick.radius = light.radius;
+			pick.fade = light.fade;
+			for (const auto& map : light.descriptors)
+				pick.slices += fmt::format("{}{}:{}", pick.slices.empty() ? "" : " ", map.target, map.slice);
+		}
+		const std::uint64_t renderFrame = globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0;
+		Features::Portals::History::NoteShadowPicks(renderFrame, Scene::FrameView::Get().SceneStep(), "game half", picks);
+	}
+
 	void RenderShadowMaps()
 	{
 		drawnMaps.clear();
@@ -375,6 +408,8 @@ namespace DCLF::Features::Shadows::Native
 		for (const auto& light : set->lights)
 			if (Engine::RenderLightNatively(light))
 				drawnMaps.push_back(light.light);
+		if (Features::Portals::History::Active())
+			NoteShadowPicks(*set);
 		if (SunTraceActive())
 			TraceSunMaps();
 	}

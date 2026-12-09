@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
@@ -50,8 +51,8 @@ namespace DCLF
 		struct Frame
 		{
 			std::uint32_t sceneFrame = ~0u;
-			std::uint32_t selections = 0;                      // Selections this frame. locals holds the last one's.
-			std::vector<FrameLight> frameLights;               // In first-kept order.
+			std::uint32_t selections = 0;         // Selections this frame. locals holds the last one's.
+			std::vector<FrameLight> frameLights;  // In first-kept order.
 			const FrameLight* LightOf(const RE::BSShadowLight* a_light) const
 			{
 				for (const auto& entry : frameLights)
@@ -61,11 +62,11 @@ namespace DCLF
 			}
 			const RE::BSShadowLight* sun = nullptr;  // Null when the sun does not draw.
 			std::uint32_t sunSlots = 0;
-			std::vector<Selected> locals;                      // Kept lights after the sun, in the engine's order.
-			std::vector<const RE::BSShadowLight*> slots;       // shadowLightsAccum. Null marks a slot a light took but did not fill.
+			std::vector<Selected> locals;                 // Kept lights after the sun, in the engine's order.
+			std::vector<const RE::BSShadowLight*> slots;  // shadowLightsAccum. Null marks a slot a light took but did not fill.
 			std::vector<const RE::BSShadowLight*> focusHosts;
-			std::uint32_t focusCount = 0;                      // At most 4.
-			std::vector<std::uint32_t> portalContexts;         // The camera's context, then frameLights' strict contexts.
+			std::uint32_t focusCount = 0;               // At most 4.
+			std::vector<std::uint32_t> portalContexts;  // The camera's context, then frameLights' strict contexts.
 			bool valid = false;
 		};
 
@@ -94,6 +95,24 @@ namespace DCLF
 		static void TellKeptLights(const Frame& a_frame);
 		/** @brief The light rooms probe (CS_DCLF_PORTAL_DUMP): the engine's light rooms against DCLF's walk, logged periodically. */
 		void ProbeLightRooms(bool a_native);
+		/** @brief A shadow light the selection weighed, for the capture's portal history. */
+		struct Candidate
+		{
+			const RE::BSShadowLight* light = nullptr;
+			const char* verdict = "";
+			bool visible = false;  // walked this selection when it was under the limit and visible
+			std::uint32_t slot = 0;
+		};
+		/** @brief The capture's portal history: every candidate's row, and the plain strict lights whose rooms changed. */
+		void NoteHistory(const std::vector<Candidate>& a_candidates);
+		/** @brief The graph timeline: each shadow light's first selection in a graph. A set lookup per candidate. */
+		void NoteFirstSeen(const RE::BSTArray<RE::NiPointer<RE::BSShadowLight>>& a_lights);
+		struct FirstSeen
+		{
+			const void* graph = nullptr;
+			std::unordered_set<const void*> lights;
+		};
+		FirstSeen firstSeen;
 
 		Frame frame;
 		// A light not walked this frame keeps its last entry.

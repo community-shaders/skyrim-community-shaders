@@ -5,6 +5,7 @@
 #include "Capture.h"
 
 #include "Features/DrawcallLimitFix/Core/Render/Main/PassStatsCapture.h"
+#include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
 #include <array>
@@ -27,19 +28,19 @@ namespace DCLF::Capture
 	struct FrameSample
 	{
 		std::uint32_t frame = 0;
-		float presentMs = 0.0f;           // Present to Present
-		std::uint32_t dclfUs = 0;         // DCLF's render-thread time in the last finished frame
-		std::uint32_t sceneLag = 0;       // frames since the last scene pass ended
-		std::uint32_t notReady = 0;       // epochs skipped so far in the report window
+		float presentMs = 0.0f;                 // Present to Present
+		std::uint32_t dclfUs = 0;               // DCLF's render-thread time in the last finished frame
+		std::uint32_t sceneLag = 0;             // frames since the last scene pass ended
+		std::uint32_t notReady = 0;             // epochs skipped so far in the report window
 		std::array<std::uint32_t, 4> queued{};  // the scene executor's queued jobs, by domain
-		std::uint64_t renderFrame = 0;    // State::frameCount at this Present: the GPU epochs submitted under it are this frame's
-		std::uint32_t vramMB = 0;         // device-local usage as the driver reports it, read every 10th Present
-		std::uint32_t budgetMB = 0;       // the kernel's video memory budget for this process, read with vramMB
-		std::uint32_t nonLocalMB = 0;     // the kernel's count of system memory the GPU maps for this process, read with vramMB
-		std::uint32_t privateMB = 0;      // the process's commit charge, read with vramMB
-		std::uint32_t workingSetMB = 0;   // the process's pages in RAM, read with vramMB
+		std::uint64_t renderFrame = 0;          // State::frameCount at this Present: the GPU epochs submitted under it are this frame's
+		std::uint32_t vramMB = 0;               // device-local usage as the driver reports it, read every 10th Present
+		std::uint32_t budgetMB = 0;             // the kernel's video memory budget for this process, read with vramMB
+		std::uint32_t nonLocalMB = 0;           // the kernel's count of system memory the GPU maps for this process, read with vramMB
+		std::uint32_t privateMB = 0;            // the process's commit charge, read with vramMB
+		std::uint32_t workingSetMB = 0;         // the process's pages in RAM, read with vramMB
 		bool loading = false;
-		bool running = false;             // DCLF ran this frame
+		bool running = false;  // DCLF ran this frame
 		bool cpuPipeline = false;
 		bool interior = false;
 	};
@@ -48,7 +49,7 @@ namespace DCLF::Capture
 	struct MainThreadInfo
 	{
 		std::string loadOrder;
-		std::string location;   // JSON text
+		std::string location;    // JSON text
 		std::uint32_t cell = 0;  // the player's cell's form ID, zero without one
 	};
 
@@ -107,6 +108,8 @@ namespace DCLF::Capture
 		std::string environment, features, settings;
 		// portals.txt's portal dump, taken at the finish, or why there is none (Features/Portals/Diagnostics/PortalCapture.h).
 		std::string portals, portalsAbsent;
+		// The portals/ folder's rows, taken at the finish (Features/Portals/Diagnostics/PortalHistory.h). Null when none were recorded.
+		std::shared_ptr<Features::Portals::History::Recording> portalHistory;
 		std::shared_future<MainThreadInfo> mainThread;
 
 		// The manifest's note per section, "ok", "skipped: <why>" or "failed: <why>".
