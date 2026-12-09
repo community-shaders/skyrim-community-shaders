@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RealRain/TextureFootprint.h"
+#include "Utils/AsyncShaderSet.h"
 
 #include <winrt/base.h>
 
@@ -236,8 +237,13 @@ private:
 	const float4& GetRainCameraPosition() const;
 	/** @brief Integrates the drops' horizontal motion relative to the camera and records it in the motion history. */
 	void UpdateMotionHistory();
-	/** @brief Compiles the shell and curtain shaders on first use; a set that fails stays null and isn't drawn. */
-	void EnsureLayerShaders();
+	/**
+	 * @brief Queues the shell and curtain shaders in the background the first time each is wanted, and takes the finished
+	 * ones. Until a set has compiled it stays null and isn't drawn; a set that fails to compile stays null.
+	 * @param a_shells The rain shells are on.
+	 * @param a_curtains The rain curtains are on.
+	 */
+	void UpdateLayerShaders(bool a_shells, bool a_curtains);
 	/**
 	 * @brief Traces the curtains at quarter resolution and composites them over the scene; restores the state it changes.
 	 * @param a_sceneDepth The depth the rain is tested against, readable (not bound as a depth target).
@@ -267,7 +273,12 @@ private:
 	winrt::com_ptr<ID3D11RasterizerState> layersRasterizerState;
 	winrt::com_ptr<ID3D11DepthStencilState> layersDepthState;  ///< The rain's depth state, writes off
 	D3D11_DEPTH_STENCIL_DESC layersDepthDesc{};                ///< Source of layersDepthState, to detect changes
-	bool layerShadersRequested = false;
+	/// Compiles the shell and curtain shaders off the render thread: the curtain trace takes a minute or more on a cold cache
+	Util::AsyncShaderSet layerShaders;
+	bool shellShadersQueued = false;
+	bool curtainShadersQueued = false;
+	bool layerShadersChecked = true;                    ///< The last queued compiles have been named or reported as failed
+	std::atomic_bool layerRecompileRequested{ false };  ///< Set by ClearShaderCache, which the file watcher calls off the render thread
 
 	// Rain curtains. Mirrors RainCurtains::Scale and the registers in Curtains.hlsl
 	static constexpr UINT kCurtainScale = 4;

@@ -9,54 +9,75 @@
 
 void RealRain::ClearShaderCache()
 {
-	layersVS = nullptr;
-	layersPS = nullptr;
-	curtainsVS = nullptr;
-	curtainsTracePS = nullptr;
-	curtainsCompositePS = nullptr;
-	layerShadersRequested = false;
+	layerRecompileRequested = true;
 }
 
-void RealRain::EnsureLayerShaders()
+void RealRain::UpdateLayerShaders(bool a_shells, bool a_curtains)
 {
-	if (layerShadersRequested)
-		return;
-	layerShadersRequested = true;
+	if (layerRecompileRequested.exchange(false)) {
+		layerShaders.Cancel();
+		layersVS = nullptr;
+		layersPS = nullptr;
+		curtainsVS = nullptr;
+		curtainsTracePS = nullptr;
+		curtainsCompositePS = nullptr;
+		shellShadersQueued = false;
+		curtainShadersQueued = false;
+		layerShadersChecked = true;
+	}
+	layerShaders.Publish();
 
-	std::vector<std::pair<const char*, const char*>> defines;
+	// String literals only: the queue keeps the pointers until each compile runs
+	Util::AsyncShaderSet::Defines defines;
 	if (globals::features::physicalSky.loaded)
 		defines.emplace_back("PHYSICAL_SKY", "");
 	if (globals::features::exponentialHeightFog.loaded)
 		defines.emplace_back("EXP_HEIGHT_FOG", "");
-	layersVS.attach(static_cast<ID3D11VertexShader*>(Util::CompileShader(L"Data\\Shaders\\RealRain\\Layers.hlsl", defines, "vs_5_0")));
-	layersPS.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(L"Data\\Shaders\\RealRain\\Layers.hlsl", defines, "ps_5_0")));
-	if (!layersVS || !layersPS) {
-		logger::warn("[Real Rain] Rain shell shaders failed to compile, rain shells disabled");
-		layersVS = nullptr;
-		layersPS = nullptr;
-	} else {
-		Util::SetResourceName(layersVS.get(), "RealRain::LayersVS");
-		Util::SetResourceName(layersPS.get(), "RealRain::LayersPS");
+	if (a_shells && !shellShadersQueued) {
+		constexpr auto layersPath = L"Data\\Shaders\\RealRain\\Layers.hlsl";
+		layerShaders.Add(layersVS, layersPath, defines);
+		layerShaders.Add(layersPS, layersPath, defines);
+		shellShadersQueued = true;
+		layerShadersChecked = false;
+	}
+	if (a_curtains && !curtainShadersQueued) {
+		constexpr auto curtainsPath = L"Data\\Shaders\\RealRain\\Curtains.hlsl";
+		auto traceDefines = defines;
+		traceDefines.emplace_back("CURTAINS_TRACE", "");
+		auto compositeDefines = defines;
+		compositeDefines.emplace_back("CURTAINS_COMPOSITE", "");
+		layerShaders.Add(curtainsVS, curtainsPath, defines);
+		layerShaders.Add(curtainsTracePS, curtainsPath, std::move(traceDefines));
+		layerShaders.Add(curtainsCompositePS, curtainsPath, std::move(compositeDefines));
+		curtainShadersQueued = true;
+		layerShadersChecked = false;
 	}
 
-	constexpr auto curtainsPath = L"Data\\Shaders\\RealRain\\Curtains.hlsl";
-	auto traceDefines = defines;
-	traceDefines.emplace_back("CURTAINS_TRACE", "");
-	auto compositeDefines = defines;
-	compositeDefines.emplace_back("CURTAINS_COMPOSITE", "");
-	curtainsVS.attach(static_cast<ID3D11VertexShader*>(Util::CompileShader(curtainsPath, defines, "vs_5_0")));
-	curtainsTracePS.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(curtainsPath, traceDefines, "ps_5_0")));
-	curtainsCompositePS.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(curtainsPath, compositeDefines, "ps_5_0")));
-	if (!curtainsVS || !curtainsTracePS || !curtainsCompositePS) {
-		logger::warn("[Real Rain] Rain curtain shaders failed to compile, rain curtains disabled");
-		curtainsVS = nullptr;
-		curtainsTracePS = nullptr;
-		curtainsCompositePS = nullptr;
+	if (layerShadersChecked || layerShaders.Pending())
 		return;
+	layerShadersChecked = true;
+	if (shellShadersQueued) {
+		if (layersVS && layersPS) {
+			Util::SetResourceName(layersVS.get(), "RealRain::LayersVS");
+			Util::SetResourceName(layersPS.get(), "RealRain::LayersPS");
+		} else {
+			logger::warn("[Real Rain] Rain shell shaders failed to compile, rain shells disabled");
+			layersVS = nullptr;
+			layersPS = nullptr;
+		}
 	}
-	Util::SetResourceName(curtainsVS.get(), "RealRain::CurtainsVS");
-	Util::SetResourceName(curtainsTracePS.get(), "RealRain::CurtainsTracePS");
-	Util::SetResourceName(curtainsCompositePS.get(), "RealRain::CurtainsCompositePS");
+	if (curtainShadersQueued) {
+		if (curtainsVS && curtainsTracePS && curtainsCompositePS) {
+			Util::SetResourceName(curtainsVS.get(), "RealRain::CurtainsVS");
+			Util::SetResourceName(curtainsTracePS.get(), "RealRain::CurtainsTracePS");
+			Util::SetResourceName(curtainsCompositePS.get(), "RealRain::CurtainsCompositePS");
+		} else {
+			logger::warn("[Real Rain] Rain curtain shaders failed to compile, rain curtains disabled");
+			curtainsVS = nullptr;
+			curtainsTracePS = nullptr;
+			curtainsCompositePS = nullptr;
+		}
+	}
 }
 
 void RealRain::BindRainResources(RainResourceSlots& a_saved)
@@ -222,7 +243,7 @@ void RealRain::DrawRainLayers()
 	const bool curtains = settings.Curtains && perFrameCache.Gust.w > 0.0f;
 	if ((!settings.Layers && !curtains) || !IsRefractiveRainPass() || !layersRasterizerState || !layersChecker.IsNewFrame())
 		return;
-	EnsureLayerShaders();
+	UpdateLayerShaders(settings.Layers, curtains);
 	const bool drawCurtains = curtains && curtainsVS && curtainsTracePS && curtainsCompositePS && curtainSampler;
 	const bool drawShells = settings.Layers && layersVS && layersPS;
 	if (!drawCurtains && !drawShells)
