@@ -1194,6 +1194,17 @@ namespace DCLF::Features::Shadows::Native
 				bounds.maxY = MaxOf(s.y, bounds.maxY);
 				bounds.maxZ = MaxOf(s.z, bounds.maxZ);
 			}
+			// The depth range also takes the slice at the drawn eye itself: the snapped point sits up to a unit per axis behind it,
+			// which the mask's receivers past the far plane would read as shadowed.
+			{
+				std::array<RE::NiPoint3, kHullPoints> atEye = screen;
+				std::array<HullPoint, kHullPoints> unused{};
+				ProjectCorners(cascadeToCam, unitPort, viewPos, corners, atEye, unused);
+				for (const auto& s : atEye) {
+					bounds.minZ = MinOf(s.z, bounds.minZ);
+					bounds.maxZ = MaxOf(s.z, bounds.maxZ);
+				}
+			}
 
 			// The casters of the drawn slice.
 			cascade.caster = CasterPlanes(corners, screen, points, axis, snapped);
