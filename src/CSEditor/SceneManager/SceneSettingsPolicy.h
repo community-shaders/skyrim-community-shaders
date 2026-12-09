@@ -103,6 +103,8 @@ namespace SceneSettingsPolicy
 		{ "PostProcessing" },
 		{ "ProceduralAurora" },
 		{ "ProceduralSun" },
+		// Rain visibility wants more by day than at night, and rain rate and gusts differ by weather
+		{ "RealRain" },
 		{ "ScreenSpaceGI" },
 		{ "ScreenSpaceShadows" },
 		{ "Skylighting" },

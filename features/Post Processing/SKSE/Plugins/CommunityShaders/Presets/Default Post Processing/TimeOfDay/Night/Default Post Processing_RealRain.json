@@ -1,0 +1,8 @@
+{
+    "RainVisibility": 32.0,
+    "ShellVisibility": 2.5,
+    "_feature": "RealRain",
+    "_metadata": {
+        "description": "Real Rain scene settings overwrite (Time of Day - Night)"
+    }
+}
