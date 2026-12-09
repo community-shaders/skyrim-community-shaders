@@ -53,7 +53,7 @@ struct CameraLatencyFix : Feature
 		CS::Setting<bool> EarlyPoll = true;               // poll input at the start of the player's update
 		CS::Setting<bool> LateLook = true;                // native: turn each render by the unconsumed look input
 		CS::Setting<bool> AutoDisable = true;             // the residual monitor may turn late look off
-		CS::Setting<float> MaxCorrectionDegrees = 10.0f;  // the most late look turns the view, for yaw and pitch each
+		CS::Setting<float> MaxCorrectionDegrees = 30.0f;  // the most late look turns the view, for yaw and pitch each
 		CS::Setting<bool> RawInput = true;                // native: the input thread reads the mouse with Raw Input; off, with DirectInput at 1 kHz
 	} settings;
 };
