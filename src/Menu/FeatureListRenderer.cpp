@@ -81,6 +81,21 @@ namespace
 	};
 	AutoHideDrawer g_drawer;
 
+	/// Whether the feature list's border (the table's resize handle) was held last frame.
+	bool g_listBorderHeld = false;
+	/// Width the pinned list had when a click on its border hid it; 0 while it is not hidden that way.
+	float g_collapsedListWidth = 0.0f;
+
+	/// True on the frame after a click, not a drag, on the feature list's border. Call each frame inside its table.
+	bool ListBorderClicked()
+	{
+		// The table reports the border it was resizing by on the previous frame
+		const bool held = ImGui::GetCurrentTable()->LastResizedColumn == 0;
+		const bool released = std::exchange(g_listBorderHeld, held) && !held;
+		const auto& io = ImGui::GetIO();
+		return released && io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < io.MouseDragThreshold * io.MouseDragThreshold;
+	}
+
 	/// Page ID the status bar's Settings / Profiling buttons asked to open (or toggle) this frame; empty when none.
 	std::string g_requestedPage;
 	/// ID of the built-in page open as of the last frame; empty while a feature or detached page is shown.
@@ -591,11 +606,21 @@ void FeatureListRenderer::RenderFeatureList(
 	// The Settings page keeps its section list pinned: auto-hiding it would leave no way to move between sections
 	const auto* openPage = selectedMenu < menuList.size() ? std::get_if<BuiltInMenu>(&menuList[selectedMenu]) : nullptr;
 	const bool settingsOpen = openPage && openPage->id == MenuPageIds::kSettings && hooks.drawSettingsNav;
-	if (globals::menu->GetSettings().AutoHideFeatureList && !settingsOpen) {
+	// Auto-hide takes over from a list hidden by a click
+	const bool autoHide = globals::menu->GetSettings().AutoHideFeatureList;
+	if (autoHide)
+		g_collapsedListWidth = 0.0f;
+	if ((autoHide || g_collapsedListWidth > 0.0f) && !settingsOpen) {
 		RenderAutoHidePane(menuList, selectedMenu, pendingFeatureSelection, categoryExpansionStates, hooks);
 	} else if (ImGui::BeginTable("Menus Table", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Resizable)) {
 		ImGui::TableSetupColumn("##ListOfMenus", 0, 2);
 		ImGui::TableSetupColumn("##MenuConfig", 0, 8);
+		// The drawer starts fully shown, so the list slides away. The Settings page keeps its list pinned.
+		if (ListBorderClicked() && !settingsOpen) {
+			const ImGuiTableColumn& list = ImGui::GetCurrentTable()->Columns[0];
+			g_collapsedListWidth = std::max(1.0f, list.WorkMaxX - list.WorkMinX);
+			g_drawer = AutoHideDrawer{ .progress = 1.0f };
+		}
 		ImGui::TableNextColumn();
 		// Changes made here (search, filters, sort, a category, a pin) rebuild the list next frame
 		RenderLeftColumn(menuList, selectedMenu, categoryExpansionStates, hooks);
@@ -1121,16 +1146,15 @@ void FeatureListRenderer::RenderAutoHidePane(
 {
 	using Constants = ThemeManager::Constants;
 	const float scale = Util::GetUIScale();
-	const ImVec2 areaMin = ImGui::GetCursorScreenPos();
-	const ImVec2 avail = ImGui::GetContentRegionAvail();
-	const float drawerWidth = std::max(avail.x * Constants::AUTOHIDE_PANEL_WIDTH_RATIO, Constants::AUTOHIDE_PANEL_MIN_WIDTH * scale);
-
-	// The page takes the full width, so it never reflows while the list slides over its left edge. It keeps the
-	// gutter a table cell would give it, which is also where the grip sits.
+	// A list hidden by a click matches the pinned list it turns back into: its width, and a table cell's padding above
+	const bool collapsed = g_collapsedListWidth > 0.0f;
+	const float cellTop = collapsed ? ImGui::GetStyle().CellPadding.y : 0.0f;
+	const ImVec2 areaMin(ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y + cellTop);
+	const ImVec2 avail(ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y - cellTop);
+	const float drawerWidth = collapsed ? g_collapsedListWidth : std::max(avail.x * Constants::AUTOHIDE_PANEL_WIDTH_RATIO, Constants::AUTOHIDE_PANEL_MIN_WIDTH * scale);
 	const float gutter = ImGui::GetStyle().CellPadding.x;
-	ImGui::Indent(gutter);
-	RenderRightColumn(menuList, selectedMenu, pendingFeatureSelection, hooks);
-	ImGui::Unindent(gutter);
+	// A list hidden by a click takes its side of the gutter along
+	const float travel = drawerWidth + (collapsed ? gutter : 0.0f);
 
 	auto& drawer = g_drawer;
 	const double now = ImGui::GetTime();
@@ -1139,7 +1163,18 @@ void FeatureListRenderer::RenderAutoHidePane(
 	const bool inEdge = inY && mouse.x >= areaMin.x - Constants::AUTOHIDE_EDGE_SLOP * scale && mouse.x < areaMin.x + Constants::AUTOHIDE_ACTIVATION_ZONE_WIDTH * scale;
 	const bool inDrawer = inY && mouse.x >= areaMin.x && mouse.x < areaMin.x + drawerWidth;
 
-	if (!drawer.open) {
+	// A list hidden by a click comes back on a click on the edge grip; once fully in, the pinned list takes over
+	const bool onGrip = collapsed && !drawer.open && ImGui::IsWindowHovered() && inY &&
+	                    mouse.x >= areaMin.x - Constants::AUTOHIDE_EDGE_SLOP * scale &&
+	                    mouse.x < areaMin.x + std::max(gutter, Constants::AUTOHIDE_GRIP_WIDTH * scale);
+	if (collapsed) {
+		if (onGrip) {
+			ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+			drawer.open = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+		} else if (drawer.open && drawer.progress >= 1.0f) {
+			g_collapsedListWidth = 0.0f;
+		}
+	} else if (!drawer.open) {
 		// Opens after the cursor has rested on the edge for a moment, so passing by does not flash the list
 		if (!inEdge)
 			drawer.hoverSince = -1.0;
@@ -1160,21 +1195,36 @@ void FeatureListRenderer::RenderAutoHidePane(
 	const float target = drawer.open ? 1.0f : 0.0f;
 	drawer.progress = Util::Anim::Smooth(drawer.progress, target, Constants::AUTOHIDE_ANIM_SPEED);
 
+	// Under auto-hide the page takes the full width, so it never reflows while the list slides over its left edge; a
+	// list hidden by a click pushes it aside. It keeps the gutter a table cell would give it, where the grip sits.
+	const float pageInset = gutter + (collapsed ? std::floor(travel * drawer.progress) : 0.0f);
+	ImGui::SetCursorScreenPos(areaMin);
+	ImGui::Indent(pageInset);
+	// Under the pinned layout's table ID the page stays the same window, so it keeps its scroll and open sections
+	if (collapsed)
+		ImGui::PushOverrideID(ImGui::GetID("Menus Table"));
+	RenderRightColumn(menuList, selectedMenu, pendingFeatureSelection, hooks);
+	if (collapsed)
+		ImGui::PopID();
+	ImGui::Unindent(pageInset);
+
 	if (drawer.progress <= 0.0f) {
 		// A thin grip on the edge hints that the list is there
 		const float grip = Constants::AUTOHIDE_GRIP_WIDTH * scale;
 		ImVec4 gripColor = Util::Colors::GetSecondary();
-		gripColor.w *= Constants::AUTOHIDE_GRIP_ALPHA;
+		if (!onGrip)
+			gripColor.w *= Constants::AUTOHIDE_GRIP_ALPHA;
 		ImGui::GetWindowDrawList()->AddRectFilled(areaMin, ImVec2(areaMin.x + grip, areaMin.y + avail.y), ImGui::GetColorU32(gripColor));
 		drawer.keepOpen = false;
 		return;
 	}
 
-	ImGui::SetCursorScreenPos(ImVec2(areaMin.x - drawerWidth * (1.0f - drawer.progress), areaMin.y));
+	ImGui::SetCursorScreenPos(ImVec2(areaMin.x - travel * (1.0f - drawer.progress), areaMin.y));
+	// Auto-hide's drawer covers the page, so it is opaque and bordered; a list hidden by a click sits beside it
 	ImVec4 background = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
-	background.w = 1.0f;
+	background.w = collapsed ? 0.0f : 1.0f;
 	ImGui::PushStyleColor(ImGuiCol_ChildBg, background);
-	if (ImGui::BeginChild("##FeatureListDrawer", ImVec2(drawerWidth, avail.y), ImGuiChildFlags_Borders)) {
+	if (ImGui::BeginChild("##FeatureListDrawer", ImVec2(drawerWidth, avail.y), collapsed ? ImGuiChildFlags_None : ImGuiChildFlags_Borders)) {
 		RenderLeftColumn(menuList, selectedMenu, categoryExpansionStates, hooks);
 		// An active field or an open popup holds the list open even with the cursor elsewhere
 		drawer.keepOpen = ImGui::IsAnyItemActive() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);

@@ -416,7 +416,9 @@ namespace Util::Anim
 		if (fullRow) {
 			rect.Min.x = window->InnerRect.Min.x + window->WindowBorderSize;
 			rect.Max.x = window->InnerRect.Max.x - window->WindowBorderSize;
-			underlay.Background()->PushClipRect(ImVec2(rect.Min.x, window->InnerClipRect.Min.y), ImVec2(rect.Max.x, window->InnerClipRect.Max.y));
+			// Never past what the parent windows show, or a list sliding out of the menu's frame keeps its highlight
+			underlay.Background()->PushClipRect(ImVec2(std::max(rect.Min.x, window->OuterRectClipped.Min.x), window->InnerClipRect.Min.y),
+				ImVec2(std::min(rect.Max.x, window->OuterRectClipped.Max.x), window->InnerClipRect.Max.y));
 		} else {
 			// The fill reaches half an item spacing past the row; keep it inside the visible clip (a table cell's, in a
 			// table) so its edge never cuts the bar
