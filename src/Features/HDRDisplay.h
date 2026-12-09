@@ -215,6 +215,26 @@ public:
 	static bool isHDRMonitor;            // Windows HDR is active (enabled in OS settings)
 	static bool isHDRCapableMonitor;     // Monitor supports HDR but Windows HDR may be off
 	static bool wasExclusiveFullscreen;  // EFS detected at swapchain creation; incompatible with HDR
+
+	/** @brief Under Wine, the part of the host that keeps HDR away, found by DetectHDR when no HDR display was detected. */
+	enum class HostHdr
+	{
+		kNone,                  // not Wine, not a Linux host, or HDR was detected
+		kOutputTakesHdr10,      // the window presents HDR10, but Wine reports no HDR display
+		kGamescopeSdr,          // inside gamescope, which does not offer HDR10 (started without --hdr-enabled)
+		kWaylandUnreachable,    // Proton's Wayland mode asked for, but Wine draws through X11: it could not reach the compositor
+		kX11OnWaylandDesktop,   // Wine draws through XWayland on a Wayland desktop
+		kX11Desktop,            // the desktop is an X11 session
+		kWaylandNoHdr10,        // Wine draws through Wayland, but the Vulkan surface offers no HDR10
+		kUnknown,               // Wine's display server is unknown
+	};
+	static HostHdr hostHdr;
+	static bool hostSnap;                 // Steam runs as a snap, whose sandbox has no link to the Wayland socket
+	static std::string hostWaylandSocket;  // the host's Wayland socket, for the snap's WAYLAND_DISPLAY
+	/** @brief Finds hostHdr from Wine's environment and the presenter's HDR10 support. Render thread. */
+	static void DiagnoseHostHdr();
+	/** @brief What to do about hostHdr, in the menu's language. Empty for kNone. */
+	static std::string HostHdrMessage();
 	bool pendingAutoDetect = false;
 
 	/** @brief Queries the DXGI output for the display's maximum luminance in nits. */

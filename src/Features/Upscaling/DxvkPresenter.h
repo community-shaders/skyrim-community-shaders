@@ -46,6 +46,8 @@ namespace FrameGen
 		void AfterPresent(bool a_presented) override;
 		/** @brief Sets the swap chain's colour space through DXGI, inside a presenter colour space transition. */
 		void SetColorSpace(bool a_hdr) override;
+		/** @brief DXGI's CheckColorSpaceSupport for HDR10: DXVK answers from the Vulkan surface (CS sets DXVK_HDR=1). */
+		std::optional<bool> OutputTakesHdr10() const override;
 
 		/** @brief DXVK exports every call frame generation needs. Resolves them on first use. */
 		bool HasFrameGenerationInterop();

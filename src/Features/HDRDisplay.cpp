@@ -27,6 +27,7 @@
 #include "Upscaling/FramePresenter.h"
 #include "Upscaling/PresentationRevision.h"
 #include "Util.h"
+#include "Utils/Wine.h"
 #include <algorithm>
 #include <dxgi1_4.h>
 #include <dxgi1_6.h>
@@ -294,6 +295,69 @@ namespace
 bool HDRDisplay::isHDRMonitor = false;
 bool HDRDisplay::isHDRCapableMonitor = false;
 bool HDRDisplay::wasExclusiveFullscreen = false;
+HDRDisplay::HostHdr HDRDisplay::hostHdr = HDRDisplay::HostHdr::kNone;
+bool HDRDisplay::hostSnap = false;
+std::string HDRDisplay::hostWaylandSocket;
+
+void HDRDisplay::DiagnoseHostHdr()
+{
+	hostHdr = HostHdr::kNone;
+	if (isHDRMonitor || !Util::Wine::Running())
+		return;
+	const auto wine = Util::Wine::Detect();
+	if (wine.host != "Linux")
+		return;
+	hostSnap = wine.snap;
+	hostWaylandSocket = wine.waylandSocket;
+	const auto hdr10 = FrameGen::ActivePresenter().OutputTakesHdr10();
+	if (hdr10.value_or(false))
+		hostHdr = HostHdr::kOutputTakesHdr10;
+	else if (wine.gamescope)
+		hostHdr = HostHdr::kGamescopeSdr;
+	else if (wine.display == Util::Wine::Display::kX11)
+		hostHdr = wine.waylandRequested ? HostHdr::kWaylandUnreachable : wine.waylandSession ? HostHdr::kX11OnWaylandDesktop :
+		                                                                                         HostHdr::kX11Desktop;
+	else if (wine.display == Util::Wine::Display::kWayland)
+		hostHdr = HostHdr::kWaylandNoHdr10;
+	else
+		hostHdr = HostHdr::kUnknown;
+	const char* display = wine.display == Util::Wine::Display::kX11 ? "X11" : wine.display == Util::Wine::Display::kWayland ? "Wayland" :
+	                                                                                                                         "unknown";
+	logger::info("[HDR] Wine {} on {}: display server {}, WINE_GRAPHICS_DRIVER wayland {}, Wayland session {} ({}), gamescope {}, snap {}, "
+				 "swap chain HDR10 {}",
+		wine.version, wine.host, display, wine.waylandRequested, wine.waylandSession, wine.waylandSocket.empty() ? "-" : wine.waylandSocket,
+		wine.gamescope, wine.snap, hdr10 ? (*hdr10 ? "yes" : "no") : "unknown");
+	logger::info("[HDR] {}", HostHdrMessage());
+}
+
+std::string HDRDisplay::HostHdrMessage()
+{
+	// The snap's sandbox replaces XDG_RUNTIME_DIR and links no Wayland socket into it, so Proton's Wayland mode needs the host's path.
+	const auto snapHint = [] {
+		if (!hostSnap)
+			return std::string();
+		return " " + I18n::GetSingleton()->Format(TKEY("host_hdr_snap"), { { "socket", hostWaylandSocket.empty() ? "/run/user/<uid>/wayland-0" : hostWaylandSocket } },
+						 "Steam runs as a snap, whose sandbox does not reach the Wayland socket: also add WAYLAND_DISPLAY={socket} to the launch options.");
+	};
+	switch (hostHdr) {
+	case HostHdr::kOutputTakesHdr10:
+		return T(TKEY("host_hdr_output_hdr10"), "The game window can present HDR10, but Wine reports no HDR display. If HDR is on in the desktop's display settings, use Advanced to enable HDR.");
+	case HostHdr::kGamescopeSdr:
+		return T(TKEY("host_hdr_gamescope"), "The game runs in gamescope without HDR. Start gamescope with --hdr-enabled, with HDR on in the desktop's display settings.");
+	case HostHdr::kWaylandUnreachable:
+		return T(TKEY("host_hdr_wayland_unreachable"), "Proton's Wayland mode is on, but Wine could not reach the Wayland compositor and draws through XWayland, which has no HDR.") + snapHint();
+	case HostHdr::kX11OnWaylandDesktop:
+		return T(TKEY("host_hdr_xwayland"), "Wine draws through XWayland, which has no HDR. For HDR, add PROTON_ENABLE_WAYLAND=1 PROTON_ENABLE_HDR=1 to the game's launch options (needs a Proton with Wayland support) and turn on HDR in the desktop's display settings.") + snapHint();
+	case HostHdr::kX11Desktop:
+		return T(TKEY("host_hdr_x11"), "The desktop is an X11 session, which has no HDR. HDR needs a Wayland desktop with HDR on, or gamescope with --hdr-enabled.");
+	case HostHdr::kWaylandNoHdr10:
+		return T(TKEY("host_hdr_wayland_no_hdr10"), "Wine draws through Wayland, but the GPU's Vulkan driver offers no HDR10 for the game window. Turn on HDR in the desktop's display settings and restart the game. If it is on, the driver has no Wayland HDR: NVIDIA needs an HDR Vulkan layer (such as VK_hdr_layer) or a driver that supports it.");
+	case HostHdr::kUnknown:
+		return T(TKEY("host_hdr_unknown"), "Running under Wine. HDR needs Proton's Wayland mode (PROTON_ENABLE_WAYLAND=1 PROTON_ENABLE_HDR=1 in the launch options) and HDR on in the desktop's display settings.");
+	default:
+		return {};
+	}
+}
 
 bool HDRDisplay::DetectHDR()
 {
@@ -311,6 +375,7 @@ bool HDRDisplay::DetectHDR()
 	isHDRMonitor = hdrEnabled;
 	isHDRCapableMonitor = hdrSupported;
 	logger::info("[HDR] HDR display detection: supported={}, enabled={}", hdrSupported, hdrEnabled);
+	DiagnoseHostHdr();
 	return hdrEnabled;
 }
 
@@ -337,6 +402,13 @@ void HDRDisplay::DrawSettings()
 		}
 	} else {
 		Util::Text::Warning(T(TKEY("sdr_display_not_detected"), "SDR Display (HDR not detected)"));
+	}
+	if (!isHDRMonitor && hostHdr != HostHdr::kNone) {
+		const auto message = HostHdrMessage();
+		if (hostHdr == HostHdr::kOutputTakesHdr10)
+			Util::Text::WrappedInfo("%s", message.c_str());
+		else
+			Util::Text::WrappedWarning("%s", message.c_str());
 	}
 
 	const bool isExclusiveFullscreen = globals::features::upscaling.loaded ? !globals::features::upscaling.isWindowed : wasExclusiveFullscreen;

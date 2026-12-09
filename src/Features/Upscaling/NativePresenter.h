@@ -42,6 +42,8 @@ namespace FrameGen
 		/** @brief Logs whether the adopted swap chain has the frame's colour space. The revision that changed it asked for the swap chain. */
 		void SetColorSpace(bool a_hdr) override;
 		std::optional<bool> LayerVsync() const override;
+		/** @brief The surface's HDR10 support, which the native device reads when it makes the swap chain. */
+		std::optional<bool> OutputTakesHdr10() const override;
 
 		/** @brief The submission thread made the swap chain for request a_serial. Called by the native device only. */
 		void Replaced(uint64_t a_serial) { NoteAdopted(a_serial); }

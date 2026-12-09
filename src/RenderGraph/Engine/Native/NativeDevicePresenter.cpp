@@ -157,4 +157,12 @@ namespace FrameGen
 			return std::nullopt;
 		return adopted.vsync;
 	}
+
+	std::optional<bool> NativePresenter::OutputTakesHdr10() const
+	{
+		const auto* device = NativeDevice::g_device;
+		if (!device || !device->swapchain)
+			return std::nullopt;
+		return device->hdr10Supported.load(std::memory_order_relaxed);
+	}
 }

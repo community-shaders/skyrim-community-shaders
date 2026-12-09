@@ -83,6 +83,12 @@ namespace FrameGen
 		 * keeps one, or while a replacement is in flight. Render owner.
 		 */
 		virtual std::optional<bool> LayerVsync() const { return std::nullopt; }
+
+		/**
+		 * @brief Whether the window's swap chain can present HDR10 (ST.2084, Rec. 2020), as the present path reports it: on Wine, what
+		 * the host's Vulkan surface offers. Nothing when the backend cannot tell. Render thread.
+		 */
+		virtual std::optional<bool> OutputTakesHdr10() const { return std::nullopt; }
 	};
 
 	/**

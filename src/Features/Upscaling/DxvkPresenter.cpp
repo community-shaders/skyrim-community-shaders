@@ -285,6 +285,17 @@ namespace FrameGen
 		globals::d3d::context->CopySubresourceRegion(backBuffer.get(), 0, 0, 0, 0, source, 0, &box);
 	}
 
+	std::optional<bool> DxvkPresenter::OutputTakesHdr10() const
+	{
+		winrt::com_ptr<IDXGISwapChain3> swapChain;
+		if (!globals::d3d::swapChain || FAILED(globals::d3d::swapChain->QueryInterface(IID_PPV_ARGS(swapChain.put()))) || !swapChain)
+			return std::nullopt;
+		UINT support = 0;
+		if (FAILED(swapChain->CheckColorSpaceSupport(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, &support)))
+			return std::nullopt;
+		return (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) != 0;
+	}
+
 	void DxvkPresenter::SetColorSpace(bool a_hdr)
 	{
 		winrt::com_ptr<IDXGISwapChain4> swapChain;
