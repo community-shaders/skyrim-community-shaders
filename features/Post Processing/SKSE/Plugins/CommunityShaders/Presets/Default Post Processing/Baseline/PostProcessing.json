@@ -118,7 +118,7 @@
             "exposureTemperatureTint": [1.0, 65.0, 0.0, 0.0],
             "gain": [1.0, 1.0, 1.0, 1.0],
             "gameCinematicBlend": [0.0, 0.0, 0.0],
-            "gameFadeBlend": 1.0,
+            "gameFadeBlend": 0.0,
             "gameTintBlend": 0.0,
             "gamma": [0.0, 0.0, 0.0, 0.0],
             "highlightsGain": [1.0, 1.0, 1.0, 0.0],
@@ -280,7 +280,7 @@
             "HaloWidth": 0.5,
             "Intensity": 1.0,
             "KernelScale": 0.10000000149011612,
-            "ThresholdEV": 5.0,
+            "ThresholdEV": 8.0,
             "ThresholdRange": 1.0,
             "Tint": [1.0, 0.8500000238418579, 0.699999988079071]
         }

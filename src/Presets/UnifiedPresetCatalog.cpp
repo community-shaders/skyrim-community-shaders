@@ -3,6 +3,7 @@
 
 #include "BaselineManager.h"
 #include "CSEditor/FormEditSources.h"
+#include "CSEditor/SceneManager/PresetExportTransaction.h"
 #include "CSEditor/SceneManager/SceneManager.h"
 #include "CSEditor/SceneManager/SceneSettingsManager.h"
 #include "CSEditor/WeatherUtils.h"
@@ -27,6 +28,7 @@
 #include <fstream>
 #include <imgui.h>
 #include <nlohmann/json.hpp>
+#include <ranges>
 #include <span>
 #include <stb_image.h>
 #include <vector>
@@ -57,8 +59,6 @@ namespace
 	constexpr const char* kDefaultPacksSeenKey = "defaultPacksSeen";
 	/// Packs shipped with features, best first; each is a candidate only with its requiredFeatures installed.
 	constexpr std::array<std::string_view, 2> kDefaultPackIds = { "Default Physical Sky", "Default Post Processing" };
-	/// Where an Effects 11 Legacy install or a real ENB keeps enbseries.ini, relative to the game folder.
-	constexpr std::array<const char*, 2> kEnbSeriesRoots = { ".", "Data" };
 
 	/** @brief Whether a pack id names one of the shipped default packs. */
 	bool IsDefaultPackId(const std::string& id)
@@ -77,15 +77,6 @@ namespace
 			return std::filesystem::exists(Util::PathHelpers::GetFeatureIniPath(shortName), ec);
 		});
 		return installed ? std::optional(std::move(manifest)) : std::nullopt;
-	}
-
-	/** @brief Whether an enbseries.ini sits in the game or Data folder, meaning the user already runs an ENB-style preset. */
-	bool HasEnbSeriesInstall()
-	{
-		std::error_code ec;
-		return std::ranges::any_of(kEnbSeriesRoots, [&](const char* root) {
-			return std::filesystem::exists(std::filesystem::path(root) / PresetManager::kEnbSeriesIniName, ec);
-		});
 	}
 
 	/** @brief The Effects 11 preset id a pack switches to, read off the form of its id. */
@@ -336,8 +327,9 @@ std::filesystem::path UnifiedPresetCatalog::GetActivePackRoot() const
 	return Util::PathHelpers::GetUnifiedPackPath(activePackId);
 }
 
-std::filesystem::path UnifiedPresetCatalog::ResolveActivePackPath(const std::filesystem::path& path) const
+std::filesystem::path UnifiedPresetCatalog::ResolveActivePackPath(std::string_view utf8Path) const
 {
+	const auto path = Util::PathHelpers::FromUtf8(utf8Path);
 	std::error_code ec;
 	if (path.empty() || path.is_absolute() || std::filesystem::exists(path, ec))
 		return path;
@@ -566,6 +558,8 @@ void UnifiedPresetCatalog::Discover()
 	PostProcessingPresets::MigrateLegacyPresets();
 	DiscoverUnifiedPacks();
 	DiscoverEffects11Presets();
+	// Not persisted here, so a pack hidden for one session (e.g. by MO2) keeps its place until the next save.
+	std::erase_if(baselinePackIds, [this](const std::string& id) { return !FindPack(id); });
 
 	// With nothing saved, the Legacy install still runs by default; show it as the active pack without persisting.
 	if (activePackId.empty() && !activePipeline && PresetManager::GetSingleton().IsLegacyActive() &&
@@ -741,6 +735,7 @@ bool UnifiedPresetCatalog::ApplyPack(const std::string& id, bool saveEffects11Cu
 
 	// A Baseline-only pack is its own layer, so it must not displace the active Effects 11 / CS pack.
 	if (appliedAny) {
+		RemoveReplaceableBaselines(id);
 		// The scene layer always follows the active pack, so a pack without scene files clears it.
 		activePackId = id;
 		globals::features::sceneManager.ReloadOverwrites();
@@ -764,8 +759,11 @@ bool UnifiedPresetCatalog::ApplyPack(const std::string& id, bool saveEffects11Cu
 void UnifiedPresetCatalog::DisableActivePack()
 {
 	assert(!activePackId.empty());
-	if (const auto* pack = FindPack(activePackId); pack && pack->hasEffects11)
+	const auto* pack = FindPack(activePackId);
+	if (pack && pack->hasEffects11)
 		UsePackPipeline(PostProcessingMode::Mode::Vanilla);
+	if (RemoveBaseline(activePackId) && pack)
+		RevertBootToggles({ pack });
 	SetActivePackId("");
 	globals::features::sceneManager.ReloadOverwrites();
 	CSEditor::ReloadFormEdits();
@@ -801,7 +799,8 @@ std::optional<json> UnifiedPresetCatalog::ApplyDefaultPackIfNew()
 
 	// Another default pack in use is replaced by a better one; anything the user picked is left alone.
 	const bool otherPresetInUse = (!activePackId.empty() && !IsDefaultPackId(activePackId)) ||
-	                              !std::ranges::all_of(baselinePackIds, IsDefaultPackId) || HasEnbSeriesInstall();
+	                              !std::ranges::all_of(baselinePackIds, IsDefaultPackId) ||
+	                              PresetManager::GetSingleton().HasLegacyInstall();
 	if (!bestIsNew || otherPresetInUse) {
 		SaveActiveState();
 		return std::nullopt;
@@ -946,6 +945,55 @@ bool UnifiedPresetCatalog::RemoveBaseline(const std::string& id)
 	return true;
 }
 
+void UnifiedPresetCatalog::RemoveReplaceableBaselines(const std::string& keepId)
+{
+	std::vector<const PackInfo*> removed;
+	// Copied because RemoveBaseline edits the list.
+	for (const auto& id : std::vector<std::string>(baselinePackIds)) {
+		const auto* pack = FindPack(id);
+		if (id == keepId || !pack || !pack->HasReplaceablePayload())
+			continue;
+		RemoveBaseline(id);
+		removed.push_back(pack);
+	}
+
+	RevertBootToggles(removed);
+}
+
+void UnifiedPresetCatalog::RevertBootToggles(const std::vector<const PackInfo*>& removed) const
+{
+	if (removed.empty())
+		return;
+
+	// The highest-priority surviving pack that sets a toggle keeps owning it.
+	const auto survivingToggle = [this](const std::string& featureName) -> std::optional<bool> {
+		for (const auto& id : baselinePackIds | std::views::reverse) {
+			const auto* pack = FindPack(id);
+			if (!pack)
+				continue;
+			if (const auto it = pack->disableAtBoot.find(featureName); it != pack->disableAtBoot.end())
+				return it->second;
+		}
+		return std::nullopt;
+	};
+	auto* state = globals::state;
+	bool bootTogglesChanged = false;
+	for (const auto* pack : removed) {
+		if (!pack)
+			continue;
+		for (const auto& [featureName, disabled] : pack->disableAtBoot) {
+			// A toggle changed since the pack set it is the user's to keep.
+			if (state->IsFeatureDisabled(featureName) != disabled)
+				continue;
+			const auto* feature = Feature::FindFeatureByShortName(featureName);
+			state->SetFeatureDisabled(featureName, survivingToggle(featureName).value_or(feature && feature->IsDisabledByDefault()));
+			bootTogglesChanged = true;
+		}
+	}
+	if (bootTogglesChanged)
+		state->CheckCoreSettingsChanged();
+}
+
 bool UnifiedPresetCatalog::MoveBaseline(const std::string& id, bool raise)
 {
 	const auto found = std::ranges::find(baselinePackIds, id);
@@ -1004,4 +1052,38 @@ bool UnifiedPresetCatalog::OpenPackFolder(const std::string& id) const
 	}
 
 	return Util::FileHelpers::OpenWithShell(path);
+}
+
+std::string UnifiedPresetCatalog::DuplicatePack(const std::string& id, const std::string& newName)
+{
+	const auto* pack = FindPack(id);
+	const auto newId = Util::FileHelpers::SanitizeFileName(newName);
+	if (!pack || pack->source != SourceKind::UnifiedPack || newId.empty() || SceneSettingsManager::IsReservedPresetName(newId) || !Util::PathHelpers::GetUnifiedPackPaths(newId).empty())
+		return {};
+
+	PresetExportTransaction transaction(Util::PathHelpers::GetUnifiedPackPath(newId));
+	if (!transaction.Prepare())
+		return {};
+	const auto& root = transaction.Root();
+	try {
+		std::filesystem::copy(pack->rootPath, root, std::filesystem::copy_options::recursive);
+		// scene files are named <packId>_<feature>.json
+		for (const auto& path : SceneSettingsManager::FindPresetFiles(root, id))
+			std::filesystem::rename(path, path.parent_path() / Util::PathHelpers::FromUtf8(newId + Util::PathHelpers::ToUtf8(path.filename()).substr(id.size())));
+		if (const auto manifestPath = root / Util::PathHelpers::FromUtf8(id + ".json"); std::filesystem::exists(manifestPath))
+			std::filesystem::rename(manifestPath, root / Util::PathHelpers::FromUtf8(newId + ".json"));
+
+		std::string manifestError;
+		auto manifest = ReadPackManifest(root, &manifestError);
+		if (!manifestError.empty())
+			return {};
+		manifest[PackManifest::kNameKey] = newId;
+		if (!Util::FileHelpers::WriteJsonAtomically(GetPackManifestPath(root), manifest, 4, "preset pack manifest") || !transaction.Commit())
+			return {};
+	} catch (const std::exception& e) {
+		logger::error("[Presets] Failed to duplicate '{}' as '{}': {}", id, newId, e.what());
+		return {};
+	}
+	logger::info("[Presets] Duplicated '{}' as '{}'", id, newId);
+	return newId;
 }

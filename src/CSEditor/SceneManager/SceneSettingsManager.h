@@ -233,6 +233,8 @@ public:
 
 	/// Every scene file the pack of this name currently owns, across every scene directory in Presets/<Name>/.
 	static std::vector<std::filesystem::path> FindPresetFiles(const std::string& packId);
+	/// same, under any pack root
+	static std::vector<std::filesystem::path> FindPresetFiles(const std::filesystem::path& packRoot, const std::string& packId);
 
 	using PresetType = UnifiedPresetCatalog::PresetType;
 
@@ -666,6 +668,10 @@ public:
 		bool conflicts = false;
 		/// A source tombstone: lands as one, suppressing the destination's mod value.
 		bool deleted = false;
+		/// A disabled source entry: only offered over an enabled destination entry, which it disables.
+		bool paused = false;
+		/// The source leaves this destination user entry's address unset, so an overwrite removes it.
+		bool removes = false;
 	};
 
 	/// Aggregate result of one transactional copy.

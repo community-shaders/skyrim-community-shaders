@@ -1,6 +1,6 @@
 {
     "cloudOcclusionStrength": 3.0,
-    "diskIntensity": 800.0,
+    "diskIntensity": 2000.0,
     "edgeSoftness": 1.0,
     "enabled": 1,
     "haloAngularWidth": 0.0872664675116539,

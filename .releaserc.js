@@ -17,8 +17,8 @@ const hotfixLine = /^hotfix\/(\d+\.(?:\d+|x)\.x)$/.exec(refName)?.[1];
 
 // A scoped hotfix branch accepts patch/minor/major, so an unclamped `feat:`
 // on hotfix/1.2.x would resolve to 1.3.0 and collide with a version already
-// shipped from main. release-hotfix.yaml only cherry-picks fix:/perf:, but
-// clamp here as well so a hand-pushed commit can't jump the line.
+// shipped from main. Clamp so a cherry-picked or hand-pushed commit can't jump
+// the line. chore: and hand-picked refactor: commits also cut a patch.
 // The default angular preset ignores `feat!:` headers without a BREAKING CHANGE
 // footer, so use conventionalcommits to make `!` release a major and list it.
 // Keep the preset on v9 (release-semantic.yaml): v10 needs a newer changelog writer.
@@ -31,6 +31,8 @@ const commitAnalyzer = [
       releaseRules: [
         { breaking: true, release: 'patch' },
         { type: 'feat', release: 'patch' },
+        { type: 'chore', release: 'patch' },
+        { type: 'refactor', release: 'patch' },
       ],
     }),
   },

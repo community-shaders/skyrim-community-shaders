@@ -10,3 +10,4 @@
 #include "Utils/Serialize.h"
 #include "Utils/UI.h"
 #include "Utils/WinApi.h"
+#include <REX/W32/Bridge.h>

@@ -189,6 +189,19 @@ namespace PBR
 		return GetThinSurfaceNormal(faceNormal, V);
 	}
 
+	/// @brief Rebuild blue for a two-channel (BC5 UNORM) tangent-space normal map sample
+	/// @param rawNormal Raw 0..1 normal map sample, before any layer blend or unpack
+	/// @return The sample with blue rebuilt from red and green when blue is exactly 0, otherwise unchanged
+	/// @note BC5 samples with blue = 0 at every mip and under any filter, and no outward tangent-space normal
+	/// encodes it (z >= 0 means blue >= 0.5). Not for model-space normals, which can legitimately encode
+	/// blue = 0. BC5 SNORM is not supported: its red and green are already signed.
+	float3 ReconstructTwoChannelNormal(float3 rawNormal)
+	{
+		float2 xy = rawNormal.xy * 2.0f - 1.0f;
+		float z = sqrt(saturate(1.0f - dot(xy, xy)));
+		return rawNormal.z == 0.0f ? float3(rawNormal.xy, z * 0.5f + 0.5f) : rawNormal;
+	}
+
 	void GetThinSurfaceSubsurfaceAlbedos(float3 baseColor, float3 scatteringColor, float opacity, float balance,
 		out float reflectionWeight, out float3 frontTransmissionAlbedo, out float3 backTransmissionAlbedo)
 	{
@@ -264,6 +277,24 @@ namespace PBR
 	float GetFoliageShadowVisibility(float shadow, float opacity)
 	{
 		return lerp(1.0f - saturate(opacity), 1.0f, saturate(shadow));
+	}
+
+	/**
+	 * @brief Scales the occlusion baked into a vertex color by the Vertex AO Strength setting.
+	 *
+	 * The brightest channel is the authored occlusion and the color divided by it is the tint.
+	 * Strength 0 keeps only the tint, strength 1 keeps the authored color. Pure black has no
+	 * tint, so it reads as fully occluded white: black stays black at strength 1 and fades to
+	 * white as the strength goes to 0, matching how every other color behaves as it nears black.
+	 * @param vertexColor Linear vertex color.
+	 * @param strength Vertex AO strength in [0, 1].
+	 * @return Linear vertex color with its occlusion scaled by the strength.
+	 */
+	float3 ApplyVertexAOStrength(float3 vertexColor, float strength)
+	{
+		float vertexAO = max(max(vertexColor.r, vertexColor.g), vertexColor.b);
+		float3 tint = vertexAO > 0.0f ? vertexColor / max(vertexAO, EPSILON_DIVISION) : 1.0f;
+		return tint * lerp(1.0f, vertexAO, strength);
 	}
 
 	/// @brief Calculate coefficients of the OpenPBR fuzz albedo fit (Zeltner et al. 2022)

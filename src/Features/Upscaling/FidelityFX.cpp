@@ -349,7 +349,7 @@ void FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 	FfxFsr3DispatchUpscaleDescription dispatchParameters{};
 	dispatchParameters.commandList = ffxGetCommandListDX11(context);
 	dispatchParameters.color = ffxGetResource(a_upscalingTexture, L"FSR3_Input_OutputColor");
-	dispatchParameters.depth = ffxGetResource(depthTexture.texture, L"FSR3_InputDepth");
+	dispatchParameters.depth = ffxGetResource(REX::W32::AsReal(depthTexture.texture), L"FSR3_InputDepth");
 	dispatchParameters.motionVectors = ffxGetResource(a_motionVectors, L"FSR3_InputMotionVectors");
 	dispatchParameters.exposure = ffxGetResource(nullptr, L"FSR3_InputExposure");
 	dispatchParameters.upscaleOutput = ffxGetResource(a_upscalingTexture, L"FSR3_OutputColor");

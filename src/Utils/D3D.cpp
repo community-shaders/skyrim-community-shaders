@@ -79,6 +79,10 @@ namespace Util
 			multithread->SetMultithreadProtected(multithreadScopePriorProtection);
 	}
 
+	static_assert(MipChainLength(8, 8, 5) == 4);
+	static_assert(MipChainLength(1920, 1080, 5) == 5);
+	static_assert(MipChainLength(0, 0, 5) == 1);
+
 	ID3D11ShaderResourceView* GetCurrentSceneDepthSRV(bool prefer16bit)
 	{
 		auto renderer = globals::game::renderer;
@@ -86,7 +90,7 @@ namespace Util
 			return nullptr;
 		auto& zPrepassCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
 		if (globals::deferred && globals::deferred->sceneDepthFinal)
-			return zPrepassCopy.depthSRV;
+			return REX::W32::AsReal(zPrepassCopy.depthSRV);
 
 		auto& tb = globals::features::terrainBlending;
 		if (tb.loaded && tb.settings.Enabled) {
@@ -94,7 +98,7 @@ namespace Util
 			if (srv)
 				return srv;
 		}
-		return zPrepassCopy.depthSRV;
+		return REX::W32::AsReal(zPrepassCopy.depthSRV);
 	}
 
 	ID3D11ShaderResourceView* GetSRVFromRTV(const ID3D11RenderTargetView* a_rtv)
@@ -103,8 +107,8 @@ namespace Util
 			if (auto r = globals::game::renderer) {
 				for (int i = 0; i < RE::RENDER_TARGETS::kTOTAL; i++) {
 					auto rt = r->GetRuntimeData().renderTargets[i];
-					if (a_rtv == rt.RTV) {
-						return rt.SRV;
+					if (a_rtv == REX::W32::AsReal(rt.RTV)) {
+						return REX::W32::AsReal(rt.SRV);
 					}
 				}
 			}
@@ -118,8 +122,8 @@ namespace Util
 			if (auto r = globals::game::renderer) {
 				for (int i = 0; i < RE::RENDER_TARGETS::kTOTAL; i++) {
 					auto rt = r->GetRuntimeData().renderTargets[i];
-					if (a_srv == rt.SRV || a_srv == rt.SRVCopy) {
-						return rt.RTV;
+					if (a_srv == REX::W32::AsReal(rt.SRV) || a_srv == REX::W32::AsReal(rt.SRVCopy)) {
+						return REX::W32::AsReal(rt.RTV);
 					}
 				}
 			}
@@ -135,7 +139,7 @@ namespace Util
 			if (auto r = globals::game::renderer) {
 				for (int i = 0; i < RE::RENDER_TARGETS::kTOTAL; i++) {
 					auto rt = r->GetRuntimeData().renderTargets[i];
-					if (a_srv == rt.SRV || a_srv == rt.SRVCopy) {
+					if (a_srv == REX::W32::AsReal(rt.SRV) || a_srv == REX::W32::AsReal(rt.SRVCopy)) {
 						return std::string(magic_enum::enum_name(static_cast<RENDER_TARGET>(i)));
 					}
 				}
@@ -151,7 +155,7 @@ namespace Util
 			if (auto r = globals::game::renderer) {
 				for (int i = 0; i < RE::RENDER_TARGETS::kTOTAL; i++) {
 					auto rt = r->GetRuntimeData().renderTargets[i];
-					if (a_rtv == rt.RTV) {
+					if (a_rtv == REX::W32::AsReal(rt.RTV)) {
 						return std::string(magic_enum::enum_name(static_cast<RENDER_TARGET>(i)));
 					}
 				}
@@ -675,8 +679,11 @@ namespace Util
 		namespace fs = std::filesystem;
 
 		DirectX::ScratchImage cpuImage;
-		if (const auto hr = CaptureTexture(device, context, tex, cpuImage); FAILED(hr))
-			return hr;
+		{
+			const RendererLock lock(*globals::game::renderer);
+			if (const auto hr = CaptureTexture(device, context, tex, cpuImage); FAILED(hr))
+				return hr;
+		}
 
 		const auto parent = path.parent_path();
 		std::error_code ec;

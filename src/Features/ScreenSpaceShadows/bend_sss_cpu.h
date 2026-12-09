@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+
 // Copyright 2023 Sony Interactive Entertainment.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -93,7 +95,8 @@ namespace Bend
 			result.LightCoordinate_Shader[2] = result.LightCoordinate_Shader[2] * 0.5f + 0.5f;
 		}
 
-		int light_xy[2] = { (int)(result.LightCoordinate_Shader[0] + 0.5f), (int)(result.LightCoordinate_Shader[1] + 0.5f) };
+		// The shader offsets rays from the floor(LightCoordinate) texel
+		int light_xy[2] = { (int)std::floor(result.LightCoordinate_Shader[0]), (int)std::floor(result.LightCoordinate_Shader[1]) };
 
 		// Make the bounds inclusive, relative to the light
 		const int biased_bounds[4] = {
@@ -111,12 +114,15 @@ namespace Bend
 			// Quads 0 and 3 needs to be +1 vertically, 1 and 2 need to be +1 horizontally
 			bool vertical = q == 0 || q == 3;
 
+			// Quads 0/3 skip the light column, 1/2 its row: pad that axis a texel each way
+			const int slack[2] = { vertical ? 1 : 0, vertical ? 0 : 1 };
+
 			// Bounds relative to the quadrant
 			const int bounds[4] = {
-				bend_max(0, ((q & 1) ? biased_bounds[0] : -biased_bounds[2])) / inWaveSize,
-				bend_max(0, ((q & 2) ? biased_bounds[1] : -biased_bounds[3])) / inWaveSize,
-				bend_max(0, (((q & 1) ? biased_bounds[2] : -biased_bounds[0]) + inWaveSize * (vertical ? 1 : 2) - 1)) / inWaveSize,
-				bend_max(0, (((q & 2) ? biased_bounds[3] : -biased_bounds[1]) + inWaveSize * (vertical ? 2 : 1) - 1)) / inWaveSize,
+				bend_max(0, ((q & 1) ? biased_bounds[0] : -biased_bounds[2]) - slack[0]) / inWaveSize,
+				bend_max(0, ((q & 2) ? biased_bounds[1] : -biased_bounds[3]) - slack[1]) / inWaveSize,
+				bend_max(0, (((q & 1) ? biased_bounds[2] : -biased_bounds[0]) + inWaveSize * (vertical ? 1 : 2) - 1 + slack[0])) / inWaveSize,
+				bend_max(0, (((q & 2) ? biased_bounds[3] : -biased_bounds[1]) + inWaveSize * (vertical ? 2 : 1) - 1 + slack[1])) / inWaveSize,
 			};
 
 			if ((bounds[2] - bounds[0]) > 0 && (bounds[3] - bounds[1]) > 0) {

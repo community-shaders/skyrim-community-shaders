@@ -465,7 +465,9 @@ public:
 		static constexpr ImVec4 PRESET_LOGO_PLACEHOLDER_COLOR{ 0.15f, 0.15f, 0.18f, 1.0f };    // Row logo fill when a pack has none
 		static constexpr ImVec4 PRESET_POSTER_PLACEHOLDER_COLOR{ 0.12f, 0.12f, 0.14f, 1.0f };  // Detail poster fill when a pack has no cover
 		static constexpr float PRESET_POSTER_HEIGHT_FRAMES = 6.0f;                             // Detail poster height, in frame heights
-		static constexpr float PRESET_POSTER_ASPECT = 2.0f / 3.0f;                             // Detail poster width over height (portrait)
+		static constexpr float PRESET_POSTER_ASPECT = 2.0f / 3.0f;                             // Detail poster width over height with no cover (portrait)
+		static constexpr float PRESET_POSTER_MIN_ASPECT = 1.0f / 2.0f;                         // Narrowest a cover may make the detail poster
+		static constexpr float PRESET_POSTER_MAX_ASPECT = 16.0f / 9.0f;                        // Widest a cover may make the detail poster
 		static constexpr float PRESET_THUMB_HEIGHT_FRAMES = 4.0f;                              // Screenshot thumbnail width, in frame heights
 		static constexpr float SCREENSHOT_ASPECT = 16.0f / 9.0f;                               // Screenshot width over height
 

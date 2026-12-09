@@ -87,6 +87,8 @@ public:
 		bool IsE11() const { return type ? *type == PresetType::E11 : hasEffects11; }
 		/** @brief Grouped as CS: the declared type, else whether scene files or form edits were found. */
 		bool IsCS() const { return type ? *type == PresetType::CS : hasCSPresets || hasFormEdits; }
+		/** @brief Ships Effects 11, CS Presets or form edits, so applying it replaces the previous such pack. */
+		bool HasReplaceablePayload() const { return hasEffects11 || hasCSPresets || hasFormEdits; }
 		/** @brief Grouped as Baseline: the declared type, else whether a Baseline folder was found. */
 		bool IsBaseline() const { return type ? *type == PresetType::Baseline : hasBaseline; }
 		/** @brief Grouped under the given type. */
@@ -136,9 +138,9 @@ public:
 	/** @brief Folder of the active unified pack; empty when none is active or the active preset is an orphan. */
 	std::filesystem::path GetActivePackRoot() const;
 
-	/** @brief Resolves a relative path against the game directory first, then the active pack root.
+	/** @brief Resolves a UTF-8 settings path against the game directory first, then the active pack root.
 	 *  @return The first existing candidate, or the path unchanged when neither exists. */
-	std::filesystem::path ResolveActivePackPath(const std::filesystem::path& path) const;
+	std::filesystem::path ResolveActivePackPath(std::string_view utf8Path) const;
 
 	/** @brief The pack with this id, or null. */
 	PackInfo* FindPack(const std::string& id);
@@ -153,11 +155,12 @@ public:
 	void ReleaseAllArtwork();
 
 	/** @brief Applies Effects11, swaps the Scene Manager overwrite layer to this pack's CS Presets files, and
-	 *  enables its Baseline overwrites. A Baseline-only pack leaves the active pack and scene layer untouched. */
+	 *  enables its Baseline overwrites. A CS or Effects 11 pack also drops the Baseline of the pack it replaces, while a
+	 *  Baseline-only pack stacks on top and leaves the active pack and scene layer untouched. */
 	bool ApplyPack(const std::string& id, bool saveEffects11Current = true);
 
-	/** @brief Turns the active pack off: an Effects 11 pack switches the pipeline to Vanilla,
-	 *  and the scene layer and form edits fall back to the user's own. */
+	/** @brief Turns the active pack off: removes its Baseline overwrites and reverts the boot toggles it set,
+	 *  switches an Effects 11 pack's pipeline to Vanilla, and lets the scene layer and form edits fall back to the user's own. */
 	void DisableActivePack();
 
 	/** @brief Makes the best shipped default pack active and enables its Baseline the first time it becomes available
@@ -206,6 +209,8 @@ public:
 	bool OpenPresetsFolder() const;
 	/** @brief Opens a pack's folder in Explorer, preferring its physical copy over the MO2 VFS path. */
 	bool OpenPackFolder(const std::string& id) const;
+	/** @brief Copies a pack under a new name; Discover lists it. @return The new id, or empty on failure. */
+	std::string DuplicatePack(const std::string& id, const std::string& newName);
 
 	/** @brief A pack's manifest file: `<PackId>.json`, else the legacy `preset.json` when only that exists. */
 	static std::filesystem::path GetPackManifestPath(const std::filesystem::path& packRoot);
@@ -230,6 +235,12 @@ private:
 
 	/** @brief Enables a pack's Baseline overwrites as the last layer and reapplies them to the loaded features. */
 	void EnableBaseline(const PackInfo& pack);
+	/** @brief Removes the Baseline of every enabled pack that also ships CS or Effects 11 content, except keepId,
+	 *  and reverts the boot toggles those packs set to each feature's default. Pure Baseline packs stay stacked. */
+	void RemoveReplaceableBaselines(const std::string& keepId);
+	/** @brief Reverts boot toggles set by removed Baseline packs to any surviving Baseline pack's choice or each
+	 *  feature's default, leaving toggles the user changed since the pack set them untouched. */
+	void RevertBootToggles(const std::vector<const PackInfo*>& removed) const;
 	/** @brief Adds a pack whose Baseline sets settings the user changed to the pending overlap prompt. */
 	void QueueBaselineOverlap(const std::string& packId, const std::vector<Feature*>& features);
 

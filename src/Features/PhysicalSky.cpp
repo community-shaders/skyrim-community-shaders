@@ -834,7 +834,7 @@ void PhysicalSky::SettingsCelestials()
 	const auto drawMoonIlluminance = [](float3& color) {
 		DrawIlluminanceControl(T(TKEY("moon_illuminance"), "Lunar Illuminance"), color, kMoonIlluminanceSpeed);
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted(T(TKEY("moon_illuminance_hint"), "Full-moon illuminance on a surface perpendicular to the moon, before atmospheric extinction. Other phases scale it by how much of the moon texture is lit, and the visible disc is drawn to match. Scales all channels together, preserving the color."));
+			ImGui::TextUnformatted(T(TKEY("moon_illuminance_hint"), "Full-moon illuminance on a surface perpendicular to the moon, before atmospheric extinction. Other phases scale it by how much of the moon texture is lit, and the visible disc is drawn to match. The light never drops below Sky Sync's New Moon Intensity. Scales all channels together, preserving the color."));
 	};
 
 	const auto moonDiskRadiusTip = [] {
@@ -1822,6 +1822,7 @@ void PhysicalSky::SetupResources()
 		texMsLut = eastl::make_unique<Texture2D>(tex2dDesc);
 		texMsLut->CreateSRV(srvDesc);
 		texMsLut->CreateUAV(uavDesc);
+		atmosphereLutCache.Invalidate();
 
 		tex2dDesc.Width = kSvLutW;
 		tex2dDesc.Height = kSvLutH;
@@ -1856,7 +1857,7 @@ void PhysicalSky::SetupResources()
 	{
 		D3D11_TEXTURE2D_DESC texDesc;
 		auto mainTex = globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
-		mainTex.texture->GetDesc(&texDesc);
+		REX::W32::AsReal(mainTex.texture)->GetDesc(&texDesc);
 		texDesc.Format = DXGI_FORMAT_R8_UNORM;
 		texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 		texDesc.MipLevels = 1;
@@ -1917,6 +1918,7 @@ void PhysicalSky::UpdateShaders()
 		shaders.Cancel();
 		baseShadersQueued = volumetricShadersQueued = false;
 		diskPhaseValid = false;
+		atmosphereLutCache.Invalidate();
 	}
 	shaders.Publish();
 	if (!baseShadersQueued) {
@@ -1974,7 +1976,7 @@ bool PhysicalSky::ShadersOK()
 	                           (vsCloudBoundary && psCloudBoundary && texCloudBoundary && cloudBoundaryCB && cloudBoundaryIndices && cloudBoundaryBlend && cloudBoundaryRasterizer && cloudBoundaryDepth &&
 								   csCloudHeightBounds && csCloudHeightBoundsReduce && texCloudHeightBounds && texCloudHeightBoundsTiles && texCloudWeatherBounds &&
 								   ambientShadersOk && cloudAmbientVolumeCB && reconstructionShadersOk &&
-								   csVolMainView && csUpperView && csUpperSunDepth && texUpperSunDepth && csVolMainWithoutStorm && csVolMainSingleVolcanic && csStormTiles && texStormTiles && csVolCubeReproject && csVolShadowVolume && csVolShadowResample && texShadowVolumeRaw && csCloudShadowMean && csCloudShadowMeanVolcanic && texCloudShadowMean && csVolCubemap && csVolAmbientSH && csCloudAmbientReduce && texVolCloudAmbientSH && texCloudAmbientPartial &&
+								   csVolMainView && csUpperView && csUpperSunDepth && texUpperSunDepth && csVolMainWithoutStorm && csVolMainSingleVolcanic && csStormTiles && texStormTiles && csVolCubeReproject && csVolShadowVolume && csVolShadowResample && texShadowVolumeRaw && texShadowVolumeHistory && csCloudShadowMean && csCloudShadowMeanVolcanic && texCloudShadowMean && csVolCubemap && csVolCubemapUpper && cloudReflectionLower && csVolAmbientSH && csCloudAmbientReduce && texVolCloudAmbientSH && texCloudAmbientPartial &&
 								   texVolTr && texVolLum && texVolAux && texVolLowTr && texVolLowLum && texVolLowAux &&
 								   texVolFilteredTr && texVolFilteredLum && texVolFilteredAux &&
 								   texVolHistoryTr && texVolHistoryLum && texVolHistoryAux && texVolCubeTr && texVolCubeLum &&
@@ -2037,12 +2039,12 @@ void PhysicalSky::Reset()
 
 	auto& linearLighting = globals::features::linearLighting;
 
-	bool allGood = IsActive() && ShadersOK() && skySync.loaded && skySync.settings.Enabled;
+	bool allGood = IsActive() && ShadersOK() && skySync.loaded && skySync.settings.Enabled && skySync.active;
 
 	// check worldspace
 	bool worldspaceEnabled = false;
 	bool inInterior = false;
-	bool inMainLoadingMenu = globals::game::ui && (globals::game::ui->IsMenuOpen(RE::MainMenu::MENU_NAME) || globals::game::ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME));
+	bool menuArtOpen = globals::state->IsMainLoadingOrFlatMapOpen();
 
 	std::map<std::string, WorldspaceInfo>::const_iterator worldspaceIt = settings.worldspaceWhitelist.end();
 	float zBottom = settings.fallbackZBottom;
@@ -2064,7 +2066,7 @@ void PhysicalSky::Reset()
 		}
 	}
 	bool allowForcedInterior = inInterior && settings.forceEnableAllInteriorCells;
-	allGood &= (worldspaceEnabled || settings.enableAllExteriorCells || allowForcedInterior) && (!inInterior || allowForcedInterior) && !inMainLoadingMenu;
+	allGood &= (worldspaceEnabled || settings.enableAllExteriorCells || allowForcedInterior) && (!inInterior || allowForcedInterior) && !menuArtOpen;
 
 	if (!allGood) {
 		lightning.Update(*this, worldspaceID, false);
@@ -2082,9 +2084,10 @@ void PhysicalSky::Reset()
 	float2 dynres = Util::ConvertToDynamic(res);
 	dynres = { floor(dynres.x), floor(dynres.y) };
 
-	auto sunDir = skySync.rawDirections[static_cast<int>(SkySync::Caster::Sun)];
-	auto masserDir = skySync.rawDirections[static_cast<int>(SkySync::Caster::Masser)];
-	auto secundaDir = skySync.rawDirections[static_cast<int>(SkySync::Caster::Secunda)];
+	const auto* sky = globals::game::sky;
+	auto sunDir = skySync.GetComputedDirection(sky, SkySync::Caster::Sun);
+	auto masserDir = skySync.GetComputedDirection(sky, SkySync::Caster::Masser);
+	auto secundaDir = skySync.GetComputedDirection(sky, SkySync::Caster::Secunda);
 
 	// Wide gamut support: when ACEScg is active, transform color parameters
 	// from sRGB gamut to AP1 gamut so that the LUTs are natively generated in AP1 space.
@@ -2101,9 +2104,13 @@ void PhysicalSky::Reset()
 	};
 
 	const bool linearLightingActive = linearLighting.IsLinearLightingActive();
-	const auto* sky = globals::game::sky;
 	UpdateMoonPhotometry(moonPhotometry[0], sky ? sky->masser : nullptr, linearLightingActive);
 	UpdateMoonPhotometry(moonPhotometry[1], sky ? sky->secunda : nullptr, linearLightingActive);
+	// Moonlight never drops below Sky Sync's New Moon Intensity, as the vanilla moonlight it replaces does.
+	// A moon with no direction this frame (hidden) lights nothing.
+	const float newMoonFloor = std::isfinite(skySync.settings.NewMoonIntensity) ? std::clamp(skySync.settings.NewMoonIntensity, 0.f, 1.f) : 0.f;
+	const float3 masserLight = sRGBToWorkingGamut(settings.masserColor) * std::max(moonPhotometry[0].phase, newMoonFloor);
+	const float3 secundaLight = sRGBToWorkingGamut(settings.secundaColor) * std::max(moonPhotometry[1].phase, newMoonFloor);
 
 	if (cbData.zBottom != zBottom)
 		cloudAmbientValid = false;
@@ -2117,10 +2124,10 @@ void PhysicalSky::Reset()
 		.trMix = settings.trMix,
 		.masserDir = { masserDir.x, masserDir.y, masserDir.z },
 		.apLumMix = settings.apLumMix,
-		.masserColor = sRGBToWorkingGamut(settings.masserColor) * moonPhotometry[0].phase,
+		.masserColor = masserDir.SqrLength() > 0.f ? masserLight : float3(0.f),
 		.apTrMix = settings.apTrMix,
 		.secundaDir = { secundaDir.x, secundaDir.y, secundaDir.z },
-		.secundaColor = sRGBToWorkingGamut(settings.secundaColor) * moonPhotometry[1].phase,
+		.secundaColor = secundaDir.SqrLength() > 0.f ? secundaLight : float3(0.f),
 		.enabled = allGood,
 		.vanillaMix = settings.vanillaMix,
 		.zBottom = zBottom,
@@ -2173,10 +2180,11 @@ void PhysicalSky::Reset()
 			color /= pbrCompensationMult;
 			return RE::NiColor(color.x, color.y, color.z);
 		};
+		// Sky Sync fades between bodies by their own visibility, so a hidden moon keeps its colour here
 		skySync.workingLightColors = std::array{
 			LightConvFn(cbData.sunlightColor),
-			LightConvFn(cbData.masserColor),
-			LightConvFn(cbData.secundaColor)
+			LightConvFn(masserLight),
+			LightConvFn(secundaLight)
 		};
 	}
 
@@ -2243,7 +2251,7 @@ void PhysicalSky::Reset()
 	}
 	cbData.sunDiskCos = settings.proceduralSun ? std::cos(cbData.diskAngularRadius.x) : 0.f;
 	// Caster order matches the disc slots and phase LUT rows: Sun, Masser, Secunda
-	const auto blend = skySync.GetDirectionalLightBlend();
+	const auto blend = skySync.GetDirectionalLightBlend(sky);
 	const std::array bodyRadii{ cbData.diskAngularRadius.x, cbData.diskAngularRadius.y, cbData.diskAngularRadius.z };
 	cbData.diskAngularRadius.w = std::lerp(bodyRadii[static_cast<size_t>(blend.source)], bodyRadii[static_cast<size_t>(blend.target)], blend.targetWeight);
 	cbData.dirLightBodyDir = { blend.direction.x, blend.direction.y, blend.direction.z };
@@ -2468,28 +2476,34 @@ void PhysicalSky::GenerateLuts()
 		/* ---- DISPATCH ---- */
 		context->CSSetSamplers(0, (int)samplers.size(), samplers.data());
 
-		// -> transmittance
-		uav = texTrLut->uav.get();
-		context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
-		context->CSSetShader(csTrLutGen.get(), nullptr, 0);
-		globals::profiler->BeginPass("PhysicalSky::TransmittanceLut");
-		context->Dispatch((kTrLutW + 7) >> 3, (kTrLutH + 7) >> 3, 1);
-		globals::profiler->EndPass();
+		if (atmosphereLutCache.Update(PhysicalSkyLut::MakeAtmosphereLutKey(cbData))) {
+			// Cached LUTs never self-heal, so bind the constants instead of relying on an earlier pass.
+			ID3D11Buffer* sharedBuffers[2]{ state->sharedDataCB->CB(), state->featureDataCB->CB() };
+			context->CSSetConstantBuffers(5, 2, sharedBuffers);
 
-		// -> multiscatter
-		uav = texMsLut->uav.get();
-		srvs.at(0) = texTrLut->srv.get();
-		context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
-		context->CSSetShaderResources(0, (int)srvs.size(), srvs.data());
-		context->CSSetShader(csMsLutGen.get(), nullptr, 0);
-		globals::profiler->BeginPass("PhysicalSky::MultiscatterLut");
-		// Each group integrates sixteen directions for four LUT texels.
-		context->Dispatch((kMsLutW + 1) >> 1, (kMsLutH + 1) >> 1, 1);
-		globals::profiler->EndPass();
+			// -> transmittance
+			uav = texTrLut->uav.get();
+			context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+			context->CSSetShader(csTrLutGen.get(), nullptr, 0);
+			globals::profiler->BeginPass("PhysicalSky::TransmittanceLut");
+			context->Dispatch((kTrLutW + 7) >> 3, (kTrLutH + 7) >> 3, 1);
+			globals::profiler->EndPass();
+
+			// -> multiscatter
+			uav = texMsLut->uav.get();
+			srvs.at(0) = texTrLut->srv.get();
+			context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+			context->CSSetShaderResources(0, (int)srvs.size(), srvs.data());
+			context->CSSetShader(csMsLutGen.get(), nullptr, 0);
+			globals::profiler->BeginPass("PhysicalSky::MultiscatterLut");
+			// Each group integrates sixteen directions for four LUT texels.
+			context->Dispatch((kMsLutW + 1) >> 1, (kMsLutH + 1) >> 1, 1);
+			globals::profiler->EndPass();
+		}
 
 		// -> sky-view
 		uav = texSvLut->uav.get();
-		srvs.at(1) = texMsLut->srv.get();
+		srvs = { texTrLut->srv.get(), texMsLut->srv.get() };
 		context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
 		context->CSSetShaderResources(0, (int)srvs.size(), srvs.data());
 		context->CSSetShader(csSvLutGen.get(), nullptr, 0);
@@ -2585,7 +2599,7 @@ void PhysicalSky::AccumShadow()
 		if (auto* directionalShadowBuffer = Deferred::GetSingleton()->directionalShadowLights)
 			directionalShadowLights = directionalShadowBuffer->srv.get();
 		auto srvs = std::array{
-			globals::game::renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY].depthSRV,
+			REX::W32::AsReal(globals::game::renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY].depthSRV),
 			globals::deferred->GetDirectionalShadowMap(),
 			static_cast<ID3D11ShaderResourceView*>(nullptr),
 			terrainShadows.IsShadowMapReady() ? terrainShadows.texShadowHeight->srv.get() : nullptr,

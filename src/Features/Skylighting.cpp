@@ -93,9 +93,9 @@ void Skylighting::SetupResources()
 		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
 		D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc = {};
 
-		precipitationOcclusion.texture->GetDesc(&texDesc);
-		precipitationOcclusion.depthSRV->GetDesc(&srvDesc);
-		precipitationOcclusion.views[0]->GetDesc(&dsvDesc);
+		REX::W32::AsReal(precipitationOcclusion.texture)->GetDesc(&texDesc);
+		REX::W32::AsReal(precipitationOcclusion.depthSRV)->GetDesc(&srvDesc);
+		REX::W32::AsReal(precipitationOcclusion.views[0])->GetDesc(&dsvDesc);
 
 		texOcclusion = new Texture2D(texDesc, "Skylighting::Occlusion");
 		texOcclusion->CreateSRV(srvDesc);
@@ -284,7 +284,7 @@ void Skylighting::Prepass()
 			texOcclusion->srv.get(),
 			shadowCascadeSRV ? shadowCascadeSRV : nullptr,
 			shadowCascadeSRV ? globals::deferred->directionalShadowLights->srv.get() : nullptr,
-			shadowCascadeSRV ? esramDepthStencil.depthSRV : nullptr,
+			shadowCascadeSRV ? REX::W32::AsReal(esramDepthStencil.depthSRV) : nullptr,
 			texZenithOcclusion->srv.get()
 		};
 		std::array<ID3D11UnorderedAccessView*, 5> uavs = {
@@ -606,9 +606,9 @@ void Skylighting::RenderOcclusion()
 					ID3D11ShaderResourceView* nullSrv = nullptr;
 					globals::d3d::context->PSSetShaderResources(52, 1, &nullSrv);
 				}
-				precipitation.depthSRV = target->srv.get();
-				precipitation.texture = target->resource.get();
-				precipitation.views[0] = target->dsv.get();
+				precipitation.depthSRV = REX::W32::AsW32(target->srv.get());
+				precipitation.texture = REX::W32::AsW32(target->resource.get());
+				precipitation.views[0] = REX::W32::AsW32(target->dsv.get());
 
 				static float& PrecipitationShaderCubeSize = (*(float*)REL::RelocationID(515451, 401590).address());
 				float originalPrecipitationShaderCubeSize = PrecipitationShaderCubeSize;

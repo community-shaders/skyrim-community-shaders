@@ -975,7 +975,7 @@ def format_metadata_summary(feature_metadata):
 
 
 def _build_compat_bullets(feature_metadata, base_ref):
-    """Compatibility bullets for the core file_description.
+    """Compatibility bullets for the core changelog.
 
     Lists every Nexus auto_upload feature with its current mod_version,
     annotating rows whose version is unchanged from `base_ref` so users
@@ -1021,15 +1021,12 @@ def build_nexus_upload_matrix(feature_metadata, core_mod_id, core_filename, core
     that anchors the upload to this CS release — replacing the upstream
     "See mod description for details." default. Empty when omitted so
     the upstream default is preserved.
+
+    The core feature-version list goes in the core changelog, because Nexus
+    caps file descriptions at 255 characters.
     """
     compat_bullets = _build_compat_bullets(feature_metadata, base_ref) if release_version else []
-    if release_version and compat_bullets:
-        core_description = (
-            f'Community Shaders {release_version} — feature versions in this release:\n'
-            + '\n'.join(compat_bullets)
-        )
-    else:
-        core_description = ''
+    core_changelog = 'Feature versions in this release:\n' + '\n'.join(compat_bullets) if compat_bullets else ''
 
     rows = [
         {
@@ -1038,8 +1035,8 @@ def build_nexus_upload_matrix(feature_metadata, core_mod_id, core_filename, core
             'artifact_name': 'nexus-upload-core',
             'nexus_mod_id': core_mod_id,
             'mod_filename': core_filename,
-            'changelog': '',  # filled by workflow from GitHub release body
-            'file_description': core_description,
+            'changelog': core_changelog,  # workflow appends the GitHub release body
+            'file_description': f'Community Shaders {release_version}.' if release_version else '',
         }
     ]
     def sanitize_name(name):

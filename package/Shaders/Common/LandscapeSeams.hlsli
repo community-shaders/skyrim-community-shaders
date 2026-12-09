@@ -84,7 +84,7 @@ namespace LandscapeSeams
 			}                                                                                                                                                                              \
 			float landAlpha = landColor.a;                                                                                                                                                 \
 			float4 landNormal = SampleTerrain(NORM_TEX, SampColorSampler, uv, sharedOffset);                                                                                               \
-			float3 landNormalRGB = landNormal.rgb;                                                                                                                                         \
+			float3 landNormalRGB = PBR::ReconstructTwoChannelNormal(landNormal.rgb);                                                                                                       \
 			float landNormalAlpha = landNormal.a;                                                                                                                                          \
 			float4 landRMAOS;                                                                                                                                                              \
 			[branch] if (LandscapeSeams::HasFlag(LandscapeSeams::FlagPbr, INDEX))                                                                                                          \
