@@ -1644,14 +1644,37 @@ namespace DCLF::Direct
 		}
 	}
 
+	namespace
+	{
+		/** @brief ExecuteEpoch's work. a_submitted tells whether ORG submitted the epoch, which a run emitted unexecuted is not. */
+		bool ExecuteEpochOnce(RenderGraphRuntime::Segment a_segment, const std::function<void()>& a_body, std::shared_ptr<const void> a_owner, bool& a_submitted);
+	}
+
 	bool ExecuteEpoch(RenderGraphRuntime::Segment a_segment, const std::function<void()>& a_body, std::shared_ptr<const void> a_owner)
 	{
+		auto& values = FrameValues::Get();
+		const bool scatterTakenBefore = values.ScatterTaken();
+		bool submitted = false;
+		const bool result = ExecuteEpochOnce(a_segment, a_body, std::move(a_owner), submitted);
+		// An epoch that took the frame values' scatter and was not submitted never ran it. A later epoch of the frame takes it.
+		if (!submitted && !scatterTakenBefore)
+			values.ReturnScatter();
+		return result;
+	}
+
+	namespace
+	{
+	bool ExecuteEpochOnce(RenderGraphRuntime::Segment a_segment, const std::function<void()>& a_body, std::shared_ptr<const void> a_owner, bool& a_submitted)
+	{
 		auto& s = S();
-		if (!CpuFrame() || !s.current || !s.current->ownsEpochs)
-			return RenderGraphRuntime::Get().ExecuteEpoch(a_segment, [&](org::RenderGraph&) {
+		a_submitted = false;
+		if (!CpuFrame() || !s.current || !s.current->ownsEpochs) {
+			a_submitted = RenderGraphRuntime::Get().ExecuteEpoch(a_segment, [&](org::RenderGraph&) {
 				a_body();
 				AdoptSiteRun();
 			}, std::move(a_owner));
+			return a_submitted;
+		}
 		s.pending = nullptr;
 		auto* host = RenderGraphRuntime::Get().Host();
 		auto* graph = host ? host->Graph() : nullptr;
@@ -1662,8 +1685,10 @@ namespace DCLF::Direct
 		// The colour commit writes the main latch in its own external run. The depth commit's run is kept for the depth site's readers.
 		if (a_segment == RenderGraphRuntime::Segment::MainOpaque)
 			(void)host->BeginExternalRun(S().timeline, S().signalled + 1);
-		if (SitesInline())
-			return ExecuteInlineEpoch(a_segment, a_body, std::move(a_owner));
+		if (SitesInline()) {
+			a_submitted = ExecuteInlineEpoch(a_segment, a_body, std::move(a_owner));
+			return a_submitted;
+		}
 		std::shared_ptr<org::ExternalEpochExecution> execution;
 		bool executed = true;
 		if (Draws::CpuPipelineSegmentRecords(a_segment)) {
@@ -1681,6 +1706,7 @@ namespace DCLF::Direct
 			a_body();
 		}
 		s.current->holds.push_back(std::move(a_owner));
+		a_submitted = executed;
 		if (auto* run = std::exchange(s.pending, nullptr)) {
 			run->execution = std::move(execution);
 			// The epoch's passes failed, so its draws would read stale data. Drain the queues and draw nothing.
@@ -1693,6 +1719,7 @@ namespace DCLF::Direct
 		// No run: the epoch's segments are signalled unexecuted.
 		RenderGraphRuntime::Get().CloseExternalEpoch();
 		return executed;
+	}
 	}
 
 	namespace

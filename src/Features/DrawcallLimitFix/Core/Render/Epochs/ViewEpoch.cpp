@@ -344,12 +344,21 @@ namespace DCLF
 			LatchWriteValue(latchBlock, labels.latches, latchRun, f * static_cast<std::uint32_t>(sizeof(BuildDrawsLatch)), latch);
 			if (!face.block.empty())
 				LatchWrite(latchBlock, labels.blocks, latchRun, layout.FaceOffset(f), face.block);
-			for (std::size_t d = 0; a_rows && view && d < Extensions::kDrawFamilies; ++d) {
-				if ((*a_rows)[d].empty() || !a_shape.faces[d].pipeline.valid())
+			for (std::size_t d = 0; d < Extensions::kDrawFamilies; ++d) {
+				if (!a_shape.faces[d].pipeline.valid())
 					continue;
 				// The family's face names nothing when the face is not drawn or the engine draws the family.
 				const auto& entry = Extensions::DrawFamilies()[d];
 				auto& written = state.faces[d];
+				if (!a_rows || !view || (*a_rows)[d].empty()) {
+					// No rows this frame: the face reads zeros. A revision copy's region keeps what its last run wrote, which
+					// names rows from another frame.
+					written.faceRow.assign(entry.contribution.faces.rowBytes, std::byte{});
+					written.faceHeader.assign(entry.contribution.faces.headerBytes, std::byte{});
+					LatchWrite(latchBlock, labels.trees, latchRun, layout.FaceOffset(f) + entry.faceLayout.rowInFace, written.faceRow);
+					LatchWrite(latchBlock, labels.trees, latchRun, layout.FaceOffset(f) + entry.faceLayout.headerInFace, written.faceHeader);
+					continue;
+				}
 				written.faceRow.resize(entry.contribution.faces.rowBytes);
 				written.faceHeader.resize(entry.contribution.faces.headerBytes);
 				Api::DrawFamilyFaceWrite write{ (*a_rows)[d], RefOf(Adopted().Of(view->faceLists[d][f])), face.drawn, written.faceRow, written.faceHeader };

@@ -1901,8 +1901,16 @@ namespace RenderGraph::Engine::Skeleton
 					continue;
 				for (std::size_t g = 0; g < kGroups; ++g) {
 					const auto build = AdoptedBuild(static_cast<Group>(g));
+					// The host's graph may still hold another build's passes, for one its rebuild has not switched out yet. Its gate
+					// is closed in this run too. A revision copy's region keeps what its last run wrote, so its old opens would clear again.
+					const org::RunRef run = RunGate::Current();
+					for (const auto& kept : Skel().groups[g].builds)
+						if (kept != build && kept->gate && !kept->hosted[h].empty())
+							kept->gate->Close(run);
 					if (build && !build->hosted[h].empty() && Skel().groups[g].hostedBuilt[h].load(std::memory_order_acquire) == build->generation)
 						CommitHosted(static_cast<Group>(g), static_cast<Host>(h));
+					else if (build && build->gate && !build->hosted[h].empty())
+						build->gate->Close(run);
 				}
 			}
 		}

@@ -227,6 +227,13 @@ namespace DCLF
 		 * opens the scatter in its run. Later commits zero theirs, since a published copy's latch keeps what an earlier frame wrote.
 		 */
 		void LatchScatter(const org::RunRef& a_run);
+		/** @brief Render thread. Whether an epoch of this kick took the scatter (LatchScatter). */
+		bool ScatterTaken() const;
+		/**
+		 * @brief Render thread. Gives the scatter back after the epoch that took it was not submitted, so the frame's next epoch
+		 * takes it, and the next kick does not count on versions that scatter never wrote.
+		 */
+		void ReturnScatter();
 		/** @brief Render thread. Whether Kick can make values now, which needs a graph host with a frame wait timeline. */
 		bool Available() const;
 		/** @brief Diagnostics, render thread. Whether the frame's producer is done, optionally waiting for it. */

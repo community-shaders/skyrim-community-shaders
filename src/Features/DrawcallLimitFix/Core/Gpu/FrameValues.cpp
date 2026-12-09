@@ -4626,6 +4626,16 @@ namespace DCLF
 		s.scatterTaken = true;
 	}
 
+	bool FrameValues::ScatterTaken() const
+	{
+		return impl->scatterTaken;
+	}
+
+	void FrameValues::ReturnScatter()
+	{
+		impl->scatterTaken = false;
+	}
+
 	void FrameValues::DeclareReads(org::RenderPassBuilder& a_builder, std::uint32_t a_sets)
 	{
 		DeclareReadsExcept(a_builder, a_sets, ~std::size_t(0));

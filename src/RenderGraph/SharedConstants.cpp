@@ -268,7 +268,7 @@ namespace SharedConstants
 		// Only the check reads back what was committed.
 		const bool keep = CheckRequested();
 		for (std::uint32_t i = 0; i < kBlocks; ++i) {
-			// A block CS has not uploaded yet stays as it was. One that grew is cut to the buffer.
+			// A block CS has not uploaded yet is left unwritten, so it reads zero: a stage's run starts zeroed. One that grew is cut to the buffer.
 			const auto bytes = sources[i].first((std::min)(sources[i].size(), std::size_t{ buffers.bytes[i] }));
 			if (!bytes.empty())
 				buffers.latches[a_point]->Write(run, buffers.offsets[i], bytes);
