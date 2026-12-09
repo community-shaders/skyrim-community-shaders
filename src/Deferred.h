@@ -85,7 +85,7 @@ public:
 	/** @brief Retains the engine's directional shadow array for later medium passes. */
 	void CaptureDirectionalShadowMap();
 
-	/** @brief Returns the directional shadow array only with current-frame cascade data. */
+	/** @brief Returns the directional shadow array only with current-frame cascade data; in a sunlit interior without a shadow mask pass, the cascade depth itself. */
 	ID3D11ShaderResourceView* GetDirectionalShadowMap() const;
 
 	ID3D11BlendState* deferredBlendStates[7][2][13][2];
