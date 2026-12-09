@@ -12,15 +12,6 @@
 
 namespace DCLF::ShadowCameras
 {
-	void WidenFrustum(RE::NiFrustum& a_frustum, float a_radians)
-	{
-		const auto widen = [a_radians](float a_tangent, float a_sign) { return std::tan(std::clamp(std::atan(a_tangent) + a_sign * a_radians, -1.5f, 1.5f)); };
-		a_frustum.fLeft = widen(a_frustum.fLeft, -1.0f);
-		a_frustum.fRight = widen(a_frustum.fRight, 1.0f);
-		a_frustum.fBottom = widen(a_frustum.fBottom, -1.0f);
-		a_frustum.fTop = widen(a_frustum.fTop, 1.0f);
-	}
-
 	void FrustumPlanes(const RE::NiFrustum& a_frustum, const RE::NiTransform& a_world, Planes& a_out)
 	{
 		// Port of FUN_140d32cc0 (AE). The view direction is rotation column 0, up is column 1 and right is column 2.

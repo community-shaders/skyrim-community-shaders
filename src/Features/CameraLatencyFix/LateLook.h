@@ -120,13 +120,6 @@ namespace CameraLatency::LateLook
 	bool Correct(const Snapshot::FrameSnapshot& a_snapshot, bool a_historyBreak, const Snapshot::CameraView& a_view, Snapshot::CameraView& a_out,
 		const RE::NiPoint3* a_pivot = nullptr);
 
-	/**
-	* @brief The angle the game half's culls widen their frustum by on every side (radians): late look's limit while it is on, at least
-	* the game-driven turn (heading and elevation) the presentation blend may draw behind the snapshot while that runs, 0 otherwise.
-	* Game thread.
-	*/
-	float GuardAngle();
-
 	/** @brief Turns an automatic disable back off. Any thread (the Debug section's button). */
 	void ClearAutoDisable();
 

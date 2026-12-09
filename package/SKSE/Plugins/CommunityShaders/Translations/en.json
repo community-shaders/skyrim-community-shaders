@@ -889,7 +889,7 @@
     "feature.camera_latency_fix.late_look": "Late Look",
     "feature.camera_latency_fix.late_look_tooltip": "Native renderer only. Each rendered frame turns the view by the look input the game has not shown yet, with the game's own sensitivity and limits, so the view follows the mouse at the render rate. The game applies the same input at its next update.",
     "feature.camera_latency_fix.max_correction": "Largest Correction",
-    "feature.camera_latency_fix.max_correction_tooltip": "The most late look turns the view ahead of the game, for yaw and pitch each. The game prepares culling and portals for a view this much wider, so larger values cost a little more in interiors.",
+    "feature.camera_latency_fix.max_correction_tooltip": "The most late look turns the view ahead of the game, for yaw and pitch each. Culling, portals and shadows follow the view actually drawn, so this costs nothing extra.",
     "feature.camera_latency_fix.name": "Camera Latency Fix",
     "feature.camera_latency_fix.raw_input": "Read the Mouse With Raw Input",
     "feature.camera_latency_fix.raw_input_tooltip": "Native renderer only. Community Shaders reads the mouse and gamepad on its own thread. On: the mouse comes from Windows Raw Input, every report as it arrives, and the cursor is kept inside the game window while you play. Off: the same thread reads the game's DirectInput mouse 1000 times a second instead. Turn it off if another mod that reads the mouse stops working. The thread also switches to DirectInput by itself when another program keeps taking Raw Input.",

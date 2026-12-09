@@ -60,8 +60,8 @@ void CameraLatencyFix::DrawSettings()
 		Util::SliderFloat(T(TKEY("max_correction"), "Largest Correction"), settings.MaxCorrectionDegrees, 1.0f, 30.0f, "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("max_correction_tooltip"),
-								  "The most late look turns the view ahead of the game, for yaw and pitch each. The game prepares culling and portals for a "
-								  "view this much wider, so larger values cost a little more in interiors."));
+								  "The most late look turns the view ahead of the game, for yaw and pitch each. Culling, portals and shadows follow the view "
+								  "actually drawn, so this costs nothing extra."));
 		}
 	}
 	{

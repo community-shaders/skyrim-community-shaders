@@ -652,18 +652,6 @@ namespace CameraLatency::LateLook
 		return true;
 	}
 
-	float GuardAngle()
-	{
-		static const bool native = RenderGraph::Engine::Native::Requested();
-		const auto& feature = globals::features::cameraLatencyFix;
-		if (!native || !feature.loaded)
-			return 0.0f;
-		const float blend = Snapshot::PresentationClock::Enabled() ? kMaxGameTurnBlend : 0.0f;
-		if (!feature.settings.LateLook.Adopted())
-			return blend;
-		return std::max(blend, std::clamp(feature.settings.MaxCorrectionDegrees.Adopted(), 0.0f, 30.0f) / kDegrees);
-	}
-
 	void ClearAutoDisable()
 	{
 		Render().clearRequested.store(true, std::memory_order_release);
