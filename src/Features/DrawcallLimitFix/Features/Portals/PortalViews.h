@@ -372,6 +372,24 @@ namespace DCLF
 		std::shared_ptr<const VisibleSet::GraphKeys> graphKeys;  // reused while the graph's counts hold
 		Reports::Window visibleReports;                          // RoomVisibility's line every 300 sets
 
+		/**
+		 * @brief The main walk's cost in interiors, logged every report window ("[DCLF] portal walk"): Build's time with the encode,
+		 * the rooms it reached, the program words and the widening it walked with. Render thread or game thread, Build's.
+		 */
+		struct WalkReport
+		{
+			std::uint32_t walks = 0;
+			double sumMs = 0.0, maxMs = 0.0;
+			std::uint64_t sumRooms = 0, sumWords = 0;
+			std::uint32_t maxRooms = 0, graphRooms = 0;
+			float minGuardDeg = 0.0f, maxGuardDeg = 0.0f;
+			Reports::Window window;
+			/** @brief Adds one walk of a graph with rooms, and logs the window when it is due. */
+			void Add(double a_ms, std::uint32_t a_rooms, std::uint32_t a_graphRooms, std::size_t a_words, float a_guardDeg);
+		};
+		WalkReport walkReport;
+		float walkGuard = 0.0f;  // this Build's widening for late look and the presentation blend, radians
+
 		/** @brief BSParabolicCullingProcess's view test (TestBaseVisibility3, 0x14151a050) for a light's walk. */
 		struct Parabolic
 		{

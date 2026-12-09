@@ -29,6 +29,7 @@
 #include <cstring>
 #include <deque>
 #include <limits>
+#include <numbers>
 
 namespace DCLF
 {
@@ -1121,6 +1122,26 @@ namespace DCLF
 		walkThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
 		frame.valid = false;
 		frame.sceneFrame = Scene::FrameView::Get().SceneStep();
+		walkGuard = 0.0f;
+		// Times the walk and the encode of a graph with rooms. Declared first, so it ends after the encode.
+		struct TimeOnExit
+		{
+			PortalViews& self;
+			LARGE_INTEGER start{};
+			~TimeOnExit()
+			{
+				const std::uint32_t graphRooms = static_cast<std::uint32_t>(self.roomList.size());
+				if (!self.frame.valid || graphRooms == 0)
+					return;
+				LARGE_INTEGER end{};
+				QueryPerformanceCounter(&end);
+				static const double msPerTick = Reports::MsPerTick();
+				const auto* context = self.mainContext.get();
+				self.walkReport.Add(static_cast<double>(end.QuadPart - start.QuadPart) * msPerTick, static_cast<std::uint32_t>(self.frame.roomKeys.size()), graphRooms,
+					context ? context->programs.size() : 0, self.walkGuard * (180.0f / std::numbers::pi_v<float>));
+			}
+		} timeOnExit{ *this };
+		QueryPerformanceCounter(&timeOnExit.start);
 		// Always encode on exit, even with no programs, so FadeStateCS, BuildDraws and the checks read this frame's words.
 		struct EncodeOnExit
 		{
@@ -1195,6 +1216,7 @@ namespace DCLF
 		// at the edge of a turned view have their programs. A turn about the eye keeps the portals' planes valid.
 		if (const float guard = CameraLatency::LateLook::GuardAngle(); guard > 0.0f && !frustum.bOrtho) {
 			ShadowCameras::WidenFrustum(frustum, guard);
+			walkGuard = guard;
 		}
 		camera.eye ={ world.translate.x, world.translate.y, world.translate.z };
 		ShadowCameras::Planes planes;
@@ -1637,6 +1659,25 @@ namespace DCLF
 		PublishVisible();
 		if (visibleReports.Tick())
 			Features::Portals::RoomVisibilityLines();
+	}
+
+	void PortalViews::WalkReport::Add(double a_ms, std::uint32_t a_rooms, std::uint32_t a_graphRooms, std::size_t a_words, float a_guardDeg)
+	{
+		minGuardDeg = walks ? std::min(minGuardDeg, a_guardDeg) : a_guardDeg;
+		maxGuardDeg = walks ? std::max(maxGuardDeg, a_guardDeg) : a_guardDeg;
+		++walks;
+		sumMs += a_ms;
+		maxMs = std::max(maxMs, a_ms);
+		sumRooms += a_rooms;
+		maxRooms = std::max(maxRooms, a_rooms);
+		graphRooms = a_graphRooms;
+		sumWords += a_words;
+		if (!window.Tick())
+			return;
+		logger::info("[DCLF] portal walk: {} walks of {} rooms, widened {:.1f}-{:.1f} deg: {:.3f} ms mean, {:.3f} ms max; rooms reached {:.1f} mean, {} max; {:.0f} program words mean",
+			walks, graphRooms, minGuardDeg, maxGuardDeg, sumMs / walks, maxMs, static_cast<double>(sumRooms) / walks, maxRooms,
+			static_cast<double>(sumWords) / walks);
+		*this = WalkReport{ .window = window };
 	}
 
 	void PortalViews::PublishVisible()
