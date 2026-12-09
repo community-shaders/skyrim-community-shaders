@@ -1,0 +1,390 @@
+# Fast horizontal pans for Camera Latency Fix's late look and the presentation blend: steady pans at three rates, a flick and
+# rapid left-right swipes, in the save's own view, then first person, then third. Needs the stall probe; read the drawn camera's
+# steps with tools/cs-test/panlook.py <run>. Compose it with a mode and Camera Latency Fix: native-vulkan+camfix-pan+camfix.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[env]
+CS_STALL_PROBE = "1"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mark"
+arg = "save-slow"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:1500"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "save-fast"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:6000"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "save-flick"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:15000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "save-swipe"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:-8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:-8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:-8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "save-end"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mark"
+arg = "first-slow"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:1500"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "first-fast"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:6000"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "first-flick"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:15000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "first-swipe"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:-8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:-8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:-8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "first-end"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mark"
+arg = "third-slow"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:1500"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "third-fast"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:6000"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "third-flick"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:15000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "third-swipe"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:-8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:-8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:-8000"
+
+[[steps]]
+at = "previous"
+frames = 15
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 45
+do = "mark"
+arg = "third-end"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
