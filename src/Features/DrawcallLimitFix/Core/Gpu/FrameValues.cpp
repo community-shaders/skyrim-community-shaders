@@ -4622,7 +4622,7 @@ namespace DCLF
 		if (!latch)
 			return;
 		const std::uint32_t words[2]{ s.scatterHeader->srvIndex, static_cast<std::uint32_t>(s.scatterHeader->offset) };
-		latch->Write(a_run, 0, std::as_bytes(std::span(words)));
+		latch->Write(a_run, 0, std::as_bytes(std::span(words)), s.scatterHeader);
 		s.scatterTaken = true;
 	}
 
