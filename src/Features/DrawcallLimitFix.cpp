@@ -762,6 +762,7 @@ void DrawcallLimitFix::BeginNativeRenderHalf()
 	DCLF::RenderThreadBudget::Hook budget(DCLF::RenderThreadBudget::Site::SceneFrame);
 	WatchScenePump();
 	DCLF::FrameDriver::Get().SceneRenderStart();
+	DCLF::PrimaryCull::Get().BeginDrawnCamera();
 }
 
 std::shared_ptr<const void> DrawcallLimitFix::NativeGameTicket() const

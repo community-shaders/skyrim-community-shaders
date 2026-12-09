@@ -363,6 +363,8 @@ namespace DCLF::Capture
 			globals::features::screenshotFeature.RequestCapture(s.dir / "screenshot.png");
 			// portals.txt: one portal dump, at the window's first walk of a portal graph with rooms.
 			Features::Portals::CaptureDump::Request(s.id);
+			// portals/: the walks, drawn views, shadow lights and graph, a row per frame of the window.
+			Features::Portals::History::Begin(s.id);
 			// The shadows section: the sun trace's rows for the window and, once the screenshot is taken, its shot set (three shots of
 			// the shadow mask that show both sun cascades' maps and name a caster flattened across one; the lighting is wrong on the
 			// renders they take). Native only, where the world masks are CS's.
@@ -538,6 +540,7 @@ namespace DCLF::Capture
 			Diagnostics::TelemetryPhase("off");
 			// A portal dump no walk took by now is not taken. One taken waits for its roots in Finishing.
 			Features::Portals::CaptureDump::EndWindow();
+			Features::Portals::History::End();
 			// The AMD GPU capture's end marker and memory trace dump.
 			Radeon::OnWindowEnd(s);
 			if (s.shadows) {
@@ -602,6 +605,7 @@ namespace DCLF::Capture
 			auto portals = Features::Portals::CaptureDump::Take(s.id);
 			s.portals = std::move(portals.text);
 			s.portalsAbsent = std::move(portals.absent);
+			s.portalHistory = Features::Portals::History::Take();
 			// The flushed reports have run on both threads, so statistics go quiet again. The window's epochs are in.
 			Reports::captureStatistics.store(false, std::memory_order_relaxed);
 			if (s.gpuTiming) {
@@ -678,6 +682,7 @@ namespace DCLF::Capture
 		if (session->shadows)
 			Features::ShadowMask::EndSunTrace();
 		Features::Portals::CaptureDump::Cancel();
+		Features::Portals::History::Cancel();
 		DetachTee(*session);
 		std::error_code error;
 		std::filesystem::remove_all(session->dir, error);
@@ -732,7 +737,7 @@ namespace DCLF::Capture
 				const auto dclf = Dclf();
 				// DCLF's main opaque epoch when DCLF draws: its kept recording is the one the switch must have rebuilt.
 				const bool ready = dclf.installed && dclf.unavailableReason.empty() ? runtime.CaptureTimingReady(RenderGraphRuntime::Segment::MainOpaque) :
-				                                                                     runtime.CaptureTimingReady();
+				                                                                      runtime.CaptureTimingReady();
 				if (ready) {
 					session->Note("gpu timing", "ok");
 					StartWindow(session);

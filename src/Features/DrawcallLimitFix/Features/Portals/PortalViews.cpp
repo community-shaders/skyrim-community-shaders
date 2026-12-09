@@ -3,23 +3,25 @@
 // a comparison, so results match bit for bit.
 
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
-#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/CameraLatencyFix/LateLook.h"
+#include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
+#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/FrameAnchors.h"
-#include "Snapshot/PresentationClock.h"
+#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalBytecode.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalProgramModel.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalPrograms.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalShapes.h"
 #include "Features/DrawcallLimitFix/Features/Portals/RoomVisibility.h"
 #include "Features/DrawcallLimitFix/Features/Portals/StrictGates.h"
+#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/FrameAnchors.h"
+#include "Snapshot/PresentationClock.h"
 
+#include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Portals.h"
 #include <Tracy/Tracy.hpp>
 #include <algorithm>
@@ -256,7 +258,6 @@ namespace DCLF
 			});
 	}
 
-
 	void PortalViews::Reset(Program& a_program) const
 	{
 		PortalModel::Reset(a_program, { camera.eye.x, camera.eye.y, camera.eye.z });
@@ -427,7 +428,8 @@ namespace DCLF
 				}
 			}
 			states[a_occluder] = ok ? 1 : 2;
-			Note("      start occluder {} box: state {} -> {}", a_occluder, stateBefore, ok ? "added" : inView ? "silhouette invalid" : "not in view");
+			Note("      start occluder {} box: state {} -> {}", a_occluder, stateBefore, ok ? "added" : inView ? "silhouette invalid" :
+																												 "not in view");
 			return;
 		}
 		if (state == 2) {
@@ -461,7 +463,8 @@ namespace DCLF
 			if (passed)
 				ok = AddBox(a_program, a_occluder);
 			states[a_occluder] = ok ? 1 : 2;
-			Note("          room occluder {} box: state {} -> {}", a_occluder, stateBefore, ok ? "added" : passed ? "silhouette invalid" : "parent program fails it");
+			Note("          room occluder {} box: state {} -> {}", a_occluder, stateBefore, ok ? "added" : passed ? "silhouette invalid" :
+																													"parent program fails it");
 			return;
 		}
 		if (const std::uint32_t state = states[a_occluder]; state != 1) {
@@ -476,7 +479,6 @@ namespace DCLF
 		AddPlane(a_program, a_occluder);
 		Note("          room occluder {} plane: state 1, added as sets {}..{}", a_occluder, at, a_program.freePlane - 1);
 	}
-
 
 	bool PortalViews::QuadVsSet(const PlaneSet& a_set, const Quad& a_quad, Flags& a_flags)
 	{
@@ -888,7 +890,6 @@ namespace DCLF
 		return valid;
 	}
 
-
 	void PortalViews::Walk(const void* a_graph, const void* a_startRoom, bool a_isFirst)
 	{
 		// FUN_1414a41e0: a FIFO over the rooms from the start (or unbound space), each portal crossed once.
@@ -1123,6 +1124,7 @@ namespace DCLF
 		frame.valid = false;
 		frame.sceneFrame = Scene::FrameView::Get().SceneStep();
 		walkGuard = 0.0f;
+		walkPad = 0.0f;
 		// Times the walk and the encode of a graph with rooms. Declared first, so it ends after the encode.
 		struct TimeOnExit
 		{
@@ -1153,6 +1155,7 @@ namespace DCLF
 		const auto* sceneNode = Global<const std::byte*>(Engine::Address::kShadowSceneNode);
 		const void* graph = sceneNode ? At<const void*>(sceneNode, kSceneNodeGraph) : nullptr;
 		frame.graph = graph;
+		NoteTimeline(graph, graph && graph != edgeGraph, false);
 		if (!cam || !graph) {
 			return;
 		}
@@ -1199,6 +1202,8 @@ namespace DCLF
 			}
 		}
 		IndexGraph(graph, roomsChanged);
+		if (roomsChanged && !newGraph)
+			NoteTimeline(graph, false, true);
 		frame.roomKeys.clear();
 		frame.rooms.clear();
 		frame.accumulated.clear();
@@ -1218,7 +1223,7 @@ namespace DCLF
 			ShadowCameras::WidenFrustum(frustum, guard);
 			walkGuard = guard;
 		}
-		camera.eye ={ world.translate.x, world.translate.y, world.translate.z };
+		camera.eye = { world.translate.x, world.translate.y, world.translate.z };
 		ShadowCameras::Planes planes;
 		ShadowCameras::FrustumPlanes(frustum, world, planes);
 		camera.view = {};
@@ -1240,6 +1245,7 @@ namespace DCLF
 			lastEye = camera.eye;
 			haveLast = true;
 		}
+		walkPad = pad;
 		for (std::uint32_t p = 0; p < 6; ++p)
 			camera.view.plane[p][3] -= pad;
 		camera.relative = camera.view;
@@ -1251,6 +1257,15 @@ namespace DCLF
 			}
 		for (std::uint32_t p = 2; p < 6; ++p)
 			camera.relative.plane[p][3] = -pad;
+		// Probe (investigate/renderview): a walk with no view test. Every room a portal chain from the eye reaches, in any direction, is
+		// walked, and the programs carry no view planes: the drawn view's own frustum test in the culls is the only view test.
+		static const bool omni = RegisteredSwitchValue("CS_DCLF_PROBE_PORTAL_OMNI") == "1";
+		if (omni) {
+			camera.view.mask = 0;
+			camera.relative.mask = 0;
+			walkGuard = 0.0f;
+			walkPad = 0.0f;
+		}
 		// Judge the graph's planes before the walk, as the actor culler does (FUN_1414a8ba0). A linked pair needs its neighbour accepted.
 		if (graph)
 			ForList(graph, kGraphOccluders, [&](const void* a_occluder) {
@@ -1294,7 +1309,6 @@ namespace DCLF
 		frame.valid = true;
 		visibleUnbound.store(frame.visibleUnbound, std::memory_order_release);
 	}
-
 
 	bool PortalViews::ParabolicVisible(const Parabolic& a_parabolic, const void* a_portal)
 	{
@@ -1540,8 +1554,9 @@ namespace DCLF
 			return;
 		static std::atomic<bool> logged{ false };
 		if (!logged.exchange(true, std::memory_order_relaxed))
-			logger::error("[DCLF] portals: PortalViews::MainContext read on another thread than its walk's, which rewrites it meanwhile; read the frame's "
-						  "context (FrameContext) instead");
+			logger::error(
+				"[DCLF] portals: PortalViews::MainContext read on another thread than its walk's, which rewrites it meanwhile; read the frame's "
+				"context (FrameContext) instead");
 	}
 
 	const Portals::Context* PortalViews::FrameContext() const
@@ -1606,7 +1621,6 @@ namespace DCLF
 			structure.fetch_add(1, std::memory_order_relaxed);
 	}
 
-
 	PortalViews::VisibleSet::Answer PortalViews::VisibleSet::Visible(const void* a_key, bool a_previous) const
 	{
 		// Main::IsRoomVisible (0x140649f20). True for no node, a non-room key or no entry. A shared node is held if its portal's
@@ -1650,6 +1664,8 @@ namespace DCLF
 		context->alwaysRender = alwaysRender;
 		context->alwaysRenderProgram = 1 + static_cast<std::uint32_t>(roomList.size() + sharedNodes.size());
 		mainContext = std::move(context);
+		if (Features::Portals::History::Active())
+			NoteHistory();
 		if (dump.active) {
 			DumpFinish();
 			dump.active = false;

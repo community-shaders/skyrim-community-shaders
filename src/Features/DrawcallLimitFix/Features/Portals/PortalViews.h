@@ -198,7 +198,7 @@ namespace DCLF
 			kLightUntouched,  // not walked this frame (hidden, faded, on an object node): the engine keeps its last entry
 			kLightBounds,
 			kLightWalked,
-			kLightNoGraph,    // no portal graph with rooms: nothing for a strict light's walk to reach, nor to gate
+			kLightNoGraph,  // no portal graph with rooms: nothing for a strict light's walk to reach, nor to gate
 		};
 		/** @brief Walks a_light's entry as FUN_1414a2530 would this frame. Render thread, after Build. */
 		void WalkLight(const void* a_light, LightRooms& a_rooms);
@@ -286,15 +286,15 @@ namespace DCLF
 		struct Dump
 		{
 			bool active = false;
-			bool log = false;          // the switch's dump: its lines go to the log
-			bool capture = false;      // the capture's dump: its lines go to portals.txt
+			bool log = false;      // the switch's dump: its lines go to the log
+			bool capture = false;  // the capture's dump: its lines go to portals.txt
 			std::uint32_t captureId = 0;
 			std::uint32_t walks = 0;   // walks so far in this Build
 			std::uint64_t builds = 0;  // Builds with rooms, for the period
 			std::vector<std::string> lines;
-			std::vector<const void*> startRooms;  // rooms holding the near point, in graph order
+			std::vector<const void*> startRooms;                                   // rooms holding the near point, in graph order
 			ankerl::unordered_dense::map<const void*, std::uint32_t> startStates;  // the states once the graph planes were judged
-			const char* viewHow = "";                                               // how the last WithinFrustumDistFirst decided
+			const char* viewHow = "";                                              // how the last WithinFrustumDistFirst decided
 		};
 		Dump dump;
 		/** @brief Whether this Build takes a dump. Call once a Build, after the room list is read. */
@@ -327,6 +327,26 @@ namespace DCLF
 				dump.lines.push_back(fmt::format(a_format, std::forward<A>(a_args)...));
 		}
 
+		/**
+		 * @brief The capture's portal history (Diagnostics/PortalHistory.h): the walk's row and, when the graph is new to the window
+		 * or changed, its description. At AfterBuild, while a capture records (Diagnostics/PortalHistoryWalk.cpp).
+		 */
+		void NoteHistory();
+		/** @brief The graph timeline's events: a new graph, or its rooms, portals or occluders changed. Every Build; a few loads. */
+		void NoteTimeline(const void* a_graph, bool a_newGraph, bool a_roomsChanged);
+		/** @brief The graph's description for graph.txt. */
+		std::string DescribeGraph(const void* a_graph, std::string_view a_why) const;
+		struct HistoryState
+		{
+			std::uint32_t window = 0;                                                // the capture whose window the graph was last described in
+			std::uint64_t signature = 0;                                             // the described graph's version and counts
+			ankerl::unordered_dense::map<const void*, std::array<float, 4>> bounds;  // each room's world bound as last noted
+			const void* timelineGraph = nullptr;
+			std::uint32_t timelineRooms = 0, timelinePortals = 0, timelineOccluders = 0;
+		};
+		HistoryState history;
+		float walkPad = 0.0f;  // this Build's pad for the presentation blend's travel
+
 		Frame frame;
 		Camera camera;
 		// DCLF's copies of the engine's shape scratch. States are 0 untested, 1 accepted, 2 rejected, and FUN_1401a4a00 resets them
@@ -334,17 +354,17 @@ namespace DCLF
 		ankerl::unordered_dense::map<const void*, Flags> edgeFlags;
 		ankerl::unordered_dense::map<const void*, std::uint32_t> states;
 		ankerl::unordered_dense::map<const void*, BoxScratch> boxes;
-		ankerl::unordered_dense::set<const void*> crossed;                   // portals keyed this frame
-		Program temp;                                                        // the engine's temp frustum (0x14332a710)
-		const void* edgeGraph = nullptr;                                     // the graph edgeFlags are for
+		ankerl::unordered_dense::set<const void*> crossed;  // portals keyed this frame
+		Program temp;                                       // the engine's temp frustum (0x14332a710)
+		const void* edgeGraph = nullptr;                    // the graph edgeFlags are for
 		/**
 		 * @brief Logs, once, a read of the walk's own state from another thread than the walk's. Its next walk rewrites
 		 * that state meanwhile; other threads read a context (FrameContext). Cheap: one thread id compare.
 		 */
 		void NoteWalkRead() const;
-		std::atomic<std::thread::id> walkThread{};  // Build's thread
-		std::shared_ptr<const Portals::RoomIndex> roomIndex;                 // room -> index, for the walk's contexts
-		std::vector<const void*> roomList;                                   // the graph's rooms roomIndex was built from, in order
+		std::atomic<std::thread::id> walkThread{};            // Build's thread
+		std::shared_ptr<const Portals::RoomIndex> roomIndex;  // room -> index, for the walk's contexts
+		std::vector<const void*> roomList;                    // the graph's rooms roomIndex was built from, in order
 		/** @brief A portal shared node, with the rooms of the first portal found with it (null: unbound space). */
 		struct SharedNode
 		{
@@ -352,12 +372,12 @@ namespace DCLF
 			std::array<const void*, 2> rooms{};
 			bool operator==(const SharedNode&) const = default;
 		};
-		std::vector<SharedNode> sharedNodes;                                 // the graph's portals' shared nodes: graph portals, then each room's
-		std::shared_ptr<const Portals::RoomIndex> sharedPrograms;            // shared node -> program, for the walk's contexts
-		std::vector<const void*> alwaysRenderList;                           // the graph's always-render children alwaysRender was built from
+		std::vector<SharedNode> sharedNodes;                       // the graph's portals' shared nodes: graph portals, then each room's
+		std::shared_ptr<const Portals::RoomIndex> sharedPrograms;  // shared node -> program, for the walk's contexts
+		std::vector<const void*> alwaysRenderList;                 // the graph's always-render children alwaysRender was built from
 		std::shared_ptr<const ankerl::unordered_dense::set<const void*>> alwaysRender;
-		std::uint64_t graphVersion = 0;                                      // bumped with every new graph or room list
-		std::atomic<std::uint64_t> structure{ 0 };                           // NoteStructure
+		std::uint64_t graphVersion = 0;             // bumped with every new graph or room list
+		std::atomic<std::uint64_t> structure{ 0 };  // NoteStructure
 		Portals::ContextHold mainContext;
 		std::uint64_t contextGeneration = 0;
 		std::atomic<bool> visibleUnbound{ true };  // VisibleUnbound (the engine entry's initial value)

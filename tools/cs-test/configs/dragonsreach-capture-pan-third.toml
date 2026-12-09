@@ -1,0 +1,105 @@
+# Probe (investigate/renderview): dragonsreach-capture-pan in third person, so late look orbits the eye.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "dragonsreach"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "capture"
+arg = "8"
+
+# The capture waits for the GPU's first frame timed per pass, then records; the pans start once it records.
+[[steps]]
+at = "previous"
+frames = 120
+do = "mouse"
+arg = "rate:1500"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "mouse"
+arg = "rate:6000"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:-6000"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "mouse"
+arg = "rate:15000"
+
+[[steps]]
+at = "previous"
+frames = 12
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 2400
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["dragonsreach"]

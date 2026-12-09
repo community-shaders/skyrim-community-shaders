@@ -38,6 +38,8 @@
 #include "Simulation/Lane.h"
 #include "Simulation/Publication.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/ScenePublish.h"
+#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Utils/Switches.h"
 
 #define I18N_KEY_PREFIX "feature.light_limit_fix."
 
@@ -812,6 +814,7 @@ void LightLimitFix::ReadLights(RE::ShadowSceneNode* a_node, std::vector<Captured
 					light.probe = static_cast<std::uint8_t>(formID == 0x14 ? 1 : formID && formID == StallProbe::WatchedNpc() ? 2 : 0);
 					break;
 				}
+		light.lodFade = bsLight->lodFade;
 		light.global = IsGlobalLight(bsLight);
 		if (!light.global) {
 			for (const auto& roomPtr : bsLight->rooms)
@@ -891,9 +894,18 @@ void LightLimitFix::UpdateLights()
 	static std::vector<CapturedLight> readNow;
 	const std::vector<CapturedLight>* sceneLights = nullptr;
 	bool blendLights = false;
+	// The shadow lights this render keeps, when native's render side picked them from the game half's candidates: their channels are
+	// the render's, and a candidate it did not keep has no shadow map.
+	const DCLF::Features::Shadows::Native::LightSet* pickedSet = nullptr;
+	// Native: plain lights dim by their distance from the drawn eye. The engine's dimmer (BSLight::CullAndFade, AE 0x141508eb0) is
+	// written only for lights in the game camera's frustum, so a light late look turns into view would keep a stale value.
+	bool drawnDimmers = false;
 	if (const auto& prepared = RenderGraph::Engine::Native::Scene::Current(); prepared.valid && prepared.pointLights) {
 		sceneLights = &prepared.pointLights->lights;
 		blendLights = SyncLightTrack(*prepared.pointLights);
+		drawnDimmers = true;
+		if (const auto* set = DCLF::Features::Shadows::Native::RenderSet(); set && set->candidates)
+			pickedSet = set;
 	} else {
 		auto smState = CS_ENGINE_READ(ShaderManagerState, RecordTime, globals::game::smState);
 		ReadLights(smState->shadowSceneNode[0], readNow);
@@ -908,6 +920,21 @@ void LightLimitFix::UpdateLights()
 		if (IsLocalShadowsEnabled())
 			strictLightDataTemp.WorldEyePosition = { eyePosition.x, eyePosition.y, eyePosition.z, 0.0f };
 	}
+
+	// Under CS_DCLF_STATS: the plain lights in the drawn view whose engine dimmer is not the drawn eye's.
+	static const bool dimmerStats = ::Switches::On("CS_DCLF_STATS");
+	DCLF::ShadowCameras::Planes drawnPlanes{};
+	if (drawnDimmers && dimmerStats) {
+		const auto& drawn = Snapshot::FrameCamera::View();
+		if (drawn.valid) {
+			RE::NiTransform world;
+			world.rotate = drawn.rotation;
+			world.translate = drawn.position;
+			world.scale = 1.0f;
+			DCLF::ShadowCameras::FrustumPlanes(drawn.frustum, world, drawnPlanes);
+		}
+	}
+	std::uint32_t staleDimmers = 0;
 
 	static eastl::vector<LightData> lightsData;
 	lightsData.clear();
@@ -945,6 +972,15 @@ void LightLimitFix::UpdateLights()
 		if (a_captured.shadowLight && IsLocalShadowCacheActive()) {
 			const float radius = a_captured.lightRadius;
 			light.fade *= GetLightLODDimmer(position.GetSquaredDistance(eyePositionCached) - radius * radius);
+		} else if (drawnDimmers && !a_captured.shadowLight) {
+			// CullAndFade's dimmer without its view test: 1, or the LOD fade by the distance from the drawn eye.
+			const float radius = a_captured.lightRadius;
+			const float dimmer = a_captured.lodFade ? GetLightLODDimmer(position.GetSquaredDistance(eyePositionCached) - radius * radius) : 1.0f;
+			if (drawnPlanes.mask && std::abs(dimmer - a_captured.lodDimmer) > 0.05f) {
+				const float centre[3] = { position.x, position.y, position.z };
+				staleDimmers += DCLF::ShadowCameras::SphereInside(centre, radius, drawnPlanes) ? 1u : 0u;
+			}
+			light.fade *= dimmer;
 		} else {
 			light.fade *= a_captured.lodDimmer;
 		}
@@ -963,17 +999,24 @@ void LightLimitFix::UpdateLights()
 		if (a_captured.shadowLight) {
 			auto* shadowLight = static_cast<RE::BSShadowLight*>(a_captured.light);
 			light.lightFlags.set(LightFlags::ShadowCaster);
+			uint32_t maskIndex = a_captured.maskIndex;
+			bool shadowMapRendered = a_captured.shadowMapRendered;
+			if (pickedSet) {
+				const auto* kept = pickedSet->Find(shadowLight);
+				maskIndex = kept ? kept->maskIndex : NO_SHADOW_MASK_INDEX;
+				shadowMapRendered = kept && kept->maskIndex < SHADOW_MASK_CHANNEL_COUNT;
+			}
 			if (!IsLocalShadowCacheActive()) {
-				AssignShadowMask(light, a_captured.maskIndex);
+				AssignShadowMask(light, maskIndex);
 			} else if (const auto* caster = FindLocalShadowCaster(shadowLight); caster && caster->slice >= 0 && caster->lastRenderedFrame != 0) {
 				light.localShadowIndex = static_cast<uint32_t>(caster->slice);
 				light.lightFlags.set(LightFlags::LocalShadow);
 				// Shadowless spots were dropped, so they fade in whole; other casters fade in their shadow instead.
 				if (a_captured.frustum)
 					light.fade *= GetLocalShadowFadeIn(*caster, localShadowFrame);
-			} else if (a_captured.shadowMapRendered) {
+			} else if (shadowMapRendered) {
 				// Lights without a cached slice (cache full or not yet copied) fall back to the engine shadow mask.
-				AssignShadowMask(light, a_captured.maskIndex);
+				AssignShadowMask(light, maskIndex);
 			}
 			// Shadowless spots would light their whole radius, so drop them; with the cache, other casters render unshadowed.
 			if (light.lightFlags.none(LightFlags::LocalShadow, LightFlags::Shadow) && (!IsLocalShadowCacheActive() || a_captured.frustum))
@@ -991,6 +1034,16 @@ void LightLimitFix::UpdateLights()
 
 	for (const auto& captured : *sceneLights)
 		addLight(captured);
+	if (drawnPlanes.mask) {
+		static std::uint32_t renders = 0, stale = 0, staleLights = 0;
+		stale += staleDimmers ? 1u : 0u;
+		staleLights += staleDimmers;
+		if (++renders >= 600) {
+			logger::info("[LLF] light dimmers: {} of {} renders drew a plain light whose engine dimmer (from the game camera's cull) is not the drawn eye's, {} lights in all",
+				stale, renders, staleLights);
+			renders = stale = staleLights = 0;
+		}
+	}
 	// A room keeps its number while any light reaches it. DCLF's objects carry the number from its copy of this map, which reaches
 	// their draws a few frames late: a renumbered room would gate them as another room until then. A newly reached room takes the
 	// lowest free number. The shader's room flags hold 128 rooms: a room past them has no number, and its objects are not gated (-1).

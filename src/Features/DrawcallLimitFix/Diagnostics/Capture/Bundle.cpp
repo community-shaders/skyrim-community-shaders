@@ -179,7 +179,7 @@ namespace DCLF::Capture
 		struct CaptureFrameGpu
 		{
 			std::array<double, kCaptureDclfSegmentCount> spans{};
-			double allSpans = 0.0;       // every epoch's span, the CS stages' too
+			double allSpans = 0.0;        // every epoch's span, the CS stages' too
 			double mainOpaqueBusy = 0.0;  // the main opaque passes' exclusive times
 			std::array<double, kCaptureTopPasses> topPasses{};
 			std::array<double, kCaptureTopSubRanges> subRanges{};
@@ -246,9 +246,10 @@ namespace DCLF::Capture
 		 */
 		std::string FramesCsv(const Session& a_session, const CaptureGpuTables& a_gpu)
 		{
-			std::string out = "frame,present_ms,dclf_render_thread_us,scene_lag_frames,epochs_not_ready,queued_coordinator,queued_preparation,"
-							  "queued_scene,queued_streaming,loading,running,cpu_pipeline,interior,vram_mb,budget_mb,non_local_mb,private_mb,working_set_mb,"
-							  "render_frame,gpu_all_epochs_ms";
+			std::string out =
+				"frame,present_ms,dclf_render_thread_us,scene_lag_frames,epochs_not_ready,queued_coordinator,queued_preparation,"
+				"queued_scene,queued_streaming,loading,running,cpu_pipeline,interior,vram_mb,budget_mb,non_local_mb,private_mb,working_set_mb,"
+				"render_frame,gpu_all_epochs_ms";
 			for (const auto& [segment, name] : kCaptureDclfSegments)
 				out += fmt::format(",gpu_{}_ms", name);
 			out += ",gpu_main_opaque_busy_ms";
@@ -512,6 +513,19 @@ namespace DCLF::Capture
 			Write(s, s.dir / "portals.txt", text, "portals.txt");
 		} else
 			s.Note("portals.txt", "skipped: " + s.portalsAbsent);
+		// The portal history: a row per frame of the window, and the roots tested against each frame's programs and drawn camera.
+		if (s.portalHistory) {
+			std::error_code error;
+			std::filesystem::create_directories(s.dir / "portals", error);
+			try {
+				for (const auto& [name, text] : Features::Portals::History::Files(*s.portalHistory))
+					Write(s, s.dir / "portals" / name, text, "portals/" + name);
+			} catch (const std::exception& e) {
+				s.Note("portals/", fmt::format("failed: {}", e.what()));
+			}
+			s.portalHistory.reset();
+		} else
+			s.Note("portals/", "skipped: no portal history was recorded");
 
 		// The logs beside CommunityShaders.log, DXVK's with its device fault dump, and the switch files.
 		if (const auto logDir = logger::log_directory()) {

@@ -44,7 +44,7 @@ namespace Snapshot::PrecipitationOcclusion
 	struct WorldEye
 	{
 		RE::NiPoint3 position{};
-		RE::NiPoint3 forward{};  // the world rotation's first column
+		RE::NiPoint3 forward{};  // the world rotation's first column; zero centres the box on the eye
 	};
 
 	/** @brief Precipitation::ComputeProjection's inputs. */

@@ -24,14 +24,17 @@
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Render/IndirectDraws.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/RenderScene.h"
 #include "Snapshot/EngineReads.h"
+#include "State.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace DCLF::Features::Shadows::Native
@@ -39,6 +42,7 @@ namespace DCLF::Features::Shadows::Native
 	namespace
 	{
 		std::uint32_t keptThisFrame = 0;                  // game side, inside SelectCasters
+		std::vector<RE::BSShadowLight*> keptLocals;       // game side: the local lights KeepLocal kept this selection
 		std::vector<const RE::BSShadowLight*> drawnMaps;  // render side: the lights RenderShadowMaps drew this frame
 
 		template <class T>
@@ -49,7 +53,7 @@ namespace DCLF::Features::Shadows::Native
 
 		// The selection's globals (AE address).
 		std::uint32_t& LightCount() { return DCLF::Engine::Global<std::uint32_t>(DCLF::Engine::Address::kShadowLightCount); }
-		std::uint32_t& MaskCounter() { return Global<std::uint32_t>(528092, 415037); }              // 0x14338c908: the next mask index
+		std::uint32_t& MaskCounter() { return Global<std::uint32_t>(528092, 415037); }  // 0x14338c908: the next mask index
 		std::uint32_t& InsideMask() { return DCLF::Engine::Global<std::uint32_t>(DCLF::Engine::Address::kShadowInsideMask); }
 		std::uint8_t& FocusFound() { return Global<std::uint8_t>(528096, 415041); }                 // 0x14338c912
 		std::uint32_t& KeptLights() { return Global<std::uint32_t>(528090, 415035); }               // 0x14338c900: gLastFrameEnabledShadowCasterLightCount
@@ -201,17 +205,19 @@ namespace DCLF::Features::Shadows::Native
 		return ::RenderGraph::Engine::Native::Requested();
 	}
 
-	bool UpdateLightCamera(RE::BSShadowLight& a_light, const RE::NiCamera& a_worldCamera)
+	bool UpdateLightCamera(RE::BSShadowLight& a_light, const RE::NiCamera& a_worldCamera, bool* a_inView)
 	{
 		if (a_light.GetIsDirectionalLight()) {
 			const bool visible = UpdateSunCamera(static_cast<RE::BSShadowDirectionalLight&>(a_light), a_worldCamera);
 			Sun::SunViews::Get().Update(&a_light, &a_worldCamera);
+			if (a_inView)
+				*a_inView = visible;
 			return visible;
 		}
 		if (a_light.GetIsParabolicLight())
-			return UpdateParabolicCamera(static_cast<RE::BSShadowParabolicLight&>(a_light), a_worldCamera);
+			return UpdateParabolicCamera(static_cast<RE::BSShadowParabolicLight&>(a_light), a_worldCamera, a_inView);
 		if (a_light.GetIsFrustumLight())
-			return UpdateFrustumCamera(static_cast<RE::BSShadowFrustumLight&>(a_light), a_worldCamera);
+			return UpdateFrustumCamera(static_cast<RE::BSShadowFrustumLight&>(a_light), a_worldCamera, a_inView);
 		return false;
 	}
 
@@ -233,9 +239,32 @@ namespace DCLF::Features::Shadows::Native
 		const std::uint32_t first = LightCount();
 		Keep(*node, &a_light, first, 1);
 		++keptThisFrame;
+		keptLocals.push_back(&a_light);
 		a_light.GetRuntimeData().maskIndex = MaskCounter()++;
 		ProjectLightRect(a_light, a_worldCamera, first);
 		AccumulateBookkeeping(a_light, LightCount(), a_kept);
+	}
+
+	void PlaceKeptLights(RE::ShadowSceneNode& a_node)
+	{
+		// CalculateActiveShadowCasterLights places each kept shadow light again every frame (ShadowSceneNode::UpdateLight, SE 99708,
+		// AE 106342, called at AE 0x1414cc7c9): PlaceShadowLight walks the portal graph from the light and rewrites its rooms (+0xD8),
+		// portals (+0xF0) and shared nodes (+0x108), and the rooms' light lists. Light Limit Fix's room flags read those lists, so
+		// without this a light keeps the rooms its add found, which depend on load order (a light added while the graph had no rooms
+		// is not placed at all). Engine writes: the game half only.
+		const auto lights = std::exchange(keptLocals, {});
+		if (!Scene::FrameView::InGameHalf())
+			return;
+		using UpdateLight = void (*)(RE::ShadowSceneNode*, RE::BSLight*);
+		static REL::Relocation<UpdateLight> updateLight{ REL::RelocationID(99708, 106342) };
+		const bool history = Features::Portals::History::Active();
+		for (auto* light : lights)
+			if (light) {
+				updateLight(&a_node, light);
+				// The capture's portal history: the rooms the placement left, beside the selection's row.
+				if (history)
+					Features::Portals::History::NotePlaced(light, Features::Portals::History::EngineRooms(light));
+			}
 	}
 
 	void SelectCasters()
@@ -258,7 +287,9 @@ namespace DCLF::Features::Shadows::Native
 		SelectSun(*node, *world, focusOn);
 		// Stage 5 is the game-side producer's (Snapshot/SideEffects.cpp).
 		AfterFullFrustum();
+		keptLocals.clear();
 		LightSelection::Get().SelectNative();
+		PlaceKeptLights(*node);
 		node->GetRuntimeData().firstPersonShadowMask = InsideMask();
 		PrimaryCull::Get().NoListJobs();
 		KeptLights() = keptThisFrame;
@@ -272,13 +303,23 @@ namespace DCLF::Features::Shadows::Native
 		set->mask = ReadMaskSettings();
 		set->sun = ReadSun(node ? node->GetRuntimeData().sunShadowDirLight : nullptr);
 		if (node) {
-			// The light walk RenderShadowMaps and the masks make: each kept light once, from its first slot.
+			// The light walk RenderShadowMaps and the masks make: each kept light once, from its first slot. A selection of candidates
+			// may keep more lights than shadowLightsAccum holds, so its own copy of the slots is walked.
 			const DCLF::Engine::ScopedMemoryContext context(kMemoryContext);
-			auto& accumulated = node->GetRuntimeData().shadowLightsAccum;
+			const auto* selection = LightSelection::Get().Current(Scene::FrameView::Get().SceneStep());
+			const bool candidates = selection && selection->candidates;
+			std::vector<RE::BSShadowLight*> slots;
+			if (candidates)
+				for (const auto* light : selection->slots)
+					slots.push_back(const_cast<RE::BSShadowLight*>(light));
+			else
+				slots.assign(node->GetRuntimeData().shadowLightsAccum.begin(), node->GetRuntimeData().shadowLightsAccum.end());
+			set->candidates = candidates;
+			set->freeSlices = Global<std::uint32_t>(513748, 391715);  // 0x142035798: the free slices of kSHADOWMAPS
 			const bool lensFlares = LensFlaresOn() != 0;
 			std::uint32_t index = 0;
-			while (index < accumulated.size() && accumulated[index]) {
-				auto* light = accumulated[index];
+			while (index < slots.size() && slots[index]) {
+				auto* light = slots[index];
 				CS_ENGINE_READ_MARK(ShadowLights, CapturePoint);
 				const std::uint32_t before = index;
 				ShadowLight maps;
@@ -292,6 +333,16 @@ namespace DCLF::Features::Shadows::Native
 				// The selection queues a kept light with lens flare data for the gather (AE 0x1414cec70).
 				if (lensFlares)
 					captured.lensFlare = light->lensFlareData;
+				if (candidates) {
+					const auto kept = std::ranges::find(selection->locals, light, &LightSelection::Selected::light);
+					captured.order = kept != selection->locals.end() ? kept->order : 0;
+					const auto& descriptors = light->GetRuntimeData().shadowmapDescriptors;
+					if (const auto* camera = light->GetIsFrustumLight() && !descriptors.empty() ? descriptors[0].camera.get() : nullptr) {
+						captured.hasCamera = true;
+						captured.cameraWorld = camera->world;
+						captured.cameraFrustum = const_cast<RE::NiCamera*>(camera)->GetRuntimeData2().viewFrustum;
+					}
+				}
 				if (index == before)
 					++index;
 			}
@@ -339,6 +390,32 @@ namespace DCLF::Features::Shadows::Native
 		views.CoverAdopted();
 	}
 
+	/** @brief The capture's portal history: the render side's shadow lights this frame (PortalHistory.h's NoteShadowPicks). */
+	static void NoteShadowPicks(const LightSet& a_set)
+	{
+		// The capture's portal history. The game half picked these lights (LightSelection, lights.csv); the render side draws them all,
+		// so each is picked here with whether DCLF drew its maps. A render-side pick reports its own candidates and reasons instead.
+		std::vector<Features::Portals::History::ShadowPick> picks;
+		picks.reserve(a_set.lights.size());
+		for (const auto& light : a_set.lights) {
+			auto& pick = picks.emplace_back();
+			pick.light = light.light;
+			pick.kind = light.kind == LightKind::Directional ? "directional" : light.kind == LightKind::Parabolic ? "point" :
+			                                                                                                        "spot";
+			pick.picked = true;
+			pick.drawn = DrewMaps(light.light);
+			pick.maskIndex = light.maskIndex;
+			pick.reason = fmt::format("kept by the game half; maps verdict {}{}", light.verdict, light.hidden ? ", hidden" : "");
+			pick.position = light.position;
+			pick.radius = light.radius;
+			pick.fade = light.fade;
+			for (const auto& map : light.descriptors)
+				pick.slices += fmt::format("{}{}:{}", pick.slices.empty() ? "" : " ", map.target, map.slice);
+		}
+		const std::uint64_t renderFrame = globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0;
+		Features::Portals::History::NoteShadowPicks(renderFrame, Scene::FrameView::Get().SceneStep(), "game half", picks);
+	}
+
 	void RenderShadowMaps()
 	{
 		drawnMaps.clear();
@@ -353,6 +430,13 @@ namespace DCLF::Features::Shadows::Native
 		for (const auto& light : set->lights)
 			if (Engine::RenderLightNatively(light))
 				drawnMaps.push_back(light.light);
+		// The capture's portal history: a render pick reports its own candidates; a set the game half picked reports its lights.
+		if (Features::Portals::History::Active()) {
+			if (set->candidates)
+				NotePicks();
+			else
+				NoteShadowPicks(*set);
+		}
 		if (SunTraceActive())
 			TraceSunMaps();
 	}

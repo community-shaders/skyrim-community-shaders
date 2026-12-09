@@ -11,8 +11,9 @@
 // thread beside the game thread's next update, which can free any node above a root. A chain node is named by its address and gate
 // kind; only the root and a scene list entry, which are held, are read themselves. The cull replay tests the root's hidden bit only.
 
-#include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalCapture.h"
+#include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
+#include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/CullInputs.h"
@@ -175,7 +176,9 @@ namespace DCLF
 		DumpKind DumpKindOf(const ScenePublish::GateNode* a_gate)
 		{
 			using Kind = ScenePublish::GateNode::Kind;
-			return !a_gate ? DumpKind::kOther : a_gate->kind == Kind::Room ? DumpKind::kRoom : a_gate->kind == Kind::Shared ? DumpKind::kShared : DumpKind::kMultiBound;
+			return !a_gate ? DumpKind::kOther : a_gate->kind == Kind::Room ? DumpKind::kRoom :
+			                                a_gate->kind == Kind::Shared   ? DumpKind::kShared :
+			                                                                 DumpKind::kMultiBound;
 		}
 
 		/** @brief A chain node from its record: "0x... room cull mode 0 (normal)", "0x... portal shared node", "0x... multibound ...". */
@@ -594,6 +597,7 @@ namespace DCLF
 			return fmt::format("{} and {}", side(it->second[0]), side(it->second[1]));
 		};
 		std::vector<std::string> lines, every;
+		std::vector<Features::Portals::History::RootRecord> records;
 		std::map<std::uint32_t, std::uint32_t> totals, logged;  // roots per program, and logged per program
 		std::uint32_t unreachedLogged = 0, unreachedRoots = 0;
 		for (std::size_t i = 0, n = a_roots.Count(); i < n; ++i) {
@@ -618,12 +622,16 @@ namespace DCLF
 						break;
 					}
 				}
-				const std::string under = rootChain.empty() ? std::string(", no chain record") :
-				                          shared            ? fmt::format(", shared node {}", shared) :
+				const std::string under = rootChain.empty()                      ? std::string(", no chain record") :
+				                          shared                                 ? fmt::format(", shared node {}", shared) :
 				                          room < 0 && alwaysRenderTop(rootChain) ? std::string(", always-render") :
 				                                                                   std::string();
 				every.push_back(fmt::format("every root: '{}' ({:.0f} {:.0f} {:.0f}) r {:.0f}: room {}{}, program {}", root->name.c_str(), listed[0], listed[1], listed[2],
 					listed[3], room, under, program == kPortalNoProgram ? std::string("none") : std::to_string(program)));
+				// The capture's portal history tests each root against every frame's programs and drawn camera (roots.txt).
+				if (input->capture)
+					records.push_back({ reinterpret_cast<std::uintptr_t>(root), root->name.c_str() ? root->name.c_str() : "", { listed[0], listed[1], listed[2], listed[3] },
+						program, Engine::FlagsOf(root), room, under });
 			}
 			if (unreached ? unreachedLogged >= 20 : seen >= 3)
 				continue;
@@ -660,7 +668,9 @@ namespace DCLF
 				why = "no room ancestor (unbound space)";
 			lines.push_back(fmt::format("root {} of {} {:08X} ({}): bound ({:.0f} {:.0f} {:.0f}) r {:.0f}{}; program {}: {}{}", DumpNodeText(root, DumpKindOf(root)),
 				facts.ownerType == RE::FormType::None ? std::string("no owner") : fmt::format("type {}", static_cast<std::uint32_t>(facts.ownerType)), facts.ownerID,
-				factsState == ScenePublish::ChainState::Known ? "known" : factsState == ScenePublish::ChainState::OutOfWorld ? "out of world" : "no record", bound[0],
+				factsState == ScenePublish::ChainState::Known ? "known" : factsState == ScenePublish::ChainState::OutOfWorld ? "out of world" :
+																															   "no record",
+				bound[0],
 				bound[1], bound[2], bound[3], boundState == ScenePublish::ChainState::Known ? "" : " (no bound record)", program == kPortalNoProgram ? std::string("none") : std::to_string(program),
 				why, unreached ? " <- UNREACHED" : ""));
 
@@ -672,7 +682,8 @@ namespace DCLF
 					input->listEntries.contains(chain[d]) ? " <- list entry" : "");
 			}
 			lines.push_back(fmt::format("  chain{}: {}", input->listEntries.contains(root) ? " (the root is a list entry)" : "",
-				chain.empty() ? std::string("no record") : text.empty() ? std::string("no parent") : text));
+				chain.empty() ? std::string("no record") : text.empty() ? std::string("no parent") :
+																		  text));
 
 			// How the engine's list cull reaches the root from each list entry on its chain (outermost first), or from the top with none.
 			// BSMultiBoundRoom::OnVisible skips a room with no frustum outside modes 1 and 3; a room whose own mode is not 1 or 3 installs
@@ -757,6 +768,8 @@ namespace DCLF
 				logger::info("[DCLF] portal dump {}: {}", input->frame, line);
 		}
 		if (input->capture) {
+			if (context)
+				Features::Portals::History::NoteRoots(std::move(records), context->rooms.get(), context->sharedPrograms.get(), context->generation);
 			std::vector<std::string> captured;
 			captured.reserve(1 + every.size() + lines.size());
 			captured.push_back(std::move(summary));

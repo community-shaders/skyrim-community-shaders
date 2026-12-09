@@ -17,7 +17,9 @@
 // shots of the shadow mask that show both sun cascades' maps and name a caster flattened across one, the object slot table and
 // the frame's rows and palettes checked against the engine (Features/ShadowMask/SunWatch.cpp; tools/dclf-capture-shadows.py).
 // In a cell with a portal graph with rooms, portals.txt holds one portal dump of the main camera's walk with every root's line,
-// and the room placements of the player's cell (Features/Portals/Diagnostics/PortalCapture.h).
+// and the room placements of the player's cell (Features/Portals/Diagnostics/PortalCapture.h). portals/ holds the window's portal
+// history, a row per frame: the walks, the drawn views against them, the roots each frame's programs culled in the drawn view, the
+// graph and its timeline, and every shadow light candidate with its rooms (Features/Portals/Diagnostics/PortalHistory.h).
 // The render thread drives it from Present. The scene lane writes its sections at a pass's end. A worker writes and zips the rest.
 
 #include <cstdint>
@@ -40,9 +42,9 @@ namespace DCLF::Capture
 	struct Status
 	{
 		Phase phase = Phase::Idle;
-		float progress = 0.0f;           // the window's elapsed fraction while recording
+		float progress = 0.0f;             // the window's elapsed fraction while recording
 		std::filesystem::path lastResult;  // the last zip, or the folder when zipping failed
-		std::string lastError;           // why the last capture failed, or what it could not include
+		std::string lastError;             // why the last capture failed, or what it could not include
 	};
 
 	/**

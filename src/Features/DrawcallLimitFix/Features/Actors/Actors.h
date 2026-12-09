@@ -8,6 +8,11 @@
 
 #include "Features/DrawcallLimitFix/Api/Feature.h"
 
+namespace DCLF::Features::Shadows::Sun
+{
+	struct SunFrame;
+}
+
 namespace DCLF::Features::Actors
 {
 	Api::Feature Feature();
@@ -15,4 +20,9 @@ namespace DCLF::Features::Actors
 	// Must run at install, before the early hooks fire.
 	void NeedFadeAmounts(Api::InstallContext& a_context);
 	void RegisterActorRate(Api::InstallContext& a_context);
+	/**
+	 * @brief Native, render thread: a render's sun board refitted to its drawn camera (Native::RefitSun). The next update's animation
+	 * stamp also counts an actor in its cascades as in a shadow view, so the views a render drew decide, with the engine's one-update lag.
+	 */
+	void PostDrawnSun(const Shadows::Sun::SunFrame& a_board);
 }

@@ -1,0 +1,108 @@
+# Dragonsreach's diagnostic capture while the view pans: coc straight in, first person, then an 8 s capture with slow and fast
+# pans and a flick inside its window, so the zip's portals/ folder (walks.csv, views.csv, roots.txt, lights.csv, graph.txt) has
+# the frames where a room at the view's leading edge or a shadow light could drop. The zip is DCLF-Capture-*.zip in the log
+# folder. Compose it with a mode: native-vulkan+dragonsreach-capture-pan, native-d3d12+dragonsreach-capture-pan.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "dragonsreach"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "capture"
+arg = "8"
+
+# The capture waits for the GPU's first frame timed per pass, then records; the pans start once it records.
+[[steps]]
+at = "previous"
+frames = 120
+do = "mouse"
+arg = "rate:1500"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "mouse"
+arg = "rate:6000"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:-6000"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "mouse"
+arg = "rate:15000"
+
+[[steps]]
+at = "previous"
+frames = 12
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 2400
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["dragonsreach"]

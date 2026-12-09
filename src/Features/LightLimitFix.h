@@ -148,6 +148,7 @@ public:
 		bool shadowLight = false;
 		bool frustum = false;
 		bool shadowMapRendered = false;  // IsShadowMapRendered
+		bool lodFade = false;            // BSLight::lodFade: the light dims with its distance from the eye
 		// The capture's presentation clock for the position (Simulation::Publication::Clock): Lane for a scene record of the lane's step,
 		// Main for a light read live on the main pass. kNoClock outside the capture.
 		std::uint8_t clock = kNoClock;

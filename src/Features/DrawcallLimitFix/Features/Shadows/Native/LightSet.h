@@ -17,6 +17,7 @@
 
 #include "RE/N/NiFrustum.h"
 #include "RE/N/NiPoint3.h"
+#include "RE/N/NiTransform.h"
 
 namespace RE
 {
@@ -114,6 +115,12 @@ namespace DCLF::Features::Shadows::Native
 		std::vector<MapDraw> draws;
 		LeftState left;
 		const RE::BSLensFlareRenderData* lensFlare = nullptr;  // set when the light has a lens flare and lens flares are on
+		// Native's game half, for the render side's pick (LightSet::candidates): the light's index in activeShadowLights, and a frustum
+		// light's camera, which the drawn camera's frustum is tested against.
+		std::uint32_t order = 0;
+		bool hasCamera = false;
+		RE::NiTransform cameraWorld;
+		RE::NiFrustum cameraFrustum;
 	};
 
 	/** @brief The shadow settings the masks read. */
@@ -190,6 +197,9 @@ namespace DCLF::Features::Shadows::Native
 		MaskSettings mask;
 		CasterBoards boards;  // native's game half only
 		SunFit fit;           // native's game half, while the sun trace is on
+		// Native's game half: lights holds the selection's candidates, and each render keeps those its drawn camera sees (AdoptSet).
+		bool candidates = false;
+		std::uint32_t freeSlices = 0;  // kSHADOWMAPS's slices free for the local lights, a bit each
 
 		/** @brief The light a_light keys, or null. */
 		const ShadowLight* Find(const RE::BSShadowLight* a_light) const;
@@ -232,8 +242,17 @@ namespace DCLF::Features::Shadows::Native
 	/** @brief The set CaptureSet made last, for the render half. Null before any. */
 	std::shared_ptr<const LightSet> LastSet();
 
-	/** @brief Render side, at the render half's start: the set this frame draws. */
+	/**
+	 * @brief Render side, at the render half's start: the set this frame draws. With the game half's boards it is drawn with the render
+	 * frame's camera (Snapshot::FrameCamera::View): the sun's cascades refitted to it, and of a set of candidates the lights it sees.
+	 */
 	void AdoptSet(std::shared_ptr<const LightSet> a_set);
+
+	/**
+	 * @brief Render side, after the shadow maps drew, while a capture records: the render pick's candidates (PickLights), each picked
+	 * or not with its reason and whether its maps drew, to the portal history as "render pick". Nothing when this render did not pick.
+	 */
+	void NotePicks();
 
 	/** @brief Render side: the adopted set, or null (guest; before the first native world frame). */
 	const LightSet* RenderSet();
