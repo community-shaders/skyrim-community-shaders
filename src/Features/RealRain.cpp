@@ -584,7 +584,7 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 	// Curtains hang only from a thunderstorm's downpour; the weather blend fades them through transitions
 	data.CurtainStrength = settings.CurtainStrength * weather.storm;
 	SetSkyColors(data);
-	SelectRainLights(data);
+	SelectRainLights(data, GetRainCameraPosition());
 
 	perFrameCache = data;
 	return data;
@@ -628,7 +628,7 @@ void RealRain::SetSkyColors(PerFrame& data)
 	data.CloudColor = { cloud.red, cloud.green, cloud.blue, 1.0f - clear };
 }
 
-void RealRain::SelectRainLights(PerFrame& data)
+void RealRain::SelectRainLights(PerFrame& data, const float4& a_eye)
 {
 	data.LightCount = 0;
 	const auto* smState = globals::game::smState;
@@ -640,7 +640,6 @@ void RealRain::SelectRainLights(PerFrame& data)
 	// emitter size) overlays engine fields and is only read while it is loaded
 	const bool lightLimitFix = globals::features::lightLimitFix.loaded;
 	auto& effects11 = globals::features::effects11;
-	const float4& eye = globals::game::frameBufferCached.GetCameraPosAdjust();
 
 	struct Candidate
 	{
@@ -679,7 +678,7 @@ void RealRain::SelectRainLights(PerFrame& data)
 			effects11.OverridePointLightColor(color);
 
 		const auto& world = niLight->world.translate;
-		const float3 offset{ world.x - eye.x, world.y - eye.y, world.z - eye.z };
+		const float3 offset{ world.x - a_eye.x, world.y - a_eye.y, world.z - a_eye.z };
 		// Inverse-square irradiance at the camera: the drops it lights most are the ones nearest the eye
 		const float rank = (color.x + color.y + color.z) * fade / (offset.x * offset.x + offset.y * offset.y + offset.z * offset.z + softening);
 		if (!(rank > 1e-7f))
@@ -696,7 +695,7 @@ void RealRain::SelectRainLights(PerFrame& data)
 		} else {
 			++count;
 		}
-		best[slot] = { rank, float4{ offset.x, offset.y, offset.z, softening }, float4{ color.x, color.y, color.z, fade } };
+		best[slot] = { rank, float4{ world.x, world.y, world.z, softening }, float4{ color.x, color.y, color.z, fade } };
 	};
 
 	const auto& runtimeData = shadowSceneNode->GetRuntimeData();

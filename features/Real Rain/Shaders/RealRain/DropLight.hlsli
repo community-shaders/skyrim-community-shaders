@@ -115,7 +115,7 @@ namespace Raindrop
 	/** @brief A light from the rain's list. */
 	struct DropLightSource
 	{
-		float3 position;  ///< Camera-relative, game units
+		float3 position;  ///< Camera-relative, game units, from the camera this shader draws with
 		float softening;  ///< Squared softening of its falloff, game units^2
 		float3 color;     ///< Linear colour times fade
 	};
@@ -125,7 +125,7 @@ namespace Raindrop
 		DropLightSource light;
 		const float4 position = SharedData::realRainSettings.LightPosition[index];
 		const float4 color = SharedData::realRainSettings.LightColor[index];
-		light.position = position.xyz;
+		light.position = position.xyz - FrameBuffer::CameraPosAdjust.xyz;
 		light.softening = position.w;
 		light.color = ColorManagement::SceneToLinear(color.rgb) * color.w;
 		return light;

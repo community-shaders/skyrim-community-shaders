@@ -620,7 +620,7 @@ namespace SharedData
 		uint LightCount;        // Lights in LightPosition and LightColor
 		float CurtainStrength;  // Times the weather's rain a curtain's core holds
 		float2 Pad;
-		float4 LightPosition[8];  // xyz: camera-relative position, game units; w: falloff softening, game units^2
+		float4 LightPosition[8];  // xyz: world position, game units; w: falloff softening, game units^2
 		float4 LightColor[8];     // rgb: colour, scene space; w: fade
 	};
 

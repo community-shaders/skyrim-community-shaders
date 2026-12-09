@@ -162,7 +162,7 @@ public:
 		uint LightCount = 0;           ///< Lights in LightPosition and LightColor
 		float CurtainStrength = 0.0f;  ///< Times the weather's rain a curtain's core holds
 		float2 Pad{};
-		float4 LightPosition[kMaxRainLights]{};  ///< xyz: camera-relative position, game units; w: falloff softening, game units^2
+		float4 LightPosition[kMaxRainLights]{};  ///< xyz: world position, game units; w: falloff softening, game units^2
 		float4 LightColor[kMaxRainLights]{};     ///< rgb: colour, working space; w: fade
 	};
 	STATIC_ASSERT_ALIGNAS_16(PerFrame);
@@ -230,8 +230,12 @@ private:
 	void MeasureDropVelocity(RE::BSRenderPass* a_pass);
 	/** @brief Eases cameraVelocity towards the camera's horizontal motion since last frame, skipping teleports. */
 	void MeasureCameraVelocity();
-	/** @brief Fills the buffer's light list with the scene lights that light the drops most at the camera. */
-	static void SelectRainLights(PerFrame& data);
+	/**
+	 * @brief Fills the buffer's light list with the scene lights that light the drops most at the camera.
+	 * @param a_eye World camera to rank them from. Positions are stored in world space: the shaders subtract the camera
+	 * they draw with, as the camera cached when this runs may be another one (reflections, the first-person arms).
+	 */
+	static void SelectRainLights(PerFrame& data, const float4& a_eye);
 	/** @brief Fills the buffer's weather sky and vanilla cloud colours, the drops' background without Physical Sky. */
 	static void SetSkyColors(PerFrame& data);
 	/** @brief World camera position from the last rain draw; the cached frame buffer's until the rain has drawn. */
