@@ -1,7 +1,7 @@
 // aftermath-decode: decodes a Nsight Aftermath GPU crash dump (.nv-gpudmp) written by Community Shaders
 // (src/Aftermath.cpp) into a readable summary and the SDK's full JSON.
 //
-//   aftermath-decode <dump.nv-gpudmp> [--debug-info <dir>] [--spirv <dir>] [--json <out.json>]
+//   aftermath-decode <dump.nv-gpudmp> [--debug-info <dir>] [--spirv <dir>] [--lowered <dir>] [--json <out.json>]
 //
 // The summary names the device status, the page fault (the faulting GPU virtual address, its access and
 // client, and the resources the fault touched), the shaders active at the fault, and the last event
@@ -16,6 +16,13 @@
 // the faulting warps to SPIR-V, and to HLSL lines when the shader was built with CS_DCLF_SHADER_DEBUG=1.
 // Hashing the cache is slow, so the hashes are kept in <dir>/aftermath-hashes.txt, keyed by compile key:
 // an artifact's key names its contents, so a key's hash never changes.
+//
+// --lowered names a folder BasicRHI wrote with BASICRHI_VK_DUMP_LOWERED=<dir>. In native mode on the descriptor buffer or
+// descriptor heap binding model, BasicRHI lowers every module before vkCreateShaderModule, so the driver hashes the lowered
+// module and no artifact in --spirv matches. Lowering is deterministic: a run of the same build on the same GPU and binding
+// model writes the same modules, even one that does not crash. The decoder prints the module an active shader is, its entry
+// point and the names in it (a cbuffer's or a resource's name usually says which shader it is), and the store artifact
+// its input module is when --spirv is also given.
 //
 // The dump carries the fault address, resources and warp PCs only when DXVK created the device with
 // the NVIDIA diagnostics config: DXVK_DEBUG=hang plus DXVK_AFTERMATH_RESOURCE_TRACKING=1,
@@ -38,7 +45,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <algorithm>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -52,6 +61,75 @@ namespace
 	{
 		std::ifstream in(a_path, std::ios::binary);
 		return in ? std::vector<char>(std::istreambuf_iterator<char>(in), {}) : std::vector<char>{};
+	}
+
+	/** @brief The Aftermath hash of a SPIR-V module, or nullopt when the bytes are not one. */
+	std::optional<std::uint64_t> SpirvHash(const void* a_data, std::size_t a_size)
+	{
+		if (a_size < 20 || *static_cast<const std::uint32_t*>(a_data) != 0x07230203u)
+			return std::nullopt;
+		const GFSDK_Aftermath_SpirvCode code{ a_data, static_cast<std::uint32_t>(a_size) };
+		GFSDK_Aftermath_ShaderBinaryHash hash{};
+		if (!GFSDK_Aftermath_SUCCEED(GFSDK_Aftermath_GetShaderHashSpirv(GFSDK_Aftermath_Version_API, &code, &hash)))
+			return std::nullopt;
+		return hash.hash;
+	}
+
+	/**
+	 * @brief What names a SPIR-V module: its entry points, its source files (OpString, with debug info) and the names of its
+	 * variables and types (OpName, which DXC writes even without debug info). Type names lose DXC's "type." prefix.
+	 */
+	std::string SpirvNames(const std::vector<char>& a_module)
+	{
+		const auto* words = reinterpret_cast<const std::uint32_t*>(a_module.data());
+		const std::size_t count = a_module.size() / 4;
+		std::vector<std::string> entries, files, names;
+		auto text = [&](std::size_t a_at, std::size_t a_end) {
+			std::string out;
+			for (std::size_t w = a_at; w < a_end; ++w)
+				for (int b = 0; b < 4; ++b) {
+					const char c = static_cast<char>((words[w] >> (8 * b)) & 0xff);
+					if (!c)
+						return out;
+					out += c;
+				}
+			return out;
+		};
+		auto add = [](std::vector<std::string>& a_list, std::string a_name) {
+			if (!a_name.empty() && std::find(a_list.begin(), a_list.end(), a_name) == a_list.end())
+				a_list.push_back(std::move(a_name));
+		};
+		for (std::size_t at = 5; at < count;) {
+			const std::uint32_t length = words[at] >> 16, opcode = words[at] & 0xffff;
+			if (!length || at + length > count)
+				break;
+			if (opcode == 15 && length > 3)  // OpEntryPoint: model, id, name
+				add(entries, text(at + 3, at + length));
+			else if (opcode == 7 && length > 2)  // OpString: id, text
+				add(files, text(at + 2, at + length));
+			else if (opcode == 5 && length > 2) {  // OpName: target, name
+				auto name = text(at + 2, at + length);
+				if (name.starts_with("type."))
+					name.erase(0, 5);
+				if (name != "main" && !name.starts_with("in.") && !name.starts_with("out.") && !name.starts_with("param.") && !name.starts_with("src."))
+					add(names, std::move(name));
+			}
+			at += length;
+		}
+		std::string out = "entry";
+		for (const auto& e : entries)
+			out += " " + e;
+		for (const auto& f : files)
+			if (f.find('.') != std::string::npos && f.size() < 200)
+				out += ", file " + f;
+		out += ", names";
+		std::size_t shown = 0;
+		for (const auto& n : names)
+			if (shown++ < 12)
+				out += " " + n;
+		if (names.size() > 12)
+			out += " ...";
+		return out;
 	}
 
 	struct Lookup
@@ -68,6 +146,14 @@ namespace
 		std::unordered_map<std::uint64_t, Held> spirv;  // Aftermath shader hash -> the artifact in the ORG cache
 		std::vector<std::byte> heldSpirv;
 		unsigned spirvFound = 0, spirvMissing = 0;
+		// --lowered: Aftermath hash -> the lowered module's file (<n>_<entry>_<stage>.lowered.spv), and its input module's hash.
+		struct Lowered
+		{
+			fs::path path;
+			std::uint64_t inputHash = 0;
+		};
+		std::unordered_map<std::uint64_t, Lowered> lowered;
+		std::vector<char> heldLowered;
 	};
 
 	// The store's format number for SPIR-V (extern/ORGModuleServices, docs/development/shader-cache.md).
@@ -118,10 +204,41 @@ namespace
 		std::printf("spirv: %zu shaders indexed in %s (%u hashed, %u reused)\n", a_lookup.spirv.size(), a_directory.string().c_str(), hashed, reused);
 	}
 
-	// The SPIR-V of an active shader, by the hash the dump names.
+	// Indexes a BASICRHI_VK_DUMP_LOWERED folder by the Aftermath hash of each lowered module, and notes its input module's hash.
+	void IndexLowered(Lookup& a_lookup, const fs::path& a_directory)
+	{
+		unsigned modules = 0;
+		std::error_code ec;
+		for (const auto& entry : fs::directory_iterator(a_directory, ec)) {
+			const auto name = entry.path().filename().string();
+			constexpr std::string_view kSuffix = ".lowered.spv";
+			if (!name.ends_with(kSuffix))
+				continue;
+			const auto module = ReadFile(entry.path());
+			const auto hash = SpirvHash(module.data(), module.size());
+			if (!hash)
+				continue;
+			auto input = entry.path();
+			input.replace_filename(name.substr(0, name.size() - kSuffix.size()) + ".in.spv");
+			const auto inputModule = ReadFile(input);
+			a_lookup.lowered[*hash] = { entry.path(), SpirvHash(inputModule.data(), inputModule.size()).value_or(0) };
+			++modules;
+		}
+		std::printf("lowered: %u modules indexed in %s\n", modules, a_directory.string().c_str());
+	}
+
+	// The SPIR-V of an active shader, by the hash the dump names: a lowered module (--lowered) first, else a store artifact.
 	void GFSDK_AFTERMATH_CALL ShaderBinaryLookup(const GFSDK_Aftermath_ShaderBinaryHash* a_hash, PFN_GFSDK_Aftermath_SetData a_set, void* a_user)
 	{
 		auto& lookup = *static_cast<Lookup*>(a_user);
+		if (const auto it = lookup.lowered.find(a_hash->hash); it != lookup.lowered.end()) {
+			lookup.heldLowered = ReadFile(it->second.path);
+			if (!lookup.heldLowered.empty()) {
+				a_set(lookup.heldLowered.data(), static_cast<uint32_t>(lookup.heldLowered.size()));
+				++lookup.spirvFound;
+				return;
+			}
+		}
 		if (const auto it = lookup.spirv.find(a_hash->hash); it != lookup.spirv.end()) {
 			if (lookup.store->ReadArtifact(it->second.key, kFormatSpirv, lookup.heldSpirv)) {
 				a_set(lookup.heldSpirv.data(), static_cast<uint32_t>(lookup.heldSpirv.size()));
@@ -214,7 +331,7 @@ namespace
 int main(int argc, char** argv)
 {
 	if (argc < 2) {
-		std::fprintf(stderr, "usage: aftermath-decode <dump.nv-gpudmp> [--debug-info <dir>] [--spirv <dir>] [--json <out.json>]\n");
+		std::fprintf(stderr, "usage: aftermath-decode <dump.nv-gpudmp> [--debug-info <dir>] [--spirv <dir>] [--lowered <dir>] [--json <out.json>]\n");
 		return 2;
 	}
 	const fs::path dumpPath = argv[1];
@@ -228,6 +345,8 @@ int main(int argc, char** argv)
 			lookup.directories.insert(lookup.directories.begin(), argv[i + 1]);
 		else if (option == "--spirv")
 			IndexSpirv(lookup, argv[i + 1]);
+		else if (option == "--lowered")
+			IndexLowered(lookup, argv[i + 1]);
 		else if (option == "--json")
 			jsonPath = argv[i + 1];
 	}
@@ -269,9 +388,26 @@ int main(int argc, char** argv)
 	if (GFSDK_Aftermath_SUCCEED(GFSDK_Aftermath_GpuCrashDump_GetActiveShadersInfoCount(decoder, &shaderCount)) && shaderCount) {
 		std::vector<GFSDK_Aftermath_GpuCrashDump_ShaderInfo> shaders(shaderCount);
 		if (GFSDK_Aftermath_SUCCEED(GFSDK_Aftermath_GpuCrashDump_GetActiveShadersInfo(decoder, shaderCount, shaders.data())))
-			for (const auto& shader : shaders)
+			for (const auto& shader : shaders) {
 				std::printf("active shader: hash 0x%016llx, type %d, debug info uid 0x%016llx%s\n", static_cast<unsigned long long>(shader.shaderHash),
 					static_cast<int>(shader.shaderType), static_cast<unsigned long long>(shader.shaderDebugInfoUid), shader.isInternal ? " (internal)" : "");
+				if (shader.isInternal)
+					continue;
+				if (const auto it = lookup.lowered.find(shader.shaderHash); it != lookup.lowered.end()) {
+					std::printf("  lowered module: %s\n  %s\n", it->second.path.string().c_str(), SpirvNames(ReadFile(it->second.path)).c_str());
+					if (const auto artifact = lookup.spirv.find(it->second.inputHash); artifact != lookup.spirv.end())
+						std::printf("  input module: store artifact %s\n", artifact->second.key.ToHex().c_str());
+					else if (!lookup.spirv.empty())
+						std::printf("  input module: hash 0x%016llx, in no indexed store artifact\n", static_cast<unsigned long long>(it->second.inputHash));
+				} else if (const auto artifact = lookup.spirv.find(shader.shaderHash); artifact != lookup.spirv.end()) {
+					std::printf("  store artifact %s\n", artifact->second.key.ToHex().c_str());
+				} else if (!lookup.lowered.empty() || !lookup.spirv.empty()) {
+					std::printf("  no indexed module has this hash: a driver or upscaler shader, or a module from another build, GPU or binding model\n");
+				}
+			}
+		if (lookup.lowered.empty())
+			std::printf("hint: native Vulkan lowers every module before the driver sees it, so --spirv cannot name its shaders. Run the same build on the "
+						"same GPU with BASICRHI_VK_DUMP_LOWERED=<dir> (no crash needed) and pass --lowered <dir>.\n");
 	} else {
 		std::printf("active shaders: none\n");
 	}

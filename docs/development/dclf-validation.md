@@ -629,10 +629,18 @@ and state); with the shadow site on it loses the device (dclf-architecture.md, "
     `DXVK_AFTERMATH_RESOURCE_TRACKING=1`, `DXVK_AFTERMATH_SHADER_DEBUG_INFO=1` and `DXVK_AFTERMATH_SHADER_ERROR_REPORTING=1`
     (`extern/dxvk/src/dxvk/dxvk_adapter.cpp`).
 -   **Decoding.** `tools/aftermath-decode` builds `aftermath-decode <dump.nv-gpudmp> [--debug-info <dir>] [--spirv <dir>]
-    [--json <out.json>]`. It prints the device status, the page fault (address, access, client, resources), the active shaders and
-    the last markers per context, and writes the SDK's full JSON (by default `<dump>.json`). `--spirv` names ORGModuleServices'
-    shader cache (`Data/ShaderCache/v3`, in MO2's overwrite folder), so the faulting warps map to SPIR-V, and to HLSL lines with
-    `CS_DCLF_SHADER_DEBUG` on (the default). Without shader debug info it cannot name the shader.
+    [--lowered <dir>] [--json <out.json>]`. It prints the device status, the page fault (address, access, client, resources), the
+    active shaders and the last markers per context, and writes the SDK's full JSON (by default `<dump>.json`). `--spirv` names
+    ORGModuleServices' shader cache (`Data/ShaderCache/v3`, in MO2's overwrite folder), so the faulting warps map to SPIR-V, and to
+    HLSL lines with `CS_DCLF_SHADER_DEBUG` on (the default). Configure it with the main build's vcpkg packages for zstd
+    (`-DCMAKE_PREFIX_PATH=build/<preset>/vcpkg_installed/x64-windows-static-md-release`), and rebuild it after a shader store
+    format change: an old build indexes 0 shaders.
+-   **Native Vulkan dumps** name lowered modules. On the descriptor buffer and descriptor heap binding models BasicRHI lowers every
+    module before `vkCreateShaderModule`, so no store artifact has the dump's shader hash. Lowering is deterministic: run the same
+    build on the same GPU with `BASICRHI_VK_DUMP_LOWERED=<dir>` (a short load is enough, no crash needed; it also turns the module
+    identifier cache off, so every module is lowered) and pass `--lowered <dir>`. The decoder prints the lowered module, its entry
+    point and names (a cbuffer's name such as `FrameValuesScatterConstants` usually says which shader it is), and, with `--spirv`,
+    the store artifact its input came from. cs-test passes `[env]` to builds without the test harness too (Release).
 -   **DXVK's own output.** Community Shaders points `DXVK_LOG_PATH` at the SKSE log directory, so `SkyrimSE_d3d11.log`,
     `SkyrimSE_dxgi.log` and, on a device loss with `VK_EXT_device_fault`, `SkyrimSE_device_fault.bin` land beside
     `CommunityShaders.log`.
