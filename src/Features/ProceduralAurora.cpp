@@ -31,7 +31,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	CurtainSize,
 	FringeColor,
 	BodyColor,
-	CrownColor)
+	CrownColor,
+	DisabledWorldspaces)
 
 namespace
 {
@@ -182,7 +183,7 @@ void ProceduralAurora::DrawSettings()
 	const bool managedByEffects11 = globals::features::effects11.OwnsFeature(E11Handoff::Feature::ProceduralAurora);
 	const Util::LockedSection enbLock(managedByEffects11,
 		T("common.settings_managed_by_enb", "This setting is managed by Effects 11."));
-	const Util::DefaultsWhileActive<Settings> shownDefaults(settings, managedByEffects11);
+	const Util::DefaultsWhileActive<Settings> shownDefaults(settings, managedByEffects11, &worldspaceListMutex);
 
 	ImGui::Checkbox(T(TKEY("enabled"), "Enabled"), &settings.Enabled);
 	{
@@ -259,12 +260,27 @@ void ProceduralAurora::DrawSettings()
 			ImGui::SliderFloat(T(TKEY("great_storm_chance"), "Great Storm Chance"), &settings.GreatStormChance, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 			ImGui::SliderFloat(T(TKEY("color_variety"), "Random Preset Chance"), &settings.ColorVariety, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		}
+
+		if (ImGui::TreeNodeEx(T(TKEY("disabled_worldspaces"), "Disabled Worldspaces"), ImGuiTreeNodeFlags_None)) {
+			Util::TextUnformattedDisabled(T(TKEY("disabled_worldspaces_hint"), "No aurora here, so realms like Sovngarde keep their own sky."));
+
+			if (Util::WorldspaceListEditor(settings.DisabledWorldspaces, worldspaceListMutex))
+				realmListChanged = true;
+
+			ImGui::TreePop();
+		}
 	}
+}
+
+bool ProceduralAurora::IsWorldspaceDisabled(const RE::TESWorldSpace* worldspace) const
+{
+	const std::scoped_lock lock(worldspaceListMutex);
+	return Util::IsWorldspaceListed(settings.DisabledWorldspaces, worldspace);
 }
 
 ProceduralAurora::CommonBufferData ProceduralAurora::GetCommonBufferData()
 {
-	if (!IsActive()) {
+	if (!IsActive() || inOtherRealm.load(std::memory_order_relaxed)) {
 		auroraVisibility = 0.0f;
 		lastClockUpdate = {};
 		lastGameDays = -1.0;
@@ -345,7 +361,13 @@ uint32_t ProceduralAurora::GetNightIndex()
 void ProceduralAurora::OnSkyUpdate(RE::Sky* a_sky)
 {
 	ZoneScoped;
-	const bool hideRibbons = IsActive();
+	const auto player = RE::PlayerCharacter::GetSingleton();
+	const auto worldspace = player ? player->GetWorldspace() : nullptr;
+	if (worldspace != lastWorldspace || realmListChanged.exchange(false)) {
+		lastWorldspace = worldspace;
+		inOtherRealm.store(IsWorldspaceDisabled(worldspace), std::memory_order_relaxed);
+	}
+	const bool hideRibbons = IsActive() && !inOtherRealm.load(std::memory_order_relaxed);
 	if (!hideRibbons && !ribbonsCulled)
 		return;
 
@@ -401,7 +423,10 @@ ProceduralAurora::Night ProceduralAurora::GetNight() const
 
 void ProceduralAurora::LoadSettings(json& o_json)
 {
-	settings = o_json;
+	{
+		const std::scoped_lock lock(worldspaceListMutex);
+		settings = o_json;
+	}
 
 	// Keep hand-edited values inside the slider ranges; a non-finite value (NaN, inf) falls back to its default
 	const Settings defaults{};
@@ -427,16 +452,22 @@ void ProceduralAurora::LoadSettings(json& o_json)
 	for (const auto& [color, fallback] : colors)
 		for (size_t i = 0; i < color->size(); ++i)
 			sanitize((*color)[i], (*fallback)[i], 0.0f, 1.0f);
+	realmListChanged = true;
 }
 
 void ProceduralAurora::SaveSettings(json& o_json)
 {
+	const std::scoped_lock lock(worldspaceListMutex);
 	o_json = settings;
 }
 
 void ProceduralAurora::RestoreDefaultSettings()
 {
-	settings = {};
+	{
+		const std::scoped_lock lock(worldspaceListMutex);
+		settings = {};
+	}
+	realmListChanged = true;
 }
 
 #undef I18N_KEY_PREFIX

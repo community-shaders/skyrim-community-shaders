@@ -25,6 +25,7 @@ void Skin::SetupResources()
 	RestoreSampler();
 	detailSampler = nullptr;
 	PerGeometryCB = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<PerGeometryData>(), "Skin::PerGeometryCB");
+	perGeometryUploaded = false;
 	D3D11_SAMPLER_DESC sampler{};
 	sampler.Filter = D3D11_FILTER_ANISOTROPIC;
 	sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
@@ -324,7 +325,9 @@ void Skin::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 	data.profile = MakeData(Resolve({}, settings.DefaultProfile), false);
 	data.profile.skinParams.w = 0;
 	if (a_pass && a_pass->geometry && !SkinSurfaces::IsRaceMenuOverlay(a_pass->geometry, a_pass->shaderProperty)) {
-		data.skinPerGeometry = GetWetness(a_pass->geometry);
+		// GetWetness walks the parent chain to find the actor; skip statics, which are never skinned.
+		if (a_pass->shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kSkinned))
+			data.skinPerGeometry = GetWetness(a_pass->geometry);
 		if (SkinMaterials::IsCompatible(a_pass->shaderProperty)) {
 			auto& entry = Observe(a_pass->geometry, a_pass->shaderProperty);
 			data.profile = MakeData(Resolve({}, settings.DefaultProfile), entry.head);
@@ -346,7 +349,11 @@ void Skin::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 			}
 		}
 	}
-	PerGeometryCB->Update(data);
+	if (!perGeometryUploaded || std::memcmp(&data, &uploadedPerGeometryData, sizeof(data)) != 0) {
+		PerGeometryCB->Update(data);
+		uploadedPerGeometryData = data;
+		perGeometryUploaded = true;
+	}
 	ID3D11Buffer* buffer = PerGeometryCB->CB();
 	globals::d3d::context->PSSetConstantBuffers(7, 1, &buffer);
 }

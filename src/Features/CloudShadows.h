@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CloudCaptureWindow.h"
 #include "Utils/Game.h"
 
 struct CloudShadows : Feature
@@ -63,9 +64,21 @@ public:
 
 	ID3D11BlendState* cloudShadowBlendState = nullptr;
 
+	/** @brief Faces the reflections camera captures per frame and frames per full cube. */
+	static constexpr uint32_t kCaptureFacesPerFrame = 2;
+	static constexpr uint32_t kCaptureFramesPerCube = 6 / kCaptureFacesPerFrame;
+
+	/** @brief The occlusion is bound at t25 only while this reports it current. */
+	CloudCaptureWindow captureWindow{ .framesPerCube = kCaptureFramesPerCube };
+	/** @brief Set when a face of the layer chain was written since the occlusion was last copied for binding. */
+	bool occlusionChanged = true;
+
 private:
 	Util::FrameChecker frameChecker;
 	Util::FrameChecker frame_checker[6];
+
+	/** @brief Binds the occlusion copy at t25 for pixel and compute shaders, or null when it is not current. */
+	void BindOcclusion();
 
 public:
 	/** @brief Creates cubemap textures, SRVs, RTVs, and blend state for cloud shadow rendering. */
@@ -93,9 +106,9 @@ public:
 	int FindCloudLayer(RE::BSRenderPass* Pass);
 	void ModifySky(RE::BSRenderPass* Pass);
 
-	/** @brief Copies the cloud occlusion cubemap and binds it as a shader resource for the reflections prepass. */
+	/** @brief Copies the cloud occlusion cubemap and binds it for the reflections prepass while a capture is current. */
 	virtual void ReflectionsPrepass() override;
-	/** @brief Binds the cloud occlusion cubemap as a shader resource for the early prepass. */
+	/** @brief Completes the captured faces and binds the cloud occlusion for this frame's draws while a capture is current. */
 	virtual void EarlyPrepass() override;
 
 	/** @brief Installs the BSSkyShader hooks after all plugins have loaded. */

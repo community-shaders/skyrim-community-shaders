@@ -124,6 +124,13 @@ namespace SIE
 		std::vector<uint8_t> bytes;
 	};
 
+	// Capacity of the preprocessor-define arrays handed to the per-type GetXShaderDefines writers, none of which
+	// bounds-check. A Lighting permutation with many features loaded fills a large share of the array, and user
+	// "Shader Defines" are written in front of it, so the capacity leaves headroom past both.
+	constexpr size_t kMaxShaderDefines = 128;
+	// User defines sit in front of the generated ones; cap them so the generated set always fits behind.
+	constexpr size_t kMaxUserShaderDefines = 32;
+
 	namespace SShaderCache
 	{
 		static void GetShaderDefines(const RE::BSShader&, uint32_t, D3D_SHADER_MACRO*);
@@ -1238,7 +1245,7 @@ namespace SIE
 			return -1;
 		}
 
-		static std::string MergeDefinesString(std::array<D3D_SHADER_MACRO, 64>& defines, bool a_sort = false)
+		static std::string MergeDefinesString(std::array<D3D_SHADER_MACRO, kMaxShaderDefines>& defines, bool a_sort = false)
 		{
 			std::string result;
 			if (a_sort)
@@ -1272,7 +1279,7 @@ namespace SIE
 		template <size_t MaxOffsetsSize>
 		static void ReflectConstantBuffers(ID3D11ShaderReflection& reflector,
 			std::array<size_t, 3>& bufferSizes,
-			std::array<int8_t, MaxOffsetsSize>& constantOffsets,
+			std::array<std::uint8_t, MaxOffsetsSize>& constantOffsets,
 			uint64_t& vertexDesc,
 			ShaderClass shaderClass, uint32_t descriptor, const RE::BSShader& shader)
 		{
@@ -1374,7 +1381,7 @@ namespace SIE
 							GetVariableIndex(shaderClass, shader, varDesc.Name);
 						const bool variableFound = variableIndex != -1;
 						if (variableFound) {
-							constantOffsets[variableIndex] = (int8_t)(varDesc.StartOffset / 4);
+							constantOffsets[variableIndex] = static_cast<std::uint8_t>(varDesc.StartOffset / 4);
 						} else {
 							logger::trace("Unknown variable name {} in {} shader {}::{:X}",
 								varDesc.Name, magic_enum::enum_name(shaderClass),
@@ -1392,7 +1399,7 @@ namespace SIE
 									const auto variableArrayIndex =
 										GetVariableIndex(shaderClass, shader, arrayName.c_str());
 									if (variableArrayIndex != -1) {
-										constantOffsets[variableArrayIndex] = static_cast<int8_t>(varDesc.StartOffset / 4);
+										constantOffsets[variableArrayIndex] = static_cast<std::uint8_t>(varDesc.StartOffset / 4);
 									} else {
 										logger::debug("Unknown variable name {} in {} shader {}::{:X}",
 											arrayName, magic_enum::enum_name(shaderClass),
@@ -1408,7 +1415,7 @@ namespace SIE
 											GetVariableIndex(shaderClass, shader, varName.c_str());
 										if (variableArrayElementIndex != -1) {
 											constantOffsets[variableArrayElementIndex] =
-												static_cast<int8_t>((varDesc.StartOffset + elementSize * arrayIndex) / 4);
+												static_cast<std::uint8_t>((varDesc.StartOffset + elementSize * arrayIndex) / 4);
 										} else {
 											logger::debug(
 												"Unknown variable name {} in {} shader {}::{:X}", varName,
@@ -1445,7 +1452,7 @@ namespace SIE
 				descriptor = (descriptor & ~0b1111u) | static_cast<uint32_t>(ShaderCache::GrassShaderTechniques::RenderDepth);
 			}
 
-			std::array<D3D_SHADER_MACRO, 64> defines{};
+			std::array<D3D_SHADER_MACRO, kMaxShaderDefines> defines{};
 			GetShaderDefines(shader, descriptor, std::span{ defines });
 			const auto suffixNarrow = Util::GetShaderDefinesSuffix(globals::state->GetDefinesString() + ";" + MergeDefinesString(defines, true));
 			const std::wstring suffix(suffixNarrow.begin(), suffixNarrow.end());
@@ -1465,7 +1472,7 @@ namespace SIE
 		static std::string GetShaderString(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, bool hashkey)
 		{
 			auto sourceShaderFile = shader.fxpFilename;
-			std::array<D3D_SHADER_MACRO, 64> defines{};
+			std::array<D3D_SHADER_MACRO, kMaxShaderDefines> defines{};
 			SIE::SShaderCache::GetShaderDefines(shader, descriptor, std::span{ defines });
 			std::string result;
 			if (hashkey)  // generate hashkey so don't include descriptor
@@ -1795,7 +1802,7 @@ namespace SIE
 			}
 
 			// prepare preprocessor defines
-			std::array<D3D_SHADER_MACRO, 64> defines{};
+			std::array<D3D_SHADER_MACRO, kMaxShaderDefines> defines{};
 			auto lastIndex = 0;
 			if (shaderClass == ShaderClass::Vertex) {
 				defines[lastIndex++] = { "VSHADER", nullptr };
@@ -1810,7 +1817,12 @@ namespace SIE
 			}
 			auto shaderDefines = globals::state->GetDefines();
 			if (!shaderDefines->empty()) {
-				for (unsigned int i = 0; i < shaderDefines->size(); i++)
+				const size_t userDefineCount = std::min(shaderDefines->size(), kMaxUserShaderDefines);
+				if (userDefineCount < shaderDefines->size()) {
+					static std::once_flag warned;
+					std::call_once(warned, [&] { logger::warn("Shader Defines lists {} entries; only the first {} are used", shaderDefines->size(), kMaxUserShaderDefines); });
+				}
+				for (size_t i = 0; i < userDefineCount; i++)
 					defines[lastIndex++] = { shaderDefines->at(i).first.c_str(), shaderDefines->at(i).second.c_str() };
 			}
 			defines[lastIndex] = { nullptr, nullptr };  // do final entry
@@ -1838,7 +1850,8 @@ namespace SIE
 				flags |= D3DCOMPILE_AVOID_FLOW_CONTROL;
 			}
 			if (Util::ShaderCompileFlags::SkipsOptimization(
-					shaderClass == ShaderClass::Pixel && type == RE::BSShader::Type::Lighting, debugCompile,
+					shaderClass == ShaderClass::Pixel && type == RE::BSShader::Type::Lighting,
+					shaderClass == ShaderClass::Pixel && type == RE::BSShader::Type::Effect, debugCompile,
 					(flags & D3DCOMPILE_PARTIAL_PRECISION) != 0, (flags & D3DCOMPILE_AVOID_FLOW_CONTROL) != 0)) {
 				flags = (flags & ~D3DCOMPILE_OPTIMIZATION_LEVEL3) | D3DCOMPILE_SKIP_OPTIMIZATION;
 			}
@@ -2042,7 +2055,7 @@ namespace SIE
 					descriptor);
 			} else {
 				std::array<size_t, 3> bufferSizes = { 0, 0, 0 };
-				std::ranges::fill(newShader->constantTable, (int8_t)0);
+				std::ranges::fill(newShader->constantTable, std::uint8_t{ 0 });
 				uint64_t dummy;
 				ReflectConstantBuffers(*reflector.get(), bufferSizes, newShader->constantTable,
 					dummy,
@@ -3194,7 +3207,7 @@ namespace SIE
 
 	std::string ShaderCache::GetDefinesString(const RE::BSShader& shader, uint32_t descriptor)
 	{
-		std::array<D3D_SHADER_MACRO, 64> defines{};
+		std::array<D3D_SHADER_MACRO, kMaxShaderDefines> defines{};
 		SIE::SShaderCache::GetShaderDefines(shader, descriptor, std::span{ defines });
 
 		return SIE::SShaderCache::MergeDefinesString(defines, true);
@@ -3549,7 +3562,7 @@ namespace SIE
 		managementThread = GetCurrentThread();
 		SetThreadPriority(managementThread, THREAD_PRIORITY_BELOW_NORMAL);
 		while (!stoken.stop_requested()) {
-			auto next = compilationSet.TryTakeNext(stoken);
+			auto next = compilationSet.TryTakeNext(*this, stoken);
 			if (!next.has_value()) {
 				if (stoken.stop_requested())
 					break;  // exit because thread told to end
@@ -3777,24 +3790,23 @@ namespace SIE
 		return priority;
 	}
 
-	std::optional<std::variant<ShaderCompilationTask, std::function<void()>>> CompilationSet::TryTakeNext(std::stop_token stoken)
+	std::optional<std::variant<ShaderCompilationTask, std::function<void()>>> CompilationSet::TryTakeNext(ShaderCache& shaderCache, std::stop_token stoken)
 	{
 		std::unique_lock lock(compilationMutex);
-		auto shaderCache = globals::shaderCache;
 		if (!conditionVariable.wait(
 				lock, stoken,
 				[this, &shaderCache]() { return (!availableTasks.empty() || !demandedTasks.empty() || !pendingAuxTasks.empty()) &&
 			                                    // Count matrix and auxiliary tasks; ReleaseDispatchSlot()
 			                                    // decrements under this mutex before notifying the waiter.
 			                                    static_cast<int32_t>(dispatchedTasksInFlight.load(std::memory_order_relaxed)) <
-			                                        (!shaderCache->backgroundCompilation ? shaderCache->compilationThreadCount : shaderCache->backgroundCompilationThreadCount); })) {
+			                                        (!shaderCache.backgroundCompilation ? shaderCache.compilationThreadCount : shaderCache.backgroundCompilationThreadCount); })) {
 			/*Woke up because of a stop request. */
 			return std::nullopt;
 		}
 		// Session clock is now managed by CompilationSet::Add(); this branch is kept
 		// as a safety net but will not trigger because totalTasks is incremented
 		// before the conditionVariable notification.
-		if (!shaderCache->IsCompiling()) {
+		if (!shaderCache.IsCompiling()) {
 			QueryPerformanceCounter(&lastReset);
 			lastCalculation = lastReset;
 		}

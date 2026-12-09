@@ -2,19 +2,7 @@
 // Original code Copyright (c) 2022 Ilya Perapechka (MIT), modifications GPL-3.0 with Modding Exception (see EXCEPTIONS.md)
 
 #if defined(HORIZON_FIX)
-namespace HorizonFix
-{
-	// Depth (z/w) that water folded back from beyond the far clip plane lands at: eight
-	// depth quanta inside the far plane, exactly representable in both D24 and D32F
-	// buffers - behind everything the scene rendered, in front of the depth clear.
-	static const float FoldedDepth = 1.0 - 8.0 / 16777216.0;
-
-	// Scene depth at or beyond this counts as "nothing rendered behind the water": the
-	// clear value, folded far water (FoldedDepth), or an external plugin's depth-clamped
-	// far-water backdrop a few quanta inside that. The margin is a few world units at the
-	// far plane, where no real surface can render.
-	static const float EmptyDepthThreshold = 1.0 - 64.0 / 16777216.0;
-}
+#	include "Common/HorizonFix.hlsli"
 #endif
 
 #if defined(UNDERWATERMASK)
@@ -464,6 +452,50 @@ float GetWaterDeltaLightDistributionFromCos(float3 normal, float3 viewDirection,
 #			include "PhysicalSky/Common.hlsli"
 #		endif
 
+#		if defined(HORIZON_FIX) && (defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG))
+#			include "Common/ViewMedium.hlsli"
+
+/**
+ * @brief Adds the view medium between where the scene depth puts this water and where it really is.
+ *
+ * The medium composite after water (ViewAtmosphere/Composite.cs.hlsl) fogs each pixel at the distance its
+ * scene depth gives. With HorizonFix that falls short of the water's true distance in two places: water past
+ * the far plane is folded onto it (HorizonFix::FoldedDepth), and on a triangle that crosses the far plane the
+ * folded vertices also pull in the interpolated depth of the fragments in front of it. The skirt's tiles are
+ * large, so that reaches well inside the far plane. This applies the medium from the stored point out to the
+ * water itself; the composite's camera-to-stored part then completes it to the medium at the true distance:
+ * (c * Tseg + Lseg) * Tnear + Lnear = c * Tfar + Lfar.
+ *
+ * @param color Water color before the medium, in scene space
+ * @param worldPosition Camera-relative world position of the water
+ * @param storedDepth The depth this fragment writes (SV_Position.z), which the composite reads back
+ * @param screenUV Screen position of the pixel
+ * @return Water color with the medium the stored depth misses applied
+ */
+float3 ApplyFarWaterMedium(float3 color, float3 worldPosition, float storedDepth, float2 screenUV)
+{
+	// Where the composite reconstructs this pixel from its stored depth
+	const float4 clip = mul(FrameBuffer::CameraViewProj, float4(worldPosition, 1));
+	float4 stored = mul(FrameBuffer::CameraViewProjInverse, float4(clip.xy / clip.w, storedDepth, 1));
+	stored.xyz /= stored.w;
+
+	// Only where the stored point falls measurably short of the water (about 0.2%); everywhere else the two
+	// agree to depth rounding
+	if (dot(stored.xyz, stored.xyz) * 1.004 >= dot(worldPosition, worldPosition))
+		return color;
+
+	const ViewAtmosphere::Medium nearMedium = ViewMedium::SampleHeightMedium(stored.xyz, screenUV, LinearSampler);
+	const ViewAtmosphere::Medium farMedium = ViewMedium::SampleHeightMedium(worldPosition, screenUV, LinearSampler);
+
+	// Where the near stretch is opaque the composite hides the water anyway, so skip the division
+	const float3 seen = step(1e-4, nearMedium.transmittance);
+	const float3 nearT = max(nearMedium.transmittance, 1e-4);
+	const float3 segmentT = lerp(1.0, saturate(farMedium.transmittance / nearT), seen);
+	const float3 segmentL = seen * max(farMedium.luminance - nearMedium.luminance, 0.0) / nearT;
+	return ColorManagement::SceneColor::ScaleAndAddLinear(color, segmentT, segmentL);
+}
+#		endif
+
 #		include "Common/ShadowSampling.hlsli"
 
 #		if defined(SIMPLE) || defined(UNDERWATER) || defined(LOD) || defined(SPECULAR)
@@ -894,26 +926,28 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection
 	float3 R = reflect(viewDirection, WaterParams.y * normal + float3(0, 0, 1 - WaterParams.y));
 
 #			if defined(DYNAMIC_CUBEMAPS)
-	if (SharedData::InInterior)
-		return DynamicCubemaps::EnvTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
+	float3 reflectionColor;
+	if (SharedData::InInterior) {
+		reflectionColor = DynamicCubemaps::EnvTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
+	} else {
+		float3 workingSpecularIrradiance = 0.0;
+		if (skylightingSpecular < 1.0)
+			workingSpecularIrradiance = DynamicCubemaps::EnvTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
 
-	float3 workingSpecularIrradiance = 0.0;
-	if (skylightingSpecular < 1.0)
-		workingSpecularIrradiance = DynamicCubemaps::EnvTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
-
-	float3 workingSpecularIrradianceReflections = 0.0;
-	if (skylightingSpecular > 0.0) {
-		workingSpecularIrradianceReflections = DynamicCubemaps::EnvReflectionsTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
-		if ((Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections) && !SharedData::HideSky) {
-			// Only the sky-visible lobe, without the specular floor, fades to the engine cube
-			float minVisibility = SharedData::skylightingSettings.MinSpecularVisibility;
-			float skyVisibility = minVisibility < 1.0 ? saturate((skylightingSpecular - minVisibility) / (1.0 - minVisibility)) : 1.0;
-			float reflectionAmount = saturate(length(input.WPosition.xyz) / 1024.0) * skyVisibility;
-			workingSpecularIrradianceReflections = lerp(workingSpecularIrradianceReflections, CubeMapTex.SampleLevel(CubeMapSampler, R, 0).xyz, reflectionAmount);
+		float3 workingSpecularIrradianceReflections = 0.0;
+		if (skylightingSpecular > 0.0) {
+			workingSpecularIrradianceReflections = DynamicCubemaps::EnvReflectionsTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
+			if ((Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections) && !SharedData::HideSky) {
+				// Only the sky-visible lobe, without the specular floor, fades to the engine cube
+				float minVisibility = SharedData::skylightingSettings.MinSpecularVisibility;
+				float skyVisibility = minVisibility < 1.0 ? saturate((skylightingSpecular - minVisibility) / (1.0 - minVisibility)) : 1.0;
+				float reflectionAmount = saturate(length(input.WPosition.xyz) / 1024.0) * skyVisibility;
+				workingSpecularIrradianceReflections = lerp(workingSpecularIrradianceReflections, CubeMapTex.SampleLevel(CubeMapSampler, R, 0).xyz, reflectionAmount);
+			}
 		}
-	}
 
-	float3 reflectionColor = ColorManagement::SceneColor::LerpInLinear(workingSpecularIrradiance, workingSpecularIrradianceReflections, skylightingSpecular);
+		reflectionColor = ColorManagement::SceneColor::LerpInLinear(workingSpecularIrradiance, workingSpecularIrradianceReflections, skylightingSpecular);
+	}
 #			else
 	float3 reflectionColor = CubeMapTex.SampleLevel(CubeMapSampler, R, 0).xyz;
 #			endif
@@ -994,6 +1028,15 @@ DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 viewDir
 	float4 refractionNormal = mul(transpose(TextureProj), float4((VarAmounts.w * refractionsDepthFactor * normal.xy) + input.MPosition.xy, input.MPosition.z, 1));
 
 	float2 refractionUvRaw = float2(refractionNormal.x, refractionNormal.w - refractionNormal.y) / refractionNormal.ww;
+	// Keep the refracted UV half a texel inside the rendered region of both the refraction and depth
+	// targets: under dynamic resolution or upscaling, reads past it hit stale texels or out-of-range loads.
+	uint2 refractionDimensions;
+	RefractionTex.GetDimensions(refractionDimensions.x, refractionDimensions.y);
+	float2 refractionRenderSize = float2(refractionDimensions) * FrameBuffer::DynamicResolutionParams1.xy;
+	float2 depthRenderSize = FrameBuffer::DynamicResolutionParams1.xy / VPOSOffset.xy;
+	float2 refractionMinUV = max(0.5 / refractionRenderSize, 0.5 / depthRenderSize);
+	float2 refractionMaxUV = min((floor(refractionRenderSize) - 0.5) / refractionRenderSize, (floor(depthRenderSize) - 0.5) / depthRenderSize);
+	refractionUvRaw = clamp(refractionUvRaw, refractionMinUV, refractionMaxUV);
 	float2 screenPosition = FrameBuffer::DynamicResolutionParams1.xy * (FrameBuffer::DynamicResolutionParams2.xy * input.HPosition.xy);
 
 	float2 refractionScreenPosition = FrameBuffer::DynamicResolutionParams1.xy * (refractionUvRaw / VPOSOffset.xy);
@@ -1025,7 +1068,8 @@ DiffuseOutput GetWaterDiffuseColor(PS_INPUT input, float3 normal, float3 viewDir
 #					endif
 #				endif
 
-	float2 refractionUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(refractionUvRaw);
+	// Clamped again: the in-front-of-water fallback above replaces refractionUvRaw
+	float2 refractionUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(clamp(refractionUvRaw, refractionMinUV, refractionMaxUV));
 	float3 refractionColor = PreExposure::Decode(RefractionTex.Sample(RefractionSampler, refractionUV).xyz);
 
 #				if defined(UNDERWATER)
@@ -1213,7 +1257,7 @@ PS_OUTPUT main(PS_INPUT input)
 		lightColorMul = pow(lightColorMul, TransferFunctions::GAME_GAMMA);
 #					endif
 		float LdotN = saturate(dot(lightDirection, normal));
-		float3 lightColor = (Color::PointLight(LightColor[lightIndex].xyz) * pow(LdotN, FresnelRI.z)) * lightColorMul;
+		float3 lightColor = (Color::PointLight(LightColor[lightIndex].xyz) * (FresnelRI.z > 0.0 ? pow(LdotN, FresnelRI.z) : 1.0)) * lightColorMul;
 		finalColor += lightColor;
 	}
 #				endif
@@ -1282,7 +1326,7 @@ PS_OUTPUT main(PS_INPUT input)
 			LightLimitFix::Light light = LightLimitFix::lights[clusteredLightIndex];
 			// Water has no engine shadow mask, so only shadow casters with a cached local shadow can light it.
 			const bool localShadow = light.lightFlags & LightLimitFix::LightFlags::LocalShadow;
-			if (LightLimitFix::IsLightIgnored(light) || ((light.lightFlags & LightLimitFix::LightFlags::ShadowCaster) && !localShadow)) {
+			if (LightLimitFix::IsLightIgnored(light) || (light.lightFlags & LightLimitFix::LightFlags::NoWater) || ((light.lightFlags & LightLimitFix::LightFlags::ShadowCaster) && !localShadow)) {
 				continue;
 			}
 
@@ -1296,7 +1340,7 @@ PS_OUTPUT main(PS_INPUT input)
 			float3 H = normalize(normalizedLightDirection - viewDirection);
 			float HdotN = saturate(dot(H, normal));
 
-			float3 lightColor = Color::PointLight(light.color.xyz) * pow(HdotN, FresnelRI.z) * light.fade * intensityMultiplier;
+			float3 lightColor = Color::PointLight(light.color.xyz) * (FresnelRI.z > 0.0 ? pow(HdotN, FresnelRI.z) : 1.0) * light.fade * intensityMultiplier;
 
 			// Water lights only with its narrow specular lobe, which a lamp's reflection fills on a few pixels: the local
 			// shadow (a filtered cube map lookup) is only read where the lobe adds something.
@@ -1493,6 +1537,11 @@ PS_OUTPUT main(PS_INPUT input)
 		finalColor = debugColor;
 	}
 #						endif
+#					endif
+
+#					if defined(HORIZON_FIX) && (defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG))
+	if (SharedData::PostWaterComposite && inWorld && !(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection))
+		finalColor = ApplyFarWaterMedium(finalColor, input.WPosition.xyz, input.HPosition.z, screenUV);
 #					endif
 
 #				endif

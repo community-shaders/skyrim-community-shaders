@@ -26,13 +26,13 @@ void ENBEffect::Execute()
 	}
 
 	// Execute with: input (16bit HDR), output (10bit SDR), temp (10bit SDR)
-	[[maybe_unused]] auto [executed, inOutput, inTemp] = ExecuteTechniqueSequence(GetSelectedTechnique(), textureOriginal.SRV, *textureSDRTemp, *textureSDRTemp2);
+	[[maybe_unused]] auto [executed, inOutput, inTemp] = ExecuteTechniqueSequence(GetSelectedTechnique(), REX::W32::AsReal(textureOriginal.SRV), *textureSDRTemp, *textureSDRTemp2);
 
 	if (executed && !inOutput) {
 		textureManager.SwapTextures("TextureSDRTemp", "TextureSDRTemp2");
 	} else if (!executed) {
 		// Side-target-only sequences leave TextureSDRTemp holding an earlier frame, so fall back to this one
-		EffectManager::GetSingleton().CopyTexture(textureOriginal.SRV, textureSDRTemp->rtv.get(), false);
+		EffectManager::GetSingleton().CopyTexture(REX::W32::AsReal(textureOriginal.SRV), textureSDRTemp->rtv.get(), false);
 	}
 }
 
@@ -109,5 +109,5 @@ void ENBEffect::UpdateEffectVariables()
 	const char* adaptationTexName = (textureManager.GetTextureSwap() & 1) ? "TextureAdaptation" : "TextureAdaptationSwap";
 	bindTextureIfEnabled(effectManager.enbAdaptation.IsCompiled() ? idEnableAdaptation : 0xFFFFFFFF, "TextureAdaptation", adaptationTexName);
 
-	SetShaderResourceVariable("TextureOriginal", globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].SRV);
+	SetShaderResourceVariable("TextureOriginal", REX::W32::AsReal(globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].SRV));
 }

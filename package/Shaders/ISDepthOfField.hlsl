@@ -2,6 +2,22 @@
 #include "Common/FrameBuffer.hlsli"
 #include "Common/SharedData.hlsli"
 
+#if defined(HORIZON_FIX)
+#	include "Common/HorizonFix.hlsli"
+#endif
+
+namespace DepthOfField
+{
+	// Scene depth above this is sky, which the blur and the fogged variant leave untouched
+#if defined(HORIZON_FIX)
+	// Only the depth clear itself: water past the far plane is folded just inside it
+	// (HorizonFix::FoldedDepth) and is blurred and fogged like the water in front of it
+	static const float SkyDepth = HorizonFix::SkyDepthThreshold;
+#else
+	static const float SkyDepth = 0.999998987;
+#endif
+}
+
 typedef VS_OUTPUT PS_INPUT;
 
 struct PS_OUTPUT
@@ -40,7 +56,7 @@ void CheckOffsetDepth(float2 center, float2 offset, inout float crossSection,
 	float depth = DepthTex.Sample(DepthSampler, FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(invScreenRes.xy * offset + center));
 
 	float crossSectionDelta = 0;
-	if (depth > 0.999998987) {
+	if (depth > DepthOfField::SkyDepth) {
 		crossSectionDelta = (1. / 9.);
 	}
 	crossSection += crossSectionDelta;
@@ -87,7 +103,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float crossSection = 0;
 	float avgDepth = depthCC;
 	bool isTooDeep = false;
-	if (dofParams2.w != 0 && depthCC > 0.999998987) {
+	if (dofParams2.w != 0 && depthCC > DepthOfField::SkyDepth) {
 		crossSection = 1. / 9.;
 		float totalDepth = depthCC;
 		CheckOffsetDepth(input.TexCoord, float2(-3, -3), crossSection, totalDepth);
@@ -100,7 +116,7 @@ PS_OUTPUT main(PS_INPUT input)
 		CheckOffsetDepth(input.TexCoord, float2(0, 3), crossSection, totalDepth);
 
 		avgDepth = totalDepth / 9;
-		isTooDeep = avgDepth > 0.999998987;
+		isTooDeep = avgDepth > DepthOfField::SkyDepth;
 	}
 
 	float blurFactor = 0;

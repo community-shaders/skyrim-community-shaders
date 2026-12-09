@@ -216,11 +216,15 @@ namespace Skylighting
 			float tangentWeight = saturate(dot(probeOffset, normalWS) * rsqrt(max(dot(probeOffset, probeOffset), EPSILON_LENGTH_SQ))) + MIN_TANGENT_WEIGHT;
 #	if defined(SKYLIGHTING_COVERAGE)
 			// An open probe above the occluder covering the receiver sees sky through that roof; open probes below it are beside the receiver
-			[branch] if (receiverCovered && SkylightingProbeCoverage[cellTexID] == COVERAGE_OPEN)
+			// Nested so uncovered receivers skip the coverage load
+			[branch] if (receiverCovered)
 			{
-				float3 cellCentreMS = (cellID + 0.5 - ARRAY_DIM / 2) * CELL_SIZE;
-				if (ZenithProject(cellCentreMS + SharedData::skylightingSettings.PosOffset.xyz).z < receiverOccluderDepth)
-					tangentWeight = MIN_TANGENT_WEIGHT;
+				[branch] if (SkylightingProbeCoverage[cellTexID] == COVERAGE_OPEN)
+				{
+					float3 cellCentreMS = (cellID + 0.5 - ARRAY_DIM / 2) * CELL_SIZE;
+					if (ZenithProject(cellCentreMS + SharedData::skylightingSettings.PosOffset.xyz).z < receiverOccluderDepth)
+						tangentWeight = MIN_TANGENT_WEIGHT;
+				}
 			}
 #	endif
 			float shW = triW * tangentWeight;

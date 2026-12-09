@@ -43,7 +43,7 @@ namespace
 	float GetMainTargetRadianceLimit()
 	{
 		const auto renderer = globals::game::renderer;
-		const auto rtv = renderer ? renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].RTV : nullptr;
+		const auto rtv = renderer ? REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN].RTV) : nullptr;
 		if (!rtv)
 			return 1.0f;
 
@@ -1194,7 +1194,7 @@ void Effects11::DrawVolumetricRays()
 	auto& main = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 
 	D3D11_TEXTURE2D_DESC mainTexDesc{};
-	main.texture->GetDesc(&mainTexDesc);
+	REX::W32::AsReal(main.texture)->GetDesc(&mainTexDesc);
 	float2 resolution = { static_cast<float>(mainTexDesc.Width), static_cast<float>(mainTexDesc.Height) };
 	resolution = Util::ConvertToDynamic(resolution);
 	uint32_t dynWidth = static_cast<uint32_t>(resolution.x);
@@ -1307,7 +1307,7 @@ void Effects11::DrawVolumetricRays()
 	// Pass 4: Apply blurred shadow with color → main RT (additive)
 	{
 		profiler->BeginPass("Effects11::VolumetricRays Pass 3");
-		ID3D11RenderTargetView* rtv = main.RTV;
+		ID3D11RenderTargetView* rtv = REX::W32::AsReal(main.RTV);
 		context->OMSetRenderTargets(1, &rtv, nullptr);
 		context->RSSetViewports(1, &viewport);
 
@@ -1426,7 +1426,7 @@ void Effects11::DrawSunRays()
 	auto& main = globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 
 	D3D11_TEXTURE2D_DESC mainTexDesc{};
-	main.texture->GetDesc(&mainTexDesc);
+	REX::W32::AsReal(main.texture)->GetDesc(&mainTexDesc);
 	const float2 resolution = Util::ConvertToDynamic(float2{ static_cast<float>(mainTexDesc.Width), static_cast<float>(mainTexDesc.Height) });
 	const uint32_t halfTexWidth = (mainTexDesc.Width + 1) / 2;
 	const uint32_t halfTexHeight = (mainTexDesc.Height + 1) / 2;
@@ -1502,7 +1502,7 @@ void Effects11::DrawSunRays()
 
 	data.stepCount = compositeSteps[qualityIndex];
 	data.useNoise = qualityIndex == 4;
-	drawPass(sunRaysCompositePS, main.RTV, sunRaysTexB->srv.get(), viewport, additiveBlendState.get(), "Effects11::SunRays Composite");
+	drawPass(sunRaysCompositePS, REX::W32::AsReal(main.RTV), sunRaysTexB->srv.get(), viewport, additiveBlendState.get(), "Effects11::SunRays Composite");
 
 	stateBackup.Restore(context);
 	stateBackup.Release();

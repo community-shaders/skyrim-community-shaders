@@ -2,16 +2,22 @@
 
 #include "TruePBR.h"
 
-/** @brief Drops textureSet unless its NiRTTI derives from BSTextureSet; malformed meshes can link any block, and calling BSTextureSet virtuals on it is a CTD. */
-static void DiscardMislinkedTextureSet(RE::NiPointer<RE::BSTextureSet>& textureSet)
+/** @brief True when textureSet is non-null and its NiRTTI derives from BSTextureSet. */
+static bool IsValidTextureSet(const RE::BSTextureSet* textureSet)
 {
 	if (textureSet == nullptr) {
-		return;
+		return false;
 	}
 
 	static const auto* textureSetRTTI = REL::Relocation<const RE::NiRTTI*>{ RE::BSTextureSet::Ni_RTTI }.get();
 	const RE::NiRTTI* rtti = textureSet->GetRTTI();
-	if (rtti == nullptr || !rtti->IsKindOf(textureSetRTTI)) {
+	return rtti != nullptr && rtti->IsKindOf(textureSetRTTI);
+}
+
+/** @brief Drops textureSet unless its NiRTTI derives from BSTextureSet; malformed meshes can link any block, and calling BSTextureSet virtuals on it is a CTD. */
+static void DiscardMislinkedTextureSet(RE::NiPointer<RE::BSTextureSet>& textureSet)
+{
+	if (!IsValidTextureSet(textureSet.get())) {
 		textureSet.reset();
 	}
 }
@@ -274,9 +280,12 @@ void BSLightingShaderMaterialPBR::OnLoadTextureSet(std::uint64_t arg1, RE::BSTex
 	const auto& stateData = globals::game::graphicsState->GetRuntimeData();
 
 	if (diffuseTexture == nullptr || diffuseTexture == stateData.defaultTextureNormalMap) {
+		if (!IsValidTextureSet(inTextureSet)) {
+			inTextureSet = nullptr;
+		}
 		BSLightingShaderMaterialBase::OnLoadTextureSet(arg1, inTextureSet);
 
-		auto* lock = &unk98;
+		auto* lock = reinterpret_cast<volatile long*>(&textureSetLock);
 		while (_InterlockedCompareExchange(lock, 1, 0)) {
 			Sleep(0);
 		}
@@ -327,9 +336,9 @@ void BSLightingShaderMaterialPBR::ClearTextures()
 	featuresTexture1.reset();
 }
 
-void BSLightingShaderMaterialPBR::ReceiveValuesFromRootMaterial(bool skinned, bool rimLighting, bool softLighting, bool backLighting, bool MSN)
+void BSLightingShaderMaterialPBR::ReceiveValuesFromRootMaterial(bool skinned, bool rimLighting, bool softLighting, bool backLighting, bool MSN, const char* rootName, const char* geometryName)
 {
-	BSLightingShaderMaterialBase::ReceiveValuesFromRootMaterial(skinned, rimLighting, softLighting, backLighting, MSN);
+	BSLightingShaderMaterialBase::ReceiveValuesFromRootMaterial(skinned, rimLighting, softLighting, backLighting, MSN, rootName, geometryName);
 	const auto& stateData = globals::game::graphicsState->GetRuntimeData();
 	if (rmaosTexture == nullptr) {
 		rmaosTexture = stateData.defaultTextureWhite;

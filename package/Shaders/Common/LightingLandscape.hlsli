@@ -43,7 +43,7 @@ namespace LandscapeLayers
 				}                                                                                                                                                  \
 				float landAlpha = landColor.a;                                                                                                                     \
 				float4 landNormal = SampleTerrain(NORM_TEX, NORM_SAMP, uv, sharedOffset);                                                                          \
-				float3 landNormalRGB = landNormal.rgb;                                                                                                             \
+				float3 landNormalRGB = Math::ReconstructTwoChannelNormal(landNormal.rgb);                                                                          \
 				float landNormalAlpha = landNormal.a;                                                                                                              \
 				float4 landRMAOS;                                                                                                                                  \
 				[branch] if (LandscapeLayers::PbrTileUsesFullPBR(TILE))                                                                                            \
