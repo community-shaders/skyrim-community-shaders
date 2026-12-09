@@ -1,16 +1,24 @@
 ﻿#include "InteriorSun.h"
 #include "I18n/I18n.h"
 #include "State.h"
+#include "Utils/Serialize.h"
 #include "Utils/VersionedRelocation.h"
 
 #define I18N_KEY_PREFIX "feature.interior_sun."
 
 #include <numbers>
 
+namespace
+{
+	constexpr float kWindowGlowMin = 0.0f;
+	constexpr float kWindowGlowMax = 5.0f;
+}
+
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	InteriorSun::Settings,
 	ForceDoubleSidedRendering,
-	InteriorShadowDistance)
+	InteriorShadowDistance,
+	WindowGlowMultiplier)
 
 void InteriorSun::DrawSettings()
 {
@@ -21,20 +29,22 @@ void InteriorSun::DrawSettings()
 							  "Will prevent most light leaking through unmasked/unprepared interiors at a small performance cost. "));
 	}
 	if (ImGui::SliderFloat(T(TKEY("interior_shadow_distance"), "Interior Shadow Distance"), &settings.InteriorShadowDistance, 1000.0f, 8000.0f)) {
-		*gInteriorShadowDistance = settings.InteriorShadowDistance;
-		auto tes = RE::TES::GetSingleton();
-		SetShadowDistance(tes && tes->interiorCell);
+		ApplyInteriorShadowDistance();
 	}
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("interior_shadow_distance_tooltip"),
 							  "Sets the distance shadows are rendered at in interiors. "
 							  "Lower values provide higher quality shadows and improved performance but may cause distant interior spaces to light up incorrectly. "));
 	}
+	ImGui::SliderFloat(T(TKEY("window_glow_multiplier"), "Window Glow Multiplier"), &settings.WindowGlowMultiplier, kWindowGlowMin, kWindowGlowMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextWrapped("%s", T(TKEY("window_glow_tooltip"), "Scales Emissive Multiple on interior shapes with External Emittance, Own Emit, and a matching window texture. A value of 1 preserves the mesh's glow."));
 }
 
 void InteriorSun::LoadSettings(json& o_json)
 {
 	settings = o_json;
+	settings.WindowGlowMultiplier = Util::ClampFinite(settings.WindowGlowMultiplier, Settings{}.WindowGlowMultiplier, kWindowGlowMin, kWindowGlowMax);
 	if (gInteriorShadowDistance)
 		*gInteriorShadowDistance = settings.InteriorShadowDistance;
 }
@@ -53,6 +63,8 @@ void InteriorSun::RestoreDefaultSettings()
 
 void InteriorSun::PostPostLoad()
 {
+	InstallWindowGlowHooks();
+	stl::write_vfunc<0x25, StartShadowCamera>(RE::VTABLE_BSShaderAccumulator[0]);
 	stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately>(REL::RelocationID(100852, 107642).address() + REL::Relocate(0x29E, 0x28F));
 
 	// Hooks and patch to enable directional lighting for interiors
@@ -92,7 +104,7 @@ void InteriorSun::EarlyPrepass()
 	}
 }
 
-inline bool InteriorSun::IsInteriorWithSun(const RE::TESObjectCELL* cell)
+bool InteriorSun::IsInteriorWithSun(const RE::TESObjectCELL* cell)
 {
 	return cell && cell->cellFlags.all(RE::TESObjectCELL::Flag::kIsInteriorCell, RE::TESObjectCELL::Flag::kShowSky, RE::TESObjectCELL::Flag::kUseSkyLighting, static_cast<RE::TESObjectCELL::Flag>(CellFlagExt::kSunlightShadows));
 }
@@ -234,10 +246,15 @@ bool InteriorSun::IsInSunDirectionAndWithinShadowDistance(const RE::NiPointer<RE
 	return projection >= -radius && (distance - radius) <= *gShadowDistance;
 }
 
-void InteriorSun::SetShadowDistance(bool inInterior)
+void InteriorSun::ApplyInteriorShadowDistance()
 {
-	using func_t = decltype(SetShadowDistance);
-	static REL::Relocation<func_t> func{ REL::RelocationID(98978, 105631).address() };
-	func(inInterior);
+	if (!gInteriorShadowDistance || !gShadowDistance)
+		return;
+	const auto tes = RE::TES::GetSingleton();
+	const bool interior = tes && tes->interiorCell;
+	if (*gInteriorShadowDistance != settings.InteriorShadowDistance || (interior && *gShadowDistance != settings.InteriorShadowDistance)) {
+		*gInteriorShadowDistance = settings.InteriorShadowDistance;
+		RE::BSShaderManager::UpdateShadowDistanceAndInteriorFlag(interior);
+	}
 }
 #undef I18N_KEY_PREFIX

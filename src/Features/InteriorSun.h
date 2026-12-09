@@ -26,17 +26,33 @@ public:
 	virtual void PostPostLoad() override;
 	/** @brief Updates the interior sun state based on the current cell during the early prepass. */
 	virtual void EarlyPrepass() override;
+	bool WantsPreShadowMapsHook() const override { return true; }
+	/** @brief Collects the cell's mapped window panes and prepares their pipeline before the sun cascades render. */
+	void PreShadowMaps() override;
+	bool WantsPostShadowMapsHook() const override { return true; }
+	/** @brief Binds the window entry maps written during the cascades for lighting and compute passes. */
+	void PostShadowMaps() override;
+	bool WantsDrawHook() const override { return true; }
+	/** @brief Swaps in the window caster pixel shader for draws into the cascade that has window entries. */
+	void OnDraw() override;
+	bool WantsRenderPassSkipHook() const override { return true; }
+	/** @brief Skips mapped window panes in the cascade they were rasterized into, so the panes never block the sun. */
+	bool ShouldSkipRenderPass(const RE::BSRenderPass* pass) override;
+	void ClearShaderCache() override;
+	void OnSceneTransitionReset(bool opening) override;
 
-	/** @brief Registers the menu open/close event handler for tracking main menu state. */
+	/** @brief Registers the menu open/close event handler and loads the window texture mappings. */
 	virtual void DataLoaded() override
 	{
 		MenuOpenCloseEventHandler::Register();
+		LoadWindowTextures();
 	}
 
 	struct Settings
 	{
 		bool ForceDoubleSidedRendering = true;
 		float InteriorShadowDistance = 5000;
+		float WindowGlowMultiplier = 1.0f;
 	};
 
 	Settings settings;
@@ -118,6 +134,16 @@ public:
 	virtual bool IsCore() const override { return true; };
 
 private:
+	/** @brief Rasterizes the mapped window panes into the cascade the shadow camera is about to render. */
+	struct StartShadowCamera
+	{
+		static void thunk(RE::BSShaderAccumulator* accumulator, RE::NiCamera* camera);
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+	/** @brief Reads Data/SKSE/Plugins/CommunityShaders/InteriorSun/InteriorSunWindows.json. */
+	void LoadWindowTextures();
+	void InstallWindowGlowHooks();
+
 	enum class CellFlagExt : uint16_t
 	{
 		kSunlightShadows = 1 << 15,
@@ -146,5 +172,6 @@ private:
 
 	void PopulateReplacementJobArrays(RE::TESObjectCELL* cell, const RE::NiPointer<RE::BSPortalGraph>& portalGraph, const RE::BSShadowDirectionalLight* dirLight, RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>>& jobArrays);
 
-	static void SetShadowDistance(bool inInterior);
+	/** @brief Writes the interior shadow distance and refreshes the engine's current distance when it changed. */
+	void ApplyInteriorShadowDistance();
 };

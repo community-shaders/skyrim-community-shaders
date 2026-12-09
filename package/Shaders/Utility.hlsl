@@ -8,6 +8,9 @@
 #if defined(RENDER_SHADOWMASK) || defined(RENDER_SHADOWMASKSPOT) || defined(RENDER_SHADOWMASKPB) || defined(RENDER_SHADOWMASKDPB)
 #	define RENDER_SHADOWMASK_ANY
 #endif
+#if defined(PSHADER) && (defined(INTERIOR_WINDOW_PANE) || defined(INTERIOR_WINDOW_CASTER) || defined(RENDER_SHADOWMASK))
+#	include "Common/WindowShadow.hlsli"
+#endif
 
 #if defined(VSHADER)
 struct VS_INPUT
@@ -70,6 +73,9 @@ struct VS_OUTPUT
 #	if defined(DEBUG_SHADOWSPLIT)
 	float Depth: TEXCOORD2;
 #	endif
+#endif
+#if (defined(RENDER_SHADOWMAP) || defined(INTERIOR_WINDOW_CASTER)) && !defined(RENDER_SHADOWMAP_PB) && !defined(INTERIOR_WINDOW_PANE)
+	float2 CasterClipZW: TEXCOORD7;
 #endif
 };
 
@@ -163,6 +169,9 @@ VS_OUTPUT main(VS_INPUT input)
 	positionCS = mul(modelViewProj, positionMS);
 #		endif
 
+#		if defined(RENDER_SHADOWMAP) && !defined(RENDER_SHADOWMAP_PB)
+	vsout.CasterClipZW = positionCS.zw;
+#		endif
 #		if defined(RENDER_SHADOWMAP) && defined(RENDER_SHADOWMAP_CLAMPED)
 	positionCS.z = max(0, positionCS.z);
 #		endif
@@ -382,9 +391,20 @@ float SampleDualParaboloidShadowPCF(Texture2DArray<float4> tex, SamplerCompariso
 	return visibility / ShadowPCFSampleCount;
 }
 
+#	if defined(INTERIOR_WINDOW_CASTER) && !defined(RENDER_SHADOWMAP_PB)
+void ClipWindowCaster(PS_INPUT input)
+{
+	// Clamping and raster bias flatten sunward meshes onto the cascade's near plane.
+	WindowShadow::ClipSunwardCaster(input.PositionCS.xy, input.CasterClipZW.x / input.CasterClipZW.y);
+}
+#	endif
+
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout;
+#	if defined(INTERIOR_WINDOW_CASTER) && !defined(RENDER_SHADOWMAP_PB)
+	ClipWindowCaster(input);
+#	endif
 
 #	if defined(ADDITIONAL_ALPHA_MASK)
 	uint2 alphaMask = input.PositionCS.xy;
@@ -533,6 +553,8 @@ PS_OUTPUT main(PS_INPUT input)
 		shadowVisibility = SampleShadowPCF(TexShadowMapSamplerComp, SampShadowMapSamplerComp, positionLS.xy, cascadeIndex, shadowMapCompareValue, rotationMatrix, ShadowSampleParam.z);
 #			endif
 
+		if (SharedData::InInterior)
+			shadowVisibility *= WindowShadow::Visibility(uint(cascadeIndex), positionLS);
 		if (cascadeIndex < 1 && StartSplitDistances.y < shadowMapDepth) {
 			float cascade1ShadowVisibility = 0;
 
@@ -552,6 +574,8 @@ PS_OUTPUT main(PS_INPUT input)
 			cascade1ShadowVisibility = SampleShadowPCF(TexShadowMapSamplerComp, SampShadowMapSamplerComp, cascade1PositionLS.xy, 1, cascade1ShadowMapCompareValue, rotationMatrix, ShadowSampleParam.z);
 #			endif
 
+			if (SharedData::InInterior)
+				cascade1ShadowVisibility *= WindowShadow::Visibility(1, cascade1PositionLS);
 			float cascade1BlendFactor = smoothstep(0, 1, (shadowMapDepth - StartSplitDistances.y) / (EndSplitDistances.x - StartSplitDistances.y));
 			shadowVisibility = lerp(shadowVisibility, cascade1ShadowVisibility, cascade1BlendFactor);
 
@@ -691,12 +715,16 @@ PS_OUTPUT main(PS_INPUT input)
 #		elif defined(RENDER_NORMAL_CLEAR) && !defined(DEBUG_COLOR)
 	testAlpha = 0;
 #		endif
+#		if !defined(INTERIOR_WINDOW_PANE)
 	if (-AlphaTestRefRS + testAlpha < 0) {
 		discard;
 	}
+#		endif
 #	endif
 
-#	if defined(RENDER_SHADOWMASK_ANY)
+#	if defined(INTERIOR_WINDOW_PANE)
+	psout.Color = WindowShadow::EncodePane(input.TexCoord1.x / input.TexCoord1.y, testAlpha, AlphaTestRefRS).xxxx;
+#	elif defined(RENDER_SHADOWMASK_ANY)
 	psout.Color.xyzw = shadowColor;
 #	elif defined(DEBUG_SHADOWSPLIT)
 

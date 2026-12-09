@@ -1587,6 +1587,8 @@
     "feature.interior_sun.key_feature_3": "Includes an option to force double-sided rendering for unprepared interiors",
     "feature.interior_sun.key_feature_4": "Fixes geometry culling issues that cause light leakage",
     "feature.interior_sun.name": "Interior Sun",
+    "feature.interior_sun.window_glow_multiplier": "Window Glow Multiplier",
+    "feature.interior_sun.window_glow_tooltip": "Scales Emissive Multiple on interior shapes with External Emittance, Own Emit, and a matching window texture. A value of 1 preserves the mesh's glow.",
     "feature.key_features": "Key features:",
     "feature.light_editor.add_bulb": "Add Bulb",
     "feature.light_editor.add_light_failed": "Failed to add light — see log",
