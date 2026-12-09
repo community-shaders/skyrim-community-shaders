@@ -19,9 +19,14 @@ namespace RenderGraph
 	 * It has a chunk of the frame arena to itself and starts at the chunk's first byte, so the chunk's view reads it at offset 0.
 	 * It is not zeroed. It goes back to the arena when its last holder lets it go, which must be the recording that reads it
 	 * (`a_recording.Retain(frame)`), so it comes back once the GPU is done with it. A steady frame reuses the freed chunks.
+	 * a_memory places the chunk in the arena's memory or in host memory (org::FrameArena::OversizeMemory).
 	 * Fatal, naming a_area, when it cannot be made. Any thread, in graph mode.
+	 *
+	 * A region may be new memory. Acquire it before submitting any batch that reads it: a batch already submitted, waiting on a
+	 * CPU signal, cannot read memory made after its submission (org::FrameArena).
 	 */
-	Staging AcquireStaging(std::string_view a_area, std::uint64_t a_bytes);
+	Staging AcquireStaging(std::string_view a_area, std::uint64_t a_bytes,
+		org::FrameArena::OversizeMemory a_memory = org::FrameArena::OversizeMemory::Arena);
 
 	/** @brief Every live RunSlots, so a stage's commit can move its staging run's values onto the run it submits. Thread-safe. */
 	using RunSlotsRegistry = org::RunSlotsRegistry;

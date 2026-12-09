@@ -1021,11 +1021,19 @@ are the scene set's.
     sized on the snapshot builder (`RequireSceneTables`; a registered row set's `require`, which reads the tables or the count its
     `postRows` posted with the revision's inputs). A frame has one version of each, the adopted set's, written in place.
 -   **The scatter.** The upload job gathers what each version lacks (its journal since the version's confirmed epoch, all of it
-    for a new version) into a `FrameArena` region: a chunk table, then the rows. `FrameValuesScatterCS` copies them in, first in the
-    shadow and main depth schedules. Its header (the chunk count, the staging and one `BufferRef` per target) is found through a
-    16-byte per-run latch, which `LatchScatter` writes just before the first submitting commit after `Kick`, so every other run reads
-    zero and copies nothing. An upload's epochs are confirmed only when the next `Kick` sees its header taken by a submit; a frame
-    that no epoch scattered is sent again.
+    for a new version) and writes it as a chunk table, then the rows, into staging that `Kick` made (below). `FrameValuesScatterCS`
+    copies them in, first in the shadow and main depth schedules. Its header (the chunk count, the view and place of the table, and
+    one `BufferRef` per target) is found through a 16-byte per-run latch, which `LatchScatter` writes just before the first
+    submitting commit after `Kick`, so every other run reads zero and copies nothing. An upload's epochs are confirmed only when the
+    next `Kick` sees its header taken by a submit; a frame that no epoch scattered is sent again.
+-   **Staging is made at `Kick`, never by the job** (`ReserveStaging`). The scatter's batch is submitted waiting for the job's CPU
+    signal, and the GPU reads memory made after a submission only in later submissions: a region the job made itself faulted on
+    first use (a page fault at a fresh arena chunk's first byte). No send passes its version's rows, so the scattered versions'
+    bytes bound any upload. Each upload gets a region of its own, twice the recent peak (about 4 MB in a city), and `Kick` lends it
+    the overflow region, which holds the bound (about 32 MB), when no earlier upload may still read it; otherwise the own region
+    holds the bound. A delta whose runs outgrow its table is sent whole, which always fits. The own regions are in the frame arena's
+    memory, device-local where the device has it (`CS_DCLF_FV_STAGING=host` moves them to host memory: about 3x the scatter's GPU
+    time); the overflow is in host memory, since only a load's whole writes or a burst use it.
 -   **Growth.** Rows past a version's size wait for the revision that holds them; nothing is copied to a bigger buffer by
     FrameValues. A shading field whose value names another row set's row (`ShadingFieldContribution::rowsOf`, `rowWord`) keeps its
     earlier bytes while the frame's version lacks that row (`HoldFields`), so a draw never reads past a version. The frame values
@@ -1036,7 +1044,8 @@ are the scene set's.
     moved this frame or the last, a skin's palette after the engine's palette update (`FUN_140e4ff90`, per skin), and the slots
     named for shading; it settles a written slot by sampling again until its transforms agree.
 -   **The GPU waits, the render thread never does.** The upload job signals the host's frame-wait timeline to the frame's sequence
-    number from the CPU when its staging is written (`Timeline::HostSignal`), always, also after a failure. Only the scatter
+    number from the CPU when its staging is written (`Timeline::HostSignal`), always, also after a failure. A CPU signal orders no
+    memory, so everything the scatter reads exists before its batch is submitted (the staging above). Only the scatter
     declares the late-bound frame-wait buffer (`FrameValues::FrameWaitBuffer`, `GraphHost::Desc::scopedFrameWait`), so only its
     batches wait; every reader follows the scatter through the access ledger, because it declares the buffers the scatter writes.
     A late producer costs GPU idle, never render-thread time.

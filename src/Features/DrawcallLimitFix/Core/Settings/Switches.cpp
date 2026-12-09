@@ -48,6 +48,7 @@ namespace DCLF
 			// Features: unset is DCLF's full featureset; the startup log names a run that narrows one.
 			{ Dclf, "CS_DCLF", Reduced::Zero },
 			{ Shrink, "CS_DCLF_SHRINK", N },
+			{ FrameValuesStaging, "CS_DCLF_FV_STAGING", N },
 			{ Cull, "CS_DCLF_CULL", Reduced::Cull },
 			// The CPU-driven pipeline, an experiment, seeds the live toggles. See dclf-architecture.md, "The CPU-driven pipeline".
 			{ CpuPipeline, "CS_DCLF_PIPELINE", N },

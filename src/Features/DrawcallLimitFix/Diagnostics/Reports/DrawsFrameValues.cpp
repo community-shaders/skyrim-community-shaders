@@ -22,6 +22,13 @@ namespace DCLF::Reports
 			c.frames, c.sampled / n, c.settled / n, c.seeded / n, c.rowsChanged / n, c.skins / n, c.paletteRowsChanged / n, c.shadingSampled / n, c.shadingChanged / n,
 			c.wetnessChanged / n, c.runs / n, c.bytes / n / 1024.0, c.sampleUs / n, c.uploadUs / n, c.maxTotalUs, c.defects,
 			c.failures);
+		// The scatter's staging: what Kick reserved for each upload, and the job's time writing the rows into it.
+		line += fmt::format("; staging in {} memory: {:.1f} MB reserved and {:.0f} us writing a frame", c.hostStaging ? "host" : "vram", c.stagingReserved / n / (1024.0 * 1024.0),
+			c.stagingWriteUs / n);
+		line += fmt::format(", overflow {:.1f} MB ({} uploads wrote there, {} reserved the bound themselves)", c.overflowBytes / (1024.0 * 1024.0), c.overflowUploads,
+			c.fullReservations);
+		if (c.wholeResends)
+			line += fmt::format(", {} uploads sent whole (their runs outgrew the table)", c.wholeResends);
 		if (c.unplannedSkins)
 			line += fmt::format("; {:.1f} skin palettes a frame taken while the plan held an older skin", c.unplannedSkins / n);
 		if (c.npcSettlesSkipped)

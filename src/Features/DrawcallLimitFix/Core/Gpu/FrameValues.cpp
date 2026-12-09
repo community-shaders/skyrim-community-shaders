@@ -450,6 +450,18 @@ namespace DCLF
 			if (a_reference)
 				EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(a_reference)));
 		}
+
+		/**
+		 * @brief Where the uploads' own staging regions live (CS_DCLF_FV_STAGING): the arena's memory, device-local where the device
+		 * has it, unless the switch says host. Measured on an RTX 5080 at 1.6-2.5 MB a frame: the scatter took 0.015-0.018 ms reading
+		 * video memory and 0.035-0.056 ms reading host memory, and the job wrote either in the same time.
+		 */
+		org::FrameArena::OversizeMemory StagingMemory()
+		{
+			static const auto memory = SwitchValue(Switch::FrameValuesStaging) == "host" ? org::FrameArena::OversizeMemory::Host :
+			                                                                                 org::FrameArena::OversizeMemory::Arena;
+			return memory;
+		}
 	}
 
 	struct FrameValues::Impl
@@ -915,6 +927,20 @@ namespace DCLF
 			wetnessChanged{ 0 }, defects{ 0 }, unplannedSkins{ 0 }, runs{ 0 }, bytes{ 0 }, failures{ 0 }, settled{ 0 }, seeded{ 0 };
 		std::atomic<std::uint64_t> movers{ 0 }, moversDue{ 0 }, roots{ 0 }, rootsDue{ 0 }, moveKeys{ 0 }, moveNodes{ 0 }, npcSettlesSkipped{ 0 };
 		std::atomic<std::uint64_t> sampleUs{ 0 }, uploadUs{ 0 }, maxTotalUs{ 0 };
+		std::atomic<std::uint64_t> stagingReserved{ 0 }, stagingWriteUs{ 0 }, wholeResends{ 0 }, overflowUploads{ 0 }, fullReservations{ 0 };
+		// The scatter's staging. Each upload has a region of its own, sized for the recent uploads, and Kick lends it the overflow
+		// region, which holds any upload, when no earlier upload may still use it. Otherwise its own region holds any upload.
+		// Render thread: the overflow region, the upload it is lent to, and the retirement point the GPU must pass before it is
+		// written again.
+		RenderGraph::Staging overflow;
+		FrameValuesScatter::Layout overflowLayout;
+		std::uint64_t overflowLentTo = 0, overflowBusyUntil = 0;
+		// Render thread: the kicks in the current window of upload needs, and the last window's peaks.
+		std::uint32_t needWindowKicks = 0;
+		std::uint64_t needDataLast = 0, needEntriesLast = 0;
+		// Chain: the upload that wrote the overflow region last, and this window's peak need.
+		std::atomic<std::uint64_t> overflowUsedBy{ 0 }, needData{ 0 }, needEntries{ 0 };
+		std::atomic<std::uint64_t> overflowSize{ 0 };  // the overflow region's bytes, for the report
 
 		/** @brief A first-person member's rows and palettes, sampled at Kick before Main::Draw moves the skeleton into its root's space. */
 		struct RootViewSample
@@ -958,7 +984,9 @@ namespace DCLF
 			bool havePlace = false;
 			// An upload's: the adopted versions it writes, its scatter header, and whether the last upload's scatter ran.
 			FrameValueTargets targets;
-			RenderGraph::Staging header;
+			// The upload's own staging region (the header, then its table and rows) and the overflow region Kick lent it, or null.
+			RenderGraph::Staging header, overflow;
+			FrameValuesScatter::Layout layout, overflowLayout;
 			bool lastScattered = false;
 			struct RegisteredPart
 			{
@@ -1149,7 +1177,12 @@ namespace DCLF
 		};
 		template <class Call>
 		void ForEachRegistered(const Job& a_job, Pools a_pools, Call&& a_call);
+		/** @brief Gathers every buffer's pieces and writes them into the job's staging. Sends every version whole when the runs do not fit. */
 		void Upload(const Job& a_job);
+		/** @brief Every buffer's pieces for the scatter, in send order. */
+		void GatherAll(const Job& a_job);
+		// Chain. Set while an upload sends every version whole: its runs did not fit the table Kick sized.
+		bool sendWhole = false;
 		/** @brief The shading overrides of the held fields whose rows the job's versions lack. Releases the others. Drawn builds open. */
 		void HoldFields(const Job& a_job, std::vector<org::StreamingUploadRange>& a_overrides);
 		/** @brief A registered row set's send: Gather for a_pool's version, through the row set's emit. */
@@ -1163,8 +1196,21 @@ namespace DCLF
 		template <class T>
 		void Gather(const Job& a_job, FrameValueBuffer a_buffer, const KeptWholeArray<T>& a_rows, std::span<const org::StreamingUploadRange> a_overrides = {});
 		std::uint64_t gathered = 0;  // chain: the buffers the running upload gathered, by bit
-		/** @brief Copies the pieces into staging and fills the job's scatter header. The gathered buffers' sends become pending. */
-		void WriteScatter(const Job& a_job);
+		/**
+		 * @brief Copies the pieces into the job's staging and fills its header's chunk count. The gathered buffers' sends become pending.
+		 * False, writing nothing, when the pieces do not fit the region Kick sized.
+		 */
+		bool WriteScatter(const Job& a_job);
+		/** @brief What any upload to a_targets' scattered versions needs at most: table entries, and bytes of rows with their padding. */
+		struct ScatterBound
+		{
+			std::uint64_t entries = 0, dataBytes = 0;
+		};
+		static ScatterBound FullBound(const FrameValueTargets& a_targets);
+		/** @brief A table of a_entries from a_at (16-byte aligned), then a_dataBytes of rows. */
+		static FrameValuesScatter::Layout LayoutAt(std::uint64_t a_at, std::uint64_t a_entries, std::uint64_t a_dataBytes);
+		/** @brief Render thread, at Kick. The upload's staging: its own region and the overflow region if lent. Together they hold any upload. */
+		void ReserveStaging(Job& a_job);
 		/** @brief The journals' floors for the drawn arrays: the oldest content a version holds. nullopt keeps nothing. */
 		std::array<std::optional<std::uint64_t>, kBuiltInPools> DrawnFloors(const Job& a_job, bool a_lateCounted) const;
 		/** @brief A sampling job's build of a sampled array. Its journal keeps only this build's changes, which staging reads. */
@@ -3158,7 +3204,7 @@ namespace DCLF
 		if (!target.ref || !target.units || !a_job.header)
 			return;
 		// A version the confirmed upload did not fill is written whole. The emit stops at the version's rows; the rest wait for a bigger one.
-		const std::uint64_t from = HeldEpoch(a_job, b).value_or(0);
+		const std::uint64_t from = sendWhole ? 0 : HeldEpoch(a_job, b).value_or(0);
 		auto& ranges = gatherRanges;
 		ranges.clear();
 		auto put = [&](const void* a_data, std::size_t a_bytes, std::size_t a_offset) { ranges.push_back({ a_data, a_bytes, a_offset }); };
@@ -3193,7 +3239,7 @@ namespace DCLF
 			return;
 		// A version the confirmed upload did not fill, a new one after a growth or shrink, is written whole.
 		const auto& held = confirmed[b];
-		const std::uint64_t from = held.valid && held.serial == target.serial ? held.epoch : 0;
+		const std::uint64_t from = !sendWhole && held.valid && held.serial == target.serial ? held.epoch : 0;
 		if (a_rows.Size() > target.units)
 			rowsPastVersion += a_rows.Size() - target.units;
 		auto& ranges = gatherRanges;
@@ -3237,40 +3283,148 @@ namespace DCLF
 		return floors;
 	}
 
-	void FrameValues::Impl::WriteScatter(const Job& a_job)
+	FrameValues::Impl::ScatterBound FrameValues::Impl::FullBound(const FrameValueTargets& a_targets)
+	{
+		using namespace FrameValuesScatter;
+		// No send passes its version's rows and a version's pieces do not overlap, so the scattered versions' bytes hold any upload's
+		// rows. A piece takes a table entry for each kChunkBytes it spans and pads to 16 bytes. The spare entries, 4096 and one for
+		// every 4 KB of rows, hold a delta's runs with room and a whole send's at least twice over; a delta with more runs goes whole.
+		ScatterBound bound;
+		std::uint64_t versionBytes = 0;
+		for (std::size_t b = 0; b < a_targets.size(); ++b) {
+			const auto& target = a_targets[b];
+			if (!target.ref || !target.units || !Scattered(b))
+				continue;
+			const std::uint64_t bytes = (target.bytes + 15) & ~std::uint64_t(15);
+			versionBytes += bytes;
+			bound.entries += (bytes + kChunkBytes - 1) / kChunkBytes;
+		}
+		bound.entries += 4096 + versionBytes / 4096;
+		bound.dataBytes = versionBytes + bound.entries * 16;
+		return bound;
+	}
+
+	FrameValuesScatter::Layout FrameValues::Impl::LayoutAt(std::uint64_t a_at, std::uint64_t a_entries, std::uint64_t a_dataBytes)
+	{
+		FrameValuesScatter::Layout layout;
+		layout.tableAt = static_cast<std::uint32_t>((a_at + 15) & ~std::uint64_t(15));
+		layout.tableEntries = static_cast<std::uint32_t>(a_entries);
+		layout.dataAt = layout.tableAt + a_entries * sizeof(FrameValuesScatter::Chunk);
+		layout.dataBytes = a_dataBytes;
+		return layout;
+	}
+
+	void FrameValues::Impl::ReserveStaging(Job& a_job)
+	{
+		using namespace FrameValuesScatter;
+		namespace Retirement = ::RenderGraph::Frame::Retirement;
+		const auto full = FullBound(a_job.targets);
+		// The overflow comes back from the upload it was lent to once that upload is done. When it wrote there, its frame's scatter,
+		// submitted by now, reads it until the GPU passes this point.
+		if (overflowLentTo && done.load(std::memory_order_acquire) >= overflowLentTo) {
+			if (overflowUsedBy.load(std::memory_order_acquire) == overflowLentTo)
+				overflowBusyUntil = Retirement::SubmittedPoint();
+			overflowLentTo = 0;
+		}
+		const bool lend = !overflowLentTo && Retirement::Clock()->Completed() >= overflowBusyUntil;
+		if (lend) {
+			// Made again when the set outgrew it or shrank to under half of it. A free one is not read any more. It is in host memory:
+			// it holds the bound, about the scattered versions' size, and only a load's whole writes or a burst use it.
+			const bool outgrown = overflowLayout.tableEntries < full.entries || overflowLayout.dataBytes < full.dataBytes;
+			const bool oversized = overflowLayout.Bytes() > 2 * LayoutAt(0, full.entries, full.dataBytes).Bytes();
+			if (!overflow || outgrown || oversized) {
+				overflowLayout = LayoutAt(0, full.entries, full.dataBytes);
+				overflow = ::RenderGraph::AcquireStaging("frame values scatter overflow", overflowLayout.Bytes(), org::FrameArena::OversizeMemory::Host);
+				overflowSize.store(overflowLayout.Bytes(), std::memory_order_relaxed);
+			}
+			a_job.overflow = overflow;
+			a_job.overflowLayout = overflowLayout;
+			overflowLentTo = a_job.seq;
+		} else {
+			fullReservations.fetch_add(1, std::memory_order_relaxed);
+		}
+		// The own region: twice the larger of the last window's and this window's peak, at least 1 MB of rows and 1024 entries, at
+		// most the bound. Without the overflow it holds the bound.
+		if (++needWindowKicks >= 128) {
+			needWindowKicks = 0;
+			needDataLast = needData.exchange(0, std::memory_order_relaxed);
+			needEntriesLast = needEntries.exchange(0, std::memory_order_relaxed);
+		}
+		const std::uint64_t headerBytes = HeaderBytes(a_job.targets.size());
+		std::uint64_t entries = full.entries, dataBytes = full.dataBytes;
+		if (lend) {
+			const auto peakData = (std::max)(needDataLast, needData.load(std::memory_order_relaxed));
+			const auto peakEntries = (std::max)(needEntriesLast, needEntries.load(std::memory_order_relaxed));
+			dataBytes = std::clamp<std::uint64_t>(2 * peakData, std::min<std::uint64_t>(1u << 20, full.dataBytes), full.dataBytes);
+			entries = std::clamp<std::uint64_t>(2 * peakEntries, std::min<std::uint64_t>(1024, full.entries), full.entries);
+		}
+		a_job.layout = LayoutAt(headerBytes, entries, dataBytes);
+		a_job.header = ::RenderGraph::AcquireStaging("frame values scatter", a_job.layout.Bytes(), StagingMemory());
+		const Header written{ .targets = static_cast<std::uint32_t>(a_job.targets.size()) };
+		std::memcpy(a_job.header->mapped, &written, sizeof(written));
+		auto* refs = reinterpret_cast<RenderGraph::BufferRef*>(a_job.header->mapped + sizeof(Header));
+		for (std::size_t b = 0; b < a_job.targets.size(); ++b)
+			refs[b] = a_job.targets[b].ref;
+		stagingReserved.fetch_add(a_job.layout.Bytes(), std::memory_order_relaxed);
+	}
+
+	bool FrameValues::Impl::WriteScatter(const Job& a_job)
 	{
 		DCLF_ZONE("CS.DCLF.FrameValues.Scatter");
 		if (!a_job.header)
-			return;
+			return true;
 		using namespace FrameValuesScatter;
 		std::uint64_t chunks = 0, dataBytes = 0;
 		for (const auto& piece : scatterPieces) {
 			chunks += (piece.bytes + kChunkBytes - 1) / kChunkBytes;
 			dataBytes += (piece.bytes + 15) & ~std::uint64_t(15);
 		}
-		auto* header = reinterpret_cast<Header*>(a_job.header->mapped);
+		const auto raise = [](std::atomic<std::uint64_t>& a_peak, std::uint64_t a_value) {
+			for (auto peak = a_peak.load(std::memory_order_relaxed); a_value > peak && !a_peak.compare_exchange_weak(peak, a_value, std::memory_order_relaxed);) {}
+		};
+		raise(needData, dataBytes);
+		raise(needEntries, chunks);
+		const auto fits = [&](const Layout& a_layout) { return chunks <= a_layout.tableEntries && dataBytes <= a_layout.dataBytes; };
+		const RenderGraph::Staging* region = nullptr;
+		const Layout* layout = nullptr;
+		if (fits(a_job.layout)) {
+			region = &a_job.header;
+			layout = &a_job.layout;
+		} else if (a_job.overflow && fits(a_job.overflowLayout)) {
+			region = &a_job.overflow;
+			layout = &a_job.overflowLayout;
+			overflowUsedBy.store(a_job.seq, std::memory_order_release);
+			overflowUploads.fetch_add(1, std::memory_order_relaxed);
+		} else {
+			return false;
+		}
+		const auto start = std::chrono::steady_clock::now();
 		if (chunks) {
-			const std::uint64_t tableBytes = chunks * sizeof(Chunk);
-			auto staging = ::RenderGraph::AcquireStaging("frame values scatter", tableBytes + dataBytes);
-			auto* table = reinterpret_cast<Chunk*>(staging->mapped);
-			std::byte* data = staging->mapped + tableBytes;
-			std::uint64_t at = tableBytes;
+			std::byte* base = (*region)->mapped;
+			auto* table = reinterpret_cast<Chunk*>(base + layout->tableAt);
+			// srcByte counts from the view's start, which is the region's chunk.
+			const std::uint64_t dataFromView = (*region)->offset + layout->dataAt;
+			std::uint64_t at = 0;
 			std::size_t c = 0;
 			for (const auto& piece : scatterPieces) {
-				std::memcpy(data + (at - tableBytes), piece.data, piece.bytes);
+				std::memcpy(base + layout->dataAt + at, piece.data, piece.bytes);
 				for (std::uint64_t copied = 0; copied < piece.bytes; copied += kChunkBytes)
-					table[c++] = { piece.buffer, static_cast<std::uint32_t>(piece.dstOffset + copied), static_cast<std::uint32_t>(staging->offset + at + copied),
+					table[c++] = { piece.buffer, static_cast<std::uint32_t>(piece.dstOffset + copied), static_cast<std::uint32_t>(dataFromView + at + copied),
 						static_cast<std::uint32_t>(std::min<std::uint64_t>(kChunkBytes, piece.bytes - copied)) };
 				at += (piece.bytes + 15) & ~std::uint64_t(15);
 			}
-			a_job.fieldResources->push_back(staging);
-			header->staging = staging->srvIndex;
+			auto* header = reinterpret_cast<Header*>(a_job.header->mapped);
+			header->view = (*region)->srvIndex;
+			header->table = static_cast<std::uint32_t>((*region)->offset + layout->tableAt);
+			// The table, rows and view before the count: the scatter reads the count first.
 			std::atomic_thread_fence(std::memory_order_release);
 			header->chunks = static_cast<std::uint32_t>(chunks);
 		}
+		stagingWriteUs += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
 		for (std::size_t b = 0; b < pending.size(); ++b)
 			if (gathered & (std::uint64_t(1) << b))
 				pending[b].valid = true;
+		return true;
 	}
 
 	namespace
@@ -4029,6 +4183,25 @@ namespace DCLF
 	void FrameValues::Impl::Upload(const Job& a_job)
 	{
 		DCLF_ZONE("CS.DCLF.FrameValues.Upload");
+		GatherAll(a_job);
+		if (WriteScatter(a_job))
+			return;
+		// The runs outgrew the table Kick sized. The kept arrays hold every row current, so each version sent whole is right too,
+		// and it takes few runs. It always fits: no send passes its version, and the own region or the lent overflow holds the bound.
+		if (wholeResends++ == 0)
+			logger::warn("[DCLF] frame values {}: {} runs outgrew the scatter's table ({} entries); this upload sends every version whole", a_job.seq,
+				scatterPieces.size(), a_job.layout.tableEntries);
+		sendWhole = true;
+		GatherAll(a_job);
+		sendWhole = false;
+		if (!WriteScatter(a_job))
+			throw std::runtime_error(fmt::format("its whole versions ({} pieces) do not fit the staging Kick sized ({} table entries and {} bytes, overflow {} and {})",
+				scatterPieces.size(), a_job.layout.tableEntries, a_job.layout.dataBytes, a_job.overflow ? a_job.overflowLayout.tableEntries : 0,
+				a_job.overflow ? a_job.overflowLayout.dataBytes : 0));
+	}
+
+	void FrameValues::Impl::GatherAll(const Job& a_job)
+	{
 		scatterPieces.clear();
 		gathered = 0;
 		{
@@ -4087,7 +4260,6 @@ namespace DCLF
 			ZoneText(a_entry.name.data(), a_entry.name.size());
 			a_entry.send(a_producer);
 		});
-		WriteScatter(a_job);
 	}
 
 	FrameValues::FrameValues() :
@@ -4529,18 +4701,11 @@ namespace DCLF
 		s.targets.assign(kFrameValueBuffers + s.registeredCount, {});
 		IndirectDraws::Get().AdoptedFrameValues(s.targets);
 		job.targets = s.targets;
-		// The scatter header: the targets now, the staging and chunk count once the job has them. Zero chunks copy nothing.
-		{
-			using namespace FrameValuesScatter;
-			auto header = ::RenderGraph::AcquireStaging("frame values scatter header", HeaderBytes(s.targets.size()));
-			const Header written{ .targets = static_cast<std::uint32_t>(s.targets.size()) };
-			std::memcpy(header->mapped, &written, sizeof(written));
-			auto* refs = reinterpret_cast<RenderGraph::BufferRef*>(header->mapped + sizeof(Header));
-			for (std::size_t b = 0; b < s.targets.size(); ++b)
-				refs[b] = s.targets[b].ref;
-			job.fieldResources->push_back(header);
-			job.header = s.scatterHeader = std::move(header);
-		}
+		// The upload's staging, made here: the scatter's batch is submitted waiting for the job's signal, and the GPU can read memory
+		// made after a submission only in later ones (FrameArena). The header has the targets now, the chunk count once the job wrote
+		// the table and rows. Zero chunks copy nothing. The latch keeps the region for the run that takes it.
+		s.ReserveStaging(job);
+		s.scatterHeader = job.header;
 		TracyCZoneEnd(kJob);
 		TracyCZoneN(kReg, "CS.DCLF.FV.K.KickRegistered", true);
 		s.KickRegistered(job, a_globals.get(), true);
@@ -4844,6 +5009,13 @@ namespace DCLF
 		c.blendMade = s.blendMade.exchange(0);
 		c.blendBreaks = s.blendBreaks.exchange(0);
 		c.blendUs = s.blendUs.exchange(0);
+		c.stagingReserved = s.stagingReserved.exchange(0);
+		c.stagingWriteUs = s.stagingWriteUs.exchange(0);
+		c.wholeResends = s.wholeResends.exchange(0);
+		c.overflowUploads = s.overflowUploads.exchange(0);
+		c.fullReservations = s.fullReservations.exchange(0);
+		c.overflowBytes = s.overflowSize.load(std::memory_order_relaxed);
+		c.hostStaging = StagingMemory() == org::FrameArena::OversizeMemory::Host;
 		return c;
 	}
 

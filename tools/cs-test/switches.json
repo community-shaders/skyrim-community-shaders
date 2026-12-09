@@ -501,6 +501,19 @@
 			"description": "1: native keeps the engine's main camera walk and its world bound refreshes"
 		},
 		{
+			"name": "CS_DCLF_FV_STAGING",
+			"key": "dclf.fv_staging",
+			"type": "enum",
+			"default": "vram",
+			"choices": [
+				"vram",
+				"host"
+			],
+			"kind": "feature",
+			"family": "dclf",
+			"description": "where each upload's frame values scatter staging lives (FrameValues::ReserveStaging, sized from the recent uploads; the shared overflow region is always in host memory): vram (default): the frame arena's memory, device-local host-visible where the device has it, which the scatter reads at video memory speed; host: host memory, read over the bus (about 3x the scatter's GPU time on an RTX 5080), no video memory"
+		},
+		{
 			"name": "CS_DCLF_LATE_POSE",
 			"key": "",
 			"type": "string",

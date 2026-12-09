@@ -73,14 +73,14 @@ namespace RenderGraph
 		};
 	}
 
-	Staging AcquireStaging(std::string_view a_area, std::uint64_t a_bytes)
+	Staging AcquireStaging(std::string_view a_area, std::uint64_t a_bytes, org::FrameArena::OversizeMemory a_memory)
 	{
 		auto* runtime = org::Runtime::Current();
 		if (!runtime || !runtime->Arena())
 			Fatal(a_area, "a staging region was asked for with no render graph runtime");
 		Staging region;
 		try {
-			region = runtime->Arena()->AcquireOversize((std::max)(a_bytes, std::uint64_t{ 4 }));
+			region = runtime->Arena()->AcquireOversize((std::max)(a_bytes, std::uint64_t{ 4 }), a_memory);
 		} catch (const std::exception& e) {
 			Fatal(a_area, std::format("a staging region of {} bytes could not be made: {}", a_bytes, e.what()));
 		}
