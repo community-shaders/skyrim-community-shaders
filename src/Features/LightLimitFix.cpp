@@ -676,7 +676,9 @@ void LightLimitFix::UpdateLights()
 				if (IsValidLight(bsLight)) {
 					auto light = ProcessLight(bsLight, niLight);
 
-					light.lightFlags.reset(LightFlags::Shadow, LightFlags::ShadowCaster, LightFlags::LocalShadow);
+					light.lightFlags.reset(LightFlags::Shadow, LightFlags::ShadowCaster, LightFlags::LocalShadow, LightFlags::NoWater);
+					if (!bsLight->affectWater)
+						light.lightFlags.set(LightFlags::NoWater);
 					// A shadow light's lodDimmer is zeroed past the shadow distance, which would drop demoted lights; use the light LOD fade instead.
 					if (bsLight->IsShadowLight() && IsLocalShadowCacheActive()) {
 						const float radius = niLight->GetLightRuntimeData().radius.x;
