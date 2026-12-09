@@ -6,6 +6,7 @@
 #include "ShaderCache.h"
 #include "State.h"
 #include "Utils/CompileDedupe.h"
+#include "Utils/FileSystem.h"
 #include "Utils/Format.h"
 #include "Utils/Logging.h"
 #include <DDSTextureLoader.h>
@@ -206,7 +207,7 @@ namespace Util
 			std::error_code ec;
 			const auto canonicalPath = std::filesystem::canonical(filePath, ec);
 			// A relative name gets the working directory's case in #line, which would change the store key between launches.
-			const auto sourceName = Util::WStringToString(ec ? std::wstring(filePath) : canonicalPath.wstring());
+			const auto sourceName = Util::PathHelpers::ToUtf8(ec ? std::filesystem::path(filePath) : canonicalPath);
 			if (FAILED(D3DPreprocess(source.data(), source.size(), sourceName.c_str(), macros, include, preprocessed.put(), errors.put())) || !preprocessed)
 				return std::nullopt;
 
