@@ -182,7 +182,7 @@ GraphicsAPI::Mode GraphicsAPI::FromKey(std::string_view a_key)
 
 GraphicsAPI::Mode GraphicsAPI::DefaultMode()
 {
-	return Mode::DXVK;
+	return Mode::NativeVulkan;
 }
 
 bool GraphicsAPI::Available(Mode a_mode)
@@ -254,8 +254,8 @@ std::string GraphicsAPI::GetDisplayName()
 std::pair<std::string, std::vector<std::string>> GraphicsAPI::GetFeatureSummary()
 {
 	return { T(TKEY("description"), "Chooses the graphics API Community Shaders runs the game on. Takes effect after a restart."),
-		{ T(TKEY("key_feature_1"), "DXVK Vulkan: the game's Direct3D 11 translated to Vulkan (default)"),
-			T(TKEY("key_feature_2"), "Native Vulkan: no DXVK, the render graph owns the device (experimental)"),
+		{ T(TKEY("key_feature_1"), "DXVK Vulkan: the game's Direct3D 11 translated to Vulkan"),
+			T(TKEY("key_feature_2"), "Native Vulkan: no DXVK, the render graph owns the device (default)"),
 			T(TKEY("key_feature_3"), "Native Direct3D 12: as native Vulkan, on Direct3D 12 (experimental)"),
 			T(TKEY("key_feature_4"), "System Direct3D 11: the game's own Direct3D 11, no DXVK and no render graph (legacy)") } };
 }
