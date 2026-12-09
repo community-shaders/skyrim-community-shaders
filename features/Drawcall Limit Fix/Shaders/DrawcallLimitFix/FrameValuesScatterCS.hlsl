@@ -1,6 +1,7 @@
 // Drawcall Limit Fix. Copies the frame values' staged rows into the scene set's frame value buffers, in place.
 // The frame's upload job wrote the staging and the header before it signalled the frame wait, which this batch waits for.
-// The latch names the header, or holds 0 in every run but the frame's first committed one, which then copies nothing.
+// The latch names the header in the frame's first committed run. Every other run's latch is zeroed (FrameValues::LatchScatter),
+// so it copies nothing.
 
 // Must match FrameValuesScatter.h and FrameValuesScatter.cpp's Constants.
 #include "Common/DeviceRef.hlsli"

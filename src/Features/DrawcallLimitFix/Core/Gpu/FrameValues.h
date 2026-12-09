@@ -224,7 +224,7 @@ namespace DCLF
 		std::shared_ptr<const org::LatchBlock> ScatterLatch();
 		/**
 		 * @brief Render thread, in a commit of an epoch with a scatter pass, before it submits. The first such commit after a Kick
-		 * opens the scatter in its run. Later commits leave theirs closed.
+		 * opens the scatter in its run. Later commits zero theirs, since a published copy's latch keeps what an earlier frame wrote.
 		 */
 		void LatchScatter(const org::RunRef& a_run);
 		/** @brief Render thread. Whether Kick can make values now, which needs a graph host with a frame wait timeline. */

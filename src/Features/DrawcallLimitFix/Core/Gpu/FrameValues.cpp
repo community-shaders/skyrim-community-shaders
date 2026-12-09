@@ -4608,8 +4608,16 @@ namespace DCLF
 	void FrameValues::LatchScatter(const org::RunRef& a_run)
 	{
 		auto& s = *impl;
-		if (!s.kicked || !s.scatterHeader || s.scatterTaken)
+		if (!s.kicked || !s.scatterHeader || s.scatterTaken) {
+			// A run that skips the scatter must read a zero latch. A leased run's region starts zeroed, but a published copy's is
+			// kept for the block's life, so it still names the header of the last frame it took the scatter in. That header's chunk
+			// may hold other staging by now, which the shader would read as targets.
+			if (const auto latch = ScatterLatch()) {
+				constexpr std::uint32_t kNone[2]{};
+				latch->Write(a_run, 0, std::as_bytes(std::span(kNone)));
+			}
 			return;
+		}
 		const auto latch = ScatterLatch();
 		if (!latch)
 			return;

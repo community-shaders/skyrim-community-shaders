@@ -1,5 +1,5 @@
 // The frame values' scatter pass, first in the shadow and depth epochs. It copies the upload job's staged rows into the scene set's
-// frame value buffers. Only the frame's first committed epoch opens it (FrameValues::LatchScatter); the other runs read a zero latch.
+// frame value buffers. Only the frame's first committed epoch opens it (FrameValues::LatchScatter); the other runs' latches are zeroed.
 
 // Main/Resources.h first, because volk must precede every Vulkan header.
 #include "Features/DrawcallLimitFix/Core/Render/Main/Resources.h"
