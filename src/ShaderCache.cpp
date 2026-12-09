@@ -4189,6 +4189,11 @@ namespace SIE
 		std::string lowerExtension = extension;
 		std::transform(lowerExtension.begin(), lowerExtension.end(), lowerExtension.begin(),
 			[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		if (lowerExtension == ".hlsl" || lowerExtension == ".hlsli") {
+			for (auto* feature : Feature::GetFeatureList())
+				if (feature->loaded)
+					feature->OnShaderSourceChanged(filePath);
+		}
 		if (!std::filesystem::is_directory(filePath) && lowerExtension == ".hlsl") {
 			// Update cache with the modified shader
 			cache->InsertModifiedShaderMap(shaderTypeString, modifiedTime);
