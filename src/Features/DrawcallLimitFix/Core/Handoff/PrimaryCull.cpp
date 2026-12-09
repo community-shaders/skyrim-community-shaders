@@ -41,6 +41,8 @@
 #include "Features/DrawcallLimitFix/Core/Engine/Walkers.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Fatal.h"
+#include "Snapshot/FrameCamera.h"
+#include "Utils/Switches.h"
 
 namespace DCLF
 {
@@ -66,6 +68,24 @@ namespace DCLF
 		// A camera cut is a move past any locomotion (a sprinting horse is about 20 units a frame at 60 fps) or a turn past 30 degrees.
 		constexpr float kCutDistance = 256.0f;
 		constexpr float kCutTurnCosine = 0.8660254f;
+
+		/** @brief A camera as its eye and rotation rows, for the cut test. */
+		std::array<float, 12> CutCameraOf(const RE::NiPoint3& a_eye, const RE::NiMatrix3& a_rotation)
+		{
+			const auto& r = a_rotation.entry;
+			return { a_eye.x, a_eye.y, a_eye.z, r[0][0], r[0][1], r[0][2], r[1][0], r[1][1], r[1][2], r[2][0], r[2][1], r[2][2] };
+		}
+
+		/** @brief Whether a_now moved past kCutDistance or turned past kCutTurnCosine from a_last. */
+		bool IsCut(const std::array<float, 12>& a_last, const std::array<float, 12>& a_now)
+		{
+			const float dx = a_now[0] - a_last[0], dy = a_now[1] - a_last[1], dz = a_now[2] - a_last[2];
+			float trace = 0.0f;
+			for (std::uint32_t i = 3; i < 12; ++i)
+				trace += a_now[i] * a_last[i];
+			const float cosine = std::clamp((trace - 1.0f) * 0.5f, -1.0f, 1.0f);
+			return dx * dx + dy * dy + dz * dz > kCutDistance * kCutDistance || cosine < kCutTurnCosine;
+		}
 
 		using SceneList = RE::BSTArray<RE::NiPointer<RE::NiAVObject>>;
 
@@ -353,21 +373,38 @@ namespace DCLF
 		frameCamera = camera;
 		if (camera) {
 			// A camera cut is a jump the verdict-to-write latency cannot follow, so every DCLF-written root stays visible until a later batch decodes.
-			const auto& r = camera->world.rotate.entry;
-			const auto& t = camera->world.translate;
-			const std::array<float, 12> now{ t.x, t.y, t.z, r[0][0], r[0][1], r[0][2], r[1][0], r[1][1], r[1][2], r[2][0], r[2][1], r[2][2] };
-			if (cutCameraKnown) {
-				const float dx = now[0] - cutCamera[0], dy = now[1] - cutCamera[1], dz = now[2] - cutCamera[2];
-				float trace = 0.0f;
-				for (std::uint32_t i = 3; i < 12; ++i)
-					trace += now[i] * cutCamera[i];
-				const float cosine = std::clamp((trace - 1.0f) * 0.5f, -1.0f, 1.0f);
-				if (dx * dx + dy * dy + dz * dz > kCutDistance * kCutDistance || cosine < kCutTurnCosine)
-					IndirectDraws::Get().NoteCameraCut(Scene::FrameView::Get().SceneStep());
-			}
+			const auto now = CutCameraOf(camera->world.translate, camera->world.rotate);
+			if (cutCameraKnown && IsCut(cutCamera, now))
+				IndirectDraws::Get().NoteCameraCut(Scene::FrameView::Get().SceneStep());
 			cutCamera = now;
 			cutCameraKnown = true;
 		}
+	}
+
+	void PrimaryCull::BeginDrawnCamera()
+	{
+		if (!installed || !::Snapshot::FrameCamera::Owned())
+			return;
+		const auto& drawn = ::Snapshot::FrameCamera::View();
+		if (!drawn.valid) {
+			drawnCutCameraKnown = false;
+			return;
+		}
+		const auto now = CutCameraOf(drawn.position, drawn.rotation);
+		const bool drawnCut = drawnCutCameraKnown && IsCut(drawnCutCamera, now);
+		if (drawnCut)
+			IndirectDraws::Get().NoteCameraCut(Scene::FrameView::Get().SceneStep());
+		drawnCutCamera = now;
+		drawnCutCameraKnown = true;
+		static const bool stats = ::Switches::On("CS_DCLF_STATS");
+		if (!stats)
+			return;
+		static std::uint32_t renders = 0, cuts = 0;
+		cuts += drawnCut ? 1u : 0u;
+		if (++renders < 600)
+			return;
+		logger::info("[DCLF] drawn camera cuts: {} in {} renders", cuts, renders);
+		renders = cuts = 0;
 	}
 
 	void PrimaryCull::PrepareFrame()

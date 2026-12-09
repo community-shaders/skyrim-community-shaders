@@ -80,6 +80,11 @@ namespace DCLF
 		/** @brief Render thread, at BeginSceneFrame. Takes the camera cut from the main camera so it does not depend on the list processes running. */
 		void BeginFrameCamera();
 		/**
+		 * @brief Native, render thread, at the render half's start: the cut from the drawn camera (Snapshot::FrameCamera::View), which
+		 * late look and the presentation blend move apart from the game camera BeginFrameCamera tests. Noted at the render's scene step.
+		 */
+		void BeginDrawnCamera();
+		/**
 		 * @brief Native, render thread, where the list jobs were queued and awaited: no engine list cull runs, so the cut's frame ends here.
 		 */
 		void NoListJobs();
@@ -497,6 +502,9 @@ namespace DCLF
 		ankerl::unordered_dense::map<const void*, std::uint32_t> standInPosition;
 		std::array<float, 12> cutCamera{};
 		bool cutCameraKnown = false;
+		// Render thread: the last render's drawn camera, for BeginDrawnCamera.
+		std::array<float, 12> drawnCutCamera{};
+		bool drawnCutCameraKnown = false;
 		/** @brief Updates the stand-in roots and observers from the entries that changed. */
 		void SyncRootOwnership();
 		/** @brief Render thread, between the jobs. Recomputes an entry's walk flag. */
