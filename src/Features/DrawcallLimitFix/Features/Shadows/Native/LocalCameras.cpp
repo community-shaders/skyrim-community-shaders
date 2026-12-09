@@ -217,7 +217,7 @@ namespace DCLF::Features::Shadows::Native
 					a_visit(descriptor);
 			}
 
-			bool UpdateFrustumCameraImpl(RE::BSShadowFrustumLight& a_light, const RE::NiCamera& a_viewCamera)
+			bool UpdateFrustumCameraImpl(RE::BSShadowFrustumLight& a_light, const RE::NiCamera& a_viewCamera, bool* a_inView)
 			{
 				a_light.frustrumCull = kCulled;
 				const auto* niLight = a_light.light.get();
@@ -245,12 +245,15 @@ namespace DCLF::Features::Shadows::Native
 				At<std::uint32_t>(&descriptor, kDescriptorPortTop) = size;
 				if (!descriptor.camera)
 					return false;
-				a_light.frustrumCull = DCLF::ShadowCameras::FrustaIntersect(a_viewCamera, *descriptor.camera) ? kNotCulled : kCulled;
+				const bool inView = DCLF::ShadowCameras::FrustaIntersect(a_viewCamera, *descriptor.camera);
+				if (a_inView)
+					*a_inView = inView;
+				a_light.frustrumCull = inView || a_inView ? kNotCulled : kCulled;
 				ApplyLodFade(a_light, a_viewCamera, *niLight, true);
 				return a_light.frustrumCull != kCulled;
 			}
 
-			bool UpdateParabolicCameraImpl(RE::BSShadowParabolicLight& a_light, const RE::NiCamera& a_viewCamera)
+			bool UpdateParabolicCameraImpl(RE::BSShadowParabolicLight& a_light, const RE::NiCamera& a_viewCamera, bool* a_inView)
 			{
 				a_light.frustrumCull = kCulled;
 				const auto* niLight = a_light.light.get();
@@ -289,7 +292,10 @@ namespace DCLF::Features::Shadows::Native
 				DCLF::ShadowCameras::FrustumPlanes(CameraData(a_viewCamera).viewFrustum, a_viewCamera.world, planes);
 				const auto& position = niLight->world.translate;
 				const float centre[3] = { position.x, position.y, position.z };
-				a_light.frustrumCull = DCLF::ShadowCameras::SphereInside(centre, LightRadius(*niLight), planes) ? kNotCulled : kCulled;
+				const bool inView = DCLF::ShadowCameras::SphereInside(centre, LightRadius(*niLight), planes);
+				if (a_inView)
+					*a_inView = inView;
+				a_light.frustrumCull = inView || a_inView ? kNotCulled : kCulled;
 				ApplyLodFade(a_light, a_viewCamera, *niLight, false);
 				return a_light.frustrumCull != kCulled;
 			}
@@ -589,14 +595,14 @@ namespace DCLF::Features::Shadows::Native
 		}
 	}
 
-	bool UpdateFrustumCamera(RE::BSShadowFrustumLight& a_light, const RE::NiCamera& a_viewCamera)
+	bool UpdateFrustumCamera(RE::BSShadowFrustumLight& a_light, const RE::NiCamera& a_viewCamera, bool* a_inView)
 	{
-		return LocalCamerasImpl::UpdateFrustumCameraImpl(a_light, a_viewCamera);
+		return LocalCamerasImpl::UpdateFrustumCameraImpl(a_light, a_viewCamera, a_inView);
 	}
 
-	bool UpdateParabolicCamera(RE::BSShadowParabolicLight& a_light, const RE::NiCamera& a_viewCamera)
+	bool UpdateParabolicCamera(RE::BSShadowParabolicLight& a_light, const RE::NiCamera& a_viewCamera, bool* a_inView)
 	{
-		return LocalCamerasImpl::UpdateParabolicCameraImpl(a_light, a_viewCamera);
+		return LocalCamerasImpl::UpdateParabolicCameraImpl(a_light, a_viewCamera, a_inView);
 	}
 
 	void UpdateFocusCameras(RE::BSShadowLight& a_light, const RE::NiCamera& a_worldCamera)

@@ -20,15 +20,17 @@ namespace DCLF::Features::Shadows::Native
 	/**
 	 * @brief BSShadowFrustumLight::UpdateCamera (vtable slot 0x10; AE 0x14151ac50, SE 0x14132d1d0). Moves a dynamic light's camera to
 	 * the light, makes the accumulator on first use, and tests the light's frustum against the view camera's. Writes frustrumCull
-	 * (+0x5C) and lodDimmer. Returns whether the light is visible.
+	 * (+0x5C) and lodDimmer. Returns whether the light is visible. With a_inView the view test culls nothing: it is written there,
+	 * and the light is visible unless its own tests (hidden, no camera, LOD fade) fail.
 	 */
-	bool UpdateFrustumCamera(RE::BSShadowFrustumLight& a_light, const RE::NiCamera& a_viewCamera);
+	bool UpdateFrustumCamera(RE::BSShadowFrustumLight& a_light, const RE::NiCamera& a_viewCamera, bool* a_inView = nullptr);
 
 	/**
 	 * @brief BSShadowParabolicLight::UpdateCamera (vtable slot 0x10; AE 0x14151b620, SE 0x14132ddf0). Moves a dynamic light's two
 	 * hemisphere cameras to the light and tests its sphere against the view camera's planes. Returns whether the light is visible.
+	 * a_inView as UpdateFrustumCamera's.
 	 */
-	bool UpdateParabolicCamera(RE::BSShadowParabolicLight& a_light, const RE::NiCamera& a_viewCamera);
+	bool UpdateParabolicCamera(RE::BSShadowParabolicLight& a_light, const RE::NiCamera& a_viewCamera, bool* a_inView = nullptr);
 
 	/**
 	 * @brief The focus host's focus cameras (AE FUN_1414f0480, SE FUN_141304da0, Ghidra's "BSShadowDirectionalLight::sub"). One

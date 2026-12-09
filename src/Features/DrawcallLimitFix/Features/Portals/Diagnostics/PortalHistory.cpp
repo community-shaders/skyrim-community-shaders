@@ -420,7 +420,7 @@ namespace DCLF::Features::Portals::History
 				const auto finalRooms = l.placedSet ? Sorted(l.placed) : engine;
 				if (walked && engine != walk)
 					flags += " ENGINE-DIFFERS";
-				if (walked && std::string_view(l.verdict) == "kept" && finalRooms != walk)
+				if (walked && std::string_view(l.verdict).starts_with("kept") && finalRooms != walk)
 					flags += " STALE";
 				if (l.placedSet && Sorted(l.placed) != walk && walked)
 					flags += " PLACE-DIFFERS";
@@ -429,7 +429,7 @@ namespace DCLF::Features::Portals::History
 				fmt::format_to(it, "{},{},{},{},{},{},{},{:.0f},{:.0f},{:.0f},{:.0f},{:.2f},{},{},{},{},{},{},{},{},{},{},{}\n", l.sceneFrame, l.selection, l.light,
 					Csv(l.name), l.kind, l.strict ? 1 : 0, l.thisGraph ? 1 : 0, l.position[0], l.position[1], l.position[2], l.radius, l.fade, l.verdict,
 					WalkName(l.walk), l.walkUnbound ? 1 : 0, RoomList(l.walked), RoomList(l.engine), l.placedSet ? RoomList(l.placed) : std::string("not placed"),
-					RoomList(l.holding), l.portals, std::string_view(l.verdict) == "kept" ? std::to_string(l.slot) : std::string(),
+					RoomList(l.holding), l.portals, std::string_view(l.verdict).starts_with("kept") ? std::to_string(l.slot) : std::string(),
 					l.maskIndex == 0xFF ? std::string() : std::to_string(l.maskIndex), flags.empty() ? std::string() : flags.substr(1));
 			}
 			if (a_r.lightsDropped)

@@ -386,7 +386,7 @@ namespace DCLF
 		for (std::size_t i = a_first; i < views.size(); ++i) {
 			auto& view = views[i];
 			const auto source = shadowViews.sourceOf[static_cast<std::size_t>(view.kind)][view.focus ? 1 : 0];
-			const bool candidate = view.renderMode >= PassCapture::kFirstShadowMode &&
+			const bool candidate = !view.dropped && view.renderMode >= PassCapture::kFirstShadowMode &&
 			                       view.renderMode < PassCapture::kFirstShadowMode + PassCapture::kShadowModes &&
 			                       (source == Api::ShadowSource::Count || shadowViews.sources[static_cast<std::size_t>(source)].registered);
 			const bool wouldCover = candidate && candidates < viewCapacity;
@@ -396,6 +396,21 @@ namespace DCLF
 			candidates += candidate ? 1u : 0u;
 		}
 		return covered;
+	}
+
+	void ShadowViews::DropLight(const RE::BSShadowLight* a_light)
+	{
+		for (auto& view : views)
+			if (view.light == a_light)
+				view.dropped = true;
+	}
+
+	void ShadowViews::MoveSlice(const RE::BSShadowLight* a_light, std::uint32_t a_from, std::uint32_t a_to)
+	{
+		for (auto& view : views)
+			if (view.light == a_light && !view.focus && view.drawTarget == static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS) &&
+				view.drawSlice == a_from)
+				view.drawSlice = a_to;
 	}
 
 	void ShadowViews::Rebuild()

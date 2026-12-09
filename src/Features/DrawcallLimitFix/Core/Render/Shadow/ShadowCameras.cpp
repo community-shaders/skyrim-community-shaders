@@ -88,9 +88,14 @@ namespace DCLF::ShadowCameras
 
 	Corners FrustumCorners(const RE::NiCamera& a_camera)
 	{
-		const auto& r = a_camera.world.rotate.entry;
-		const auto& t = a_camera.world.translate;
-		const auto& f = const_cast<RE::NiCamera&>(a_camera).GetRuntimeData2().viewFrustum;
+		return FrustumCorners(const_cast<RE::NiCamera&>(a_camera).GetRuntimeData2().viewFrustum, a_camera.world);
+	}
+
+	Corners FrustumCorners(const RE::NiFrustum& a_frustum, const RE::NiTransform& a_world)
+	{
+		const auto& r = a_world.rotate.entry;
+		const auto& t = a_world.translate;
+		const auto& f = a_frustum;
 		const float farDistance = f.fFar;
 		const float eye[3] = { t.x, t.y, t.z };
 		float dir[3], up[3], right[3];
@@ -150,10 +155,22 @@ namespace DCLF::ShadowCameras
 
 	bool FrustaIntersect(const RE::NiCamera& a_view, const RE::NiCamera& a_light)
 	{
+		return FrustaIntersect(const_cast<RE::NiCamera&>(a_view).GetRuntimeData2().viewFrustum, a_view.world, a_light);
+	}
+
+	bool FrustaIntersect(const RE::NiFrustum& a_viewFrustum, const RE::NiTransform& a_viewWorld, const RE::NiCamera& a_light)
+	{
+		return FrustaIntersect(a_viewFrustum, a_viewWorld, const_cast<RE::NiCamera&>(a_light).GetRuntimeData2().viewFrustum, a_light.world);
+	}
+
+	bool FrustaIntersect(const RE::NiFrustum& a_viewFrustum, const RE::NiTransform& a_viewWorld, const RE::NiFrustum& a_lightFrustum,
+		const RE::NiTransform& a_lightWorld)
+	{
 		Planes viewPlanes, lightPlanes;
-		FrustumPlanes(const_cast<RE::NiCamera&>(a_view).GetRuntimeData2().viewFrustum, a_view.world, viewPlanes);
-		FrustumPlanes(const_cast<RE::NiCamera&>(a_light).GetRuntimeData2().viewFrustum, a_light.world, lightPlanes);
-		return CornersOrEdgesInside(FrustumCorners(a_view), lightPlanes) || CornersOrEdgesInside(FrustumCorners(a_light), viewPlanes);
+		FrustumPlanes(a_viewFrustum, a_viewWorld, viewPlanes);
+		FrustumPlanes(a_lightFrustum, a_lightWorld, lightPlanes);
+		return CornersOrEdgesInside(FrustumCorners(a_viewFrustum, a_viewWorld), lightPlanes) ||
+		       CornersOrEdgesInside(FrustumCorners(a_lightFrustum, a_lightWorld), viewPlanes);
 	}
 
 	bool SphereInside(const float (&a_centre)[3], float a_radius, const Planes& a_planes)

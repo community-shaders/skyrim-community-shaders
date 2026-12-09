@@ -1,0 +1,191 @@
+# Window Shadows Ultimate's spot lights in Dragonsreach as a turn brings them into view: coc in at 13:00 with time stopped, first
+# person, pitched down 25 degrees. The far spot light that lights the hall's west side is kept while the game's camera faces from
+# about 253 through north to 162 degrees (Skyrim's heading). Each turn starts where that light is culled and turns into its range at
+# 6000 and 15000 counts a second, right then left, with a 120-frame burst. Late look draws the view ahead of the game's camera, so the
+# light enters the drawn view before the game's camera sees it; each render picks its shadow lights with the drawn camera. With
+# CS_DCLF_STATS the log's "[DCLF] shadow light pick" lines count the renders whose drawn view meets a spot light with no shadow map, and
+# those that kept a light the game camera did not see. Compose it with a mode and Camera Latency Fix:
+# native-vulkan+wsu-edge+camfix.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[env]
+CS_STALL_PROBE = "1"
+CS_DCLF_STATS = "1"
+
+[expect]
+reach = "world-ready"
+
+[expect.flicker]
+keep_pngs = true
+max_spike = 255
+max_tiles = 10000
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "console"
+arg = "player.setangle x 25"
+
+[[steps]]
+at = "previous"
+frames = 200
+do = "console"
+arg = "player.setangle z 270"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "lit-270"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.setangle z 130"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:6000"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "right-fast:120"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.setangle z 100"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:15000"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "right-flick:120"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.setangle z 285"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:-6000"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "left-fast:120"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.setangle z 315"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "mouse"
+arg = "rate:-15000"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "left-flick:120"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"

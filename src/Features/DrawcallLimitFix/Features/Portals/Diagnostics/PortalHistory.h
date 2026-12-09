@@ -131,8 +131,8 @@ namespace DCLF::Features::Portals::History
 
 	/**
 	 * @brief One render-side shadow light: a candidate, whether the render side picked it and why, and whether its maps drew.
-	 * Native on this branch: the game half's kept lights, all picked ("kept by the game half"), each with whether DCLF drew its
-	 * maps. A render-side pick against the drawn camera reports every candidate it weighed, picked or not, with its reason.
+	 * Native's render pick ("render pick") reports every candidate of the game half against the drawn camera, picked or not, with
+	 * its reason. A set the game half picked itself (the engine-skeleton frames) reports its lights, all picked ("game half").
 	 */
 	struct ShadowPick
 	{
@@ -161,7 +161,7 @@ namespace DCLF::Features::Portals::History
 		bool strict = false, thisGraph = false;
 		std::array<float, 3> position{};
 		float radius = 0.0f, fade = 0.0f;
-		const char* verdict = "";  // "kept", "not visible", "no room shared", "past the limit"
+		const char* verdict = "";  // "kept", "not visible", "no room shared", "past the limit"; native: "kept as a candidate (seen)" and the like
 		std::uint32_t walk = 0;    // PortalViews::LightWalk
 		bool walkUnbound = false;
 		std::vector<std::int32_t> walked, engine, placed, holding;
