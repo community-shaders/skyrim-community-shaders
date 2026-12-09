@@ -40,9 +40,6 @@ struct RealRain : Feature
 	static constexpr float kMinVisibility = 1.0f;
 	/** @brief High because daylight needs much more gain than night for drops to show against a bright backdrop. */
 	static constexpr float kMaxRainVisibility = 256.0f;
-	/** @brief Sun heights (sine of elevation) over which visibility blends from night to day: about -6 to +6 degrees. */
-	static constexpr float kNightSunHeight = -0.1f;
-	static constexpr float kDaySunHeight = 0.1f;
 	static constexpr int kMaxDropDensity = 16;
 	static constexpr float kMinRainRate = 0.5f;
 	static constexpr float kMaxRainRate = 100.0f;
@@ -109,18 +106,17 @@ struct RealRain : Feature
 		bool Enable = false;
 		float MotionStretch = 1.0f;
 		float MotionTransparency = 0.0f;
-		bool Layers = true;                 ///< Draw the rain shells, which hold the drops beyond the engine's rain volume. GPU intensive
-		bool Gusts = false;                 ///< Gather rain into sheets that sweep past; costs GPU time in the shells
-		bool Curtains = false;              ///< Distant rain curtains in thunderstorms; needs Gusts
-		float RainRate = 12.5f;             ///< mm/h at weather precipitation density 1; scaled by the weather's density
-		float RainVisibilityDay = 64.0f;    ///< Opacity gain on near drops by day; 1 is physical
-		float RainVisibilityNight = 32.0f;  ///< Opacity gain on near drops by night; lower, as a dark backdrop shows fainter drops
-		int DropDensity = 8;                ///< Rain volume copies at kReferenceRainRate, including the engine's own
-		float ShellVisibility = 5.0f;       ///< Opacity gain on shell streaks by day; 1 is physical. Scaled at night by the drops' night/day ratio, down to 1
-		float ShellDensity = 0.5f;          ///< Share of real rain's drop count the shells draw
-		float WindGusts = 1.0f;             ///< Gust strength; scaled by the weather's wind
-		float CurtainAmount = 1.0f;         ///< Number of curtains relative to the default
-		float CurtainStrength = 10.0f;      ///< Times the weather's rain a curtain's core holds
+		bool Layers = true;             ///< Draw the rain shells, which hold the drops beyond the engine's rain volume. GPU intensive
+		bool Gusts = false;             ///< Gather rain into sheets that sweep past; costs GPU time in the shells
+		bool Curtains = false;          ///< Distant rain curtains in thunderstorms; needs Gusts
+		float RainRate = 12.5f;         ///< mm/h at weather precipitation density 1; scaled by the weather's density
+		float RainVisibility = 48.0f;   ///< Opacity gain on near drops; 1 is physical. Scene Manager sets it per time of day
+		int DropDensity = 8;            ///< Rain volume copies at kReferenceRainRate, including the engine's own
+		float ShellVisibility = 4.0f;   ///< Opacity gain on shell streaks; 1 is physical. Scene Manager sets it per time of day
+		float ShellDensity = 0.5f;      ///< Share of real rain's drop count the shells draw
+		float WindGusts = 1.0f;         ///< Gust strength; scaled by the weather's wind
+		float CurtainAmount = 1.0f;     ///< Number of curtains relative to the default
+		float CurtainStrength = 10.0f;  ///< Times the weather's rain a curtain's core holds
 	} settings;
 
 	/** @brief The wind the rain moves with. GetWind() is the only place it's read, so a wind feature can replace its body. */
@@ -155,7 +151,7 @@ struct RealRain : Feature
 		float FallPhase;                     ///< Reference drop's total fall, wrapped over kFallSpeedSteps rain volumes
 		float4 TextureBounds{ 0, 0, 1, 1 };  ///< UV rectangle of the raindrop texture's alpha coverage
 		float2 TextureRadiusScale{ 1, 1 };   ///< Billboard half-extents per unit drop radius
-		float RainVisibility;                ///< Day and night visibility blended by sun height
+		float RainVisibility;
 		float ShellVisibility;
 		float4 DropVelocity{};  ///< xy: engine wind drift, z: reference drop fall, game units per real second; w: 1 once measured
 		float RainRate;         ///< mm/h, after weather scaling
@@ -239,8 +235,6 @@ private:
 	 * @param a_gustiness Gust strength, 0 to WindGusts.
 	 */
 	void UpdateGusts(const Wind& a_wind, float a_gustiness);
-	/** @brief Day and night visibility blended by sun height, geometrically so twilight eases evenly. */
-	float GetRainVisibility() const;
 	/** @brief Measures the engine's rain drift since last frame, per real second, from the emitter's wind offset. */
 	void MeasureDropVelocity(RE::BSRenderPass* a_pass);
 	/** @brief Eases cameraVelocity towards the camera's horizontal motion since last frame, skipping teleports. */

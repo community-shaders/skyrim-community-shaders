@@ -11,7 +11,6 @@
 #include "I18n/I18n.h"
 #include "Menu.h"
 #include "ShaderCache.h"
-#include "SkySync.h"
 #include "State.h"
 #include "Utils/D3D.h"
 #include "Utils/DebugSection.h"
@@ -26,8 +25,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	Gusts,
 	Curtains,
 	RainRate,
-	RainVisibilityDay,
-	RainVisibilityNight,
+	RainVisibility,
 	DropDensity,
 	ShellVisibility,
 	ShellDensity,
@@ -136,13 +134,9 @@ void RealRain::DrawSettings()
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("rain_rate_tooltip"), "How hard it rains in the weather's ordinary rain: 1 mm/h is drizzle, 25 mm/h heavy rain, 50 mm/h and up a downpour.\nThe weather scales it by its precipitation density, so storms rain about twice as hard, and thunderstorms get bigger drops.\nSets the drop sizes and how many drops fall. Scene settings can give each weather its own rate."));
 	}
-	ImGui::SliderFloat(T(TKEY("rain_visibility_day"), "Rain Visibility (Day)"), &settings.RainVisibilityDay, kMinVisibility, kMaxRainVisibility, "%.1f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+	ImGui::SliderFloat(T(TKEY("rain_visibility"), "Rain Visibility"), &settings.RainVisibility, kMinVisibility, kMaxRainVisibility, "%.1f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("rain_visibility_day_tooltip"), "How visible each nearby drop is while the sun is up. 1 is physical: a drop covers so little of each pixel it crosses that it barely shows.\nDaylight needs more than night, since drops show far less against a lit backdrop."));
-	}
-	ImGui::SliderFloat(T(TKEY("rain_visibility_night"), "Rain Visibility (Night)"), &settings.RainVisibilityNight, kMinVisibility, kMaxRainVisibility, "%.1f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", T(TKEY("rain_visibility_night_tooltip"), "How visible each nearby drop is while the sun is down. Dawn and dusk blend between the two as the sun crosses the horizon."));
+		ImGui::Text("%s", T(TKEY("rain_visibility_tooltip"), "How visible each nearby drop is. 1 is physical: a drop covers so little of each pixel it crosses that it barely shows.\nDaylight needs more than night, since drops show far less against a lit backdrop: set it per time of day in Scene Manager."));
 	}
 	ImGui::SliderInt(T(TKEY("drop_density"), "Drop Density"), &settings.DropDensity, 1, kMaxDropDensity, "%d", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -184,7 +178,7 @@ void RealRain::DrawSettings()
 		const Util::DisableGuard disableShells(!settings.Layers);
 		ImGui::SliderFloat(T(TKEY("shell_visibility"), "Shell Visibility"), &settings.ShellVisibility, kMinVisibility, kMaxShellVisibility, "%.1f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("%s", T(TKEY("shell_visibility_tooltip"), "How visible each streak in the rain shells is in daylight. 1 is physical.\nAt night the shells dim by the same share as the drops (Rain Visibility Night against Day), down to 1."));
+			ImGui::Text("%s", T(TKEY("shell_visibility_tooltip"), "How visible each streak in the rain shells is. 1 is physical.\nLike Rain Visibility, it wants more by day than at night: set it per time of day in Scene Manager."));
 		}
 		ImGui::SliderFloat(T(TKEY("shell_density"), "Shell Density"), &settings.ShellDensity, kMinShellDensity, kMaxShellDensity, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -228,8 +222,7 @@ void RealRain::LoadSettings(json& o_json)
 	settings.MotionStretch = clampOr(settings.MotionStretch, kMinMotionStretch, kMaxMotionStretch, defaults.MotionStretch);
 	settings.MotionTransparency = clampOr(settings.MotionTransparency, 0.0f, 1.0f, defaults.MotionTransparency);
 	settings.RainRate = clampOr(settings.RainRate, kMinRainRate, kMaxRainRate, defaults.RainRate);
-	settings.RainVisibilityDay = clampOr(settings.RainVisibilityDay, kMinVisibility, kMaxRainVisibility, defaults.RainVisibilityDay);
-	settings.RainVisibilityNight = clampOr(settings.RainVisibilityNight, kMinVisibility, kMaxRainVisibility, defaults.RainVisibilityNight);
+	settings.RainVisibility = clampOr(settings.RainVisibility, kMinVisibility, kMaxRainVisibility, defaults.RainVisibility);
 	settings.ShellVisibility = clampOr(settings.ShellVisibility, kMinVisibility, kMaxShellVisibility, defaults.ShellVisibility);
 	settings.CurtainAmount = clampOr(settings.CurtainAmount, kMinCurtainAmount, kMaxCurtainAmount, defaults.CurtainAmount);
 	settings.CurtainStrength = clampOr(settings.CurtainStrength, kMinCurtainStrength, kMaxCurtainStrength, defaults.CurtainStrength);
@@ -334,17 +327,6 @@ ID3D11ShaderResourceView* RealRain::GetRaindropSRV() const
 	if (IsManagedByENB() && presetRaindrops.srv)
 		return presetRaindrops.srv.get();
 	return defaultRaindrops.srv.get();
-}
-
-float RealRain::GetRainVisibility() const
-{
-	// By sun direction, not sun visibility: an overcast noon is still day. No sky (interiors) counts as day
-	float sunHeight = kDaySunHeight;
-	if (const auto sky = globals::game::sky; sky && sky->sun)
-		sunHeight = globals::features::skySync.GetCelestialDirection(sky, SkySync::Caster::Sun).z;
-	const float t = std::clamp((sunHeight - kNightSunHeight) / (kDaySunHeight - kNightSunHeight), 0.0f, 1.0f);
-	const float day = t * t * (3.0f - 2.0f * t);
-	return settings.RainVisibilityNight * std::pow(settings.RainVisibilityDay / settings.RainVisibilityNight, day);
 }
 
 namespace
@@ -568,14 +550,12 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 	UpdateGusts(wind, gustiness);
 	MeasureCameraVelocity();
 	UpdateMotionHistory();
-	const float rainVisibility = GetRainVisibility();
 	PerFrame data{
 		.Enable = settings.Enable,
 		.MotionStretch = settings.MotionStretch,
 		.MotionTransparency = settings.MotionTransparency,
-		.RainVisibility = rainVisibility,
-		// Dims at night by the drops' ratio, but never below physical; thinning is Shell Density's job
-		.ShellVisibility = std::max(kMinVisibility, settings.ShellVisibility * rainVisibility / settings.RainVisibilityDay),
+		.RainVisibility = settings.RainVisibility,
+		.ShellVisibility = settings.ShellVisibility,
 		.RainRate = std::clamp(settings.RainRate * weather.density, kMinRainRate, kMaxRainRate),
 		.ShellDensity = settings.ShellDensity,
 		.Storminess = weather.storm,
