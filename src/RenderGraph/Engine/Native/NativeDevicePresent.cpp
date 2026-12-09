@@ -199,7 +199,7 @@ namespace RenderGraph::Engine::Native
 				bufferCount = (std::max)(a_count, 2u);
 			const DXGI_FORMAT previousFormat = format;
 			if (a_format != DXGI_FORMAT_UNKNOWN)
-				format = a_format;
+				format = a_format == substitutedFormat ? previousFormat : a_format;
 			// Every version of the slot has the first one's format.
 			if (format != previousFormat)
 				RenderGraph::Fatal("native device", fmt::format("the swap chain was resized to DXGI format {} from {}; kFRAMEBUFFER cannot change its format",
@@ -289,7 +289,9 @@ namespace RenderGraph::Engine::Native
 		{
 			const bool hdr10 = swapchain->ColorSpace() == rhi::SwapchainColorSpace::Hdr10St2084;
 			const bool layer = swapchain->Caps().presentationLayer;
-			hdr10Supported.store(swapchain->IsColorSpaceSupported(rhi::SwapchainColorSpace::Hdr10St2084), std::memory_order_relaxed);
+			// HDR10's images are 10-bit, and the present copies kFRAMEBUFFER bit for bit: a kFRAMEBUFFER the surface made 8-bit has no HDR10.
+			hdr10Supported.store(swapchain->IsColorSpaceSupported(rhi::SwapchainColorSpace::Hdr10St2084) && format == DXGI_FORMAT_R10G10B10A2_UNORM,
+				std::memory_order_relaxed);
 			std::lock_guard guard(presentationLock);
 			adoptedPresentation.serial = a_serial;
 			adoptedPresentation.format = static_cast<std::uint32_t>(hdr10 ? rhi::Format::R10G10B10A2_UNorm : swapchainFormat);
@@ -311,10 +313,13 @@ namespace RenderGraph::Engine::Native
 			WaitPresents();
 			if (lost.load(std::memory_order_relaxed))
 				return;
-			// HDR10 the output cannot show presents SDR.
-			const bool hdr = a_config.hdr && swapchain->IsColorSpaceSupported(rhi::SwapchainColorSpace::Hdr10St2084);
+			// HDR10 the output cannot show presents SDR, and so does a kFRAMEBUFFER the surface made 8-bit: HDR10's images are 10-bit,
+			// and the present copies bit for bit.
+			const bool hdr = a_config.hdr && swapchain->IsColorSpaceSupported(rhi::SwapchainColorSpace::Hdr10St2084) &&
+			                 format == DXGI_FORMAT_R10G10B10A2_UNORM;
 			if (a_config.hdr && !hdr)
-				logger::warn("[ORG native] HDR is on, but the display path does not take HDR10 (ST.2084, Rec. 2020). Presenting SDR.");
+				logger::warn("[ORG native] HDR is on, but the display path does not take HDR10 (ST.2084, Rec. 2020){}. Presenting SDR.",
+					format == DXGI_FORMAT_R10G10B10A2_UNORM ? "" : ", and kFRAMEBUFFER is not 10-bit");
 			swapchain.Reset();
 			// The step stored last, so a feature load change waiting for a replacement goes through whichever request runs.
 			const auto tornDown = FrameGen::NativePresenter::Get().TornDown();

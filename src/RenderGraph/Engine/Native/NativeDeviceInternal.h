@@ -480,8 +480,12 @@ namespace RenderGraph::Engine::Native
 
 			rhi::SwapchainPtr swapchain;
 			HWND window = nullptr;
+			// kFRAMEBUFFER's format, which is the swap chain images' own, so the present copies between equal formats.
 			DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
 			rhi::Format swapchainFormat = rhi::Format::R8G8B8A8_UNorm;
+			// The format the game asked for when the surface had none like it and the swap chain took another (format holds that
+			// one): the game's later ResizeBuffers name it again. DXGI_FORMAT_UNKNOWN when the swap chain has the format asked for.
+			DXGI_FORMAT substitutedFormat = DXGI_FORMAT_UNKNOWN;
 			// What the engine asked for last (ResizeBuffers). Render thread, under presentLock.
 			uint32_t bufferCount = 2;
 			uint32_t width = 0, height = 0;

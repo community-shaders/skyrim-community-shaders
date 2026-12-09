@@ -376,6 +376,21 @@ namespace RenderGraph::Engine::Native
 		void LockQueue(void*, VkQueue) { g_queueLock.lock(); }
 		void UnlockQueue(void*, VkQueue) { g_queueLock.unlock(); }
 
+		/** @brief The back buffer format whose bits a swap chain image of a_format holds: DXGI_FORMAT_UNKNOWN for formats no swap chain takes. */
+		DXGI_FORMAT BackBufferFormatOf(rhi::Format a_format)
+		{
+			switch (a_format) {
+			case rhi::Format::R10G10B10A2_UNorm:
+				return DXGI_FORMAT_R10G10B10A2_UNORM;
+			case rhi::Format::B8G8R8A8_UNorm:
+				return DXGI_FORMAT_B8G8R8A8_UNORM;
+			case rhi::Format::R8G8B8A8_UNorm:
+				return DXGI_FORMAT_R8G8B8A8_UNORM;
+			default:
+				return DXGI_FORMAT_UNKNOWN;
+			}
+		}
+
 		rhi::Format SwapchainFormat(DXGI_FORMAT a_format)
 		{
 			switch (a_format) {
@@ -576,6 +591,18 @@ namespace RenderGraph::Engine::Native
 		Streamline::GetSingleton()->UnloadDLSSGBeforeFirstSwapchain();
 		if (state->Rhi().CreateSwapchain(swapchainDesc, state->swapchain) != rhi::Result::Ok || !state->swapchain)
 			Fail("the native swap chain", "BasicRHI could not create a swap chain on the game's window");
+		// A surface without the format asked for gets another (NVIDIA's X11 has no 10-bit format at 24-bit depth). kFRAMEBUFFER takes
+		// the images' format, since the present copies it bit for bit: a 10-bit frame copied into 8-bit images shows as noise.
+		if (const rhi::Format images = state->swapchain->ImageFormat(); images != rhi::Format::Unknown && images != state->swapchainFormat) {
+			const DXGI_FORMAT substitute = BackBufferFormatOf(images);
+			if (substitute == DXGI_FORMAT_UNKNOWN)
+				Fail("the native swap chain", fmt::format("its images have BasicRHI format {}, which no back buffer format matches", static_cast<int>(images)));
+			logger::warn("[ORG native] the surface has no DXGI format {} entry; the swap chain and kFRAMEBUFFER take DXGI format {}",
+				static_cast<int>(state->format), static_cast<int>(substitute));
+			state->substitutedFormat = state->format;
+			state->format = substitute;
+			state->swapchainFormat = images;
+		}
 		// HDR Display switches the colour space later.
 		(void)ConfigureSwapchain(state->swapchain.Get(), { .hdr = false, .maximumFrameLatency = state->frameLatency });
 		state->PublishPresentation(0, false);
