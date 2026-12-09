@@ -201,17 +201,19 @@ namespace DCLF::Features::Shadows::Native
 		return ::RenderGraph::Engine::Native::Requested();
 	}
 
-	bool UpdateLightCamera(RE::BSShadowLight& a_light, const RE::NiCamera& a_worldCamera)
+	bool UpdateLightCamera(RE::BSShadowLight& a_light, const RE::NiCamera& a_worldCamera, bool* a_inView)
 	{
 		if (a_light.GetIsDirectionalLight()) {
 			const bool visible = UpdateSunCamera(static_cast<RE::BSShadowDirectionalLight&>(a_light), a_worldCamera);
 			Sun::SunViews::Get().Update(&a_light, &a_worldCamera);
+			if (a_inView)
+				*a_inView = visible;
 			return visible;
 		}
 		if (a_light.GetIsParabolicLight())
-			return UpdateParabolicCamera(static_cast<RE::BSShadowParabolicLight&>(a_light), a_worldCamera);
+			return UpdateParabolicCamera(static_cast<RE::BSShadowParabolicLight&>(a_light), a_worldCamera, a_inView);
 		if (a_light.GetIsFrustumLight())
-			return UpdateFrustumCamera(static_cast<RE::BSShadowFrustumLight&>(a_light), a_worldCamera);
+			return UpdateFrustumCamera(static_cast<RE::BSShadowFrustumLight&>(a_light), a_worldCamera, a_inView);
 		return false;
 	}
 
@@ -272,13 +274,23 @@ namespace DCLF::Features::Shadows::Native
 		set->mask = ReadMaskSettings();
 		set->sun = ReadSun(node ? node->GetRuntimeData().sunShadowDirLight : nullptr);
 		if (node) {
-			// The light walk RenderShadowMaps and the masks make: each kept light once, from its first slot.
+			// The light walk RenderShadowMaps and the masks make: each kept light once, from its first slot. A selection of candidates
+			// may keep more lights than shadowLightsAccum holds, so its own copy of the slots is walked.
 			const DCLF::Engine::ScopedMemoryContext context(kMemoryContext);
-			auto& accumulated = node->GetRuntimeData().shadowLightsAccum;
+			const auto* selection = LightSelection::Get().Current(Scene::FrameView::Get().SceneStep());
+			const bool candidates = selection && selection->candidates;
+			std::vector<RE::BSShadowLight*> slots;
+			if (candidates)
+				for (const auto* light : selection->slots)
+					slots.push_back(const_cast<RE::BSShadowLight*>(light));
+			else
+				slots.assign(node->GetRuntimeData().shadowLightsAccum.begin(), node->GetRuntimeData().shadowLightsAccum.end());
+			set->candidates = candidates;
+			set->freeSlices = Global<std::uint32_t>(513748, 391715);  // 0x142035798: the free slices of kSHADOWMAPS
 			const bool lensFlares = LensFlaresOn() != 0;
 			std::uint32_t index = 0;
-			while (index < accumulated.size() && accumulated[index]) {
-				auto* light = accumulated[index];
+			while (index < slots.size() && slots[index]) {
+				auto* light = slots[index];
 				CS_ENGINE_READ_MARK(ShadowLights, CapturePoint);
 				const std::uint32_t before = index;
 				ShadowLight maps;
@@ -292,6 +304,16 @@ namespace DCLF::Features::Shadows::Native
 				// The selection queues a kept light with lens flare data for the gather (AE 0x1414cec70).
 				if (lensFlares)
 					captured.lensFlare = light->lensFlareData;
+				if (candidates) {
+					const auto kept = std::ranges::find(selection->locals, light, &LightSelection::Selected::light);
+					captured.order = kept != selection->locals.end() ? kept->order : 0;
+					const auto& descriptors = light->GetRuntimeData().shadowmapDescriptors;
+					if (const auto* camera = light->GetIsFrustumLight() && !descriptors.empty() ? descriptors[0].camera.get() : nullptr) {
+						captured.hasCamera = true;
+						captured.cameraWorld = camera->world;
+						captured.cameraFrustum = const_cast<RE::NiCamera*>(camera)->GetRuntimeData2().viewFrustum;
+					}
+				}
 				if (index == before)
 					++index;
 			}

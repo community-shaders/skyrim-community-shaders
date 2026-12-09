@@ -44,8 +44,11 @@ namespace DCLF::Features::Shadows::Native
 	 */
 	bool DrewMaps(const RE::BSShadowLight* a_light);
 
-	/** @brief The engine's UpdateCamera for any shadow light class, by CS's ports. Returns whether the light is visible. */
-	bool UpdateLightCamera(RE::BSShadowLight& a_light, const RE::NiCamera& a_worldCamera);
+	/**
+	 * @brief The engine's UpdateCamera for any shadow light class, by CS's ports. Returns whether the light is visible. With a_inView the
+	 * view test culls nothing and its result goes there (LocalCameras.h).
+	 */
+	bool UpdateLightCamera(RE::BSShadowLight& a_light, const RE::NiCamera& a_worldCamera, bool* a_inView = nullptr);
 
 	/** @brief A light not kept: its portal visibility cleared and its shadow maps returned (LocalCameras.h). */
 	void ReleaseLight(RE::BSShadowLight& a_light);

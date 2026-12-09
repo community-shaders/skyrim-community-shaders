@@ -15,6 +15,10 @@
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 
 #include "State.h"
+#include "Utils/Switches.h"
+
+#include <algorithm>
+#include <cmath>
 
 namespace DCLF
 {
@@ -26,7 +30,7 @@ namespace DCLF
 		constexpr Engine::Offset kCalculateActive{ { 107137 }, { 100419 } };  // CalculateActiveShadowCasterLights
 		constexpr std::size_t kPortalEntry = 0x30190;           // A culling process's portal-graph entry.
 		constexpr std::size_t kShadowMapCount = 0x140;          // BSShadowLight's descriptors in use.
-		constexpr std::uint32_t kMaxLights = 4;
+		constexpr std::uint32_t kMaxLights = LightSelection::kMaxLights;
 
 		// Port of vfunc 0x10 (BSShadowFrustumLight 0x14151ac50, BSShadowParabolicLight 0x14151b620). Directional lights always pass.
 		bool Visible(const RE::BSShadowLight& a_light, const RE::NiCamera& a_camera, const ShadowCameras::Planes& a_cameraPlanes)
@@ -146,22 +150,11 @@ namespace DCLF
 		roomVerdicts.clear();
 		ShadowCameras::Planes cameraPlanes;
 		ShadowCameras::FrustumPlanes(const_cast<RE::NiCamera*>(camera)->GetRuntimeData2().viewFrustum, camera->world, cameraPlanes);
-		for (const auto& pointer : runtime.activeShadowLights) {
-			const auto* light = pointer.get();
-			if (!light)
-				continue;
-			// Native mode does the engine's UpdateCamera itself (its result is the visibility) and releases a light it does not keep.
-			const bool keep = kept < kMaxLights && (a_native ? Features::Shadows::Native::UpdateLightCamera(*const_cast<RE::BSShadowLight*>(light), *camera) : Visible(*light, *camera, cameraPlanes)) &&
-			                  SharesRoomWithCamera(light);
-			if (!keep) {
-				if (a_native)
-					Features::Shadows::Native::ReleaseLight(*const_cast<RE::BSShadowLight*>(light));
-				continue;
-			}
-			// The engine walks a kept light here (FUN_1414a2530) and leaves the walk's edge flags on the shapes.
+		// A light that passed the tests: the engine walks it here (FUN_1414a2530) and leaves the walk's edge flags on the shapes.
+		const auto keepLight = [&](const RE::BSShadowLight* light, std::uint32_t a_order, bool a_seen) {
 			PortalViews::Get().CommitLightWalk();
 			const auto& rooms = lightRooms.at(light);
-			frame.locals.push_back({ light, slot, mask, rooms.context, ~0u, rooms.walk });
+			frame.locals.push_back({ light, slot, mask, rooms.context, ~0u, rooms.walk, a_order, a_seen });
 			// Without a host yet, the first directional or spot light takes the role.
 			{
 				auto& flag = focusFlags[light];
@@ -187,6 +180,80 @@ namespace DCLF
 			slot += taken;
 			++mask;
 			++kept;
+		};
+		// Native's game half keeps candidates for the render side (see the class comment). Elsewhere the engine's loop.
+		frame.candidates = a_native && Scene::FrameView::InGameHalf();
+		if (!frame.candidates) {
+			std::uint32_t order = 0;
+			for (const auto& pointer : runtime.activeShadowLights) {
+				const auto* light = pointer.get();
+				const std::uint32_t index = order++;
+				if (!light)
+					continue;
+				// Native mode does the engine's UpdateCamera itself (its result is the visibility) and releases a light it does not keep.
+				const bool keep = kept < kMaxLights && (a_native ? Features::Shadows::Native::UpdateLightCamera(*const_cast<RE::BSShadowLight*>(light), *camera) : Visible(*light, *camera, cameraPlanes)) &&
+				                  SharesRoomWithCamera(light);
+				if (!keep) {
+					if (a_native)
+						Features::Shadows::Native::ReleaseLight(*const_cast<RE::BSShadowLight*>(light));
+					continue;
+				}
+				keepLight(light, index, true);
+			}
+		} else {
+			struct Candidate
+			{
+				const RE::BSShadowLight* light = nullptr;
+				std::uint32_t order = 0;
+				bool seen = false;    // the game camera sees it
+				float offView = 0.0f;  // radians between the game camera's view direction and the light's sphere
+			};
+			const auto& r = camera->world.rotate.entry;
+			const auto& eye = camera->world.translate;
+			const float forward[3] = { r[0][0], r[1][0], r[2][0] };
+			std::vector<Candidate> candidates;
+			std::uint32_t order = 0;
+			for (const auto& pointer : runtime.activeShadowLights) {
+				const auto* light = pointer.get();
+				const std::uint32_t index = order++;
+				if (!light)
+					continue;
+				auto* shadowLight = const_cast<RE::BSShadowLight*>(light);
+				bool seen = false;
+				if (!Features::Shadows::Native::UpdateLightCamera(*shadowLight, *camera, &seen)) {
+					Features::Shadows::Native::ReleaseLight(*shadowLight);
+					continue;
+				}
+				float offView = 0.0f;
+				if (const auto* niLight = light->light.get(); niLight && !seen) {
+					const auto& p = niLight->world.translate;
+					const float d[3] = { p.x - eye.x, p.y - eye.y, p.z - eye.z };
+					const float distance = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+					const float radius = const_cast<RE::NiLight*>(niLight)->GetLightRuntimeData().radius.x;
+					if (distance > radius && distance > 0.0f) {
+						const float cosine = std::clamp((d[0] * forward[0] + d[1] * forward[1] + d[2] * forward[2]) / distance, -1.0f, 1.0f);
+						offView = std::max(0.0f, std::acos(cosine) - std::asin(radius / distance));
+					}
+				}
+				candidates.push_back({ light, index, seen, offView });
+			}
+			std::ranges::stable_sort(candidates, [](const Candidate& a_left, const Candidate& a_right) {
+				return a_left.seen != a_right.seen ? a_left.seen : a_left.offView < a_right.offView;
+			});
+			static const bool stats = ::Switches::On("CS_DCLF_STATS");
+			for (const auto& candidate : candidates) {
+				auto* shadowLight = const_cast<RE::BSShadowLight*>(candidate.light);
+				if (kept >= LightSelection::kMaxCandidates || !SharesRoomWithCamera(candidate.light)) {
+					if (stats && kept >= LightSelection::kMaxCandidates && shadowLight->GetIsFrustumLight()) {
+						const auto& descriptors = shadowLight->GetRuntimeData().shadowmapDescriptors;
+						if (const auto* lightCamera = descriptors.empty() ? nullptr : descriptors[0].camera.get())
+							frame.missedSpots.push_back({ candidate.light, lightCamera->world, const_cast<RE::NiCamera*>(lightCamera)->GetRuntimeData2().viewFrustum });
+					}
+					Features::Shadows::Native::ReleaseLight(*shadowLight);
+					continue;
+				}
+				keepLight(candidate.light, candidate.order, candidate.seen);
+			}
 		}
 		frame.focusCount = std::min<std::uint32_t>(Global<std::uint32_t>(Engine::Address::kFocusTargetCount), 4u);
 		if (frame.sun && focusFlags[frame.sun])

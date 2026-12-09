@@ -61,10 +61,17 @@ namespace DCLF::ShadowCameras
 	using Corners = std::array<std::array<float, 3>, 5>;
 	/** @brief The eye and far corners of a_camera's view frustum (Corners). */
 	Corners FrustumCorners(const RE::NiCamera& a_camera);
+	/** @brief The same for a view given by its frustum and world transform. */
+	Corners FrustumCorners(const RE::NiFrustum& a_frustum, const RE::NiTransform& a_world);
 	/** @brief Whether a corner is inside all six planes, or an edge between corners crosses into them. Tests all six, whatever the mask. */
 	bool CornersOrEdgesInside(const Corners& a_points, const Planes& a_planes);
 	/** @brief Port of FUN_14150aba0 (AE; SE FUN_14131e000): whether two cameras' view frusta intersect. */
 	bool FrustaIntersect(const RE::NiCamera& a_view, const RE::NiCamera& a_light);
+	/** @brief The same test with the view given by its frustum and world transform (the drawn camera, for example). */
+	bool FrustaIntersect(const RE::NiFrustum& a_viewFrustum, const RE::NiTransform& a_viewWorld, const RE::NiCamera& a_light);
+	/** @brief The same test with both views given by their frustum and world transform. */
+	bool FrustaIntersect(const RE::NiFrustum& a_viewFrustum, const RE::NiTransform& a_viewWorld, const RE::NiFrustum& a_lightFrustum,
+		const RE::NiTransform& a_lightWorld);
 	/** @brief Port of BSMultiBoundSphere's plane test (AE 0x140e20250, SE FUN_140d48cc0) against the active planes. NaN counts as outside. */
 	bool SphereInside(const float (&a_centre)[3], float a_radius, const Planes& a_planes);
 	/**

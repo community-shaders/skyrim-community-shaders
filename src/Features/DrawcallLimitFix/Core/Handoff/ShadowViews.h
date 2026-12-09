@@ -208,6 +208,7 @@ namespace DCLF
 			std::uint32_t drawTarget = ~0u;
 			std::uint32_t drawSlice = 0;
 			bool volumetricCopy = false;
+			bool dropped = false;  // native's render side: its light is not drawn this render, so it is never covered
 		};
 
 		/** @brief Native's game half: its own list. Anywhere else: the render side's. */
@@ -245,6 +246,10 @@ namespace DCLF
 		void AdoptList(const ShadowViews& a_list);
 		/** @brief Render side, after AdoptList, the capacity and the drawable decision: covers the views and publishes their renderers. */
 		void CoverAdopted();
+		/** @brief Native's render side, on a copy of the game half's list: a_light's views are not drawn this render. */
+		void DropLight(const RE::BSShadowLight* a_light);
+		/** @brief Native's render side, on a copy: a_light's views that draw into kSHADOWMAPS slice a_from draw into a_to instead. */
+		void MoveSlice(const RE::BSShadowLight* a_light, std::uint32_t a_from, std::uint32_t a_to);
 		/** @brief Whether this list was adopted from a game half's for the current render (native), not made by the selection here. */
 		bool Adopted() const { return adopted; }
 		/** @brief The list has views DCLF would draw, but not this frame, so the engine draws them. */

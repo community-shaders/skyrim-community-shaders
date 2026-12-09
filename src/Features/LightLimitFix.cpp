@@ -891,9 +891,14 @@ void LightLimitFix::UpdateLights()
 	static std::vector<CapturedLight> readNow;
 	const std::vector<CapturedLight>* sceneLights = nullptr;
 	bool blendLights = false;
+	// The shadow lights this render keeps, when native's render side picked them from the game half's candidates: their channels are
+	// the render's, and a candidate it did not keep has no shadow map.
+	const DCLF::Features::Shadows::Native::LightSet* pickedSet = nullptr;
 	if (const auto& prepared = RenderGraph::Engine::Native::Scene::Current(); prepared.valid && prepared.pointLights) {
 		sceneLights = &prepared.pointLights->lights;
 		blendLights = SyncLightTrack(*prepared.pointLights);
+		if (const auto* set = DCLF::Features::Shadows::Native::RenderSet(); set && set->candidates)
+			pickedSet = set;
 	} else {
 		auto smState = CS_ENGINE_READ(ShaderManagerState, RecordTime, globals::game::smState);
 		ReadLights(smState->shadowSceneNode[0], readNow);
@@ -963,17 +968,24 @@ void LightLimitFix::UpdateLights()
 		if (a_captured.shadowLight) {
 			auto* shadowLight = static_cast<RE::BSShadowLight*>(a_captured.light);
 			light.lightFlags.set(LightFlags::ShadowCaster);
+			uint32_t maskIndex = a_captured.maskIndex;
+			bool shadowMapRendered = a_captured.shadowMapRendered;
+			if (pickedSet) {
+				const auto* kept = pickedSet->Find(shadowLight);
+				maskIndex = kept ? kept->maskIndex : NO_SHADOW_MASK_INDEX;
+				shadowMapRendered = kept && kept->maskIndex < SHADOW_MASK_CHANNEL_COUNT;
+			}
 			if (!IsLocalShadowCacheActive()) {
-				AssignShadowMask(light, a_captured.maskIndex);
+				AssignShadowMask(light, maskIndex);
 			} else if (const auto* caster = FindLocalShadowCaster(shadowLight); caster && caster->slice >= 0 && caster->lastRenderedFrame != 0) {
 				light.localShadowIndex = static_cast<uint32_t>(caster->slice);
 				light.lightFlags.set(LightFlags::LocalShadow);
 				// Shadowless spots were dropped, so they fade in whole; other casters fade in their shadow instead.
 				if (a_captured.frustum)
 					light.fade *= GetLocalShadowFadeIn(*caster, localShadowFrame);
-			} else if (a_captured.shadowMapRendered) {
+			} else if (shadowMapRendered) {
 				// Lights without a cached slice (cache full or not yet copied) fall back to the engine shadow mask.
-				AssignShadowMask(light, a_captured.maskIndex);
+				AssignShadowMask(light, maskIndex);
 			}
 			// Shadowless spots would light their whole radius, so drop them; with the cache, other casters render unshadowed.
 			if (light.lightFlags.none(LightFlags::LocalShadow, LightFlags::Shadow) && (!IsLocalShadowCacheActive() || a_captured.frustum))

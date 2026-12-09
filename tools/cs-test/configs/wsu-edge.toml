@@ -2,8 +2,9 @@
 # person, pitched down 25 degrees. The far spot light that lights the hall's west side is kept while the game's camera faces from
 # about 253 through north to 162 degrees (Skyrim's heading). Each turn starts where that light is culled and turns into its range at
 # 6000 and 15000 counts a second, right then left, with a 120-frame burst. Late look draws the view ahead of the game's camera, so the
-# light enters the drawn view before the game's view test keeps it. With CS_DCLF_STATS the log's "[DCLF] shadow light selection"
-# lines count the renders whose drawn view meets a spot light the selection culled. Compose it with a mode and Camera Latency Fix:
+# light enters the drawn view before the game's camera sees it; each render picks its shadow lights with the drawn camera. With
+# CS_DCLF_STATS the log's "[DCLF] shadow light pick" lines count the renders whose drawn view meets a spot light with no shadow map, and
+# those that kept a light the game camera did not see. Compose it with a mode and Camera Latency Fix:
 # native-vulkan+wsu-edge+camfix.
 extends = ["base"]
 
