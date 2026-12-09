@@ -28,7 +28,8 @@ public:
 
 	/**
 	 * @brief Loads the current land worldspace's DDS if it differs from the cached map.
-	 * Callers use GetLoadGeneration() to detect reloads.
+	 * Callers use GetLoadGeneration() to detect reloads. A failed load is retried once
+	 * per entry into its worldspace.
 	 */
 	void LoadForCurrentWorldspace();
 
@@ -60,6 +61,7 @@ private:
 
 	bool discovered = false;
 	uint32_t loadGeneration = 0;
+	std::string lastWorldspace;  // Land worldspace at the previous load call; empty in interiors.
 	std::unordered_map<std::string, Metadata> heightmaps;
 	Metadata* cachedHeightmap = nullptr;
 	std::unique_ptr<Texture2D> texHeightMap = nullptr;

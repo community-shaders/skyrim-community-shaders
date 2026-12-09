@@ -112,10 +112,15 @@ void TerrainHeightMap::LoadForCurrentWorldspace()
 
 	auto worldspace = Util::GetLandDataWorldspace(tes->GetRuntimeData2().worldSpace);
 
-	if (!worldspace)
+	if (!worldspace) {
+		lastWorldspace.clear();
 		return;
+	}
 
 	std::string worldspace_name = worldspace->GetFormEditorID();
+	const bool enteredWorldspace = worldspace_name != lastWorldspace;
+	lastWorldspace = worldspace_name;
+
 	// Keep the previous world's map cached when no replacement exists.
 	if (!heightmaps.contains(worldspace_name))
 		return;
@@ -129,7 +134,9 @@ void TerrainHeightMap::LoadForCurrentWorldspace()
 	{
 		auto& target_heightmap = heightmaps[worldspace_name];
 
-		// Skip a file that already failed instead of reloading it every frame.
+		// Retry a failed file once per worldspace entry instead of every frame.
+		if (enteredWorldspace)
+			target_heightmap.loadFailed = false;
 		if (target_heightmap.loadFailed)
 			return;
 		target_heightmap.loadFailed = true;
