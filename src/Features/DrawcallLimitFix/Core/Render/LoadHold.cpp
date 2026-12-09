@@ -388,10 +388,13 @@ namespace DCLF::LoadHold
 		bool mapOpen = false;
 		std::uint32_t mapFrames = 0;
 
+		bool mapWorld = false;  // the open map draws the world map (an exterior), not only the local map
+
 		/**
-		 * @brief The map menu opening is a camera cut. The engine registers the map's LOD under TES::lodLandRoot only in its first frames,
-		 * and DCLF's set does not hold it yet, so the frame is held as a re-entry until the map camera's set settles.
-		 * Closing the map is held the same way.
+		 * @brief The world map opening is a camera cut. The engine registers the map's LOD under TES::lodLandRoot only in its first
+		 * frames, and DCLF's set does not hold it yet, so the frame is held as a re-entry until the map camera's set settles. Closing
+		 * the world map is held the same way. In an interior the map shows only the local map, which draws through its own path and
+		 * not through the world's set, so it starts no hold.
 		 */
 		void WatchMapStart()
 		{
@@ -405,12 +408,16 @@ namespace DCLF::LoadHold
 				LogMapCensus(mapFrames, "the map closed");
 				mapFrames = 0;
 				// The world's objects are not in the set culled with the map camera.
-				BeginReentry("the map menu closed (a camera cut back: the world is not in the set culled with the map camera)", Snapshot::Building().get());
+				if (std::exchange(mapWorld, false))
+					BeginReentry("the map menu closed (a camera cut back: the world is not in the set culled with the map camera)", Snapshot::Building().get());
 				return;
 			}
 			mapFrames = 0;
 			PassCapture::Get().SetMapCensus(true);
-			BeginReentry("the map menu opened (a camera cut: the map's LOD is not in the set culled with the world camera)", Snapshot::Building().get());
+			const auto* tes = CS_ENGINE_READ(TES, RecordTime, RE::TES::GetSingleton());
+			mapWorld = tes && !tes->interiorCell;
+			if (mapWorld)
+				BeginReentry("the map menu opened (a camera cut: the map's LOD is not in the set culled with the world camera)", Snapshot::Building().get());
 		}
 
 		void WatchMap()
@@ -602,6 +609,13 @@ namespace DCLF::LoadHold
 		const std::uint32_t scene = Scene::FrameView::Get().SceneStep();
 		const auto& snapshot = Snapshot::Current();
 		const bool sceneSame = scene == 0 || scene == std::exchange(hold.lastScene, scene);
+		// A menu that pauses the game and draws no new scene step stops the world, so what the hold waits for cannot arrive until
+		// the menu closes. The screen shows the menu, which does not draw through DCLF's set.
+		if (sceneSame && scene != 0 && snapshot && snapshot->menus.paused && !withMenu.load(std::memory_order_relaxed)) {
+			Release("the game paused under a menu", false);
+			hold.heldThisFrame = false;
+			return;
+		}
 		if (sceneSame || !snapshot || Snapshot::Render().repeat || snapshot->sub != 0 || snapshot->loadEpoch != hold.loadEpoch) {
 			if (sceneSame)
 				++hold.skippedScene;
