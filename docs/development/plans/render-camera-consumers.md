@@ -214,9 +214,26 @@ without camfix), camfix-pan, dclf-family (native and guest), rain and whiterun-c
 | 2 | P1: view-free programs. The drawn planes in `PortalViewTest` and `PortalModel::Visible`, an omni program walk on the game side, the engine walk unwidened, `GuardAngle` out of the walk | game, render, GPU | 1.5 days |
 | 3 | Capture tool: record exteriors (unbound program, occluders), the walk's time without rooms, and a drawn-eye replay of portal culls | render | 1 day |
 | 4 | P2: graph snapshot, render-thread walk at the drawn eye, shape ports, parity of the render walk against the game walk at the game camera, the pad removed | game, render | 3-4 days |
-| 5 | Site 2: drawn-view feedback for the pre-cull and S7, `LookGuard` removed | render to game | 1 day |
+| 5 | Site 2: drawn-view feedback for the pre-cull and S7, `LookGuard` removed (done, see below) | render to game | 1 day |
 | 6 | Cleanup: delete `GuardAngle`, `ShadowCameras::WidenFrustum`'s callers, the Max Correction tooltip's "the game prepares culling" text; docs | all | 0.5 day |
 | 7 | The remaining table rows (status above) | game, render | 2 days |
+
+**Step 5 status: done** (`feat/rc-actors`). `FrameCamera`'s `TakeDrawn` posts each render's drawn main camera
+(`SideEffects::PostDrawnView`) into an `EventQueue`. The capture drains it, and an actor or animated root is in view when it meets
+the capture's camera or any camera drawn since the last capture. A capture with a cut, teleport or load counts only its own camera,
+and views of snapshots before that break are dropped. With no renders between captures only the capture's camera counts. The drawn
+views were kept, not the no-direction fallback. Lab runs, native Vulkan with Camera Latency Fix (600-update windows during the pans):
+
+| Run | Kept only by a drawn camera, an update | Hidden-rate actors drawn by a render of their update | Of those, nearer than `fAnimInterpFarDist` (800) |
+| --- | --- | --- | --- |
+| Dragonsreach pans (`camfix-pan-interior`) | 0.04-0.05 | 0 | 0 |
+| Whiterun pans and flick (`whiterun-capture-pan`) | 0.08-0.11 | 0.15-0.19 | 0 |
+| Whiterun, the old guard (a probe build) | - | 0.012 | - |
+
+The drawn views keep fewer actors than the guard did (0.07-0.23 and 0.12-1.04). More hidden-rate actors reach the screen for one
+update than with the guard, but every one was beyond the animation's far distance. There the behavior graph already updates at its
+longest interval whether the actor is visible or not, so no rate step shows. The stats line keeps both counts to watch. Camera
+Latency Fix off and guest mode pass (`camfix-pan-interior`, `guest-interior`).
 
 Steps 1 to 3 remove every late-look margin cull measured here. Step 4 removes the remaining eye margin, and with it the orbit's
 culls in third person. Validate each with the two capture pans (first and third person) and a Whiterun exterior pan. Pass: no

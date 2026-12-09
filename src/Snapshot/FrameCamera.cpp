@@ -5,6 +5,7 @@
 #include "Snapshot/PresentationClock.h"
 #include "Snapshot/Presented.h"
 #include "Snapshot/Publication.h"
+#include "Snapshot/SideEffects.h"
 #include "StallProbe.h"
 
 #include "Features/CameraLatencyFix/LateLook.h"
@@ -435,6 +436,7 @@ namespace Snapshot::FrameCamera
 			CameraView turned;
 			if (CameraLatency::LateLook::Correct(*snapshot, historyBreak, a_drawn, turned, hasPivot ? &pivot : nullptr))
 				a_drawn = turned;
+			SideEffects::PostDrawnView(*snapshot, a_drawn);
 			// Look input turns the third-person player with the camera. The drawn camera holds that turn stepped (the newest snapshot's
 			// and late look's), while the body's records blend: the body turns by the difference about the pivot the camera orbits.
 			if (const auto* look = snapshot->Block<CameraLatency::LateLook::LookCamera>();
