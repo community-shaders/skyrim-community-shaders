@@ -242,12 +242,14 @@ public:
 	 * @brief Opt-in flag checked once, when the skip hook's feature list is built: return true to
 	 * have ShouldSkipRenderPass() consulted before every batched render pass draws. Default false
 	 * keeps the per-pass hot path free of the call for features that never drop passes.
+	 * @note Light Limit Fix's RenderPassImmediately detours carry this dispatch, so it runs only
+	 * while Light Limit Fix is loaded; with Light Limit Fix disabled at boot, no pass is dropped.
 	 */
 	virtual bool WantsRenderPassSkipHook() const { return false; }
 
 	/**
 	 * @brief Called on the render thread before a batched render pass draws, for every loaded
-	 * feature that opted in via WantsRenderPassSkipHook().
+	 * feature that opted in via WantsRenderPassSkipHook(), while Light Limit Fix is loaded.
 	 * @param a_pass The render pass about to draw.
 	 * @return True to drop the pass.
 	 */
