@@ -3,7 +3,6 @@
 #include "RenderGraph/Engine/Native/WaterEffects.h"
 
 #include "EngineFixes/WaterReflectionCubemapFix.h"
-#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Features/Reflection/ReflectionFaces.h"
 #include "RenderGraph/Engine/CodeCheck.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
@@ -61,10 +60,11 @@ namespace RenderGraph::Engine::Native::WaterEffects
 		bool installed = false;
 		std::uint64_t sunAndSky = 0;
 
-		// Game thread: the update being captured, and the frustum its water test uses.
+		// Game thread: the update being captured, and the eye and far distance its water test uses.
 		Work* building = nullptr;
-		DCLF::ShadowCameras::Planes planes;
-		bool havePlanes = false;
+		RE::NiPoint3 eye{};
+		float farDistance = 0.0f;
+		bool haveEye = false;
 
 		struct Queue
 		{
@@ -109,16 +109,18 @@ namespace RenderGraph::Engine::Native::WaterEffects
 
 		/**
 		* @brief The water test inside TESWaterSystem::Update (SE 31398, AE 32189), without the engine's cull: a water object is visible
-		* when its shape is not hidden and its bound is inside the snapshot camera's frustum. In an exterior the engine only takes shapes
-		* under a BSMultiBoundNode and tests that node; so does this. The portal, multibound-shape and occluder tests are not repeated
-		* (decision 37's trade): a water object the engine's cull hid now counts as visible, never the reverse.
+		* when its shape is not hidden and its bound is within the snapshot camera's far distance of its eye. There is no view direction
+		* test: the render side draws with its own camera (late look, the presentation blend), and the reflection faces the update
+		* records do not depend on the direction. In an exterior the engine only takes shapes under a BSMultiBoundNode and tests that
+		* node; so does this. The portal, multibound-shape and occluder tests are not repeated (decision 37's trade): a water object the
+		* engine's cull hid now counts as visible, never the reverse.
 		*/
 		struct WaterVisible
 		{
 			static bool thunk([[maybe_unused]] RE::TESWaterSystem* a_system, void* a_object, [[maybe_unused]] void* a_eye, [[maybe_unused]] void* a_culler)
 			{
 				auto* shape = Field<RE::NiAVObject*>(a_object, 0x20);
-				if (!shape || shape->GetFlags().any(RE::NiAVObject::Flag::kHidden) || !havePlanes)
+				if (!shape || shape->GetFlags().any(RE::NiAVObject::Flag::kHidden) || !haveEye)
 					return false;
 				auto* tes = RE::TES::GetSingleton();
 				const RE::NiAVObject* tested = shape;
@@ -129,14 +131,8 @@ namespace RenderGraph::Engine::Native::WaterEffects
 					tested = parent;
 				}
 				const auto& bound = tested->worldBound;
-				for (std::uint32_t p = 0; p < 6; ++p) {
-					if (!((planes.mask >> p) & 1))
-						continue;
-					const auto& plane = planes.plane[p];
-					if (plane[0] * bound.center.x + plane[1] * bound.center.y + plane[2] * bound.center.z - plane[3] < -bound.radius)
-						return false;
-				}
-				return true;
+				const float reach = farDistance + bound.radius;
+				return bound.center.GetSquaredDistance(eye) <= reach * reach;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -540,7 +536,7 @@ namespace RenderGraph::Engine::Native::WaterEffects
 		installed = true;
 		logger::info(
 			"[ORG native] water effects: Main::Draw does not call RenderWaterEffects or SetupSunAndSky's engine function; the capture runs their game "
-			"halves (the water update with its faces recorded, RenderDisplacement ported, a frustum water test) and CS draws the water work");
+			"halves (the water update with its faces recorded, RenderDisplacement ported, an eye-distance water test) and CS draws the water work");
 	}
 
 	bool Owns()
@@ -597,16 +593,11 @@ namespace RenderGraph::Engine::Native::WaterEffects
 			underwaterOff(system);
 			Counts().early.fetch_add(1, std::memory_order_relaxed);
 		} else {
-			// The snapshot camera's frustum for the water test.
+			// The snapshot camera's eye and far distance for the water test.
 			const auto& view = a_snapshot.cameras.Current(Snapshot::ViewId::Main);
-			havePlanes = view.valid;
-			if (havePlanes) {
-				RE::NiTransform world;
-				world.rotate = view.rotation;
-				world.translate = view.position;
-				world.scale = 1.0f;
-				DCLF::ShadowCameras::FrustumPlanes(view.frustum, world, planes);
-			}
+			haveEye = view.valid;
+			eye = view.position;
+			farDistance = view.frustum.fFar;
 			auto* state = reinterpret_cast<std::uint8_t*>(&RE::BSShaderManager::State::GetSingleton());
 			const auto previous = std::exchange(state[0x219], std::uint8_t{ 1 });
 			building = &work;
