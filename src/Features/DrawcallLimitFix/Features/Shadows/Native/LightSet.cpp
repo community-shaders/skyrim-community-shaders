@@ -2,14 +2,14 @@
 // NativeCasters.cpp's, next to the selection.
 
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
-#include "Features/DrawcallLimitFix/Features/Shadows/Native/SunCamera.h"
-#include "Features/DrawcallLimitFix/Features/Shadows/Sun/SunViews.h"
-#include "Snapshot/FrameCamera.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Features/LocalLights/LightSelection.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
+#include "Features/DrawcallLimitFix/Features/Shadows/Native/SunCamera.h"
+#include "Features/DrawcallLimitFix/Features/Shadows/Sun/SunViews.h"
+#include "Snapshot/FrameCamera.h"
 #include "Utils/Switches.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
@@ -373,7 +373,7 @@ namespace DCLF::Features::Shadows::Native
 						const bool met = std::ranges::find(inView, it->light) != inView.end();
 						const bool past = std::ranges::find(pastLimit, it->light) != pastLimit.end();
 						pickNotes.push_back(PickNote(*it, false, !met && !past ? "outside the drawn frustum" : past ? "past the limit" :
-						                                                                                                  "no mask channel or shadow map slice left"));
+																													  "no mask channel or shadow map slice left"));
 					}
 					views->DropLight(it->light);
 					it = a_set.lights.erase(it);

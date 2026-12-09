@@ -439,7 +439,10 @@ namespace DCLF
 				                     (a_native ? Features::Shadows::Native::UpdateLightCamera(*const_cast<RE::BSShadowLight*>(light), *camera) : Visible(*light, *camera, cameraPlanes));
 				const bool shares = visible && SharesRoomWithCamera(light);
 				if (history)
-					noted.push_back({ light, !underLimit ? "past the limit" : !visible ? "not visible" : !shares ? "no room shared" : "kept", visible, shares, slot, index });
+					noted.push_back({ light, !underLimit ? "past the limit" : !visible ? "not visible" :
+																		  !shares      ? "no room shared" :
+																						 "kept",
+						visible, shares, slot, index });
 				if (!shares) {
 					if (a_native)
 						Features::Shadows::Native::ReleaseLight(*const_cast<RE::BSShadowLight*>(light));
@@ -452,7 +455,7 @@ namespace DCLF
 			{
 				const RE::BSShadowLight* light = nullptr;
 				std::uint32_t order = 0;
-				bool seen = false;    // the game camera sees it
+				bool seen = false;     // the game camera sees it
 				float offView = 0.0f;  // radians between the game camera's view direction and the light's sphere
 			};
 			const auto& r = camera->world.rotate.entry;
@@ -495,7 +498,9 @@ namespace DCLF
 				const bool underLimit = kept < LightSelection::kMaxCandidates;
 				const bool shares = underLimit && SharesRoomWithCamera(candidate.light);
 				if (history)
-					noted.push_back({ candidate.light, !underLimit ? "past the candidates' limit" : !shares ? "no room shared" : candidate.seen ? "kept as a candidate (seen)" : "kept as a candidate (unseen)",
+					noted.push_back({ candidate.light, !underLimit ? "past the candidates' limit" : !shares    ? "no room shared" :
+																								candidate.seen ? "kept as a candidate (seen)" :
+																												 "kept as a candidate (unseen)",
 						underLimit, shares, slot, candidate.order });
 				if (!shares) {
 					if (stats && kept >= LightSelection::kMaxCandidates && shadowLight->GetIsFrustumLight()) {
