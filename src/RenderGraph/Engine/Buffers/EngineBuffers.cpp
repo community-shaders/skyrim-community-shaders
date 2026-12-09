@@ -10,6 +10,7 @@
 #include <rhi_interop_vulkan.h>
 
 #include "RenderGraph/BufferRefs.h"
+#include <Render/FrameArena.h>
 
 #include "RenderGraph/Engine/Buffers/BufferBacking.h"
 #include "RenderGraph/Engine/Tripwire/ForeignDraws.h"
@@ -55,18 +56,12 @@ namespace RenderGraph::Engine::Buffers
 			}
 
 			/**
-			* @brief The ring's memory: device-local memory the CPU writes (D3D12's GPU upload heap, or resizable BAR) where the device
-			* has it, else upload memory, where D3D11 drivers keep dynamic buffers too.
+			* @brief The ring's memory: ORG's choice for buffers the host writes every frame (video memory with resizable BAR, else
+			* upload memory, where D3D11 drivers keep dynamic buffers too).
 			*/
-			rhi::HeapType RingHeap(org::GraphHost& a_host)
+			rhi::HeapType RingHeap(org::GraphHost&)
 			{
-				static const rhi::HeapType heap = [&] {
-					ResourceAllocationFeatureInfo allocation{};
-					const bool deviceLocal = a_host.Device().QueryFeatureInfo(&allocation.header) == rhi::Result::Ok && allocation.gpuUploadHeapSupported;
-					logger::info("[ORG] engine buffers: the dynamic ring is in {} memory", deviceLocal ? "device-local host-visible" : "upload");
-					return deviceLocal ? rhi::HeapType::GPUUpload : rhi::HeapType::Upload;
-				}();
-				return heap;
+				return org::FrameArena::DeviceUploadHeap();
 			}
 		}
 
