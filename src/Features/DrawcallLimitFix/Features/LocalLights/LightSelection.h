@@ -92,6 +92,8 @@ namespace DCLF
 		bool SharesRoomWithCamera(const RE::BSShadowLight* a_light);
 		void Select(bool a_native = false);
 		static void TellKeptLights(const Frame& a_frame);
+		/** @brief The light rooms probe (CS_DCLF_PORTAL_DUMP): the engine's light rooms against DCLF's walk, logged periodically. */
+		void ProbeLightRooms(bool a_native);
 
 		Frame frame;
 		// A light not walked this frame keeps its last entry.

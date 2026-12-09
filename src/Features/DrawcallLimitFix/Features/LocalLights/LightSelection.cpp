@@ -10,7 +10,9 @@
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Features/DrawcallLimitFix/Features/Portals/PortalShapes.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalViews.h"
+#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 
@@ -62,6 +64,132 @@ namespace DCLF
 			const auto* graph = Global<const std::byte*>(Engine::Address::kWorldSceneGraph);
 			return graph ? At<const RE::NiCamera*>(graph, 0x128) : nullptr;
 		}
+
+		/** @brief A room's index in the graph's room list, or -1. */
+		std::int32_t RoomIndexIn(const void* a_graph, const void* a_room)
+		{
+			const auto* rooms = At<const void* const*>(a_graph, PortalShapes::kGraphRooms);
+			const std::uint32_t count = rooms ? At<std::uint32_t>(a_graph, PortalShapes::kGraphRoomCount) : 0;
+			for (std::uint32_t i = 0; i < count; ++i)
+				if (rooms[i] == a_room)
+					return static_cast<std::int32_t>(i);
+			return -1;
+		}
+
+		std::string RoomSetText(std::vector<std::int32_t> a_indices)
+		{
+			std::ranges::sort(a_indices);
+			std::string out;
+			for (const auto index : a_indices)
+				out += fmt::format("{}{}", out.empty() ? "" : ",", index);
+			return out.empty() ? std::string("-") : out;
+		}
+
+		// BSMultiBoundRoom::QPointWithin, vfunc 0x3F.
+		using QPointWithinFn = bool (*)(const void*, const RE::NiPoint3*);
+
+		/** @brief The light rooms probe's memory: when each light was first seen, and the graph then. */
+		struct LightRoomsProbe
+		{
+			struct Seen
+			{
+				std::uint32_t selection = 0;
+				std::uint32_t graphRooms = 0;
+				std::uint32_t engineRooms = 0;
+			};
+			std::unordered_map<const void*, Seen> seen;
+			std::uint32_t selections = 0;
+		};
+	}
+
+	void LightSelection::ProbeLightRooms(bool a_native)
+	{
+		// CS_DCLF_PORTAL_DUMP set: at the 30th selection in a graph with rooms and every 300th, each strict or shadow light's rooms as
+		// the engine last placed it (BSLight +0xD8, which Light Limit Fix's room flags read), the rooms holding its position and, for a
+		// walked shadow light, DCLF's walk. The engine places a kept shadow light again every frame in CalculateActiveShadowCasterLights
+		// (UpdateLight, AE 0x1414cc7c9); native's selection does not.
+		static const bool on = [] {
+			const auto& value = RegisteredSwitchValue("CS_DCLF_PORTAL_DUMP");
+			return !value.empty() && value != "0";
+		}();
+		if (!on)
+			return;
+		static LightRoomsProbe probe;
+		auto* node = SceneNode();
+		const void* graph = node ? At<const void*>(node, PortalShapes::kSceneNodeGraph) : nullptr;
+		const std::uint32_t graphRooms = graph ? At<std::uint32_t>(graph, PortalShapes::kGraphRoomCount) : 0;
+		if (!graphRooms) {
+			probe.seen.clear();
+			probe.selections = 0;
+			return;
+		}
+		++probe.selections;
+		auto& runtime = node->GetRuntimeData();
+		const auto first = [&](const RE::BSLight* a_light) {
+			if (const auto [it, added] = probe.seen.try_emplace(a_light); added)
+				it->second = { probe.selections, graphRooms, a_light->rooms.size() };
+		};
+		for (const auto& pointer : runtime.activeShadowLights)
+			if (pointer)
+				first(pointer.get());
+		for (const auto& pointer : runtime.activeLights)
+			if (pointer)
+				first(pointer.get());
+		if (probe.selections != 30 && probe.selections % 300 != 0)
+			return;
+		const auto* rooms = At<const void* const*>(graph, PortalShapes::kGraphRooms);
+		std::uint32_t lines = 0, differs = 0;
+		const auto describe = [&](const RE::BSLight* a_light, bool a_shadow) {
+			auto* niLight = a_light->light.get();
+			if (!niLight || (!a_shadow && !a_light->portalStrict))
+				return;
+			const auto at = niLight->world.translate;
+			std::vector<std::int32_t> engine, holding, walked;
+			for (const auto* room : a_light->rooms)
+				engine.push_back(RoomIndexIn(graph, room));
+			for (std::uint32_t i = 0; i < graphRooms; ++i)
+				if (rooms[i] && (*reinterpret_cast<QPointWithinFn const* const*>(rooms[i]))[0x3F](rooms[i], &at))
+					holding.push_back(static_cast<std::int32_t>(i));
+			std::string walk = "not a shadow light";
+			bool differ = false;
+			if (a_shadow) {
+				const auto* shadow = static_cast<const RE::BSShadowLight*>(a_light);
+				const auto it = lightRooms.find(shadow);
+				if (it == lightRooms.end() || (it->second.walk != PortalViews::kLightWalked && it->second.walk != PortalViews::kLightBounds)) {
+					walk = it == lightRooms.end() ? std::string("never walked") : fmt::format("walk kind {}", it->second.walk);
+				} else {
+					for (const void* room : it->second.rooms)
+						walked.push_back(RoomIndexIn(graph, room));
+					auto sortedEngine = engine, sortedWalk = walked;
+					std::ranges::sort(sortedEngine);
+					std::ranges::sort(sortedWalk);
+					differ = sortedEngine != sortedWalk;
+					const auto verdict = roomVerdicts.find(shadow);
+					walk = fmt::format("DCLF walk {} unbound {} shares {}", RoomSetText(walked), it->second.visibleUnbound,
+						verdict == roomVerdicts.end() ? "?" : verdict->second ? "yes" : "no");
+				}
+				differ = differ || engine.empty();
+			} else if (!holding.empty() && std::ranges::none_of(holding, [&](std::int32_t a_room) { return std::ranges::find(engine, a_room) != engine.end(); })) {
+				differ = true;
+			}
+			differs += differ ? 1 : 0;
+			const auto seen = probe.seen[a_light];
+			const char* name = niLight->name.c_str();
+			const auto& data = niLight->GetLightRuntimeData();
+			logger::info("[DCLF] light rooms {}: {} {} '{}' at ({:.0f} {:.0f} {:.0f}) r {:.0f} strict {} fade {:.2f}: engine rooms {} portals {} graph {}; "
+						 "holding {}; {}; first seen at selection {} with {} graph rooms, {} engine rooms{}",
+				probe.selections, a_shadow ? "shadow" : "plain", fmt::ptr(a_light), name ? name : "", at.x, at.y, at.z, data.radius.x, a_light->portalStrict,
+				data.fade, RoomSetText(engine), a_light->portals.size(), a_light->portalGraph == graph ? "this" : "other", RoomSetText(holding), walk,
+				seen.selection, seen.graphRooms, seen.engineRooms, differ ? " <- DIFFERS" : "");
+			++lines;
+		};
+		for (const auto& pointer : runtime.activeShadowLights)
+			if (pointer)
+				describe(pointer.get(), true);
+		for (const auto& pointer : runtime.activeLights)
+			if (pointer)
+				describe(pointer.get(), false);
+		logger::info("[DCLF] light rooms {}: {} lights, {} differ; graph {} rooms; native {}", probe.selections, lines, differs, graphRooms, a_native);
 	}
 
 	LightSelection& LightSelection::Get()
@@ -251,6 +379,7 @@ namespace DCLF
 		// The board holds spans into frame, valid until the next Select.
 		ShadowViews::LightSlots().Publish(frame.sceneFrame, frame.slots, frame.focusHosts, frame.focusCount);
 		TellKeptLights(frame);
+		ProbeLightRooms(a_native);
 	}
 
 	void LightSelection::TellKeptLights(const Frame& a_frame)
