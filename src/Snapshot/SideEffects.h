@@ -20,6 +20,8 @@
 * - S6: the actor pre-cull (kNotVisible, Actor+0x27C) is decided by a CPU frustum test here; the engine's culler is skipped.
 * - S7: kAccumulated for the animated references' roots DCLF has no verdict for, from a CPU frustum test, written at the group's
 *   end so the next update's animation jobs read it, after the group's fade seeds.
+* - S6 and S7 test the capture's main camera and every main camera the render side drew since the last capture (PostDrawnView).
+*   The engine's culler decides the next update's animation from the camera it drew, so this keeps its one-update lag.
 * - S8: the fade step the main camera's cull gave those roots in view (BSFadeNode::OnVisible's fade part), once per update.
 * - The main camera's list culls (DrawWorld_BuildSceneLists, the list accumulation jobs, FirstPersonCulling, the list clears)
 *   are not run: S7, S8 and DCLF produce what game code read of them.
@@ -46,6 +48,13 @@ namespace Snapshot::SideEffects
 	* needs the capture's main camera (the actor pre-cull and the animated roots' verdicts). Every main iteration captures. Native only.
 	*/
 	void AfterCapture(const FrameSnapshot& a_snapshot);
+
+	/**
+	* @brief Render thread, once a render frame: the main camera the frame draws (FrameCamera::View()) and the snapshot it draws. The
+	* next capture counts what this view shows as in view for the actor pre-cull and the animated roots' verdicts. Native only, a no-op
+	* otherwise.
+	*/
+	void PostDrawnView(const FrameSnapshot& a_snapshot, const CameraView& a_view);
 
 	/**
 	* @brief Main thread, at the update's frame-job wait, first of its callbacks: the post-render list's Sky, Shared particles and

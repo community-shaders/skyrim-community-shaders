@@ -2,7 +2,6 @@
 
 #include "Simulation/Lane.h"
 
-#include "Features/CameraLatencyFix/LateLook.h"
 #include "Features/SubsurfaceScattering.h"
 #include "Globals.h"
 #include "Snapshot/CopyGroup.h"
@@ -23,6 +22,7 @@
 #include "Features/DrawcallLimitFix/Features/Fades/FadesAddresses.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/WorldPass.h"
+#include "RenderGraph/Async/EventQueue.h"
 #include "RenderGraph/Fatal.h"
 #include "RenderGraph/Engine/CodeCheck.h"
 #include "Utils/Runtime.h"
@@ -37,7 +37,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
-#include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
@@ -75,11 +74,14 @@ namespace Snapshot::SideEffects
 			// Where the pre-cull's spheres came from: the actor family's published records, the live root bound, or the actor's last
 			// sphere because the live bound read zero (the lane was rebuilding it).
 			std::uint64_t actorsPublished = 0, actorsLive = 0, actorsHeld = 0;
-			// The hidden rate's audit: actors whose animation in this update ran at the hidden rate, those of them in this capture's
-			// view, and actors in view only through late look's guard angle.
-			std::uint64_t actorsSlow = 0, actorsSlowInView = 0, actorsGuardKept = 0;
-			double guardSum = 0.0;  // radians
-			std::uint64_t animatedRoots = 0, animatedByDclf = 0, animatedInView = 0;
+			// The hidden rate's audit: actors whose animation in this update ran at the hidden rate, those of them in view at this
+			// capture, and actors in view only through a camera drawn since the last capture.
+			std::uint64_t actorsSlow = 0, actorsSlowInView = 0, actorsDrawnOnly = 0;
+			// Actors whose hidden-rate update a render then drew: in a drawn camera of the snapshot that update made.
+			std::uint64_t actorsSlowDrawn = 0;
+			// The drawn cameras the captures counted, and those dropped as older than a history break.
+			std::uint64_t drawnViews = 0, drawnDropped = 0;
+			std::uint64_t animatedRoots = 0, animatedByDclf = 0, animatedInView = 0, animatedDrawnOnly = 0;
 		};
 		Stats stats;  // game thread
 		// The copy group's end, on whichever thread ends it. The game thread's reports take them.
@@ -291,71 +293,79 @@ namespace Snapshot::SideEffects
 			logger::info("[Snapshot] fade enable flags back on at update {} (counted on the game thread)", stats.updates);
 		}
 
-		// Late look's turn of a drawn view is input that came after the capture: about the view's turn over the last update, a few
-		// times over (the snapshot's yaw is through the previous update's poll). The presentation blend draws the game-driven heading and
-		// elevation up to one update's turn behind. The pre-cull widens by that on every side, capped by the guard. The turn is the view
-		// direction's angle, so pitch counts as well as yaw.
-		constexpr float kTurnScale = 3.0f;
-		constexpr float kDegrees = 180.0f / std::numbers::pi_v<float>;
-		constexpr float kTurnMargin = 0.5f / kDegrees;  // half a degree
-
-		// Game thread: the widening this capture's pre-cull uses, and the last capture's view direction.
-		float g_captureGuard = 0.0f;
-		RE::NiPoint3 g_lastForward{};
-		bool g_haveForward = false;
-
-		/**
-		* @brief This capture's widening for late look: the view's turn since the last capture, scaled, at most late look's guard angle.
-		* The full guard when the last capture had no world view. 0 without late look.
-		*/
-		float LookGuard(const FrameSnapshot& a_snapshot)
+		/** @brief A camera's six planes, packed for the SIMD sphere cull. */
+		struct PackedPlanes
 		{
-			const auto& view = a_snapshot.cameras.Current(ViewId::Main);
-			const float guard = CameraLatency::LateLook::GuardAngle();
-			if (a_snapshot.kind != FrameKind::World || !view.valid) {
-				g_haveForward = false;
-				return guard;
-			}
-			// The view direction is the rotation's first column.
-			const RE::NiPoint3 forward{ view.rotation.entry[0][0], view.rotation.entry[1][0], view.rotation.entry[2][0] };
-			const bool had = std::exchange(g_haveForward, true);
-			const auto last = std::exchange(g_lastForward, forward);
-			if (guard <= 0.0f || !had)
-				return guard;
-			const float dot = std::clamp(forward.x * last.x + forward.y * last.y + forward.z * last.z, -1.0f, 1.0f);
-			return std::min(guard, kTurnScale * std::acos(dot) + kTurnMargin);
-		}
+			float plane[6][4]{};
+			std::uint32_t count = 0;
+		};
 
-		/**
-		* @brief The six planes of the snapshot's main camera, packed for the SIMD sphere cull. False without a valid world view. Camera
-		* Latency Fix's late look turns the drawn view after the capture, so the frustum is wider by this capture's LookGuard, as the
-		* portal walk's is by the guard angle: an actor or animated root a turned view shows is not left at the hidden rate.
-		*/
-		bool MainPlanes(const FrameSnapshot& a_snapshot, float (&a_active)[6][4], std::uint32_t& a_count, bool a_guard = true)
+		void PackPlanes(const CameraView& a_view, PackedPlanes& a_out)
 		{
-			const auto& view = a_snapshot.cameras.Current(ViewId::Main);
-			a_count = 0;
-			if (a_snapshot.kind != FrameKind::World || !view.valid)
-				return false;
 			RE::NiTransform world;
-			world.rotate = view.rotation;
-			world.translate = view.position;
+			world.rotate = a_view.rotation;
+			world.translate = a_view.position;
 			world.scale = 1.0f;
-			auto frustum = view.frustum;
-			if (const float guard = a_guard ? g_captureGuard : 0.0f; guard > 0.0f && !frustum.bOrtho) {
-				DCLF::ShadowCameras::WidenFrustum(frustum, guard);
-			}
 			DCLF::ShadowCameras::Planes planes;
-			DCLF::ShadowCameras::FrustumPlanes(frustum, world, planes);
+			DCLF::ShadowCameras::FrustumPlanes(a_view.frustum, world, planes);
+			a_out.count = 0;
 			for (std::uint32_t p = 0; p < 6; ++p)
 				if ((planes.mask >> p) & 1)
-					std::memcpy(a_active[a_count++], planes.plane[p].data(), sizeof(a_active[0]));
+					std::memcpy(a_out.plane[a_out.count++], planes.plane[p].data(), sizeof(a_out.plane[0]));
+		}
+
+		/** @brief A main camera a render frame drew, and the snapshot it drew. */
+		struct DrawnView
+		{
+			std::uint64_t snapshot = 0;
+			PackedPlanes planes;
+		};
+		// Render thread to game thread: each render frame's drawn main camera. The capture drains it.
+		RenderGraph::Frame::EventQueue<DrawnView, 64> drawnViews;
+
+		// Game thread: the last capture that broke the camera's history (a cut, a teleport or a load), and the drawn views this
+		// capture counts.
+		std::uint64_t g_breakSnapshot = 0;
+		std::vector<DrawnView> g_drawn;
+
+		/**
+		* @brief Takes the views drawn since the last capture. A view of a snapshot before the last history break shows another place,
+		* so it is dropped, and a capture that breaks the history counts only its own camera. Views equal to the last one taken (a
+		* repeat render without late look's turn) are counted once.
+		*/
+		void TakeDrawnViews(const FrameSnapshot& a_snapshot)
+		{
+			const auto& events = a_snapshot.events;
+			if (events.Has(Event::CameraCut) || events.Has(Event::Teleport) || events.Has(Event::LoadStarted) || events.Has(Event::FirstAfterLoad))
+				g_breakSnapshot = a_snapshot.id;
+			g_drawn.clear();
+			drawnViews.Drain([&](DrawnView&& a_view) {
+				if (a_view.snapshot < g_breakSnapshot) {
+					++stats.drawnDropped;
+					return;
+				}
+				if (!g_drawn.empty() && g_drawn.back().snapshot == a_view.snapshot &&
+					std::memcmp(&g_drawn.back().planes, &a_view.planes, sizeof(PackedPlanes)) == 0)
+					return;
+				g_drawn.push_back(a_view);
+			});
+			stats.drawnViews += g_drawn.size();
+		}
+
+		/** @brief The planes of the snapshot's main camera. False without a valid world view. */
+		bool MainPlanes(const FrameSnapshot& a_snapshot, PackedPlanes& a_out)
+		{
+			const auto& view = a_snapshot.cameras.Current(ViewId::Main);
+			a_out.count = 0;
+			if (a_snapshot.kind != FrameKind::World || !view.valid)
+				return false;
+			PackPlanes(view, a_out);
 			return true;
 		}
 
 		/** @brief The SIMD sphere cull (org::cpu) of the spheres against the packed planes. */
 		void CullSpheres(const std::vector<float>& a_x, const std::vector<float>& a_y, const std::vector<float>& a_z, const std::vector<float>& a_r,
-			const float (&a_planes)[6][4], std::uint32_t a_planeCount, std::vector<std::uint8_t>& a_pass)
+			const PackedPlanes& a_planes, std::vector<std::uint8_t>& a_pass)
 		{
 			const auto count = static_cast<std::uint32_t>(a_x.size());
 			a_pass.assign(count, 0);
@@ -364,9 +374,29 @@ namespace Snapshot::SideEffects
 			const org::cpu::Spheres spheres{ a_x.data(), a_y.data(), a_z.data(), a_r.data() };
 			static const auto wide = org::cpu::WideFrustum(org::cpu::Supported());
 			if (wide)
-				wide(spheres, count, a_planes, a_planeCount, nullptr, a_pass.data());
+				wide(spheres, count, a_planes.plane, a_planes.count, nullptr, a_pass.data());
 			else
-				org::cpu::FrustumSse(spheres, count, a_planes, a_planeCount, a_pass.data());
+				org::cpu::FrustumSse(spheres, count, a_planes.plane, a_planes.count, a_pass.data());
+		}
+
+		/**
+		* @brief In view: the sphere meets the capture's main camera or a camera drawn since the last capture (g_drawn). a_drawnOnly
+		* marks the spheres only a drawn camera holds.
+		*/
+		void CullInView(const std::vector<float>& a_x, const std::vector<float>& a_y, const std::vector<float>& a_z, const std::vector<float>& a_r,
+			const PackedPlanes& a_main, std::vector<std::uint8_t>& a_pass, std::vector<std::uint8_t>& a_drawnOnly)
+		{
+			CullSpheres(a_x, a_y, a_z, a_r, a_main, a_pass);
+			a_drawnOnly.assign(a_pass.size(), 0);
+			static std::vector<std::uint8_t> drawn;
+			for (const auto& view : g_drawn) {
+				CullSpheres(a_x, a_y, a_z, a_r, view.planes, drawn);
+				for (std::size_t i = 0; i < a_pass.size(); ++i)
+					if (!a_pass[i] && drawn[i]) {
+						a_pass[i] = 1;
+						a_drawnOnly[i] = 1;
+					}
+			}
 		}
 
 		/**
@@ -419,6 +449,33 @@ namespace Snapshot::SideEffects
 			return { bound.center.x, bound.center.y, bound.center.z, bound.radius };
 		}
 
+		/** @brief The spheres of the actors whose animation ran at the hidden rate in the update of snapshot `snapshot`. Game thread. */
+		struct SlowActors
+		{
+			std::uint64_t snapshot = 0;
+			std::vector<float> x, y, z, r;
+		};
+		SlowActors g_slow;
+
+		/**
+		* @brief The audit of a visible hidden-rate step: the last capture's hidden-rate actors that a render of that capture's snapshot
+		* drew, so their slower animation was on screen.
+		*/
+		void CountSlowDrawn()
+		{
+			static std::vector<std::uint8_t> pass, any;
+			any.assign(g_slow.x.size(), 0);
+			for (const auto& view : g_drawn) {
+				if (view.snapshot != g_slow.snapshot)
+					continue;
+				CullSpheres(g_slow.x, g_slow.y, g_slow.z, g_slow.r, view.planes, pass);
+				for (std::size_t i = 0; i < any.size(); ++i)
+					any[i] |= pass[i];
+			}
+			for (const auto hit : any)
+				stats.actorsSlowDrawn += hit;
+		}
+
 		/**
 		* @brief S6 (decision 12). HighActorCuller::Operate (AE 40335, SE 39262) for every high actor, with the main camera's frustum
 		* tested by the SIMD sphere cull: BSFadeNodeCuller::Process1's six planes on the root's world bound, then the fade threshold.
@@ -429,10 +486,9 @@ namespace Snapshot::SideEffects
 			// bPreCullActors:General gates the engine's culler.
 			static REL::Relocation<bool*> preCull{ REL::RelocationID(508891, 380927) };
 			auto* lists = RE::ProcessLists::GetSingleton();
-			float active[6][4]{};
-			std::uint32_t planeCount = 0;
+			PackedPlanes active;
 			// Main::Draw runs the culler only when it draws the world.
-			if (!*preCull || !lists || !MainPlanes(a_snapshot, active, planeCount) || !SetCullerFrustum())
+			if (!*preCull || !lists || !MainPlanes(a_snapshot, active) || !SetCullerFrustum())
 				return;
 
 			struct Entry
@@ -472,14 +528,11 @@ namespace Snapshot::SideEffects
 				r.push_back(sphere[3]);
 			}
 			std::swap(lastSphere, nextSphere);
-			CullSpheres(x, y, z, r, active, planeCount, pass);
-			// The same test without late look's guard, for the audit's count of actors only the guard keeps in view.
-			static std::vector<std::uint8_t> unguarded;
-			float tight[6][4]{};
-			std::uint32_t tightCount = 0;
-			const bool guarded = g_captureGuard > 0.0f && MainPlanes(a_snapshot, tight, tightCount, false);
-			if (guarded)
-				CullSpheres(x, y, z, r, tight, tightCount, unguarded);
+			CountSlowDrawn();
+			static std::vector<std::uint8_t> drawnOnly;
+			CullInView(x, y, z, r, active, pass, drawnOnly);
+			static std::vector<std::uint32_t> slow;
+			slow.clear();
 			const std::uint32_t counter = FrameCounter();
 			const std::size_t bitsOffset = REL::Relocate(0x274, 0x27C);
 			std::uint32_t lane = 0;
@@ -490,7 +543,7 @@ namespace Snapshot::SideEffects
 					AtomicFlags(entry.root, kFlagNotVisible, 0);
 					++stats.actorsNoFadeNode;
 				} else if (entry.fade) {
-					const bool guardOnly = guarded && pass[lane] != 0 && unguarded[lane] == 0;
+					const bool byDrawn = drawnOnly[lane] != 0;
 					const bool inView = pass[lane++] != 0;
 					// What this update's animation job read (Actor::ModifyAnimationUpdateData): the last capture's kNotVisible, and the
 					// skin property's stamp from Main::Update's entry (ActorRate.cpp) against the counter, which moves at the group's end.
@@ -500,11 +553,12 @@ namespace Snapshot::SideEffects
 						auto* property = middleHigh ? *reinterpret_cast<std::byte* const*>(reinterpret_cast<const std::byte*>(middleHigh) + kMiddleHighSkinProperty) : nullptr;
 						const bool stamped = property && std::atomic_ref<std::uint32_t>(*reinterpret_cast<std::uint32_t*>(property + kPropertyStamp)).load(std::memory_order_relaxed) == counter;
 						if (!stamped) {
+							slow.push_back(lane - 1);
 							++stats.actorsSlow;
 							stats.actorsSlowInView += inView ? 1 : 0;
 						}
 					}
-					stats.actorsGuardKept += guardOnly ? 1 : 0;
+					stats.actorsDrawnOnly += byDrawn ? 1 : 0;
 					AtomicFlags(entry.fade, kFlagPreprocessed | (inView ? 0u : kFlagNotVisible), inView ? kFlagNotVisible : 0u);
 					const float currentFade = *reinterpret_cast<const float*>(reinterpret_cast<const std::byte*>(entry.fade) + kCurrentFade);
 					bits = kActorVisible | (currentFade >= kFadedIn ? kActorFadedIn : 0u);
@@ -516,6 +570,17 @@ namespace Snapshot::SideEffects
 				}
 				std::atomic_ref<std::uint32_t> word(*reinterpret_cast<std::uint32_t*>(reinterpret_cast<std::byte*>(entry.actor) + bitsOffset));
 				word.store((word.load(std::memory_order_relaxed) & ~0xFu) | bits, std::memory_order_relaxed);
+			}
+			g_slow.snapshot = a_snapshot.id;
+			g_slow.x.clear();
+			g_slow.y.clear();
+			g_slow.z.clear();
+			g_slow.r.clear();
+			for (const auto i : slow) {
+				g_slow.x.push_back(x[i]);
+				g_slow.y.push_back(y[i]);
+				g_slow.z.push_back(z[i]);
+				g_slow.r.push_back(r[i]);
 			}
 		}
 
@@ -623,10 +688,9 @@ namespace Snapshot::SideEffects
 		void DecideAnimatedVisibility(const FrameSnapshot& a_snapshot)
 		{
 			animatedVerdicts.clear();
-			float planes[6][4]{};
-			std::uint32_t planeCount = 0;
+			PackedPlanes planes;
 			auto* tes = RE::TES::GetSingleton();
-			if (!tes || !MainPlanes(a_snapshot, planes, planeCount))
+			if (!tes || !MainPlanes(a_snapshot, planes))
 				return;
 			static std::vector<RE::NiPointer<RE::NiAVObject>> roots;
 			static std::vector<float> x, y, z, r;
@@ -658,11 +722,13 @@ namespace Snapshot::SideEffects
 					r.push_back(root->worldBound.radius);
 				}
 			});
-			CullSpheres(x, y, z, r, planes, planeCount, pass);
+			static std::vector<std::uint8_t> drawnOnly;
+			CullInView(x, y, z, r, planes, pass, drawnOnly);
 			animatedVerdicts.reserve(roots.size());
 			for (std::size_t i = 0; i < roots.size(); ++i) {
 				const bool visible = pass[i] != 0;
 				stats.animatedInView += visible ? 1 : 0;
+				stats.animatedDrawnOnly += drawnOnly[i];
 				// A root DCLF lists is DCLF's to fade even before its first visibility verdict.
 				const std::uint32_t plan = roots[i]->AsFadeNode() && !DCLF::Features::Fades::FadeWrittenByDclf(roots[i].get()) ?
 				                               DCLF::FadeState::PlanOf(*roots[i]) :
@@ -857,13 +923,15 @@ namespace Snapshot::SideEffects
 			WriteCsEngineState(a_iteration.gameDelta);
 		}
 
-		/** @brief Once per capture, after EveryIteration: the actor pre-cull and the animated roots' verdicts, from the capture's main camera. */
+		/**
+		* @brief Once per capture, after EveryIteration: the actor pre-cull and the animated roots' verdicts, from the capture's main camera
+		* and the main cameras drawn since the last capture.
+		*/
 		void EveryCapture(const FrameSnapshot& a_snapshot)
 		{
 			if (!installed)
 				return;
-			g_captureGuard = LookGuard(a_snapshot);
-			stats.guardSum += g_captureGuard;
+			TakeDrawnViews(a_snapshot);
 			DecideActorPreCull(a_snapshot);
 			DecideAnimatedVisibility(a_snapshot);
 		}
@@ -873,6 +941,15 @@ namespace Snapshot::SideEffects
 	{
 		EveryIteration({ .world = a_snapshot.kind == FrameKind::World, .gameDelta = a_snapshot.gameDelta });
 		EveryCapture(a_snapshot);
+	}
+
+	void PostDrawnView(const FrameSnapshot& a_snapshot, const CameraView& a_view)
+	{
+		if (!installed || a_snapshot.kind != FrameKind::World || !a_view.valid)
+			return;
+		DrawnView drawn{ .snapshot = a_snapshot.id };
+		PackPlanes(a_view, drawn.planes);
+		drawnViews.Push(drawn);
 	}
 
 	void AtFrameJobsJoined()
@@ -943,10 +1020,15 @@ namespace Snapshot::SideEffects
 				   s.decalsStuck, s.fadeEnables, double(s.actors) * perUpdate, double(s.actorsInView) * perUpdate, double(s.actorsHidden) * perUpdate,
 				   double(s.actorsFadedIn) * perUpdate, double(s.actorsNoFadeNode) * perUpdate, double(s.actorsPublished) * perUpdate,
 				   double(s.actorsLive) * perUpdate, double(s.actorsHeld) * perUpdate) +
-		       fmt::format("; hidden rate {:.1f} actors an update ({:.2f} of them in this capture's view), {:.2f} in view only by late look's guard (mean {:.2f} deg)",
-				   double(s.actorsSlow) * perUpdate, double(s.actorsSlowInView) * perUpdate, double(s.actorsGuardKept) * perUpdate, s.guardSum * perUpdate * kDegrees) +
-		       fmt::format("; animated roots {:.1f} an update ({:.1f} DCLF's, {:.1f} of the rest in view)",
-				   double(s.animatedRoots) * perUpdate, double(s.animatedByDclf) * perUpdate, double(s.animatedInView) * perUpdate) +
+		       fmt::format("; hidden rate {:.1f} actors an update ({:.2f} of them in view at the capture, {:.3f} drawn by a render of their update), "
+						   "{:.2f} in view only by a drawn camera "
+						   "({:.2f} drawn cameras a capture, {} dropped by a history break)",
+				   double(s.actorsSlow) * perUpdate, double(s.actorsSlowInView) * perUpdate, double(s.actorsSlowDrawn) * perUpdate,
+				   double(s.actorsDrawnOnly) * perUpdate,
+				   double(s.drawnViews) * perUpdate, s.drawnDropped) +
+		       fmt::format("; animated roots {:.1f} an update ({:.1f} DCLF's, {:.1f} of the rest in view, {:.2f} only by a drawn camera)",
+				   double(s.animatedRoots) * perUpdate, double(s.animatedByDclf) * perUpdate, double(s.animatedInView) * perUpdate,
+				   double(s.animatedDrawnOnly) * perUpdate) +
 		       fmt::format("; {:.1f} of their fades stepped (S8)", double(fadesStepped) * perUpdate) +
 		       fmt::format("; post-render jobs on the main thread: sky {}, shared particles {}, grass {} (at most {} for one job at one frame-job wait)",
 				   std::exchange(postRender.ran[kSkyJob], 0), std::exchange(postRender.ran[kSharedParticlesJob], 0), std::exchange(postRender.ran[kGrassJob], 0),
