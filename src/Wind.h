@@ -3,8 +3,8 @@
 /**
  * @brief Shared wind state, one value set per frame, for every feature that needs wind.
  *
- * Core service, not a toggleable feature. It reads the weather's wind and publishes it in SharedDataCB
- * (see Common/Wind.hlsli for the shader side) and through Wind::Get() for C++ callers.
+ * Core service, not a toggleable feature. It reads the weather's wind and publishes it through Wind::Get()
+ * for C++ callers. Shaders get it from the features that use it, in their own constant buffers.
  *
  * Direction convention: Sky::windAngle is counter-clockwise from +X, and the engine moves rain and snow
  * along (cos a, sin a). Every wind consumer uses that same direction.

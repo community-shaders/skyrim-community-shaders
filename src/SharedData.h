@@ -35,8 +35,6 @@ struct alignas(16) SharedDataCB
 	float RcpPreExposure = 1.0f;
 	float PreviousPreExposure = 1.0f;
 	float PreExposureHistoryRatio = 1.0f;
-	float4 WindAmbient = { 1.0f, 0.0f, 0.0f, 0.0f };  // Wind::Ambient: direction xy, speed 0-1, storminess 0-1
-	float4 WindReserved;                              // angle in x; rest reserved for the gust field
 };
 STATIC_ASSERT_ALIGNAS_16(SharedDataCB);
 

@@ -1699,9 +1699,6 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 		data.HDRData = globals::features::hdrDisplay.GetSharedDataHDR();
 
 		Wind::Update();
-		const auto& wind = Wind::Get();
-		data.WindAmbient = { wind.direction.x, wind.direction.y, wind.speed, wind.storminess };
-		data.WindReserved = { wind.angle, 0.0f, 0.0f, 0.0f };
 
 		for (auto* feature : Feature::GetFeatureList())
 			if (feature->loaded)

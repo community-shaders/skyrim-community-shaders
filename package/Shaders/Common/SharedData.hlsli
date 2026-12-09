@@ -44,8 +44,6 @@ namespace SharedData
 		float RcpPreExposure;
 		float PreviousPreExposure;
 		float PreExposureHistoryRatio;
-		float4 WindAmbient;   // direction xy, speed 0-1, storminess 0-1 (see Common/Wind.hlsli)
-		float4 WindReserved;  // angle in x; rest reserved
 	};
 
 	struct GrassLightingSettings
