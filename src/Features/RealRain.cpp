@@ -161,7 +161,7 @@ void RealRain::DrawSettings()
 		}
 		ImGui::Checkbox(T(TKEY("curtains"), "Rain Curtains (Intensive)"), &settings.Curtains);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("%s", T(TKEY("curtains_tooltip"), "Curtains of rain that gusts sweep across the land in the distance, hanging from the clouds.\nStrongest in storms. Costs noticeable GPU time."));
+			ImGui::Text("%s", T(TKEY("curtains_tooltip"), "Curtains of rain that gusts sweep across the land in the distance, hanging from the clouds.\nOnly in thunderstorms' downpours."));
 		}
 		{
 			const Util::DisableGuard disableCurtains(!settings.Curtains);
@@ -169,9 +169,9 @@ void RealRain::DrawSettings()
 			if (auto _tt = Util::HoverTooltipWrapper()) {
 				ImGui::Text("%s", T(TKEY("curtain_amount_tooltip"), "How many of the gusts gather into curtains. 1 is the default, a few distinct curtains in view."));
 			}
-			ImGui::SliderFloat(T(TKEY("curtain_strength"), "Curtain Strength"), &settings.CurtainStrength, kMinCurtainStrength, kMaxCurtainStrength, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::SliderFloat(T(TKEY("curtain_strength"), "Curtain Strength"), &settings.CurtainStrength, kMinCurtainStrength, kMaxCurtainStrength, "%.1f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
 			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::Text("%s", T(TKEY("curtain_strength_tooltip"), "How dense each curtain is: how many times the weather's rain gathers in its core."));
+				ImGui::Text("%s", T(TKEY("curtain_strength_tooltip"), "How dense each curtain is: how many times the weather's rain gathers in its core.\nHigh values give solid, dark curtains."));
 			}
 		}
 	}
@@ -581,7 +581,8 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 	data.TextureRadiusScale = float2{ footprint.radiusScale[0], footprint.radiusScale[1] };
 	data.DropVelocity = dropVelocity;
 	data.FallPhase = static_cast<float>(fallPhase);
-	data.CurtainStrength = settings.CurtainStrength;
+	// Curtains hang only from a thunderstorm's downpour; the weather blend fades them through transitions
+	data.CurtainStrength = settings.CurtainStrength * weather.storm;
 	SetSkyColors(data);
 	SelectRainLights(data);
 
