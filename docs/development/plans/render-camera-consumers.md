@@ -188,6 +188,24 @@ candidates game-side, four picked against `View()` each render).
 | `PrimaryCull.cpp:346-371` (`kCutTurnCosine`) | cuts from game camera turns only | also note a cut from the drawn camera at the render side | small |
 | `ActorRate.cpp:51-104` | the game-fitted sun cascades | test against the render refit's views, through the same feedback as Site 2 | small |
 
+### Step 7 status (branch `feat/rc-consumers`)
+
+`fix/lightsel` is merged. The game half keeps the candidates, and each render picks against `View()` and reports to the capture's
+`shadow-picks.csv` as "render pick". Lab runs below use camfix unless noted. Every run passed: wsu-edge (Vulkan, D3D12, and
+without camfix), camfix-pan, dclf-family (native and guest), rain and whiterun-capture-pan.
+
+| Row | Status |
+| --- | --- |
+| Light Limit Fix's queued lights | Done. `ProcessAllQueuedLights` drops no plain light, but its `BSLight::CullAndFade` (AE 0x141508eb0) writes the LOD dimmer only for lights in the game frustum and keeps a stale one outside it. Native's render half takes the dimmer from the drawn eye's distance with no view test. Whiterun pan: 7 stale dimmers in the drawn view in 3600 renders, now fixed; 0 in the interiors. |
+| `ProjectLightRect` | Not changed: not a drawn-view dependency. Native's mask build (`ShadowMaskNative`, `ShadowMaskDraws`) sets no scissor rectangle and never reads `projectedBoundingBox` or `firstPersonShadowMask`. The writes are engine bookkeeping with no reader in native. |
+| Water objects | Done. Visible means within the camera's far distance of the eye, with no direction test. |
+| Precipitation mask box | Done. The engine's particle setup reads the box's projection, so it stays game-side and is centred on the eye. Skylighting's box, placed render-side, now goes ahead along `View()`'s forward. |
+| Particle quads | Not done. The quads are expanded and sorted on the frame-values worker once a game update (`ParticleRows` `SampleChunk`). Facing the drawn camera needs a per-render expansion or GPU expansion in the particle shaders, which is larger than this step. |
+| Blood flare | Done. The game side keeps the world point the flare setup aims at (AE 0x1414a51a0). The render side projects it with `View()` and takes the flare scale from the drawn forward. |
+| `CinematicCamera` | Left to the DOF work on `feat/rc-portal`, which changes that file. |
+| Camera cuts | Done. Each native render also compares its drawn camera with the last one and notes a cut at its scene step. |
+| `ActorRate` | Done. Each render's sun refit posts its full-frustum and cascade planes back (`PostDrawnSun`), and the next update also stamps actors in them. Whiterun pan: 0.24 to 0.34 actors an update were in a drawn refit only. |
+
 ## Ordering and estimate
 
 | Step | What | Threads touched | Estimate |
@@ -198,7 +216,7 @@ candidates game-side, four picked against `View()` each render).
 | 4 | P2: graph snapshot, render-thread walk at the drawn eye, shape ports, parity of the render walk against the game walk at the game camera, the pad removed | game, render | 3-4 days |
 | 5 | Site 2: drawn-view feedback for the pre-cull and S7, `LookGuard` removed | render to game | 1 day |
 | 6 | Cleanup: delete `GuardAngle`, `ShadowCameras::WidenFrustum`'s callers, the Max Correction tooltip's "the game prepares culling" text; docs | all | 0.5 day |
-| 7 | The remaining table rows | game, render | 2 days |
+| 7 | The remaining table rows (status above) | game, render | 2 days |
 
 Steps 1 to 3 remove every late-look margin cull measured here. Step 4 removes the remaining eye margin, and with it the orbit's
 culls in third person. Validate each with the two capture pans (first and third person) and a Whiterun exterior pan. Pass: no
