@@ -4,6 +4,7 @@
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
 #include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Features/DrawcallLimitFix/Features/Actors/Actors.h"
 #include "Features/DrawcallLimitFix/Features/LocalLights/LightSelection.h"
 #include "Features/DrawcallLimitFix/Features/Portals/Diagnostics/PortalHistory.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/NativeCasters.h"
@@ -431,6 +432,8 @@ namespace DCLF::Features::Shadows::Native
 				CascadeTransforms refitted{};
 				std::array<bool, 3> moved{};
 				if (RefitSun(*a_set->boards.sun, drawn, fitted, transforms, *board, refitted, moved)) {
+					// The next update's animation stamp tests the cascades this render draws (ActorRate.cpp).
+					Actors::PostDrawnSun(*board);
 					set = std::make_shared<LightSet>(*a_set);
 					set->boards.sun = std::move(board);
 					const auto sunLight = std::ranges::find(set->lights, set->sun.light, &ShadowLight::light);
