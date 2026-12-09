@@ -55,6 +55,12 @@ public:
 		bool ForceDoubleSidedRendering = true;
 		float InteriorShadowDistance = 5000;
 		float WindowGlowMultiplier = 1.0f;
+		bool DetectOpenings = false;
+		bool TraceOpeningRims = false;
+		float MinimumOpeningWidth = 16.0f;
+		float MaximumOpeningWidth = 0.0f;
+		float MinimumDepthDrop = 64.0f;
+		int MinimumRimCoverage = 60;
 	};
 
 	Settings settings;
@@ -145,6 +151,8 @@ private:
 	};
 	/** @brief Reads Data/SKSE/Plugins/CommunityShaders/InteriorSun/InteriorSunWindows.json. */
 	void LoadWindowTextures();
+	/** @brief Deepens the sun cascades so physical openings behind the player stay inside the shadow depth range. */
+	void ExtendOpeningDepth(RE::TESObjectCELL* cell, RE::BSShadowDirectionalLight& light);
 	void InstallWindowGlowHooks();
 
 	enum class CellFlagExt : uint16_t
