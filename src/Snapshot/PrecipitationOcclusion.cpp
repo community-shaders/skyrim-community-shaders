@@ -207,7 +207,12 @@ namespace Snapshot::PrecipitationOcclusion
 				block.fixed.maxFarNearRatio = data.maxFarNearRatio;
 				static const auto& direction = *reinterpret_cast<const RE::NiPoint3*>(REL::RelocationID(515509, 401648).address());
 				static const auto& cubeSize = *reinterpret_cast<const float*>(REL::RelocationID(515451, 401590).address());
-				const ProjectionInputs inputs{ direction, cubeSize, game.previousForward, EyeOf(main), block.fixed };
+				// The engine centres the box half a cube ahead of its camera. The render side draws with its own camera (late look,
+				// the presentation blend), and the engine's particle setup reads this box's projection, so it is placed on the game
+				// side. It is centred on the eye with no forward, so every direction the drawn camera turns to has the same cover.
+				WorldEye eye = EyeOf(main);
+				eye.forward = {};
+				const ProjectionInputs inputs{ direction, cubeSize, game.previousForward, eye, block.fixed };
 				block.mask = Compute(inputs);
 				block.maskProjection = Projection(block.mask, inputs.eye.position);
 				// The next update's call starts from this camera's forward, as the engine's camera kept it.
