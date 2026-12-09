@@ -1,5 +1,6 @@
 // Rain shells: camera-centred cylinders holding the drops beyond the engine's rain volume, which is too small to hold them.
-// Drawn right after the rain, with its targets, depth and precipitation occlusion still bound.
+// Drawn right after the rain, with its targets, depth and precipitation occlusion still bound. One cone is drawn, the
+// nearest shell's; the pixel shader finds every shell along its ray and blends them far to near.
 
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
@@ -12,9 +13,9 @@
 namespace RainLayers
 {
 	static const uint ShellCount = 2;
-	static const uint Segments = 64;  // Sides of each cylinder
-	// Each shell is drawn as a cone, from a ring below the horizon to an apex above the camera, so it covers the zenith.
-	// The drops are placed on the cylinder of the shell's radius whatever surface is drawn
+	static const uint Segments = 64;  // Sides of the drawn cone. Mirrors RealRain::kLayerSegments
+	// A shell's cone runs from a ring below the horizon to an apex above the camera, so it covers the zenith. The drops
+	// are placed on the cylinder of the shell's radius whatever surface is drawn
 	static const float HalfHeight = 3.0;   // Ring depth below the camera, in shell radii: about 70 degrees down
 	static const float ApexHeight = 20.0;  // Apex height above the camera, in shell radii
 	// m: each shell holds the drops between two edges and is drawn at their geometric mean. Inside the first edge the
@@ -63,8 +64,7 @@ struct VS_OUTPUT
 	nointerpolation float4 Occlusion1: TEXCOORD2;
 	nointerpolation float4 Occlusion2: TEXCOORD3;
 	nointerpolation float4 Occlusion3: TEXCOORD4;
-	nointerpolation uint Shell: TEXCOORD5;
-	nointerpolation float CubeSize: TEXCOORD6;
+	nointerpolation float CubeSize: TEXCOORD5;
 };
 
 #ifdef VSHADER
@@ -89,11 +89,11 @@ float4x4 InverseAffine(float4x4 m)
 	return float4x4(float4(inverse[0], translation.x), float4(inverse[1], translation.y), float4(inverse[2], translation.z), float4(0, 0, 0, 1));
 }
 
-VS_OUTPUT main(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
+VS_OUTPUT main(uint vertexID : SV_VertexID)
 {
 	static const uint2 Corners[6] = { uint2(0, 0), uint2(1, 0), uint2(0, 1), uint2(1, 0), uint2(1, 1), uint2(0, 1) };
-	// Far shell first, for back-to-front blending
-	const uint shell = RainLayers::ShellCount - 1 - instanceID;
+	// The nearest shell's cone, which reaches furthest down; the pixel shader finds every shell along its ray
+	static const uint shell = 0;
 	const uint2 corner = Corners[vertexID % 6];
 	const float angle = (vertexID / 6 + corner.x) * Math::TAU / RainLayers::Segments;
 	// The ring is at the inner edge and the cone only comes closer above it, so the depth test passes wherever any of the
@@ -111,7 +111,6 @@ VS_OUTPUT main(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
 	vsout.Occlusion1 = occlusion[1];
 	vsout.Occlusion2 = occlusion[2];
 	vsout.Occlusion3 = occlusion[3];
-	vsout.Shell = shell;
 	vsout.CubeSize = fVars2.x;
 	return vsout;
 }
@@ -124,6 +123,7 @@ Texture2D<float4> TexPrecipitationOcclusionTexture : register(t2);
 Texture2D<float4> TexUnderwaterMask : register(t3);
 Texture2D<float> TexSceneDepth : register(t4);          // Depth including water
 StructuredBuffer<float2> MotionHistory : register(t6);  // 0 is now; k is the drops' relative travel since sample k - 1
+Texture2D<float4> TexDropSkyLight : register(t7);       // Raindrop::DropSkyLight's table
 
 cbuffer PerGeometry : register(b2)
 {
@@ -173,60 +173,21 @@ struct PS_OUTPUT
 
 PS_OUTPUT main(VS_OUTPUT input)
 {
-	const uint shell = input.Shell;
-	const float radius = RainLayers::ShellRadius(shell);
-	const float thickness = RainLayers::Edges[shell + 1] - RainLayers::Edges[shell];  // m
 	const float3 direction = normalize(input.CameraPosition);
 	const float horizontal = length(direction.xy);
 	const float upFade = 1.0 - smoothstep(RainLayers::UpFadeStart, RainLayers::UpFadeEnd, direction.z);  // Streaks' share
 	// Past the streak fade only the haze is drawn, which reads the gusts and occlusion at the height of the fade's end
 	static const float MinHorizontal = sqrt(1.0 - RainLayers::UpFadeEnd * RainLayers::UpFadeEnd);
-	const float distance = radius / max(horizontal, MinHorizontal);
-	const float3 hit = direction * distance;
-	const float metresToHit = 1.0 / (radius * GAME_UNIT_TO_M);  // Scales hit to the point along the ray at a horizontal distance in m
-
-	// No rain under cover or underwater, as for the engine's drops
-	float4 occlusionCoord = mul(float4x4(input.Occlusion0, input.Occlusion1, input.Occlusion2, input.Occlusion3), float4(hit, 1.0));
-	occlusionCoord.y = -occlusionCoord.y;
-	const float2 occlusionUV = (occlusionCoord.xy * 0.5 + 0.5) * TextureSize.x;
-	const float occlusion = -occlusionCoord.z + TexPrecipitationOcclusionTexture.Load(int3(occlusionUV, 0)).x;
+	const float4x4 occlusionTransform = float4x4(input.Occlusion0, input.Occlusion1, input.Occlusion2, input.Occlusion3);
 	const float underwater = TexUnderwaterMask.Sample(SampUnderwaterMask, TextureSize.yz * input.Position.xy).x;
-	if (occlusion - underwater < 0.0)
-		discard;
 
-	// Share of the shell's thickness in front of the scene. The scene's distance scales from the drawn point's by the
-	// ratio of view depths
-	const float rawDepth = TexSceneDepth.Load(int3(input.Position.xy, 0));
-	const float drawnDistance = length(input.CameraPosition.xy) * GAME_UNIT_TO_M;  // m, horizontal
+	// The scene's horizontal distance along the ray, scaled from the drawn point's by the ratio of view depths.
 	// Sky is taken as unbounded: near the zenith the drawn point is almost overhead, and scaling its tiny horizontal
 	// distance would put the sky right next to the camera
+	const float rawDepth = TexSceneDepth.Load(int3(input.Position.xy, 0));
+	const float drawnDistance = length(input.CameraPosition.xy) * GAME_UNIT_TO_M;  // m, horizontal
 	const bool sky = rawDepth >= 1.0 - 1e-6;
 	const float sceneDistance = sky ? 1e6 : drawnDistance * SharedData::GetScreenDepth(rawDepth) / input.Position.w;  // m, horizontal
-	const float inFront = saturate((sceneDistance - RainLayers::Edges[shell]) / thickness);
-	// The nearest shell's veil counts drops from the camera out, not from its inner edge, or it would start along a
-	// visible line on flat ground
-	const float veilLength = shell == 0 ? min(sceneDistance, RainLayers::Edges[1]) : thickness * inFront;  // m
-	// The nearest shell's streaks fade in where the engine's drops thin out, so there's no seam
-	const float streakFade = shell == 0 ? smoothstep(0.0, 1.0, saturate((sceneDistance - RainLayers::Edges[0]) / RainLayers::StreakFadeIn)) : 1.0;
-	const float streakFront = inFront * streakFade;
-
-	// Sub-pixel drop colour: light transmitted from behind plus a little reflected from in front
-	const float3 backgroundLight = Raindrop::BackgroundLight(direction, SampSourceTexture) * Raindrop::MeanTransmittance + Raindrop::BackgroundLight(-direction, SampSourceTexture) * Raindrop::MeanReflectance;
-	const float2 screenUV = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition(input.Position.xy * SharedData::BufferDim.zw);
-
-	// Gust density, read at two points in the stretch of ray the shell's rain fills (not on the drawn surface), so sheets
-	// sit at their real distance and ground in front hides them
-	const float veilNear = shell == 0 ? 0.0 : RainLayers::Edges[shell];
-	const float veilFar = min(sceneDistance, RainLayers::Edges[shell + 1]);
-	const float gust = 0.5 * (Raindrop::Gust(hit * (lerp(veilNear, veilFar, 0.25) * metresToHit)) + Raindrop::Gust(hit * (lerp(veilNear, veilFar, 0.75) * metresToHit)));
-	// Lamps and fires light the drops in the same stretch of ray. Drawn drops each take the light at their own depth
-	// from the lights that reach the stretch most; the rest take the mean from all of them
-	const float unitsPerMetre = distance * metresToHit;  // Ray length per m of horizontal distance
-	const float rayNear = veilNear * unitsPerMetre, rayFar = veilFar * unitsPerMetre;
-	Raindrop::RayLights rayLights;
-	const float3 meanLight = backgroundLight + Raindrop::PointLightAlongRay(direction, rayNear, rayFar, rayLights);
-	if (veilLength <= 0.0)
-		discard;
 
 	const float4 dropVelocity = SharedData::realRainSettings.DropVelocity;  // game units per second
 	if (dropVelocity.w <= 0.0)
@@ -238,9 +199,6 @@ PS_OUTPUT main(VS_OUTPUT input)
 	const float pixelAngle = 2.0 / (abs(FrameBuffer::CameraProj[1][1]) * renderHeight);
 	// Same column count on every shell; a power-of-two division keeps it a whole number around the cylinder
 	const float columnCount = RainLayers::ColumnCount / exp2(max(ceil(log2(pixelAngle * RainLayers::ColumnCount / Math::TAU)), 0.0));
-	const float columnWidth = Math::TAU * radius / columnCount;
-	const float columnWidthM = columnWidth * GAME_UNIT_TO_M;
-	const float plainPixelHeight = distance * pixelAngle / horizontal;  // A pixel's height on the unmoved shell
 
 	// Current drop motion relative to the camera: wind drift plus gust push, minus the eased camera velocity. Shapes the
 	// streaks and predicts the drops above the anchor height
@@ -248,125 +206,187 @@ PS_OUTPUT main(VS_OUTPUT input)
 
 	const float shellDensity = SharedData::realRainSettings.ShellDensity;        // Thins the drops
 	const float shellVisibility = SharedData::realRainSettings.ShellVisibility;  // Scales each streak; 1 is physical
-	// Every drop as an even haze, which replaces the streaks looking up
-	float hazeCoverage = 0.0;
-	[unroll] for (uint h = 0; h < RainLayers::ClassCount; ++h)
-		hazeCoverage += shellDensity * Raindrop::CrossSection(RainLayers::ClassEdges[h], RainLayers::ClassEdges[h + 1]) * veilLength * gust;
-	float alpha = 1.0 - exp(-hazeCoverage);
-	float3 light = meanLight;
 
-	float transmittance = 1.0;
-	float meanCoverage = 0.0;
-	float3 streakLight = 0.0;  // Sum of each drawn streak's coverage times its drop's light
-	float streakWeight = 0.0;  // Sum of the drawn streaks' coverage
-	[branch] if (upFade > 0.0)
+	// Sub-pixel drop colour: light transmitted from behind plus a little reflected from in front, from the drop sky table
+	const float3 backgroundLight = Raindrop::DropSkyLight(TexDropSkyLight, direction);
+	const float2 screenUV = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition(input.Position.xy * SharedData::BufferDim.zw);
+
+	// All shells in one draw, far to near, each blended over the ones behind it as separate draws would be. Kept
+	// premultiplied by coverage
+	float3 sceneColor = 0.0;
+	float sceneAlpha = 0.0;
+	[loop] for (int shellIndex = RainLayers::ShellCount - 1; shellIndex >= 0; --shellIndex)
 	{
-		[unroll] for (uint c = 0; c < RainLayers::ClassCount; ++c)
+		const uint shell = uint(shellIndex);
+		const float radius = RainLayers::ShellRadius(shell);
+		const float thickness = RainLayers::Edges[shell + 1] - RainLayers::Edges[shell];  // m
+		// Each shell's cone reaches down only to its ring, as the vertex shader builds it; steeper rays miss it. The
+		// drawn cone is the nearest shell's, which reaches furthest down
+		if (direction.z * RainLayers::DrawnEdge(shell) < -RainLayers::HalfHeight * radius * GAME_UNIT_TO_M * horizontal)
+			continue;
+		const float distance = radius / max(horizontal, MinHorizontal);
+		const float3 hit = direction * distance;
+		const float metresToHit = 1.0 / (radius * GAME_UNIT_TO_M);  // Scales hit to the point along the ray at a horizontal distance in m
+
+		// No rain under cover or underwater, as for the engine's drops
+		float4 occlusionCoord = mul(occlusionTransform, float4(hit, 1.0));
+		occlusionCoord.y = -occlusionCoord.y;
+		const float2 occlusionUV = (occlusionCoord.xy * 0.5 + 0.5) * TextureSize.x;
+		const float occlusion = -occlusionCoord.z + TexPrecipitationOcclusionTexture.Load(int3(occlusionUV, 0)).x;
+		if (occlusion - underwater < 0.0)
+			continue;
+
+		// Share of the shell's thickness in front of the scene
+		const float inFront = saturate((sceneDistance - RainLayers::Edges[shell]) / thickness);
+		// The nearest shell's veil counts drops from the camera out, not from its inner edge, or it would start along a
+		// visible line on flat ground
+		const float veilLength = shell == 0 ? min(sceneDistance, RainLayers::Edges[1]) : thickness * inFront;  // m
+		if (veilLength <= 0.0)
+			continue;
+		// The nearest shell's streaks fade in where the engine's drops thin out, so there's no seam
+		const float streakFade = shell == 0 ? smoothstep(0.0, 1.0, saturate((sceneDistance - RainLayers::Edges[0]) / RainLayers::StreakFadeIn)) : 1.0;
+		const float streakFront = inFront * streakFade;
+
+		const float columnWidth = Math::TAU * radius / columnCount;
+		const float columnWidthM = columnWidth * GAME_UNIT_TO_M;
+		const float plainPixelHeight = distance * pixelAngle / horizontal;  // A pixel's height on the unmoved shell
+
+		// Gust density, read at two points in the stretch of ray the shell's rain fills (not on the drawn surface), so sheets
+		// sit at their real distance and ground in front hides them
+		const float veilNear = shell == 0 ? 0.0 : RainLayers::Edges[shell];
+		const float veilFar = min(sceneDistance, RainLayers::Edges[shell + 1]);
+		const float gust = 0.5 * (Raindrop::Gust(hit * (lerp(veilNear, veilFar, 0.25) * metresToHit)) + Raindrop::Gust(hit * (lerp(veilNear, veilFar, 0.75) * metresToHit)));
+		// Lamps and fires light the drops in the same stretch of ray. Drawn drops each take the light at their own depth
+		// from the lights that reach the stretch most; the rest take the mean from all of them
+		const float unitsPerMetre = distance * metresToHit;  // Ray length per m of horizontal distance
+		const float rayNear = veilNear * unitsPerMetre, rayFar = veilFar * unitsPerMetre;
+		Raindrop::RayLights rayLights;
+		const float3 meanLight = backgroundLight + Raindrop::PointLightAlongRay(direction, rayNear, rayFar, rayLights);
+
+		// Every drop as an even haze, which replaces the streaks looking up
+		float hazeCoverage = 0.0;
+		[unroll] for (uint h = 0; h < RainLayers::ClassCount; ++h)
+			hazeCoverage += shellDensity * Raindrop::CrossSection(RainLayers::ClassEdges[h], RainLayers::ClassEdges[h + 1]) * veilLength * gust;
+		float alpha = 1.0 - exp(-hazeCoverage);
+		float3 light = meanLight;
+
+		float transmittance = 1.0;
+		float meanCoverage = 0.0;
+		float3 streakLight = 0.0;  // Sum of each drawn streak's coverage times its drop's light
+		float streakWeight = 0.0;  // Sum of the drawn streaks' coverage
+		[branch] if (upFade > 0.0)
 		{
-			const float minimum = RainLayers::ClassEdges[c], maximum = RainLayers::ClassEdges[c + 1];
-			const float speedScale = Raindrop::SpeedScale(Raindrop::MeanDiameter(minimum, maximum));
-			const float fall = dropVelocity.z * speedScale;
-			const float streakHeight = abs(fall) * exposure;
-			// A point's column is where its drop's path crossed the anchor height, so each drop keeps its column while it
-			// falls, whatever the camera does. The path is taken from the motion history at the drop's fall time from the
-			// anchor and straightened around the plain shell hit, so the ray meets the shell where its drops pass a radius
-			// from that path
-			const float fallSpeed = max(abs(fall), 1e-3);  // Game units per real s
-			const float fallTime = RainLayers::AnchorTime - hit.z / fallSpeed;
-			const float4 path = DriftSince(fallTime, drift);
-			// The rate is averaged over a window around the fall time, so frame-to-frame noise in the history does not
-			// band the shell by height
-			const float2 rate = (DriftSince(fallTime + RainLayers::SlopeWindow, drift).xy -
-									DriftSince(fallTime - RainLayers::SlopeWindow, drift).xy) /
-			                    (2.0 * RainLayers::SlopeWindow);
-			const float2 lean = rate / -fallSpeed;   // Sideways travel per unit of fall, at the hit's height
-			float2 anchor = path.xy - lean * hit.z;  // The straightened path's offset at camera height
-			anchor *= min(1.0, RainLayers::MaxAnchorShift * radius / max(length(anchor), 1e-6));
-			const float2 slant = direction.xy - lean * direction.z;
-			const float across = max(length(slant), 1e-3);
-			const float slantAnchor = dot(slant, anchor);
-			const float classDistance = (slantAnchor + sqrt(max(slantAnchor * slantAnchor - across * across * (dot(anchor, anchor) - radius * radius), 0.0))) / (across * across);
-			const float3 classHit = direction * classDistance;
-			const float2 base = slant * classDistance - anchor;
-			const float baseAngle = atan2(base.y, base.x);
-			const float tangential = dot(drift, float2(-sin(baseAngle), cos(baseAngle)));
-			const float streakLength = length(float2(tangential, fall)) * exposure;
-			const float classPixel = classDistance * pixelAngle;  // Pixel footprint at the hit, game units
-			const float classPixelHeight = classPixel / across;   // That pixel's height on the shell
-			// Each shell and class rotates its columns by its own random angle, so layers never line up
-			const uint layer = shell * RainLayers::ClassCount + c;
-			const float turn = (Random::pcg3d(uint3(layer, 0x27D4EB2Fu, 0x165667B1u)).x >> 8) / 16777216.0;
-			const float u = (baseAngle / Math::TAU + turn) * columnCount;  // In columns
-			// Height in a frame falling with this class. fallPhase wraps over whole rain volumes, which the cells divide evenly
-			const float v = classHit.z + FrameBuffer::CameraPosAdjust.z - speedScale * fallPhase;
+			[unroll] for (uint c = 0; c < RainLayers::ClassCount; ++c)
+			{
+				const float minimum = RainLayers::ClassEdges[c], maximum = RainLayers::ClassEdges[c + 1];
+				const float speedScale = Raindrop::SpeedScale(Raindrop::MeanDiameter(minimum, maximum));
+				const float fall = dropVelocity.z * speedScale;
+				const float streakHeight = abs(fall) * exposure;
+				// A point's column is where its drop's path crossed the anchor height, so each drop keeps its column while it
+				// falls, whatever the camera does. The path is taken from the motion history at the drop's fall time from the
+				// anchor and straightened around the plain shell hit, so the ray meets the shell where its drops pass a radius
+				// from that path
+				const float fallSpeed = max(abs(fall), 1e-3);  // Game units per real s
+				const float fallTime = RainLayers::AnchorTime - hit.z / fallSpeed;
+				const float4 path = DriftSince(fallTime, drift);
+				// The rate is averaged over a window around the fall time, so frame-to-frame noise in the history does not
+				// band the shell by height
+				const float2 rate = (DriftSince(fallTime + RainLayers::SlopeWindow, drift).xy -
+										DriftSince(fallTime - RainLayers::SlopeWindow, drift).xy) /
+				                    (2.0 * RainLayers::SlopeWindow);
+				const float2 lean = rate / -fallSpeed;   // Sideways travel per unit of fall, at the hit's height
+				float2 anchor = path.xy - lean * hit.z;  // The straightened path's offset at camera height
+				anchor *= min(1.0, RainLayers::MaxAnchorShift * radius / max(length(anchor), 1e-6));
+				const float2 slant = direction.xy - lean * direction.z;
+				const float across = max(length(slant), 1e-3);
+				const float slantAnchor = dot(slant, anchor);
+				const float classDistance = (slantAnchor + sqrt(max(slantAnchor * slantAnchor - across * across * (dot(anchor, anchor) - radius * radius), 0.0))) / (across * across);
+				const float3 classHit = direction * classDistance;
+				const float2 base = slant * classDistance - anchor;
+				const float baseAngle = atan2(base.y, base.x);
+				const float tangential = dot(drift, float2(-sin(baseAngle), cos(baseAngle)));
+				const float streakLength = length(float2(tangential, fall)) * exposure;
+				const float classPixel = classDistance * pixelAngle;  // Pixel footprint at the hit, game units
+				const float classPixelHeight = classPixel / across;   // That pixel's height on the shell
+				// Each shell and class rotates its columns by its own random angle, so layers never line up
+				const uint layer = shell * RainLayers::ClassCount + c;
+				const float turn = (Random::pcg3d(uint3(layer, 0x27D4EB2Fu, 0x165667B1u)).x >> 8) / 16777216.0;
+				const float u = (baseAngle / Math::TAU + turn) * columnCount;  // In columns
+				// Height in a frame falling with this class. fallPhase wraps over whole rain volumes, which the cells divide evenly
+				const float v = classHit.z + FrameBuffer::CameraPosAdjust.z - speedScale * fallPhase;
 
-			// Cell height that gives one drop per cell at the class's real density over this shell's thickness
-			const float trueCell = 1.0 / (shellDensity * Raindrop::NumberDensity(minimum, maximum) * thickness * columnWidthM);  // m
-			// Cells are kept tall enough that a pixel tests about MaxOverlap streaks; skipped drops go into meanCoverage. The
-			// budget uses the unmoved shell's pixel height, so the rounding steps stay fixed in view instead of sliding with
-			// the camera's motion
-			const float budgetCell = max(streakHeight, plainPixelHeight) * GAME_UNIT_TO_M / RainLayers::MaxOverlap;
-			const float cellsPerCube = max(1.0, round(input.CubeSize * GAME_UNIT_TO_M / max(trueCell, budgetCell)));
-			const float cell = input.CubeSize / cellsPerCube;
-			const float drawnShare = saturate(trueCell / (cell * GAME_UNIT_TO_M));
-			meanCoverage += (1.0 - drawnShare) * shellDensity * Raindrop::CrossSection(minimum, maximum) * veilLength * gust;
+				// Cell height that gives one drop per cell at the class's real density over this shell's thickness
+				const float trueCell = 1.0 / (shellDensity * Raindrop::NumberDensity(minimum, maximum) * thickness * columnWidthM);  // m
+				// Cells are kept tall enough that a pixel tests about MaxOverlap streaks; skipped drops go into meanCoverage. The
+				// budget uses the unmoved shell's pixel height, so the rounding steps stay fixed in view instead of sliding with
+				// the camera's motion
+				const float budgetCell = max(streakHeight, plainPixelHeight) * GAME_UNIT_TO_M / RainLayers::MaxOverlap;
+				const float cellsPerCube = max(1.0, round(input.CubeSize * GAME_UNIT_TO_M / max(trueCell, budgetCell)));
+				const float cell = input.CubeSize / cellsPerCube;
+				const float drawnShare = saturate(trueCell / (cell * GAME_UNIT_TO_M));
+				meanCoverage += (1.0 - drawnShare) * shellDensity * Raindrop::CrossSection(minimum, maximum) * veilLength * gust;
 
-			const float pixelColumns = classPixel / columnWidth;  // Pixel width, in columns
-			// Every streak overlapping the pixel's height, so streaks shorter than a pixel are filtered, not point-sampled
-			const float lastCell = floor((v + 0.5 * classPixelHeight) / cell);
-			const float firstCell = max(floor((v - 0.5 * classPixelHeight - streakHeight) / cell), lastCell - (RainLayers::MaxCells - 1));
-			for (float j = lastCell; j >= firstCell; j -= 1.0) {
-				const uint cellIndex = uint(j - cellsPerCube * floor(j / cellsPerCube));
-				// Each row shifts its columns by a random fraction, like bricks, so column edges don't line up into stripes
-				const float stagger = (Random::pcg3d(uint3(cellIndex, layer, 0x85EBCA6Bu)).x >> 8) / 16777216.0;
-				const float column = floor(u + stagger);
-				const uint columnIndex = uint(column - columnCount * floor(column / columnCount));
-				const float3 r = (Random::pcg3d(uint3(columnIndex, cellIndex, layer)) >> 8) / 16777216.0;
-				// The streak trails above the drop; share of the pixel's height it covers
-				const float bottom = (j + r.x) * cell;
-				const float overlapV = max(0.0, min(v + 0.5 * classPixelHeight, bottom + streakHeight) - max(v - 0.5 * classPixelHeight, bottom)) / classPixelHeight;
-				if (overlapV <= 0.0)
-					continue;
-				const float dropRadius = 0.5e-3 * Raindrop::SampleDiameter(r.z, minimum, maximum) / GAME_UNIT_TO_M;
-				// Widths in columns. The streak stays inside its column, so it's never cut off at an edge
-				const float width = max(2.0 * dropRadius / columnWidth, pixelColumns);
-				const float center = column - stagger + 0.5 * min(width, 1.0) + r.y * max(1.0 - width, 0.0);
-				const float overlap = max(0.0, min(u + 0.5 * pixelColumns, center + 0.5 * width) - max(u - 0.5 * pixelColumns, center - 0.5 * width)) / pixelColumns;
-				// Coverage as the eye resolves it, spread over the pixel
-				const float eyeWidth = max(2.0 * dropRadius, classDistance * Raindrop::EyeAcuity);
-				const float coverage = saturate(shellVisibility * Raindrop::StreakCoverage(dropRadius, streakLength, eyeWidth) * overlap * overlapV * streakFront * gust);
-				transmittance *= 1.0 - coverage;
-				float3 dropLight = backgroundLight;
-				// The drop's depth in the shell's stretch of ray, spread evenly like the shell's drops
-				[branch] if (rayLights.count > 0)
-				{
-					const float depth = (Random::pcg3d(uint3(columnIndex, cellIndex, layer ^ 0x9E3779B9u)).x >> 8) / 16777216.0;
-					dropLight += Raindrop::PointLightAt(rayLights, direction, lerp(rayNear, rayFar, depth));
+				const float pixelColumns = classPixel / columnWidth;  // Pixel width, in columns
+				// Every streak overlapping the pixel's height, so streaks shorter than a pixel are filtered, not point-sampled
+				const float lastCell = floor((v + 0.5 * classPixelHeight) / cell);
+				const float firstCell = max(floor((v - 0.5 * classPixelHeight - streakHeight) / cell), lastCell - (RainLayers::MaxCells - 1));
+				for (float j = lastCell; j >= firstCell; j -= 1.0) {
+					const uint cellIndex = uint(j - cellsPerCube * floor(j / cellsPerCube));
+					// Each row shifts its columns by a random fraction, like bricks, so column edges don't line up into stripes
+					const float stagger = (Random::pcg3d(uint3(cellIndex, layer, 0x85EBCA6Bu)).x >> 8) / 16777216.0;
+					const float column = floor(u + stagger);
+					const uint columnIndex = uint(column - columnCount * floor(column / columnCount));
+					const float3 r = (Random::pcg3d(uint3(columnIndex, cellIndex, layer)) >> 8) / 16777216.0;
+					// The streak trails above the drop; share of the pixel's height it covers
+					const float bottom = (j + r.x) * cell;
+					const float overlapV = max(0.0, min(v + 0.5 * classPixelHeight, bottom + streakHeight) - max(v - 0.5 * classPixelHeight, bottom)) / classPixelHeight;
+					if (overlapV <= 0.0)
+						continue;
+					const float dropRadius = 0.5e-3 * Raindrop::SampleDiameter(r.z, minimum, maximum) / GAME_UNIT_TO_M;
+					// Widths in columns. The streak stays inside its column, so it's never cut off at an edge
+					const float width = max(2.0 * dropRadius / columnWidth, pixelColumns);
+					const float center = column - stagger + 0.5 * min(width, 1.0) + r.y * max(1.0 - width, 0.0);
+					const float overlap = max(0.0, min(u + 0.5 * pixelColumns, center + 0.5 * width) - max(u - 0.5 * pixelColumns, center - 0.5 * width)) / pixelColumns;
+					// Coverage as the eye resolves it, spread over the pixel
+					const float eyeWidth = max(2.0 * dropRadius, classDistance * Raindrop::EyeAcuity);
+					const float coverage = saturate(shellVisibility * Raindrop::StreakCoverage(dropRadius, streakLength, eyeWidth) * overlap * overlapV * streakFront * gust);
+					transmittance *= 1.0 - coverage;
+					float3 dropLight = backgroundLight;
+					// The drop's depth in the shell's stretch of ray, spread evenly like the shell's drops
+					[branch] if (rayLights.count > 0)
+					{
+						const float depth = (Random::pcg3d(uint3(columnIndex, cellIndex, layer ^ 0x9E3779B9u)).x >> 8) / 16777216.0;
+						dropLight += Raindrop::PointLightAt(rayLights, direction, lerp(rayNear, rayFar, depth));
+					}
+					streakLight += coverage * dropLight;
+					streakWeight += coverage;
 				}
-				streakLight += coverage * dropLight;
-				streakWeight += coverage;
 			}
+			// The drawn streaks and the skipped drops' even cover, each with its own light
+			const float skipped = 1.0 - exp(-meanCoverage);
+			const float3 streakMix = (streakLight + skipped * meanLight) / max(streakWeight + skipped, 1e-6);
+			const float streakAlpha = saturate(1.0 - transmittance * exp(-meanCoverage));
+			const float blended = lerp(alpha, streakAlpha, upFade);
+			light = (alpha * (1.0 - upFade) * meanLight + streakAlpha * upFade * streakMix) / max(blended, 1e-6);
+			alpha = blended;
 		}
-		// The drawn streaks and the skipped drops' even cover, each with its own light
-		const float skipped = 1.0 - exp(-meanCoverage);
-		const float3 streakMix = (streakLight + skipped * meanLight) / max(streakWeight + skipped, 1e-6);
-		const float streakAlpha = saturate(1.0 - transmittance * exp(-meanCoverage));
-		const float blended = lerp(alpha, streakAlpha, upFade);
-		light = (alpha * (1.0 - upFade) * meanLight + streakAlpha * upFade * streakMix) / max(blended, 1e-6);
-		alpha = blended;
-	}
-	float3 color = ColorManagement::LinearToScene(light);
+		float3 color = ColorManagement::LinearToScene(light);
 
 #	if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
-	if (SharedData::PostWaterComposite) {
-		const ViewAtmosphere::Medium medium = ViewMedium::SampleViewMedium(hit, screenUV, SampSourceTexture);
-		color = ColorManagement::SceneColor::ScaleAndAddLinear(color, medium.transmittance, medium.luminance);
-	}
+		if (SharedData::PostWaterComposite) {
+			const ViewAtmosphere::Medium medium = ViewMedium::SampleViewMedium(hit, screenUV, SampSourceTexture);
+			color = ColorManagement::SceneColor::ScaleAndAddLinear(color, medium.transmittance, medium.luminance);
+		}
 #	endif
+		sceneColor = color * alpha + sceneColor * (1.0 - alpha);
+		sceneAlpha = alpha + sceneAlpha * (1.0 - alpha);
+	}
+	if (sceneAlpha <= 0.0)
+		discard;
 
 	PS_OUTPUT psout;
-	psout.Color = float4(PreExposure::Encode(color), alpha);
-	psout.Normal = float4(0, 1, 0, alpha);
+	psout.Color = float4(PreExposure::Encode(sceneColor / sceneAlpha), sceneAlpha);
+	psout.Normal = float4(0, 1, 0, sceneAlpha);
 	return psout;
 }
 #endif

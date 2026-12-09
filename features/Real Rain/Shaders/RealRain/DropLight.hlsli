@@ -87,6 +87,53 @@ namespace Raindrop
 		return lerp(ground, sky, smoothstep(-HorizonBlend, HorizonBlend, direction.z));
 	}
 
+	// Drop sky table: a sub-pixel drop's light (BackgroundLight transmitted from behind plus reflected from in front) for
+	// every view direction, drawn once a frame by DropSkyLight.hlsl so the shells and curtains read it in one lookup. It
+	// changes only with the sky, so a coarse grid holds it. Rows are spaced by the square root of the height, so they
+	// crowd around the horizon, where the light turns from ground to sky within HorizonBlend
+	static const uint2 SkyTableSize = uint2(64, 32);  // Mirrors RealRain::kSkyTableWidth and kSkyTableHeight
+
+	/** @brief Table coordinate of a view direction: x wraps with the azimuth, y runs from straight down to straight up. */
+	float2 SkyTableCoord(float3 direction)
+	{
+		const float u = atan2(direction.y, direction.x) / Math::TAU;
+		const float v = 0.5 + 0.5 * sign(direction.z) * sqrt(abs(direction.z));
+		return float2(frac(u), v);
+	}
+
+	/** @brief View direction at a table coordinate; inverse of SkyTableCoord. */
+	float3 SkyTableDirection(float2 coord)
+	{
+		const float s = 2.0 * coord.y - 1.0;
+		const float z = sign(s) * s * s;
+		const float azimuth = coord.x * Math::TAU;
+		const float horizontal = sqrt(saturate(1.0 - z * z));
+		return float3(horizontal * cos(azimuth), horizontal * sin(azimuth), z);
+	}
+
+	/** @brief What DropSkyLight.hlsl stores: light transmitted from behind plus a little reflected from in front. */
+	float3 DropSkyLightDirect(float3 direction, SamplerState samp)
+	{
+		return BackgroundLight(direction, samp) * MeanTransmittance + BackgroundLight(-direction, samp) * MeanReflectance;
+	}
+
+	/**
+	 * @brief A sub-pixel drop's light from the drop sky table, bilinear: wrapped around the azimuth, clamped at the poles.
+	 * Loads, not a sampler, so the wrap needs no sampler state.
+	 */
+	float3 DropSkyLight(Texture2D<float4> table, float3 direction)
+	{
+		const float2 texel = SkyTableCoord(direction) * SkyTableSize - 0.5;
+		const float2 base = floor(texel);
+		const float2 f = texel - base;
+		const int2 size = int2(SkyTableSize);
+		const int x0 = (int(base.x) + size.x) % size.x, x1 = (x0 + 1) % size.x;
+		const int y0 = clamp(int(base.y), 0, size.y - 1), y1 = clamp(int(base.y) + 1, 0, size.y - 1);
+		const float3 bottom = lerp(table.Load(int3(x0, y0, 0)).rgb, table.Load(int3(x1, y0, 0)).rgb, f.x);
+		const float3 top = lerp(table.Load(int3(x0, y1, 0)).rgb, table.Load(int3(x1, y1, 0)).rgb, f.x);
+		return lerp(bottom, top, f.y);
+	}
+
 	// Asymmetry of the Henyey-Greenstein lobe fitted to light refracted through a drop. The diffraction peak, within a
 	// degree of the light, is left out: it sits inside the light's own glare
 	static const float ForwardLobe = 0.8;

@@ -66,7 +66,8 @@ SamplerState SampUnderwaterMask : register(s3);
 SamplerState SampCurtains : register(s4);  // Linear clamp
 Texture2D<float4> TexUnderwaterMask : register(t3);
 Texture2D<float> TexSceneDepth : register(t4);
-Texture2D<float2> TexCurtains : register(t5);  // x: coverage, y: coverage * distance. Trace reads last frame's, composite this frame's
+Texture2D<float2> TexCurtains : register(t5);      // x: coverage, y: coverage * distance. Trace reads last frame's, composite this frame's
+Texture2D<float4> TexDropSkyLight : register(t7);  // Raindrop::DropSkyLight's table
 
 cbuffer PerGeometry : register(b2)
 {
@@ -278,7 +279,7 @@ PS_OUTPUT main(VS_OUTPUT input)
 	const float rayLength = meanDistance / max(length(direction.xy) * GAME_UNIT_TO_M, 1e-6);  // Game units along the ray to the curtain
 
 	// Drop light as for the shells (transmitted from behind plus a little reflected), replaced by the cloud's colour under thick cloud
-	const float3 sky = Raindrop::BackgroundLight(direction, SampSourceTexture) * Raindrop::MeanTransmittance + Raindrop::BackgroundLight(-direction, SampSourceTexture) * Raindrop::MeanReflectance;
+	const float3 sky = Raindrop::DropSkyLight(TexDropSkyLight, direction);
 	const float cloudBase = CloudBaseHeight();
 	float cloudOpacity;
 	float3 cloud = CloudBaseLight(direction, meanDistance, cloudBase, sky, cloudOpacity);
