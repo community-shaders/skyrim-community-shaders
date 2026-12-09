@@ -78,7 +78,8 @@ namespace Snapshot::SideEffects
 			// capture, and actors in view only through a camera drawn since the last capture.
 			std::uint64_t actorsSlow = 0, actorsSlowInView = 0, actorsDrawnOnly = 0;
 			// Actors whose hidden-rate update a render then drew: in a drawn camera of the snapshot that update made.
-			std::uint64_t actorsSlowDrawn = 0;
+			// Of those, the ones nearer than the animation's far distance: only there does the hidden rate lengthen the graph's interval.
+			std::uint64_t actorsSlowDrawn = 0, actorsSlowDrawnNear = 0;
 			// The drawn cameras the captures counted, and those dropped as older than a history break.
 			std::uint64_t drawnViews = 0, drawnDropped = 0;
 			std::uint64_t animatedRoots = 0, animatedByDclf = 0, animatedInView = 0, animatedDrawnOnly = 0;
@@ -449,10 +450,32 @@ namespace Snapshot::SideEffects
 			return { bound.center.x, bound.center.y, bound.center.z, bound.radius };
 		}
 
+		/**
+		* @brief The animation's far interpolation distance (fAnimInterpFarDist:Animation, 800 by default). From it on the behavior graph
+		* updates at its longest interval whether the actor is visible or not, so the hidden rate shows only nearer.
+		*/
+		float AnimationNearDistance()
+		{
+			static const float distance = [] {
+				auto* ini = RE::INISettingCollection::GetSingleton();
+				const auto* setting = ini ? ini->GetSetting("fAnimInterpFarDist:Animation") : nullptr;
+				return setting && setting->GetType() == RE::Setting::Type::kFloat && setting->GetFloat() > 0.0f ? setting->GetFloat() : 800.0f;
+			}();
+			return distance;
+		}
+
+		bool WithinDistance(const RE::NiPoint3& a_eye, float a_x, float a_y, float a_z, float a_r, float a_distance)
+		{
+			const float dx = a_x - a_eye.x, dy = a_y - a_eye.y, dz = a_z - a_eye.z;
+			const float reach = a_distance + a_r;
+			return dx * dx + dy * dy + dz * dz < reach * reach;
+		}
+
 		/** @brief The spheres of the actors whose animation ran at the hidden rate in the update of snapshot `snapshot`. Game thread. */
 		struct SlowActors
 		{
 			std::uint64_t snapshot = 0;
+			RE::NiPoint3 eye{};
 			std::vector<float> x, y, z, r;
 		};
 		SlowActors g_slow;
@@ -472,8 +495,12 @@ namespace Snapshot::SideEffects
 				for (std::size_t i = 0; i < any.size(); ++i)
 					any[i] |= pass[i];
 			}
-			for (const auto hit : any)
-				stats.actorsSlowDrawn += hit;
+			const float nearDistance = AnimationNearDistance();
+			for (std::size_t i = 0; i < any.size(); ++i) {
+				stats.actorsSlowDrawn += any[i];
+				if (any[i] && WithinDistance(g_slow.eye, g_slow.x[i], g_slow.y[i], g_slow.z[i], g_slow.r[i], nearDistance))
+					++stats.actorsSlowDrawnNear;
+			}
 		}
 
 		/**
@@ -572,6 +599,7 @@ namespace Snapshot::SideEffects
 				word.store((word.load(std::memory_order_relaxed) & ~0xFu) | bits, std::memory_order_relaxed);
 			}
 			g_slow.snapshot = a_snapshot.id;
+			g_slow.eye = a_snapshot.cameras.Current(ViewId::Main).position;
 			g_slow.x.clear();
 			g_slow.y.clear();
 			g_slow.z.clear();
@@ -1020,11 +1048,11 @@ namespace Snapshot::SideEffects
 				   s.decalsStuck, s.fadeEnables, double(s.actors) * perUpdate, double(s.actorsInView) * perUpdate, double(s.actorsHidden) * perUpdate,
 				   double(s.actorsFadedIn) * perUpdate, double(s.actorsNoFadeNode) * perUpdate, double(s.actorsPublished) * perUpdate,
 				   double(s.actorsLive) * perUpdate, double(s.actorsHeld) * perUpdate) +
-		       fmt::format("; hidden rate {:.1f} actors an update ({:.2f} of them in view at the capture, {:.3f} drawn by a render of their update), "
-						   "{:.2f} in view only by a drawn camera "
+		       fmt::format("; hidden rate {:.1f} actors an update ({:.2f} of them in view at the capture, {:.3f} drawn by a render of their update, "
+						   "{:.3f} of those near), {:.2f} in view only by a drawn camera "
 						   "({:.2f} drawn cameras a capture, {} dropped by a history break)",
 				   double(s.actorsSlow) * perUpdate, double(s.actorsSlowInView) * perUpdate, double(s.actorsSlowDrawn) * perUpdate,
-				   double(s.actorsDrawnOnly) * perUpdate,
+				   double(s.actorsSlowDrawnNear) * perUpdate, double(s.actorsDrawnOnly) * perUpdate,
 				   double(s.drawnViews) * perUpdate, s.drawnDropped) +
 		       fmt::format("; animated roots {:.1f} an update ({:.1f} DCLF's, {:.1f} of the rest in view, {:.2f} only by a drawn camera)",
 				   double(s.animatedRoots) * perUpdate, double(s.animatedByDclf) * perUpdate, double(s.animatedInView) * perUpdate,
