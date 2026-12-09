@@ -460,7 +460,7 @@ namespace DCLF::Features::Portals::History
 		{
 			std::string out = fmt::format("DCLF capture {}: the portal graph at the window's first walk and at each change in it, read by the walk's thread.\n", a_r.capture);
 			if (a_r.graphs.empty())
-				out += "No walk of a graph with rooms in the window.\n";
+				out += "No walk in the window.\n";
 			for (const auto& graph : a_r.graphs)
 				out += '\n' + graph;
 			if (a_r.graphsDropped)

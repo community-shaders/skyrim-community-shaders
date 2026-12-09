@@ -290,7 +290,7 @@ namespace DCLF
 		void PublishVisible();
 
 		/**
-		 * @brief The main walk written out: once every 300 walks of a graph with rooms under CS_DCLF_PORTAL_DUMP, and once for a
+		 * @brief The main walk written out: once every 300 walks under CS_DCLF_PORTAL_DUMP, and once for a
 		 * diagnostic capture (Diagnostics/PortalCapture.h). Lines are kept while Build walks, then written with the programs and the
 		 * engine's map at AfterBuild (Diagnostics/PortalDump.cpp).
 		 */
@@ -301,15 +301,15 @@ namespace DCLF
 			bool capture = false;  // the capture's dump: its lines go to portals.txt
 			std::uint32_t captureId = 0;
 			std::uint32_t walks = 0;   // walks so far in this Build
-			std::uint64_t builds = 0;  // Builds with rooms, for the period
+			std::uint64_t builds = 0;  // Builds, for the period
 			std::vector<std::string> lines;
 			std::vector<const void*> startRooms;                                   // rooms holding the near point, in graph order
 			ankerl::unordered_dense::map<const void*, std::uint32_t> startStates;  // the states once the graph planes were judged
 			const char* viewHow = "";                                              // how the last WithinFrustumDistFirst decided
 		};
 		Dump dump;
-		/** @brief Whether this Build takes a dump. Call once a Build, after the room list is read. */
-		bool DumpWanted(std::uint32_t a_roomCount);
+		/** @brief Whether this Build takes a dump. Call once a Build. */
+		bool DumpWanted();
 		/** @brief The dump's first line: the camera and the walk's inputs. */
 		void DumpHeader(const RE::NiPoint3& a_nearPoint, float a_near);
 		/** @brief Writes the dump: occluder states, every program against the engine's map, program 1's stream. At AfterBuild. */
@@ -409,7 +409,7 @@ namespace DCLF
 		Reports::Window visibleReports;                          // RoomVisibility's line every 300 sets
 
 		/**
-		 * @brief The main walks' cost in interiors, logged every report window ("[DCLF] portal walk"): Build's time with both walks and
+		 * @brief The main walks' cost, rooms or none, logged every report window ("[DCLF] portal walk"): Build's time with both walks and
 		 * the encode, the rooms each reached and the program words. Render thread or game thread, Build's.
 		 */
 		struct WalkReport
@@ -419,7 +419,7 @@ namespace DCLF
 			std::uint64_t sumRooms = 0, sumProgramRooms = 0, sumWords = 0;
 			std::uint32_t maxRooms = 0, maxProgramRooms = 0, graphRooms = 0;
 			Reports::Window window;
-			/** @brief Adds one Build of a graph with rooms, and logs the window when it is due. */
+			/** @brief Adds one Build with a graph, and logs the window when it is due. */
 			void Add(double a_ms, std::uint32_t a_rooms, std::uint32_t a_programRooms, std::uint32_t a_graphRooms, std::size_t a_words);
 		};
 		WalkReport walkReport;

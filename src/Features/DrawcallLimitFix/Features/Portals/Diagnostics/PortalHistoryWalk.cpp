@@ -239,7 +239,7 @@ namespace DCLF
 	{
 		namespace History = Features::Portals::History;
 		const void* graph = frame.valid ? frame.graph : nullptr;
-		if (!graph || roomList.empty() || !camera.camera)
+		if (!graph || !camera.camera)
 			return;
 		auto& h = history;
 		// The graph's description at the window's first walk and whenever its version or counts change.

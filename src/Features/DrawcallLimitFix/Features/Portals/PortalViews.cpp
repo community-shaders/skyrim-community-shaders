@@ -1123,7 +1123,7 @@ namespace DCLF
 		frame.valid = false;
 		frame.sceneFrame = Scene::FrameView::Get().SceneStep();
 		programsWalked = false;
-		// Times both walks and the encode of a graph with rooms. Declared first, so it ends after the encode.
+		// Times both walks and the encode, rooms or none. Declared first, so it ends after the encode.
 		struct TimeOnExit
 		{
 			PortalViews& self;
@@ -1131,7 +1131,7 @@ namespace DCLF
 			~TimeOnExit()
 			{
 				const std::uint32_t graphRooms = static_cast<std::uint32_t>(self.roomList.size());
-				if (!self.frame.valid || graphRooms == 0)
+				if (!self.frame.valid)
 					return;
 				LARGE_INTEGER end{};
 				QueryPerformanceCounter(&end);
@@ -1207,7 +1207,7 @@ namespace DCLF
 		frame.rooms.clear();
 		frame.accumulated.clear();
 		frame.cameraRoom = nullptr;
-		dump.active = DumpWanted(static_cast<std::uint32_t>(roomList.size()));
+		dump.active = DumpWanted();
 		crossed.clear();
 		states.clear();  // FUN_1401a4a00, before the walk
 		boxes.clear();

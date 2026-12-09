@@ -15,11 +15,11 @@ namespace DCLF::Features::Portals::CaptureDump
 		enum class State : std::uint8_t
 		{
 			Idle,
-			WantWalk,   // asked; the next Build with rooms takes it
+			WantWalk,   // asked; the next Build with a graph takes it
 			Walking,    // a Build took it and is writing its lines
 			WantRoots,  // the walk's lines are in; the next full judge adds the roots
 			Done,
-			NoWalk,  // the window ended before a Build with rooms took it
+			NoWalk,  // the window ended before a Build with a graph took it
 		};
 
 		std::mutex mutex;
@@ -88,13 +88,13 @@ namespace DCLF::Features::Portals::CaptureDump
 		if (capture != a_capture || state == State::Idle) {
 			taken.absent = "no portal dump was asked for";
 		} else if (state == State::WantWalk || state == State::NoWalk) {
-			taken.absent = "no portal graph with rooms during the window (an exterior, or DCLF's portal walk did not run)";
+			taken.absent = "no portal graph during the window (DCLF's portal walk did not run)";
 		} else if (state == State::Walking) {
 			taken.absent = "the walk's dump did not finish before packaging";
 		} else {
 			auto& text = taken.text;
 			text = fmt::format(
-				"DCLF capture {}: portal dump of the main camera's walk at scene frame {}, the first Build with a portal graph with rooms in the window.\n"
+				"DCLF capture {}: portal dump of the main camera's walk at scene frame {}, the first Build with a portal graph in the window.\n"
 				"The lines are CS_DCLF_PORTAL_DUMP's (docs/development/dclf-validation.md), with CS_DCLF_PORTAL_DUMP=2's line per root.\n",
 				capture, frame);
 			text += "\n[walk]\n";
