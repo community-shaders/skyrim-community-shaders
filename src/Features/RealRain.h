@@ -66,6 +66,8 @@ public:
 	static constexpr uint kMaxRainLights = 8;           ///< Brightest lights at the camera that light the drops. Mirrors MaxLights in DropLight.hlsli
 	static constexpr float kMinLightSoftening = 49.0f;  ///< Game units^2 (~10 cm). Mirrors MinLightDistanceSq in DropLight.hlsli
 	static constexpr float kGustyWind = 0.23f;
+	static constexpr float kLightFadeTime = 0.3f;       ///< Real s a light takes to fade into or out of the list
+	static constexpr float kLightHysteresis = 1.25f;    ///< How many times a held light's rank another must beat to take its place
 	/** @brief m/s per unit of weather wind (0-1): vanilla rain is ~6 m/s, storms ~12. */
 	static constexpr float kWindSpeedScale = 60.0f;
 	/** @brief Max storm wind swing from the weather's direction, radians (50 degrees). */
@@ -234,11 +236,13 @@ private:
 	/** @brief Eases cameraVelocity towards the camera's horizontal motion since last frame, skipping teleports. */
 	void MeasureCameraVelocity();
 	/**
-	 * @brief Fills the buffer's light list with the scene lights that light the drops most at the camera.
+	 * @brief Fills the buffer's light list with the scene lights that light the drops most at the camera. Once a frame:
+	 * lights fade in and out of the list over kLightFadeTime instead of popping, and a light in the list keeps its place
+	 * until another outranks it by kLightHysteresis, so near-equal lights don't trade places every frame.
 	 * @param a_eye World camera to rank them from. Positions are stored in world space: the shaders subtract the camera
 	 * they draw with, as the camera cached when this runs may be another one (reflections, the first-person arms).
 	 */
-	static void SelectRainLights(PerFrame& data, const float4& a_eye);
+	void SelectRainLights(PerFrame& a_data, const float4& a_eye);
 	/** @brief Fills the buffer's weather sky and vanilla cloud colours, the drops' background without Physical Sky. */
 	static void SetSkyColors(PerFrame& data);
 	/** @brief World camera position from the last rain draw; the cached frame buffer's until the rain has drawn. */
@@ -343,7 +347,18 @@ private:
 	float2 cameraVelocity{};      ///< Horizontal camera velocity eased over kCameraVelocityResponse, game units per real second
 	bool hasLastCameraPosition = false;
 	float4 rainCameraPosition{};  ///< World camera position recorded during the rain draw
-	float2 cameraStep{};          ///< Camera displacement this frame, game units; 0 on a teleport
+
+	/// A light in the rain's list, kept across frames so it can fade in and out
+	struct RainLightSlot
+	{
+		const RE::NiLight* key = nullptr;  ///< Identifies the light; compared only, never dereferenced, as it may be gone
+		float weight = 0.0f;               ///< How far it has faded in, 0-1
+		float4 position{};                 ///< Last seen, so a light that disappears fades out where it was
+		float4 color{};                    ///< Last seen
+	};
+	std::array<RainLightSlot, kMaxRainLights> rainLights{};
+	uint rainLightCount = 0;
+	float2 cameraStep{};  ///< Camera displacement this frame, game units; 0 on a teleport
 	bool motionHistoryReset = true;
 	double motionTravel[2]{};                                               ///< Drops' horizontal travel relative to the camera so far, game units
 	std::array<std::array<double, 2>, kMotionHistorySize> motionHistory{};  ///< motionTravel at each sample, ring
