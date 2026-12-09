@@ -65,11 +65,22 @@ namespace Raindrop
 		return 9.65 - 10.3 * exp(-0.6 * diameter);
 	}
 
+	/**
+	 * @brief Diameter in mm for uniform u in [0, 1), from the size distribution truncated to [minimum, maximum].
+	 * @param rate DiameterRate().
+	 * @param span 1 - exp(-rate * (maximum - minimum)), the share of the untruncated distribution the range holds.
+	 * Callers drawing many drops from one range pass both once.
+	 */
+	float SampleDiameter(float u, float minimum, float rate, float span)
+	{
+		return minimum - log(1.0 - u * span) / rate;
+	}
+
 	/** @brief Diameter in mm for uniform u in [0, 1), from the size distribution truncated to [minimum, maximum]. */
 	float SampleDiameter(float u, float minimum, float maximum)
 	{
-		const float span = 1.0 - exp(-DiameterRate() * (maximum - minimum));
-		return minimum - log(1.0 - u * span) / DiameterRate();
+		const float rate = DiameterRate();
+		return SampleDiameter(u, minimum, rate, 1.0 - exp(-rate * (maximum - minimum)));
 	}
 
 	/**
