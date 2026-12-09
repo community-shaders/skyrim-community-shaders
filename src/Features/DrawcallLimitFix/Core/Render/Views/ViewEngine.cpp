@@ -370,6 +370,11 @@ namespace DCLF
 		const bool ok = RenderGraphRuntime::Get().ExecuteEpoch(epochs.segments[a_epoch], [&](org::RenderGraph&) {
 			if (!a_faces.empty())
 				drawn = impl->CommitView(*shape, a_faces, a_listed.inputs, trees ? &rows : nullptr);
+			else if (const auto frame = revision.shape->Value<ViewFrame>(); frame && frame->latch) {
+				// No faces, so nothing commits the view's latch. Its block keeps unwritten values, so the run's region is
+				// zeroed: a pass that reads it gets zeros, not an earlier submission's values. Zero writes only what was written.
+				frame->latch->Zero(RenderGraphRuntime::Get().Host()->CurrentRun());
+			}
 			impl->SubmitRevisionRecording(epoch, *revision.recordings, 0);
 			owners.Seal(impl->scene.get());
 			Direct::AdoptSiteRun();

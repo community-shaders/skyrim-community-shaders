@@ -231,6 +231,10 @@ struct ORGCloudMaps::Impl
 			a_registration.latch->Write(a_run, placed.offset, std::as_bytes(std::span(groups)).first((std::min)(groups.size() * sizeof(org::services::GenerateMipsGroups), std::size_t(placed.bytes))));
 			return;
 		}
+		// A newer desc may bind other textures, which this step's groups and constants were not sized for. The submission that
+		// made the newer desc queued its own work for the step, behind this one, so this dispatch is left out.
+		if (placed.desc->serial != a_pending.step->serial)
+			return;
 		if (!a_pending.constants.empty())
 			a_registration.latch->Write(a_run, placed.offset, std::span(a_pending.constants).first((std::min)(a_pending.constants.size(), std::size_t(placed.bytes))));
 		a_registration.gate->OpenDispatch(placed.entry, a_pending.groups[0], a_pending.groups[1], a_pending.groups[2]);
@@ -245,7 +249,7 @@ struct ORGCloudMaps::Impl
 		const auto run = host->CurrentRun();
 		const auto holds = [&](const PendingStep& a_pending) {
 			const auto found = a_registration.steps.find(a_pending.step->name);
-			// A newer desc of the step serves too: its work runs after this one.
+			// A newer desc of the step serves too: its own work runs after this one, and Run leaves this one's dispatch out.
 			return found != a_registration.steps.end() && found->second.desc->serial >= a_pending.step->serial;
 		};
 		for (auto& [owner, queue] : queues) {

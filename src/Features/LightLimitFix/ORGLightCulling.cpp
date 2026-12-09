@@ -374,11 +374,15 @@ namespace
 		a_client.commit = [a_resources](const FrameAnchors::Point&) {
 			const auto& resources = *a_resources;
 			const org::RunRef run = RenderGraph::RunGate::Current();
-			resources.latch->WriteValue(run, 0, resources.staged);
+			// The capacity is the bound buffers' grid now, not at the last SetFrame. A frame that reaches the commit without
+			// SetFrame after the buffers shrank would otherwise dispatch and clamp past them.
+			LLFLatch latch = resources.staged;
+			const Grid capacity = BoundGrid(resources);
+			std::copy(capacity.begin(), capacity.end(), latch.clusterCapacity);
+			resources.latch->WriteValue(run, 0, latch);
 			if (resources.stagedBytes)
 				resources.latch->Write(run, kLatchLightsOffset, std::span<const std::byte>(resources.stagedLights.data(), resources.stagedBytes));
 			// The dispatches cover the bound buffers' grid. The shaders skip clusters outside the run's grid.
-			const Grid capacity{ resources.staged.clusterCapacity[0], resources.staged.clusterCapacity[1], resources.staged.clusterCapacity[2] };
 			if (!ClustersOf(capacity))
 				return;
 			resources.gate->OpenDispatch(kBuildEntry, (ClustersOf(capacity) + 63) / 64);
