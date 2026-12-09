@@ -23,6 +23,26 @@ namespace InteriorSunOpenings
 		bool operator==(const ShellShape&) const = default;
 	};
 
+	struct ShadowMapPreview
+	{
+		static constexpr UINT kPreviewSize = 512;
+		struct Cascade
+		{
+			std::unique_ptr<Texture2D> image;
+			bool drawn{};
+		};
+		explicit ShadowMapPreview(size_t count) : cascades(count) {}
+		/** Renders a native depth slice and its accepted entry mask for the feature menu. */
+		void Draw(size_t index, const Projection& projection, ID3D11ShaderResourceView* entries, ID3D11VertexShader* fullscreen, ID3D11RasterizerState* raster);
+		std::vector<Cascade> cascades;
+		bool visibleThisFrame{};
+
+	private:
+		winrt::com_ptr<ID3D11PixelShader> shader;
+		std::unique_ptr<ConstantBuffer> constants;
+		bool failed{};
+	};
+
 	struct Detector
 	{
 		/** Updates the structural geometry used to find openings in the loaded interior. */
@@ -32,7 +52,7 @@ namespace InteriorSunOpenings
 		/** Combines admitted openings with authored panes and closes the remaining native shadow texels. */
 		void Draw(const Projection& projection, ID3D11ShaderResourceView* panes, ID3D11RenderTargetView* mergedTarget, ID3D11ShaderResourceView* mergedEntries,
 			ID3D11VertexShader* fullscreen, ID3D11RasterizerState* raster, ID3D11DepthStencilState* writeDepth,
-			const std::array<winrt::com_ptr<ID3D11SamplerState>, 4>& materialSamplers);
+			const std::array<winrt::com_ptr<ID3D11SamplerState>, 4>& materialSamplers, ShadowMapPreview* preview, size_t cascadeIndex);
 
 	private:
 		struct Grid

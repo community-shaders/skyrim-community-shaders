@@ -356,6 +356,19 @@ uint CornerDepth(int2 corner)
 }
 
 #else
+float4 PreviewShadowMap(float4 position : SV_Position) : SV_Target
+{
+	uint2 pixel = uint2(position.xy);
+	uint2 first = pixel * ShadowSize / PreviewSize;
+	uint2 end = max(first + 1, (pixel + 1) * ShadowSize / PreviewSize);
+	for (uint y = first.y; y < end.y; ++y)
+		for (uint x = first.x; x < end.x; ++x)
+			if (WindowShadow::Open(DepthGrid.Load(int3(x, y, 0))))
+				return float4(1.0, 0.45, 0.0, 1.0);
+	float depth = ShadowDepth.Load(int4((first + end - 1) / 2, ShadowSlice, 0));
+	return float4(depth.xxx, 1);
+}
+
 StructuredBuffer<uint3> ApertureCells : register(t0);
 
 struct OpeningVertex

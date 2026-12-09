@@ -75,6 +75,73 @@ namespace InteriorSunOpenings
 		}
 	}
 
+	void ShadowMapPreview::Draw(size_t index, const Projection& projection, ID3D11ShaderResourceView* entries, ID3D11VertexShader* fullscreen, ID3D11RasterizerState* raster)
+	{
+		if (failed)
+			return;
+		auto& cascade = cascades[index];
+		auto& image = cascade.image;
+		try {
+			const auto& stencil = globals::game::renderer->GetDepthStencilData().depthStencils[projection.target];
+			auto depth = REX::W32::AsReal(stencil.depthSRV);
+			D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+			if (depth)
+				depth->GetDesc(&view);
+			if (view.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2DARRAY || projection.slice < view.Texture2DArray.FirstArraySlice ||
+				projection.slice - view.Texture2DArray.FirstArraySlice >= view.Texture2DArray.ArraySize) {
+				image.reset();
+				return;
+			}
+			if (!shader) {
+				shader.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(kShader, { { "OPENING_COMPOSITE", "1" } }, "ps_5_0", "PreviewShadowMap")));
+				if (!shader)
+					throw std::runtime_error("Could not compile PreviewShadowMap");
+				Util::SetResourceName(shader.get(), "InteriorSun::ShadowMapPreview PS");
+				constants = std::make_unique<ConstantBuffer>(ConstantBufferDesc<Constants>(), "InteriorSun::ShadowMapPreview Constants");
+			}
+			if (!image) {
+				D3D11_TEXTURE2D_DESC desc{};
+				desc.Width = desc.Height = kPreviewSize;
+				desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+				desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+				desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+				image = std::make_unique<Texture2D>(desc, std::format("InteriorSun::ShadowMapPreview {}", index).c_str());
+				image->CreateRTV({ desc.Format, D3D11_RTV_DIMENSION_TEXTURE2D });
+				D3D11_SHADER_RESOURCE_VIEW_DESC srv{ desc.Format, D3D11_SRV_DIMENSION_TEXTURE2D };
+				srv.Texture2D.MipLevels = 1;
+				image->CreateSRV(srv);
+			}
+			D3D11_TEXTURE2D_DESC source;
+			REX::W32::AsReal(stencil.texture)->GetDesc(&source);
+			constants->Update(Constants{ .slice = projection.slice - view.Texture2DArray.FirstArraySlice, .width = source.Width, .height = source.Height, .previewSize = kPreviewSize });
+			auto ctx = globals::d3d::context;
+			Util::FullscreenPassScope scope(ctx);
+			D3D11_VIEWPORT viewport{ 0, 0, float(kPreviewSize), float(kPreviewSize), 0, 1 };
+			ctx->RSSetViewports(1, &viewport);
+			ctx->RSSetState(raster);
+			ctx->IASetInputLayout(nullptr);
+			ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+			ctx->GSSetShader(nullptr, nullptr, 0);
+			ctx->HSSetShader(nullptr, nullptr, 0);
+			ctx->DSSetShader(nullptr, nullptr, 0);
+			ctx->VSSetShader(fullscreen, nullptr, 0);
+			ctx->PSSetShader(shader.get(), nullptr, 0);
+			ctx->OMSetBlendState(nullptr, nullptr, UINT_MAX);
+			auto rtv = image->rtv.get();
+			ctx->OMSetRenderTargets(1, &rtv, nullptr);
+			auto cb = constants->CB();
+			ctx->PSSetConstantBuffers(0, 1, &cb);
+			ID3D11ShaderResourceView* inputs[]{ depth, entries };
+			ctx->PSSetShaderResources(0, ARRAYSIZE(inputs), inputs);
+			ctx->Draw(3, 0);
+			cascade.drawn = true;
+		} catch (const std::exception& e) {
+			logger::error("[Interior Sun] Could not draw shadow map preview: {}", e.what());
+			image.reset();
+			failed = true;
+		}
+	}
+
 	bool Detector::Initialize()
 	{
 		auto compute = [](auto& shader, const char* name, const char* define = nullptr) {
@@ -432,7 +499,7 @@ namespace InteriorSunOpenings
 
 	void Detector::Draw(const Projection& projection, ID3D11ShaderResourceView* panes, ID3D11RenderTargetView* mergedTarget, ID3D11ShaderResourceView* mergedEntries,
 		ID3D11VertexShader* fullscreen, ID3D11RasterizerState* raster, ID3D11DepthStencilState* writeDepth,
-		const std::array<winrt::com_ptr<ID3D11SamplerState>, 4>& materialSamplers)
+		const std::array<winrt::com_ptr<ID3D11SamplerState>, 4>& materialSamplers, ShadowMapPreview* preview, size_t cascadeIndex)
 	{
 		globals::profiler->BeginPass("InteriorSun::DetectPhysicalOpenings");
 		const SKSE::stl::scope_exit endPass([]() noexcept { globals::profiler->EndPass(); });
@@ -500,6 +567,9 @@ namespace InteriorSunOpenings
 		ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 		ctx->VSSetShader(fullscreen, nullptr, 0);
 		ctx->OMSetBlendState(nullptr, nullptr, UINT_MAX);
+
+		if (preview)
+			preview->Draw(cascadeIndex, projection, mergedEntries, fullscreen, raster);
 
 		ID3D11ShaderResourceView* none[4]{};
 		ctx->PSSetShaderResources(0, ARRAYSIZE(inputs), none);
