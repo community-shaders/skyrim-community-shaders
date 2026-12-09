@@ -639,12 +639,12 @@ PhysicalLens::FocusInputs PhysicalLens::FocusInputsFor(const CinematicCamera::Ph
 {
 	FocusInputs data{ camera.ScreenPointUV, camera.ManualDistanceM * .001f, camera.TransitionSpeed,
 		camera.Mode == CinematicCamera::FocusMode::ScreenPoint, reset };
-	// The focus targets come from the adopted snapshot (PostProcessing::Block).
+	// The focus targets come from the adopted snapshot (PostProcessing::Block), measured from the drawn camera.
 	const auto* focus = Snapshot::CurrentBlock<PostProcessing::Block>();
 	if (!focus)
 		return data;
 	if (camera.Mode == CinematicCamera::FocusMode::Target) {
-		const auto& target = focus->cameraTarget;
+		const auto target = focus->cameraTarget.Drawn();
 		if (target.hasTarget) {
 			data.automatic = target.projected;
 			data.uv = target.focusCoord;
@@ -652,10 +652,11 @@ PhysicalLens::FocusInputs PhysicalLens::FocusInputsFor(const CinematicCamera::Ph
 		}
 	}
 	if (focus->raceMenu) {
-		data.automatic = focus->player.projected;
+		const auto player = focus->player.Drawn();
+		data.automatic = player.projected;
 		if (data.automatic)
-			data.uv = focus->player.coord;
-		data.manualKM = Util::Units::GameUnitsToMeters(focus->player.distance) * .001f;
+			data.uv = player.coord;
+		data.manualKM = Util::Units::GameUnitsToMeters(player.distance) * .001f;
 	}
 	return data;
 }

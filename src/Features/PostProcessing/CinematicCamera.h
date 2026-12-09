@@ -175,6 +175,12 @@ namespace CinematicCamera
 		float GetDistanceToReference(RE::TESObjectREFR* a_ref);
 		bool GetReferenceFocusCoord(RE::TESObjectREFR* a_ref, float2& a_focusCoord);
 
+		/**
+		 * @brief A focus point as the render frame's drawn camera (Snapshot::FrameCamera::View()) sees it: its distance in game units,
+		 * and its screen coordinate when it is on screen. False, nothing written, without a drawn camera. Render owner.
+		 */
+		static bool DrawnFocus(const RE::NiPoint3& a_point, bool& a_projected, float2& a_coord, float& a_distance);
+
 		// Target selection with the existing priority: console pick (when
 		// allowed), TDM lock, dialogue speaker. Updates a_currentRef for UI.
 		RE::TESObjectREFR* FindTarget(bool a_allowConsoleSelection, uint& a_currentRef);
@@ -185,6 +191,11 @@ namespace CinematicCamera
 			bool projected = false;  // target visible on screen -> autofocus at coord
 			float2 focusCoord = { 0.5f, 0.5f };
 			float distanceM = 10.0f;
+			bool hasPoint = false;  // point is the target's focus point
+			RE::NiPoint3 point{};
+
+			/** @brief This result measured from the drawn camera (DrawnFocus), when it has a point. Render owner. */
+			TargetFocusResult Drawn() const;
 
 			bool operator==(const TargetFocusResult&) const = default;
 		};
@@ -199,6 +210,8 @@ namespace CinematicCamera
 		bool historyProjected = false;
 		float2 historyCoord = { 0.5f, 0.5f };
 		float historyDistanceM = 10.0f;
+		bool historyHasPoint = false;
+		RE::NiPoint3 historyPoint{};
 	};
 
 	struct Controller

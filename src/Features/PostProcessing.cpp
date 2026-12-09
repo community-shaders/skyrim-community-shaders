@@ -1082,6 +1082,14 @@ void PostProcessing::Prepass()
 		imageSpaceManager->gameISData = block->imageSpace;
 }
 
+PostProcessing::Block::Target PostProcessing::Block::Target::Drawn() const
+{
+	Target drawn = *this;
+	if (hasPoint)
+		CinematicCamera::FocusResolver::DrawnFocus(point, drawn.projected, drawn.coord, drawn.distance);
+	return drawn;
+}
+
 void PostProcessing::Capture(Snapshot::Builder& a_builder)
 {
 	auto& self = globals::features::postProcessing;
@@ -1121,6 +1129,8 @@ void PostProcessing::Capture(Snapshot::Builder& a_builder)
 	const auto resolve = [&](RE::TESObjectREFR* a_ref) {
 		Block::Target target{ .found = true, .distance = resolver.GetDistanceToReference(a_ref) };
 		target.projected = resolver.GetReferenceFocusCoord(a_ref, target.coord);
+		target.hasPoint = true;
+		target.point = resolver.GetReferenceFocusPosition(a_ref);
 		return target;
 	};
 	block.consoleRefSet = console;

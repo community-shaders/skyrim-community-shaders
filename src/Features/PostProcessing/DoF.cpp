@@ -652,7 +652,7 @@ DoF::Frame DoF::PrepareFrame(float a_width, float a_height)
 	float bladeRoundness = renderSettings.BokehBladeRoundness;
 	bool noTarget = false;
 
-	// The focus targets come from the adopted snapshot (PostProcessing::Block).
+	// The focus targets come from the adopted snapshot (PostProcessing::Block), measured from the drawn camera.
 	const auto* focus = owner ? Snapshot::CurrentBlock<PostProcessing::Block>() : nullptr;
 	const auto* cam = focus && focus->cameraValid ? &focus->camera : nullptr;
 	if (focus && focus->consoleRefSet)
@@ -678,7 +678,7 @@ DoF::Frame DoF::PrepareFrame(float a_width, float a_height)
 			{
 				// Target focus keeps the DoF console-selection preference. Target mode
 				// never swaps the focal length; the unified lens always wins.
-				const auto& result = focus->cameraTarget;
+				const auto result = focus->cameraTarget.Drawn();
 				if (result.hasTarget) {
 					if (result.projected) {
 						autoFocus = true;
@@ -699,7 +699,7 @@ DoF::Frame DoF::PrepareFrame(float a_width, float a_height)
 		float targetFocusDistanceGame = 0;
 		autoFocus = false;
 
-		const auto& target = focus->dofTarget;
+		const auto target = focus->dofTarget.Drawn();
 		// Without a target the frame keeps its constants (a 1 mm lens, no near blur), and run says the image stays as it is.
 		noTarget = !target.found;
 		if (target.found) {
@@ -722,11 +722,12 @@ DoF::Frame DoF::PrepareFrame(float a_width, float a_height)
 	if (focus && focus->raceMenu) {
 		if (!cam)
 			focusLen = RaceMenuFocalLengthMM;
-		autoFocus = focus->player.projected;
+		const auto player = focus->player.Drawn();
+		autoFocus = player.projected;
 		if (autoFocus)
-			focusCoord = focus->player.coord;
+			focusCoord = player.coord;
 		else
-			manualFocus = Util::Units::GameUnitsToMeters(focus->player.distance) * 0.001f;
+			manualFocus = Util::Units::GameUnitsToMeters(player.distance) * 0.001f;
 		debugFocusPlane = manualFocus;
 	}
 

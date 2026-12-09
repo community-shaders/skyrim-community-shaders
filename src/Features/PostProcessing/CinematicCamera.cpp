@@ -1,5 +1,6 @@
 #include "CinematicCamera.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
 
 #include "CSEditor/SceneManager/SceneWidgetInterceptor.h"
 #include "I18n/I18n.h"
@@ -141,6 +142,30 @@ namespace CinematicCamera
 		return true;
 	}
 
+	bool FocusResolver::DrawnFocus(const RE::NiPoint3& a_point, bool& a_projected, float2& a_coord, float& a_distance)
+	{
+		const auto& view = Snapshot::FrameCamera::View();
+		if (!view.valid)
+			return false;
+		a_distance = view.position.GetDistance(a_point);
+		RE::NiPoint3 screen;
+		a_projected = Snapshot::FrameCamera::WorldToScreen(view, a_point, screen, 1e-5f) && std::isfinite(screen.x) && std::isfinite(screen.y) && screen.z > 0.0f &&
+		              screen.x >= 0.0f && screen.x <= 1.0f && screen.y >= 0.0f && screen.y <= 1.0f;
+		// The port's origin is bottom-left; texture UVs' is top-left.
+		if (a_projected)
+			a_coord = float2(screen.x, 1.0f - screen.y);
+		return true;
+	}
+
+	FocusResolver::TargetFocusResult FocusResolver::TargetFocusResult::Drawn() const
+	{
+		TargetFocusResult drawn = *this;
+		float distance = 0.0f;
+		if (hasPoint && DrawnFocus(point, drawn.projected, drawn.focusCoord, distance))
+			drawn.distanceM = Util::Units::GameUnitsToMeters(distance);
+		return drawn;
+	}
+
 	RE::TESObjectREFR* FocusResolver::FindTarget(bool a_allowConsoleSelection, uint& a_currentRef)
 	{
 		RE::TESObjectREFR* target = nullptr;
@@ -181,6 +206,8 @@ namespace CinematicCamera
 				result.projected = historyProjected;
 				result.focusCoord = historyCoord;
 				result.distanceM = historyDistanceM;
+				result.hasPoint = historyHasPoint;
+				result.point = historyPoint;
 			}
 			return result;
 		}
@@ -189,11 +216,15 @@ namespace CinematicCamera
 		result.hasTarget = true;
 		result.distanceM = Util::Units::GameUnitsToMeters(distanceGameUnits);
 		result.projected = GetReferenceFocusCoord(target, result.focusCoord);
+		result.hasPoint = true;
+		result.point = GetReferenceFocusPosition(target);
 
 		hasValidHistory = true;
 		historyProjected = result.projected;
 		historyCoord = result.focusCoord;
 		historyDistanceM = result.distanceM;
+		historyHasPoint = true;
+		historyPoint = result.point;
 		return result;
 	}
 

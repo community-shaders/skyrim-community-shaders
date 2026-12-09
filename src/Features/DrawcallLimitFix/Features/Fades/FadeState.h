@@ -48,7 +48,7 @@ namespace DCLF
 		std::array<float, 2> TreeHeightTest();
 		/** @brief Render thread, at the depth commit. */
 		void LatchGlobals(float (&a_eye)[4], float (&a_treeHeight)[2]);
-		/** @brief Render side. The main camera's frustum planes; false without a camera. Native: the ticket's; guest reads now. */
+		/** @brief Render side. The main camera's frustum planes; false without a camera. Native: the drawn camera's (FrameCamera::View()); guest reads now. */
 		bool MainCameraFrustum(ShadowCameras::Planes& a_out);
 
 		FadeNodeState ReadNode(const RE::NiAVObject& a_node);

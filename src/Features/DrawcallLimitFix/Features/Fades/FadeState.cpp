@@ -8,6 +8,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
+#include "Features/DrawcallLimitFix/Features/Portals/DrawnView.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "Snapshot/Publication.h"
 
@@ -37,8 +38,6 @@ namespace DCLF::FadeState
 			std::array<float, 4> eye{};
 			std::array<float, 2> treeHeight{ 0.0f, std::numeric_limits<float>::infinity() };
 			FadeFrame frame{};  // the engine's values, the step for one update; no camera, no tree height
-			bool camera = false;
-			ShadowCameras::Planes frustum{};
 		};
 
 		/** @brief The rendered ticket's fade inputs, or null before the first ticket. */
@@ -375,10 +374,6 @@ namespace DCLF::FadeState
 		auto t = std::make_shared<TicketFades>();
 		if (const auto* camera = MainCameraNow()) {
 			t->eye = { camera->world.translate.x, camera->world.translate.y, camera->world.translate.z, At<float>(camera, kCameraLodAdjust) };
-			ShadowCameras::Camera matrices;
-			ShadowCameras::CameraMatrices(*camera, matrices);
-			t->camera = true;
-			t->frustum = matrices.frustum;
 		}
 		// Match the list processes' height test. Their +0x121 byte is only written by constructors, so it is 0.
 		const std::uint32_t count = Global<std::uint32_t>(Engine::Address::kSceneListCount);
@@ -414,13 +409,9 @@ namespace DCLF::FadeState
 
 	bool MainCameraFrustum(ShadowCameras::Planes& a_out)
 	{
-		if (::RenderGraph::Engine::Native::Active()) {
-			const auto* ticket = Ticketed();
-			if (!ticket || !ticket->camera)
-				return false;
-			a_out = ticket->frustum;
-			return true;
-		}
+		// Native: the camera the render frame is drawn with.
+		if (::RenderGraph::Engine::Native::Active())
+			return Portals::DrawnPlanes(a_out);
 		const auto* camera = MainCameraNow();
 		if (!camera)
 			return false;
