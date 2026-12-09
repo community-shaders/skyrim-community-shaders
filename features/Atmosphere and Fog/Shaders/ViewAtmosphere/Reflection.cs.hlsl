@@ -130,9 +130,9 @@ void BuildAngularPhase(uint2 pixel, uint ray)
 }
 
 /** @brief Sun visibility at a cell's sample point; terrainBlur widens terrain shadow edges to the cell's height. */
-float DirectVisibility(float3 position, float terrainBlur)
+float DirectVisibility(float3 position, float terrainBlur, out float fogVisibility)
 {
-	float visibility = dot(PhysSky::GetDirlightTransmittance(position + FrameBuffer::CameraPosAdjust.xyz, LinearSampler, true), 1.0 / 3.0);
+	float visibility = 1.0;
 #	ifdef TERRAIN_SHADOWS
 	if (ViewAtmosphere::Data[0].flags.z & 256u)
 		visibility *= TerrainShadows::GetTerrainShadow(position + FrameBuffer::CameraPosAdjust.xyz, LinearSampler, terrainBlur);
@@ -141,7 +141,9 @@ float DirectVisibility(float3 position, float terrainBlur)
 	if (ViewAtmosphere::Data[0].flags.z & 512u)
 		visibility *= CloudShadows::GetCloudShadowMult(position, LinearSampler);
 #	endif
-	return saturate(visibility);
+	const float cloudVisibility = PhysSky::SampleCloudTransmittance(position + FrameBuffer::CameraPosAdjust.xyz, LinearSampler, true).x;
+	fogVisibility = saturate(visibility * (SharedData::physSkyData.directionalLightEnabled ? cloudVisibility : 1.0));
+	return saturate(visibility * cloudVisibility);
 }
 
 float SkyVisibility(float3 position, float3 direction, float g)
@@ -255,7 +257,8 @@ float3 FogSource(float3 position, float3 direction, float visibility, float phas
 	// One point stands for the whole cell, so terrain shadow edges are spread over half its vertical extent.
 	const float2 rowZ = RowZBounds(pixel.y);
 	const float terrainBlur = 0.5 * (length(position) * abs(rowZ.x - rowZ.y) + (farDistance - nearDistance) * abs(direction.z));
-	const float directVisibility = DirectVisibility(position, terrainBlur);
+	float fogVisibility;
+	const float directVisibility = DirectVisibility(position, terrainBlur, fogVisibility);
 	const float3 diffuseVisibility = SkyVisibility(position, direction, 0.0) * PhysSky::GetCloudDiffuseTransmittance(position + FrameBuffer::CameraPosAdjust.xyz);
 	const SharedData::PhysSkyData sky = SharedData::physSkyData;
 	// Existing world shadow data follows the active directional caster only.
@@ -269,7 +272,7 @@ float3 FogSource(float3 position, float3 direction, float visibility, float phas
 	if (ViewAtmosphere::Data[0].flags.y != 0u && stepKm > 0.0) {
 		const float fogExtinction = FogOpticalDepth(direction, nearDistance, farDistance) / stepKm;
 		extinction += fogExtinction;
-		source += fogExtinction * FogSource(position, direction, directVisibility, AngularFog[thread.y]);
+		source += fogExtinction * FogSource(position, direction, fogVisibility, AngularFog[thread.y]);
 	}
 #	endif
 	const float3 tau = extinction * stepKm;

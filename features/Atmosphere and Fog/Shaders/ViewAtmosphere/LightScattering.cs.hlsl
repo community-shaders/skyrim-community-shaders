@@ -53,13 +53,13 @@ float MediumVisibility(float3 position, out float atmosphereVisibility, out floa
 	if ((ViewAtmosphere::Data[0].flags.z & 512u) && CloudShadows::IntersectCloudDist(position, SharedData::DirLightDirection.xyz) >= 0.0)
 		layerShadow = CloudShadows::GetCloudShadowMult(position, LinearSampler);
 #endif
-	const float volumeShadow = PhysSky::GetDirlightTransmittance(position + FrameBuffer::CameraPosAdjust.xyz, LinearSampler, true).x;
+	const float volumeShadow = PhysSky::SampleCloudTransmittance(position + FrameBuffer::CameraPosAdjust.xyz, LinearSampler, true).x;
 	const float2 remap = SharedData::physSkyData.cloudShadowRemapRange;
 	// MS LUTs assume clear-sky illumination. Keep cloud transport on that source
 	// beyond the direct-shadow box, including light scattered by the clouds.
 	diffuseVisibility = atmosphereVisibility * PhysSky::Remap(layerShadow, remap.x, remap.y, 0, 1) * PhysSky::GetCloudDiffuseTransmittance(position + FrameBuffer::CameraPosAdjust.xyz);
 	atmosphereVisibility *= PhysSky::Remap(layerShadow, remap.x, remap.y, 0, 1) * PhysSky::Remap(volumeShadow, remap.x, remap.y, 0, 1);
-	visibility *= layerShadow * volumeShadow;
+	visibility *= layerShadow * (SharedData::physSkyData.directionalLightEnabled ? volumeShadow : 1.0);
 	return saturate(visibility);
 }
 

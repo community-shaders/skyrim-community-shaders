@@ -441,6 +441,8 @@ Texture2D<float4> TexSkyTail : register(t66);
 
 	float3 SampleDirLightTr(SamplerState samp)
 	{
+		if (!SharedData::physSkyData.directionalLightEnabled)
+			return 1.0;
 		return SampleTr(GetDirLightBodyDir(), samp, SharedData::physSkyData.diskAngularRadius.w);
 	}
 
@@ -788,7 +790,7 @@ Texture2D<float4> TexSkyTail : register(t66);
 		return CloudShadowVolume::GetSample(posRelative, sunDir, boundsMin, boundsMax, dimensions.xy);
 	}
 
-	float3 GetDirlightTransmittance(float3 worldPosAbs, SamplerState samp, bool useFarField = false)
+	float3 SampleCloudTransmittance(float3 worldPosAbs, SamplerState samp, bool useFarField = false)
 	{
 		SharedData::PhysSkyData data = SharedData::physSkyData;
 		float3 transmittance = 1.0;
@@ -815,6 +817,13 @@ Texture2D<float4> TexSkyTail : register(t66);
 #	endif
 
 		return cloudTransmittance.xxx;
+	}
+
+	float3 GetDirlightTransmittance(float3 worldPosAbs, SamplerState samp, bool useFarField = false)
+	{
+		if (!SharedData::physSkyData.directionalLightEnabled)
+			return 1.0;
+		return SampleCloudTransmittance(worldPosAbs, samp, useFarField);
 	}
 #endif
 
