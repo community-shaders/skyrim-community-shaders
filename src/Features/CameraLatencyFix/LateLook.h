@@ -32,7 +32,7 @@ namespace CameraLatency::LateLook
 		None,      // the game drives the camera from look input
 		Off,       // the setting is off
 		NotWorld,  // not a world frame, or paused
-		Menu,      // a menu that takes input, or the console
+		Menu,      // a menu or CS's UI owns the mouse (MenuOwnsLook), or the console or dialogue is open
 		Chain,     // PlayerCharacter::Update did not run in this update or the one before (latch unknown)
 		Camera,    // a camera state that does not follow look input (vanity, furniture, killcam, free camera, transitions)
 		Input,     // the player's controls or looking are disabled (scenes, dialogue, scripts)
@@ -85,6 +85,18 @@ namespace CameraLatency::LateLook
 	* poll, after PlayerControls set the look vector.
 	*/
 	void OnPollDispatched(RE::InputEvent* const* a_events);
+
+	/**
+	* @brief The game's poll dispatched its events, or CS's UI took them (a_uiTook: the dispatch got none). Decides who owns the mouse:
+	* the camera while the game applied the poll's mouse counts to look (PlayerControls set a look vector), a menu while it did not or
+	* CS's UI took them. A poll without mouse counts leaves the camera the owner only while the open menus and input contexts are the
+	* ones it last had the mouse under. Counts a menu owned are dropped from the input tap, so no render turns by them, before or after
+	* the menu closes. Game poll, before the "look" test command's counts.
+	*/
+	void OnPollLookOwner(bool a_uiTook);
+
+	/** @brief Whether a menu or CS's UI owns the mouse: the last poll's owner, or CS's UI taking input now. Any thread. */
+	bool MenuOwnsLook();
 
 	/**
 	* @brief The "look" test command's counts at a poll: added to the look vector as LookHandler and PlayerControls would set it for

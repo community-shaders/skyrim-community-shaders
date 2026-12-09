@@ -1061,10 +1061,12 @@ struct BSInputDeviceManager_PollInputDevices
 		if (blockedDevice && menu->SwallowsGameInput() && !menu->PreviewFliesPublished()) {
 			constexpr RE::InputEvent* const dummy[] = { nullptr };
 			func(a_dispatcher, dummy);
+			CameraLatency::LateLook::OnPollLookOwner(true);
 			return;
 		}
 
 		func(a_dispatcher, a_events);
+		CameraLatency::LateLook::OnPollLookOwner(false);
 		CameraLatency::LateLook::OnPollDispatched(a_events);
 		Testing::ApplyLook(look);
 		if (StallProbe::On())

@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 namespace CameraLatency::InputTap
 {
@@ -29,6 +30,8 @@ namespace CameraLatency::InputTap
 		{
 			std::int64_t givenX = 0, givenY = 0, givenZ = 0;  // the input thread's totals at the game's last read
 			double virtualX = 0.0, virtualY = 0.0;            // counts from no device, consumed when applied
+			std::int64_t lastX = 0, lastY = 0;                // what the game's last read gave
+			std::int64_t droppedX = 0, droppedY = 0;          // counts the game read but did not apply to look
 			double padGainX = 0.0, padGainY = 0.0;            // counts a stick-second, from the last poll
 			double padIntegralX = 0.0, padIntegralY = 0.0;    // the stick's integral at the last poll
 			bool padValid = false;
@@ -88,11 +91,12 @@ namespace CameraLatency::InputTap
 		{
 			static void thunk(void* a_manager, void* a_device, std::uint32_t a_size, void* a_state)
 			{
+				auto& tap = Get();
 				if (!a_device || a_size != sizeof(MouseState) || !Input::Thread::Running()) {
+					tap.writer.lastX = tap.writer.lastY = 0;
 					func(a_manager, a_device, a_size, a_state);
 					return;
 				}
-				auto& tap = Get();
 				Input::Thread::SetMouseDevice(a_device);
 				PublishGameState();
 				const auto sample = Input::Thread::Read();
@@ -105,6 +109,8 @@ namespace CameraLatency::InputTap
 				if (sample.foreground)
 					for (std::size_t i = 0; i < 5; ++i)
 						out.buttons[i] = (sample.buttons >> i) & 1 ? 0x80 : 0;
+				game.lastX = sample.x - game.givenX;
+				game.lastY = sample.y - game.givenY;
 				game.givenX = sample.x;
 				game.givenY = sample.y;
 				game.givenZ = sample.wheel;
@@ -135,7 +141,24 @@ namespace CameraLatency::InputTap
 	TapCounts Consumed()
 	{
 		const auto game = Get().published.Load();
-		return { static_cast<double>(game.givenX) + game.virtualX, static_cast<double>(game.givenY) + game.virtualY };
+		return { static_cast<double>(game.givenX - game.droppedX) + game.virtualX, static_cast<double>(game.givenY - game.droppedY) + game.virtualY };
+	}
+
+	bool LastReadMoved()
+	{
+		const auto& game = Get().writer;
+		return game.lastX != 0 || game.lastY != 0;
+	}
+
+	void DropLastRead()
+	{
+		auto& tap = Get();
+		auto& game = tap.writer;
+		if (game.lastX == 0 && game.lastY == 0)
+			return;
+		game.droppedX += std::exchange(game.lastX, 0);
+		game.droppedY += std::exchange(game.lastY, 0);
+		tap.published.Store(game);
 	}
 
 	TapCounts Read()
@@ -144,7 +167,7 @@ namespace CameraLatency::InputTap
 		const auto sample = Input::Thread::Read();
 		const auto game = tap.published.Load();
 		tap.renderReads.fetch_add(1, std::memory_order_relaxed);
-		TapCounts counts{ static_cast<double>(sample.x) + game.virtualX, static_cast<double>(sample.y) + game.virtualY };
+		TapCounts counts{ static_cast<double>(sample.x - game.droppedX) + game.virtualX, static_cast<double>(sample.y - game.droppedY) + game.virtualY };
 		// The gamepad between polls: the game's gain at its last poll times the stick's integral since then.
 		if (game.padValid && sample.padConnected) {
 			double x, y;
