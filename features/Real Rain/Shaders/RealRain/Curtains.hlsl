@@ -33,7 +33,8 @@ namespace RainCurtains
 	static const float CellStart = 1200.0;  // m, horizontal: cells start replacing gusts
 	static const float CellEnd = 2500.0;    // m, horizontal: cells only
 	static const float CellStrength = 0.3;  // A cell's rain against a gust's; it's spread over a much deeper sheet
-	static const float ShaftShade = 0.7;    // Curtains hang in their cloud's shadow, so they get this share of its light
+	static const float ShaftShade = 0.45;   // Curtains hang in their cloud's shadow, so they get this share of its light
+	static const float Opacity = 4.0;       // Curtain Strength to optical depth: the slider's 2-60 spans faint shafts to solid cores
 	static const float CloudOpacity = 0.3;  // Cloud opacity above which the cloud's colour is used instead of the sky's
 	static const float CloudCover = 0.6;    // Cloud opacity above which curtains show in full; rain only falls from cloud
 	static const float AmbientCap = 1.25;   // Max curtain brightness, in multiples of the sky's light
@@ -175,8 +176,10 @@ float2 main(VS_OUTPUT input) : SV_Target0
 		float rain = 0.0;
 		[branch] if (cellShare < 1.0)
 			rain += (1.0 - cellShare) * max(Raindrop::Gust(position, chance, RainCurtains::Erosion, blur, 1.0, footprint, direction.xy) - 1.0, 0.0);
+		// A cell's rain takes (top - height) / StreakFall s to reach a height, so a new cell's rain front comes down from the
+		// cloud and a dying cell's top peels off the cloud base. Gusts are wind and live shorter than that fall, so they don't
 		[branch] if (cellShare > 0.0)
-			rain += cellShare * RainCurtains::CellStrength * max(Raindrop::Gust(position, chance, RainCurtains::Erosion, blur, RainCurtains::CellScale, footprint, direction.xy) - 1.0, 0.0);
+			rain += cellShare * RainCurtains::CellStrength * max(Raindrop::Gust(position, chance, RainCurtains::Erosion, blur, RainCurtains::CellScale, footprint, direction.xy, max(top - height, 0.0) / Raindrop::StreakFall) - 1.0, 0.0);
 		const float inFront = exp(-extinction * (along - RainCurtains::Near));
 		const float sheet = rain * belowCloud * inFront * smoothstep(RainCurtains::Near, RainCurtains::NearFade, along) * along * logSpan;
 		gathered += sheet;
@@ -185,7 +188,7 @@ float2 main(VS_OUTPUT input) : SV_Target0
 	gathered *= 1.0 - smoothstep(RainCurtains::ZenithFadeStart, RainCurtains::ZenithFadeEnd, direction.z);
 	const float meanDistance = gathered > 0.0 ? gatheredDistance / gathered : RainCurtains::HistoryDistance;
 	// Opacity from the drops' summed cross-section
-	const float alpha = gathered > 0.0 ? saturate(1.0 - exp(-SharedData::realRainSettings.CurtainStrength * Raindrop::CrossSection(Raindrop::MinimumDiameter, Raindrop::MaximumDiameter) * gathered)) : 0.0;
+	const float alpha = gathered > 0.0 ? saturate(1.0 - exp(-RainCurtains::Opacity * SharedData::realRainSettings.CurtainStrength * Raindrop::CrossSection(Raindrop::MinimumDiameter, Raindrop::MaximumDiameter) * gathered)) : 0.0;
 	float2 traced = float2(alpha, alpha * meanDistance);
 
 	// Blend with last frame, reprojected at the sheets' mean distance. Sheets drift slowly, so only camera motion is reprojected
@@ -272,6 +275,7 @@ PS_OUTPUT main(VS_OUTPUT input)
 	if (alpha <= 1e-4)
 		discard;
 	const float3 direction = normalize(scene);
+	const float rayLength = meanDistance / max(length(direction.xy) * GAME_UNIT_TO_M, 1e-6);  // Game units along the ray to the curtain
 
 	// Drop light as for the shells (transmitted from behind plus a little reflected), replaced by the cloud's colour under thick cloud
 	const float3 sky = Raindrop::BackgroundLight(direction, SampSourceTexture) * Raindrop::MeanTransmittance + Raindrop::BackgroundLight(-direction, SampSourceTexture) * Raindrop::MeanReflectance;
@@ -286,21 +290,19 @@ PS_OUTPUT main(VS_OUTPUT input)
 	cloud *= min(1.0, ambientLuminance / max(cloudLuminance, 1e-6));
 #		if defined(PHYSICAL_SKY)
 	// Lightning, added after the cap so curtains show in the flash at night. Lit like a matte surface: illuminance / pi
-	const float3 curtainPosition = direction * (meanDistance / max(length(direction.xy) * GAME_UNIT_TO_M, 1e-6)) + FrameBuffer::CameraPosAdjust.xyz;
-	cloud += Lightning::Incident(curtainPosition) * (1.0 / Math::PI);
+	cloud += Lightning::Incident(direction * rayLength + FrameBuffer::CameraPosAdjust.xyz) * Math::INV_PI;
 #		endif
 	// Near the cloud base the shade lifts to the cloud's own light, so the top blends into the cloud instead of banding
-	const float height = direction.z * meanDistance / max(length(direction.xy), 1e-6);  // m above the camera
+	const float height = direction.z * rayLength * GAME_UNIT_TO_M;  // m above the camera
 	const float intoCloud = smoothstep(cloudBase * (1.0 - RainCurtains::CloudFade), cloudBase, height);
 	float3 color = ColorManagement::LinearToScene(cloud * lerp(RainCurtains::ShaftShade, 1.0, intoCloud));
 #		if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
-	// Haze in front of the curtain. Near the top it extends to the sky's reach so the top matches the clouds behind it.
+	// Haze in front of the curtain, sampled as the sky samples it: only as far as the curtain, and with the cloud's own
+	// light in front where the curtain is behind cloud. Never more haze than the sky beside it, so it can't wash out paler.
 	// Air only: the screen-space clouds cover the sky but not terrain, which would cut curtains along ridge lines
 	if (SharedData::PostWaterComposite) {
 		const float2 uv = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition(input.Position.xy * SharedData::BufferDim.zw);
-		const float curtainReach = meanDistance / max(length(direction.xy) * GAME_UNIT_TO_M, 1e-6);  // game units along the ray
-		const float skyReach = ViewAtmosphere::Enabled() ? max(ViewAtmosphere::Data[0].grids[2].depth.y, curtainReach) : curtainReach;
-		const ViewAtmosphere::Medium medium = ViewMedium::SampleHeightMedium(direction * lerp(curtainReach, skyReach, intoCloud), uv, SampSourceTexture);
+		const ViewAtmosphere::Medium medium = ViewMedium::SampleViewMedium(direction * rayLength, uv, SampSourceTexture);
 		color = ColorManagement::SceneColor::ScaleAndAddLinear(color, medium.transmittance, medium.luminance);
 	}
 #		endif

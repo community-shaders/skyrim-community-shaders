@@ -59,7 +59,8 @@ public:
 	/** @brief kCurtainChance times this stays below Raindrop::GustChance, so curtains are always the strongest sheets. */
 	static constexpr float kMaxCurtainAmount = 2.6f;
 	static constexpr float kMinCurtainStrength = 2.0f;
-	static constexpr float kMaxCurtainStrength = 20.0f;
+	/** @brief Solid, dark curtain cores; the default 10 gives distinct shafts the landscape still shows through. */
+	static constexpr float kMaxCurtainStrength = 60.0f;
 	/** @brief Weather wind (0-1) over which gusts ramp from none to full: vanilla rain sits near the start, storms near the end. */
 	static constexpr float kCalmWind = 0.08f;
 	static constexpr uint kMaxRainLights = 8;           ///< Brightest lights at the camera that light the drops. Mirrors MaxLights in DropLight.hlsli
@@ -252,7 +253,7 @@ private:
 
 	/// Pixel slots the rain shaders read Physical Sky's sky and cloud textures from, each with the view it replaced. It
 	/// binds them early in the frame, but later passes reuse the slots before the rain
-	using RainResourceSlots = std::array<std::pair<UINT, winrt::com_ptr<ID3D11ShaderResourceView>>, 10>;
+	using RainResourceSlots = std::array<std::pair<UINT, winrt::com_ptr<ID3D11ShaderResourceView>>, 13>;
 	/** @brief Binds the rain's Physical Sky resources, saving what each slot held into a_saved. */
 	static void BindRainResources(RainResourceSlots& a_saved);
 	/** @brief Puts back the views BindRainResources saved, and clears a_saved. */

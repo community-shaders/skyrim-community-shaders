@@ -95,9 +95,12 @@ void RealRain::BindRainResources(RainResourceSlots& a_saved)
 				 { 66, view(sky.texSkyTail) },
 				 { 67, view(sky.texVolCubeAux) },  // Cloud cubemap depth
 				 { 109, view(sky.texLightningCubeLum) },
+				 { 110, view(sky.texVolTr) },   // Main-view cloud, for the curtains' haze (ViewMedium::SampleViewMedium)
+				 { 111, view(sky.texVolLum) },  //
 				 { 113, view(sky.texLightningChannels) },
 				 { 114, view(sky.texVolCubeTr) },
-				 { 115, view(sky.texVolCubeLum) } })
+				 { 115, view(sky.texVolCubeLum) },
+				 { 116, view(sky.texVolFilteredAux) } })  // Main-view cloud depth (ViewMedium's TexMediumCloudDepth)
 			bindings[count++] = binding;
 	}
 
@@ -240,7 +243,7 @@ void RealRain::DrawRainCurtains(ID3D11ShaderResourceView* a_sceneDepth)
 void RealRain::DrawRainLayers()
 {
 	// The engine draws the rain volume once per frame
-	const bool curtains = settings.Curtains && perFrameCache.Gust.w > 0.0f;
+	const bool curtains = settings.Curtains && perFrameCache.Gust.w > 0.0f && perFrameCache.CurtainStrength > 0.0f;
 	if ((!settings.Layers && !curtains) || !IsRefractiveRainPass() || !layersRasterizerState || !layersChecker.IsNewFrame())
 		return;
 	UpdateLayerShaders(settings.Layers, curtains);

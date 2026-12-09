@@ -236,87 +236,87 @@ namespace Raindrop
 	 * @param footprint m across the view the reading covers (a pixel's width there). Sheets are spread at least this much
 	 * and threads finer than it fade to their average, instead of aliasing into hard stripes.
 	 * @param rayDirection Horizontal direction of the view ray; zero spreads sheets by the whole blur whatever their heading.
+	 * @param fallDelay s the rain here took to fall from the cloud. A sheet's life is read that long ago, so its rain front
+	 * comes down from the cloud as it starts, and its top peels off the cloud base and falls out as it ends.
 	 */
 	float2 GustSheets(float2 air, float time, float chance, float erosion, float height, float blur = 0.0, float scale = 1.0, float footprint = 0.0,
-		float2 rayDirection = 0.0)
+		float2 rayDirection = 0.0, float fallDelay = 0.0)
 	{
 		const float cell = GustCell * scale;
 		const float lifetime = GustLifetime * scale;
 		const int2 home = int2(floor(air / cell));
 		float2 sheets = 0.0;
-		[unroll] for (int y = -1; y <= 1; ++y)
+		// A loop, not unrolled: unrolled, the curtain trace's two calls inline 18 copies and take minutes to compile
+		[loop] for (uint searched = 0; searched < 9; ++searched)
 		{
-			[unroll] for (int x = -1; x <= 1; ++x)
+			const int2 square = home + int2(searched % 3, searched / 3) - 1;
+			const uint2 squareSeed = asuint(square);
+			// Each square runs its own lifetime phase and draws a new sheet every lifetime
+			const float phase = GustRandom(uint3(squareSeed, 0x51ED27u)).x;
+			const float cycle = (time - fallDelay) / lifetime + phase;
+			const float life = frac(cycle);
+			const float3 draw = GustRandom(uint3(squareSeed, asuint(int(floor(cycle)))));
+			const float3 shape = GustRandom(uint3(squareSeed, asuint(int(floor(cycle))) ^ 0x68E31DA4u));
+			if (draw.z >= chance)
+				continue;
+			const float2 along = WindAt((floor(cycle) - phase) * lifetime);
+			const float2 across = float2(-along.y, along.x);
+			const float2 offset = air - (float2(square) + draw.xy) * cell;
+			const float halfLength = lerp(GustMinLength, GustMaxLength, shape.x) * scale;
+			const float side = dot(offset, across) / halfLength;  // 0 at the middle, 1 at the tips
+			const float arc = saturate(1.0 - side * side);
+			const float billow = erosion * FrontBillow * scale *
+			                     GustNoise(float3(dot(offset, across) / (FrontBillowScale * scale), height / FrontBillowHeight, time / FrontBillowTime), squareSeed.x ^ (squareSeed.y * 0x27D4EB2Fu));
+			const float depth = dot(offset, along) - GustBow * halfLength * arc - billow;  // m downwind of the leading curve
+			// Sharp in front, trailing behind; widens over the lifetime and narrows towards the tips
+			const float sheetDepth = GustThickness * scale * (1.0 + GustSpread * life) * lerp(GustTipDepth, 1.0, arc);
+			// Foot spread near the ground, mostly forward, keeping the total rain
+			const float foot = erosion * FootSpread * exp(-max(height, 0.0) / SkirtHeight);
+			const float sharpThickness = sheetDepth * (depth > 0.0 ? 0.6 * (1.0 + 1.2 * foot) : 1.6 * (1.0 + foot));
+			const float footShare = 1.0 / (1.0 + 1.1 * foot);
+			// Spread over the ray stretch's crossing of the sheet, and at least the pixel's width. Widening a Gaussian
+			// and lowering its peak by the same ratio keeps its integral
+			const float crossing = any(rayDirection != 0.0) ? blur * abs(dot(normalize(rayDirection), along)) : blur;
+			const float spread = sqrt(crossing * crossing + footprint * footprint);
+			const float thickness = sqrt(sharpThickness * sharpThickness + spread * spread);
+			float profile = exp(-depth * depth / (thickness * thickness)) * sharpThickness / thickness;
+			[branch] if (erosion > 0.0 && depth < 0.0)
 			{
-				const int2 square = home + int2(x, y);
-				const uint2 squareSeed = asuint(square);
-				// Each square runs its own lifetime phase and draws a new sheet every lifetime
-				const float phase = GustRandom(uint3(squareSeed, 0x51ED27u)).x;
-				const float cycle = time / lifetime + phase;
-				const float life = frac(cycle);
-				const float3 draw = GustRandom(uint3(squareSeed, asuint(int(floor(cycle)))));
-				const float3 shape = GustRandom(uint3(squareSeed, asuint(int(floor(cycle))) ^ 0x68E31DA4u));
-				if (draw.z >= chance)
-					continue;
-				const float2 along = WindAt((floor(cycle) - phase) * lifetime);
-				const float2 across = float2(-along.y, along.x);
-				const float2 offset = air - (float2(square) + draw.xy) * cell;
-				const float halfLength = lerp(GustMinLength, GustMaxLength, shape.x) * scale;
-				const float side = dot(offset, across) / halfLength;  // 0 at the middle, 1 at the tips
-				const float arc = saturate(1.0 - side * side);
-				const float billow = erosion * FrontBillow * scale *
-				                     GustNoise(float3(dot(offset, across) / (FrontBillowScale * scale), height / FrontBillowHeight, time / FrontBillowTime), squareSeed.x ^ (squareSeed.y * 0x27D4EB2Fu));
-				const float depth = dot(offset, along) - GustBow * halfLength * arc - billow;  // m downwind of the leading curve
-				// Sharp in front, trailing behind; widens over the lifetime and narrows towards the tips
-				const float sheetDepth = GustThickness * scale * (1.0 + GustSpread * life) * lerp(GustTipDepth, 1.0, arc);
-				// Foot spread near the ground, mostly forward, keeping the total rain
-				const float foot = erosion * FootSpread * exp(-max(height, 0.0) / SkirtHeight);
-				const float sharpThickness = sheetDepth * (depth > 0.0 ? 0.6 * (1.0 + 1.2 * foot) : 1.6 * (1.0 + foot));
-				const float footShare = 1.0 / (1.0 + 1.1 * foot);
-				// Spread over the ray stretch's crossing of the sheet, and at least the pixel's width. Widening a Gaussian
-				// and lowering its peak by the same ratio keeps its integral
-				const float crossing = any(rayDirection != 0.0) ? blur * abs(dot(normalize(rayDirection), along)) : blur;
-				const float spread = sqrt(crossing * crossing + footprint * footprint);
-				const float thickness = sqrt(sharpThickness * sharpThickness + spread * spread);
-				float profile = exp(-depth * depth / (thickness * thickness)) * sharpThickness / thickness;
-				[branch] if (erosion > 0.0 && depth < 0.0)
-				{
-					// Threads behind the core, breaking off at varying distances
-					const float wispSharp = sharpThickness * WispReach;
-					const float wispThickness = sqrt(wispSharp * wispSharp + spread * spread);
-					const float wisp = exp(-depth * depth / (wispThickness * wispThickness)) * sharpThickness / wispThickness * WispReach;
-					// Break distance never drops below the spread, so wide readings see the breaks averaged
-					const float threadWidth = ThreadWidth * scale;
-					const float threadFine = ThreadFine * scale;
-					const float3 thread = float3(dot(offset, across) + 97.0 * shape.z * threadWidth, height + ThreadFall * time + 53.0 * shape.x * ThreadLength, -depth / max(ThreadBreak * scale, 1.5 * spread));
-					// Each octave fades to its mean (0) once a reading spans a third of its spacing
-					const float broad = 1.0 - smoothstep(0.2, 0.4, footprint / threadWidth);
-					const float fine = 1.0 - smoothstep(0.2, 0.4, footprint / threadFine);
-					const float strands = 0.65 * broad * GustNoise(float3(thread.x / threadWidth, thread.y / ThreadLength, thread.z), 0x85EBCA6Bu) +
-					                      0.35 * fine * GustNoise(float3(thread.x / threadFine, thread.y / (0.5 * ThreadLength), 2.0 * thread.z), 0xC2B2AE35u);
-					// Solid core; threads only in the outer wake. A wide band, so threads are thicker and thinner rain rather
-					// than rain and gaps with hard sides
-					const float behind = smoothstep(0.5, 1.4, -depth / sharpThickness);
-					profile = lerp(profile, wisp * smoothstep(-0.5, 0.6, strands), erosion * behind);
-				}
-				[branch] if (erosion > 0.0)
-				{
-					// Fades to the mean once a reading spans a third of the streak spacing, as the threads do
-					const float contrast = StreakContrast * erosion * (1.0 - smoothstep(0.2, 0.4, footprint / (StreakWidth * scale)));
-					const float3 streakCell = float3(dot(offset, across) / (StreakWidth * scale), (height + StreakFall * time) / StreakLength, 31.0 * shape.z);
-					profile *= 1.0 + contrast * GustNoise(streakCell, 0x7FEB352Du);
-				}
-				// Sheet and wake fade out before the edge of the 3x3 search, so neither is cut off along square edges, which
-				// would show as straight vertical lines
-				const float searchFade = 1.0 - smoothstep(0.6, 1.0, abs(depth) / cell);
-				profile *= footShare * searchFade;
-				const float wakeDistance = (depth + GustWakeOffset * sheetDepth) / (GustWakeLength * sheetDepth);
-				const float wake = exp(-wakeDistance * wakeDistance) * searchFade;
-				const float ends = 1.0 - smoothstep(0.5, 1.0, abs(side));
-				// Quick to form, slow to fade; rain is spread over the growing depth
-				const float envelope = smoothstep(0.0, 0.12, life) * (1.0 - smoothstep(0.3, 1.0, life)) / (1.0 + GustSpread * life);
-				sheets += lerp(0.5, 1.0, shape.y) * envelope * ends * float2(profile, wake);
+				// Threads behind the core, breaking off at varying distances
+				const float wispSharp = sharpThickness * WispReach;
+				const float wispThickness = sqrt(wispSharp * wispSharp + spread * spread);
+				const float wisp = exp(-depth * depth / (wispThickness * wispThickness)) * sharpThickness / wispThickness * WispReach;
+				// Break distance never drops below the spread, so wide readings see the breaks averaged
+				const float threadWidth = ThreadWidth * scale;
+				const float threadFine = ThreadFine * scale;
+				const float3 thread = float3(dot(offset, across) + 97.0 * shape.z * threadWidth, height + ThreadFall * time + 53.0 * shape.x * ThreadLength, -depth / max(ThreadBreak * scale, 1.5 * spread));
+				// Each octave fades to its mean (0) once a reading spans a third of its spacing
+				const float broad = 1.0 - smoothstep(0.2, 0.4, footprint / threadWidth);
+				const float fine = 1.0 - smoothstep(0.2, 0.4, footprint / threadFine);
+				const float strands = 0.65 * broad * GustNoise(float3(thread.x / threadWidth, thread.y / ThreadLength, thread.z), 0x85EBCA6Bu) +
+				                      0.35 * fine * GustNoise(float3(thread.x / threadFine, thread.y / (0.5 * ThreadLength), 2.0 * thread.z), 0xC2B2AE35u);
+				// Solid core; threads only in the outer wake. A wide band, so threads are thicker and thinner rain rather
+				// than rain and gaps with hard sides
+				const float behind = smoothstep(0.5, 1.4, -depth / sharpThickness);
+				profile = lerp(profile, wisp * smoothstep(-0.5, 0.6, strands), erosion * behind);
 			}
+			[branch] if (erosion > 0.0)
+			{
+				// Fades to the mean once a reading spans a third of the streak spacing, as the threads do
+				const float contrast = StreakContrast * erosion * (1.0 - smoothstep(0.2, 0.4, footprint / (StreakWidth * scale)));
+				const float3 streakCell = float3(dot(offset, across) / (StreakWidth * scale), (height + StreakFall * time) / StreakLength, 31.0 * shape.z);
+				profile *= 1.0 + contrast * GustNoise(streakCell, 0x7FEB352Du);
+			}
+			// Sheet and wake fade out before the edge of the 3x3 search, so neither is cut off along square edges, which
+			// would show as straight vertical lines
+			const float searchFade = 1.0 - smoothstep(0.6, 1.0, abs(depth) / cell);
+			profile *= footShare * searchFade;
+			const float wakeDistance = (depth + GustWakeOffset * sheetDepth) / (GustWakeLength * sheetDepth);
+			const float wake = exp(-wakeDistance * wakeDistance) * searchFade;
+			const float ends = 1.0 - smoothstep(0.5, 1.0, abs(side));
+			// Quick to form, slow to fade; rain is spread over the growing depth
+			const float envelope = smoothstep(0.0, 0.12, life) * (1.0 - smoothstep(0.3, 1.0, life)) / (1.0 + GustSpread * life);
+			sheets += lerp(0.5, 1.0, shape.y) * envelope * ends * float2(profile, wake);
 		}
 		return sheets;
 	}
@@ -330,9 +330,10 @@ namespace Raindrop
 	 * @param scale Sheet size multiplier (see GustSheets). Each scale is a separate field, offset from the others.
 	 * @param footprint m across the view the reading covers (see GustSheets).
 	 * @param rayDirection Horizontal view ray direction (see GustSheets).
+	 * @param fallDelay s the rain here took to fall from the cloud (see GustSheets).
 	 */
 	float Gust(float3 cameraRelative, float chance = GustChance, float erosion = 0.0, float blur = 0.0, float scale = 1.0, float footprint = 0.0,
-		float2 rayDirection = 0.0)
+		float2 rayDirection = 0.0, float fallDelay = 0.0)
 	{
 		const float4 gust = SharedData::realRainSettings.Gust;
 		// By horizontal distance: overhead you look up a sheet end-on, so it only reads as rain thickening
@@ -358,7 +359,7 @@ namespace Raindrop
 		float2 air = world - gust.xy - MeanWind() * lean + wobble + (scale - 1.0) * 7919.0;
 		const float3 bendCell = float3(air / (GustBendScale * scale), gust.z / (GustLifetime * scale) * 0.5);
 		air += GustBend * scale * float2(GustNoise(bendCell, 0x2C9277B5u), GustNoise(bendCell, 0x9E3779B9u));
-		const float2 sheets = GustSheets(air, gust.z, chance, erosion, height, blur, scale, footprint, rayDirection);
+		const float2 sheets = GustSheets(air, gust.z, chance, erosion, height, blur, scale, footprint, rayDirection, fallDelay);
 		const float gathered = max(1.0 + gust.w * (sheets.x * GustGathering - sheets.y * GustWake), 0.0);
 		return lerp(wind.w, gathered, shapes);
 	}
