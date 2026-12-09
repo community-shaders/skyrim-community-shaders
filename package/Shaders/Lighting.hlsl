@@ -1340,7 +1340,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			{
 				float3 entryNormalSample = TexNormalSampler.Sample(SampNormalSampler, uvOriginal).xyz;
 #				if !defined(MODELSPACENORMALS)
-				entryNormalSample = PBR::ReconstructTwoChannelNormal(entryNormalSample);
+				entryNormalSample = Math::ReconstructTwoChannelNormal(entryNormalSample);
 #				endif
 				entryNormalTS = normalize(TransformNormal(entryNormalSample));
 			}
@@ -1574,8 +1574,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	baseColor.rgb = Color::Albedo(baseColor.rgb);
 	float4 normalColor;
 	MESH_TV_SAMPLE_BIAS(normalColor, TexNormalSampler, SampNormalSampler, uv);
-#		if defined(TRUE_PBR) && !defined(MODELSPACENORMALS)
-	normalColor.xyz = PBR::ReconstructTwoChannelNormal(normalColor.xyz);
+#		if (defined(TRUE_PBR) || defined(CS_SKIN_SHADING)) && !defined(MODELSPACENORMALS)
+	normalColor.xyz = Math::ReconstructTwoChannelNormal(normalColor.xyz);
 #		endif
 	normal = normalColor;
 #		if defined(TRUE_PBR)

@@ -90,7 +90,7 @@ Without this texture, **Primary Roughness** and **Secondary Roughness** set the 
 
 The game's own skin texture (`_sk`) controls how much light passes through thin parts: white is thin, black is thick. That is separate from **SSS strength**, which controls the post-process scattering.
 
-Formats: RGBA8 or BC7 for anything with a painted alpha. BC5 UNORM works for a detail normal with full coverage only; it cannot store the mask. Supply mipmaps, and check mask edges from a distance.
+Formats: RGBA8 or BC7 for anything with a painted alpha. BC5 UNORM works for a detail normal with full coverage only; it cannot store the mask. The character's own tangent-space normal map (`_n`) can also be BC5 UNORM. BC5 drops its alpha (glossiness), which only matters without a `controls` texture: with one, roughness comes from `controls`; without one, glossiness reads as full. Supply mipmaps, and check mask edges from a distance.
 
 ### Pack channels without external tools
 
