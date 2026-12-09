@@ -199,12 +199,17 @@ namespace Raindrop
 	}
 
 	static const uint MaxRayLights = 4;  // Lights kept per pixel for the drops drawn one by one along its ray
+	// A picked light hands its drops over to the mean as its weight nears the strongest light left out, reaching it at
+	// this share above, so lights fade in and out of the picks instead of popping where two trade places
+	static const float RayLightFade = 1.0;
 
 	/** @brief The lights that light a stretch of view ray most, for its drops drawn one by one. */
 	struct RayLights
 	{
 		uint count;
 		uint index[MaxRayLights];
+		float share[MaxRayLights];  ///< Share of each picked light the drawn drops take at their own depth
+		float3 rest;                ///< Mean radiance of the light the drawn drops don't take one by one: the unpicked lights, and the picked ones' other share
 	};
 
 	/**
@@ -215,16 +220,19 @@ namespace Raindrop
 	float3 PointLightAlongRay(float3 direction, float t0, float t1, out RayLights picked)
 	{
 		picked.count = 0;
-		float pickedWeight[MaxRayLights];
+		picked.rest = 0.0;
+		float3 pickedLight[MaxRayLights];
 		[unroll] for (uint n = 0; n < MaxRayLights; ++n)
 		{
 			picked.index[n] = 0;
-			pickedWeight[n] = 0.0;
+			picked.share[n] = 0.0;
+			pickedLight[n] = 0.0;
 		}
 		const uint count = min(SharedData::realRainSettings.LightCount, MaxLights);
 		if (t1 <= t0 || count == 0)
 			return 0.0;
 		float3 sum = 0.0;
+		float leftOut = 0.0;  // Weight of the strongest light not picked
 		[loop] for (uint i = 0; i < count; ++i)
 		{
 			const DropLightSource light = GetLight(i);
@@ -237,26 +245,39 @@ namespace Raindrop
 			const float weight = dot(contribution, 1.0);
 			uint weakest = 0;
 			[unroll] for (uint m = 1; m < MaxRayLights; ++m)
-				weakest = pickedWeight[m] < pickedWeight[weakest] ? m : weakest;
-			if (weight > 0.0 && (picked.count < MaxRayLights || weight > pickedWeight[weakest])) {
+				weakest = dot(pickedLight[m], 1.0) < dot(pickedLight[weakest], 1.0) ? m : weakest;
+			if (weight > 0.0 && (picked.count < MaxRayLights || weight > dot(pickedLight[weakest], 1.0))) {
 				const uint slot = picked.count < MaxRayLights ? picked.count : weakest;
+				if (picked.count == MaxRayLights)
+					leftOut = max(leftOut, dot(pickedLight[weakest], 1.0));
 				[unroll] for (uint m = 0; m < MaxRayLights; ++m)
 				{
 					if (m == slot) {
 						picked.index[m] = i;
-						pickedWeight[m] = weight;
+						pickedLight[m] = contribution;
 					}
 				}
 				picked.count = min(picked.count + 1, MaxRayLights);
+			} else {
+				leftOut = max(leftOut, weight);
 			}
 		}
 		// A game light's colour times its attenuation is irradiance / pi, the radiance of a white diffuse surface
-		return sum * (3.14159265 / (t1 - t0));
+		const float scale = 3.14159265 / (t1 - t0);
+		float3 drawn = 0.0;
+		[unroll] for (uint k = 0; k < MaxRayLights; ++k)
+		{
+			const float above = leftOut > 0.0 ? (dot(pickedLight[k], 1.0) / leftOut - 1.0) / RayLightFade : 1.0;
+			picked.share[k] = k < picked.count ? smoothstep(0.0, 1.0, above) : 0.0;
+			drawn += picked.share[k] * pickedLight[k];
+		}
+		picked.rest = max(sum - drawn, 0.0) * scale;
+		return sum * scale;
 	}
 
 	/**
-	 * @brief Radiance of one drop at distance t along the view ray (game units from the camera), lit by the picked
-	 * lights.
+	 * @brief Radiance of one drop at distance t along the view ray (game units from the camera), lit by each picked
+	 * light's share; add the RayLights' rest for the light the drop takes as the mean.
 	 * @return Linear radiance.
 	 */
 	float3 PointLightAt(RayLights lights, float3 direction, float t)
@@ -267,7 +288,7 @@ namespace Raindrop
 			const DropLightSource light = GetLight(lights.index[n]);
 			const float3 toLight = light.position - position;
 			const float distanceSq = dot(toLight, toLight);
-			sum += light.color * (DropAttenuation(light, distanceSq) * DropPhase(dot(toLight, direction) * rsqrt(max(distanceSq, 1e-6))));
+			sum += lights.share[n] * light.color * (DropAttenuation(light, distanceSq) * DropPhase(dot(toLight, direction) * rsqrt(max(distanceSq, 1e-6))));
 		}
 		return sum * 3.14159265;
 	}

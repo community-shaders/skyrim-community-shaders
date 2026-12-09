@@ -646,86 +646,117 @@ void RealRain::SetSkyColors(PerFrame& data)
 	data.CloudColor = { cloud.red, cloud.green, cloud.blue, 1.0f - clear };
 }
 
-void RealRain::SelectRainLights(PerFrame& data, const float4& a_eye)
+void RealRain::SelectRainLights(PerFrame& a_data, const float4& a_eye)
 {
-	data.LightCount = 0;
-	const auto* smState = globals::game::smState;
-	auto* shadowSceneNode = smState ? smState->shadowSceneNode[0] : nullptr;
-	if (!shadowSceneNode)
-		return;
-
-	// Engine data only, so the drops are lit with or without Light Limit Fix. Its extension data (inverse-square flag,
-	// emitter size) overlays engine fields and is only read while it is loaded
-	const bool lightLimitFix = globals::features::lightLimitFix.loaded;
-	auto& effects11 = globals::features::effects11;
-
 	struct Candidate
 	{
+		const RE::NiLight* key;
 		float rank;
 		float4 position;
 		float4 color;
+		uint slot;  ///< Its slot in rainLights, or kMaxRainLights when it holds none
 	};
-	std::array<Candidate, kMaxRainLights> best{};
-	uint count = 0;
+	std::vector<Candidate> candidates;
 
-	auto consider = [&](const RE::NiPointer<RE::BSLight>& entry) {
-		auto* bsLight = entry.get();
-		auto* niLight = bsLight ? bsLight->light.get() : nullptr;
-		if (!niLight || bsLight->ambientLight || niLight->GetFlags().any(RE::NiAVObject::Flag::kHidden))
-			return;
-		const bool shadowLight = bsLight->IsShadowLight();
-		// Spotlights light a cone, which the drops' point falloff can't follow
-		if (shadowLight && static_cast<RE::BSShadowLight*>(bsLight)->GetIsFrustumLight())
-			return;
+	const auto* smState = globals::game::smState;
+	if (auto* shadowSceneNode = smState ? smState->shadowSceneNode[0] : nullptr) {
+		// Engine data only, so the drops are lit with or without Light Limit Fix. Its extension data (inverse-square flag,
+		// emitter size) overlays engine fields and is only read while it is loaded
+		const bool lightLimitFix = globals::features::lightLimitFix.loaded;
+		auto& effects11 = globals::features::effects11;
+		const auto consider = [&](const RE::NiPointer<RE::BSLight>& a_entry) {
+			auto* bsLight = a_entry.get();
+			auto* niLight = bsLight ? bsLight->light.get() : nullptr;
+			if (!niLight || bsLight->ambientLight || niLight->GetFlags().any(RE::NiAVObject::Flag::kHidden))
+				return;
+			const bool shadowLight = bsLight->IsShadowLight();
+			// Spotlights light a cone, which the drops' point falloff can't follow
+			if (shadowLight && static_cast<RE::BSShadowLight*>(bsLight)->GetIsFrustumLight())
+				return;
 
-		// A shadow light's lodDimmer drops to zero past the shadow distance; the drops take it unshadowed at any distance
-		float fade = niLight->GetLightRuntimeData().fade * (shadowLight ? 1.0f : bsLight->lodDimmer);
-		float softening = kMinLightSoftening;
-		if (lightLimitFix) {
-			// Mirrors LightLimitFix::ProcessLight; 0.8 m^2 in game units mirrors LightLimitFix::ScaledUnitsSq
-			const auto* ext = LLFCommon::RuntimeLightDataExt::Get(niLight);
-			if (bsLight->pointLight && ext->flags.any(LightLimitFix::LightFlags::InverseSquare)) {
-				constexpr float scaledUnitsSq = 0.8f * 70.0f * 70.0f;
-				fade *= 4.0f;
-				softening = std::max(softening, scaledUnitsSq * ext->size * ext->size * 0.5f);
+			// A shadow light's lodDimmer drops to zero past the shadow distance; the drops take it unshadowed at any distance
+			float fade = niLight->GetLightRuntimeData().fade * (shadowLight ? 1.0f : bsLight->lodDimmer);
+			float softening = kMinLightSoftening;
+			if (lightLimitFix) {
+				// Mirrors LightLimitFix::ProcessLight; 0.8 m^2 in game units mirrors LightLimitFix::ScaledUnitsSq
+				const auto* ext = LLFCommon::RuntimeLightDataExt::Get(niLight);
+				if (bsLight->pointLight && ext->flags.any(LightLimitFix::LightFlags::InverseSquare)) {
+					constexpr float scaledUnitsSq = 0.8f * 70.0f * 70.0f;
+					fade *= 4.0f;
+					softening = std::max(softening, scaledUnitsSq * ext->size * ext->size * 0.5f);
+				}
+			}
+			const auto working = globals::features::linearLighting.LightColorToWorking(niLight);
+			float3 color{ working.red, working.green, working.blue };
+			if (effects11.enableEffect)
+				effects11.OverridePointLightColor(color);
+
+			const auto& world = niLight->world.translate;
+			const float3 offset{ world.x - a_eye.x, world.y - a_eye.y, world.z - a_eye.z };
+			// Inverse-square irradiance at the camera: the drops it lights most are the ones nearest the eye
+			const float rank = (color.x + color.y + color.z) * fade / (offset.x * offset.x + offset.y * offset.y + offset.z * offset.z + softening);
+			if (rank > 1e-7f)
+				candidates.push_back({ niLight, rank, float4{ world.x, world.y, world.z, softening }, float4{ color.x, color.y, color.z, fade }, kMaxRainLights });
+		};
+		const auto& runtimeData = shadowSceneNode->GetRuntimeData();
+		for (const auto& entry : runtimeData.activeLights)
+			consider(entry);
+		for (const auto& entry : runtimeData.activeShadowLights)
+			consider(entry);
+	}
+
+	// Lights in the list rank higher, so they keep their place against near-equal ones
+	for (auto& candidate : candidates) {
+		for (uint i = 0; i < rainLightCount; ++i) {
+			if (rainLights[i].key == candidate.key) {
+				candidate.slot = i;
+				candidate.rank *= kLightHysteresis;
+				break;
 			}
 		}
-		const auto working = globals::features::linearLighting.LightColorToWorking(niLight);
-		float3 color{ working.red, working.green, working.blue };
-		if (effects11.enableEffect)
-			effects11.OverridePointLightColor(color);
+	}
+	const size_t wanted = std::min<size_t>(candidates.size(), kMaxRainLights);
+	std::partial_sort(candidates.begin(), candidates.begin() + wanted, candidates.end(),
+		[](const Candidate& a_left, const Candidate& a_right) { return a_left.rank > a_right.rank; });
 
-		const auto& world = niLight->world.translate;
-		const float3 offset{ world.x - a_eye.x, world.y - a_eye.y, world.z - a_eye.z };
-		// Inverse-square irradiance at the camera: the drops it lights most are the ones nearest the eye
-		const float rank = (color.x + color.y + color.z) * fade / (offset.x * offset.x + offset.y * offset.y + offset.z * offset.z + softening);
-		if (!(rank > 1e-7f))
-			return;
+	// Lights in the list follow the light while it's still lit, and fade in while wanted, out otherwise. One that
+	// disappears fades out where it was last seen
+	std::array<bool, kMaxRainLights> keep{};
+	for (size_t i = 0; i < candidates.size(); ++i) {
+		const auto& candidate = candidates[i];
+		if (candidate.slot == kMaxRainLights)
+			continue;
+		rainLights[candidate.slot].position = candidate.position;
+		rainLights[candidate.slot].color = candidate.color;
+		keep[candidate.slot] = keep[candidate.slot] || i < wanted;
+	}
+	const float seconds = RE::BSTimer::GetSingleton()->realTimeDelta;
+	const float step = std::isfinite(seconds) && seconds > 0.0f ? seconds / kLightFadeTime : 0.0f;
+	uint held = 0;
+	for (uint i = 0; i < rainLightCount; ++i) {
+		RainLightSlot slot = rainLights[i];
+		slot.weight = keep[i] ? std::min(slot.weight + step, 1.0f) : std::max(slot.weight - step, 0.0f);
+		// A light that has faded out frees its slot
+		if (keep[i] || slot.weight > 0.0f)
+			rainLights[held++] = slot;
+	}
+	rainLightCount = held;
+	// Wanted lights not in the list take the free slots, fading in from zero; with none free they wait for one
+	for (size_t i = 0; i < wanted && rainLightCount < kMaxRainLights; ++i) {
+		const auto& candidate = candidates[i];
+		if (candidate.slot == kMaxRainLights)
+			rainLights[rainLightCount++] = { candidate.key, std::min(step, 1.0f), candidate.position, candidate.color };
+	}
 
-		uint slot = count;
-		if (count == kMaxRainLights) {
-			slot = 0;
-			for (uint i = 1; i < count; ++i)
-				if (best[i].rank < best[slot].rank)
-					slot = i;
-			if (best[slot].rank >= rank)
-				return;
-		} else {
-			++count;
-		}
-		best[slot] = { rank, float4{ world.x, world.y, world.z, softening }, float4{ color.x, color.y, color.z, fade } };
-	};
-
-	const auto& runtimeData = shadowSceneNode->GetRuntimeData();
-	for (const auto& entry : runtimeData.activeLights)
-		consider(entry);
-	for (const auto& entry : runtimeData.activeShadowLights)
-		consider(entry);
-
-	data.LightCount = count;
-	for (uint i = 0; i < count; ++i) {
-		data.LightPosition[i] = best[i].position;
-		data.LightColor[i] = best[i].color;
+	a_data.LightCount = 0;
+	for (uint i = 0; i < rainLightCount; ++i) {
+		const auto& slot = rainLights[i];
+		const float weight = slot.weight * slot.weight * (3.0f - 2.0f * slot.weight);
+		if (weight <= 0.0f)
+			continue;
+		a_data.LightPosition[a_data.LightCount] = slot.position;
+		a_data.LightColor[a_data.LightCount] = float4{ slot.color.x, slot.color.y, slot.color.z, slot.color.w * weight };
+		++a_data.LightCount;
 	}
 }
 

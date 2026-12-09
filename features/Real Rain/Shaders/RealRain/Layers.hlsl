@@ -257,11 +257,12 @@ PS_OUTPUT main(VS_OUTPUT input)
 		const float veilFar = min(sceneDistance, RainLayers::Edges[shell + 1]);
 		const float gust = 0.5 * (Raindrop::Gust(hit * (lerp(veilNear, veilFar, 0.25) * metresToHit)) + Raindrop::Gust(hit * (lerp(veilNear, veilFar, 0.75) * metresToHit)));
 		// Lamps and fires light the drops in the same stretch of ray. Drawn drops each take the light at their own depth
-		// from the lights that reach the stretch most; the rest take the mean from all of them
+		// from the lights that reach the stretch most, and the mean of the others; the rest take the mean from all of them
 		const float unitsPerMetre = distance * metresToHit;  // Ray length per m of horizontal distance
 		const float rayNear = veilNear * unitsPerMetre, rayFar = veilFar * unitsPerMetre;
 		Raindrop::RayLights rayLights;
 		const float3 meanLight = backgroundLight + Raindrop::PointLightAlongRay(direction, rayNear, rayFar, rayLights);
+		const float3 drawnDropBase = backgroundLight + rayLights.rest;  // A drawn drop's light before its picked lights
 
 		// Every drop as an even haze, which replaces the streaks looking up
 		float hazeCoverage = 0.0;
@@ -351,7 +352,7 @@ PS_OUTPUT main(VS_OUTPUT input)
 					const float eyeWidth = max(2.0 * dropRadius, classDistance * Raindrop::EyeAcuity);
 					const float coverage = saturate(shellVisibility * Raindrop::StreakCoverage(dropRadius, streakLength, eyeWidth) * overlap * overlapV * streakFront * gust);
 					transmittance *= 1.0 - coverage;
-					float3 dropLight = backgroundLight;
+					float3 dropLight = drawnDropBase;
 					// The drop's depth in the shell's stretch of ray, spread evenly like the shell's drops
 					[branch] if (rayLights.count > 0)
 					{
