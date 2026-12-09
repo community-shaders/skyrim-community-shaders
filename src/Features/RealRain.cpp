@@ -296,6 +296,24 @@ void RealRain::SetupResources()
 		Util::SetResourceName(curtainSampler.get(), "RealRain::CurtainSampler");
 	else
 		logger::warn("[Real Rain] Failed to create the curtain sampler, rain curtains disabled");
+
+	D3D11_TEXTURE2D_DESC skyTableDesc{};
+	skyTableDesc.Width = kSkyTableWidth;
+	skyTableDesc.Height = kSkyTableHeight;
+	skyTableDesc.MipLevels = 1;
+	skyTableDesc.ArraySize = 1;
+	skyTableDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+	skyTableDesc.SampleDesc.Count = 1;
+	skyTableDesc.Usage = D3D11_USAGE_DEFAULT;
+	skyTableDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+	try {
+		skyTableTexture = std::make_unique<Texture2D>(skyTableDesc, "RealRain::DropSkyTable");
+		skyTableTexture->CreateSRV(D3D11_SHADER_RESOURCE_VIEW_DESC{ .Format = skyTableDesc.Format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D, .Texture2D = { .MostDetailedMip = 0, .MipLevels = 1 } });
+		skyTableTexture->CreateRTV(D3D11_RENDER_TARGET_VIEW_DESC{ .Format = skyTableDesc.Format, .ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D, .Texture2D = { .MipSlice = 0 } });
+	} catch (const std::exception& e) {
+		logger::warn("[Real Rain] Failed to create the drop sky table, rain shells and curtains disabled: {}", e.what());
+		skyTableTexture = nullptr;
+	}
 }
 
 void RealRain::LoadPresetRaindrops(const std::filesystem::path& a_presetPath)

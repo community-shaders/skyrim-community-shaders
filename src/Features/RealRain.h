@@ -202,7 +202,10 @@ public:
 	void ParticleShaderHacks();
 	/** @brief Redraws the engine's rain volume enough times for DropDensity at the rain rate; the shader offsets each copy. */
 	void DrawDropCopies();
-	/** @brief Draws the curtains and shells right after the engine's rain, while its targets, depth and occlusion are bound. */
+	/**
+	 * @brief Draws the drop sky table, the curtains and the shells right after the engine's rain, while its targets, depth
+	 * and occlusion are bound.
+	 */
 	void DrawRainLayers();
 	/** @brief After the engine's rain draw: restores the pixel slots ModifyParticle bound for it. */
 	void RestoreParticleResources();
@@ -265,8 +268,7 @@ private:
 	RainResourceSlots particleResources{};  ///< Saved around the engine's rain draw
 	bool particleResourcesBound = false;
 
-	// Rain shells. Mirrors RainLayers::ShellCount and RainLayers::Segments in Layers.hlsl
-	static constexpr UINT kLayerShellCount = 2;
+	// Rain shells, all drawn by one cone. Mirrors RainLayers::Segments in Layers.hlsl
 	static constexpr UINT kLayerSegments = 64;
 	static constexpr UINT kLayerSceneDepthSlot = 4;  ///< Mirrors TexSceneDepth in Layers.hlsl
 	static constexpr UINT kLayerHistorySlot = 6;     ///< Mirrors MotionHistory in Layers.hlsl
@@ -282,8 +284,20 @@ private:
 	Util::AsyncShaderSet layerShaders;
 	bool shellShadersQueued = false;
 	bool curtainShadersQueued = false;
+	bool skyTableShadersQueued = false;
 	bool layerShadersChecked = true;                    ///< The last queued compiles have been named or reported as failed
 	std::atomic_bool layerRecompileRequested{ false };  ///< Set by ClearShaderCache, which the file watcher calls off the render thread
+
+	// Drop sky table: a sub-pixel drop's light for every view direction, drawn once a frame for the shells and curtains.
+	// Mirrors Raindrop::SkyTableSize in DropLight.hlsli and TexDropSkyLight in Layers.hlsl and Curtains.hlsl
+	static constexpr UINT kSkyTableWidth = 64;
+	static constexpr UINT kSkyTableHeight = 32;
+	static constexpr UINT kSkyTableSlot = 7;
+	winrt::com_ptr<ID3D11VertexShader> skyTableVS;
+	winrt::com_ptr<ID3D11PixelShader> skyTablePS;
+	std::unique_ptr<Texture2D> skyTableTexture;  ///< Created by SetupResources; null if that failed, which disables the shells and curtains
+	/** @brief Draws the drop sky table with the rain's sky resources bound, and binds it for the shells and curtains. */
+	void DrawDropSkyTable();
 
 	// Rain curtains. Mirrors RainCurtains::Scale and the registers in Curtains.hlsl
 	static constexpr UINT kCurtainScale = 4;

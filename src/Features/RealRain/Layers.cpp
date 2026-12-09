@@ -21,8 +21,11 @@ void RealRain::UpdateLayerShaders(bool a_shells, bool a_curtains)
 		curtainsVS = nullptr;
 		curtainsTracePS = nullptr;
 		curtainsCompositePS = nullptr;
+		skyTableVS = nullptr;
+		skyTablePS = nullptr;
 		shellShadersQueued = false;
 		curtainShadersQueued = false;
+		skyTableShadersQueued = false;
 		layerShadersChecked = true;
 	}
 	layerShaders.Publish();
@@ -33,6 +36,13 @@ void RealRain::UpdateLayerShaders(bool a_shells, bool a_curtains)
 		defines.emplace_back("PHYSICAL_SKY", "");
 	if (globals::features::exponentialHeightFog.loaded)
 		defines.emplace_back("EXP_HEIGHT_FOG", "");
+	if ((a_shells || a_curtains) && !skyTableShadersQueued) {
+		constexpr auto skyTablePath = L"Data\\Shaders\\RealRain\\DropSkyLight.hlsl";
+		layerShaders.Add(skyTableVS, skyTablePath, defines);
+		layerShaders.Add(skyTablePS, skyTablePath, defines);
+		skyTableShadersQueued = true;
+		layerShadersChecked = false;
+	}
 	if (a_shells && !shellShadersQueued) {
 		constexpr auto layersPath = L"Data\\Shaders\\RealRain\\Layers.hlsl";
 		layerShaders.Add(layersVS, layersPath, defines);
@@ -64,6 +74,16 @@ void RealRain::UpdateLayerShaders(bool a_shells, bool a_curtains)
 			logger::warn("[Real Rain] Rain shell shaders failed to compile, rain shells disabled");
 			layersVS = nullptr;
 			layersPS = nullptr;
+		}
+	}
+	if (skyTableShadersQueued) {
+		if (skyTableVS && skyTablePS) {
+			Util::SetResourceName(skyTableVS.get(), "RealRain::DropSkyTableVS");
+			Util::SetResourceName(skyTablePS.get(), "RealRain::DropSkyTablePS");
+		} else {
+			logger::warn("[Real Rain] Drop sky table shaders failed to compile, rain shells and curtains disabled");
+			skyTableVS = nullptr;
+			skyTablePS = nullptr;
 		}
 	}
 	if (curtainShadersQueued) {
@@ -240,6 +260,45 @@ void RealRain::DrawRainCurtains(ID3D11ShaderResourceView* a_sceneDepth)
 	context->OMSetBlendState(blendState.get(), blendFactor, sampleMask);
 }
 
+void RealRain::DrawDropSkyTable()
+{
+	// Saves the targets, viewport and blend the table changes; the caller saves and restores the shaders
+	auto context = globals::d3d::context;
+	std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> targetViews{};
+	winrt::com_ptr<ID3D11DepthStencilView> depthView;
+	context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targetViews.data(), depthView.put());
+	UINT viewportCount = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+	std::array<D3D11_VIEWPORT, D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE> viewports{};
+	context->RSGetViewports(&viewportCount, viewports.data());
+	winrt::com_ptr<ID3D11BlendState> blendState;
+	float blendFactor[4]{};
+	UINT sampleMask = 0;
+	context->OMGetBlendState(blendState.put(), blendFactor, &sampleMask);
+
+	globals::profiler->BeginPass("RealRain::DropSkyTable");
+	// Unbound from the pixel stage first, so it's never bound as a view and a target at once
+	ID3D11ShaderResourceView* noResource = nullptr;
+	context->PSSetShaderResources(kSkyTableSlot, 1, &noResource);
+	ID3D11RenderTargetView* tableTarget = skyTableTexture->rtv.get();
+	context->OMSetRenderTargets(1, &tableTarget, nullptr);
+	const D3D11_VIEWPORT tableViewport{ 0.0f, 0.0f, static_cast<float>(kSkyTableWidth), static_cast<float>(kSkyTableHeight), 0.0f, 1.0f };
+	context->RSSetViewports(1, &tableViewport);
+	context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+	context->VSSetShader(skyTableVS.get(), nullptr, 0);
+	context->PSSetShader(skyTablePS.get(), nullptr, 0);
+	context->Draw(3, 0);
+	globals::profiler->EndPass();
+
+	context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targetViews.data(), depthView.get());
+	for (auto* view : targetViews)
+		if (view)
+			view->Release();
+	context->RSSetViewports(viewportCount, viewports.data());
+	context->OMSetBlendState(blendState.get(), blendFactor, sampleMask);
+	ID3D11ShaderResourceView* table = skyTableTexture->srv.get();
+	context->PSSetShaderResources(kSkyTableSlot, 1, &table);
+}
+
 void RealRain::DrawRainLayers()
 {
 	// The engine draws the rain volume once per frame
@@ -247,8 +306,9 @@ void RealRain::DrawRainLayers()
 	if ((!settings.Layers && !curtains) || !IsRefractiveRainPass() || !layersRasterizerState || !layersChecker.IsNewFrame())
 		return;
 	UpdateLayerShaders(settings.Layers, curtains);
-	const bool drawCurtains = curtains && curtainsVS && curtainsTracePS && curtainsCompositePS && curtainSampler;
-	const bool drawShells = settings.Layers && layersVS && layersPS;
+	const bool skyTable = skyTableTexture && skyTableVS && skyTablePS;
+	const bool drawCurtains = skyTable && curtains && curtainsVS && curtainsTracePS && curtainsCompositePS && curtainSampler;
+	const bool drawShells = skyTable && settings.Layers && layersVS && layersPS;
 	if (!drawCurtains && !drawShells)
 		return;
 
@@ -324,6 +384,9 @@ void RealRain::DrawRainLayers()
 	context->RSSetState(layersRasterizerState.get());
 	RainResourceSlots rainResources;
 	BindRainResources(rainResources);
+	winrt::com_ptr<ID3D11ShaderResourceView> skyTableResource;
+	context->PSGetShaderResources(kSkyTableSlot, 1, skyTableResource.put());
+	DrawDropSkyTable();
 	// Curtains first: they're behind the shells
 	if (drawCurtains)
 		DrawRainCurtains(sceneDepth);
@@ -346,11 +409,13 @@ void RealRain::DrawRainLayers()
 		context->OMSetDepthStencilState(layersDepthState.get(), stencilRef);
 		const float zeroFactor[4]{};
 		context->OMSetBlendState(alphaBlendState.get(), zeroFactor, 0xFFFFFFFF);
-		context->DrawInstanced(kLayerSegments * 6, kLayerShellCount, 0, 0);
+		context->Draw(kLayerSegments * 6, 0);
 		globals::profiler->EndPass();
 	}
 
 	RestoreRainResources(rainResources);
+	ID3D11ShaderResourceView* restoredSkyTable = skyTableResource.get();
+	context->PSSetShaderResources(kSkyTableSlot, 1, &restoredSkyTable);
 	// Unbind the depth SRV before restoring the writable view, so it's never bound both ways
 	ID3D11ShaderResourceView* restoredResource = pixelResource.get();
 	context->PSSetShaderResources(kLayerSceneDepthSlot, 1, &restoredResource);
