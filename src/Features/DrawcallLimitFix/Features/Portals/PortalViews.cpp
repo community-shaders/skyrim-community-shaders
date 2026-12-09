@@ -10,6 +10,7 @@
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
+#include "Features/DrawcallLimitFix/Core/Settings/Switches.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalBytecode.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalProgramModel.h"
 #include "Features/DrawcallLimitFix/Features/Portals/PortalPrograms.h"
@@ -1256,6 +1257,15 @@ namespace DCLF
 			}
 		for (std::uint32_t p = 2; p < 6; ++p)
 			camera.relative.plane[p][3] = -pad;
+		// Probe (investigate/renderview): a walk with no view test. Every room a portal chain from the eye reaches, in any direction, is
+		// walked, and the programs carry no view planes: the drawn view's own frustum test in the culls is the only view test.
+		static const bool omni = RegisteredSwitchValue("CS_DCLF_PROBE_PORTAL_OMNI") == "1";
+		if (omni) {
+			camera.view.mask = 0;
+			camera.relative.mask = 0;
+			walkGuard = 0.0f;
+			walkPad = 0.0f;
+		}
 		// Judge the graph's planes before the walk, as the actor culler does (FUN_1414a8ba0). A linked pair needs its neighbour accepted.
 		if (graph)
 			ForList(graph, kGraphOccluders, [&](const void* a_occluder) {

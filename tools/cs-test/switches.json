@@ -624,6 +624,16 @@
 			"description": "1: log the main camera's portal walk every 300 walks with rooms: start rooms, portals, occluders, programs; 2: also one line per root with its room, and one line per room placement of a reference in an interior with rooms. A diagnostic capture writes one dump with every root to its portals.txt whatever this is set to"
 		},
 		{
+			"name": "CS_DCLF_PROBE_PORTAL_OMNI",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "diagnostic",
+			"family": "dclf",
+			"description": "Probe: 1 walks the main camera portals with no view test"
+		},
+		{
 			"name": "CS_DCLF_PORTAL_TRACE",
 			"key": "",
 			"type": "string",
