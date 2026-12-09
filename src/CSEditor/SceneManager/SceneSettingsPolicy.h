@@ -15,6 +15,9 @@ namespace SceneSettingsPolicy
 		{ "TerrainVariation" },
 		{ "ImageBasedLighting", "DisableInWorldMap" },
 		{ "ImageBasedLighting", "DisableInLoadingScreen" },
+		// Scene presets tune one interior through the Interior* intensities, which multiply these
+		{ "InteriorSun", "GlobalDirectionalIntensity" },
+		{ "InteriorSun", "GlobalVolumetricIntensity" },
 		{ "LinearLighting", "enableACEScg" },
 		{ "PhysicalSky", "enableAllExteriorCells" },
 		{ "PhysicalSky", "forceEnableAllInteriorCells" },
@@ -89,6 +92,8 @@ namespace SceneSettingsPolicy
 		{ "InteriorSun", "MaximumOpeningWidth" },
 		{ "InteriorSun", "MinimumDepthDrop" },
 		{ "InteriorSun", "MinimumRimCoverage" },
+		{ "InteriorSun", "InteriorDirectionalIntensity" },
+		{ "InteriorSun", "InteriorVolumetricIntensity" },
 		{ "LinearLighting" },
 		{ "PhysicalSky" },
 		{ "PostProcessing" },

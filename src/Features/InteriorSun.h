@@ -66,6 +66,15 @@ public:
 		float MaximumOpeningWidth = 0.0f;
 		float MinimumDepthDrop = 64.0f;
 		int MinimumRimCoverage = 60;
+		float GlobalDirectionalIntensity = 1.0f;
+		float InteriorDirectionalIntensity = 1.0f;
+		float GlobalVolumetricIntensity = 1.0f;
+		float InteriorVolumetricIntensity = 1.0f;
+
+		/** @brief Directional multiplier for a cell: global times scene-preset intensity when interior sun is active, else 1. */
+		float GetDirectionalIntensity(bool active) const { return active ? GlobalDirectionalIntensity * InteriorDirectionalIntensity : 1.0f; }
+		/** @brief Volumetric multiplier for a cell: global times scene-preset intensity when interior sun is active, else 1. */
+		float GetVolumetricIntensity(bool active) const { return active ? GlobalVolumetricIntensity * InteriorVolumetricIntensity : 1.0f; }
 	};
 
 	Settings settings;
@@ -144,6 +153,12 @@ public:
 	static bool IsInteriorWithSun(const RE::TESObjectCELL* cell);
 	/** @brief Returns whether this feature is loaded and the current cell has interior sun enabled. */
 	bool IsActiveInteriorSun() const { return loaded && isInteriorWithSun.load(); }
+	/** @brief Directional-light multiplier for the current cell, folded into Linear Lighting's directional multiplier. */
+	float GetDirectionalIntensity() const { return settings.GetDirectionalIntensity(IsActiveInteriorSun()); }
+	/** @brief Volumetric multiplier for the current cell, applied to vanilla volumetric lighting and height-fog scattering. */
+	float GetVolumetricIntensity() const { return settings.GetVolumetricIntensity(IsActiveInteriorSun()); }
+	/** @brief Scales the game's volumetric lighting intensity after Sky::UpdateColors blends it for the frame. */
+	void OnSkyUpdateColors();
 	virtual bool IsCore() const override { return true; };
 
 private:
