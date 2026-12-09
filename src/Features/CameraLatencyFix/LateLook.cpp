@@ -4,6 +4,7 @@
 #include "Features/CameraLatencyFix/UpdateChain.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Globals.h"
+#include "Menu.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/PresentationClock.h"
@@ -61,6 +62,38 @@ namespace CameraLatency::LateLook
 		{
 			static GameSide game;
 			return game;
+		}
+
+		// Whether the mouse belongs to a menu or CS's UI rather than the camera (OnPollLookOwner). Game poll writes, any thread reads.
+		std::atomic<bool> g_menuOwnsLook{ true };
+
+		/** @brief The menus open and the input contexts pushed: the state that decides who gets the mouse. */
+		struct InputOwners
+		{
+			std::uint32_t menus = 0, contexts = 0, topContext = 0;
+			bool valid = false;
+
+			bool operator==(const InputOwners&) const = default;
+		};
+
+		InputOwners ReadOwners()
+		{
+			const auto* ui = CS_ENGINE_READ(UI, Other, RE::UI::GetSingleton());
+			const auto* controlMap = RE::ControlMap::GetSingleton();
+			if (!ui || !controlMap)
+				return {};
+			const auto& stack = controlMap->GetRuntimeData().contextPriorityStack;
+			return { ui->menuStack.size(), stack.size(), stack.empty() ? 0u : static_cast<std::uint32_t>(stack.back()), true };
+		}
+
+		// The owners at the last poll whose mouse counts the game applied to look. Game poll.
+		InputOwners g_cameraOwners{};
+
+		/** @brief Whether CS's UI takes the game's input now: the poll hook gives the game no events then. Any thread. */
+		bool UiTakesInput()
+		{
+			const auto* menu = globals::menu;
+			return menu && menu->SwallowsGameInput() && !menu->PreviewFliesPublished();
 		}
 
 		/** @brief The render side's state and counters. Render owner, except the atomics. */
@@ -137,6 +170,8 @@ namespace CameraLatency::LateLook
 			a_state = nullptr;
 			if (a_snapshot.kind != Snapshot::FrameKind::World || a_snapshot.menus.paused || !a_snapshot.cameras.Current(Snapshot::ViewId::Main).valid)
 				return LookLock::NotWorld;
+			if (MenuOwnsLook())
+				return LookLock::Menu;
 			if (auto* ui = CS_ENGINE_READ(UI, CapturePoint, RE::UI::GetSingleton()); ui && (ui->IsMenuOpen(RE::Console::MENU_NAME) || ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME)))
 				return LookLock::Menu;
 			if (!a_latch.valid)
@@ -480,6 +515,37 @@ namespace CameraLatency::LateLook
 		InputTap::ConsumePad({ x, y });
 	}
 
+	void OnPollLookOwner(bool a_uiTook)
+	{
+		if (!InputTap::Installed())
+			return;
+		bool menu = true;
+		if (!a_uiTook) {
+			const auto owners = ReadOwners();
+			if (InputTap::LastReadMoved()) {
+				// PlayerControls::ProcessEvent clears the look vector at every dispatch, and LookHandler sets it from a mouse move only
+				// when the game takes look input (PlayerControls::CanProcessInput: nothing pauses the game, and the input context maps
+				// the move to Look). So a poll with counts and no look vector gave them to a menu.
+				const auto* controls = RE::PlayerControls::GetSingleton();
+				menu = !controls || (controls->data.lookInputVec.x == 0.0f && controls->data.lookInputVec.y == 0.0f);
+				if (!menu)
+					g_cameraOwners = owners;
+			} else {
+				// No counts to judge by: the camera keeps the mouse while the menus and input contexts are the ones it last had it
+				// under. Any change gives it to a menu until a poll with counts shows the game applying them.
+				menu = !owners.valid || owners != g_cameraOwners;
+			}
+		}
+		if (menu)
+			InputTap::DropLastRead();
+		g_menuOwnsLook.store(menu, std::memory_order_release);
+	}
+
+	bool MenuOwnsLook()
+	{
+		return g_menuOwnsLook.load(std::memory_order_acquire) || UiTakesInput();
+	}
+
 	void ApplyTestLook(std::int32_t a_x, std::int32_t a_y)
 	{
 		if (!a_x && !a_y)
@@ -515,11 +581,16 @@ namespace CameraLatency::LateLook
 			return false;
 		Monitor(a_snapshot, *block, a_historyBreak);
 		LogStats(false);
-		if (block->lock != LookLock::None) {
-			if (block->lock == LookLock::Off)
+		// The block can be older than the frame: a frame no game update stands for keeps the last one. The frame's own menu state locks
+		// it too.
+		LookLock lockNow = block->lock;
+		if (lockNow == LookLock::None && (a_snapshot.kind != Snapshot::FrameKind::World || a_snapshot.menus.paused))
+			lockNow = LookLock::NotWorld;
+		if (lockNow != LookLock::None) {
+			if (lockNow == LookLock::Off)
 				render.wasOff = true;
 			std::scoped_lock lock(render.statsMutex);
-			++render.stats.locked[static_cast<std::size_t>(block->lock)];
+			++render.stats.locked[static_cast<std::size_t>(lockNow)];
 			return false;
 		}
 		// Turning the setting off and on again, or the Debug section's button, lifts an automatic disable.
@@ -532,7 +603,9 @@ namespace CameraLatency::LateLook
 			++render.stats.historyResets;
 			return false;
 		}
-		const auto totals = InputTap::Read();
+		// While a menu or CS's UI owns the mouse, only the counts the game's polls applied before it took over turn the camera: the
+		// next snapshots show them. Counts read since never reach the camera.
+		const auto totals = MenuOwnsLook() ? InputTap::Consumed() : InputTap::Read();
 		const float limit = block->maxCorrection;
 		float yaw = std::clamp(static_cast<float>(totals.x - block->consumed.x) * block->yawPerCount, -limit, limit);
 		float elevation = std::clamp(static_cast<float>(totals.y - block->consumed.y) * block->pitchPerCount, -limit, limit);
