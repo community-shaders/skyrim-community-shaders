@@ -203,7 +203,10 @@ namespace Util
 
 			winrt::com_ptr<ID3DBlob> preprocessed;
 			winrt::com_ptr<ID3DBlob> errors;
-			const auto sourceName = Util::WStringToString(filePath);
+			std::error_code ec;
+			const auto canonicalPath = std::filesystem::canonical(filePath, ec);
+			// A relative name gets the working directory's case in #line, which would change the store key between launches.
+			const auto sourceName = Util::WStringToString(ec ? std::wstring(filePath) : canonicalPath.wstring());
 			if (FAILED(D3DPreprocess(source.data(), source.size(), sourceName.c_str(), macros, include, preprocessed.put(), errors.put())) || !preprocessed)
 				return std::nullopt;
 
