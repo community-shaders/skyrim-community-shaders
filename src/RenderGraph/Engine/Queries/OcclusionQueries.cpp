@@ -184,6 +184,7 @@ namespace RenderGraph::Engine::OcclusionQueries
 		{
 			State* state = nullptr;
 			void MoveRun(const org::RunRef& a_from, const org::RunRef& a_to) const override;
+			void DropRun(const org::RunRef& a_run) const override;
 		};
 		Mover mover;
 
@@ -469,6 +470,21 @@ namespace RenderGraph::Engine::OcclusionQueries
 		ring.runs[a_to.lease] = std::move(moved);
 		if (ring.lastCommitted == a_from.lease)
 			ring.lastCommitted = a_to.lease;
+	}
+
+	void QueryRing::State::Mover::DropRun(const org::RunRef& a_run) const
+	{
+		// A run the ring did not commit this time. The record there is an earlier run's, whose GPU work is done, since the host
+		// drops it only once it may write the lease again: it is harvested now and the record cleared.
+		auto& ring = *state;
+		auto& globals = Get();
+		const std::scoped_lock lock(globals.mutex);
+		if (a_run.lease >= ring.runs.size())
+			return;
+		Harvest(globals, ring, a_run.lease, true);
+		ring.runs[a_run.lease] = {};
+		if (ring.lastCommitted == a_run.lease)
+			ring.lastCommitted = ~0u;
 	}
 
 	void QueryRing::Executed()

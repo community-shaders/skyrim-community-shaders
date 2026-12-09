@@ -247,7 +247,10 @@ Every byte a commit writes for the GPU is counted where it goes (`Core/Gpu/Frame
 -   a latch-block write (`LatchWrite`, `latch: <what>`).
 
 Per-publication latch bytes (the main commit's bucket map and tables, the shadow commit's map rows) are written once per frame
-slot and again only when their key moves (`Draws::LatchRegionsHeld`, `Core/Render/Payload/Latched.h`); the shadow arena is
+slot and again only when their key moves or the host cleared the region (`Draws::LatchRegionsHeld`,
+`Core/Render/Payload/Latched.h`). This needs the main, shadow and view latches to keep their values across a published copy's
+submissions, so they are registered `Unwritten::Keep` (`EnsureRevisionLatches`); every other block reads zeros where its commit
+wrote nothing. The shadow arena is
 staged only in the 256-byte chunks that differ. Pool and FrameValues uploads are not the render thread's and are not counted.
 
 ### Main::Update's entry

@@ -33,11 +33,14 @@ namespace DCLF::Draws
 
 		/** @brief What a latch block holds: a region per run, or one region every run reads, such as a block of zeros. */
 		using LatchRegions = org::services::LatchRegions;
+		/** @brief What a published copy's run reads in a PerRun block where its commit wrote nothing (org::LatchBlock::Unwritten). */
+		using Unwritten = org::LatchBlock::Unwritten;
 		/** @brief Any thread. Registers a latch block that the seals requiring it make or grow. Shared makes a dedicated block,
 		 * PerRun a block of the runtime's frame arena. */
-		LatchHandle RegisterLatch(std::string a_name, LatchRegions a_regions, org::services::GrowthPolicy a_policy = org::services::GrowthPolicy::Headroom(0))
+		LatchHandle RegisterLatch(std::string a_name, LatchRegions a_regions, org::services::GrowthPolicy a_policy = org::services::GrowthPolicy::Headroom(0),
+			Unwritten a_unwritten = Unwritten::Zero)
 		{
-			return set.Register(std::move(a_name), a_regions, a_policy);
+			return set.Register(std::move(a_name), a_regions, a_policy, a_unwritten);
 		}
 
 		/** @brief Producer. The uploader a growth's fills go through. */

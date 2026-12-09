@@ -661,17 +661,22 @@ namespace DCLF
 			const auto shared = SceneBufferSet::LatchRegions::Shared;
 			// Headroom, because a commit's frame blocks change size.
 			const auto latched = org::services::GrowthPolicy::Headroom(100, 4096);
-			handles.main = buffers.RegisterLatch("cs.dclf.latch", perRun);
+			// The main, shadow and view latches keep their values across a published copy's submissions: their commits write the
+			// bucket maps, tables and class regions only when the copy's region holds another shape's (LatchRegionsHeld).
+			const auto keep = SceneBufferSet::Unwritten::Keep;
+			const auto exact = org::services::GrowthPolicy::Headroom(0);
+			handles.main = buffers.RegisterLatch("cs.dclf.latch", perRun, exact, keep);
+			// Each commit writes or zeroes every copy (LatchedUploads::Finish), so these read zeros where nothing was written.
 			for (auto& block : handles.mainLatched)
 				block = buffers.RegisterLatch("cs.dclf.latched-copies", perRun, latched);
-			handles.shadow = buffers.RegisterLatch("cs.dclf.shadow.latch", perRun);
+			handles.shadow = buffers.RegisterLatch("cs.dclf.shadow.latch", perRun, exact, keep);
 			handles.shadowZeros = buffers.RegisterLatch("cs.dclf.shadow.zeros", shared);
 			handles.shadowLatched = buffers.RegisterLatch("cs.dclf.latched-copies", perRun, latched);
 			for (const auto& slot : kViewSlots) {
 				if (!Extensions::ViewRegistered(slot.view))
 					continue;
 				const std::size_t v = ViewIndex(slot.view);
-				handles.views[v] = buffers.RegisterLatch(fmt::format("{}.latch", TraitsOf(slot.view).prefix), perRun);
+				handles.views[v] = buffers.RegisterLatch(fmt::format("{}.latch", TraitsOf(slot.view).prefix), perRun, exact, keep);
 				handles.viewZeros[v] = buffers.RegisterLatch(fmt::format("{}.zeros", TraitsOf(slot.view).prefix), shared);
 			}
 		}
