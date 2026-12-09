@@ -17,6 +17,7 @@ namespace
 	constexpr std::array<UINT, kCascadeCount> kReceiverSlots{ 75, 104, 107 };
 	constexpr UINT kCasterSlot = 108;
 	constexpr wchar_t kShader[] = L"Data\\Shaders\\InteriorSun\\WindowShadow.hlsl";
+	constexpr wchar_t kUtilityShader[] = L"Data\\Shaders\\Utility.hlsl";
 	constexpr auto kRescanInterval = std::chrono::seconds(2);
 
 	struct Pane
@@ -24,6 +25,7 @@ namespace
 		RE::NiPointer<RE::BSGeometry> geometry;
 		RE::NiSourceTexturePtr mask;
 		std::string sourcePath;
+		bool transmitOnly{};
 	};
 
 	struct LoadedReference
@@ -38,6 +40,7 @@ namespace
 	{
 		RE::NiSourceTexturePtr mask;
 		bool useDiffuseMask{};
+		bool transmitOnly{};
 		std::optional<std::vector<std::string>> whitelist;
 		std::vector<std::string> blacklist;
 
@@ -51,7 +54,8 @@ namespace
 	struct alignas(16) PaneConstants
 	{
 		float alphaReference;
-		float padding[3]{};
+		uint32_t transmitOnly;
+		float padding[2]{};
 		DirectX::XMFLOAT4X4 worldViewProj;
 		float4 uvTransform;
 	};
@@ -291,7 +295,7 @@ namespace
 						if (rule && rule->Matches(reference.meshPath)) {
 							auto* mask = rule->useDiffuseMask ? diffuse : rule->mask.get();
 							if (mask)
-								reference.panes.push_back({ RE::NiPointer<RE::BSGeometry>(geometry), RE::NiSourceTexturePtr(mask), std::move(path) });
+								reference.panes.push_back({ RE::NiPointer<RE::BSGeometry>(geometry), RE::NiSourceTexturePtr(mask), std::move(path), rule->transmitOnly });
 						}
 					}
 					return RE::BSVisit::BSVisitControl::kContinue;
@@ -325,7 +329,7 @@ namespace
 			{ "INTERIOR_WINDOW_PANE", "1" }, { "RENDER_SHADOWMAP", "1" }, { "TEXTURE", "1" }, { "ALPHA_TEST", "1" },
 			{ "SHADOWFILTER", "0" }, { "SHADOWSPLITCOUNT", "3" }
 		};
-		panePS.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(L"Data\\Shaders\\Utility.hlsl", paneDefines, "ps_5_0")));
+		panePS.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(kUtilityShader, paneDefines, "ps_5_0")));
 		initializePS.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(kShader, {}, "ps_5_0", "InitializeDepthPS")));
 		opaquePS.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(kShader, {}, "ps_5_0", "OpaqueCasterPS")));
 		if (!fullscreenVS || !panePS || !initializePS || !opaquePS)
@@ -391,7 +395,7 @@ namespace
 		if (inserted) {
 			auto defines = SIE::ShaderCache::GetTechniqueDefines(shader, descriptor);
 			defines.emplace_back("INTERIOR_WINDOW_CASTER", "1");
-			it->second.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(L"Data\\Shaders\\Utility.hlsl", defines, "ps_5_0", opaque ? "ClipWindowCaster" : "main")));
+			it->second.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(kUtilityShader, defines, "ps_5_0", opaque ? "ClipWindowCaster" : "main")));
 		}
 		return it->second.get();
 	}
@@ -446,6 +450,7 @@ namespace
 		auto material = data.shaderProperty->material;
 		cb.uvTransform = float4{ material->texCoordScale[0].x, material->texCoordScale[0].y, material->texCoordOffset[0].x, material->texCoordOffset[0].y };
 		cb.alphaReference = data.alphaProperty && data.alphaProperty->GetAlphaTesting() ? data.alphaProperty->alphaThreshold / 255.0f : 0.5f;
+		cb.transmitOnly = pane.transmitOnly;
 		pipeline.constants->Update(cb);
 		context->IASetInputLayout(pipeline.Layout(uvOffset));
 		auto vertices = REX::W32::AsReal(mesh->vertexBuffer);
@@ -601,6 +606,13 @@ void InteriorSun::LoadWindowTextures()
 				logger::warn("[Interior Sun] Invalid mesh list for {}", source);
 				continue;
 			}
+			if (const auto it = value.find("transmitOnly"); it != value.end()) {
+				if (!it->is_boolean()) {
+					logger::warn("[Interior Sun] Invalid transmitOnly value for {}", source);
+					continue;
+				}
+				rule.transmitOnly = it->get<bool>();
+			}
 			mask = value.contains("mask") ? &value.at("mask") : nullptr;
 		}
 		if (!mask || mask->is_null()) {
@@ -629,8 +641,16 @@ void InteriorSun::LoadWindowTextures()
 	logger::info("[Interior Sun] Loaded {} window texture mappings", windows.masks.size());
 }
 
+void InteriorSun::OnShaderSourceChanged(const std::filesystem::path&)
+{
+	// Utility.hlsl pulls in most of Common/, so any watched shader edit can change the window pipeline.
+	windowShadersChanged.store(true, std::memory_order_release);
+}
+
 void InteriorSun::PreShadowMaps()
 {
+	if (windowShadersChanged.load(std::memory_order_relaxed) && windowShadersChanged.exchange(false, std::memory_order_acquire))
+		ClearShaderCache();
 	renderThread = true;
 	if (windows.receiverBound) {
 		ID3D11ShaderResourceView* none[kCascadeCount]{};

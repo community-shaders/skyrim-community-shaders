@@ -74,8 +74,13 @@ struct VS_OUTPUT
 	float Depth: TEXCOORD2;
 #	endif
 #endif
+#if defined(INTERIOR_WINDOW_PANE)
+	float ClipDistance: SV_ClipDistance0;
+#endif
 #if (defined(RENDER_SHADOWMAP) || defined(INTERIOR_WINDOW_CASTER)) && !defined(RENDER_SHADOWMAP_PB) && !defined(INTERIOR_WINDOW_PANE)
 	float2 CasterClipZW: TEXCOORD7;
+#elif defined(INTERIOR_WINDOW_PANE)
+	nointerpolation uint TransmitOnly: TEXCOORD7;
 #endif
 };
 
@@ -723,7 +728,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	endif
 
 #	if defined(INTERIOR_WINDOW_PANE)
-	psout.Color = WindowShadow::EncodePane(input.TexCoord1.x / input.TexCoord1.y, testAlpha, AlphaTestRefRS).xxxx;
+	psout.Color = WindowShadow::EncodePane(input.TexCoord1.x / input.TexCoord1.y, testAlpha, AlphaTestRefRS, input.TransmitOnly != 0).xxxx;
 #	elif defined(RENDER_SHADOWMASK_ANY)
 	psout.Color.xyzw = shadowColor;
 #	elif defined(DEBUG_SHADOWSPLIT)

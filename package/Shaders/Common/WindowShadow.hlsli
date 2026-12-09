@@ -11,7 +11,9 @@ namespace WindowShadow
 	Texture2D<float> CasterEntry : register(t108);
 
 	static const uint CoverageLevels = 15u;
-	static const uint EntryDepthMask = ~((CoverageLevels << 1u) | 1u);
+	static const uint OpenCoverageMask = (CoverageLevels << 1u) | 1u;
+	static const uint TransmitOnlyBit = OpenCoverageMask + 1u;
+	static const uint EntryDepthMask = ~(OpenCoverageMask | TransmitOnlyBit);
 
 	float EntryDepth(float entry)
 	{
@@ -22,17 +24,17 @@ namespace WindowShadow
 	float Encode(float depth, bool open)
 	{
 		float ordered = depth < 0 ? rcp(1.0 - depth) : 1.0 + depth;
-		return asfloat((asuint(ordered) & EntryDepthMask) | (open ? ~EntryDepthMask : 0u));
+		return asfloat((asuint(ordered) & EntryDepthMask) | (open ? OpenCoverageMask : 0u));
 	}
 
-	float EncodePane(float depth, float alpha, float threshold)
+	float EncodePane(float depth, float alpha, float threshold, bool transmitOnly = false)
 	{
 		bool open = alpha < threshold;
 		float coverage = float(open);
 		if (threshold > 0 && threshold < 1)
 			coverage = open ? 1.0 - 0.5 * alpha / threshold : 0.5 * (1.0 - alpha) / (1.0 - threshold);
 		uint levels = (uint)round(saturate(coverage) * CoverageLevels);
-		return asfloat(asuint(Encode(depth, false)) | (levels << 1u) | uint(open));
+		return asfloat(asuint(Encode(depth, false)) | (transmitOnly ? TransmitOnlyBit : 0u) | (levels << 1u) | uint(open));
 	}
 
 	float Coverage(float entry)
@@ -50,10 +52,16 @@ namespace WindowShadow
 		return Encode(depth, false) >= EntryDepth(entry);
 	}
 
+	// A transmit-only pane (a trellis or grate) lets its own geometry keep casting shadows.
+	bool KeepCaster(float depth, float entry)
+	{
+		return (asuint(entry) & TransmitOnlyBit) != 0u || ReachesPane(depth, entry);
+	}
+
 	void ClipSunwardCaster(float2 rasterPosition, float casterDepth)
 	{
 		float entry = CasterEntry.Load(int3(int2(rasterPosition.xy), 0));
-		if (!ReachesPane(casterDepth, entry))
+		if (!KeepCaster(casterDepth, entry))
 			discard;
 	}
 

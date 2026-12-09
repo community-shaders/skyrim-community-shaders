@@ -2379,12 +2379,33 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		if (width != 0) {
 			DirectionalShadowLightData sun = DirectionalShadowLights[0];
 			float depth = SharedData::GetScreenDepth(FrameBuffer::GetShadowDepth(input.WorldPosition.xyz));
-			uint cascade = uint(depth > sun.EndSplitDistances.x);
-			windowVisibility = depth < sun.EndSplitDistances.y ?
-			                       WindowShadow::Visibility(cascade, mul(sun.ShadowProj[cascade], float4(input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz, 1)).xyz) :
-			                       0.0;
+			float4 positionAbsWS = float4(input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz, 1);
+			windowVisibility = 0.0;
+			[branch] if (depth < sun.EndSplitDistances.y)
+			{
+				uint cascade = uint(depth >= sun.EndSplitDistances.x);
+				windowVisibility = WindowShadow::Visibility(cascade, mul(sun.ShadowProj[cascade], positionAbsWS).xyz);
+				// Blend over the cascade overlap so the lattice does not jump as the camera moves.
+				[branch] if (cascade == 0 && depth > sun.StartSplitDistances.y)
+				{
+					float farVisibility = WindowShadow::Visibility(1, mul(sun.ShadowProj[1], positionAbsWS).xyz);
+					float blend = smoothstep(sun.StartSplitDistances.y, sun.EndSplitDistances.x, depth);
+					windowVisibility = lerp(windowVisibility, farVisibility, blend);
+				}
+			}
+			else if (depth <= sun.DistantEndSplit)
+			{
+				WindowShadow::DistantEntry.GetDimensions(width, height);
+				if (width != 0)
+					windowVisibility = WindowShadow::Visibility(2, mul(sun.DistantShadowProj, positionAbsWS).xyz);
+			}
 		}
 	}
+
+	// The window weights track which shadow terms still lack windowVisibility: the
+	// engine shadowmask already includes it, the VSM and probe terms do not.
+	float detailedWindowWeight = windowVisibility;
+	float softWindowWeight = windowVisibility;
 
 	float dirSoftShadow = 1.0;
 	float dirVSMDetailedShadow = 1.0;
@@ -2406,10 +2427,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	if ((Permutation::PixelShaderDescriptor & Permutation::LightingFlags::DefShadow) && (Permutation::PixelShaderDescriptor & Permutation::LightingFlags::ShadowDir)) {
 		dirDetailedShadow *= shadowColor.x;
+		detailedWindowWeight = 1.0;
 
 #	if !defined(VOLUMETRIC_SHADOWS)
-		if (!UseSkylightingShadowVisibility())
+		if (!UseSkylightingShadowVisibility()) {
 			dirSoftShadow = dirDetailedShadow;
+			softWindowWeight = detailedWindowWeight;
+		}
 #	endif
 	}
 #	if !defined(DEFERRED)
@@ -2419,6 +2443,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 #	if defined(SKYLIGHTING_SHADOW_VIS)
 	const float dirMapShadow = dirDetailedShadow;
+	const float dirMapWindowWeight = detailedWindowWeight;
 #	endif
 
 #	if defined(SCREEN_SPACE_SHADOWS) && defined(DEFERRED)
@@ -2477,8 +2502,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #	if defined(SKYLIGHTING_SHADOW_VIS)
 	// Probes are coarse and lagged, so the shadow map caps them to keep shaded foliage from reading as lit
-	if (UseSkylightingShadowVisibility())
-		dirSoftShadow = min(skylightingShadowVisibility, dirMapShadow);
+	if (UseSkylightingShadowVisibility()) {
+		dirSoftShadow = min(skylightingShadowVisibility * windowVisibility, dirMapShadow * dirMapWindowWeight);
+		softWindowWeight = 1.0;
+	}
 #	endif
 
 #	if defined(TRUE_PBR)
@@ -2494,8 +2521,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	}
 #	endif
 
-	dirDetailedShadow *= windowVisibility;
-	dirSoftShadow *= windowVisibility;
+	dirDetailedShadow = min(dirDetailedShadow * detailedWindowWeight, windowVisibility);
+	dirSoftShadow = min(dirSoftShadow * softWindowWeight, windowVisibility);
 
 	float3 diffuseColor = 0.0.xxx;
 	float3 specularColor = 0.0.xxx;

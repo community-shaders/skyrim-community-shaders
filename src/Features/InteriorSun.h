@@ -39,6 +39,8 @@ public:
 	/** @brief Skips mapped window panes in the cascade they were rasterized into, so the panes never block the sun. */
 	bool ShouldSkipRenderPass(const RE::BSRenderPass* pass) override;
 	void ClearShaderCache() override;
+	/** @brief Flags the window pipeline for a rebuild on the next shadow pass after a watched shader edit. */
+	void OnShaderSourceChanged(const std::filesystem::path& path) override;
 	void OnSceneTransitionReset(bool opening) override;
 
 	/** @brief Registers the menu open/close event handler and loads the window texture mappings. */
@@ -134,6 +136,7 @@ public:
 	virtual bool IsCore() const override { return true; };
 
 private:
+	std::atomic<bool> windowShadersChanged{ false };
 	/** @brief Rasterizes the mapped window panes into the cascade the shadow camera is about to render. */
 	struct StartShadowCamera
 	{
