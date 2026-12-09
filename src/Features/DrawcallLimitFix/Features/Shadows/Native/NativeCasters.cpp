@@ -162,7 +162,7 @@ namespace DCLF::Features::Shadows::Native
 			auto& data = sun->GetRuntimeData();
 			data.drawFocusShadows = a_focusOn;
 			UpdateSunCamera(*sun, a_world);
-			Sun::SunViews::Get().Update(sun);
+			Sun::SunViews::Get().Update(sun, &a_world);
 			if (SunTraceActive())
 				ReadFit(*sun, a_world);
 			if (a_focusOn) {
@@ -205,7 +205,7 @@ namespace DCLF::Features::Shadows::Native
 	{
 		if (a_light.GetIsDirectionalLight()) {
 			const bool visible = UpdateSunCamera(static_cast<RE::BSShadowDirectionalLight&>(a_light), a_worldCamera);
-			Sun::SunViews::Get().Update(&a_light);
+			Sun::SunViews::Get().Update(&a_light, &a_worldCamera);
 			return visible;
 		}
 		if (a_light.GetIsParabolicLight())

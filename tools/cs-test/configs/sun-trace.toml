@@ -1,0 +1,5 @@
+# The sun trace for the whole run (Features/ShadowMask/SunWatch.cpp): a row per few world renders, and every render that fails a
+# check, of the drawn camera's slices against the sun cascades' maps. Its shot sets change the lighting of the renders they take.
+# Compose it after a scenario: native-vulkan+camfix-pan+camfix+sun-trace, then python tools/cs-test/sunfit.py <run>.
+[env]
+CS_DCLF_SHADOW_TRACE = "1"

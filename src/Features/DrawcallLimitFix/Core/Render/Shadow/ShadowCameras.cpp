@@ -258,8 +258,14 @@ namespace DCLF::ShadowCameras
 	RE::NiFrustum ShadowmapFrustum(const RE::NiCamera& a_camera, const std::array<std::int32_t, 4>& a_port, bool a_parabolic, std::uint32_t a_width,
 		std::uint32_t a_height, bool& a_toTexture)
 	{
+		return ShadowmapFrustum(const_cast<RE::NiCamera&>(a_camera).GetRuntimeData2().viewFrustum, a_port, a_parabolic, a_width, a_height, a_toTexture);
+	}
+
+	RE::NiFrustum ShadowmapFrustum(const RE::NiFrustum& a_frustum, const std::array<std::int32_t, 4>& a_port, bool a_parabolic, std::uint32_t a_width,
+		std::uint32_t a_height, bool& a_toTexture)
+	{
 		// Port of RenderShadowmap's tail (AE 0x1414f0e68 on). The port's differences are unsigned, as the engine converts them.
-		RE::NiFrustum frustum = const_cast<RE::NiCamera&>(a_camera).GetRuntimeData2().viewFrustum;
+		RE::NiFrustum frustum = a_frustum;
 		a_toTexture = frustum.bOrtho && !a_parabolic;
 		float top = frustum.fTop, bottom = frustum.fBottom;
 		if (a_toTexture) {
@@ -277,10 +283,16 @@ namespace DCLF::ShadowCameras
 	std::array<float, 16> LightTransform(const RE::NiCamera& a_camera, const std::array<std::int32_t, 4>& a_port, bool a_parabolic, std::uint32_t a_width,
 		std::uint32_t a_height)
 	{
+		return LightTransform(a_camera.world, const_cast<RE::NiCamera&>(a_camera).GetRuntimeData2().viewFrustum, a_port, a_parabolic, a_width, a_height);
+	}
+
+	std::array<float, 16> LightTransform(const RE::NiTransform& a_world, const RE::NiFrustum& a_frustum, const std::array<std::int32_t, 4>& a_port, bool a_parabolic,
+		std::uint32_t a_width, std::uint32_t a_height)
+	{
 		bool toTexture = false;
-		const RE::NiFrustum frustum = ShadowmapFrustum(a_camera, a_port, a_parabolic, a_width, a_height, toTexture);
+		const RE::NiFrustum frustum = ShadowmapFrustum(a_frustum, a_port, a_parabolic, a_width, a_height, toTexture);
 		Camera camera;
-		CameraMatrices(a_camera.world, frustum, { 0.0f, 1.0f, 1.0f, 0.0f }, camera);
+		CameraMatrices(a_world, frustum, { 0.0f, 1.0f, 1.0f, 0.0f }, camera);
 		auto projection = camera.proj;
 		if (toTexture) {
 			static constexpr std::array<float, 16> kTexture{ 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.5f, 0.5f, 0.0f, 1.0f };
@@ -288,8 +300,8 @@ namespace DCLF::ShadowCameras
 		}
 		// The view's translation row: the eye through the rotation's columns, negated, each sum in the engine's order.
 		auto view = camera.view;
-		const auto& r = a_camera.world.rotate.entry;
-		const auto& e = a_camera.world.translate;
+		const auto& r = a_world.rotate.entry;
+		const auto& e = a_world.translate;
 		view[12] = -((e.x * r[0][2] + e.y * r[1][2]) + e.z * r[2][2]);
 		view[13] = -((e.x * r[0][1] + e.y * r[1][1]) + e.z * r[2][1]);
 		view[14] = -((e.y * r[1][0] + e.x * r[0][0]) + e.z * r[2][0]);

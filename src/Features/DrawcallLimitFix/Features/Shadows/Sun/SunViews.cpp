@@ -2,6 +2,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Shadows/Sun/SunViews.h"
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
+#include "Features/DrawcallLimitFix/Features/Shadows/Native/SunCamera.h"
 #include "Snapshot/EngineReads.h"
 
 #include "Features/DrawcallLimitFix/Core/Extensions/ShadowViews.h"
@@ -11,6 +12,8 @@
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstring>
 
 #include "State.h"
 
@@ -28,7 +31,47 @@ namespace DCLF::Features::Shadows::Sun
 		return instance;
 	}
 
-	void SunViews::Update(const void* a_light)
+	namespace
+	{
+		/** @brief The fit's values: the view camera a_view, what UpdateCamera left on a_light, and the globals it read. */
+		void RecordFit(RE::BSShadowDirectionalLight& a_light, const RE::NiCamera& a_view, SunFrame::Fit& a_fit)
+		{
+			a_fit = {};
+			const auto& runtime = a_light.GetShadowDirectionalLightRuntimeData();
+			const auto* full = runtime.fullFrustumCamera.get();
+			if (!full)
+				return;
+			a_fit.eye = a_view.world.translate;
+			a_fit.rotation = a_view.world.rotate;
+			a_fit.frustum = const_cast<RE::NiCamera&>(a_view).GetRuntimeData2().viewFrustum;
+			Native::ReadSunFitGlobals(a_fit.viewShadowDistance, a_fit.resolution);
+			std::memcpy(a_fit.fullWorldToCam, const_cast<RE::NiCamera*>(full)->GetRuntimeData().worldToCam, sizeof(a_fit.fullWorldToCam));
+			a_fit.fullEye = full->world.translate;
+			const auto& descriptors = a_light.GetRuntimeData().shadowmapDescriptors;
+			const std::uint32_t count = std::min<std::uint32_t>({ descriptors.size(), a_light.shadowMapCount, 3u });
+			for (std::uint32_t d = 0; d < count; ++d) {
+				const auto& descriptor = descriptors[d];
+				auto* camera = descriptor.camera.get();
+				if (!camera)
+					return;
+				auto& cascade = a_fit.cascades[d];
+				cascade.world = camera->world;
+				const auto& data = camera->GetRuntimeData2();
+				cascade.frustum = data.viewFrustum;
+				cascade.minNear = data.minNearPlaneDist;
+				cascade.maxFarNearRatio = data.maxFarNearRatio;
+				static_assert(sizeof(cascade.port) == sizeof(descriptor.port));
+				std::memcpy(cascade.port.data(), &descriptor.port, sizeof(cascade.port));
+				// ShadowmapDescriptor::unitsPerTexel (+0xCC): CommonLib says uint32, the engine stores a float.
+				cascade.unitsPerTexel = *reinterpret_cast<const float*>(reinterpret_cast<const std::byte*>(&descriptor) + 0xCC);
+				a_fit.start[d] = runtime.startSplitDistances[d];
+				a_fit.end[d] = runtime.endSplitDistances[d];
+			}
+			a_fit.valid = count != 0;
+		}
+	}
+
+	void SunViews::Update(const void* a_light, const RE::NiCamera* a_view)
 	{
 		auto* node = CS_ENGINE_READ(ShaderManagerState, RecordTime, globals::game::smState) ? CS_ENGINE_READ(ShaderManagerState, RecordTime, globals::game::smState)->shadowSceneNode[0] : nullptr;
 		const auto* sun = node ? node->GetRuntimeData().sunShadowDirLight : nullptr;
@@ -63,6 +106,9 @@ namespace DCLF::Features::Shadows::Sun
 			for (const auto& process : runtime.fullFrustumCullingProcessArray)
 				if (process)
 					ShadowCameras::CullPlanes(process.get(), *camera, next.fullFrusta.emplace_back());
+		next.fit.valid = false;
+		if (a_view)
+			RecordFit(light, *a_view, next.fit);
 		next.valid = true;
 	}
 

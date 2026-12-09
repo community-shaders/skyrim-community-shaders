@@ -2,6 +2,9 @@
 // NativeCasters.cpp's, next to the selection.
 
 #include "Features/DrawcallLimitFix/Features/Shadows/Native/LightSet.h"
+#include "Features/DrawcallLimitFix/Features/Shadows/Native/SunCamera.h"
+#include "Features/DrawcallLimitFix/Features/Shadows/Sun/SunViews.h"
+#include "Snapshot/FrameCamera.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
@@ -193,9 +196,49 @@ namespace DCLF::Features::Shadows::Native
 		return made;
 	}
 
+	namespace
+	{
+		/**
+		 * @brief a_set as this render frame draws it. Native's render side draws with its own camera (Snapshot::FrameCamera::View),
+		 * which late look and the presentation blend move away from the camera the game half fitted the sun's cascades to. The copy
+		 * carries the cascades refitted to the drawn camera (RefitSun): the board the maps, the caster culls and the colour pass read,
+		 * and the light transforms the masks, Deferred and volumetric lighting read. Every reader of the frame reads the one copy.
+		 * Guest and D3D11 have no boards and draw with the fitted camera: a_set as it is.
+		 */
+		std::shared_ptr<const LightSet> Drawn(std::shared_ptr<const LightSet> a_set)
+		{
+			if (!a_set || !a_set->boards.sun || !a_set->boards.sun->fit.valid || !a_set->sun.light || Scene::FrameView::InGameHalf() ||
+				!Snapshot::FrameCamera::Owned() || !::FrameAnchors::IsRenderOwner())
+				return a_set;
+			const auto& drawn = Snapshot::FrameCamera::View();
+			CascadeTransforms fitted{};
+			const auto transforms = static_cast<std::uint32_t>((std::min)(a_set->sun.descriptors.size(), fitted.size()));
+			for (std::uint32_t i = 0; i < transforms; ++i)
+				fitted[i] = a_set->sun.descriptors[i].lightTransform;
+			auto board = std::make_shared<Sun::SunFrame>();
+			CascadeTransforms refitted{};
+			std::array<bool, 3> moved{};
+			if (!RefitSun(*a_set->boards.sun, drawn, fitted, transforms, *board, refitted, moved))
+				return a_set;
+			auto set = std::make_shared<LightSet>(*a_set);
+			set->boards.sun = std::move(board);
+			const auto sunLight = std::ranges::find(set->lights, set->sun.light, &ShadowLight::light);
+			for (std::uint32_t i = 0; i < transforms; ++i) {
+				if (!moved[i])
+					continue;
+				set->sun.refit[i] = true;
+				set->sun.fitted[i] = fitted[i];
+				set->sun.descriptors[i].lightTransform = refitted[i];
+				if (sunLight != set->lights.end() && i < sunLight->descriptors.size())
+					sunLight->descriptors[i].lightTransform = refitted[i];
+			}
+			return set;
+		}
+	}
+
 	void AdoptSet(std::shared_ptr<const LightSet> a_set)
 	{
-		adopted = std::move(a_set);
+		adopted = Drawn(std::move(a_set));
 	}
 
 	const LightSet* RenderSet()

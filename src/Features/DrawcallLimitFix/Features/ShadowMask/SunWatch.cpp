@@ -7,9 +7,10 @@
 // - sun.csv, a row every few world renders and every render while a check fails:
 //   - the camera the cascades were fitted to (the game half's, Shadows::Native::SunFit), the snapshot's and the drawn one (the
 //     presentation blend and late look move the drawn camera away from the fitted one);
-//   - each cascade's slice of the drawn view and of the fitted view through the light transform the mask reads the map by, as
-//     bounds in the map's texture space. A receiver whose depth there is above 1 is past the map's far plane and always reads
-//     as shadowed; one outside the view's rectangle reads texels the view did not draw;
+//   - each cascade's slice of the drawn view through the light transform the mask reads the map by, and of the fitted view
+//     through the game half's (they differ for a cascade the refit to the drawn camera moved), as bounds in the map's texture
+//     space. A receiver whose depth there is above 1 is past the map's far plane and always reads as shadowed; one outside the
+//     view's rectangle reads texels the view did not draw;
 //   - each cascade's map draw (the captured view's projection and viewport) against that light transform, and the mask draw's
 //     constants against it;
 // - a set of three shots of kSHADOW_MASK (one for a capture, one every five seconds for the switch). While a set is taken the
@@ -690,6 +691,7 @@ namespace DCLF::Features::ShadowMask
 			row.Add(cell("port_t"), fitCascade.port[2]);
 			row.Add(cell("port_b"), fitCascade.port[3]);
 			row.Add(cell("units_per_texel"), fitCascade.unitsPerTexel);
+			row.Add(cell("refit"), have && a_set->sun.refit[i] ? 1 : 0);
 			for (std::uint32_t k = 0; k < 16; ++k)
 				row.Add(cell(std::format("lt{}", k)), transform[k]);
 
@@ -702,8 +704,11 @@ namespace DCLF::Features::ShadowMask
 				const double fitLo = i == 0 ? fitted.nearPlane : start;
 				const auto drawnCorners = SliceCorners(drawn, drawnLo, end);
 				const auto fitCorners = SliceCorners(fitted, fitLo, end);
+				// The fitted slice against the map the game half fitted to it: the engine's own reach, which the drawn slice is judged by.
+				// A cascade the refit moved draws by its refitted transform; the game half's is kept beside it.
+				const bool refit = a_set->sun.refit[i];
 				drawnBox = BoundsOf(drawnCorners, transform);
-				fitBox = BoundsOf(fitCorners, transform);
+				fitBox = BoundsOf(fitCorners, refit ? a_set->sun.fitted[i].data() : transform);
 				// The rectangle the view drew, in the map's texture space. Without a view, the whole map.
 				double u0 = 0.0, u1 = 1.0, v0 = 0.0, v1 = 1.0;
 				if (view && resolution > 0.0) {

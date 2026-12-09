@@ -1,0 +1,149 @@
+# The sun's cascades while late look turns the drawn camera far from the snapshot's: shots in the middle of fast pans and a flick,
+# outdoors at midday in third person, then the same in first person. A shadow gap shows as a lit band or wedge at a screen edge
+# (usually the side the camera turns towards) where the ground should be shadowed. Compare the mid-turn shots with the still
+# ones beside them. Compose it with a mode and Camera Latency Fix: native-vulkan+sunfit-flick+camfix.
+extends = ["base"]
+
+[run]
+timeout_s = 240
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "third-still"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:6000"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "third-pan"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:15000"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "shot"
+arg = "third-flick"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "third-after"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "first-still"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:-6000"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "first-pan"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:-15000"
+
+[[steps]]
+at = "previous"
+frames = 8
+do = "shot"
+arg = "first-flick"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mouse"
+arg = "rate:0"
+
+[[steps]]
+at = "previous"
+frames = 90
+do = "shot"
+arg = "first-after"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["third-still", "third-pan", "third-flick", "third-after", "first-still", "first-pan", "first-flick", "first-after"]

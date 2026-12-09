@@ -97,8 +97,14 @@ namespace DCLF::ShadowCameras
 	 */
 	RE::NiFrustum ShadowmapFrustum(const RE::NiCamera& a_camera, const std::array<std::int32_t, 4>& a_port, bool a_parabolic, std::uint32_t a_width,
 		std::uint32_t a_height, bool& a_toTexture);
+	/** @brief The same from a camera's frustum. */
+	RE::NiFrustum ShadowmapFrustum(const RE::NiFrustum& a_frustum, const std::array<std::int32_t, 4>& a_port, bool a_parabolic, std::uint32_t a_width,
+		std::uint32_t a_height, bool& a_toTexture);
 	std::array<float, 16> LightTransform(const RE::NiCamera& a_camera, const std::array<std::int32_t, 4>& a_port, bool a_parabolic, std::uint32_t a_width,
 		std::uint32_t a_height);
+	/** @brief The same for a camera given by its world transform and frustum. */
+	std::array<float, 16> LightTransform(const RE::NiTransform& a_world, const RE::NiFrustum& a_frustum, const std::array<std::int32_t, 4>& a_port, bool a_parabolic,
+		std::uint32_t a_width, std::uint32_t a_height);
 	/** @brief Renderer::UpdateViewPort's (0x140e441c0) viewport as x, y, width, height. */
 	std::array<std::uint32_t, 4> Viewport(const std::array<float, 4>& a_port, std::uint32_t a_width, std::uint32_t a_height);
 

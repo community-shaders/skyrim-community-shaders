@@ -24,10 +24,39 @@ namespace DCLF::Features::Shadows::Sun
 	{
 		static constexpr std::uint32_t kMaxCascades = 4;
 
+		/**
+		 * @brief The view camera the cascades were fitted to, and the fit's own values. Native's render side reads them to fit the
+		 * cascades again to the camera it draws with (Native::RefitSun). Filled only when the update was given its view camera.
+		 */
+		struct Fit
+		{
+			struct Cascade
+			{
+				RE::NiTransform world;               // the cascade camera's
+				RE::NiFrustum frustum{};             // its final frustum, after SetViewFrustum's clamps
+				float minNear = 0.0f;                // NiCamera::minNearPlaneDist
+				float maxFarNearRatio = 0.0f;        // NiCamera::maxFarNearRatio
+				std::array<std::int32_t, 4> port{};  // the descriptor's: left, right, top, bottom
+				float unitsPerTexel = 0.0f;          // the descriptor's (+0xCC)
+			};
+
+			bool valid = false;
+			RE::NiPoint3 eye{};               // the view camera's world position
+			RE::NiMatrix3 rotation{};         // its world rotation: columns forward, up, right
+			RE::NiFrustum frustum{};          // its view frustum
+			float viewShadowDistance = 0.0f;  // the clamp of the view's far distance UpdateCamera read
+			float fullWorldToCam[4][4]{};     // the full-frustum camera's, placed at fullEye
+			RE::NiPoint3 fullEye{};
+			std::array<float, 3> start{}, end{};  // the split distances
+			std::uint32_t resolution = 0;         // the cascades' shadow map size
+			std::array<Cascade, kMaxCascades> cascades{};
+		};
+
 		std::uint32_t sceneFrame = ~0u;
 		std::uint32_t count = 0;
 		std::array<ShadowCameras::Camera, kMaxCascades> cascades{};
 		std::vector<ShadowCameras::Planes> fullFrusta;  // what each process of the full-frustum cull tests (Process2), by process
+		Fit fit;
 		bool valid = false;
 
 		/** @brief Cascade a_descriptor of this frame's views, or null. */
@@ -51,8 +80,11 @@ namespace DCLF::Features::Shadows::Sun
 	public:
 		static SunViews& Get();
 		void Install();
-		/** @brief Records the sun's views from its cameras, after UpdateCamera (the engine's, or native mode's port). */
-		void Update(const void* a_light);
+		/**
+		 * @brief Records the sun's views from its cameras, after UpdateCamera (the engine's, or native mode's port). With a_view, the
+		 * camera UpdateCamera was given, it also records the fit's values (SunFrame::Fit).
+		 */
+		void Update(const void* a_light, const RE::NiCamera* a_view = nullptr);
 
 	private:
 		SunViews() = default;

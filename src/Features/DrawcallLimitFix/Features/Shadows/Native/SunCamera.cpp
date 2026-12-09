@@ -21,9 +21,13 @@
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
+#include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
+#include "Features/DrawcallLimitFix/Features/Shadows/Sun/SunViews.h"
 
+#include <algorithm>
 #include <array>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -568,15 +572,49 @@ namespace DCLF::Features::Shadows::Native::SunCameraImpl
 		a_out[3] = { (-a_right.x * a_end - a_end * a_up.x) + d.x, (-a_right.y * a_end - a_end * a_up.y) + d.y, (-a_right.z * a_end - a_end * a_up.z) + d.z };
 	}
 
+	/** @brief Projects origin + each corner through a camera's worldToCam and port; a failed projection keeps that slot's last value. */
+	void ProjectCorners(const float (&a_worldToCam)[4][4], const RE::NiRect<float>& a_port, const RE::NiPoint3& a_origin,
+		const std::array<RE::NiPoint3, kHullPoints>& a_corners, std::array<RE::NiPoint3, kHullPoints>& a_screen, std::array<HullPoint, kHullPoints>& a_points)
+	{
+		for (std::uint32_t k = 0; k < kHullPoints; ++k) {
+			const RE::NiPoint3 point{ a_origin.x + a_corners[k].x, a_origin.y + a_corners[k].y, a_origin.z + a_corners[k].z };
+			Snapshot::FrameCamera::WorldToScreen(a_worldToCam, a_port, point, a_screen[k], kProjectEpsilon);
+			a_points[k] = { Trunc(Ceil(a_screen[k].x)), Trunc(Ceil(a_screen[k].y)) };
+		}
+	}
+
 	/** @brief Projects origin + each corner through a_camera; a failed projection keeps that slot's last value, as the engine's does. */
 	void ProjectCorners(const RE::NiCamera& a_camera, const RE::NiPoint3& a_origin, const std::array<RE::NiPoint3, kHullPoints>& a_corners,
 		std::array<RE::NiPoint3, kHullPoints>& a_screen, std::array<HullPoint, kHullPoints>& a_points)
 	{
-		for (std::uint32_t k = 0; k < kHullPoints; ++k) {
-			const RE::NiPoint3 point{ a_origin.x + a_corners[k].x, a_origin.y + a_corners[k].y, a_origin.z + a_corners[k].z };
-			Snapshot::FrameCamera::WorldToScreen(a_camera.GetRuntimeData().worldToCam, a_camera.GetRuntimeData2().port, point, a_screen[k], kProjectEpsilon);
-			a_points[k] = { Trunc(Ceil(a_screen[k].x)), Trunc(Ceil(a_screen[k].y)) };
+		ProjectCorners(a_camera.GetRuntimeData().worldToCam, a_camera.GetRuntimeData2().port, a_origin, a_corners, a_screen, a_points);
+	}
+
+	/** @brief a_point snapped down to whole units per texel along each of a_w's axes: the cascade camera's reference point. */
+	RE::NiPoint3 SnapToTexels(const RE::NiMatrix3& a_w, const RE::NiPoint3& a_point, float a_unitsPerTexel)
+	{
+		const float dotSide = (a_point.y * a_w.entry[1][2] + a_point.x * a_w.entry[0][2]) + a_point.z * a_w.entry[2][2];
+		const float dotLift = (a_point.y * a_w.entry[1][1] + a_point.x * a_w.entry[0][1]) + a_point.z * a_w.entry[2][1];
+		const float dotSun = (a_point.y * a_w.entry[1][0] + a_point.x * a_w.entry[0][0]) + a_point.z * a_w.entry[2][0];
+		float alongSide = 0.0f;
+		float alongLift = 0.0f;
+		float alongSun = 0.0f;
+		if (a_unitsPerTexel >= 1.0f) {
+			const float q = WholeCount(a_unitsPerTexel);
+			const float inverse = 1.0f / q;
+			alongSide = Floor(dotSide * inverse) * q;
+			alongLift = Floor(dotLift * inverse) * q;
+			alongSun = Floor(dotSun * inverse) * q;
+		} else {
+			const float q = WholeCount(1.0f / a_unitsPerTexel);
+			const float inverse = 1.0f / q;
+			alongSide = inverse * Floor(dotSide * q);
+			alongLift = inverse * Floor(dotLift * q);
+			alongSun = inverse * Floor(dotSun * q);
 		}
+		return { (a_w.entry[0][1] * alongLift + a_w.entry[0][2] * alongSide) + a_w.entry[0][0] * alongSun,
+			(a_w.entry[1][2] * alongSide + a_w.entry[1][1] * alongLift) + a_w.entry[1][0] * alongSun,
+			(a_w.entry[2][2] * alongSide + a_w.entry[2][1] * alongLift) + a_w.entry[2][0] * alongSun };
 	}
 
 	struct Bounds
@@ -831,29 +869,7 @@ namespace DCLF::Features::Shadows::Native
 				CascadeCorners(corners.data() + 4, dir, up, right, end);
 
 				// The camera's reference point: the view position snapped to whole texels in the camera's axes.
-				const float unitsPerTexel = Field<float>(&desc, kUnitsPerTexel);
-				const float dotSide = (viewPos.y * w.entry[1][2] + viewPos.x * w.entry[0][2]) + viewPos.z * w.entry[2][2];
-				const float dotLift = (viewPos.y * w.entry[1][1] + viewPos.x * w.entry[0][1]) + viewPos.z * w.entry[2][1];
-				const float dotSun = (viewPos.y * w.entry[1][0] + viewPos.x * w.entry[0][0]) + viewPos.z * w.entry[2][0];
-				float alongSide = 0.0f;
-				float alongLift = 0.0f;
-				float alongSun = 0.0f;
-				if (unitsPerTexel >= 1.0f) {
-					const float q = WholeCount(unitsPerTexel);
-					const float inverse = 1.0f / q;
-					alongSide = Floor(dotSide * inverse) * q;
-					alongLift = Floor(dotLift * inverse) * q;
-					alongSun = Floor(dotSun * inverse) * q;
-				} else {
-					const float q = WholeCount(1.0f / unitsPerTexel);
-					const float inverse = 1.0f / q;
-					alongSide = inverse * Floor(dotSide * q);
-					alongLift = inverse * Floor(dotLift * q);
-					alongSun = inverse * Floor(dotSun * q);
-				}
-				const RE::NiPoint3 snapped{ (w.entry[0][1] * alongLift + w.entry[0][2] * alongSide) + w.entry[0][0] * alongSun,
-					(w.entry[1][2] * alongSide + w.entry[1][1] * alongLift) + w.entry[1][0] * alongSun,
-					(w.entry[2][2] * alongSide + w.entry[2][1] * alongLift) + w.entry[2][0] * alongSun };
+				const RE::NiPoint3 snapped = SnapToTexels(w, viewPos, Field<float>(&desc, kUnitsPerTexel));
 				cam.local.translate = { snapped.x - w.entry[0][0] * kBackOff, snapped.y - w.entry[1][0] * kBackOff, snapped.z - w.entry[2][0] * kBackOff };
 				cam.local.rotate = basis;
 				SetViewFrustum(cam, MakeFrustum(0.0f, 1.0f, 1.0f, 0.0f, kOrthoNear, kBackOff));
@@ -910,6 +926,320 @@ namespace DCLF::Features::Shadows::Native
 		}
 
 		Field<std::uint8_t>(&a_light, kLightPending) = 0;
+		return true;
+	}
+}
+
+// The render side's refit: the same corners, hulls and planes, from the fit's recorded values instead of the engine's cameras.
+namespace DCLF::Features::Shadows::Native::SunCameraImpl
+{
+	constexpr float kGrowSteps = 16.0f;  // a box that must grow grows in sixteenths of its size, so its texel size changes rarely
+	constexpr float kDepthSlack = 1.0f;  // depth reach past the box's near or far plane that is ignored (units)
+
+	/** @brief A camera's worldToCam for the same camera moved by a_delta: only the translation column changes. */
+	void MovedWorldToCam(const float (&a_m)[4][4], const RE::NiPoint3& a_delta, float (&a_out)[4][4])
+	{
+		for (std::uint32_t r = 0; r < 4; ++r) {
+			for (std::uint32_t c = 0; c < 3; ++c)
+				a_out[r][c] = a_m[r][c];
+			a_out[r][3] = a_m[r][3] - ((a_m[r][0] * a_delta.x + a_m[r][1] * a_delta.y) + a_m[r][2] * a_delta.z);
+		}
+	}
+
+	DCLF::ShadowCameras::Planes ToPlanes(const PlaneSet& a_set)
+	{
+		DCLF::ShadowCameras::Planes out;
+		for (std::uint32_t p = 0; p < 6; ++p)
+			out.plane[p] = { a_set.planes[p].normal.x, a_set.planes[p].normal.y, a_set.planes[p].normal.z, a_set.planes[p].constant };
+		out.mask = a_set.active & 0x3Fu;
+		return out;
+	}
+
+	/** @brief The view camera's axes as UpdateCamera takes them: up and right scaled to the frustum's edges at distance 1. */
+	struct ViewAxes
+	{
+		RE::NiPoint3 dir, up, right;
+		float nearDistance = 0.0f;
+		float distance = 0.0f;  // the shadow distance: the view's far clamped
+	};
+
+	ViewAxes AxesOf(const RE::NiMatrix3& a_rotation, const RE::NiFrustum& a_view, float a_viewClamp)
+	{
+		const auto& r = a_rotation.entry;
+		ViewAxes axes;
+		axes.distance = a_viewClamp < a_view.fFar ? a_viewClamp : a_view.fFar;
+		axes.nearDistance = a_view.fNear;
+		axes.dir = { r[0][0], r[1][0], r[2][0] };
+		axes.up = { r[0][1], r[1][1], r[2][1] };
+		axes.right = { r[0][2], r[1][2], r[2][2] };
+		if (!a_view.bOrtho) {
+			axes.up = { axes.up.x * a_view.fTop, axes.up.y * a_view.fTop, axes.up.z * a_view.fTop };
+			axes.right = { axes.right.x * a_view.fRight, axes.right.y * a_view.fRight, axes.right.z * a_view.fRight };
+		}
+		return axes;
+	}
+
+	/** @brief The farthest screen point along the sun, as the engine picks it (the last strictly greater). */
+	std::uint32_t Farthest(const std::array<RE::NiPoint3, kHullPoints>& a_screen)
+	{
+		std::uint32_t farthest = 0;
+		float maxZ = kFloatLowest;
+		for (std::uint32_t k = 0; k < kHullPoints; ++k) {
+			if (a_screen[k].z > maxZ) {
+				maxZ = a_screen[k].z;
+				farthest = k;
+			}
+		}
+		return farthest;
+	}
+
+	/** @brief The caster planes of the slice a_corners (offsets) placed at a_origin, projected with a_screen and a_points. */
+	DCLF::ShadowCameras::Planes CasterPlanes(const std::array<RE::NiPoint3, kHullPoints>& a_corners, const std::array<RE::NiPoint3, kHullPoints>& a_screen,
+		const std::array<HullPoint, kHullPoints>& a_points, const RE::NiPoint3& a_sun, const RE::NiPoint3& a_origin)
+	{
+		std::array<std::uint32_t, kHullPoints> hull{};
+		const std::uint32_t count = ConvexHull(a_points, hull);
+		PlaneSet planes = ClearedPlanes();
+		FitCullPlanes(planes, a_corners, hull, count, a_sun, a_origin, Farthest(a_screen));
+		return ToPlanes(planes);
+	}
+
+	/** @brief SetViewFrustum's near clamps, as a camera with a_ratio and a_minNear applies them. */
+	float ClampedNear(float a_near, float a_far, float a_ratio, float a_minNear)
+	{
+		float nearPlane = a_near;
+		const float ratioNear = a_far / a_ratio;
+		if (nearPlane < ratioNear)
+			nearPlane = ratioNear;
+		if (nearPlane < a_minNear)
+			nearPlane = a_minNear;
+		return nearPlane;
+	}
+
+	/**
+	 * @brief One axis of a cascade box, [a_lo, a_hi] over a_texels texels, made to cover [a_need0, a_need1] to half a texel. A box that
+	 * covers it stays. One that does not moves by whole texels, so the texel grid stays where it was, and grows in sixteenths only when
+	 * the range is wider than it. Returns whether the box changed; a_shift is the move in the new box's texels.
+	 */
+	bool CoverAxis(float& a_lo, float& a_hi, float a_need0, float a_need1, float a_texels, double& a_shift, double& a_growth)
+	{
+		const double lo = a_lo, hi = a_hi, size = hi - lo;
+		if (!(size > 0.0) || !(a_texels > 0.0f) || !(a_need1 >= a_need0))
+			return false;
+		const double texel = size / a_texels;
+		if (a_need0 + 0.5 * texel >= lo && a_need1 - 0.5 * texel <= hi)
+			return false;
+		const double need = static_cast<double>(a_need1) - a_need0;
+		double grown = size;
+		if (need > size) {
+			const double steps = (std::max)(std::ceil((need / size - 1.0) * kGrowSteps), 1.0);
+			grown = size * (1.0 + steps / kGrowSteps);
+			while (grown < need)
+				grown += size / kGrowSteps;
+		}
+		const double step = grown / a_texels;
+		// The window of starts that cover the range to half a texel is at least a texel wide, since the box is at least as wide as the
+		// range. The start nearest the old one on its grid lies in it.
+		const double highest = a_need0 + 0.5 * step;
+		const double lowest = (a_need1 - 0.5 * step) - grown;
+		double start = lo;
+		if (start > highest)
+			start = lo - std::ceil((lo - highest) / step) * step;
+		else if (start < lowest)
+			start = lo + std::ceil((lowest - lo) / step) * step;
+		a_shift = (std::max)(a_shift, std::abs(start - lo) / step);
+		a_growth = (std::max)(a_growth, grown / size);
+		a_lo = static_cast<float>(start);
+		a_hi = static_cast<float>(start + grown);
+		return true;
+	}
+
+	bool SameCamera(const Snapshot::CameraView& a_drawn, const DCLF::Features::Shadows::Sun::SunFrame::Fit& a_fit)
+	{
+		const auto& f = a_drawn.frustum;
+		const auto& g = a_fit.frustum;
+		return std::memcmp(&a_drawn.position, &a_fit.eye, sizeof(RE::NiPoint3)) == 0 && std::memcmp(&a_drawn.rotation, &a_fit.rotation, sizeof(RE::NiMatrix3)) == 0 && f.fLeft == g.fLeft &&
+		       f.fRight == g.fRight && f.fTop == g.fTop && f.fBottom == g.fBottom && f.fNear == g.fNear && f.fFar == g.fFar && f.bOrtho == g.bOrtho;
+	}
+
+	bool SameTransform(const std::array<float, 16>& a_a, const std::array<float, 16>& a_b)
+	{
+		for (std::size_t i = 0; i < 16; ++i) {
+			const float scale = (std::max)({ 1.0f, std::fabs(a_a[i]), std::fabs(a_b[i]) });
+			if (!(std::fabs(a_a[i] - a_b[i]) <= 1e-4f * scale))
+				return false;
+		}
+		return true;
+	}
+
+	/** @brief The refit's counts, logged every kRefitLogEvery renders. Render thread. */
+	struct RefitStats
+	{
+		std::uint64_t renders = 0, same = 0, refit = 0, moved = 0, grown = 0, mismatched = 0;
+		double turn = 0.0, shift = 0.0, growth = 1.0, microseconds = 0.0;
+		bool loggedMismatch = false;
+	};
+	constexpr std::uint64_t kRefitLogEvery = 1800;
+
+	RefitStats& Stats()
+	{
+		static RefitStats stats;
+		return stats;
+	}
+
+	void LogStats(RefitStats& a_stats)
+	{
+		if (++a_stats.renders < kRefitLogEvery)
+			return;
+		logger::info("[DCLF] sun refit: {} renders: {} at the fitted camera, {} refitted, {} moved a cascade box ({} grew one), {} kept a box for a transform "
+					 "mismatch; largest turn {:.1f} deg, move {:.0f} texels, growth x{:.3f}; {:.1f} us a refit",
+			a_stats.renders, a_stats.same, a_stats.refit, a_stats.moved, a_stats.grown, a_stats.mismatched, a_stats.turn, a_stats.shift, a_stats.growth,
+			a_stats.refit ? a_stats.microseconds / static_cast<double>(a_stats.refit) : 0.0);
+		const bool logged = a_stats.loggedMismatch;
+		a_stats = {};
+		a_stats.loggedMismatch = logged;
+	}
+}
+
+namespace DCLF::Features::Shadows::Native
+{
+	void ReadSunFitGlobals(float& a_viewShadowDistance, std::uint32_t& a_resolution)
+	{
+		const auto& data = SunCameraImpl::Data();
+		a_viewShadowDistance = *data.viewShadowDistance;
+		a_resolution = *data.resolution;
+	}
+
+	bool RefitSun(const Sun::SunFrame& a_fitted, const Snapshot::CameraView& a_drawn, const CascadeTransforms& a_fittedTransforms, std::uint32_t a_transformCount,
+		Sun::SunFrame& a_board, CascadeTransforms& a_transforms, std::array<bool, 3>& a_moved)
+	{
+		using namespace SunCameraImpl;
+		auto& stats = Stats();
+		LogStats(stats);
+		const auto& fit = a_fitted.fit;
+		a_moved = {};
+		if (!a_fitted.valid || !fit.valid || !a_drawn.valid)
+			return false;
+		if (SameCamera(a_drawn, fit)) {
+			++stats.same;
+			return false;
+		}
+		++stats.refit;
+		struct Timed
+		{
+			RefitStats& stats;
+			std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+			~Timed() { stats.microseconds += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count(); }
+		} timed{ stats };
+		{
+			const auto& a = a_drawn.rotation.entry;
+			const auto& b = fit.rotation.entry;
+			const float dot = (std::clamp)(a[0][0] * b[0][0] + a[1][0] * b[1][0] + a[2][0] * b[2][0], -1.0f, 1.0f);
+			stats.turn = (std::max)(stats.turn, std::acos(static_cast<double>(dot)) * 57.29577951308232);
+		}
+
+		a_board = a_fitted;
+		const ViewAxes axes = AxesOf(a_drawn.rotation, a_drawn.frustum, fit.viewShadowDistance);
+		const RE::NiPoint3& viewPos = a_drawn.position;
+		const RE::NiRect<float> unitPort(0.0f, 1.0f, 1.0f, 0.0f);
+		const std::uint32_t count = (std::min)({ a_fitted.count, 3u, static_cast<std::uint32_t>(fit.cascades.size()) });
+
+		// Corners 0-3 at the shadow distance, 4-7 at the near plane: the full frustum, and the first slice's near corners.
+		std::array<RE::NiPoint3, kHullPoints> corners{};
+		FrustumCorners(corners.data(), axes.dir, axes.up, axes.right, axes.distance);
+		FrustumCorners(corners.data() + 4, axes.dir, axes.up, axes.right, axes.nearDistance);
+
+		// The full-frustum planes, through the full-frustum camera moved with the view.
+		if (count != 0) {
+			const auto& basis = fit.cascades[0].world.rotate.entry;
+			const RE::NiPoint3 sunDir{ basis[0][0], basis[1][0], basis[2][0] };
+			float moved[4][4];
+			MovedWorldToCam(fit.fullWorldToCam, { viewPos.x - fit.eye.x, viewPos.y - fit.eye.y, viewPos.z - fit.eye.z }, moved);
+			std::array<RE::NiPoint3, kHullPoints> screen{};
+			std::array<HullPoint, kHullPoints> points{};
+			ProjectCorners(moved, unitPort, viewPos, corners, screen, points);
+			const auto planes = CasterPlanes(corners, screen, points, sunDir, viewPos);
+			for (auto& process : a_board.fullFrusta)
+				process = planes;
+		}
+
+		std::array<RE::NiPoint3, kHullPoints> screen{};  // kept across cascades, as the engine's: a failed projection keeps its last value
+		for (std::uint32_t i = 0; i < count; ++i) {
+			const auto& fc = fit.cascades[i];
+			auto& cascade = a_board.cascades[i];
+			if (!cascade.valid)
+				continue;
+			const auto& w = fc.world.rotate;
+			const RE::NiPoint3 axis{ w.entry[0][0], w.entry[1][0], w.entry[2][0] };
+
+			// The slice's corners: the previous end (the near plane for the first), then this end.
+			for (std::uint32_t k = 0; k < 4; ++k)
+				corners[k] = corners[k + 4];
+			CascadeCorners(corners.data() + 4, axes.dir, axes.up, axes.right, fit.end[i]);
+
+			// The drawn slice placed at its own snapped reference point, as the engine places a slice, seen from the fitted cascade
+			// camera: the box keeps that camera, so it is compared in its coordinates.
+			const RE::NiPoint3 snapped = SnapToTexels(w, viewPos, fc.unitsPerTexel);
+			const auto& eye = fc.world.translate;
+			float cascadeToCam[4][4];
+			MovedWorldToCam(fit.fullWorldToCam, { eye.x - fit.fullEye.x, eye.y - fit.fullEye.y, eye.z - fit.fullEye.z }, cascadeToCam);
+			std::array<HullPoint, kHullPoints> points{};
+			ProjectCorners(cascadeToCam, unitPort, snapped, corners, screen, points);
+			Bounds bounds;
+			for (const auto& s : screen) {
+				bounds.minX = MinOf(s.x, bounds.minX);
+				bounds.minY = MinOf(s.y, bounds.minY);
+				bounds.minZ = MinOf(s.z, bounds.minZ);
+				bounds.maxX = MaxOf(s.x, bounds.maxX);
+				bounds.maxY = MaxOf(s.y, bounds.maxY);
+				bounds.maxZ = MaxOf(s.z, bounds.maxZ);
+			}
+
+			// The casters of the drawn slice.
+			cascade.caster = CasterPlanes(corners, screen, points, axis, snapped);
+			cascade.cull = cascade.caster;
+
+			// The box: kept when it covers the drawn slice, else moved by whole texels and grown only as needed.
+			RE::NiFrustum frustum = fc.frustum;
+			double shift = 0.0, growth = 1.0;
+			const float texelsX = static_cast<float>(fc.port[1] - fc.port[0]);
+			const float texelsY = static_cast<float>(fc.port[2] - fc.port[3]);
+			bool changed = CoverAxis(frustum.fLeft, frustum.fRight, bounds.minX, bounds.maxX, texelsX, shift, growth);
+			changed |= CoverAxis(frustum.fBottom, frustum.fTop, bounds.minY, bounds.maxY, texelsY, shift, growth);
+			const float depthNear = bounds.minZ * kDepthScale - kDepthPad;
+			const float depthFar = bounds.maxZ * kDepthScale + kDepthPad;
+			if (depthNear < frustum.fNear - kDepthSlack || depthFar > frustum.fFar + kDepthSlack) {
+				frustum.fFar = (std::max)(frustum.fFar, depthFar);
+				frustum.fNear = ClampedNear((std::min)(frustum.fNear, depthNear), frustum.fFar, fc.maxFarNearRatio, fc.minNear);
+				changed = true;
+			}
+			if (!changed)
+				continue;
+			// The maps' bookkeeping made the light transform from the fitted box. Made again from it, it must match, or the box stays.
+			if (i >= a_transformCount ||
+				!SameTransform(DCLF::ShadowCameras::LightTransform(fc.world, fc.frustum, fc.port, false, fit.resolution, fit.resolution), a_fittedTransforms[i])) {
+				++stats.mismatched;
+				if (!stats.loggedMismatch) {
+					stats.loggedMismatch = true;
+					logger::warn("[DCLF] sun refit: cascade {}'s light transform is not the one its fitted box makes (map size {}): its box is not moved", i,
+						fit.resolution);
+				}
+				continue;
+			}
+			DCLF::ShadowCameras::Camera camera;
+			DCLF::ShadowCameras::CameraMatrices(fc.world, frustum, cascade.port, camera);
+			cascade.view = camera.view;
+			cascade.proj = camera.proj;
+			cascade.viewProj = camera.viewProj;
+			cascade.eye = camera.eye;
+			DCLF::ShadowCameras::FrustumPlanes(frustum, fc.world, cascade.frustum);
+			a_transforms[i] = DCLF::ShadowCameras::LightTransform(fc.world, frustum, fc.port, false, fit.resolution, fit.resolution);
+			a_moved[i] = true;
+			++stats.moved;
+			stats.grown += growth > 1.0 ? 1 : 0;
+			stats.shift = (std::max)(stats.shift, shift);
+			stats.growth = (std::max)(stats.growth, growth);
+		}
 		return true;
 	}
 }

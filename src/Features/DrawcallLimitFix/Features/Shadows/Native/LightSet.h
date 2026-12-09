@@ -136,6 +136,10 @@ namespace DCLF::Features::Shadows::Native
 		std::array<float, 3> start{}, end{};
 		// The sun's descriptors after the maps' bookkeeping, kept or not (CaptureSet only): Deferred's cascade record reads them.
 		std::vector<MapValues> descriptors;
+		// Native's render side: which cascades' boxes the refit to the drawn camera moved, and their light transforms as the game
+		// half made them (the sun trace's reference).
+		std::array<bool, 3> refit{};
+		std::array<std::array<float, 16>, 3> fitted{};
 	};
 
 	/**
