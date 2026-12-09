@@ -320,8 +320,10 @@ namespace CameraLatency::LateLook
 			// while late look is off.
 			const LookLock follows = Classify(snapshot, latch, block.thirdPerson, third);
 			block.lock = settings.LateLook.Adopted() ? follows : LookLock::Off;
+			block.follows = follows == LookLock::None;
 			if (follows == LookLock::None) {
 				const auto gains = ReadGains();
+				block.mounted = gains.mounted;
 				const float horse = gains.mounted ? gains.horseMult : 1.0f;
 				block.freeRotation = third && third->freeRotationEnabled;
 				// The heading turns by the look vector times the movement agent's speed scale; mouse x is counts * sensitivity * x scale

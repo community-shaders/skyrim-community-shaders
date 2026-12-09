@@ -95,6 +95,26 @@ namespace Snapshot::FrameCamera
 	*/
 	const CameraView& View();
 
+	/**
+	* @brief The heading turn the render frame draws the third-person player's body with, so the body keeps its blended angle to the
+	* drawn camera. In third person the look input turns the player and the camera together. The camera shows that turn stepped: the
+	* newest snapshot's, plus late look's input the snapshot does not hold yet. The body's records are blended to the presentation
+	* time, so without this turn the body would trail the camera by a part of a step that changes with every render.
+	*/
+	struct BodyTurn
+	{
+		bool valid = false;
+		float yaw = 0.0f;      // radians, positive turns right, as the camera's heading
+		RE::NiPoint3 pivot{};  // the turn's vertical axis passes through it: the pivot late look orbits the camera around
+	};
+
+	/**
+	* @brief The render frame's body turn: the drawn camera's heading less the heading the presentation blend gives the camera's
+	* samples. Valid in native third person while the player's heading follows look input (not free rotation, not mounted). Render
+	* owner, after the frame's camera is taken.
+	*/
+	const BodyTurn& PlayerBodyTurn();
+
 	/** @brief A per-frame block matrix (stored transposed) as the engine's row-major camera data holds it. */
 	std::array<float, 16> RowMajor(const void* a_blockMatrix);
 

@@ -46,6 +46,8 @@ namespace CameraLatency::LateLook
 
 		LookLock lock = LookLock::Off;
 		bool thirdPerson = false;
+		bool follows = false;                                   // the camera follows look input, whatever the late look setting
+		bool mounted = false;                                   // the player rides: look input turns the mount
 		bool freeRotation = false;                              // third person's free rotation: the camera state applies look input itself
 		bool orbit = false;                                     // third person: rotate around the pivot, not the eye
 		bool pitchUpBlocked = false, pitchDownBlocked = false;  // the last pitch input in that direction moved nothing: the game's limit

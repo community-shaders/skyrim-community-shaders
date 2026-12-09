@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <numbers>
 
 namespace Snapshot::FrameCamera
 {
@@ -30,12 +31,13 @@ namespace Snapshot::FrameCamera
 			bool hasPivot = false;
 			RE::NiPoint3 pivot{};
 			RE::NiPoint3 offset{};  // third person: the eye's offset from the pivot in the camera's space
+			float heading = 0.0f;   // the camera's heading (radians), lerped the short way round
 			std::uint64_t turnRun = 0;
 			std::array<double, 2> gameTurn{};  // heading, elevation
 		};
 
 		/**
-		* @brief The camera's Presented traits: position, pivot, offset and game turn lerp, rotation slerps, and a run stays only when
+		* @brief The camera's Presented traits: position, pivot, offset, heading and game turn lerp, rotation slerps, and a run stays only when
 		* both samples are in it. A change of camera mode, or a step further than kMaxBlendDistance (a jump the events missed), breaks.
 		*/
 		struct PoseTraits
@@ -64,6 +66,8 @@ namespace Snapshot::FrameCamera
 			// The camera samples the blend pairs on the main clock, oldest first: each adopted snapshot's camera and the one before it.
 			Presented<Pose, PoseTraits, 4> poses;
 			std::uint64_t poseEpoch = 0;
+			// The render frame's turn of the player's body (PlayerBodyTurn). Taken with the drawn camera.
+			BodyTurn bodyTurn{};
 		};
 
 		RenderCamera& Render()
@@ -183,6 +187,17 @@ namespace Snapshot::FrameCamera
 			return a_a + (a_b - a_a) * a_t;
 		}
 
+		/** @brief A camera rotation's heading (Skyrim cameras look down their local X), as late look and the stall probe take it. */
+		float HeadingOf(const RE::NiMatrix3& a_rotation)
+		{
+			return std::atan2(a_rotation.entry[0][0], a_rotation.entry[1][0]);
+		}
+
+		float WrapAngle(float a_angle)
+		{
+			return std::remainder(a_angle, 2.0f * std::numbers::pi_v<float>);
+		}
+
 		/** @brief a_d in a_r's camera space: its components along the rotation's columns. */
 		RE::NiPoint3 ToCamera(const RE::NiMatrix3& a_r, const RE::NiPoint3& a_d)
 		{
@@ -264,6 +279,7 @@ namespace Snapshot::FrameCamera
 			a_out.hasPivot = a_a.hasPivot && a_b.hasPivot;
 			a_out.pivot = FrameCamera::Lerp(a_a.pivot, a_b.pivot, a_t);
 			a_out.offset = FrameCamera::Lerp(a_a.offset, a_b.offset, a_t);
+			a_out.heading = WrapAngle(a_a.heading + WrapAngle(a_b.heading - a_a.heading) * a_t);
 			a_out.turnRun = a_a.turnRun == a_b.turnRun ? a_b.turnRun : 0;
 			for (std::size_t k = 0; k < 2; ++k)
 				a_out.gameTurn[k] = a_a.gameTurn[k] + (a_b.gameTurn[k] - a_a.gameTurn[k]) * a_t;
@@ -283,6 +299,7 @@ namespace Snapshot::FrameCamera
 			pose.mode = a_sample.mode;
 			pose.position = a_sample.view.position;
 			pose.rotation = a_sample.view.rotation;
+			pose.heading = HeadingOf(a_sample.view.rotation);
 			pose.hasPivot = a_sample.hasPivot;
 			pose.pivot = a_sample.pivot;
 			if (a_sample.hasPivot)
@@ -298,11 +315,14 @@ namespace Snapshot::FrameCamera
 		* game-driven turn (LateLook::LookCamera::gameTurn, heading and elevation) the newest holds beyond the blended pair, so the game's
 		* turns blend like the position while the look input's part stays the newest's (late look adds what came after it next; without
 		* late look it steps with the snapshots). A locked state blends position and rotation. The samples are a Snapshot::Presented on
-		* the main clock. a_pivot gets the blended third-person pivot for late look's orbit. False when the newest is drawn as it is.
+		* the main clock. a_pivot gets the blended third-person pivot for late look's orbit. a_blendedHeading gets the heading the blend
+		* gives the samples, look input's part included: the newest's when it is drawn as it is. False when the newest is drawn as it is.
 		*/
-		bool Place(RenderCamera& a_render, const FrameSnapshot& a_snapshot, CameraView& a_view, RE::NiPoint3& a_pivot, bool& a_hasPivot)
+		bool Place(RenderCamera& a_render, const FrameSnapshot& a_snapshot, CameraView& a_view, RE::NiPoint3& a_pivot, bool& a_hasPivot,
+			float& a_blendedHeading)
 		{
 			a_hasPivot = false;
+			a_blendedHeading = HeadingOf(a_view.rotation);
 			const auto& frame = PresentationClock::Current();
 			auto& poses = a_render.poses;
 			if (!frame.active || frame.epoch != a_render.poseEpoch) {
@@ -345,6 +365,7 @@ namespace Snapshot::FrameCamera
 			PresentationClock::NoteCameraAlpha(alpha);
 			if (atNewest)
 				return false;
+			a_blendedHeading = blended.heading;
 			// The game-driven turn at the presentation time, against the newest's: the newest rotation turns back by the difference.
 			if (now.mode != CameraMode::Locked && run != 0 && blended.turnRun == run) {
 				std::array<double, 2> behind{};
@@ -397,6 +418,7 @@ namespace Snapshot::FrameCamera
 		void TakeDrawn(RenderCamera& a_render, CameraView& a_drawn)
 		{
 			a_drawn = {};
+			a_render.bodyTurn = {};
 			const auto& snapshot = Current();
 			if (!snapshot)
 				return;
@@ -408,10 +430,20 @@ namespace Snapshot::FrameCamera
 				return;
 			RE::NiPoint3 pivot;
 			bool hasPivot = false;
-			Place(a_render, *snapshot, a_drawn, pivot, hasPivot);
+			float blendedHeading = 0.0f;
+			Place(a_render, *snapshot, a_drawn, pivot, hasPivot, blendedHeading);
 			CameraView turned;
 			if (CameraLatency::LateLook::Correct(*snapshot, historyBreak, a_drawn, turned, hasPivot ? &pivot : nullptr))
 				a_drawn = turned;
+			// Look input turns the third-person player with the camera. The drawn camera holds that turn stepped (the newest snapshot's
+			// and late look's), while the body's records blend: the body turns by the difference about the pivot the camera orbits.
+			if (const auto* look = snapshot->Block<CameraLatency::LateLook::LookCamera>();
+				look && look->follows && look->thirdPerson && !look->freeRotation && !look->mounted && !historyBreak &&
+				snapshot->camera.mode == CameraMode::ThirdPerson && (hasPivot || look->orbit)) {
+				a_render.bodyTurn.valid = true;
+				a_render.bodyTurn.yaw = WrapAngle(HeadingOf(a_drawn.rotation) - blendedHeading);
+				a_render.bodyTurn.pivot = hasPivot ? pivot : RE::NiPoint3{ look->pivot[0], look->pivot[1], look->pivot[2] };
+			}
 			if (StallProbe::On()) {
 				const auto& r = a_drawn.rotation.entry;
 				StallProbe::OnDrawnCamera(std::atan2(r[0][0], r[1][0]), std::asin(std::clamp(r[2][0], -1.0f, 1.0f)), a_drawn.position);
@@ -524,6 +556,12 @@ namespace Snapshot::FrameCamera
 		static const CameraView none{};
 		const auto& snapshot = Current();
 		return snapshot ? snapshot->cameras.Current(ViewId::Main) : none;
+	}
+
+	const BodyTurn& PlayerBodyTurn()
+	{
+		static const BodyTurn none{};
+		return Owned() ? Built().bodyTurn : none;
 	}
 
 	std::array<float, 16> RowMajor(const void* a_blockMatrix)

@@ -661,7 +661,7 @@ namespace DCLF
 		std::vector<std::uint8_t> rowPrevious;
 		// Which clock a written row's values step on, for the presentation blend (presentation-interpolation.md section 4). No clock: the
 		// row is read live or is a class item's, and draws its newest value. A first-person member's row blends in the first-person
-		// camera's space.
+		// camera's space. The player's third-person rows and skins take the render's body turn (FrameCamera::PlayerBodyTurn).
 		enum RowClock : std::uint8_t
 		{
 			kNoClock = 0,
@@ -669,10 +669,17 @@ namespace DCLF
 			kLaneClock = 2,
 			kClockMask = 3,
 			kFirstPersonRow = 4,
+			kPlayerBody = 8,
 		};
 		static std::uint8_t RowClockOf(Simulation::Publication::Clock a_clock)
 		{
 			return a_clock == Simulation::Publication::Clock::Main ? kMainClock : kLaneClock;
+		}
+		/** @brief An actor record's clock, marked as the player's body for the player's record. */
+		static std::uint8_t ActorClockOf(const WriterPublish::ActorRecord& a_record)
+		{
+			constexpr RE::FormID kPlayer = 0x14;
+			return RowClockOf(a_record.clock) | (a_record.formID == kPlayer ? kPlayerBody : 0);
 		}
 		// By slot, beside rowPrevious, and moved and cleared with it.
 		std::vector<std::uint8_t> rowClock;
@@ -982,6 +989,8 @@ namespace DCLF
 			// An upload's render's drawn main camera (Snapshot::FrameCamera::View at Kick), which places the first-person members.
 			BlendCamera place;
 			bool havePlace = false;
+			// An upload's render's turn of the player's body (Snapshot::FrameCamera::PlayerBodyTurn at Kick).
+			Snapshot::FrameCamera::BodyTurn bodyTurn;
 			// An upload's: the adopted versions it writes, its scatter header, and whether the last upload's scatter ran.
 			FrameValueTargets targets;
 			// The upload's own staging region (the header, then its table and rows) and the overflow region Kick lent it, or null.
@@ -2717,7 +2726,7 @@ namespace DCLF
 		const bool drawnPrevious = previousTransform && continued && a_out.native && !lodPrevious && !(GeometryPort::kMainPassRenderFlags & 0x10);
 		const auto mode = drawnPrevious ? kDrawnPrevious : kSampledPrevious;
 		// The record's clock times the row for the presentation blend. A row read live has none and draws its newest value.
-		const std::uint8_t clock = published && record ? RowClockOf(record->clock) : object ? RowClockOf(object->clock) : kNoClock;
+		const std::uint8_t clock = published && record ? ActorClockOf(*record) : object ? RowClockOf(object->clock) : kNoClock;
 		const bool moving = published ? published->moving :
 		                    object    ? object->moving :
 		                    placed    ? placement.moving :
@@ -2897,7 +2906,7 @@ namespace DCLF
 		if (a_published && a_published->skinUnplanned && a_record && a_published->paletteRows == item.boneRows)
 			++a_mine.unplannedSkins;
 		if (a_published && a_record && a_published->paletteRows == item.boneRows) {
-			clock = RowClockOf(a_record->clock);
+			clock = ActorClockOf(*a_record);
 			// Free: the record's palette is current, and previous is what the engine's update would have kept: the block's last
 			// current (once a frame, as the sampling job runs once a frame), or the current itself for a new block.
 			current = a_record->palette[a_published->paletteAt].data();
@@ -3819,6 +3828,37 @@ namespace DCLF
 				a_out[i] = a_r[i * 3 + 0] * a_p[0] + a_r[i * 3 + 1] * a_p[1] + a_r[i * 3 + 2] * a_p[2] + a_e[i];
 		}
 
+		/** @brief A heading turn about a vertical axis: a_yaw radians (positive turns right, as a camera's heading) through a_pivot. */
+		struct HeadingTurn
+		{
+			float c = 1.0f, s = 0.0f, px = 0.0f, py = 0.0f;
+
+			HeadingTurn(float a_yaw, const RE::NiPoint3& a_pivot) :
+				c(std::cos(a_yaw)), s(std::sin(a_yaw)), px(a_pivot.x), py(a_pivot.y) {}
+
+			/** @brief Turns a 3x4 matrix (row-major, translation in w): its rotation and its translation about the pivot. */
+			void Matrix(float* a_m) const
+			{
+				a_m[3] -= px;
+				a_m[7] -= py;
+				for (int k = 0; k < 4; ++k) {
+					const float x = a_m[k], y = a_m[4 + k];
+					a_m[k] = c * x + s * y;
+					a_m[4 + k] = c * y - s * x;
+				}
+				a_m[3] += px;
+				a_m[7] += py;
+			}
+
+			/** @brief Turns a point about the pivot. */
+			void Point(float* a_p) const
+			{
+				const float x = a_p[0] - px, y = a_p[1] - py;
+				a_p[0] = c * x + s * y + px;
+				a_p[1] = c * y - s * x + py;
+			}
+		};
+
 		/** @brief Whether two 3x4 matrices are too far apart to blend: a translation jump or a large rotation change. */
 		bool Discontinuous(const float* a_a, const float* a_b)
 		{
@@ -3942,6 +3982,21 @@ namespace DCLF
 		const bool reset = frame.epoch != std::exchange(blendEpoch, frame.epoch);
 		std::shared_ptr<Newest> made = wantNewest ? std::make_shared<Newest>() : nullptr;
 		auto& current = blendScratch;
+		// The player's body turns with the drawn camera's stepped look input (FrameCamera::PlayerBodyTurn).
+		const bool bodyTurns = a_job.bodyTurn.valid && a_job.bodyTurn.yaw != 0.0f;
+		const HeadingTurn bodyTurn(bodyTurns ? a_job.bodyTurn.yaw : 0.0f, a_job.bodyTurn.pivot);
+		// a_entry's value in current, turned when it is the player's body. True when it turned.
+		const auto turnBody = [&](const Blend& a_entry) {
+			if (!bodyTurns || !(a_entry.clock & kPlayerBody))
+				return false;
+			const bool row = a_entry.width == kRowBlendWidth;
+			const std::size_t matrices = row ? 1 : a_entry.width / 12;
+			for (std::size_t m = 0; m < matrices; ++m)
+				bodyTurn.Matrix(current.data() + m * 12);
+			for (std::size_t sphere = 12; row && sphere < kRowBlendWidth; sphere += 4)
+				bodyTurn.Point(current.data() + sphere);
+			return true;
+		};
 		// a_entry's value now into current. True when it is the newest sample.
 		const auto evaluate = [&](Blend& a_entry) {
 			const std::size_t width = a_entry.width;
@@ -4044,7 +4099,9 @@ namespace DCLF
 				continue;
 			}
 			const bool atNewest = evaluate(entry);
-			const bool still = atNewest && std::memcmp(entry.Drawn(), current.data(), 12 * sizeof(float)) == 0;
+			// A turned body is never still: it leaves the blend once the turn ends.
+			const bool turned = turnBody(entry);
+			const bool still = atNewest && !turned && std::memcmp(entry.Drawn(), current.data(), 12 * sizeof(float)) == 0;
 			BindlessPlacement row = drawn.rows.Get()[slot];
 			std::memcpy(row.world, current.data(), sizeof(row.world));
 			std::memcpy(row.bound, current.data() + 12, sizeof(row.bound));
@@ -4078,8 +4135,9 @@ namespace DCLF
 				continue;
 			}
 			const bool atNewest = evaluate(entry);
+			const bool turned = turnBody(entry);
 			const std::size_t valueBytes = std::size_t(entry.width) * sizeof(float);
-			const bool still = atNewest && std::memcmp(entry.Drawn(), current.data(), valueBytes) == 0;
+			const bool still = atNewest && !turned && std::memcmp(entry.Drawn(), current.data(), valueBytes) == 0;
 			const auto& held = drawn.palettes.Get();
 			if (std::memcmp(held[at.current].v, current.data(), valueBytes) != 0 || std::memcmp(held[at.previous].v, entry.Drawn(), valueBytes) != 0) {
 				if (!palettesOut)
@@ -4708,6 +4766,7 @@ namespace DCLF
 				job.place = Impl::BlendCameraOf(drawnCamera.rotation, drawnCamera.position);
 				job.havePlace = true;
 			}
+			job.bodyTurn = Snapshot::FrameCamera::PlayerBodyTurn();
 		}
 		job.viewBatches = viewBatches;
 		job.forwardRows = std::exchange(forwardRows, nullptr);
