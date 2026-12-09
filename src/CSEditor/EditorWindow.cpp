@@ -1308,9 +1308,13 @@ void EditorWindow::RenderUI()
 				bool isActive = previewMode == PreviewMode::FreeCamera || previewMode == PreviewMode::FreeCameraLocked;
 				if (PlaceToggleIconButton("##FreeCamera", Icons::TI(ICON_TI_SCAN_EYE), isActive, freeCameraX, enabledColor))
 					EnterPreviewMode(PreviewMode::FreeCamera);
-				Util::AddTooltip(previewMode == PreviewMode::FreeCameraLocked ?
-									 T(TKEY("exit_free_camera"), "Resume Free Camera (Shift+End to exit)") :
-									 T(TKEY("free_camera_scroll"), "Free Camera (scroll to adjust speed)"));
+				if (previewMode == PreviewMode::FreeCameraLocked) {
+					// Names the configured CS Editor toggle, which is what exits the preview
+					const std::string exitTooltip = I18n::GetSingleton()->Format(TKEY("exit_free_camera"),
+						{ { "key", Util::Input::KeyIdToString(menu->GetSettings().CSEditorToggleKey) } }, "Resume Free Camera ({key} to exit)");
+					Util::AddTooltip(exitTooltip.c_str());
+				} else
+					Util::AddTooltip(T(TKEY("free_camera_scroll"), "Free Camera (scroll to adjust speed)"));
 			}
 			{
 				bool isActive = previewMode == PreviewMode::PlayMode;
