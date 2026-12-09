@@ -114,6 +114,7 @@ namespace DCLF::Scene
 		inputs->togglesGeneration = Toggles::Get().Generation();
 		inputs->verdictsGeneration = verdictsRequested;
 		channels.frameInputs.Post(std::move(inputs));
+		postedStep.store(gameStep, std::memory_order_release);
 		WakeScenePass(SceneWake::FrameInput);
 	}
 

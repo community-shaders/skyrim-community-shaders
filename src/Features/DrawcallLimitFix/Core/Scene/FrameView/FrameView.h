@@ -60,6 +60,11 @@ namespace DCLF::Scene
 		 */
 		std::uint64_t RenderSerial() const { return renderSerial.load(std::memory_order_acquire); }
 		/**
+		 * @brief The newest scene step whose frame inputs were posted to the scene pump (PostFrameInputs). Only a game frame posts them,
+		 * so this stands still while the render repeats a frame, as when the game is paused. Any thread.
+		 */
+		std::uint32_t PostedStep() const { return postedStep.load(std::memory_order_acquire); }
+		/**
 		* @brief At a CS Begin, before DCLF's BeginFrame of that frame: the next step the counter gives. On one thread it is the step
 		* the beginning frame runs.
 		*/
@@ -432,6 +437,7 @@ namespace DCLF::Scene
 		std::uint32_t gameStep = 0;
 		std::uint32_t renderStep = 0;
 		std::atomic<std::uint64_t> renderSerial{ 0 };
+		std::atomic<std::uint32_t> postedStep{ 0 };  // PostedStep: written by PostFrameInputs
 		static inline thread_local bool t_gameHalf = false;
 		struct GeometryStats
 		{

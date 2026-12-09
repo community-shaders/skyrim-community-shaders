@@ -381,11 +381,12 @@ void DrawcallLimitFix::OnGraphEpochFailed(std::string_view a_epoch, const std::s
 
 void DrawcallLimitFix::WatchScenePump()
 {
-	// Every frame wakes a scene pass, and a pass ends a frame or two behind. Frames going on with no pass ending for long means the pump
-	// stopped, so the builder would never publish again. That is fatal. The bound is time, not frames: the render rate varies (repeated
-	// snapshots render faster than the game updates), and it leaves room for a slow pass at a load.
+	// Every game frame posts its inputs to the scene pump, and a pass for them ends a frame or two behind. Inputs left with no pass ending
+	// for long means the pump stopped, so the builder would never publish again. That is fatal. The lag is measured from the newest
+	// posted step, not the render's: a repeated render (native while the game is paused or unfocused) takes a scene step of its own but
+	// posts nothing, so it owes no pass. The bound is time, not frames, and leaves room for a slow pass at a load.
 	constexpr auto kLagTime = std::chrono::seconds(30);
-	const auto frame = DCLF::Scene::FrameView::Get().SceneStep();
+	const auto frame = DCLF::Scene::FrameView::Get().PostedStep();
 	const auto done = DCLF::IndirectDraws::Get().ScenePassDoneFrame();
 	std::string reason;
 	if (DCLF::Scene::Coordinator::Get().ScenePumpFailed())
@@ -395,7 +396,7 @@ void DrawcallLimitFix::WatchScenePump()
 		if (!std::exchange(pumpLagging, true) || std::exchange(pumpLagDone, done) != done)
 			pumpLagSince = now;
 		else if (now - pumpLagSince > kLagTime)
-			reason = fmt::format("no scene pass has ended for {:.0f} s (the last for frame {}, now {})", std::chrono::duration<double>(now - pumpLagSince).count(), done, frame);
+			reason = fmt::format("no scene pass has ended for {:.0f} s (the last for frame {}, inputs posted for frame {})", std::chrono::duration<double>(now - pumpLagSince).count(), done, frame);
 	} else
 		pumpLagging = false;
 	if (reason.empty())
