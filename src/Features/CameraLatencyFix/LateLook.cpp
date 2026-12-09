@@ -7,6 +7,7 @@
 #include "Menu.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
 #include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
 #include "Utils/ThreadSide.h"
@@ -639,6 +640,7 @@ namespace CameraLatency::LateLook
 		a_out.view = matrices.view;
 		a_out.proj = matrices.proj;
 		a_out.viewProj = matrices.viewProj;
+		::Snapshot::FrameCamera::UpdateWorldToCam(a_out);
 
 		const double degrees = std::sqrt(yaw * yaw + elevation * elevation) * kDegrees;
 		std::scoped_lock lock(render.statsMutex);

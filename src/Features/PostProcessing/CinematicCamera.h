@@ -170,10 +170,8 @@ namespace CinematicCamera
 
 		bool GetTargetLockEnabled();
 		bool GetInDialogue();
-		RE::NiPoint3 GetCameraPos();
+		/** @brief A reference's focus point: an actor's head, else its position. Game thread (the snapshot capture). */
 		RE::NiPoint3 GetReferenceFocusPosition(RE::TESObjectREFR* a_ref);
-		float GetDistanceToReference(RE::TESObjectREFR* a_ref);
-		bool GetReferenceFocusCoord(RE::TESObjectREFR* a_ref, float2& a_focusCoord);
 
 		/**
 		 * @brief A focus point as the render frame's drawn camera (Snapshot::FrameCamera::View()) sees it: its distance in game units,
@@ -200,17 +198,14 @@ namespace CinematicCamera
 			bool operator==(const TargetFocusResult&) const = default;
 		};
 
-		// Full resolution for the cinematic Target focus mode. When the target
-		// is lost, the last valid input is held; with no history the caller
-		// falls back to its manual distance.
+		// The cinematic Target focus mode's target point. When the target is
+		// lost, the last valid point is held; with no history the caller falls
+		// back to its manual distance. Distance and screen coordinate come from
+		// the drawn camera on the render side (Drawn). Game thread (the capture).
 		TargetFocusResult ResolveTarget(bool a_allowConsoleSelection, uint& a_currentRef);
 
 	private:
 		bool hasValidHistory = false;
-		bool historyProjected = false;
-		float2 historyCoord = { 0.5f, 0.5f };
-		float historyDistanceM = 10.0f;
-		bool historyHasPoint = false;
 		RE::NiPoint3 historyPoint{};
 	};
 

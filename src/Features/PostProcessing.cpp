@@ -1127,11 +1127,8 @@ void PostProcessing::Capture(Snapshot::Builder& a_builder)
 	const bool console = !dof || dof->settings.consoleSelection.Adopted();
 	auto& resolver = self.cinematicCamera.focusResolver;
 	const auto resolve = [&](RE::TESObjectREFR* a_ref) {
-		Block::Target target{ .found = true, .distance = resolver.GetDistanceToReference(a_ref) };
-		target.projected = resolver.GetReferenceFocusCoord(a_ref, target.coord);
-		target.hasPoint = true;
-		target.point = resolver.GetReferenceFocusPosition(a_ref);
-		return target;
+		// Only the point: the render side measures it from the drawn camera (Target::Drawn).
+		return Block::Target{ .found = true, .hasPoint = true, .point = resolver.GetReferenceFocusPosition(a_ref) };
 	};
 	block.consoleRefSet = console;
 	if (block.cameraValid && block.camera.Mode == CinematicCamera::FocusMode::Target)

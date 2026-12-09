@@ -144,6 +144,13 @@ namespace Snapshot::FrameCamera
 	*/
 	bool WorldToScreen(const CameraView& a_view, const RE::NiPoint3& a_point, RE::NiPoint3& a_out, float a_epsilon);
 
+	/**
+	* @brief Sets a_view's worldToCam from its rotation, position and frustum, as NiCamera keeps it: rows for the port's x and y, the
+	* depth (0 at near, 1 at far) and w, each with its translation. A placed or turned camera needs it, since the captured matrix is the
+	* game camera's. Any thread.
+	*/
+	void UpdateWorldToCam(CameraView& a_view);
+
 	/** @brief WorldToScreen with a camera's worldToCam and port as the engine holds them (NiCamera's, a shadow camera's). Any thread. */
 	bool WorldToScreen(const float (&a_worldToCam)[4][4], const RE::NiRect<float>& a_port, const RE::NiPoint3& a_point, RE::NiPoint3& a_out, float a_epsilon);
 }
