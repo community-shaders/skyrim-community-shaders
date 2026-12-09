@@ -624,6 +624,16 @@
 			"description": "1: log the main camera's portal walk every 300 walks: start rooms, portals, occluders, programs; 2: also one line per root with its room, and one line per room placement of a reference in an interior with rooms. A diagnostic capture writes one dump with every root to its portals.txt whatever this is set to"
 		},
 		{
+			"name": "CS_DCLF_PORTAL_PARITY",
+			"key": "",
+			"type": "bool",
+			"default": "0",
+			"choices": [],
+			"kind": "parity",
+			"family": "dclf",
+			"description": "1: walk the portal graph's copy at the game camera after each main walk and log where its words differ from the walk's"
+		},
+		{
 			"name": "CS_DCLF_PORTAL_TRACE",
 			"key": "",
 			"type": "string",

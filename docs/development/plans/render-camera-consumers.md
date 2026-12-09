@@ -118,6 +118,24 @@ render thread from a snapshot.
   - The game walk keeps the engine's semantics, and the light walks (`WalkLight`) stay game-side as they are.
   - **Removed.** `walkGuard`, `walkPad`, the `GuardAngle` call and the static last-eye.
 
+**As built.** Step 2 wrote the drawn planes over the program header on the render side instead of latching them, so
+`PortalViewTest` and `PortalModel::Visible` were unchanged. Step 4 replaced that and the omni program walk:
+
+- `Portals::GraphCopy` (`PortalGraph.h`) copies the bytes of every graph object the walk reads (graph, room array, rooms,
+  multibounds and their shapes, portals, planes, boxes) with each list's items, keyed by the engine's addresses. The walk reads
+  through `PortalViews::Obj`/`Each`, so the same code walks the engine's objects or the copy. The copy also holds the edge flags as
+  the game walk found them, so a copy walk depends only on the copy and the camera. Build takes it every update (native or parity);
+  it costs a few microseconds, so no change detection.
+- The engine calls are ported in `PortalShapePorts.h` (AABB, OBB, sphere: contains, within, completely within) and
+  `GraphCopy::RoomHolds` (`QPointWithin`). Classes come from vtables at copy time.
+- `Portals::DrawnPrograms` (`DrawnView.cpp`) walks the ticket's copy at `View()` once per context and camera; `PortalPrograms`,
+  `FadeCpuStage` and set parity take its words. Guest keeps the game walk's words.
+- The game walk is the engine's again, and its words are the context's: guest's programs and the parity reference.
+  `CS_DCLF_PORTAL_PARITY=1` walks the copy at the game camera on the game thread and logs where its words differ.
+- `FrameCamera::UpdateWorldToCam` rebuilds a placed or turned camera's `worldToCam`; `View()` carried the game camera's before,
+  which the box silhouettes and the DOF focus projection read.
+- The capture's roots.txt replays every root against the game walk's words and lists where they and the drawn walk disagree.
+
 **Changes to other systems.** `PortalPrograms.hlsli` (`PortalViewTest` reads latched planes), `PortalProgramModel.h` (`Visible`
 takes the planes), `FadeCpuStage`, `PortalPrograms.cpp` (`Publish` takes the render walk's words), the ticket part, and the capture
 tool. The tool's `look_past_walk_deg` becomes 0 by construction. Instead it should compare the render walk with the game walk, and
@@ -194,8 +212,8 @@ candidates game-side, four picked against `View()` each render).
 | --- | --- | --- | --- | --- |
 | 1 | Fade CPU stage and DOF on `View()` | render | 0.5 day | done |
 | 2 | P1: view-free programs. The drawn planes in `PortalViewTest` and `PortalModel::Visible`, an omni program walk on the game side, the engine walk unwidened, `GuardAngle` out of the walk | game, render, GPU | 1.5 days | done |
-| 3 | Capture tool: record exteriors (unbound program, occluders), the walk's time without rooms, and a drawn-eye replay of portal culls | render | 1 day | |
-| 4 | P2: graph snapshot, render-thread walk at the drawn eye, shape ports, parity of the render walk against the game walk at the game camera, the pad removed | game, render | 3-4 days | |
+| 3 | Capture tool: record exteriors (unbound program, occluders), the walk's time without rooms, and a drawn-eye replay of portal culls | render | 1 day | done |
+| 4 | P2: graph snapshot, render-thread walk at the drawn eye, shape ports, parity of the render walk against the game walk at the game camera, the pad removed | game, render | 3-4 days | done |
 | 5 | Site 2: drawn-view feedback for the pre-cull and S7, `LookGuard` removed | render to game | 1 day | |
 | 6 | Cleanup: delete `GuardAngle`, `ShadowCameras::WidenFrustum`'s callers, the Max Correction tooltip's "the game prepares culling" text; docs | all | 0.5 day | |
 | 7 | The remaining table rows | game, render | 2 days | |

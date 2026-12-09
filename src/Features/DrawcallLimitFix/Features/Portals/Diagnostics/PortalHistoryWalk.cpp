@@ -291,9 +291,6 @@ namespace DCLF
 		row.reached.reserve(frame.roomKeys.size());
 		for (const void* room : frame.roomKeys)
 			row.reached.push_back(indexOf(room));
-		row.programReached.reserve(programFrame.roomKeys.size());
-		for (const void* room : programFrame.roomKeys)
-			row.programReached.push_back(indexOf(room));
 		row.popped = static_cast<std::uint32_t>(frame.accumulated.size());
 		row.unbound = frame.visibleUnbound;
 		row.sharedNodes = static_cast<std::uint32_t>(sharedNodes.size());

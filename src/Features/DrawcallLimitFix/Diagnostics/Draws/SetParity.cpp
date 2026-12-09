@@ -635,7 +635,7 @@ namespace DCLF::Diagnostics
 			if (const auto* cull = Extensions::MainCullInput(); cull && cull->contribution.programWords) {
 				const auto words = cull->contribution.programWords();
 				snapshot.programWords.assign(words.begin(), words.end());
-				::DCLF::Portals::StampDrawnView(snapshot.programWords);
+				::DCLF::Portals::UseDrawnPrograms(snapshot.programWords);
 			}
 			snapshot.bound.assign(objects, {});
 			for (std::size_t o = 0; o < objects; ++o) {

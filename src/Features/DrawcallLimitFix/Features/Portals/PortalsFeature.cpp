@@ -206,6 +206,8 @@ namespace DCLF::Features::Portals
 			a_context.RegisterSwitch({ .name = "CS_DCLF_PORTAL_UNIFORM_SCAN", .kind = Api::SwitchKind::Diagnostic, .description = "Evaluate portal batches with the diagnostic uniform instruction scan" });
 			a_context.RegisterSwitch({ .name = "CS_DCLF_ENGINE_WALK", .kind = Api::SwitchKind::Parity,
 				.description = "1: native keeps the engine's main camera walk and its world bound refreshes" });
+			a_context.RegisterSwitch({ .name = "CS_DCLF_PORTAL_PARITY", .kind = Api::SwitchKind::Parity,
+				.description = "1: walk the portal graph's copy at the game camera after each main walk and log where its words differ from the walk's" });
 			a_context.RegisterSwitch({ .name = "CS_DCLF_PORTAL_TRACE", .kind = Api::SwitchKind::Diagnostic,
 				.description = "Portal batches write each query's decision trace" });
 			a_context.RegisterSwitch({ .name = "CS_DCLF_PORTAL_DUMP", .kind = Api::SwitchKind::Diagnostic,

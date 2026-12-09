@@ -1,16 +1,15 @@
 #pragma once
 
-// The drawn camera's frustum planes (Snapshot::FrameCamera::View()), for the render side's view tests. The portal programs and the
-// fade CPU stage test the view the frame is drawn with, never the game camera's.
+// The drawn camera's view (Snapshot::FrameCamera::View()) for the render side's tests. The fade CPU stage culls by its planes, and the
+// portal programs come from a walk of the graph's copy at the drawn camera (DrawnPrograms), never from the game camera's.
 
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
-#include "Features/DrawcallLimitFix/Features/Portals/PortalProgramModel.h"
 #include "Snapshot/FrameCamera.h"
 
 #include "RE/N/NiTransform.h"
 
 #include <cstdint>
-#include <cstring>
+#include <memory>
 #include <vector>
 
 namespace DCLF::Portals
@@ -31,27 +30,23 @@ namespace DCLF::Portals
 	/** @brief The render frame's drawn camera's planes (FrameCamera::View()). Render owner. */
 	inline bool DrawnPlanes(ShadowCameras::Planes& a_out) { return ViewPlanes(::Snapshot::FrameCamera::View(), a_out); }
 
-	/** @brief Planes as the programs' header holds them (PortalModel::PlaneSet). */
-	inline PortalModel::PlaneSet ToPlaneSet(const ShadowCameras::Planes& a_planes)
+	/** @brief The main programs walked at one drawn camera. */
+	struct DrawnWalk
 	{
-		PortalModel::PlaneSet set;
-		set.plane = a_planes.plane;
-		set.mask = a_planes.mask;
-		return set;
-	}
+		std::uint64_t generation = 0;       // the context whose graph copy was walked
+		std::vector<std::uint32_t> words;   // its encoding, in the context's numbering, the drawn camera's planes in the header
+		std::vector<std::int32_t> reached;  // the rooms the walk reached, as graph room indexes (-1: not in the graph's list)
+		bool unbound = false;               // it reached unbound space
+		double ms = 0.0;
+	};
 
 	/**
-	 * @brief Writes the drawn camera's planes into a main program encoding's header, the view PortalViewTest and PortalModel::Visible
-	 * test. Native only, where the render frame builds its own camera; guest keeps the walk's, the game camera it draws with. True when
-	 * written. Render owner.
+	 * @brief The caller's frame's main programs, walked on the render side from its context's graph copy (PortalViews::FrameContext) at
+	 * the drawn camera (View()): the drawn eye, rotation and frustum. Native only; null in guest, which draws the game camera and uses
+	 * the game walk's words, and without a copy or a valid view. One walk per context and camera, shared by every caller. Any thread.
 	 */
-	inline bool StampDrawnView(std::vector<std::uint32_t>& a_words)
-	{
-		ShadowCameras::Planes planes;
-		if (!::Snapshot::FrameCamera::Owned() || a_words.size() < kPortalHeaderBytes / 4 || !DrawnPlanes(planes))
-			return false;
-		const auto set = ToPlaneSet(planes);
-		std::memcpy(a_words.data(), &set, sizeof(set));
-		return true;
-	}
+	std::shared_ptr<const DrawnWalk> DrawnPrograms();
+
+	/** @brief Replaces a_words, the frame's context's programs, with DrawnPrograms' words. True when replaced. Any thread. */
+	bool UseDrawnPrograms(std::vector<std::uint32_t>& a_words);
 }

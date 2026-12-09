@@ -4,9 +4,9 @@
 // the shadow light selection, native's shadow maps and the frame's programs upload each add a row per frame here. A portal
 // problem that depends on the view angle (a missing wall at a pan's leading edge, a light that drops at one angle) then reads
 // from the frames it happened in, not from one dump.
-// - walks.csv: every main walk: the walk's camera, the rooms the engine walk and the program walk reached, its context's generation.
-// - views.csv: every render frame's drawn camera against the walk its programs came from, the late look's angle past the walk,
-//   and how many roots the frame's programs cull while their bound is in the drawn view.
+// - walks.csv: every main walk: the game camera, the rooms its walk reached, its context's generation.
+// - views.csv: every render frame's drawn camera against the game walk of its context, the late look's angle past it, the rooms the
+//   drawn camera's walk reached, and how many roots the frame's programs cull while their bound is in the drawn view.
 // - roots.txt: each root the programs culled in a frame where its bound was in the drawn view, with the frames and why.
 // - graph.txt: the graph at the window's first walk and at every change: rooms, bounds, multibounds, portals, occluders, lights,
 //   DCLF's indexes against the graph's lists, rooms whose bound left a child out, and bound changes in the window. Then the
@@ -20,6 +20,11 @@
 // here dereferences an engine pointer after the call. The packaging worker evaluates the roots against held contexts.
 
 #include "Features/DrawcallLimitFix/Features/Portals/PortalContext.h"
+
+namespace DCLF::Portals
+{
+	struct DrawnWalk;
+}
 
 #include <array>
 #include <atomic>
@@ -73,9 +78,8 @@ namespace DCLF::Features::Portals::History
 		const void* graph = nullptr;  // an address, never read
 		std::uint32_t graphRooms = 0, graphPortals = 0, graphOccluders = 0;
 		std::array<float, 3> eye{}, forward{};
-		std::int32_t cameraRoom = -1;              // its index in the graph's list, -1 unbound
-		std::vector<std::int32_t> reached;         // the engine walk's reached rooms' indices, in the walk's order
-		std::vector<std::int32_t> programReached;  // the program walk's (no view test)
+		std::int32_t cameraRoom = -1;       // its index in the graph's list, -1 unbound
+		std::vector<std::int32_t> reached;  // the reached rooms' indices, in the walk's order
 		std::uint32_t popped = 0;
 		bool unbound = false;
 		std::uint32_t sharedReached = 0, sharedNodes = 0;
@@ -126,9 +130,8 @@ namespace DCLF::Features::Portals::History
 		std::array<float, 3> eye{}, forward{};
 		RE::NiFrustum frustum{};
 		RE::NiMatrix3 rotation{};
-		// The view planes the frame's published programs carry (their first words): the drawn camera's in native.
-		bool headerSet = false;
-		std::array<std::uint32_t, 28> header{};
+		// Native: the walk at the drawn camera whose words the frame uploaded. Null: the frame uploaded its context's (guest).
+		std::shared_ptr<const ::DCLF::Portals::DrawnWalk> drawn;
 	};
 	void NoteView(const ViewRow& a_row);
 

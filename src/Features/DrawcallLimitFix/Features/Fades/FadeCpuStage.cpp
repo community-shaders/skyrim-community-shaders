@@ -252,8 +252,8 @@ namespace DCLF::Features::Fades
 				const auto words = cull->contribution.programWords();
 				ZoneValue(words.size());
 				input->programs.assign(words.begin(), words.end());
-				// The programs' view test is the drawn camera's, as on the GPU.
-				::DCLF::Portals::StampDrawnView(input->programs);
+				// Native's are walked at the drawn camera, as the GPU's.
+				::DCLF::Portals::UseDrawnPrograms(input->programs);
 			}
 			input->tables = std::move(tables);
 			return { std::move(input) };
