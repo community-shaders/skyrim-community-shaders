@@ -1,0 +1,103 @@
+# Fly crash (plans/fly-crash.md): cellfly.toml's flight cut to its first three legs, without the bursts. Seed 1's flight
+# crashed about 52 s in, at cells (15, 11) to (18, 10), in the Cell animations job on the simulation lane. The fade track runs
+# through the flight, so its counts compare with cellfly's. Compose it with a mode, native-vulkan+<path to this file>; set
+# another seed with the fly step's arg ("1:2500:1500:random:<seed>:<legs>").
+extends = ["base"]
+
+[run]
+timeout_s = 600
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:fade-track"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "fly"
+arg = "1:2500:1500:random:1:3"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 400
+do = "mark"
+arg = "fly-end"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "dclf:fade-track"
+arg = "report"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
