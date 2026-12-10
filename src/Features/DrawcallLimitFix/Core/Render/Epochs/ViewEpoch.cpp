@@ -33,11 +33,13 @@ namespace DCLF
 			return kTraits[ViewIndex(a_kind)];
 		}
 
-		bool ViewForwardKey(ViewKind a_kind, const SceneTables& a_tables, std::size_t a_slot, ForwardPipelineKey& a_key)
+		bool ViewForwardKey(ViewKind a_kind, const SceneTables& a_tables, std::size_t a_slot, std::uint64_t a_leftOut, ForwardPipelineKey& a_key)
 		{
 			if (a_slot >= a_tables.pipelines.size() || !a_tables.PipelineUsed(a_slot))
 				return false;
 			const auto& pipelineKey = a_tables.pipelines[a_slot];
+			if ((a_leftOut >> ((pipelineKey.passDescriptor >> 24) & 0x3f)) & 1)
+				return false;
 			const std::uint32_t twoSided = (pipelineKey.rasterFlags & kRasterTwoSided) ? ForwardPipelineKey::kForwardTwoSided : 0u;
 			// First person draws a forward key's slot with the main set's colour pipeline in the forward range, the rest with its own key.
 			// The pixel descriptor drops Deferred because the engine draws first person forward, after the composite.
@@ -52,11 +54,11 @@ namespace DCLF
 		}
 
 		void ViewPipelinesOf(ViewKind a_kind, const PipelineCatalog* a_catalog, const SceneTables& a_tables, const ForwardTargets& a_targets, bool a_on,
-			std::vector<rhi::PipelineHandle>& a_slots)
+			std::uint64_t a_leftOut, std::vector<rhi::PipelineHandle>& a_slots)
 		{
 			a_slots.assign(a_on ? a_tables.pipelines.size() : 0, rhi::PipelineHandle{});
 			for (std::size_t p = 0; p < a_slots.size(); ++p)
-				if (ForwardPipelineKey key; ViewForwardKey(a_kind, a_tables, p, key))
+				if (ForwardPipelineKey key; ViewForwardKey(a_kind, a_tables, p, a_leftOut, key))
 					a_slots[p] = ForwardPipelineOf(a_catalog, key, a_targets);
 		}
 

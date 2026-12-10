@@ -1,0 +1,191 @@
+# The sky after post with Effects11 and NAT 3.1.1C (fx-natenb), for the sky's colour balance between modes (plans/reflect-gaps.md):
+# native-tint-e11's scene and Effects11 stages (image-based lighting, cloud shadows, adaptation, bloom turned off cumulatively,
+# each with kMAIN beside it), with the camera pitched up so the sky fills the top of the frame. Compare the sky region's channel
+# means between modes: d3d11+reflect-post, native-vulkan+reflect-post.
+extends = ["base"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x -35"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tm"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "day"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "day-main@main"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableImageBasedLighting=false"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "noibl"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "noibl-main@main"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableCloudShadows=false"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "nocs"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "nocs-main@main"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableAdaptation=false"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "noadapt"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "noadapt-main@main"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "e11"
+arg = "EFFECT.EnableBloom=false"
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "nobloom"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "nobloom-main@main"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[game]
+data_files = ["fx-natenb"]
+
+[features]
+Effects11 = true
+
+[saved_settings.General]
+"Post Processing Mode" = "Effects11"
+
+[expect]
+reach = "world-ready"
+shots = ["day", "day-main", "noibl", "noibl-main", "nocs", "nocs-main", "noadapt", "noadapt-main", "nobloom", "nobloom-main"]

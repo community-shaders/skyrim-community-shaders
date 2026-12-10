@@ -200,6 +200,7 @@ namespace DCLF
 		std::uint64_t nativeOnlyPasses = 0;    // hint 10 passes DCLF does not model
 		std::uint64_t perDrawNormalised = 0;   // descriptors differ only in PerDrawBits, so only descriptors are compared
 		ankerl::unordered_dense::set<std::uint32_t> renderFlagsSeen;
-		std::vector<std::string> samples;  // first few mismatches per report
+		std::vector<std::string> samples;      // first few mismatches per report
+		std::vector<std::string> faceSamples;  // first few reflection face mismatches per report, which samples' main draws would crowd out
 	};
 }

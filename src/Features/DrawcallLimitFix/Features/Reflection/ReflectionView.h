@@ -6,6 +6,7 @@
 // ViewEpoch.h first, because volk must precede every Vulkan header.
 #include "Features/DrawcallLimitFix/Core/Render/Epochs/ViewEpoch.h"
 #include "Features/DrawcallLimitFix/Features/Reflection/Reflection.h"
+#include "Features/DrawcallLimitFix/Features/Reflection/ReflectionFaces.h"
 #include "Features/DrawcallLimitFix/Api/Views.h"
 
 #include <d3d11.h>
@@ -36,6 +37,8 @@ namespace DCLF::Features::Reflection
 		std::array<Face, kFaces> faces;
 		winrt::com_ptr<ID3D11Texture2D> cube;  // the cube target the faces render into
 		std::uint32_t width = 0, height = 0;
+		// The LOD roots the last captured face's update added (ReflectionFaces::LodRoots). The next frame's faces draw only their LOD.
+		std::uint32_t lodRoots = ReflectionFaces::kReflectAll;
 		// Since the last report.
 		std::uint32_t facesCaptured = 0, updates = 0, epochs = 0, facesDrawn = 0;
 		std::array<std::uint32_t, 6> skipped{};  // not drawable, not covered (DecideCoverage), no faces, stale inputs, no resources, the epoch failed

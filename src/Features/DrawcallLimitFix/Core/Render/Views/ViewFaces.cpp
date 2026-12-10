@@ -52,6 +52,17 @@ namespace DCLF
 		}
 	}
 
+	void IndirectDraws::SetViewRootsShown(Api::EngineView a_view, std::uint32_t a_roots)
+	{
+		impl->View(a_view).rootsShown = a_roots;
+	}
+
+	void IndirectDraws::SetViewTechniquesLeftOut(Api::EngineView a_view, std::uint64_t a_techniques)
+	{
+		if (impl->View(a_view).techniquesLeftOut.exchange(a_techniques, std::memory_order_relaxed) != a_techniques)
+			impl->PostRevisionInputs();
+	}
+
 	ViewFamilyRows IndirectDraws::Impl::ViewFaceRows(ViewKind a_kind, const ViewFrame& a_shape, std::vector<std::shared_ptr<const void>>& a_owners)
 	{
 		// Each family's row is drawn only when the shape has its pipeline and DCLF owns the family. Zero without the scene.
@@ -64,8 +75,9 @@ namespace DCLF
 			const auto& faces = Extensions::DrawFamilyOf(family).contribution.faces;
 			auto& own = state.faces[d];
 			own.row.assign(faces.rowBytes, std::byte{});
+			const bool shown = faces.root >= Api::ViewRoot::Count || (state.rootsShown & Api::ViewRootBit(faces.root));
 			if (scene && faces.row) {
-				Api::DrawFamilyFaceRow row{ *scene, a_shape.faces[d].pipeline.valid() && own.pipeline.valid() && state.facesOwned[d], own.row, &a_owners };
+				Api::DrawFamilyFaceRow row{ *scene, shown && a_shape.faces[d].pipeline.valid() && own.pipeline.valid() && state.facesOwned[d], own.row, &a_owners };
 				faces.row(row);
 			}
 			rows[d] = own.row;

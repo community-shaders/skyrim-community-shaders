@@ -3,6 +3,7 @@
 
 #include "Features/DrawcallLimitFix/Features/Reflection/ReflectionView.h"
 #include "Features/DrawcallLimitFix/Features/Reflection/ReflectionFaces.h"
+#include "ShaderCache.h"
 #include "Snapshot/EngineReads.h"
 
 #include "Features/DrawcallLimitFix/Core/Extensions/Views.h"
@@ -15,6 +16,10 @@ namespace DCLF::Features::Reflection
 {
 	namespace
 	{
+		using Technique = SIE::ShaderCache::LightingShaderTechniques;
+
+		constexpr std::uint64_t TechniqueBit(Technique a_technique) { return std::uint64_t{ 1 } << static_cast<std::uint32_t>(a_technique); }
+
 		/** @brief A render target view's format, its face (the array slice it views) and its texture. */
 		struct ViewTarget
 		{
@@ -78,6 +83,7 @@ namespace DCLF::Features::Reflection
 		std::memcpy(face.viewProj.data(), floats + 32, sizeof(float) * 16);
 		face.eye = { floats[160], floats[161], floats[162] };
 		face.captured = true;
+		reflection.lodRoots = ReflectionFaces::FaceLodRoots();
 		reflection.cube = std::move(target.texture);
 		reflection.width = target.width;
 		reflection.height = target.height;
@@ -103,6 +109,22 @@ namespace DCLF::Features::Reflection
 		auto& drawPipelines = DrawPipelines::Get();
 		if (on)
 			drawPipelines.SetViewForwardTargets(kView, state->targets);
+		// The faces draw the LOD of the roots the engine's update adds (bReflectLODLand, bReflectLODObjects, bReflectLODTrees). The
+		// land and object techniques of a root left out are left out of the view's slots, and the tree families' faces draw nothing.
+		// The roots are the last captured faces', so a changed setting reaches the faces with the next revision.
+		const std::uint32_t roots = reflection.lodRoots;
+		std::uint64_t leftOut = 0;
+		if (!(roots & ReflectionFaces::kReflectLand))
+			leftOut |= TechniqueBit(Technique::LODLand) | TechniqueBit(Technique::LODLandNoise);
+		if (!(roots & ReflectionFaces::kReflectObjects))
+			leftOut |= TechniqueBit(Technique::LODObjects) | TechniqueBit(Technique::LODObjectHD);
+		draws.SetViewTechniquesLeftOut(kView, leftOut);
+		draws.SetViewRootsShown(kView, (roots & ReflectionFaces::kReflectTrees) ? ~0u : ~Api::ViewRootBit(Api::ViewRoot::LodTrees));
+		static std::uint32_t loggedRoots = ReflectionFaces::kReflectAll;
+		if (roots != loggedRoots) {
+			loggedRoots = roots;
+			logger::info("[DCLF] reflection faces draw LOD roots {:#x} (land 1, objects 2, trees 4)", roots);
+		}
 		IndirectDraws::ViewPipelineCounts pipelines;
 		if (on)
 			pipelines = draws.ResolveViewPipelines(kView, *a_context.tables, a_context.catalog, {}, true);

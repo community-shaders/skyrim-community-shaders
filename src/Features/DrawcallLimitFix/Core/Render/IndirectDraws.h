@@ -305,6 +305,13 @@ namespace DCLF
 		 */
 		bool ResolveViewFaces(Api::EngineView a_view, bool a_on, const PipelineCatalog* a_catalog);
 		void DecideViewFaces(Api::EngineView a_view);
+		/** @brief The roots (Api::ViewRootBit) whose families' faces draw this frame: those the view's engine update adds. All by default. */
+		void SetViewRootsShown(Api::EngineView a_view, std::uint32_t a_roots);
+		/**
+		 * @brief The lighting techniques (bit = technique) whose slots the view does not draw. A change is posted as a revision input,
+		 * since the revision's view shapes resolve the slots' pipelines. Render thread.
+		 */
+		void SetViewTechniquesLeftOut(Api::EngineView a_view, std::uint64_t a_techniques);
 		/**
 		 * @brief At a cube camera update's start. Returns the LOD roots the view's faces draw in the engine's place, whose add-roots
 		 * are skipped so the engine neither culls nor registers them.

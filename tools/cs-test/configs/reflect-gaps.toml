@@ -1,0 +1,262 @@
+# The water reflection cube against the engine's reflection settings (plans/reflect-gaps.md): Whiterun's outskirts at 13:00
+# under SkyrimClear (CS's exterior reflection updates the cube without water). Each phase shoots the frame and the cube's six
+# faces (cubeN@cubeN logs each face's mean colour): the defaults, then bReflectLODLand, bReflectLODObjects and bReflectLODTrees
+# off ("nolod": the faces hold only the sky), then the LOD back on and bReflectSky off ("nosky": the faces hold the LOD on the
+# clear colour, the sky's lower colour). Compare the faces' means between modes: d3d11+reflect-gaps, native-vulkan+reflect-gaps, ...
+extends = ["base"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tm"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "shot"
+arg = "day"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "cube0@cube0"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "cube1@cube1"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "cube2@cube2"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "cube3@cube3"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "cube4@cube4"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "cube5@cube5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'setini "bReflectLODLand:Water" 0'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'setini "bReflectLODObjects:Water" 0'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'setini "bReflectLODTrees:Water" 0'
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "nolod"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "nolod0@cube0"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "nolod1@cube1"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "nolod2@cube2"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "nolod3@cube3"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "nolod4@cube4"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "nolod5@cube5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'setini "bReflectLODLand:Water" 1'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'setini "bReflectLODObjects:Water" 1'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'setini "bReflectLODTrees:Water" 1'
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = 'setini "bReflectSky:Water" 0'
+
+[[steps]]
+at = "previous"
+frames = 240
+do = "shot"
+arg = "nosky"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "nosky0@cube0"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "nosky1@cube1"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "nosky2@cube2"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "nosky3@cube3"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "nosky4@cube4"
+
+[[steps]]
+at = "previous"
+frames = 20
+do = "shot"
+arg = "nosky5@cube5"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
+shots = ["day", "cube0", "cube1", "cube2", "cube3", "cube4", "cube5", "nolod", "nolod0", "nolod1", "nolod2", "nolod3", "nolod4", "nolod5", "nosky", "nosky0", "nosky1", "nosky2", "nosky3", "nosky4", "nosky5"]

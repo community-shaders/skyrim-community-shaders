@@ -849,7 +849,7 @@ namespace DCLF
 			const auto& traits = TraitsOf(kind);
 			const auto& view = inputs.views[v];
 			viewOn[v] = view.targets.colour != DXGI_FORMAT_UNKNOWN && inputs.claims;
-			ViewPipelinesOf(kind, a_make.catalog, tables, view.targets, viewOn[v], viewRevisionPipelines[v]);
+			ViewPipelinesOf(kind, a_make.catalog, tables, view.targets, viewOn[v], view.techniquesLeftOut, viewRevisionPipelines[v]);
 			if (traits.forwardPart)
 				ViewForwardSlotsOf(tables, viewOn[v] && producer.inputs.cpuPipeline, viewForwardSlots);
 			for (std::size_t d = 0; traits.trees && d < Extensions::kDrawFamilies; ++d) {
