@@ -3,11 +3,13 @@
 #include "StallProbe.h"
 
 #include "RenderGraph/Engine/MainTick.h"
+#include "RenderGraph/Engine/Native/RenderThread.h"
 #include "RenderGraph/Fatal.h"
+#include "RenderGraph/FrameAnchors.h"
 #include "Snapshot/EngineReads.h"
 #include "Testing/Testing.h"
-#include "RenderGraph/FrameAnchors.h"
 
+#include <array>
 #include <atomic>
 #include <mutex>
 #include <set>
@@ -28,7 +30,8 @@ namespace GameThread
 		{
 			std::mutex mutex;
 			std::vector<Task> tasks;
-			std::set<std::string, std::less<>> missed;  // NoteEngineWrite's names, logged once each
+			std::set<std::string, std::less<>> unsafe;                // ExpectWritable's names, logged once each
+			std::array<bool, kWriteSpecs.size()> besideJobsLogged{};  // the writes a BesideJobsScope queued, logged once each
 		};
 
 		Queue& Get()
@@ -38,8 +41,9 @@ namespace GameThread
 		}
 
 		std::atomic<bool> g_installed{ false };
-		std::atomic<bool> g_inline{ false };  // VR: no main tick, so tasks run where posted
-		std::atomic<std::uint64_t> g_missed{ 0 };
+		std::atomic<bool> g_inline{ false };  // VR: no main tick, so tasks run where queued
+		std::atomic<std::uint64_t> g_unsafe{ 0 };
+		std::atomic<std::uint64_t> g_besideJobsQueued{ 0 };  // writes a BesideJobsScope queued, for the test report
 		thread_local std::uint32_t t_taskDepth = 0;
 		thread_local std::uint32_t t_besideJobsDepth = 0;
 
@@ -51,7 +55,20 @@ namespace GameThread
 			--t_taskDepth;
 		}
 
-		/** @brief The main tick: runs the tasks posted so far, in order. */
+		/** @brief Queues a_task for the next main tick (VR: runs it now). */
+		void Enqueue(std::string_view a_what, std::function<void()> a_task)
+		{
+			if (g_inline.load(std::memory_order_acquire)) {
+				Task task{ std::string(a_what), std::move(a_task) };
+				RunTask(task);
+				return;
+			}
+			auto& queue = Get();
+			std::scoped_lock lock(queue.mutex);
+			queue.tasks.push_back({ std::string(a_what), std::move(a_task) });
+		}
+
+		/** @brief The main tick: runs the tasks queued so far, in order. */
 		void RunTasks()
 		{
 			std::vector<Task> tasks;
@@ -71,25 +88,16 @@ namespace GameThread
 			return;
 		if (REL::Module::IsVR()) {
 			g_inline.store(true, std::memory_order_release);
-			logger::info("[GameThread] VR has no main tick: game-thread tasks run where they are posted");
+			logger::info("[GameThread] VR has no main tick: game-thread tasks run where they are queued");
 			RunTasks();
 			return;
 		}
 		if (!RenderGraph::Engine::MainTick::AddIdle("the game-thread command queue", RunTasks))
 			RenderGraph::Fatal("game-thread queue", "the frame-job wait is not hooked, so the UI's engine writes would never run");
-		::Testing::RegisterExitReport([] { ::Testing::SetReport("ui_engine_writes", g_missed.load(std::memory_order_relaxed)); });
-	}
-
-	void Post(std::string_view a_what, std::function<void()> a_task)
-	{
-		if (g_inline.load(std::memory_order_acquire)) {
-			Task task{ std::string(a_what), std::move(a_task) };
-			RunTask(task);
-			return;
-		}
-		auto& queue = Get();
-		std::scoped_lock lock(queue.mutex);
-		queue.tasks.push_back({ std::string(a_what), std::move(a_task) });
+		::Testing::RegisterExitReport([] {
+			::Testing::SetReport("unsafe_engine_writes", g_unsafe.load(std::memory_order_relaxed));
+			::Testing::SetReport("beside_jobs_writes", g_besideJobsQueued.load(std::memory_order_relaxed));
+		});
 	}
 
 	bool InTask() noexcept
@@ -112,12 +120,25 @@ namespace GameThread
 		--t_besideJobsDepth;
 	}
 
-	void Run(std::string_view a_what, std::function<void()> a_task)
+	void Write(GameWrite a_write, std::function<void()> a_task)
 	{
-		if (CanWriteNow())
+		const auto& spec = Spec(a_write);
+		if (spec.lands == Lands::kNowOrMainTick && CanWriteNow()) {
 			a_task();
-		else
-			Post(a_what, std::move(a_task));
+			return;
+		}
+		if (t_besideJobsDepth != 0 && !InUiFrame() && !InTask()) {
+			g_besideJobsQueued.fetch_add(1, std::memory_order_relaxed);
+			bool first = false;
+			{
+				auto& queue = Get();
+				std::scoped_lock lock(queue.mutex);
+				first = !std::exchange(queue.besideJobsLogged[static_cast<std::size_t>(a_write)], true);
+			}
+			if (first)
+				logger::info("[GameThread] queued from beside the frame's jobs (it lands at the main tick): {}", spec.what);
+		}
+		Enqueue(spec.what, std::move(a_task));
 	}
 
 	UiFrameScope::UiFrameScope() noexcept
@@ -135,25 +156,29 @@ namespace GameThread
 		return Snapshot::EngineReads::InUiFrame();
 	}
 
-	void NoteEngineWrite(std::string_view a_what)
+	void ExpectWritable(std::string_view a_what)
 	{
-		if (!InUiFrame() || InTask())
+		if (InTask())
 			return;
-		// The test runner's commands run at Present, outside the ImGui frame: not counted.
-		g_missed.fetch_add(1, std::memory_order_relaxed);
+		const bool mainUnsafe = ::FrameAnchors::IsMainThread() && (InUiFrame() || t_besideJobsDepth != 0);
+		if (!mainUnsafe && !RenderGraph::Engine::Native::RenderThread::OnRenderThread())
+			return;
+		g_unsafe.fetch_add(1, std::memory_order_relaxed);
 		{
 			auto& queue = Get();
 			std::scoped_lock lock(queue.mutex);
-			if (!queue.missed.emplace(a_what).second)
+			if (!queue.unsafe.emplace(a_what).second)
 				return;
 		}
-		logger::error("[GameThread] an engine write from the ImGui frame outside the game-thread queue: {}", a_what);
+		const char* where = InUiFrame() ? "the ImGui frame" : mainUnsafe ? "the render half beside the frame's jobs" :
+		                                                                   "the render thread";
+		logger::error("[GameThread] an engine write from {} outside GameThread::Write: {}", where, a_what);
 		if (::Testing::Configured())
-			RenderGraph::Fatal("game-thread queue", std::format("the ImGui frame wrote engine state directly: {}", a_what));
+			RenderGraph::Fatal("game-thread queue", std::format("engine state was written from {} outside GameThread::Write: {}", where, a_what));
 	}
 
-	std::uint64_t MissedWrites() noexcept
+	std::uint64_t UnsafeWrites() noexcept
 	{
-		return g_missed.load(std::memory_order_relaxed);
+		return g_unsafe.load(std::memory_order_relaxed);
 	}
 }

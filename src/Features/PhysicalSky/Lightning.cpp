@@ -58,6 +58,7 @@ namespace
 
 	void PlayThunder(RE::FormID a_descriptor, const RE::NiPoint3& a_position, float a_volume)
 	{
+		GameThread::ExpectWritable("Physical Sky's thunder");
 		auto& sounds = ThunderSounds();
 		std::erase_if(sounds, [](auto& a_sound) { return !a_sound.IsPlaying(); });
 		RE::BSSoundHandle sound;
@@ -72,6 +73,7 @@ namespace
 
 	void StopThunder()
 	{
+		GameThread::ExpectWritable("Physical Sky's thunder stop");
 		auto& sounds = ThunderSounds();
 		for (auto& sound : sounds)
 			if (sound.IsValid())
@@ -142,7 +144,7 @@ void SkyLightning::Cancel()
 {
 	// The sounds are the game thread's (engine audio). A stop is posted only after a thunder was asked to play.
 	if (std::exchange(thunderPlayed, false))
-		GameThread::Run("Physical Sky's thunder stop", &StopThunder);
+		GameThread::Write(GameWrite::kThunderStop, &StopThunder);
 	thunder.clear();
 	phase = Phase::Idle;
 	pendingPhase = Phase::Idle;
@@ -275,7 +277,7 @@ void SkyLightning::RequestGroundPick(float bottomZ)
 		candidate.x = request.source.x + (NextRandom(state) - 0.5f) * pendingPositionRadius.w;
 		candidate.y = request.source.y + (NextRandom(state) - 0.5f) * pendingPositionRadius.w;
 	}
-	GameThread::Run("Physical Sky's lightning ground pick", [this, request] {
+	GameThread::Write(GameWrite::kLightningGroundPick, [this, request] {
 		groundPick.store(std::make_shared<const GroundPick>(PickGround(request)), std::memory_order_release);
 	});
 }
@@ -283,6 +285,7 @@ void SkyLightning::RequestGroundPick(float bottomZ)
 SkyLightning::GroundPick SkyLightning::PickGround(const GroundPickRequest& a_request)
 {
 	ThreadSide::ExpectGame("Physical Sky's lightning ground pick");
+	GameThread::ExpectWritable("Physical Sky's lightning ground pick");
 	GroundPick result{ .generation = a_request.generation };
 	auto* tes = RE::TES::GetSingleton();
 	if (!tes)
@@ -546,8 +549,8 @@ void SkyLightning::Update(PhysicalSky& physicalSky, const std::string& currentWo
 	}
 	for (auto& sound : thunder) {
 		if (!sound.played && time >= sound.time) {
-			// Engine audio is the game thread's: the play is posted there (it runs at once where the game thread renders).
-			GameThread::Run("Physical Sky's thunder", [descriptor = sound.descriptor, position = sound.position, volume = sound.volume] {
+			// Engine audio is the game thread's: the play is posted to the main tick, after the frame's jobs.
+			GameThread::Write(GameWrite::kThunder, [descriptor = sound.descriptor, position = sound.position, volume = sound.volume] {
 				PlayThunder(descriptor, position, volume);
 			});
 			sound.played = true;

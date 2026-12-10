@@ -344,7 +344,7 @@ void SceneSettingsManager::SetGameHour(float hour)
 {
 	if (!std::isfinite(hour))
 		return;
-	GameThread::Run("Scene settings: set the game hour", [hour] {
+	GameThread::Write(GameWrite::kSceneSetGameHour, [hour] {
 		auto calendar = Util::Climate::GetCalendar();
 		if (calendar && calendar->gameHour)
 			calendar->gameHour->value = std::clamp(hour, 0.0f, 24.0f);

@@ -631,7 +631,7 @@ namespace Testing
 		// screen and no Present.
 		void AddTask(std::function<void()> a_task)
 		{
-			GameThread::Post("test: a command's game work", std::move(a_task));
+			GameThread::Write(GameWrite::kTestCommand, std::move(a_task));
 		}
 
 		/**
@@ -1979,9 +1979,9 @@ namespace Testing
 					holds = current && !expected.is_discarded() && *current == expected;
 					seen = current ? fmt::format("{} is {}", path, current->dump()) : std::string("no such setting");
 				} else if (a_arg == "ui-writes=0") {
-					const auto missed = GameThread::MissedWrites();
+					const auto missed = GameThread::UnsafeWrites();
 					holds = missed == 0;
-					seen = fmt::format("{} engine writes from the ImGui frame went around the queue", missed);
+					seen = fmt::format("{} engine writes from the ImGui frame or the render side went around GameThread::Write", missed);
 				} else {
 					a_error = "cs-ui-expect takes hour=<h>, timescale=<x>, paused, running, lock=<weather>, unlocked, setting <ShortName>.<key>=<JSON> or ui-writes=0";
 					return false;

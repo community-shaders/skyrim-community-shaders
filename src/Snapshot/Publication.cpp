@@ -29,6 +29,7 @@
 #include "Simulation/Physics.h"
 #include "Simulation/Publication.h"
 #include "Utils/AtomicStats.h"
+#include "Utils/GameThread.h"
 #include "Utils/MenuState.h"
 #include "Utils/VersionedRelocation.h"
 
@@ -497,6 +498,8 @@ namespace Snapshot
 		{
 			static void thunk(RE::Main* a_main)
 			{
+				// From here to the frame-job wait the frame's jobs run beside the main thread: game writes post to the main tick.
+				const GameThread::BesideJobsScope besideJobs;
 				auto fresh = [] {
 					const StallProbe::Scope probe(StallProbe::CsPart::Capture);
 					return Build();

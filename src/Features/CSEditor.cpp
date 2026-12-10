@@ -617,7 +617,7 @@ void CSEditor::SelectWeather(RE::Sky* sky, int filteredIdx)
 	s_selectedWeatherIdx = filteredIdx;
 	auto selectedWeather = s_filteredWeathers[filteredIdx];
 
-	GameThread::Post("CS Editor: change the weather", [sky, selectedWeather, accelerate = s_accelerateWeatherChange] {
+	GameThread::Write(GameWrite::kEditorChangeWeather, [sky, selectedWeather, accelerate = s_accelerateWeatherChange] {
 		if (accelerate)
 			Util::ForceWeather(sky, selectedWeather, false);
 		else
@@ -642,7 +642,7 @@ void CSEditor::ResetWeatherToDefault(RE::Sky* sky)
 	if (editorWindow->IsWeatherLocked())
 		editorWindow->UnlockWeather();
 
-	GameThread::Post("CS Editor: reset the weather", [sky] {
+	GameThread::Write(GameWrite::kEditorResetWeather, [sky] {
 		sky->ResetWeather();
 		s_resetToWeather = sky->defaultWeather;
 		logger::info("[CSEditor] Reset weather to default");

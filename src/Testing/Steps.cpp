@@ -462,7 +462,8 @@ namespace Testing
 
 	void OnGamePresent()
 	{
-		// The steps' engine writes go through the game-thread queue: at a guest Present the frame's jobs run beside the main thread.
+		// The steps' engine writes go through the game-thread queue. At a Present the hook's scope covers them; at the main tick (a routed
+		// update's steps) the simulation lane's tail can still run beside them.
 		const GameThread::BesideJobsScope besideJobs;
 		const auto present = presentFrame.load(std::memory_order_relaxed);
 		// A Present outside a game update is a game frame of its own when no update ran since the last one: a loading screen or a movie

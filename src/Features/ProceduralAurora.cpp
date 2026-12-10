@@ -282,7 +282,7 @@ bool ProceduralAurora::IsWorldspaceDisabled(const RE::TESWorldSpace* worldspace)
 
 void ProceduralAurora::PublishDisabledWorldspaces()
 {
-	GameThread::Post("Procedural Aurora's disabled worldspaces", [this, list = settings.DisabledWorldspaces]() mutable {
+	GameThread::Write(GameWrite::kAuroraWorldspaces, [this, list = settings.DisabledWorldspaces]() mutable {
 		gameDisabledWorldspaces = std::move(list);
 		realmListChanged = true;
 	});
