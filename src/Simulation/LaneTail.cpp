@@ -36,8 +36,9 @@ namespace Simulation::Lane
 		// is the sync point). What runs beside the main thread is cut down to NPC work: the jobs with engine-wide effects run on the main
 		// thread instead, at list 4's end (Garbage, Ref movement, Havok reset: their place in the lists) or at the join (Non render-safe
 		// AI's ProcessLists and PostAIJobUpdate calls, Post process, Face morphing, Sky, Shared particles, Update grass, Post reset), and
-		// Main::Update's entry flush of the Havok world's queued adds and removes waits for the join too (EntryBatchEnd). The input is
-		// polled on the main thread every pass. CS reads the simulation publication, not the tail's writes. The tail's
+		// Main::Update's entry flush of the Havok world's queued adds and removes waits for the join too (EntryBatchEnd), and so does Cell
+		// animations' water collision update in an async step (WaterCollisions). The input is polled on the main thread every pass. CS
+		// reads the simulation publication, not the tail's writes. The tail's
 		// writers (the NPC world pass, particles, animated objects) wait only while a plugin's read window is open (CBPC and HDT-SMP
 		// write the bones the world pass reads and writes, U1; IED and SDS write actor nodes at Main::Update's epilogue), and the window
 		// waits for the writers in flight. The tail's reads of the frame-delta globals go to the lane step's copies.
@@ -400,6 +401,7 @@ namespace Simulation::Lane
 
 			void RunOwedFaceGen();
 			void RunOwedBatchEnds();
+			void RunOwedWaterCollisions();
 		}
 	}
 
@@ -503,6 +505,8 @@ namespace Simulation::Lane
 					count.store(0, std::memory_order_relaxed);
 				// The world's add and remove batch that passes beside the tail left open: flushed now, after the frame jobs.
 				RunOwedBatchEnds();
+				// The water collision update the tail left: after the batch ends, so no phantom it lists holds freed zones.
+				RunOwedWaterCollisions();
 				// The tail's controllers (Cell animations) wrote the other texture transform buffer: the next pass's start flips to it.
 				if (async) {
 					g_flipOwed = true;
@@ -729,6 +733,77 @@ namespace Simulation::Lane
 				g_batchWorld = nullptr;
 			}
 
+			/**
+			* @brief The water collision update (SE 31305 / AE 32089), from the TES cell update at the end of Cell animations (SE 13151 /
+			* AE 13291). It walks the water phantoms listed with BGSWaterCollisionManager and, for each reference in their water, reads
+			* the phantom's current zones (an ExtraWaterData's current array) and the reference's bodies, outside the world's lock. The
+			* main thread changes all of that beside a tail: it adds and removes phantoms and bodies, flushes the world's batch, and
+			* frees a cell's current array when the cell leaves the buffer (WaterCurrentsDelete). So in an async step the tail leaves
+			* the update to the join, which runs it on the main thread after the batch ends, with the lane step's delta. Lists 5-7 then
+			* see the water state of the step before, at most one lane step old.
+			*/
+			struct WaterCollisions
+			{
+				static void thunk(float a_delta)
+				{
+					if (g_stepAsync.load(std::memory_order_acquire) && !OnMainThread() && g_outstanding.load(std::memory_order_acquire)) {
+						g_waterDelta.store(a_delta, std::memory_order_relaxed);
+						g_waterOwed.store(true, std::memory_order_release);
+						g_stats.waterDeferred.fetch_add(1, std::memory_order_relaxed);
+						return;
+					}
+					func(a_delta);
+				}
+				static inline REL::Relocation<decltype(thunk)> func;
+				static inline std::atomic<float> g_waterDelta{ 0.0f };
+				static inline std::atomic<bool> g_waterOwed{ false };
+			};
+
+			/** @brief Main thread, at the join, after the batch ends: the water collision update the tail left, with the lane step's time. */
+			void RunOwedWaterCollisions()
+			{
+				if (!WaterCollisions::g_waterOwed.exchange(false, std::memory_order_acq_rel))
+					return;
+				const float mainGame = *g_delta, mainReal = *g_realDelta, mainAnim = *g_frameAnimTime;
+				*g_delta = g_laneGame;
+				*g_realDelta = g_laneReal;
+				*g_frameAnimTime = g_laneGame;
+				WaterCollisions::func(WaterCollisions::g_waterDelta.load(std::memory_order_relaxed));
+				*g_delta = mainGame;
+				*g_realDelta = mainReal;
+				*g_frameAnimTime = mainAnim;
+				g_stats.waterAtJoin.fetch_add(1, std::memory_order_relaxed);
+			}
+
+			/**
+			* @brief ExtraWaterData's deleting destructor (vtable slot 0), which frees its current array (BSCurrent::ActionArray). A water
+			* phantom's node in BGSWaterCollisionManager's list keeps a pointer to the array it was given (+0x38; a bshkAutoWater's is a
+			* cell's array), and nothing clears it: a cell leaves the exterior buffer and is destroyed (TES's buffer purge from
+			* Main::Update, AE 13369 to the cell's destructor, AE 18877) while the phantom of a water reference in it is still in the world,
+			* listed and active, so the next water collision update reads the freed array. That lasts a few frames in guest and up to
+			* seconds in native, where the reference's 3D is released later. Every node that points at the array is cleared before it is
+			* freed; the update skips a node without one (no current zones).
+			*/
+			struct WaterCurrentsDelete
+			{
+				static void* thunk(RE::ExtraWaterData* a_this, std::uint32_t a_flags)
+				{
+					if (const auto* currents = a_this ? a_this->currentArray : nullptr) {
+						for (auto node = *g_waterNodes; node; node = *reinterpret_cast<std::uintptr_t*>(node + 0x28)) {
+							auto& zones = *reinterpret_cast<const void**>(node + 0x38);
+							if (zones == currents) {
+								zones = nullptr;
+								g_stats.waterCurrentsCleared.fetch_add(1, std::memory_order_relaxed);
+							}
+						}
+					}
+					return func(a_this, a_flags);
+				}
+				static inline REL::Relocation<decltype(thunk)> func;
+				// BGSWaterCollisionManager's list of water phantom nodes (each node's next at +0x28).
+				static inline const std::uintptr_t* g_waterNodes = nullptr;
+			};
+
 			/** @brief The round robin's case counter, from its switch (`mov eax, [rip+d]; cmp eax, 6`), or null. */
 			std::int32_t* FindHousekeepingCase(std::uintptr_t a_roundRobin)
 			{
@@ -752,6 +827,13 @@ namespace Simulation::Lane
 			{
 				// The caves compare thread ids directly. Install runs on the main thread.
 				g_cave.mainThread = ::GetCurrentThreadId();
+				// In every mode: the engine leaves water phantoms pointing at freed current arrays (WaterCurrentsDelete).
+				WaterCurrentsDelete::g_waterNodes = reinterpret_cast<const std::uintptr_t*>(REL::RelocationID(516218, 402382).address());
+				{
+					REL::Relocation<std::uintptr_t> waterData{ RE::VTABLE_ExtraWaterData[0] };
+					WaterCurrentsDelete::func = waterData.write_vfunc(0, WaterCurrentsDelete::thunk);
+				}
+				::Testing::RegisterExitReport([] { logger::info("[Lane] water phantoms cleared of a freed current array: {}", g_stats.waterCurrentsCleared.load()); });
 				// With few CPUs the tail takes them from the main, render and copy group threads, and the main rate falls (rw-b5c.md, 4 CPUs:
 				// 84-87 against 112 main iterations a second at 80 bandits). Below 8 the lane stays multiplexed.
 				DWORD_PTR processMask = 0, systemMask = 0;
@@ -848,6 +930,7 @@ namespace Simulation::Lane
 					detour(static_cast<RagdollActor*>(nullptr), REL::RelocationID(40431, 41447));
 					detour(static_cast<JobStub<kVmRenderSafe>*>(nullptr), REL::RelocationID(38117, 39073));
 					detour(static_cast<JobStub<kIo>*>(nullptr), REL::RelocationID(38128, 39084));
+					detour(static_cast<WaterCollisions*>(nullptr), REL::RelocationID(31305, 32089));
 					if (!ok)
 						RenderGraph::Fatal("simulation lane", "a job of the asynchronous Havok step could not be detoured after the tail's reads were patched");
 					static constexpr std::uint8_t kNops[7] = { 0x0F, 0x1F, 0x80, 0x00, 0x00, 0x00, 0x00 };

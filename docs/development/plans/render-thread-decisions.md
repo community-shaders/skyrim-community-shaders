@@ -3960,3 +3960,13 @@ pushes until the user is back.
      the drain budget is unchanged. Graph modes still hold about 4 GB more than D3D11 on Vulkan, flat (driver and
      per-ticket staging); D3D12's end-of-flight jump is unattributed. Check, at 4K: native-vulkan flight 18.2-18.8 GB
      against 20.1-21.9 before, guest 18.4-18.7 against 19.1-20.7, live tickets 19-88 in flight and 25 held still.
+497. **Water phantoms no longer read freed current zones** (lead flycrash2, `fix/flycrash2`,
+     [fly-crash.md](fly-crash.md), "Recurrence after 489"). A cell leaving the exterior buffer frees its
+     `ExtraWaterData` current array while a listed water phantom of a reference in it still points there (node +0x38)
+     and stays in the world: an engine bug, a few frames long in guest and seconds in native, so the water collision
+     update (AE 32089 to 75852) read the freed array; 2 of 4 native flights crashed after 489. `ExtraWaterData`'s
+     deleting destructor clears every listed node pointing at the array, in every mode, and in an async step the water
+     update runs at the join on the main thread after the batch ends, with the lane step's delta, so it is serial with
+     every main-thread world writer; lists 5-7 see water state one lane step old. 489's deferral stays, now redundant
+     for the water update. Check: `flycrash` seeds 1-3 native Vulkan, seeds 1 and 3 native D3D12, guest seed 3, all
+     passed with 1-30 nodes cleared each; join work 0.7-1.2 ms.
