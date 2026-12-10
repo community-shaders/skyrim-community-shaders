@@ -13,7 +13,7 @@ python tools/cs-test/cs_test.py <command> ...
 ## Commands
 
 ```
-stage <worktree|aio folder> --name p35 [--preset Dev-Fast] [--base-aio DIR] [--pad N] [--pdb] [--wait S]
+stage <worktree|aio folder> --name p35 [--preset Dev-Fast] [--base-aio DIR] [--pad N] [--pdb] [--wait S] [--no-address-audit]
 run <config>[+<config>...] [--stage p35] [--set key=value]... [--label x] [--dry-run] [--wait S] [--slots N] [--hold-owner NAME] [--no-hold]
 sweep <config> --base "features.*=false" --vary features.Skylighting,features.ScreenSpaceGI [--mode on-one|off-one] [run options]
 compare <run A> <run B> [--no-shots] [--no-memory]
@@ -31,6 +31,8 @@ check-schema [<CommunityShaders-Switches.json>]
   - From a worktree: `build/<preset>/CommunityShaders.dll`, `.pdb` and `CommunityShadersCrashDump.exe` go to `SKSE/Plugins`; `package/Shaders` and every `features/*/Shaders` go to `Shaders`.
   - The first stage of a name needs `--base-aio` (or `C:\Modding\CS-AB\aio\<name>`) for the files a DLL build lacks.
   - From an AIO folder: the whole folder.
+  - From a worktree it first runs the worktree's `tools/re/address_audit.py` against the instance's Address Library mod and
+    refuses the stage on a miss (`--no-address-audit` skips it; docs/development/testing.md, "Address Library audit").
   - It writes `C:\Modding\CS-AB\stages\<name>.json`: the git shas of CS, `extern/OpenRenderGraph` and `extern/BasicRHI`, and the DLL's sha256 and time.
 - **run** resolves the config, prints its difference from `base`, and runs it. It prints one summary line and writes `result.json`.
   - `--dry-run` prints the resolved JSON and touches nothing.
