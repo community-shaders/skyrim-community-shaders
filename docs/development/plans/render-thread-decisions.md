@@ -4066,3 +4066,12 @@ pushes until the user is back.
      D3D12 against 1208), snow draws in both backends, none falls inside Dragonsreach or on covered ground; guest unchanged.
      The native-vulkan+rain references are re-accepted (the user moved the config's camera). The engine's rain EffectRadius
      (9563 against native's 625) is not read by Particle.hlsl's ENVCUBE path.
+
+509. **VRAM Budget keeps the cells the grid is about to take and backs off when unloads don't pay** (lead vrambudget,
+     `fix/vram-budget-cells`, [vram-budget-cells.md](vram-budget-cells.md)). Outside, the victim scan skips cells within the
+     grid's radius plus one ring of the player's cell and the swath ahead along the smoothed heading (3 cells aside, 3 cells
+     plus 10 s of travel ahead). A step that removes less than a quarter of the excess it aimed at holds off the next one
+     for 2 s, doubling to 128 s; a paying step or use at the target clears the hold. On the seed-1 flight at 1080p (test
+     budget `CS_VRAM_BUDGET_MIB` 6000), native Vulkan went from 441 cells unloaded and 161 reloaded by the grid on the main
+     thread (frames up to 159 ms) to 19 and 0, guest from 321 and 104 to 17 and 0, VRAM use unchanged. Not measured at 4K
+     or in interiors.

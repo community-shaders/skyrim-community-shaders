@@ -88,7 +88,7 @@ Confirmed in game; details in the decision named.
 -   VRAM Budget unloaded the cells a flight was about to enter, and kept stepping when the unloads freed nothing: it now
     keeps the cells around the grid and ahead along the player's heading, and holds off (2 s doubling to 128 s) after a
     step that frees less than a quarter of the excess. Seed-1 flight, native Vulkan: 441 cells unloaded and 161 reloaded
-    by the grid on the main thread (frames up to 159 ms) before, 19 and 0 after; decision TBD (`plans/vram-budget-cells.md`).
+    by the grid on the main thread (frames up to 159 ms) before, 19 and 0 after; decision 509 (`plans/vram-budget-cells.md`).
 -   Guest crash in the Sky update under Improved Camera (run `fc2-gv3b`): the test runner's `weather` step ran the weather
     lock's `Sky::ForceWeather` inline at Present while the Sky job updated the sky, which read the weather ResetWeather had
     cleared. Test commands' engine writes now go through the game-thread queue; decision 506 (`plans/oneoff-crashes.md`).
