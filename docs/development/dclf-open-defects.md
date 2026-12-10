@@ -84,6 +84,11 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Native flights still crashed in the water collision update after decision 489 (AE 32089 to 75852, 2 of 4 flights): a
+    cell leaving the exterior buffer frees its water current array while a water phantom in its list still points at it
+    and stays in the world (an engine bug, seconds long in native, a few frames in guest). ExtraWaterData's destructor now
+    clears those pointers, and in an async step the water update runs at the join on the main thread. Decision TBD
+    (`plans/fly-crash.md`, "Recurrence after 489").
 -   Tree clocks restarted, and trees drew their listing's wind for a frame, when the tree buffers grew: the clocks and
     wind carry across growth as fade states do. Engine-draw family rebuilds that fail after a shader cache clear keep the
     previous program and log once, instead of ending the session. The carry is unproven in game: the lab's tree table
