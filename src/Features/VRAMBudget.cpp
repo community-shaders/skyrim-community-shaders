@@ -138,6 +138,19 @@ namespace
 	constexpr float kCellUnits = 4096.0f;
 	constexpr float kMovingUnitsPerSecond = 100.0f;  // below this the player has no heading
 
+	// Cells the grid is about to need are kept. The cell loader preloads the ring just outside the grid, and the grid moves
+	// a cell before the player's position says so, so that ring is kept all round; along the heading, so is the swath the
+	// grid sweeps in the next kLookahead.
+	constexpr int kKeepRing = 1;
+	constexpr float kLookaheadSeconds = 10.0f;
+
+	// A step pays when it takes away this share of the excess it aimed at. One that does not (the cells are not what is
+	// using the VRAM, or the flight loads new ones as fast) holds off the next step, twice as long each time, until a step
+	// pays or the use falls to the target.
+	constexpr double kPaidShare = 0.25;
+	constexpr auto kFirstHold = 2s;
+	constexpr auto kLongestHold = 128s;
+
 	/** @brief The cell's spin-lock count: non-zero while some code holds the cell (the engine's purges skip those). */
 	std::uint32_t LockCount(const RE::TESObjectCELL* a_cell)
 	{
@@ -174,6 +187,7 @@ void VRAMBudget::DrawSettings()
 	ImGui::Text(T(TKEY("usage"), "VRAM use: %.0f of %.0f MiB"), usage.load() / kMiB, budget.load() / kMiB);
 	ImGui::Text(T(TKEY("unloaded"), "Cells unloaded: %u in %u steps (last step %.1f ms, %.0f MiB a cell)"), cellsUnloaded.load(), steps.load(), lastStepMs.load(), mibPerCellShown.load());
 	ImGui::Text(T(TKEY("returned"), "Unloaded cells loaded again within a minute: %u (%u by the grid)"), cellsReturned.load(), cellsReturnedByGrid.load());
+	ImGui::Text(T(TKEY("holds"), "Steps that freed too little, each followed by a longer wait: %u"), holds.load());
 	if (exhausted)
 		ImGui::Text("%s", T(TKEY("exhausted"), "Over the threshold with no cached cells left to unload."));
 }
@@ -296,6 +310,25 @@ void VRAMBudget::TrackReturns(const RE::TES* a_tes, std::int64_t a_now)
 	});
 }
 
+bool VRAMBudget::GridNeeds(const RE::TESObjectCELL* a_cell, int a_gridRadius) const
+{
+	const auto* coordinates = const_cast<RE::TESObjectCELL*>(a_cell)->GetCoordinates();  // GetCoordinates is not const
+	if (!coordinates)
+		return false;
+	const int dx = coordinates->cellX - static_cast<int>(std::floor(playerX / kCellUnits));
+	const int dy = coordinates->cellY - static_cast<int>(std::floor(playerY / kCellUnits));
+	const int keep = a_gridRadius + kKeepRing;
+	if (std::max(std::abs(dx), std::abs(dy)) <= keep)
+		return true;
+	const float speed = std::hypot(velocityX, velocityY);
+	if (speed < kMovingUnitsPerSecond)
+		return false;
+	// In cells: how far ahead along the heading, and how far to its side.
+	const float ahead = (dx * velocityX + dy * velocityY) / speed;
+	const float aside = std::abs(dx * velocityY - dy * velocityX) / speed;
+	return ahead > 0.0f && aside <= static_cast<float>(keep) && ahead <= keep + speed * kLookaheadSeconds / kCellUnits;
+}
+
 std::string VRAMBudget::Where(const RE::TESObjectCELL* a_cell) const
 {
 	const auto* coordinates = a_cell->IsExteriorCell() ? const_cast<RE::TESObjectCELL*>(a_cell)->GetCoordinates() : nullptr;  // GetCoordinates is not const
@@ -347,6 +380,15 @@ void VRAMBudget::Tick()
 				mibPerCell = std::clamp(0.5 * mibPerCell + 0.5 * drop / stepCells, 4.0, 1024.0);
 			mibPerCellShown = static_cast<float>(mibPerCell);
 			logger::info("[VRAM Budget] step response: {:.0f} -> {:.0f} MiB ({:+.0f}) after {} cells; {:.0f} MiB a cell", stepUsageMiB, usageMiB, -drop, stepCells, mibPerCell);
+			if (drop >= kPaidShare * stepExcessMiB) {
+				hold = 0;
+			} else {
+				hold = hold ? std::min(2 * hold, Ticks(kLongestHold)) : Ticks(kFirstHold);
+				holdUntil = now + hold;
+				++holds;
+				logger::info("[VRAM Budget] the step took {:.0f} of the {:.0f} MiB it aimed at: no step for {:.0f} s", drop, stepExcessMiB,
+					std::chrono::duration<double>(std::chrono::steady_clock::duration(hold)).count());
+			}
 			phase = Phase::kIdle;
 			break;
 		}
@@ -354,10 +396,15 @@ void VRAMBudget::Tick()
 		break;
 	}
 
+	const double targetMiB = budgetMiB * (settings.ThresholdPercent - kMarginPercent) / 100.0;
+	if (usageMiB <= targetMiB)
+		hold = holdUntil = 0;
 	if (usageMiB * 100.0 <= budgetMiB * settings.ThresholdPercent) {
 		exhausted = false;
 		return;
 	}
+	if (now < holdUntil)
+		return;
 
 	const auto tes = CS_ENGINE_READ(TES, RecordTime, RE::TES::GetSingleton());
 	const auto ui = CS_ENGINE_READ(UI, RecordTime, RE::UI::GetSingleton());
@@ -365,7 +412,6 @@ void VRAMBudget::Tick()
 	if (!tes || !tes->gridCells || !ui || ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME) || !player || !player->GetParentCell())
 		return;
 
-	const double targetMiB = budgetMiB * (settings.ThresholdPercent - kMarginPercent) / 100.0;
 	const auto cells = static_cast<std::uint32_t>(std::clamp(std::ceil(kGain * (usageMiB - targetMiB) / mibPerCell), 1.0, static_cast<double>(kMaxCellsPerStep)));
 
 	const auto start = std::chrono::steady_clock::now();
@@ -383,6 +429,7 @@ void VRAMBudget::Tick()
 	++steps;
 	lastStepMs = ms;
 	stepUsageMiB = usageMiB;
+	stepExcessMiB = usageMiB - targetMiB;
 	stepCells = unloaded;
 	phase = Phase::kReleasing;
 	phaseEnd = Now() + Ticks(kRelease);
@@ -395,11 +442,16 @@ std::vector<RE::TESObjectCELL*> VRAMBudget::PickVictims(RE::TES* a_tes, size_t a
 	const RE::TESObjectCELL* playerCell = player ? player->GetParentCell() : nullptr;
 	const auto grid = a_tes->gridCells;
 	const std::uint32_t gridSlots = grid && grid->cells ? grid->length * grid->length : 0;
+	// Outside, the grid's cells and the ones it is about to take are kept; inside, the player is not moving through them.
+	const int gridRadius = static_cast<int>(grid ? grid->length : 0) / 2;
+	const bool keepAhead = !a_tes->interiorCell && playerCell && playerCell->IsExteriorCell();
 
 	const auto unloadable = [&](const RE::TESObjectCELL* a_cell) {
 		if (!a_cell || a_cell == a_tes->interiorCell || a_cell == playerCell)
 			return false;
 		if (a_cell->cellState.underlying() != kLoadedDetached || (a_cell->formFlags & kStillLoading) || LockCount(a_cell))
+			return false;
+		if (keepAhead && a_cell->IsExteriorCell() && GridNeeds(a_cell, gridRadius))
 			return false;
 		return std::find(grid->cells, grid->cells + gridSlots, a_cell) == grid->cells + gridSlots;
 	};
