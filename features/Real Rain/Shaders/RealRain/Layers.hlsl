@@ -24,6 +24,10 @@ namespace RainLayers
 	// Drop size classes, mm. Each falls at its own speed, so each has its own slant
 	static const uint ClassCount = 3;
 	static const float ClassEdges[ClassCount + 1] = { 0.5, 1.0, 2.0, 5.0 };  // Mirrors kShellClassEdges in RealRain.cpp
+	// Each shell and class rotates its columns by its own random turn, so layers never line up: pcg3d(uint3(layer,
+	// 0x27D4EB2F, 0x165667B1)).x >> 8 over 2^24, for layer = shell * ClassCount + class
+	static const float LayerTurns[2 * ClassCount] = { 741880 / 16777216.0, 7462733 / 16777216.0, 8421847 / 16777216.0,
+		14840981 / 16777216.0, 13344297 / 16777216.0, 4540498 / 16777216.0 };
 	// Drops sit in columns around the camera, one drop per cell of height. Columns are sized by angle so the pattern is the
 	// same at any resolution or FOV; they merge in pairs only when a pixel is wider than a column
 	static const float ColumnCount = 4096.0;  // ~1.5 pixels each at 1080p
@@ -316,14 +320,12 @@ PS_OUTPUT main(VS_OUTPUT input)
 				const float3 classHit = direction * classDistance;
 				const float2 base = slant * classDistance - anchor;
 				const float baseAngle = atan2(base.y, base.x);
-				const float tangential = dot(drift, float2(-sin(baseAngle), cos(baseAngle)));
+				const float tangential = dot(drift, float2(-base.y, base.x)) * rsqrt(max(dot(base, base), 1e-12));  // Along the shell
 				const float streakLength = length(float2(tangential, fall)) * exposure;
 				const float classPixel = classDistance * pixelAngle;  // Pixel footprint at the hit, game units
 				const float classPixelHeight = classPixel / across;   // That pixel's height on the shell
-				// Each shell and class rotates its columns by its own random angle, so layers never line up
 				const uint layer = shell * RainLayers::ClassCount + c;
-				const float turn = (Random::pcg3d(uint3(layer, 0x27D4EB2Fu, 0x165667B1u)).x >> 8) / 16777216.0;
-				const float u = (baseAngle / Math::TAU + turn) * columnCount;  // In columns
+				const float u = (baseAngle / Math::TAU + RainLayers::LayerTurns[layer]) * columnCount;  // In columns
 				// Height in a frame falling with this class. fallPhase wraps over whole rain volumes, which the cells divide evenly
 				const float v = classHit.z + FrameBuffer::CameraPosAdjust.z - speedScale * fallPhase;
 
