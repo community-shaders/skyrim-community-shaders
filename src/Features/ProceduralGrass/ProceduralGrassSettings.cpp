@@ -862,9 +862,10 @@ void ProceduralGrass::DrawGrassTypeEditor()
 void ProceduralGrass::LoadSettings(json& o_json)
 {
 	// Texture types live in their own file, which only Load reads. Keep them across snapshot restores.
-	auto textureTypes = std::move(settings.textureTypes);
-	settings = o_json;
-	settings.textureTypes = std::move(textureTypes);
+	// Convert first so a throwing conversion leaves the current settings intact.
+	auto loadedSettings = o_json.get<Settings>();
+	loadedSettings.textureTypes = std::move(settings.textureTypes);
+	settings = std::move(loadedSettings);
 	settings.Quality = std::clamp(settings.Quality, 0, static_cast<int32_t>(Quality::Count) - 1);
 
 	ForEachSettingKey(settings, [&](const char* key, auto& value) { value = o_json.value(key, value); });
