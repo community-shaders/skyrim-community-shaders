@@ -653,15 +653,10 @@ void SnowDeformation::PrepassSimulation()
 
 	ID3D11ShaderResourceView* deformationSRV = GetDeformationSRV();
 	context->PSSetShaderResources(101, 1, &deformationSRV);
-	ID3D11ShaderResourceView* waterSRV = waterFineTexture ? waterFineTexture->srv.get() : nullptr;
-	context->PSSetShaderResources(kWaterWindowSlot, 1, &waterSRV);
 	EnsureShellSnowTextures();
-	if (shellSnowDiffuseSRV) {
-		ID3D11ShaderResourceView* albedoSRV = shellSnowDiffuseSRV.get();
-		ID3D11ShaderResourceView* normalSRV = shellSnowNormalSRV.get();
-		context->PSSetShaderResources(kHorizonSnowAlbedoSlot, 1, &albedoSRV);
-		context->PSSetShaderResources(kHorizonSnowNormalSlot, 1, &normalSRV);
-	}
+	// EnsureShellSnowTextures may have just created the set.
+	snowSetBoundFrame = UINT32_MAX;
+	BindSnowSet();
 
 	cityWorldspace = false;
 	if (auto* tes = globals::game::tes)
@@ -1089,7 +1084,7 @@ void SnowDeformation::PrepassSimulation()
 
 	deformationSRV = GetDeformationSRV();
 	context->PSSetShaderResources(101, 1, &deformationSRV);
-	waterSRV = waterFineTexture ? waterFineTexture->srv.get() : nullptr;
+	ID3D11ShaderResourceView* waterSRV = waterFineTexture ? waterFineTexture->srv.get() : nullptr;
 	context->PSSetShaderResources(kWaterWindowSlot, 1, &waterSRV);
 }
 

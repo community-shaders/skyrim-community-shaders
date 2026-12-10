@@ -1507,6 +1507,10 @@ protected:
 	static constexpr UINT kHorizonSnowNormalSlot = 23;
 	static constexpr UINT kWaterWindowSlot = 75;
 	static constexpr UINT kHorizonSnowRmaosSlot = 68;
+	/** @brief Binds the horizon snow textures and water window to their Lighting PS slots, unless already bound this frame. */
+	void BindSnowSet();
+	/** @brief Frame BindSnowSet last bound in; cleared wherever snow's own passes overwrite those slots. */
+	uint32_t snowSetBoundFrame = UINT32_MAX;
 
 public:
 	/** @brief Applies pending range-setting changes (trench window resize + map clear). Called at Prepass start; the first call applies loaded settings. */
