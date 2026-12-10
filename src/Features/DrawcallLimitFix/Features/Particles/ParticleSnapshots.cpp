@@ -162,9 +162,11 @@ namespace DCLF::Features::Particles
 		std::uint32_t listedRun = 0;
 		std::vector<std::uint16_t> order;
 		std::vector<float> depth;
-		// How many runs in a row the same snapshot was expanded. A system the engine stopped updating draws from its last state.
+		// How many runs in a row the same snapshot was expanded or held. A system the engine stopped updating draws from its last state.
 		std::uint64_t expandedSequence = 0;
 		std::uint32_t sameRuns = 0;
+		// Hold's copy of the snapshot with this sequence, handed out again while the snapshot is unchanged.
+		std::shared_ptr<const Slot> held;
 	};
 
 	/** @brief An immutable open-addressed table of the followed records, by the system's address. */
@@ -628,6 +630,54 @@ namespace DCLF::Features::Particles
 			aligned.fetch_add(1, std::memory_order_relaxed);
 	}
 
+	std::shared_ptr<const void> ParticleSnapshots::Hold(Record& a_record, std::uint32_t a_quads, Expanded& a_out)
+	{
+		a_out = {};
+		holds.fetch_add(1, std::memory_order_relaxed);
+		if (a_record.latest.load(std::memory_order_acquire) & kFresh)
+			a_record.readSlot = a_record.latest.exchange(a_record.readSlot, std::memory_order_acq_rel) & kSlotMask;
+		const auto& slot = a_record.slots[a_record.readSlot];
+		if (!slot.sequence) {
+			withoutSnapshot.fetch_add(1, std::memory_order_relaxed);
+			return nullptr;
+		}
+		// The writer reuses the slot once the reader gives it back, so the renders expand a copy of their own.
+		if (!a_record.held || a_record.held->sequence != slot.sequence) {
+			a_record.held = std::make_shared<const Record::Slot>(slot);
+			copies.fetch_add(1, std::memory_order_relaxed);
+		}
+		PlacementOf(slot, a_out);
+		a_out.particles = std::min<std::uint32_t>(static_cast<std::uint32_t>(slot.particles.size()), a_quads);
+		a_out.snapshot = true;
+		a_record.sameRuns = slot.sequence == a_record.expandedSequence ? a_record.sameRuns + 1 : 0;
+		a_record.expandedSequence = slot.sequence;
+		if (a_record.sameRuns == kFrozenRuns)
+			frozen.fetch_add(1, std::memory_order_relaxed);
+		return a_record.held;
+	}
+
+	std::uint32_t ParticleSnapshots::ExpandHeld(const void* a_held, const Camera& a_camera, std::uint32_t a_quads, std::uint32_t a_liveQuads, float* a_rows)
+	{
+		const std::uint32_t live = std::min(a_liveQuads, a_quads);
+		const auto* slot = static_cast<const Record::Slot*>(a_held);
+		if (!slot || !a_camera.valid) {
+			std::fill_n(a_rows, std::size_t(live) * kRowsPerParticle * 4, 0.0f);
+			return 0;
+		}
+		// The order and depth scratch are the expanding thread's: renders expand on DCLF's pool.
+		thread_local std::vector<std::uint16_t> order;
+		thread_local std::vector<float> depth;
+		// ExpandSlot zeroes the quads from the snapshot's count up to the count it is given: only those that held quads before.
+		const std::uint32_t count = std::min<std::uint32_t>(static_cast<std::uint32_t>(slot->particles.size()), a_quads);
+		Expanded out;
+		const bool alignedQuads = ExpandSlot(*slot, order, depth, a_camera, std::max(count, live), a_rows, out);
+		expansions.fetch_add(1, std::memory_order_relaxed);
+		expandedParticles.fetch_add(out.particles, std::memory_order_relaxed);
+		if (alignedQuads)
+			aligned.fetch_add(1, std::memory_order_relaxed);
+		return count;
+	}
+
 	void ParticleSnapshots::ExpandNow(const RE::NiParticleSystem& a_system, const Camera& a_camera, std::uint32_t a_quads, float* a_rows, Expanded& a_out)
 	{
 		a_out = {};
@@ -692,6 +742,7 @@ namespace DCLF::Features::Particles
 		c.withoutSnapshot = withoutSnapshot.exchange(0), c.aligned = aligned.exchange(0), c.contended = contended.exchange(0);
 		c.published = published.exchange(0), c.pruned = pruned.exchange(0);
 		c.unchanged = unchanged.exchange(0), c.frozen = frozen.exchange(0);
+		c.holds = holds.exchange(0), c.copies = copies.exchange(0);
 		c.followed = followed.load(std::memory_order_relaxed);
 		return c;
 	}

@@ -4026,3 +4026,13 @@ pushes until the user is back.
      against the instance's libraries; PR tests and a pre-commit hook fail any id use in a form the audit cannot read
      (CI has no libraries, so it checks forms only). Check: current tree 2898 uses, 0 missing, 0 unread; the tree before
      492 reports BloodSplatter's 106384 for AE 1.7.104.
+504. **Native particle quads are expanded every render with the drawn camera** (lead particlecam, `fix/particle-camera`,
+     [particle-camera.md](particle-camera.md); 491's design built). The sampling job hands an immutable copy of each
+     changed class block's newest snapshot (`ParticleSnapshots::Hold`, one per new sequence), and the upload job expands
+     every held block after the blend step on every render, faced by `FrameCamera::View()` at Kick, with `ExpandSlot`
+     unchanged. A block whose copy and camera match its last expansion is skipped, only rows that held or hold quads are
+     written, and above 32 blocks the expansion fans out over the shared pool. Guest and D3D11 keep the sampling-job
+     expansion. Check: torch flame with the game camera turned 90 degrees and the drawn one pinned, 335 hot px against 25
+     (edge-on) before; late-look sweep flicker 4 tiles against 1013; native-d3d12 passes. Cost at 300 fires and 100 smoke
+     (about 1.5k particles): 65-75 us a render, 31-41 us with the camera still; staging falls from about 1,190 KB to
+     800 KB. 10k+ particles is unmeasured.

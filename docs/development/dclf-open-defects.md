@@ -87,6 +87,7 @@ Confirmed in game; details in the decision named.
 
 -   Rain fell inside Dragonsreach (d3d11, guest) under the CS weather lock: the lock forced its storm back over the cell's own
     weather in a sky-showing interior. The lock now holds only outside interiors; decision 502 (`plans/interior-rain.md`).
+-   Native particle quads faced by the game's camera, not the drawn one: decision 504 (`plans/particle-camera.md`).
 -   Guest stopped on Cloud Shadows at Riverwood in SkyrimOvercastWar (fatal tap error, `ORGCloudShadows.cpp:703`): a sky
     draw whose texture was still streaming in failed its batch, so a reflection face's cloud layer went to the engine's D3D11
     draw. Such a draw is now left out until the texture is in; decision 499 (`plans/guest-cloudshadow.md`).
@@ -355,13 +356,6 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     of the projected-UV textures at the start of `BSGraphics::State` is the first to check. **Next:** wrap the unwrapped reads,
     list the fields of these objects the game thread writes and move them to the snapshot, and add a debug switch with
     hardware write watchpoints on chosen fields for the game thread.
--   **Native: particle quads face, sort and fade by the game's camera, not the drawn one.** The particle palette rows are
-    expanded (`ParticleSnapshots::Expand`) in the frame values' sampling job, a game-half copy-group member run once per
-    ticket, with the kick's camera. The render half's camera (`FrameCamera::View()`, the upload job's `job.place`) comes after
-    that, and a repeated render of one ticket gets no new expansion at all. With late look or the presentation blend the drawn
-    eye differs from the game's (third-person orbit, up to about 150 units). Overwriting the ticket's camera on the render half
-    would change nothing. **Next:** expand particle blocks per render in the upload job from immutable slot copies the
-    sampling job hands over (design and cost in `plans/tree-clocks.md`, item 2), chosen over GPU expansion (decision 491).
 
 -   **Graph modes' Effects11 sky keeps a small blue excess** (`plans/e11-sky.md`, "Left"). After the rays fix, kMAIN
     sky is 69.6 / 89.0 / 135.0 in native-vulkan against D3D11's 69.2 / 88.3 / 131.9 (+2%, more toward the horizon), the
@@ -448,6 +442,10 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     4K flight (7.6 of 7.2 GB), it unloaded the oldest buffered exterior cells every ~1.2 s while usage barely moved (7834 to
     7659 MiB), so the grid had to load cells again on the main thread. **Next:** its owner checks what it frees against
     what the cell loader is about to attach, at 1080p.
+-   **Native frame brightness follows the game camera, not the drawn one** (`plans/particle-camera.md`, runs `pc-before3-nvk`,
+    `pc-after2-nvk`). With the drawn camera pinned and the game camera turned about 90 degrees, the whole frame's brightness
+    changes in native. Some input the frame reads (exposure, sun or sky direction terms) is taken from the game camera.
+    **Next:** find which frame value it is, with late look on.
 -   **Guest crash in the Sky update under Improved Camera** (run `fc2-gv3b`, once, 5 frames after world-ready).
     ImprovedCameraSE's SkyUpdate -> CS SkySync -> AE 26229/26236 -> `NiLookAtInterpolator` with a null target. Not
     chased. **Next:** check whether SkySync's call into the sky update can run before the look-at target exists.

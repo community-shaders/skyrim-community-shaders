@@ -1,5 +1,6 @@
 // The particle systems' palette rows class: five rows per particle of the capacity bucket, expanded from the snapshots each frame,
-// plus placement rows, the quads' geometry slot and the frame's cameras.
+// plus placement rows, the quads' geometry slot and the frame's cameras. Natively each render expands them with the camera it draws
+// with (Expand below), from the copies the sampling job holds; guest and D3D11 expand them in the sampling job with the game's camera.
 
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/PaletteRows.h"
@@ -72,15 +73,20 @@ namespace DCLF::Features::Particles
 				item.state = snapshots.Follow(item.geometry);
 		}
 
-		// Particle data is never read here.
+		// Particle data is never read here. Natively the quads are left to the renders: the write holds the snapshot and places the row.
+		// Without a snapshot the block's rows stay zero: no quads.
 		void SampleChunk(const Api::PaletteRowsChunk& a_chunk)
 		{
 			const auto& cameras = a_chunk.input.As<FrameCameras>();
 			auto& snapshots = ParticleSnapshots::Get();
 			for (auto& write : a_chunk.writes) {
 				ParticleSnapshots::Expanded expanded;
-				snapshots.Expand(*static_cast<ParticleSnapshots::Record*>(write.state), write.firstPerson ? cameras.firstPerson : cameras.main,
-					write.rows / ParticleSnapshots::kRowsPerParticle, write.palette, expanded);
+				auto& record = *static_cast<ParticleSnapshots::Record*>(write.state);
+				const std::uint32_t quads = write.rows / ParticleSnapshots::kRowsPerParticle;
+				if (a_chunk.renderExpands)
+					write.held = snapshots.Hold(record, quads, expanded);
+				else
+					snapshots.Expand(record, write.firstPerson ? cameras.firstPerson : cameras.main, quads, write.palette, expanded);
 				if (!expanded.snapshot)
 					continue;
 				std::memcpy(write.world, expanded.world, sizeof(write.world));
@@ -98,6 +104,34 @@ namespace DCLF::Features::Particles
 		{
 			ParticleSnapshots::Get().EndRun();
 		}
+
+		// A render's expansion of the held snapshots, faced to the camera it draws with. The first-person camera is that camera's rotation
+		// at the first-person eye of the render's ticket, as Kick builds it from the game's camera.
+		void Expand(const Api::PaletteRowsExpand& a_expand)
+		{
+			ParticleSnapshots::Camera main;
+			if (a_expand.camera.valid) {
+				// The world rotation's columns: forward first, up second, right third (SetCameraData's view data, as BeginFrame reads them).
+				const auto& r = a_expand.camera.rotation;
+				for (int i = 0; i < 3; ++i) {
+					main.forward[i] = r[i * 3 + 0];
+					main.up[i] = r[i * 3 + 1];
+					main.right[i] = r[i * 3 + 2];
+				}
+				std::memcpy(main.eye, a_expand.camera.eye, sizeof(main.eye));
+				main.valid = true;
+			}
+			auto firstPerson = main;
+			if (a_expand.globals && eyeSlot && main.valid) {
+				const auto& globals = a_expand.globals->features;
+				if (globals[eyeSlot.first + 3] != 0.0f)
+					std::memcpy(firstPerson.eye, &globals[eyeSlot.first], sizeof(firstPerson.eye));
+			}
+			auto& snapshots = ParticleSnapshots::Get();
+			constexpr auto kRows = ParticleSnapshots::kRowsPerParticle;
+			for (auto& write : a_expand.writes)
+				write.liveRows = kRows * snapshots.ExpandHeld(write.held, write.firstPerson ? firstPerson : main, write.rows / kRows, write.liveRows / kRows, write.palette);
+		}
 	}
 
 	void RegisterRows(Api::InstallContext& a_context)
@@ -111,6 +145,7 @@ namespace DCLF::Features::Particles
 			.kick = &Kick,
 			.beginRun = &BeginRun,
 			.sampleChunk = &SampleChunk,
-			.endRun = &EndRun });
+			.endRun = &EndRun,
+			.expand = &Expand });
 	}
 }

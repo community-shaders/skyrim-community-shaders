@@ -1,0 +1,156 @@
+# Particle quads facing the drawn camera (dclf-open-defects.md, "Native: particle quads face, sort and fade by the game's
+# camera"; plans/particle-camera.md): Dragonsreach's fire pit in third person with a lit torch, AI off and time stopped. A shot
+# and a burst unpinned, then the drawn camera is pinned ("campin") and the game camera orbits the player by about 90 degrees:
+# quads faced by the game camera turn edge-on to the drawn one. A shot and a burst while turned, one turned back, then a late
+# look sweep unpinned with a burst. Native only; compose it with a mode and Camera Latency Fix:
+# native-vulkan+particle-camera+camfix. The d3d11 reference is particle-camera-d3d11 (no pin).
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[saved_settings."Camera Latency Fix"]
+UnlockThirdPersonYaw = true
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+# A lit torch in the player's hand: a flame of particles near the camera.
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.additem 0001D4EC 1"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "console"
+arg = "player.equipitem 0001D4EC"
+
+# Up the hall, on the stairs below the fire pit, facing it (+y).
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.setpos y 1300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z 200"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "still"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "still:30"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "campin"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "look"
+arg = "step:1970,0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "turned"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "turned:30"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "look"
+arg = "step:-1970,0"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "shot"
+arg = "back"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "campin"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "mouse"
+arg = "sweep:70:40:2"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "burst"
+arg = "swept:40"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["still", "turned", "back"]
