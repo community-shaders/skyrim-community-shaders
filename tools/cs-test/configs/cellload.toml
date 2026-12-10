@@ -1,0 +1,88 @@
+# Cell-load crash (plans/cellload-crash.md): a fast three-leg flight (8000 units/s, ahead of the exterior cell loader's
+# preloads) with VRAM Budget at a 50% threshold, so the grid loads cells on the main thread, land included, beside the
+# terrain manager update's job. Compose it with a mode and two CPUs: guest+<path to this file> --set run.affinity=2; set
+# another seed with the fly step's arg ("1:8000:1500:random:<seed>:<legs>").
+extends = ["base"]
+
+[run]
+timeout_s = 900
+
+[saved_settings."VRAM Budget"]
+ThresholdPercent = 50.0
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "fly"
+arg = "1:8000:1500:random:1:3"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 600
+do = "mark"
+arg = "fly-end"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+arg = ""
+
+[expect]
+reach = "world-ready"
