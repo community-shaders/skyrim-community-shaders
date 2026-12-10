@@ -233,12 +233,16 @@ namespace Util
 			return flag;
 		}
 
-		/** @brief The ImageSpace manager's TAA shader: made with the manager and never replaced, so it is read once. */
+		/**
+		* @brief The ImageSpace manager's TAA shader: made with the manager and never replaced, so it is read once. Read from the
+		* engine's singleton, not globals::game (set at kDataLoaded): the loading screen of a data load that outlasts the intro movie
+		* draws its UI before that, and its menu scene must see TAA off too.
+		*/
 		RE::ImageSpaceManager::UNK_BSImagespaceShaderISTemporalAA* TemporalShader()
 		{
 			static RE::ImageSpaceManager::UNK_BSImagespaceShaderISTemporalAA* shader = nullptr;
 			if (!shader)
-				if (auto* imageSpaceManager = CS_ENGINE_READ(ImageSpace, Other, globals::game::imageSpaceManager))
+				if (auto* imageSpaceManager = CS_ENGINE_READ(ImageSpace, Other, RE::ImageSpaceManager::GetSingleton()))
 					shader = imageSpaceManager->GetRuntimeData().BSImagespaceShaderISTemporalAA;
 			return shader;
 		}
