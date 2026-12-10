@@ -124,7 +124,7 @@ void State::UpdateEffectShaderPermutation(RE::BSRenderPass* a_pass)
 	}
 }
 
-void State::Draw()
+void State::Draw(bool a_isCompute)
 {
 	ZoneScoped;
 	if (globals::features::sceneManager.loaded)
@@ -193,7 +193,8 @@ void State::Draw()
 			}
 		}
 
-		if (currentShader)
+		// SetDirtyStates also runs for dispatches, and currentShader keeps the last graphics technique
+		if (currentShader && !a_isCompute)
 			Feature::ApplyDrawHooks();
 
 		if (globals::features::performanceOverlay.loaded && globals::features::performanceOverlay.IsOverlayVisible())
