@@ -26,6 +26,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	Curtains,
 	RainRate,
 	RainVisibility,
+	RainVisibilityFactor,
+	RainContrast,
 	DropDensity,
 	ShellVisibility,
 	ShellDensity,
@@ -139,6 +141,14 @@ void RealRain::DrawSettings()
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("rain_visibility_tooltip"), "How visible each nearby drop is. 1 is physical: a drop covers so little of each pixel it crosses that it barely shows.\nDaylight needs more than night, since drops show far less against a lit backdrop: set it per time of day in Scene Manager."));
 	}
+	ImGui::SliderFloat(T(TKEY("rain_visibility_factor"), "Rain Visibility Factor"), &settings.RainVisibilityFactor, kMinRainVisibilityFactor, kMaxRainVisibilityFactor, "x%.2f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("rain_visibility_factor_tooltip"), "Multiplies Rain Visibility at every time of day, keeping the balance between day and night."));
+	}
+	ImGui::SliderFloat(T(TKEY("rain_contrast"), "Rain Contrast"), &settings.RainContrast, kMinRainContrast, kMaxRainContrast, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("rain_contrast_tooltip"), "Each drop shows the ground through its middle and the sky around its edge. Higher pushes the two apart,\nso drops show against a flat sky as faint dark streaks. 1 is physical."));
+	}
 	ImGui::SliderInt(T(TKEY("drop_density"), "Drop Density"), &settings.DropDensity, 1, kMaxDropDensity, "%d", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("drop_density_tooltip"), "How many times the game's nearby drops are drawn in heavy rain; lighter rain draws fewer.\n1 keeps the game's own drop count. Each extra copy costs a little GPU time."));
@@ -233,6 +243,8 @@ void RealRain::LoadSettings(json& o_json)
 	settings.CurtainAmount = clampOr(settings.CurtainAmount, kMinCurtainAmount, kMaxCurtainAmount, defaults.CurtainAmount);
 	settings.CurtainStrength = clampOr(settings.CurtainStrength, kMinCurtainStrength, kMaxCurtainStrength, defaults.CurtainStrength);
 	settings.ShellDensity = clampOr(settings.ShellDensity, kMinShellDensity, kMaxShellDensity, defaults.ShellDensity);
+	settings.RainVisibilityFactor = clampOr(settings.RainVisibilityFactor, kMinRainVisibilityFactor, kMaxRainVisibilityFactor, defaults.RainVisibilityFactor);
+	settings.RainContrast = clampOr(settings.RainContrast, kMinRainContrast, kMaxRainContrast, defaults.RainContrast);
 	settings.DropDensity = std::clamp(settings.DropDensity, 1, kMaxDropDensity);
 	settings.ShellQuality = std::clamp(settings.ShellQuality, 0, 2);
 	settings.WindGusts = clampOr(settings.WindGusts, 0.0f, kMaxWindGusts, defaults.WindGusts);
@@ -561,7 +573,7 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 		.Enable = settings.Enable,
 		.MotionStretch = settings.MotionStretch,
 		.MotionTransparency = settings.MotionTransparency,
-		.RainVisibility = settings.RainVisibility,
+		.RainVisibility = settings.RainVisibility * settings.RainVisibilityFactor,
 		.ShellVisibility = settings.ShellVisibility,
 		.RainRate = std::clamp(settings.RainRate * weather.density, kMinRainRate, kMaxRainRate),
 		.ShellDensity = settings.ShellDensity,
@@ -573,7 +585,8 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 		.WindSwing = float4{ wind.mean.x, wind.mean.y, wind.veer, 0.0f },
 		.CameraVelocity = float4{ cameraVelocity.x, cameraVelocity.y, 0.0f, 0.0f },
 		.MotionHistory = float4{ motionHistoryAge, kMotionHistoryRate, static_cast<float>(motionHistoryCount), 0.0f },
-		.ShellOverlap = static_cast<float>(settings.ShellQuality + 1)
+		.ShellOverlap = static_cast<float>(settings.ShellQuality + 1),
+		.RainContrast = settings.RainContrast
 	};
 
 	if (IsManagedByENB()) {

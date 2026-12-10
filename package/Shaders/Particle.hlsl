@@ -547,7 +547,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		// The env cubemap doesn't follow the weather, so the view through the drop is built from the weather's light: sky
 		// through the haze, and ground at the distance a ray from eye height reaches it. Steep rays hit ground a few metres
 		// away with almost no haze, which gives drops their dark band; shallow rays hit it far off and take the haze's light.
-		float3 refractColor = Raindrop::BackgroundLight(refractDir, SampSourceTexture);
+		const float contrast = SharedData::realRainSettings.RainContrast;
+		float3 refractColor = Raindrop::BackgroundLight(refractDir, SampSourceTexture, contrast);
 #		if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
 		if (SharedData::PostWaterComposite && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld) &&
 			!(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection)) {
@@ -560,7 +561,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			const float3 groundTransmittance = exp2(log2(max(backdrop.transmittance, 1e-4)) * groundShare);
 			const float3 groundHaze = saturate((1.0 - groundTransmittance) / max(1.0 - backdrop.transmittance, 1e-4));
 			const float3 groundBehind = Raindrop::BackgroundLight(float3(0.0, 0.0, -1.0), SampSourceTexture) * groundTransmittance + backdrop.luminance * groundHaze;
-			refractColor = lerp(groundBehind, skyBehind, skyShare);
+			refractColor = max(lerp(groundBehind, skyBehind, Raindrop::ContrastShare(skyShare, contrast)), 0.0);
 		}
 #		endif
 
