@@ -84,6 +84,10 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Native and guest with Effects11 looked bluer than D3D11 (final B/R 0.778 against 0.700 at Whiterun, NAT 3.1.1C). DCLF's
+    engine-draw family programs were built before Effects11 settled its `EFFECTS11` define and never rebuilt, so the native
+    reflection faces' sky skipped Effects11's treatment and its image-based lighting went bright and blue. The define is
+    now settled first, and a shader cache clear rebuilds the families' programs; decision TBD (`plans/native-tint.md`).
 -   Native: single frames showed the scene at the render size in the top-left of the screen, without cast shadows and
     with the sky drawn over tree tops, then about ten frames of fogged upscaler history. A game-thread reader of
     `FrameCamera::View()` (DCLF's particle snapshots in `GameFrameStart`) made the frame camera build the render frame's
