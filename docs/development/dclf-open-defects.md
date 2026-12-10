@@ -409,6 +409,7 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 -   **Native exits silently at a load start with 2 CPUs** (run `1210-140238-guestmenu-native-vulkan-quick-gm-nvk-quick-aff2`).
     The process ended at load start with no crash log, after the startup loading screen. The run still loaded RTSS's
     layer (before f0eb579485). **Next:** repeat with the layers left out before treating it as CS's.
+
 ## Parity checks and tooling
 
 -   **DoF focus differs by path (unchecked).** D3D11 tracks focus with `TexPreviousFocus`; the graph uses `OrgResetFocus` and
