@@ -1505,7 +1505,7 @@ void EditorWindow::UpdateOpenState()
 
 	// The overlay's lock reads the sky, so it is tried on the game thread, one attempt queued at a time.
 	if (overlayWeatherLockPending && !overlayWeatherLockQueued.exchange(true))
-		GameThread::Post("CS Editor: the overlay's weather lock", [this] {
+		GameThread::Write(GameWrite::kEditorOverlayWeatherLock, [this] {
 			// The editor may have closed since.
 			if (overlayWeatherLockPending)
 				LockWeatherForOverlay();
@@ -1918,6 +1918,7 @@ namespace
 	/** @brief Forces the sky onto the locked weather, claiming the override slot so nothing lerps away from it. */
 	void ReapplyLock(RE::Sky* sky, RE::TESWeather* weather)
 	{
+		GameThread::ExpectWritable("CS Editor: reapply the weather lock");
 		if (!sky || !weather)
 			return;
 
@@ -1937,9 +1938,9 @@ namespace
 
 		auto* locked = GetHeldLock();
 		if (!locked)
-			sky->SetWeather(weather, isOverride, accelerate);
+			sky->SetWeather(weather, isOverride, accelerate);  // game-write: the engine's own call, passed through
 		else if (weather == locked)
-			sky->SetWeather(locked, true, accelerate);
+			sky->SetWeather(locked, true, accelerate);  // game-write: the engine's own call, kept on the locked weather
 		else if (sky->currentWeather != locked || sky->overrideWeather != locked)
 			ReapplyLock(sky, locked);
 	}
@@ -1952,7 +1953,7 @@ namespace
 		if (auto* locked = GetHeldLock())
 			ReapplyLock(sky, locked);
 		else
-			Util::ForceWeather(sky, weather, isOverride);
+			Util::ForceWeather(sky, weather, isOverride);  // game-write: the engine's own call, passed through
 	}
 
 	/** @brief Scans the game's executable segment for direct call/jump references to a function. */
@@ -2050,7 +2051,7 @@ bool EditorWindow::AreWeatherLockHooksInstalled()
 
 void EditorWindow::MaintainWeatherLock()
 {
-	GameThread::NoteEngineWrite("CS Editor: the weather lock's sky repair");
+	GameThread::ExpectWritable("CS Editor: the weather lock's sky repair");
 	auto* locked = GetHeldLock();
 	auto* sky = CS_ENGINE_READ(Sky, Other, globals::game::sky);
 	if (!locked || !sky)
@@ -2083,7 +2084,7 @@ void EditorWindow::LockWeather(RE::TESWeather* weather)
 	const bool wasLocked = IsWeatherLocked();
 	g_lockedWeather.store(weather, std::memory_order_release);
 	g_weatherLockActive.store(true, std::memory_order_release);
-	GameThread::Run("CS Editor: lock the weather", [this, wasLocked] {
+	GameThread::Write(GameWrite::kEditorLockWeather, [this, wasLocked] {
 		// ForceWeather clears the sky's region; UnlockWeather restores it so the engine doesn't reroll.
 		if (auto* sky = CS_ENGINE_READ(Sky, Other, globals::game::sky); sky && !wasLocked)
 			regionBeforeLock = sky->region;
@@ -2165,7 +2166,7 @@ void EditorWindow::UnlockWeather()
 
 	// ReleaseWeatherOverride makes the next sky update pick a random region weather; hand the
 	// current weather back as the natural one instead so progression resumes from it.
-	GameThread::Run("CS Editor: unlock the weather", [this] {
+	GameThread::Write(GameWrite::kEditorUnlockWeather, [this] {
 		if (auto* sky = CS_ENGINE_READ(Sky, Other, globals::game::sky)) {
 			sky->overrideWeather = nullptr;
 			sky->defaultWeather = sky->currentWeather;
@@ -2234,59 +2235,53 @@ void EditorWindow::InstallGameTick()
 
 void EditorWindow::PauseTime()
 {
-	if (!GameThread::CanWriteNow()) {
-		GameThread::Post("CS Editor: pause time", [this] { PauseTime(); });
-		return;
-	}
-	auto calendar = Util::Climate::GetCalendar();
-	if (!calendar || !calendar->timeScale)
-		return;
-	// A nonzero timescale set elsewhere (a save load, the console) means our pause flag is stale
-	if (timePaused && calendar->timeScale->value > 0.0f)
-		timePaused = false;
-	if (timePaused)
-		return;
-	savedTimeScale = calendar->timeScale->value;
-	calendar->timeScale->value = 0.0f;
-	timePaused = true;
-	logger::info("Time paused (saved timescale: {})", savedTimeScale.load());
+	GameThread::Write(GameWrite::kEditorPauseTime, [this] {
+		auto calendar = Util::Climate::GetCalendar();
+		if (!calendar || !calendar->timeScale)
+			return;
+		// A nonzero timescale set elsewhere (a save load, the console) means our pause flag is stale
+		if (timePaused && calendar->timeScale->value > 0.0f)
+			timePaused = false;
+		if (timePaused)
+			return;
+		savedTimeScale = calendar->timeScale->value;
+		calendar->timeScale->value = 0.0f;
+		timePaused = true;
+		logger::info("Time paused (saved timescale: {})", savedTimeScale.load());
+	});
 }
 
 void EditorWindow::ResumeTime()
 {
-	if (!GameThread::CanWriteNow()) {
-		GameThread::Post("CS Editor: resume time", [this] { ResumeTime(); });
-		return;
-	}
-	if (!timePaused)
-		return;
-	auto calendar = Util::Climate::GetCalendar();
-	if (calendar && calendar->timeScale) {
-		calendar->timeScale->value = savedTimeScale;
-		timePaused = false;
-		logger::info("Time resumed (timescale: {})", savedTimeScale.load());
-	}
+	GameThread::Write(GameWrite::kEditorResumeTime, [this] {
+		if (!timePaused)
+			return;
+		auto calendar = Util::Climate::GetCalendar();
+		if (calendar && calendar->timeScale) {
+			calendar->timeScale->value = savedTimeScale;
+			timePaused = false;
+			logger::info("Time resumed (timescale: {})", savedTimeScale.load());
+		}
+	});
 }
 
 void EditorWindow::ResetTimeScale()
 {
-	if (!GameThread::CanWriteNow()) {
-		timeScaleSlider = kVanillaTimeScale;
-		GameThread::Post("CS Editor: reset the timescale", [this] { ResetTimeScale(); });
-		return;
-	}
-	auto calendar = Util::Climate::GetCalendar();
-	if (!calendar || !calendar->timeScale)
-		return;
-	if (timePaused)
-		savedTimeScale = kVanillaTimeScale;
-	else
-		calendar->timeScale->value = kVanillaTimeScale;
+	timeScaleSlider = kVanillaTimeScale;
+	GameThread::Write(GameWrite::kEditorResetTimeScale, [this] {
+		auto calendar = Util::Climate::GetCalendar();
+		if (!calendar || !calendar->timeScale)
+			return;
+		if (timePaused)
+			savedTimeScale = kVanillaTimeScale;
+		else
+			calendar->timeScale->value = kVanillaTimeScale;
+	});
 }
 
 void EditorWindow::SetGameHour(float a_hour)
 {
-	GameThread::Run("CS Editor: set the game hour", [a_hour] {
+	GameThread::Write(GameWrite::kEditorSetGameHour, [a_hour] {
 		auto calendar = Util::Climate::GetCalendar();
 		if (!calendar || !calendar->gameHour)
 			return;
@@ -2299,7 +2294,7 @@ void EditorWindow::SetGameHour(float a_hour)
 
 void EditorWindow::SetTimeScale(float a_scale)
 {
-	GameThread::Run("CS Editor: set the timescale", [a_scale] {
+	GameThread::Write(GameWrite::kEditorSetTimeScale, [a_scale] {
 		if (auto calendar = Util::Climate::GetCalendar(); calendar && calendar->timeScale)
 			calendar->timeScale->value = a_scale;
 	});
@@ -2343,7 +2338,7 @@ void EditorWindow::SetTimeRunningForMenu(bool a_needsRunningTime)
 		if (timePaused)
 			ResumeTime();
 		else
-			calendar->timeScale->value = std::max(savedTimeScale.load(), kVanillaTimeScale);
+			calendar->timeScale->value = std::max(savedTimeScale.load(), kVanillaTimeScale);  // game-write: in the engine's menu event
 		timeRestoredForMenu = true;
 	} else if (timeRestoredForMenu) {
 		if (wasPausedBeforeMenu)
@@ -2636,7 +2631,7 @@ void EditorWindow::HideGameMenus()
 		return;
 
 	gameMenusHidden = true;
-	GameThread::Post("CS Editor: hide the game's menus", [] {
+	GameThread::Write(GameWrite::kEditorHideMenus, [] {
 		if (auto ui = CS_ENGINE_READ(UI, Other, RE::UI::GetSingleton())) {
 			ui->ShowMenus(false);
 			logger::info("Game menus hidden for CS editor");
@@ -2650,7 +2645,7 @@ void EditorWindow::ShowGameMenus()
 		return;
 
 	gameMenusHidden = false;
-	GameThread::Post("CS Editor: show the game's menus", [] {
+	GameThread::Write(GameWrite::kEditorShowMenus, [] {
 		if (auto ui = CS_ENGINE_READ(UI, Other, RE::UI::GetSingleton())) {
 			ui->ShowMenus(true);
 			logger::info("Game menus restored after CS editor");
@@ -2683,7 +2678,7 @@ void EditorWindow::EnterPreviewMode(PreviewMode mode)
 
 	if (mode == PreviewMode::FreeCamera) {
 		flySpeed = kDefaultFlySpeed;
-		GameThread::Post("CS Editor: enter the free camera", [command = std::format("sucsm {:.0f}", flySpeed)] {
+		GameThread::Write(GameWrite::kEditorEnterFreeCamera, [command = std::format("sucsm {:.0f}", flySpeed)] {
 			RE::Console::ExecuteCommand("tfc");
 			RE::Console::ExecuteCommand(command.c_str());
 		});
@@ -2697,7 +2692,7 @@ void EditorWindow::ExitPreviewMode()
 	bool wasFlying = IsPreviewFlying();
 
 	if (previewMode == PreviewMode::FreeCamera || previewMode == PreviewMode::FreeCameraLocked)
-		GameThread::Post("CS Editor: leave the free camera", [] { RE::Console::ExecuteCommand("tfc"); });
+		GameThread::Write(GameWrite::kEditorLeaveFreeCamera, [] { RE::Console::ExecuteCommand("tfc"); });
 
 	logger::info("Exited preview mode");
 	previewMode = PreviewMode::None;
@@ -2733,7 +2728,7 @@ void EditorWindow::AdjustFlySpeed(float scrollDelta)
 		return;
 
 	flySpeed = std::clamp(flySpeed + scrollDelta * kFlySpeedScrollStep, kMinFlySpeed, kMaxFlySpeed);
-	GameThread::Post("CS Editor: the free camera's speed", [command = std::format("sucsm {:.0f}", flySpeed)] { RE::Console::ExecuteCommand(command.c_str()); });
+	GameThread::Write(GameWrite::kEditorFreeCameraSpeed, [command = std::format("sucsm {:.0f}", flySpeed)] { RE::Console::ExecuteCommand(command.c_str()); });
 }
 
 bool EditorWindow::ShouldHandleEscapeKey()

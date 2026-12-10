@@ -220,9 +220,9 @@ void HorizonFix::SyncPlugin()
 		return;
 
 	const bool overriding = userSettings.OverrideHorizonFixSettings;
-	// The plugin rebuilds its band and water skirt in the world: its setters run on the game thread (at once where the game
-	// thread renders, posted from native's render side).
-	const auto post = [](std::function<void()> a_call) { GameThread::Run("Horizon Fix's plugin settings", std::move(a_call)); };
+	// The plugin rebuilds its band and water skirt in the world: its setters run on the game thread (at once at plugin load, posted
+	// to the main tick from the menu and from Prepass).
+	const auto post = [](std::function<void()> a_call) { GameThread::Write(GameWrite::kHorizonFixSettings, std::move(a_call)); };
 
 	if (setHorizonBandEnabledFn) {
 		// Hidden while the fog does the band's job or an override turns it off; otherwise the

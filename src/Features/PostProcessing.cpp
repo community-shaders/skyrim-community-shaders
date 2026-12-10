@@ -1048,7 +1048,7 @@ void PostProcessing::UpdateVanillaEffects(bool active)
 	// A settings change writes the vanilla lens flare's INI value: game state, written on the game thread when the choice changes.
 	const bool replaceLensFlare = replaces(FeaturePipelineIndex::LensFlare);
 	if (std::exchange(lensFlareReplaced, replaceLensFlare) != replaceLensFlare)
-		GameThread::Run("Post Processing: bLensFlare", [replaceLensFlare] {
+		GameThread::Write(GameWrite::kLensFlareIni, [replaceLensFlare] {
 			static auto* lensFlare = CS_ENGINE_READ(Ini, Other, RE::GetINISetting("bLensFlare:ImageSpace"));
 			if (!lensFlare)
 				return;

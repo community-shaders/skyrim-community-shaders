@@ -92,6 +92,11 @@ Confirmed in game; details in the decision named.
 -   Graph modes' Effects11 sky kept a small blue excess (kMAIN +0.9% red and green, +2.2% blue): the ORG FX chain
     colour corrected in an R16G16B16A16 Original where FX11 works in kMAIN, which is R11G11B10. Original now takes kMAIN's
     format; all four modes match within 0.5; decision 511 (`plans/e11-sky-blue.md`).
+-   Game-state writes from the render half (Physical Sky's thunder and lightning ground pick, Horizon Fix's settings,
+    bLensFlare, native's screen size after a resize) ran inline at a d3d11/guest Present or Prepass beside the frame's jobs,
+    as the test runner's weather lock did before decision 506. Every CS write now goes through `GameThread::Write` with a
+    catalogued `GameWrite`; the DrawFrame and Present hooks queue writes to the main tick; engine setters assert
+    (`unsafe_engine_writes`); `tools/check-game-writes.py` flags direct mutators. Decision 512 (`plans/present-writes.md`).
 -   Guest crash in the Sky update under Improved Camera (run `fc2-gv3b`): the test runner's `weather` step ran the weather
     lock's `Sky::ForceWeather` inline at Present while the Sky job updated the sky, which read the weather ResetWeather had
     cleared. Test commands' engine writes now go through the game-thread queue; decision 506 (`plans/oneoff-crashes.md`).
@@ -398,6 +403,11 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
 ## Crashes and hangs
 
 Graph-mode crashes are under "Graph-mode port gaps" above. The ones below are pick-up-on-a-repeat.
+
+-   **Guest/d3d11: Landscape Seams Fix releases dropped land geometry at Present, beside the frame's jobs**
+    (`plans/present-writes.md`, audit). A last release runs engine destructors there, the kind of release decision 139 moved
+    off native's capture. Not seen to fail. **Next:** on a crash in land geometry or the cell lists in guest, move the release
+    (`State::WriteCsEngineState`) to the main tick.
 
 -   **RX 6600: native Vulkan device loss at the world's first frame after a mixed cold precompile, a read at 0x10000b000**
     (`plans/vkloss.md`, run `1205-052835-...-d3d12val-vk1`). The address is the descriptor-buffer range's bottom + 1408 x 32:

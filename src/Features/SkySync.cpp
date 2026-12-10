@@ -175,7 +175,7 @@ void SkySync::RestoreDefaultSettings()
 
 void SkySync::PublishDisabledWorldspaces()
 {
-	GameThread::Post("Sky Sync's disabled worldspaces", [this, list = settings.DisabledWorldspaces]() mutable {
+	GameThread::Write(GameWrite::kSkySyncWorldspaces, [this, list = settings.DisabledWorldspaces]() mutable {
 		gameDisabledWorldspaces = std::move(list);
 		UpdateWorldspaceDisabled();
 	});

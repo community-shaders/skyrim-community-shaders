@@ -4090,3 +4090,14 @@ pushes until the user is back.
      about 0.9% brighter in red and green and 2.2% in blue. The input, depth of field and kMAIN copies follow the format (a
      copy when it matches, a draw otherwise). Check: `e11-sky` kMAIN sky within 0.5 of D3D11 in native-vulkan, native-d3d12
      and guest; final sky R/B 0.509-0.515 against 0.510. Effects11 with HDR Display not run.
+
+512. **CS writes engine and game state only through `GameThread::Write`** (lead presentwrites, `fix/present-writes`,
+     [present-writes.md](present-writes.md); the user asked for one standard path that is easy to use right and hard to use
+     wrong, not a patch per caller). Every write is a catalogued `GameWrite` in `Utils/GameWrites.h` with a declared timing
+     (`kMainTick` or `kNowOrMainTick`); `Post` and `Run` are private, so an uncatalogued write does not compile. The
+     DrawFrame and Present hooks open `BesideJobsScope`, so every write from Main::Update's render half queues to the main
+     tick at the end of the same update. Engine setters call `ExpectWritable` (fatal in test runs, counted as
+     `unsafe_engine_writes`), and `tools/check-game-writes.py` (CI: `pr-game-writes.yaml`) flags direct engine mutators
+     outside a write task or a marked setter. All 43 call sites are migrated. Check: quick in guest, native-vulkan and
+     d3d11, clouds-lightning, menu-ui, window-resize, and a 600-frame Present-hook weather-lock probe, all with no unsafe
+     writes. Native-d3d12 not run. Landscape Seams Fix's land release at Present stays logged.

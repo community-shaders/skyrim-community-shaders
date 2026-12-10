@@ -329,12 +329,12 @@ bool Widget::BeginWidgetWindow(bool showApply, bool showSaveLoadRevert, bool sho
 
 void Widget::RequestApply()
 {
-	GameThread::Run("CS Editor: apply a widget to its form", [this] { ApplyChanges(); });
+	GameThread::Write(GameWrite::kEditorApplyWidget, [this] { ApplyChanges(); });
 }
 
 void Widget::ForceWeatherReinit(RE::TESWeather* weather)
 {
-	GameThread::Run("CS Editor: reinitialise a weather", [weather] {
+	GameThread::Write(GameWrite::kEditorReinitWeather, [weather] {
 		auto* sky = CS_ENGINE_READ(Sky, Other, globals::game::sky);
 		if (weather && sky && sky->currentWeather == weather) {
 			Util::ForceWeather(sky, weather, true);
@@ -349,7 +349,7 @@ void Widget::ForceWeatherReinit(RE::TESWeather* weather)
 
 void Widget::ForceCurrentWeatherReinit()
 {
-	GameThread::Run("CS Editor: reinitialise the current weather", [] {
+	GameThread::Write(GameWrite::kEditorReinitCurrentWeather, [] {
 		if (auto* sky = CS_ENGINE_READ(Sky, Other, globals::game::sky))
 			ForceWeatherReinit(sky->currentWeather);
 	});

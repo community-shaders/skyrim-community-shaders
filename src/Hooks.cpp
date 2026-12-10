@@ -542,6 +542,8 @@ struct IDXGISwapChain_Present
 {
 	static HRESULT WINAPI thunk(IDXGISwapChain* This, UINT SyncInterval, UINT Flags)
 	{
+		// A Present on the main thread is in Main::Update's render half, with the frame's jobs beside it: game writes post.
+		const GameThread::BesideJobsScope besideJobs;
 		const HRESULT retval = RenderFrameEnd(This, SyncInterval, Flags);
 		// The game side of the Present point: the test runner's milestones and steps read and queue game work. A routed update runs it at
 		// its publish, so a routed render's Present has none.
