@@ -1,0 +1,97 @@
+# Particle expansion cost (plans/particle-camera.md): particle-camera's Dragonsreach view with 300 heavy fires
+# (FXfireWithEmbersHeavy) and 100 heavy smoke volumes (BFXSmokeBurningVolHeavy) placed at the player, then a steady look turn
+# for about 20 s, so the camera changes every render and every particle block is expanded. The periodic report (dclf.stats)
+# gives the frame values' sampling and sending times and, natively, the per-render expansion's. A timing run. Compose it:
+# native-vulkan+particle-load --set dclf.stats=true.
+extends = ["base"]
+
+[run]
+timing = true
+timeout_s = 420
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 60
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y 1300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z 200"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "console"
+arg = "player.placeatme 00033DA4 300"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.placeatme 000D61CB 100"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "shot"
+arg = "torches"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "look"
+arg = "20"
+
+[[steps]]
+at = "previous"
+frames = 1200
+do = "look"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 300
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["torches"]
