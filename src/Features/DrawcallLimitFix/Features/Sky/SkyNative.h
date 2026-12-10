@@ -65,7 +65,7 @@ namespace DCLF::Features::Sky::Native
 	/** @brief Render thread, native: the sun the frame's ticket took, if it is a_geometry, else null. */
 	const PassObject* TicketSunPass(const Snapshot::EngineRef& a_geometry);
 
-	/** @brief One pass's draw: built, left out while its program builds (logged once), or not computable (a_why). */
+	/** @brief One pass's draw: built, left out while its program builds or a texture streams in (a_why), or not computable (a_why). */
 	enum class PassResult : std::uint8_t
 	{
 		Drawn,
@@ -75,7 +75,7 @@ namespace DCLF::Features::Sky::Native
 
 	/**
 	 * @brief Render thread, at the sky batch's call, before it. Computes the draws of every pass the accumulator registered for the
-	 * sky techniques, in the engine's order. A draw whose program still builds is left out. False, with a_why, when a pass cannot be
+	 * sky techniques, in the engine's order. A draw whose program still builds or whose texture still streams in is left out. False, with a_why, when a pass cannot be
 	 * computed (the engine then draws the batch).
 	 */
 	bool BuildBatch(RE::BSShaderAccumulator* a_accumulator, const BatchInputs& a_inputs, std::vector<Draw>& a_draws, Family::Owners& a_owners,
