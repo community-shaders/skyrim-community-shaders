@@ -85,6 +85,9 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Guest stopped on Cloud Shadows at Riverwood in SkyrimOvercastWar (fatal tap error, `ORGCloudShadows.cpp:703`): a sky
+    draw whose texture was still streaming in failed its batch, so a reflection face's cloud layer went to the engine's D3D11
+    draw. Such a draw is now left out until the texture is in; decision TBD (`plans/guest-cloudshadow.md`).
 -   Guest stopped at frame 167 with "ISSimpleColor ... in a menu's 3D scene has no CS pass" when the startup data load
     outlasted the intro movie: `Util::SetTemporal` reached the TAA flag through a global set at kDataLoaded, so the startup
     loading screen's model drew with TAA on. It now reads the engine's ImageSpaceManager, and an explicit Render's native
@@ -421,10 +424,6 @@ chased unless one recurs with a DCLF or CS frame on the stack:
 -   **Guest crash in the Sky update under Improved Camera** (run `fc2-gv3b`, once, 5 frames after world-ready).
     ImprovedCameraSE's SkyUpdate -> CS SkySync -> AE 26229/26236 -> `NiLookAtInterpolator` with a null target. Not
     chased. **Next:** check whether SkySync's call into the sky update can run before the look-at target exists.
--   **Guest stops on Cloud Shadows at Riverwood in SkyrimOvercastWar** (`ORGCloudShadows.cpp:703`, reproduce with
-    `guest+tree-sway`). Fatal tap error: "Cloud Shadows (cs.cloud-shadows) drew a cloud layer's occlusion on D3D11". Seen
-    on the base build by lead treesway, who ran guest with `features.CloudShadows=false`. **Next:** find why that weather's
-    cloud layer reaches the D3D11 occlusion path in guest.
 
 ## Parity checks and tooling
 
