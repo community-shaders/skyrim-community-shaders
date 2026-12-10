@@ -268,7 +268,7 @@
     "cs_editor.enable_inherit_tooltip": "在天气控件中显示从父级继承选项",
     "cs_editor.enabled_badge": "[已启用]",
     "cs_editor.error_loading_reset": "加载 {} 出错 - 重置为原版",
-    "cs_editor.exit_free_camera": "退出自由相机",
+    "cs_editor.exit_free_camera": "恢复自由相机（按 {key} 退出）",
     "cs_editor.exit_play_mode": "退出游玩模式",
     "cs_editor.export_preset": "导出预设...",
     "cs_editor.export_preset_empty_tooltip": "暂无可导出的内容：请先编辑场景设置、保存表单修改，或加载后期处理功能或 Effects 11 预设。",
