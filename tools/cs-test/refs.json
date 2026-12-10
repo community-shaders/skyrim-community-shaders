@@ -714,16 +714,16 @@
     "accepted": "2026-11-30"
   },
   "native-vulkan+rain/rain": {
-    "sha256": "30c77662e2568849189b40f225aa1b316ca352f63a65ed72e1aa1cbf836ad20e",
+    "sha256": "a3f2c9768cb7c52432008b132e8519870d792cec9a59cf2fbaa0125637af5092",
     "size": "1920x1080",
-    "run": "1201-042755-coldstart-native-vulkan-rain-acc",
-    "accepted": "2026-12-01"
+    "run": "1210-172405-precip-native-vulkan-rain-pr-rain-acc",
+    "accepted": "2026-12-10"
   },
   "native-vulkan+rain/rain-later": {
-    "sha256": "99ee7701fd4e0323a90fad9bd53e2e42df09b7ab785a0474612b1374f2f9e0b7",
+    "sha256": "918ba3780900df835270f0ab151da4320c703baa293717635b7c673dd5ee4086",
     "size": "1920x1080",
-    "run": "1201-042755-coldstart-native-vulkan-rain-acc",
-    "accepted": "2026-12-01"
+    "run": "1210-172405-precip-native-vulkan-rain-pr-rain-acc",
+    "accepted": "2026-12-10"
   },
   "native-vulkan+save-screenshot/loaded": {
     "sha256": "46f97c6370fc0accbc40bc1d306b5e69f3e65f10260a885978fc3eb05624d841",
