@@ -18,37 +18,9 @@
 
 namespace Util
 {
-	namespace
-	{
-		std::mutex multithreadScopeMutex;
-		int multithreadScopeHolders = 0;
-		BOOL multithreadScopePriorProtection = FALSE;
-	}
-
-	MultithreadScope::MultithreadScope(ID3D11DeviceContext* context)
-	{
-		if (!context || FAILED(context->QueryInterface(multithread.put()))) {
-			multithread = nullptr;
-			return;
-		}
-		{
-			std::lock_guard lock(multithreadScopeMutex);
-			const BOOL prior = multithread->SetMultithreadProtected(TRUE);
-			if (multithreadScopeHolders++ == 0)
-				multithreadScopePriorProtection = prior;
-		}
-		multithread->Enter();
-	}
-
-	MultithreadScope::~MultithreadScope()
-	{
-		if (!multithread)
-			return;
-		multithread->Leave();
-		std::lock_guard lock(multithreadScopeMutex);
-		if (--multithreadScopeHolders == 0)
-			multithread->SetMultithreadProtected(multithreadScopePriorProtection);
-	}
+	static_assert(MipChainLength(8, 8, 5) == 4);
+	static_assert(MipChainLength(1920, 1080, 5) == 5);
+	static_assert(MipChainLength(0, 0, 5) == 1);
 
 	ID3D11ShaderResourceView* GetCurrentSceneDepthSRV(bool prefer16bit)
 	{
@@ -646,8 +618,11 @@ namespace Util
 		namespace fs = std::filesystem;
 
 		DirectX::ScratchImage cpuImage;
-		if (const auto hr = CaptureTexture(device, context, tex, cpuImage); FAILED(hr))
-			return hr;
+		{
+			const RendererLock lock(*globals::game::renderer);
+			if (const auto hr = CaptureTexture(device, context, tex, cpuImage); FAILED(hr))
+				return hr;
+		}
 
 		const auto parent = path.parent_path();
 		std::error_code ec;

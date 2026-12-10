@@ -205,7 +205,7 @@ try {
 		const auto dest = packRoot / relativeDest;
 		// Re-exporting the active pack finds its own files as sources.
 		if (std::filesystem::equivalent(source, dest, ec))
-			return relativeDest.generic_string();
+			return Util::PathHelpers::ToGenericUtf8(relativeDest);
 		std::filesystem::create_directories(dest.parent_path(), ec);
 		std::filesystem::copy_file(source, dest, std::filesystem::copy_options::overwrite_existing, ec);
 		if (ec) {
@@ -213,7 +213,7 @@ try {
 				safeModName, Util::PathHelpers::ToUtf8(source), Util::PathHelpers::ToUtf8(dest), ec.message());
 			return std::nullopt;
 		}
-		return relativeDest.generic_string();
+		return Util::PathHelpers::ToGenericUtf8(relativeDest);
 	};
 
 	// Scene values naming a file ship that file inside the pack; baked entries point at the copy.
@@ -265,10 +265,11 @@ try {
 			auto [it, inserted] = packedFileBySource.try_emplace(*source);
 			if (inserted) {
 				auto dest = std::filesystem::path(kPackFileDir) / source->filename();
-				for (int suffix = 2; usedFileDests.contains(Util::FixFilePath(dest.generic_string())); ++suffix)
+				for (int suffix = 2; usedFileDests.contains(Util::FixFilePath(Util::PathHelpers::ToGenericUtf8(dest))); ++suffix)
 					dest = std::filesystem::path(kPackFileDir) /
-					       std::format("{}_{}{}", source->stem().string(), suffix, source->extension().string());
-				usedFileDests.insert(Util::FixFilePath(dest.generic_string()));
+					       Util::PathHelpers::FromUtf8(std::format("{}_{}{}", Util::PathHelpers::ToUtf8(source->stem()),
+							   suffix, Util::PathHelpers::ToUtf8(source->extension())));
+				usedFileDests.insert(Util::FixFilePath(Util::PathHelpers::ToGenericUtf8(dest)));
 				it->second = copyPackFile(*source, dest);
 				fileCopyFailed |= !it->second;
 			}
@@ -286,9 +287,9 @@ try {
 				return;
 			std::error_code sourceError, rootError;
 			const auto relative = std::filesystem::absolute(*source, sourceError).lexically_relative(std::filesystem::absolute(targetRoot, rootError));
-			if (sourceError || rootError || relative.empty() || relative.generic_string().starts_with(".."))
+			const auto relativeString = Util::PathHelpers::ToGenericUtf8(relative);
+			if (sourceError || rootError || relative.empty() || relativeString.starts_with(".."))
 				return;
-			const auto relativeString = relative.generic_string();
 			usedFileDests.insert(Util::FixFilePath(relativeString));
 			packedFileBySource.try_emplace(*source, relativeString);
 		};
@@ -369,7 +370,7 @@ try {
 
 		for (const auto& [key, file] : files) {
 			const auto& [directory, featureShortName] = key;
-			const auto path = directory / std::format("{}_{}.json", safeModName, featureShortName);
+			const auto path = directory / Util::PathHelpers::FromUtf8(std::format("{}_{}.json", safeModName, featureShortName));
 			if (!WriteGroupedOverwriteFile(file.allowedRoot, path, featureShortName, file.typeDescription, file.entries,
 					file.extraMetadata)) {
 				logger::error("[SceneSettings] Preset '{}' failed to write '{}'", safeModName, Util::PathHelpers::ToUtf8(path));

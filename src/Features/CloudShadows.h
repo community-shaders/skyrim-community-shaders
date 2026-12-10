@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CloudCaptureWindow.h"
 #include "Utils/Game.h"
 
 struct CloudShadows : Feature
@@ -67,17 +68,17 @@ public:
 	static constexpr uint32_t kCaptureFacesPerFrame = 2;
 	static constexpr uint32_t kCaptureFramesPerCube = 6 / kCaptureFacesPerFrame;
 
-	static constexpr uint32_t kNeverCaptured = UINT32_MAX;
-	/** @brief Frame of the last capture; the occlusion is bound only while it is at most one cube old. */
-	uint32_t lastCaptureFrame = kNeverCaptured;
-	/** @brief Frame the capture resumed after a gap; the occlusion is bound again once a full cube has been redrawn since. */
-	uint32_t captureResumeFrame = kNeverCaptured;
+	/** @brief The occlusion is bound at t25 only while this reports it current. */
+	CloudCaptureWindow captureWindow{ .framesPerCube = kCaptureFramesPerCube };
 	/** @brief Set when a face of the layer chain was written since the occlusion was last copied for binding. */
 	bool occlusionChanged = true;
 
 private:
 	Util::FrameChecker frameChecker;
 	Util::FrameChecker frame_checker[6];
+
+	/** @brief Binds the occlusion copy at t25 for pixel and compute shaders, or null when it is not current. */
+	void BindOcclusion();
 
 public:
 	/** @brief Creates cubemap textures, SRVs, RTVs, and blend state for cloud shadow rendering. */
@@ -105,7 +106,7 @@ public:
 	int FindCloudLayer(RE::BSRenderPass* Pass);
 	void ModifySky(RE::BSRenderPass* Pass);
 
-	/** @brief Copies the cloud occlusion cubemap and binds it as a shader resource for the reflections prepass. */
+	/** @brief Copies the cloud occlusion cubemap and binds it for the reflections prepass while a capture is current. */
 	virtual void ReflectionsPrepass() override;
 	/** @brief Completes the captured faces and binds the cloud occlusion for this frame's draws while a capture is current. */
 	virtual void EarlyPrepass() override;

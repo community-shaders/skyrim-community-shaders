@@ -1,23 +1,23 @@
 #include "Features/GrassOptimizations.h"
 #include "Profiler.h"
 
-void GrassOptimizations::CullGrass(const RE::NiCamera* camera)
+void GrassOptimizations::CullGrass(const RE::NiCamera* camera, const CullView& view)
 {
 	auto* ctx = globals::d3d::context;
 
+	// Place the frustum at the view's eye position so the CPU frustum matches the GPU view-projection.
+	const RE::NiPoint3& eyePosition = view.eyePosition;
+	RE::NiTransform cullTransform = camera->world;
+	cullTransform.translate = eyePosition;
+
 	RE::NiFrustumPlanes frustum{};
 	constexpr float frustumEdgePadding = 128.0f;
-	Util::ComputeFrustumPlanes(frustum, camera->GetRuntimeData2().viewFrustum, camera->world, frustumEdgePadding);
+	Util::ComputeFrustumPlanes(frustum, camera->GetRuntimeData2().viewFrustum, cullTransform, frustumEdgePadding);
 
-	const RE::NiPoint3 cameraTranslation = camera->world.translate;
-	const __m128 cameraPosition = _mm_setr_ps(cameraTranslation.x, cameraTranslation.y, cameraTranslation.z, 0.0f);
+	const __m128 cameraPosition = _mm_setr_ps(eyePosition.x, eyePosition.y, eyePosition.z, 0.0f);
 
 	FrustumSoA frustumSoA;
 	BuildFrustumSoA(frustumSoA, frustum);
-
-	const auto& frameBuffer = globals::game::frameBufferCached;
-	const auto& mainCameraViewProj = frameBuffer.GetCameraViewProj();
-	const auto& mainCameraPos = frameBuffer.GetCameraPosAdjust();
 
 	CullParamsCB params{};
 
@@ -28,10 +28,10 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera)
 		params.frustumPlanes[i][3] = frustum.cullingPlanes[i].constant;
 	}
 
-	std::memcpy(params.cameraViewProj, &mainCameraViewProj, sizeof(params.cameraViewProj));
-	params.cameraPos[0] = mainCameraPos.x;
-	params.cameraPos[1] = mainCameraPos.y;
-	params.cameraPos[2] = mainCameraPos.z;
+	std::memcpy(params.cameraViewProj, &view.viewProj, sizeof(params.cameraViewProj));
+	params.cameraPos[0] = eyePosition.x;
+	params.cameraPos[1] = eyePosition.y;
+	params.cameraPos[2] = eyePosition.z;
 
 	params.minPixelSize = settings.MinPixelSize;
 	params.fullDetailPixelSize = settings.FullDetailPixelSize;
@@ -46,7 +46,7 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera)
 
 	const auto& rotate = camera->world.rotate;
 	cullForward = { rotate.entry[0][0], rotate.entry[1][0], rotate.entry[2][0] };
-	cullForwardDotEye = cullForward.Dot(cameraTranslation);
+	cullForwardDotEye = cullForward.Dot(eyePosition);
 	cullPixelsPerRadius = !viewFrustum.bOrtho && settings.MinPixelSize > 0.0f ? params.projScale / settings.MinPixelSize : 0.0f;
 	params.edgeFadeStart = std::clamp(settings.EdgeFadeStart, 0.0f, 1.0f);
 
@@ -184,10 +184,10 @@ bool GrassOptimizations::DispatchCull(ID3D11DeviceContext* ctx)
 	return true;
 }
 
-bool GrassOptimizations::IsMainCameraPerFrame(const RE::NiPoint3& mainCameraPos)
+bool GrassOptimizations::IsMainCameraPerFrame(const RE::NiPoint3& eyePosition)
 {
 	const auto& posAdjust = globals::game::frameBufferCached.GetCameraPosAdjust();
-	const RE::NiPoint3 eyeOffset{ posAdjust.x - mainCameraPos.x, posAdjust.y - mainCameraPos.y, posAdjust.z - mainCameraPos.z };
+	const RE::NiPoint3 eyeOffset{ posAdjust.x - eyePosition.x, posAdjust.y - eyePosition.y, posAdjust.z - eyePosition.z };
 
 	return eyeOffset.SqrLength() < 64.0f * 64.0f;
 }

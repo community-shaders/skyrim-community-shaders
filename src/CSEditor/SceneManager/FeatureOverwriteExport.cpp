@@ -289,7 +289,7 @@ namespace
 													T(TKEY("export.file_existing_tooltip"), "Export updates the ticked settings. Other settings and metadata in the file are kept.") };
 		// A pack file is <presets>/<pack>/Baseline/<feature>.json.
 		const auto root = entry.destination.parent_path().parent_path().parent_path();
-		const auto shown = entry.destination.lexically_relative(root.parent_path()).generic_string();
+		const auto shown = Util::PathHelpers::ToGenericUtf8(entry.destination.lexically_relative(root.parent_path()));
 		const float badgeWidth = Util::MeasureBadgeWidth(label) + ImGui::GetStyle().ItemSpacing.x;
 		BrowserUI::MetaText(shown.c_str(), std::max(1.0f, ImGui::GetContentRegionAvail().x - badgeWidth));
 		BrowserUI::InlineBadge(label, tint);

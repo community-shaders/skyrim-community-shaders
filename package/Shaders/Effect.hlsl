@@ -486,15 +486,17 @@ cbuffer PerGeometry : register(b2)
 
 #	include "Common/ShadowSampling.hlsli"
 
+/** @brief Share of an authored, unlit colour kept under the given light: all of it from unit luminance up, proportionally less below. */
+float GetAuthoredColorScale(float3 light)
+{
+	return saturate(Color::RGBToLuminance(light));
+}
+
 #	if defined(LIGHTING)
 float3 GetLightingColor(float3 msPosition, float3 worldPosition, float2 screenPosition, inout float shadowVariance)
 {
-	float3 color = DLightColor.xyz * Color::EffectLightingScale;
 	const float3 sceneAmbientColor = ShadowSampling::GetAmbientLighting(worldPosition);
 	bool suppressExternalEmittance = SharedData::InInterior && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::SuppressExternalEmittance);
-	if (suppressExternalEmittance) {
-		color = sceneAmbientColor + ShadowSampling::GetDirectionalLighting();
-	}
 
 #		if defined(SKYLIGHTING)
 	float skylightingDiffuse = 1.0;
@@ -506,9 +508,10 @@ float3 GetLightingColor(float3 msPosition, float3 worldPosition, float2 screenPo
 	}
 #		endif
 
-	float3 dirColor;
-	float3 ambientColor;
-	ShadowSampling::ExtractLightingWithAmbient(color, sceneAmbientColor, dirColor, ambientColor);
+	// Scene lighting, not the engine's DLightColor, so features that change the sun or ambient (IBL, Physical Sky) reach effects
+	const float sceneLightingScale = suppressExternalEmittance ? 1.0 : Color::EffectLightingScale;
+	float3 dirColor = ShadowSampling::GetDirectionalLighting() * sceneLightingScale;
+	float3 ambientColor = sceneAmbientColor * sceneLightingScale;
 
 #		if defined(EFFECTS11)
 	if (SharedData::enbSettings.Enable) {
@@ -540,8 +543,10 @@ float3 GetLightingColor(float3 msPosition, float3 worldPosition, float2 screenPo
 #		endif
 
 #		if defined(PHYSICAL_SKY)
-	if (SharedData::physSkyData.enabled)
+	if (SharedData::physSkyData.enabled) {
 		dirColor *= PhysSky::SampleDirLightTr(SampDepthSampler);
+		dirColor *= PhysSky::GetDirlightTransmittance(worldPosition + FrameBuffer::CameraPosAdjust.xyz, SampDepthSampler, true);
+	}
 #		endif
 
 #		if defined(SKYLIGHTING)
@@ -553,7 +558,7 @@ float3 GetLightingColor(float3 msPosition, float3 worldPosition, float2 screenPo
 	}
 #		endif
 
-	color = dirColor + ambientColor;
+	float3 color = dirColor + ambientColor;
 
 #		if defined(LIGHT_LIMIT_FIX)
 	if (!(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld))
@@ -614,8 +619,8 @@ float GetViewRayShadow(float3 worldPosition, float2 screenPosition, float depth)
 	return shadow;
 }
 
-/** @brief Takes the shadowed share of the sun out of a lit colour; unshadowed, the colour is unchanged. */
-float3 GetLightingShadow(float3 color, float3 worldPosition, float2 screenPosition, float depth, inout float shadowVariance)
+/** @brief Scene light with the view-ray shadowed share of the directional light removed; unshadowed, it equals sceneLight. */
+float3 GetShadowedSceneLight(float3 sceneLight, float3 worldPosition, float2 screenPosition, float depth, inout float shadowVariance)
 {
 	float shadow = GetViewRayShadow(worldPosition, screenPosition, depth);
 
@@ -633,9 +638,7 @@ float3 GetLightingShadow(float3 color, float3 worldPosition, float2 screenPositi
 		sunlightTransmission *= PhysSky::SampleDirLightTr(SampDepthSampler);
 #		endif
 
-	float3 dirLight = ShadowSampling::GetDirectionalLighting();
-	float3 sceneLight = ShadowSampling::GetSceneLightingColor(worldPosition);
-	return color * (1.0 - saturate(dirLight * (1.0 - sunlightTransmission) / max(sceneLight, EPSILON_DIVISION)));
+	return max(sceneLight - ShadowSampling::GetDirectionalLighting() * (1.0 - sunlightTransmission), 0.0);
 }
 #	endif
 
@@ -689,6 +692,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float lightingInfluence = LightingInfluence.x;
 	float3 propertyColor = PropertyColor.xyz;
+	float unlitScale = 1.0;
 	float shadowVariance = 1.0;
 
 	bool isFire = false;
@@ -891,6 +895,7 @@ PS_OUTPUT main(PS_INPUT input)
 	}
 
 #		endif
+	unlitScale = GetAuthoredColorScale(propertyColor);
 #	elif defined(MEMBRANE)
 	propertyColor *= 0;
 	lightingInfluence = 0;
@@ -902,7 +907,7 @@ PS_OUTPUT main(PS_INPUT input)
 		propertyColor *= Color::ParticleEffectMult();
 #	endif
 
-	float3 lightColor = lerp(baseColor.xyz, propertyColor * baseColor.xyz, lightingInfluence);
+	float3 lightColor = lerp(baseColor.xyz * unlitScale, propertyColor * baseColor.xyz, lightingInfluence);
 
 #	if defined(ENABLE_LL) && !defined(DEFERRED) && !defined(MEMBRANE) && !defined(BLOOD) && !defined(MULTBLEND) && !defined(MULTBLEND_DECAL)
 	if ((Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::SourceAlphaBlend) &&
@@ -919,18 +924,16 @@ PS_OUTPUT main(PS_INPUT input)
 	applyViewRayShadow = applyViewRayShadow && !isEnbVolumetricFog;
 #		endif
 	if (applyViewRayShadow) {
-		// One call site: each GetLightingShadow inlines the whole view-ray shadow loop.
-		float3 unshadowedColor = lightColor;
+		// One call site: each GetShadowedSceneLight inlines the whole view-ray shadow loop.
+		const float3 sceneLight = ShadowSampling::GetSceneLightingColor(input.WorldPosition.xyz);
+		const float3 shadowedLight = GetShadowedSceneLight(sceneLight, input.WorldPosition.xyz, input.Position.xy, depth, shadowVariance);
 #		if defined(PHYSICAL_SKY)
-		const bool lightSkyStatics = SharedData::physSkyData.enabled && SharedData::physSkyData.lightSkyStatics;
-		if (lightSkyStatics)
-			unshadowedColor = ShadowSampling::GetSceneLightingColor(input.WorldPosition.xyz);
+		if (SharedData::physSkyData.enabled && SharedData::physSkyData.lightSkyStatics)
+			lightColor = baseColor.xyz * shadowedLight * SharedData::physSkyData.skyStaticsBrightness / Math::PI;
+		else
 #		endif
-		lightColor = GetLightingShadow(unshadowedColor, input.WorldPosition.xyz, input.Position.xy, depth, shadowVariance);
-#		if defined(PHYSICAL_SKY)
-		if (lightSkyStatics)
-			lightColor = baseColor.xyz * lightColor * SharedData::physSkyData.skyStaticsBrightness / Math::PI;
-#		endif
+			// Authored colours keep their hue: a per-channel ratio would tint them opposite a coloured light
+			lightColor *= Color::RGBToLuminance(shadowedLight) / max(Color::RGBToLuminance(sceneLight), EPSILON_DIVISION) * GetAuthoredColorScale(sceneLight);
 	}
 #	endif
 

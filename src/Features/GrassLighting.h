@@ -48,6 +48,13 @@ public:
 
 	Settings settings;
 
+	/** @brief Returns the canopy height with a negative sign to skip root occlusion. */
+	static float GetCanopyHeight(float centerZ, float radius)
+	{
+		// Near the ground, a wide sphere gives no reliable indication of canopy height.
+		return centerZ > 1.0f ? 2.0f * centerZ : -std::max(centerZ + radius, 1.0f);
+	}
+
 	/** @brief Draws the ImGui settings UI for grass specular, SSS, and lighting options. */
 	virtual void DrawSettings() override;
 

@@ -169,6 +169,12 @@ jobs:
                     return 1
                   }
 
+                  # semantic-release version-bump commits from dev never belong on a hotfix line.
+                  RELEASE_SUBJECT_RE='^chore\(release\):'
+                  is_release_commit() {
+                    [[ "$(git log -1 --format=%s "$1")" =~ ${RELEASE_SUBJECT_RE} ]]
+                  }
+
                   : > /tmp/skipped.md
                   SKIPPED_BREAKING=0
 
@@ -176,7 +182,9 @@ jobs:
                     mapfile -t RAW < <(echo "${EXPLICIT_COMMITS}" | tr ',' ' ' | xargs -n1)
                     CANDIDATES=()
                     for sha in "${RAW[@]}"; do
-                      if is_breaking "${sha}"; then
+                      if is_release_commit "${sha}"; then
+                        echo "::notice::Skipping release commit ${sha:0:9}"
+                      elif is_breaking "${sha}"; then
                         SKIPPED_BREAKING=$((SKIPPED_BREAKING+1))
                         echo "- \`${sha:0:9}\` $(git log -1 --format=%s ${sha} 2>/dev/null) — breaking change" >> /tmp/skipped.md
                       else
@@ -198,6 +206,7 @@ jobs:
                     for sha in "${UNMERGED[@]}"; do
                       SUBJECT=$(git log -1 --format=%s "${sha}")
                       [[ "${SUBJECT}" =~ ${TYPE_RE} ]] || continue
+                      is_release_commit "${sha}" && continue
                       if is_breaking "${sha}"; then
                         SKIPPED_BREAKING=$((SKIPPED_BREAKING+1))
                         echo "- \`${sha:0:9}\` ${SUBJECT} — breaking change" >> /tmp/skipped.md

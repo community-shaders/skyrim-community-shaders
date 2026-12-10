@@ -274,7 +274,7 @@ namespace
 			if (Action("##HomeDisablePreset", Icons::TI(ICON_TI_CIRCLE_X), T("menu.presets.disable", "Disable Preset"), false))
 				catalog.DisableActivePack();
 			Util::AddTooltip(T("menu.presets.disable_tooltip",
-				"Turns this preset off. Scene settings and form edits fall back to your own, and an Effects 11 preset switches to Vanilla."));
+				"Turns this preset off. Scene settings and form edits fall back to your own, its Baseline settings are removed, and an Effects 11 preset switches to Vanilla."));
 		}
 	}
 

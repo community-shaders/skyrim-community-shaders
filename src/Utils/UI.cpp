@@ -208,6 +208,50 @@ namespace Util
 		ImGui::PopStyleColor();
 	}
 
+	bool IsWorldspaceListed(std::span<const std::string> a_list, const RE::TESWorldSpace* a_worldspace)
+	{
+		const char* editorID = a_worldspace ? a_worldspace->GetFormEditorID() : nullptr;
+		return editorID && std::ranges::any_of(a_list, [editorID](const std::string& listed) { return !_stricmp(listed.c_str(), editorID); });
+	}
+
+	bool WorldspaceListEditor(std::vector<std::string>& a_list)
+	{
+		std::optional<size_t> removed;
+		if (ImGui::BeginTable("##WorldspaceList", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
+			ImGui::TableSetupColumn(T("ui.worldspace_list.editor_id", "Worldspace Editor ID"), ImGuiTableColumnFlags_WidthStretch);
+			ImGui::TableSetupColumn("##Remove", ImGuiTableColumnFlags_WidthFixed);
+			ImGui::TableHeadersRow();
+			for (size_t i = 0; i < a_list.size(); ++i) {
+				// By index, since a hand-edited list may hold duplicates
+				ImGui::PushID(static_cast<int>(i));
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(a_list[i].c_str());
+				ImGui::TableNextColumn();
+				if (ImGui::SmallButton("X"))
+					removed = i;
+				AddTooltip(T("ui.worldspace_list.remove_tooltip", "Remove from the list"));
+				ImGui::PopID();
+			}
+			ImGui::EndTable();
+		}
+		if (removed) {
+			a_list.erase(a_list.begin() + *removed);
+			return true;
+		}
+
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto worldspace = player ? player->GetWorldspace() : nullptr;
+		const std::string editorID = worldspace && worldspace->GetFormEditorID() ? worldspace->GetFormEditorID() : "";
+		auto addGuard = DisableGuard(editorID.empty() || IsWorldspaceListed(a_list, worldspace));
+		const auto addLabel = I18n::GetSingleton()->Format("ui.worldspace_list.add_current", { { "name", editorID.empty() ? std::string("-") : editorID } }, "Add Current Worldspace ({name})");
+		if (Button(addLabel.c_str())) {
+			a_list.push_back(editorID);
+			return true;
+		}
+		return false;
+	}
+
 	void SeparatorTextWithFont(const char* a_text, Menu::FontRole a_role)
 	{
 		MenuFonts::FontRoleGuard guard(a_role);

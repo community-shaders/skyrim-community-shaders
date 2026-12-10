@@ -93,7 +93,7 @@ namespace
 	{
 		std::string listed;
 		for (size_t index = 0; index < files.size() && index < kMaxListedFiles; ++index)
-			listed += std::format("\n  {}", files[index].filename().string());
+			listed += std::format("\n  {}", Util::PathHelpers::ToUtf8(files[index].filename()));
 		if (files.size() > kMaxListedFiles) {
 			auto remaining = files.size() - kMaxListedFiles;
 			listed += std::vformat(

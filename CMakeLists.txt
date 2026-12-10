@@ -1224,6 +1224,12 @@ if(ZIP_TO_DIST)
             ${CMAKE_COMMAND} -E copy ${ROOT_LICENSE_FILES}
             "${ZIP_DIR}/${LICENSES_DESTINATION}/"
         COMMAND
+            ${CMAKE_COMMAND} -E make_directory
+            "${ZIP_DIR}/${CS_ICON_FONT_DST_REL}"
+        COMMAND
+            ${CMAKE_COMMAND} -E copy ${CS_ICON_FONT_FILES}
+            "${ZIP_DIR}/${CS_ICON_FONT_DST_REL}/"
+        COMMAND
             ${CMAKE_COMMAND} -E copy $<TARGET_FILE:${PROJECT_NAME}>
             "${ZIP_DIR}/SKSE/Plugins/"
         COMMAND
@@ -1355,7 +1361,7 @@ set(CORE_PACKAGE "${DIST_PATH}/${PROJECT_NAME}-${UTC_NOW}.zip")
 file(GLOB_RECURSE CORE_SOURCES "${CMAKE_SOURCE_DIR}/package/*")
 # Add SKSE plugin dll as dependency (use target-file generator expression so CMake
 # knows the actual output path of the target at build time)
-list(APPEND CORE_SOURCES "$<TARGET_FILE:${PROJECT_NAME}>")
+list(APPEND CORE_SOURCES "$<TARGET_FILE:${PROJECT_NAME}>" ${CS_ICON_FONT_FILES})
 
 set(CORE_FEATURE_PATHS "${CMAKE_SOURCE_DIR}/package/")
 
@@ -1378,6 +1384,12 @@ add_custom_command(
         --prefix ${FEATURE_PATH} --component SKSE
     COMMAND
         ${CMAKE_COMMAND} -E copy_directory ${CORE_FEATURE_PATHS} ${FEATURE_PATH}
+    COMMAND
+        ${CMAKE_COMMAND} -E make_directory
+        "${FEATURE_PATH}/${CS_ICON_FONT_DST_REL}"
+    COMMAND
+        ${CMAKE_COMMAND} -E copy ${CS_ICON_FONT_FILES}
+        "${FEATURE_PATH}/${CS_ICON_FONT_DST_REL}/"
     COMMAND ${CMAKE_COMMAND} -E rm -f -- ${FEATURE_PATH}/Core
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${FEATURE_PATH}/Shaders/Tests"
     COMMAND ${CMAKE_COMMAND} -E tar cfv ${CORE_PACKAGE} --format=zip -- .

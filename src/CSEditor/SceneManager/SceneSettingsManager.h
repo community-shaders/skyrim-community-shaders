@@ -664,6 +664,12 @@ public:
 		CopyRejection rejection = CopyRejection::None;
 		bool compatible = false;
 		bool conflicts = false;
+		/// A source tombstone: lands as one, suppressing the destination's mod value.
+		bool deleted = false;
+		/// A disabled source entry: only offered over an enabled destination entry, which it disables.
+		bool paused = false;
+		/// The source leaves this destination user entry's address unset, so an overwrite removes it.
+		bool removes = false;
 	};
 
 	/// Aggregate result of one transactional copy.
@@ -1028,7 +1034,7 @@ private:
 	static const LocationSceneConfig kEmptyLocationConfig;
 	json unresolvedLocationUserSettings = json::object();
 	bool locationDataLoaded = false;
-	bool gameDataReady = false;
+	std::atomic<bool> gameDataReady = false;  // Set on the SKSE thread, read by the render thread
 
 	using SettingAddress = SettingIdentity;
 	/** @brief One value pushed into a feature through its catalog-backed settings document. */
