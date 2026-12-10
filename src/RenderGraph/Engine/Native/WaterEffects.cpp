@@ -153,7 +153,9 @@ namespace RenderGraph::Engine::Native::WaterEffects
 						.scale = a_camera->local.scale,
 						.frustum = data.viewFrustum,
 						.plain = !a_silhouettes && !a_noSky,
-						.lodRoots = DCLF::Features::Reflection::ReflectionFaces::UpdateLodRoots() };
+						.noSky = !a_silhouettes && a_noSky,
+						.lodRoots = DCLF::Features::Reflection::ReflectionFaces::UpdateLodRoots(),
+						.clear = DCLF::Features::Reflection::ReflectionFaces::FaceClearColour() };
 					std::memcpy(face.port.data(), &data.port, sizeof(face.port));
 					building->faces.push_back(face);
 					Counts().faces.fetch_add(1, std::memory_order_relaxed);

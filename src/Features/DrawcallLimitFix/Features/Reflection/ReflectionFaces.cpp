@@ -62,7 +62,7 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		/** @brief Since the last report. */
 		struct FaceStats
 		{
-			std::uint32_t native = 0, engine = 0, submitFailed = 0;
+			std::uint32_t native = 0, noSky = 0, engine = 0, submitFailed = 0;
 			std::string engineWhy;  // the last reason a face was the engine's
 		};
 		FaceStats faceStats;
@@ -206,12 +206,22 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		/** @brief Clears a face of the reflection cube to a_colour, as the engine's face render clears its target. */
+		void ClearFace(std::uint32_t a_face, const std::array<float, 4>& a_colour)
+		{
+			auto* renderer = CS_ENGINE_READ(Renderer, RecordTime, globals::game::renderer);
+			auto* view = renderer ? renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS].cubeSideRTV[a_face] : nullptr;
+			if (view && globals::d3d::context)
+				globals::d3d::context->ClearRenderTargetView(::RenderGraph::Engine::Tripwire::Unwrap(view), a_colour.data());
+		}
+
 		/**
 		 * @brief Draws a_faces without the engine's face render: per face, its sky computed from the Sky object list and DCLF's LOD camera,
 		 * after CS's reflection prepasses (Deferred, as its face render hook runs them). The prepasses and the inputs they bind are the
-		 * same for every face, so they run once a frame. Returns the faces left to the engine.
+		 * same for every face, so they run once a frame. With a_noSky (the engine's mode 0x19, bReflectSky off) a face has no sky: it is
+		 * cleared to a_clear and holds only its LOD. Returns the faces left to the engine.
 		 */
-		std::uint32_t DrawNative(const CubeView& a_camera, std::uint32_t a_faces)
+		std::uint32_t DrawNative(const CubeView& a_camera, std::uint32_t a_faces, const std::array<float, 4>* a_noSky = nullptr)
 		{
 			DCLF_ZONE("CS.DCLF.Reflection.NativeFaces");
 			struct Prepared
@@ -230,6 +240,12 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 				if (!(a_faces & bit))
 					continue;
 				auto& face = prepared[count];
+				if (a_noSky) {
+					(void)NativeFace(a_camera, f, size, face.camera);
+					face.face = f;
+					++count;
+					continue;
+				}
 				std::string why;
 				face.run = Sky::PrepareFace(NativeFace(a_camera, f, size, face.camera), why);
 				if (!face.run) {
@@ -261,7 +277,9 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 			for (std::uint32_t i = 0; i < count; ++i) {
 				auto& face = prepared[i];
 				faceMask = 1u << face.face;
-				if (!Sky::SubmitFace(std::move(face.run), inputs))
+				if (a_noSky)
+					ClearFace(face.face, *a_noSky);
+				else if (!Sky::SubmitFace(std::move(face.run), inputs))
 					++faceStats.submitFailed;
 				if (faceOriented)
 					faceOriented(face.camera, face.face);
@@ -275,6 +293,7 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 					logger::info("[DCLF] reflection native: the first face drawn without the engine's face render (face {})", prepared[0].face);
 			}
 			faceStats.native += count;
+			faceStats.noSky += a_noSky ? count : 0u;
 			return left;
 		}
 
@@ -377,6 +396,20 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 	std::uint32_t UpdateLodRoots() { return updateLodRoots; }
 	std::uint32_t FaceLodRoots() { return faceLodRoots; }
 
+	std::array<float, 4> FaceClearColour()
+	{
+		// TESWaterReflections::Update (AE 0x140520858) sets the renderer's clear colour to the sky's lower colour times
+		// BSShaderManager::State's inverse frame buffer range, with alpha 0. Native skips that call, so the colour is made here.
+		std::array<float, 4> colour{};
+		const auto* sky = CS_ENGINE_READ(Sky, CapturePoint, globals::game::sky);
+		const auto* state = CS_ENGINE_READ(ShaderManagerState, CapturePoint, globals::game::smState);
+		if (!sky || !state)
+			return colour;
+		const auto& lower = sky->skyColor[RE::TESWeather::ColorTypes::kSkyLower];
+		colour = { lower.red * state->invFrameBufferRange, lower.green * state->invFrameBufferRange, lower.blue * state->invFrameBufferRange, 0.0f };
+		return colour;
+	}
+
 	void UpdateReflection(RE::TESWaterReflections* a_reflection)
 	{
 		WithOwnedRoots(a_reflection, [&] { a_reflection->UpdateActor(); });
@@ -398,9 +431,15 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 		for (const auto& face : a_faces) {
 			const CubeView view{ .translate = face.translate, .scale = face.scale, .frustum = face.frustum, .port = face.port };
 			faceLodRoots = face.lodRoots;
+			// A face without the sky is DCLF's LOD alone, on the clear colour.
+			if (face.noSky && owned == (kLodRoots | kTreeRoot)) {
+				if (!DrawNative(view, 1u << face.face, &face.clear))
+					++drawn;
+				continue;
+			}
 			if (!face.plain || !drawable) {
 				++faceStats.engine;
-				faceStats.engineWhy = !face.plain ? "a face with silhouettes or without the sky" :
+				faceStats.engineWhy = !face.plain ? (face.noSky ? "a face without the sky whose LOD roots DCLF does not draw yet" : "a face with silhouettes") :
 				                                    fmt::format("a face whose LOD roots or sky DCLF does not draw yet (roots {:#x}, sky {})", owned, Sky::Enabled());
 				static Util::ReasonLog log("[DCLF] reflection native: a recorded face has no sky; native never runs the engine's face render");
 				log.Report(faceStats.engineWhy);
@@ -425,7 +464,7 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 	std::string TakeReport()
 	{
 		const auto s = std::exchange(faceStats, {});
-		return fmt::format("[DCLF] reflection faces without the engine: {} drawn natively, {} sky submits failed{}, {} the engine's{}\n", s.native, s.submitFailed,
+		return fmt::format("[DCLF] reflection faces without the engine: {} drawn natively ({} without the sky), {} sky submits failed{}, {} the engine's{}\n", s.native, s.noSky, s.submitFailed,
 			s.submitFailed ? " <- FAILED" : "", s.engine, s.engineWhy.empty() ? std::string() : fmt::format(" (last: {})", s.engineWhy));
 	}
 

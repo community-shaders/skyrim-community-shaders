@@ -5,6 +5,7 @@
 #include "Features/DrawcallLimitFix/Api/Views.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -74,12 +75,16 @@ namespace DCLF::Features::Reflection::ReflectionFaces
 	/** @brief The roots of the face being drawn (kReflectAll before the first). Render thread. */
 	std::uint32_t FaceLodRoots();
 
+	/** @brief The colour TESWaterReflections::Update clears its faces to: the sky's lower colour times the inverse frame buffer range, alpha 0. */
+	std::array<float, 4> FaceClearColour();
+
 	/** @brief The cube camera's LOD roots (BSCubeMapCamera +0x188), released after an update's last face as the face render does. */
 	void ReleaseRoots(RE::NiCamera* a_camera);
 
 	/**
 	* @brief Native: draws the faces the game side recorded (Native/WaterEffects.h), one face each, as faces drawn without the engine's face
-	* render. A face DCLF cannot draw is not drawn: native never runs the engine's face render. Returns the faces drawn. Render thread.
+	* render: a plain face's sky and LOD, or a face without the sky (bReflectSky off) cleared to its clear colour with its LOD. A face DCLF
+	* cannot draw is not drawn: native never runs the engine's face render. Returns the faces drawn. Render thread.
 	*/
 	std::uint32_t DrawRecorded(std::span<const ::RenderGraph::Engine::Native::WaterEffects::Face> a_faces);
 
