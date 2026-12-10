@@ -284,7 +284,10 @@ public:
 	/** @brief Returns true if InstallWeatherLockHooks successfully redirected both call sets. */
 	static bool AreWeatherLockHooksInstalled();
 
-	/** @brief Game thread. Repair the locked weather if the engine changed it or queued an override release. GameTick calls it. */
+	/**
+	 * @brief Game thread. Repair the locked weather if the engine changed it or queued an override release, outside interiors
+	 * only (an interior keeps its cell's weather). GameTick calls it.
+	 */
 	static void MaintainWeatherLock();
 
 	// Time controls. The calendar is written on the game thread: called from anywhere else, these post themselves to the
