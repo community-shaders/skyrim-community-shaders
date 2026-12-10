@@ -443,11 +443,14 @@ def save_character(path):
     return parts[1] if len(parts) > 2 else ""
 
 
-def pick_save(paths, save):
-    """The save a run loads: for "autoload" the newest save of the lab character (LAB_CHARACTER), else the named one.
-    Only the picked save is copied into the slot, so the autoload mod there loads it whatever else is newer."""
+def pick_save(paths, save, autoload_save=""):
+    """The save a run loads: for "autoload" the pinned autoload_save (game.autoload_save) when it names one, else the newest save
+    of the lab character (LAB_CHARACTER); else the named one. Only the picked save is copied into the slot, so the autoload mod
+    there loads it whatever else is newer."""
     folder = saves_folder(paths)
-    if save == "autoload":
+    if save == "autoload" and autoload_save:
+        save = autoload_save
+    elif save == "autoload":
         saves = sorted(folder.glob("*.ess"), key=lambda p: p.stat().st_mtime) if folder.exists() else []
         lab = [p for p in saves if save_character(p) == LAB_CHARACTER]
         if not lab:
@@ -477,7 +480,7 @@ def empty_folder(folder, wait_s=30):
             time.sleep(1)
 
 
-def write_home(paths, slot, contract, prefs, plugins_off, set_ini_values, log=print, plugins_on=()):
+def write_home(paths, slot, contract, prefs, plugins_off, set_ini_values, log=print, plugins_on=(), autoload_save=""):
     """The slot's Documents and local AppData for one run: INIs (kept running unfocused), the one save it loads, plugins.txt and
     the test file. The SKSE folder starts empty, so the run's logs are its own.
 
@@ -510,7 +513,7 @@ def write_home(paths, slot, contract, prefs, plugins_off, set_ini_values, log=pr
         log(f"Prefs INI: {', '.join(f'{s}.{k}' for s, keys in prefs.items() for k in keys)} written into the slot's SkyrimPrefs.ini")
     save = None
     if contract["game"]["save"]:  # empty: game.save = "none"
-        save = pick_save(paths, contract["game"]["save"])
+        save = pick_save(paths, contract["game"]["save"], autoload_save)
         shutil.copy2(save, slot.saves / save.name)
         if save.with_suffix(".skse").exists():
             shutil.copy2(save.with_suffix(".skse"), slot.saves / save.with_suffix(".skse").name)

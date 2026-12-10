@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 
 import pytest
 
@@ -98,6 +99,21 @@ def test_home_holds_the_runs_files(fake):
     assert b"\r\r" not in (slot.local / "plugins.txt").read_bytes()
     # The user's files are only read.
     assert (fake.game_documents / "SkyrimPrefs.ini").read_text() == "[Display]\niSize W=1920\n"
+
+
+def test_autoload_loads_the_pinned_save(fake):
+    saves = fake.game_documents / "Saves"
+    pinned = "Save1_00000000_0_50_Tamriel_000001_1_1_1"
+    (saves / f"{pinned}.ess").write_text("pinned")
+    old = time.time() - 50
+    os.utime(saves / f"{pinned}.ess", (old, old))
+    (saves / "Save2_00000000_0_50_Tamriel_000002_2_1_1.ess").write_text("played since")
+    assert lab_mod.pick_save(fake, "autoload").name == "Save2_00000000_0_50_Tamriel_000002_2_1_1.ess"
+    assert lab_mod.pick_save(fake, "autoload", pinned).name == f"{pinned}.ess"
+    # A named save wins over the pin, and a pin that is gone fails the run.
+    assert lab_mod.pick_save(fake, "Newest", pinned).name == "Newest.ess"
+    with pytest.raises(lab_mod.LabError, match="not found"):
+        lab_mod.pick_save(fake, "autoload", "Gone")
 
 
 def test_local_settings_and_saves_come_from_the_profile(fake):

@@ -11,6 +11,9 @@ shader_cache = "warm"
 [game]
 save = "autoload"
 autoload_mod = "Start On Save"   # the MO2 mod that loads a save at the main menu; turned off when save names one
+# The save "autoload" loads: the guard fight outside Honningbrew Meadery that the reference shots and the pinned scenes' positions
+# come from. Pinned, so a save the user makes while playing the lab character does not move every config's scene.
+autoload_save = "Save95_00000000_0_507269736F6E6572_Tamriel_000034_20261126040359_1_1"
 mods_off = ["Skyrim Engine Telemetry"]
 god_mode = true                  # console "tgm" at world-ready before the config's own steps: the save starts in combat, and the low-health effect spoils shots
 

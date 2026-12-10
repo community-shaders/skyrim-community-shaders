@@ -61,7 +61,7 @@ The shipped configs:
 
 | Config | What |
 |---|---|
-| `base` | what every run shares: autoload save (`game.autoload_mod`, turned off when `game.save` names a save), Telemetry off, `DXVK_DEBUG=hang`, Nsight layer off, the live-image check, off (`expect.live_frames = 0`; its D3D11 fallback shots read black in guest) |
+| `base` | what every run shares: autoload save (`game.autoload_mod`, turned off when `game.save` names a save; `game.autoload_save` pins it to Save95's guard fight), Telemetry off, `DXVK_DEBUG=hang`, Nsight layer off, the live-image check, off (`expect.live_frames = 0`; its D3D11 fallback shots read black in guest) |
 | `guest`, `native-vulkan`, `native-d3d12` | the three modes; guest and native run every port |
 | `d3d11` | plain D3D11 mode, the render graph off (`CS_ORG=0`); compose it, `d3d11+quick` |
 | `quick` | god mode, a shot 60 frames after world-ready, then exit; compose it, `native-vulkan+quick` |
@@ -548,7 +548,7 @@ Each game runs from a lab slot, so several run at once (the idea comes from Ocul
   code, overwrite's files but its grass cache, and the staged build. Everything else is a hard link. A file is deleted before it is
   replaced, so nothing is ever written through a link into the installed game or a mod copy.
 - `slots\<n>\home\`: the slot's Documents and local AppData. Each run writes the INIs (with `bAlwaysActive=1`), the one save it
-  loads (the newest for `autoload`, as Start On Save picks), the profile's `plugins.txt` without the plugins of its `mods_off`,
+  loads (for `autoload` the pinned `game.autoload_save`, else the lab character's newest), the profile's `plugins.txt` without the plugins of its `mods_off`,
   and the test file. The SKSE folder starts empty, so the logs in it are the run's own.
 - **Plugins of `mods_on`.** A `mods_on` mod's plugins (`.esp`, `.esm`, `.esl` at its root) are enabled in the slot's
   `plugins.txt` after the profile's own, for that run only; the profile's files are never changed. They are ordered from their
