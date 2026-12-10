@@ -40,10 +40,13 @@ def spdlog_dependency(manifest):
 
 def spdlog_mismatch(ours, theirs):
     """Return an error message when the two spdlog dependencies would build different backends."""
-    if ours is None or theirs is None:
+    if theirs is None or ours == theirs:
         return None
-    if ours == theirs:
-        return None
+    if ours is None:
+        return (
+            f"vcpkg.json declares no spdlog dependency, but CommonLib declares default-features={theirs[0]} "
+            f"features={theirs[1]}. Add a matching spdlog entry to vcpkg.json."
+        )
     return (
         f"spdlog differs from CommonLib's: ours default-features={ours[0]} features={ours[1]}, "
         f"CommonLib default-features={theirs[0]} features={theirs[1]}. Set our spdlog entry in "
@@ -58,6 +61,12 @@ def git(*args, cwd=SUBMODULE):
 
 UNKNOWN = object()
 RELEASE_TAG = re.compile(r"^v[0-9]")
+
+
+def tree_is_dirty(cwd=SUBMODULE):
+    """Return True when tracked files differ from HEAD, which makes Prebuilt.cmake's `git describe --dirty` reject the tag."""
+    code, status = git("status", "--porcelain", "--untracked-files=no", cwd=cwd)
+    return code == 0 and bool(status)
 
 
 def release_tag_at_head():
@@ -90,6 +99,12 @@ def main():
     mismatch = spdlog_mismatch(spdlog_dependency(ours), spdlog_dependency(theirs))
     if mismatch:
         errors.append(mismatch)
+
+    if tree_is_dirty():
+        errors.append(
+            "extern/CommonLibSSE-NG has local changes to tracked files, so CMake rejects the prebuilt bundle "
+            "and builds CommonLib from source. Commit or discard them in the submodule."
+        )
 
     tag = release_tag_at_head()
     if tag is UNKNOWN:
