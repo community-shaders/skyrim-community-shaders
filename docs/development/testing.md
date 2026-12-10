@@ -225,3 +225,36 @@ With `CS_TEST_LIST_SWITCHES=1` the game writes every switch it knows and exits; 
 - **`features`** are the feature short names, for `[features]`.
 - DCLF's features register their switches only when DCLF installs, so dump with DCLF on.
 
+
+## Address Library audit
+
+`tools/re/address_audit.py` checks every Address Library id the source uses against each runtime's library before a game runs.
+CommonLib stops the game at the lookup of an id the running library lacks, and a 1.7.104 id that is only missing on 1.7.104
+shows up on that runtime alone (decision 492).
+
+```bash
+python tools/re/address_audit.py --library-dir "C:/Modding/MO2 1.7.104/mods/Address Library for SKSE Plugins/SKSE/Plugins"
+python tools/re/address_audit.py --se version-1-5-97-0.bin --ae versionlib-1-6-1170-0.bin --ae17 versionlib-1-7-104-0.bin
+python tools/re/address_audit.py --forms-only   # no libraries: only that every id use is in a form the tool reads
+```
+
+`CS_ADDRESS_LIBRARY` (folders separated by `;` on Windows) also names where the bins are. A runtime with no library is skipped
+with a note, `--require se,ae,ae17` makes that an error, and `--list` prints every id use with its runtimes.
+
+- **What it reads.** `REL::RelocationID`/`RELOCATION_ID` (SE, AE; AE 1.7.104 looks up the AE id), `REL::VariantID`, DCLF's
+  `Engine::Offset { {ae}, {se}, {ae17} }` (1.7.104 falls back to the AE id when `ae17` is empty), helpers whose integer
+  parameters are named `a_se`/`a_ae`/`a_ae1799` (or template parameters `Se`/`Ae`) and reach a lookup, the struct tables in its
+  `TABLES` list, bare `REL::ID(n)` with the runtimes `BARE_IDS` gives it, and SceneWriterFramework's per-runtime hook tables.
+- **Unread uses fail.** A lookup with an id the tool cannot read (a non-literal argument outside a helper or a listed table, a
+  bare `REL::ID` not in `BARE_IDS`, an `Engine::Offset` id that is not a literal or a file constant) is reported as unread, so a
+  new form is added to the tool before it can hide a miss. Helper calls whose ids are not literals (or a literal plus a bounded
+  loop index) are not read.
+- **Where it runs.** `cs-test stage` runs the staged worktree's audit against the MO2 instance's Address Library mod and refuses
+  the stage on a miss (`--no-address-audit` skips it). The `address-audit` pre-commit hook and `tests/test_address_audit.py`
+  (PR Python tests) check the forms everywhere, and the ids too where `CS_ADDRESS_LIBRARY` is set. CI has no libraries: they
+  are not in the repo.
+- **A miss.** Find the function or global on that runtime (`tools/re/sgids.py`, Ghidra, or a byte match against the other
+  runtime's code) and give its id: `Engine::Offset`'s third slot, or `Util::VersionedRelocation::ResolveID(se, ae, ae1799)`.
+  There is no exemption list; a bare `REL::ID` behind a runtime branch lists only the runtimes that reach it in `BARE_IDS`.
+- `--commonlib` also lists CommonLib's own ids that a library lacks. It is information only: most of those functions are never
+  called, and as many are missing from AE 1.6.1170's library as from 1.7.104's.
