@@ -285,7 +285,7 @@ float3 GetTierDebugColor()
 #	if defined(HIGH_INNER)
 		float detailFade = input.WindLodDensity.z;
 #	else
-		static const float detailFade = 0.0f;
+	static const float detailFade = 0.0f;
 #	endif
 #elif defined(MID_LOD)
 	float detailedSpecularWeight = 1.0f - lowMaterialBlend;
@@ -302,7 +302,7 @@ float3 GetTierDebugColor()
 		uint materialSlice = grassTypeIndex * 4u + materialVariant;
 		float4 materialDetail = GrassMaterialDetailTexture.SampleLevel(SampGrassDetail, float3(across, along, float(materialSlice)), 0.0f);
 #	else
-		static const float4 materialDetail = 0.0f;
+	static const float4 materialDetail = 0.0f;
 #	endif
 #endif
 
@@ -434,7 +434,7 @@ float3 GetTierDebugColor()
 #	if defined(MID_LOD)
 		float bladeColorDetail = 1.0f - lowMaterialBlend;
 #	else
-		static const float bladeColorDetail = 1.0f;
+	static const float bladeColorDetail = 1.0f;
 #	endif
 		float mottle = sin(along * 5.0 + bladeRand * Math::TAU) * 0.5 + 0.5;
 		baseColor.rgb *= 1.0 + (mottle - 0.5) * 2.0 * mottleStrength * bladeColorDetail;
@@ -586,7 +586,7 @@ float3 GetTierDebugColor()
 #	if defined(FAR_LOD)
 		float lowContactOcclusion = GetLowContactOcclusion(farShadeAlong);
 #	else
-		float lowContactOcclusion = GetLowContactOcclusion(along);
+	float lowContactOcclusion = GetLowContactOcclusion(along);
 #	endif
 #	if defined(MID_LOD)
 		lowContactOcclusion = lerp(1.0f, lowContactOcclusion, lowMaterialBlend);
@@ -621,10 +621,10 @@ float3 GetTierDebugColor()
 		}
 
 #	elif defined(MID_LOD)
-		SkylightingProbeFrame probes = GetSkylightingProbeFrame();
-		sh2 skylightingSH = Skylighting::SampleWithOrigin(ClampToSkylightingProbes(probes, input.SkylightingRoot), float3(0.0f, 0.0f, 1.0f), probes.offset, probes.arrayOrigin);
+	SkylightingProbeFrame probes = GetSkylightingProbeFrame();
+	sh2 skylightingSH = Skylighting::SampleWithOrigin(ClampToSkylightingProbes(probes, input.SkylightingRoot), float3(0.0f, 0.0f, 1.0f), probes.offset, probes.arrayOrigin);
 #	else
-		sh2 skylightingSH = input.SkylightingVertexSH;
+	sh2 skylightingSH = input.SkylightingVertexSH;
 #	endif
 #endif
 
@@ -644,7 +644,7 @@ float3 GetTierDebugColor()
 		float wetnessOcclusion = saturate(SphericalHarmonics::Unproject(skylightingSH, float3(0, 0, 1)));
 		wetnessOcclusion *= wetnessOcclusion;
 #		else
-		float wetnessOcclusion = 1.0;
+	float wetnessOcclusion = 1.0;
 #		endif
 		wetness = max(wetness, SharedData::wetnessEffectsSettings.Wetness * SharedData::wetnessEffectsSettings.MaxRainWetness * wetnessOcclusion);
 #	endif
@@ -676,7 +676,7 @@ float3 GetTierDebugColor()
 #	if defined(ENABLE_LL)
 			baseColor.xyz = TransferFunctions::GameGammaToLinear(wetBaseColor);
 #	else
-			baseColor.xyz = wetBaseColor;
+		baseColor.xyz = wetBaseColor;
 #	endif
 		}
 #endif
@@ -727,7 +727,7 @@ float3 GetTierDebugColor()
 			// High blades carry no clump seed; the low bits of their random value are as stable.
 			uint midShadowSeed = bladeRandBits & 0xFFFu;
 #		else
-			uint midShadowSeed = (input.MaterialData & 0xFFu) | ((bladeRandBits & 0xFu) << 8);
+		uint midShadowSeed = (input.MaterialData & 0xFFu) | ((bladeRandBits & 0xFu) << 8);
 #		endif
 
 			float midBladeShadow = GetBladeShadowPattern(worldSpaceViewDirection, dirLightDirection, midShadowSeed, along, 0.0f);
