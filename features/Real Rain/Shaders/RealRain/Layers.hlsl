@@ -2,7 +2,8 @@
 // Drawn right after the rain, with its targets, depth and precipitation occlusion still bound. One cone is drawn, the
 // nearest shell's; the pixel shader finds every shell along its ray and blends them far to near.
 // SHELL_FIELDS first draws, at quarter resolution, what each pixel's shells take only from its view direction and which
-// changes over tens of metres: the fog and atmosphere in front of each shell and the far shell's gust.
+// changes over tens of metres: the fog and atmosphere in front of each shell and the far shell's gust, for the whole
+// stretch and, where the scene cuts it short, for stretches ending at evenly spaced distances.
 
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
@@ -40,6 +41,11 @@ namespace RainLayers
 	static const float MinHorizontal = sqrt(1.0 - UpFadeEnd * UpFadeEnd);
 	// Full-resolution pixels per shell field pixel, each way. Mirrors RealRain::kShellFieldScale
 	static const float FieldScale = 4.0;
+	// The fields hold the far shell's gust for its stretch ending at Edges[1] + k * GustEndSpacing, k = 0 to 3: k = 0 to 2
+	// in the alpha of slices 1 to 3, k = 3 (the whole stretch) in slice 0's. Blocks with no scene inside the stretch skip
+	// k = 0 to 2 and store NoGust there
+	static const float GustEndSpacing = (Edges[2] - Edges[1]) / 3.0;
+	static const float NoGust = -1.0;
 
 	// The nearest shell also draws the veil from the camera out, so it's drawn just in front of the camera
 	static const float NearVeilStart = 0.5;  // m
@@ -151,8 +157,8 @@ Texture2D<float> TexSceneDepth : register(t4);       // Depth including water
 StructuredBuffer<float4> DriftTable : register(t6);  // RealRain::UpdateDriftTable; read through DriftAt
 Texture2D<float4> TexDropSkyLight : register(t7);    // Raindrop::DropSkyLight's table
 // The shell fields (SHELL_FIELDS), drawn by RealRain::DrawShellFields. Slice 2 * shell: transmittance of the fog and
-// atmosphere in front of that shell (rgb); slice 2 * shell + 1: their light (rgb). Slice 0's alpha: the far shell's gust
-// over its whole stretch
+// atmosphere in front of that shell (rgb); slice 2 * shell + 1: their light (rgb). Alpha: the far shell's gust over
+// shortened stretches (see RainLayers::GustEndSpacing), slice 0's over its whole stretch
 Texture2DArray<float4> TexShellFields : register(t5);
 SamplerState SampShellFields : register(s4);  // Linear clamp
 
@@ -246,10 +252,36 @@ PS_OUTPUT main(VS_OUTPUT input)
 
 	PS_OUTPUT psout;
 	const uint farShell = RainLayers::ShellCount - 1;
-	psout.NearTransmittance = float4(1.0, 1.0, 1.0, StretchGust(direction, horizontal, RainLayers::Edges[farShell], RainLayers::Edges[farShell + 1]));
-	psout.NearLuminance = 0.0;
-	psout.FarTransmittance = 1.0;
-	psout.FarLuminance = 0.0;
+	const float veilNear = RainLayers::Edges[farShell];
+	psout.NearTransmittance = float4(1.0, 1.0, 1.0, StretchGust(direction, horizontal, veilNear, RainLayers::Edges[farShell + 1]));
+	psout.NearLuminance = float4(0.0, 0.0, 0.0, RainLayers::NoGust);
+	psout.FarTransmittance = float4(1.0, 1.0, 1.0, RainLayers::NoGust);
+	psout.FarLuminance = float4(0.0, 0.0, 0.0, RainLayers::NoGust);
+
+	// The shortened stretches only where this block's scene ends inside the far shell. The block's nearest and farthest
+	// depths, taken along its middle ray, bound its scene's horizontal distance; the margin covers its rays' spread
+	float2 depthSize;
+	TexSceneDepth.GetDimensions(depthSize.x, depthSize.y);
+	const float2 blockCorner = floor(input.Position.xy) * RainLayers::FieldScale;
+	float nearestDepth = 1.0, farthestDepth = 0.0;
+	[unroll] for (uint quad = 0; quad < 4; ++quad)
+	{
+		const float2 quadCentre = blockCorner + float2(quad & 1, quad >> 1) * 2.0 + 1.0;
+		const float4 depths = TexSceneDepth.Gather(SampShellFields, quadCentre / depthSize);
+		nearestDepth = min(nearestDepth, min(min(depths.x, depths.y), min(depths.z, depths.w)));
+		farthestDepth = max(farthestDepth, max(max(depths.x, depths.y), max(depths.z, depths.w)));
+	}
+	const float2 clip = 2.0 * float2(screenUV.x, 1.0 - screenUV.y) - 1.0;
+	const float4 nearestPoint = mul(FrameBuffer::CameraViewProjInverse, float4(clip, nearestDepth, 1.0));
+	const float4 farthestPoint = mul(FrameBuffer::CameraViewProjInverse, float4(clip, farthestDepth, 1.0));
+	const float nearestDistance = length(nearestPoint.xy / nearestPoint.w) * GAME_UNIT_TO_M;  // m, horizontal
+	const float farthestDistance = farthestDepth >= 1.0 - 1e-6 ? 1e6 : length(farthestPoint.xy / farthestPoint.w) * GAME_UNIT_TO_M;
+	[branch] if (min(nearestDistance, farthestDistance) < 1.05 * RainLayers::Edges[farShell + 1] && max(nearestDistance, farthestDistance) > 0.95 * veilNear)
+	{
+		psout.NearLuminance.a = StretchGust(direction, horizontal, veilNear, veilNear);
+		psout.FarTransmittance.a = StretchGust(direction, horizontal, veilNear, veilNear + RainLayers::GustEndSpacing);
+		psout.FarLuminance.a = StretchGust(direction, horizontal, veilNear, veilNear + 2.0 * RainLayers::GustEndSpacing);
+	}
 #		if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
 	if (SharedData::PostWaterComposite) {
 		const ViewAtmosphere::Medium nearMedium = ViewMedium::SampleViewMedium(ShellHit(0, direction, horizontal), screenUV, SampSourceTexture);
@@ -269,6 +301,32 @@ struct PS_OUTPUT
 	float4 Color: SV_Target0;
 	float4 Normal: SV_Target1;
 };
+
+/**
+ * @brief The far shell's gust over its stretch cut short at veilFar (m), from the gusts the shell fields hold for evenly
+ * spaced stretch ends, linear between them. Filtered by hand from gathers, so a tap whose block skipped them is caught
+ * rather than blended in.
+ * @param fieldsSize The shell fields' size, texels.
+ * @return The gust, or a negative value where the fields don't hold it here.
+ */
+float FieldsStretchGust(float2 fieldsUV, float2 fieldsSize, float veilFar)
+{
+	const float end = clamp((veilFar - RainLayers::Edges[1]) / RainLayers::GustEndSpacing, 0.0, 3.0);  // In end spacings
+	const uint segment = min(uint(end), 2u);
+	// Stretch end k is in slice k + 1, except the whole stretch (k = 3) in slice 0
+	const float lowerSlice = float(segment + 1);
+	const float upperSlice = segment == 2 ? 0.0 : float(segment + 2);
+	const float2 texel = fieldsUV * fieldsSize - 0.5;
+	const float2 weight = frac(texel);
+	const float2 gatherUV = (floor(texel) + 1.0) / fieldsSize;
+	// Gather order: x (0, 1), y (1, 1), z (1, 0), w (0, 0)
+	const float4 lower = TexShellFields.GatherAlpha(SampShellFields, float3(gatherUV, lowerSlice));
+	const float4 upper = TexShellFields.GatherAlpha(SampShellFields, float3(gatherUV, upperSlice));
+	if (any(min(lower, upper) < 0.0))
+		return RainLayers::NoGust;
+	const float4 taps = lerp(lower, upper, end - float(segment));
+	return lerp(lerp(taps.w, taps.z, weight.x), lerp(taps.x, taps.y, weight.x), weight.y);
+}
 
 PS_OUTPUT main(VS_OUTPUT input)
 {
@@ -370,14 +428,16 @@ PS_OUTPUT main(VS_OUTPUT input)
 		const float columnWidthM = columnWidth * GAME_UNIT_TO_M;
 		const float plainPixelHeight = distance * pixelAngle / horizontal;  // A pixel's height on the unmoved shell
 
-		// The far shell's gust over its whole stretch comes from the fields; where the scene cuts the stretch short, it's
-		// read here
+		// The far shell's gust comes from the fields: over its whole stretch, or where the scene cuts the stretch short,
+		// between the shortened stretches they hold. The nearest shell's, and the far one's where the fields skipped the
+		// shortened stretches, is read here
 		const float veilNear = shell == 0 ? 0.0 : RainLayers::Edges[shell];
 		const float veilFar = min(sceneDistance, RainLayers::Edges[shell + 1]);
-		float gust;
-		[branch] if (shell == RainLayers::ShellCount - 1 && veilFar >= RainLayers::Edges[shell + 1])
-			gust = nearFields.a;
-		else gust = StretchGust(direction, horizontal, veilNear, veilFar);
+		float gust = RainLayers::NoGust;
+		[branch] if (shell == RainLayers::ShellCount - 1)
+			gust = veilFar >= RainLayers::Edges[shell + 1] ? nearFields.a : FieldsStretchGust(fieldsUV, fieldsSize.xy, veilFar);
+		[branch] if (gust < 0.0)
+			gust = StretchGust(direction, horizontal, veilNear, veilFar);
 		// Lamps and fires light the drops in the same stretch of ray. Drawn drops each take the light at their own depth
 		// from the lights that reach the stretch most, and the mean of the others; the rest take the mean from all of them
 		const float unitsPerMetre = distance * metresToHit;  // Ray length per m of horizontal distance, the same for every shell

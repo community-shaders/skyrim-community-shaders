@@ -309,7 +309,7 @@ void RealRain::DrawDropSkyTable()
 	context->PSSetShaderResources(kSkyTableSlot, 1, &table);
 }
 
-bool RealRain::DrawShellFields(ID3D11RenderTargetView* a_target)
+bool RealRain::DrawShellFields(ID3D11RenderTargetView* a_target, ID3D11ShaderResourceView* a_sceneDepth)
 {
 	// The fields follow the render target's size
 	winrt::com_ptr<ID3D11Resource> targetResource;
@@ -362,6 +362,10 @@ bool RealRain::DrawShellFields(ID3D11RenderTargetView* a_target)
 	for (UINT slice = 0; slice < kShellFieldSlices; ++slice)
 		fieldTargets[slice] = shellFieldTargets[slice].get();
 	context->OMSetRenderTargets(kShellFieldSlices, fieldTargets.data(), nullptr);
+	// Bound only once no depth target is, so it's never bound as a view and a target at once
+	context->PSSetShaderResources(kLayerSceneDepthSlot, 1, &a_sceneDepth);
+	ID3D11SamplerState* sampler = curtainSampler.get();
+	context->PSSetSamplers(kCurtainSamplerSlot, 1, &sampler);
 	const D3D11_VIEWPORT fieldViewport{ 0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f };
 	context->RSSetViewports(1, &fieldViewport);
 	context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
@@ -499,14 +503,13 @@ void RealRain::DrawRainLayers()
 		DrawRainCurtains(sceneDepth);
 	else
 		curtainHistoryValid = false;
-	if (drawShells && targetViews[0] && DrawShellFields(targetViews[0])) {
+	if (drawShells && targetViews[0] && DrawShellFields(targetViews[0], sceneDepth)) {
 		globals::profiler->BeginPass("RealRain::Layers");
+		// The scene depth and the sampler stay bound from the fields. The depth view is read-only, or a different
+		// resource from the depth copy the shells read, so binding it leaves that bound
 		context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targetViews.data(), readOnlyDepthView ? readOnlyDepthView : depthView.get());
-		context->PSSetShaderResources(kLayerSceneDepthSlot, 1, &sceneDepth);
 		ID3D11ShaderResourceView* fields = shellFieldTexture->srv.get();
 		context->PSSetShaderResources(kShellFieldSlot, 1, &fields);
-		ID3D11SamplerState* sampler = curtainSampler.get();
-		context->PSSetSamplers(kCurtainSamplerSlot, 1, &sampler);
 		if (!driftTableBuffer) {
 			driftTableBuffer = std::make_unique<StructuredBuffer>(StructuredBufferDesc<float4>(uint64_t{ kDriftTableSize }, false, true), kDriftTableSize, "RealRain::DriftTable");
 			driftTableBuffer->CreateSRV();
