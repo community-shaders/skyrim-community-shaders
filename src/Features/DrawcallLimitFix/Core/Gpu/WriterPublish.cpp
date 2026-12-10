@@ -1349,7 +1349,7 @@ namespace DCLF::WriterPublish
 				PublishKey(held->get(), ObjectSource::CellNode);
 				if (const void* owner = (*held)->GetUserData())
 					PublishKey(owner, ObjectSource::CellNode);
-				EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(*held)));
+				EngineReleases::Release(RE::NiPointer<RE::NiRefObject>(std::move(*held)));
 				delete held;
 			}
 

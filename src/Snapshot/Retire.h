@@ -64,6 +64,20 @@ namespace Snapshot
 			PushKind(a_lane, std::move(a_object), NewestFrame(), typeid(T));
 		}
 
+		/** @brief Gather's body. */
+		void GatherKept(std::shared_ptr<const void> a_object);
+
+		/**
+		* @brief Any thread. AfterThisFrame on the engine lane, for small objects pushed by the thousand each second (single engine
+		* references): they share lane entries, up to 64 to one, which wait for the newest frame any of them was pushed in. The
+		* drain costs time per entry, and the lane lets go of everything behind an entry it has not reached.
+		*/
+		template <class T>
+		void Gather(std::shared_ptr<T> a_object)
+		{
+			GatherKept(std::move(a_object));
+		}
+
 		/**
 		* @brief Main thread, in the engine lane's drain: drops one reference to a_object. A node's last reference first hands its
 		* children back to the lane, so a detached subtree is let go over several drains. With the stall probe on, a last reference's

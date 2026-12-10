@@ -17,6 +17,7 @@
 #include <atomic>
 #include <unordered_map>
 #include <vector>
+#include <mutex>
 
 namespace Snapshot
 {
@@ -182,6 +183,71 @@ namespace Snapshot
 			lane.queue.Push(Entry{ std::move(a_object), a_afterFrame, &a_kind });
 		}
 
+		namespace
+		{
+			/** @brief Gathered objects, let go together by the engine lane's drain. */
+			struct Gathered
+			{
+				std::vector<std::shared_ptr<const void>> objects;
+			};
+
+			constexpr std::size_t kGatherSlice = 64;
+
+			/** @brief The entry Gather fills, pushed when full or at the engine lane's next drain. */
+			struct Gathering
+			{
+				std::mutex lock;
+				std::shared_ptr<Gathered> slice;
+				std::uint64_t afterFrame = 0;  // the newest frame its objects were pushed in
+			};
+
+			Gathering& TheGathering()
+			{
+				static auto* gathering = new Gathering;
+				return *gathering;
+			}
+
+			/** @brief Pushes the partial entry. Main thread, before the engine lane's drain. */
+			void PushGathered()
+			{
+				auto& gathering = TheGathering();
+				std::shared_ptr<Gathered> slice;
+				std::uint64_t afterFrame = 0;
+				{
+					std::lock_guard guard(gathering.lock);
+					slice = std::move(gathering.slice);
+					afterFrame = std::exchange(gathering.afterFrame, 0);
+				}
+				if (slice)
+					PushKind(Lane::Engine, std::move(slice), afterFrame, typeid(Gathered));
+			}
+		}
+
+		void GatherKept(std::shared_ptr<const void> a_object)
+		{
+			if (!a_object)
+				return;
+			const auto frame = NewestFrame();
+			auto& gathering = TheGathering();
+			std::shared_ptr<Gathered> full;
+			std::uint64_t afterFrame = 0;
+			{
+				std::lock_guard guard(gathering.lock);
+				if (!gathering.slice) {
+					gathering.slice = std::make_shared<Gathered>();
+					gathering.slice->objects.reserve(kGatherSlice);
+				}
+				gathering.slice->objects.push_back(std::move(a_object));
+				gathering.afterFrame = std::max(gathering.afterFrame, frame);
+				if (gathering.slice->objects.size() >= kGatherSlice) {
+					full = std::move(gathering.slice);
+					afterFrame = std::exchange(gathering.afterFrame, 0);
+				}
+			}
+			if (full)
+				PushKind(Lane::Engine, std::move(full), afterFrame, typeid(Gathered));
+		}
+
 		std::uint64_t NewestFrame()
 		{
 			return RenderGraph::FrameClock::BeginFrame();
@@ -263,6 +329,7 @@ namespace Snapshot
 				::QueryPerformanceFrequency(&frequency);
 				return frequency.QuadPart * kEngineBudgetUs / 1'000'000;
 			}();
+			PushGathered();
 			Drain(LaneOf(Lane::Engine), loading ? 0 : budget, StallProbe::On());
 		}
 

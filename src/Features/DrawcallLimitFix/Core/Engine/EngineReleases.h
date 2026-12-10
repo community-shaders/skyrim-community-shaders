@@ -23,7 +23,7 @@ namespace DCLF::EngineReleases
 	inline std::atomic<std::uint64_t> pushedThrough{ 0 };
 	inline std::atomic<std::uint64_t> releasedThrough{ 0 };
 
-	/** @brief Any thread. */
+	/** @brief Any thread. Gathered with other single references into shared lane entries (Snapshot::Retire::Gather). */
 	inline void Push(RE::NiPointer<RE::NiRefObject>&& a_reference)
 	{
 		/** @brief One engine reference, let go by the engine lane's drain. */
@@ -36,7 +36,31 @@ namespace DCLF::EngineReleases
 			return;
 		auto reference = std::make_shared<Reference>();
 		reference->object = std::move(a_reference);
-		Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::move(reference));
+		Snapshot::Retire::Gather(std::move(reference));
+	}
+
+	/**
+	 * @brief Any thread. For a reference held only across an engine job's span (a writer's PRE to its POST), which nothing reads
+	 * afterwards: dropped at once when another reference remains, since a decrement that is not the last runs no destructor. Only a
+	 * last reference goes through the engine lane (Push). Animated cell roots are updated every frame, and their writers' holds would
+	 * otherwise put hundreds of entries a frame on the lane.
+	 */
+	inline void Release(RE::NiPointer<RE::NiRefObject>&& a_reference)
+	{
+		auto* object = a_reference.get();
+		if (!object)
+			return;
+		auto* count = reinterpret_cast<volatile long*>(&object->_refCount);
+		for (long seen = *count; seen > 1;) {
+			const long was = _InterlockedCompareExchange(count, seen - 1, seen);
+			if (was == seen) {
+				// Decremented already: the pointer is forgotten without its destructor's second decrement.
+				std::construct_at(&a_reference);
+				return;
+			}
+			seen = was;
+		}
+		Push(std::move(a_reference));
 	}
 
 	/** @brief Any thread. An owner whose last release may run the engine's destructors. */
@@ -47,15 +71,24 @@ namespace DCLF::EngineReleases
 			Snapshot::Retire::AfterThisFrame(Snapshot::Retire::Lane::Engine, std::move(a_owner));
 	}
 
+	/** @brief Any thread. A small owner pushed often, such as one material's reference: gathered like Push's references. */
+	template <class T>
+	void GatherOwner(std::shared_ptr<T>&& a_owner)
+	{
+		if (a_owner)
+			Snapshot::Retire::Gather(std::move(a_owner));
+	}
+
 	/**
 	 * @brief Any thread. A retired batch's engine references and owners. a_stamp was the last publication that held its node: once
-	 * any of them is let go, releasedThrough covers it. The batch goes to the lane in slices (one owner or kReferenceSlice
-	 * references each), so the lane's budget can spread a detached cell's teardown over updates: an owner can be a whole event batch.
+	 * any of them is let go, releasedThrough covers it. The batch goes to the lane in slices of kSlice owners or kSlice references,
+	 * so the lane's budget can spread a detached cell's teardown over updates. A cell's events are an owner each, and an animated
+	 * cell retires a batch every update, so an owner a slice would put thousands of entries a second on the lane.
 	 * The first slice moves releasedThrough before it lets go of anything, and the lane lets go of a batch's slices in order.
 	 */
 	inline void PushRetired(std::uint64_t a_stamp, std::vector<RE::NiPointer<RE::NiRefObject>>&& a_references, std::vector<std::shared_ptr<void>>&& a_owners)
 	{
-		constexpr std::size_t kReferenceSlice = 64;
+		constexpr std::size_t kSlice = 64;
 		/** @brief Moves releasedThrough (the first slice), then lets go of its owners and references. Destroyed by the engine lane's drain. */
 		struct Retired
 		{
@@ -81,12 +114,13 @@ namespace DCLF::EngineReleases
 			Snapshot::Retire::Push(Snapshot::Retire::Lane::Engine, std::move(slice), afterFrame);
 			slice = std::make_shared<Retired>();
 		};
-		for (auto& owner : a_owners) {
-			slice->owners.push_back(std::move(owner));
+		for (std::size_t next = 0; next < a_owners.size(); next += kSlice) {
+			const std::size_t end = std::min(a_owners.size(), next + kSlice);
+			slice->owners.assign(std::make_move_iterator(a_owners.begin() + next), std::make_move_iterator(a_owners.begin() + end));
 			push();
 		}
-		for (std::size_t next = 0; next < a_references.size(); next += kReferenceSlice) {
-			const std::size_t end = std::min(a_references.size(), next + kReferenceSlice);
+		for (std::size_t next = 0; next < a_references.size(); next += kSlice) {
+			const std::size_t end = std::min(a_references.size(), next + kSlice);
 			slice->references.assign(std::make_move_iterator(a_references.begin() + next), std::make_move_iterator(a_references.begin() + end));
 			push();
 		}
