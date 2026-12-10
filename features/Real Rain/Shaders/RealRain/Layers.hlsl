@@ -325,6 +325,14 @@ PS_OUTPUT main(VS_OUTPUT input)
 		const float3 hit = ShellHit(shell, direction, horizontal);
 		const float metresToHit = 1.0 / (radius * GAME_UNIT_TO_M);  // Scales hit to the point along the ray at a horizontal distance in m
 
+		// Share of the shell's thickness in front of the scene
+		const float inFront = saturate((sceneDistance - RainLayers::Edges[shell]) / thickness);
+		// The nearest shell's veil counts drops from the camera out, not from its inner edge, or it would start along a
+		// visible line on flat ground. Tested before the occlusion map, so a shell behind the scene skips its load
+		const float veilLength = shell == 0 ? min(sceneDistance, RainLayers::Edges[1]) : thickness * inFront;  // m
+		if (veilLength <= 0.0)
+			continue;
+
 		// No rain under cover or underwater, as for the engine's drops. The occlusion map only covers a box around the
 		// camera sized for the engine's rain, and the far shell reaches past it: a load there returns 0, which would read
 		// as cover and cut the shell along the box's edge, so points outside the map are taken as open sky
@@ -336,13 +344,6 @@ PS_OUTPUT main(VS_OUTPUT input)
 		if (occlusion - underwater < 0.0)
 			continue;
 
-		// Share of the shell's thickness in front of the scene
-		const float inFront = saturate((sceneDistance - RainLayers::Edges[shell]) / thickness);
-		// The nearest shell's veil counts drops from the camera out, not from its inner edge, or it would start along a
-		// visible line on flat ground
-		const float veilLength = shell == 0 ? min(sceneDistance, RainLayers::Edges[1]) : thickness * inFront;  // m
-		if (veilLength <= 0.0)
-			continue;
 		// The nearest shell's streaks fade in where the engine's drops thin out, so there's no seam
 		const float streakFade = shell == 0 ? smoothstep(0.0, 1.0, saturate((sceneDistance - RainLayers::Edges[0]) / RainLayers::StreakFadeIn)) : 1.0;
 		const float streakFront = inFront * streakFade;
