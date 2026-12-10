@@ -259,8 +259,11 @@ namespace DCLF
 				if (++mismatchByVariable[fmt::format("{} {}", what, i)] <= 2) {
 					float native = 0;
 					std::memcpy(&native, &a_native.bytes[(nativeOffset + firstComponent) * 4], 4);
-					NoteMismatch(fmt::format("{} {} variable {} component {}: DCLF {}, native {}{}", Describe(a_geometry), what, i, firstComponent,
-						a_expected.floats[ourOffset + firstComponent], native, compareContext));
+					auto note = fmt::format("{} {} variable {} component {}: DCLF {}, native {}{}", Describe(a_geometry), what, i, firstComponent,
+						a_expected.floats[ourOffset + firstComponent], native, compareContext);
+					if (!labelPrefix.empty() && faceSamples.size() < kMaxSamples)
+						faceSamples.push_back(note);
+					NoteMismatch(std::move(note));
 				}
 			}
 		}
@@ -1075,6 +1078,9 @@ namespace DCLF
 		if (faceDraws)
 			logger::info("[DCLF] face capture parity: {} reflection face Lighting draws, {} of objects in the tables checked against their main rows, {} differ, {} untracked",
 				faceDraws, faceChecked, faceMismatched, faceUntracked);
+		for (const auto& sample : faceSamples)
+			logger::info("[DCLF]   face: {}", sample);
+		faceSamples.clear();
 		faceDraws = faceChecked = faceMismatched = faceUntracked = 0;
 		std::string blocks;
 		for (const auto& [what, counts] : blockCoverage)
