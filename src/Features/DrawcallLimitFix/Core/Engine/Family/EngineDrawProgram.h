@@ -102,7 +102,8 @@ namespace DCLF::Family
 		/**
 		 * @brief Render thread. The key's program once built. Null while it builds, and for a key whose states have no ORG form
 		 * (logged once). Never builds and never waits: an unseen key is posted to the program service and listed in the manifest.
-		 * A failed build is fatal. The defines follow from the family's shader type, so a_shader is not read.
+		 * A failed first build of a key is fatal; a failed rebuild (RebuildAll) is logged once per family and the key keeps its
+		 * previous program. The defines follow from the family's shader type, so a_shader is not read.
 		 * a_building, when given, is set true when null means the program is still building, and false otherwise.
 		 */
 		std::shared_ptr<const RasterProgram> Get(const ProgramKey& a_key, const RE::BSShader& a_shader, bool* a_building = nullptr);
@@ -139,7 +140,8 @@ namespace DCLF::Family
 
 	/**
 	 * @brief Any thread. Every family builds its programs again with CS's shader defines as they are now, as each next draws (Get).
-	 * Each key keeps drawing with its previous program until the new one is built. For a shader cache clear, which can change them.
+	 * Each key keeps drawing with its previous program until the new one is built, and for good when the rebuild fails (logged once
+	 * per family). For a shader cache clear, which can change them.
 	 */
 	void RebuildAll();
 }

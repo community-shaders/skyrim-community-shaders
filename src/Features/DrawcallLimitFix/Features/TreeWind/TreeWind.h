@@ -116,7 +116,9 @@ namespace DCLF::Features::TreeWind
 		std::uint32_t treeCount = 0, windSlot = 0, frame = 0;  // windSlot: the wind buffer this render writes (RenderSerial's parity)
 		std::uint32_t treeSeedsIndex = 0;  // the seeds pool's backing the frame reads (SeedsIndex)
 		TreeWindFrame inputs{};
-		std::uint32_t padding2[2]{};
+		// The SRV of the clocks TreeWindCS last stepped while the bound clocks are a version it has not stepped (a growth's), or 0.
+		std::uint32_t carryIndex = 0;
+		std::uint32_t padding2 = 0;
 	};
 	static_assert(sizeof(TreeWindFrameRow) == 64);
 

@@ -32,7 +32,7 @@ struct TreeWindFrameRow
 	float FadeStart;
 	float FadeEnd;
 	float TimerScale;
-	uint RowPadding1;
+	uint CarryIndex;  // StructuredBuffer<TreeClock>, the clocks last stepped while Clocks is a version not stepped yet, or 0
 	uint RowPadding2;
 };
 
@@ -124,6 +124,14 @@ float Distance2(float3 a_position)
 			tree.SeedOdd = odd;
 		}
 		TreeClock clock = clocks[slot];
+		// A growth's clocks are undefined. Each tree's clock carries over from the clocks last stepped, as no frame lost it.
+		if (W.CarryIndex != 0u) {
+			StructuredBuffer<TreeClock> carry = ResourceDescriptorHeap[W.CarryIndex];
+			uint count, stride;
+			carry.GetDimensions(count, stride);
+			if (slot < count)
+				clock = carry[slot];
+		}
 		if (clock.Generation != tree.Generation) {
 			clock.Timer = tree.Timer;
 			clock.PreviousTimer = tree.PreviousTimer;

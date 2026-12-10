@@ -17,7 +17,6 @@
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeState.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeWriters.h"
-#include "RenderGraph/Async/Retirement.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
 #include <algorithm>
@@ -77,14 +76,6 @@ namespace DCLF::Features::Fades
 				Diagnostics::Notify(Diagnostics::FadeInputsVaried{ Scene::FrameView::Get().SceneStep() });
 		}
 
-		/** @brief Lets a held version go. The renders that read it were submitted, so its backing is not reused before they retire. */
-		void LetGo(org::services::NamedEntry& a_entry)
-		{
-			if (a_entry.lease)
-				a_entry.lease.Bind(::RenderGraph::Frame::Retirement::SubmittedPoint());
-			a_entry = {};
-		}
-
 		/**
 		 * @brief FadeStateCS's carry for render a_render, and what it writes. While the adopted step states are a version FadeStateCS has
 		 * not stepped roots in (a growth's, whose contents are undefined), it carries each root's state from the states it last published.
@@ -96,7 +87,7 @@ namespace DCLF::Features::Fades
 			const auto steps = a_adopted.Of(a_scene.fadeStates).serial;
 			if (a_scene.fadeStatesCarryRender != a_render) {
 				a_scene.fadeStatesCarryRender = a_render;
-				LetGo(a_scene.fadeStatesCarry);
+				Draws::LetGo(a_scene.fadeStatesCarry);
 				if (const auto& lastWritten = a_scene.fadeStatesWritten[a_scene.fadeStatesLastSlot]; lastWritten.version && a_scene.fadeStatesStepped != steps)
 					a_scene.fadeStatesCarry = lastWritten;
 			}
@@ -105,7 +96,7 @@ namespace DCLF::Features::Fades
 				const std::uint32_t slot = static_cast<std::uint32_t>(a_render & 1);
 				const auto& out = a_adopted.Of(a_scene.fadeStatesOut[slot]);
 				if (auto& written = a_scene.fadeStatesWritten[slot]; written.serial != out.serial) {
-					LetGo(written);
+					Draws::LetGo(written);
 					written = out;
 				}
 				a_scene.fadeStatesLastSlot = slot;

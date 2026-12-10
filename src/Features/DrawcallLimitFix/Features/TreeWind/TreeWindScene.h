@@ -31,9 +31,26 @@ namespace DCLF::Features::TreeWind
 		Draws::Versioned trees, treeClocks;
 		std::shared_ptr<org::Buffer> treeFrameBuffer;  // TreeWindFrameRow
 		// One wind buffer per render parity (FrameView::RenderSerial). The Z-prepass writes this render's and the draws read the other.
+		// A version TreeWindCS has not written yet (a growth's, zero-filled) is read through the version it last wrote for the parity
+		// (WindReadCarry), so a growth does not drop the trees to their listing's wind for a frame.
 		std::array<Draws::Versioned, 2> treeWindRows;
 		/** @brief The wind buffer render a_render's draws read, which the render before wrote. */
 		const Draws::Versioned& WindReadBuffer(std::uint64_t a_render) const { return treeWindRows[(a_render + 1) & 1]; }
+		// Render thread. Per parity, the wind version TreeWindCS last wrote, held until it writes the parity again.
+		std::array<org::services::NamedEntry, 2> windWritten;
+		/**
+		 * @brief Render thread. When a_adopted names a version of a_render's read wind that TreeWindCS has not written (a growth's,
+		 * zero-filled), the SRV of the version it last wrote for that parity: the wind the render before wrote. Otherwise 0.
+		 */
+		std::uint32_t WindReadCarry(const Draws::NamedVersions& a_adopted, std::uint64_t a_render) const
+		{
+			const auto& written = windWritten[(a_render + 1) & 1];
+			return written.version && a_adopted.Of(WindReadBuffer(a_render)).serial != written.serial ? written.srvIndex : 0u;
+		}
+		// Render thread. The clocks version TreeWindCS last stepped trees in. While the adopted one is another (a growth's, whose
+		// contents are undefined), it is held as clocksCarry for the render that reads it, and TreeWindCS takes each clock from it.
+		org::services::NamedEntry clocksStepped, clocksCarry;
+		std::uint64_t clocksCarryRender = ~0ull;
 		org::services::FilledContents<> treesFilled;  // the tree rows' content epoch (SceneTables::treesContentEpoch)
 		/** @brief The tree rows' content epoch held by the version a_sealed names, ~0 for none. */
 		std::uint64_t TreesContentEpoch(const Draws::NamedVersions& a_sealed) const { return treesFilled.Since(a_sealed.Of(trees)).value_or(~0ull); }
