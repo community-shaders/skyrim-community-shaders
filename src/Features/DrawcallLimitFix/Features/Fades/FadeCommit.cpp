@@ -17,6 +17,7 @@
 #include "Features/DrawcallLimitFix/Features/Fades/FadeScene.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeState.h"
 #include "Features/DrawcallLimitFix/Features/Fades/FadeWriters.h"
+#include "RenderGraph/Async/Retirement.h"
 #include "RenderGraph/RenderGraphRuntime.h"
 
 #include <algorithm>
@@ -76,6 +77,43 @@ namespace DCLF::Features::Fades
 				Diagnostics::Notify(Diagnostics::FadeInputsVaried{ Scene::FrameView::Get().SceneStep() });
 		}
 
+		/** @brief Lets a held version go. The renders that read it were submitted, so its backing is not reused before they retire. */
+		void LetGo(org::services::NamedEntry& a_entry)
+		{
+			if (a_entry.lease)
+				a_entry.lease.Bind(::RenderGraph::Frame::Retirement::SubmittedPoint());
+			a_entry = {};
+		}
+
+		/**
+		 * @brief FadeStateCS's carry for render a_render, and what it writes. While the adopted step states are a version FadeStateCS has
+		 * not stepped roots in (a growth's, whose contents are undefined), it carries each root's state from the states it last published.
+		 * The published version it writes is held until it writes that parity again, so the next render reads it while a growth's
+		 * zero-filled version is unwritten (FadeStatesReadCarry). Once per render; a repeat commit of the render gets the same answer.
+		 */
+		std::uint32_t CarryStates(const Draws::NamedVersions& a_adopted, FadeScene& a_scene, std::uint64_t a_render)
+		{
+			const auto steps = a_adopted.Of(a_scene.fadeStates).serial;
+			if (a_scene.fadeStatesCarryRender != a_render) {
+				a_scene.fadeStatesCarryRender = a_render;
+				LetGo(a_scene.fadeStatesCarry);
+				if (const auto& last = a_scene.fadeStatesWritten[a_scene.fadeStatesLastSlot]; last.version && a_scene.fadeStatesStepped != steps)
+					a_scene.fadeStatesCarry = last;
+			}
+			// With no roots the dispatch writes nothing.
+			if (a_scene.fadeRootCount) {
+				const std::uint32_t slot = static_cast<std::uint32_t>(a_render & 1);
+				const auto& out = a_adopted.Of(a_scene.fadeStatesOut[slot]);
+				if (auto& written = a_scene.fadeStatesWritten[slot]; written.serial != out.serial) {
+					LetGo(written);
+					written = out;
+				}
+				a_scene.fadeStatesLastSlot = slot;
+				a_scene.fadeStatesStepped = steps;
+			}
+			return a_scene.fadeStatesCarry.version ? a_scene.fadeStatesCarry.srvIndex : 0u;
+		}
+
 		/** @brief Uploads the static rows the sealed version is missing, and the frame row. */
 		void UploadFadeRoots(const Draws::NamedVersions& a_sealed, const SceneTables& a_tables, std::uint32_t a_frame, const FadeFrame& a_inputs,
 			FadeScene& a_scene, Draws::CommitUploads& a_uploads)
@@ -102,7 +140,9 @@ namespace DCLF::Features::Fades
 			}
 			a_scene.fadeFrame.rootCount = a_scene.fadeRootCount;
 			a_scene.fadeFrame.sceneFrame = a_scene.fadeFrameNumber;
-			a_scene.fadeFrame.outSlot = static_cast<std::uint32_t>(Scene::FrameView::Get().RenderSerial() & 1);
+			const std::uint64_t render = Scene::FrameView::Get().RenderSerial();
+			a_scene.fadeFrame.outSlot = static_cast<std::uint32_t>(render & 1);
+			a_scene.fadeFrame.carryIndex = CarryStates(a_sealed, a_scene, render);
 			a_uploads(a_scene.fadeFrameBuffer, &a_scene.fadeFrame, sizeof(FadeFrame), 0);
 		}
 

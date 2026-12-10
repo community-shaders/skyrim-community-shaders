@@ -45,6 +45,7 @@ namespace DCLF::Api
 		bool renderThread = false;                                      // only then may index answer
 		const std::shared_ptr<org::VersionedBuffer>* buffer = nullptr;  // null means no answer
 		std::uint32_t index = ~0u;  // a descriptor index instead, render thread only
+		const org::services::NamedVersions* adopted = nullptr;  // the versions the frame names
 	};
 }
 

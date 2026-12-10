@@ -130,10 +130,27 @@ namespace DCLF::Features::Fades
 		{
 			std::vector<std::uint32_t> roots, asked, programs;
 		} fadeRootProgramsBatch;
-		// Indexed by render parity (FrameView::RenderSerial). Every version is zero-filled, so builds fall back to the static row's state.
+		// Indexed by render parity (FrameView::RenderSerial). Every version is zero-filled. A version FadeStateCS has not written yet
+		// is read through the version it last wrote for the parity (FadeStatesReadCarry), so a growth does not drop roots to their seed.
 		std::array<Draws::Versioned, 2> fadeStatesOut;
 		/** @brief The states render a_render's builds read, which the render before wrote. */
 		const Draws::Versioned& FadeStatesRead(std::uint64_t a_render) const { return fadeStatesOut[(a_render + 1) & 1]; }
+		// Render thread. Per parity, the published version FadeStateCS last wrote, held until it writes the parity again.
+		std::array<org::services::NamedEntry, 2> fadeStatesWritten;
+		std::uint32_t fadeStatesLastSlot = 0;   // the parity it wrote last
+		std::uint64_t fadeStatesStepped = 0;    // the serial of the step-state version it last stepped roots in
+		// Render thread. FadeFrame::carryIndex's published version, held for the render that reads it, and that render's serial.
+		org::services::NamedEntry fadeStatesCarry;
+		std::uint64_t fadeStatesCarryRender = ~0ull;
+		/**
+		 * @brief Render thread. When a_adopted names a version of a_render's read states that FadeStateCS has not written (a growth's,
+		 * zero-filled), the SRV of the version it last wrote for that parity: the states the render before published. Otherwise 0.
+		 */
+		std::uint32_t FadeStatesReadCarry(const Draws::NamedVersions& a_adopted, std::uint64_t a_render) const
+		{
+			const auto& written = fadeStatesWritten[(a_render + 1) & 1];
+			return written.version && a_adopted.Of(FadeStatesRead(a_render)).serial != written.serial ? written.srvIndex : 0u;
+		}
 		org::services::FilledContents<> fadeRootsFilled;
 		/** @brief Content epoch of the fadeRoots version named in a_sealed, or ~0 if none. */
 		std::uint64_t FadeRootsContentEpoch(const Draws::NamedVersions& a_sealed) const { return fadeRootsFilled.Since(a_sealed.Of(fadeRoots)).value_or(~0ull); }

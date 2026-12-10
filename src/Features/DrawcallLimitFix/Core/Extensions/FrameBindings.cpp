@@ -49,6 +49,7 @@ namespace DCLF::Extensions
 		const auto bindings = RegisteredFrameBindings();
 		for (std::size_t i = 0; i < bindings.size(); ++i) {
 			Api::FrameBindingSelect select{ a_scene, a_frame, a_renderThread };
+			select.adopted = &a_sealed;
 			bindings[i].select(select);
 			a_out[i] = select.buffer && *select.buffer ? a_sealed.Of(**select.buffer).srvIndex :
 			           a_renderThread && select.index != 0 ? select.index :
