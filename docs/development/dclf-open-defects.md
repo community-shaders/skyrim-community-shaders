@@ -85,6 +85,7 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Native particle quads faced by the game's camera, not the drawn one: decision TBD (`plans/particle-camera.md`).
 -   Guest stopped on Cloud Shadows at Riverwood in SkyrimOvercastWar (fatal tap error, `ORGCloudShadows.cpp:703`): a sky
     draw whose texture was still streaming in failed its batch, so a reflection face's cloud layer went to the engine's D3D11
     draw. Such a draw is now left out until the texture is in; decision 499 (`plans/guest-cloudshadow.md`).
@@ -335,13 +336,6 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     of the projected-UV textures at the start of `BSGraphics::State` is the first to check. **Next:** wrap the unwrapped reads,
     list the fields of these objects the game thread writes and move them to the snapshot, and add a debug switch with
     hardware write watchpoints on chosen fields for the game thread.
--   **Native: particle quads face, sort and fade by the game's camera, not the drawn one.** The particle palette rows are
-    expanded (`ParticleSnapshots::Expand`) in the frame values' sampling job, a game-half copy-group member run once per
-    ticket, with the kick's camera. The render half's camera (`FrameCamera::View()`, the upload job's `job.place`) comes after
-    that, and a repeated render of one ticket gets no new expansion at all. With late look or the presentation blend the drawn
-    eye differs from the game's (third-person orbit, up to about 150 units). Overwriting the ticket's camera on the render half
-    would change nothing. **Next:** expand particle blocks per render in the upload job from immutable slot copies the
-    sampling job hands over (design and cost in `plans/tree-clocks.md`, item 2), chosen over GPU expansion (decision 491).
 
 -   **Effects11's sky is brighter before post in native** (`plans/reflect-gaps.md`, item 4). With NAT 3.1.1C and the camera
     at the sky, native-vulkan's kMAIN sky is 88.7 / 116.5 / 172.5 against D3D11's 65.1 / 83.5 / 126.6, same hue, by a near

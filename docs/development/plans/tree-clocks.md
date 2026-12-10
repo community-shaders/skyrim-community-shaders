@@ -52,6 +52,8 @@ Compile-checked (Opt build); no in-game growth of real tree clocks could be show
 
 Not fixed this round (director's call after the finding below). The defect entry's suggestion does not fit the pipeline.
 
+Built after decision 491 on `fix/particle-camera`: see `plans/particle-camera.md`.
+
 ### Finding
 
 The particle palette rows are expanded in the frame values' sampling job: `ParticleRows` `SampleChunk` calls
@@ -61,7 +63,7 @@ kick's camera is consumed there, not at the upload. By the time the render half 
 (late look, the presentation blend) also needs its own facing, and no sample runs for it. So overwriting the ticket's main
 camera on the render half changes nothing.
 
-### Design (not built)
+### Design (built: `plans/particle-camera.md`)
 
 Move particle expansion from the sampling job to the upload job, per render:
 
