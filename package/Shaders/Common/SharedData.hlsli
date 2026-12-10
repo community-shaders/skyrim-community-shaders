@@ -619,7 +619,8 @@ namespace SharedData
 		float4 CloudColor;      // rgb: vanilla cloud layers' mean colour, scene space; w: their cover, 0-1
 		uint LightCount;        // Lights in LightPosition and LightColor
 		float CurtainStrength;  // Times the weather's rain a curtain's core holds
-		float2 Pad;
+		float ShellOverlap;     // Streaks a near shell pixel tests per drop size; the far shell tests one fewer
+		float Pad;
 		float4 LightPosition[8];  // xyz: world position, game units; w: falloff softening, game units^2
 		float4 LightColor[8];     // rgb: colour, scene space; w: fade
 	};
