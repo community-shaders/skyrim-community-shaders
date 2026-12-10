@@ -320,6 +320,21 @@ private:
 	std::unique_ptr<StructuredBuffer> driftTableBuffer;
 	winrt::com_ptr<ID3D11VertexShader> layersVS;
 	winrt::com_ptr<ID3D11PixelShader> layersPS;
+	// Shell fields: what the shells take only from the view direction, at 1 / kShellFieldScale of render size. Mirrors
+	// RainLayers::FieldScale and TexShellFields in Layers.hlsl, which lists the slices; read with curtainSampler
+	static constexpr UINT kShellFieldScale = 4;
+	static constexpr UINT kShellFieldSlot = 5;
+	static constexpr UINT kShellFieldSlices = 4;
+	winrt::com_ptr<ID3D11VertexShader> shellFieldsVS;
+	winrt::com_ptr<ID3D11PixelShader> shellFieldsPS;
+	std::unique_ptr<Texture2D> shellFieldTexture;
+	std::array<winrt::com_ptr<ID3D11RenderTargetView>, kShellFieldSlices> shellFieldTargets;  ///< One per slice
+	/**
+	 * @brief Draws the shell fields at a fraction of a_target's size, leaving the viewport as it found it. The caller
+	 * restores the targets, shaders and blend state.
+	 * @return False if the field texture couldn't be created, which skips the shells.
+	 */
+	bool DrawShellFields(ID3D11RenderTargetView* a_target);
 	winrt::com_ptr<ID3D11RasterizerState> layersRasterizerState;
 	winrt::com_ptr<ID3D11DepthStencilState> layersDepthState;  ///< The rain's depth state, writes off
 	D3D11_DEPTH_STENCIL_DESC layersDepthDesc{};                ///< Source of layersDepthState, to detect changes
@@ -349,7 +364,7 @@ private:
 	winrt::com_ptr<ID3D11VertexShader> curtainsVS;
 	winrt::com_ptr<ID3D11PixelShader> curtainsTracePS;
 	winrt::com_ptr<ID3D11PixelShader> curtainsCompositePS;
-	winrt::com_ptr<ID3D11SamplerState> curtainSampler;
+	winrt::com_ptr<ID3D11SamplerState> curtainSampler;  ///< Linear clamp, for the curtains and the shell fields
 	/// Traced curtains (coverage, coverage * distance) at 1 / kCurtainScale of render size. Ping-ponged: each frame traces
 	/// into one, blending in the other as history
 	std::array<std::unique_ptr<Texture2D>, 2> curtainTextures;

@@ -1,6 +1,8 @@
 // Rain shells: camera-centred cylinders holding the drops beyond the engine's rain volume, which is too small to hold them.
 // Drawn right after the rain, with its targets, depth and precipitation occlusion still bound. One cone is drawn, the
 // nearest shell's; the pixel shader finds every shell along its ray and blends them far to near.
+// SHELL_FIELDS first draws, at quarter resolution, what each pixel's shells take only from its view direction and which
+// changes over tens of metres: the fog and atmosphere in front of each shell and the far shell's gust.
 
 #include "Common/ColorManagement.hlsli"
 #include "Common/FrameBuffer.hlsli"
@@ -34,6 +36,10 @@ namespace RainLayers
 	// Looking up, the columns pinch together, so the streaks fade into the shell's even haze
 	static const float UpFadeStart = 0.57;  // sin(35 degrees)
 	static const float UpFadeEnd = 0.93;    // sin(68 degrees)
+	// Past the streak fade only the haze is drawn, which reads the gusts and occlusion at the height of the fade's end
+	static const float MinHorizontal = sqrt(1.0 - UpFadeEnd * UpFadeEnd);
+	// Full-resolution pixels per shell field pixel, each way. Mirrors RealRain::kShellFieldScale
+	static const float FieldScale = 4.0;
 
 	// The nearest shell also draws the veil from the camera out, so it's drawn just in front of the camera
 	static const float NearVeilStart = 0.5;  // m
@@ -60,6 +66,12 @@ namespace RainLayers
 	}
 }
 
+#ifdef SHELL_FIELDS
+struct VS_OUTPUT
+{
+	float4 Position: SV_POSITION0;
+};
+#else
 struct VS_OUTPUT
 {
 	float4 Position: SV_POSITION0;
@@ -70,8 +82,18 @@ struct VS_OUTPUT
 	nointerpolation float4 Occlusion3: TEXCOORD4;
 	nointerpolation float CubeSize: TEXCOORD5;
 };
+#endif
 
-#ifdef VSHADER
+#if defined(VSHADER) && defined(SHELL_FIELDS)
+// One triangle over the whole target
+VS_OUTPUT main(uint vertexID : SV_VertexID)
+{
+	VS_OUTPUT vsout;
+	const float2 corner = float2((vertexID << 1) & 2, vertexID & 2);
+	vsout.Position = float4(corner * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+	return vsout;
+}
+#elif defined(VSHADER)
 // The rain draw's geometry buffer, still bound; its transforms map into the precipitation occlusion texture
 cbuffer PerGeometry : register(b2)
 {
@@ -128,6 +150,11 @@ Texture2D<float4> TexUnderwaterMask : register(t3);
 Texture2D<float> TexSceneDepth : register(t4);       // Depth including water
 StructuredBuffer<float4> DriftTable : register(t6);  // RealRain::UpdateDriftTable; read through DriftAt
 Texture2D<float4> TexDropSkyLight : register(t7);    // Raindrop::DropSkyLight's table
+// The shell fields (SHELL_FIELDS), drawn by RealRain::DrawShellFields. Slice 2 * shell: transmittance of the fog and
+// atmosphere in front of that shell (rgb); slice 2 * shell + 1: their light (rgb). Slice 0's alpha: the far shell's gust
+// over its whole stretch
+Texture2DArray<float4> TexShellFields : register(t5);
+SamplerState SampShellFields : register(s4);  // Linear clamp
 
 cbuffer PerGeometry : register(b2)
 {
@@ -170,6 +197,61 @@ float4 DriftAt(float tau, float2 predicted)
 	return drift;
 }
 
+/** @brief Where a ray meets a shell's cylinder, camera-relative; looking up, held at the height where the streaks have faded. */
+float3 ShellHit(uint shell, float3 direction, float horizontal)
+{
+	return direction * (RainLayers::ShellRadius(shell) / max(horizontal, RainLayers::MinHorizontal));
+}
+
+/**
+ * @brief Gust density averaged over the stretch of ray a shell's rain fills, from veilNear to veilFar (m, horizontal),
+ * so sheets sit at their real distance and ground in front hides them: read at the stretch's middle, each sheet spread
+ * over its crossing of the stretch.
+ */
+float StretchGust(float3 direction, float horizontal, float veilNear, float veilFar)
+{
+	const float3 middle = direction * (0.5 * (veilNear + veilFar) / (max(horizontal, RainLayers::MinHorizontal) * GAME_UNIT_TO_M));
+	return Raindrop::Gust(middle, Raindrop::GustChance, 0.0, veilFar - veilNear, 1.0, 0.0, direction.xy);
+}
+
+#	ifdef SHELL_FIELDS
+struct PS_OUTPUT
+{
+	float4 NearTransmittance: SV_Target0;  // a: the far shell's gust
+	float4 NearLuminance: SV_Target1;
+	float4 FarTransmittance: SV_Target2;
+	float4 FarLuminance: SV_Target3;
+};
+
+PS_OUTPUT main(VS_OUTPUT input)
+{
+	// The ray through the middle of the full-resolution pixels this one stands for
+	const float2 pixel = input.Position.xy * RainLayers::FieldScale;
+	const float2 screenUV = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition(pixel * SharedData::BufferDim.zw);
+	const float4 onRay = mul(FrameBuffer::CameraViewProjInverse, float4(2.0 * float2(screenUV.x, 1.0 - screenUV.y) - 1.0, 0.5, 1.0));
+	const float3 direction = normalize(onRay.xyz / onRay.w);
+	const float horizontal = length(direction.xy);
+
+	PS_OUTPUT psout;
+	const uint farShell = RainLayers::ShellCount - 1;
+	psout.NearTransmittance = float4(1.0, 1.0, 1.0, StretchGust(direction, horizontal, RainLayers::Edges[farShell], RainLayers::Edges[farShell + 1]));
+	psout.NearLuminance = 0.0;
+	psout.FarTransmittance = 1.0;
+	psout.FarLuminance = 0.0;
+#		if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
+	if (SharedData::PostWaterComposite) {
+		const ViewAtmosphere::Medium nearMedium = ViewMedium::SampleViewMedium(ShellHit(0, direction, horizontal), screenUV, SampSourceTexture);
+		const ViewAtmosphere::Medium farMedium = ViewMedium::SampleViewMedium(ShellHit(farShell, direction, horizontal), screenUV, SampSourceTexture);
+		psout.NearTransmittance.rgb = nearMedium.transmittance;
+		psout.NearLuminance.rgb = nearMedium.luminance;
+		psout.FarTransmittance.rgb = farMedium.transmittance;
+		psout.FarLuminance.rgb = farMedium.luminance;
+	}
+#		endif
+	return psout;
+}
+#	else
+
 struct PS_OUTPUT
 {
 	float4 Color: SV_Target0;
@@ -181,8 +263,6 @@ PS_OUTPUT main(VS_OUTPUT input)
 	const float3 direction = normalize(input.CameraPosition);
 	const float horizontal = length(direction.xy);
 	const float upFade = 1.0 - smoothstep(RainLayers::UpFadeStart, RainLayers::UpFadeEnd, direction.z);  // Streaks' share
-	// Past the streak fade only the haze is drawn, which reads the gusts and occlusion at the height of the fade's end
-	static const float MinHorizontal = sqrt(1.0 - RainLayers::UpFadeEnd * RainLayers::UpFadeEnd);
 	const float4x4 occlusionTransform = float4x4(input.Occlusion0, input.Occlusion1, input.Occlusion2, input.Occlusion3);
 	const float underwater = TexUnderwaterMask.Sample(SampUnderwaterMask, TextureSize.yz * input.Position.xy).x;
 
@@ -218,7 +298,10 @@ PS_OUTPUT main(VS_OUTPUT input)
 
 	// Sub-pixel drop colour: light transmitted from behind plus a little reflected from in front, from the drop sky table
 	const float3 backgroundLight = Raindrop::DropSkyLight(TexDropSkyLight, direction);
-	const float2 screenUV = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition(input.Position.xy * SharedData::BufferDim.zw);
+	float3 fieldsSize;
+	TexShellFields.GetDimensions(fieldsSize.x, fieldsSize.y, fieldsSize.z);
+	const float2 fieldsUV = input.Position.xy / (RainLayers::FieldScale * fieldsSize.xy);
+	const float4 nearFields = TexShellFields.SampleLevel(SampShellFields, float3(fieldsUV, 0.0), 0);
 
 	// All shells in one draw, far to near, each blended over the ones behind it as separate draws would be. Kept
 	// premultiplied by coverage
@@ -233,8 +316,8 @@ PS_OUTPUT main(VS_OUTPUT input)
 		// drawn cone is the nearest shell's, which reaches furthest down
 		if (direction.z * RainLayers::DrawnEdge(shell) < -RainLayers::HalfHeight * radius * GAME_UNIT_TO_M * horizontal)
 			continue;
-		const float distance = radius / max(horizontal, MinHorizontal);
-		const float3 hit = direction * distance;
+		const float distance = radius / max(horizontal, RainLayers::MinHorizontal);
+		const float3 hit = ShellHit(shell, direction, horizontal);
 		const float metresToHit = 1.0 / (radius * GAME_UNIT_TO_M);  // Scales hit to the point along the ray at a horizontal distance in m
 
 		// No rain under cover or underwater, as for the engine's drops. The occlusion map only covers a box around the
@@ -263,12 +346,14 @@ PS_OUTPUT main(VS_OUTPUT input)
 		const float columnWidthM = columnWidth * GAME_UNIT_TO_M;
 		const float plainPixelHeight = distance * pixelAngle / horizontal;  // A pixel's height on the unmoved shell
 
-		// Gust density averaged over the stretch of ray the shell's rain fills (not the drawn surface), so sheets sit at
-		// their real distance and ground in front hides them: read at the stretch's middle, each sheet spread over its
-		// crossing of the stretch
+		// The far shell's gust over its whole stretch comes from the fields; where the scene cuts the stretch short, it's
+		// read here
 		const float veilNear = shell == 0 ? 0.0 : RainLayers::Edges[shell];
 		const float veilFar = min(sceneDistance, RainLayers::Edges[shell + 1]);
-		const float gust = Raindrop::Gust(hit * (0.5 * (veilNear + veilFar) * metresToHit), Raindrop::GustChance, 0.0, veilFar - veilNear, 1.0, 0.0, direction.xy);
+		float gust;
+		[branch] if (shell == RainLayers::ShellCount - 1 && veilFar >= RainLayers::Edges[shell + 1])
+			gust = nearFields.a;
+		else gust = StretchGust(direction, horizontal, veilNear, veilFar);
 		// Lamps and fires light the drops in the same stretch of ray. Drawn drops each take the light at their own depth
 		// from the lights that reach the stretch most, and the mean of the others; the rest take the mean from all of them
 		const float unitsPerMetre = distance * metresToHit;  // Ray length per m of horizontal distance
@@ -388,12 +473,13 @@ PS_OUTPUT main(VS_OUTPUT input)
 		}
 		float3 color = ColorManagement::LinearToScene(light);
 
-#	if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
+#		if defined(PHYSICAL_SKY) || defined(EXP_HEIGHT_FOG)
 		if (SharedData::PostWaterComposite) {
-			const ViewAtmosphere::Medium medium = ViewMedium::SampleViewMedium(hit, screenUV, SampSourceTexture);
-			color = ColorManagement::SceneColor::ScaleAndAddLinear(color, medium.transmittance, medium.luminance);
+			const float3 transmittance = shell == 0 ? nearFields.rgb : TexShellFields.SampleLevel(SampShellFields, float3(fieldsUV, 2.0 * shell), 0).rgb;
+			const float3 luminance = TexShellFields.SampleLevel(SampShellFields, float3(fieldsUV, 2.0 * shell + 1.0), 0).rgb;
+			color = ColorManagement::SceneColor::ScaleAndAddLinear(color, transmittance, luminance);
 		}
-#	endif
+#		endif
 		sceneColor = color * alpha + sceneColor * (1.0 - alpha);
 		sceneAlpha = alpha + sceneAlpha * (1.0 - alpha);
 	}
@@ -405,4 +491,5 @@ PS_OUTPUT main(VS_OUTPUT input)
 	psout.Normal = float4(0, 1, 0, sceneAlpha);
 	return psout;
 }
+#	endif
 #endif
