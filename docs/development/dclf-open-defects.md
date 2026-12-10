@@ -442,10 +442,6 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     4K flight (7.6 of 7.2 GB), it unloaded the oldest buffered exterior cells every ~1.2 s while usage barely moved (7834 to
     7659 MiB), so the grid had to load cells again on the main thread. **Next:** its owner checks what it frees against
     what the cell loader is about to attach, at 1080p.
--   **Native frame brightness follows the game camera, not the drawn one** (`plans/particle-camera.md`, runs `pc-before3-nvk`,
-    `pc-after2-nvk`). With the drawn camera pinned and the game camera turned about 90 degrees, the whole frame's brightness
-    changes in native. Some input the frame reads (exposure, sun or sky direction terms) is taken from the game camera.
-    **Next:** find which frame value it is, with late look on.
 -   **Guest crash in the Sky update under Improved Camera** (run `fc2-gv3b`, once, 5 frames after world-ready).
     ImprovedCameraSE's SkyUpdate -> CS SkySync -> AE 26229/26236 -> `NiLookAtInterpolator` with a null target. Not
     chased. **Next:** check whether SkySync's call into the sky update can run before the look-at target exists.
@@ -550,6 +546,10 @@ These differences from the engine are known, measured and left as they are. Each
 -   **The tundra's flame-like red and yellow grass** is the grass's own texture (decision 380, `plans/grassfire.md`).
 -   **Texture transforms before the Z-prepass**: no earlier epoch reads the main rows (decision 381, `plans/texxform.md`).
     Shadow rows take an alpha-tested caster's transform from the newest buffer, at most one lane step behind; not visible.
+-   **Native frame brightness does not follow the game camera** (decision TBD, `plans/camera-brightness.md`). Pinned, with
+    exposure settled, turning or pitching the game camera moves the frame and the main target by no more than their noise,
+    indoors and out, in native Vulkan and D3D12. particle-camera's change was exposure still adapting after the load and the
+    player's torch light, which turns with the player.
 
 ### Reflection faces take the main pass's lighting
 
