@@ -1,5 +1,6 @@
 #include "GrassOptimizations.h"
 
+#include "Features/GrassCollision.h"
 #include "Profiler.h"
 #include "State.h"
 #include "TruePBR.h"
@@ -249,6 +250,7 @@ void GrassOptimizations::UpdateGrass(const RE::NiCamera* cam, const CullView& vi
 	timeAccum += globals::game::smState->timerValues[1];
 	prevTimeBase = timeBase;
 	timeBase = globals::game::smState->timerValues[4] * 0.0016666667f * 6.2831802f;
+	globals::features::grassCollision.AdvanceStormTime(timeBase - prevTimeBase);
 
 	const auto iniFloat = [](const char* name, float fallback) {
 		auto* setting = RE::GetINISetting(name);

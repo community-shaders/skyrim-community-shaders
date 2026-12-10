@@ -49,6 +49,9 @@ public:
 		float WindFlutterSpeed = 3.0f;
 		// Share of the rolling ripple left in a full storm (1 = unchanged); storms are then mostly gusts and flutter.
 		float WindStormRipple = 0.30f;
+		// Storm waves: extra speed (0 = vanilla speed) and how irregular their length and height are (0 = regular).
+		float WindStormWaveSpeed = 2.0f;
+		float WindStormWaveVariation = 1.0f;
 		// Gust front: the gust sweeps across the land along the wind at this speed (world units per second). Off = everywhere at once.
 		bool WindGustFront = true;
 		float WindFrontSpeed = 1200.0f;  // world units per second, at least kMinFrontSpeed
@@ -127,6 +130,10 @@ public:
 	void UpdateWindConstants(const RE::NiPoint3& eyePosition);
 	/** @brief Binds the grass wind constants at b2 for the Grass Optimizations culling shader. */
 	void BindWindConstants(ID3D11DeviceContext* context) const;
+	/** @brief Advances the storm wave time by the grass wave's own time step. */
+	void AdvanceStormTime(float a_step);
+	/** @brief Storm wave time now (x) and last frame (y) for a bucket, wrapped at kStormTimerWrap. */
+	[[nodiscard]] float2 GetStormTimers(float a_timeBase, float a_prevTimeBase, float a_wavePeriod) const;
 
 	// Gust envelope samples for the gust front: this many, spanning +/- this many seconds around now. Matches GustTable in GrassWind.hlsli.
 	static constexpr uint32_t kGustTableSize = 64;
@@ -141,6 +148,9 @@ public:
 	{
 		return -kGustTableHalfWindow + (2.0f * kGustTableHalfWindow) * static_cast<float>(i) / static_cast<float>(kGustTableSize - 1);
 	}
+
+	// Every sine in StormWindScalar (GrassWind.hlsli) repeats every 200 pi of its timer, so wrapping there is seamless.
+	static constexpr double kStormTimerWrap = 200.0 * std::numbers::pi;
 
 	// Matches GrassWindParams in GrassWind.hlsli.
 	struct alignas(16) GrassWindCB
@@ -161,7 +171,9 @@ public:
 		// The gust envelope at now + (-kGustTableHalfWindow .. +kGustTableHalfWindow) seconds, kGustTableSize samples.
 		float gustTable[kGustTableSize];
 
-		float pad0[2];
+		// Storm waves: weight 0-1 (storminess) and irregularity 0-1. The storm wave time is per bucket.
+		float stormWave;
+		float stormVariation;
 		// Last frame's time in seconds: the shader reads last frame's gust this far back in the table (0 = same as now).
 		float gustPrevSeconds;
 		float pad1;
@@ -171,6 +183,9 @@ public:
 
 	std::unique_ptr<ConstantBuffer> windCB;
 
+	// Extra storm wave time, now and last frame.
+	double stormTimeExtra = 0.0;
+	double stormTimeExtraPrev = 0.0;
 	// Seconds the gust table was shifted by the camera's distance along the front (UpdateWindConstants); the settings readout uses the same shift.
 	float frontCameraDelay = 0.0f;
 	// The camera's travel along the front, in seconds of delay, and where it was last measured.
