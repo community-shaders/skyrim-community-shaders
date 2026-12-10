@@ -1084,7 +1084,7 @@ void Upscaling::PostDisplay()
 
 	CS_ENGINE_READ(Renderer, Other, globals::game::renderer)->UpdateViewPort(0, 0, 1);
 	UpdateCameraData();
-	Snapshot::FrameCamera::OnFullResolution();
+	Snapshot::FrameCamera::OnFullResolution(true);
 }
 
 bool Upscaling::IsUpscalingActive() const
@@ -1217,8 +1217,19 @@ void Upscaling::Upscale()
 		// Not timed: this is the first use of either image in DXVK's next command list, so DXVK moves the copy
 		// into that list's init buffer, ahead of any timestamp a D3D11 timer here would write.
 		// Graph mode: the copy is a pass at the Upscale anchor, which runs after this point (PerformUpscaling).
+		if (result == Streamline::EvaluationResult::kReady)
+			ORGUpscaling::Trace(ORGUpscaling::kTraceEvaluateReady);
 		if (result == Streamline::EvaluationResult::kReady && !ORGUpscaling::Get().QueueCopyToMain())
 			context->CopyResource(mainTexture, upscaled);
+		else if (result == Streamline::EvaluationResult::kReady)
+			ORGUpscaling::Trace(ORGUpscaling::kTraceCopyQueued);
+		// Without an upscaled image the frame shows kMAIN at the render size, its ratios locked after the upscale. Logged, up to a bound.
+		if (result != Streamline::EvaluationResult::kReady) {
+			static std::atomic<std::uint32_t> s_logged{ 0 };
+			if (s_logged.fetch_add(1, std::memory_order_relaxed) < 64)
+				logger::warn("[Upscaling] render frame {}: the evaluate (method {}) was {}; kMAIN is not upscaled", Snapshot::Render().frame, static_cast<int>(method),
+					result == Streamline::EvaluationResult::kSkipped ? "skipped" : "not made");
+		}
 
 		state->EndPerfEvent();
 	}
@@ -1469,10 +1480,13 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 	// A frame whose schedule lacks the upscaler's passes draws as a suspended one: the engine's dynamic-resolution upsample, which
 	// every post chain build holds, scales it. Upscaling without them would leave kMAIN at the render size with the ratios locked.
 	const bool sdkMethod = upscaleMethod == UpscaleMethod::kFSR || upscaleMethod == UpscaleMethod::kXeSS || upscaleMethod == UpscaleMethod::kDLSS;
+	ORGUpscaling::Trace(ORGUpscaling::kTracePostHook | (sdkMethod ? ORGUpscaling::kTraceSdkMethod : 0u) |
+						(Upscaling::IsUpscalerSuspended() ? ORGUpscaling::kTraceSuspended : 0u));
 	if (!Upscaling::IsUpscalerSuspended() && sdkMethod) {
-		if (ORGUpscaling::Get().EvaluateScheduled())
+		if (ORGUpscaling::Get().EvaluateScheduled()) {
+			ORGUpscaling::Trace(ORGUpscaling::kTraceEvaluateScheduled | ORGUpscaling::kTracePerformed);
 			upscaling.PerformUpscaling();
-		else
+		} else
 			NoteEvaluateLag();
 	}
 
@@ -1512,6 +1526,7 @@ void Upscaling::Main_RenderPrecipitation::thunk()
 	if (RenderGraph::Engine::Native::Active()) {
 		func();
 		CS_ENGINE_READ(GraphicsState, Other, globals::game::graphicsState)->GetRuntimeData().dynamicResolutionLock = 0;
+		Snapshot::FrameCamera::SetLocked(false);
 		return;
 	}
 	// Guest: locks dynamic resolution in engine state around the engine's precipitation render.

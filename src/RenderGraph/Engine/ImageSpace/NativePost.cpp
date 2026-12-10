@@ -98,13 +98,13 @@ namespace RenderGraph::Engine::ImageSpace
 				return manager && a_slot < manager->effects.free_idx() ? reinterpret_cast<std::uintptr_t>(manager->effects[static_cast<std::uint16_t>(a_slot)]) : 0;
 			}
 
-			/** @brief The snapshot's main camera, in native mode. A world frame without one is fatal. */
+			/** @brief The render frame's drawn camera, in native mode. A world frame without one is fatal. */
 			const Snapshot::CameraView& MainCamera()
 			{
-				const auto& snapshot = Snapshot::Current();
-				if (!snapshot || !snapshot->cameras.Current(Snapshot::ViewId::Main).valid)
-					RenderGraph::Fatal("ImageSpace", "native post chain: the snapshot has no main camera");
-				return snapshot->cameras.Current(Snapshot::ViewId::Main);
+				const auto& drawn = Snapshot::FrameCamera::View();
+				if (!drawn.valid)
+					RenderGraph::Fatal("ImageSpace", "native post chain: the render frame has no main camera");
+				return drawn;
 			}
 
 			void StepBlurCamera(const Snapshot::CameraView* a_camera, bool a_gate)
@@ -1261,10 +1261,10 @@ namespace RenderGraph::Engine::ImageSpace
 			auto& f = R().frame;
 			// The dynamic-resolution ratios, their lock and the upsample's activity change with Upscaling's call-site hook too (native
 			// mode's upscalers render through the engine's dynamic resolution).
-			const auto& data = globals::game::graphicsState->GetRuntimeData();
-			f.ratioX = data.dynamicResolutionWidthRatio;
-			f.ratioY = data.dynamicResolutionHeightRatio;
-			f.locked = data.dynamicResolutionLock != 0;
+			const auto resolution = Snapshot::FrameCamera::DynamicResolution();
+			f.ratioX = resolution.ratios.width;
+			f.ratioY = resolution.ratios.height;
+			f.locked = resolution.locked;
 			if (const auto base = ManagerBase())
 				if (const auto upsample = Field<std::uintptr_t>(base, 0x1f8))
 					f.upsample = Field<bool>(upsample, 0x08);

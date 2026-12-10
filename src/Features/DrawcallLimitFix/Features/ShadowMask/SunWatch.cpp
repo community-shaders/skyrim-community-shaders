@@ -29,11 +29,12 @@
 #include "Features/ScreenshotFeature.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/Native/RenderScene.h"
-#include "Utils/Switches.h"
-#include "Snapshot/FrameCamera.h"
 #include "Snapshot/CoreFrame.h"
+#include "Snapshot/FrameCamera.h"
 #include "Snapshot/FrameSnapshot.h"
+#include "Snapshot/GameCamera.h"
 #include "Snapshot/Publication.h"
+#include "Utils/Switches.h"
 
 #include <algorithm>
 #include <array>
@@ -108,7 +109,7 @@ namespace DCLF::Features::ShadowMask
 			in.renders = render.rendersOfSnapshot;
 			if (const auto& snapshot = Snapshot::Current()) {
 				in.snapshot = snapshot->id;
-				const auto& frustum = snapshot->cameras.Current(Snapshot::ViewId::Main).frustum;
+				const auto& frustum = Snapshot::FrameCamera::View().frustum;
 				in.nearPlane = frustum.fNear;
 				in.farPlane = frustum.fFar;
 			}
@@ -568,7 +569,8 @@ namespace DCLF::Features::ShadowMask
 		const ViewCamera drawn = CameraOf(drawnView.position, drawnView.rotation, drawnView.frustum);
 		ViewCamera snap = drawn;
 		if (const auto& snapshot = Snapshot::Current()) {
-			const auto& view = snapshot->cameras.Current(Snapshot::ViewId::Main);
+			// The game's camera itself: the diagnostic compares it with the drawn one.
+			const auto& view = Snapshot::GameCameraAccess::Main(*snapshot);
 			snap = CameraOf(view.position, view.rotation, view.frustum);
 		}
 		ViewCamera fitted = snap;

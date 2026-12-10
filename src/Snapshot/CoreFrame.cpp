@@ -82,7 +82,7 @@ namespace Snapshot
 	void CaptureCore(Builder& a_builder)
 	{
 		CoreFrame core{};
-		const auto& main = a_builder.Built().cameras.Current(ViewId::Main);
+		const auto& main = a_builder.GameCamera();
 		if (FrameCamera::Owned() && main.valid) {
 			// Native: the world camera's own frustum, as the frame camera's projection reads it.
 			core.cameraNear = main.frustum.fNear;

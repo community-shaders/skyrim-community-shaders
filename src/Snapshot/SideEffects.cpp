@@ -6,6 +6,7 @@
 #include "Globals.h"
 #include "Snapshot/CopyGroup.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/GameCamera.h"
 #include "StallProbe.h"
 #include "State.h"
 
@@ -356,7 +357,7 @@ namespace Snapshot::SideEffects
 		/** @brief The planes of the snapshot's main camera. False without a valid world view. */
 		bool MainPlanes(const FrameSnapshot& a_snapshot, PackedPlanes& a_out)
 		{
-			const auto& view = a_snapshot.cameras.Current(ViewId::Main);
+			const auto& view = GameCameraAccess::Main(a_snapshot);
 			a_out.count = 0;
 			if (a_snapshot.kind != FrameKind::World || !view.valid)
 				return false;
@@ -599,7 +600,7 @@ namespace Snapshot::SideEffects
 				word.store((word.load(std::memory_order_relaxed) & ~0xFu) | bits, std::memory_order_relaxed);
 			}
 			g_slow.snapshot = a_snapshot.id;
-			g_slow.eye = a_snapshot.cameras.Current(ViewId::Main).position;
+			g_slow.eye = GameCameraAccess::Main(a_snapshot).position;
 			g_slow.x.clear();
 			g_slow.y.clear();
 			g_slow.z.clear();

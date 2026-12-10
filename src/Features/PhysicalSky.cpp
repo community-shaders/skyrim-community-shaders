@@ -742,10 +742,6 @@ void PhysicalSky::Capture(Snapshot::Builder& a_builder)
 		block.screenWidth = graphicsState->screenWidth;
 		block.screenHeight = graphicsState->screenHeight;
 	}
-	if (const auto* camera = CS_ENGINE_READ(Camera, CapturePoint, RE::PlayerCamera::GetSingleton()); camera && camera->cameraRoot) {
-		block.cameraRoot = true;
-		block.cameraPosition = camera->cameraRoot->world.translate;
-	}
 	if (const auto* sky = CS_ENGINE_READ(Sky, CapturePoint, globals::game::sky); sky && sky->root) {
 		const auto& viewer = sky->root->world.translate;
 		block.skyRoot = true;
@@ -979,11 +975,8 @@ void PhysicalSky::Reset()
 		};
 	}
 
-	RE::NiPoint3 posCam = { 0, 0, 0 };
-	if (frame->cameraRoot) {
-		posCam = frame->cameraPosition;
-		cbData.zCameraPlanet = posCam.z - cbData.zBottom + cbData.rPlanet;
-	}
+	// The drawn eye's altitude: the sky is drawn from it, and late look's third-person orbit moves it off the game camera's.
+	cbData.zCameraPlanet = Snapshot::FrameCamera::DrawnEye().z - cbData.zBottom + cbData.rPlanet;
 	// Keep the astronomical sun as the cloud source until it is below the
 	// horizon everywhere in the traced cloud region, not just at the camera.
 	// The remaining night path retains the scene's lunar directional light.

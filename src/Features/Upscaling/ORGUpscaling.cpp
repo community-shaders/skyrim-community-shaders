@@ -5,6 +5,7 @@
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Fatal.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/Publication.h"
 
 #include "Features/HDRDisplay/ORGHDRDisplay.h"
 #include "Features/Upscaling.h"
@@ -685,10 +686,20 @@ namespace
 			// The evaluate is in the post stage's build only while its keyed build for an SDK upscaler has switched in.
 			// Until then its output was not written, so do not copy it.
 			const bool evaluated = !(impl->queued & kEvaluate) || FrameAnchors::Place(kEvaluateClientId, FrameAnchors::Anchor::Upscale).draws;
-			if ((impl->queued & kCopyToMain) && evaluated)
+			ORGUpscaling::Trace(ORGUpscaling::kTraceCommit);
+			if ((impl->queued & kCopyToMain) && evaluated) {
 				impl->upscaleGate->OpenDraw(kCopyEntry);
-			if (impl->queued & kDepthUpscale)
+				ORGUpscaling::Trace(ORGUpscaling::kTraceCopyOpened);
+			} else if (impl->queued & kCopyToMain) {
+				// The frame shows kMAIN at the render size. Logged, up to a bound.
+				static std::atomic<std::uint32_t> s_logged{ 0 };
+				if (s_logged.fetch_add(1, std::memory_order_relaxed) < 64)
+					logger::warn("[ORG] Upscaling: frame {}: the copy into kMAIN is left out: the evaluate is not in the schedule", RenderGraph::Frame::Driver::Current().frame);
+			}
+			if (impl->queued & kDepthUpscale) {
 				impl->upscaleGate->OpenDraw(kDepthEntry);
+				ORGUpscaling::Trace(ORGUpscaling::kTraceDepthOpened);
+			}
 		};
 		a_client.active = [weak] {
 			const auto impl = weak.lock();
@@ -1036,13 +1047,71 @@ bool ORGUpscaling::QueueDepthUpscale(float2 a_jitter, float a_useWideKernel)
 	return true;
 }
 
+namespace
+{
+	/** @brief One render frame's upscale steps. The render thread writes, the flicker watch reads: a diagnostic, so relaxed. */
+	struct FrameTrace
+	{
+		std::atomic<std::uint64_t> frame{ UINT64_MAX };
+		std::atomic<std::uint32_t> bits{ 0 };
+		std::atomic<std::uint32_t> queued{ 0 };
+		std::atomic<std::int32_t> status{ -1 };
+	};
+	std::array<FrameTrace, 256> g_traces;
+
+	FrameTrace& TraceOfCurrent()
+	{
+		const auto frame = Snapshot::Render().frame;
+		auto& trace = g_traces[frame % g_traces.size()];
+		if (trace.frame.exchange(frame, std::memory_order_relaxed) != frame) {
+			trace.bits.store(0, std::memory_order_relaxed);
+			trace.queued.store(0, std::memory_order_relaxed);
+			trace.status.store(-1, std::memory_order_relaxed);
+		}
+		return trace;
+	}
+
+	void TraceRun(std::uint32_t a_queued, std::int32_t a_status)
+	{
+		auto& trace = TraceOfCurrent();
+		trace.queued.store(a_queued, std::memory_order_relaxed);
+		trace.status.store(a_status, std::memory_order_relaxed);
+	}
+}
+
+void ORGUpscaling::Trace(std::uint32_t a_bits)
+{
+	TraceOfCurrent().bits.fetch_or(a_bits, std::memory_order_relaxed);
+}
+
+std::string ORGUpscaling::DescribeFrame(std::uint64_t a_frame)
+{
+	const auto& trace = g_traces[a_frame % g_traces.size()];
+	if (trace.frame.load(std::memory_order_relaxed) != a_frame)
+		return fmt::format("render frame {}: not traced", a_frame);
+	constexpr std::array<const char*, 11> kNames{ "post-hook", "sdk", "suspended", "evaluate-scheduled", "performed", "evaluate-ready", "copy-queued", "run-upscale",
+		"commit", "copy-opened", "depth-opened" };
+	const auto bits = trace.bits.load(std::memory_order_relaxed);
+	std::string text;
+	for (std::size_t i = 0; i < kNames.size(); ++i)
+		if (bits & (1u << i))
+			text += fmt::format("{}{}", text.empty() ? "" : " ", kNames[i]);
+	constexpr std::array<const char*, 4> kStatus{ "ran", "idle", "refused", "failed" };
+	const auto status = trace.status.load(std::memory_order_relaxed);
+	return fmt::format("render frame {}: [{}] queued {:#x}, anchor {}", a_frame, text, trace.queued.load(std::memory_order_relaxed),
+		status >= 0 && status < 4 ? kStatus[status] : "not run");
+}
+
 void ORGUpscaling::RunUpscale()
 {
 	if (!impl || !impl->queued)
 		return;
 	// The copies have no per-run switch. The client's key holds the depth upscale exactly while the adopted method and quality
 	// run it, so the registration the frame's build holds matches what was queued.
-	(void)FrameAnchors::Run(FrameAnchors::Anchor::Upscale);
+	const auto queued = impl->queued;
+	Trace(kTraceRunUpscale);
+	const auto result = FrameAnchors::Run(FrameAnchors::Anchor::Upscale);
+	TraceRun(queued, static_cast<std::int32_t>(result.status));
 	impl->queued = 0;
 	impl->evaluate.reset();
 }

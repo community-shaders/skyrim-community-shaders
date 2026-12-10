@@ -21,20 +21,21 @@
 #include "Features/DrawcallLimitFix/Core/Engine/EngineReleases.h"
 #include "Features/DrawcallLimitFix/Core/Engine/SkinPalettes.h"
 
-#include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
-#include "RenderGraph/Async/LatestSlot.h"
+#include "Features/DrawcallLimitFix/Core/Gpu/PlacementRows/BillboardRow.h"
+#include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Cull.h"
 #include "Features/DrawcallLimitFix/Core/Render/Direct/Direct.h"
+#include "Features/DrawcallLimitFix/Core/Render/Direct/Recorder.h"
+#include "Features/DrawcallLimitFix/Core/Runtime/KeptState.h"
+#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
+#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
+#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
+#include "RenderGraph/Async/LatestSlot.h"
 #include "Snapshot/FrameCamera.h"
+#include "Snapshot/GameCamera.h"
 #include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
 #include "StallProbe.h"
-#include "Features/DrawcallLimitFix/Core/Render/Direct/Recorder.h"
-#include "Features/DrawcallLimitFix/Core/Gpu/PlacementRows/BillboardRow.h"
-#include "Features/DrawcallLimitFix/Core/Handoff/ShadowViews.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingConstants.h"
-#include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
-#include "Features/DrawcallLimitFix/Core/Shading/LightingDescriptors.h"
 
 #include <bit>
 #include <deque>
@@ -4592,15 +4593,16 @@ namespace DCLF
 		job.sim = kickBuilding ? kickBuilding->sim : nullptr;
 		// The presentation blend's sample times: Main records at the snapshot's capture, Lane records at their step's lane time. None while
 		// the snapshot has Motion Interpolation off. The snapshot's main camera is taken either way: first-person members are placed by
-		// the drawn camera relative to it.
-		if (kickBuilding && kickBuilding->camera.valid) {
-			const auto& view = kickBuilding->camera.view;
+		// the drawn camera relative to it (their records hold where the game placed them, by this camera).
+		const auto* sample = kickBuilding ? &Snapshot::GameCameraAccess::Sample(*kickBuilding) : nullptr;
+		if (sample && sample->valid) {
+			const auto& view = sample->view;
 			job.times.camera = Impl::BlendCameraOf(view.rotation, view.position);
 			job.times.haveCamera = true;
 		}
 		if (kickBuilding && kickBuilding->motionInterp) {
 			namespace Presentation = Snapshot::PresentationClock;
-			if (kickBuilding->camera.valid && kickBuilding->camera.timeNs)
+			if (sample->valid && sample->timeNs)
 				job.times.clock[static_cast<std::size_t>(Presentation::Clock::Main)] = Presentation::MainTime(*kickBuilding);
 			if (job.sim)
 				job.times.clock[static_cast<std::size_t>(Presentation::Clock::Lane)] = Presentation::LaneTime(*job.sim);

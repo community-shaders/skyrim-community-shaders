@@ -252,9 +252,6 @@ namespace Snapshot
 		FrameKind kind = FrameKind::MainMenu;
 		std::uint64_t loadEpoch = 0;  // loading screens begun this session
 		MenuStates menus{};
-		Cameras cameras{};
-		CameraSample camera{};          // the main camera's sample at this capture (its view is cameras.Current(Main))
-		CameraSample previousCamera{};  // the previous published game update's sample: the camera blend's pair (invalid for the first)
 		bool interior = false;                                // the player's cell is an interior
 		bool worldLoaded = false;                             // the player has 3D and a parent cell: a frozen menu can draw the world behind it
 		bool firstPersonShown = false;                        // the player's first-person root is not hidden at the capture's start (Main::RenderPlayerView's test)
@@ -277,7 +274,15 @@ namespace Snapshot
 
 	private:
 		friend class Builder;
+		friend struct GameCameraAccess;
 		std::array<std::shared_ptr<const void>, kBlocks> blocks{};
+		// The game's camera at this capture: what the game updated with, not what a render frame draws. Render frames draw from
+		// FrameCamera::View(), this camera placed by the presentation blend and turned by late look. Private so that render-side code
+		// cannot place things by the wrong eye: capture code reads it through Builder::GameCamera(), the presentation through
+		// Snapshot/GameCamera.h.
+		Cameras cameras{};
+		CameraSample camera{};          // the main camera's sample at this capture (its view is cameras.Current(Main))
+		CameraSample previousCamera{};  // the previous published game update's sample: the camera blend's pair (invalid for the first)
 	};
 
 	/**
@@ -295,6 +300,14 @@ namespace Snapshot
 
 		/** @brief The previous published snapshot, or null for the first. */
 		const FrameSnapshot* Previous() const { return previous; }
+
+		/**
+		* @brief The game's main camera at this capture, for capture code that culls, selects or samples around the player. Render
+		* frames draw from a different eye (FrameCamera::View(): the presentation blend and late look move it), so a capture's output
+		* must stay absolute: world positions, world-space grids keyed by world cells. Anything made relative to this camera here is
+		* wrong in every render drawn from elsewhere. The render side makes it relative to FrameCamera::DrawnEye() per render.
+		*/
+		const CameraView& GameCamera() const { return snapshot.cameras.Current(ViewId::Main); }
 
 		/** @brief Sets a_T's block. Shares the previous snapshot's block when equal. */
 		template <FeatureBlock T>

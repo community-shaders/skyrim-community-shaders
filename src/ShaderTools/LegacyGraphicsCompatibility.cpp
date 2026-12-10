@@ -1,5 +1,6 @@
 #include "LegacyGraphicsCompatibility.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
 
 #include "Globals.h"
 #include "Utils/Logging.h"
@@ -63,9 +64,9 @@ namespace LegacyGraphicsCompatibility
 				std::int32_t a_right,
 				std::int32_t a_bottom)
 			{
-				auto& runtimeData = CS_ENGINE_READ(GraphicsState, CapturePoint, globals::game::graphicsState)->GetRuntimeData();
-				const float widthRatio = runtimeData.dynamicResolutionLock ? 1.0f : runtimeData.dynamicResolutionWidthRatio;
-				const float heightRatio = runtimeData.dynamicResolutionLock ? 1.0f : runtimeData.dynamicResolutionHeightRatio;
+				const auto resolution = Snapshot::FrameCamera::DynamicResolution();
+				const float widthRatio = resolution.Width();
+				const float heightRatio = resolution.Height();
 
 				// Truncate each edge independently, matching the per-edge CVTTSS2SI the engine emits.
 				a_left = static_cast<std::int32_t>(static_cast<float>(a_left) * widthRatio);

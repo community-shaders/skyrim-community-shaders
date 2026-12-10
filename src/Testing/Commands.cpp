@@ -7,6 +7,7 @@
 
 #	include "Features/CameraLatencyFix/LateLook.h"
 #	include "Snapshot/EngineReads.h"
+#	include "Snapshot/FrameCamera.h"
 #	include "Testing/Internal.h"
 
 #	include "CSEditor/EditorWindow.h"
@@ -1478,6 +1479,20 @@ namespace Testing
 					if (auto* camera = CS_ENGINE_READ(Camera, Other, RE::PlayerCamera::GetSingleton()))
 						first ? camera->ForceFirstPerson() : camera->ForceThirdPerson();
 				});
+				return true;
+			});
+			// "campin": 1|0, every render frame drawn from the camera the first pinned frame drew (Snapshot::FrameCamera::Pin), whatever
+			// the game camera does. Native only: a frame that still changes while the game camera moves reads the game's camera.
+			RegisterCommand("campin", [](const std::string& a_arg, std::string& a_error) {
+				if (a_arg != "1" && a_arg != "0") {
+					a_error = "not 1 or 0";
+					return false;
+				}
+				if (!Snapshot::FrameCamera::Owned()) {
+					a_error = "the frame camera is the engine's (not native)";
+					return false;
+				}
+				Snapshot::FrameCamera::Pin(a_arg == "1");
 				return true;
 			});
 			// "refraction": <power>, the player's refraction on with that power through Actor::SetRefraction (vfunc 0xC3), as

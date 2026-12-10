@@ -91,8 +91,9 @@ public:
 		};
 		static constexpr std::uint8_t kNoClock = 0xFF;
 		std::vector<BoundingBoxPacked> boxes;  // at most MAX_BOUNDING_BOXES
-		std::vector<float4> collisions;        // the shapes the boxes index: centre (camera-relative) and radius
+		std::vector<float4> collisions;        // the shapes the boxes index: centre (relative to eye) and radius
 		std::vector<Source> sources;           // by box
+		RE::NiPoint3 eye{};                    // the game camera's position at the capture, which the shapes and boxes are relative to
 
 		bool operator==(const Block&) const = default;
 	};

@@ -178,12 +178,26 @@ namespace Snapshot::PrecipitationOcclusion
 		return { a_view.position, { r[0][0], r[1][0], r[2][0] } };
 	}
 
+	std::array<float, 16> DrawnProjection(const Block& a_block)
+	{
+		return Projection(a_block.mask, FrameCamera::DrawnEye());
+	}
+
+	std::array<float, 4> DrawnShift(const Block& a_block)
+	{
+		// The projection is VP * T(eye - camera): moving the eye by d adds VP * (d, 0) to the image of every position, the change of
+		// the last column (stored transposed, so elements 3, 7, 11, 15).
+		const auto drawn = DrawnProjection(a_block);
+		return { drawn[3] - a_block.maskProjection[3], drawn[7] - a_block.maskProjection[7], drawn[11] - a_block.maskProjection[11],
+			drawn[15] - a_block.maskProjection[15] };
+	}
+
 	void Capture(Builder& a_builder)
 	{
 		Block block{};
 		auto* sky = CS_ENGINE_READ(Sky, CapturePoint, globals::game::sky);
 		auto* precip = sky ? sky->precip : nullptr;
-		const auto& main = a_builder.Built().cameras.Current(ViewId::Main);
+		const auto& main = a_builder.GameCamera();
 		auto* camera = precip ? precip->occlusionData.camera.get() : nullptr;
 		if (precip) {
 			block.precipitation = true;
@@ -210,6 +224,7 @@ namespace Snapshot::PrecipitationOcclusion
 				// The engine centres the box half a cube ahead of its camera. The render side draws with its own camera (late look,
 				// the presentation blend), and the engine's particle setup reads this box's projection, so it is placed on the game
 				// side. It is centred on the eye with no forward, so every direction the drawn camera turns to has the same cover.
+				// The projection takes positions relative to this eye; the render side moves it to the drawn eye (DrawnShift).
 				WorldEye eye = EyeOf(main);
 				eye.forward = {};
 				const ProjectionInputs inputs{ direction, cubeSize, game.previousForward, eye, block.fixed };

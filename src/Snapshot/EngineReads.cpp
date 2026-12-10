@@ -88,6 +88,17 @@ namespace Snapshot::EngineReads
 			}
 		}
 
+		/**
+		* @brief A live read of the game's camera while native records a world frame. The frame draws from FrameCamera::View(), which
+		* the presentation blend and late look move off the game camera, so placing, culling or fading by the game's camera there is
+		* wrong in every render drawn from elsewhere. Logged once per site; the test report lists the sites (camera_record_reads).
+		*/
+		void WarnCameraRead(const Site& a_site)
+		{
+			logger::warn("[Snapshot] {}:{} reads the game's camera while native records a world frame; the frame draws from Snapshot::FrameCamera::View()",
+				SourcePath(a_site.where.file_name()), a_site.where.line());
+		}
+
 		struct Totals
 		{
 			std::uint64_t live = 0, liveRender = 0, world = 0, captured = 0, ui = 0, frameStart = 0;
@@ -106,8 +117,11 @@ namespace Snapshot::EngineReads
 			live[ThreadIndex()][kind].fetch_add(1, std::memory_order_relaxed);
 			if (t_uiDepth)
 				ui.fetch_add(1, std::memory_order_relaxed);
-			else if (t_half != kNoHalf && kind == kWorld)
+			else if (t_half != kNoHalf && kind == kWorld) {
 				half[t_half].fetch_add(1, std::memory_order_relaxed);
+				if (object == Object::Camera && t_half == static_cast<std::uint8_t>(Half::Record) && !warned.exchange(true, std::memory_order_relaxed))
+					WarnCameraRead(*this);
+			}
 			if (t_frameStartDepth)
 				frameStart.fetch_add(1, std::memory_order_relaxed);
 		}
@@ -278,12 +292,18 @@ namespace Snapshot::EngineReads
 			half["game_mutated"] = game;
 			halves[kHalfKeys[h]] = half;
 		}
+		// Live reads of the game's camera in native's record half: each one is a render-side reader of the wrong camera.
+		nlohmann::json cameraReads = nlohmann::json::array();
+		for (const auto& row : rows)
+			if (row.site->object == Object::Camera)
+				if (const auto n = row.site->half[static_cast<std::size_t>(Half::Record)].load(std::memory_order_relaxed))
+					cameraReads.push_back({ { "site", fmt::format("{}:{}", row.path, row.site->where.line()) }, { "per_world_frame", n / worldFrames } });
 		nlohmann::json kinds = nlohmann::json::object();
 		for (std::uint32_t k = 0; k < kKinds; ++k)
 			kinds[kKindKeys[k]] = frames[k];
 		::Testing::SetReport("engine_reads", { { "mode", RenderGraph::Frame::Driver::ModeName() }, { "frames", kinds }, { "sites", rows.size() }, { "live", all.live },
 												 { "captured", all.captured }, { "ui_frame", all.ui }, { "frame_start", all.frameStart }, { "world_per_frame", all.world / worldFrames }, { "world_per_frame_by_category", byCategory },
-												 { "render_half_per_world_frame", halves }, { "features", features } });
+												 { "render_half_per_world_frame", halves }, { "camera_record_reads", cameraReads }, { "features", features } });
 
 		if (!Logging())
 			return;

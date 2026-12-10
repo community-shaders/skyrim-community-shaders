@@ -2,6 +2,7 @@
 
 #include "Snapshot/PresentationClock.h"
 
+#include "Snapshot/GameCamera.h"
 #include "Snapshot/Presented.h"
 
 #include "RenderGraph/Engine/Native/Native.h"
@@ -222,7 +223,7 @@ namespace Snapshot::PresentationClock
 
 	double MainTime(const FrameSnapshot& a_snapshot)
 	{
-		return MainTime(a_snapshot.camera);
+		return MainTime(GameCameraAccess::Sample(a_snapshot));
 	}
 
 	double MainTime(const CameraSample& a_sample)
@@ -253,7 +254,7 @@ namespace Snapshot::PresentationClock
 		if (state.lastEnabled.exchange(enabled ? 1 : 0, std::memory_order_relaxed) != (enabled ? 1 : 0))
 			logger::info("[PresClock] presentation interpolation {} ({})", enabled ? "on" : "off",
 				!Available() ? "native renderer only" : Overridden() ? "CS_MOTION_INTERP" : "the Motion Interpolation setting");
-		const bool world = a_snapshot.kind == FrameKind::World && !a_snapshot.menus.paused && a_snapshot.camera.valid;
+		const bool world = a_snapshot.kind == FrameKind::World && !a_snapshot.menus.paused && GameCameraAccess::Sample(a_snapshot).valid;
 		if (!enabled || !world || a_historyBreak) {
 			// One reset for a run of inactive renders.
 			if (!state.inactive) {
@@ -306,9 +307,9 @@ namespace Snapshot::PresentationClock
 		}
 		// Game time: the previous snapshot's game seconds (less this one's step) at its capture, then this one's.
 		auto& clock = state.gameClock;
-		if (const auto& previous = a_snapshot.previousCamera; previous.valid && previous.timeNs && previous.id > state.gameClockId)
+		if (const auto& previous = GameCameraAccess::PreviousSample(a_snapshot); previous.valid && previous.timeNs && previous.id > state.gameClockId)
 			clock.Push(MainTime(previous), a_snapshot.gameTime - a_snapshot.gameDelta);
-		if (a_snapshot.id > state.gameClockId && a_snapshot.camera.timeNs) {
+		if (a_snapshot.id > state.gameClockId && GameCameraAccess::Sample(a_snapshot).timeNs) {
 			clock.Push(MainTime(a_snapshot), a_snapshot.gameTime);
 			state.gameClockId = a_snapshot.id;
 		}

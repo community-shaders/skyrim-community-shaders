@@ -1,7 +1,6 @@
 // Tree wind's scene resources, the commits' uploads into them, and the wind rows the frame's draws read at t124.
 
 #include "Features/DrawcallLimitFix/Features/TreeWind/TreeWindScene.h"
-#include "Features/DrawcallLimitFix/Features/TreeWind/TreeWindTables.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/Commits.h"
 #include "Features/DrawcallLimitFix/Core/Extensions/FrameBindings.h"
@@ -12,7 +11,9 @@
 #include "Features/DrawcallLimitFix/Core/Render/Resources/SceneBufferSet.h"
 #include "Features/DrawcallLimitFix/Core/Scene/FrameView/FrameView.h"
 #include "Features/DrawcallLimitFix/Core/Shading/FrameGlobals.h"
+#include "Features/DrawcallLimitFix/Features/TreeWind/TreeWindTables.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
 #include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
 
@@ -90,6 +91,14 @@ namespace DCLF::Features::TreeWind
 				return frame;
 			const auto& globals = FrameGlobals::Current();
 			std::memcpy(&frame, &globals.features[frameSlot.first], sizeof(frame));
+			// Native: the trees' fade and clock range by distance from the drawn eye, not the game camera's position the frame
+			// globals hold. Late look's third-person orbit moves the eye, and the trees would sway with the game camera instead.
+			if (Snapshot::FrameCamera::Owned()) {
+				const auto eye = Snapshot::FrameCamera::DrawnEye();
+				frame.camera[0] = eye.x;
+				frame.camera[1] = eye.y;
+				frame.camera[2] = eye.z;
+			}
 			if (globals.gameTime != a_scene.summedTicket) {
 				a_scene.summedTicket = globals.gameTime;
 				a_scene.summedSeconds += frame.deltaTime;

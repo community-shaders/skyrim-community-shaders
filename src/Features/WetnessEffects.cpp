@@ -974,8 +974,8 @@ void WetnessEffects::Capture(Snapshot::Builder& a_builder)
 namespace
 {
 	/**
-	* @brief The rain occlusion map's projection. Native: the capture's (Snapshot::PrecipitationOcclusion), which it also sets in the rain
-	* emitter. Guest: from the rain emitter, which the engine's precipitation occlusion render writes in the frame's render half.
+	* @brief The rain occlusion map's projection. Native: the capture's mask (Snapshot::PrecipitationOcclusion) from the drawn eye. Guest:
+	* from the rain emitter, which the engine's precipitation occlusion render writes in the frame's render half.
 	*/
 	bool RainOcclusionProjection(REX::W32::XMFLOAT4X4& a_out)
 	{
@@ -983,8 +983,9 @@ namespace
 			const auto* block = Snapshot::PrecipitationOcclusion::Current();
 			if (!block || !block->rainEmitter || !block->mask.valid)
 				return false;
-			static_assert(sizeof(a_out) == sizeof(block->maskProjection));
-			std::memcpy(&a_out, block->maskProjection.data(), sizeof(a_out));
+			const auto projection = Snapshot::PrecipitationOcclusion::DrawnProjection(*block);
+			static_assert(sizeof(a_out) == sizeof(projection));
+			std::memcpy(&a_out, projection.data(), sizeof(a_out));
 			return true;
 		}
 		const auto* sky = CS_ENGINE_READ(Sky, RecordTime, globals::game::sky);

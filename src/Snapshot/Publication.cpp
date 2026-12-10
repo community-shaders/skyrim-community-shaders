@@ -5,8 +5,9 @@
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FaceTint.h"
 #include "Snapshot/FrameCamera.h"
-#include "Snapshot/PresentationClock.h"
+#include "Snapshot/GameCamera.h"
 #include "Snapshot/PrecipitationOcclusion.h"
+#include "Snapshot/PresentationClock.h"
 #include "Snapshot/Retire.h"
 #include "Snapshot/SideEffects.h"
 #include "Snapshot/UiCommandStream.h"
@@ -292,14 +293,15 @@ namespace Snapshot
 		/** @brief The main camera's sample for the presentation blend: its time, how the camera state places it, and third person's pivot. */
 		void CaptureCameraSample(FrameSnapshot& a_snapshot, const FrameSnapshot* a_previous)
 		{
-			auto& sample = a_snapshot.camera;
+			auto& sample = GameCameraAccess::SampleForCapture(a_snapshot);
 			sample = {};
-			const auto& main = a_snapshot.cameras.Current(ViewId::Main);
+			const auto& main = GameCameraAccess::Main(a_snapshot);
 			sample.valid = main.valid;
 			sample.id = a_snapshot.id;
 			sample.timeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 			sample.view = main;
-			a_snapshot.previousCamera = a_previous && a_previous->camera.valid && a_previous->camera.id != a_snapshot.id ? a_previous->camera : CameraSample{};
+			const CameraSample* before = a_previous ? &GameCameraAccess::Sample(*a_previous) : nullptr;
+			GameCameraAccess::PreviousSampleForCapture(a_snapshot) = before && before->valid && before->id != a_snapshot.id ? *before : CameraSample{};
 			auto* camera = CS_ENGINE_READ(Camera, CapturePoint, RE::PlayerCamera::GetSingleton());
 			if (!main.valid || !camera || !camera->currentState)
 				return;
@@ -355,7 +357,7 @@ namespace Snapshot
 			// Native: Main::SetupSunAndSky's game half sets the camera's FOV and moves the sky with it, so it runs before the camera is taken.
 			if (a_snapshot.kind == FrameKind::World)
 				RenderGraph::Engine::Native::WaterEffects::SetupSunAndSky();
-			auto& main = a_snapshot.cameras.current[static_cast<std::size_t>(ViewId::Main)];
+			auto& main = GameCameraAccess::MainForCapture(a_snapshot);
 			main = CaptureMainCamera();
 			CaptureCameraSample(a_snapshot, a_previous);
 			a_snapshot.motionInterp = PresentationClock::LatchCapture();
@@ -370,7 +372,7 @@ namespace Snapshot
 				events.Add(Event::FirstAfterLoad);
 			if (!a_previous)
 				return;
-			const auto& before = a_previous->cameras.Current(ViewId::Main);
+			const auto& before = GameCameraAccess::Main(*a_previous);
 			if (main.valid && before.valid) {
 				// The view direction is the rotation's first column (Skyrim cameras look down their local X).
 				const float turn = main.rotation.entry[0][0] * before.rotation.entry[0][0] + main.rotation.entry[1][0] * before.rotation.entry[1][0] +
@@ -679,7 +681,7 @@ namespace Snapshot
 			}
 			// The stall probe's latency chain: the update's camera is taken. The view direction is the rotation's first column.
 			if (StallProbe::On()) {
-				const auto& rotation = fresh->cameras.Current(ViewId::Main).rotation;
+				const auto& rotation = GameCameraAccess::Main(*fresh).rotation;
 				const float x = rotation.entry[0][0], y = rotation.entry[1][0], z = rotation.entry[2][0];
 				StallProbe::OnCapture(fresh->id, std::atan2(x, y), std::asin(std::clamp(z, -1.0f, 1.0f)));
 			}

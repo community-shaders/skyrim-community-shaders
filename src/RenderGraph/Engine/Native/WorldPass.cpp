@@ -8,6 +8,7 @@
 #include "RenderGraph/Engine/Native/EngineAccess.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Native/RenderScene.h"
+#include "Snapshot/FrameCamera.h"
 #include "Snapshot/Publication.h"
 
 
@@ -200,7 +201,7 @@ namespace RenderGraph::Engine::Native::WorldPass
 			const float n = block->nearDistance, f = block->farDistance;
 			return { n, (n * f) / ((n - f) * block->shiftScale + f) };
 		}
-		const auto& frustum = snapshot->cameras.Current(Snapshot::ViewId::Main).frustum;
+		const auto& frustum = Snapshot::FrameCamera::View().frustum;
 		return { frustum.fNear, frustum.fFar };
 	}
 
@@ -212,13 +213,13 @@ namespace RenderGraph::Engine::Native::WorldPass
 			return false;
 		if ((a_flags & 0x280) || (a_flags & 10))
 			return false;
-		// 1 or 2 under water. At 1 the blend runs only with the camera above the water's height.
+		// 1 or 2 under water. At 1 the blend runs only with the drawn camera above the water's height.
 		const auto underwater = Underwater();
 		if (underwater == 2)
 			return false;
 		if (underwater == 1) {
-			const auto& snapshot = Snapshot::Current();
-			if (!snapshot || snapshot->cameras.Current(Snapshot::ViewId::Main).position.z <= frame.waterHeight)
+			const auto& drawn = Snapshot::FrameCamera::View();
+			if (!drawn.valid || drawn.position.z <= frame.waterHeight)
 				return false;
 		}
 		return !frame.localMapPasses;

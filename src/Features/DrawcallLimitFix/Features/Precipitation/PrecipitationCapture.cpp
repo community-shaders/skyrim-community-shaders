@@ -12,10 +12,12 @@
 #include "Features/DrawcallLimitFix/Features/Precipitation/Precipitation.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
+#include "Snapshot/PrecipitationOcclusion.h"
 
 #include "Deferred.h"
 #include "Features/RainRefraction.h"
 #include "Globals.h"
+#include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Engine/Pipeline/Descriptions.h"
 #include "RenderGraph/Engine/Tripwire/Tripwire.h"
 #include "RenderGraph/FrameAnchors.h"
@@ -190,6 +192,15 @@ namespace DCLF::Features::Precipitation
 				return "no vertex PerGeometry";
 			Family::CopyRows(use, Stage::Vertex, 0, constants.vsTechnique, kVSTechniqueRows);
 			Family::CopyRows(use, Stage::Vertex, 2, constants.vsGeometry, kVSGeometryRows);
+			// Native: the rain emitter's projection is the capture's, from the game camera's eye, and the engine multiplied it by the
+			// geometry's world, which is relative to the drawn eye. PrecipitationOcclusionWorldViewProj (rows 8 to 11) takes the
+			// projection's move to the drawn eye in its translation column.
+			if (::RenderGraph::Engine::Native::Active())
+				if (const auto* occlusion = Snapshot::PrecipitationOcclusion::Current(); occlusion && occlusion->rainEmitter && occlusion->mask.valid) {
+					const auto shift = Snapshot::PrecipitationOcclusion::DrawnShift(*occlusion);
+					for (std::size_t i = 0; i < 4; ++i)
+						constants.vsGeometry[kVSGeometryOcclusionRow + i][3] += shift[i];
+				}
 			Family::CopyRows(use, Stage::Pixel, 2, constants.psGeometry, kPSGeometryRows);
 			Family::CopyConstants(use, Stage::Pixel, kStrictLightSlot, draw.latch->strictLights);
 			auto& directionalShadow = DirectionalShadow();

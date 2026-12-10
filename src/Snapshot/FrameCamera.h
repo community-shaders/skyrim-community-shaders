@@ -77,14 +77,50 @@ namespace Snapshot::FrameCamera
 	*/
 	const globals::FrameBufferCache& Post();
 
-	/** @brief The upscaler ran or Upscaling::PostDisplay did: the engine is at full resolution for the rest of the frame. Render owner. */
-	void OnFullResolution();
+	/**
+	* @brief The upscaler ran (a_display false) or Upscaling::PostDisplay did (a_display true, which also sets the ratios to 1): the
+	* frame is at full resolution for the rest of it. Render owner.
+	*/
+	void OnFullResolution(bool a_display = false);
 
 	/**
 	* @brief The render frame's dynamic resolution ratios for viewports (Renderer::UpdateViewPort's): BeginRender's, or 1 once the
 	* frame is at full resolution, or on a frame without BeginRender. Native only. Render owner.
 	*/
 	std::array<float, 2> ViewportRatios();
+
+	/** @brief The render frame's dynamic resolution as its passes read it: the ratios, and whether the frame draws at full size now. */
+	struct Resolution
+	{
+		Ratios ratios{};
+		bool locked = true;  // full size now: before the world, after the upscale, and inside a LockScope
+		float Width() const { return locked ? 1.0f : ratios.width; }
+		float Height() const { return locked ? 1.0f : ratios.height; }
+	};
+
+	/**
+	* @brief The render frame's dynamic resolution. Native: the frame's record. BeginRender fixes its ratios, and only CS's render-side
+	* hooks move its phase (SetLocked, OnFullResolution, LockScope), so no engine global is read back mid-frame. Guest and plain
+	* D3D11: the engine's BSGraphics::State, which the engine owns there. Render owner in native; another thread reads the record as
+	* it stands.
+	*/
+	Resolution DynamicResolution();
+
+	/** @brief Native: the world from here on draws at the frame's ratios (false) or at full size (true). Render owner. Else nothing. */
+	void SetLocked(bool a_locked);
+
+	/** @brief Native: the frame draws at full size for the scope's life, then as it drew before. Render owner. Else nothing. */
+	class LockScope
+	{
+	public:
+		LockScope();
+		~LockScope();
+		LockScope(const LockScope&) = delete;
+		LockScope& operator=(const LockScope&) = delete;
+
+	private:
+		bool previous = true;
+	};
 
 	/**
 	* @brief The render frame's main camera as a view: the adopted snapshot's, turned by late look in native (Camera Latency Fix). What
@@ -94,6 +130,21 @@ namespace Snapshot::FrameCamera
 	* Guest and plain D3D11: the adopted snapshot's camera. Render owner.
 	*/
 	const CameraView& View();
+
+	/**
+	* @brief The eye the render frame draws from: the per-frame block's CameraPosAdjust, the origin of camera-relative space in every
+	* shader. Use it for anything a render makes camera-relative (positions, grids keyed by the eye's cell, heights against the eye).
+	* Native: the drawn camera's position (View()), which the presentation blend and late look move off the snapshot's game camera.
+	* Guest and plain D3D11: the engine's eye. Render owner.
+	*/
+	RE::NiPoint3 DrawnEye();
+
+	/**
+	* @brief Test hook (cs-test "campin"): while pinned, every render frame draws from the camera the first pinned frame drew, whatever
+	* the game camera does. Frames that still change while the game camera moves depend on it: a reader of the game's camera where the
+	* drawn one belongs. Native only; any thread.
+	*/
+	void Pin(bool a_pinned);
 
 	/**
 	* @brief The heading turn the render frame draws the third-person player's body with, so the body keeps its blended angle to the

@@ -10,6 +10,7 @@
 #include "RenderGraph/Engine/Native/Native.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
+#include "Snapshot/GameCamera.h"
 #include "Snapshot/Publication.h"
 #include "Utils/ThreadSide.h"
 
@@ -494,7 +495,7 @@ namespace CameraLatency::LateLook
 			LookTarget target;
 			block.lockWhy = GameReasons(target);
 			block.cameraState = target.cameraState;
-			const auto& view = snapshot.cameras.Current(Snapshot::ViewId::Main);
+			const auto& view = Snapshot::GameCameraAccess::Main(snapshot);
 			if (snapshot.kind != Snapshot::FrameKind::World)
 				block.lockWhy |= kWhyNotWorldFrame;
 			if (snapshot.menus.paused)

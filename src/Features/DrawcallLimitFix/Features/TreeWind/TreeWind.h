@@ -103,7 +103,7 @@ namespace DCLF::Features::TreeWind
 	struct TreeWindFrame
 	{
 		float deltaTime = 0.0f;  // the frame's seconds (GetSecondsPassed's global)
-		float camera[3]{};       // the main camera's world position
+		float camera[3]{};       // the game camera's world position (native renders take the drawn eye)
 		float windSpeed = 0.0f;  // the tree manager's +0x78
 		float maxDistance2 = 0.0f;  // its +0x80
 		float windMagnitude = 0.0f;

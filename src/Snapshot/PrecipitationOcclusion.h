@@ -67,7 +67,7 @@ namespace Snapshot::PrecipitationOcclusion
 		bool rainEmitter = false;    // the geometry's particle property has an emitter, which holds the mask's projection
 		MapCameraFixed fixed{};
 		MapCamera mask{};                        // the precipitation mask's camera
-		std::array<float, 16> maskProjection{};  // its occlusion projection, which the rain emitter holds
+		std::array<float, 16> maskProjection{};  // its occlusion projection from the game camera's eye, which the rain emitter holds
 		bool operator==(const Block&) const = default;
 	};
 
@@ -80,8 +80,21 @@ namespace Snapshot::PrecipitationOcclusion
 	/** @brief Port of Precipitation::RenderMask's occlusion projection: the camera's view-projection with the eye's offset, in the engine's layout (transposed). */
 	std::array<float, 16> Projection(const MapCamera& a_camera, const RE::NiPoint3& a_eye);
 
-	/** @brief The snapshot main camera's eye. */
+	/** @brief A camera view's eye: its position and forward. */
 	WorldEye EyeOf(const CameraView& a_view);
+
+	/**
+	* @brief The mask's occlusion projection for the render frame: from the drawn eye (FrameCamera::DrawnEye()), which render-side
+	* positions are relative to. The block's maskProjection is from the capture's eye. Render owner.
+	*/
+	std::array<float, 16> DrawnProjection(const Block& a_block);
+
+	/**
+	* @brief What moving maskProjection from the capture's eye to the drawn eye adds to every position's image: the change of its
+	* translation column. A product already formed with maskProjection (the engine's rain draw constants, which multiply it by the
+	* geometry's affine world) takes the same column change. Render owner.
+	*/
+	std::array<float, 4> DrawnShift(const Block& a_block);
 
 	/** @brief Fills the block. Registered by Snapshot::InstallHooks. Game thread. */
 	void Capture(Builder& a_builder);

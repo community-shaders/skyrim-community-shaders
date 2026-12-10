@@ -6,16 +6,17 @@
 // volk must precede every Vulkan header in this translation unit.
 #include <rhi_interop_vulkan.h>
 
-#include "RenderGraph/Engine/ImageSpace/ImageSpaceBlock.h"
-#include "RenderGraph/Engine/Native/Native.h"
-#include "RenderGraph/Engine/Native/WorldPass.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/PlacementRows/BillboardRow.h"
 #include "Features/DrawcallLimitFix/Core/Render/FrameDriver.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Features/DrawcallLimitFix/Diagnostics/Zones.h"
 #include "Features/DrawcallLimitFix/Features/Sky/SkyNative.h"
+#include "RenderGraph/Engine/ImageSpace/ImageSpaceBlock.h"
+#include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/Engine/Native/WorldPass.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
+#include "Snapshot/GameCamera.h"
 #include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
 
@@ -421,7 +422,9 @@ namespace DCLF::Features::Sky::Native
 					previousPosAdjust = eyes.previous;
 					viewProj = Snapshot::FrameCamera::RowMajor(&block.data.CameraViewProj);
 					if (const auto& snapshot = Snapshot::Current()) {
-						const auto& camera = snapshot->cameras.Current(Snapshot::ViewId::Main);
+						// The game's camera itself: the sky objects' records hold world positions the game set from this camera
+						// (SetupSunAndSky moves the sky with it), so they are re-anchored from it onto the drawn eye.
+						const auto& camera = Snapshot::GameCameraAccess::Main(*snapshot);
 						anchored = camera.valid;
 						snapshotEye = camera.position;
 					}

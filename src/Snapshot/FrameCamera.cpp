@@ -2,6 +2,7 @@
 
 #include "Snapshot/CoreFrame.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/GameCamera.h"
 #include "Snapshot/PresentationClock.h"
 #include "Snapshot/Presented.h"
 #include "Snapshot/Publication.h"
@@ -12,8 +13,10 @@
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Globals.h"
 #include "RenderGraph/Engine/Native/Native.h"
+#include "RenderGraph/FrameAnchors.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <numbers>
@@ -55,6 +58,7 @@ namespace Snapshot::FrameCamera
 			std::array<float, 2> jitter{};
 			Ratios ratios{};              // BeginRender's: the world passes' dynamic resolution
 			bool fullResolution = false;  // OnFullResolution ran this render frame
+			bool locked = true;           // the frame draws at full size now (Resolution::locked)
 			std::uint64_t builtFrame = 0;
 			bool built = false;
 			bool wrote = false;  // the blocks hold a camera this render frame
@@ -69,7 +73,12 @@ namespace Snapshot::FrameCamera
 			std::uint64_t poseEpoch = 0;
 			// The render frame's turn of the player's body (PlayerBodyTurn). Taken with the drawn camera.
 			BodyTurn bodyTurn{};
+			// Pin(): the camera every render frame draws from while pinned, taken from the first pinned frame.
+			bool pinned = false;
+			CameraView pin{};
 		};
+
+		std::atomic<bool> g_pinRequested{ false };
 
 		RenderCamera& Render()
 		{
@@ -336,8 +345,8 @@ namespace Snapshot::FrameCamera
 			// HistoryBreak).
 			// The game-driven turn: the previous sample's is the newest's less its step, when both are in one run.
 			const auto* look = a_snapshot.Block<CameraLatency::LateLook::LookCamera>();
-			const auto& now = a_snapshot.camera;
-			const auto& before = a_snapshot.previousCamera;
+			const auto& now = GameCameraAccess::Sample(a_snapshot);
+			const auto& before = GameCameraAccess::PreviousSample(a_snapshot);
 			std::uint64_t run = 0, previousRun = 0;
 			std::array<double, 2> turn{}, previousTurn{};
 			if (look) {
@@ -426,7 +435,7 @@ namespace Snapshot::FrameCamera
 				return;
 			const bool historyBreak = HistoryBreak();
 			PresentationClock::BeginRender(*snapshot, historyBreak);
-			const auto& view = snapshot->cameras.Current(ViewId::Main);
+			const auto& view = GameCameraAccess::Main(*snapshot);
 			a_drawn = view;
 			if (!view.valid)
 				return;
@@ -437,12 +446,21 @@ namespace Snapshot::FrameCamera
 			CameraView turned;
 			if (CameraLatency::LateLook::Correct(*snapshot, historyBreak, a_drawn, turned, hasPivot ? &pivot : nullptr))
 				a_drawn = turned;
+			// Pin(): the first pinned frame's camera stays, so nothing the game camera does reaches the drawn one.
+			if (g_pinRequested.load(std::memory_order_relaxed)) {
+				if (!a_render.pinned) {
+					a_render.pin = a_drawn;
+					a_render.pinned = true;
+				}
+				a_drawn = a_render.pin;
+			} else
+				a_render.pinned = false;
 			SideEffects::PostDrawnView(*snapshot, a_drawn);
 			// Look input turns the third-person player with the camera. The drawn camera holds that turn stepped (the newest snapshot's
 			// and late look's), while the body's records blend: the body turns by the difference about the pivot the camera orbits.
 			if (const auto* look = snapshot->Block<CameraLatency::LateLook::LookCamera>();
-				look && look->follows && look->thirdPerson && !look->freeRotation && !look->mounted && !historyBreak &&
-				snapshot->camera.mode == CameraMode::ThirdPerson && (hasPivot || look->orbit)) {
+				!a_render.pinned && look && look->follows && look->thirdPerson && !look->freeRotation && !look->mounted && !historyBreak &&
+				GameCameraAccess::Sample(*snapshot).mode == CameraMode::ThirdPerson && (hasPivot || look->orbit)) {
 				a_render.bodyTurn.valid = true;
 				a_render.bodyTurn.yaw = WrapAngle(HeadingOf(a_drawn.rotation) - blendedHeading);
 				a_render.bodyTurn.pivot = hasPivot ? pivot : RE::NiPoint3{ look->pivot[0], look->pivot[1], look->pivot[2] };
@@ -496,6 +514,8 @@ namespace Snapshot::FrameCamera
 			render.jitter = a_jitter;
 			render.ratios = a_ratios;
 			render.fullResolution = false;
+			// Upscaling::ConfigureUpscaling locks the frame's start: the world's dynamic resolution begins at the precipitation point.
+			render.locked = true;
 			render.wrote = WriteMain(render.drawn, a_jitter, a_ratios, render.last, render.haveLast, render.main);
 			if (render.wrote)
 				WriteMain(render.drawn, {}, a_ratios, render.last, render.haveLast, render.post);
@@ -508,8 +528,20 @@ namespace Snapshot::FrameCamera
 		RenderCamera& Built()
 		{
 			auto& render = Render();
-			if (!render.built || render.builtFrame != Snapshot::Render().frame)
+			if (!render.built || render.builtFrame != Snapshot::Render().frame) {
+				// Only the render owner builds. A build on another thread would rewrite the blocks the render thread is drawing from, with
+				// no jitter and ratios of 1, so that frame's passes would read its render-size targets as full size. Such a read gets the
+				// blocks as they stand.
+				if (!FrameAnchors::IsRenderOwner()) {
+					static std::atomic<bool> s_logged{ false };
+					if (!s_logged.exchange(true, std::memory_order_relaxed))
+						logger::error(
+							"[Snapshot] the frame camera was read off the render thread before its render frame built it; the reader gets the last "
+							"frame's camera (logged once)");
+					return render;
+				}
 				Build({}, {});
+			}
 			return render;
 		}
 	}
@@ -520,14 +552,52 @@ namespace Snapshot::FrameCamera
 		StallProbe::MarkRender(StallProbe::RenderMark::Camera);
 	}
 
-	void OnFullResolution()
+	void OnFullResolution(bool a_display)
 	{
 		if (!Owned())
 			return;
 		// The upscaler or Upscaling::PostDisplay set the engine back to full resolution: what draws after it reads ratios of 1.
+		if (!FrameAnchors::IsRenderOwner())
+			return;
 		auto& render = Built();
 		render.fullResolution = true;
+		render.locked = true;
+		if (a_display)
+			render.ratios = {};
 		WriteRatios({}, Core().drClampOffset, reinterpret_cast<float*>(&render.post.data));
+	}
+
+	Resolution DynamicResolution()
+	{
+		if (Owned()) {
+			// Off the render owner (the UI's sizes on the game thread): the record as it stands, without building it.
+			const auto& render = FrameAnchors::IsRenderOwner() ? Built() : Render();
+			return { render.ratios, render.locked };
+		}
+		const auto* state = CS_ENGINE_READ(GraphicsState, RecordTime, globals::game::graphicsState);
+		if (!state)
+			return {};
+		const auto& data = state->GetRuntimeData();
+		return { { data.dynamicResolutionWidthRatio, data.dynamicResolutionHeightRatio, data.dynamicResolutionPreviousWidthRatio,
+					 data.dynamicResolutionPreviousHeightRatio },
+			data.dynamicResolutionLock != 0 };
+	}
+
+	void SetLocked(bool a_locked)
+	{
+		if (Owned() && FrameAnchors::IsRenderOwner())
+			Built().locked = a_locked;
+	}
+
+	LockScope::LockScope() :
+		previous(DynamicResolution().locked)
+	{
+		SetLocked(true);
+	}
+
+	LockScope::~LockScope()
+	{
+		SetLocked(previous);
 	}
 
 	std::array<float, 2> ViewportRatios()
@@ -558,7 +628,22 @@ namespace Snapshot::FrameCamera
 			return Built().drawn;
 		static const CameraView none{};
 		const auto& snapshot = Current();
-		return snapshot ? snapshot->cameras.Current(ViewId::Main) : none;
+		return snapshot ? GameCameraAccess::Main(*snapshot) : none;
+	}
+
+	RE::NiPoint3 DrawnEye()
+	{
+		if (Owned()) {
+			const auto& eye = Main().GetCameraPosAdjust();
+			return { eye.x, eye.y, eye.z };
+		}
+		auto* shadowState = CS_ENGINE_READ(ShadowState, RecordTime, globals::game::shadowState);
+		return shadowState->GetRuntimeData().posAdjust.getEye();
+	}
+
+	void Pin(bool a_pinned)
+	{
+		g_pinRequested.store(a_pinned, std::memory_order_relaxed);
 	}
 
 	const BodyTurn& PlayerBodyTurn()

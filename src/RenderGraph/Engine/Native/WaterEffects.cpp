@@ -9,6 +9,7 @@
 #include "RenderGraph/Engine/Native/EngineAccess.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "RenderGraph/Fatal.h"
+#include "Snapshot/GameCamera.h"
 #include "Snapshot/Publication.h"
 #include "Snapshot/Retire.h"
 #include "Utils/Runtime.h"
@@ -593,8 +594,9 @@ namespace RenderGraph::Engine::Native::WaterEffects
 			underwaterOff(system);
 			Counts().early.fetch_add(1, std::memory_order_relaxed);
 		} else {
-			// The snapshot camera's eye and far distance for the water test.
-			const auto& view = a_snapshot.cameras.Current(Snapshot::ViewId::Main);
+			// The game camera's eye and far distance for the water test: the game thread's water update, as the engine runs it,
+			// selects the shapes it updates (absolute work, not placed by the eye).
+			const auto& view = Snapshot::GameCameraAccess::Main(a_snapshot);
 			haveEye = view.valid;
 			eye = view.position;
 			farDistance = view.frustum.fFar;

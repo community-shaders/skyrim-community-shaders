@@ -189,10 +189,8 @@ namespace Util
 	{
 		// Native's render owner draws with the frame camera, and the engine's renderer state there holds whatever eye the engine
 		// last drew with on that thread: the load's camera on native's render thread, or the main thread's last menu frame.
-		if (Snapshot::FrameCamera::Owned() && FrameAnchors::IsRenderOwner()) {
-			const auto& eye = Snapshot::FrameCamera::Main().GetCameraPosAdjust();
-			return { eye.x, eye.y, eye.z };
-		}
+		if (!Snapshot::FrameCamera::Owned() || FrameAnchors::IsRenderOwner())
+			return Snapshot::FrameCamera::DrawnEye();
 		auto shadowState = CS_ENGINE_READ(ShadowState, RecordTime, globals::game::shadowState);
 		return shadowState->GetRuntimeData().posAdjust.getEye();
 	}
@@ -297,15 +295,11 @@ namespace Util
 
 	float2 ConvertToDynamic(float2 a_size, bool a_ignoreLock)
 	{
-		auto viewport = CS_ENGINE_READ(GraphicsState, RecordTime, globals::game::graphicsState);
-		auto& runtimeData = viewport->GetRuntimeData();
-
-		if (runtimeData.dynamicResolutionLock && !a_ignoreLock)
+		// The render frame's record in native (Snapshot::FrameCamera::DynamicResolution), the engine's state otherwise.
+		const auto resolution = Snapshot::FrameCamera::DynamicResolution();
+		if (resolution.locked && !a_ignoreLock)
 			return a_size;
-
-		return float2(
-			a_size.x * runtimeData.dynamicResolutionWidthRatio,
-			a_size.y * runtimeData.dynamicResolutionHeightRatio);
+		return float2(a_size.x * resolution.ratios.width, a_size.y * resolution.ratios.height);
 	}
 
 	float2 DisplaySize()

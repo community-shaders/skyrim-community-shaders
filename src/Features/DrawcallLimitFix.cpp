@@ -3,6 +3,7 @@
 #include "DrawcallLimitFix.h"
 #include "DrawcallLimitFix/Diagnostics/Capture/Capture.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
 #include "Snapshot/PrecipitationOcclusion.h"
 #include "Snapshot/Publication.h"
 
@@ -581,7 +582,10 @@ void DrawcallLimitFix::RenderPrecipitationAtShadowMaps()
 	auto& graphicsState = CS_ENGINE_READ(GraphicsState, RecordTime, globals::game::graphicsState)->GetRuntimeData();
 	const auto dynamicResolutionLock = graphicsState.dynamicResolutionLock;
 	graphicsState.dynamicResolutionLock = 1;
-	RenderPrecipitationMask(CS_ENGINE_READ(Sky, RecordTime, globals::game::sky)->precip, object, true);
+	{
+		const Snapshot::FrameCamera::LockScope fullSize;
+		RenderPrecipitationMask(CS_ENGINE_READ(Sky, RecordTime, globals::game::sky)->precip, object, true);
+	}
 	graphicsState.dynamicResolutionLock = dynamicResolutionLock;
 	shadowState.posAdjust = posAdjust;
 	shadowState.previousPosAdjust = previousPosAdjust;

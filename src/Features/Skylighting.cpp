@@ -724,18 +724,15 @@ void Skylighting::RenderSkyOcclusionMap(RE::Precipitation* a_precip, bool a_dclf
 
 	if (native) {
 		const auto* block = Snapshot::PrecipitationOcclusion::Current();
-		const auto& snapshot = Snapshot::Current();
-		const auto* main = snapshot ? &snapshot->cameras.Current(Snapshot::ViewId::Main) : nullptr;
-		if (!block || !block->mask.valid || !main || !main->valid)
+		const auto& drawn = Snapshot::FrameCamera::View();
+		if (!block || !block->mask.valid || !drawn.valid)
 			return;
 		// The engine's ComputeProjection ran twice for this map, so the camera's previous forward is the direction itself.
 		const RE::NiPoint3 forward{ direction.x, direction.y, direction.z };
-		// Placed at the frame camera's eye, which the probes' positions are relative to (Util::GetEyePosition), ahead along its forward:
-		// the drawn camera, which late look and the presentation blend move off the snapshot's.
-		const auto& drawn = Snapshot::FrameCamera::View();
-		auto eye = Snapshot::PrecipitationOcclusion::EyeOf(drawn.valid ? drawn : *main);
-		const auto& frameEye = Snapshot::FrameCamera::Main().GetCameraPosAdjust();
-		eye.position = { frameEye.x, frameEye.y, frameEye.z };
+		// Placed at the drawn eye, which the probes' positions are relative to (Util::GetEyePosition), ahead along the drawn camera's
+		// forward: late look and the presentation blend move both off the game camera's.
+		auto eye = Snapshot::PrecipitationOcclusion::EyeOf(drawn);
+		eye.position = Snapshot::FrameCamera::DrawnEye();
 		const Snapshot::PrecipitationOcclusion::ProjectionInputs inputs{ forward, cubeSize, forward, eye, block->fixed };
 		{
 			ZoneScopedN("Skylighting - Setup Projection");
@@ -911,10 +908,13 @@ void Skylighting::RenderOcclusionAtShadowMaps()
 	auto& graphicsState = CS_ENGINE_READ(GraphicsState, RecordTime, globals::game::graphicsState)->GetRuntimeData();
 	const auto dynamicResolutionLock = graphicsState.dynamicResolutionLock;
 	graphicsState.dynamicResolutionLock = 1;
-	if (precipitationMask)
-		dclf.RenderPrecipitationMask(precip, precipObject.get(), true);
-	if (skyMap)
-		RenderSkyOcclusionMap(precip, true);
+	{
+		const Snapshot::FrameCamera::LockScope fullSize;
+		if (precipitationMask)
+			dclf.RenderPrecipitationMask(precip, precipObject.get(), true);
+		if (skyMap)
+			RenderSkyOcclusionMap(precip, true);
+	}
 	graphicsState.dynamicResolutionLock = dynamicResolutionLock;
 	shadowState.posAdjust = posAdjust;
 	shadowState.previousPosAdjust = previousPosAdjust;

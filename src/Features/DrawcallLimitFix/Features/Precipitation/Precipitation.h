@@ -56,6 +56,8 @@ namespace DCLF::Features::Precipitation
 
 	/** @brief The rows of each engine constant group the latch takes: VS b0 (ScaleAdjust), VS b2 (ENVCUBE's 23), PS b2 (2). */
 	inline constexpr std::uint32_t kVSTechniqueRows = 1, kVSGeometryRows = 23, kPSGeometryRows = 2;
+	// Particle.hlsl's VS PerGeometry: PrecipitationOcclusionWorldViewProj's first row (after WorldViewProj and WorldView).
+	inline constexpr std::uint32_t kVSGeometryOcclusionRow = 8;
 
 	/** @brief ParticleOrgDraw in Particle.hlsl, 592 bytes. */
 	struct DrawConstants

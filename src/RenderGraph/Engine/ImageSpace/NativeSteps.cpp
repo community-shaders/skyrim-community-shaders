@@ -172,8 +172,7 @@ namespace RenderGraph::Engine::ImageSpace
 			// The manager is the object at this address (CommonLib's GetSingleton reads it as a pointer).
 			static REL::Relocation<const RE::BSGraphics::RenderTargetManager*> managerAt{ REL::RelocationID(524970, 411451) };
 			const auto* manager = managerAt.get();
-			const auto* graphics = CS_ENGINE_READ(GraphicsState, RecordTime, globals::game::graphicsState);
-			if (a_output < 0 || a_output >= RE::RENDER_TARGET::kTOTAL || !manager || !graphics)
+			if (a_output < 0 || a_output >= RE::RENDER_TARGET::kTOTAL || !manager)
 				return "no output target";
 			if (!*reinterpret_cast<const bool*>(base + 0x1A0)) {
 				const auto count = *reinterpret_cast<const std::uint32_t*>(base + 0x148);
@@ -181,8 +180,7 @@ namespace RenderGraph::Engine::ImageSpace
 					return "more vertex constants than a table holds";
 				if (count > 1 && (!a_constants || a_rows < count - 1))
 					return "a param with too few vertex constants";
-				const auto& data = graphics->GetRuntimeData();
-				const bool locked = data.dynamicResolutionLock != 0;
+				const auto resolution = Snapshot::FrameCamera::DynamicResolution();
 				const auto& target = manager->renderTargetData[a_output];
 				const auto scaled = [](std::uint32_t a_size, float a_ratio) {
 					return static_cast<float>(static_cast<std::uint32_t>(static_cast<std::int64_t>(static_cast<float>(a_size) * a_ratio)));
@@ -193,8 +191,8 @@ namespace RenderGraph::Engine::ImageSpace
 						return "a vertex constant past the rows a step holds";
 					float values[4]{};
 					if (row == 0) {
-						values[2] = 0.5f / scaled(target.width, locked ? 1.0f : data.dynamicResolutionWidthRatio);
-						values[3] = 0.5f / scaled(target.height, locked ? 1.0f : data.dynamicResolutionHeightRatio);
+						values[2] = 0.5f / scaled(target.width, resolution.Width());
+						values[3] = 0.5f / scaled(target.height, resolution.Height());
 					} else {
 						std::memcpy(values, a_constants + (row - 1) * 4u, 16);
 					}

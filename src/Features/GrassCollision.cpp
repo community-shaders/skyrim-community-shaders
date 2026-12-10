@@ -401,7 +401,7 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 	if (!self.loaded)
 		return;
 	Block block{};
-	const auto& camera = a_builder.Built().cameras.Current(Snapshot::ViewId::Main);
+	const auto& camera = a_builder.GameCamera();
 	auto& cache = Bodies();
 	auto& npcs = Npcs();
 	// The adopted value: the menu may write the setting on another thread once rendering moves off the game thread.
@@ -417,6 +417,7 @@ void GrassCollision::Capture(Snapshot::Builder& a_builder)
 	}
 	published.on.store(true, std::memory_order_relaxed);
 	const RE::NiPoint3 cameraPosition = camera.position;
+	block.eye = cameraPosition;
 	// A load lets go of every actor's 3D.
 	const auto epoch = a_builder.Built().loadEpoch;
 	if (epoch != cache.loadEpoch) {
@@ -612,19 +613,16 @@ const GrassCollision::Block& GrassCollision::PresentedBlock(const Block& a_block
 	const auto& snapshot = Snapshot::Current();
 	if (!snapshot)
 		return a_block;
-	const auto& camera = snapshot->cameras.Current(Snapshot::ViewId::Main);
-	if (!camera.valid)
-		return a_block;
 	// The frame camera's take starts the render's presentation clocks.
 	(void)Snapshot::FrameCamera::View();
 	static Snapshot::PresentationTrack track;
 	static Block presented, rebased;
 	static std::vector<float> values;
-	// The shapes are relative to the snapshot's eye: the samples are kept in world space.
-	const RE::NiPoint3 eye = camera.position;
-	// The shader takes them relative to the frame camera's eye (CameraPosAdjust), the drawn camera, which the presentation blend and
-	// late look move off the snapshot's: the result moves by the difference.
-	const auto& frameEye = Snapshot::FrameCamera::Main().GetCameraPosAdjust();
+	// The shapes are relative to the capture's eye: the samples are kept in world space.
+	const RE::NiPoint3 eye = a_block.eye;
+	// The shader takes them relative to the drawn eye (CameraPosAdjust), which the presentation blend and late look move off the
+	// capture's: the result moves by the difference.
+	const auto frameEye = Snapshot::FrameCamera::DrawnEye();
 	const RE::NiPoint3 shift{ eye.x - frameEye.x, eye.y - frameEye.y, eye.z - frameEye.z };
 	const auto rebase = [&](const Block& a_out) -> const Block& {
 		if (shift.x == 0.0f && shift.y == 0.0f && shift.z == 0.0f)
@@ -875,16 +873,11 @@ void GrassCollision::EarlyPrepass()
 	if (!graph.IsActive() || !perFrame)
 		return;
 
-	// The main view's eye, the frame camera's (the drawn camera): PresentedBlock makes the colliders relative to it.
-	const auto& snapshot = Snapshot::Current();
-	if (!snapshot || !snapshot->cameras.Current(Snapshot::ViewId::Main).valid)
+	// The main view's eye, the drawn camera's: PresentedBlock makes the colliders relative to it.
+	if (!Snapshot::Current() || !Snapshot::FrameCamera::View().valid)
 		return;
 	const auto& block = PresentedBlock(FrameBlock());
-	RE::NiPoint3 eye = snapshot->cameras.Current(Snapshot::ViewId::Main).position;
-	if (Snapshot::FrameCamera::Owned()) {
-		const auto& frameEye = Snapshot::FrameCamera::Main().GetCameraPosAdjust();
-		eye = { frameEye.x, frameEye.y, frameEye.z };
-	}
+	const RE::NiPoint3 eye = Snapshot::FrameCamera::DrawnEye();
 	const PerFrame perFrameData = NextPerFrame(eye, block);
 	LogColliders("ORG", block);
 

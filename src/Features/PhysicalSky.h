@@ -109,10 +109,8 @@ struct PhysicalSky final : public Feature
 		std::string worldspace;         // the current worldspace's editor ID (the TES worldspace, else the player cell's), empty for none
 		std::uint32_t screenWidth = 0;  // BSGraphics::State's screen size
 		std::uint32_t screenHeight = 0;
-		bool cameraRoot = false;        // the player camera has a root node
-		RE::NiPoint3 cameraPosition{};  // its world translate
-		bool skyRoot = false;           // the sky has a root node: the billboard tangents below are set
-		float sunTan = 0.f;             // the sun, Masser and Secunda billboards' half tangents as seen from the sky root, 0 for none
+		bool skyRoot = false;  // the sky has a root node: the billboard tangents below are set
+		float sunTan = 0.f;    // the sun, Masser and Secunda billboards' half tangents as seen from the sky root, 0 for none
 		float masserTan = 0.f;
 		float secundaTan = 0.f;
 		// Masser and Secunda: the texture the moon mesh has bound and the full-moon texture, empty for none (MoonPhotometry)

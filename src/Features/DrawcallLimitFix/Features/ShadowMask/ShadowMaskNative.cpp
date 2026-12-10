@@ -303,11 +303,10 @@ namespace DCLF::Features::ShadowMask::Native
 				} else if (native) {
 					const auto& eye = Snapshot::FrameCamera::Main().data.CameraPosAdjust;
 					adjust = { offset.x + eye.x, offset.y + eye.y, offset.z + eye.z };
-					if (const auto& snapshot = Snapshot::Current()) {
-						const auto& frustum = snapshot->cameras.Current(Snapshot::ViewId::Main).frustum;
+					if (const auto& drawn = Snapshot::FrameCamera::View(); drawn.valid) {
 						haveCamera = true;
-						nearPlane = frustum.fNear;
-						farPlane = frustum.fFar;
+						nearPlane = drawn.frustum.fNear;
+						farPlane = drawn.frustum.fFar;
 					}
 				} else {
 					const auto posAdjust = rss.posAdjust.getEye();

@@ -91,6 +91,7 @@ namespace Snapshot::EngineReads
 		std::atomic<std::uint64_t> ui{ 0 };  // live reads made inside the ImGui frame (also counted in live)
 		std::atomic<std::uint64_t> half[kHalves]{};  // live reads outside the ImGui frame inside a RenderHalfScope in world frames (also counted in live)
 		std::atomic<std::uint64_t> frameStart{ 0 };  // live reads made inside a FrameStartScope (also counted in live)
+		std::atomic<bool> warned{ false };           // a live camera read in native's record half was logged
 		std::atomic<std::uint64_t> live[kThreads][kKinds]{};
 	};
 

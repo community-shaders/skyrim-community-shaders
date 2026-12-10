@@ -115,6 +115,28 @@ public:
 	/** @brief In PerformUpscaling. Runs the anchor when something was queued. */
 	void RunUpscale();
 
+	/** @brief The steps of one render frame's upscale, kept for the last 256 render frames (Trace, DescribeFrame). */
+	enum TraceBit : std::uint32_t
+	{
+		kTracePostHook = 1u << 0,           // Main_PostProcessing ran
+		kTraceSdkMethod = 1u << 1,          // an SDK upscaler (DLSS, FSR, XeSS) is the frame's method
+		kTraceSuspended = 1u << 2,          // the upscaler was suspended
+		kTraceEvaluateScheduled = 1u << 3,  // EvaluateScheduled held
+		kTracePerformed = 1u << 4,          // PerformUpscaling ran
+		kTraceEvaluateReady = 1u << 5,      // the evaluate was queued (EvaluationResult::kReady)
+		kTraceCopyQueued = 1u << 6,         // QueueCopyToMain took the copy
+		kTraceRunUpscale = 1u << 7,         // RunUpscale found work queued
+		kTraceCommit = 1u << 8,             // the Upscale client's commit ran
+		kTraceCopyOpened = 1u << 9,         // the commit opened the copy into kMAIN
+		kTraceDepthOpened = 1u << 10,       // the commit opened the depth upscale
+	};
+
+	/** @brief Adds a_bits to the current render frame's trace. Render thread. */
+	static void Trace(std::uint32_t a_bits);
+
+	/** @brief One line describing a render frame's trace, for the flicker watch's events. "not traced" when the ring holds another frame. */
+	static std::string DescribeFrame(std::uint64_t a_frame);
+
 	/** @brief @return False when nothing was drawn. */
 	bool CopyHudless(ID3D11ShaderResourceView* a_source);
 	~ORGUpscaling();

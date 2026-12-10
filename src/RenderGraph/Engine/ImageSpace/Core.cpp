@@ -2,15 +2,6 @@
 // the batches that open the passes a frame drew.
 
 #include "RenderGraph/Engine/ImageSpace/Core.h"
-#include "RenderGraph/Engine/ImageSpace/StepSource.h"
-#include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
-#include "RenderGraph/Engine/ImageSpace/Draws.h"
-#include "RenderGraph/Engine/ImageSpace/MenuSteps.h"
-#include "RenderGraph/Engine/ImageSpace/NativePost.h"
-#include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
-#include "RenderGraph/Engine/ImageSpace/StartSteps.h"
-#include "RenderGraph/Engine/ImageSpace/Steps.h"
-#include "RenderGraph/Engine/ImageSpace/WorldSteps.h"
 #include "Features/DrawcallLimitFix/Core/Gpu/GpuTextures.h"
 #include "Features/DynamicCubemaps/ORGDynamicCubemaps.h"
 #include "Features/ExponentialHeightFog/ORGExponentialHeightFog.h"
@@ -21,7 +12,16 @@
 #include "Globals.h"
 #include "RenderGraph/AnchorPasses.h"
 #include "RenderGraph/ComputeProgram.h"
+#include "RenderGraph/Engine/ImageSpace/ChainSteps.h"
+#include "RenderGraph/Engine/ImageSpace/Draws.h"
 #include "RenderGraph/Engine/ImageSpace/ImageSpace.h"
+#include "RenderGraph/Engine/ImageSpace/MenuSteps.h"
+#include "RenderGraph/Engine/ImageSpace/NativePost.h"
+#include "RenderGraph/Engine/ImageSpace/NativeSteps.h"
+#include "RenderGraph/Engine/ImageSpace/StartSteps.h"
+#include "RenderGraph/Engine/ImageSpace/StepSource.h"
+#include "RenderGraph/Engine/ImageSpace/Steps.h"
+#include "RenderGraph/Engine/ImageSpace/WorldSteps.h"
 #include "RenderGraph/Engine/Pipeline/Descriptions.h"
 #include "RenderGraph/Engine/Pipeline/StateConversion.h"
 #include "RenderGraph/Engine/Targets/TargetRef.h"
@@ -37,6 +37,7 @@
 #include "RenderGraph/ShaderBindings.h"
 #include "ShaderCache.h"
 #include "Snapshot/EngineReads.h"
+#include "Snapshot/FrameCamera.h"
 #include "State.h"
 #include "Utils/D3D.h"
 #include "Utils/Logging.h"
@@ -1044,16 +1045,13 @@ namespace RenderGraph::Engine::ImageSpace
 		const auto shift = mip == AnchorPasses::kAllMips ? 0u : mip;
 		const float width = static_cast<float>((std::max)(a_spec.width >> shift, 1u));
 		const float height = static_cast<float>((std::max)(a_spec.height >> shift, 1u));
-		const auto* graphics = CS_ENGINE_READ(GraphicsState, RecordTime, globals::game::graphicsState);
-		if (!graphics)
-			return { 1.0f, 1.0f, 0.0f, 0.0f };
-		const auto& data = graphics->GetRuntimeData();
+		const auto resolution = Snapshot::FrameCamera::DynamicResolution();
 		// A StepArea::Dynamic step draws the whole output while dynamic resolution is locked, as UpdateViewPort(0, 0, false) gives it,
 		// and when its native step reads the image unscaled (NativePost's dynamicViewport).
-		if (a_spec.followsLock && (data.dynamicResolutionLock != 0 || StepSource::WholeOutput()))
+		if (a_spec.followsLock && (resolution.locked || StepSource::WholeOutput()))
 			return { 1.0f, 1.0f, 0.0f, 0.0f };
-		const float x = std::clamp(SnapToPixel(width * data.dynamicResolutionWidthRatio), 1.0f, width);
-		const float y = std::clamp(SnapToPixel(height * data.dynamicResolutionHeightRatio), 1.0f, height);
+		const float x = std::clamp(SnapToPixel(width * resolution.ratios.width), 1.0f, width);
+		const float y = std::clamp(SnapToPixel(height * resolution.ratios.height), 1.0f, height);
 		return { x / width, y / height, 0.0f, 0.0f };
 	}
 }

@@ -272,12 +272,7 @@ namespace DCLF
 			Snapshot::FrameCamera::WriteCamera(a_camera.view, a_camera.proj, a_camera.viewProj, eye, jitter, a_previous ? &previous : nullptr, out);
 			if (a_previous)
 				return;
-			if (auto* state = CS_ENGINE_READ(GraphicsState, RecordTime, RE::BSGraphics::State::GetSingleton())) {
-				const auto& data = state->GetRuntimeData();
-				Snapshot::FrameCamera::WriteRatios({ data.dynamicResolutionWidthRatio, data.dynamicResolutionHeightRatio, data.dynamicResolutionPreviousWidthRatio,
-													   data.dynamicResolutionPreviousHeightRatio },
-					Snapshot::Core().drClampOffset, out);
-			}
+			Snapshot::FrameCamera::WriteRatios(Snapshot::FrameCamera::DynamicResolution().ratios, Snapshot::Core().drClampOffset, out);
 		}
 	}
 

@@ -91,9 +91,8 @@ namespace RenderGraph::Engine::ImageSpace
 			/** @brief The dynamic-resolution ratios the engine's compute blur reads (1 when locked). */
 			std::pair<float, float> BlurRatios()
 			{
-				const auto& data = globals::game::graphicsState->GetRuntimeData();
-				const bool locked = data.dynamicResolutionLock != 0;
-				return { locked ? 1.0f : data.dynamicResolutionWidthRatio, locked ? 1.0f : data.dynamicResolutionHeightRatio };
+				const auto resolution = Snapshot::FrameCamera::DynamicResolution();
+				return { resolution.Width(), resolution.Height() };
 			}
 
 			/**
