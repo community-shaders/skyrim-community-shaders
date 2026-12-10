@@ -536,7 +536,7 @@ LightLimitFix::LightData LightLimitFix::ProcessLight(RE::BSLight* bsLight, RE::N
 
 	if (runtimeData->flags.none(LightFlags::Initialised)) {
 		const auto userData = niLight->GetUserData();
-		logger::debug("[LLF] FormID: 0x{:08X} | Light*: {:p} | Name: {} - light uninitialised", userData ? userData->formID : 0, static_cast<void*>(niLight), niLight->name);
+		logger::debug("[LLF] FormID: 0x{:08X} | Light*: {:p} | Name: {} - light uninitialised", userData ? userData->formID : 0, static_cast<void*>(niLight), niLight->name.c_str());
 		runtimeData->flags.set(LightFlags::Initialised);
 	}
 
@@ -676,7 +676,9 @@ void LightLimitFix::UpdateLights()
 				if (IsValidLight(bsLight)) {
 					auto light = ProcessLight(bsLight, niLight);
 
-					light.lightFlags.reset(LightFlags::Shadow, LightFlags::ShadowCaster, LightFlags::LocalShadow);
+					light.lightFlags.reset(LightFlags::Shadow, LightFlags::ShadowCaster, LightFlags::LocalShadow, LightFlags::NoWater);
+					if (!bsLight->affectWater)
+						light.lightFlags.set(LightFlags::NoWater);
 					// A shadow light's lodDimmer is zeroed past the shadow distance, which would drop demoted lights; use the light LOD fade instead.
 					if (bsLight->IsShadowLight() && IsLocalShadowCacheActive()) {
 						const float radius = niLight->GetLightRuntimeData().radius.x;

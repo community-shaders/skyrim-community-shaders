@@ -134,6 +134,37 @@ runs:
                   ${{ runner.os }}-cmake-msvc-${{ steps.msvc_version.outputs.version }}-${{ inputs.cache-key-suffix }}-${{ github.event.inputs.cache-key-suffix || 'default' }}-
                   ${{ runner.os }}-cmake-msvc-${{ steps.msvc_version.outputs.version }}-${{ inputs.cache-key-suffix }}-
 
+        # vcpkg keys each package by its own ABI hash, so a restore-keys hit reuses
+        # every unchanged package; without this, any change to the build cache key
+        # above reinstalls every dependency from source. The key leaves out the
+        # preset: every preset installs the same manifest for the same triplet, and
+        # vcpkg rebuilds any package whose ABI differs, so PR builds (preset PR)
+        # restore what trusted runs on dev (preset ALL, e.g. the wiki job) saved.
+        # It holds the full MSVC version because vcpkg hashes the compiler into
+        # every package ABI. Writes follow the same trust split as the build cache.
+        - name: Pin vcpkg binary cache directory
+          shell: bash
+          run: |
+              echo "VCPKG_BINARY_SOURCES=clear;files,${{ github.workspace }}/vcpkg_binary_cache,readwrite" >> "$GITHUB_ENV"
+
+        - name: Cache vcpkg binary packages (trusted, restore + save)
+          if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
+          uses: actions/cache@v5
+          with:
+              path: ${{ github.workspace }}/vcpkg_binary_cache
+              key: ${{ runner.os }}-vcpkg-binpkgs-msvc${{ steps.msvc_version.outputs.version }}@${{ hashFiles('CMakePresets.json', 'vcpkg.json', 'vcpkg-configuration.json', 'cmake/ports/**', 'cmake/triplets/**', 'extern/CommonLibSSE-NG/vcpkg.json') }}
+              restore-keys: |
+                  ${{ runner.os }}-vcpkg-binpkgs-msvc${{ steps.msvc_version.outputs.version }}@
+
+        - name: Restore vcpkg binary packages (untrusted PR, restore-only)
+          if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
+          uses: actions/cache/restore@v5
+          with:
+              path: ${{ github.workspace }}/vcpkg_binary_cache
+              key: ${{ runner.os }}-vcpkg-binpkgs-msvc${{ steps.msvc_version.outputs.version }}@${{ hashFiles('CMakePresets.json', 'vcpkg.json', 'vcpkg-configuration.json', 'cmake/ports/**', 'cmake/triplets/**', 'extern/CommonLibSSE-NG/vcpkg.json') }}
+              restore-keys: |
+                  ${{ runner.os }}-vcpkg-binpkgs-msvc${{ steps.msvc_version.outputs.version }}@
+
         - name: Remove stale CMake cache if configuration changed
           shell: pwsh
           run: |
