@@ -92,6 +92,10 @@ Confirmed in game; details in the decision named.
     NAT 3.1.1C): Effects11 settled its preset after the volumetric rays' graph programs resolved `ENABLE_LL`, so the rays
     took the horizon colour through the sRGB EOTF. The preset now settles before any program resolves its defines, and the
     rays resolve theirs again at each Effects11 shader cache clear. Decision 500 (`plans/e11-sky.md`).
+-   Guest flights crashed in the terrain manager update's land blend pass (AE 18789, `TES::InitDistantTextureBlending`):
+    the main thread was attaching a grid cell's land, whose first quadrant node was stored but had no geometry yet. Grid
+    land attaches now hold the terrain manager's lock, which the update holds around the pass. Decision 501
+    (`plans/cellload-crash.md`).
 -   Guest stopped at frame 167 with "ISSimpleColor ... in a menu's 3D scene has no CS pass" when the startup data load
     outlasted the intro movie: `Util::SetTemporal` reached the TAA flag through a global set at kDataLoaded, so the startup
     loading screen's model drew with TAA on. It now reads the engine's ImageSpaceManager, and an explicit Render's native
@@ -418,14 +422,20 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     The guest hang is not the probe's, so the probe fix alone does not cover it. **Check:** boot native and guest with
     RTSS running, several times, and with two games starting together.
 
--   **Guest flight crash in a cell-load job's named-node attach** (run `1210-140308-guestmenu-guest-flight-mem-gm-fm3-aff2`,
-    `crash-2026-12-10-14-05-03.log`). 575 frames into a flight with 2 CPUs (`run.affinity=2`), an EngineJobs task ran
-    AE 31802 -> DCLF's `LodGates.cpp:985` hook -> 31915 -> `BGSNamedNodeAttach` (13414) -> a hooked call (swf CallHook 29)
-    -> null read at 18789+0x162. Once, unexplained. **Next:** read LodGates.cpp:985's hook against 31915's callees, then
-    repeat the forced flight.
 -   **Native exits silently at a load start with 2 CPUs** (run `1210-140238-guestmenu-native-vulkan-quick-gm-nvk-quick-aff2`).
     The process ended at load start with no crash log, after the startup loading screen. The run still loaded RTSS's
-    layer (before f0eb579485). A native D3D12 flight (`fc2-d3b`) also vanished at a load start with no fault recorded. **Next:** repeat with the layers left out before treating it as CS's.
+    layer (before f0eb579485). Not reproduced in three repeats with the layers left out (`cc-nvkq-aff2-1` to `-3`, all
+    passed; `plans/cellload-crash.md`): taken as the overlay layer. A native D3D12 flight (`fc2-d3b`)
+    also vanished at a load start with no fault recorded; not repeated yet.
+-   **Crash in the Garbage job during a guest flight** (run `1210-151047-cellcrash-probe-guest-cellload-s4-cc-probe2-g-s4`,
+    `crash-2026-12-10-15-11-49.log`). 180 frames after world-ready, with 2 CPUs: the Garbage job (AE 39077) -> AE 36468
+    -> 36477 -> 15656 -> 15659 -> 15661 -> 76207+0x6D, a virtual call through a freed object (`call [rax+0x150]`, reading
+    `0xFFFFFFFFFFFFFFFF`). Once, on a probe build whose only change is in land attaches. **Next:** map 36477 and 76207,
+    then repeat the flight.
+-   **VRAM Budget unloads the cells a flight is about to enter** (`plans/cellload-crash.md`). Over its threshold for a whole
+    4K flight (7.6 of 7.2 GB), it unloaded the oldest buffered exterior cells every ~1.2 s while usage barely moved (7834 to
+    7659 MiB), so the grid had to load cells again on the main thread. **Next:** its owner checks what it frees against
+    what the cell loader is about to attach, at 1080p.
 -   **Guest crash in the Sky update under Improved Camera** (run `fc2-gv3b`, once, 5 frames after world-ready).
     ImprovedCameraSE's SkyUpdate -> CS SkySync -> AE 26229/26236 -> `NiLookAtInterpolator` with a null target. Not
     chased. **Next:** check whether SkySync's call into the sky update can run before the look-at target exists.

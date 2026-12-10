@@ -3999,3 +3999,13 @@ pushes until the user is back.
      69.6/89.0/135.0 native-vulkan, 69.6/88.9/134.8 native-d3d12, 69.8/89.1/134.6 guest against D3D11's 69.2/88.3/131.9
      (93.0/121.4/179.0 before); final R/B 0.503-0.506 against 0.522 (0.611 against 0.489 before). About +3 B remains,
      rays on or off, open.
+501. **Grid land attaches hold the terrain manager's lock** (lead cellcrash, `fix/cellload-crash`,
+     [cellload-crash.md](cellload-crash.md)). `TES::LoadGridCell` puts a cell in the grid and then attaches its land;
+     `AttachQuadMeshes` stores each quadrant node before giving it geometry. The terrain manager update's job walks the
+     grid's lands after a LOD swap (`TES::InitDistantTextureBlending`, AE 13414 to 18789) and reads each quadrant node's
+     first child without a null check, so a walk beside the main thread's attach crashed (guest flight, 2 CPUs, a cell
+     VRAM Budget had just unloaded). Land Attach Lock Fix (an engine fix, every mode) wraps `AttachQuadMeshes` for lands
+     in the grid with BGSTerrainManager's recursive lock, which the update holds around the walk; IO preloads attach
+     without it. DCLF's LOD gate hook on the stack was bystander bookkeeping. Check: a fault-injection probe caught the
+     empty quadrant once without the lock and 0 times in 550 walks with it; 4/4 fast flights (guest and native-vulkan)
+     pass, 5 lock waits of 0.4-37 ms.

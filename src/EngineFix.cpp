@@ -3,6 +3,7 @@
 #include "EngineFixes/EffectShaderNoDecalsFix.h"
 #include "EngineFixes/EmptyOverlayCullFix.h"
 #include "EngineFixes/LODBlendRingFix.h"
+#include "EngineFixes/LandAttachLockFix.h"
 #include "EngineFixes/LandQuadBuildFix.h"
 #include "EngineFixes/LandscapeSeamsFix.h"
 #include "EngineFixes/LightListSearchFix.h"
@@ -20,6 +21,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 {
 	static EffectShaderNoDecalsFix effectShaderNoDecalsFix;
 	static EmptyOverlayCullFix emptyOverlayCullFix;
+	static LandAttachLockFix landAttachLockFix;
 	static LandQuadBuildFix landQuadBuildFix;
 	static LightListSearchFix lightListSearchFix;
 	static RegionLightEmittanceFix regionLightEmittanceFix;
@@ -37,6 +39,7 @@ const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 		&emptyOverlayCullFix,
 		&LandscapeSeamsFix::GetInstance(),
 		&LODBlendRingFix::GetInstance(),
+		&landAttachLockFix,
 		&landQuadBuildFix,
 		&lightListSearchFix,
 		&regionLightEmittanceFix,
