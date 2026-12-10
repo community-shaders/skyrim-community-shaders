@@ -278,6 +278,10 @@ namespace DCLF
 			// Native, the presentation blend: rows and palette blocks drawn blended (summed over uploads), entries made, discontinuities
 			// that drew a newest sample unblended, and the blend step's time.
 			std::uint64_t blendRows = 0, blendBlocks = 0, blendMade = 0, blendBreaks = 0, blendUs = 0;
+			// Native, the class blocks each render expands with its drawn camera (summed over uploads): blocks expanded and their rows,
+			// blocks kept because their copy and the camera were unchanged, blocks expanded by renders that applied no new ticket, and
+			// the step's time.
+			std::uint64_t heldExpanded = 0, heldRows = 0, heldSkipped = 0, heldRepeats = 0, heldUs = 0;
 			// The scatter's staging: the own regions' bytes Kick reserved (summed over uploads), the job's time writing it, uploads whose
 			// runs outgrew the table and went whole, uploads written to the overflow region, uploads whose own region held the bound
 			// because the overflow was busy, and the overflow region's size. hostStaging: the staging is in host memory (CS_DCLF_FV_STAGING).

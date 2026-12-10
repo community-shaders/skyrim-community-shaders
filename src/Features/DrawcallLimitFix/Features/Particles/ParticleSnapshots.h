@@ -32,7 +32,8 @@ namespace DCLF::Features::Particles
 	 *
 	 * The writer: a thunk after each update slot copies the state DCLF needs into the system's record, a triple buffer. This runs
 	 * on whatever thread updates the system. The reader: FrameValues' producer takes the newest snapshot and expands it as
-	 * FUN_140e51320 does, into five palette rows per particle that Effect.hlsl pulls by vertex index.
+	 * FUN_140e51320 does, into five palette rows per particle that Effect.hlsl pulls by vertex index. Natively the producer holds an
+	 * immutable copy of it instead (Hold), and every render's upload expands the copy faced to the camera it draws with (ExpandHeld).
 	 * The followed-record table is immutable and republished on change. Writers count themselves in (writersInside), so a replaced
 	 * table is freed only after the count is seen at zero. Neither side waits, and no engine reference is held.
 	 */
@@ -97,6 +98,18 @@ namespace DCLF::Features::Particles
 		/** @brief Expands a record's newest snapshot faced to a_camera into a_rows, back to front. One thread per record. */
 		void Expand(Record& a_record, const Camera& a_camera, std::uint32_t a_quads, float* a_rows, Expanded& a_out);
 		/**
+		 * @brief A record's newest snapshot as an immutable copy for the renders to expand (ExpandHeld), and its placement in a_out
+		 * (world, bound and particles; no rows). The record hands out one copy while its snapshot is unchanged. Null, with
+		 * a_out.snapshot false, before the record's first snapshot. One thread per record.
+		 */
+		std::shared_ptr<const void> Hold(Record& a_record, std::uint32_t a_quads, Expanded& a_out);
+		/**
+		 * @brief Expands a copy Hold made, faced to a_camera, into a_rows (a block of a_quads quads) as Expand does, and returns the quads
+		 * it wrote. a_rows' quads from a_liveQuads on are zero already: past the quads it writes, it zeroes only those before
+		 * a_liveQuads. No quads without a valid camera. Any thread: the copy is only read.
+		 */
+		std::uint32_t ExpandHeld(const void* a_held, const Camera& a_camera, std::uint32_t a_quads, std::uint32_t a_liveQuads, float* a_rows);
+		/**
 		 * @brief Expands a system's state read now, faced to a_camera, into a_rows as Expand does. For a menu scene, whose draws are
 		 * made right after its update half. Main thread.
 		 */
@@ -114,6 +127,7 @@ namespace DCLF::Features::Particles
 		{
 			std::uint64_t captures = 0, contended = 0, aligned = 0, expansions = 0, expandedParticles = 0, withoutSnapshot = 0;
 			std::uint64_t published = 0, pruned = 0, unchanged = 0, frozen = 0;
+			std::uint64_t holds = 0, copies = 0;  // Hold's calls, and the copies they made
 			std::uint32_t followed = 0;
 		};
 		Counters Take();
@@ -144,6 +158,7 @@ namespace DCLF::Features::Particles
 
 		std::atomic<std::uint64_t> captures{ 0 }, contended{ 0 }, aligned{ 0 }, expansions{ 0 }, expandedParticles{ 0 }, withoutSnapshot{ 0 };
 		std::atomic<std::uint64_t> published{ 0 }, pruned{ 0 }, unchanged{ 0 }, frozen{ 0 };
+		std::atomic<std::uint64_t> holds{ 0 }, copies{ 0 };
 		std::atomic<std::uint32_t> followed{ 0 };  // records.size() at the last run's end (the report's)
 	};
 }

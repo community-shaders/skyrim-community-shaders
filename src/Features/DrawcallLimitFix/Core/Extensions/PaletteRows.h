@@ -9,12 +9,18 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <new>
 #include <span>
 #include <string>
 #include <type_traits>
 
 struct ID3D11Buffer;
+
+namespace DCLF
+{
+	struct FrameGlobals;
+}
 
 namespace DCLF::Api
 {
@@ -86,6 +92,10 @@ namespace DCLF::Api
 		float world[12]{};
 		float bound[4]{};
 		bool placed = false;
+		// Out, only where the chunk's renderExpands allows it: an immutable copy of what the block is expanded from. palette is then
+		// left unwritten, and every render's upload hands the copy to the class's expand. Null: the rows written to palette stand.
+		// It holds no engine reference: it is released on DCLF's pool.
+		std::shared_ptr<const void> held;
 	};
 
 	/** @brief First-person writes since the report last took them. */
@@ -102,6 +112,8 @@ namespace DCLF::Api
 		const PaletteRowsInput& input;
 		std::span<PaletteRowsWrite> writes;
 		PaletteRowsFirstPerson& firstPerson;
+		// The class has an expand and the render half owns the frame camera (native): a write may hand a copy (PaletteRowsWrite::held).
+		bool renderExpands = false;
 
 		/** @brief Records a placed first-person write for the report. */
 		void NoteFirstPerson(std::uint32_t a_units, float a_distance) const
@@ -112,6 +124,41 @@ namespace DCLF::Api
 			for (std::uint32_t seen = firstPerson.farthest.load(std::memory_order_relaxed);
 				bits > seen && !firstPerson.farthest.compare_exchange_weak(seen, bits, std::memory_order_relaxed);) {}
 		}
+	};
+}
+
+namespace DCLF::Api
+{
+	/** @brief The camera a render draws with: its world rotation (row-major, as NiCamera's world.rotate) and its eye. */
+	struct PaletteRowsCamera
+	{
+		float rotation[9]{};
+		float eye[3]{};
+		bool valid = false;
+	};
+
+	/** @brief A block a render expands: the copy its latest write handed over, and its rows. */
+	struct PaletteRowsExpandWrite
+	{
+		const void* held = nullptr;  // the class's copy, valid for the call
+		bool firstPerson = false;    // the render thread owns the item's row
+		std::uint32_t rows = 0;
+		float* palette = nullptr;  // rows float4s, the block's drawn rows
+		// In: the rows past which the block's drawn rows are all zero (rows when not known). Out: the same once written. The class
+		// writes rows [0, max(in, out)) and leaves the others, so a block's unused capacity is not written or sent every render.
+		std::uint32_t liveRows = 0;
+	};
+
+	/**
+	 * @brief What expand gets: the render's drawn camera, the frame globals of the render's ticket (null when none were captured), and the
+	 * blocks to write. Upload job, render half: it reads no engine memory. The camera is invalid when the render has none.
+	 */
+	class PaletteRowsExpand
+	{
+	public:
+		const PaletteRowsCamera& camera;
+		const FrameGlobals* globals = nullptr;
+		std::span<PaletteRowsExpandWrite> writes;
 	};
 }
 

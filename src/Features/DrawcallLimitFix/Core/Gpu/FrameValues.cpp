@@ -43,6 +43,7 @@
 #include <optional>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <mutex>
 #include <unordered_map>
 
@@ -691,6 +692,17 @@ namespace DCLF
 			bool drawnPrevious = false;
 			std::uint8_t clock = kNoClock;
 		};
+		/**
+		 * @brief A class block a sampling job handed a copy for (PaletteRowsWrite::held): the render half expands it every render. A null
+		 * copy drops the block's earlier one, so its rows are the sampled ones again.
+		 */
+		struct HeldBlock
+		{
+			std::uint32_t offset = 0, rows = 0;
+			std::uint8_t paletteClass = 0;  // class index - 1
+			bool firstPerson = false;
+			std::shared_ptr<const void> copy;
+		};
 		/** @brief A camera as the first-person blend uses it: world = rotation x local + eye. */
 		struct BlendCamera
 		{
@@ -750,6 +762,7 @@ namespace DCLF
 		};
 		std::vector<Retired> sampledRetired;     // the running job's
 		std::vector<StagedBlock> sampledBlocks;  // the running job's
+		std::vector<HeldBlock> sampledHeld;      // the running job's
 		std::vector<std::pair<std::uint64_t, std::shared_ptr<const void>>> sampledFieldOwners;  // the running job's, null erases
 		/**
 		 * @brief What one sampling job changed in the sampled rows, kept until an upload of its ticket or a later one applies it to the
@@ -768,6 +781,7 @@ namespace DCLF
 			std::vector<PaletteRow> paletteData;
 			std::vector<BindlessShading> shadingData;
 			std::vector<StagedBlock> blocks;
+			std::vector<HeldBlock> held;
 			std::vector<Retired> retired;  // applied before the ticket's rows
 			std::vector<std::pair<std::uint64_t, std::shared_ptr<const void>>> fieldOwners;
 		};
@@ -805,6 +819,26 @@ namespace DCLF
 			std::vector<std::pair<std::uint32_t, std::uint32_t>> movingBlocks, drawnMovingBlocks;
 		} drawn;
 		std::atomic<std::uint64_t> stillRows{ 0 }, stillBlocks{ 0 }, staleBlocks{ 0 }, aheadUploads{ 0 }, heldBack{ 0 };
+		// The class blocks the render half expands, by block offset: the newest applied ticket's copy, and the copy and camera the drawn
+		// rows were last expanded from. Chain owned.
+		struct HeldEntry
+		{
+			std::uint32_t rows = 0;
+			std::uint8_t paletteClass = 0;
+			bool firstPerson = false;
+			std::shared_ptr<const void> copy;
+			// The copy the drawn rows were expanded from, null when they hold none. Held, so no newer copy can take its address.
+			std::shared_ptr<const void> expanded;
+			std::uint32_t liveRows = 0;  // after an expansion, the rows past which the drawn rows are zero
+		};
+		std::map<std::uint32_t, HeldEntry> heldBlocks;
+		Api::PaletteRowsCamera heldCamera;  // the camera of the last expansion
+		std::vector<Api::PaletteRowsExpandWrite> heldWrites;
+		static constexpr std::size_t kExpandGrain = 32;  // blocks per expand call once a render's expansion fans out
+		std::vector<std::uint32_t> heldOffsets;
+		std::atomic<std::uint64_t> heldExpanded{ 0 }, heldExpandedRows{ 0 }, heldSkipped{ 0 }, heldRepeats{ 0 }, heldUs{ 0 };
+		/** @brief Drops the held class blocks whose rows overlap [a_offset, a_offset + a_rows), except, with a_keepSame, one at a_offset with a_rows rows. */
+		void EraseHeld(std::uint32_t a_offset, std::uint32_t a_rows, bool a_keepSame);
 		// Uploads: field values held for a pool row past the frame's version, and rows past their version, summed over uploads.
 		std::atomic<std::uint64_t> fieldsHeld{ 0 }, rowsPastVersion{ 0 };
 		void DrawStill();
@@ -990,6 +1024,8 @@ namespace DCLF
 			// An upload's render's drawn main camera (Snapshot::FrameCamera::View at Kick), which places the first-person members.
 			BlendCamera place;
 			bool havePlace = false;
+			// An upload's render's drawn main camera for the held class blocks (Snapshot::FrameCamera::View at Kick, native only).
+			Api::PaletteRowsCamera drawnCamera;
 			// An upload's render's turn of the player's body (Snapshot::FrameCamera::PlayerBodyTurn at Kick).
 			Snapshot::FrameCamera::BodyTurn bodyTurn;
 			// An upload's: the adopted versions it writes, its scatter header, and whether the last upload's scatter ran.
@@ -1042,6 +1078,7 @@ namespace DCLF
 			std::vector<const Plan::Item*> settling;
 			std::vector<const void*> owed;
 			std::vector<StagedBlock> blocks;
+			std::vector<HeldBlock> held;
 			// Rows and palette blocks with no good sample this time: their next good one starts anew.
 			std::vector<std::uint32_t> unsampledSlots, unsampledBlocks;
 			std::uint64_t skins = 0, defects = 0, unplannedSkins = 0;
@@ -1052,6 +1089,7 @@ namespace DCLF
 				settling.clear();
 				owed.clear();
 				blocks.clear();
+				held.clear();
 				unsampledSlots.clear();
 				unsampledBlocks.clear();
 				skins = defects = unplannedSkins = 0;
@@ -1104,6 +1142,7 @@ namespace DCLF
 			std::uint32_t paletteClass = 0, write = 0, paletteAt = 0;
 			void* state = nullptr;
 			bool layerChanged = false;
+			bool renderExpands = false;  // its write could hand a copy (PaletteRowsChunk::renderExpands)
 			BindlessPlacement row{};
 		};
 		struct DeferredChunk
@@ -1155,6 +1194,12 @@ namespace DCLF
 		void RunUpload(Job& a_job);
 		/** @brief The upload's blend step: each blend entry's row or block drawn at the render's presentation time. After DrawStill. */
 		void BlendDrawn(const Job& a_job);
+		/**
+		 * @brief Native, once per render, after the blend step: every held class block's rows expanded from its copy with the render's
+		 * drawn camera. A block whose copy and camera are those of its last expansion keeps its rows. a_repeat: the render applied no
+		 * new ticket.
+		 */
+		void ExpandHeld(const Job& a_job, bool a_repeat);
 		/** @brief A kicked sampling job, dispatched once its copy group has started and the chain reaches it. */
 		struct PendingSample
 		{
@@ -1340,6 +1385,7 @@ namespace DCLF
 			// Only forced early applies (kMaxStaged) can have sent a later ticket's rows than this render's.
 			if (drawn.applied > a_job.ticketSample)
 				++aheadUploads;
+			const std::uint64_t appliedSeq = drawn.applied;
 			ApplyStaged(a_job.ticketSample);
 			if (!staged.empty())
 				++heldBack;
@@ -1347,6 +1393,7 @@ namespace DCLF
 			MarkLateDirty();
 			DrawStill();
 			BlendDrawn(a_job);
+			ExpandHeld(a_job, drawn.applied == appliedSeq);
 			const auto& out = drawn.rows.Get();
 			if (StallProbe::On())
 				MeasureDrawnBodies(a_job.seq, drawn.palettes.Get());
@@ -2185,6 +2232,9 @@ namespace DCLF
 		TracyCZoneN(sMarked, "CS.DCLF.FV.S.MarkSampled", true);
 		std::uint64_t marked = 0, paletteMarked = 0;
 		MarkSampled(changed, rootChanged, marked, paletteMarked);
+		// The held copies went to staging. The chunks' scratch does not keep them alive until the next job.
+		for (auto& chunk : changed)
+			chunk.held.clear();
 		sampled += static_cast<std::uint64_t>(items.size() + a_job.rootViewSamples.size());
 		rowsChanged += marked + rootViewMarked;
 		paletteRowsChanged += paletteMarked + rootViewPaletteMarked;
@@ -2803,19 +2853,24 @@ namespace DCLF
 	{
 		auto& chunk = a_deferred;
 		chunk.rows.assign(chunk.rowCount, PaletteRow{});
+		// Natively the render half owns the camera, so a class that expands per render does it there, with the drawn camera.
+		const bool native = Snapshot::FrameCamera::Owned();
 		std::uint32_t next = 0;
 		for (std::uint32_t c = 0; c < a_runs.size(); ++c) {
 			const std::uint32_t first = next;
+			const bool renderExpands = native && a_runs[c].entry && a_runs[c].entry->contribution.expand;
 			for (std::uint32_t k = 0; k < chunk.count; ++k) {
 				auto& deferred = chunk.items[k];
 				if (deferred.paletteClass != c)
 					continue;
 				const auto& item = *deferred.listed->item;
 				deferred.write = next;
+				deferred.renderExpands = renderExpands;
 				chunk.writes[next++] = { deferred.state, item.firstPerson, item.boneRows, chunk.rows[deferred.paletteAt].v };
 			}
 			if (next != first)
-				a_runs[c].entry->contribution.sampleChunk({ a_job.paletteInputs[c], std::span(chunk.writes).subspan(first, next - first), firstPersonPalette });
+				a_runs[c].entry->contribution.sampleChunk(
+					{ a_job.paletteInputs[c], std::span(chunk.writes).subspan(first, next - first), firstPersonPalette, renderExpands });
 		}
 	}
 
@@ -2826,7 +2881,7 @@ namespace DCLF
 		auto& paletteOut = a_out.paletteOut;
 		for (std::uint32_t k = a_deferred.count; k-- > 0;) {
 			auto& deferred = a_deferred.items[k];
-			const auto& write = a_deferred.writes[deferred.write];
+			auto& write = a_deferred.writes[deferred.write];
 			const auto& item = *deferred.listed->item;
 			auto& row = deferred.row;
 			if (write.placed) {
@@ -2842,10 +2897,22 @@ namespace DCLF
 				a_mine.slots.insert(a_mine.slots.begin() + static_cast<std::ptrdiff_t>(deferred.slotsAt), item.slot);
 				changes = true;
 			}
+			// A block whose write handed a copy is expanded by every render's upload, and its sampled rows are left as they were. A write
+			// that could have and did not drops the block's earlier copy, and its rows are staged even when the sampled ones match them:
+			// the drawn rows hold the last expansion, not the sampled rows.
+			if (deferred.renderExpands) {
+				const bool held = write.held != nullptr;
+				a_mine.held.push_back({ item.boneOffset, item.boneRows, static_cast<std::uint8_t>(deferred.paletteClass), item.firstPerson, std::move(write.held) });
+				if (held) {
+					if (deferred.listed->mover && changes)
+						a_mine.owed.insert(a_mine.owed.begin() + static_cast<std::ptrdiff_t>(deferred.owedAt), item.geometry.get());
+					continue;
+				}
+			}
 			// A class's block has no previous rows.
 			const auto at = PaletteRowsOf(item.boneOffset, item.boneRows);
 			const std::size_t bytes = std::size_t(item.boneRows) * sizeof(PaletteRow);
-			if (std::memcmp(&paletteOut[at.current], write.palette, bytes) != 0) {
+			if (deferred.renderExpands || std::memcmp(&paletteOut[at.current], write.palette, bytes) != 0) {
 				std::memcpy(&paletteOut[at.current], write.palette, bytes);
 				a_mine.paletteRuns.emplace(a_mine.paletteRuns.begin() + static_cast<std::ptrdiff_t>(deferred.paletteRunsAt), at.current, item.boneRows);
 				changes = true;
@@ -3037,6 +3104,7 @@ namespace DCLF
 			defects += chunk.defects;
 			unplannedSkins += chunk.unplannedSkins;
 			sampledBlocks.insert(sampledBlocks.end(), chunk.blocks.begin(), chunk.blocks.end());
+			sampledHeld.insert(sampledHeld.end(), chunk.held.begin(), chunk.held.end());
 			for (const auto slot : chunk.unsampledSlots)
 				if (slot < rowOwners.size())
 					rowOwners[slot].continues = false;
@@ -3519,6 +3587,7 @@ namespace DCLF
 					rowClock[slot] = kNoClock;
 			}
 		next.blocks = std::exchange(sampledBlocks, {});
+		next.held = std::exchange(sampledHeld, {});
 		next.retired = std::exchange(sampledRetired, {});
 		next.fieldOwners = std::exchange(sampledFieldOwners, {});
 	}
@@ -3561,6 +3630,7 @@ namespace DCLF
 			if (retired.block) {
 				EraseBlockBlends(retired.first, retired.rows);
 				EraseMovingBlocks(retired.first, retired.rows, false);
+				EraseHeld(retired.first, retired.rows, false);
 			} else if (!rowBlends.empty())
 				rowBlends.erase(retired.first);
 		}
@@ -3656,6 +3726,8 @@ namespace DCLF
 		std::size_t read = 0;
 		for (const auto& block : a_staged.blocks) {
 			const auto at = PaletteRowsOf(block.offset, block.rows);
+			// A skin's rows here now: no held copy may write over them.
+			EraseHeld(block.offset, block.rows, false);
 			if (block.offset < drawn.blockSerial.size())
 				drawn.blockSerial[block.offset] = a_staged.seq;
 			if (!a_native || !block.drawnPrevious || std::size_t(at.previous) + block.rows > heldPalettes) {
@@ -3676,6 +3748,22 @@ namespace DCLF
 				blockBlends.erase(block.offset);
 			if (!blending && std::memcmp(&out[at.current], &out[at.previous], std::size_t(block.rows) * sizeof(PaletteRow)) != 0)
 				drawn.movingBlocks.emplace_back(block.offset, block.rows);
+		}
+
+		// The class blocks' copies, the newest replacing the older. A recycled block can start inside an older one's rows.
+		for (const auto& block : a_staged.held) {
+			EraseHeld(block.offset, block.rows, true);
+			if (!block.copy) {
+				heldBlocks.erase(block.offset);
+				continue;
+			}
+			auto& entry = heldBlocks[block.offset];
+			if (entry.rows != block.rows || entry.paletteClass != block.paletteClass)
+				entry.expanded = nullptr;
+			entry.rows = block.rows;
+			entry.paletteClass = block.paletteClass;
+			entry.firstPerson = block.firstPerson;
+			entry.copy = block.copy;
 		}
 
 		CopyRuns(drawn.shading, a_staged.shadingRuns, a_staged.shadingData);
@@ -3713,6 +3801,26 @@ namespace DCLF
 		const auto erased = std::erase_if(drawn.movingBlocks, stale) + std::erase_if(drawn.drawnMovingBlocks, stale);
 		if (erased)
 			staleBlocks.fetch_add(erased, std::memory_order_relaxed);
+	}
+
+	void FrameValues::Impl::EraseHeld(std::uint32_t a_offset, std::uint32_t a_rows, bool a_keepSame)
+	{
+		if (heldBlocks.empty())
+			return;
+		const std::uint64_t end = std::uint64_t(a_offset) + a_rows;
+		// Blocks are disjoint, so only the one before a_offset can reach into the range from below.
+		auto it = heldBlocks.lower_bound(a_offset);
+		if (it != heldBlocks.begin()) {
+			const auto before = std::prev(it);
+			if (std::uint64_t(before->first) + before->second.rows > a_offset)
+				it = before;
+		}
+		while (it != heldBlocks.end() && it->first < end) {
+			if (a_keepSame && it->first == a_offset && it->second.rows == a_rows)
+				++it;
+			else
+				it = heldBlocks.erase(it);
+		}
 	}
 
 	void FrameValues::Impl::DedupeMoving()
@@ -3963,6 +4071,71 @@ namespace DCLF
 		entry.camera[entry.count] = camera;
 		++entry.count;
 		return true;
+	}
+
+	void FrameValues::Impl::ExpandHeld(const Job& a_job, bool a_repeat)
+	{
+		if (heldBlocks.empty())
+			return;
+		DCLF_ZONE("CS.DCLF.FrameValues.ExpandHeld");
+		const auto start = std::chrono::steady_clock::now();
+		const auto& camera = a_job.drawnCamera;
+		const bool sameCamera = camera.valid == heldCamera.valid && std::memcmp(camera.rotation, heldCamera.rotation, sizeof(camera.rotation)) == 0 &&
+		                        std::memcmp(camera.eye, heldCamera.eye, sizeof(camera.eye)) == 0;
+		heldCamera = camera;
+		std::vector<PaletteRow>* out = nullptr;
+		std::uint64_t blocks = 0, rowCount = 0, skipped = 0;
+		for (std::uint8_t c = 0; c < Api::kPaletteRowsClasses; ++c) {
+			const auto* entry = Extensions::PaletteRows(static_cast<Api::FrameValueItemClass>(c + 1));
+			if (!entry || !entry->contribution.expand)
+				continue;
+			heldWrites.clear();
+			heldOffsets.clear();
+			for (auto& [offset, held] : heldBlocks) {
+				if (held.paletteClass != c)
+					continue;
+				const auto at = PaletteRowsOf(offset, held.rows);
+				if (std::size_t(at.current) + held.rows > drawn.palettes.Size())
+					continue;
+				// A frozen system seen from where it was last expanded draws the rows it has.
+				if (sameCamera && held.expanded == held.copy) {
+					++skipped;
+					continue;
+				}
+				if (!out)
+					out = &drawn.palettes.Mutable();
+				// Until its first expansion the block's drawn rows hold what was there before: all of them are written.
+				heldWrites.push_back({ held.copy.get(), held.firstPerson, held.rows, (*out)[at.current].v, held.expanded ? std::min(held.liveRows, held.rows) : held.rows });
+				heldOffsets.push_back(offset);
+			}
+			if (heldWrites.empty())
+				continue;
+			// Blocks are independent. Past a few dozen they spread over DCLF's pool, as the sampling job's chunks do.
+			const auto expand = entry->contribution.expand;
+			const auto* globals = a_job.globals.get();
+			if (heldWrites.size() <= kExpandGrain)
+				expand({ camera, globals, heldWrites });
+			else
+				::RenderGraph::Frame::SharedExecutor().ParallelFor("CS.DCLF.FrameValues.ExpandHeld", heldWrites.size(), kExpandGrain,
+					[&](std::size_t a_begin, std::size_t a_end) { expand({ camera, globals, std::span(heldWrites).subspan(a_begin, a_end - a_begin) }); });
+			for (std::size_t w = 0; w < heldWrites.size(); ++w) {
+				auto& held = heldBlocks[heldOffsets[w]];
+				const std::uint32_t before = held.expanded ? std::min(held.liveRows, held.rows) : held.rows;
+				const std::uint32_t written = std::min(std::max(before, heldWrites[w].liveRows), held.rows);
+				held.expanded = held.copy;
+				held.liveRows = heldWrites[w].liveRows;
+				if (written)
+					drawn.palettes.MarkRange(PaletteRowsOf(heldOffsets[w], held.rows).current, written);
+				rowCount += written;
+			}
+			blocks += heldWrites.size();
+		}
+		heldExpanded += blocks;
+		heldExpandedRows += rowCount;
+		heldSkipped += skipped;
+		if (a_repeat)
+			heldRepeats += blocks;
+		heldUs += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
 	}
 
 	// Native, once per upload, after DrawStill: every blend entry draws its pair around the render's presentation time. Rule 9 holds: the
@@ -4770,6 +4943,17 @@ namespace DCLF
 			}
 			job.bodyTurn = Snapshot::FrameCamera::PlayerBodyTurn();
 		}
+		// The camera the render draws with faces the held class blocks (late look and the presentation blend move it off the game's).
+		if (Snapshot::FrameCamera::Owned())
+			if (const auto& drawnCamera = Snapshot::FrameCamera::View(); drawnCamera.valid) {
+				for (int i = 0; i < 3; ++i)
+					for (int j = 0; j < 3; ++j)
+						job.drawnCamera.rotation[i * 3 + j] = drawnCamera.rotation.entry[i][j];
+				job.drawnCamera.eye[0] = drawnCamera.position.x;
+				job.drawnCamera.eye[1] = drawnCamera.position.y;
+				job.drawnCamera.eye[2] = drawnCamera.position.z;
+				job.drawnCamera.valid = true;
+			}
 		job.viewBatches = viewBatches;
 		job.forwardRows = std::exchange(forwardRows, nullptr);
 		job.lastScattered = lastScattered;
@@ -5085,6 +5269,11 @@ namespace DCLF
 		c.blendMade = s.blendMade.exchange(0);
 		c.blendBreaks = s.blendBreaks.exchange(0);
 		c.blendUs = s.blendUs.exchange(0);
+		c.heldExpanded = s.heldExpanded.exchange(0);
+		c.heldRows = s.heldExpandedRows.exchange(0);
+		c.heldSkipped = s.heldSkipped.exchange(0);
+		c.heldRepeats = s.heldRepeats.exchange(0);
+		c.heldUs = s.heldUs.exchange(0);
 		c.stagingReserved = s.stagingReserved.exchange(0);
 		c.stagingWriteUs = s.stagingWriteUs.exchange(0);
 		c.wholeResends = s.wholeResends.exchange(0);
