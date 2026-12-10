@@ -43,6 +43,9 @@ namespace RainLayers
 	static const float UpFadeEnd = 0.93;    // sin(68 degrees)
 	// Past the streak fade only the haze is drawn, which reads the gusts and occlusion at the height of the fade's end
 	static const float MinHorizontal = sqrt(1.0 - UpFadeEnd * UpFadeEnd);
+	// Cover is tested at this many points along the stretch of ray each shell draws, so rain stops under an arch or eave
+	// even where the shell itself lies out in the open past it
+	static const uint CoverSamples = 4;
 	// Full-resolution pixels per shell field pixel, each way. Mirrors RealRain::kShellFieldScale
 	static const float FieldScale = 4.0;
 	// The fields hold the far shell's gust for its stretch ending at Edges[1] + k * GustEndSpacing, k = 0 to 3: k = 0 to 2
@@ -226,6 +229,39 @@ float3 ShellHit(uint shell, float3 direction, float horizontal)
 }
 
 /**
+ * @brief Share of a stretch of ray out in the rain: not under cover or underwater, as for the engine's drops. Tested at
+ * RainLayers::CoverSamples points, jittered per pixel so cover edges dither rather than step. The occlusion map only
+ * covers a box a few metres around the camera, sized for the engine's rain, and the shells reach past it: a load there
+ * returns 0, which would read as cover and cut the shell along the box's edge. A point outside is either taken as open
+ * sky, or tested at the box's edge at its own height, which carries cover the ray is under where it leaves the box (an
+ * arch, an eave) out past it.
+ * @param occlusionTransform Camera-relative world to the precipitation occlusion map.
+ * @param near, far The stretch, m of horizontal distance along the ray.
+ * @param jitter Per-pixel offset of the samples, [0, 1).
+ * @param clampToMap Test points outside the map at its edge, instead of taking them as open sky.
+ */
+float OpenShare(float4x4 occlusionTransform, float3 direction, float horizontal, float near, float far, float jitter, float underwater, bool clampToMap)
+{
+	const float metresToRay = 1.0 / (max(horizontal, RainLayers::MinHorizontal) * GAME_UNIT_TO_M);  // Ray length per m, as ShellHit
+	// The map's transform is affine, so the stretch's ends map to it once and the samples lerp between them
+	const float4 nearCoord = mul(occlusionTransform, float4(direction * (near * metresToRay), 1.0));
+	const float4 farCoord = mul(occlusionTransform, float4(direction * (far * metresToRay), 1.0));
+	float open = 0.0;
+	[unroll] for (uint sample = 0; sample < RainLayers::CoverSamples; ++sample)
+	{
+		float4 occlusionCoord = lerp(nearCoord, farCoord, (sample + jitter) / RainLayers::CoverSamples);
+		occlusionCoord.y = -occlusionCoord.y;
+		const bool inOcclusionMap = all(abs(occlusionCoord.xy) < 1.0);
+		// Clamped half a texel inside, so the load stays on the map's outermost texels
+		const float edge = 1.0 - 1.0 / TextureSize.x;
+		const float2 occlusionUV = (clamp(occlusionCoord.xy, -edge, edge) * 0.5 + 0.5) * TextureSize.x;
+		const float occlusion = inOcclusionMap || clampToMap ? -occlusionCoord.z + TexPrecipitationOcclusionTexture.Load(int3(occlusionUV, 0)).x : 1.0;
+		open += occlusion - underwater >= 0.0 ? 1.0 : 0.0;
+	}
+	return open / RainLayers::CoverSamples;
+}
+
+/**
  * @brief Gust density averaged over the stretch of ray a shell's rain fills, from veilNear to veilFar (m, horizontal),
  * so sheets sit at their real distance and ground in front hides them: read at the stretch's middle, each sheet spread
  * over its crossing of the stretch.
@@ -339,6 +375,7 @@ PS_OUTPUT main(VS_OUTPUT input)
 	const float upFade = 1.0 - smoothstep(RainLayers::UpFadeStart, RainLayers::UpFadeEnd, direction.z);  // Streaks' share
 	const float4x4 occlusionTransform = float4x4(input.Occlusion0, input.Occlusion1, input.Occlusion2, input.Occlusion3);
 	const float underwater = TexUnderwaterMask.Sample(SampUnderwaterMask, TextureSize.yz * input.Position.xy).x;
+	const float coverJitter = Random::InterleavedGradientNoise(input.Position.xy);  // Offsets the cover samples (see the shell loop)
 
 	// The scene's horizontal distance along the ray, scaled from the drawn point's by the ratio of view depths.
 	// Sky is taken as unbounded: near the zenith the drawn point is almost overhead, and scaling its tiny horizontal
@@ -412,20 +449,31 @@ PS_OUTPUT main(VS_OUTPUT input)
 		if (veilLength <= 0.0)
 			continue;
 
-		// No rain under cover or underwater, as for the engine's drops. The occlusion map only covers a box around the
-		// camera sized for the engine's rain, and the far shell reaches past it: a load there returns 0, which would read
-		// as cover and cut the shell along the box's edge, so points outside the map are taken as open sky
-		float4 occlusionCoord = mul(occlusionTransform, float4(hit, 1.0));
-		occlusionCoord.y = -occlusionCoord.y;
-		const float2 occlusionUV = (occlusionCoord.xy * 0.5 + 0.5) * TextureSize.x;
-		const bool inOcclusionMap = all(abs(occlusionCoord.xy) < 1.0);
-		const float occlusion = inOcclusionMap ? -occlusionCoord.z + TexPrecipitationOcclusionTexture.Load(int3(occlusionUV, 0)).x : 1.0;
-		if (occlusion - underwater < 0.0)
+		// The stretch of ray the shell's rain fills in front of the scene, m of horizontal distance. The nearest shell's
+		// counts from the camera out
+		const float veilNear = shell == 0 ? 0.0 : RainLayers::Edges[shell];
+		const float veilFar = min(sceneDistance, RainLayers::Edges[shell + 1]);
+
+		// Cover is tested along the stretch, not at the shell, which can lie out in the open past an arch or eave while the
+		// rain drawn in front of it is under that cover. The nearest shell carries cover out past the occlusion map's edge,
+		// where nearly all of its stretch lies: looking up into an arch, the stretch leaves the map still under the vault.
+		// The far shell takes points past the edge as open sky, so standing under a roof or bridge that reaches the edge
+		// doesn't hide the rain out in the open beyond it. The haze keeps the open share of the whole stretch. The nearest
+		// shell's streaks stand only for drops past its inner edge, so they keep the open share of that part: looking into
+		// an arch from the rain, the stretch from the camera to the arch is open but the drops past the inner edge can all
+		// be under it
+		const bool carryCover = shell == 0;
+		const float hazeOpen = OpenShare(occlusionTransform, direction, horizontal, veilNear, veilFar, coverJitter, underwater, carryCover);
+		float streakOpen = hazeOpen;
+		[branch] if (shell == 0)
+			streakOpen = sceneDistance > RainLayers::Edges[0] ? OpenShare(occlusionTransform, direction, horizontal, RainLayers::Edges[0], veilFar, coverJitter, underwater, true) : 0.0;
+		if (max(hazeOpen, streakOpen) <= 0.0)
 			continue;
+		const float openVeil = veilLength * hazeOpen;  // m of the stretch out in the rain
 
 		// The nearest shell's streaks fade in where the engine's drops thin out, so there's no seam
 		const float streakFade = shell == 0 ? smoothstep(0.0, 1.0, saturate((sceneDistance - RainLayers::Edges[0]) / RainLayers::StreakFadeIn)) : 1.0;
-		const float streakFront = inFront * streakFade;
+		const float streakFront = inFront * streakFade * streakOpen;
 
 		const float columnWidth = Math::TAU * radius / columnCount;
 		const float columnsPerUnit = 1.0 / columnWidth;
@@ -435,8 +483,6 @@ PS_OUTPUT main(VS_OUTPUT input)
 		// The far shell's gust comes from the fields: over its whole stretch, or where the scene cuts the stretch short,
 		// between the shortened stretches they hold. The nearest shell's, and the far one's where the fields skipped the
 		// shortened stretches, is read here
-		const float veilNear = shell == 0 ? 0.0 : RainLayers::Edges[shell];
-		const float veilFar = min(sceneDistance, RainLayers::Edges[shell + 1]);
 		float gust = RainLayers::NoGust;
 		[branch] if (shell == RainLayers::ShellCount - 1)
 			gust = veilFar >= RainLayers::Edges[shell + 1] ? nearFields.a : FieldsStretchGust(fieldsUV, fieldsSize.xy, veilFar);
@@ -461,7 +507,7 @@ PS_OUTPUT main(VS_OUTPUT input)
 		const bool lightEachDrop = shell == 0 && rayLights.count > 0;
 
 		// Every drop as an even haze, which replaces the streaks looking up
-		const float hazeCoverage = shellDensity * crossSection * veilLength * gust;
+		const float hazeCoverage = shellDensity * crossSection * openVeil * gust;
 		float alpha = 1.0 - exp(-hazeCoverage);
 		float3 light = meanLight;
 
@@ -489,7 +535,7 @@ PS_OUTPUT main(VS_OUTPUT input)
 				const float cell = input.CubeSize / cellsPerCube;
 				const bool hazeOnly = shell == RainLayers::ShellCount - 1 && c < RainLayers::FarHazeClasses;
 				const float drawnShare = hazeOnly ? 0.0 : saturate(trueCell / (cell * GAME_UNIT_TO_M));
-				meanCoverage += (1.0 - drawnShare) * shellDensity * sizeClass.y * veilLength * gust;
+				meanCoverage += (1.0 - drawnShare) * shellDensity * sizeClass.y * openVeil * gust;
 				// Where the streaks are faded out (the nearest shell, with the scene inside its inner edge) every streak's
 				// coverage is 0, so only the skipped drops' even cover above counts; so it is for a class drawn only as haze
 				[branch] if (streakFront <= 0.0 || hazeOnly) continue;
