@@ -41,6 +41,7 @@ namespace GameThread
 		std::atomic<bool> g_inline{ false };  // VR: no main tick, so tasks run where posted
 		std::atomic<std::uint64_t> g_missed{ 0 };
 		thread_local std::uint32_t t_taskDepth = 0;
+		thread_local std::uint32_t t_besideJobsDepth = 0;
 
 		void RunTask(Task& a_task)
 		{
@@ -98,7 +99,17 @@ namespace GameThread
 
 	bool CanWriteNow() noexcept
 	{
-		return InTask() || (::FrameAnchors::IsMainThread() && !InUiFrame());
+		return InTask() || (::FrameAnchors::IsMainThread() && !InUiFrame() && t_besideJobsDepth == 0);
+	}
+
+	BesideJobsScope::BesideJobsScope() noexcept
+	{
+		++t_besideJobsDepth;
+	}
+
+	BesideJobsScope::~BesideJobsScope()
+	{
+		--t_besideJobsDepth;
 	}
 
 	void Run(std::string_view a_what, std::function<void()> a_task)

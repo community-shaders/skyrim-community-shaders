@@ -85,6 +85,12 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Guest crash in the Sky update under Improved Camera (run `fc2-gv3b`): the test runner's `weather` step ran the weather
+    lock's `Sky::ForceWeather` inline at Present while the Sky job updated the sky, which read the weather ResetWeather had
+    cleared. Test commands' engine writes now go through the game-thread queue; decision TBD (`plans/oneoff-crashes.md`).
+-   Guest crash in the Garbage job during a flight (run `cc-probe2-g-s4`): a queued biped's destructor looked a weapon's bone
+    up on its root after the root's own queue entry had released it, with the weapon's bone still held. Biped Root Lifetime
+    Fix keeps the root until the biped is destroyed; decision TBD (`plans/oneoff-crashes.md`).
 -   Rain fell inside Dragonsreach (d3d11, guest) under the CS weather lock: the lock forced its storm back over the cell's own
     weather in a sky-showing interior. The lock now holds only outside interiors; decision 502 (`plans/interior-rain.md`).
 -   Native particle quads faced by the game's camera, not the drawn one: decision 504 (`plans/particle-camera.md`).
@@ -433,18 +439,10 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     layer (before f0eb579485). Not reproduced in three repeats with the layers left out (`cc-nvkq-aff2-1` to `-3`, all
     passed; `plans/cellload-crash.md`): taken as the overlay layer. A native D3D12 flight (`fc2-d3b`)
     also vanished at a load start with no fault recorded; not repeated yet.
--   **Crash in the Garbage job during a guest flight** (run `1210-151047-cellcrash-probe-guest-cellload-s4-cc-probe2-g-s4`,
-    `crash-2026-12-10-15-11-49.log`). 180 frames after world-ready, with 2 CPUs: the Garbage job (AE 39077) -> AE 36468
-    -> 36477 -> 15656 -> 15659 -> 15661 -> 76207+0x6D, a virtual call through a freed object (`call [rax+0x150]`, reading
-    `0xFFFFFFFFFFFFFFFF`). Once, on a probe build whose only change is in land attaches. **Next:** map 36477 and 76207,
-    then repeat the flight.
 -   **VRAM Budget unloads the cells a flight is about to enter** (`plans/cellload-crash.md`). Over its threshold for a whole
     4K flight (7.6 of 7.2 GB), it unloaded the oldest buffered exterior cells every ~1.2 s while usage barely moved (7834 to
     7659 MiB), so the grid had to load cells again on the main thread. **Next:** its owner checks what it frees against
     what the cell loader is about to attach, at 1080p.
--   **Guest crash in the Sky update under Improved Camera** (run `fc2-gv3b`, once, 5 frames after world-ready).
-    ImprovedCameraSE's SkyUpdate -> CS SkySync -> AE 26229/26236 -> `NiLookAtInterpolator` with a null target. Not
-    chased. **Next:** check whether SkySync's call into the sky update can run before the look-at target exists.
 
 ## Parity checks and tooling
 
