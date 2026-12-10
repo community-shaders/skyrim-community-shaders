@@ -137,7 +137,9 @@ namespace Raindrop
 		const float2 base = floor(texel);
 		const float2 f = texel - base;
 		const int2 size = int2(SkyTableSize);
-		const int x0 = (int(base.x) + size.x) % size.x, x1 = (x0 + 1) % size.x;
+		// base.x is at least -1, so one table width keeps it positive; the width is a power of two, so a mask wraps it
+		const uint widthMask = SkyTableSize.x - 1u;
+		const uint x0 = uint(int(base.x) + size.x) & widthMask, x1 = (x0 + 1u) & widthMask;
 		const int y0 = clamp(int(base.y), 0, size.y - 1), y1 = clamp(int(base.y) + 1, 0, size.y - 1);
 		const float3 bottom = lerp(table.Load(int3(x0, y0, 0)).rgb, table.Load(int3(x1, y0, 0)).rgb, f.x);
 		const float3 top = lerp(table.Load(int3(x0, y1, 0)).rgb, table.Load(int3(x1, y1, 0)).rgb, f.x);
