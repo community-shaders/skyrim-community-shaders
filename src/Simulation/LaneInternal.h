@@ -172,6 +172,10 @@ namespace Simulation::Lane
 				std::atomic<std::uint64_t> faceGenDeferred{ 0 }, faceGenAtJoin{ 0 };
 				// Main::Update's entry batch end put off beside a tail, and the joins that ended the batches.
 				std::atomic<std::uint64_t> batchEndsDeferred{ 0 }, batchEndsAtJoin{ 0 };
+				// Async: the water collision update the tail left to the join, and the joins that ran it.
+				std::atomic<std::uint64_t> waterDeferred{ 0 }, waterAtJoin{ 0 };
+				// Water phantom nodes whose current array was cleared before ExtraWaterData freed it.
+				std::atomic<std::uint64_t> waterCurrentsCleared{ 0 };
 			};
 			extern Stats g_stats;
 			extern std::atomic<std::uint64_t> g_releaseNs, g_lastWriterEndNs;
