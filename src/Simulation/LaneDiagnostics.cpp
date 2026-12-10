@@ -210,7 +210,7 @@ namespace Simulation::Lane
 									  s.joinList4Waits.load(), s.joinList4Ns.load() / 1e6, s.stepPauses.load(), s.stepResumeWaits.load(), s.stepResumeNs.load() / 1e6,
 									  s.playerRagdolls.load(), s.flipsAtJoin.load()) :
 								  std::string{}) +
-				       fmt::format("; FaceGen housekeeping put off {}, run at the join {}; world batch ends put off {}, ended at a join {}; water collision updates put off {}, run at a join {}; water phantoms cleared of a freed current array {}", s.faceGenDeferred.load(), s.faceGenAtJoin.load(), s.batchEndsDeferred.load(), s.batchEndsAtJoin.load(), s.waterDeferred.load(), s.waterAtJoin.load(), s.waterCurrentsCleared.load()) + SiteWindows() + WriteCallers();
+				       fmt::format("; FaceGen housekeeping put off {}, run at the join {}; world batch ends put off {}, ended at a join {}; water collision updates put off {}, run at a join {}", s.faceGenDeferred.load(), s.faceGenAtJoin.load(), s.batchEndsDeferred.load(), s.batchEndsAtJoin.load(), s.waterDeferred.load(), s.waterAtJoin.load()) + SiteWindows() + WriteCallers();
 			}
 		}
 	}

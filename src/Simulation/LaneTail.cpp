@@ -833,6 +833,7 @@ namespace Simulation::Lane
 					REL::Relocation<std::uintptr_t> waterData{ RE::VTABLE_ExtraWaterData[0] };
 					WaterCurrentsDelete::func = waterData.write_vfunc(0, WaterCurrentsDelete::thunk);
 				}
+				::Testing::RegisterExitReport([] { logger::info("[Lane] water phantoms cleared of a freed current array: {}", g_stats.waterCurrentsCleared.load()); });
 				// With few CPUs the tail takes them from the main, render and copy group threads, and the main rate falls (rw-b5c.md, 4 CPUs:
 				// 84-87 against 112 main iterations a second at 80 bandits). Below 8 the lane stays multiplexed.
 				DWORD_PTR processMask = 0, systemMask = 0;
