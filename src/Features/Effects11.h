@@ -325,7 +325,6 @@ public:
 	 */
 	static const Block& GameSideBlock(std::source_location a_where = std::source_location::current());
 	virtual void SetupResources() override;
-	virtual void PostSetupResources() override;
 	virtual void Reset() override;
 	virtual void ClearShaderCache() override;
 
