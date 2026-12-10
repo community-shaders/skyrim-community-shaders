@@ -114,6 +114,7 @@ struct RealRain : Feature
 		int DropDensity = 8;            ///< Rain volume copies at kReferenceRainRate, including the engine's own
 		float ShellVisibility = 4.0f;   ///< Opacity gain on shell streaks; 1 is physical. Scene Manager sets it per time of day
 		float ShellDensity = 0.5f;      ///< Share of real rain's drop count the shells draw
+		int ShellQuality = 2;           ///< 0 low, 1 medium, 2 high: how many streaks a shell pixel tests per drop size
 		float WindGusts = 1.0f;         ///< Gust strength; scaled by the weather's wind
 		float CurtainAmount = 1.0f;     ///< Number of curtains relative to the default
 		float CurtainStrength = 10.0f;  ///< Times the weather's rain a curtain's core holds
@@ -169,7 +170,8 @@ struct RealRain : Feature
 		float4 CloudColor{};           ///< rgb: vanilla cloud layers' mean colour, working space; w: their cover, 0-1
 		uint LightCount = 0;           ///< Lights in LightPosition and LightColor
 		float CurtainStrength = 0.0f;  ///< Times the weather's rain a curtain's core holds
-		float2 Pad{};
+		float ShellOverlap = 3.0f;     ///< Streaks a near shell pixel tests per drop size; the far shell tests one fewer
+		float Pad = 0.0f;
 		float4 LightPosition[kMaxRainLights]{};  ///< xyz: world position, game units; w: falloff softening, game units^2
 		float4 LightColor[kMaxRainLights]{};     ///< rgb: colour, working space; w: fade
 	};

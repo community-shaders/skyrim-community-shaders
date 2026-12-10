@@ -29,6 +29,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	DropDensity,
 	ShellVisibility,
 	ShellDensity,
+	ShellQuality,
 	WindGusts,
 	CurtainAmount,
 	CurtainStrength)
@@ -184,6 +185,11 @@ void RealRain::DrawSettings()
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", T(TKEY("shell_density_tooltip"), "Share of real rain's drops the rain shells draw. Lower is sparser and less grainy."));
 		}
+		const char* qualityNames[]{ T(TKEY("shell_quality_low"), "Low"), T(TKEY("shell_quality_medium"), "Medium"), T(TKEY("shell_quality_high"), "High") };
+		ImGui::Combo(T(TKEY("shell_quality"), "Shell Quality"), &settings.ShellQuality, qualityNames, static_cast<int>(std::size(qualityNames)));
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::Text("%s", T(TKEY("shell_quality_tooltip"), "How many streaks the rain shells draw in each pixel before the rest blend into an even haze.\nLower is faster, with fewer distinct streaks and more haze."));
+		}
 	}
 }
 
@@ -228,6 +234,7 @@ void RealRain::LoadSettings(json& o_json)
 	settings.CurtainStrength = clampOr(settings.CurtainStrength, kMinCurtainStrength, kMaxCurtainStrength, defaults.CurtainStrength);
 	settings.ShellDensity = clampOr(settings.ShellDensity, kMinShellDensity, kMaxShellDensity, defaults.ShellDensity);
 	settings.DropDensity = std::clamp(settings.DropDensity, 1, kMaxDropDensity);
+	settings.ShellQuality = std::clamp(settings.ShellQuality, 0, 2);
 	settings.WindGusts = clampOr(settings.WindGusts, 0.0f, kMaxWindGusts, defaults.WindGusts);
 }
 
@@ -565,7 +572,8 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 		.GustPush = float4{ static_cast<float>(gustPush[0]), static_cast<float>(gustPush[1]), gustPushVelocity.x, gustPushVelocity.y },
 		.WindSwing = float4{ wind.mean.x, wind.mean.y, wind.veer, 0.0f },
 		.CameraVelocity = float4{ cameraVelocity.x, cameraVelocity.y, 0.0f, 0.0f },
-		.MotionHistory = float4{ motionHistoryAge, kMotionHistoryRate, static_cast<float>(motionHistoryCount), 0.0f }
+		.MotionHistory = float4{ motionHistoryAge, kMotionHistoryRate, static_cast<float>(motionHistoryCount), 0.0f },
+		.ShellOverlap = static_cast<float>(settings.ShellQuality + 1)
 	};
 
 	if (IsManagedByENB()) {

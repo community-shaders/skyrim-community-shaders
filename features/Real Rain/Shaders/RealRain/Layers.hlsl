@@ -27,11 +27,9 @@ namespace RainLayers
 	// Drops sit in columns around the camera, one drop per cell of height. Columns are sized by angle so the pattern is the
 	// same at any resolution or FOV; they merge in pairs only when a pixel is wider than a column
 	static const float ColumnCount = 4096.0;  // ~1.5 pixels each at 1080p
-	static const float MaxOverlap = 3.0;      // Max streaks a pixel tests per class; the rest go into the mean coverage
 	// Looking up, the columns pinch together, so the streaks fade into the shell's even haze
 	static const float UpFadeStart = 0.57;  // sin(35 degrees)
 	static const float UpFadeEnd = 0.93;    // sin(68 degrees)
-	static const uint MaxCells = 8;         // Max cells a pixel walks per class
 
 	// The nearest shell also draws the veil from the camera out, so it's drawn just in front of the camera
 	static const float NearVeilStart = 0.5;  // m
@@ -287,6 +285,11 @@ PS_OUTPUT main(VS_OUTPUT input)
 		Raindrop::RayLights rayLights;
 		const float3 meanLight = backgroundLight + Raindrop::PointLightAlongRay(direction, rayNear, rayFar, rayLights);
 		const float3 drawnDropBase = backgroundLight + rayLights.rest;  // A drawn drop's light before its picked lights
+		// The far shell mostly carries motion and haze: it tests one streak fewer per size, and lights each streak with the
+		// stretch's mean light rather than the picked lights at its own depth
+		const float maxOverlap = max(1.0, SharedData::realRainSettings.ShellOverlap - float(shell));
+		const float maxCells = 2.0 * maxOverlap + 2.0;  // Max cells a pixel walks per class
+		const bool lightEachDrop = shell == 0 && rayLights.count > 0;
 
 		// Every drop as an even haze, which replaces the streaks looking up
 		const float hazeCoverage = shellDensity * crossSection * veilLength * gust;
@@ -337,10 +340,10 @@ PS_OUTPUT main(VS_OUTPUT input)
 
 				// Cell height that gives one drop per cell at the class's real density over this shell's thickness
 				const float trueCell = 1.0 / (shellDensity * classNumberDensity[c] * thickness * columnWidthM);  // m
-				// Cells are kept tall enough that a pixel tests about MaxOverlap streaks; skipped drops go into meanCoverage. The
+				// Cells are kept tall enough that a pixel tests about maxOverlap streaks; skipped drops go into meanCoverage. The
 				// budget uses the unmoved shell's pixel height, so the rounding steps stay fixed in view instead of sliding with
 				// the camera's motion
-				const float budgetCell = max(streakHeight, plainPixelHeight) * GAME_UNIT_TO_M / RainLayers::MaxOverlap;
+				const float budgetCell = max(streakHeight, plainPixelHeight) * GAME_UNIT_TO_M / maxOverlap;
 				const float cellsPerCube = max(1.0, round(input.CubeSize * GAME_UNIT_TO_M / max(trueCell, budgetCell)));
 				const float cell = input.CubeSize / cellsPerCube;
 				const float drawnShare = saturate(trueCell / (cell * GAME_UNIT_TO_M));
@@ -349,7 +352,7 @@ PS_OUTPUT main(VS_OUTPUT input)
 				const float pixelColumns = classPixel / columnWidth;  // Pixel width, in columns
 				// Every streak overlapping the pixel's height, so streaks shorter than a pixel are filtered, not point-sampled
 				const float lastCell = floor((v + 0.5 * classPixelHeight) / cell);
-				const float firstCell = max(floor((v - 0.5 * classPixelHeight - streakHeight) / cell), lastCell - (RainLayers::MaxCells - 1));
+				const float firstCell = max(floor((v - 0.5 * classPixelHeight - streakHeight) / cell), lastCell - (maxCells - 1.0));
 				for (float j = lastCell; j >= firstCell; j -= 1.0) {
 					const uint cellIndex = uint(j - cellsPerCube * floor(j / cellsPerCube));
 					// Each row shifts its columns by a random fraction, like bricks, so column edges don't line up into stripes
@@ -372,13 +375,13 @@ PS_OUTPUT main(VS_OUTPUT input)
 					const float eyeWidth = max(2.0 * dropRadius, classDistance * Raindrop::EyeAcuity);
 					const float coverage = saturate(shellVisibility * Raindrop::StreakCoverage(dropRadius, streakLength, eyeWidth) * overlap * overlapV * streakFront * gust);
 					transmittance *= 1.0 - coverage;
-					float3 dropLight = drawnDropBase;
+					float3 dropLight = meanLight;
 					// The drop's depth in the shell's stretch of ray, spread evenly like the shell's drops
-					[branch] if (rayLights.count > 0)
+					[branch] if (lightEachDrop)
 					{
 						// The hash's low bytes, unused by r, give a fourth independent draw
 						const float depth = ((hash.x & 0xFFu) | (hash.y & 0xFFu) << 8 | (hash.z & 0xFFu) << 16) / 16777216.0;
-						dropLight += Raindrop::PointLightAt(rayLights, direction, lerp(rayNear, rayFar, depth));
+						dropLight = drawnDropBase + Raindrop::PointLightAt(rayLights, direction, lerp(rayNear, rayFar, depth));
 					}
 					streakLight += coverage * dropLight;
 					streakWeight += coverage;
