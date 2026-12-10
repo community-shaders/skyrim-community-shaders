@@ -3928,3 +3928,12 @@ pushes until the user is back.
      to it and stopped the game at the first world frame. It now gives 527758, which the 1.7.104 flare setup calls at
      +0x73. A scan of every engine id table and RelocationID against the 1.7.104 library found no other miss. Check:
      1.7.104 native-vulkan and d3d11 quick reach the world; AE 1.6.1170 native-vulkan quick unchanged.
+493. **Reflection faces draw only the LOD roots the engine's update adds, and native draws no-sky faces** (lead reflect,
+     `fix/reflect-gaps`, [reflect-gaps.md](reflect-gaps.md)). The update adds a LOD root to the cube camera only while its
+     `bReflectLOD*` setting is on; DCLF drew every LOD slot regardless. The add-root hooks now note the roots added, the
+     reflection view leaves out the lighting techniques of a missing root (a per-view revision input, since the revision
+     resolves the slots' pipelines), and the tree faces draw nothing without the tree root. With `bReflectSky` off
+     (mode 0x19) native clears each face to the engine's clear colour (sky lower times `invFrameBufferRange`) and draws
+     the LOD on top. The faces' lighting is one sky update apart from the engine's, which draws them before the frame's
+     Sky update job; accepted. Effects11's brighter kMAIN sky in native stays open in the sky family. Check: down face
+     with LOD off 0.22 against D3D11 0.08 (1.37 before); no-sky up face 0.52/0.63/0.80 against 0.59/0.71/0.88.

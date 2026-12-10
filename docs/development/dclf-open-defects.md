@@ -105,7 +105,7 @@ Confirmed in game; details in the decision named.
     now settled first, and a shader cache clear rebuilds the families' programs; decision 490 (`plans/native-tint.md`).
 -   Native: the water reflection's faces ignored `bReflectLODLand`/`Objects`/`Trees`, and with `bReflectSky` off the cube never
     updated. The faces now draw the LOD roots the engine's update adds, and native draws no-sky faces on the update's clear
-    colour; decision TBD (`plans/reflect-gaps.md`).
+    colour; decision 493 (`plans/reflect-gaps.md`).
 -   Native: single frames showed the scene at the render size in the top-left of the screen, without cast shadows and
     with the sky drawn over tree tops, then about ten frames of fogged upscaler history. A game-thread reader of
     `FrameCamera::View()` (DCLF's particle snapshots in `GameFrameStart`) made the frame camera build the render frame's
