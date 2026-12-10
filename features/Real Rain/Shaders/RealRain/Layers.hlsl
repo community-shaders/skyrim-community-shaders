@@ -27,6 +27,10 @@ namespace RainLayers
 	// Drop size classes, mm. Each falls at its own speed, so each has its own slant
 	static const uint ClassCount = 3;
 	static const float ClassEdges[ClassCount + 1] = { 0.5, 1.0, 2.0, 5.0 };  // Mirrors kShellClassEdges in RealRain.cpp
+	// The far shell draws its smallest class only as haze. Streak coverage is sized by eye acuity, not by pixels: at its
+	// ~25 m a 0.5-1 mm drop covers about 0.35% of a pixel at the default motion stretch, at any resolution, and at most
+	// about 1% (4K, short streaks)
+	static const uint FarHazeClasses = 1;
 	// Each shell and class rotates its columns by its own random turn, so layers never line up: pcg3d(uint3(layer,
 	// 0x27D4EB2F, 0x165667B1)).x >> 8 over 2^24, for layer = shell * ClassCount + class
 	static const float LayerTurns[2 * ClassCount] = { 741880 / 16777216.0, 7462733 / 16777216.0, 8421847 / 16777216.0,
@@ -483,11 +487,12 @@ PS_OUTPUT main(VS_OUTPUT input)
 				const float budgetCell = max(streakHeight, plainPixelHeight) * GAME_UNIT_TO_M / maxOverlap;
 				const float cellsPerCube = max(1.0, round(input.CubeSize * GAME_UNIT_TO_M / max(trueCell, budgetCell)));
 				const float cell = input.CubeSize / cellsPerCube;
-				const float drawnShare = saturate(trueCell / (cell * GAME_UNIT_TO_M));
+				const bool hazeOnly = shell == RainLayers::ShellCount - 1 && c < RainLayers::FarHazeClasses;
+				const float drawnShare = hazeOnly ? 0.0 : saturate(trueCell / (cell * GAME_UNIT_TO_M));
 				meanCoverage += (1.0 - drawnShare) * shellDensity * sizeClass.y * veilLength * gust;
 				// Where the streaks are faded out (the nearest shell, with the scene inside its inner edge) every streak's
-				// coverage is 0, so only the skipped drops' even cover above counts
-				[branch] if (streakFront <= 0.0) continue;
+				// coverage is 0, so only the skipped drops' even cover above counts; so it is for a class drawn only as haze
+				[branch] if (streakFront <= 0.0 || hazeOnly) continue;
 
 				// A point's column is where its drop's path crossed the anchor height, so each drop keeps its column while it
 				// falls, whatever the camera does. The path is taken from the motion history at the drop's fall time from the
