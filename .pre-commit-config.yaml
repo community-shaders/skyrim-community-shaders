@@ -38,6 +38,17 @@ repos:
             pass_filenames: false
             files: *i18n_files
 
+    # Every Address Library id the source uses, in a form the audit reads; with CS_ADDRESS_LIBRARY set (the folders holding the
+    # Address Library bins), each id is also checked against its runtimes' libraries.
+    - repo: local
+      hooks:
+          - id: address-audit
+            name: Address Library id audit
+            entry: python tools/re/address_audit.py --skip-missing
+            language: python
+            pass_filenames: false
+            files: ^(src/.*\.(cpp|h|hpp|inl)|include/.*\.h|tools/re/address_audit\.py)$
+
     - repo: https://github.com/rbubley/mirrors-prettier
       rev: v3.9.10
       hooks:
