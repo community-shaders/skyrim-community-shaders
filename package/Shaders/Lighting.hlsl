@@ -2373,15 +2373,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float dirVSMDetailedShadow = 1.0;
 
 #	if defined(VOLUMETRIC_SHADOWS)
-	if (inWorld && !inReflection && ShadowSampling::HasDirectionalShadows()
-#		if defined(DEFERRED)
-	    && !UseSkylightingShadowVisibility()
-#		endif
-	) {
-		const float lightingShadow = ShadowSampling::GetLightingShadow(input.WorldPosition.xyz, dirVSMDetailedShadow);
-		if (!UseSkylightingShadowVisibility())
-			dirSoftShadow = lightingShadow;
-	}
+	if (inWorld && !inReflection && ShadowSampling::HasDirectionalShadows())
+		dirSoftShadow = ShadowSampling::GetLightingShadow(input.WorldPosition.xyz, dirVSMDetailedShadow);
 #	endif
 
 	float dirDetailedShadow = 1.0;
@@ -2391,17 +2384,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		dirDetailedShadow *= shadowColor.x;
 
 #	if !defined(VOLUMETRIC_SHADOWS)
-		if (!UseSkylightingShadowVisibility())
-			dirSoftShadow = dirDetailedShadow;
+		dirSoftShadow = dirDetailedShadow;
 #	endif
 	}
 #	if !defined(DEFERRED)
 	else {
 		dirDetailedShadow = dirVSMDetailedShadow;
 	}
-#	endif
-#	if defined(SKYLIGHTING_SHADOW_VIS)
-	const float dirMapShadow = dirDetailedShadow;
 #	endif
 
 #	if defined(SCREEN_SPACE_SHADOWS) && defined(DEFERRED)
@@ -2459,9 +2448,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 #	if defined(SKYLIGHTING_SHADOW_VIS)
-	// Probes are coarse and lagged, so the shadow map caps them to keep shaded foliage from reading as lit
+	// Probes are coarse and lagged, so the soft shadow caps them to keep shaded foliage from reading as lit.
+	// Volumetric Shadows gives a stable cap; the shadow mask, which flickers on soft-lit surfaces, is only the fallback.
 	if (UseSkylightingShadowVisibility())
-		dirSoftShadow = min(skylightingShadowVisibility, dirMapShadow);
+		dirSoftShadow = min(skylightingShadowVisibility, dirSoftShadow);
 #	endif
 
 #	if defined(TRUE_PBR)
