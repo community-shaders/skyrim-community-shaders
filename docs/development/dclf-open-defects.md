@@ -85,6 +85,8 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Native drew no rain or snow: a frame ticket part now carries the precipitation geometry to the family's client, and the
+    rain's raindrop texture is imported directly. Decision TBD (`plans/native-precip.md`).
 -   Rain fell inside Dragonsreach (d3d11, guest) under the CS weather lock: the lock forced its storm back over the cell's own
     weather in a sky-showing interior. The lock now holds only outside interiors; decision 502 (`plans/interior-rain.md`).
 -   Guest stopped on Cloud Shadows at Riverwood in SkyrimOvercastWar (fatal tap error, `ORGCloudShadows.cpp:703`): a sky
@@ -242,14 +244,6 @@ Confirmed in game; details in the decision named.
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
 
--   **Native draws no rain or snow.** The precipitation family takes its draws only at the engine's `DrawTriShape` when the
-    grouped alphas (AE 107673) draw the ENVCUBE `BSParticleShader` geometry; native's RenderWorld has not run the engine's
-    blended draw since 92a8422266 (2026-11-26), and the particle shader port leaves emitter properties (rain, snow) to that
-    family. Under SkyrimStormRain (`interior-rain`'s outside burst) d3d11 and guest move about 1000 pixels a frame with rain
-    streaks, native Vulkan 27 and native D3D12 284 with none (TAA shimmer). The occlusion map, wetness and ripples still run.
-    `native-vulkan+rain`'s references hold no rain. **Next:** capture `Precipitation::currentPrecip`/`lastPrecip` (quads,
-    density, cube size) on the game side and compute the ENVCUBE constants (VS b0, the 23 VS geometry rows, PS b2) to draw
-    them through the precipitation client after the forward epoch (`plans/interior-rain.md`).
 -   **Every engine mesh buffer takes its own buffer view ref pair.** In graph mode each static engine vertex or index buffer is
     its own ORG buffer (`Engine/Buffers/EngineBuffers.cpp`), and its pair lives as long as the game keeps the buffer. Pairs now
     take slots from ORG's 1,000,000-slot heap like any other descriptor (decision 460), so a large load order no longer runs into
