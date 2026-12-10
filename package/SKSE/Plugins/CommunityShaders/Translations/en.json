@@ -3604,6 +3604,8 @@
     "feature.real_rain.shell_visibility_tooltip": "How visible each streak in the rain shells is. 1 is physical.\nLike Rain Visibility, it wants more by day than at night: set it per time of day in Scene Manager.",
     "feature.real_rain.wind_gusts": "Gust Strength",
     "feature.real_rain.wind_gusts_tooltip": "How strongly the gusts gather and drive the rain. The weather's wind scales it.",
+    "feature.real_rain.wind_sensitivity": "Wind Sensitivity",
+    "feature.real_rain.wind_sensitivity_tooltip": "How far the wind drives the rain sideways, gusts included. Higher slants the rain more in the same wind.",
     "feature.remote_control.devbench.bridge_disabled": "This build was compiled without the devbench bridge (DEVBENCH_BRIDGE=OFF). No tools are registered.",
     "feature.remote_control.devbench.console_note": "Note: the console tool is provided by devbench itself, not this plugin.",
     "feature.remote_control.devbench.copy_endpoint": "Copy",
