@@ -27,11 +27,13 @@ namespace DCLF::Features::FirstPerson
 
 		using ViewSubmit = IndirectDraws::ViewSubmit;
 
-		// Builds VS_PerFrame (b12) for the first-person camera. Natively it is the render's drawn main camera (Snapshot::FrameCamera::View:
-		// the presentation blend and late look) with the first-person camera's frustum and port, as the native driver's game half took
-		// them after the first-person shift. FrameValues places the first-person members by the same drawn camera, so they keep their
-		// place on screen and sit where the world pass draws them. The engine's camera path's eye comes from DrawWorld +0x00, which is
-		// in world space.
+		// Builds VS_PerFrame (b12) for the first-person camera: the world camera's rotation at the first-person eye (DrawWorld +0x00, the
+		// first-person node's position, in world space), with the first-person camera's frustum and port. The first-person eye is not the
+		// world camera's position: while the player runs it is about 17 units ahead of it, and the members are drawn from it. Natively the
+		// view is the render's drawn main camera (Snapshot::FrameCamera::View: the presentation blend and late look) and the eye is that
+		// camera's position plus the eye's offset in its space, as the native driver's game half took them after the first-person shift.
+		// FrameValues places the first-person members by the same drawn camera, so they keep their place on screen and sit where the world
+		// pass draws them.
 		bool CaptureCamera(FirstPersonFrame& a_f)
 		{
 			auto& f = a_f;
@@ -46,7 +48,8 @@ namespace DCLF::Features::FirstPerson
 				eyeWorld = taken.eye;
 				if (const auto& drawn = Snapshot::FrameCamera::View(); Snapshot::FrameCamera::Owned() && drawn.valid) {
 					world.rotate = drawn.rotation;
-					eyeWorld = { drawn.position.x, drawn.position.y, drawn.position.z };
+					const RE::NiPoint3 eye = drawn.position + drawn.rotation * taken.eyeOffset;
+					eyeWorld = { eye.x, eye.y, eye.z };
 				}
 				ShadowCameras::CameraMatrices(world, taken.frustum, taken.port, view);
 			} else {

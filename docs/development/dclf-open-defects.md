@@ -84,6 +84,9 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Native first person drew the arms and weapon from the world camera's eye, not the first-person eye (DrawWorld's
+    first-person node position), which is about 17 units ahead of it while the player runs: the arms sat farther away,
+    smaller and upright. The eye is now the drawn camera plus the game half's offset: decision TBD, `plans/fp-arms.md`.
 -   Native: single frames showed the scene at the render size in the top-left of the screen, without cast shadows and
     with the sky drawn over tree tops, then about ten frames of fogged upscaler history. A game-thread reader of
     `FrameCamera::View()` (DCLF's particle snapshots in `GameFrameStart`) made the frame camera build the render frame's
