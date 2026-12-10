@@ -99,8 +99,9 @@ namespace
 	// Textures a later effect reads even when their chain did not run are History, since FX11 then reads last frame's.
 	// The others are written before every read and may alias.
 	constexpr TextureSpec kTextures[] = {
-		// FX11's kMAIN, colour corrected in place. Engine targets need not have a UAV, so use our own.
-		{ "Original", 0, DXGI_FORMAT_R16G16B16A16_FLOAT, Lifetime::Transient, true },
+		// FX11's kMAIN, colour corrected in place. Engine targets need not have a UAV, so use our own, in kMAIN's format
+		// (UNKNOWN here, see FormatOf): its copy, correction and the effects' reads round as FX11's do in kMAIN.
+		{ "Original", 0, DXGI_FORMAT_UNKNOWN, Lifetime::Transient, true },
 		{ "SDRTemp", 0, DXGI_FORMAT_R10G10B10A2_UNORM, Lifetime::Transient },
 		{ "SDRTemp2", 0, DXGI_FORMAT_R10G10B10A2_UNORM, Lifetime::Transient },
 		{ "Scratch", 0, DXGI_FORMAT_R10G10B10A2_UNORM, Lifetime::Transient },
@@ -147,6 +148,20 @@ namespace
 			if (spec.name == a_name)
 				return &spec;
 		return nullptr;
+	}
+
+	/** @brief kMAIN's RTV format, fixed for the session. R16G16B16A16_FLOAT when the target is unknown. */
+	DXGI_FORMAT MainFormat()
+	{
+		namespace Targets = RenderGraph::Engine::Targets;
+		const auto format = Targets::ViewFormat(Targets::Colour(static_cast<std::uint32_t>(RE::RENDER_TARGETS::kMAIN), Targets::View::Rtv));
+		return format != DXGI_FORMAT_UNKNOWN ? format : DXGI_FORMAT_R16G16B16A16_FLOAT;
+	}
+
+	/** @brief A row's format: its own, or kMAIN's for a row that names none (Original). */
+	DXGI_FORMAT FormatOf(const TextureSpec& a_spec)
+	{
+		return a_spec.format != DXGI_FORMAT_UNKNOWN ? a_spec.format : MainFormat();
 	}
 
 	bool IsRenderTargetName(std::string_view a_name)
@@ -220,7 +235,7 @@ namespace
 				.Height = a_spec.size ? a_spec.size : a_display.height,
 				.MipLevels = 1,
 				.ArraySize = 1,
-				.Format = a_spec.format,
+				.Format = FormatOf(a_spec),
 				.SampleDesc = { .Count = 1 },
 				.Usage = D3D11_USAGE_DEFAULT,
 				.BindFlags = bind };
@@ -810,6 +825,7 @@ namespace
 	struct ChainInputs
 	{
 		Res input, main, depth, output;  // main is kMAIN, when it has an RTV for FX11's result
+		rhi::Format originalFormat = rhi::Format::Unknown;  // kMAIN's view format, Original's
 		bool inputCopies = false;        // same format and size as Original, so a plain copy
 		bool mainCopies = false;
 		rhi::Format mainFormat = rhi::Format::Unknown;
@@ -1280,7 +1296,7 @@ struct ORGFxRuntime::Impl
 				return;
 			const std::uint32_t width = spec->size ? spec->size : frame->width;
 			const std::uint32_t height = spec->size ? spec->size : frame->height;
-			const rhi::Format format = rhi::helpers::ToRHI(spec->format);
+			const rhi::Format format = rhi::helpers::ToRHI(FormatOf(*spec));
 			const auto& technique = e.desc.techniques[a_technique];
 			for (std::uint32_t p = 0; p < technique.passes.size(); ++p) {
 				std::string reason;
@@ -1447,7 +1463,7 @@ struct ORGFxRuntime::Impl
 			if (inputs.inputCopies)
 				CopyTexture("copy-input", inputs.input, original, width, height);
 			else
-				Copy("copy-input", inputs.input, original, rhi::Format::R16G16B16A16_Float, width, height, 0.0f);
+				Copy("copy-input", inputs.input, original, inputs.originalFormat, width, height, 0.0f);
 
 			// 1. Colour correction in place.
 			{
@@ -1475,8 +1491,14 @@ struct ORGFxRuntime::Impl
 				Technique(Fx::DepthOfField, "Focus", "DofFocus", names);
 				names[3].second = Tex("DofFocus");
 				const auto chain = Sequence(Fx::DepthOfField, ChainOf(Fx::DepthOfField), original, "HDRTemp", "HDRTemp2", names);
-				if (chain.executed && (chain.inOutput || chain.inTemp))
-					CopyTexture("dof-to-original", Tex(chain.inOutput ? "HDRTemp" : "HDRTemp2"), original, width, height);
+				// FX11 draws the result into kMAIN (CopyToTarget): a plain copy only when Original shares HDRTemp's format.
+				if (chain.executed && (chain.inOutput || chain.inTemp)) {
+					const Res result = Tex(chain.inOutput ? "HDRTemp" : "HDRTemp2");
+					if (inputs.originalFormat == rhi::Format::R16G16B16A16_Float)
+						CopyTexture("dof-to-original", result, original, width, height);
+					else
+						Copy("dof-to-original", result, original, inputs.originalFormat, width, height, 0.0f);
+				}
 				CopyTexture("dof-aperture-history", Tex("DofAperture"), apertureHistory);
 				CopyTexture("dof-focus-history", Tex("DofFocus"), focusHistory);
 				// Later effects read this frame's aperture only when the Aperture technique wrote it.
@@ -1759,11 +1781,12 @@ struct ORGFxRuntime::Impl
 		inputs.outputFormat = seen->outputFormat;
 		inputs.outputWidth = display.width;
 		inputs.outputHeight = display.height;
+		inputs.originalFormat = rhi::helpers::ToRHI(MainFormat());
 		// Where CopyResource would apply: same format and size as Original, mip 0 of one slice.
-		inputs.inputCopies = seen->inputFormat == rhi::Format::R16G16B16A16_Float;
-		// kMAIN is R16G16B16A16_FLOAT with one sample, so Original copies into it.
+		inputs.inputCopies = seen->inputFormat == inputs.originalFormat;
+		// Original has kMAIN's view format, so it copies into kMAIN when the texture has that format and one sample.
 		const auto mainDesc = Targets::Desc(Targets::Colour(mainIndex));
-		inputs.mainCopies = inputs.main && mainDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT && mainDesc.SampleDesc.Count == 1;
+		inputs.mainCopies = inputs.main && mainDesc.Format == MainFormat() && mainDesc.SampleDesc.Count == 1;
 		// Fixed for the session once ImageSpace is set up, which is before the first tonemap.
 		const auto pair = RenderGraph::Engine::ImageSpace::AdaptedLuminanceTargets();
 		inputs.adapted = pair.twins;
