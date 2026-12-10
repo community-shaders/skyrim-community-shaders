@@ -245,11 +245,14 @@ PS_OUTPUT main(VS_OUTPUT input)
 		const float3 hit = direction * distance;
 		const float metresToHit = 1.0 / (radius * GAME_UNIT_TO_M);  // Scales hit to the point along the ray at a horizontal distance in m
 
-		// No rain under cover or underwater, as for the engine's drops
+		// No rain under cover or underwater, as for the engine's drops. The occlusion map only covers a box around the
+		// camera sized for the engine's rain, and the far shell reaches past it: a load there returns 0, which would read
+		// as cover and cut the shell along the box's edge, so points outside the map are taken as open sky
 		float4 occlusionCoord = mul(occlusionTransform, float4(hit, 1.0));
 		occlusionCoord.y = -occlusionCoord.y;
 		const float2 occlusionUV = (occlusionCoord.xy * 0.5 + 0.5) * TextureSize.x;
-		const float occlusion = -occlusionCoord.z + TexPrecipitationOcclusionTexture.Load(int3(occlusionUV, 0)).x;
+		const bool inOcclusionMap = all(abs(occlusionCoord.xy) < 1.0);
+		const float occlusion = inOcclusionMap ? -occlusionCoord.z + TexPrecipitationOcclusionTexture.Load(int3(occlusionUV, 0)).x : 1.0;
 		if (occlusion - underwater < 0.0)
 			continue;
 
