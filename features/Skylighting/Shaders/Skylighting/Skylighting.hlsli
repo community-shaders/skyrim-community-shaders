@@ -182,7 +182,9 @@ namespace Skylighting
 
 #	if defined(SKYLIGHTING_COVERAGE)
 		float receiverDepth, receiverOccluderDepth;
-		const bool receiverCovered = SampleZenith(SkylightingZenithDepth, positionMS, receiverDepth, receiverOccluderDepth) && receiverDepth > receiverOccluderDepth;
+		// A roof must clear the receiver by a cell; closer zenith texels are the receiver's own surface (bulging rock faces)
+		const float roofMinDepth = CELL_SIZE.z * abs(SharedData::skylightingSettings.ZenithViewProj[2][2]);
+		const bool receiverCovered = SampleZenith(SkylightingZenithDepth, positionMS, receiverDepth, receiverOccluderDepth) && receiverDepth > receiverOccluderDepth + roofMinDepth;
 #	endif
 
 		float3 cellVxCoord = uvw * ARRAY_DIM;
