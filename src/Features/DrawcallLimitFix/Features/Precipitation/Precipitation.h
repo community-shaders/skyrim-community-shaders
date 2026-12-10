@@ -5,9 +5,11 @@
 // Precipitation, in graph mode: the render graph draws the engine's rain and snow (BSParticleShader's ENVCUBE techniques, through
 // DrawTriShape) in the engine's place. A shader effect's particle shader geometry (the Particle techniques) is a DCLF scene object
 // (Features/ParticleShader).
-// They draw through the grouped alphas (AE 107673 +0x1F3), mixed with every other blended draw, so there is no batch to hook.
+// In guest they draw through the grouped alphas (AE 107673 +0x1F3), mixed with every other blended draw, so there is no batch to hook.
 // Each draw is latched at its draw function and drawn at once as its own run at the EngineDraws anchor, with CS's Particle.hlsl.
 // A draw the family cannot take is drawn by the engine, logged once per reason, with nobody vouching for it.
+// Native runs no engine draw: the game half takes the precipitation geometry into the frame ticket, and the render half computes each
+// pass's constants and draws them through the same client after the forward epoch (PrecipitationNative.cpp).
 
 #include "Features/DrawcallLimitFix/Api/Feature.h"
 #include "Features/DrawcallLimitFix/Core/Engine/EngineAccess.h"
@@ -126,6 +128,15 @@ namespace DCLF::Features::Precipitation
 
 	void InstallHooks();
 	void PreflightHooks();
+
+	/** @brief Registers the game half's capture of the rain and snow geometry (TicketPart::Precipitation). At install. */
+	void RegisterNativeCapture();
+
+	/**
+	 * @brief Native, render owner, at the main pass's blended draw point after the forward epoch, where the engine's grouped alphas
+	 * draw the rain and snow: draws the frame ticket's precipitation through the client as BSParticleShader's ENVCUBE passes.
+	 */
+	void NativePrecipitation();
 
 	namespace PrecipitationDraws
 	{

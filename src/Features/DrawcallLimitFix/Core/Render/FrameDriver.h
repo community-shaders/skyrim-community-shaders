@@ -47,6 +47,7 @@ namespace DCLF
 		FirstPerson,  // the first-person latch and skeleton walk (Features/FirstPerson/FirstPersonView.cpp)
 		Portals,      // the main camera's portal programs (Features/Portals/PortalsFeature.cpp)
 		WorldMembranes,  // the shader effects' membrane geometry (Features/MenuViews/MenuScenesNative.cpp)
+		Precipitation,   // the rain and snow geometry (Features/Precipitation/PrecipitationNative.cpp)
 		Count
 	};
 	inline constexpr std::size_t kTicketParts = static_cast<std::size_t>(TicketPart::Count);

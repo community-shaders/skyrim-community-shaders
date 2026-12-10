@@ -7,6 +7,7 @@
 
 #include "Deferred.h"
 #include "Features/DrawcallLimitFix/Features/Forward/Forward.h"
+#include "Features/DrawcallLimitFix/Features/Precipitation/Precipitation.h"
 #include "Features/DrawcallLimitFix/Features/Sky/Sky.h"
 #include "Features/DrawcallLimitFix/Features/Water/Draw/WaterDraw.h"
 #include "Features/DrawcallLimitFix/Features/Water/Water.h"
@@ -72,8 +73,11 @@ namespace RenderGraph::Engine::Native
 			const WorldPass::ShiftWindow window;
 			// 2 when the camera is under water (TESWaterSystem's state): the blended draw then comes before the water.
 			const bool underwater = WorldPass::Underwater() == 2;
-			if (underwater)
+			// The blended draw ends with the engine's grouped alphas, whose rain and snow CS draws from the frame ticket.
+			if (underwater) {
 				DCLF::Features::Forward::NativeBlendedDraw(false);
+				DCLF::Features::Precipitation::NativePrecipitation();
+			}
 			// SetRenderTarget(0, kMAIN, SRTM_FORCE_COPY_RESTORE) with kMAIN bound copies it into its copy.
 			ResolveUntaken()(Skeleton::CopyMain(), "the kMAIN copy");
 			const bool blend = WorldPass::WaterBlendRuns(a_flags);
@@ -86,8 +90,10 @@ namespace RenderGraph::Engine::Native
 				globals::features::viewAtmosphere.CompositeAfterWater();
 			// The engine's state flush clears kMAIN_ONLY_ALPHA and the TAA mask here when ImageSpaceManager +0x168's effect
 			// (ApplyReflections) is active. CS keeps that effect off on the game side (Snapshot/SideEffects), so native never clears.
-			if (!underwater)
+			if (!underwater) {
 				DCLF::Features::Forward::NativeBlendedDraw(true);
+				DCLF::Features::Precipitation::NativePrecipitation();
+			}
 			// The post-resolve's last batch, RenderBatches(0x5C006072): the sun glare over everything drawn so far (AE 0x1414b3390). In
 			// first person D3D11 draws the glare once, measured against native drawing it here and again over the first-person view
 			// (sun-glare's sun-fp shot), so first person leaves it to RenderFirstPersonView.

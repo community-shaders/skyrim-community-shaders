@@ -4056,3 +4056,13 @@ pushes until the user is back.
      release the root first; with a bone below it held elsewhere, the destructor's weapon-bone lookup went through the freed
      root (AE 36477 -> 15656 -> 76207). Native flights saw the exact crash state 3 times in 971 bipeds, all passed with the pin.
      The bones' extra holder is not identified.
+
+508. **Native draws rain and snow from a frame ticket part** (lead precip, `fix/native-precip`,
+     [native-precip.md](native-precip.md)). `TicketPart::Precipitation` carries the sky's last and current precipitation
+     geometries, their emitter values, the depth flags, the source texture and the ScaleAdjust/ColorScale globals; the render
+     half computes ENVCUBE's SetupTechnique/SetupGeometry rows and draws through the precipitation client after the forward
+     epoch, underwater and normal orders alike. Rain Refraction's raindrop texture (t80) is imported directly, since native
+     runs no engine rain setup to bind it. Check: native rain streaks match D3D11's density (Riverwood 1113 Vulkan, ~1447
+     D3D12 against 1208), snow draws in both backends, none falls inside Dragonsreach or on covered ground; guest unchanged.
+     The native-vulkan+rain references are re-accepted (the user moved the config's camera). The engine's rain EffectRadius
+     (9563 against native's 625) is not read by Particle.hlsl's ENVCUBE path.
