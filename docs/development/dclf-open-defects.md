@@ -84,6 +84,9 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Graph modes held 5-8 GB more private memory than D3D11 on long flights: the engine retire lane backed up (about 50,000
+    entries a second), so frame tickets and water captures stayed alive for seconds behind it. Writers' holds now drop at
+    once when not the last reference, and single references share lane entries; decision TBD (`plans/flight-memory.md`).
 -   Native first person drew the arms and weapon from the world camera's eye, not the first-person eye (DrawWorld's
     first-person node position), which is about 17 units ahead of it while the player runs: the arms sat farther away,
     smaller and upright. The eye is now the drawn camera plus the game half's offset: decision 487, `plans/fp-arms.md`.
