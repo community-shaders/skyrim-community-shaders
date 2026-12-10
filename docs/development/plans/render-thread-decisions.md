@@ -3951,3 +3951,12 @@ pushes until the user is back.
      Native steps for an explicit Render read the targets the caller bound in the shadow state, not the effect's empty
      texture list. Menus with TAA on stay unported past the mask (port gap). Check: guest with `run.affinity=2` forces the
      path and gets past the loading screen; guest flight-mem 2/2; guest and native-vulkan quick normal.
+496. **The engine retire lane no longer backs up** (lead memflight, `fix/flight-memory`,
+     [flight-memory.md](flight-memory.md)). The lane took about 50,000 entries a second and drains only on idle main
+     ticks within 2 ms, so it sat 250k-1M entries deep and frame tickets and water captures waited seconds behind it
+     (about 400 live tickets). Writers' holds on cell roots drop at once when they are not the last reference
+     (`EngineReleases::Release`), single references and small owners share lane entries 64 to one (`Retire::Gather`,
+     each entry waiting for its newest frame), and retired batch owners go in slices of 64. No cap and nothing dropped;
+     the drain budget is unchanged. Graph modes still hold about 4 GB more than D3D11 on Vulkan, flat (driver and
+     per-ticket staging); D3D12's end-of-flight jump is unattributed. Check, at 4K: native-vulkan flight 18.2-18.8 GB
+     against 20.1-21.9 before, guest 18.4-18.7 against 19.1-20.7, live tickets 19-88 in flight and 25 held still.

@@ -94,6 +94,9 @@ Confirmed in game; details in the decision named.
     held at most one tree. Decision 491 (`plans/tree-clocks.md`).
 -   AE 1.7.104 stopped at the first load: the blood flare point's Address Library id (AE 106384) is not in 1.7.104's
     library, and CommonLib failed the lookup. 1.7.104's id 527758 is given: decision 492, `plans/ae17-start.md`.
+-   Graph modes held 5-8 GB more private memory than D3D11 on long flights: the engine retire lane backed up (about 50,000
+    entries a second), so frame tickets and water captures stayed alive for seconds behind it. Writers' holds now drop at
+    once when not the last reference, and single references share lane entries; decision 496 (`plans/flight-memory.md`).
 -   Native first person drew the arms and weapon from the world camera's eye, not the first-person eye (DrawWorld's
     first-person node position), which is about 17 units ahead of it while the player runs: the arms sat farther away,
     smaller and upright. The eye is now the drawn camera plus the game half's offset: decision 487, `plans/fp-arms.md`.

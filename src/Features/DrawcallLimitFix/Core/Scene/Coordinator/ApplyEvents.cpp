@@ -99,7 +99,7 @@ namespace DCLF::Scene
 			return;
 		MaterialReference reference;
 		reference.Adopt(std::exchange(a_held->reference, nullptr));
-		EngineReleases::PushOwner(std::make_shared<MaterialReference>(std::move(reference)));
+		EngineReleases::GatherOwner(std::make_shared<MaterialReference>(std::move(reference)));
 	}
 
 	void Coordinator::DrainMaterialCaptures()

@@ -2684,7 +2684,7 @@ namespace DCLF::ScenePublish
 			if (const void* owner = (*held)->GetUserData())
 				PublishBounds(owner);
 			t_boundSource = 2;
-			EngineReleases::Push(RE::NiPointer<RE::NiRefObject>(std::move(*held)));
+			EngineReleases::Release(RE::NiPointer<RE::NiRefObject>(std::move(*held)));
 			delete held;
 		}
 	}

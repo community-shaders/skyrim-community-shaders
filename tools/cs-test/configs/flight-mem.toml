@@ -1,0 +1,189 @@
+# Flight memory (plans/flight-memory.md): cellfly's seed-1 flight (6 legs, about 200 cells in 5 minutes) without bursts or the
+# fade track, with the kernel memory probe (CS-AB-memory.csv, a row a second: process private bytes, working set, this process's
+# local and non-local GPU usage) and VRAM attribution dumps (CommunityShaders-VRAM-*.json, ORG's allocator by owner) at the
+# start, every 60 s of the flight, at its end, and after 60 s held still at the last point. Compose it with a mode:
+# native-vulkan+<path>, native-d3d12+<path>, guest+<path>, d3d11+<path>.
+extends = ["base"]
+
+[run]
+timeout_s = 1200
+
+[env]
+CS_AB_PROBE = "1"
+CS_ORG_VRAM_SOURCE = "org"
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "first"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcl"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "mark"
+arg = "fly-start"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "fly"
+arg = "1:2500:1500:random:1:6"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 30
+do = "mark"
+arg = "fly-1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 60
+do = "mark"
+arg = "fly-2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 60
+do = "mark"
+arg = "fly-3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 60
+do = "mark"
+arg = "fly-4"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 60
+do = "mark"
+arg = "fly-5"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "signal:1"
+wait_s = 900
+do = "mark"
+arg = "fly-end"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 60
+do = "mark"
+arg = "held-60"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "vram-json"
+
+[[steps]]
+at = "previous"
+frames = 60
+do = "exit"
+
+[expect]
+reach = "world-ready"
