@@ -31,6 +31,8 @@ def build_parser():
     p.add_argument("--base-aio", help="an AIO folder for the files a DLL build lacks, the first time a name is staged")
     p.add_argument("--pad", type=int, default=0, help="empty files that make usvfs grow its table before the game starts")
     p.add_argument("--pdb", action="store_true", help="AIO mode: copy PDBs too")
+    p.add_argument("--no-address-audit", action="store_true",
+                   help="worktree mode: stage without checking the source's Address Library ids against the instance's libraries")
     p.add_argument("--wait", type=int, default=0, metavar="S", help="wait up to S seconds while a run copies this stage (default: refuse)")
 
     p = sub.add_parser("run", help="one game run of a config ('a+b' composes)")
@@ -106,7 +108,8 @@ def main(argv=None):
             lock = locks.Lock(paths.locks / f"stage-{args.name}.lock", f"stage {args.name}")
             lock.acquire(args.wait)
             try:
-                manifest = stage(paths, args.source, args.name, args.preset, args.base_aio, args.pad, args.pdb)
+                manifest = stage(paths, args.source, args.name, args.preset, args.base_aio, args.pad, args.pdb,
+                                 audit=not args.no_address_audit)
             finally:
                 lock.release()
             cs = (manifest.get("git") or {}).get("cs") or {}

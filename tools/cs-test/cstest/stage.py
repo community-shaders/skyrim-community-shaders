@@ -14,9 +14,11 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 PLUGIN_FILES = ["CommunityShaders.dll", "CommunityShaders.pdb", "CommunityShadersCrashDump.exe"]
+ADDRESS_LIBRARY = Path("Address Library for SKSE Plugins") / "SKSE" / "Plugins"
 
 
 class StageError(Exception):
@@ -152,7 +154,33 @@ def pad(mod, count):
         (folder / f"pad{i}").touch()
 
 
-def stage(paths, source, name, preset="Dev-Fast", base_aio=None, pad_count=0, pdb=False, log=print):
+def address_audit(paths, source, log=print):
+    """The worktree's Address Library audit (tools/re/address_audit.py) against the MO2 instance's libraries. An id a runtime's
+    library lacks stops the game at its lookup, so a miss refuses the stage. A worktree without the tool, or an instance without
+    the Address Library mod, is staged with a note."""
+    tool = Path(source) / "tools" / "re" / "address_audit.py"
+    libraries = paths.mods / ADDRESS_LIBRARY
+    if not tool.exists():
+        log("Address audit: the worktree has no tools/re/address_audit.py; not checked")
+        return None
+    if not libraries.is_dir():
+        log(f"Address audit: no {libraries}; not checked")
+        return None
+    result = subprocess.run([sys.executable, str(tool), "--source", str(source), "--library-dir", str(libraries)], capture_output=True,
+                            text=True)
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    if result.returncode == 1:
+        raise StageError("the Address Library audit failed (an id a runtime's library lacks stops the game; --no-address-audit "
+                         "skips the check):\n" + "\n".join(line for line in lines if not line.startswith("address_audit: ")) +
+                         ("\n" + lines[-1] if lines else ""))
+    if result.returncode != 0:
+        log(f"Address audit: not checked ({(result.stderr or result.stdout).strip()})")
+        return None
+    log(f"Address audit: {lines[-1].removeprefix('address_audit: ') if lines else 'passed'}")
+    return lines[-1] if lines else ""
+
+
+def stage(paths, source, name, preset="Dev-Fast", base_aio=None, pad_count=0, pdb=False, log=print, audit=True):
     source = Path(source).resolve()
     mod = paths.mods / f"CS AB {name}"
     manifest = {"name": name, "source": str(source), "staged_at": datetime.datetime.now().isoformat(timespec="seconds"), "mod": str(mod)}
@@ -167,6 +195,8 @@ def stage(paths, source, name, preset="Dev-Fast", base_aio=None, pad_count=0, pd
         build = source / "build" / preset
         if not (build / "CommunityShaders.dll").exists():
             raise StageError(f"no {build / 'CommunityShaders.dll'}: build it first (BuildDevFast.bat), or pass --preset")
+        if audit:
+            manifest["address_audit"] = address_audit(paths, source, log)
         if not mod.exists():
             base = Path(base_aio) if base_aio else paths.root / "aio" / name
             if not (base / "SKSE" / "Plugins").exists():
