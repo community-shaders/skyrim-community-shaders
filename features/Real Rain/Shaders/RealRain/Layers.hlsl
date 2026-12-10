@@ -197,6 +197,18 @@ float4 DriftAt(float tau, float2 predicted)
 	return drift;
 }
 
+/**
+ * @brief A cell row's random brick offset in [0, 1), per shell and size class. The PCG hash (Jarzynski and Olano 2020):
+ * one LCG step and Random::pcg's output permutation, two multiplies where pcg3d takes six. The LCG step mixes the
+ * sequential row numbers, which the permutation alone would turn into nearly regular offsets.
+ */
+float RowStagger(uint cellIndex, uint layer)
+{
+	// Layers number below 8, so the row and layer pack into one seed with a shift
+	uint state = (cellIndex << 3 | layer) * 747796405u + 2891336453u;
+	return (Random::pcg(state) >> 8) / 16777216.0;
+}
+
 /** @brief Where a ray meets a shell's cylinder, camera-relative; looking up, held at the height where the streaks have faded. */
 float3 ShellHit(uint shell, float3 direction, float horizontal)
 {
@@ -461,7 +473,7 @@ PS_OUTPUT main(VS_OUTPUT input)
 				for (float j = lastCell; j >= firstCell; j -= 1.0) {
 					cellIndex = (cellIndex == 0u ? wholeCellsPerCube : cellIndex) - 1u;
 					// Each row shifts its columns by a random fraction, like bricks, so column edges don't line up into stripes
-					const float stagger = (Random::pcg3d(uint3(cellIndex, layer, 0x85EBCA6Bu)).x >> 8) / 16777216.0;
+					const float stagger = RowStagger(cellIndex, layer);
 					const float column = floor(u + stagger);
 					const uint columnIndex = uint(int(column)) & columnMask;
 					const uint3 hash = Random::pcg3d(uint3(columnIndex, cellIndex, layer));
