@@ -325,8 +325,20 @@ namespace DCLF::Family
 		// A key's build on the program service, or null when the key has no ORG form. Posted on the render thread.
 		mutable std::mutex mutex;
 		std::map<ProgramKey, std::shared_ptr<Service::Slot>> entries;
-		// Rebuilds with the defines as they are now (RebuildAll). The entry draws until its rebuild is done, then the rebuild takes its place.
-		std::map<ProgramKey, std::shared_ptr<Service::Slot>> rebuilds;
+		// A rebuild's failure. Its build hands this back in place of a program, so the program service does not end the session.
+		struct RebuildFailure
+		{
+			std::string why;
+		};
+		// A rebuild posted by PostRebuilds: its slot, null when the key has no ORG form, and the failure its build returns.
+		struct Rebuild
+		{
+			std::shared_ptr<Service::Slot> slot;
+			std::shared_ptr<RebuildFailure> failure;
+		};
+		// Rebuilds with the defines as they are now (RebuildAll). The entry draws until its rebuild is done, then the rebuild takes its
+		// place. A failed rebuild leaves the entry drawing its previous program.
+		std::map<ProgramKey, Rebuild> rebuilds;
 		std::atomic<bool> stale{ false };  // RebuildAll asked for rebuilds, posted on the render thread at the next Get or Epoch
 		std::atomic<bool> rebuilding{ false };  // rebuilds is not empty
 		std::atomic<std::uint64_t> epoch{ 0 };  // see EngineDrawPrograms::Epoch
@@ -405,6 +417,12 @@ namespace DCLF::Family
 			return desc;
 		}
 
+		/** @brief The key's name in the logs. */
+		std::string LabelOf(const ProgramKey& a_key) const
+		{
+			return std::format("{}: descriptor {:#x} variant {} key {:08x}", family, a_key.descriptor, a_key.variant, HashOf(a_key));
+		}
+
 		/**
 		 * @brief Render thread. Posts the key's build on the program service. Null, with a_why set, when the key has no ORG form.
 		 * It gates no revision, since draws find it by key. A failed build is fatal at the next revision start (Programs::Collect).
@@ -414,8 +432,30 @@ namespace DCLF::Family
 			auto desc = DescOf(a_key, a_why);
 			if (!desc)
 				return nullptr;
-			auto label = std::format("{}: descriptor {:#x} variant {} key {:08x}", family, a_key.descriptor, a_key.variant, HashOf(a_key));
-			return Service::Queue(std::move(label), [desc = std::move(*desc)]() -> std::shared_ptr<const void> { return ProgramsDetail::Load(desc); }, false);
+			return Service::Queue(LabelOf(a_key), [desc = std::move(*desc)]() -> std::shared_ptr<const void> { return ProgramsDetail::Load(desc); }, false);
+		}
+
+		/**
+		 * @brief Render thread. Posts the key's rebuild as Queue does, except that a failed build hands back its RebuildFailure in place
+		 * of a program, so the session goes on and TakeRebuild keeps the previous program drawing.
+		 */
+		Rebuild QueueRebuild(const ProgramKey& a_key, std::string& a_why) const
+		{
+			auto desc = DescOf(a_key, a_why);
+			if (!desc)
+				return {};
+			auto failure = std::make_shared<RebuildFailure>();
+			auto slot = Service::Queue(LabelOf(a_key), [desc = std::move(*desc), failure]() -> std::shared_ptr<const void> {
+				try {
+					if (auto program = ProgramsDetail::Load(desc))
+						return program;
+					failure->why = "its build returned nothing (the error logged above has the compiler's messages)";
+				} catch (const std::exception& e) {
+					failure->why = e.what();
+				}
+				return failure;
+			}, false);
+			return { std::move(slot), std::move(failure) };
 		}
 
 		/**
@@ -438,9 +478,9 @@ namespace DCLF::Family
 			}
 			for (const auto& key : keys) {
 				std::string why;
-				auto slot = Queue(key, why);
+				auto rebuild = QueueRebuild(key, why);
 				std::scoped_lock lock(mutex);
-				rebuilds.insert_or_assign(key, std::move(slot));
+				rebuilds.insert_or_assign(key, std::move(rebuild));
 				rebuilding.store(true, std::memory_order_release);
 			}
 			epoch.fetch_add(1, std::memory_order_acq_rel);
@@ -456,12 +496,23 @@ namespace DCLF::Family
 				PostRebuilds();
 		}
 
-		/** @brief Under mutex. Moves the rebuild into its entry once it is done. Null has no ORG form with the new defines either. */
-		void TakeRebuild(std::map<ProgramKey, std::shared_ptr<Service::Slot>>::iterator a_rebuilt)
+		/**
+		 * @brief Under mutex. Moves the rebuild into its entry once it is done. Null has no ORG form with the new defines either. A failed
+		 * rebuild is dropped and the entry keeps drawing its previous program. The family's first failure is logged with its reason; the
+		 * rest are counted (ReasonLog).
+		 */
+		void TakeRebuild(std::map<ProgramKey, Rebuild>::iterator a_rebuilt)
 		{
-			if (a_rebuilt->second && !a_rebuilt->second->done.load(std::memory_order_acquire))
+			auto& rebuild = a_rebuilt->second;
+			if (rebuild.slot && !rebuild.slot->done.load(std::memory_order_acquire))
 				return;
-			entries.insert_or_assign(a_rebuilt->first, std::move(a_rebuilt->second));
+			if (rebuild.slot && rebuild.slot->program == rebuild.failure) {
+				static Util::ReasonLog failures("[DCLF] engine draw programs: a rebuild after a shader cache reload failed; the previous program keeps drawing",
+					spdlog::level::err);
+				failures.Report(family, std::format("first {}: {}", rebuild.slot->label, rebuild.failure->why));
+			} else {
+				entries.insert_or_assign(a_rebuilt->first, std::move(rebuild.slot));
+			}
 			rebuilds.erase(a_rebuilt);
 			epoch.fetch_add(1, std::memory_order_acq_rel);
 			if (rebuilds.empty())
