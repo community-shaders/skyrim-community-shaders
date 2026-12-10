@@ -46,6 +46,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -445,8 +446,8 @@ namespace
 	}
 
 	/**
-	* @brief The programs' descriptions, their defines resolved at setup: CS's common defines read State, which the programs lane
-	* must not. The two additive programs get kMAIN's format at each build.
+	* @brief The programs' descriptions, their defines resolved at setup and at each shader cache clear: CS's common defines read
+	* State, which the programs lane must not. The two additive programs get kMAIN's format at each build.
 	*/
 	struct ProgramDescs
 	{
@@ -494,7 +495,10 @@ namespace
 		return blend;
 	}
 
-	/** @brief Render thread, at setup. As Effects11::DrawVolumetricRays and EnsureSunRaysResources define them. */
+	/**
+	* @brief At setup and at each Effects11 shader cache clear. As Effects11::DrawVolumetricRays and EnsureSunRaysResources define
+	* them, with CS's common defines as they are now.
+	*/
 	ProgramDescs ResolveDescs()
 	{
 		std::vector<std::string> raymarchDefines;
@@ -519,6 +523,28 @@ namespace
 		descs.sunComposite = RasterDesc("SunRaysPS.hlsl", { "COMPOSITE" }, { additive }, ShaderBindings::Words<SunRaysBlock>());
 		return descs;
 	}
+
+	/** @brief The descriptions the next build takes. Set at setup and at each shader cache clear, read by the programs lane. */
+	class DescsSlot
+	{
+	public:
+		void Set(ProgramDescs a_descs)
+		{
+			auto descs = std::make_shared<const ProgramDescs>(std::move(a_descs));
+			std::scoped_lock lock(mutex);
+			current = std::move(descs);
+		}
+
+		std::shared_ptr<const ProgramDescs> Get() const
+		{
+			std::scoped_lock lock(mutex);
+			return current;
+		}
+
+	private:
+		mutable std::mutex mutex;
+		std::shared_ptr<const ProgramDescs> current;
+	};
 
 	/** @brief The programs lane. Null, logged, when one fails. */
 	std::shared_ptr<const RaysPrograms> BuildPrograms(rhi::Device a_device, const ProgramDescs& a_descs, const ProgramKey& a_key)
@@ -623,6 +649,8 @@ struct ORGSunRays::Impl
 	std::shared_ptr<Fixed> fixed;
 	// Declared at setup and kept. A new kMAIN format or shader cache clear is a program built off the render thread.
 	RF::DeclaredProgram<RaysPrograms> programs;
+	// What those builds take, resolved again at each shader cache clear.
+	std::shared_ptr<DescsSlot> descs;
 	// Each registration's state is kept by Declare until the frames move past it.
 	RF::DeclaredClientOf<const RaysState> client;
 	// The sources the last frame that wanted rays found. Made before the client, whose key reads it.
@@ -856,11 +884,13 @@ void ORGSunRays::Setup()
 		}
 	}
 
-	// kMAIN's format is fixed for the session, so only a shader cache clear builds the programs again, on the programs lane.
-	// The revision that needs them starts once they are built.
+	// kMAIN's format is fixed for the session, so only a shader cache clear builds the programs again, on the programs lane, with
+	// the descriptions ResolveDefines resolved for it. The revision that needs them starts once they are built.
+	state->descs = std::make_shared<DescsSlot>();
+	state->descs->Set(ResolveDescs());
 	state->programs = RF::DeclareProgram("Effects11::Rays", RF::DependsOn(effects11.shaderCacheClears),
 		[](const RF::Inputs& a_in) { return ProgramKey{ MainFormat(), a_in.Get(globals::features::effects11.shaderCacheClears) }; },
-		[device = host->Device(), descs = ResolveDescs()](const ProgramKey& a_key) { return BuildPrograms(device, descs, a_key); });
+		[device = host->Device(), descs = state->descs](const ProgramKey& a_key) { return BuildPrograms(device, *descs->Get(), a_key); });
 	if (!state->programs)
 		Fatal("the programs could not be built");
 	state->fixed = fixed;
@@ -873,6 +903,12 @@ void ORGSunRays::Setup()
 		[self](const Shape& a_shape, FrameAnchors::ClientDesc& a_client) -> std::shared_ptr<const RaysState> { return self->MakeClient(a_shape, a_client); });
 	impl = std::move(state);
 	logger::info("[ORG] Effects11 rays run on the render graph; their textures, programs and client follow the frame revisions");
+}
+
+void ORGSunRays::ResolveDefines()
+{
+	if (impl)
+		impl->descs->Set(ResolveDescs());
 }
 
 bool ORGSunRays::PrepareFrame()

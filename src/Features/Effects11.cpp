@@ -565,7 +565,7 @@ void Effects11::Capture(Snapshot::Builder& a_builder)
 	a_builder.Set(block);
 }
 
-void Effects11::SetupResources()
+void Effects11::SetupPreset()
 {
 	// The active preset pack decides the preset; without one, or when it is gone, the default stays.
 	auto& presetManager = PresetManager::GetSingleton();
@@ -573,12 +573,15 @@ void Effects11::SetupResources()
 	if (const auto presetId = UnifiedPresetCatalog::GetSingleton().GetActiveEffects11PresetId(); !presetId.empty())
 		presetManager.SetActivePreset(presetId);
 	EffectManager::GetSingleton().Initialize();
-	ORGSunRays::Get().Setup();
-	// presetActive is settled before any feature's PostSetupResources: DCLF's engine-draw families queue their programs at
-	// DCLF's, and their defines read it (EFFECTS11). No shader has compiled against it yet, so boot skips the Reload and its
-	// wait on queued compiles.
+	// No shader has compiled against presetActive yet, so boot skips the Reload and its wait on queued compiles.
 	resourcesReady = true;
 	SyncPresetActive(false);
+}
+
+void Effects11::SetupResources()
+{
+	// After SetupPreset: the rays' programs resolve their defines here.
+	ORGSunRays::Get().Setup();
 }
 
 void Effects11::Reset()
@@ -632,7 +635,9 @@ void Effects11::ClearShaderCache()
 			*shader = nullptr;
 		}
 	}
-	// The rays' graph programs are a function of this count: the next revision builds them again off the render thread.
+	// The rays' graph programs are a function of this count: the next revision builds them again off the render thread, with the
+	// defines resolved here, after the reload changed them.
+	ORGSunRays::Get().ResolveDefines();
 	shaderCacheClears = shaderCacheClears.Get() + 1u;
 
 	auto& effectManager = EffectManager::GetSingleton();

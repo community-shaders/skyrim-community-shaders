@@ -495,6 +495,11 @@ void State::Setup()
 	// Adopt DXVK's Vulkan device for the render graph before features create
 	// resources; features fall back to their D3D11 paths when it stays inactive.
 	RenderGraphRuntime::Get().Initialize();
+	// Effects11's preset decides CS's common defines (Effects11::SetupPreset), which the programs set up from here on resolve.
+	if (auto& effects11 = globals::features::effects11; effects11.loaded) {
+		Vram::OwnerScope effects11Scope(effects11.GetVramOwner());
+		effects11.SetupPreset();
+	}
 	// The engine's targets move to ORG, then the engine subsystems that use them set up, before any feature reads them.
 	RenderGraph::Engine::Setup();
 

@@ -324,6 +324,12 @@ public:
 	 * else the adopted one (FrameBlock). The sky colour grade runs in the sky's update on the game thread.
 	 */
 	static const Block& GameSideBlock(std::source_location a_where = std::source_location::current());
+	/**
+	 * @brief State::Setup, before the render graph's engine setup and every feature's SetupResources: loads the active preset and
+	 * settles presetActive. CS's common defines read it (EFFECTS11, and Linear Lighting drops ENABLE_LL while a preset is
+	 * active), and programs that resolve their defines at setup keep them until a shader cache clear, so it is settled first.
+	 */
+	void SetupPreset();
 	virtual void SetupResources() override;
 	virtual void Reset() override;
 	virtual void ClearShaderCache() override;
