@@ -84,6 +84,10 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Guest stopped at frame 167 with "ISSimpleColor ... in a menu's 3D scene has no CS pass" when the startup data load
+    outlasted the intro movie: `Util::SetTemporal` reached the TAA flag through a global set at kDataLoaded, so the startup
+    loading screen's model drew with TAA on. It now reads the engine's ImageSpaceManager, and an explicit Render's native
+    step keys from the targets its caller bound. Decision TBD (`plans/guest-menu.md`).
 -   Tree clocks restarted, and trees drew their listing's wind for a frame, when the tree buffers grew: the clocks and
     wind carry across growth as fade states do. Engine-draw family rebuilds that fail after a shader cache clear keep the
     previous program and log once, instead of ending the session. The carry is unproven in game: the lab's tree table
@@ -227,6 +231,12 @@ Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 h
     ImageSpace programs one by one through `GetNow` at the graph's build ("Setup did not queue it"). That took 40 s in batch 16,
     and frame 167 of the loading screen had a kMAIN clear with no place in the schedule. Warm stores do not show it.
     **Next:** address with the shader precompile overhaul (queue the programs at Setup and compile them in parallel).
+-   **Menu scenes with TAA on are not ported.** CS keeps the engine's TAA flag off while menus draw, so this does not run.
+    With it on (forced by giving the startup loading screen TAA: `gm-bonly-aff2`), UI3DSceneManager::Render's mask fill
+    clears rt85 (`kTEMPORAL_AA_MASK`) with no place in the loading screen frame, and a loading model (scheme 4) runs the
+    world TAA form (the helper from kMAIN into the framebuffer, or inside the menu's end-of-frame effects), which MenuSteps
+    has no step for. `taa-ui.toml` does not exercise the UI form for the same reason. **Next:** only if a mode wants TAA in
+    menus (`plans/guest-menu.md`).
 -   **Intermittent crash in DCLF's material capture during a load (guest).** `guest+resize` on build `2fcb06441` crashed at the
     loading screen (2026-11-19 12:12, `crash-2026-11-19-12-12-42.log`): the render thread executed `0x1ffff`, with
     `MaterialPort.cpp:68` (`Capture(*a_material, ...)`) under `SceneCapture.cpp:707` on the scanned stack. Two reruns passed. A
