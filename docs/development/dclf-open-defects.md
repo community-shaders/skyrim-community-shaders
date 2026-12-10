@@ -84,6 +84,8 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   AE 1.7.104 stopped at the first load: the blood flare point's Address Library id (AE 106384) is not in 1.7.104's
+    library, and CommonLib failed the lookup. 1.7.104's id 527758 is given: decision TBD, `plans/ae17-start.md`.
 -   Native first person drew the arms and weapon from the world camera's eye, not the first-person eye (DrawWorld's
     first-person node position), which is about 17 units ahead of it while the player runs: the arms sat farther away,
     smaller and upright. The eye is now the drawn camera plus the game half's offset: decision 487, `plans/fp-arms.md`.
