@@ -138,6 +138,14 @@ namespace CameraLatency::InputTap
 		return Get().installed.load(std::memory_order_acquire);
 	}
 
+	std::vector<LookHooks::OwnHook> OwnHooks()
+	{
+		if (!Installed())
+			return {};
+		const auto site = REL::RelocationID(67491, 68802).address() + REL::Relocate(0x5F, 0x74);
+		return { { "BSWin32MouseDevice::Poll's device read (call)", site, false, MouseRead::func.address(), 0 } };
+	}
+
 	TapCounts Consumed()
 	{
 		const auto game = Get().published.Load();

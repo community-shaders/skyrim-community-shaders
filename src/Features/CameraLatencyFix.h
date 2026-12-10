@@ -9,8 +9,9 @@
 * Two parts, each with its own toggle:
 * - Early poll (every mode): the engine polls input late in an update, so the next update reads it and its camera shows it one update
 *   later still. The poll moves to the start of the player's update, which saves one update (CameraLatencyFix/UpdateChain.h).
-* - Late look (native only): each render turns the snapshot's camera by the look input the game has not shown yet, with the game's
-*   own gains and limits (CameraLatencyFix/LateLook.h). The game consumes the same input, so the next snapshot lands where the view is.
+* - Late look (native only): CS applies look input to the camera itself at the early poll, and each render turns the snapshot's camera
+*   to CS's angles plus the look input read since (CameraLatencyFix/LateLook.h). Third person's yaw can be unlocked from the
+*   character's heading (a setting, and always with True Directional Movement, whose camera CS replaces).
 *
 * Native mode reads the mouse and gamepad on the input thread (Input/InputThread.h). Its mouse source is a setting: Raw Input (default)
 * or the game's DirectInput mouse read by the thread at 1 kHz.
@@ -32,7 +33,7 @@ struct CameraLatencyFix : Feature
 		return { T("feature.camera_latency_fix.description", "Shows mouse and gamepad look sooner. Reads input earlier in each game update and, with the native renderer, turns each rendered frame by the look input the game has not shown yet."),
 			{ T("feature.camera_latency_fix.key_feature_1", "Early input poll: one game update less look latency in every mode"),
 				T("feature.camera_latency_fix.key_feature_2", "Late look: the view follows the mouse at the render rate (native renderer)"),
-				T("feature.camera_latency_fix.key_feature_3", "Turns itself off when another mod reshapes look input") } };
+				T("feature.camera_latency_fix.key_feature_3", "Third-person camera turning free of the character, for True Directional Movement") } };
 	}
 
 	virtual bool IsCore() const override { return true; }
@@ -50,10 +51,9 @@ struct CameraLatencyFix : Feature
 
 	struct Settings
 	{
-		CS::Setting<bool> EarlyPoll = true;               // poll input at the start of the player's update
-		CS::Setting<bool> LateLook = true;                // native: turn each render by the unconsumed look input
-		CS::Setting<bool> AutoDisable = true;             // the residual monitor may turn late look off
-		CS::Setting<float> MaxCorrectionDegrees = 30.0f;  // the most late look turns the view, for yaw and pitch each
-		CS::Setting<bool> RawInput = true;                // native: the input thread reads the mouse with Raw Input; off, with DirectInput at 1 kHz
+		CS::Setting<bool> EarlyPoll = true;              // poll input at the start of the player's update
+		CS::Setting<bool> LateLook = true;               // native: CS applies look input and turns each render by the input read since
+		CS::Setting<bool> UnlockThirdPersonYaw = false;  // native, late look: third person's yaw input turns the camera alone (on with TDM)
+		CS::Setting<bool> RawInput = true;               // native: the input thread reads the mouse with Raw Input; off, with DirectInput at 1 kHz
 	} settings;
 };

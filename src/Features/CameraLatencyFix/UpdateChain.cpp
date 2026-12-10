@@ -1,10 +1,12 @@
 #include "Features/CameraLatencyFix/UpdateChain.h"
 
 #include "Features/CameraLatencyFix.h"
+#include "Features/CameraLatencyFix/LateLook.h"
 #include "Globals.h"
 #include "Simulation/Lane.h"
 
 #include <atomic>
+#include <cstring>
 
 namespace CameraLatency::UpdateChain
 {
@@ -15,16 +17,9 @@ namespace CameraLatency::UpdateChain
 			// The early poll ran in this update and the job has not run since. Set on the main thread, cleared by the job (serving
 			// thread) in the same update: Main::Update joins the frame jobs before the next one.
 			std::atomic<bool> polledEarly{ false };
-			// Main thread.
-			InputTap::TapCounts throughThis{}, throughPrevious{};
-			// Through the poll of the last update that was not a simulation lane main-only pass, and whether this one is.
-			InputTap::TapCounts throughLanePass{};
-			bool mainOnly = false;
-			std::uint64_t playerUpdates = 0, seenUpdates = 0;
-			bool ranBefore = false;
-			// The movement agent's gain (job threads write, the capture reads).
-			std::atomic<float> rotationScale{ 0.0f };
-			std::atomic<std::uint64_t> earlyPolls{ 0 }, jobSkips{ 0 }, jobPolls{ 0 };
+			std::atomic<std::uint64_t> earlyPolls{ 0 }, jobSkips{ 0 }, jobPolls{ 0 }, playerUpdates{ 0 };
+			// The Poll controls job's tail jump target before CS's branch replaced it: the game's PollInputDevices, or a hook CS drops.
+			std::uintptr_t jobOriginalTarget = 0;
 		};
 
 		State& Get()
@@ -72,68 +67,47 @@ namespace CameraLatency::UpdateChain
 			static void thunk(RE::PlayerCharacter* a_player, float a_delta)
 			{
 				auto& state = Get();
-				const bool tap = InputTap::Installed();
-				state.throughPrevious = state.throughThis;
-				if (!state.mainOnly)
-					state.throughLanePass = state.throughThis;
-				state.mainOnly = Simulation::Lane::MainOnlyPass();
-				if (tap)
-					state.throughThis = InputTap::Consumed();
-				// The simulation lane's main-only pass runs no Poll controls job: the input is polled here, whatever the setting, and the
-				// job's skip is left alone.
+				const auto& settings = globals::features::cameraLatencyFix.settings;
+				// The job's frame delta (SE 523661, AE 410200), as the job passes it.
 				static REL::Relocation<float*> pollDelta{ REL::RelocationID(523661, 410200) };
+				// The simulation lane's main-only pass runs no Poll controls job: the input is polled here, whatever the settings, and the
+				// job's skip is left alone. Otherwise one early poll an update, and only in an update whose frame jobs run (they would poll
+				// again otherwise). CS's look application needs it: the job's poll would hand the game a look vector after Apply.
+				const bool early = settings.EarlyPoll.Adopted() || (settings.LateLook.Adopted() && InputTap::Installed());
 				if (Simulation::Lane::MainPollsInput()) {
 					if (auto* manager = RE::BSInputDeviceManager::GetSingleton()) {
 						PollInputDevices(manager, *pollDelta);
 						state.earlyPolls.fetch_add(1, std::memory_order_relaxed);
-						if (tap)
-							state.throughThis = InputTap::Consumed();
 					}
-				}
-				// One early poll an update, and only in an update whose frame jobs run (they would poll again otherwise).
-				else if (globals::features::cameraLatencyFix.settings.EarlyPoll.Adopted() && FrameJobsRun() && !state.polledEarly.load(std::memory_order_acquire)) {
-					// The job's frame delta (SE 523661, AE 410200), as the job passes it.
+				} else if (early && FrameJobsRun() && !state.polledEarly.load(std::memory_order_acquire)) {
 					if (auto* manager = RE::BSInputDeviceManager::GetSingleton()) {
 						state.polledEarly.store(true, std::memory_order_release);
 						PollInputDevices(manager, *pollDelta);
 						state.earlyPolls.fetch_add(1, std::memory_order_relaxed);
-						if (tap)
-							state.throughThis = InputTap::Consumed();
 					}
 				}
-				++state.playerUpdates;
+				LateLook::Apply();
+				state.playerUpdates.fetch_add(1, std::memory_order_relaxed);
 				func(a_player, a_delta);
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		// MovementHandlerAgentPlayerControls (VTABLE [1] slot 2): turns the look vector's x into the heading speed at a_data[1] + 0x18.
-		struct MovementAgent
-		{
-			static void thunk(void* a_agent, std::uintptr_t* a_data)
-			{
-				const auto* controls = RE::PlayerControls::GetSingleton();
-				const float look = controls ? controls->data.lookInputVec.x : 0.0f;
-				func(a_agent, a_data);
-				const float speed = *reinterpret_cast<const float*>(a_data[1] + 0x18);
-				if (std::abs(look) > 1e-4f && speed != 0.0f)
-					Get().rotationScale.store(speed / look, std::memory_order_relaxed);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 	}
 
-	void Install(bool a_native)
+	void Install()
 	{
 		const auto jump = REL::RelocationID(35575, 36578).address() + 0x23;
 		if (*reinterpret_cast<const std::uint8_t*>(jump) != 0xE9)
 			SKSE::stl::report_and_fail("Camera Latency Fix: the Poll controls job has no tail jump to the input poll (another mod patched it)");
+		{
+			std::int32_t relative = 0;
+			std::memcpy(&relative, reinterpret_cast<const void*>(jump + 1), sizeof(relative));
+			Get().jobOriginalTarget = jump + 5 + relative;
+		}
 		SKSE::GetTrampoline().write_branch<5>(jump, PollControlsJob::thunk);
 		stl::write_vfunc<0xAD, PlayerUpdate>(RE::VTABLE_PlayerCharacter[0]);
-		if (a_native)
-			stl::write_vfunc<0x2, MovementAgent>(RE::VTABLE_MovementHandlerAgentPlayerControls[1]);
 		g_installed.store(true, std::memory_order_release);
-		logger::info("[CameraLatencyFix] early poll: hooked PlayerCharacter::Update and the Poll controls job{}", a_native ? "; the movement agent for late look" : "");
+		logger::info("[CameraLatencyFix] early poll: hooked PlayerCharacter::Update and the Poll controls job");
 	}
 
 	bool Installed()
@@ -141,24 +115,29 @@ namespace CameraLatency::UpdateChain
 		return g_installed.load(std::memory_order_acquire);
 	}
 
-	LookLatch Take()
-	{
-		auto& state = Get();
-		const bool ran = state.playerUpdates != state.seenUpdates;
-		state.seenUpdates = state.playerUpdates;
-		LookLatch latch;
-		latch.heading = state.throughPrevious;
-		latch.headingThird = state.throughLanePass;
-		latch.free = state.throughThis;
-		latch.rotationScale = state.rotationScale.load(std::memory_order_relaxed);
-		latch.valid = ran && state.ranBefore;
-		state.ranBefore = ran;
-		return latch;
-	}
-
 	ChainStats GetStats()
 	{
 		const auto& state = Get();
-		return { state.earlyPolls.load(std::memory_order_relaxed), state.jobSkips.load(std::memory_order_relaxed), state.jobPolls.load(std::memory_order_relaxed) };
+		ChainStats stats;
+		stats.earlyPolls = state.earlyPolls.load(std::memory_order_relaxed);
+		stats.jobSkips = state.jobSkips.load(std::memory_order_relaxed);
+		stats.jobPolls = state.jobPolls.load(std::memory_order_relaxed);
+		stats.playerUpdates = state.playerUpdates.load(std::memory_order_relaxed);
+		return stats;
+	}
+
+	std::vector<LookHooks::OwnHook> OwnHooks()
+	{
+		std::vector<LookHooks::OwnHook> hooks;
+		if (!Installed())
+			return hooks;
+		const auto poll = REL::Relocation<std::uintptr_t>{ REL::RelocationID(67315, 68617) }.address();
+		const auto jobOriginal = Get().jobOriginalTarget;
+		// The job's thunk calls PollInputDevices itself: a hook another plugin put on the tail jump before CS does not run.
+		hooks.push_back({ "Poll controls job's tail jump to PollInputDevices", REL::RelocationID(35575, 36578).address() + 0x23, false, poll,
+			jobOriginal != poll ? jobOriginal : 0 });
+		const auto vtable = REL::Relocation<std::uintptr_t>{ RE::VTABLE_PlayerCharacter[0] }.address();
+		hooks.push_back({ "PlayerCharacter::Update (vtable slot 0xAD)", vtable + 0xAD * sizeof(std::uintptr_t), true, PlayerUpdate::func.address(), 0 });
+		return hooks;
 	}
 }

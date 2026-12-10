@@ -30,6 +30,9 @@
 
 #include "DxvkLoader.h"
 #include "Feature.h"
+#include "Features/CameraLatencyFix.h"
+#include "Features/CameraLatencyFix/InputTap.h"
+#include "Features/CameraLatencyFix/LateLook.h"
 #include "Features/ScreenshotFeature.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
@@ -110,6 +113,37 @@ namespace DCLF::Capture
 		{
 			const bool written = Util::FileHelpers::WriteFileAtomically(a_path, a_text, "DCLF capture");
 			a_session.Note(std::string(a_section), written ? "ok" : "failed: could not write the file");
+		}
+
+		/** @brief Whether late look runs this session (native, Camera Latency Fix loaded): its sections are written. */
+		bool LateLookRuns() { return globals::features::cameraLatencyFix.loaded && CameraLatency::InputTap::Installed(); }
+
+		/**
+		 * @brief late-look.txt under a_label: late look's settings, counters and last look state; at the end also the hook scan, the
+		 * renders', look applications' and snapshots' rows over the window (late-look/), and its counters in capture.log. Render thread.
+		 */
+		void WriteLateLook(Session& a_session, std::string_view a_label, bool a_end)
+		{
+			const auto name = fmt::format("{}/late-look.txt", a_label);
+			if (!LateLookRuns()) {
+				a_session.Note(name, "skipped: late look is not installed (Camera Latency Fix off, or not the native renderer)");
+				return;
+			}
+			if (!a_end) {
+				CameraLatency::LateLook::BeginTrace();
+				WriteText(a_session, a_session.dir / a_label / "late-look.txt", CameraLatency::LateLook::Report(false), name);
+				return;
+			}
+			CameraLatency::LateLook::LogStatsNow();
+			const auto trace = CameraLatency::LateLook::EndTrace();
+			WriteText(a_session, a_session.dir / a_label / "late-look.txt", CameraLatency::LateLook::Report(true), name);
+			const auto note = [](std::uint64_t a_dropped) { return a_dropped ? fmt::format("ok, {} rows past capacity left out", a_dropped) : std::string("ok"); };
+			const bool renders = Util::FileHelpers::WriteFileAtomically(a_session.dir / "late-look" / "renders.csv", trace.renders, "DCLF capture");
+			a_session.Note("late-look/renders.csv", renders ? note(trace.rendersDropped) : "failed: could not write the file");
+			const bool applies = Util::FileHelpers::WriteFileAtomically(a_session.dir / "late-look" / "applies.csv", trace.applies, "DCLF capture");
+			a_session.Note("late-look/applies.csv", applies ? note(trace.appliesDropped) : "failed: could not write the file");
+			const bool updates = Util::FileHelpers::WriteFileAtomically(a_session.dir / "late-look" / "updates.csv", trace.updates, "DCLF capture");
+			a_session.Note("late-look/updates.csv", updates ? note(trace.updatesDropped) : "failed: could not write the file");
 		}
 
 		/** @brief Writes vram.json under the waiting label. a_stale: DXVK's snapshot did not come in time, so its rows are older. Render thread. */
@@ -358,6 +392,7 @@ namespace DCLF::Capture
 			Reports::Flush();
 			Diagnostics::TelemetryPhase("capture", s.dir / "telemetry");
 			WriteRenderSnapshot(s, "start");
+			WriteLateLook(s, "start", false);
 			WalkAddressSpace(a_session, "start");
 			AskLane(a_session, "start");
 			globals::features::screenshotFeature.RequestCapture(s.dir / "screenshot.png");
@@ -405,7 +440,7 @@ namespace DCLF::Capture
 			}
 			s->dir = *logDir / ("DCLF-Capture-" + Stamp(s->startWall));
 			std::error_code error;
-			for (const auto* sub : { "start", "end", "telemetry", "logs", "shadows" })
+			for (const auto* sub : { "start", "end", "telemetry", "logs", "shadows", "late-look" })
 				std::filesystem::create_directories(s->dir / sub, error);
 			if (error) {
 				std::lock_guard lock(statusMutex);
@@ -534,6 +569,7 @@ namespace DCLF::Capture
 				s.frames.size() + s.framesDropped);
 			Reports::Flush();
 			WriteRenderSnapshot(s, "end");
+			WriteLateLook(s, "end", true);
 			WalkAddressSpace(a_session, "end");
 			WriteDriverFiles(s, s.dir / "end");
 			AskLane(a_session, "end");
@@ -683,6 +719,7 @@ namespace DCLF::Capture
 			Features::ShadowMask::EndSunTrace();
 		Features::Portals::CaptureDump::Cancel();
 		Features::Portals::History::Cancel();
+		(void)CameraLatency::LateLook::EndTrace();
 		DetachTee(*session);
 		std::error_code error;
 		std::filesystem::remove_all(session->dir, error);

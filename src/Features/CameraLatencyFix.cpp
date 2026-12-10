@@ -17,16 +17,14 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	CameraLatencyFix::Settings,
 	EarlyPoll,
 	LateLook,
-	AutoDisable,
-	MaxCorrectionDegrees,
+	UnlockThirdPersonYaw,
 	RawInput)
 
 CameraLatencyFix::CameraLatencyFix()
 {
 	settings.EarlyPoll.Bind(CS::SettingRegistry::Declare("CameraLatencyFix.EarlyPoll"));
 	settings.LateLook.Bind(CS::SettingRegistry::Declare("CameraLatencyFix.LateLook"));
-	settings.AutoDisable.Bind(CS::SettingRegistry::Declare("CameraLatencyFix.AutoDisable"));
-	settings.MaxCorrectionDegrees.Bind(CS::SettingRegistry::Declare("CameraLatencyFix.MaxCorrectionDegrees"));
+	settings.UnlockThirdPersonYaw.Bind(CS::SettingRegistry::Declare("CameraLatencyFix.UnlockThirdPersonYaw"));
 	settings.RawInput.Bind(CS::SettingRegistry::Declare("CameraLatencyFix.RawInput"));
 }
 
@@ -36,7 +34,7 @@ void CameraLatencyFix::DrawSettings()
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("early_poll_tooltip"),
 							  "Reads mouse, keyboard and gamepad at the start of each game update instead of near its end, so the update that follows "
-							  "a move already uses it. Saves one game update of look and control latency in every renderer."));
+							  "a move already uses it. Saves one game update of look and control latency in every renderer. Always on while Late Look is on."));
 	}
 
 	const bool native = RenderGraph::Engine::Native::Requested();
@@ -46,23 +44,22 @@ void CameraLatencyFix::DrawSettings()
 	}
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("late_look_tooltip"),
-							  "Native renderer only. Each rendered frame turns the view by the look input the game has not shown yet, with the game's own "
-							  "sensitivity and limits, so the view follows the mouse at the render rate. The game applies the same input at its next update."));
+							  "Native renderer only. Community Shaders turns the camera by your mouse and gamepad itself, with the game's sensitivity "
+							  "settings, and each rendered frame turns the view by the input read since the last game update, so the view follows the "
+							  "mouse at the render rate. Camera mods that change how look input turns the camera have no effect while this is on."));
 	}
 	{
-		auto _ = Util::DisableGuard(!native || !settings.LateLook);
-		Util::Checkbox(T(TKEY("auto_disable"), "Turn Off When Look Input Is Reshaped"), settings.AutoDisable);
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("%s", T(TKEY("auto_disable_tooltip"),
-								  "Late look compares where each game update's camera lands with where it predicted. When another mod changes what look "
-								  "input does (smoothing, sensitivity curves), the two keep differing and late look turns itself off."));
-		}
-		Util::SliderFloat(T(TKEY("max_correction"), "Largest Correction"), settings.MaxCorrectionDegrees, 1.0f, 30.0f, "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("%s", T(TKEY("max_correction_tooltip"),
-								  "The most late look turns the view ahead of the game, for yaw and pitch each. Culling, portals and shadows follow the view "
-								  "actually drawn, so this costs nothing extra."));
-		}
+		const bool tdm = CameraLatency::LateLook::TrueDirectionalMovementLoaded();
+		auto _ = Util::DisableGuard(!native || !settings.LateLook || tdm);
+		bool unlock = settings.UnlockThirdPersonYaw || tdm;
+		if (ImGui::Checkbox(T(TKEY("unlock_third_person_yaw"), "Free Third-Person Camera"), &unlock) && !tdm)
+			settings.UnlockThirdPersonYaw = unlock;
+	}
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("unlock_third_person_yaw_tooltip"),
+							  "With Late Look, in third person: turning the mouse turns the camera around the character instead of turning the "
+							  "character, as the game does while you stand with your weapon sheathed. Always on while True Directional Movement "
+							  "is installed, which turns the character toward where it moves."));
 	}
 	{
 		auto _ = Util::DisableGuard(!native);
@@ -106,19 +103,16 @@ void CameraLatencyFix::DrawDebugSection()
 	const auto tap = CameraLatency::InputTap::GetStats();
 	ImGui::Text(T(TKEY("debug_tap"), "Mouse reads: game %llu, render %llu; polls with a gamepad gain: %llu"), tap.gameReads, tap.renderReads, tap.padPolls);
 	const auto look = CameraLatency::LateLook::GetStats();
+	ImGui::Text(T(TKEY("debug_applied"), "Game updates turned by Community Shaders: %llu, left to the game: %llu"), look.applied, look.leftToGame);
 	ImGui::Text(T(TKEY("debug_corrected"), "Renders: %llu, corrected: %llu, reset at cuts: %llu"), look.renders, look.corrected, look.historyResets);
 	ImGui::Text(T(TKEY("debug_correction"), "Correction: mean %.2f deg, max %.2f deg"), look.meanCorrectionDeg, look.maxCorrectionDeg);
-	ImGui::Text(T(TKEY("debug_residual"), "Residual: mean %.3f deg, max %.3f deg over %llu updates, last window %.0f%%"), look.meanResidualDeg, look.maxResidualDeg,
-		look.residualUpdates, look.windowRatio * 100.0);
+	ImGui::Text(T(TKEY("debug_lag"), "Game camera behind: mean %.2f deg, max %.2f deg"), look.meanLagDeg, look.maxLagDeg);
 	const auto& locked = look.locked;
-	ImGui::Text(T(TKEY("debug_locked"), "Not corrected: off %llu, not world %llu, menu %llu, latch %llu, camera %llu, input %llu"), locked[1], locked[2], locked[3],
-		locked[4], locked[5], locked[6]);
-	ImGui::Text(T(TKEY("debug_pitch_gain"), "Learned pitch: %.6f rad a count"), look.pitchPerCount);
-	if (look.autoDisabled) {
-		ImGui::TextWrapped("%s", T(TKEY("debug_auto_disabled"), "Late look turned itself off: the game's camera kept differing from the prediction."));
-		if (Util::Button(T(TKEY("debug_clear_auto_disable"), "Turn Late Look Back On")))
-			CameraLatency::LateLook::ClearAutoDisable();
-	}
+	ImGui::Text(T(TKEY("debug_locked"), "Not corrected: off %llu, not world %llu, menu %llu, camera %llu, input %llu"), locked[1], locked[2], locked[3],
+		locked[4], locked[5]);
+	ImGui::Text(T(TKEY("debug_yaw_unlocked"), "Third-person yaw unlocked: %s (True Directional Movement: %s)"),
+		CameraLatency::LateLook::YawUnlocked() ? T(TKEY("debug_yes"), "yes") : T(TKEY("debug_no"), "no"),
+		CameraLatency::LateLook::TrueDirectionalMovementLoaded() ? T(TKEY("debug_tdm_loaded"), "loaded") : T(TKEY("debug_tdm_not_loaded"), "not loaded"));
 }
 
 void CameraLatencyFix::PostPostLoad()
@@ -130,7 +124,7 @@ void CameraLatencyFix::PostPostLoad()
 		return;
 	}
 	const bool native = RenderGraph::Engine::Native::Requested();
-	CameraLatency::UpdateChain::Install(native);
+	CameraLatency::UpdateChain::Install();
 	if (native) {
 		CameraLatency::InputTap::Install();
 		CameraLatency::LateLook::Install();
@@ -145,7 +139,6 @@ void CameraLatencyFix::SaveSettings(json& o_json)
 void CameraLatencyFix::LoadSettings(json& o_json)
 {
 	settings = o_json;
-	settings.MaxCorrectionDegrees = std::clamp(settings.MaxCorrectionDegrees.Get(), 1.0f, 30.0f);
 }
 
 void CameraLatencyFix::RestoreDefaultSettings()

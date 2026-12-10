@@ -1,14 +1,15 @@
 #include "Features/CameraLatencyFix/LateLook.h"
 
 #include "Features/CameraLatencyFix.h"
+#include "Features/CameraLatencyFix/LookHooks.h"
 #include "Features/CameraLatencyFix/UpdateChain.h"
 #include "Features/DrawcallLimitFix/Core/Render/Shadow/ShadowCameras.h"
 #include "Globals.h"
+#include "Input/InputThread.h"
 #include "Menu.h"
 #include "RenderGraph/Engine/Native/Native.h"
 #include "Snapshot/EngineReads.h"
 #include "Snapshot/FrameCamera.h"
-#include "Snapshot/PresentationClock.h"
 #include "Snapshot/Publication.h"
 #include "Utils/ThreadSide.h"
 
@@ -23,40 +24,39 @@ namespace CameraLatency::LateLook
 {
 	namespace
 	{
-		constexpr float kDegrees = 180.0f / std::numbers::pi_v<float>;
-		// The elevation the correction never passes: the game's own limits are found from the snapshots (pitchUpBlocked).
-		constexpr float kMaxElevation = 1.53f;
-		// Residual monitor: a window of updates with look input, and the share of the predicted turn that may be missing or extra.
-		constexpr std::uint32_t kWindowUpdates = 60;
-		constexpr double kAutoDisableRatio = 0.5;
-		constexpr float kMovedRadians = 0.1f / kDegrees;
+		constexpr float kPi = std::numbers::pi_v<float>;
+		constexpr float kDegrees = 180.0f / kPi;
+		// The elevation a render turns the camera to at most: just inside the game's ±90 degrees (Actor::SetLooking), where the
+		// camera keeps a right axis to turn about.
+		constexpr float kMaxElevation = 1.56f;
+		// The heading's speed for a look vector of 1, radians a second: the player's movement type turns at 180 degrees a second, and
+		// the movement agent integrates the look vector's x (counts * sensitivity * x scale over the poll's delta) over the update.
+		constexpr float kHeadingSpeed = kPi;
+		// PlayerCamera::ApplyPitchInput: the pitch moves by 0.1 of the look vector's y, scaled down by the world FOV below 80 degrees.
+		constexpr float kPitchGain = 0.1f;
+		constexpr float kPitchFullFov = 80.0f;
 
 		float Wrap(float a_angle)
 		{
-			return std::remainder(a_angle, 2.0f * std::numbers::pi_v<float>);
+			return std::remainder(a_angle, 2.0f * kPi);
 		}
 
-		/** @brief The game half's state between captures. Game thread. */
+		std::atomic<bool> g_trueDirectionalMovement{ false };
+
+		/** @brief The game half's state between Applies and captures. Game thread. */
 		struct GameSide
 		{
-			bool havePrevious = false;
-			LookLock previousLock = LookLock::Off;
-			bool previousThird = false, previousFree = false;
-			double previousY = 0.0;
-			float previousElevation = 0.0f;
-			// Elevation a count of y, learned from the snapshots: [0] the heading path, [1] free rotation. 0 until known.
-			std::array<float, 2> pitchGain{};
-			bool upBlocked = false, downBlocked = false;
-			// Counts of y and the elevation they moved, summed over captures with y input until a whole count is in.
-			double pendingCounts = 0.0;
-			float pendingMoved = 0.0f;
-			// The game-driven turn's run (LookCamera::gameTurn): the last capture's values while it followed look input.
+			InputTap::TapCounts applied{};  // the tap's consumed counts at the last Apply: those are turned or left to the game
+			bool lastApplyTurned = false;   // the last Apply turned the camera (else it left look input to the game)
+			// The turn Apply made since the last capture (radians): the capture's split leaves it out of the game-driven turn.
+			double appliedYaw = 0.0, appliedElevation = 0.0;
+			// The game-driven turn's run (LookCamera::gameTurn): the last capture's values while the camera followed look input.
 			bool turnKnown = false;
-			bool turnThird = false, turnFree = false;
-			float yaw = 0.0f, elevation = 0.0f, yawPerCount = 0.0f;
-			InputTap::TapCounts counts{};
+			bool turnThird = false, turnFree = false, turnMounted = false;
+			float yaw = 0.0f, elevation = 0.0f;
 			std::uint64_t turnId = 0, turnRun = 0, nextRun = 1;
 			std::array<double, 2> gameTurn{};
+			std::atomic<std::uint64_t> applies{ 0 }, leftToGame{ 0 };
 		};
 
 		GameSide& Game()
@@ -87,7 +87,7 @@ namespace CameraLatency::LateLook
 			return { ui->menuStack.size(), stack.size(), stack.empty() ? 0u : static_cast<std::uint32_t>(stack.back()), true };
 		}
 
-		// The owners at the last poll whose mouse counts the game applied to look. Game poll.
+		// The owners at the last poll whose mouse counts the game took as look. Game poll.
 		InputOwners g_cameraOwners{};
 
 		/** @brief Whether CS's UI takes the game's input now: the poll hook gives the game no events then. Any thread. */
@@ -97,22 +97,19 @@ namespace CameraLatency::LateLook
 			return menu && menu->SwallowsGameInput() && !menu->PreviewFliesPublished();
 		}
 
-		/** @brief The render side's state and counters. Render owner, except the atomics. */
+		/** @brief The render side's state and counters. Render owner, except under the lock. */
 		struct RenderSide
 		{
-			std::uint64_t lastId = 0;
-			LookCamera last{};
-			bool haveLast = false;
-			bool wasOff = false;
-			std::uint32_t windowUpdates = 0;
-			double windowResidual = 0.0, windowMoved = 0.0;
 			std::chrono::steady_clock::time_point logged{};
 			std::uint64_t loggedCorrected = 0;
-			std::atomic<bool> autoDisabled{ false }, clearRequested{ false };
 			// Counters: written by the render owner, read by the Debug section under the lock.
 			std::mutex statsMutex;
 			LateLookStats stats;
-			double correctionSum = 0.0, residualSum = 0.0;
+			double correctionSum = 0.0, lagSum = 0.0;
+			// The last new snapshot's block, for the report and the trace. Under the lock.
+			LookCamera seen{};
+			std::uint64_t seenId = 0;
+			bool haveSeen = false;
 		};
 
 		RenderSide& Render()
@@ -121,12 +118,195 @@ namespace CameraLatency::LateLook
 			return render;
 		}
 
+		/** @brief The game half's values the report reads: the gains of the last Apply that turned the camera. */
+		struct GameDiagnosticsState
+		{
+			std::mutex mutex;
+			LookGains gains;
+			bool haveGains = false;
+		};
+
+		GameDiagnosticsState& GameDiagnostics()
+		{
+			static GameDiagnosticsState state;
+			return state;
+		}
+
+		/** @brief How a render left Correct. */
+		enum class Outcome : std::uint8_t
+		{
+			Corrected,
+			NoBlock,       // the snapshot carries no look block
+			Locked,        // the block's lock, or the frame's own menu state
+			NoView,        // no main camera to turn
+			HistoryReset,  // a camera cut: the history starts again
+			NoInput,       // the snapshot camera stands at CS's angles and no input came since
+			Degenerate,    // the camera rotation has no right axis
+		};
+
+		constexpr std::string_view OutcomeName(Outcome a_outcome)
+		{
+			switch (a_outcome) {
+			case Outcome::Corrected:
+				return "corrected";
+			case Outcome::NoBlock:
+				return "no block";
+			case Outcome::Locked:
+				return "locked";
+			case Outcome::NoView:
+				return "no view";
+			case Outcome::HistoryReset:
+				return "history reset";
+			case Outcome::NoInput:
+				return "no input";
+			case Outcome::Degenerate:
+				return "degenerate";
+			}
+			return "?";
+		}
+
+		constexpr std::string_view LockName(LookLock a_lock)
+		{
+			switch (a_lock) {
+			case LookLock::None:
+				return "none";
+			case LookLock::Off:
+				return "off";
+			case LookLock::NotWorld:
+				return "not world";
+			case LookLock::Menu:
+				return "menu";
+			case LookLock::Camera:
+				return "camera";
+			case LookLock::Input:
+				return "input";
+			case LookLock::Count:
+				break;
+			}
+			return "?";
+		}
+
+		/** @brief RE::CameraState's name, as LookCamera::cameraState holds it (flat runtimes' numbering). */
+		std::string CameraStateName(std::uint8_t a_state)
+		{
+			static constexpr std::string_view kNames[] = { "first-person", "auto-vanity", "vats", "free", "iron-sights", "furniture", "transition", "tween",
+				"animated", "third-person", "mount", "bleedout", "dragon" };
+			if (a_state == kNoCameraState)
+				return "none";
+			return a_state < std::size(kNames) ? std::string(kNames[a_state]) : fmt::format("state {}", a_state);
+		}
+
+		/** @brief LockWhy bits as names joined by '|', or "-" without any. */
+		std::string WhyNames(std::uint16_t a_why)
+		{
+			static constexpr std::pair<std::uint16_t, std::string_view> kNames[] = { { kWhyNotWorldFrame, "not-world-frame" }, { kWhyPaused, "paused" },
+				{ kWhyNoView, "no-view" }, { kWhyMenuOwnsLook, "menu-owns-look" }, { kWhyUiTakesInput, "cs-ui-takes-input" },
+				{ kWhyConsoleOrDialogue, "console-or-dialogue" }, { kWhyNotApplied, "not-applied" }, { kWhyNoCamera, "no-camera" },
+				{ kWhyCameraState, "camera-state" }, { kWhyKillMove, "kill-move" }, { kWhyAnimCam, "anim-cam" }, { kWhyNoControls, "no-controls" },
+				{ kWhyInputBlocked, "input-blocked" }, { kWhyLookingDisabled, "looking-disabled" } };
+			std::string text;
+			for (const auto& [bit, name] : kNames)
+				if (a_why & bit)
+					text += (text.empty() ? "" : "|") + std::string(name);
+			return text.empty() ? "-" : text;
+		}
+
+		/** @brief One render's row: what Correct read and did. */
+		struct RenderRow
+		{
+			double ms = 0.0;
+			std::uint64_t snapshot = 0;
+			bool historyBreak = false;
+			Outcome outcome = Outcome::NoBlock;
+			LookLock lock = LookLock::Off, lockNow = LookLock::Off;
+			std::uint16_t why = 0;
+			std::uint8_t cameraState = kNoCameraState;
+			bool third = false, free = false, mounted = false, menuOwns = false;
+			InputTap::TapCounts consumed{}, totals{};
+			float yawPerCount = 0.0f, pitchPerCount = 0.0f;
+			float lagYaw = 0.0f, lagElevation = 0.0f;  // radians the snapshot camera stood from CS's angles
+			float yaw = 0.0f, elevation = 0.0f;        // radians turned
+			bool pitchAtLimit = false;
+		};
+
+		/** @brief One Apply's row: what it turned, or why it left look input to the game. */
+		struct ApplyRow
+		{
+			double ms = 0.0;
+			bool turned = false;
+			std::uint16_t why = 0;
+			std::uint8_t cameraState = kNoCameraState;
+			bool third = false, free = false, unlocked = false, mounted = false;
+			InputTap::TapCounts counts{};
+			float yawAsked = 0.0f, elevationAsked = 0.0f;  // radians: the counts times the gains
+			float yaw = 0.0f, elevation = 0.0f;            // radians the camera's angles moved (the pitch limit can hold it)
+			float yawAfter = 0.0f, elevationAfter = 0.0f;
+		};
+
+		/** @brief One new snapshot's row: its look block. */
+		struct UpdateRow
+		{
+			double ms = 0.0;
+			std::uint64_t snapshot = 0;
+			bool historyBreak = false;
+			LookCamera block{};
+		};
+
+		// A capture's rows: ten seconds at a few hundred renders a second fits.
+		constexpr std::size_t kMaxTraceRows = std::size_t(1) << 16;
+
+		struct TraceState
+		{
+			std::atomic<bool> on{ false };
+			std::mutex mutex;
+			std::int64_t start = 0;
+			std::vector<RenderRow> renders;
+			std::vector<ApplyRow> applies;
+			std::vector<UpdateRow> updates;
+			std::uint64_t rendersDropped = 0, appliesDropped = 0, updatesDropped = 0;
+		};
+
+		TraceState& Tracing()
+		{
+			static TraceState trace;
+			return trace;
+		}
+
+		double TraceMs(std::int64_t a_start)
+		{
+			LARGE_INTEGER now, frequency;
+			QueryPerformanceCounter(&now);
+			QueryPerformanceFrequency(&frequency);
+			return static_cast<double>(now.QuadPart - a_start) * 1000.0 / static_cast<double>(frequency.QuadPart);
+		}
+
+		template <class Row>
+		void Record(const Row& a_row, std::vector<Row> TraceState::* a_rows, std::uint64_t TraceState::* a_dropped)
+		{
+			auto& trace = Tracing();
+			if (!trace.on.load(std::memory_order_acquire))
+				return;
+			std::scoped_lock lock(trace.mutex);
+			if (!trace.on.load(std::memory_order_relaxed))
+				return;
+			auto& rows = trace.*a_rows;
+			if (rows.size() >= kMaxTraceRows) {
+				++(trace.*a_dropped);
+				return;
+			}
+			rows.push_back(a_row);
+			rows.back().ms = TraceMs(trace.start);
+		}
+
+		void Record(const RenderRow& a_row) { Record(a_row, &TraceState::renders, &TraceState::rendersDropped); }
+		void Record(const ApplyRow& a_row) { Record(a_row, &TraceState::applies, &TraceState::appliesDropped); }
+		void Record(const UpdateRow& a_row) { Record(a_row, &TraceState::updates, &TraceState::updatesDropped); }
+
 		struct SettingRefs
 		{
 			RE::Setting* sensitivity = nullptr;
 			RE::Setting* xScale = nullptr;
 			RE::Setting* yScale = nullptr;
-			RE::Setting* freeRotationSpeed = nullptr;
 			RE::Setting* horseMult = nullptr;
 			RE::Setting* invertY = nullptr;
 		};
@@ -145,8 +325,7 @@ namespace CameraLatency::LateLook
 		const SettingRefs& Settings()
 		{
 			static const SettingRefs refs{ FindSetting("fMouseHeadingSensitivity:Controls"), FindSetting("fMouseHeadingXScale:Controls"),
-				FindSetting("fMouseHeadingYScale:Controls"), FindSetting("fFreeRotationSpeed:Camera"), FindSetting("fHorseHeadingMovementMult:Controls"),
-				FindSetting("bInvertYValues:Controls") };
+				FindSetting("fMouseHeadingYScale:Controls"), FindSetting("fHorseHeadingMovementMult:Controls"), FindSetting("bInvertYValues:Controls") };
 			return refs;
 		}
 
@@ -157,6 +336,16 @@ namespace CameraLatency::LateLook
 			return std::max(*delta, 1e-4f);
 		}
 
+		/** @brief Radians of heading and elevation a count of x and y, as the game turned a mouse's look vector. */
+		void Gains(const LookGains& a_gains, float& a_yawPerCount, float& a_pitchPerCount)
+		{
+			const float horse = a_gains.mounted ? a_gains.horseMult : 1.0f;
+			const float fov = a_gains.fov > 0.0f && a_gains.fov < kPitchFullFov ? a_gains.fov / kPitchFullFov : 1.0f;
+			a_yawPerCount = a_gains.sensitivity * a_gains.xScale * horse * kHeadingSpeed;
+			// Mouse down raises the pitch angle (looks down) unless inverted; elevation is up.
+			a_pitchPerCount = -(a_gains.invertY ? -1.0f : 1.0f) * a_gains.sensitivity * a_gains.yScale * horse * kPitchGain * fov;
+		}
+
 		/** @brief The yaw and elevation of a camera rotation (Skyrim cameras look down their local X). */
 		void Angles(const RE::NiMatrix3& a_rotation, float& a_yaw, float& a_elevation)
 		{
@@ -164,123 +353,115 @@ namespace CameraLatency::LateLook
 			a_elevation = std::asin(std::clamp(a_rotation.entry[2][0], -1.0f, 1.0f));
 		}
 
-		/** @brief Whether the camera follows look input now, as late look would correct it with the setting on. */
-		LookLock Classify(const Snapshot::FrameSnapshot& a_snapshot, const UpdateChain::LookLatch& a_latch, bool& a_third, RE::ThirdPersonState*& a_state)
+		/** @brief What look input turns now: the camera, its state and the actor it follows. */
+		struct LookTarget
 		{
-			a_third = false;
-			a_state = nullptr;
-			if (a_snapshot.kind != Snapshot::FrameKind::World || a_snapshot.menus.paused || !a_snapshot.cameras.Current(Snapshot::ViewId::Main).valid)
-				return LookLock::NotWorld;
-			if (MenuOwnsLook())
-				return LookLock::Menu;
+			RE::PlayerCharacter* player = nullptr;
+			RE::NiPointer<RE::Actor> actor;             // the camera's target: the player, or the mount the player rides
+			RE::ThirdPersonState* third = nullptr;      // third person or mounted
+			std::uint8_t cameraState = kNoCameraState;  // RE::CameraState
+
+			bool Mounted() const { return actor && actor.get() != player; }
+			bool Free() const { return third && third->freeRotationEnabled; }
+		};
+
+		/**
+		* @brief Whether CS drives the camera from look input now, by the game's state alone: every reason against it goes into the
+		* returned LockWhy bits. a_target gets the camera's target. Game thread.
+		*/
+		std::uint16_t GameReasons(LookTarget& a_target)
+		{
+			std::uint16_t why = 0;
+			if (g_menuOwnsLook.load(std::memory_order_acquire))
+				why |= kWhyMenuOwnsLook;
+			if (UiTakesInput())
+				why |= kWhyUiTakesInput;
 			if (auto* ui = CS_ENGINE_READ(UI, CapturePoint, RE::UI::GetSingleton()); ui && (ui->IsMenuOpen(RE::Console::MENU_NAME) || ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME)))
-				return LookLock::Menu;
-			if (!a_latch.valid)
-				return LookLock::Chain;
+				why |= kWhyConsoleOrDialogue;
 			auto* camera = CS_ENGINE_READ(Camera, CapturePoint, RE::PlayerCamera::GetSingleton());
-			auto* player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton());
-			if (!camera || !player || !camera->currentState)
-				return LookLock::Camera;
-			const bool first = camera->IsCurrentState(RE::CameraState::kFirstPerson, RE::CameraState::kFirstPerson);
-			a_third = camera->IsCurrentState(RE::CameraState::kThirdPerson, RE::CameraState::kThirdPerson) ||
-			          camera->IsCurrentState(RE::CameraState::kMount, RE::CameraState::kMount);
-			if ((!first && !a_third) || player->IsInKillMove())
-				return LookLock::Camera;
-			if (a_third) {
-				a_state = static_cast<RE::ThirdPersonState*>(camera->currentState.get());
-				if (a_state->toggleAnimCam)
-					return LookLock::Camera;
+			a_target.player = CS_ENGINE_READ(Player, CapturePoint, RE::PlayerCharacter::GetSingleton());
+			if (camera && a_target.player)
+				a_target.actor = camera->cameraTarget.get();
+			if (!camera || !a_target.player || !camera->currentState || !a_target.actor)
+				why |= kWhyNoCamera;
+			else {
+				a_target.cameraState = static_cast<std::uint8_t>(camera->currentState->id);
+				const bool first = camera->IsCurrentState(RE::CameraState::kFirstPerson, RE::CameraState::kFirstPerson);
+				const bool third = camera->IsCurrentState(RE::CameraState::kThirdPerson, RE::CameraState::kThirdPerson) ||
+				                   camera->IsCurrentState(RE::CameraState::kMount, RE::CameraState::kMount);
+				if (!first && !third)
+					why |= kWhyCameraState;
+				if (a_target.player->IsInKillMove())
+					why |= kWhyKillMove;
+				if (third) {
+					a_target.third = static_cast<RE::ThirdPersonState*>(camera->currentState.get());
+					if (a_target.third->toggleAnimCam)
+						why |= kWhyAnimCam;
+				}
 			}
 			const auto* controls = RE::PlayerControls::GetSingleton();
 			const auto* controlMap = RE::ControlMap::GetSingleton();
-			if (!controls || controls->blockPlayerInput || !controlMap || !controlMap->IsLookingControlsEnabled())
+			if (!controls || !controlMap)
+				why |= kWhyNoControls;
+			else {
+				if (controls->blockPlayerInput)
+					why |= kWhyInputBlocked;
+				if (!controlMap->IsLookingControlsEnabled())
+					why |= kWhyLookingDisabled;
+			}
+			return why;
+		}
+
+		/** @brief The first lock by LookLock's order among a_why's reasons. */
+		LookLock LockOf(std::uint16_t a_why)
+		{
+			if (a_why & (kWhyNotWorldFrame | kWhyPaused | kWhyNoView))
+				return LookLock::NotWorld;
+			if (a_why & (kWhyMenuOwnsLook | kWhyUiTakesInput | kWhyConsoleOrDialogue))
+				return LookLock::Menu;
+			if (a_why & (kWhyNoCamera | kWhyCameraState | kWhyKillMove | kWhyAnimCam | kWhyNotApplied))
+				return LookLock::Camera;
+			if (a_why & (kWhyNoControls | kWhyInputBlocked | kWhyLookingDisabled))
 				return LookLock::Input;
 			return LookLock::None;
 		}
 
 		/**
-		* @brief Learns the elevation a count of y gives, and the game's pitch limits, from consecutive snapshots. Game thread.
-		* Mouse counts are whole, and the game applies a capture's counts before the camera is built, so one count gives an exact
-		* sample: slow pitch input (one count every few updates) is learned at its first count. The stick's counts are fractional,
-		* so captures with y input are summed until a whole count is in. Captures without y input are left out of the sum: a turn
-		* there is the game's own.
+		* @brief The camera's angles by CS's reckoning: the target's heading and pitch, with third person's free rotation added the way
+		* ThirdPersonState::UpdateRotation adds it (yaw + freeRotation.x, pitch - freeRotation.y). Elevation is up, the negated pitch.
 		*/
-		void LearnPitch(LookCamera& a_block)
+		void TargetAngles(const LookTarget& a_target, float& a_yaw, float& a_elevation)
 		{
-			auto& game = Game();
-			const bool same = game.havePrevious && game.previousLock == LookLock::None && a_block.lock == LookLock::None &&
-			                  game.previousThird == a_block.thirdPerson && game.previousFree == a_block.freeRotation;
-			if (!same) {
-				game.upBlocked = game.downBlocked = false;
-				game.pendingCounts = 0.0;
-				game.pendingMoved = 0.0f;
+			const auto& angle = a_target.actor->data.angle;
+			float heading = angle.z, pitch = angle.x;
+			if (a_target.Free()) {
+				heading += a_target.third->freeRotation.x;
+				pitch -= a_target.third->freeRotation.y;
 			}
-			auto& gain = game.pitchGain[a_block.freeRotation ? 1 : 0];
-			if (same && a_block.consumed.y != game.previousY) {
-				game.pendingCounts += a_block.consumed.y - game.previousY;
-				game.pendingMoved += a_block.elevation - game.previousElevation;
-				const double counts = game.pendingCounts;
-				const float moved = game.pendingMoved;
-				// The first gain needs a move well above rounding, so a low sensitivity sums a few counts first.
-				if (std::abs(counts) >= 1.0 && (gain != 0.0f || std::abs(moved) < 1e-5f || std::abs(moved) > 2e-4f)) {
-					game.pendingCounts = 0.0;
-					game.pendingMoved = 0.0f;
-					if (std::abs(moved) < 1e-5f) {
-						// Input but no change: the game holds the pitch at a limit in the direction the input points.
-						if (gain != 0.0f)
-							(gain * counts > 0.0 ? game.upBlocked : game.downBlocked) = true;
-					} else {
-						game.upBlocked = game.downBlocked = false;
-						const float sample = static_cast<float>(moved / counts);
-						if (gain == 0.0f)
-							gain = sample;
-						else if (sample * gain > 0.0f && std::abs(sample) < std::abs(gain) * 3.0f && std::abs(sample) * 3.0f > std::abs(gain))
-							gain = 0.8f * gain + 0.2f * sample;
-					}
-				}
-			}
-			a_block.pitchPerCount = gain;
-			a_block.pitchUpBlocked = game.upBlocked;
-			a_block.pitchDownBlocked = game.downBlocked;
-			game.havePrevious = true;
-			game.previousLock = a_block.lock;
-			game.previousThird = a_block.thirdPerson;
-			game.previousFree = a_block.freeRotation;
-			game.previousY = a_block.consumed.y;
-			game.previousElevation = a_block.elevation;
+			a_yaw = Wrap(heading);
+			a_elevation = -pitch;
 		}
 
 		/**
-		* @brief Splits the capture's turn into the look input's part and the game's, for heading and elevation alike: the game's is the
-		* change the counts consumed since the previous capture do not explain. Game thread, after the gains are set and before LearnPitch
-		* takes this capture into the pitch gain (the split uses the gain the previous captures gave).
+		* @brief Splits the capture's turn into CS's look application and the game's: the game's is the change Apply did not make since
+		* the previous capture, for heading and elevation alike. Game thread.
 		*/
-		void SplitTurn(LookCamera& a_block, bool a_follows, std::uint64_t a_id)
+		void SplitTurn(LookCamera& a_block, std::uint64_t a_id)
 		{
 			auto& game = Game();
-			if (!a_follows) {
+			const double appliedYaw = std::exchange(game.appliedYaw, 0.0);
+			const double appliedElevation = std::exchange(game.appliedElevation, 0.0);
+			if (!a_block.follows) {
 				game.turnKnown = false;
 				return;
 			}
 			std::array<double, 2> step{};
-			bool continues = game.turnKnown && game.turnThird == a_block.thirdPerson && game.turnFree == a_block.freeRotation;
+			bool continues = game.turnKnown && game.turnThird == a_block.thirdPerson && game.turnFree == a_block.freeRotation &&
+			                 game.turnMounted == a_block.mounted;
 			if (continues) {
-				step[0] = Wrap(a_block.yaw - game.yaw) - (a_block.consumed.x - game.counts.x) * game.yawPerCount;
-				const double countsY = a_block.consumed.y - game.counts.y;
-				const double moved = a_block.elevation - game.elevation;
-				const double gain = game.pitchGain[a_block.freeRotation ? 1 : 0];
-				if (std::abs(countsY) >= 1.0 && gain == 0.0) {
-					// Pitch input whose elevation per count is not learned yet: the split is unknown, so the run starts again.
-					continues = false;
-				} else {
-					const double input = countsY * gain;
-					step[1] = moved - input;
-					// A pitch limit cut the input short (the camera moved less than the input asks, the same way or not at all): the
-					// game added no turn of its own.
-					if (input != 0.0 && step[1] * input < 0.0 && moved * input >= 0.0)
-						step[1] = 0.0;
-				}
-				continues = continues && std::sqrt(step[0] * step[0] + step[1] * step[1]) <= kMaxGameTurnBlend;
+				step[0] = Wrap(a_block.yaw - game.yaw) - appliedYaw;
+				step[1] = (a_block.elevation - game.elevation) - appliedElevation;
+				continues = std::sqrt(step[0] * step[0] + step[1] * step[1]) <= kMaxGameTurnBlend;
 			}
 			if (continues) {
 				game.gameTurn[0] += step[0];
@@ -297,10 +478,9 @@ namespace CameraLatency::LateLook
 			game.turnKnown = true;
 			game.turnThird = a_block.thirdPerson;
 			game.turnFree = a_block.freeRotation;
+			game.turnMounted = a_block.mounted;
 			game.yaw = a_block.yaw;
 			game.elevation = a_block.elevation;
-			game.yawPerCount = a_block.yawPerCount;
-			game.counts = a_block.consumed;
 			game.turnId = a_id;
 		}
 
@@ -308,48 +488,43 @@ namespace CameraLatency::LateLook
 		{
 			ThreadSide::ExpectGame("Camera Latency Fix's look capture");
 			const auto& settings = globals::features::cameraLatencyFix.settings;
-			const auto latch = UpdateChain::Take();
 			const auto& snapshot = a_builder.Built();
+			auto& game = Game();
 			LookCamera block;
-			block.autoDisable = settings.AutoDisable.Adopted();
-			block.maxCorrection = std::clamp(settings.MaxCorrectionDegrees.Adopted(), 0.0f, 30.0f) / kDegrees;
+			LookTarget target;
+			block.lockWhy = GameReasons(target);
+			block.cameraState = target.cameraState;
 			const auto& view = snapshot.cameras.Current(Snapshot::ViewId::Main);
-			if (view.valid)
-				Angles(view.rotation, block.yaw, block.elevation);
-			RE::ThirdPersonState* third = nullptr;
-			// The gains are taken whenever the camera follows look input: the presentation blend splits the turn with them even
-			// while late look is off.
-			const LookLock follows = Classify(snapshot, latch, block.thirdPerson, third);
-			block.lock = settings.LateLook.Adopted() ? follows : LookLock::Off;
-			block.follows = follows == LookLock::None;
-			if (follows == LookLock::None) {
-				const auto gains = ReadGains();
-				block.mounted = gains.mounted;
-				const float horse = gains.mounted ? gains.horseMult : 1.0f;
-				block.freeRotation = third && third->freeRotationEnabled;
-				// The heading turns by the look vector times the movement agent's speed scale; mouse x is counts * sensitivity * x scale
-				// over the poll's delta, and the agent's step multiplies by the update's delta again. Free rotation adds its own speed.
-				const float scale = block.freeRotation ? gains.freeRotationSpeed : (latch.rotationScale != 0.0f ? latch.rotationScale : std::numbers::pi_v<float>);
-				block.yawPerCount = gains.sensitivity * gains.xScale * horse * scale;
-				// Yaw: the heading turns in the movement agent after the camera is built, so the camera holds the previous update's poll;
-				// free rotation turns in the camera step itself. Third person's chased camera holds one poll less after a simulation lane
-				// main-only pass (UpdateChain's headingThird). Pitch turns before the camera in every mode (measured: a pitch step shows
-				// in the next snapshot), so it holds this update's poll.
-				block.consumed = { block.freeRotation ? latch.free.x : (third ? latch.headingThird.x : latch.heading.x), latch.free.y };
-				// Third person's chase (UpdateDelayedParameters: currentYaw follows the heading at fChaseCameraSpeed, at most
-				// fChaseCameraMaxAngle behind) catches up within the update at any turn under about 570 degrees a second, so the camera
-				// holds the latched heading. Faster flicks lag in the game's camera; the correction's limit covers them.
-				if (third) {
-					if (const auto* anchor = third->thirdPersonCameraObj) {
-						const auto& p = anchor->world.translate;
-						block.pivot = { p.x, p.y, p.z };
-						const float dx = view.position.x - p.x, dy = view.position.y - p.y, dz = view.position.z - p.z;
-						block.orbit = dx * dx + dy * dy + dz * dz < 3000.0f * 3000.0f;
-					}
+			if (snapshot.kind != Snapshot::FrameKind::World)
+				block.lockWhy |= kWhyNotWorldFrame;
+			if (snapshot.menus.paused)
+				block.lockWhy |= kWhyPaused;
+			if (!view.valid)
+				block.lockWhy |= kWhyNoView;
+			if (!game.lastApplyTurned)
+				block.lockWhy |= kWhyNotApplied;
+			const bool on = settings.LateLook.Adopted() && InputTap::Installed();
+			block.lock = on ? LockOf(block.lockWhy) : LookLock::Off;
+			block.follows = block.lock == LookLock::None;
+			if (block.follows) {
+				block.thirdPerson = target.third != nullptr;
+				block.mounted = target.Mounted();
+				block.freeRotation = target.Free();
+				block.yawUnlocked = block.thirdPerson && YawUnlocked();
+				block.consumed = game.applied;
+				auto gains = ReadGains();
+				gains.mounted = block.mounted;
+				Gains(gains, block.yawPerCount, block.pitchPerCount);
+				TargetAngles(target, block.yaw, block.elevation);
+				Angles(view.rotation, block.cameraYaw, block.cameraElevation);
+				if (const auto* anchor = target.third ? target.third->thirdPersonCameraObj : nullptr) {
+					const auto& p = anchor->world.translate;
+					block.pivot = { p.x, p.y, p.z };
+					const float dx = view.position.x - p.x, dy = view.position.y - p.y, dz = view.position.z - p.z;
+					block.orbit = dx * dx + dy * dy + dz * dz < 3000.0f * 3000.0f;
 				}
 			}
-			SplitTurn(block, follows == LookLock::None, snapshot.id);
-			LearnPitch(block);
+			SplitTurn(block, snapshot.id);
 			a_builder.Set(block);
 		}
 
@@ -395,71 +570,50 @@ namespace CameraLatency::LateLook
 			return heading * AxisRotation(right, a_elevation);
 		}
 
-		/** @brief The residual monitor: a new snapshot's camera against the one the previous snapshot and the counts between them predict. */
-		void Monitor(const Snapshot::FrameSnapshot& a_snapshot, const LookCamera& a_block, bool a_historyBreak)
+		/** @brief Keeps a new snapshot's block for the report and records its row. Render owner. */
+		void NoteSnapshot(const Snapshot::FrameSnapshot& a_snapshot, const LookCamera& a_block, bool a_historyBreak)
 		{
 			auto& render = Render();
-			if (render.haveLast && a_snapshot.id == render.lastId)
-				return;
-			const auto& last = render.last;
-			if (render.haveLast && !a_historyBreak && a_block.lock == LookLock::None && last.lock == LookLock::None && a_block.thirdPerson == last.thirdPerson &&
-				a_block.freeRotation == last.freeRotation) {
-				const float before = last.yaw;
-				const float predicted = before + static_cast<float>(a_block.consumed.x - last.consumed.x) * last.yawPerCount;
-				const float residual = std::abs(Wrap(a_block.yaw - predicted));
-				const float moved = std::abs(Wrap(predicted - before));
-				if (moved > kMovedRadians) {
-					render.windowResidual += residual;
-					render.windowMoved += moved;
-					++render.windowUpdates;
-					std::scoped_lock lock(render.statsMutex);
-					auto& stats = render.stats;
-					++stats.residualUpdates;
-					render.residualSum += residual * kDegrees;
-					stats.meanResidualDeg = render.residualSum / static_cast<double>(stats.residualUpdates);
-					stats.maxResidualDeg = std::max(stats.maxResidualDeg, static_cast<double>(residual * kDegrees));
-				}
-				if (render.windowUpdates >= kWindowUpdates) {
-					const double ratio = render.windowResidual / std::max(render.windowMoved, 1e-6);
-					{
-						std::scoped_lock lock(render.statsMutex);
-						render.stats.windowRatio = ratio;
-					}
-					if (ratio > kAutoDisableRatio && a_block.autoDisable && !render.autoDisabled.exchange(true, std::memory_order_acq_rel))
-						logger::warn(
-							"[CameraLatencyFix] late look turned itself off: over the last {} updates with look input, the game's camera differed from the "
-							"prediction by {:.0f}% of the turn. Another mod is shaping look input (a camera or sensitivity mod).",
-							render.windowUpdates, ratio * 100.0);
-					render.windowUpdates = 0;
-					render.windowResidual = render.windowMoved = 0.0;
-				}
+			{
+				std::scoped_lock lock(render.statsMutex);
+				if (render.haveSeen && render.seenId == a_snapshot.id)
+					return;
+				render.seen = a_block;
+				render.seenId = a_snapshot.id;
+				render.haveSeen = true;
 			}
-			render.last = a_block;
-			render.lastId = a_snapshot.id;
-			render.haveLast = true;
-			std::scoped_lock lock(render.statsMutex);
-			render.stats.pitchPerCount = a_block.pitchPerCount;
+			UpdateRow row;
+			row.snapshot = a_snapshot.id;
+			row.historyBreak = a_historyBreak;
+			row.block = a_block;
+			Record(row);
 		}
 
-		void LogStats(bool a_force)
+		/** @brief The counters as one log line. */
+		std::string StatsLine(const LateLookStats& a_stats)
+		{
+			const auto& locked = a_stats.locked;
+			return fmt::format(
+				"[CameraLatencyFix] late look: updates turned by CS {}, left to the game {}; renders {}, corrected {}, correction mean {:.2f} max {:.2f} "
+				"deg, snapshot lag mean {:.2f} max {:.2f} deg, history resets {}, locked: off {}, not world {}, menu {}, camera {}, input {}; not "
+				"corrected otherwise: no block {}, no view {}, no input {}, degenerate {}; held at the pitch limit {}",
+				a_stats.applied, a_stats.leftToGame, a_stats.renders, a_stats.corrected, a_stats.meanCorrectionDeg, a_stats.maxCorrectionDeg, a_stats.meanLagDeg,
+				a_stats.maxLagDeg, a_stats.historyResets, locked[1], locked[2], locked[3], locked[4], locked[5], a_stats.noBlock, a_stats.noView, a_stats.noInput,
+				a_stats.degenerate, a_stats.pitchAtLimit);
+		}
+
+		void LogStats()
 		{
 			auto& render = Render();
 			const auto now = std::chrono::steady_clock::now();
-			if (!a_force && now - render.logged < std::chrono::seconds(10))
+			if (now - render.logged < std::chrono::seconds(10))
 				return;
 			const auto stats = GetStats();
-			if (stats.corrected == render.loggedCorrected && !a_force)
+			if (stats.corrected == render.loggedCorrected)
 				return;
 			render.logged = now;
 			render.loggedCorrected = stats.corrected;
-			const auto& locked = stats.locked;
-			logger::info(
-				"[CameraLatencyFix] late look: renders {}, corrected {}, correction mean {:.2f} max {:.2f} deg, residual mean {:.3f} max {:.3f} deg over {} "
-				"updates (last window {:.0f}%), pitch {:.6f} rad a count, history resets {}, locked: off {}, not world {}, menu {}, chain {}, camera {}, "
-				"input {}{}",
-				stats.renders, stats.corrected, stats.meanCorrectionDeg, stats.maxCorrectionDeg, stats.meanResidualDeg, stats.maxResidualDeg,
-				stats.residualUpdates, stats.windowRatio * 100.0, stats.pitchPerCount, stats.historyResets, locked[1], locked[2], locked[3], locked[4],
-				locked[5], locked[6], stats.autoDisabled ? ", turned off by the residual monitor" : "");
+			logger::info("{}", StatsLine(stats));
 		}
 	}
 
@@ -473,12 +627,12 @@ namespace CameraLatency::LateLook
 			gains.xScale = refs.xScale->GetFloat();
 		if (refs.yScale)
 			gains.yScale = refs.yScale->GetFloat();
-		if (refs.freeRotationSpeed)
-			gains.freeRotationSpeed = refs.freeRotationSpeed->GetFloat();
 		if (refs.horseMult)
 			gains.horseMult = refs.horseMult->GetFloat();
 		if (refs.invertY)
 			gains.invertY = refs.invertY->GetBool();
+		if (auto* camera = RE::PlayerCamera::GetSingleton())
+			gains.fov = camera->GetRuntimeData2().worldFOV;
 		const auto* player = RE::PlayerCharacter::GetSingleton();
 		gains.mounted = player && player->IsOnMount();
 		return gains;
@@ -486,8 +640,95 @@ namespace CameraLatency::LateLook
 
 	void Install()
 	{
+		g_trueDirectionalMovement.store(GetModuleHandleW(L"TrueDirectionalMovement.dll") != nullptr, std::memory_order_release);
 		Snapshot::RegisterCapture(&Capture);
-		logger::info("[CameraLatencyFix] late look: the look capture is registered");
+		logger::info("[CameraLatencyFix] late look: the look capture is registered{}",
+			TrueDirectionalMovementLoaded() ? "; True Directional Movement is loaded: third person's yaw is unlocked" : "");
+	}
+
+	bool TrueDirectionalMovementLoaded()
+	{
+		return g_trueDirectionalMovement.load(std::memory_order_acquire);
+	}
+
+	bool YawUnlocked()
+	{
+		return globals::features::cameraLatencyFix.settings.UnlockThirdPersonYaw.Adopted() || TrueDirectionalMovementLoaded();
+	}
+
+	void Apply()
+	{
+		if (!InputTap::Installed())
+			return;
+		ThreadSide::ExpectGame("Camera Latency Fix's look application");
+		auto& game = Game();
+		const auto now = InputTap::Consumed();
+		ApplyRow row;
+		row.counts = { now.x - game.applied.x, now.y - game.applied.y };
+		game.applied = now;
+		game.lastApplyTurned = false;
+		LookTarget target;
+		row.why = GameReasons(target);
+		row.cameraState = target.cameraState;
+		if (!globals::features::cameraLatencyFix.settings.LateLook.Adopted() || row.why) {
+			// The game applies its look vector itself, as it always did.
+			game.leftToGame.fetch_add(1, std::memory_order_relaxed);
+			Record(row);
+			return;
+		}
+		// From here the camera follows CS: no one else turns it by this poll's look vector.
+		RE::PlayerControls::GetSingleton()->data.lookInputVec = {};
+		auto* third = target.third;
+		if (third && YawUnlocked())
+			third->freeRotationEnabled = true;
+		auto gains = ReadGains();
+		gains.mounted = target.Mounted();
+		{
+			auto& diagnostics = GameDiagnostics();
+			std::scoped_lock lock(diagnostics.mutex);
+			diagnostics.gains = gains;
+			diagnostics.haveGains = true;
+		}
+		float yawPerCount = 0.0f, pitchPerCount = 0.0f;
+		Gains(gains, yawPerCount, pitchPerCount);
+		row.third = third != nullptr;
+		row.free = target.Free();
+		row.unlocked = row.third && YawUnlocked();
+		row.mounted = target.Mounted();
+		row.yawAsked = static_cast<float>(row.counts.x) * yawPerCount;
+		row.elevationAsked = static_cast<float>(row.counts.y) * pitchPerCount;
+		float yawBefore = 0.0f, elevationBefore = 0.0f;
+		TargetAngles(target, yawBefore, elevationBefore);
+		auto* actor = target.actor.get();
+		if (row.yawAsked != 0.0f) {
+			// Free rotation turns the camera around its target (ThirdPersonState::HandleLookInput's free rotation), else the target turns.
+			if (row.free)
+				third->freeRotation.x += row.yawAsked;
+			else
+				actor->SetHeading(actor->data.angle.z + row.yawAsked);
+		}
+		if (row.elevationAsked != 0.0f) {
+			if (row.free) {
+				// HandleLookInput's limit: the camera's pitch (the target's less freeRotation.y) stays within 90 degrees.
+				const float pitch = actor->data.angle.x;
+				third->freeRotation.y = std::clamp(third->freeRotation.y + row.elevationAsked, pitch - kPi * 0.5f, pitch + kPi * 0.5f);
+			} else {
+				// PlayerCamera::ApplyPitchInput: the target's pitch within its limits (Actor::SetLooking clamps); a rider looks where the
+				// mount does.
+				actor->SetLooking(actor->data.angle.x - row.elevationAsked);
+				if (target.Mounted())
+					target.player->SetLooking(actor->data.angle.x);
+			}
+		}
+		TargetAngles(target, row.yawAfter, row.elevationAfter);
+		row.yaw = Wrap(row.yawAfter - yawBefore);
+		row.elevation = row.elevationAfter - elevationBefore;
+		game.appliedYaw += row.yaw;
+		game.appliedElevation += row.elevation;
+		game.lastApplyTurned = true;
+		row.turned = true;
+		game.applies.fetch_add(1, std::memory_order_relaxed);
+		Record(row);
 	}
 
 	void OnPollDispatched(RE::InputEvent* const* a_events)
@@ -535,7 +776,7 @@ namespace CameraLatency::LateLook
 					g_cameraOwners = owners;
 			} else {
 				// No counts to judge by: the camera keeps the mouse while the menus and input contexts are the ones it last had it
-				// under. Any change gives it to a menu until a poll with counts shows the game applying them.
+				// under. Any change gives it to a menu until a poll with counts shows the game taking them.
 				menu = !owners.valid || owners != g_cameraOwners;
 			}
 		}
@@ -580,47 +821,82 @@ namespace CameraLatency::LateLook
 			std::scoped_lock lock(render.statsMutex);
 			++render.stats.renders;
 		}
-		if (!block)
+		RenderRow row;
+		row.snapshot = a_snapshot.id;
+		row.historyBreak = a_historyBreak;
+		row.menuOwns = MenuOwnsLook();
+		// Every way out but a correction: counted (a_counter, under the lock) and recorded for the capture.
+		const auto leave = [&](Outcome a_outcome, std::uint64_t LateLookStats::* a_counter) {
+			row.outcome = a_outcome;
+			if (a_counter) {
+				std::scoped_lock lock(render.statsMutex);
+				++(render.stats.*a_counter);
+			}
+			Record(row);
 			return false;
-		Monitor(a_snapshot, *block, a_historyBreak);
-		LogStats(false);
+		};
+		LogStats();
+		if (!block)
+			return leave(Outcome::NoBlock, &LateLookStats::noBlock);
+		row.lock = block->lock;
+		row.why = block->lockWhy;
+		row.cameraState = block->cameraState;
+		row.third = block->thirdPerson;
+		row.free = block->freeRotation;
+		row.mounted = block->mounted;
+		row.consumed = block->consumed;
+		row.yawPerCount = block->yawPerCount;
+		row.pitchPerCount = block->pitchPerCount;
+		NoteSnapshot(a_snapshot, *block, a_historyBreak);
 		// The block can be older than the frame: a frame no game update stands for keeps the last one. The frame's own menu state locks
 		// it too.
 		LookLock lockNow = block->lock;
 		if (lockNow == LookLock::None && (a_snapshot.kind != Snapshot::FrameKind::World || a_snapshot.menus.paused))
 			lockNow = LookLock::NotWorld;
+		row.lockNow = lockNow;
 		if (lockNow != LookLock::None) {
-			if (lockNow == LookLock::Off)
-				render.wasOff = true;
-			std::scoped_lock lock(render.statsMutex);
-			++render.stats.locked[static_cast<std::size_t>(lockNow)];
-			return false;
+			{
+				std::scoped_lock lock(render.statsMutex);
+				++render.stats.locked[static_cast<std::size_t>(lockNow)];
+			}
+			return leave(Outcome::Locked, nullptr);
 		}
-		// Turning the setting off and on again, or the Debug section's button, lifts an automatic disable.
-		if (std::exchange(render.wasOff, false) || render.clearRequested.exchange(false, std::memory_order_acq_rel))
-			render.autoDisabled.store(false, std::memory_order_release);
-		if (render.autoDisabled.load(std::memory_order_acquire) || !a_view.valid)
-			return false;
-		if (a_historyBreak) {
+		if (!a_view.valid)
+			return leave(Outcome::NoView, &LateLookStats::noView);
+		if (a_historyBreak)
+			return leave(Outcome::HistoryReset, &LateLookStats::historyResets);
+		// While a menu or CS's UI owns the mouse, only the counts the game's polls took before it did turn the camera: the next Apply
+		// applies them. Counts read since never reach the camera.
+		const auto totals = row.menuOwns ? InputTap::Consumed() : InputTap::Read();
+		row.totals = totals;
+		// The snapshot camera can stand behind CS's angles (first person follows the 3D root an update late, third person chases the
+		// heading): the drawn camera goes to CS's angles, then on by the counts read since the capture.
+		row.lagYaw = Wrap(block->yaw - block->cameraYaw);
+		row.lagElevation = block->elevation - block->cameraElevation;
+		const float yaw = row.lagYaw + static_cast<float>(totals.x - block->consumed.x) * block->yawPerCount;
+		const float elevationAsked = row.lagElevation + static_cast<float>(totals.y - block->consumed.y) * block->pitchPerCount;
+		float viewYaw = 0.0f, viewElevation = 0.0f;
+		Angles(a_view.rotation, viewYaw, viewElevation);
+		// Within the game's pitch limits, and never further out than the view already stands.
+		const float low = std::min(-kMaxElevation, viewElevation), high = std::max(kMaxElevation, viewElevation);
+		const float elevation = std::clamp(viewElevation + elevationAsked, low, high) - viewElevation;
+		row.pitchAtLimit = std::abs(elevation) < std::abs(elevationAsked) - 1e-6f;
+		row.yaw = yaw;
+		row.elevation = elevation;
+		{
 			std::scoped_lock lock(render.statsMutex);
-			++render.stats.historyResets;
-			return false;
+			auto& stats = render.stats;
+			const double lag = std::sqrt(row.lagYaw * row.lagYaw + row.lagElevation * row.lagElevation) * kDegrees;
+			render.lagSum += lag;
+			stats.maxLagDeg = std::max(stats.maxLagDeg, lag);
+			stats.meanLagDeg = render.lagSum / static_cast<double>(stats.renders);
 		}
-		// While a menu or CS's UI owns the mouse, only the counts the game's polls applied before it took over turn the camera: the
-		// next snapshots show them. Counts read since never reach the camera.
-		const auto totals = MenuOwnsLook() ? InputTap::Consumed() : InputTap::Read();
-		const float limit = block->maxCorrection;
-		float yaw = std::clamp(static_cast<float>(totals.x - block->consumed.x) * block->yawPerCount, -limit, limit);
-		float elevation = std::clamp(static_cast<float>(totals.y - block->consumed.y) * block->pitchPerCount, -limit, limit);
-		if ((elevation > 0.0f && block->pitchUpBlocked) || (elevation < 0.0f && block->pitchDownBlocked))
-			elevation = 0.0f;
-		elevation = std::clamp(block->elevation + elevation, -kMaxElevation, kMaxElevation) - block->elevation;
 		if (std::abs(yaw) < 1e-6f && std::abs(elevation) < 1e-6f)
-			return false;
+			return leave(Outcome::NoInput, &LateLookStats::noInput);
 
 		const auto& r = a_view.rotation.entry;
 		if (r[0][2] * r[0][2] + r[1][2] * r[1][2] + r[2][2] * r[2][2] < 1e-12f)
-			return false;
+			return leave(Outcome::Degenerate, &LateLookStats::degenerate);
 		const auto turn = TurnMatrix(a_view.rotation, yaw, elevation);
 		a_out = a_view;
 		a_out.rotation = turn * a_view.rotation;
@@ -643,18 +919,18 @@ namespace CameraLatency::LateLook
 		::Snapshot::FrameCamera::UpdateWorldToCam(a_out);
 
 		const double degrees = std::sqrt(yaw * yaw + elevation * elevation) * kDegrees;
-		std::scoped_lock lock(render.statsMutex);
-		auto& stats = render.stats;
-		++stats.corrected;
-		render.correctionSum += degrees;
-		stats.meanCorrectionDeg = render.correctionSum / static_cast<double>(stats.corrected);
-		stats.maxCorrectionDeg = std::max(stats.maxCorrectionDeg, degrees);
+		{
+			std::scoped_lock lock(render.statsMutex);
+			auto& stats = render.stats;
+			++stats.corrected;
+			render.correctionSum += degrees;
+			stats.meanCorrectionDeg = render.correctionSum / static_cast<double>(stats.corrected);
+			stats.maxCorrectionDeg = std::max(stats.maxCorrectionDeg, degrees);
+			stats.pitchAtLimit += row.pitchAtLimit;
+		}
+		row.outcome = Outcome::Corrected;
+		Record(row);
 		return true;
-	}
-
-	void ClearAutoDisable()
-	{
-		Render().clearRequested.store(true, std::memory_order_release);
 	}
 
 	LateLookStats GetStats()
@@ -665,7 +941,165 @@ namespace CameraLatency::LateLook
 			std::scoped_lock lock(render.statsMutex);
 			stats = render.stats;
 		}
-		stats.autoDisabled = render.autoDisabled.load(std::memory_order_acquire);
+		const auto& game = Game();
+		stats.applied = game.applies.load(std::memory_order_relaxed);
+		stats.leftToGame = game.leftToGame.load(std::memory_order_relaxed);
 		return stats;
+	}
+
+	void LogStatsNow()
+	{
+		logger::info("{}", StatsLine(GetStats()));
+	}
+
+	void BeginTrace()
+	{
+		auto& trace = Tracing();
+		std::scoped_lock lock(trace.mutex);
+		trace.renders.clear();
+		trace.applies.clear();
+		trace.updates.clear();
+		trace.renders.reserve(4096);
+		trace.applies.reserve(1024);
+		trace.updates.reserve(1024);
+		trace.rendersDropped = trace.appliesDropped = trace.updatesDropped = 0;
+		LARGE_INTEGER now;
+		QueryPerformanceCounter(&now);
+		trace.start = now.QuadPart;
+		trace.on.store(true, std::memory_order_release);
+	}
+
+	Trace EndTrace()
+	{
+		auto& trace = Tracing();
+		std::vector<RenderRow> renders;
+		std::vector<ApplyRow> applies;
+		std::vector<UpdateRow> updates;
+		Trace out;
+		{
+			std::scoped_lock lock(trace.mutex);
+			trace.on.store(false, std::memory_order_release);
+			renders.swap(trace.renders);
+			applies.swap(trace.applies);
+			updates.swap(trace.updates);
+			out.rendersDropped = trace.rendersDropped;
+			out.appliesDropped = trace.appliesDropped;
+			out.updatesDropped = trace.updatesDropped;
+		}
+		const auto deg = [](double a_radians) { return a_radians * kDegrees; };
+		out.renders =
+			"ms,snapshot,history_break,outcome,lock,lock_now,why,camera_state,third,free,mounted,menu_owns,consumed_x,consumed_y,totals_x,totals_y,"
+			"pending_x,pending_y,yaw_per_count,pitch_per_count,lag_yaw_deg,lag_pitch_deg,yaw_deg,pitch_deg,pitch_at_limit\n";
+		for (const auto& r : renders)
+			out.renders += fmt::format(
+				"{:.3f},{},{:d},{},{},{},{},{},{:d},{:d},{:d},{:d},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.8f},{:.8f},{:.4f},{:.4f},{:.4f},{:.4f},{:d}\n",
+				r.ms, r.snapshot, r.historyBreak, OutcomeName(r.outcome), LockName(r.lock), LockName(r.lockNow), WhyNames(r.why), CameraStateName(r.cameraState),
+				r.third, r.free, r.mounted, r.menuOwns, r.consumed.x, r.consumed.y, r.totals.x, r.totals.y, r.totals.x - r.consumed.x, r.totals.y - r.consumed.y,
+				r.yawPerCount, r.pitchPerCount, deg(r.lagYaw), deg(r.lagElevation), deg(r.yaw), deg(r.elevation), r.pitchAtLimit);
+		out.applies =
+			"ms,turned,why,camera_state,third,free,unlocked,mounted,counts_x,counts_y,yaw_asked_deg,pitch_asked_deg,yaw_deg,pitch_deg,yaw_after_deg,"
+			"pitch_after_deg\n";
+		for (const auto& a : applies)
+			out.applies += fmt::format("{:.3f},{:d},{},{},{:d},{:d},{:d},{:d},{:.2f},{:.2f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f}\n", a.ms, a.turned,
+				WhyNames(a.why), CameraStateName(a.cameraState), a.third, a.free, a.unlocked, a.mounted, a.counts.x, a.counts.y, deg(a.yawAsked),
+				deg(a.elevationAsked), deg(a.yaw), deg(a.elevation), deg(a.yawAfter), deg(a.elevationAfter));
+		out.updates =
+			"ms,snapshot,history_break,lock,why,camera_state,follows,third,free,unlocked,mounted,orbit,consumed_x,consumed_y,yaw_deg,pitch_deg,"
+			"camera_yaw_deg,camera_pitch_deg,yaw_per_count,pitch_per_count,game_turn_run,game_turn_step_yaw_deg,game_turn_step_pitch_deg\n";
+		for (const auto& u : updates) {
+			const auto& b = u.block;
+			out.updates += fmt::format("{:.3f},{},{:d},{},{},{},{:d},{:d},{:d},{:d},{:d},{:d},{:.2f},{:.2f},{:.4f},{:.4f},{:.4f},{:.4f},{:.8f},{:.8f},{},{:.4f},{:.4f}\n",
+				u.ms, u.snapshot, u.historyBreak, LockName(b.lock), WhyNames(b.lockWhy), CameraStateName(b.cameraState), b.follows, b.thirdPerson, b.freeRotation,
+				b.yawUnlocked, b.mounted, b.orbit, b.consumed.x, b.consumed.y, deg(b.yaw), deg(b.elevation), deg(b.cameraYaw), deg(b.cameraElevation),
+				b.yawPerCount, b.pitchPerCount, b.gameTurnRun, deg(b.gameTurnStep[0]), deg(b.gameTurnStep[1]));
+		}
+		return out;
+	}
+
+	std::string Report(bool a_hooks)
+	{
+		std::string text = "Camera Latency Fix: late look\n";
+		const auto section = [&](std::string_view a_name) { text += fmt::format("\n[{}]\n", a_name); };
+		const auto line = [&](std::string a_line) { text += a_line + '\n'; };
+
+		const auto& feature = globals::features::cameraLatencyFix;
+		const auto& settings = feature.settings;
+		section("settings (as adopted)");
+		line(fmt::format("loaded {}, native renderer requested {}, early poll {}, late look {}, unlock third-person yaw {}, raw input {}", feature.loaded,
+			RenderGraph::Engine::Native::Requested(), settings.EarlyPoll.Adopted(), settings.LateLook.Adopted(), settings.UnlockThirdPersonYaw.Adopted(),
+			settings.RawInput.Adopted()));
+		line(fmt::format("installed: early poll {}, input tap {}; True Directional Movement loaded {}, third-person yaw unlocked {}", UpdateChain::Installed(),
+			InputTap::Installed(), TrueDirectionalMovementLoaded(), YawUnlocked()));
+
+		section("late look (since start)");
+		line(StatsLine(GetStats()));
+
+		const auto chain = UpdateChain::GetStats();
+		section("early poll (since start)");
+		line(fmt::format("early polls {}, Poll controls jobs skipped {}, polled {}; PlayerCharacter::Update calls {}", chain.earlyPolls, chain.jobSkips,
+			chain.jobPolls, chain.playerUpdates));
+
+		if (InputTap::Installed()) {
+			const auto input = Input::Thread::GetStats();
+			const char* source = "not running";
+			if (input.source == Input::Thread::Source::RawInput)
+				source = "Raw Input";
+			else if (input.source == Input::Thread::Source::DirectInput)
+				source = input.bySetting ? "DirectInput (setting)" : "DirectInput (fallback)";
+			const auto tap = InputTap::GetStats();
+			const auto consumed = InputTap::Consumed();
+			const auto read = InputTap::Read();
+			section("input (since start)");
+			line(fmt::format(
+				"mouse source {}; Raw Input reports {}, registration lost {}, DirectInput reads {}; gamepad {}, polls {}; cursor confined {} "
+				"({} times, released {})",
+				source, input.reports, input.registrationLost, input.fallbackReads, input.padConnected ? "connected" : "none", input.padPolls, input.clipped,
+				input.clips, input.clipReleases));
+			line(fmt::format("tap: game reads {}, render reads {}, polls with a gamepad gain {}; counts read ({:.1f}, {:.1f}), consumed by the game ({:.1f}, {:.1f})",
+				tap.gameReads, tap.renderReads, tap.padPolls, read.x, read.y, consumed.x, consumed.y));
+		}
+
+		section("game look settings (the last update CS turned the camera)");
+		{
+			auto& diagnostics = GameDiagnostics();
+			std::scoped_lock lock(diagnostics.mutex);
+			if (!diagnostics.haveGains)
+				line("none: CS has not turned the camera yet");
+			else {
+				const auto& g = diagnostics.gains;
+				float yawPerCount = 0.0f, pitchPerCount = 0.0f;
+				Gains(g, yawPerCount, pitchPerCount);
+				line(fmt::format(
+					"fMouseHeadingSensitivity {:.5f}, fMouseHeadingXScale {:.5f}, fMouseHeadingYScale {:.5f}, fHorseHeadingMovementMult {:.3f}, "
+					"bInvertYValues {}, world FOV {:.1f}, mounted {}: yaw {:.8f}, pitch {:.8f} rad a count",
+					g.sensitivity, g.xScale, g.yScale, g.horseMult, g.invertY, g.fov, g.mounted, yawPerCount, pitchPerCount));
+			}
+		}
+
+		section("last snapshot's look state");
+		{
+			auto& render = Render();
+			std::scoped_lock lock(render.statsMutex);
+			if (!render.haveSeen)
+				line("none: no render has read a look block yet");
+			else {
+				const auto& b = render.seen;
+				line(fmt::format("snapshot {}: lock {} (reasons {}), camera state {}, follows {}, third person {}, free rotation {}, yaw unlocked {}, mounted {}, orbit {}",
+					render.seenId, LockName(b.lock), WhyNames(b.lockWhy), CameraStateName(b.cameraState), b.follows, b.thirdPerson, b.freeRotation, b.yawUnlocked,
+					b.mounted, b.orbit));
+				line(fmt::format(
+					"applied through ({:.1f}, {:.1f}); CS's angles yaw {:.3f} deg, elevation {:.3f} deg; snapshot camera yaw {:.3f} deg, elevation {:.3f} deg; "
+					"yaw {:.8f}, pitch {:.8f} rad a count; game turn run {}, step ({:.4f}, {:.4f}) deg",
+					b.consumed.x, b.consumed.y, b.yaw * kDegrees, b.elevation * kDegrees, b.cameraYaw * kDegrees, b.cameraElevation * kDegrees, b.yawPerCount,
+					b.pitchPerCount, b.gameTurnRun, b.gameTurnStep[0] * kDegrees, b.gameTurnStep[1] * kDegrees));
+			}
+		}
+
+		if (a_hooks) {
+			section("hooks");
+			for (auto& hookLine : LookHooks::Lines())
+				line(std::move(hookLine));
+		}
+		return text;
 	}
 }

@@ -1,6 +1,9 @@
 #pragma once
 
+#include "Features/CameraLatencyFix/LookHooks.h"
+
 #include <cstdint>
+#include <vector>
 
 /**
 * @brief Camera Latency Fix's input tap (native only): the game's mouse read, served from the input thread (Input/InputThread.h).
@@ -68,4 +71,7 @@ namespace CameraLatency::InputTap
 
 	/** @brief The counters so far. Any thread. */
 	TapStats GetStats();
+
+	/** @brief The mouse read's hook, for LookHooks. Empty before Install. Any thread. */
+	std::vector<LookHooks::OwnHook> OwnHooks();
 }
