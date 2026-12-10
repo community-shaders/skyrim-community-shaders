@@ -127,7 +127,7 @@ namespace GameThread
 			a_task();
 			return;
 		}
-		if (t_besideJobsDepth != 0 && !InUiFrame() && !InTask()) {
+		if (t_besideJobsDepth != 0 && ::FrameAnchors::IsMainThread() && !InUiFrame() && !InTask()) {
 			g_besideJobsQueued.fetch_add(1, std::memory_order_relaxed);
 			bool first = false;
 			{
