@@ -1,3 +1,4 @@
+#include "Features/GrassCollision.h"
 #include "Features/GrassOptimizations.h"
 #include "Profiler.h"
 #include "State.h"
@@ -19,6 +20,8 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera, const CullView& v
 
 	FrustumSoA frustumSoA;
 	BuildFrustumSoA(frustumSoA, frustum);
+
+	globals::features::grassCollision.UpdateWindConstants(eyePosition);
 
 	CullParamsCB params{};
 
@@ -121,7 +124,10 @@ void GrassOptimizations::CullGrass(const RE::NiCamera* camera, const CullView& v
 ID3D11ComputeShader* GrassOptimizations::GetCullCS()
 {
 	if (!cullCS && !cullCSFailed) {
-		cullCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\GrassOptimizations\\GrassCullingCS.hlsl", {}, "cs_5_0")));
+		std::vector<std::pair<const char*, const char*>> defines;
+		if (globals::features::grassCollision.loaded)
+			defines.emplace_back("GRASS_WIND", "");
+		cullCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\GrassOptimizations\\GrassCullingCS.hlsl", defines, "cs_5_0")));
 		if (!cullCS) {
 			cullCSFailed = true;
 			logger::error("[GRASS OPTIMIZATIONS] cull CS load failed; optimized drawing disabled");
@@ -558,6 +564,7 @@ void GrassOptimizations::UploadCullState(ID3D11DeviceContext* ctx, CullParamsCB&
 
 	ID3D11Buffer* paramsCB = cullParamsCB->CB();
 	ctx->CSSetConstantBuffers(0, 1, &paramsCB);
+	globals::features::grassCollision.BindWindConstants(ctx);
 	ctx->CSSetShader(cullCS.get(), nullptr, 0);
 
 	const uint32_t argumentCount = (uint32_t)visibleBuckets.size() * kTierCount * kArgsStride / sizeof(uint32_t);

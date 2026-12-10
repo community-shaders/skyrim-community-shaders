@@ -27,7 +27,13 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	EnableGrassCollision,
 	TrackRagdolls,
 	WindFollowShared,
-	WindStormBoost)
+	WindStormBoost,
+	WindGustStrength,
+	WindFlutterStrength,
+	WindFlutterSpeed,
+	WindStormRipple,
+	WindGustFront,
+	WindFrontSpeed)
 
 void GrassCollision::DrawSettings()
 {
@@ -42,10 +48,19 @@ void GrassCollision::DrawWindSettings()
 	ImGui::TextDisabled("%s", T(TKEY("wind_requires_optimizations"), "Applies to grass drawn by Grass Optimizations."));
 	{
 		const auto& wind = Wind::Get();
-		const float angleDeg = wind.angle * 57.29578f;
-		ImGui::Text("%s", std::vformat(T(TKEY("wind_status"), "Shared wind: angle {:.0f} deg   speed {:.2f}   storminess {:.2f}"),
-							  std::make_format_args(angleDeg, wind.speed, wind.storminess))
-							  .c_str());
+		const float gustNow = wind.gust * settings.WindGustStrength;
+		ImGui::Text("%s", std::vformat(T(TKEY("wind_gust_status"), "Gust now: {:.2f}"), std::make_format_args(gustNow)).c_str());
+		// Front nearby: 0 with no gust in range, rising as a gust front approaches, 1 when a full gust is at the player, falling as it moves away.
+		// Sampled with the same camera shift as the rendered table, so it matches the gusts reaching the player's grass.
+		// With the gust front off every blade gets the current gust at once, so the readout is that gust.
+		float frontNearby = settings.WindGustFront ? 0.0f : std::clamp(wind.gust, 0.0f, 1.0f);
+		if (settings.WindGustFront) {
+			for (uint32_t i = 0; i < kGustTableSize; ++i) {
+				const float offset = GustTableOffset(i);
+				frontNearby = std::max(frontNearby, Wind::GetGustAtOffset(offset - frontCameraDelay) * (1.0f - std::abs(offset) / kGustTableHalfWindow));
+			}
+		}
+		ImGui::Text("%s", std::vformat(T(TKEY("wind_front_status"), "Gust front nearby: {:.2f}"), std::make_format_args(frontNearby)).c_str());
 	}
 	ImGui::Checkbox(T(TKEY("wind_follow_shared"), "Follow Shared Wind Direction"), &settings.WindFollowShared);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -56,6 +71,31 @@ void GrassCollision::DrawWindSettings()
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T(TKEY("wind_storm_boost_tooltip"),
 							  "Extra grass sway in a full storm, on top of the weather's own grass wind. 1 = twice as strong at full storminess. 0 = off."));
+	}
+	ImGui::SliderFloat(T(TKEY("wind_gust_strength"), "Gust Strength"), &settings.WindGustStrength, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_gust_strength_tooltip"),
+							  "How hard a gust pushes the grass over along the wind, and how much the ripple fades while it lasts. Gusts are rarer and weaker in calm weather. 0 = no gusts."));
+	}
+	ImGui::SliderFloat(T(TKEY("wind_flutter_strength"), "Flutter Strength"), &settings.WindFlutterStrength, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_flutter_strength_tooltip"), "Fast shaking of the grass on top of the lean. Only during gusts: none as a gust starts, strongest at its peak, none as it ends. The same at a gust peak in calm and storm weather; rain adds 25%. Storms bring more and longer gusts. 0 = off."));
+	}
+	ImGui::SliderFloat(T(TKEY("wind_flutter_speed"), "Flutter Speed"), &settings.WindFlutterSpeed, 2.0f, 15.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_flutter_speed_tooltip"), "How fast the grass shakes, in shakes per second."));
+	}
+	ImGui::SliderFloat(T(TKEY("wind_storm_ripple"), "Storm Ripple"), &settings.WindStormRipple, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_storm_ripple_tooltip"), "How much of the rolling ripple is left in a full storm. 1 = unchanged. Lower = storms are mostly gusts and flutter."));
+	}
+	ImGui::Checkbox(T(TKEY("wind_gust_front"), "Gust Front"), &settings.WindGustFront);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_gust_front_tooltip"), "A gust sweeps across the land along the wind, reaching grass downwind later. Off = a gust reaches all grass at the same moment."));
+	}
+	ImGui::SliderFloat(T(TKEY("wind_front_speed"), "Front Speed"), &settings.WindFrontSpeed, kMinFrontSpeed, 4000.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", T(TKEY("wind_front_speed_tooltip"), "How fast a gust front travels, in game units per second. Lower = a slower, more visible sweep; higher = nearly at once."));
 	}
 }
 
@@ -70,6 +110,70 @@ float2 GrassCollision::GetWindDirection(float2 a_engineDirection) const
 float GrassCollision::GetWindSwayScale() const
 {
 	return loaded ? 1.0f + settings.WindStormBoost * Wind::Get().storminess : 1.0f;
+}
+
+void GrassCollision::UpdateWindConstants(const RE::NiPoint3& eyePosition)
+{
+	if (!loaded || !windCB)
+		return;
+
+	GrassWindCB params{};
+	const auto& wind = Wind::Get();
+	params.gust = std::clamp(settings.WindGustStrength, 0.0f, 2.0f);
+	// Flutter follows the gust at each instance: 0 as a gust starts, most at its peak, 0 as it ends.
+	// Calm-weather gusts peak lower, so the gain is raised to match: a calm gust shakes the grass as much as a storm gust at its peak,
+	// and rainy weather shakes it a little more. Storms still shake more overall because they bring more and longer gusts.
+	const float storm = std::clamp(wind.storminess, 0.0f, 1.0f);
+	const float peak = Wind::GetGustPeak(storm);
+	params.flutter = std::clamp(settings.WindFlutterStrength, 0.0f, 2.0f) * (1.0f + 0.25f * std::clamp(wind.rain, 0.0f, 1.0f)) / peak;
+
+	params.rippleScale = std::lerp(1.0f, std::clamp(settings.WindStormRipple, 0.0f, 1.0f), storm);
+
+	// Gust front: the shader looks each instance's gust up in this table, shifted by how far downwind it is.
+	const bool front = settings.WindGustFront;
+	params.frontDir[0] = wind.direction.x;
+	params.frontDir[1] = wind.direction.y;
+	params.frontSecondsPerUnit = front ? 1.0f / std::max(settings.WindFrontSpeed, kMinFrontSpeed) : 0.0f;
+	// The shader measures distance from the camera, so shift the table by the camera's own travel along the wind. That keeps the
+	// front fixed to the land: a moving camera does not carry the front with it. The travel is added up step by step, so a wind
+	// turn rotates the front around the camera and does not re-time it by the camera's distance from the world origin.
+	// Measured along frontDir, the same direction the shader uses. The settings readout reuses this delay.
+	frontTravelDelay += (static_cast<double>(params.frontDir[0]) * (eyePosition.x - frontEyePosition.x) + static_cast<double>(params.frontDir[1]) * (eyePosition.y - frontEyePosition.y)) * static_cast<double>(params.frontSecondsPerUnit);
+	frontEyePosition = eyePosition;
+	const double cameraDelay = front ? frontTravelDelay : 0.0;
+	frontCameraDelay = static_cast<float>(cameraDelay);
+	for (uint32_t i = 0; i < kGustTableSize; ++i) {
+		// Filled over time in both modes: with the front off the shader's spatial delay and cameraDelay are 0, so every blade reads
+		// the middle sample (now), and the previous-frame read still gets last frame's gust for the motion vectors.
+		params.gustTable[i] = Wind::GetGustAtOffset(static_cast<float>(GustTableOffset(i) - cameraDelay));
+	}
+
+	// Whole turns are dropped so the phase stays small as a float; the shader uses only whole multiples of the phase.
+	constexpr double twoPi = 6.283185307179586;
+	// CS pause-aware clock, so the flutter stops while the game is paused. It is a float, so its steps get coarser over long sessions.
+	const double seconds = static_cast<double>(globals::state->timer);
+	const double rate = static_cast<double>(std::clamp(settings.WindFlutterSpeed, 2.0f, 15.0f)) * twoPi;
+	const double phase = std::fmod(seconds * rate, twoPi * 4096.0);
+	params.flutterPhase = static_cast<float>(phase);
+	// The CS timer advanced by the full last-frame time (State::Reset), so step back by exactly that, uncapped: the previous phase and
+	// gust then match last frame's and the motion vectors stay right at low frame rates.
+	const bool paused = globals::game::ui && globals::game::ui->GameIsPaused();
+	const double frameTimeRaw = paused ? 0.0 : static_cast<double>(RE::GetSecondsSinceLastFrame());
+	const double frameTime = std::isfinite(frameTimeRaw) ? std::max(frameTimeRaw, 0.0) : 0.0;
+	params.flutterPrevPhase = static_cast<float>(phase - rate * frameTime);
+	// Last frame's gust is this frame's table read that many seconds earlier (the shader clamps to the table's ends).
+	params.gustPrevSeconds = static_cast<float>(frameTime);
+
+	windCB->Update(params);
+}
+
+void GrassCollision::BindWindConstants(ID3D11DeviceContext* context) const
+{
+	if (!loaded || !windCB)
+		return;
+
+	ID3D11Buffer* buffer = windCB->CB();
+	context->CSSetConstantBuffers(2, 1, &buffer);
 }
 
 void GrassCollision::QueueCollisions()
@@ -292,6 +396,11 @@ void GrassCollision::LoadSettings(json& o_json)
 	settings = o_json;
 	// Keep loaded wind values inside the slider ranges so the panel shows what the shader uses.
 	settings.WindStormBoost = std::clamp(settings.WindStormBoost, 0.0f, 2.0f);
+	settings.WindGustStrength = std::clamp(settings.WindGustStrength, 0.0f, 2.0f);
+	settings.WindFlutterStrength = std::clamp(settings.WindFlutterStrength, 0.0f, 2.0f);
+	settings.WindFlutterSpeed = std::clamp(settings.WindFlutterSpeed, 2.0f, 15.0f);
+	settings.WindStormRipple = std::clamp(settings.WindStormRipple, 0.0f, 1.0f);
+	settings.WindFrontSpeed = std::clamp(settings.WindFrontSpeed, kMinFrontSpeed, 4000.0f);
 }
 
 void GrassCollision::SaveSettings(json& o_json)
@@ -312,6 +421,7 @@ void GrassCollision::PostPostLoad()
 void GrassCollision::SetupResources()
 {
 	perFrame = new ConstantBuffer(ConstantBufferDesc<PerFrame>());
+	windCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<GrassWindCB>(), "GrassCollision::WindCB");
 
 	{
 		D3D11_TEXTURE2D_DESC texDesc = {
