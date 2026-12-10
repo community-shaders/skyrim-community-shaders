@@ -563,6 +563,42 @@ void RealRain::UpdateGusts(const Wind& a_wind, float a_gustiness)
 	}
 }
 
+namespace
+{
+	/**
+	 * @brief Fills the rain shells' drop size class statistics, which depend only on the rain rate and storminess.
+	 * Mirrors Raindrop.hlsli's DiameterRate, InterceptDensity, MeanDiameter, SpeedScale, NumberDensity and CrossSection.
+	 */
+	void SetShellClasses(RealRain::PerFrame& a_data)
+	{
+		constexpr float kSteadySlope = 4.1f, kStormSlope = 3.0f, kSteadyIntercept = 8000.0f;
+		constexpr float kMinimumDiameter = 0.5f, kMaximumDiameter = 5.0f, kReferenceDiameter = 0.92f;
+		constexpr std::array<float, 4> kShellClassEdges{ 0.5f, 1.0f, 2.0f, 5.0f };  // Mirrors RainLayers::ClassEdges
+		const float rainRate = std::max(a_data.RainRate, 0.1f);
+		const float steady = kSteadySlope * std::pow(rainRate, -0.21f);
+		const float l = std::lerp(kSteadySlope, kStormSlope, std::clamp(a_data.Storminess, 0.0f, 1.0f)) * std::pow(rainRate, -0.21f);
+		const float count = kSteadyIntercept / steady * (std::exp(-steady * kMinimumDiameter) - std::exp(-steady * kMaximumDiameter));
+		const float intercept = count * l / std::max(std::exp(-l * kMinimumDiameter) - std::exp(-l * kMaximumDiameter), 1e-6f);
+		const auto terminalVelocity = [](float a_diameter) { return 9.65f - 10.3f * std::exp(-0.6f * a_diameter); };
+		// Integral of D^2 exp(-l D) from a_diameter up, without its constant factor
+		const auto areaAbove = [l](float a_diameter) { return std::exp(-l * a_diameter) * (a_diameter * a_diameter / l + 2.0f * a_diameter / (l * l) + 2.0f / (l * l * l)); };
+		float total = 0.0f;
+		for (size_t k = 0; k < std::size(a_data.ShellClasses); ++k) {
+			const float minimum = kShellClassEdges[k], maximum = kShellClassEdges[k + 1];
+			const float range = maximum - minimum;
+			const float tail = std::exp(-l * range);
+			const float meanDiameter = minimum + 1.0f / l - range * tail / (1.0f - tail);
+			// Shaders round half to even
+			const float speedScale = std::max(1.0f, std::nearbyint(terminalVelocity(meanDiameter) / terminalVelocity(kReferenceDiameter) * RealRain::kFallSpeedSteps)) / RealRain::kFallSpeedSteps;
+			const float crossSection = intercept * 0.25f * std::numbers::pi_v<float> * (areaAbove(minimum) - areaAbove(maximum)) * 1e-6f;
+			const float numberDensity = intercept / l * (std::exp(-l * minimum) - std::exp(-l * maximum));
+			a_data.ShellClasses[k] = float4{ speedScale, crossSection, numberDensity, 1.0f - tail };
+			total += crossSection;
+		}
+		a_data.ShellRain = float4{ l, total, 0.0f, 0.0f };
+	}
+}
+
 RealRain::PerFrame RealRain::GetCommonBufferData()
 {
 	// Effects 11 resolves its active state and time of day on first use each frame
@@ -616,6 +652,7 @@ RealRain::PerFrame RealRain::GetCommonBufferData()
 	data.FallPhase = static_cast<float>(fallPhase);
 	// Curtains hang only from a thunderstorm's downpour; the weather blend fades them through transitions
 	data.CurtainStrength = settings.CurtainStrength * weather.storm;
+	SetShellClasses(data);
 	SetSkyColors(data);
 	SelectRainLights(data, GetRainCameraPosition());
 

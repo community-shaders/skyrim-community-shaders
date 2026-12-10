@@ -23,7 +23,7 @@ namespace RainLayers
 	static const float Edges[ShellCount + 1] = { 7.0, 16.0, 40.0 };
 	// Drop size classes, mm. Each falls at its own speed, so each has its own slant
 	static const uint ClassCount = 3;
-	static const float ClassEdges[ClassCount + 1] = { 0.5, 1.0, 2.0, 5.0 };
+	static const float ClassEdges[ClassCount + 1] = { 0.5, 1.0, 2.0, 5.0 };  // Mirrors kShellClassEdges in RealRain.cpp
 	// Drops sit in columns around the camera, one drop per cell of height. Columns are sized by angle so the pattern is the
 	// same at any resolution or FOV; they merge in pairs only when a pixel is wider than a column
 	static const float ColumnCount = 4096.0;  // ~1.5 pixels each at 1080p
@@ -208,22 +208,9 @@ PS_OUTPUT main(VS_OUTPUT input)
 	const float shellDensity = SharedData::realRainSettings.ShellDensity;        // Thins the drops
 	const float shellVisibility = SharedData::realRainSettings.ShellVisibility;  // Scales each streak; 1 is physical
 
-	// The size classes' statistics depend only on the rain rate and storminess: worked out once, not per shell and drop
-	const float diameterRate = Raindrop::DiameterRate();
-	float classSpeedScale[RainLayers::ClassCount];     // Fall speed relative to the engine's drops
-	float classCrossSection[RainLayers::ClassCount];   // m^2 per m^3
-	float classNumberDensity[RainLayers::ClassCount];  // Drops per m^3
-	float classSpan[RainLayers::ClassCount];           // For Raindrop::SampleDiameter
-	float crossSection = 0.0;                          // All classes
-	[unroll] for (uint k = 0; k < RainLayers::ClassCount; ++k)
-	{
-		const float minimum = RainLayers::ClassEdges[k], maximum = RainLayers::ClassEdges[k + 1];
-		classSpeedScale[k] = Raindrop::SpeedScale(Raindrop::MeanDiameter(minimum, maximum));
-		classCrossSection[k] = Raindrop::CrossSection(minimum, maximum);
-		classNumberDensity[k] = Raindrop::NumberDensity(minimum, maximum);
-		classSpan[k] = 1.0 - exp(-diameterRate * (maximum - minimum));
-		crossSection += classCrossSection[k];
-	}
+	// The size classes' statistics depend only on the rain rate and storminess, so the CPU works them out once a frame
+	const float diameterRate = SharedData::realRainSettings.ShellRain.x;
+	const float crossSection = SharedData::realRainSettings.ShellRain.y;  // All classes, m^2 per m^3
 
 	// Sub-pixel drop colour: light transmitted from behind plus a little reflected from in front, from the drop sky table
 	const float3 backgroundLight = Raindrop::DropSkyLight(TexDropSkyLight, direction);
@@ -304,8 +291,10 @@ PS_OUTPUT main(VS_OUTPUT input)
 		{
 			[unroll] for (uint c = 0; c < RainLayers::ClassCount; ++c)
 			{
-				const float minimum = RainLayers::ClassEdges[c], maximum = RainLayers::ClassEdges[c + 1];
-				const float speedScale = classSpeedScale[c];
+				const float minimum = RainLayers::ClassEdges[c];
+				// x: fall speed relative to the engine's drops; y: m^2 per m^3; z: drops per m^3; w: Raindrop::SampleDiameter span
+				const float4 sizeClass = SharedData::realRainSettings.ShellClasses[c];
+				const float speedScale = sizeClass.x;
 				const float fall = dropVelocity.z * speedScale;
 				const float streakHeight = abs(fall) * exposure;
 				// A point's column is where its drop's path crossed the anchor height, so each drop keeps its column while it
@@ -339,7 +328,7 @@ PS_OUTPUT main(VS_OUTPUT input)
 				const float v = classHit.z + FrameBuffer::CameraPosAdjust.z - speedScale * fallPhase;
 
 				// Cell height that gives one drop per cell at the class's real density over this shell's thickness
-				const float trueCell = 1.0 / (shellDensity * classNumberDensity[c] * thickness * columnWidthM);  // m
+				const float trueCell = 1.0 / (shellDensity * sizeClass.z * thickness * columnWidthM);  // m
 				// Cells are kept tall enough that a pixel tests about maxOverlap streaks; skipped drops go into meanCoverage. The
 				// budget uses the unmoved shell's pixel height, so the rounding steps stay fixed in view instead of sliding with
 				// the camera's motion
@@ -347,7 +336,7 @@ PS_OUTPUT main(VS_OUTPUT input)
 				const float cellsPerCube = max(1.0, round(input.CubeSize * GAME_UNIT_TO_M / max(trueCell, budgetCell)));
 				const float cell = input.CubeSize / cellsPerCube;
 				const float drawnShare = saturate(trueCell / (cell * GAME_UNIT_TO_M));
-				meanCoverage += (1.0 - drawnShare) * shellDensity * classCrossSection[c] * veilLength * gust;
+				meanCoverage += (1.0 - drawnShare) * shellDensity * sizeClass.y * veilLength * gust;
 
 				const float pixelColumns = classPixel / columnWidth;  // Pixel width, in columns
 				// Every streak overlapping the pixel's height, so streaks shorter than a pixel are filtered, not point-sampled
@@ -366,7 +355,7 @@ PS_OUTPUT main(VS_OUTPUT input)
 					const float overlapV = max(0.0, min(v + 0.5 * classPixelHeight, bottom + streakHeight) - max(v - 0.5 * classPixelHeight, bottom)) / classPixelHeight;
 					if (overlapV <= 0.0)
 						continue;
-					const float dropRadius = 0.5e-3 * Raindrop::SampleDiameter(r.z, minimum, diameterRate, classSpan[c]) / GAME_UNIT_TO_M;
+					const float dropRadius = 0.5e-3 * Raindrop::SampleDiameter(r.z, minimum, diameterRate, sizeClass.w) / GAME_UNIT_TO_M;
 					// Widths in columns. The streak stays inside its column, so it's never cut off at an edge
 					const float width = max(2.0 * dropRadius / columnWidth, pixelColumns);
 					const float center = column - stagger + 0.5 * min(width, 1.0) + r.y * max(1.0 - width, 0.0);

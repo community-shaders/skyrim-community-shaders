@@ -621,6 +621,8 @@ namespace SharedData
 		float CurtainStrength;    // Times the weather's rain a curtain's core holds
 		float ShellOverlap;       // Streaks a near shell pixel tests per drop size; the far shell tests one fewer
 		float RainContrast;       // Contrast between the ground and sky a near drop shows; 1 is physical
+		float4 ShellClasses[3];   // Rain shells' drop size classes: x: fall speed scale; y: cross-section, m^2/m^3; z: drops per m^3; w: diameter span
+		float4 ShellRain;         // x: drop size distribution slope, 1/mm; y: all shell classes' cross-section, m^2/m^3; zw: unused
 		float4 LightPosition[8];  // xyz: world position, game units; w: falloff softening, game units^2
 		float4 LightColor[8];     // rgb: colour, scene space; w: fade
 	};
