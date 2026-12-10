@@ -1267,7 +1267,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		sampledCoatColor.rgb *= Color::Albedo(Color::LinearSRGBToWorking(sampledCoatProperties.rgb));
 		sampledCoatColor.a *= sampledCoatProperties.a;
 	}
-#			if !defined(FACEGEN)
+#			if !defined(FACEGEN) && (defined(SKINNED) || !defined(MODELSPACENORMALS))
 	[branch] if (SharedData::extendedMaterialSettings.EnableParallax && (PBRFlags & PBR::Flags::HasDisplacement) != 0)
 	{
 		PBRParallax = true;
@@ -1303,7 +1303,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			MESH_TV_HEIGHT(sh0, TexParallaxSampler, SampParallaxSampler, uv, mipLevel, 0);
 		}
 	}
-#			endif  // !FACEGEN
+#			endif  // !FACEGEN && (SKINNED || !MODELSPACENORMALS)
 #		endif      // TRUE_PBR
 
 #	elif defined(ENVMAP) || defined(MULTI_LAYER_PARALLAX) || defined(EYE)
@@ -2063,10 +2063,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		{
 			float4 sampledCoatProperties = TexBackLightSampler.Sample(SampBackLightSampler, coatUv);
 			material.CoatRoughness *= sampledCoatProperties.w;
+#			if defined(SKINNED) || !defined(MODELSPACENORMALS)
 			[branch] if ((PBRFlags & PBR::Flags::CoatNormal) != 0)
 			{
 				coatWorldNormal = normalize(mul(tbn, TransformNormal(sampledCoatProperties.xyz)));
 			}
+#			endif
 		}
 		material.CoatStrength = lerp(material.CoatStrength, 0, projectedMaterialWeight);
 	}
@@ -2411,15 +2413,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float dirVSMDetailedShadow = 1.0;
 
 #	if defined(VOLUMETRIC_SHADOWS)
-	if (inWorld && !inReflection && ShadowSampling::HasDirectionalShadows() && windowVisibility > 0
-#		if defined(DEFERRED)
-	    && !UseSkylightingShadowVisibility()
-#		endif
-	) {
-		const float lightingShadow = ShadowSampling::GetLightingShadow(input.WorldPosition.xyz, dirVSMDetailedShadow);
-		if (!UseSkylightingShadowVisibility())
-			dirSoftShadow = lightingShadow;
-	}
+	if (inWorld && !inReflection && ShadowSampling::HasDirectionalShadows() && windowVisibility > 0)
+		dirSoftShadow = ShadowSampling::GetLightingShadow(input.WorldPosition.xyz, dirVSMDetailedShadow);
 #	endif
 
 	float dirDetailedShadow = 1.0;
@@ -2430,20 +2425,14 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		detailedWindowWeight = 1.0;
 
 #	if !defined(VOLUMETRIC_SHADOWS)
-		if (!UseSkylightingShadowVisibility()) {
-			dirSoftShadow = dirDetailedShadow;
-			softWindowWeight = detailedWindowWeight;
-		}
+		dirSoftShadow = dirDetailedShadow;
+		softWindowWeight = detailedWindowWeight;
 #	endif
 	}
 #	if !defined(DEFERRED)
 	else {
 		dirDetailedShadow = dirVSMDetailedShadow;
 	}
-#	endif
-#	if defined(SKYLIGHTING_SHADOW_VIS)
-	const float dirMapShadow = dirDetailedShadow;
-	const float dirMapWindowWeight = detailedWindowWeight;
 #	endif
 
 #	if defined(SCREEN_SPACE_SHADOWS) && defined(DEFERRED)
@@ -2501,9 +2490,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 #	if defined(SKYLIGHTING_SHADOW_VIS)
-	// Probes are coarse and lagged, so the shadow map caps them to keep shaded foliage from reading as lit
+	// Probes are coarse and lagged, so the soft shadow caps them to keep shaded foliage from reading as lit.
+	// Volumetric Shadows gives a stable cap; the shadow mask, which flickers on soft-lit surfaces, is only the fallback.
+	// Probes never see windows, so each side takes its window weight before the min.
 	if (UseSkylightingShadowVisibility()) {
-		dirSoftShadow = min(skylightingShadowVisibility * windowVisibility, dirMapShadow * dirMapWindowWeight);
+		dirSoftShadow = min(skylightingShadowVisibility * windowVisibility, dirSoftShadow * softWindowWeight);
 		softWindowWeight = 1.0;
 	}
 #	endif

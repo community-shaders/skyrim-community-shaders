@@ -1,3 +1,4 @@
+#include "Features/GrassCollision.h"
 #include "Features/GrassLighting.h"
 #include "Features/GrassOptimizations.h"
 #include "Features/LinearLighting.h"
@@ -62,7 +63,8 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 
 	GrassPerGeometry geometry{};
 	std::memcpy(geometry.fogNearColor, fogNearColor, sizeof(geometry.fogNearColor));
-	geometry.windVector[2] = std::min(*grassWindAmount, 60.0f) * *windGrassMultiplier;
+	const auto& grassWind = globals::features::grassCollision;
+	geometry.windVector[2] = std::min(*grassWindAmount, 60.0f) * *windGrassMultiplier * grassWind.GetWindSwayScale();
 	geometry.scaleMask[2] = 1.0f;
 
 	if (auto* sunLight = GetSunLight()) {
@@ -88,8 +90,9 @@ bool GrassOptimizations::UploadCullBucketConstants(ID3D11DeviceContext* ctx)
 		const auto& draw = bucket->drawResources.key.draw;
 
 		data.geometry = geometry;
-		data.geometry.windVector[0] = draw.windDirection[0];
-		data.geometry.windVector[1] = draw.windDirection[1];
+		const float2 windDirection = grassWind.GetWindDirection({ draw.windDirection[0], draw.windDirection[1] });
+		data.geometry.windVector[0] = windDirection.x;
+		data.geometry.windVector[1] = windDirection.y;
 		data.geometry.scaleMask[0] = data.geometry.scaleMask[1] = draw.uniformScale ? 1.0f : 0.0f;
 		data.material = bucket->drawResources.key.material.constants;
 

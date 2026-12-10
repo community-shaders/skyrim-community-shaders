@@ -37,6 +37,9 @@ public:
 		bool EnableGrassCollision = 1;
 		bool TrackRagdolls = 1;
 		bool EnableBlur = 1;
+		// Grass wind: lean along the shared Wind service direction, and sway harder with storminess (0 = off).
+		bool WindFollowShared = true;
+		float WindStormBoost = 1.0f;
 	};
 
 	struct alignas(16) BoundingBoxPacked
@@ -87,6 +90,8 @@ public:
 
 	/** @brief Draws the ImGui settings UI for grass collision options. */
 	virtual void DrawSettings() override;
+	/** @brief Draws the Wind section of the settings page. */
+	void DrawWindSettings();
 	/**
 	 * @brief Gathers collision shapes from nearby actors and queues them for GPU upload.
 	 *
@@ -100,6 +105,11 @@ public:
 	 * Called once per frame from the grass shader setup geometry hook.
 	 */
 	void Update();
+
+	/** @brief Direction grass leans: the shared wind's, or the engine's when the setting or the feature is off. */
+	[[nodiscard]] float2 GetWindDirection(float2 a_engineDirection) const;
+	/** @brief Grass wind strength multiplier: 1 in calm weather, up to 1 + Storm Sway Boost in a full storm. */
+	[[nodiscard]] float GetWindSwayScale() const;
 
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;
