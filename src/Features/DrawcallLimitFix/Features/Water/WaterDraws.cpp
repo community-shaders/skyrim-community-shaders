@@ -547,6 +547,11 @@ namespace DCLF::Features::Water::WaterDraws
 		return GetState().programs.Get(a_key, a_shader);
 	}
 
+	std::uint64_t ProgramEpoch()
+	{
+		return GetState().programs.Epoch();
+	}
+
 	void Keep(Family::Owners&& a_owners)
 	{
 		GetState().clients.Keep(std::move(a_owners));

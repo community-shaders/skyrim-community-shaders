@@ -193,6 +193,7 @@ namespace DCLF::Features::Water::Native
 			std::shared_ptr<const void> program;
 		};
 		std::vector<CachedProgram> s_programs;  // render thread
+		std::uint64_t s_programsEpoch = 0;  // WaterDraws::ProgramEpoch when s_programs was filled
 
 		/** @brief The shadow state's modes a water draw depends on, as the engine leaves them pass by pass. */
 		struct Modes
@@ -520,6 +521,10 @@ namespace DCLF::Features::Water::Native
 			}
 			const ProgramInputs inputs{ .blend = blend, .depthStencil = depthStencil, .raster = raster, .shader = &shader, .descriptor = vertexDescriptor,
 				.colourFormats = a_frame.colourFormats, .depthFormat = a_frame.inputs.depthFormat };
+			if (const auto epoch = WaterDraws::ProgramEpoch(); epoch != s_programsEpoch) {
+				s_programs.clear();
+				s_programsEpoch = epoch;
+			}
 			if (const auto cached = std::ranges::find(s_programs, inputs, &CachedProgram::inputs); cached != s_programs.end()) {
 				a_draw.key = cached->key;
 				a_draw.program = cached->program;

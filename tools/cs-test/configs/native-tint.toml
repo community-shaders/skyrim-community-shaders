@@ -1,0 +1,179 @@
+# Colour balance between modes (plans/native-tint.md): one pinned scene per lighting, the final frame and the scene colour
+# before post (kMAIN) shot at each. Whiterun's outskirts at 13:00 and at 18:30 under SkyrimClear, then Dragonsreach.
+# Compare the shots' channel means (B/R, B/G) per region between modes. Compose it: d3d11+native-tint, native-vulkan+native-tint,
+# native-d3d12+native-tint, guest+native-tint; add effects11 settings with --set for the Effects11 path.
+extends = ["base"]
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tgm"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.restoreav health 1000"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos x 32216"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos y -16692"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setpos z -4446"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle x 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "player.setangle z 200"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tm"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "day"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "day-main@main"
+
+# The frame held still for a window capture of the presented image (grab.py keys on day-main.png).
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "mark"
+arg = "day-held"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 18.5"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "dusk"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "dusk-main@main"
+
+# The frame held still for a window capture of the presented image (grab.py keys on dusk-main.png).
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "mark"
+arg = "dusk-held"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "coc WhiterunDragonsreach"
+
+[[steps]]
+at = "world-ready"
+frames = 500
+do = "shot"
+arg = "interior"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "shot"
+arg = "interior-main@main"
+
+# The frame held still for a window capture of the presented image (grab.py keys on interior-main.png).
+[[steps]]
+at = "previous"
+frames = 0
+wait = "elapsed"
+wait_s = 4
+do = "mark"
+arg = "interior-held"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["day", "day-main", "dusk", "dusk-main", "interior", "interior-main"]

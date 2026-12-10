@@ -728,6 +728,11 @@ namespace DCLF::Features::Sky::SkyDraws
 		return GetState().programs.Get(a_key, a_shader, a_building);
 	}
 
+	std::uint64_t ProgramEpoch()
+	{
+		return GetState().programs.Epoch();
+	}
+
 	void Keep(Family::Owners&& a_owners)
 	{
 		GetState().clients.Keep(std::move(a_owners));

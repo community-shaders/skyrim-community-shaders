@@ -224,6 +224,7 @@ namespace DCLF::Features::ShadowMask::Native
 		};
 
 		std::vector<CachedProgram> s_programs;  // render thread
+		std::uint64_t s_programsEpoch = 0;  // ShadowMaskDraws::ProgramEpoch when s_programs was filled
 
 		/** @brief kSHADOW_MASK's format by its view, read once a view. */
 		std::uint32_t FormatOf(ID3D11RenderTargetView* a_rtv)
@@ -490,6 +491,10 @@ namespace DCLF::Features::ShadowMask::Native
 				.sceneShadows = a_frame.sceneShadows,
 				.filterBits = a_frame.filterBits,
 				.colourFormat = a_frame.colourFormat };
+			if (const auto epoch = ShadowMaskDraws::ProgramEpoch(); epoch != s_programsEpoch) {
+				s_programs.clear();
+				s_programsEpoch = epoch;
+			}
 			auto cached = std::ranges::find(s_programs, inputs, &CachedProgram::inputs);
 			if (cached == s_programs.end()) {
 				CachedProgram entry{ .inputs = inputs };

@@ -86,13 +86,17 @@ Confirmed in game; details in the decision named.
 
 -   Native first person drew the arms and weapon from the world camera's eye, not the first-person eye (DrawWorld's
     first-person node position), which is about 17 units ahead of it while the player runs: the arms sat farther away,
-    smaller and upright. The eye is now the drawn camera plus the game half's offset: decision TBD, `plans/fp-arms.md`.
+    smaller and upright. The eye is now the drawn camera plus the game half's offset: decision 487, `plans/fp-arms.md`.
 -   Native: objects blinked to their listing fades for one frame each time the fade root buffers grew (every listed root
     fell back to its seed; 7,738 roots at one growth on the cellfly flight), seen as flicker on cell load after moving around.
-    FadeStateCS and the builds now carry the last published states across the growth; decision TBD (`plans/cell-flicker.md`).
+    FadeStateCS and the builds now carry the last published states across the growth; decision 488 (`plans/cell-flicker.md`).
 -   Native, decoupled: fast flights crashed in the tail's Cell animations job (the water collision update, AE 32089 to 75852).
     Main::Update's entry flushed the Havok world's queued adds and removes beside it; the flush now waits for the tail's join:
-    decision TBD (`plans/fly-crash.md`).
+    decision 489 (`plans/fly-crash.md`).
+-   Native and guest with Effects11 looked bluer than D3D11 (final B/R 0.778 against 0.700 at Whiterun, NAT 3.1.1C). DCLF's
+    engine-draw family programs were built before Effects11 settled its `EFFECTS11` define and never rebuilt, so the native
+    reflection faces' sky skipped Effects11's treatment and its image-based lighting went bright and blue. The define is
+    now settled first, and a shader cache clear rebuilds the families' programs; decision 490 (`plans/native-tint.md`).
 -   Native: single frames showed the scene at the render size in the top-left of the screen, without cast shadows and
     with the sky drawn over tree tops, then about ten frames of fogged upscaler history. A game-thread reader of
     `FrameCamera::View()` (DCLF's particle snapshots in `GameFrameStart`) made the frame camera build the render frame's

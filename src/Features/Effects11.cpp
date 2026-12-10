@@ -574,12 +574,10 @@ void Effects11::SetupResources()
 		presetManager.SetActivePreset(presetId);
 	EffectManager::GetSingleton().Initialize();
 	ORGSunRays::Get().Setup();
-}
-
-void Effects11::PostSetupResources()
-{
+	// presetActive is settled before any feature's PostSetupResources: DCLF's engine-draw families queue their programs at
+	// DCLF's, and their defines read it (EFFECTS11). No shader has compiled against it yet, so boot skips the Reload and its
+	// wait on queued compiles.
 	resourcesReady = true;
-	// No shader has compiled against presetActive yet, so boot skips the Reload and its wait on queued compiles.
 	SyncPresetActive(false);
 }
 

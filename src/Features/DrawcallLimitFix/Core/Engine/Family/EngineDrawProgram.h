@@ -116,6 +116,12 @@ namespace DCLF::Family
 		/** @brief Programs built so far. */
 		std::size_t Built() const;
 
+		/**
+		 * @brief Render thread. For a caller that keeps the programs Get returned: they stay current while this returns the same
+		 * value. It changes when a rebuild (RebuildAll) replaces a program, and at every call while rebuilds are in flight.
+		 */
+		std::uint64_t Epoch();
+
 		struct Impl;
 
 	private:
@@ -130,4 +136,10 @@ namespace DCLF::Family
 
 	/** @brief Main thread, once at setup. Compiles the stage requests kept before the runtime had a compiler. */
 	void StartStagePrecompile();
+
+	/**
+	 * @brief Any thread. Every family builds its programs again with CS's shader defines as they are now, as each next draws (Get).
+	 * Each key keeps drawing with its previous program until the new one is built. For a shader cache clear, which can change them.
+	 */
+	void RebuildAll();
 }

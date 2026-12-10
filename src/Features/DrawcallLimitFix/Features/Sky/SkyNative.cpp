@@ -506,6 +506,7 @@ namespace DCLF::Features::Sky::Native
 		};
 
 		std::vector<CachedProgram> s_programs;  // render thread
+		std::uint64_t s_programsEpoch = 0;  // SkyDraws::ProgramEpoch when s_programs was filled
 
 		/** @brief A cloud layer's Cloud Shadows part (TryLatchDraw's): its face occlusion draw, or its own layer's self shadow. */
 		struct CloudPart
@@ -619,6 +620,10 @@ namespace DCLF::Features::Sky::Native
 				programInputs.colourFormats = { inputs.colourFormats[0], cloud.occlusion ? static_cast<std::uint32_t>(rhi::helpers::ToRHI(DXGI_FORMAT_R8_UNORM)) : 0u, 0u,
 					0u };
 				programInputs.depthFormat = cloud.occlusion ? 0u : inputs.depthFormat;
+			}
+			if (const auto epoch = SkyDraws::ProgramEpoch(); epoch != s_programsEpoch) {
+				s_programs.clear();
+				s_programsEpoch = epoch;
 			}
 			const auto cached = std::ranges::find(s_programs, programInputs, &CachedProgram::inputs);
 			if (cached != s_programs.end()) {

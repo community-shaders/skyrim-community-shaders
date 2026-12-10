@@ -3880,3 +3880,37 @@ pushes until the user is back.
      frame-record range starts at t99 (the t99 tree-LOD read had left about 12,000 objects waiting on pipelines that never
      built), and prebuild skips manifest keys a family no longer builds. A glow's first use builds its pipeline on demand
      and shows late once (dclf-open-defects.md).
+
+## 2026-12-10: render camera, first person, cell flicker, tint
+
+486. **The render half owns the frame camera and the dynamic-resolution ratios** (director; `672469c2f4`). A game-thread
+     `FrameCamera::View()` (DCLF's particle snapshots in `GameFrameStart`) built the render frame's camera and resolution
+     blocks mid-frame, which showed as single frames at the render size in the top-left. The frame camera now builds only
+     on the render owner (`FrameAnchors::IsRenderOwner`) and logs a refused read once; the particle snapshots use the game
+     camera. Dynamic-resolution readers read `FrameCamera::DynamicResolution()`, fixed at BeginRender, and its lock phase
+     moves only through `SetLocked`, `OnFullResolution` and `LockScope`. Check: the pan-glitch scene went from about three
+     runs in four with the glitch to none in 9; campin had 0 flickering tiles.
+487. **First person draws from its own eye** (lead fparms, `fix/fp-arms`, [fp-arms.md](fp-arms.md)). The engine draws
+     first person from DrawWorld's first-person node position (AE 415027), about 17 units ahead of the world camera while
+     the player runs; native used the world camera's position, so the arms sat farther away, small and upright. The game
+     half records the eye's offset in world-camera space and the render places it from the drawn camera. Check: `fp-arms`
+     run shots in native-vulkan, native-d3d12 and guest match d3d11; still and turn shots unchanged.
+488. **Fade states carry across per-root buffer growth** (lead cellfly, `fix/cell-flicker`,
+     [cell-flicker.md](cell-flicker.md)). A growth's step states are undefined and its published versions zero-filled, so
+     every root fell back to its listing fade for one frame (7,738 roots at one growth). FadeStateCS reseeds from its last
+     published states (`FadeFrame.carryIndex`) and readers read the previous published version until the new one is
+     written (`FadeStatesReadCarry`). New harness: the `fly` test command, `cellfly.toml`, `dclf:fade-track`. Check: about
+     200-cell flights in native-vulkan, native-d3d12 and guest with 0 state lost and 0 object flicker.
+489. **The entry Havok batch end waits for the tail's join** (lead flycrash, `fix/fly-crash`, [fly-crash.md](fly-crash.md)).
+     Decoupled native ran Main::Update's entry flush of the world's queued adds and removes (AE 36564 +0xAB, 77906) beside
+     the tail's Cell animations, whose water-collision walk (AE 32089) reads bodies outside the world lock. A pass beside a
+     tail leaves the batch open and the join ends it after the frame jobs. Adds made beside a tail enter the world at most
+     one lane step later (director's call). Check: `flycrash` 4/4 native-vulkan and 2/2 native-d3d12 on seed 1, seed 2 in
+     both, one guest flight; 2 crashes in a row before.
+490. **Effects11 settles its preset state before the engine-draw families build** (lead tint, `fix/native-tint`,
+     [native-tint.md](native-tint.md)). The families' programs were queued in DCLF's PostSetupResources before Effects11
+     set `EFFECTS11`, and were never rebuilt, so native's reflection faces skipped Effects11's sky treatment and its IBL went
+     bright and blue (final B/R 0.778 against d3d11's 0.700). Effects11 settles `presetActive` in SetupResources; a shader
+     cache clear marks every family stale and each key rebuilds, drawing its old program until done
+     (`Family::RebuildAll`, `EngineDrawPrograms::Epoch`). Check: Whiterun with NAT 3.1.1C, B/R 0.708 native-vulkan and
+     native-d3d12, 0.711 guest against 0.700; a runtime toggle matches the boot state.
