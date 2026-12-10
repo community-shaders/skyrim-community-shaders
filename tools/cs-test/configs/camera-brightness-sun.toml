@@ -1,0 +1,191 @@
+# Frame brightness outdoors with the drawn camera pinned and the game camera turned (plans/camera-brightness.md): campin's
+# scene (the autoloaded save at 13:00 in clear weather, third person, AI off and time stopped). Pinned once exposure has
+# settled, then the game camera turns about 90 degrees (1970 counts) three times and once more back to where it began, with a
+# shot and grid bursts of the frame and of the main target (before tonemapping) 400 frames after each turn. The four
+# headings put the sun in front of, beside and behind the game camera, for the view-dependent sun terms (glare, scattering,
+# sun-facing fog). Pinned, only the player's body should change.
+# Compare them with camera_brightness.py <run>. Native only: native-vulkan+camera-brightness-sun+camfix.
+extends = ["base"]
+
+[run]
+timeout_s = 420
+
+[saved_settings."Camera Latency Fix"]
+UnlockThirdPersonYaw = true
+
+[[steps]]
+at = "world-ready"
+frames = 0
+do = "console"
+arg = "tai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "tcai"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set timescale to 0"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "console"
+arg = "set gamehour to 13"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "weather"
+arg = "SkyrimClear"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "menu"
+arg = "Tutorial Menu=hide"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "pov"
+arg = "third"
+
+[[steps]]
+at = "previous"
+frames = 600
+do = "campin"
+arg = "1"
+
+[[steps]]
+at = "previous"
+frames = 120
+do = "shot"
+arg = "pinned"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "pinned:20:grid"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "pinnedmain:20:grid@main"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "look"
+arg = "step:1970,0"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "turned1"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "turned1:20:grid"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "turned1main:20:grid@main"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "look"
+arg = "step:1970,0"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "turned2"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "turned2:20:grid"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "turned2main:20:grid@main"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "look"
+arg = "step:1970,0"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "turned3"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "turned3:20:grid"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "turned3main:20:grid@main"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "look"
+arg = "step:1970,0"
+
+[[steps]]
+at = "previous"
+frames = 400
+do = "shot"
+arg = "back"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "back:20:grid"
+
+[[steps]]
+at = "previous"
+frames = 1
+do = "burst"
+arg = "backmain:20:grid@main"
+
+[[steps]]
+at = "previous"
+frames = 10
+do = "campin"
+arg = "0"
+
+[[steps]]
+at = "previous"
+frames = 30
+do = "exit"
+
+[expect]
+reach = "world-ready"
+shots = ["pinned", "turned1", "turned2", "turned3", "back"]
