@@ -257,6 +257,13 @@ Confirmed in game; details in the decision named.
 
 Known gaps in the ORG ports of Community Shaders features, from the 2026-11-18 hard ports.
 
+-   **Native D3D12 holds about 5 GB more than native Vulkan after a flight** (`plans/d3d12-flight-memory.md`). The non-local
+    (system) memory of ORG's D3D12 command allocators grows to 5.9 GB on `flight-mem` (Vulkan: 0.8 GB), with the budget at
+    the whole card: not eviction. Nearly every `CommandListPool` shard keeps a list that is not idle (its counters hold
+    1,500-2,400 lists while the pool holds 300-1,000), so its allocator never resets and stacks up to 16 recordings, kept
+    at their high-water mark. Without stacking, 2.9 GB but 1,400-1,770 allocators (AMD removes the device near 2048).
+    **Next:** find what holds the lists the shards count beyond the pool's own, and keep long-lived lists off the shards
+    per-frame lists share.
 -   **Every engine mesh buffer takes its own buffer view ref pair.** In graph mode each static engine vertex or index buffer is
     its own ORG buffer (`Engine/Buffers/EngineBuffers.cpp`), and its pair lives as long as the game keeps the buffer. Pairs now
     take slots from ORG's 1,000,000-slot heap like any other descriptor (decision 460), so a large load order no longer runs into

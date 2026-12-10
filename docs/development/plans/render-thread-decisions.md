@@ -4075,3 +4075,11 @@ pushes until the user is back.
      budget `CS_VRAM_BUDGET_MIB` 6000), native Vulkan went from 441 cells unloaded and 161 reloaded by the grid on the main
      thread (frames up to 159 ms) to 19 and 0, guest from 321 and 104 to 17 and 0, VRAM use unchanged. Not measured at 4K
      or in interiors.
+
+510. **Native D3D12's flight memory is ORG's command allocators, not eviction** (lead d12mem, `fix/d3d12-flight-memory`,
+     [d3d12-flight-memory.md](d3d12-flight-memory.md)). At 1080p with the budget at the whole card, D3D12 still ends
+     `flight-mem` about 5 GB above Vulkan, all of it non-local memory that follows the D3D12 allocator count (7-9 MB each).
+     `CommandListPool` shards that keep a list that is not idle never reset and take up to 16 recordings; without the
+     stacking the excess drops 3 GB but the pool needs 1,400-1,770 allocators, near AMD's ~2048 device-removal limit. No
+     code change yet; nothing on our side responds to the DXGI budget for this. The last leg's ~2.9 GB rise is common to
+     Vulkan and D3D12.
