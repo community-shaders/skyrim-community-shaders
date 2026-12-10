@@ -84,6 +84,11 @@ These fixes are merged. Each still needs the check named.
 
 Confirmed in game; details in the decision named.
 
+-   Guest flights crashed in the terrain manager update's land blend pass (AE 18789, `TES::InitDistantTextureBlending`):
+    the main thread was attaching a grid cell's land, whose first quadrant node was stored but had no geometry yet. Grid
+    land attaches now hold the terrain manager's lock, which the update holds around the pass. Decision TBD
+    (`plans/cellload-crash.md`).
+
 -   Guest stopped at frame 167 with "ISSimpleColor ... in a menu's 3D scene has no CS pass" when the startup data load
     outlasted the intro movie: `Util::SetTemporal` reached the TAA flag through a global set at kDataLoaded, so the startup
     loading screen's model drew with TAA on. It now reads the engine's ImageSpaceManager, and an explicit Render's native
@@ -401,14 +406,15 @@ chased unless one recurs with a DCLF or CS frame on the stack:
     The guest hang is not the probe's, so the probe fix alone does not cover it. **Check:** boot native and guest with
     RTSS running, several times, and with two games starting together.
 
--   **Guest flight crash in a cell-load job's named-node attach** (run `1210-140308-guestmenu-guest-flight-mem-gm-fm3-aff2`,
-    `crash-2026-12-10-14-05-03.log`). 575 frames into a flight with 2 CPUs (`run.affinity=2`), an EngineJobs task ran
-    AE 31802 -> DCLF's `LodGates.cpp:985` hook -> 31915 -> `BGSNamedNodeAttach` (13414) -> a hooked call (swf CallHook 29)
-    -> null read at 18789+0x162. Once, unexplained. **Next:** read LodGates.cpp:985's hook against 31915's callees, then
-    repeat the forced flight.
 -   **Native exits silently at a load start with 2 CPUs** (run `1210-140238-guestmenu-native-vulkan-quick-gm-nvk-quick-aff2`).
     The process ended at load start with no crash log, after the startup loading screen. The run still loaded RTSS's
-    layer (before f0eb579485). **Next:** repeat with the layers left out before treating it as CS's.
+    layer (before f0eb579485). Not reproduced in three repeats with the layers left out (`cc-nvkq-aff2-1` to `-3`, all
+    passed; `plans/cellload-crash.md`): taken as the overlay layer.
+-   **Crash in the Garbage job during a guest flight** (run `1210-151047-cellcrash-probe-guest-cellload-s4-cc-probe2-g-s4`,
+    `crash-2026-12-10-15-11-49.log`). 180 frames after world-ready, with 2 CPUs: the Garbage job (AE 39077) -> AE 36468
+    -> 36477 -> 15656 -> 15659 -> 15661 -> 76207+0x6D, a virtual call through a freed object (`call [rax+0x150]`, reading
+    `0xFFFFFFFFFFFFFFFF`). Once, on a probe build whose only change is in land attaches. **Next:** map 36477 and 76207,
+    then repeat the flight.
 
 ## Parity checks and tooling
 
